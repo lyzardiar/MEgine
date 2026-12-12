@@ -223,10 +223,12 @@ fn mark_label(tree: &mut UiTree, row: UiNodeId, narrow: bool) {
 fn field_row(tree: &UiTree, control: UiNodeId, key: &str, header: bool) -> UiNodeId {
     let mut row = tree.get(control).unwrap().parent.unwrap_or(control);
     if key == "tilemap.cells" { row = control; }
-    let stacked = (matches!(key, "transform.translation" | "transform.rotation" | "transform.scale")
-        || key.starts_with("mesh.") || key.starts_with("camera.") || key.starts_with("dir_light.")
-        || key.starts_with("point_light.") || key.starts_with("spot_light."))
-        && tree.get(row).is_some_and(|row| row.name.ends_with("::controls"));
+    // property_rows puts a stacked control in a child row and its caption in a sibling heading.
+    let stacked = tree.get(row).is_some_and(|controls| {
+        controls.name.strip_suffix("::controls").is_some_and(|name| {
+            controls.parent.and_then(|id| tree.get(id)).is_some_and(|group| group.name == name)
+        })
+    });
     if !header && (stacked || tree.get(row).is_some_and(|row| row.name.ends_with("::axes"))) {
         row = tree.get(row).unwrap().parent.unwrap_or(row);
     } else if !header && tree.get(row).and_then(|row| row.parent).is_some_and(|parent| tree.get(parent).unwrap().name.ends_with("RowGroup")) {

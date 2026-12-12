@@ -140,7 +140,22 @@ fn canvas_group_inheritance_recovery_geometry_and_binding() {
 
     ed.command("UiBtnActionPickBtn");
     ed.command("CanvasPick_UiBtnActionPickBtn_6");
-    hit(&ed.inspector(200.0), actions::OVERRIDE_ALPHA);
+    // The binding can be below the visible body when narrow property rows stack.
+    let mut tree = ed.inspector(200.0);
+    let body = bounds(&tree, "InspectorBody");
+    let content = bounds(&tree, "InspectorContent");
+    crate::panels::set_scroll_max(&ed.state, 3, content.height - body.height + 16.0);
+    ed.input.handle_cursor_moved(body.x + body.width * 0.5, body.y + body.height * 0.5, Some(&tree), &mut ed.state, &mut ed.app);
+    let mut target = bounds(&tree, actions::OVERRIDE_ALPHA);
+    while target.y + target.height > body.y + body.height {
+        let before = ed.state.insp_scroll;
+        ed.input.handle_wheel(winit::event::MouseScrollDelta::LineDelta(0.0, -1.0), Some(&tree), &mut ed.state, &mut ed.app);
+        assert!(ed.state.insp_scroll > before, "binding must be reachable by scrolling the Inspector");
+        tree = ed.inspector(200.0);
+        target = bounds(&tree, actions::OVERRIDE_ALPHA);
+    }
+    assert!(target.y >= body.y);
+    hit(&tree, actions::OVERRIDE_ALPHA);
     ed.alpha("ActionTarget", "Outer");
     ed.command(actions::OVERRIDE_ALPHA);
     ed.alpha(actions::ACTION_ALPHA, "0.125");

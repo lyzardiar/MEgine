@@ -115,7 +115,16 @@ fn covered_toggle_geometry(tree: &UiTree) -> Value {
     let toggle = rect(tree, ENABLE);
     assert!(caption.width >= text_width, "Gradient label width {} is below {text_width}", caption.width);
     assert!(marker.width > 0.0 && marker.height > 0.0 && marker.x + marker.width <= caption.x);
-    assert!(caption.x + caption.width <= toggle.x);
+    if let Some(controls) = find_rect(tree, &format!("{ENABLE}Row::controls")) {
+        let heading = rect(tree, &format!("{ENABLE}Row::title"));
+        assert!(caption.y >= heading.y && caption.y + caption.height <= heading.y + heading.height);
+        assert!(marker.y >= heading.y && marker.y + marker.height <= heading.y + heading.height);
+        assert!(heading.y + heading.height <= controls.y && controls.contains(toggle.x, toggle.y));
+        assert!(controls.contains(toggle.x + toggle.width, toggle.y + toggle.height));
+    } else {
+        assert!(caption.x + caption.width <= toggle.x);
+        assert!(caption.y < toggle.y + toggle.height && toggle.y < caption.y + caption.height);
+    }
     assert!(toggle.width >= 20.0 && toggle.height >= 20.0);
     let receiver = hit(tree, toggle);
     assert_eq!(receiver, ENABLE);

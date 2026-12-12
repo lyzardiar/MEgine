@@ -221,13 +221,14 @@ impl Replay {
         self.click_point(B)?;
         self.editor.key(KeyCode::Delete, PLAIN);
         self.record("05d", "deleted", &AFTER_DELETE, Some(2), [3, 0], true, false)?;
-        for (i, (expected, label)) in [(&AFTER_MOVE[..], "undo_delete"), (&AFTER_INSERT[..], "undo_move"), (&INITIAL[..], "undo_insert")].into_iter().enumerate() {
+        // Save during the drag wrote AFTER_INSERT. Undo and redo that return to it are clean.
+        for (i, (expected, label, dirty)) in [(&AFTER_MOVE[..], "undo_delete", true), (&AFTER_INSERT[..], "undo_move", false), (&INITIAL[..], "undo_insert", true)].into_iter().enumerate() {
             self.editor.key(KeyCode::KeyZ, CTRL);
-            self.record("05e", label, expected, Some(2), [2 - i, i + 1], true, i == 0)?;
+            self.record("05e", label, expected, Some(2), [2 - i, i + 1], dirty, i == 0)?;
         }
-        for (i, (expected, label)) in [(&AFTER_INSERT[..], "redo_insert"), (&AFTER_MOVE[..], "redo_move"), (&AFTER_DELETE[..], "redo_delete")].into_iter().enumerate() {
+        for (i, (expected, label, dirty)) in [(&AFTER_INSERT[..], "redo_insert", false), (&AFTER_MOVE[..], "redo_move", true), (&AFTER_DELETE[..], "redo_delete", true)].into_iter().enumerate() {
             self.editor.key(KeyCode::KeyY, CTRL);
-            self.record("05e", label, expected, Some(2), [i + 1, 2 - i], true, false)?;
+            self.record("05e", label, expected, Some(2), [i + 1, 2 - i], dirty, false)?;
         }
         Ok(())
     }
