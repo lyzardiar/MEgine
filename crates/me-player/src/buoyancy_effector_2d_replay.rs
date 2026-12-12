@@ -9,7 +9,7 @@ pub(crate) fn run_if_requested(args: &[OsString]) -> Option<Result<(), String>> 
 
 fn run(output: &Path, root: &Path) -> Result<(), String> {
     me_base::init_telemetry(true);
-    let mut options = Options::parse(["--nographics".into(), "--project".into(), root.as_os_str().to_owned()])?
+    let mut options = Options::parse(["--project".into(), root.as_os_str().to_owned()])?
         .ok_or("missing Player options")?;
     options.audio_report = None;
     let mut reporter = StartupReporter::new(None, Role::Player, root, None).map_err(|error| error.to_string())?;
