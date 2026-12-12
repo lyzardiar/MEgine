@@ -21,9 +21,13 @@ struct Row {
 const POPUP_ROWS: usize = 9;
 
 pub(crate) fn menu_entry(state: &EditorState, app: &App) -> MenuEntry {
-    let live = state.component_menu_target().is_some_and(|entity| app.world.get_entity(entity).is_ok());
-    let message = if !live { "Select a GameObject first" } else if state.is_playing { "Stop Play Mode to modify script slot structure" } else { "▸" };
-    item_ex("ScriptAddMenu", Some(ic::FILE_CODE_2), "Scripts", message, live && !state.is_playing, false)
+    let target = state.component_menu_target().filter(|&entity| app.world.get_entity(entity).is_ok());
+    let authored = target.is_some_and(|entity| actions::scene_owner(app, entity));
+    let message = if target.is_none() { "Select a GameObject first" }
+        else if !authored { actions::SCENE_SCRIPT_READ_ONLY }
+        else if state.is_playing { "Stop Play Mode to modify script slot structure" }
+        else { "▸" };
+    item_ex("ScriptAddMenu", Some(ic::FILE_CODE_2), "Scripts", message, authored && !state.is_playing, false)
 }
 
 fn choices(state: &EditorState, app: &mut App) -> Vec<Row> {
@@ -67,8 +71,7 @@ fn choices(state: &EditorState, app: &mut App) -> Vec<Row> {
 fn apply_choice(state: &mut EditorState, app: &mut App, choice: Choice) {
     let Some(popup) = state.script_ui.popup.take() else { return };
     close(state);
-    if app.world.get_entity(popup.entity).is_err() { return; }
-    // Existing script owners can also be non-spatial entities.
+    if !actions::require_scene_owner(state, app, popup.entity) { return; }
     if matches!(popup.picker, Picker::Add | Picker::Script)
         && !crate::inspector_actions::components::edit_lock(state, popup.entity).is_empty() { return; }
     match (popup.picker, choice) {
@@ -98,7 +101,7 @@ pub(crate) fn attach_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorStat
         let slots = &app.world.get::<me_script::ScriptComponents>(entity).unwrap().slots;
         let index = slots.iter().position(|slot| slot.slot_id == id).unwrap_or(0);
         let file = assets::slot_path(state, slot).is_some();
-        let edit = !state.is_playing;
+        let edit = !state.is_playing && actions::scene_owner(app, entity);
         let copied = state.script_ui.copied.is_some() && edit;
         let entries = [
             ("Reset", "Reset Fields to Script Defaults", actions::schema(state, slot).is_some() && edit),
@@ -259,7 +262,7 @@ fn activate(state: &mut EditorState, app: &mut App, entity: Entity, id: &str) {
                 *expanded = !*expanded;
                 return;
             }
-            "ScriptAssetPick" | "ScriptRebind" => { if !state.is_playing { actions::open_picker(state, Picker::Script, id, entity, slot, None); } return; }
+            "ScriptAssetPick" | "ScriptRebind" => { if !state.is_playing { actions::open_picker(state, app, Picker::Script, id, entity, slot, None); } return; }
             "ScriptExecutionPriority" => { actions::begin_execution_priority(state, app, entity, slot); return; }
             "ScriptMenu" => { state.script_ui.context = Some(key); state.context_comp = Some(crate::state::CompKind::ScriptSlot(slot)); state.open_menu = OpenMenu::ScriptSlotMenu; return; }
             "ScriptOrphanPrune" => { actions::prune(state, app, entity, slot, None); return; }
@@ -344,7 +347,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, ctrl: b
     }
     if !alt && matches!(code, KeyCode::Enter | KeyCode::Space) {
         if target == "OpenAddCompBtn" {
-            if !state.is_playing { actions::open_picker(state, Picker::Add, &target, entity, 0, None); }
+            if !state.is_playing { actions::open_picker(state, app, Picker::Add, &target, entity, 0, None); }
         } else if target.starts_with("Script") || target.starts_with("Fold_Script") {
             activate(state, app, entity, &target);
         } else {

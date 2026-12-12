@@ -18,6 +18,9 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if scripts.slots.is_empty() { return; }
     let body = column(tree, "ScriptComponents", 0.0, 0.0);
     tree.add_child(parent, body);
+    if !actions::scene_owner(app, entity) {
+        wrapped(tree, body, "ScriptSceneReadOnly", actions::SCENE_SCRIPT_READ_ONLY, pk::MUTED, width);
+    }
     if !EditorState::is_entity_active(app, entity) {
         wrapped(tree, body, "ScriptInactive::lbl", "Inactive in Hierarchy · onAwake defers until entity becomes active", pk::MUTED, width);
     }
@@ -35,6 +38,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
 fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, width: f32, slot: &ScriptSlot, index: usize, count: usize) {
     let id = slot.slot_id;
     let key = (entity, id);
+    let authored = actions::scene_owner(app, entity);
+    let structure_editable = authored && !state.is_playing;
     let open = !state.script_ui.folded_slots.contains(&key);
     let assigned = slot.script_guid.is_some() || !slot.script_path.is_empty();
     let reload = script_ui::reload_for_slot(state, key);
@@ -79,7 +84,7 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
     focus(tree, state, header, true);
     let fold = kit::icon(tree, format!("{header_id}::arrow"), if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }, 12.0, tint);
     tree.add_child(header, fold);
-    toggle(tree, state, header, &format!("ScriptEnable_{id}"), slot.enabled, if compact { 14.0 } else { 16.0 });
+    toggle(tree, state, header, &format!("ScriptEnable_{id}"), slot.enabled, if compact { 14.0 } else { 16.0 }, authored);
     if !compact {
         let icon = kit::icon(tree, format!("{header_id}::icon"), ic::FILE_CODE_2, 13.0, if slot.enabled { pk::OK } else { pk::DIM });
         tree.add_child(header, icon);
@@ -92,8 +97,8 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
     let badge = kit::text(tree, format!("{header_id}::badge"), &badge, 10.5, tint, FontKind::Sans, Some(badge_width));
     tree.add_child(header, badge);
     if !compact {
-        button(tree, state, header, &format!("ScriptMoveUp_{id}"), "", Some(ic::CHEVRON_UP), Some(22.0), index > 0 && !state.is_playing);
-        button(tree, state, header, &format!("ScriptMoveDown_{id}"), "", Some(ic::CHEVRON_DOWN), Some(22.0), index + 1 < count && !state.is_playing);
+        button(tree, state, header, &format!("ScriptMoveUp_{id}"), "", Some(ic::CHEVRON_UP), Some(22.0), index > 0 && structure_editable);
+        button(tree, state, header, &format!("ScriptMoveDown_{id}"), "", Some(ic::CHEVRON_DOWN), Some(22.0), index + 1 < count && structure_editable);
     }
     button(tree, state, header, &format!("ScriptMenu_{id}"), "", Some(ic::MORE_VERTICAL), Some(22.0), true);
     tree.add_child(parent, header);
@@ -106,13 +111,13 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
     let row = property(tree, body, &format!("ScriptAsset_{id}"), "Script", "asset", narrow, false, 24.0);
     let asset_id = format!("ScriptAssetPick_{id}");
     let hint = if assigned { file } else { "None (Script Asset) · Pick or drop .js" };
-    picker(tree, state, row, &asset_id, hint, missing, !state.is_playing, Some(ic::FILE_CODE_2));
+    picker(tree, state, row, &asset_id, hint, missing, structure_editable, Some(ic::FILE_CODE_2));
     let has_file = assigned && !missing && assets::safe_asset(state, resolved).is_some();
     button(tree, state, row, &format!("ScriptLocate_{id}"), if narrow { "" } else { "Locate" }, Some(ic::SEARCH), narrow.then_some(22.0), has_file);
     button(tree, state, row, &format!("ScriptOpen_{id}"), if narrow { "" } else if file.to_ascii_lowercase().ends_with(".ts") { "VS Code" } else { "Open" }, Some(ic::LINK), narrow.then_some(22.0), has_file);
     let priority = DraftTarget::ExecutionPriority(entity, id);
     let row = property(tree, body, &format!("ScriptPriority_{id}"), "Execution Priority", "i32", narrow, false, 24.0);
-    input_box(tree, state, row, priority, &slot.execution_priority.to_string(), None, false, !state.is_playing);
+    input_box(tree, state, row, priority, &slot.execution_priority.to_string(), None, false, structure_editable);
     wrapped(tree, body, &format!("ScriptPriorityHint_{id}"), "Lower values run first in Fixed Update and Update. Equal values use hierarchy and slot order.", pk::MUTED, width - 2.0 * ROW_PAD);
     if !state.is_playing && state.script_ui.priority_error == Some(key) {
         wrapped(tree, body, &format!("ScriptPriorityError_{id}"), actions::PRIORITY_RANGE, pk::ERR, width - 2.0 * ROW_PAD);
@@ -132,8 +137,8 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
         wrapped(tree, card, "ScriptMissing::identity", &identity, pk::ERR, width - 32.0);
         let row = kit::row(tree, "ScriptMissing::actions", 24.0, 4.0, [0.0; 2]);
         tree.add_child(card, row);
-        button(tree, state, row, &format!("ScriptRebind_{id}"), "Rebind Script…", None, None, !state.is_playing);
-        button(tree, state, row, &format!("ScriptRemove_{id}"), "Remove Slot", None, None, !state.is_playing);
+        button(tree, state, row, &format!("ScriptRebind_{id}"), "Rebind Script…", None, None, structure_editable);
+        button(tree, state, row, &format!("ScriptRemove_{id}"), "Remove Slot", None, None, structure_editable);
     }
     if let Some(schema) = schema {
         for field in &schema.fields { build_field(tree, app, state, body, width, entity, slot, field); }
@@ -160,11 +165,11 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
         tree.add_child(container, row);
         button(tree, state, row, &format!("Fold_ScriptOrphans_{id}"), &format!("Orphaned Saved Fields ({})", orphans.len()), Some(if expanded { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }), None, true);
         let prune_row = if narrow { container } else { row };
-        button(tree, state, prune_row, &format!("ScriptOrphanPrune_{id}"), "Prune All", None, None, !state.is_playing);
+        button(tree, state, prune_row, &format!("ScriptOrphanPrune_{id}"), "Prune All", None, None, structure_editable);
         if expanded {
             for saved in orphans {
                 wrapped(tree, container, "ScriptOrphan::value", &format!("{} · {} = {}", saved.name, ScriptFieldType::of(&saved.value).as_str(), describe(&saved.value)), pk::MUTED, width - 32.0);
-                button(tree, state, container, &format!("ScriptOrphanDel_{id}_{}", saved.name), "Remove", None, None, !state.is_playing);
+                button(tree, state, container, &format!("ScriptOrphanDel_{id}_{}", saved.name), "Remove", None, None, structure_editable);
             }
         }
     }
@@ -213,7 +218,8 @@ fn build_field(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNode
     let row = property(tree, parent, &format!("ScriptProperty_{id}_{name}"), name, field.field_type.as_str(), narrow, changed, if narrow && !axes.is_empty() { 22.0 * axes.len() as f32 + (axes.len() - 1) as f32 * 2.0 } else { 24.0 });
     let target = FieldTarget { entity, slot: id, name: name.clone(), axis: None };
     let input = target.id();
-    let editable = !state.is_playing || !mismatch;
+    let authored = actions::scene_owner(app, entity);
+    let editable = authored && (!state.is_playing || !mismatch);
     if !axes.is_empty() {
         let group = tree.spawn(format!("{input}::axes"), WidgetKind::Panel, UiStyle { direction: if narrow { FlexDir::Column } else { FlexDir::Row }, width: Some(0.0), flex_grow: 1.0, gap: 2.0, ..Default::default() });
         tree.add_child(row, group);
@@ -224,7 +230,7 @@ fn build_field(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNode
     } else {
         match value {
             Value::Vec2(_) | Value::Vec3(_) => unreachable!(),
-            Value::Bool(value) => toggle(tree, state, row, &input, *value, 16.0),
+            Value::Bool(value) => toggle(tree, state, row, &input, *value, 16.0, authored),
             Value::I32(value) => {
                 input_box(tree, state, row, DraftTarget::Field(target), &value.to_string(), None, false, editable);
                 button(tree, state, row, &format!("ScriptDec_{id}_{name}"), "", Some(ic::MINUS), Some(22.0), editable);
@@ -264,8 +270,8 @@ fn build_field(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNode
             }
         }
     }
-    button(tree, state, row, &format!("ScriptFieldReset_{id}_{name}"), "", Some(ic::ROTATE_CCW), Some(22.0), changed);
-    if mismatch { button(tree, state, parent, &format!("ScriptFieldAdopt_{id}_{name}"), "Adopt Default", None, None, !state.is_playing); }
+    button(tree, state, row, &format!("ScriptFieldReset_{id}_{name}"), "", Some(ic::ROTATE_CCW), Some(22.0), authored && changed);
+    if mismatch { button(tree, state, parent, &format!("ScriptFieldAdopt_{id}_{name}"), "Adopt Default", None, None, authored && !state.is_playing); }
 }
 
 fn property(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, kind: &str, narrow: bool, changed: bool, input_h: f32) -> UiNodeId {
@@ -362,7 +368,7 @@ pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
     focus(tree, state, button, enabled);
 }
 
-fn toggle(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, checked: bool, size: f32) {
+fn toggle(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, checked: bool, size: f32, enabled: bool) {
     let box_id = format!("{id}::box");
     let toggle = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle { width: Some(22.0), height: Some(24.0), align_items: Some(Align::Center), justify: Some(Align::Center), flex_shrink: 0.0, ..Default::default() });
     let checkbox = checkbox_box(tree, &box_id, checked);
@@ -370,7 +376,7 @@ fn toggle(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, ch
     tree.set_style(checkbox, UiStyle { width: Some(size), height: Some(size), ..s });
     tree.add_child(toggle, checkbox);
     tree.add_child(parent, toggle);
-    focus(tree, state, toggle, true);
+    focus(tree, state, toggle, enabled);
 }
 
 fn picker(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, text: &str, broken: bool, enabled: bool, icon: Option<char>) {

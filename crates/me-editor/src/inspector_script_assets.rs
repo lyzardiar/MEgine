@@ -131,7 +131,7 @@ fn script_reference(state: &EditorState, path: &Path) -> Option<(Option<AssetGui
 }
 
 pub(crate) fn attach(state: &mut EditorState, app: &mut App, entity: Entity, slot: Option<u32>, path: &Path) {
-    if state.is_playing || app.world.get_entity(entity).is_err() { return; }
+    if state.is_playing || !super::script_actions::require_scene_owner(state, app, entity) { return; }
     let Some((guid, relative)) = script_reference(state, path) else {
         state.log("WARN", format!("InvalidScriptPath · {}", state.rel_path(path)));
         return;
@@ -225,7 +225,7 @@ pub(crate) fn asset_command(state: &mut EditorState, app: &mut App, id: &str) ->
         }
         "ScriptAddMenu" => {
             if let Some(entity) = state.inspected_entity().filter(|e| app.world.get_entity(*e).is_ok()) {
-                if !state.is_playing { open_picker(state, Picker::Add, "ScriptAddMenu", entity, 0, None); }
+                if !state.is_playing { open_picker(state, app, Picker::Add, "ScriptAddMenu", entity, 0, None); }
             }
         }
         "ScriptCtx_Locate" | "ScriptCtx_OpenExt" => {

@@ -4,7 +4,7 @@ use super::{script_assets as assets, script_ui::{Draft, DraftTarget, FieldTarget
 use crate::state::{ColorTarget, EditorState, FocusPanel, FocusedInput, OpenMenu};
 use me_app::App;
 use me_base::AssetGuid;
-use me_ecs::Entity;
+use me_ecs::{Entity, LocalTransform};
 use me_scene::{SceneOp, TransactionBatch};
 use me_script::{ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptFieldSchema, ScriptFieldType, ScriptFieldValue as Value, ScriptSchema, ScriptSlot};
 use std::time::Instant;
@@ -20,6 +20,20 @@ impl FieldTarget {
         if let Some(axis) = self.axis { id.push_str(["_X", "_Y", "_Z"][axis]); }
         id
     }
+}
+
+pub(crate) const SCENE_SCRIPT_READ_ONLY: &str = "Script slots are read-only on objects outside the scene document.";
+
+pub(crate) fn scene_owner(app: &App, entity: Entity) -> bool {
+    // Match the authored entity filter used by scene capture.
+    app.world.get::<LocalTransform>(entity).is_some()
+        && app.world.get::<me_scene::TransientSceneEntity>(entity).is_none()
+}
+
+pub(crate) fn require_scene_owner(state: &mut EditorState, app: &App, entity: Entity) -> bool {
+    if scene_owner(app, entity) { return true; }
+    state.status_message = SCENE_SCRIPT_READ_ONLY.into();
+    false
 }
 
 pub(crate) const PRIORITY_RANGE: &str = "Enter an integer from -2147483648 to 2147483647.";
@@ -55,7 +69,7 @@ fn field(state: &EditorState, app: &App, target: &FieldTarget) -> Option<(Script
 }
 
 fn commit(state: &mut EditorState, app: &mut App, entity: Entity, before: ScriptComponents, after: ScriptComponents, label: &str) {
-    if before == after || app.world.get_entity(entity).is_err() { return; }
+    if before == after || !require_scene_owner(state, app, entity) { return; }
     if state.is_playing {
         app.world.entity_mut(entity).insert(after);
         me_script::sync_play_session(&mut app.world);
@@ -66,7 +80,7 @@ fn commit(state: &mut EditorState, app: &mut App, entity: Entity, before: Script
 }
 
 pub(crate) fn add_slot(state: &mut EditorState, app: &mut App, entity: Entity, slot: ScriptSlot) {
-    if state.is_playing { return; }
+    if state.is_playing || !require_scene_owner(state, app, entity) { return; }
     let before = slots(app, entity);
     let mut after = before.clone();
     if let Some(id) = after.add_slot(slot) {
@@ -172,7 +186,7 @@ pub(crate) fn commit_draft(state: &mut EditorState, app: &mut App) {
 }
 
 pub(crate) fn begin_execution_priority(state: &mut EditorState, app: &App, entity: Entity, id: u32) {
-    if state.is_playing { return; }
+    if state.is_playing || !require_scene_owner(state, app, entity) { return; }
     let Some(slot) = slot(app, entity, id) else { return; };
     state.script_ui.priority_error = None;
     begin_text_draft(state, DraftTarget::ExecutionPriority(entity, id), slot.execution_priority.to_string());
@@ -212,7 +226,7 @@ fn target_for_control(state: &EditorState, app: &App, entity: Entity, id: &str) 
 }
 
 pub(crate) fn begin_scrub(state: &mut EditorState, app: &App, id: &str, x: f32) -> bool {
-    let Some(entity) = state.inspected_entity() else { return false };
+    let Some(entity) = state.inspected_entity().filter(|&entity| scene_owner(app, entity)) else { return false };
     let Some((target, initial)) = target_for_control(state, app, entity, id) else { return false };
     if state.is_playing && slot(app, entity, target.slot).and_then(|slot| saved(slot, &target.name)).is_some_and(|value| ScriptFieldType::of(value) != ScriptFieldType::of(&initial)) { return false; }
     if !matches!(initial, Value::I32(_) | Value::F32(_) | Value::Vec2(_) | Value::Vec3(_)) { return false; }
@@ -223,10 +237,11 @@ pub(crate) fn begin_scrub(state: &mut EditorState, app: &App, id: &str, x: f32) 
 
 fn preview_value(state: &mut EditorState, app: &mut App, value: Value) {
     let Some(preview) = &state.script_ui.preview else { return };
+    if !scene_owner(app, preview.target.entity) { return; }
     let mut after = preview.before.clone();
     let Some(slot) = after.slots.iter_mut().find(|slot| slot.slot_id == preview.target.slot) else { return };
     if value != preview.initial { write_value(slot, &preview.target.name, Some(value)); }
-    if app.world.get_entity(preview.target.entity).is_ok() && app.world.get::<ScriptComponents>(preview.target.entity) != Some(&after) {
+    if app.world.get::<ScriptComponents>(preview.target.entity) != Some(&after) {
         app.world.entity_mut(preview.target.entity).insert(after);
         if state.is_playing { me_script::sync_play_session(&mut app.world); super::script_ui::consume_diagnostics(state, app); }
     }
@@ -257,6 +272,7 @@ pub(crate) fn finish_preview(state: &mut EditorState, app: &mut App, cancel: boo
     let Some(preview) = state.script_ui.preview.take() else { return false };
     let entity = preview.target.entity;
     if app.world.get_entity(entity).is_err() { return true; }
+    let cancel = cancel || !scene_owner(app, entity);
     let after = slots(app, entity);
     if after != preview.before {
         if !state.is_playing || cancel { app.world.entity_mut(entity).insert(preview.before.clone()); }
@@ -290,7 +306,8 @@ pub(crate) fn begin_color(state: &mut EditorState, app: &App, target: FieldTarge
     state.script_ui.preview = Some(Preview { before: slots(app, target.entity), target, initial: Value::Color(color), start_x: None });
 }
 
-pub(crate) fn open_picker(state: &mut EditorState, picker: Picker, anchor: &str, entity: Entity, slot: u32, field: Option<FieldTarget>) {
+pub(crate) fn open_picker(state: &mut EditorState, app: &App, picker: Picker, anchor: &str, entity: Entity, slot: u32, field: Option<FieldTarget>) {
+    if !require_scene_owner(state, app, entity) { return; }
     state.close_menus();
     state.open_menu = if picker == Picker::Entity { OpenMenu::ScriptEntityPick } else { OpenMenu::ScriptAssetPick };
     state.script_ui.popup = Some(Popup { picker, anchor: anchor.into(), entity, slot, field, query: String::new(), scroll: 0, selected: 0 });
@@ -371,7 +388,7 @@ pub(crate) fn entity_name(app: &App, entity: Entity) -> String {
 pub(crate) fn trigger_field(state: &mut EditorState, app: &mut App, entity: Entity, id: &str) -> bool {
     for (prefix, picker) in [("ScriptField_Asset_", Picker::Asset), ("ScriptField_Entity_", Picker::Entity)] {
         if let Some(target) = FieldTarget::parse(entity, id, prefix) {
-            if field(state, app, &target).is_some() { open_picker(state, picker, id, entity, target.slot, Some(target)); }
+            if field(state, app, &target).is_some() { open_picker(state, app, picker, id, entity, target.slot, Some(target)); }
             return true;
         }
     }
@@ -389,6 +406,7 @@ pub(crate) fn trigger_field(state: &mut EditorState, app: &mut App, entity: Enti
         return true;
     }
     let Some((target, value)) = target_for_control(state, app, entity, id) else { return false };
+    if !require_scene_owner(state, app, entity) { return true; }
     match value {
         Value::Bool(value) => set_field(state, app, &target, Some(Value::Bool(!value)), "set_script_field"),
         Value::Color(value) => begin_color(state, app, target, value),

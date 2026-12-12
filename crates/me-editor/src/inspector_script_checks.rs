@@ -31,7 +31,7 @@ fn scene(fixture: &Fixture, app: &mut App) -> (EditorState, Entity) {
         label: {type:"string"}, target: {type:"entity"}, asset: {type:"asset"}
     }};"#).unwrap();
     let mut state = EditorState::for_project(fixture.0.clone(), fixture.0.join("assets"));
-    let entity = app.world.spawn((me_scene::SceneName("Script owner".into()), ScriptComponents::from_slots(vec![
+    let entity = app.world.spawn((me_ecs::LocalTransform::IDENTITY, me_scene::SceneName("Script owner".into()), ScriptComponents::from_slots(vec![
         ScriptSlot {
             slot_id: 1,
             script_path: "assets/Behaviour.mjs".into(),
@@ -330,7 +330,7 @@ fn script_inspector_routes_picker_and_drag_drops() {
     let fixture = Fixture::new();
     let mut app = crate::build_editor_app(true);
     let (mut state, entity) = scene(&fixture, &mut app);
-    let other = app.world.spawn(me_scene::SceneName("Reference".into())).id();
+    let other = app.world.spawn((me_ecs::LocalTransform::IDENTITY, me_scene::SceneName("Reference".into()))).id();
     let path = fixture.0.join("assets/Behaviour.mjs");
     state.refresh_assets();
     let mut popup = UiTree::new();
@@ -366,6 +366,101 @@ fn script_inspector_routes_picker_and_drag_drops() {
     assert!(matches!(actions::saved(actions::slot(&app, entity, 1).unwrap(), "asset"), Some(ScriptFieldValue::AssetRef { guid: Some(_), .. })));
     assert!(assets::drop_entity(&mut state, &mut app, "ScriptField_Entity_1_target", other));
     assert!(matches!(actions::saved(actions::slot(&app, entity, 1).unwrap(), "target"), Some(ScriptFieldValue::EntityRef(reference)) if reference.target(&app.world) == Some(other)));
+}
+
+#[test]
+fn console_reveals_non_scene_script_without_offering_unsavable_edits() {
+    use super::{script_console, script_input, script_ui};
+    use me_ecs::LocalTransform;
+
+    let fixture = Fixture::new();
+    let script_path = "assets/Service.mjs";
+    std::fs::write(fixture.0.join(script_path),
+        "export default { onStart(ctx) { ctx.log.info('service ready'); } };").unwrap();
+    let attachment = fixture.0.join("assets/Other.mjs");
+    std::fs::write(&attachment, "export default {};").unwrap();
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::for_project(fixture.0.clone(), fixture.0.join("assets"));
+    let original = ScriptComponents::from_slots(vec![
+        ScriptSlot { slot_id: 1, script_path: script_path.into(), ..Default::default() },
+    ], 2);
+    let service = app.world.spawn((me_scene::SceneName("Service".into()), original.clone())).id();
+    state.enter_play_mode(&mut app);
+    assert!(state.is_playing);
+    let dt = app.world.resource::<me_app::Time>().fixed_dt;
+    app.tick(dt);
+    script_ui::consume_diagnostics(&mut state, &mut app);
+    state.exit_play_mode(&mut app);
+    assert!(state.console_logs.iter().any(|entry| entry.message.contains("service ready")));
+    state.console_search = "service ready".into();
+    assert!(script_console::command(&mut state, &mut app, "ConsoleRow_0", true));
+    assert_eq!(state.inspected_entity(), Some(service));
+
+    let tree = crate::workspace::layout_published_workspace(&mut app, &state, 880.0, 640.0);
+    assert!(tree.iter().any(|(_, node)| node.name.starts_with("ScriptSceneReadOnly")));
+    assert!(find_rect(&tree, "Fold_Script_1").is_some());
+    assert!(!state.script_ui.focus_order.borrow().iter().any(|id| id == "ScriptEnable_1"));
+    assert!(!state.script_ui.focus_order.borrow().iter().any(|id| id == "ScriptAssetPick_1"));
+
+    state.open_menu = crate::state::OpenMenu::Component;
+    assert_eq!(crate::component_search::top_entry("ScriptAddMenu", &state, &app), Some(false));
+    state.close_menus();
+    let history = app.world.resource::<me_scene::TransactionLog>().undo_len();
+    actions::slot_action(&mut state, &mut app, service, 1, "Enable");
+    assets::attach(&mut state, &mut app, service, None, &attachment);
+    assert!(!me_asset::AssetMeta::sidecar_path(&attachment).exists());
+
+    // Simulate an already-open picker whose target ceases to be authorable before commit.
+    app.world.entity_mut(service).insert(LocalTransform::IDENTITY);
+    assert!(script_input::press(&mut state, &mut app, "ScriptAddMenu", [500.0, 400.0], false));
+    assert!(state.script_ui.popup.is_some());
+    app.world.entity_mut(service).remove::<LocalTransform>();
+    let files = std::fs::read_dir(&state.assets_root).unwrap().count();
+    assert!(script_input::press(&mut state, &mut app, "AddScript_CreateAndAttach", [500.0, 420.0], false));
+    assert!(state.script_ui.popup.is_none());
+    assert_eq!(std::fs::read_dir(&state.assets_root).unwrap().count(), files);
+    assert_eq!(app.world.get::<ScriptComponents>(service), Some(&original));
+    assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), history);
+    assert!(!state.scene_dirty);
+}
+
+#[test]
+fn scene_canvas_text_and_tilemap_script_slots_survive_save() {
+    use super::script_input;
+    use me_ecs::tilemap::GridLayout2D;
+
+    let fixture = Fixture::new();
+    std::fs::create_dir(fixture.0.join("assets/scenes")).unwrap();
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::for_project(fixture.0.clone(), fixture.0.join("assets"));
+    state.create_canvas_object(&mut app, "Text", None, None, None);
+    let text = state.selected.unwrap();
+    assert!(app.world.get::<me_scene::UiText>(text).is_some());
+    let tile = crate::inspector_tilemap::spawn_with_layout(&mut state, &mut app, None, GridLayout2D::Rectangular).unwrap();
+    for (entity, top_menu) in [(text, true), (tile, false)] {
+        state.select_entity(Some(entity), &app);
+        if top_menu {
+            state.open_menu = crate::state::OpenMenu::Component;
+            assert_eq!(crate::component_search::top_entry("ScriptAddMenu", &state, &app), Some(true));
+            assert!(crate::control_actions::handle_unity_command("ScriptAddMenu", &mut state, &mut app, None));
+        } else {
+            state.open_menu = crate::state::OpenMenu::AddComponent;
+            crate::component_search::reset(&mut state);
+            assert!(crate::component_search::text(&mut state, "Scripts"));
+            crate::component_search::activate("ScriptAddMenu", &mut state, &mut app, None);
+        }
+        assert!(state.script_ui.popup.is_some());
+        assert!(script_input::press(&mut state, &mut app, "AddScript_Empty", [500.0, 420.0], false));
+        assert!(actions::slot(&app, entity, 1).is_some());
+    }
+    assert!(state.try_save_current_scene(&mut app));
+    let saved = me_scene::format::load_scene_ron(state.active_scene_path.as_deref().unwrap()).unwrap();
+    for entity in [text, tile] {
+        let id = me_scene::scene_record_id(&app.world, entity).unwrap();
+        let record = saved.entities.iter().find(|record| record.stable_id == id).unwrap();
+        assert_eq!(record.scripts.len(), 1);
+        assert_eq!(record.scripts[0].slot_id, 1);
+    }
 }
 
 #[test]
