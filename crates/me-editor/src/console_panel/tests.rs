@@ -508,3 +508,138 @@ fn console_auto_clear_play_only_clears_accepted_entry_before_startup_errors() {
     assert!(state.console_logs.iter().any(|row| row.level == "ERR" && row.message.contains("Play startup diagnostic")));
     state.exit_play_mode(&mut app);
 }
+
+#[test]
+fn console_audit_eviction_preserves_surviving_selection_and_resets_evicted_detail() {
+    let mut state = console();
+    state.log("ERROR", "first error");
+    state.log("WARNING", "second warning\nnext detail line");
+    for index in 2..256 {
+        state.log("INFO", format!("retained info {index}"));
+    }
+    assert!(select_row(&mut state, 1));
+    state.script_ui.console_detail_scroll = 1;
+    tree(&state, 419.0);
+    scroll_list(&mut state, 1000.0);
+    assert!(state.console_scroll > 0.0);
+
+    state.log("INFO", "257th record");
+    assert_eq!(state.console_logs.len(), 256);
+    assert_eq!(state.console_selected, Some(0));
+    assert_eq!(detail_entry(&state).unwrap().level, "WARN");
+    assert_eq!(state.script_ui.console_detail_scroll, 1);
+    let visible = tree(&state, 419.0);
+    let count = |id| visible.iter().find_map(|(_, node)| (node.name == id).then_some(node.accessible_label.as_deref()).flatten()).unwrap();
+    assert_eq!(count("ConsoleFilter_Err"), "Err (0)");
+    assert_eq!(count("ConsoleFilter_Warn"), "Warn (1)");
+    assert_eq!(count("ConsoleFilter_Info"), "Info (255)");
+    assert!(find_rect(&visible, "ConsoleRow_0").is_some());
+
+    state.log("INFO", "258th record");
+    assert_eq!(state.console_selected, None);
+    assert_eq!(state.script_ui.console_detail_scroll, 0);
+    assert_eq!(detail_entry(&state).unwrap().message, "258th record");
+    assert!(key(&mut state, KeyCode::End, false, false, false, false));
+    assert_eq!(state.console_scroll, 0.0);
+    assert_eq!(state.console_selected, Some(255));
+    assert!(find_rect(&tree(&state, 419.0), "ConsoleRow_255").is_some());
+}
+
+#[test]
+fn console_audit_dock_focus_and_view_follow_maximize_switch_and_floating_close() {
+    use crate::control_actions::handle_unity_command;
+    use me_ui::{DockNode, DockTab};
+    let mut state = console();
+    let mut app = crate::build_editor_app(true);
+    let command = |id: &str, state: &mut EditorState, app: &mut App| {
+        assert!(handle_unity_command(id, state, app, None), "{id}");
+    };
+    state.dock.main = DockNode::Tabs {
+        tabs: vec![DockTab::new("project", "Project", true), DockTab::new("console", "Console", true)],
+        active: 0,
+    };
+    state.focus_panel = FocusPanel::Project;
+    state.log("WARN", "keep this message");
+    state.console_search = "keep".into();
+    assert!(select_row(&mut state, 0));
+    state.focus_panel = FocusPanel::Project;
+
+    command("DockMenu_r_1", &mut state, &mut app);
+    command("DockCtx_Maximize", &mut state, &mut app);
+    state.close_menus();
+    assert!(focused(&state));
+    assert_eq!(state.dock.maximized.as_ref().unwrap().id, "console");
+    let mut input = EditorInputController::default();
+    input.modifiers = ModifiersState::SHIFT;
+    input.route_key(EditorKeyInput { code: Some(KeyCode::Space), pressed: true, repeat: false, text: None }, &mut state, &mut app, None);
+    assert!(state.dock.maximized.is_none() && focused(&state));
+    assert_eq!(detail_entry(&state).unwrap().message, "keep this message");
+
+    assert!(key(&mut state, KeyCode::KeyF, true, false, false, false));
+    state.ime_preedit = "候補".into();
+    command("DockMax_r_0", &mut state, &mut app);
+    assert_eq!(state.focus_panel, FocusPanel::Project);
+    assert_eq!(state.focused_input, FocusedInput::None);
+    assert!(state.ime_preedit.is_empty());
+    command("Win_Console", &mut state, &mut app);
+    assert!(state.dock.maximized.is_none() && focused(&state));
+    command("DockMenu_r_1", &mut state, &mut app);
+    command("DockCtx_Float", &mut state, &mut app);
+    let window = state.dock.floating[0].window_id;
+    assert!(focused(&state));
+    command(&format!("FloatClose_{window}"), &mut state, &mut app);
+    assert!(!state.dock.is_tab_present("console"));
+    assert_eq!(state.focus_panel, FocusPanel::Project);
+    command("Win_Console", &mut state, &mut app);
+    assert!(focused(&state) && state.console_search == "keep");
+    assert_eq!(detail_entry(&state).unwrap().message, "keep this message");
+}
+
+#[test]
+fn console_audit_locates_mapped_script_and_ide_rejects_outside_assets() {
+    use crate::inspector_panel::script_console;
+    use crate::script_debug_ui::{jump_command_with, open_source_with};
+    use std::{fs, io};
+
+    let project = auto_clear_project();
+    let root = project.path().canonicalize().unwrap();
+    let module = "assets/Main.js";
+    let mapped = "assets/源.ts";
+    for path in [module, mapped, "Outside.ts"] {
+        fs::write(root.join(path), "export default {}").unwrap();
+    }
+    let mut state = EditorState::for_project(root.clone(), root.join("assets"));
+    let mut app = App::new();
+    let origin = |path: &str| ScriptLogOrigin {
+        script_path: module.into(),
+        source_location: Some(SourceLocation { script_path: path.into(), line: 7, col: 0 }),
+        ..Default::default()
+    };
+    state.clear_console();
+    state.push_console("WARN", "mapped".into(), Some(origin(mapped)), false);
+    assert!(script_console::command(&mut state, &mut app, "ConsoleLocateScriptBtn", false));
+    assert_eq!(state.selected_asset, Some(root.join(mapped)));
+    state.clipboard_text = "keep clipboard".into();
+    assert!(jump_command_with(&mut state, "ConsoleOpenIdeBtn", false, |state, location| {
+        open_source_with(state, location, |args| {
+            assert!(args[2].to_string_lossy().ends_with("源.ts:7:1"));
+            Err(io::ErrorKind::NotFound.into())
+        }, |path| path.ends_with("源.ts"), |text| {
+            assert_eq!(text, "assets/源.ts:7 (col ?)");
+            false
+        });
+    }));
+    assert_eq!(state.clipboard_text, "keep clipboard");
+
+    for path in ["Outside.ts", "assets/../Outside.ts", "assets/Absent.ts"] {
+        state.clear_console();
+        state.push_console("WARN", "unavailable mapped file".into(), Some(origin(path)), false);
+        assert!(script_console::command(&mut state, &mut app, "ConsoleLocateScriptBtn", false));
+        assert_eq!(state.selected_asset, Some(root.join(module)));
+        assert!(jump_command_with(&mut state, "ConsoleOpenIdeBtn", false, |state, location| {
+            open_source_with(state, location, |_| panic!("unsafe IDE invocation"), |_| panic!("unsafe association"), |_| panic!("unsafe clipboard write"));
+        }));
+        assert!(state.status_message.contains("Source file missing or outside project assets"));
+        assert_eq!(state.clipboard_text, "keep clipboard");
+    }
+}

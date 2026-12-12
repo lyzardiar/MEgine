@@ -824,6 +824,10 @@ impl EditorState {
     }
 
     pub fn toggle_maximize_focused_panel(&mut self) {
+        if self.focus_panel == FocusPanel::Console && !self.dock.is_tab_active("console") {
+            crate::console_panel::reconcile_dock_focus(self);
+            return;
+        }
         let (id, title) = match self.focus_panel {
             FocusPanel::Scene => ("scene_view", "Scene"),
             FocusPanel::Game => ("game_view", "Game"),
@@ -919,7 +923,12 @@ impl EditorState {
             if let Some(lookup) = &mut self.console_lookup {
                 lookup.evict_first();
             }
-            self.console_selected = self.console_selected.and_then(|index| index.checked_sub(1));
+            if let Some(index) = self.console_selected {
+                self.console_selected = index.checked_sub(1);
+                if self.console_selected.is_none() {
+                    self.script_ui.console_detail_scroll = 0;
+                }
+            }
         }
         let t = self.started_at.elapsed();
         let secs = t.as_secs();

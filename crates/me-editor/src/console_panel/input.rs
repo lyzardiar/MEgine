@@ -13,6 +13,22 @@ pub(crate) fn focused(state: &EditorState) -> bool {
         && state.active_modal == ActiveModal::None
 }
 
+pub(crate) fn reconcile_dock_focus(state: &mut EditorState) {
+    if state.focus_panel == FocusPanel::Console && !state.dock.is_tab_active("console") {
+        let active = ["project", "hierarchy", "inspector", "game_view", "scene_view"]
+            .into_iter()
+            .find(|tab| state.dock.is_tab_active(tab));
+        state.focus_panel = FocusPanel::Scene;
+        if let Some(tab) = active {
+            crate::controls_ctx::sync_focus_panel_from_tab(state, tab);
+        }
+    }
+    if state.focus_panel != FocusPanel::Console && state.focused_input == FocusedInput::ConsoleSearch {
+        state.focused_input = FocusedInput::None;
+        state.ime_preedit.clear();
+    }
+}
+
 fn focus_list(state: &mut EditorState) {
     state.focus_panel = FocusPanel::Console;
     if state.focused_input == FocusedInput::ConsoleSearch {

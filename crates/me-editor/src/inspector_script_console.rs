@@ -103,7 +103,8 @@ pub(crate) fn locatable_script<'a>(state: &EditorState, origin: &'a me_script::S
     let mapped = source_path(origin);
     let module = origin.script_path.as_str();
     std::iter::once(mapped).chain((mapped != module).then_some(module))
-        .find(|path| assets::is_script(std::path::Path::new(path)) && assets::safe_asset(state, path).is_some())
+        .find(|path| assets::safe_asset(state, path).is_some()
+            && crate::script_debug_ui::source_file(state, path).is_some())
 }
 
 pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str, double: bool) -> bool {

@@ -2,7 +2,7 @@ use crate::{inspector_panel::{script_assets, script_console}, state::EditorState
 use me_script::SourceLocation;
 use std::{io, path::{Component, Path, PathBuf}, process::{Child, Command, Stdio}};
 
-pub(super) fn source_file(state: &EditorState, path: &str) -> Option<(PathBuf, String)> {
+pub(crate) fn source_file(state: &EditorState, path: &str) -> Option<(PathBuf, String)> {
     if path.chars().any(char::is_control) { return None; }
     let supplied = Path::new(path);
     if supplied.components().any(|part| matches!(part, Component::ParentDir) || matches!(part, Component::Normal(name) if name.to_string_lossy().contains(':'))) { return None; }
@@ -61,8 +61,8 @@ pub(crate) fn open_source_with(
         return;
     }
     let label = if location.col == 0 { format!("{relative}:{line} (col ?)") } else { format!("{relative}:{line}:{col}") };
-    state.clipboard_text = label.clone();
     let copied = copy(&label);
+    if copied { state.clipboard_text = label.clone(); }
     let result = fallback(&path);
     let copy_status = if copied { format!("copied {label}") } else { format!("source location {label}; system clipboard unavailable") };
     state.status_message = if result {

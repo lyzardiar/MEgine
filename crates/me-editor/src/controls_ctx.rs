@@ -294,6 +294,10 @@ pub(crate) fn sync_focus_panel_from_tab(state: &mut EditorState, tab_id: &str) {
         crate::state::input_actions_editor::ID => FocusPanel::InputActions,
         _ => state.focus_panel,
     };
+    if tab_id != "console" && state.focused_input == crate::state::FocusedInput::ConsoleSearch {
+        state.focused_input = crate::state::FocusedInput::None;
+        state.ime_preedit.clear();
+    }
 }
 
 pub(crate) fn apply_timeline_key_drag(

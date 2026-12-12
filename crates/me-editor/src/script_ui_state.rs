@@ -167,8 +167,14 @@ pub(crate) fn reload_for_slot(state: &EditorState, key: SlotKey) -> Option<&Scri
     state.script_ui.reload.iter().rev().find(|receipt| receipt.slots.iter().any(|slot| (slot.slot.entity, slot.slot.slot_id) == key))
 }
 
+pub(crate) fn retryable_reload(receipt: &ScriptReloadReceipt) -> bool {
+    matches!(&receipt.state, ScriptReloadState::Rejected(failure) if failure.stage != ScriptReloadStage::SharedGlobal)
+}
+
 pub(crate) fn reload_retry_available(state: &EditorState) -> bool {
-    state.is_playing && state.script_debug.paused.is_none() && state.script_ui.reload.iter().any(|receipt| matches!(receipt.state, ScriptReloadState::Rejected(_)))
+    state.is_playing && state.script_debug.paused.is_none()
+        && !state.script_ui.reload.iter().any(|receipt| matches!(receipt.state, ScriptReloadState::Pending(_)))
+        && state.script_ui.reload.iter().any(retryable_reload)
 }
 
 pub(crate) fn reload_retry(state: &mut EditorState, app: &mut App) {

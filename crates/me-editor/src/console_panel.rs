@@ -14,7 +14,7 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, Widg
 
 pub(crate) mod auto_clear;
 mod input;
-pub(crate) use input::{context_menu, focused, key, reset_scroll, scroll_list, select_row, view_command};
+pub(crate) use input::{context_menu, reconcile_dock_focus, focused, key, reset_scroll, scroll_list, select_row, view_command};
 #[cfg(test)]
 mod tests;
 
@@ -59,7 +59,12 @@ pub(crate) struct Lookup {
 
 impl Lookup {
     pub(crate) fn evict_first(&mut self) {
-        self.previous = self.previous.and_then(|index| index.checked_sub(1));
+        if let Some(index) = self.previous {
+            self.previous = index.checked_sub(1);
+            if self.previous.is_none() {
+                self.detail_scroll = 0;
+            }
+        }
         if self.target == Some(0) { self.label = "Located message has left Console history"; }
         self.target = self.target.and_then(|index| index.checked_sub(1));
     }
@@ -191,7 +196,7 @@ fn reload_status(tree: &mut UiTree, state: &EditorState, body: UiNodeId, w: f32)
         else if let Some(receipt) = rejected {
             if matches!(&receipt.state, ScriptReloadState::Rejected(failure) if failure.stage == ScriptReloadStage::SharedGlobal) { pk::WARN } else { pk::ERR }
         } else { pk::OK };
-    let can_retry = script_ui::reload_retry_available(state);
+    let can_retry = rejected.is_some_and(script_ui::retryable_reload) && script_ui::reload_retry_available(state);
     let height = 24.0;
     let row = kit::row(tree, "ConsoleScriptReload", height, 4.0, [6.0; 2]);
     let status = kit::text_grow(tree, "ConsoleScriptReload::state", &label, 11.0, color, FontKind::SansSemibold);

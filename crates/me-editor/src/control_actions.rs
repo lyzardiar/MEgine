@@ -553,6 +553,7 @@ pub(crate) fn close_floating(state: &mut EditorState, wid: u64) -> bool {
     {
         state.focus_panel = if state.dock.is_tab_active("game_view") { FocusPanel::Game } else { FocusPanel::Scene };
     }
+    crate::console_panel::reconcile_dock_focus(state);
     true
 }
 
@@ -586,6 +587,7 @@ fn handle_dock_widget_command(name: &str, state: &mut EditorState, app: &mut App
     let input_actions_was_open = closing && state.dock.is_tab_present(input_actions);
     let input_actions_was_active = closing && state.dock.is_tab_active(input_actions);
     let result = route_dock_widget_command(name, state);
+    if result { crate::console_panel::reconcile_dock_focus(state); }
     if palette_was_open && !state.dock.is_tab_present("tile_palette") { state.tile_brush.deactivate("Tile Palette closed"); }
     if input_actions_was_open && !state.dock.is_tab_present(input_actions)
         || input_actions_was_active && !state.dock.is_tab_active(input_actions)
@@ -594,6 +596,15 @@ fn handle_dock_widget_command(name: &str, state: &mut EditorState, app: &mut App
         if state.focus_panel == FocusPanel::InputActions { state.focus_panel = FocusPanel::Hierarchy; }
     }
     result
+}
+
+fn maximize_dock_tab(state: &mut EditorState, path: &str, idx: usize, tab: DockTab) {
+    let console_related = tab.id == "console" || state.focus_panel == FocusPanel::Console;
+    if console_related {
+        state.dock.activate_tab(path, idx);
+        crate::controls_ctx::sync_focus_panel_from_tab(state, &tab.id);
+    }
+    state.dock.toggle_maximize(tab);
 }
 
 fn route_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
@@ -609,7 +620,7 @@ fn route_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
     }
     if let Some((path, idx)) = parse_dock_tab_id(name, "DockMax_") {
         if let Some(tab) = state.dock.get_tab(&path, idx) {
-            state.dock.toggle_maximize(tab);
+            maximize_dock_tab(state, &path, idx, tab);
         }
         return true;
     }
@@ -649,10 +660,10 @@ fn route_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
     }
     match name {
         "DockCtx_Maximize" => {
-            if let Some((ref path, idx)) = state.context_dock_target
-                && let Some(tab) = state.dock.get_tab(path, idx)
+            if let Some((path, idx)) = state.context_dock_target.clone()
+                && let Some(tab) = state.dock.get_tab(&path, idx)
             {
-                state.dock.toggle_maximize(tab);
+                maximize_dock_tab(state, &path, idx, tab);
             } else {
                 state.toggle_maximize_focused_panel();
             }

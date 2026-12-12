@@ -208,6 +208,33 @@ fn hot_reload_feedback_tracks_active_generation_mapped_failure_and_retry() {
     let ScriptReloadState::Rejected(failure) = &mut shared.state else { panic!("Expected rejected receipt"); };
     failure.stage = ScriptReloadStage::SharedGlobal;
     assert!(script_ui::reload_label(&shared).contains("停止后重新 Play 生效"));
+    let console_status = |state: &EditorState| {
+        let mut tree = UiTree::new();
+        let root = console_panel::build_console_body(&mut tree, &App::new(), state, 419.0, 205.0);
+        tree.set_root(root);
+        tree.compute_layout(419.0, 205.0);
+        let label = tree.iter().find_map(|(_, node)| {
+            if node.name == "ConsoleScriptReload::state"
+                && let me_ui::WidgetKind::Label { text, .. } = &node.kind
+            {
+                return Some(text.clone());
+            }
+            None
+        });
+        (label, find_rect(&tree, script_ui::RELOAD_RETRY).is_some())
+    };
+    let mut superseding = shared.clone();
+    superseding.state = ScriptReloadState::Pending(me_script::ScriptReloadPendingReason::SourceChanged);
+    state.script_ui.reload.push(superseding);
+    let (label, retry) = console_status(&state);
+    assert!(label.unwrap().contains("waiting for newest revision"));
+    assert!(!retry && !script_ui::reload_retry_available(&state));
+    state.script_ui.reload.pop();
+    let previous = std::mem::replace(&mut state.script_ui.reload, vec![shared]);
+    let (label, retry) = console_status(&state);
+    assert!(label.unwrap().contains("停止后重新 Play 生效"));
+    assert!(!retry && !script_ui::reload_retry_available(&state));
+    state.script_ui.reload = previous;
     let queued = state.script_reload.pause_watch().unwrap().next_observation().unwrap();
     assert!(queued.observe(queued.capture()));
     state.script_debug.paused = Some(crate::script_debug_ui::PausedSite {
@@ -215,6 +242,7 @@ fn hot_reload_feedback_tracks_active_generation_mapped_failure_and_retry() {
     });
     assert!(script_ui::dap_reload_pending(&state));
     assert_eq!(crate::script_debug_ui::paused_height(&state, 419.0), 68.0);
+    assert_eq!(console_status(&state), (Some(script_ui::DAP_RELOAD_PENDING.to_owned()), false));
     assert!(!script_ui::reload_retry_available(&state));
     state.script_reload.stop();
     me_script::end_play_session(&mut app.world);

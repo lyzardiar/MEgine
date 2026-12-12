@@ -26,7 +26,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     }
     if script_ui::reload_retry_available(state) && scripts.slots.iter().any(|slot| {
         !state.script_ui.folded_slots.contains(&(entity, slot.slot_id))
-            && script_ui::reload_for_slot(state, (entity, slot.slot_id)).is_some_and(|receipt| matches!(receipt.state, ScriptReloadState::Rejected(_)))
+            && script_ui::reload_for_slot(state, (entity, slot.slot_id)).is_some_and(script_ui::retryable_reload)
     }) {
         button(tree, state, body, script_ui::RELOAD_RETRY, "Retry Hot Reload", None, None, true);
     }
