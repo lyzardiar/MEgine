@@ -244,3 +244,27 @@ fn prefab_locate_field_context_expires_when_undo_replaces_the_value() {
     e.state.redo(&mut e.app).unwrap();
     assert_eq!(e.app.world.get::<Camera3D>(e.member).unwrap().near, 0.41);
 }
+
+#[test]
+fn mesh_group_prefab_locate_expands_only_the_subsection_that_contains_the_field() {
+    let mut e = Editor::new();
+    let mesh = *e.app.world.get::<MeshRenderer>(e.member).unwrap();
+    e.edit("mesh.receive_shadows", &!mesh.receive_shadows);
+    e.edit("mesh.dynamic_occlusion", &!mesh.dynamic_occlusion);
+    let history = e.history();
+    for (field, control, group) in [
+        ("mesh.receive_shadows", "MrRecvShadowsToggle", "MrLightHdr"),
+        ("mesh.dynamic_occlusion", "MrDynOccToggle", "MrAdditionalHdr"),
+    ] {
+        e.state.fold_mesh = true;
+        e.state.fold_material = true;
+        e.state.canvas_fields_folded.extend(crate::mesh_inspector::RENDERER_GROUPS);
+        let tree = e.jump(field, control);
+        assert!(find_rect(&tree, control).is_some());
+        assert!(!e.state.fold_mesh && e.state.fold_material);
+        for other in crate::mesh_inspector::RENDERER_GROUPS {
+            assert_eq!(e.state.canvas_fields_folded.contains(other), group != other, "{field} / {other}");
+        }
+    }
+    assert_eq!(e.history(), history);
+}

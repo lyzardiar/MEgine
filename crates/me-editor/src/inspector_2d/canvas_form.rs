@@ -80,19 +80,7 @@ fn layout_size_source(source: me_ui_bridge::CanvasLayoutAxisSource) -> &'static 
     }
 }
 
-pub(super) fn fold(tree: &mut UiTree, state: &EditorState, body: UiNodeId, id: &str, title: &str, open: bool) -> bool {
-    let bar = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
-        direction: FlexDir::Row, height: Some(22.0), flex_shrink: 0.0, pad: Some([7.0, 0.0, 6.0, 0.0]),
-        align_items: Some(Align::Center), corner_radius: 1.0,
-        fill_color: if state.hovered == id { pk::INPUT_BORDER } else { pk::PRESSED }, ..Default::default()
-    });
-    let text = kit::text_grow(tree, format!("{id}::label"), title, 12.0, pk::HI, FontKind::SansSemibold);
-    let arrow = kit::icon(tree, format!("{id}::chevron"), if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }, 12.0, pk::TEXT);
-    tree.add_child(bar, text);
-    tree.add_child(bar, arrow);
-    tree.add_child(body, bar);
-    open
-}
+pub(super) use crate::insp_widgets::section_fold as fold;
 
 pub(super) fn rect(tree: &mut UiTree, state: &EditorState, body: UiNodeId, rect: &RectTransform) {
     let width = crate::insp_widgets::inspector_available_width(tree, body);

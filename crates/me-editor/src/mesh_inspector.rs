@@ -30,6 +30,20 @@ const PREVIEW_HDR_H: f32 = 28.0;
 const PREVIEW_VP_H: f32 = 148.0;
 const PREVIEW_FOOT_H: f32 = 22.0;
 
+const MATERIALS_GROUP: &str = "MrMatHdr";
+const LIGHTING_GROUP: &str = "MrLightHdr";
+const ADDITIONAL_GROUP: &str = "MrAdditionalHdr";
+pub(crate) const RENDERER_GROUPS: [&str; 3] = [MATERIALS_GROUP, LIGHTING_GROUP, ADDITIONAL_GROUP];
+
+pub(crate) fn reveal_renderer_group(state: &mut EditorState, field: &str) {
+    let group = match field {
+        "mesh.cast_shadows" | "mesh.receive_shadows" => LIGHTING_GROUP,
+        "mesh.dynamic_occlusion" => ADDITIONAL_GROUP,
+        _ => return,
+    };
+    state.canvas_fields_folded.remove(group);
+}
+
 pub fn resolve_mesh_meta(state: &EditorState, mesh_id: u32) -> Option<MeshMetadata> {
     state.mesh_registry_snapshot.iter().find(|meta| meta.mesh_id == mesh_id)
         .or_else(|| builtin_mesh_metadata(mesh_id)).cloned()
@@ -104,45 +118,51 @@ pub fn build_unity_mesh_sections(
     if open_mr {
         let sec = section_body(tree, "InspMeshRendererBody");
 
-        let mat_hdr = kit::text(tree, "MrMatHdr", "Materials", 11.0, pk::MUTED, FontKind::SansSemibold, None);
-        tree.add_child(sec, mat_hdr);
-        let mr_row = prop_row(tree, sec, "MrMatElem0", "Element 0");
-        let drop_id = crate::asset_db::typed_material::drop_name(e);
-        let mf = kit::text_grow(tree, drop_id, "Drop material", 11.5, pk::HI, FontKind::Sans);
-        tree.get_mut(mf).unwrap().accessible_label = Some("Drop a compatible .mmat.ron or .mmat file to apply material factors".into());
-        let save_btn = kit::text_btn(tree, state, "SaveMatAssetBtn", Some(ic::SAVE), "Save .mat", false, 22.0, true, false,
-            if state.is_playing { pk::MUTED } else { pk::PINK });
-        if state.is_playing { tree.get_mut(save_btn).unwrap().kind = WidgetKind::Panel; }
-        tree.add_child(mr_row, mf);
-        tree.add_child(mr_row, save_btn);
+        if crate::insp_widgets::section_fold(tree, state, sec, MATERIALS_GROUP, "Materials",
+            !state.canvas_fields_folded.contains(MATERIALS_GROUP)) {
+            let mr_row = prop_row(tree, sec, "MrMatElem0", "Element 0");
+            let drop_id = crate::asset_db::typed_material::drop_name(e);
+            let mf = kit::text_grow(tree, drop_id, "Drop material", 11.5, pk::HI, FontKind::Sans);
+            tree.get_mut(mf).unwrap().accessible_label = Some("Drop a compatible .mmat.ron or .mmat file to apply material factors".into());
+            let save_btn = kit::text_btn(tree, state, "SaveMatAssetBtn", Some(ic::SAVE), "Save .mat", false, 22.0, true, false,
+                if state.is_playing { pk::MUTED } else { pk::PINK });
+            if state.is_playing { tree.get_mut(save_btn).unwrap().kind = WidgetKind::Panel; }
+            tree.add_child(mr_row, mf);
+            tree.add_child(mr_row, save_btn);
+        }
 
-        let lt_hdr = kit::text(tree, "MrLightHdr", "Lighting & Shadows", 11.0, pk::MUTED, FontKind::SansSemibold, None);
-        tree.add_child(sec, lt_hdr);
-        let cs_row = prop_row(tree, sec, "CastShadowsRow", "Cast Shadows");
-        let cs_pick = picker_field(
-            tree,
-            state,
-            "ShadowModePickBtn",
-            None,
-            mr.cast_shadows.label(),
-            state.open_menu == OpenMenu::ShadowModePick,
-        );
-        tree.add_child(cs_row, cs_pick);
-        checkbox_row(tree, sec, "MrRecvShadowsToggle", "Receive Shadows", mr.receive_shadows);
-        let (_, occlusion) = crate::insp_widgets::property_rows(tree, sec, "MrDynOccRow", "Dynamic Occlusion", 20.0, 8.0);
-        let editable = crate::inspector_actions::components::blocked(state, app, e).is_empty();
-        let toggle = crate::insp_widgets::checkbox_control(tree, "MrDynOccToggle", mr.dynamic_occlusion, editable);
-        tree.get_mut(toggle).unwrap().accessible_label = Some("Allow opaque built-in meshes on dynamic objects to be culled behind solid cubes in Lit view".into());
-        tree.add_child(occlusion, toggle);
-
-        if let Some(wt) = app.world.get::<WorldTransform>(e) && let Some(meta) = &meta {
-            let (wc, ws) = compute_world_bounds(wt, meta.aabb_min, meta.aabb_max);
-            let wb_txt = format!(
-                "World AABB: C({:.2},{:.2},{:.2}) Sz({:.2},{:.2},{:.2})",
-                wc.x, wc.y, wc.z, ws.x, ws.y, ws.z
+        if crate::insp_widgets::section_fold(tree, state, sec, LIGHTING_GROUP, "Lighting & Shadows",
+            !state.canvas_fields_folded.contains(LIGHTING_GROUP)) {
+            let cs_row = prop_row(tree, sec, "CastShadowsRow", "Cast Shadows");
+            let cs_pick = picker_field(
+                tree,
+                state,
+                "ShadowModePickBtn",
+                None,
+                mr.cast_shadows.label(),
+                state.open_menu == OpenMenu::ShadowModePick,
             );
-            let wb = kit::text(tree, "MrWorldBounds", &wb_txt, 10.0, pk::MUTED, FontKind::Mono, None);
-            tree.add_child(sec, wb);
+            tree.add_child(cs_row, cs_pick);
+            checkbox_row(tree, sec, "MrRecvShadowsToggle", "Receive Shadows", mr.receive_shadows);
+        }
+
+        if crate::insp_widgets::section_fold(tree, state, sec, ADDITIONAL_GROUP, "Additional Settings",
+            !state.canvas_fields_folded.contains(ADDITIONAL_GROUP)) {
+            let (_, occlusion) = crate::insp_widgets::property_rows(tree, sec, "MrDynOccRow", "Dynamic Occlusion", 20.0, 8.0);
+            let editable = crate::inspector_actions::components::blocked(state, app, e).is_empty();
+            let toggle = crate::insp_widgets::checkbox_control(tree, "MrDynOccToggle", mr.dynamic_occlusion, editable);
+            tree.get_mut(toggle).unwrap().accessible_label = Some("Allow opaque built-in meshes on dynamic objects to be culled behind solid cubes in Lit view".into());
+            tree.add_child(occlusion, toggle);
+
+            if let Some(wt) = app.world.get::<WorldTransform>(e) && let Some(meta) = &meta {
+                let (wc, ws) = compute_world_bounds(wt, meta.aabb_min, meta.aabb_max);
+                let wb_txt = format!(
+                    "World AABB: C({:.2},{:.2},{:.2}) Sz({:.2},{:.2},{:.2})",
+                    wc.x, wc.y, wc.z, ws.x, ws.y, ws.z
+                );
+                let wb = kit::text(tree, "MrWorldBounds", &wb_txt, 10.0, pk::MUTED, FontKind::Mono, None);
+                tree.add_child(sec, wb);
+            }
         }
         tree.add_child(content, sec);
     }

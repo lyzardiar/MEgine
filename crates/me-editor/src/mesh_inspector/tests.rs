@@ -207,3 +207,66 @@ fn narrowpreview_modes_and_orbit_reset_dispatch_through_real_inspector_controls(
     assert!(!state.scene_dirty);
     assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 0);
 }
+
+#[test]
+fn mesh_group_headers_toggle_real_controls_and_bulk_fold_keeps_subgroups() {
+    use crate::{controls::EditorInputController, workspace::find_rect};
+    use me_ecs::LocalTransform;
+    use winit::event::{ElementState, MouseButton};
+
+    fn inspector(app: &App, state: &EditorState) -> UiTree {
+        let mut tree = UiTree::new();
+        let root = crate::inspector_panel::build_inspector(&mut tree, app, state, 230.0, 900.0);
+        tree.set_root(root);
+        tree.compute_layout(230.0, 900.0);
+        tree
+    }
+
+    fn click(id: &str, input: &mut EditorInputController, app: &mut App, state: &mut EditorState) {
+        let tree = inspector(app, state);
+        let r = find_rect(&tree, id).unwrap();
+        input.cursor_px = [r.x + r.width / 2.0, r.y + r.height / 2.0];
+        assert_eq!(crate::controls_ctx::hover_name(&tree, input.cursor_px[0], input.cursor_px[1]), id);
+        for phase in [ElementState::Pressed, ElementState::Released] {
+            input.handle_mouse_button(MouseButton::Left, phase, &tree, state, app, None);
+        }
+    }
+
+    let mut app = crate::build_editor_app(true);
+    let entity = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY,
+        MeshRenderer { mesh_id: 0, ..Default::default() })).id();
+    let mut state = EditorState::default();
+    state.select_entity(Some(entity), &app);
+    state.locked_entities.insert(entity.to_bits());
+    let mut input = EditorInputController::default();
+    let undo = app.world.resource::<TransactionLog>().undo_len();
+    let shows = |tree: &UiTree, id: &str| find_rect(tree, id).is_some();
+    let groups: [(&str, &[&str]); 3] = [
+        (MATERIALS_GROUP, &["SaveMatAssetBtn"]),
+        (LIGHTING_GROUP, &["ShadowModePickBtn", "MrRecvShadowsToggle"]),
+        (ADDITIONAL_GROUP, &["MrDynOccToggle", "MrWorldBounds"]),
+    ];
+    for (header, fields) in groups {
+        let tree = inspector(&app, &state);
+        assert!(fields.iter().all(|id| shows(&tree, id)), "{header}");
+        click(header, &mut input, &mut app, &mut state);
+        let tree = inspector(&app, &state);
+        assert!(shows(&tree, header));
+        assert!(fields.iter().all(|id| !shows(&tree, id)), "{header}");
+    }
+    click(LIGHTING_GROUP, &mut input, &mut app, &mut state);
+
+    for (command, folded) in [("CompCtx_CollapseAll", true), ("CompCtx_ExpandAll", false)] {
+        let tree = inspector(&app, &state);
+        assert!(shows(&tree, "CompMenu_MeshRenderer"));
+        assert!(handle_unity_command("CompMenu_MeshRenderer", &mut state, &mut app, None));
+        assert!(handle_unity_command(command, &mut state, &mut app, None));
+        assert_eq!(state.fold_mesh, folded);
+    }
+    let reopened = inspector(&app, &state);
+    assert!(shows(&reopened, "MrRecvShadowsToggle"));
+    assert!(!shows(&reopened, "SaveMatAssetBtn"));
+    assert!(!shows(&reopened, "MrDynOccToggle"));
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), undo);
+    assert!(!state.scene_dirty);
+}

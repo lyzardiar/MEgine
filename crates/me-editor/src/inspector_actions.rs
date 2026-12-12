@@ -190,6 +190,14 @@ pub fn handle_inspector_command(
         "Fold_Transform" => { state.fold_transform = !state.fold_transform; return true; }
         "Fold_MeshFilter" => { state.fold_mesh_filter = !state.fold_mesh_filter; return true; }
         "Fold_Mesh" => { state.fold_mesh = !state.fold_mesh; return true; }
+        id if let Some(group) = crate::mesh_inspector::RENDERER_GROUPS.into_iter().find(|group| *group == id) => {
+            if !state.fold_mesh && state.inspected_entity().is_some_and(|entity| app.world.get::<me_render::MeshRenderer>(entity).is_some())
+                && !state.canvas_fields_folded.remove(group)
+            {
+                state.canvas_fields_folded.insert(group);
+            }
+            return true;
+        }
         "Fold_Material" => { state.fold_material = !state.fold_material; return true; }
         "Fold_Light" | "Fold_SpotLight" => { state.fold_light = !state.fold_light; return true; }
         "Fold_DirLight" => { state.fold_directional_light = !state.fold_directional_light; return true; }

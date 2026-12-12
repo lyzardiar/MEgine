@@ -268,7 +268,10 @@ fn jump(state: &mut EditorState, app: &mut App, entity: Entity, key: &str) {
     if let Some(fold) = super::fields::destination_fold(key) {
         if fold == "Fold_Transform" { state.fold_transform = false; }
         else if fold == "Fold_MeshFilter" { state.fold_mesh_filter = false; }
-        else if fold == "Fold_Mesh" { state.fold_mesh = false; }
+        else if fold == "Fold_Mesh" {
+            state.fold_mesh = false;
+            crate::mesh_inspector::reveal_renderer_group(state, key);
+        }
         else if fold == "Fold_Material" { state.fold_material = false; }
         else if fold == "Fold_Camera" {
             state.fold_camera = false;
