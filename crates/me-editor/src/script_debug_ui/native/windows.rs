@@ -237,6 +237,10 @@ fn handle(msg: MSG, hwnd: HWND, input: &mut Input, tree: &UiTree, state: &mut Ed
             state.hovered = hover_name(tree, input.cursor[0], input.cursor[1]);
         }
         WM_LBUTTONUP | WM_CAPTURECHANGED | WM_KILLFOCUS => input.stop_drag(),
+        WM_RBUTTONDOWN => {
+            input.cursor = coordinates(msg.lParam);
+            console::paused_context(tree, state, input.cursor);
+        }
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             input.cursor = coordinates(msg.lParam);
             let name = hover_name(tree, input.cursor[0], input.cursor[1]);
@@ -291,10 +295,24 @@ fn keys(lparam: isize) -> (bool, bool, bool) {
 fn key_code(key: usize) -> Option<KeyCode> {
     Some(match key {
         0x08 => KeyCode::Backspace, 0x0D => KeyCode::Enter, 0x1B => KeyCode::Escape, 0x20 => KeyCode::Space, 0x2E => KeyCode::Delete,
+        0x21 => KeyCode::PageUp, 0x22 => KeyCode::PageDown, 0x23 => KeyCode::End, 0x24 => KeyCode::Home,
+        0x26 => KeyCode::ArrowUp, 0x28 => KeyCode::ArrowDown, 0x43 => KeyCode::KeyC, 0x46 => KeyCode::KeyF,
         0x4E => KeyCode::KeyN, 0x4F => KeyCode::KeyO, 0x50 => KeyCode::KeyP, 0x53 => KeyCode::KeyS, 0x56 => KeyCode::KeyV, 0x59 => KeyCode::KeyY, 0x5A => KeyCode::KeyZ,
         0x74 => KeyCode::F5, 0x79 => KeyCode::F10, 0x7A => KeyCode::F11,
         _ => return None,
     })
+}
+
+#[cfg(test)]
+#[test]
+fn paused_console_native_shortcut_keys() {
+    for (vk, key) in [
+        (0x43, KeyCode::KeyC), (0x46, KeyCode::KeyF), (0x56, KeyCode::KeyV),
+        (0x21, KeyCode::PageUp), (0x22, KeyCode::PageDown), (0x23, KeyCode::End),
+        (0x24, KeyCode::Home), (0x26, KeyCode::ArrowUp), (0x28, KeyCode::ArrowDown),
+    ] {
+        assert_eq!(key_code(vk), Some(key));
+    }
 }
 
 #[cfg(test)]

@@ -212,13 +212,17 @@ fn action_for_key(key: KeyCode, ctrl: bool, shift: bool, alt: bool) -> Option<De
 
 pub(crate) fn paused_key(state: &mut EditorState, key: Option<KeyCode>, text: Option<&str>, ctrl: bool, shift: bool, alt: bool, repeat: bool) {
     if !repeat && let Some(action) = key.and_then(|key| action_for_key(key, ctrl, shift, alt)) { state.script_debug.action = Some(action); return; }
-    if !repeat && !ctrl && !alt && shift && key == Some(KeyCode::Space) { state.toggle_maximize_focused_panel(); return; }
+    if ctrl && !alt && shift && key == Some(KeyCode::KeyC) {
+        if !repeat { paused_click(state, "Win_Console", false); }
+        return;
+    }
+    if key.is_some_and(|code| crate::console_panel::key(state, code, ctrl, shift, alt, repeat)) { return; }
+    if !repeat && !ctrl && !alt && shift && key == Some(KeyCode::Space) && state.focused_input == FocusedInput::None { state.toggle_maximize_focused_panel(); return; }
     if key == Some(KeyCode::Escape) { state.close_menus(); state.focused_input = FocusedInput::None; return; }
     if state.focused_input == FocusedInput::ConsoleSearch {
         match key {
-            Some(KeyCode::Backspace) => { state.console_search.pop(); }
-            Some(KeyCode::Enter) => state.focused_input = FocusedInput::None,
-            Some(KeyCode::KeyV) if ctrl && !alt => if let Some(text) = crate::inspector_panel::script_console::paste_text() { crate::keyboard::push_text(state, &text); },
+            Some(KeyCode::Backspace) => { state.console_search.pop(); crate::console_panel::reset_scroll(state); }
+            Some(KeyCode::Enter | KeyCode::NumpadEnter) => state.focused_input = FocusedInput::None,
             _ if !ctrl && !alt => if let Some(text) = text { crate::keyboard::push_text(state, text); },
             _ => {}
         }
@@ -234,6 +238,7 @@ pub(crate) fn guard_key(state: &mut EditorState, input: &crate::keyboard::Editor
 }
 
 pub(crate) fn paused_click(state: &mut EditorState, name: &str, alt: bool) {
+    if state.open_menu == OpenMenu::ConsoleContext { state.close_menus(); }
     if let Some(action) = action_for_click(name) {
         if action != DebugAction::Detach || state.script_debug.client().attached { state.script_debug.action = Some(action); }
         return;
@@ -242,9 +247,12 @@ pub(crate) fn paused_click(state: &mut EditorState, name: &str, alt: bool) {
     if console::jump_command(state, name, alt) || console::pause_click(state, name) { return; }
     if let Some((path, index)) = crate::control_actions::parse_dock_tab_id(name, "DockTab_") {
         state.close_menus();
+        state.focused_input = FocusedInput::None;
         state.dock.activate_tab(&path, index);
         if let Some(tab) = state.dock.get_tab(&path, index) { crate::controls_ctx::sync_focus_panel_from_tab(state, &tab.id); }
     } else if matches!(name, "StatusProblemsBtn" | "Win_Console") {
+        state.close_menus();
+        state.focused_input = FocusedInput::None;
         state.open_dock_panel("console", "Console", &["project", "profiler"]);
         state.focus_panel = FocusPanel::Console;
     } else if !name.starts_with("OpenMenu::") {
@@ -256,6 +264,7 @@ pub(crate) fn paused_click(state: &mut EditorState, name: &str, alt: bool) {
 pub(crate) fn guard_mouse(state: &mut EditorState, button: MouseButton, phase: ElementState, tree: &me_ui::UiTree, cursor: [f32; 2]) -> bool {
     if state.script_debug.paused.is_none() { return false; }
     if phase.is_pressed() && button == MouseButton::Left { paused_click(state, &crate::controls_ctx::hover_name(tree, cursor[0], cursor[1]), false); }
+    if phase.is_pressed() && button == MouseButton::Right { console::paused_context(tree, state, cursor); }
     true
 }
 

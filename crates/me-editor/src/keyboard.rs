@@ -63,7 +63,10 @@ pub fn push_text(state: &mut EditorState, s: &str) {
         }
         FocusedInput::AssetSearch => state.asset_search.push_str(s),
         FocusedInput::ProjectSearch => state.project_search.push_str(s),
-        FocusedInput::ConsoleSearch => state.console_search.push_str(s),
+        FocusedInput::ConsoleSearch => {
+            state.console_search.extend(s.chars().filter(|ch| !ch.is_control()));
+            crate::console_panel::reset_scroll(state);
+        }
         FocusedInput::FrameDebugSearch => state.tools.frame_dbg.insert_search(s),
         FocusedInput::FrameDebugGraphSearch => state.tools.frame_dbg.graph.insert_search(s),
         FocusedInput::None | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup => {}
@@ -337,6 +340,9 @@ impl EditorInputController {
             }
             if crate::inspector_2d_actions::handle_command(&id, state, app) || crate::inspector_actions::handle_inspector_command(&id, state, app, None) { return; }
         }
+        if pressed && let Some(code) = code && crate::console_panel::key(state, code, ctrl || modifiers.super_key, shift, alt, repeat) {
+            return;
+        }
         if pressed && !repeat && let Some(code) = code && self.handle_global_shortcut(code, state, app) {
             self.editor_shortcut_keys.insert(code);
             return;
@@ -399,7 +405,7 @@ impl EditorInputController {
                         FocusedInput::InspectorNumber | FocusedInput::InspectorCanvas => { state.numeric_draft.pop(); }
                         FocusedInput::AssetSearch => { state.asset_search.pop(); state.assets_scroll = 0.0; }
                         FocusedInput::ProjectSearch => { state.project_search.pop(); state.project_scroll = 0.0; }
-                        FocusedInput::ConsoleSearch => { state.console_search.pop(); }
+                        FocusedInput::ConsoleSearch => { state.console_search.pop(); crate::console_panel::reset_scroll(state); }
                         FocusedInput::None | FocusedInput::FrameDebugSearch | FocusedInput::FrameDebugGraphSearch | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup | FocusedInput::InspectorScript | FocusedInput::ScriptMenuSearch | FocusedInput::CameraFollowTargetSearch | FocusedInput::CameraStackSearch | FocusedInput::PhysicsBodySearch | FocusedInput::RenderTextureSearch => {}
                     }
                     crate::inspector_ik2d::preview_field(state, app);
@@ -428,6 +434,7 @@ impl EditorInputController {
                 let clean: String = text.chars().filter(|c| !c.is_control()).collect();
                 if !clean.is_empty() {
                     push_text(state, &clean);
+                    if state.focused_input == FocusedInput::ConsoleSearch { return; }
                     if state.focused_input == FocusedInput::HierarchySearch { return; }
                     crate::inspector_ik2d::preview_field(state, app);
                     state.hier_scroll = 0.0;

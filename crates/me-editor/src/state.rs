@@ -315,6 +315,8 @@ pub struct EditorState {
     pub console_show_info: bool,
     pub console_show_warn: bool,
     pub console_show_err: bool,
+    pub console_show_timestamp: bool,
+    pub(crate) console_page_rows: Cell<usize>,
     pub console_collapse: bool,
     pub console_clear_on_play: bool,
     pub console_error_pause: bool,
@@ -600,6 +602,8 @@ impl EditorState {
             console_show_info: true,
             console_show_warn: true,
             console_show_err: true,
+            console_show_timestamp: true,
+            console_page_rows: Cell::new(1),
             console_collapse: false,
             console_clear_on_play: false,
             console_error_pause: false,
@@ -782,7 +786,7 @@ impl EditorState {
 
     pub fn clear_console(&mut self) {
         self.console_logs.clear();
-        self.script_ui.console_detail_scroll = 0;
+        crate::console_panel::reset_scroll(self);
         self.console_selected = None;
         self.status_message = "Console cleared".into();
     }

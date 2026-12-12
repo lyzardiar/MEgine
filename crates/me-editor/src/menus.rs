@@ -164,7 +164,9 @@ pub fn attach_active_popover(
                 item("OpenUndoHistoryBtn", Some(ic::HISTORY), "Undo History...", ""),
                 MenuEntry::Separator,
                 item_ex("HierCutBtn", Some(ic::SCISSORS), "Cut", "Ctrl+X", has_sel, false),
-                item_ex("HierCopyBtn", Some(ic::COPY), "Copy", "Ctrl+C", has_sel, false),
+                if crate::console_panel::focused(state) {
+                    item_ex("ConsoleCopyMsgBtn", Some(ic::COPY), "Copy Message", "Ctrl+C", crate::console_panel::detail_entry(state).is_some(), false)
+                } else { item_ex("HierCopyBtn", Some(ic::COPY), "Copy", "Ctrl+C", has_sel, false) },
                 item_ex("HierPasteBtn", Some(ic::CLIPBOARD), "Paste", "Ctrl+V", has_clip, false),
                 item_ex("HierDupBtn", Some(ic::COPY_PLUS), "Duplicate", "Ctrl+D", has_sel, false),
                 item_ex("HierDelBtn", Some(ic::TRASH_2), "Delete", "Del", has_sel, false),

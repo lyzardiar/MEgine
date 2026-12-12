@@ -203,7 +203,10 @@ pub fn handle_unity_command(
         }
         "Win_Hierarchy" | "ToggleSidebarBtn" => state.open_dock_panel("hierarchy", "Hierarchy", &["scene_view"]),
         "Win_Project" => state.open_dock_panel("project", "Project", &["console", "profiler"]),
-        "Win_Console" | "StatusProblemsBtn" => state.open_dock_panel("console", "Console", &["project", "profiler"]),
+        "Win_Console" | "StatusProblemsBtn" => {
+            state.open_dock_panel("console", "Console", &["project", "profiler"]);
+            state.focus_panel = FocusPanel::Console;
+        }
         "Win_FrameDebugger" => state.open_frame_debugger(),
         "Win_Profiler" => state.open_dock_panel("profiler", "Profiler", &["console", "project"]),
         "Win_Timeline" => state.open_dock_panel("timeline", "Timeline", &["console", "project"]),
@@ -387,22 +390,16 @@ pub fn handle_unity_command(
         }
 
         // Console actions
-        "ConsoleCollapseBtn" => state.console_collapse = !state.console_collapse,
-        "ConsoleClearOnPlayBtn" => state.console_clear_on_play = !state.console_clear_on_play,
-        "ConsoleErrorPauseBtn" => state.console_error_pause = !state.console_error_pause,
-        "ConsoleFilter_Info" => { state.console_show_info = !state.console_show_info; state.console_scroll = 0.0; }
-        "ConsoleFilter_Warn" => { state.console_show_warn = !state.console_show_warn; state.console_scroll = 0.0; }
-        "ConsoleFilter_Err" => { state.console_show_err = !state.console_show_err; state.console_scroll = 0.0; }
-        "ConsoleCopyMsgBtn" | "ConsoleCopyFullBtn" => {
-            if let Some(entry) = state.console_selected.and_then(|i| state.console_logs.get(i)).or_else(|| state.console_logs.back()).cloned() {
-                state.clipboard_text = if name == "ConsoleCopyFullBtn" {
-                    format!("[{}] {}: {}", entry.time, entry.level, entry.message)
-                } else {
-                    entry.message
-                };
-                state.status_message = "Copied log entry to clipboard".into();
+        "ConsoleClearBtn" | "ConsoleClearOnPlayBtn" | "ConsoleErrorPauseBtn" => {
+            if state.script_debug.paused.is_some() { return true; }
+            state.focus_panel = FocusPanel::Console;
+            match name {
+                "ConsoleClearBtn" => state.clear_console(),
+                "ConsoleClearOnPlayBtn" => state.console_clear_on_play = !state.console_clear_on_play,
+                _ => state.console_error_pause = !state.console_error_pause,
             }
         }
+        id if id.starts_with("Console") && crate::console_panel::view_command(state, id) => {}
 
         // Hierarchy & GameObject actions (all 6 primitives, lights, audio, timeline, clipboard, prefab)
         "HierClearSearch" => crate::panels::hierarchy_search::clear(state),
@@ -545,6 +542,7 @@ fn route_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
         };
         let target_path = state.context_dock_target.as_ref().map(|(p, _)| p.clone()).unwrap_or_else(|| "r".into());
         state.dock.add_tab_to_group(&target_path, DockTab::new(panel_id, title, panel_id != "scene_view"));
+        if panel_id == "console" { state.focus_panel = FocusPanel::Console; }
         return true;
     }
     match name {
@@ -638,7 +636,6 @@ pub fn route_dynamic_click(
         }
         "ProjZoomList" => { state.project_zoom = ZOOM_MIN; return; }
         "ProjZoomGrid" => { state.project_zoom = 96.0; return; }
-        "ConsoleClearBtn" => { state.clear_console(); return; }
         "AgentNewChatBtn" => {
             let model = state.agent.sessions.active().model_id.clone();
             state.agent.sessions.new_session(model);

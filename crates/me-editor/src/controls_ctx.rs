@@ -209,11 +209,8 @@ pub(crate) fn dispatch_right_click(
         state.open_menu = OpenMenu::HierContext;
         return;
     }
-    if let Some(idx) = name.strip_prefix("ConsoleRow_").and_then(|s| s.parse::<usize>().ok()) {
-        state.focus_panel = FocusPanel::Console;
-        state.console_selected = crate::console_panel::display_record(state, idx);
-        state.script_ui.console_detail_scroll = 0;
-        state.open_menu = OpenMenu::ConsoleContext;
+    if name.starts_with("ConsoleRow_") {
+        crate::console_panel::context_menu(state, name, cursor_px);
         return;
     }
 
@@ -238,10 +235,7 @@ pub(crate) fn dispatch_right_click(
             if state.audio.deferred.is_some() { return; }
             state.open_menu = OpenMenu::HierContext;
         }
-        Some("ConsoleBody") => {
-            state.focus_panel = FocusPanel::Console;
-            state.open_menu = OpenMenu::ConsoleContext;
-        }
+        Some("ConsoleBody") => crate::console_panel::context_menu(state, name, cursor_px),
         Some("AnimatorCanvas") => {
             state.focus_panel = FocusPanel::Animator;
             state.open_menu = OpenMenu::AnimatorContext;
@@ -466,7 +460,7 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
         Some("Tl2dTracks") => state.anim2d.scroll = state.anim2d.scroll.min(crate::timeline_2d_actions::clip(state).map_or(0, |clip| clip.tracks.len() * 2)).saturating_add_signed((-lines).signum() as isize),
         Some("List_Shadow2dPolyVerts") => crate::lighting_2d_actions::scroll_vertices(state, app, step),
         Some("LightingScroll") => state.tools.light_scroll = (state.tools.light_scroll - step).clamp(0.0, state.tools.light_scroll_max.get()),
-        Some("ConsoleBody") => state.console_scroll = (state.console_scroll + lines * 3.0).clamp(0.0, state.console_logs.len() as f32),
+        Some("ConsoleBody") => crate::console_panel::scroll_list(state, lines),
         Some("FdTreeScroll") => { let fd = &state.tools.frame_dbg; fd.tree_scroll.set((fd.tree_scroll.get() - step).clamp(0.0, fd.tree_max.get())); }
         Some("FdStateScroll") => { let fd = &state.tools.frame_dbg; fd.details_scroll.set((fd.details_scroll.get() - step).clamp(0.0, fd.details_max.get())); }
         Some("FdPixelHistoryScroll") => { let history = &state.tools.frame_dbg.pixel_history; history.scroll.set((history.scroll.get() - step).clamp(0.0, history.scroll_max.get())); }

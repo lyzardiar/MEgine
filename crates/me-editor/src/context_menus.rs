@@ -6,7 +6,7 @@
 //! 3. `CompContext`: Reset, Copy Component, Paste Component Values, Remove Component, Expand/Collapse All
 //! 4. `SceneContext`: Hit selection header, Frame Selected, Move/Align to View, `Create Here ▸`, `Shading ▸`, Reset Camera
 //! 5. `DockTabContext`: Maximize (`Shift+Space`), Float Window, Close Tab, `Add Tab ▸` (10 panels), Lock, Save/Reset Layout
-//! 6. `ConsoleContext`: Copy Message, Copy With Timestamp, Clear Console.
+//! 6. `ConsoleContext`: Copy Message, Copy With Timestamp, Copy Stack, Show Timestamp, Clear Console.
 
 use crate::menu_engine::{item, item_ex, submenu, MenuEntry};
 use crate::state::{CompKind, EditorState};
@@ -271,12 +271,14 @@ pub fn build_dock_tab_context_menu(state: &EditorState) -> Vec<MenuEntry> {
 }
 
 pub fn build_console_context_menu(state: &EditorState) -> Vec<MenuEntry> {
-    let has_logs = !state.console_logs.is_empty();
+    let visible = crate::console_panel::detail_entry(state);
     vec![
-        item_ex("ConsoleCopyMsgBtn", Some(ic::COPY), "Copy Message", "", has_logs, false),
-        item_ex("ConsoleCopyFullBtn", Some(ic::CLIPBOARD), "Copy With Timestamp", "", has_logs, false),
+        item_ex("ConsoleCopyMsgBtn", Some(ic::COPY), "Copy Message", "Ctrl+C", visible.is_some(), false),
+        item_ex("ConsoleCopyFullBtn", Some(ic::CLIPBOARD), "Copy With Timestamp", "", visible.is_some(), false),
+        item_ex("ConsoleCopyStackBtn", Some(ic::COPY), "Copy Stack", "", visible.is_some_and(|entry| entry.origin.is_some()), false),
         MenuEntry::Separator,
-        item_ex("ConsoleClearBtn", Some(ic::TRASH_2), "Clear Console", "", has_logs, false),
+        item_ex("ConsoleTimestampBtn", None, "Show Timestamp", "", true, state.console_show_timestamp),
+        item_ex("ConsoleClearBtn", Some(ic::TRASH_2), "Clear Console", "", !state.console_logs.is_empty() && state.script_debug.paused.is_none(), false),
     ]
 }
 

@@ -12,6 +12,11 @@ use me_script::{ScriptReloadStage, ScriptReloadState};
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
+mod input;
+pub(crate) use input::{context_menu, focused, key, reset_scroll, scroll_list, select_row, view_command};
+#[cfg(test)]
+mod tests;
+
 const BAR_H: f32 = 32.0;
 const LOG_H: f32 = 24.0;
 
@@ -30,17 +35,30 @@ struct DisplayRow<'a> {
     count: usize,
 }
 
+fn same_source(a: &ConsoleEntry, b: &ConsoleEntry) -> bool {
+    match (&a.origin, &b.origin) {
+        (None, None) => true,
+        (Some(a), Some(b)) => a.script_path == b.script_path && a.entity_bits == b.entity_bits
+            && a.entity_stable_id == b.entity_stable_id && a.slot_id == b.slot_id && a.hook == b.hook
+            && a.line == b.line && a.col == b.col && a.source_location == b.source_location && a.stack_trace == b.stack_trace,
+        _ => false,
+    }
+}
+
 fn display_rows(state: &EditorState) -> Vec<DisplayRow<'_>> {
-    let query = state.console_search.trim().to_ascii_lowercase();
+    let query = state.console_search.trim().to_lowercase();
     let mut rows: Vec<DisplayRow<'_>> = Vec::new();
     for (index, entry) in state.console_logs.iter().enumerate() {
         let visible = match entry.level { "ERR" => state.console_show_err, "WARN" => state.console_show_warn, _ => state.console_show_info };
-        let matches = |text: &str| text.to_ascii_lowercase().contains(&query);
-        if !visible || !query.is_empty() && !matches(&entry.message) && !entry.origin.as_ref().is_some_and(|origin| matches(&origin.script_path) || origin.entity_name.as_deref().is_some_and(matches)) { continue; }
+        let matches = |text: &str| text.to_lowercase().contains(&query);
+        if !visible || !query.is_empty() && !matches(&entry.message) && !entry.origin.as_ref().is_some_and(|origin| {
+            matches(&origin.script_path) || origin.entity_name.as_deref().is_some_and(matches)
+                || origin.source_location.as_ref().is_some_and(|source| matches(&source.script_path))
+                || matches(&origin.hook) || matches(&origin.stack_trace)
+        }) { continue; }
         let selected = state.console_selected == Some(index);
         if state.console_collapse && let Some(existing) = rows.iter_mut().find(|row| {
-            let origin_key = |entry: &ConsoleEntry| entry.origin.as_ref().map(|origin| (origin.script_path.clone(), origin.slot_id));
-            row.entry.level == entry.level && row.entry.message == entry.message && origin_key(row.entry) == origin_key(entry)
+            row.entry.level == entry.level && row.entry.message == entry.message && same_source(row.entry, entry)
         }) {
             existing.count += 1;
             if selected || !existing.selected { existing.entry = entry; existing.index = index; existing.selected = selected; }
@@ -51,27 +69,42 @@ fn display_rows(state: &EditorState) -> Vec<DisplayRow<'_>> {
     rows
 }
 
-pub(crate) fn display_record(state: &EditorState, row: usize) -> Option<usize> { display_rows(state).get(row).map(|row| row.index) }
-
 pub(crate) fn reveal_record(state: &mut EditorState, index: Option<usize>) {
     state.console_selected = index;
+    state.script_ui.console_detail_scroll = 0;
     let rows = display_rows(state);
-    state.console_scroll = rows.iter().position(|row| row.selected).map_or(0.0, |position| (rows.len() - 1 - position) as f32);
+    state.console_scroll = rows.iter().position(|row| row.selected).map_or(0.0, |position| {
+        (rows.len() - 1 - position).min(rows.len().saturating_sub(state.console_page_rows.get())) as f32
+    });
+}
+
+fn detail_row<'a, 'b>(rows: &'a [DisplayRow<'b>]) -> Option<&'a DisplayRow<'b>> {
+    rows.iter().find(|row| row.selected).or_else(|| rows.last())
 }
 
 pub(crate) fn detail_entry(state: &EditorState) -> Option<&ConsoleEntry> {
-    let rows = display_rows(state);
-    rows.iter().find(|row| row.selected).or_else(|| rows.last()).map(|row| row.entry)
+    detail_row(&display_rows(state)).map(|row| row.entry)
+}
+
+fn source_label(origin: &me_script::ScriptLogOrigin) -> String {
+    let (path, line, col) = match &origin.source_location {
+        Some(source) => (&source.script_path, Some(source.line), Some(source.col)),
+        None => (&origin.script_path, origin.line, origin.col),
+    };
+    match (line, col) {
+        (Some(line), Some(col)) if col > 0 => format!("{path}:{line}:{col}"),
+        (Some(line), _) => format!("{path}:{line}"),
+        _ => path.clone(),
+    }
 }
 
 pub(crate) fn detail_text(entry: &ConsoleEntry) -> String {
     let Some(origin) = &entry.origin else { return entry.message.clone() };
-    let path = origin.source_location.as_ref().map_or(origin.script_path.as_str(), |location| location.script_path.as_str());
-    let location = origin.line.zip(origin.col).map_or_else(|| path.to_owned(), |(line, col)| format!("{path}:{line}:{col}"));
-    format!("{}\n{} · {}\n{}", entry.message, location, origin.hook, origin.stack_trace)
+    format!("{}\n{} · {}\n{}", entry.message, source_label(origin), origin.hook, origin.stack_trace)
 }
 
 pub(crate) fn scroll_detail(state: &mut EditorState, lines: f32) {
+    if lines == 0.0 { return; }
     let count = detail_entry(state).map_or(0, |entry| script_debug_ui::stack_count(entry).unwrap_or_else(|| detail_text(entry).lines().count()));
     state.script_ui.console_detail_scroll = state.script_ui.console_detail_scroll.saturating_add_signed((-lines).signum() as isize).min(count.saturating_sub(1));
 }
@@ -126,19 +159,22 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
     let gap = if compact { 2.0 } else { 5.0 };
     let pad = if compact { 4.0 } else { 10.0 };
     let actions = [
-        ("ConsoleClearBtn", "Clear", false),
-        ("ConsoleCollapseBtn", if compact { "Col" } else { "Collapse" }, state.console_collapse),
-        ("ConsoleClearOnPlayBtn", if compact { "ClrPlay" } else { "Clear on Play" }, state.console_clear_on_play),
-        ("ConsoleErrorPauseBtn", if compact { "ErrPause" } else { "Error Pause" }, state.console_error_pause),
+        ("ConsoleClearBtn", "Clear", ic::TRASH_2, false),
+        ("ConsoleCollapseBtn", "Collapse", ic::COPY_MINUS, state.console_collapse),
+        ("ConsoleClearOnPlayBtn", "Clear on Play", ic::PLAY, state.console_clear_on_play),
+        ("ConsoleErrorPauseBtn", "Error Pause", ic::PAUSE, state.console_error_pause),
     ];
     let filters = [
         ("ConsoleFilter_Info", ic::INFO, pk::INFO, n_info, state.console_show_info),
         ("ConsoleFilter_Warn", ic::TRIANGLE_ALERT, pk::WARN, n_warn, state.console_show_warn),
         ("ConsoleFilter_Err", ic::CIRCLE_X, pk::ERR, n_err, state.console_show_err),
     ];
-    let filter_width = |label: &str| (if compact { 22.0 } else { 30.0 }) + kit::measure(label, 12.0, FontKind::Sans);
-    let actions_w: f32 = actions.iter().map(|(_, label, _)| 18.0 + kit::measure(label, 12.0, FontKind::Sans)).sum();
+    let filter_width = |label: &str| (if compact { 27.0 } else { 35.0 }) + kit::measure(label, 12.0, FontKind::Sans);
+    let actions_w: f32 = actions.iter().map(|(_, label, _, _)| kit::text_btn_width(label, false, false)).sum();
+    let icon_actions = actions_w + 3.0 * gap + 2.0 * pad > w;
     let filters_w: f32 = filters.iter().map(|(_, _, _, count, _)| filter_width(&count.to_string())).sum();
+    let icon_filters = filters_w + 72.0 + 4.0 * gap + 2.0 * pad > w;
+    let filters_w = if icon_filters { 3.0 * 22.0 } else { filters_w };
     let search_w = if compact { 100.0 } else { (w * 0.22).clamp(100.0, 260.0) };
     let stacked = actions_w + search_w + filters_w + 8.0 * gap + 2.0 * pad > w;
     let bar_h = if stacked { 2.0 * BAR_H } else { BAR_H };
@@ -146,8 +182,12 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
         height: Some(bar_h), flex_shrink: 0.0, ..Default::default() });
     let actions_row = kit::row(tree, "ConsoleToolbar::actions", BAR_H, gap, [pad; 2]);
     tree.add_child(toolbar, actions_row);
-    for (id, label, active) in actions {
-        let button = kit::text_btn(tree, state, id, None, label, false, 22.0, true, active, if active { pk::PINK } else { pk::TEXT });
+    for (id, label, icon, active) in actions {
+        let locked = state.script_debug.paused.is_some() && id != "ConsoleCollapseBtn";
+        let color = if locked { pk::DIM } else if active { pk::PINK } else { pk::TEXT };
+        let button = if icon_actions { kit::icon_btn(tree, state, id, icon, 24.0, 14.0, active, color) }
+            else { kit::text_btn(tree, state, id, None, label, false, 22.0, true, active, color) };
+        tree.get_mut(button).unwrap().accessible_label = Some(label.into());
         tree.add_child(actions_row, button);
     }
 
@@ -156,21 +196,27 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
         tree.add_child(toolbar, row);
         row
     } else { actions_row };
+    let search_w = search_w.min((w - filters_w - 4.0 * gap - 2.0 * pad).max(20.0));
     let wrap = tree.spawn(
         "ConsoleSearchWrap",
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Row, width: Some(search_w.min((w - filters_w - 4.0 * gap - 2.0 * pad).max(20.0))),
-            height: Some(22.0), flex_shrink: 0.0, ..Default::default() },
+        UiStyle { direction: FlexDir::Row, width: Some(search_w), height: Some(24.0), flex_shrink: 0.0, ..Default::default() },
     );
     let search = kit::search_box(tree, "ConsoleSearchInput", &state.console_search, "Filter", state.focused_input == FocusedInput::ConsoleSearch, &state.ime_preedit);
+    tree.get_mut(search).unwrap().accessible_label = Some("Filter messages, entities and script stacks (Ctrl+F)".into());
     tree.add_child(wrap, search);
+    if !state.console_search.is_empty() && search_w >= 60.0 {
+        let clear = kit::icon_btn(tree, state, "ConsoleClearSearchBtn", ic::X, 24.0, 14.0, false, pk::TEXT);
+        tree.get_mut(clear).unwrap().accessible_label = Some("Clear Console filter (Esc)".into());
+        tree.add_child(wrap, clear);
+    }
     tree.add_child(filters_row, wrap);
     let spacer = kit::spacer(tree, "ConsoleToolbar::sp");
     tree.add_child(filters_row, spacer);
 
     for (id, glyph, color, n, on) in filters {
         let label = n.to_string();
-        let bw = filter_width(&label);
+        let bw = if icon_filters { 22.0 } else { filter_width(&label) };
         let b = tree.spawn(
             id,
             WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
@@ -189,10 +235,14 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
                 ..Default::default()
             },
         );
+        let level = id.strip_prefix("ConsoleFilter_").unwrap_or(id);
+        tree.get_mut(b).unwrap().accessible_label = Some(format!("{level} ({n})"));
         let i = kit::icon(tree, format!("{id}::ic"), glyph, 13.0, if on { color } else { pk::DIM });
         tree.add_child(b, i);
-        let t = kit::text(tree, format!("{id}::n"), &label, 12.0, if on { pk::HI } else { pk::DIM }, FontKind::Sans, None);
-        tree.add_child(b, t);
+        if !icon_filters {
+            let t = kit::text(tree, format!("{id}::n"), &label, 12.0, if on { pk::HI } else { pk::DIM }, FontKind::Sans, None);
+            tree.add_child(b, t);
+        }
         tree.add_child(filters_row, b);
     }
     tree.add_child(body, toolbar);
@@ -202,10 +252,12 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
 
     let rows = display_rows(state);
 
-    let show_detail = h > 140.0;
-    let detail_h = if h > 180.0 { 96.0 } else if show_detail { 62.0 } else { 0.0 };
+    let available = h - bar_h - reload_h - 2.0 - LOG_H;
+    let show_detail = h > 140.0 && available >= 62.0;
+    let detail_h = if h > 180.0 && available >= 96.0 { 96.0 } else if show_detail { 62.0 } else { 0.0 };
     let list_h = (h - bar_h - reload_h - 1.0 - detail_h - if show_detail { 1.0 } else { 0.0 }).max(24.0);
     let visible = (list_h / LOG_H).floor().max(1.0) as usize;
+    state.console_page_rows.set(visible);
     let from_bottom = (state.console_scroll.max(0.0) as usize).min(rows.len().saturating_sub(visible));
     let end = rows.len() - from_bottom;
     let start = end.saturating_sub(visible);
@@ -248,9 +300,12 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
         let (g, c) = level_icon(dr.entry.level);
         let i = kit::icon(tree, format!("{id}::ic"), g, 13.0, c);
         tree.add_child(r, i);
-        let t = kit::text(tree, format!("{id}::t"), &dr.entry.time, 11.5, pk::MUTED, FontKind::Mono, None);
-        tree.add_child(r, t);
-        let m = kit::text_grow(tree, format!("{id}::m"), &dr.entry.message, 12.5, if selected { pk::WHITE } else { pk::TEXT }, FontKind::Sans);
+        if state.console_show_timestamp {
+            let t = kit::text(tree, format!("{id}::t"), &dr.entry.time, 11.5, pk::MUTED, FontKind::Mono, None);
+            tree.add_child(r, t);
+        }
+        let first_line = dr.entry.message.lines().next().unwrap_or_default();
+        let m = kit::text_grow(tree, format!("{id}::m"), first_line, 12.5, if selected { pk::WHITE } else { pk::TEXT }, FontKind::Sans);
         tree.add_child(r, m);
         if state.console_collapse && dr.count > 1 {
             let cnt = format!("x{}", dr.count);
@@ -275,7 +330,8 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
         tree.add_child(list, r);
     }
     if rows.is_empty() {
-        let t = kit::text(tree, "ConsoleList::empty", "No messages", 12.5, pk::MUTED, FontKind::Sans, None);
+        let hint = if state.console_logs.is_empty() { "No messages" } else { "No matching messages" };
+        let t = kit::text(tree, "ConsoleList::empty", hint, 12.5, pk::MUTED, FontKind::Sans, None);
         tree.set_style(t, UiStyle { pad: Some([12.0, 6.0, 0.0, 0.0]), ..tree.get(t).unwrap().style });
         tree.add_child(list, t);
     }
@@ -299,7 +355,7 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
                 ..Default::default()
             },
         );
-        let sel_row = rows.iter().find(|row| row.selected).or_else(|| rows.last());
+        let sel_row = detail_row(&rows);
         if let Some(dr) = sel_row {
             let (g, c) = level_icon(dr.entry.level);
             let hrow = kit::row(tree, "ConsoleDetail::hdr", 22.0, 4.0, [0.0; 2]);

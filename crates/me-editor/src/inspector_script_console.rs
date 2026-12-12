@@ -44,7 +44,6 @@ pub(crate) fn jump_to_console(state: &mut EditorState, app: &mut App, entity: En
     let record = state.console_logs.iter().rposition(|entry| entry.origin.as_ref().is_some_and(|origin| origin.entity() == Some(entity) && origin.slot_id == Some(slot)))
         .or_else(|| state.console_logs.iter().rposition(|entry| entry.origin.as_ref().is_some_and(|origin| Some(origin.script_path.as_str()) == script.as_deref())));
     crate::console_panel::reveal_record(state, record);
-    state.script_ui.console_detail_scroll = 0;
 }
 
 fn live_entity(app: &App, entry: &ConsoleEntry) -> Option<Entity> {
@@ -56,31 +55,26 @@ pub(crate) fn can_select(app: &App, entry: &ConsoleEntry) -> bool { live_entity(
 pub(crate) fn activate_origin(state: &mut EditorState, app: &mut App, entry: &ConsoleEntry) {
     let Some(origin) = &entry.origin else { return };
     if let Some(entity) = live_entity(app, entry) { reveal_entity(state, app, entity, origin.slot_id); }
-    else if origin.entity_bits.is_none() { assets::locate(state, &origin.script_path); }
+    else if origin.entity_bits.is_none() { assets::locate(state, source_path(origin)); }
+}
+
+pub(crate) fn source_path(origin: &me_script::ScriptLogOrigin) -> &str {
+    origin.source_location.as_ref().map_or(&origin.script_path, |source| &source.script_path)
 }
 
 pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str, double: bool) -> bool {
     if let Some(index) = id.strip_prefix("ConsoleRow_").and_then(|index| index.parse::<usize>().ok()) {
-        state.focus_panel = FocusPanel::Console;
-        state.console_selected = crate::console_panel::display_record(state, index);
-        state.script_ui.console_detail_scroll = 0;
+        if !crate::console_panel::select_row(state, index) { return true; }
         if double && let Some(entry) = state.console_selected.and_then(|record| state.console_logs.get(record)).cloned() { activate_origin(state, app, &entry); }
         return true;
     }
-    if !matches!(id, "ConsoleSelectOriginBtn" | "ConsoleLocateScriptBtn" | "ConsoleCopyStackBtn") { return false; }
+    if !matches!(id, "ConsoleSelectOriginBtn" | "ConsoleLocateScriptBtn") { return false; }
     let entry = crate::console_panel::detail_entry(state).cloned();
     let Some(entry) = entry else { return true };
     let Some(origin) = &entry.origin else { return true };
     match id {
         "ConsoleSelectOriginBtn" => if live_entity(app, &entry).is_some() { activate_origin(state, app, &entry); },
-        "ConsoleLocateScriptBtn" => assets::locate(state, origin.source_location.as_ref().map_or(&origin.script_path, |loc| &loc.script_path)),
-        "ConsoleCopyStackBtn" => {
-            let location = format!("{}:{}:{}", origin.script_path, origin.line.unwrap_or(0), origin.col.unwrap_or(0));
-            let text = format!("[{}] {} {}\n{} · slot {:?} · {} · frame {}\n{location}\n{}", entry.time, entry.level, entry.message, origin.entity_name.as_deref().unwrap_or("Module"), origin.slot_id, origin.hook, origin.frame, origin.stack_trace);
-            state.clipboard_text = text.clone();
-            if copy_clipboard(&text) { state.status_message = "Copied script stack to clipboard".into(); }
-            else { state.status_message = "System clipboard unavailable".into(); }
-        }
+        "ConsoleLocateScriptBtn" => assets::locate(state, source_path(origin)),
         _ => {}
     }
     true
