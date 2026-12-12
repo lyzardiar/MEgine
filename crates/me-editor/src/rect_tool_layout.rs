@@ -151,7 +151,7 @@ pub(crate) fn draw_position_hint(tree: &mut UiTree, parent: UiNodeId, viewport: 
     }
     let available_h = viewport.height - top_safe_y;
     let Some((first, second)) = position_hint_lines(name, viewport.width, viewport.height, available_h) else {
-        crate::workspace::show_layout_status(tree, full_position_hint(name));
+        state.rect_tool_status.replace(Some(full_position_hint(name)));
         return;
     };
     let (width, height) = if second.is_some() { (viewport.width - 16.0, 34.0) } else { (hint_width(&first) + 16.0, 20.0) };

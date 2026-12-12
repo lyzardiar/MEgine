@@ -233,6 +233,7 @@ pub(super) fn position(editor: &mut Verification, _: &Path) -> VerifyResult {
     for id in [BAR, TEXT, LINE] { assert!(find_named_rect(&tree, id).is_none(), "72px Scene with Timeline still displays {id}"); }
     assert!(label(&tree, "RectDrivenBanner").contains("Driven by 'HeaderRow'"), "Inspector lost its driven state during hint degradation");
     assert_eq!(label(&tree, "StatusMsg"), FULL, "StatusBar lost the driven operation during hint degradation");
+    assert_eq!(node(&tree, "StatusMsg").style.text_color, pk::WARN);
     editor.state.anim2d.exit_preview();
     editor.dimensions = WINDOWS[0];
     editor.state.apply_layout(EditorLayout::TwoByThree);
@@ -241,6 +242,8 @@ pub(super) fn position(editor: &mut Verification, _: &Path) -> VerifyResult {
     let tree = editor.tree();
     check_scene_tools(&tree, true, "72px wide Scene");
     assert!(find_named_rect(&tree, BAR).is_none(), "72px wide Scene with embedded tools still shows the hint");
+    editor.state.set_rect_tool(false);
+    assert_ne!(label(&editor.tree(), "StatusMsg"), FULL, "The driven hint must clear when Rect Tool is disabled");
     Ok(())
 }
 

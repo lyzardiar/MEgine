@@ -124,6 +124,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     tree.add_child(root, body);
 
     state.sorting_scene.status.borrow_mut().take();
+    state.rect_tool_status.borrow_mut().take();
     crate::sorting_group_gizmos::clear_view(state);
     state.lighting_game_tooltip.set(None);
     build_dock_area(&mut tree, body, app, state, [act_offset, TITLE_H], work_w, body_h);
@@ -474,13 +475,6 @@ fn build_title_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId {
     bar
 }
 
-pub(crate) fn show_layout_status(tree: &mut UiTree, message: String) {
-    let status = tree.iter().find_map(|(id, node)| (node.name == "StatusMsg").then_some(id));
-    let Some(status) = status.and_then(|id| tree.get_mut(id)) else { return };
-    if let WidgetKind::Label { text, .. } = &mut status.kind { *text = message; }
-    status.style.text_color = pk::WARN;
-}
-
 fn build_activity_bar(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNodeId {
     let bar = tree.spawn(
         "ActivityBar",
@@ -582,10 +576,15 @@ fn build_status_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -
     let brush_status = crate::skinning_3d::hover_status(state, app).or_else(|| crate::script_debug_ui::status_hover(state, w)).or_else(|| state.sorting_scene.status.borrow().clone()).or_else(|| state.tile_brush.status(app, state));
     let bone_path = crate::timeline_2d_bones::hover_status(state, &app.world);
     let prefab = crate::inspector_panel::prefab::hover_status(app, state);
-    let msg = kit::text_grow(tree, "StatusMsg", brush_status.as_deref().or(bone_path.as_deref()).or(prefab.as_deref()).unwrap_or(&state.status_message), 11.5, if state.status_message == crate::inspector_panel::prefab::TOP_LOCK { pk::WARN } else { pk::TEXT }, FontKind::Sans);
+    let rect_tool_status = state.rect_tool_status.borrow();
+    let message = rect_tool_status.as_deref().or(brush_status.as_deref()).or(bone_path.as_deref())
+        .or(prefab.as_deref()).unwrap_or(&state.status_message);
+    let warning = rect_tool_status.is_some() || state.status_message == crate::inspector_panel::prefab::TOP_LOCK;
+    let msg = kit::text_grow(tree, "StatusMsg", message, 11.5, if warning { pk::WARN } else { pk::TEXT }, FontKind::Sans);
     tree.add_child(bar, msg);
 
-    if let Some((message, rest)) = brush_status.as_deref().and_then(|status| status.split_once(" · Fallback → ")) {
+    if rect_tool_status.is_none()
+        && let Some((message, rest)) = brush_status.as_deref().and_then(|status| status.split_once(" · Fallback → ")) {
         if let Some(node) = tree.get_mut(msg) && let WidgetKind::Label { text, .. } = &mut node.kind { message.clone_into(text); }
         let (base, tail) = rest.split_once(" · ").map_or((rest, None), |(base, tail)| (base, Some(tail)));
         let label = kit::text(tree, "StatusMsg::tile_fallback", &format!("Fallback → {base}"), 11.5, pk::WARN, FontKind::Sans, None);

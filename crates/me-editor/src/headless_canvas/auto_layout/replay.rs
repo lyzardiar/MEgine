@@ -170,7 +170,9 @@ pub(super) fn reopen(editor: &mut Verification, output: &Path) -> VerifyResult {
     sync(editor, WIDE);
     expect_rect(editor, "SpacerFlex", [146., 34., 368., 32.]);
 
-    let legacy = load_scene_ron(Path::new(super::super::CANVAS_SAMPLE))?;
+    let legacy_path = Path::new(super::super::CANVAS_SAMPLE);
+    let legacy = load_scene_ron(legacy_path)
+        .map_err(|error| format!("Load legacy Canvas fixture {}: {error}", legacy_path.display()))?;
     assert!(legacy.entities.iter().all(|record| record.layout_group.is_none() && record.layout_element.is_none()));
     Ok(())
 }
