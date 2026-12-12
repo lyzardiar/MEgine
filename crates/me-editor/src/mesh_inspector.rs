@@ -4,7 +4,7 @@
 //!    `Additional Settings` (`Dynamic Occlusion` + live transformed `World Bounds`)
 //! 3. `Material (Shader)` foldout: Shader dropdown, `Base Map` + `Base Color`, `Metallic`, `Roughness`,
 //!    `Normal Map` + `Scale`, `Emission`, `UV Tiling` & `UV Offset`
-//! 4. Bottom `PREVIEW` drawer: `[Mesh | Material]` mode toggle + `[Lit | Wire | Norm | Reset]` + LMB 360° orbit
+//! 4. Bottom `PREVIEW` drawer: `[Mesh | Material]` mode toggle + `[Lit | Shaded wire | Wireframe | Normals | Albedo] + orbit reset` + LMB 360° orbit
 //!    + Unity footer status strip (`Vertices · Triangles · Submesh · VRAM · Bounds`).
 
 use crate::insp_widgets::{
@@ -26,9 +26,9 @@ use std::path::Path;
 #[path = "mesh_inspector/tests.rs"]
 mod tests;
 
-pub const PREVIEW_HDR_H: f32 = 28.0;
-pub const PREVIEW_VP_H: f32 = 148.0;
-pub const PREVIEW_FOOT_H: f32 = 22.0;
+const PREVIEW_HDR_H: f32 = 28.0;
+const PREVIEW_VP_H: f32 = 148.0;
+const PREVIEW_FOOT_H: f32 = 22.0;
 
 pub fn resolve_mesh_meta(state: &EditorState, mesh_id: u32) -> Option<MeshMetadata> {
     state.mesh_registry_snapshot.iter().find(|meta| meta.mesh_id == mesh_id)
@@ -277,103 +277,184 @@ pub fn build_mesh_telemetry_card(tree: &mut UiTree, id: &str, meta: Option<&Mesh
     card
 }
 
-/// Interactive Dual-Mode 3D `PREVIEW` drawer (`Mesh | Material`) at the bottom of the Inspector.
-pub fn attach_dual_preview_drawer(
+const PREVIEW_BUTTON_GAP: f32 = 3.0;
+const PREVIEW_PAD: f32 = 4.0;
+const PREVIEW_ICON: f32 = 24.0;
+const GEOMETRY_BUTTONS: [(&str, &str, PreviewMode); 2] = [
+    ("PreviewMode_Mesh", "Mesh", PreviewMode::Mesh),
+    ("PreviewMode_Mat", "Material", PreviewMode::Material),
+];
+const SHADING_BUTTONS: [(&str, &str, DebugViewMode); 5] = [
+    ("PrevShade_Lit", "Lit", DebugViewMode::Lit),
+    ("PrevShade_ShadedWire", "Shaded wire", DebugViewMode::ShadedWireframe),
+    ("PrevShade_Wire", "Wireframe", DebugViewMode::Wireframe),
+    ("PrevShade_Norm", "Normals", DebugViewMode::Normal),
+    ("PrevShade_Albedo", "Albedo", DebugViewMode::Albedo),
+];
+
+pub(crate) fn preview_shading(id: &str) -> Option<DebugViewMode> {
+    SHADING_BUTTONS.iter().find_map(|&(command, _, mode)| (id == command).then_some(mode))
+}
+
+fn preview_text_width(label: &str) -> f32 {
+    (kit::measure(label, 12.0, FontKind::Sans) + 10.0).ceil().max(PREVIEW_ICON)
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct PreviewDrawerLayout {
+    width: f32,
+    asset_model: bool,
+    expanded: bool,
+    stacked: bool,
+    title_visible: bool,
+    shade_rows: [usize; SHADING_BUTTONS.len()],
+    viewport_height: f32,
+}
+
+impl PreviewDrawerLayout {
+    pub(crate) fn new(state: &EditorState, width: f32, room: f32, asset_model: bool) -> Self {
+        let expanded = state.show_material_preview;
+        let inner = (width - 2.0 * PREVIEW_PAD).max(1.0);
+        let title_width = (kit::measure("Preview", 11.0, FontKind::SansSemibold) + 2.0).ceil();
+        let geometry_width: f32 = if asset_model { 0.0 } else {
+            GEOMETRY_BUTTONS.iter().map(|&(_, label, _)| preview_text_width(label) + PREVIEW_BUTTON_GAP).sum()
+        };
+        let top_width = if expanded { 2.0 * (PREVIEW_ICON + PREVIEW_BUTTON_GAP) + geometry_width } else {
+            PREVIEW_ICON + PREVIEW_BUTTON_GAP
+        };
+        let shade_width: f32 = SHADING_BUTTONS.iter().map(|&(_, label, _)| preview_text_width(label) + PREVIEW_BUTTON_GAP).sum();
+        let title_visible = top_width + title_width <= inner;
+        let stacked = expanded && top_width + title_width + shade_width + PREVIEW_BUTTON_GAP > inner;
+        let mut shade_rows = [0; SHADING_BUTTONS.len()];
+        if stacked {
+            let mut row = 1;
+            let mut row_width = 0.0;
+            for (index, &(_, label, _)) in SHADING_BUTTONS.iter().enumerate() {
+                let button = preview_text_width(label).min(inner);
+                if row_width > 0.0 && row_width + PREVIEW_BUTTON_GAP + button > inner {
+                    row += 1;
+                    row_width = 0.0;
+                }
+                shade_rows[index] = row;
+                row_width += if row_width > 0.0 { PREVIEW_BUTTON_GAP + button } else { button };
+            }
+        }
+
+        let header_height = (1 + shade_rows.last().copied().unwrap_or_default()) as f32 * PREVIEW_HDR_H + 1.0;
+        // Budget the preview after the header so a short Inspector keeps its controls in reach.
+        let viewport_height = if expanded { (room - header_height - PREVIEW_FOOT_H).clamp(0.0, PREVIEW_VP_H) } else { 0.0 };
+        Self { width, asset_model, expanded, stacked, title_visible, shade_rows, viewport_height }
+    }
+
+    pub(crate) fn height(self) -> f32 {
+        let headers = (1 + self.shade_rows.last().copied().unwrap_or_default()) as f32 * PREVIEW_HDR_H;
+        1.0 + headers + if self.viewport_height >= 1.0 { self.viewport_height + PREVIEW_FOOT_H } else { 0.0 }
+    }
+}
+
+fn preview_row(tree: &mut UiTree, name: impl Into<String>) -> UiNodeId {
+    let row = kit::row(tree, name, PREVIEW_HDR_H, PREVIEW_BUTTON_GAP, [PREVIEW_PAD; 2]);
+    tree.set_style(row, UiStyle { fill_color: pk::TITLE, ..tree.get(row).unwrap().style });
+    row
+}
+
+fn preview_button(
+    tree: &mut UiTree, state: &EditorState, row: UiNodeId, id: &str, label: &str,
+    width: f32, active: bool, group_color: [f32; 4],
+) -> UiNodeId {
+    let color = if active { group_color } else { pk::MUTED };
+    let button = crate::inspector_skinned_3d::button(tree, state, row, id, label, width, active, color);
+    tree.get_mut(button).unwrap().accessible_label = Some(label.into());
+    button
+}
+
+/// Interactive Mesh and Material preview at the bottom of the Inspector.
+pub(crate) fn attach_dual_preview_drawer(
     tree: &mut UiTree,
     outer: UiNodeId,
     state: &EditorState,
     meta: Option<&MeshMetadata>,
-    asset_model: bool,
-    w: f32,
+    layout: PreviewDrawerLayout,
 ) {
-    let pl = kit::hline(tree, "MatPreview::line");
-    tree.add_child(outer, pl);
+    let line = kit::hline(tree, "MatPreview::line");
+    tree.add_child(outer, line);
 
-    let bar = kit::row(tree, "PreviewHeaderBar", PREVIEW_HDR_H, if w < 420.0 { 3.0 } else { 4.0 }, if w < 420.0 { [4.0, 4.0] } else { [8.0, 8.0] });
-    tree.set_style(bar, UiStyle { fill_color: pk::TITLE, ..tree.get(bar).unwrap().style });
+    let bar = preview_row(tree, "PreviewHeaderBar");
     let fold = kit::icon_btn(
         tree,
         state,
         "ToggleMatPreviewBtn",
-        if state.show_material_preview { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT },
-        20.0,
+        if layout.expanded { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT },
+        PREVIEW_ICON,
         12.0,
         false,
         pk::TEXT,
     );
-    let title = kit::text(tree, "PreviewHeaderBar::lbl", "PREVIEW", 11.0, pk::HI, FontKind::SansSemibold, None);
+    tree.get_mut(fold).unwrap().accessible_label = Some(if layout.expanded { "Collapse preview" } else { "Expand preview" }.into());
     tree.add_child(bar, fold);
-    if w >= 420.0 { tree.add_child(bar, title); }
-
-    if state.show_material_preview {
-        let compact = w < 420.0;
-        let control_count = if asset_model { 4.0 } else { 6.0 };
-        let compact_width = ((w - 8.0 - 20.0 - control_count * 3.0) / control_count).clamp(1.0, 55.0);
-        if !asset_model {
-            for (id, short, label, active) in [
-                ("PreviewMode_Mesh", "Mesh", "Mesh", state.preview_mode == PreviewMode::Mesh),
-                ("PreviewMode_Mat", "Mat", "Material", state.preview_mode == PreviewMode::Material),
-            ] {
-                let color = if active { pk::PINK } else { pk::MUTED };
-                if compact {
-                    crate::inspector_skinned_3d::button(tree, state, bar, id, short, compact_width, active, color);
-                } else {
-                    let b = kit::text_btn(tree, state, id, None, label, false, 20.0, true, active, color);
-                    tree.add_child(bar, b);
-                }
-            }
-        }
-        if !compact {
-            let sp = kit::spacer(tree, "PreviewHeaderBar::sp");
-            tree.add_child(bar, sp);
-        }
-        for (id, short, label, active) in [
-            ("PrevShade_Lit", "Lit", "Lit", state.preview_debug == DebugViewMode::Lit),
-            ("PrevShade_Wire", "Wire", "Wire", matches!(state.preview_debug, DebugViewMode::Wireframe | DebugViewMode::ShadedWireframe)),
-            ("PrevShade_Norm", "Nrm", "Normals", state.preview_debug == DebugViewMode::Normal),
-            ("PrevShade_Albedo", "Alb", "Albedo", state.preview_debug == DebugViewMode::Albedo),
-        ] {
-            let color = if active { pk::INFO } else { pk::MUTED };
-            let b = if compact {
-                crate::inspector_skinned_3d::button(tree, state, bar, id, short, compact_width, active, color)
-            } else {
-                let b = kit::text_btn(tree, state, id, None, label, false, 20.0, false, active, color);
-                tree.add_child(bar, b);
-                b
-            };
-            tree.get_mut(b).unwrap().accessible_label = Some(label.into());
-        }
-        if !compact {
-            let rst = kit::icon_btn(tree, state, "PrevResetOrbitBtn", ic::ROTATE_CCW, 20.0, 11.5, false, pk::MUTED);
-            tree.add_child(bar, rst);
-        }
+    if layout.title_visible {
+        let title = kit::text(tree, "PreviewHeaderBar::lbl", "Preview", 11.0, pk::HI, FontKind::SansSemibold, None);
+        tree.add_child(bar, title);
     }
     tree.add_child(outer, bar);
+    if !layout.expanded { return; }
 
-    if state.show_material_preview {
-        let pvp = tree.spawn(
-            "MaterialPreviewViewport",
-            WidgetKind::ViewportSlot { view_id: 1, title: "Preview3D".into() },
-            UiStyle { width: Some(w), height: Some(PREVIEW_VP_H), corner_radius: 0.0, fill_color: pk::TITLE, flex_shrink: 0.0, ..Default::default() },
-        );
-        tree.add_child(outer, pvp);
-
-        let foot = kit::row(tree, "PreviewFooter", PREVIEW_FOOT_H, 6.0, [10.0, 10.0]);
-        tree.set_style(foot, UiStyle { fill_color: pk::TITLE, ..tree.get(foot).unwrap().style });
-        let sphere = !asset_model && state.preview_mode == PreviewMode::Material;
-        let displayed = if sphere { builtin_mesh_metadata(1) } else {
-            meta.filter(|meta| meta.mesh_id != me_scene::skinning_3d::UNRESOLVED_MESH)
-        };
-        let summary = displayed.map_or_else(
-            || "Mesh preview unavailable".to_owned(),
-            |meta| format!("{} │ {}v · {}t · {:.1} KiB",
-                if sphere { "Material sphere" } else { &meta.name },
-                meta.vertex_count, meta.triangle_count, meta.vram_bytes as f32 / 1024.0),
-        );
-        let ft = kit::text_grow(tree, "PreviewFooter::lbl", &summary, 10.0, pk::INFO, FontKind::Mono);
-        tree.add_child(foot, ft);
-        tree.add_child(outer, foot);
+    if !layout.asset_model {
+        let available = (layout.width - 2.0 * PREVIEW_PAD - 2.0 * PREVIEW_ICON - 3.0 * PREVIEW_BUTTON_GAP).max(2.0);
+        let compact_material = GEOMETRY_BUTTONS.iter().map(|&(_, label, _)| preview_text_width(label)).sum::<f32>() > available;
+        for (id, label, mode) in GEOMETRY_BUTTONS {
+            let caption = if compact_material && mode == PreviewMode::Material { "Mat" } else { label };
+            let width = preview_text_width(caption);
+            let button = preview_button(tree, state, bar, id, caption, width, state.preview_mode == mode, pk::PINK);
+            tree.get_mut(button).unwrap().accessible_label = Some(label.into());
+        }
     }
+    if layout.stacked {
+        let spacer = kit::spacer(tree, "PreviewHeaderBar::sp");
+        tree.add_child(bar, spacer);
+    }
+
+    let reset = kit::icon_btn(tree, state, "PrevResetOrbitBtn", ic::ROTATE_CCW, PREVIEW_ICON, 13.0, false, pk::TEXT);
+    tree.get_mut(reset).unwrap().accessible_label = Some("Reset preview orbit and zoom".into());
+    if layout.stacked { tree.add_child(bar, reset); }
+
+    let mut row = bar;
+    let mut row_index = 0;
+    for (&(id, label, mode), index) in SHADING_BUTTONS.iter().zip(layout.shade_rows) {
+        if index != row_index {
+            row_index = index;
+            row = preview_row(tree, format!("PreviewShadingBar_{index}"));
+            tree.add_child(outer, row);
+        }
+        let width = preview_text_width(label).min((layout.width - 2.0 * PREVIEW_PAD).max(1.0));
+        preview_button(tree, state, row, id, label, width, state.preview_debug == mode, pk::INFO);
+    }
+
+    if !layout.stacked { tree.add_child(bar, reset); }
+
+    if layout.viewport_height < 1.0 { return; }
+    let pvp = tree.spawn(
+        "MaterialPreviewViewport",
+        WidgetKind::ViewportSlot { view_id: 1, title: "Preview3D".into() },
+        UiStyle { width: Some(layout.width), height: Some(layout.viewport_height), corner_radius: 0.0, fill_color: pk::TITLE, flex_shrink: 0.0, ..Default::default() },
+    );
+    tree.add_child(outer, pvp);
+
+    let foot = kit::row(tree, "PreviewFooter", PREVIEW_FOOT_H, 6.0, [10.0, 10.0]);
+    tree.set_style(foot, UiStyle { fill_color: pk::TITLE, ..tree.get(foot).unwrap().style });
+    let sphere = !layout.asset_model && state.preview_mode == PreviewMode::Material;
+    let displayed = if sphere { builtin_mesh_metadata(1) } else {
+        meta.filter(|meta| meta.mesh_id != me_scene::skinning_3d::UNRESOLVED_MESH)
+    };
+    let summary = displayed.map_or_else(
+        || "Mesh preview unavailable".to_owned(),
+        |meta| format!("{} │ {}v · {}t · {:.1} KiB",
+            if sphere { "Material sphere" } else { &meta.name },
+            meta.vertex_count, meta.triangle_count, meta.vram_bytes as f32 / 1024.0),
+    );
+    let label = kit::text_grow(tree, "PreviewFooter::lbl", &summary, 10.0, pk::INFO, FontKind::Mono);
+    tree.add_child(foot, label);
+    tree.add_child(outer, foot);
 }
 
 /// Unity `Model Importer` Asset Inspector when a `.glb` / `.gltf` file is selected in `Project`.
@@ -385,12 +466,8 @@ pub fn build_glb_model_inspector(
     h: f32,
 ) -> UiNodeId {
     let meta = crate::inspector_skinned_3d::metadata(state, path);
-    let preview_h = if state.show_material_preview {
-        PREVIEW_HDR_H + PREVIEW_VP_H + PREVIEW_FOOT_H + 1.0
-    } else {
-        PREVIEW_HDR_H + 1.0
-    };
-    let scroll_h = (h - preview_h).max(80.0);
+    let preview = PreviewDrawerLayout::new(state, w, h - 80.0, true);
+    let scroll_h = (h - preview.height()).max(1.0);
 
     let outer = tree.spawn(
         "InspectorOuter",
@@ -419,7 +496,7 @@ pub fn build_glb_model_inspector(
 
     tree.add_child(body, content);
     tree.add_child(outer, body);
-    attach_dual_preview_drawer(tree, outer, state, meta.as_ref(), true, w);
+    attach_dual_preview_drawer(tree, outer, state, meta.as_ref(), preview);
     outer
 }
 

@@ -99,7 +99,8 @@ fn mesh_info_preview_footer_follows_the_actual_entity_material_sphere() {
     let mut tree = UiTree::new();
     let rect = tree.spawn("Inspector", WidgetKind::Panel, UiStyle { width: Some(200.0), ..Default::default() });
     let cube = resolve_mesh_meta(&state, 0).unwrap();
-    attach_dual_preview_drawer(&mut tree, rect, &state, Some(&cube), false, 200.0);
+    let preview = PreviewDrawerLayout::new(&state, 200.0, 360.0, false);
+    attach_dual_preview_drawer(&mut tree, rect, &state, Some(&cube), preview);
     tree.set_root(rect);
     tree.compute_layout(200.0, 360.0);
     for id in ["PreviewMode_Mesh", "PreviewMode_Mat", "PrevShade_Albedo"] {
@@ -110,4 +111,99 @@ fn mesh_info_preview_footer_follows_the_actual_entity_material_sphere() {
     let expected = format!("Material sphere │ {}v · {}t", sphere.vertex_count, sphere.triangle_count);
     assert!(tree.iter().any(|(_, node)| node.name == "PreviewFooter::lbl"
         && matches!(&node.kind, WidgetKind::Label { text, .. } if text.starts_with(&expected))));
+}
+
+#[test]
+fn narrowpreview_drawer_keeps_both_wire_modes_and_reset_inside_entity_and_importer_panes() {
+    let mut app = crate::build_editor_app(true);
+    let entity = app.world.spawn((me_ecs::LocalTransform::IDENTITY, MeshRenderer::default())).id();
+    let mut state = EditorState::default();
+    state.select_entity(Some(entity), &app);
+    state.show_material_preview = true;
+    for asset_model in [false, true] {
+        for (width, height) in [(144.0, 180.0), (180.0, 240.0), (200.0, 360.0), (300.0, 360.0), (560.0, 420.0)] {
+            let mut tree = UiTree::new();
+            let root = if asset_model {
+                build_glb_model_inspector(&mut tree, &state, std::path::Path::new("Preview.glb"), width, height)
+            } else {
+                crate::inspector_panel::build_inspector(&mut tree, &app, &state, width, height)
+            };
+            tree.set_root(root);
+            tree.compute_layout(width, height);
+            for (id, label) in [
+                ("PrevResetOrbitBtn", "Reset preview orbit and zoom"),
+                ("PrevShade_ShadedWire", "Shaded wire"),
+                ("PrevShade_Wire", "Wireframe"),
+                ("PrevShade_Lit", "Lit"),
+                ("PrevShade_Norm", "Normals"),
+                ("PrevShade_Albedo", "Albedo"),
+            ] {
+                let (_, node) = tree.iter().find(|(_, node)| node.name == id).unwrap();
+                let r = node.computed_rect;
+                assert!(r.width >= 24.0 && r.height >= 20.0, "{id} {asset_model} {width}: {r:?}");
+                assert!(r.x >= 0.0 && r.y >= 0.0 && r.x + r.width <= width + 0.01 && r.y + r.height <= height + 0.01, "{id} {asset_model} {width}: {r:?}");
+                assert_eq!(node.accessible_label.as_deref(), Some(label));
+                assert_eq!(crate::controls_ctx::hover_name(&tree, r.x + r.width / 2.0, r.y + r.height / 2.0), id);
+            }
+            let has = |id| crate::workspace::find_rect(&tree, id).is_some();
+            assert_eq!(has("PreviewMode_Mesh"), !asset_model);
+            assert_eq!(has("PreviewMode_Mat"), !asset_model);
+            if let Some(r) = crate::workspace::find_rect(&tree, "MaterialPreviewViewport") {
+                assert!(r.y + r.height <= height + 0.01);
+            }
+        }
+    }
+}
+
+#[test]
+fn narrowpreview_modes_and_orbit_reset_dispatch_through_real_inspector_controls() {
+    use crate::controls::EditorInputController;
+    use winit::event::{ElementState, MouseButton};
+
+    let mut app = crate::build_editor_app(true);
+    let entity = app.world.spawn((me_ecs::LocalTransform::IDENTITY, MeshRenderer::default())).id();
+    let mut state = EditorState::default();
+    state.select_entity(Some(entity), &app);
+    state.show_material_preview = true;
+    app.world.resource_mut::<me_render::ExtractedScene>().debug_mode = DebugViewMode::Albedo;
+    let mut input = EditorInputController::default();
+
+    fn click(input: &mut EditorInputController, state: &mut EditorState, app: &mut App, id: &str) {
+        let mut tree = UiTree::new();
+        let root = crate::inspector_panel::build_inspector(&mut tree, app, state, 200.0, 460.0);
+        tree.set_root(root);
+        tree.compute_layout(200.0, 460.0);
+        let r = crate::workspace::find_rect(&tree, id).unwrap();
+        input.cursor_px = [r.x + r.width / 2.0, r.y + r.height / 2.0];
+        assert_eq!(crate::controls_ctx::hover_name(&tree, input.cursor_px[0], input.cursor_px[1]), id);
+        for phase in [ElementState::Pressed, ElementState::Released] {
+            input.handle_mouse_button(MouseButton::Left, phase, &tree, state, app, None);
+        }
+    }
+
+    for (id, mode) in [
+        ("PrevShade_ShadedWire", DebugViewMode::ShadedWireframe),
+        ("PrevShade_Wire", DebugViewMode::Wireframe),
+        ("PrevShade_Wire", DebugViewMode::Wireframe),
+        ("PrevShade_ShadedWire", DebugViewMode::ShadedWireframe),
+    ] {
+        click(&mut input, &mut state, &mut app, id);
+        let preview = crate::viewport_scene::build_preview_scene(&app, &state, 1.0);
+        assert_eq!(preview.debug_mode, mode);
+        let mut tree = UiTree::new();
+        crate::inspector_panel::build_inspector(&mut tree, &app, &state, 200.0, 460.0);
+        for (wire, label) in [("PrevShade_ShadedWire", "PrevShade_ShadedWire::lbl"), ("PrevShade_Wire", "PrevShade_Wire::lbl")] {
+            let color = tree.iter().find(|(_, node)| node.name == label).unwrap().1.style.text_color;
+            assert_eq!(color, if wire == id { pk::INFO } else { pk::MUTED });
+        }
+        assert_eq!(app.world.resource::<me_render::ExtractedScene>().debug_mode, DebugViewMode::Albedo);
+    }
+    state.preview_yaw = -0.8;
+    state.preview_pitch = 0.5;
+    state.preview_zoom = 2.0;
+    click(&mut input, &mut state, &mut app, "PrevResetOrbitBtn");
+    assert_eq!([state.preview_yaw, state.preview_pitch, state.preview_zoom], [0.42, -0.22, 1.0]);
+    assert_eq!(state.preview_debug, DebugViewMode::ShadedWireframe);
+    assert!(!state.scene_dirty);
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 0);
 }

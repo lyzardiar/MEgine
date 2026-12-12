@@ -42,8 +42,7 @@ use crate::insp_widgets::{
 use crate::inspector_components::{build_asset_inspector, build_extended_components};
 use crate::kit;
 use crate::mesh_inspector::{
-    attach_dual_preview_drawer, build_unity_mesh_sections, resolve_mesh_meta, PREVIEW_FOOT_H,
-    PREVIEW_HDR_H, PREVIEW_VP_H,
+    PreviewDrawerLayout, attach_dual_preview_drawer, build_unity_mesh_sections, resolve_mesh_meta,
 };
 use crate::state::{layer_name, quat_to_euler_deg, EditorState, FocusedInput, OpenMenu};
 use crate::theme_ext::pk;
@@ -147,17 +146,6 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
 
     let sel = state.inspected_entity().filter(|e| app.world.get_entity(*e).is_ok());
     let mesh_comp = sel.and_then(|e| app.world.get::<MeshRenderer>(e).copied());
-    let preview_h = if mesh_comp.is_some() {
-        if state.show_material_preview {
-            PREVIEW_HDR_H + PREVIEW_VP_H + PREVIEW_FOOT_H + 1.0
-        } else {
-            PREVIEW_HDR_H + 1.0
-        }
-    } else {
-        0.0
-    };
-    let scroll_h = (h - preview_h).max(80.0);
-
     let outer = tree.spawn(
         "InspectorOuter",
         WidgetKind::Panel,
@@ -165,10 +153,12 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     );
 
     let lock_h = crate::script_debug_ui::inspector_lock(tree, outer, state, w);
+    let preview = mesh_comp.map(|_| PreviewDrawerLayout::new(state, w, h - lock_h - 80.0, false));
+    let scroll_h = (h - lock_h - preview.map_or(0.0, PreviewDrawerLayout::height)).max(1.0);
     let body = tree.spawn(
         "InspectorBody",
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Column, width: Some(w), height: Some((scroll_h - lock_h).max(1.0)), gap: 0.0, corner_radius: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default() },
+        UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(scroll_h), gap: 0.0, corner_radius: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
 
     let Some(e) = sel else {
@@ -443,9 +433,9 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     tree.add_child(body, content);
     tree.add_child(outer, body);
 
-    if let Some(ref mr) = mesh_comp {
+    if let (Some(mr), Some(preview)) = (mesh_comp, preview) {
         let meta = resolve_mesh_meta(state, mr.mesh_id);
-        attach_dual_preview_drawer(tree, outer, state, meta.as_ref(), false, w);
+        attach_dual_preview_drawer(tree, outer, state, meta.as_ref(), preview);
     }
     outer
 }

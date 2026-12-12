@@ -129,7 +129,8 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, asset: &LockedAsset,
     if let Some(path) = path {
         if crate::inspector_skinned_3d::is_model(path) {
             let meta = crate::inspector_skinned_3d::metadata(state, path);
-            crate::mesh_inspector::attach_dual_preview_drawer(tree, outer, state, meta.as_ref(), true, w);
+            let preview = crate::mesh_inspector::PreviewDrawerLayout::new(state, w, h - 92.0, true);
+            crate::mesh_inspector::attach_dual_preview_drawer(tree, outer, state, meta.as_ref(), preview);
         } else if crate::project_panel::thumbnails::supports_inspector(path) {
             static_preview::attach(tree, outer, state, path, w, h - 92.0);
         }
