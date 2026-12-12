@@ -254,6 +254,76 @@ fn standard_control_creation_scrollbar_menu_roundtrip() {
 }
 
 #[test]
+fn button_rejects_raw_image_in_category_search_and_dispatched_command() {
+    let mut editor = Editor::new();
+    editor.command("CreateUiRawImageBtn");
+    let owner = editor.selected();
+    let raw = editor.app.world.get::<me_scene::UiRawImage>(owner).unwrap().clone();
+    let rect = *editor.app.world.get::<RectTransform>(owner).unwrap();
+    let tx = editor.undo_len();
+    editor.state.scene_dirty = false;
+
+    editor.state.open_menu = crate::state::OpenMenu::Component;
+    let [_, ui, _] = crate::canvas_menus::component_entries(&editor.app, Some(owner), true, &editor.state);
+    let MenuEntry::Submenu { children, .. } = ui else { panic!("missing UI submenu"); };
+    let disabled = |entry: &MenuEntry| matches!(entry, MenuEntry::Item { id, enabled: false, shortcut, .. }
+        if id == "Add2D_Button" && shortcut.contains("Raw Image"));
+    assert!(children.iter().any(disabled));
+
+    editor.state.open_menu = crate::state::OpenMenu::AddComponent;
+    crate::component_search::reset(&mut editor.state);
+    assert!(crate::component_search::text(&mut editor.state, "Button"));
+    let entries = crate::menus::add_component_entries(&editor.state, &editor.app);
+    let (results, focus) = crate::component_search::presentation(&editor.state, entries, f32::MAX);
+    assert!(results.iter().any(disabled));
+    assert_ne!(focus.as_deref(), Some("Add2D_Button"));
+    crate::component_search::activate("Add2D_Button", &mut editor.state, &mut editor.app, None);
+
+    editor.state.close_menus();
+    let logs = editor.state.console_logs.len();
+    editor.command("Add2D_Button");
+    assert_eq!(editor.state.console_logs.len(), logs, "incompatible command reached a transaction");
+    assert_eq!(editor.undo_len(), tx);
+    assert!(!editor.state.scene_dirty);
+    assert_eq!(editor.app.world.get::<me_scene::UiRawImage>(owner), Some(&raw));
+    assert_eq!(editor.app.world.get::<RectTransform>(owner), Some(&rect));
+    assert!(editor.app.world.get::<UiImage>(owner).is_none());
+    assert!(editor.app.world.get::<me_scene::UiButton>(owner).is_none());
+}
+
+#[test]
+fn button_add_roundtrip_preserves_existing_image_and_undoes_only_new_dependencies() {
+    for existing in [false, true] {
+        let mut editor = Editor::new();
+        editor.state.spawn_gameobject("Button owner", None, &mut editor.app);
+        let owner = editor.selected();
+        let image = UiImage { color: [0.25, 0.5, 0.75, 1.0], raycast_target: false, ..Default::default() };
+        let rect = RectTransform { size_delta: [173.0, 51.0], ..Default::default() };
+        if existing { editor.app.world.entity_mut(owner).insert((image.clone(), rect)); }
+        let tx = editor.undo_len();
+        editor.command("Add2D_Button");
+        let expected_image = if existing { image } else { UiImage::default() };
+        let expected_rect = if existing { rect } else { RectTransform::default() };
+        assert_eq!(editor.undo_len(), tx + 1);
+        assert!(editor.app.world.get::<me_scene::UiButton>(owner).is_some());
+        assert_eq!(editor.app.world.get::<UiImage>(owner), Some(&expected_image));
+        assert_eq!(editor.app.world.get::<RectTransform>(owner), Some(&expected_rect));
+        assert_eq!(crate::inspector_2d_actions::button_add_reason(&editor.state, &editor.app, Some(owner)), "Already added");
+        editor.command("Add2D_Button");
+        assert_eq!(editor.undo_len(), tx + 1);
+
+        assert!(editor.state.undo(&mut editor.app).is_some());
+        assert!(editor.app.world.get::<me_scene::UiButton>(owner).is_none());
+        assert_eq!(editor.app.world.get::<UiImage>(owner), existing.then_some(&expected_image));
+        assert_eq!(editor.app.world.get::<RectTransform>(owner), existing.then_some(&expected_rect));
+        assert!(editor.state.redo(&mut editor.app).is_some());
+        assert!(editor.app.world.get::<me_scene::UiButton>(owner).is_some());
+        assert_eq!(editor.app.world.get::<UiImage>(owner), Some(&expected_image));
+        assert_eq!(editor.app.world.get::<RectTransform>(owner), Some(&expected_rect));
+    }
+}
+
+#[test]
 fn standard_control_creation_scrollbar_add_conflicts_match_menu() {
     let mut editor = Editor::new();
     editor.command("CreateUiCanvasBtn");

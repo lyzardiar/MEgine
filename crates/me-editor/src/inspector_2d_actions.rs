@@ -287,6 +287,15 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     false
 }
 
+pub(crate) fn button_add_reason(state: &EditorState, app: &App, entity: Option<Entity>) -> &'static str {
+    let Some(entity) = entity else { return "Select a GameObject"; };
+    let reason = crate::inspector_actions::components::blocked(state, app, entity);
+    if !reason.is_empty() { return reason; }
+    if app.world.get::<UiButton>(entity).is_some() { return "Already added"; }
+    if app.world.get::<me_scene::UiRawImage>(entity).is_some() { return "Button requires Image and conflicts with Raw Image"; }
+    crate::canvas_ops::scrollbar::mount_blocker(state, &app.world, entity, "Add2D_Button").unwrap_or("")
+}
+
 pub(crate) fn add_component(state: &mut EditorState, app: &mut App, entity: Entity, kind: &str) {
     if kind == "Navigation" { crate::canvas_nav_actions::add(state, app, entity); return; }
     let world = &app.world;
@@ -304,7 +313,7 @@ pub(crate) fn add_component(state: &mut EditorState, app: &mut App, entity: Enti
         "RawImage" if !state.is_playing && world.get::<UiImage>(entity).is_none() && world.get::<me_scene::UiRawImage>(entity).is_none() => edits.push(Edit::RawImage(Some(me_scene::UiRawImage::default()))),
         "Image" if world.get::<me_scene::UiRawImage>(entity).is_none() && world.get::<UiImage>(entity).is_none() => edits.push(Edit::Image(Some(UiImage::default()))),
         "Text" if world.get::<UiText>(entity).is_none() => edits.push(Edit::Text(Some(UiText::default()))),
-        "Button" if world.get::<UiButton>(entity).is_none() => {
+        "Button" if button_add_reason(state, app, Some(entity)).is_empty() => {
             if world.get::<UiImage>(entity).is_none() { edits.push(Edit::Image(Some(UiImage::default()))); }
             edits.push(Edit::Button(Some(UiButton::default())));
         }
