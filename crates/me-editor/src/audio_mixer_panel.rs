@@ -1,6 +1,6 @@
 //! Dockable mixer, shared with Project Settings.
 
-use crate::{audio_mixer_actions::builtin, kit, state::{EditorState, audio::importer_ui as ui}, theme_ext::pk};
+use crate::{audio_mixer_actions::{DraftTarget, builtin}, kit, state::{EditorState, audio::importer_ui as ui}, theme_ext::pk};
 use me_app::App;
 use me_audio::{AudioDeviceStatus, AudioEngine, MixerCurve};
 use me_project::audio_mixer::{MixerGroupDef, MixerGroupId, MixerSnapshotId, MAX_MIXER_SNAPSHOTS, SceneLoadMixerPolicy};
@@ -77,10 +77,15 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, width: f3
     if let Some(error) = mix.blocked() {
         let tint = if mix.corrupt() { pk::ERR } else { pk::WARN };
         ui::notice(tree, body, "MixerBlockedBanner", error, width, tint, me_ui::icons::lucide::TRIANGLE_ALERT);
-        button(tree, state, body, "MixerReload", "Reload After External Fix", width, pk::TEXT, !state.is_playing);
+        button(tree, state, body, "MixerReload", "Reload from Disk", width, pk::TEXT, !state.is_playing);
         if mix.corrupt() { button(tree, state, body, "MixerRecover", "Backup & Reset Default", width, pk::ERR, !state.is_playing); }
     } else if mix.legacy() {
         button(tree, state, body, "Btn_CreateAudioMixer", "+ Create AudioMixer.ron", width, pk::PINK, editable);
+    }
+    if mix.reload_confirm && !state.is_playing {
+        ui::wrapped_text(tree, body, "MixerReloadConfirm", "Reload from disk and discard unsaved mixer changes?", width, pk::WARN);
+        button(tree, state, body, "MixerConfirmReload", "Reload & Discard", width, pk::WARN, true);
+        button(tree, state, body, "MixerCancelReload", "Cancel", width, pk::TEXT, true);
     }
     if state.is_playing {
         ui::wrapped_text(tree, body, "MixerLivePlay", "● LIVE PLAY MIXER — Edits & transitions revert on Stop", width, pk::PINK);
@@ -149,9 +154,25 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, width: f3
         button(tree, state, body, "MixerConfirmDelete", "Delete Group", width, pk::ERR, editable);
         button(tree, state, body, "MixerCancelMenu", "Cancel", width, pk::TEXT, true);
     }
-    if let Some((field, value)) = &mix.draft {
-        ui::text(tree, body, field, &format!("{value}▏"), pk::INFO, false);
-        button(tree, state, body, "MixerCommitDraft", "Apply", width, pk::PINK, true);
+    if let Some((target, value)) = &mix.draft {
+        let field = match *target {
+            DraftTarget::Gain(id) => format!("MixerGainEdit_{}", id.0),
+            DraftTarget::GroupName(id) => {
+                if let Some(group) = mix.group(id) {
+                    ui::wrapped_text(tree, body, "MixerRenameTarget", &format!("Rename group {}", group.name), width, pk::TEXT);
+                }
+                "Inp_MixerGroupName".into()
+            }
+            DraftTarget::SnapshotName(id) => {
+                if let Some(snapshot) = mix.asset.snapshots.iter().find(|snapshot| snapshot.id == id) {
+                    ui::wrapped_text(tree, body, "MixerRenameTarget", &format!("Rename snapshot {}", snapshot.name), width, pk::TEXT);
+                }
+                "Inp_MixerSnapshotName".into()
+            }
+        };
+        ui::text(tree, body, &field, &format!("{value}▏"), pk::INFO, false);
+        let can_apply = if matches!(target, DraftTarget::Gain(_)) { mix.writable() || state.is_playing } else { editable };
+        button(tree, state, body, "MixerCommitDraft", "Apply", width, pk::PINK, can_apply);
     }
     root
 }

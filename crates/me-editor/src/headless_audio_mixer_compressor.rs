@@ -149,6 +149,12 @@ impl Editor {
         fs::write(&path, &future).map_err(err)?;
         require(self.command(SAVE).is_err() && self.state.mixer.dirty() && fs::read(&path).map_err(err)? == future.as_bytes(), "external archive was overwritten")?;
         self.command("MixerReload")?;
+        require(self.command("MixerConfirmReload").is_err() && self.state.mixer.dirty(), "failed Reload lost the dirty mixer")?;
+        fs::write(&path, &saved).map_err(err)?;
+        self.command("MixerReload")?;
+        self.command("MixerConfirmReload")?;
+        fs::write(&path, &future).map_err(err)?;
+        self.command("MixerReload")?;
         self.select_compressor_group(SFX)?;
         let locked = self.docked("audio_mixer", 200.0, 1400.0);
         expect(&locked, "MixerCompressorMode", "Read-only")?;

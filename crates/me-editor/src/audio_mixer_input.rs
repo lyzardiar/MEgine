@@ -1,6 +1,6 @@
 //! Pointer and keyboard entry points for mixer authoring.
 
-use crate::{audio_mixer_actions::{self as actions, builtin, group_id, snapshot_id}, audio_mixer_panel::{CURVES, DURATIONS}, keyboard::EditorKeyInput, state::{ActiveModal, EditorState, FocusPanel, SettingsCategory}};
+use crate::{audio_mixer_actions::{self as actions, DraftTarget, builtin, group_id, snapshot_id}, audio_mixer_panel::{CURVES, DURATIONS}, keyboard::EditorKeyInput, state::{ActiveModal, EditorState, FocusPanel, SettingsCategory}};
 use me_app::App;
 use me_audio::{AudioClipRef, AudioEngine, MixerCurve, MixerGroupRef, VoiceParams};
 use me_project::audio_mixer::{MixerGroupId, SceneLoadMixerPolicy};
@@ -70,6 +70,7 @@ pub(super) fn pointer_target(tree: &me_ui::UiTree, state: &mut EditorState, [x, 
 
 pub(super) fn mode_changed(state: &mut EditorState, playing: bool) {
     let mix = &mut state.mixer;
+    mix.reload_confirm = false;
     mix.clear_insert_drafts();
     if mix.focus.as_deref().is_some_and(|id| id.starts_with("MixerReverb")
         || id.starts_with("MixerCompressor") && (!mix.writable() || playing && matches!(id, compressor::ADD | compressor::REMOVE))
@@ -87,6 +88,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         _ => {}
     }
     if !is_control(name) { return false; }
+    if !matches!(name, "MixerReload" | "MixerConfirmReload" | "MixerCancelReload") { state.mixer.reload_confirm = false; }
     echo::finish_drag(&mut state.mixer, app, state.is_playing, true);
     state.focus_panel = FocusPanel::AudioMixer;
     let author_action = matches!(name, "MixerUndo" | "MixerRedo" | "Btn_SaveAudioMixer" | "Btn_CreateAudioMixer");
@@ -190,20 +192,21 @@ fn apply(name: &str, state: &mut EditorState, app: &mut App) -> Result<(), Strin
     if let Some(id) = name.strip_prefix("MixerGainEdit_").and_then(group_id) {
         if (playing || mix.writable()) && let Some(group) = mix.group(id) {
             let volume = if playing { app.world.get_non_send::<AudioEngine>().and_then(|audio| audio.mixer_group_volume(id)).unwrap_or(group.volume) } else { mix.values(group).0 };
-            mix.draft = Some((name.into(), format!("{volume:.2}")));
+            mix.draft = Some((DraftTarget::Gain(id), format!("{volume:.2}")));
         }
         return Ok(());
     }
     if name == "MixerCommitDraft" {
-        let Some((field, draft)) = mix.draft.clone() else { return Ok(()); };
-        if let Some(id) = field.strip_prefix("MixerGainEdit_").and_then(group_id) {
+        let Some((target, draft)) = mix.draft.clone() else { return Ok(()); };
+        if let DraftTarget::Gain(id) = target {
+            if !playing && !mix.writable() { return Ok(()); }
             let volume = draft.parse::<f32>().ok().filter(|value| value.is_finite() && (0.0..=2.0).contains(value)).ok_or("Gain must be between 0 and 2")?;
             mix.set_value(id, Some(volume), None, app, playing);
             mix.draft = None;
             return Ok(());
         }
         if !playing && mix.writable() {
-            let changed = mix.rename(field == "Inp_MixerSnapshotName", &draft)?;
+            let changed = mix.rename(target, &draft)?;
             mix.draft = None;
             if changed { mix.sync(app)?; }
         }
@@ -211,11 +214,27 @@ fn apply(name: &str, state: &mut EditorState, app: &mut App) -> Result<(), Strin
     }
     if playing { return Ok(()); }
     match name {
-        "MixerReload" | "MixerRecover" => {
+        "MixerCancelReload" => {
+            mix.reload_confirm = false;
+            mix.focus_control("MixerReload");
+            return Ok(());
+        }
+        "MixerReload" if mix.dirty() || mix.draft.is_some() => {
+            mix.reload_confirm = true;
+            mix.menu = None;
+            mix.focus_control("MixerCancelReload");
+            return Ok(());
+        }
+        "MixerConfirmReload" if !mix.reload_confirm => return Ok(()),
+        "MixerReload" | "MixerConfirmReload" | "MixerRecover" => {
             let group = mix.group;
             let layout = mix.focus_order.borrow().clone();
-            if name == "MixerReload" { *mix = actions::MixerEditor::load(&state.project_root); }
-            else { mix.recover(&state.project_root)?; }
+            if name == "MixerRecover" { mix.recover(&state.project_root)?; }
+            else {
+                mix.reload_confirm = false;
+                mix.focus_control("MixerReload");
+                mix.reload(&state.project_root)?;
+            }
             if mix.group(group).is_some() { mix.group = group; }
             mix.focus_order.replace(layout);
             mix.focus_group();
@@ -236,7 +255,7 @@ fn apply(name: &str, state: &mut EditorState, app: &mut App) -> Result<(), Strin
             SceneLoadMixerPolicy::KeepCurrentSnapshot => SceneLoadMixerPolicy::ResetToStartupSnapshot,
         })?,
         "MixerRenameSnapshot" if mix.selected != me_project::audio_mixer::MixerSnapshotId::DEFAULT => {
-            mix.draft = Some(("Inp_MixerSnapshotName".into(), mix.selected_snapshot().name.clone()));
+            mix.draft = Some((DraftTarget::SnapshotName(mix.selected), mix.selected_snapshot().name.clone()));
             return Ok(());
         }
         "MixerConfirmDelete" => { mix.menu = None; mix.delete_group(mix.group)? }
@@ -260,7 +279,7 @@ fn apply(name: &str, state: &mut EditorState, app: &mut App) -> Result<(), Strin
                 } else if let Some(id) = name.strip_prefix("MixerRename_").and_then(group_id).filter(|id| !builtin(*id))
                     && let Some(group) = mix.group(id) {
                     let name = group.name.clone();
-                    mix.group = id; mix.draft = Some(("Inp_MixerGroupName".into(), name));
+                    mix.group = id; mix.draft = Some((DraftTarget::GroupName(id), name));
                 }
                 return Ok(());
             }
@@ -323,6 +342,21 @@ pub(super) fn key_with_clipboard(input: EditorKeyInput<'_>, ctrl: bool, shift: b
     if crate::inspector_audio_routing::key(input, ctrl, shift, state, app) { return true; }
     if state.focus_panel != FocusPanel::AudioMixer
         && !(state.active_modal == ActiveModal::ProjectSettings && state.settings_category == SettingsCategory::AudioMixer) { return false; }
+    if state.mixer.reload_confirm {
+        match input.code {
+            Some(KeyCode::Escape) => { command("MixerCancelReload", state, app); }
+            Some(KeyCode::Tab | KeyCode::ArrowRight | KeyCode::ArrowLeft) => {
+                let target = if state.mixer.focus.as_deref() == Some("MixerCancelReload") { "MixerConfirmReload" } else { "MixerCancelReload" };
+                state.mixer.focus_control(target);
+            }
+            Some(KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space) if !input.repeat => {
+                let target = if state.mixer.focus.as_deref() == Some("MixerConfirmReload") { "MixerConfirmReload" } else { "MixerCancelReload" };
+                command(target, state, app);
+            }
+            _ => {}
+        }
+        return true;
+    }
     if ctrl {
         if input.code == Some(KeyCode::KeyV) && state.mixer.focus.as_deref().is_some_and(compressor::is_number) {
             if !input.repeat && state.mixer.writable() {

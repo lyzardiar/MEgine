@@ -25,9 +25,17 @@ enum WriteLock {
     External(String),
 }
 
+#[derive(Clone, Copy)]
+pub(super) enum DraftTarget {
+    Gain(MixerGroupId),
+    GroupName(MixerGroupId),
+    SnapshotName(MixerSnapshotId),
+}
+
 pub(crate) struct MixerEditor {
     pub asset: AudioMixerAsset,
     saved: AudioMixerAsset,
+    revision: Option<Vec<u8>>,
     legacy: bool,
     lock: Option<WriteLock>,
     history: MixerAssetHistory,
@@ -43,7 +51,8 @@ pub(crate) struct MixerEditor {
     pub curve: usize,
     pub audition: usize,
     pub menu: Option<String>,
-    pub draft: Option<(String, String)>,
+    pub(super) draft: Option<(DraftTarget, String)>,
+    pub(super) reload_confirm: bool,
     pub notice: Option<String>,
     pub leave: Option<MixerLeave>,
     pub focus: Option<String>,
@@ -53,7 +62,7 @@ pub(crate) struct MixerEditor {
 
 impl MixerEditor {
     pub fn load(root: &Path) -> Self {
-        let source = AudioMixerAsset::load_state(root);
+        let (source, revision) = AudioMixerAsset::load_with_revision(root);
         let legacy = matches!(source, AudioMixerLoadState::Legacy);
         let lock = match &source {
             AudioMixerLoadState::BlockedCorruptFile(error) => Some(WriteLock::Corrupt(error.to_string())),
@@ -62,9 +71,9 @@ impl MixerEditor {
         };
         let (asset, _) = source.for_runtime();
         Self {
-            saved: asset.clone(), selected: asset.default_snapshot, asset, legacy, lock, history: Default::default(), drag: None,
+            saved: asset.clone(), selected: asset.default_snapshot, asset, revision, legacy, lock, history: Default::default(), drag: None,
             group: MixerGroupId::MASTER, solo: Default::default(), duration: 2, curve: 0, audition: 0, menu: None,
-            draft: None, notice: None, leave: None, focus: None, reveal_focus: false, focus_order: Default::default(), reverb_input: Default::default(),
+            draft: None, reload_confirm: false, notice: None, leave: None, focus: None, reveal_focus: false, focus_order: Default::default(), reverb_input: Default::default(),
             low_pass_input: Default::default(), compressor_input: Default::default(), echo_input: Default::default(),
         }
     }
@@ -99,18 +108,17 @@ impl MixerEditor {
 
     pub fn save(&mut self, root: &Path) -> Result<(), String> {
         if !self.writable() { return Err("AudioMixer.ron is write-locked".into()); }
-        match AudioMixerAsset::load_state(root) {
-            AudioMixerLoadState::Ready(ref disk) if disk == &self.saved && !self.legacy => {}
-            AudioMixerLoadState::Legacy if self.legacy => {}
-            _ => {
-                let error = "AudioMixer.ron changed on disk. Reload before saving.".to_owned();
+        match self.asset.save_if_revision(root, self.revision.as_deref()) {
+            Ok(revision) => self.revision = Some(revision),
+            Err(error) if error.code == "AudioMixerChangedOnDisk" => {
+                let error = "AudioMixer.ron changed on disk. Use Reload from Disk to review the new version.".to_owned();
                 self.lock = Some(WriteLock::External(error.clone()));
                 self.clear_insert_drafts();
-                self.focus_group();
+                self.focus_control("MixerReload");
                 return Err(error);
             }
+            Err(error) => return Err(error.to_string()),
         }
-        self.asset.save(root).map_err(|error| error.to_string())?;
         self.saved = self.asset.clone();
         self.legacy = false;
         Ok(())
@@ -118,18 +126,20 @@ impl MixerEditor {
 
     pub fn recover(&mut self, root: &Path) -> Result<(), String> {
         if !self.corrupt() { return Err("Only corrupt mixer files can be reset".into()); }
-        let path = root.join(PROJECT_AUDIO_MIXER_REL_PATH);
-        if !matches!(AudioMixerAsset::load_state(root), AudioMixerLoadState::BlockedCorruptFile(_)) {
-            return Err("Mixer changed on disk. Reload it before resetting.".into());
-        }
-        let backup = path.with_extension("ron.corrupt.bak");
-        std::fs::hard_link(&path, &backup).map_err(|error| format!("{}: {error}", backup.display()))?;
-        std::fs::remove_file(&path).map_err(|error| error.to_string())?;
-        if let Err(error) = AudioMixerAsset::builtin_default().save(root) {
-            if !path.exists() { std::fs::hard_link(&backup, &path).map_err(|restore| format!("{error}; restore: {restore}"))?; }
-            return Err(error.to_string());
-        }
+        let revision = self.revision.as_deref().ok_or("Mixer file could not be read for backup. Reload it before resetting.")?;
+        AudioMixerAsset::recover_corrupt(root, revision).map_err(|error| error.to_string())?;
         *self = Self::load(root);
+        Ok(())
+    }
+
+    pub(super) fn reload(&mut self, root: &Path) -> Result<(), String> {
+        let next = Self::load(root);
+        if (self.dirty() || self.draft.is_some()) && let Some(error) = next.blocked() {
+            let error = format!("Reload failed. Unsaved changes were kept. {error}");
+            self.lock = Some(WriteLock::External(error.clone()));
+            return Err(error);
+        }
+        *self = next;
         Ok(())
     }
 
@@ -250,15 +260,16 @@ impl MixerEditor {
         })
     }
 
-    pub fn rename(&mut self, snapshot: bool, name: &str) -> Result<bool, String> {
-        let (sid, gid) = (self.selected, self.group);
+    pub(super) fn rename(&mut self, target: DraftTarget, name: &str) -> Result<bool, String> {
         let name = name.trim().to_owned();
-        self.edit(|asset| {
-            if snapshot && sid != MixerSnapshotId::DEFAULT {
-                if let Some(item) = asset.snapshots.iter_mut().find(|item| item.id == sid) { item.name = name; }
-            } else if !snapshot && !builtin(gid) {
-                if let Some(item) = asset.groups.iter_mut().find(|item| item.id == gid) { item.name = name; }
+        self.edit(|asset| match target {
+            DraftTarget::SnapshotName(id) if id != MixerSnapshotId::DEFAULT => {
+                if let Some(item) = asset.snapshots.iter_mut().find(|item| item.id == id) { item.name = name; }
             }
+            DraftTarget::GroupName(id) if !builtin(id) => {
+                if let Some(item) = asset.groups.iter_mut().find(|item| item.id == id) { item.name = name; }
+            }
+            _ => {}
         })
     }
 

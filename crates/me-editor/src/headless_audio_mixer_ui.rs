@@ -213,7 +213,11 @@ impl Editor {
 
     fn inspector_picker(&mut self, weapons: MixerGroupId, mut frames: Option<&mut WindowFrames>) -> Result<Value> {
         let entity = self.source("MissingGroup")?;
-        self.state.selected = Some(entity);
+        let other = self.source("Weapons")?;
+        let other_before = self.app.world.get::<AudioSource>(other).unwrap().output_group.clone();
+        self.state.inspector_locked = true;
+        self.state.locked_entity = Some(entity);
+        self.state.selected = Some(other);
         self.state.fold_audio = false;
         let hint = "MissingGroupIdentifierWithAnUnbrokenNameLongEnoughToWrap123456789";
         self.app.world.get_mut::<AudioSource>(entity).unwrap().output_group.as_mut().unwrap().name_hint = hint.into();
@@ -235,6 +239,7 @@ impl Editor {
             frames.save(self, &tree, "inspector-200-fallback.png")?;
         }
         self.click(&tree, "Btn_AudioRelinkGroup", "::lbl")?;
+        require(self.state.mixer_group_picker == Some(entity), "picker opened for the selection instead of the locked Inspector")?;
         let tree = self.docked("inspector", 200.0, 1600.0);
         let (buttons, decorations) = geometry(&tree, pane, |node| node.name.starts_with("AudioGroupPick_")
             || matches!(node.name.as_str(), "Inp_AudioGroupSearch" | "AudioOutputGroupPickBtn" | "Btn_AudioRelinkGroup" | "Btn_AudioResetDefaultSfx"))?;
@@ -270,7 +275,11 @@ impl Editor {
         require(source.output_group.is_none() && source.bus == me_audio::AudioBus::Sfx, "reset did not restore the default Sfx route")?;
         require(self.app.world.resource::<me_scene::TransactionLog>().undo_len() == depth + 1 && self.state.undo(&mut self.app).is_some()
             && self.app.world.get::<AudioSource>(entity).unwrap().output_group == authored, "reset was not one scene undo")?;
-        Ok(json!({"width": pane.width, "buttons": buttons, "decoration_samples": decorations, "tab_order": order, "filtered": result, "relink_undo": 1, "reset_undo": 1}))
+        require(self.app.world.get::<AudioSource>(other).unwrap().output_group == other_before,
+            "relink or reset changed the entity selected behind the locked Inspector")?;
+        self.state.inspector_locked = false;
+        self.state.locked_entity = None;
+        Ok(json!({"width": pane.width, "buttons": buttons, "decoration_samples": decorations, "tab_order": order, "filtered": result, "relink_undo": 1, "reset_undo": 1, "locked_inspector": true}))
     }
 
     fn runtime_ui(&mut self, weapons: MixerGroupId, frames: Option<&mut WindowFrames>) -> Result<Value> {

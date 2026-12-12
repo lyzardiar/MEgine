@@ -58,6 +58,10 @@ pub fn atomic_ron(path: &Path, value: &impl Serialize, replace: bool) -> Result<
 
 /// Atomically publish using a scratch directory on the same volume as `path`.
 pub fn atomic_ron_in(path: &Path, scratch: &Path, value: &impl Serialize, replace: bool) -> Result<()> {
+    atomic_ron_checked(path, scratch, value, replace, || Ok(())).map(|_| ())
+}
+
+pub(crate) fn atomic_ron_checked(path: &Path, scratch: &Path, value: &impl Serialize, replace: bool, check: impl FnOnce() -> Result<()>) -> Result<Vec<u8>> {
     let stage = StagingDir::new(scratch)?;
     let temporary = stage.path().join("data.ron");
     let encode = ron::ser::to_string_pretty(value, ron::ser::PrettyConfig::default())
@@ -67,9 +71,13 @@ pub fn atomic_ron_in(path: &Path, scratch: &Path, value: &impl Serialize, replac
         file.write_all(encode.as_bytes())?;
         file.sync_all()?;
         drop(file);
-        if replace { replace_file(&temporary, path) } else { rename_exclusive(&temporary, path) }
+        Ok(())
     };
-    write().map_err(|err| ProjectError::at("WriteFailed", path, err))
+    write().map_err(|err| ProjectError::at("WriteFailed", path, err))?;
+    check()?;
+    let result = if replace { replace_file(&temporary, path) } else { rename_exclusive(&temporary, path) };
+    result.map_err(|err| ProjectError::at("WriteFailed", path, err))?;
+    Ok(encode.into_bytes())
 }
 
 #[cfg(windows)]

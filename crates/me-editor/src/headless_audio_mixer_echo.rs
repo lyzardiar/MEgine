@@ -224,6 +224,9 @@ impl Editor {
         text(&locked, "MixerSaveState", "Unsaved changes")?;
         require(self.runtime_echo(group) == before_lock && self.authored_echo(group) == before_lock && self.state.mixer.dirty()
             && fs::read(&path).map_err(err)? == external, "failed save retained the drag preview, cleared dirty or overwrote disk")?;
+        self.command("MixerReload")?;
+        self.command("MixerConfirmReload")?;
+        require(!self.state.mixer.dirty(), "confirmed Reload did not load the valid external mixer")?;
         let newer = saved.replacen("schema_version: 5", "schema_version: 999", 1);
         fs::write(&path, &newer).map_err(err)?;
         self.command("MixerReload")?;

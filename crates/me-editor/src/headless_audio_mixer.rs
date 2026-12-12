@@ -95,11 +95,12 @@ fn evidence_output(output: &Path) -> Result<PathBuf> {
 fn verify(project: &Path, output: &Path, capture_frames: bool) -> Result {
     let source = me_project::Project::open(project).map_err(err)?;
     let stage = me_project::StagingDir::new(&output).map_err(err)?;
-    let cases: [(&str, fn(&mut Editor) -> Result<Value>); 20] = [
+    let cases: [(&str, fn(&mut Editor) -> Result<Value>); 22] = [
         ("AMX-04", Editor::orphan), ("AMX-05", Editor::transport), ("AMX-08", Editor::stream),
         ("AMX-01", Editor::graph), ("AMX-02", Editor::faders), ("AMX-03", Editor::gates),
         ("AMX-06", Editor::snapshots), ("AMX-07", Editor::interrupt), ("AMX-09", Editor::restore),
         ("AMX-10", Editor::blocked), ("AMX-11", if capture_frames { Editor::layout_with_frames } else { Editor::layout }),
+        ("AMX-12", Editor::reload_conflicts), ("AMX-13", Editor::rename_identity),
         ("RV-07", if capture_frames { Editor::reverb_with_frames } else { Editor::reverb_authoring }),
         ("LP-07", if capture_frames { Editor::low_pass_with_frames } else { Editor::low_pass_authoring }),
         ("ECHO-U01", Editor::echo_insertion), ("ECHO-U02", Editor::echo_validation), ("ECHO-U03", Editor::echo_history),
@@ -416,6 +417,89 @@ impl Editor {
             require(fs::read_to_string(&path).map_err(err)? == text, "write lock changed bad source")?;
         }
         Ok(json!({"corrupt": "write-locked", "cycle": "write-locked", "newer_schema": "write-locked"}))
+    }
+
+    fn reload_conflicts(&mut self) -> Result<Value> {
+        let path = self.root.join(PROJECT_AUDIO_MIXER_REL_PATH);
+        let original = fs::read_to_string(&path).map_err(err)?;
+        self.command("Btn_MixerAddGroup")?;
+        let draft = self.state.mixer.asset.clone();
+        let history = self.state.mixer.history_depths();
+        let valid_external = format!("// External comment\n{original}");
+        fs::write(&path, &valid_external).map_err(err)?;
+        require(self.command("Btn_SaveAudioMixer").is_err() && fs::read_to_string(&path).map_err(err)? == valid_external,
+            "save overwrote an externally edited revision")?;
+        self.command("MixerReload")?;
+        require(self.state.mixer.reload_confirm, "dirty reload did not request confirmation")?;
+        self.key(winit::keyboard::KeyCode::Enter, false, None)?;
+        require(!self.state.mixer.reload_confirm && self.state.mixer.asset == draft && self.state.mixer.history_depths() == history,
+            "default Cancel lost draft or history")?;
+        require(self.state.mixer.dirty(), "cancellation cleared the dirty marker")?;
+
+        let corrupt = [0xff, 0x00];
+        fs::write(&path, corrupt).map_err(err)?;
+        self.command("MixerReload")?;
+        require(self.command("MixerConfirmReload").is_err() && self.state.mixer.asset == draft
+            && self.state.mixer.history_depths() == history && fs::read(&path).map_err(err)? == corrupt,
+            "failed reload lost draft, history or the corrupt bytes")?;
+        fs::write(&path, &valid_external).map_err(err)?;
+        self.command("MixerReload")?;
+        self.command("MixerConfirmReload")?;
+        require(!self.state.mixer.dirty() && self.state.mixer.writable(), "valid reload did not update the baseline")?;
+
+        self.command("Btn_MixerAddGroup")?;
+        fs::remove_file(&path).map_err(err)?;
+        require(self.command("Btn_SaveAudioMixer").is_err() && !path.exists(), "save recreated the externally deleted mixer")?;
+        self.command("MixerReload")?;
+        self.command("MixerConfirmReload")?;
+        require(self.state.mixer.legacy() && !path.exists(), "confirmed reload of deletion did not restore the default preview")?;
+        let old_backup = path.with_extension("ron.corrupt.bak");
+        fs::write(&old_backup, b"older backup").map_err(err)?;
+        fs::write(&path, b"first corrupt revision").map_err(err)?;
+        self.command("MixerReload")?;
+        fs::write(&path, corrupt).map_err(err)?;
+        require(self.command("MixerRecover").is_err() && fs::read(&path).map_err(err)? == corrupt,
+            "recovery replaced a different corrupt revision")?;
+        self.command("MixerReload")?;
+        self.command("MixerRecover")?;
+        let mut found = false;
+        for entry in fs::read_dir(path.parent().unwrap()).map_err(err)? {
+            let entry = entry.map_err(err)?;
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with("AudioMixer.ron.corrupt.") && entry.path() != old_backup {
+                found |= fs::read(entry.path()).map_err(err)? == corrupt;
+            }
+        }
+        require(found && fs::read(old_backup).map_err(err)? == b"older backup" && self.state.mixer.writable(),
+            "corrupt recovery did not preserve exact bytes and the older backup")?;
+        Ok(json!({"conflicts": ["comment-only edit", "corrupt", "deleted"], "reload": ["cancel", "read failure", "confirm"], "backup": true}))
+    }
+
+    fn rename_identity(&mut self) -> Result<Value> {
+        let first = self.group("Weapons")?;
+        self.command("Btn_MixerAddGroup")?;
+        let second = self.state.mixer.group;
+        let second_name = self.state.mixer.group(second).ok_or("second group missing")?.name.clone();
+        self.command(&format!("MixerRename_{}", first.0))?;
+        self.state.mixer.draft.as_mut().ok_or("group draft missing")?.1 = "Renamed Weapons".into();
+        self.command(&format!("MixerStripSelect_{}", second.0))?;
+        self.command("MixerCommitDraft")?;
+        require(self.state.mixer.group(first).is_some_and(|group| group.name == "Renamed Weapons")
+            && self.state.mixer.group(second).is_some_and(|group| group.name == second_name), "Apply renamed the newly selected group")?;
+        self.command("MixerUndo")?;
+        require(self.state.mixer.group(first).is_some_and(|group| group.name == "Weapons"), "Undo did not restore the intended group")?;
+
+        let asset = &self.state.mixer.asset;
+        let first = asset.snapshots.iter().find(|snap| snap.name == "CombatFocus").ok_or("first snapshot missing")?.id;
+        let second = asset.snapshots.iter().find(|snap| snap.name == "PauseMenu").ok_or("second snapshot missing")?.id;
+        self.command(&format!("MixerSelectSnap_{}", first.0))?;
+        self.command("MixerRenameSnapshot")?;
+        self.state.mixer.draft.as_mut().ok_or("snapshot draft missing")?.1 = "Renamed Combat".into();
+        self.command(&format!("MixerSelectSnap_{}", second.0))?;
+        self.key(winit::keyboard::KeyCode::Enter, false, None)?;
+        require(self.state.mixer.asset.snapshots.iter().any(|snap| snap.id == first && snap.name == "Renamed Combat")
+            && self.state.mixer.selected_snapshot().name == "PauseMenu", "Enter renamed the newly selected snapshot")?;
+        Ok(json!({"group_apply": true, "group_undo": true, "snapshot_enter": true}))
     }
 
 }

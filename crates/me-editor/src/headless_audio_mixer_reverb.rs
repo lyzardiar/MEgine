@@ -161,6 +161,8 @@ impl Editor {
         self.command("MixerUndo")?;
         require(!self.state.mixer.dirty() && self.authored_reverb(SFX) == Some(expected), "Play/Stop replaced the undo entry")?;
         let tiers = self.reverb_layout(child, &mut frames)?;
+        self.command("MixerUndo")?;
+        require(!self.state.mixer.dirty(), "layout-only rename was not reverted")?;
 
         let mut newer = String::from_utf8(saved).map_err(err)?;
         let start = newer.find("version:").ok_or("saved mixer lacks version")? + "version:".len();

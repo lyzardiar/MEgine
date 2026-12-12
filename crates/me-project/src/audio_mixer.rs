@@ -1,10 +1,10 @@
 //! Project audio mixer graph, shared read states, and atomic RON persistence.
 
-use crate::{ProjectError, Result, atomic_ron, cache_paths::is_reparse_or_symlink};
+use crate::{ProjectError, Result, atomic_ron, cache_paths::is_reparse_or_symlink, publish::atomic_ron_checked};
 use me_base::AssetGuid;
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
-use std::{collections::{BTreeMap, BTreeSet}, fs, io::ErrorKind, path::Path};
+use std::{collections::{BTreeMap, BTreeSet}, fs, io::{ErrorKind, Write}, path::{Path, PathBuf}};
 
 pub const PROJECT_AUDIO_MIXER_REL_PATH: &str = "ProjectSettings/AudioMixer.ron";
 pub const AUDIO_MIXER_SCHEMA_VERSION: u32 = 5;
@@ -204,11 +204,16 @@ impl AudioMixerAsset {
     }
 
     pub fn load_state(project: &Path) -> AudioMixerLoadState {
+        Self::load_with_revision(project).0
+    }
+
+    /// The decoded asset and the bytes used for conflict detection come from the same read.
+    pub fn load_with_revision(project: &Path) -> (AudioMixerLoadState, Option<Vec<u8>>) {
         let path = project.join(PROJECT_AUDIO_MIXER_REL_PATH);
         match read_source(&path) {
-            Ok(None) => AudioMixerLoadState::Legacy,
-            Ok(Some(text)) => Self::load_state_from_ron(&path, text.as_bytes()),
-            Err(error) => AudioMixerLoadState::BlockedCorruptFile(error),
+            Ok(None) => (AudioMixerLoadState::Legacy, None),
+            Ok(Some(bytes)) => (Self::load_state_from_ron(&path, &bytes), Some(bytes)),
+            Err(error) => (AudioMixerLoadState::BlockedCorruptFile(error), None),
         }
     }
 
@@ -240,6 +245,39 @@ impl AudioMixerAsset {
         atomic_ron(&path, self, replace)
     }
 
+    /// Save against a loaded byte revision. An absent revision permits exclusive creation.
+    pub fn save_if_revision(&self, project: &Path, revision: Option<&[u8]>) -> Result<Vec<u8>> {
+        let path = project.join(PROJECT_AUDIO_MIXER_REL_PATH);
+        let parent = path.parent().expect("fixed audio mixer parent");
+        check_revision(&path, revision)?;
+        self.validate_at(&path)?;
+        if revision.is_none() {
+            fs::create_dir_all(parent).map_err(|error| ProjectError::at("WriteAudioMixerFailed", &path, error))?;
+        }
+        atomic_ron_checked(&path, parent, self, revision.is_some(), || check_revision(&path, revision))
+            .map_err(|error| check_revision(&path, revision).err().unwrap_or(error))
+    }
+
+    /// Back up the observed corrupt bytes before atomically replacing them with defaults.
+    pub fn recover_corrupt(project: &Path, revision: &[u8]) -> Result<PathBuf> {
+        let path = project.join(PROJECT_AUDIO_MIXER_REL_PATH);
+        check_revision(&path, Some(revision))?;
+        if !matches!(Self::load_state_from_ron(&path, revision), AudioMixerLoadState::BlockedCorruptFile(_)) {
+            return Err(ProjectError::at("InvalidAudioMixerRecovery", &path, "expected a corrupt mixer revision"));
+        }
+        let backup = path.with_extension(format!("ron.corrupt.{}.bak", crate::unique_id()?));
+        let mut file = fs::OpenOptions::new().create_new(true).write(true).open(&backup)
+            .map_err(|error| ProjectError::at("BackupAudioMixerFailed", &backup, error))?;
+        let saved = file.write_all(revision).and_then(|()| file.sync_all());
+        drop(file);
+        if let Err(error) = saved {
+            let _ = fs::remove_file(&backup);
+            return Err(ProjectError::at("BackupAudioMixerFailed", &backup, error));
+        }
+        Self::builtin_default().save_if_revision(project, Some(revision))?;
+        Ok(backup)
+    }
+
     /// Root first, then ascending depth and stable ID, independent of authored vector order.
     pub fn topological_order(&self) -> Result<Vec<MixerGroupId>> {
         let depths = validate_graph(self)?;
@@ -261,12 +299,21 @@ impl AudioMixerAsset {
 /// Read and strictly validate without rewriting or normalizing the source RON.
 pub fn read_mixer_ron(project: &Path) -> Result<Option<String>> {
     let path = project.join(PROJECT_AUDIO_MIXER_REL_PATH);
-    let Some(text) = read_source(&path)? else { return Ok(None); };
+    let Some(bytes) = read_source(&path)? else { return Ok(None); };
+    let text = String::from_utf8(bytes).map_err(|error| ProjectError::at("InvalidAudioMixerRon", &path, error))?;
     decode(&text, &path).map_err(|(_, error)| error)?;
     Ok(Some(text))
 }
 
-fn read_source(path: &Path) -> Result<Option<String>> {
+fn check_revision(path: &Path, revision: Option<&[u8]>) -> Result<()> {
+    let disk = read_source(path).map_err(|error| ProjectError::at("AudioMixerChangedOnDisk", path, error))?;
+    if disk.as_deref() != revision {
+        return Err(ProjectError::at("AudioMixerChangedOnDisk", path, "mixer file changed on disk"));
+    }
+    Ok(())
+}
+
+fn read_source(path: &Path) -> Result<Option<Vec<u8>>> {
     for (entry, directory) in [(path.parent().expect("fixed audio mixer parent"), true), (path, false)] {
         let metadata = match fs::symlink_metadata(entry) {
             Ok(metadata) => metadata,
@@ -277,10 +324,9 @@ fn read_source(path: &Path) -> Result<Option<String>> {
             return Err(ProjectError::at("InvalidAudioMixerPath", path, format_args!("expected a plain file or directory at {}", entry.display())));
         }
     }
-    match fs::read_to_string(path) {
-        Ok(text) => Ok(Some(text)),
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) if error.kind() == ErrorKind::InvalidData => Err(ProjectError::at("InvalidAudioMixerRon", path, error)),
         Err(error) => Err(ProjectError::at("ReadAudioMixerFailed", path, error)),
     }
 }

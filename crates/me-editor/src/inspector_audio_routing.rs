@@ -86,10 +86,18 @@ fn picker(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, w
     }
 }
 
+fn inspected_source(state: &EditorState, app: &App) -> Option<Entity> {
+    state.inspected_entity().filter(|entity| app.world.get::<AudioSource>(*entity).is_some())
+}
+
+fn picker_owner(state: &EditorState, app: &App) -> Option<Entity> {
+    state.mixer_group_picker.filter(|owner| Some(*owner) == inspected_source(state, app))
+}
+
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     match name {
         "AudioOutputGroupPickBtn" | "Btn_AudioRelinkGroup" => {
-            let source = state.selected.filter(|entity| app.world.get::<AudioSource>(*entity).is_some());
+            let source = inspected_source(state, app);
             let closing = state.mixer_group_picker == source && name == "AudioOutputGroupPickBtn";
             state.mixer_group_picker = if closing { None } else { source };
             state.mixer_group_search.clear();
@@ -98,20 +106,21 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
             state.focus_panel = FocusPanel::Inspector;
         }
         "Inp_AudioGroupSearch" => {
-            state.mixer_group_search_focus = state.mixer_group_picker.is_some();
+            state.mixer_group_search_focus = picker_owner(state, app).is_some();
             if state.mixer_group_search_focus { state.audio.keyboard = Some(name.into()); }
         }
-        "Btn_AudioResetDefaultSfx" => { bind(state, app, MixerGroupId::SFX, true); }
+        "Btn_AudioResetDefaultSfx" => {
+            if let Some(entity) = inspected_source(state, app) { bind(state, app, entity, MixerGroupId::SFX, true); }
+        }
         _ => {
             let Some(id) = name.strip_prefix("AudioGroupPick_").and_then(group_id) else { return false; };
-            if state.mixer_group_picker == state.selected { bind(state, app, id, false); }
+            if let Some(entity) = picker_owner(state, app) { bind(state, app, entity, id, false); }
         }
     }
     true
 }
 
-pub(crate) fn bind(state: &mut EditorState, app: &mut App, id: MixerGroupId, reset: bool) {
-    let Some(entity) = state.selected else { return; };
+fn bind(state: &mut EditorState, app: &mut App, entity: Entity, id: MixerGroupId, reset: bool) {
     let Some(mut source) = app.world.get::<AudioSource>(entity).cloned() else { return; };
     let Some(group) = state.mixer.group(id) else { return; };
     let legacy_bus = if reset { AudioBus::Sfx } else if id == MixerGroupId::MASTER { AudioBus::Master } else {
@@ -135,8 +144,7 @@ pub(crate) fn bind(state: &mut EditorState, app: &mut App, id: MixerGroupId, res
 }
 
 pub(crate) fn key(input: EditorKeyInput<'_>, ctrl: bool, shift: bool, state: &mut EditorState, app: &mut App) -> bool {
-    if !input.pressed || state.focus_panel != FocusPanel::Inspector || state.mixer_group_picker.is_none()
-        || state.mixer_group_picker != state.selected { return false; }
+    if !input.pressed || state.focus_panel != FocusPanel::Inspector || picker_owner(state, app).is_none() { return false; }
     if input.code == Some(KeyCode::Escape) {
         state.mixer_group_picker = None;
         state.mixer_group_search_focus = false;
