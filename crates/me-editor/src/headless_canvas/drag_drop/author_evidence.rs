@@ -145,6 +145,21 @@ pub(super) fn hierarchy_badges(editor: &mut Verification, entity: me_ecs::Entity
     Ok(json!({"stage": stage, "row": bounds(row), "name": bounds(name), "badges": boxes}))
 }
 
+fn click_gutter(editor: &mut Verification, id: &str) -> VerifyResult {
+    let tree = editor.tree();
+    let rect = super::find_named_rect(&tree, id).ok_or_else(|| format!("CDDU-02 missing gutter {id}"))?;
+    let body = author_node(&tree, "HierarchyBody").computed_rect;
+    let point = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
+    ensure(contains(body, rect), format!("CDDU-02 {id} outside Hierarchy {body:?}"))?;
+    editor.move_cursor(point);
+    let tree = editor.tree();
+    ensure(super::find_named_rect(&tree, &format!("{id}::ic")).is_some()
+        && crate::controls_ctx::hover_name(&tree, point[0], point[1]) == id,
+        format!("CDDU-02 {id} has no visible, hittable icon after hover"))?;
+    editor.click_position(point);
+    Ok(())
+}
+
 pub(super) fn hierarchy_hits(editor: &mut Verification, entity: me_ecs::Entity) -> VerifyResult {
     let bits = entity.to_bits();
     let row = format!("EntityRow_{bits}");
@@ -156,14 +171,28 @@ pub(super) fn hierarchy_hits(editor: &mut Verification, entity: me_ecs::Entity) 
     }
     editor.state.select_entity(None, &mut editor.app);
     let eye = format!("HierVis_{bits}");
-    editor.click(&eye);
+    click_gutter(editor, &eye)?;
     ensure(editor.state.hidden_entities.contains(&bits) && editor.state.selected.is_none(), "CDDU-02 eye click did not toggle visibility independently")?;
-    editor.click(&eye);
+    click_gutter(editor, &eye)?;
     ensure(!editor.state.hidden_entities.contains(&bits), "CDDU-02 eye click did not restore visibility")?;
     let lock = format!("HierLock_{bits}");
-    editor.click(&lock);
+    // Compact rows reserve one gutter for the eye until the entity is locked.
+    let tree = editor.tree();
+    let compact = super::find_named_rect(&tree, &lock).is_none();
+    if compact {
+        let body = author_node(&tree, "HierarchyBody").computed_rect;
+        ensure(body.width < 200.0, "CDDU-02 missing picking lock in full-width Hierarchy")?;
+        author_key(editor, KeyCode::Space, ModifiersState::SHIFT);
+        ensure(editor.state.dock.maximized.as_ref().is_some_and(|tab| tab.id == "hierarchy"),
+            "CDDU-02 Shift+Space did not maximize the Hierarchy")?;
+    }
+    click_gutter(editor, &lock)?;
     ensure(editor.state.locked_entities.contains(&bits) && editor.state.selected.is_none(), "CDDU-02 lock click did not toggle picking independently")?;
-    editor.click(&lock);
+    if compact {
+        author_key(editor, KeyCode::Space, ModifiersState::SHIFT);
+        ensure(editor.state.dock.maximized.is_none(), "CDDU-02 Shift+Space did not restore the compact Hierarchy")?;
+    }
+    click_gutter(editor, &lock)?;
     ensure(!editor.state.locked_entities.contains(&bits), "CDDU-02 lock click did not restore picking")?;
     select(editor, entity);
     Ok(())
