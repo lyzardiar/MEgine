@@ -5,7 +5,7 @@ mod one_way_form;
 mod one_way_gizmo;
 #[cfg(test)]
 mod one_way_tests;
-pub(crate) use one_way::{ADD as ADD_ONE_WAY, adjust_slider as adjust_one_way_slider, sync_after_edit as sync_one_way_after_edit};
+pub(crate) use one_way::{adjust_slider as adjust_one_way_slider, sync_after_edit as sync_one_way_after_edit};
 pub(crate) use one_way::{begin_drag as begin_one_way_drag, finish_drag as finish_one_way_drag, cancel_for_play as cancel_one_way_for_play, OneWayDrag};
 pub(crate) use one_way_gizmo::one_way_segments;
 pub(crate) mod area_force;

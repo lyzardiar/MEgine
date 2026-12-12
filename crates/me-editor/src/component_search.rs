@@ -51,7 +51,9 @@ pub(crate) fn top_entry(id: &str, state: &EditorState, app: &App) -> Option<bool
         })
     }
     let target = state.component_menu_target();
-    find(&crate::menus::build_component_menu_tree(state, app, target.is_some()), id)
+    // The placeholder menu shown with no selection omits most commands.
+    // Still recognize them here so queued events never fall back to a pinned Inspector.
+    find(&crate::menus::build_component_menu_tree(state, app, true), id)
         .map(|enabled| enabled && target.is_some())
 }
 

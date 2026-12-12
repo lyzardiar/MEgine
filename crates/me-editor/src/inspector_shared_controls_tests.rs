@@ -1001,6 +1001,38 @@ fn component_top_menu_pinned_inspector_pointer_and_keyboard_use_the_hierarchy_se
 }
 
 #[test]
+fn component_top_menu_script_picker_freezes_its_target_and_rechecks_the_lock() {
+    use crate::state::OpenMenu;
+    use me_script::ScriptComponents;
+
+    let (mut p, target) = pinned_menu();
+    let before = p.history();
+    p.state.select_entity(None, &p.app);
+    p.state.open_menu = OpenMenu::Component;
+    assert!(crate::control_actions::handle_unity_command("AddComp_Light2D", &mut p.state, &mut p.app, None));
+    assert!(p.app.world.get::<me_render::Light2D>(p.entity).is_none());
+    assert_eq!(p.history(), before);
+    p.state.select_entity(Some(target), &p.app);
+    for locked in [true, false] {
+        p.click("Menu_Component");
+        p.click("ScriptAddMenu");
+        assert_eq!(p.state.open_menu, OpenMenu::ScriptAssetPick);
+        assert_eq!(p.state.inspected_entity(), Some(p.entity));
+        if locked { p.state.locked_entities.insert(target.to_bits()); }
+        p.click("AddScript_Empty");
+        assert!(p.app.world.get::<ScriptComponents>(p.entity).is_none());
+        if locked {
+            assert!(p.app.world.get::<ScriptComponents>(target).is_none());
+            assert_eq!(p.history(), before);
+            p.state.locked_entities.remove(&target.to_bits());
+        } else {
+            assert_eq!(p.app.world.get::<ScriptComponents>(target).unwrap().slots.len(), 1);
+            assert_eq!(p.history().0, before.0 + 1);
+        }
+    }
+}
+
+#[test]
 fn component_top_menu_rejects_previous_tree_new_lock_and_reselected_object() {
     use me_render::Light2D;
     let (mut p, target) = pinned_menu();
