@@ -46,6 +46,10 @@ impl Draft {
     }
 
     pub(crate) fn first(&self) -> Option<&Entry> { self.rows.iter().find(|r| r.enabled) }
+    pub(crate) fn saved_build_inputs(&self) -> (Vec<u8>, Vec<Entry>) {
+        (self.source.clone(), self.rows.iter().filter(|row| row.enabled).cloned().collect())
+    }
+
     fn valid(&self) -> bool { self.first().is_some() && self.rows.iter().all(|r| !r.enabled || self.issue(r).is_none()) }
     fn issue(&self, row: &Entry) -> Option<&'static str> { self.issues.iter().find(|(path, _)| path == &row.path).map(|(_, code)| *code) }
 
@@ -103,6 +107,7 @@ pub(crate) fn key(state: &mut EditorState, code: KeyCode, ctrl: bool, alt: bool,
     let d = &mut state.build_scenes;
     let i = d.selected;
     match code {
+        KeyCode::KeyS if ctrl && state.player_build.running() => d.notice = "Wait for the current build before saving the scene list.".into(),
         KeyCode::KeyS if ctrl => d.notice = d.save(&state.project_root).err().unwrap_or_default(),
         KeyCode::KeyZ if ctrl => if let Some(old) = d.undo.pop() { d.redo.push(std::mem::replace(&mut d.rows, old)); d.normalize(); },
         KeyCode::KeyY if ctrl => if let Some(next) = d.redo.pop() { d.undo.push(std::mem::replace(&mut d.rows, next)); d.normalize(); },
@@ -135,6 +140,7 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str) -> bool 
     if !active(state) { return false; }
     let d = &mut state.build_scenes;
     match id {
+        "Btn_BuildSaveManifest" if state.player_build.running() => d.notice = "Wait for the current build before saving the scene list.".into(),
         "Btn_BuildSaveManifest" => d.notice = d.save(&state.project_root).err().unwrap_or_default(),
         "Btn_BuildEnableFirst" if !d.rows.is_empty() => d.edit(|rows| rows[0].enabled = true),
         "Btn_BuildAddOpenScene" => if let Some(row) = current(state).cloned() && !state.build_scenes.rows.iter().any(|e| e.guid == row.guid) {
@@ -147,7 +153,6 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str) -> bool 
                 crate::scene_leave::request(crate::scene_leave::Action::Startup(path), state, app, None);
             }
         }
-        "RunBuildBtn" | "RunBuildExportBtn" => return !d.valid() || d.rows != d.original,
         _ => {
             let Some((prefix, n)) = id.rsplit_once('_') else { return false; };
             let Ok(i) = n.parse::<usize>() else { return false; };

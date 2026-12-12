@@ -344,15 +344,33 @@ fn build_build_settings(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, m
     tree.add_child(pane, plat_row);
 
     let dev_row = kit::row(tree, "BuildDevRow", 24.0, 8.0, [0.0, 0.0]);
-    let dev_cb = checkbox_box(tree, "BuildDevToggle", state.build_dev);
-    let dev_lbl = kit::text_grow(tree, "BuildDevRow::lbl", "Development Build (Debug Symbols & Live Profiler)", 12.0, pk::HI, FontKind::Sans);
-    tree.add_child(dev_row, dev_cb);
+    let profile = match state.build_target {
+        BuildTarget::WindowsX64 => "Windows uses the installed Player binary (fixed profile)",
+        BuildTarget::WebWasm => "Development Build (debug WebAssembly)",
+        BuildTarget::AndroidApk => "Development Build (debuggable APK, debug signing for both profiles)",
+    };
+    if state.build_target.supports_profile() {
+        let dev_cb = checkbox_box(tree, "BuildDevToggle", state.build_dev);
+        tree.add_child(dev_row, dev_cb);
+    }
+    let dev_lbl = kit::text_grow(tree, "BuildDevRow::lbl", profile, 12.0, pk::HI, FontKind::Sans);
     tree.add_child(dev_row, dev_lbl);
     tree.add_child(pane, dev_row);
-    let stem = state.active_scene_name.trim_end_matches(".ron").trim_end_matches(".mscene");
-    let out = format!("Output: target/dist/{}/{}.{}", state.build_target.cli_name(), stem, state.build_target.artifact_ext());
-    let out_lbl = kit::text(tree, "Build::out", &out, 11.5, pk::MUTED, FontKind::Mono, None);
-    tree.add_child(pane, out_lbl);
+
+    let output_row = kit::row(tree, "BuildOutputRow", 26.0, 6.0, [0.0, 0.0]);
+    let parent = state.player_build.output_parent(&state.project_root);
+    let out = format!("New build folder in {}", parent.map_or_else(|| "(choose a folder)".into(), |p| me_project::cache_paths::display(p)));
+    let out_lbl = kit::text_grow(tree, "Build::out", &out, 11.5, pk::MUTED, FontKind::Mono);
+    tree.add_child(output_row, out_lbl);
+    if cfg!(windows) && !state.player_build.running() {
+        let browse = kit::text_btn(tree, state, "BuildOutputBrowse", None, "Choose Folder", false, 24.0, true, false, pk::TEXT);
+        tree.add_child(output_row, browse);
+    }
+    tree.add_child(pane, output_row);
+    let blocked = crate::player_build::blocked(state);
+    let status = blocked.unwrap_or(&state.player_build.status);
+    let message = kit::text(tree, "Build::status", status, 11.5, pk::TEXT, FontKind::Sans, Some(mw - 36.0));
+    tree.add_child(pane, message);
 
     let sp = kit::spacer(tree, "Build::sp");
     tree.add_child(pane, sp);
@@ -360,7 +378,8 @@ fn build_build_settings(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, m
     let fsp = kit::spacer(tree, "BuildFoot::sp");
     tree.add_child(foot, fsp);
     let cancel = kit::text_btn(tree, state, "CloseModalBtn", None, "Close", false, 28.0, true, false, pk::TEXT);
-    let build = if !crate::build_scenes::ready(state) { kit::text(tree, "RunBuildBtn", "Build Player", 12.0, pk::MUTED, FontKind::Sans, Some(124.0)) } else { tree.spawn(
+    let build_label = if state.player_build.running() { "Building…" } else { "Build Player" };
+    let build = if blocked.is_some() { kit::text(tree, "RunBuildBtn", build_label, 12.0, pk::MUTED, FontKind::Sans, Some(124.0)) } else { tree.spawn(
         "RunBuildBtn",
         WidgetKind::Button { label: "Build Player".into(), hovered: false, pressed: false },
         UiStyle {
@@ -377,7 +396,7 @@ fn build_build_settings(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, m
         },
     ) };
     tree.add_child(foot, cancel);
-    if !crate::build_scenes::ready(state) && let Some(node) = tree.get_mut(build) { node.style.hit_test_transparent = true; }
+    if blocked.is_some() && let Some(node) = tree.get_mut(build) { node.style.hit_test_transparent = true; }
     tree.add_child(foot, build);
     tree.add_child(pane, foot);
     tree.add_child(dlg, pane);

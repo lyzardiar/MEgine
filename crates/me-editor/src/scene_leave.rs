@@ -54,6 +54,7 @@ pub(crate) fn sample(path: &str, state: &mut EditorState, app: &mut App, rendere
 pub(crate) fn request(action: Action, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
     // Repeated OS close requests must never replace the decision currently on screen.
     if blocking(state) { return; }
+    if matches!(action, Action::Project(_) | Action::Exit) && crate::player_build::wait_before_leave(state) { return; }
     // An OS close may arrive while the Project delete confirmation owns the mouse.
     crate::asset_db::trash::cancel(state);
     // The confirmation can take the mouse release away from an active divider drag.

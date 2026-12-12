@@ -1,0 +1,231 @@
+use super::*;
+use me_base::AssetGuid;
+use me_project::StagingDir;
+use serde_json::json;
+
+fn staging() -> StagingDir {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-build-tests");
+    fs::create_dir_all(&base).unwrap();
+    StagingDir::new(&base).unwrap()
+}
+
+fn scene(path: &str) -> ProjectSceneEntry {
+    ProjectSceneEntry { path: path.into(), guid: AssetGuid::from_hash(path.as_bytes()), enabled: true }
+}
+
+#[test]
+fn command_preserves_paths_and_only_sets_a_supported_profile() {
+    let root = Path::new("My Project");
+    let out = Path::new("Player Package");
+    for (target, development, profile) in [
+        (BuildTarget::WindowsX64, true, None), (BuildTarget::WindowsX64, false, None),
+        (BuildTarget::WebWasm, false, Some("--release")), (BuildTarget::WebWasm, true, Some("--debug")),
+        (BuildTarget::AndroidApk, true, Some("--debug")), (BuildTarget::AndroidApk, false, Some("--release")),
+    ] {
+        let request = Request { project: root.into(), parent: out.into(), target, development, manifest: vec![], scenes: vec![] };
+        let cmd = request.command(Path::new("Trusted Tools/me-cli"), root, out);
+        let mut expected = vec!["build", "My Project", "--target", target.cli_name(), "--out", "Player Package"];
+        expected.extend(profile);
+        assert_eq!(cmd.get_args().map(|arg| arg.to_str().unwrap()).collect::<Vec<_>>(), expected);
+        assert_eq!(cmd.get_current_dir(), Some(Path::new("Trusted Tools")));
+    }
+}
+
+#[test]
+fn quick_start_uses_debug_siblings_and_no_project_or_quick_shadow_cli() {
+    let tmp = staging();
+    let quick = tmp.path().join("target/editor-quick");
+    let debug = tmp.path().join("target/debug");
+    let editor = quick.join(format!("me-editor{}", std::env::consts::EXE_SUFFIX));
+    let name = format!("me-cli{}", std::env::consts::EXE_SUFFIX);
+    fs::create_dir_all(&quick).unwrap();
+    fs::create_dir(&debug).unwrap();
+    fs::write(&editor, b"fixture").unwrap();
+    fs::write(quick.join(&name), b"shadow").unwrap();
+    fs::write(tmp.path().join(&name), b"shadow").unwrap();
+    assert!(resolve_cli(&editor).is_err());
+    for pkg in ["me-editor", "me-cli"] {
+        let path = tmp.path().join("crates").join(pkg);
+        fs::create_dir_all(&path).unwrap();
+        fs::write(path.join("Cargo.toml"), "").unwrap();
+    }
+    assert!(resolve_cli(&editor).is_err());
+    fs::write(debug.join(&name), b"installed").unwrap();
+    assert_eq!(resolve_cli(&editor).unwrap(), debug.join(&name).canonicalize().unwrap());
+    fs::write(debug.join("me-editor"), b"fixture").unwrap();
+    assert_eq!(resolve_cli(&debug.join("me-editor")).unwrap(), debug.join(&name).canonicalize().unwrap());
+}
+
+#[test]
+fn output_is_disjoint_and_each_job_reserves_a_new_directory() {
+    let tmp = staging();
+    let root = tmp.path().join("Game");
+    let assets = root.join("assets");
+    fs::create_dir_all(&assets).unwrap();
+    assert!(validate_parent(&root, &root).is_err());
+    assert!(validate_parent(&root, &assets).is_err());
+    let parent = validate_parent(&root, tmp.path()).unwrap();
+    let first = reserve_directory(&parent, &root, BuildTarget::WebWasm).unwrap();
+    fs::write(first.join("keep"), b"previous player").unwrap();
+    let second = reserve_directory(&parent, &root, BuildTarget::WebWasm).unwrap();
+    assert_ne!(first, second);
+    assert_eq!(fs::read(first.join("keep")).unwrap(), b"previous player");
+    assert!(!second.join("Player").exists());
+}
+
+#[test]
+fn web_verification_requires_ordered_scenes_profile_and_real_player_files() {
+    let tmp = staging();
+    let root = tmp.path();
+    let expected = [scene("scenes/B.mscene.ron"), scene("scenes/A.mscene.ron")];
+    fs::create_dir(root.join("scenes")).unwrap();
+    fs::create_dir(root.join("pkg")).unwrap();
+    let scenes: Vec<_> = expected.iter().enumerate().map(|(i, row)| {
+        let bundle = row.path.replace(".ron", ".bin");
+        fs::write(root.join(&bundle), b"scene").unwrap();
+        json!({"build_index": i, "guid": row.guid.to_string(), "source_path": row.path, "bundle_path": bundle})
+    }).collect();
+    let mut manifest = json!({"target":"web-wasm","build_id":"web-wasm-debug-abc","startup_scene":"scenes/B.mscene.bin","startup_build_index":0,"scenes":scenes});
+    let write = |value: &serde_json::Value| fs::write(root.join("mengine-web-manifest.json"), value.to_string()).unwrap();
+    let verify = |dev| package::verify(root, BuildTarget::WebWasm, dev, &expected);
+    write(&manifest);
+    assert!(verify(true).is_err());
+    for relative in ["index.html", "mengine-web-host.js", "pkg/me_web_player.js"] {
+        fs::write(root.join(relative), b"fixture").unwrap();
+    }
+    fs::write(root.join("pkg/me_web_player_bg.wasm"), b"\0asm\x01\0\0\0").unwrap();
+    assert_eq!(verify(true).unwrap(), root.join("index.html").canonicalize().unwrap());
+    assert!(verify(false).is_err());
+    manifest["scenes"].as_array_mut().unwrap().reverse();
+    write(&manifest);
+    assert!(verify(true).is_err());
+}
+
+#[test]
+fn android_requires_a_valid_package_entry_in_the_output_folder() {
+    let tmp = staging();
+    let row = scene("scenes/Start.mscene.ron");
+    let mut manifest = json!({"target":"android-apk","cargo_profile":"release","debuggable":false,
+        "startup_scene":"scenes/Start.mscene.bin","startup_build_index":0,"scenes":[{"build_index":0,
+        "guid":row.guid.to_string(),"source_path":row.path,"bundle_path":"scenes/Start.mscene.bin"}],
+        "apk_file":"demo-debug.apk","apk_bytes":8});
+    let root = tmp.path();
+    let verify = |manifest: &serde_json::Value| {
+        fs::write(root.join("mengine-android-manifest.json"), manifest.to_string()).unwrap();
+        package::verify(root, BuildTarget::AndroidApk, false, std::slice::from_ref(&row))
+    };
+    assert!(verify(&manifest).is_err());
+    fs::write(root.join("demo-debug.apk"), b"PK\x03\x04test").unwrap();
+    assert_eq!(verify(&manifest).unwrap(), root.join("demo-debug.apk").canonicalize().unwrap());
+    manifest["apk_file"] = "../other.apk".into();
+    assert!(verify(&manifest).is_err());
+}
+
+#[test]
+fn desktop_player_requires_x64_pe_not_just_an_exe_filename() {
+    let tmp = staging();
+    let path = tmp.path().join("me-player.exe");
+    assert!(package::require_x64_player(&path).is_err());
+    let mut header = vec![0; 70];
+    header[..2].copy_from_slice(b"MZ");
+    header[60..64].copy_from_slice(&64u32.to_le_bytes());
+    header[64..].copy_from_slice(b"PE\0\0\x4c\x01");
+    fs::write(&path, &header).unwrap();
+    assert!(package::require_x64_player(&path).is_err());
+    header[68..].copy_from_slice(b"\x64\x86");
+    fs::write(&path, header).unwrap();
+    package::require_x64_player(&path).unwrap();
+}
+
+#[test]
+fn active_job_survives_dismissal_and_blocks_duplicate_launch_or_exit_until_polled() {
+    let tmp = staging();
+    let mut state = EditorState::for_project(tmp.path().into(), tmp.path().join("assets"));
+    state.scene_dirty = true;
+    assert!(blocked(&state).unwrap().contains("Save the active scene"));
+    let (release, wait) = mpsc::channel();
+    let (_notify, started) = mpsc::channel();
+    state.player_build.job = Some(Job { started, worker: thread::spawn(move || {
+        wait.recv().unwrap();
+        Err("fixture failure".into())
+    }) });
+    state.active_modal = ActiveModal::None;
+    assert!(wait_before_leave(&mut state));
+    assert_eq!(state.active_modal, ActiveModal::BuildSettings);
+    start(&mut state);
+    assert!(state.player_build.running());
+    release.send(()).unwrap();
+    while !state.player_build.job.as_ref().unwrap().worker.is_finished() { thread::yield_now(); }
+    assert!(!wait_before_leave(&mut state));
+    assert!(state.player_build.status.contains("fixture failure"));
+}
+
+/// Run after building me-editor, me-cli and me-player in the same Cargo profile.
+/// Exercise command dispatch, the worker, publication and a frame from the installed package.
+#[cfg(all(windows, target_arch = "x86_64"))]
+#[test]
+#[ignore = "requires a matching native CLI, Editor and Player plus a GPU"]
+fn windows_build_button_runs_packaged_player() {
+    use std::{os::windows::process::CommandExt, time::{Duration, Instant}};
+    let tmp = staging();
+    let project = tmp.path().join("Two scenes");
+    fs::create_dir_all(project.join("assets/scenes")).unwrap();
+    let project = project.canonicalize().unwrap();
+    let mut app = crate::build_editor_app(true);
+    app.tick_edit_only();
+    let mut entries = Vec::new();
+    for (name, enabled) in [("Second", true), ("Disabled", false), ("First", true)] {
+        let path = format!("assets/scenes/{name}.mscene.ron");
+        let record = me_scene::capture_scene_document(&mut app.world, name);
+        me_scene::save_scene_ron(&project.join(&path), &record).unwrap();
+        let meta = me_asset::AssetMeta::for_path(&path, me_asset::ImporterKind::Scene);
+        meta.write(&project.join(&path)).unwrap();
+        entries.push(ProjectSceneEntry { guid: meta.guid, path, enabled });
+    }
+    let manifest = format!(
+        r#"(name:"Build button",engine_version:"2.0.0-alpha.0",startup_scene:"{}",scenes:Some({}))"#,
+        entries[0].path, ron::to_string(&entries).unwrap()
+    );
+    fs::write(project.join(me_project::PROJECT_FILE), &manifest).unwrap();
+    let mut state = EditorState::for_project(project.clone(), project.join("assets"));
+    for action in ["OpenBuildSettingsBtn", "Target_Win64", "RunBuildBtn"] {
+        assert!(crate::control_actions::handle_unity_command(action, &mut state, &mut app, None), "{action}");
+    }
+    assert!(state.player_build.running(), "{}", state.player_build.status);
+    let start = Instant::now();
+    while state.player_build.running() {
+        assert!(start.elapsed() < Duration::from_secs(120), "build failed to exit");
+        thread::sleep(Duration::from_millis(20));
+        poll(&mut state, None);
+    }
+    let path = state.player_build.status.strip_prefix("Built Player: ")
+        .unwrap_or_else(|| panic!("{}", state.player_build.status));
+    let exe = Path::new(path);
+    let root = exe.parent().unwrap();
+    assert!(exe.is_file() && root.join("build-manifest.ron").is_file());
+    assert!(!root.join("assets/scenes/Disabled.mscene.bin").exists());
+    assert_eq!(fs::read(project.join(me_project::PROJECT_FILE)).unwrap(), manifest.as_bytes());
+    let image_path = tmp.path().canonicalize().unwrap().join("frame.png");
+    let run = Command::new(exe).creation_flags(0x08000000).current_dir(root)
+        .arg("--project").arg(root).arg("--headless-capture").arg(&image_path)
+        .args(["--frames", "2", "--width", "480", "--height", "270"]).output().unwrap();
+    assert!(run.status.success(), "{:?} {}", run.status, String::from_utf8_lossy(&run.stderr));
+    let image = image::open(&image_path).unwrap().to_rgba8();
+    assert_eq!(image.dimensions(), (480, 270));
+    let first = image[(0,0)];
+    assert!(image.pixels().filter(|pixel| **pixel != first).count() > 1000, "blank frame");
+    eprintln!("Windows Build Player verified ordered scenes, native executable ({} bytes) and frame {:?}.",
+        exe.metadata().unwrap().len(), image.dimensions());
+    if std::env::var_os("MENGINE_KEEP_BUILD_PROBE").is_some() {
+        let evidence = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2")
+            .join(format!("player-{}", me_project::unique_id().unwrap()));
+        fs::create_dir_all(&evidence).unwrap();
+        for (source, name) in [
+            (image_path, "frame.png"), (root.join("build-manifest.ron"), "build-manifest.ron"),
+            (root.parent().unwrap().join("build.log"), "build.log")
+        ] {
+            fs::copy(source, evidence.join(name)).unwrap();
+        }
+        eprintln!("Player evidence {}", to_display_path(&evidence.canonicalize().unwrap()).display());
+    }
+}

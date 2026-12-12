@@ -345,19 +345,13 @@ impl BuildTarget {
 
     pub fn cli_name(self) -> &'static str {
         match self {
-            Self::WindowsX64 => "windows-x64",
-            Self::WebWasm => "wasm32-webgpu",
-            Self::AndroidApk => "android-arm64",
+            Self::WindowsX64 => "windows",
+            Self::WebWasm => "web-wasm",
+            Self::AndroidApk => "android-apk",
         }
     }
 
-    pub fn artifact_ext(self) -> &'static str {
-        match self {
-            Self::WindowsX64 => "exe",
-            Self::WebWasm => "wasm",
-            Self::AndroidApk => "apk",
-        }
-    }
+    pub fn supports_profile(self) -> bool { self != Self::WindowsX64 }
 }
 
 pub const UNITY_TAGS: &[&str] = &[

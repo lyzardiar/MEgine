@@ -310,8 +310,10 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         "BuildTarget_Win" | "Target_Win64" => state.build_target = BuildTarget::WindowsX64,
         "BuildTarget_Wasm" | "Target_WebWasm" => state.build_target = BuildTarget::WebWasm,
         "BuildTarget_Android" | "Target_Android" => state.build_target = BuildTarget::AndroidApk,
-        "BuildDevToggle" => state.build_dev = !state.build_dev,
-        "RunBuildBtn" | "RunBuildExportBtn" => export_build_manifest(state),
+        "BuildDevToggle" if state.build_target.supports_profile() => state.build_dev = !state.build_dev,
+        "BuildDevToggle" => {}
+        "BuildOutputBrowse" => state.player_build.request_folder(),
+        "RunBuildBtn" | "RunBuildExportBtn" => crate::player_build::start(state),
         _ => return false,
     }
     true
@@ -440,19 +442,4 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
         _ => return false,
     }
     true
-}
-
-fn export_build_manifest(state: &mut EditorState) {
-    let out_dir = state.project_root.join("tmp/docs-artifacts/builds").join(state.build_target.cli_name());
-    let _ = std::fs::create_dir_all(&out_dir);
-    let manifest = out_dir.join("build-manifest.txt");
-    let body = format!(
-        "target = \"{}\"\ndevelopment_build = {}\nscene = \"{}\"\n",
-        state.build_target.cli_name(),
-        state.build_dev,
-        state.build_scenes.first().map_or(state.active_scene_name.as_str(), |scene| scene.path.as_str())
-    );
-    if let Err(error) = std::fs::write(&manifest, body) { state.log("ERROR", error.to_string()); return; }
-    state.active_modal = ActiveModal::None;
-    state.log("INFO", format!("Exported {} build -> {}", state.build_target.label(), manifest.display()));
 }

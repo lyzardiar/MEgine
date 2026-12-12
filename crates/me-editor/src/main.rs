@@ -177,6 +177,7 @@ mod menus;
 mod mesh_inspector;
 mod modal_windows;
 mod build_scenes;
+mod player_build;
 mod panels;
 mod physics_2d;
 mod composite_scene;
@@ -589,6 +590,7 @@ impl NativeEditorRunner {
                 self.apply_window_action(event_loop);
             }
             WindowEvent::RedrawRequested => {
+                player_build::poll(&mut self.editor_state, self.window.as_deref());
                 external_project_ui::poll_window(self);
                 if external_project_ui::render_window(self) { return; }
                 frame_timing = slow_frame::Timing::start(self.last_traced_redraw_end.take());

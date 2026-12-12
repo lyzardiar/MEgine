@@ -375,6 +375,10 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     true
 }
 
+pub(crate) fn browse_build_parent(window: &Window) -> Result<Option<PathBuf>, String> {
+    native::browse(window, Folder::Native)
+}
+
 fn poll_effect(state: &mut EditorState, window: Option<&Window>) -> Option<native::Replacement> {
     state.external_projects.poll();
     let effect = state.external_projects.effect.take()?;

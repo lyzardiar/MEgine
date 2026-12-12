@@ -36,7 +36,7 @@ impl Draft {
         }
     }
 
-    fn dirty(&self) -> bool { self.tile.normal_scale.to_bits() != self.applied.to_bits() }
+    pub(crate) fn dirty(&self) -> bool { self.tile.normal_scale.to_bits() != self.applied.to_bits() }
 }
 
 pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32, h: f32) -> UiNodeId {
