@@ -8,7 +8,7 @@ use crate::lighting_panel::{find_main_camera, find_sun_entity};
 use crate::state::{ColorTarget, EditorState};
 use crate::theme_ext::pk;
 use me_app::App;
-use me_render::{Camera3D, MeshRenderer};
+use me_render::{Camera3D, DirectionalLight, MeshRenderer};
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 
 pub(crate) mod gpu;
