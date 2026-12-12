@@ -11,6 +11,7 @@ pub(crate) struct Painter {
     bind: wgpu::BindGroup,
     pub(crate) color: [f32; 4],
     pub(crate) hsv: [f32; 3],
+    pub(crate) hsv_tracks: bool,
     srgb: bool,
 }
 
@@ -37,7 +38,7 @@ impl Painter {
             label: None, layout: &pipeline.get_bind_group_layout(0),
             entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
         });
-        Self { pipeline, buffer, bind, color: [1.0; 4], hsv: [0.0; 3], srgb: format.is_srgb() }
+        Self { pipeline, buffer, bind, color: [1.0; 4], hsv: [0.0; 3], hsv_tracks: false, srgb: format.is_srgb() }
     }
 
     pub(crate) fn draw(&self, gpu: &GpuDevice, enc: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, size: [u32; 2], paint: &PaintOutput) {
@@ -46,9 +47,10 @@ impl Painter {
             let r = view.rect;
             params[(view.view_id - WHEEL) as usize] = [r.x, r.y, r.width, r.height];
         }
-        if params[0][2] <= 0.0 { return; }
+        if params[..5].iter().all(|rect| rect[2] <= 0.0) { return; }
         params[5] = self.color;
         params[6][..3].copy_from_slice(&self.hsv);
+        params[6][3] = f32::from(u8::from(self.hsv_tracks));
         params[7] = [size[0] as f32, size[1] as f32, u8::from(self.srgb) as f32, 0.0];
         gpu.queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&params));
         let mut pass = enc.begin_render_pass(&wgpu::RenderPassDescriptor {

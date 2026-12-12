@@ -50,14 +50,24 @@ fn cursor(color: vec3f, dist: f32, px: f32) -> vec3f {
     } else {
         let ch = v.index - 1u;
         color = params.rgba.rgb;
+        var value = params.rgba[ch];
         if ch == 3u {
             let tile = vec2u(v.uv * size / 5.0);
             let checker = select(0.35, 0.68, (tile.x + tile.y) % 2u == 0u);
             color = mix(vec3f(checker), color, v.uv.x);
+        } else if params.hsv.w > 0.5 {
+            var hsv = params.hsv.xyz;
+            value = hsv[ch];
+            hsv[ch] = v.uv.x;
+            if ch == 0u {
+                color = hue(hsv.x);
+            } else {
+                color = mix(vec3f(1.0), hue(hsv.x), hsv.y) * hsv.z;
+            }
         } else {
             color[ch] = v.uv.x;
         }
-        let center = 2.5 + params.rgba[ch] * (size.x - 5.0);
+        let center = 2.5 + value * (size.x - 5.0);
         color = cursor(color, abs(v.uv.x * size.x - center), 0.85);
     }
     if params.screen.z > 0.5 {

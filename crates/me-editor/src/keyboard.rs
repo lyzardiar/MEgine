@@ -152,7 +152,7 @@ impl EditorInputController {
             && crate::project_panel::rows::key(state, app, key, shift)
         { return; }
         if crate::inspector_2d::sprite_browser::key(state, app, input, self.modifiers) { return; }
-        if crate::color_picker::wheel::key(state, app, input, ctrl) { return; }
+        if crate::color_picker::wheel::key(state, app, input, ctrl, shift) { return; }
         if pressed && let Some(key) = code && crate::build_scenes::key(state, key, ctrl, alt, shift) { return; }
         // An open particle curve or the focused emitter control owns traversal.
         // Other sections must not start a new Tab cycle over that focus.

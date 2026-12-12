@@ -372,7 +372,7 @@ impl EditorInputController {
         }
         if crate::external_project_ui::pointer(tree, self.cursor_px, button, btn_state, state, app) { return; }
         if crate::inspector_2d::sprite_browser::pointer(tree, self.cursor_px, button, btn_state, state, app) { return; }
-        if crate::color_picker::wheel::pointer(tree, self.cursor_px, button, btn_state, state, app) { return; }
+        if crate::color_picker::wheel::pointer(tree, self.cursor_px, button, btn_state, self.modifiers.control_key(), state, app) { return; }
         if self.authoring_pointer(button, btn_state, tree, state, app, renderer.as_deref()) { return; }
         let preview_3d = state.particle_preview.is_3d();
         use crate::inspector_panel::line_renderer_2d::scene as line;

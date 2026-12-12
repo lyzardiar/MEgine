@@ -296,6 +296,111 @@ fn canvas_inspector_color_wheel_transactions() {
     assert_eq!(color(&p), before);
 }
 
+#[test]
+fn canvas_inspector_color_wheel_modes_retain_invalid_input_and_undo() {
+    let mut p = Probe::new(200.0, "TopRight_BadgeIcon", Some(CANVAS));
+    let color = |p: &Probe| p.app.world.get::<me_scene::UiImage>(p.entity).unwrap().color;
+    let edit = |p: &mut Probe, field: &str, text: &str| {
+        p.click(field);
+        p.replace_number(text);
+        p.tap(KeyCode::Enter);
+    };
+    p.click("OpenColor_UiImage");
+    edit(&mut p, "ColorHex", "00000080");
+    p.click("ColorModeFloat");
+    edit(&mut p, "ColorValueR", "0.125");
+    let rgba = [0.125, 0.0, 0.0, 128.0 / 255.0];
+    assert_eq!(color(&p), rgba);
+
+    let checkpoint = p.history();
+    for (id, invalid, error) in [
+        ("ColorValueR", "-0.1", "0 to 1"),
+        ("ColorValueG", "1.01", "0 to 1"),
+        ("ColorValueB", "NaN", "0 to 1"),
+        ("ColorValueA", "inf", "0 to 1"),
+        ("ColorHex", "F0ZXAAT", "6 or 8"),
+    ] {
+        edit(&mut p, id, invalid);
+        p.tap(KeyCode::Tab);
+        p.click("ColorClose");
+        let tree = p.tree();
+        p.click_point(&tree, [10.0, 72.0], "");
+        let tree = p.tree();
+        let input = node(&tree, id);
+        assert!(matches!(&input.kind, WidgetKind::TextInput { value, focused: true, .. } if value == invalid));
+        assert_eq!(input.style.border_color, pk::ERR);
+        assert!(matches!(&node(&tree, "ColorPicker::notice").kind, WidgetKind::Label { text, .. } if text.contains(error)));
+        assert_eq!((color(&p), p.history()), (rgba, checkpoint));
+        p.tap(KeyCode::Escape);
+    }
+    edit(&mut p, "ColorHex", "000000");
+    p.click("ColorModeHsv");
+    let before_hsv = p.history();
+    edit(&mut p, "ColorValueR", "120");
+    edit(&mut p, "ColorValueG", "100");
+    assert_eq!(p.history(), before_hsv, "editing the stored hue and saturation of black keeps its RGBA unchanged");
+    edit(&mut p, "ColorValueB", "75");
+    let green = [0.0, 0.75, 0.0, rgba[3]];
+    assert_eq!(color(&p), green);
+    edit(&mut p, "ColorValueA", "25");
+    assert_eq!(color(&p), [0.0, 0.75, 0.0, 0.25]);
+    assert_eq!(p.history().0, before_hsv.0 + 2);
+    p.key(KeyCode::KeyZ, ModifiersState::CONTROL, None);
+    assert_eq!(color(&p), green);
+    p.key(KeyCode::KeyY, ModifiersState::CONTROL, None);
+    assert_eq!(color(&p), [0.0, 0.75, 0.0, 0.25]);
+}
+
+#[test]
+fn canvas_inspector_color_swatches_apply_and_multi_delete() {
+    let mut p = Probe::new(368.0, "TopRight_BadgeIcon", Some(CANVAS));
+    let color = |p: &Probe| p.app.world.get::<me_scene::UiImage>(p.entity).unwrap().color;
+    p.click("OpenColor_UiImage");
+    for hex in ["33669940", "BB884480"] {
+        p.click("ColorHex");
+        p.replace_number(hex);
+        p.tap(KeyCode::Enter);
+        let previous = p.history();
+        p.click("ColorSwatchAdd");
+        assert_eq!(p.history(), previous);
+    }
+    p.click("ColorClose");
+    p.click("OpenColor_UiImage");
+    assert!(crate::workspace::find_rect(&p.tree(), "ColorUserSwatch_1").is_some());
+    let before_recall = p.history();
+    p.click("ColorUserSwatch_0");
+    let recalled = [51., 102., 153., 64.].map(|value| value / 255.);
+    assert_eq!(color(&p), recalled);
+    assert_eq!(p.history().0, before_recall.0 + 1);
+    p.input.modifiers = ModifiersState::CONTROL;
+    p.click("ColorUserSwatch_1");
+    p.input.modifiers = ModifiersState::empty();
+    p.click("ColorSwatchRemove");
+    let tree = p.tree();
+    assert!(crate::workspace::find_rect(&tree, "ColorUserSwatch_0").is_none());
+    assert!(crate::workspace::find_rect(&tree, "ColorUserSwatch_1").is_none());
+    assert_eq!(color(&p), recalled);
+    assert_eq!(p.history().0, before_recall.0 + 1);
+}
+
+#[test]
+fn canvas_inspector_color_numeric_controls_fit_short_window() {
+    let mut p = Probe::new(200.0, "TopRight_BadgeIcon", Some(CANVAS));
+    p.click("OpenColor_UiImage");
+    p.size[1] = 310.0;
+    let tree = p.tree();
+    let pop = rect(&tree, "ColorPickerPopover");
+    assert!(pop.y >= 0.0 && bottom(pop) <= p.size[1]);
+    assert!(crate::workspace::find_rect(&tree, "ColorWheel").is_none());
+    for id in ["ColorModeByte", "ColorModeFloat", "ColorModeHsv", "ColorHex", "Slider_ColorA", "ColorSwatchAdd"] {
+        let target = rect(&tree, id);
+        let [x, y] = center(target);
+        assert_eq!(hover_name(&tree, x, y), id);
+        assert!(target.x >= pop.x && target.x + target.width <= pop.x + pop.width);
+        assert!(target.y >= pop.y && bottom(target) <= bottom(pop));
+    }
+}
+
 fn label_fits(tree: &UiTree, id: &str) {
     let label = node(tree, id);
     let WidgetKind::Label { text, font_size } = &label.kind else { panic!("{id} is not text"); };

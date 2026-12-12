@@ -200,7 +200,7 @@ impl Registry {
 
 impl Drop for Registry { fn drop(&mut self) { self.cancel(); } }
 
-fn settings_dir() -> PathBuf {
+pub(crate) fn settings_dir() -> PathBuf {
     if cfg!(windows) && let Some(app_data) = std::env::var_os("APPDATA") { return PathBuf::from(app_data).join("MEgine"); }
     if let Some(config) = std::env::var_os("XDG_CONFIG_HOME") { return PathBuf::from(config).join("megine"); }
     if let Some(home) = std::env::home_dir() { return home.join(".config/megine"); }

@@ -180,6 +180,7 @@ impl EditorCompositor {
             let wheel = self.color_wheel.get_or_insert_with(|| crate::color_picker::gpu::Painter::new(&self.gpu, self.output_format));
             wheel.color = crate::color_picker::current_color(app, state);
             wheel.hsv = state.color_wheel.hsv(wheel.color);
+            wheel.hsv_tracks = state.color_wheel.hsv_tracks();
         }
     }
 

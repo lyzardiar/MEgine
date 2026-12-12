@@ -759,7 +759,7 @@ impl EditorState {
         if crate::inspector_panel::prefab::apply::writing(self) { return; }
         self.clear_scene_context();
         self.sprite_browser = Default::default();
-        self.color_wheel = Default::default();
+        self.color_wheel.reset_interaction();
         if self.raw_image_tint_draft.take().is_some() { self.color_target = None; }
         crate::inspector_standard_control_actions::close_scrollbar_picker(self);
         crate::canvas_layout_actions::aspect::close_picker(self);
