@@ -382,6 +382,12 @@ impl Form<'_> {
             self.buttons(&[("Btn_InputFixChildRaycast", "Disable Child Raycast")]);
         }
         crate::inspector_2d::canvas_form::heading(self.tree, self.body, "InputColorTitle", "State Colors");
+        let hint = if self.app.world.get::<me_scene::UiImage>(self.e).is_some() {
+            "State colors multiply the Image tint. Hover and press shade Normal."
+        } else {
+            "Add an Image to this object to display the background colors."
+        };
+        self.caption("Lbl_InputStateTint", hint, pk::MUTED);
         for (id, title, color) in [("Color_InputNormal", "Normal Color", input.normal_color), ("Color_InputFocused", "Focused Color", input.focused_color), ("Color_InputDisabled", "Disabled Color", input.disabled_color)] {
             let row = self.row(id, title, 24.0, self.narrow());
             let btn = color_swatch_btn(self.tree, self.state, id, color);

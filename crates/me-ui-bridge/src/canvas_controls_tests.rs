@@ -280,6 +280,63 @@ fn key(runtime: &mut CanvasRuntime, world: &mut World, key: KeyCode, time: u64) 
 }
 
 #[test]
+fn input_state_tints_keep_the_authored_background_and_animated_text_encoding() {
+    use me_render::{QuadChannel2D, QuadVisualOverrides2D};
+
+    let mut world = World::new();
+    let TextFixture { field, text, placeholder, .. } = text_fixture(&mut world);
+    let normal = [0.1, 0.2, 0.3, 0.9];
+    let focused = [0.2, 0.3, 0.4, 1.0];
+    world.get_mut::<UiInputField>(field).unwrap().normal_color = normal;
+    world.get_mut::<UiInputField>(field).unwrap().focused_color = focused;
+    world.get_mut::<UiImage>(field).unwrap().raycast_target = false;
+    let mut visuals = QuadVisualOverrides2D::default();
+    let linear = [0.1, 0.25, 0.5, 0.8];
+    for entity in [text, placeholder] {
+        let mut label = world.get_mut::<UiText>(entity).unwrap();
+        label.color = linear;
+        label.raycast_target = false;
+        visuals.mark_linear_rgb(entity, QuadChannel2D::Text);
+    }
+    let encoded = visuals.tint(text, QuadChannel2D::Text, linear);
+    assert_ne!(encoded, linear);
+    world.insert_resource(visuals);
+    let mut runtime = CanvasRuntime::default();
+    let label_color = |runtime: &CanvasRuntime, world: &World, entity| {
+        runtime.draw_commands(world, |_, _, _| None).into_iter().find(|draw| {
+            draw.entity == entity && matches!(draw.primitive, CanvasPrimitive::Text { .. })
+        }).map(|draw| draw.color)
+    };
+    runtime.layout_frame(&mut world, CanvasViewport::from_target(420, 360, 1.0));
+    assert_eq!(label_color(&runtime, &world, placeholder), Some(encoded));
+    assert_eq!(runtime.effective_image_tint(&world, field), Some(normal));
+    runtime.begin_play(&mut world);
+    runtime.layout_frame(&mut world, CanvasViewport::from_target(420, 360, 1.0));
+    assert_eq!(label_color(&runtime, &world, placeholder), Some(encoded));
+    let point = local(&runtime, text, [60.0, 0.0]);
+    route(&mut runtime, &mut world, point, PointerAction::Move);
+    assert_eq!(runtime.effective_image_tint(&world, field), Some([0.1 * 0.92, 0.2 * 0.95, 0.3, 0.9]));
+    route(&mut runtime, &mut world, point, PointerAction::Press(Left));
+    assert_eq!(runtime.effective_image_tint(&world, field), Some([0.1 * 0.78, 0.2 * 0.82, 0.3 * 0.90, 0.9]));
+    route(&mut runtime, &mut world, point, PointerAction::Release(Left));
+    assert_eq!(runtime.focused_input(), Some(field));
+    assert_eq!(runtime.effective_image_tint(&world, field), Some(focused));
+    assert!(runtime.route_text(&mut world, "A", 2).value_changed);
+    assert_eq!(label_color(&runtime, &world, placeholder), None);
+    assert_eq!(label_color(&runtime, &world, text), Some(encoded));
+
+    let mut disabled = encoded;
+    disabled[3] *= 0.5;
+    world.get_mut::<UiInputField>(field).unwrap().disabled_color[3] = 0.5;
+    world.get_mut::<UiInputField>(field).unwrap().interactable = false;
+    runtime.layout_frame(&mut world, CanvasViewport::from_target(420, 360, 1.0));
+    assert_eq!(label_color(&runtime, &world, text), Some(disabled));
+    world.get_mut::<UiInputField>(field).unwrap().text.clear();
+    runtime.layout_frame(&mut world, CanvasViewport::from_target(420, 360, 1.0));
+    assert_eq!(label_color(&runtime, &world, placeholder), Some(disabled));
+}
+
+#[test]
 fn canvas_controls_text_ime_quota_cancel_callback_dedup_two_esc_and_confirm() {
     let mut world = World::new();
     let TextFixture { field, text, placeholder, echo, confirm } = text_fixture(&mut world);

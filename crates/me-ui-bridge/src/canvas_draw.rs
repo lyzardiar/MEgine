@@ -149,11 +149,16 @@ impl<'a> ImageVisuals<'a> {
 
     fn tint(&self, entity: Entity, image: &UiImage, field: Option<&UiInputField>, button: Option<&UiButton>, state: SelectableVisualState, uses_swap: bool) -> [f32; 4] {
         let tint = if uses_swap { [1.0; 4] } else if let Some(field) = field {
+            // Keep pointer feedback relative to the authored background, including its opacity.
+            let shade = |rgb: [f32; 3]| {
+                let [r, g, b, a] = field.normal_color;
+                [r * rgb[0], g * rgb[1], b * rgb[2], a]
+            };
             match state {
                 SelectableVisualState::Disabled => field.disabled_color,
-                SelectableVisualState::Pressed => [0.78, 0.82, 0.90, 1.0],
+                SelectableVisualState::Pressed => shade([0.78, 0.82, 0.90]),
                 SelectableVisualState::Focused => field.focused_color,
-                SelectableVisualState::Hovered => [0.92, 0.95, 1.0, 1.0],
+                SelectableVisualState::Hovered => shade([0.92, 0.95, 1.0]),
                 SelectableVisualState::Normal => field.normal_color,
             }
         } else { button.map_or([1.0; 4], |button| match state {
@@ -343,6 +348,7 @@ impl CanvasRuntime {
             if let Some(text) = world.get::<UiText>(node.entity) {
                 if coverage && (self.inputs.placeholder_opacity.contains_key(&node.entity)
                     || dropdown.is_some_and(|value| value.text.is_none() && value.arrow.is_some())) { continue; }
+                let text_color = visuals.map_or(text.color, |visuals| visuals.tint(node.entity, QuadChannel2D::Text, text.color));
                 if let Some(&owner) = self.frame().input_text_owners.get(&node.entity) {
                     let Some(field) = world.get::<UiInputField>(owner) else { continue; };
                     let Some(visual) = self.inputs.visuals.get(&node.entity).filter(|visual| {
@@ -352,7 +358,7 @@ impl CanvasRuntime {
                     if !visual.text.is_empty() {
                         let primitive = input_text_primitive(visual, text.font_size * node.target_scale_y);
                         let rect = UiRect { x: rect.x - visual.scroll_x, ..rect };
-                        let mut color = text.color;
+                        let mut color = text_color;
                         color[3] *= input_text_opacity(field, field.interactable && self.frame().group_interactable(owner));
                         let color = with_alpha(color, alpha);
                         commands.push(CanvasDrawCommand { gradient: None, image_source: false, mask_source: false, entity: node.entity, rect, clip: visible_rect, color, primitive, projected, sectors: None, text_source: Some(node.entity), authored_font_size: Some(text.font_size), sprite_guid: None, sprite_slice_id: 0 });
@@ -374,7 +380,7 @@ impl CanvasRuntime {
                     self.frame().rich_paint(world, node.entity, hover, press)
                 } else { None };
                 let primitive = CanvasPrimitive::Text { text: rich.map_or(display, |rich| rich.layout.parsed.text()), font_size: text.font_size * node.target_scale_y, horizontal, layout, rich };
-                let mut color = visuals.map_or(text.color, |visuals| visuals.tint(node.entity, QuadChannel2D::Text, text.color));
+                let mut color = text_color;
                 color[3] *= placeholder_opacity;
                 let color = with_alpha(color, alpha);
                 commands.push(CanvasDrawCommand { gradient: None, image_source: false, mask_source: false, entity: node.entity, rect, clip: visible_rect, color, primitive, projected, sectors: None, text_source: Some(node.entity), authored_font_size: Some(text.font_size), sprite_guid: None, sprite_slice_id: 0 });

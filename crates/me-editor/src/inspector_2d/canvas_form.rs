@@ -127,12 +127,13 @@ pub(super) fn rect(tree: &mut UiTree, state: &EditorState, body: UiNodeId, rect:
     }
 }
 
-pub(super) fn alignment(tree: &mut UiTree, state: &EditorState, body: UiNodeId, text: &UiText) {
+pub(super) fn alignment(tree: &mut UiTree, state: &EditorState, body: UiNodeId, text: &UiText, vertical_only: bool) {
     let row = crate::insp_widgets::property_rows(tree, body, "UiTextAlignmentRow", "Alignment", 153.0, 6.0).1;
     for (vertical, name, current, labels) in [
         (false, "UiAlignHPickBtn", text.h_align as usize, ["Left", "Center", "Right"]),
         (true, "UiAlignVPickBtn", text.v_align as usize, ["Top", "Middle", "Bottom"]),
     ] {
+        if vertical_only && !vertical { continue; }
         let group = kit::row(tree, name, 24.0, 1.0, [0.0; 2]);
         tree.set_style(group, UiStyle { width: Some(0.0), flex_grow: 1.0, ..tree.get(group).unwrap().style });
         tree.add_child(row, group);

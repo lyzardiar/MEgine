@@ -174,7 +174,10 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     }
     let Some(entity) = state.inspected_entity() else { return false };
     if crate::canvas_binding_ui::command(name, state, app.world.get::<UiCanvas>(entity)) { return true; }
+    if (matches!(name, text_overflow::WRAP | "UiAlignHPickBtn" | "CanvasEdit_UiText") || name.starts_with("CanvasPick_UiAlignHPickBtn_"))
+        && matches!(text_overflow::input_role(&app.world, entity), Some(text_overflow::InputRole::Body(_))) { return true; }
     if name == "UiTextRichToggle" {
+        if text_overflow::input_role(&app.world, entity).is_some() { return true; }
         if !state.is_playing && !state.locked_entities.contains(&entity.to_bits())
             && let Some(mut text) = app.world.get::<UiText>(entity).cloned() {
             text.rich_text = !text.rich_text;
@@ -589,7 +592,8 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if crate::timeline_2d_actions::commit_field(state, app, &field) || crate::sprite_importer::commit_field(state, &field) || crate::sprite_atlas_ui::commit_field(state, &field) { return; }
     let Some(entity) = state.inspected_entity() else { return };
     if crate::inspector_virtual_list::input::commit_field(state, app, entity, &field) { return; }
-    if field == "UiText" && app.world.get::<UiText>(entity).is_some_and(|text| inline_sprites::source_read_only(state, text)) { return; }
+    if field == "UiText" && (matches!(text_overflow::input_role(&app.world, entity), Some(text_overflow::InputRole::Body(_)))
+        || app.world.get::<UiText>(entity).is_some_and(|text| inline_sprites::source_read_only(state, text))) { return; }
     if crate::inspector_2d::inspector_ui_mask_actions::commit_field(state, app, entity, &field) { return; }
     if PIXEL_CAMERA_FIELDS.contains(&field.as_str()) {
         if let Some((_, Edit::Camera(Some(camera)))) = field_edit(&app.world, entity, &field, Some(&state.numeric_draft)) {

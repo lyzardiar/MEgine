@@ -8,7 +8,7 @@ use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use crate::{kit, theme_ext::pk};
 use me_app::App;
 use me_ecs::{Entity, World};
-use me_scene::{CanvasComponentEdit, UiText, UiTextOverflow as Mode};
+use me_scene::{CanvasBindingSlot as Slot, CanvasComponentEdit, InputLineType, InputTextBinding, SceneName, UiInputField, UiText, UiTextOverflow as Mode};
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use winit::keyboard::KeyCode;
 
@@ -28,13 +28,55 @@ fn selected(world: &World, entity: Entity) -> usize {
     MODES.iter().position(|(value, _)| *value == mode).unwrap()
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InputRole {
+    Body(InputLineType),
+    Placeholder,
+    Mirror,
+}
+
+// Match the input overrides in me-ui-bridge's canvas_font. A text node can also
+// be the field itself. Resolve bindings so stale or cross-canvas links don't lock it.
+pub(crate) fn input_role(world: &World, entity: Entity) -> Option<InputRole> {
+    let mut current = Some(entity);
+    let mut placeholder = false;
+    for _ in 0..world.entities().len() {
+        let Some(owner) = current else { break };
+        if let Some(field) = world.get::<UiInputField>(owner) {
+            if Slot::InputText.resolve(world, owner).ok() == Some(entity) {
+                return Some(InputRole::Body(field.line_type));
+            }
+            placeholder |= Slot::InputPlaceholder.resolve(world, owner).ok() == Some(entity);
+        }
+        current = world.get::<me_ecs::ParentEntity>(owner).map(|parent| parent.0);
+    }
+    if placeholder { return Some(InputRole::Placeholder); }
+    let name = &world.get::<SceneName>(entity)?.0;
+    let mut fields = world.try_query::<&UiInputField>()?;
+    let mirror = fields.iter(world).any(|field| [&field.on_value_changed, &field.on_submit].into_iter().any(|event| {
+        matches!(event, InputTextBinding::SyncText { target_name, .. } if target_name == name)
+    }));
+    mirror.then_some(InputRole::Mirror)
+}
+
 fn editable(state: &EditorState, entity: Entity) -> bool {
     !state.is_playing && !state.is_paused && !state.locked_entities.contains(&entity.to_bits())
 }
 
-pub(crate) fn build(tree: &mut UiTree, state: &EditorState, world: &World, body: UiNodeId, entity: Entity) {
-    let row = if state.is_playing || state.is_paused { read_only_row(tree, body) } else { property_row(tree, body, ROW, "Overflow") };
+pub(crate) fn build(tree: &mut UiTree, state: &EditorState, world: &World, body: UiNodeId, entity: Entity, role: Option<InputRole>) {
     let value = MODES[selected(world, entity)].1;
+    if let Some(role) = role {
+        let source = match role {
+            InputRole::Body(_) => "Input Field text",
+            InputRole::Placeholder => "Input Field placeholder",
+            InputRole::Mirror => "Input Field sync target",
+        };
+        let width = crate::sprite_authoring_ui::inner_width(tree, body);
+        wrapped_label(tree, body, "UiTextInputOverflow",
+            &format!("{source} uses plain text. Overflow is inactive. Unbinding restores {value}."), pk::MUTED, width);
+        return;
+    }
+    let row = if state.is_playing || state.is_paused { read_only_row(tree, body) } else { property_row(tree, body, ROW, "Overflow") };
     let field = if editable(state, entity) { picker_field(tree, state, PICK, None, value, picked(state)) } else {
         let field = field_box(tree, PICK, false);
         tree.get_mut(field).unwrap().kind = WidgetKind::Panel;
@@ -96,14 +138,14 @@ pub(crate) fn in_view(state: &EditorState) -> bool {
 }
 
 pub(crate) fn entries(state: &EditorState, world: &World) -> Vec<MenuEntry> {
-    let Some(entity) = state.inspected_entity().filter(|e| Some(*e) == state.text_overflow_picker_owner && editable(state, *e) && world.get::<UiText>(*e).is_some()) else { return Vec::new() };
+    let Some(entity) = state.inspected_entity().filter(|e| Some(*e) == state.text_overflow_picker_owner && editable(state, *e) && world.get::<UiText>(*e).is_some() && input_role(world, *e).is_none()) else { return Vec::new() };
     let current = selected(world, entity);
     MODES.iter().enumerate().map(|(i, (_, text))| item_ex(option(i), None, *text, "", true, i == current)).collect()
 }
 
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, entity: Entity) -> bool {
     if id != PICK && !id.starts_with(OPTION) { return false; }
-    let can_edit = editable(state, entity) && app.world.get::<UiText>(entity).is_some() && in_view(state);
+    let can_edit = editable(state, entity) && app.world.get::<UiText>(entity).is_some() && in_view(state) && input_role(&app.world, entity).is_none();
     if id == PICK {
         if picked(state) { state.close_menus(); }
         else if can_edit {

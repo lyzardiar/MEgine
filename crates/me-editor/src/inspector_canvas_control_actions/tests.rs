@@ -118,8 +118,16 @@ fn canvas_control_editor_creation_entry_points_and_binding_undo() {
     let area = editor.app.world.get::<ParentEntity>(e).unwrap().0;
     assert_eq!(editor.app.world.get::<RectTransform>(area).unwrap().size_delta, [-20.0, -12.0]);
     assert_eq!(editor.app.world.get::<UiText>(e).unwrap().color, crate::canvas_ops::rgba(0xE6EDF3FF));
-    assert_eq!(editor.app.world.get::<UiText>(placeholder).unwrap().color, crate::canvas_ops::rgba(0x8B949ECC));
-    assert_eq!(editor.app.world.get::<UiImage>(input).unwrap().color, crate::canvas_ops::rgba(0x14171CF2));
+    assert_eq!(editor.app.world.get::<UiText>(placeholder).unwrap().color, crate::canvas_ops::rgba(0xACB9C9FF));
+    assert_eq!(editor.app.world.get::<UiImage>(input).unwrap().color, [1.0; 4]);
+    let field = editor.app.world.get::<UiInputField>(input).unwrap();
+    assert_eq!(field.normal_color, crate::canvas_ops::rgba(0x14171CF2));
+    assert_eq!(field.focused_color, crate::canvas_ops::rgba(0x1F3148FF));
+    assert_eq!(field.disabled_color, crate::canvas_ops::rgba(0x14171CD9));
+    for child in [e, placeholder] {
+        let text = editor.app.world.get::<UiText>(child).unwrap();
+        assert!(!text.wrap && !text.raycast_target);
+    }
     editor.mouse(&format!("EntityRow_{}", input.to_bits()), MouseButton::Right);
     editor.click("MenuSub_go-ui");
     editor.click("Menu_CreateUiInputField");
@@ -201,6 +209,51 @@ fn canvas_control_editor_inspector_recovery_and_narrow_hits() {
         let [x, y] = center(rect);
         assert_eq!(hover_name(&tree, x, y), id);
     }
+}
+
+#[test]
+fn input_inspector_shows_effective_text_settings_and_restores_saved_overflow_on_unbind() {
+    use crate::inspector_2d::text_overflow::{PICK, WRAP};
+    use me_scene::UiTextOverflow;
+
+    let mut editor = Editor::new();
+    editor.command("Menu_CreateUiInputField");
+    let owner = editor.state.selected.unwrap();
+    let text = Slot::InputText.resolve(&editor.app.world, owner).unwrap();
+    let placeholder = Slot::InputPlaceholder.resolve(&editor.app.world, owner).unwrap();
+    editor.app.world.entity_mut(text).insert(UiTextOverflow::Ellipsis);
+    editor.app.world.get_mut::<UiInputField>(owner).unwrap().focused_color = [1.0; 4];
+    editor.command("CanvasControl_Reset_UiInputField");
+    assert_eq!(editor.app.world.get::<UiInputField>(owner).unwrap().focused_color, crate::canvas_ops::rgba(0x1F3148FF));
+    assert_eq!(Slot::InputText.resolve(&editor.app.world, owner), Ok(text));
+    assert_eq!(Slot::InputPlaceholder.resolve(&editor.app.world, owner), Ok(placeholder));
+    let tree = editor.tree();
+    assert!(find_rect(&tree, "UiImgInputRaycastHint").is_some());
+    assert!(find_rect(&tree, "Lbl_InputStateTint").is_some());
+
+    editor.select(placeholder);
+    let tree = editor.tree();
+    for id in ["CanvasEdit_UiText", WRAP, "UiTextInputOverflow"] { assert!(find_rect(&tree, id).is_some(), "{id}"); }
+    assert!(find_rect(&tree, PICK).is_none());
+    editor.select(text);
+    let tree = editor.tree();
+    for id in ["UiTextInputSource", "UiTextInputOverflow", "UiAlignVPickBtn", "OpenColor_UiText"] {
+        assert!(find_rect(&tree, id).is_some(), "{id}");
+    }
+    for id in ["CanvasEdit_UiText", "UiAlignHPickBtn", WRAP, "UiTextRichToggle", PICK] {
+        assert!(find_rect(&tree, id).is_none(), "{id}");
+    }
+    editor.command(WRAP);
+    assert!(!editor.app.world.get::<UiText>(text).unwrap().wrap);
+    editor.select(owner);
+    editor.command("Btn_InputClearText");
+    editor.select(text);
+    let tree = editor.tree();
+    assert!(find_rect(&tree, PICK).is_some() && find_rect(&tree, WRAP).is_some());
+    assert_eq!(editor.app.world.get::<UiTextOverflow>(text), Some(&UiTextOverflow::Ellipsis));
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    editor.select(text);
+    assert!(find_rect(&editor.tree(), "UiTextInputSource").is_some());
 }
 
 #[test]

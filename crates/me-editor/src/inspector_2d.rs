@@ -146,7 +146,14 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         let outer_width = crate::insp_widgets::inspector_available_width(tree, body);
         crate::insp_widgets::compact_inspector_section(tree, body, outer_width);
         canvas_form::heading(tree, body, "TextInputTitle", "Text Input");
-        if crate::localization_ui::literal_visible(state, world, entity, value, tree, body) {
+        let role = text_overflow::input_role(world, entity);
+        let input_body = matches!(role, Some(text_overflow::InputRole::Body(_)));
+        if let Some(text_overflow::InputRole::Body(line)) = role {
+            let wrap = if line == me_scene::InputLineType::SingleLine { "Single Line disables wrapping." } else { "Multi Line enables wrapping." };
+            let width = crate::sprite_authoring_ui::inner_width(tree, body);
+            crate::canvas_binding_ui::wrapped_label(tree, body, "UiTextInputSource",
+                &format!("Edit the value and Line Type on Input Field. Text is left aligned. {wrap}"), pk::MUTED, width);
+        } else if crate::localization_ui::literal_visible(state, world, entity, value, tree, body) {
             let text_row = kit::row(tree, "UiTextRow", 72.0, 0.0, [0.0; 2]);
             tree.add_child(body, text_row);
             field_in_row(tree, state, text_row, "UiText", &value.text, 72.0);
@@ -157,22 +164,22 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         number(tree, state, body, "UiFontSize", "Font Size", value.font_size);
         number(tree, state, body, "UiLineHeight", "Line Height", value.line_height_scale);
         swatch(tree, state, body, "OpenColor_UiText", "Vertex Color", value.color);
-        canvas_form::alignment(tree, state, body, value);
-        checkbox_row(tree, body, text_overflow::WRAP, "Word Wrap", value.wrap);
-        text_overflow::build(tree, state, world, body, entity);
+        canvas_form::alignment(tree, state, body, value, input_body);
+        if !input_body { checkbox_row(tree, body, text_overflow::WRAP, "Word Wrap", value.wrap); }
+        text_overflow::build(tree, state, world, body, entity, role);
         let row = crate::insp_widgets::property_rows(tree, body, "UiTextRaycastToggle_Row", "Raycast Target", 20.0, 4.0).1;
         let check = crate::insp_widgets::checkbox_box(tree, text_overflow::RAYCAST, value.raycast_target);
         tree.add_child(row, check);
-        checkbox_row(tree, body, "UiTextRichToggle", "Rich Text", value.rich_text);
+        if role.is_none() { checkbox_row(tree, body, "UiTextRichToggle", "Rich Text", value.rich_text); }
         let configured = value.inline_sprites_enabled || !value.inline_sprite_bindings.is_empty() || !value.fallback_fonts.is_empty()
             || world.get::<me_scene::LocalizedTextBinding>(entity).is_some_and(|binding| binding.enabled)
             || crate::font_watcher::backend(app).is_some_and(|backend| !backend.missing_glyphs(app, entity).is_empty());
         let extra = if configured { "Fold_UiTextConfigured" } else { "Fold_UiTextExtra" };
         let open = !state.canvas_fields_folded.contains(extra);
         if canvas_form::fold(tree, state, body, extra, "Extra Settings", open) {
-            crate::localization_ui::text_binding(tree, app, state, body, entity);
+            if !input_body { crate::localization_ui::text_binding(tree, app, state, body, entity); }
             crate::inspector_font_ui::build(tree, body, app, state, entity, outer_width);
-            inline_sprites::build(tree, app, state, body, entity, value);
+            if role.is_none() { inline_sprites::build(tree, app, state, body, entity, value); }
         }
     }
     crate::inspector_graphic_effects::build(tree, app, state, parent, entity);

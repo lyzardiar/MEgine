@@ -270,7 +270,7 @@ impl EditorState {
     }
 
     fn create_canvas_control(&mut self, app: &mut App, scroll: bool, auto_fit: bool) {
-        use me_scene::{CanvasBindingSlot as Slot, RectMask2D, ScrollRect, UiInputField};
+        use me_scene::{CanvasBindingSlot as Slot, RectMask2D, ScrollRect};
         use me_scene::transaction::CanvasEntityTarget::Spawned;
         let world = &app.world;
         let mut records = Vec::new();
@@ -286,7 +286,8 @@ impl EditorState {
         let (size, color, control) = if scroll {
             ([240.0, 180.0], rgba(0x1B1F27D9), Edit::ScrollRect(Some(ScrollRect::default())))
         } else {
-            ([220.0, 36.0], rgba(0x14171CF2), Edit::InputField(Some(UiInputField::default())))
+            // A neutral Image keeps the authored state swatches true to the background.
+            ([220.0, 36.0], [1.0; 4], Edit::InputField(Some(input_field_defaults())))
         };
         records.push(control_node(title, parent, RectTransform { size_delta: size, ..Default::default() }, vec![Edit::Image(Some(UiImage { color, ..Default::default() })), control]));
         records[owner].sibling_index = existing_parent.map_or(0, |e| next_sibling(world, Some(e)));
@@ -378,9 +379,18 @@ pub(crate) fn input_text_area(parent: Parent) -> CanvasSpawn {
     control_node("Text Area", parent, rect, vec![Edit::RectMask2D(Some(me_scene::RectMask2D::default()))])
 }
 
+pub(crate) fn input_field_defaults() -> me_scene::UiInputField {
+    me_scene::UiInputField {
+        normal_color: rgba(0x14171CF2),
+        focused_color: rgba(0x1F3148FF),
+        disabled_color: rgba(0x14171CD9),
+        ..Default::default()
+    }
+}
+
 pub(crate) fn input_text_node(parent: Parent, placeholder: bool, value: &str) -> CanvasSpawn {
-    let (name, text, color) = if placeholder { ("Placeholder", "Enter text...", rgba(0x8B949ECC)) } else { ("Text", value, rgba(0xE6EDF3FF)) };
-    let text = UiText { text: text.into(), color, font_size: 16.0, raycast_target: false, ..Default::default() };
+    let (name, text, color) = if placeholder { ("Placeholder", "Enter text...", rgba(0xACB9C9FF)) } else { ("Text", value, rgba(0xE6EDF3FF)) };
+    let text = UiText { text: text.into(), color, font_size: 16.0, wrap: false, raycast_target: false, ..Default::default() };
     let mut node = control_node(name, parent, stretch_rect(), vec![Edit::Text(Some(text))]);
     node.sibling_index = u32::from(!placeholder);
     node

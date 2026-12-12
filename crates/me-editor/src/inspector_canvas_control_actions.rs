@@ -36,7 +36,7 @@ impl Control {
                 value
             })),
             Self::Input => Edit::InputField((!remove).then(|| {
-                let mut value = UiInputField::default();
+                let mut value = crate::canvas_ops::input_field_defaults();
                 if let Some(old) = world.get::<UiInputField>(e) { value.text_entity = old.text_entity; value.placeholder_entity = old.placeholder_entity; }
                 value
             })),

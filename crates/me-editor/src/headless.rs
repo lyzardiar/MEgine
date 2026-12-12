@@ -318,9 +318,6 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     if let Some(z) = arg_value(args, "--project-zoom").and_then(|z| z.parse::<f32>().ok()) {
         editor_state.project_zoom = z;
     }
-    if let Some(dir) = arg_value(args, "--project-dir") {
-        editor_state.navigate_to_subdir(dir);
-    }
     if let Some(b) = arg_value(args, "--bottom") {
         match b {
             "console" => editor_state.open_dock_panel("console", "Console", &["project"]),
@@ -391,6 +388,25 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         editor_state.load_sample_preset("assets/pine-forest/scenes/Misty.mscene", &mut app, Some(&mut compositor.scene_renderer));
     } else if let Some(sc_rel) = arg_value(args, "--mscene") {
         editor_state.load_sample_preset(sc_rel, &mut app, Some(&mut compositor.scene_renderer));
+    }
+    // Loading a scene reveals its own folder. Apply an explicit Project override last.
+    if let Some(dir) = arg_value(args, "--project-dir") {
+        editor_state.navigate_to_subdir(dir);
+    }
+    if let Some(kind) = arg_value(args, "--create-ui") {
+        let command = match kind {
+            "input" => "Menu_CreateUiInputField",
+            "image" => "CreateUiImageBtn",
+            "text" => "CreateUiTextBtn",
+            _ => panic!("Expected --create-ui input, image or text"),
+        };
+        assert!(crate::control_actions::handle_unity_command(command, &mut editor_state, &mut app, None));
+        let owner = editor_state.selected.expect("UI creation did not select the new object");
+        assert!(match kind {
+            "input" => app.world.get::<me_scene::UiInputField>(owner).is_some(),
+            "image" => app.world.get::<me_scene::UiImage>(owner).is_some(),
+            _ => app.world.get::<me_scene::UiText>(owner).is_some(),
+        }, "UI creation did not produce the requested component");
     }
     if let Some(rel) = arg_value(args, "--inspect-asset") {
         let path = editor_state.assets_root.join(rel);
