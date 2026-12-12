@@ -23,9 +23,15 @@
 
 子单回执记录 `me-editor` 单包检查退出 `0`、骨骼定向单测 1 通过。命令与证据见 [窄窗保存](subtask_239250d6.md) 和 [骨骼专项](subtask_a547e584.md)。骨骼探针使用共享运行时，Editor 与 Player 的候选轨迹留待双端验收。
 
+### 返工快检
+
+- 检查源码提交 `8c82163f6577b78f0990e1f133e9d63d123bf000`，开始时工作树干净。
+- `cargo check --locked -p me-editor --bin me-editor --message-format=short` 通过受管队列复用 `G:/work/github/MEgine/target`，退出 `0`，Cargo 报告耗时 `2m 27s`。6 条警告均位于任务改动范围外。
+- 日志 `tmp/docs-artifacts/task_2cd7cb97/editor-locked-check-8c82163.log`，SHA-256 `62bf7798dc18289b93b9c7fc1d62c09a27ad4994b7f4bef63826be380a15d2ea`。
+
 ## QA 候选验证
 
-通过 `candidate-validation` 使用同一冻结提交的 Windows Editor 与 Player。以下 `$candidate` 为冻结候选目录的绝对路径，`$out` 为本轮新建回执目录。
+由 `task_f1ad6e6e` 通过 `candidate-validation` 使用同一冻结 Release 的 Windows Editor 与 Player。以下 `$candidate` 为冻结候选目录的绝对路径，`$out` 为本轮新建回执目录。
 
 ```powershell
 $out = 'tmp/docs-artifacts/task_2cd7cb97/candidate'
