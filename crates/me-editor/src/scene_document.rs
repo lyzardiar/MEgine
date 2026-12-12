@@ -79,6 +79,13 @@ impl EditorState {
                 && self.canvas_picker.as_deref().is_some_and(crate::inspector_standard_control_actions::is_scrollbar_picker) { self.close_menus(); }
             crate::inspector_panel::prefab::prefab_ops::on_selection(self, app);
             if matches!(self.open_menu, crate::state::OpenMenu::PhysicsBodies | crate::state::OpenMenu::Physics3dLayers | crate::state::OpenMenu::Composite2DPicker | crate::state::OpenMenu::Skin3dPicker) || crate::render_texture_actions::is_open(self) || crate::inspector_camera_follow_2d::picker::is_open(self) || crate::inspector_font_ui::picker::active(self) { self.close_menus(); }
+            if self.focused_input == crate::state::FocusedInput::InspectorNumber
+                && self.numeric_field.as_deref().is_some_and(crate::inspector_actions::material::uv_field) {
+                self.focused_input = crate::state::FocusedInput::None;
+                self.numeric_field = None;
+                self.canvas_replace_draft = false;
+                self.skin_ui.uv_number = None;
+            }
             self.insp_scroll = 0.0;
             self.canvas_controls.focus = None;
             self.script_ui.reveal.set(None);
@@ -399,6 +406,7 @@ impl EditorState {
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         crate::inspector_canvas_control_actions::cancel_softness_preview(self, app);
         crate::state::audio::input::cancel_drag(self, app);
+        crate::inspector_actions::material::cancel(self, app);
         self.reload_prefab_sources(app);
         let stem = self.active_scene_name.trim_end_matches(".ron").trim_end_matches(".bin").trim_end_matches(".mscene");
         let path = if let Some(new_path) = save_as { new_path } else if let Some(path) = &self.active_scene_path { path.clone() } else {

@@ -79,7 +79,7 @@ pub use lod_group_transaction::{lod_member_binding, lod_member_issue, recalculat
 mod camera_follow_transaction_tests;
 pub use camera_follow_transaction::is_camera_follow_target_allowed;
 pub use camera_stack_transaction::camera_stack_overlay_binding;
-pub use canvas_transaction::{CanvasComponentEdit, CanvasEntityTarget, CanvasSpawn, CanvasSpawnParent};
+pub use canvas_transaction::{CanvasComponentEdit, CanvasEntityTarget, CanvasSpawn, CanvasSpawnParent, MeshMaterialField};
 pub use sorting_group_transaction::{reparent_local_preserving_world, validate_reparent};
 pub use scene_copy::{SceneSubtree, capture_scene_subtree};
 pub(crate) use scene_copy::prefab_subtree_order;

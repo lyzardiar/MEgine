@@ -400,12 +400,12 @@ impl EditorState {
         renderer: Option<&mut SceneRenderer>,
     ) {
         let Some(entry) = self.asset_index.get(asset_idx).cloned() else { return };
-        let Some(e) = self.inspected_entity() else { return };
+        let Some(e) = self.inspected_entity().filter(|&e| crate::inspector_actions::material::editable(self, app, e)) else { return };
         let relative = self.rel_path(&entry.path);
         let existing = self
             .custom_textures
             .iter()
-            .find(|(n, _, nrm)| *n == relative && *nrm == is_normal)
+            .find(|(n, layer, nrm)| *n == relative && *nrm == is_normal && *layer != 0)
             .map(|(_, lid, _)| *lid);
         let layer_id = if let Some(lid) = existing {
             lid
@@ -419,23 +419,17 @@ impl EditorState {
             } else {
                 r.upload_albedo_rgba(w, h, rgba.as_raw())
             };
+            if lid == 0 {
+                self.log("WARN", "Texture upload failed. Material unchanged.");
+                return;
+            }
             self.custom_textures.push((relative, lid, is_normal));
             lid
         } else {
+            self.log("WARN", "Could not load the texture. Material unchanged.");
             return;
         };
-        let key = if is_normal { "mesh.normal_tex" } else { "mesh.albedo_tex" };
-        if crate::prefab_input::edit(self, app, e, key, &layer_id) { return; }
-        if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
-            if is_normal {
-                mr.normal_tex = layer_id;
-            } else {
-                mr.albedo_tex = layer_id;
-            }
-            self.scene_dirty = true;
-            app.tick_edit_only();
-            self.log("INFO", format!("Assigned texture '{}' (layer #{layer_id})", entry.name));
-        }
+        crate::inspector_actions::material::texture(self, app, e, is_normal, layer_id);
     }
 
     pub fn open_asset(&mut self, path: &Path, app: &mut App, renderer: Option<&mut SceneRenderer>) {

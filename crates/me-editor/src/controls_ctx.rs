@@ -6,6 +6,7 @@ use crate::inspector_actions::comp_from_trigger;
 use crate::state::{euler_deg_to_quat, quat_to_euler_deg, EditorState, FocusPanel, OpenMenu};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
+#[cfg(test)]
 use me_render::MeshRenderer;
 use me_ui::{DockDropZone, UiNodeId, UiRect, UiTree};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta};
@@ -377,34 +378,6 @@ pub(crate) fn scrub_transform_value(kind: &str, dx: f32, initial: LocalTransform
         }
     }
     tr
-}
-
-pub(crate) fn apply_scrub_uv(kind: &str, x: f32, start_x: f32, initial: [f32; 4], state: &mut EditorState, app: &mut App) {
-    if (x - start_x).abs() < 3.0 {
-        return;
-    }
-    let delta = (x - start_x) * 0.01;
-    if let Some(e) = state.inspected_entity() {
-        let value = match kind {
-            "UvTile_X" => (initial[0] + delta).max(0.05), "UvTile_Y" => (initial[1] + delta).max(0.05),
-            "UvOff_X" => initial[2] + delta, _ => initial[3] + delta,
-        };
-        if crate::prefab_input::uv(state, app, e, kind, initial, value) { return; }
-    }
-    if let Some(e) = state.inspected_entity()
-        && let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e)
-    {
-        mr.uv_tiling = [initial[0], initial[1]];
-        mr.uv_offset = [initial[2], initial[3]];
-        match kind {
-            "UvTile_X" => mr.uv_tiling[0] = (initial[0] + delta).max(0.05),
-            "UvTile_Y" => mr.uv_tiling[1] = (initial[1] + delta).max(0.05),
-            "UvOff_X" => mr.uv_offset[0] = initial[2] + delta,
-            "UvOff_Y" => mr.uv_offset[1] = initial[3] + delta,
-            _ => {}
-        }
-        state.scene_dirty = true;
-    }
 }
 
 pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {

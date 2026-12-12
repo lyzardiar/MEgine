@@ -12,6 +12,48 @@ use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
 use me_physics::{AreaDirectionalForce2D, BuoyancyEffector2D, OneWayPlatform2D, Collider2D, ConstantForce2D, FixedJoint2D, HingeJoint2D, PhysicsSettings2D, RigidBody2D, RuntimeBodyBinding, SurfaceEffector2D, TilemapCollider2D, set_physics_settings_2d};
 use me_render::{Camera3D, Light2D, LightMode2D, ShadowCaster2D, SpriteMask2D, SpriteRenderer};
 
+/// A single authored property. History must not replay unrelated texture slots,
+/// GPU mesh IDs, renderer flags or a change to the other UV axis.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum MeshMaterialField {
+    Shader(u32), BaseMap(u32), NormalMap(u32),
+    BaseColor([f32; 4]), Transparent(bool), Emission([f32; 3]),
+    Metallic(f32), Roughness(f32), NormalScale(f32),
+    TilingX(f32), TilingY(f32), OffsetX(f32), OffsetY(f32),
+}
+
+impl MeshMaterialField {
+    pub fn exchange(self, mesh: &mut me_render::MeshRenderer) -> Self {
+        use std::mem::replace;
+        match self {
+            Self::Shader(v) => Self::Shader(replace(&mut mesh.shading_model, v)),
+            Self::BaseMap(v) => Self::BaseMap(replace(&mut mesh.albedo_tex, v)),
+            Self::NormalMap(v) => Self::NormalMap(replace(&mut mesh.normal_tex, v)),
+            Self::BaseColor(v) => Self::BaseColor(replace(&mut mesh.base_color, v)),
+            Self::Transparent(v) => Self::Transparent(replace(&mut mesh.transparent, v)),
+            Self::Emission(v) => Self::Emission(replace(&mut mesh.emissive, v)),
+            Self::Metallic(v) => Self::Metallic(replace(&mut mesh.metallic, v)),
+            Self::Roughness(v) => Self::Roughness(replace(&mut mesh.roughness, v)),
+            Self::NormalScale(v) => Self::NormalScale(replace(&mut mesh.normal_scale, v)),
+            Self::TilingX(v) => Self::TilingX(replace(&mut mesh.uv_tiling[0], v)),
+            Self::TilingY(v) => Self::TilingY(replace(&mut mesh.uv_tiling[1], v)),
+            Self::OffsetX(v) => Self::OffsetX(replace(&mut mesh.uv_offset[0], v)),
+            Self::OffsetY(v) => Self::OffsetY(replace(&mut mesh.uv_offset[1], v)),
+        }
+    }
+
+    pub fn current(self, mesh: &me_render::MeshRenderer) -> Self {
+        let mut copy = *mesh;
+        self.exchange(&mut copy)
+    }
+
+    pub fn checked_previous(self, mut mesh: me_render::MeshRenderer) -> Result<Self, TxError> {
+        let before = self.exchange(&mut mesh);
+        super::validate_mesh_material(&mesh)?;
+        Ok(before)
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum CanvasComponentEdit {
     Sibling(Option<u32>),
@@ -19,6 +61,7 @@ pub enum CanvasComponentEdit {
     MeshRenderer(Option<me_render::MeshRenderer>, Option<crate::skinning_3d::StaticMesh3D>),
     /// Retain the renderer and material when changing the authored mesh source.
     MeshFilter { mesh_id: u32, binding: Option<crate::skinning_3d::StaticMesh3D> },
+    MeshMaterial(MeshMaterialField),
     /// Only renderer settings belong in this history item. A resolved GPU slot may
     /// change between undo and redo, especially on a skinned model.
     MeshRendererFlags { enabled: bool, cast: me_render::ShadowCastingMode, receive: bool, dynamic: bool },
@@ -161,6 +204,10 @@ impl CanvasComponentEdit {
         match self {
             Self::Sibling(index) => Self::Sibling(swap(&mut entity, &index.map(SiblingIndex)).map(|i| i.0)),
             Self::Camera(value) => Self::Camera(swap(&mut entity, value)),
+            Self::MeshMaterial(field) => {
+                let Some(mut mesh) = entity.get_mut::<me_render::MeshRenderer>() else { return self.clone(); };
+                Self::MeshMaterial(field.exchange(&mut mesh))
+            }
             Self::MeshRendererFlags { enabled, cast, receive, dynamic } => {
                 let Some(mut mesh) = entity.get_mut::<me_render::MeshRenderer>() else { return self.clone(); };
                 let before = Self::mesh_renderer_flags(&mesh);
@@ -362,6 +409,10 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
     let component = component.canonical_author_value();
     let unchanged = match component.as_ref() {
         CanvasComponentEdit::Camera(value) => live.get::<Camera3D>() == value.as_ref(),
+        CanvasComponentEdit::MeshMaterial(field) => {
+            let mesh = live.get::<me_render::MeshRenderer>().ok_or(TxError::MissingMeshRenderer(entity_bits))?;
+            field.checked_previous(*mesh)? == *field
+        }
         CanvasComponentEdit::MeshRendererFlags { enabled, cast, receive, dynamic } => {
             let mesh = live.get::<me_render::MeshRenderer>().ok_or(TxError::MissingMeshRenderer(entity_bits))?;
             (mesh.enabled, mesh.cast_shadows, mesh.receive_shadows, mesh.dynamic_occlusion) == (*enabled, *cast, *receive, *dynamic)

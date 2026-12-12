@@ -511,6 +511,9 @@ impl EditorInputController {
 
         if pressed && !ctrl && !alt && let Some(code) = code
             && (crate::animator_override_layers::key(code, state, app) || crate::inspector_anim2d::blend::navigate(state, app, code, shift)) { return; }
+        if code == Some(KeyCode::Tab) && pressed && !ctrl && !alt && !modifiers.super_key
+            && state.open_menu == OpenMenu::None && state.active_modal == ActiveModal::None
+            && crate::inspector_actions::material::tab_uv(state, app, shift) { return; }
         if code == Some(KeyCode::Tab) && pressed && !ctrl && !alt && crate::inspector_skin2d::tab(state, app, shift) { return; }
         if code == Some(KeyCode::Tab) && pressed && !ctrl && !alt && state.open_menu == OpenMenu::None
             && (state.focus_panel == FocusPanel::Inspector || state.active_modal == ActiveModal::ProjectSettings)
@@ -538,7 +541,7 @@ impl EditorInputController {
                     if state.ime_preedit.is_empty() { hierarchy_search::navigate(state, app, key); }
                     return;
                 }
-                Some(KeyCode::Escape) if state.numeric_field.as_deref().is_some_and(|field| crate::insp_widgets::is_transform_axis(field) || field == "OrderInLayer") => {
+                Some(KeyCode::Escape) if state.numeric_field.as_deref().is_some_and(|field| crate::insp_widgets::is_transform_axis(field) || crate::inspector_actions::material::uv_field(field) || field == "OrderInLayer") => {
                     self.dismiss_editor_escape(state, app);
                     return;
                 }

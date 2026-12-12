@@ -149,11 +149,7 @@ pub fn build_unity_mesh_sections(
     crate::inspector_skinned_3d::entity_section(tree, app, state, content, e, width);
 
     // 3. MATERIAL (SHADER) FOLDOUT
-    let shader_lbl = match mr.shading_model {
-        1 => "Stylized Toon",
-        2 => "Unlit",
-        _ => "Standard (PBR)",
-    };
+    let shader_lbl = crate::inspector_actions::material::SHADERS.get(mr.shading_model as usize).copied().unwrap_or("Unknown Shader");
     let open_mat = !state.fold_material;
     component_header(
         tree,
@@ -186,6 +182,11 @@ pub fn build_unity_mesh_sections(
         let cr = prop_row(tree, sec, "AlbedoRow", "Base Color");
         let sw = color_swatch_btn(tree, state, "OpenColor_Base", mr.base_color);
         tree.add_child(cr, sw);
+        let (_, surface) = crate::insp_widgets::property_rows(tree, sec, "MaterialSurfaceRow", "Transparent", 20.0, 8.0);
+        let toggle = crate::insp_widgets::checkbox_control(tree, "MaterialTransparent", mr.transparent,
+            crate::inspector_actions::material::editable(state, app, e));
+        tree.get_mut(toggle).unwrap().accessible_label = Some("Blend base color and map alpha. Existing alpha clipping is preserved.".into());
+        tree.add_child(surface, toggle);
 
         slider_row(tree, sec, "Slider_Metallic", "Metallic", mr.metallic, 0.0, 1.0);
         slider_row(tree, sec, "Slider_Roughness", "Roughness", mr.roughness, 0.04, 1.0);
@@ -459,7 +460,8 @@ fn uv_pair_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, prefix:
     for (ax, color, val) in [("X", pk::AXIS_X, v[0]), ("Y", pk::AXIS_Y, v[1])] {
         let field_key = format!("{prefix}_{ax}");
         let id = format!("Scrub_{field_key}");
-        let editing = state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(field_key.as_str());
+        let editing = state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(field_key.as_str())
+            && state.skin_ui.uv_number.is_some_and(|(owner, _)| state.inspected_entity() == Some(owner));
         let f = tree.spawn(
             id.clone(),
             WidgetKind::Button { label: String::new(), hovered: false, pressed: false },

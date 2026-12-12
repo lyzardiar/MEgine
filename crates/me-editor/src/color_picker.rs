@@ -113,17 +113,9 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
         other => {
             let Some(e) = state.inspected_entity() else { return };
             match other {
-                Some(ColorTarget::BaseColor) => {
-                    if crate::prefab_input::edit(state, app, e, "mesh.base_color", &rgba) { return; }
-                    if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
-                        m.base_color = rgba;
-                    }
-                }
-                Some(ColorTarget::Emissive) => {
-                    if crate::prefab_input::edit(state, app, e, "mesh.emissive", &[rgba[0], rgba[1], rgba[2]]) { return; }
-                    if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
-                        m.emissive = [rgba[0], rgba[1], rgba[2]];
-                    }
+                Some(ColorTarget::BaseColor | ColorTarget::Emissive) => {
+                    crate::inspector_actions::material::color(state, app, e, rgba);
+                    return;
                 }
                 Some(ColorTarget::CameraClear(owner)) => {
                     if owner == e { crate::inspector_actions::camera::clear_color(state, app, e, rgba, false); }
@@ -301,7 +293,7 @@ pub fn attach_color_picker(
     let gradient = matches!(state.color_target, Some(ColorTarget::ImageGradient(_)));
     let numeric_channels = graphic_effect || trail || gradient;
     let w = if particle || trail { (win[0] - 16.0).clamp(176.0, 248.0) } else { 248.0 };
-    let rgb_only = state.color_target == Some(ColorTarget::Canvas(crate::canvas_color::CanvasColor::Light2D));
+    let rgb_only = matches!(state.color_target, Some(ColorTarget::Emissive | ColorTarget::Canvas(crate::canvas_color::CanvasColor::Light2D)));
     let line = state.color_target == Some(ColorTarget::LineRenderer2D);
     let h = if gradient { 328.0 } else if numeric_channels { 296.0 } else if particle || line || raw_image { 264.0 } else if rgb_only { 206.0 } else { 232.0 };
     let x = (anchor.x - w - 8.0).max(8.0).min(win[0] - w - 8.0);

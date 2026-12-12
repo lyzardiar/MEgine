@@ -347,15 +347,11 @@ pub fn attach_active_popover(
         OpenMenu::AddComponent => ("OpenAddCompBtn", add_component_entries(state, app)),
         OpenMenu::MeshPick => ("InspMeshField", crate::skinning_3d::static_mesh::entries(state, app, win_h)),
         OpenMenu::ShaderPick => {
-            let cur = mesh.map(|m| m.shading_model).unwrap_or(u32::MAX);
-            (
-                "CycleShaderBtn",
-                vec![
-                    item_ex("Shader_0", None, "Standard (PBR)", "", true, cur == 0),
-                    item_ex("Shader_1", None, "Stylized Toon", "", true, cur == 1),
-                    item_ex("Shader_2", None, "Unlit", "", true, cur == 2),
-                ],
-            )
+            let editable = state.inspected_entity().is_some_and(|owner| crate::inspector_actions::material::editable(state, app, owner));
+            let entries = crate::inspector_actions::material::SHADERS.iter().enumerate().map(|(id, &label)| {
+                item_ex(format!("Shader_{id}"), None, label, "", editable, mesh.is_some_and(|m| m.shading_model == id as u32))
+            }).collect();
+            ("CycleShaderBtn", entries)
         }
         OpenMenu::ShadowModePick => {
             let cur = mesh.map(|m| m.cast_shadows).unwrap_or(ShadowCastingMode::On);
@@ -371,8 +367,8 @@ pub fn attach_active_popover(
                 ],
             )
         }
-        OpenMenu::AlbedoTexPick => ("AlbedoTexPickBtn", build_texture_pick_entries(state, false, mesh.map(|m| m.albedo_tex).unwrap_or(0))),
-        OpenMenu::NormalTexPick => ("NormalTexPickBtn", build_texture_pick_entries(state, true, mesh.map(|m| m.normal_tex).unwrap_or(0))),
+        OpenMenu::AlbedoTexPick => ("AlbedoTexPickBtn", build_texture_pick_entries(state, app, false, mesh.map(|m| m.albedo_tex).unwrap_or(0))),
+        OpenMenu::NormalTexPick => ("NormalTexPickBtn", build_texture_pick_entries(state, app, true, mesh.map(|m| m.normal_tex).unwrap_or(0))),
         OpenMenu::ColorPicker => {
             let script_anchor = state.script_ui.preview.as_ref().map(|preview| preview.target.id());
             let anchor_id = match &state.color_target {
@@ -572,14 +568,15 @@ pub(crate) fn build_component_menu_tree(state: &EditorState, app: &App, enabled:
     entries
 }
 
-fn build_texture_pick_entries(state: &EditorState, is_normal: bool, current_layer: u32) -> Vec<MenuEntry> {
+fn build_texture_pick_entries(state: &EditorState, app: &App, is_normal: bool, current_layer: u32) -> Vec<MenuEntry> {
+    let editable = state.inspected_entity().is_some_and(|owner| crate::inspector_actions::material::editable(state, app, owner));
     let prefix = if is_normal { "PickNormTex" } else { "PickAlbTex" };
     let mut out = vec![item_ex(
         format!("{prefix}_None"),
         Some(ic::X),
         if is_normal { "None (Flat Normal)" } else { "None (White)" },
         "",
-        true,
+        editable,
         current_layer == 0,
     )];
     let mut tex_files: Vec<(usize, &str)> = state
@@ -605,7 +602,7 @@ fn build_texture_pick_entries(state: &EditorState, is_normal: bool, current_laye
                 Some(ic::IMAGE),
                 name,
                 "",
-                true,
+                editable,
                 loaded_layer.is_some_and(|l| l == current_layer && l > 0),
             ));
         }

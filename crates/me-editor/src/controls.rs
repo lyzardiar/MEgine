@@ -23,19 +23,19 @@ use crate::control_actions::{
 };
 pub use crate::controls_ctx::hover_name;
 use crate::controls_ctx::{
-    apply_anim_node_drag, apply_scrub_uv, apply_timeline_key_drag,
+    apply_anim_node_drag, apply_timeline_key_drag,
     compute_dock_drop, dispatch_right_click, find_named_rect,
     sync_focus_panel_from_tab, update_menu_hover,
 };
 use crate::gizmo_drag::{scene_ray, update_gizmo_hover};
-use crate::insp_widgets::fmt_num;
+use crate::inspector_actions::material;
 use crate::state::{
     DockDragPreview, EditorState, FocusPanel, FocusedInput, OpenMenu,
 };
 use me_app::App;
 use me_base::{Quat, Vec3};
 use me_ecs::{Entity, LocalTransform};
-use me_render::{GizmoMode, MeshRenderer, SceneRenderer};
+use me_render::{GizmoMode, SceneRenderer};
 use me_ui::pointer::PointerAction;
 use me_ui::{SplitAxis, UiRect, UiTree};
 use std::collections::HashSet;
@@ -253,9 +253,13 @@ impl EditorInputController {
             ActiveDrag::LeftSplitV { start_y, start_val } => {
                 state.left_split_ratio = (start_val + (y - start_y) / 700.0).clamp(0.2, 0.8);
             }
-            ActiveDrag::ScrubUv { kind, start_x, initial } => apply_scrub_uv(&kind, x, start_x, initial, state, app),
+            ActiveDrag::ScrubUv { kind, start_x } => material::scrub_uv(state, app, &kind, x - start_x),
             ActiveDrag::LocalizationParam(drag) => drag.update(app, x),
             ActiveDrag::Slider { id, rect } => {
+                if material::owns_slider(state, &id) && !material::dragging(state) {
+                    self.active_drag = None;
+                    return;
+                }
                 let timeline = matches!(id.as_str(), "Slider_TlDur" | "Slider_TlClipDur");
                 let animator = id.starts_with("Slider_Anim") && id != crate::animator_override_layers::SLIDER;
                 let draft = crate::legacy_animation::is_dragging(state) || animator && state.animator2d.drag_before.is_some();
@@ -315,6 +319,10 @@ impl EditorInputController {
         mut renderer: Option<&mut SceneRenderer>,
     ) {
         if crate::modal_windows::blocks_workspace(state) {
+            if material::dragging(state) {
+                material::cancel(state, app);
+                self.active_drag = None;
+            }
             self.finish_gizmo_drag(state, app, false);
             self.finish_transform_scrub(state, app, false);
             self.cancel_rect_drag(app);
@@ -328,6 +336,19 @@ impl EditorInputController {
                 } else {
                     crate::modal_windows::confirm_command(&hit, state, app, renderer);
                 }
+            }
+            return;
+        }
+        if material::dragging(state) {
+            if button == MouseButton::Left && btn_state == ElementState::Released {
+                if let Some(ActiveDrag::ScrubUv { kind, start_x }) = self.active_drag.take() {
+                    material::release_uv(state, app, &kind, self.cursor_px[0] - start_x);
+                } else {
+                    crate::prefab_input::finish(app, state, true);
+                }
+            } else if button == MouseButton::Right && btn_state.is_pressed() {
+                material::cancel(state, app);
+                self.active_drag = None;
             }
             return;
         }
@@ -562,21 +583,6 @@ impl EditorInputController {
                 Some(ActiveDrag::HierReparent { entity, active: false, preserve_inspector: true, .. }) => {
                     state.focus_panel = FocusPanel::Hierarchy;
                     crate::state::audio::actions::select(state, app, Some(entity), FocusPanel::Hierarchy);
-                    return;
-                }
-                Some(ActiveDrag::ScrubUv { kind, start_x, initial }) => {
-                    if (self.cursor_px[0] - start_x).abs() < 3.0 {
-                        let cur_val = match kind.as_str() {
-                            "UvTile_X" => initial[0],
-                            "UvTile_Y" => initial[1],
-                            "UvOff_X" => initial[2],
-                            _ => initial[3],
-                        };
-                        state.numeric_field = Some(kind);
-                        state.numeric_draft = fmt_num(cur_val);
-                        state.canvas_replace_draft = false;
-                        state.focused_input = FocusedInput::InspectorNumber;
-                    }
                     return;
                 }
                 Some(ActiveDrag::Mask(drag)) => crate::canvas_clip_gizmos::finish(drag, state, app, true),
@@ -897,7 +903,7 @@ impl EditorInputController {
             if preserve_inspector { return; }
         }
         if let Some(kind) = name.strip_prefix("Scrub_") && let Some(e) = state.inspected_entity() {
-            if crate::insp_widgets::is_transform_axis(kind) {
+            if crate::insp_widgets::is_transform_axis(kind) || kind.starts_with("Uv") {
                 if state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(kind) { return; }
                 crate::keyboard::finish_text_focus(state, app);
             }
@@ -907,13 +913,8 @@ impl EditorInputController {
                 state.status_message = "Nested placement is locked in the scene".into(); return;
             }
             if kind.starts_with("Uv") {
-                crate::prefab_input::begin(state, app);
-                if let Some(mr) = app.world.get::<MeshRenderer>(e) {
-                    self.active_drag = Some(ActiveDrag::ScrubUv {
-                        kind: kind.to_owned(),
-                        start_x: self.cursor_px[0],
-                        initial: [mr.uv_tiling[0], mr.uv_tiling[1], mr.uv_offset[0], mr.uv_offset[1]],
-                    });
+                if material::begin_uv(state, app, e, kind) {
+                    self.active_drag = Some(ActiveDrag::ScrubUv { kind: kind.to_owned(), start_x: self.cursor_px[0] });
                 }
             } else if let Some(initial) = app.world.get::<LocalTransform>(e).copied() {
                 self.active_drag = Some(ActiveDrag::ScrubTransform(drag::TransformScrub::new(e, kind, self.cursor_px[0], initial, state.is_playing)));
@@ -1001,7 +1002,7 @@ impl EditorInputController {
         };
         if let Some(m) = menu_for {
             if m == OpenMenu::AddComponent { crate::component_search::reset(state); }
-            if matches!(m, OpenMenu::MeshPick | OpenMenu::ShadowModePick) {
+            if matches!(m, OpenMenu::MeshPick | OpenMenu::ShadowModePick | OpenMenu::ShaderPick | OpenMenu::AlbedoTexPick | OpenMenu::NormalTexPick) {
                 state.skin_ui.mesh_menu_owner = state.inspected_entity().map(|entity| (m, entity));
             }
             state.submenu_id = None;

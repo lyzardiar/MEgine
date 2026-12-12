@@ -234,7 +234,7 @@ fn edits(state: &EditorState, app: &mut App, entity: Entity, kind: CompKind, act
 pub(super) fn context(state: &mut EditorState, app: &mut App, entity: Entity, action: &str) -> bool {
     if !matches!(action, "CompCtx_Reset" | "CompCtx_Remove" | "CompCtx_Copy" | "CompCtx_Paste") { return false; }
     let Some(kind) = state.context_comp.filter(|kind| handles(*kind)) else { return false; };
-    if matches!(kind, CompKind::MeshFilter | CompKind::MeshRenderer)
+    if matches!(kind, CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::Material)
         && !super::mesh_renderer::accept_menu(state, crate::state::OpenMenu::CompContext) { return true; }
     if stale_light_menu(state) {
         state.status_message = "Light target changed. Reopen the component menu.".into();

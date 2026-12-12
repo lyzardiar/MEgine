@@ -373,6 +373,7 @@ impl EditorState {
         ms
     }
     pub fn commit_tx(&mut self, app: &mut App, batch: TransactionBatch) -> Option<Vec<Entity>> {
+        crate::inspector_actions::material::cancel(self, app);
         crate::legacy_animation::cancel_drag(self);
         crate::inspector_sorting_group::actions::cancel(self, app);
         if self.is_playing && batch.ops.iter().any(|op| matches!(op, SceneOp::RevertPrefabField { .. } | SceneOp::RevertPrefabComponent { .. }

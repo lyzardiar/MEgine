@@ -10,13 +10,14 @@ use crate::state::{
 use me_anim::AnimatorController;
 use me_app::App;
 use me_ecs::LocalTransform;
-use me_render::{DebugViewMode, MeshRenderer, SceneRenderer};
+use me_render::{DebugViewMode, SceneRenderer};
 use me_scene::{SceneName, SceneOp, SceneStatic, SceneTag, TransactionBatch, transaction::CanvasComponentEdit};
 
 pub(crate) mod components;
 pub(crate) mod camera;
 pub(crate) mod light3d;
 pub(crate) mod mesh_renderer;
+pub(crate) mod material;
 
 #[cfg(test)]
 mod header_tests;
@@ -83,28 +84,7 @@ pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &m
         return true;
     }
     if camera::slider(state, app, e, id, t) { return true; }
-    if crate::prefab_input::slider(state, app, e, id, t) { return true; }
-    match id {
-        "Slider_Metallic" => {
-            if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
-                m.metallic = t;
-            }
-        }
-        "Slider_Roughness" => {
-            if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
-                m.roughness = 0.04 + t * 0.96;
-            }
-        }
-        "Slider_NormalScale" => {
-            if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
-                m.normal_scale = t * 2.0;
-            }
-        }
-        _ => return false,
-    }
-    state.scene_dirty = true;
-    app.tick_edit_only();
-    true
+    material::slider(state, app, e, id, t)
 }
 
 pub fn handle_inspector_command(
@@ -121,7 +101,7 @@ pub fn handle_inspector_command(
     if name.starts_with("CompMenu_")
         && let Some(kind) = comp_from_trigger(name)
     {
-        if matches!(kind, CompKind::MeshFilter | CompKind::MeshRenderer) {
+        if matches!(kind, CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::Material) {
             state.skin_ui.mesh_menu_owner = state.inspected_entity().map(|entity| (OpenMenu::CompContext, entity));
         }
         components::set_context(state, kind);
@@ -140,6 +120,10 @@ pub fn handle_inspector_command(
         }
         id => crate::canvas_color::CanvasColor::from_trigger(id).map(ColorTarget::Canvas),
     } {
+        if matches!(target, ColorTarget::BaseColor | ColorTarget::Emissive) {
+            let Some(owner) = state.inspected_entity().filter(|&e| material::editable(state, app, e)) else { return true };
+            state.skin_ui.mesh_menu_owner = Some((OpenMenu::ColorPicker, owner));
+        }
         if matches!(target, ColorTarget::Canvas(crate::canvas_color::CanvasColor::DropZone(_)))
             && state.inspected_entity().is_none_or(|e| !crate::inspector_drag_drop_actions::editable(state, e) || app.world.get::<me_scene::UiDropZone>(e).is_none()) { return true; }
         if state.open_menu == OpenMenu::ColorPicker && state.color_target.as_ref() == Some(&target) {
@@ -244,11 +228,15 @@ pub fn handle_inspector_command(
     }
 
     if let Some(idx) = name.strip_prefix("PickAlbTex_Asset_").and_then(|s| s.parse::<usize>().ok()) {
-        state.assign_project_texture(idx, false, app, renderer);
+        if mesh_renderer::accept_menu(state, OpenMenu::AlbedoTexPick) {
+            state.assign_project_texture(idx, false, app, renderer);
+        }
         return true;
     }
     if let Some(idx) = name.strip_prefix("PickNormTex_Asset_").and_then(|s| s.parse::<usize>().ok()) {
-        state.assign_project_texture(idx, true, app, renderer);
+        if mesh_renderer::accept_menu(state, OpenMenu::NormalTexPick) {
+            state.assign_project_texture(idx, true, app, renderer);
+        }
         return true;
     }
 
@@ -269,7 +257,7 @@ pub fn handle_inspector_command(
     }
     if components::context(state, app, e, name) { return true; }
     if name == "CamActiveToggle" && !camera::editable(state, app, e) { return true; }
-    if mesh_renderer::command(state, app, e, name) { return true; }
+    if mesh_renderer::command(state, app, e, name) || material::command(state, app, e, name) { return true; }
     if crate::prefab_input::command(state, app, e, name) { return true; }
     if let Some(kind @ (CompKind::AudioSource | CompKind::AudioListener)) = state.context_comp
         && let Some(action) = name.strip_prefix("CompCtx_")
@@ -284,22 +272,6 @@ pub fn handle_inspector_command(
             let edit = CanvasComponentEdit::Static(Some(SceneStatic(next)));
             crate::canvas_ops::edit_components(state, app, e, "Set GameObject Static", [edit]);
             return true;
-        }
-        "PickAlbTex_None" => {
-            if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
-                mr.albedo_tex = 0;
-            }
-        }
-        "PickNormTex_None" => {
-            if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
-                mr.normal_tex = 0;
-            }
-        }
-        "Shader_0" | "Shader_1" | "Shader_2" => {
-            let sid = name.strip_prefix("Shader_").and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
-            if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
-                mr.shading_model = sid;
-            }
         }
         "SpotEnabledToggle" | "SpotShadowsToggle" => {
             let Some(mut light) = app.world.get::<me_render::SpotLight>(e).copied() else { return false };
@@ -473,28 +445,12 @@ pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
     if value.is_none() && state.numeric_field.as_deref().is_some_and(crate::insp_widgets::is_transform_axis) { return; }
     state.focused_input = FocusedInput::None;
     let Some(field) = state.numeric_field.take() else { return };
-    let Some(val) = value else { return };
-    if matches!(field.as_str(), "UvTile_X" | "UvTile_Y" | "UvOff_X" | "UvOff_Y") {
-        if let Some(e) = state.inspected_entity() && let Some(mesh) = app.world.get::<MeshRenderer>(e) {
-            let initial = [mesh.uv_tiling[0], mesh.uv_tiling[1], mesh.uv_offset[0], mesh.uv_offset[1]];
-            let value = if field.starts_with("UvTile") { val.clamp(0.05, 64.0) } else { val };
-            if crate::prefab_input::uv(state, app, e, &field, initial, value) { return; }
-        }
-        if let Some(e) = state.inspected_entity()
-            && let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e)
-        {
-            match field.as_str() {
-                "UvTile_X" => mr.uv_tiling[0] = val.clamp(0.05, 64.0),
-                "UvTile_Y" => mr.uv_tiling[1] = val.clamp(0.05, 64.0),
-                "UvOff_X" => mr.uv_offset[0] = val,
-                "UvOff_Y" => mr.uv_offset[1] = val,
-                _ => {}
-            }
-            state.scene_dirty = true;
-            app.tick_edit_only();
-        }
+    if material::uv_field(&field) {
+        state.canvas_replace_draft = false;
+        material::commit_uv(state, app, &field, value);
         return;
     }
+    let Some(val) = value else { return };
     let Some(entity) = state.transform_number_owner.take().filter(|&owner| Some(owner) == state.inspected_entity()) else { return; };
     let Some(old) = transform_number(app, entity, &field) else { return; };
     if old == val || crate::insp_widgets::fmt_num(old) == state.numeric_draft.trim() { return; }

@@ -48,6 +48,8 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("mesh.mesh_id", &["InspMeshField"]), ("mesh.metallic", &["Slider_Metallic"]), ("mesh.roughness", &["Slider_Roughness"]),
     ("mesh.normal_scale", &["Slider_NormalScale"]), ("mesh.albedo_tex", &["AlbedoTexPickBtn"]), ("mesh.normal_tex", &["NormalTexPickBtn"]),
     ("mesh.shading_model", &["CycleShaderBtn"]), ("mesh.cast_shadows", &["ShadowModePickBtn"]),
+    ("mesh.base_color", &["OpenColor_Base"]), ("mesh.transparent", &["MaterialTransparent"]), ("mesh.emissive", &["OpenColor_Emissive"]),
+    ("mesh.uv_tiling", &["Scrub_UvTile_X", "Scrub_UvTile_Y"]), ("mesh.uv_offset", &["Scrub_UvOff_X", "Scrub_UvOff_Y"]),
     ("dir_light.cast_shadows", &["DirLightShadowsToggle"]), ("dir_light.intensity", &["Slider_DirLightIntensity"]),
     ("dir_light.color", &["OpenColor_DirLight"]), ("point_light.color", &["OpenColor_PointLight"]),
     ("point_light.intensity", &["Slider_PointLightIntensity"]), ("point_light.range", &["Slider_LightRange"]),
