@@ -50,7 +50,7 @@ fn atlas_packing(state: &EditorState, next: Option<&Path>) -> bool {
 
 pub(crate) fn guard_dynamic(name: &str, dbl: bool, state: &mut EditorState) -> bool {
     let target = if let Some(index) = name.strip_prefix("ProjItem_").and_then(|raw| raw.parse::<usize>().ok()) {
-        state.project_items().get(index).filter(|entry| !entry.is_dir).map(|entry| entry.path.clone())
+        state.project_item(index).filter(|entry| !entry.is_dir).map(|entry| entry.path)
     } else if let Some(index) = ["ProjDir_", "AssetRow_"].into_iter().find_map(|prefix| name.strip_prefix(prefix).and_then(|raw| raw.parse::<usize>().ok())) {
         state.asset_index.get(index).filter(|entry| !entry.is_dir).map(|entry| entry.path.clone())
     } else if matches!(name, "AssetDir_Root" | "ProjDir_Root" | "HierSceneRoot") || ["Fav_", "Crumb_", "EntityRow_"].into_iter().any(|prefix| name.starts_with(prefix)) {

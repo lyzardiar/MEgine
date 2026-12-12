@@ -178,7 +178,7 @@ pub(crate) fn dispatch_right_click(
     }
     if let Some(i) = name.strip_prefix("ProjItem_").and_then(|s| s.parse::<usize>().ok()) {
         state.focus_panel = FocusPanel::Project;
-        if let Some(e) = state.project_items().get(i).cloned() {
+        if let Some(e) = state.project_item(i) {
             if state.selected_asset.as_ref() != Some(&e.path) && crate::state::audio::importer::guard(state, crate::state::audio::importer::Deferred::Asset { path: e.path.clone(), directory: e.is_dir, double: false }) { return; }
             crate::state::audio::importer::inspect(state, app, &e.path);
             crate::control_actions::inspect_asset(state, e.path);

@@ -79,7 +79,7 @@ pub(crate) fn image_asset(path: &Path) -> bool {
 
 pub(crate) fn project_drag_asset(state: &EditorState, node: &str) -> Option<crate::state::DiskAssetEntry> {
     if let Some(index) = node.strip_prefix("ProjItem_") {
-        return state.project_items().get(index.parse::<usize>().ok()?).cloned();
+        return state.project_item(index.parse::<usize>().ok()?);
     }
     let index = node.strip_prefix("AssetRow_").or_else(|| node.strip_prefix("ProjDir_"))?.parse::<usize>().ok()?;
     state.asset_index.get(index).cloned()

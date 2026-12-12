@@ -57,6 +57,7 @@ pub(crate) fn close_popup(state: &mut EditorState) {
 }
 
 pub(crate) fn index_project(state: &mut EditorState, app: &mut App) {
+    state.project_results.get_mut().take();
     state.audio.indexed_paths = host(app).map(|host| {
         host.refresh_assets(app, &state.project_root);
         host.audio_assets(app, &state.project_root).into_iter().map(|(path, _)| path).collect()

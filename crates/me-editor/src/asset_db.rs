@@ -13,9 +13,21 @@ use me_scene::{PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, SceneN
 use me_scene::prefab_variant::{PREFAB_VARIANT_SCHEMA_VERSION, PrefabVariantDocument};
 use std::cell::Ref;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 
 pub(crate) mod trash;
 pub(crate) mod file_actions;
+#[cfg(test)]
+mod project_results_tests;
+
+/// Keep only the current query. Refreshing the file or audio index invalidates its snapshot.
+pub(crate) struct ProjectResults {
+    folder: PathBuf,
+    search: String,
+    favorite: Option<AssetFavorite>,
+    filter: AssetTypeFilter,
+    items: Rc<[DiskAssetEntry]>,
+}
 
 pub(crate) struct ProjectSpriteSource {
     pub index: usize,
@@ -200,6 +212,7 @@ impl EditorState {
         self.script_ui.invalidate_assets();
         self.sprite_normal_runtime.clear();
         self.asset_index_revision = self.asset_index_revision.wrapping_add(1);
+        self.project_results.get_mut().take();
         self.dir_cache.clear();
         self.asset_index.clear();
         self.asset_children.clear();
@@ -276,14 +289,40 @@ impl EditorState {
     }
 
     pub fn project_items(&self) -> Vec<DiskAssetEntry> {
-        let q = self.project_search.trim().to_ascii_lowercase();
+        self.project_matches().as_deref().unwrap_or(&self.disk_entries).to_vec()
+    }
+
+    pub(crate) fn project_item(&self, index: usize) -> Option<DiskAssetEntry> {
+        self.project_matches().as_deref().unwrap_or(&self.disk_entries).get(index).cloned()
+    }
+
+    pub(crate) fn reset_project_scroll(&mut self) {
+        self.tile_palette.take_project_reveal_offset();
+        self.script_ui.project_scroll.set(None);
+        self.script_ui.project_reveal.set(false);
+        self.project_scroll = 0.0;
+    }
+
+    pub(crate) fn project_matches(&self) -> Option<Rc<[DiskAssetEntry]>> {
+        let search = self.project_search.trim();
+        if search.is_empty() && self.project_favorite.is_none() && self.project_type_filter == AssetTypeFilter::All {
+            return None;
+        }
+        if let Some(cached) = self.project_results.borrow().as_ref()
+            && cached.favorite == self.project_favorite && cached.filter == self.project_type_filter
+            && cached.search == search && cached.folder == self.current_dir
+        {
+            return Some(Rc::clone(&cached.items));
+        }
+        let q = search.to_lowercase();
+        let material = |e: &DiskAssetEntry| e.name.ends_with(".mat.ron") || e.name.ends_with(".mmat.ron") || matches!(e.ext.as_str(), "mat" | "mmat");
         let audio = |e: &DiskAssetEntry| crate::state::audio::is_audio(&e.path) && self.audio.indexed_paths.as_ref().is_none_or(|index| index.contains(&e.path));
         let script = |e: &DiskAssetEntry| me_asset::is_script_asset(&e.path) || matches!(e.ext.as_str(), "rs" | "wgsl");
         let fav_match = |e: &DiskAssetEntry| match self.project_favorite {
             Some(AssetFavorite::AllModels) => matches!(e.ext.as_str(), "glb" | "gltf" | "fbx" | "obj"),
             Some(AssetFavorite::AllTextures) => matches!(e.ext.as_str(), "png" | "jpg" | "jpeg" | "hdr" | "ktx2" | "dds" | "webp"),
             Some(AssetFavorite::AllScenes) => crate::scene_document::is_scene_document(&e.path) || e.ext == "mscene",
-            Some(AssetFavorite::AllMaterials) => e.name.ends_with(".mat.ron") || matches!(e.ext.as_str(), "mat" | "mmat"),
+            Some(AssetFavorite::AllMaterials) => material(e),
             Some(AssetFavorite::AllFonts) => crate::font_importer::supported(&e.ext),
             Some(AssetFavorite::AllScripts) => script(e),
             Some(AssetFavorite::AllAudio) => audio(e),
@@ -295,26 +334,22 @@ impl EditorState {
             AssetTypeFilter::Textures => !e.is_dir && matches!(e.ext.as_str(), "png" | "jpg" | "jpeg" | "hdr" | "ktx2" | "dds" | "webp"),
             AssetTypeFilter::Sprites => !e.is_dir && crate::canvas_ops::image_asset(&e.path),
             AssetTypeFilter::Scenes => !e.is_dir && (crate::scene_document::is_scene_document(&e.path) || e.ext == "mscene"),
-            AssetTypeFilter::Materials => !e.is_dir && (e.name.ends_with(".mat.ron") || matches!(e.ext.as_str(), "mat" | "mmat")),
+            AssetTypeFilter::Materials => !e.is_dir && material(e),
             AssetTypeFilter::Scripts => !e.is_dir && script(e),
             AssetTypeFilter::Fonts => !e.is_dir && crate::font_importer::supported(&e.ext),
             AssetTypeFilter::Localization => !e.is_dir && crate::localization_actions::is_table(&e.path),
             AssetTypeFilter::Audio => !e.is_dir && audio(e),
         };
-        if self.project_favorite.is_some() || !q.is_empty() || self.project_type_filter != AssetTypeFilter::All {
-            let scope: Vec<&DiskAssetEntry> = if self.project_favorite.is_some() {
-                self.asset_index.iter().filter(|e| !e.is_dir && fav_match(e)).collect()
-            } else {
-                self.asset_index.iter().filter(|e| e.path.starts_with(&self.current_dir)).collect()
-            };
-            return scope
-                .into_iter()
-                .filter(|e| type_match(e))
-                .filter(|e| q.is_empty() || e.name.to_ascii_lowercase().contains(&q))
-                .cloned()
-                .collect();
-        }
-        self.disk_entries.clone()
+        let items: Rc<[DiskAssetEntry]> = self.asset_index.iter()
+            .filter(|e| if self.project_favorite.is_some() { !e.is_dir && fav_match(e) } else { e.path.starts_with(&self.current_dir) })
+            .filter(|e| type_match(e))
+            .filter(|e| q.is_empty() || e.name.to_lowercase().contains(&q))
+            .cloned().collect();
+        self.project_results.replace(Some(ProjectResults {
+            folder: self.current_dir.clone(), search: search.to_owned(), favorite: self.project_favorite,
+            filter: self.project_type_filter, items: Rc::clone(&items),
+        }));
+        Some(items)
     }
 
     pub fn begin_rename_selected_asset(&mut self) {

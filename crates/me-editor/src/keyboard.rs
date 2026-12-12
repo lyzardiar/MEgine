@@ -63,7 +63,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
             }
         }
         FocusedInput::AssetSearch => state.asset_search.push_str(s),
-        FocusedInput::ProjectSearch => state.project_search.push_str(s),
+        FocusedInput::ProjectSearch => { state.project_search.push_str(s); state.reset_project_scroll(); }
         FocusedInput::ConsoleSearch => {
             state.console_search.extend(s.chars().filter(|ch| !ch.is_control()));
             crate::console_panel::reset_scroll(state);
@@ -437,7 +437,7 @@ impl EditorInputController {
                         FocusedInput::InspectorNumber | FocusedInput::InspectorCanvas if std::mem::take(&mut state.canvas_replace_draft) => state.numeric_draft.clear(),
                         FocusedInput::InspectorNumber | FocusedInput::InspectorCanvas => { state.numeric_draft.pop(); }
                         FocusedInput::AssetSearch => { state.asset_search.pop(); state.assets_scroll = 0.0; }
-                        FocusedInput::ProjectSearch => { state.project_search.pop(); state.project_scroll = 0.0; }
+                        FocusedInput::ProjectSearch => { state.project_search.pop(); state.reset_project_scroll(); }
                         FocusedInput::ConsoleSearch => { state.console_search.pop(); crate::console_panel::reset_scroll(state); }
                         FocusedInput::None | FocusedInput::FrameDebugSearch | FocusedInput::FrameDebugGraphSearch | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup | FocusedInput::InspectorScript | FocusedInput::ScriptMenuSearch | FocusedInput::CameraFollowTargetSearch | FocusedInput::CameraStackSearch | FocusedInput::PhysicsBodySearch | FocusedInput::RenderTextureSearch => {}
                     }
@@ -469,6 +469,7 @@ impl EditorInputController {
                     push_text(state, &clean);
                     if state.focused_input == FocusedInput::ConsoleSearch { return; }
                     if state.focused_input == FocusedInput::HierarchySearch { return; }
+                    if state.focused_input == FocusedInput::ProjectSearch { return; }
                     crate::inspector_ik2d::preview_field(state, app);
                     state.hier_scroll = 0.0;
                     state.assets_scroll = 0.0;
@@ -529,10 +530,15 @@ impl EditorInputController {
             KeyCode::KeyN if pressed && !repeat && ctrl => crate::scene_leave::request(crate::scene_leave::Action::New, state, app, None),
             KeyCode::KeyF if pressed && ctrl && shift => state.align_selected_with_view(app),
             KeyCode::KeyF if pressed && ctrl && alt => state.move_selected_to_view(app),
-            KeyCode::KeyR if pressed && ctrl => {
+            KeyCode::KeyR if pressed && ctrl && !repeat => {
                 state.refresh_assets();
                 state.reload_prefab_sources(app);
+                crate::state::audio::input::index_project(state, app);
                 state.log("INFO", "Refreshed Asset Database");
+            }
+            KeyCode::KeyP if pressed && !repeat && alt && !ctrl && !shift && in_project => {
+                state.open_dock_panel("inspector", "Inspector", &["lighting", "copilot"]);
+                state.focus_panel = FocusPanel::Inspector;
             }
             KeyCode::Digit6 if pressed && ctrl => state.open_dock_panel("timeline", "Timeline", &["console", "project"]),
             KeyCode::Digit7 if pressed && ctrl => state.open_dock_panel("profiler", "Profiler", &["console", "project"]),

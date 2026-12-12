@@ -292,7 +292,7 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
 
     // Unfiltered browsing can borrow the directory directly, even for very large folders.
     let filtered = !state.project_search.trim().is_empty() || filt_active;
-    let results = (filtered || state.project_favorite.is_some()).then(|| state.project_items());
+    let results = state.project_matches();
     let items = results.as_deref().unwrap_or(&state.disk_entries);
     let toolbar_h = if compact { 2.0 * BAR_H } else { BAR_H };
     let config_h = crate::state::input_actions_editor::project_row(tree, main, state, w);

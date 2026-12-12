@@ -380,22 +380,25 @@ pub fn handle_unity_command(
         "ProjectClearFilterBtn" => {
             state.project_search.clear();
             state.project_type_filter = AssetTypeFilter::All;
-            state.project_scroll = 0.0;
+            state.reset_project_scroll();
             state.focused_input = FocusedInput::ProjectSearch;
             state.focus_panel = FocusPanel::Project;
         }
-        "ProjType_All" => state.project_type_filter = AssetTypeFilter::All,
-        "ProjType_Models" => state.project_type_filter = AssetTypeFilter::Models,
-        "ProjType_Textures" => state.project_type_filter = AssetTypeFilter::Textures,
-        "ProjType_Sprites" => state.project_type_filter = AssetTypeFilter::Sprites,
-        "ProjType_Scenes" => state.project_type_filter = AssetTypeFilter::Scenes,
-        "ProjType_Materials" => state.project_type_filter = AssetTypeFilter::Materials,
-        "ProjType_Scripts" => state.project_type_filter = AssetTypeFilter::Scripts,
-        "ProjType_Fonts" => state.project_type_filter = AssetTypeFilter::Fonts,
-        "ProjType_Localization" => state.project_type_filter = AssetTypeFilter::Localization,
-        "ProjType_Audio" => {
-            audio::input::index_project(state, app);
-            state.project_type_filter = AssetTypeFilter::Audio;
+        id if id.starts_with("ProjType_") => {
+            state.project_type_filter = match id {
+                "ProjType_All" => AssetTypeFilter::All,
+                "ProjType_Models" => AssetTypeFilter::Models,
+                "ProjType_Textures" => AssetTypeFilter::Textures,
+                "ProjType_Sprites" => AssetTypeFilter::Sprites,
+                "ProjType_Scenes" => AssetTypeFilter::Scenes,
+                "ProjType_Materials" => AssetTypeFilter::Materials,
+                "ProjType_Scripts" => AssetTypeFilter::Scripts,
+                "ProjType_Fonts" => AssetTypeFilter::Fonts,
+                "ProjType_Localization" => AssetTypeFilter::Localization,
+                "ProjType_Audio" => { audio::input::index_project(state, app); AssetTypeFilter::Audio }
+                _ => return false,
+            };
+            state.reset_project_scroll();
         }
 
         // Console actions
@@ -639,7 +642,7 @@ pub fn route_dynamic_click(
                 "Fav_Fonts" => AssetFavorite::AllFonts,
                 _ => AssetFavorite::AllScripts,
             });
-            state.project_scroll = 0.0;
+            state.reset_project_scroll();
             state.selected_asset = None;
             return;
         }
@@ -699,7 +702,7 @@ pub fn route_dynamic_click(
         }
     } else if let Some(i) = other.strip_prefix("ProjItem_").and_then(|s| s.parse::<usize>().ok()) {
         state.focus_panel = FocusPanel::Project;
-        if let Some(e) = state.project_items().get(i).cloned() {
+        if let Some(e) = state.project_item(i) {
             if audio::is_audio(&e.path) || audio::unsupported(&e.path) { click_asset(state, e.path, e.is_dir, dbl, app, renderer); }
             else if !audio::importer::guard(state, audio::importer::Deferred::Asset { path: e.path.clone(), directory: e.is_dir, double: dbl }) {
                 audio::importer::inspect(state, app, &e.path);
