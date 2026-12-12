@@ -10,6 +10,8 @@ use std::path::Path;
 mod accessors;
 mod animation;
 mod cache;
+mod material;
+pub use material::{ModelAlbedo, ModelMaterial};
 mod skeleton;
 #[cfg(test)]
 mod tests;
@@ -55,6 +57,10 @@ const _: () = assert!(size_of::<SkinVertexData>() == 24);
 
 #[derive(Clone, Debug, Archive, Serialize, Deserialize)]
 pub struct CookedGltfModel {
+    // Image files are independent of the geometry cook key. Resolve the current
+    // material even on a warm geometry cache hit, without archiving its pixels.
+    #[rkyv(with = rkyv::with::Skip)]
+    pub material: ModelMaterial,
     pub mesh: CookedMesh,
     pub skin: Option<Result<CookedSkin, SkinDiagnostic>>,
     pub warnings: Vec<SkinDiagnostic>,
@@ -167,6 +173,7 @@ pub fn cook_gltf_model(path: &Path, skin_index: u32) -> Result<CookedGltfModel, 
 
 struct Source {
     bytes: Vec<u8>,
+    directory: std::path::PathBuf,
     document: gltf::Document,
     buffers: Vec<gltf::buffer::Data>,
 }
@@ -203,16 +210,11 @@ impl Source {
             }
             buffers.push(data);
         }
-        Ok(Self { bytes, document, buffers })
+        Ok(Self { directory: base.to_owned(), bytes, document, buffers })
     }
 
-    fn cook(&self, skin_index: u32) -> Result<CookedGltfModel, AssetError> {
-        use SkinDiagnosticCode::InvalidSkeleton;
-
-        let location = SkinDiagnosticLocation { skin_index, ..Default::default() };
+    fn bound_meshes(&self, skin_index: u32) -> (Vec<bool>, Option<usize>) {
         let json = self.document.as_json();
-        let selected_skin = json.skins.get(skin_index as usize);
-        let static_model = skin_index == 0 && json.skins.is_empty() && json.nodes.iter().all(|node| node.skin.is_none());
         let mut bound_meshes = vec![false; json.meshes.len()];
         let mut bad_binding = None;
         for (node_index, node) in json.nodes.iter().enumerate() {
@@ -225,6 +227,17 @@ impl Source {
                 bad_binding = Some(node_index);
             }
         }
+        (bound_meshes, bad_binding)
+    }
+
+    fn cook(&self, skin_index: u32) -> Result<CookedGltfModel, AssetError> {
+        use SkinDiagnosticCode::InvalidSkeleton;
+
+        let location = SkinDiagnosticLocation { skin_index, ..Default::default() };
+        let json = self.document.as_json();
+        let selected_skin = json.skins.get(skin_index as usize);
+        let static_model = skin_index == 0 && json.skins.is_empty() && json.nodes.iter().all(|node| node.skin.is_none());
+        let (bound_meshes, bad_binding) = self.bound_meshes(skin_index);
         let has_bound_meshes = bound_meshes.iter().any(|bound| *bound);
         let meshes = || self.document.meshes().filter(|mesh| !has_bound_meshes || bound_meshes[mesh.index()]);
         let primitives: Vec<_> = meshes().flat_map(|mesh| {
@@ -253,7 +266,7 @@ impl Source {
         } else {
             Some(self.cook_skin(location, &primitives, &spans, &mut warnings))
         };
-        Ok(CookedGltfModel { mesh, skin, warnings })
+        Ok(CookedGltfModel { material: self.material(skin_index), mesh, skin, warnings })
     }
 
     fn cook_skin(

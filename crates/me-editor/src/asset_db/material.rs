@@ -55,6 +55,9 @@ struct MaterialRonAsset {
 
 fn texture_ref(state: &EditorState, layer: u32, normal: bool) -> Result<Option<Texture>, String> {
     if layer == 0 { return Ok(None); }
+    if !normal && layer == me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO {
+        return Err("The base map belongs to this glTF model. Assign a Project texture or choose None before saving a standalone material.".into());
+    }
     let role = if normal { "Normal" } else { "Base" };
     let mut matches = state.custom_textures.iter().filter(|(_, id, n)| *id == layer && *n == normal);
     let Some((relative, _, _)) = matches.next() else {

@@ -34,6 +34,7 @@ struct Importer {
     playing_since: Option<Instant>,
     mesh_id: Option<u32>,
     upload_failed: bool,
+    texture_error: Option<String>,
 }
 
 impl Importer {
@@ -43,7 +44,7 @@ impl Importer {
         let cooked = cached_cook_gltf_model(&cache, &source.path, 0).map_err(|error| error.to_string())?;
         let pose = cooked.skin.as_ref().and_then(|skin| skin.as_ref().ok()).map(skinning_3d::prepare_skin_preview);
         let materials = gltf_material_summaries(&source.path).map_err(|error| error.to_string());
-        let mut importer = Self { source, cooked, materials, pose, clip: 0, playing_since: None, mesh_id: None, upload_failed: false };
+        let mut importer = Self { source, cooked, materials, pose, clip: 0, playing_since: None, mesh_id: None, upload_failed: false, texture_error: None };
         importer.select_clip(0);
         Ok(importer)
     }
@@ -101,8 +102,12 @@ pub(crate) fn sync_preview(state: &EditorState, renderer: &mut SceneRenderer) {
     if model.cooked.skin.is_none() {
         let key = SkinMeshKey::new(model.source.guid, &model.source.relative, 0);
         model.mesh_id = renderer.upload_static_model(key, name, model.source.relative.clone(), &model.cooked.mesh);
-    } else if model.mesh_id.is_none_or(|id| renderer.mesh_metadata(id).is_none()) {
+    } else if model.mesh_id.and_then(|id| renderer.mesh_metadata(id))
+        .is_none_or(|meta| meta.source_path.as_deref() != Some(model.source.relative.as_str())) {
         model.mesh_id = renderer.upload_named_mesh(name, Some(model.source.relative.clone()), &model.cooked.mesh);
+    }
+    if let Some(id) = model.mesh_id {
+        model.texture_error = renderer.bind_model_albedo(id, model.cooked.material.albedo.as_ref()).err().map(str::to_owned);
     }
     if let Some(meta) = model.mesh_id.and_then(|id| renderer.mesh_metadata(id)) {
         *state.inspected_glb_meta.borrow_mut() = Some((path.to_owned(), meta.clone()));
@@ -115,6 +120,12 @@ pub(crate) fn sync_preview(state: &EditorState, renderer: &mut SceneRenderer) {
         model.playing_since = None;
     }
 }
+pub(crate) fn preview_material(state: &EditorState, mesh_id: u32) -> Option<MeshRenderer> {
+    let cache = state.skin_ui.importer.borrow();
+    let (_, _, Ok(model)) = cache.as_ref()? else { return None; };
+    Some(MeshRenderer::from_gltf_material(mesh_id, &model.cooked.material))
+}
+
 pub(crate) fn preview_command(state: &mut EditorState, name: &str) -> bool {
     if let Some(index) = name.strip_prefix("GlbTab_").and_then(|s| s.parse::<usize>().ok()).filter(|&index| index < 4) {
         state.skin_ui.tab.set(index);
@@ -258,6 +269,21 @@ pub(crate) fn importer_contents(tree: &mut UiTree, state: &EditorState, content:
             }
             3 => {
                 let summary = card(tree, content, "GlbMatSummary", pk::TITLE_BOX);
+                let surface = &model.cooked.material;
+                wrapped(tree, summary, "GlbMatSummary::active", &format!("Preview and new instances: {}", surface.name), width - 12.0, pk::HI);
+                let mode = if surface.blend { "Blend" } else if surface.alpha_cutoff > 0.0 { "Mask" } else { "Opaque" };
+                let [r, g, b] = surface.emissive;
+                wrapped(tree, summary, "GlbMatSummary::surface", &format!("{mode} · Cutoff {:.3} · {} · Emissive ({r:.2}, {g:.2}, {b:.2})", surface.alpha_cutoff,
+                    if surface.double_sided { "Double-sided" } else { "Single-sided" }), width - 12.0, pk::TEXT);
+                if surface.albedo.is_some() {
+                    wrapped(tree, summary, "GlbMatSummary::sampling", "Base map uses UV0, repeat wrapping and the renderer’s filtered sRGB texture array.", width - 12.0, pk::MUTED);
+                }
+                for (index, note) in surface.notes.iter().enumerate() {
+                    wrapped(tree, summary, &format!("GlbMatSummary::note{index}"), note, width - 12.0, SOFT);
+                }
+                if let Some(error) = &model.texture_error {
+                    wrapped(tree, summary, "GlbMatSummary::mapError", error, width - 12.0, SOFT);
+                }
                 match &model.materials {
                     Ok(materials) => {
                         if materials.is_empty() { wrapped(tree, summary, "GlbMatSummary::default", "Default glTF material", width - 12.0, pk::MUTED); }
@@ -269,7 +295,7 @@ pub(crate) fn importer_contents(tree: &mut UiTree, state: &EditorState, content:
                     }
                     Err(error) => wrapped(tree, summary, "GlbMatSummary::error", error, width - 12.0, SOFT),
                 }
-                wrapped(tree, summary, "GlbMatSummary::hint", "Override each instance in its Material foldout.", width - 12.0, pk::MUTED);
+                wrapped(tree, summary, "GlbMatSummary::hint", "Reimport after changing source images. Imported scalar values can be edited per instance. glTF material extensions are not applied.", width - 12.0, pk::MUTED);
             }
             _ => {
                 let node = card(tree, content, "GlbMetaCard", pk::TITLE_BOX);

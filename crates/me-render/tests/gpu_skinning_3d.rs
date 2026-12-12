@@ -452,3 +452,32 @@ fn gpu_skinning_3d_shared_geometry_followed_by_forward_depth_wire_and_shadows() 
     assert_eq!(preview.skin_info, [1, 2, 0, 0]);
     assert_eq!(preview.skin_stream_offset_bytes, Some(0));
 }
+
+#[test]
+fn source_base_map_reaches_gpu_after_cold_layer_reallocation_and_preserves_manual_overrides() {
+    use me_asset::gltf_skin::{ModelAlbedo, ModelMaterial};
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("GPU adapter");
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(2, 2, image::Rgba([230, 5, 5, 255]))
+        .write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+    let source = ModelMaterial { albedo: Some(ModelAlbedo::from_encoded(bytes.into_inner()).unwrap()), ..Default::default() };
+    let material = MeshRenderer::from_gltf_material(1, &source);
+    let capture = |renderer: &mut SceneRenderer, material: MeshRenderer| {
+        let mut scene = ExtractedScene::material_preview(Some(material), 1.0);
+        scene.debug_mode = DebugViewMode::Albedo;
+        let (rgba, _) = renderer.render_headless_capture(&scene, 64, 64).unwrap();
+        let pixel = (32 * 64 + 32) * 4;
+        [rgba[pixel], rgba[pixel + 1], rgba[pixel + 2]]
+    };
+    for reserved in [0, 2] {
+        let mut renderer = SceneRenderer::new(gpu.clone(), wgpu::TextureFormat::Rgba8UnormSrgb);
+        for _ in 0..reserved { assert_ne!(renderer.upload_albedo_rgba(1, 1, &[4, 4, 240, 255]), 0); }
+        renderer.bind_model_albedo(1, source.albedo.as_ref()).unwrap();
+        let red = capture(&mut renderer, material);
+        assert!(red[0] > red[1].saturating_add(40), "source map readback {red:?}");
+        let green = renderer.upload_albedo_rgba(1, 1, &[5, 240, 5, 255]);
+        assert_ne!(green, 0);
+        let rgb = capture(&mut renderer, MeshRenderer { albedo_tex: green, ..material });
+        assert!(rgb[1] > rgb[0].saturating_add(40), "override readback {rgb:?}");
+    }
+}

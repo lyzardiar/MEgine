@@ -385,7 +385,14 @@ impl Assets {
         let static_model = assembly.static_model;
         let Some(model) = self.models.get_mut(key) else { return false; };
         let Ok(cooked) = &model.cooked else { return false; };
-        if static_model && model.gpu.is_some_and(|(id, failed)| !failed && renderer.static_model_id(key) != Some(id)) {
+        if model.gpu.is_some_and(|(id, failed)| {
+            if id == UNRESOLVED_MESH { return false; }
+            if static_model { return renderer.static_model_id(key) != Some(id); }
+            if !failed && cooked.skin.as_ref().is_some_and(Result::is_ok) {
+                return renderer.skinned_mesh_id(key) != Some(id);
+            }
+            renderer.mesh_metadata(id).is_none_or(|meta| meta.source_path.as_deref() != Some(model.source.relative.as_str()))
+        }) {
             model.gpu = None;
         }
         let (id, failed) = *model.gpu.get_or_insert_with(|| {
@@ -400,6 +407,16 @@ impl Assets {
             }
             renderer.upload_named_mesh(name, Some(path), &cooked.mesh).map_or((UNRESOLVED_MESH, true), |id| (id, false))
         });
+        if id != UNRESOLVED_MESH && world.get::<MeshRenderer>(entity).is_some_and(|mesh| mesh.albedo_tex == me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO) {
+            let result = renderer.bind_model_albedo(id, cooked.material.albedo.as_ref());
+            let reason = result.err().or_else(|| cooked.material.albedo.is_none().then(|| {
+                cooked.material.notes.first().map(String::as_str).unwrap_or("This model no longer supplies a base map. Using its color factor.")
+            }));
+            if let Some(reason) = reason && !skinning_issues(world, entity).iter().any(|issue| issue.code == "ModelAlbedoUnavailable") {
+                let stable_id = crate::record_keys::record_id(world, entity);
+                world.get_mut::<Assembly>(entity).unwrap().issue(stable_id, "ModelAlbedoUnavailable", reason, false);
+            }
+        }
         if failed && !skinning_issues(world, entity).iter().any(|issue| issue.code == "MeshUploadFailed") {
             let stable_id = crate::record_keys::record_id(world, entity);
             world.get_mut::<Assembly>(entity).unwrap().issue(stable_id, "MeshUploadFailed", "could not allocate GPU geometry for the model", !static_model);

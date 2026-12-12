@@ -155,7 +155,7 @@ fn build_preview_scene(app: &App, state: &EditorState, aspect: f32) -> Extracted
     };
     let mut scene = ExtractedScene::interactive_preview(
         mesh_id,
-        mr.filter(|_| glb_focus.is_none()),
+        if glb_focus.is_some() { crate::inspector_skinned_3d::preview_material(state, mesh_id) } else { mr },
         state.preview_yaw,
         state.preview_pitch,
         state.preview_zoom,

@@ -455,6 +455,7 @@ fn compute_world_bounds(wt: &WorldTransform, min: [f32; 3], max: [f32; 3]) -> (V
 }
 
 fn texture_layer_label(state: &EditorState, layer: u32, is_normal: bool) -> String {
+    if !is_normal && layer == me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO { return "Model source base map".into(); }
     if layer == 0 {
         return if is_normal { "None (Flat)".into() } else { "None (White)".into() };
     }

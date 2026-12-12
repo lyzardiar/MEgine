@@ -216,6 +216,10 @@ impl MaterialTextureBank {
         self.next_emissive_layer = 1;
     }
 
+    pub(crate) fn has_albedo_capacity(&self) -> bool {
+        self.next_albedo_layer < self.albedo_max_layers
+    }
+
     pub fn upload_albedo_rgba(&mut self, gpu: &GpuDevice, w: u32, h: u32, rgba: &[u8]) -> u32 {
         if self.next_albedo_layer >= self.albedo_max_layers || w == 0 || h == 0 {
             return 0;

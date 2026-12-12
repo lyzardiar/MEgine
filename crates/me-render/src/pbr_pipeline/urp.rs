@@ -252,11 +252,13 @@ impl SceneRenderer {
                 let wire = self.wire_meshes.get(d.mesh_id as usize).copied().unwrap_or(MeshAllocation {
                     vertex_offset_bytes: 0, vertex_count: 0, index_offset_bytes: 0, index_count: 0,
                 });
+                let mut mr_model = d.metallic_roughness_model;
+                mr_model[3] = self.model_materials.resolve(d.mesh_id, mr_model[3]);
                 let obj_idx = gpu_objs.len() as u32;
                 gpu_objs.push(GpuDrawObject {
                     model: d.model.to_cols_array_2d(),
                     base_color: d.base_color,
-                    mr_model: d.metallic_roughness_model,
+                    mr_model,
                     emissive: d.emissive,
                     uv_st: d.uv_scale_offset,
                     flags: d.render_flags,
@@ -282,7 +284,7 @@ impl SceneRenderer {
                     obj_idx,
                     entity: d.entity,
                     mesh_id: d.mesh_id,
-                    texture_layers: [d.metallic_roughness_model[3], d.emissive[3], d.tex_extra[0], d.tex_extra[1]].map(|layer| layer.round() as u32),
+                    texture_layers: [mr_model[3], d.emissive[3], d.tex_extra[0], d.tex_extra[1]].map(|layer| layer.round() as u32),
                     mesh,
                     wire,
                     skin_mesh,

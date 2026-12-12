@@ -139,6 +139,11 @@ fn camera_ops(state: &EditorState, app: &mut App, entity: Entity, action: &str) 
 
 fn copy(state: &mut EditorState, app: &App, entity: Entity, kind: CompKind) {
     let world = &app.world;
+    if kind == CompKind::Material && world.get::<MeshRenderer>(entity).is_some_and(|m| m.albedo_tex == me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO) {
+        state.copied_component = None;
+        state.log("WARN", "This base map belongs to its model. Assign a Project texture or choose None before copying the material.");
+        return;
+    }
     if kind == CompKind::Transform {
         state.copied_transform = world.get::<LocalTransform>(entity).copied();
     } else {

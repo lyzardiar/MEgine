@@ -99,7 +99,7 @@ pub fn import_gltf_directory(
     let index = if list.iter().any(|(_, _, model, in_project)| *in_project && model.skin.is_none()) {
         Some(me_asset::ModelAssetIndex::scan(&project).map_err(|error| error.to_string())?)
     } else { None };
-    for (idx, (name, source, model, in_project)) in list.iter().enumerate() {
+    for (name, source, model, in_project) in list.iter() {
         let mesh = &model.mesh;
         let tris = mesh.indices.len() / 3;
         total_vertices += mesh.vertices.len();
@@ -126,9 +126,12 @@ pub fn import_gltf_directory(
             renderer.as_deref_mut().and_then(|r| r.upload_named_mesh(name, Some(source.relative.clone()), mesh))
                 .unwrap_or(skinning_3d::UNRESOLVED_MESH)
         };
-        // Subtle warm stone/marble albedo variation so untextured geometry reads clearly under PBR.
-        let tint = 0.72 + ((idx % 7) as f32) * 0.035;
-        let mesh = MeshRenderer { mesh_id, base_color: [tint, tint * 0.96, tint * 0.90, 1.0], metallic: 0.08, roughness: 0.62, ..Default::default() };
+        let mut mesh = MeshRenderer::from_gltf_material(mesh_id, &model.material);
+        if !*in_project && model.material.albedo.is_some() {
+            // This legacy session-only mesh has no model binding to recover after a save.
+            mesh.albedo_tex = 0;
+            tracing::warn!(model = %source.relative, "Move the model into the project to use its base map; using its color factor");
+        }
         ops.push(if let Some(binding) = static_binding {
             SceneOp::SpawnStaticGltfModel { name: name.clone(), mesh, binding, parent: None, triangle_count: tris }
         } else {

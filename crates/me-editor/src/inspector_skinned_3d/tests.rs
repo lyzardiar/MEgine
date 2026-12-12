@@ -96,6 +96,10 @@ fn skin3d_ui_importer_tabs_diagnostics_and_shared_preview_sample() {
     assert!((scene.skin_matrices[1].cols[3][0] - 0.5).abs() < 1e-4);
     click(&tree, &mut input, &mut state, &mut app, "GlbTab_3", 0.5);
     assert!(find_rect(&inspector(&app, &state, w, h), "GlbMatSummary").is_some());
+    let preview = preview_material(&state, 17).unwrap();
+    assert_eq!(preview.mesh_id, 17);
+    assert_eq!(preview.base_color, [0.4, 0.2, 0.5, 1.0]);
+    assert_eq!((preview.metallic, preview.roughness), (0.25, 0.8));
     assert!(find_rect(&tree, "MaterialPreviewViewport").is_some());
     state.selected_asset = Some(bad);
     let tree = inspector(&app, &state, w, h);

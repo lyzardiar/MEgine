@@ -457,3 +457,74 @@ fn write_cached_model(cache: &CookCache, key: CookKey, model: &CookedGltfModel) 
     let archive = rkyv::to_bytes::<rkyv::rancor::Error>(model).unwrap();
     cache.write_mcook(key, &key.0, &archive).unwrap();
 }
+
+#[test]
+fn resolves_only_the_material_of_the_cooked_primitives_and_reopens_external_base_maps() {
+    let mut fixture = Fixture::new();
+    fixture.document["materials"] = json(r#"[
+        {"name":"Unused","pbrMetallicRoughness":{"baseColorFactor":[0,1,0,1]}},
+        {"name":"Paint","doubleSided":true,"alphaMode":"MASK","alphaCutoff":0.37,"emissiveFactor":[0.1,0.2,0.3],
+         "pbrMetallicRoughness":{"baseColorFactor":[1,0.3,0.2,0.7],"metallicFactor":0.2,"roughnessFactor":0.8,"baseColorTexture":{"index":0}}}
+    ]"#);
+    let uv = fixture.floats("VEC2", 3, &[0.0,0.0, 1.0,0.0, 0.0,1.0]);
+    for primitive in fixture.document["meshes"][0]["primitives"].as_array_mut().unwrap() {
+        primitive["material"] = Value::from(1);
+        primitive["attributes"]["TEXCOORD_0"] = Value::from(uv);
+    }
+    fixture.document["images"] = json(r#"[{"uri":"paint%20base.png"}]"#);
+    fixture.document["textures"] = json(r#"[{"source":0}]"#);
+    let image = fixture.directory.join("paint base.png");
+    let save = |pixel: [u8; 4]| image::RgbaImage::from_pixel(2, 2, image::Rgba(pixel)).save(&image).unwrap();
+    save([180, 40, 20, 255]);
+    let cache = CookCache::new(fixture.directory.join("cache"), u64::MAX).unwrap();
+    let path = fixture.gltf();
+    let load = || cached_cook_gltf_model(&cache, &path, 0).unwrap().material;
+    let first = load();
+    assert_eq!(first.name, "Paint");
+    assert_eq!(first.base_color, [1.0,0.3,0.2,0.7]);
+    assert_eq!((first.metallic, first.roughness, first.emissive), (0.2,0.8,[0.1,0.2,0.3]));
+    assert_eq!((first.blend,first.alpha_cutoff,first.double_sided), (false,0.37,true));
+    let old_image = first.albedo.unwrap();
+    assert_eq!(old_image.decode().unwrap().get_pixel(0, 0).0, [180,40,20,255]);
+    save([0,190,0,230]);
+    let replacement = load().albedo.unwrap();
+    assert_ne!(old_image.digest, replacement.digest);
+    assert_eq!(replacement.decode().unwrap().get_pixel(0, 0).0, [0,190,0,230]);
+    assert_eq!(cache_files(&fixture.directory.join("cache")).len(), 1);
+    // The same pixels embedded in a GLB buffer view must survive the cook.
+    let data = fs::read(&image).unwrap();
+    let offset = fixture.bytes.len();
+    fixture.bytes.extend_from_slice(&data);
+    fixture.bytes.resize(fixture.bytes.len().next_multiple_of(4), 0);
+    let views = fixture.document["bufferViews"].as_array_mut().unwrap();
+    let index = views.len();
+    views.push(serde_json::json!({"buffer":0,"byteOffset":offset,"byteLength":data.len()}));
+    fixture.document["images"] = serde_json::json!([{"bufferView":index,"mimeType":"image/png"}]);
+    assert_eq!(cook_gltf_model(&fixture.glb(), 0).unwrap().material.albedo.unwrap().digest, replacement.digest);
+    fixture.document["images"] = serde_json::json!([{"uri":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNYpWT8HwAEeAH/4nXheQAAAABJRU5ErkJggg=="}]);
+    let embedded = cook_gltf_model(&fixture.gltf(), 0).unwrap().material.albedo.unwrap();
+    assert_eq!(embedded.decode().unwrap().get_pixel(0, 0).0, [170, 34, 51, 255]);
+    // An implicit default on one primitive counts as a distinct material.
+    fixture.document["meshes"][0]["primitives"][1].as_object_mut().unwrap().remove("material");
+    let merged = cook_gltf_model(&fixture.glb(), 0).unwrap().material;
+    assert!(merged.notes.iter().any(|text| text.contains("multiple materials")));
+    assert!(merged.albedo.is_none());
+    assert_ne!(merged.base_color, first.base_color);
+}
+
+#[test]
+fn unsupported_base_map_keeps_the_material_factors_and_never_opens_a_parent_uri() {
+    let mut fixture = Fixture::new();
+    let uv = fixture.floats("VEC2", 3, &[0.0; 6]);
+    for primitive in fixture.document["meshes"][0]["primitives"].as_array_mut().unwrap() {
+        primitive["material"] = Value::from(0);
+        primitive["attributes"]["TEXCOORD_0"] = Value::from(uv);
+    }
+    fixture.document["materials"] = json(r#"[{"pbrMetallicRoughness":{"baseColorFactor":[0,0.4,1,1],"baseColorTexture":{"index":0}}}]"#);
+    fixture.document["images"] = json(r#"[{"uri":"%2E%2E/secret.png"}]"#);
+    fixture.document["textures"] = json(r#"[{"source":0}]"#);
+    let material = cook_gltf_model(&fixture.gltf(), 0).unwrap().material;
+    assert_eq!(material.base_color, [0.0,0.4,1.0,1.0]);
+    assert!(material.albedo.is_none());
+    assert!(material.notes.iter().any(|text| text.contains("relative to the model directory")));
+}

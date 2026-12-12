@@ -19,6 +19,8 @@ use std::sync::Arc;
 
 pub mod frame_debug_3d;
 mod skinning;
+mod model_material;
+pub use model_material::MODEL_SOURCE_ALBEDO;
 mod urp;
 
 mod capture;
@@ -48,6 +50,7 @@ pub struct SceneRenderer {
     mesh_meta: Vec<MeshMetadata>,
     mesh_index_fingerprints: Vec<[u8; 32]>,
     pick_meshes: Vec<crate::gizmo::PickMeshData>,
+    model_materials: model_material::ModelTextures,
     skin_meshes: skinning::SkinMeshes,
     skin_palette: SkinPaletteBuffer,
     pool: TransientTexturePool,
@@ -121,6 +124,7 @@ impl SceneRenderer {
             mesh_meta,
             mesh_index_fingerprints,
             pick_meshes,
+            model_materials: Default::default(),
             skin_meshes: skinning::SkinMeshes::default(),
             skin_palette,
             pool: TransientTexturePool::new(),
@@ -150,6 +154,7 @@ impl SceneRenderer {
         self.mesh_meta.truncate(self.builtin_mesh_count);
         self.mesh_index_fingerprints.truncate(self.builtin_mesh_count);
         self.pick_meshes.truncate(self.builtin_mesh_count);
+        self.model_materials = Default::default();
         self.textures.reset_custom_layers();
     }
 
@@ -167,6 +172,7 @@ impl SceneRenderer {
         sizes: (u32, u32, u32, u32),
     ) {
         self.invalidate_frame_debug_resources();
+        self.model_materials = Default::default();
         self.textures.configure_for_scene(&self.gpu, need_albedo, need_normal, need_orm, need_emissive, sizes);
     }
 

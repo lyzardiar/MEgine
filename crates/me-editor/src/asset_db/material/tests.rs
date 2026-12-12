@@ -102,6 +102,7 @@ fn material_roundtrip_uses_texture_identity_and_restores_renderer_on_undo() {
 fn reject_unmapped_layers_and_invalid_values_preserve_legacy_semantics() {
     let mut state = project();
     for mesh in [
+        MeshRenderer { albedo_tex: me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO, ..Default::default() },
         MeshRenderer { normal_tex: 99, ..Default::default() },
         MeshRenderer { orm_tex: 1, ..Default::default() },
         MeshRenderer { emissive_tex: 1, ..Default::default() },

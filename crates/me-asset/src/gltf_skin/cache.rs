@@ -3,11 +3,12 @@ use crate::AssetError;
 use crate::cooker::{CookCache, CookKey, read_mcook_parts};
 use std::path::Path;
 
-/// Read the content-addressed v5 entry or replace a missing or invalid entry.
+/// Read the content-addressed v6 entry or replace a missing or invalid entry.
 pub fn cached_cook_gltf_model(cache: &CookCache, path: &Path, skin_index: u32) -> Result<CookedGltfModel, AssetError> {
     let source = Source::read(path)?;
     let key = key_for(&source, skin_index);
-    if let Ok(model) = load(cache, key, skin_index) {
+    if let Ok(mut model) = load(cache, key, skin_index) {
+        model.material = source.material(skin_index);
         return Ok(model);
     }
     cook_and_write(cache, source, key, skin_index)
@@ -22,7 +23,7 @@ pub fn reimport_gltf_model(cache: &CookCache, path: &Path, skin_index: u32) -> R
 }
 
 fn key_for(source: &Source, skin_index: u32) -> CookKey {
-    let mut settings = *b"gltf_mesh_v5\0\0\0\0";
+    let mut settings = *b"gltf_mesh_v6\0\0\0\0";
     settings[12..].copy_from_slice(&skin_index.to_le_bytes());
     let dependencies: Vec<_> = source.buffers.iter().enumerate().map(|(index, data)| {
         let mut hasher = blake3::Hasher::new();

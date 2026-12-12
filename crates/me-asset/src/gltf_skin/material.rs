@@ -1,0 +1,199 @@
+//! Resolve one PBR material for the primitives that this cooked mesh actually contains.
+use super::Source;
+use gltf::json::{self, validation::Checked::Valid};
+use std::{collections::HashMap, io::{Cursor, Read}, path::{Component, Path}, sync::{Arc, Mutex, OnceLock, Weak}};
+
+const MAX_ENCODED: usize = 8 << 20;
+const MAX_EDGE: u32 = 4096;
+const MAX_PIXELS: u64 = 4 << 20;
+
+#[derive(Clone, Debug)]
+pub struct ModelAlbedo {
+    pub digest: [u8; 32],
+    bytes: Arc<Vec<u8>>,
+    format: image::ImageFormat,
+}
+
+impl ModelAlbedo {
+    pub fn from_encoded(bytes: Vec<u8>) -> Result<Self, String> {
+        if bytes.len() > MAX_ENCODED { return Err("Encoded base map exceeds 8 MiB".into()); }
+        let format = image::guess_format(&bytes).map_err(|e| e.to_string())?;
+        if !matches!(format, image::ImageFormat::Png | image::ImageFormat::Jpeg) { return Err("Only PNG and JPEG base maps are supported".into()); }
+        let (w, h) = bounded_reader(&bytes, format).into_dimensions().map_err(|e| e.to_string())?;
+        if w == 0 || h == 0 || w > MAX_EDGE || h > MAX_EDGE || u64::from(w) * u64::from(h) > MAX_PIXELS {
+            return Err("Base map exceeds the 4096-edge or 4-megapixel limit".into());
+        }
+        // Directory imports can load many models concurrently. Share equal images and keep a
+        // process bound on live encoded bytes, independently of the device's texture layer limit.
+        static IMAGES: OnceLock<Mutex<HashMap<[u8; 32], (usize, Weak<Vec<u8>>)>>> = OnceLock::new();
+        let digest = *blake3::hash(&bytes).as_bytes();
+        let mut images = IMAGES.get_or_init(Default::default).lock().unwrap_or_else(|p| p.into_inner());
+        if let Some(existing) = images.get(&digest).and_then(|(_, weak)| weak.upgrade()) {
+            return Ok(Self { digest, bytes: existing, format });
+        }
+        images.retain(|_, (_, weak)| weak.strong_count() != 0);
+        let used: usize = images.values().map(|(length, _)| *length).sum();
+        if images.len() >= 2048 || used + bytes.len() > 128 << 20 {
+            return Err("model base-map residency limit reached (128 MiB or 2048 unique images)".into());
+        }
+        let bytes = Arc::new(bytes);
+        images.insert(digest, (bytes.len(), Arc::downgrade(&bytes)));
+        Ok(Self { digest, bytes, format })
+    }
+
+    pub fn decode(&self) -> Result<image::RgbaImage, String> {
+        bounded_reader(self.bytes.as_slice(), self.format).decode().map(|img| img.into_rgba8()).map_err(|e| e.to_string())
+    }
+}
+
+fn bounded_reader(bytes: &[u8], format: image::ImageFormat) -> image::ImageReader<Cursor<&[u8]>> {
+    let mut reader = image::ImageReader::with_format(Cursor::new(bytes), format);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(MAX_EDGE);
+    limits.max_image_height = Some(MAX_EDGE);
+    limits.max_alloc = Some(64 << 20);
+    reader.limits(limits);
+    reader
+}
+
+#[derive(Clone, Debug)]
+pub struct ModelMaterial {
+    pub name: String,
+    pub base_color: [f32; 4],
+    pub metallic: f32,
+    pub roughness: f32,
+    pub emissive: [f32; 3],
+    pub alpha_cutoff: f32,
+    pub blend: bool,
+    pub double_sided: bool,
+    pub albedo: Option<ModelAlbedo>,
+    pub notes: Vec<String>,
+}
+
+impl Default for ModelMaterial {
+    fn default() -> Self {
+        Self { name: "Default glTF material".into(), base_color: [1.0; 4], metallic: 1.0,
+            roughness: 1.0, emissive: [0.0; 3], alpha_cutoff: 0.0, blend: false, double_sided: false,
+            albedo: None, notes: Vec::new() }
+    }
+}
+
+impl ModelMaterial {
+    fn fallback(reason: &str) -> Self {
+        Self { name: "Neutral fallback".into(), metallic: 0.0, notes: vec![reason.into()], ..Self::default() }
+    }
+}
+
+impl Source {
+    pub(super) fn material(&self, skin_index: u32) -> ModelMaterial {
+        let root = self.document.as_json();
+        let (bound, _) = self.bound_meshes(skin_index);
+        let whole_document = !bound.contains(&true);
+        let primitives = root.meshes.iter().enumerate().filter(|(i, _)| whole_document || bound[*i])
+            .flat_map(|(_, mesh)| mesh.primitives.iter());
+        let mut chosen = None;
+        let mut has_uv = true;
+        for primitive in primitives {
+            let material = primitive.material.map(|index| index.value());
+            if chosen.is_some_and(|old| old != material) {
+                return ModelMaterial::fallback("Merged geometry uses multiple materials. Submesh material draws are unavailable.");
+            }
+            chosen = Some(material);
+            has_uv &= primitive.attributes.contains_key(&Valid(json::mesh::Semantic::TexCoords(0)));
+        }
+        let Some(index) = chosen.flatten() else { return ModelMaterial::default(); };
+        let Some(source) = root.materials.get(index) else { return ModelMaterial::fallback("Invalid primitive material reference."); };
+        let pbr = &source.pbr_metallic_roughness;
+        let mut mat = ModelMaterial {
+            name: source.name.clone().unwrap_or_else(|| format!("Material #{index}")),
+            base_color: pbr.base_color_factor.0, metallic: pbr.metallic_factor.0, roughness: pbr.roughness_factor.0,
+            emissive: source.emissive_factor.0, double_sided: source.double_sided, ..Default::default()
+        };
+        match source.alpha_mode {
+            Valid(json::material::AlphaMode::Opaque) => mat.base_color[3] = 1.0,
+            Valid(json::material::AlphaMode::Mask) => mat.alpha_cutoff = source.alpha_cutoff.as_ref().map_or(0.5, |cutoff| cutoff.0),
+            Valid(json::material::AlphaMode::Blend) => {
+                mat.blend = true;
+                mat.notes.push("BLEND uses the engine's transparent PBR pass.".into());
+            }
+            _ => return ModelMaterial::fallback("Invalid alpha mode."),
+        }
+        if mat.alpha_cutoff > 1.0 {
+            // glTF permits cutoffs above one, so every fragment must fail the mask.
+            mat.base_color[3] = 0.0;
+            mat.alpha_cutoff = 1.0;
+        } else if mat.alpha_cutoff > 0.0 && mat.alpha_cutoff <= 0.001 {
+            mat.notes.push("The renderer treats mask cutoffs up to 0.001 as opaque.".into());
+        }
+        if !mat.base_color.iter().chain(&mat.emissive).chain([&mat.metallic, &mat.roughness, &mat.alpha_cutoff]).all(|v| (0.0..=1.0).contains(v)) {
+            return ModelMaterial::fallback("Invalid PBR factors or unsupported alpha cutoff.");
+        }
+        if source.normal_texture.is_some() || source.occlusion_texture.is_some() || source.emissive_texture.is_some() || pbr.metallic_roughness_texture.is_some() {
+            mat.notes.push("Only the base-color texture is bound. Other slots use scalar factors.".into());
+        }
+        if let Some(info) = &pbr.base_color_texture {
+            match self.albedo(info, has_uv) {
+                Ok(image) => mat.albedo = Some(image),
+                Err(error) => mat.notes.push(format!("Base map unavailable: {error}. Using the base-color factor.")),
+            }
+        }
+        mat
+    }
+
+    fn albedo(&self, info: &json::texture::Info, has_uv: bool) -> Result<ModelAlbedo, String> {
+        let root = self.document.as_json();
+        if info.tex_coord != 0 || !has_uv { return Err("every primitive needs TEXCOORD_0".into()); }
+        if root.extensions_used.iter().any(|ext| ext == "KHR_texture_transform") {
+            return Err("texture transforms are unsupported for this document".into());
+        }
+        let tex = root.textures.get(info.index.value()).ok_or("missing texture")?;
+        if let Some(index) = tex.sampler {
+            let sampler = root.samplers.get(index.value()).ok_or("missing sampler")?;
+            if !matches!(sampler.wrap_s, Valid(json::texture::WrappingMode::Repeat)) || !matches!(sampler.wrap_t, Valid(json::texture::WrappingMode::Repeat)) {
+                return Err("only repeat wrapping is supported".into());
+            }
+        }
+        let image = root.images.get(tex.source.value()).ok_or("missing image")?;
+        let bytes = match (&image.uri, image.buffer_view) {
+            (Some(uri), None) => uri_bytes(&self.directory, uri)?,
+            (None, Some(index)) => {
+                let view = root.buffer_views.get(index.value()).ok_or("missing image buffer view")?;
+                let offset = usize::try_from(view.byte_offset.as_ref().map_or(0, |off| off.0)).map_err(|_| "image offset overflow")?;
+                let len = usize::try_from(view.byte_length.0).map_err(|_| "image length overflow")?;
+                if len > MAX_ENCODED { return Err("encoded image exceeds 8 MiB".into()); }
+                self.buffers.get(view.buffer.value()).and_then(|buf| buf.get(offset..offset.checked_add(len)?))
+                    .ok_or("image buffer view is out of bounds")?.to_vec()
+            }
+            _ => return Err("invalid image source".into()),
+        };
+        ModelAlbedo::from_encoded(bytes)
+    }
+}
+
+fn uri_bytes(directory: &Path, uri: &str) -> Result<Vec<u8>, String> {
+    if uri.starts_with("data:") {
+        let (prefix, encoded) = uri.split_once(',').ok_or("invalid image data URI")?;
+        if !matches!(prefix, "data:image/png;base64" | "data:image/jpeg;base64") { return Err("unsupported data URI format".into()); }
+        if encoded.len() > MAX_ENCODED.div_ceil(3) * 4 { return Err("encoded image exceeds 8 MiB".into()); }
+        let mut data = gltf::buffer::Data::from_source_and_blob(gltf::buffer::Source::Uri(uri), Some(directory), &mut None).map_err(|e| e.to_string())?;
+        data.0.truncate(encoded.trim_end_matches('=').len() * 6 / 8);
+        if data.0.len() > MAX_ENCODED { return Err("encoded image exceeds 8 MiB".into()); }
+        return Ok(data.0);
+    }
+    let uri = urlencoding::decode(uri).map_err(|e| e.to_string())?;
+    let relative = Path::new(uri.as_ref());
+    if uri.contains([':', '\\', '?', '#']) || relative.components().any(|p| !matches!(p, Component::Normal(_) | Component::CurDir)) {
+        return Err("expected an image relative to the model directory".into());
+    }
+    let directory = directory.canonicalize().map_err(|e| e.to_string())?;
+    let path = directory.join(relative).canonicalize().map_err(|e| e.to_string())?;
+    if !path.starts_with(&directory) { return Err("image resolves outside the model directory".into()); }
+    if !path.is_file() { return Err("expected a regular image file".into()); }
+    let mut file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+    let meta = file.metadata().map_err(|e| e.to_string())?;
+    if !meta.is_file() || meta.len() > MAX_ENCODED as u64 { return Err("expected a regular image of at most 8 MiB".into()); }
+    let mut data = Vec::with_capacity(meta.len() as usize);
+    (&mut file).take(MAX_ENCODED as u64 + 1).read_to_end(&mut data).map_err(|e| e.to_string())?;
+    if data.len() > MAX_ENCODED { return Err("encoded image exceeds 8 MiB".into()); }
+    Ok(data)
+}

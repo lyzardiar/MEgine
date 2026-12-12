@@ -283,9 +283,8 @@ pub fn import_single_glb(
         renderer.upload_static_model(key, &name, source.relative.clone(), &model.mesh).ok_or("MegaBuffer full")?;
         Some(binding)
     } else { None };
+    let mesh = MeshRenderer::from_gltf_material(skinning_3d::UNRESOLVED_MESH, &model.material);
     skinning_3d::stage_gltf_import(&mut app.world, &state.project_root, &source, 0, model);
-    let mesh_id = skinning_3d::UNRESOLVED_MESH;
-    let mesh = MeshRenderer { mesh_id, base_color: [0.85, 0.82, 0.78, 1.0], metallic: 0.1, roughness: 0.55, ..Default::default() };
     let ops = vec![if let Some(binding) = static_mesh {
         SceneOp::SpawnStaticGltfModel { name: name.clone(), mesh, binding, parent, triangle_count: tris }
     } else {

@@ -238,7 +238,12 @@ fn static_mesh_cold_start_uses_guid_and_whole_model_not_slot_order() {
     let mut originals: Vec<_> = world.query::<(Entity, &StaticMesh3D)>().iter(&world)
         .map(|(entity, binding)| (entity, binding.model_path.clone())).collect();
     originals.sort_by_key(|(_, path)| path.clone());
-    for (index, (entity, _)) in originals.iter().enumerate() { world.get_mut::<MeshRenderer>(*entity).unwrap().mesh_id = 6 + index as u32; }
+    for (index, (entity, _)) in originals.iter().enumerate() {
+        let mut mesh = world.get_mut::<MeshRenderer>(*entity).unwrap();
+        mesh.mesh_id = 6 + index as u32;
+        mesh.albedo_tex = if index == 0 { me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO } else { 4 };
+        mesh.roughness = 0.26;
+    }
     let subtree = capture_scene_subtree(&mut world, originals[0].0).unwrap();
     let (_, copies) = log.apply(&mut world, TransactionBatch { label: "Copy".into(), ops: vec![
         SceneOp::PasteSubtree { subtree: Box::new(subtree), parent: None, root_offset: [1.0; 3] },
@@ -270,9 +275,13 @@ fn static_mesh_cold_start_uses_guid_and_whole_model_not_slot_order() {
         for (binding, mesh) in world.query::<(&StaticMesh3D, &MeshRenderer)>().iter(&world) {
             if binding.model_guid == a.guid {
                 assert_eq!(binding.model_path, "assets/Moved.gltf");
+                assert_eq!(mesh.albedo_tex, me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO);
+                assert_eq!(mesh.roughness, 0.26);
                 assert_eq!(mesh.mesh_id, 7);
             } else {
                 assert_eq!(binding.model_guid, b.guid);
+                assert_eq!(mesh.albedo_tex, 4);
+                assert_eq!(mesh.roughness, 0.26);
                 assert_eq!(mesh.mesh_id, 6);
             }
         }
