@@ -20,6 +20,7 @@ pub(crate) mod favorites;
 pub(crate) mod folders;
 pub(crate) mod material_previews;
 mod model_previews;
+pub(crate) mod pathnav;
 pub(crate) mod rows;
 pub(crate) mod hit;
 pub(crate) mod selection;
@@ -190,15 +191,18 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
         UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
 
-    let compact = w < 420.0;
+    let compact = w < 520.0;
     let filt_active = state.project_type_filter != AssetTypeFilter::All;
     let filt_lbl = if filt_active { state.project_type_filter.label() } else { "Type" };
     let search_width = (w * 0.28).clamp(140.0, 220.0);
-    let crumb_width = if compact { w - 16.0 - 3.0 * 24.0 - 3.0 * 5.0 }
-        else { w - 16.0 - 3.0 * 24.0 - 5.0 * 5.0 - kit::text_btn_width(filt_lbl, true, true) - search_width };
+    let navigation_width = 3.0 * pathnav::BUTTON_WIDTH + 3.0 * 5.0;
+    let crumb_width = if compact { w - 16.0 - navigation_width }
+        else { w - 16.0 - navigation_width - 3.0 * 24.0 - 5.0 * 5.0 - kit::text_btn_width(filt_lbl, true, true) - search_width };
     let bar = kit::row(tree, "ProjectBar", BAR_H, 5.0, [8.0, 8.0]);
+    let tools = if compact { kit::row(tree, "ProjectFilterBar", BAR_H, 5.0, [8.0, 8.0]) } else { bar };
+    pathnav::attach_buttons(tree, state, bar);
     let add = kit::icon_btn(tree, state, "ProjCreateBtn", ic::PLUS, 24.0, 15.0, state.open_menu == OpenMenu::ProjectCreate, pk::TEXT);
-    tree.add_child(bar, add);
+    tree.add_child(tools, add);
     let crumbs = kit::row(tree, "ProjectBreadcrumbs", 24.0, 4.0, [0.0, 0.0]);
     tree.set_style(crumbs, UiStyle { flex_grow: 1.0, width: Some(0.0), clip_children: true, ..tree.get(crumbs).unwrap().style });
 
@@ -223,13 +227,14 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
             let relative = state.current_dir.strip_prefix(&state.assets_root).unwrap_or_else(|_| std::path::Path::new(""));
             let segs: Vec<_> = std::iter::once(root).chain(relative.iter().map(|part| part.to_string_lossy())).collect();
             let ancestor_width = |label: &str| kit::measure(label, 12.0, FontKind::Sans) + 10.0;
-            let elide_cost = ancestor_width("…") + 22.0;
+            let separator = 12.0 + 4.0 + 2.0 * 4.0;
+            let elide_cost = ancestor_width("…") + separator;
             let leaf_width = kit::measure(segs.last().unwrap(), 12.0, FontKind::SansSemibold) + 10.0;
             let mut budget = crumb_width - leaf_width.clamp(48.0, 112.0);
             let mut first = segs.len() - 1;
             if !compact {
                 while first > 0 {
-                    let cost = ancestor_width(&segs[first - 1]) + 22.0;
+                    let cost = ancestor_width(&segs[first - 1]) + separator;
                     if budget < cost + if first > 1 { elide_cost } else { 0.0 } { break; }
                     first -= 1;
                     budget -= cost;
@@ -260,17 +265,18 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
                         text_align: if last { TextAlign::Left } else { TextAlign::Center },
                         ellipsis: true,
                         pad: if last { Some([2.0, 0.0, 2.0, 0.0]) } else { None },
-                        flex_shrink: 0.0,
+                        flex_shrink: if last { 2.0 } else { 0.0 },
                         ..Default::default()
                     },
                 );
+                tree.get_mut(b).unwrap().accessible_label = Some(segs[i].to_string());
                 tree.add_child(crumbs, b);
             }
         }
     }
     tree.add_child(bar, crumbs);
     let favorite = kit::icon_btn(tree, state, favorites::BUTTON, ic::STAR, 24.0, 13.0, state.open_menu == OpenMenu::ProjectFavorites, pk::TEXT);
-    tree.add_child(bar, favorite);
+    tree.add_child(tools, favorite);
 
     let filt_selected = state.open_menu == OpenMenu::ProjectTypeFilter || filt_active;
     let filt_color = if filt_active { pk::PINK } else { pk::TEXT };
@@ -286,19 +292,19 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
         filt_selected,
         filt_color,
     ) };
-    tree.add_child(bar, filt);
+    tree.add_child(tools, filt);
     let busy = state.asset_refresh.running();
     let (id, icon) = if busy { ("AssetCancelRefreshBtn", ic::X) } else { ("AssetRefreshBtn", ic::REFRESH_CW) };
     let ref_btn = kit::icon_btn(tree, state, id, icon, 24.0, 13.0, false, pk::TEXT);
-    if !compact { tree.add_child(bar, ref_btn); }
+    if !compact { tree.add_child(tools, ref_btn); }
 
     let sbox = tree.spawn(
         "ProjectSearchWrap",
         WidgetKind::Panel,
         UiStyle {
-            direction: FlexDir::Row, width: (!compact).then_some(search_width),
-            height: Some(if compact { BAR_H } else { 24.0 }), pad: compact.then_some([8.0, 0.0, 8.0, 0.0]),
-            align_items: Some(Align::Center), flex_shrink: 0.0, ..Default::default()
+            direction: FlexDir::Row, width: Some(if compact { 0.0 } else { search_width }),
+            height: Some(24.0), flex_grow: if compact { 1.0 } else { 0.0 },
+            align_items: Some(Align::Center), flex_shrink: if compact { 2.0 } else { 0.0 }, ..Default::default()
         },
     );
     let focused = state.focused_input == FocusedInput::ProjectSearch;
@@ -311,9 +317,9 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
     let search = kit::search_box(tree, "ProjectSearchInput", &state.project_search, &placeholder, focused, &state.ime_preedit);
     tree.add_child(sbox, search);
     if compact { tree.add_child(sbox, ref_btn); }
-    if !compact { tree.add_child(bar, sbox); }
+    tree.add_child(tools, sbox);
     tree.add_child(main, bar);
-    if compact { tree.add_child(main, sbox); }
+    if compact { tree.add_child(main, tools); }
     let l = kit::hline(tree, "ProjectBar::line");
     tree.add_child(main, l);
 

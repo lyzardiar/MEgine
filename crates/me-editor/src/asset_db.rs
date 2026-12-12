@@ -195,6 +195,11 @@ impl EditorState {
     }
 
     pub fn open_folder(&mut self, dir: PathBuf) {
+        crate::project_panel::pathnav::record(self, &dir);
+        self.enter_project_folder(dir);
+    }
+
+    pub(crate) fn enter_project_folder(&mut self, dir: PathBuf) {
         self.tile_palette.take_project_reveal_offset();
         self.script_ui.project_scroll.set(None);
         let mut p = dir.as_path();

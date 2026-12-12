@@ -59,7 +59,7 @@ pub(crate) fn current(tree: &UiTree, [x, y]: [f32; 2], name: &str, state: &Edito
     {
         return region_at(tree, x, y, &[&super::project_grid_id(state)]).is_some();
     }
-    if ["ProjDir_", "Crumb_", "AssetFold_"]
+    if ["ProjDir_", "Crumb_", "AssetFold_", "ProjectPath"]
         .iter()
         .any(|prefix| name.starts_with(prefix))
         && region_at(tree, x, y, &["ProjectBody"]).is_some()
@@ -79,6 +79,7 @@ pub(crate) struct Context {
 
 #[derive(Clone)]
 enum Target {
+    Folder(super::pathnav::Request),
     Asset { path: PathBuf, navigate: bool },
     Slice { path: PathBuf, key: SpriteKey },
     Empty,
@@ -109,10 +110,14 @@ impl Context {
         }
     }
 
+    pub(super) fn navigate(request: super::pathnav::Request) -> Self {
+        Self { target: Target::Folder(request), position: [0.0; 2], open_context: false }
+    }
+
     pub(crate) fn path(&self) -> Option<&Path> {
         match &self.target {
             Target::Asset { path, .. } | Target::Slice { path, .. } => Some(path),
-            Target::Empty => None,
+            Target::Empty | Target::Folder(_) => None,
         }
     }
 
@@ -120,6 +125,7 @@ impl Context {
         if match &self.target {
             Target::Asset { path, .. } => !path.exists(),
             Target::Slice { path, key } => !state.project_slice_is_current(path, *key),
+            Target::Folder(request) => !request.available(state),
             Target::Empty => false,
         } {
             return;
@@ -131,7 +137,7 @@ impl Context {
             let member = match &self.target {
                 Target::Asset { path, .. } => super::selection::highlighted(state, &super::rows::Cursor::Asset(path.clone())),
                 Target::Slice { path, key } => super::selection::highlighted(state, &super::rows::Cursor::Slice { path: path.clone(), key: *key }),
-                Target::Empty => false,
+                Target::Empty | Target::Folder(_) => false,
             };
             if member {
                 state.focus_panel = FocusPanel::Project;
@@ -168,6 +174,14 @@ impl Context {
                 audio::importer::inspect(state, app, &path);
                 inspect_asset(state, path);
                 state.project_sprite_slice = key.slice_id;
+            }
+            Target::Folder(request) => {
+                audio::importer::invalidate_preview(state, app);
+                state.audio.draft = None;
+                state.selected_asset = None;
+                state.project_sprite_slice = 0;
+                state.project_keyboard_cursor = None;
+                request.enter(state);
             }
             Target::Empty => {
                 audio::importer::invalidate_preview(state, app);

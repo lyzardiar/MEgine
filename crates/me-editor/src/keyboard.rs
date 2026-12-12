@@ -146,6 +146,10 @@ impl EditorInputController {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
+        if pressed && !repeat && alt && !ctrl && !shift && !self.modifiers.super_key()
+            && self.active_drag.is_none() && let Some(key) = code
+            && crate::project_panel::pathnav::shortcut(state, app, key)
+        { return; }
         if pressed && ctrl && !shift && !alt && !self.modifiers.super_key() && code == Some(KeyCode::KeyO) && !state.game_capture_owned() {
             self.editor_shortcut_keys.insert(KeyCode::KeyO);
             if !repeat && self.active_drag.is_none() && crate::scene_document::open_recent::available(state) {

@@ -172,6 +172,7 @@ pub fn handle_unity_command(
     if name == "ProfMod_Audio" { state.audio.profiler_open = !state.audio.profiler_open; return true; }
     if crate::font_settings_ui::command(name, state, app) || crate::font_importer::command(name, state, app, renderer.as_deref_mut()) || crate::inspector_font_ui::command(name, state, app) { return true; }
     if crate::localization_table_ui::leave_command(name, state, app, renderer.as_deref_mut()) || crate::localization_actions::command(name, state, app) { return true; }
+    if crate::project_panel::pathnav::command(name, state, app) { return true; }
     if crate::project_panel::favorites::command(name, state, app) { return true; }
     if crate::inspector_particle_3d::handle(name, state, app) { return true; }
     if crate::inspector_particle_2d::handle(name, state, app) || crate::tile_palette::command(name, state, app)
@@ -680,8 +681,9 @@ pub fn route_dynamic_click(
         None
     };
     let other = light_selection.as_deref().unwrap_or(other);
+    if crate::project_panel::pathnav::command(other, state, app) { return; }
     if crate::font_importer::guard_dynamic(other, dbl, state) || crate::sprite_draft_leave::guard_dynamic(other, dbl, state) || crate::localization_table_ui::guard_dynamic(other, dbl, state) { return; }
-    if (other.starts_with("Fav_") || other.starts_with("Crumb_") || matches!(other, "AssetDir_Root" | "ProjDir_Root")) && state.selected_asset.is_some() {
+    if (other.starts_with("Fav_") || matches!(other, "AssetDir_Root" | "ProjDir_Root")) && state.selected_asset.is_some() {
         if audio::importer::guard(state, audio::importer::Deferred::Command(other.into())) { return; }
         audio::importer::invalidate_preview(state, app);
         state.audio.draft = None;
@@ -801,14 +803,6 @@ pub fn route_dynamic_click(
                 if dbl { state.open_asset(&e.path, app, renderer); }
             }
         }
-    } else if let Some(i) = other.strip_prefix("Crumb_").and_then(|s| s.parse::<usize>().ok()) {
-        let rel = state.current_dir.strip_prefix(&state.assets_root).map(|p| p.to_path_buf()).unwrap_or_default();
-        let mut dir = state.assets_root.clone();
-        for comp in rel.components().take(i) {
-            dir.push(comp);
-        }
-        state.selected_asset = None;
-        state.open_folder(dir);
     } else if let Some(idx) = other.strip_prefix("AgentChip_").and_then(|s| s.parse::<usize>().ok()) {
         if !state.agent_busy() { state.agent.sessions.active_mut().detach(idx); }
     } else if let Some(sid) = other.strip_prefix("SessionSwitch_") {
