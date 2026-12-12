@@ -143,3 +143,48 @@ fn multient_filtered_anchor_and_scene_replacement_do_not_reuse_hidden_rows() {
     assert!(!editor.state.multi_selected());
     assert!(!editor.state.entity_selected(b) && !editor.state.entity_selected(c));
 }
+
+#[test]
+fn hierarchy_stale_menu_cannot_delete_a_new_selection_after_keyboard_or_reopen() {
+    use crate::state::OpenMenu;
+    fn menu(editor: &mut Editor, entity: Entity) -> UiTree {
+        let mut tree = UiTree::new();
+        let root = crate::panels::build_hierarchy_pane(&mut tree, &mut editor.app, &editor.state, 520.0, 960.0);
+        tree.set_root(root);
+        tree.compute_layout(520.0, 960.0);
+        let id = format!("EntityRow_{}", entity.to_bits());
+        let rect = crate::controls_ctx::find_named_rect(&tree, &id).unwrap();
+        crate::controls_ctx::dispatch_right_click([rect.x + 60.0, rect.y + 8.0], &id, &tree, &mut editor.state, &mut editor.app);
+        assert_eq!(editor.state.open_menu, OpenMenu::HierContext);
+        crate::menus::attach_active_popover(&mut tree, root, &mut editor.app, &editor.state, 520.0, 960.0);
+        tree.compute_layout(520.0, 960.0);
+        tree
+    }
+    fn delete(editor: &mut Editor, tree: &UiTree) {
+        let rect = crate::controls_ctx::find_named_rect(tree, "HierDelBtn").unwrap();
+        let (x, y) = (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+        assert_eq!(crate::controls_ctx::hover_name(tree, x, y), "HierDelBtn");
+        editor.input.cursor_px = [x, y];
+        editor.input.modifiers = Mods::empty();
+        for phase in [ElementState::Pressed, ElementState::Released] {
+            editor.input.handle_mouse_button(MouseButton::Left, phase, tree, &mut editor.state, &mut editor.app, None);
+        }
+    }
+    let mut editor = Editor::new();
+    let a = editor.node("A", 0);
+    let b = editor.node("B", 1);
+    let old = menu(&mut editor, a);
+    editor.key(KeyCode::ArrowDown, Mods::CONTROL);
+    assert_eq!(editor.state.selected, Some(b));
+    assert_eq!(editor.state.open_menu, OpenMenu::None);
+    delete(&mut editor, &old);
+    assert!(editor.app.world.get_entity(b).is_ok());
+    let current = menu(&mut editor, b);
+    delete(&mut editor, &old);
+    assert_eq!(editor.state.open_menu, OpenMenu::HierContext);
+    assert_eq!(editor.app.world.resource::<TransactionLog>().undo_len(), 0);
+    delete(&mut editor, &current);
+    assert!(editor.app.world.get_entity(a).is_ok());
+    assert!(editor.app.world.get_entity(b).is_err());
+    assert_eq!(editor.app.world.resource::<TransactionLog>().undo_len(), 1);
+}

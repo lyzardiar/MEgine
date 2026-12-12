@@ -525,6 +525,25 @@ pub fn attach_active_popover(
     } else { (entries, None) };
     menu_popover(tree, state, root, [r.x, r.y, r.width, r.height], [win_w, win_h], entries, search_focus.as_deref());
     crate::inspector_actions::components::mark_popup(tree, root, state);
+    if let Some(marker) = hierarchy_marker(state) {
+        let id = tree.spawn(marker, me_ui::WidgetKind::Panel, me_ui::UiStyle {
+            absolute_pos: Some([0.0; 2]), width: Some(0.0), height: Some(0.0),
+            hit_test_transparent: true, ..Default::default()
+        });
+        tree.add_child(root, id);
+    }
+}
+
+// A queued pointer press can still carry the hit tree of a dismissed popup.
+// Edit and the Hierarchy context menu share the same command IDs.
+fn hierarchy_marker(state: &EditorState) -> Option<String> {
+    matches!(state.open_menu, OpenMenu::HierContext | OpenMenu::Edit)
+        .then(|| format!("HierarchyTarget::{:?}::{:?}", state.open_menu, state.selected.map(|e| e.to_bits())))
+}
+
+pub(crate) fn hierarchy_item_current(tree: &UiTree, state: &EditorState, name: &str) -> bool {
+    if !name.starts_with("Hier") || !crate::scene_ops::multi_selection::single_target(name) { return true; }
+    hierarchy_marker(state).is_some_and(|marker| tree.iter().any(|(_, node)| node.name == marker))
 }
 
 pub(crate) fn add_component_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {

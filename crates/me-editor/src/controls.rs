@@ -817,6 +817,7 @@ impl EditorInputController {
         crate::controls_ctx::finish_text_focus_on_press(&name, state, app);
         // Committing an inline rename rebuilds the asset index during this same press.
         if !crate::project_panel::hit::current(tree, self.cursor_px, &name, state) { return; }
+        if !crate::menus::hierarchy_item_current(tree, state, &name) { return; }
         if no_popup && name.starts_with("ProjectGrid_") && self.active_drag.is_none()
             && !self.space_held && !self.modifiers.alt_key() && !self.editor_touch
             && crate::project_panel::marquee::begin(tree, state, self.cursor_px, self.modifiers.control_key(), self.modifiers.shift_key())
