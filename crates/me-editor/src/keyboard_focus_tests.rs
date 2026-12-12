@@ -178,3 +178,63 @@ fn camera_fly_opposite_keys_and_modified_releases_follow_the_physical_keys() {
     rmb(&mut editor, &scene, ElementState::Released);
     assert_ne!(editor.state.open_menu, OpenMenu::SceneContext);
 }
+
+#[test]
+fn window_maximize_follows_shortcut_focus_while_dock_menu_targets_its_tab() {
+    use me_ui::{DockNode, DockTab};
+
+    let mut editor = Editor::edit();
+    editor.state.dock.main = DockNode::Tabs {
+        tabs: vec![
+            DockTab::new("hierarchy", "Hierarchy", true),
+            DockTab::new("project", "Project", true),
+            DockTab::new("inspector", "Inspector", true),
+        ],
+        active: 0,
+    };
+    let click = |editor: &mut Editor, button, name: &str| {
+        let tree = crate::workspace::layout_published_workspace(&mut editor.app, &editor.state, 1280.0, 820.0);
+        let rect = crate::workspace::find_rect(&tree, name)
+            .or_else(|| tree.iter().find_map(|(_, node)| {
+                matches!(&node.kind, WidgetKind::Label { text, .. } if text == name).then_some(node.computed_rect)
+            }))
+            .unwrap_or_else(|| panic!("missing {name}"));
+        assert!(rect.width > 0.0 && rect.height > 0.0, "{name}");
+        editor.controls.cursor_px = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
+        for edge in [ElementState::Pressed, ElementState::Released] {
+            editor.controls.handle_mouse_button(button, edge, &tree, &mut editor.state, &mut editor.app, None);
+        }
+    };
+    let assert_maximized = |editor: &Editor, expected: Option<&str>| {
+        assert_eq!(editor.state.dock.maximized.as_ref().map(|tab| tab.id.as_str()), expected);
+    };
+
+    click(&mut editor, MouseButton::Right, "DockTab_r_1");
+    assert_eq!(editor.state.open_menu, OpenMenu::DockTabContext);
+    editor.tap(KeyCode::Escape, ModifiersState::empty());
+    assert_eq!(editor.state.open_menu, OpenMenu::None);
+
+    editor.tap(KeyCode::Digit3, ModifiersState::CONTROL);
+    assert_eq!(editor.state.focus_panel, FocusPanel::Inspector);
+    editor.tap(KeyCode::Space, ModifiersState::CONTROL);
+    assert_maximized(&editor, None);
+    click(&mut editor, MouseButton::Left, "Menu_Window");
+    click(&mut editor, MouseButton::Left, "Maximize Active Panel");
+    assert_maximized(&editor, Some("inspector"));
+    editor.tap(KeyCode::Space, ModifiersState::SHIFT);
+    assert_maximized(&editor, None);
+
+    click(&mut editor, MouseButton::Right, "DockTab_r_0");
+    assert_eq!(editor.state.open_menu, OpenMenu::DockTabContext);
+    click(&mut editor, MouseButton::Left, "Maximize Tab");
+    assert_maximized(&editor, Some("hierarchy"));
+
+    editor.tap(KeyCode::Digit5, ModifiersState::CONTROL);
+    assert_eq!(editor.state.focus_panel, FocusPanel::Project);
+    assert_maximized(&editor, None);
+    editor.tap(KeyCode::Space, ModifiersState::SHIFT);
+    assert_maximized(&editor, Some("project"));
+    click(&mut editor, MouseButton::Left, "Menu_Window");
+    click(&mut editor, MouseButton::Left, "Maximize Active Panel");
+    assert_maximized(&editor, None);
+}

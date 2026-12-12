@@ -291,6 +291,7 @@ pub fn handle_unity_command(
         "Win_Inspector" => state.open_dock_panel("inspector", "Inspector", &["lighting", "copilot"]),
         "Win_Lighting" => state.open_dock_panel("lighting", "Lighting", &["inspector", "copilot"]),
         "Win_Chat" => state.open_dock_panel("copilot", "AI Chat", &["inspector", "lighting"]),
+        "Win_MaximizeActivePanel" => state.toggle_maximize_focused_panel(),
         "ToggleActivityBarBtn" => state.show_activity_bar = !state.show_activity_bar,
         "ToggleSidebarAssetsBtn" => state.show_sidebar_assets = !state.show_sidebar_assets,
 

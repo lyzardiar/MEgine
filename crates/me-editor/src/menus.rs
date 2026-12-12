@@ -296,7 +296,7 @@ pub fn attach_active_popover(
                 ),
                 item_ex("Win_Chat", Some(ic::SPARKLES), "AI Chat (Copilot)", "", true, state.dock.is_tab_active("copilot")),
                 MenuEntry::Separator,
-                item_ex("DockCtx_Maximize", Some(ic::MAXIMIZE_2), "Maximize Active Panel", "Shift+Space", true, state.dock.maximized.is_some()),
+                item_ex("Win_MaximizeActivePanel", Some(ic::MAXIMIZE_2), "Maximize Active Panel", "Shift+Space", true, state.dock.maximized.is_some()),
                 MenuEntry::Separator,
                 item("OpenProjectSettingsBtn", Some(ic::SETTINGS), "Project Settings...", ""),
                 item("OpenBuildSettingsBtn", Some(ic::PACKAGE), "Build Settings...", "Ctrl+Shift+B"),
