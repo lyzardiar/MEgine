@@ -69,7 +69,7 @@ impl EditorInputController {
         if region_at(tree, x, y, &["FrameDebuggerBody"]).is_some() {
             if state.game_input.captured { state.release_game_input(); }
             state.focus_panel = FocusPanel::FrameDebugger;
-            self.move_axes = [0.0; 3];
+            self.cancel_camera_fly();
             self.space_held = false;
             if let Some(domain) = region_at(tree, x, y, &["FdGraphPane", "FdStatePane", "FdTreePane"]) {
                 state.tools.frame_dbg.graph.focus = match domain.as_str() { "FdGraphPane" => RgFocus::Graph, "FdStatePane" => RgFocus::State, _ => RgFocus::Tree };

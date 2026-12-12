@@ -134,6 +134,7 @@ impl EditorInputController {
             && state.numeric_field.as_deref().is_some_and(crate::insp_widgets::is_transform_axis) {
             crate::keyboard::finish_text_focus(state, app);
         }
+        self.cancel_camera_fly();
         state.project_split.cancel();
         crate::color_picker::wheel::blur(state, app);
         self.cancel_one_way_drag(state, app);

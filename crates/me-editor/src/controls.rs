@@ -47,7 +47,7 @@ pub(crate) use drag::ActiveDrag;
 pub struct EditorInputController {
     pub modifiers: ModifiersState,
     pub cursor_px: [f32; 2],
-    pub move_axes: [f32; 3],
+    pub(crate) fly_keys: HashSet<KeyCode>,
     pub fly_speed: f32,
     pub space_held: bool,
     pub(crate) editor_shortcut_keys: HashSet<KeyCode>,
@@ -63,7 +63,7 @@ impl Default for EditorInputController {
         Self {
             modifiers: ModifiersState::default(),
             cursor_px: [0.0, 0.0],
-            move_axes: [0.0; 3],
+            fly_keys: HashSet::new(),
             fly_speed: 8.0,
             space_held: false,
             editor_shortcut_keys: HashSet::new(),
@@ -330,7 +330,7 @@ impl EditorInputController {
             self.finish_gizmo_drag(state, app, false);
             self.finish_transform_scrub(state, app, false);
             self.cancel_sprite_asset_drag(state);
-            self.move_axes = [0.0; 3];
+            self.cancel_camera_fly();
             self.space_held = false;
             if button == MouseButton::Left && btn_state.is_pressed() {
                 let hit = crate::controls_ctx::hover_name(tree, self.cursor_px[0], self.cursor_px[1]);
@@ -434,7 +434,7 @@ impl EditorInputController {
                     crate::keyboard::finish_text_focus(state, app);
                     state.ime_preedit.clear();
                     self.active_drag = None;
-                    self.move_axes = [0.0; 3];
+                    self.cancel_camera_fly();
                     self.space_held = false;
                     state.close_menus();
                 }
@@ -445,6 +445,7 @@ impl EditorInputController {
         }
         if btn_state == ElementState::Released {
             let released = self.active_drag.take();
+            if matches!(released, Some(ActiveDrag::SceneRmbFly { .. })) { self.fly_keys.clear(); }
             if button == MouseButton::Left && matches!(&released, Some(ActiveDrag::Slider { id, .. }) if crate::audio_mixer_input::is_mixer_slider(id)) { state.mixer.finish_drag(false, app, state.is_playing); }
             if button == MouseButton::Left { crate::skinning_3d::finish_slider(state, app, renderer.as_deref_mut(), true); }
             crate::inspector_anim2d::finish_controller_drag(state);
@@ -611,7 +612,7 @@ impl EditorInputController {
         let Some((name, rect)) = crate::controls_ctx::pointer_hit(tree, self.cursor_px, button, state, app) else { return; };
         if button == MouseButton::Left && crate::gpu_profiler_ui::press(tree, self.cursor_px, &name, state, app) {
             self.space_held = false;
-            self.move_axes = [0.0; 3];
+            self.cancel_camera_fly();
             return;
         }
         let name = if name == crate::canvas_binding_ui::PIXEL_ROW { crate::canvas_binding_ui::PIXEL_TOGGLE.into() } else { name };
@@ -655,7 +656,7 @@ impl EditorInputController {
         if crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &["TilePalette"]).is_some() {
             if button == MouseButton::Left { crate::tile_palette::press(&name, state, app); }
             self.space_held = false;
-            self.move_axes = [0.0; 3];
+            self.cancel_camera_fly();
             return;
         }
         if name == "TileCreateBackdrop" || name == "TileCreateDialog" { return; }
@@ -698,6 +699,7 @@ impl EditorInputController {
             state.close_menus();
             state.focus_panel = FocusPanel::Scene;
             let alt = self.modifiers.alt_key();
+            self.fly_keys.clear();
             self.active_drag = Some(if button == MouseButton::Right {
                 if alt && !state.scene_is_2d {
                     ActiveDrag::SceneAltZoom

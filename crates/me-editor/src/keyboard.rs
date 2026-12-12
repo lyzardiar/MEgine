@@ -90,11 +90,18 @@ impl EditorInputController {
     }
 
     pub(crate) fn route_key(&mut self, input: EditorKeyInput<'_>, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+        if let Some(code) = input.code {
+            if !input.pressed {
+                self.fly_keys.remove(&code);
+                if code == KeyCode::Space { self.space_held = false; }
+            }
+            if input.repeat && self.fly_keys.contains(&code) { return; }
+        }
         if crate::modal_windows::blocks_workspace(state) {
             self.finish_gizmo_drag(state, app, false);
             self.finish_transform_scrub(state, app, false);
             self.cancel_sprite_asset_drag(state);
-            self.move_axes = [0.0; 3];
+            self.cancel_camera_fly();
             self.space_held = false;
             if !input.pressed && let Some(code) = input.code { self.editor_shortcut_keys.remove(&code); }
             if state.active_modal == ActiveModal::AssetDelete {
@@ -525,7 +532,7 @@ impl EditorInputController {
         if state.focus_panel == FocusPanel::TilePalette && !ctrl && !alt { return; }
         let fd_key = !self.modifiers.super_key() || matches!(code, KeyCode::Escape | KeyCode::Delete);
         if state.focus_panel == FocusPanel::FrameDebugger && (pressed && fd_key && frame_debugger::key(code, state, ctrl, shift, alt) || !ctrl && !alt) {
-            self.move_axes = [0.0; 3];
+            self.cancel_camera_fly();
             self.space_held = false;
             return;
         }
@@ -536,30 +543,31 @@ impl EditorInputController {
             if crate::sprite_importer::normal_map::history(state, redo) || crate::sprite_importer::tile_normal::history(state, redo) || crate::sprite_atlas_ui::history(state, redo) { return; }
         }
         let in_project = matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets);
+        let scene_shortcuts = !in_project && state.focus_panel != FocusPanel::Game && state.open_menu == OpenMenu::None;
 
         match code {
             KeyCode::KeyB if pressed && ctrl && shift => crate::build_scenes::open(state, ActiveModal::BuildSettings),
             KeyCode::KeyZ if pressed && ctrl && !state.is_playing => { let _ = state.undo(app); }
             KeyCode::KeyY if pressed && ctrl && !state.is_playing => { let _ = state.redo(app); }
-            KeyCode::KeyX if pressed && ctrl && !in_project => state.cut_selected_entity(app),
+            KeyCode::KeyX if pressed && ctrl && scene_shortcuts => state.cut_selected_entity(app),
             KeyCode::KeyC if pressed && ctrl && alt => state.copy_selected_asset_path(),
             KeyCode::KeyC if pressed && ctrl && shift => state.open_dock_panel("console", "Console", &["project", "profiler"]),
-            KeyCode::KeyC if pressed && ctrl && !in_project => state.copy_selected_entity(app),
-            KeyCode::KeyV if pressed && ctrl && shift && !in_project => state.paste_entity(true, app),
-            KeyCode::KeyV if pressed && ctrl && !in_project => state.paste_entity(false, app),
+            KeyCode::KeyC if pressed && ctrl && scene_shortcuts => state.copy_selected_entity(app),
+            KeyCode::KeyV if pressed && ctrl && shift && scene_shortcuts => state.paste_entity(true, app),
+            KeyCode::KeyV if pressed && ctrl && scene_shortcuts => state.paste_entity(false, app),
             KeyCode::KeyD if pressed && ctrl => {
                 if in_project {
                     state.duplicate_selected_asset();
-                } else {
+                } else if scene_shortcuts {
                     state.duplicate_selected(app);
                 }
             }
-            KeyCode::KeyN if pressed && ctrl && shift => state.spawn_gameobject("empty", None, app),
-            KeyCode::KeyN if pressed && alt && shift => state.spawn_gameobject("child", state.selected, app),
+            KeyCode::KeyN if pressed && ctrl && shift => { if scene_shortcuts { state.spawn_gameobject("empty", None, app); } }
+            KeyCode::KeyN if pressed && alt && shift => { if scene_shortcuts { state.spawn_gameobject("child", state.selected, app); } }
             KeyCode::KeyN if pressed && !repeat && ctrl && alt => crate::scene_leave::request(crate::scene_leave::Action::New2d, state, app, None),
             KeyCode::KeyN if pressed && !repeat && ctrl => crate::scene_leave::request(crate::scene_leave::Action::New, state, app, None),
-            KeyCode::KeyF if pressed && ctrl && shift => state.align_selected_with_view(app),
-            KeyCode::KeyF if pressed && ctrl && alt => state.move_selected_to_view(app),
+            KeyCode::KeyF if pressed && ctrl && shift && scene_shortcuts => state.align_selected_with_view(app),
+            KeyCode::KeyF if pressed && ctrl && alt && scene_shortcuts => state.move_selected_to_view(app),
             KeyCode::KeyR if pressed && ctrl && !repeat => {
                 state.refresh_assets();
                 state.reload_prefab_sources(app);
@@ -576,11 +584,11 @@ impl EditorInputController {
             KeyCode::F2 if pressed => {
                 if in_project {
                     state.begin_rename_selected_asset();
-                } else {
+                } else if scene_shortcuts {
                     state.begin_rename_selected(app);
                 }
             }
-            KeyCode::KeyA if pressed && alt && shift => state.toggle_active_selected(app),
+            KeyCode::KeyA if pressed && alt && shift && scene_shortcuts => state.toggle_active_selected(app),
             KeyCode::ArrowUp if pressed && alt && !shift && ctrl && state.focus_panel == FocusPanel::Hierarchy => crate::hierarchy_reparent::select_group(state, app),
             KeyCode::ArrowUp if pressed && alt && !ctrl && !shift && state.focus_panel == FocusPanel::Scene => { crate::sorting_group_gizmos::shortcut(state, app, ctrl, shift); }
             KeyCode::ArrowDown if pressed && alt && !ctrl && !shift && state.focus_panel == FocusPanel::Hierarchy => state.move_sibling(app, 1),
@@ -597,9 +605,9 @@ impl EditorInputController {
                     state.collapsed_nodes.remove(&e.to_bits());
                 }
             }
-            KeyCode::Delete | KeyCode::Backspace if pressed && self.delete_sprite_shape_point(state, app) => {}
-            KeyCode::Delete | KeyCode::Backspace if pressed && (code == KeyCode::Delete || state.focus_panel == FocusPanel::Timeline) => {
-                if code == KeyCode::Delete && crate::lighting_2d_gizmos::delete_vertex(state, app) { return; }
+            KeyCode::Delete | KeyCode::Backspace if pressed && scene_shortcuts && self.delete_sprite_shape_point(state, app) => {}
+            KeyCode::Delete | KeyCode::Backspace if pressed && (scene_shortcuts || in_project) && (code == KeyCode::Delete || state.focus_panel == FocusPanel::Timeline) => {
+                if scene_shortcuts && code == KeyCode::Delete && crate::lighting_2d_gizmos::delete_vertex(state, app) { return; }
                 if state.focus_panel == FocusPanel::Timeline {
                     if !state.is_playing && let Some(sk) = state.tools.tl_selected_key.take() {
                         crate::legacy_animation::edit_timeline(state, app, "Delete Timeline key", |tl| tl.delete_key(sk.track, sk.index));
@@ -614,36 +622,29 @@ impl EditorInputController {
                     state.delete_selected(app);
                 }
             }
+            _ if !scene_shortcuts => {}
             KeyCode::KeyF if pressed && !ctrl => state.focus_selected(app),
-            KeyCode::KeyW if !ctrl && !alt => {
-                if pressed && !matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
-                    state.skin2d.brush.exit();
-                    crate::tile_palette::deactivate_tool(state, "Tool changed");
-                    state.set_rect_tool(false);
-                    crate::inspector_components::physics_3d::joint_tool::cancel(state, app); state.gizmo_mode = GizmoMode::Translate;
+            KeyCode::KeyW | KeyCode::KeyA | KeyCode::KeyS | KeyCode::KeyD | KeyCode::KeyQ | KeyCode::KeyE
+                if pressed && !ctrl && !alt && !modifiers.super_key && matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) => {
+                    if !repeat && !state.scene_is_2d && state.focus_panel == FocusPanel::Scene { self.fly_keys.insert(code); }
                 }
-                self.move_axes[2] = if pressed { -1.0 } else { 0.0 };
+            KeyCode::KeyW if pressed && !ctrl && !alt => {
+                state.skin2d.brush.exit();
+                crate::tile_palette::deactivate_tool(state, "Tool changed");
+                state.set_rect_tool(false);
+                crate::inspector_components::physics_3d::joint_tool::cancel(state, app); state.gizmo_mode = GizmoMode::Translate;
             }
-            KeyCode::KeyS if !ctrl && !alt => self.move_axes[2] = if pressed { 1.0 } else { 0.0 },
-            KeyCode::KeyA if !ctrl && !alt => self.move_axes[0] = if pressed { -1.0 } else { 0.0 },
-            KeyCode::KeyD if !ctrl && !alt => self.move_axes[0] = if pressed { 1.0 } else { 0.0 },
-            KeyCode::KeyQ if !ctrl && !alt => {
-                if pressed && !matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
-                    state.skin2d.brush.exit();
-                    crate::tile_palette::deactivate_tool(state, "Tool changed");
-                    state.set_rect_tool(false);
-                    state.gizmo_mode = GizmoMode::View;
-                }
-                self.move_axes[1] = if pressed { -1.0 } else { 0.0 };
+            KeyCode::KeyQ if pressed && !ctrl && !alt => {
+                state.skin2d.brush.exit();
+                crate::tile_palette::deactivate_tool(state, "Tool changed");
+                state.set_rect_tool(false);
+                state.gizmo_mode = GizmoMode::View;
             }
-            KeyCode::KeyE if !ctrl && !alt => {
-                if pressed && !matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
-                    state.skin2d.brush.exit();
-                    crate::tile_palette::deactivate_tool(state, "Tool changed");
-                    state.set_rect_tool(false);
-                    crate::inspector_components::physics_3d::joint_tool::cancel(state, app); state.gizmo_mode = GizmoMode::Rotate;
-                }
-                self.move_axes[1] = if pressed { 1.0 } else { 0.0 };
+            KeyCode::KeyE if pressed && !ctrl && !alt => {
+                state.skin2d.brush.exit();
+                crate::tile_palette::deactivate_tool(state, "Tool changed");
+                state.set_rect_tool(false);
+                crate::inspector_components::physics_3d::joint_tool::cancel(state, app); state.gizmo_mode = GizmoMode::Rotate;
             }
             KeyCode::KeyR if pressed && !ctrl && !alt => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); crate::inspector_components::physics_3d::joint_tool::cancel(state, app); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Scale; }
             KeyCode::KeyT if pressed && !ctrl && !alt => state.set_rect_tool(true),
@@ -722,9 +723,10 @@ impl EditorInputController {
             KeyCode::Digit3 if ctrl => focus_panel(state, app, FocusPanel::Inspector, "inspector", "Inspector", &["lighting"]),
             KeyCode::Digit4 if ctrl => focus_panel(state, app, FocusPanel::Hierarchy, "hierarchy", "Hierarchy", &["scene_view"]),
             KeyCode::Digit5 if ctrl => focus_panel(state, app, FocusPanel::Project, "project", "Project", &["console"]),
-            KeyCode::Digit8 if ctrl => { finish_text_focus(state, app); self.move_axes = [0.0; 3]; self.space_held = false; state.open_frame_debugger(); }
+            KeyCode::Digit8 if ctrl => { finish_text_focus(state, app); self.cancel_camera_fly(); self.space_held = false; state.open_frame_debugger(); }
             _ => return false,
         }
+        if state.focus_panel != FocusPanel::Scene { self.cancel_camera_fly(); }
         true
     }
 
@@ -889,6 +891,8 @@ mod tests {
     use winit::event::{ElementState, MouseButton};
     use winit::keyboard::ModifiersState;
 
+    include!("keyboard_focus_tests.rs");
+
     struct Editor {
         controls: EditorInputController,
         state: EditorState,
@@ -897,12 +901,16 @@ mod tests {
     }
 
     impl Editor {
-        fn new() -> Self {
+        fn edit() -> Self {
             let mut game_view = UiTree::new();
             let slot = game_view.spawn("game_view", WidgetKind::ViewportSlot { view_id: 2, title: "Game".into() }, UiStyle { width: Some(400.0), height: Some(280.0), ..Default::default() });
             game_view.set_root(slot);
             game_view.compute_layout(400.0, 280.0);
-            let mut editor = Self { controls: EditorInputController::default(), state: EditorState::default(), app: crate::build_editor_app(true), game_view };
+            Self { controls: EditorInputController::default(), state: EditorState::default(), app: crate::build_editor_app(true), game_view }
+        }
+
+        fn new() -> Self {
+            let mut editor = Self::edit();
             editor.state.enter_play_mode(&mut editor.app);
             editor
         }

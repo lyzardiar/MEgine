@@ -1,0 +1,101 @@
+#[test]
+fn uncaptured_game_and_empty_project_do_not_apply_scene_shortcuts() {
+    let mut editor = Editor::edit();
+    let owner = editor.app.world.spawn((me_ecs::LocalTransform::IDENTITY, me_scene::SceneName("Focus test".into()))).id();
+    editor.state.select_entity(Some(owner), &editor.app);
+    editor.state.gizmo_mode = GizmoMode::Scale;
+    let history = |editor: &Editor| editor.app.world.resource::<me_scene::TransactionLog>().undo_len();
+    let before = history(&editor);
+    for (tab, panel) in [(KeyCode::Digit2, FocusPanel::Game), (KeyCode::Digit5, FocusPanel::Project)] {
+        editor.tap(tab, ModifiersState::CONTROL);
+        assert_eq!(editor.state.focus_panel, panel);
+        assert!(!editor.state.game_input.captured && editor.state.selected_asset.is_none());
+        for (code, modifiers) in [
+            (KeyCode::KeyW, ModifiersState::empty()), (KeyCode::F2, ModifiersState::empty()),
+            (KeyCode::KeyD, ModifiersState::CONTROL), (KeyCode::KeyX, ModifiersState::CONTROL),
+            (KeyCode::KeyV, ModifiersState::CONTROL), (KeyCode::Delete, ModifiersState::empty()),
+        ] {
+            editor.tap(code, modifiers);
+            assert_eq!(editor.state.selected, Some(owner), "{panel:?} {code:?}");
+            assert!(editor.app.world.get_entity(owner).is_ok());
+            assert_eq!(history(&editor), before);
+            assert_eq!(editor.state.focused_input, FocusedInput::None);
+            assert_eq!(editor.state.gizmo_mode, GizmoMode::Scale);
+        }
+    }
+
+    editor.tap(KeyCode::Digit1, ModifiersState::CONTROL);
+    editor.tap(KeyCode::KeyW, ModifiersState::empty());
+    assert_eq!(editor.state.gizmo_mode, GizmoMode::Translate);
+    editor.tap(KeyCode::KeyD, ModifiersState::CONTROL);
+    assert_ne!(editor.state.selected, Some(owner));
+    assert_eq!(history(&editor), before + 1);
+    editor.tap(KeyCode::Digit4, ModifiersState::CONTROL);
+    editor.tap(KeyCode::Delete, ModifiersState::empty());
+    assert_eq!(history(&editor), before + 2);
+    assert!(editor.app.world.get_entity(owner).is_ok());
+}
+
+fn fly_view() -> UiTree {
+    let mut tree = UiTree::new();
+    let root = tree.spawn("scene_view", WidgetKind::ViewportSlot { view_id: 0, title: "Scene".into() },
+        UiStyle { width: Some(400.0), height: Some(280.0), ..Default::default() });
+    tree.set_root(root);
+    tree.compute_layout(400.0, 280.0);
+    tree
+}
+
+fn rmb(editor: &mut Editor, view: &UiTree, edge: ElementState) {
+    editor.controls.cursor_px = [120.0, 90.0];
+    editor.controls.handle_mouse_button(MouseButton::Right, edge, view, &mut editor.state, &mut editor.app, None);
+}
+
+#[test]
+fn camera_fly_opposite_keys_and_modified_releases_follow_the_physical_keys() {
+    let mut editor = Editor::edit();
+    let scene = fly_view();
+    editor.state.scene_is_2d = false;
+    rmb(&mut editor, &scene, ElementState::Pressed);
+    assert!(matches!(editor.controls.active_drag, Some(ActiveDrag::SceneRmbFly { .. })));
+    let step = |editor: &mut Editor| editor.controls.apply_camera_fly(&mut editor.state, &mut editor.app, 0.1);
+    for (first, opposite, modifier) in [
+        (KeyCode::KeyW, KeyCode::KeyS, ModifiersState::CONTROL),
+        (KeyCode::KeyA, KeyCode::KeyD, ModifiersState::ALT),
+        (KeyCode::KeyQ, KeyCode::KeyE, ModifiersState::CONTROL),
+    ] {
+        editor.key(first, true, false);
+        editor.key(opposite, true, false);
+        let at = editor.state.cam_target;
+        step(&mut editor);
+        assert_eq!(editor.state.cam_target, at);
+        editor.controls.modifiers = modifier;
+        editor.key(first, false, false);
+        editor.controls.modifiers = ModifiersState::empty();
+        step(&mut editor);
+        let moved = editor.state.cam_target;
+        assert_ne!(moved, at);
+        editor.controls.modifiers = modifier;
+        editor.key(opposite, false, false);
+        editor.controls.modifiers = ModifiersState::empty();
+        step(&mut editor);
+        assert_eq!(editor.state.cam_target, moved);
+    }
+
+    editor.key(KeyCode::KeyW, true, false);
+    editor.tap(KeyCode::Digit2, ModifiersState::CONTROL);
+    assert!(editor.controls.active_drag.is_none() && editor.controls.fly_keys.is_empty());
+    editor.tap(KeyCode::Digit1, ModifiersState::CONTROL);
+    rmb(&mut editor, &scene, ElementState::Pressed);
+    editor.key(KeyCode::KeyW, true, false);
+    editor.controls.handle_window_focus_lost(&mut editor.state, &mut editor.app);
+    assert!(editor.controls.active_drag.is_none() && editor.controls.fly_keys.is_empty());
+    let at = editor.state.cam_target;
+    rmb(&mut editor, &scene, ElementState::Pressed);
+    step(&mut editor);
+    assert_eq!(editor.state.cam_target, at);
+    let speed = editor.controls.fly_speed;
+    editor.controls.handle_wheel(winit::event::MouseScrollDelta::LineDelta(0.0, 1.0), Some(&scene), &mut editor.state, &mut editor.app);
+    assert!(editor.controls.fly_speed > speed);
+    rmb(&mut editor, &scene, ElementState::Released);
+    assert_ne!(editor.state.open_menu, OpenMenu::SceneContext);
+}
