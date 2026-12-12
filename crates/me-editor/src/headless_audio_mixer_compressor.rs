@@ -1,10 +1,10 @@
 //! Production Mixer authoring replay for CMP-U01–06.
 
-use super::{Editor, MASTER, MUSIC, Result, SFX, err, input, require, ui::{find, is_button, labels, rect, verify_text}, window_frames::WindowFrames};
+use super::{Editor, MASTER, MUSIC, Result, SFX, err, input, require, ui::{find, is_button, labels, rect}, window_frames::WindowFrames};
 use crate::{audio_mixer_compressor as compressor, keyboard::EditorKeyInput, state::ActiveModal};
 use me_audio::AudioEngine;
 use me_project::audio_mixer::{MixerCompressorDef, MixerEchoDef, MixerGroupId, MixerLowPassDef, MixerReverbDef, PROJECT_AUDIO_MIXER_REL_PATH};
-use me_ui::UiTree;
+use me_ui::{UiTree, WidgetKind};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 use winit::keyboard::KeyCode;
@@ -333,22 +333,20 @@ impl Editor {
             (Some(KeyCode::ArrowRight), "-▏0"), (Some(KeyCode::End), "1▏")] {
             if let Some(key) = key { self.key(key, false, None)?; }
             let tree = self.compressor_view(settings, 200.0);
-            expect(&tree, field, expected)?;
-            verify_text(&tree, field)?;
+            verify_threshold_caret(&tree, settings, expected)?;
             expect(&tree, "MixerCompressorThresholdUnit", "dBFS")?;
         }
         self.key(KeyCode::Escape, false, None)?;
         self.key(KeyCode::Enter, false, None)?;
         self.paste_compressor(LONG_THRESHOLD)?;
         let pasted = self.compressor_view(settings, 200.0);
-        expect(&pasted, field, "1▏")?;
-        verify_text(&pasted, field)?;
+        verify_threshold_caret(&pasted, settings, "1▏")?;
         save_frame(self, frames, &pasted, &format!("{entry}-200-long-threshold.png"))?;
         self.paste_compressor("é")?;
         self.key(KeyCode::ArrowLeft, false, None)?;
         self.key(KeyCode::Enter, false, None)?;
         let invalid = self.compressor_view(settings, 200.0);
-        expect(&invalid, field, "1▏é")?;
+        verify_threshold_caret(&invalid, settings, "1▏é")?;
         expect(&invalid, "MixerCompressorThresholdError", "Enter a number from -80 to 0 dBFS")?;
         require(self.focused_compressor(field) && self.authored_compressor(group) == before && self.runtime_compressor(group) == before
             && self.state.mixer.history_depths() == history && self.state.mixer.dirty() == dirty, "invalid long draft changed the active compressor or author history")?;
@@ -417,6 +415,32 @@ impl Editor {
     fn focused_compressor(&self, id: &str) -> bool { self.state.mixer.focus.as_deref() == Some(id) }
     fn authored_compressor(&self, group: MixerGroupId) -> Option<MixerCompressorDef> { self.state.mixer.group(group)?.compressor }
     fn runtime_compressor(&self, group: MixerGroupId) -> Option<MixerCompressorDef> { self.app.world.non_send::<AudioEngine>().mixer_group_compressor(group) }
+}
+
+fn verify_threshold_caret(tree: &UiTree, settings: bool, expected: &str) -> Result {
+    let label_id = format!("{}::lbl", FIELDS[0]);
+    // Project Settings can coexist with a docked Mixer that uses the same control IDs.
+    let ancestors = |node: &me_ui::UiNode| std::iter::successors(node.parent.and_then(|id| tree.get(id)), move |parent| parent.parent.and_then(|id| tree.get(id)));
+    let mut labels = tree.iter().filter(|(_, node)| node.name == label_id
+        && ancestors(node).any(|parent| parent.name == "SettingsPane") == settings);
+    let (_, label) = labels.next().ok_or("missing active Threshold label")?;
+    require(labels.next().is_none(), "multiple Threshold labels in the active entry")?;
+    let WidgetKind::Label { text, font_size } = &label.kind else { return Err("Threshold value is not a text label".into()); };
+    let rect = label.computed_rect;
+    let [left, _, right, _] = label.style.padding_sides();
+    let width = rect.width - left - right;
+    let text_width = crate::kit::measure(text, *font_size, label.style.font);
+    require(text.contains(expected) && !label.style.ellipsis, format!("active Threshold expected caret segment {expected:?}, got {text:?}"))?;
+    require(rect.height > 0.0 && text_width > 0.0 && text_width <= width + 0.01,
+        format!("active Threshold clips label {text:?} at {width} px"))?;
+    let text_x = rect.x + left;
+    for parent in ancestors(label).filter(|parent| parent.style.clip_children) {
+        let clip = parent.computed_rect;
+        require(text_x >= clip.x - 0.01 && text_x + text_width <= clip.x + clip.width + 0.01
+            && rect.y >= clip.y - 0.01 && rect.y + rect.height <= clip.y + clip.height + 0.01,
+            format!("active Threshold label is clipped by {}", parent.name))?;
+    }
+    Ok(())
 }
 
 fn expect(tree: &UiTree, id: &str, value: &str) -> Result {
