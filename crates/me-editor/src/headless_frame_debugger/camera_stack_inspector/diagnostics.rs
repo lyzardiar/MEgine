@@ -119,7 +119,7 @@ impl Probe<'_> {
         self.expect("cs04-replace-committed", &replaced)?;
         self.capture_workspace("cs04-replaced")?;
         self.editor.key(KeyCode::KeyZ, CTRL);
-        self.expect("cs04-replace-undo", &super::State { redo: 1, dirty: true, ..before })?;
+        self.expect("cs04-replace-undo", &super::State { redo: 1, ..before })?;
         self.missing_labels("cs04-undo-missing")
     }
 

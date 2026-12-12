@@ -2,6 +2,9 @@
 
 pub(crate) mod open_recent;
 pub(crate) mod save_as;
+pub(crate) mod savepoint;
+#[cfg(test)]
+mod savepoint_tests;
 
 #[cfg(test)]
 mod tests;
@@ -193,6 +196,10 @@ impl EditorState {
         app.tick_edit_only();
         crate::physics_2d::report_diagnostics(self, app);
         crate::inspector_components::physics_3d::report_diagnostics(self, app);
+        // Reconciled Prefabs are already unsaved. Never treat their edited state as the file.
+        if !self.scene_dirty {
+            self.scene_savepoint = savepoint::Savepoint::loaded(app);
+        }
         open_recent::remember(self);
         self.log("INFO", format!("Opened scene '{}'", self.rel_path(&path)));
         Ok(())
@@ -227,6 +234,7 @@ impl EditorState {
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
         self.cancel_agent("Stopped because the scene changed. Send a new request for this scene.");
         self.scene_disk_revision = None;
+        self.scene_savepoint = None;
         self.clear_scene_save_conflict();
         crate::asset_db::scene_refs::clear(self);
         crate::gpu_profiler_ui::clear_history(self);
@@ -408,7 +416,7 @@ impl EditorState {
         };
         crate::physics_2d::refresh_auto_anchors(&mut app.world);
         let mut snapshot = capture_scene_document(&mut app.world, title);
-        let limit_save_point = crate::inspector_particle_2d::limit_save_point(self, &snapshot);
+        let savepoint = savepoint::Savepoint::saved(app, &snapshot);
         canonicalize_sprite_references(&self.project_root, &mut snapshot);
         let _ = me_scene::sprite_shape_references::normalize_sprite_shape_references_for_save(&self.project_root, &mut snapshot.entities);
         crate::state::audio::production::canonicalize_paths(app, &self.project_root, &mut snapshot);
@@ -435,7 +443,7 @@ impl EditorState {
                 self.active_scene_path = Some(path);
                 self.clear_scene_save_conflict();
                 self.scene_dirty = false;
-                crate::inspector_particle_2d::set_limit_save_point(self, limit_save_point);
+                self.scene_savepoint = savepoint;
                 self.refresh_assets();
                 open_recent::remember(self);
                 self.log("INFO", format!("Saved scene -> {relative}"));
@@ -505,8 +513,11 @@ impl std::fmt::Display for SceneDiskConflict {
 impl std::error::Error for SceneDiskConflict {}
 
 fn check_scene_revision(path: &Path, expected: blake3::Hash) -> io::Result<()> {
-    let message = match std::fs::read(path) {
-        Ok(bytes) if blake3::hash(&bytes) == expected => return Ok(()),
+    let current = std::fs::File::open(path).and_then(|file| {
+        Ok(blake3::Hasher::new().update_reader(file)?.finalize())
+    });
+    let message = match current {
+        Ok(revision) if revision == expected => return Ok(()),
         Ok(_) => "Scene changed on disk. Use Save Scene As or Reload Scene.",
         Err(error) if error.kind() == io::ErrorKind::NotFound => "Scene was deleted on disk. Use Save Scene As or restore the file.",
         Err(_) => "Scene could not be read. Use Save Scene As or check the file.",

@@ -77,7 +77,7 @@ pub(super) fn repair(editor: &mut Editor) -> Result {
         || format!("repair did not register on the next sync: {sample:?}"))?;
     editor.key(KeyCode::KeyZ, CTRL);
     let undone = editor.record("pc03-undo", false)?;
-    undone.author.expect(&CROSSING, true, 0, 1)?;
+    undone.author.expect(&CROSSING, false, 0, 1)?;
     first_error(&undone, Some(REPAIR_ERROR))?;
     let sample = editor.physics([0.25, 3.], [0.25, 0.25], 4.)?;
     require(sample.rays[0].is_empty() && sample.points[0].is_empty(), || "undo left the repaired collider in physics queries".into())?;
@@ -163,7 +163,7 @@ pub(super) fn transactions(editor: &mut Editor) -> Result {
     released.author.expect(&moved_u(), true, 1, 0)?;
     closed(&released)?;
     editor.key(KeyCode::KeyZ, CTRL);
-    editor.record("pc06-undo", false)?.author.expect(&U, true, 0, 1)?;
+    editor.record("pc06-undo", false)?.author.expect(&U, false, 0, 1)?;
     editor.key(KeyCode::KeyY, CTRL);
     let before_rejection = editor.record("pc06-redo", false)?;
     before_rejection.author.expect(&moved_u(), true, 1, 0)?;
@@ -372,7 +372,7 @@ pub(super) fn restore(editor: &mut Editor) -> Result {
     editor.key(KeyCode::KeyZ, CTRL);
     if !editor.view().active { editor.click(EDIT_VERTICES)?; }
     let before_play = editor.record("pc07-before-play", false)?;
-    before_play.author.expect(&moved_u(), true, 0, 1)?;
+    before_play.author.expect(&moved_u(), false, 0, 1)?;
     start(editor, 5, FIXED_V5)?;
     let handle = editor.cursor;
     editor.move_local([1., 1.8])?;

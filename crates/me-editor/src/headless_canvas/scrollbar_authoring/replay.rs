@@ -87,7 +87,9 @@ impl<'a> Replay<'a> {
         require(before != after, format!("{name} produced no author change"))?;
         self.assert_state(name, after, committed)?;
         self.key(KeyCode::KeyZ, true);
-        self.assert_state(&format!("{name} Undo"), before, History { undo: history.undo, redo: 1, dirty: true })?;
+        // The creation probe starts with an unsaved New Scene. Other probes open files.
+        let dirty = history.dirty || self.editor.state.active_scene_path.is_none();
+        self.assert_state(&format!("{name} Undo"), before, History { redo: 1, dirty, ..history })?;
         self.key(KeyCode::KeyY, true);
         self.assert_state(&format!("{name} Redo"), after, committed)
     }

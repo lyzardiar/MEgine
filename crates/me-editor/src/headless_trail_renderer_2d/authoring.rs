@@ -224,7 +224,7 @@ impl Replay {
         self.expect_state([1, 0], true)?;
         self.key(KeyCode::KeyZ, CTRL);
         self.expect_trail(EMPTY, None)?;
-        self.expect_state([0, 1], true)?;
+        self.expect_state([0, 1], false)?;
         self.key(KeyCode::KeyY, CTRL);
         self.expect_trail(EMPTY, Some(&TrailRenderer2D::default()))?;
         self.expect_state([1, 0], true)?;

@@ -215,7 +215,7 @@ impl Probe<'_> {
         self.expect("cs02-undo", &undone)?;
         self.capture_game("cs02-undo", AB)?;
         self.editor.key(KeyCode::KeyY, CTRL);
-        self.expect("cs02-redo", &State { dirty: true, ..reversed })?;
+        self.expect("cs02-redo", &reversed)?;
         self.capture_game("cs02-redo", BA)?;
         self.editor.key(KeyCode::KeyZ, CTRL);
         self.expect("cs02-keyboard-reset", &undone)?;

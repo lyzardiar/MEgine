@@ -105,9 +105,9 @@ fn replay(output: &Path, checks: &mut Vec<Value>) -> Result<(), String> {
     choose(&mut editor, Mode::Interpolate);
     expect(&mut editor, Mode::Interpolate, [1, 0], true, true);
     key(&mut editor, KeyCode::KeyZ, ModifiersState::CONTROL);
-    expect(&mut editor, Mode::None, [0, 1], true, true);
+    expect(&mut editor, Mode::None, [0, 1], false, true);
     choose(&mut editor, Mode::None);
-    expect(&mut editor, Mode::None, [0, 1], true, true);
+    expect(&mut editor, Mode::None, [0, 1], false, true);
     key(&mut editor, KeyCode::KeyY, ModifiersState::CONTROL);
     expect(&mut editor, Mode::Interpolate, [1, 0], true, true);
     assert_eq!(pose(&mut editor), initial_pose);

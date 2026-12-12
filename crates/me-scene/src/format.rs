@@ -621,6 +621,22 @@ pub fn capture_scene_document(world: &mut World, name: impl Into<String>) -> Sce
     capture_scene(world, name.into(), record_id)
 }
 
+/// Compare authored state within this process, including sparse script slot IDs.
+/// Do not apply save-time migrations or path canonicalization to either side.
+/// This is not a disk revision and need not be stable across engine versions.
+pub fn document_fingerprint(scene: &SceneAsset) -> Option<blake3::Hash> {
+    let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(scene).ok()?;
+    Some(blake3::hash(&bytes))
+}
+
+/// A history check must never allocate IDs or rebind live references. A new,
+/// unidentified entity cannot match a document that was loaded or saved.
+pub fn live_document_fingerprint(world: &mut World, name: &str) -> Option<blake3::Hash> {
+    let mut missing = world.query_filtered::<(), (With<LocalTransform>, Without<me_ecs::SceneRecordId>, Without<crate::TransientSceneEntity>)>();
+    if missing.iter(world).next().is_some() { return None; }
+    document_fingerprint(&capture_scene(world, name.to_owned(), record_id))
+}
+
 pub(crate) fn capture_scene(world: &mut World, name: String, id_of: impl Fn(&World, Entity) -> u64) -> SceneAsset {
     let mut query = world.query_filtered::<SceneRecordData, (With<LocalTransform>, Without<crate::TransientSceneEntity>)>();
     let live_parent = |parent| authored_scene_entity(world, parent).then(|| id_of(world, parent));

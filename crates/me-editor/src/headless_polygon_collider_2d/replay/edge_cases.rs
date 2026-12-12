@@ -144,7 +144,7 @@ fn author(editor: &mut Editor) -> Result {
     editor.edge(ElementState::Released);
     editor.record("release", true)?.author.expect(&MOVED, true, 1, 0)?;
     editor.key(KeyCode::KeyZ, CTRL);
-    editor.record("undo", false)?.author.expect(&H, true, 0, 1)?;
+    editor.record("undo", false)?.author.expect(&H, false, 0, 1)?;
     editor.key(KeyCode::KeyY, CTRL);
     editor.record("redo", false)?.author.expect(&MOVED, true, 1, 0)?;
     editor.save();
@@ -183,7 +183,7 @@ fn author(editor: &mut Editor) -> Result {
     let inserted = [MOVED[0], H[1], [3., 0.], H[2]];
     editor.record("insert-last-segment", true)?.author.expect(&inserted, true, 2, 0)?;
     editor.key(KeyCode::KeyZ, CTRL);
-    editor.record("insert-undo", false)?.author.expect(&MOVED, true, 1, 1)?;
+    editor.record("insert-undo", false)?.author.expect(&MOVED, false, 1, 1)?;
     editor.key(KeyCode::KeyY, CTRL);
     editor.record("insert-redo", false)?.author.expect(&inserted, true, 2, 0)?;
     start(editor, 3, H[2])?;
@@ -256,7 +256,7 @@ fn cancel(editor: &mut Editor) -> Result {
                 canceled.author.expect(&H, true, 1, 0)?;
                 require(canceled.author.collider.friction == 0.625, || "external component change was lost".into())?;
             }
-            "undo" => canceled.author.expect(&H, true, 0, 1)?,
+            "undo" => canceled.author.expect(&H, false, 0, 1)?,
             "redo" => canceled.author.expect(&MOVED, true, 1, 0)?,
             _ => require(canceled.author == before, || format!("{transition}: cancellation changed the component or history"))?,
         }

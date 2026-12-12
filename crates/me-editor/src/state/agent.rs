@@ -88,6 +88,7 @@ impl EditorState {
         if checkpoint(app) != before {
             self.scene_dirty = true;
             app.tick_edit_only();
+            self.check_scene_savepoint(app);
         }
         self.agent_ui.status = match self.agent.run_state {
             AgentRunState::Running => "Running local tools…",

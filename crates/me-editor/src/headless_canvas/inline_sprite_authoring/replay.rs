@@ -92,7 +92,7 @@ impl<'a> Replay<'a> {
         expect(before != after, "test error: expected an actual UiText edit")?;
         self.unchanged(after, committed)?;
         self.undo();
-        self.unchanged(before, History { undo: history.undo, redo: 1, dirty: true })?;
+        self.unchanged(before, History { redo: 1, ..history })?;
         self.redo();
         self.unchanged(after, committed)
     }

@@ -62,8 +62,6 @@ pub(crate) struct Inspector {
     repair: Option<ParticleSystem2D>,
     text: fields::Draft,
     limit_errors: [Option<String>; 2],
-    limit_history_used: bool,
-    limit_saved_scene: Option<me_scene::SceneAsset>,
     loop_draft: fields::LoopDraft,
     ring_menu_index: usize,
     pub(crate) ring_menu_scroll: f32,
@@ -87,7 +85,7 @@ impl Default for Inspector {
     fn default() -> Self {
         Self {
             folds: [true, true, true, false, false, false, false, false, false, false, false], collision: Default::default(), flipbook: Default::default(), frame_assets: Default::default(), prefab: Default::default(), repair: None, text: Default::default(), curve: None, color: None,
-            trails_open: false, issue: None, limit_errors: Default::default(), limit_history_used: false, limit_saved_scene: None, focus: None,
+            trails_open: false, issue: None, limit_errors: Default::default(), focus: None,
             order: Default::default(), inspector_bounds: Default::default(), curve_bounds: Default::default(),
             focus_layout_dirty: Cell::new(false), focus_layout_size: Cell::new(None),
             loop_draft: Default::default(), ring_menu_index: 0, ring_menu_scroll: 0.0, ring_menu_scroll_max: Cell::new(0.0),
@@ -138,24 +136,11 @@ fn editable(state: &EditorState, app: &App) -> bool {
 fn commit(state: &mut EditorState, app: &mut App, value: ParticleSystem2D, label: &str) -> Result<(), Issue> {
     value.validate().map_err(Issue::from)?;
     let entity = state.inspected_entity().ok_or_else(|| Issue::new("Particle settings", "select an emitter"))?;
-    let limit_edit = matches!(label, LIMIT_TOGGLE | LIMIT_EDIT) && authored(state, app) != Some(&value);
-    if limit_edit && !state.scene_dirty {
-        state.particle_inspector.limit_saved_scene = Some(me_scene::capture_scene_document(&mut app.world, ""));
-    }
     if !particle_2d_ops::edit(state, app, entity, label, ParticleEdit::Replace(Box::new(value))) {
         return Err(Issue::new("Particle settings", "scene transaction failed"));
     }
-    state.particle_inspector.limit_history_used |= limit_edit;
     state.particle_inspector.issue = None;
     Ok(())
-}
-
-pub(crate) fn limit_save_point(state: &EditorState, scene: &me_scene::SceneAsset) -> Option<me_scene::SceneAsset> {
-    state.particle_inspector.limit_history_used.then(|| me_scene::SceneAsset { name: String::new(), ..scene.clone() })
-}
-
-pub(crate) fn set_limit_save_point(state: &mut EditorState, scene: Option<me_scene::SceneAsset>) {
-    state.particle_inspector.limit_saved_scene = scene;
 }
 
 fn apply_fields(state: &mut EditorState, app: &mut App, value: ParticleSystem2D, label: &str) -> Result<(), Issue> {
@@ -267,9 +252,6 @@ pub(crate) fn focus_component(state: &mut EditorState) { state.particle_inspecto
 pub(crate) fn discard_for_history(state: &mut EditorState, app: &mut App, label: &str) {
     if matches!(label, LIMIT_TOGGLE | LIMIT_EDIT) {
         state.particle_inspector.focus_layout_dirty.set(true);
-        if let Some(saved) = &state.particle_inspector.limit_saved_scene {
-            state.scene_dirty = me_scene::capture_scene_document(&mut app.world, "") != *saved;
-        }
     }
     let ring_focus = state.particle_inspector.focus.as_deref().is_some_and(|id| id == RING_MODE
         || id.strip_prefix(fields::PREFIX).and_then(fields::loop_field).is_some());

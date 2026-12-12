@@ -427,7 +427,10 @@ impl EditorState {
             self.log("INFO", format!("Undo `{label}`"));
             crate::inspector_particle_2d::discard_for_history(self, app, label);
         }
-        if let Some(label) = &res { crate::inspector_panel::prefab::apply::history_published(self, label); }
+        if let Some(label) = &res {
+            crate::inspector_panel::prefab::apply::history_published(self, label);
+            self.check_scene_savepoint(app);
+        }
         res
     }
     pub fn redo(&mut self, app: &mut App) -> Option<String> {
@@ -450,7 +453,10 @@ impl EditorState {
             self.log("INFO", format!("Redo `{label}`"));
             crate::inspector_particle_2d::discard_for_history(self, app, label);
         }
-        if let Some(label) = &res { crate::inspector_panel::prefab::apply::history_published(self, label); }
+        if let Some(label) = &res {
+            crate::inspector_panel::prefab::apply::history_published(self, label);
+            self.check_scene_savepoint(app);
+        }
         res
     }
     fn prefab_history_result<T>(&mut self, result: Result<T, me_scene::transaction::TxError>, action: &str) -> Option<T> {
