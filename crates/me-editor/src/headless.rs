@@ -467,6 +467,13 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
             use_editor_cam = true;
         }
     }
+    if args.iter().any(|a| a == "--render-scale") {
+        let scale = arg_value(args, "--render-scale")
+            .and_then(|s| s.parse::<f32>().ok())
+            .filter(|v| (0.5..=2.0).contains(v))
+            .expect("Expected --render-scale between 0.5 and 2");
+        app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = scale;
+    }
     let overdraw = args.iter().any(|a| a == "--overdraw");
     if args.iter().any(|a| a == "--viewport-only") {
         app.tick_edit_only();
@@ -741,6 +748,33 @@ mod tests {
         let mut app = build_editor_app(true);
         app.tick_edit_only();
         verify_local_edit(&mut EditorState::default(), &mut app);
+    }
+
+    #[test]
+    #[ignore = "paired Scene glyph density captures, requires a headless GPU"]
+    fn scene_text_density_probe() {
+        let name = if std::env::var("MENGINE_SCENE_TEXT_RASTER").as_deref() == Ok("0") { "base" } else { "auto" };
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2");
+        let dest = root.join(format!("raster-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir(&dest).unwrap();
+        for (shot, scale, game) in [("native", "1", false), ("studio", "1.25", false), ("double", "2", false), ("game", "1.25", true)] {
+            let mut args = vec!["--width", "1600", "--height", "900", "--layout", "default",
+                "--project-dir", "canvas-2d-mvp/Textures", "--project-zoom", "96", "--create-ui", "input", "--render-scale", scale];
+            if game { args.push("--game-tab"); }
+            let path = dest.join(format!("{shot}.png"));
+            run_capture_editor(&path, &args.into_iter().map(String::from).collect::<Vec<_>>());
+            let img = image::open(&path).unwrap().into_rgb8();
+            assert_eq!(img.dimensions(), (1600, 900));
+            if !game {
+                // Check that the placeholder is visible in the input at the same location.
+                let area = (409..429).flat_map(|y| (687..776).map(move |x| (x, y)));
+                let ink = area.filter(|&(x, y)| img.get_pixel(x, y)[0] > 85).count();
+                assert!(ink > 100, "{name} {shot} missing placeholder ({ink} pixels)");
+                println!("glyph probe {name} {shot} ink={ink}");
+            }
+        }
+        println!("glyph probe output {}", dest.display());
     }
 
     #[test]
