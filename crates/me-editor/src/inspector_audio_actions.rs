@@ -59,15 +59,38 @@ pub(crate) fn create_source_from_menu(state: &mut EditorState, app: &mut App) {
     create(state, app, "Audio Source".into(), parent, Some(Source::default()), position);
 }
 
+pub(crate) fn add_reason(state: &EditorState, app: &App, entity: Option<Entity>, listener: bool) -> &'static str {
+    let Some(entity) = entity else { return "Select a GameObject first"; };
+    if state.multi_selected() { return "Select a single GameObject"; }
+    let reason = if state.open_menu == OpenMenu::AddComponent {
+        crate::component_search::unavailable(state, app)
+    } else {
+        crate::inspector_actions::components::blocked(state, app, entity)
+    };
+    if !reason.is_empty() { return reason; }
+    let exists = if listener {
+        app.world.get::<me_audio::AudioListener>(entity).is_some()
+    } else {
+        app.world.get::<me_audio::AudioSource>(entity).is_some() || source(app, entity).is_some()
+    };
+    if exists { "Already added" } else { "" }
+}
+
 pub(crate) fn add(state: &mut EditorState, app: &mut App, entity: Entity, listener: bool) {
+    let reason = add_reason(state, app, Some(entity), listener);
+    if !reason.is_empty() { state.status_message = reason.into(); return; }
     let (label, edit) = if listener {
-        if app.world.get::<me_audio::AudioListener>(entity).is_some() { return; }
         ("Add Audio Listener", Mutation::Listener(entity, true))
     } else {
-        if source(app, entity).is_some() { return; }
         ("Add Audio Source", Mutation::Source(entity, Some(Source::default())))
     };
-    if commit(state, app, label, edit) {
+    // A headless shell can author components without an audio device. Never
+    // turn a live host's rejection into a second, unguarded mutation.
+    let batch = match host(app) {
+        Some(host) => host.plan(app, label, edit),
+        None => super::production::plan(app, label, edit),
+    };
+    if batch.is_some_and(|batch| state.commit_tx(app, batch).is_some()) {
         if listener { state.audio.fold_listener = false; } else { state.fold_audio = false; }
     }
 }

@@ -810,7 +810,7 @@ impl EditorState {
 
     pub fn add_component_selected(&mut self, app: &mut App, kind: &str) {
         if self.block_single_entity_action() { return; }
-        let inspector = matches!(kind, "mesh" | "camera" | "dir_light" | "spot_light" | "point_light" | "light" | "timeline" | "animator")
+        let inspector = matches!(kind, "mesh" | "camera" | "dir_light" | "spot_light" | "point_light" | "light" | "timeline" | "animator" | "audio_source" | "audio_listener")
             && self.open_menu != crate::state::OpenMenu::Component;
         let target = if inspector { self.inspected_entity() } else { self.selected };
         let Some(e) = target else {
@@ -818,7 +818,7 @@ impl EditorState {
             return;
         };
         if crate::inspector_actions::components::add(self, app, e, kind) { return; }
-        if matches!(kind, "audio_source" | "audio_listener") && audio::host(app).is_some() {
+        if matches!(kind, "audio_source" | "audio_listener") {
             audio::actions::add(self, app, e, kind == "audio_listener");
             return;
         }
@@ -846,8 +846,6 @@ impl EditorState {
             "collider_box" => { em.insert(Collider3D::default()); "BoxCollider3D" }
             "collider_sphere" => { em.insert(Collider3D { shape: ColliderShape3D::Ball { radius: 0.5 }, ..Default::default() }); "SphereCollider3D" }
             "collider_capsule" => { em.insert(Collider3D { shape: ColliderShape3D::CapsuleY { half_height: 0.5, radius: 0.35 }, ..Default::default() }); "CapsuleCollider3D" }
-            "audio_source" => { em.insert(AudioSource { clip_id: "chime".into(), ..Default::default() }); "AudioSource" }
-            "audio_listener" => { em.insert(AudioListener::default()); "AudioListener" }
             _ => return,
         };
         self.scene_dirty = true;

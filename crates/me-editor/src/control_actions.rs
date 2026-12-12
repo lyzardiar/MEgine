@@ -511,10 +511,9 @@ pub fn handle_unity_command(
         "AddComp_SpotLight" => state.add_component_selected(app, "spot_light"),
         "AddComp_Light" => state.add_component_selected(app, "point_light"),
         "AddComp_AudioSrc" | "AddComp_AudioLst" => {
-            let entity = if state.open_menu == OpenMenu::Component { state.selected } else { state.inspected_entity() };
+            // Resolve the owner while the Inspector / Component menu is still known.
+            state.add_component_selected(app, if name == "AddComp_AudioLst" { "audio_listener" } else { "audio_source" });
             state.close_menus();
-            if audio::host(app).is_none() { state.add_component_selected(app, if name == "AddComp_AudioLst" { "audio_listener" } else { "audio_source" }); }
-            else if let Some(entity) = entity { audio::actions::add(state, app, entity, name == "AddComp_AudioLst"); }
         }
         "AddComp_Timeline" => state.add_component_selected(app, "timeline"),
         "AddComp_Animator" => state.add_component_selected(app, "animator"),

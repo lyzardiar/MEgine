@@ -115,6 +115,78 @@ fn build_profiler_buses(app: &App, state: &EditorState) -> UiTree {
 
 fn apply(id: &str, state: &mut EditorState, app: &mut App) { assert!(handle_unity_command(id, state, app, None), "{id}"); }
 
+#[test]
+fn audio_add_routes_locked_inspector_and_component_menu_with_and_without_host() {
+    use crate::state::OpenMenu;
+    use me_audio::{AudioListener, AudioSource};
+    for hosted in [false, true] {
+        let mut app = crate::build_editor_app(true);
+        if !hosted { app.world.remove_non_send::<Host>().unwrap(); }
+        let mut state = EditorState::default();
+        state.select_by_name(&mut app, "HeroSphere");
+        let selected = state.selected.unwrap();
+        let target = app.world.spawn((me_scene::SceneName("Pinned".into()), LocalTransform::default())).id();
+        app.world.entity_mut(selected).insert(AudioSource { volume: 0.375, ..Default::default() });
+        app.world.entity_mut(target).insert(AudioListener { enabled: false });
+        state.inspector_locked = true;
+        state.locked_entity = Some(target);
+        let depth = |app: &App| app.world.resource::<me_scene::TransactionLog>().undo_len();
+        let before = depth(&app);
+        state.open_menu = OpenMenu::AddComponent;
+        crate::component_search::reset(&mut state);
+        apply("AddComp_AudioSrc", &mut state, &mut app);
+        assert!(app.world.get::<AudioSource>(target).is_some());
+        assert_eq!(app.world.get::<AudioSource>(selected).unwrap().volume, 0.375);
+        assert_eq!(depth(&app), before + 1);
+        assert_eq!(state.undo(&mut app).as_deref(), Some("Add Audio Source"));
+        assert!(app.world.get::<AudioSource>(target).is_none());
+        assert_eq!(state.redo(&mut app).as_deref(), Some("Add Audio Source"));
+        app.world.get_mut::<AudioSource>(target).unwrap().volume = 0.625;
+        apply("AddComp_AudioSrc", &mut state, &mut app);
+        apply("AddComp_AudioLst", &mut state, &mut app);
+        assert_eq!(app.world.get::<AudioSource>(target).unwrap().volume, 0.625);
+        assert!(!app.world.get::<AudioListener>(target).unwrap().enabled);
+        assert_eq!(depth(&app), before + 1);
+        state.open_menu = OpenMenu::Component;
+        apply("AddComp_AudioLst", &mut state, &mut app);
+        assert!(app.world.get::<AudioListener>(selected).unwrap().enabled);
+        assert_eq!(depth(&app), before + 2);
+        assert_eq!(state.undo(&mut app).as_deref(), Some("Add Audio Listener"));
+        assert!(app.world.get::<AudioListener>(selected).is_none());
+        assert!(!app.world.get::<AudioListener>(target).unwrap().enabled);
+    }
+}
+
+#[test]
+fn audio_add_rejects_stale_target_play_and_lock_without_dirtying_unhosted_scene() {
+    use crate::state::OpenMenu;
+    let mut app = crate::build_editor_app(true);
+    app.world.remove_non_send::<Host>().unwrap();
+    let mut state = EditorState::default();
+    state.select_by_name(&mut app, "HeroSphere");
+    let first = state.selected.unwrap();
+    let second = app.world.spawn((me_scene::SceneName("Other".into()), LocalTransform::default())).id();
+    let depth = app.world.resource::<me_scene::TransactionLog>().undo_len();
+    state.scene_dirty = false;
+    state.open_menu = OpenMenu::AddComponent;
+    crate::component_search::reset(&mut state);
+    state.selected = Some(second);
+    apply("AddComp_AudioSrc", &mut state, &mut app);
+    state.locked_entities.insert(second.to_bits());
+    state.open_menu = OpenMenu::Component;
+    apply("AddComp_AudioLst", &mut state, &mut app);
+    state.locked_entities.clear();
+    state.is_playing = true;
+    state.add_component_selected(&mut app, "audio_source");
+    state.is_playing = false;
+    for entity in [first, second] {
+        assert!(app.world.get::<me_audio::AudioSource>(entity).is_none());
+        assert!(app.world.get::<me_audio::AudioListener>(entity).is_none());
+    }
+    assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), depth);
+    assert!(!state.scene_dirty);
+}
+
 fn center(tree: &UiTree, id: &str) -> [f32; 2] {
     let r = find_named_rect(tree, id).unwrap_or_else(|| panic!("missing {id}"));
     [r.x + r.width * 0.5, r.y + r.height * 0.5]

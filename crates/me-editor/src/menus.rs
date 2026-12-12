@@ -622,10 +622,9 @@ fn build_texture_pick_entries(state: &EditorState, app: &App, is_normal: bool, c
 }
 
 fn audio_component_menu(app: &App, state: &EditorState, target: Option<me_ecs::Entity>) -> MenuEntry {
-    let added = [target.is_some_and(|e| audio::actions::source(app, e).is_some()), target.is_some_and(|e| app.world.get::<me_audio::AudioListener>(e).is_some())];
     let entries = [("AddComp_AudioSrc", ic::MUSIC, "Audio Source"), ("AddComp_AudioLst", ic::BELL, "Audio Listener")];
-    submenu("audio", Some(ic::MUSIC), "Audio", entries.into_iter().zip(added).map(|((id, icon, label), added)| {
-        let detail = if state.is_playing { "Read-only while playing" } else if target.is_none() { "Select a GameObject first" } else if added { "Already added" } else { "" };
-        item_ex(id, Some(icon), label, detail, target.is_some() && !added && !state.is_playing, false)
+    submenu("audio", Some(ic::MUSIC), "Audio", entries.into_iter().map(|(id, icon, label)| {
+        let detail = audio::actions::add_reason(state, app, target, id == "AddComp_AudioLst");
+        item_ex(id, Some(icon), label, detail, detail.is_empty(), false)
     }).collect())
 }

@@ -120,7 +120,7 @@ fn audio_source(value: Source, previous: Option<&AudioSource>) -> AudioSource {
     }
 }
 
-fn plan(app: &App, label: &str, edit: Mutation) -> Option<TransactionBatch> {
+pub(super) fn plan(app: &App, label: &str, edit: Mutation) -> Option<TransactionBatch> {
     use me_ecs::LocalTransform;
     use me_scene::{SceneName, SceneOp, SerializedAudioSource};
     let op = match edit {
