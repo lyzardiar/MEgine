@@ -20,6 +20,7 @@ pub(super) fn prepare(state: &mut EditorState, root: &Path, headless: bool) -> O
         let project = startup.project.expect("--project resolved the project");
         let mut next = EditorState::for_project(project.root, project.assets);
         let mut app = crate::build_editor_app(headless);
+        crate::preview_lighting::restore(&mut next, &mut app);
         if let Err(error) = next.mixer.sync(&mut app) { next.log("WARN", error); }
         let mut scene_path = startup.scene;
         if headless && let Some(scene) = scene_path.take() {

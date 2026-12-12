@@ -67,6 +67,7 @@ fn project_path(scene: &me_project::SceneLocation) -> PathBuf { scene.absolute.c
 
 pub(crate) fn run_headless(mut state: crate::state::EditorState, scene: Option<PathBuf>, mut reporter: StartupReporter, options: Option<crate::headless_screen_reader::Options>) -> Result<()> {
     let mut app = crate::build_editor_app(true);
+    crate::preview_lighting::restore(&mut state, &mut app);
     if let Err(error) = state.mixer.sync(&mut app) { state.log("WARN", error); }
     if let Some(path) = scene && let Err(err) = state.open_scene_document(&path, &mut app) {
         let err = ProjectError::at("SceneCorruptOrUnsupported", &path, err);

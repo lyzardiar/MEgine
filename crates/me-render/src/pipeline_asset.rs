@@ -13,7 +13,7 @@
 use me_ecs::Resource;
 
 /// Unity URP Quality Preset Tiers (`Project Settings > Quality > Render Pipeline Asset`).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum UrpQualityTier {
     Performant = 0,
@@ -44,7 +44,7 @@ impl UrpQualityTier {
 }
 
 /// URP Post-Processing Anti-Aliasing mode (`Camera / URP Asset > Anti-aliasing`).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum AntiAliasingMode {
     Disabled = 0,
@@ -62,7 +62,7 @@ impl AntiAliasingMode {
 }
 
 /// URP Upscaling / Sharpening filter (`URP Asset > Quality > Upscaling Filter`).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum UpscalingFilter {
     Bilinear = 0,
@@ -80,7 +80,7 @@ impl UpscalingFilter {
 }
 
 /// URP Main Light Shadowmap Resolution (`URP Asset > Shadows > Main Light > Shadow Resolution`).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[repr(u32)]
 pub enum ShadowResolution {
     Res1024 = 1024,
@@ -104,7 +104,7 @@ impl ShadowResolution {
 }
 
 /// URP Anisotropic Textures policy (`Quality > Textures > Anisotropic Textures`).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum AnisotropicMode {
     Disabled = 1,
@@ -128,7 +128,7 @@ impl AnisotropicMode {
 }
 
 /// URP Volume Tonemapping mode (`Volume > Post-processing > Tonemapping`).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 #[repr(u32)]
 pub enum TonemapMode {
     Neutral = 0,
@@ -148,7 +148,7 @@ impl TonemapMode {
 }
 
 /// Complete Unity URP-aligned Render Pipeline configuration resource.
-#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+#[derive(Resource, Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct RenderPipelineAsset {
     pub quality_tier: UrpQualityTier,
     // Quality & Upscaling

@@ -107,7 +107,8 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
             return;
         }
         Some(ColorTarget::FogColor) => {
-            state.tools.fog_color = rgba;
+            crate::preview_lighting::change(state, app, |state, _| state.tools.fog_color = rgba);
+            return;
         }
         other => {
             let Some(e) = state.inspected_entity() else { return };
@@ -165,6 +166,10 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
 }
 
 pub(crate) fn begin_input_color_drag(app: &App, state: &mut EditorState) {
+    if matches!(state.color_target, Some(ColorTarget::FogColor)) {
+        crate::preview_lighting::begin(state, app, crate::preview_lighting::Gesture::FogColor);
+        return;
+    }
     if let Some(ColorTarget::Canvas(target)) = state.color_target && let Some(e) = state.inspected_entity() {
         if target.is_shape() { crate::inspector_2d::inspector_sprite_shape_2d::actions::begin(state, app, e); }
         else if target == crate::canvas_color::CanvasColor::Focus { state.canvas_nav.focus_color = Some((e, target.get(&app.world, e))); }
@@ -186,6 +191,10 @@ pub(crate) fn cancel_linked_color_drag(app: &mut App, state: &mut EditorState) -
 }
 
 pub(crate) fn finish_input_color_drag(app: &mut App, state: &mut EditorState, commit: bool) -> bool {
+    if crate::preview_lighting::finish(state, app, crate::preview_lighting::Gesture::FogColor, commit) {
+        crate::prefab_input::finish(app, state, false);
+        return true;
+    }
     if matches!(state.color_target, Some(ColorTarget::Canvas(target)) if target.is_shape()) && crate::inspector_2d::inspector_sprite_shape_2d::actions::finish(state, app, commit) { return true; }
     if crate::prefab_input::finish(app, state, commit) { state.canvas_controls.color_drag = None; return true; }
     if let Some((e, color)) = state.canvas_nav.focus_color.take() {

@@ -333,7 +333,7 @@ pub struct ExtractedPointLight {
     pub intensity: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SceneEnvironment {
     pub ambient_intensity: f32,
     pub ibl_intensity: f32,

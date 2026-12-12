@@ -112,6 +112,9 @@ impl EditorInputController {
         self.cancel_camera_fly();
         state.project_split.cancel();
         crate::color_picker::wheel::blur(state, app);
+        if crate::preview_lighting::finish(state, app, crate::preview_lighting::Gesture::Slider, false) {
+            self.active_drag = None;
+        }
         self.cancel_one_way_drag(state, app);
         if crate::physics_2d::has_one_way_draft(state) { crate::keyboard::finish_text_focus(state, app); }
         state.tools.frame_dbg.pixel_history.cancel_pick();

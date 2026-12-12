@@ -111,7 +111,10 @@ pub fn build_lighting_panel(tree: &mut UiTree, app: &App, state: &EditorState, w
     match state.tools.light_tab {
         LightingTab::Environment => build_env_tab(tree, content, app, state),
         LightingTab::RealtimeLights => build_realtime_lights_tab(tree, content, app, state),
-        LightingTab::PostProcessing => crate::urp_settings::build_urp_lighting_postfx_sections(tree, content, app, state),
+        LightingTab::PostProcessing => {
+            crate::preview_lighting::build_controls(tree, content, state);
+            crate::urp_settings::build_urp_lighting_postfx_sections(tree, content, app, state);
+        }
     }
     tree.add_child(body, scroll_box);
     body
@@ -146,6 +149,7 @@ fn build_env_tab(tree: &mut UiTree, body: UiNodeId, app: &App, state: &EditorSta
         let missing = kit::text_grow(tree, "SkyColorUnavailable", "No active screen camera", 11.0, pk::MUTED, FontKind::Sans);
         tree.add_child(r, missing);
     }
+    crate::preview_lighting::build_controls(tree, env, state);
     slider_row(tree, env, "Slider_LightAmbient", "Ambient Mult", state.tools.ambient_intensity, 0.0, 3.0);
 
     let mode = app.world.resource::<ExtractedScene>().debug_mode;
@@ -193,7 +197,7 @@ fn build_env_tab(tree: &mut UiTree, body: UiNodeId, app: &App, state: &EditorSta
     }
 
     let open_fog = !state.tools.light_folded.contains("LightSec_Fog");
-    component_header(tree, state, body, "LightSec_Fog", Some((ic::SPARKLES, pk::TEXT)), "Atmospheric Exponential Fog", open_fog, None);
+    component_header(tree, state, body, "LightSec_Fog", Some((ic::SPARKLES, pk::TEXT)), "Fog Preview", open_fog, None);
     if open_fog {
         let fog = section_body(tree, "LightFogBody");
         checkbox_row(tree, fog, "LightFogToggle", "Fog Enabled", state.tools.fog_enabled);

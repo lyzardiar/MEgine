@@ -862,17 +862,19 @@ impl EditorState {
             }
         }
         self.selected_asset = None;
-        self.tools.ambient_intensity = loaded.ambient_intensity;
-        self.tools.ibl_intensity = loaded.ibl_intensity;
-        self.tools.exposure_ev = loaded.exposure_ev;
-        self.tools.bloom_enabled = true;
-        self.tools.bloom_intensity = loaded.bloom_intensity;
-        self.tools.bloom_threshold = loaded.bloom_threshold;
-        self.tools.ssao_enabled = true;
-        self.tools.ssao_radius = loaded.ssao_radius;
-        self.tools.fog_enabled = loaded.fog_enabled;
-        self.tools.fog_color = loaded.fog_color;
-        self.tools.fog_density = loaded.fog_density;
+        if !crate::preview_lighting::has_project_preference(self) {
+            self.tools.ambient_intensity = loaded.ambient_intensity;
+            self.tools.ibl_intensity = loaded.ibl_intensity;
+            self.tools.exposure_ev = loaded.exposure_ev;
+            self.tools.bloom_enabled = true;
+            self.tools.bloom_intensity = loaded.bloom_intensity;
+            self.tools.bloom_threshold = loaded.bloom_threshold;
+            self.tools.ssao_enabled = true;
+            self.tools.ssao_radius = loaded.ssao_radius;
+            self.tools.fog_enabled = loaded.fog_enabled;
+            self.tools.fog_color = loaded.fog_color;
+            self.tools.fog_density = loaded.fog_density;
+        }
         self.scene_is_2d = false;
         self.scene_is_iso = false;
         self.scene_cam_fov = loaded.cam_fov;

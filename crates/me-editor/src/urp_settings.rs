@@ -54,13 +54,14 @@ pub fn build_urp_project_settings(tree: &mut UiTree, pane: UiNodeId, app: &App, 
     let hdr = kit::text(
         tree,
         "SetUrp::hdr",
-        "Universal Render Pipeline Asset (Unity URP)",
+        "Render Quality (URP Preview)",
         13.0,
         pk::HI,
         FontKind::SansSemibold,
         None,
     );
     tree.add_child(pane, hdr);
+    crate::preview_lighting::build_controls(tree, pane, state);
 
     pill_row(
         tree,
@@ -158,6 +159,10 @@ pub fn build_urp_lighting_postfx_sections(tree: &mut UiTree, body: UiNodeId, app
         slider_row(tree, sec, "Slider_IblIntensity", "IBL Reflections", state.tools.ibl_intensity, 0.0, 2.5);
         slider_row(tree, sec, "Slider_ExposureEv", "Exposure (EV)", state.tools.exposure_ev, -3.0, 3.0);
         slider_row(tree, sec, "Slider_UrpRenderScale", "Render Scale", urp.render_scale, 0.5, 2.0);
+        pill_row(tree, sec, state, "UrpPost_Upscale", "Upscaling", [
+            ("UrpUpscale_Linear", "Linear", urp.upscaling_filter == UpscalingFilter::Bilinear),
+            ("UrpUpscale_Cas", "FidelityFX CAS", urp.upscaling_filter == UpscalingFilter::FidelityFxCas),
+        ]);
         slider_row(tree, sec, "Slider_UrpCasSharp", "CAS Sharpness", urp.cas_sharpness, 0.0, 1.0);
         tree.add_child(body, sec);
     }
@@ -181,7 +186,7 @@ pub fn build_urp_lighting_postfx_sections(tree: &mut UiTree, body: UiNodeId, app
         slider_row(tree, ao, "Slider_SsaoRadius", "Radius (m)", state.tools.ssao_radius, 0.05, 1.2);
         slider_row(tree, ao, "Slider_UrpSsaoIntensity", "Intensity", urp.ssao_intensity, 0.0, 1.5);
         slider_row(tree, ao, "Slider_UrpSsaoDirect", "Direct Strength", urp.ssao_direct_lighting_strength, 0.0, 1.0);
-        let rst = kit::text_btn(tree, state, "ResetPostFxBtn", Some(ic::ROTATE_CCW), "Reset URP Ultra 4K Defaults", false, 24.0, true, false, pk::TEXT);
+        let rst = kit::text_btn(tree, state, "ResetPostFxBtn", Some(ic::ROTATE_CCW), "Reset Post FX Preview", false, 24.0, true, false, pk::TEXT);
         tree.add_child(ao, rst);
         tree.add_child(body, ao);
     }
@@ -193,18 +198,14 @@ pub fn apply_urp_slider(id: &str, t: f32, app: &mut App) -> bool {
     };
     match id {
         "Slider_UrpRenderScale" => urp.render_scale = (0.5 + t * 1.5).clamp(0.5, 2.0),
-        "Slider_UrpCasSharp" => {
-            urp.cas_sharpness = t.clamp(0.0, 1.0);
-            if urp.cas_sharpness > 0.01 {
-                urp.upscaling_filter = UpscalingFilter::FidelityFxCas;
-            }
-        }
+        "Slider_UrpCasSharp" => urp.cas_sharpness = t,
         "Slider_UrpMipBias" => urp.texture_mip_bias = -1.0 + t * 1.5,
         "Slider_UrpShadowDist" => urp.shadow_distance = 15.0 + t * 75.0,
         "Slider_UrpSsaoIntensity" => urp.ssao_intensity = t * 1.5,
         "Slider_UrpSsaoDirect" => urp.ssao_direct_lighting_strength = t.clamp(0.0, 1.0),
         _ => return false,
     }
+    crate::preview_lighting::change(state, app, |_, app| app.world.insert_resource(urp));
     true
 }
 
@@ -213,14 +214,14 @@ pub fn handle_urp_command(name: &str, state: &mut EditorState, app: &mut App) ->
         state.settings_category = crate::state::SettingsCategory::QualityUrp;
         return true;
     }
-    let Some(mut urp) = app.world.get_resource_mut::<RenderPipelineAsset>() else {
+    let Some(mut urp) = app.world.get_resource::<RenderPipelineAsset>().copied() else {
         return false;
     };
     match name {
-        "UrpTier_Low" => *urp = RenderPipelineAsset::from_tier(UrpQualityTier::Performant),
-        "UrpTier_Med" => *urp = RenderPipelineAsset::from_tier(UrpQualityTier::Balanced),
-        "UrpTier_High" => *urp = RenderPipelineAsset::from_tier(UrpQualityTier::HighFidelity),
-        "UrpTier_Ultra" => *urp = RenderPipelineAsset::from_tier(UrpQualityTier::Ultra),
+        "UrpTier_Low" => urp = RenderPipelineAsset::from_tier(UrpQualityTier::Performant),
+        "UrpTier_Med" => urp = RenderPipelineAsset::from_tier(UrpQualityTier::Balanced),
+        "UrpTier_High" => urp = RenderPipelineAsset::from_tier(UrpQualityTier::HighFidelity),
+        "UrpTier_Ultra" => urp = RenderPipelineAsset::from_tier(UrpQualityTier::Ultra),
         "UrpUpscale_Linear" => urp.upscaling_filter = UpscalingFilter::Bilinear,
         "UrpUpscale_Cas" => urp.upscaling_filter = UpscalingFilter::FidelityFxCas,
         "UrpAa_Toggle" => {

@@ -235,6 +235,7 @@ mod legacy_animation;
 mod tool_actions;
 mod tool_state;
 mod urp_settings;
+mod preview_lighting;
 mod viewport_scene;
 mod nav_actions;
 mod nav_panel;
@@ -987,6 +988,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
     })?;
     state.script_debug.enable_native_controls();
     let mut app = build_editor_app(false);
+    preview_lighting::restore(&mut state, &mut app);
     if let Err(error) = state.mixer.sync(&mut app) { state.log("WARN", error); }
     let mut runner = NativeEditorRunner {
         #[cfg(windows)]

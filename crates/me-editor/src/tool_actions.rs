@@ -24,7 +24,7 @@ use me_ecs::LocalTransform;
 pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut App) -> bool {
     if id.starts_with("Slider_Sun") && crate::inspector_actions::light3d::slider(id, t, state, app) { return true; }
     if id == crate::animator_override_layers::SLIDER { crate::animator_override_layers::set_drag_weight(state, t); return true; }
-    if crate::urp_settings::apply_urp_slider(id, t, app) {
+    if crate::preview_lighting::slider(state, app, id, t) {
         return true;
     }
     if let Some(pi) = id.strip_prefix("Slider_AnimParam_").and_then(|s| s.parse::<usize>().ok()) {
@@ -42,34 +42,6 @@ pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut Ap
     }
 
     match id {
-        "Slider_LightAmbient" => {
-            state.tools.ambient_intensity = t * 3.0;
-            true
-        }
-        "Slider_FogDensity" => {
-            state.tools.fog_density = t * 0.15;
-            true
-        }
-        "Slider_IblIntensity" => {
-            state.tools.ibl_intensity = t * 2.5;
-            true
-        }
-        "Slider_ExposureEv" => {
-            state.tools.exposure_ev = -3.0 + t * 6.0;
-            true
-        }
-        "Slider_BloomIntensity" => {
-            state.tools.bloom_intensity = t * 1.5;
-            true
-        }
-        "Slider_BloomThreshold" => {
-            state.tools.bloom_threshold = 0.4 + t * 2.6;
-            true
-        }
-        "Slider_SsaoRadius" => {
-            state.tools.ssao_radius = 0.05 + t * 1.15;
-            true
-        }
         "Slider_TimeScale" => {
             state.time_scale = t * 2.0;
             true
@@ -125,7 +97,8 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         state.tools.tl_selected_key = Some(SelectedKeyframe { track, index });
         return true;
     }
-    if crate::urp_settings::handle_urp_command(name, state, app)
+    if crate::preview_lighting::command(state, app, name)
+        || crate::urp_settings::handle_urp_command(name, state, app)
         || handle_animator_dynamic_command(name, state, app)
     {
         return true;
@@ -218,20 +191,6 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         "LightTab_Env" => { state.tools.light_tab = LightingTab::Environment; state.tools.light_scroll.set(0.0); }
         "LightTab_Real" => { state.tools.light_tab = LightingTab::RealtimeLights; state.tools.light_scroll.set(0.0); }
         "LightTab_Post" => { state.tools.light_tab = LightingTab::PostProcessing; state.tools.light_scroll.set(0.0); }
-        "LightFogToggle" => state.tools.fog_enabled = !state.tools.fog_enabled,
-        "LightBloomToggle" => state.tools.bloom_enabled = !state.tools.bloom_enabled,
-        "LightSsaoToggle" => state.tools.ssao_enabled = !state.tools.ssao_enabled,
-        "ResetPostFxBtn" => {
-            app.world.insert_resource(me_render::RenderPipelineAsset::default());
-            let env = me_render::SceneEnvironment::default();
-            state.tools.ibl_intensity = env.ibl_intensity;
-            state.tools.exposure_ev = env.exposure_ev;
-            state.tools.bloom_enabled = env.bloom_enabled;
-            state.tools.bloom_intensity = env.bloom_intensity;
-            state.tools.bloom_threshold = env.bloom_threshold;
-            state.tools.ssao_enabled = env.ssao_enabled;
-            state.tools.ssao_radius = env.ssao_radius;
-        }
         "OpenColor_Sun" => {
             if let Some(sun) = find_sun_entity(app) {
                 state.color_target = Some(ColorTarget::SunColor(sun));

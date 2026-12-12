@@ -283,6 +283,13 @@ impl EditorInputController {
             self.active_drag = None;
             return;
         }
+        if pressed && code == Some(KeyCode::Escape)
+            && crate::preview_lighting::finish(state, app, crate::preview_lighting::Gesture::Slider, false)
+        {
+            self.active_drag = None;
+            self.editor_shortcut_keys.insert(KeyCode::Escape);
+            return;
+        }
         if pressed && code == Some(KeyCode::Escape) && crate::animator_override_layers::cancel_drag(state) {
             self.active_drag = None;
             return;

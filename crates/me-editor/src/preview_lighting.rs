@@ -1,0 +1,255 @@
+use std::{collections::VecDeque, fs, io::{self, Read}};
+
+use me_app::App;
+use me_render::{RenderPipelineAsset, SceneEnvironment};
+use me_ui::{UiNodeId, UiTree};
+use serde::{Deserialize, Serialize};
+
+use crate::{kit, state::EditorState, theme_ext::pk};
+
+const FILE: &str = "Library/EditorLayouts/render-preview.ron";
+const MAX_BYTES: u64 = 16 * 1024;
+const HISTORY_LIMIT: usize = 64;
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+struct Snapshot {
+    environment: SceneEnvironment,
+    fog_alpha: f32,
+    pipeline: RenderPipelineAsset,
+}
+
+impl Snapshot {
+    fn capture(state: &EditorState, app: &App) -> Self {
+        let tools = &state.tools;
+        let [r, g, b, fog_alpha] = tools.fog_color;
+        Self {
+            environment: SceneEnvironment {
+                ambient_intensity: tools.ambient_intensity,
+                ibl_intensity: tools.ibl_intensity,
+                fog_enabled: tools.fog_enabled,
+                fog_color: [r, g, b],
+                fog_density: tools.fog_density,
+                exposure_ev: tools.exposure_ev,
+                bloom_enabled: tools.bloom_enabled,
+                bloom_intensity: tools.bloom_intensity,
+                bloom_threshold: tools.bloom_threshold,
+                ssao_enabled: tools.ssao_enabled,
+                ssao_radius: tools.ssao_radius,
+            },
+            fog_alpha,
+            pipeline: app.world.get_resource::<RenderPipelineAsset>().copied().unwrap_or_default(),
+        }
+    }
+
+    fn install(self, state: &mut EditorState, app: &mut App) {
+        let env = self.environment;
+        let tools = &mut state.tools;
+        tools.ambient_intensity = env.ambient_intensity;
+        tools.ibl_intensity = env.ibl_intensity;
+        tools.fog_enabled = env.fog_enabled;
+        let [r, g, b] = env.fog_color;
+        tools.fog_color = [r, g, b, self.fog_alpha];
+        tools.fog_density = env.fog_density;
+        tools.exposure_ev = env.exposure_ev;
+        tools.bloom_enabled = env.bloom_enabled;
+        tools.bloom_intensity = env.bloom_intensity;
+        tools.bloom_threshold = env.bloom_threshold;
+        tools.ssao_enabled = env.ssao_enabled;
+        tools.ssao_radius = env.ssao_radius;
+        app.world.insert_resource(self.pipeline);
+    }
+
+    fn is_valid(self) -> bool {
+        let env = self.environment;
+        let urp = self.pipeline;
+        let valid_fields = [
+            (env.ambient_intensity, 0.0, 8.0),
+            (env.ibl_intensity, 0.0, 8.0),
+            (env.fog_density, 0.0, 1.0),
+            (env.exposure_ev, -12.0, 12.0),
+            (env.bloom_intensity, 0.0, 8.0),
+            (env.bloom_threshold, 0.0, 16.0),
+            (env.ssao_radius, 0.0, 8.0),
+            (urp.render_scale, 0.5, 2.0),
+            (urp.cas_sharpness, 0.0, 1.0),
+            (urp.texture_mip_bias, -1.0, 0.5),
+            (urp.shadow_distance, 1.0, 128.0),
+            (urp.shadow_softness, 0.0, 1.0),
+            (urp.ssao_intensity, 0.0, 1.5),
+            (urp.ssao_direct_lighting_strength, 0.0, 1.0),
+        ];
+        valid_fields.into_iter().all(|(value, min, max)| (min..=max).contains(&value))
+            && env.fog_color.into_iter().chain([self.fog_alpha]).all(|c| (0.0..=1.0).contains(&c))
+            && (64..=2048).contains(&urp.max_texture_size)
+    }
+}
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum Gesture { Slider, FogColor }
+
+#[derive(Default)]
+pub(crate) struct History {
+    enabled: bool,
+    has_preference: bool,
+    pending: Option<(Gesture, Snapshot)>,
+    undo: VecDeque<(Snapshot, Snapshot)>,
+    redo: Vec<(Snapshot, Snapshot)>,
+}
+
+pub(crate) fn restore(state: &mut EditorState, app: &mut App) {
+    state.preview_lighting = History { enabled: true, ..Default::default() };
+    let path = state.project_root.join(FILE);
+    let result = (|| -> io::Result<Snapshot> {
+        let mut data = Vec::new();
+        fs::File::open(path)?.take(MAX_BYTES + 1).read_to_end(&mut data)?;
+        if data.len() as u64 > MAX_BYTES {
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "file is too large"));
+        }
+        ron::de::from_bytes::<Snapshot>(&data).map_err(io::Error::other)
+    })();
+    match result {
+        Ok(settings) if settings.is_valid() => {
+            settings.install(state, app);
+            state.preview_lighting.has_preference = true;
+        }
+        Ok(_) => state.log("WARN", "Ignored out-of-range render preview settings"),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => state.log("WARN", format!("Could not restore render preview settings: {error}")),
+    }
+}
+
+pub(crate) fn has_project_preference(state: &EditorState) -> bool { state.preview_lighting.has_preference }
+
+fn save(state: &mut EditorState, settings: Snapshot) {
+    if !state.preview_lighting.enabled { return; }
+    state.preview_lighting.has_preference = true;
+    let path = state.project_root.join(FILE);
+    let result = (|| -> io::Result<()> {
+        let text = ron::to_string(&settings).map_err(io::Error::other)?;
+        fs::create_dir_all(path.parent().expect("preview settings directory"))?;
+        crate::scene_document::atomic_write(&path, text.as_bytes())
+    })();
+    if let Err(error) = result {
+        state.status_message = "Could not save render preview settings".into();
+        state.log("WARN", format!("Could not save render preview settings: {error}"));
+    }
+}
+
+fn record(state: &mut EditorState, app: &App, before: Snapshot) {
+    let after = Snapshot::capture(state, app);
+    if before == after { return; }
+    let history = &mut state.preview_lighting;
+    if history.undo.len() == HISTORY_LIMIT { history.undo.pop_front(); }
+    history.undo.push_back((before, after));
+    history.redo.clear();
+    save(state, after);
+}
+
+pub(crate) fn change(state: &mut EditorState, app: &mut App, apply: impl FnOnce(&mut EditorState, &mut App)) {
+    let before = state.preview_lighting.pending.is_none().then(|| Snapshot::capture(state, app));
+    apply(state, app);
+    if let Some(before) = before { record(state, app, before); }
+}
+
+pub(crate) fn begin(state: &mut EditorState, app: &App, gesture: Gesture) {
+    state.preview_lighting.pending = Some((gesture, Snapshot::capture(state, app)));
+}
+
+pub(crate) fn finish(state: &mut EditorState, app: &mut App, gesture: Gesture, commit: bool) -> bool {
+    let Some((kind, before)) = state.preview_lighting.pending else { return false; };
+    if gesture != kind { return false; }
+    state.preview_lighting.pending = None;
+    if commit { record(state, app, before); }
+    else { before.install(state, app); }
+    true
+}
+
+pub(crate) fn is_slider(id: &str) -> bool {
+    matches!(id,
+        "Slider_LightAmbient" | "Slider_FogDensity" | "Slider_IblIntensity" | "Slider_ExposureEv"
+        | "Slider_BloomIntensity" | "Slider_BloomThreshold" | "Slider_SsaoRadius"
+        | "Slider_UrpRenderScale" | "Slider_UrpCasSharp" | "Slider_UrpMipBias"
+        | "Slider_UrpShadowDist" | "Slider_UrpSsaoIntensity" | "Slider_UrpSsaoDirect")
+}
+
+pub(crate) fn slider(state: &mut EditorState, app: &mut App, id: &str, t: f32) -> bool {
+    if !is_slider(id) { return false; }
+    if !t.is_finite() { return true; }
+    let t = t.clamp(0.0, 1.0);
+    change(state, app, |state, app| match id {
+        "Slider_LightAmbient" => state.tools.ambient_intensity = t * 3.0,
+        "Slider_FogDensity" => state.tools.fog_density = t * 0.15,
+        "Slider_IblIntensity" => state.tools.ibl_intensity = t * 2.5,
+        "Slider_ExposureEv" => state.tools.exposure_ev = -3.0 + t * 6.0,
+        "Slider_BloomIntensity" => state.tools.bloom_intensity = t * 1.5,
+        "Slider_BloomThreshold" => state.tools.bloom_threshold = 0.4 + t * 2.6,
+        "Slider_SsaoRadius" => state.tools.ssao_radius = 0.05 + t * 1.15,
+        _ => { crate::urp_settings::apply_urp_slider(id, t, app); }
+    });
+    true
+}
+
+pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str) -> bool {
+    match id {
+        "RenderPreviewUndo" => {
+            if let Some(entry) = state.preview_lighting.undo.pop_back() {
+                state.preview_lighting.redo.push(entry);
+                entry.0.install(state, app);
+                save(state, entry.0);
+            }
+        }
+        "RenderPreviewRedo" => {
+            if let Some(entry) = state.preview_lighting.redo.pop() {
+                state.preview_lighting.undo.push_back(entry);
+                entry.1.install(state, app);
+                save(state, entry.1);
+            }
+        }
+        "LightFogToggle" => change(state, app, |state, _| state.tools.fog_enabled = !state.tools.fog_enabled),
+        "LightBloomToggle" => change(state, app, |state, _| state.tools.bloom_enabled = !state.tools.bloom_enabled),
+        "LightSsaoToggle" => change(state, app, |state, _| state.tools.ssao_enabled = !state.tools.ssao_enabled),
+        "ResetPostFxBtn" => change(state, app, |state, app| {
+            let default = RenderPipelineAsset::default();
+            if let Some(mut urp) = app.world.get_resource_mut::<RenderPipelineAsset>() {
+                urp.tonemap_mode = default.tonemap_mode;
+                urp.render_scale = default.render_scale;
+                urp.cas_sharpness = default.cas_sharpness;
+                urp.upscaling_filter = default.upscaling_filter;
+                urp.ssao_full_resolution = default.ssao_full_resolution;
+                urp.ssao_intensity = default.ssao_intensity;
+                urp.ssao_direct_lighting_strength = default.ssao_direct_lighting_strength;
+            }
+            let env = SceneEnvironment::default();
+            state.tools.ibl_intensity = env.ibl_intensity;
+            state.tools.exposure_ev = env.exposure_ev;
+            state.tools.bloom_enabled = env.bloom_enabled;
+            state.tools.bloom_intensity = env.bloom_intensity;
+            state.tools.bloom_threshold = env.bloom_threshold;
+            state.tools.ssao_enabled = env.ssao_enabled;
+            state.tools.ssao_radius = env.ssao_radius;
+        }),
+        _ => return false,
+    }
+    true
+}
+
+pub(crate) fn build_controls(tree: &mut UiTree, parent: UiNodeId, state: &EditorState) {
+    let text = kit::text(tree, "RenderPreviewScope", "Editor preview · Local to this project", 11.0, pk::MUTED, me_ui::FontKind::Sans, None);
+    tree.add_child(parent, text);
+    let row = kit::row(tree, "RenderPreviewHistory", 24.0, 5.0, [0.0, 0.0]);
+    for (id, label, enabled) in [
+        ("RenderPreviewUndo", "Undo Preview", !state.preview_lighting.undo.is_empty()),
+        ("RenderPreviewRedo", "Redo Preview", !state.preview_lighting.redo.is_empty()),
+    ] {
+        let button = kit::text_btn(tree, state, id, None, label, false, 22.0, true, false, if enabled { pk::TEXT } else { pk::MUTED });
+        if !enabled {
+            let style = tree.get(button).expect("preview history button").style;
+            tree.set_style(button, me_ui::UiStyle { hit_test_transparent: true, ..style });
+        }
+        tree.add_child(row, button);
+    }
+    tree.add_child(parent, row);
+}
+
+#[cfg(test)]
+mod tests;

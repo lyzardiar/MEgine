@@ -388,6 +388,12 @@ impl EditorInputController {
         }
         if crate::external_project_ui::pointer(tree, self.cursor_px, button, btn_state, state, app) { return; }
         if crate::inspector_2d::sprite_browser::pointer(tree, self.cursor_px, button, btn_state, state, app) { return; }
+        if button == MouseButton::Left && btn_state == ElementState::Released
+            && crate::preview_lighting::finish(state, app, crate::preview_lighting::Gesture::Slider, true)
+        {
+            self.active_drag = None;
+            return;
+        }
         if crate::color_picker::wheel::pointer(tree, self.cursor_px, button, btn_state, self.modifiers.control_key(), state, app) { return; }
         if state.open_menu == OpenMenu::AddComponent && button == MouseButton::Left
             && crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1],
@@ -946,7 +952,11 @@ impl EditorInputController {
         }
         if (button == MouseButton::Left && self.begin_mixer_fader(&name, rect, state, app)) || self.begin_canvas_field(&name, rect, state, app) { return; }
         if name.starts_with("Slider_") && name != "Slider_SliderValue" {
-            crate::prefab_input::begin(state, app);
+            if crate::preview_lighting::is_slider(&name) {
+                crate::preview_lighting::begin(state, app, crate::preview_lighting::Gesture::Slider);
+            } else {
+                crate::prefab_input::begin(state, app);
+            }
             let t = ((self.cursor_px[0] - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0);
             if name.starts_with("Slider_Anim") && name != crate::animator_override_layers::SLIDER { crate::inspector_anim2d::begin_controller_drag(state, app); }
             if matches!(name.as_str(), "Slider_TlScrub" | "Slider_TlClipDur") { state.focus_panel = FocusPanel::Timeline; }
