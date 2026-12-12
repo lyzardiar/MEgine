@@ -45,3 +45,40 @@ Get-Content "$out/audio-mixer-compressor-editor.json" -Raw | ConvertFrom-Json
 - `tmp/docs-artifacts/task_0f9cc4cc/editor.exit`（`0`）、`editor.log`、`editor.stderr.log`。Vulkan 离屏运行，stderr 为空。日志含系统字体加载告警及无文件夹具的旧 Weapons 引用回落到 Master；专项断言通过。
 - `tmp/docs-artifacts/task_0f9cc4cc/replay/audio-mixer-compressor-editor.json` SHA-256 `7dd00c3b466c77441ffa851c2d07a8e7e7e6c0f0437e5a9e5a32cafa8b9be819`。包含六用例、保存 v5、恢复历史和所有帧的相对路径。
 - `tmp/docs-artifacts/task_0f9cc4cc/replay/cmp-u-frames/` 包含 `compressor-{mixer,settings}-{560,300,200}.png`、`{mixer,settings}-200-error.png`、`play.png`、`read-only.png`。视觉抽检使用共享 `tmp/docs-artifacts/task_f1ad6e6e/d7b2d47/mixer/cmp-u-frames/` 的 `compressor-settings-200.png`（443 × 700）及 `mixer-200-error.png`（1000 × 475）。
+
+## 修复后复验记录
+
+### 候选核对
+
+修复 `0fb0cc7238e8aff8b7831b18952d015481ffb240` 已合入 `rewrite/v2` 的 `2a4010d360bddd15b9852c9024b2475c913c46d2`。`git merge-base --is-ancestor 0fb0cc7 2a4010d` 退出 `0`。修复涉及压缩器控件、键盘路由、数字草稿和离屏探针，详见 [程序交付记录](task_2da6f9be.md)。任务基线与合入提交的四个相关 Editor 源文件、夹具和锁文件逐项比对，`git diff --exit-code` 退出 `0`。
+
+共享 Release 和 Debug 目录共检查 53 份 `candidate.json`，构建提交或候选提交包含修复的清单为 0。最新冻结 Release `47a5e696f059f7d2efeddb3e4e511536b0864a3f` 的二进制构建提交为 `e0fb06ed4359c07961c891f54391117e8548245c`。`git merge-base --is-ancestor 0fb0cc7 e0fb06e` 退出 `1`。实测 Editor SHA-256 `2ace7bf08094554e9697087472cc27b171358a55ac1cf4bc53fa8042773ab5ac` 与该候选清单一致。首轮 `d7b2d47` 回执 SHA-256 复核一致，原退出码仍为 `0`。
+
+对四个修复文件分别执行 `rustfmt --edition 2024 --emit stdout crates/me-editor/src/<文件名>`，四项语法解析均退出 `0`。源码夹具长度为 39，按 `f32` 表示约为 `-1.00000004e-36`，非零。候选核对日志 `tmp/docs-artifacts/task_0f9cc4cc/retest-candidate-audit.json` 的 SHA-256 为 `0fa167ffbf239e2568d42d9c7abc0aaf22aa8d8adec1d8a7ba8a8b9695d1fa0b`。
+
+### 返工验收状态
+
+| 判据 | 冻结 `d7b2d47` | 含修复候选 |
+| --- | --- | --- |
+| CMP-U01 添加与分组 | 默认值、组隔离和 Master 锁定通过。 | 沿用首轮证据。 |
+| CMP-U02 参数编辑 | 常用精度、端点、错误草稿及键步进通过。 | 39 字符输入和非零作者／音频值尚未运行。 |
+| CMP-U03 旁路、移除、撤销 | 旁路、移除、重加和历史通过。 | 长值撤销及运行态对账尚未运行。 |
+| CMP-U04 保存重开 | v4 转 v5 后四值和旁路重开通过。 | 39 字符对应非零值保存重开尚未运行。 |
+| CMP-U05 Play | 临时值与 Stop 恢复通过。 | 沿用首轮证据。 |
+| CMP-U06 两入口窄栏键盘 | 三档布局和 200 px 双向 Tab 通过。 | 两入口 200 px 逐键输入、粘贴、左右键、Home／End 光标跟随及单位显示尚未运行。 |
+
+修复后 Editor 进程未启动，退出码为空，尚无修复后报告和离屏帧。共享验证单需提供 **Windows x64 MSVC Release、默认特性、构建提交包含 `0fb0cc7`、具备压缩器专项离屏入口** 的冻结 `me-editor.exe`，附候选和实际构建提交、清单路径、二进制 SHA-256。建议以已合入的 `2a4010d` 或其后继主干为源。
+
+收到共享清单后，在托管任务工作树根目录通过以下命令复跑。将 `$candidate` 设为共享清单所在目录。
+
+```powershell
+Get-FileHash "$candidate/candidate.json", "$candidate/me-editor.exe" -Algorithm SHA256
+$base = 'tmp/docs-artifacts/task_0f9cc4cc'
+$out = "$base/retest-long-number"
+New-Item -ItemType Directory -Force $base | Out-Null
+$p = Start-Process -FilePath "$candidate/me-editor.exe" -ArgumentList @('--nographics', '--verify-audio-mixer', $out, '--audio-mixer-compressor-only', '--capture-audio-mixer-frames') -WindowStyle Hidden -RedirectStandardOutput "$base/retest-editor.log" -RedirectStandardError "$base/retest-editor.stderr.log" -PassThru -Wait
+$p.ExitCode | Set-Content "$base/retest-editor.exit"
+Get-Content "$out/audio-mixer-compressor-editor.json" -Raw
+```
+
+判定要求为退出 `0`、`passed=true`、`long_threshold.characters=39`、`threshold_db` 非零、`undo_and_reopen=true`，并抽检 `retest-long-number/cmp-u-frames/{mixer,settings}-200-long-threshold.png` 的末端光标及 `dBFS`。复跑证据使用新目录，首轮 `replay/` 保留。
