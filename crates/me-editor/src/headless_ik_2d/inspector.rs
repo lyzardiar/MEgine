@@ -42,6 +42,10 @@ pub(super) fn create(ed: &mut Verification, evidence: &Evidence) -> VerifyResult
     evidence.click_visible(ed, ADD)?;
     ensure(history(ed) == before, "duplicate Add Component wrote a transaction")?;
     key(ed, KeyCode::Escape, PLAIN);
+    ensure(ed.state.open_menu == crate::state::OpenMenu::AddComponent && ed.state.submenu_id.is_none(),
+        "Escape did not return from Rendering 2D to the Add Component root")?;
+    key(ed, KeyCode::Escape, PLAIN);
+    ensure(ed.state.open_menu == crate::state::OpenMenu::None, "Escape did not dismiss Add Component")?;
     expand_ik(ed)?;
     evidence.click(ed, "Btn_IkAddSpriteSkin2D")?;
     inspect(ed, "Slot_Skin2dRig")?;

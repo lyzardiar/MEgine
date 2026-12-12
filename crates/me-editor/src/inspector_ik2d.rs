@@ -247,8 +247,12 @@ fn draw_chain(ui: &mut Panel<'_>, parent: UiNodeId, world: &World, host: Entity,
     ui.button(first, &id("Fold_IkChain"), if collapsed { "▸" } else { "▾" }, 20.0, true);
     ui.button(first, &id("Chk_IkChainEnabled"), if chain.enabled { "✓" } else { "□" }, 20.0, edit);
     let index_caption = format!("#{index}");
-    ui.label(first, &id("Lbl_IkOrder"), &index_caption, pk::MUTED, 18.0);
-    let name_width = if tiny { width - 62.0 } else if wide { width - 193.0 } else { width - 144.0 };
+    let order_width = kit::measure(&index_caption, 11.0, FontKind::Sans).ceil() + 2.0;
+    ui.label(first, &id("Lbl_IkOrder"), &index_caption, pk::MUTED, order_width);
+    // Fold and Enabled take 20 px each. Every extra item adds a 4 px row gap.
+    let order_buttons = if tiny { 0.0 } else { 3.0 * (22.0 + 4.0) };
+    let weight_label = if wide { 45.0 + 4.0 } else { 0.0 };
+    let name_width = width - 2.0 * 20.0 - 3.0 * 4.0 - order_width - order_buttons - weight_label;
     ui.field(first, &id("Input_IkChainName"), &fit(&chain.name, name_width - 7.0), name_width, edit);
     let controls = if tiny { ui.row(card, &id("Row_IkOrder"), width) } else { first };
     if tiny || wide { ui.label(controls, &id("Lbl_IkWeightHead"), &format!("w_eff {effective:.2}"), pk::MUTED, if tiny { width - 78.0 } else { 45.0 }); }

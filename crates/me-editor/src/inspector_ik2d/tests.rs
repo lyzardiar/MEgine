@@ -99,6 +99,24 @@ fn sprite_ik_inspector_authoring_and_compact_geometry() {
     invoke(&mut app, &mut state, "Btn_IkChainDelete_2");
     invoke(&mut app, &mut state, "Btn_IkAddChain");
     assert_eq!(app.world.get::<SpriteIk2D>(host).unwrap().solvers.iter().map(|chain| chain.id).collect::<Vec<_>>(), [1, 3]);
+
+    let mut manager = app.world.get_mut::<SpriteIk2D>(host).unwrap();
+    let prototype = manager.solvers[0].clone();
+    manager.solvers = (1..=16).map(|id| TwoBoneIkChain2D { id, ..prototype.clone() }).collect();
+    manager.next_solver_id = 17;
+    app.world.init_resource::<UiState>();
+    app.world.resource_mut::<UiState>().folded.extend((1..=16).map(|id| (host, id)));
+    for width in [200.0, 239.0, 240.0, 319.0, 320.0] {
+        let tree = layout(&app, &state, host, width);
+        for (id, caption) in [(1, "#0"), (16, "#15")] {
+            let rect = |name: &str| crate::workspace::find_rect(&tree, name).unwrap();
+            let label = rect(&format!("Lbl_IkOrder_{id}::lbl"));
+            let name = rect(&format!("Input_IkChainName_{id}"));
+            let row = rect(&format!("Row_IkHead_{id}"));
+            assert!(label.width + 0.5 >= kit::measure(caption, 11.0, FontKind::Sans), "{width}: clipped {caption}");
+            assert!(label.x + label.width <= name.x && name.width >= 20.0 && name.x + name.width <= row.x + row.width + 0.5);
+        }
+    }
 }
 
 #[test]
