@@ -13,8 +13,10 @@ fn fixture() -> (Probe, me_project::StagingDir, std::path::PathBuf, usize) {
         me_asset::AssetMeta::for_path(&p.state.rel_path(&file), me_asset::ImporterKind::TextureColor).write(&file).unwrap();
     }
     p.state.refresh_assets();
-    let path = p.state.assets_root.join("纹理24/shared.png");
-    let index = p.state.asset_index.iter().position(|e| e.path == path).unwrap();
+    // The index walks a stack of subdirectories. Use the last actual match
+    // regardless of traversal order, so the legacy twelve-item menu cannot reach it.
+    let index = p.state.asset_index.iter().rposition(|e| e.name == "shared.png").unwrap();
+    let path = p.state.asset_index[index].path.clone();
     assert!(p.state.asset_index[..index].iter().filter(|e| !e.is_dir).count() > 12);
     let relative = p.state.rel_path(&path);
     p.state.custom_textures = vec![(relative.clone(), 17, false), (relative, 9, true)];
@@ -26,7 +28,9 @@ fn mesh(p: &Probe) -> MeshRenderer { *p.app.world.get(p.entity).unwrap() }
 fn search(p: &mut Probe, normal: bool) {
     p.click(if normal { "NormalTexPickBtn" } else { "AlbedoTexPickBtn" });
     assert!(crate::inspector_2d::sprite_browser::active(&p.state));
-    p.key(KeyCode::KeyT, ModifiersState::empty(), Some("纹理24/SHARED"));
+    let query = p.state.custom_textures[0].0.trim_start_matches("assets/").to_uppercase();
+    assert!(query.contains("纹理") && query.ends_with("/SHARED.PNG"));
+    p.key(KeyCode::KeyT, ModifiersState::empty(), Some(&query));
 }
 
 fn hit(p: &mut Probe, id: &str) {
@@ -46,7 +50,7 @@ fn texture_browser_base_normal_same_filename_scene_clear_and_undo() {
     let WidgetKind::ViewportSlot { view_id, title } = &thumb.kind else { panic!("missing preview") };
     assert_eq!(*view_id, crate::project_panel::thumbnails::picker_id(0));
     assert_eq!(Path::new(title), path);
-    assert_eq!(node(&tree, &id).accessible_label.as_deref(), Some("assets/纹理24/shared.png"));
+    assert_eq!(node(&tree, &id).accessible_label.as_deref(), Some(p.state.custom_textures[0].0.as_str()));
     p.click_point(&tree, center(rect(&tree, &id)), &id);
     assert_eq!(mesh(&p).albedo_tex, 17);
     assert_eq!(mesh(&p).normal_tex, before.normal_tex);
