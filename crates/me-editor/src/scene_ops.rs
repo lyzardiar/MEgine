@@ -589,7 +589,7 @@ impl EditorState {
                 match kind {
                     "dir_light" => { entity.insert(DirectionalLight::default()); }
                     "camera" => { entity.insert(Camera3D { active: false, ..Default::default() }); }
-                    "audio_source" => { entity.insert(AudioSource { clip_id: "chime".into(), ..Default::default() }); }
+                    "audio_source" => { entity.insert(AudioSource { clip: me_audio::AudioClipRef::BuiltIn("chime".into()), ..Default::default() }); }
                     "audio_listener" => { entity.insert(AudioListener::default()); }
                     "physics_box" => {
                         let (mesh_id, base_color, metallic, roughness, shading_model) = mesh.expect("physics box mesh");

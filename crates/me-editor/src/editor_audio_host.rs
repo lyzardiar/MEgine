@@ -83,7 +83,7 @@ fn clip_ref(source: &AudioSource) -> AudioClipRef {
     else { source.clip.clone() }
 }
 
-fn project_source(source: &AudioSource) -> Source {
+pub(super) fn project_source(source: &AudioSource) -> Source {
     let clip = match clip_ref(source) {
         AudioClipRef::Asset { guid, path } => Clip::Asset { guid, path },
         AudioClipRef::BuiltIn(name) if name == "chime" => Clip::BuiltIn("chime"),

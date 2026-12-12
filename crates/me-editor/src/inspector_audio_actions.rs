@@ -16,9 +16,7 @@ pub(super) use distance::{effective_range, valid_distance};
 
 pub(crate) fn source(app: &App, entity: Entity) -> Option<Source> {
     if let Some(host) = host(app) { return host.source(app, entity); }
-    let old = app.world.get::<me_audio::AudioSource>(entity)?;
-    let clip = match old.clip_id.as_str() { "chime" => Clip::BuiltIn("chime"), "beep" => Clip::BuiltIn("beep"), _ => Clip::None };
-    Some(Source { clip, volume: old.volume, pitch: old.pitch as f32, spatial: old.spatial, min: old.min_distance, max: old.max_distance, ..Source::default() })
+    app.world.get::<me_audio::AudioSource>(entity).map(super::production::project_source)
 }
 
 pub(crate) fn select(state: &mut EditorState, app: &mut App, entity: Option<Entity>, panel: FocusPanel) {

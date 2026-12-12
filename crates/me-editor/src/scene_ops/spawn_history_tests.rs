@@ -8,7 +8,12 @@ fn check_components(app: &App, entity: Entity, kind: &str) {
     match kind {
         "camera" => assert!(!world.get::<Camera3D>(entity).unwrap().active),
         "dir_light" => assert!(world.get::<DirectionalLight>(entity).is_some()),
-        "audio_source" => assert_eq!(world.get::<AudioSource>(entity).unwrap().clip_id, "chime"),
+        "audio_source" => {
+            let source = world.get::<AudioSource>(entity).unwrap();
+            assert_eq!(source.clip, me_audio::AudioClipRef::BuiltIn("chime".into()));
+            assert!(source.clip_id.is_empty());
+            assert_eq!(audio::actions::source(app, entity).unwrap().clip, audio::Clip::BuiltIn("chime"));
+        }
         "audio_listener" => assert!(world.get::<AudioListener>(entity).unwrap().enabled),
         "physics_box" => {
             assert!(world.get::<RigidBody3D>(entity).is_some());
