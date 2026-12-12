@@ -317,7 +317,7 @@ pub(crate) fn build(
         tree.add_child(action, button);
     }
     tree.add_child(panel, action);
-    crate::inspector_components::attach_static_asset_preview(tree, panel, path, width - 24.0, height);
+    crate::inspector_components::static_preview::attach(tree, panel, state, path, width - 24.0, height - 114.0);
     panel
 }
 

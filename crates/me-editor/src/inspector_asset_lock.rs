@@ -1,4 +1,4 @@
-use crate::inspector_components::attach_static_asset_preview;
+use crate::inspector_components::static_preview;
 use crate::state::{EditorState, FocusPanel};
 use crate::{kit, theme_ext::pk};
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
@@ -131,7 +131,7 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, asset: &LockedAsset,
             let meta = crate::inspector_skinned_3d::metadata(state, path);
             crate::mesh_inspector::attach_dual_preview_drawer(tree, outer, state, meta.as_ref(), true, w);
         } else if crate::project_panel::thumbnails::supports_inspector(path) {
-            attach_static_asset_preview(tree, outer, path, w, h);
+            static_preview::attach(tree, outer, state, path, w, h - 92.0);
         }
     }
     outer
@@ -183,6 +183,7 @@ mod tests {
             assert!(has(&tree, "LockedAssetInspector"));
             assert!(!has(&tree, "AssetOpenSelectedBtn"));
             assert!(!has(&tree, "InspActiveToggle"));
+            assert!(has(&tree, crate::inspector_components::static_preview::GRIP));
             assert!(tree.iter().any(|(_, node)| matches!(&node.kind,
                 WidgetKind::ViewportSlot { title, .. } if Path::new(title) == material)));
         }

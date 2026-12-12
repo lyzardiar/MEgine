@@ -32,6 +32,7 @@ impl Layout {
 }
 
 pub(super) struct Cell<'a> {
+    pub inspector: bool,
     pub source: &'a Source,
     pub rect: UiRect,
     pub scissor: [u32; 4],
@@ -44,7 +45,17 @@ impl Cell<'_> {
     fn instance(&self, size: [u32; 2], origin: [u32; 2], extent: [u32; 2]) -> Instance {
         let [x, y, w, h] = self.scissor.map(|v| v as f32);
         let [sx, sy] = size.map(|v| 2.0 / v as f32);
-        let rect = self.rect;
+        let mut rect = self.rect;
+        if self.inspector {
+            // The shader expects a square UV frame. Fit the actual thumbnail to the
+            // rectangular Inspector first; its scissor still belongs to the original viewport.
+            let fit = (rect.width / extent[0] as f32).min(rect.height / extent[1] as f32);
+            let square = fit * extent[0].max(extent[1]) as f32;
+            rect.x += (rect.width - square) * 0.5;
+            rect.y += (rect.height - square) * 0.5;
+            rect.width = square;
+            rect.height = square;
+        }
         [
             [x * sx - 1.0, 1.0 - y * sy, w * sx, -h * sy],
             [(x - rect.x) / rect.width, (y - rect.y) / rect.height, w / rect.width, h / rect.height],
@@ -257,6 +268,7 @@ fn atlas_budget_and_clipped_uvs() {
         eprintln!("Project atlas visible={count} edge={} rgba_bytes={bytes}", layout.edge);
     }
     let clipped = Cell {
+        inspector: false,
         source: &Source { path: "a.png".into(), crop: None },
         rect: UiRect { x: 0.0, y: 8.0, width: 64.0, height: 64.0 },
         scissor: [0, 8, 64, 16],
@@ -265,4 +277,14 @@ fn atlas_budget_and_clipped_uvs() {
     let data = clipped.instance([800, 500], [3, 4], [40, 10]);
     assert_eq!(data[1], [0.0, 0.0, 1.0, 0.25]);
     assert_eq!(data[2], [3.0, 4.0, 40.0, 10.0]);
+}
+#[cfg(test)]
+#[test]
+fn asset_preview_drawer_aspect_fit_uses_available_width_and_keeps_portraits_square_pixelled() {
+    let source = Source { path: "asset.mat.ron".into(), crop: None };
+    let cell = Cell { source: &source, inspector: true, floating: false,
+        rect: UiRect { x: 0.0, y: 0.0, width: 400.0, height: 200.0 }, scissor: [0, 0, 400, 200] };
+    // The shader samples a centered image inside these square UVs. A 2:1 source spans the whole frame.
+    assert_eq!(cell.instance([400, 200], [0, 0], [160, 80])[1], [0.0, 0.25, 1.0, 0.5]);
+    assert_eq!(cell.instance([400, 200], [0, 0], [80, 160])[1], [-0.5, 0.0, 2.0, 1.0]);
 }

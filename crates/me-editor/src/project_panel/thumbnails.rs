@@ -30,11 +30,11 @@ pub(crate) fn supports_inspector(path: &Path) -> bool {
         || super::material_previews::supports(path) || super::document_previews::supports(path)
 }
 
-pub(crate) fn attach_inspector(tree: &mut UiTree, parent: UiNodeId, path: &Path, size: f32) {
+pub(crate) fn attach_inspector(tree: &mut UiTree, parent: UiNodeId, path: &Path, [x, y, w, h]: [f32; 4]) {
     let Some(title) = path.to_str() else { return };
     let preview = tree.spawn("AssetInspectorPreview::image",
         WidgetKind::ViewportSlot { view_id: INSPECTOR_PREVIEW, title: title.to_owned() }, UiStyle {
-            absolute_pos: Some([0.0, 0.0]), width: Some(size), height: Some(size),
+            absolute_pos: Some([x, y]), width: Some(w), height: Some(h),
             hit_test_transparent: true, ..Default::default()
         });
     tree.add_child(parent, preview);
@@ -171,14 +171,15 @@ impl Renderer {
             let Some(source) = self.paths.get(&v.view_id) else { continue };
             let clip = clips.get(&v.view_id).copied().unwrap_or(v.rect);
             let Some(scissor) = crate::compositor::scissor(clip, size) else { continue };
+            let inspector = v.view_id == INSPECTOR_PREVIEW;
             let floating = floating.contains(&v.view_id);
             let covers = &self.occluders[usize::from(v.view_id == INSPECTOR_PREVIEW)];
             if floating && !covers.is_empty() {
                 for &piece in fragments.uncovered(scissor, covers, size) {
-                    cells.push(atlas::Cell { source, rect: v.rect, scissor: piece, floating });
+                    cells.push(atlas::Cell { source, inspector, rect: v.rect, scissor: piece, floating });
                 }
             } else {
-                cells.push(atlas::Cell { source, rect: v.rect, scissor, floating });
+                cells.push(atlas::Cell { source, inspector, rect: v.rect, scissor, floating });
             }
         }
         if cells.is_empty() {
@@ -241,7 +242,7 @@ fn inspector_and_project_floating_hosts_clip_independently() {
     let inspector = tree.spawn("FloatWin_2", WidgetKind::Panel, rect(40.0));
     let tile = tree.spawn("ProjectTile", WidgetKind::ViewportSlot { view_id: FIRST, title: "A.mat.ron".into() }, UiStyle::default());
     tree.add_child(project, tile);
-    attach_inspector(&mut tree, inspector, Path::new("B.prefab.ron"), 64.0);
+    attach_inspector(&mut tree, inspector, Path::new("B.prefab.ron"), [0.0, 0.0, 64.0, 64.0]);
     tree.add_child(root, project);
     tree.add_child(root, inspector);
     tree.set_root(root);

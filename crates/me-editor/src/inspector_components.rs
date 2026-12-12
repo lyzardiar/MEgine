@@ -13,6 +13,7 @@ use me_app::App;
 use me_ecs::Entity;
 #[path = "physics_3d.rs"]
 pub(crate) mod physics_3d;
+pub(crate) mod static_preview;
 use me_ui::icons::lucide as ic;
 use me_ui::{FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::{cell::RefCell, fs::{File, Metadata}, io::Read, path::{Path, PathBuf}, time::SystemTime};
@@ -135,10 +136,11 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
         WidgetKind::Panel,
         UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, fill_color: pk::SIDE, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
+    let visual = is_file && crate::project_panel::thumbnails::supports_inspector(path);
     let content = tree.spawn(
         "InspectorContent",
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Column, gap: 0.0, width: Some(w), absolute_pos: script.then_some([0.0, -state.insp_scroll]), ..Default::default() },
+        UiStyle { direction: FlexDir::Column, gap: 0.0, width: Some(w), absolute_pos: (script || visual).then_some([0.0, -state.insp_scroll]), ..Default::default() },
     );
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let is_dir = metadata.as_ref().is_some_and(Metadata::is_dir);
@@ -153,9 +155,6 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
     tree.add_child(content, hdr);
     let sep = kit::hline(tree, "AssetInsp::sep1");
     tree.add_child(content, sep);
-
-    let visual = is_file && crate::project_panel::thumbnails::supports_inspector(path);
-    if visual { attach_static_asset_preview(tree, content, path, w, h); }
 
     let sec = section_body(tree, "AssetInspMeta");
     meta_row(tree, sec, "Path", &state.asset_rel(path));
@@ -206,6 +205,7 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
     let rev = kit::text_btn(tree, state, "AssetRevealBtn", Some(ic::FOLDER_OPEN), "Show in Explorer", false, 26.0, true, false, pk::TEXT);
     tree.add_child(act, rev);
     tree.add_child(content, act);
+    if visual { static_preview::attach(tree, content, state, path, w, h - 48.0); }
 
     if !visual && matches!(ext.as_str(), "ron" | "js" | "mjs" | "ts" | "rs" | "wgsl" | "json" | "toml" | "md")
         && (!script || crate::inspector_panel::script_assets::safe_asset(state, &state.rel_path(path)).is_some())
@@ -238,31 +238,6 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
     body
 }
 
-pub(crate) fn attach_static_asset_preview(tree: &mut UiTree, parent: UiNodeId, path: &Path, w: f32, h: f32) {
-    if w > 28.0 && h > 88.0 {
-        let size = (w - 28.0).min((h * 0.42).max(64.0)).min(192.0);
-        let caption = kit::text(tree, "AssetInspectorPreviewCaption", "Static asset preview", 11.0, pk::MUTED, FontKind::Sans, None);
-        tree.add_child(parent, caption);
-        let row = tree.spawn("AssetInspectorPreviewRow", WidgetKind::Panel, UiStyle {
-            direction: FlexDir::Row, height: Some(size), justify: Some(me_ui::Align::Center),
-            flex_shrink: 0.0, ..Default::default()
-        });
-        let area = tree.spawn("AssetInspectorPreview", WidgetKind::Panel, UiStyle {
-            width: Some(size), height: Some(size), flex_shrink: 0.0,
-            clip_children: true, fill_color: pk::EDITOR, ..Default::default()
-        });
-        let placeholder = kit::text(tree, "AssetInspectorPreview::placeholder", "Loading or unavailable",
-            10.5, pk::MUTED, FontKind::Sans, Some(size));
-        let style = tree.get(placeholder).unwrap().style;
-        tree.set_style(placeholder, UiStyle { height: Some(size), text_align: TextAlign::Center,
-            hit_test_transparent: true, ..style });
-        tree.add_child(area, placeholder);
-        crate::project_panel::thumbnails::attach_inspector(tree, area, path, size);
-        tree.add_child(row, area);
-        tree.add_child(parent, row);
-    }
-}
-
 fn meta_row(tree: &mut UiTree, parent: UiNodeId, label: &str, val: &str) {
     let r = prop_row(tree, parent, &format!("AssetMeta_{label}"), label);
     let t = kit::text_grow(tree, format!("AssetMeta_{label}::v"), val, 12.0, pk::HI, FontKind::Sans);
@@ -273,7 +248,7 @@ fn meta_row(tree: &mut UiTree, parent: UiNodeId, label: &str, val: &str) {
 mod asset_preview_tests {
     use super::*;
 
-    fn stage() -> me_project::StagingDir {
+    pub(super) fn stage() -> me_project::StagingDir {
         let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-audit");
         std::fs::create_dir_all(&artifacts).unwrap();
         me_project::StagingDir::new(&artifacts).unwrap()

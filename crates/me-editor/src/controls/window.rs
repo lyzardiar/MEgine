@@ -115,6 +115,7 @@ impl EditorInputController {
         }
         self.cancel_camera_fly();
         state.project_split.cancel();
+        state.asset_preview.release();
         crate::color_picker::wheel::blur(state, app);
         if crate::preview_lighting::finish(state, app, crate::preview_lighting::Gesture::Slider, false) {
             self.active_drag = None;
@@ -190,6 +191,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_cursor_left(&mut self, state: &mut EditorState, app: &mut App) {
+        state.asset_preview.release();
         state.tools.frame_dbg.pixel_history.hovered = None;
         crate::nav_actions::link::input::finish_drag(state, app, false);
         state.ik2d_hover = None;

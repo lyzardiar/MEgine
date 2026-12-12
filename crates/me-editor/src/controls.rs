@@ -83,6 +83,7 @@ impl EditorInputController {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
         if crate::modal_windows::blocks_workspace(state) {
+            state.asset_preview.release();
             state.hovered = tree.map(|tree| crate::controls_ctx::hover_name(tree, x, y)).unwrap_or_default();
             return;
         }
@@ -98,6 +99,7 @@ impl EditorInputController {
             }
             return;
         }
+        if crate::inspector_components::static_preview::motion(state, tree, self.cursor_px) { return; }
         if state.project_split.motion(x) { return; }
         if crate::color_picker::wheel::motion(state, app, self.cursor_px) { return; }
         if crate::external_project_ui::motion(tree, self.cursor_px, state) { return; }
@@ -319,6 +321,7 @@ impl EditorInputController {
         mut renderer: Option<&mut SceneRenderer>,
     ) {
         if crate::modal_windows::blocks_workspace(state) {
+            state.asset_preview.release();
             if material::dragging(state) {
                 material::cancel(state, app);
                 self.active_drag = None;
@@ -420,6 +423,7 @@ impl EditorInputController {
             }
             return;
         }
+        if self.active_drag.is_none() && crate::inspector_components::static_preview::pointer(state, tree, self.cursor_px, button, btn_state) { return; }
         if self.authoring_pointer(button, btn_state, tree, state, app, renderer.as_deref()) { return; }
         let preview_3d = state.particle_preview.is_3d();
         use crate::inspector_panel::line_renderer_2d::scene as line;
@@ -710,9 +714,10 @@ impl EditorInputController {
             }
         }
 
-        if name == "SpritePreviewBox" && state.selected_asset.as_deref().is_some_and(|path| crate::sprite_importer::is_sprite(state, path)) {
+        if name == "SpritePreviewBox" && let Some(path) = state.selected_asset.as_deref() {
             use crate::sprite_importer::normal_map::{PreviewDrag, PreviewMode};
-            let drag = match (button, state.sprite_normal_preview.mode) {
+            let mode = if crate::sprite_importer::is_sprite(state, path) { state.sprite_normal_preview.mode } else { PreviewMode::Albedo };
+            let drag = match (button, mode) {
                 (MouseButton::Left, PreviewMode::LitOrbit) => Some(PreviewDrag::Orbit(rect)),
                 (MouseButton::Middle, PreviewMode::Albedo) => Some(PreviewDrag::Pan(self.cursor_px)),
                 _ => None,

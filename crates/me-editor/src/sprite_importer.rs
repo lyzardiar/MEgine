@@ -189,14 +189,22 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     }
     if draft.importer == ImporterKind::Sprite { normal_map::preview_controls(tree, state, body, w); }
     let preview_w = crate::sprite_authoring_ui::inner_width(tree, body).min((w - 24.0).max(120.0));
-    let preview = tree.spawn("SpritePreviewBox", WidgetKind::ViewportSlot { view_id: VIEW_ID, title: "Sprite Preview".into() }, UiStyle {
-        width: Some(preview_w), height: Some(180.0), fill_color: pk::INPUT, flex_shrink: 0.0, clip_children: true, ..Default::default()
+    use crate::inspector_components::static_preview;
+    let preview_h = state.asset_preview.height((h - 40.0).max(64.0));
+    let albedo = draft.importer != ImporterKind::Sprite || state.sprite_normal_preview.mode == normal_map::PreviewMode::Albedo;
+    if albedo {
+        let transformed = state.sprite_normal_preview.zoom != 1.0 || state.sprite_normal_preview.pan != [0.0; 2];
+        static_preview::toolbar(tree, state, body, "Texture preview", transformed);
+    }
+    let preview = tree.spawn("SpritePreviewBox", WidgetKind::ViewportSlot { view_id: VIEW_ID, title: path.to_string_lossy().into_owned() }, UiStyle {
+        width: Some(preview_w), height: Some(preview_h), fill_color: pk::INPUT, flex_shrink: 0.0, clip_children: true, ..Default::default()
     });
     if draft.importer == ImporterKind::Sprite {
-        if let Some(size) = live_size.filter(|size| !size.contains(&0) && *size == draft.source_size) { normal_map::preview_slices(tree, state, preview, draft, size, [preview_w, 180.0]); }
-        normal_map::preview_marker(tree, state, preview, &status, [preview_w, 180.0]);
+        if let Some(size) = live_size.filter(|size| !size.contains(&0) && *size == draft.source_size) { normal_map::preview_slices(tree, state, preview, draft, size, [preview_w, preview_h]); }
+        normal_map::preview_marker(tree, state, preview, &status, [preview_w, preview_h]);
     }
     tree.add_child(body, preview);
+    static_preview::grip(tree, body);
     root
 }
 
@@ -225,7 +233,7 @@ pub(crate) fn preview_image_rect(state: &EditorState, path: &Path, source: [u32;
     let transform = draft.map_or_else(|| PreviewCamera::default().transform(view, source, PREVIEW_INSET), |draft| draft.preview_transform(view));
     let [mut x, mut y, mut w, mut h] = transform.image(source);
     let preview = &state.sprite_normal_preview;
-    if !editor && preview.mode == normal_map::PreviewMode::Albedo && is_sprite(state, path) {
+    if !editor && (preview.mode == normal_map::PreviewMode::Albedo || !is_sprite(state, path)) {
         x += (1.0 - preview.zoom) * w * 0.5 + preview.pan[0];
         y += (1.0 - preview.zoom) * h * 0.5 + preview.pan[1];
         w *= preview.zoom;

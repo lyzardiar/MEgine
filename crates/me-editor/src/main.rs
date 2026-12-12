@@ -544,7 +544,7 @@ impl NativeEditorRunner {
                                 .find(|(p, _, _)| p == sp)
                                 .is_some_and(|(_, ax, _)| *ax == SplitAxis::Horizontal);
                             if is_h { CursorIcon::ColResize } else { CursorIcon::RowResize }
-                        } else if over == "Splitter_LeftV" {
+                        } else if over == "Splitter_LeftV" || over == crate::inspector_components::static_preview::GRIP {
                             CursorIcon::RowResize
                         } else if over.starts_with("FloatResize_") {
                             CursorIcon::NwseResize
