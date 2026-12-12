@@ -14,6 +14,7 @@ use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 mod asset_previews;
+mod grid_caption;
 mod document_previews;
 mod audio_previews;
 pub(crate) mod favorites;
@@ -603,11 +604,14 @@ fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEnt
         let inp = spawn_asset_rename_input(tree, state, Some(z + 12.0));
         tree.add_child(tile, inp);
     } else {
+        let width = z + 12.0;
+        let text = if e.is_dir { e.name.clone() } else { grid_caption::display(&e.name, width) };
+        if !e.is_dir { tree.get_mut(tile).unwrap().accessible_label = Some(e.name.clone()); }
         let label = tree.spawn(
             format!("{id}::lbl"),
-            WidgetKind::Label { text: e.name.clone(), font_size: 12.0 },
+            WidgetKind::Label { text, font_size: grid_caption::FONT_SIZE },
             UiStyle {
-                width: Some(z + 12.0),
+                width: Some(width),
                 height: Some(16.0),
                 text_color: if selected && focused_panel { pk::WHITE } else { pk::TEXT },
                 text_align: TextAlign::Center,
