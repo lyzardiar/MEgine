@@ -9,7 +9,7 @@ pub(in crate::project_panel) use assets::Dependencies;
 use assets::Assets;
 use glam::{Mat4, Quat, Vec2, Vec3};
 use me_base::SpriteDrawMode;
-use me_render::{Camera3D, CameraProjection, SpriteRenderer};
+use me_render::{Camera3D, SpriteRenderer};
 use me_scene::{CanvasRenderMode, CanvasScaleMode, RectTransform, SerializedUiCanvas, UiImage};
 use me_ui::rect_layout::{CanvasRect, CanvasScaleSpec, CanvasViewport};
 use render::{Draw, Picture};

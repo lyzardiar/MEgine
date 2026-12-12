@@ -198,7 +198,7 @@ fn inspector_and_project_share_one_visual_cache_entry() {
     std::fs::write(&path, "(base_color:(0.8,0.2,0.1,1.0),metallic:0.0,roughness:0.45,shading_model:0)").unwrap();
     let inspector = Source { path, crop: None };
     let tile = inspector.clone();
-    let mut cache = Cache::default();
+    let mut cache = cache::Cache::default();
     cache.begin(1, 128);
     cache.request_many([&inspector, &tile].into_iter(), true);
     assert!(cache.visible(&inspector).unwrap().pixels.is_some());
