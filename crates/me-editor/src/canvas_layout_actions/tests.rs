@@ -143,6 +143,52 @@ fn canvas_layout_editor_menus_and_kind_drafts() {
 }
 
 #[test]
+fn anchor_presets_preserve_nested_corners_across_point_and_stretch_anchors() {
+    let mut editor = Editor::new([1024.0, 720.0]);
+    let parent = editor.create("CreateUiImageBtn");
+    let child = editor.create("CreateUiImageBtn");
+    assert_eq!(editor.app.world.get::<ParentEntity>(child).unwrap().0, parent);
+    let original = RectTransform {
+        pivot: [0.25, 0.75], anchored_position: [32.0, -24.0],
+        size_delta: [96.0, 80.0], rotation_degrees: -20.0, ..Default::default()
+    };
+    editor.app.world.entity_mut(parent).insert(RectTransform {
+        pivot: [0.75, 0.25], size_delta: [300.0, 200.0], rotation_degrees: 30.0, ..Default::default()
+    });
+    editor.app.world.entity_mut(child).insert(original);
+    editor.state.sync_after_scene_edit(&mut editor.app);
+
+    let corners = |editor: &Editor| {
+        let node = editor.frame().node(child).unwrap();
+        crate::rect_tool_projection::corners(node.local_rect)
+            .map(|point| node.plane_from_local.transform_point2(point.into()))
+    };
+    let initial_corners = corners(&editor);
+    for (id, min, max, size) in [
+        (0, [0.0, 1.0], [0.0, 1.0], [96.0, 80.0]),
+        (8, [0.0; 2], [1.0; 2], [-204.0, -120.0]),
+        (10, [1.0, 0.5], [1.0, 0.5], [96.0, 80.0]),
+        (14, [0.5, 0.0], [0.5, 1.0], [96.0, -120.0]),
+        (12, [0.0; 2], [1.0, 0.0], [-204.0, 80.0]),
+    ] {
+        editor.click("RectAnchorPresetBtn");
+        editor.click(&format!("CanvasPick_RectAnchorPresetBtn_{id}"));
+        let rect = editor.rect(child);
+        assert_eq!((rect.anchor_min, rect.anchor_max), (min, max));
+        for (actual, expected) in rect.size_delta.into_iter().zip(size) {
+            assert!((actual - expected).abs() < 0.001, "preset {id}: size delta {actual} != {expected}");
+        }
+        assert_eq!((rect.pivot, rect.rotation_degrees), (original.pivot, original.rotation_degrees));
+        for (initial, current) in initial_corners.into_iter().zip(corners(&editor)) {
+            assert!(initial.distance(current) < 0.001, "preset {id} moved a corner from {initial:?} to {current:?}");
+        }
+    }
+
+    for _ in 0..5 { assert!(editor.state.undo(&mut editor.app).is_some()); }
+    assert_eq!(editor.rect(child), original);
+}
+
+#[test]
 fn canvas_layout_editor_driven_axes_and_atomic_bake() {
     let mut editor = Editor::new([1600.0, 900.0]);
     let group = editor.create("CreateUiHBoxBtn");

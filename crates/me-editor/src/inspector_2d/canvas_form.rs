@@ -73,7 +73,7 @@ pub(super) fn rect(tree: &mut UiTree, state: &EditorState, body: UiNodeId, rect:
     let preview = anchor_preview(tree, id, rect.anchor_min, rect.anchor_max, Some(rect.pivot), [size; 2]);
     tree.add_child(preset, preview);
     let label = match crate::inspector_2d_actions::anchor_name(rect) {
-        "Stretch Horizontal Top" => "Stretch Top", "Stretch All" => "Stretch", "Middle Center" => "Center", s => s,
+        "Stretch All" => "Stretch", "Middle Center" => "Center", s => crate::inspector_2d_actions::anchor_caption(s),
     };
     let text = kit::text(tree, format!("{id}::label"), if narrow { "Anchor" } else { label }, 10.5, pk::TEXT, FontKind::Sans, None);
     tree.add_child(preset, text);

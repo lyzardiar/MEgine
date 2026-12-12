@@ -99,11 +99,17 @@ fn verify_rect(editor: &mut Verification, output: &Path) -> VerifyResult {
     editor.click("RectAnchorPresetBtn");
     let tree = editor.tree();
     assert!(find_named_rect(&tree, "RectAnchorPresetPopover").is_some());
-    let cells = [0, 1, 2, 7, 3, 8, 4, 5, 6].map(|index| assert_control(&tree, &format!("CanvasPick_RectAnchorPresetBtn_{index}")));
-    for row in cells.as_chunks::<3>().0 {
+    let rows = [[0, 1, 2, 7], [9, 3, 10, 11], [4, 5, 6, 12], [13, 14, 15, 8]].map(|indices| {
+        indices.map(|index| assert_control(&tree, &format!("CanvasPick_RectAnchorPresetBtn_{index}")))
+    });
+    for row in &rows {
         assert!(row.windows(2).all(|pair| (pair[0].y - pair[1].y).abs() < 0.5 && pair[0].x + pair[0].width <= pair[1].x + 0.5));
     }
-    assert!(cells[0].y < cells[3].y && cells[3].y < cells[6].y);
+    assert!(rows.windows(2).all(|pair| {
+        pair[0].iter().zip(pair[1]).all(|(upper, lower)| {
+            upper.y + upper.height <= lower.y + 0.5 && (upper.x - lower.x).abs() < 0.5
+        })
+    }));
     editor.capture(&output.join("anchor-presets.png"))?;
     editor.controls.modifiers = ModifiersState::SHIFT;
     editor.click("CanvasPick_RectAnchorPresetBtn_0");
@@ -146,7 +152,6 @@ fn verify_anchor_insets(editor: &mut Verification, output: &Path) -> VerifyResul
     let entity = editor.entity(BUTTON);
     let authored = *editor.app.world.get::<RectTransform>(entity).unwrap();
     let insets = [("RectLeft", "12"), ("RectRight", "28"), ("RectBottom", "16"), ("RectTop", "24")];
-    let point = [("RectPosX", "-8"), ("RectPosY", "16"), ("RectWidth", "-40"), ("RectHeight", "-40")];
     editor.click("RectAnchorPresetBtn");
     editor.controls.modifiers = ModifiersState::ALT;
     editor.click("CanvasPick_RectAnchorPresetBtn_8");
@@ -163,6 +168,9 @@ fn verify_anchor_insets(editor: &mut Verification, output: &Path) -> VerifyResul
     key(editor, KeyCode::Escape, false, false, ModifiersState::default());
     let stretched = *editor.app.world.get::<RectTransform>(entity).unwrap();
     assert_eq!((stretched.anchored_position, stretched.size_delta), ([-8.0, 16.0], [-40.0; 2]));
+    let [width, height] = crate::canvas_layout_actions::frame(&editor.app.world).unwrap()
+        .node(entity).unwrap().effective_parent_rect.size().to_array().map(crate::insp_widgets::fmt_num);
+    let point = [("RectPosX", "-8"), ("RectPosY", "16"), ("RectWidth", width.as_str()), ("RectHeight", height.as_str())];
     assert_rect_fields(&editor.tree(), &insets, &point);
     editor.capture(&output.join("anchor-insets.png"))?;
     editor.click("RectAnchorPresetBtn");
@@ -174,7 +182,7 @@ fn verify_anchor_insets(editor: &mut Verification, output: &Path) -> VerifyResul
     assert_rect_fields(&editor.tree(), &insets, &point);
     for _ in 0..5 { assert!(editor.state.undo(&mut editor.app).is_some()); }
     assert_eq!(editor.app.world.get::<RectTransform>(entity), Some(&authored));
-    println!("Anchor insets L12/R28/B16/T24 -> point [-8, 16, -40, -40] -> Undo restored authored RectTransform");
+    println!("Anchor insets L12/R28/B16/T24 -> point [-8, 16, {width}, {height}] -> Undo restored authored RectTransform");
     Ok(())
 }
 

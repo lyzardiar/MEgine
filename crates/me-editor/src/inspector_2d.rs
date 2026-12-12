@@ -249,8 +249,11 @@ pub(crate) fn anchor_preset_button(tree: &mut UiTree, state: &EditorState, paren
 }
 
 pub(crate) fn attach_anchor_presets(tree: &mut UiTree, root: UiNodeId, state: &EditorState, rect: &RectTransform, anchor: UiRect, [win_w, win_h]: [f32; 2]) {
-    const WIDTH: f32 = 258.0;
-    const HEIGHT: f32 = 230.0;
+    use crate::inspector_2d_actions::{ANCHOR_ROWS, ANCHORS, anchor_caption};
+
+    const WIDTH: f32 = 332.0;
+    const HEIGHT: f32 = 270.0;
+    const TILE_HEIGHT: f32 = 48.0;
     let x = (anchor.x + anchor.width - WIDTH).max(4.0).min((win_w - WIDTH - 4.0).max(4.0));
     let below = anchor.y + anchor.height + 3.0;
     let y = if below + HEIGHT <= win_h - 4.0 { below } else { (anchor.y - HEIGHT - 3.0).max(4.0) };
@@ -260,21 +263,21 @@ pub(crate) fn attach_anchor_presets(tree: &mut UiTree, root: UiNodeId, state: &E
     });
     label(tree, popover, "RectAnchorPresetPopover::shift", "Shift  Set pivot to anchor", pk::HI);
     label(tree, popover, "RectAnchorPresetPopover::alt", "Alt  Align and reset offsets", pk::HI);
-    // Stretch presets sit beside the center preset, leaving the top and bottom rows spatially aligned.
-    for (row_index, indices) in [[0, 1, 2], [7, 3, 8], [4, 5, 6]].into_iter().enumerate() {
-        let row = kit::row(tree, format!("RectAnchorPresetPopover::row_{row_index}"), 54.0, 4.0, [0.0, 0.0]);
+    for (row_index, indices) in ANCHOR_ROWS.into_iter().enumerate() {
+        let row = kit::row(tree, format!("RectAnchorPresetPopover::row_{row_index}"), TILE_HEIGHT, 4.0, [0.0; 2]);
         for index in indices {
-            let (name, min, max) = crate::inspector_2d_actions::ANCHORS[index];
+            let (name, min, max) = ANCHORS[index];
             let id = format!("CanvasPick_RectAnchorPresetBtn_{index}");
             let active = min == rect.anchor_min && max == rect.anchor_max;
             let tile = tree.spawn(&id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
-                width: Some(76.0), height: Some(54.0), gap: 3.0, padding: 4.0, flex_shrink: 0.0,
+                width: Some(76.0), height: Some(TILE_HEIGHT), gap: 3.0, padding: 4.0, flex_shrink: 0.0,
                 align_items: Some(Align::Center), justify: Some(Align::Center), corner_radius: 4.0,
                 fill_color: if active || state.hovered == id { pk::HOVER } else { pk::INPUT },
                 border_width: 1.0, border_color: if active { pk::IC_CANVAS } else { pk::INPUT_BORDER }, ..Default::default()
             });
+            tree.get_mut(tile).unwrap().accessible_label = Some(name.into());
             let preview = anchor_preview(tree, &id, min, max, None, [30.0, 23.0]);
-            let title = kit::text(tree, format!("{id}::label"), if index == 7 { "Stretch Top" } else { name }, 10.0, pk::HI, FontKind::Sans, Some(68.0));
+            let title = kit::text(tree, format!("{id}::label"), anchor_caption(name), 10.0, pk::HI, FontKind::Sans, Some(68.0));
             tree.set_style(title, UiStyle { text_align: TextAlign::Center, ..tree.get(title).unwrap().style });
             tree.add_child(tile, preview);
             tree.add_child(tile, title);
@@ -354,7 +357,7 @@ fn node_named(tree: &UiTree, name: &str) -> Option<UiNodeId> {
     tree.iter().find(|(_, node)| node.name == name).map(|(id, _)| id)
 }
 
-fn inspector_parent_rect(world: &World, entity: Entity, viewport: CanvasViewport) -> Option<CanvasRect> {
+pub(crate) fn inspector_parent_rect(world: &World, entity: Entity, viewport: CanvasViewport) -> Option<CanvasRect> {
     let canvas = canvas_ancestor(world, entity)?;
     let mut ancestors = Vec::new();
     let mut current = world.get::<ParentEntity>(entity)?.0;

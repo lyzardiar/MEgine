@@ -15,12 +15,31 @@ use me_scene::transaction::CanvasComponentEdit as Edit;
 use me_scene::{ButtonClickBinding as Binding, CanvasScaleMode, CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV};
 use std::path::Path;
 
-pub(crate) const ANCHORS: [(&str, [f32; 2], [f32; 2]); 9] = [
+// Keep the original button IDs stable for editor input replays.
+pub(crate) const ANCHOR_ROWS: [[usize; 4]; 4] = [[0, 1, 2, 7], [9, 3, 10, 11], [4, 5, 6, 12], [13, 14, 15, 8]];
+
+pub(crate) const ANCHORS: [(&str, [f32; 2], [f32; 2]); 16] = [
     ("Top Left", [0.0, 1.0], [0.0, 1.0]), ("Top Center", [0.5, 1.0], [0.5, 1.0]), ("Top Right", [1.0, 1.0], [1.0, 1.0]),
     ("Middle Center", [0.5; 2], [0.5; 2]),
     ("Bottom Left", [0.0; 2], [0.0; 2]), ("Bottom Center", [0.5, 0.0], [0.5, 0.0]), ("Bottom Right", [1.0, 0.0], [1.0, 0.0]),
     ("Stretch Horizontal Top", [0.0, 1.0], [1.0, 1.0]), ("Stretch All", [0.0; 2], [1.0; 2]),
+    ("Middle Left", [0.0, 0.5], [0.0, 0.5]), ("Middle Right", [1.0, 0.5], [1.0, 0.5]),
+    ("Stretch Horizontal Middle", [0.0, 0.5], [1.0, 0.5]), ("Stretch Horizontal Bottom", [0.0; 2], [1.0, 0.0]),
+    ("Stretch Vertical Left", [0.0; 2], [0.0, 1.0]), ("Stretch Vertical Center", [0.5, 0.0], [0.5, 1.0]),
+    ("Stretch Vertical Right", [1.0, 0.0], [1.0; 2]),
 ];
+
+pub(crate) fn anchor_caption(name: &str) -> &str {
+    match name {
+        "Stretch Horizontal Top" => "Stretch Top",
+        "Stretch Horizontal Middle" => "Stretch Middle",
+        "Stretch Horizontal Bottom" => "Stretch Bottom",
+        "Stretch Vertical Left" => "Stretch Left",
+        "Stretch Vertical Center" => "Stretch Center",
+        "Stretch Vertical Right" => "Stretch Right",
+        _ => name,
+    }
+}
 
 pub(crate) fn anchor_name(rect: &RectTransform) -> &'static str {
     ANCHORS.iter().find(|(_, min, max)| rect.anchor_min == *min && rect.anchor_max == *max).map_or("Custom", |entry| entry.0)
@@ -314,17 +333,21 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
         "RectAnchorPresetBtn" => {
             use crate::canvas_layout_actions::{allows_rect_field, driven_parent};
             if driven_parent(app, entity).is_some() || !allows_rect_field(app, entity, "RectAnchorPresetBtn") { return; }
-            let Some(mut rect) = world.get::<RectTransform>(entity).copied() else { return };
+            let Some(original) = world.get::<RectTransform>(entity).copied() else { return };
             let Some(&(_, min, max)) = index.and_then(|i| ANCHORS.get(i)) else { return };
-            rect.anchor_min = min;
-            rect.anchor_max = max;
-            if state.canvas_pick_modifiers[0] { rect.pivot = std::array::from_fn(|i| (min[i] + max[i]) * 0.5); }
-            if state.canvas_pick_modifiers[1] {
+            let [set_pivot, align] = state.canvas_pick_modifiers;
+            let mut rect = RectTransform { anchor_min: min, anchor_max: max, ..original };
+            if set_pivot { rect.pivot = std::array::from_fn(|i| (min[i] + max[i]) * 0.5); }
+            if align {
                 rect.anchored_position = [0.0; 2];
                 for (axis, field) in ["RectWidth", "RectHeight"].into_iter().enumerate() {
                     if min[axis] != max[axis] && allows_rect_field(app, entity, field) { rect.size_delta[axis] = 0.0; }
                 }
+            } else if !set_pivot && rect != original {
+                let Some(rebased) = rebase_anchor_preset(app, entity, original, rect) else { return };
+                rect = rebased;
             }
+            if rect == original { return; }
             Edit::Rect(Some(rect))
         }
         "SortingLayerPickBtn" => {
@@ -383,6 +406,27 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
         _ => return,
     };
     edit_components(state, app, entity, "Edit 2D Component", [edit]);
+}
+
+fn rebase_anchor_preset(app: &App, entity: Entity, original: RectTransform, mut rect: RectTransform) -> Option<RectTransform> {
+    use crate::canvas_layout_actions::{allows_rect_field, frame, rect_for_slot};
+    use me_ui::rect_layout::CanvasViewport;
+
+    let frame = frame(&app.world);
+    let parent = frame.and_then(|frame| frame.node(entity)).map(|node| node.parent_local_rect).or_else(|| {
+        let viewport = frame.and_then(|frame| frame.view()).map_or_else(|| CanvasViewport::from_target(1920, 1080, 1.0), |view| view.viewport);
+        crate::inspector_2d::inspector_parent_rect(&app.world, entity, viewport)
+    });
+    let Some(parent) = parent else { return Some(rect) };
+    let bounds = frame.and_then(|frame| frame.unscrolled_layout_rect(entity))
+        .unwrap_or_else(|| me_ui_bridge::rect_spec(&original).solve(parent));
+    let rebased = rect_for_slot(rect, bounds, parent);
+    for (axis, (position, size)) in [("RectPosX", "RectWidth"), ("RectPosY", "RectHeight")].into_iter().enumerate() {
+        if (rect.anchor_min[axis], rect.anchor_max[axis]) == (original.anchor_min[axis], original.anchor_max[axis]) { continue; }
+        if allows_rect_field(app, entity, position) { rect.anchored_position[axis] = rebased.anchored_position[axis]; }
+        if allows_rect_field(app, entity, size) { rect.size_delta[axis] = rebased.size_delta[axis]; }
+    }
+    rect.anchored_position.into_iter().chain(rect.size_delta).all(f32::is_finite).then_some(rect)
 }
 
 pub(crate) fn bind_asset(state: &mut EditorState, app: &mut App, picker: &str, path: &Path, slice: u32) {
