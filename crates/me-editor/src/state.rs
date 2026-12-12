@@ -360,6 +360,7 @@ pub struct EditorState {
     started_at: Instant,
 
     pub agent: AgentOrchestrator,
+    pub(crate) agent_ui: agent::AgentUi,
     pub agent_kernel: AgentKernel,
     pub show_sessions_drawer: bool,
     pub status_message: String,
@@ -678,7 +679,12 @@ impl EditorState {
             build_target: BuildTarget::WindowsX64,
             build_dev: true,
             started_at: Instant::now(),
-            agent: AgentOrchestrator::new(),
+            agent: {
+                let mut agent = AgentOrchestrator::new();
+                agent.sessions.active_mut().mode = me_agent::AgentMode::Ask;
+                agent
+            },
+            agent_ui: Default::default(),
             agent_kernel: AgentKernel::new(AgentSandboxConfig::default()),
             show_sessions_drawer: false,
             status_message: "Ready".into(),

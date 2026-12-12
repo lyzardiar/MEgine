@@ -217,6 +217,7 @@ impl EditorState {
     }
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        self.cancel_agent("Stopped because the scene changed. Send a new request for this scene.");
         self.scene_disk_revision = None;
         self.clear_scene_save_conflict();
         crate::asset_db::scene_refs::clear(self);

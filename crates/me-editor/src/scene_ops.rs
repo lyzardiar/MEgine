@@ -95,6 +95,7 @@ impl EditorState {
         crate::inspector_panel::prefab::apply::blur(self);
         crate::inspector_components::physics_3d::joint_tool::cancel(self, app);
         if self.is_playing || audio::importer::guard(self, audio::importer::Deferred::Play) { return 0.0; }
+        self.cancel_agent("Stopped before entering Play. Scene edits need approval in Edit mode.");
         crate::legacy_animation::cancel_drag(self);
         crate::legacy_animation::clear_preview(self);
         self.tools.tl_auto_key = false;

@@ -7,10 +7,10 @@
 
 use crate::provider::{AgentPlanner, BuiltInEnginePlanner, PlannedToolStep, ProviderRegistry};
 use crate::session::{
-    AgentSessionStore, ContextAttachment, ToolCallRecord, ToolCallStatus, TurnRole,
+    AgentMode, AgentSessionStore, ContextAttachment, ToolCallRecord, ToolCallStatus, TurnRole,
 };
 use crate::steering::{AgentRunState, SteerQueue};
-use crate::{AgentError, AgentHost, AgentKernel};
+use crate::{AgentError, AgentHost, AgentKernel, PermissionLevel};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
 use me_scene::{SceneName, TransactionLog};
@@ -37,6 +37,8 @@ pub struct AgentOrchestrator {
     planner: Box<dyn AgentPlanner>,
     pending_steps: VecDeque<PlannedToolStep>,
     active_assistant_turn: Option<u64>,
+    run_context: Option<(String, AgentMode)>,
+    previous_spawn: Option<u64>,
     next_call_id: u64,
 }
 
@@ -56,6 +58,8 @@ impl AgentOrchestrator {
             planner: Box::new(BuiltInEnginePlanner),
             pending_steps: VecDeque::new(),
             active_assistant_turn: None,
+            run_context: None,
+            previous_spawn: None,
             next_call_id: 1,
         }
     }
@@ -85,10 +89,12 @@ impl AgentOrchestrator {
             .map(|log| log.undo_len())
             .unwrap_or(0);
         let mode = self.sessions.active().mode;
-        let ctx_val = Self::resolve_attachments(&attachments, host);
+        let ctx_val = self.planner_context(&attachments, host);
         let plan = self.planner.plan(&prompt, mode, &ctx_val);
 
         let session = self.sessions.active_mut();
+        self.run_context = Some((session.id.clone(), mode));
+        self.previous_spawn = None;
         session.push_turn(TurnRole::User, prompt, attachments, Some(tx_depth));
         let assistant_id =
             session.push_turn(TurnRole::Assistant, plan.summary, Vec::new(), Some(tx_depth));
@@ -103,6 +109,21 @@ impl AgentOrchestrator {
         assistant_id
     }
 
+    fn planner_context(&self, attachments: &[ContextAttachment], host: &mut AgentHost<'_>) -> Value {
+        if self.planner.uses_context_snapshot() { Self::resolve_attachments(attachments, host) } else { Value::Null }
+    }
+
+    pub fn pending_scene_edits(&self, kernel: &AgentKernel) -> Vec<&str> {
+        let Some((_, mode)) = &self.run_context else { return Vec::new(); };
+        let allowed = kernel.sandbox.max_permission.min(mode.max_permission());
+        let specs = kernel.list_tools();
+        self.pending_steps.iter().filter(|step| {
+            specs.iter().find(|spec| spec.name == step.tool_name).is_some_and(|spec| {
+                spec.permission == PermissionLevel::SceneMutate && spec.permission <= allowed
+            })
+        }).map(|step| step.thought.as_str()).collect()
+    }
+
     /// Execute one step of the active Agent run (respecting mode permissions and FIFO steer queue).
     pub fn step_once(&mut self, kernel: &AgentKernel, host: &mut AgentHost<'_>) -> StepOutcome {
         if self.run_state == AgentRunState::Cancelled {
@@ -111,45 +132,46 @@ impl AgentOrchestrator {
         if self.run_state != AgentRunState::Running {
             return StepOutcome::Idle;
         }
+        let current = self.sessions.active();
+        let Some((_, mode)) = self.run_context.as_ref().filter(|(session, mode)| session == &current.id && *mode == current.mode) else {
+            self.cancel_run();
+            return StepOutcome::Cancelled;
+        };
+        let mode = *mode;
 
-        if let Some(step) = self.pending_steps.pop_front() {
-            let mode = self.sessions.active().mode;
+        if let Some(mut step) = self.pending_steps.pop_front() {
             let effective_perm = kernel.sandbox.max_permission.min(mode.max_permission());
-            let mut mode_kernel_sandbox = kernel.sandbox.clone();
-            mode_kernel_sandbox.max_permission = effective_perm;
 
             let call_id = self.next_call_id;
             self.next_call_id += 1;
             let t0 = Instant::now();
 
-            // Check mode permission before dispatching into kernel.
-            let required = kernel
-                .list_tools()
-                .into_iter()
-                .find(|s| s.name == step.tool_name)
-                .map(|s| s.permission);
-            let result = if let Some(req) = required
-                && req > effective_perm
-            {
-                Err(AgentError::PermissionDenied {
-                    tool: step.tool_name.clone(),
-                    required: req,
-                    allowed: effective_perm,
-                })
-            } else {
-                kernel.dispatch(&step.tool_name, step.arguments.clone(), host)
-            };
+            let previous_spawn = self.previous_spawn.take();
+            let result = (|| {
+                if step.tool_name == "spatial.ground_snap" && step.arguments["previousSpawn"] == true {
+                    if effective_perm < PermissionLevel::SceneMutate {
+                        return Err(AgentError::PermissionDenied { tool: step.tool_name.clone(), required: PermissionLevel::SceneMutate, allowed: effective_perm });
+                    }
+                    let entity = previous_spawn.ok_or_else(|| AgentError::Execution("No entity was spawned by the preceding step.".into()))?;
+                    step.arguments["entity"] = json!(entity);
+                }
+                kernel.dispatch_with_permission(&step.tool_name, step.arguments, host, effective_perm)
+            })();
             let duration_ms = t0.elapsed().as_secs_f32() * 1000.0;
 
             let (status, result_summary, tx_id, succeeded) = match result {
                 Ok(val) => {
+                    if step.tool_name == "tx.apply" {
+                        self.previous_spawn = val.get("spawned").and_then(Value::as_array)
+                            .filter(|ids| ids.len() == 1).and_then(|ids| ids[0].as_u64());
+                    }
                     let tx_id = val.get("txId").and_then(Value::as_u64);
                     let s = result_preview(val.to_string());
                     (ToolCallStatus::Succeeded, s, tx_id, true)
                 }
-                Err(AgentError::PermissionDenied { .. }) => (
+                Err(error @ AgentError::PermissionDenied { .. }) => (
                     ToolCallStatus::Denied,
-                    format!("blocked by {} mode (ReadOnly)", mode.label()),
+                    error.to_string(),
                     None,
                     false,
                 ),
@@ -178,8 +200,7 @@ impl AgentOrchestrator {
 
         // Current plan finished — drain the next queued mid-task steer message in FIFO order!
         if let Some(steer) = self.steer_queue.dequeue_next() {
-            let mode = self.sessions.active().mode;
-            let ctx_val = Self::resolve_attachments(&steer.attachments, host);
+            let ctx_val = self.planner_context(&steer.attachments, host);
             let next_plan = self.planner.plan(&steer.message, mode, &ctx_val);
             let tx_depth = host
                 .app
@@ -202,6 +223,7 @@ impl AgentOrchestrator {
                 Some(tx_depth),
             );
             self.active_assistant_turn = Some(assistant_id);
+            self.previous_spawn = None;
             self.pending_steps = VecDeque::from(next_plan.steps);
             return StepOutcome::AppliedSteer {
                 message: steer.message,
@@ -232,6 +254,8 @@ impl AgentOrchestrator {
     pub fn cancel_run(&mut self) {
         self.pending_steps.clear();
         self.steer_queue.clear();
+        self.run_context = None;
+        self.previous_spawn = None;
         self.run_state = AgentRunState::Cancelled;
     }
 
@@ -329,7 +353,7 @@ impl AgentOrchestrator {
 }
 
 fn result_preview(mut text: String) -> String {
-    const LIMIT: usize = 140;
+    const LIMIT: usize = 512;
     if text.len() > LIMIT {
         let mut end = LIMIT;
         while !text.is_char_boundary(end) { end -= 1; }
@@ -353,11 +377,31 @@ mod tests {
     #[test]
     fn result_preview_keeps_whole_characters_at_the_byte_limit() {
         for tail in ["界", "🌋"] {
-            let prefix = "a".repeat(139);
+            let prefix = "a".repeat(511);
             assert_eq!(result_preview(format!("{prefix}{tail}")), format!("{prefix}..."));
         }
-        let exact = "图层".repeat(23) + "ab";
+        let exact = "图层".repeat(85) + "ab";
         assert_eq!(result_preview(exact.clone()), exact);
+    }
+
+    #[test]
+    fn changing_the_session_or_mode_cannot_redirect_or_escalate_a_pending_run() {
+        let mut app = App::new();
+        app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(ScenePlugin);
+        let kernel = AgentKernel::new(AgentSandboxConfig::default());
+        let mut agent = AgentOrchestrator::new();
+        let mut host = AgentHost { app: &mut app, renderer: None };
+        agent.sessions.active_mut().mode = AgentMode::Ask;
+        agent.submit_or_steer("/spawn cube", &mut host);
+        agent.sessions.active_mut().mode = AgentMode::Agent;
+        assert_eq!(agent.step_once(&kernel, &mut host), StepOutcome::Cancelled);
+        assert_eq!(host.app.world.resource::<TransactionLog>().undo_len(), 0);
+
+        agent.submit_or_steer("/spawn sphere", &mut host);
+        agent.sessions.new_session("mengine/local-agent");
+        assert_eq!(agent.step_once(&kernel, &mut host), StepOutcome::Cancelled);
+        assert!(agent.sessions.active().turns.is_empty());
+        assert_eq!(host.app.world.resource::<TransactionLog>().undo_len(), 0);
     }
 
     #[test]

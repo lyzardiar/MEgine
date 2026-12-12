@@ -1,41 +1,134 @@
-//! Agent actions backed by the editor session.
+//! The native chat uses the local planner and asks before applying scene mutations.
 
 use super::EditorState;
-use me_agent::{AgentHost, AgentRunState, StepOutcome};
+use me_agent::{AgentHost, AgentMode, AgentRunState, StepOutcome};
 use me_app::App;
 use me_render::SceneRenderer;
 use me_scene::TransactionLog;
+use std::collections::HashMap;
 
-fn checkpoint(app: &App) -> Option<u64> {
-    app.world.get_resource::<TransactionLog>().and_then(TransactionLog::last_undo_id)
+#[derive(Default)]
+pub(crate) struct AgentUi {
+    pub(crate) approval: Option<Approval>,
+    pub(crate) status: String,
+    pub(crate) session_page: usize,
+    pub(crate) history_page: usize,
+    pub(crate) attachment_page: usize,
+    drafts: HashMap<String, String>,
+    approval_sequence: u64,
+}
+
+pub(crate) struct Approval {
+    pub(crate) id: u64,
+    pub(crate) edits: Vec<String>,
+    checkpoint: Option<(Option<u64>, usize, usize)>,
+}
+
+fn checkpoint(app: &App) -> Option<(Option<u64>, usize, usize)> {
+    app.world.get_resource::<TransactionLog>().map(|log| (log.last_undo_id(), log.undo_len(), log.redo_len()))
 }
 
 impl EditorState {
-    pub fn submit_agent_prompt(&mut self, prompt: String, app: &mut App, renderer: Option<&mut SceneRenderer>) {
-        if prompt.trim().is_empty() {
-            return;
+    pub(crate) fn agent_busy(&self) -> bool { self.agent.run_state == AgentRunState::Running }
+
+    pub(crate) fn send_agent_draft(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+        if self.submit_agent_prompt(self.agent_draft.clone(), app, renderer) { self.agent_draft.clear(); }
+    }
+
+    pub fn submit_agent_prompt(&mut self, prompt: String, app: &mut App, renderer: Option<&mut SceneRenderer>) -> bool {
+        if prompt.trim().is_empty() { return false; }
+        if self.is_playing {
+            self.agent_ui.status = "Stop Play to use local AI Chat.".into();
+            return false;
+        }
+        if self.agent_busy() {
+            self.agent_ui.status = "Finish or stop the current request. Your draft is still here.".into();
+            return false;
         }
         let before = checkpoint(app);
         let mut host = AgentHost { app, renderer };
         self.agent.submit_or_steer(prompt, &mut host);
-        self.agent.run_to_completion(&self.agent_kernel, &mut host, 12);
+        self.agent_ui.history_page = 0;
+        let edits: Vec<_> = self.agent.pending_scene_edits(&self.agent_kernel).into_iter().map(str::to_owned).collect();
+        if edits.is_empty() {
+            self.run_agent(host.app, host.renderer, 12);
+        } else {
+            self.agent_ui.approval_sequence += 1;
+            self.agent_ui.approval = Some(Approval { id: self.agent_ui.approval_sequence, edits, checkpoint: before });
+            self.agent_ui.status = "Review the scene edits before applying them.".into();
+        }
+        true
+    }
+
+    pub(crate) fn approve_agent(&mut self, id: u64, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+        let Some(approval) = self.agent_ui.approval.as_ref().filter(|approval| approval.id == id) else { return; };
+        if self.is_playing || !self.agent_busy() || approval.checkpoint != checkpoint(app) {
+            self.cancel_agent("Scene or play state changed. Send the request again to review a new plan.");
+            return;
+        }
+        self.agent_ui.approval = None;
+        self.run_agent(app, renderer, 12);
+    }
+
+    pub(crate) fn cancel_agent(&mut self, reason: &str) {
+        if !self.agent_busy() { return; }
+        self.agent.cancel_run();
+        self.agent_ui.approval = None;
+        self.agent_ui.status = reason.into();
+        self.agent.sessions.active_mut().push_turn(me_agent::TurnRole::System, reason, Vec::new(), None);
+    }
+
+    fn run_agent(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>, steps: usize) {
+        let before = checkpoint(app);
+        self.agent.run_to_completion(&self.agent_kernel, &mut AgentHost { app, renderer }, steps);
+        self.update_agent_result(app, before);
+    }
+
+    fn update_agent_result(&mut self, app: &mut App, before: Option<(Option<u64>, usize, usize)>) {
         if checkpoint(app) != before {
             self.scene_dirty = true;
             app.tick_edit_only();
-            self.log("INFO", "Agent updated the scene");
-        } else if self.agent.run_state == AgentRunState::Running {
-            self.log("INFO", "Agent is still running");
-        } else {
-            self.log("INFO", "Agent finished without a scene transaction");
         }
+        self.agent_ui.status = match self.agent.run_state {
+            AgentRunState::Running => "Running local tools…",
+            AgentRunState::Completed => "Finished. See tool results in the conversation.",
+            AgentRunState::Cancelled => "Stopped. Completed scene edits remain in scene Undo history.",
+            AgentRunState::Idle | AgentRunState::Paused => return,
+        }.into();
     }
 
     pub fn step_agent_if_running(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) -> StepOutcome {
-        let before = (self.agent.run_state == AgentRunState::Running).then(|| checkpoint(app));
+        if !self.agent_busy() || self.agent_ui.approval.is_some() { return StepOutcome::Idle; }
+        if self.is_playing {
+            self.cancel_agent("Stopped while Play is active.");
+            return StepOutcome::Cancelled;
+        }
+        let before = checkpoint(app);
         let mut host = AgentHost { app, renderer };
         let outcome = self.agent.step_once(&self.agent_kernel, &mut host);
-        if before.is_some_and(|id| id != checkpoint(app)) { self.scene_dirty = true; }
+        self.update_agent_result(app, before);
         outcome
+    }
+
+    pub(crate) fn open_agent_session(&mut self, id: Option<&str>) {
+        if self.agent_busy() { return; }
+        let old = self.agent.sessions.active_id.clone();
+        if id == Some(old.as_str()) { self.show_sessions_drawer = false; return; }
+        if id.is_none() && self.agent.sessions.sessions.len() >= me_agent::session::MAX_STORED_SESSIONS {
+            self.agent_ui.status = "The 40-session limit is reached. Select an existing session.".into();
+            return;
+        }
+        if let Some(id) = id {
+            if !self.agent.sessions.switch_to(id) { return; }
+        } else {
+            self.agent.sessions.new_session("mengine/local-agent").mode = AgentMode::Ask;
+        }
+        self.agent_ui.drafts.insert(old, std::mem::take(&mut self.agent_draft));
+        self.agent_draft = self.agent_ui.drafts.remove(&self.agent.sessions.active_id).unwrap_or_default();
+        self.agent_ui.history_page = 0;
+        self.agent_ui.attachment_page = 0;
+        self.agent_ui.status.clear();
+        self.show_sessions_drawer = false;
     }
 }
 
@@ -47,7 +140,7 @@ mod tests {
     fn agent_read_only_and_denied_turns_preserve_the_scene_dirty_flag() {
         let mut state = EditorState::default();
         let mut app = crate::build_editor_app(true);
-        state.agent.sessions.active_mut().mode = me_agent::AgentMode::Ask;
+        state.agent.sessions.active_mut().mode = AgentMode::Ask;
         state.scene_dirty = false;
         state.submit_agent_prompt("/perf".into(), &mut app, None);
         assert!(!state.scene_dirty);
@@ -56,5 +149,53 @@ mod tests {
         state.scene_dirty = true;
         state.submit_agent_prompt("/perf".into(), &mut app, None);
         assert!(state.scene_dirty);
+    }
+
+    #[test]
+    fn native_agent_approves_mutations_and_preserves_busy_or_play_drafts() {
+        let mut state = EditorState::default();
+        let mut app = crate::build_editor_app(true);
+        state.agent.sessions.active_mut().mode = AgentMode::Edit;
+        state.agent_draft = "/spawn cube".into();
+        let before = checkpoint(&app);
+        state.send_agent_draft(&mut app, None);
+        let approval = state.agent_ui.approval.as_ref().unwrap().id;
+        assert_eq!(state.step_agent_if_running(&mut app, None), StepOutcome::Idle);
+        assert_eq!(checkpoint(&app), before);
+        state.agent_draft = "next draft".into();
+        state.send_agent_draft(&mut app, None);
+        assert_eq!(state.agent_draft, "next draft");
+        state.open_agent_session(None);
+        assert_eq!(state.agent.sessions.sessions.len(), 1);
+        state.approve_agent(approval + 1, &mut app, None);
+        assert_eq!(checkpoint(&app), before);
+        state.approve_agent(approval, &mut app, None);
+        assert_ne!(checkpoint(&app), before);
+        assert!(state.scene_dirty);
+        state.is_playing = true;
+        state.send_agent_draft(&mut app, None);
+        assert_eq!(state.agent_draft, "next draft");
+    }
+
+    #[test]
+    fn native_agent_stops_unapproved_edits_and_restores_each_session_draft() {
+        let mut state = EditorState::default();
+        let mut app = crate::build_editor_app(true);
+        state.agent.sessions.active_mut().mode = AgentMode::Agent;
+        let first = state.agent.sessions.active_id.clone();
+        state.agent_draft = "first session draft".into();
+        state.open_agent_session(None);
+        let second = state.agent.sessions.active_id.clone();
+        state.agent_draft = "another draft".into();
+        state.open_agent_session(Some(&first));
+        assert_eq!(state.agent_draft, "first session draft");
+        let before = checkpoint(&app);
+        assert!(state.submit_agent_prompt("/spawn sphere".into(), &mut app, None));
+        let approval = state.agent_ui.approval.as_ref().unwrap().id;
+        state.cancel_agent("Cancelled in test");
+        state.approve_agent(approval, &mut app, None);
+        assert_eq!(checkpoint(&app), before);
+        state.open_agent_session(Some(&second));
+        assert_eq!(state.agent_draft, "another draft");
     }
 }

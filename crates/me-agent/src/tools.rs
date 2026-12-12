@@ -207,15 +207,11 @@ impl ToolProvider for CoreEngineToolProvider {
                     .renderer
                     .as_deref_mut()
                     .ok_or_else(|| AgentError::Execution("no SceneRenderer attached".into()))?;
-                {
-                    let mut extracted = host.app.world.resource_mut::<ExtractedScene>();
-                    extracted.aspect = width as f32 / height as f32;
-                    extracted.debug_mode = mode;
-                }
-                host.app.tick(0.0);
-                let scene = host.app.world.resource::<ExtractedScene>();
+                let mut scene = host.app.world.resource::<ExtractedScene>().clone();
+                scene.aspect = width as f32 / height as f32;
+                scene.debug_mode = mode;
                 let (rgba, stats) = renderer
-                    .render_headless_capture(scene, width, height)
+                    .render_headless_capture(&scene, width, height)
                     .map_err(|e| AgentError::Execution(e.to_string()))?;
 
                 let png_b64 = if include_image {

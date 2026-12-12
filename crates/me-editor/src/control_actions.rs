@@ -10,7 +10,7 @@ use crate::state::{
     HandleSpace, OpenMenu, ViewportTab,
 };
 use crate::tool_actions::{apply_tool_slider, handle_tool_command};
-use me_agent::{AgentRunState, ContextAttachment};
+use me_agent::ContextAttachment;
 use me_app::App;
 use me_base::Vec3;
 use me_ecs::Entity;
@@ -735,29 +735,35 @@ pub fn route_dynamic_click(
         "ProjZoomList" => { state.project_zoom = ZOOM_MIN; return; }
         "ProjZoomGrid" => { state.project_zoom = 96.0; return; }
         "AgentNewChatBtn" => {
-            let model = state.agent.sessions.active().model_id.clone();
-            state.agent.sessions.new_session(model);
-            state.show_sessions_drawer = false;
+            state.open_agent_session(None);
             return;
         }
         "AgentHistoryBtn" => { state.show_sessions_drawer = !state.show_sessions_drawer; return; }
         "AgentModeBtn" => {
-            let next = state.agent.sessions.active().mode.next();
-            state.agent.sessions.active_mut().mode = next;
-            return;
-        }
-        "AgentAttachBtn" => { state.agent.sessions.active_mut().attach(ContextAttachment::ActiveScene); return; }
-        "AgentSendBtn" => {
-            if state.agent.run_state == AgentRunState::Running {
-                state.agent.cancel_run();
-            } else {
-                let prompt = std::mem::take(&mut state.agent_draft);
-                if !prompt.trim().is_empty() {
-                    state.submit_agent_prompt(prompt, app, renderer);
-                }
+            if !state.agent_busy() {
+                let next = state.agent.sessions.active().mode.next();
+                state.agent.sessions.active_mut().mode = next;
             }
             return;
         }
+        "AgentAttachBtn" => {
+            if !state.agent_busy() { state.agent.sessions.active_mut().attach(ContextAttachment::ActiveScene); }
+            return;
+        }
+        "AgentSendBtn" => {
+            state.send_agent_draft(app, renderer);
+            return;
+        }
+        "AgentStopBtn" => { state.cancel_agent("Stopped. Completed scene edits remain in scene Undo history."); return; }
+        "AgentOlderTurns" => { state.agent_ui.history_page = state.agent_ui.history_page.saturating_add(1); return; }
+        "AgentNewerTurns" => { state.agent_ui.history_page = state.agent_ui.history_page.saturating_sub(1); return; }
+        "AgentOlderSessions" => { state.agent_ui.session_page = state.agent_ui.session_page.saturating_add(1); return; }
+        "AgentNewerSessions" => { state.agent_ui.session_page = state.agent_ui.session_page.saturating_sub(1); return; }
+        "AgentContextNext" => {
+            state.agent_ui.attachment_page = (state.agent_ui.attachment_page + 1).min(state.agent.sessions.active().attachments.len().saturating_sub(1));
+            return;
+        }
+        "AgentContextPrevious" => { state.agent_ui.attachment_page = state.agent_ui.attachment_page.saturating_sub(1); return; }
         _ => {}
     }
 
@@ -805,9 +811,10 @@ pub fn route_dynamic_click(
         state.selected_asset = None;
         state.open_folder(dir);
     } else if let Some(idx) = other.strip_prefix("AgentChip_").and_then(|s| s.parse::<usize>().ok()) {
-        state.agent.sessions.active_mut().detach(idx);
+        if !state.agent_busy() { state.agent.sessions.active_mut().detach(idx); }
     } else if let Some(sid) = other.strip_prefix("SessionSwitch_") {
-        state.agent.sessions.switch_to(sid);
-        state.show_sessions_drawer = false;
+        state.open_agent_session(Some(sid));
+    } else if let Some(id) = other.strip_prefix("AgentApprove_").and_then(|id| id.parse::<u64>().ok()) {
+        state.approve_agent(id, app, renderer);
     }
 }

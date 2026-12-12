@@ -175,6 +175,7 @@ pub struct AgentPlan {
 
 /// Pluggable planning backend (built-in deterministic engine agent or external LLM adapter).
 pub trait AgentPlanner: Send + Sync {
+    fn uses_context_snapshot(&self) -> bool { true }
     fn plan(&self, prompt: &str, mode: AgentMode, context_snapshot: &Value) -> AgentPlan;
 }
 
@@ -182,6 +183,8 @@ pub trait AgentPlanner: Send + Sync {
 pub struct BuiltInEnginePlanner;
 
 impl AgentPlanner for BuiltInEnginePlanner {
+    fn uses_context_snapshot(&self) -> bool { false }
+
     fn plan(&self, prompt: &str, mode: AgentMode, _context_snapshot: &Value) -> AgentPlan {
         let lower = prompt.trim().to_ascii_lowercase();
         let mut steps = Vec::new();
@@ -193,7 +196,7 @@ impl AgentPlanner for BuiltInEnginePlanner {
                 arguments: json!({}),
             });
             return AgentPlan {
-                summary: "Rolled back latest scene transaction.".into(),
+                summary: "Requested undo of the latest scene transaction.".into(),
                 steps,
             };
         }
@@ -210,7 +213,7 @@ impl AgentPlanner for BuiltInEnginePlanner {
                 arguments: json!({}),
             });
             return AgentPlan {
-                summary: "Inspected performance metrics and active entity budget.".into(),
+                summary: "Requested performance metrics and active entity counts.".into(),
                 steps,
             };
         }
@@ -222,7 +225,7 @@ impl AgentPlanner for BuiltInEnginePlanner {
                 arguments: json!({ "width": 320, "height": 180, "mode": "Lit" }),
             });
             return AgentPlan {
-                summary: "Captured deterministic viewport render.".into(),
+                summary: "Requested local offscreen render statistics.".into(),
                 steps,
             };
         }
@@ -275,7 +278,7 @@ impl AgentPlanner for BuiltInEnginePlanner {
                 steps.push(PlannedToolStep {
                     thought: format!("Snapping `{name}` cleanly onto surface below"),
                     tool_name: "spatial.ground_snap".into(),
-                    arguments: json!({ "name": name, "halfHeight": 0.5 }),
+                    arguments: json!({ "previousSpawn": true, "halfHeight": 0.5 }),
                 });
             }
             steps.push(PlannedToolStep {
@@ -301,7 +304,7 @@ impl AgentPlanner for BuiltInEnginePlanner {
                 arguments: json!({}),
             });
             return AgentPlan {
-                summary: "Listed registered component reflection schemas.".into(),
+                summary: "Requested registered component schemas.".into(),
                 steps,
             };
         }
@@ -318,7 +321,7 @@ impl AgentPlanner for BuiltInEnginePlanner {
             arguments: json!({}),
         });
         AgentPlan {
-            summary: format!("Inspected scene for `{}`.", prompt.trim()),
+            summary: "No recognized command. Requested a read-only scene and performance summary.".into(),
             steps,
         }
     }

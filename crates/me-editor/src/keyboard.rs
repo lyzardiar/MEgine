@@ -497,8 +497,7 @@ impl EditorInputController {
                 Some(KeyCode::Enter | KeyCode::NumpadEnter) => {
                     match state.focused_input {
                         FocusedInput::AgentPrompt => {
-                            let prompt = std::mem::take(&mut state.agent_draft);
-                            state.submit_agent_prompt(prompt, app, renderer);
+                            if !repeat && state.ime_preedit.is_empty() { state.send_agent_draft(app, renderer); }
                         }
                         FocusedInput::HierarchyRename => state.commit_rename(app),
                         FocusedInput::ProjectRename => commit_project_rename(state, app),

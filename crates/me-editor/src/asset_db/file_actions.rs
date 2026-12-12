@@ -30,6 +30,10 @@ pub(super) fn edit(state: &mut EditorState, path: &Path, open: impl FnOnce(&Path
 }
 
 pub(crate) fn attach(state: &mut EditorState) {
+    if state.agent_busy() {
+        state.agent_ui.status = "Finish or stop the current request before changing attachments.".into();
+        return;
+    }
     let Some(file) = state.selected_asset.as_deref().filter(|path| text_path(state, path).is_some()) else {
         state.log("WARN", "Select an existing project text file");
         return;

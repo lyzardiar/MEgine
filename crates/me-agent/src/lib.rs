@@ -133,13 +133,18 @@ impl AgentKernel {
         params: Value,
         host: &mut AgentHost<'_>,
     ) -> Result<Value, AgentError> {
+        self.dispatch_with_permission(tool_name, params, host, self.sandbox.max_permission)
+    }
+
+    pub(crate) fn dispatch_with_permission(&self, tool_name: &str, params: Value, host: &mut AgentHost<'_>, allowed: PermissionLevel) -> Result<Value, AgentError> {
+        let allowed = self.sandbox.max_permission.min(allowed);
         for provider in &self.providers {
             if let Some(spec) = provider.specs().into_iter().find(|s| s.name == tool_name) {
-                if spec.permission > self.sandbox.max_permission {
+                if spec.permission > allowed {
                     return Err(AgentError::PermissionDenied {
                         tool: tool_name.to_owned(),
                         required: spec.permission,
-                        allowed: self.sandbox.max_permission,
+                        allowed,
                     });
                 }
                 return provider.invoke(tool_name, params, host);
