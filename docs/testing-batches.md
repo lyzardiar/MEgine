@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E200` 对应 `edd713f05c`。本组提前复验集成失败项，Windows Debug 中 Game 焦点、统计面板的输入边界、画布缩放及隔离工程保存重开 19 项通过，退出 0。对 `ecdaf932d2` 上七个包初跑 2,137 项（2,078 过、25 失败、34 默认跳过，退出 101）的全部 25 个失败项，在 `edd713f05c` 上精确重跑，25/25 通过，退出 0。按用例合并后 2,103 通过、34 默认跳过，未整套重跑，独立 GPU 和原生程序回放另计。证据在本地 `tmp/docs-artifacts/editor-wave2/final-editor-suite.log`、`batch62-*.log` 及 `export/suite-retests.tsv`。
+
 - `E197`、`E198`、`E199` 及 `E196` 补充对应 `648f9d3059..4938ef582b`（含首尾）。初跑 10 过 1 失败，退出 101。区域力修复前两次复现或追踪仍各有一项失败，分别 2、24 项通过，退出 101。修正搜索框残留焦点和菜单分层退出后，受影响的 8 项全过。另测 Prefab 双实例 3 过 1 失败，退出 101。按标题和数值两行分别核对布局及点击，恢复步进按钮宽度，针对性 2 项及原失败项 1 项均退出 0。跨模块初跑尚余 3 项待复验。证据在本地 `tmp/docs-artifacts/editor-wave2/batch61-*`、`ignored-prefab/run-*/result.log`。
 
 - `E194`、`E195`、`E196` 对应 `3e2f050e6b..c9b1808014`（含首尾）。`batch60-integrated` 通过 15 项，退出 0。复验原失败项 8 个，含改为按实际菜单和滚动命中回放的用例。跨模块初跑的 25 项失败中还有 11 项待查。证据在本地 `tmp/docs-artifacts/editor-wave2/batch60-integrated.log` 和 `export/suite-retests.tsv`。
