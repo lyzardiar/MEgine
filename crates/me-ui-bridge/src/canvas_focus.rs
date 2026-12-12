@@ -78,13 +78,13 @@ impl CanvasRuntime {
 
     pub fn take_focus_diagnostics(&mut self) -> Vec<CanvasFocusDiagnostic> { std::mem::take(&mut self.focus.diagnostics) }
 
-    pub(crate) fn clear_focus(&mut self) {
+    pub(crate) fn clear_focus(&mut self, world: &mut World) {
         self.focus.snapshot = None;
         self.focus.ordinary_pointer = false;
         self.focus.pointer_edit = false;
         self.nav.submit = None;
         self.nav.toggle_confirmed = None;
-        self.inputs.blur();
+        self.inputs.blur(world);
     }
 
     pub(crate) fn pointer_focus(&mut self, world: &World, entity: Entity, editing: bool) {
@@ -96,10 +96,10 @@ impl CanvasRuntime {
         self.focus.ordinary_pointer = false;
     }
 
-    pub(crate) fn ordinary_pointer_focus(&mut self, world: &World, entity: Entity) {
+    pub(crate) fn ordinary_pointer_focus(&mut self, world: &mut World, entity: Entity) {
         let Some(target) = ordinary_candidate(self.frame(), world, entity) else { return; };
         self.commit_pointer_focus(crate::MOUSE_POINTER_ID);
-        self.clear_focus();
+        self.clear_focus(world);
         self.focus.snapshot = Some(snapshot(self.frame(), world, target));
         self.focus.ordinary_pointer = true;
     }
@@ -107,7 +107,7 @@ impl CanvasRuntime {
     pub(crate) fn sync_focus(&mut self, world: &mut World, view: CanvasView) {
         if self.nav.paused { return; }
         if !view.viewport.is_valid() {
-            self.clear_focus();
+            self.clear_focus(world);
             self.nav.clear_holds();
             return;
         }
@@ -115,7 +115,7 @@ impl CanvasRuntime {
             world.get_mut::<ScriptCanvasState>(root.entity)?.focus_request.take()
         }) {
             self.focus.pending_start = false;
-            self.clear_focus();
+            self.clear_focus(world);
             if let Some(entity) = request { self.select_focus(world, entity, false); }
             return;
         }
@@ -129,14 +129,14 @@ impl CanvasRuntime {
                 && self.frame().node(current.id).is_some_and(|node| node.canvas == old.receiver.canvas)
             {
                 self.focus.snapshot = Some(snapshot(self.frame(), world, current));
-            } else { self.clear_focus(); }
+            } else { self.clear_focus(world); }
             return;
         }
         let pointer_edit = self.focus.pointer_edit && self.focused_input() == Some(old.receiver.entity);
         if self.focus.pointer_edit && !pointer_edit && !focusable(self.frame(), world, old.receiver.entity)
             && candidate(self.frame(), world, old.receiver.entity, false).is_some()
         {
-            self.clear_focus();
+            self.clear_focus(world);
             return;
         }
         if let Some(current) = candidate(self.frame(), world, old.receiver.entity, !pointer_edit)
@@ -145,7 +145,7 @@ impl CanvasRuntime {
             self.focus.snapshot = Some(snapshot(self.frame(), world, current));
             return;
         }
-        self.clear_focus();
+        self.clear_focus(world);
         if let Some(entity) = recover(self.frame(), world, old).or_else(|| self.resolve_default_focus(world)) {
             self.select_focus(world, entity, false);
         }
@@ -153,7 +153,7 @@ impl CanvasRuntime {
 
     pub(crate) fn select_focus(&mut self, world: &mut World, entity: Entity, editing: bool) {
         let Some(target) = candidate(self.frame(), world, entity, true) else { return; };
-        if self.focused_entity() != Some(entity) || !editing { self.clear_focus(); }
+        if self.focused_entity() != Some(entity) || !editing { self.clear_focus(world); }
         self.focus.snapshot = Some(snapshot(self.frame(), world, target));
         self.focus.pointer_edit = false;
         self.focus.ordinary_pointer = false;
@@ -164,7 +164,7 @@ impl CanvasRuntime {
             if let Some(updated) = candidate(self.frame(), world, entity, true) {
                 self.focus.snapshot = Some(snapshot(self.frame(), world, updated));
             } else if world.get::<UiScrollbar>(entity).is_some() {
-                self.clear_focus();
+                self.clear_focus(world);
                 return;
             }
         }
@@ -182,7 +182,7 @@ impl CanvasRuntime {
         };
         let editing = matches!(movement, FocusMove::Tab { .. });
         if let Some(target) = target && (Some(target) != current || editing) {
-            if editing { self.inputs.blur(); }
+            if editing { self.inputs.blur(world); }
             self.select_focus(world, target, editing);
         }
     }

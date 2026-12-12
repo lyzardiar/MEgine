@@ -53,7 +53,7 @@ pub(crate) fn input_role(world: &World, entity: Entity) -> Option<InputRole> {
     if placeholder { return Some(InputRole::Placeholder); }
     let name = &world.get::<SceneName>(entity)?.0;
     let mut fields = world.try_query::<&UiInputField>()?;
-    let mirror = fields.iter(world).any(|field| [&field.on_value_changed, &field.on_submit].into_iter().any(|event| {
+    let mirror = fields.iter(world).any(|field| [&field.on_value_changed, &field.on_submit, &field.on_end_edit].into_iter().any(|event| {
         matches!(event, InputTextBinding::SyncText { target_name, .. } if target_name == name)
     }));
     mirror.then_some(InputRole::Mirror)

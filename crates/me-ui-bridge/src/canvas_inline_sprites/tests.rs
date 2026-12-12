@@ -289,7 +289,7 @@ fn canvas_inline_sprites_input_value_preedit_mirror_and_password_are_literal() {
     for id in [21, 31] { world.get_mut::<UiText>(ids[&id]).unwrap().auto_size.enabled = true; }
     world.get_mut::<UiInputField>(ids[&20]).unwrap().on_value_changed = me_scene::InputTextBinding::SyncText { target_name: "ValueEcho".into(), prefix: String::new() };
     runtime.layout_frame(&mut world, view);
-    assert!(runtime.set_input_focus(&world, Some(ids[&20])));
+    assert!(runtime.set_input_focus(&mut world, Some(ids[&20])));
     runtime.route_ime(&mut world, crate::CanvasImeEvent::Preedit("<sprite=coin>", None), 1);
     for id in [21, 31] { assert_eq!(runtime.frame().auto_sized_font_size(ids[&id]), None); }
     for entity in [ids[&21], ids[&31], mirror] {

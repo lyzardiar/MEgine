@@ -26,6 +26,7 @@ impl CanvasRuntime {
             self.note_trigger_pointer(sample);
             sample.position.filter(|_| self.open_dropdown().is_none()).and_then(|point| self.frame.hit_test_detail(point))
         } else { None };
+        let end_revision = self.inputs.end_callback_revision;
         let mut event = self.route_canvas_pointer(world, sample);
         if event.sample.action != PointerAction::Cancel && event.hit.is_none() { event.hit = touch_hit; }
         if touch && event.sample.action != PointerAction::Cancel && event.receiver.is_some() {
@@ -53,6 +54,10 @@ impl CanvasRuntime {
         self.finish_trigger_boundary(world, boundary);
         if boundary && sample.pointer_id == MOUSE_POINTER_ID && sample.action == PointerAction::Release(Left) {
             self.triggers.finish_release();
+        }
+        if self.inputs.end_callback_revision != end_revision && !event.layout_changed && let Some(view) = self.frame.view() {
+            self.relayout(world, view);
+            event.layout_changed = true;
         }
         event.layout_changed |= self.refresh_sibling_order(world);
         self.finish_pointer_sample(sample, &mut event);
@@ -210,10 +215,10 @@ impl CanvasRuntime {
             if focus_allowed && !same_input {
                 if self.focused_input().is_some() { self.commit_pointer_focus(id); }
                 self.pointer_ended_edit |= self.focused_input().is_some();
-                self.inputs.blur();
+                self.inputs.blur(world);
                 if input.is_none() && button.is_none() && enabled_standard.is_none()
                     && !(mouse && self.trigger_preserves_focus(world))
-                { self.commit_pointer_focus(id); self.clear_focus(); }
+                { self.commit_pointer_focus(id); self.clear_focus(world); }
                 self.inputs.refresh(&self.frame, world);
             }
             pointer.left_down = true;
@@ -244,7 +249,7 @@ impl CanvasRuntime {
             pointer.scroll = self.claim_scroll_channel(world, id, gesture);
             pointer.press_hit = None;
             pointer.position = Some(origin);
-            if focus_allowed { self.commit_pointer_focus(id); self.clear_focus(); }
+            if focus_allowed { self.commit_pointer_focus(id); self.clear_focus(world); }
         }
         let mut slider_result = pointer.slider.route(&self.frame, world, sample, threshold_scale);
         if press && let Some(receiver) = enabled_standard.filter(|receiver| world.get::<UiSlider>(receiver.entity).is_some()) {
@@ -264,7 +269,7 @@ impl CanvasRuntime {
             pointer.scroll = self.claim_scroll_channel(world, id, handoff.gesture);
             pointer.press_hit = None;
             pointer.position = Some(handoff.origin);
-            if focus_allowed { self.commit_pointer_focus(id); self.clear_focus(); }
+            if focus_allowed { self.commit_pointer_focus(id); self.clear_focus(world); }
         }
         let slider_changed = slider_result.change.is_some();
         if let Some(change) = slider_result.change { self.stage_slider(world, change); }
@@ -325,7 +330,7 @@ impl CanvasRuntime {
             }
             if mouse && pointer.control_press && !clicked_input && !selecting {
                 self.commit_pointer_focus(id);
-                self.clear_focus();
+                self.clear_focus(world);
                 self.inputs.refresh(&self.frame, world);
             }
             if let Some((target, _)) = pointer.standard_press.take()
@@ -439,7 +444,7 @@ impl CanvasRuntime {
             if self.pointer_can_focus(sample.pointer_id) {
                 self.commit_pointer_focus(sample.pointer_id);
                 self.pointer_ended_edit |= self.focused_input().is_some();
-                self.clear_focus();
+                self.clear_focus(world);
                 self.inputs.refresh(&self.frame, world);
             }
             pointer.scroll = self.claim_scroll_channel(world, sample.pointer_id, upgraded);

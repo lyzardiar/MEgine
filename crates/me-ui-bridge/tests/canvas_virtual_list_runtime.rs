@@ -148,7 +148,7 @@ fn rebind_restores_committed_text_and_remaps_template_links() {
     assert!(test.world.get::<TransientSceneEntity>(field).is_some());
     assert!(test.world.get::<SceneRecordId>(field).is_none());
     test.world.get_mut::<UiInputField>(field).unwrap().text = "Committed".into();
-    assert!(test.runtime.set_input_focus(&test.world, Some(field)));
+    assert!(test.runtime.set_input_focus(&mut test.world, Some(field)));
     test.runtime.route_ime(&mut test.world, CanvasImeEvent::Preedit("temporary", None), 2);
     assert!(test.runtime.input_is_composing());
     test.runtime.request_virtual_list_scroll(test.list, CanvasVirtualListScroll::Offset(150.0));
@@ -172,7 +172,7 @@ fn cross_row_navigation_preserves_the_control_slot() {
     });
     test.set_keys(&["a", "b", "c", "d", "e", "f"]);
     let field = test.input_child(test.row("d").row_entity, input);
-    assert!(test.runtime.set_input_focus(&test.world, Some(field)));
+    assert!(test.runtime.set_input_focus(&mut test.world, Some(field)));
     assert!(!test.runtime.input_is_composing());
     let output = test.runtime.route_nav_input(&mut test.world, &CanvasNavInput {
         keys_just_pressed: vec![KeyCode::ArrowDown], keys_just_released: vec![KeyCode::ArrowDown], ..Default::default()

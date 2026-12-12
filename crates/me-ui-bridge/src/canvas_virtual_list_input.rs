@@ -83,13 +83,13 @@ impl CanvasRuntime {
             let result = self.standard.dropdown.close(false, Default::default());
             self.apply_dropdown(world, result);
         }
-        if clear { self.blur_virtual_focus(); }
+        if clear { self.blur_virtual_focus(world); }
     }
 
-    fn blur_virtual_focus(&mut self) {
+    fn blur_virtual_focus(&mut self, world: &mut World) {
         self.pointer_ended_edit |= self.focused_input().is_some();
         self.inputs.cancel_preedit();
-        self.clear_focus();
+        self.clear_focus(world);
     }
 
     pub(crate) fn refresh_virtual_input(&mut self, world: &mut World) {
@@ -104,7 +104,7 @@ impl CanvasRuntime {
             let result = self.standard.dropdown.close(false, Default::default());
             self.apply_dropdown(world, result);
         }
-        if clear { self.blur_virtual_focus(); }
+        if clear { self.blur_virtual_focus(world); }
     }
 
     pub(crate) fn forget_virtual_control(&mut self, entity: Entity) {

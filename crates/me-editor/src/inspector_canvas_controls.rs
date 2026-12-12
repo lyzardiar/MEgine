@@ -105,7 +105,8 @@ impl Form<'_> {
 
     pub(crate) fn field_box(&mut self, row: UiNodeId, id: &str, axis: &str, display: Option<&str>, disabled: Option<&str>, height: f32) {
         let stored = actions::value(&self.app.world, self.e, id).unwrap_or_default();
-        let soft_read_only = self.state.is_playing && SOFTNESS.contains(&id);
+        let soft_read_only = self.state.is_playing && SOFTNESS.contains(&id)
+            || id.starts_with("Input_InputEvent") && !actions::event_editable(self.state, self.e);
         let disabled = disabled.or(soft_read_only.then_some(stored.as_str()));
         let active = self.state.focused_input == FocusedInput::InspectorCanvas && self.state.numeric_field.as_deref() == Some(id) && disabled.is_none();
         let button = field_box(self.tree, id, self.state.hovered == id && !soft_read_only);
@@ -147,8 +148,13 @@ impl Form<'_> {
     fn picker(&mut self, row: UiNodeId, id: &str, i: usize) {
         let value = ENUMS.iter().find(|(key, _)| *key == id).unwrap().1[i];
         let open = self.state.open_menu == OpenMenu::CanvasPicker && self.state.canvas_picker.as_deref() == Some(id);
-        let picker = picker_field(self.tree, self.state, id, None, value, open);
-        self.tree.add_child(row, picker);
+        if id.starts_with("List_InputOn") && !actions::event_editable(self.state, self.e) {
+            let label = kit::text_grow(self.tree, id, value, 11.0, pk::MUTED, FontKind::Sans);
+            self.tree.add_child(row, label);
+        } else {
+            let picker = picker_field(self.tree, self.state, id, None, value, open);
+            self.tree.add_child(row, picker);
+        }
     }
 
     pub(crate) fn check(&mut self, row: UiNodeId, id: &str, name: &str, checked: bool) {
@@ -407,22 +413,32 @@ impl Form<'_> {
         self.caption("Lbl_InputBlinkInterval", "0 keeps the caret visible.", pk::MUTED);
         crate::inspector_2d::canvas_form::heading(self.tree, self.body, "InputEventTitle", "Events");
         let history = self.app.world.get_resource::<me_ui_bridge::CanvasRuntime>().filter(|_| self.state.is_playing).map(|runtime| runtime.input_history(&self.app.world, self.e));
-        for (id, title, key, event, count) in [
-            ("List_InputOnValueChanged", "On Value Changed", "Changed", &input.on_value_changed, history.as_ref().map_or(0, |h| h.value_changed)),
-            ("List_InputOnSubmit", "On Submit", "Submit", &input.on_submit, history.as_ref().map_or(0, |h| h.submitted)),
+        for (id, title, key, event, recent) in [
+            ("List_InputOnValueChanged", "On Value Changed", "Changed", &input.on_value_changed, history.as_ref().map(|h| (h.value_changed, &h.last_changed))),
+            ("List_InputOnSubmit", "On Submit", "Submit", &input.on_submit, history.as_ref().map(|h| (h.submitted, &h.last_submitted))),
+            ("List_InputOnEndEdit", "On End Edit", "EndEdit", &input.on_end_edit, history.as_ref().map(|h| (h.end_edit, &h.last_end_edit))),
         ] {
             let row = self.row(id, title, 24.0, self.narrow());
             self.picker(row, id, match event { InputTextBinding::None => 0, InputTextBinding::SyncText { .. } => 1, InputTextBinding::ScriptCallback { .. } => 2 });
             match event {
                 InputTextBinding::None => {},
-                InputTextBinding::SyncText { .. } => {
-                    self.field(&format!("Input_InputEvent{key}_Target"), "Target Entity");
+                InputTextBinding::SyncText { target_name, .. } => {
+                    self.field(&format!("Input_InputEvent{key}_Target"), "Target Text Name");
+                    if let Err(issue) = InputTextBinding::sync_target(&self.app.world, target_name) {
+                        self.caption(&format!("{id}::TargetIssue"), issue, AMBER);
+                    }
                     self.field(&format!("Input_InputEvent{key}_Prefix"), "Prefix");
                 }
-                InputTextBinding::ScriptCallback { .. } => self.field(&format!("Input_InputEvent{key}_Function"), "JS Function"),
+                InputTextBinding::ScriptCallback { fn_name } => {
+                    self.field(&format!("Input_InputEvent{key}_Function"), "JS Function");
+                    if fn_name.trim().is_empty() { self.caption(&format!("{id}::FunctionIssue"), "Enter a global JS function name.", AMBER); }
+                }
             }
-            if let Some(h) = &history {
-                let last = h.last_value.as_deref().unwrap_or("—");
+            if key == "EndEdit" && !matches!(event, InputTextBinding::None) {
+                self.caption("Lbl_InputEndEdit", "Runs on blur, after submit, or after Escape restores the original value.", pk::MUTED);
+            }
+            if let Some((count, last)) = recent {
+                let last = last.as_deref().unwrap_or("—");
                 self.caption(&format!("{id}::History"), &format!("Triggered: {count} · Last: {last}"), pk::MUTED);
             }
         }

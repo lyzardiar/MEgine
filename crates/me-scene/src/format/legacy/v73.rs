@@ -1,4 +1,4 @@
-//! Frozen MSCENE73 through MSCENE85 layouts from parallel scene writers.
+//! Frozen MSCENE73 through MSCENE86 layouts from parallel scene writers.
 use super::CameraFollowV72;
 use super::particle_v72::{LimitParticle, ParticleV72, TrailLimitParticle, TrailParticle};
 use super::sprite_renderer::{LegacySpriteRenderer, SpriteRendererV74};
@@ -173,7 +173,7 @@ pub(in crate::format) fn decode_bin_v84(payload: &[u8]) -> Result<SceneAsset, Sc
     Err(SceneFormatError::Binary("unrecognized MSCENE84 entity layout".into()))
 }
 
-archive_scene!(@controls [SerializedUiInputField] [UiImage] [super::v33::TextV85] SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+archive_scene!(@controls [super::input_field_v84::InputFieldV86] [UiImage] [super::v33::TextV85] SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV85, SceneV85,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
     timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorController>,
@@ -186,6 +186,49 @@ pub(in crate::format) fn decode_bin_v85(payload: &[u8]) -> Result<SceneAsset, Sc
     Err(SceneFormatError::Binary("unrecognized MSCENE85 entity layout".into()))
 }
 
+archive_scene!(@controls [super::input_field_v84::InputFieldV86] [UiImage] [UiText] SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+    [spot_light: Option<me_render::SpotLight>,], EntityV86, SceneV86,
+    buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
+    timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorController>,
+    collider_material_3d: Option<me_physics::ColliderMaterial3D>, static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>);
+
+pub(in crate::format) fn decode_bin_v86(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    decode_scene_layout!(payload, 86, ArchivedSceneV86, SceneV86, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
+        surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d, buoyancy_effector_2d, navmesh_link_3d,
+        one_way_platform_2d, spot_light, timeline_player, animator_controller, collider_material_3d, static_mesh_3d);
+    Err(SceneFormatError::Binary("unrecognized MSCENE86 entity layout".into()))
+}
+
+#[test]
+fn end_edit_mscene86_defaults_preserve_submit_and_round_trip() {
+    use crate::InputTextBinding;
+    let input = SerializedUiInputField {
+        text: "draft".into(),
+        on_submit: InputTextBinding::ScriptCallback { fn_name: "submit".into() },
+        on_value_changed: InputTextBinding::SyncText { target_name: "Echo".into(), prefix: String::new() },
+        ..Default::default()
+    };
+    let text = UiText { underline: true, strikethrough: true, ..Default::default() };
+    let old = SceneV86 { schema_version: 86, entities: vec![EntityV86 {
+        stable_id: 1, ui_input_field: Some(input.clone().into()), ..Default::default()
+    }, EntityV86 { stable_id: 2, ui_text: Some(text.clone()), ..Default::default() }], ..Default::default() };
+    let mut bytes = b"MSCENE86".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
+    let mut scene = binary::decode_scene_bin(&bytes).unwrap();
+    assert_eq!(scene.entities[0].ui_input_field.as_ref(), Some(&input));
+    assert_eq!(scene.entities[1].ui_text.as_ref(), Some(&text));
+    let mut legacy = scene.clone();
+    legacy.schema_version = 86;
+    let ron = ron::to_string(&legacy).unwrap();
+    assert!(!ron.contains("on_end_edit"));
+    assert_eq!(decode_scene_ron(&ron).unwrap(), scene);
+    scene.entities[0].ui_input_field.as_mut().unwrap().on_end_edit = InputTextBinding::ScriptCallback { fn_name: "endEdit".into() };
+    let bytes = encode_scene_bin(&scene).unwrap();
+    assert_eq!(&bytes[..8], SCENE_BIN_MAGIC);
+    assert_eq!(binary::decode_scene_bin(&bytes).unwrap(), scene);
+    assert_eq!(decode_scene_ron(&ron::to_string(&scene).unwrap()).unwrap(), scene);
+}
+
 #[test]
 fn text_lines_mscene85_preserves_auto_size_and_input_style_before_round_trip() {
     let text = UiText { text: "<link=a>Text</link>".into(), rich_text: true,
@@ -194,7 +237,7 @@ fn text_lines_mscene85_preserves_auto_size_and_input_style_before_round_trip() {
     input.set_edit_style(crate::InputFieldEditStyle { caret_blink_interval_ms: 123, ..Default::default() });
     let old = SceneV85 { schema_version: 85, entities: vec![EntityV85 {
         stable_id: 1, ui_text: Some(text.clone().into()), ..Default::default()
-    }, EntityV85 { stable_id: 2, ui_input_field: Some(input.clone()), ..Default::default() }], ..Default::default() };
+    }, EntityV85 { stable_id: 2, ui_input_field: Some(input.clone().into()), ..Default::default() }], ..Default::default() };
     let mut bytes = b"MSCENE85".to_vec();
     bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
     let mut scene = binary::decode_scene_bin(&bytes).unwrap();

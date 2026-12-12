@@ -150,6 +150,44 @@ fn canvas_control_editor_creation_entry_points_and_binding_undo() {
 
 
 #[test]
+fn end_edit_inspector_binds_independently_warns_on_duplicate_and_undoes() {
+    let mut editor = Editor::new();
+    editor.command("Menu_CreateUiInputField");
+    let owner = editor.state.selected.unwrap();
+    let field = |editor: &Editor| editor.app.world.get::<UiInputField>(owner).unwrap().clone();
+    let original = field(&editor);
+    let child = Slot::InputText.resolve(&editor.app.world, owner).unwrap();
+    editor.app.world.get_mut::<UiText>(child).unwrap().text = "unrelated".into();
+    let issue = "List_InputOnEndEdit::TargetIssue";
+    editor.click("List_InputOnEndEdit");
+    editor.click("CanvasControlPick_List_InputOnEndEdit_1");
+    assert!(find_rect(&editor.tree(), issue).is_some());
+    editor.field("Input_InputEventEndEdit_Target", "Echo");
+    editor.field("Input_InputEventEndEdit_Prefix", "done");
+    let sync = field(&editor);
+    assert_eq!(sync.on_end_edit, InputTextBinding::SyncText { target_name: "Echo".into(), prefix: "done".into() });
+    assert_eq!(editor.app.world.get::<UiText>(child).unwrap().text, "unrelated");
+    assert_eq!(sync.on_submit, original.on_submit);
+    assert_eq!(sync.on_value_changed, original.on_value_changed);
+    editor.app.world.spawn((SceneName("Echo".into()), UiText::default()));
+    assert!(find_rect(&editor.tree(), issue).is_none());
+    editor.app.world.spawn((SceneName("Echo".into()), UiText::default()));
+    assert!(find_rect(&editor.tree(), issue).is_some());
+    editor.command("CanvasControlPick_List_InputOnEndEdit_2");
+    editor.field("Input_InputEventEndEdit_Function", "finish");
+    assert_eq!(field(&editor).on_end_edit, InputTextBinding::ScriptCallback { fn_name: "finish".into() });
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    assert_eq!(field(&editor), sync);
+    assert!(editor.state.redo(&mut editor.app).is_some());
+    assert!(editor.state.redo(&mut editor.app).is_some());
+    assert_eq!(field(&editor).on_end_edit, InputTextBinding::ScriptCallback { fn_name: "finish".into() });
+    editor.state.locked_entities.insert(owner.to_bits());
+    assert!(edit_field(&mut editor.state, &mut editor.app, owner, "Input_InputEventEndEdit_Function", "wrong"));
+    assert_eq!(field(&editor).on_end_edit, InputTextBinding::ScriptCallback { fn_name: "finish".into() });
+}
+
+#[test]
 fn input_field_edit_style_inspector_validates_edits_and_restores_undo() {
     let mut editor = Editor::new();
     editor.command("Menu_CreateUiInputField");

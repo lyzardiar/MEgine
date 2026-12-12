@@ -129,6 +129,7 @@ pub(crate) enum CanvasA11yCallbackPayload {
     ToggleValueChanged { value: bool },
     TextValueChanged { count: u32, #[serde(skip_serializing_if = "Option::is_none")] value: Option<String> },
     TextSubmitted { count: u32, #[serde(skip_serializing_if = "Option::is_none")] value: Option<String> },
+    TextEndEdit { count: u32, #[serde(skip_serializing_if = "Option::is_none")] value: Option<String> },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]

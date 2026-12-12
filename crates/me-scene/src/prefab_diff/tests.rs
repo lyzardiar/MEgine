@@ -309,6 +309,20 @@ fn static_mesh_source_and_primitive_are_one_reversible_prefab_field() {
 }
 
 #[test]
+fn end_edit_prefab_override_keeps_submit_and_change_separate() {
+    let mut source = record(1, "Input", "");
+    source.ui_input_field = Some(crate::SerializedUiInputField::default());
+    let mut before = source.clone();
+    linked(&mut before, &PrefabSourceRef::default(), 1, 1);
+    let mut after = before.clone();
+    let property = "ui_input_field.on_end_edit";
+    let callback = crate::InputTextBinding::ScriptCallback { fn_name: "finished".into() };
+    write_prefab_field(&mut after, &key(property), Some(&PrefabFieldValue::new(&callback).unwrap())).unwrap();
+    let edit = track_prefab_edits(&before, &after, Some(&source), &HashMap::new()).unwrap();
+    assert_eq!(edit.overridden_fields, BTreeSet::from([property.into()]));
+}
+
+#[test]
 fn text_lines_prefab_properties_are_independent_of_text_and_each_other() {
     let mut source = record(1, "Label", "");
     source.ui_text = Some(crate::UiText::default());

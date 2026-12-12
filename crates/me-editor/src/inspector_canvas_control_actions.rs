@@ -58,10 +58,11 @@ pub(crate) const SLOTS: [(Slot, &str, &str, &str); 4] = [
 ];
 const LINES: [InputLineType; 3] = [InputLineType::SingleLine, InputLineType::MultiLineSubmit, InputLineType::MultiLineNewline];
 const TYPES: [InputContentType; 4] = [InputContentType::Standard, InputContentType::IntegerNumber, InputContentType::DecimalNumber, InputContentType::Password];
-pub(crate) const ENUMS: [(&str, &[&str]); 5] = [
+pub(crate) const ENUMS: [(&str, &[&str]); 6] = [
     ("Drop_ScrollMovementType", &["Clamped", "Unrestricted"]), ("Drop_FieldLineType", &["Single Line", "MultiLine Submit", "MultiLine Newline"]),
     ("Drop_FieldContentType", &["Standard", "Integer Number", "Decimal Number", "Password"]),
     ("List_InputOnValueChanged", &["None", "Sync Text", "Script Callback"]), ("List_InputOnSubmit", &["None", "Sync Text", "Script Callback"]),
+    ("List_InputOnEndEdit", &["None", "Sync Text", "Script Callback"]),
 ];
 
 pub(crate) fn normalized_text(input: &UiInputField, text: &str) -> String {
@@ -239,19 +240,41 @@ pub(crate) fn value(world: &World, e: Entity, id: &str) -> Option<String> {
 }
 fn event_field<'i, 's>(input: &'i UiInputField, id: &'s str) -> Option<(&'i InputTextBinding, &'s str)> {
     let (event, part) = id.strip_prefix("Input_InputEvent")?.split_once('_')?;
-    Some((if event == "Submit" { &input.on_submit } else { &input.on_value_changed }, part))
+    let binding = match event {
+        "Changed" => &input.on_value_changed,
+        "Submit" => &input.on_submit,
+        "EndEdit" => &input.on_end_edit,
+        _ => return None,
+    };
+    match (binding, part) {
+        (InputTextBinding::SyncText { .. }, "Target" | "Prefix") | (InputTextBinding::ScriptCallback { .. }, "Function") => Some((binding, part)),
+        _ => None,
+    }
+}
+
+pub(crate) fn event_editable(state: &EditorState, e: Entity) -> bool {
+    state.inspected_entity() == Some(e) && !state.locked_entities.contains(&e.to_bits())
+        && !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
 }
 
 pub(crate) fn edit_field(state: &mut EditorState, app: &mut App, e: Entity, id: &str, text: &str) -> bool {
     if drag_drop::edit_field(state, app, e, id, text) { return true; }
     if standard::edit_field(state, app, e, id, text) { return true; }
     if !is_field(id) { return false; }
+    if id.starts_with("Input_InputEvent") && !event_editable(state, e) { return true; }
     if SOFTNESS.contains(&id) && !axis_editable(state, &app.world, e, id) { return true; }
     if !valid_draft(id, text) {
         if !SOFTNESS.contains(&id) { state.canvas_controls.flash = Some((e, id.into(), std::time::Instant::now())); }
         return true;
     }
-    if let Some((label, edit, movement)) = field_change(&app.world, e, id, text) { apply(state, app, e, label, edit, movement); }
+    if let Some((label, edit, movement)) = field_change(&app.world, e, id, text) {
+        if id.starts_with("Input_InputEvent") {
+            // A listener edit must not synchronize an unrelated child text draft.
+            commit(state, app, "Edit Input Field Event", vec![edit_op(e, edit)]);
+        } else {
+            apply(state, app, e, label, edit, movement);
+        }
+    }
     true
 }
 
@@ -290,7 +313,8 @@ fn field_change(world: &World, e: Entity, id: &str, text: &str) -> Option<(&'sta
                 input.set_edit_style(style);
             }
             _ => if let Some((_, part)) = event_field(&input, id) {
-                let binding = if id.starts_with("Input_InputEventSubmit") { &mut input.on_submit } else { &mut input.on_value_changed };
+                let binding = if id.starts_with("Input_InputEventSubmit_") { &mut input.on_submit }
+                    else if id.starts_with("Input_InputEventEndEdit_") { &mut input.on_end_edit } else { &mut input.on_value_changed };
                 match binding { InputTextBinding::SyncText { target_name, prefix } => *if part == "Prefix" { prefix } else { target_name } = text.into(),
                     InputTextBinding::ScriptCallback { fn_name } => *fn_name = text.into(), InputTextBinding::None => {} }
             },
@@ -429,6 +453,7 @@ pub(crate) fn issue(error: CanvasBindingError) -> String {
 
 pub(crate) fn axis_editable(state: &EditorState, world: &World, e: Entity, id: &str) -> bool {
     if drag_drop::is_field(id) { return drag_drop::editable(state, e); }
+    if id.starts_with("Input_InputEvent") { return event_editable(state, e); }
     if SOFTNESS.contains(&id) {
         return !state.is_playing && state.inspected_entity() == Some(e)
             && !state.canvas_fields_folded.contains(Control::Mask.fold_id()) && world.get::<RectMask2D>(e).is_some();

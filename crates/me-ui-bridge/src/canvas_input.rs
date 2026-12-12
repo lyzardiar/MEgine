@@ -332,7 +332,7 @@ impl CanvasRuntime {
             self.tooltip_input.reset();
             self.cancel_all(if view.viewport.is_valid() { CanvasCancelReason::ViewChanged } else { CanvasCancelReason::ViewUnavailable }, crate::CanvasDragCancel::ViewChanged);
             self.reset_dropdown(world);
-            if !self.nav.paused { self.clear_focus(); }
+            if !self.nav.paused { self.clear_focus(world); }
             self.nav.clear_holds();
             self.pointer_clicked = false;
             self.pointer_ended_edit = false;
@@ -377,7 +377,7 @@ impl CanvasRuntime {
             || self.frame.node(entity).is_none_or(|node| node.canvas != canvas) || self.frame.clipped_screen_rect(entity).is_none())
         {
             self.pointer_ended_edit |= self.focused_input().is_some();
-            self.clear_focus();
+            self.clear_focus(world);
         }
         self.record_link_diagnostics(world);
         if self.nav.submit.is_some_and(|latch| !crate::canvas_focus::focusable(&self.frame, world, latch.entity)) {
@@ -387,12 +387,12 @@ impl CanvasRuntime {
             self.frame.owners.get(&entity).is_none_or(|&canvas| !input_valid(&self.frame, world, CanvasReceiver { entity, canvas }))
         }) {
             self.pointer_ended_edit = true;
-            self.inputs.blur();
+            self.inputs.blur(world);
         }
         self.refresh_standard_controls(world);
         if !self.nav.paused && let Some(entity) = self.focused_entity() && world.get::<me_scene::UiScrollbar>(entity).is_some()
             && !self.frame.focusable(world, entity)
-        { self.clear_focus(); }
+        { self.clear_focus(world); }
         if !self.visual_subpass && !self.frame.scene_ghost_layout && view.world_preview.is_none() && view.overlay_preview.is_none() {
             self.sync_focus(world, view);
             if !self.nav.paused && let Some(target) = self.virtual_focus_pending.take() { self.select_focus(world, target, false); }
@@ -619,7 +619,7 @@ impl CanvasRuntime {
         self.reset_dropdown(world);
         self.focus.pending_start = false;
         if self.restore_cancelled_sliders(world) && let Some(view) = self.frame.view() { self.relayout(world, view); }
-        self.clear_focus();
+        self.clear_focus(world);
         self.nav.clear_holds();
         self.pointer_clicked = false;
         self.pointer_ended_edit = false;
@@ -630,14 +630,17 @@ impl CanvasRuntime {
 
     /// Set focus for keyboard or controller navigation using the current Canvas frame.
     /// Returns false for an invalid destination and retains the previous focus.
-    pub fn set_input_focus(&mut self, world: &World, entity: Option<Entity>) -> bool {
+    /// Switching or clearing a session dispatches its End Edit callback synchronously.
+    pub fn set_input_focus(&mut self, world: &mut World, entity: Option<Entity>) -> bool {
+        let leaving_ime = self.input_is_composing() && self.focused_input() != entity;
         if let Some(entity) = entity {
             let Some(node) = self.frame.node(entity) else { return false; };
             if !self.inputs.focus(&self.frame, world, CanvasReceiver { canvas: node.canvas, entity }) { return false; }
             self.pointer_focus(world, entity, true);
         } else {
-            self.clear_focus();
+            self.clear_focus(world);
         }
+        self.pointer_ended_edit |= leaving_ime;
         self.commit_pointer_focus(MOUSE_POINTER_ID);
         self.inputs.refresh(&self.frame, world);
         true

@@ -195,7 +195,7 @@ impl<'a> Labels<'a> {
         if let Some(mut query) = world.try_query::<&UiInputField>() {
             for field in query.iter(world) {
                 labels.dynamic_entities.extend([field.text_entity.target(), field.placeholder_entity.target()].into_iter().flatten());
-                for binding in [&field.on_value_changed, &field.on_submit] {
+                for binding in [&field.on_value_changed, &field.on_submit, &field.on_end_edit] {
                     if let InputTextBinding::SyncText { target_name, .. } = binding { labels.dynamic_names.insert(target_name); }
                 }
             }

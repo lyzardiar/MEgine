@@ -355,7 +355,7 @@ pub(crate) fn layout_text_inputs<'a>(world: &'a World, entities: &[Entity], inpu
     let mut input_mirrors = HashSet::new();
     if let Some(mut fields) = world.try_query::<&UiInputField>() {
         for field in fields.iter(world) {
-            for binding in [&field.on_value_changed, &field.on_submit] {
+            for binding in [&field.on_value_changed, &field.on_submit, &field.on_end_edit] {
                 if let me_scene::InputTextBinding::SyncText { target_name, .. } = binding { input_mirrors.insert(target_name.as_str()); }
             }
         }

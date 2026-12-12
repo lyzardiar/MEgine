@@ -191,7 +191,7 @@ fn canvas_group_ime_committed_text_survives_and_b_only_keeps_editing() {
     let mut runtime = CanvasRuntime::default();
     runtime.begin_play(&mut world);
     layout(&mut runtime, &mut world);
-    assert!(runtime.set_input_focus(&world, Some(input)));
+    assert!(runtime.set_input_focus(&mut world, Some(input)));
     runtime.route_nav_input(&mut world, &CanvasNavInput { typed_chars: "Hero!z".into(), typed_before_preedit: 5,
         ime_preedit: Some(("zhang".into(), Some((0, 5)))), ..Default::default() });
     assert!(runtime.input_is_composing());

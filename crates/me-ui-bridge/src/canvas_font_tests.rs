@@ -94,7 +94,7 @@ fn canvas_font_publication_updates_fit_scroll_and_focused_caret_in_the_same_fram
     let mut runtime = CanvasRuntime::default();
     runtime.begin_play(&mut world);
     runtime.layout_frame(&mut world, viewport());
-    assert!(runtime.set_input_focus(&world, Some(field)));
+    assert!(runtime.set_input_focus(&mut world, Some(field)));
     let initial_input = runtime.input_state(&world, field).unwrap();
     assert_eq!(initial_input.committed_text.as_deref(), Some("AAAAAA"));
     let wide_caret = initial_input.caret.unwrap();
@@ -160,7 +160,7 @@ fn canvas_font_controls_use_the_body_placeholder_and_caption_stacks() {
     assert_eq!(shape(&runtime, &world, caption).metrics().width, 48.0);
     assert_eq!(runtime.frame().text_intrinsic(caption).unwrap().preferred_width, 48.0);
     assert!(runtime.frame().missing_font_assets().iter().any(|issue| issue.scope == CanvasFontScope::Text(missing) && issue.issue == FontAssetIssue::FileMissing));
-    assert!(runtime.set_input_focus(&world, Some(field)));
+    assert!(runtime.set_input_focus(&mut world, Some(field)));
     assert!(runtime.route_text(&mut world, "ЖA", 1).value_changed);
     let body_draw = draw(&runtime, &world, body);
     assert!(matches!(body_draw.primitive, CanvasPrimitive::Text { text: "**", .. }));

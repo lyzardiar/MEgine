@@ -375,6 +375,141 @@ fn input_field_edit_style_draws_only_for_focused_caret_and_selection() {
 }
 
 #[test]
+fn end_edit_submit_cancel_and_pointer_blur_dispatch_once_in_order() {
+    let mut world = World::new();
+    let TextFixture { field, confirm, .. } = text_fixture(&mut world);
+    {
+        let mut input = world.get_mut::<UiInputField>(field).unwrap();
+        input.on_value_changed = InputTextBinding::ScriptCallback { fn_name: "change".into() };
+        input.on_end_edit = InputTextBinding::ScriptCallback { fn_name: "endEdit".into() };
+    }
+    let mut host = ScriptHost::new().unwrap();
+    host.load_module(r#"
+        globalThis.events = [];
+        for (const name of ["change", "submit", "endEdit"]) {
+            globalThis[name] = (_, __, text, count) => events.push([name, text, count]);
+        }
+    "#).unwrap();
+    world.insert_non_send(host);
+    let mut runtime = CanvasRuntime::default();
+    runtime.begin_play(&mut world);
+    runtime.layout_frame(&mut world, CanvasViewport::from_target(420, 360, 1.0));
+    assert!(runtime.set_input_focus(&mut world, Some(field)));
+    assert!(runtime.route_text(&mut world, "A", 1).value_changed);
+    assert!(runtime.set_input_focus(&mut world, Some(field)));
+    assert!(!runtime.set_input_focus(&mut world, Some(confirm)));
+    assert_eq!(runtime.input_history(&world, field).end_edit, 0);
+    let submit = key(&mut runtime, &mut world, KeyCode::Enter, 2);
+    assert!(submit.ended && submit.submitted && !submit.value_changed);
+    assert!(!key(&mut runtime, &mut world, KeyCode::Enter, 3).consumed);
+    assert!(runtime.set_input_focus(&mut world, Some(field)));
+    assert!(runtime.route_text(&mut world, "B", 4).value_changed);
+    let cancel = key(&mut runtime, &mut world, KeyCode::Escape, 5);
+    assert!(cancel.ended && cancel.value_changed && !cancel.submitted);
+    assert!(runtime.set_input_focus(&mut world, Some(field)));
+    assert!(runtime.route_text(&mut world, "C", 6).value_changed);
+    runtime.route_ime(&mut world, CanvasImeEvent::Preedit("draft", None), 7);
+    let point = local(&runtime, confirm, [0.0; 2]);
+    assert!(route(&mut runtime, &mut world, point, PointerAction::Press(Left)).layout_changed);
+    route(&mut runtime, &mut world, point, PointerAction::Release(Left));
+    runtime.focus_lost(&mut world);
+    let h = runtime.input_history(&world, field);
+    assert_eq!((h.value_changed, h.submitted, h.end_edit), (4, 1, 3));
+    assert_eq!(h.last_submitted.as_deref(), Some("A"));
+    assert_eq!(h.last_end_edit.as_deref(), Some("AC"));
+    world.non_send_mut::<ScriptHost>().load_module(r#"
+        const expected = [["change","A",1],["submit","A",1],["endEdit","A",1],
+            ["change","AB",2],["change","A",3],["endEdit","A",2],["change","AC",4],["endEdit","AC",3]];
+        if (JSON.stringify(events) !== JSON.stringify(expected)) throw new Error(JSON.stringify(events));
+    "#).unwrap();
+}
+
+#[test]
+fn end_edit_ime_confirmation_newline_and_tab_are_distinct() {
+    let mut world = World::new();
+    let TextFixture { field, echo, .. } = text_fixture(&mut world);
+    world.get_mut::<UiInputField>(field).unwrap().on_end_edit =
+        InputTextBinding::SyncText { target_name: "Echo".into(), prefix: "End:".into() };
+    let mut runtime = CanvasRuntime::default();
+    runtime.begin_play(&mut world);
+    runtime.layout_frame(&mut world, CanvasViewport::from_target(420, 360, 1.0));
+    assert!(runtime.set_input_focus(&mut world, Some(field)));
+    runtime.route_nav_input(&mut world, &CanvasNavInput {
+        keys_just_pressed: vec![KeyCode::Enter], ime_committed: "山".into(), ..Default::default()
+    });
+    assert_eq!(runtime.focused_input(), Some(field));
+    assert_eq!(world.get::<UiText>(echo).unwrap().text, "Val:山");
+    world.get_mut::<UiInputField>(field).unwrap().line_type = InputLineType::MultiLineNewline;
+    let newline = key(&mut runtime, &mut world, KeyCode::Enter, 20);
+    assert!(newline.value_changed && !newline.submitted && !newline.ended);
+    runtime.route_nav_input(&mut world, &CanvasNavInput { ime_preedit: Some(("ni".into(), None)), ..Default::default() });
+    runtime.route_nav_input(&mut world, &CanvasNavInput { keys_just_pressed: vec![KeyCode::Escape], ..Default::default() });
+    assert_eq!(runtime.focused_input(), Some(field));
+    assert!(!runtime.input_is_composing());
+    assert_eq!(runtime.input_history(&world, field).end_edit, 0);
+    let result = runtime.route_nav_input(&mut world, &CanvasNavInput { keys_just_pressed: vec![KeyCode::Tab], ..Default::default() });
+    assert!(result.layout_changed);
+    assert_eq!(world.get::<UiText>(echo).unwrap().text, "End:山\n");
+    let h = runtime.input_history(&world, field);
+    assert_eq!((h.value_changed, h.submitted, h.end_edit), (2, 0, 1));
+}
+
+#[test]
+fn end_edit_focus_transfer_rejects_late_composition_and_confirm() {
+    let mut world = World::new();
+    let TextFixture { field, confirm, .. } = text_fixture(&mut world);
+    world.entity_mut(confirm).remove::<UiButton>().insert(UiInputField::default());
+    let mut runtime = CanvasRuntime::default();
+    runtime.begin_play(&mut world);
+    runtime.layout_frame(&mut world, CanvasViewport::from_target(420, 360, 1.0));
+    assert!(runtime.set_input_focus(&mut world, Some(field)));
+    runtime.route_ime(&mut world, CanvasImeEvent::Preedit("ni", None), 1);
+    assert!(runtime.set_input_focus(&mut world, Some(confirm)));
+    let output = runtime.route_nav_input(&mut world, &CanvasNavInput {
+        ime_committed: "你".into(), typed_chars: "你".into(), keys_just_pressed: vec![KeyCode::Enter], ..Default::default()
+    });
+    assert!(output.consumption.ime && output.consumption.typed_chars && output.consumption.consumes_key(KeyCode::Enter));
+    assert_eq!(runtime.focused_input(), Some(confirm));
+    assert!(world.get::<UiInputField>(confirm).unwrap().text.is_empty());
+    assert_eq!(runtime.input_history(&world, field).end_edit, 1);
+    assert_eq!(runtime.input_history(&world, confirm).end_edit, 0);
+    runtime.end_nav_editing(&mut world);
+    runtime.end_nav_editing(&mut world);
+    assert_eq!(runtime.input_history(&world, confirm).end_edit, 1);
+}
+
+#[test]
+fn end_edit_redacts_password_and_skips_ambiguous_mirrors() {
+    let mut world = World::new();
+    let TextFixture { field, echo, .. } = text_fixture(&mut world);
+    let second = world.spawn((SceneName("Echo".into()), UiText::default())).id();
+    let before = world.get::<UiText>(echo).unwrap().text.clone();
+    world.get_mut::<UiInputField>(field).unwrap().content_type = InputContentType::Password;
+    world.get_mut::<UiInputField>(field).unwrap().on_end_edit =
+        InputTextBinding::SyncText { target_name: "Echo".into(), prefix: "End:".into() };
+    let mut runtime = CanvasRuntime::default();
+    runtime.begin_play(&mut world);
+    let viewport = CanvasViewport::from_target(420, 360, 1.0);
+    runtime.layout_frame(&mut world, viewport);
+    assert!(runtime.set_input_focus(&mut world, Some(field)));
+    runtime.route_text(&mut world, "abc", 10);
+    runtime.focus_lost(&mut world);
+    runtime.focus_lost(&mut world);
+    for target in [echo, second] { assert_eq!(world.get::<UiText>(target).unwrap().text, before); }
+    assert_eq!(runtime.input_history(&world, field).end_edit, 1);
+    world.get_mut::<SceneName>(second).unwrap().0 = "Other".into();
+    assert!(runtime.set_input_focus(&mut world, Some(field)));
+    runtime.route_ime(&mut world, CanvasImeEvent::Preedit("leak", None), 11);
+    world.get_mut::<UiInputField>(field).unwrap().interactable = false;
+    runtime.layout_frame(&mut world, viewport);
+    runtime.layout_frame(&mut world, viewport);
+    assert_eq!(world.get::<UiText>(echo).unwrap().text, "End:•••");
+    let h = runtime.input_history(&world, field);
+    assert_eq!((h.value_changed, h.submitted, h.end_edit), (1, 0, 2));
+    assert_eq!((h.last_value, h.last_changed, h.last_submitted, h.last_end_edit), (None, None, None, None));
+}
+
+#[test]
 fn canvas_controls_text_ime_quota_cancel_callback_dedup_two_esc_and_confirm() {
     let mut world = World::new();
     let TextFixture { field, text, placeholder, echo, confirm } = text_fixture(&mut world);

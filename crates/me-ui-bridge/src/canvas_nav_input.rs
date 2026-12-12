@@ -152,8 +152,9 @@ impl CanvasNavState {
 
 impl CanvasRuntime {
     /// Close the text session for host playback controls, keeping committed text and selection.
-    pub fn end_nav_editing(&mut self, world: &World) {
-        self.inputs.blur();
+    pub fn end_nav_editing(&mut self, world: &mut World) {
+        self.pointer_ended_edit |= self.input_is_composing();
+        self.inputs.blur(world);
         self.inputs.refresh(&self.frame, world);
     }
 
@@ -166,7 +167,7 @@ impl CanvasRuntime {
             self.nav.submit = None;
             self.nav.toggle_confirmed = None;
             self.inputs.cancel_preedit();
-            self.inputs.refresh(&self.frame, world);
+            self.inputs.refresh_visuals(&self.frame, world);
         }
         if self.nav.paused && !paused { self.nav.suppress_stick_edges = true; }
         self.standard.dropdown.set_paused(paused);
@@ -219,6 +220,7 @@ impl CanvasRuntime {
         self.refresh_sibling_order(world);
         let trigger_boundary = self.begin_trigger_input();
         let mut output = CanvasNavOutput::default();
+        let end_revision = self.inputs.end_callback_revision;
         let pointer_clicked = std::mem::take(&mut self.pointer_clicked);
         let pointer_ended_edit = std::mem::take(&mut self.pointer_ended_edit);
         if self.nav.paused || self.frame().view().is_none_or(|view| !view.viewport.is_valid()) {
@@ -235,7 +237,20 @@ impl CanvasRuntime {
             let filtered;
             let effective = if pointer_ended_edit && input.has_ime_event() {
                 output.consumption.ime = true;
-                filtered = CanvasNavInput { ime_preedit: None, ime_committed: String::new(), ime_disabled: false, ..input.clone() };
+                let mut clean = CanvasNavInput { ime_preedit: None, ime_committed: String::new(), ime_disabled: false, ..input.clone() };
+                if !input.ime_committed.is_empty() || input.ime_preedit.is_some() {
+                    // A late composition batch belongs to the previous receiver,
+                    // including platform echoes of its text and confirmation key.
+                    output.consumption.typed_chars = true;
+                    clean.typed_chars.clear();
+                    clean.keys_just_pressed.retain(|&key| {
+                        if !matches!(key, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape) { return true; }
+                        output.consumption.keys.insert(key);
+                        output.cancel_consumed |= key == KeyCode::Escape;
+                        false
+                    });
+                }
+                filtered = clean;
                 &filtered
             } else { input };
             let focus_before = self.focused_entity();
@@ -254,6 +269,10 @@ impl CanvasRuntime {
         if let Some(mut published) = world.get_resource_mut::<ScriptGameInput>() {
             if output.consumption.blocked { *published = ScriptGameInput::default(); }
             else { published.submit(script_input(input, &output.consumption)); }
+        }
+        if self.inputs.end_callback_revision != end_revision && !output.layout_changed {
+            self.refresh_after_nav_callback(world, true);
+            output.layout_changed = true;
         }
         output.layout_changed |= self.refresh_sibling_order(world);
         output.layout_changed |= std::mem::take(&mut self.nav.layout_changed);
@@ -287,15 +306,18 @@ impl CanvasRuntime {
             })
         } else { None };
         let script_modal = script_canvas.is_some_and(|(_, modal)| modal);
-        let composing = editing && (self.input_is_composing() || input.ime_preedit.as_ref().is_some_and(|(text, _)| !text.is_empty()));
+        let composing = editing && (self.input_is_composing() || !input.ime_committed.is_empty() || input.ime_preedit.as_ref().is_some_and(|(text, _)| !text.is_empty()));
         if composing {
             self.consume_composing(input, pads, &mut output.consumption);
-            if cancel.is_some() {
+            if cancel.is_some() && input.ime_committed.is_empty() {
                 self.inputs.cancel_preedit();
                 self.inputs.refresh(&self.frame, world);
                 output.cancel_consumed = true;
             } else {
+                // An IME may send Commit and its confirmation key in the same batch.
+                // Consume that key without submitting or reverting the field.
                 self.route_text_samples(world, input, true, output);
+                output.cancel_consumed |= cancel.is_some();
             }
             return;
         }
@@ -368,7 +390,7 @@ impl CanvasRuntime {
             }
         }
         if editing && !navigable && input.keys_just_pressed.contains(&KeyCode::Tab) {
-            self.inputs.blur();
+            self.inputs.blur(world);
             self.refresh_after_nav_callback(world, false);
             self.inputs.refresh(&self.frame, world);
             return;

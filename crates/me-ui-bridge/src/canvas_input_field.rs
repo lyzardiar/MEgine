@@ -1,6 +1,5 @@
 //! Focused text editing, callbacks and caret geometry shared by both hosts.
 
-use crate::canvas_actions::named_target;
 use crate::canvas_font::CanvasTextGeometry;
 use crate::canvas_a11y::replay::{CanvasA11yCallbackPayload, CanvasA11yCallbackTrace};
 use crate::{CanvasFrame, CanvasNode, CanvasReceiver, CanvasRuntime};
@@ -38,8 +37,12 @@ pub enum CanvasImeEvent<'a> {
 pub struct CanvasInputHistory {
     pub value_changed: u32,
     pub submitted: u32,
-    /// Omitted for password fields.
+    pub end_edit: u32,
+    /// Omitted for password fields. Keep the per-event values independent of later typing.
     pub last_value: Option<String>,
+    pub last_changed: Option<String>,
+    pub last_submitted: Option<String>,
+    pub last_end_edit: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -48,6 +51,7 @@ pub struct CanvasTextResult {
     pub focused: Option<Entity>,
     pub value_changed: bool,
     pub submitted: bool,
+    pub ended: bool,
     /// Host clipboard write request. Password fields never produce one.
     pub clipboard: Option<String>,
 }
@@ -163,6 +167,7 @@ impl InputVisual {
 pub(crate) struct CanvasInputFields {
     focus: Option<FocusedInput>,
     history: HashMap<Entity, CanvasInputHistory>,
+    pub(super) end_callback_revision: u64,
     pub visuals: HashMap<Entity, InputVisual>,
     pub placeholder_opacity: HashMap<Entity, f32>,
 }
@@ -237,19 +242,24 @@ impl CanvasInputFields {
             focus.blink_start = Instant::now();
             self.focus = Some(focus);
         }
-        self.finish(frame, world, owner, changed, CanvasTextResult { consumed: true, submitted, ..Default::default() })
+        self.finish(frame, world, owner, changed, CanvasTextResult { consumed: true, submitted, ended: submitted, ..Default::default() })
     }
 
     pub fn history(&self, world: &World, entity: Entity) -> CanvasInputHistory {
         let mut history = self.history.get(&entity).cloned().unwrap_or_default();
         if world.get::<UiInputField>(entity).is_none_or(|field| field.content_type == InputContentType::Password) {
             history.last_value = None;
+            history.last_changed = None;
+            history.last_submitted = None;
+            history.last_end_edit = None;
         }
         history
     }
 
-    pub fn blur(&mut self) {
-        if self.focus.take().is_none() { return; }
+    pub fn blur(&mut self, world: &mut World) {
+        let Some(focus) = self.focus.take() else { return; };
+        // Only the committed value belongs to the session. Never publish IME preedit.
+        self.notify(world, focus.receiver.entity, false, false, true);
         // Refresh on the next layout or event. Suppress stale selection and preedit immediately.
         self.visuals.clear();
         self.placeholder_opacity.clear();
@@ -270,8 +280,12 @@ impl CanvasInputFields {
         }
     }
 
-    pub fn refresh(&mut self, frame: &CanvasFrame, world: &World) {
-        if self.focus.as_ref().is_some_and(|focus| !input_valid(frame, world, focus.receiver)) { self.blur(); }
+    pub fn refresh(&mut self, frame: &CanvasFrame, world: &mut World) {
+        if self.focus.as_ref().is_some_and(|focus| !input_valid(frame, world, focus.receiver)) { self.blur(world); }
+        self.refresh_visuals(frame, world);
+    }
+
+    pub(crate) fn refresh_visuals(&mut self, frame: &CanvasFrame, world: &World) {
         self.visuals.clear();
         self.placeholder_opacity.clear();
         for node in &frame.nodes {
@@ -290,9 +304,11 @@ impl CanvasInputFields {
         }
     }
 
-    pub fn focus(&mut self, frame: &CanvasFrame, world: &World, receiver: CanvasReceiver) -> bool {
+    pub fn focus(&mut self, frame: &CanvasFrame, world: &mut World, receiver: CanvasReceiver) -> bool {
         if !input_valid(frame, world, receiver) { return false; }
         if self.focus.as_ref().is_none_or(|focus| focus.receiver != receiver) {
+            self.blur(world);
+            if !input_valid(frame, world, receiver) { return false; }
             let field = world.get::<UiInputField>(receiver.entity).unwrap();
             self.focus = Some(FocusedInput {
                 receiver, snapshot: field.text.clone(), edit: TextEdit::new(field.text.chars().count()),
@@ -302,7 +318,7 @@ impl CanvasInputFields {
         true
     }
 
-    pub fn focus_at(&mut self, frame: &CanvasFrame, world: &World, receiver: CanvasReceiver, position: [f32; 2]) {
+    pub fn focus_at(&mut self, frame: &CanvasFrame, world: &mut World, receiver: CanvasReceiver, position: [f32; 2]) {
         if !self.focus(frame, world, receiver) { return; }
         self.cancel_preedit();
         let prior_scroll = self.focus.as_ref().map_or([0.0; 2], |focus| focus.scroll);
@@ -315,12 +331,12 @@ impl CanvasInputFields {
             .is_some_and(|point| point.in_rect && point.in_clip && point.in_frustum && point.in_view)
     }
 
-    pub fn extend_selection_at(&mut self, frame: &CanvasFrame, world: &World, receiver: CanvasReceiver, position: [f32; 2]) {
+    pub fn extend_selection_at(&mut self, frame: &CanvasFrame, world: &mut World, receiver: CanvasReceiver, position: [f32; 2]) {
         let scroll = self.focus.as_ref().map_or([0.0; 2], |focus| focus.scroll);
         self.move_caret_at(frame, world, receiver, position, scroll, true);
     }
 
-    fn move_caret_at(&mut self, frame: &CanvasFrame, world: &World, receiver: CanvasReceiver, position: [f32; 2], scroll: [f32; 2], extend: bool) {
+    fn move_caret_at(&mut self, frame: &CanvasFrame, world: &mut World, receiver: CanvasReceiver, position: [f32; 2], scroll: [f32; 2], extend: bool) {
         let next_caret = (|| {
             let text_entity = CanvasBindingSlot::InputText.resolve(world, receiver.entity).ok()?;
             let visual = self.visuals.get(&text_entity)?;
@@ -362,7 +378,7 @@ impl CanvasInputFields {
                 }
                 keep_focus = false;
             }
-            KeyCode::Enter => {
+            KeyCode::Enter | KeyCode::NumpadEnter => {
                 (result.submitted, changed) = confirm_text(&mut focus, &mut field, modifiers);
                 keep_focus = !result.submitted;
             }
@@ -396,6 +412,7 @@ impl CanvasInputFields {
         }
         if opts.read_only && was_edit { focus.read_only_flash = Some(Instant::now()); }
         let owner = focus.receiver.entity;
+        result.ended = !keep_focus;
         if keep_focus {
             focus.blink_start = Instant::now();
             self.focus = Some(focus);
@@ -424,9 +441,10 @@ impl CanvasInputFields {
         })
     }
 
-    fn take_valid_focus(&mut self, frame: &CanvasFrame, world: &World) -> Option<FocusedInput> {
+    fn take_valid_focus(&mut self, frame: &CanvasFrame, world: &mut World) -> Option<FocusedInput> {
         let focus = self.focus.take()?;
         if input_valid(frame, world, focus.receiver) { return Some(focus); }
+        self.notify(world, focus.receiver.entity, false, false, true);
         self.refresh(frame, world);
         None
     }
@@ -444,23 +462,47 @@ impl CanvasInputFields {
         self.finish(frame, world, owner, changed, CanvasTextResult { consumed: true, ..Default::default() })
     }
 
-    fn finish(&mut self, frame: &CanvasFrame, world: &mut World, owner: Entity, changed: bool, mut result: CanvasTextResult) -> CanvasTextResult {
-        if changed || result.submitted {
-            let field = world.get::<UiInputField>(owner).unwrap();
-            let binding = if changed { &field.on_value_changed } else { &field.on_submit }.clone();
-            let password = field.content_type == InputContentType::Password;
-            let shown = TextEdit::default().display(&field.text, options(field).content_type, true).text;
-            let history = self.history.entry(owner).or_default();
-            let count = if changed { &mut history.value_changed } else { &mut history.submitted };
-            *count = count.saturating_add(1);
-            history.last_value = (!password).then(|| shown.clone());
-            CanvasA11yCallbackTrace::record(world, owner, || {
-                let value = (!password).then(|| shown.clone());
-                if changed { CanvasA11yCallbackPayload::TextValueChanged { count: *count, value } }
-                else { CanvasA11yCallbackPayload::TextSubmitted { count: *count, value } }
-            });
-            dispatch(world, owner, binding, &shown, *count);
+    fn notify(&mut self, world: &mut World, owner: Entity, changed: bool, submitted: bool, ended: bool) {
+        if !changed && !submitted && !ended { return; }
+        let Some(field) = world.get::<UiInputField>(owner) else { return; };
+        // Snapshot both callbacks and the final value before a script can change
+        // the field. Escape has already restored the snapshot at this point.
+        let password = field.content_type == InputContentType::Password;
+        let shown = TextEdit::default().display(&field.text, options(field).content_type, true).text;
+        let value = || (!password).then(|| shown.clone());
+        let change = changed.then(|| field.on_value_changed.clone());
+        let submit = submitted.then(|| field.on_submit.clone());
+        let end = ended.then(|| field.on_end_edit.clone());
+        let history = self.history.entry(owner).or_default();
+        history.last_value = value();
+        if let Some(binding) = change {
+            history.value_changed = history.value_changed.saturating_add(1);
+            history.last_changed = value();
+            let count = history.value_changed;
+            CanvasA11yCallbackTrace::record(world, owner, || CanvasA11yCallbackPayload::TextValueChanged { count, value: value() });
+            dispatch(world, owner, binding, &shown, count);
         }
+        if let Some(binding) = submit {
+            history.submitted = history.submitted.saturating_add(1);
+            history.last_submitted = value();
+            let count = history.submitted;
+            CanvasA11yCallbackTrace::record(world, owner, || CanvasA11yCallbackPayload::TextSubmitted { count, value: value() });
+            dispatch(world, owner, binding, &shown, count);
+        }
+        if let Some(binding) = end {
+            history.end_edit = history.end_edit.saturating_add(1);
+            history.last_end_edit = value();
+            let count = history.end_edit;
+            if !matches!(binding, InputTextBinding::None) && world.get::<UiInputField>(owner).is_some() {
+                self.end_callback_revision = self.end_callback_revision.wrapping_add(1);
+                CanvasA11yCallbackTrace::record(world, owner, || CanvasA11yCallbackPayload::TextEndEdit { count, value: value() });
+                dispatch(world, owner, binding, &shown, count);
+            }
+        }
+    }
+
+    fn finish(&mut self, frame: &CanvasFrame, world: &mut World, owner: Entity, changed: bool, mut result: CanvasTextResult) -> CanvasTextResult {
+        self.notify(world, owner, changed, result.submitted, result.ended);
         self.refresh(frame, world);
         result.focused = self.focused();
         result.value_changed = changed;
@@ -561,12 +603,12 @@ fn dispatch(world: &mut World, owner: Entity, binding: InputTextBinding, text: &
     match binding {
         InputTextBinding::None => {}
         InputTextBinding::SyncText { target_name, prefix } => {
-            if let Some(target) = named_target::<UiText>(world, &target_name) {
+            if let Ok(target) = InputTextBinding::sync_target(world, &target_name) {
                 me_scene::localization::set_literal_text(world, target, prefix + text);
             }
         }
         InputTextBinding::ScriptCallback { fn_name } => {
-            let _ = call_canvas_global_input(world, owner, &fn_name, text, count);
+            if !fn_name.trim().is_empty() { let _ = call_canvas_global_input(world, owner, &fn_name, text, count); }
         }
     }
 }

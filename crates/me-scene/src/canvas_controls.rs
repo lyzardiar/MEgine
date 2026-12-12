@@ -159,6 +159,22 @@ pub enum InputTextBinding {
     ScriptCallback { fn_name: String },
 }
 
+impl InputTextBinding {
+    fn is_none(&self) -> bool { matches!(self, Self::None) }
+
+    /// Sync Text uses exact, unique names across the scene. Never send user
+    /// input to an arbitrary sibling or a recycled virtual list instance.
+    pub fn sync_target(world: &World, name: &str) -> Result<Entity, &'static str> {
+        const MISSING: &str = "No Text matches this name. Sync Text is skipped.";
+        if name.trim().is_empty() { return Err("Enter a unique Text name to enable Sync Text."); }
+        let mut query = world.try_query_filtered::<(Entity, &crate::SceneName), With<crate::UiText>>().ok_or(MISSING)?;
+        let mut targets = query.iter(world).filter(|(entity, target)| target.0 == name && world.get::<crate::TransientSceneEntity>(*entity).is_none());
+        let (entity, _) = targets.next().ok_or(MISSING)?;
+        if targets.next().is_some() { return Err("Multiple Text objects share this name. Sync Text is skipped."); }
+        Ok(entity)
+    }
+}
+
 /// Appearance of the editing overlays in a focused Canvas Input Field.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 #[serde(default)]
@@ -212,6 +228,8 @@ pub struct UiInputFieldData<B: Send + Sync + 'static> {
     pub disabled_color: [f32; 4],
     pub on_value_changed: InputTextBinding,
     pub on_submit: InputTextBinding,
+    #[serde(default, skip_serializing_if = "InputTextBinding::is_none")]
+    pub on_end_edit: InputTextBinding,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub edit_style: Option<InputFieldEditStyle>,
 }
@@ -222,7 +240,7 @@ impl<B: Default + Send + Sync + 'static> Default for UiInputFieldData<B> {
             interactable: true, text: String::new(), character_limit: 0, line_type: InputLineType::SingleLine,
             content_type: InputContentType::Standard, read_only: false, text_entity: B::default(), placeholder_entity: B::default(),
             normal_color: [0.08, 0.09, 0.11, 0.95], focused_color: [0.88, 0.94, 1.0, 1.0], disabled_color: [0.09, 0.10, 0.12, 0.45],
-            on_value_changed: InputTextBinding::None, on_submit: InputTextBinding::None, edit_style: None,
+            on_value_changed: InputTextBinding::None, on_submit: InputTextBinding::None, on_end_edit: InputTextBinding::None, edit_style: None,
         }
     }
 }
@@ -240,10 +258,10 @@ impl<B: Send + Sync + 'static> UiInputFieldData<B> {
     pub(crate) fn map_bindings<T: Send + Sync + 'static>(self, mut map: impl FnMut(B) -> T) -> UiInputFieldData<T> {
         let style = self.effective_edit_style();
         let Self { interactable, text, character_limit, line_type, content_type, read_only, text_entity, placeholder_entity,
-            normal_color, focused_color, disabled_color, on_value_changed, on_submit, .. } = self;
+            normal_color, focused_color, disabled_color, on_value_changed, on_submit, on_end_edit, .. } = self;
         UiInputFieldData {
             interactable, text, character_limit, line_type, content_type, read_only, text_entity: map(text_entity), placeholder_entity: map(placeholder_entity),
-            normal_color, focused_color, disabled_color, on_value_changed, on_submit,
+            normal_color, focused_color, disabled_color, on_value_changed, on_submit, on_end_edit,
             edit_style: (style != InputFieldEditStyle::default()).then_some(style),
         }
     }

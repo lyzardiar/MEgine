@@ -102,7 +102,7 @@ fn drag_escape_respects_ime_then_text_editing() {
     f.pointer(PointerAction::Press(Left), [20.0, 20.0]);
     f.pointer(PointerAction::Move, [120.0, 20.0]);
     assert_eq!(f.status().capture, CanvasDragCapture::DragCapture);
-    assert!(f.runtime.set_input_focus(&f.world, Some(field)));
+    assert!(f.runtime.set_input_focus(&mut f.world, Some(field)));
     f.runtime.route_nav_input(&mut f.world, &CanvasNavInput { ime_preedit: Some(("预编辑".into(), None)), ..Default::default() });
     assert!(f.runtime.input_is_composing());
 

@@ -251,7 +251,7 @@ impl CanvasRuntime {
             ordinary_trigger_focus_eligible(&self.frame, world, press.source.receiver.entity))
     }
 
-    pub(super) fn complete_trigger_click(&mut self, world: &World, hit: Option<CanvasHitDetail>, control_owned: bool, activated: bool) {
+    pub(super) fn complete_trigger_click(&mut self, world: &mut World, hit: Option<CanvasHitDetail>, control_owned: bool, activated: bool) {
         let Some(press) = self.triggers.press.as_ref() else { return; };
         let control_owned = press.control_owned || control_owned;
         if !self.triggers.boundary || control_owned && !activated { return; }

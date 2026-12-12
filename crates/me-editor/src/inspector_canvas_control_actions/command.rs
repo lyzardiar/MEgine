@@ -47,6 +47,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, e: Enti
         if let Some((_, _, picker, _)) = SLOTS.iter().find(|s| s.0 == slot) { open_picker(state, picker); }
         return true;
     }
+    if name.starts_with("List_InputOn") && !event_editable(state, e) { return true; }
     if SLOTS.iter().any(|s| s.2 == name) || ENUMS.iter().any(|(id, _)| *id == name) || Control::ALL.iter().any(|kind| name == format!("Menu_{}", kind.key())) {
         open_picker(state, name);
         return true;
@@ -239,12 +240,18 @@ fn pick_enum(id: &str, choice: usize, state: &mut EditorState, app: &mut App, e:
                 input.text = normalized_text(&options, &input.text);
             }
         }
-        "List_InputOnValueChanged" | "List_InputOnSubmit" => {
-            let bind = if id == "List_InputOnSubmit" { &mut input.on_submit } else { &mut input.on_value_changed };
+        "List_InputOnValueChanged" | "List_InputOnSubmit" | "List_InputOnEndEdit" if choice <= 2 && event_editable(state, e) => {
+            let bind = match id {
+                "List_InputOnSubmit" => &mut input.on_submit,
+                "List_InputOnEndEdit" => &mut input.on_end_edit,
+                _ => &mut input.on_value_changed,
+            };
             let selected = match bind { InputTextBinding::None => 0, InputTextBinding::SyncText { .. } => 1, InputTextBinding::ScriptCallback { .. } => 2 };
             if selected != choice {
                 *bind = match choice { 1 => InputTextBinding::SyncText { target_name: String::new(), prefix: String::new() }, 2 => InputTextBinding::ScriptCallback { fn_name: String::new() }, _ => InputTextBinding::None };
+                commit(state, app, "Edit Input Field Event", vec![edit_op(e, Edit::InputField(Some(input)))]);
             }
+            return;
         }
         _ => return,
     }
