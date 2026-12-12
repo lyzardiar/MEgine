@@ -98,11 +98,28 @@ pub(super) fn importer(editor: &mut Replay, model: &Path, output: &Path, report:
 }
 
 pub(super) fn play(editor: &mut Replay, output: &Path, report: &mut Report) -> Result {
-    editor.select("Arm_Bent")?;
+    let entity = editor.select("Arm_Bent")?;
     layout(editor, WIDE, 370.0, "game_view", "project");
+    let before = tree(editor, WIDE);
+    let card = |tree: &UiTree| find_named_rect(tree, "Skin3dInstanceTelemetry").zip(find_named_rect(tree, "InspectorBody"));
+    if let Some((rect, body)) = card(&before) {
+        editor.state.insp_scroll = (rect.y + rect.height + 8.0 - body.y - body.height).max(0.0);
+    }
     let tree = tree(editor, WIDE);
-    report.check("ui-f30-telemetry", visible(&tree, "Skin3dInstanceTelemetry") && title(&tree, 2) && label(&tree, "Shared Mesh")
-        && label(&tree, "Palette Slice: [3..5)"), json!({"game": title(&tree, 2)}));
+    let in_view = card(&tree).is_some_and(|(rect, body)| rect.width >= 20.0 && rect.height > 0.0
+        && rect.y >= body.y && rect.y + rect.height <= body.y + body.height);
+    // F30 shared_mesh already checks the two disjoint ranges. Their owner order can vary.
+    let mesh = consecutive_labels(&tree, "Skin3dInstanceTelemetry::mesh::");
+    let palette = consecutive_labels(&tree, "Skin3dInstanceTelemetry::0::");
+    let gpu = editor.state.skin_ui.telemetry.get(&entity);
+    let matches_instance = gpu.is_some_and(|draw| {
+        let range = draw.palette_range();
+        draw.status == me_render::SkinPaletteStatus::Skinned && draw.joint_count == 2
+            && mesh == format!("Shared Mesh #{} · Slot0 48B + Slot1 24B", draw.mesh_id)
+            && palette == format!("Joints: 2 · Palette Slice: [{}..{})", range.start, range.end)
+    });
+    report.check("ui-f30-telemetry", in_view && title(&tree, 2) && matches_instance,
+        json!({"game": title(&tree, 2), "in_view": in_view, "mesh": mesh, "palette": palette, "skin_info": gpu.map(|draw| draw.skin_info)}));
     capture(editor, &tree, WIDE, output, "ui-02-multi-instance-f30-and-telemetry-1600x900.png", report)
 }
 
