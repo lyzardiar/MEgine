@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 use cocos::{Asset, AssetIndex, Reference, Scene};
 pub(crate) use registry::{JobResult, Registry, default_export_dir};
+#[cfg(not(test))]
 pub(crate) use registry::settings_dir as user_settings_dir;
 pub(crate) use report::{Issue, Report};
 pub(crate) use replay::run_if_requested;

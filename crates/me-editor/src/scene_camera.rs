@@ -98,7 +98,9 @@ impl EditorState {
             let mut camera = ExtractedCamera::from_pose_ortho(origin, forward, up, half_height, aspect);
             if self.cam_distance * 3.0 > 500.0 {
                 let half_width = half_height * aspect.clamp(0.25, 4.0);
-                camera.proj = Mat4::orthographic_rh(-half_width, half_width, -half_height, half_height, -200.0, self.cam_distance * 3.0);
+                camera.proj = glam::camera::rh::proj::directx::orthographic(
+                    -half_width, half_width, -half_height, half_height, -200.0, self.cam_distance * 3.0,
+                );
             }
             camera
         } else {

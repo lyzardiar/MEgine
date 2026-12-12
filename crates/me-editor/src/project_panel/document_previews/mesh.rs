@@ -1,7 +1,7 @@
 //! Orthographic geometry thumbnails for a deliberately bounded subset of 3D documents.
 use super::{Document, Node, Placement};
 use crate::project_panel::model_previews::{BuiltinInstance, render_builtins};
-use glam::{Mat4, Vec3};
+use glam::Vec3;
 use image::RgbaImage;
 
 const MAX_MESHES: usize = 16;
@@ -33,7 +33,7 @@ pub(super) fn render(document: &Document, placed: &[Placement], order: &[usize],
         look = ((-pose.z_axis.truncate()).try_normalize()?, pose.y_axis.truncate().try_normalize()?);
         if look.0.cross(look.1).length_squared() < 1e-6 { return None; }
     }
-    let view = Mat4::look_to_rh(Vec3::ZERO, look.0, look.1);
+    let view = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, look.0, look.1);
     let mut instances = Vec::new();
     for &index in order {
         if !placed[index].active { continue; }

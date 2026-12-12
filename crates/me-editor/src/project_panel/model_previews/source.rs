@@ -103,7 +103,7 @@ pub(super) fn parse(bytes: Vec<u8>) -> Option<Vec<Primitive>> {
 
 fn instances(document: &gltf::Document) -> Option<Vec<(usize, Mat4)>> {
     let root = document.as_json();
-    let view = Mat4::look_to_rh(Vec3::ZERO, -Vec3::ONE.normalize(), Vec3::Y);
+    let view = glam::camera::rh::view::look_to_mat4(Vec3::ZERO, -Vec3::ONE.normalize(), Vec3::Y);
     if root.scenes.is_empty() {
         return Some((0..root.meshes.len()).map(|i| (i, view)).collect());
     }
