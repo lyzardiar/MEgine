@@ -464,6 +464,8 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
 
     crate::font_watcher::frame_start(&mut editor_state, &mut app, &mut compositor, std::time::Instant::now());
     let mut needs_stats = editor_state.game_show_stats;
+    let mut needs_lighting = editor_state.dock.is_tab_active("lighting")
+        && editor_state.tools.light_tab == crate::tool_state::LightingTab::RealtimeLights;
     let (tree, paint, view_count, game_stats) = loop {
         let (mut tree, mut paint) = editor_state.build_live_viewport_tree(&mut app, [width, height], |tree| compositor.collect_ui_paint(tree));
         let (s0, s1, s2) = compositor.prepare_viewports(&mut app, &mut editor_state, &paint);
@@ -478,12 +480,15 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         compositor.prepare_font_specimen(&mut editor_state, &tree);
         let stats = compositor.render_frame_with_view_plans(&render_views, ov, &mut editor_state, &paint, &target.view, [width, height], &lod);
         editor_state.lighting_stats = compositor.lighting_stats;
-        if needs_stats && stats.is_some() {
+        let update_game = needs_stats && stats.is_some();
+        if update_game {
             app.world.insert_resource(crate::compositor::GameFrameStats(stats));
             needs_stats = false;
-        } else {
+        }
+        if !update_game && !needs_lighting {
             break (tree, paint, render_views.len(), stats);
         }
+        needs_lighting = false;
     };
 
     let rgba = target.readback_rgba8(&gpu).expect("readback editor screenshot");
