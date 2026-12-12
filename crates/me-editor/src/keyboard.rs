@@ -926,6 +926,13 @@ impl EditorInputController {
         if state.focused_input == FocusedInput::FrameDebugGraphSearch { return frame_debugger_graph::search_key(Some(KeyCode::Escape), state); }
         if state.focused_input == FocusedInput::FrameDebugSearch { return frame_debugger::search_key(Some(KeyCode::Escape), state); }
         if state.focus_panel == FocusPanel::FrameDebugger && frame_debugger::key(KeyCode::Escape, state, self.modifiers.control_key(), self.modifiers.shift_key(), self.modifiers.alt_key()) { return true; }
+        if state.focus_panel == FocusPanel::Profiler && state.focused_input == FocusedInput::None
+            && state.active_modal == ActiveModal::None && state.open_menu == OpenMenu::None
+            && state.dock.is_tab_active("profiler") && !self.modifiers.control_key() && !self.modifiers.alt_key() && !self.modifiers.super_key()
+            && crate::gpu_profiler_ui::key(KeyCode::Escape, state, app, self.modifiers.shift_key())
+        {
+            return true;
+        }
         if crate::inspector_raw_image::cancel(state) { return true; }
         if self.cancel_sprite_asset_drag(state) { return true; }
         if state.focus_panel == FocusPanel::Hierarchy && state.open_menu == OpenMenu::None

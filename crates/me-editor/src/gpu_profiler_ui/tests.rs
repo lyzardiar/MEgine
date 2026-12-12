@@ -231,6 +231,54 @@ fn gpu_profiler_narrow_dock_hit_testing_and_keyboard() {
 }
 
 #[test]
+fn gpu_profiler_native_escape_closes_popups_before_resuming_frozen_history() {
+    use crate::{controls::EditorInputController, keyboard::EditorKeyInput};
+    use winit::event::{ElementState, MouseButton};
+
+    let mut state = fixture();
+    let mut app = crate::build_editor_app(true);
+    let mut controls = EditorInputController::default();
+    state.open_dock_panel("profiler", "Profiler", &["project"]);
+    state.tools.gpu_profiler.record(14, Target::Game, Frame::Ready(ready()));
+    assert!(command("ProfGpuBar_14", &mut state));
+    assert!(!state.profiler_recording);
+
+    let escape = |controls: &mut EditorInputController, state: &mut EditorState, app: &mut me_app::App| {
+        for (pressed, repeat) in [(true, false), (true, true), (false, false)] {
+            controls.route_key(EditorKeyInput { code: Some(KeyCode::Escape), pressed, repeat, text: None }, state, app, None);
+        }
+    };
+    for opener in ["ProfTargetViewportBtn", "ProfGpuDetails"] {
+        let tree = layout(&state, &app, 880.0);
+        hit(&tree, opener, 20.0);
+        let rect = rect_for(&tree, opener);
+        controls.cursor_px = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
+        for edge in [ElementState::Pressed, ElementState::Released] {
+            controls.handle_mouse_button(MouseButton::Left, edge, &tree, &mut state, &mut app, None);
+        }
+        assert!(state.tools.gpu_profiler.popup.is_some(), "{opener}");
+        assert_eq!(state.focus_panel, FocusPanel::Profiler);
+        let tree = layout(&state, &app, 880.0);
+        rect_for(&tree, "ProfPopupBackdrop");
+
+        escape(&mut controls, &mut state, &mut app);
+        assert!(state.tools.gpu_profiler.popup.is_none(), "{opener}");
+        assert_eq!(state.tools.gpu_profiler.focus, opener);
+        assert_eq!(state.focus_panel, FocusPanel::Profiler);
+        assert_eq!(state.tools.prof_selected_frame_no, Some(14));
+        assert!(!state.profiler_recording);
+        let tree = layout(&state, &app, 880.0);
+        assert!(find_named_rect(&tree, "ProfPopupBackdrop").is_none());
+        hit(&tree, "ProfClearBtn", 20.0);
+    }
+
+    escape(&mut controls, &mut state, &mut app);
+    assert!(state.profiler_recording);
+    assert_eq!(state.tools.prof_selected_frame_no, None);
+    assert_eq!(state.tools.gpu_profiler.focus, "ProfCurrentBtn");
+}
+
+#[test]
 fn gpu_profiler_support_banners_distinguish_global_and_compute_modes() {
     let app = crate::build_editor_app(true);
     let mut state = fixture();
