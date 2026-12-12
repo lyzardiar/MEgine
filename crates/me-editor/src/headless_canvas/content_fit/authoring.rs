@@ -3,6 +3,7 @@
 use super::*;
 use crate::controls_ctx::find_named_rect;
 use crate::headless_canvas::auto_layout::input;
+use crate::state::OpenMenu;
 use crate::theme_ext::pk;
 use me_ecs::LocalTransform;
 use me_render::{Camera3D, CameraProjection};
@@ -58,6 +59,10 @@ pub(super) fn setup(editor: &mut Verification, _: &Path) -> VerifyResult {
     editor.click_position(center(disabled.computed_rect));
     assert_eq!(history(editor).undo_len(), transactions + 1);
     key(editor, KeyCode::Escape, ModifiersState::empty());
+    assert_eq!(editor.state.open_menu, OpenMenu::AddComponent, "Escape closes the Layout submenu first");
+    assert!(editor.state.submenu_id.is_none());
+    key(editor, KeyCode::Escape, ModifiersState::empty());
+    assert_eq!(editor.state.open_menu, OpenMenu::None, "Close Add Component before invoking scene Undo");
     undo(editor);
     assert_eq!(editor.app.world.get(content), Some(&original));
     assert!(editor.app.world.get::<ContentSizeFitter>(content).is_none() && editor.app.world.get::<UiLayoutGroup>(content).is_none());
@@ -66,6 +71,7 @@ pub(super) fn setup(editor: &mut Verification, _: &Path) -> VerifyResult {
     assert_eq!(editor.app.world.get(content), Some(&configured));
     assert_eq!(editor.app.world.get(content), Some(&group));
     assert_eq!(editor.app.world.get(content), Some(&DEFAULT_FIT));
+    assert_eq!(history(editor).undo_len(), transactions + 1);
     Ok(())
 }
 
