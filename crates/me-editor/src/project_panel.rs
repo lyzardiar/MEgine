@@ -288,10 +288,8 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
     tree.add_child(bar, filt);
     let busy = state.asset_refresh.running();
     let (id, icon) = if busy { ("AssetCancelRefreshBtn", ic::X) } else { ("AssetRefreshBtn", ic::REFRESH_CW) };
-    if !compact || busy {
-        let ref_btn = kit::icon_btn(tree, state, id, icon, 24.0, 13.0, false, pk::TEXT);
-        tree.add_child(bar, ref_btn);
-    }
+    let ref_btn = kit::icon_btn(tree, state, id, icon, 24.0, 13.0, false, pk::TEXT);
+    if !compact { tree.add_child(bar, ref_btn); }
 
     let sbox = tree.spawn(
         "ProjectSearchWrap",
