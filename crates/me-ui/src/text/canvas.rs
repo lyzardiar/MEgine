@@ -140,7 +140,7 @@ impl TextEngine {
         }
 
         let key = LayoutKey {
-            text: text.to_owned(), font_size_q: font_size.to_bits(),
+            text: text.into(), font_size_q: font_size.to_bits(),
             max_width_q: max_width.unwrap_or_default().to_bits(), max_height_q: 0,
             font: if legacy { font } else { FontKind::Sans }, mode, canvas_stack: Some((stack.id, self.registry_epoch)),
             rich: rich.map(|rich| (canvas.line_height_scale.to_bits(), rich.explicit_visible, rich.key())),

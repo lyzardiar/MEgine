@@ -115,13 +115,21 @@ impl UiPainter {
             }
         }
 
-        let effective_clip = if r.width > 0.0 && r.height > 0.0 {
+        // Containers and buttons labelled by child nodes have no text of
+        // their own. They only need an intersection if they clip children.
+        let paints_text = text_ctx.is_some() && match &node.kind {
+            WidgetKind::Label { text, .. } => !text.is_empty(),
+            WidgetKind::Button { label, .. } => !label.is_empty(),
+            WidgetKind::Icon { .. } | WidgetKind::Toggle { .. } | WidgetKind::TextInput { .. } => true,
+            _ => false,
+        };
+        let effective_clip = if (paints_text || node.style.clip_children) && r.width > 0.0 && r.height > 0.0 {
             intersect_clip(clip, [r.x, r.y, r.width, r.height])
         } else {
             clip
         };
 
-        if let Some(ctx) = text_ctx.as_deref_mut() {
+        if paints_text && let Some(ctx) = text_ctx.as_deref_mut() {
             let target_text = match layer {
                 2 => &mut out.popup_text_quads,
                 1 => &mut out.overlay_text_quads,
@@ -194,11 +202,11 @@ impl UiPainter {
                     focused,
                 } => {
                     let (shown, color) = if value.is_empty() && ime_preedit.is_empty() {
-                        (placeholder.clone(), [0.46, 0.50, 0.58, 1.0])
+                        (std::borrow::Cow::Borrowed(placeholder.as_str()), [0.46, 0.50, 0.58, 1.0])
                     } else if *focused && explicit {
-                        (format!("{value}{ime_preedit}|"), st.text_color)
+                        (std::borrow::Cow::Owned(format!("{value}{ime_preedit}|")), st.text_color)
                     } else {
-                        (value.clone(), st.text_color)
+                        (std::borrow::Cow::Borrowed(value.as_str()), st.text_color)
                     };
                     let size = if st.font_size > 0.0 { st.font_size } else { 12.5 };
                     let rect = if explicit { inset } else { r };

@@ -11,6 +11,7 @@ mod layout_cache;
 mod overflow;
 mod raster;
 mod rich;
+mod widget;
 
 pub use canvas::CanvasTextStyle;
 pub use inline::{CanvasInlineSprite, CanvasRichTextItem};
@@ -94,8 +95,8 @@ pub struct TextRun<'a> {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
-struct LayoutKey {
-    text: String,
+struct LayoutKey<'a> {
+    text: std::borrow::Cow<'a, str>,
     font_size_q: u32,
     max_width_q: u32,
     max_height_q: u32,
@@ -339,7 +340,7 @@ impl TextEngine {
     ) -> Arc<CachedLayout> {
         let canvas = matches!(mode, LayoutMode::Canvas { .. });
         let key = LayoutKey {
-            text: text.to_owned(),
+            text: text.into(),
             font_size_q: if canvas { font_size.to_bits() } else { (font_size * 10.0).round() as u32 },
             max_width_q: if canvas { max_w.to_bits() } else { max_w.round() as u32 },
             max_height_q: if mode == LayoutMode::Widget { max_h.round() as u32 } else { 0 },
@@ -358,16 +359,24 @@ impl TextEngine {
         let mut layout = self.shape_raw(text, font_size, font, max_w, max_h, mode);
         if mode == LayoutMode::Ellipsis && layout.runs.first().is_some_and(|r| r.line_w > max_w) {
             // Binary-search the longest prefix that fits together with a trailing ellipsis.
-            let chars: Vec<char> = text.chars().collect();
-            let (mut lo, mut hi) = (0usize, chars.len());
+            // Keep the scalar iterator at the known-fitting boundary so each
+            // probe scans at most half the remaining range without a char Vec.
+            let mut lower = text.char_indices();
+            let (mut lo, mut hi) = (0usize, text.chars().count());
             let mut best = self.shape_raw("…", font_size, font, max_w, max_h, mode);
+            let mut candidate = String::new();
             while lo < hi {
                 let mid = (lo + hi).div_ceil(2);
-                let candidate: String = chars[..mid].iter().collect::<String>().trim_end().to_owned() + "…";
+                let mut probe = lower.clone();
+                let (byte, ch) = probe.nth(mid - lo - 1).expect("mid is within the original text");
+                candidate.clear();
+                candidate.push_str(text[..byte + ch.len_utf8()].trim_end());
+                candidate.push('…');
                 let l = self.shape_raw(&candidate, font_size, font, max_w, max_h, mode);
                 if l.runs.first().is_none_or(|r| r.line_w <= max_w) {
                     best = l;
                     lo = mid;
+                    lower = probe;
                 } else {
                     hi = mid - 1;
                 }
@@ -450,6 +459,7 @@ impl TextEngine {
                 self.shape_cached(run.text, run.font_size, run.font, width, rect.height, mode)
             }
         };
+        if canvas.is_none() && self.emit_widget_line(gpu, atlas, run, &layout, out_quads) { return; }
         self.emit_layout(gpu, atlas, run, canvas, &layout, out_quads, |_| run.color);
     }
 

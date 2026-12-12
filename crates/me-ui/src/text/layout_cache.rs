@@ -1,7 +1,30 @@
 //! Keep one least-recently-used order per layout domain.
 
 use super::{CachedLayout, LayoutKey, MAX_LAYOUT_CACHE_ENTRIES};
-use std::{collections::HashMap, sync::Arc};
+use super::raster::CachedGlyph;
+use std::{borrow::{Borrow, Cow}, collections::HashMap, sync::Arc};
+
+/// Lookup borrows the caller's text, including the icon's stack buffer. Only
+/// a new entry owns the string. Hash/Eq are identical for either Cow variant.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct StoredKey(Arc<LayoutKey<'static>>);
+
+impl<'a> Borrow<LayoutKey<'a>> for StoredKey {
+    fn borrow(&self) -> &LayoutKey<'a> { &self.0 }
+}
+
+impl StoredKey {
+    fn new(key: LayoutKey<'_>) -> Self {
+        let LayoutKey { text, font_size_q, max_width_q, max_height_q, font, mode, canvas_stack, rich, inline } = key;
+        Self(Arc::new(LayoutKey { text: Cow::Owned(text.into_owned()), font_size_q, max_width_q, max_height_q, font, mode, canvas_stack, rich, inline }))
+    }
+}
+
+#[derive(Default)]
+struct WidgetGlyphs {
+    generation: u64,
+    regions: Vec<Option<CachedGlyph>>,
+}
 
 #[derive(Default)]
 pub(super) struct LayoutCache {
@@ -10,16 +33,30 @@ pub(super) struct LayoutCache {
 }
 
 impl LayoutCache {
-    fn domain(&mut self, key: &LayoutKey) -> &mut Domain {
+    fn domain(&mut self, key: &LayoutKey<'_>) -> &mut Domain {
         if key.canvas_stack.is_some() { &mut self.canvas } else { &mut self.editor }
     }
 
-    pub(super) fn get(&mut self, key: &LayoutKey) -> Option<Arc<CachedLayout>> {
+    pub(super) fn get(&mut self, key: &LayoutKey<'_>) -> Option<Arc<CachedLayout>> {
         self.domain(key).get(key)
     }
 
-    pub(super) fn insert(&mut self, key: LayoutKey, value: Arc<CachedLayout>) {
+    pub(super) fn insert(&mut self, key: LayoutKey<'_>, value: Arc<CachedLayout>) {
         self.domain(&key).insert(key, value);
+    }
+
+    /// The just-shaped widget was touched or inserted at the head of its LRU.
+    /// Keep GPU regions local to that entry, never to shared Canvas layouts.
+    pub(super) fn widget_regions(&mut self, layout: &Arc<CachedLayout>, generation: u64, count: usize) -> Option<&mut [Option<CachedGlyph>]> {
+        let entry = self.editor.entries.get_mut(self.editor.newest?)?;
+        if !Arc::ptr_eq(layout, &entry.value) { return None; }
+        let glyphs = &mut entry.widget;
+        if glyphs.generation != generation || glyphs.regions.len() != count {
+            glyphs.generation = generation;
+            glyphs.regions.clear();
+            glyphs.regions.resize(count, None);
+        }
+        Some(&mut glyphs.regions)
     }
 
     pub(super) fn clear_canvas(&mut self) { self.canvas.clear(); }
@@ -49,7 +86,8 @@ struct Links {
 }
 
 struct Entry {
-    key: Arc<LayoutKey>,
+    key: StoredKey,
+    widget: WidgetGlyphs,
     value: Arc<CachedLayout>,
     links: Links,
 }
@@ -58,31 +96,32 @@ struct Entry {
 /// The hash map and entry array share the key without copying its text or rich spans.
 #[derive(Default)]
 struct Domain {
-    index: HashMap<Arc<LayoutKey>, usize>,
+    index: HashMap<StoredKey, usize>,
     entries: Vec<Entry>,
     oldest: Option<usize>,
     newest: Option<usize>,
 }
 
 impl Domain {
-    fn get(&mut self, key: &LayoutKey) -> Option<Arc<CachedLayout>> {
+    fn get(&mut self, key: &LayoutKey<'_>) -> Option<Arc<CachedLayout>> {
         let &index = self.index.get(key)?;
         self.touch(index);
         Some(Arc::clone(&self.entries[index].value))
     }
 
-    fn insert(&mut self, key: LayoutKey, value: Arc<CachedLayout>) {
+    fn insert(&mut self, key: LayoutKey<'_>, value: Arc<CachedLayout>) {
         if let Some(&index) = self.index.get(&key) {
             self.entries[index].value = value;
+            self.entries[index].widget = WidgetGlyphs::default();
             self.touch(index);
             return;
         }
-        let key = Arc::new(key);
-        let new = Entry { key: Arc::clone(&key), value, links: Links::default() };
+        let key = StoredKey::new(key);
+        let new = Entry { key: key.clone(), value, widget: WidgetGlyphs::default(), links: Links::default() };
         let index = if self.entries.len() == MAX_LAYOUT_CACHE_ENTRIES {
             let index = self.oldest.expect("full layout cache has an oldest entry");
             self.detach(index);
-            self.index.remove(self.entries[index].key.as_ref());
+            self.index.remove(&self.entries[index].key);
             self.entries[index] = new;
             index
         } else {
@@ -128,8 +167,8 @@ mod tests {
     use super::*;
     use crate::text::{FontKind, LayoutMode, ShapedTextMetrics};
 
-    fn key(text: impl Into<String>, canvas: bool) -> LayoutKey {
-        LayoutKey { text: text.into(), font_size_q: 120, max_width_q: 190, max_height_q: 20, font: FontKind::Sans,
+    fn key<'a>(text: impl Into<String>, canvas: bool) -> LayoutKey<'a> {
+        LayoutKey { text: Cow::Owned(text.into()), font_size_q: 120, max_width_q: 190, max_height_q: 20, font: FontKind::Sans,
             mode: if canvas { LayoutMode::Canvas { line_height_bits: 16.0_f32.to_bits(), wrap: true, edit: false } } else { LayoutMode::Widget },
             canvas_stack: canvas.then_some((1, 0)), rich: None, inline: Vec::new() }
     }
@@ -137,6 +176,24 @@ mod tests {
     fn layout() -> Arc<CachedLayout> {
         Arc::new(CachedLayout { metrics: ShapedTextMetrics::default(), preferred_width: None, runs: Vec::new(),
             missing: Vec::new(), registered_fonts: false })
+    }
+
+    #[test]
+    fn ui_paint_borrowed_key_is_owned_on_insert_and_reuses_the_entry_on_hit() {
+        let mut cache = LayoutCache::default();
+        let value = layout();
+        let mut text = String::from("Project 搜索");
+        let borrowed = LayoutKey { text: Cow::Borrowed(text.as_str()), ..key("", false) };
+        cache.insert(borrowed, value.clone());
+        text.clear();
+        let query = key("Project 搜索", false);
+        assert!(Arc::ptr_eq(&cache.get(&query).unwrap(), &value));
+        let text = String::from("Project 搜索");
+        let mut probe = LayoutKey { text: Cow::Borrowed(text.as_str()), ..key("", false) };
+        assert!(Arc::ptr_eq(&cache.get(&probe).unwrap(), &value));
+        probe.max_width_q += 1;
+        assert!(cache.get(&probe).is_none());
+        assert_eq!(cache.len(), 1);
     }
 
     #[test]

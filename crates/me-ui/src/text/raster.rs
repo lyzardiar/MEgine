@@ -13,11 +13,12 @@ pub(super) struct RasterCache {
     swash: SwashCache,
     glyphs: HashMap<CacheKey, CachedGlyph>,
     atlas_stamp: Option<(u64, u64)>,
+    generation: u64,
 }
 
 impl RasterCache {
     pub fn new() -> Self {
-        Self { swash: SwashCache::new(), glyphs: HashMap::new(), atlas_stamp: None }
+        Self { swash: SwashCache::new(), glyphs: HashMap::new(), atlas_stamp: None, generation: 0 }
     }
 
     pub fn fetch_for_paint(&mut self, fonts: &mut FontSystem, gpu: &GpuDevice, atlas: &mut GlyphAtlas, key: CacheKey, x: f32, scale: f32) -> Option<(CachedGlyph, f32, f32)> {
@@ -33,12 +34,19 @@ impl RasterCache {
         self.fetch_or_upload(fonts, gpu, atlas, key).map(|glyph| (glyph, x, 1.0))
     }
 
-    fn fetch_or_upload(&mut self, font_system: &mut FontSystem, gpu: &GpuDevice, atlas: &mut GlyphAtlas, key: CacheKey) -> Option<CachedGlyph> {
+    /// Invalidate both lookup paths on every switch, including A -> B -> A.
+    pub(super) fn bind_atlas(&mut self, atlas: &GlyphAtlas) -> u64 {
         let stamp = atlas.cache_stamp();
         if self.atlas_stamp != Some(stamp) {
             self.glyphs.clear();
             self.atlas_stamp = Some(stamp);
+            self.generation = self.generation.wrapping_add(1);
         }
+        self.generation
+    }
+
+    pub(super) fn fetch_or_upload(&mut self, font_system: &mut FontSystem, gpu: &GpuDevice, atlas: &mut GlyphAtlas, key: CacheKey) -> Option<CachedGlyph> {
+        self.bind_atlas(atlas);
         if let Some(&cached) = self.glyphs.get(&key) { return Some(cached); }
         let img = self.swash.get_image(font_system, key).as_ref()?;
         let (mut w, h) = (img.placement.width, img.placement.height);
