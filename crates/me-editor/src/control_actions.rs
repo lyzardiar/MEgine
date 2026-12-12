@@ -289,16 +289,8 @@ pub fn handle_unity_command(
             };
         }
         "SnapToggleBtn" => state.snap_enabled = !state.snap_enabled,
-        "SnapStepBtn" => {
-            state.snap_increment = if (state.snap_increment - 0.25).abs() < 0.01 {
-                0.5
-            } else if (state.snap_increment - 0.5).abs() < 0.01 {
-                1.0
-            } else {
-                0.25
-            };
-            state.log("INFO", format!("Grid snap step -> {}", state.snap_increment));
-        }
+        "SnapStepBtn" => crate::state::snap_step::cycle(state),
+        crate::state::snap_step::EDIT => crate::state::snap_step::begin(state),
         "SceneNavFlowBtn" => { state.canvas_nav.visualize = !state.canvas_nav.visualize; }
         "Scene2DBtn" => {
             toggle_scene_2d(state, app);

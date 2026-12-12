@@ -604,15 +604,15 @@ mod tests {
         assert!((gy - (-1.62)).abs() < 1e-4);
         assert!(crate::tool_actions::handle_tool_command("FixedHz_30", &mut state, &mut app));
         assert!((app.world.resource::<me_app::Time>().fixed_dt - 1.0 / 30.0).abs() < 1e-5);
+        let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2/asset-open");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let project = me_project::StagingDir::new(&scratch.canonicalize().unwrap()).unwrap();
+        state.project_root = project.path().to_owned();
         assert!(crate::tool_actions::handle_tool_command("SnapPreset_025", &mut state, &mut app));
         assert!((state.snap_increment - 0.25).abs() < 1e-4 && state.snap_enabled);
         assert!(crate::tool_actions::handle_tool_command("BuildTarget_Wasm", &mut state, &mut app));
         assert_eq!(state.build_target, crate::state::BuildTarget::WebWasm);
 
-        let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2/asset-open");
-        std::fs::create_dir_all(&scratch).unwrap();
-        let project = me_project::StagingDir::new(&scratch.canonicalize().unwrap()).unwrap();
-        state.project_root = project.path().to_owned();
         state.assets_root = state.project_root.join("assets");
         std::fs::create_dir(&state.assets_root).unwrap();
         state.current_dir = state.assets_root.clone();

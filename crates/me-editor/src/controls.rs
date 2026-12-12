@@ -328,6 +328,10 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
+        if btn_state.is_pressed() && state.snap_draft.is_some() {
+            let hit = crate::controls_ctx::hover_name(tree, self.cursor_px[0], self.cursor_px[1]);
+            if crate::state::snap_step::press(state, &hit, button == MouseButton::Left) { return; }
+        }
         if crate::modal_windows::blocks_workspace(state) {
             state.asset_preview.release();
             crate::project_panel::marquee::cancel(state);

@@ -200,3 +200,73 @@ fn batch_move_tracks_prefab_child_override_and_undo() {
     assert_eq!(position(&app, child), Vec3::ZERO);
     assert_eq!(position(&app, peer), Vec3::ZERO);
 }
+
+#[test]
+fn snap_step_single_and_batch_translation_share_custom_step_and_real_history() {
+    for multi in [false, true] {
+        let mut app = crate::build_editor_shell_app(true);
+        let mut state = EditorState::default();
+        state.scene_is_2d = false;
+        state.cam_target = Vec3::ZERO;
+        state.cam_yaw = 0.7;
+        state.cam_pitch = -0.4;
+        state.snap_increment = 0.375;
+        state.snap_enabled = multi;
+        let other = object(&mut app, LocalTransform::from_translation(Vec3::X));
+        let primary = object(&mut app, LocalTransform::IDENTITY);
+        app.tick_edit_only();
+        if multi { select(&mut state, &app, &[other, primary]); }
+        else { select(&mut state, &app, &[primary]); }
+
+        let project = |point: Vec3| {
+            let ndc = camera(&state, VIEW).project_point3(point);
+            [VIEW.x + (1.0 + ndc.x) * 0.5 * VIEW.width, VIEW.y + (1.0 - ndc.y) * 0.5 * VIEW.height]
+        };
+        let origin = project(Vec3::ZERO);
+        let rotation = state.scene_camera_pose().1;
+        let end = project(rotation * Vec3::new(0.31, -0.67, 0.0));
+        let drag = super::super::begin_gizmo_press(origin, VIEW, &mut state, &app).unwrap().unwrap();
+        assert_eq!(drag.axis, GizmoAxis::All);
+        let mut input = EditorInputController::default();
+        if !multi { input.modifiers = winit::keyboard::ModifiersState::CONTROL; }
+        input.active_drag = Some(ActiveDrag::Gizmo(drag));
+        input.handle_cursor_moved(end[0], end[1], None, &mut state, &mut app);
+        input.handle_mouse_button(MouseButton::Left, ElementState::Released, &UiTree::new(), &mut state, &mut app, None);
+
+        let expected = rotation * Vec3::new(0.375, -0.75, 0.0);
+        close(position(&app, primary), expected);
+        close(position(&app, other), if multi { Vec3::X + expected } else { Vec3::X });
+        assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 1);
+        assert!(state.undo(&mut app).is_some());
+        close(position(&app, primary), Vec3::ZERO);
+        close(position(&app, other), Vec3::X);
+        assert!(state.redo(&mut app).is_some());
+        close(position(&app, primary), expected);
+    }
+}
+
+#[test]
+fn snap_step_2d_batch_center_snaps_xy_without_changing_relative_positions() {
+    let mut app = crate::build_editor_shell_app(true);
+    let mut state = EditorState::default();
+    state.scene_is_2d = true;
+    state.cam_target = Vec3::ZERO;
+    state.snap_enabled = true;
+    state.snap_increment = 0.375;
+    let first = object(&mut app, LocalTransform::from_translation(Vec3::X));
+    let primary = object(&mut app, LocalTransform::IDENTITY);
+    app.tick_edit_only();
+    select(&mut state, &app, &[first, primary]);
+    let handles = PlaneHandles::new(&state, Vec3::ZERO, VIEW).unwrap();
+    let drag = super::super::begin_gizmo_press(handles.center.to_array(), VIEW, &mut state, &app).unwrap().unwrap();
+    assert_eq!(drag.axis, GizmoAxis::All);
+    let mut input = EditorInputController::default();
+    input.active_drag = Some(ActiveDrag::Gizmo(drag));
+    let cursor = handles.center + Vec2::new(0.31 / handles.per_pixel.x, 0.67 / handles.per_pixel.y);
+    input.handle_cursor_moved(cursor.x, cursor.y, None, &mut state, &mut app);
+    input.handle_mouse_button(MouseButton::Left, ElementState::Released, &UiTree::new(), &mut state, &mut app, None);
+    let expected = Vec3::new(0.375, -0.75, 0.0);
+    close(position(&app, primary), expected);
+    close(position(&app, first), Vec3::X + expected);
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 1);
+}

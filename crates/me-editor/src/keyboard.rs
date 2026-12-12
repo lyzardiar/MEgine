@@ -23,6 +23,7 @@ pub(crate) struct EditorKeyInput<'a> {
 }
 
 pub fn push_text(state: &mut EditorState, s: &str) {
+    if crate::state::snap_step::text(state, s) { return; }
     if state.active_modal == ActiveModal::SceneOpen { crate::scene_document::open_recent::insert(state, s); return; }
     if state.active_modal == ActiveModal::SceneSaveAs { crate::scene_document::save_as::insert(state, s); return; }
     if crate::modal_windows::blocks_workspace(state) { return; }
@@ -103,6 +104,7 @@ impl EditorInputController {
             }
             if input.repeat && self.fly_keys.contains(&code) { return; }
         }
+        if crate::state::snap_step::key(state, input, self.modifiers) { return; }
         if crate::modal_windows::blocks_workspace(state) {
             crate::project_panel::marquee::cancel(state);
             state.input_actions.consume_owned_key(&input);

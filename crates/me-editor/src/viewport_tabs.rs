@@ -413,7 +413,7 @@ fn float_bar(tree: &mut UiTree, name: &str, x: f32, w: f32) -> UiNodeId {
     )
 }
 
-fn scene_tools_stacked(state: &EditorState, w: f32) -> bool { w < if state.scene_is_2d { 850.0 } else { SCENE_STACKED_W } }
+fn scene_tools_stacked(state: &EditorState, w: f32) -> bool { w < if state.scene_is_2d { 850.0 } else { 490.0 } }
 fn scene_anim_stacked(state: &EditorState, w: f32) -> bool { state.scene_is_2d && w < 375.0 }
 
 fn build_scene_tools(tree: &mut UiTree, scene: &ExtractedScene, state: &EditorState, w: f32, runtime: me_asset::TileAnimationClock) -> [Option<UiNodeId>; 3] {
@@ -421,7 +421,7 @@ fn build_scene_tools(tree: &mut UiTree, scene: &ExtractedScene, state: &EditorSt
     let pivot_lbl = match state.handle_pivot { HandlePivot::Pivot => "Pivot", HandlePivot::Center => "Center" };
     let batch_2d = state.scene_is_2d && state.multi_selected();
     let space_lbl = if state.handle_space == HandleSpace::Local && !batch_2d { "Local" } else { "Global" };
-    let snap_lbl = format!("{:.2}", state.snap_increment).trim_end_matches('0').trim_end_matches('.').to_owned();
+    let snap_lbl = state.snap_increment.to_string();
     let pivot_w = 18.0 + kit::measure(pivot_lbl, 12.0, FontKind::Sans) + 21.0;
     let space_w = 18.0 + kit::measure(space_lbl, 12.0, FontKind::Sans) + 21.0;
     let snap_w = 18.0 + kit::measure(&snap_lbl, 12.0, FontKind::Sans);
@@ -438,54 +438,67 @@ fn build_scene_tools(tree: &mut UiTree, scene: &ExtractedScene, state: &EditorSt
     let shade_w = 18.0 + 21.0 + kit::measure(shade, 12.0, FontKind::Sans) + 20.0;
     let anim_stacked = scene_anim_stacked(state, w);
     let anim_w = if state.scene_is_2d && !anim_stacked { tile_anim::TOOL_WIDTH + 2.0 } else { 0.0 };
+    let inset = if w < 300.0 { 4.0 } else { 12.0 };
     let measure = |compact| {
-        let tool_box = if compact { 22.0 } else { 26.0 };
-        let left = 6.0 * tool_box + if compact { 44.0 } else { pivot_w + space_w } + snap_w + 30.0;
+        // Nine icon buttons at compact widths, two separators, padding and eleven gaps.
+        let tool_box = if compact { ((w - 2.0 * inset - snap_w - 34.0) / 9.0).clamp(14.0, 22.0) } else { 26.0 };
+        let edit_w = if compact { tool_box } else { kit::text_btn_width("Edit", true, false) };
+        let left = 6.0 * tool_box + if compact { 2.0 * tool_box } else { pivot_w + space_w } + snap_w + edit_w + 34.0;
         let nav_w = if !state.scene_is_2d { 0.0 } else if compact { 26.0 } else { 43.0 + kit::measure("Nav Flow", 12.0, FontKind::Sans) };
         let lighting_width = if !state.scene_is_2d { 0.0 } else if light_icon_only { tool_box + 2.0 } else { 118.0 };
         let right = d2_w + if compact { tool_box } else { shade_w } + 3.0 * tool_box + 36.0 + lighting_width + nav_w + anim_w;
         (tool_box, left, right)
     };
-    let inset = 12.0;
     let stack = scene_tools_stacked(state, w);
     let full = measure(false);
     let (_, full_left, full_right) = full;
     let compact = light_icon_only || state.scene_is_2d && stack || !stack && full_left + full_right + 2.0 * inset + 2.0 > w;
     let (tool_box, left_w, right_w) = if compact { measure(true) } else { full };
     let left = float_bar(tree, "SceneToolsOverlay", inset, left_w);
-    for (id, glyph, mode) in [
-        ("GizmoViewBtn", ic::MOUSE_POINTER_2, GizmoMode::View),
-        ("GizmoMoveBtn", ic::MOVE, GizmoMode::Translate),
-        ("GizmoRotBtn", ic::ROTATE_3D, GizmoMode::Rotate),
-        ("GizmoScaleBtn", ic::SCALING, GizmoMode::Scale),
-    ] {
-        let active = state.gizmo_mode == mode && !state.rect_tool && state.tile_brush.mode().is_none();
-        let blocked = state.multi_selected() && matches!(mode, GizmoMode::Rotate | GizmoMode::Scale);
-        let b = kit::icon_btn(tree, state, id, glyph, tool_box, 14.0, active, if blocked { pk::DIM } else if active { pk::PINK } else { pk::TEXT });
-        tree.set_style(b, UiStyle { height: Some(24.0), ..tree.get(b).unwrap().style });
-        tree.add_child(left, b);
+    if state.snap_draft.is_some() {
+        crate::state::snap_step::draw(tree, state, left);
+    } else {
+        for (id, glyph, mode) in [
+            ("GizmoViewBtn", ic::MOUSE_POINTER_2, GizmoMode::View),
+            ("GizmoMoveBtn", ic::MOVE, GizmoMode::Translate),
+            ("GizmoRotBtn", ic::ROTATE_3D, GizmoMode::Rotate),
+            ("GizmoScaleBtn", ic::SCALING, GizmoMode::Scale),
+        ] {
+            let active = state.gizmo_mode == mode && !state.rect_tool && state.tile_brush.mode().is_none();
+            let blocked = state.multi_selected() && matches!(mode, GizmoMode::Rotate | GizmoMode::Scale);
+            let b = kit::icon_btn(tree, state, id, glyph, tool_box, 14.0, active, if blocked { pk::DIM } else if active { pk::PINK } else { pk::TEXT });
+            tree.set_style(b, UiStyle { height: Some(24.0), ..tree.get(b).unwrap().style });
+            tree.add_child(left, b);
+        }
+        let rect_active = state.scene_is_2d && state.rect_tool;
+        let rect_color = if !state.scene_is_2d || state.multi_selected() { pk::DIM } else if rect_active { pk::PINK } else { pk::TEXT };
+        let rect = kit::icon_btn(tree, state, "GizmoRectBtn", ic::SQUARE_DASHED, tool_box, 14.0, rect_active, rect_color);
+        if !state.scene_is_2d { tree.get_mut(rect).unwrap().kind = WidgetKind::Panel; }
+        tree.set_style(rect, UiStyle { height: Some(24.0), ..tree.get(rect).unwrap().style });
+        tree.add_child(left, rect);
+        let s1 = kit::vsep(tree, "SceneTools::s1", 16.0);
+        tree.add_child(left, s1);
+        let pb = if compact { kit::icon_btn(tree, state, "HandlePivotBtn", ic::LOCATE_FIXED, tool_box, 13.0, false, pk::TEXT) } else { kit::text_btn(tree, state, "HandlePivotBtn", Some(ic::LOCATE_FIXED), pivot_lbl, false, 24.0, false, false, pk::TEXT) };
+        tree.add_child(left, pb);
+        let local = state.handle_space == HandleSpace::Local && !batch_2d;
+        let space_color = if batch_2d { pk::DIM } else if local { pk::PINK } else { pk::TEXT };
+        let sb = if compact { kit::icon_btn(tree, state, "HandleSpaceBtn", ic::GLOBE, tool_box, 13.0, local, space_color) } else { kit::text_btn(tree, state, "HandleSpaceBtn", Some(ic::GLOBE), space_lbl, false, 24.0, false, local, space_color) };
+        tree.add_child(left, sb);
+        let s2 = kit::vsep(tree, "SceneTools::s2", 16.0);
+        tree.add_child(left, s2);
+        let mag = kit::icon_btn(tree, state, "SnapToggleBtn", ic::MAGNET, tool_box, 14.0, state.snap_enabled, if state.snap_enabled { pk::PINK } else { pk::TEXT });
+        tree.set_style(mag, UiStyle { height: Some(24.0), ..tree.get(mag).unwrap().style });
+        tree.add_child(left, mag);
+        let step = kit::text_btn(tree, state, "SnapStepBtn", None, &snap_lbl, false, 24.0, false, false, if state.snap_enabled { pk::HI } else { pk::MUTED });
+        tree.add_child(left, step);
+        tree.get_mut(step).unwrap().accessible_label = Some(format!("Grid step {snap_lbl} m. Click to cycle presets."));
+        let id = crate::state::snap_step::EDIT;
+        let edit = if compact { kit::icon_btn(tree, state, id, ic::PENCIL, tool_box, 13.0, false, pk::TEXT) }
+            else { kit::text_btn(tree, state, id, Some(ic::PENCIL), "Edit", false, 24.0, false, false, pk::TEXT) };
+        tree.set_style(edit, UiStyle { height: Some(24.0), ..tree.get(edit).unwrap().style });
+        tree.get_mut(edit).unwrap().accessible_label = Some("Edit grid snap step".into());
+        tree.add_child(left, edit);
     }
-    let rect_active = state.scene_is_2d && state.rect_tool;
-    let rect_color = if !state.scene_is_2d || state.multi_selected() { pk::DIM } else if rect_active { pk::PINK } else { pk::TEXT };
-    let rect = kit::icon_btn(tree, state, "GizmoRectBtn", ic::SQUARE_DASHED, tool_box, 14.0, rect_active, rect_color);
-    if !state.scene_is_2d { tree.get_mut(rect).unwrap().kind = WidgetKind::Panel; }
-    tree.set_style(rect, UiStyle { height: Some(24.0), ..tree.get(rect).unwrap().style });
-    tree.add_child(left, rect);
-    let s1 = kit::vsep(tree, "SceneTools::s1", 16.0);
-    tree.add_child(left, s1);
-    let pb = if compact { kit::icon_btn(tree, state, "HandlePivotBtn", ic::LOCATE_FIXED, tool_box, 13.0, false, pk::TEXT) } else { kit::text_btn(tree, state, "HandlePivotBtn", Some(ic::LOCATE_FIXED), pivot_lbl, false, 24.0, false, false, pk::TEXT) };
-    tree.add_child(left, pb);
-    let local = state.handle_space == HandleSpace::Local && !batch_2d;
-    let space_color = if batch_2d { pk::DIM } else if local { pk::PINK } else { pk::TEXT };
-    let sb = if compact { kit::icon_btn(tree, state, "HandleSpaceBtn", ic::GLOBE, tool_box, 13.0, local, space_color) } else { kit::text_btn(tree, state, "HandleSpaceBtn", Some(ic::GLOBE), space_lbl, false, 24.0, false, local, space_color) };
-    tree.add_child(left, sb);
-    let s2 = kit::vsep(tree, "SceneTools::s2", 16.0);
-    tree.add_child(left, s2);
-    let mag = kit::icon_btn(tree, state, "SnapToggleBtn", ic::MAGNET, tool_box, 14.0, state.snap_enabled, if state.snap_enabled { pk::PINK } else { pk::TEXT });
-    tree.set_style(mag, UiStyle { height: Some(24.0), ..tree.get(mag).unwrap().style });
-    tree.add_child(left, mag);
-    let step = kit::text_btn(tree, state, "SnapStepBtn", None, &snap_lbl, false, 24.0, false, false, if state.snap_enabled { pk::HI } else { pk::MUTED });
-    tree.add_child(left, step);
 
     let right = float_bar(tree, "SceneViewOverlay", if stack { inset } else { w - right_w - inset }, right_w);
     if stack {

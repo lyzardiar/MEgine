@@ -5,6 +5,7 @@
 
 mod agent;
 pub(crate) mod layout_file;
+pub(crate) mod snap_step;
 
 pub use crate::theme_ext::{
     euler_deg_to_quat, layer_name, quat_to_euler_deg, ActiveModal, AssetFavorite, AssetTypeFilter,
@@ -124,6 +125,7 @@ pub struct EditorState {
     pub handle_pivot: HandlePivot,
     pub snap_enabled: bool,
     pub snap_increment: f32,
+    pub(crate) snap_draft: Option<snap_step::Draft>,
     pub show_grid: bool,
     pub show_gizmos: bool,
     pub(crate) scene_gizmo_types: crate::viewport_scene::gizmo_types::Visibility,
@@ -439,6 +441,7 @@ impl EditorState {
     }
 
     pub(crate) fn for_project(root: PathBuf, assets_root: PathBuf) -> Self {
+        let snap_increment = snap_step::load(&root);
         let console_clears = crate::console_panel::auto_clear::Preferences::load(&root);
         let project_bookmarks = crate::project_panel::favorites::Bookmarks::load(&root);
         let (project_two_column, project_zoom) = crate::project_panel::split::load_view(&root);
@@ -489,7 +492,8 @@ impl EditorState {
             handle_space: HandleSpace::Global,
             handle_pivot: HandlePivot::Pivot,
             snap_enabled: false,
-            snap_increment: 0.5,
+            snap_increment,
+            snap_draft: None,
             show_grid: true,
             show_gizmos: true,
             scene_gizmo_types: Default::default(),

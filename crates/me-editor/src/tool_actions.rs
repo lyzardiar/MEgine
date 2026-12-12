@@ -237,12 +237,12 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         }
         "ResetTimeScaleBtn" => state.time_scale = 1.0,
         "SnapPreset_025" | "SnapPreset_05" | "SnapPreset_10" => {
-            state.snap_increment = match name {
+            let step = match name {
                 "SnapPreset_025" => 0.25,
                 "SnapPreset_10" => 1.0,
                 _ => 0.5,
             };
-            state.snap_enabled = true;
+            crate::state::snap_step::set(state, step, true);
         }
         "BuildTarget_Win" | "Target_Win64" => state.build_target = BuildTarget::WindowsX64,
         "BuildTarget_Wasm" | "Target_WebWasm" => state.build_target = BuildTarget::WebWasm,

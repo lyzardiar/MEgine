@@ -260,7 +260,7 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
             let slbl = kit::text(tree, "SetEd::slbl", "Snap Step", 12.0, pk::TEXT, FontKind::Sans, Some(96.0));
             tree.add_child(srow, slbl);
             for (id, lbl, val) in [("SnapPreset_025", "0.25 m", 0.25f32), ("SnapPreset_05", "0.50 m", 0.5), ("SnapPreset_10", "1.00 m", 1.0)] {
-                let active = (state.snap_increment - val).abs() < 0.02;
+                let active = state.snap_increment == val;
                 let b = kit::text_btn(tree, state, id, None, lbl, false, 24.0, true, active, if active { pk::PINK } else { pk::TEXT });
                 tree.add_child(srow, b);
             }
