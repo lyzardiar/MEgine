@@ -4,6 +4,9 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E185`、`E186`、`E187` 对应 `ff68c06a7b..001e7f173b`（含首尾）。Windows Debug 首编遇到测试文件末尾多余文本（101），修正后 21 项通过（0）。覆盖切场景的草稿保留、Prefabs 动画重新添加与源端移除、剪贴板外部引用回绑。证据在本地 `tmp/docs-artifacts/editor-wave2/batch57-*.{log,txt}`。
+- `ecdaf932d2` 七个包联合回归首轮 2,078 项通过、25 项失败、34 项默认跳过（101）。失败分布为编辑器 20、渲染 3、资产与场景各 1。保留原始证据 `tmp/docs-artifacts/editor-wave2/final-editor-suite.{log,txt}`，后续按失败项及其关联路径复测。
+
 - `E182`、`E183`、`E184` 及 `E123` 避让补充对应 `8c19cfe8cf..14b9b37bc7`（含首尾）。Windows Debug 专项 23、GLES 着色器转译 1、整窗滚动 2、文字回放 2 通过（0）。三档图标遮挡像素均由 43 降到 0。RTX 3050 Vulkan、1600×900、1,200 PNG、221 帧，216 帧全可见项就绪，CPU 至提交 P95 19.55 ms，含等待 19.90 ms。回滚 16/16 就绪、零再解码和上传。144 JPEG 初次 1.48 s、再开 0.69 s，后者 144 命中和零写入、零解码。证据在本地 `tmp/docs-artifacts/editor-wave2/batch56-*`、`final-scroll.log` 和 `final-scroll-shots/`。未测交互桌面帧率与真机 GLES。
 
 - `E179`、`E180`、`E181` 对应 `dd6119ed4a..e9f77e2606`（含首尾）。Windows Debug 首轮编译遇到排序命令可见性和测试依赖问题（101）。修复后重跑 24 项全部通过（0）。覆盖组件移动与保存失败、旧布局回读、设备尺寸限制和音频静音，另用两种投影回读 96×96 GPU 像素，切回 Lit 后逐像素一致。证据在本地 `tmp/docs-artifacts/editor-wave2/batch55-*.{log,txt}`。待多窗口和跨设备还原。
