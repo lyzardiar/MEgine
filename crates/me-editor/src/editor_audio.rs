@@ -10,6 +10,8 @@ pub(crate) mod importer_ui;
 pub(crate) mod ui;
 #[path = "inspector_audio_actions.rs"]
 pub(crate) mod actions;
+#[path = "audio_clip_picker.rs"]
+pub(crate) mod picker;
 #[path = "audio_editor_input.rs"]
 pub(crate) mod input;
 #[path = "audio_scene_overlay.rs"]
@@ -136,6 +138,7 @@ pub(crate) trait AudioHost {
     fn accept_inspection(&self, _app: &mut App, _root: &Path, _path: &Path, _asset: &AssetInfo) {}
     fn refresh_assets(&self, _app: &mut App, _root: &Path) {}
     fn audio_assets(&self, app: &App, root: &Path) -> Vec<(PathBuf, AssetGuid)>;
+    fn clip_catalog(&self, _app: &App, _root: &Path) -> Option<std::rc::Rc<picker::Catalog>> { None }
     fn resolve(&self, app: &App, root: &Path, guid: AssetGuid) -> Option<PathBuf> {
         self.audio_assets(app, root).into_iter().find_map(|(path, key)| (guid == key).then_some(path))
     }

@@ -560,3 +560,85 @@ fn audio_pitch_drag_reaches_numeric_bounds_and_undo_restores_value() {
     assert!(actions::write_number(&mut state, &mut app, "AudioEdit_Pitch", "0.05"));
     assert_eq!(pitch(&app), minimum);
 }
+
+#[test]
+fn audio_clip_picker_project_refresh_import_bind_preview_and_duplicate_identity() {
+    use me_ui::{UiStyle, UiTree, WidgetKind};
+
+    let (project, mut state, mut app, entity) = setup();
+    let source = project.0.join("assets/new.wav");
+    wav(&source, 512);
+    let id_in_picker = |state: &EditorState, app: &App| {
+        let mut tree = UiTree::new();
+        let root = tree.spawn("Root", WidgetKind::Panel, UiStyle::default());
+        let anchor = tree.spawn("AudioClipPickBtn", WidgetKind::Panel, UiStyle::default());
+        tree.add_child(root, anchor);
+        tree.set_root(root);
+        tree.compute_layout(500.0, 650.0);
+        input::clip_popup(&mut tree, root, state, app, [500.0, 650.0]);
+        let id = tree.iter().find(|(_, node)| node.name.starts_with("AudioClip_Asset_")
+            && matches!(node.kind, WidgetKind::Button { .. })).map(|(_, node)| node.name.clone());
+        id
+    };
+
+    state.request_asset_refresh(&mut app);
+    action("Fav_Audio", &mut state, &mut app);
+    assert_eq!(state.project_items().first().map(|item| &item.path), Some(&source));
+    assert!(!me_asset::AssetMeta::sidecar_path(&source).exists());
+    action("AudioClipPickBtn", &mut state, &mut app);
+    assert!(id_in_picker(&state, &app).is_none());
+
+    state.close_menus();
+    click_asset(&mut state, source.clone(), false, false, &mut app, None);
+    let guid = state.audio.draft.as_ref().unwrap().asset.as_ref().unwrap().guid;
+    actions::select(&mut state, &mut app, Some(entity), FocusPanel::Inspector);
+    action("AudioClipPickBtn", &mut state, &mut app);
+    let id = id_in_picker(&state, &app).expect("imported clip appears without opening a fresh index");
+    action(&id, &mut state, &mut app);
+    let clip = || AudioClipRef::Asset { guid, path: "assets/new.wav".into() };
+    assert_eq!(app.world.get::<AudioSource>(entity).unwrap().clip, clip());
+    state.undo(&mut app).unwrap();
+    assert_eq!(app.world.get::<AudioSource>(entity).unwrap().clip, AudioClipRef::None);
+    state.redo(&mut app).unwrap();
+    assert_eq!(app.world.get::<AudioSource>(entity).unwrap().clip, clip());
+    action("AudioSrcPreviewPlayPauseBtn", &mut state, &mut app);
+    assert_eq!(state.audio.preview_owner, Some(Owner::Source(entity)));
+    assert_eq!(audio(&app).active_voice_count(), 1);
+    action("AudioSrcPreviewStopBtn", &mut state, &mut app);
+    assert_eq!(audio(&app).active_voice_count(), 0);
+
+    let copy = project.0.join("assets/copied.wav");
+    fs::copy(&source, &copy).unwrap();
+    fs::copy(me_asset::AssetMeta::sidecar_path(&source), me_asset::AssetMeta::sidecar_path(&copy)).unwrap();
+    state.request_asset_refresh(&mut app);
+    action("AudioClipPickBtn", &mut state, &mut app);
+    assert!(id_in_picker(&state, &app).is_none());
+    assert!(host(&app).unwrap().resolve(&app, &state.project_root, guid).is_none());
+    action(&id, &mut state, &mut app);
+    assert_eq!(app.world.get::<AudioSource>(entity).unwrap().clip, clip());
+}
+
+#[test]
+fn audio_clip_picker_narrow_mixer_add_snapshot_is_keyboard_reachable() {
+    use crate::keyboard::EditorKeyInput;
+    use me_ui::UiTree;
+    use winit::keyboard::KeyCode;
+
+    let (_, mut state, mut app, _) = setup();
+    state.focus_panel = FocusPanel::AudioMixer;
+    action("MixerSnapshotPick", &mut state, &mut app);
+    let mut tree = UiTree::new();
+    let root = crate::audio_mixer_panel::build(&mut tree, &app, &state, 200.0, 650.0);
+    tree.set_root(root);
+    tree.compute_layout(200.0, 650.0);
+    let key = |code, shift, state: &mut EditorState, app: &mut App| {
+        assert!(crate::audio_mixer_input::key(EditorKeyInput {
+            code: Some(code), pressed: true, repeat: false, text: None,
+        }, false, shift, state, app));
+    };
+    key(KeyCode::Tab, true, &mut state, &mut app);
+    assert_eq!(state.mixer.focus.as_deref(), Some("Btn_MixerAddSnapshot"));
+    let before = state.mixer.asset.snapshots.len();
+    key(KeyCode::NumpadEnter, false, &mut state, &mut app);
+    assert_eq!(state.mixer.asset.snapshots.len(), before + 1);
+}

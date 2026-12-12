@@ -1,5 +1,5 @@
 //! Project-specific bookmarks for folders and saved searches.
-use crate::{menu_engine::{MenuEntry, item_ex, submenu}, state::{AssetFavorite, AssetTypeFilter, EditorState, FocusPanel, FocusedInput, OpenMenu, audio}};
+use crate::{menu_engine::{MenuEntry, item_ex, submenu}, state::{AssetFavorite, AssetTypeFilter, EditorState, FocusPanel, FocusedInput, OpenMenu}};
 use me_app::App;
 use me_project::{DirectoryFileId, cache_paths::is_reparse_or_symlink, directory_file_id, open_plain_file, pin_plain_directory};
 use me_ui::icons::lucide as ic;
@@ -209,7 +209,7 @@ pub(crate) fn open_menu(state: &mut EditorState, app: &mut App) {
 
 pub(crate) fn is_activation(id: &str) -> bool { id.starts_with(OPEN) }
 
-pub(crate) fn activate(id: &str, state: &mut EditorState, app: &mut App) {
+pub(crate) fn activate(id: &str, state: &mut EditorState, _app: &mut App) {
     let Some(id) = id.strip_prefix(OPEN).and_then(|id| id.parse::<u64>().ok()) else { return; };
     let Some(entry) = state.project_bookmarks.entries.iter().find(|entry| entry.id == id).cloned() else { return; };
     let Some(path) = entry.folder.resolve(&state.assets_root) else {
@@ -228,9 +228,6 @@ pub(crate) fn activate(id: &str, state: &mut EditorState, app: &mut App) {
         state.project_search = search.query;
         state.project_favorite = search.favorite;
         state.project_type_filter = search.filter;
-        if search.favorite == Some(AssetFavorite::AllAudio) || search.filter == AssetTypeFilter::Audio {
-            audio::input::index_project(state, app);
-        }
     }
     state.reset_project_scroll();
 }

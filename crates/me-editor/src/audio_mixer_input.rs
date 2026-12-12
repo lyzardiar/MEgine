@@ -406,7 +406,8 @@ pub(super) fn key_with_clipboard(input: EditorKeyInput<'_>, ctrl: bool, shift: b
             let order = state.mixer.focus_order.borrow();
             let stops: Vec<_> = order.iter().filter(|id| match state.mixer.menu.as_deref() {
                 Some("route") => id.starts_with("MixerParent_"),
-                Some("snapshots") => id.starts_with("MixerSelectSnap_") || id.starts_with("Btn_MixerPreviewSnap_"),
+                Some("snapshots") => id.starts_with("MixerSelectSnap_") || id.starts_with("Btn_MixerPreviewSnap_")
+                    || matches!(id.as_str(), "Btn_MixerAddSnapshot" | "MixerSnapshotTools"),
                 _ => true,
             }).collect();
             if stops.is_empty() { return true; }

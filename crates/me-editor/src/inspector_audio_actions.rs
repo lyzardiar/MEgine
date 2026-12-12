@@ -193,16 +193,10 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
         "Fold_AudioLst" => state.audio.fold_listener = !state.audio.fold_listener,
         "Fold_AudioMixer" => state.audio.mixer_open = !state.audio.mixer_open,
         "AudioRetryDeviceBtn" => { if let Some(host) = host(app) { host.retry_device(app); } }
-        "AudioClipPickBtn" | "AudioRebindClipBtn" => {
-            super::input::index_project(state, app);
-            state.focus_panel = FocusPanel::Inspector;
-            state.audio.search.clear();
-            state.audio.page = 0;
-            state.open_menu = OpenMenu::AudioClipPick;
-        }
-        "AudioClipSearchInput" => state.audio.search_focused = true,
-        "AudioClipPageNextBtn" => state.audio.page += 1,
-        "AudioClipPagePrevBtn" => state.audio.page = state.audio.page.saturating_sub(1),
+        "AudioClipPickBtn" | "AudioRebindClipBtn" => super::picker::open(state, app),
+        "AudioClipSearchInput" => super::picker::focus_search(state),
+        "AudioClipPageNextBtn" => super::picker::page(state, app, true),
+        "AudioClipPagePrevBtn" => super::picker::page(state, app, false),
         "AudioBusPickBtn" => state.open_menu = OpenMenu::AudioBusPick,
         _ if id.starts_with("AudioLst") || id.starts_with("AudioFix") && id != "AudioFixRangeBtn" => return listener::command(id, state, app),
         _ if id.starts_with("AudioBusMute_") => {
@@ -218,6 +212,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
 }
 
 fn source_command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if id.starts_with("AudioClip_") && !super::picker::can_choose_builtin(state) { return true; }
     let Some(entity) = state.inspected_entity() else { return false };
     let Some(old) = source(app, entity) else { return false };
     let mut next = old.clone();
@@ -256,9 +251,12 @@ fn source_command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
         "AudioRuntimeStopBtn" if state.is_playing => importer::transport(state, app, owner, Transport::Stop),
         _ => {
             if let Some(bus) = id.strip_prefix("AudioBusPick_").and_then(find_bus) { next.bus = bus; }
-            else if let Some(index) = id.strip_prefix("AudioClip_Asset_").and_then(|i| i.parse::<usize>().ok())
-                && let Some((path, guid)) = super::input::choices(state, app).get(index) {
-                next.clip = Clip::Asset { guid: *guid, path: state.rel_path(path) };
+            else if id.starts_with("AudioClip_Asset_") {
+                let Some(clip) = super::picker::selected(id, state, app) else {
+                    state.status_message = "Audio clip is no longer available. Refresh Project assets and try again.".into();
+                    return true;
+                };
+                next.clip = clip;
             } else { return false; }
         }
     }

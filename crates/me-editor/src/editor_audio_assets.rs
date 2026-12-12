@@ -5,15 +5,16 @@ use super::super::{AssetInfo, ClipInfo, ImportError, ImportSettings, LoadType};
 use me_app::App;
 use me_asset::{AssetMeta, AudioAssetIndex, AudioImportSettings, AudioLoadType, AudioSourceFormat, CookCache, CookedAudioClip, ImporterKind};
 use me_audio::{AudioEngine, AudioFileClip};
-use super::super::inspection::Revision;
+use super::super::{inspection::Revision, picker::Catalog};
 use std::sync::atomic::{AtomicBool, Ordering};
 use me_base::AssetGuid;
-use std::{collections::HashMap, fs, path::{Path, PathBuf}, time::SystemTime};
+use std::{collections::HashMap, fs, path::{Path, PathBuf}, rc::Rc, time::SystemTime};
 
 #[derive(Default)]
 pub(super) struct Index {
-    root: PathBuf,
-    entries: Vec<(PathBuf, AssetGuid)>,
+    root: Option<PathBuf>,
+    catalog: Rc<Catalog>,
+    empty_catalog: Rc<Catalog>,
     sources: Option<AudioAssetIndex>,
     audition: Option<(PathBuf, PathBuf, AssetGuid, PathBuf)>,
     registered: HashMap<AssetGuid, (PathBuf, SystemTime)>,
@@ -21,17 +22,17 @@ pub(super) struct Index {
 
 pub(crate) fn install_index(app: &mut App, root: &Path, entries: Vec<(PathBuf, AssetGuid)>, sources: Option<AudioAssetIndex>) -> bool {
     let Some(mut runtime) = app.world.get_non_send_mut::<Runtime>() else { return false };
-    runtime.assets.entries = entries;
+    runtime.assets.catalog = Rc::new(Catalog::new(root, entries));
     runtime.assets.sources = sources;
-    runtime.assets.root = root.to_owned();
+    runtime.assets.root = Some(root.to_owned());
     true
 }
 
 pub(super) fn refresh(app: &mut App, root: &Path) {
     if let Some(mut runtime) = app.world.get_non_send_mut::<Runtime>() {
-        runtime.assets.entries = scan(root);
+        runtime.assets.catalog = Rc::new(Catalog::new(root, scan(root)));
         runtime.assets.sources = AudioAssetIndex::scan(root).ok();
-        runtime.assets.root = root.to_owned();
+        runtime.assets.root = Some(root.to_owned());
     }
 }
 
@@ -51,21 +52,29 @@ fn scan(root: &Path) -> Vec<(PathBuf, AssetGuid)> {
             }
         }
     }
-    entries.sort_unstable();
     entries
 }
 
+pub(crate) fn index_ready(app: &App, root: &Path) -> Option<bool> {
+    Some(app.world.get_non_send::<Runtime>()?.assets.root.as_deref() == Some(root))
+}
+
+pub(super) fn catalog(app: &App, root: &Path) -> Option<Rc<Catalog>> {
+    let runtime = app.world.get_non_send::<Runtime>()?;
+    Some(Rc::clone(if runtime.assets.root.as_deref() == Some(root) { &runtime.assets.catalog } else { &runtime.assets.empty_catalog }))
+}
+
 pub(super) fn entries(app: &App, root: &Path) -> Vec<(PathBuf, AssetGuid)> {
-    app.world.get_non_send::<Runtime>().filter(|runtime| runtime.assets.root == root)
-        .map_or_else(|| scan(root), |runtime| runtime.assets.entries.clone())
+    catalog(app, root).map_or_else(Vec::new, |catalog| catalog.entries().iter()
+        .map(|entry| (entry.path.to_path_buf(), entry.guid)).collect())
 }
 
 pub(super) fn resolve(app: &App, root: &Path, guid: AssetGuid) -> Option<PathBuf> {
-    let entries = entries(app, root);
-    let mut matches = entries.iter().filter(|(path, key)| *key == guid && path.is_file());
-    let (path, _) = matches.next()?;
+    let catalog = catalog(app, root)?;
+    let mut matches = catalog.candidates(guid).filter(|path| path.is_file());
+    let path = matches.next()?;
     if matches.next().is_some() || sidecar(root, path).ok()?.guid != guid { return None; }
-    Some(path.clone())
+    Some(path.to_owned())
 }
 
 pub(super) fn canonicalize_paths(app: &App, scene: &mut me_scene::SceneAsset) {
@@ -224,18 +233,25 @@ pub(super) fn read_preview(root: &Path, path: &Path, playing: bool, cancelled: &
     Ok(summary(meta, &cook, peaks))
 }
 
-pub(super) fn accept_inspection(app: &mut App, root: &Path, path: &Path, asset: &AssetInfo) {
+pub(crate) fn index_source(app: &mut App, root: &Path, path: &Path) {
+    let Ok(meta) = sidecar(root, path) else { return; };
+    update_source(app, root, path, meta.guid, meta.audio);
+}
+
+fn update_source(app: &mut App, root: &Path, path: &Path, guid: AssetGuid, settings: AudioImportSettings) {
     let Some(mut runtime) = app.world.get_non_send_mut::<Runtime>() else { return; };
-    runtime.assets.audition = Some((root.to_owned(), path.to_owned(), asset.guid, asset.backing.clone()));
-    if runtime.assets.root != root { return; }
-    let entries = &mut runtime.assets.entries;
-    match entries.binary_search_by(|(entry, _)| entry.as_path().cmp(path)) {
-        Ok(i) => entries[i].1 = asset.guid,
-        Err(i) => entries.insert(i, (path.to_owned(), asset.guid)),
-    }
+    if runtime.assets.root.as_deref() != Some(root) { return; }
+    Catalog::publish(&mut runtime.assets.catalog, root, path, guid);
     if let Some(index) = &mut runtime.assets.sources && let Ok(relative) = relative(root, path) {
-        index.update_source(me_asset::AudioAssetSource { guid: asset.guid, relative, path: path.to_owned(), settings: settings(asset.settings) });
+        index.update_source(me_asset::AudioAssetSource { guid, relative, path: path.to_owned(), settings });
     }
+}
+
+pub(super) fn accept_inspection(app: &mut App, root: &Path, path: &Path, asset: &AssetInfo) {
+    if let Some(mut runtime) = app.world.get_non_send_mut::<Runtime>() {
+        runtime.assets.audition = Some((root.to_owned(), path.to_owned(), asset.guid, asset.backing.clone()));
+    }
+    update_source(app, root, path, asset.guid, settings(asset.settings));
 }
 
 pub(super) fn inspect(app: &mut App, root: &Path, path: &Path) -> Result<AssetInfo, ImportError> {
@@ -281,7 +297,7 @@ fn forget(app: &mut App, guid: AssetGuid) {
 }
 
 pub(super) fn register(app: &mut App, root: &Path, guid: AssetGuid) -> Result<(), String> {
-    if app.world.get_non_send::<Runtime>().is_none_or(|runtime| runtime.assets.root != root) { refresh(app, root); }
+    if app.world.get_non_send::<Runtime>().is_none_or(|runtime| runtime.assets.root.as_deref() != Some(root)) { refresh(app, root); }
     let find_source = |app: &App| {
         let runtime = app.world.get_non_send::<Runtime>()?;
         if let Some(index) = &runtime.assets.sources { return index.resolve(guid, "").ok().cloned(); }
@@ -314,7 +330,7 @@ pub(super) fn audition(app: &mut App, root: &Path, path: &Path) -> Result<AssetG
     let (_, _, guid, backing) = runtime.assets.audition.as_ref().filter(|(project, source, _, _)| project == root && source == path)
         .ok_or("Audio preview is not ready")?;
     let guid = *guid;
-    if runtime.assets.root == root && runtime.assets.entries.iter().any(|(entry, other)| *other == guid && entry != path) {
+    if runtime.assets.root.as_deref() == Some(root) && runtime.assets.catalog.candidates(guid).any(|entry| entry != path) {
         return Err(format!("Duplicate audio GUID {guid}"));
     }
     let cook = me_asset::load_cooked_audio_header(backing).map_err(|err| format!("Audio preview cache unavailable. Reimport this clip: {err}"))?;

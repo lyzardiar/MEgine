@@ -1,11 +1,10 @@
 //! Native input routing for audio fields, clip search and pointer capture.
 
-use super::{actions, host, importer, importer_ui as ui, BusView, Owner, Source, Transport};
-use crate::{controls_ctx::{find_named_rect, hover_name, region_at, resolve_hit}, keyboard::EditorKeyInput, kit, state::{EditorState, FocusPanel, FocusedInput, OpenMenu}, theme_ext::pk};
+use super::{actions, host, importer, BusView, Owner, Source, Transport};
+use crate::{controls_ctx::{find_named_rect, hover_name, region_at, resolve_hit}, keyboard::EditorKeyInput, state::{EditorState, FocusPanel, FocusedInput, OpenMenu}};
 use me_app::App;
-use me_base::AssetGuid;
 use me_ecs::Entity;
-use me_ui::{UiNodeId, UiRect, UiTree};
+use me_ui::{UiRect, UiTree};
 use std::{cell::RefCell, path::{Path, PathBuf}};
 use winit::keyboard::KeyCode;
 
@@ -27,6 +26,7 @@ pub(crate) struct AudioEditorState {
     pub copied_listener: bool,
     pub distance_adjusted: Option<(Entity, f32, f32)>,
     pub drop_feedback: Option<(String, bool)>,
+    pub(super) clip_picker: super::picker::Picker,
     pub search: String,
     pub search_focused: bool,
     pub page: usize,
@@ -53,7 +53,6 @@ enum Drag {
 pub(crate) fn is_popup(menu: OpenMenu) -> bool { matches!(menu, OpenMenu::AudioClipPick | OpenMenu::AudioLoadTypePick | OpenMenu::AudioBusPick) }
 
 pub(crate) fn close_popup(state: &mut EditorState) {
-    state.audio.search_focused = false;
     state.close_menus();
 }
 
@@ -65,54 +64,10 @@ pub(crate) fn index_project(state: &mut EditorState, app: &mut App) {
     });
 }
 
-pub(crate) fn choices(state: &EditorState, app: &App) -> Vec<(PathBuf, AssetGuid)> {
-    let query = state.audio.search.trim().to_ascii_lowercase();
-    let mut entries = host(app).map_or_else(Vec::new, |host| host.audio_assets(app, &state.project_root));
-    entries.retain(|(path, _)| state.rel_path(path).to_ascii_lowercase().contains(&query));
-    entries.sort_by(|a, b| a.0.cmp(&b.0));
-    entries
-}
+pub(crate) use super::picker::build as clip_popup;
 
-pub(crate) fn clip_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorState, app: &App, [win_w, win_h]: [f32; 2]) {
-    let Some(anchor) = find_named_rect(tree, "AudioClipPickBtn") else { return };
-    let w = win_w.min(328.0);
-    let entries = choices(state, app);
-    let page_size = 16;
-    let pages = entries.len().div_ceil(page_size).max(1);
-    let page = state.audio.page.min(pages - 1);
-    let height = (entries.len().saturating_sub(page * page_size).min(page_size) + 5) as f32 * 28.0 + 16.0;
-    let popup = ui::column(tree, "AudioClipPopover", w, 8.0);
-    let mut style = tree.get(popup).unwrap().style.clone();
-    style.absolute_pos = Some([anchor.x.clamp(0.0, (win_w - w).max(0.0)), (anchor.y + anchor.height).min((win_h - height).max(0.0))]);
-    style.fill_color = pk::SIDE;
-    style.border_width = 1.0;
-    style.border_color = pk::INPUT_BORDER;
-    style.clip_children = true;
-    style.popup = true;
-    tree.set_style(popup, style);
-    tree.add_child(root, popup);
-    state.audio.focus_order.borrow_mut().clear();
-    let search = kit::search_box(tree, "AudioClipSearchInput", &state.audio.search, "Search Audio Clips", state.audio.search_focused, &state.ime_preedit);
-    let mut search_style = tree.get(search).unwrap().style.clone();
-    search_style.width = Some(w - 16.0);
-    search_style.flex_grow = 0.0;
-    search_style.flex_shrink = 0.0;
-    tree.set_style(search, search_style);
-    tree.add_child(popup, search);
-    state.audio.focus_order.borrow_mut().push("AudioClipSearchInput".into());
-    for (id, label) in [("AudioClip_None", "(None)"), ("AudioClip_BuiltIn_chime", "chime · 523.25 Hz · 0.25 s"), ("AudioClip_BuiltIn_beep", "beep · 440.0 Hz · 0.15 s")] {
-        ui::button(tree, state, popup, id, (id != "AudioClip_None").then_some(me_ui::icons::lucide::MUSIC), label, w - 16.0, pk::TEXT, true, false);
-    }
-    let sep = kit::hline(tree, "AudioClipPopover::separator");
-    tree.add_child(popup, sep);
-    for (index, (path, _)) in entries.iter().enumerate().skip(page * page_size).take(page_size) {
-        ui::button(tree, state, popup, &format!("AudioClip_Asset_{index}"), Some(me_ui::icons::lucide::MUSIC), &state.rel_path(path), w - 16.0, pk::IC_AUDIO, true, false);
-    }
-    let row = kit::row(tree, "AudioClipPaging", 24.0, 4.0, [0.0; 2]);
-    ui::button(tree, state, row, "AudioClipPagePrevBtn", Some(me_ui::icons::lucide::ARROW_LEFT), "", 24.0, pk::TEXT, page > 0, false);
-    ui::text(tree, row, "AudioClipPageCount", &format!("{} / {pages}", page + 1), pk::TEXT, true);
-    ui::button(tree, state, row, "AudioClipPageNextBtn", Some(me_ui::icons::lucide::CHEVRON_RIGHT), "", 24.0, pk::TEXT, page + 1 < pages, false);
-    tree.add_child(popup, row);
+pub(crate) fn closed_clip_picker(state: &mut EditorState) {
+    if state.open_menu == OpenMenu::AudioClipPick { super::picker::close(state); }
 }
 
 pub(crate) fn focus_number(id: &str, state: &mut EditorState, app: &mut App) -> bool {
@@ -163,7 +118,7 @@ pub(crate) fn text_input(state: &mut EditorState, text: &str) -> bool {
         return true;
     }
     if state.audio.search_focused && state.open_menu == OpenMenu::AudioClipPick {
-        state.audio.search.push_str(text);
+        state.audio.search.extend(text.chars().filter(|ch| !ch.is_control()));
         state.audio.page = 0;
         return true;
     }
@@ -203,6 +158,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<
             return true;
         }
     }
+    if super::picker::key(state, app, input, [ctrl, shift, alt]) { return true; }
     if input.pressed && code == Some(KeyCode::Tab) && !ctrl && !alt && state.focused_input == FocusedInput::None
         && (importer::active(state) || matches!(state.focus_panel, FocusPanel::Inspector))
     {
@@ -233,7 +189,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<
         }
         finish_number(state, app, false);
     }
-    if state.audio.number.is_some() || state.audio.search_focused && state.open_menu == OpenMenu::AudioClipPick {
+    if state.audio.number.is_some() {
         if !input.pressed { return true; }
         match code {
             Some(KeyCode::Enter | KeyCode::NumpadEnter) if state.audio.number.is_some() => finish_number(state, app, true),
@@ -241,7 +197,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<
                 if let Some(draft) = &mut state.audio.number {
                     if std::mem::take(&mut draft.replacing) { draft.text.clear(); } else { draft.text.pop(); }
                     draft.rejected = false;
-                } else { state.audio.search.pop(); state.audio.page = 0; }
+                }
             }
             Some(KeyCode::KeyA) if ctrl => { if let Some(draft) = &mut state.audio.number { draft.replacing = true; } }
             _ if !ctrl && !alt => { if let Some(text) = input.text { text_input(state, text); } }

@@ -244,7 +244,7 @@ impl EditorState {
         }
         let q = search.to_lowercase();
         let material = |e: &DiskAssetEntry| crate::project_panel::material_previews::supports(&e.path) || e.ext == "mat";
-        let audio = |e: &DiskAssetEntry| crate::state::audio::is_audio(&e.path) && self.audio.indexed_paths.as_ref().is_none_or(|index| index.contains(&e.path));
+        let audio = |e: &DiskAssetEntry| crate::state::audio::is_audio(&e.path);
         let script = |e: &DiskAssetEntry| me_asset::is_script_asset(&e.path) || matches!(e.ext.as_str(), "rs" | "wgsl");
         let fav_match = |e: &DiskAssetEntry| match self.project_favorite {
             Some(AssetFavorite::AllModels) => matches!(e.ext.as_str(), "glb" | "gltf" | "fbx" | "obj"),
@@ -329,6 +329,16 @@ impl EditorState {
         self.refresh_assets();
         let label = self.selected_asset.as_deref().map(|p| self.asset_rel(p)).unwrap_or_else(|| "assets".into());
         self.log("INFO", format!("Reimported '{label}' & refreshed cache"));
+    }
+
+    pub(crate) fn duplicate_selected_asset_live(&mut self, app: &mut me_app::App) {
+        let original = self.selected_asset.clone();
+        self.duplicate_selected_asset();
+        if self.selected_asset != original
+            && let Some(path) = self.selected_asset.as_deref().filter(|path| crate::state::audio::is_audio(path))
+        {
+            crate::state::audio::production::index_source(app, &self.project_root, path);
+        }
     }
 
     pub fn duplicate_selected_asset(&mut self) {

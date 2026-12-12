@@ -383,7 +383,7 @@ pub fn handle_unity_command(
         }
         "AssetCreate_PhysMat" => state.create_asset_file("physmat"),
         "AssetCreate_Timeline" => state.create_asset_file("timeline"),
-        "AssetDupBtn" => state.duplicate_selected_asset(),
+        "AssetDupBtn" => state.duplicate_selected_asset_live(app),
         "AssetDelBtn" => state.delete_selected_asset(),
         "AssetRestoreBtn" => crate::asset_db::trash::restore(state, app),
         "AssetRenameBtn" => state.begin_rename_selected_asset(),
@@ -426,7 +426,7 @@ pub fn handle_unity_command(
                 "ProjType_Scripts" => AssetTypeFilter::Scripts,
                 "ProjType_Fonts" => AssetTypeFilter::Fonts,
                 "ProjType_Localization" => AssetTypeFilter::Localization,
-                "ProjType_Audio" => { audio::input::index_project(state, app); AssetTypeFilter::Audio }
+                "ProjType_Audio" => AssetTypeFilter::Audio,
                 _ => return false,
             };
             state.reset_project_scroll();
@@ -728,7 +728,6 @@ pub fn route_dynamic_click(
         }
         "Fav_Models" | "Fav_Textures" | "Fav_Scenes" | "Fav_Materials" | "Fav_Scripts" | "Fav_Audio" | "Fav_Fonts" => {
             state.focus_panel = FocusPanel::Project;
-            if other == "Fav_Audio" { audio::input::index_project(state, app); }
             state.project_favorite = Some(match other {
                 "Fav_Models" => AssetFavorite::AllModels,
                 "Fav_Textures" => AssetFavorite::AllTextures,

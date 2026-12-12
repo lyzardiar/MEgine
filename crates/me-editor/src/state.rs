@@ -839,6 +839,7 @@ impl EditorState {
         self.prefab_ui.apply.close();
         crate::inspector_panel::tile_inspector_actions::input::finish_tint(self);
         self.tile_asset_draft.picker_anchor = None;
+        audio::input::closed_clip_picker(self);
         self.audio.search_focused = false;
         crate::rule_tile_actions::finish_tint(self);
         self.tile_brush.menu_open = false;

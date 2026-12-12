@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 #[path = "editor_audio_assets.rs"]
 mod assets;
-pub(crate) use assets::install_index;
+pub(crate) use assets::{index_ready, index_source, install_index};
 
 struct EditorAudioHost;
 
@@ -215,6 +215,10 @@ impl AudioHost for EditorAudioHost {
     fn resolve(&self, app: &App, root: &Path, guid: AssetGuid) -> Option<PathBuf> { assets::resolve(app, root, guid) }
 
     fn audio_assets(&self, app: &App, root: &Path) -> Vec<(PathBuf, AssetGuid)> { assets::entries(app, root) }
+
+    fn clip_catalog(&self, app: &App, root: &Path) -> Option<std::rc::Rc<super::picker::Catalog>> {
+        assets::catalog(app, root)
+    }
 
     fn import(&self, app: &mut App, root: &Path, path: &Path, settings: Option<ImportSettings>) -> Result<AssetInfo, ImportError> {
         assets::import(app, root, path, settings)

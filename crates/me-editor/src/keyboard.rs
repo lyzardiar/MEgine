@@ -650,7 +650,7 @@ impl EditorInputController {
             KeyCode::KeyV if pressed && ctrl && scene_shortcuts => state.paste_entity(false, app),
             KeyCode::KeyD if pressed && ctrl => {
                 if in_project {
-                    state.duplicate_selected_asset();
+                    state.duplicate_selected_asset_live(app);
                 } else if scene_shortcuts {
                     state.duplicate_selected(app);
                 }
