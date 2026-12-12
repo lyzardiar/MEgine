@@ -1,12 +1,12 @@
 //! Decode one visible batch per source file. Failed decodes are cached until the file changes.
 use super::Source;
-use super::super::document_previews::{self, Dependencies};
+use super::super::{document_previews::{self, Dependencies}, preview_stamp::FileStamp};
 use image::RgbaImage;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
     sync::{Arc, Mutex, Weak, mpsc::{self, Receiver, SyncSender}},
-    time::{Duration, Instant, SystemTime},
+    time::{Duration, Instant},
 };
 
 mod decode;
@@ -18,25 +18,15 @@ const IN_FLIGHT: usize = 12;
 const MAX_ENCODED_INPUT: u64 = 64 * 1024 * 1024 + 1024;
 const RECHECK: Duration = Duration::from_secs(1);
 
-type FileStamp = (u64, SystemTime, Option<[u64; 3]>);
 type Stamp = Option<(FileStamp, Option<FileStamp>)>;
 
-fn stamp(path: &Path, disk_enabled: bool) -> Stamp {
-    let font = me_asset::is_font_asset(path);
-    let file = std::fs::metadata(path).ok().filter(|meta| meta.is_file())?;
-    let mark = |path: &Path, meta: std::fs::Metadata, change: bool| {
-        let change = change.then(|| disk::change_token(path, &meta)).flatten();
-        (meta.len(), meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), change)
-    };
-    let with_change = font || (disk_enabled && disk::eligible_size(file.len()));
-    // Font collections may select another face without updating the font file.
-    let sidecar = if font {
-        let path = me_asset::AssetMeta::sidecar_path(path);
-        std::fs::symlink_metadata(&path).ok().map(|meta| mark(&path, meta, true))
-    } else {
-        None
-    };
-    Some((mark(path, file, with_change), sidecar))
+fn stamp(path: &Path) -> Stamp {
+    let file = FileStamp::observe(path)?;
+    // Font collections may select another face without changing the font file.
+    let sidecar = me_asset::is_font_asset(path)
+        .then(|| me_asset::AssetMeta::sidecar_path(path))
+        .and_then(|path| FileStamp::observe(&path));
+    Some((file, sidecar))
 }
 
 struct Part {
@@ -74,7 +64,7 @@ struct Reply {
 
 impl Job {
     fn run(mut self, recent: Option<&decode::Recent>) -> Reply {
-        let stamp = stamp(&self.path, self.disk_root.is_some());
+        let stamp = stamp(&self.path);
         if let Some(root) = &self.project_root && let Some(deps) = &self.dependencies && deps.changed(root) {
             for part in &mut self.parts { part.previous = None; }
         }

@@ -3,7 +3,7 @@ use super::MAX_ENCODED_INPUT;
 use image::{ImageFormat, RgbaImage};
 use me_project::{cache_paths::to_verbatim_fs_path, open_plain_file, pin_plain_directory};
 use std::{
-    fs::{self, File, Metadata},
+    fs::{self, File},
     io::{Cursor, ErrorKind, Read, Write},
     path::{Component, Path, PathBuf},
     sync::Mutex,
@@ -20,46 +20,6 @@ const MAX_EDGE: u32 = 160;
 
 pub(super) fn eligible_size(bytes: u64) -> bool {
     (1..=MAX_ENCODED_INPUT).contains(&bytes)
-}
-
-#[cfg(unix)]
-pub(super) fn change_token(path: &Path, meta: &Metadata) -> Option<[u64; 3]> {
-    use std::os::unix::fs::MetadataExt;
-    let _ = path;
-    Some([meta.ctime() as u64, meta.ctime_nsec() as u64, meta.ino()])
-}
-
-#[cfg(windows)]
-pub(super) fn change_token(path: &Path, _: &Metadata) -> Option<[u64; 3]> {
-    use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        BY_HANDLE_FILE_INFORMATION, FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandle,
-        GetFileInformationByHandleEx,
-    };
-    let file = open_plain_file(path, false, false).ok()?;
-    let handle = file.as_raw_handle();
-    let mut times = FILE_BASIC_INFO::default();
-    let mut identity = BY_HANDLE_FILE_INFORMATION::default();
-    // The file stays open while the OS fills the correctly sized records.
-    let success = unsafe {
-        GetFileInformationByHandleEx(
-            handle,
-            FileBasicInfo,
-            (&raw mut times).cast(),
-            size_of::<FILE_BASIC_INFO>() as u32,
-        ) != 0
-            && GetFileInformationByHandle(handle, &raw mut identity) != 0
-    };
-    success.then_some([
-        times.ChangeTime as u64,
-        (u64::from(identity.nFileIndexHigh) << 32) | u64::from(identity.nFileIndexLow),
-        u64::from(identity.dwVolumeSerialNumber),
-    ])
-}
-
-#[cfg(not(any(windows, unix)))]
-pub(super) fn change_token(_: &Path, _: &Metadata) -> Option<[u64; 3]> {
-    None
 }
 
 struct Slot {

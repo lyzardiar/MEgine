@@ -1,7 +1,8 @@
+use super::super::preview_stamp::FileStamp;
 use image::{ImageFormat, ImageReader, RgbaImage};
 use me_asset::{AssetMeta, SpriteImportSettings, SpriteRegion};
 use me_base::AssetGuid;
-use std::{collections::HashMap, fs, io::{Cursor, Read}, path::{Path, PathBuf}, rc::Rc, time::SystemTime};
+use std::{collections::HashMap, fs, io::{Cursor, Read}, path::{Path, PathBuf}, rc::Rc};
 
 const MAX_IMAGE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_META_BYTES: u64 = 96 * 1024;
@@ -16,8 +17,7 @@ pub(in crate::project_panel) struct Dependencies {
 #[derive(PartialEq, Eq)]
 struct FileState {
     actual: PathBuf,
-    size: u64,
-    modified: SystemTime,
+    stamp: FileStamp,
 }
 
 impl Dependencies {
@@ -43,8 +43,8 @@ impl Dependencies {
 fn observe(root: &Path, mount: &Path, relative: &Path) -> Option<FileState> {
     let actual = me_project::contained_file(root, relative, "Preview source missing").ok()?;
     if !actual.starts_with(mount) { return None; }
-    let meta = fs::metadata(&actual).ok()?;
-    Some(FileState { actual, size: meta.len(), modified: meta.modified().ok()? })
+    let stamp = FileStamp::observe(&actual)?;
+    Some(FileState { actual, stamp })
 }
 
 pub(super) fn read_file(path: &Path, limit: u64) -> Option<Vec<u8>> {

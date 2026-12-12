@@ -5,6 +5,9 @@ use crate::project_panel::tests::stage;
 use image::{Rgb, RgbImage, Rgba};
 use std::fs;
 
+#[cfg(any(unix, windows))]
+mod preview_stamp;
+
 fn image_key(path: &Path) -> Source {
     Source { path: path.to_owned(), crop: None }
 }
