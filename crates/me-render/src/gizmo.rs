@@ -7,6 +7,10 @@ use me_base::{Mat4, Quat, Vec2, Vec3, Vec4};
 use me_ecs::spatial_bvh::{Aabb3, Bvh3D, BvhItem, Ray3, RayHit3};
 use me_ecs::{Entity, World, WorldTransform};
 
+/// Radius of the view-facing rotation ring in handle units. The colored axes
+/// use 0.92, so keep its hit band well below half the separation.
+pub const VIEW_RING_RADIUS: f32 = 1.04;
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum GizmoMode {
     /// Unity `Q` Hand / View tool (LMB drags to pan scene camera).

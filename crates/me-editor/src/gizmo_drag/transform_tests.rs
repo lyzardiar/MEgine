@@ -217,6 +217,45 @@ fn center_handle_move_uses_the_pressed_camera_plane_and_one_reversible_transacti
 }
 
 #[test]
+fn center_handle_outer_ring_rotates_about_the_visible_normal_and_undoes_once() {
+    use winit::keyboard::ModifiersState;
+    for iso in [false, true] {
+        let (mut app, mut state, entity) = fixture(GizmoMode::Rotate, HandleSpace::Local);
+        state.set_rect_tool(false);
+        state.scene_is_iso = iso;
+        let origin = state.cam_target;
+        let initial = *app.world.get::<LocalTransform>(entity).unwrap();
+        let before = app.world.get::<WorldTransform>(entity).unwrap().to_mat4();
+        state.cam_target += Vec3::new(0.17, 0.08, -0.05);
+        let normal = (state.scene_camera_pose().0 - origin).normalize();
+        let radial = normal.cross(Vec3::Y).normalize() * gizmo_scale_at(&state, origin)
+            * me_render::gizmo::VIEW_RING_RADIUS;
+        let (tree, view) = viewport_tree();
+        let start = viewport_cursor(&state, view, origin + radial);
+        let end = viewport_cursor(&state, view, origin + Quat::from_axis_angle(normal, 37_f32.to_radians()) * radial);
+        let mut input = EditorInputController::default();
+        input.handle_cursor_moved(start[0], start[1], Some(&tree), &mut state, &mut app);
+        assert_eq!(state.hovered_gizmo_axis, Some(GizmoAxis::All));
+        left(&mut input, &mut state, &mut app, &tree, true);
+        input.handle_cursor_moved(end[0], end[1], Some(&tree), &mut state, &mut app);
+        for (modifiers, degrees) in [(ModifiersState::empty(), 37_f32), (ModifiersState::CONTROL, 30_f32)] {
+            input.update_gizmo_modifiers(modifiers, &mut state, &mut app);
+            app.tick_edit_only();
+            let after = app.world.get::<WorldTransform>(entity).unwrap().to_mat4();
+            assert_vec(after.transform_point3(CENTER), origin, GizmoAxis::All);
+            let turn = Quat::from_axis_angle(normal, degrees.to_radians());
+            for unit in [Vec3::X, Vec3::Y, Vec3::Z] {
+                assert_vec(after.transform_vector3(unit), turn * before.transform_vector3(unit), GizmoAxis::All);
+            }
+        }
+        left(&mut input, &mut state, &mut app, &tree, false);
+        assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 1);
+        assert!(state.undo(&mut app).is_some());
+        assert_eq!(app.world.get::<LocalTransform>(entity), Some(&initial));
+    }
+}
+
+#[test]
 fn center_handle_uniform_scale_resnaps_when_control_changes_without_mouse_movement() {
     use winit::keyboard::ModifiersState;
     let (mut app, mut state, entity) = fixture(GizmoMode::Scale, HandleSpace::Local);

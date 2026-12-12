@@ -120,7 +120,10 @@ pub(crate) fn emit_unity_gizmo(
             let ref_up = if view_dir.y.abs() > 0.95 { Vec3::X } else { Vec3::Y };
             let su = view_dir.cross(ref_up).normalize_or_zero();
             let sv = su.cross(view_dir).normalize_or_zero();
-            emit_torus_ring(tris, origin, su, sv, s * 1.04, s * 0.012, 48, 6, view_dir, [0.90, 0.92, 0.96, 0.50]);
+            let (width, color) = if active == Some(GizmoAxis::All) {
+                (0.021, COL_HI)
+            } else { (0.012, [0.90, 0.92, 0.96, 0.50]) };
+            emit_torus_ring(tris, origin, su, sv, s * crate::gizmo::VIEW_RING_RADIUS, s * width, 48, 6, view_dir, color);
         }
         GizmoMode::Scale => {
             // Central uniform-scale white cube

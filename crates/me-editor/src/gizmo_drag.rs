@@ -104,6 +104,15 @@ fn pick_scene_handle(state: &EditorState, ray: me_ecs::Ray3, origin: Vec3, basis
     if !state.scene_is_2d && state.gizmo_mode == GizmoMode::Translate && me_render::gizmo::pick_move_center(ray, origin, scale) {
         return Some(GizmoAxis::All);
     }
+    // Match the rendered outer ring even when the object is off center.
+    // Axis hit bands are intentionally wider, so test this narrow band first.
+    if !state.scene_is_2d && state.gizmo_mode == GizmoMode::Rotate
+        && let Some(normal) = (state.scene_camera_pose().0 - origin).try_normalize()
+        && let Some(hit) = ray_plane_intersect(ray, origin, normal)
+        && (hit.distance(origin) - scale * me_render::gizmo::VIEW_RING_RADIUS).abs() < scale * 0.047
+    {
+        return Some(GizmoAxis::All);
+    }
     pick_gizmo_axis(ray, state.gizmo_mode, origin, basis, scale)
 }
 
@@ -194,7 +203,12 @@ pub(crate) fn begin_gizmo_press(
     if determinant == 0.0 || !determinant.is_finite() { return Some(Err(invalid_parent)); }
     let world_to_parent = parent.inverse();
     if !world_to_parent.is_finite() { return Some(Err(invalid_parent)); }
-    let axis_dir = (basis_rot * axis.unit()).try_normalize()?;
+    let (basis_rot, axis_dir) = if state.gizmo_mode == GizmoMode::Rotate && axis == GizmoAxis::All {
+        let normal = (state.scene_camera_pose().0 - origin).try_normalize()?;
+        (Quat::from_rotation_arc(Vec3::Z, normal), normal)
+    } else {
+        (basis_rot, (basis_rot * axis.unit()).try_normalize()?)
+    };
     let rotation_axis_in_parent = if state.gizmo_mode == GizmoMode::Rotate {
         let Some(direction) = rotation_axis_in_parent(parent, world_to_parent, axis_dir) else {
             return Some(Err("This rotation would shear the object. Check the parent scale."));
@@ -370,6 +384,8 @@ fn compute_ring_angle(
     basis_rot: Quat,
     axis: GizmoAxis,
 ) -> Option<f32> {
+    // The view ring uses +Z of the basis frozen at mouse-down.
+    let axis = if axis == GizmoAxis::All { GizmoAxis::Z } else { axis };
     let normal = (basis_rot * axis.unit()).normalize_or_zero();
     let (u, v) = match axis {
         GizmoAxis::X => (basis_rot * Vec3::Y, basis_rot * Vec3::Z),
