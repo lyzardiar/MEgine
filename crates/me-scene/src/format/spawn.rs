@@ -167,6 +167,8 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
         if rec.skinned_mesh_3d.is_some() { mesh.mesh_id = crate::skinning_3d::UNRESOLVED_MESH; }
         cmd.insert(mesh);
     }
+    if let Some(timeline) = &rec.timeline_player { cmd.insert(timeline.resolve()); }
+    if let Some(graph) = &rec.animator_controller { cmd.insert(graph.resolve()); }
     if let Some(binding) = &rec.skinned_mesh_3d { cmd.insert(me_render::SkinnedMesh3D::from(binding)); }
     if let Some(c) = &rec.camera {
         cmd.insert(*c);
@@ -228,7 +230,10 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(link) = rec.navmesh_link_3d { cmd.insert(link); }
     if let Some(agent) = rec.nav_agent_3d { cmd.insert(agent); }
     if let Some(body) = rec.rigid_body_3d { cmd.insert(body); }
-    if let Some(collider) = rec.collider_3d { cmd.insert(collider); }
+    if let Some(collider) = rec.collider_3d {
+        cmd.insert(collider);
+        if let Some(material) = &rec.collider_material_3d { cmd.insert(material.clone()); }
+    }
     if let Some(tilemap) = rec.tilemap_collider_2d { cmd.insert(tilemap); }
     if let Some(group) = rec.layout_group { cmd.insert(group); }
     if let Some(element) = rec.layout_element { cmd.insert(element); }

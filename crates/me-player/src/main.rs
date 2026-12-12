@@ -175,6 +175,7 @@ fn initialize_player_session(app: &mut App, scripts: me_script::ScriptSessionOpt
         me_scene::physics_read_2d_replay::apply_awake_request(app);
     }
     app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
+    me_scene::format::start_scene_timelines(&mut app.world);
     // Commit startup script and Canvas writes to the initial physics poses.
     sync_bodies_and_colliders_2d(&mut app.world);
     if app.world.query_filtered::<me_ecs::Entity, Or<(me_ecs::With<me_vfx::ParticleSystem2D>, me_ecs::With<me_vfx::ParticleSystem3D>)>>().iter(&app.world).next().is_some() {

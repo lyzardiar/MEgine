@@ -14,7 +14,6 @@ use std::collections::{HashMap, HashSet};
 pub struct SceneSubtree {
     source_world: WorldId,
     records: Vec<EntityRecord>,
-    skin_controllers: Vec<(u64, me_anim::AnimatorController)>,
     external_targets: HashMap<u64, Entity>,
     // Preserve the authored ID of an external binding target if it cannot be resolved on paste.
     external_binding_ids: HashMap<u64, u64>,
@@ -141,10 +140,7 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
         }
         records.push(record);
     }
-    let skin_controllers = records.iter().filter(|record| record.skinned_mesh_3d.is_some()).filter_map(|record| {
-        world.get::<me_anim::AnimatorController>(Entity::from_bits(record.stable_id)).cloned().map(|controller| (record.stable_id, controller))
-    }).collect();
-    Some(SceneSubtree { source_world: world.id(), records, skin_controllers, external_targets, external_binding_ids })
+    Some(SceneSubtree { source_world: world.id(), records, external_targets, external_binding_ids })
 }
 
 /// Walk preorder, preserving the input order of siblings.
@@ -209,7 +205,6 @@ impl SceneSubtree {
             crate::particle_references::remap_live(world, entities.values().copied(), &ids);
         }
         copy_prefab_links(world, &self.records, &entities);
-        for (id, controller) in &self.skin_controllers { world.entity_mut(entities[id]).insert(controller.clone()); }
         let created: Vec<_> = self.records.iter().map(|record| entities[&record.stable_id]).collect();
         if let Some(parent) = parent {
             world.entity_mut(created[0]).insert(ParentEntity(parent));

@@ -68,6 +68,7 @@ pub use script_host::SceneScriptHost;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod body_mass_properties_2d_tests;
 pub mod transaction;
+pub mod physics_material_3d;
 pub mod tilemap_physics;
 pub mod rigidbody_2d_interpolation_probe;
 pub mod area_force_2d_probe;

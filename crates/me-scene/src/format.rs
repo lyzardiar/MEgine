@@ -33,6 +33,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 mod binary;
+mod legacy_animation;
+pub use legacy_animation::{SerializedAnimatorController, SerializedTimelinePlayer, start_scene_timelines};
 #[cfg(test)]
 mod buoyancy_effector_archive_tests;
 pub use crate::audio::{SerializedAudioListener, SerializedAudioSource};
@@ -191,7 +193,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 80;
+pub const SCENE_SCHEMA_VERSION: u32 = 81;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -502,6 +504,12 @@ pub struct EntityRecord {
     #[serde(skip)]
     #[rkyv(with = rkyv::with::Skip)]
     pub one_way_platform_2d_source: Option<OneWayPlatform2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline_player: Option<SerializedTimelinePlayer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animator_controller: Option<SerializedAnimatorController>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collider_material_3d: Option<me_physics::ColliderMaterial3D>,
 }
 
 #[derive(
@@ -712,6 +720,8 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         area_directional_force_2d: world.get::<AreaDirectionalForce2D>(e).map(|value| value.normalized()),
         tilemap_collider_2d: world.get::<SerializedTilemapCollider2D>(e).copied(),
         animation_player_2d: animation.map(|player| player.serialize_with(target_id)),
+        timeline_player: world.get::<me_anim::TimelinePlayer>(e).map(Into::into),
+        animator_controller: world.get::<me_anim::AnimatorController>(e).map(Into::into),
         layout_group: layout_group.copied(),
         layout_element: layout_element.copied(),
         content_size_fitter: world.get::<ContentSizeFitter>(e).copied(),
@@ -755,6 +765,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         sprite_ik_2d: sprite_ik::capture(world, e, target_id),
         rigid_body_3d: world.get::<RigidBody3D>(e).copied(),
         collider_3d: world.get::<Collider3D>(e).copied(),
+        collider_material_3d: world.get::<Collider3D>(e).and_then(|_| world.get::<me_physics::ColliderMaterial3D>(e)).cloned(),
         fixed_joint_3d: joints_3d.fixed.map(|joint| joints_3d::capture_fixed(joint, target_id)),
         hinge_joint_3d: joints_3d.hinge.map(|joint| joints_3d::capture_hinge(joint, target_id)),
         sprite_shape_2d: world.get::<SerializedSpriteShape2D>(e).cloned(),
@@ -939,7 +950,8 @@ pub fn load_scene_ron(path: &Path) -> Result<SceneAsset, SceneFormatError> {
 
 pub fn load_scene_ron_with_diagnostics(path: &Path) -> Result<(SceneAsset, SceneLoadDiagnostics), SceneFormatError> {
     let mut diagnostics = SceneLoadDiagnostics::default();
-    let scene = decode_scene_ron_with_diagnostics(&std::fs::read_to_string(path)?, &mut diagnostics)?;
+    let mut scene = decode_scene_ron_with_diagnostics(&std::fs::read_to_string(path)?, &mut diagnostics)?;
+    crate::physics_material_3d::resolve_scene(path, &mut scene);
     Ok((crate::render_texture_binding::backfill_for_load(path, scene), diagnostics))
 }
 

@@ -194,7 +194,16 @@ pub(crate) fn apply_record_patch(
     component!(particle_system_3d);
     canvas.apply_changes(&mut owner, before, after);
     drag_drop.apply_changes(&mut owner, before, after);
+    if before.timeline_player != after.timeline_player {
+        put(&mut owner, after.timeline_player.as_ref().map(|timeline| timeline.resolve()));
+    }
+    if before.animator_controller != after.animator_controller {
+        put(&mut owner, after.animator_controller.as_ref().map(|graph| graph.resolve()));
+    }
     if before.animation_player_2d != after.animation_player_2d { put(&mut owner, player); }
     if scripts_changed { put::<ScriptComponents>(&mut owner, scripts); }
     if link_changed { put(&mut owner, link); }
+    if before.animator_controller != after.animator_controller {
+        crate::skinning_3d::invalidate_skinning_instance(world, entity);
+    }
 }

@@ -41,6 +41,7 @@ pub(crate) fn begin(world: &mut World, vfs: Arc<Vfs>, paths: &[String], startup:
         me_script::end_play_session(world);
         return Err(error);
     }
+    me_scene::format::start_scene_timelines(world);
     AnimationRuntime2D::dispatch_initial_events(world);
     Ok(())
 }

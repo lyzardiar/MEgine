@@ -140,6 +140,36 @@ pub struct Collider3D {
     pub collision_mask: u32,
 }
 
+/// Shared contact coefficients. Rapier has one friction coefficient, so use dynamic friction.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+pub struct PhysicsMaterial3D {
+    pub dynamic_friction: f32,
+    pub static_friction: f32,
+    pub bounciness: f32,
+}
+
+impl PhysicsMaterial3D {
+    pub fn is_valid(self) -> bool {
+        [self.dynamic_friction, self.static_friction].into_iter().all(|v| v.is_finite() && v >= 0.0)
+            && (0.0..=1.0).contains(&self.bounciness)
+    }
+}
+
+/// RON stores only the project-relative path. Binary scenes also carry the cooked coefficients.
+/// Keep Collider3D's inline data intact for unbinding and missing-asset recovery.
+#[derive(Component, Clone, Debug, Default, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+pub struct ColliderMaterial3D {
+    pub path: String,
+    #[serde(skip)]
+    pub resolved: Option<PhysicsMaterial3D>,
+}
+
+impl ColliderMaterial3D {
+    pub fn effective(&self) -> Option<PhysicsMaterial3D> {
+        self.resolved.filter(|value| value.is_valid())
+    }
+}
+
 impl Default for Collider3D {
     fn default() -> Self {
         Self {

@@ -75,6 +75,7 @@ impl GameFrame {
             failure
         })?;
         if physics_read_replay { me_scene::physics_read_2d_replay::apply_awake_request(&mut app); }
+        me_scene::format::start_scene_timelines(&mut app.world);
         AnimationRuntime2D::begin(&mut app.world, animations);
         AnimationRuntime2D::dispatch_initial_events(&mut app.world);
         me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);

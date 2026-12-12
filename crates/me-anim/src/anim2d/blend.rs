@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 pub const MAX_BLEND_DURATION_2D: f32 = 10.0;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub enum BlendCurve2D {
     #[default]
     Linear,
@@ -22,7 +22,7 @@ impl BlendCurve2D {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 #[serde(default)]
 pub struct TransitionBlend2D {
     pub duration_sec: f32,

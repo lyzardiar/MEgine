@@ -1,0 +1,130 @@
+//! Author data for entity-local Transform timelines and ECS controller graphs.
+//! The separate AnimationPlayer2D component owns its own asset references and bindings.
+
+use bevy_ecs::prelude::World;
+use me_anim::{
+    AnimatorController, AnimatorParam, AnimatorParamValue, AnimatorStateNode, AnimatorTransition,
+    CurveInterpMode, TimelinePlayer,
+    controller::{OverrideLayer2D, SubStateMachine2D},
+};
+use me_base::{Quat, Vec3};
+use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+pub struct SerializedTimelinePlayer {
+    pub duration: f32,
+    pub looping: bool,
+    #[serde(default)]
+    pub curve_mode: CurveInterpMode,
+    #[serde(default)]
+    pub translation_keys: Vec<(f32, [f32; 3])>,
+    #[serde(default)]
+    pub rotation_keys: Vec<(f32, [f32; 4])>,
+    #[serde(default)]
+    pub scale_keys: Vec<(f32, [f32; 3])>,
+}
+
+impl From<&TimelinePlayer> for SerializedTimelinePlayer {
+    fn from(player: &TimelinePlayer) -> Self {
+        Self {
+            duration: player.duration,
+            looping: player.looping,
+            curve_mode: player.curve_mode,
+            translation_keys: player.translation_keys.iter().map(|(time, value)| (*time, value.to_array())).collect(),
+            rotation_keys: player.rotation_keys.iter().map(|(time, value)| (*time, value.to_array())).collect(),
+            scale_keys: player.scale_keys.iter().map(|(time, value)| (*time, value.to_array())).collect(),
+        }
+    }
+}
+
+impl SerializedTimelinePlayer {
+    /// Opening an editable scene always starts with a stopped preview.
+    pub fn resolve(&self) -> TimelinePlayer {
+        TimelinePlayer {
+            duration: self.duration,
+            looping: self.looping,
+            curve_mode: self.curve_mode,
+            translation_keys: self.translation_keys.iter().map(|&(time, value)| (time, Vec3::from_array(value))).collect(),
+            rotation_keys: self.rotation_keys.iter().map(|&(time, value)| (time, Quat::from_array(value))).collect(),
+            scale_keys: self.scale_keys.iter().map(|&(time, value)| (time, Vec3::from_array(value))).collect(),
+            time: 0.0,
+            playing: false,
+        }
+    }
+}
+
+/// Match editor Play on standalone hosts. Do not restart existing timelines on additive loads.
+pub fn start_scene_timelines(world: &mut World) {
+    for mut timeline in world.query::<&mut TimelinePlayer>().iter_mut(world) {
+        timeline.playing = true;
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+pub struct SerializedAnimatorController {
+    pub controller_name: String,
+    pub entry_pos: [f32; 2],
+    pub any_state_pos: [f32; 2],
+    pub exit_pos: [f32; 2],
+    pub default_state: String,
+    pub states: Vec<AnimatorStateNode>,
+    pub transitions: Vec<AnimatorTransition>,
+    pub parameters: Vec<AnimatorParam>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sub_state_machine_2d: Option<SubStateMachine2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub override_layer_2d: Option<OverrideLayer2D>,
+}
+
+fn initial_parameters(source: &[AnimatorParam]) -> Vec<AnimatorParam> {
+    let mut params = source.to_vec();
+    for param in &mut params {
+        if let AnimatorParamValue::Trigger(fired) = &mut param.value {
+            *fired = false;
+        }
+    }
+    params
+}
+
+impl From<&AnimatorController> for SerializedAnimatorController {
+    fn from(graph: &AnimatorController) -> Self {
+        Self {
+            controller_name: graph.controller_name.clone(),
+            entry_pos: graph.entry_pos,
+            any_state_pos: graph.any_state_pos,
+            exit_pos: graph.exit_pos,
+            default_state: graph.default_state.clone(),
+            states: graph.states.clone(),
+            transitions: graph.transitions.clone(),
+            parameters: initial_parameters(&graph.parameters),
+            sub_state_machine_2d: graph.sub_state_machine_2d.clone(),
+            override_layer_2d: graph.override_layer_2d.clone(),
+        }
+    }
+}
+
+impl SerializedAnimatorController {
+    pub fn resolve(&self) -> AnimatorController {
+        AnimatorController {
+            controller_name: self.controller_name.clone(),
+            entry_pos: self.entry_pos,
+            any_state_pos: self.any_state_pos,
+            exit_pos: self.exit_pos,
+            default_state: self.default_state.clone(),
+            states: self.states.clone(),
+            transitions: self.transitions.clone(),
+            parameters: initial_parameters(&self.parameters),
+            sub_state_machine_2d: self.sub_state_machine_2d.clone(),
+            override_layer_2d: self.override_layer_2d.clone(),
+            current_state: self.default_state.clone(),
+            state_time: 0.0,
+            normalized_time: 0.0,
+            active_transition: None,
+            base_y: None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;

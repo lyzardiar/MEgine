@@ -223,6 +223,9 @@ pub fn apply_pending_with(
             me_script::ScriptCanvasCoordinates::invalidate(world);
             let generation = instances::next_generation(world);
             let entities = scene.append(world, generation);
+            for &entity in &entities {
+                if let Some(mut timeline) = world.get_mut::<me_anim::TimelinePlayer>(entity) { timeline.playing = true; }
+            }
             world.get_non_send_mut::<RuntimeScenes>().expect("scene switch requires an active runtime").additive = Some(AdditiveScene { entry, generation });
             let mut queue = world.resource_mut::<SceneSwitchQueue>();
             queue.set_additive(Some(active));
@@ -243,6 +246,7 @@ pub fn apply_pending_with(
     world.resource_mut::<SceneSwitchQueue>().set_tearing_down(false);
     ready(world, &project, kind);
     if kind == SceneChangeKind::Single {
+        crate::format::start_scene_timelines(world);
         AnimationRuntime2D::dispatch_initial_events(world);
         crate::camera_follow_2d::begin_play_camera_follow_2d(world);
     }

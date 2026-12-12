@@ -1,4 +1,4 @@
-//! Frozen MSCENE73 through MSCENE79 layouts from parallel scene writers.
+//! Frozen MSCENE73 through MSCENE80 layouts from parallel scene writers.
 use super::CameraFollowV72;
 use super::particle_v72::{LimitParticle, ParticleV72, TrailLimitParticle, TrailParticle};
 use super::sprite_renderer::{LegacySpriteRenderer, SpriteRendererV74};
@@ -49,9 +49,9 @@ impl From<SerializedCameraFollow2D> for CameraFollowV76 {
 }
 
 macro_rules! archive_scene {
-    ($sprite:ty, $particle:ty, $camera:ty, [$($before_snapshot:tt)*], $entity:ident, $scene:ident $(, $extra:ident: $ty:ty)*) => {
+    ($sprite:ty, $particle:ty, $camera:ty, [$($before_snapshot:tt)*], $([$($after_point:tt)*],)? $entity:ident, $scene:ident $(, $extra:ident: $ty:ty)*) => {
         archived_scene!(@with_camera [$camera] [$sprite] [Collider2D] [$particle]
-            [$($before_snapshot)*] $entity, $scene, SerializedUiImage, SerializedAudioListener,
+            [$($before_snapshot)*] $([$($after_point)*])? $entity, $scene, SerializedUiImage, SerializedAudioListener,
             row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
             camera_target_texture: Option<crate::CameraTargetTexture>,
             ui_drag_source: Option<crate::SerializedUiDragSource>,
@@ -105,6 +105,50 @@ archive_scene!(SpriteRendererV74, TrailLimitParticle, CameraFollowV76, [sprite_s
 
 archive_scene!(SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], EntityV79, SceneV79,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>);
+
+// The spot-light merge inserted an inline field without changing the v80 magic.
+// Keep both layouts and validate the entity array boundary before accepting either.
+archive_scene!(SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], EntityV80, SceneV80,
+    buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>);
+archive_scene!(SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+    [spot_light: Option<me_render::SpotLight>,], SpotEntityV80, SpotSceneV80,
+    buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>);
+
+pub(in crate::format) fn decode_bin_v80(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    decode_scene_layout!(payload, 80, ArchivedSpotSceneV80, SpotSceneV80, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
+        surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d, buoyancy_effector_2d, navmesh_link_3d,
+        one_way_platform_2d, spot_light);
+    decode_scene_layout!(payload, 80, ArchivedSceneV80, SceneV80, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
+        surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d, buoyancy_effector_2d, navmesh_link_3d,
+        one_way_platform_2d);
+    Err(SceneFormatError::Binary("unrecognized MSCENE80 entity layout".into()))
+}
+
+#[test]
+fn both_v80_layouts_retain_components_and_default_new_fields() {
+    let old = SceneV80 { schema_version: 80, entities: vec![EntityV80 {
+        stable_id: 31, one_way_platform_2d: Some(Default::default()), ..Default::default()
+    }], ..Default::default() };
+    let spot = SpotSceneV80 { schema_version: 80, entities: vec![SpotEntityV80 {
+        stable_id: 31, one_way_platform_2d: Some(Default::default()), spot_light: Some(Default::default()), ..Default::default()
+    }], ..Default::default() };
+    for (has_spot, payload) in [(false, rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap()),
+                                (true, rkyv::to_bytes::<rkyv::rancor::Error>(&spot).unwrap())] {
+        let mut bytes = b"MSCENE80".to_vec();
+        bytes.extend_from_slice(&payload);
+        let scene = crate::format::binary::decode_scene_bin(&bytes).unwrap();
+        assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+        let record = &scene.entities[0];
+        assert_eq!(record.stable_id, 31);
+        assert_eq!(record.spot_light.is_some(), has_spot);
+        assert!(record.one_way_platform_2d.is_some());
+        assert!(record.timeline_player.is_none() && record.animator_controller.is_none() && record.collider_material_3d.is_none());
+        let mut upgraded = scene;
+        upgraded.entities[0].collider_material_3d = Some(Default::default());
+        let output = encode_scene_bin(&upgraded).unwrap();
+        assert_eq!(crate::format::binary::decode_scene_bin(&output).unwrap(), upgraded);
+    }
+}
 
 pub(in crate::format) fn decode_bin_v79(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     decode_scene_layout!(payload, 79, ArchivedSceneV79, SceneV79, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,

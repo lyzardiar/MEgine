@@ -166,6 +166,9 @@ const CORE: &[Component] = &[
     component!(grid_2d: layout, cell_size;),
     component!(tilemap_collider_2d: enabled, geometry_mode, offset, friction, restitution, is_sensor, collision_mask;),
     component!(tilemap: enabled, sorting_layer, order_in_layer, color, light_mode; TILE_CELLS),
+    component!(timeline_player: duration, looping, curve_mode, translation_keys, rotation_keys, scale_keys;),
+    component!(animator_controller: controller_name, entry_pos, any_state_pos, exit_pos, default_state, states, transitions,
+        parameters, sub_state_machine_2d, override_layer_2d;),
     component!(animation_player_2d: enabled, play_on_awake, speed; ANIMATION_DRIVER),
 ];
 

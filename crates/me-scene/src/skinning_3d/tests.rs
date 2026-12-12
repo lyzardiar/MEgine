@@ -107,6 +107,40 @@ fn skinning_3d_roundtrip_guid_relocation_and_independent_instances() {
 }
 
 #[test]
+fn restored_controller_selects_motion_and_takes_conditional_transition() {
+    let fixture = Fixture::new();
+    let model = fixture.model("Arm", 1.0);
+    let mut world = World::new();
+    let mut controller = AnimatorController::default();
+    controller.states[0].motion = "Move".into();
+    controller.states[1].motion = "Move".into();
+    controller.current_state = "Jump".into();
+    controller.normalized_time = 0.75;
+    controller.set_float("Speed", 0.9);
+    let binding = SkinnedMesh3D { clip_name: "Unused".into(), ..binding(&model, 0.25) };
+    world.spawn((LocalTransform::IDENTITY, binding, controller));
+    let scene = capture_scene_document(&mut world, "Controller");
+    let text = ron::to_string(&scene).unwrap();
+    assert!(!text.contains("current_state") && !text.contains("normalized_time") && !text.contains("active_transition"));
+    let bytes = crate::format::encode_scene_bin(&scene).unwrap();
+    for loaded in [crate::format::decode_scene_ron(&text).unwrap(), crate::format::decode_scene_bin(&bytes).unwrap()] {
+        assert_eq!(loaded, scene);
+        let mut app = App::new();
+        app.add_plugin(me_anim::AnimPlugin);
+        let entity = restore_scene_snapshot(&mut app.world, &loaded)[&scene.entities[0].stable_id];
+        let graph = app.world.get::<AnimatorController>(entity).unwrap();
+        assert_eq!(graph.current_state, "Idle");
+        assert_eq!(graph.normalized_time, 0.0);
+        assert!(sync_skinning_3d(&mut app.world, &fixture.0, None));
+        assert_eq!(pose(&app.world, entity), 0.25);
+        app.tick_fixed_once();
+        let graph = app.world.get::<AnimatorController>(entity).unwrap();
+        assert_eq!(graph.current_state, "Walk");
+        assert_eq!(graph.active_transition, Some((0, 0.0)));
+    }
+}
+
+#[test]
 fn skinning_3d_preflight_and_editor_diagnostics_follow_fault_policy() {
     let fixture = Fixture::new();
     let good = fixture.model("Good", 1.0);

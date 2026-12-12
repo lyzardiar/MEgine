@@ -17,7 +17,7 @@ mod blend_tree_2d_directional;
 pub use blend_tree_2d_directional::{BlendTree2DDirectional, BlendTreeDirection2D};
 pub use blend_tree_1d::{BlendTree1D, BlendTreeChild1D, BlendTreeError1D, BlendTreeWeights1D};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub enum AnimatorParamValue {
     Float(f32),
     Int(i32),
@@ -36,13 +36,13 @@ impl AnimatorParamValue {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct AnimatorParam {
     pub name: String,
     pub value: AnimatorParamValue,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub enum ConditionOp {
     Greater,
     Less,
@@ -63,7 +63,7 @@ impl ConditionOp {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct ParamCondition {
     pub param: String,
     pub op: ConditionOp,
@@ -80,7 +80,7 @@ impl ParamCondition {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct AnimatorStateNode {
     pub name: String,
     pub motion: String,
@@ -98,7 +98,7 @@ pub struct AnimatorStateNode {
     pub spin_deg: f32,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct AnimatorTransition {
     pub from_state: String,
     pub to_state: String,

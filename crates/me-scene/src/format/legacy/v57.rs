@@ -20,7 +20,7 @@ macro_rules! archived_scene {
     (@with_sprite [$sprite:ty] $($layout:tt)*) => {
         archived_scene!(@with_camera [$crate::format::legacy::CameraFollowV72] [$sprite] $($layout)*);
     };
-    (@with_camera [$camera:ty] [$sprite:ty] [$collider:ty] [$particle:ty] [$($before_snapshot:tt)*] $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
+    (@with_camera [$camera:ty] [$sprite:ty] [$collider:ty] [$particle:ty] [$($before_snapshot:tt)*] $([$($after_point:tt)*])? $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
         #[derive(Archive, RkyvDeserialize)]
         #[cfg_attr(test, derive(Default, rkyv::Serialize))]
         $(#[$entity_attr])*
@@ -40,6 +40,7 @@ macro_rules! archived_scene {
             camera: Option<SerializedCamera3D>,
             dir_light: Option<SerializedDirLight>,
             point_light: Option<SerializedPointLight>,
+            $($($after_point)*)?
             sprite: Option<$sprite>,
             rect_transform: Option<SerializedRectTransform>,
             ui_canvas: Option<SerializedUiCanvas>,
@@ -208,6 +209,7 @@ macro_rules! archived_scene {
                     ui_drop_zone: $zone,
                     navmesh_surface_3d: None,
                     nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None, buoyancy_effector_2d: None, navmesh_link_3d: None, one_way_platform_2d: None, one_way_platform_2d_source: None,
+                    timeline_player: None, animator_controller: None, collider_material_3d: None,
                 }
             }
         }
