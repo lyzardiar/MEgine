@@ -18,7 +18,7 @@ fn run(output: &Path, root: &Path) -> Result<(), String> {
     let scene = scene.filter(|path| path.file_name().is_some_and(|name| name.to_string_lossy().ends_with(".mscene.bin")))
         .ok_or("Player startup scene must be a production-cooked .mscene.bin")?;
     begin_player_session(&mut app, &project, script_entry)?;
-    let step = probe::first_step(&mut app, &scene);
+    let replay = probe::replay(&mut app, &scene);
     end_player_session(&mut app);
-    probe::write_report(output, "Player", vec![step?])
+    probe::write_report(output, "Player", vec![replay?])
 }

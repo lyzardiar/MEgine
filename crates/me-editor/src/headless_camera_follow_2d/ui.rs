@@ -574,10 +574,17 @@ impl Editor {
             && polygon::dragging(&self.state) && self.follow(camera)? == committed, "CPC-U07 needs a changed draft and a captured vertex")?;
         require(self.has_text("Draft"), "CPC-U07 draft is missing from Scene")?;
         let before_save = self.polygon_archive_state(&committed);
+        self.state.clear_console();
         self.key(KeyCode::KeyS, ModifiersState::CONTROL);
-        let before_reopen = self.polygon_archive_state(&self.follow(camera)?);
-        require(!self.state.scene_dirty && before_reopen == before_save && self.state.status_message == "Saved applied bounds only",
-            format!("{}: saving changed the draft or omitted save confirmation", path.display()))?;
+        let saved = self.follow(camera)?;
+        let before_reopen = self.polygon_archive_state(&saved);
+        let confirmed = self.state.status_message == "Saved applied bounds only"
+            && self.state.console_logs.iter().any(|entry| entry.level == "INFO" && entry.message == "Saved applied bounds only");
+        let save_confirmation = json!({"scene_dirty": self.state.scene_dirty, "status": self.state.status_message,
+            "confirmed": confirmed, "messages": self.state.console_logs.iter().map(|entry| &entry.message).collect::<Vec<_>>()});
+        require(!self.state.scene_dirty && confirmed, format!("{}: save confirmation failed: {save_confirmation}", path.display()))?;
+        require(saved == committed && before_reopen == before_save,
+            format!("{}: save changed the committed bounds or draft: before {before_save}, after {before_reopen}", path.display()))?;
 
         self.open_path(path)?;
         let camera = self.entity("Camera")?;
@@ -590,7 +597,8 @@ impl Editor {
         require(self.follow(camera)? == committed && self.polygon_archive_state(&committed) == after_reopen && !self.state.scene_dirty,
             "CPC-U07 late pointer release changed the reopened scene")?;
         Ok(json!({"archive": format!("project/scenes/{}", path.file_name().unwrap().to_string_lossy()),
-            "before_save": before_save, "before_reopen": before_reopen, "after_reopen": after_reopen, "late_release_unchanged": true}))
+            "before_save": before_save, "before_reopen": before_reopen, "save_confirmation": save_confirmation,
+            "after_reopen": after_reopen, "late_release_unchanged": true}))
     }
 
     fn polygon_archive_state(&self, follow: &CameraFollow2D) -> Value {
@@ -598,6 +606,7 @@ impl Editor {
         json!({"bounds_enabled": follow.bounds_enabled, "bounds_shape": format!("{:?}", follow.bounds_shape),
             "vertices": follow.bounds_vertices, "legacy_min": follow.bounds_min, "legacy_max": follow.bounds_max,
             "draft_vertices": draft.map(|draft| draft.points(&self.state)), "selected_vertex": draft.and_then(|draft| draft.selected),
+            "scene_editing": draft.is_some_and(|draft| draft.scene),
             "pointer_captured": crate::inspector_camera_follow_2d::polygon::dragging(&self.state)})
     }
 
