@@ -150,7 +150,7 @@ fn thumbnail_cache_roundtrip_and_budget() {
     // Exercise the item bound without decoding a thousand additional files.
     for i in 0..MAX_ENTRIES {
         cache.entries.insert(image_key(Path::new(&format!("bad_{i}"))), Entry {
-            pixels: None, stamp: None, version: 0, checked: Instant::now(), last_seen: 0,
+            pixels: None, stamp: None, dependencies: None, version: 0, checked: Instant::now(), last_seen: 0,
         });
     }
     cache.trim();
