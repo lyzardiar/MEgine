@@ -77,7 +77,7 @@ fn old_project_rows_cannot_select_or_drag_reused_indices() {
     ] {
         fs::write(path, []).unwrap();
     }
-    let mut app = App::new();
+    let mut app = crate::build_editor_app(true);
     let mut state = EditorState::for_project(dir.path().to_owned(), root);
     state.project_zoom = ZOOM_MIN;
     state.open_folder(one.clone());
@@ -152,7 +152,7 @@ fn slice_context_replays_a_stable_target_after_draft_discard_and_blocks_file_edi
         .unwrap();
     sheet.write(&source).unwrap();
 
-    let mut app = App::new();
+    let mut app = crate::build_editor_app(true);
     let mut state = EditorState::for_project(dir.path().to_owned(), root.clone());
     state.project_zoom = ZOOM_MIN;
     state.expanded_project_sprites.insert(sheet.guid);

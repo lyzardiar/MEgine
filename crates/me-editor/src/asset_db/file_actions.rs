@@ -103,7 +103,13 @@ mod tests {
         assert!(opened);
         assert_eq!(state.agent.sessions.active().attachments.len(), before);
         edit(&mut state, &assets.join("missing.js"), |_| panic!("missing file dispatched"));
-        edit(&mut state, &assets.join("../assets/角色 & UI.js"), |_| panic!("unexpected path"));
+        // Joining onto a Windows verbatim path normalizes ".." before the editor sees it.
+        let mut raw = assets.as_os_str().to_owned();
+        raw.push(std::path::MAIN_SEPARATOR_STR);
+        raw.push(Path::new("..").join("assets").join("角色 & UI.js"));
+        let traversal = Path::new(&raw);
+        assert!(traversal.components().any(|part| part == std::path::Component::ParentDir));
+        edit(&mut state, traversal, |_| panic!("unexpected path"));
         attach(&mut state);
         assert_eq!(state.agent.sessions.active().attachments.len(), before + 1);
         state.copy_path_with(|text| text == "assets/角色 & UI.js");
