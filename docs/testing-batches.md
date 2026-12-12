@@ -4,6 +4,8 @@
 
 ## 2026-12-12　原生编辑器交互审查
 
+- `E82`、`E83`、`E84` 对应 `975771314d..5334c5ab26`（含首尾）。修正初编时图标库缺少的向上常量后，Project 路径、目录缓存、键盘定位、菜单命中、拖动撤销和 3D 放置 16/16，Windows Debug 退出 0。证据在本地 `tmp/docs-artifacts/editor-wave2/batch23-*`。待原生多屏和不同 DPI 手动拖放。
+
 - `E79`、`E80`、`E81` 对应 `4f8bc924ca..0d118391c2`（含首尾）。Windows Debug 联编 Editor、CLI 和 Player 退出 0，构建按钮、回收站、清单、归档与输入保护测试 21+1+6 通过。实包仅含已启用的 Second、First，按顺序从 Second 启动，Player 157,067,776 字节并输出非空 480×270 图像。补二进制候选及禁用文案后 6+1 通过，退出 0。证据在本地 `tmp/docs-artifacts/editor-wave2/batch22-*`、`player-7b957efccb5134fb90f50fb3364be87e/`。Web 目标浏览器运行和 Android 真机未测。
 
 - `E76`、`E77`、`E78` 对应 `cd87ffa6fe..db345c5f54`（含首尾）。Windows Debug 首次测试编译缺少缓存类型限定，修正后 11/11。开启预读后 19/19，均退出 0。1600×900 整窗离屏、1,200 张不同 PNG，输入回放拖动 140 px 后可见 16→12 张，复原再滚动。前后 221 帧全部就绪 73→216 帧，CPU 至提交 P95 32.68→32.97 ms，含 GPU 等待 P95 33.07→33.33 ms。两轮返回上一页后均未新增解码。证据在本地 `tmp/docs-artifacts/editor-wave2/batch21-*`。待原生桌面连续拖动及呈现验收。
