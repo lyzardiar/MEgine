@@ -17,6 +17,7 @@ mod asset_previews;
 mod audio_previews;
 mod material_previews;
 mod model_previews;
+pub(crate) mod rows;
 pub(crate) mod split;
 pub(crate) mod thumbnails;
 #[cfg(test)]
@@ -322,7 +323,7 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
         set_scroll_max(state, 2, 0.0);
     } else {
         let list = w < split::MIN_ASSETS || state.project_zoom < LIST_MODE_ZOOM || !state.project_two_column;
-        build_project_rows(tree, state, grid, items, w, grid_h, list);
+        rows::build(tree, state, grid, results.as_ref(), w, grid_h, list);
     }
     tree.add_child(main, grid);
 
@@ -385,123 +386,6 @@ fn spawn_asset_rename_input(tree: &mut UiTree, state: &EditorState, fixed_w: Opt
             ..Default::default()
         },
     )
-}
-
-enum ProjectRow<'a> {
-    Assets(usize, &'a [DiskAssetEntry]),
-    Slice(&'a DiskAssetEntry, usize, &'a me_asset::SpriteSlice),
-}
-
-fn build_project_rows(tree: &mut UiTree, state: &EditorState, grid: UiNodeId, items: &[DiskAssetEntry], w: f32, h: f32, list: bool) {
-    let z = state.project_zoom;
-    let tile_h = z + 28.0;
-    let cols = if list { 1 } else { (((w - 24.0) + 6.0) / (z + 22.0)).floor().max(1.0) as usize };
-    let gap = if list { 0.0 } else { 6.0 };
-    if list {
-        tree.set_style(grid, UiStyle { gap, pad: Some([4.0, 4.0, 4.0, 0.0]), ..tree.get(grid).unwrap().style });
-    }
-    let focused_panel = state.focus_panel == FocusPanel::Project;
-    let draw_assets = |tree: &mut UiTree, r: usize, i: usize, entries: &[DiskAssetEntry]| {
-        let row = if list {
-            asset_list_row(tree, state, i, &entries[0], focused_panel)
-        } else {
-            let row = kit::row(tree, format!("ProjectGrid::row_{r}"), tile_h, gap, [0.0; 2]);
-            for (i, entry) in (i..).zip(entries) {
-                let tile = asset_tile(tree, state, i, entry, z, focused_panel);
-                tree.add_child(row, tile);
-            }
-            row
-        };
-        tree.add_child(grid, row);
-    };
-    let requested = state.tile_palette.project_reveal();
-    let script_reveal = state.script_ui.project_reveal.replace(false);
-    let padding = if list { 8.0 } else { 10.0 };
-    if state.expanded_project_sprites.is_empty() && requested.is_none() && !script_reveal {
-        // Uniform rows are directly addressable. Only materialize the visible range.
-        let count = items.len().div_ceil(cols);
-        let stride = if list { ROW_H } else { tile_h + gap };
-        let max = (count as f32 * stride - h + padding).max(0.0);
-        set_scroll_max(state, 2, max);
-        let scroll = state.script_ui.project_scroll.get().unwrap_or(state.project_scroll).clamp(0.0, max);
-        let first = if scroll >= max { (scroll / stride).ceil() } else { (scroll / stride).floor() };
-        let start = (first as usize).min(count.saturating_sub(1));
-        let end = (start + (h / stride).ceil() as usize).min(count);
-        for r in start..end {
-            let i = r * cols;
-            draw_assets(tree, r, i, &items[i..(i + cols).min(items.len())]);
-        }
-        return;
-    }
-    let mut rows = Vec::new();
-    for (r, entries) in items.chunks(cols).enumerate() {
-        rows.push(ProjectRow::Assets(r * cols, entries));
-        if state.expanded_project_sprites.is_empty() { continue; }
-        for entry in entries {
-            if let Some(source) = state.project_sprite_sources.get(&entry.path)
-                && state.expanded_project_sprites.contains(&source.guid)
-            {
-                rows.extend(source.slices.iter().map(|slice| ProjectRow::Slice(entry, source.index, slice)));
-            }
-        }
-    }
-    let stride = |row: &ProjectRow<'_>| gap + match row { ProjectRow::Assets(..) if !list => tile_h, _ => ROW_H };
-    let scroll_max = (rows.iter().map(stride).sum::<f32>() - h + padding).max(0.0);
-    set_scroll_max(state, 2, scroll_max);
-    let requested = if script_reveal { state.selected_asset.as_ref() } else { requested.as_ref() };
-    let prefab_ping = requested.is_some_and(|path| state.prefab_ui.ping.as_ref().is_some_and(|(asset, time)| asset == path && time.elapsed().as_millis() < 600));
-    let mut offset = 0.0;
-    let initial_scroll = if let Some(path) = requested {
-        let selected_slice = state.project_sprite_slice;
-        let slice_row = |row: &ProjectRow<'_>| matches!(row, ProjectRow::Slice(entry, _, slice) if &entry.path == path && slice.id == selected_slice);
-        let reveal_slice = selected_slice != 0 && rows.iter().any(slice_row);
-        let row = rows.iter().find(|row| {
-            let contains = if reveal_slice { slice_row(row) } else { matches!(row, ProjectRow::Assets(_, entries) if entries.iter().any(|entry| &entry.path == path)) };
-            if !contains { offset += stride(row); }
-            contains
-        });
-        let offset = if let Some(row) = row { (offset - if prefab_ping { (h - stride(row)) * 0.5 } else { 0.0 }).clamp(0.0, scroll_max) } else { state.script_ui.project_scroll.get().unwrap_or(state.project_scroll) };
-        if script_reveal { state.script_ui.project_scroll.set(Some(offset)); }
-        else { state.tile_palette.set_project_reveal_offset(offset); }
-        offset
-    } else { state.script_ui.project_scroll.get().unwrap_or(state.project_scroll) };
-    let mut scroll = initial_scroll.clamp(0.0, scroll_max);
-    let mut visible = h;
-    let row_count = rows.len();
-    for (r, row) in rows.into_iter().enumerate() {
-        let height = stride(&row);
-        if r + 1 < row_count && (scroll >= height || (scroll > 0.0 && initial_scroll >= scroll_max)) {
-            scroll -= height;
-            continue;
-        }
-        if visible <= 0.0 { break; }
-        visible -= height;
-        match row {
-            ProjectRow::Assets(i, entries) => draw_assets(tree, r, i, entries),
-            ProjectRow::Slice(entry, index, slice) => {
-                let (icon, icon_color) = asset_icon(entry, false);
-                let label = format!("{} / {}", entry.name, slice.name);
-                let row = kit::tree_row(tree, state, TreeRowSpec {
-                    id: format!("ProjSlice_{index}-{}", slice.id),
-                    depth: 1,
-                    expanded: None,
-                    fold_id: String::new(),
-                    icon,
-                    icon_color,
-                    label: &label,
-                    label_color: pk::TEXT,
-                    suffix: None,
-                    badge: Some((&format!("#{}", slice.id), pk::MUTED)),
-                    selected: state.selected_asset.as_ref() == Some(&entry.path) && state.project_sprite_slice == slice.id,
-                    focused_panel,
-                });
-                if let Some(icon) = row_icon(tree, row) {
-                    let _ = thumbnails::attach_slice(tree, icon, r, index, entry, slice);
-                }
-                tree.add_child(grid, row);
-            }
-        }
-    }
 }
 
 fn row_icon(tree: &UiTree, row: UiNodeId) -> Option<UiNodeId> {
