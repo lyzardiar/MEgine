@@ -5,7 +5,7 @@ use me_app::App;
 use me_asset::{AssetMeta, ImporterKind, RenderTextureAsset, RenderTextureAssetIndex, RenderTextureRef, SpriteFilterMode};
 use me_ecs::Entity;
 use me_scene::{CameraTargetTexture, UiImage, transaction::CanvasComponentEdit as Edit};
-use std::{path::{Path, PathBuf}, io::Write};
+use std::path::{Path, PathBuf};
 
 mod picker;
 pub(crate) use picker::{attach, click, dismiss, is_open, key, scroll, text, SEARCH};
@@ -92,15 +92,7 @@ fn create(state: &mut EditorState) -> Result<(), Box<dyn std::error::Error>> {
         let path = dir.join(format!("{name}{}", me_asset::render_texture::RENDER_TEXTURE_SUFFIX));
         (path, RenderTextureAsset { name, ..Default::default() })
     }).find(|(p, a)| !p.exists() && !AssetMeta::sidecar_path(p).exists() && !state.render_texture.index.name_in_use(&a.name, None)).unwrap();
-    let meta = AssetMeta::for_path(&state.rel_path(&path), ImporterKind::RenderTexture);
-    let descriptor = bytes(&asset)?;
-    let sidecar_bytes = ron::ser::to_string_pretty(&meta, ron::ser::PrettyConfig::default())?;
-    let sidecar = AssetMeta::sidecar_path(&path);
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&sidecar)?;
-    let result = file.write_all(sidecar_bytes.as_bytes()).and_then(|()| file.sync_all());
-    drop(file);
-    let result = result.and_then(|()| crate::scene_document::atomic_write(&path, descriptor.as_bytes()));
-    if let Err(error) = result { std::fs::remove_file(sidecar)?; return Err(error.into()); }
+    crate::asset_db::creation::create(state, &path, bytes(&asset)?.as_bytes(), ImporterKind::RenderTexture)?;
     state.refresh_assets();
     crate::control_actions::inspect_asset(state, path);
     state.focus_panel = FocusPanel::Project;

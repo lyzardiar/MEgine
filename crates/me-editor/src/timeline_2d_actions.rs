@@ -330,22 +330,7 @@ fn create_clip(state: &mut EditorState, app: &mut App, attach: bool) -> Result<(
     let path = (1..).map(|n| folder.join(if n == 1 { "NewAnimation2D.anim2d.ron".into() } else { format!("NewAnimation2D_{n}.anim2d.ron") }))
         .find(|p| !p.exists() && !AssetMeta::sidecar_path(p).exists()).unwrap();
     let clip = AnimationClip2D::default().to_ron().map_err(|e| e.to_string())?;
-    let relative = state.rel_path(&path);
-    let mut sidecar = AssetMeta::for_path(&relative, ImporterKind::Animation2DClip);
-    let timestamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
-    sidecar.guid = AssetGuid::from_hash(format!("{relative}:{timestamp}:{}", std::process::id()).as_bytes());
-    let mut created = std::fs::OpenOptions::new().create_new(true).write(true).open(&path).map_err(|e| e.to_string())?;
-    use std::io::Write;
-    if let Err(error) = created.write_all(clip.as_bytes()).and_then(|_| created.sync_all()) {
-        drop(created);
-        let _ = std::fs::remove_file(&path);
-        return Err(error.to_string());
-    }
-    drop(created);
-    if let Err(error) = sidecar.write(&path) {
-        let _ = std::fs::remove_file(&path);
-        return Err(error.to_string());
-    }
+    crate::asset_db::creation::create(state, &path, clip.as_bytes(), ImporterKind::Animation2DClip).map_err(|error| error.to_string())?;
     state.refresh_assets();
     if attach { open_clip(state, app, &path); }
     else {

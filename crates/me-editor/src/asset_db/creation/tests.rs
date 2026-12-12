@@ -238,3 +238,38 @@ fn atlas_guard_rollback_restores_replaced_and_in_place_edited_sidecars() {
     assert!(me_project::same_open_file(&replacement, &File::open(&meta).unwrap()).unwrap());
     assert!(!recovery.exists());
 }
+
+#[test]
+fn render_texture_string_table_and_clip_commands_preserve_occupied_pairs_and_renew_identity() {
+    const FOREIGN_META: &[u8] = b"reserved external metadata";
+    const FOREIGN_ASSET: &[u8] = b"reserved external asset";
+    for (command, kind, first, next, third) in [
+        ("AssetCreate_RenderTexture", Kind::RenderTexture, "New Render Texture.rendertexture.ron", "New Render Texture 1.rendertexture.ron", "New Render Texture 2.rendertexture.ron"),
+        ("Menu_CreateStringTable", Kind::StringTable, "NewStringTable.loctable.ron", "NewStringTable 1.loctable.ron", "NewStringTable 2.loctable.ron"),
+        ("ProjCreate_Anim2dClip", Kind::Animation2DClip, "NewAnimation2D.anim2d.ron", "NewAnimation2D_2.anim2d.ron", "NewAnimation2D_3.anim2d.ron"),
+    ] {
+        let (_stage, mut state) = project();
+        let mut app = crate::build_editor_shell_app(true);
+        let first = state.assets_root.join(first);
+        let orphan = AssetMeta::sidecar_path(&first);
+        let existing = state.assets_root.join(next);
+        let expected = state.assets_root.join(third);
+        fs::write(&orphan, FOREIGN_META).unwrap();
+        fs::write(&existing, FOREIGN_ASSET).unwrap();
+        let execute = |state: &mut EditorState, app: &mut me_app::App| {
+            assert!(crate::control_actions::handle_unity_command(command, state, app, None));
+            assert_eq!(state.selected_asset.as_deref(), Some(expected.as_path()));
+            assert_eq!(fs::read(&orphan).unwrap(), FOREIGN_META);
+            assert!(!first.exists());
+            assert_eq!(fs::read(&existing).unwrap(), FOREIGN_ASSET);
+            assert!(!AssetMeta::sidecar_path(&existing).exists());
+            assert!(fs::metadata(&expected).unwrap().len() > 0);
+            read(&expected, kind).guid
+        };
+        let original = execute(&mut state, &mut app);
+        fs::remove_file(&expected).unwrap();
+        fs::remove_file(AssetMeta::sidecar_path(&expected)).unwrap();
+        state.selected_asset = None;
+        assert_ne!(execute(&mut state, &mut app), original);
+    }
+}

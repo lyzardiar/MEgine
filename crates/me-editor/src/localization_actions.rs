@@ -201,9 +201,8 @@ fn create_table(state: &mut EditorState) -> Result<(), String> {
         (name, path)
     }).find(|(_, path)| !path.exists() && !AssetMeta::sidecar_path(path).exists()).unwrap();
     let asset = StringTableAsset::new(name);
-    me_project::atomic_ron(&path, &asset, false).map_err(|error| error.to_string())?;
-    let meta = AssetMeta::for_path(&state.rel_path(&path), ImporterKind::StringTable);
-    if let Err(error) = meta.write(&path) { let _ = std::fs::remove_file(&path); return Err(error.to_string()); }
+    let content = ron::ser::to_string_pretty(&asset, ron::ser::PrettyConfig::default()).map_err(|error| error.to_string())?;
+    crate::asset_db::creation::create(state, &path, content.as_bytes(), ImporterKind::StringTable).map_err(|error| error.to_string())?;
     state.refresh_assets();
     state.focus_panel = FocusPanel::Project;
     state.selected_asset = Some(path);
