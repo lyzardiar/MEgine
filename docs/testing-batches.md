@@ -4,6 +4,9 @@
 
 ## 2026-12-12　原生编辑器交互审查
 
+- `E26`、`E16`、`E22` 对应 `84daf4d360..436bb1622f`（含首尾和 E12 用例参数修复）。Windows Debug 首次编译发现旧用例签名已变，修复后 63 项通过 62 项。创建对象重名使 Play 保存隔离用例中断，修复后重测场景退出、剪贴板与滚动探针 11/11，退出 0。合计 64 个不同用例通过。分栏输入、恢复宽度、离屏 GPU 读回、删除恢复、引用、Console、Canvas 和 Tilemap 覆写均有覆盖。新版 `start-fast.bat` 与混合资源离屏截图退出 0。仍待真实整窗手动长时滚动及不同硬件验证。
+- `E26` 的 `project_thumbnail_scroll_probe` 在 Windows Debug 走异步窗口路径，1,200 个不同路径同内容 PNG，首屏 36 张就绪用时 153.25 ms。240 帧滚动 CPU P50/P95 为 6.81/9.88 ms，含等待 GPU 的 P95 为 10.20 ms，单帧最多上传 9 张，CPU 像素峰值 50,319,360 字节，热页回滚无新解码。证据在本地 `tmp/docs-artifacts/editor-wave2/` 下的 `batch1-attempt1.log` 至 `batch1-attempt3.log`、同名命令记录、`project-first.png` 和 `mixed-first.png`。
+
 - `E01`、`E03`、`E02` 对应 `01d04dc5a9..15af6c5628`（含首尾）。Hierarchy 组件检索、Console 可见记录复制、Project 分栏与异步预览共 36 份 Rust 文件通过 rustfmt 语法解析，`git diff --check` 退出 0。
 - Windows 在已有 Debug 上运行 `start-fast.bat --nographics --capture-editor tmp/docs-artifacts/editor-audit/quick-project.png --width 1440 --height 900 --layout default --project-dir canvas-2d-mvp/Textures --project-zoom 72 --hier-search t:MeshRenderer` 退出 0。旧版可复现四张 PNG 显示同一图标及组件检索漏项。首次构建报顶点缓冲布局类型错误，已修正对应源码。按用户要求中止后续编译，未核验最终二进制。新增用例、原生分栏拖动、剪贴板、GPU 首帧和大目录冷／热滚动性能均待测。证据见本地 `tmp/docs-artifacts/editor-audit/` 下的 `quick-project.png`、`build1.log`、`E01-03-static.log` 与 `drafts/perf/`。
 
