@@ -630,7 +630,7 @@ impl EditorState {
             return;
         }
         if ext == "mscene" || crate::scene_document::is_scene_document(path) {
-            self.load_mscene_path_into_viewport(path, app, renderer);
+            crate::scene_leave::request(crate::scene_leave::Action::Open(path.to_owned()), self, app, renderer);
         } else if name.ends_with(".prefab.ron") {
             if let Err(error) = self.open_prefab_asset(path, app, Vec3::new(0.6, 0.0, 0.4)) { self.log("ERR", format!("Instantiate Prefab '{name}' failed: {error}")); }
         } else if ext == "mmat" {

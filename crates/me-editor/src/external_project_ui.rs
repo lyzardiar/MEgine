@@ -34,7 +34,6 @@ enum Dialog {
     Rejected,
     Choice { root: PathBuf, matches: Vec<(Declaration, Probe)>, selected: Option<usize> },
     ProbeReport,
-    NativeConfirm { root: PathBuf },
 }
 
 enum Effect { Browse(Folder), Copy(String), Paste, Native(PathBuf) }
@@ -455,7 +454,11 @@ pub(crate) fn render_window(runner: &mut crate::NativeEditorRunner) -> bool {
     true
 }
 
-fn native_preflight(path: &Path, state: &mut EditorState) {
+pub(crate) fn schedule_native(state: &mut EditorState, root: PathBuf) {
+    state.external_projects.effect = Some(Effect::Native(root));
+}
+
+fn native_preflight(path: &Path, state: &mut EditorState, app: &mut App) {
     let project = me_project::Project::open(path).and_then(|project| {
         project.scene(None, me_project::Role::Editor, false)?;
         Ok(project)
@@ -465,8 +468,7 @@ fn native_preflight(path: &Path, state: &mut EditorState) {
             state.external_projects.close();
             focus_file(state);
         }
-        Ok(project) if state.scene_dirty => state.external_projects.show(Dialog::NativeConfirm { root: project.root }, "ExternalCancel"),
-        Ok(project) => state.external_projects.effect = Some(Effect::Native(project.root)),
+        Ok(project) => crate::scene_leave::request(crate::scene_leave::Action::Project(project.root), state, app, None),
         Err(error) => state.external_projects.error = Some(format!("Could not open MEgine project · {error}. Use Open External Project for a Creator project.")),
     }
 }

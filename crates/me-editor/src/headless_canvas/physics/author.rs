@@ -354,6 +354,7 @@ fn verify_legacy_reset(editor: &mut Verification) -> VerifyResult {
     editor.click("Menu_File");
     editor.click("MenuSub_file-samples");
     editor.click("LoadPbrCalibBtn");
+    editor.click("SceneLeaveDiscard");
     assert!(editor.state.active_scene_path.is_none());
     assert!(!editor.state.scene_is_2d);
     assert_eq!(settings(&editor.app.world), PhysicsSettings2D::default());

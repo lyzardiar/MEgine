@@ -59,7 +59,9 @@ fn verify(output: &Path) -> VerifyResult {
 fn open_sample(editor: &mut Verification) {
     editor.click("Menu_File");
     editor.click("MenuSub_file-samples");
+    let dirty = editor.state.scene_dirty;
     editor.click("LoadPhysics2DMvpBtn");
+    if dirty { editor.click("SceneLeaveDiscard"); }
     assert_eq!(editor.state.active_scene_path.as_deref(), Some(editor.state.project_root.join(SAMPLE).as_path()));
     assert!(editor.state.scene_is_2d);
     assert_eq!(editor.state.focus_panel, FocusPanel::Scene);

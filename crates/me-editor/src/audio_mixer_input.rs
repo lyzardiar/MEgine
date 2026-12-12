@@ -28,12 +28,13 @@ pub(crate) fn leave_command(name: &str, state: &mut EditorState, app: &mut App) 
         _ => return false,
     }
     crate::state::audio::lifecycle(app, crate::state::audio::Lifecycle::StopPreview);
+    state.active_modal = ActiveModal::None;
     match state.mixer.leave.take() {
+        Some(actions::MixerLeave::Project(root)) => crate::scene_leave::request(crate::scene_leave::Action::Project(root), state, app, None),
         Some(actions::MixerLeave::Tab(path, index)) => { let _ = state.dock.close_tab(&path, index); }
         Some(actions::MixerLeave::Exit) => state.window_action = Some(crate::state::WindowAction::Close),
         None => {}
     }
-    state.active_modal = ActiveModal::None;
     true
 }
 

@@ -330,6 +330,7 @@ impl MixerEditor {
 
 pub(crate) enum MixerLeave {
     Tab(String, usize),
+    Project(std::path::PathBuf),
     Exit,
 }
 

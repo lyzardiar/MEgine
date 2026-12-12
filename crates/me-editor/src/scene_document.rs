@@ -319,11 +319,16 @@ impl EditorState {
     }
 
     pub fn save_current_scene(&mut self, app: &mut App) {
+        let _ = self.try_save_current_scene(app);
+    }
+
+    // A cancelled preview, a Play-mode save and an I/O failure must all veto navigation.
+    pub(crate) fn try_save_current_scene(&mut self, app: &mut App) -> bool {
         crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(self, app);
-        if crate::inspector_ik2d::cancel(self, app) | crate::scene_ik2d_overlay::finish(self, app, false) { return; }
+        if crate::inspector_ik2d::cancel(self, app) | crate::scene_ik2d_overlay::finish(self, app, false) { return false; }
         if self.is_playing {
             self.log("WARN", "Cannot save scene during Play Mode; exit Play Mode first");
-            return;
+            return false;
         }
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         crate::inspector_canvas_control_actions::cancel_softness_preview(self, app);
@@ -355,8 +360,12 @@ impl EditorState {
                 self.refresh_assets();
                 self.log("INFO", format!("Saved scene -> {relative}"));
                 if self.camera_follow.polygon.is_some() { self.log("INFO", "Saved applied bounds only"); }
+                true
             }
-            Err(err) => self.log("ERR", format!("Save {relative} failed: {err}")),
+            Err(err) => {
+                self.log("ERR", format!("Save {relative} failed: {err}"));
+                false
+            }
         }
     }
 

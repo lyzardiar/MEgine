@@ -1,0 +1,188 @@
+use super::*;
+use crate::{control_actions::{click_asset, handle_unity_command}, controls::EditorInputController};
+use me_scene::{SceneName, TransactionLog};
+use std::{fs, path::Path, time::{SystemTime, UNIX_EPOCH}};
+use winit::event::{ElementState, MouseButton};
+
+struct Editor {
+    state: EditorState,
+    app: App,
+    input: EditorInputController,
+}
+
+impl Editor {
+    fn dirty() -> Self {
+        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
+            "../../tmp/docs-artifacts/editor-audit/scene-tests/{}-{nonce}", std::process::id()
+        ));
+        fs::create_dir_all(root.join("assets/scenes")).unwrap();
+        let root = root.canonicalize().unwrap();
+        let mut state = EditorState::for_project(root.clone(), root.join("assets"));
+        let mut app = crate::build_editor_app(true);
+        state.new_2d_scene(&mut app);
+        state.spawn_gameobject("empty", None, &mut app);
+        assert!(state.scene_dirty && state.selected.is_some());
+        Self { state, app, input: EditorInputController::default() }
+    }
+
+    fn action(&mut self, id: &str) {
+        assert!(handle_unity_command(id, &mut self.state, &mut self.app, None), "{id}");
+    }
+
+    fn key(&mut self, code: KeyCode, modifiers: ModifiersState) {
+        self.input.modifiers = modifiers;
+        for pressed in [true, false] {
+            let input = EditorKeyInput { code: Some(code), pressed, repeat: false, text: None };
+            self.input.route_key(input, &mut self.state, &mut self.app, None);
+        }
+        self.input.modifiers = ModifiersState::empty();
+    }
+
+    fn click(&mut self, id: &str) {
+        let theme = crate::theme_ext::build_ide_theme();
+        let tree = crate::workspace::build_editor_ui_tree(&theme, &mut self.app, &self.state, 880.0, 640.0);
+        let rect = crate::workspace::find_rect(&tree, id).unwrap();
+        let x = rect.x + rect.width * 0.5;
+        let y = rect.y + rect.height * 0.5;
+        assert_eq!(crate::controls_ctx::hover_name(&tree, x, y), id);
+        self.input.handle_cursor_moved(x, y, Some(&tree), &mut self.state, &mut self.app);
+        for event in [ElementState::Pressed, ElementState::Released] {
+            self.input.handle_mouse_button(MouseButton::Left, event, &tree, &mut self.state, &mut self.app, None);
+        }
+    }
+
+    fn history(&self) -> usize { self.app.world.resource::<TransactionLog>().undo_len() }
+    fn selected(&self) -> String {
+        self.app.world.get::<SceneName>(self.state.selected.unwrap()).unwrap().0.clone()
+    }
+    fn exit(&mut self) { request(Action::Exit, &mut self.state, &mut self.app, None); }
+}
+
+#[test]
+fn new_and_samples_wait_for_a_real_choice_and_cancel_preserves_history() {
+    let mut editor = Editor::dirty();
+    let selected = editor.state.selected;
+    let depth = editor.history();
+    for command in [
+        "ResetDefaultSceneBtn", "New2DSceneBtn", "LoadPhysics2DMvpBtn", "LoadCanvas2DMvpBtn",
+        "LoadPbrGalleryBtn", "LoadPbrCalibBtn", "LoadForestMorningBtn", "LoadForestMistyBtn",
+        "LoadSunTempleBtn", "LoadSunTempleExtBtn", "LoadBistroDayBtn", "LoadBistroNightBtn",
+    ] {
+        editor.action(command);
+        assert_eq!(editor.state.active_modal, ActiveModal::SceneLeave, "{command}");
+        editor.exit();
+        editor.key(KeyCode::Delete, ModifiersState::empty());
+        editor.key(KeyCode::Escape, ModifiersState::empty());
+        assert_eq!((editor.state.selected, editor.history()), (selected, depth));
+        assert!(editor.state.scene_dirty && editor.state.window_action.is_none());
+    }
+    editor.key(KeyCode::KeyN, ModifiersState::CONTROL | ModifiersState::ALT);
+    editor.click("SceneLeaveCancel");
+    assert_eq!((editor.state.selected, editor.history()), (selected, depth));
+    editor.key(KeyCode::KeyN, ModifiersState::CONTROL);
+    editor.click("SceneLeaveDiscard");
+    assert!(!editor.state.scene_dirty && !editor.state.scene_is_2d);
+    assert_eq!(editor.history(), 0);
+    assert!(!editor.state.assets_root.join("scenes/NewScene2D.mscene.ron").exists());
+}
+
+#[test]
+fn failed_save_stays_in_the_same_scene_until_retry_or_cancel() {
+    let mut editor = Editor::dirty();
+    let selected = editor.state.selected;
+    let name = editor.selected();
+    let depth = editor.history();
+    let blocker = editor.state.assets_root.join("blocked");
+    fs::write(&blocker, b"keep").unwrap();
+    editor.state.active_scene_path = Some(blocker.join("Draft.mscene.ron"));
+    editor.action("ResetDefaultSceneBtn");
+    editor.click("SceneLeaveSave");
+    assert_eq!(editor.state.active_modal, ActiveModal::SceneLeave);
+    assert!(editor.state.pending_scene_leave.as_ref().unwrap().error.is_some());
+    assert_eq!((editor.state.selected, editor.history()), (selected, depth));
+    assert!(editor.state.scene_dirty && editor.state.window_action.is_none());
+    assert_eq!(fs::read(&blocker).unwrap(), b"keep");
+    editor.click("CloseModalBtn");
+    assert!(editor.state.pending_scene_leave.is_none());
+    editor.exit();
+    editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+    assert!(editor.state.window_action.is_none() && editor.state.scene_dirty);
+    let path = editor.state.assets_root.join("scenes/Draft.mscene.ron");
+    editor.state.active_scene_path = Some(path.clone());
+    editor.key(KeyCode::Enter, ModifiersState::empty());
+    assert_eq!(editor.state.window_action, Some(WindowAction::CloseConfirmed));
+    assert!(!editor.state.scene_dirty && me_asset::AssetMeta::sidecar_path(&path).is_file());
+    assert!(me_scene::load_scene_ron(&path).unwrap().entities.iter().any(|e| e.name == name));
+}
+
+#[test]
+fn same_path_reopen_and_failed_open_keep_the_correct_draft() {
+    let mut editor = Editor::dirty();
+    editor.state.begin_rename_selected(&editor.app);
+    editor.state.rename_draft = "Authored".into();
+    editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+    let path = editor.state.active_scene_path.clone().unwrap();
+    let original = fs::read(&path).unwrap();
+    assert!(me_scene::load_scene_ron(&path).unwrap().entities.iter().any(|e| e.name == "Authored"));
+    editor.state.spawn_gameobject("empty", None, &mut editor.app);
+    let selected = editor.state.selected;
+    click_asset(&mut editor.state, path.clone(), false, true, &mut editor.app, None);
+    editor.click("SceneLeaveCancel");
+    assert_eq!(editor.state.selected, selected);
+    let missing = path.with_file_name("Missing.mscene.bin");
+    editor.state.open_asset(&missing, &mut editor.app, None);
+    editor.action("SceneLeaveDiscard");
+    assert_eq!(editor.state.selected, selected);
+    assert!(editor.state.scene_dirty && editor.app.world.get_entity(selected.unwrap()).is_ok());
+    editor.state.selected_asset = Some(path.clone());
+    editor.action("AssetOpenSelectedBtn");
+    editor.key(KeyCode::Tab, ModifiersState::empty());
+    editor.key(KeyCode::Enter, ModifiersState::empty());
+    assert_eq!(editor.state.active_scene_path.as_deref(), Some(path.as_path()));
+    assert!(!editor.state.scene_dirty && editor.history() == 0);
+    assert_eq!(fs::read(&path).unwrap(), original);
+}
+
+#[test]
+fn leaving_play_saves_the_edit_world_and_cancel_keeps_play_running() {
+    let mut editor = Editor::dirty();
+    let authored = editor.selected();
+    editor.state.enter_play_mode(&mut editor.app);
+    assert!(editor.state.is_playing && editor.state.pre_play_dirty);
+    editor.state.spawn_gameobject("empty", None, &mut editor.app);
+    let runtime = editor.selected();
+    assert_ne!(runtime, authored);
+    editor.state.scene_dirty = false;
+    editor.exit();
+    editor.action("SceneLeaveCancel");
+    assert!(editor.state.is_playing && editor.state.window_action.is_none());
+    editor.exit();
+    editor.action("SceneLeaveSave");
+    assert!(!editor.state.is_playing);
+    assert_eq!(editor.state.window_action, Some(WindowAction::CloseConfirmed));
+    let saved = me_scene::load_scene_ron(editor.state.active_scene_path.as_ref().unwrap()).unwrap();
+    assert!(saved.entities.iter().any(|e| e.name == authored));
+    assert!(!saved.entities.iter().any(|e| e.name == runtime));
+}
+
+#[test]
+fn startup_and_project_changes_do_not_skip_dirty_mixer_or_scene() {
+    let mut editor = Editor::dirty();
+    editor.state.active_modal = ActiveModal::BuildSettings;
+    request(Action::Startup("Missing.mscene.ron".into()), &mut editor.state, &mut editor.app, None);
+    editor.action("SceneLeaveCancel");
+    assert!(!editor.state.is_playing && editor.state.active_modal == ActiveModal::BuildSettings);
+    editor.state.active_modal = ActiveModal::None;
+    editor.state.mixer.asset.scene_load_policy = me_project::audio_mixer::SceneLoadMixerPolicy::KeepCurrentSnapshot;
+    editor.exit();
+    assert_eq!(editor.state.active_modal, ActiveModal::AudioMixerLeave);
+    editor.key(KeyCode::Escape, ModifiersState::empty());
+    assert!(editor.state.mixer.dirty() && editor.state.window_action.is_none());
+    request(Action::Project("AnotherProject".into()), &mut editor.state, &mut editor.app, None);
+    assert_eq!(editor.state.active_modal, ActiveModal::AudioMixerLeave);
+    editor.action("MixerLeaveDiscard");
+    assert_eq!(editor.state.active_modal, ActiveModal::SceneLeave);
+    editor.action("SceneLeaveCancel");
+    assert!(editor.state.scene_dirty && editor.state.window_action.is_none());
+}

@@ -113,6 +113,13 @@ fn apply(state: &mut EditorState, app: &mut App, reimport: bool) -> bool {
     }
 }
 
+pub(crate) fn resolve_dirty(state: &mut EditorState, app: &mut App, save: bool) -> bool {
+    if save { return apply(state, app, false); }
+    let Some(draft) = state.audio.draft.as_mut() else { return false; };
+    *draft = AudioImportDraft::new(&draft.path, draft.asset.clone());
+    true
+}
+
 pub(crate) fn voice(state: &EditorState, app: &App, owner: &Owner) -> super::Voice {
     let mut voice = host(app).map_or_else(super::Voice::default, |host| host.voice(app, owner));
     if !matches!(owner, Owner::Runtime(_)) && state.audio.preview_owner.as_ref() == Some(owner) && voice.playback == Playback::Stopped {
@@ -163,11 +170,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, mut rend
     match id {
         "AudioImportDirtyStayBtn" => state.audio.deferred = None,
         "AudioImportDirtyApplyBtn" | "AudioImportDirtyDiscardBtn" => {
-            if id == "AudioImportDirtyApplyBtn" && !apply(state, app, false) { return true; }
-            if id == "AudioImportDirtyDiscardBtn" {
-                let draft = state.audio.draft.as_mut().unwrap();
-                *draft = AudioImportDraft::new(&draft.path, draft.asset.clone());
-            }
+            if !resolve_dirty(state, app, id == "AudioImportDirtyApplyBtn") { return true; }
             match state.audio.deferred.take() {
                 Some(Deferred::ClearAsset) => {
                     invalidate_preview(state, app);
@@ -182,7 +185,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, mut rend
                     }
                 }
                 Some(Deferred::Select(entity, panel)) => super::actions::select(state, app, entity, panel),
-                Some(Deferred::Scene(path)) => state.load_mscene_path_into_viewport(&path, app, renderer),
+                Some(Deferred::Scene(path)) => crate::scene_leave::request(crate::scene_leave::Action::Open(path), state, app, renderer),
                 Some(Deferred::Play) => crate::control_actions::toggle_play(state, app),
                 None => {}
             }

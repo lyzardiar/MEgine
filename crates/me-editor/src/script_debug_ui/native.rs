@@ -61,7 +61,7 @@ fn dispatch_window_event(runner: &mut crate::NativeEditorRunner, event_loop: &Ac
             super::frame_unwound(&mut runner.editor_state, &mut runner.app);
             runner.last_frame_instant = Instant::now();
             runner.sync_game_text_window();
-            if outcome.close { event_loop.exit(); }
+            if outcome.close { runner.request_close(event_loop); }
         }
         return;
     }

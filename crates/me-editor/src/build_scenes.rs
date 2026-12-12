@@ -141,13 +141,10 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str) -> bool 
             state.build_scenes.edit(|rows| rows.push(row));
         },
         "Btn_PlayFromStartup" => {
-            if state.scene_dirty || state.is_playing { d.notice = "Save the current scene and stop Play first".into(); }
+            if state.is_playing { d.notice = "Stop Play first".into(); }
             else if d.valid() && d.original == d.rows && let Some(row) = d.first() {
                 let path = state.project_root.join(&row.path);
-                match state.open_scene_document(&path, app) {
-                    Ok(()) => { state.active_modal = ActiveModal::None; state.enter_play_mode(app); }
-                    Err(error) => state.build_scenes.notice = error,
-                }
+                crate::scene_leave::request(crate::scene_leave::Action::Startup(path), state, app, None);
             }
         }
         "RunBuildBtn" | "RunBuildExportBtn" => return !d.valid() || d.rows != d.original,
@@ -180,6 +177,13 @@ fn button(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, width: Opti
         fill_color: if focus { pk::SEL } else { pk::INPUT }, text_color: pk::HI, corner_radius: 4.0, clip_children: true, ..Default::default()
     });
     tree.add_child(parent, node);
+}
+
+pub(crate) fn play_startup(state: &mut EditorState, app: &mut App, path: &Path) {
+    match state.open_scene_document(path, app) {
+        Ok(()) => { state.active_modal = ActiveModal::None; state.enter_play_mode(app); }
+        Err(error) => state.build_scenes.notice = error,
+    }
 }
 
 pub(crate) fn ready(state: &EditorState) -> bool {

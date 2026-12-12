@@ -43,6 +43,7 @@ pub fn attach_active_modal(
         ActiveModal::BuildSettings => ("Build Settings", ic::PACKAGE, 620.0f32, 540.0f32),
         ActiveModal::UndoHistory => ("Undo History", ic::HISTORY, 460.0f32, 430.0f32),
         ActiveModal::SpriteDraftLeave => ("Unsaved Sprite Changes", ic::SETTINGS, 460.0f32, 260.0f32),
+        ActiveModal::SceneLeave => (crate::scene_leave::title(state), ic::SAVE, 460.0f32, 260.0f32),
         ActiveModal::AudioMixerLeave => ("Unsaved Mixer Changes", ic::MUSIC, 460.0f32, 260.0f32),
         ActiveModal::None => return,
     };
@@ -89,6 +90,7 @@ pub fn attach_active_modal(
         ActiveModal::BuildSettings => build_build_settings(tree, dlg, state, mw, body_h),
         ActiveModal::UndoHistory => build_undo_history(tree, dlg, app, state, mw, body_h),
         ActiveModal::SpriteDraftLeave => crate::sprite_draft_leave::build(tree, dlg, state, mw),
+        ActiveModal::SceneLeave => crate::scene_leave::build(tree, dlg, state, mw),
         ActiveModal::AudioMixerLeave => crate::audio_mixer_panel::leave_dialog(tree, dlg, state, mw),
         ActiveModal::None => {}
     }

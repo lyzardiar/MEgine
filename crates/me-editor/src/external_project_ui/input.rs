@@ -55,7 +55,7 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) {
                     ui.preferences();
                     ui.error = Some("ADAPTER_DISABLED · Enable an adapter before selecting a project.".into());
                 }
-                Native => native_preflight(&path, state),
+                Native => native_preflight(&path, state, app),
                 Export => {
                     let result = if ui.is_probe_report() {
                         ui.blocked.as_ref().ok_or_else(|| "The probe report is no longer available.".to_owned()).and_then(|(_, probe)| probe.export_report(&path))
@@ -97,18 +97,6 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) {
                 ui.pending = Some(root);
                 ui.show(Dialog::Pending, "ExternalCancel");
             }
-        }
-        "ExternalSaveOpen" | "ExternalDiscardOpen" => {
-            let Some(Dialog::NativeConfirm { root }) = &ui.dialog else { return; };
-            let root = root.clone();
-            if name == "ExternalSaveOpen" {
-                state.save_current_scene(app);
-                if state.scene_dirty {
-                    state.external_projects.error = Some("The native scene could not be saved. Review the Console after returning to the native workspace.".into());
-                    return;
-                }
-            }
-            state.external_projects.effect = Some(Effect::Native(root));
         }
         "ExternalClosePreview" => { ui.close(); focus_file(state); }
         "ExternalRefresh" => ui.refresh(),

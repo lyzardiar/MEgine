@@ -126,3 +126,42 @@ impl Replay {
         Ok(())
     }
 }
+
+#[test]
+fn scene_leave_native_picker_waits_for_save_cancel_or_explicit_discard() -> Result<(), String> {
+    use crate::state::ActiveModal;
+    use std::fs;
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../tmp/docs-artifacts/editor-audit/scene-tests/native-{nonce}"));
+    fs::create_dir_all(root.join("assets")).unwrap();
+    let root = root.canonicalize().unwrap();
+    let destination = root.join("other");
+    let file = "assets/scenes/Main.mscene.ron";
+    fs::create_dir_all(destination.join("assets/scenes")).unwrap();
+    crate::scene_document::save_scene_document(&destination.join(file), file, &crate::canvas_ops::new_2d_template()).unwrap();
+    fs::write(destination.join("meproject.ron"), format!(r#"(name: "Other", engine_version: "1.0.0", startup_scene: "{file}")"#)).unwrap();
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::for_project(root.clone(), root.join("assets"));
+    state.external_projects = State::with_registry(Registry::memory());
+    state.new_2d_scene(&mut app);
+    state.spawn_gameobject("empty", None, &mut app);
+    let selected = state.selected;
+    let blocker = root.join("blocked");
+    fs::write(&blocker, b"keep").unwrap();
+    state.active_scene_path = Some(blocker.join("Draft.mscene.ron"));
+    let mut replay = Replay { app, state, controls: EditorInputController::default(), size: [1024.0, 720.0] };
+    replay.open(OPEN_NATIVE)?;
+    replay.text_path(&destination)?;
+    replay.click("ExternalSubmit")?;
+    assert_eq!(replay.state.active_modal, ActiveModal::SceneLeave);
+    replay.click("SceneLeaveSave")?;
+    assert!(replay.ui().effect.is_none() && replay.state.scene_dirty && replay.state.selected == selected);
+    replay.click("SceneLeaveCancel")?;
+    assert!(replay.ui().effect.is_none() && replay.state.active_modal == ActiveModal::None);
+    replay.click("ExternalSubmit")?;
+    replay.click("SceneLeaveDiscard")?;
+    let next = poll_effect(&mut replay.state, None).ok_or("project switch was not resumed")?;
+    assert!(me_project::same_directory(&next.state.project_root, &destination));
+    assert_eq!(next.state.active_scene_path, Some(destination.join(file)));
+    Ok(())
+}

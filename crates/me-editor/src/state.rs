@@ -31,6 +31,7 @@ pub enum WindowAction {
     Minimize,
     ToggleMaximize,
     Close,
+    CloseConfirmed,
     Drag,
 }
 
@@ -137,6 +138,7 @@ pub struct EditorState {
     pub(crate) play_clock: Option<std::time::Instant>,
     pub time_scale: f32,
     pub scene_dirty: bool,
+    pub(crate) pending_scene_leave: Option<crate::scene_leave::Pending>,
     pub(crate) edit_snapshot: Option<(SceneAsset, HashMap<u64, u64>)>,
     pub(crate) edit_transactions: Option<me_scene::TransactionLog>,
     pub(crate) pre_play_dirty: bool,
@@ -425,6 +427,7 @@ impl EditorState {
             play_clock: None,
             time_scale: 1.0,
             scene_dirty: false,
+            pending_scene_leave: None,
             edit_snapshot: None,
             edit_transactions: None,
             pre_play_dirty: false,

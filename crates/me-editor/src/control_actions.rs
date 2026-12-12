@@ -3,6 +3,7 @@
 use crate::inspector_actions::{apply_inspector_slider, handle_inspector_command};
 use crate::panels::SCENE_ROOT_KEY;
 use crate::state::audio;
+use crate::scene_leave::{self, Action as SceneAction};
 use crate::project_panel::{LIST_MODE_ZOOM, ZOOM_MAX, ZOOM_MIN};
 use crate::state::{
     AssetFavorite, AssetTypeFilter, EditorLayout, EditorState, FocusPanel, FocusedInput, GameAspect, HandlePivot,
@@ -132,6 +133,10 @@ pub fn handle_unity_command(
     app: &mut App,
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
+    if scene_leave::blocking(state) {
+        scene_leave::command(name, state, app, renderer);
+        return true;
+    }
     if crate::external_project_ui::command(name, state, app) { return true; }
     if crate::inspector_image_fill::gradient::command(name, state, app) { return true; }
     if crate::render_texture_actions::command(name, state, app) { return true; }
@@ -310,8 +315,8 @@ pub fn handle_unity_command(
         "SaveCustomLayoutBtn" => state.save_custom_layout(),
 
         // File & Project Asset actions
-        "SaveSceneBtn" => state.save_current_scene(app),
-        "New2DSceneBtn" => state.new_2d_scene(app),
+        "SaveSceneBtn" => { scene_leave::finish_scene_text(state, app); state.save_current_scene(app); }
+        "New2DSceneBtn" => scene_leave::request(SceneAction::New2d, state, app, renderer),
         "GameCreateCam2DBtn" => state.create_canvas_object(app, "MainCamera2D", None, None, None),
         "HierEmptyCreateSpriteBtn" => state.create_canvas_object(app, "Sprite", None, None, None),
         "HierEmptyCreateCanvasBtn" => state.create_canvas_object(app, "Canvas", None, None, None),
@@ -328,17 +333,17 @@ pub fn handle_unity_command(
             let position = state.scene_ctx_point_2d.take();
             state.create_canvas_object(app, kind, None, position, None);
         }
-        "LoadCanvas2DMvpBtn" => state.load_sample_preset(crate::scene_document::CANVAS_SAMPLE, app, renderer),
-        "LoadPhysics2DMvpBtn" => crate::physics_2d::open_sample(state, app),
-        "ResetDefaultSceneBtn" => state.reset_default_scene(app),
-        "LoadSunTempleBtn" => state.load_suntemple_into_viewport(app, renderer),
-        "LoadSunTempleExtBtn" => state.load_suntemple_exterior_into_viewport(app, renderer),
-        "LoadBistroDayBtn" => state.load_bistro_day_into_viewport(app, renderer),
-        "LoadBistroNightBtn" => state.load_bistro_night_into_viewport(app, renderer),
-        "LoadPbrGalleryBtn" => state.load_sample_preset("assets/pbr-showcase/scenes/Main.mscene", app, renderer),
-        "LoadPbrCalibBtn" => state.load_sample_preset("assets/pbr-showcase/scenes/Calibration.mscene", app, renderer),
-        "LoadForestMorningBtn" => state.load_sample_preset("assets/pine-forest/scenes/Main.mscene", app, renderer),
-        "LoadForestMistyBtn" => state.load_sample_preset("assets/pine-forest/scenes/Misty.mscene", app, renderer),
+        "ResetDefaultSceneBtn" => scene_leave::request(SceneAction::New, state, app, renderer),
+        "LoadPhysics2DMvpBtn" => scene_leave::request(SceneAction::PhysicsSample, state, app, renderer),
+        "LoadCanvas2DMvpBtn" => scene_leave::sample(crate::scene_document::CANVAS_SAMPLE, state, app, renderer),
+        "LoadSunTempleBtn" => scene_leave::sample("assets/orca-suntemple/scenes/Main.mscene", state, app, renderer),
+        "LoadSunTempleExtBtn" => scene_leave::sample("assets/orca-suntemple/scenes/Exterior.mscene", state, app, renderer),
+        "LoadBistroDayBtn" => scene_leave::sample("assets/orca-bistro/scenes/Main.mscene", state, app, renderer),
+        "LoadBistroNightBtn" => scene_leave::sample("assets/orca-bistro/scenes/Night.mscene", state, app, renderer),
+        "LoadPbrGalleryBtn" => scene_leave::sample("assets/pbr-showcase/scenes/Main.mscene", state, app, renderer),
+        "LoadPbrCalibBtn" => scene_leave::sample("assets/pbr-showcase/scenes/Calibration.mscene", state, app, renderer),
+        "LoadForestMorningBtn" => scene_leave::sample("assets/pine-forest/scenes/Main.mscene", state, app, renderer),
+        "LoadForestMistyBtn" => scene_leave::sample("assets/pine-forest/scenes/Misty.mscene", state, app, renderer),
         "AssetCreate_Folder" => state.create_asset_file("folder"),
         "AssetCreate_Scene" => state.create_asset_file("scene"),
         "AssetCreate_Scene2D" => state.create_2d_scene_asset(),

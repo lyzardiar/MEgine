@@ -156,6 +156,9 @@ pub(crate) fn workspace(app: &mut App, state: &EditorState, width: f32, height: 
         }
     }
     attach(&mut tree, root, state, width, height);
+    if crate::scene_leave::blocking(state) {
+        crate::modal_windows::attach_active_modal(&mut tree, root, app, state, width, height);
+    }
     tree.compute_layout(width, height);
     Some(tree)
 }

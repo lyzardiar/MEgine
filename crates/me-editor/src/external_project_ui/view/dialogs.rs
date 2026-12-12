@@ -7,7 +7,7 @@ pub(super) fn attach(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
     let height_modal = match dialog {
         Dialog::Settings => 230.0, Dialog::Disable { .. } => 142.0, Dialog::Folder(_) => 184.0, Dialog::Pending => 174.0,
         Dialog::Rejected => 270.0, Dialog::Choice { matches, .. } => 154.0 + matches.len().min(8) as f32 * ROW,
-        Dialog::ProbeReport => 560.0, Dialog::NativeConfirm { .. } => 173.0,
+        Dialog::ProbeReport => 560.0,
     }.min((height - 32.0).max(0.0));
     let overlay = ui.node(root, "ExternalOverlay", WidgetKind::Panel, [0.0, 0.0, width, height], UiStyle {
         popup: true, fill_color: [0.12, 0.09, 0.13, 0.42], corner_radius: 0.0, ..Default::default()
@@ -54,14 +54,6 @@ pub(super) fn attach(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
             ui.copy(panel, "ExternalProbePath", "Folder", &path, [6.0, 38.0, width - 12.0, ROW], false);
             report(ui, panel, [5.0, 66.0, width - 10.0, h - 111.0], true);
             footer(ui, panel, width, h, &[("ExternalCancel", "Back", 80.0)]);
-        }
-        Dialog::NativeConfirm { root } => {
-            let root = root.display().to_string();
-            heading(ui, panel, width, "Save Changes Before Opening Project?");
-            ui.label(panel, "ExternalNativeSavePrompt", "The current MEgine scene has unsaved changes.", [13.0, 43.0, width - 26.0, ROW], pk::TEXT, 13.0);
-            ui.copy(panel, "ExternalNativeRoot", "Open", &root, [6.0, 69.0, width - 12.0, ROW], false);
-            error(ui, panel, width, 97.0);
-            footer(ui, panel, width, h, &[("ExternalSaveOpen", "Save & Open", 118.0), ("ExternalDiscardOpen", "Discard & Open", 124.0), ("ExternalCancel", "Cancel", 80.0)]);
         }
     }
 }

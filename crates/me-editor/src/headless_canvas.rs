@@ -271,6 +271,7 @@ fn verify(output: &Path) -> Result<(), Box<dyn std::error::Error>> {
     editor.click("Menu_File");
     editor.click("MenuSub_file-samples");
     editor.click("LoadCanvas2DMvpBtn");
+    editor.click("SceneLeaveDiscard");
     assert!(editor.state.scene_is_2d);
     assert_eq!(editor.state.active_scene_path.as_deref(), Some(scene_path.as_path()));
     editor.state.apply_layout(EditorLayout::TwoByThree);

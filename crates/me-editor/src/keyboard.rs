@@ -23,6 +23,7 @@ pub(crate) struct EditorKeyInput<'a> {
 }
 
 pub fn push_text(state: &mut EditorState, s: &str) {
+    if crate::scene_leave::blocking(state) { return; }
     if crate::inspector_2d::sprite_browser::insert(state, s) { return; }
     if crate::external_project_ui::text(state, s) { return; }
     if crate::inspector_2d::adaptive::text(state, s) { return; }
@@ -89,6 +90,14 @@ impl EditorInputController {
     }
 
     pub(crate) fn route_key(&mut self, input: EditorKeyInput<'_>, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+        if crate::scene_leave::blocking(state) {
+            self.cancel_sprite_asset_drag(state);
+            self.move_axes = [0.0; 3];
+            self.space_held = false;
+            if !input.pressed && let Some(code) = input.code { self.editor_shortcut_keys.remove(&code); }
+            crate::scene_leave::key(input, self.modifiers, state, app, renderer);
+            return;
+        }
         if crate::external_project_ui::key(input, self.modifiers, state, app) { return; }
         let EditorKeyInput { code, pressed, repeat, text } = input;
         if pressed && state.project_split.dragging() {
@@ -496,8 +505,8 @@ impl EditorInputController {
             }
             KeyCode::KeyN if pressed && ctrl && shift => state.spawn_gameobject("empty", None, app),
             KeyCode::KeyN if pressed && alt && shift => state.spawn_gameobject("child", state.selected, app),
-            KeyCode::KeyN if pressed && ctrl && alt => state.new_2d_scene(app),
-            KeyCode::KeyN if pressed && ctrl => state.reset_default_scene(app),
+            KeyCode::KeyN if pressed && !repeat && ctrl && alt => crate::scene_leave::request(crate::scene_leave::Action::New2d, state, app, None),
+            KeyCode::KeyN if pressed && !repeat && ctrl => crate::scene_leave::request(crate::scene_leave::Action::New, state, app, None),
             KeyCode::KeyF if pressed && ctrl && shift => state.align_selected_with_view(app),
             KeyCode::KeyF if pressed && ctrl && alt => state.move_selected_to_view(app),
             KeyCode::KeyR if pressed && ctrl => {
@@ -643,7 +652,10 @@ impl EditorInputController {
                 crate::inspector_panel::script_actions::prepare_play(state, app);
                 if state.focus_panel == FocusPanel::Timeline { finish_text_focus(state, app); }
                 crate::inspector_components::physics_3d::commit_field(state, app, false);
-                if !crate::timeline_2d_actions::key(code, ctrl, state, app) && !crate::inspector_anim2d::key(code, ctrl, state, app) { state.save_current_scene(app); }
+                if !crate::timeline_2d_actions::key(code, ctrl, state, app) && !crate::inspector_anim2d::key(code, ctrl, state, app) {
+                    crate::scene_leave::finish_scene_text(state, app);
+                    state.save_current_scene(app);
+                }
             }
             KeyCode::KeyW if ctrl && state.focus_panel == FocusPanel::SpriteEditor => {
                 finish_text_focus(state, app);

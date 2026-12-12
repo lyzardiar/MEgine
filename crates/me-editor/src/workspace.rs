@@ -123,7 +123,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     if state.dock_drag.is_some() {
         attach_dock_drag_overlay(&mut tree, root, state);
     }
-    if state.active_modal != ActiveModal::None {
+    if state.active_modal != ActiveModal::None && !crate::scene_leave::blocking(state) {
         attach_active_modal(&mut tree, root, app, state, width, height);
     }
 
@@ -246,6 +246,10 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     crate::sprite_authoring_ui::register(&mut tree, state);
     if crate::sprite_authoring_ui::attach_hint(&mut tree, root, state, [width, height]) { tree.compute_layout(width, height); }
     if crate::external_project_ui::attach(&mut tree, root, state, width, height) { tree.compute_layout(width, height); }
+    if crate::scene_leave::blocking(state) {
+        attach_active_modal(&mut tree, root, app, state, width, height);
+        tree.compute_layout(width, height);
+    }
     tree
 }
 

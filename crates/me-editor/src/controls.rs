@@ -80,6 +80,10 @@ impl EditorInputController {
     pub fn handle_cursor_moved(&mut self, x: f32, y: f32, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
+        if crate::scene_leave::blocking(state) {
+            state.hovered = tree.map(|tree| crate::controls_ctx::hover_name(tree, x, y)).unwrap_or_default();
+            return;
+        }
         if state.project_split.motion(x) { return; }
         if crate::color_picker::wheel::motion(state, app, self.cursor_px) { return; }
         if crate::external_project_ui::motion(tree, self.cursor_px, state) { return; }
@@ -294,6 +298,16 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
+        if crate::scene_leave::blocking(state) {
+            self.cancel_sprite_asset_drag(state);
+            self.move_axes = [0.0; 3];
+            self.space_held = false;
+            if button == MouseButton::Left && btn_state.is_pressed() {
+                let hit = crate::controls_ctx::hover_name(tree, self.cursor_px[0], self.cursor_px[1]);
+                crate::scene_leave::command(&hit, state, app, renderer);
+            }
+            return;
+        }
         if state.project_split.dragging() {
             if button == MouseButton::Left && btn_state == ElementState::Released {
                 crate::project_panel::split::finish(state, self.cursor_px[0]);

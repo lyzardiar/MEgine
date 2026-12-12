@@ -1,0 +1,208 @@
+//! All destructive editor navigation starts here. The low-level document loaders also serve
+//! non-interactive startup, headless replays and already-confirmed requests.
+use crate::{
+    audio_mixer_actions::{self, MixerLeave},
+    keyboard::EditorKeyInput,
+    kit,
+    state::{ActiveModal, EditorState, FocusedInput, WindowAction, audio},
+    theme_ext::pk,
+};
+use me_app::App;
+use me_render::SceneRenderer;
+use me_ui::{FontKind, UiNodeId, UiTree};
+use std::path::PathBuf;
+use winit::keyboard::{KeyCode, ModifiersState};
+
+#[cfg(test)]
+mod tests;
+
+pub(crate) enum Action {
+    New,
+    New2d,
+    Open(PathBuf),
+    PhysicsSample,
+    Startup(PathBuf),
+    Project(PathBuf),
+    Exit,
+}
+
+pub(crate) struct Pending {
+    action: Action,
+    previous: ActiveModal,
+    audio: bool,
+    focus: usize,
+    error: Option<String>,
+}
+
+pub(crate) fn blocking(state: &EditorState) -> bool {
+    matches!(state.active_modal, ActiveModal::SceneLeave | ActiveModal::AudioMixerLeave)
+}
+
+pub(crate) fn finish_scene_text(state: &mut EditorState, app: &mut App) {
+    if !state.is_playing && matches!(state.focused_input,
+        FocusedInput::HierarchyRename | FocusedInput::InspectorName | FocusedInput::InspectorNumber
+        | FocusedInput::InspectorCanvas | FocusedInput::InspectorScript)
+    {
+        crate::keyboard::finish_text_focus(state, app);
+    }
+}
+
+pub(crate) fn sample(path: &str, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+    request(Action::Open(state.project_root.join(path)), state, app, renderer);
+}
+
+pub(crate) fn request(action: Action, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+    // Repeated OS close requests must never replace the decision currently on screen.
+    if blocking(state) { return; }
+    // The confirmation can take the mouse release away from an active divider drag.
+    state.project_split.cancel();
+    crate::inspector_panel::prefab::apply::finish_write(state, app);
+    finish_scene_text(state, app);
+
+    // The importer normally prompts in the Inspector. An external preview or a settings
+    // dialog can hide it, so resolve the same draft above the workspace in that case.
+    let audio = state.audio.draft.as_ref().is_some_and(|draft| draft.dirty());
+    if !audio {
+        let mixer = match &action {
+            Action::Project(root) => Some(MixerLeave::Project(root.clone())),
+            Action::Exit => Some(MixerLeave::Exit),
+            _ => None,
+        };
+        if let Some(mixer) = mixer && audio_mixer_actions::request_leave(state, app, mixer) { return; }
+    }
+    // A deferred Prefab refresh can make a previously clean edit snapshot dirty at Stop.
+    if state.is_playing && !state.pre_play_dirty && state.pending_prefab_reload {
+        state.exit_play_mode(app);
+    }
+    let dirty = if state.is_playing { state.pre_play_dirty } else { state.scene_dirty };
+    if audio || dirty {
+        state.close_menus();
+        state.release_game_input();
+        state.flush_game_pointer(app);
+        state.pending_scene_leave = Some(Pending {
+            action, previous: state.active_modal, audio, focus: 0, error: None,
+        });
+        state.active_modal = ActiveModal::SceneLeave;
+    } else {
+        proceed(action, state, app, renderer);
+    }
+}
+
+fn proceed(action: Action, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+    // Do not clear dirty on Discard. A bad destination must leave the original draft recoverable.
+    match action {
+        Action::New => state.reset_default_scene(app),
+        Action::New2d => state.new_2d_scene(app),
+        Action::Open(path) => state.load_mscene_path_into_viewport(&path, app, renderer),
+        Action::PhysicsSample => crate::physics_2d::open_sample(state, app),
+        Action::Startup(path) => crate::build_scenes::play_startup(state, app, &path),
+        Action::Project(root) => crate::external_project_ui::schedule_native(state, root),
+        Action::Exit => state.window_action = Some(WindowAction::CloseConfirmed),
+    }
+}
+
+const CHOICES: [&str; 3] = ["SceneLeaveSave", "SceneLeaveDiscard", "SceneLeaveCancel"];
+
+pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+    if state.active_modal == ActiveModal::AudioMixerLeave {
+        crate::audio_mixer_input::leave_command(id, state, app);
+        return;
+    }
+    if state.active_modal != ActiveModal::SceneLeave { return; }
+    let Some(mut pending) = state.pending_scene_leave.take() else { return; };
+    let save = match id {
+        "SceneLeaveCancel" | "CloseModalBtn" | "ModalBackdrop" => {
+            state.active_modal = pending.previous;
+            return;
+        }
+        "SceneLeaveSave" => true,
+        "SceneLeaveDiscard" => false,
+        _ => { state.pending_scene_leave = Some(pending); return; }
+    };
+    if pending.audio {
+        if !audio::importer::resolve_dirty(state, app, save) {
+            pending.error = Some("Audio import failed. Review the import settings and try again.".into());
+            state.pending_scene_leave = Some(pending);
+            return;
+        }
+        state.audio.deferred = None;
+        state.active_modal = pending.previous;
+        request(pending.action, state, app, renderer);
+        return;
+    }
+    if save {
+        // Saving a Play world would serialize runtime-only edits. Stop restores the edit
+        // document, selection and transaction log. Cancel, above, leaves Play untouched.
+        if state.is_playing { state.exit_play_mode(app); }
+        if !state.try_save_current_scene(app) {
+            pending.error = Some("Scene was not saved. Check the Console and try again.".into());
+            state.pending_scene_leave = Some(pending);
+            return;
+        }
+    }
+    state.active_modal = pending.previous;
+    proceed(pending.action, state, app, renderer);
+}
+
+pub(crate) fn key(input: EditorKeyInput<'_>, mods: ModifiersState, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+    if !input.pressed || input.repeat { return; }
+    if state.active_modal == ActiveModal::AudioMixerLeave {
+        if input.code == Some(KeyCode::Escape) { crate::audio_mixer_input::leave_command("MixerLeaveCancel", state, app); }
+        return;
+    }
+    let Some(pending) = &mut state.pending_scene_leave else { return; };
+    let id = match input.code {
+        Some(KeyCode::Escape) => CHOICES[2],
+        Some(KeyCode::KeyS) if mods.control_key() || mods.super_key() => CHOICES[0],
+        Some(KeyCode::Tab | KeyCode::ArrowLeft | KeyCode::ArrowRight) => {
+            let back = input.code == Some(KeyCode::ArrowLeft) || input.code == Some(KeyCode::Tab) && mods.shift_key();
+            pending.focus = (pending.focus + if back { 2 } else { 1 }) % CHOICES.len();
+            return;
+        }
+        Some(KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space) if mods.is_empty() => CHOICES[pending.focus],
+        _ => return,
+    };
+    command(id, state, app, renderer);
+}
+
+pub(crate) fn title(state: &EditorState) -> &'static str {
+    if state.pending_scene_leave.as_ref().is_some_and(|p| p.audio) { "Unsaved Audio Import Settings" }
+    else { "Unsaved Scene Changes" }
+}
+
+pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32) {
+    let Some(pending) = &state.pending_scene_leave else { return; };
+    let destination = match &pending.action {
+        Action::New => "creating a new scene".into(),
+        Action::New2d => "creating a new 2D scene".into(),
+        Action::Open(path) => format!("opening {}", path.file_name().unwrap_or_default().to_string_lossy()),
+        Action::PhysicsSample => "opening the Physics 2D sample".into(),
+        Action::Startup(_) => "playing the startup scene".into(),
+        Action::Project(root) => format!("opening project {}", root.display()),
+        Action::Exit => "closing the editor".into(),
+    };
+    let (name, prompt, labels) = if pending.audio {
+        let name = state.audio.draft.as_ref().map(|draft| draft.path.display().to_string()).unwrap_or_default();
+        (name, format!("Apply settings before {destination}?"), ["Apply", "Discard", "Cancel"])
+    } else {
+        (state.active_scene_name.clone(), format!("Save changes before {destination}?"), ["Save", "Don't Save", "Cancel"])
+    };
+    let mut line = |id, value: &str, color| {
+        let row = kit::row(tree, format!("{id}Row"), 29.0, 0.0, [14.0, 14.0]);
+        let text = kit::text(tree, id, value, 12.5, color, FontKind::Sans, Some(width - 28.0));
+        tree.add_child(row, text);
+        tree.add_child(parent, row);
+    };
+    line("SceneLeaveName", &name, pk::HI);
+    line("SceneLeaveMessage", &prompt, pk::TEXT);
+    if state.is_playing { line("SceneLeavePlay", "Save stops Play and writes the edit scene.", pk::TEXT); }
+    if let Some(error) = &pending.error { line("SceneLeaveError", error, pk::ERR); }
+    let row = kit::row(tree, "SceneLeaveChoices", 42.0, 8.0, [14.0, 14.0]);
+    for (index, (id, label)) in CHOICES.into_iter().zip(labels).enumerate() {
+        let focus = pending.focus == index;
+        let button = kit::text_btn(tree, state, id, None, label, false, 28.0, true, focus, pk::HI);
+        if focus && let Some(node) = tree.get_mut(button) { node.style.border_color = pk::PINK; }
+        tree.add_child(row, button);
+    }
+    tree.add_child(parent, row);
+}

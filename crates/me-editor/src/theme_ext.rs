@@ -306,6 +306,7 @@ pub enum ActiveModal {
     BuildSettings,
     UndoHistory,
     SpriteDraftLeave,
+    SceneLeave,
     AudioMixerLeave,
 }
 

@@ -192,6 +192,7 @@ mod rect_tool_layout;
 mod rect_tool_projection;
 mod scene_camera;
 mod scene_document;
+mod scene_leave;
 mod scene_ops;
 mod play_scene_switch;
 mod script_debug_ui;
@@ -364,6 +365,7 @@ impl NativeEditorRunner {
             WindowAction::Minimize => w.set_minimized(true),
             WindowAction::ToggleMaximize => w.set_maximized(!w.is_maximized()),
             WindowAction::Close => self.request_close(event_loop),
+            WindowAction::CloseConfirmed => event_loop.exit(),
             WindowAction::Drag => { let _ = w.drag_window(); }
         }
     }
@@ -460,12 +462,11 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
 
 impl NativeEditorRunner {
     fn request_close(&mut self, event_loop: &ActiveEventLoop) {
-        if audio_mixer_actions::request_leave(&mut self.editor_state, &mut self.app, audio_mixer_actions::MixerLeave::Exit) {
-            if let Some(window) = &self.window { window.request_redraw(); }
-            return;
-        }
-        crate::inspector_panel::prefab::apply::finish_write(&mut self.editor_state, &mut self.app);
-        event_loop.exit();
+        scene_leave::request(scene_leave::Action::Exit, &mut self.editor_state, &mut self.app, None);
+        if self.editor_state.window_action == Some(WindowAction::CloseConfirmed) {
+            self.editor_state.window_action = None;
+            event_loop.exit();
+        } else if let Some(window) = &self.window { window.request_redraw(); }
     }
 
     fn handle_window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
@@ -562,6 +563,7 @@ impl NativeEditorRunner {
                     inspector_sorting_group::actions::cancel_stale(&mut self.editor_state, &mut self.app);
                 }
                 self.editor_state.flush_game_pointer(&mut self.app);
+                self.apply_window_action(event_loop);
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 if state == ElementState::Pressed
@@ -640,7 +642,7 @@ impl NativeEditorRunner {
                     }
                     if self.app.world.resource::<me_app::Time>().frame_count != input_frame { me_ui_bridge::begin_game_touches(&mut self.app.world); }
                     self.editor_state.flush_game_action_save(&mut self.app);
-                    if close { event_loop.exit(); return; }
+                    if close { self.request_close(event_loop); return; }
                     state::audio::production::advance_edit_preview(&mut self.app, f64::from(dt_sec));
                     physics_2d::report_diagnostics(&mut self.editor_state, &mut self.app);
                     particle_preview::sync(&mut self.editor_state, &mut self.app, now);

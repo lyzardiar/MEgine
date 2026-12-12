@@ -265,3 +265,25 @@ fn audio_editor_number_focus_and_non_destructive_mixer() {
     assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), 1);
     assert!(!state.scene_dirty);
 }
+
+#[test]
+fn scene_leave_audio_draft_precedes_exit_and_cancel_preserves_both_drafts() {
+    use crate::state::ActiveModal;
+    let (mut state, mut app, _) = setup();
+    state.focus_panel = FocusPanel::Project;
+    let clip = state.project_root.join("assets/stream.ogg");
+    click_asset(&mut state, clip, false, false, &mut app, None);
+    apply("AudioImportForceMonoToggle", &mut state, &mut app);
+    state.scene_dirty = true;
+    crate::scene_leave::request(crate::scene_leave::Action::Exit, &mut state, &mut app, None);
+    assert_eq!(crate::scene_leave::title(&state), "Unsaved Audio Import Settings");
+    apply("SceneLeaveCancel", &mut state, &mut app);
+    assert!(state.audio.draft.as_ref().unwrap().dirty() && state.scene_dirty && state.window_action.is_none());
+    crate::scene_leave::request(crate::scene_leave::Action::Exit, &mut state, &mut app, None);
+    apply("SceneLeaveSave", &mut state, &mut app);
+    assert!(!state.audio.draft.as_ref().unwrap().dirty());
+    assert_eq!(state.active_modal, ActiveModal::SceneLeave);
+    assert_eq!(crate::scene_leave::title(&state), "Unsaved Scene Changes");
+    apply("SceneLeaveCancel", &mut state, &mut app);
+    assert!(state.scene_dirty && state.window_action.is_none());
+}
