@@ -1,12 +1,12 @@
 //! Offscreen interaction and persistence evidence for Animator Layers.
 
 use super::{Capture, click_ssm, command, copy_fixture, doc, fs, key, open};
-use crate::{animator_override_preview as preview, controls::EditorInputController, keyboard::EditorKeyInput, state::{EditorState, FocusPanel}, tool_state::AnimatorSelection, workspace};
+use crate::{animator_override_layers::{BASE, OVERRIDE}, animator_override_preview as preview, controls::EditorInputController, keyboard::EditorKeyInput, state::{EditorState, FocusPanel}, tool_state::AnimatorSelection, workspace};
 use me_anim::{AnimatorController, anim2d::TrackProperty2D};
 use me_app::App;
 use me_gpu::{GpuDevice, GpuDeviceConfig};
 use me_scene::{TransactionLog, animation_2d::{AnimationPlayer2D, AnimationRuntime2D, AnimationValue2D, blend_tree_evidence::{OVERRIDE_LAYER_SCENES, Replay}}};
-use me_ui::UiTree;
+use me_ui::{UiTree, WidgetKind};
 use serde_json::{Map, Value, json};
 use std::{panic::{AssertUnwindSafe, catch_unwind}, path::Path, sync::Arc};
 use winit::{event::{ElementState, MouseButton, MouseScrollDelta}, keyboard::{KeyCode, ModifiersState}};
@@ -20,6 +20,7 @@ const TRANSITION: &str = "assets/animator-override-layer/scenes/Transition.mscen
 const WEIGHT50: &str = "assets/animator-override-layer/scenes/Weight50.mscene.ron";
 const WEIGHT: &str = "Field_AnimLayerWeight";
 const SLIDER: &str = crate::animator_override_layers::SLIDER;
+const LAYER_NAMES: [(&str, &str); 2] = [(BASE, "Base Layer"), (OVERRIDE, "Override Layer")];
 
 pub(crate) fn run(project: &Path, output: &Path, selected_width: Option<u32>) -> Result<(), String> {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).map_err(|error| error.to_string());
@@ -118,6 +119,7 @@ impl<'a> Probe<'a> {
         tree.set_root(root);
         tree.compute_layout(width, height);
         if doc::blend::layout(&mut tree, &self.state) { tree.compute_layout(width, height); }
+        if doc::blend::tooltip(&mut tree, root, &self.state, [width, height]) { tree.compute_layout(width, height); }
         tree
     }
 
@@ -125,13 +127,20 @@ impl<'a> Probe<'a> {
         let (sidebar_id, sidebar) = tree.iter().find(|(_, node)| node.name == "AnimatorSidebar").ok_or("AnimatorSidebar is missing")?;
         let sidebar = sidebar.computed_rect;
         require((sidebar.width - self.capture.sidebar_width as f32).abs() < 0.02, format!("{id}: sidebar width {}", sidebar.width))?;
+        let mut overflow = 0.0_f32;
         for (_, node) in tree.iter().filter(|(_, node)| node.name.starts_with("AnimLayer") || node.name.starts_with("AnimOverride") || matches!(node.name.as_str(), WEIGHT | SLIDER)) {
             if !std::iter::successors(node.parent, |parent| tree.get(*parent).and_then(|node| node.parent)).any(|parent| parent == sidebar_id) { continue; }
             let rect = node.computed_rect;
-            require(rect.x >= sidebar.x - 0.02 && rect.x + rect.width <= sidebar.x + sidebar.width + 0.02, format!("{id}: {} overflows {sidebar:?}", node.name))?;
+            let excess = (sidebar.x - rect.x).max(rect.x + rect.width - (sidebar.x + sidebar.width));
+            overflow = overflow.max(excess);
+            require(excess <= 0.02, format!("{id}: {} overflows {sidebar:?}", node.name))?;
         }
         self.capture.render_tree(id, &self.state, &self.app, &tree)?;
         let labels = super::labels(&tree);
+        let tooltip = tree.iter().find_map(|(_, node)| match &node.kind {
+            WidgetKind::Label { text, .. } if node.name == "AnimBt::tooltip" => Some(text),
+            _ => None,
+        });
         let save = workspace::find_rect(&tree, "AnimSaveAssetBtn").map(|rect| {
             let (x, y) = (rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
             json!({"center": [x, y], "hit": crate::controls_ctx::hover_name(&tree, x, y)})
@@ -149,8 +158,31 @@ impl<'a> Probe<'a> {
         self.frames.push(json!({"frame": format!("{id}.png"), "sidebar_width": sidebar.width, "focus": self.focus(), "selected_layer": if self.state.animator2d.layer.override_selected { "Override" } else { "Base" },
             "weight": layer.map(|layer| layer.weight), "labels": labels, "undo": undo, "redo": redo, "controller_dirty": doc::controller_dirty(&self.state),
             "scene_dirty": self.state.scene_dirty, "scene_undo": transactions.undo_labels().len(), "scene_redo": transactions.redo_labels().len(),
-            "save_button": save, "play": play, "preview_event_dispatches": preview::dispatched_events(&self.state)}));
+            "save_button": save, "play": play, "preview_event_dispatches": preview::dispatched_events(&self.state),
+            "layer_horizontal_overflow_px": overflow, "tooltip": tooltip}));
         Ok(())
+    }
+
+    fn layer_name_tip(&mut self, id: &str, expected: &str, trigger: &str) -> Result<(), String> {
+        let [width, height] = self.capture.size.map(|value| value as f32);
+        let mut tree = self.tree();
+        require(workspace::find_rect(&tree, "AnimBt::tooltip").is_none(), "AOL-U01 a fully visible layer name should not show a tooltip")?;
+        let (caption, node) = tree.iter().find(|(_, node)| node.name == format!("{id}::lbl")).ok_or_else(|| format!("AOL-U01 missing {id} caption"))?;
+        let mut style = node.style.clone();
+        // Force clipping to exercise the fallback at both sidebar widths.
+        style.width = Some(18.0);
+        style.flex_grow = 0.0;
+        tree.set_style(caption, style);
+        tree.compute_layout(width, height);
+        let root = tree.root().ok_or("AOL-U01 missing Animator root")?;
+        require(doc::blend::tooltip(&mut tree, root, &self.state, [width, height]), format!("AOL-U01 missing {id} {trigger} tooltip"))?;
+        tree.compute_layout(width, height);
+        let (_, tip) = tree.iter().find(|(_, node)| node.name == "AnimBt::tooltip").ok_or("AOL-U01 missing tooltip node")?;
+        let rect = tip.computed_rect;
+        require(matches!(&tip.kind, WidgetKind::Label { text, .. } if text == expected) && !tip.style.ellipsis && tip.style.hit_test_transparent
+            && rect.x >= 0.0 && rect.x + rect.width <= width && rect.y >= 0.0 && rect.y + rect.height <= height,
+            format!("AOL-U01 {id} {trigger} tooltip must show the full name within the viewport"))?;
+        self.frame(&format!("{id}-{trigger}"), tree)
     }
 
     fn graph(&self) -> Result<&AnimatorController, String> { doc::controller(&self.state, &self.app).ok_or_else(|| "missing authoring Controller".into()) }
@@ -268,12 +300,34 @@ impl<'a> Probe<'a> {
             require(fs::read(&path).map_err(|error| error.to_string())? == original && self.graph()?.override_layer_2d.as_ref().is_some_and(|layer| layer.weight == 0.0)
                 && self.focus() == Some(WEIGHT) && self.state.numeric_field.as_deref() == Some(WEIGHT) && self.history()? == (7, 0),
                 format!("AOL-U03 invalid draft {invalid} leaves Controller unchanged"))?;
-            if invalid == "abc" { self.frame("weight-rejected", tree)?; }
+            if invalid == "abc" {
+                for (id, name) in LAYER_NAMES {
+                    let (_, node) = tree.iter().find(|(_, node)| node.name == format!("{id}::lbl")).ok_or_else(|| format!("AOL-U01 missing {id} caption"))?;
+                    let rect = node.computed_rect;
+                    require(matches!(&node.kind, WidgetKind::Label { text, font_size } if text == name
+                        && crate::kit::measure(text, *font_size, node.style.font) <= rect.width)
+                        && rect.y >= view.y && rect.y + rect.height <= view.y + view.height, format!("AOL-U01 clipped name in error state: {name}"))?;
+                }
+                self.frame("weight-rejected", tree)?;
+                for (id, name) in LAYER_NAMES {
+                    let tree = self.reveal_sidebar(id)?;
+                    let rect = workspace::find_rect(&tree, id).ok_or_else(|| format!("AOL-U01 missing {id} hover target"))?;
+                    self.state.hovered = crate::controls_ctx::hover_name(&tree, rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
+                    require(self.state.hovered == id && self.focus() == Some(WEIGHT), format!("AOL-U01 cannot hover {id} with weight focused"))?;
+                    self.layer_name_tip(id, name, "hover")?;
+                }
+                self.state.hovered.clear();
+            }
             self.key(KeyCode::Escape, ModifiersState::empty());
         }
         self.key(KeyCode::Tab, ModifiersState::SHIFT);
         require(self.focus() == Some("AnimLayerOverride") && self.graph()?.states == base.states && self.graph()?.transitions == base.transitions
             && !self.state.scene_dirty && self.app.world.resource::<TransactionLog>().undo_labels().is_empty(), "AOL-U01 reverse Tab and preserved base graph")?;
+        self.layer_name_tip(OVERRIDE, "Override Layer", "focus")?;
+        self.key(KeyCode::ArrowUp, ModifiersState::empty());
+        require(self.focus() == Some(BASE), "AOL-U01 ArrowUp focuses base layer")?;
+        self.layer_name_tip(BASE, "Base Layer", "focus")?;
+        self.key(KeyCode::ArrowDown, ModifiersState::empty());
         if self.capture.size[0] == 409 { self.drag_weight()?; }
         self.graph_isolation(&base)?;
         self.weight(WEIGHT, "abc")?;
