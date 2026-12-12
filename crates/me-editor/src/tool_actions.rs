@@ -141,6 +141,7 @@ pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut Ap
 }
 
 pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if handle_undo_history_command(name, state, app) { return true; }
     if crate::build_scenes::command(state, app, name) { return true; }
     // Dynamic prefix handlers for Profiler, Timeline, and Animator
     if crate::gpu_profiler_ui::command(name, state) { return true; }
@@ -169,7 +170,7 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         "OpenProjectSettingsBtn" if state.settings_category == SettingsCategory::Scenes => crate::build_scenes::open(state, ActiveModal::ProjectSettings),
         "OpenProjectSettingsBtn" => state.active_modal = ActiveModal::ProjectSettings,
         "OpenBuildSettingsBtn" => crate::build_scenes::open(state, ActiveModal::BuildSettings),
-        "OpenUndoHistoryBtn" => state.active_modal = ActiveModal::UndoHistory,
+        "OpenUndoHistoryBtn" => { state.undo_history_page = 0; state.active_modal = ActiveModal::UndoHistory; }
         "CloseModalBtn" | "ModalBackdrop" => {
             if !crate::state::input_actions_editor::close_settings(state, app) { state.active_modal = ActiveModal::None; }
         }
@@ -306,6 +307,61 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         "BuildOutputBrowse" => state.player_build.request_folder(),
         "RunBuildBtn" | "RunBuildExportBtn" => crate::player_build::start(state),
         _ => return false,
+    }
+    true
+}
+
+fn history_rows(app: &App) -> Option<(Vec<(u64, String)>, Vec<(u64, String)>)> {
+    app.world.get_resource::<me_scene::TransactionLog>().map(|log| (log.undo_labels(), log.redo_labels()))
+}
+
+fn handle_undo_history_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if name.starts_with("UndoHist") && state.active_modal != ActiveModal::UndoHistory { return true; }
+    if name == "UndoHistPagePrev" {
+        state.undo_history_page = state.undo_history_page.saturating_sub(1);
+        return true;
+    }
+    if name == "UndoHistPageNext" {
+        let pages = history_rows(app).map_or(1, |(undo, redo)| (undo.len() + redo.len()).max(1).div_ceil(crate::modal_windows::UNDO_HISTORY_PAGE_SIZE));
+        state.undo_history_page = (state.undo_history_page + 1).min(pages.saturating_sub(1));
+        return true;
+    }
+    let Some(payload) = name.strip_prefix("UndoHistJump_") else { return false; };
+    if state.active_modal != ActiveModal::UndoHistory || state.is_playing || state.script_debug.paused.is_some() { return true; }
+    let mut parts = payload.split('_');
+    let (Some(direction), Some(id), Some(version), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else { return true; };
+    let (Ok(target), Ok(version)) = (id.parse::<u64>(), u64::from_str_radix(version, 16)) else { return true; };
+    let Some((mut undo, mut redo)) = history_rows(app) else { return true; };
+    if crate::modal_windows::history_fingerprint(&undo, &redo) != version { return true; }
+    match direction {
+        "undo" if undo.iter().any(|(id, _)| *id == target) => {
+            while undo.last().is_some_and(|(id, _)| *id != target) {
+                if state.is_playing || state.script_debug.paused.is_some() || history_rows(app).is_none_or(|(u, r)| u != undo || r != redo) { return true; }
+                let Some((moved, _)) = undo.pop() else { return true; };
+                if state.undo(app).is_none() { return true; }
+                let Some((next_undo, next_redo)) = history_rows(app) else { return true; };
+                let mut expected_redo = redo.clone();
+                expected_redo.push((moved.0, moved.1.clone()));
+                if next_undo != undo || next_redo != expected_redo { return true; }
+                undo = next_undo;
+                redo = next_redo;
+            }
+        }
+        "redo" if redo.iter().any(|(id, _)| *id == target) => {
+            while !redo.is_empty() {
+                if state.is_playing || state.script_debug.paused.is_some() || history_rows(app).is_none_or(|(u, r)| u != undo || r != redo) { return true; }
+                let Some((moved, _)) = redo.pop() else { return true; };
+                if state.redo(app).is_none() { return true; }
+                let Some((next_undo, next_redo)) = history_rows(app) else { return true; };
+                let mut expected_undo = undo.clone();
+                expected_undo.push((moved.0, moved.1.clone()));
+                if next_undo != expected_undo || next_redo != redo { return true; }
+                undo = next_undo;
+                redo = next_redo;
+                if moved.0 == target { break; }
+            }
+        }
+        _ => return true,
     }
     true
 }

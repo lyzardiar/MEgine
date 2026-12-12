@@ -127,6 +127,17 @@ impl EditorInputController {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
+        if state.active_modal == ActiveModal::UndoHistory && pressed && !repeat && !ctrl && !alt {
+            let command = match code {
+                Some(KeyCode::PageUp) => Some("UndoHistPagePrev"),
+                Some(KeyCode::PageDown) => Some("UndoHistPageNext"),
+                _ => None,
+            };
+            if let Some(command) = command {
+                crate::control_actions::handle_unity_command(command, state, app, None);
+                return;
+            }
+        }
         if crate::inspector_2d::sprite_browser::key(state, app, input, ctrl) { return; }
         if crate::color_picker::wheel::key(state, app, input, ctrl) { return; }
         if pressed && let Some(key) = code && crate::build_scenes::key(state, key, ctrl, alt, shift) { return; }

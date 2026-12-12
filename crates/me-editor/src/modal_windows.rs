@@ -402,6 +402,25 @@ fn build_build_settings(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, m
     tree.add_child(dlg, pane);
 }
 
+pub(crate) const UNDO_HISTORY_PAGE_SIZE: usize = 12;
+
+pub(crate) fn history_fingerprint(undo: &[(u64, String)], redo: &[(u64, String)]) -> u64 {
+    let mut hash = 0xcbf29ce484222325u64;
+    for (stack, rows) in [(0u8, undo), (1u8, redo)] {
+        hash ^= stack as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+        for (id, _) in rows {
+            for byte in id.to_le_bytes() {
+                hash ^= byte as u64;
+                hash = hash.wrapping_mul(0x100000001b3);
+            }
+        }
+        hash ^= rows.len() as u64;
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    hash
+}
+
 fn build_undo_history(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &EditorState, mw: f32, h: f32) {
     let pane = tree.spawn(
         "UndoHistoryPane",
@@ -413,11 +432,16 @@ fn build_undo_history(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &Edito
         .get_resource::<TransactionLog>()
         .map(|l| (l.undo_labels(), l.redo_labels()))
         .unwrap_or_default();
+    let locked = state.is_playing || state.script_debug.paused.is_some() || app.world.get_resource::<TransactionLog>().is_none();
+    let fingerprint = history_fingerprint(&undo_labels, &redo_labels);
+    let total = undo_labels.len() + redo_labels.len();
+    let pages = total.max(1).div_ceil(UNDO_HISTORY_PAGE_SIZE);
+    let page = state.undo_history_page.min(pages.saturating_sub(1));
 
     let bar = kit::row(tree, "UndoHistBar", 28.0, 6.0, [0.0, 0.0]);
     let cnt = kit::text_grow(tree, "UndoHistBar::cnt", &format!("{} undo  ·  {} redo", undo_labels.len(), redo_labels.len()), 12.0, pk::MUTED, FontKind::Mono);
-    let ub = kit::text_btn(tree, state, "UndoButton", Some(ic::UNDO_2), "Undo", false, 24.0, true, false, if undo_labels.is_empty() { pk::DIM } else { pk::HI });
-    let rb = kit::text_btn(tree, state, "RedoButton", Some(ic::REDO_2), "Redo", false, 24.0, true, false, if redo_labels.is_empty() { pk::DIM } else { pk::HI });
+    let ub = kit::text_btn(tree, state, "UndoButton", Some(ic::UNDO_2), "Undo", false, 24.0, !locked && !undo_labels.is_empty(), false, if locked || undo_labels.is_empty() { pk::DIM } else { pk::HI });
+    let rb = kit::text_btn(tree, state, "RedoButton", Some(ic::REDO_2), "Redo", false, 24.0, !locked && !redo_labels.is_empty(), false, if locked || redo_labels.is_empty() { pk::DIM } else { pk::HI });
     tree.add_child(bar, cnt);
     tree.add_child(bar, ub);
     tree.add_child(bar, rb);
@@ -443,29 +467,37 @@ fn build_undo_history(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &Edito
         let empty = kit::text(tree, "UndoHist::empty", "No transactions recorded yet — edit transforms or spawn objects to see Undo steps.", 12.0, pk::MUTED, FontKind::Sans, None);
         tree.add_child(list, empty);
     } else {
-        for (i, (tx_id, lbl)) in undo_labels.iter().rev().take(10).enumerate() {
-            let latest = i == 0;
-            let r = kit::row(tree, format!("UndoStep_{i}"), 24.0, 8.0, [8.0, 8.0]);
-            tree.set_style(r, UiStyle { corner_radius: 4.0, fill_color: if latest { pk::SEL } else { pk::CLEAR }, ..tree.get(r).unwrap().style });
-            let ic_n = kit::icon(tree, format!("UndoStep_{i}::ic"), ic::UNDO_2, 12.0, if latest { pk::PINK } else { pk::TEXT });
-            let t = kit::text_grow(tree, format!("UndoStep_{i}::lbl"), &format!("#{tx_id}  {lbl}"), 12.0, if latest { pk::WHITE } else { pk::TEXT }, FontKind::Sans);
-            let tag = kit::text(tree, format!("UndoStep_{i}::tag"), if latest { "CURRENT" } else { "UNDO" }, 10.0, if latest { pk::PINK } else { pk::MUTED }, FontKind::Mono, None);
-            tree.add_child(r, ic_n);
-            tree.add_child(r, t);
-            tree.add_child(r, tag);
-            tree.add_child(list, r);
-        }
-        for (i, (tx_id, lbl)) in redo_labels.iter().rev().take(4).enumerate() {
-            let r = kit::row(tree, format!("RedoStep_{i}"), 22.0, 8.0, [8.0, 8.0]);
-            let ic_n = kit::icon(tree, format!("RedoStep_{i}::ic"), ic::REDO_2, 12.0, pk::DIM);
-            let t = kit::text_grow(tree, format!("RedoStep_{i}::lbl"), &format!("#{tx_id}  {lbl}"), 12.0, pk::DIM, FontKind::Sans);
-            let tag = kit::text(tree, format!("RedoStep_{i}::tag"), "REDO", 10.0, pk::DIM, FontKind::Mono, None);
-            tree.add_child(r, ic_n);
-            tree.add_child(r, t);
-            tree.add_child(r, tag);
-            tree.add_child(list, r);
+        let start = page * UNDO_HISTORY_PAGE_SIZE;
+        let undo_rows: Vec<_> = undo_labels.iter().enumerate().map(|(i, (id, label))| (false, i, *id, label.as_str())).collect();
+        let redo_rows: Vec<_> = redo_labels.iter().rev().enumerate().map(|(i, (id, label))| (true, i, *id, label.as_str())).collect();
+        for (_index, (redo, stack_index, tx_id, label)) in undo_rows.into_iter().chain(redo_rows).enumerate().skip(start).take(UNDO_HISTORY_PAGE_SIZE) {
+            let command = format!("UndoHistJump_{}_{}_{fingerprint:016x}", if redo { "redo" } else { "undo" }, tx_id);
+            let can_jump = !locked;
+            let current = !redo && stack_index + 1 == undo_labels.len();
+            let direction = if current { "CURRENT" } else if redo { "REDO" } else { "UNDO" };
+            let label = format!("{direction}  #{tx_id}  {label}");
+            let row = tree.spawn(command.clone(), WidgetKind::Button { label, hovered: state.hovered == command, pressed: false }, UiStyle {
+                height: Some(24.0), flex_grow: 1.0, corner_radius: 4.0,
+                fill_color: if current { pk::SEL } else if state.hovered == command { pk::HOVER } else { pk::CLEAR },
+                text_color: if can_jump { pk::HI } else { pk::DIM }, text_align: TextAlign::Left,
+                pad: Some([0.0, 8.0, 0.0, 8.0]), font: FontKind::Sans, font_size: 12.0,
+                ..Default::default()
+            });
+            tree.add_child(list, row);
         }
     }
     tree.add_child(pane, list);
+    let nav = kit::row(tree, "UndoHistPaging", 28.0, 6.0, [0.0, 0.0]);
+    let prev = kit::text_btn(tree, state, "UndoHistPagePrev", None, "Previous", false, 24.0, page > 0, false, if page > 0 { pk::HI } else { pk::DIM });
+    let status = kit::text_grow(tree, "UndoHistPageStatus", &format!("Page {} / {}  ·  Current after {} undo, before {} redo", page + 1, pages, undo_labels.len(), redo_labels.len()), 11.0, pk::MUTED, FontKind::Mono);
+    let next = kit::text_btn(tree, state, "UndoHistPageNext", None, "Next", false, 24.0, page + 1 < pages, false, if page + 1 < pages { pk::HI } else { pk::DIM });
+    tree.add_child(nav, prev);
+    tree.add_child(nav, status);
+    tree.add_child(nav, next);
+    tree.add_child(pane, nav);
     tree.add_child(dlg, pane);
 }
+
+#[cfg(test)]
+#[path = "modal_windows/undo_history_tests.rs"]
+mod undo_history_tests;
