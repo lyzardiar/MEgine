@@ -4,6 +4,8 @@
 
 ## 2026-12-12　原生编辑器交互审查
 
+- `E67`、`E68`、`E69` 对应 `19fe3bfce1..3c5d1e6473`（含首尾）。Windows Debug 修复单相机类型推断后共 37/39，通过模型材质读回、Sun Temple 插件、着色器热更及双视口间接绘制。蒙皮控制回放和拖放失败，改用滚动后控件及真实 Project 网格，修复撤销清空选中状态后重测编辑器 7/7、场景 3/3，退出 0。证据 `tmp/docs-artifacts/editor-wave2/batch18-{retest,history}.log`。未验证多 GPU 和全部 glTF 扩展。
+
 - `E64`、`E65`、`E66` 对应 `da5ea657f4..dbaf9a7ca1`（含首尾）。Windows Debug 初次测试编译缺少旧内联文本反序列化及两处类型导入，修正后编辑器 6、场景 78、UI 6、桥接 4 项全部通过，退出 0。验证文字与点击边距、v80–v82 读回及暂未生效的动态遮挡偏好只读保护。证据 `tmp/docs-artifacts/editor-wave2/batch17-retest2.log`。未覆盖全部字体与多点触控设备。
 
 - `E61`、`E62`、`E63` 对应 `2a8b05dd84..370222e103`（含首尾）。Windows Debug 编辑器 42/42，UI 8/8，Canvas 桥接 3/3，退出 0。含离开冲突与取消、Ctrl/Shift 加减选与清空后防误删、链接绘制和命中。证据 `tmp/docs-artifacts/editor-wave2/batch16-integrated.log`。未验证系统剪贴板与第三方程序间的所有格式。
