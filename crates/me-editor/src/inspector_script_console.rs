@@ -36,30 +36,74 @@ pub(crate) fn jump_to_console(state: &mut EditorState, app: &mut App, entity: En
     script_ui::consume_diagnostics(state, app);
     state.open_dock_panel("console", "Console", &["project", "profiler"]);
     state.focus_panel = FocusPanel::Console;
-    state.console_search.clear();
-    state.console_show_info = true;
-    state.console_show_warn = true;
-    state.console_show_err = true;
-    let script = super::script_actions::slot(app, entity, slot).and_then(|slot| assets::slot_path(state, slot));
-    let record = state.console_logs.iter().rposition(|entry| entry.origin.as_ref().is_some_and(|origin| origin.entity() == Some(entity) && origin.slot_id == Some(slot)))
-        .or_else(|| state.console_logs.iter().rposition(|entry| entry.origin.as_ref().is_some_and(|origin| Some(origin.script_path.as_str()) == script.as_deref())));
-    crate::console_panel::reveal_record(state, record);
+    let module = slot_module(state, app, entity, slot);
+    let hint = super::script_actions::slot(app, entity, slot).map(|slot| slot.script_path.as_str()).filter(|path| !path.is_empty());
+    let instance_path = module.as_deref().or(hint);
+    let identity = me_scene::scene_record_id(&app.world, entity).unwrap_or_else(|| entity.to_bits());
+    let matches = |origin: &me_script::ScriptLogOrigin| module.as_deref() == Some(origin.script_path.as_str());
+    let latest = |predicate: &dyn Fn(&me_script::ScriptLogOrigin) -> bool| {
+        state.console_logs.iter().rposition(|entry| entry.origin.as_ref().is_some_and(predicate))
+    };
+    let exact = latest(&|origin| instance_path == Some(origin.script_path.as_str()) && origin.entity() == Some(entity)
+        && origin.entity_stable_id.is_none_or(|stable| stable == identity) && origin.slot_id == Some(slot));
+    let (index, label) = if let Some(index) = exact {
+        (Some(index), "Latest message for this script slot")
+    } else if let Some(index) = latest(&|origin| matches(origin) && origin.entity_bits.is_none()
+        && origin.entity_stable_id.is_none() && origin.entity_name.is_none() && origin.slot_id.is_none()) {
+        (Some(index), "Module diagnostic for this script")
+    } else {
+        (None, "No retained messages for this script slot")
+    };
+    crate::console_panel::locate(state, index, label);
+}
+
+// A mapped stack frame can point to an imported helper. Match the emitting
+// module, while source navigation below continues to use the mapped location.
+fn slot_module(state: &EditorState, app: &App, entity: Entity, id: u32) -> Option<String> {
+    let slot = super::script_actions::slot(app, entity, id)?;
+    if slot.script_guid.is_some() { return assets::slot_path(state, slot); }
+    (!slot.script_path.is_empty()).then(|| slot.script_path.clone())
 }
 
 fn live_entity(app: &App, entry: &ConsoleEntry) -> Option<Entity> {
-    entry.origin.as_ref()?.entity().filter(|entity| app.world.get_entity(*entity).is_ok())
+    let origin = entry.origin.as_ref()?;
+    let entity = origin.entity()?;
+    let stable = me_scene::scene_record_id(&app.world, entity).unwrap_or_else(|| entity.to_bits());
+    (app.world.get_entity(entity).is_ok() && origin.entity_stable_id.is_none_or(|expected| expected == stable)).then_some(entity)
 }
 
 pub(crate) fn can_select(app: &App, entry: &ConsoleEntry) -> bool { live_entity(app, entry).is_some() }
 
 pub(crate) fn activate_origin(state: &mut EditorState, app: &mut App, entry: &ConsoleEntry) {
+    if state.script_debug.paused.is_some() { return; }
     let Some(origin) = &entry.origin else { return };
-    if let Some(entity) = live_entity(app, entry) { reveal_entity(state, app, entity, origin.slot_id); }
-    else if origin.entity_bits.is_none() { assets::locate(state, source_path(origin)); }
+    if let Some(entity) = live_entity(app, entry) {
+        let slot = origin.slot_id.filter(|id| slot_module(state, app, entity, *id).as_deref() == Some(origin.script_path.as_str()));
+        reveal_entity(state, app, entity, slot);
+        if origin.slot_id.is_some() && slot.is_none() {
+            state.script_ui.reveal.set(None);
+            state.status_message = "Selected the source entity. Its original script slot is unavailable.".into();
+        }
+    } else {
+        // A despawned entity, even one whose name or slot was reused, cannot
+        // be selected. Its captured source file can still be revealed.
+        if let Some(path) = locatable_script(state, origin) {
+            assets::locate(state, path);
+        } else {
+            state.status_message = "The source entity and script file are unavailable.".into();
+        }
+    }
 }
 
 pub(crate) fn source_path(origin: &me_script::ScriptLogOrigin) -> &str {
     origin.source_location.as_ref().map_or(&origin.script_path, |source| &source.script_path)
+}
+
+pub(crate) fn locatable_script<'a>(state: &EditorState, origin: &'a me_script::ScriptLogOrigin) -> Option<&'a str> {
+    let mapped = source_path(origin);
+    let module = origin.script_path.as_str();
+    std::iter::once(mapped).chain((mapped != module).then_some(module))
+        .find(|path| assets::is_script(std::path::Path::new(path)) && assets::safe_asset(state, path).is_some())
 }
 
 pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str, double: bool) -> bool {
@@ -69,12 +113,13 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str, double: 
         return true;
     }
     if !matches!(id, "ConsoleSelectOriginBtn" | "ConsoleLocateScriptBtn") { return false; }
+    if state.script_debug.paused.is_some() { return true; }
     let entry = crate::console_panel::detail_entry(state).cloned();
     let Some(entry) = entry else { return true };
     let Some(origin) = &entry.origin else { return true };
     match id {
         "ConsoleSelectOriginBtn" => if live_entity(app, &entry).is_some() { activate_origin(state, app, &entry); },
-        "ConsoleLocateScriptBtn" => assets::locate(state, source_path(origin)),
+        "ConsoleLocateScriptBtn" => if let Some(path) = locatable_script(state, origin) { assets::locate(state, path); },
         _ => {}
     }
     true

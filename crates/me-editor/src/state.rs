@@ -342,6 +342,7 @@ pub struct EditorState {
     pub console_error_pause: bool,
     // log() has no App. Complete world-side cancellation at the diagnostics boundary.
     pub(crate) console_pause_pending: bool,
+    pub(crate) console_lookup: Option<crate::console_panel::Lookup>,
     pub console_selected: Option<usize>,
     pub console_logs: VecDeque<ConsoleEntry>,
     pub frame_ms_history: VecDeque<f32>,
@@ -672,6 +673,7 @@ impl EditorState {
             console_clear_on_play: false,
             console_error_pause: false,
             console_pause_pending: false,
+            console_lookup: None,
             console_selected: None,
             console_logs: VecDeque::with_capacity(256),
             frame_ms_history: VecDeque::with_capacity(64),
@@ -846,9 +848,13 @@ impl EditorState {
     }
 
     pub(crate) fn push_console(&mut self, level: &'static str, message: String, origin: Option<me_script::ScriptLogOrigin>, auto_pause: bool) {
+        let level = match level { "ERROR" => "ERR", "WARNING" => "WARN", other => other };
         self.status_message = message.clone();
         if self.console_logs.len() >= 256 {
             self.console_logs.pop_front();
+            if let Some(lookup) = &mut self.console_lookup {
+                lookup.evict_first();
+            }
             self.console_selected = self.console_selected.and_then(|index| index.checked_sub(1));
         }
         let t = self.started_at.elapsed();

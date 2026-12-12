@@ -45,20 +45,47 @@ fn same_source(a: &ConsoleEntry, b: &ConsoleEntry) -> bool {
     }
 }
 
+/// An explicit navigation request may temporarily reveal a record outside the
+/// user's filters. Retain the previous position for Back and history eviction.
+#[derive(Debug)]
+pub(crate) struct Lookup {
+    target: Option<usize>,
+    previous: Option<usize>,
+    scroll: f32,
+    detail_scroll: usize,
+    label: &'static str,
+}
+
+impl Lookup {
+    pub(crate) fn evict_first(&mut self) {
+        self.previous = self.previous.and_then(|index| index.checked_sub(1));
+        if self.target == Some(0) { self.label = "Located message has left Console history"; }
+        self.target = self.target.and_then(|index| index.checked_sub(1));
+    }
+}
+
+fn same_message(a: &ConsoleEntry, b: &ConsoleEntry) -> bool {
+    a.level == b.level && a.message == b.message && same_source(a, b)
+}
+
 fn display_rows(state: &EditorState) -> Vec<DisplayRow<'_>> {
+    let target = state.console_lookup.as_ref().and_then(|lookup| lookup.target);
+    let located = target.and_then(|index| state.console_logs.get(index));
+    if state.console_lookup.is_some() && located.is_none() { return Vec::new(); }
     let query = state.console_search.trim().to_lowercase();
     let mut rows: Vec<DisplayRow<'_>> = Vec::new();
     for (index, entry) in state.console_logs.iter().enumerate() {
         let visible = match entry.level { "ERR" => state.console_show_err, "WARN" => state.console_show_warn, _ => state.console_show_info };
         let matches = |text: &str| text.to_lowercase().contains(&query);
-        if !visible || !query.is_empty() && !matches(&entry.message) && !entry.origin.as_ref().is_some_and(|origin| {
+        let selected = state.console_selected == Some(index);
+        let revealed = located.is_some_and(|found| target == Some(index) || state.console_collapse && same_message(found, entry));
+        if !revealed && (!visible || !query.is_empty() && !matches(&entry.message) && !entry.origin.as_ref().is_some_and(|origin| {
             matches(&origin.script_path) || origin.entity_name.as_deref().is_some_and(matches)
                 || origin.source_location.as_ref().is_some_and(|source| matches(&source.script_path))
                 || matches(&origin.hook) || matches(&origin.stack_trace)
-        }) { continue; }
-        let selected = state.console_selected == Some(index);
+        })) { continue; }
         if state.console_collapse && let Some(existing) = rows.iter_mut().find(|row| {
-            row.entry.level == entry.level && row.entry.message == entry.message && same_source(row.entry, entry)
+            same_message(row.entry, entry)
         }) {
             existing.count += 1;
             if selected || !existing.selected { existing.entry = entry; existing.index = index; existing.selected = selected; }
@@ -69,31 +96,49 @@ fn display_rows(state: &EditorState) -> Vec<DisplayRow<'_>> {
     rows
 }
 
-/// Status counts include hidden records. Reveal the most recent error, falling
-/// back to a warning. Keep every filter that can still show this record.
 pub(crate) fn reveal_problem(state: &mut EditorState) {
-    let Some(index) = state.console_logs.iter().rposition(|entry| entry.level == "ERR")
-        .or_else(|| state.console_logs.iter().rposition(|entry| entry.level == "WARN")) else { return };
-    if state.console_logs[index].level == "ERR" { state.console_show_err = true; }
-    else { state.console_show_warn = true; }
-    if state.focused_input == FocusedInput::ConsoleSearch {
-        state.focused_input = FocusedInput::None;
-        state.ime_preedit.clear();
+    let index = state.console_logs.iter().rposition(|entry| entry.level == "ERR")
+        .or_else(|| state.console_logs.iter().rposition(|entry| entry.level == "WARN"));
+    let label = match index.map(|i| state.console_logs[i].level) {
+        Some("ERR") => "Most recent error",
+        Some(_) => "Most recent warning",
+        None => "No retained errors or warnings",
+    };
+    locate(state, index, label);
+}
+
+pub(crate) fn locate(state: &mut EditorState, index: Option<usize>, label: &'static str) {
+    match &mut state.console_lookup {
+        Some(lookup) => { lookup.target = index; lookup.label = label; }
+        None => state.console_lookup = Some(Lookup { target: index, previous: state.console_selected,
+            scroll: state.console_scroll, detail_scroll: state.script_ui.console_detail_scroll, label }),
     }
-    // Collapse retains the selected occurrence, including its timestamp.
-    state.console_selected = Some(index);
-    if !state.console_search.is_empty() && !display_rows(state).iter().any(|row| row.selected) {
-        state.console_search.clear();
+    state.focused_input = FocusedInput::None;
+    state.ime_preedit.clear();
+    select_and_scroll(state, index);
+}
+
+fn end_lookup(state: &mut EditorState) {
+    if let Some(previous) = state.console_lookup.take() {
+        state.console_selected = previous.previous;
+        state.console_scroll = previous.scroll;
+        state.script_ui.console_detail_scroll = previous.detail_scroll;
     }
-    reveal_record(state, Some(index));
 }
 
 pub(crate) fn reveal_record(state: &mut EditorState, index: Option<usize>) {
+    state.console_lookup = None;
+    select_and_scroll(state, index);
+}
+
+fn select_and_scroll(state: &mut EditorState, index: Option<usize>) {
     state.console_selected = index;
     state.script_ui.console_detail_scroll = 0;
     let rows = display_rows(state);
     state.console_scroll = rows.iter().position(|row| row.selected).map_or(0.0, |position| {
-        (rows.len() - 1 - position).min(rows.len().saturating_sub(state.console_page_rows.get())) as f32
+        // The new dock or lookup row may change the page size on the next layout.
+        // Rendering clamps this distance against the actual visible row count.
+        (rows.len() - 1 - position) as f32
     });
 }
 
@@ -267,7 +312,17 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
     tree.add_child(body, toolbar);
     let l = kit::hline(tree, "ConsoleToolbar::line");
     tree.add_child(body, l);
-    let reload_h = reload_status(tree, state, body, w);
+    let mut reload_h = reload_status(tree, state, body, w);
+    if let Some(lookup) = &state.console_lookup {
+        let row = kit::row(tree, "ConsoleLocation", 24.0, 4.0, [6.0; 2]);
+        let text = kit::text_grow(tree, "ConsoleLocation::target", lookup.label, 11.0, pk::TEXT, FontKind::Sans);
+        let back = kit::text_btn(tree, state, "ConsoleBackBtn", None, "Back", false, 20.0, true, false, pk::TEXT);
+        tree.get_mut(back).unwrap().accessible_label = Some("Back to previous Console view (Esc)".into());
+        tree.add_child(row, text);
+        tree.add_child(row, back);
+        tree.add_child(body, row);
+        reload_h += 24.0;
+    }
 
     let rows = display_rows(state);
 
@@ -348,7 +403,7 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
         }
         tree.add_child(list, r);
     }
-    if rows.is_empty() {
+    if rows.is_empty() && state.console_lookup.is_none() {
         let hint = if state.console_logs.is_empty() { "No messages" } else { "No matching messages" };
         let t = kit::text(tree, "ConsoleList::empty", hint, 12.5, pk::MUTED, FontKind::Sans, None);
         tree.set_style(t, UiStyle { pad: Some([12.0, 6.0, 0.0, 0.0]), ..tree.get(t).unwrap().style });

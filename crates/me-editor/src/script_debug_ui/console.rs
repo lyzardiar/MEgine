@@ -48,7 +48,7 @@ pub(crate) fn detail_actions(tree: &mut UiTree, app: &App, state: &EditorState, 
     let actions = [
         ("ConsoleOpenIdeBtn", ic::FILE_CODE_2, ide.as_str(), target_exists),
         ("ConsoleSelectOriginBtn", ic::CROSSHAIR, if compact { "Entity" } else { "Select Entity" }, !paused && script_console::can_select(app, entry)),
-        ("ConsoleLocateScriptBtn", ic::FILE_CODE_2, if compact { "Asset" } else { "Locate Script" }, !paused && script_assets::safe_asset(state, script_console::source_path(origin)).is_some()),
+        ("ConsoleLocateScriptBtn", ic::FILE_CODE_2, if compact { "Asset" } else { "Locate Script" }, !paused && script_console::locatable_script(state, origin).is_some()),
         ("ConsoleCopyStackBtn", ic::COPY, if compact { "Copy" } else { "Copy Stack" }, true),
     ];
     for (id, icon, label, enabled) in actions {

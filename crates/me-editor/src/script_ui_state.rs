@@ -134,7 +134,6 @@ impl ScriptUiState {
                     message: if ts_compile_error { fault.message.clone() } else { format!("{:?} · {}", fault.kind, fault.message) },
                     origin: ScriptLogOrigin {
                         entity_bits: slot.as_ref().map(|((entity, _), _)| entity.to_bits()),
-                        entity_stable_id: slot.as_ref().map(|((entity, _), _)| entity.to_bits()),
                         entity_name: slot.as_ref().map(|(_, name)| name.clone()),
                         slot_id: slot.map(|((_, id), _)| id),
                         script_path: fault.script_path.clone(),
@@ -256,7 +255,13 @@ fn drain_diagnostics(state: &mut EditorState, app: &mut App, allow_pause: bool) 
     if app.world.contains_resource::<AdditiveProbeReadsScriptLogs>() { return; }
     state.script_ui.reload = if state.is_playing { me_script::script_reload_status(&app.world) } else { Vec::new() };
     let pending = std::mem::take(&mut state.script_ui.schema.get_mut().pending);
-    for log in pending { push_log(state, log, false); }
+    for mut log in pending {
+        // Inspector schema reads know the slot handle but have no World. Bind
+        // the authored ID when transferring their diagnostic into the Console.
+        log.origin.entity_stable_id = log.origin.entity().filter(|entity| app.world.get_entity(*entity).is_ok())
+            .map(|entity| me_scene::scene_record_id(&app.world, entity).unwrap_or_else(|| entity.to_bits()));
+        push_log(state, log, false);
+    }
     let Some(mut host) = app.world.get_non_send_mut::<ScriptHost>() else { return };
     let logs = host.drain_logs();
     let pause = host.take_error_pause_request();

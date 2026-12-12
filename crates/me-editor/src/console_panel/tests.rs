@@ -139,16 +139,20 @@ fn status_counts_reveal_latest_error_or_warning_without_resetting_compatible_fil
     state.console_search = "hidden".into();
     state.log("ERR", "Denied");
     state.log("WARN", "warning");
-    state.log("ERR", "Denied");
-    state.log("WARN", "newer warning");
+    state.log("ERROR", "Denied");
+    state.log("WARNING", "newer warning");
+    assert_eq!((state.console_logs[2].level, state.console_logs[3].level), ("ERR", "WARN"));
     assert!(crate::control_actions::handle_unity_command("Win_Console", &mut state, &mut app, None));
     assert!(!state.console_show_err && state.console_search == "hidden");
     assert!(crate::control_actions::handle_unity_command("StatusProblemsBtn", &mut state, &mut app, None));
-    assert!(state.console_show_err && !state.console_show_info && state.console_search.is_empty());
+    assert!(!state.console_show_err && !state.console_show_info && state.console_search == "hidden");
     assert_eq!(state.console_selected, Some(2));
     assert_eq!(detail_entry(&state).unwrap().message, "Denied");
     assert_eq!(display_rows(&state)[0].count, 2);
-    assert_eq!(state.console_scroll, 2.0);
+    assert_eq!(state.console_scroll, 0.0);
+    assert!(key(&mut state, KeyCode::Escape, false, false, false, false));
+    assert!(state.console_lookup.is_none() && detail_entry(&state).is_none());
+    assert_eq!(state.console_search, "hidden");
 
     state.clear_console();
     state.log("WARN", "first");
@@ -159,7 +163,7 @@ fn status_counts_reveal_latest_error_or_warning_without_resetting_compatible_fil
     script_debug_ui::paused_click(&mut state, "StatusProblemsBtn", false);
     assert_eq!(state.console_selected, Some(1));
     assert_eq!(state.console_search, "LAST");
-    assert!(state.console_show_warn && !state.console_show_info);
+    assert!(!state.console_show_warn && !state.console_show_info);
     assert_eq!(detail_entry(&state).unwrap().message, "last warning");
     assert!(state.script_debug.action.is_none());
 }
@@ -299,4 +303,115 @@ fn console_shortcuts_do_not_copy_or_delete_selected_entity() {
     state.focus_panel = FocusPanel::Hierarchy;
     assert!(!key(&mut state, KeyCode::KeyC, true, false, false, false));
     assert!(app.world.get_entity(selected).is_ok());
+}
+
+#[test]
+fn console_jump_script_slot_ignores_other_owners_slots_and_stack_sources() {
+    use crate::inspector_panel::script_input;
+    use me_script::{ScriptComponents, ScriptSlot};
+    let mut state = console();
+    let mut app = crate::build_editor_app(true);
+    let module = "assets/Shared.js";
+    let slots = ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 4, script_path: module.into(), ..Default::default() }], 5);
+    let owner = app.world.spawn((me_scene::SceneName("Same".into()), slots.clone())).id();
+    let other = app.world.spawn((me_scene::SceneName("Same".into()), slots)).id();
+    let origin = ScriptLogOrigin { script_path: module.into(), ..Default::default() };
+    let exact = ScriptLogOrigin { entity_bits: Some(owner.to_bits()), slot_id: Some(4), ..origin.clone() };
+    state.select_entity(Some(owner), &mut app);
+    state.script_ui.focus_order.borrow_mut().push("ScriptJumpConsole_4".into());
+    let jump = |state: &mut EditorState, app: &mut App| {
+        assert!(script_input::press(state, app, "ScriptJumpConsole_4", [0.0; 2], false));
+        assert_eq!(state.focus_panel, FocusPanel::Console);
+    };
+    state.log("INFO", "previous");
+    assert!(select_row(&mut state, 0));
+    let previous = state.console_selected;
+    state.console_search = "previous".into();
+    state.console_show_err = false;
+    state.console_collapse = true;
+    for _ in 0..2 { state.push_console("ERR", "exact".into(), Some(exact.clone()), false); }
+    state.push_console("ERR", "module".into(), Some(origin.clone()), false);
+    state.push_console("ERR", "other owner".into(), Some(ScriptLogOrigin { entity_bits: Some(other.to_bits()), ..exact.clone() }), false);
+    state.push_console("ERR", "other slot".into(), Some(ScriptLogOrigin { slot_id: Some(9), ..exact.clone() }), false);
+    state.push_console("ERR", "old script".into(), Some(ScriptLogOrigin { script_path: "assets/Old.js".into(), ..exact.clone() }), false);
+    state.push_console("ERR", "stale identity".into(), Some(ScriptLogOrigin { entity_stable_id: Some(owner.to_bits() ^ 1), ..exact.clone() }), false);
+    jump(&mut state, &mut app);
+    assert_eq!(detail_entry(&state).unwrap().message, "exact");
+    assert_eq!(state.console_selected, Some(2));
+    assert_eq!(display_rows(&state).last().unwrap().count, 2);
+    assert!(find_rect(&tree(&state, 419.0), "ConsoleBackBtn").is_some());
+    assert!(view_command(&mut state, "ConsoleBackBtn"));
+    assert_eq!(state.console_selected, previous);
+    assert_eq!(detail_entry(&state).unwrap().message, "previous");
+    assert!(!state.console_show_err && state.console_search == "previous");
+    state.clear_console();
+    state.push_console("ERR", "module".into(), Some(origin.clone()), false);
+    state.push_console("ERR", "mapped helper".into(), Some(ScriptLogOrigin { script_path: "assets/Other.js".into(),
+        source_location: Some(SourceLocation { script_path: module.into(), line: 1, col: 1 }), ..origin.clone() }), false);
+    jump(&mut state, &mut app);
+    assert_eq!(detail_entry(&state).unwrap().message, "module");
+    state.clear_console();
+    state.push_console("ERR", "other owner".into(), Some(ScriptLogOrigin { entity_bits: Some(other.to_bits()), ..exact }), false);
+    state.log("INFO", "previous");
+    jump(&mut state, &mut app);
+    assert!(detail_entry(&state).is_none() && display_rows(&state).is_empty());
+    assert!(!enabled(&state, "ConsoleCopyFullBtn"));
+    assert!(key(&mut state, KeyCode::Escape, false, false, false, false));
+    assert_eq!(detail_entry(&state).unwrap().message, "previous");
+}
+
+#[test]
+fn console_jump_missing_problem_and_eviction_never_use_unrelated_tail() {
+    let mut state = console();
+    let mut app = crate::build_editor_app(true);
+    state.log("INFO", "retained");
+    assert!(crate::control_actions::handle_unity_command("StatusProblemsBtn", &mut state, &mut app, None));
+    assert!(detail_entry(&state).is_none());
+    state.log("ERR", "locate me");
+    assert!(crate::control_actions::handle_unity_command("StatusProblemsBtn", &mut state, &mut app, None));
+    for _ in 0..256 { state.log("INFO", "new record"); }
+    assert!(detail_entry(&state).is_none() && state.console_selected.is_none());
+    paused(&mut state);
+    script_debug_ui::paused_click(&mut state, "ConsoleBackBtn", false);
+    assert_eq!(detail_entry(&state).unwrap().message, "new record");
+    assert!(state.script_debug.action.is_none());
+}
+
+#[test]
+fn console_jump_double_click_reveals_live_slot_or_remaining_script() {
+    use crate::inspector_panel::script_console;
+    use me_script::{ScriptComponents, ScriptSlot};
+    use std::{fs, path::Path};
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/console-jump-tests");
+    fs::create_dir_all(&base).unwrap();
+    let tmp = me_project::StagingDir::new(&base).unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    fs::create_dir(root.join("assets")).unwrap();
+    let module = "assets/Shared.js";
+    fs::write(root.join(module), "export default {}").unwrap();
+    let mut state = EditorState::for_project(root.clone(), root.join("assets"));
+    let mut app = crate::build_editor_app(true);
+    let slot = ScriptSlot { slot_id: 4, script_path: module.into(), ..Default::default() };
+    let owner = app.world.spawn((me_scene::SceneName("Owner".into()), ScriptComponents::from_slots(vec![slot], 5))).id();
+    let origin = ScriptLogOrigin { entity_bits: Some(owner.to_bits()), slot_id: Some(4), script_path: module.into(),
+        source_location: Some(SourceLocation { script_path: "assets/Absent.ts".into(), line: 7, col: 1 }), ..Default::default() };
+    state.clear_console();
+    state.push_console("ERR", "source".into(), Some(origin), false);
+    let double = |state: &mut EditorState, app: &mut App| assert!(script_console::command(state, app, "ConsoleRow_0", true));
+    double(&mut state, &mut app);
+    assert_eq!((state.selected, state.focus_panel), (Some(owner), FocusPanel::Inspector));
+    assert_eq!(state.script_ui.reveal.get(), Some((owner, 4)));
+    app.world.get_mut::<ScriptComponents>(owner).unwrap().slots[0].script_path = "assets/Replacement.js".into();
+    double(&mut state, &mut app);
+    assert_eq!(state.focus_panel, FocusPanel::Hierarchy);
+    assert_eq!(state.script_ui.reveal.get(), None);
+    app.world.despawn(owner);
+    assert!(!script_console::can_select(&app, &state.console_logs[0]));
+    double(&mut state, &mut app);
+    assert_eq!(state.focus_panel, FocusPanel::Project);
+    assert_eq!(state.selected_asset, Some(root.join(module)));
+    state.selected_asset = None;
+    paused(&mut state);
+    assert!(script_console::command(&mut state, &mut app, "ConsoleLocateScriptBtn", false));
+    assert!(state.selected_asset.is_none());
 }

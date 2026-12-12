@@ -46,6 +46,7 @@ pub(crate) fn context_menu(state: &mut EditorState, name: &str, cursor: [f32; 2]
 }
 
 pub(crate) fn reset_scroll(state: &mut EditorState) {
+    state.console_lookup = None;
     state.console_scroll = 0.0;
     state.script_ui.console_detail_scroll = 0;
 }
@@ -72,7 +73,8 @@ fn navigate(state: &mut EditorState, key: KeyCode) {
     let bottom = last - next;
     let max = rows.len().saturating_sub(page);
     let scroll = (state.console_scroll as usize).clamp((bottom + 1).saturating_sub(page), bottom.min(max));
-    state.console_selected = Some(rows[next].index);
+    let index = rows[next].index;
+    state.console_selected = Some(index);
     state.console_scroll = scroll as f32;
     state.script_ui.console_detail_scroll = 0;
 }
@@ -116,6 +118,11 @@ pub(crate) fn view_command(state: &mut EditorState, id: &str) -> bool {
             focus_list(state);
             return true;
         }
+        "ConsoleBackBtn" => {
+            super::end_lookup(state);
+            focus_list(state);
+            return true;
+        }
         "ConsoleCollapseBtn" => state.console_collapse = !state.console_collapse,
         "ConsoleFilter_Info" => state.console_show_info = !state.console_show_info,
         "ConsoleFilter_Warn" => state.console_show_warn = !state.console_show_warn,
@@ -156,6 +163,10 @@ pub(crate) fn key(state: &mut EditorState, key: KeyCode, ctrl: bool, shift: bool
     }
     if ctrl && !shift && key == KeyCode::KeyF {
         state.focused_input = FocusedInput::ConsoleSearch;
+        return true;
+    }
+    if key == KeyCode::Escape && state.console_lookup.is_some() && state.focused_input != FocusedInput::ConsoleSearch {
+        if !repeat { view_command(state, "ConsoleBackBtn"); }
         return true;
     }
     if key == KeyCode::Escape
