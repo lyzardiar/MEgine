@@ -60,6 +60,7 @@ pub fn init_task_pools(config: TaskPoolConfig) {
 
 #[inline]
 pub fn compute_pool() -> &'static ComputeTaskPool {
+    if let Some(pool) = ComputeTaskPool::try_get() { return pool; }
     init_task_pools(TaskPoolConfig::default());
     ComputeTaskPool::get()
 }

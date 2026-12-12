@@ -289,14 +289,22 @@ pub fn propagate_transforms_system(
     }
 
     let buckets_ref: &HierarchyBuckets = &buckets;
-    q_world.par_iter_mut().for_each(|(entity, mut wt)| {
+    let write_back = |(entity, mut wt): (Entity, Mut<'_, WorldTransform>)| {
         if let Some(slot) = buckets_ref.slot_of(entity) {
             let entry = &buckets_ref.entries[slot];
             if entry.dirty {
                 *wt = WorldTransform::from_affine(entry.world);
             }
         }
-    });
+    };
+    // Scene transactions can run directly on a World, before an App exists.
+    // Small levels never touch the pool in par_chunks_mut, even in a deep tree.
+    if buckets_ref.entries.len() <= 2048 {
+        q_world.iter_mut().for_each(write_back);
+    } else {
+        let _ = me_jobs::compute_pool();
+        q_world.par_iter_mut().for_each(write_back);
+    }
 
     buckets.topology_dirty = false;
 }
@@ -403,6 +411,26 @@ fn compute_depth(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn standalone_world_propagates_across_small_levels() {
+        let mut world = World::new();
+        world.insert_resource(HierarchyBuckets::default());
+        let mut last = world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
+        for _ in 0..16 {
+            let parent = last;
+            for _ in 0..130 {
+                last = world.spawn((
+                    LocalTransform::from_translation(Vec3::X),
+                    WorldTransform::IDENTITY,
+                    ParentEntity(parent),
+                )).id();
+            }
+        }
+        use bevy_ecs::system::RunSystemOnce;
+        world.run_system_once(propagate_transforms_system).unwrap();
+        assert_eq!(world.get::<WorldTransform>(last).unwrap().translation(), 16.0 * Vec3::X);
+    }
 
     #[test]
     fn hierarchical_transform_propagates_parent_to_child() {

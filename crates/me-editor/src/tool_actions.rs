@@ -170,7 +170,13 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         "OpenProjectSettingsBtn" if state.settings_category == SettingsCategory::Scenes => crate::build_scenes::open(state, ActiveModal::ProjectSettings),
         "OpenProjectSettingsBtn" => state.active_modal = ActiveModal::ProjectSettings,
         "OpenBuildSettingsBtn" => crate::build_scenes::open(state, ActiveModal::BuildSettings),
-        "OpenUndoHistoryBtn" => { state.undo_history_page = 0; state.active_modal = ActiveModal::UndoHistory; }
+        "OpenUndoHistoryBtn" => {
+            state.undo_history_page = history_rows(app).map_or(0, |(undo, redo)| {
+                let position = if undo.is_empty() { redo.len().saturating_sub(1) } else { redo.len() };
+                position / crate::modal_windows::UNDO_HISTORY_PAGE_SIZE
+            });
+            state.active_modal = ActiveModal::UndoHistory;
+        }
         "CloseModalBtn" | "ModalBackdrop" => {
             if !crate::state::input_actions_editor::close_settings(state, app) { state.active_modal = ActiveModal::None; }
         }

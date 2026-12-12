@@ -468,9 +468,10 @@ fn build_undo_history(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &Edito
         tree.add_child(list, empty);
     } else {
         let start = page * UNDO_HISTORY_PAGE_SIZE;
-        let undo_rows: Vec<_> = undo_labels.iter().enumerate().map(|(i, (id, label))| (false, i, *id, label.as_str())).collect();
-        let redo_rows: Vec<_> = redo_labels.iter().rev().enumerate().map(|(i, (id, label))| (true, i, *id, label.as_str())).collect();
-        for (_index, (redo, stack_index, tx_id, label)) in undo_rows.into_iter().chain(redo_rows).enumerate().skip(start).take(UNDO_HISTORY_PAGE_SIZE) {
+        // Newest first so the page opened after editing shows the current state.
+        let undo_rows = undo_labels.iter().enumerate().rev().map(|(i, (id, label))| (false, i, *id, label.as_str()));
+        let redo_rows = redo_labels.iter().enumerate().map(|(i, (id, label))| (true, i, *id, label.as_str()));
+        for (redo, stack_index, tx_id, label) in redo_rows.chain(undo_rows).skip(start).take(UNDO_HISTORY_PAGE_SIZE) {
             let command = format!("UndoHistJump_{}_{}_{fingerprint:016x}", if redo { "redo" } else { "undo" }, tx_id);
             let can_jump = !locked;
             let current = !redo && stack_index + 1 == undo_labels.len();
@@ -489,7 +490,7 @@ fn build_undo_history(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &Edito
     tree.add_child(pane, list);
     let nav = kit::row(tree, "UndoHistPaging", 28.0, 6.0, [0.0, 0.0]);
     let prev = kit::text_btn(tree, state, "UndoHistPagePrev", None, "Previous", false, 24.0, page > 0, false, if page > 0 { pk::HI } else { pk::DIM });
-    let status = kit::text_grow(tree, "UndoHistPageStatus", &format!("Page {} / {}  ·  Current after {} undo, before {} redo", page + 1, pages, undo_labels.len(), redo_labels.len()), 11.0, pk::MUTED, FontKind::Mono);
+    let status = kit::text_grow(tree, "UndoHistPageStatus", &format!("Page {} / {}", page + 1, pages), 11.0, pk::MUTED, FontKind::Mono);
     let next = kit::text_btn(tree, state, "UndoHistPageNext", None, "Next", false, 24.0, page + 1 < pages, false, if page + 1 < pages { pk::HI } else { pk::DIM });
     tree.add_child(nav, prev);
     tree.add_child(nav, status);
