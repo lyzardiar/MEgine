@@ -482,4 +482,4 @@ fn scene_leave_keeps_audio_draft_on_cancel_save_failure_and_bad_target() {
     apply("SceneLeaveDiscard", &mut state, &mut app);
     assert!(state.audio.draft.is_none() && !state.scene_dirty);
     assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), 0);
-}diff --git a/crates/me-editor/src/audio_importer_actions.rs b/crates/me-editor/src/audio_importer_actions.rs
+}
