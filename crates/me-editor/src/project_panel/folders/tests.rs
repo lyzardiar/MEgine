@@ -87,12 +87,13 @@ fn project_folders_reuse_visible_layout_and_keep_files_in_the_asset_pane() {
     assert_eq!(hover_name(&end, at[0], at[1]), "ProjDir_449");
     assert!(find_rect(&end, "ProjDir_450").is_none());
     assert!(find_rect(&end, "AssetFold_449").is_none());
-    assert!(
-        end.iter()
-            .filter(|(_, node)| node.name.starts_with("ProjDir_"))
-            .count()
-            < 16
-    );
+    // Labels, icons and spacer children share the row's prefix.
+    let rows: Vec<_> = end.iter()
+        .filter_map(|(_, node)| node.name.strip_prefix("ProjDir_")?.parse::<usize>().ok())
+        .collect();
+    let visible = ((244.0 - 2.0) / ROW_H).floor() as usize;
+    assert_eq!(rows.len(), visible);
+    assert!((450 - visible..450).all(|index| rows.contains(&index)));
 
     state.project_search = "Image_11999".into();
     let results = panel(&state, 800.0, 244.0);
