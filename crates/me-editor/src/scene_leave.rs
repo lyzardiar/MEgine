@@ -29,15 +29,19 @@ pub(crate) enum Action {
 pub(crate) struct Pending {
     action: Action,
     previous: ActiveModal,
-    audio: bool,
+    prompt: Prompt,
     focus: usize,
     error: Option<String>,
     choices: LeaveChoices,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Prompt { Audio, InputActions, Scene }
+
 #[derive(Default)]
 struct LeaveChoices {
     audio_discard: bool,
+    input_actions_discard: bool,
     mixer_resolved: bool,
 }
 
@@ -65,7 +69,11 @@ pub(crate) fn request(action: Action, state: &mut EditorState, app: &mut App, re
 fn request_with_choices(action: Action, choices: LeaveChoices, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
     // Repeated OS close requests must never replace the decision currently on screen.
     if blocking(state) { return; }
-    if matches!(action, Action::Project(_) | Action::Exit) && crate::player_build::wait_before_leave(state) { return; }
+    let leaving_workspace = matches!(action, Action::Project(_) | Action::Exit);
+    if leaving_workspace {
+        state.input_actions.suspend_capture();
+        if crate::player_build::wait_before_leave(state) { return; }
+    }
     // An OS close may arrive while the Project delete confirmation owns the mouse.
     crate::asset_db::trash::cancel(state);
     // The confirmation can take the mouse release away from an active divider drag.
@@ -76,13 +84,14 @@ fn request_with_choices(action: Action, choices: LeaveChoices, state: &mut Edito
     // The importer normally prompts in the Inspector. An external preview or a settings
     // dialog can hide it, so resolve the same draft above the workspace in that case.
     let audio = !choices.audio_discard && state.audio.draft.as_ref().is_some_and(|draft| draft.dirty());
+    let input_actions = leaving_workspace && !choices.input_actions_discard && state.input_actions.panel.borrow().is_dirty();
     let previous = state.active_modal;
-    if !audio && !choices.mixer_resolved && matches!(action, Action::Project(_) | Action::Exit)
+    if !audio && !input_actions && !choices.mixer_resolved && leaving_workspace
         && audio_mixer_actions::request_leave(state, app, MixerLeave::Workspace)
     {
         state.release_game_input();
         state.flush_game_pointer(app);
-        state.pending_scene_leave = Some(Pending { action, previous, audio: false, focus: 2, error: None, choices });
+        state.pending_scene_leave = Some(Pending { action, previous, prompt: Prompt::Scene, focus: 2, error: None, choices });
         return;
     }
     // A deferred Prefab refresh can make a previously clean edit snapshot dirty at Stop.
@@ -90,13 +99,13 @@ fn request_with_choices(action: Action, choices: LeaveChoices, state: &mut Edito
         state.exit_play_mode(app);
     }
     let dirty = if state.is_playing { state.pre_play_dirty } else { state.scene_dirty };
-    if audio || dirty {
+    if audio || input_actions || dirty {
         state.close_menus();
         state.release_game_input();
         state.flush_game_pointer(app);
-        state.pending_scene_leave = Some(Pending {
-            action, previous, audio, focus: 0, error: None, choices,
-        });
+        let prompt = if audio { Prompt::Audio } else if input_actions { Prompt::InputActions } else { Prompt::Scene };
+        let focus = if prompt == Prompt::InputActions { 2 } else { 0 };
+        state.pending_scene_leave = Some(Pending { action, previous, prompt, focus, error: None, choices });
         state.active_modal = ActiveModal::SceneLeave;
     } else {
         proceed(action, state, app, renderer);
@@ -148,7 +157,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
         "SceneLeaveDiscard" => false,
         _ => { state.pending_scene_leave = Some(pending); return; }
     };
-    if pending.audio {
+    if pending.prompt == Prompt::Audio {
         if !save && matches!(pending.action, Action::Project(_) | Action::Exit) {
             pending.choices.audio_discard = true;
         } else if !audio::importer::resolve_dirty(state, app, save) {
@@ -157,6 +166,21 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
             return;
         }
         state.audio.deferred = None;
+        state.active_modal = pending.previous;
+        request_with_choices(pending.action, pending.choices, state, app, renderer);
+        return;
+    }
+    if pending.prompt == Prompt::InputActions {
+        if save {
+            if let Err(error) = state.input_actions.panel.get_mut().save_authoring_draft() {
+                pending.error = Some(error);
+                state.pending_scene_leave = Some(pending);
+                return;
+            }
+        } else {
+            // Navigation may still be cancelled by a later prompt or fail to open the target.
+            pending.choices.input_actions_discard = true;
+        }
         state.active_modal = pending.previous;
         request_with_choices(pending.action, pending.choices, state, app, renderer);
         return;
@@ -218,8 +242,11 @@ pub(crate) fn key(input: EditorKeyInput<'_>, mods: ModifiersState, state: &mut E
 }
 
 pub(crate) fn title(state: &EditorState) -> &'static str {
-    if state.pending_scene_leave.as_ref().is_some_and(|p| p.audio) { "Unsaved Audio Import Settings" }
-    else { "Unsaved Scene Changes" }
+    match state.pending_scene_leave.as_ref().map(|pending| pending.prompt) {
+        Some(Prompt::Audio) => "Unsaved Audio Import Settings",
+        Some(Prompt::InputActions) => "Unsaved Input Actions",
+        _ => "Unsaved Scene Changes",
+    }
 }
 
 pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32) {
@@ -233,11 +260,13 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
         Action::Project(root) => format!("opening project {}", root.display()),
         Action::Exit => "closing the editor".into(),
     };
-    let (name, prompt, labels) = if pending.audio {
-        let name = state.audio.draft.as_ref().map(|draft| draft.path.display().to_string()).unwrap_or_default();
-        (name, format!("Apply settings before {destination}?"), ["Apply", "Discard", "Cancel"])
-    } else {
-        (state.active_scene_name.clone(), format!("Save changes before {destination}?"), ["Save", "Don't Save", "Cancel"])
+    let (name, prompt, labels) = match pending.prompt {
+        Prompt::Audio => {
+            let name = state.audio.draft.as_ref().map(|draft| draft.path.display().to_string()).unwrap_or_default();
+            (name, format!("Apply settings before {destination}?"), ["Apply", "Discard", "Cancel"])
+        }
+        Prompt::InputActions => ("InputActions.ron".into(), format!("Save changes before {destination}?"), ["Save", "Discard", "Cancel"]),
+        Prompt::Scene => (state.active_scene_name.clone(), format!("Save changes before {destination}?"), ["Save", "Don't Save", "Cancel"]),
     };
     let mut line = |id, value: &str, color| {
         let row = kit::row(tree, format!("{id}Row"), 29.0, 0.0, [14.0, 14.0]);
@@ -247,7 +276,7 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
     };
     line("SceneLeaveName", &name, pk::HI);
     line("SceneLeaveMessage", &prompt, pk::TEXT);
-    if state.is_playing { line("SceneLeavePlay", "Save stops Play and writes the edit scene.", pk::TEXT); }
+    if state.is_playing && pending.prompt == Prompt::Scene { line("SceneLeavePlay", "Save stops Play and writes the edit scene.", pk::TEXT); }
     if let Some(error) = &pending.error { line("SceneLeaveError", error, pk::ERR); }
     let row = kit::row(tree, "SceneLeaveChoices", 42.0, 8.0, [14.0, 14.0]);
     for (index, (id, label)) in CHOICES.into_iter().zip(labels).enumerate() {

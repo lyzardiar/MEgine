@@ -551,8 +551,17 @@ fn handle_dock_widget_command(name: &str, state: &mut EditorState, app: &mut App
         return true;
     }
     let palette_was_open = closing && state.dock.is_tab_present("tile_palette");
+    let input_actions = crate::state::input_actions_editor::ID;
+    let input_actions_was_open = closing && state.dock.is_tab_present(input_actions);
+    let input_actions_was_active = closing && state.dock.is_tab_active(input_actions);
     let result = route_dock_widget_command(name, state);
     if palette_was_open && !state.dock.is_tab_present("tile_palette") { state.tile_brush.deactivate("Tile Palette closed"); }
+    if input_actions_was_open && !state.dock.is_tab_present(input_actions)
+        || input_actions_was_active && !state.dock.is_tab_active(input_actions)
+    {
+        state.input_actions.suspend_capture();
+        if state.focus_panel == FocusPanel::InputActions { state.focus_panel = FocusPanel::Hierarchy; }
+    }
     result
 }
 

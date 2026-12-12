@@ -98,6 +98,7 @@ impl EditorInputController {
             if input.repeat && self.fly_keys.contains(&code) { return; }
         }
         if crate::modal_windows::blocks_workspace(state) {
+            state.input_actions.consume_owned_key(&input);
             self.finish_gizmo_drag(state, app, false);
             self.finish_transform_scrub(state, app, false);
             self.cancel_sprite_asset_drag(state);
@@ -127,7 +128,10 @@ impl EditorInputController {
         }
         if self.modifiers.is_empty() && let Some(code) = input.code
             && crate::menu_engine::navigation::key(state, app, code, input.pressed, input.repeat, renderer.as_deref_mut()) { return; }
-        if crate::external_project_ui::key(input, self.modifiers, state, app) { return; }
+        if crate::external_project_ui::key(input, self.modifiers, state, app) {
+            state.input_actions.consume_owned_key(&input);
+            return;
+        }
         let EditorKeyInput { code, pressed, repeat, text } = input;
         if pressed && state.project_split.dragging() {
             if code == Some(KeyCode::Escape) { state.project_split.cancel(); }

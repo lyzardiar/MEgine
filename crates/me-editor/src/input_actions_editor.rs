@@ -56,12 +56,20 @@ impl EditorInputActions {
     }
 
     pub(crate) fn consume_owned_key(&mut self, input: &EditorKeyInput<'_>) -> bool {
-        input.code.is_some_and(|code| if input.pressed { input.repeat && self.keys.contains(&code) } else { self.keys.remove(&code) })
+        let Some(code) = input.code else { return false; };
+        if input.repeat { return self.keys.contains(&code); }
+        // A fresh press means any previous capture of this physical key has ended.
+        let owned = self.keys.remove(&code);
+        !input.pressed && owned
+    }
+
+    pub(crate) fn suspend_capture(&mut self) {
+        self.panel.get_mut().focus_lost();
     }
 
     pub(crate) fn focus_lost(&mut self) {
         self.keys.clear();
-        self.panel.get_mut().focus_lost();
+        self.suspend_capture();
     }
 
     fn layout_for(&self, app: &App, surface: Surface) {
@@ -194,6 +202,11 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, edge:
     let pressed = edge.is_pressed();
     let [x, y] = point;
     let name = hover_name(tree, x, y);
+    if pressed && button == me_platform::MouseButton::Left
+        && (matches!(name.as_str(), "WinCloseBtn" | "DockCtx_Close") || name.starts_with("DockClose_") || name.starts_with("FloatClose_"))
+    {
+        return false;
+    }
     if pressed && button == me_platform::MouseButton::Left && name == "Btn_CancelRebind" && let Some(surface) = hit {
         state.input_actions.layout_for(app, surface);
         if panel::control(&mut state.input_actions.panel.borrow_mut(), &name, Some(button)) {
@@ -267,6 +280,12 @@ fn settings_key(code: KeyCode, shift: bool, state: &mut EditorState, app: &mut A
 pub(crate) fn key(input: &EditorKeyInput<'_>, modifiers: Modifiers, state: &mut EditorState, app: &mut App) -> bool {
     let previously_consumed = state.input_actions.consume_owned_key(input);
     let Some(surface) = active_surface(state) else { return previously_consumed; };
+    if input.pressed && !input.repeat && input.code == Some(KeyCode::F4) && modifiers.alt && !modifiers.ctrl && !modifiers.super_key {
+        state.input_actions.suspend_capture();
+        state.input_actions.keys.insert(KeyCode::F4);
+        state.window_action = Some(crate::state::WindowAction::Close);
+        return true;
+    }
     state.input_actions.layout_for(app, surface);
     let listening = state.input_actions.panel.borrow().is_listening();
     let ctrl = modifiers.ctrl || modifiers.super_key;

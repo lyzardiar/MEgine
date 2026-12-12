@@ -273,22 +273,26 @@ impl InputActionsPanelState {
 
     fn clear_name_edit(&mut self) { self.edit_text = None; self.draft.name_error = None; }
 
-    fn save(&mut self, close: bool) {
-        match self.draft.save() {
-            Ok(()) if close => {
-                self.disk_error = None;
-                self.close_confirm = false;
-                self.commands.push(PanelCommand::Close);
-            }
-            Ok(()) => {
-                self.disk_error = None;
-                self.notify("Saved InputActions.ron", pk::OK, 2.5, None);
-            }
-            Err(error) if self.draft.name_error.is_some() => self.notify(error, pk::ERR, 2.5, None),
+    pub(crate) fn save_authoring_draft(&mut self) -> Result<(), String> {
+        let result = self.draft.save();
+        match &result {
+            Ok(()) => self.disk_error = None,
+            Err(error) if self.draft.name_error.is_some() => self.notify(error.clone(), pk::ERR, 2.5, None),
             Err(error) => {
                 self.feedback = None;
-                self.disk_error = Some(error);
+                self.disk_error = Some(error.clone());
             }
+        }
+        result
+    }
+
+    fn save(&mut self, close: bool) {
+        if self.save_authoring_draft().is_err() { return; }
+        if close {
+            self.close_confirm = false;
+            self.commands.push(PanelCommand::Close);
+        } else {
+            self.notify("Saved InputActions.ron", pk::OK, 2.5, None);
         }
     }
 

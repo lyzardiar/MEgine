@@ -385,6 +385,92 @@ mod tests {
     #[test]
     fn iab_12_keyboard_activation_edges() { run("iab_12", |path| iab_12(path, false)); }
 
+    fn dirty_input_dock(editor: &mut Editor) -> Check {
+        editor.command("Win_InputActions")?;
+        let tree = editor.tree();
+        editor.click(&tree, "Btn_CreateInputActions")?;
+        let tree = editor.tree();
+        select_map(editor, tree, 1, false)?;
+        let tree = editor.tree();
+        editor.click(&tree, "Btn_InputAddAction_1")?;
+        let tree = editor.tree();
+        editor.click(&tree, "Btn_BindSlot_1_0_0")?;
+        let panel = editor.state.input_actions.panel.borrow();
+        require(panel.is_dirty() && panel.is_listening(), "fixture did not create a dirty draft and active capture")
+    }
+
+    #[test]
+    fn closing_input_actions_dock_cancels_capture_and_keeps_draft() {
+        run("input_actions_dock_close", |project| {
+            let mut editor = Editor::new(project)?;
+            dirty_input_dock(&mut editor)?;
+            let tree = editor.tree();
+            let button = tree.iter().find_map(|(_, node)| {
+                let (path, index) = crate::control_actions::parse_dock_tab_id(&node.name, "DockClose_")?;
+                editor.state.dock.get_tab(&path, index).filter(|tab| tab.id == ID).map(|_| node.name.clone())
+            }).ok_or("Input Actions close button missing")?;
+            editor.click(&tree, &button)?;
+            require(!editor.state.dock.is_tab_present(ID), "binding capture swallowed the dock close click")?;
+            require(!editor.state.input_actions.panel.borrow().is_listening(), "closed dock retained a listening capture")?;
+            editor.command("Win_InputActions")?;
+            let tree = editor.tree();
+            require(button_label(&tree, "Btn_BindSlot_1_0_0")? == "Escape" && editor.state.input_actions.panel.borrow().is_dirty(),
+                "dock close changed the existing binding or discarded the shared draft")?;
+            Ok("Input Actions dock close preserves draft and releases capture PASS".into())
+        });
+    }
+
+    #[test]
+    fn workspace_leave_preserves_input_actions_on_conflict_and_later_cancel() {
+        use crate::scene_leave::{self, Action};
+        use crate::state::WindowAction;
+        run("input_actions_workspace_leave", |project| {
+            let mut editor = Editor::new(project)?;
+            dirty_input_dock(&mut editor)?;
+            let original = fs::read(&editor.path).map_err(|err| err.to_string())?;
+            scene_leave::request(Action::Exit, &mut editor.state, &mut editor.app, None);
+            require(scene_leave::title(&editor.state) == "Unsaved Input Actions" && !editor.state.input_actions.panel.borrow().is_listening(),
+                "close missed the Input Actions prompt or failed to end binding capture")?;
+            editor.key(KeyCode::Enter, ModifiersState::empty());
+            require(editor.state.window_action.is_none() && editor.state.input_actions.panel.borrow().is_dirty(), "default Cancel lost the Input Actions draft")?;
+
+            fs::write(&editor.path, b"external bytes").map_err(|err| err.to_string())?;
+            scene_leave::request(Action::Exit, &mut editor.state, &mut editor.app, None);
+            editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+            require(scene_leave::title(&editor.state) == "Unsaved Input Actions" && editor.state.window_action.is_none(), "failed save escaped the leave dialog")?;
+            require(editor.state.input_actions.panel.borrow().is_dirty() && fs::read(&editor.path).map_err(|err| err.to_string())? == b"external bytes",
+                "failed save overwrote the external revision or cleared the draft")?;
+            editor.command("SceneLeaveCancel")?;
+
+            editor.command("CreateEmptyBtn")?;
+            let scene_before = editor.scene();
+            scene_leave::request(Action::Project(project.join("AnotherProject")), &mut editor.state, &mut editor.app, None);
+            require(scene_leave::title(&editor.state) == "Unsaved Input Actions", "project switch missed the Input Actions prompt")?;
+            editor.command("SceneLeaveDiscard")?;
+            require(scene_leave::title(&editor.state) == "Unsaved Scene Changes", "Input Actions discard did not advance to the scene prompt")?;
+            let previous_path = editor.state.active_scene_path.take();
+            let blocker = project.join("blocked");
+            fs::write(&blocker, b"keep").map_err(|err| err.to_string())?;
+            editor.state.active_scene_path = Some(blocker.join("Draft.mscene.ron"));
+            editor.command("SceneLeaveSave")?;
+            require(editor.state.active_modal == ActiveModal::SceneLeave && editor.state.input_actions.panel.borrow().is_dirty()
+                && fs::read(&editor.path).map_err(|err| err.to_string())? == b"external bytes", "a later scene save failure lost the discarded draft or changed its external file")?;
+            editor.state.active_scene_path = previous_path;
+            editor.command("SceneLeaveCancel")?;
+            require(editor.state.input_actions.panel.borrow().is_dirty() && editor.scene() == scene_before,
+                "later cancellation lost the Input Actions draft or changed scene history")?;
+
+            fs::write(&editor.path, original).map_err(|err| err.to_string())?;
+            scene_leave::request(Action::Exit, &mut editor.state, &mut editor.app, None);
+            editor.command("SceneLeaveSave")?;
+            require(!editor.state.input_actions.panel.borrow().is_dirty() && editor.asset()?.maps[1].actions.len() == 3,
+                "explicit Save did not persist the Input Actions draft")?;
+            editor.command("SceneLeaveDiscard")?;
+            require(editor.state.window_action == Some(WindowAction::CloseConfirmed), "the confirmed close did not reach the runner")?;
+            Ok("Input Actions conflict, later cancel and guarded Save PASS".into())
+        });
+    }
+
     #[test]
     fn input_actions_external_changes_require_explicit_reload() {
         run("input_actions_external_changes", |project| {
