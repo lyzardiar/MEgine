@@ -158,8 +158,6 @@ impl PreparedMap {
 }
 
 fn publish(state: &EditorState, name: &str, text: &str) -> std::io::Result<PathBuf> {
-    use std::io::{Error, ErrorKind};
-
     let device = name.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
     if name.is_empty() || name.starts_with('.') || name.trim() != name || name.ends_with('.')
         || name.chars().any(|c| c.is_control() || "/\\:<>\"|?*".contains(c))
@@ -169,19 +167,7 @@ fn publish(state: &EditorState, name: &str, text: &str) -> std::io::Result<PathB
     {
         return Err(std::io::Error::other("Rename the object to a valid file name without paths or reserved characters"));
     }
-    // Pin every parent before creating its child. Do not follow a mounted link or junction.
-    let relative = state.assets_root.strip_prefix(&state.project_root).map_err(Error::other)?.join("Materials");
-    let mut folder = state.project_root.clone();
-    let mut pins = vec![me_project::pin_plain_directory(&folder)?];
-    for part in me_project::relative_path(&relative).map_err(Error::other)?.iter() {
-        folder.push(part);
-        match std::fs::create_dir(&folder) {
-            Ok(()) => {}
-            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error),
-        }
-        pins.push(me_project::pin_plain_directory(&folder)?);
-    }
+    let folder = super::creation::export_folder(state, "Materials")?;
     super::creation::template(state, &folder, name, "mat.ron", text)
 }
 

@@ -82,6 +82,21 @@ enum Model {
     Standard,
 }
 
+// A snapshot only records the factors here. Never open its referenced textures in a thumbnail job.
+#[derive(serde::Deserialize)]
+struct SnapshotRenderState {
+    #[serde(default)]
+    schema_version: u32,
+    #[serde(default)]
+    details: Option<SnapshotDetails>,
+}
+
+#[derive(serde::Deserialize)]
+struct SnapshotDetails {
+    transparent: bool,
+    alpha_cutoff: f32,
+}
+
 struct Surface {
     model: Model,
     base: Vec3,
@@ -95,7 +110,27 @@ fn parse(format: Format, text: &str) -> Option<Surface> {
     let ron = ron::Options::default().with_recursion_limit(16);
     let data: Factors = match format {
         Format::Json => serde_json::from_str(text).ok()?,
-        Format::EditorRon => ron.from_str(text).ok()?,
+        Format::EditorRon => {
+            let mut factors: Factors = ron.from_str(text).ok()?;
+            let snapshot: SnapshotRenderState = ron.from_str(text).ok()?;
+            match (snapshot.schema_version, snapshot.details) {
+                (0, None) => {}
+                (1, Some(details)) => {
+                    if !details.alpha_cutoff.is_finite()
+                        || (details.alpha_cutoff > 0.001 && factors.base_color[3] < details.alpha_cutoff)
+                    {
+                        return None;
+                    }
+                    if details.transparent {
+                        factors.surface = "blend".into();
+                    } else {
+                        factors.base_color[3] = 1.0;
+                    }
+                }
+                _ => return None,
+            }
+            factors
+        }
         Format::AssetRon => {
             let m: MaterialAsset = ron.from_str(text).ok()?;
             Factors {
@@ -298,6 +333,18 @@ mod tests {
         assert!((143..=145).contains(&pixel[0]));
         assert!((82..=84).contains(&pixel[1]));
         assert_eq!(pixel[3], 64);
+    }
+
+    #[test]
+    fn snapshot_preview_obeys_blending_and_alpha_cutoff() {
+        let decode = |transparent: bool, cutoff: f32| {
+            let text = format!("(schema_version:1,details:Some((transparent:{transparent},alpha_cutoff:{cutoff},albedo:None)),base_color:(1.0,0.2,0.0,0.25),metallic:0.2,roughness:0.8)");
+            parse(Format::EditorRon, &text)
+        };
+        assert_eq!(decode(false, 0.0).unwrap().opacity, 1.0);
+        assert_eq!(decode(true, 0.0).unwrap().opacity, 0.25);
+        assert!(decode(true, 0.5).is_none());
+        assert!(decode(false, 0.5).is_none());
     }
 
     #[test]
