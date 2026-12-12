@@ -228,7 +228,7 @@ impl<'a> Probe<'a> {
     }
 
     fn drag_weight(&mut self) -> Result<(), String> {
-        let tree = self.tree();
+        let tree = self.reveal_sidebar(SLIDER)?;
         let slider = workspace::find_rect(&tree, SLIDER).ok_or("AOL-U03 missing weight slider")?;
         let x = |weight| slider.x + slider.width * weight;
         let y = slider.y + slider.height * 0.5;
@@ -250,14 +250,51 @@ impl<'a> Probe<'a> {
         require(self.graph()?.override_layer_2d.as_ref().is_some_and(|layer| layer.weight == current), "AOL-U03 Redo restores drag result")
     }
 
+    fn tab_layers(&mut self) -> Result<(), String> {
+        self.click("AnimTab_Layers")?;
+        let mut stops = vec!["AnimTab_Params", "AnimTab_Layers"];
+        if self.capture.size[0] == 200 { stops.push("AnimLayerGraph"); }
+        stops.extend([BASE, OVERRIDE, WEIGHT, SLIDER, "AnimLayerRemove", preview::START]);
+        stops.extend(["Field_AnimLayerStateName", "Slot_AnimStateMotion2D", "AnimStateLoopToggle", "AnimBeginTransBtn", "AnimSetDefaultBtn", "AnimDelStateBtn"]);
+        let depth = self.history()?;
+        self.key(KeyCode::Tab, ModifiersState::SHIFT);
+        require(self.focus() == Some(stops[0]), "AOL-U01 Shift+Tab from Layers must reach Parameters")?;
+        let forward = stops[1..].iter().chain(&stops[..1]).map(|&name| (name, ModifiersState::empty(), "forward"));
+        let reverse = stops.iter().rev().map(|&name| (name, ModifiersState::SHIFT, "reverse"));
+        for (name, mods, direction) in forward.chain(reverse) {
+            self.tree();
+            self.key(KeyCode::Tab, mods);
+            require(self.focus() == Some(name), format!("AOL-U01 Tab expected {name}, got {:?}", self.focus()))?;
+            let tree = self.tree();
+            let rect = workspace::find_rect(&tree, name).ok_or_else(|| format!("AOL-U01 focused control missing: {name}"))?;
+            let region = if name.starts_with("AnimTab_") { "AnimatorBar" } else { "AnimatorSidebar" };
+            let view = workspace::find_rect(&tree, region).ok_or_else(|| format!("AOL-U01 missing {region}"))?;
+            require(rect.y >= view.y - 0.02 && rect.y + rect.height <= view.y + view.height + 0.02, format!("AOL-U01 focused control clipped: {name}"))?;
+            self.frame(&format!("tab-{direction}-{name}"), tree)?;
+        }
+        require(self.history()? == depth && self.state.animator2d.layer.override_selected, "AOL-U01 Tab traversal changed the selected layer or history")
+    }
+
     fn author(&mut self) -> Result<(), String> {
         let base = self.graph()?.clone();
         let path = self.state.project_root.join(LEGACY_CONTROLLER);
         let original = fs::read(&path).map_err(|error| error.to_string())?;
         self.click_sidebar("AnimLayerBase")?;
         self.key(KeyCode::Delete, ModifiersState::empty());
-        let tree = self.tree();
-        require(super::labels(&tree).contains(&"Weight 1") && workspace::find_rect(&tree, "AnimLayerRemove").is_none() && self.history()? == (0, 0), "AOL-U02 base layer protection")?;
+        let tree = self.reveal_sidebar(BASE)?;
+        let row = workspace::find_rect(&tree, BASE).ok_or("AOL-U02 missing base row")?;
+        self.input.handle_cursor_moved(row.x + row.width * 0.5, row.y + row.height * 0.5, Some(&tree), &mut self.state, &mut self.app);
+        for action in [ElementState::Pressed, ElementState::Released] {
+            self.input.handle_mouse_button(MouseButton::Right, action, &tree, &mut self.state, &mut self.app, None);
+        }
+        require(self.state.open_menu == crate::state::OpenMenu::None, "AOL-U02 base row opened a context menu")?;
+        let menu = crate::context_menus::build_animator_context_menu(&self.state);
+        require(menu.iter().all(|entry| match entry {
+            crate::menu_engine::MenuEntry::Item { id, .. } | crate::menu_engine::MenuEntry::Submenu { id, .. } => !id.starts_with("AnimLayer"),
+            crate::menu_engine::MenuEntry::Separator => true,
+        }), "AOL-U02 base graph menu exposed a layer command")?;
+        require(super::labels(&tree).contains(&"Weight 1") && workspace::find_rect(&tree, "AnimLayerRemove").is_none()
+            && self.graph()?.states == base.states && self.graph()?.transitions == base.transitions && self.history()? == (0, 0), "AOL-U02 base layer protection")?;
         self.frame("base-protected", tree)?;
         self.click_sidebar("AnimLayerAdd")?;
         require(self.graph()?.override_layer_2d.as_ref().is_some_and(|layer| layer.states.is_empty() && layer.default_state.is_empty() && layer.weight == 0.0)
@@ -327,8 +364,16 @@ impl<'a> Probe<'a> {
         self.key(KeyCode::ArrowUp, ModifiersState::empty());
         require(self.focus() == Some(BASE), "AOL-U01 ArrowUp focuses base layer")?;
         self.layer_name_tip(BASE, "Base Layer", "focus")?;
+        self.tree();
+        self.key(KeyCode::Enter, ModifiersState::empty());
+        require(!self.state.animator2d.layer.override_selected && self.history()? == (7, 0), "AOL-U01 Enter selects Base without a transaction")?;
+        self.frame("layer-keyboard-base", self.tree())?;
         self.key(KeyCode::ArrowDown, ModifiersState::empty());
-        if self.capture.size[0] == 409 { self.drag_weight()?; }
+        self.key(KeyCode::Space, ModifiersState::empty());
+        require(self.state.animator2d.layer.override_selected && self.history()? == (7, 0), "AOL-U01 Space selects Override without a transaction")?;
+        self.frame("layer-keyboard-override", self.tree())?;
+        self.tab_layers()?;
+        self.drag_weight()?;
         self.graph_isolation(&base)?;
         self.weight(WEIGHT, "abc")?;
         self.click("AnimTab_Params")?;

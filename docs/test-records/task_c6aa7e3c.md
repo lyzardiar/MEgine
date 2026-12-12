@@ -29,5 +29,11 @@ python scripts/verify-animator-override-layer.py --prepare "$run/project"
 
 - 候选清单 SHA-256 `c067bde3297822d26e6ca2f32818cd34e53ad074b441e7741547e74fb4c77ddf`，Editor SHA-256 `bc68b728d7421c9b7ef38a56a49218211f3380d23d83b357d162a0f367b82df7`。两项与 QA 记录一致。
 - 本次退出码、日志、106 张离屏帧及逐帧状态保存在共享仓库 `G:/work/github/MEgine/tmp/docs-artifacts/task_c6aa7e3c/d7b2d47/`。每档 `verdict.json` 包含层、焦点、历史、脏标、Save 命中及运行态读数。视觉抽检使用 `frames/200/weight-rejected.png` 和 `frames/200/remove-confirmation.png`，均为 200×180 px。
-- 200／381／409 px 的 `verdict.json` SHA-256 依次为 `dd19a32254af159b9db7e88796193a6cd4b6a83c0a1747699743c9b3fba416b6`、`0862f1d804a1de40f787d1a34b0a2b8a0b376bfd1e66fc915a8ae13590f4ab5`、`b3018bbcd1bd944a4d80aa24a938d858df1aee4fbdd92bce98eb3a040e1b419`。
+- 200／381／409 px 的 `verdict.json` SHA-256 依次为 `dd19a32254af159b9db7e88796193a6cd4b6a83c0a1747699743c9b3fba416b6`、`0862f1d804a1de640f787d1a34b0a2b8a0b376bfd1e66fc915a8ae13590f4ab5`、`b3018bbcd1bd944a4d80aa24a938d858df1aee4f4bdd92bce98eb3a040e1b419`。返工时从原始文件重算，补齐后两项各漏记的一位。
 - QA 旧档轨迹位于共享 `tmp/docs-artifacts/task_f1ad6e6e/d7b2d47/runtime/`。参照 `docs/designs/animator-override-layer-ue.md`、`docs/test-records/task_f1ad6e6e.md` 和 `crates/me-editor/src/headless_animator_blend_tree_1d/sidebar/override_layer.rs` 核对覆盖范围。待复验范围为 U01 整改与表中未覆盖操作。
+
+## 返工复验
+
+- 保留 `7cdcd0450fe2cda3190ef7d5fb7892804b097a10` 的通过项及原始产物。`74138ff` 已包含修复 `284a90f393b9332613b61fc4f723a388f0ba5bb3`。原始冻结候选 `d7b2d47` 早于该修复。
+- 复核 `task_a58684fd` 的 Debug 回执及逐档 `verdict.json`。视觉抽检 `frames/409/weight-rejected.png`（228 px 侧栏）和 `frames/200/weight-rejected.png`（200 px 侧栏），两条层名、错误和输入焦点均可读。回执另记录两档各四次强制截断后的悬停／焦点全文提示通过。证据根目录为 `G:/work/github/MEgine/tmp/docs-artifacts/task_a58684fd/`。
+- 补验入口仍为 `--verify-animator-override-layer-authoring`。在 `crates/me-editor/src/headless_animator_blend_tree_1d/sidebar/override_layer.rs` 增加层页签往返 Tab、基础层右键与图菜单检查，并对实际 200 px 侧栏拖动权重，检查松开前的事务数、松开提交及 Undo／Redo。
