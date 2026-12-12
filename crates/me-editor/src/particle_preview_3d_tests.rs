@@ -234,3 +234,28 @@ fn p3d_preview_narrow_controls_hit_and_camera_navigation_keeps_clock() {
     let scroll_content = find_named_rect(&tree, "ParticlePreview::Content").unwrap();
     assert!(scroll_content.y < content.y);
 }
+
+#[test]
+fn locked_dual_emitter_owns_the_scene_preview_until_unlock() {
+    let (mut state, mut app, owner, now) = world(true);
+    let other = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY, ParticleSystem2D::default())).id();
+    state.inspector_locked = true;
+    state.locked_entity = Some(owner);
+    assert!(select_kind(&mut state, &app, owner, PreviewKind::ThreeD));
+    sync(&mut state, &mut app, now);
+    button(&mut state, &mut app, Control::Step, 259.0);
+    state.select_entity(Some(other), &app);
+    sync(&mut state, &mut app, now);
+    assert_eq!(state.particle_preview.frame(), 1);
+    assert!(scene_simulation_3d(&state, &app, 0).is_some());
+    assert!(scene_batches(&state, &app, 0).next().is_none());
+
+    assert!(select_kind(&mut state, &app, owner, PreviewKind::TwoD));
+    sync(&mut state, &mut app, now);
+    button(&mut state, &mut app, Control::Step, 259.0);
+    assert_eq!(scene_quads(&state, &app, 0).unwrap().entity, owner);
+    assert!(scene_simulation_3d(&state, &app, 0).is_none());
+    assert!(crate::control_actions::handle_unity_command("InspLockBtn", &mut state, &mut app, None));
+    sync(&mut state, &mut app, now);
+    assert_eq!(state.particle_preview.target.as_ref().unwrap().entity, other);
+}

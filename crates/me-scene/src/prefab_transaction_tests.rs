@@ -376,3 +376,50 @@ fn prefab_grid_layout_and_invalid_size_repair_track_and_undo() {
     log.redo(&mut world).unwrap();
     assert_eq!(world.get::<Grid2D>(grid).unwrap().cell_size, [1.0, 0.5]);
 }
+
+#[test]
+fn trail_instance_field_add_and_remove_survive_source_refresh_and_scene_reload() {
+    use crate::transaction::TrailEdit;
+    use me_render::TrailRenderer2D;
+    let source = crate::PrefabSourceRef { guid: None, path: "assets/Trail.prefab.ron".into() };
+    let mut prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Trails".into(), entities: vec![
+        record(10, "Edited trail", "trail_renderer_2d: Some(())"),
+        record(11, "Added trail", "parent_id: Some(10), sibling_index: 0"),
+        record(12, "Removed trail", "parent_id: Some(10), sibling_index: 1, trail_renderer_2d: Some(())"),
+    ] };
+    let mut world = World::new();
+    let owners = crate::instantiate_linked_prefab(&mut world, &prefab, source.clone(), Vec3::ZERO).unwrap();
+    let peers = crate::instantiate_linked_prefab(&mut world, &prefab, source.clone(), Vec3::X).unwrap();
+    let [edited, added, removed] = [owners[0], owners[1], owners[2]];
+    let mut log = TransactionLog::default();
+    let op = |entity: Entity, edit| SceneOp::EditTrail2D { entity_bits: entity.to_bits(), edit };
+    let mut changed = world.get::<TrailRenderer2D>(edited).unwrap().clone();
+    changed.head_width = 4.0;
+    one(&mut log, &mut world, op(edited, TrailEdit::Replace(Box::new(changed))));
+    assert_eq!(keys(&world, edited), &BTreeSet::from(["trail_renderer_2d.head_width".into()]));
+    one(&mut log, &mut world, op(added, TrailEdit::Attach));
+    one(&mut log, &mut world, op(removed, TrailEdit::Remove));
+    assert!(keys(&world, added).contains("trail_renderer_2d") && keys(&world, removed).contains("trail_renderer_2d"));
+    log.undo(&mut world).unwrap();
+    assert!(keys(&world, removed).is_empty() && world.get::<TrailRenderer2D>(removed).is_some());
+    log.redo(&mut world).unwrap();
+
+    let saved = crate::capture_scene_document(&mut world, "Trail scene");
+    let ids = [edited, added, removed, peers[0]].map(|entity| crate::scene_record_id(&world, entity).unwrap());
+    let mut document = ron::from_str(&ron::to_string(&saved).unwrap()).unwrap();
+    let mut registry = world.remove_resource::<crate::PrefabSourceRegistry>().unwrap();
+    let source_state = registry.get(&source).unwrap().state.clone();
+    let defaults = prefab.entities[0].trail_renderer_2d.as_mut().unwrap();
+    defaults.tail_width = 2.0;
+    defaults.head_width = 3.0;
+    registry.remember(source, source_state, prefab);
+    crate::prefab_diff::reconcile_scene_prefabs(&mut document, &mut registry).unwrap();
+    let mut reopened = World::new();
+    let entities = crate::format::try_restore_scene_snapshot(&mut reopened, &document).unwrap();
+    let [edited, added, removed, peer] = ids.map(|id| entities[&id]);
+    let edited_value = reopened.get::<TrailRenderer2D>(edited).unwrap();
+    assert_eq!((edited_value.head_width, edited_value.tail_width), (4.0, 2.0));
+    assert!(reopened.get::<TrailRenderer2D>(added).is_some() && reopened.get::<TrailRenderer2D>(removed).is_none());
+    assert_eq!(reopened.get::<TrailRenderer2D>(peer).unwrap().head_width, 3.0);
+    assert!(keys(&reopened, edited).contains("trail_renderer_2d.head_width") && keys(&reopened, peer).is_empty());
+}

@@ -491,7 +491,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
         | SceneOp::RemoveSortingGroup { entity_bits } | SceneOp::ReorderSibling { entity_bits, .. }
         | SceneOp::WrapWithSpawnedParent { entity_bits, .. }
         | SceneOp::ReparentEntity { entity_bits, .. } | SceneOp::SetParent { entity_bits, .. } | SceneOp::SetMeshMaterial { entity_bits, .. } | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::EditParticle2D { entity_bits, .. }
-        | SceneOp::SetParticle3D { entity_bits, .. } | SceneOp::SetNavMeshLink3D { entity_bits, .. } | SceneOp::SetNavMeshSurface3D { entity_bits, .. }
+        | SceneOp::EditTrail2D { entity_bits, .. } | SceneOp::SetParticle3D { entity_bits, .. } | SceneOp::SetNavMeshLink3D { entity_bits, .. } | SceneOp::SetNavMeshSurface3D { entity_bits, .. }
         | SceneOp::SetTimelinePlayer { entity_bits, .. } | SceneOp::SetAnimatorController { entity_bits, .. }
         | SceneOp::SetAnimatorMotion3D { entity_bits, .. }
         | SceneOp::AddSpriteShape2D { entity_bits } | SceneOp::UpdateSpriteShape2D { entity_bits, .. } | SceneOp::RemoveSpriteShape2D { entity_bits }

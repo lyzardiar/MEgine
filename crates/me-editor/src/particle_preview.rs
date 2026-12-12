@@ -186,6 +186,18 @@ impl ParticlePreview {
         *self = Self { generation: self.generation.wrapping_add(1), ..Self::default() };
     }
 
+    pub(crate) fn begin_collision_preview(&mut self) -> Self {
+        let scratch = Self { kinds: self.kinds.clone(), ..Self::default() };
+        std::mem::replace(self, scratch)
+    }
+
+    pub(crate) fn restore_collision_preview(&mut self, mut original: Self, entity: Entity) {
+        if self.kinds.get(&entity) == Some(&PreviewKind::ThreeD) { return; }
+        original.kinds = std::mem::take(&mut self.kinds);
+        *self = original;
+        self.reset_clock();
+    }
+
     pub(crate) fn reset_session(&mut self) {
         let kinds = std::mem::take(&mut self.kinds);
         self.reset();

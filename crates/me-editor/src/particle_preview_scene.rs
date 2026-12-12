@@ -143,7 +143,7 @@ pub(crate) fn select_kind(state: &mut EditorState, app: &App, entity: Entity, ki
         PreviewKind::ThreeD => app.world.get::<ParticleSystem3D>(entity).is_some(),
     };
     if state.is_playing || !exists { return false; }
-    if state.selected == Some(entity) && selected_kind(state, app, entity) != Some(kind) {
+    if state.inspected_entity() == Some(entity) && selected_kind(state, app, entity) != Some(kind) {
         state.particle_preview.reset_session();
     }
     state.particle_preview.kinds.insert(entity, kind);
@@ -154,8 +154,12 @@ pub(crate) fn sync(state: &mut EditorState, app: &mut App, now: Instant) {
     if state.is_playing { return; }
     let time = app.world.resource::<Time>();
     let (dt, max_steps) = (time.fixed_step_seconds(), time.max_fixed_substeps);
-    let collision_draft = crate::inspector_particle_2d::collision::preview_override(state);
-    let current = state.selected.and_then(|entity| {
+    let owner = state.inspected_entity();
+    let collision_draft = owner.and_then(|entity| {
+        let config = app.world.get::<ParticleSystem2D>(entity)?;
+        crate::inspector_particle_2d::collision::preview_override(state, entity, config.collision)
+    });
+    let current = owner.and_then(|entity| {
         let kind = selected_kind(state, app, entity)?;
         let name = app.world.get::<SceneName>(entity).map_or("Emitter", |name| name.0.as_str());
         let transform = app.world.get::<WorldTransform>(entity);
@@ -207,7 +211,7 @@ pub(crate) fn sync(state: &mut EditorState, app: &mut App, now: Instant) {
             }
         }
         None => {
-            if let Some(entity) = state.selected { preview.kinds.remove(&entity); }
+            if let Some(entity) = owner { preview.kinds.remove(&entity); }
             preview.replace_target(None);
         }
     }
@@ -244,7 +248,7 @@ pub(crate) fn scene_simulation_3d<'a>(state: &'a EditorState, app: &App, view_id
     let preview = &state.particle_preview;
     let target = preview.playable_target()?;
     if view_id != 0 || state.is_playing || state.tools.frame_dbg.frozen(0) || !state.dock.is_tab_active("scene_view")
-        || Some(target.entity) != state.selected || state.hidden_entities.contains(&target.entity.to_bits())
+        || Some(target.entity) != state.inspected_entity() || state.hidden_entities.contains(&target.entity.to_bits())
         || selected_kind(state, app, target.entity) != Some(PreviewKind::ThreeD) { return None; }
     preview.completed.as_ref()?.simulation.three_d()
 }
@@ -267,13 +271,13 @@ impl SceneQuads<'_> {
 }
 
 pub(crate) fn scene_quads<'a>(state: &'a EditorState, app: &'a App, view_id: u32) -> Option<SceneQuads<'a>> {
-    scene_batches(state, app, view_id).find(|draw| Some(draw.entity) == state.selected)
+    scene_batches(state, app, view_id).find(|draw| Some(draw.entity) == state.inspected_entity())
 }
 
 pub(crate) fn scene_batches<'a>(state: &'a EditorState, app: &'a App, view_id: u32) -> impl Iterator<Item = SceneQuads<'a>> {
     let preview = &state.particle_preview;
     let target = preview.playable_target().filter(|target| view_id == 0 && !state.is_playing && !state.tools.frame_dbg.frozen(0)
-        && Some(target.entity) == state.selected && !state.hidden_entities.contains(&target.entity.to_bits()));
+        && Some(target.entity) == state.inspected_entity() && !state.hidden_entities.contains(&target.entity.to_bits()));
     target.into_iter().filter_map(|target| Some((target, target.config.two_d()?))).flat_map(|(target, config)| {
         let parent = std::iter::once((target.entity, input(target, config)));
         parent.chain(target.references.iter().enumerate().filter_map(|(index, reference)| reference.input(index, target.entity)))

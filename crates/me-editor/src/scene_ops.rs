@@ -158,7 +158,7 @@ impl EditorState {
         self.pre_play_insp_scroll = self.insp_scroll;
         self.release_game_input();
         self.game_input.pointer.clear();
-        self.particle_preview.reset_3d_context(app, self.selected);
+        self.particle_preview.reset_3d_context(app, self.inspected_entity());
         self.particle_preview.suspend();
         me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);
         app.world.resource_mut::<Time>().reset();
@@ -411,7 +411,7 @@ impl EditorState {
         };
         if let Some(ref label) = res {
             self.scene_dirty = true;
-            self.particle_preview.reset_3d_context(app, self.selected);
+            self.particle_preview.reset_3d_context(app, self.inspected_entity());
             self.sync_after_scene_edit(app);
             crate::inspector_2d::adaptive::after_history(self, app);
             effectors.update_focus(self, app, label, false);
@@ -435,7 +435,7 @@ impl EditorState {
         let res = self.prefab_history_result(result, "Redo");
         if let Some(ref label) = res {
             self.scene_dirty = true;
-            self.particle_preview.reset_3d_context(app, self.selected);
+            self.particle_preview.reset_3d_context(app, self.inspected_entity());
             self.sync_after_scene_edit(app);
             crate::inspector_2d::adaptive::after_history(self, app);
             effectors.update_focus(self, app, label, true);

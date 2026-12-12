@@ -172,6 +172,12 @@ pub fn handle_inspector_command(
     match name {
         "InspLockBtn" => {
             crate::inspector_2d::adaptive::cancel(state);
+            if state.inspected_entity() != state.selected {
+                crate::inspector_particle_2d::on_selection(state);
+                crate::inspector_particle_3d::discard(state);
+                state.particle_preview.reset_3d_context(app, state.inspected_entity());
+                state.particle_preview.reset_3d_context(app, state.selected);
+            }
             state.inspector_locked = !state.inspector_locked;
             state.locked_entity = if state.inspector_locked { state.selected } else { None };
             return true;

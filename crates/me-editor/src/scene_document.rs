@@ -39,8 +39,12 @@ impl EditorState {
             self.nav.link.direction = None;
             self.nav.link.error = None;
             crate::inspector_panel::line_renderer_2d::reset(self);
-            self.particle_preview.reset_3d_context(app, self.selected);
-            self.particle_preview.reset_3d_context(app, entity);
+            if !self.inspector_locked || self.locked_entity.is_none() {
+                crate::inspector_particle_2d::on_selection(self);
+                crate::inspector_particle_3d::discard(self);
+                self.particle_preview.reset_3d_context(app, self.selected);
+                self.particle_preview.reset_3d_context(app, entity);
+            }
             self.skin2d.brush.cancel();
             self.clear_lod_scene_preview();
             self.composite_scene.clear_authored_source();
@@ -50,8 +54,6 @@ impl EditorState {
             crate::polygon_vertices::close(self);
             crate::inspector_image_fill::gradient::cancel(self);
             crate::inspector_graphic_effects::cancel(self);
-            crate::inspector_particle_2d::on_selection(self);
-            crate::inspector_particle_3d::discard(self);
             self.lod_inspector.cancel();
             crate::lighting_2d_input::clear_selection(self);
         }

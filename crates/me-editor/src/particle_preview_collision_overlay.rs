@@ -10,7 +10,7 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, [wi
     let preview = &state.particle_preview;
     if !state.scene_is_2d || state.is_playing || !preview.input.contacts || state.tools.frame_dbg.frozen(0) { return; }
     let Some(target) = preview.playable_target().filter(|target| target.config.two_d().is_some_and(|config| config.collision.enabled)
-        && Some(target.entity) == state.selected && !state.hidden_entities.contains(&target.entity.to_bits())) else { return; };
+        && Some(target.entity) == state.inspected_entity() && !state.hidden_entities.contains(&target.entity.to_bits())) else { return; };
     let Some(frame) = &preview.completed else { return; };
     let viewport = UiRect { x: 0.0, y: 0.0, width, height };
     let camera = state.build_scene_camera(width / height.max(1.0));

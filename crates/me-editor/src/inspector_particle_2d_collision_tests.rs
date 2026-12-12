@@ -112,3 +112,37 @@ fn collision_controls_follow_inspector_width_and_keep_separate_hits() {
         }
     }
 }
+
+#[test]
+fn collision_drag_belongs_to_locked_emitter_and_commits_only_its_field() {
+    let mut editor = Editor::new();
+    let mut config = ParticleSystem2D::default();
+    config.collision.enabled = true;
+    let owner = editor.attach_fixture(config.clone());
+    config.collision.collides_with = 0x8000_0000;
+    let other = editor.app.world.spawn((me_ecs::LocalTransform::IDENTITY, config.clone())).id();
+    editor.state.inspector_locked = true;
+    editor.state.locked_entity = Some(owner);
+    editor.state.select_entity(Some(other), &editor.app);
+    editor.state.particle_inspector.folds = FOLDS.map(|group| matches!(group, "Component" | "Collision"));
+    let tree = editor.tree();
+    let id = "Particle2DSlider_collision.restitution";
+    let rect = find_rect(&tree, id).unwrap();
+    let x = rect.x + rect.width * 0.75;
+    assert!(collision::begin_drag(&mut editor.state, &mut editor.app, &tree, id, x));
+    assert!(collision::preview_override(&editor.state, other, config.collision).is_none());
+    let preview = collision::preview_override(&editor.state, owner, editor.settings().collision).unwrap();
+    assert!((preview.restitution - 0.75).abs() < 0.001);
+    editor.app.world.get_mut::<ParticleSystem2D>(owner).unwrap().collision.collides_with = 4;
+    assert!(collision::end_drag(&mut editor.state, &mut editor.app, false));
+    assert_eq!(editor.settings().collision.collides_with, 4);
+    assert!((editor.settings().collision.restitution - 0.75).abs() < 0.001);
+    assert_eq!(editor.history(), (1, 0));
+
+    assert!(collision::begin_drag(&mut editor.state, &mut editor.app, &tree, id, rect.x));
+    editor.state.inspector_locked = false;
+    assert!(collision::preview_override(&editor.state, owner, preview).is_none());
+    assert!(collision::end_drag(&mut editor.state, &mut editor.app, false));
+    assert_eq!(editor.app.world.get::<ParticleSystem2D>(other), Some(&config));
+    assert_eq!(editor.history(), (1, 0));
+}

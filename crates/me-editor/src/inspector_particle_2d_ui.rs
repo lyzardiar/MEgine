@@ -114,7 +114,7 @@ pub(super) struct Form<'a> {
     pub(super) tree: &'a mut UiTree,
     pub(super) app: &'a App,
     pub(super) state: &'a EditorState,
-    entity: Entity,
+    pub(super) entity: Entity,
     pub(super) body: UiNodeId,
     pub(super) width: f32,
     pub(super) inner: f32,

@@ -3,6 +3,7 @@
 use super::{change, editable, fields, settings, ui::{self, Form}};
 use crate::{kit, state::EditorState, theme_ext::pk, workspace::find_rect};
 use me_app::App;
+use me_ecs::Entity;
 use me_ui::{FontKind, UiRect, UiStyle, UiTree, WidgetKind};
 use me_vfx::{ParticleCollision2D, ParticleSystem2D};
 
@@ -25,18 +26,18 @@ pub(super) struct State {
 }
 
 struct Drag {
+    owner: Entity,
     field: usize,
     rect: UiRect,
-    collision: ParticleCollision2D,
-    original: crate::particle_preview::ParticlePreview,
+    value: f32,
+    original: Option<crate::particle_preview::ParticlePreview>,
 }
 
-pub(super) fn draft(state: &EditorState) -> Option<ParticleCollision2D> {
-    state.particle_inspector.collision.drag.as_ref().map(|drag| drag.collision)
-}
-
-pub(crate) fn preview_override(state: &EditorState) -> Option<ParticleCollision2D> {
-    draft(state)
+pub(crate) fn preview_override(state: &EditorState, entity: Entity, mut collision: ParticleCollision2D) -> Option<ParticleCollision2D> {
+    let drag = state.particle_inspector.collision.drag.as_ref()?;
+    if drag.owner != entity || state.inspected_entity() != Some(entity) || !collision.enabled { return None; }
+    *floats(&mut collision)[drag.field] = drag.value;
+    Some(collision)
 }
 
 fn floats(c: &mut ParticleCollision2D) -> [&mut f32; 4] {
@@ -68,7 +69,7 @@ pub(super) fn assign(c: &mut ParticleCollision2D, full: &str, field: &str, raw: 
 }
 
 pub(super) fn build(form: &mut Form, value: &ParticleSystem2D) {
-    let mut c = draft(form.state).unwrap_or(value.collision);
+    let mut c = preview_override(form.state, form.entity, value.collision).unwrap_or(value.collision);
     let enabled = form.editable;
     form.editable &= c.enabled || form.state.particle_inspector.repair.is_some();
     form.pick(MASK, "Collides With", &popup::summary(c.collides_with),
@@ -220,33 +221,40 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
 pub(super) fn begin_drag(state: &mut EditorState, app: &mut App, tree: &UiTree, id: &str, x: f32) -> bool {
     let Some(field) = id.strip_prefix(SLIDER).and_then(|key| FLOAT_FIELDS.iter().position(|(field, _, _)| *field == key)) else { return false };
     if !editable(state, app) { return false; }
-    let Some(collision) = settings(state, app).map(|value| value.collision).filter(|c| c.enabled) else { return false };
+    let Some(owner) = state.inspected_entity() else { return false };
+    if !settings(state, app).is_some_and(|value| value.collision.enabled) { return false; }
     let Some(rect) = find_rect(tree, id) else { return false };
     fields::finish(state, app, false);
-    let collision = settings(state, app).map_or(collision, |value| value.collision);
-    let original = std::mem::take(&mut state.particle_preview);
+    let Some(mut collision) = settings(state, app).map(|value| value.collision).filter(|c| c.enabled) else { return false; };
+    let value = *floats(&mut collision)[field];
+    let original = (crate::particle_preview::selected_kind(state, app, owner) == Some(crate::particle_preview::PreviewKind::TwoD))
+        .then(|| state.particle_preview.begin_collision_preview());
     state.particle_inspector.focus = Some(id.into());
-    state.particle_inspector.collision.drag = Some(Drag { field, rect, collision, original });
+    state.particle_inspector.collision.drag = Some(Drag { owner, field, rect, value, original });
     drag_to(state, x)
 }
 
 pub(super) fn drag_to(state: &mut EditorState, x: f32) -> bool {
     let Some(drag) = &mut state.particle_inspector.collision.drag else { return false };
-    *floats(&mut drag.collision)[drag.field] = ((x - drag.rect.x) / drag.rect.width.max(1.0)).clamp(0.0, 1.0) * FLOAT_FIELDS[drag.field].2;
+    drag.value = ((x - drag.rect.x) / drag.rect.width.max(1.0)).clamp(0.0, 1.0) * FLOAT_FIELDS[drag.field].2;
     true
 }
 
 pub(super) fn end_drag(state: &mut EditorState, app: &mut App, cancel: bool) -> bool {
     let Some(drag) = state.particle_inspector.collision.drag.take() else { return false };
-    state.particle_preview = drag.original;
-    state.particle_preview.reset_clock();
-    if !cancel && editable(state, app) {
-        change(state, app, "Edit Particle Collision Parameters", |value| value.collision = drag.collision);
+    if state.inspected_entity() == Some(drag.owner) {
+        if let Some(original) = drag.original { state.particle_preview.restore_collision_preview(original, drag.owner); }
+        if !cancel && editable(state, app) && settings(state, app).is_some_and(|value| value.collision.enabled) {
+            change(state, app, "Edit Particle Collision Parameters", |value| *floats(&mut value.collision)[drag.field] = drag.value);
+        }
     }
     true
 }
 
 pub(super) fn discard(state: &mut EditorState) {
-    if let Some(drag) = state.particle_inspector.collision.drag.take() { state.particle_preview = drag.original; }
+    if let Some(drag) = state.particle_inspector.collision.drag.take()
+        && state.inspected_entity() == Some(drag.owner) && let Some(original) = drag.original {
+        state.particle_preview.restore_collision_preview(original, drag.owner);
+    }
     popup::dismiss(state);
 }
