@@ -1,4 +1,6 @@
 use super::*;
+
+mod document;
 use me_scene::{PrefabInstanceNode, PrefabSourceState, RectTransform, RuntimeCanvasEntityBinding as Binding,
     SceneStatic, SceneTag, TransientSceneEntity, UiCanvas, UiDragSource, UiImage, UiInputField, UiText};
 use me_script::{ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};

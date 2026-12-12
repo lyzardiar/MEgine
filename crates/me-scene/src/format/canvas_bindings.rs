@@ -24,7 +24,7 @@ pub(super) fn resolve(record: &EntityRecord, target: impl Fn(u64) -> Option<(Ent
         resolved => resolved,
     };
     ResolvedCanvasBindings {
-        canvas: record.ui_canvas.map(|canvas| (canvas.camera_binding.resolve_with(&target), binding(canvas.first_selected))),
+        canvas: record.ui_canvas.map(|canvas| (binding(canvas.camera_binding), binding(canvas.first_selected))),
         navigation: record.ui_navigation.map(|nav| nav.map_bindings(binding)),
         event_trigger: record.ui_event_trigger.clone().map(|trigger| trigger.map_targets(binding)),
         virtual_list: super::virtual_list::resolve(record, binding),

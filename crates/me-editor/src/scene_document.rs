@@ -239,6 +239,9 @@ impl EditorState {
     }
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        // Only a completed replacement severs external clipboard bindings. Save As,
+        // a cancelled dirty-scene prompt and Play/Stop keep the same document.
+        if let Some(subtree) = &mut self.copied_entity { subtree.detach_source_scene(); }
         self.cancel_agent("Stopped because the scene changed. Send a new request for this scene.");
         self.scene_disk_revision = None;
         self.scene_savepoint = None;

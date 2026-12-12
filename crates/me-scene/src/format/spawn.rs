@@ -82,10 +82,14 @@ pub(crate) fn spawn_prepared_records(
         let resolve_target = |id| lookup(id).filter(|&target| world.get::<LocalTransform>(target).is_some());
         let player = rec.animation_player_2d.as_ref().map(|animation| {
             let mut player = animation.resolve(resolve_target);
-            if restoring_snapshot || document_ids.is_some() {
+            if restoring_snapshot || document_ids.is_some() || external_binding_ids.is_some() {
                 for binding in &animation.bindings {
                     if let Some(&RuntimeAnimationTarget2D::Entity { entity, .. }) = player.bindings().get(&binding.slot) {
                         player.set_binding(binding.slot, Some(RuntimeAnimationTarget2D::Entity { entity, stable_id: record_id(world, entity) }));
+                    } else if let crate::AnimationTarget2D::Entity(id) = binding.target
+                        && let Some(&stable_id) = external_binding_ids.and_then(|ids| ids.get(&id))
+                    {
+                        player.set_binding(binding.slot, Some(RuntimeAnimationTarget2D::Missing(stable_id)));
                     }
                 }
             }

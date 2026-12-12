@@ -89,7 +89,7 @@ impl EditorState {
         self.insert_hierarchy(app, subtree, parent, 1.2, label);
     }
 
-    fn insert_hierarchy(&mut self, app: &mut App, subtree: SceneSubtree, parent: Option<Entity>, offset: f32, label: &str) {
+    fn insert_hierarchy(&mut self, app: &mut App, mut subtree: SceneSubtree, parent: Option<Entity>, offset: f32, label: &str) {
         if let Some(parent) = parent {
             if prefab_ops::child_locked(app, parent) {
                 prefab_ops::topology_feedback(self, parent);
@@ -100,6 +100,9 @@ impl EditorState {
                 return;
             }
         }
+        // Inheriting the source index plus a fresh ordinal of zero can place a copy
+        // before the source or inside an unrelated block of destination siblings.
+        subtree.place_hierarchy_root(crate::canvas_ops::next_sibling(&app.world, parent), parent.is_none());
         let op = SceneOp::PasteSubtree { subtree: Box::new(subtree), parent, root_offset: [offset, 0.0, 0.0] };
         let batch = TransactionBatch { label: label.into(), ops: vec![op] };
         if let Some(root) = self.commit_tx(app, batch).and_then(|entities| entities.first().copied()) {

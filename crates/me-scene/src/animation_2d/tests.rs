@@ -302,7 +302,9 @@ fn stable_bindings_roundtrip_copy_and_survive_delete_undo_with_new_generation() 
     let mut cross_scene = World::new();
     let cross = submit(&mut cross_scene, &mut TransactionLog::new(16), vec![paste()]);
     let cross_player = cross.iter().find_map(|&entity| cross_scene.get::<AnimationPlayer2D>(entity)).unwrap();
-    assert_eq!(cross_player.bindings()[&2], RuntimeAnimationTarget2D::Missing(external.to_bits()));
+    let external_id = crate::scene_record_id(world, external).unwrap();
+    assert_eq!(copied_player.bindings()[&2], RuntimeAnimationTarget2D::Entity { entity: external, stable_id: external_id });
+    assert_eq!(cross_player.bindings()[&2], RuntimeAnimationTarget2D::Missing(external_id));
 
     let original_id = player_id(world, owner);
     submit(world, &mut log, vec![SceneOp::Despawn { entity_bits: target.to_bits() }]);

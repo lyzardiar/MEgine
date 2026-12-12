@@ -1,10 +1,10 @@
 use super::{TxError, rebind_entity};
 use crate::format::{EntityRecord, SCENE_SCHEMA_VERSION, SceneFormatError, capture_scene_snapshot, spawn_records, validate_line_renderers};
-use crate::{AnimationTarget2D, CanvasCameraBinding, CanvasEntityBinding, prefab_instance::{allocate_instance_ids, copy_prefab_links, is_linked_root}, record_keys::{assign_document_ids, record_id}};
+use crate::{AnimationTarget2D, CanvasEntityBinding, prefab_instance::{allocate_instance_ids, copy_prefab_links, is_linked_root}, record_keys::{assign_document_ids, record_id}};
 use bevy_ecs::{prelude::*, world::WorldId};
 use me_base::Vec3;
 use me_render::SceneEntityBinding;
-use me_ecs::ParentEntity;
+use me_ecs::{LocalTransform, ParentEntity};
 use me_physics::SerializedBodyBinding;
 use me_script::model::{ScriptEntityRef, ScriptFieldValue};
 use std::collections::{HashMap, HashSet};
@@ -12,7 +12,8 @@ use std::collections::{HashMap, HashSet};
 /// A subtree plus the source-world identities of its external binding targets.
 #[derive(Clone, Debug)]
 pub struct SceneSubtree {
-    source_world: WorldId,
+    source_world: Option<WorldId>,
+    detached_pose: Option<LocalTransform>,
     records: Vec<EntityRecord>,
     external_targets: HashMap<u64, Entity>,
     // Preserve the authored ID of an external binding target if it cannot be resolved on paste.
@@ -36,23 +37,19 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
         if record.stable_id == root_id {
             record.parent_id = None;
         }
-        if let Some(canvas) = record.ui_canvas
-            && let CanvasCameraBinding::Entity(id) = canvas.camera_binding
-            && !ids.contains(&id)
-        {
-            external_targets.insert(id, Entity::from_bits(id));
-        }
         if let Some(animation) = &record.animation_player_2d {
             for binding in &animation.bindings {
                 if let AnimationTarget2D::Entity(id) = binding.target && !ids.contains(&id) {
-                    external_targets.insert(id, Entity::from_bits(id));
+                    let target = Entity::from_bits(id);
+                    external_targets.insert(id, target);
+                    external_binding_ids.insert(id, record_id(world, target));
                 }
             }
         }
         let scroll = record.ui_scroll_rect.map_or([CanvasEntityBinding::Unassigned; 2], |scroll| [scroll.viewport, scroll.content]);
         let list = record.ui_virtual_list.as_ref().map(|list| [list.scroll_rect, list.row_template]);
         let text = record.ui_input_field.as_ref().map_or([CanvasEntityBinding::Unassigned; 2], |input| [input.text_entity, input.placeholder_entity]);
-        let first = record.ui_canvas.map(|canvas| canvas.first_selected);
+        let canvas = record.ui_canvas.map(|canvas| [canvas.camera_binding, canvas.first_selected]);
         let navigation = record.ui_navigation.map(|navigation| navigation.bindings());
         let slider = record.ui_slider.as_ref().map(|slider| slider.bindings());
         let scrollbar = record.ui_scrollbar.as_ref().map(|scrollbar| scrollbar.bindings());
@@ -63,7 +60,7 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
         let drag_targets = drag.into_iter().chain(drop_zone).flatten().flatten();
         let trigger_targets = record.ui_event_trigger.iter().flat_map(|trigger| crate::CanvasTriggerKind::ALL.into_iter()
             .flat_map(|kind| trigger.bindings(kind).iter().map(|row| row.target)));
-        for binding in scroll.into_iter().chain(list.into_iter().flatten()).chain(text).chain(first).chain(navigation.into_iter().flatten())
+        for binding in scroll.into_iter().chain(list.into_iter().flatten()).chain(text).chain(canvas.into_iter().flatten()).chain(navigation.into_iter().flatten())
             .chain(slider.into_iter().flatten()).chain(scrollbar.into_iter().flatten()).chain(toggle.into_iter().flatten()).chain(dropdown.into_iter().flatten()).chain(trigger_targets).chain(drag_targets)
         {
             if let CanvasEntityBinding::Entity(id) = binding && !ids.contains(&id) {
@@ -140,7 +137,14 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
         }
         records.push(record);
     }
-    Some(SceneSubtree { source_world: world.id(), records, external_targets, external_binding_ids })
+    // The source (or its ancestors) may be gone by the time the user chooses Paste.
+    // UI anchors and Grid-local tilemaps retain their own placement rules.
+    let detached_pose = if world.get::<ParentEntity>(root).is_some()
+        && records[0].rect_transform.is_none() && records[0].tilemap.is_none()
+    {
+        Some(crate::transaction::reparent_local_preserving_world(world, root, None).ok()?)
+    } else { None };
+    Some(SceneSubtree { source_world: Some(world.id()), detached_pose, records, external_targets, external_binding_ids })
 }
 
 /// Walk preorder, preserving the input order of siblings.
@@ -174,7 +178,37 @@ impl SceneSubtree {
         crate::format::prepare_spawn_records(&self.records).map(|_| ())
     }
 
-    pub fn rename_root(&mut self, name: String) { self.records[0].name = name; }
+    pub fn rename_root(&mut self, name: String) {
+        let root = &mut self.records[0];
+        if root.name != name && let Some(link) = &mut root.prefab_link {
+            link.overridden_fields.insert("name".into());
+        }
+        root.name = name;
+    }
+
+    /// A new document can reuse the same ECS World and the same authored record IDs.
+    /// Keep internal links and missing-reference IDs, but never recover external targets there.
+    pub fn detach_source_scene(&mut self) {
+        self.source_world = None;
+        self.external_targets.clear();
+    }
+
+    /// Change only the root of a clipboard clone. Child and duplicate operations use local TRS.
+    pub fn place_hierarchy_root(&mut self, sibling: u32, at_scene_root: bool) {
+        let root = &mut self.records[0];
+        root.sibling_index = sibling;
+        if at_scene_root && let Some(pose) = self.detached_pose {
+            // Root translation and sibling order are placement fields. Rotation and scale
+            // must be marked as overrides or reconciliation reverts them on the next open.
+            if let Some(link) = &mut root.prefab_link {
+                if root.rotation != pose.rotation { link.overridden_fields.insert("transform.rotation".into()); }
+                if root.scale != pose.scale { link.overridden_fields.insert("transform.scale".into()); }
+            }
+            root.translation = pose.translation;
+            root.rotation = pose.rotation;
+            root.scale = pose.scale;
+        }
+    }
 
     pub(super) fn len(&self) -> usize { self.records.len() }
 
@@ -187,7 +221,7 @@ impl SceneSubtree {
             return Err(TxError::UnknownEntity(parent.to_bits()));
         }
         self.validate_line_renderers()?;
-        let same_world = self.source_world == world.id();
+        let same_world = self.source_world == Some(world.id());
         let particle_bindings = self.records.iter().any(crate::particle_references::has_slots);
         if particle_bindings && !same_world
             && let Some((entity, key, _)) = crate::particle_references::outside_target(&self.records, |record| record.snapshot_record_id.unwrap_or(record.stable_id))
