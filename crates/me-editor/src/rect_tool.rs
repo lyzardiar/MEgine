@@ -11,7 +11,7 @@ use crate::viewport_tabs::canvas_image_mask_gizmos::raster::{author_mask_pick, m
 use me_app::App;
 use me_base::{Vec2, Vec3};
 use me_ecs::{Entity, LocalTransform, ParentEntity, WorldTransform};
-use me_render::{Camera3D, CameraProjection, SpriteRenderer};
+use me_render::SpriteRenderer;
 use me_scene::transaction::CanvasComponentEdit as Edit;
 use me_scene::{CanvasRenderMode, RectTransform, SceneOp, TransactionBatch, UiCanvas};
 use me_ui::rect_layout::{CanvasRect, contains_pixel};
@@ -471,17 +471,6 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
     if !state.show_gizmos { return; }
     let frame = viewport_frame(app, viewport, state);
     crate::canvas_virtual_list_gizmos::draw(tree, parent, &frame, &app.world, state, viewport);
-    if state.scene_is_2d && let Some((reference, _)) = frame.view().and_then(|view| view.overlay_preview)
-        && let Some((cam, transform)) = app.world.query_filtered::<(&Camera3D, &WorldTransform), me_ecs::Without<me_render::CameraTargetTexture>>().iter(&app.world)
-            .find(|(cam, _)| cam.active && cam.projection == CameraProjection::Orthographic)
-    {
-        let half_h = cam.orthographic_size.max(0.01);
-        let half_w = half_h * reference.window_slot.width / reference.window_slot.height;
-        let center = transform.translation();
-        let top_left = screen_at(state, center + Vec3::new(-half_w, half_h, 0.0), viewport);
-        let bottom_right = screen_at(state, center + Vec3::new(half_w, -half_h, 0.0), viewport);
-        decorate(tree, parent, [top_left.x, top_left.y, bottom_right.x - top_left.x, bottom_right.y - top_left.y], [0.91, 0.64, 0.24, 0.8], true);
-    }
     let selected_root = state.selected.and_then(|entity| crate::canvas_ops::canvas_ancestor(&app.world, entity));
     let mut occupied = Vec::new();
     let selected = state.selected.filter(|&entity| visible(state, entity));

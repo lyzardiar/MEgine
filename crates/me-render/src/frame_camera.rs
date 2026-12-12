@@ -36,6 +36,26 @@ impl FrameCamera {
     }
 
     pub fn target_clip(self) -> [f32; 4] { self.visible_rect.map(|v| v as f32) }
+
+    /// Near and far plane corners of the rendered region, starting at bottom-left and proceeding around each rectangle.
+    pub fn visible_world_corners(self) -> Option<[[Vec3; 4]; 2]> {
+        let [px, py, pw, ph] = self.projection_rect.map(|value| value as f32);
+        let [x, y, w, h] = self.target_clip();
+        if pw <= 0.0 || ph <= 0.0 || w <= 0.0 || h <= 0.0 { return None; }
+        let left = 2.0 * (x - px) / pw - 1.0;
+        let right = 2.0 * (x + w - px) / pw - 1.0;
+        let bottom = 1.0 - 2.0 * (y + h - py) / ph;
+        let top = 1.0 - 2.0 * (y - py) / ph;
+        let mut corners = [[Vec3::ZERO; 4]; 2];
+        for (depth, plane) in corners.iter_mut().enumerate() {
+            for (corner, (x, y)) in plane.iter_mut().zip([(left, bottom), (right, bottom), (right, top), (left, top)]) {
+                let homogeneous = self.inv_view_proj * me_base::Vec4::new(x, y, depth as f32, 1.0);
+                *corner = homogeneous.truncate() / homogeneous.w;
+                if !corner.is_finite() { return None; }
+            }
+        }
+        Some(corners)
+    }
 }
 
 pub(crate) struct FrameProjection {
@@ -61,7 +81,8 @@ impl ExtractedScene {
 }
 
 impl FrameCamera {
-    pub(crate) fn from_extracted(camera: ExtractedCamera, entity: Option<Entity>, target: [u32; 2], max_texture_side: u32, has_3d: bool) -> Option<Self> {
+    /// Describe a specific camera against the supplied output size and render path.
+    pub fn from_extracted(camera: ExtractedCamera, entity: Option<Entity>, target: [u32; 2], max_texture_side: u32, has_3d: bool) -> Option<Self> {
         if target.contains(&0) { return None; }
         let pixel_layout = entity.and_then(|_| camera.pixel_perfect_layout_for_target(target, max_texture_side, has_3d).unwrap_or_default());
         Self::describe(&camera, entity, target, FrameProjection::from_camera(&camera, target, pixel_layout), pixel_layout)

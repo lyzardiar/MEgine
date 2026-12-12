@@ -414,7 +414,8 @@ impl Default for ExtractedScene {
 }
 
 impl ExtractedScene {
-    pub(crate) fn has_3d_draws(&self) -> bool { !self.draws.is_empty() || !self.particle_draws_3d.is_empty() }
+    /// Whether the extracted output requires 3D drawing, including live 3D particles.
+    pub fn has_3d_draws(&self) -> bool { !self.draws.is_empty() || !self.particle_draws_3d.is_empty() }
 }
 
 #[derive(me_ecs::bevy_ecs::system::SystemParam)]

@@ -8,8 +8,10 @@ use crate::{gizmo_drag, viewport_tabs};
 use me_app::App;
 use me_base::{Quat, Vec3, Vec4};
 use me_ecs::WorldTransform;
-use me_render::{AuthoritativeScene, Camera3D, DirectionalLight, ExtractedScene, MeshRenderer, PointLight, RenderPipelineAsset, builtin_mesh_aabb};
+use me_render::{AuthoritativeScene, DirectionalLight, ExtractedScene, MeshRenderer, PointLight, RenderPipelineAsset, builtin_mesh_aabb};
 use me_ui::PaintOutput;
+
+mod camera_guides;
 
 pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConfig {
     let sel = state.selected.filter(|e| app.world.get_entity(*e).is_ok());
@@ -41,15 +43,7 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
         let dir = (wt.to_mat4() * Vec4::new(0.0, 0.0, -1.0, 0.0)).truncate();
         Some((wt.translation(), dir))
     });
-    let camera_frustum = sel.and_then(|e| {
-        let cam = app.world.get::<Camera3D>(e)?;
-        let wt = app.world.get::<WorldTransform>(e)?;
-        Some((wt.to_mat4(), cam.fov_y_degrees, 16.0 / 9.0))
-    });
-    let extracted = AuthoritativeScene::get(&app.world);
-    let camera_frame = if sel.is_some() && sel == extracted.active_camera {
-        extracted.pixel_perfect_world_frame(game_input::game_viewport_metrics(&app.world).texture_limit)
-    } else { None };
+    let camera_guides::Guides { frustum: camera_frustum, outline: camera_frame } = camera_guides::build(app, state, sel);
     let (cam_pos, _) = state.scene_camera_pose();
     let gizmo_scale = gizmo_origin
         .map(|o| gizmo_drag::gizmo_scale_at(state, o))

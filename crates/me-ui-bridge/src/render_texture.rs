@@ -225,6 +225,7 @@ impl RenderTextureFrame {
             asset.producer = Some(entity);
             state.set_asset(guid, asset.clone());
             state.set_camera(entity, asset.clone());
+            if let Some(frame) = auxiliary.frame_camera(size, limit) { state.set_camera_frame(entity, frame); }
             for (consumer, target, _) in consumers {
                 if target.guid == guid {
                     let mut sample = asset.clone();

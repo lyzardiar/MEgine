@@ -44,7 +44,7 @@ pub struct OverlayDrawDesc {
     pub spot_light_gizmo: Option<ExtractedSpotLight>,
     pub point_light_gizmo: Option<(Vec3, f32)>,
     pub dir_light_gizmo: Option<(Vec3, Vec3)>,
-    pub camera_frustum: Option<(Mat4, f32, f32)>,
+    pub camera_frustum: Option<[[Vec3; 4]; 2]>,
     pub camera_frame: Option<[Vec3; 4]>,
     pub camera_pos: Vec3,
     pub clip_pixels: Option<[u32; 4]>,
@@ -325,6 +325,11 @@ impl EditorOverlayRenderer {
 
         // 2. Always-visible helpers: subtle occluded selection ghost, lights, camera frustum, and
         //    true Unity solid 3D Transform Gizmos.
+        if let Some(frame) = desc.camera_frame {
+            for i in 0..4 { push_line(&mut lines, frame[i], frame[(i + 1) % 4], [0.92, 0.94, 0.98, 0.85]); }
+        } else if let Some(corners) = desc.camera_frustum {
+            emit_camera_frustum(&mut lines, corners);
+        }
         if desc.show_gizmos {
             if let Some(model) = desc.selection_model {
                 emit_aabb_box(&mut lines, model, sel_bounds.0, sel_bounds.1, [1.0, 0.56, 0.15, 0.18]);
@@ -338,11 +343,6 @@ impl EditorOverlayRenderer {
             }
             if let Some((origin, dir)) = desc.dir_light_gizmo {
                 emit_dir_light_rays(&mut lines, origin, dir);
-            }
-            if let Some(frame) = desc.camera_frame {
-                for i in 0..4 { push_line(&mut lines, frame[i], frame[(i + 1) % 4], [0.92, 0.94, 0.98, 0.85]); }
-            } else if let Some((cam_model, fov_deg, aspect)) = desc.camera_frustum {
-                emit_camera_frustum(&mut lines, cam_model, fov_deg, aspect);
             }
             if let Some(o) = desc.gizmo_origin {
                 let s = if desc.gizmo_scale > 0.05 {
@@ -557,25 +557,12 @@ fn emit_dir_light_rays(verts: &mut Vec<LineVertex>, origin: Vec3, dir: Vec3) {
     }
 }
 
-fn emit_camera_frustum(verts: &mut Vec<LineVertex>, model: Mat4, fov_deg: f32, aspect: f32) {
-    let col = [0.92, 0.94, 0.98, 0.85];
-    let near_z = -0.35f32;
-    let far_z = -2.4f32;
-    let half_tan = (fov_deg.clamp(15.0, 130.0).to_radians() * 0.5).tan();
-    let nh = half_tan * near_z.abs();
-    let nw = nh * aspect.clamp(0.4, 3.0);
-    let fh = half_tan * far_z.abs();
-    let fw = fh * aspect.clamp(0.4, 3.0);
-    let pts = [
-        Vec3::new(-nw, -nh, near_z), Vec3::new(nw, -nh, near_z), Vec3::new(nw, nh, near_z), Vec3::new(-nw, nh, near_z),
-        Vec3::new(-fw, -fh, far_z), Vec3::new(fw, -fh, far_z), Vec3::new(fw, fh, far_z), Vec3::new(-fw, fh, far_z),
-    ];
-    let w: Vec<Vec3> = pts.iter().map(|&p| model.transform_point3(p)).collect();
-    for (a, b) in [
-        (0, 1), (1, 2), (2, 3), (3, 0),
-        (4, 5), (5, 6), (6, 7), (7, 4),
-        (0, 4), (1, 5), (2, 6), (3, 7),
-    ] {
-        push_line(verts, w[a], w[b], col);
+fn emit_camera_frustum(verts: &mut Vec<LineVertex>, [near, far]: [[Vec3; 4]; 2]) {
+    let color = [0.92, 0.94, 0.98, 0.85];
+    for i in 0..4 {
+        let next = (i + 1) % 4;
+        push_line(verts, near[i], near[next], color);
+        push_line(verts, far[i], far[next], color);
+        push_line(verts, near[i], far[i], color);
     }
 }
