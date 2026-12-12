@@ -81,7 +81,8 @@ fn verify_polygon(output: &Path) -> Result {
     for width in [200, 260, 300] {
         record_polygon_check(&mut checks, &format!("CPC-U08 {width}px"), editor.polygon_narrow(width));
     }
-    record_polygon_check(&mut checks, "CPC-U01/U02/U05/U06/U07", editor.polygon_authoring(output).map(|_| Value::Null));
+    record_polygon_check(&mut checks, "CPC-U01/U02/U05/U06", editor.polygon_authoring().map(|_| Value::Null));
+    record_polygon_check(&mut checks, "CPC-U07 archive reopen", editor.polygon_archive());
     let scene_failures = runs.iter().filter_map(|run| run["samples"].as_array()).flatten()
         .filter(|sample| sample["scene_guides"]["passed"] == false).count();
     let failed = scene_failures + runs.iter().chain(&checks).filter(|entry| entry["passed"] != true).count();
