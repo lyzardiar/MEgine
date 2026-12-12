@@ -324,6 +324,19 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         discard;
     }
 
+    if (globals.params.y == 3u) {
+        // For both forward-Z projections the xyz of row 2 points into the view.
+        // Normalization removes the near/far scale, leaving axial distance in scene units.
+        let vp = globals.view_proj;
+        let forward = normalize(vec3<f32>(vp[0].z, vp[1].z, vp[2].z));
+        let depth_units = dot(in.world_pos - globals.camera_pos.xyz, forward);
+        // Display gray is 25%, 50%, 75% at 0, 10, 20 units. The signed curve
+        // also distinguishes geometry behind an orthographic camera's eye.
+        let offset = depth_units - 10.0;
+        let gray = 0.5 + 0.5 * offset / (abs(offset) + 10.0);
+        return vec4<f32>(vec3<f32>(gray), 1.0);
+    }
+
     let n_scale = obj.flags.y;
     let tex_normal = vec3<f32>(raw_normal.x * n_scale, raw_normal.y * n_scale, raw_normal.z);
 
@@ -353,10 +366,6 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
 
     if (debug_mode == 1u) { return vec4<f32>(albedo, 1.0); }
     if (debug_mode == 2u) { return vec4<f32>(n * 0.5 + 0.5, 1.0); }
-    if (debug_mode == 3u) {
-        let d = clamp(in.clip_pos.z, 0.0, 1.0);
-        return vec4<f32>(d, d, d, 1.0);
-    }
     if (model_id == 2u) { return vec4<f32>(albedo + emissive, alpha); }
 
     let v = normalize(globals.camera_pos.xyz - in.world_pos);

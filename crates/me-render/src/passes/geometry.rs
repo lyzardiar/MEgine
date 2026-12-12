@@ -282,6 +282,9 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                     }
                 }
 
+                // The Depth view ends with the last depth-writing surface (including cutouts).
+                if self.debug_mode == crate::DebugViewMode::Depth as u32 { break 'geometry; }
+
                 // 2. Transparent glass & decals second (alpha-blended, depth test on, depth write off)
                 let mut current = None;
                 for pkt in self.draws.iter() {

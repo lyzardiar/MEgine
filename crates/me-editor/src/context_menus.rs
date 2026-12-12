@@ -78,7 +78,7 @@ pub fn shading_mode_entries(debug: DebugViewMode) -> Vec<MenuEntry> {
         MenuEntry::Separator,
         item_ex("ViewMode_Normal", None, "Normals", "2", true, debug == DebugViewMode::Normal),
         item_ex("ViewMode_Albedo", None, "Albedo", "3", true, debug == DebugViewMode::Albedo),
-        item_ex("ViewMode_Depth", None, "Depth", "5", true, debug == DebugViewMode::Depth),
+        item_ex("ViewMode_Depth", None, "Depth (10 units = mid-gray)", "5", true, debug == DebugViewMode::Depth),
         item_ex("ViewMode_Overdraw", None, "Overdraw", "6", true, debug == DebugViewMode::Overdraw),
     ]
 }

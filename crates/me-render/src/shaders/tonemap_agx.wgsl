@@ -109,6 +109,8 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
     let hdr = textureSample(hdr_tex, hdr_sampler, in.uv);
+    // Mesh depth is already encoded in display gray, with white for empty pixels.
+    if (globals.params.y == 3u) { return hdr; }
     if (globals.params.y == 5u) {
         let colors = array<vec3<f32>, 5>(
             vec3<f32>(0.0), vec3<f32>(0.12, 0.45, 0.95), vec3<f32>(0.14, 0.85, 0.34),
