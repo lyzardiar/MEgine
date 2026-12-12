@@ -497,20 +497,22 @@ pub fn attach_active_popover(
     } else {
         find_rect(tree, anchor).unwrap_or(UiRect { x: 100.0, y: TITLE_H, width: 0.0, height: 0.0 })
     };
-    let search_focus = crate::component_search::focused(state, app);
-    let entries = if state.open_menu == OpenMenu::AddComponent { crate::component_search::entries(state, entries) } else { entries };
+    let (entries, search_focus) = if state.open_menu == OpenMenu::AddComponent {
+        let result = crate::component_search::presentation(state, entries, win_h);
+        crate::component_search::remember_focus(state, result.1.as_deref());
+        result
+    } else { (entries, None) };
     menu_popover(tree, state, root, [r.x, r.y, r.width, r.height], [win_w, win_h], entries, search_focus.as_deref());
 }
 
 pub(crate) fn add_component_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     use crate::inspector_panel::trail;
+    let reason = crate::component_search::unavailable(state, app);
+    if !reason.is_empty() { return vec![item_ex("AddComp_Unavailable", None, reason, "", false, false)]; }
     let mut entries = build_component_menu_tree(state, app, state.inspected_entity().is_some());
     entries.push(trail::add_entry(state, app));
     entries.push(crate::inspector_panel::line_renderer_2d::add_entry(state, app));
-    let mut results = trail::search_entries(state, entries);
-    let query = trail::search_label(state);
-    results.insert(0, item(trail::SEARCH, Some(ic::SEARCH), if query.is_empty() { "Search components" } else { query }, ""));
-    results
+    entries
 }
 
 pub(crate) fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> Vec<MenuEntry> {
@@ -544,6 +546,7 @@ pub(crate) fn build_component_menu_tree(state: &EditorState, app: &App, enabled:
                 crate::inspector_camera_follow_2d::actions::entry(state, app, target),
                 crate::inspector_actions::components::entry(state, app, target, "dir_light", "AddComp_DirLight", ic::SUN, "Directional Light"),
                 crate::inspector_actions::components::entry(state, app, target, "point_light", "AddComp_Light", ic::LIGHTBULB, "Point Light"),
+                crate::inspector_actions::components::entry(state, app, target, "spot_light", "AddComp_SpotLight", ic::LIGHTBULB, "Spot Light"),
             ],
         ),
         crate::nav_actions::component_menu(app, state, target),
@@ -555,7 +558,7 @@ pub(crate) fn build_component_menu_tree(state: &EditorState, app: &App, enabled:
             "Animation",
             vec![
                 item("AddComp_Timeline", Some(ic::HISTORY), "Timeline Player", ""),
-                item("AddComp_AnimationPlayer2D", Some(ic::HISTORY), "Animation Player 2D", ""),
+                crate::inspector_actions::components::entry(state, app, target, "animation_player_2d", "AddComp_AnimationPlayer2D", ic::HISTORY, "Animation Player 2D"),
                 item("AddComp_Animator", Some(ic::GIT_BRANCH), "Animator Controller", ""),
             ],
         ),

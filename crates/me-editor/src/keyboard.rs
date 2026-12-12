@@ -26,6 +26,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
     if state.active_modal == ActiveModal::SceneOpen { crate::scene_document::open_recent::insert(state, s); return; }
     if state.active_modal == ActiveModal::SceneSaveAs { crate::scene_document::save_as::insert(state, s); return; }
     if crate::modal_windows::blocks_workspace(state) { return; }
+    if crate::component_search::text(state, s) { return; }
     if crate::external_project_ui::text(state, s) { return; }
     if crate::inspector_2d::sprite_browser::insert(state, s) { return; }
     if crate::inspector_2d::adaptive::text(state, s) { return; }
@@ -39,7 +40,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
     if crate::inspector_image_fill::gradient::insert_text(state, s) { return; }
     if crate::inspector_graphic_effects::insert_text(state, s) { return; }
     if crate::inspector_font_ui::text(state, s) { return; }
-    if crate::state::audio::input::text_input(state, s) || crate::inspector_2d::inspector_sprite_shape_2d::sprites::picker_text(state, s) || crate::sprite_importer::normal_map::picker_text(state, s) || crate::component_search::text(state, s) || crate::rule_tile_actions::text(state, s) || crate::tile_palette::text(state, s) || crate::inspector_image_fill_actions::insert_text(state, s) { return; }
+    if crate::state::audio::input::text_input(state, s) || crate::inspector_2d::inspector_sprite_shape_2d::sprites::picker_text(state, s) || crate::sprite_importer::normal_map::picker_text(state, s) || crate::rule_tile_actions::text(state, s) || crate::tile_palette::text(state, s) || crate::inspector_image_fill_actions::insert_text(state, s) { return; }
     match state.focused_input {
         FocusedInput::InspectorScript => crate::inspector_panel::script_actions::input_text(state, s),
         FocusedInput::CameraStackSearch => { crate::inspector_camera_stack_2d::text(state, s); }
@@ -134,6 +135,7 @@ impl EditorInputController {
                 return;
             }
         }
+        if state.open_menu == OpenMenu::AddComponent && !state.ime_preedit.is_empty() { return; }
         if self.modifiers.is_empty() && let Some(code) = input.code
             && crate::menu_engine::navigation::key(state, app, code, input.pressed, input.repeat, renderer.as_deref_mut()) { return; }
         if state.open_menu == OpenMenu::SceneContext && input.pressed && let Some(code) = input.code {
@@ -185,6 +187,12 @@ impl EditorInputController {
                 self.cancel_camera_fly();
                 self.space_held = false;
                 crate::scene_document::save_as::open(state, app);
+            }
+            return;
+        }
+        if state.open_menu == OpenMenu::AddComponent {
+            if pressed && !(repeat && matches!(code, Some(KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape))) {
+                crate::component_search::key(code, text, ctrl || self.modifiers.super_key(), alt, shift, state, app, renderer.as_deref_mut());
             }
             return;
         }
@@ -286,7 +294,6 @@ impl EditorInputController {
             crate::hierarchy_reparent::clear(state);
             return;
         }
-        if pressed && crate::component_search::key(code, text, ctrl, alt, state, app) { return; }
         if pressed && !ctrl && !alt && let Some(code) = code && crate::inspector_sorting_group::actions::order_key(code, state, app, shift) { return; }
         if crate::state::input_actions_editor::key(&input, modifiers, state, app) { return; }
         if pressed && !repeat && ctrl && code == Some(KeyCode::KeyP)

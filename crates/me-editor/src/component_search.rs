@@ -2,7 +2,7 @@
 
 use crate::{kit, menu_engine::{MenuEntry, item_ex}, state::{EditorState, OpenMenu}};
 use me_app::App;
-use me_ui::{UiNodeId, UiStyle, UiTree};
+use me_ui::{UiNodeId, UiStyle, UiTree, WidgetKind, text_edit::{TextEdit, TextMove}};
 use winit::keyboard::KeyCode;
 
 pub(crate) const INPUT: &str = "AddCompSearchInput";
@@ -11,18 +11,41 @@ const VISIBLE: usize = 10;
 
 #[derive(Default)]
 pub(crate) struct Search {
+    owner: Option<me_ecs::Entity>,
+    edit: TextEdit,
+    scroll_x: std::cell::Cell<f32>,
+    pub(crate) preedit_cursor: Option<(usize, usize)>,
     query: String,
     index: Option<usize>,
+    displayed: std::cell::RefCell<Option<Option<String>>>,
 }
 
 fn active(state: &EditorState) -> bool { state.open_menu == OpenMenu::AddComponent }
 
-pub(crate) fn text(state: &mut EditorState, text: &str) -> bool {
-    if !active(state) { return false; }
-    state.component_search.query.extend(text.chars().filter(|c| !c.is_control()));
-    state.component_search.index = Some(0);
+pub(crate) fn reset(state: &mut EditorState) {
+    state.component_search = Search { owner: state.inspected_entity(), ..Default::default() };
+    state.ime_preedit.clear();
+    state.focus_panel = crate::state::FocusPanel::Inspector;
+    state.canvas_controls.focus = Some(INPUT.into());
+}
+
+pub(crate) fn unavailable(state: &EditorState, app: &App) -> &'static str {
+    let Some(entity) = state.inspected_entity() else { return "Select a GameObject"; };
+    if state.component_search.owner.is_some_and(|owner| owner != entity) { return "Inspector target changed"; }
+    crate::inspector_actions::components::blocked(state, app, entity)
+}
+
+fn edited(state: &mut EditorState) {
+    state.component_search.displayed.get_mut().take();
+    state.component_search.index = (!state.component_search.query.is_empty()).then_some(0);
     state.submenu_id = None;
     state.menu_navigation.reset();
+}
+
+pub(crate) fn text(state: &mut EditorState, text: &str) -> bool {
+    if !active(state) { return false; }
+    let search = &mut state.component_search;
+    if search.edit.insert(&mut search.query, text, Default::default()) { edited(state); }
     true
 }
 
@@ -60,29 +83,60 @@ fn current(results: &[MenuEntry], index: Option<usize>) -> usize {
     index.filter(|index| results.get(*index).and_then(enabled_id).is_some()).or_else(|| results.iter().position(|entry| enabled_id(entry).is_some())).unwrap_or(0)
 }
 
-pub(crate) fn entries(state: &EditorState, entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
+pub(crate) fn presentation(state: &EditorState, entries: Vec<MenuEntry>, height: f32) -> (Vec<MenuEntry>, Option<String>) {
     let search = &state.component_search;
-    if search.query.is_empty() && search.index.is_none() { return entries; }
+    if search.query.is_empty() && search.index.is_none()
+        || matches!(entries.as_slice(), [MenuEntry::Item { id, .. }] if id == "AddComp_Unavailable") {
+        return (entries, None);
+    }
     let results = matches(entries, &search.query);
-    if results.is_empty() { return vec![item_ex("AddComp_NoMatches", None, "No matching components", "", false, false)]; }
-    let first = (current(&results, search.index) + 1).saturating_sub(VISIBLE).min(results.len().saturating_sub(VISIBLE));
-    results.into_iter().skip(first).take(VISIBLE).collect()
+    if results.is_empty() { return (vec![item_ex("AddComp_NoMatches", None, "No matching components", "", false, false)], None); }
+    let index = current(&results, search.index);
+    let focus = enabled_id(&results[index]).map(str::to_owned);
+    let visible = (((height - HEIGHT - 20.0) / 25.0).floor() as usize).clamp(1, VISIBLE);
+    let first = (index + 1).saturating_sub(visible).min(results.len().saturating_sub(visible));
+    (results.into_iter().skip(first).take(visible).collect(), focus)
 }
 
+#[cfg(test)]
 pub(crate) fn focused(state: &EditorState, app: &App) -> Option<String> {
-    if !active(state) || state.component_search.index.is_none() { return None; }
-    let results = matches(crate::menus::build_component_menu_tree(state, app, state.inspected_entity().is_some()), &state.component_search.query);
-    results.get(current(&results, state.component_search.index)).and_then(enabled_id).map(str::to_owned)
+    presentation(state, crate::menus::add_component_entries(state, app), f32::MAX).1
 }
 
-pub(crate) fn key(code: Option<KeyCode>, entered: Option<&str>, ctrl: bool, alt: bool, state: &mut EditorState, app: &mut App) -> bool {
+pub(crate) fn activate(id: &str, state: &mut EditorState, app: &mut App, renderer: Option<&mut me_render::SceneRenderer>) {
+    let results = matches(crate::menus::add_component_entries(state, app), &state.component_search.query);
+    if !results.iter().any(|entry| enabled_id(entry) == Some(id)) { return; }
+    dispatch(id, state, app, renderer);
+}
+
+fn dispatch(id: &str, state: &mut EditorState, app: &mut App, renderer: Option<&mut me_render::SceneRenderer>) {
+    if id == "ScriptAddMenu" {
+        let cursor = state.context_pos;
+        state.close_menus();
+        crate::inspector_panel::script_input::press(state, app, id, cursor, false);
+    } else {
+        crate::control_actions::handle_unity_command(id, state, app, renderer);
+        if active(state) { state.close_menus(); }
+    }
+}
+
+pub(crate) fn key(code: Option<KeyCode>, entered: Option<&str>, ctrl: bool, alt: bool, shift: bool, state: &mut EditorState, app: &mut App, renderer: Option<&mut me_render::SceneRenderer>) -> bool {
     if !active(state) { return false; }
+    let search = &mut state.component_search;
     match code {
         Some(KeyCode::Escape) => state.close_menus(),
-        Some(KeyCode::Backspace) => { state.component_search.query.pop(); state.component_search.index = Some(0); }
-        Some(KeyCode::Delete | KeyCode::KeyA) if ctrl => { state.component_search.query.clear(); state.component_search.index = None; }
+        Some(KeyCode::KeyA) if ctrl => search.edit.select_all(&search.query),
+        Some(KeyCode::KeyV) if ctrl => { if let Some(value) = crate::inspector_panel::script_console::paste_text() { text(state, &value); } }
+        Some(KeyCode::Backspace | KeyCode::Delete) => {
+            if search.edit.delete(&mut search.query, code == Some(KeyCode::Backspace), Default::default()) { edited(state); }
+        }
+        Some(code @ (KeyCode::Home | KeyCode::End | KeyCode::ArrowLeft | KeyCode::ArrowRight)) => {
+            let direction = match code { KeyCode::ArrowLeft => TextMove::Left, KeyCode::ArrowRight => TextMove::Right,
+                KeyCode::Home => TextMove::Home, _ => TextMove::End };
+            search.edit.move_caret(&search.query, direction, shift);
+        }
         Some(KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::Enter | KeyCode::NumpadEnter) => {
-            let results = matches(crate::menus::build_component_menu_tree(state, app, state.inspected_entity().is_some()), &state.component_search.query);
+            let results = matches(crate::menus::add_component_entries(state, app), &state.component_search.query);
             let enabled: Vec<_> = results.iter().enumerate().filter_map(|(index, entry)| enabled_id(entry).map(|id| (index, id))).collect();
             if enabled.is_empty() { return true; }
             let selected = current(&results, state.component_search.index);
@@ -92,14 +146,21 @@ pub(crate) fn key(code: Option<KeyCode>, entered: Option<&str>, ctrl: bool, alt:
                     let next = if state.component_search.index.is_none() { 0 }
                         else if code == Some(KeyCode::ArrowUp) { (position + enabled.len() - 1) % enabled.len() }
                         else { (position + 1) % enabled.len() };
+                    state.component_search.displayed.get_mut().take();
                     state.component_search.index = Some(enabled[next].0);
                     state.submenu_id = None;
                     state.menu_navigation.reset();
                 }
                 _ if state.component_search.index.is_some() => {
-                    let id = enabled[position].1;
-                    state.close_menus();
-                    crate::control_actions::handle_unity_command(id, state, app, None);
+                    // A row can become disabled between painting and pressing Enter.
+                    // Only fall back to a fresh search when the user edited or navigated since paint.
+                    let displayed = state.component_search.displayed.get_mut().take();
+                    let id = match &displayed { Some(id) => id.as_deref(), None => Some(enabled[position].1) };
+                    if let Some(id) = id && enabled.iter().any(|(_, candidate)| *candidate == id) {
+                        dispatch(id, state, app, renderer);
+                    } else {
+                        *state.component_search.displayed.get_mut() = displayed;
+                    }
                 }
                 _ => {}
             }
@@ -110,8 +171,33 @@ pub(crate) fn key(code: Option<KeyCode>, entered: Option<&str>, ctrl: bool, alt:
     true
 }
 
-pub(crate) fn input(tree: &mut UiTree, state: &EditorState, menu: UiNodeId) {
-    let id = kit::search_box(tree, INPUT, &state.component_search.query, "Search components...", true, &state.ime_preedit);
-    tree.set_style(id, UiStyle { width: None, flex_grow: 0.0, flex_shrink: 0.0, ..tree.get(id).unwrap().style });
+pub(crate) fn remember_focus(state: &EditorState, id: Option<&str>) {
+    state.component_search.displayed.replace(Some(id.map(str::to_owned)));
+}
+
+pub(crate) fn has_query(state: &EditorState) -> bool { !state.component_search.query.is_empty() }
+
+pub(crate) fn place_caret(tree: &UiTree, state: &mut EditorState, x: f32) {
+    state.submenu_id = None;
+    state.menu_navigation.reset();
+    let search = &mut state.component_search;
+    if let Some(r) = crate::workspace::find_rect(tree, &format!("{INPUT}::input")) {
+        let offset = kit::text_offset(&search.query, x - r.x + search.scroll_x.get());
+        search.edit.move_to(&search.query, offset, false);
+    }
+}
+
+pub(crate) fn input(tree: &mut UiTree, state: &EditorState, menu: UiNodeId, width: f32) {
+    let search = &state.component_search;
+    let mut edit = search.edit.clone();
+    edit.set_preedit(&state.ime_preedit, search.preedit_cursor, Default::default());
+    let display = edit.display(&search.query, Default::default(), true);
+    let id = tree.spawn(INPUT, WidgetKind::Panel, UiStyle {
+        direction: me_ui::FlexDir::Row, height: Some(HEIGHT), flex_shrink: 0.0, pad: Some([6.0, 0.0, 6.0, 0.0]),
+        corner_radius: 4.0, border_width: 1.0, border_color: crate::theme_ext::pk::PINK,
+        fill_color: crate::theme_ext::pk::INPUT, ..Default::default()
+    });
+    let line = kit::editable_line(tree, INPUT, "Search components...", &display, (width - 20.0).max(1.0), &search.scroll_x, true);
+    tree.add_child(id, line);
     tree.add_child(menu, id);
 }

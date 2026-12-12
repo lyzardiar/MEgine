@@ -109,6 +109,9 @@ pub fn menu_popover(
     let body = ring.then(|| crate::workspace::find_rect(tree, "InspectorBody")).flatten();
     let w = if state.open_menu == crate::state::OpenMenu::LocalePreview {
         (w - 14.0).max(228.0).min((win[0] - 12.0).max(1.0))
+    } else if search {
+        let available = crate::workspace::find_rect(tree, "InspectorBody").map_or(win[0], |r| r.width.min(win[0]));
+        w.min((available - 8.0).max(1.0))
     } else if let Some(body) = body {
         w.min((body.width - 8.0).max(1.0))
     } else if crate::rule_tile_variant::picker_open(state) || crate::inspector_anim2d::blend::picker_open(state) || crate::inspector_event_trigger::picker_open(state) { w.min((win[0] - 12.0).max(1.0)) } else { w };
@@ -203,7 +206,7 @@ fn spawn_menu_card<'a>(
     );
 
     let mut cur_y = y + 4.0;
-    if search.is_some() { crate::component_search::input(tree, state, menu); cur_y += crate::component_search::HEIGHT; }
+    if search.is_some() { crate::component_search::input(tree, state, menu, w); cur_y += crate::component_search::HEIGHT; }
     let mut open_sub: Option<(f32, &'a [MenuEntry])> = None;
 
     for (i, e) in entries.iter().enumerate() {
@@ -237,7 +240,7 @@ fn spawn_menu_card<'a>(
                         pad: Some([8.0, 0.0, 10.0, 0.0]),
                         corner_radius: 4.0,
                         fill_color: if hov { pk::PINK } else { pk::CLEAR },
-                        border_width: if key_focus || id == crate::inspector_panel::trail::SEARCH { 1.0 } else { 0.0 },
+                        border_width: if key_focus { 1.0 } else { 0.0 },
                         border_color: pk::PINK,
                         align_items: Some(Align::Center),
                         flex_shrink: 0.0,
@@ -267,6 +270,10 @@ fn spawn_menu_card<'a>(
                     title = path;
                 }
                 let t = text_grow(tree, format!("{card_id}_{i}::lbl"), title, 12.0, fg, FontKind::Sans);
+                if state.open_menu == crate::state::OpenMenu::AddComponent {
+                    tree.get_mut(t).unwrap().style.ellipsis = true;
+                    tree.get_mut(r).unwrap().accessible_label = Some(if shortcut.is_empty() { label.clone() } else { format!("{label} ({shortcut})") });
+                }
                 tree.add_child(r, t);
                 if !shortcut.is_empty() {
                     let k = text(
@@ -278,6 +285,11 @@ fn spawn_menu_card<'a>(
                         FontKind::Sans,
                         None,
                     );
+                    if state.open_menu == crate::state::OpenMenu::AddComponent {
+                        let style = &mut tree.get_mut(k).unwrap().style;
+                        style.width = Some(style.width.unwrap_or(w).min(w * 0.32));
+                        style.ellipsis = true;
+                    }
                     tree.add_child(r, k);
                 }
                 tree.add_child(menu, r);

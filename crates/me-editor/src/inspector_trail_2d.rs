@@ -13,7 +13,6 @@ mod ui;
 
 pub(crate) use ui::{build, color_channel, color_footer};
 
-pub(crate) const SEARCH: &str = "AddComponentSearch";
 pub(crate) const ADD: &str = "InspAddTrail2D";
 const TITLE: &str = "Trail Renderer 2D";
 const FOLD: &str = "Fold_Trail2D";
@@ -116,7 +115,6 @@ pub(crate) struct Inspector {
     edit: Option<Edit>,
     errors: std::collections::HashMap<Field, String>,
     owner: Option<(Entity, bool)>,
-    search: Option<Text>,
     popup_row: Option<usize>,
 }
 
@@ -153,34 +151,6 @@ pub(crate) fn add_entry(state: &EditorState, app: &App) -> MenuEntry {
         _ => "",
     };
     item_ex(ADD, None, TITLE, reason, reason.is_empty(), false)
-}
-
-pub(crate) fn reset_search(state: &mut EditorState) {
-    state.trail_inspector.search = Some(Text::new(""));
-    focus(state, SEARCH);
-}
-
-pub(crate) fn search_label(state: &EditorState) -> &str {
-    state.trail_inspector.search.as_ref().map_or("", |text| text.value.as_str())
-}
-
-pub(crate) fn search_entries(state: &EditorState, entries: Vec<MenuEntry>) -> Vec<MenuEntry> {
-    fn collect(entries: Vec<MenuEntry>, query: &[&str], result: &mut Vec<MenuEntry>) {
-        for entry in entries {
-            match entry {
-                MenuEntry::Item { ref label, .. } if query.iter().all(|word| label.to_lowercase().contains(word)) => result.push(entry),
-                MenuEntry::Submenu { children, .. } => collect(children, query, result),
-                _ => {}
-            }
-        }
-    }
-    let query = search_label(state).to_lowercase();
-    let words = query.split_whitespace().collect::<Vec<_>>();
-    if words.is_empty() { return entries; }
-    let mut results = Vec::new();
-    collect(entries, &words, &mut results);
-    if results.is_empty() { results.push(item_ex("AddComponentNoResults", None, "No matching components", "", false, false)); }
-    results
 }
 
 fn focus(state: &mut EditorState, id: &str) {
@@ -414,7 +384,6 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
         return false;
     }
     let name = crate::controls_ctx::hover_name(tree, point[0], point[1]);
-    if state.open_menu == OpenMenu::AddComponent && name == SEARCH { return true; }
     if name == ADD { return command(&name, state, app); }
     if matches!(state.color_target, Some(ColorTarget::Trail(_))) {
         if name.starts_with("ColorSwatch_") { return crate::control_actions::handle_unity_command(&name, state, app, None); }
@@ -468,12 +437,6 @@ pub(crate) fn insert_keyboard_text(state: &mut EditorState, app: &App, value: &s
 }
 
 pub(crate) fn insert_text(state: &mut EditorState, value: &str) -> bool {
-    if state.open_menu == OpenMenu::AddComponent && let Some(search) = &mut state.trail_inspector.search {
-        search.insert(value);
-        state.submenu_id = None;
-        state.menu_navigation.reset();
-        return true;
-    }
     let Some(Edit { field, draft, .. }) = &mut state.trail_inspector.edit else { return false; };
     match draft {
         Draft::Number { text, drag: None } | Draft::Color { channel: Some((_, text)), .. } => {
@@ -496,22 +459,6 @@ pub(crate) fn popup_focused(state: &EditorState, id: &str) -> bool {
 
 pub(crate) fn key(code: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut EditorState, app: &mut App) -> bool {
     sync_owner(state);
-    if state.open_menu == OpenMenu::AddComponent && let Some(search) = &mut state.trail_inspector.search {
-        if !ctrl && !alt && code == KeyCode::Escape { state.close_menus(); return true; }
-        if !ctrl && !alt && code == KeyCode::Enter {
-            if search.value.trim().is_empty() { return true; }
-            let mut results = crate::menus::add_component_entries(state, app).into_iter().filter_map(|entry| match entry {
-                MenuEntry::Item { id, enabled: true, .. } if id != SEARCH => Some(id),
-                _ => None,
-            });
-            if let Some(id) = results.next() && results.next().is_none() {
-                state.close_menus();
-                crate::control_actions::handle_unity_command(&id, state, app, None);
-            }
-            return true;
-        }
-        return search.key(code, ctrl, shift);
-    }
     if !ctrl && !alt && state.open_menu == OpenMenu::CanvasPicker
         && let Some(picker @ (MENU | LAYER)) = state.canvas_picker.as_deref() {
         match code {

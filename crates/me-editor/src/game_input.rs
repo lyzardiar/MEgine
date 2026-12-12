@@ -599,7 +599,7 @@ impl crate::NativeEditorRunner {
                     return crate::workspace::find_rect(tree, "SceneSaveAsName::caret").map(|r| [r.x, r.y, r.width, r.height]);
                 }
                 if self.editor_state.open_menu == crate::state::OpenMenu::AddComponent {
-                    return crate::workspace::find_rect(tree, crate::component_search::INPUT).map(|rect| [rect.x, rect.y, rect.width, rect.height]);
+                    return crate::workspace::find_rect(tree, "AddCompSearchInput::caret").or_else(|| crate::workspace::find_rect(tree, crate::component_search::INPUT)).map(|rect| [rect.x, rect.y, rect.width, rect.height]);
                 }
                 if self.editor_state.external_projects.routed() {
                     return crate::workspace::find_rect(tree, "ExternalPath").map(|r| [r.x, r.y, r.width, r.height]);

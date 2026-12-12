@@ -19,6 +19,7 @@ pub enum CanvasComponentEdit {
     MeshRenderer(Option<me_render::MeshRenderer>, Option<crate::skinning_3d::StaticMesh3D>),
     DirectionalLight(Option<me_render::DirectionalLight>),
     PointLight(Option<me_render::PointLight>),
+    SpotLight(Option<me_render::SpotLight>),
     CameraTargetTexture(Option<crate::CameraTargetTexture>),
     ImageRenderTexture(me_asset::RenderTextureRef),
     /// Set or remove the entire renderer. For skinning repair, submit a default renderer
@@ -166,6 +167,7 @@ impl CanvasComponentEdit {
             }
             Self::DirectionalLight(value) => Self::DirectionalLight(swap(&mut entity, value)),
             Self::PointLight(value) => Self::PointLight(swap(&mut entity, value)),
+            Self::SpotLight(value) => Self::SpotLight(swap(&mut entity, value)),
             Self::CameraTargetTexture(value) => Self::CameraTargetTexture(swap(&mut entity, value)),
             Self::ImageRenderTexture(value) => {
                 let Some(mut image) = entity.get_mut::<UiImage>() else { return self.clone(); };
@@ -349,6 +351,7 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
             let fields = |light: &me_render::DirectionalLight| (light.color, light.intensity, light.cast_shadows);
             live.get::<me_render::DirectionalLight>().map(fields) == value.as_ref().map(fields)
         }
+        CanvasComponentEdit::SpotLight(value) => live.get::<me_render::SpotLight>() == value.as_ref(),
         CanvasComponentEdit::PointLight(value) => {
             let fields = |light: &me_render::PointLight| (light.color, light.intensity, light.range);
             live.get::<me_render::PointLight>().map(fields) == value.as_ref().map(fields)

@@ -756,7 +756,7 @@ impl EditorState {
     }
 
     pub fn add_component_selected(&mut self, app: &mut App, kind: &str) {
-        let inspector = matches!(kind, "mesh" | "camera" | "dir_light" | "point_light" | "light" | "timeline" | "animator")
+        let inspector = matches!(kind, "mesh" | "camera" | "dir_light" | "spot_light" | "point_light" | "light" | "timeline" | "animator")
             && self.open_menu != crate::state::OpenMenu::Component;
         let target = if inspector { self.inspected_entity() } else { self.selected };
         let Some(e) = target else {

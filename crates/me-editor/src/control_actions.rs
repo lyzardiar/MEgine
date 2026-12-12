@@ -483,6 +483,7 @@ pub fn handle_unity_command(
         }
         "AddComp_Camera" => state.add_component_selected(app, "camera"),
         "AddComp_DirLight" => state.add_component_selected(app, "dir_light"),
+        "AddComp_SpotLight" => state.add_component_selected(app, "spot_light"),
         "AddComp_Light" => state.add_component_selected(app, "point_light"),
         "AddComp_AudioSrc" | "AddComp_AudioLst" => {
             let entity = if state.open_menu == OpenMenu::Component { state.selected } else { state.inspected_entity() };

@@ -83,7 +83,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, pressed
     use KeyCode::*;
     if !matches!(code, ArrowLeft | ArrowRight | ArrowUp | ArrowDown | Home | End | Enter | NumpadEnter | Escape) { return false; }
     let menu = state.open_menu;
-    if menu == OpenMenu::None || menu == OpenMenu::AddComponent && state.submenu_id.is_none() && code != ArrowRight { return false; }
+    if menu == OpenMenu::None || menu == OpenMenu::AddComponent && state.submenu_id.is_none() && (code != ArrowRight || crate::component_search::has_query(state)) { return false; }
     let snapshot = state.menu_navigation.rendered.borrow();
     let Some((owner, entries)) = snapshot.as_ref() else { return false; };
     if *owner != menu { return false; }
@@ -133,6 +133,10 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, pressed
                 open(state, level, id);
                 state.menu_navigation.focus = first_child.clone();
             } else if code != ArrowRight {
+                if menu == OpenMenu::AddComponent {
+                    crate::component_search::activate(name, state, app, renderer);
+                    return true;
+                }
                 if menu == OpenMenu::SceneContext { state.focus_panel = FocusPanel::Scene; }
                 crate::control_actions::handle_unity_command(name, state, app, renderer);
                 if state.open_menu == menu { state.close_menus(); }

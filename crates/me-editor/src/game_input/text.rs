@@ -145,8 +145,14 @@ impl EditorState {
                 Ime::Enabled => unreachable!(),
             },
             Some(TextOwner::ComponentSearch | TextOwner::Editor(_) | TextOwner::FontPanel(_)) => match event {
-                Ime::Preedit(text, _) => self.ime_preedit = text,
-                Ime::Commit(text) => { crate::keyboard::handle_ime_commit(self, &text); crate::inspector_ik2d::preview_field(self, app); }
+                Ime::Preedit(text, cursor) => {
+                    if self.open_menu == crate::state::OpenMenu::AddComponent { self.component_search.preedit_cursor = cursor; }
+                    self.ime_preedit = text;
+                }
+                Ime::Commit(text) => {
+                    crate::keyboard::handle_ime_commit(self, &text);
+                    if self.open_menu != crate::state::OpenMenu::AddComponent { crate::inspector_ik2d::preview_field(self, app); }
+                }
                 Ime::Disabled => self.ime_preedit.clear(),
                 Ime::Enabled => unreachable!(),
             },

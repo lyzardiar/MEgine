@@ -51,7 +51,9 @@ fn add_reason(state: &EditorState, app: &App, entity: Entity, kind: &str) -> &'s
         "camera" if app.world.get::<Camera3D>(entity).is_some() => "Already added",
         "dir_light" if app.world.get::<DirectionalLight>(entity).is_some() => "Already added",
         "point_light" | "light" if app.world.get::<PointLight>(entity).is_some() => "Already added",
-        "point_light" | "light" | "dir_light" if app.world.get::<DirectionalLight>(entity).is_some()
+        "animation_player_2d" if app.world.get::<me_scene::animation_2d::AnimationPlayer2D>(entity).is_some() => "Already added",
+        "spot_light" if app.world.get::<me_render::SpotLight>(entity).is_some() => "Already added",
+        "spot_light" | "point_light" | "light" | "dir_light" if app.world.get::<DirectionalLight>(entity).is_some()
             || app.world.get::<PointLight>(entity).is_some() || app.world.get::<me_render::SpotLight>(entity).is_some() => "Already has a light",
         _ => "",
     }
@@ -67,6 +69,7 @@ pub(crate) fn add(state: &mut EditorState, app: &mut App, entity: Entity, kind: 
         "mesh" => (Edit::MeshRenderer(Some(Default::default()), None), "Add Mesh Filter + Mesh Renderer"),
         "camera" => (Edit::Camera(Some(Camera3D { active: false, ..Default::default() })), "Add Camera"),
         "dir_light" => (Edit::DirectionalLight(Some(Default::default())), "Add Directional Light"),
+        "spot_light" => (Edit::SpotLight(Some(Default::default())), "Add Spot Light"),
         "point_light" | "light" => (Edit::PointLight(Some(Default::default())), "Add Point Light"),
         _ => return false,
     };

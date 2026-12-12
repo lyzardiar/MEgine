@@ -396,6 +396,20 @@ impl EditorInputController {
         if crate::external_project_ui::pointer(tree, self.cursor_px, button, btn_state, state, app) { return; }
         if crate::inspector_2d::sprite_browser::pointer(tree, self.cursor_px, button, btn_state, state, app) { return; }
         if crate::color_picker::wheel::pointer(tree, self.cursor_px, button, btn_state, self.modifiers.control_key(), state, app) { return; }
+        if state.open_menu == OpenMenu::AddComponent && button == MouseButton::Left
+            && crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1],
+                &["ActivePopoverMenu", "ActiveSubPopoverMenu", "ActiveNestedPopoverMenu"]).is_some() {
+            if btn_state.is_pressed() && state.ime_preedit.is_empty() {
+                let name = crate::controls_ctx::hover_name(tree, self.cursor_px[0], self.cursor_px[1]);
+                if name == crate::component_search::INPUT {
+                    crate::component_search::place_caret(tree, state, self.cursor_px[0]);
+                } else if !crate::controls_ctx::press_submenu(&name, state) {
+                    state.context_pos = self.cursor_px;
+                    crate::component_search::activate(&name, state, app, renderer.as_deref_mut());
+                }
+            }
+            return;
+        }
         if self.authoring_pointer(button, btn_state, tree, state, app, renderer.as_deref()) { return; }
         let preview_3d = state.particle_preview.is_3d();
         use crate::inspector_panel::line_renderer_2d::scene as line;
@@ -987,7 +1001,7 @@ impl EditorInputController {
             _ => None,
         };
         if let Some(m) = menu_for {
-            if m == OpenMenu::AddComponent { crate::inspector_panel::trail::reset_search(state); }
+            if m == OpenMenu::AddComponent { crate::component_search::reset(state); }
             state.submenu_id = None;
             state.menu_navigation.reset();
             state.open_menu = if state.open_menu == m { OpenMenu::None } else { m };
@@ -1002,7 +1016,7 @@ impl EditorInputController {
         }
         // Preserve the top menu's Hierarchy target until the component command has run.
         if state.open_menu == OpenMenu::Component && matches!(name.as_str(),
-            "AddComp_Mesh" | "AddComp_Camera" | "AddComp_DirLight" | "AddComp_Light" | "AddComp_Timeline" | "AddComp_Animator")
+            "AddComp_Mesh" | "AddComp_Camera" | "AddComp_DirLight" | "AddComp_Light" | "AddComp_SpotLight" | "AddComp_AnimationPlayer2D" | "AddComp_Timeline" | "AddComp_Animator")
         {
             handle_unity_command(&name, state, app, renderer.as_deref_mut());
             state.close_menus();

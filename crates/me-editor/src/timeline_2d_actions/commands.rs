@@ -246,7 +246,13 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     let timeline_owner = state.anim2d.owner;
     match name {
         "ProjCreate_Anim2dClip" | "Btn_Tl2dCreateClip" => if let Err(e) = create_clip(state, app, name == "Btn_Tl2dCreateClip") { state.log("ERR", e); },
-        "AddComp_AnimationPlayer2D" => if let Some(owner) = owner { edit_player(state, app, owner, "Add Animation Player 2D", |_| {}); },
+        "AddComp_AnimationPlayer2D" => {
+            let target = if state.open_menu == OpenMenu::Component { state.selected } else { owner };
+            if let Some(entity) = target && crate::inspector_actions::components::blocked(state, app, entity).is_empty()
+                && app.world.get::<AnimationPlayer2D>(entity).is_none() {
+                edit_player(state, app, entity, "Add Animation Player 2D", |_| {});
+            }
+        }
         "Fold_AnimPlayer2D" => if !state.canvas_fields_folded.remove(name) { state.canvas_fields_folded.insert("Fold_AnimPlayer2D"); },
         "Chk_Anim2dEnabled" | "Chk_Anim2dPlayOnAwake" => if let Some(owner) = owner {
             edit_player(state, app, owner, "Edit Animation Player 2D", |p| if name == "Chk_Anim2dEnabled" { p.enabled = !p.enabled; } else { p.play_on_awake = !p.play_on_awake; });

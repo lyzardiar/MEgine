@@ -775,3 +775,129 @@ fn ui_text_styles_refuse_driven_locked_or_retargeted_sources() {
     assert_eq!(p.app.world.get::<UiText>(other), Some(&UiText::default()));
     assert_eq!(p.history().0, 0);
 }
+
+#[test]
+fn add_component_native_search_ime_keyboard_and_mouse_share_results() {
+    use winit::event::Ime;
+    let mut p = Probe::new(200.0, "Header_TitleText", Some(CANVAS));
+    p.state.game_window_focus(&mut p.app, true);
+    p.click("OpenAddCompBtn");
+    let tree = p.tree();
+    assert!(rect(&tree, "ActivePopoverMenu").width <= rect(&tree, "InspectorBody").width);
+    assert_eq!(rect(&tree, crate::component_search::INPUT).height, 24.0);
+    p.key(KeyCode::KeyT, ModifiersState::empty(), Some("Trail"));
+    p.state.sync_replay_ime(&mut p.app);
+    p.state.route_native_ime(&mut p.app, Ime::Preedit(" Renderer 2D".into(), Some((5, 5))));
+    p.tap(KeyCode::Enter);
+    assert!(crate::workspace::find_rect(&p.tree(), "AddCompSearchInput::preedit").is_some());
+    assert!(p.app.world.get::<me_render::TrailRenderer2D>(p.entity).is_none());
+    p.state.route_native_ime(&mut p.app, Ime::Commit(" Renderer 2D!".into()));
+    p.tap(KeyCode::Backspace);
+    let tree = p.tree();
+    assert!(matches!(&node(&tree, "AddCompSearchInput::value").kind,
+        WidgetKind::TextInput { value, .. } if value == "Trail Renderer 2D"));
+    assert!(rect(&tree, crate::inspector_panel::trail::ADD).width > 0.0);
+    p.tap(KeyCode::Enter);
+    assert!(p.app.world.get::<me_render::TrailRenderer2D>(p.entity).is_some());
+    p.state.undo(&mut p.app).unwrap();
+    assert!(p.app.world.get::<me_render::TrailRenderer2D>(p.entity).is_none());
+
+    p.click("OpenAddCompBtn");
+    p.key(KeyCode::KeyQ, ModifiersState::empty(), Some("old query"));
+    p.key(KeyCode::KeyA, ModifiersState::CONTROL, None);
+    assert!(crate::workspace::find_rect(&p.tree(), "AddCompSearchInput::selection").is_some());
+    p.key(KeyCode::KeyL, ModifiersState::empty(), Some("Line Renderer 2D"));
+    assert_eq!(crate::component_search::focused(&p.state, &p.app).as_deref(), Some(crate::inspector_panel::line_renderer_2d::ADD));
+    p.click(crate::inspector_panel::line_renderer_2d::ADD);
+    assert!(p.app.world.get::<me_render::LineRenderer2D>(p.entity).is_some());
+}
+
+#[test]
+fn add_component_native_search_spot_undo_and_stale_target_guard() {
+    let mut p = Probe::new(200.0, "Header_TitleText", Some(CANVAS));
+    let owner = p.entity;
+    p.state.inspector_locked = true;
+    p.state.locked_entity = Some(owner);
+    p.state.select_by_name(&mut p.app, "TopRight_BadgeIcon");
+    let other = p.state.selected.unwrap();
+    assert_ne!(owner, other);
+    p.click("OpenAddCompBtn");
+    p.key(KeyCode::KeyS, ModifiersState::empty(), Some("Spot Light"));
+    let tree = p.tree();
+    let spot = center(rect(&tree, "AddComp_SpotLight"));
+    let history = p.history();
+    p.state.locked_entities.insert(owner.to_bits());
+    p.click_point(&tree, spot, "AddComp_SpotLight");
+    p.tap(KeyCode::Enter);
+    assert_eq!(p.history(), history);
+    assert!(p.app.world.get::<me_render::SpotLight>(owner).is_none());
+    p.state.locked_entities.remove(&owner.to_bits());
+    p.state.inspector_locked = false;
+    p.click_point(&tree, spot, "AddComp_SpotLight");
+    assert_eq!(p.history(), history);
+    assert!(p.app.world.get::<me_render::SpotLight>(other).is_none());
+    p.state.inspector_locked = true;
+    p.tap(KeyCode::Enter);
+    assert_eq!(p.app.world.get::<me_render::SpotLight>(owner), Some(&me_render::SpotLight::default()));
+    assert!(p.app.world.get::<me_render::SpotLight>(other).is_none());
+    p.state.undo(&mut p.app).unwrap();
+    assert!(p.app.world.get::<me_render::SpotLight>(owner).is_none());
+    p.state.redo(&mut p.app).unwrap();
+    p.click("OpenAddCompBtn");
+    p.key(KeyCode::KeyP, ModifiersState::empty(), Some("Point Light"));
+    assert!(crate::component_search::focused(&p.state, &p.app).is_none());
+    p.tap(KeyCode::Enter);
+    assert!(p.app.world.get::<me_render::PointLight>(owner).is_none());
+}
+
+#[test]
+fn add_component_native_search_animation_read_only_and_top_menu_target() {
+    use me_scene::animation_2d::AnimationPlayer2D;
+    let mut p = Probe::new(368.0, "Header_TitleText", Some(CANVAS));
+    let owner = p.entity;
+    p.state.inspector_locked = true;
+    p.state.locked_entity = Some(owner);
+    p.state.select_by_name(&mut p.app, "TopRight_BadgeIcon");
+    let selected = p.state.selected.unwrap();
+    p.click("OpenAddCompBtn");
+    p.key(KeyCode::KeyA, ModifiersState::empty(), Some("Animation Player 2D"));
+    let tree = p.tree();
+    let row = center(rect(&tree, "AddComp_AnimationPlayer2D"));
+    let history = p.history();
+    p.state.is_paused = true;
+    p.click_point(&tree, row, "AddComp_AnimationPlayer2D");
+    p.tap(KeyCode::Enter);
+    assert_eq!(p.history(), history);
+    p.state.is_paused = false;
+    p.state.is_playing = true;
+    p.tap(KeyCode::Enter);
+    assert_eq!(p.history(), history);
+    p.state.is_playing = false;
+    p.tap(KeyCode::Enter);
+    assert!(p.app.world.get::<AnimationPlayer2D>(owner).is_some());
+    assert!(p.app.world.get::<AnimationPlayer2D>(selected).is_none());
+    p.state.open_menu = crate::state::OpenMenu::Component;
+    assert!(crate::control_actions::handle_unity_command("AddComp_AnimationPlayer2D", &mut p.state, &mut p.app, None));
+    assert!(p.app.world.get::<AnimationPlayer2D>(selected).is_some());
+}
+
+#[test]
+fn add_component_native_search_stale_highlight_does_not_choose_another_renderer() {
+    use crate::inspector_panel::{line_renderer_2d as line, trail};
+    let mut p = Probe::new(200.0, "Header_TitleText", Some(CANVAS));
+    p.click("OpenAddCompBtn");
+    p.key(KeyCode::KeyR, ModifiersState::empty(), Some("renderer 2d"));
+    for _ in 0..24 {
+        if crate::component_search::focused(&p.state, &p.app).as_deref() == Some(trail::ADD) { break; }
+        p.tap(KeyCode::ArrowDown);
+    }
+    assert_eq!(crate::component_search::focused(&p.state, &p.app).as_deref(), Some(trail::ADD));
+    let tree = p.tree();
+    assert!(rect(&tree, trail::ADD).width > 0.0);
+    p.app.world.entity_mut(p.entity).insert(me_render::TrailRenderer2D::default());
+    let before = p.history();
+    p.tap(KeyCode::Enter);
+    assert_eq!(p.history(), before);
+    assert!(p.app.world.get::<me_render::LineRenderer2D>(p.entity).is_none());
+    assert!(crate::workspace::find_rect(&p.tree(), line::ADD).is_some());
+}

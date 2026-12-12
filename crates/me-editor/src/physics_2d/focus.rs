@@ -147,7 +147,7 @@ pub(crate) fn navigate(key: KeyCode, reverse: bool, state: &mut EditorState, app
         let target_exists = state.physics_ui.keyboard_order.borrow().1.iter().any(|(target, _)| *target == name);
         if target_exists {
             if name == area::ADD_COMPONENT && !state.is_playing {
-                crate::inspector_panel::trail::reset_search(state);
+                crate::component_search::reset(state);
                 state.submenu_id = None;
                 state.menu_navigation.reset();
                 state.open_menu = OpenMenu::AddComponent;
