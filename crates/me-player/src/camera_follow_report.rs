@@ -89,6 +89,22 @@ pub fn validate_polygon_replay(options: &crate::args::Options, plan: &Path, fram
     Ok(())
 }
 
+#[cfg(test)]
+mod tests {
+    use crate::args::Options;
+    use std::ffi::OsString;
+
+    #[test]
+    fn polygon_replay_uses_its_own_capture_checkpoints_with_nographics_out() {
+        let args = ["--nographics", "--out", "proof", "--scene", "scene.mscene.ron", "--camera-follow-report", "proof/camera.json", "--camera-polygon-replay", "steps.ron"];
+        let options = Options::parse(args.map(OsString::from)).unwrap().unwrap();
+        assert!(options.is_headless());
+        assert_eq!(options.frames, 0);
+        assert!(options.capture.is_none());
+        assert!(Options::parse(args.into_iter().chain(["--headless-capture", "extra.png"]).map(OsString::from)).is_err());
+    }
+}
+
 pub fn replay_polygon(app: &mut App, canvas: &mut crate::canvas::PlayerCanvas, presentation: &mut crate::presentation::Presentation,
     gpu: &me_gpu::GpuDevice, input: &Path, report: &Path) -> Result<(), String> {
     use me_scene::camera_polygon_replay::{Plan, Tick, sample};
