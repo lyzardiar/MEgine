@@ -13,6 +13,10 @@
 
 - `E10`～`E12` 对应 `fe9ee0d335..5a4bdbfc05`（含首尾）。30 个 Rust 文件通过语法解析，差异检查退出 0。锁定后的输入、拖动、撤销与重做，密码旧场景往返和聚焦，以及切片、PPU、Render Texture 原生尺寸仍待运行验证。记录见 `tmp/docs-artifacts/editor-audit/E10-12-static.log`。
 
+- `E13`～`E15` 对应 `ffbfab9e0e..381c77bf44`（含首尾及 E14 的快捷键补充提交）。20 个 Rust 文件通过语法解析，差异检查退出 0。16 个预设的矩形保持和撤销、搜索结果刷新、切片取样与点选、连续滚动时的后台任务数和 GPU 上传仍待运行。证据见 `tmp/docs-artifacts/editor-audit/E13-15-static.log`。Windows 旧版通过 `start-fast.bat` 离屏截图退出 0，`quick-input.png` 仅作旧版输入框基线。
+
+- 本次静查按面板和入口整理 683 条操作记录、28 个菜单和工作区分组、722 条菜单入口及动态命令组。700 条可追到处理代码，22 条固定禁用。各入口有交叉，数量不代表已通过的用例。明细及复验方法见本地 `tmp/docs-artifacts/editor-audit/index.html` 和 `export/editor-audit.tsv`。待优先复核普通层级剪切遗漏子树、旧 Timeline 和 AnimatorController 随场景保存不全、Build Player 只写清单和 CPU 分项耗时按比例估算。
+
 ## 2026-12-12　v2 专项集成
 
 `hub_32826711` 覆盖 `ba8912b..b794e72`，共 19 个源分支。按变更范围复用批内未受影响的结果。
