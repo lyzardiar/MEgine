@@ -1,6 +1,8 @@
 //! Multi-level cascading popover menu engine (`MenuEntry::Submenu` with `▸` chevron, hover-to-open,
 //! and automatic left/right/up/down viewport edge flipping).
 
+pub(crate) mod navigation;
+
 use crate::kit::{fixed, hline, icon, measure, text, text_grow};
 use crate::state::EditorState;
 use crate::theme_ext::pk;
@@ -97,10 +99,10 @@ pub fn menu_popover(
     root: UiNodeId,
     anchor: [f32; 4],
     win: [f32; 2],
-    entries: &[MenuEntry],
+    entries: Vec<MenuEntry>,
     search_focus: Option<&str>,
 ) {
-    let (w, h) = measure_menu_box(entries);
+    let (w, h) = measure_menu_box(&entries);
     let search = state.open_menu == crate::state::OpenMenu::AddComponent;
     let h = if search { h + crate::component_search::HEIGHT } else { h };
     let ring = crate::inspector_particle_2d::ring_menu_open(state);
@@ -137,28 +139,32 @@ pub fn menu_popover(
             _ => "ActivePopoverMenu",
         }
     } else { "ActivePopoverMenu" };
-    let (menu, active_sub) = spawn_menu_card(tree, state, card, [x, y, w, h], entries, 0, search.then_some(search_focus));
+    let (menu, mut next) = spawn_menu_card(tree, state, card, [x, y, w, h], &entries, 0, search.then_some(search_focus));
     tree.add_child(root, menu);
-
-    if let Some((sub_y, children)) = active_sub {
-        let (sw, sh) = measure_menu_box(children);
-        let right_x = x + w - 2.0;
-        let sx = if right_x + sw <= win[0] - 4.0 {
-            right_x
-        } else {
-            (x - sw + 2.0).max(4.0)
+    let (mut parent_x, mut parent_w, mut leftward) = (x, w, false);
+    let mut depth = 1;
+    while let Some((row_y, children)) = next {
+        let (width, height) = measure_menu_box(children);
+        let width = width.min((win[0] - 8.0).max(1.0));
+        let left = parent_x - width + 2.0;
+        let right = parent_x + parent_w - 2.0;
+        let left_fits = left >= 4.0;
+        let right_fits = right + width <= win[0] - 4.0;
+        if left_fits != right_fits { leftward = left_fits; }
+        else if !left_fits { leftward = parent_x > win[0] - parent_x - parent_w; }
+        let x = (if leftward { left } else { right }).clamp(4.0, (win[0] - width - 4.0).max(4.0));
+        let y = row_y.clamp(4.0, (win[1] - height - 6.0).max(4.0));
+        let name = match depth {
+            1 => "ActiveSubPopoverMenu".into(),
+            2 => "ActiveNestedPopoverMenu".into(),
+            _ => format!("ActiveNestedPopoverMenu_{depth}"),
         };
-        let sy = sub_y.min((win[1] - sh - 6.0).max(4.0)).max(4.0);
-        let (sub_card, active_nested) = spawn_menu_card(tree, state, "ActiveSubPopoverMenu", [sx, sy, sw, sh], children, 1, None);
-        tree.add_child(root, sub_card);
-        if let Some((nested_y, nested_entries)) = active_nested {
-            let (nw, nh) = measure_menu_box(nested_entries);
-            let nx = if sx + sw + nw <= win[0] - 4.0 { sx + sw - 2.0 } else { (sx - nw + 2.0).max(4.0) };
-            let ny = nested_y.min((win[1] - nh - 6.0).max(4.0)).max(4.0);
-            let (nested_card, _) = spawn_menu_card(tree, state, "ActiveNestedPopoverMenu", [nx, ny, nw, nh], nested_entries, 2, None);
-            tree.add_child(root, nested_card);
-        }
+        let (card, child) = spawn_menu_card(tree, state, &name, [x, y, width, height], children, depth, None);
+        tree.add_child(root, card);
+        (parent_x, parent_w, next) = (x, width, child);
+        depth += 1;
     }
+    state.menu_navigation.publish(state.open_menu, entries);
 }
 
 fn spawn_menu_card<'a>(
@@ -216,7 +222,7 @@ fn spawn_menu_card<'a>(
             }
             MenuEntry::Item { id, icon: ic_opt, label, shortcut, enabled, checked } => {
                 let hov = *enabled && state.hovered == *id;
-                let key_focus = *enabled && (search.flatten() == Some(id.as_str()) || crate::inspector_2d::adaptive::popup_focused(state, id) || crate::tile_palette::picker_focused(state, id) || crate::inspector_anim2d::blend::picker_focused(state, id) || crate::inspector_panel::trail::popup_focused(state, id) || crate::inspector_image_fill::gradient::popup_focused(state, id) || crate::inspector_particle_2d::ring_menu_focused(state, id));
+                let key_focus = *enabled && (state.menu_navigation.focus.as_deref() == Some(id.as_str()) || search.flatten() == Some(id.as_str()) || crate::inspector_2d::adaptive::popup_focused(state, id) || crate::tile_palette::picker_focused(state, id) || crate::inspector_anim2d::blend::picker_focused(state, id) || crate::inspector_panel::trail::popup_focused(state, id) || crate::inspector_image_fill::gradient::popup_focused(state, id) || crate::inspector_particle_2d::ring_menu_focused(state, id));
                 let fg = if !enabled { pk::DIM } else if hov { pk::WHITE } else { pk::HI };
                 let node_id = if *enabled || id == "AddComp_SpriteIk2D" { id.clone() } else { format!("{card_id}_Disabled_{i}") };
                 let r = tree.spawn(
@@ -278,10 +284,10 @@ fn spawn_menu_card<'a>(
                 cur_y += 25.0;
             }
             MenuEntry::Submenu { id, icon: ic_opt, label, enabled, children } => {
-                let sub_id = format!("{}{id}", if depth == 0 { "MenuSub_" } else { "MenuNestedSub_" });
-                let active = if depth == 0 { &state.submenu_id } else { &state.nested_submenu_id };
-                let is_open = active.as_deref() == Some(id.as_str());
-                let hov = *enabled && (state.hovered == sub_id || is_open);
+                let sub_id = navigation::row_id(depth, id);
+                let is_open = navigation::branch(state, depth) == Some(id.as_str());
+                let focused = state.menu_navigation.focus.as_deref() == Some(sub_id.as_str());
+                let hov = *enabled && (state.hovered == sub_id || is_open || focused);
                 let fg = if !enabled { pk::DIM } else if hov { pk::WHITE } else { pk::HI };
                 let r = tree.spawn(
                     if *enabled { sub_id.clone() } else { format!("{card_id}_SubDis_{i}") },
@@ -292,7 +298,7 @@ fn spawn_menu_card<'a>(
                         gap: 7.0,
                         pad: Some([8.0, 0.0, 8.0, 0.0]),
                         corner_radius: 4.0,
-                        fill_color: if hov { if state.hovered == sub_id { pk::PINK } else { pk::SEL } } else { pk::CLEAR },
+                        fill_color: if hov { if state.hovered == sub_id || focused { pk::PINK } else { pk::SEL } } else { pk::CLEAR },
                         align_items: Some(Align::Center),
                         flex_shrink: 0.0,
                         ..Default::default()

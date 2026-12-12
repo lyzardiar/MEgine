@@ -56,7 +56,8 @@ pub fn region_at(tree: &UiTree, x: f32, y: f32, regions: &[&str]) -> Option<Stri
     let mut id = tree.hit_test(x, y)?;
     loop {
         let n = tree.get(id)?;
-        if regions.contains(&n.name.as_str()) {
+        if regions.contains(&n.name.as_str()) || regions.contains(&"ActiveNestedPopoverMenu")
+            && crate::menu_engine::navigation::card_depth(&n.name).is_some_and(|depth| depth > 2) {
             return Some(n.name.clone());
         }
         id = n.parent?;
@@ -93,16 +94,12 @@ pub(crate) fn compute_dock_drop(
 }
 
 pub(crate) fn press_submenu(name: &str, state: &mut EditorState) -> bool {
-    if let Some(submenu) = name.strip_prefix("MenuSub_") {
-        state.nested_submenu_id = None;
-        state.submenu_id = Some(submenu.to_owned());
+    use crate::menu_engine::navigation;
+    if let Some((depth, id)) = navigation::row_branch(name) {
+        navigation::open(state, depth, id);
         return true;
     }
-    if let Some(submenu) = name.strip_prefix("MenuNestedSub_") {
-        state.nested_submenu_id = Some(submenu.to_owned());
-        return true;
-    }
-    matches!(name, "ActivePopoverMenu" | "Popover_Tl2dEventMethodPicker" | "Popover_Tl2dSameTickList" | "ActiveSubPopoverMenu" | "ActiveNestedPopoverMenu" | "ColorPickerPopover" | "RectAnchorPresetPopover")
+    navigation::card_depth(name).is_some() || matches!(name, "ColorPickerPopover" | "RectAnchorPresetPopover")
 }
 
 pub(crate) fn update_menu_hover(tree: &UiTree, x: f32, y: f32, state: &mut EditorState) {
@@ -132,23 +129,23 @@ pub(crate) fn update_menu_hover(tree: &UiTree, x: f32, y: f32, state: &mut Edito
         {
             state.open_menu = m;
             state.submenu_id = None;
-            state.nested_submenu_id = None;
+            state.menu_navigation.reset();
         }
     }
     if state.open_menu != OpenMenu::None {
-        if let Some(sub) = over.strip_prefix("MenuNestedSub_") {
-            state.nested_submenu_id = Some(sub.to_owned());
-        } else if let Some(sub) = over.strip_prefix("MenuSub_") {
-            if state.submenu_id.as_deref() != Some(sub) {
-                state.nested_submenu_id = None;
-                state.submenu_id = Some(sub.to_owned());
+        use crate::menu_engine::navigation;
+        if let Some((depth, id)) = navigation::row_branch(&over) {
+            navigation::open(state, depth, id);
+        } else if navigation::card_depth(&over).is_none() {
+            let mut hit = tree.hit_test(x, y);
+            while let Some(node) = hit.and_then(|id| tree.get(id)) {
+                if let Some(depth) = navigation::card_depth(&node.name) {
+                    navigation::truncate(state, depth);
+                    state.menu_navigation.focus = Some(over);
+                    break;
+                }
+                hit = node.parent;
             }
-        } else if region_at(tree, x, y, &["ActivePopoverMenu", "Popover_Tl2dEventMethodPicker", "Popover_Tl2dSameTickList"]).is_some()
-            && region_at(tree, x, y, &["ActiveSubPopoverMenu", "ActiveNestedPopoverMenu"]).is_none()
-            && !matches!(over.as_str(), "ActivePopoverMenu" | "Popover_Tl2dEventMethodPicker" | "Popover_Tl2dSameTickList")
-        {
-            state.submenu_id = None;
-            state.nested_submenu_id = None;
         }
     }
 }

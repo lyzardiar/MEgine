@@ -67,6 +67,77 @@ mod variants;
 mod isometric;
 
 #[test]
+fn scene_context_fourth_card_flips_left_and_creates_one_undoable_tilemap() {
+    let (_project, mut state, mut app) = editor();
+    let mut input = EditorInputController::default();
+    let (width, height) = (1450.0, 900.0);
+    let layout = |app: &mut App, state: &EditorState| crate::workspace::layout_published_workspace(app, state, width, height);
+    for keyboard in [false, true] {
+        state.dock.main = me_ui::DockNode::Tabs { active: 0, tabs: vec![me_ui::DockTab::new("scene_view", "Scene", true)] };
+        state.dock.maximized = None;
+        state.scene_is_2d = true;
+        let tree = layout(&mut app, &state);
+        let scene = rect(&tree, "scene_view");
+        input.cursor_px = [scene.x + scene.width - 24.0, scene.y + scene.height * 0.35];
+        for edge in [ElementState::Pressed, ElementState::Released] {
+            input.handle_mouse_button(MouseButton::Right, edge, &tree, &mut state, &mut app, None);
+        }
+        assert_eq!(state.open_menu, OpenMenu::SceneContext);
+        let point = state.scene_ctx_point_2d.expect("2D context point");
+        let tree = layout(&mut app, &state);
+        if keyboard {
+            // Select each real row using physical navigation keys against a single frame.
+            for target in ["MenuSub_scene-create", "MenuNestedSub_go-2d", "MenuBranch_2_TilemapLayout"] {
+                for _ in 0..64 {
+                    if state.menu_navigation.focus.as_deref() == Some(target) { break; }
+                    key(&mut input, KeyCode::ArrowDown, ModifiersState::empty(), &mut state, &mut app);
+                }
+                assert_eq!(state.menu_navigation.focus.as_deref(), Some(target));
+                key(&mut input, KeyCode::ArrowRight, ModifiersState::empty(), &mut state, &mut app);
+            }
+            key(&mut input, KeyCode::ArrowLeft, ModifiersState::empty(), &mut state, &mut app);
+            assert_eq!(state.menu_navigation.focus.as_deref(), Some("MenuBranch_2_TilemapLayout"));
+            key(&mut input, KeyCode::Enter, ModifiersState::empty(), &mut state, &mut app);
+        } else {
+            let row = rect(&tree, "MenuSub_scene-create");
+            input.handle_cursor_moved(row.x + 12.0, row.y + 10.0, Some(&tree), &mut state, &mut app);
+            let tree = layout(&mut app, &state);
+            click(&mut input, &tree, "MenuNestedSub_go-2d", &mut state, &mut app);
+            let tree = layout(&mut app, &state);
+            let row = rect(&tree, "MenuBranch_2_TilemapLayout");
+            input.handle_cursor_moved(row.x + 12.0, row.y + 10.0, Some(&tree), &mut state, &mut app);
+        }
+        let tree = layout(&mut app, &state);
+        let mut previous_x = width;
+        for card in ["ActivePopoverMenu", "ActiveSubPopoverMenu", "ActiveNestedPopoverMenu", "ActiveNestedPopoverMenu_3"] {
+            let card = rect(&tree, card);
+            assert!(card.x < previous_x && card.x >= 4.0 && card.x + card.width <= width);
+            previous_x = card.x;
+        }
+        for id in [RECT, POINTY, FLAT, ISO] {
+            let row = rect(&tree, id);
+            assert_eq!(crate::controls_ctx::hover_name(&tree, row.x + 12.0, row.y + 10.0), id);
+        }
+        assert_eq!(state.scene_ctx_point_2d, Some(point));
+        if keyboard {
+            key(&mut input, KeyCode::End, ModifiersState::empty(), &mut state, &mut app);
+            assert_eq!(state.menu_navigation.focus.as_deref(), Some(ISO));
+            key(&mut input, KeyCode::Enter, ModifiersState::empty(), &mut state, &mut app);
+        } else {
+            click(&mut input, &tree, ISO, &mut state, &mut app);
+        }
+        let layer = state.selected.unwrap();
+        let grid = app.world.get::<ParentEntity>(layer).unwrap().0;
+        assert_eq!(app.world.get::<Grid2D>(grid).unwrap().layout, GridLayout2D::Isometric);
+        assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 1);
+        assert_ne!(state.open_menu, OpenMenu::SceneContext);
+        assert!(state.scene_ctx_point_2d.is_none());
+        state.undo(&mut app).unwrap();
+        assert!(app.world.get_entity(layer).is_err() && app.world.get_entity(grid).is_err());
+    }
+}
+
+#[test]
 fn tilemap_isometric_creation_and_grid_inspector() {
     use crate::inspector_tilemap as inspector;
     use me_ecs::tilemap::CellCoord;

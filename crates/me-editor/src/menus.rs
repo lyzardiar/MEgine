@@ -512,7 +512,7 @@ pub fn attach_active_popover(
     };
     let search_focus = crate::component_search::focused(state, app);
     let entries = if state.open_menu == OpenMenu::AddComponent { crate::component_search::entries(state, entries) } else { entries };
-    menu_popover(tree, state, root, [r.x, r.y, r.width, r.height], [win_w, win_h], &entries, search_focus.as_deref());
+    menu_popover(tree, state, root, [r.x, r.y, r.width, r.height], [win_w, win_h], entries, search_focus.as_deref());
 }
 
 pub(crate) fn add_component_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {

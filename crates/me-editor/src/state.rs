@@ -159,7 +159,7 @@ pub struct EditorState {
     pub game_show_gizmos: bool,
     pub open_menu: OpenMenu,
     pub submenu_id: Option<String>,
-    pub nested_submenu_id: Option<String>,
+    pub(crate) menu_navigation: crate::menu_engine::navigation::Navigation,
     pub(crate) canvas_picker: Option<String>,
     pub(crate) canvas_swap: crate::inspector_canvas_sprite_swap::Inspector,
     pub(crate) canvas_picker_page: usize,
@@ -462,7 +462,7 @@ impl EditorState {
             game_show_gizmos: false,
             open_menu: OpenMenu::None,
             submenu_id: None,
-            nested_submenu_id: None,
+            menu_navigation: Default::default(),
             canvas_picker: None,
             canvas_swap: Default::default(),
             canvas_picker_page: 0,
@@ -797,7 +797,7 @@ impl EditorState {
             self.ime_preedit.clear();
         }
         self.submenu_id = None;
-        self.nested_submenu_id = None;
+        self.menu_navigation.reset();
     }
 
     pub fn log(&mut self, level: &'static str, msg: impl Into<String>) {

@@ -949,7 +949,7 @@ impl EditorInputController {
         if let Some(m) = menu_for {
             if m == OpenMenu::AddComponent { crate::inspector_panel::trail::reset_search(state); }
             state.submenu_id = None;
-            state.nested_submenu_id = None;
+            state.menu_navigation.reset();
             state.open_menu = if state.open_menu == m { OpenMenu::None } else { m };
             return;
         }

@@ -149,7 +149,7 @@ pub(crate) fn navigate(key: KeyCode, reverse: bool, state: &mut EditorState, app
             if name == area::ADD_COMPONENT && !state.is_playing {
                 crate::inspector_panel::trail::reset_search(state);
                 state.submenu_id = None;
-                state.nested_submenu_id = None;
+                state.menu_navigation.reset();
                 state.open_menu = OpenMenu::AddComponent;
                 return true;
             }

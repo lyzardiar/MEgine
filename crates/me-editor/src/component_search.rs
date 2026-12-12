@@ -22,7 +22,7 @@ pub(crate) fn text(state: &mut EditorState, text: &str) -> bool {
     state.component_search.query.extend(text.chars().filter(|c| !c.is_control()));
     state.component_search.index = Some(0);
     state.submenu_id = None;
-    state.nested_submenu_id = None;
+    state.menu_navigation.reset();
     true
 }
 
@@ -94,7 +94,7 @@ pub(crate) fn key(code: Option<KeyCode>, entered: Option<&str>, ctrl: bool, alt:
                         else { (position + 1) % enabled.len() };
                     state.component_search.index = Some(enabled[next].0);
                     state.submenu_id = None;
-                    state.nested_submenu_id = None;
+                    state.menu_navigation.reset();
                 }
                 _ if state.component_search.index.is_some() => {
                     let id = enabled[position].1;

@@ -89,7 +89,7 @@ impl EditorInputController {
         self.route_key(EditorKeyInput { code, pressed: event.state.is_pressed(), repeat: event.repeat, text: event.text.as_deref() }, state, app, renderer);
     }
 
-    pub(crate) fn route_key(&mut self, input: EditorKeyInput<'_>, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+    pub(crate) fn route_key(&mut self, input: EditorKeyInput<'_>, state: &mut EditorState, app: &mut App, mut renderer: Option<&mut SceneRenderer>) {
         if let Some(code) = input.code {
             if !input.pressed {
                 self.fly_keys.remove(&code);
@@ -125,6 +125,8 @@ impl EditorInputController {
                 return;
             }
         }
+        if self.modifiers.is_empty() && let Some(code) = input.code
+            && crate::menu_engine::navigation::key(state, app, code, input.pressed, input.repeat, renderer.as_deref_mut()) { return; }
         if crate::external_project_ui::key(input, self.modifiers, state, app) { return; }
         let EditorKeyInput { code, pressed, repeat, text } = input;
         if pressed && state.project_split.dragging() {

@@ -1,0 +1,144 @@
+//! Pointer and keyboard navigation share the branch that is actually drawn.
+use super::MenuEntry;
+use crate::state::{EditorState, FocusPanel, OpenMenu};
+use me_app::App;
+use me_render::SceneRenderer;
+use std::cell::RefCell;
+use winit::keyboard::KeyCode;
+
+#[derive(Default)]
+pub(crate) struct Navigation {
+    descendants: Vec<String>,
+    rendered: RefCell<Option<(OpenMenu, Vec<MenuEntry>)>>,
+    pub(crate) focus: Option<String>,
+}
+
+impl Navigation {
+    pub(crate) fn reset(&mut self) {
+        self.descendants.clear();
+        self.focus = None;
+        self.rendered.get_mut().take();
+    }
+
+    pub(super) fn publish(&self, menu: OpenMenu, entries: Vec<MenuEntry>) {
+        // Text pickers and flat menus retain their own navigation. Move an existing
+        // cascade into the snapshot so multiple key events can precede the next frame.
+        *self.rendered.borrow_mut() = entries.iter().any(|entry| matches!(entry, MenuEntry::Submenu { .. }))
+            .then_some((menu, entries));
+    }
+}
+
+pub(crate) fn card_depth(name: &str) -> Option<usize> {
+    match name {
+        "ActivePopoverMenu" | "Popover_Tl2dEventMethodPicker" | "Popover_Tl2dSameTickList" => Some(0),
+        "ActiveSubPopoverMenu" => Some(1),
+        "ActiveNestedPopoverMenu" => Some(2),
+        _ => name.strip_prefix("ActiveNestedPopoverMenu_")?.parse().ok(),
+    }
+}
+
+pub(super) fn row_id(depth: usize, id: &str) -> String {
+    match depth {
+        0 => format!("MenuSub_{id}"),
+        1 => format!("MenuNestedSub_{id}"),
+        _ => format!("MenuBranch_{depth}_{id}"),
+    }
+}
+
+pub(crate) fn row_branch(name: &str) -> Option<(usize, &str)> {
+    if let Some(id) = name.strip_prefix("MenuSub_") { return Some((0, id)); }
+    if let Some(id) = name.strip_prefix("MenuNestedSub_") { return Some((1, id)); }
+    let (depth, id) = name.strip_prefix("MenuBranch_")?.split_once('_')?;
+    Some((depth.parse().ok()?, id))
+}
+
+pub(super) fn branch(state: &EditorState, depth: usize) -> Option<&str> {
+    let root = state.submenu_id.as_deref()?;
+    if depth == 0 { Some(root) } else { state.menu_navigation.descendants.get(depth - 1).map(String::as_str) }
+}
+
+pub(crate) fn truncate(state: &mut EditorState, depth: usize) {
+    if depth == 0 { state.submenu_id = None; }
+    state.menu_navigation.descendants.truncate(depth.saturating_sub(1));
+}
+
+pub(crate) fn open(state: &mut EditorState, depth: usize, id: &str) {
+    if branch(state, depth) != Some(id) {
+        truncate(state, depth);
+        if depth == 0 { state.submenu_id = Some(id.into()); }
+        else if branch(state, depth - 1).is_some() { state.menu_navigation.descendants.push(id.into()); }
+    }
+    state.menu_navigation.focus = None;
+}
+
+fn enabled_id(entry: &MenuEntry, depth: usize) -> Option<String> {
+    match entry {
+        MenuEntry::Item { id, enabled: true, .. } => Some(id.clone()),
+        MenuEntry::Submenu { id, enabled: true, children, .. } if !children.is_empty() => Some(row_id(depth, id)),
+        _ => None,
+    }
+}
+
+pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, pressed: bool, repeat: bool, renderer: Option<&mut SceneRenderer>) -> bool {
+    use KeyCode::*;
+    if !matches!(code, ArrowLeft | ArrowRight | ArrowUp | ArrowDown | Home | End | Enter | NumpadEnter | Escape) { return false; }
+    let menu = state.open_menu;
+    if menu == OpenMenu::None || menu == OpenMenu::AddComponent && state.submenu_id.is_none() && code != ArrowRight { return false; }
+    let snapshot = state.menu_navigation.rendered.borrow();
+    let Some((owner, entries)) = snapshot.as_ref() else { return false; };
+    if *owner != menu { return false; }
+    if !pressed || repeat && matches!(code, Enter | NumpadEnter | Escape) { return true; }
+    let mut entries = entries.as_slice();
+    let mut depth = 0;
+    while let Some(id) = branch(state, depth) {
+        let Some(children) = entries.iter().find_map(|entry| match entry {
+            MenuEntry::Submenu { id: candidate, enabled: true, children, .. } if candidate == id => Some(children),
+            _ => None,
+        }) else { break; };
+        entries = children;
+        depth += 1;
+    }
+    let rows: Vec<_> = entries.iter().filter_map(|entry| {
+        let id = enabled_id(entry, depth)?;
+        let child = match entry {
+            MenuEntry::Submenu { children, .. } => children.iter().find_map(|row| enabled_id(row, depth + 1)),
+            _ => None,
+        };
+        Some((id, child))
+    }).collect();
+    drop(snapshot);
+    let focus = state.menu_navigation.focus.as_deref();
+    let current = rows.iter().position(|(name, _)| Some(name.as_str()) == focus);
+    match code {
+        ArrowLeft | Escape => {
+            if let Some(parent) = depth.checked_sub(1) {
+                let name = branch(state, parent).map(|id| row_id(parent, id));
+                truncate(state, parent);
+                state.menu_navigation.focus = name;
+            } else if code == Escape { state.close_menus(); }
+        }
+        _ if rows.is_empty() => {}
+        ArrowUp | ArrowDown | Home | End => {
+            let last = rows.len() - 1;
+            let index = match code {
+                Home => 0, End => last,
+                ArrowUp => current.and_then(|i| i.checked_sub(1)).unwrap_or(last),
+                _ => current.map_or(0, |i| (i + 1) % rows.len()),
+            };
+            state.menu_navigation.focus = Some(rows[index].0.clone());
+        }
+        _ => {
+            let (name, first_child) = &rows[current.unwrap_or(0)];
+            if let Some((level, id)) = row_branch(name) {
+                open(state, level, id);
+                state.menu_navigation.focus = first_child.clone();
+            } else if code != ArrowRight {
+                if menu == OpenMenu::SceneContext { state.focus_panel = FocusPanel::Scene; }
+                crate::control_actions::handle_unity_command(name, state, app, renderer);
+                if state.open_menu == menu { state.close_menus(); }
+                else if menu == OpenMenu::SceneContext { state.clear_scene_context(); }
+            }
+        }
+    }
+    true
+}

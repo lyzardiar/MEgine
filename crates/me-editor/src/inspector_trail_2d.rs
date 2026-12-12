@@ -471,7 +471,7 @@ pub(crate) fn insert_text(state: &mut EditorState, value: &str) -> bool {
     if state.open_menu == OpenMenu::AddComponent && let Some(search) = &mut state.trail_inspector.search {
         search.insert(value);
         state.submenu_id = None;
-        state.nested_submenu_id = None;
+        state.menu_navigation.reset();
         return true;
     }
     let Some(Edit { field, draft, .. }) = &mut state.trail_inspector.edit else { return false; };
