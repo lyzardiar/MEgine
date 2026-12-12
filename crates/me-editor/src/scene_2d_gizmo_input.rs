@@ -194,10 +194,12 @@ impl EditorInputController {
                 return;
             }
             let mask = crate::scene_sprite_mask_overlay::pick(app, state, self.cursor_px, rect, renderer);
-            if !mask.as_ref().is_some_and(|pick| pick.marker) && state.scene_is_2d && !extend && crate::sorting_group_gizmos::pick_click(app, state, self.cursor_px, rect, false) { return; }
-            let picked = mask.as_ref().filter(|pick| pick.marker).map(|pick| pick.entity)
-                .or_else(|| (!state.scene_is_2d || extend).then(|| crate::rect_tool::pick(app, state, self.cursor_px, rect)).flatten());
-            if let Some(entity) = picked {
+            if let Some(hit) = mask.as_ref().filter(|pick| pick.marker) {
+                state.pick_mask_marker(app, hit, extend && ctrl, extend && shift);
+                return;
+            }
+            if state.scene_is_2d && !extend && crate::sorting_group_gizmos::pick_click(app, state, self.cursor_px, rect, false) { return; }
+            if (!state.scene_is_2d || extend) && let Some(entity) = crate::rect_tool::pick(app, state, self.cursor_px, rect) {
                 state.pick_entity(app, Some(entity), FocusPanel::Scene, extend && ctrl, extend && shift);
                 return;
             }

@@ -171,6 +171,19 @@ impl EditorState {
             return;
         };
         if !live(app, hit) || panel == FocusPanel::Scene && !self.scene_pickable(hit) { return; }
+        self.pick_live_entity(app, hit, panel, ctrl, shift);
+    }
+
+    /// Sprite Masks keep their small recovery cross even when their source
+    /// sprite is hidden or missing. Only the visible marker gets this exception.
+    pub(crate) fn pick_mask_marker(&mut self, app: &mut App, hit: &crate::scene_sprite_mask_overlay::Pick, ctrl: bool, shift: bool) {
+        if !hit.marker || !self.show_gizmos || self.tools.frame_dbg.frozen(0)
+            || self.locked_entities.contains(&hit.entity.to_bits()) || !live(app, hit.entity)
+            || app.world.get::<me_render::SpriteMask2D>(hit.entity).is_none() { return; }
+        self.pick_live_entity(app, hit.entity, FocusPanel::Scene, ctrl, shift);
+    }
+
+    fn pick_live_entity(&mut self, app: &mut App, hit: Entity, panel: FocusPanel, ctrl: bool, shift: bool) {
         if !ctrl && !shift || self.is_playing {
             audio::actions::select(self, app, Some(hit), panel);
             return;

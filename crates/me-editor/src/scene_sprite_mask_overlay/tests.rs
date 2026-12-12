@@ -172,4 +172,21 @@ fn sprite_mask_scene_authoring_samples_picks_and_stays_out_of_capture() {
     input.cursor_px = scene_cursor(&app.world, &state, view, Vec3::ZERO);
     input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut state, &mut app, Some(&mut compositor.scene_renderer));
     assert_eq!(state.selected, Some(entity));
+    input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut state, &mut app, Some(&mut compositor.scene_renderer));
+    assert!(state.hidden_entities.contains(&entity.to_bits()));
+    state.select_entity(None, &app);
+    state.pick_entity(&mut app, Some(entity), crate::state::FocusPanel::Scene, false, false);
+    assert_eq!(state.selected, None, "ordinary hidden geometry remains unpickable");
+    let marker = pick(&mut app, &state, input.cursor_px, view, None).unwrap();
+    assert!(marker.marker);
+    assert!(pick(&mut app, &state, [input.cursor_px[0] + MARKER + 2.0, input.cursor_px[1]], view, None).is_none());
+    state.locked_entities.insert(entity.to_bits());
+    assert!(pick(&mut app, &state, input.cursor_px, view, None).is_none());
+    state.pick_mask_marker(&mut app, &marker, false, false);
+    assert_eq!(state.selected, None, "a lock supersedes the recovery cross");
+    state.locked_entities.remove(&entity.to_bits());
+    state.show_gizmos = false;
+    assert!(pick(&mut app, &state, input.cursor_px, view, None).is_none());
+    state.pick_mask_marker(&mut app, &marker, false, false);
+    assert_eq!(state.selected, None, "a hidden cross cannot intercept a press");
 }
