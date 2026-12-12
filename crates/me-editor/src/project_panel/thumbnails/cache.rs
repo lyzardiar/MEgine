@@ -132,6 +132,7 @@ pub(super) struct Entry {
     pub pixels: Option<RgbaImage>,
     pub version: u64,
     last_seen: u64,
+    held: bool,
     checked: Instant,
     stamp: Stamp,
     dependencies: Option<Arc<Dependencies>>,
@@ -158,6 +159,7 @@ pub(super) struct Cache {
     frame: u64,
     version: u64,
     bytes: usize,
+    holding: bool,
     #[cfg(test)]
     stats: Stats,
 }
@@ -184,11 +186,12 @@ impl Cache {
         (self.stats.disk_hits, self.stats.disk_decodes, self.stats.disk_writes)
     }
 
-    pub(super) fn set_project_root(&mut self, root: &Path) {
-        if self.project_root.as_deref().is_some_and(|previous| previous == root) { return; }
+    pub(super) fn set_project_root(&mut self, root: &Path) -> bool {
+        if self.project_root.as_deref().is_some_and(|previous| previous == root) { return false; }
         self.project_root = Some(Arc::new(root.to_owned()));
         self.preview_paths = None;
         self.clear();
+        true
     }
 
     pub(super) fn set_preview_paths(&mut self, paths: &Arc<PreviewPaths>) {
@@ -345,7 +348,8 @@ impl Cache {
             }
             self.version += 1;
             let pixels = part.pixels.filter(|p| p.width().min(p.height()) > 0 && p.width().max(p.height()) <= self.edge);
-            let entry = Entry { pixels, stamp, checked: Instant::now(), version: self.version,
+            let held = self.entries.get(&key).is_some_and(|entry| entry.held);
+            let entry = Entry { pixels, stamp, checked: Instant::now(), version: self.version, held,
                 last_seen: if capture { self.frame } else { 0 }, dependencies: job.dependencies.clone() };
             self.bytes += entry.bytes();
             if let Some(old) = self.entries.insert(key, entry) { self.bytes -= old.bytes(); }
@@ -360,8 +364,18 @@ impl Cache {
     /// including cells the atlas has not visited yet this frame.
     pub(super) fn eviction_rank(&self, source: &Source, version: u64) -> Option<u64> {
         match self.entries.get(source) {
-            Some(entry) if entry.version == version => (entry.last_seen != self.frame).then_some(entry.last_seen),
+            Some(entry) if entry.version == version => (entry.last_seen != self.frame && !entry.held).then_some(entry.last_seen),
             _ => Some(0),
+        }
+    }
+
+    pub(super) fn hold_visible(&mut self, hold: bool) {
+        if self.holding == hold { return; }
+        self.holding = hold;
+        // Pin only the outgoing frame. Files visited in the Inspector while the
+        // tab is hidden still participate in ordinary eviction.
+        for entry in self.entries.values_mut() {
+            entry.held = hold && entry.last_seen == self.frame;
         }
     }
 
@@ -375,7 +389,7 @@ impl Cache {
         }
         if self.bytes <= MAX_BYTES && self.entries.len() <= MAX_ENTRIES { return; }
         let mut inactive: Vec<_> = self.entries.iter()
-            .filter(|(_, e)| e.last_seen != self.frame)
+            .filter(|(_, e)| e.last_seen != self.frame && !e.held)
             .map(|(source, e)| (e.last_seen, source.clone())).collect();
         inactive.sort_unstable_by_key(|(frame, _)| *frame);
         for (_, source) in inactive {

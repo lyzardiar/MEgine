@@ -20,10 +20,14 @@ impl Layout {
         Self { side, edge }
     }
 
+    pub(super) fn can_hold(&self, count: usize) -> bool {
+        count <= (self.side * self.side) as usize
+    }
+
     pub fn fits(&self, count: usize) -> bool {
         let capacity = (self.side * self.side) as usize;
         // Hysteresis avoids reallocating on every scroll across a size threshold.
-        count <= capacity && (self.side == 4 || count > capacity / 8)
+        self.can_hold(count) && (self.side == 4 || count > capacity / 8)
     }
 
     fn origin(&self, slot: u32) -> [u32; 2] {
@@ -181,6 +185,13 @@ impl Atlas {
         }
     }
 
+    pub(super) fn clear_draws(&mut self) {
+        self.instances.clear();
+        self.ranges = Default::default();
+        #[cfg(test)]
+        { self.last_uploads = 0; }
+    }
+
     #[cfg(test)]
     pub(super) fn draw_count(&self) -> usize { self.instances.len() }
 
@@ -208,7 +219,16 @@ fn recycle_slots(resident: &mut HashMap<Source, (u32, u64)>, free: &mut Vec<u32>
     let mut ages: Vec<_> = resident.iter()
         .filter_map(|(key, (_, version))| cache.eviction_rank(key, *version))
         .collect();
-    if ages.is_empty() { return; }
+    if ages.is_empty() {
+        // The hidden Project can occupy every slot. A new visible Inspector or
+        // picker tile may reclaim one held slot without discarding the warm grid.
+        if let Some(key) = resident.keys().find(|key| cache.visible(key).is_none()).cloned()
+            && let Some((slot, _)) = resident.remove(&key)
+        {
+            free.push(slot);
+        }
+        return;
+    }
     // Reclaim one upload budget at a time. A one-shot capture can fill the
     // whole texture at once and must not displace any of its remaining draws.
     let n = if capture { ages.len() } else { UPLOADS_PER_FRAME.min(ages.len()) };

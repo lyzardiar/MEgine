@@ -3,12 +3,14 @@
 use super::DiskAssetEntry;
 use me_gpu::{GpuDevice, wgpu};
 use me_ui::{Align, PaintOutput, UiNodeId, UiStyle, UiTree, WidgetKind};
-use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}};
+use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, time::{Duration, Instant}};
 
 mod atlas;
 pub(crate) mod occlusion;
 #[cfg(test)]
 mod scroll_probe;
+#[cfg(test)]
+mod hold_probe;
 mod cache;
 
 // Below the Inspector preview, Project tiles, color picker, Sprite Browser and timeline ranges.
@@ -17,6 +19,7 @@ const PICKER_COUNT: u32 = 64;
 pub(crate) const INSPECTOR_PREVIEW: u32 = 0x03ff_ffff;
 const FIRST: u32 = 0x0400_0000;
 const FIRST_SLICE: u32 = 0x0600_0000;
+const TAB_HOLD: Duration = Duration::from_secs(2);
 pub(crate) fn picker_id(index: usize) -> u32 {
     assert!(index < PICKER_COUNT as usize);
     PICKER_FIRST + index as u32
@@ -129,6 +132,7 @@ pub(crate) struct Renderer {
     cache: cache::Cache,
     pipeline: Option<wgpu::RenderPipeline>,
     atlas: Option<atlas::Atlas>,
+    project_hidden_since: Option<Instant>,
 }
 
 impl Renderer {
@@ -142,7 +146,11 @@ impl Renderer {
     }
 
     pub(crate) fn set_project_root(&mut self, root: &Path) {
-        self.cache.set_project_root(root);
+        if self.cache.set_project_root(root) {
+            self.atlas = None;
+            self.project_hidden_since = None;
+            self.cache.hold_visible(false);
+        }
     }
 
     pub(crate) fn set_disk_cache(&mut self, native: bool) {
@@ -202,6 +210,7 @@ impl Renderer {
         let floating: HashSet<_> = paint.floating_viewports.iter().copied().collect();
         let mut cells = Vec::with_capacity(self.paths.len());
         let mut fragments = occlusion::Fragments::default();
+        let mut project_visible = false;
         for v in &paint.viewports {
             let Some(source) = self.paths.get(&v.view_id) else { continue };
             let clip = clips.get(&v.view_id).copied().unwrap_or(v.rect);
@@ -211,6 +220,7 @@ impl Renderer {
                 else if floating.contains(&v.view_id) { Layer::Floating }
                 else { Layer::Base };
             let covers = &self.occluders[usize::from(inspector)];
+            let before = cells.len();
             if layer == Layer::Floating && !covers.is_empty() {
                 for &piece in fragments.uncovered(scissor, covers, size) {
                     cells.push(atlas::Cell { source, inspector, rect: v.rect, scissor: piece, layer });
@@ -218,14 +228,29 @@ impl Renderer {
             } else {
                 cells.push(atlas::Cell { source, inspector, rect: v.rect, scissor, layer });
             }
+            project_visible |= project_slot(v.view_id) && cells.len() > before;
         }
+        // Inspector and picker cells can remain visible without the Project tab.
+        // Give its previous layout time to return before shrinking for those cells.
+        let now = Instant::now();
+        if project_visible {
+            self.project_hidden_since = None;
+        } else if self.atlas.is_some() && self.project_hidden_since.is_none() {
+            self.project_hidden_since = Some(now);
+        }
+        let holding = self.project_hidden_since.is_some_and(|hidden| now.duration_since(hidden) < TAB_HOLD);
+        self.cache.hold_visible(holding);
         if cells.is_empty() {
             self.cache.hide();
-            self.atlas = None;
+            if holding {
+                if let Some(atlas) = self.atlas.as_mut() { atlas.clear_draws(); }
+            } else {
+                self.atlas = None;
+            }
             return;
         }
         let layout = self.atlas.as_ref().map(|a| a.layout)
-            .filter(|layout| layout.fits(cells.len()))
+            .filter(|layout| layout.fits(cells.len()) || holding && layout.can_hold(cells.len()))
             .unwrap_or_else(|| atlas::Layout::new(cells.len(), gpu.device.limits().max_texture_dimension_2d));
         // The editor's native surfaces are RENDER_ATTACHMENT only. OffscreenCaptureTarget
         // additionally requests readback and sampling and must be complete in one frame.

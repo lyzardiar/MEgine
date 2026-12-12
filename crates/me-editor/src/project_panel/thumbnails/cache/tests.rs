@@ -180,7 +180,7 @@ fn thumbnail_cache_roundtrip_and_budget() {
     // Exercise the item bound without decoding a thousand additional files.
     for i in 0..MAX_ENTRIES {
         cache.entries.insert(image_key(Path::new(&format!("bad_{i}"))), Entry {
-            pixels: None, stamp: None, dependencies: None, version: 0, checked: Instant::now(), last_seen: 0,
+            pixels: None, stamp: None, dependencies: None, held: false, version: 0, checked: Instant::now(), last_seen: 0,
         });
     }
     cache.trim();
@@ -412,7 +412,7 @@ fn dense_grid_cold_tiles_and_oldest_rechecks_progress_even_when_every_frame_is_o
     let (cold, warm) = keys.split_last().unwrap();
     for key in warm {
         cache.entries.insert(key.clone(), Entry {
-            pixels: None, stamp: None, dependencies: None, version: 0,
+            pixels: None, stamp: None, dependencies: None, held: false, version: 0,
             checked: Instant::now() - RECHECK, last_seen: 0,
         });
     }
@@ -443,7 +443,7 @@ fn dense_grid_prefetch_avoids_redecoding_a_row_that_cannot_fit() {
     let ahead = image_key(Path::new("next.png"));
     for i in 0..MAX_ENTRIES {
         cache.entries.insert(image_key(Path::new(&format!("visible_{i}.png"))), Entry {
-            pixels: None, stamp: None, dependencies: None, version: 0,
+            pixels: None, stamp: None, dependencies: None, held: false, version: 0,
             checked: Instant::now(), last_seen: cache.frame,
         });
     }
@@ -453,7 +453,7 @@ fn dense_grid_prefetch_avoids_redecoding_a_row_that_cannot_fit() {
     // old page and should survive trimming without becoming a visible tile.
     for entry in cache.entries.values_mut().take(256) { entry.last_seen = 1; }
     cache.entries.insert(ahead.clone(), Entry {
-        pixels: None, stamp: None, dependencies: None, version: 0,
+        pixels: None, stamp: None, dependencies: None, held: false, version: 0,
         checked: Instant::now(), last_seen: 0,
     });
     cache.prefetch(std::slice::from_ref(&ahead));
