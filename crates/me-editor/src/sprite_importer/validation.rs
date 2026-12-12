@@ -45,7 +45,7 @@ impl ImportSnapshot {
         self.check_sidecar(path)
     }
 
-    pub(super) fn check_sidecar(&self, path: &Path) -> Result<(), String> {
+    fn check_sidecar(&self, path: &Path) -> Result<(), String> {
         check_bytes(&AssetMeta::sidecar_path(path), "Sprite sidecar", &self.sidecar)
     }
 }

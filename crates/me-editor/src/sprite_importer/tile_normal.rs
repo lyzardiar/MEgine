@@ -1,7 +1,8 @@
 //! Static TileAsset normal-strength draft and asset-only history.
 
 use crate::{inspector_lighting_2d::{fixed_input_named, note, property, slider}, sprite_authoring_ui as layout, state::{EditorState, FocusPanel, FocusedInput}, theme_ext::pk};
-use me_asset::TileAsset;
+use crate::sprite_draft_feedback::{check_bytes, publish_draft, read_optional};
+use me_asset::{AssetMeta, TileAsset};
 use me_ui::{FlexDir, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::path::{Path, PathBuf};
 
@@ -12,6 +13,7 @@ const SLIDER: &str = "Slider_TileNormalScale";
 pub(crate) struct Draft {
     path: PathBuf,
     source: Vec<u8>,
+    sidecar: Option<Vec<u8>>,
     tile: TileAsset,
     applied: f32,
     undo: Vec<f32>,
@@ -21,11 +23,30 @@ pub(crate) struct Draft {
 }
 
 impl Draft {
-    fn load(path: &Path) -> Option<Self> {
+    fn display(path: &Path) -> Option<Self> {
         let source = std::fs::read(path).ok()?;
         let tile = ron::from_str::<TileAsset>(std::str::from_utf8(&source).ok()?.trim_start_matches('\u{feff}')).ok()?;
         if tile.validate().is_err() { return None; }
-        Some(Self { path: path.to_owned(), source, applied: tile.normal_scale, tile, undo: Vec::new(), redo: Vec::new(), drag: None, error: None })
+        Some(Self { path: path.to_owned(), source, sidecar: None, applied: tile.normal_scale, tile, undo: Vec::new(), redo: Vec::new(), drag: None, error: None })
+    }
+
+    fn load(path: &Path) -> Option<Self> {
+        let mut draft = Self::display(path)?;
+        draft.sidecar = read_optional(&AssetMeta::sidecar_path(path)).ok()?;
+        Some(draft)
+    }
+
+    pub(crate) fn path(&self) -> &Path { &self.path }
+
+    pub(crate) fn error(&self) -> Option<String> { self.error.clone() }
+
+    fn publish(&self) -> Result<(), String> {
+        publish_draft(&self.path, &self.tile, true, || {
+            if std::fs::read(&self.path).ok().as_deref() != Some(self.source.as_slice()) {
+                return Err("Tile changed on disk. Revert to reload before applying.".into());
+            }
+            check_bytes(&AssetMeta::sidecar_path(&self.path), "Tile sidecar", &self.sidecar)
+        })
     }
 
     fn checkpoint(&mut self, before: f32) {
@@ -42,7 +63,7 @@ impl Draft {
 pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32, h: f32) -> UiNodeId {
     let fallback;
     let draft = if let Some(draft) = state.tile_normal_draft.as_ref().filter(|draft| draft.path == path) { Some(draft) }
-        else { fallback = Draft::load(path); fallback.as_ref() };
+        else { fallback = Draft::display(path); fallback.as_ref() };
     let root = tree.spawn("TileAssetInspector", WidgetKind::Panel, UiStyle {
         direction: FlexDir::Column, width: Some(w), height: Some(h), fill_color: pk::SIDE, clip_children: true, ..Default::default()
     });
@@ -77,8 +98,26 @@ fn selected(state: &EditorState) -> Option<PathBuf> {
 
 fn draft(state: &mut EditorState) -> Option<&mut Draft> {
     let path = selected(state)?;
+    // Other entry points must not implicitly replace a pending edit.
+    if state.tile_normal_draft.as_ref().is_some_and(|draft| draft.path != path && draft.dirty()) {
+        state.log("WARN", "Apply or revert the previous Tile edit first.");
+        return None;
+    }
     if state.tile_normal_draft.as_ref().is_none_or(|draft| draft.path != path) { state.tile_normal_draft = Draft::load(&path); }
     state.tile_normal_draft.as_mut()
+}
+
+pub(crate) fn apply(state: &mut EditorState) -> bool {
+    if state.is_playing || state.inspector_locked { return false; }
+    let Some(draft) = state.tile_normal_draft.as_mut() else { return false };
+    if !draft.dirty() { return true; }
+    if let Err(reason) = draft.publish() {
+        draft.error = Some(reason);
+        return false;
+    }
+    state.tile_normal_draft = Draft::load(&draft.path);
+    state.refresh_assets();
+    true
 }
 
 pub(crate) fn command(state: &mut EditorState, id: &str) -> bool {
@@ -94,18 +133,7 @@ pub(crate) fn command(state: &mut EditorState, id: &str) -> bool {
         }
         "TileNormalUndo" | "TileNormalRedo" => { history(state, id.ends_with("Redo")); }
         "TileNormalRevert" => state.tile_normal_draft = Draft::load(&draft.path),
-        "TileNormalApply" => {
-            if !draft.dirty() { return true; }
-            if std::fs::read(&draft.path).ok().as_deref() != Some(&draft.source) {
-                draft.error = Some("Tile changed on disk. Revert to reload before applying.".into());
-                return true;
-            }
-            if let Err(error) = me_project::atomic_ron(&draft.path, &draft.tile, true) { draft.error = Some(error.to_string()); }
-            else {
-                state.tile_normal_draft = Draft::load(&draft.path);
-                state.refresh_assets();
-            }
-        }
+        "TileNormalApply" => { apply(state); }
         _ => {}
     }
     true

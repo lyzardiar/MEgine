@@ -18,7 +18,7 @@ pub(crate) enum LeaveAction {
 }
 
 #[derive(Clone, Copy)]
-enum DraftKind { Atlas, Sprite }
+enum DraftKind { Atlas, Sprite, Tile }
 
 pub(crate) struct PendingLeave {
     kind: DraftKind,
@@ -34,6 +34,11 @@ fn request(state: &mut EditorState, kind: Option<DraftKind>, action: LeaveAction
 
 fn leaving_asset(state: &EditorState, next: Option<&Path>) -> Option<DraftKind> {
     let current = state.selected_asset.as_deref();
+    if state.tile_normal_draft.as_ref().is_some_and(|draft| draft.dirty() && next != Some(draft.path())
+        && (current == Some(draft.path()) || next.is_some_and(me_asset::TileAsset::is_asset_path)))
+    {
+        return Some(DraftKind::Tile);
+    }
     if state.sprite_atlas.as_ref().is_some_and(|draft| draft.dirty() && current == Some(draft.path()) && next != Some(draft.path())) {
         return Some(DraftKind::Atlas);
     }
@@ -134,6 +139,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, render
     match name {
         "SpriteDraftApply" => {
             let applied = match pending.kind {
+                DraftKind::Tile => crate::sprite_importer::tile_normal::apply(state),
                 DraftKind::Atlas => crate::sprite_atlas_ui::save(state, false),
                 DraftKind::Sprite => state.sprite_import.as_ref().map(|draft| draft.path().to_owned())
                     .is_some_and(|path| crate::sprite_slice_editor::apply_checked(state, app, &path)),
@@ -141,6 +147,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, render
             if !applied { return true; }
         }
         "SpriteDraftDiscard" => match pending.kind {
+            DraftKind::Tile => state.tile_normal_draft = None,
             DraftKind::Atlas => crate::sprite_atlas_ui::revert(state),
             DraftKind::Sprite => crate::sprite_importer::revert(state),
         },
@@ -161,6 +168,10 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, render
 pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32) {
     let Some(pending) = &state.pending_sprite_leave else { return };
     let (path, error, can_apply) = match pending.kind {
+        DraftKind::Tile => {
+            let Some(draft) = &state.tile_normal_draft else { return };
+            (draft.path(), draft.error(), !state.is_playing && !state.inspector_locked)
+        }
         DraftKind::Atlas => {
             let Some(draft) = &state.sprite_atlas else { return };
             (draft.path(), draft.leave_error(), draft.can_apply())

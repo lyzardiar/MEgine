@@ -23,6 +23,8 @@ const FILTERS: &[&str] = &["Linear", "Nearest"];
 const PIVOTS: &[&str] = &["Bottom Left", "Bottom Center", "Bottom Right", "Middle Left", "Center", "Middle Right", "Top Left", "Top Center", "Top Right"];
 pub(crate) mod normal_map;
 pub(crate) mod tile_normal;
+#[cfg(test)]
+mod publish_tests;
 
 pub(crate) const VIEW_ID: u32 = 3;
 pub(crate) const EDITOR_VIEW_ID: u32 = 4;
@@ -370,14 +372,14 @@ pub(crate) fn apply_draft(state: &mut EditorState, path: &Path) -> bool {
     if !draft.dirty() && settings == draft.settings && draft.original.as_ref().is_ok_and(|snapshot| snapshot.meta.is_some()) { return true; }
     let result = (|| -> Result<(), String> {
         let snapshot = draft.original.as_ref().map_err(Clone::clone)?;
-        snapshot.check(path)?;
         let mut meta = snapshot.meta.clone().unwrap_or_else(|| AssetMeta::for_path(&state.rel_path(path), ImporterKind::Sprite));
         meta.importer = draft.importer;
         meta.sprite = settings;
         meta.texture.srgb = draft.settings.srgb && draft.importer != ImporterKind::TextureNormal;
         meta.texture.normal_map = draft.importer == ImporterKind::TextureNormal;
-        snapshot.check_sidecar(path)?;
-        meta.write(path).map_err(|err| format!("Save Sprite sidecar {}: {err}. Retry Apply.", AssetMeta::sidecar_path(path).display()))
+        let sidecar = AssetMeta::sidecar_path(path);
+        crate::sprite_draft_feedback::publish_draft(&sidecar, &meta, snapshot.meta.is_some(), || snapshot.check(path))
+            .map_err(|err| format!("Save Sprite sidecar {}: {err}. Retry Apply.", sidecar.display()))
     })();
     match result {
         Ok(()) => {

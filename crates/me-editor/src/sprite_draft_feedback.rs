@@ -30,6 +30,19 @@ pub(super) fn check_bytes(path: &Path, kind: &str, original: &Option<Vec<u8>>) -
     Err(format!("{kind} {} {change}. Restore the original and retry, or discard the draft to reload from disk.", path.display()))
 }
 
+/// Check after serialization and again if a Windows sharing violation delays the rename.
+pub(super) fn publish_draft(
+    path: &Path,
+    value: &impl serde::Serialize,
+    replace: bool,
+    check: impl Fn() -> Result<(), String>,
+) -> Result<(), String> {
+    let parent = path.parent().filter(|dir| !dir.as_os_str().is_empty()).unwrap_or(Path::new("."));
+    me_project::atomic_ron_checked(path, parent, value, replace, || {
+        check().map_err(|reason| me_project::ProjectError::at("RevisionConflict", path, reason))
+    }).map(|_| ()).map_err(|err| err.to_string())
+}
+
 pub(super) fn issue(tree: &mut UiTree, parent: UiNodeId, id: &str, reason: &str, width: f32) {
     crate::canvas_binding_ui::wrapped_label(tree, parent, id, &format!("⚠ {reason}"), pk::WARN, width.max(30.0));
 }
