@@ -338,7 +338,7 @@ fn sprite_atlas_preserves_legacy_srgb_keys_and_expires_legacy_linear_pages() {
     assert_ne!(legacy.content_key, current_key);
     let root = fixture.0.join(CACHE_PATH);
     let index_path = SpriteAtlasCatalog::index_path(&fixture.0);
-    let mut published = load_published(&fixture.0).unwrap();
+    let mut published = load_published(&index_path).unwrap();
     let record = &mut published.atlases[0];
     record.content_key = legacy.content_key.clone();
     write_ron(&generation_dir(&root, record).join("manifest.ron"), &legacy).unwrap();
