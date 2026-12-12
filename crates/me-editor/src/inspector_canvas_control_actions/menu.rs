@@ -1,4 +1,4 @@
-use super::{App, Control, Edit, EditorState, Entity, MenuEntry, OpenMenu, apply, item_ex};
+use super::{App, Control, EditorState, Entity, MenuEntry, OpenMenu, apply, item_ex};
 use crate::inspector_actions::components;
 use me_ui::{UiNodeId, UiStyle, UiTree, WidgetKind};
 

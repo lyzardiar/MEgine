@@ -1065,4 +1065,4 @@ fn canvas_color_owner_does_not_write_through_deleted_or_replaced_text_host() {
     assert!(p.state.canvas_color_owner.is_none());
     assert_eq!(p.history(), (0, 0));
     assert!(!p.state.scene_dirty);
-}diff --git a/crates/me-editor/src/keyboard.rs b/crates/me-editor/src/keyboard.rs
+}
