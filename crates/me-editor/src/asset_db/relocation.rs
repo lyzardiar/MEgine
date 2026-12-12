@@ -276,6 +276,7 @@ fn update_paths(state: &mut EditorState, source: &Path, destination: &Path, fold
     }
     if let Some(directory) = moved(&state.current_dir) {
         state.current_dir = directory;
+        state.project_folders.reveal_current();
     }
     state.expanded_dirs = state
         .expanded_dirs

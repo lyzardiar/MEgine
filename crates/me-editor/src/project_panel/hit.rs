@@ -115,7 +115,6 @@ impl SceneLocation {
         state.open_folder(self.folder);
         state.project_search.clear();
         state.project_type_filter = crate::state::AssetTypeFilter::All;
-        super::reveal_current_folder(state);
         if self.file {
             audio::importer::inspect(state, app, &self.scene);
             state.insp_scroll = 0.0;

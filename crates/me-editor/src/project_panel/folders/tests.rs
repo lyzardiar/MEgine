@@ -33,6 +33,79 @@ fn point(tree: &UiTree, name: &str) -> [f32; 2] {
 }
 
 #[test]
+fn project_folder_reveal_follows_navigation_once_even_when_the_tree_was_hidden() {
+    let stage = stage();
+    let root = stage.path().join("assets");
+    for i in 0..48 {
+        std::fs::create_dir(root.join(format!("Folder_{i:02}"))).unwrap();
+    }
+    let leaf = root.join("Folder_38").join("Textures");
+    std::fs::create_dir(&leaf).unwrap();
+    let mut state = EditorState::for_project(stage.path().into(), root.clone());
+    let mut app = crate::build_editor_shell_app(true);
+    let id = |path: &Path| {
+        let index = state.asset_index.iter().position(|entry| entry.path == path).unwrap();
+        format!("ProjDir_{index}")
+    };
+    let target = id(&leaf);
+    let first = id(&root.join("Folder_00"));
+    state.open_folder(root.join("Folder_00"));
+    state.navigate_to_subdir("Folder_38/Textures");
+    assert!(find_rect(&panel(&state, 230.0, 160.0), "ProjectFolders").is_none());
+    let visible = panel(&state, 800.0, 160.0);
+    let cursor = point(&visible, &target);
+    assert_eq!(hover_name(&visible, cursor[0], cursor[1]), target);
+    let offset = state.project_folders.scroll.get();
+    state.open_folder(leaf.clone());
+    panel(&state, 800.0, 160.0);
+    assert_eq!(state.project_folders.scroll.get(), offset);
+    route_wheel_scroll(
+        cursor,
+        MouseScrollDelta::LineDelta(0.0, 999.0),
+        Some(&visible),
+        &mut state,
+        &mut app,
+    );
+    assert!(find_rect(&panel(&state, 800.0, 160.0), &target).is_none());
+    assert_eq!(state.project_folders.scroll.get(), 0.0);
+    for (command, expected) in [("ProjectPathBack", &first), ("ProjectPathForward", &target)] {
+        assert!(crate::project_panel::pathnav::command(command, &mut state, &mut app));
+        let current = panel(&state, 800.0, 160.0);
+        let [x, y] = point(&current, expected);
+        assert_eq!(hover_name(&current, x, y), *expected);
+    }
+    assert_eq!(state.current_dir, leaf);
+}
+
+#[test]
+fn project_folder_reveal_waits_for_the_index_and_respects_a_manual_scroll() {
+    let stage = stage();
+    let root = stage.path().join("assets");
+    let mut state = EditorState::for_project(stage.path().into(), root.clone());
+    for (i, manual) in [false, true].into_iter().enumerate() {
+        let folder = root.join(format!("New_{i}"));
+        std::fs::create_dir(&folder).unwrap();
+        state.open_folder(folder);
+        let before = panel(&state, 800.0, 100.0);
+        let count = state.project_folders.rebuilds.get();
+        panel(&state, 800.0, 100.0);
+        assert_eq!(state.project_folders.rebuilds.get(), count);
+        if manual {
+            route_wheel_scroll(
+                [60.0, 30.0],
+                MouseScrollDelta::LineDelta(0.0, 999.0),
+                Some(&before),
+                &mut state,
+                &mut crate::build_editor_shell_app(true),
+            );
+        }
+        state.refresh_assets();
+        let after = panel(&state, 800.0, 100.0);
+        assert_eq!(find_rect(&after, &format!("ProjDir_{i}")).is_some(), !manual);
+    }
+}
+
+#[test]
 fn project_folders_reuse_visible_layout_and_keep_files_in_the_asset_pane() {
     let stage = stage();
     let root = stage.path().join("assets");

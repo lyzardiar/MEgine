@@ -68,9 +68,18 @@ impl FromIterator<PathBuf> for Expansion {
 
 type Row = (Option<usize>, usize);
 
+#[derive(Clone, Copy, Default)]
+enum Reveal {
+    #[default]
+    Idle,
+    Requested,
+    WaitForIndex(u64),
+}
+
 #[derive(Default)]
 pub(crate) struct Cache {
     layout: RefCell<Option<Layout>>,
+    reveal: Cell<Reveal>,
     pub(crate) scroll: Cell<f32>,
     pub(crate) scroll_max: Cell<f32>,
     #[cfg(test)]
@@ -85,6 +94,49 @@ struct Layout {
 }
 
 impl Cache {
+    pub(crate) fn reveal_current(&self) {
+        self.reveal.set(Reveal::Requested);
+    }
+
+    pub(crate) fn cancel_reveal(&self) {
+        self.reveal.set(Reveal::Idle);
+    }
+
+    // The tree can be hidden, or its index still loading, when the folder is opened.
+    // Position once, using the current dock height. Never track the selection while scrolling.
+    pub(super) fn apply_reveal(
+        &self,
+        state: &EditorState,
+        rows: &[Row],
+        header: usize,
+        visible: usize,
+    ) {
+        match self.reveal.get() {
+            Reveal::Idle => return,
+            Reveal::WaitForIndex(old) if old == state.asset_index_revision => return,
+            _ => self.cancel_reveal(),
+        }
+        if state.project_favorite.is_some() {
+            return;
+        }
+        let current = |&(index, _): &Row| match index {
+            None => state.current_dir == state.assets_root,
+            Some(i) => state.current_dir == state.asset_index[i].path,
+        };
+        let first = (self.scroll.get() / super::ROW_H).floor() as usize;
+        let end = (first + visible).saturating_sub(header).min(rows.len());
+        let start = first.saturating_sub(header).min(end);
+        if rows[start..end].iter().any(current) {
+            return;
+        }
+        if let Some(row) = rows.iter().position(current) {
+            let first = (header + row).saturating_sub(visible / 2);
+            self.scroll.set(first as f32 * super::ROW_H);
+        } else {
+            self.reveal.set(Reveal::WaitForIndex(state.asset_index_revision));
+        }
+    }
+
     pub(super) fn rows<'a>(&'a self, state: &EditorState) -> Ref<'a, [Row]> {
         if self.layout.borrow().as_ref().is_none_or(|layout| {
             layout.revision != state.asset_index_revision

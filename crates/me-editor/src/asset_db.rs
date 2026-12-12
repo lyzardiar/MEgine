@@ -204,6 +204,7 @@ impl EditorState {
         }
         self.current_dir = dir;
         self.project_favorite = None;
+        self.project_folders.reveal_current();
         self.refresh_disk_entries();
     }
 

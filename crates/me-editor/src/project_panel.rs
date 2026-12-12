@@ -82,20 +82,6 @@ const FOLDER_FAVORITES: [(&str, &str, AssetFavorite); 7] = [
     ("Fav_Audio", "All Audio", AssetFavorite::AllAudio),
 ];
 
-// Called on explicit navigation, once, after open_folder expanded the ancestors.
-// Layout clamps to the available rows, even if the Project dock was closed.
-fn reveal_current_folder(state: &EditorState) {
-    if !state.project_two_column { return; }
-    let rows = state.project_folders.rows(state);
-    if let Some(index) = rows.iter().position(|&(i, _)| match i {
-        None => state.assets_root == state.current_dir,
-        Some(i) => state.asset_index[i].path == state.current_dir,
-    }) {
-        let header = 1 + FOLDER_FAVORITES.len() + state.project_bookmarks.entries.len();
-        state.project_folders.scroll.set((header + index) as f32 * ROW_H);
-    }
-}
-
 fn build_folder_pane(tree: &mut UiTree, state: &EditorState, width: f32, h: f32) -> UiNodeId {
     let pane = tree.spawn(
         "ProjectFolders",
@@ -113,6 +99,7 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, width: f32, h: f32)
     let max_start = (flat.len() + header_rows).saturating_sub(whole_rows);
     let maximum = max_start as f32 * ROW_H;
     state.project_folders.scroll_max.set(maximum);
+    state.project_folders.apply_reveal(state, &flat, header_rows, whole_rows);
     let offset = state.project_folders.scroll.get().clamp(0.0, maximum);
     state.project_folders.scroll.set(offset);
     let start = ((offset / ROW_H).floor() as usize).min(max_start);

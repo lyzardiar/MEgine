@@ -60,6 +60,7 @@ pub fn toggle_set(set: &mut std::collections::HashSet<u64>, key: u64) {
 }
 
 pub fn toggle_dir(state: &mut EditorState, dir: PathBuf) {
+    state.project_folders.cancel_reveal();
     if !state.expanded_dirs.remove(&dir) {
         state.expanded_dirs.insert(dir);
     }
@@ -805,6 +806,7 @@ pub fn route_dynamic_click(
         "Fold_Assets" => { state.fold_assets = !state.fold_assets; return; }
         "AssetCancelRefreshBtn" => { state.cancel_asset_refresh(); return; }
         "AssetCollapseAll" => {
+            state.project_folders.cancel_reveal();
             let root = state.assets_root.clone();
             state.expanded_dirs.clear();
             state.expanded_dirs.insert(root);

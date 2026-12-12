@@ -430,6 +430,7 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
         Some("HierarchySection") => state.hier_scroll = (state.hier_scroll - step).clamp(0.0, max[0]),
         Some("ProjectFolders") => {
             let folders = &state.project_folders;
+            folders.cancel_reveal();
             folders.scroll.set((folders.scroll.get() - step).clamp(0.0, folders.scroll_max.get()));
         }
         Some("AssetsSection") => state.assets_scroll = (state.assets_scroll - step).clamp(0.0, max[1]),
