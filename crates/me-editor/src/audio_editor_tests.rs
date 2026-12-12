@@ -317,21 +317,31 @@ fn audio_editor_slider_is_one_undo_and_escape_reverts() {
 fn audio_editor_number_focus_and_non_destructive_mixer() {
     let (mut state, mut app, entity) = setup();
     state.audio.mixer_open = true;
-    let tree = build_inspector(&app, &state, 1600.0);
+    // Use the same narrow, scrolled Inspector as the adjacent slider test.
+    let tree = build_inspector(&app, &state, 660.0);
+    state.insp_scroll = (find_named_rect(&tree, "AudioEdit_Volume").unwrap().y - 150.0).max(0.0);
+    let tree = build_inspector(&app, &state, 660.0);
+    let point = center(&tree, "AudioEdit_Volume");
+    assert_eq!(crate::controls::hover_name(&tree, point[0], point[1]), "AudioEdit_Volume", "{point:?}");
     let mut controls = EditorInputController::default();
-    pointer(&mut controls, &tree, &mut state, &mut app, ElementState::Pressed, center(&tree, "AudioEdit_Volume"));
+    pointer(&mut controls, &tree, &mut state, &mut app, ElementState::Pressed, point);
+    pointer(&mut controls, &tree, &mut state, &mut app, ElementState::Released, point);
+    assert_eq!(state.audio.number.as_ref().map(|d| d.id.as_str()), Some("AudioEdit_Volume"));
     let key = |ctrl: &mut EditorInputController, state: &mut EditorState, app: &mut App, code, text| {
         ctrl.route_key(EditorKeyInput { code: Some(code), pressed: true, repeat: false, text }, state, app, None);
     };
     key(&mut controls, &mut state, &mut app, KeyCode::KeyA, Some("abc"));
+    assert_eq!(state.audio.number.as_ref().map(|d| d.text.as_str()), Some("abc"));
     key(&mut controls, &mut state, &mut app, KeyCode::Enter, None);
     assert_eq!(state.audio.number.as_ref().unwrap().text, "abc");
+    assert!(state.audio.number.as_ref().unwrap().rejected);
     assert!(!state.scene_dirty);
     key(&mut controls, &mut state, &mut app, KeyCode::Escape, None);
     assert_eq!(state.audio.number.as_ref().unwrap().text, "1.00");
     key(&mut controls, &mut state, &mut app, KeyCode::Escape, None);
     assert!(state.audio.number.is_none());
-    pointer(&mut controls, &tree, &mut state, &mut app, ElementState::Pressed, center(&tree, "AudioEdit_Volume"));
+    pointer(&mut controls, &tree, &mut state, &mut app, ElementState::Pressed, point);
+    pointer(&mut controls, &tree, &mut state, &mut app, ElementState::Released, point);
     key(&mut controls, &mut state, &mut app, KeyCode::Digit3, Some("3.5"));
     key(&mut controls, &mut state, &mut app, KeyCode::Enter, None);
     assert_eq!(ADAPTER.source(&app, entity).unwrap().volume, 2.0);

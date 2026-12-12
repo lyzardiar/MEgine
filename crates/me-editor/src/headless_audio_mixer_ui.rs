@@ -163,7 +163,10 @@ impl Editor {
         self.click(tree, "MixerSnapshotPick", "::lbl")?;
         let menu = self.docked("audio_mixer", width, height);
         let options = self.state.mixer.focus_order.borrow().iter()
-            .filter(|id| id.starts_with("MixerSelectSnap_") || id.starts_with("Btn_MixerPreviewSnap_")).cloned().collect::<Vec<_>>();
+            .filter(|id| id.starts_with("MixerSelectSnap_") || id.starts_with("Btn_MixerPreviewSnap_")
+                || matches!(id.as_str(), "MixerSnapshotTools" | "Btn_MixerAddSnapshot")).cloned().collect::<Vec<_>>();
+        require(options.iter().any(|id| id == "MixerSnapshotTools")
+            && options.last().is_some_and(|id| id == "Btn_MixerAddSnapshot"), "snapshot actions missing from keyboard order")?;
         self.menu_cycle(&options, false)?;
         let pane = rect(&menu, "AudioMixerPane")?;
         let (_, decorations) = geometry(&menu, pane, |node| options.contains(&node.name))?;
