@@ -15,6 +15,7 @@ mod disk;
 const MAX_BYTES: usize = 48 * 1024 * 1024;
 const MAX_ENTRIES: usize = 1024;
 const IN_FLIGHT: usize = 12;
+const MAX_ENCODED_INPUT: u64 = 64 * 1024 * 1024 + 1024;
 const RECHECK: Duration = Duration::from_secs(1);
 
 type FileStamp = (u64, SystemTime, Option<[u64; 3]>);
@@ -72,7 +73,7 @@ struct Reply {
 }
 
 impl Job {
-    fn run(mut self, recent: &mut Option<decode::Sheet>) -> Reply {
+    fn run(mut self, recent: Option<&decode::Recent>) -> Reply {
         let stamp = stamp(&self.path, self.disk_root.is_some());
         if let Some(root) = &self.project_root && let Some(deps) = &self.dependencies && deps.changed(root) {
             for part in &mut self.parts { part.previous = None; }
@@ -100,7 +101,7 @@ impl Worker {
         let (done, replies) = mpsc::sync_channel(IN_FLIGHT);
         // Only the workers touch these locks. The UI uses try_send and try_recv.
         let work = Arc::new(Mutex::new(work));
-        let recent = Arc::new(Mutex::new(None));
+        let recent = Arc::new(decode::Recent::default());
         for index in 0..count {
             let (work, recent, done) = (work.clone(), recent.clone(), done.clone());
             let thread = std::thread::Builder::new().name(format!("Project thumbnail {index}")).spawn(move || {
@@ -109,21 +110,18 @@ impl Worker {
                     let job = match next {
                         Ok(job) => job,
                         Err(mpsc::RecvTimeoutError::Timeout) => {
-                            if let Ok(mut sheet) = recent.try_lock() { decode::expire(&mut sheet); }
+                            decode::expire(&recent);
                             continue;
                         }
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
                     };
-                    if job.ticket.strong_count() == 0 { continue; }
-                    let result = if job.parts.iter().any(|part| part.crop.is_some()) {
-                        // All slices share one recent sheet even if different workers
-                        // dequeue the requests while the user scrolls.
-                        let mut sheet = recent.lock().unwrap();
-                        if job.ticket.strong_count() == 0 { continue; }
-                        job.run(&mut sheet)
+                    let result = if job.ticket.strong_count() == 0 {
+                        // Acknowledge cancelled jobs without opening the source.
+                        Reply { job, stamp: None }
                     } else {
-                        if let Ok(mut sheet) = recent.try_lock() { decode::expire(&mut sheet); }
-                        job.run(&mut None)
+                        // Unrelated paths never wait for a sheet decode or resize.
+                        decode::expire(&recent);
+                        job.run(Some(recent.as_ref()))
                     };
                     if done.send(result).is_err() { break; }
                 }
@@ -158,7 +156,9 @@ pub(super) struct Cache {
     project_root: Option<Arc<PathBuf>>,
     disk_enabled: bool,
     worker: Option<Worker>,
-    pending: HashMap<PathBuf, (u64, Arc<()>)>,
+    // Keep cancelled paths until the worker acknowledges completion. Until
+    // then a new viewport must not start a second decode of the same source.
+    pending: HashMap<PathBuf, (u64, Option<Arc<()>>)>,
     revision: u64,
     edge: u32,
     frame: u64,
@@ -205,7 +205,7 @@ impl Cache {
 
     fn clear(&mut self) {
         self.entries.clear();
-        self.pending.clear();
+        self.hide();
         self.bytes = 0;
     }
 
@@ -222,8 +222,9 @@ impl Cache {
     }
 
     fn arrived(&mut self, reply: Reply) {
-        if reply.job.ticket.strong_count() > 0 {
-            self.pending.remove(&reply.job.path);
+        let live = reply.job.ticket.strong_count() > 0;
+        self.pending.remove(&reply.job.path);
+        if live {
             self.accept(reply, false);
         }
     }
@@ -271,13 +272,13 @@ impl Cache {
             job.ticket = Arc::downgrade(&ticket);
             if capture {
                 // A one-shot export has no subsequent redraw to pick up a completed job.
-                self.pending.remove(&job.path);
-                self.accept(job.run(&mut None), true);
+                if let Some((_, pending)) = self.pending.get_mut(&job.path) { pending.take(); }
+                self.accept(job.run(None), true);
             } else {
                 if self.worker.is_none() { self.worker = Worker::start(); }
                 let path = job.path.clone();
                 if self.worker.as_ref().is_some_and(|w| w.jobs.try_send(job).is_ok()) {
-                    self.pending.insert(path, (self.frame, ticket));
+                    self.pending.insert(path, (self.frame, Some(ticket)));
                     #[cfg(test)]
                     { self.stats.enqueued += 1; }
                 }
@@ -339,11 +340,13 @@ impl Cache {
     }
 
     pub fn hide(&mut self) {
-        self.pending.clear();
+        for (_, ticket) in self.pending.values_mut() { ticket.take(); }
     }
 
     pub fn trim(&mut self) {
-        self.pending.retain(|_, (seen, _)| *seen == self.frame);
+        for (seen, ticket) in self.pending.values_mut() {
+            if *seen != self.frame { ticket.take(); }
+        }
         if self.bytes <= MAX_BYTES && self.entries.len() <= MAX_ENTRIES { return; }
         let mut inactive: Vec<_> = self.entries.iter()
             .filter(|(_, e)| e.last_seen != self.frame)

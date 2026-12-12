@@ -94,15 +94,19 @@ fn stale_decodes_cannot_fill_a_reused_project_path() {
     cache.request_many(std::iter::once(&key), false);
     let completion = cache.worker.as_ref().unwrap().replies.recv_timeout(Duration::from_secs(5)).unwrap();
     assert_eq!(completion.job.parts[0].pixels.as_ref().unwrap()[(0,0)].0, old);
-    // Complete the old work after an explicit refresh, before the new reply arrives.
+    // A refresh may reuse this path while the cancelled work is still in
+    // the worker. Admit a new job only after the old reply is drained.
     cache.hide();
     RgbaImage::from_pixel(90, 90, Rgba(new)).save(&path).unwrap();
     cache.begin(2, 160);
     cache.request_many(std::iter::once(&key), false);
     assert_eq!(completion.job.ticket.strong_count(), 0);
-    assert_eq!(cache.pending.len(), 1);
+    assert!(cache.pending[&path].1.is_none());
+    assert_eq!(cache.stats.enqueued, 1, "a second decode of the path must wait");
     cache.arrived(completion);
-    assert!(cache.entries.is_empty() && cache.pending.contains_key(&path));
+    assert!(cache.entries.is_empty() && !cache.pending.contains_key(&path));
+    cache.request_many(std::iter::once(&key), false);
+    assert_eq!(cache.stats.enqueued, 2);
     let reply = cache.worker.as_ref().unwrap().replies.recv_timeout(Duration::from_secs(5)).unwrap();
     cache.arrived(reply);
     cache.request_many(std::iter::once(&key), false);

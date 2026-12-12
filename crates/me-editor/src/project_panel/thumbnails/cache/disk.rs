@@ -1,4 +1,5 @@
 //! A bounded disk cache for native, non-sliced Project images. Every slot is optional.
+use super::MAX_ENCODED_INPUT;
 use image::{ImageFormat, RgbaImage};
 use me_project::{cache_paths::to_verbatim_fs_path, open_plain_file, pin_plain_directory};
 use std::{
@@ -15,11 +16,10 @@ const HEADER: usize = 88;
 const FOLDER: &str = "ProjectThumbnailCache";
 const ENCODED_THRESHOLD: u64 = 64 * 1024;
 const DECODED_EDGE: u32 = 512;
-const MAX_SOURCE: u64 = 64 * 1024 * 1024 + 1024;
 const MAX_EDGE: u32 = 160;
 
 pub(super) fn eligible_size(bytes: u64) -> bool {
-    (1..=MAX_SOURCE).contains(&bytes)
+    (1..=MAX_ENCODED_INPUT).contains(&bytes)
 }
 
 #[cfg(unix)]
@@ -271,7 +271,7 @@ impl Input {
             if count == 0 {
                 break;
             }
-            if bytes.len() as u64 + count as u64 > MAX_SOURCE {
+            if bytes.len() as u64 + count as u64 > MAX_ENCODED_INPUT {
                 return None;
             }
             bytes.extend_from_slice(&buffer[..count]);

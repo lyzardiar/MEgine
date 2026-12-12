@@ -1,8 +1,8 @@
 //! Keep a single recently used sheet on the worker while scrolling consecutive slices.
 //! The main thumbnail cache only contains downscaled pixels, never the source image.
-use super::{Job, Stamp, disk::Input};
-use image::{DynamicImage, GenericImageView, RgbaImage};
-use std::{io::{BufRead, Cursor, Seek}, path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant}};
+use super::{Job, MAX_ENCODED_INPUT, Stamp, disk::Input};
+use image::{DynamicImage, GenericImageView, ImageFormat, ImageReader, RgbaImage};
+use std::{io::{BufRead, Cursor, Read, Seek}, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::{Duration, Instant}};
 
 const MAX_SHEET_BYTES: usize = 32 * 1024 * 1024;
 pub(super) const IDLE: Duration = Duration::from_secs(2);
@@ -12,15 +12,67 @@ pub(super) struct Sheet {
     stamp: Stamp,
     revision: u64,
     used: Instant,
-    pixels: DynamicImage,
+    pixels: Arc<DynamicImage>,
 }
 
-pub(super) fn expire(recent: &mut Option<Sheet>) {
-    if recent.as_ref().is_some_and(|sheet| sheet.used.elapsed() >= IDLE) { *recent = None; }
+pub(super) type Recent = Mutex<Option<Sheet>>;
+
+pub(super) fn expire(recent: &Recent) {
+    if let Ok(mut slot) = recent.try_lock()
+        && slot.as_ref().is_some_and(|sheet| sheet.used.elapsed() >= IDLE)
+    {
+        *slot = None;
+    }
+}
+
+fn sheet_image(
+    job: &Job,
+    stamp: Stamp,
+    recent: Option<&Recent>,
+    load: impl FnOnce(&Path) -> Option<DynamicImage>,
+) -> Option<Arc<DynamicImage>> {
+    if job.ticket.strong_count() == 0 {
+        return None;
+    }
+    if let Some(recent) = recent && let Ok(mut slot) = recent.lock() {
+        if slot.as_ref().is_some_and(|sheet| sheet.used.elapsed() >= IDLE || sheet.revision != job.revision) {
+            *slot = None;
+        }
+        if let Some(sheet) = slot.as_mut().filter(|sheet| sheet.path == job.path && sheet.stamp == stamp) {
+            sheet.used = Instant::now();
+            return Some(Arc::clone(&sheet.pixels));
+        }
+    }
+    // No cache lock is held during load. A replacement can evict the cached
+    // reference while the other worker is still resizing its own reference.
+    let pixels = Arc::new(load(&job.path)?);
+    if job.ticket.strong_count() == 0 {
+        return None;
+    }
+    if pixels.as_bytes().len() <= MAX_SHEET_BYTES
+        && let Some(recent) = recent
+        && let Ok(mut slot) = recent.lock()
+    {
+        *slot = Some(Sheet {
+            path: job.path.clone(), stamp, revision: job.revision,
+            used: Instant::now(), pixels: Arc::clone(&pixels),
+        });
+    }
+    Some(pixels)
 }
 
 fn read(path: &Path) -> Option<DynamicImage> {
-    read_image(image::ImageReader::open(path).ok()?)
+    let input = ImageReader::open(path).ok()?;
+    if input.format() != Some(ImageFormat::Jpeg) {
+        return read_image(input);
+    }
+    // The JPEG decoder buffers the encoded stream before checking dimensions.
+    // Taking only the allowed bytes also bounds files being appended concurrently.
+    let reader = input.into_inner();
+    if reader.get_ref().metadata().ok()?.len() > MAX_ENCODED_INPUT {
+        return None;
+    }
+    read_image(ImageReader::with_format(reader.take(MAX_ENCODED_INPUT), ImageFormat::Jpeg))
 }
 
 fn read_image<R: BufRead + Seek>(mut input: image::ImageReader<R>) -> Option<DynamicImage> {
@@ -57,8 +109,8 @@ fn thumbnail(image: &DynamicImage, crop: Option<[u32; 4]>, edge: u32) -> Option<
     Some(image::imageops::thumbnail(&*view, scale(w), scale(h)))
 }
 
-pub(super) fn fill(job: &mut Job, stamp: Stamp, recent: &mut Option<Sheet>) {
-    if stamp.is_none() || job.parts.iter().all(|p| p.previous == Some(stamp)) { return; }
+pub(super) fn fill(job: &mut Job, stamp: Stamp, recent: Option<&Recent>) {
+    if job.ticket.strong_count() == 0 || stamp.is_none() || job.parts.iter().all(|p| p.previous == Some(stamp)) { return; }
     if let Some(root) = job.project_root.as_ref() {
         let (pixels, deps) = super::super::super::document_previews::decode(root, &job.path, job.edge, || job.ticket.strong_count() == 0);
         job.dependencies = Some(Arc::new(deps));
@@ -96,30 +148,12 @@ pub(super) fn fill(job: &mut Job, stamp: Stamp, recent: &mut Option<Sheet>) {
         }
         return;
     }
-    if recent.as_ref().is_some_and(|s| s.used.elapsed() >= IDLE || s.revision != job.revision) {
-        *recent = None;
-    }
-    let can_reuse = recent.as_ref().is_some_and(|s| s.path == job.path && s.stamp == stamp);
-    let fresh;
-    let image = if can_reuse {
-        let sheet = recent.as_mut().unwrap();
-        sheet.used = Instant::now();
-        &sheet.pixels
-    } else {
-        if has_slices { *recent = None; }
-        let Some(next) = read(&job.path) else { return };
-        if has_slices && next.as_bytes().len() <= MAX_SHEET_BYTES {
-            &recent.insert(Sheet { path: job.path.clone(), stamp, revision: job.revision,
-                used: Instant::now(), pixels: next }).pixels
-        } else {
-            fresh = next;
-            &fresh
-        }
-    };
+    let recent = recent.filter(|_| has_slices);
+    let Some(image) = sheet_image(job, stamp, recent, read) else { return };
     for part in &mut job.parts {
         if job.ticket.strong_count() == 0 { break; }
         if part.previous != Some(stamp) {
-            part.pixels = thumbnail(image, part.crop, job.edge);
+            part.pixels = thumbnail(&image, part.crop, job.edge);
         }
     }
 }
@@ -128,3 +162,6 @@ pub(super) fn fill(job: &mut Job, stamp: Stamp, recent: &mut Option<Sheet>) {
 pub(super) fn decode(path: &Path, edge: u32) -> Option<RgbaImage> {
     thumbnail(&read(path)?, None, edge)
 }
+
+#[cfg(test)]
+mod tests;
