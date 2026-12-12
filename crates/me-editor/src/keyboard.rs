@@ -760,7 +760,7 @@ impl EditorInputController {
                 state.set_rect_tool(false);
                 state.gizmo_mode = GizmoMode::View;
             }
-            KeyCode::KeyE | KeyCode::KeyR | KeyCode::KeyT if pressed && !ctrl && !alt
+            KeyCode::KeyE | KeyCode::KeyR if pressed && !ctrl && !alt
                 && crate::gizmo_drag::block_multi_transform_tool(state) => {}
             KeyCode::KeyE if pressed && !ctrl && !alt => {
                 state.skin2d.brush.exit();
@@ -769,7 +769,7 @@ impl EditorInputController {
                 crate::inspector_components::physics_3d::joint_tool::cancel(state, app); state.gizmo_mode = GizmoMode::Rotate;
             }
             KeyCode::KeyR if pressed && !ctrl && !alt => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); crate::inspector_components::physics_3d::joint_tool::cancel(state, app); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Scale; }
-            KeyCode::KeyT if pressed && !ctrl && !alt => state.set_rect_tool(true),
+            KeyCode::KeyT if pressed && !ctrl && !alt => state.select_scene_rect_tool(),
             KeyCode::KeyX if pressed && !ctrl && !alt => {
                 state.handle_space = match state.handle_space {
                     crate::state::HandleSpace::Global => crate::state::HandleSpace::Local,

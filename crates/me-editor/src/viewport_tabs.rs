@@ -454,7 +454,10 @@ fn build_scene_tools(tree: &mut UiTree, parent: UiNodeId, scene: &ExtractedScene
         tree.set_style(b, UiStyle { height: Some(24.0), ..tree.get(b).unwrap().style });
         tree.add_child(left, b);
     }
-    let rect = kit::icon_btn(tree, state, "GizmoRectBtn", ic::SQUARE_DASHED, tool_box, 14.0, state.rect_tool, if state.multi_selected() { pk::DIM } else if state.rect_tool { pk::PINK } else { pk::TEXT });
+    let rect_active = state.scene_is_2d && state.rect_tool;
+    let rect_color = if !state.scene_is_2d || state.multi_selected() { pk::DIM } else if rect_active { pk::PINK } else { pk::TEXT };
+    let rect = kit::icon_btn(tree, state, "GizmoRectBtn", ic::SQUARE_DASHED, tool_box, 14.0, rect_active, rect_color);
+    if !state.scene_is_2d { tree.get_mut(rect).unwrap().kind = WidgetKind::Panel; }
     tree.set_style(rect, UiStyle { height: Some(24.0), ..tree.get(rect).unwrap().style });
     tree.add_child(left, rect);
     let s1 = kit::vsep(tree, "SceneTools::s1", 16.0);

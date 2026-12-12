@@ -325,6 +325,7 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
             let tool = Some((entity, kind));
             state.physics_3d_ui.joints.tool = if state.physics_3d_ui.joints.tool == tool || !old.enabled() { None } else { tool };
             state.scene_is_2d = false; state.scene_is_iso = false;
+            state.set_rect_tool(false);
         }
         "BodyPick" => { state.close_menus(); state.open_menu = OpenMenu::Physics3dLayers; state.focus_panel = FocusPanel::Inspector; state.physics_3d_ui.joints.picker = Some(picker::Picker::new(entity, kind)); }
         "BodyLocate" => if let Some(target) = target(old.binding()) {

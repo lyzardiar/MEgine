@@ -183,6 +183,7 @@ impl EditorState {
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         self.tile_brush.deactivate("Scene 2D closed");
         self.scene_is_2d = false;
+        self.set_rect_tool(false);
         let (yaw, pitch) = axis.map_or((0.30, -0.32), |axis| (axis.yaw, axis.pitch));
         self.cam_yaw = yaw;
         self.cam_pitch = pitch;

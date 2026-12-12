@@ -1,4 +1,51 @@
 #[test]
+fn rect_tool_button_and_shortcut_respect_the_scene_view_mode() {
+    let mut editor = Editor::edit();
+    let mesh = editor.app.world.spawn((me_ecs::LocalTransform::IDENTITY, me_render::MeshRenderer::default())).id();
+    editor.state.select_entity(Some(mesh), &editor.app);
+    editor.state.focus_panel = FocusPanel::Scene;
+    editor.state.scene_is_2d = false;
+    editor.state.scene_is_iso = true;
+    editor.state.rect_tool = false;
+    editor.state.gizmo_mode = GizmoMode::Scale;
+    editor.state.scene_dirty = false;
+    let orbit = (editor.state.cam_yaw, editor.state.cam_pitch, editor.state.cam_target, editor.state.cam_distance);
+    let count = editor.app.world.resource::<me_scene::TransactionLog>().undo_len();
+    let button = |editor: &mut Editor| {
+        let mut tree = UiTree::new();
+        let root = crate::viewport_tabs::build_scene_pane(&mut tree, &mut editor.app, &editor.state, 1100.0, 720.0);
+        tree.set_root(root);
+        tree.compute_layout(1100.0, 720.0);
+        let (_, node) = tree.iter().find(|(_, n)| n.name == "GizmoRectBtn").unwrap();
+        matches!(node.kind, WidgetKind::Button { .. })
+    };
+    let command = |editor: &mut Editor, id: &str| {
+        assert!(crate::control_actions::handle_unity_command(id, &mut editor.state, &mut editor.app, None));
+    };
+    assert!(!button(&mut editor));
+    command(&mut editor, "GizmoRectBtn");
+    editor.tap(KeyCode::KeyT, ModifiersState::empty());
+    assert!(!editor.state.scene_is_2d && !editor.state.rect_tool && editor.state.scene_is_iso);
+    assert_eq!(editor.state.gizmo_mode, GizmoMode::Scale);
+    assert_eq!(orbit, (editor.state.cam_yaw, editor.state.cam_pitch, editor.state.cam_target, editor.state.cam_distance));
+    assert_eq!(editor.state.selected, Some(mesh));
+
+    command(&mut editor, "Scene2DBtn");
+    assert!(button(&mut editor));
+    command(&mut editor, "GizmoRectBtn");
+    assert!(editor.state.rect_tool);
+    command(&mut editor, "CamPreset_Iso");
+    assert!(!editor.state.scene_is_2d && !editor.state.rect_tool);
+    command(&mut editor, "Scene2DBtn");
+    editor.tap(KeyCode::KeyT, ModifiersState::empty());
+    assert!(editor.state.scene_is_2d && editor.state.rect_tool);
+    editor.state.set_camera_preset(None, &mut editor.app);
+    assert!(!editor.state.scene_is_2d && !editor.state.rect_tool);
+    assert_eq!(editor.app.world.resource::<me_scene::TransactionLog>().undo_len(), count);
+    assert!(!editor.state.scene_dirty);
+}
+
+#[test]
 fn uncaptured_game_and_empty_project_do_not_apply_scene_shortcuts() {
     let mut editor = Editor::edit();
     let owner = editor.app.world.spawn((me_ecs::LocalTransform::IDENTITY, me_scene::SceneName("Focus test".into()))).id();

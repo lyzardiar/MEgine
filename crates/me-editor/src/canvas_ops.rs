@@ -91,6 +91,14 @@ impl EditorState {
         if on { self.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(self, "Rect Tool selected"); self.scene_is_2d = true; }
     }
 
+    pub(crate) fn select_scene_rect_tool(&mut self) {
+        if !self.scene_is_2d {
+            self.status_message = "Switch Scene to 2D to use the Rect Tool.".into();
+        } else if !crate::gizmo_drag::block_multi_transform_tool(self) {
+            self.set_rect_tool(true);
+        }
+    }
+
     pub(crate) fn frame_2d_scene(&mut self) {
         self.set_rect_tool(true);
         self.scene_is_iso = false;

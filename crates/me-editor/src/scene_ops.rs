@@ -910,6 +910,7 @@ impl EditorState {
             self.tools.fog_density = loaded.fog_density;
         }
         self.scene_is_2d = false;
+        self.set_rect_tool(false);
         self.scene_is_iso = false;
         self.scene_cam_fov = loaded.cam_fov;
 
