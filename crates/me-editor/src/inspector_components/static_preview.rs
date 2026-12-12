@@ -7,6 +7,7 @@ use winit::event::{ElementState, MouseButton};
 
 pub(crate) const GRIP: &str = "AssetPreviewResize";
 const ZOOM: &str = "AssetPreviewMagnify";
+const ALPHA: &str = "AssetPreviewAlpha";
 const AREA: &str = "AssetInspectorPreview";
 const SPRITE: &str = "SpritePreviewBox";
 const DEFAULT_HEIGHT: f32 = 180.0;
@@ -43,13 +44,18 @@ fn source(state: &EditorState) -> Option<&Path> {
     else { crate::inspector_panel::asset_lock::selected_preview(state) }
 }
 
-pub(crate) fn toolbar(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, caption: &str, transformed: bool) {
+pub(crate) fn toolbar(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, caption: &str, transformed: bool, alpha: Option<bool>) {
     let row = kit::row(tree, "AssetInspectorPreviewRow", 24.0, 4.0, [4.0; 2]);
     let title = kit::text_grow(tree, "AssetInspectorPreviewCaption", caption, 11.0, pk::MUTED, FontKind::Sans);
     tree.get_mut(title).unwrap().style.ellipsis = true;
     let button = kit::text_btn(tree, state, ZOOM, None, if transformed { "Fit" } else { "2×" }, false, 22.0, true, false, pk::TEXT);
     tree.get_mut(button).unwrap().accessible_label = Some(if transformed { "Fit entire preview" } else { "Magnify preview 2×" }.into());
     tree.add_child(row, title);
+    if let Some(on) = alpha {
+        let channel = kit::text_btn(tree, state, ALPHA, None, "Alpha", false, 22.0, true, on, if on { pk::HI } else { pk::TEXT });
+        tree.get_mut(channel).unwrap().accessible_label = Some(if on { "Show texture in color" } else { "Show alpha as grayscale" }.into());
+        tree.add_child(row, channel);
+    }
     tree.add_child(row, button);
     tree.add_child(parent, row);
 }
@@ -70,7 +76,7 @@ pub(crate) fn attach(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, p
     if width < 72.0 || limit < 32.0 { return; }
     let height = state.asset_preview.height(limit);
     let magnified = state.asset_preview.magnified.as_deref() == Some(path);
-    toolbar(tree, state, parent, "Thumbnail · ≤160 px", magnified);
+    toolbar(tree, state, parent, "Thumbnail · ≤160 px", magnified, None);
     let area = tree.spawn(AREA, WidgetKind::Panel, UiStyle {
         direction: FlexDir::Column, width: Some(width), height: Some(height), flex_shrink: 0.0,
         clip_children: true, fill_color: pk::EDITOR, ..Default::default()
@@ -103,7 +109,7 @@ pub(crate) fn pointer(state: &mut EditorState, tree: &UiTree, point: [f32; 2], b
     if button == MouseButton::Left && !edge.is_pressed() { return std::mem::take(&mut state.asset_preview.pressed); }
     if button != MouseButton::Left || state.open_menu != OpenMenu::None || source(state).is_none() { return false; }
     let name = hover_name(tree, point[0], point[1]);
-    if !matches!(name.as_str(), GRIP | ZOOM | AREA) { return false; }
+    if !matches!(name.as_str(), GRIP | ZOOM | AREA | ALPHA) { return false; }
     state.asset_preview.pressed = true;
     let Some(path) = source(state).map(Path::to_owned) else { return true };
     let sprite = find_rect(tree, SPRITE);
@@ -117,6 +123,10 @@ pub(crate) fn pointer(state: &mut EditorState, tree: &UiTree, point: [f32; 2], b
     let action = match name.as_str() {
         GRIP if double => { preview.requested_height = None; return true; }
         GRIP => Gesture::Height(area.height),
+        ALPHA if sprite.is_some() => {
+            state.sprite_normal_preview.alpha_only = !state.sprite_normal_preview.alpha_only;
+            return true;
+        }
         ZOOM if sprite.is_some() => {
             let normal = &mut state.sprite_normal_preview;
             normal.zoom = if normal.zoom == 1.0 && normal.pan == [0.0; 2] { 2.0 } else { 1.0 };
@@ -275,9 +285,54 @@ mod tests {
         button(&mut input, &mut state, &mut app, &tree, toggle, true);
         button(&mut input, &mut state, &mut app, &tree, toggle, false);
         assert_eq!(image(&state)[2..], [fit[2] * 2.0, fit[3] * 2.0]);
+        let alpha = center(rect(&tree, ALPHA));
+        let zoomed = image(&state);
+        for expected in [true, false] {
+            button(&mut input, &mut state, &mut app, &tree, alpha, true);
+            button(&mut input, &mut state, &mut app, &tree, alpha, false);
+            assert_eq!(state.sprite_normal_preview.alpha_only, expected);
+            assert_eq!(image(&state), zoomed);
+        }
         button(&mut input, &mut state, &mut app, &tree, toggle, true);
+        button(&mut input, &mut state, &mut app, &tree, toggle, false);
         assert_eq!(image(&state), fit);
         assert_eq!(state.focus_panel, FocusPanel::Project);
+        button(&mut input, &mut state, &mut app, &tree, alpha, true);
+        button(&mut input, &mut state, &mut app, &tree, alpha, false);
+        assert!(state.sprite_normal_preview.alpha_only);
+        crate::control_actions::inspect_asset(&mut state, path.with_file_name("Second.png"));
+        assert!(!state.sprite_normal_preview.alpha_only);
+        button(&mut input, &mut state, &mut app, &tree, alpha, true);
+        button(&mut input, &mut state, &mut app, &tree, alpha, false);
+        assert!(!state.sprite_normal_preview.alpha_only, "old preview cannot change the new selection");
+    }
+
+    #[test]
+    fn texture_alpha_preview_reads_coverage_without_replacing_the_color_texture() {
+        use me_gpu::{BindlessTextureTable, GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget,
+            OrderedQuad, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, QuadFilter, wgpu};
+        let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+        let target = OffscreenCaptureTarget::new(&gpu, 4, 2);
+        let mut textures = BindlessTextureTable::new(&gpu, 4);
+        let image = [255, 0, 9, 0, 12, 23, 217, 64, 212, 8, 200, 128, 19, 175, 244, 255];
+        let texture = textures.upload_rgba8(&gpu, 4, 1, &image, true);
+        let renderer = OrderedQuadRenderer::new(&gpu, target.format, &textures);
+        let mut enc = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        let quads = [
+            OrderedQuad::sprite_alpha_preview([0., 0., 4., 1.], texture, QuadFilter::Nearest),
+            OrderedQuad::sprite([0., 1., 4., 1.], [0., 0., 1., 1.], [1.; 4], texture, QuadFilter::Nearest, None),
+        ];
+        renderer.render(&gpu, &mut enc, &mut textures, OrderedQuadPass {
+            target: &target.view, space: OrderedQuadSpace::Screen([4, 2]), quads: &quads, glyph_atlas: None,
+            clear: Some(wgpu::Color::TRANSPARENT),
+        });
+        gpu.queue.submit(Some(enc.finish()));
+        let pixels = target.readback_rgba8(&gpu).unwrap();
+        for (p, expected) in pixels[..16].chunks_exact(4).zip([0, 64, 128, 255]) {
+            assert!(p[..3].iter().all(|c| c.abs_diff(expected) <= 1) && p[3] == 255, "{p:?} expected gray {expected}");
+        }
+        assert_eq!(&pixels[16..20], &[0; 4]);
+        assert!(pixels[28..32].iter().zip(&image[12..16]).all(|(a,b)| a.abs_diff(*b) <= 1), "{pixels:?}");
     }
 
 }

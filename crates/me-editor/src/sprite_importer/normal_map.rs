@@ -20,6 +20,7 @@ pub(crate) enum PreviewDrag { Orbit(UiRect), Pan([f32; 2]) }
 
 pub(crate) struct Preview {
     pub(crate) mode: PreviewMode,
+    pub(crate) alpha_only: bool,
     pub(crate) angle: f32,
     pub(crate) height: f32,
     pub(crate) drag: Option<PreviewDrag>,
@@ -28,7 +29,7 @@ pub(crate) struct Preview {
 }
 
 impl Default for Preview {
-    fn default() -> Self { Self { mode: PreviewMode::Albedo, angle: 35.0, height: 1.50, drag: None, zoom: 1.0, pan: [0.0; 2] } }
+    fn default() -> Self { Self { mode: PreviewMode::Albedo, alpha_only: false, angle: 35.0, height: 1.50, drag: None, zoom: 1.0, pan: [0.0; 2] } }
 }
 
 impl Preview {
@@ -118,7 +119,7 @@ pub(super) fn preview_controls(tree: &mut UiTree, state: &EditorState, body: UiN
 }
 
 pub(super) fn preview_slices(tree: &mut UiTree, state: &EditorState, view: UiNodeId, draft: &SpriteImportDraft, source: [u32; 2], size: [f32; 2]) {
-    if state.sprite_normal_preview.mode != PreviewMode::Albedo || source.contains(&0) { return; }
+    if state.sprite_normal_preview.mode != PreviewMode::Albedo || state.sprite_normal_preview.alpha_only || source.contains(&0) { return; }
     let [x, y, width, height] = super::preview_image_rect(state, draft.path(), source, size, false);
     let (sx, sy) = (width / source[0] as f32, height / source[1] as f32);
     for slice in &draft.settings.slices {

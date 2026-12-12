@@ -204,7 +204,8 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     let albedo = draft.importer != ImporterKind::Sprite || state.sprite_normal_preview.mode == normal_map::PreviewMode::Albedo;
     if albedo {
         let transformed = state.sprite_normal_preview.zoom != 1.0 || state.sprite_normal_preview.pan != [0.0; 2];
-        static_preview::toolbar(tree, state, body, "Texture preview", transformed);
+        let alpha = state.sprite_normal_preview.alpha_only;
+        static_preview::toolbar(tree, state, body, if alpha { "Alpha channel" } else { "Texture preview" }, transformed, Some(alpha));
     }
     let preview = tree.spawn("SpritePreviewBox", WidgetKind::ViewportSlot { view_id: VIEW_ID, title: path.to_string_lossy().into_owned() }, UiStyle {
         width: Some(preview_w), height: Some(preview_h), fill_color: pk::INPUT, flex_shrink: 0.0, clip_children: true, ..Default::default()

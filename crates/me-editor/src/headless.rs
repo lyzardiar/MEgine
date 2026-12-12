@@ -429,6 +429,11 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         let path = editor_state.assets_root.join(rel);
         editor_state.focus_panel = state::FocusPanel::Project;
         crate::control_actions::inspect_asset(&mut editor_state, path);
+        if args.iter().any(|a| a == "--texture-alpha") {
+            assert!(editor_state.selected_asset.as_deref().is_some_and(crate::canvas_ops::image_asset),
+                "--texture-alpha needs an image in --inspect-asset");
+            editor_state.sprite_normal_preview.alpha_only = true;
+        }
     }
     if let Some(sel) = arg_value(args, "--select") { editor_state.select_by_name(&mut app, sel); }
     if let Some(picker) = arg_value(args, "--inspector-picker") {

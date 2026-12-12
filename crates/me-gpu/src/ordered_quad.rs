@@ -81,6 +81,7 @@ impl QuadMaterial {
     const CANVAS_COVERAGE: u32 = 1 << 9;
     const CANVAS_GRADIENT: u32 = 1 << 10;
     const WORLD_TRIANGLE: u32 = 1 << 11;
+    const ALPHA_PREVIEW: u32 = 1 << 12;
     const LIGHT_SLICE_SHIFT: u32 = 16;
     pub(super) const UNCLIPPED: [f32; 4] = [f32::MIN, f32::MIN, f32::MAX, f32::MAX];
     const FULL_UV: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
@@ -206,6 +207,14 @@ impl OrderedQuad {
         let mut quad = Self::screen(bounds, color, clip);
         quad.instance.material.uv_rect = uv_rect;
         quad.instance.material.kind_texture_filter = [QuadMaterial::SPRITE, u32::from(texture), filter as u32];
+        quad
+    }
+
+    /// Display the sampled opacity as an opaque grayscale image. Applies only
+    /// to this screen-space sprite, without changing the shared texture.
+    pub fn sprite_alpha_preview(bounds: [f32; 4], texture: u16, filter: QuadFilter) -> Self {
+        let mut quad = Self::sprite(bounds, [0.0, 0.0, 1.0, 1.0], [1.0; 4], texture, filter, None);
+        quad.instance.material.kind_texture_filter[2] |= QuadMaterial::ALPHA_PREVIEW;
         quad
     }
 

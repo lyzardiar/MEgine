@@ -63,6 +63,7 @@ struct VsOut {
 
 const CANVAS_GRADIENT: u32 = 0x400u;
 const WORLD_TRIANGLE: u32 = 0x800u;
+const ALPHA_PREVIEW: u32 = 0x1000u;
 
 fn srgb_to_linear(rgb: vec3<f32>) -> vec3<f32> {
     let c = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
@@ -308,7 +309,14 @@ fn quad_color(in: VsOut) -> vec4<f32> {
     }
     var color = in.color;
     if (in.kind == 1u) {
-        color *= sample_sprite(in, uv_dx, uv_dy, false);
+        let texel = sample_sprite(in, uv_dx, uv_dy, false);
+        if ((in.filter_light & ALPHA_PREVIEW) != 0u) {
+            // Alpha is linear coverage. Present 128/255 as display gray 128
+            // even when the render target applies the sRGB transfer function.
+            color *= vec4<f32>(srgb_to_linear(vec3<f32>(texel.a)), 1.0);
+        } else {
+            color *= texel;
+        }
     } else if (in.kind == 2u) {
         let glyph = textureSampleLevel(glyph_atlas, linear_clamp, in.uv, 0.0);
         color *= vec4<f32>(srgb_to_linear(glyph.rgb), glyph.a);

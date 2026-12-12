@@ -759,6 +759,10 @@ impl CanvasPreview {
         }
         let output = self.views.entry(id).or_default();
         checkerboard(output, [view.width.round(), view.height.round()]);
+        if !is_editor && state.sprite_normal_preview.alpha_only {
+            output.push(OrderedQuad::sprite_alpha_preview(rect, image.texture, filter));
+            return;
+        }
         output.push(OrderedQuad::sprite(rect, [0.0, 0.0, 1.0, 1.0], [1.0; 4], image.texture, filter, None));
         if !is_editor {
             let [x, y, w, h] = rect;
