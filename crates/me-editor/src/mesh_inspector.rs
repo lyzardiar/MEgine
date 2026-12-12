@@ -18,7 +18,6 @@ use me_app::App;
 use me_base::Vec3;
 use me_ecs::{Entity, WorldTransform};
 use me_render::{builtin_mesh_aabb, DebugViewMode, MeshMetadata, MeshRenderer};
-use me_scene::SceneName;
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::path::Path;
@@ -126,9 +125,10 @@ pub fn build_unity_mesh_sections(
 
         let mat_hdr = kit::text(tree, "MrMatHdr", "Materials", 11.0, pk::MUTED, FontKind::SansSemibold, None);
         tree.add_child(sec, mat_hdr);
-        let ent_name = app.world.get::<SceneName>(e).map(|n| n.0.as_str()).unwrap_or("Default");
         let mr_row = prop_row(tree, sec, "MrMatElem0", "Element 0");
-        let mf = kit::text_grow(tree, "MrMatElem0::v", &format!("{ent_name}Mat (Instance)"), 11.5, pk::HI, FontKind::Sans);
+        let drop_id = crate::asset_db::typed_material::drop_name(e);
+        let mf = kit::text_grow(tree, drop_id, "Drop .mmat.ron", 11.5, pk::HI, FontKind::Sans);
+        tree.get_mut(mf).unwrap().accessible_label = Some("Drop a compatible .mmat.ron to apply local material factors".into());
         let save_btn = kit::text_btn(tree, state, "SaveMatAssetBtn", Some(ic::SAVE), "Save .mat", false, 22.0, true, false,
             if state.is_playing { pk::MUTED } else { pk::PINK });
         if state.is_playing { tree.get_mut(save_btn).unwrap().kind = WidgetKind::Panel; }

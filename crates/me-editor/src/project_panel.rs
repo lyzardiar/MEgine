@@ -15,7 +15,7 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, Widg
 
 mod asset_previews;
 mod audio_previews;
-mod material_previews;
+pub(crate) mod material_previews;
 mod model_previews;
 pub(crate) mod rows;
 pub(crate) mod hit;

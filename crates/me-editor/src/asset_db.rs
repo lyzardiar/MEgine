@@ -21,6 +21,7 @@ pub(crate) mod file_actions;
 #[cfg(test)]
 mod project_results_tests;
 pub(crate) mod relocation;
+pub(crate) mod typed_material;
 
 /// Keep only the current query. Refreshing the file or audio index invalidates its snapshot.
 pub(crate) struct ProjectResults {
@@ -308,7 +309,7 @@ impl EditorState {
             return Some(Rc::clone(&cached.items));
         }
         let q = search.to_lowercase();
-        let material = |e: &DiskAssetEntry| e.name.ends_with(".mat.ron") || e.name.ends_with(".mmat.ron") || matches!(e.ext.as_str(), "mat" | "mmat");
+        let material = |e: &DiskAssetEntry| crate::project_panel::material_previews::supports(&e.path) || e.ext == "mat";
         let audio = |e: &DiskAssetEntry| crate::state::audio::is_audio(&e.path) && self.audio.indexed_paths.as_ref().is_none_or(|index| index.contains(&e.path));
         let script = |e: &DiskAssetEntry| me_asset::is_script_asset(&e.path) || matches!(e.ext.as_str(), "rs" | "wgsl");
         let fav_match = |e: &DiskAssetEntry| match self.project_favorite {
@@ -504,6 +505,8 @@ impl EditorState {
             crate::scene_leave::request(crate::scene_leave::Action::Open(path.to_owned()), self, app, renderer);
         } else if name.ends_with(".prefab.ron") {
             if let Err(error) = self.open_prefab_asset(path, app, Vec3::new(0.6, 0.0, 0.4)) { self.log("ERR", format!("Instantiate Prefab '{name}' failed: {error}")); }
+        } else if typed_material::is_asset(path) {
+            typed_material::open(self, path);
         } else if ext == "mmat" {
             #[derive(serde::Deserialize, Default)]
             struct JsonMmat {

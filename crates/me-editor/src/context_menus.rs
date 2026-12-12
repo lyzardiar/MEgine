@@ -159,7 +159,7 @@ pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
         submenu("create", Some(ic::PLUS), "Create", create_asset_entries(state.is_playing)),
         MenuEntry::Separator,
         item("AssetRevealBtn", Some(ic::FOLDER_OPEN), "Show in Explorer", ""),
-        item_ex("AssetOpenSelectedBtn", Some(ic::IMPORT), "Open / Import to Scene", "", whole_asset, false),
+        item_ex("AssetOpenSelectedBtn", Some(ic::IMPORT), if state.selected_asset.as_deref().is_some_and(crate::asset_db::typed_material::is_asset) { "Inspect Material" } else { "Open / Import to Scene" }, "", whole_asset, false),
         item_ex("AssetPlaceSpriteBtn", Some(ic::IMAGE), "Place Sprite in Scene", "", state.selected_asset.as_deref().is_some_and(crate::canvas_ops::image_asset), false),
         item_ex("AssetDelBtn", Some(ic::TRASH_2), "Delete...", "Del", whole_asset && !state.is_playing, false),
         item_ex("AssetRestoreBtn", Some(ic::HISTORY), "Restore Last Deleted Asset", "", !state.is_playing, false),

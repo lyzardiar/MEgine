@@ -2,7 +2,8 @@
 
 use glam::Vec3;
 use image::{Rgba, RgbaImage};
-use me_asset::{AlphaMode, MaterialAsset, ShadingModel};
+use me_asset::{AlphaMode, ShadingModel};
+use crate::asset_db::typed_material;
 use std::{fs, io::Read, path::Path};
 
 const MAX_BYTES: u64 = 64 * 1024;
@@ -24,14 +25,14 @@ fn format(path: &Path) -> Option<Format> {
         if inner.eq_ignore_ascii_case("mat") {
             return Some(Format::EditorRon);
         }
-        if inner.eq_ignore_ascii_case("mmat") {
+        if typed_material::is_asset(path) {
             return Some(Format::AssetRon);
         }
     }
     None
 }
 
-pub(super) fn supports(path: &Path) -> bool {
+pub(crate) fn supports(path: &Path) -> bool {
     format(path).is_some()
 }
 
@@ -104,6 +105,7 @@ struct Surface {
     rough: f32,
     emission: Vec3,
     opacity: f32,
+    native_blend: bool,
 }
 
 fn parse(format: Format, text: &str) -> Option<Surface> {
@@ -132,7 +134,7 @@ fn parse(format: Format, text: &str) -> Option<Surface> {
             factors
         }
         Format::AssetRon => {
-            let m: MaterialAsset = ron.from_str(text).ok()?;
+            let m = typed_material::parse(text).ok()?;
             Factors {
                 base_color: m.base_color,
                 metallic: m.metallic,
@@ -175,6 +177,7 @@ fn parse(format: Format, text: &str) -> Option<Surface> {
     {
         return None;
     }
+    let native_blend = matches!(format, Format::AssetRon) && data.surface == "blend" && !matches!(model, Model::Unlit);
     let opacity = match data.surface.to_ascii_lowercase().as_str() {
         "cutout" | "mask" | "alpha_test" if alpha < cutoff => return None,
         "cutout" | "mask" | "alpha_test" => 1.0,
@@ -183,13 +186,14 @@ fn parse(format: Format, text: &str) -> Option<Surface> {
         "" | "opaque" => 1.0,
         _ => return None,
     };
-    (opacity > 0.0).then_some(Surface {
+    (native_blend || opacity > 0.0).then_some(Surface {
         model,
         base: base.clamp(Vec3::ZERO, Vec3::ONE),
         metal: data.metallic.clamp(0.0, 1.0),
         rough: data.roughness.clamp(0.045, 1.0),
         emission: emission.clamp(Vec3::ZERO, Vec3::splat(65504.0)),
         opacity: opacity.min(1.0),
+        native_blend,
     })
 }
 
@@ -274,8 +278,16 @@ fn sphere(s: &Surface, edge: u32) -> RgbaImage {
             .powi(2)
             * 0.4;
         let alpha = coverage + shadow * (1.0 - coverage);
+        let facing = (1.0 - d2).max(0.0).sqrt();
+        let opacity = if s.native_blend {
+            // The native lit transparent pass adds edge Fresnel and limits alpha.
+            let edge = (1.0 - facing).powi(4) * 0.65;
+            (s.opacity + (s.opacity.max(0.68) - s.opacity) * edge).clamp(0.04, 0.96)
+        } else {
+            s.opacity
+        };
         let rgb = if coverage > 0.0 {
-            let normal = Vec3::new(nx, ny, (1.0 - d2).max(0.0).sqrt()) / distance.max(1.0);
+            let normal = Vec3::new(nx, ny, facing) / distance.max(1.0);
             display(shade(s, normal) * (coverage / alpha))
         } else {
             [0; 3]
@@ -284,7 +296,7 @@ fn sphere(s: &Surface, edge: u32) -> RgbaImage {
             rgb[0],
             rgb[1],
             rgb[2],
-            (255.0 * alpha * s.opacity + 0.5) as u8,
+            (255.0 * alpha * opacity + 0.5) as u8,
         ])
     })
 }
@@ -320,19 +332,31 @@ mod tests {
         metal.metal = 1.0;
         assert_ne!(diffuse, shade(&metal, Vec3::Z));
 
-        let typed = MaterialAsset {
+        let typed = me_asset::MaterialAsset {
             shading_model: ShadingModel::Unlit,
             base_color: [0.125, 0.125, 0.125, 0.25],
             emissive: [0.1, 0.0, 0.0],
             emissive_strength: 2.0,
             alpha_mode: AlphaMode::Blend,
-            ..MaterialAsset::default()
+            double_sided: true,
+            ..me_asset::MaterialAsset::default()
         };
         let material = parse(Format::AssetRon, &typed.to_ron_pretty().unwrap()).unwrap();
         let pixel = sphere(&material, 16)[(8, 8)];
         assert!((143..=145).contains(&pixel[0]));
         assert!((82..=84).contains(&pixel[1]));
         assert_eq!(pixel[3], 64);
+    }
+
+    #[test]
+    fn typed_previews_never_substitute_a_shader_or_guid_texture() {
+        let mut shader = me_asset::MaterialAsset::default();
+        shader.surface_shader = Some("test.wgsl".into());
+        let mut texture = me_asset::MaterialAsset::default();
+        texture.emissive_texture = Some(me_base::AssetGuid::from_hash(b"test"));
+        for unsupported in [shader, texture] {
+            assert!(parse(Format::AssetRon, &unsupported.to_ron_pretty().unwrap()).is_none());
+        }
     }
 
     #[test]

@@ -113,6 +113,9 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         }
         if crate::font_importer::recognizes(asset_path) { return crate::font_importer::build(tree, app, state, asset_path, w, h); }
         if crate::localization_actions::is_table(asset_path) { return crate::localization_table_ui::build(tree, app, state, asset_path, w, h); }
+        if crate::asset_db::typed_material::is_asset(asset_path) {
+            return crate::asset_db::typed_material::build(tree, app, state, asset_path, w, h);
+        }
         return build_asset_inspector(tree, state, asset_path, w, h);
     }
 
