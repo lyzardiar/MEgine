@@ -162,6 +162,7 @@ impl EditorCompositor {
         if debug.is_some() { self.frame_debug_blitters.get_or_insert_with(|| DebugBlitters::new(&self.gpu, self.output_format)); }
         else { self.frame_debug_blitters = None; }
         let stats = self.render_composite(scenes, overlay, game_gizmos, paint, swapchain_view, swapchain_size, debug, lod, hud, timing);
+        self.particle_gpu_preview.publish(state);
         crate::gpu_profiler_host::sync(&mut state.tools, &gpu);
         state.lighting_stats = self.lighting_stats;
         std::mem::swap(&mut state.skin_ui.telemetry, &mut self.skin_telemetry);

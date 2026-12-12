@@ -79,7 +79,10 @@ pub(crate) fn extract_particles_2d(mut out: ResMut<ExtractedParticles2D>, runtim
 }
 
 #[derive(Clone, Default)]
-pub struct ParticleDrawFrame2D(Option<Arc<ParticleDrawData2D>>);
+pub struct ParticleDrawFrame2D(Option<Arc<ParticleDrawData2D>>, Option<GpuDraw>);
+
+#[derive(Clone)]
+struct GpuDraw { order: World2dOrder, packet: Arc<me_gpu::particle_compute::ParticleGpuDrawPacket> }
 
 #[derive(Default)]
 struct ParticleDrawData2D {
@@ -201,7 +204,7 @@ impl ParticleDrawFrame2D {
             stats.trail_segments = emitter.ribbons.as_ref().map_or(0, |ribbons| ribbons.triangles.len() / 2);
             data.stats.push(stats);
         }
-        Ok(Self(Some(Arc::new(data))))
+        Ok(Self(Some(Arc::new(data)), None))
     }
 
     /// Draw an independent paused or playing Scene preview with the same slot resolution as Game.
@@ -232,7 +235,7 @@ impl ParticleDrawFrame2D {
             data.append(ParticleDrawInput { order, blend: system.blend_mode, light_mode: system.light_mode,
                 samples, sprites: &ParticleSprites::from(system), sort_mode: system.sort_mode, ribbons: ribbons.as_ref() }, &mut resolver)?;
         }
-        Ok(Self(Some(Arc::new(data))))
+        Ok(Self(Some(Arc::new(data)), None))
     }
 
     /// Adapt preview quads with the default unlit particle mode.
@@ -244,7 +247,7 @@ impl ParticleDrawFrame2D {
     pub fn from_preview_with_light_mode(quads: Vec<OrderedQuad>, order: World2dOrder, blend: QuadBlend, light_mode: ParticleLightMode2D) -> Self {
         if quads.is_empty() { return Self::default(); }
         let range = 0..quads.len();
-        Self(Some(Arc::new(ParticleDrawData2D { quads, groups: vec![ParticleDrawGroup2D { order, geometry: ParticleDrawRange::Quads(range), blend, light_mode }], ..Default::default() })))
+        Self(Some(Arc::new(ParticleDrawData2D { quads, groups: vec![ParticleDrawGroup2D { order, geometry: ParticleDrawRange::Quads(range), blend, light_mode }], ..Default::default() })), None)
     }
 
     pub fn stats(&self) -> &[ParticleEmitterDrawStats2D] { self.0.as_ref().map_or(&[], |data| data.stats.as_slice()) }
@@ -266,6 +269,29 @@ impl ParticleDrawFrame2D {
             };
             World2dDraw::new(group.order, draw).with_light_mode(light_mode)
         }))
+    }
+
+    /// Replace the emitter's visual output for this frame. Keep CPU geometry for
+    /// Frame Debugger, camera stacks and any other unsupported presentation.
+    pub fn attach_gpu_draw(&mut self, order: World2dOrder, packet: Arc<me_gpu::particle_compute::ParticleGpuDrawPacket>) -> bool {
+        if !self.stats().iter().any(|stats| stats.entity.to_bits() == order.entity_bits()) { return false; }
+        self.1 = Some(GpuDraw { order, packet });
+        true
+    }
+
+    pub(crate) fn draws_for_view(&self, use_gpu: bool) -> impl Iterator<Item = World2dDraw<'_>> {
+        let gpu = self.1.as_ref().filter(|_| use_gpu);
+        self.draws().filter(move |draw| gpu.is_none_or(|gpu| gpu.order.entity_bits() != draw.order.entity_bits()))
+            .chain(gpu.map(|gpu| World2dDraw::new(gpu.order, OrderedQuadDraw::Particle(gpu.packet.draw())).with_light_mode(LightMode2D::Unlit)))
+    }
+
+    pub(crate) fn has_gpu_draw(&self) -> bool { self.1.is_some() }
+}
+
+impl SceneRenderer {
+    /// Reuse the exact texture table consumed by the ordered 2D stream.
+    pub fn particle_gpu_textures(&mut self) -> &me_gpu::BindlessTextureTable {
+        self.frame_2d.textures.get_or_insert_with(|| me_gpu::BindlessTextureTable::new(&self.gpu, 128))
     }
 }
 

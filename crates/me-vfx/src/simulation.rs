@@ -11,6 +11,8 @@ use crate::script_emit::{ParticleBirthSource2D, ParticleStepBirth2D, ParticleSte
 use crate::{MAX_SUB_EMITTER_BIRTHS_PER_STEP_2D, ParticleRingBuffer2D, ParticleSeed, ParticleSortMode, ParticleSubEmitterBirth2D, ParticleSubEmitterRequest2D,
     ParticleSubEmitterStep2D, ParticleSystem2D, ParticleValidationError};
 mod particle;
+mod gpu_mirror;
+pub use gpu_mirror::{ParticleGpuMirrorJournal2D, ParticleGpuMirrorStep2D, gpu_mirror_block_reason};
 mod ring_buffer;
 mod sub_emitters;
 mod trails;
@@ -128,6 +130,7 @@ pub struct ParticleSimulation2D {
     step_births: Vec<ParticleStepBirth2D>,
     trails: TrailRuntime,
     trail_emitters: Vec<u64>,
+    gpu_mirror: Option<Box<ParticleGpuMirrorJournal2D>>,
 }
 
 fn random_seed() -> u32 { RandomState::new().build_hasher().finish() as u32 }
@@ -163,6 +166,7 @@ impl ParticleSimulation2D {
             step_births: Vec::new(),
             trails: TrailRuntime::default(),
             trail_emitters: Vec::new(),
+            gpu_mirror: None,
         })
     }
 
@@ -410,6 +414,10 @@ impl ParticleSimulation2D {
 
     pub fn step_with_collision(&mut self, query: &dyn ParticleCollisionQuery2D) {
         let mut pending = self.script_emit.as_mut().map(ScriptEmitQueue::take_pending).unwrap_or_default();
+        let mirror_step = self.gpu_mirror.as_deref_mut().and_then(|journal| {
+            let key = journal.key;
+            journal.begin(self.emitters.get(&key), pending.contains_key(&key))
+        });
         self.step_births.clear();
         self.query_budget.used = 0;
         self.sub_emitters.stats.step = self.sub_emitters.stats.step.wrapping_add(1);
@@ -450,6 +458,9 @@ impl ParticleSimulation2D {
             alive += emitter.emit(self.fixed_dt, self.capacity.saturating_sub(alive), true, &requests, record.as_mut().map(|record| record as &mut BirthRecorder<'_>));
         }
         self.sub_emitters.consume(&mut self.emitters, self.capacity.saturating_sub(alive), self.fixed_dt, child_alive);
+        if let Some(before) = mirror_step && let Some(journal) = self.gpu_mirror.as_deref_mut() {
+            journal.finish(&self.emitters[&journal.key], before);
+        }
         if !self.trail_emitters.is_empty() {
             self.trails.reclaim(&self.emitters);
             for &key in &self.trail_emitters {

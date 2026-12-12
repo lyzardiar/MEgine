@@ -410,4 +410,34 @@ impl OrderedParticleIndirect<'_> {
     pub fn capacity(&self) -> u32 { self.capacity }
     pub fn blend(&self) -> QuadBlend { self.blend }
     pub fn source(&self) -> Option<OrderedQuadSource> { self.source }
+
+    /// Retain the prepared instance and argument buffers for other views of the same frame.
+    /// Consumers must submit the draws before encoding the next simulation step.
+    pub fn retain_for_frame(self) -> ParticleGpuDrawPacket {
+        ParticleGpuDrawPacket { instances: self.instances.clone(), args: self.args.clone(), table: Arc::clone(self.table),
+            start: self.start, end: self.end, first_instance: self.first_instance, capacity: self.capacity, offset: self.offset,
+            page: self.page, blend: self.blend, source: self.source }
+    }
+}
+
+pub struct ParticleGpuDrawPacket {
+    instances: wgpu::Buffer,
+    args: wgpu::Buffer,
+    table: Arc<()>,
+    start: u32,
+    end: u32,
+    first_instance: u32,
+    capacity: u32,
+    offset: u64,
+    page: usize,
+    blend: QuadBlend,
+    source: Option<OrderedQuadSource>,
+}
+
+impl ParticleGpuDrawPacket {
+    pub fn draw(&self) -> OrderedParticleIndirect<'_> {
+        OrderedParticleIndirect { instances: &self.instances, args: &self.args, table: &self.table,
+            start: self.start, end: self.end, first_instance: self.first_instance, capacity: self.capacity, offset: self.offset,
+            page: self.page, blend: self.blend, source: self.source }
+    }
 }

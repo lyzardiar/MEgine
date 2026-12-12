@@ -82,6 +82,7 @@ pub struct EditorCompositor {
     frame_debug_blitters: Option<DebugBlitters>,
     animation_preview: Option<me_app::App>,
     virtual_camera_preview: Option<ExtractedScene>,
+    particle_gpu_preview: crate::particle_gpu_preview::Preview,
 }
 
 impl EditorCompositor {
@@ -133,7 +134,7 @@ impl EditorCompositor {
             skin_telemetry: Default::default(),
             frame_debug_capture: frame_debugger_capture::capture,
             frame_debug_blitters: None,
-            animation_preview: None, virtual_camera_preview: None,
+            animation_preview: None, virtual_camera_preview: None, particle_gpu_preview: Default::default(),
         }
     }
 
@@ -202,7 +203,8 @@ impl EditorCompositor {
         let preview = crate::timeline_2d_actions::render_app(state, app, &mut self.animation_preview);
         let presented = if preview { self.animation_preview.as_mut().unwrap() } else { &mut *app };
         let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.canvas_atlas, text: &mut self.text_engine };
-        let views = Self::prepare_viewports_inner(&mut self.canvas, resources, presented, state, paint, masks);
+        let mut views = Self::prepare_viewports_inner(&mut self.canvas, resources, presented, state, paint, masks);
+        if !preview { self.attach_particle_gpu_preview(app, state, &mut views.0, &mut views.2); }
         self.canvas.prepare_swap_thumbnails(app, state, paint);
         views
     }
@@ -225,7 +227,15 @@ impl EditorCompositor {
         self.scene_lighting_preview = crate::lighting_2d_panel::preview(state);
         let masks = crate::canvas_preview::SpriteMaskAuthoringSamples::references(app, state);
         let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.canvas_atlas, text: &mut self.text_engine };
-        Self::prepare_viewports_inner(&mut self.canvas, resources, app, state, paint, masks)
+        let mut views = Self::prepare_viewports_inner(&mut self.canvas, resources, app, state, paint, masks);
+        self.attach_particle_gpu_preview(app, state, &mut views.0, &mut views.2);
+        views
+    }
+
+    fn attach_particle_gpu_preview(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, scene: &mut crate::ViewportSceneSlot, game: &mut crate::ViewportSceneSlot) {
+        let game_single = self.canvas.game_screen.as_ref().is_none_or(|screen| screen.plan.mode() == me_render::CameraStackMode2D::Single);
+        self.particle_gpu_preview.prepare(&self.gpu, self.gpu_generation, &mut self.scene_renderer, app, state,
+            [scene, game], game_single, self.lod_draws.is_some());
     }
 
     fn prepare_viewports_inner(canvas: &mut CanvasPreview, resources: CanvasResources<'_>, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput,
@@ -482,6 +492,7 @@ impl EditorCompositor {
                     }
                 }
                 self.lighting_stats.record(view_id, scene.active_camera.is_some(), stats.lighting);
+                self.particle_gpu_preview.drawn(view_id, stats.gpu_particle_indirect);
                 if view_id == 2 { game_stats = Some(stats); }
                 if let Some((overlay, projection, depth)) = viewport_overlay(view_id, scene, [width, height], texture_limit, overlay.clone(), game_gizmos, lod, lod_hud) {
                     let depth = depth.then_some(&rt.depth_view);

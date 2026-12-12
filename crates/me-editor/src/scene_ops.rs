@@ -215,7 +215,9 @@ impl EditorState {
         sync_bodies_and_colliders_2d(&mut app.world);
         sync_bodies_and_colliders_3d(&mut app.world);
         audio::production::enter_play(self, app);
+        let particle_replay = app.world.contains_resource::<me_vfx::ParticleReplaySeedSource2D>();
         if let Err(error) = me_vfx::initialize_particle_simulation_2d(&mut app.world) { self.log("ERR", error.to_string()); }
+        crate::particle_gpu_preview::begin_play(self, app, particle_replay);
         if let Err(error) = me_vfx::initialize_particle_simulation_3d(&mut app.world) { self.log("ERR", error.to_string()); }
         me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
         app.tick_edit_only();

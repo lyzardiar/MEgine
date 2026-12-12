@@ -40,6 +40,7 @@ impl crate::CameraStackFrameStats2D {
         };
         for member in &self.members {
             let frame = member.world;
+            total.gpu_particle_indirect |= frame.gpu_particle_indirect;
             if let Some(geometry) = frame.geometry {
                 let sum = total.geometry.get_or_insert_with(Default::default);
                 sum.mesh_draws += geometry.mesh_draws;

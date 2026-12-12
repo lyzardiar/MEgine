@@ -86,6 +86,8 @@ pub struct GeometryFrameStats {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct Frame2dStats {
+    /// Indirect GPU particle geometry is not included in the CPU world primitive count.
+    pub gpu_particle_indirect: bool,
     /// Absent when a viewport does not encode a forward 3D pass.
     pub geometry: Option<GeometryFrameStats>,
     pub world: OrderedQuadStats,
@@ -246,11 +248,6 @@ impl SceneRenderer {
         let mut stats = Frame2dStats { lighting: Lighting2DStats { active_lights: scene.lighting_2d.active_lights(),
             matched_layers: scene.lighting_2d.matched_layers(), preview, ..Default::default() }, ..Default::default() };
         if target.size.contains(&0) { return stats; }
-        let combined;
-        let external = if scene.particle_draws_2d.draws().next().is_some() {
-            combined = external.iter().copied().chain(scene.particle_draws_2d.draws()).collect::<Vec<_>>();
-            &combined
-        } else { external };
         let max_texture_side = self.gpu.device.limits().max_texture_dimension_2d;
         let pixel_layout = match scene.pixel_perfect_layout(target.size, max_texture_side) {
             Ok(layout) => layout,
@@ -261,6 +258,18 @@ impl SceneRenderer {
                 None
             }
         };
+        let use_gpu_particles = scene.particle_draws_2d.has_gpu_draw() && pixel_layout.is_none() && stack_load.is_none() && self.frame_2d.render_texture_label.is_none()
+            && scene.sprite_mask_receivers.is_empty()
+            && debug.as_ref().is_none_or(|trace| !trace.captures_draw_events() && !trace.wants_geometry_evidence());
+        let combined;
+        let external = if use_gpu_particles {
+            combined = external.iter().copied().chain(scene.particle_draws_2d.draws_for_view(true)).collect::<Vec<_>>();
+            &combined
+        } else if scene.particle_draws_2d.draws().next().is_some() {
+            combined = external.iter().copied().chain(scene.particle_draws_2d.draws()).collect::<Vec<_>>();
+            &combined
+        } else { external };
+        stats.gpu_particle_indirect = use_gpu_particles;
         let frame = if stack_load.is_some() { crate::frame_camera::FrameProjection { view: scene.camera.view, projection: scene.camera.proj, grid: None } }
             else { scene.frame_projection(target.size, pixel_layout) };
         let view_proj = frame.view_proj();

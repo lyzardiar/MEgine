@@ -102,6 +102,7 @@ mod headless_particles_2d_script_emit;
 mod headless_physics_read_2d;
 mod headless_particles_3d;
 mod particle_prefab;
+mod particle_gpu_preview;
 mod headless_platformer_sample;
 mod headless_audio_ue;
 mod headless_script_ui;

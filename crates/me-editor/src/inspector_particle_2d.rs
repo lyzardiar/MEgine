@@ -80,6 +80,7 @@ pub(crate) struct Inspector {
     scroll_max: Cell<f32>,
     reported: HashMap<Entity, Issue>,
     pub(crate) sprite_diagnostic: Option<(SpriteReference, crate::canvas_preview::SpriteAssetProblem)>,
+    pub(crate) gpu_preview: crate::particle_gpu_preview::Selection,
 }
 
 impl Default for Inspector {
@@ -90,7 +91,7 @@ impl Default for Inspector {
             order: Default::default(), inspector_bounds: Default::default(), curve_bounds: Default::default(),
             focus_layout_dirty: Cell::new(false), focus_layout_size: Cell::new(None),
             loop_draft: Default::default(), ring_menu_index: 0, ring_menu_scroll: 0.0, ring_menu_scroll_max: Cell::new(0.0),
-            scroll_max: Cell::new(0.0), reported: HashMap::new(), sprite_diagnostic: None,
+            scroll_max: Cell::new(0.0), reported: HashMap::new(), sprite_diagnostic: None, gpu_preview: Default::default(),
         }
     }
 }
@@ -432,6 +433,13 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool
     if name.starts_with(flipbook_actions::PREFIX) { flipbook_actions::command(state, app, name); return true; }
     if state.is_playing { return true; }
     match command {
+        "GpuPreview" => {
+            let selected = state.particle_inspector.gpu_preview.emitter == Some(entity);
+            if selected || settings(state, app).is_some_and(|config| config.validate().is_ok() && me_vfx::gpu_mirror_block_reason(config).is_none()) {
+                state.particle_inspector.gpu_preview.emitter = (!selected).then_some(entity);
+                state.particle_inspector.gpu_preview.status.clear();
+            }
+        }
         "ComponentMenu" | "PrefabOverrides" if command == "ComponentMenu" || crate::particle_prefab::open(state, app, entity) => open_picker(state, name),
         "Reset" | "Remove" => {
             discard(state);

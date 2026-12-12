@@ -115,7 +115,10 @@ fn render_rows(stats: Option<Frame2dStats>) -> [(&'static str, &'static str, Str
     });
     [
         ("mesh", "3D mesh draws", geometry.map_or_else(|| missing_3d.into(), |stats| stats.mesh_draws.to_string())),
-        ("world2d", "2D world", counts(stats.map(|stats| stats.world))),
+        ("world2d", "2D world", stats.filter(|stats| stats.gpu_particle_indirect).map_or_else(
+            || counts(stats.map(|stats| stats.world)),
+            |stats| format!("{} draws · {} CPU prim + GPU", stats.world.batches, stats.world.quads),
+        )),
         ("canvas", "Canvas draws", counts(stats.map(|stats| stats.overlay))),
         ("lights3d", "3D local lights", geometry.map_or_else(|| missing_3d.into(), |stats| format!("{} uploaded", stats.local_lights_uploaded))),
         ("lights2d", "2D light map", stats.map_or_else(|| UNAVAILABLE.into(), |stats| {
