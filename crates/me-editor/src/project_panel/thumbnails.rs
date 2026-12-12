@@ -6,6 +6,7 @@ use me_ui::{Align, PaintOutput, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}};
 
 mod atlas;
+mod occlusion;
 #[cfg(test)]
 mod scroll_probe;
 mod cache;
@@ -80,6 +81,7 @@ fn spawn(
 pub(crate) struct Renderer {
     pub(crate) revision: u64,
     paths: HashMap<u32, Source>,
+    occluders: Vec<me_ui::UiRect>,
     cache: cache::Cache,
     pipeline: Option<wgpu::RenderPipeline>,
     atlas: Option<atlas::Atlas>,
@@ -88,9 +90,16 @@ pub(crate) struct Renderer {
 impl Renderer {
     pub(crate) fn collect(&mut self, tree: &UiTree, paint: &PaintOutput) {
         self.paths.clear();
+        self.occluders.clear();
         if !paint.viewports.iter().any(|v| slot(v.view_id)) { return; }
-        for (_, node) in tree.iter() {
+        // Project is a single dock tab. All its tiles share the same host.
+        let mut host_preview = paint.floating_viewports.iter().find(|&&id| slot(id)).copied();
+        for (id, node) in tree.iter() {
             if let WidgetKind::ViewportSlot { view_id, title } = &node.kind && slot(*view_id) {
+                if host_preview == Some(*view_id) {
+                    occlusion::windows_above(tree, id, &mut self.occluders);
+                    host_preview = None;
+                }
                 let crop = if *view_id >= FIRST_SLICE {
                     let Some(rect) = crop_from_name(&node.name) else { continue };
                     Some(rect)
@@ -106,12 +115,21 @@ impl Renderer {
     ) {
         let clips: HashMap<_, _> = paint.viewport_clips.iter().copied().collect();
         let floating: HashSet<_> = paint.floating_viewports.iter().copied().collect();
-        let cells: Vec<_> = paint.viewports.iter().filter_map(|v| {
-            let source = self.paths.get(&v.view_id)?;
+        let mut cells = Vec::with_capacity(self.paths.len());
+        let mut fragments = occlusion::Fragments::default();
+        for v in &paint.viewports {
+            let Some(source) = self.paths.get(&v.view_id) else { continue };
             let clip = clips.get(&v.view_id).copied().unwrap_or(v.rect);
-            let scissor = crate::compositor::scissor(clip, size)?;
-            Some(atlas::Cell { source, rect: v.rect, scissor, floating: floating.contains(&v.view_id) })
-        }).collect();
+            let Some(scissor) = crate::compositor::scissor(clip, size) else { continue };
+            let floating = floating.contains(&v.view_id);
+            if floating && !self.occluders.is_empty() {
+                for &piece in fragments.uncovered(scissor, &self.occluders, size) {
+                    cells.push(atlas::Cell { source, rect: v.rect, scissor: piece, floating });
+                }
+            } else {
+                cells.push(atlas::Cell { source, rect: v.rect, scissor, floating });
+            }
+        }
         if cells.is_empty() {
             self.cache.hide();
             self.atlas = None;
@@ -124,7 +142,9 @@ impl Renderer {
         // additionally requests readback and sampling and must be complete in one frame.
         let capture = target.texture().usage().contains(wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING);
         self.cache.begin(self.revision, layout.edge);
-        self.cache.request_many(cells.iter().map(|cell| cell.source), capture);
+        // All visible fragments of one tile share one cache request and one texture slot.
+        let tiles = cells.chunk_by(|a,b| std::ptr::eq(a.source, b.source));
+        self.cache.request_many(tiles.map(|tile| tile[0].source), capture);
         self.cache.trim();
         if self.atlas.as_ref().is_none_or(|atlas| atlas.layout != layout) {
             let pipeline = self.pipeline.get_or_insert_with(|| atlas::pipeline(gpu, format));
