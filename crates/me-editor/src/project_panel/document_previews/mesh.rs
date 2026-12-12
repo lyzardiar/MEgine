@@ -1,6 +1,6 @@
 //! Orthographic geometry thumbnails for a deliberately bounded subset of 3D documents.
-use super::{Document, Node, Placement};
-use crate::project_panel::model_previews::{BuiltinInstance, render_builtins};
+use super::{Assets, Document, Node, Placement};
+use crate::project_panel::model_previews::{BuiltinInstance, BuiltinSurface, render_builtins};
 use glam::Vec3;
 use image::RgbaImage;
 
@@ -19,7 +19,7 @@ fn unsupported(node: &Node) -> bool {
 }
 
 pub(super) fn render(document: &Document, placed: &[Placement], order: &[usize], prefab: bool, edge: u32,
-    cancelled: &impl Fn() -> bool) -> Option<RgbaImage>
+    assets: &mut Assets<'_>, cancelled: &impl Fn() -> bool) -> Option<RgbaImage>
 {
     // Use authored screen-camera orientation for scenes, but fit the geometry instead of
     // simulating camera framing, effects or scene lighting in an asset preview.
@@ -41,17 +41,20 @@ pub(super) fn render(document: &Document, placed: &[Placement], order: &[usize],
         let node = &document.entities[index];
         if unsupported(node) { return None; }
         let Some(mesh) = node.visible_mesh() else { continue };
-        if node.mesh_textures.as_ref().is_some_and(|refs| !refs.is_empty())
-            || mesh.mesh_id >= 6 || instances.len() == MAX_MESHES || mesh.transparent
+        if mesh.mesh_id >= 6 || instances.len() == MAX_MESHES || mesh.transparent
             || mesh.shading_model != 0 || mesh.emissive != [0.0; 3]
             || !mesh.base_color.into_iter().all(|channel| (0.0..=1.0).contains(&channel))
             || [mesh.albedo_tex, mesh.normal_tex, mesh.orm_tex, mesh.emissive_tex].into_iter().any(|slot| slot != 0)
             || !mesh.alpha_cutoff.is_finite() { return None; }
-        if mesh.alpha_cutoff > 0.001 && mesh.base_color[3] < mesh.alpha_cutoff { continue; }
-        let [r, g, b, _] = mesh.base_color;
+        let [r, g, b, alpha] = mesh.base_color;
+        let surface = if let Some(refs) = node.mesh_textures.as_ref().filter(|refs| !refs.is_empty()) {
+            let maps = assets.surface_maps(refs, mesh.uv_tiling, mesh.uv_offset, mesh.normal_scale, cancelled)?;
+            Some(BuiltinSurface { maps, alpha, cutoff: mesh.alpha_cutoff })
+        } else { None };
+        if mesh.alpha_cutoff > 0.001 && alpha < mesh.alpha_cutoff { continue; }
         instances.push(BuiltinInstance {
             mesh_id: mesh.mesh_id, model_view: view * placed[index].world_from_local,
-            color: Vec3::new(r, g, b), double_sided: mesh.double_sided,
+            color: Vec3::new(r, g, b), double_sided: mesh.double_sided, surface,
         });
     }
     render_builtins(&instances, edge, cancelled)

@@ -70,7 +70,7 @@ pub(super) fn decode_indexed(
         let (placed, order) = source.placements()?;
         let edge = edge.min(MAX_EDGE);
         if order.iter().copied().any(|index| placed[index].active && source.entities[index].visible_mesh().is_some()) {
-            return mesh::render(&source, &placed, &order, prefab, edge, &cancelled);
+            return mesh::render(&source, &placed, &order, prefab, edge, &mut assets, &cancelled);
         }
         let picture = source.picture(prefab, &mut assets, placed, order, &cancelled)?;
         render::rasterize(picture, edge, &cancelled)
@@ -200,6 +200,7 @@ impl From<me_scene::format::BinaryPreviewNode> for Node {
             ui_canvas: record.ui_canvas,
             ui_image: record.ui_image,
             mesh: record.mesh,
+            mesh_textures: record.mesh_textures,
             binary_unsupported: record.unsupported_components,
             binary_unsupported_mesh: record.unsupported_mesh_components,
             ..Self::default()

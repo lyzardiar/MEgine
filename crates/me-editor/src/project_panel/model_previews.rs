@@ -1,9 +1,10 @@
 //! CPU-only, two-sided glTF thumbnails. All coordinates here are in an
 //! orthographic Y-up camera space, with larger Z closer to the viewer.
 
-use glam::{Mat3, Mat4, Vec2, Vec3};
+use super::document_previews::SurfaceMaps;
+use glam::{Mat3, Mat4, Vec2, Vec3, Vec4};
 use image::{Rgba, RgbaImage};
-use std::path::Path;
+use std::{path::Path, sync::OnceLock};
 
 mod source;
 #[cfg(test)]
@@ -32,6 +33,25 @@ struct Primitive {
     vertices: Vec<Vertex>,
     indices: Vec<u32>,
     color: Vec3,
+    surface: Option<TexturedPrimitive>,
+}
+
+#[derive(Clone, Copy)]
+struct SurfaceVertex {
+    uv: Vec2,
+    tangent: Vec4,
+}
+
+struct TexturedPrimitive {
+    vertices: Vec<SurfaceVertex>,
+    material: BuiltinSurface,
+}
+
+#[derive(Clone)]
+pub(super) struct BuiltinSurface {
+    pub maps: SurfaceMaps,
+    pub alpha: f32,
+    pub cutoff: f32,
 }
 
 pub(super) struct BuiltinInstance {
@@ -39,11 +59,12 @@ pub(super) struct BuiltinInstance {
     pub model_view: Mat4,
     pub color: Vec3,
     pub double_sided: bool,
+    pub surface: Option<BuiltinSurface>,
 }
 
 pub(super) fn render_builtins(instances: &[BuiltinInstance], edge: u32, cancelled: &impl Fn() -> bool) -> Option<RgbaImage> {
     const MAX_TRIANGLES: usize = 12_000;
-    static BUILTINS: std::sync::OnceLock<[(&'static str, me_asset::CookedMesh); 6]> = std::sync::OnceLock::new();
+    static BUILTINS: OnceLock<[(&'static str, me_asset::CookedMesh); 6]> = OnceLock::new();
     if edge == 0 || edge > 192 || cancelled() { return None; }
     let mut budget = MAX_TRIANGLES;
     let mut primitives = Vec::with_capacity(instances.len());
@@ -57,11 +78,21 @@ pub(super) fn render_builtins(instances: &[BuiltinInstance], edge: u32, cancelle
         let normals = basis.inverse().transpose();
         if !normals.is_finite() { return None; }
         let mut vertices = Vec::with_capacity(mesh.vertices.len());
+        let mut surface = instance.surface.as_ref().map(|material| TexturedPrimitive {
+            vertices: Vec::with_capacity(mesh.vertices.len()), material: material.clone(),
+        });
         for vertex in &mesh.vertices {
             let position = instance.model_view.transform_point3(Vec3::from_array(vertex.position));
             let normal = (normals * Vec3::from_array(vertex.normal)).normalize_or_zero();
             if !position.is_finite() || !normal.is_finite() { return None; }
             vertices.push(Vertex { position, normal });
+            if let Some(surface) = &mut surface {
+                let tangent = Vec4::from_array(vertex.tangent);
+                surface.vertices.push(SurfaceVertex {
+                    uv: Vec2::from_array(vertex.uv),
+                    tangent: (basis * tangent.truncate()).normalize_or_zero().extend(tangent.w),
+                });
+            }
         }
         let mut indices = Vec::with_capacity(mesh.indices.len());
         for &[a, b, c] in mesh.indices.as_chunks::<3>().0 {
@@ -70,7 +101,7 @@ pub(super) fn render_builtins(instances: &[BuiltinInstance], edge: u32, cancelle
             if instance.double_sided || facing > 0.0 { indices.extend_from_slice(&[a, b, c]); }
         }
         if !indices.is_empty() {
-            primitives.push(Primitive { vertices, indices, color: instance.color });
+            primitives.push(Primitive { vertices, indices, color: instance.color, surface });
         }
     }
     render_cancellable(primitives, edge, cancelled)
@@ -117,7 +148,12 @@ fn render_cancellable(mut meshes: Vec<Primitive>, edge: u32, cancelled: &impl Fn
         }
         for tri in mesh.indices.as_chunks::<3>().0 {
             if cancelled() { return None; }
-            target.draw(tri.map(|i| mesh.vertices[i as usize]), mesh.color, cancelled)?;
+            let vertices = tri.map(|i| mesh.vertices[i as usize]);
+            if let Some(surface) = &mesh.surface {
+                target.draw_textured(vertices, tri.map(|i| surface.vertices[i as usize]), &surface.material, mesh.color, cancelled)?;
+            } else {
+                target.draw_with(vertices, 1, cancelled, |_, normal, _| Some(shade(normal, mesh.color)))?;
+            }
         }
     }
     target.resolve()
@@ -130,7 +166,27 @@ struct Target {
 }
 
 impl Target {
-    fn draw(&mut self, [a, b, c]: [Vertex; 3], color: Vec3, cancelled: &impl Fn() -> bool) -> Option<()> {
+    fn draw_textured(&mut self, vertices: [Vertex; 3], [a, b, c]: [SurfaceVertex; 3], material: &BuiltinSurface,
+        color: Vec3, cancelled: &impl Fn() -> bool) -> Option<()> {
+        // Charge texture filtering and tangent-space lighting against the same overdraw budget.
+        self.draw_with(vertices, 2, cancelled, |[u, v, w], normal, front| {
+            let sample = material.maps.sample(a.uv * u + b.uv * v + c.uv * w);
+            if material.cutoff > 0.001 && material.alpha * sample.alpha < material.cutoff { return None; }
+            let normal = if front { normal } else { -normal };
+            let tangent = a.tangent * u + b.tangent * v + c.tangent * w;
+            let raw = tangent.truncate() - normal * normal.dot(tangent.truncate());
+            let shaded = if raw.length_squared() > 1e-8 {
+                let t = raw.normalize();
+                let b = normal.cross(t) * if tangent.w.abs() > 0.5 { tangent.w } else { 1.0 };
+                (t * sample.normal.x + b * sample.normal.y + normal * sample.normal.z.max(0.05)).normalize_or(normal)
+            } else { normal };
+            let [r, g, b] = light(shaded, color * sample.base).to_array().map(linear_to_srgb);
+            Some(Rgba([r, g, b, 255]))
+        })
+    }
+
+    fn draw_with(&mut self, [a, b, c]: [Vertex; 3], cost: usize, cancelled: &impl Fn() -> bool,
+        shade_sample: impl Fn([f32; 3], Vec3, bool) -> Option<Rgba<u8>>) -> Option<()> {
         let p = a.position;
         let ab = b.position - p;
         let ac = c.position - p;
@@ -154,7 +210,7 @@ impl Target {
         let x_end = max.x.min(side);
         let y_end = max.y.min(side);
         let area = x_end.saturating_sub(min.x) * y_end.saturating_sub(min.y);
-        self.samples_left = self.samples_left.checked_sub(area as usize)?;
+        self.samples_left = self.samples_left.checked_sub((area as usize).checked_mul(cost)?)?;
 
         let grad_b = Vec2::new(ac.y, -ac.x) / face.z;
         let grad_c = Vec2::new(-ab.y, ab.x) / face.z;
@@ -172,10 +228,12 @@ impl Target {
                 let z = p.z + v * ab.z + w * ac.z;
                 let depth = &mut self.depth[(y * side + x) as usize];
                 if z > *depth {
-                    *depth = z;
                     let normal =
                         (a.normal * u + b.normal * v + c.normal * w).normalize_or(fallback);
-                    self.image.put_pixel(x, side - 1 - y, shade(normal, color));
+                    if let Some(pixel) = shade_sample([u, v, w], normal, face.z > 0.0) {
+                        *depth = z;
+                        self.image.put_pixel(x, side - 1 - y, pixel);
+                    }
                 }
             }
         }
@@ -213,11 +271,27 @@ impl Target {
 
 fn shade(normal: Vec3, color: Vec3) -> Rgba<u8> {
     let n = if normal.z < 0.0 { -normal } else { normal };
+    let [r, g, b] = light(n, color).to_array().map(|v| (v * 255.0) as u8);
+    Rgba([r, g, b, 255])
+}
+
+fn light(n: Vec3, color: Vec3) -> Vec3 {
     let key = n.dot(Vec3::new(-0.52, 0.74, 0.43)).max(0.0);
-    let rim = (1.0 - n.z).powi(3);
+    let rim = (1.0 - n.z.max(0.0)).powi(3);
     let light =
         Vec3::new(0.36, 0.40, 0.48) + Vec3::new(0.68, 0.63, 0.55) * key + Vec3::splat(n.y * 0.06);
-    let rgb = color * light + Vec3::new(0.25, 0.35, 0.44) * rim;
-    let [r, g, b] = rgb.to_array().map(|v| (v * 255.0) as u8);
-    Rgba([r, g, b, 255])
+    color * light + Vec3::new(0.25, 0.35, 0.44) * rim
+}
+
+fn linear_to_srgb(value: f32) -> u8 {
+    // Share a small table so sampling costs no powf per channel.
+    const STEP: usize = 1024;
+    static TABLE: OnceLock<[u8; STEP + 1]> = OnceLock::new();
+    let table = TABLE.get_or_init(|| std::array::from_fn(|i| {
+        let linear = i as f32 / STEP as f32;
+        let srgb = if linear <= 0.003_130_8 { linear * 12.92 }
+            else { 1.055 * linear.powf(1.0 / 2.4) - 0.055 };
+        (srgb * 255.0).round() as u8
+    }));
+    table[(value.clamp(0.0, 1.0) * STEP as f32).round() as usize]
 }

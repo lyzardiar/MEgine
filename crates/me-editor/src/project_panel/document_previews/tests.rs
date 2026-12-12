@@ -265,6 +265,70 @@ fn document_binary_preview_matches_ron_for_sprite_canvas_and_builtin_mesh() {
 }
 
 #[test]
+fn document_textured_builtins_keep_ron_bin_pixels_uv_cutout_and_normal_lighting() {
+    const BASE: &str = "assets/BuiltinBase.png";
+    const NORMAL: &str = "assets/BuiltinNormal.png";
+    let project = stage();
+    let root = project.path();
+    RgbaImage::from_fn(32, 16, |x, _| {
+        Rgba(if x < 16 { [246, 5, 10, 255] } else { [6, 245, 9, 0] })
+    }).save(root.join(BASE)).unwrap();
+    RgbaImage::from_pixel(8, 8, Rgba([255, 128, 128, 255])).save(root.join(NORMAL)).unwrap();
+
+    let camera = node(1, None, "camera:Some((projection:Perspective,fov_y_degrees:60.0,near:0.01,far:100.0,clear_color:(0.0,0.0,0.0,1.0),active:true,)),");
+    let behind = node(2, None, &OPAQUE_CUBE.replace("mesh_id:0", "mesh_id:5")
+        .replace("(1.0,0.1,0.05,1.0)", "(0.1,0.25,1.0,1.0)"));
+    let front = |tiling: f32, offset: f32, normal_scale: Option<f32>| {
+        let normal = normal_scale.map_or_else(String::new, |_| format!(",normal:Some((path:\"{NORMAL}\"))"));
+        let strength = normal_scale.unwrap_or(1.0);
+        node(3, None, &format!(
+            r#"mesh:Some((mesh_id:5,base_color:(1.0,1.0,1.0,1.0),metallic:0.0,roughness:0.5,
+                emissive:(0.0,0.0,0.0),shading_model:0,alpha_cutoff:0.5,normal_scale:{strength:.1},
+                uv_tiling:({tiling:.1},1.0),uv_offset:({offset:.1},0.0))),
+                mesh_textures:Some((base:Some((path:"{BASE}")){normal})),"#,
+        )).replace("translation:(0.0,0.0,0.0)", "translation:(0.0,0.0,0.5)")
+    };
+    let render_pair = |name: &str, front: String| {
+        let (ron, bin) = binary_pair(root, name, &[camera.clone(), behind.clone(), front]);
+        let expected = decode(root, &ron, 64, || false).0.unwrap();
+        let (actual, deps) = decode(root, &bin, 64, || false);
+        assert_eq!(actual.as_ref(), Some(&expected));
+        (expected, deps, ron, bin)
+    };
+    let red = |image: &RgbaImage, x| {
+        let p = image.get_pixel(x, 32);
+        assert!(p[3] > 240 && p[0] > p[2].saturating_add(70), "{x}: expected Base Map red, got {p:?}");
+    };
+    let blue = |image: &RgbaImage, x| {
+        let p = image.get_pixel(x, 32);
+        assert!(p[3] > 240 && p[2] > p[0].saturating_add(70), "{x}: expected far geometry through cutout, got {p:?}");
+    };
+    let (base, _, _, _) = render_pair("Textured.mscene.ron", front(1.0, 0.0, None));
+    red(&base, 15);
+    blue(&base, 48);
+    let (offset, _, _, _) = render_pair("Offset.mscene.ron", front(1.0, 0.5, None));
+    blue(&offset, 15);
+    red(&offset, 48);
+    let (repeat, _, _, _) = render_pair("Repeat.mscene.ron", front(2.0, 0.0, None));
+    for x in [10, 39] { red(&repeat, x); }
+    for x in [25, 54] { blue(&repeat, x); }
+    let (lit, deps, ron, bin) = render_pair("Normal.mscene.ron", front(1.0, 0.0, Some(1.0)));
+    let [r, g, b, _] = lit.get_pixel(15, 32).0;
+    let [base_r, base_g, base_b, _] = base.get_pixel(15, 32).0;
+    assert!(u32::from(r.abs_diff(base_r)) + u32::from(g.abs_diff(base_g)) + u32::from(b.abs_diff(base_b)) > 20);
+    assert_eq!(lit.get_pixel(48, 32), base.get_pixel(48, 32));
+    let (unscaled, _, _, _) = render_pair("ZeroNormalScale.mscene.ron", front(1.0, 0.0, Some(0.0)));
+    assert_eq!(unscaled, base);
+
+    let prefab = write_scene(root, "Textured.prefab.ron", &[front(1.0, 0.0, None)]);
+    assert!(decode(root, &prefab, 48, || false).0.unwrap().pixels().any(|p| p[0] > p[2].saturating_add(70)));
+    assert!(!deps.changed(root));
+    fs::remove_file(root.join(NORMAL)).unwrap();
+    assert!(deps.changed(root));
+    for path in [ron, bin] { assert!(decode(root, &path, 64, || false).0.is_none()); }
+}
+
+#[test]
 fn document_binary_preview_rejects_legacy_corrupt_oversize_and_deep_scenes() {
     let project = stage();
     let root = project.path();

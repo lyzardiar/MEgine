@@ -212,6 +212,7 @@ impl Source<'_> {
             vertices,
             indices,
             color,
+            surface: None,
         })
     }
 

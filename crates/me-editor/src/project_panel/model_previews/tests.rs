@@ -72,6 +72,7 @@ fn nearer_triangle_wins_in_both_orders() {
             .to_vec(),
         indices: vec![0, 1, 2],
         color,
+        surface: None,
     };
     let near = || triangle(1.0, Vec3::X);
     let far = || triangle(-1.0, Vec3::Y);

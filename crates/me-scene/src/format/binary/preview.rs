@@ -2,7 +2,7 @@
 
 use super::{ArchivedSceneAsset, SCENE_BIN_MAGIC, SCENE_SCHEMA_VERSION, SceneFormatError};
 use crate::format::{ArchivedEntityRecord, SerializedMeshRenderer, SerializedUiCanvas};
-use crate::{RectTransform, UiImage};
+use crate::{MeshTextureRefs, RectTransform, UiImage};
 use me_render::{Camera3D, ShadowCastingMode, SpriteRenderer};
 use rkyv::{
     Archive, Deserialize,
@@ -34,6 +34,7 @@ pub struct BinaryPreviewNode {
     pub ui_canvas: Option<SerializedUiCanvas>,
     pub ui_image: Option<UiImage>,
     pub mesh: Option<SerializedMeshRenderer>,
+    pub mesh_textures: Option<MeshTextureRefs>,
     pub unsupported_components: bool,
     pub unsupported_mesh_components: bool,
 }
@@ -128,8 +129,7 @@ impl BinaryPreviewNode {
             || entity.content_size_fitter.is_some()
             || entity.aspect_ratio_fitter.is_some()
             || entity.ui_canvas_group.is_some();
-        let textured_mesh = visible_mesh && entity.mesh_textures.as_ref().is_some_and(|refs| refs.base.is_some() || refs.normal.is_some());
-        let unsupported_mesh_components = textured_mesh || entity.ui_button.is_some()
+        let unsupported_mesh_components = entity.ui_button.is_some()
             || ((entity.static_mesh_3d.is_some() || entity.skinned_mesh_3d.is_some())
                 && (mesh.is_none() || visible_mesh))
             || entity.lod_group.is_some()
@@ -159,6 +159,7 @@ impl BinaryPreviewNode {
             ui_canvas: read_option(&entity.ui_canvas)?,
             ui_image: read_option(&entity.ui_image)?,
             mesh,
+            mesh_textures: read_option(&entity.mesh_textures)?,
             unsupported_components,
             unsupported_mesh_components,
         })
