@@ -4,6 +4,8 @@ use crate::text::{FontKind, TextAlign};
 use me_base::{FlatSlotPool, Handle};
 use taffy::prelude::*;
 
+mod layout_cache;
+
 pub type UiNodeId = Handle<UiNode>;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -143,13 +145,25 @@ pub struct UiNode {
     pub parent: Option<UiNodeId>,
     pub children: Vec<UiNodeId>,
     pub computed_rect: UiRect,
-    taffy_node: NodeId,
+    solver: SolverNode,
     pub layout_dirty: bool,
+}
+
+#[derive(Clone, Copy)]
+enum SolverNode {
+    Immediate(NodeId),
+    Recorded(usize),
+}
+
+enum LayoutEngine {
+    Immediate(TaffyTree<()>),
+    Recorded(layout_cache::Inputs),
 }
 
 pub struct UiTree {
     nodes: FlatSlotPool<UiNode>,
-    taffy: TaffyTree<()>,
+    layout: LayoutEngine,
+    sync_stack: Vec<(UiNodeId, f32, f32)>,
     root: Option<UiNodeId>,
     pub scale_factor: f32,
 }
@@ -162,9 +176,28 @@ impl Default for UiTree {
 
 impl UiTree {
     pub fn new() -> Self {
+        Self::with_engine(LayoutEngine::Immediate(TaffyTree::new()))
+    }
+
+    /// Build a fresh visual tree with per-thread reuse of exact Taffy inputs.
+    /// Intended for repeatedly rebuilt workspace roots. Set
+    /// `MENGINE_UI_LAYOUT_REUSE=0` before launch to compare with a fresh solver.
+    pub fn new_reusing_layout() -> Self {
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *ENABLED.get_or_init(|| {
+            std::env::var_os("MENGINE_UI_LAYOUT_REUSE").is_none_or(|value| value != "0")
+        }) {
+            Self::with_engine(LayoutEngine::Recorded(layout_cache::Inputs::default()))
+        } else {
+            Self::new()
+        }
+    }
+
+    fn with_engine(layout: LayoutEngine) -> Self {
         Self {
             nodes: FlatSlotPool::new(),
-            taffy: TaffyTree::new(),
+            layout,
+            sync_stack: Vec::new(),
             root: None,
             scale_factor: 1.0,
         }
@@ -183,8 +216,15 @@ impl UiTree {
     }
 
     pub fn spawn(&mut self, name: impl Into<String>, kind: WidgetKind, style: UiStyle) -> UiNodeId {
-        let t_style = to_taffy_style(&style);
-        let taffy_node = self.taffy.new_leaf(t_style).expect("taffy new_leaf");
+        let layout_style = LayoutStyle::from(&style);
+        let solver = match &mut self.layout {
+            LayoutEngine::Immediate(taffy) => SolverNode::Immediate(
+                taffy
+                    .new_leaf(layout_style.taffy())
+                    .expect("taffy new_leaf"),
+            ),
+            LayoutEngine::Recorded(inputs) => SolverNode::Recorded(inputs.spawn(layout_style)),
+        };
         self.nodes.insert(UiNode {
             name: name.into(),
             accessible_label: None,
@@ -193,16 +233,16 @@ impl UiTree {
             parent: None,
             children: Vec::new(),
             computed_rect: UiRect::default(),
-            taffy_node,
+            solver,
             layout_dirty: true,
         })
     }
 
     pub fn add_child(&mut self, parent: UiNodeId, child: UiNodeId) {
-        let Some(p_taffy) = self.nodes.get(parent).map(|n| n.taffy_node) else {
+        let Some(p_taffy) = self.nodes.get(parent).map(|n| n.solver) else {
             return;
         };
-        let Some(c_taffy) = self.nodes.get(child).map(|n| n.taffy_node) else {
+        let Some(c_taffy) = self.nodes.get(child).map(|n| n.solver) else {
             return;
         };
         if let Some(p) = self.nodes.get_mut(parent) {
@@ -212,7 +252,23 @@ impl UiTree {
         if let Some(c) = self.nodes.get_mut(child) {
             c.parent = Some(parent);
         }
-        let _ = self.taffy.add_child(p_taffy, c_taffy);
+        match (&mut self.layout, p_taffy, c_taffy) {
+            (
+                LayoutEngine::Immediate(taffy),
+                SolverNode::Immediate(parent),
+                SolverNode::Immediate(child),
+            ) => {
+                let _ = taffy.add_child(parent, child);
+            }
+            (
+                LayoutEngine::Recorded(inputs),
+                SolverNode::Recorded(parent),
+                SolverNode::Recorded(child),
+            ) => {
+                inputs.add_child(parent, child);
+            }
+            _ => unreachable!("a UI tree owns one layout engine"),
+        }
     }
 
     pub fn get(&self, id: UiNodeId) -> Option<&UiNode> {
@@ -224,11 +280,19 @@ impl UiTree {
     }
 
     pub fn set_style(&mut self, id: UiNodeId, style: UiStyle) {
-        let t_style = to_taffy_style(&style);
         if let Some(node) = self.nodes.get_mut(id) {
+            let layout_style = LayoutStyle::from(&style);
             node.style = style;
             node.layout_dirty = true;
-            let _ = self.taffy.set_style(node.taffy_node, t_style);
+            match (&mut self.layout, node.solver) {
+                (LayoutEngine::Immediate(taffy), SolverNode::Immediate(id)) => {
+                    let _ = taffy.set_style(id, layout_style.taffy());
+                }
+                (LayoutEngine::Recorded(inputs), SolverNode::Recorded(id)) => {
+                    inputs.set_style(id, layout_style)
+                }
+                _ => unreachable!("a UI tree owns one layout engine"),
+            }
         }
     }
 
@@ -250,39 +314,35 @@ impl UiTree {
         let Some(root_id) = self.root else {
             return;
         };
-        let Some(root_taffy) = self.nodes.get(root_id).map(|n| n.taffy_node) else {
-            return;
-        };
-        let avail = Size {
-            width: AvailableSpace::Definite(viewport_w.max(1.0)),
-            height: AvailableSpace::Definite(viewport_h.max(1.0)),
-        };
-        let _ = self.taffy.compute_layout(root_taffy, avail);
-        self.sync_rects_recursive(root_id, 0.0, 0.0);
-    }
-
-    fn sync_rects_recursive(&mut self, id: UiNodeId, offset_x: f32, offset_y: f32) {
-        let (taffy_node, children) = match self.nodes.get(id) {
-            Some(n) => (n.taffy_node, n.children.clone()),
-            None => return,
-        };
-        let layout = match self.taffy.layout(taffy_node) {
-            Ok(l) => *l,
-            Err(_) => return,
-        };
-        let x = offset_x + layout.location.x;
-        let y = offset_y + layout.location.y;
-        if let Some(n) = self.nodes.get_mut(id) {
-            n.computed_rect = UiRect {
-                x,
-                y,
-                width: layout.size.width,
-                height: layout.size.height,
-            };
-            n.layout_dirty = false;
-        }
-        for child in children {
-            self.sync_rects_recursive(child, x, y);
+        let viewport = [viewport_w.max(1.0), viewport_h.max(1.0)];
+        match &mut self.layout {
+            LayoutEngine::Immediate(taffy) => {
+                let Some(SolverNode::Immediate(root_taffy)) =
+                    self.nodes.get(root_id).map(|n| n.solver)
+                else {
+                    return;
+                };
+                let avail = Size {
+                    width: AvailableSpace::Definite(viewport[0]),
+                    height: AvailableSpace::Definite(viewport[1]),
+                };
+                let _ = taffy.compute_layout(root_taffy, avail);
+                sync_rects(&mut self.nodes, root_id, &mut self.sync_stack, |node| {
+                    let SolverNode::Immediate(id) = node else {
+                        return None;
+                    };
+                    let layout = taffy.layout(id).ok()?;
+                    Some(UiRect {
+                        x: layout.location.x,
+                        y: layout.location.y,
+                        width: layout.size.width,
+                        height: layout.size.height,
+                    })
+                });
+            }
+            LayoutEngine::Recorded(inputs) => {
+                inputs.compute(root_id, viewport, &mut self.nodes, &mut self.sync_stack)
+            }
         }
     }
 
@@ -333,62 +393,140 @@ impl UiTree {
     }
 }
 
-fn to_taffy_style(s: &UiStyle) -> Style {
-    let (position, inset) = if let Some([x, y]) = s.absolute_pos {
-        (
-            Position::Absolute,
-            Rect {
-                left: LengthPercentageAuto::length(x),
-                top: LengthPercentageAuto::length(y),
-                right: LengthPercentageAuto::auto(),
-                bottom: LengthPercentageAuto::auto(),
+/// Write in the same depth-first order as rendering and hit testing, without
+/// allocating a cloned child vector at every container.
+fn sync_rects(
+    nodes: &mut FlatSlotPool<UiNode>,
+    root: UiNodeId,
+    stack: &mut Vec<(UiNodeId, f32, f32)>,
+    layout: impl Fn(SolverNode) -> Option<UiRect>,
+) {
+    stack.clear();
+    stack.push((root, 0.0, 0.0));
+    while let Some((id, offset_x, offset_y)) = stack.pop() {
+        let Some(node) = nodes.get_mut(id) else {
+            continue;
+        };
+        let Some(rect) = layout(node.solver) else {
+            continue;
+        };
+        let x = offset_x + rect.x;
+        let y = offset_y + rect.y;
+        node.computed_rect = UiRect { x, y, ..rect };
+        node.layout_dirty = false;
+        stack.extend(node.children.iter().rev().map(|&child| (child, x, y)));
+    }
+}
+
+/// Only values passed to Taffy. Float bits are kept to detect exact changes,
+/// including signed zero. Names, widget contents and paint styles stay frame-local.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct LayoutStyle {
+    direction: FlexDir,
+    width: Option<u32>,
+    height: Option<u32>,
+    flex_grow: u32,
+    flex_shrink: u32,
+    gap: u32,
+    pad: [u32; 4],
+    absolute_pos: Option<[u32; 2]>,
+    align_items: Option<Align>,
+    justify: Option<Align>,
+}
+
+impl From<&UiStyle> for LayoutStyle {
+    fn from(style: &UiStyle) -> Self {
+        Self {
+            direction: style.direction,
+            width: style.width.map(f32::to_bits),
+            height: style.height.map(f32::to_bits),
+            flex_grow: style.flex_grow.to_bits(),
+            flex_shrink: style.flex_shrink.to_bits(),
+            gap: style.gap.to_bits(),
+            pad: style.padding_sides().map(f32::to_bits),
+            absolute_pos: style.absolute_pos.map(|point| point.map(f32::to_bits)),
+            align_items: style.align_items,
+            justify: style.justify,
+        }
+    }
+}
+
+impl LayoutStyle {
+    fn taffy(&self) -> Style {
+        let s = self;
+        let (position, inset) =
+            if let Some([x, y]) = s.absolute_pos.map(|point| point.map(f32::from_bits)) {
+                (
+                    Position::Absolute,
+                    Rect {
+                        left: LengthPercentageAuto::length(x),
+                        top: LengthPercentageAuto::length(y),
+                        right: LengthPercentageAuto::auto(),
+                        bottom: LengthPercentageAuto::auto(),
+                    },
+                )
+            } else {
+                (Position::Relative, Rect::auto())
+            };
+        let map_align = |a: Align| match a {
+            Align::Start => AlignItems::FLEX_START,
+            Align::Center => AlignItems::CENTER,
+            Align::End => AlignItems::FLEX_END,
+            Align::Stretch | Align::SpaceBetween => AlignItems::STRETCH,
+        };
+        let map_justify = |a: Align| match a {
+            Align::Start | Align::Stretch => JustifyContent::FLEX_START,
+            Align::Center => JustifyContent::CENTER,
+            Align::End => JustifyContent::FLEX_END,
+            Align::SpaceBetween => JustifyContent::SPACE_BETWEEN,
+        };
+        let [pl, pt, pr, pb] = s.pad.map(f32::from_bits);
+        let base: Style = Style::default();
+        Style {
+            display: Display::Flex,
+            position,
+            inset,
+            flex_direction: match s.direction {
+                FlexDir::Column => FlexDirection::Column,
+                FlexDir::Row => FlexDirection::Row,
             },
-        )
-    } else {
-        (Position::Relative, Rect::auto())
-    };
-    let map_align = |a: Align| match a {
-        Align::Start => AlignItems::FLEX_START,
-        Align::Center => AlignItems::CENTER,
-        Align::End => AlignItems::FLEX_END,
-        Align::Stretch | Align::SpaceBetween => AlignItems::STRETCH,
-    };
-    let map_justify = |a: Align| match a {
-        Align::Start | Align::Stretch => JustifyContent::FLEX_START,
-        Align::Center => JustifyContent::CENTER,
-        Align::End => JustifyContent::FLEX_END,
-        Align::SpaceBetween => JustifyContent::SPACE_BETWEEN,
-    };
-    let [pl, pt, pr, pb] = s.padding_sides();
-    let base: Style = Style::default();
-    Style {
-        display: Display::Flex,
-        position,
-        inset,
-        flex_direction: match s.direction {
-            FlexDir::Column => FlexDirection::Column,
-            FlexDir::Row => FlexDirection::Row,
-        },
-        flex_grow: s.flex_grow,
-        flex_shrink: s.flex_shrink,
-        align_items: s.align_items.map(map_align).unwrap_or(base.align_items),
-        justify_content: s.justify.map(map_justify).unwrap_or(base.justify_content),
-        size: Size {
-            width: s.width.map(Dimension::length).unwrap_or_else(Dimension::auto),
-            height: s.height.map(Dimension::length).unwrap_or_else(Dimension::auto),
-        },
-        min_size: Size {
-            width: if s.flex_shrink > 1.5 { LengthPercentageAuto::length(0.0) } else { LengthPercentageAuto::auto() },
-            height: if s.flex_shrink > 1.5 { LengthPercentageAuto::length(0.0) } else { LengthPercentageAuto::auto() },
-        },
-        padding: Rect {
-            left: LengthPercentage::length(pl),
-            right: LengthPercentage::length(pr),
-            top: LengthPercentage::length(pt),
-            bottom: LengthPercentage::length(pb),
-        },
-        gap: Size::length(s.gap),
-        ..Default::default()
+            flex_grow: f32::from_bits(s.flex_grow),
+            flex_shrink: f32::from_bits(s.flex_shrink),
+            align_items: s.align_items.map(map_align).unwrap_or(base.align_items),
+            justify_content: s.justify.map(map_justify).unwrap_or(base.justify_content),
+            size: Size {
+                width: s
+                    .width
+                    .map(f32::from_bits)
+                    .map(Dimension::length)
+                    .unwrap_or_else(Dimension::auto),
+                height: s
+                    .height
+                    .map(f32::from_bits)
+                    .map(Dimension::length)
+                    .unwrap_or_else(Dimension::auto),
+            },
+            min_size: Size {
+                width: if f32::from_bits(s.flex_shrink) > 1.5 {
+                    LengthPercentageAuto::length(0.0)
+                } else {
+                    LengthPercentageAuto::auto()
+                },
+                height: if f32::from_bits(s.flex_shrink) > 1.5 {
+                    LengthPercentageAuto::length(0.0)
+                } else {
+                    LengthPercentageAuto::auto()
+                },
+            },
+            padding: Rect {
+                left: LengthPercentage::length(pl),
+                right: LengthPercentage::length(pr),
+                top: LengthPercentage::length(pt),
+                bottom: LengthPercentage::length(pb),
+            },
+            gap: Size::length(f32::from_bits(s.gap)),
+            ..Default::default()
+        }
     }
 }
 
