@@ -15,6 +15,10 @@ pub(super) struct Sheet {
     pixels: DynamicImage,
 }
 
+pub(super) fn expire(recent: &mut Option<Sheet>) {
+    if recent.as_ref().is_some_and(|sheet| sheet.used.elapsed() >= IDLE) { *recent = None; }
+}
+
 fn read(path: &Path) -> Option<DynamicImage> {
     let mut input = image::ImageReader::open(path).ok()?;
     let mut limits = image::Limits::default();

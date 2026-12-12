@@ -59,6 +59,61 @@ fn repeated_sheet_requests_share_one_job() {
 }
 
 #[test]
+fn stale_decodes_cannot_fill_a_reused_project_path() {
+    let dir = stage();
+    let path = dir.path().join("shared.png");
+    let key = image_key(&path);
+    let mut cache = Cache::default();
+    let old = [72, 1, 1, 255];
+    let new = [3, 96, 4, 255];
+    RgbaImage::from_pixel(90, 90, Rgba(old)).save(&path).unwrap();
+    cache.begin(1, 160);
+    cache.request_many(std::iter::once(&key), false);
+    let completion = cache.worker.as_ref().unwrap().replies.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(completion.job.parts[0].pixels.as_ref().unwrap()[(0,0)].0, old);
+    // Complete the old work after an explicit refresh, before the new reply arrives.
+    cache.hide();
+    RgbaImage::from_pixel(90, 90, Rgba(new)).save(&path).unwrap();
+    cache.begin(2, 160);
+    cache.request_many(std::iter::once(&key), false);
+    assert_eq!(completion.job.ticket.strong_count(), 0);
+    assert_eq!(cache.pending.len(), 1);
+    cache.arrived(completion);
+    assert!(cache.entries.is_empty() && cache.pending.contains_key(&path));
+    let reply = cache.worker.as_ref().unwrap().replies.recv_timeout(Duration::from_secs(5)).unwrap();
+    cache.arrived(reply);
+    cache.request_many(std::iter::once(&key), false);
+    assert_eq!(cache.visible(&key).unwrap().pixels.as_ref().unwrap()[(0,0)].0, new);
+}
+
+#[test]
+#[ignore = "explicit background image throughput probe"]
+fn project_large_image_decode_probe() {
+    let stage = stage();
+    let keys: Vec<_> = (0..24).map(|i| image_key(&stage.path().join(format!("large{i}.png")))).collect();
+    let texture = RgbaImage::from_fn(960, 540, |x, y| Rgba([x as u8, y as u8, ((x+y)/8) as u8, 255]));
+    texture.save(&keys[0].path).unwrap();
+    for key in &keys[1..] { fs::copy(&keys[0].path, &key.path).unwrap(); }
+    for workers in [1, 2, 2, 1] {
+        let mut cache = Cache { worker: Worker::with_count(workers), ..Default::default() };
+        let start = Instant::now();
+        let mut first = None;
+        loop {
+            cache.begin(1, 160);
+            cache.request_many(keys.iter(), false);
+            cache.trim();
+            if !cache.entries.is_empty() && first.is_none() { first = Some(start.elapsed()); }
+            if cache.entries.len() == keys.len() { break; }
+            assert!(start.elapsed() < Duration::from_secs(90), "decoder stalled");
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        assert!(keys.iter().all(|key| cache.visible(key).unwrap().pixels.as_ref().unwrap().dimensions() == (160,90)));
+        assert!(cache.bytes <= MAX_BYTES);
+        eprintln!("Project decode 24x960x540 workers={workers} first={:?} full={:?}", first.unwrap(), start.elapsed());
+    }
+}
+
+#[test]
 fn thumbnail_cache_roundtrip_and_budget() {
     let stage = stage();
     let images: Vec<_> = (0..24).map(|i| stage.path().join(format!("{i}.png"))).collect();

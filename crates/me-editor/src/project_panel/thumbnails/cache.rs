@@ -4,7 +4,7 @@ use image::RgbaImage;
 use std::{
     collections::HashMap,
     path::{Path, PathBuf},
-    sync::{Arc, Weak, mpsc::{self, Receiver, SyncSender}},
+    sync::{Arc, Mutex, Weak, mpsc::{self, Receiver, SyncSender}},
     time::{Duration, Instant, SystemTime},
 };
 
@@ -54,25 +54,50 @@ struct Worker {
 
 impl Worker {
     fn start() -> Option<Self> {
+        // Allow one expensive file and a second, independent request to progress together.
+        // A decoder can allocate up to 128 MiB, so do not scale linearly with CPU count.
+        let workers = if std::thread::available_parallelism().is_ok_and(|cores| cores.get() >= 4) { 2 } else { 1 };
+        Self::with_count(workers)
+    }
+
+    fn with_count(count: usize) -> Option<Self> {
         let (jobs, work) = mpsc::sync_channel::<Job>(IN_FLIGHT);
         let (done, replies) = mpsc::sync_channel(IN_FLIGHT);
-        std::thread::Builder::new().name("Project thumbnails".into()).spawn(move || {
-            let mut recent = None;
-            loop {
-                let job = if recent.is_none() {
-                    let Ok(job) = work.recv() else { break };
-                    job
-                } else {
-                    match work.recv_timeout(decode::IDLE) {
+        // Only the workers touch these locks. The UI uses try_send and try_recv.
+        let work = Arc::new(Mutex::new(work));
+        let recent = Arc::new(Mutex::new(None));
+        for index in 0..count {
+            let (work, recent, done) = (work.clone(), recent.clone(), done.clone());
+            let thread = std::thread::Builder::new().name(format!("Project thumbnail {index}")).spawn(move || {
+                loop {
+                    let next = work.lock().unwrap().recv_timeout(decode::IDLE);
+                    let job = match next {
                         Ok(job) => job,
-                        Err(mpsc::RecvTimeoutError::Timeout) => { recent = None; continue; }
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            if let Ok(mut sheet) = recent.try_lock() { decode::expire(&mut sheet); }
+                            continue;
+                        }
                         Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                    }
-                };
-                if job.ticket.strong_count() == 0 { continue; }
-                if done.send(job.run(&mut recent)).is_err() { break; }
+                    };
+                    if job.ticket.strong_count() == 0 { continue; }
+                    let result = if job.parts.iter().any(|part| part.crop.is_some()) {
+                        // All slices share one recent sheet even if different workers
+                        // dequeue the requests while the user scrolls.
+                        let mut sheet = recent.lock().unwrap();
+                        if job.ticket.strong_count() == 0 { continue; }
+                        job.run(&mut sheet)
+                    } else {
+                        if let Ok(mut sheet) = recent.try_lock() { decode::expire(&mut sheet); }
+                        job.run(&mut None)
+                    };
+                    if done.send(result).is_err() { break; }
+                }
+            });
+            if thread.is_err() {
+                if index == 0 { return None; }
+                break;
             }
-        }).ok()?;
+        }
         Some(Self { jobs, replies })
     }
 }
@@ -130,10 +155,14 @@ impl Cache {
             self.edge = edge;
         }
         while let Some(reply) = self.worker.as_ref().and_then(|w| w.replies.try_recv().ok()) {
-            if reply.job.ticket.strong_count() > 0 {
-                self.pending.remove(&reply.job.path);
-                self.accept(reply, false);
-            }
+            self.arrived(reply);
+        }
+    }
+
+    fn arrived(&mut self, reply: Reply) {
+        if reply.job.ticket.strong_count() > 0 {
+            self.pending.remove(&reply.job.path);
+            self.accept(reply, false);
         }
     }
 
