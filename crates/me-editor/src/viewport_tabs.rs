@@ -350,7 +350,11 @@ pub(crate) fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: 
         let node = tree.get_mut(badge).unwrap();
         node.accessible_label = Some(if hidden == 1 { "Locate hidden Canvas".into() }
             else { format!("Choose among {hidden} hidden Canvases") });
-        if narrow { node.style.flex_shrink = 1.0; }
+        if narrow {
+            let mut style = node.style.clone();
+            style.flex_shrink = 2.0;
+            tree.set_style(badge, style);
+        }
         tree.add_child(bar, badge);
     }
     let actions = [

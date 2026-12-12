@@ -95,8 +95,11 @@ pub(crate) fn toolbar(tree: &mut UiTree, state: &EditorState, width: f32, game: 
         // Long locale tags must not consume the fixed toolbar actions. The menu and
         // accessible label retain the full locale even when the caption is ellipsized.
         let limit = if width < 560.0 { 90.0 } else { 140.0 };
-        let style = &mut tree.get_mut(button).unwrap().style;
-        style.width = style.width.map(|value| value.min(limit));
+        let mut style = tree.get(button).unwrap().style.clone();
+        if style.width.is_some_and(|value| value > limit) {
+            style.width = Some(limit);
+            tree.set_style(button, style);
+        }
     }
     tree.get_mut(button).unwrap().accessible_label = Some(format!("Preview locale: {locale}"));
     if state.is_playing || explicit {
@@ -108,7 +111,9 @@ pub(crate) fn toolbar(tree: &mut UiTree, state: &EditorState, width: f32, game: 
     let previous = kit::icon_btn(tree, state, "GameLocalePrevBtn", ic::ARROW_LEFT, 22.0, 13.0, false, pk::TEXT);
     let next = kit::icon_btn(tree, state, "GameLocaleNextBtn", ic::ARROW_RIGHT, 22.0, 13.0, false, pk::TEXT);
     let row = kit::row(tree, "GameLocalePreview", 22.0, 2.0, [0.0; 2]);
-    tree.get_mut(row).unwrap().style.width = Some(tree.get(button).unwrap().style.width.unwrap_or(100.0) + 48.0);
+    let mut group = tree.get(row).unwrap().style.clone();
+    group.width = Some(tree.get(button).unwrap().style.width.unwrap_or(100.0) + 48.0);
+    tree.set_style(row, group);
     for child in [previous, button, next] { tree.add_child(row, child); }
     row
 }
