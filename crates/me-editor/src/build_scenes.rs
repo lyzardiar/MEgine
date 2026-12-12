@@ -2,7 +2,7 @@ use crate::{kit, state::{ActiveModal, EditorState, SettingsCategory}, theme_ext:
 use me_app::App;
 use me_project::{Project, ProjectSceneEntry as Entry, scene_short_name};
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
-use std::{fs, path::Path};
+use std::path::Path;
 use winit::keyboard::KeyCode;
 
 const PAGE_ROWS: usize = 3;
@@ -26,8 +26,7 @@ pub(crate) struct Draft {
 
 impl Draft {
     fn load(root: &Path) -> Result<Self, String> {
-        let source = fs::read(root.join("meproject.ron")).map_err(|e| e.to_string())?;
-        let project = Project::open(root).map_err(|e| e.to_string())?;
+        let (project, source) = Project::open_with_manifest_source(root).map_err(|e| e.to_string())?;
         let list = project.scene_list().map_err(|e| e.to_string())?;
         let mut draft = Self { source, legacy: project.manifest.scenes.is_none(), ..Self::default() };
         draft.rows = project.manifest.scenes.clone().unwrap_or_else(|| list.catalog.enabled().iter().map(|s| Entry { path: s.path.clone(), guid: s.guid, enabled: true }).collect());
@@ -56,20 +55,7 @@ impl Draft {
     fn issue(&self, row: &Entry) -> Option<&'static str> { self.issues.iter().find(|(path, _)| path == &row.path).map(|(_, code)| *code) }
 
     fn save(&mut self, root: &Path) -> Result<(), String> {
-        let file = root.join("meproject.ron");
-        if self.source.is_empty() || fs::read(&file).map_err(|e| e.to_string())? != self.source { return Err("Manifest changed on disk. Reopen settings before saving.".into()); }
-        let mut project = Project::open(root).map_err(|e| e.to_string())?;
-        project.manifest.scenes = Some(self.rows.clone());
-        project.manifest.sync_scene_startup();
-        project.scene_list().map_err(|e| e.to_string())?;
-        let text = ron::ser::to_string_pretty(&project.manifest, ron::ser::PrettyConfig::default()).map_err(|e| e.to_string())?;
-        me_project::ProjectManifest::from_ron_bytes(text.as_bytes()).map_err(|e| e.to_string())?;
-        // Keep the original RON including comments and extension fields absent from the typed manifest.
-        let backup = root.join("tmp/docs-artifacts/builds/meproject.ron.bak");
-        fs::create_dir_all(backup.parent().unwrap()).map_err(|e| e.to_string())?;
-        crate::scene_document::atomic_write(&backup, &self.source).map_err(|e| e.to_string())?;
-        crate::scene_document::atomic_write(&file, text.as_bytes()).map_err(|e| e.to_string())?;
-        self.source = text.into_bytes();
+        self.source = Project::save_build_scene_list(root, &self.source, &self.rows).map_err(|e| e.to_string())?;
         self.original.clone_from(&self.rows);
         self.legacy = false;
         self.relocated.clear();

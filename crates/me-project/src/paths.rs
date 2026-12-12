@@ -137,6 +137,11 @@ pub struct SceneLocation {
 
 impl Project {
     pub fn open(path: &Path) -> Result<Self> {
+        Self::open_with_manifest_source(path).map(|(project, _)| project)
+    }
+
+    /// Return the exact manifest revision parsed into this project.
+    pub fn open_with_manifest_source(path: &Path) -> Result<(Self, Vec<u8>)> {
         let dir = if path.file_name().is_some_and(|name| name.eq_ignore_ascii_case(PROJECT_FILE)) {
             path.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."))
         } else {
@@ -156,7 +161,7 @@ impl Project {
         })?;
         let manifest = ProjectManifest::parse(&source, &path)?;
         let assets = asset_mount(&root);
-        Ok(Self { root, assets, manifest })
+        Ok((Self { root, assets, manifest }, source.into_bytes()))
     }
 
     pub fn scene(&self, override_path: Option<&Path>, role: Role, nographics: bool) -> Result<SceneLocation> {

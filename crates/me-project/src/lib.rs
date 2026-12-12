@@ -12,6 +12,7 @@ mod cache_tests;
 pub mod font_settings;
 pub mod localization_settings;
 mod paths;
+mod manifest_edit;
 mod publish;
 mod scene_list;
 mod startup;

@@ -61,44 +61,53 @@ pub fn atomic_ron_in(path: &Path, scratch: &Path, value: &impl Serialize, replac
     atomic_ron_checked(path, scratch, value, replace, || Ok(())).map(|_| ())
 }
 
-pub(crate) fn atomic_ron_checked(path: &Path, scratch: &Path, value: &impl Serialize, replace: bool, check: impl FnOnce() -> Result<()>) -> Result<Vec<u8>> {
-    let stage = StagingDir::new(scratch)?;
-    let temporary = stage.path().join("data.ron");
+pub(crate) fn atomic_ron_checked(path: &Path, scratch: &Path, value: &impl Serialize, replace: bool, check: impl FnMut() -> Result<()>) -> Result<Vec<u8>> {
     let encode = ron::ser::to_string_pretty(value, ron::ser::PrettyConfig::default())
         .map_err(|err| ProjectError::at("WriteFailed", path, err))?;
+    atomic_bytes_checked(path, scratch, encode.as_bytes(), replace, check)?;
+    Ok(encode.into_bytes())
+}
+
+pub(crate) fn atomic_bytes_checked(path: &Path, scratch: &Path, bytes: &[u8], replace: bool, mut check: impl FnMut() -> Result<()>) -> Result<()> {
+    let stage = StagingDir::new(scratch)?;
+    let temporary = stage.path().join("data.ron");
     let write = || -> io::Result<()> {
         let mut file = File::create(&temporary)?;
-        file.write_all(encode.as_bytes())?;
+        file.write_all(bytes)?;
         file.sync_all()?;
         drop(file);
         Ok(())
     };
     write().map_err(|err| ProjectError::at("WriteFailed", path, err))?;
+    if replace { return replace_file(&temporary, path, check); }
     check()?;
-    let result = if replace { replace_file(&temporary, path) } else { rename_exclusive(&temporary, path) };
-    result.map_err(|err| ProjectError::at("WriteFailed", path, err))?;
-    Ok(encode.into_bytes())
+    rename_exclusive(&temporary, path).map_err(|err| ProjectError::at("WriteFailed", path, err))
 }
 
 #[cfg(windows)]
-fn replace_file(source: &Path, target: &Path) -> io::Result<()> {
+fn replace_file(source: &Path, target: &Path, mut check: impl FnMut() -> Result<()>) -> Result<()> {
     use std::{thread, time::Duration};
     use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
 
     // A short-lived Windows file handle can temporarily block replacement.
     for _ in 0..5 {
+        check()?;
         match fs::rename(source, target) {
             Err(err) if err.raw_os_error().is_some_and(|code| matches!(code as u32, ERROR_ACCESS_DENIED | ERROR_LOCK_VIOLATION | ERROR_SHARING_VIOLATION)) => {
                 thread::sleep(Duration::from_millis(20));
             }
-            result => return result,
+            result => return result.map_err(|err| ProjectError::at("WriteFailed", target, err)),
         }
     }
-    fs::rename(source, target)
+    check()?;
+    fs::rename(source, target).map_err(|err| ProjectError::at("WriteFailed", target, err))
 }
 
 #[cfg(not(windows))]
-fn replace_file(source: &Path, target: &Path) -> io::Result<()> { fs::rename(source, target) }
+fn replace_file(source: &Path, target: &Path, mut check: impl FnMut() -> Result<()>) -> Result<()> {
+    check()?;
+    fs::rename(source, target).map_err(|err| ProjectError::at("WriteFailed", target, err))
+}
 
 #[cfg(windows)]
 pub fn rename_exclusive(source: &Path, target: &Path) -> io::Result<()> {
