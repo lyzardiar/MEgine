@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E112`、`E113`、`E114` 对应 `d36a62a552..5c29454d9f`（含首尾）。Windows Debug 编辑器 18/18 退出 0，覆盖真实网格预览与计数、Mesh Filter 和独立渲染标记、材质和预制体历史、固定菜单目标、灯光复测。E111 导入清理已随批复编。证据在本地 `tmp/docs-artifacts/editor-wave2/batch33-integrated.log`。自定义 GPU 专有网格待测。
+
 - `E109`、`E110`、`E111` 对应 `6b8b128b34..a39c902c51`（含首尾）。Windows Debug 首次缺音频测试模块路径和旧回放接口，修正后原生测试 8/9、文字基线 1/1。改用收藏夹实际点击路由后复测及布局回归合计 17/17，退出 0。`4ec247def6` 记录压力对照 220 页 × 24 个新标签每页 P95 11.35→4.33 ms，1,200 PNG 整窗就绪帧均 216/221，CPU P95 34.26→43.47 ms，三张截图 SHA-256 一致。末次只清理无用导入，随下批复编。证据在本地 `tmp/docs-artifacts/editor-wave2/batch32-*`，待原生设备体验。
 
 - `E106`、`E107`、`E108` 对应 `1f4c308d39..7ea37e92e3`（含首尾）。Windows Debug 编辑器 13/13，退出 0。覆盖 LOD 失焦、Tab、非法值与撤销，多灯同宿主、过期菜单、聚光灯 Prefab 覆盖和播放自动暂停。证据在本地 `tmp/docs-artifacts/editor-wave2/batch31-integrated.log`，多设备音频实听待测。
