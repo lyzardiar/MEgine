@@ -6,7 +6,7 @@ use me_ui::{Align, PaintOutput, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}};
 
 mod atlas;
-mod occlusion;
+pub(crate) mod occlusion;
 #[cfg(test)]
 mod scroll_probe;
 mod cache;

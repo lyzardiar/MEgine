@@ -58,7 +58,7 @@ pub fn create_asset_entries(is_playing: bool) -> Vec<MenuEntry> {
         submenu("assets-create-rendering", Some(ic::IMAGE), "Rendering", vec![item_ex("AssetCreate_RenderTexture", Some(ic::IMAGE), "Render Texture", if is_playing { crate::render_texture_actions::PLAY_NOTICE } else { "" }, !is_playing, false)]),
         item("AssetCreate_Material", Some(ic::CIRCLE), "Material (.mat.ron)", ""),
         submenu("assets-create-localization", Some(ic::GLOBE), "Localization", vec![item_ex("Menu_CreateStringTable", Some(ic::GLOBE), "String Table", "", !is_playing, false)]),
-        item("AssetCreate_Shader", Some(ic::SPARKLES), "PBR Shader (.wgsl)", ""),
+        item("AssetCreate_Shader", Some(ic::SPARKLES), "Surface Preview Shader (.wgsl)", ""),
         MenuEntry::Separator,
         item("AssetCreate_Scene", Some(ic::FLAME), "Scene (.mscene.ron)", ""),
         item("AssetCreate_Scene2D", Some(ic::FLAME), "2D Scene (.mscene.ron)", ""),

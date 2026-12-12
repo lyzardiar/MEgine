@@ -116,6 +116,9 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         if crate::asset_db::typed_material::is_asset(asset_path) {
             return crate::asset_db::typed_material::build(tree, app, state, asset_path, w, h);
         }
+        if crate::surface_preview::supports(asset_path) {
+            return crate::surface_preview::build(tree, state, asset_path, w, h);
+        }
         return build_asset_inspector(tree, state, asset_path, w, h);
     }
 

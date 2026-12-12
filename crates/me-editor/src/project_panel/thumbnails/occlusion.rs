@@ -2,7 +2,7 @@
 //! so fragments behind a later floating dock must be omitted without remapping their UVs.
 use me_ui::{UiNodeId, UiRect, UiTree};
 
-pub(super) fn windows_above(tree: &UiTree, mut id: UiNodeId, out: &mut Vec<UiRect>) {
+pub(crate) fn windows_above(tree: &UiTree, mut id: UiNodeId, out: &mut Vec<UiRect>) {
     while let Some(node) = tree.get(id) {
         let Some(parent) = node.parent else { return };
         if node.style.overlay && node.name.starts_with("FloatWin_") {
@@ -24,13 +24,13 @@ pub(super) fn windows_above(tree: &UiTree, mut id: UiNodeId, out: &mut Vec<UiRec
 type Rect = [u32; 4];
 
 #[derive(Default)]
-pub(super) struct Fragments {
+pub(crate) struct Fragments {
     pieces: Vec<Rect>,
     next: Vec<Rect>,
 }
 
 impl Fragments {
-    pub(super) fn uncovered(&mut self, rect: Rect, covers: &[UiRect], size: [u32; 2]) -> &[Rect] {
+    pub(crate) fn uncovered(&mut self, rect: Rect, covers: &[UiRect], size: [u32; 2]) -> &[Rect] {
         self.pieces.clear();
         self.pieces.push(rect);
         for &cover in covers {

@@ -2119,6 +2119,7 @@ dependencies = [
  "me-ui-bridge",
  "me-vfx",
  "parking_lot",
+ "pollster",
  "ron",
  "semver",
  "serde",

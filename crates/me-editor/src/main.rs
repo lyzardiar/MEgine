@@ -217,6 +217,7 @@ mod sprite_slice_editor;
 mod sprite_draft_feedback;
 mod sprite_draft_leave;
 mod state;
+mod surface_preview;
 mod theme_ext;
 mod rule_tile_actions;
 mod rule_tile_variant;

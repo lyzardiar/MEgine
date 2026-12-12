@@ -24,6 +24,7 @@ me-app.workspace = true
 me-platform.workspace = true
 me-asset.workspace = true
 me-gpu.workspace = true
+pollster.workspace = true
 me-ui.workspace = true
 me-ui-bridge.workspace = true
 me-render.workspace = true
