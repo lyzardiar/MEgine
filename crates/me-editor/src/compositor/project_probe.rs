@@ -258,6 +258,13 @@ impl Probe {
         assert!(self.state.project_split.dragging());
         self.input
             .handle_cursor_moved(x + dx, y, Some(tree), &mut self.state, &mut self.app);
+        if dx > 0.0 {
+            let during = self.settle();
+            assert!(crate::workspace::find_rect(&during.tree, "ProjectFoot::resize").is_some());
+            let grip = crate::workspace::find_rect(&during.tree, crate::project_panel::split::ID).unwrap();
+            assert!((grip.x - rect.x - dx).abs() < 1.0);
+            self.evidence("dragging.png");
+        }
         self.input.handle_mouse_button(
             MouseButton::Left,
             ElementState::Released,

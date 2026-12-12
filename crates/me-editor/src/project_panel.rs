@@ -61,10 +61,10 @@ pub fn build_project_body(tree: &mut UiTree, state: &EditorState, w: f32, h: f32
         let line = split::divider(tree, state, h);
         tree.add_child(body, line);
         let main_w = w - width - split::GRIP;
-        let main = build_project_main(tree, state, main_w, h);
+        let main = build_project_main(tree, state, main_w, h, state.project_split.dragging().then_some(width));
         tree.add_child(body, main);
     } else {
-        let main = build_project_main(tree, state, w, h);
+        let main = build_project_main(tree, state, w, h, None);
         tree.add_child(body, main);
     }
     body
@@ -197,7 +197,7 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, width: f32, h: f32)
     pane
 }
 
-fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) -> UiNodeId {
+fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32, resizing: Option<f32>) -> UiNodeId {
     let main = tree.spawn(
         "ProjectMain",
         WidgetKind::Panel,
@@ -376,6 +376,14 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
     let l2 = kit::hline(tree, "ProjectFoot::line");
     tree.add_child(main, l2);
     let foot = kit::row(tree, "ProjectFoot", FOOT_H, 6.0, [12.0, 10.0]);
+    if let Some(folders) = resizing {
+        let mut message = format!("Folders {folders:.0} px   ·   Assets {w:.0} px");
+        if w >= 350.0 { message.push_str("      Esc to cancel"); }
+        let label = kit::text_grow(tree, "ProjectFoot::resize", &message, 12.0, pk::IC_CANVAS, FontKind::SansSemibold);
+        tree.add_child(foot, label);
+        tree.add_child(main, foot);
+        return main;
+    }
     let selected_count = selection::count(state);
     if selected_count > 0 {
         let label = kit::text_grow(tree, "ProjectFoot::path", &format!("{selected_count} selected"), 12.0, pk::HI, FontKind::SansSemibold);

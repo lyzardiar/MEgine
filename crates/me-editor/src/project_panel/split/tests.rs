@@ -122,12 +122,18 @@ fn drag_capture_cancel_persist_and_reset() {
     };
     press(&mut input, &tree, &mut state, &mut app);
     input.handle_cursor_moved(x + 142.0, -50.0, Some(&tree), &mut state, &mut app);
-    assert_eq!(divider_x(&layout(&state, 840.0)), x + 142.0);
+    let during = layout(&state, 840.0);
+    assert_eq!(divider_x(&during), x + 142.0);
+    assert!(during.iter().any(|(_, n)| n.name == "ProjectFoot::resize" &&
+        matches!(&n.kind, WidgetKind::Label { text, .. } if text == "Folders 338 px   ·   Assets 495 px      Esc to cancel")));
+    assert!(find_named_rect(&during, "Slider_ProjZoom").is_none());
     assert!(!dir.path().join(PREF).exists());
     input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut state, &mut app, None);
     assert_eq!(ColumnSplit::load(dir.path()).width(840.0), DEFAULT_WIDTH + 142.0);
     assert!(!state.project_split.dragging() && !state.scene_dirty);
     tree = layout(&state, 840.0);
+    assert!(find_named_rect(&tree, "ProjectFoot::resize").is_none());
+    assert!(find_named_rect(&tree, "Slider_ProjZoom").is_some());
     for blur in [false, true] {
         press(&mut input, &tree, &mut state, &mut app);
         input.handle_cursor_moved(-150.0, 30.0, Some(&tree), &mut state, &mut app);
