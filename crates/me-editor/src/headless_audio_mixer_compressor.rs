@@ -1,6 +1,6 @@
 //! Production Mixer authoring replay for CMP-U01–06.
 
-use super::{Editor, MASTER, MUSIC, Result, SFX, err, input, require, ui::{find, is_button, labels, rect}, window_frames::WindowFrames};
+use super::{Editor, MASTER, MUSIC, Result, SFX, err, input, require, ui::{find, is_button, labels, rect, verify_text}, window_frames::WindowFrames};
 use crate::{audio_mixer_compressor as compressor, keyboard::EditorKeyInput, state::ActiveModal};
 use me_audio::AudioEngine;
 use me_project::audio_mixer::{MixerCompressorDef, MixerEchoDef, MixerGroupId, MixerLowPassDef, MixerReverbDef, PROJECT_AUDIO_MIXER_REL_PATH};
@@ -16,6 +16,7 @@ const FIELDS: [&str; 4] = ["MixerCompressorThreshold", "MixerCompressorRatio", "
 const SLIDERS: [&str; 4] = ["MixerCompressorSliderThreshold", "MixerCompressorSliderRatio", "MixerCompressorSliderAttack", "MixerCompressorSliderRelease"];
 const SAVE: &str = "Btn_SaveAudioMixer";
 const LONG_NAME: &str = "Weapons and environmental effects with a long name";
+const LONG_THRESHOLD: &str = "-0.000000000000000000000000000000000001";
 const AUTHORED: MixerCompressorDef = MixerCompressorDef { threshold_db: -18.25, ratio: 2.75, attack_ms: 10.25, release_ms: 123.5, bypass: true };
 const LEGACY_ECHO: MixerEchoDef = MixerEchoDef { delay_ms: 123.5, feedback: 0.625, wet: 0.375, bypass: true };
 
@@ -142,6 +143,7 @@ impl Editor {
         require(!self.state.mixer.dirty() && fs::read(&path).map_err(err)? == saved && self.state.scene_dirty == scene_dirty, "Undo to saved baseline or disk preservation failed")?;
 
         let layouts = self.check_compressor_layouts(group, &mut frames)?;
+        let long_threshold = self.check_long_threshold_archive(group)?;
         self.type_compressor(FIELDS[0], "-16")?;
         let future = std::str::from_utf8(&saved).map_err(err)?.replacen("schema_version: 5", "schema_version: 999", 1);
         fs::write(&path, &future).map_err(err)?;
@@ -158,7 +160,7 @@ impl Editor {
         self.state.exit_play_mode(&mut self.app);
         Ok(json!({"cases": ["CMP-U01", "CMP-U02", "CMP-U03", "CMP-U04", "CMP-U05", "CMP-U06"],
             "legacy_versions_preserved": [3, 4], "saved_schema_version": 5, "saved_echo": LEGACY_ECHO, "saved_compressor": AUTHORED,
-            "play_restored_history": history, "layouts": layouts}))
+            "play_restored_history": history, "layouts": layouts, "long_threshold": long_threshold}))
     }
 
     fn check_compressor_read_only_activity(&mut self, path: &Path, source: Option<&[u8]>) -> Result {
@@ -286,6 +288,7 @@ impl Editor {
                     require(error.y + error.height <= pane.y + pane.height + 0.01, "invalid state did not reveal the wrapped error")?;
                     save_frame(self, frames, &invalid, &format!("{entry}-200-error.png"))?;
                     self.key(KeyCode::Escape, false, None)?;
+                    self.check_long_threshold_view(group, settings, entry, frames)?;
                     let original = self.authored_compressor(group);
                     self.state.mixer.focus_control(BYPASS);
                     self.key(KeyCode::Space, false, None)?;
@@ -313,6 +316,73 @@ impl Editor {
         self.state.mixer_scroll = 0.0;
         self.command(&format!("MixerSolo_{}", group.0))?;
         Ok(json!(layouts))
+    }
+
+    fn check_long_threshold_view(&mut self, group: MixerGroupId, settings: bool, entry: &str, frames: &mut Option<&mut WindowFrames>) -> Result {
+        let field = FIELDS[0];
+        let before = self.authored_compressor(group);
+        let history = self.state.mixer.history_depths();
+        let dirty = self.state.mixer.dirty();
+        self.state.mixer.focus_control(field);
+        // Deliver the decimal one key at a time and inspect the viewport at each cursor position.
+        for ch in LONG_THRESHOLD.chars() {
+            let mut text = [0; 4];
+            self.key(KeyCode::Digit0, false, Some(ch.encode_utf8(&mut text)))?;
+        }
+        for (key, expected) in [(None, "1▏"), (Some(KeyCode::ArrowLeft), "▏1"), (Some(KeyCode::Home), "▏-0"),
+            (Some(KeyCode::ArrowRight), "-▏0"), (Some(KeyCode::End), "1▏")] {
+            if let Some(key) = key { self.key(key, false, None)?; }
+            let tree = self.compressor_view(settings, 200.0);
+            expect(&tree, field, expected)?;
+            verify_text(&tree, field)?;
+            expect(&tree, "MixerCompressorThresholdUnit", "dBFS")?;
+        }
+        self.key(KeyCode::Escape, false, None)?;
+        self.key(KeyCode::Enter, false, None)?;
+        self.paste_compressor(LONG_THRESHOLD)?;
+        let pasted = self.compressor_view(settings, 200.0);
+        expect(&pasted, field, "1▏")?;
+        verify_text(&pasted, field)?;
+        save_frame(self, frames, &pasted, &format!("{entry}-200-long-threshold.png"))?;
+        self.paste_compressor("é")?;
+        self.key(KeyCode::ArrowLeft, false, None)?;
+        self.key(KeyCode::Enter, false, None)?;
+        let invalid = self.compressor_view(settings, 200.0);
+        expect(&invalid, field, "1▏é")?;
+        expect(&invalid, "MixerCompressorThresholdError", "Enter a number from -80 to 0 dBFS")?;
+        require(self.focused_compressor(field) && self.authored_compressor(group) == before && self.runtime_compressor(group) == before
+            && self.state.mixer.history_depths() == history && self.state.mixer.dirty() == dirty, "invalid long draft changed the active compressor or author history")?;
+        self.key(KeyCode::Escape, false, None)
+    }
+
+    fn check_long_threshold_archive(&mut self, group: MixerGroupId) -> Result<Value> {
+        let field = FIELDS[0];
+        let threshold = LONG_THRESHOLD.parse::<f32>().map_err(err)?;
+        require(LONG_THRESHOLD.len() > 32 && threshold != 0.0, "long Threshold fixture is not a nonzero decimal")?;
+        let expected = Some(MixerCompressorDef { threshold_db: threshold, ..AUTHORED });
+        self.state.mixer.focus_control(field);
+        self.key(KeyCode::Minus, false, Some(LONG_THRESHOLD))?;
+        self.key(KeyCode::Enter, false, None)?;
+        require(self.authored_compressor(group) == expected && self.runtime_compressor(group) == expected, "long initial text changed the Threshold")?;
+        self.command("MixerUndo")?;
+        require(self.authored_compressor(group) == Some(AUTHORED), "undo did not restore the previous Threshold")?;
+        self.state.mixer.focus_control(field);
+        self.paste_compressor(LONG_THRESHOLD)?;
+        self.key(KeyCode::Enter, false, None)?;
+        require(self.authored_compressor(group) == expected, "pasting into a focused number changed the Threshold")?;
+        self.type_compressor(field, "-16")?;
+        self.command("MixerUndo")?;
+        require(self.authored_compressor(group) == expected && self.runtime_compressor(group) == expected, "undo lost precision in the long Threshold")?;
+        self.command(SAVE)?;
+        self.command("MixerReload")?;
+        self.select_compressor_group(group)?;
+        require(self.authored_compressor(group) == expected && !self.state.mixer.dirty(), "reopen lost the long Threshold or saved baseline")?;
+        Ok(json!({"characters": LONG_THRESHOLD.len(), "threshold_db": threshold, "undo_and_reopen": true, "caret_width_px": 200, "entries": ["mixer", "settings"]}))
+    }
+
+    fn paste_compressor(&mut self, value: &str) -> Result {
+        let input = EditorKeyInput { code: Some(KeyCode::KeyV), pressed: true, repeat: false, text: None };
+        require(input::key_with_clipboard(input, true, false, &mut self.state, &mut self.app, || Some(value.into())), "compressor paste shortcut was not routed")
     }
 
     fn compressor_view(&mut self, settings: bool, width: f32) -> UiTree {
