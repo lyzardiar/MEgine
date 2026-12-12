@@ -9,7 +9,8 @@ use std::{
 };
 
 const MAGIC: &[u8; 8] = b"METHUMBD";
-const VERSION: u32 = 1;
+// v2 filters RGBA8 previews by alpha coverage instead of averaging hidden RGB.
+const VERSION: u32 = 2;
 const HEADER: usize = 88;
 const FOLDER: &str = "ProjectThumbnailCache";
 const ENCODED_THRESHOLD: u64 = 64 * 1024;

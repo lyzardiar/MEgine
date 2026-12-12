@@ -21,6 +21,7 @@ pub mod font_index;
 #[cfg(test)]
 mod font_fixture_builder;
 pub mod gltf_skin;
+pub mod thumbnail;
 pub mod material;
 pub mod meta;
 mod model_index;

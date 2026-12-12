@@ -18,6 +18,11 @@ fn vs(@builtin(vertex_index) i: u32, @location(0) bounds: vec4<f32>,
     return output;
 }
 
+fn premultiplied(p: vec2<i32>) -> vec4<f32> {
+    let c = textureLoad(atlas, p, 0);
+    return vec4<f32>(c.rgb * c.a, c.a);
+}
+
 @fragment
 fn fs(in: Vertex) -> @location(0) vec4<f32> {
     // Preserve aspect, and clamp to texel centers so adjacent files never bleed through.
@@ -30,5 +35,17 @@ fn fs(in: Vertex) -> @location(0) vec4<f32> {
     let color = textureSampleLevel(atlas, filtering, pixel / vec2<f32>(textureDimensions(atlas)), 0.0);
     let grid = vec2<u32>(in.position.xy / 6.0);
     let bg = select(0.035, 0.083, (grid.x + grid.y) % 2u == 0u);
-    return vec4<f32>(mix(vec3<f32>(bg), color.rgb, color.a), 1.0);
+    // Keep the fast hardware result in solid regions. At a translucent
+    // boundary interpolate premultiplied texels so invisible RGB cannot bleed.
+    if (color.a <= 0.0 || color.a >= 1.0) {
+        return vec4<f32>(mix(vec3<f32>(bg), color.rgb, color.a), 1.0);
+    }
+    let coord = pixel - 0.5;
+    let p0 = vec2<i32>(floor(coord));
+    let p1 = min(p0 + vec2<i32>(1), vec2<i32>(in.image.xy + extent) - vec2<i32>(1));
+    let t = fract(coord);
+    let upper = mix(premultiplied(p0), premultiplied(vec2<i32>(p1.x, p0.y)), t.x);
+    let lower = mix(premultiplied(vec2<i32>(p0.x, p1.y)), premultiplied(p1), t.x);
+    let filtered = mix(upper, lower, t.y);
+    return vec4<f32>(filtered.rgb + vec3<f32>(bg * (1.0 - filtered.a)), 1.0);
 }

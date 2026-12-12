@@ -257,6 +257,45 @@ fn project_atlas_keeps_recent_pixels_and_pins_visible_sources_during_eviction() 
 
 #[cfg(test)]
 #[test]
+#[ignore = "reads back filtered sprite edges from a headless GPU"]
+fn project_alpha_preview_hides_transparent_rgb_in_adjacent_atlas_cells() {
+    use me_gpu::{GpuDeviceConfig, OffscreenCaptureTarget};
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig { enable_validation: true, ..Default::default() }).unwrap();
+    let target = OffscreenCaptureTarget::new(&gpu, 96, 48);
+    let stage = crate::project_panel::tests::stage();
+    let sources = [1, 2].map(|channel| {
+        let path = stage.path().join(format!("hidden-{channel}.png"));
+        let mut hidden = [0; 4];
+        hidden[channel] = 255;
+        image::RgbaImage::from_fn(2, 2, |x, _| image::Rgba(if x == 0 { [255, 0, 0, 255] } else { hidden }))
+            .save(&path).unwrap();
+        Source { path, crop: None }
+    });
+    // Shift by a whole number of checkerboard periods so only hidden RGB changes.
+    let cells = [0, 1].map(|i| Cell {
+        source: &sources[i], inspector: false, floating: false, scissor: [i as u32 * 48, 0, 48, 48],
+        rect: UiRect { x: i as f32 * 48.0, y: 0.0, width: 48.0, height: 48.0 },
+    });
+    let mut cache = Cache::default();
+    cache.begin(1, 32);
+    cache.request_many(sources.iter(), true);
+    let mut atlas = Atlas::new(&gpu, target.format, pipeline(&gpu, target.format), Layout::new(2, 128));
+    atlas.update(&gpu, [96, 48], &cells, &cache, true);
+    assert_eq!(atlas.draw_count(), 2);
+    let mut encoder = gpu.device.create_command_encoder(&Default::default());
+    atlas.draw(&mut encoder, &target.view, false);
+    gpu.queue.submit([encoder.finish()]);
+    let bytes = target.readback_rgba8(&gpu).unwrap();
+    for row in bytes.chunks_exact(96 * 4) {
+        let (left, right) = row.split_at(48 * 4);
+        assert!(left.iter().zip(right).all(|(&a, &b)| a.abs_diff(b) <= 1));
+        let middle = &left[24 * 4..25 * 4];
+        assert!(middle[0] > 150 && middle[0] < 225 && middle[1] == middle[2], "{middle:?}");
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn atlas_budget_and_clipped_uvs() {
     for count in [1, 24, 64, 190, 256, 288, 500, 1200, 4096] {
         let layout = Layout::new(count, 8192);

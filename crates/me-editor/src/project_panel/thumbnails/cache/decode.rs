@@ -35,6 +35,11 @@ fn read_image<R: BufRead + Seek>(mut input: image::ImageReader<R>) -> Option<Dyn
 // Slice rectangles are top-left source pixels. Taking a view before resampling avoids
 // bleeding adjacent sprites into each other, even when one frame is only a few pixels.
 fn thumbnail(image: &DynamicImage, crop: Option<[u32; 4]>, edge: u32) -> Option<RgbaImage> {
+    if let Some(pixels) = image.as_rgba8() {
+        let rect = crop.unwrap_or([0, 0, pixels.width(), pixels.height()]);
+        let limit = if crop.is_some() { edge.min(48) } else { edge };
+        return me_asset::thumbnail::rgba8(pixels, rect, limit);
+    }
     let Some([x, y, w, h]) = crop else {
         if image.width().max(image.height()) <= edge { return Some(image.to_rgba8()); }
         return Some(image.thumbnail(edge, edge).into_rgba8());

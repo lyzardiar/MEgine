@@ -10,6 +10,29 @@ fn image_key(path: &Path) -> Source {
 }
 
 #[test]
+fn project_alpha_preview_filters_hidden_colors_and_crops_before_downsampling() {
+    let dir = stage();
+    let path = dir.path().join("translucent.png");
+    let stripe = [[245, 15, 5, 255], [0, 255, 255, 0], [40, 150, 80, 128], [70, 0, 50, 64]];
+    let pixels = RgbaImage::from_fn(4, 2, |x, _| Rgba(stripe[x as usize]));
+    pixels.save(&path).unwrap();
+    let preview = decode(&path, 2).unwrap();
+    assert_eq!(preview.dimensions(), (2, 1));
+    assert_eq!(preview[(0, 0)].0, [245, 15, 5, 128]);
+    assert_eq!(preview[(1, 0)].0, [50, 100, 70, 96]);
+    let crop = |rect| me_asset::thumbnail::rgba8(&pixels, rect, 1);
+    assert_eq!(crop([1, 0, 2, 2]).unwrap()[(0, 0)].0, [40, 150, 80, 64]);
+    assert_eq!(crop([1, 0, 1, 2]).unwrap()[(0, 0)].0, [0; 4]);
+    assert!(crop([u32::MAX, 0, 2, 2]).is_none());
+    assert!(crop([0, 1, 1, 2]).is_none());
+    assert!(crop([0, 0, 0, 2]).is_none());
+    let opaque = RgbaImage::from_pixel(23, 107, Rgba([230, 42, 5, 255]));
+    let small = me_asset::thumbnail::rgba8(&opaque, [3, 2, 17, 105], 48).unwrap();
+    assert_eq!(small.dimensions(), (8, 48));
+    assert!(small.pixels().all(|p| p.0 == [230, 42, 5, 255]));
+}
+
+#[test]
 fn thumbnail_decode_refresh_and_formats() {
     let dir = stage();
     for ext in ["png", "jpg", "jpeg", "webp", "tga"] {
