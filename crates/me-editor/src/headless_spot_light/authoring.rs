@@ -7,7 +7,7 @@ use crate::{
     state::FocusPanel,
     tool_state::frame_debugger_actions::Target,
 };
-use me_asset::{AssetMeta, ImporterKind};
+use me_asset::AssetMeta;
 use me_base::{Quat, Vec3};
 use me_gpu::OffscreenCaptureTarget;
 use me_render::{GizmoMode, frame_debugger::{EventSourceSummary, FrameCaptureReport, FrameEventKind}};
@@ -136,7 +136,16 @@ impl Editor {
             && [payload.inner_angle_deg, payload.outer_angle_deg] == [30.0, 45.0], "Spot Light menu default type, position, direction or angles changed")?;
         self.transaction(&before, &spawned, 0)?;
 
-        self.open(scene)?;
+        let saved = output.join("project/scenes/Authoring.mscene.ron");
+        let binary = output.join("project/scenes/Authoring.mscene.bin");
+        // Open a complete, independent fixture before editing so Save validates its revision and identity.
+        let source = fs::read(scene)?;
+        crate::asset_db::creation::export_new_scene(&saved, "scenes/Authoring.mscene.ron", &source)?;
+        let baseline = me_scene::format::encode_scene_bin(&load_scene_ron(&saved)?)?;
+        crate::asset_db::creation::export_new_scene(&binary, "scenes/Authoring.mscene.bin", &baseline)?;
+        let ron_meta = fs::read(AssetMeta::sidecar_path(&saved))?;
+        let bin_meta = fs::read(AssetMeta::sidecar_path(&binary))?;
+        self.open(&saved)?;
         self.select("HeroSpot")?;
         let before = self.snapshot();
         let outer_tolerance = self.number("Outer Angle", 18.0)?;
@@ -155,13 +164,8 @@ impl Editor {
         require((expected.range - 8.0).abs() <= range_tolerance && expected.range != light.range, "Inspector Range edit did not commit")?;
         self.transaction(&inner, &ranged, 2)?;
 
-        let saved = output.join("project/scenes/Authoring.mscene.ron");
-        let binary = output.join("project/scenes/Authoring.mscene.bin");
-        let before_meta = AssetMeta::for_path("scenes/Authoring.mscene.ron", ImporterKind::Scene);
-        let ron_meta = write_meta(&saved, &before_meta)?;
-        let bin_meta = write_meta(&binary, &before_meta)?;
-        self.state.active_scene_path = Some(saved.clone());
-        self.state.save_current_scene(&mut self.app);
+        require(self.state.try_save_current_scene(&mut self.app), format!("Save Authoring failed: {}", self.state.status_message))?;
+        require(!self.state.scene_dirty && fs::read(&saved)? != source, "Editor Save did not publish the Inspector edits")?;
         self.open(&saved)?;
         require(!self.state.scene_dirty && fixture::hero(&self.snapshot())? == expected, "Editor save/open changed one or more SpotLight fields")?;
         let reopened = load_scene_ron(&saved)?;
@@ -248,12 +252,6 @@ impl Editor {
         self.state.game_show_gizmos = false;
         Ok(json!({"scene_selected_line_vertices": selected, "scene_plain_line_vertices": neutral, "game_line_vertices": game_lines}))
     }
-}
-
-fn write_meta(path: &Path, meta: &AssetMeta) -> Result<Vec<u8>> {
-    let bytes = ron::to_string(meta)?.into_bytes();
-    fs::write(AssetMeta::sidecar_path(path), &bytes)?;
-    Ok(bytes)
 }
 
 fn rect(tree: &UiTree, id: &str) -> Result<UiRect> { find_named_rect(tree, id).ok_or_else(|| format!("missing UI node {id}").into()) }
