@@ -5,6 +5,7 @@ use crate::controls_ctx::{find_named_rect, hover_name};
 use crate::keyboard::EditorKeyInput;
 use crate::state::OpenMenu;
 use me_ui::icons::lucide as ic;
+use me_ui::text_edit::TextMove;
 use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
 mod numeric;
@@ -22,6 +23,7 @@ pub(crate) struct Wheel {
     saturation: f32,
     drag: Option<(Drag, UiRect)>,
     draft: Option<Draft>,
+    selection_drag: Option<UiRect>,
     sampling: bool,
     mode: Mode,
     palette: Palette,
@@ -44,6 +46,7 @@ impl Wheel {
         self.saturation = 0.0;
         self.drag = None;
         self.draft = None;
+        self.selection_drag = None;
         self.sampling = false;
         self.notice = None;
         self.palette.clear_selection();
@@ -76,6 +79,7 @@ fn commit(state: &mut EditorState, app: &mut App) -> bool {
     let hsv = state.color_wheel.hsv(color);
     let Ok(edit) = draft.parse(state.color_wheel.mode, color, hsv) else { return false };
     state.color_wheel.draft = None;
+    state.color_wheel.selection_drag = None;
     if let Some(edit) = edit {
         if let Some([h, s, _]) = edit.hsv {
             state.color_wheel.hue = h;
@@ -88,6 +92,11 @@ fn commit(state: &mut EditorState, app: &mut App) -> bool {
 
 pub(crate) fn motion(state: &mut EditorState, app: &mut App, [x,y]: [f32; 2]) -> bool {
     if cancel_stale_canvas_picker(app, state) { return true; }
+    let wheel = &mut state.color_wheel;
+    if let (Some(rect), Some(draft)) = (wheel.selection_drag, &mut wheel.draft) {
+        place_caret(draft, rect, x, true);
+        return true;
+    }
     let Some((drag, rect)) = state.color_wheel.drag else { return false };
     let mut color = current_color(app, state);
     let u = (x - rect.x) / rect.width.max(1.0);
@@ -127,6 +136,7 @@ fn finish(state: &mut EditorState, app: &mut App, commit: bool) {
 pub(crate) fn blur(state: &mut EditorState, app: &mut App) {
     if !active(state) { return; }
     finish(state, app, false);
+    state.color_wheel.selection_drag = None;
     state.color_wheel.sampling = false;
     if state.color_wheel.draft.is_none() { state.close_menus(); }
 }
@@ -136,6 +146,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<
     if !input.pressed { return true; }
     use KeyCode::*;
     if input.code == Some(Escape) {
+        state.color_wheel.selection_drag = None;
         if state.color_wheel.draft.take().is_none() && !std::mem::take(&mut state.color_wheel.sampling) { blur(state, app); }
         return true;
     }
@@ -155,17 +166,49 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<
             let next = (draft.channel + if shift { FIELDS.len() - 1 } else { 1 }) % FIELDS.len();
             if commit(state, app) && input.code == Some(Tab) { focus(state, app, next); }
         }
-        Some(KeyA) if ctrl => draft.select_all = true,
-        Some(KeyC) if ctrl => { crate::inspector_panel::script_console::copy_clipboard(&draft.value); }
-        Some(Backspace | Delete) => draft.erase(),
         _ => {
-            let paste = (ctrl && input.code == Some(KeyV)).then(crate::inspector_panel::script_console::paste_text).flatten();
-            if let Some(text) = paste.as_deref().or(input.text.filter(|_| !ctrl)) {
-                draft.insert(text);
-            }
+            use crate::inspector_panel::script_console::{copy_clipboard, paste_text};
+            edit_key(draft, input, ctrl, shift, copy_clipboard, paste_text);
         }
     }
     true
+}
+
+fn edit_key(
+    draft: &mut Draft,
+    input: EditorKeyInput<'_>,
+    ctrl: bool,
+    shift: bool,
+    copy: impl FnOnce(&str) -> bool,
+    paste: impl FnOnce() -> Option<String>,
+) {
+    use KeyCode::*;
+    match input.code {
+        Some(ArrowLeft | ArrowRight | Home | End) => {
+            let direction = match input.code {
+                Some(ArrowLeft) => TextMove::Left,
+                Some(ArrowRight) => TextMove::Right,
+                Some(Home) => TextMove::Home,
+                _ => TextMove::End,
+            };
+            draft.edit.move_caret(&draft.value, direction, shift);
+        }
+        Some(KeyA) if ctrl => draft.edit.select_all(&draft.value),
+        Some(KeyC | KeyX) if ctrl => {
+            if draft.copy().is_some_and(copy) && input.code == Some(KeyX) {
+                draft.erase(true);
+            }
+        }
+        Some(KeyV) if ctrl => {
+            if let Some(text) = paste() { draft.insert(&text); }
+        }
+        Some(Backspace) => draft.erase(true),
+        Some(Delete) => draft.erase(false),
+        _ if !ctrl => {
+            if let Some(text) = input.text { draft.insert(text); }
+        }
+        _ => {}
+    }
 }
 
 fn focus(state: &mut EditorState, app: &App, channel: usize) {
@@ -204,7 +247,10 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
     }
     if !active(state) { return false; }
     if !event.is_pressed() {
-        if button == MouseButton::Left { finish(state, app, true); }
+        if button == MouseButton::Left {
+            state.color_wheel.selection_drag = None;
+            finish(state, app, true);
+        }
         return true;
     }
     if button != MouseButton::Left {
@@ -228,7 +274,16 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
         return true;
     }
     let field = FIELDS.iter().position(|key| *key == id);
-    if field.is_some() && state.color_wheel.draft.as_ref().map(|draft| draft.channel) == field { return true; }
+    let wheel = &mut state.color_wheel;
+    if let Some(draft) = &mut wheel.draft
+        && field == Some(draft.channel)
+    {
+        if let Some(rect) = find_named_rect(tree, &format!("{id}::editor")) {
+            place_caret(draft, rect, x, false);
+            wheel.selection_drag = Some(rect);
+        }
+        return true;
+    }
     if !commit(state, app) { return true; }
     state.color_wheel.notice = None;
     if id == "ColorSample" { state.color_wheel.sampling = true; }
@@ -271,6 +326,67 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
     true
 }
 
+const FIELD_PADDING: f32 = 4.0;
+const FIELD_HEIGHT: f32 = 19.0;
+const FIELD_FONT_SIZE: f32 = 11.0;
+
+fn field_text_width(text: &str) -> f32 {
+    kit::measure(text, FIELD_FONT_SIZE, FontKind::Mono)
+}
+
+fn prefix_width(text: &str, index: usize) -> f32 {
+    let end = text.char_indices().nth(index).map_or(text.len(), |(offset, _)| offset);
+    field_text_width(&text[..end])
+}
+
+fn place_caret(draft: &mut Draft, rect: UiRect, x: f32, extend: bool) {
+    let x = x - rect.x + draft.scroll_x.get();
+    let mut low = 0;
+    let mut high = draft.value.chars().count();
+    while low < high {
+        let mid = (low + high) / 2;
+        let midpoint = (prefix_width(&draft.value, mid) + prefix_width(&draft.value, mid + 1)) * 0.5;
+        if x < midpoint { high = mid; } else { low = mid + 1; }
+    }
+    draft.edit.move_to(&draft.value, low, extend);
+}
+
+fn draw_draft(tree: &mut UiTree, input: UiNodeId, id: &str, draft: &Draft, field_width: f32) {
+    let width = field_width - 2.0 * FIELD_PADDING;
+    let caret = prefix_width(&draft.value, draft.edit.caret());
+    let content = field_text_width(&draft.value);
+    let scroll = draft.scroll_x.get().min(caret).max(caret - width + 1.0)
+        .clamp(0.0, (content - width + 1.0).max(0.0));
+    draft.scroll_x.set(scroll);
+    let viewport = tree.spawn(format!("{id}::editor"), WidgetKind::Panel, UiStyle {
+        absolute_pos: Some([FIELD_PADDING, 0.0]), width: Some(width), height: Some(FIELD_HEIGHT),
+        clip_children: true, hit_test_transparent: true, ..Default::default()
+    });
+    tree.add_child(input, viewport);
+
+    let selection = draft.edit.selection();
+    if !selection.is_empty() {
+        let start = prefix_width(&draft.value, selection.start);
+        let mark = tree.spawn(format!("{id}::selection"), WidgetKind::Panel, UiStyle {
+            absolute_pos: Some([start - scroll, 2.0]),
+            width: Some(prefix_width(&draft.value, selection.end) - start), height: Some(FIELD_HEIGHT - 4.0),
+            fill_color: crate::theme_ext::hex(0x345779), hit_test_transparent: true, ..Default::default()
+        });
+        tree.add_child(viewport, mark);
+    }
+    let text = tree.spawn(format!("{id}::value"), WidgetKind::Label { text: draft.value.clone(), font_size: FIELD_FONT_SIZE },
+        UiStyle {
+            absolute_pos: Some([-scroll, 0.0]), width: Some(content.max(width) + 2.0), height: Some(FIELD_HEIGHT),
+            font: FontKind::Mono, text_color: pk::HI, text_align: TextAlign::Left, hit_test_transparent: true, ..Default::default()
+        });
+    tree.add_child(viewport, text);
+    let cursor = tree.spawn(format!("{id}::caret"), WidgetKind::Panel, UiStyle {
+        absolute_pos: Some([caret - scroll, 3.0]), width: Some(1.0), height: Some(FIELD_HEIGHT - 6.0),
+        fill_color: pk::HI, hit_test_transparent: true, ..Default::default()
+    });
+    tree.add_child(viewport, cursor);
+}
+
 fn field(tree: &mut UiTree, state: &EditorState, row: UiNodeId, rgba: [f32; 4], channel: usize) {
     let id = FIELDS[channel];
     let wheel = &state.color_wheel;
@@ -279,11 +395,15 @@ fn field(tree: &mut UiTree, state: &EditorState, row: UiNodeId, rgba: [f32; 4], 
     let value = draft.map_or_else(|| wheel.mode.display(rgba, hsv, channel), |d| d.value.clone());
     let border = if draft.is_some_and(|d| d.parse(wheel.mode, rgba, hsv).is_err()) { pk::ERR }
         else if draft.is_some() || state.hovered == id { pk::IC_CANVAS } else { pk::INPUT_BORDER };
+    let width = if channel == 4 { 92.0 } else { 52.0 };
+    // Keep the field's TextInput identity. The focused viewport paints its text and movable caret.
     let input = tree.spawn(id, WidgetKind::TextInput { value, placeholder: String::new(), focused: draft.is_some(), ime_preedit: String::new() },
-        UiStyle { width: Some(if channel == 4 { 92.0 } else { 52.0 }), height: Some(19.0), font: FontKind::Mono, font_size: 11.0,
-        text_color: pk::HI, text_align: TextAlign::Left, padding: 4.0, clip_children: true, fill_color: pk::TITLE,
+        UiStyle { width: Some(width), height: Some(FIELD_HEIGHT), font: FontKind::Mono, font_size: FIELD_FONT_SIZE,
+        text_color: if draft.is_some() { [0.0; 4] } else { pk::HI }, text_align: TextAlign::Left,
+        padding: FIELD_PADDING, clip_children: true, fill_color: pk::TITLE,
         border_color: border, border_width: 1.0, corner_radius: 2.0, flex_shrink: 0.0, ..Default::default() });
     tree.add_child(row, input);
+    if let Some(draft) = draft { draw_draft(tree, input, id, draft, width); }
 }
 
 pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &App, state: &EditorState, anchor: UiRect, win: [f32; 2]) {
@@ -420,4 +540,38 @@ fn attach_user_swatches(tree: &mut UiTree, state: &EditorState, pop: UiNodeId, w
         swatch(tree, state, row, format!("ColorUserSwatch_{index}"), color, row_h, Some(chip_w), palette.selected.contains(&index), "Saved swatch");
     }
     tree.add_child(pop, row);
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn numeric_field_clipboard_uses_selection_and_keeps_invalid_paste_uncommitted() {
+        let mut draft = Draft::new(0, "123".into());
+        let key = |code| EditorKeyInput { code: Some(code), pressed: true, repeat: false, text: None };
+        let no_copy = |_: &str| -> bool { panic!("unexpected clipboard write") };
+        let no_paste = || -> Option<String> { panic!("unexpected clipboard read") };
+
+        draft.edit.move_caret(&draft.value, TextMove::Home, false);
+        draft.edit.move_caret(&draft.value, TextMove::Right, true);
+        edit_key(&mut draft, key(KeyCode::KeyC), true, false, |value| { assert_eq!(value, "1"); true }, no_paste);
+        assert_eq!(draft.value, "123");
+        edit_key(&mut draft, key(KeyCode::KeyX), true, false, |value| { assert_eq!(value, "1"); false }, no_paste);
+        assert_eq!(draft.value, "123");
+        edit_key(&mut draft, key(KeyCode::KeyX), true, false, |value| { assert_eq!(value, "1"); true }, no_paste);
+        assert_eq!(draft.value, "23");
+        edit_key(&mut draft, key(KeyCode::KeyV), true, false, no_copy, || Some("1".into()));
+        assert_eq!(draft.value, "123");
+
+        edit_key(&mut draft, key(KeyCode::KeyA), true, false, no_copy, no_paste);
+        edit_key(&mut draft, key(KeyCode::KeyV), true, false, no_copy, || Some("0".repeat(65)));
+        assert_eq!(draft.value, "123");
+        assert!(matches!(draft.parse(Mode::Byte, [0.0; 4], [0.0; 3]), Err("Input is too long.")));
+        edit_key(&mut draft, key(KeyCode::KeyV), true, false, no_copy, || Some("1\n23".into()));
+        assert!(matches!(draft.parse(Mode::Byte, [0.0; 4], [0.0; 3]), Err("Enter one line.")));
+        edit_key(&mut draft, key(KeyCode::KeyV), true, false, no_copy, || Some(" 200\r\n ".into()));
+        assert_eq!(draft.parse(Mode::Byte, [0.0; 4], [0.0; 3]).unwrap().unwrap().color[0], 200.0 / 255.0);
+    }
 }

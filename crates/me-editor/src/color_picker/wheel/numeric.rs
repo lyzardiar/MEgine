@@ -1,5 +1,8 @@
 //! Numeric representations of the same stored RGBA color.
 
+use me_ui::text_edit::{TextEdit, TextEditOptions};
+use std::cell::Cell;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Mode {
     #[default]
@@ -59,41 +62,57 @@ pub(super) struct Edit {
 pub(super) struct Draft {
     pub channel: usize,
     pub value: String,
-    pub select_all: bool,
+    pub edit: TextEdit,
+    pub scroll_x: Cell<f32>,
     modified: bool,
-    too_long: bool,
+    input_error: Option<&'static str>,
 }
 
 impl Draft {
-    const MAX_CHARS: usize = 64;
+    fn options() -> TextEditOptions {
+        TextEditOptions { character_limit: 64, ..Default::default() }
+    }
 
     pub(super) fn new(channel: usize, value: String) -> Self {
-        Self { channel, value, select_all: true, modified: false, too_long: false }
+        let mut edit = TextEdit::default();
+        edit.select_all(&value);
+        Self { channel, value, edit, scroll_x: Cell::new(0.0), modified: false, input_error: None }
     }
 
     pub(super) fn insert(&mut self, input: &str) {
         if input.is_empty() { return; }
-        if self.select_all {
-            self.value.clear();
-            self.select_all = false;
-            self.too_long = false;
+        let input = if input.chars().any(char::is_control) {
+            let trimmed = input.trim();
+            if trimmed.chars().any(char::is_control) {
+                self.input_error = Some("Enter one line.");
+                return;
+            }
+            if trimmed.is_empty() { return; }
+            trimmed
+        } else { input };
+        let remaining = Self::options().effective_limit() - (self.value.chars().count() - self.edit.selection().len());
+        if input.chars().take(remaining + 1).count() > remaining {
+            self.input_error = Some("Input is too long.");
+            return;
         }
-        self.modified = true;
-        let remaining = Self::MAX_CHARS.saturating_sub(self.value.chars().count());
-        self.value.extend(input.chars().take(remaining));
-        self.too_long |= input.chars().nth(remaining).is_some();
+        self.modified |= self.edit.insert(&mut self.value, input, Self::options());
+        self.input_error = None;
     }
 
-    pub(super) fn erase(&mut self) {
-        if self.select_all { self.value.clear(); } else { self.value.pop(); }
-        self.select_all = false;
-        self.modified = true;
-        self.too_long = false;
+    pub(super) fn erase(&mut self, backward: bool) {
+        if self.edit.delete(&mut self.value, backward, Self::options()) {
+            self.modified = true;
+            self.input_error = None;
+        }
+    }
+
+    pub(super) fn copy(&self) -> Option<&str> {
+        self.edit.copy_selection(&self.value, Self::options())
     }
 
     pub(super) fn parse(&self, mode: Mode, mut color: [f32; 4], mut hsv: [f32; 3]) -> Result<Option<Edit>, &'static str> {
+        if let Some(error) = self.input_error { return Err(error); }
         if !self.modified { return Ok(None); }
-        if self.too_long { return Err("Input is too long."); }
         let input = self.value.trim();
         if self.channel == 4 {
             let digits = input.strip_prefix('#').unwrap_or(input);

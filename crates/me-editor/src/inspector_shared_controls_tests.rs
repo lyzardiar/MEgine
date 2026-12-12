@@ -495,6 +495,70 @@ fn canvas_inspector_color_wheel_transactions() {
 }
 
 #[test]
+fn canvas_inspector_color_numeric_edit_uses_the_caret_and_commits_once() {
+    let mut p = Probe::new(368.0, "TopRight_BadgeIcon", Some(CANVAS));
+    let color = |p: &Probe| p.app.world.get::<me_scene::UiImage>(p.entity).unwrap().color;
+    let before = color(&p);
+    let history = p.history();
+    let draft = |p: &mut Probe, expected: &str| {
+        assert!(matches!(&node(&p.tree(), "ColorValueR").kind,
+            WidgetKind::TextInput { value, focused: true, .. } if value == expected));
+    };
+    p.click("OpenColor_UiImage");
+    p.click("ColorValueR");
+    p.key(KeyCode::Digit1, ModifiersState::empty(), Some("123"));
+    p.tap(KeyCode::Home);
+    p.tap(KeyCode::Delete);
+    draft(&mut p, "23");
+    let tree = p.tree();
+    near(rect(&tree, "ColorValueR::caret").x, rect(&tree, "ColorValueR::editor").x);
+    assert_eq!((color(&p), p.history()), (before, history));
+    p.tap(KeyCode::Enter);
+    let mut committed = before;
+    committed[0] = 23.0 / 255.0;
+    assert_eq!(color(&p), committed);
+    assert_eq!(p.history().0, history.0 + 1);
+
+    p.click("ColorValueR");
+    p.key(KeyCode::Digit1, ModifiersState::empty(), Some("123"));
+    p.tap(KeyCode::Home);
+    p.key(KeyCode::ArrowRight, ModifiersState::SHIFT, None);
+    let tree = p.tree();
+    let selection = rect(&tree, "ColorValueR::selection");
+    let editor = rect(&tree, "ColorValueR::editor");
+    near(selection.x, editor.x);
+    assert!(selection.width > 0.0);
+    near(selection.x + selection.width, rect(&tree, "ColorValueR::caret").x);
+    p.key(KeyCode::Digit2, ModifiersState::empty(), Some("2"));
+    draft(&mut p, "223");
+    let tree = p.tree();
+    let caret = rect(&tree, "ColorValueR::caret");
+    p.tap(KeyCode::End);
+    let tree = p.tree();
+    p.click_point(&tree, [caret.x, center(caret)[1]], "ColorValueR");
+    p.tap(KeyCode::Backspace);
+    draft(&mut p, "23");
+    p.tap(KeyCode::End);
+    p.tap(KeyCode::Backspace);
+    draft(&mut p, "2");
+    p.tap(KeyCode::Escape);
+    assert_eq!(color(&p), committed);
+    assert_eq!(p.history().0, history.0 + 1);
+
+    p.click("ColorValueR");
+    p.key(KeyCode::Digit1, ModifiersState::empty(), Some("123"));
+    let tree = p.tree();
+    p.click_point(&tree, [10.0, 72.0], "");
+    assert!(p.state.open_menu == crate::state::OpenMenu::None);
+    assert_eq!(color(&p)[0], 123.0 / 255.0);
+    assert_eq!(p.history().0, history.0 + 2);
+    p.state.undo(&mut p.app).unwrap();
+    assert_eq!(color(&p), committed);
+    p.state.undo(&mut p.app).unwrap();
+    assert_eq!(color(&p), before);
+}
+
+#[test]
 fn canvas_inspector_color_wheel_modes_retain_invalid_input_and_undo() {
     let mut p = Probe::new(200.0, "TopRight_BadgeIcon", Some(CANVAS));
     let color = |p: &Probe| p.app.world.get::<me_scene::UiImage>(p.entity).unwrap().color;
