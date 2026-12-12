@@ -109,7 +109,13 @@ pub(crate) fn sync_preview(state: &EditorState, renderer: &mut SceneRenderer) {
     }
     if model.cooked.skin.is_none() {
         let key = SkinMeshKey::new(model.source.guid, &model.source.relative, 0);
-        model.mesh_id = renderer.upload_static_model(key, name, model.source.relative.clone(), &model.cooked.mesh);
+        if let Some(id) = renderer.static_model_id(&key) {
+            model.mesh_id = Some(id);
+            model.upload_failed = false;
+        } else if !model.upload_failed {
+            model.mesh_id = renderer.upload_static_model(key, name, model.source.relative.clone(), &model.cooked.mesh);
+            model.upload_failed = model.mesh_id.is_none();
+        }
     } else if model.mesh_id.and_then(|id| renderer.mesh_metadata(id))
         .is_none_or(|meta| meta.source_path.as_deref() != Some(model.source.relative.as_str())) {
         model.mesh_id = renderer.upload_named_mesh(name, Some(model.source.relative.clone()), &model.cooked.mesh);

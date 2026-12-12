@@ -2,17 +2,27 @@
 use super::{EditorState, SceneRenderer, TransactionBatch, model_paths, ui};
 use crate::{canvas_ops::edit_op, inspector_actions::components::blocked, menu_engine::{MenuEntry, item, item_ex}, state::OpenMenu};
 use me_app::App;
-use me_asset::{ModelAssetIndex, ModelSource};
+use me_asset::{AssetMeta, ModelAssetIndex, ModelSource, gltf_skin::cached_cook_gltf_model};
 use me_ecs::Entity;
 use me_render::{MeshRenderer, SkinMeshKey, SkinnedMesh3D};
 use me_scene::{CanvasComponentEdit as Edit, skinning_3d::{self, StaticMesh3D, UNRESOLVED_MESH}};
 use me_ui::icons::lucide as ic;
 use std::path::Path;
 
+#[cfg(test)]
+mod tests;
+
 const PRIMITIVES: [&str; 6] = ["Cube", "Sphere", "Plane", "Capsule", "Cylinder", "Quad"];
 
 pub(crate) fn static_source(project: &Path, source: &ModelSource) -> Result<StaticMesh3D, String> {
     // Require an unambiguous source that a cold Player can resolve from the asset mount.
+    if source.guid.is_none() {
+        match std::fs::symlink_metadata(AssetMeta::sidecar_path(&source.path)) {
+            Ok(_) => return Err(format!("Cannot read the model GUID from the sidecar for {}", source.relative)),
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.to_string()),
+            Err(_) => {}
+        }
+    }
     let index = ModelAssetIndex::scan(project).map_err(|error| error.to_string())?;
     let resolved = index.resolve(source.guid, &source.relative)?;
     if resolved.relative != source.relative || resolved.guid != source.guid {
@@ -57,10 +67,12 @@ pub(crate) fn entries(state: &EditorState, app: &App, height: f32) -> Vec<MenuEn
 
 fn change(state: &mut EditorState, app: &mut App, entity: Entity, renderer: Option<&mut SceneRenderer>, id: u32, binding: Option<StaticMesh3D>) {
     let mesh = app.world.get::<MeshRenderer>(entity).unwrap();
-    if app.world.get::<StaticMesh3D>(entity) == binding.as_ref() && (binding.is_some() || mesh.mesh_id == id) { return; }
-    let ops = vec![edit_op(entity, Edit::MeshFilter { mesh_id: id, binding })];
-    if state.commit_tx(app, TransactionBatch { label: "Change Mesh Filter".into(), ops }).is_some()
-        && state.sync_skinning_3d(app, renderer) { app.tick_edit_only(); }
+    if app.world.get::<StaticMesh3D>(entity) != binding.as_ref() || (binding.is_none() && mesh.mesh_id != id) {
+        let ops = vec![edit_op(entity, Edit::MeshFilter { mesh_id: id, binding })];
+        if state.commit_tx(app, TransactionBatch { label: "Change Mesh Filter".into(), ops }).is_none() { return; }
+    }
+    // Reselecting a changed file can refresh presentation without an authored edit.
+    if state.sync_skinning_3d(app, renderer) { app.tick_edit_only(); }
 }
 
 pub(crate) fn assign(state: &mut EditorState, app: &mut App, mut renderer: Option<&mut SceneRenderer>, path: &Path) {
@@ -68,15 +80,18 @@ pub(crate) fn assign(state: &mut EditorState, app: &mut App, mut renderer: Optio
         let entity = target(state, app)?;
         let source = ModelSource::from_file(&state.project_root, &state.absolute_scene_path(path))?;
         let binding = static_source(&state.project_root, &source)?;
-        let cooked = skinning_3d::load_gltf_import(&mut app.world, &state.project_root, &source, 0)?;
+        // A Project selection is an explicit disk action. A runtime model may predate a
+        // replaced GLB or a missing external buffer. The disk cook cache checks both.
+        let cache = skinning_3d::gltf_cook_cache(&state.project_root.join("Library/Cache"))?;
+        let cooked = cached_cook_gltf_model(&cache, &source.path, 0).map_err(|error| error.to_string())?;
         if cooked.skin.is_some() { return Err("This model requires Skinned Mesh 3D. Instantiate the model with its rig.".into()); }
         if let Some(renderer) = renderer.as_deref_mut() {
             state.sync_skinning_3d(app, Some(renderer));
             let key = SkinMeshKey::new(source.guid, &source.relative, 0);
             let name = source.path.file_stem().and_then(|name| name.to_str()).unwrap_or("Model");
-            renderer.upload_static_model(key, name, source.relative.clone(), &cooked.mesh).ok_or("MegaBuffer full")?;
+            renderer.upload_checked_static_model(key, name, source.relative.clone(), &cooked.mesh).ok_or("MegaBuffer full")?;
         }
-        skinning_3d::stage_gltf_import(&mut app.world, &state.project_root, &source, 0, cooked);
+        skinning_3d::stage_gltf_import(&mut app.world, &state.project_root, &source, 0, std::sync::Arc::new(cooked));
         Ok((entity, binding))
     })();
     match result {

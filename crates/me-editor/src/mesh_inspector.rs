@@ -44,10 +44,12 @@ pub fn build_unity_mesh_sections(
     mr: &MeshRenderer,
 ) {
     let meta = resolve_mesh_meta(state, mr.mesh_id);
+    let source_path = app.world.get::<me_scene::skinning_3d::StaticMesh3D>(e).map(|binding| binding.model_path.as_str())
+        .or_else(|| app.world.get::<me_render::SkinnedMesh3D>(e).map(|binding| binding.model_path.as_str()));
     let mesh_badge = if mr.mesh_id == me_scene::skinning_3d::UNRESOLVED_MESH {
-        let path = app.world.get::<me_scene::skinning_3d::StaticMesh3D>(e).map(|binding| binding.model_path.as_str())
-            .or_else(|| app.world.get::<me_render::SkinnedMesh3D>(e).map(|binding| binding.model_path.as_str()));
-        format!("Unresolved: {}", path.unwrap_or("select model"))
+        format!("Unresolved: {}", source_path.unwrap_or("select model"))
+    } else if let Some(path) = source_path {
+        path.to_owned()
     } else if let Some(meta) = &meta {
         if meta.is_builtin { format!("{} (Built-in #{})", meta.name, meta.mesh_id) }
         else { format!("{} (#{})", meta.name, meta.mesh_id) }

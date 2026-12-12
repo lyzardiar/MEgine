@@ -399,7 +399,7 @@ impl Assets {
             let name = model.source.path.file_stem().and_then(|name| name.to_str()).unwrap_or("Model");
             let path = model.source.relative.clone();
             if static_model {
-                return renderer.upload_static_model(key.clone(), name, path, &cooked.mesh).map_or((UNRESOLVED_MESH, true), |id| (id, false));
+                return renderer.upload_checked_static_model(key.clone(), name, path, &cooked.mesh).map_or((UNRESOLVED_MESH, true), |id| (id, false));
             }
             if let Some(Ok(skin)) = &cooked.skin {
                 if let Some(id) = renderer.upload_cooked_skin_mesh(key.clone(), name, path.clone(), &cooked.mesh, skin) { return (id, false); }

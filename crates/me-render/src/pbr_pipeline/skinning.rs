@@ -16,7 +16,7 @@ struct ResidentSkinMesh {
 #[derive(Default)]
 pub(super) struct SkinMeshes {
     keys: HashMap<SkinMeshKey, u32>,
-    static_keys: HashMap<SkinMeshKey, u32>,
+    static_keys: HashMap<SkinMeshKey, (u32, [u8; 32])>,
     allocations: HashMap<u32, ResidentSkinMesh>,
     telemetry: HashMap<Entity, SkinInstanceTelemetry>,
     preview_telemetry: Option<SkinInstanceTelemetry>,
@@ -77,13 +77,28 @@ impl SceneRenderer {
     /// lookup prevents a static draw from inheriting a skin stream when a source changes.
     pub fn upload_static_model(&mut self, key: SkinMeshKey, name: impl Into<String>, path: String, mesh: &CookedMesh) -> Option<u32> {
         if let Some(id) = self.static_model_id(&key) { return Some(id); }
+        self.upload_checked_static_model(key, name, path, mesh)
+    }
+
+    /// Revalidate the geometry of an explicitly selected source even when its GUID or path
+    /// already has a preview slot. Publish a changed slot only after its allocation succeeds.
+    pub fn upload_checked_static_model(&mut self, key: SkinMeshKey, name: impl Into<String>, path: String, mesh: &CookedMesh) -> Option<u32> {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        hash.update((mesh.vertices.len() as u64).to_le_bytes());
+        hash.update(bytemuck::cast_slice::<_, u8>(&mesh.vertices));
+        hash.update(bytemuck::cast_slice::<_, u8>(&mesh.indices));
+        let digest: [u8; 32] = hash.finalize().into();
+        if let Some(&(id, previous)) = self.skin_meshes.static_keys.get(&key) && previous == digest {
+            return Some(id);
+        }
         let id = self.upload_named_mesh(name, Some(path), mesh)?;
-        self.skin_meshes.static_keys.insert(key, id);
+        self.skin_meshes.static_keys.insert(key, (id, digest));
         Some(id)
     }
 
     pub fn static_model_id(&self, key: &SkinMeshKey) -> Option<u32> {
-        self.skin_meshes.static_keys.get(key).copied()
+        self.skin_meshes.static_keys.get(key).map(|entry| entry.0)
     }
 
     pub fn skinned_mesh_id(&self, key: &SkinMeshKey) -> Option<u32> {
