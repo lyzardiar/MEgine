@@ -71,7 +71,7 @@ pub(super) fn narrow_play(editor: &mut Editor, report: &mut Report) -> Result {
         editor.open(DUAL)?;
         let root = editor.select(100)?;
         let scene = editor.scene();
-        if record(&scene, 100)?.scale == [1.0; 3] { editor.scale_xy(root)?; }
+        if record(&scene, 100)?.scale == [1.0; 3] { editor.scale_uniform(root)?; }
         editor.select(101)?;
         editor.color([1.0, 0.0, 0.0, 1.0])?;
         editor.number("CanvasEdit_OrderInLayer", "5")?;

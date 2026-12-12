@@ -14,9 +14,12 @@ use me_render::{
     Camera3D, DebugViewMode, DirectionalLight, MeshRenderer, PointLight, SceneRenderer,
     ShadowCastingMode,
 };
-use me_scene::{SceneActive, SceneLayer, SceneName, SceneOp, SceneStatic, SceneTag, TransactionBatch};
+use me_scene::{SceneName, SceneOp, SceneStatic, SceneTag, TransactionBatch, transaction::CanvasComponentEdit};
 
 pub(crate) mod components;
+
+#[cfg(test)]
+mod header_tests;
 
 pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
     match name {
@@ -277,13 +280,14 @@ pub fn handle_inspector_command(
         && crate::state::audio::actions::edit_component(state, app, e, &action.to_ascii_lowercase(), kind == CompKind::AudioListener) { return true; }
     match name {
         "InspActiveToggle" => {
-            let next = !app.world.get::<SceneActive>(e).map(|a| a.0).unwrap_or(true);
-            app.world.entity_mut(e).insert(SceneActive(next));
-            if !next && state.is_playing { me_scene::SceneScriptHost::invalidate_deactivated_particle_targets(&mut app.world, e); }
+            state.toggle_entity_active(app, e);
+            return true;
         }
         "InspStaticToggle" => {
-            let next = !app.world.get::<SceneStatic>(e).map(|s| s.0).unwrap_or(false);
-            app.world.entity_mut(e).insert(SceneStatic(next));
+            let next = !app.world.get::<SceneStatic>(e).is_some_and(|value| value.0);
+            let edit = CanvasComponentEdit::Static(Some(SceneStatic(next)));
+            crate::canvas_ops::edit_components(state, app, e, "Set GameObject Static", [edit]);
+            return true;
         }
         "MrEnabledToggle" => {
             if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
@@ -352,15 +356,22 @@ pub fn handle_inspector_command(
             if let Some(i) = other.strip_prefix("SetTag_").and_then(|s| s.parse::<usize>().ok())
                 && let Some(&tag) = UNITY_TAGS.get(i)
             {
-                app.world.entity_mut(e).insert(SceneTag(tag.into()));
+                let current = app.world.get::<SceneTag>(e).map_or("Untagged", |value| value.0.as_str());
+                if current != tag {
+                    let edit = CanvasComponentEdit::Tag(Some(SceneTag(tag.into())));
+                    crate::canvas_ops::edit_components(state, app, e, "Set GameObject Tag", [edit]);
+                }
+                return true;
             } else if let Some(i) = other.strip_prefix("SetLayer_").and_then(|s| s.parse::<usize>().ok())
                 && let Some(&(lid, _)) = UNITY_LAYERS.get(i)
             {
                 if crate::inspector_components::physics_3d::has_physics(&app.world, e) {
                     crate::inspector_components::physics_3d::set_layer(state, app, e, lid);
-                    return true;
+                } else {
+                    let op = SceneOp::SetSceneLayer { entity_bits: e.to_bits(), layer: lid };
+                    let _ = state.commit_tx(app, TransactionBatch { label: "Set GameObject Layer".into(), ops: vec![op] });
                 }
-                app.world.entity_mut(e).insert(SceneLayer(lid));
+                return true;
             } else {
                 return false;
             }
@@ -508,7 +519,15 @@ pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
     let Some(entity) = state.transform_number_owner.take().filter(|&owner| Some(owner) == state.inspected_entity()) else { return; };
     let Some(old) = transform_number(app, entity, &field) else { return; };
     if old == val || crate::insp_widgets::fmt_num(old) == state.numeric_draft.trim() { return; }
-    let uniform = state.uniform_scale_lock;
+    if let Some(axis) = crate::controls_ctx::scale_field_axis(&field) {
+        let Some(tr) = app.world.get::<LocalTransform>(entity) else { return; };
+        let Some(scale) = crate::controls_ctx::edit_scale_axis(tr.scale, axis, val, state.uniform_scale_lock) else {
+            state.status_message = "Locked scale needs a nonzero axis and a finite, nonzero multiplier".into();
+            return;
+        };
+        state.edit_transform(app, entity, |tr| tr.scale = scale, "edit_transform_num");
+        return;
+    }
     let update = |tr: &mut LocalTransform| match field.as_str() {
             "Pos_X" => tr.translation[0] = val,
             "Pos_Y" => tr.translation[1] = val,
@@ -516,9 +535,6 @@ pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
             "Rot_X" => { let mut d = quat_to_euler_deg(tr.rotation); d[0] = val; tr.rotation = euler_deg_to_quat(d); }
             "Rot_Y" => { let mut d = quat_to_euler_deg(tr.rotation); d[1] = val; tr.rotation = euler_deg_to_quat(d); }
             "Rot_Z" => { let mut d = quat_to_euler_deg(tr.rotation); d[2] = val; tr.rotation = euler_deg_to_quat(d); }
-            "Scale_X" => { let v = val.max(0.01); if uniform { tr.scale = [v; 3]; } else { tr.scale[0] = v; } }
-            "Scale_Y" => { let v = val.max(0.01); if uniform { tr.scale = [v; 3]; } else { tr.scale[1] = v; } }
-            "Scale_Z" => { let v = val.max(0.01); if uniform { tr.scale = [v; 3]; } else { tr.scale[2] = v; } }
             _ => {}
     };
     state.edit_transform(app, entity, update, "edit_transform_num");

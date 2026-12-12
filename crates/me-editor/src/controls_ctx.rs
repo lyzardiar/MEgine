@@ -314,6 +314,31 @@ pub(crate) fn find_named_rect(tree: &UiTree, target: &str) -> Option<UiRect> {
     None
 }
 
+pub(crate) fn scale_field_axis(field: &str) -> Option<usize> {
+    match field {
+        "Scale_X" => Some(0),
+        "Scale_Y" => Some(1),
+        "Scale_Z" => Some(2),
+        _ => None,
+    }
+}
+
+pub(crate) fn edit_scale_axis(initial: [f32; 3], axis: usize, value: f32, locked: bool) -> Option<[f32; 3]> {
+    if !value.is_finite() { return None; }
+    let mut scale = initial;
+    if locked {
+        if initial[axis] == 0.0 || value == 0.0 { return None; }
+        // Widen the multiplier so tiny axes can be edited without overflowing the ratio itself.
+        let factor = f64::from(value) / f64::from(initial[axis]);
+        for (next, previous) in scale.iter_mut().zip(initial) {
+            *next = (f64::from(previous) * factor) as f32;
+            if !next.is_finite() || (previous != 0.0 && *next == 0.0) { return None; }
+        }
+    }
+    scale[axis] = value;
+    Some(scale)
+}
+
 pub(crate) fn scrub_transform_value(kind: &str, dx: f32, initial: LocalTransform, uniform: bool) -> LocalTransform {
     if dx == 0.0 { return initial; }
     let mut tr = initial;
@@ -331,12 +356,13 @@ pub(crate) fn scrub_transform_value(kind: &str, dx: f32, initial: LocalTransform
         "Rot_X" => tr.rotation = rot(0),
         "Rot_Y" => tr.rotation = rot(1),
         "Rot_Z" => tr.rotation = rot(2),
-        "Scale_X" | "Scale_Y" | "Scale_Z" => {
-            let idx = match kind { "Scale_X" => 0, "Scale_Y" => 1, _ => 2 };
-            let v = (tr.scale[idx] + delta).max(0.05);
-            if uniform { tr.scale = [v; 3]; } else { tr.scale[idx] = v; }
+        _ => {
+            if let Some(axis) = scale_field_axis(kind)
+                && let Some(scale) = edit_scale_axis(initial.scale, axis, initial.scale[axis] + delta, uniform)
+            {
+                tr.scale = scale;
+            }
         }
-        _ => {}
     }
     tr
 }

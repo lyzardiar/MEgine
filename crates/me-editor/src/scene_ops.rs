@@ -669,8 +669,21 @@ impl EditorState {
 
     pub fn toggle_active_selected(&mut self, app: &mut App) {
         if self.is_playing { return; }
-        let Some(entity) = self.selected.filter(|&e| app.world.get_entity(e).is_ok()) else { return };
+        let Some(entity) = self.selected else { return };
+        self.toggle_entity_active(app, entity);
+    }
+
+    pub(crate) fn toggle_entity_active(&mut self, app: &mut App, entity: Entity) {
+        if app.world.get_entity(entity).is_err() { return; }
         let next = app.world.get::<SceneActive>(entity).is_some_and(|active| !active.0);
+        if self.is_playing {
+            app.world.entity_mut(entity).insert(SceneActive(next));
+            if !next {
+                me_scene::SceneScriptHost::invalidate_deactivated_particle_targets(&mut app.world, entity);
+            }
+            app.tick_edit_only();
+            return;
+        }
         let edit = me_scene::transaction::CanvasComponentEdit::Active(Some(SceneActive(next)));
         let _ = self.commit_tx(app, TransactionBatch {
             label: if next { "Activate GameObject" } else { "Deactivate GameObject" }.into(),

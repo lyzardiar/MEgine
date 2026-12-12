@@ -46,7 +46,7 @@ pub(super) fn dual(editor: &mut Editor, output: &Path, report: &mut Report) -> R
         editor.click("PrefabSelectRootBtn")?;
         let left = editor.entity(100)?;
         require(editor.state.selected == Some(left), "Root button did not select 100")?;
-        editor.scale_xy(left)?;
+        editor.scale_uniform(left)?;
         editor.select(201)?;
         editor.color(GREEN)?;
         editor.click("InspActiveToggle")?;
@@ -170,7 +170,7 @@ fn materialized(scene: &SceneAsset, stage: Stage) -> Result {
     ] {
         let root = record(scene, ids[0])?;
         let banner = record(scene, ids[1])?;
-        require(root.translation == [x, 0.0, 0.0] && root.scale == [scale, scale, 1.0], format!("root {} transform changed", ids[0]))?;
+        require(root.translation == [x, 0.0, 0.0] && root.scale == [scale; 3], format!("root {} transform changed", ids[0]))?;
         let sprite = banner.sprite.as_ref().ok_or("Banner lost Sprite Renderer")?;
         require(banner.translation == [0.0, y, 0.0] && banner.active == active && sprite.color == color && sprite.order_in_layer == order,
             format!("Banner {} incorrect transform, active, color or order", ids[1]))?;

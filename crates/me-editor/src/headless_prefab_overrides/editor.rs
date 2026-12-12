@@ -197,7 +197,7 @@ impl Editor {
         Ok(())
     }
 
-    pub fn scale_xy(&mut self, entity: Entity) -> Result {
+    pub fn scale_uniform(&mut self, entity: Entity) -> Result {
         use me_ecs::LocalTransform;
         self.field("Fold_Transform", "Scrub_Scale_X")?;
         let [x, y] = self.point("Scrub_Scale_X")?;
@@ -209,13 +209,12 @@ impl Editor {
         for dx in [8.0, 16.0, 25.0] {
             self.move_to([x + dx, y]);
         }
-        // The native lock scales XYZ. Keep Z unchanged in the planar sample before the real release commits.
-        let mut transform = self.app.world.get_mut::<LocalTransform>(entity).ok_or("scale target vanished")?;
-        transform.scale[2] = 1.0;
         let held = self.history();
         self.edge(MouseButton::Left, ElementState::Released);
         self.state.uniform_scale_lock = old_lock;
         require(before == held, "scale scrub pushed history before release")?;
+        let transform = self.app.world.get::<LocalTransform>(entity).ok_or("scale target vanished")?;
+        require(transform.scale == [1.5; 3], "locked scale scrub did not apply to all three axes")?;
         self.history_is(before[0] + 1, 0, true)
     }
 
