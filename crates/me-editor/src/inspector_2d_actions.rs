@@ -15,11 +15,14 @@ use me_scene::transaction::CanvasComponentEdit as Edit;
 use me_scene::{ButtonClickBinding as Binding, CanvasScaleMode, CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV};
 use std::path::Path;
 
-pub(crate) const ANCHORS: [(&str, [f32; 2], [f32; 2]); 9] = [
+pub(crate) const ANCHORS: [(&str, [f32; 2], [f32; 2]); 16] = [
     ("Top Left", [0.0, 1.0], [0.0, 1.0]), ("Top Center", [0.5, 1.0], [0.5, 1.0]), ("Top Right", [1.0, 1.0], [1.0, 1.0]),
     ("Middle Center", [0.5; 2], [0.5; 2]),
     ("Bottom Left", [0.0; 2], [0.0; 2]), ("Bottom Center", [0.5, 0.0], [0.5, 0.0]), ("Bottom Right", [1.0, 0.0], [1.0, 0.0]),
     ("Stretch Horizontal Top", [0.0, 1.0], [1.0, 1.0]), ("Stretch All", [0.0; 2], [1.0; 2]),
+    ("Middle Left", [0.0, 0.5], [0.0, 0.5]), ("Middle Right", [1.0, 0.5], [1.0, 0.5]),
+    ("Stretch Horizontal Middle", [0.0, 0.5], [1.0, 0.5]), ("Stretch Horizontal Bottom", [0.0, 0.0], [1.0, 0.0]),
+    ("Stretch Vertical Left", [0.0, 0.0], [0.0, 1.0]), ("Stretch Vertical Center", [0.5, 0.0], [0.5, 1.0]), ("Stretch Vertical Right", [1.0, 0.0], [1.0, 1.0]),
 ];
 
 pub(crate) fn anchor_name(rect: &RectTransform) -> &'static str {

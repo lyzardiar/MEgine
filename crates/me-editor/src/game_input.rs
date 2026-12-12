@@ -368,15 +368,19 @@ impl EditorState {
         self.log_canvas_diagnostics(app);
     }
 
+    fn log_standard_controls(&mut self, runtime: &mut CanvasRuntime) {
+        for message in runtime.take_standard_control_logs() {
+            self.log(if message.starts_with("InvalidToggleGroup") { "WARN" } else { "INFO" }, message);
+        }
+    }
+
     pub(crate) fn log_canvas_diagnostics(&mut self, app: &mut App) {
         let mut runtime = app.world.resource_mut::<CanvasRuntime>();
         let diagnostics = runtime.take_diagnostics();
         let cancels = runtime.take_pointer_cancels();
         let controls = runtime.take_control_diagnostics();
         let content_fit = runtime.take_content_fit_diagnostics();
-        for message in runtime.take_standard_control_logs() {
-            self.log(if message.starts_with("InvalidToggleGroup") { "WARN" } else { "INFO" }, message);
-        }
+        self.log_standard_controls(&mut runtime);
         for issue in diagnostics { self.log_canvas_diagnostic(issue); }
         me_ui_bridge::canvas_alpha_hit_replay::AlphaDiagnostics::record(&mut app.world, &controls);
         for issue in controls {
@@ -437,6 +441,8 @@ impl EditorState {
         me_ui_bridge::cancel_game_touches(&mut app.world, self.game_input.sequence);
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
             canvas.focus_lost(world);
+            // Reset discards the dropdown close notification generated on focus loss.
+            self.log_standard_controls(&mut canvas);
             canvas.reset_interaction();
             canvas.take_pointer_cancels();
         });

@@ -64,7 +64,17 @@ impl Form<'_> {
         self.width - left - right
     }
 
+    pub(crate) fn event_form(&mut self, id: &str, title: &str) -> Form<'_> {
+        let width = self.inner_width();
+        let body = crate::inspector_2d::canvas_style::event(self.tree, self.body, id, title);
+        Form { tree: self.tree, app: self.app, state: self.state, e: self.e, body, width }
+    }
+
     pub(crate) fn row(&mut self, id: &str, title: &str, height: f32, stacked: bool) -> UiNodeId {
+        let label_width = crate::inspector_2d::canvas_style::label_width(self.width);
+        let simple = id.starts_with("Chk_") || id.starts_with("OpenColor_") || id.starts_with("Input_") && !id.starts_with("Input_DropdownOpt");
+        let fits = title.is_empty() || kit::measure(title, 11.0, FontKind::Sans) + 2.0 <= label_width;
+        let stacked = !fits || stacked && (!simple || self.inner_width() - label_width < 78.0);
         let group = if stacked && !title.is_empty() {
             let group = self.tree.spawn(format!("{id}::group"), WidgetKind::Panel, UiStyle { gap: 2.0, flex_shrink: 0.0, ..Default::default() });
             let label = kit::text(self.tree, format!("{id}::caption"), title, 11.0, pk::MUTED, FontKind::Sans, None);
@@ -75,7 +85,7 @@ impl Form<'_> {
         let row = kit::row(self.tree, format!("{id}::row"), height, 4.0, [0.0; 2]);
         self.tree.add_child(group, row);
         if !stacked && !title.is_empty() {
-            let label = kit::text(self.tree, format!("{id}::caption"), title, 11.0, pk::TEXT, FontKind::Sans, Some((self.inner_width() - 4.0) * 0.38));
+            let label = kit::text(self.tree, format!("{id}::caption"), title, 11.0, pk::TEXT, FontKind::Sans, Some(label_width));
             self.tree.add_child(row, label);
         }
         row
@@ -382,19 +392,20 @@ impl Form<'_> {
             ("List_InputOnValueChanged", "On Value Changed", "Changed", &input.on_value_changed, history.as_ref().map_or(0, |h| h.value_changed)),
             ("List_InputOnSubmit", "On Submit", "Submit", &input.on_submit, history.as_ref().map_or(0, |h| h.submitted)),
         ] {
-            let row = self.row(id, title, 24.0, self.narrow());
-            self.picker(row, id, match event { InputTextBinding::None => 0, InputTextBinding::SyncText { .. } => 1, InputTextBinding::ScriptCallback { .. } => 2 });
+            let mut form = self.event_form(id, title);
+            let row = form.row(id, "", 24.0, false);
+            form.picker(row, id, match event { InputTextBinding::None => 0, InputTextBinding::SyncText { .. } => 1, InputTextBinding::ScriptCallback { .. } => 2 });
             match event {
                 InputTextBinding::None => {},
                 InputTextBinding::SyncText { .. } => {
-                    self.field(&format!("Input_InputEvent{key}_Target"), "Target Entity");
-                    self.field(&format!("Input_InputEvent{key}_Prefix"), "Prefix");
+                    form.field(&format!("Input_InputEvent{key}_Target"), "Target Entity");
+                    form.field(&format!("Input_InputEvent{key}_Prefix"), "Prefix");
                 }
-                InputTextBinding::ScriptCallback { .. } => self.field(&format!("Input_InputEvent{key}_Function"), "JS Function"),
+                InputTextBinding::ScriptCallback { .. } => form.field(&format!("Input_InputEvent{key}_Function"), "JS Function"),
             }
             if let Some(h) = &history {
                 let last = h.last_value.as_deref().unwrap_or("—");
-                self.caption(&format!("{id}::History"), &format!("Triggered: {count} · Last: {last}"), pk::MUTED);
+                form.caption(&format!("{id}::History"), &format!("Triggered: {count} · Last: {last}"), pk::MUTED);
             }
         }
     }

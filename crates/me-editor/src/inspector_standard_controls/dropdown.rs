@@ -15,14 +15,15 @@ impl Form<'_> {
         self.field("Input_DropdownItemHeight", "Item Height");
         self.standard_options(value);
         self.standard_colors(Kind::Dropdown);
-        self.standard_pick("Drop_DropdownOnChanged", "On Value Changed (Int32)", actions::enum_labels("Drop_DropdownOnChanged").unwrap()[actions::int_choice(&value.on_value_changed)], true);
+        let mut event = self.event_form("Drop_DropdownOnChanged", "On Value Changed (Int32)");
+        event.standard_pick("Drop_DropdownOnChanged", "", actions::enum_labels("Drop_DropdownOnChanged").unwrap()[actions::int_choice(&value.on_value_changed)], true);
         match value.on_value_changed {
             Int::SyncText { use_option_text, .. } => {
-                self.field("Input_DropdownTarget", "Target");
-                self.field("Input_DropdownPrefix", "Prefix");
-                self.bool_row("Chk_DropdownSyncUseText", "Use Option Text", use_option_text);
+                event.field("Input_DropdownTarget", "Target");
+                event.field("Input_DropdownPrefix", "Prefix");
+                event.bool_row("Chk_DropdownSyncUseText", "Use Option Text", use_option_text);
             }
-            Int::ScriptCallback { .. } => self.field("Input_DropdownScript", "Function"),
+            Int::ScriptCallback { .. } => event.field("Input_DropdownScript", "Function"),
             Int::None => {}
         }
     }
@@ -53,7 +54,7 @@ impl Form<'_> {
             gap: 2.0, flex_shrink: 0.0, pad: Some([2.0, 2.0, 2.0, 2.0]), corner_radius: 3.0, fill_color: pk::INPUT, ..Default::default()
         });
         self.tree.add_child(self.body, card);
-        let row = kit::row(self.tree, format!("DropdownOptRow_{i}::Main"), 22.0, 3.0, [0.0; 2]);
+        let row = kit::row(self.tree, format!("DropdownOptRow_{i}::Main"), 22.0, 2.0, [0.0; 2]);
         self.tree.add_child(card, row);
         let check = format!("Chk_DropdownOptInteractable_{i}");
         let checkbox = widgets::checkbox_box(self.tree, &check, option.interactable);

@@ -116,7 +116,11 @@ impl Form<'_> {
     fn standard_colors(&mut self, kind: Kind) {
         for (color, label) in StandardColor::for_kind(kind) {
             let id = color.trigger();
-            let row = self.row(id, label, 24.0, self.narrow());
+            let label = match label {
+                "Normal" => "Normal Color", "Hovered" => "Highlighted Color", "Pressed" => "Pressed Color",
+                "Focused" => "Selected Color", "Disabled" => "Disabled Color", other => other,
+            };
+            let row = self.row(id, label, 24.0, false);
             let swatch = color_swatch_btn(self.tree, self.state, id, color.get(&self.app.world, self.e));
             self.tree.add_child(row, swatch);
         }
@@ -153,11 +157,12 @@ impl Form<'_> {
             self.caption("Lbl_SliderAutoStep", &format!("Auto: {}", effective.effective_step), pk::MUTED);
         }
         self.standard_colors(Kind::Slider);
-        self.standard_pick("Drop_SliderOnChanged", "On Value Changed (Single)", actions::enum_labels("Drop_SliderOnChanged").unwrap()[actions::float_choice(&value.on_value_changed)], true);
+        let mut event = self.event_form("Drop_SliderOnChanged", "On Value Changed (Single)");
+        event.standard_pick("Drop_SliderOnChanged", "", actions::enum_labels("Drop_SliderOnChanged").unwrap()[actions::float_choice(&value.on_value_changed)], true);
         match value.on_value_changed {
-            Float::SyncText { .. } => for (id, label) in [("Input_SliderTarget", "Target"), ("Input_SliderPrefix", "Prefix"), ("Input_SliderDecimals", "Decimals")] { self.field(id, label); },
-            Float::SetSpriteAlpha { .. } | Float::SetCanvasGroupAlpha { .. } => self.field("Input_SliderTarget", "Target"),
-            Float::ScriptCallback { .. } => self.field("Input_SliderScript", "Function"),
+            Float::SyncText { .. } => for (id, label) in [("Input_SliderTarget", "Target"), ("Input_SliderPrefix", "Prefix"), ("Input_SliderDecimals", "Decimals")] { event.field(id, label); },
+            Float::SetSpriteAlpha { .. } | Float::SetCanvasGroupAlpha { .. } => event.field("Input_SliderTarget", "Target"),
+            Float::ScriptCallback { .. } => event.field("Input_SliderScript", "Function"),
             Float::None => {}
         }
     }
@@ -170,12 +175,17 @@ impl Form<'_> {
         if !enabled { self.disable(rail); }
         let track = kit::row(self.tree, format!("{id}::Track"), 4.0, 0.0, [0.0; 2]);
         let style = self.tree.get(track).unwrap().style;
-        self.tree.set_style(track, UiStyle { fill_color: pk::INPUT_BORDER, corner_radius: 0.0, ..style });
+        self.tree.set_style(track, UiStyle { fill_color: crate::theme_ext::hex(0x1C1C1C), corner_radius: 2.0, ..style });
         let fill = self.tree.spawn(format!("{id}::Fill"), WidgetKind::Panel, UiStyle { width: Some(0.0), height: Some(4.0),
-            flex_grow: normalized, fill_color: pk::PINK, corner_radius: 0.0, ..Default::default() });
+            flex_grow: normalized, corner_radius: 0.0, ..Default::default() });
         let empty = self.tree.spawn(format!("{id}::Unfilled"), WidgetKind::Panel, UiStyle { width: Some(0.0), height: Some(4.0),
             flex_grow: 1.0 - normalized, corner_radius: 0.0, ..Default::default() });
         self.tree.add_child(track, fill);
+        let handle = self.tree.spawn(format!("{id}::Thumb"), WidgetKind::Panel, UiStyle {
+            width: Some(9.0), height: Some(12.0), flex_shrink: 0.0, corner_radius: 2.0, hit_test_transparent: true,
+            fill_color: if enabled { pk::TEXT } else { pk::MUTED }, ..Default::default()
+        });
+        self.tree.add_child(track, handle);
         self.tree.add_child(track, empty);
         self.tree.add_child(rail, track);
         self.tree.add_child(row, rail);
@@ -200,11 +210,12 @@ impl Form<'_> {
         if !crate::inspector_canvas_sprite_swap::build(self, crate::inspector_canvas_sprite_swap::Control::Toggle) {
             self.standard_colors(Kind::Toggle);
         }
-        self.standard_pick("Drop_ToggleOnChanged", "On Value Changed (Boolean)", actions::enum_labels("Drop_ToggleOnChanged").unwrap()[actions::bool_choice(&value.on_value_changed)], true);
+        let mut event = self.event_form("Drop_ToggleOnChanged", "On Value Changed (Boolean)");
+        event.standard_pick("Drop_ToggleOnChanged", "", actions::enum_labels("Drop_ToggleOnChanged").unwrap()[actions::bool_choice(&value.on_value_changed)], true);
         match value.on_value_changed {
-            Bool::SyncText { .. } => for (id, label) in [("Input_ToggleTarget", "Target"), ("Input_ToggleOnText", "On Text"), ("Input_ToggleOffText", "Off Text")] { self.field(id, label); },
-            Bool::SetEntityActive { invert, .. } | Bool::SetCanvasGroupInteractable { invert, .. } | Bool::SetCanvasGroupBlocksRaycasts { invert, .. } => { self.field("Input_ToggleTarget", "Target"); self.bool_row("Chk_ToggleInvert", "Invert", invert); }
-            Bool::ScriptCallback { .. } => self.field("Input_ToggleScript", "Function"),
+            Bool::SyncText { .. } => for (id, label) in [("Input_ToggleTarget", "Target"), ("Input_ToggleOnText", "On Text"), ("Input_ToggleOffText", "Off Text")] { event.field(id, label); },
+            Bool::SetEntityActive { invert, .. } | Bool::SetCanvasGroupInteractable { invert, .. } | Bool::SetCanvasGroupBlocksRaycasts { invert, .. } => { event.field("Input_ToggleTarget", "Target"); event.bool_row("Chk_ToggleInvert", "Invert", invert); }
+            Bool::ScriptCallback { .. } => event.field("Input_ToggleScript", "Function"),
             Bool::None => {}
         }
     }

@@ -175,7 +175,8 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     let name = app.world.get::<SceneName>(e).map(|n| n.0.clone()).unwrap_or_else(|| format!("Entity#{}", e.index()));
     let active = app.world.get::<SceneActive>(e).map(|a| a.0).unwrap_or(true);
     let is_static = app.world.get::<SceneStatic>(e).map(|s| s.0).unwrap_or(false);
-    let hdr = kit::row(tree, "InspNameRow", 36.0, 6.0, [10.0, 10.0]);
+    let canvas = app.world.get::<me_scene::RectTransform>(e).is_some();
+    let hdr = kit::row(tree, "InspNameRow", if canvas { 30.0 } else { 36.0 }, if canvas { 3.0 } else { 6.0 }, [10.0, 10.0]);
     let act_cb = checkbox_box(tree, "InspActiveToggle", active);
     tree.add_child(hdr, act_cb);
     prefab::decorate_header_field(tree, app, state, e, w, "active");
@@ -237,13 +238,23 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     tree.add_child(meta, tl);
     tree.add_child(meta, tf);
     tree.add_child(content, meta);
-    let layer_row = if physics && w < 260.0 {
+    let layer_row = if (physics || canvas) && w < 260.0 {
         let row = kit::row(tree, "InspPhysicsLayerRow", 28.0, 6.0, [10.0, 10.0]);
         tree.add_child(content, row);
         row
     } else { meta };
     tree.add_child(layer_row, ll);
     tree.add_child(layer_row, lf);
+    if canvas {
+        use crate::inspector_2d::canvas_style;
+        tree.get_mut(outer).unwrap().style.fill_color = canvas_style::SURFACE;
+        canvas_style::control(tree, hdr, w);
+        canvas_style::control(tree, meta, w);
+        if meta != layer_row {
+            canvas_style::control(tree, layer_row, w);
+            for id in [tl, ll] { tree.set_style(id, UiStyle { width: Some(42.0), ..tree.get(id).unwrap().style }); }
+        }
+    }
 
     // Transform component (with Unity `⋮` kebab menu!)
     if let Some(tr) = app.world.get::<LocalTransform>(e).filter(|_| app.world.get::<me_scene::RectTransform>(e).is_none()
@@ -403,6 +414,17 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     let pt = kit::text(tree, "OpenAddCompBtn::lbl", "Add Component", 12.5, pk::HI, FontKind::Sans, None);
     tree.add_child(add, pi);
     tree.add_child(add, pt);
+    if canvas {
+        let mut style = tree.get(add).unwrap().style;
+        style.width = Some((w - 30.0).clamp(100.0, 230.0));
+        style.flex_grow = 0.0;
+        style.corner_radius = 2.0;
+        style.height = Some(24.0);
+        style.fill_color = if state.hovered == "OpenAddCompBtn" || state.open_menu == OpenMenu::AddComponent { crate::theme_ext::hex(0x606060) } else { crate::theme_ext::hex(0x505050) };
+        style.border_color = pk::SIDE;
+        tree.set_style(add, style);
+        tree.set_style(wrap, UiStyle { justify: Some(Align::Center), ..tree.get(wrap).unwrap().style });
+    }
     tree.add_child(wrap, add);
     tree.add_child(content, wrap);
     tree.add_child(body, content);

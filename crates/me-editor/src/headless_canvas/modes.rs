@@ -339,6 +339,10 @@ fn narrow(editor: &mut Verification, output: &Path) -> VerifyResult {
         if size[0] == 880 { assert!(pane.width <= 225.0, "Inspector width {}", pane.width); }
         let field_rect = scroll_into_view(editor, "CanvasEdit_PlaneDistance");
         editor.click_position(center(field_rect));
+        for target in ["CanvasBindActiveCamBtn", crate::canvas_binding_ui::PIXEL_TOGGLE] {
+            key(editor, KeyCode::Tab, ModifiersState::empty());
+            assert_eq!(editor.state.canvas_controls.focus.as_deref(), Some(target));
+        }
         key(editor, KeyCode::Tab, ModifiersState::empty());
         assert_eq!(editor.state.numeric_field.as_deref(), Some("CanvasSortOrder"));
         key(editor, KeyCode::Escape, ModifiersState::empty());
