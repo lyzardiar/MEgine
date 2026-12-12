@@ -1011,8 +1011,9 @@ fn focused_close_target(state: &EditorState) -> Option<(String, usize)> {
 }
 
 fn commit_project_rename(state: &mut EditorState, app: &mut App) {
-    if state.commit_asset_rename() && let Some(path) = state.selected_asset.clone() {
-        crate::asset_db::relocation::refresh_live(state, app, &path, path.is_dir());
+    let source = state.rename_asset_path.clone();
+    if state.commit_asset_rename() && let Some((source, path)) = source.zip(state.selected_asset.clone()) {
+        crate::asset_db::relocation::refresh_live(state, app, &source, &path, path.is_dir());
     }
 }
 

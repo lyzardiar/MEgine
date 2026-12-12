@@ -53,12 +53,17 @@ fn texture_browser_base_normal_same_filename_scene_clear_and_undo() {
     assert_eq!(node(&tree, &id).accessible_label.as_deref(), Some(p.state.custom_textures[0].0.as_str()));
     p.click_point(&tree, center(rect(&tree, &id)), &id);
     assert_eq!(mesh(&p).albedo_tex, 17);
+    let reference = p.app.world.get::<me_scene::MeshTextureRefs>(p.entity).unwrap().base.clone().unwrap();
+    assert_eq!(reference.path, p.state.rel_path(&path));
+    assert_eq!(reference.guid, p.state.asset_refresh.sprite_guid(index));
+    assert!(reference.guid.is_some());
     assert_eq!(mesh(&p).normal_tex, before.normal_tex);
     assert_eq!(p.history().0, history.0 + 1);
     search(&mut p, true);
     p.tap(KeyCode::Enter);
     assert_eq!(mesh(&p).normal_tex, 9);
     assert_eq!(mesh(&p).albedo_tex, 17);
+    assert_eq!(p.app.world.get::<me_scene::MeshTextureRefs>(p.entity).unwrap().normal.as_ref(), Some(&reference));
     p.click("AlbedoTexPickBtn");
     hit(&mut p, "SpriteBrowserScene");
     let scene = p.tree();
@@ -66,10 +71,36 @@ fn texture_browser_base_normal_same_filename_scene_clear_and_undo() {
     assert!(crate::workspace::find_rect(&scene, &id).is_some());
     hit(&mut p, "PickAlbTex_None");
     assert_eq!(mesh(&p).albedo_tex, 0);
+    assert_eq!(p.app.world.get::<me_scene::MeshTextureRefs>(p.entity).unwrap().base, None);
     assert_eq!(mesh(&p).normal_tex, 9);
     assert_eq!(p.history().0, history.0 + 3);
     for _ in 0..3 { p.state.undo(&mut p.app).unwrap(); }
+    assert!(p.app.world.get::<me_scene::MeshTextureRefs>(p.entity).is_none());
     assert_eq!((mesh(&p).albedo_tex, mesh(&p).normal_tex), (before.albedo_tex, before.normal_tex));
+}
+
+#[test]
+fn texture_browser_clear_and_external_retarget_check_the_unbound_source() {
+    let (mut p, _project, path, index) = fixture();
+    let source = me_scene::MeshTextureRef { path: p.state.rel_path(&path), guid: p.state.asset_refresh.sprite_guid(index) };
+    p.app.world.get_mut::<MeshRenderer>(p.entity).unwrap().albedo_tex = 0;
+    p.app.world.entity_mut(p.entity).insert(me_scene::MeshTextureRefs { base: Some(source.clone()), normal: None });
+    let history = p.history();
+    p.click("AlbedoTexPickBtn");
+    hit(&mut p, "SpriteBrowserScene");
+    assert!(crate::workspace::find_rect(&p.tree(), &format!("PickAlbTex_Asset_{index}")).is_some());
+    hit(&mut p, "PickAlbTex_None");
+    assert_eq!(p.history().0, history.0 + 1);
+    assert!(p.app.world.get::<me_scene::MeshTextureRefs>(p.entity).is_none());
+    p.state.undo(&mut p.app).unwrap();
+    assert_eq!(p.app.world.get::<me_scene::MeshTextureRefs>(p.entity).unwrap().base.as_ref(), Some(&source));
+    let after = p.history();
+    p.click("AlbedoTexPickBtn");
+    let replacement = me_scene::MeshTextureRef { guid: None, path: "assets/sprite.png".into() };
+    p.app.world.get_mut::<me_scene::MeshTextureRefs>(p.entity).unwrap().base = Some(replacement.clone());
+    hit(&mut p, "PickAlbTex_None");
+    assert_eq!(p.history(), after);
+    assert_eq!(p.app.world.get::<me_scene::MeshTextureRefs>(p.entity).unwrap().base, Some(replacement));
 }
 
 #[test]

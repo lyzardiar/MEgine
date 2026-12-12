@@ -364,37 +364,35 @@ impl EditorState {
         app: &mut App,
         renderer: Option<&mut SceneRenderer>,
     ) {
-        let Some(entry) = self.asset_index.get(asset_idx).cloned() else { return };
+        let Some(entry) = self.asset_index.get(asset_idx) else { return };
+        if entry.is_dir || !crate::canvas_ops::image_asset(&entry.path) { return; }
         let Some(e) = self.inspected_entity().filter(|&e| crate::inspector_actions::material::editable(self, app, e)) else { return };
-        let relative = self.rel_path(&entry.path);
-        let existing = self
-            .custom_textures
-            .iter()
-            .find(|(n, layer, nrm)| *n == relative && *nrm == is_normal && *layer != 0)
-            .map(|(_, lid, _)| *lid);
-        let layer_id = if let Some(lid) = existing {
-            lid
-        } else if let Some(r) = renderer
-            && let Ok(img) = image::open(&entry.path)
-        {
-            let rgba = img.to_rgba8();
-            let (w, h) = rgba.dimensions();
-            let lid = if is_normal {
-                r.upload_normal_rgba(w, h, rgba.as_raw())
-            } else {
-                r.upload_albedo_rgba(w, h, rgba.as_raw())
+        let path = self.rel_path(&entry.path);
+        let mut reference = me_scene::MeshTextureRef { guid: self.asset_refresh.sprite_guid(asset_idx), path };
+        if self.project_map_path(&reference).as_ref() != Some(&reference.path) {
+            self.log("WARN", "Ambiguous texture identity. Material unchanged.");
+            return;
+        }
+        let layer = if let Some(renderer) = renderer {
+            let upload = me_asset::mesh_texture::read_selected(&self.project_root, reference.guid, &reference.path)
+                .and_then(|source| {
+                    if source.guid != reference.guid { return Err("Texture identity changed. Refresh Project.".into()); }
+                    reference.path = source.path.clone();
+                    me_scene::mesh_textures::runtime::upload(renderer, &source, is_normal)
+                });
+            let id = match upload {
+                Ok(id) => id,
+                Err(error) => { self.log("WARN", format!("Material unchanged. {error}")); return; }
             };
-            if lid == 0 {
-                self.log("WARN", "Texture upload failed. Material unchanged.");
-                return;
-            }
-            self.custom_textures.push((relative, lid, is_normal));
-            lid
+            self.remember_map(reference.path.clone(), id, is_normal);
+            id
+        } else if let Some((_, id, _)) = self.custom_textures.iter().find(|(n, layer, kind)| *n == reference.path && *kind == is_normal && *layer != 0) {
+            *id
         } else {
             self.log("WARN", "Could not load the texture. Material unchanged.");
             return;
         };
-        crate::inspector_actions::material::texture(self, app, e, is_normal, layer_id);
+        crate::inspector_actions::material::set_project_map(self, app, e, is_normal, layer, Some(reference));
     }
 
     pub fn open_asset(&mut self, path: &Path, app: &mut App, renderer: Option<&mut SceneRenderer>) {

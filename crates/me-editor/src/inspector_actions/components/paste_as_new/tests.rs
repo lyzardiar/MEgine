@@ -177,6 +177,37 @@ fn paste_as_new_does_not_redirect_stale_commands_or_replace_conflicting_componen
 }
 
 #[test]
+fn paste_as_new_renderer_across_projects_rebinds_both_slots_in_one_edit() {
+    use me_scene::{MeshTextureRef, MeshTextureRefs};
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    let mesh = MeshRenderer { mesh_id: 4, albedo_tex: 11, normal_tex: 16, ..Default::default() };
+    let refs = MeshTextureRefs {
+        base: Some(MeshTextureRef { guid: None, path: "assets/base.png".into() }),
+        normal: Some(MeshTextureRef { guid: None, path: "assets/normal.png".into() }),
+    };
+    let source = app.world.spawn((LocalTransform::IDENTITY, mesh, refs.clone())).id();
+    let owner = app.world.spawn(LocalTransform::IDENTITY).id();
+    copy(&mut state, &mut app, source, "CompMenu_MeshRenderer");
+    state.project_root.push("destination");
+    state.select_entity(Some(owner), &app);
+    press(&mut state, &mut app, "CompMenu_Transform");
+    let id = enabled(&state, &app).unwrap();
+    let count = history(&app);
+    press(&mut state, &mut app, &id);
+    assert_eq!(history(&app), count + 1);
+    let expected = MeshRenderer { albedo_tex: 0, normal_tex: 0, ..mesh };
+    assert_eq!(app.world.get::<MeshRenderer>(owner), Some(&expected));
+    assert_eq!(app.world.get::<MeshTextureRefs>(owner), Some(&refs));
+    state.undo(&mut app).unwrap();
+    assert!(app.world.get::<MeshRenderer>(owner).is_none());
+    assert!(app.world.get::<MeshTextureRefs>(owner).is_none());
+    state.redo(&mut app).unwrap();
+    assert_eq!(app.world.get::<MeshRenderer>(owner), Some(&expected));
+    assert_eq!(app.world.get::<MeshTextureRefs>(owner), Some(&refs));
+}
+
+#[test]
 fn paste_as_new_prefab_addition_replays_and_mesh_source_refs_are_rejected() {
     let mut app = crate::build_editor_app(true);
     let mut state = EditorState::default();

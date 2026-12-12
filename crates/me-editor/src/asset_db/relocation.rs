@@ -345,7 +345,39 @@ fn update_paths(state: &mut EditorState, source: &Path, destination: &Path, fold
     }
 }
 
-pub(crate) fn refresh_live(state: &mut EditorState, app: &mut App, path: &Path, folder: bool) {
+fn remap_mesh_textures(state: &mut EditorState, app: &mut App, source: &Path, destination: &Path) {
+    use crate::inspector_panel::script_assets;
+    use me_ecs::{With, Without};
+    use me_scene::{MeshTextureRefs, TransientSceneEntity};
+    let source = PathBuf::from(state.rel_path(source));
+    let destination = PathBuf::from(state.rel_path(destination));
+    let mut targets = std::collections::HashMap::new();
+    let mut changed = false;
+    let mut query = app.world.query_filtered::<&mut MeshTextureRefs, (With<me_render::MeshRenderer>, Without<TransientSceneEntity>)>();
+    for mut textures in query.iter_mut(&mut app.world) {
+        for normal in [false, true] {
+            let Some(reference) = textures.get(normal) else { continue; };
+            let Some(next) = replacement(Path::new(&reference.path), &source, &destination) else { continue; };
+            // Read each affected destination at most once. A reused hint must not retarget another GUID.
+            let target = targets.entry(next).or_insert_with_key(|path| {
+                let relative = state.rel_path(path);
+                let file = script_assets::safe_asset(state, &relative)?;
+                let guid = script_assets::safe_meta(state, &file).map(|meta| meta.guid);
+                Some((relative, guid))
+            });
+            if let Some((path, guid)) = target && (reference.guid.is_none() || reference.guid == *guid) {
+                let mut relocated = reference.clone();
+                relocated.path.clone_from(path);
+                textures.set(normal, Some(relocated));
+                changed = true;
+            }
+        }
+    }
+    state.scene_dirty |= changed;
+}
+
+pub(crate) fn refresh_live(state: &mut EditorState, app: &mut App, source: &Path, path: &Path, folder: bool) {
+    remap_mesh_textures(state, app, source, path);
     if state.audio.indexed_paths.is_some() || crate::state::audio::is_audio(path) {
         crate::state::audio::input::index_project(state, app);
     }
@@ -410,7 +442,7 @@ pub(crate) fn drop_in_project(
     let destination = directory.join(file_name);
     match move_asset(state, source, &destination, folder) {
         Ok(true) => {
-            refresh_live(state, app, &destination, folder);
+            refresh_live(state, app, source, &destination, folder);
             state.log(
                 "INFO",
                 format!("Moved asset to '{}'", state.asset_rel(&destination)),

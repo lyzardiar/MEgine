@@ -53,7 +53,7 @@ pub(crate) struct Browser {
 }
 
 pub(crate) fn active(state: &EditorState) -> bool {
-    if let Some(texture) = state.sprite_browser.texture {
+    if let Some(texture) = &state.sprite_browser.texture {
         return state.open_menu == texture.menu() && state.sprite_browser.owner.is_some();
     }
     state.open_menu == OpenMenu::CanvasPicker && state.sprite_browser.owner.is_some()
@@ -131,7 +131,7 @@ fn choose(state: &mut EditorState, app: &mut App, index: usize, renderer: Option
     let b = &state.sprite_browser;
     let Some(c) = b.choices.get(index) else { return };
     let Some(owner) = b.owner else { return };
-    if let Some(target) = b.texture {
+    if let Some(target) = b.texture.clone() {
         return target.apply(state, app, owner, index, renderer);
     }
     let picker = match state.canvas_picker.as_deref() {
@@ -295,7 +295,7 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, win
     b.capacity.set(cap);
     b.columns.set(cols);
     let h = row_h * rows as f32 + fixed;
-    let anchor_id = b.texture.map(|t| t.anchor()).or(state.canvas_picker.as_deref()).unwrap_or("");
+    let anchor_id = b.texture.as_ref().map(|t| t.anchor()).or(state.canvas_picker.as_deref()).unwrap_or("");
     let anchor = crate::workspace::find_rect(tree, anchor_id).unwrap_or_default();
     let left = crate::workspace::find_rect(tree, "InspectorBody").map_or(anchor.x, |body| body.x);
     let pos = [(left - w - 8.0).clamp(8.0, (win[0] - w - 8.0).max(8.0)), (anchor.y - 80.0).clamp(8.0, (win[1] - h - 8.0).max(8.0))];
@@ -304,7 +304,7 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, win
         corner_radius: 4.0, shadow_blur: 16.0, padding: 8.0, gap: 4.0, ..Default::default() });
     tree.add_child(root, pop);
     let title = kit::row(tree, &b.header, 22.0, 4.0, [0.0; 2]);
-    let caption = match b.texture {
+    let caption = match &b.texture {
         Some(t) if t.normal => "Select Normal Map",
         Some(_) => "Select Texture",
         None => "Select Sprite",

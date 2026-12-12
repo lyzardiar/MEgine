@@ -1,11 +1,11 @@
 //! Reversible edits and compound creation for authored 2D scene components.
 
-use super::{CommittedTransaction, InverseOp, SceneOp, TransactionLog, TxError, rebind_entity};
+use super::{CommittedTransaction, InverseOp, SceneOp, TransactionLog, TxError, mesh_textures, rebind_entity};
 use super::removed_entity::rebind_control_binding;
 use crate::{UiMask, UiOutline, UiShadow, UiTextLinks, UiTextOverflow, format::font, joint_bindings};
 use std::borrow::Cow;
 use std::collections::HashMap;
-use crate::{AnimationPlayer2D, AspectRatioFitter, CanvasBindingError, CanvasBindingSlot, CanvasGroup, CanvasScaler, ContentSizeFitter, RectMask2D, RectTransform, RuntimeCanvasEntityBinding,
+use crate::{AnimationPlayer2D, AspectRatioFitter, CanvasBindingError, CanvasBindingSlot, CanvasGroup, CanvasScaler, ContentSizeFitter, MeshTextureRef, MeshTextureRefs, RectMask2D, RectTransform, RuntimeCanvasEntityBinding,
     SceneLayer, SceneName, ScrollRect, SiblingIndex, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiLayoutElement, UiLayoutGroup, UiNavigation, UiScrollbar, UiSlider, UiText, UiToggle, UiToggleGroup, UiDragSource, UiDropZone};
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
@@ -23,6 +23,18 @@ pub enum MeshMaterialField {
 }
 
 impl MeshMaterialField {
+    fn texture(normal: bool, layer: u32) -> Self {
+        if normal { Self::NormalMap(layer) } else { Self::BaseMap(layer) }
+    }
+
+    fn texture_slot(self) -> Option<(bool, u32)> {
+        match self {
+            Self::BaseMap(layer) => Some((false, layer)),
+            Self::NormalMap(layer) => Some((true, layer)),
+            _ => None,
+        }
+    }
+
     pub fn exchange(self, mesh: &mut me_render::MeshRenderer) -> Self {
         use std::mem::replace;
         match self {
@@ -58,10 +70,12 @@ impl MeshMaterialField {
 pub enum CanvasComponentEdit {
     Sibling(Option<u32>),
     Camera(Option<Camera3D>),
-    MeshRenderer(Option<me_render::MeshRenderer>, Option<crate::skinning_3d::StaticMesh3D>),
+    MeshRenderer(Option<me_render::MeshRenderer>, Option<crate::skinning_3d::StaticMesh3D>, Option<MeshTextureRefs>),
     /// Retain the renderer and material when changing the authored mesh source.
     MeshFilter { mesh_id: u32, binding: Option<crate::skinning_3d::StaticMesh3D> },
     MeshMaterial(MeshMaterialField),
+    /// The layer is the resolved GPU value. The source is the authored slot identity.
+    MeshTexture { normal: bool, layer: u32, source: Option<MeshTextureRef> },
     /// Only renderer settings belong in this history item. A resolved GPU slot may
     /// change between undo and redo, especially on a skinned model.
     MeshRendererFlags { enabled: bool, cast: me_render::ShadowCastingMode, receive: bool, dynamic: bool },
@@ -191,6 +205,21 @@ impl CanvasComponentEdit {
         }
     }
 
+    fn exchange_mesh_texture(entity: &mut EntityWorldMut<'_>, normal: bool, layer: u32, source: Option<&MeshTextureRef>) -> Self {
+        let previous = {
+            let Some(mut mesh) = entity.get_mut::<me_render::MeshRenderer>() else {
+                return Self::MeshTexture { normal, layer, source: source.cloned() };
+            };
+            let slot = if normal { &mut mesh.normal_tex } else { &mut mesh.albedo_tex };
+            std::mem::replace(slot, layer)
+        };
+        let mut textures = entity.get::<MeshTextureRefs>().cloned().unwrap_or_default();
+        let previous_source = textures.get(normal).cloned();
+        textures.set(normal, source.cloned());
+        mesh_textures::write(entity, Some(&textures));
+        Self::MeshTexture { normal, layer: previous, source: previous_source }
+    }
+
     pub(crate) fn exchange(&self, mut entity: EntityWorldMut<'_>) -> Self {
         fn swap<T: Component + Clone>(entity: &mut EntityWorldMut<'_>, value: &Option<T>) -> Option<T> {
             let before = entity.get::<T>().cloned();
@@ -205,9 +234,13 @@ impl CanvasComponentEdit {
             Self::Sibling(index) => Self::Sibling(swap(&mut entity, &index.map(SiblingIndex)).map(|i| i.0)),
             Self::Camera(value) => Self::Camera(swap(&mut entity, value)),
             Self::MeshMaterial(field) => {
+                if let Some((normal, layer)) = field.texture_slot() {
+                    return Self::exchange_mesh_texture(&mut entity, normal, layer, None);
+                }
                 let Some(mut mesh) = entity.get_mut::<me_render::MeshRenderer>() else { return self.clone(); };
                 Self::MeshMaterial(field.exchange(&mut mesh))
             }
+            Self::MeshTexture { normal, layer, source } => Self::exchange_mesh_texture(&mut entity, *normal, *layer, source.as_ref()),
             Self::MeshRendererFlags { enabled, cast, receive, dynamic } => {
                 let Some(mut mesh) = entity.get_mut::<me_render::MeshRenderer>() else { return self.clone(); };
                 let before = Self::mesh_renderer_flags(&mesh);
@@ -225,10 +258,15 @@ impl CanvasComponentEdit {
                 entity.get_mut::<me_render::MeshRenderer>().unwrap().mesh_id = if binding.is_some() { unresolved } else { *mesh_id };
                 Self::MeshFilter { mesh_id: if old.is_some() { unresolved } else { previous }, binding: old }
             }
-            Self::MeshRenderer(value, binding) => {
+            Self::MeshRenderer(value, binding, textures) => {
                 let old_binding = swap(&mut entity, binding);
                 if old_binding != *binding { crate::skinning_3d::invalidate_static_mesh(&mut entity); }
                 let mut next = *value;
+                let previous_textures = mesh_textures::nonempty(entity.get::<MeshTextureRefs>()).cloned();
+                let textures = next.as_ref().and(mesh_textures::nonempty(textures.as_ref()));
+                if let (Some(mesh), Some(previous)) = (&mut next, entity.get::<me_render::MeshRenderer>()) {
+                    mesh_textures::keep_unchanged_bindings(mesh, previous, textures, previous_textures.as_ref());
+                }
                 if let Some(mesh) = &mut next && (binding.is_some() || entity.contains::<me_render::SkinnedMesh3D>()) {
                     mesh.mesh_id = entity.get::<me_render::MeshRenderer>().filter(|_| old_binding == *binding)
                         .map_or(crate::skinning_3d::UNRESOLVED_MESH, |previous| previous.mesh_id);
@@ -237,7 +275,8 @@ impl CanvasComponentEdit {
                 if let Some(mesh) = &mut old && (old_binding.is_some() || entity.contains::<me_render::SkinnedMesh3D>()) {
                     mesh.mesh_id = crate::skinning_3d::UNRESOLVED_MESH;
                 }
-                Self::MeshRenderer(old, old_binding)
+                mesh_textures::write(&mut entity, textures);
+                Self::MeshRenderer(old, old_binding, previous_textures)
             }
             Self::DirectionalLight(value) => Self::DirectionalLight(swap(&mut entity, value)),
             Self::PointLight(value) => Self::PointLight(swap(&mut entity, value)),
@@ -412,6 +451,14 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
         CanvasComponentEdit::MeshMaterial(field) => {
             let mesh = live.get::<me_render::MeshRenderer>().ok_or(TxError::MissingMeshRenderer(entity_bits))?;
             field.checked_previous(*mesh)? == *field
+                && field.texture_slot().is_none_or(|(normal, _)| live.get::<MeshTextureRefs>().and_then(|textures| textures.get(normal)).is_none())
+        }
+        CanvasComponentEdit::MeshTexture { normal, layer, source } => {
+            let mesh = live.get::<me_render::MeshRenderer>().ok_or(TxError::MissingMeshRenderer(entity_bits))?;
+            let field = MeshMaterialField::texture(*normal, *layer);
+            let previous = field.checked_previous(*mesh)?;
+            let current = live.get::<MeshTextureRefs>().and_then(|textures| textures.get(*normal));
+            current == source.as_ref() && (source.is_some() || previous == field)
         }
         CanvasComponentEdit::MeshRendererFlags { enabled, cast, receive, dynamic } => {
             let mesh = live.get::<me_render::MeshRenderer>().ok_or(TxError::MissingMeshRenderer(entity_bits))?;
@@ -426,18 +473,24 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
             }
             live.get::<crate::skinning_3d::StaticMesh3D>() == binding.as_ref() && (binding.is_some() || mesh.mesh_id == *mesh_id)
         }
-        CanvasComponentEdit::MeshRenderer(value, binding) => {
+        CanvasComponentEdit::MeshRenderer(value, binding, textures) => {
             let current = live.get::<me_render::MeshRenderer>();
             if live.contains::<me_render::SkinnedMesh3D>() && (binding.is_some() || value.is_none()
                 || current.map(|mesh| mesh.mesh_id) != value.map(|mesh| mesh.mesh_id)) {
                 return Err(TxError::InvalidMeshFilter);
             }
             if value.is_none() && binding.is_some() { return Err(TxError::InvalidMeshFilter); }
-            let mut next = *value;
-            if binding.is_some() && let (Some(previous), Some(next)) = (current, &mut next) {
-                next.mesh_id = previous.mesh_id;
+            let textures = mesh_textures::nonempty(textures.as_ref());
+            if value.is_none() && textures.is_some() {
+                return Err(TxError::InvalidMeshMaterial("texture references require a MeshRenderer"));
             }
-            live.get::<crate::skinning_3d::StaticMesh3D>() == binding.as_ref() && current == next.as_ref()
+            let previous_textures = mesh_textures::nonempty(live.get::<MeshTextureRefs>());
+            let mut next = *value;
+            if let (Some(previous), Some(next)) = (current, &mut next) {
+                if binding.is_some() { next.mesh_id = previous.mesh_id; }
+                mesh_textures::keep_unchanged_bindings(next, previous, textures, previous_textures);
+            }
+            live.get::<crate::skinning_3d::StaticMesh3D>() == binding.as_ref() && current == next.as_ref() && previous_textures == textures
         }
         CanvasComponentEdit::DirectionalLight(value) => {
             let fields = |light: &me_render::DirectionalLight| (light.color, light.intensity, light.cast_shadows);
@@ -756,7 +809,7 @@ impl InverseOp {
                 }
             }
             Self::DespawnSpawned(entity) | Self::RestoreName(entity, _) | Self::RestoreTransform(entity, _)
-            | Self::RestoreMesh(entity, _) | Self::RestoreSkinBinding(entity, _) | Self::RestoreAnimatorMotion3D(entity, ..) | Self::RestoreTimelinePlayer(entity, _)
+            | Self::RestoreMesh(entity, _) | Self::RestoreMeshMaterial(entity, ..) | Self::RestoreSkinBinding(entity, _) | Self::RestoreAnimatorMotion3D(entity, ..) | Self::RestoreTimelinePlayer(entity, _)
             | Self::RestoreAnimatorController(entity, _) | Self::RestoreGrid2D(entity, _) | Self::RestoreTilemapStyle(entity, _)
             | Self::PatchTileCells(entity, _) | Self::RestoreParticle(entity, _) | Self::RestoreParticle3D(entity, _) | Self::RestoreTrail(entity, _)
             | Self::RestoreNavMeshSurface3D(entity, _) | Self::RestoreNavMeshLink3D(entity, _) | Self::RestoreNavAgent3D(entity, _)

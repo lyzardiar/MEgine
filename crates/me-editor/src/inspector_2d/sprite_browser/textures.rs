@@ -3,21 +3,22 @@
 use super::{App, Choice, EditorState, Entity, Identity, OpenMenu, SceneRenderer, browser};
 use crate::inspector_actions::material;
 use me_render::MeshRenderer;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) struct Target {
     pub(super) normal: bool,
     before: u32,
+    source: Option<me_scene::MeshTextureRef>,
     revision: u64,
 }
 
 impl Target {
-    pub(super) fn menu(self) -> OpenMenu {
+    pub(super) fn menu(&self) -> OpenMenu {
         if self.normal { OpenMenu::NormalTexPick } else { OpenMenu::AlbedoTexPick }
     }
 
-    pub(super) fn anchor(self) -> &'static str {
+    pub(super) fn anchor(&self) -> &'static str {
         if self.normal { "NormalTexPickBtn" } else { "AlbedoTexPickBtn" }
     }
 
@@ -27,7 +28,8 @@ impl Target {
         let current = state.skin_ui.mesh_menu_owner == Some((self.menu(), owner))
             && state.open_menu == self.menu() && state.project_root == b.project && state.assets_root == b.mount
             && state.asset_index_revision == self.revision && material::editable(state, app, owner)
-            && app.world.get::<MeshRenderer>(owner).is_some_and(|mesh| layer(mesh, self.normal) == self.before);
+            && app.world.get::<me_scene::MeshTextureRefs>(owner).and_then(|r| r.get(self.normal)) == self.source.as_ref()
+            && app.world.get::<MeshRenderer>(owner).is_some_and(|mesh| self.source.is_some() || layer(mesh, self.normal) == self.before);
         let asset = choice.index;
         let verified = (current && index != 0).then(|| verify(state, choice)).flatten();
         state.close_menus();
@@ -71,34 +73,36 @@ fn verify(state: &EditorState, choice: &Choice) -> Option<Vec<std::fs::File>> {
 pub(crate) fn open_texture(state: &mut EditorState, app: &App, normal: bool) {
     let Some(owner) = state.inspected_entity().filter(|&e| material::editable(state, app, e)) else { return };
     let Some(mesh) = app.world.get::<MeshRenderer>(owner) else { return };
-    let target = Target { normal, before: layer(mesh, normal), revision: state.asset_index_revision };
+    let source = app.world.get::<me_scene::MeshTextureRefs>(owner).and_then(|r| r.get(normal)).cloned();
+    let current = source.as_ref().and_then(|r| state.project_map_path(r));
+    let target = Target { normal, before: layer(mesh, normal), source, revision: state.asset_index_revision };
     let prefix = if normal { "PickNormTex" } else { "PickAlbTex" };
-    let used: HashSet<_> = app.world.archetypes().iter().flat_map(|a| a.entities())
-        .filter(|e| app.world.get::<me_scene::TransientSceneEntity>(e.id()).is_none())
-        .filter_map(|e| app.world.get::<MeshRenderer>(e.id()).map(|m| layer(m, normal)))
-        .filter(|&id| id != 0).collect();
-    let loaded: HashMap<_, _> = state.custom_textures.iter()
-        .filter(|(_, id, kind)| *kind == normal && *id != 0)
-        .map(|(path, id, _)| (path.as_str(), *id)).collect();
+    let mut used = HashSet::new();
+    me_scene::mesh_textures::runtime::visit(&app.world, |entity, refs, _| {
+        if app.world.get::<me_scene::TransientSceneEntity>(entity).is_none()
+            && let Some(path) = refs.get(normal).and_then(|source| state.project_map_path(source)) {
+            used.insert(path);
+        }
+    });
     let mut b = browser(state, owner);
-    b.texture = Some(target);
     b.choices.push(Choice { id: format!("{prefix}_None"), label: "None".into(), search: "none".into(),
         path: String::new(), index: usize::MAX, slice: 0, scene: true, identity: None });
     let mut cursor = 0;
     for (index, entry) in state.asset_index.iter().enumerate() {
         if entry.is_dir || !crate::canvas_ops::image_asset(&entry.path) || !entry.path.starts_with(&state.assets_root) { continue; }
         let path = state.rel_path(&entry.path);
-        let id = loaded.get(path.as_str());
-        if id == Some(&target.before) { cursor = b.choices.len(); }
+        if current.as_ref() == Some(&path) { cursor = b.choices.len(); }
+        let scene = used.contains(&path);
         b.choices.push(Choice { id: format!("{prefix}_Asset_{index}"), search: path.to_lowercase(), path,
-            label: entry.name.clone(), index, slice: 0, scene: id.is_some_and(|id| used.contains(id)),
+            label: entry.name.clone(), index, slice: 0, scene,
             identity: Some(Identity::new(state.asset_refresh.sprite_guid(index), None)) });
     }
     b.filter();
     b.cursor.set(cursor);
-    state.sprite_browser = b;
     state.submenu_id = None;
     state.menu_navigation.reset();
     state.open_menu = target.menu();
     state.skin_ui.mesh_menu_owner = Some((target.menu(), owner));
+    b.texture = Some(target);
+    state.sprite_browser = b;
 }

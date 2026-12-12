@@ -318,7 +318,7 @@ impl TransactionLog {
                     }
                     lighting.canvas_edit(entity, component);
                 }
-                SceneOp::SetMeshMaterial { entity_bits, material } => {
+                SceneOp::SetMeshMaterial { entity_bits, material, .. } => {
                     mutations += 1;
                     if let Err(error) = material_target(world, *entity_bits, material) { errors.push(error.to_string()); }
                 }

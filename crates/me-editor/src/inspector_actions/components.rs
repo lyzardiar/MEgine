@@ -7,7 +7,8 @@ use crate::{
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
 use me_render::{Camera3D, CameraFollow2D, CameraProjection, CameraStack2D, DirectionalLight, MeshRenderer, PointLight, RuntimeEntityBinding, SpotLight};
-use me_scene::{CameraTargetTexture, CanvasComponentEdit as Edit, SceneOp, TransactionBatch};
+use me_scene::{CameraTargetTexture, CanvasComponentEdit as Edit, MeshTextureRefs, SceneOp, TransactionBatch};
+use std::path::PathBuf;
 
 pub(crate) mod order;
 pub(crate) mod paste_as_new;
@@ -21,10 +22,42 @@ pub(crate) use owner::{MenuOwner, bind_named_menu, command_is_item, current_owne
 #[derive(Clone, Debug)]
 pub(crate) enum Clipboard {
     Camera(Camera3D),
-    Mesh(CompKind, MeshRenderer, Option<me_scene::skinning_3d::StaticMesh3D>),
+    Mesh(Box<MeshClipboard>),
     Directional(DirectionalLight),
     Point(PointLight),
     Spot(SpotLight),
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct MeshClipboard {
+    kind: CompKind,
+    mesh: MeshRenderer,
+    binding: Option<me_scene::skinning_3d::StaticMesh3D>,
+    textures: Option<MeshTextureRefs>,
+    project: PathBuf,
+    assets: PathBuf,
+}
+
+impl MeshClipboard {
+    fn same_project(&self, state: &EditorState) -> bool {
+        self.project == state.project_root && self.assets == state.assets_root
+    }
+
+    fn portable(&self) -> bool {
+        let mesh = &self.mesh;
+        mesh.albedo_tex != me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO
+            && mesh.orm_tex == 0 && mesh.emissive_tex == 0
+            && [(false, mesh.albedo_tex), (true, mesh.normal_tex)].into_iter().all(|(normal, layer)| {
+                layer == 0 || self.textures.as_ref().and_then(|refs| refs.get(normal)).is_some()
+            })
+    }
+
+    // GPU layers are local to the source project. Let the destination resolve its own layers.
+    fn material(&self, state: &EditorState) -> Result<MeshRenderer, &'static str> {
+        if self.same_project(state) { return Ok(self.mesh); }
+        if !self.portable() { return Err("Copied texture slots have no portable asset reference"); }
+        Ok(MeshRenderer { albedo_tex: 0, normal_tex: 0, ..self.mesh })
+    }
 }
 
 pub(crate) fn handles(kind: CompKind) -> bool {
@@ -49,7 +82,8 @@ pub(crate) fn can_paste(state: &EditorState, kind: CompKind) -> bool {
         | (CompKind::DirectionalLight, Some(Clipboard::Directional(_)))
         | (CompKind::PointLight, Some(Clipboard::Point(_)))
         | (CompKind::SpotLight, Some(Clipboard::Spot(_))) => true,
-        (target, Some(Clipboard::Mesh(source, _, _))) => *source == target,
+        (target, Some(Clipboard::Mesh(source))) => source.kind == target
+            && (target != CompKind::Material || source.material(state).is_ok()),
         _ => false,
     }
 }
@@ -92,7 +126,7 @@ pub(crate) fn entry(state: &EditorState, app: &App, target: Option<Entity>, kind
 
 pub(crate) fn add(state: &mut EditorState, app: &mut App, entity: Entity, kind: &str) -> bool {
     let (edit, label) = match kind {
-        "mesh" => (Edit::MeshRenderer(Some(Default::default()), None), "Add Mesh Filter + Mesh Renderer"),
+        "mesh" => (Edit::MeshRenderer(Some(Default::default()), None, None), "Add Mesh Filter + Mesh Renderer"),
         "camera" => (Edit::Camera(Some(Camera3D { active: false, ..Default::default() })), "Add Camera"),
         "dir_light" => (Edit::DirectionalLight(Some(Default::default())), "Add Directional Light"),
         "spot_light" => (Edit::SpotLight(Some(Default::default())), "Add Spot Light"),
@@ -188,7 +222,10 @@ fn copy(state: &mut EditorState, app: &App, entity: Entity, kind: CompKind) {
                 if kind == CompKind::MeshFilter && (world.get::<me_render::SkinnedMesh3D>(entity).is_some()
                     || (mesh.mesh_id >= 6 && binding.is_none())) { return None; }
                 if binding.is_some() { mesh.mesh_id = me_scene::skinning_3d::UNRESOLVED_MESH; }
-                Some(Clipboard::Mesh(kind, mesh, binding))
+                let textures = world.get::<MeshTextureRefs>(entity).filter(|refs| !refs.is_empty()).cloned();
+                Some(Clipboard::Mesh(Box::new(MeshClipboard {
+                    kind, mesh, binding, textures, project: state.project_root.clone(), assets: state.assets_root.clone(),
+                })))
             }),
         };
     }
@@ -203,7 +240,7 @@ fn edits(state: &EditorState, app: &mut App, entity: Entity, kind: CompKind, act
         let reason = remove_reason(state, app, entity, kind);
         if !reason.is_empty() { return Err(reason); }
     }
-    let copied = state.copied_component.clone().filter(|_| paste);
+    let copied = state.copied_component.as_ref().filter(|_| paste).cloned();
     let edit = match kind {
         CompKind::Camera => return camera_ops(state, app, entity, action),
         CompKind::DirectionalLight => {
@@ -222,17 +259,26 @@ fn edits(state: &EditorState, app: &mut App, entity: Entity, kind: CompKind, act
             Edit::SpotLight((!remove).then_some(value))
         }
         CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::Material => {
-            app.world.get::<MeshRenderer>(entity).ok_or("Missing Mesh Renderer")?;
-            let (source, binding) = if let Some(Clipboard::Mesh(_, mesh, binding)) = copied { (mesh, binding) } else { Default::default() };
+            let current = app.world.get::<MeshRenderer>(entity).ok_or("Missing Mesh Renderer")?;
             if kind == CompKind::Material {
                 if remove { return Err("Material is part of Mesh Renderer"); }
-                return Ok(vec![SceneOp::SetMeshMaterial { entity_bits: entity.to_bits(), material: Box::new(source) }]);
+                let (material, textures) = if let Some(Clipboard::Mesh(source)) = copied {
+                    (source.material(state)?, source.textures)
+                } else {
+                    let mut reset = MeshRenderer::default();
+                    if current.albedo_tex == me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO {
+                        reset.albedo_tex = current.albedo_tex;
+                    }
+                    (reset, None)
+                };
+                return Ok(vec![SceneOp::SetMeshMaterial { entity_bits: entity.to_bits(), material: Box::new(material), textures }]);
             }
+            let (source, binding) = if let Some(Clipboard::Mesh(value)) = copied { (value.mesh, value.binding) } else { Default::default() };
             if kind == CompKind::MeshFilter {
                 if app.world.get::<me_render::SkinnedMesh3D>(entity).is_some() { return Err("Change the skinned mesh source instead"); }
                 Edit::MeshFilter { mesh_id: source.mesh_id, binding }
             } else if remove {
-                Edit::MeshRenderer(None, None)
+                Edit::MeshRenderer(None, None, None)
             } else {
                 Edit::mesh_renderer_flags(&source)
             }

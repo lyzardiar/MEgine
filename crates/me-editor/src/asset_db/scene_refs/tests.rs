@@ -40,6 +40,53 @@ fn asset_as(root: &Path, relative: &str, importer: ImporterKind) -> (PathBuf, As
 }
 
 #[test]
+fn mesh_texture_references_prefer_authored_slots_and_survive_project_trash() {
+    use me_scene::{MeshTextureRef, MeshTextureRefs, TransactionLog};
+
+    let root = project();
+    let (base, guid) = asset_as(&root, "assets/body/skin.png", ImporterKind::TextureColor);
+    let (other, _) = asset_as(&root, "assets/other/skin.png", ImporterKind::TextureColor);
+    let (normal, _) = asset_as(&root, "assets/body/normal.png", ImporterKind::TextureNormal);
+    let mut state = EditorState::for_project(root.clone(), root.join("assets"));
+    let mut app = crate::build_editor_shell_app(true);
+    let authored = MeshTextureRefs {
+        base: Some(MeshTextureRef { guid: Some(guid), path: state.rel_path(&other) }),
+        normal: Some(MeshTextureRef { guid: None, path: state.rel_path(&normal) }),
+    };
+    let owner = app.world.spawn((LocalTransform::IDENTITY, MeshRenderer::default(), authored.clone())).id();
+    assert_eq!(search(&state, &app, &base), [Hit { entity: owner, fields: vec!["Albedo".into()] }]);
+    assert_eq!(search(&state, &app, &normal), [Hit { entity: owner, fields: vec!["Normal map".into()] }]);
+
+    // A cached GPU layer may already belong to a different asset. Only the old renderer uses it.
+    state.custom_textures.push((state.rel_path(&other), 9, false));
+    let old = MeshRenderer { albedo_tex: 9, ..Default::default() };
+    app.world.entity_mut(owner).insert(old);
+    let legacy = app.world.spawn((LocalTransform::IDENTITY, old)).id();
+    assert_eq!(search(&state, &app, &other), [Hit { entity: legacy, fields: vec!["Albedo".into()] }]);
+
+    let history = |app: &App| {
+        let log = app.world.resource::<TransactionLog>();
+        (log.undo_len(), log.redo_len())
+    };
+    let before = history(&app);
+    let original_meta = fs::read(AssetMeta::sidecar_path(&base)).unwrap();
+    state.selected_asset = Some(base.clone());
+    state.delete_selected_asset();
+    assert!(base.is_file());
+    assert!(crate::asset_db::trash::command("AssetDeleteConfirm", &mut state, &mut app));
+    assert!(!base.exists());
+    let unresolved = unresolved::find(&state, &app);
+    let owner_hit = unresolved.iter().find(|hit| hit.entity == owner).unwrap();
+    assert_eq!(owner_hit.fields, [format!("Albedo · assets/other/skin.png · {guid}")]);
+    assert_eq!(app.world.get::<MeshTextureRefs>(owner), Some(&authored));
+    crate::asset_db::trash::restore(&mut state, &mut app);
+    assert_eq!(fs::read(AssetMeta::sidecar_path(&base)).unwrap(), original_meta);
+    assert!(!unresolved::find(&state, &app).iter().any(|hit| hit.entity == owner));
+    assert_eq!(search(&state, &app, &base), [Hit { entity: owner, fields: vec!["Albedo".into()] }]);
+    assert_eq!(history(&app), before);
+}
+
+#[test]
 fn audio_sprite_and_model_targets_resolve_their_importer_guid_without_name_matches() {
     let root = project();
     let (audio, audio_guid) = asset_as(&root, "assets/audio/impact.wav", ImporterKind::Audio);

@@ -189,7 +189,8 @@ pub fn build_unity_mesh_sections(
         let sf = picker_field(tree, state, "CycleShaderBtn", None, shader_lbl, state.open_menu == OpenMenu::ShaderPick);
         tree.add_child(sr, sf);
 
-        let alb_name = texture_layer_label(state, mr.albedo_tex, false);
+        let sources = app.world.get::<me_scene::MeshTextureRefs>(e);
+        let alb_name = texture_layer_label(state, sources, mr.albedo_tex, false);
         let ar = prop_row(tree, sec, "AlbedoTexRow", "Base Map");
         let af = picker_field(
             tree,
@@ -213,7 +214,7 @@ pub fn build_unity_mesh_sections(
         slider_row(tree, sec, "Slider_Metallic", "Metallic", mr.metallic, 0.0, 1.0);
         slider_row(tree, sec, "Slider_Roughness", "Roughness", mr.roughness, 0.04, 1.0);
 
-        let nrm_name = texture_layer_label(state, mr.normal_tex, true);
+        let nrm_name = texture_layer_label(state, sources, mr.normal_tex, true);
         let nr = prop_row(tree, sec, "NormalTexRow", "Normal Map");
         let nf = picker_field(
             tree,
@@ -543,7 +544,14 @@ fn compute_world_bounds(wt: &WorldTransform, min: [f32; 3], max: [f32; 3]) -> (V
     ((wmin + wmax) * 0.5, (wmax - wmin).abs())
 }
 
-fn texture_layer_label(state: &EditorState, layer: u32, is_normal: bool) -> String {
+fn texture_layer_label(state: &EditorState, sources: Option<&me_scene::MeshTextureRefs>, layer: u32, is_normal: bool) -> String {
+    if let Some(source) = sources.and_then(|s| s.get(is_normal)) {
+        return match state.project_map_path(source) {
+            Some(path) if layer != 0 => path,
+            Some(path) => format!("Unbound: {path}"),
+            None => format!("Missing: {}", source.path),
+        };
+    }
     if !is_normal && layer == me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO { return "Model source base map".into(); }
     if layer == 0 {
         return if is_normal { "None (Flat)".into() } else { "None (White)".into() };

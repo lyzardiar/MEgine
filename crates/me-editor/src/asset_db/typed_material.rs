@@ -197,6 +197,7 @@ fn apply(state: &mut EditorState, app: &mut App, path: &Path, target: Option<Ent
             let op = SceneOp::SetMeshMaterial {
                 entity_bits: entity.to_bits(),
                 material: Box::new(material),
+                textures: app.world.get::<me_scene::MeshTextureRefs>(entity).cloned(),
             };
             let _ = state.commit_tx(
                 app,

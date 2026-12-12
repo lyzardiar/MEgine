@@ -86,8 +86,11 @@ pub(super) fn visit(state: &EditorState, app: &App, entity: Entity, mut emit: im
         {
             emit("Mesh", None, source, 0);
         }
+        let textures = world.get::<me_scene::MeshTextureRefs>(entity);
         for (label, id, normal) in [("Albedo", mesh.albedo_tex, false), ("Normal map", mesh.normal_tex, true)] {
-            if id != 0
+            if let Some(source) = textures.and_then(|refs| refs.get(normal)) {
+                emit(label, source.guid, &source.path, 0);
+            } else if id != 0
                 && let Some((path, _, _)) = state.custom_textures.iter().find(|(_, layer, n)| *layer == id && *n == normal)
             {
                 emit(label, None, path, 0);

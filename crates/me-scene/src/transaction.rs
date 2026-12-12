@@ -331,7 +331,12 @@ pub enum SceneOp {
     },
     // Layer IDs belong to the live renderer. Do not persist them as asset references.
     #[serde(skip)]
-    SetMeshMaterial { entity_bits: u64, material: Box<MeshRenderer> },
+    SetMeshMaterial {
+        entity_bits: u64,
+        material: Box<MeshRenderer>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        textures: Option<crate::MeshTextureRefs>,
+    },
     SetMeshColor {
         entity_bits: u64,
         base_color: [f32; 4],
@@ -475,6 +480,7 @@ enum InverseOp {
         parent_changed: bool, local_changed: bool,
     },
     RestoreMesh(Entity, Option<MeshRenderer>),
+    RestoreMeshMaterial(Entity, Box<MeshRenderer>, Option<crate::MeshTextureRefs>),
     RestoreSkinBinding(Entity, Box<me_render::SkinnedMesh3D>),
     RestoreAnimatorMotion3D(Entity, String, String),
     RestoreTimelinePlayer(Entity, Option<Box<me_anim::TimelinePlayer>>),
@@ -794,6 +800,9 @@ fn material_target(world: &World, bits: u64, material: &MeshRenderer) -> Result<
     Ok((entity, previous))
 }
 
+mod mesh_textures;
+#[cfg(test)]
+mod mesh_texture_tests;
 mod spot_light;
 fn apply_single_op(
     world: &mut World,
@@ -1068,16 +1077,18 @@ fn apply_single_op(
         }
         SceneOp::AddSortingGroup { .. } | SceneOp::UpdateSortingGroup { .. } | SceneOp::RemoveSortingGroup { .. }
         | SceneOp::ReparentEntity { .. } | SceneOp::ReorderSibling { .. } | SceneOp::SetParent { .. } => sorting_group_transaction::apply(world, op, effects),
-        SceneOp::SetMeshMaterial { entity_bits, material } => {
+        SceneOp::SetMeshMaterial { entity_bits, material, textures } => {
             let (entity, previous) = material_target(world, *entity_bits, material)?;
-            let next = MeshRenderer {
-                mesh_id: previous.mesh_id, enabled: previous.enabled, cast_shadows: previous.cast_shadows,
-                receive_shadows: previous.receive_shadows, dynamic_occlusion: previous.dynamic_occlusion,
-                ..**material
-            };
-            if next == previous { return Ok(InverseOp::Noop); }
-            world.entity_mut(entity).insert(next);
-            Ok(InverseOp::RestoreMesh(entity, Some(previous)))
+            let mut live = world.entity_mut(entity);
+            let before = mesh_textures::nonempty(live.get::<crate::MeshTextureRefs>());
+            let textures = mesh_textures::nonempty(textures.as_ref());
+            let mut next = mesh_textures::material_on(previous, **material);
+            mesh_textures::keep_unchanged_bindings(&mut next, &previous, textures, before);
+            if next == previous && textures == before { return Ok(InverseOp::Noop); }
+            let before = before.cloned();
+            if next != previous { live.insert(next); }
+            mesh_textures::write(&mut live, textures);
+            Ok(InverseOp::RestoreMeshMaterial(entity, Box::new(previous), before))
         }
         SceneOp::SetMeshColor {
             entity_bits,

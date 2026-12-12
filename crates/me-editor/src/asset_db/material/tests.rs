@@ -85,9 +85,15 @@ fn material_roundtrip_uses_texture_identity_and_restores_renderer_on_undo() {
     let expected = MeshRenderer { enabled: false, mesh_id: 4, receive_shadows: false, dynamic_occlusion: false,
         albedo_tex: 8, normal_tex: 9, ..src };
     assert_eq!(app.world.get::<MeshRenderer>(target), Some(&expected));
+    let maps = app.world.get::<MeshTextureRefs>(target).unwrap().clone();
+    assert_eq!(maps.base.as_ref().unwrap().path, state.rel_path(&moved));
+    assert_eq!(maps.normal.as_ref().unwrap().path, state.rel_path(&normal));
+    assert!(maps.base.as_ref().unwrap().guid.is_some());
     assert_eq!(state.undo(&mut app).as_deref(), Some("Apply Material"));
+    assert!(app.world.get::<MeshTextureRefs>(target).is_none());
     assert_eq!(app.world.get::<MeshRenderer>(target), Some(&old));
     assert_eq!(state.redo(&mut app).as_deref(), Some("Apply Material"));
+    assert_eq!(app.world.get::<MeshTextureRefs>(target), Some(&maps));
     assert_eq!(app.world.get::<MeshRenderer>(target), Some(&expected));
     state.undo(&mut app);
     fs::remove_file(&normal).unwrap();
@@ -109,14 +115,14 @@ fn reject_unmapped_layers_and_invalid_values_preserve_legacy_semantics() {
         MeshRenderer { metallic: f32::NAN, ..Default::default() },
         MeshRenderer { alpha_cutoff: 1.1, ..Default::default() },
     ] {
-        assert!(MaterialRonAsset::capture(&state, &mesh).is_err());
+        assert!(MaterialRonAsset::capture(&state, &mesh, None).is_err());
     }
     let legacy: MaterialRonAsset = ron::from_str("(base_color:(1.0,0.0,0.0,1.0),metallic:0.2,roughness:0.4)").unwrap();
     let target = MeshRenderer { albedo_tex: 3, normal_tex: 4, transparent: true, ..Default::default() };
-    let applied = legacy.resolve(&mut state, None, target).unwrap();
+    let applied = legacy.resolve(&mut state, None, target, None).unwrap().0;
     assert_eq!((applied.albedo_tex, applied.normal_tex, applied.transparent), (3, 4, true));
-    let untextured = MaterialRonAsset::capture(&state, &MeshRenderer::default()).unwrap();
-    assert_eq!(untextured.resolve(&mut state, None, target).unwrap(), MeshRenderer::default());
+    let untextured = MaterialRonAsset::capture(&state, &MeshRenderer::default(), None).unwrap();
+    assert_eq!(untextured.resolve(&mut state, None, target, None).unwrap().0, MeshRenderer::default());
 }
 
 #[cfg(unix)]

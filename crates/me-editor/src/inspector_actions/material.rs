@@ -90,7 +90,13 @@ fn edit(state: &mut EditorState, app: &mut App, owner: Entity, field: Field) {
 }
 
 pub(crate) fn texture(state: &mut EditorState, app: &mut App, owner: Entity, normal: bool, layer: u32) {
-    edit(state, app, owner, if normal { Field::NormalMap(layer) } else { Field::BaseMap(layer) });
+    set_project_map(state, app, owner, normal, layer, None);
+}
+
+pub(crate) fn set_project_map(state: &mut EditorState, app: &mut App, owner: Entity, normal: bool, layer: u32, source: Option<me_scene::MeshTextureRef>) {
+    if !editable(state, app, owner) || state.prefab_drag.is_some() { return; }
+    let label = if normal { "Set Normal Map" } else { "Set Base Map" };
+    crate::canvas_ops::edit_components(state, app, owner, label, [CanvasComponentEdit::MeshTexture { normal, layer, source }]);
 }
 
 pub(super) fn command(state: &mut EditorState, app: &mut App, owner: Entity, name: &str) -> bool {
@@ -109,7 +115,13 @@ pub(super) fn command(state: &mut EditorState, app: &mut App, owner: Entity, nam
             (OpenMenu::ShaderPick, Field::Shader(id))
         }
     };
-    if mesh_renderer::accept_menu(state, menu) { edit(state, app, owner, field); }
+    if mesh_renderer::accept_menu(state, menu) {
+        match field {
+            Field::BaseMap(layer) => texture(state, app, owner, false, layer),
+            Field::NormalMap(layer) => texture(state, app, owner, true, layer),
+            _ => edit(state, app, owner, field),
+        }
+    }
     true
 }
 

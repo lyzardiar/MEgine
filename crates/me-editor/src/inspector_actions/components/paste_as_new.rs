@@ -199,40 +199,33 @@ fn plan(
             }
             ("spot_light", Edit::SpotLight(Some(*light)))
         }
-        Clipboard::Mesh(kind, source, binding) => {
+        Clipboard::Mesh(source) => {
             if world.get::<SkinnedMesh3D>(owner).is_some()
                 || world.get::<StaticMesh3D>(owner).is_some()
                 || world.get::<ImportedGltfMesh>(owner).is_some()
             {
                 return Err("Target already has a model mesh binding");
             }
-            if binding.is_some() || source.mesh_id >= 6 {
+            if source.binding.is_some() || source.mesh.mesh_id >= 6 {
                 return Err("Only built-in mesh sources can be pasted as new");
             }
-            let mesh = match kind {
-                CompKind::MeshFilter => MeshRenderer {
-                    mesh_id: source.mesh_id,
+            let (mesh, textures) = match source.kind {
+                CompKind::MeshFilter => (MeshRenderer {
+                    mesh_id: source.mesh.mesh_id,
                     ..Default::default()
-                },
+                }, None),
                 CompKind::MeshRenderer => {
-                    if [
-                        source.albedo_tex,
-                        source.normal_tex,
-                        source.orm_tex,
-                        source.emissive_tex,
-                    ]
-                    .into_iter()
-                    .any(|slot| slot != 0)
-                    {
+                    if !source.portable() {
                         return Err("Copied renderer has texture slots that cannot travel with it");
                     }
-                    me_scene::transaction::validate_mesh_material(source)
+                    let mesh = source.material(state)?;
+                    me_scene::transaction::validate_mesh_material(&mesh)
                         .map_err(|_| "Invalid copied Mesh Renderer material")?;
-                    *source
+                    (mesh, source.textures.clone())
                 }
                 _ => return Err("Copy a Mesh Filter or Mesh Renderer first"),
             };
-            ("mesh", Edit::MeshRenderer(Some(mesh), None))
+            ("mesh", Edit::MeshRenderer(Some(mesh), None, textures))
         }
     };
     let reason = add_reason(state, app, owner, key);

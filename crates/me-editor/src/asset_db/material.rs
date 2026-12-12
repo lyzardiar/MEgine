@@ -3,6 +3,7 @@ use crate::{inspector_panel::script_assets, state::EditorState};
 use me_app::App;
 use me_asset::AssetMeta;
 use me_base::AssetGuid;
+use me_scene::{MeshTextureRef, MeshTextureRefs};
 use me_render::{MeshRenderer, SceneRenderer};
 use me_scene::{SceneName, SceneOp, TransactionBatch, transaction::validate_mesh_material};
 use serde::{Deserialize, Serialize};
@@ -53,7 +54,13 @@ struct MaterialRonAsset {
     uv_offset: [f32; 2],
 }
 
-fn texture_ref(state: &EditorState, layer: u32, normal: bool) -> Result<Option<Texture>, String> {
+fn texture_ref(state: &EditorState, layer: u32, normal: bool, authored: Option<&MeshTextureRefs>) -> Result<Option<Texture>, String> {
+    if let Some(reference) = authored.and_then(|refs| refs.get(normal)) {
+        let path = state.project_map_path(reference).ok_or_else(|| format!("Unavailable map '{}'", reference.path))?;
+        let source = me_asset::mesh_texture::read_selected(&state.project_root, reference.guid, &path)?;
+        source.decode()?;
+        return Ok(Some(Texture { path: source.path, guid: source.guid }));
+    }
     if layer == 0 { return Ok(None); }
     if !normal && layer == me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO {
         return Err("The base map belongs to this glTF model. Assign a Project texture or choose None before saving a standalone material.".into());
@@ -76,7 +83,7 @@ fn texture_ref(state: &EditorState, layer: u32, normal: bool) -> Result<Option<T
 }
 
 impl MaterialRonAsset {
-    fn capture(state: &EditorState, mesh: &MeshRenderer) -> Result<Self, String> {
+    fn capture(state: &EditorState, mesh: &MeshRenderer, authored: Option<&MeshTextureRefs>) -> Result<Self, String> {
         validate_mesh_material(mesh).map_err(|e| e.to_string())?;
         if mesh.orm_tex != 0 || mesh.emissive_tex != 0 {
             return Err("ORM or emission map has no portable project reference. Material was not saved.".into());
@@ -86,16 +93,16 @@ impl MaterialRonAsset {
             base_color: mesh.base_color, metallic: mesh.metallic, roughness: mesh.roughness,
             emissive: mesh.emissive, shading_model: mesh.shading_model, uv_tiling: mesh.uv_tiling, uv_offset: mesh.uv_offset,
             details: Some(Details {
-                albedo: texture_ref(state, mesh.albedo_tex, false)?,
-                normal: texture_ref(state, mesh.normal_tex, true)?,
+                albedo: texture_ref(state, mesh.albedo_tex, false, authored)?,
+                normal: texture_ref(state, mesh.normal_tex, true, authored)?,
                 normal_scale: mesh.normal_scale, alpha_cutoff: mesh.alpha_cutoff,
                 double_sided: mesh.double_sided, transparent: mesh.transparent,
             }),
         })
     }
 
-    fn resolve(&self, state: &mut EditorState, mut renderer: Option<&mut SceneRenderer>, current: MeshRenderer)
-        -> Result<MeshRenderer, String>
+    fn resolve(&self, state: &mut EditorState, mut renderer: Option<&mut SceneRenderer>, current: MeshRenderer, mut textures: Option<MeshTextureRefs>)
+        -> Result<(MeshRenderer, Option<MeshTextureRefs>), String>
     {
         let mut mesh = MeshRenderer {
             base_color: self.base_color, metallic: self.metallic, roughness: self.roughness,
@@ -112,8 +119,10 @@ impl MaterialRonAsset {
                 mesh.transparent = details.transparent;
                 validate_mesh_material(&mesh).map_err(|e| e.to_string())?;
                 // Decode both inputs before any GPU work. A failed upload never commits a partial mesh.
-                let base = PreparedMap::load(state, details.albedo.as_ref(), false)?;
-                let normal = PreparedMap::load(state, details.normal.as_ref(), true)?;
+                let base = PreparedMap::load(state, details.albedo.as_ref(), false, renderer.as_deref())?;
+                let normal = PreparedMap::load(state, details.normal.as_ref(), true, renderer.as_deref())?;
+                let maps = MeshTextureRefs { base: base.source.clone(), normal: normal.source.clone() };
+                textures = (!maps.is_empty()).then_some(maps);
                 mesh.albedo_tex = base.upload(state, renderer.as_deref_mut())?;
                 mesh.normal_tex = normal.upload(state, renderer)?;
                 mesh.orm_tex = 0;
@@ -121,42 +130,40 @@ impl MaterialRonAsset {
             }
             _ => return Err("Unsupported or incomplete .mat.ron schema".into()),
         }
-        Ok(mesh)
+        Ok((mesh, textures))
     }
 }
 
-enum PreparedMap {
-    Layer(u32),
-    Upload { path: String, normal: bool, pixels: image::RgbaImage },
+struct PreparedMap {
+    source: Option<MeshTextureRef>,
+    normal: bool,
+    layer: u32,
+    upload: Option<([u8; 32], image::RgbaImage)>,
 }
 
 impl PreparedMap {
-    fn load(state: &EditorState, texture: Option<&Texture>, normal: bool) -> Result<Self, String> {
-        let Some(texture) = texture else { return Ok(Self::Layer(0)); };
-        if texture.guid.is_some_and(|guid| guid.is_zero()) { return Err("Invalid texture GUID".into()); }
-        let source = script_assets::resolve_asset(state, texture.guid, &texture.path)
-            .ok_or_else(|| format!("Cannot resolve texture '{}' in this project", texture.path))?;
-        let path = state.rel_path(&source);
-        if let Some((_, layer, _)) = state.custom_textures.iter().find(|(name, layer, n)| name == &path && *n == normal && *layer != 0) {
-            return Ok(Self::Layer(*layer));
-        }
-        let pixels = image::open(&source).map_err(|e| format!("Cannot load '{path}': {e}"))?.to_rgba8();
-        Ok(Self::Upload { path, normal, pixels })
+    fn load(state: &EditorState, texture: Option<&Texture>, normal: bool, renderer: Option<&SceneRenderer>) -> Result<Self, String> {
+        let Some(texture) = texture else { return Ok(Self { source: None, normal, layer: 0, upload: None }) };
+        let reference = MeshTextureRef { guid: texture.guid, path: texture.path.clone() };
+        let path = state.project_map_path(&reference).ok_or_else(|| format!("Cannot resolve texture '{}' in this project", texture.path))?;
+        let source = me_asset::mesh_texture::read_selected(&state.project_root, reference.guid, &path)?;
+        let layer = if let Some(renderer) = renderer {
+            renderer.project_texture_layer(normal, source.digest)
+        } else {
+            state.custom_textures.iter().find(|(n, id, kind)| n == &path && *kind == normal && *id != 0).map(|(_, id, _)| *id)
+        };
+        let upload = if layer.is_some() { None } else { Some((source.digest, source.decode()?)) };
+        Ok(Self { source: Some(MeshTextureRef { guid: source.guid, path: source.path }), normal, layer: layer.unwrap_or_default(), upload })
     }
 
     fn upload(self, state: &mut EditorState, renderer: Option<&mut SceneRenderer>) -> Result<u32, String> {
-        match self {
-            Self::Layer(id) => Ok(id),
-            Self::Upload { path, normal, pixels } => {
-                let renderer = renderer.ok_or_else(|| format!("Renderer required to load '{path}'"))?;
-                let (w, h) = pixels.dimensions();
-                let layer = if normal { renderer.upload_normal_rgba(w, h, pixels.as_raw()) }
-                    else { renderer.upload_albedo_rgba(w, h, pixels.as_raw()) };
-                if layer == 0 { return Err(format!("Texture upload failed for '{path}'")); }
-                state.custom_textures.push((path, layer, normal));
-                Ok(layer)
-            }
-        }
+        let Some(source) = self.source else { return Ok(0) };
+        let id = if let Some((digest, pixels)) = self.upload {
+            let renderer = renderer.ok_or_else(|| format!("Renderer required to load '{}'", source.path))?;
+            renderer.upload_project_texture(self.normal, digest, pixels.width(), pixels.height(), pixels.as_raw())?
+        } else { self.layer };
+        state.remember_map(source.path, id, self.normal);
+        Ok(id)
     }
 }
 
@@ -180,7 +187,7 @@ impl EditorState {
         let entity = self.inspected_entity().ok_or("Select a Mesh GameObject first")?;
         let mesh = app.world.get::<MeshRenderer>(entity).ok_or("Selected object has no MeshRenderer")?;
         let name = app.world.get::<SceneName>(entity).map_or("Material", |n| n.0.as_str());
-        let asset = MaterialRonAsset::capture(self, mesh)?;
+        let asset = MaterialRonAsset::capture(self, mesh, app.world.get::<MeshTextureRefs>(entity))?;
         let text = ron::ser::to_string_pretty(&asset, ron::ser::PrettyConfig::default()).map_err(|e| e.to_string())?;
         if ron::from_str::<MaterialRonAsset>(&text).map_err(|e| e.to_string())? != asset {
             return Err("Material did not pass round-trip verification".into());
@@ -197,11 +204,11 @@ impl EditorState {
             let source = script_assets::safe_asset(self, &self.rel_path(path)).ok_or("Expected a project material")?;
             let text = std::fs::read_to_string(source).map_err(|e| e.to_string())?;
             let asset: MaterialRonAsset = ron::from_str(&text).map_err(|e| e.to_string())?;
-            Ok((entity, asset.resolve(self, renderer, current)?))
+            Ok((entity, asset.resolve(self, renderer, current, app.world.get::<MeshTextureRefs>(entity).cloned())?))
         })();
         match prepared {
-            Ok((entity, mesh)) => {
-                let op = SceneOp::SetMeshMaterial { entity_bits: entity.to_bits(), material: Box::new(mesh) };
+            Ok((entity, (mesh, textures))) => {
+                let op = SceneOp::SetMeshMaterial { entity_bits: entity.to_bits(), material: Box::new(mesh), textures };
                 if self.commit_tx(app, TransactionBatch { label: "Apply Material".into(), ops: vec![op] }).is_some() {
                     self.log("INFO", format!("Applied material '{name}'"));
                 }

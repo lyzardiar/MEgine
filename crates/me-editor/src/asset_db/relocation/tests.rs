@@ -23,6 +23,79 @@ fn fixture(source: &Path) {
 }
 
 #[test]
+fn folder_move_and_f2_rename_remap_authored_mesh_texture_hints() {
+    use me_asset::ImporterKind;
+    use me_ecs::LocalTransform;
+    use me_render::MeshRenderer;
+    use me_scene::{MeshTextureRef, MeshTextureRefs, TransactionLog};
+
+    let (_stage, mut state) = project();
+    let mut app = crate::build_editor_shell_app(true);
+    let source = state.assets_root.join("Old");
+    let target = state.assets_root.join("New");
+    fs::create_dir(&source).unwrap();
+    let base = source.join("map.png");
+    let normal = source.join("normal.png");
+    fs::write(&base, b"base").unwrap();
+    fs::write(&normal, b"legacy normal").unwrap();
+    let meta = AssetMeta::for_path(&state.rel_path(&base), ImporterKind::TextureColor);
+    meta.write(&base).unwrap();
+    let original_meta = fs::read(AssetMeta::sidecar_path(&base)).unwrap();
+    let references = MeshTextureRefs {
+        base: Some(MeshTextureRef { guid: Some(meta.guid), path: state.rel_path(&base) }),
+        normal: Some(MeshTextureRef { guid: None, path: state.rel_path(&normal) }),
+    };
+    let archived = app.world.spawn((LocalTransform::IDENTITY, me_scene::SceneName("Archived".into()), MeshRenderer::default(), references.clone())).id();
+    state.select_entity(Some(archived), &mut app);
+    state.delete_selected(&mut app);
+    assert!(app.world.get_entity(archived).is_err());
+    let owner = app.world.spawn((LocalTransform::IDENTITY, MeshRenderer::default(), references)).id();
+    let unrelated = MeshTextureRefs {
+        base: Some(MeshTextureRef { guid: Some(me_base::AssetGuid::from_hash(b"foreign")), path: state.rel_path(&base) }),
+        normal: Some(MeshTextureRef { guid: None, path: "assets/OldOther/normal.png".into() }),
+    };
+    let other = app.world.spawn((LocalTransform::IDENTITY, MeshRenderer::default(), unrelated.clone())).id();
+    state.custom_textures.push(("assets/Old/map.png".into(), 5, false));
+    state.scene_dirty = false;
+    assert!(move_asset(&mut state, &source, &target, true).unwrap());
+    refresh_live(&mut state, &mut app, &source, &target, true);
+    assert!(state.scene_dirty);
+    assert_eq!(state.custom_textures[0].0, "assets/New/map.png");
+    let refs = app.world.get::<MeshTextureRefs>(owner).unwrap();
+    assert_eq!(refs.get(false).unwrap().path, "assets/New/map.png");
+    assert_eq!(refs.get(false).unwrap().guid, Some(meta.guid));
+    assert_eq!(refs.get(true).unwrap().path, "assets/New/normal.png");
+    assert!(refs.get(true).unwrap().guid.is_none());
+    assert_eq!(app.world.get::<MeshTextureRefs>(other), Some(&unrelated));
+
+    state.selected_asset = Some(target.join("map.png"));
+    state.begin_rename_selected_asset();
+    state.asset_rename_draft = "renamed".into();
+    crate::keyboard::finish_text_focus(&mut state, &mut app);
+    let renamed = target.join("renamed.png");
+    assert_eq!(state.selected_asset.as_deref(), Some(renamed.as_path()));
+    assert_eq!(fs::read(AssetMeta::sidecar_path(&renamed)).unwrap(), original_meta);
+    assert!(!AssetMeta::sidecar_path(&target.join("normal.png")).exists());
+    let refs = app.world.get::<MeshTextureRefs>(owner).unwrap();
+    assert_eq!(refs.get(false).unwrap().path, "assets/New/renamed.png");
+    assert_eq!(refs.get(false).unwrap().guid, Some(meta.guid));
+    assert_eq!(refs.get(true).unwrap().path, "assets/New/normal.png");
+    let log = app.world.resource::<TransactionLog>();
+    assert_eq!((log.undo_len(), log.redo_len()), (1, 0));
+    assert_eq!(state.undo(&mut app).as_deref(), Some("delete_entity"));
+    let mut query = app.world.query::<(&me_scene::SceneName, &MeshTextureRefs)>();
+    let (_, archived) = query.iter(&app.world).find(|(name, _)| name.0 == "Archived").unwrap();
+    let archived_base = archived.get(false).unwrap();
+    assert_eq!(archived_base.path, "assets/Old/map.png");
+    let index = me_asset::mesh_texture::Index::scan(&state.project_root).unwrap();
+    assert_eq!(index.resolve(archived_base.guid, &archived_base.path).unwrap().path, "assets/New/renamed.png");
+    let archived_normal = archived.get(true).unwrap();
+    assert!(index.resolve(archived_normal.guid, &archived_normal.path).is_err());
+    assert_eq!(state.redo(&mut app).as_deref(), Some("delete_entity"));
+    assert!(renamed.is_file());
+}
+
+#[test]
 #[cfg(any(windows, unix))]
 fn project_move_rechecks_same_size_edits_without_reading_large_sprite_metadata() {
     use std::{io::Write, time::Instant};

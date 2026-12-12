@@ -1,4 +1,5 @@
 use super::sorting_group_transaction::{restore_group, restore_peers, set_parent};
+use super::mesh_textures;
 use me_ecs::{LocalTransform, WorldTransform};
 use super::{InverseOp, PatchEffects, audio_transaction, camera_follow, camera_stack, camera_stack_transaction, canvas_transaction, joint_bindings, lod_group_transaction, nav_3d, particle_2d_transaction, particle_3d, prefab_transaction, record_id, replace_animator_motion, restore_legacy_component, restore_line_renderer_2d, script_transaction, sprite_skin_2d_transaction, trail_2d_transaction};
 use bevy_ecs::prelude::{Entity, World};
@@ -194,6 +195,18 @@ pub(super) fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool
         InverseOp::RestoreMesh(e, prev) => {
             if let Ok(mut em) = world.get_entity_mut(e) {
                 if let Some(mesh) = prev { em.insert(mesh); } else { em.remove::<MeshRenderer>(); }
+            }
+        }
+        InverseOp::RestoreMeshMaterial(entity, material, textures) => {
+            if let Ok(mut live) = world.get_entity_mut(entity)
+                && let Some(current) = live.get::<MeshRenderer>().copied()
+            {
+                let mut next = mesh_textures::material_on(current, *material);
+                mesh_textures::keep_unchanged_bindings(
+                    &mut next, &current, textures.as_ref(), live.get::<crate::MeshTextureRefs>(),
+                );
+                if next != current { live.insert(next); }
+                mesh_textures::write(&mut live, textures.as_ref());
             }
         }
     }
