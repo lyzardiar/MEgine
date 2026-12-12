@@ -117,15 +117,17 @@ fn canvas_control_editor_creation_entry_points_and_binding_undo() {
     let placeholder = Slot::InputPlaceholder.resolve(&editor.app.world, input).unwrap();
     let area = editor.app.world.get::<ParentEntity>(e).unwrap().0;
     assert_eq!(editor.app.world.get::<RectTransform>(area).unwrap().size_delta, [-20.0, -12.0]);
-    assert_eq!(editor.app.world.get::<UiText>(e).unwrap().color, crate::canvas_ops::rgba(0xE6EDF3FF));
-    assert_eq!(editor.app.world.get::<UiText>(placeholder).unwrap().color, crate::canvas_ops::rgba(0xACB9C9FF));
+    assert_eq!(editor.app.world.get::<UiText>(e).unwrap().color, crate::canvas_ops::rgba(0xF4F7FBFF));
+    assert_eq!(editor.app.world.get::<UiText>(placeholder).unwrap().color, crate::canvas_ops::rgba(0xCBD5E1FF));
+    assert_eq!(editor.app.world.get::<UiImage>(input).unwrap().corner_radius, 4.0);
     assert_eq!(editor.app.world.get::<UiImage>(input).unwrap().color, [1.0; 4]);
     let field = editor.app.world.get::<UiInputField>(input).unwrap();
-    assert_eq!(field.normal_color, crate::canvas_ops::rgba(0x14171CF2));
+    assert_eq!(field.normal_color, crate::canvas_ops::rgba(0x111720FF));
     assert_eq!(field.focused_color, crate::canvas_ops::rgba(0x1F3148FF));
     assert_eq!(field.disabled_color, crate::canvas_ops::rgba(0x14171CD9));
     for child in [e, placeholder] {
         let text = editor.app.world.get::<UiText>(child).unwrap();
+        assert_eq!(text.font_size, 18.0);
         assert!(!text.wrap && !text.raycast_target);
     }
     editor.mouse(&format!("EntityRow_{}", input.to_bits()), MouseButton::Right);

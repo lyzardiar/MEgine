@@ -436,27 +436,38 @@ pub(crate) fn finish(drag: RectDrag, state: &mut EditorState, app: &mut App, vie
     }
 }
 
+/// The world grid belongs below Canvas content. Selection outlines and handles stay above it.
+pub(crate) fn append_scene_grid(app: &App, state: &EditorState, viewport: UiRect, target: [u32; 2], out: &mut Vec<me_gpu::OrderedPrimitive>) {
+    if !state.scene_is_2d || !state.show_grid || viewport.width <= 0.0 || viewport.height <= 0.0
+        || crate::controls::tile_brush::overlay::uses_isometric_grid(app, state) { return; }
+    let center = screen_at(state, Vec3::ZERO, viewport);
+    let step = viewport.height / ortho_height(state);
+    let spacing = step * 10.0_f32.powf((30.0 / step.max(0.001)).log10().ceil());
+    let [w, h] = target.map(|size| size as f32);
+    for (extent, limit, axis, vertical, tint) in [
+        (viewport.width, w, center.x - viewport.x, true, [0.32, 0.75, 0.42, 0.52]),
+        (viewport.height, h, center.y - viewport.y, false, [0.76, 0.27, 0.29, 0.52]),
+    ] {
+        if !axis.is_finite() || !extent.is_finite() || limit == 0.0 { continue; }
+        let mut line = |offset: f32, color| {
+            let px = (offset * limit / extent).round();
+            let rect = if vertical { [px, 0.0, 1.0, h] } else { [0.0, px, w, 1.0] };
+            out.push(me_gpu::OrderedPrimitive::Quad(me_gpu::OrderedQuad::solid(rect, color, 0.0, None)));
+        };
+        if spacing.is_finite() && spacing >= 16.0 {
+            let mut px = axis.rem_euclid(spacing);
+            while px < extent {
+                if (px - axis).abs() > 0.5 { line(px, [0.65, 0.72, 0.81, 0.13]); }
+                px += spacing;
+            }
+        }
+        if (0.0..extent).contains(&axis) { line(axis, tint); }
+    }
+}
+
 pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &EditorState, size: [f32; 2]) {
     let [w, h] = size;
     let viewport = UiRect { x: 0.0, y: 0.0, width: w, height: h };
-    if state.scene_is_2d && state.show_grid && !crate::controls::tile_brush::overlay::uses_isometric_grid(app, state) {
-        let center = screen_at(state, Vec3::ZERO, viewport);
-        let step = h / ortho_height(state);
-        let spacing = step * 10.0_f32.powf((30.0 / step.max(0.001)).log10().ceil());
-        if spacing.is_finite() && spacing >= 16.0 {
-            let grid = [0.65, 0.72, 0.81, 0.13];
-            for (limit, offset, vertical) in [(w, center.x, true), (h, center.y, false)] {
-                let mut px = offset.rem_euclid(spacing);
-                while px <= limit {
-                    let rect = if vertical { [px, 0.0, 1.0, h] } else { [0.0, px, w, 1.0] };
-                    decorate(tree, parent, rect, grid, false);
-                    px += spacing;
-                }
-            }
-        }
-        decorate(tree, parent, [0.0, center.y, w, 1.0], [0.76, 0.27, 0.29, 0.52], false);
-        decorate(tree, parent, [center.x, 0.0, 1.0, h], [0.32, 0.75, 0.42, 0.52], false);
-    }
     if !state.show_gizmos { return; }
     let frame = viewport_frame(app, viewport, state);
     crate::canvas_virtual_list_gizmos::draw(tree, parent, &frame, &app.world, state, viewport);

@@ -289,7 +289,8 @@ impl EditorState {
             // A neutral Image keeps the authored state swatches true to the background.
             ([220.0, 36.0], [1.0; 4], Edit::InputField(Some(input_field_defaults())))
         };
-        records.push(control_node(title, parent, RectTransform { size_delta: size, ..Default::default() }, vec![Edit::Image(Some(UiImage { color, ..Default::default() })), control]));
+        let background = UiImage { color, corner_radius: if scroll { 0.0 } else { 4.0 }, ..Default::default() };
+        records.push(control_node(title, parent, RectTransform { size_delta: size, ..Default::default() }, vec![Edit::Image(Some(background)), control]));
         records[owner].sibling_index = existing_parent.map_or(0, |e| next_sibling(world, Some(e)));
         let mut bindings = Vec::new();
         if scroll {
@@ -381,7 +382,7 @@ pub(crate) fn input_text_area(parent: Parent) -> CanvasSpawn {
 
 pub(crate) fn input_field_defaults() -> me_scene::UiInputField {
     me_scene::UiInputField {
-        normal_color: rgba(0x14171CF2),
+        normal_color: rgba(0x111720FF),
         focused_color: rgba(0x1F3148FF),
         disabled_color: rgba(0x14171CD9),
         ..Default::default()
@@ -389,8 +390,8 @@ pub(crate) fn input_field_defaults() -> me_scene::UiInputField {
 }
 
 pub(crate) fn input_text_node(parent: Parent, placeholder: bool, value: &str) -> CanvasSpawn {
-    let (name, text, color) = if placeholder { ("Placeholder", "Enter text...", rgba(0xACB9C9FF)) } else { ("Text", value, rgba(0xE6EDF3FF)) };
-    let text = UiText { text: text.into(), color, font_size: 16.0, wrap: false, raycast_target: false, ..Default::default() };
+    let (name, text, color) = if placeholder { ("Placeholder", "Enter text...", rgba(0xCBD5E1FF)) } else { ("Text", value, rgba(0xF4F7FBFF)) };
+    let text = UiText { text: text.into(), color, font_size: 18.0, wrap: false, raycast_target: false, ..Default::default() };
     let mut node = control_node(name, parent, stretch_rect(), vec![Edit::Text(Some(text))]);
     node.sibling_index = u32::from(!placeholder);
     node

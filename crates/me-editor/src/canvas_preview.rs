@@ -394,6 +394,7 @@ impl CanvasPreview {
             let resolve = |guid, path: &str, slice_id| self.textures.get(&(guid, slice_id)).and_then(|paths| paths.get(path)).and_then(|entry| entry.sprite.map(|sprite| sprite.texture));
             if id == 0 {
                 let local = me_ui::UiRect { x: 0.0, y: 0.0, ..view.rect };
+                crate::rect_tool::append_scene_grid(app, state, local, target, primitives);
                 let authoring = crate::rect_tool_projection::scene_view(&mut app.world, state, local, target, scene);
                 let show_camera_planes = !state.scene_is_2d && authoring.camera.is_some()
                     && app.world.query::<&me_scene::UiCanvas>().iter(&app.world).any(|canvas| canvas.render_mode == me_scene::CanvasRenderMode::ScreenSpaceCamera);
