@@ -334,7 +334,7 @@ pub(super) fn decorate_field(tree: &mut UiTree, state: &EditorState, node: &Pref
     let target_style = tree.get(target).unwrap().style;
     if width < 230.0 && target_style.direction == FlexDir::Row && !header {
         tree.set_style(target, UiStyle { gap: 4.0, ..target_style });
-        if key == "sprite.order_in_layer" {
+        if key == "sprite.order_in_layer" && title.is_none() {
             for id in ["OrderDecBtn", "OrderIncBtn"].into_iter().filter_map(|id| locate(tree, id)).collect::<Vec<_>>() {
                 let style = tree.get(id).unwrap().style;
                 tree.set_style(id, UiStyle { width: Some(20.0), flex_shrink: 0.0, ..style });

@@ -291,7 +291,15 @@ fn prefab_ui_fixture_headless_local_reverts_and_focus() {
     assert!(field.y >= body.y && field.y + field.height <= body.y + body.height, "{field:?} outside {body:?}");
     hit_row(&left, &["OpenColor_Sprite", "RevertField_sprite.color"]);
     assert!(rect(&left, "OpenColor_Sprite").width >= 102.0);
-    hit_row(&left, &["CanvasEdit_OrderInLayer", "OrderDecBtn", "OrderIncBtn", "RevertField_sprite.order_in_layer"]);
+    // The override now sits in the heading above the input and the two steppers.
+    let caption = rect(&left, "OrderInLayerRow::lbl");
+    let revert = rect(&left, "RevertField_sprite.order_in_layer");
+    let controls = rect(&left, "OrderInLayerRow::controls");
+    assert!(caption.width > 0.0 && caption.x + caption.width <= revert.x + 0.01);
+    assert!(revert.y >= body.y && revert.y + revert.height <= controls.y + 0.01);
+    assert!(caption.y + caption.height <= controls.y + 0.01);
+    hit_row(&left, &["RevertField_sprite.order_in_layer"]);
+    hit_row(&left, &["CanvasEdit_OrderInLayer", "OrderDecBtn", "OrderIncBtn"]);
     assert_eq!(inspector.sprite(101).order_in_layer, 5);
     super::focus(&mut inspector.state, "RevertField_sprite.color".into());
     let history = inspector.undo_len();
