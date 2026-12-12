@@ -627,13 +627,16 @@ mod tests {
 
             let mut app = crate::build_app(Path::new("."), None, None).unwrap();
             let root = app.world.spawn(UiCanvas::default()).id();
-            app.world.spawn((ParentEntity(root), top_left([100.0, 40.0], [0.0; 2]), UiImage::default(), UiButton::default()));
+            let button = app.world.spawn((ParentEntity(root), top_left([100.0, 40.0], [0.0; 2]), UiImage::default(), UiButton::default())).id();
+            // Enter and the semantic click must address the same focused control.
+            app.world.get_mut::<UiCanvas>(root).unwrap().first_selected = RuntimeCanvasEntityBinding::bind(button);
             let evaluator = ActionEvaluator::new(ActionBindings::new(InputActionAsset::builtin_default()).unwrap());
             app.world.insert_resource(me_script::ScriptActionState::new(evaluator, None));
             app.world.init_resource::<CanvasA11yCallbackTrace>();
             app.world.resource_scope(|world, mut runtime: Mut<CanvasRuntime>| runtime.begin_play(world));
-            let mut canvas = PlayerCanvas::new(&mut app, 300, 180, 1.0, 4096).unwrap();
+            let canvas = PlayerCanvas::new(&mut app, 300, 180, 1.0, 4096).unwrap();
             canvas.refresh(&mut app);
+            assert_eq!(app.world.resource::<CanvasRuntime>().focused_entity(), Some(button));
             Self { app, canvas, reader: Default::default(), replay: Default::default() }
         }
 
