@@ -18,7 +18,7 @@ type Problem = (Slot, Issue);
 
 pub fn resolve_virtual_list(world: &World, owner: Entity) -> Result<VirtualListTopology, (Slot, Issue)> {
     let topology = resolve_bindings(world, owner)?;
-    let owner_order = hierarchy_key(world, owner);
+    let mut owner_order = None;
     let Some(mut candidates) = world.try_query::<(Entity, &UiVirtualList)>() else { return Ok(topology); };
     for (peer, list) in candidates.iter(world) {
         if peer == owner || !list.enabled { continue; }
@@ -26,7 +26,7 @@ pub fn resolve_virtual_list(world: &World, owner: Entity) -> Result<VirtualListT
         let nested = in_subtree(world, owner, other.content) || in_subtree(world, topology.scroll_rect, other.content)
             || (topology.content != other.content && in_subtree(world, topology.content, other.content));
         let duplicate = other.scroll_rect == topology.scroll_rect && other.content == topology.content;
-        if nested || duplicate && hierarchy_key(world, peer) < owner_order {
+        if nested || duplicate && hierarchy_key(world, peer) < *owner_order.get_or_insert_with(|| hierarchy_key(world, owner)) {
             return Err((Slot::VirtualListScrollRect, Issue::NestingConflict));
         }
     }
@@ -114,10 +114,24 @@ pub struct VirtualListDiagnostics {
 impl VirtualListDiagnostics {
     /// Refresh once per validation pass with the complete set of enabled owners in this view.
     pub fn refresh(&mut self, world: &World, owners: impl IntoIterator<Item = Entity>) {
+        self.refresh_with(world, owners, |_, _| {});
+    }
+
+    /// Share this pass's resolved bindings with layout. Nothing is cached across
+    /// frames, so edits, missing entities and conflicting owners are rechecked.
+    pub fn refresh_with(&mut self, world: &World, owners: impl IntoIterator<Item = Entity>,
+        mut resolved: impl FnMut(Entity, VirtualListTopology),
+    ) {
         let mut active = HashMap::new();
         for owner in owners {
             if world.get::<UiVirtualList>(owner).is_none_or(|list| !list.enabled) { continue; }
-            let Err((slot, issue)) = resolve_virtual_list(world, owner) else { continue; };
+            let (slot, issue) = match resolve_virtual_list(world, owner) {
+                Ok(topology) => {
+                    resolved(owner, topology);
+                    continue;
+                }
+                Err(problem) => problem,
+            };
             let target = slot.binding(world, owner).unwrap_or_default().status(world);
             let state = (slot, target, issue);
             if active.insert(owner.to_bits(), state).is_none() && self.active.get(&owner.to_bits()) != Some(&state) {

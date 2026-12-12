@@ -153,3 +153,24 @@ fn virtual_list_topology_rejects_conflicts_and_uses_sibling_preorder() {
     world.entity_mut(template).insert(ParentEntity(content));
     assert_eq!(resolve_virtual_list(&world, owner), Err((VirtualListRowTemplate, VirtualListSelfContainment)));
 }
+
+#[test]
+fn virtual_list_diagnostics_publish_only_current_valid_topologies_in_view_order() {
+    let mut world = World::new();
+    let [_, first, _, content, _, _] = fixture(&mut world);
+    let [_, second, _, _, _, _] = fixture(&mut world);
+    let mut diagnostics = VirtualListDiagnostics::default();
+    let mut pass = |world: &World| {
+        let mut valid = Vec::new();
+        diagnostics.refresh_with(world, [second, first], |owner, topology| valid.push((owner, topology)));
+        valid
+    };
+    let expected = [second, first].map(|owner| (owner, resolve_virtual_list(&world, owner).unwrap()));
+    assert_eq!(pass(&world), expected);
+    world.entity_mut(content).insert(UiLayoutGroup::default());
+    assert_eq!(pass(&world), [expected[0]]);
+    world.get_mut::<UiVirtualList>(second).unwrap().enabled = false;
+    assert!(pass(&world).is_empty());
+    world.entity_mut(content).remove::<UiLayoutGroup>();
+    assert_eq!(pass(&world), [expected[1]]);
+}

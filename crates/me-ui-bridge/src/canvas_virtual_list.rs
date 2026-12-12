@@ -169,7 +169,6 @@ impl CanvasRuntime {
         }
         let hierarchy = crate::canvas::CanvasHierarchy::extract(world);
         let owners: Vec<_> = hierarchy.active_preorder.iter().copied().filter(|&owner| world.get::<UiVirtualList>(owner).is_some_and(|config| config.enabled)).collect();
-        self.virtual_lists.diagnostics.refresh(world, owners.iter().copied());
         if let Some(mut queue) = world.get_resource_mut::<me_script::virtual_list_api::VirtualListScriptQueue>() {
             for &owner in &owners {
                 if let Some(cause) = queue.take_data_cause(owner) { self.virtual_lists.causes.insert(owner, cause); }
@@ -177,14 +176,13 @@ impl CanvasRuntime {
         }
         let mut bindings = Vec::new();
         let mut claimed = HashSet::new();
-        for owner in owners {
-            let Some(config) = world.get::<UiVirtualList>(owner).filter(|config| config.enabled).cloned() else { continue; };
-            if let Some(binding) = validate(world, &hierarchy, owner, config)
+        self.virtual_lists.diagnostics.refresh_with(world, owners, |owner, topology| {
+            if let Some(binding) = validate(world, &hierarchy, owner, topology)
                 && claimed.insert(binding.content)
             {
                 bindings.push(binding);
             }
-        }
+        });
         let live: HashMap<_, _> = bindings.iter().map(|binding| (binding.owner, binding)).collect();
         self.virtual_lists.requests.retain(|owner, _| live.contains_key(owner));
         let stale: Vec<_> = self.virtual_lists.pools.iter().filter_map(|(&owner, pool)| {
@@ -337,8 +335,9 @@ impl CanvasRuntime {
     }
 }
 
-fn validate(world: &World, hierarchy: &crate::canvas::CanvasHierarchy, owner: Entity, mut config: UiVirtualList) -> Option<VirtualListBinding> {
-    let VirtualListTopology { scroll_rect: scroll, viewport, content, row_template: template } = resolve_virtual_list(world, owner).ok()?;
+fn validate(world: &World, hierarchy: &crate::canvas::CanvasHierarchy, owner: Entity, topology: VirtualListTopology) -> Option<VirtualListBinding> {
+    let VirtualListTopology { scroll_rect: scroll, viewport, content, row_template: template } = topology;
+    let mut config = world.get::<UiVirtualList>(owner)?.clone();
     let scroll_config = world.get::<ScrollRect>(scroll)?;
     if !scroll_config.enabled || !scroll_config.vertical || [scroll, viewport, content].into_iter().any(|entity| !hierarchy.is_active(entity)) { return None; }
     config.normalize_values();
