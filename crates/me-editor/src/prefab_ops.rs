@@ -102,7 +102,7 @@ pub(crate) fn on_selection(state: &mut EditorState, app: &App) {
         }
     }
     if is_menu(state.open_menu) || (state.open_menu == OpenMenu::CompContext
-        && (crate::inspector_actions::components::stale_light_menu(state)
+        && (crate::inspector_actions::components::stale_component_menu(state)
             || super::component_context_key(state).as_deref() == Some("mesh"))) { state.close_menus(); }
     state.prefab_ui.owner = None;
     state.prefab_ui.target = None;

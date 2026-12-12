@@ -101,9 +101,6 @@ pub fn handle_inspector_command(
     if name.starts_with("CompMenu_")
         && let Some(kind) = comp_from_trigger(name)
     {
-        if matches!(kind, CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::Material) {
-            state.skin_ui.mesh_menu_owner = state.inspected_entity().map(|entity| (OpenMenu::CompContext, entity));
-        }
         components::set_context(state, kind);
         state.context_anchor_id = name.to_owned();
         state.open_menu = OpenMenu::CompContext;

@@ -26,19 +26,16 @@ pub(crate) fn handles(kind: CompKind) -> bool {
         | CompKind::Material | CompKind::DirectionalLight | CompKind::PointLight | CompKind::SpotLight)
 }
 
-fn light(kind: CompKind) -> bool {
-    matches!(kind, CompKind::DirectionalLight | CompKind::PointLight | CompKind::SpotLight)
-}
-
 pub(crate) fn set_context(state: &mut EditorState, kind: CompKind) {
     state.context_comp = Some(kind);
-    state.light_menu_owner = state.inspected_entity().filter(|_| light(kind));
+    state.component_menu_owner = handles(kind).then(|| (kind, state.inspected_entity()));
 }
 
 // Menu clicks can arrive after the popup has closed and the Inspector has changed target.
-pub(crate) fn stale_light_menu(state: &EditorState) -> bool {
-    state.context_comp.is_some_and(light) && state.light_menu_owner.is_some()
-        && state.light_menu_owner != state.inspected_entity()
+pub(crate) fn stale_component_menu(state: &EditorState) -> bool {
+    state.component_menu_owner.is_some_and(|(kind, owner)| {
+        state.context_comp == Some(kind) && state.inspected_entity() != owner
+    })
 }
 
 pub(crate) fn can_paste(state: &EditorState, kind: CompKind) -> bool {
@@ -234,10 +231,8 @@ fn edits(state: &EditorState, app: &mut App, entity: Entity, kind: CompKind, act
 pub(super) fn context(state: &mut EditorState, app: &mut App, entity: Entity, action: &str) -> bool {
     if !matches!(action, "CompCtx_Reset" | "CompCtx_Remove" | "CompCtx_Copy" | "CompCtx_Paste") { return false; }
     let Some(kind) = state.context_comp.filter(|kind| handles(*kind)) else { return false; };
-    if matches!(kind, CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::Material)
-        && !super::mesh_renderer::accept_menu(state, crate::state::OpenMenu::CompContext) { return true; }
-    if stale_light_menu(state) {
-        state.status_message = "Light target changed. Reopen the component menu.".into();
+    if stale_component_menu(state) {
+        state.status_message = "Inspector target changed. Reopen the component menu.".into();
         return true;
     }
     if action == "CompCtx_Copy" { copy(state, app, entity, kind); return true; }

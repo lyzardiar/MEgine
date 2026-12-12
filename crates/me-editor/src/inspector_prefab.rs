@@ -469,7 +469,7 @@ pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
         "CompMenu_LayoutGroup" => "layout_group", "CompMenu_LayoutElement" => "layout_element",
         _ => return None,
     }.into()); }
-    if crate::inspector_actions::components::stale_light_menu(state) { return None; }
+    if crate::inspector_actions::components::stale_component_menu(state) { return None; }
     Some(match state.context_comp? {
         CompKind::Transform => "transform", CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::Material => "mesh",
         CompKind::DirectionalLight => "dir_light", CompKind::PointLight => "point_light",

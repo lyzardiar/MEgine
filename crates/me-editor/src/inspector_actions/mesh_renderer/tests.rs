@@ -154,6 +154,16 @@ fn mesh_edit_stale_menus_do_not_write_to_another_inspected_entity() {
     command(&mut state, &mut app, "CompMenu_MeshFilter");
     state.locked_entity = Some(b);
     command(&mut state, &mut app, "CompCtx_Reset");
+    // The header's right click and overflow button share the target guard.
+    for kind in [CompKind::MeshFilter, CompKind::MeshRenderer, CompKind::Material] {
+        state.locked_entity = Some(a);
+        components::set_context(&mut state, kind);
+        assert!(!components::stale_component_menu(&state));
+        state.locked_entity = Some(b);
+        assert!(components::stale_component_menu(&state));
+        command(&mut state, &mut app, "CompCtx_Remove");
+        assert_eq!(read(&app, b), mesh);
+    }
     for (menu, name) in [(OpenMenu::MeshPick, "MatMesh_2"), (OpenMenu::ShadowModePick, "ShadowMode_0")] {
         state.skin_ui.mesh_menu_owner = Some((menu, a));
         command(&mut state, &mut app, name);
