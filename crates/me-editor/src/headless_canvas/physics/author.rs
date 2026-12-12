@@ -64,7 +64,8 @@ fn verify_creation(editor: &mut Verification) {
     editor.click("Menu_Component");
     editor.click("MenuSub_comp-physics-2d");
     assert!(["P2AddBox", "P2AddCircle", "P2AddCapsule"].into_iter().all(|id| find_named_rect(&editor.tree(), id).is_none()));
-    key(editor, KeyCode::Escape, ModifiersState::empty());
+    super::dismiss_submenu(editor, crate::state::OpenMenu::Component, "comp-physics-2d", key);
+    assert!(editor.app.world.get::<Collider2D>(entity).is_some());
     key(editor, KeyCode::KeyZ, ModifiersState::CONTROL);
     assert!(editor.app.world.get::<Collider2D>(entity).is_none());
     key(editor, KeyCode::KeyY, ModifiersState::CONTROL);

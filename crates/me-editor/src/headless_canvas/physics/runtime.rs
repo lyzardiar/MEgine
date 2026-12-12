@@ -27,11 +27,11 @@ pub(super) fn verify(editor: &mut Verification, output: &Path) -> VerifyResult {
     editor.click("Menu_GameObject");
     editor.click("MenuSub_go-2d");
     assert!(find_disabled(&editor.tree(), "P2SpawnDynamic"));
-    key(editor, KeyCode::Escape, ModifiersState::empty());
+    super::dismiss_submenu(editor, crate::state::OpenMenu::GameObject, "go-2d", key);
     editor.click("Menu_Component");
     editor.click("MenuSub_comp-physics-2d");
     assert!(find_disabled(&editor.tree(), "P2AddBox"));
-    key(editor, KeyCode::Escape, ModifiersState::empty());
+    super::dismiss_submenu(editor, crate::state::OpenMenu::Component, "comp-physics-2d", key);
     key(editor, KeyCode::Delete, ModifiersState::empty());
     assert!(editor.app.world.get_entity(falling).is_ok());
     assert_eq!(editor.app.world.resource::<TransactionLog>().undo_len(), tx);

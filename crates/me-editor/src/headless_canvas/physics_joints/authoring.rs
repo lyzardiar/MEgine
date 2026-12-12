@@ -87,7 +87,10 @@ pub(super) fn create(editor: &mut Verification) -> VerifyResult {
         click(editor, "MenuSub_comp-physics-2d", false);
         let tree = editor.tree();
         assert!(find_named_rect(&tree, &action).is_none() && text_present(&tree, "Already added"), "duplicate action still enabled");
-        key(editor, KeyCode::Escape, ModifiersState::empty());
+        use crate::state::OpenMenu;
+        let parent = if menu == "OpenAddCompBtn" { OpenMenu::AddComponent } else { OpenMenu::Component };
+        super::super::physics::dismiss_submenu(editor, parent, "comp-physics-2d", key);
+        assert_eq!(history(editor), tx + 1);
         undo(editor);
         assert!(editor.app.world.get::<RigidBody2D>(host).is_none() && editor.app.world.get::<FixedJoint2D>(host).is_none() && editor.app.world.get::<HingeJoint2D>(host).is_none());
         assert_eq!(history(editor), tx);

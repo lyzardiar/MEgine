@@ -67,6 +67,26 @@ fn open_sample(editor: &mut Verification) {
     assert_eq!(editor.state.focus_panel, FocusPanel::Scene);
 }
 
+// Escape first returns to the parent. Leaving it open would switch top menus
+// on hover or route the next Undo to the Inspector component search.
+pub(super) fn dismiss_submenu(
+    editor: &mut Verification,
+    parent: crate::state::OpenMenu,
+    branch: &str,
+    key: fn(&mut Verification, KeyCode, ModifiersState),
+) {
+    assert_eq!(editor.state.open_menu, parent);
+    assert_eq!(editor.state.submenu_id.as_deref(), Some(branch));
+    key(editor, KeyCode::Escape, ModifiersState::empty());
+    assert_eq!(editor.state.open_menu, parent);
+    assert!(editor.state.submenu_id.is_none());
+    assert!(find_named_rect(&editor.tree(), &format!("MenuSub_{branch}")).is_some());
+    key(editor, KeyCode::Escape, ModifiersState::empty());
+    assert_eq!(editor.state.open_menu, crate::state::OpenMenu::None);
+    assert!(editor.state.submenu_id.is_none());
+    assert!(find_named_rect(&editor.tree(), &format!("MenuSub_{branch}")).is_none());
+}
+
 fn key(editor: &mut Verification, code: KeyCode, modifiers: ModifiersState) {
     editor.controls.modifiers = modifiers;
     for pressed in [true, false] {
