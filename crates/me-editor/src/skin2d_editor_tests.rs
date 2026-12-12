@@ -271,7 +271,13 @@ fn skin2d_editor_compact_geometry_and_fault_actions() {
         let root = crate::timeline_2d_panel::build(&mut tree, &e.app, &e.state, w, 330.0);
         tree.set_root(root);
         tree.compute_layout(w, 330.0);
-        assert_eq!(rect(&tree, "Timeline2dRuler").x, expected);
+        let ruler = rect(&tree, "Timeline2dRuler");
+        let event_lane = rect(&tree, "Tl2dEventLane");
+        assert_eq!(ruler.x, expected);
+        assert_eq!([event_lane.x, event_lane.width], [ruler.x, ruler.width]);
+        let add_event = rect(&tree, "Btn_Tl2dAddEvent");
+        assert!(add_event.x + add_event.width <= ruler.x);
+        assert_eq!(crate::controls_ctx::hover_name(&tree, add_event.x + add_event.width * 0.5, add_event.y + add_event.height * 0.5), "Btn_Tl2dAddEvent");
         let interp = rect(&tree, "Btn_Tl2dBoneInterp_1_2");
         assert!(interp.x + interp.width <= expected);
         assert!(rect(&tree, "Btn_Tl2dRebindJoint_1_999").width >= 20.0);

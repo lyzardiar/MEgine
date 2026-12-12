@@ -213,10 +213,7 @@ fn skin3d_ui_entity_scrub_enable_clip_and_animator_motion_are_undoable() {
 fn skin3d_ui_missing_model_drag_rebind_restores_and_undoes_binding() {
     let stage = stage();
     let replacement = model(stage.path(), "Replacement", 1.0);
-    let mut state = EditorState::default();
-    state.project_root = stage.path().into();
-    state.assets_root = stage.path().join("assets");
-    state.open_folder(state.assets_root.clone());
+    let mut state = EditorState::for_project(stage.path().to_owned(), stage.path().join("assets"));
     state.focus_panel = FocusPanel::Hierarchy;
     let mut app = crate::build_editor_app(true);
     let missing = SerializedSkinnedMesh3D { model_path: "assets/Missing.gltf".into(), clip_name: "Move".into(), initial_time: 0.4, ..Default::default() };
@@ -226,7 +223,8 @@ fn skin3d_ui_missing_model_drag_rebind_restores_and_undoes_binding() {
     let mut tree = reveal(&mut app, &mut state, "Slot_Skin3dModel", 200.0, 640.0);
     assert!(find_rect(&tree, "Btn_Skin3dRebind").is_some());
     assert_eq!(badge(&app, &state, entity).unwrap().1, pk::ERR);
-    let index = state.project_items().iter().position(|entry| entry.path == replacement).unwrap();
+    let index = state.project_items().iter().position(|entry| entry.path == replacement)
+        .expect("the mounted test project must expose the replacement model");
     let source_id = format!("ProjItem_{index}");
     // A real Project grid carries the generation used by the stale-row guard.
     let inspector_root = tree.root().unwrap();
