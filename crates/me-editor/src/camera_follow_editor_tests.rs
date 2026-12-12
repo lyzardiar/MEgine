@@ -238,7 +238,9 @@ fn camera_follow_picker_drop_delete_undo_and_save_reopen() {
 
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/camera-follow-editor");
     std::fs::create_dir_all(&dir).unwrap();
-    let path = dir.join("target-rebind.mscene.bin");
+    // A headless export must never overwrite another invocation's scene or sidecar.
+    let output = me_project::StagingDir::new(&dir).unwrap();
+    let path = output.path().join("target-rebind.mscene.bin");
     ed.state.active_scene_path = Some(path.clone());
     ed.state.save_current_scene(&mut ed.app);
     assert!(!ed.state.scene_dirty && path.is_file());
