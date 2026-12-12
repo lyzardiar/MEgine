@@ -488,6 +488,9 @@ impl EditorInputController {
         }
         if btn_state == ElementState::Released {
             let released = self.active_drag.take();
+            if button == MouseButton::Left && matches!(&released, Some(ActiveDrag::Slider { id, .. }) if id == "Slider_ProjZoom") {
+                crate::project_panel::split::save_view(state);
+            }
             if matches!(released, Some(ActiveDrag::SceneRmbFly { .. })) { self.fly_keys.clear(); }
             if button == MouseButton::Left && matches!(&released, Some(ActiveDrag::Slider { id, .. }) if crate::audio_mixer_input::is_mixer_slider(id)) { state.mixer.finish_drag(false, app, state.is_playing); }
             if button == MouseButton::Left { crate::skinning_3d::finish_slider(state, app, renderer.as_deref_mut(), true); }

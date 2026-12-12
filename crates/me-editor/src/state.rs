@@ -404,6 +404,7 @@ impl EditorState {
 
     pub(crate) fn for_project(root: PathBuf, assets_root: PathBuf) -> Self {
         let project_bookmarks = crate::project_panel::favorites::Bookmarks::load(&root);
+        let (project_two_column, project_zoom) = crate::project_panel::split::load_view(&root);
         let saved_dock = std::fs::read_to_string(root.join("Library/EditorLayouts/custom.ron"))
             .ok()
             .and_then(|s| ron::from_str::<DockWorkspace>(&s).ok());
@@ -669,9 +670,9 @@ impl EditorState {
             project_favorite: None,
             project_bookmarks,
             project_type_filter: AssetTypeFilter::All,
-            project_two_column: true,
+            project_two_column,
             selected_asset: None,
-            project_zoom: 72.0,
+            project_zoom,
             console_show_info: true,
             console_show_warn: true,
             console_show_err: true,

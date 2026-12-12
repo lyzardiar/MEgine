@@ -10,9 +10,46 @@ const MIN_TREE: f32 = 124.0;
 pub(super) const MIN_WIDTH: f32 = MIN_TREE + MIN_ASSETS + GRIP;
 const DEFAULT_WIDTH: f32 = 196.0;
 const PREF: &str = "Library/EditorLayouts/project-tree-width";
+const VIEW: &str = "Library/EditorLayouts/project-view";
+
+pub(crate) fn load_view(root: &Path) -> (bool, f32) {
+    let Ok(data) = fs::read_to_string(root.join(VIEW)) else { return (true, 72.0); };
+    let Some((columns, zoom)) = data.trim().split_once(' ') else { return (true, 72.0); };
+    let Ok(zoom) = zoom.parse::<u8>().map(f32::from) else { return (true, 72.0); };
+    if !matches!(columns, "1" | "2") || zoom != ZOOM_MIN && !(LIST_MODE_ZOOM..=ZOOM_MAX).contains(&zoom) {
+        return (true, 72.0);
+    }
+    (columns == "2", zoom)
+}
+
+pub(crate) fn save_view(state: &mut EditorState) {
+    state.project_split.wheel_changed = false;
+    let path = state.project_root.join(VIEW);
+    let data = format!("{} {:.0}", if state.project_two_column { 2 } else { 1 }, state.project_zoom);
+    if let Err(error) = fs::create_dir_all(path.parent().unwrap()).and_then(|()| fs::write(path, data)) {
+        state.log("WARN", format!("Could not save the Project view: {error}"));
+    }
+}
+
+pub(crate) fn zoom_wheel(tree: &UiTree, state: &mut EditorState, [x, y]: [f32; 2], scroll: f32) -> bool {
+    if !scroll.is_finite() || scroll == 0.0 || state.project_split.dragging()
+        || crate::controls_ctx::region_at(tree, x, y, &["ProjectMain"]).is_none()
+        || crate::controls_ctx::find_named_rect(tree, "Slider_ProjZoom").is_none() { return false; }
+    let old = state.project_zoom;
+    let next = old + scroll.signum() * (scroll.abs() * 8.0).clamp(1.0, 40.0);
+    state.project_zoom = if old < LIST_MODE_ZOOM && scroll > 0.0 { next.max(LIST_MODE_ZOOM) }
+        else if next < LIST_MODE_ZOOM { ZOOM_MIN } else { next.round().min(ZOOM_MAX) };
+    state.project_split.wheel_changed |= state.project_zoom != old;
+    true
+}
+
+pub(crate) fn finish_wheel(state: &mut EditorState) {
+    if state.project_split.wheel_changed { save_view(state); }
+}
 
 pub(crate) struct ColumnSplit {
     preferred: f32,
+    wheel_changed: bool,
     drag: Option<Resize>,
 }
 
@@ -34,7 +71,7 @@ impl ColumnSplit {
         let preferred = fs::read_to_string(root.join(PREF)).ok()
             .and_then(|v| v.trim().parse::<u16>().ok())
             .map(f32::from).filter(|w| *w >= MIN_TREE).unwrap_or(DEFAULT_WIDTH);
-        Self { preferred, drag: None }
+        Self { preferred, drag: None, wheel_changed: false }
     }
 
     pub(super) fn width(&self, panel: f32) -> f32 {

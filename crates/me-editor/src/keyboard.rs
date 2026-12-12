@@ -96,6 +96,9 @@ impl EditorInputController {
         if let Some(code) = input.code {
             if !input.pressed {
                 self.fly_keys.remove(&code);
+                if matches!(code, KeyCode::ControlLeft | KeyCode::ControlRight) {
+                    crate::project_panel::split::finish_wheel(state);
+                }
                 if code == KeyCode::Space { self.space_held = false; }
             }
             if input.repeat && self.fly_keys.contains(&code) { return; }

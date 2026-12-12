@@ -404,7 +404,10 @@ pub fn handle_unity_command(
         "AssetFindUnresolvedBtn" => state.find_unresolved_in_scene(app),
         id if crate::asset_db::scene_refs::command(id, state, app) => {}
         "AssetRevealBtn" => state.show_in_explorer(),
-        "ProjColumnsToggle" => state.project_two_column = !state.project_two_column,
+        "ProjColumnsToggle" => {
+            state.project_two_column = !state.project_two_column;
+            crate::project_panel::split::save_view(state);
+        }
         "ProjectClearFilterBtn" => {
             state.project_search.clear();
             state.project_type_filter = AssetTypeFilter::All;
@@ -739,8 +742,11 @@ pub fn route_dynamic_click(
             state.selected_asset = None;
             return;
         }
-        "ProjZoomList" => { state.project_zoom = ZOOM_MIN; return; }
-        "ProjZoomGrid" => { state.project_zoom = 96.0; return; }
+        "ProjZoomList" | "ProjZoomGrid" => {
+            state.project_zoom = if other == "ProjZoomList" { ZOOM_MIN } else { 96.0 };
+            crate::project_panel::split::save_view(state);
+            return;
+        }
         "AgentNewChatBtn" => {
             state.open_agent_session(None);
             return;

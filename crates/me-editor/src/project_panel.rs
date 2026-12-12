@@ -354,7 +354,7 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
         tree.add_child(grid, recover);
         set_scroll_max(state, 2, 0.0);
     } else {
-        let list = w < split::MIN_ASSETS || state.project_zoom < LIST_MODE_ZOOM || !state.project_two_column;
+        let list = w < split::MIN_ASSETS || state.project_zoom < LIST_MODE_ZOOM;
         rows::build(tree, state, grid, results.as_ref(), w, grid_h, list);
     }
     tree.add_child(main, grid);
@@ -383,7 +383,7 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
         let t = kit::text_grow(tree, "ProjectFoot::path", &format!("{} items", items.len()), 12.0, pk::MUTED, FontKind::Sans);
         tree.add_child(foot, t);
     }
-    if w >= split::MIN_ASSETS && state.project_two_column {
+    if w >= split::MIN_ASSETS {
         build_zoom_controls(tree, state, foot);
     }
     tree.add_child(main, foot);
@@ -395,12 +395,13 @@ fn build_zoom_controls(tree: &mut UiTree, state: &EditorState, foot: UiNodeId) {
     tree.add_child(foot, lb);
     let t = ((state.project_zoom - ZOOM_MIN) / (ZOOM_MAX - ZOOM_MIN)).clamp(0.0, 1.0);
     let slider = tree.spawn("Slider_ProjZoom", WidgetKind::Panel, UiStyle { width: Some(96.0), height: Some(16.0), corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() });
+    tree.get_mut(slider).unwrap().accessible_label = Some("Resize thumbnails (Ctrl + wheel)".to_owned());
     let track = tree.spawn("Slider_ProjZoom::track", WidgetKind::Panel, UiStyle { width: Some(96.0), height: Some(2.0), corner_radius: 1.0, fill_color: pk::INPUT_BORDER, absolute_pos: Some([0.0, 7.0]), ..Default::default() });
     let thumb = tree.spawn("Slider_ProjZoom::thumb", WidgetKind::Panel, UiStyle { width: Some(12.0), height: Some(12.0), corner_radius: 6.0, fill_color: pk::HI, absolute_pos: Some([t * 84.0, 2.0]), ..Default::default() });
     tree.add_child(slider, track);
     tree.add_child(slider, thumb);
     tree.add_child(foot, slider);
-    let gb = kit::icon_btn(tree, state, "ProjZoomGrid", ic::LAYOUT_GRID, 20.0, 13.0, false, pk::MUTED);
+    let gb = kit::icon_btn(tree, state, "ProjZoomGrid", ic::LAYOUT_GRID, 20.0, 13.0, state.project_zoom >= LIST_MODE_ZOOM, pk::MUTED);
     tree.add_child(foot, gb);
 }
 

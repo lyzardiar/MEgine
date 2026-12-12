@@ -37,6 +37,48 @@ fn project() -> (me_project::StagingDir, EditorState) {
 }
 
 #[test]
+fn project_single_grid_slider_wheel_and_list_persist_on_release() {
+    use winit::{event::MouseScrollDelta, keyboard::ModifiersState};
+    let (dir, mut state) = project();
+    let mut app = crate::build_editor_app(true);
+    let mut input = EditorInputController::default();
+    assert!(crate::control_actions::handle_unity_command("ProjColumnsToggle", &mut state, &mut app, None));
+    let grid = layout(&state, 520.0);
+    assert!(find_named_rect(&grid, "ProjectFolders").is_none());
+    assert!(find_named_rect(&grid, "ProjectGrid::row_0").is_some());
+    let rect = find_named_rect(&grid, "Slider_ProjZoom").unwrap();
+    input.cursor_px = [rect.x + 4.0, rect.y + rect.height * 0.5];
+    input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &grid, &mut state, &mut app, None);
+    input.handle_cursor_moved(rect.x + rect.width, rect.y + 2.0, Some(&grid), &mut state, &mut app);
+    assert_eq!(state.project_zoom, ZOOM_MAX);
+    assert_eq!(load_view(dir.path()), (false, 72.0));
+    input.handle_mouse_button(MouseButton::Left, ElementState::Released, &grid, &mut state, &mut app, None);
+    assert_eq!(load_view(dir.path()), (false, ZOOM_MAX));
+    let tree = layout(&state, 520.0);
+    input.cursor_px = [200.0, 175.0];
+    input.modifiers = ModifiersState::CONTROL;
+    input.handle_wheel(MouseScrollDelta::LineDelta(0.0, -1.0), Some(&tree), &mut state, &mut app);
+    assert_eq!(state.project_zoom, ZOOM_MAX - 8.0);
+    assert_eq!(state.project_scroll, 0.0);
+    assert_eq!(load_view(dir.path()), (false, ZOOM_MAX));
+    input.modifiers = ModifiersState::empty();
+    input.route_key(EditorKeyInput { code: Some(KeyCode::ControlLeft), pressed: false, repeat: false, text: None }, &mut state, &mut app, None);
+    assert_eq!(load_view(dir.path()), (false, ZOOM_MAX - 8.0));
+    crate::control_actions::route_dynamic_click("ProjZoomList", false, &mut state, &mut app, None);
+    assert_eq!(load_view(dir.path()), (false, ZOOM_MIN));
+    let mut restored = EditorState::for_project(dir.path().to_owned(), dir.path().join("assets"));
+    assert!(!restored.project_two_column);
+    assert_eq!(restored.project_zoom, ZOOM_MIN);
+    assert!(find_named_rect(&layout(&restored, 520.0), "ProjZoomGrid").is_some());
+    crate::control_actions::route_dynamic_click("ProjZoomGrid", false, &mut restored, &mut app, None);
+    assert!(find_named_rect(&layout(&restored, 180.0), "Slider_ProjZoom").is_none());
+    assert!(find_named_rect(&layout(&restored, 520.0), "ProjectGrid::row_0").is_some());
+    assert_eq!(load_view(dir.path()), (false, 96.0));
+    fs::write(dir.path().join(VIEW), "2 NaN").unwrap();
+    assert_eq!(load_view(dir.path()), (true, 72.0));
+}
+
+#[test]
 fn drag_capture_cancel_persist_and_reset() {
     let (dir, mut state) = project();
     let mut input = EditorInputController::default();
