@@ -23,6 +23,7 @@ pub(crate) struct EditorKeyInput<'a> {
 }
 
 pub fn push_text(state: &mut EditorState, s: &str) {
+    if state.active_modal == ActiveModal::SceneOpen { crate::scene_document::open_recent::insert(state, s); return; }
     if state.active_modal == ActiveModal::SceneSaveAs { crate::scene_document::save_as::insert(state, s); return; }
     if crate::modal_windows::blocks_workspace(state) { return; }
     if crate::external_project_ui::text(state, s) { return; }
@@ -106,7 +107,9 @@ impl EditorInputController {
             self.cancel_camera_fly();
             self.space_held = false;
             if !input.pressed && let Some(code) = input.code { self.editor_shortcut_keys.remove(&code); }
-            if state.active_modal == ActiveModal::SceneSaveAs {
+            if state.active_modal == ActiveModal::SceneOpen {
+                crate::scene_document::open_recent::key(input, self.modifiers, state, app, renderer);
+            } else if state.active_modal == ActiveModal::SceneSaveAs {
                 crate::scene_document::save_as::key(input, self.modifiers, state, app);
             } else if state.active_modal == ActiveModal::AssetDelete {
                 if input.pressed && input.code == Some(KeyCode::Escape) { crate::asset_db::trash::cancel(state); }
@@ -143,6 +146,15 @@ impl EditorInputController {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
+        if pressed && ctrl && !shift && !alt && !self.modifiers.super_key() && code == Some(KeyCode::KeyO) && !state.game_capture_owned() {
+            self.editor_shortcut_keys.insert(KeyCode::KeyO);
+            if !repeat && self.active_drag.is_none() && crate::scene_document::open_recent::available(state) {
+                self.cancel_camera_fly();
+                self.space_held = false;
+                crate::scene_document::open_recent::show(state, app, false);
+            }
+            return;
+        }
         // Reserve the chord before panel-specific Ctrl+S handlers, even when Save As is disabled.
         if pressed && ctrl && shift && code == Some(KeyCode::KeyS) && !state.game_capture_owned() {
             self.editor_shortcut_keys.insert(KeyCode::KeyS);

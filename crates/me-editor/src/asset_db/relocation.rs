@@ -238,6 +238,7 @@ fn replacement(path: &Path, source: &Path, destination: &Path) -> Option<PathBuf
 }
 
 fn update_paths(state: &mut EditorState, source: &Path, destination: &Path, folder: bool) {
+    crate::scene_document::open_recent::remap(state, source, destination);
     if folder { crate::project_panel::favorites::remap_folder(state, source, destination); }
     let moved = |path: &Path| replacement(path, source, destination);
     let old_relative = state.rel_path(source);

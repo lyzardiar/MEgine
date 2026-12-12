@@ -1,5 +1,6 @@
 //! Editor scene paths and the shared RON snapshot open/save workflow.
 
+pub(crate) mod open_recent;
 pub(crate) mod save_as;
 
 #[cfg(test)]
@@ -136,6 +137,10 @@ impl EditorState {
         if crate::state::audio::importer::guard(self, crate::state::audio::importer::Deferred::Scene(path.to_owned())) { return Ok(()); }
         let path = self.absolute_scene_path(path);
         let bytes = std::fs::read(&path).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
+        self.restore_document(app, path, bytes)
+    }
+
+    fn restore_document(&mut self, app: &mut App, path: PathBuf, bytes: Vec<u8>) -> Result<(), String> {
         let load = if is_binary_scene(&path) { load_scene_bin_bytes_with_diagnostics } else { load_scene_ron_bytes_with_diagnostics };
         let (mut scene, diagnostics) = load(&path, &bytes).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
         let revision = blake3::hash(&bytes);
@@ -188,6 +193,7 @@ impl EditorState {
         app.tick_edit_only();
         crate::physics_2d::report_diagnostics(self, app);
         crate::inspector_components::physics_3d::report_diagnostics(self, app);
+        open_recent::remember(self);
         self.log("INFO", format!("Opened scene '{}'", self.rel_path(&path)));
         Ok(())
     }
@@ -431,6 +437,7 @@ impl EditorState {
                 self.scene_dirty = false;
                 crate::inspector_particle_2d::set_limit_save_point(self, limit_save_point);
                 self.refresh_assets();
+                open_recent::remember(self);
                 self.log("INFO", format!("Saved scene -> {relative}"));
                 if self.camera_follow.polygon.is_some() { self.log("INFO", "Saved applied bounds only"); }
                 true

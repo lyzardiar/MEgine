@@ -242,6 +242,7 @@ fn moving_the_open_scene_keeps_its_disk_revision_and_detects_later_edits() {
     assert_eq!(state.active_scene_path, Some(path.clone()));
     assert_eq!(state.opened_scene_title, Some((path.clone(), title)));
     assert_eq!(state.scene_disk_revision, Some((path.clone(), revision)));
+    assert_eq!(state.recent_scenes.paths, vec![path.clone()]);
     state.spawn_gameobject("empty", None, &mut app);
     let mut external = fs::read(&path).unwrap();
     external.extend_from_slice(b" // External change");

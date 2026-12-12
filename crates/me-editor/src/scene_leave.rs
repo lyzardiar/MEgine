@@ -19,6 +19,7 @@ mod tests;
 pub(crate) enum Action {
     New,
     New2d,
+    OpenProjectScene(PathBuf),
     Open(PathBuf),
     PhysicsSample,
     Startup(PathBuf),
@@ -68,7 +69,7 @@ pub(crate) fn request(action: Action, state: &mut EditorState, app: &mut App, re
 
 fn request_with_choices(action: Action, choices: LeaveChoices, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
     // Repeated OS close requests must never replace the decision currently on screen.
-    if blocking(state) || state.active_modal == ActiveModal::SceneSaveAs { return; }
+    if blocking(state) || matches!(state.active_modal, ActiveModal::SceneOpen | ActiveModal::SceneSaveAs) { return; }
     let leaving_workspace = matches!(action, Action::Project(_) | Action::Exit);
     if leaving_workspace {
         state.input_actions.suspend_capture();
@@ -117,6 +118,7 @@ fn proceed(action: Action, state: &mut EditorState, app: &mut App, renderer: Opt
     match action {
         Action::New => state.reset_default_scene(app),
         Action::New2d => state.new_2d_scene(app),
+        Action::OpenProjectScene(path) => crate::scene_document::open_recent::load(state, app, renderer, &path),
         Action::Open(path) => state.load_mscene_path_into_viewport(&path, app, renderer),
         Action::PhysicsSample => crate::physics_2d::open_sample(state, app),
         Action::Startup(path) => crate::build_scenes::play_startup(state, app, &path),
@@ -254,7 +256,7 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
     let destination = match &pending.action {
         Action::New => "creating a new scene".into(),
         Action::New2d => "creating a new 2D scene".into(),
-        Action::Open(path) => format!("opening {}", path.file_name().unwrap_or_default().to_string_lossy()),
+        Action::OpenProjectScene(path) | Action::Open(path) => format!("opening {}", path.file_name().unwrap_or_default().to_string_lossy()),
         Action::PhysicsSample => "opening the Physics 2D sample".into(),
         Action::Startup(_) => "playing the startup scene".into(),
         Action::Project(root) => format!("opening project {}", root.display()),

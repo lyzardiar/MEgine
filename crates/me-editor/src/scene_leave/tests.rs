@@ -400,3 +400,102 @@ fn deleted_binary_save_as_preserves_format_and_never_recreates_old_path() {
     assert!(editor.state.is_playing && editor.state.scene_save_as.is_none());
     assert_eq!(editor.state.active_scene_path.as_ref(), Some(&path));
 }
+
+#[test]
+fn open_scene_filters_current_project_and_keeps_dirty_scene_and_history_on_cancel_or_failure() {
+    use crate::scene_document::open_recent;
+    use winit::event::Ime;
+    let mut editor = Editor::dirty();
+    open_recent::enable_history(&mut editor.state);
+    let folder = editor.state.assets_root.join("scenes");
+    let path = folder.join("森林.mscene.ron");
+    me_scene::save_scene_ron(&path, &crate::canvas_ops::new_2d_template()).unwrap();
+    let broken = folder.join("Broken.mscene.ron");
+    fs::write(&broken, b"bad scene").unwrap();
+    editor.state.game_window_focus(&mut editor.app, true);
+    editor.state.refresh_assets();
+    let previous = (editor.state.selected, editor.history());
+    editor.state.mixer.asset.scene_load_policy = me_project::audio_mixer::SceneLoadMixerPolicy::KeepCurrentSnapshot;
+    editor.key(KeyCode::KeyO, ModifiersState::CONTROL);
+    assert_eq!(editor.state.active_modal, ActiveModal::SceneOpen);
+    editor.state.sync_replay_ime(&mut editor.app);
+    editor.state.route_native_ime(&mut editor.app, Ime::Commit("scenes/森林".into()));
+    editor.click("SceneOpenRow0");
+    assert_eq!(editor.state.active_modal, ActiveModal::SceneLeave);
+    editor.click("SceneLeaveCancel");
+    assert!(editor.state.recent_scenes.paths.is_empty());
+    editor.action("OpenSceneBtn");
+    editor.input.handle_ime_commit("broken", &mut editor.state);
+    editor.key(KeyCode::Enter, ModifiersState::empty());
+    editor.action("SceneLeaveDiscard");
+    assert!(editor.state.scene_dirty && editor.state.recent_scenes.paths.is_empty());
+    assert_eq!((editor.state.selected, editor.history()), previous);
+    editor.action("OpenSceneBtn");
+    editor.input.handle_ime_commit(r"scenes\森林", &mut editor.state);
+    editor.click("SceneOpenConfirm");
+    editor.action("SceneLeaveDiscard");
+    assert_eq!(editor.state.active_scene_path.as_ref(), Some(&path));
+    assert_eq!(editor.state.recent_scenes.paths, vec![path.clone()]);
+    assert!(editor.state.mixer.dirty());
+    editor.state.spawn_gameobject("empty", None, &mut editor.app);
+    editor.action("SaveSceneAsBtn");
+    editor.input.handle_ime_commit("Other", &mut editor.state);
+    editor.action("SceneSaveAsCreate");
+    let other = folder.join("Other.mscene.ron");
+    assert_eq!(editor.state.recent_scenes.paths, vec![other.clone(), path.clone()]);
+    let mut reopened = EditorState::for_project(editor.state.project_root.clone(), editor.state.assets_root.clone());
+    open_recent::enable_history(&mut reopened);
+    assert_eq!(reopened.recent_scenes.paths, vec![other.clone(), path.clone()]);
+    editor.state.open_menu = crate::state::OpenMenu::File;
+    editor.click("OpenRecentBtn");
+    editor.key(KeyCode::ArrowDown, ModifiersState::empty());
+    editor.key(KeyCode::Enter, ModifiersState::empty());
+    assert_eq!(editor.state.active_scene_path.as_ref(), Some(&path));
+    assert_eq!(editor.state.recent_scenes.paths, vec![path, other]);
+}
+
+#[test]
+fn open_scene_rechecks_the_file_after_leave_and_skips_external_outputs_and_deleted_recents() {
+    let mut editor = Editor::dirty();
+    let path = editor.state.assets_root.join("scenes/Next.mscene.bin");
+    me_scene::format::save_scene_bin(&path, &crate::canvas_ops::new_2d_template()).unwrap();
+    editor.state.refresh_assets();
+    editor.action("OpenSceneBtn");
+    editor.click("SceneOpenRow0");
+    fs::remove_file(&path).unwrap();
+    editor.action("SceneLeaveDiscard");
+    assert!(editor.state.scene_dirty && editor.state.recent_scenes.paths.is_empty());
+    let external = editor.state.project_root.join("Export.mscene.ron");
+    editor.state.active_scene_path = Some(external.clone());
+    assert!(editor.state.try_save_current_scene(&mut editor.app));
+    assert!(external.is_file() && editor.state.recent_scenes.paths.is_empty());
+    editor.state.active_scene_path = None;
+    assert!(editor.state.try_save_current_scene(&mut editor.app));
+    let local = editor.state.active_scene_path.clone().unwrap();
+    assert_eq!(editor.state.recent_scenes.paths, vec![local.clone()]);
+    editor.action("OpenRecentBtn");
+    fs::remove_file(&local).unwrap();
+    editor.click("SceneOpenRow0");
+    assert_eq!(editor.state.active_modal, ActiveModal::SceneOpen);
+    editor.key(KeyCode::Escape, ModifiersState::empty());
+    assert_eq!(editor.state.active_scene_path, Some(local));
+}
+
+#[test]
+fn open_during_play_keeps_the_running_world_until_the_scene_choice_is_confirmed() {
+    let mut editor = Editor::dirty();
+    let path = editor.state.assets_root.join("scenes/Target.mscene.ron");
+    me_scene::save_scene_ron(&path, &crate::canvas_ops::new_2d_template()).unwrap();
+    editor.state.refresh_assets();
+    editor.state.enter_play_mode(&mut editor.app);
+    editor.action("OpenSceneBtn");
+    editor.action("SceneOpenConfirm");
+    editor.action("SceneLeaveCancel");
+    assert!(editor.state.is_playing && editor.state.recent_scenes.paths.is_empty());
+    editor.action("OpenSceneBtn");
+    editor.action("SceneOpenConfirm");
+    editor.action("SceneLeaveDiscard");
+    assert!(!editor.state.is_playing && !editor.state.scene_dirty);
+    assert_eq!(editor.state.active_scene_path, Some(path.clone()));
+    assert_eq!(editor.state.recent_scenes.paths, vec![path]);
+}

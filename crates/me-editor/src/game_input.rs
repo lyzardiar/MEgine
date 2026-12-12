@@ -566,6 +566,9 @@ impl crate::NativeEditorRunner {
             let request = self.app.world.resource::<CanvasRuntime>().nav_ime_request(&self.app.world);
             let cursor = [self.cursor_phys.0 as f32, self.cursor_phys.1 as f32];
             let editor_anchor = self.last_tree.as_ref().and_then(|tree| {
+                if self.editor_state.active_modal == crate::state::ActiveModal::SceneOpen {
+                    return crate::workspace::find_rect(tree, "SceneOpenSearch").map(|r| [r.x, r.y, r.width, r.height]);
+                }
                 if self.editor_state.active_modal == crate::state::ActiveModal::SceneSaveAs {
                     return crate::workspace::find_rect(tree, "SceneSaveAsName::caret").map(|r| [r.x, r.y, r.width, r.height]);
                 }

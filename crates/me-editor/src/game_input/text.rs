@@ -11,6 +11,7 @@ use winit::window::Window;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum TextOwner {
+    SceneOpen,
     SceneSaveAs,
     ComponentSearch,
     SpriteSearch(Entity),
@@ -78,6 +79,7 @@ impl super::GameInput {
 impl EditorState {
     fn text_owner(&self, app: &App, request: CanvasImeRequest) -> Option<TextOwner> {
         if crate::scene_leave::blocking(self) || self.game_input.text.window_focused != Some(true) { return None; }
+        if self.active_modal == crate::state::ActiveModal::SceneOpen { return Some(TextOwner::SceneOpen); }
         if self.active_modal == crate::state::ActiveModal::SceneSaveAs { return Some(TextOwner::SceneSaveAs); }
         if self.external_projects.routed() { return self.external_projects.ime_active().then_some(TextOwner::ExternalPath); }
         if self.game_captured() {
@@ -133,7 +135,7 @@ impl EditorState {
                     Ime::Enabled => unreachable!(),
                 }
             }
-            Some(TextOwner::SceneSaveAs) => match event {
+            Some(TextOwner::SceneOpen | TextOwner::SceneSaveAs) => match event {
                 Ime::Preedit(text, cursor) => {
                     if let Some(draft) = &mut self.scene_save_as { draft.preedit_cursor = cursor; }
                     self.ime_preedit = text;
@@ -195,8 +197,8 @@ impl EditorState {
         }
         let physical = match owner {
             Some(TextOwner::Game(_)) => request.cursor_area_px,
-            Some(TextOwner::SceneSaveAs | TextOwner::ComponentSearch | TextOwner::Editor(_) | TextOwner::FontPanel(_) | TextOwner::ExternalPath | TextOwner::SpriteSearch(_)) if editor_anchor.is_some() => editor_anchor,
-            Some(TextOwner::SceneSaveAs | TextOwner::ComponentSearch | TextOwner::Editor(_) | TextOwner::FontPanel(_) | TextOwner::ExternalPath | TextOwner::SpriteSearch(_)) if changed => Some([cursor[0], cursor[1], 0.0, 0.0]),
+            Some(TextOwner::SceneOpen | TextOwner::SceneSaveAs | TextOwner::ComponentSearch | TextOwner::Editor(_) | TextOwner::FontPanel(_) | TextOwner::ExternalPath | TextOwner::SpriteSearch(_)) if editor_anchor.is_some() => editor_anchor,
+            Some(TextOwner::SceneOpen | TextOwner::SceneSaveAs | TextOwner::ComponentSearch | TextOwner::Editor(_) | TextOwner::FontPanel(_) | TextOwner::ExternalPath | TextOwner::SpriteSearch(_)) if changed => Some([cursor[0], cursor[1], 0.0, 0.0]),
             _ => return,
         };
         let caret = physical.map(|area| logical_candidate_area(area, window.scale_factor()));

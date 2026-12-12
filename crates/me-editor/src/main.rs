@@ -419,6 +419,7 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         config.present_mode = present_mode;
         surface.configure(&gpu.device, &config);
         let mut compositor = EditorCompositor::new(Arc::clone(&gpu), format);
+        scene_document::open_recent::enable_history(&mut self.editor_state);
         if let Some(path) = self.startup_scene.take() {
             if let Err(err) = self.editor_state.try_load_mscene_path_into_viewport(&path, &mut self.app, Some(&mut compositor.scene_renderer)) {
                 if self.startup_reporter.requested() {

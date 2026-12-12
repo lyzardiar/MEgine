@@ -421,6 +421,30 @@ mod tests {
     }
 
     #[test]
+    fn scene_file_shortcuts_release_capture_and_keep_project_input_actions() {
+        run("input_actions_scene_files", |project| {
+            let mut editor = Editor::new(project)?;
+            dirty_input_dock(&mut editor)?;
+            let original = fs::read(&editor.path).map_err(|error| error.to_string())?;
+            editor.key(KeyCode::KeyS, ModifiersState::CONTROL | ModifiersState::SHIFT);
+            require(editor.state.active_modal == ActiveModal::SceneSaveAs && !editor.state.input_actions.panel.borrow().is_listening(),
+                "scene shortcut failed to release Input Actions capture")?;
+            editor.insert("LocalScene");
+            editor.key(KeyCode::Enter, ModifiersState::empty());
+            let path = project.join("assets/Another.mscene.ron");
+            me_scene::save_scene_ron(&path, &crate::canvas_ops::new_2d_template()).map_err(|error| error.to_string())?;
+            editor.state.refresh_assets();
+            editor.key(KeyCode::KeyO, ModifiersState::CONTROL);
+            editor.insert("Another");
+            editor.key(KeyCode::Enter, ModifiersState::empty());
+            require(editor.state.active_scene_path == Some(path) && editor.state.input_actions.panel.borrow().is_dirty(),
+                "scene switch discarded the shared Input Actions draft")?;
+            require(fs::read(&editor.path).map_err(|error| error.to_string())? == original, "scene shortcut saved Input Actions")?;
+            Ok("Scene file shortcuts preserve Input Actions PASS".into())
+        });
+    }
+
+    #[test]
     fn workspace_leave_preserves_input_actions_on_conflict_and_later_cancel() {
         use crate::scene_leave::{self, Action};
         use crate::state::WindowAction;

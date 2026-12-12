@@ -406,6 +406,7 @@ fn poll_effect(state: &mut EditorState, window: Option<&Window>) -> Option<nativ
 
 pub(crate) fn poll_window(runner: &mut crate::NativeEditorRunner) {
     let Some(mut next) = poll_effect(&mut runner.editor_state, runner.window.as_deref()) else { return; };
+    crate::scene_document::open_recent::enable_history(&mut next.state);
     next.state.gpu_label = runner.editor_state.gpu_label.clone();
     if let (Some(gpu), Some(config)) = (&runner.gpu, &runner.config) {
         let mut compositor = crate::compositor::EditorCompositor::new(Arc::clone(gpu), config.format);

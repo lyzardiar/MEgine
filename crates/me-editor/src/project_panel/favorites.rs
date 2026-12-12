@@ -117,24 +117,29 @@ impl Bookmarks {
 
     fn save(&self, root: &Path) -> Result<(), Box<dyn std::error::Error>> {
         if self.load_failed { return Err(io::Error::other("Project favorites could not be read").into()); }
-        let library = root.join("Library");
-        let _root = pin_plain_directory(root)?;
-        match fs::create_dir(&library) {
-            Ok(()) => {}
-            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-            Err(error) => return Err(error.into()),
-        }
-        let _library = pin_plain_directory(&library)?;
-        let path = library.join(FILE);
-        match fs::symlink_metadata(&path) {
-            Ok(meta) if !meta.is_file() || is_reparse_or_symlink(&meta) => return Err(io::Error::other("Invalid project favorites file").into()),
-            Ok(_) => {}
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error.into()),
-        }
-        me_project::atomic_ron(&path, self, true)?;
-        Ok(())
+        save_setting(root, FILE, self)
     }
+}
+
+pub(crate) fn save_setting(root: &Path, file: &str, value: &impl Serialize) -> Result<(), Box<dyn std::error::Error>> {
+    if file != FILE && file != "RecentScenes.ron" { return Err(io::Error::other("Invalid settings file").into()); }
+    let library = root.join("Library");
+    let _root = pin_plain_directory(root)?;
+    match fs::create_dir(&library) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error.into()),
+    }
+    let _library = pin_plain_directory(&library)?;
+    let path = library.join(file);
+    match fs::symlink_metadata(&path) {
+        Ok(meta) if !meta.is_file() || is_reparse_or_symlink(&meta) => return Err(io::Error::other("Invalid project settings file").into()),
+        Ok(_) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    me_project::atomic_ron(&path, value, true)?;
+    Ok(())
 }
 
 fn favorite_label(favorite: AssetFavorite) -> &'static str {
