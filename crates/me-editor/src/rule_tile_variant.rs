@@ -100,6 +100,8 @@ fn selected(state: &EditorState) -> Option<(&Path, AssetGuid)> {
 
 fn draft(state: &EditorState) -> Option<&Draft> { state.rule_tile.variant.drafts.get(&selected(state)?.1) }
 
+pub(crate) fn selected_dirty(state: &EditorState) -> bool { draft(state).is_some_and(Draft::dirty) }
+
 fn draft_mut(state: &mut EditorState) -> Option<&mut Draft> {
     let guid = selected(state)?.1;
     state.rule_tile.variant.drafts.get_mut(&guid)

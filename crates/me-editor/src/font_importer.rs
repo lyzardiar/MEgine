@@ -55,6 +55,10 @@ impl FontImporter {
     }
 
     fn dirty(&self) -> bool { self.draft.as_ref().is_some_and(|draft| draft.face != draft.saved) }
+
+    pub(crate) fn dirty_under(&self, target: &Path) -> bool {
+        self.dirty() && self.draft.as_ref().is_some_and(|draft| draft.path.starts_with(target))
+    }
 }
 
 fn issue(code: &'static str, message: impl Into<String>) -> FontIssue { FontIssue { code, message: message.into() } }

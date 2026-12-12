@@ -23,7 +23,7 @@ pub(crate) struct EditorKeyInput<'a> {
 }
 
 pub fn push_text(state: &mut EditorState, s: &str) {
-    if crate::scene_leave::blocking(state) { return; }
+    if crate::modal_windows::blocks_workspace(state) { return; }
     if crate::inspector_2d::sprite_browser::insert(state, s) { return; }
     if crate::external_project_ui::text(state, s) { return; }
     if crate::inspector_2d::adaptive::text(state, s) { return; }
@@ -90,12 +90,16 @@ impl EditorInputController {
     }
 
     pub(crate) fn route_key(&mut self, input: EditorKeyInput<'_>, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
-        if crate::scene_leave::blocking(state) {
+        if crate::modal_windows::blocks_workspace(state) {
             self.cancel_sprite_asset_drag(state);
             self.move_axes = [0.0; 3];
             self.space_held = false;
             if !input.pressed && let Some(code) = input.code { self.editor_shortcut_keys.remove(&code); }
-            crate::scene_leave::key(input, self.modifiers, state, app, renderer);
+            if state.active_modal == ActiveModal::AssetDelete {
+                if input.pressed && input.code == Some(KeyCode::Escape) { crate::asset_db::trash::cancel(state); }
+            } else {
+                crate::scene_leave::key(input, self.modifiers, state, app, renderer);
+            }
             return;
         }
         if crate::external_project_ui::key(input, self.modifiers, state, app) { return; }
@@ -554,7 +558,7 @@ impl EditorInputController {
                 } else if state.focus_panel == FocusPanel::Animator {
                     let _ = crate::tool_actions::handle_tool_command("AnimDelStateBtn", state, app);
                 } else if in_project {
-                    state.delete_selected_asset();
+                    if !repeat && self.active_drag.is_none() { state.delete_selected_asset(); }
                 } else if let Some(entity) = state.selected.filter(|&entity| crate::inspector_panel::prefab::prefab_ops::child_locked(app, entity)) {
                     crate::inspector_panel::prefab::prefab_ops::topology_feedback(state, entity);
                 } else {

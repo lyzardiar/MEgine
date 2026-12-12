@@ -318,6 +318,11 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
     true
 }
 
+pub(crate) fn dirty_under(state: &EditorState, target: &Path) -> bool {
+    let inspector = state.localization_authoring.table.borrow();
+    inspector.path.starts_with(target) && inspector.draft.as_ref().is_some_and(|draft| draft.author != draft.applied)
+}
+
 pub(crate) fn guard_dynamic(id: &str, double: bool, state: &mut EditorState) -> bool {
     if !active(state) || !state.localization_authoring.table.get_mut().draft.as_ref().is_some_and(|draft| draft.author != draft.applied) { return false; }
     let asset = crate::canvas_ops::project_drag_asset(state, id).map(|asset| asset.path).or_else(|| {

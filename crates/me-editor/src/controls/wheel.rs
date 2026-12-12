@@ -9,7 +9,7 @@ use winit::event::MouseScrollDelta;
 
 impl EditorInputController {
     pub fn handle_wheel(&mut self, delta: MouseScrollDelta, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
-        if crate::scene_leave::blocking(state) { return; }
+        if crate::modal_windows::blocks_workspace(state) { return; }
         if state.project_split.dragging() { return; }
         if crate::external_project_ui::wheel(delta, tree, self.cursor_px, state) { return; }
         if state.ik2d_drag.is_some() || crate::physics_2d::joints_gizmo::active(state) || crate::state::audio::overlay::gizmos::captured(state) { return; }

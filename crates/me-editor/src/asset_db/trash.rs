@@ -1,0 +1,214 @@
+//! Project deletion is separate from the scene undo stack. Only the explicit
+//! Move button authorizes a filesystem change. Recovery survives an editor restart.
+
+mod storage;
+#[cfg(test)]
+mod tests;
+
+use crate::state::{ActiveModal, EditorState, FocusedInput};
+use crate::theme_ext::pk;
+use me_app::App;
+use me_ui::{UiNodeId, UiTree};
+use std::path::{Path, PathBuf};
+
+pub(crate) struct PendingDelete {
+    path: PathBuf,
+    before: storage::Snapshot,
+}
+
+fn blocked(state: &EditorState, target: &Path) -> Option<&'static str> {
+    if state.is_playing || state.is_paused || state.script_debug.paused.is_some() {
+        return Some("Exit Play Mode before deleting assets");
+    }
+    if state.project_sprite_slice != 0 {
+        return Some("Select the source texture or edit slices in the Sprite Editor");
+    }
+    if state
+        .active_scene_path
+        .as_ref()
+        .is_some_and(|scene| scene.ancestors().any(|path| me_project::same_absolute_path(path, target)))
+    {
+        return Some("Open another scene before deleting the active scene or its folder");
+    }
+    if state
+        .sprite_import
+        .as_ref()
+        .is_some_and(|d| d.path().starts_with(target) && d.dirty())
+        || state
+            .sprite_atlas
+            .as_ref()
+            .is_some_and(|d| d.path().starts_with(target) && (d.dirty() || d.packing()))
+        || state
+            .audio
+            .draft
+            .as_ref()
+            .is_some_and(|d| d.path.starts_with(target) && d.dirty())
+        || state.font_import.dirty_under(target)
+        || crate::localization_table_ui::dirty_under(state, target)
+        || crate::inspector_panel::tile_inspector_actions::draft(state).is_some_and(|d| d.dirty())
+        || crate::rule_tile_actions::draft(state).is_some_and(|d| d.dirty())
+        || crate::rule_tile_variant::selected_dirty(state)
+        || state
+            .anim2d
+            .active
+            .as_ref()
+            .is_some_and(|r| state.project_root.join(&r.path).starts_with(target) && state.anim2d.dirty())
+        || state.animator2d.active.as_ref().is_some_and(|r| {
+            state.project_root.join(&r.path).starts_with(target) && crate::inspector_anim2d::controller_dirty(state)
+        })
+    {
+        return Some("Finish editing or packing this asset before deleting it");
+    }
+    None
+}
+
+impl EditorState {
+    /// Menu and keyboard share this request. No filesystem writes until confirmation.
+    pub fn delete_selected_asset(&mut self) {
+        if self.active_modal != ActiveModal::None {
+            return;
+        }
+        let Some(path) = self.selected_asset.clone() else { return };
+        if let Some(reason) = blocked(self, &path) {
+            self.log("WARN", reason);
+            return;
+        }
+        match storage::inspect(self, &path) {
+            Ok(before) => {
+                self.project_split.cancel();
+                self.close_menus();
+                self.pending_asset_delete = Some(PendingDelete { path, before });
+                self.active_modal = ActiveModal::AssetDelete;
+            }
+            Err(e) => self.log("WARN", format!("Cannot delete '{}': {e}", self.asset_rel(&path))),
+        }
+    }
+}
+
+pub(crate) fn cancel(state: &mut EditorState) {
+    if state.active_modal != ActiveModal::AssetDelete {
+        return;
+    }
+    state.pending_asset_delete = None;
+    state.active_modal = ActiveModal::None;
+}
+
+pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if state.active_modal != ActiveModal::AssetDelete {
+        return false;
+    }
+    match name {
+        "AssetDeleteConfirm" => confirm(state, app),
+        "AssetDeleteCancel" | "CloseModalBtn" | "ModalBackdrop" => cancel(state),
+        _ => {}
+    }
+    true
+}
+
+fn confirm(state: &mut EditorState, app: &mut App) {
+    state.active_modal = ActiveModal::None;
+    let Some(PendingDelete { path, before }) = state.pending_asset_delete.take() else {
+        return;
+    };
+    if state.selected_asset.as_ref() != Some(&path) {
+        state.log("WARN", "Selection changed. Delete cancelled.");
+        return;
+    }
+    if let Some(reason) = blocked(state, &path) {
+        state.log("WARN", reason);
+        return;
+    }
+    let location = match storage::store(state, &path, &before) {
+        Ok(location) => location,
+        Err(e) => {
+            state.log(
+                "ERR",
+                format!("Could not move '{}' to Project Trash: {e}", state.asset_rel(&path)),
+            );
+            return;
+        }
+    };
+    state.selected_asset = None;
+    state.project_sprite_slice = 0;
+    state.expanded_dirs.retain(|dir| !dir.starts_with(&path));
+    if state.rename_asset_path.as_ref().is_some_and(|p| p.starts_with(&path)) {
+        state.rename_asset_path = None;
+        state.focused_input = FocusedInput::None;
+    }
+    if state.current_dir.starts_with(&path) {
+        state.open_folder(path.parent().unwrap().to_owned());
+    }
+    if state.audio.draft.as_ref().is_some_and(|draft| draft.path.starts_with(&path)) {
+        crate::state::audio::importer::invalidate_preview(state, app);
+        state.audio.draft = None;
+    }
+    refresh(state, app, &path);
+    state.log(
+        "INFO",
+        format!(
+            "Moved '{}' to {}. Use Assets > Restore Last Deleted Asset.",
+            state.asset_rel(&path),
+            location.display()
+        ),
+    );
+}
+
+fn refresh(state: &mut EditorState, app: &mut App, path: &Path) {
+    state.refresh_assets();
+    if state.audio.indexed_paths.is_some() || crate::state::audio::is_audio(path) {
+        crate::state::audio::input::index_project(state, app);
+    }
+    state.font_watcher.request();
+}
+
+pub(crate) fn restore(state: &mut EditorState, app: &mut App) {
+    if state.active_modal != ActiveModal::None || state.is_playing || state.is_paused || state.script_debug.paused.is_some() {
+        return;
+    }
+    state.close_menus();
+    match storage::restore(state) {
+        Ok(path) => {
+            refresh(state, app, &path);
+            state.log("INFO", format!("Restored '{}'", state.asset_rel(&path)));
+        }
+        Err(e) => state.log("WARN", format!("Restore failed: {e}. Check Library/ProjectTrash.")),
+    }
+}
+
+pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32) {
+    let Some(request) = &state.pending_asset_delete else { return };
+    let width = width - 32.0;
+    let warning = if request.before.folder {
+        "Move this folder, all its contents and their metadata to Project Trash?"
+    } else {
+        "Move this asset and its metadata to Project Trash?"
+    };
+    let note =
+        "References may break. Use Assets > Restore Last Deleted Asset to recover it. Clearing Library removes this backup.";
+    let body = tree.spawn(
+        "AssetDeleteBody",
+        me_ui::WidgetKind::Panel,
+        me_ui::UiStyle {
+            width: Some(width + 32.0),
+            direction: me_ui::FlexDir::Column,
+            pad: Some([14.0, 12.0, 14.0, 12.0]),
+            gap: 4.0,
+            ..Default::default()
+        },
+    );
+    let actions = crate::kit::row(tree, "AssetDeleteActions", 32.0, 12.0, [0.0, 0.0]);
+    crate::inspector_2d::action(tree, state, actions, "AssetDeleteCancel", "Cancel");
+    crate::inspector_2d::action(tree, state, actions, "AssetDeleteConfirm", "Move to Trash");
+    crate::canvas_binding_ui::wrapped_label(tree, body, "AssetDeleteWarning", warning, pk::HI, width);
+    crate::canvas_binding_ui::wrapped_label(tree, body, "AssetDeleteRecovery", note, pk::WARN, width);
+    tree.add_child(body, actions);
+    crate::canvas_binding_ui::wrapped_label(
+        tree,
+        body,
+        "AssetDeletePath",
+        &state.asset_rel(&request.path),
+        pk::TEXT,
+        width,
+    );
+    tree.add_child(parent, body);
+}

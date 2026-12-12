@@ -133,8 +133,8 @@ pub fn handle_unity_command(
     app: &mut App,
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
-    if scene_leave::blocking(state) {
-        scene_leave::command(name, state, app, renderer);
+    if crate::modal_windows::blocks_workspace(state) {
+        crate::modal_windows::confirm_command(name, state, app, renderer);
         return true;
     }
     if crate::external_project_ui::command(name, state, app) { return true; }
@@ -359,6 +359,7 @@ pub fn handle_unity_command(
         "AssetCreate_Timeline" => state.create_asset_file("timeline"),
         "AssetDupBtn" => state.duplicate_selected_asset(),
         "AssetDelBtn" => state.delete_selected_asset(),
+        "AssetRestoreBtn" => crate::asset_db::trash::restore(state, app),
         "AssetRenameBtn" => state.begin_rename_selected_asset(),
         "AssetCopyPathBtn" => state.copy_selected_asset_path(),
         "AssetReimportBtn" => {

@@ -15,6 +15,8 @@ use me_scene::prefab_variant::{PREFAB_VARIANT_SCHEMA_VERSION, PrefabVariantDocum
 use std::cell::Ref;
 use std::path::{Path, PathBuf};
 
+pub(crate) mod trash;
+
 pub(crate) struct ProjectSpriteSource {
     pub index: usize,
     pub guid: AssetGuid,
@@ -431,29 +433,6 @@ impl EditorState {
                 return;
             }
             idx += 1;
-        }
-    }
-
-    pub fn delete_selected_asset(&mut self) {
-        let Some(target) = self.selected_asset.clone() else { return };
-        if target == self.assets_root || !target.starts_with(&self.assets_root) {
-            self.log("WARN", "Cannot delete asset root directory");
-            return;
-        }
-        let res = if target.is_dir() {
-            std::fs::remove_dir_all(&target)
-        } else {
-            std::fs::remove_file(&target)
-        };
-        match res {
-            Ok(()) => {
-                let meta = PathBuf::from(format!("{}.meta", target.display()));
-                let _ = std::fs::remove_file(meta);
-                self.selected_asset = None;
-                self.refresh_assets();
-                self.log("INFO", format!("Deleted asset '{}'", self.asset_rel(&target)));
-            }
-            Err(e) => self.log("ERR", format!("Delete failed: {e}")),
         }
     }
 

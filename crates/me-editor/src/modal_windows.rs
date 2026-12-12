@@ -14,6 +14,17 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, Widg
 
 const MODAL_HDR_H: f32 = 38.0;
 
+/// Confirmation dialogs own pointer, keyboard and IME input until the user decides.
+pub(crate) fn blocks_workspace(state: &EditorState) -> bool {
+    state.active_modal == ActiveModal::AssetDelete || crate::scene_leave::blocking(state)
+}
+
+pub(crate) fn confirm_command(id: &str, state: &mut EditorState, app: &mut App, renderer: Option<&mut me_render::SceneRenderer>) {
+    if !crate::asset_db::trash::command(id, state, app) {
+        crate::scene_leave::command(id, state, app, renderer);
+    }
+}
+
 pub fn attach_active_modal(
     tree: &mut UiTree,
     root: UiNodeId,
@@ -42,6 +53,7 @@ pub fn attach_active_modal(
         ActiveModal::ProjectSettings => ("Project Settings", ic::SETTINGS, if state.settings_category == SettingsCategory::AudioMixer { 763.0 } else { 720.0 }, 470.0f32),
         ActiveModal::BuildSettings => ("Build Settings", ic::PACKAGE, 620.0f32, 540.0f32),
         ActiveModal::UndoHistory => ("Undo History", ic::HISTORY, 460.0f32, 430.0f32),
+        ActiveModal::AssetDelete => ("Move to Project Trash?", ic::TRASH_2, 490.0f32, 270.0f32),
         ActiveModal::SpriteDraftLeave => ("Unsaved Sprite Changes", ic::SETTINGS, 460.0f32, 260.0f32),
         ActiveModal::SceneLeave => (crate::scene_leave::title(state), ic::SAVE, 460.0f32, 260.0f32),
         ActiveModal::AudioMixerLeave => ("Unsaved Mixer Changes", ic::MUSIC, 460.0f32, 260.0f32),
@@ -89,6 +101,7 @@ pub fn attach_active_modal(
         ActiveModal::ProjectSettings => build_project_settings(tree, dlg, app, state, mw, body_h),
         ActiveModal::BuildSettings => build_build_settings(tree, dlg, state, mw, body_h),
         ActiveModal::UndoHistory => build_undo_history(tree, dlg, app, state, mw, body_h),
+        ActiveModal::AssetDelete => crate::asset_db::trash::build(tree, dlg, state, mw),
         ActiveModal::SpriteDraftLeave => crate::sprite_draft_leave::build(tree, dlg, state, mw),
         ActiveModal::SceneLeave => crate::scene_leave::build(tree, dlg, state, mw),
         ActiveModal::AudioMixerLeave => crate::audio_mixer_panel::leave_dialog(tree, dlg, state, mw),
