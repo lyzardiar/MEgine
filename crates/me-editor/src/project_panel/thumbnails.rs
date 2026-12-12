@@ -96,6 +96,7 @@ fn spawn(
 pub(crate) struct Renderer {
     pub(crate) revision: u64,
     paths: HashMap<u32, Source>,
+    ahead: Vec<Source>,
     occluders: [Vec<me_ui::UiRect>; 2],
     cache: cache::Cache,
     pipeline: Option<wgpu::RenderPipeline>,
@@ -111,6 +112,16 @@ impl Renderer {
 
     pub(crate) fn set_project_root(&mut self, root: &Path) {
         self.cache.set_project_root(root);
+    }
+
+    pub(crate) fn anticipate(&mut self, state: &super::EditorState) {
+        self.ahead.clear();
+        if self.paths.keys().all(|&id| id == INSPECTOR_PREVIEW) { return; }
+        super::rows::adjacent_assets(state, |entry| {
+            if !entry.is_dir && supports_image(&entry.path) {
+                self.ahead.push(Source { path: entry.path.clone(), crop: None });
+            }
+        });
     }
 
     pub(crate) fn collect(&mut self, tree: &UiTree, paint: &PaintOutput) {
@@ -177,6 +188,7 @@ impl Renderer {
             cells.iter().any(|cell| std::ptr::eq(cell.source, *selected)));
         let tiles = cells.chunk_by(|a,b| std::ptr::eq(a.source, b.source));
         self.cache.request_many(selected.into_iter().chain(tiles.map(|tile| tile[0].source)), capture);
+        if !capture { self.cache.prefetch(&self.ahead); }
         self.cache.trim();
         if self.atlas.as_ref().is_none_or(|atlas| atlas.layout != layout) {
             let pipeline = self.pipeline.get_or_insert_with(|| atlas::pipeline(gpu, format));

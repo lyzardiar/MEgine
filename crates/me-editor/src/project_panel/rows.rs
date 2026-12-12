@@ -36,6 +36,10 @@ struct Layout {
     asset_stride: f32,
     slice_stride: f32,
     top: f32,
+    first_visible: usize,
+    past_visible: usize,
+    previous_scroll: f32,
+    backward: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -86,6 +90,10 @@ impl Layout {
             asset_stride: crate::kit::ROW_H,
             slice_stride: crate::kit::ROW_H,
             top: 0.0,
+            first_visible: 0,
+            past_visible: 0,
+            previous_scroll: 0.0,
+            backward: false,
         }
     }
 
@@ -278,6 +286,12 @@ pub(super) fn build(
     }
 
     let first = layout.row_at((scroll - top).max(0.0), asset_stride, slice_stride);
+    if scroll != layout.previous_scroll {
+        layout.backward = scroll < layout.previous_scroll;
+        layout.previous_scroll = scroll;
+    }
+    layout.first_visible = first;
+    layout.past_visible = first;
     let visible_top = top + layout.row_top(first, asset_stride, slice_stride) - scroll;
     let visible = tree.spawn(
         "ProjectGrid::visible_rows",
@@ -353,6 +367,28 @@ pub(super) fn build(
             }
         };
         tree.add_child(visible, row);
+        layout.past_visible = row_index + 1;
+    }
+}
+
+/// Only look one grid row ahead, or four small list rows. Never expand a sheet here.
+pub(super) fn adjacent_assets(state: &EditorState, mut visit: impl FnMut(&DiskAssetEntry)) {
+    let cache = state.project_rows.0.borrow();
+    let Some(layout) = cache.as_ref() else { return };
+    if layout.folder != state.current_dir || layout.revision != state.asset_index_revision
+        || layout.first_visible == layout.past_visible { return; }
+    let items = layout.filtered.as_deref().unwrap_or(&state.disk_entries);
+    let rows = if layout.columns == 1 { 4 } else { 1 };
+    for delta in 0..rows {
+        let row = if layout.backward {
+            let Some(index) = layout.first_visible.checked_sub(1 + delta) else { break };
+            index
+        } else {
+            layout.past_visible + delta
+        };
+        if row >= layout.total_rows { break; }
+        let Row::Assets(first) = layout.row(row).0 else { break };
+        for entry in items.iter().skip(first).take(layout.columns.min(10)) { visit(entry); }
     }
 }
 

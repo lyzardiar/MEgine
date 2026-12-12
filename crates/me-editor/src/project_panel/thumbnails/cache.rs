@@ -238,6 +238,21 @@ impl Cache {
         }
     }
 
+    // Visible requests always go first. Retain jobs that are still immediately ahead and
+    // leave room for an abrupt reversal. Never recheck cached files until they are visible.
+    pub(super) fn prefetch(&mut self, sources: &[Source]) {
+        if sources.is_empty() { return; }
+        let mut waiting = Vec::new();
+        for source in sources {
+            if let Some((seen, _)) = self.pending.get_mut(&source.path) {
+                *seen = self.frame;
+            } else if !self.entries.contains_key(source) && self.pending.len() + waiting.len() < IN_FLIGHT - 2 {
+                waiting.push(source);
+            }
+        }
+        if !waiting.is_empty() { self.request_many(waiting.into_iter(), false); }
+    }
+
     fn accept(&mut self, reply: Reply, capture: bool) {
         let Reply { job, stamp } = reply;
         for part in job.parts {
