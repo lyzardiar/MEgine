@@ -11,6 +11,9 @@ use me_render::{
 };
 use me_ui::{UiRect, UiTree};
 
+mod batch_move;
+pub(crate) use batch_move::draw_2d as draw_batch_move_2d;
+
 #[derive(Clone, Debug)]
 pub struct GizmoDragState {
     pub(crate) owner: me_ecs::Entity,
@@ -33,6 +36,9 @@ pub struct GizmoDragState {
     local_anchor: Vec3,
     rotation_axis_in_parent: Vec3,
     scale_component: Option<usize>,
+    batch: Option<batch_move::BatchMove>,
+    batch_plane_per_pixel: Option<Vec2>,
+    start_cursor_y: f32,
 }
 
 pub fn scene_ray(state: &EditorState, cursor: [f32; 2], vp_rect: UiRect) -> me_ecs::spatial_bvh::Ray3 {
@@ -99,8 +105,15 @@ fn scale_component(parent: Mat3, inverse: Mat3, rotation: Quat, axis: Vec3) -> O
     })
 }
 
+pub(crate) fn block_multi_transform_tool(state: &mut EditorState) -> bool {
+    if !state.multi_selected() { return false; }
+    state.status_message = batch_move::ONLY_MOVE.into();
+    true
+}
+
 pub(crate) fn handles_visible(state: &EditorState, app: &App, entity: Entity) -> bool {
     state.gizmo_mode != GizmoMode::View && !state.rect_tool && state.tile_brush.mode().is_none()
+        && (!state.multi_selected() || state.gizmo_mode == GizmoMode::Translate && !state.is_playing && !state.is_paused)
         && !state.tools.frame_dbg.frozen(0)
         && !crate::inspector_components::physics_3d::joint_tool::tool_active(state)
         && !crate::polygon_vertices::is_editing(state, app, entity)
@@ -159,7 +172,11 @@ pub fn update_gizmo_hover(
     };
     let basis = state.gizmo_basis_rotation(app, e);
     let ray = scene_ray(state, cursor, vp_rect);
-    state.hovered_gizmo_axis = pick_scene_handle(state, ray, origin, basis);
+    state.hovered_gizmo_axis = if state.multi_selected() && state.scene_is_2d {
+        batch_move::pick_2d(state, origin, vp_rect, cursor).map(|(axis, _)| axis)
+    } else {
+        pick_scene_handle(state, ray, origin, basis)
+    };
 }
 
 /// Try to start a 3D Gizmo drag on left-click inside `scene_view`.
@@ -183,10 +200,22 @@ pub(crate) fn begin_gizmo_press(
     if !handles_visible(state, app, e) { return None; }
     let initial = app.world.get::<LocalTransform>(e).copied()?;
     let origin = gizmo_origin_for(state, app, e)?;
-    let basis_rot = state.gizmo_basis_rotation(app, e);
+    let batch_2d = state.multi_selected() && state.scene_is_2d;
+    let basis_rot = if batch_2d { Quat::IDENTITY } else { state.gizmo_basis_rotation(app, e) };
     let ray = scene_ray(state, cursor, vp_rect);
-    let axis = pick_scene_handle(state, ray, origin, basis_rot)?;
+    let (axis, batch_plane_per_pixel) = if batch_2d {
+        let (axis, scale) = batch_move::pick_2d(state, origin, vp_rect, cursor)?;
+        (axis, Some(scale))
+    } else {
+        (pick_scene_handle(state, ray, origin, basis_rot)?, None)
+    };
     state.hovered_gizmo_axis = None;
+    let batch = if state.multi_selected() {
+        match batch_move::BatchMove::start(state, app, vp_rect) {
+            Ok(batch) => Some(batch),
+            Err(reason) => return Some(Err(reason)),
+        }
+    } else { None };
     if !initial.rotation_quat().is_normalized() || !initial.scale_vec().is_finite() || !initial.translation_vec().is_finite() {
         return Some(Err("Correct the invalid Transform values in the Inspector first."));
     }
@@ -249,7 +278,40 @@ pub(crate) fn begin_gizmo_press(
         local_anchor,
         rotation_axis_in_parent,
         scale_component,
+        batch,
+        batch_plane_per_pixel,
+        start_cursor_y: cursor[1],
     }))
+}
+
+fn translate_delta(drag: &GizmoDragState, cursor: [f32; 2], force_snap: bool, state: &EditorState) -> Option<Vec3> {
+    if let Some(per_pixel) = drag.batch_plane_per_pixel {
+        let x = (cursor[0] - drag.start_cursor_x) * per_pixel.x;
+        let y = (drag.start_cursor_y - cursor[1]) * per_pixel.y;
+        return Some(Vec3::new(
+            if drag.axis == GizmoAxis::Y { 0.0 } else { state.snap_val(x, force_snap) },
+            if drag.axis == GizmoAxis::X { 0.0 } else { state.snap_val(y, force_snap) },
+            0.0,
+        ));
+    }
+    let ray = scene_ray(state, cursor, drag.vp_rect);
+    let axis_dir = (drag.basis_rot * drag.axis.unit()).normalize_or_zero();
+    let world_delta = if let Some(rotation) = drag.screen_plane {
+        let (Some(start), Some(hit)) = (drag.start_plane_hit, ray_plane_intersect(ray, drag.origin, rotation * Vec3::Z)) else { return None; };
+        let delta = rotation.conjugate() * (hit - start);
+        rotation * Vec3::new(state.snap_val(delta.x, force_snap), state.snap_val(delta.y, force_snap), 0.0)
+    } else if let Some(pn_local) = drag.axis.plane_normal() {
+        let pn = (drag.basis_rot * pn_local).normalize_or_zero();
+        let (Some(start_hit), Some(cur_hit)) = (drag.start_plane_hit, ray_plane_intersect(ray, drag.origin, pn)) else { return None; };
+        let delta = drag.basis_rot.conjugate() * (cur_hit - start_hit);
+        let snapped = Vec3::new(state.snap_val(delta.x, force_snap), state.snap_val(delta.y, force_snap), state.snap_val(delta.z, force_snap));
+        drag.basis_rot * (snapped * (Vec3::ONE - pn_local))
+    } else {
+        let (cur_param, _) = ray_line_closest(ray, drag.origin, axis_dir);
+        let delta = state.snap_val(cur_param - drag.start_param, force_snap);
+        axis_dir * delta
+    };
+    world_delta.is_finite().then_some(world_delta)
 }
 
 /// Apply live drag delta to the selected entity's `LocalTransform` (atomic Undo committed on release).
@@ -261,7 +323,7 @@ pub fn apply_gizmo_drag(
     app: &mut App,
 ) {
     let e = drag.owner;
-    if state.selected != Some(e) || !state.scene_pickable(e) { return; }
+    if drag.batch.is_some() || state.selected != Some(e) || !state.scene_pickable(e) { return; }
     let ray = scene_ray(state, cursor, drag.vp_rect);
     let axis_dir = (drag.basis_rot * drag.axis.unit()).normalize_or_zero();
     let mut tr = drag.initial;
@@ -269,21 +331,7 @@ pub fn apply_gizmo_drag(
     match drag.mode {
         GizmoMode::View => {}
         GizmoMode::Translate => {
-            let world_delta = if let Some(rotation) = drag.screen_plane {
-                let (Some(start), Some(hit)) = (drag.start_plane_hit, ray_plane_intersect(ray, drag.origin, rotation * Vec3::Z)) else { return; };
-                let delta = rotation.conjugate() * (hit - start);
-                rotation * Vec3::new(state.snap_val(delta.x, force_snap), state.snap_val(delta.y, force_snap), 0.0)
-            } else if let Some(pn_local) = drag.axis.plane_normal() {
-                let pn = (drag.basis_rot * pn_local).normalize_or_zero();
-                let (Some(start_hit), Some(cur_hit)) = (drag.start_plane_hit, ray_plane_intersect(ray, drag.origin, pn)) else { return };
-                let delta = drag.basis_rot.conjugate() * (cur_hit - start_hit);
-                let snapped = Vec3::new(state.snap_val(delta.x, force_snap), state.snap_val(delta.y, force_snap), state.snap_val(delta.z, force_snap));
-                drag.basis_rot * (snapped * (Vec3::ONE - pn_local))
-            } else {
-                let (cur_param, _) = ray_line_closest(ray, drag.origin, axis_dir);
-                let delta = state.snap_val(cur_param - drag.start_param, force_snap);
-                axis_dir * delta
-            };
+            let Some(world_delta) = translate_delta(drag, cursor, force_snap, state) else { return };
             // The visible center may be offset from the entity pivot, and the delta is in world space.
             let translation = Vec3::from_array(drag.initial.translation) + drag.world_to_parent * world_delta;
             if translation.is_finite() {
@@ -332,6 +380,14 @@ impl crate::controls::EditorInputController {
         let Some(ActiveDrag::Gizmo(drag)) = self.active_drag.as_mut() else { return false; };
         if !drag.current_target(state, app) {
             self.finish_gizmo_drag(state, app, false);
+        } else if state.script_debug.paused.is_none() && drag.batch.is_some() {
+            if let Some(delta) = translate_delta(drag, self.cursor_px, self.modifiers.control_key(), state)
+                && let Some(batch) = drag.batch.as_mut()
+                && !batch.preview(&mut app.world, delta)
+            {
+                self.finish_gizmo_drag(state, app, false);
+                state.status_message = "The selection cannot represent that move in its parent coordinate spaces.".into();
+            }
         } else if state.script_debug.paused.is_none() {
             apply_gizmo_drag(drag, self.cursor_px, self.modifiers.control_key(), state, app);
             if let Some(live) = app.world.get::<LocalTransform>(drag.owner) { drag.preview = *live; }
@@ -342,22 +398,30 @@ impl crate::controls::EditorInputController {
     pub(crate) fn update_gizmo_modifiers(&mut self, modifiers: winit::keyboard::ModifiersState, state: &mut EditorState, app: &mut App) {
         let changed = self.modifiers.control_key() != modifiers.control_key();
         self.modifiers = modifiers;
-        if changed && self.center_handle_dragging() { self.move_gizmo_to_cursor(state, app); }
+        if changed && self.updates_gizmo_at_release() { self.move_gizmo_to_cursor(state, app); }
     }
 
     pub(crate) fn center_handle_dragging(&self) -> bool {
         matches!(self.active_drag.as_ref(), Some(crate::controls::ActiveDrag::Gizmo(drag)) if drag.axis == GizmoAxis::All && !drag.started_in_2d)
     }
 
-    /// Commit only the object that started this drag. Never restore over an independent edit.
+    pub(crate) fn updates_gizmo_at_release(&self) -> bool {
+        self.center_handle_dragging() || matches!(self.active_drag.as_ref(), Some(crate::controls::ActiveDrag::Gizmo(drag)) if drag.batch.is_some())
+    }
+
+    /// Commit transforms owned by this drag and leave independently edited targets intact.
     pub(crate) fn finish_gizmo_drag(&mut self, state: &mut EditorState, app: &mut App, commit: bool) {
         use crate::controls::ActiveDrag;
-        let Some(ActiveDrag::Gizmo(drag)) = self.active_drag.as_ref() else { return; };
+        if !matches!(self.active_drag, Some(ActiveDrag::Gizmo(_))) { return; }
+        let Some(ActiveDrag::Gizmo(drag)) = self.active_drag.take() else { return; };
         let same_mode = drag.started_in_play == state.is_playing;
         let valid = drag.current_target(state, app) && state.script_debug.paused.is_none();
         let (owner, initial, preview) = (drag.owner, drag.initial, drag.preview);
-        self.active_drag = None;
         state.hovered_gizmo_axis = None;
+        if let Some(batch) = drag.batch {
+            batch.finish(state, app, commit && valid);
+            return;
+        }
         if !same_mode || initial == preview || app.world.get::<LocalTransform>(owner) != Some(&preview) { return; }
         if commit && valid {
             crate::controls_ctx::commit_transform_drag(state, app, initial, "gizmo_transform");
@@ -371,7 +435,10 @@ impl crate::controls::EditorInputController {
 
 impl GizmoDragState {
     fn current_target(&self, state: &EditorState, app: &App) -> bool {
-        self.started_in_play == state.is_playing && self.started_in_2d == state.scene_is_2d
+        if let Some(batch) = &self.batch {
+            return self.started_in_2d == state.scene_is_2d && batch.current(state, app, self.vp_rect);
+        }
+        !state.multi_selected() && self.started_in_play == state.is_playing && self.started_in_2d == state.scene_is_2d
             && state.selected == Some(self.owner) && state.scene_pickable(self.owner)
             && app.world.get::<LocalTransform>(self.owner) == Some(&self.preview)
             && drag_parent(&app.world, self.owner) == Some(self.parent_at_start)

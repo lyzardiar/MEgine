@@ -1,0 +1,202 @@
+use super::*;
+use crate::{controls::{ActiveDrag, EditorInputController}, keyboard::EditorKeyInput};
+use me_base::Quat;
+use me_scene::{SceneName, TransactionLog};
+use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
+
+const VIEW: UiRect = UiRect { x: 30.0, y: 40.0, width: 800.0, height: 640.0 };
+
+fn object(app: &mut App, transform: LocalTransform) -> Entity {
+    app.world.spawn((transform, WorldTransform::IDENTITY, SceneName("Move target".into()))).id()
+}
+
+fn position(app: &App, entity: Entity) -> Vec3 {
+    app.world.get::<LocalTransform>(entity).unwrap().translation_vec()
+}
+
+fn select(state: &mut EditorState, app: &App, entities: &[Entity]) {
+    state.select_entity(Some(entities[0]), app);
+    for &entity in &entities[1..] { state.toggle_entity_selection(entity, app); }
+}
+
+fn close(a: Vec3, b: Vec3) { assert!(a.abs_diff_eq(b, 1e-4), "{a:?} != {b:?}"); }
+
+#[test]
+fn batch_move_projects_each_parent_and_records_one_history_entry() {
+    let mut app = crate::build_editor_shell_app(true);
+    let mut state = EditorState::default();
+    state.tools.tl_auto_key = true;
+    let parent = object(&mut app, LocalTransform::from_trs(Vec3::new(3.0, 0.0, 0.0), Quat::from_rotation_z(0.6), Vec3::new(-2.0, 3.0, 1.0)));
+    let first = object(&mut app, LocalTransform::IDENTITY);
+    app.world.entity_mut(first).insert(ParentEntity(parent));
+    let descendant = object(&mut app, LocalTransform::from_translation(Vec3::Z));
+    app.world.entity_mut(descendant).insert(ParentEntity(first));
+    let other = object(&mut app, LocalTransform::IDENTITY);
+    app.tick_edit_only();
+    select(&mut state, &app, &[first, descendant, other]);
+
+    let delta = Vec3::new(2.0, -1.0, 0.25);
+    let basis = Mat3::from_mat4(app.world.get::<WorldTransform>(parent).unwrap().to_mat4());
+    let mut drag = BatchMove::start(&state, &app, VIEW).unwrap();
+    assert!(drag.preview(&mut app.world, delta));
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 0);
+    close(basis * position(&app, first), delta);
+    close(position(&app, other), delta);
+    assert_eq!(position(&app, descendant), Vec3::Z);
+    drag.finish(&mut state, &mut app, true);
+
+    let log = app.world.resource::<TransactionLog>();
+    assert_eq!(log.undo_len(), 1);
+    assert_eq!(log.last_undo_label(), Some(LABEL));
+    for entity in [first, other] {
+        assert_eq!(app.world.get::<me_anim::TimelinePlayer>(entity).unwrap().translation_keys.len(), 1);
+    }
+    assert!(app.world.get::<me_anim::TimelinePlayer>(descendant).is_none());
+    assert_eq!(state.undo(&mut app).as_deref(), Some(LABEL));
+    assert_eq!(position(&app, first), Vec3::ZERO);
+    assert_eq!(position(&app, other), Vec3::ZERO);
+    assert!(app.world.get::<me_anim::TimelinePlayer>(first).is_none());
+    assert_eq!(state.redo(&mut app).as_deref(), Some(LABEL));
+    close(basis * position(&app, first), delta);
+    close(position(&app, other), delta);
+}
+
+#[test]
+fn batch_move_3d_center_uses_the_camera_plane() {
+    let mut app = crate::build_editor_shell_app(true);
+    let mut state = EditorState::default();
+    state.scene_is_2d = false;
+    state.cam_target = Vec3::ZERO;
+    state.cam_yaw = 0.7;
+    state.cam_pitch = -0.4;
+    state.snap_enabled = false;
+    let first = object(&mut app, LocalTransform::from_translation(Vec3::X));
+    let primary = object(&mut app, LocalTransform::IDENTITY);
+    app.tick_edit_only();
+    select(&mut state, &app, &[first, primary]);
+
+    let project = |point: Vec3| {
+        let ndc = camera(&state, VIEW).project_point3(point);
+        [VIEW.x + (1.0 + ndc.x) * 0.5 * VIEW.width, VIEW.y + (1.0 - ndc.y) * 0.5 * VIEW.height]
+    };
+    let origin = project(Vec3::ZERO);
+    let plane_delta = state.scene_camera_pose().1 * Vec3::new(0.25, -0.5, 0.0);
+    let end = project(plane_delta);
+    let drag = super::super::begin_gizmo_press(origin, VIEW, &mut state, &app).unwrap().unwrap();
+    assert_eq!(drag.axis, GizmoAxis::All);
+    let mut input = EditorInputController::default();
+    input.active_drag = Some(ActiveDrag::Gizmo(drag));
+    input.handle_cursor_moved(end[0], end[1], None, &mut state, &mut app);
+    input.handle_mouse_button(MouseButton::Left, ElementState::Released, &UiTree::new(), &mut state, &mut app, None);
+
+    close(position(&app, primary), plane_delta);
+    close(position(&app, first), Vec3::X + plane_delta);
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 1);
+}
+
+#[test]
+fn batch_move_2d_center_and_axes_cancel_cleanly_and_commit_xy() {
+    let mut app = crate::build_editor_shell_app(true);
+    let mut state = EditorState::default();
+    state.scene_is_2d = true;
+    state.cam_target = Vec3::ZERO;
+    state.snap_enabled = false;
+    let a = object(&mut app, LocalTransform::from_translation(Vec3::X));
+    let b = object(&mut app, LocalTransform::IDENTITY);
+    app.tick_edit_only();
+    select(&mut state, &app, &[a, b]);
+    let handles = PlaneHandles::new(&state, Vec3::ZERO, VIEW).unwrap();
+    let mut input = EditorInputController::default();
+    for (handle, point) in [(GizmoAxis::X, handles.center + Vec2::X * AXIS_LENGTH), (GizmoAxis::All, handles.center)] {
+        let drag = super::super::begin_gizmo_press(point.to_array(), VIEW, &mut state, &app).unwrap().unwrap();
+        assert_eq!(drag.axis, handle);
+        input.active_drag = Some(ActiveDrag::Gizmo(drag));
+        let cursor = point + Vec2::new(45.0, -20.0);
+        input.handle_cursor_moved(cursor.x, cursor.y, None, &mut state, &mut app);
+        let delta = Vec3::new(45.0 * handles.per_pixel.x, if handle == GizmoAxis::X { 0.0 } else { 20.0 * handles.per_pixel.y }, 0.0);
+        close(position(&app, a), Vec3::X + delta);
+        close(position(&app, b), delta);
+        if handle == GizmoAxis::X {
+            input.route_key(EditorKeyInput { code: Some(KeyCode::Escape), pressed: true, repeat: false, text: None }, &mut state, &mut app, None);
+            assert_eq!(position(&app, a), Vec3::X);
+            assert_eq!(position(&app, b), Vec3::ZERO);
+            assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 0);
+        } else {
+            input.handle_mouse_button(MouseButton::Left, ElementState::Released, &UiTree::new(), &mut state, &mut app, None);
+            assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 1);
+        }
+    }
+}
+
+#[test]
+fn batch_move_rejects_invalid_selection_and_rolls_back_when_member_is_lost() {
+    let mut app = crate::build_editor_shell_app(true);
+    let mut state = EditorState::default();
+    let a = object(&mut app, LocalTransform::IDENTITY);
+    let b = object(&mut app, LocalTransform::IDENTITY);
+    let singular = object(&mut app, LocalTransform::from_trs(Vec3::ZERO, Quat::IDENTITY, Vec3::new(0.0, 1.0, 1.0)));
+    app.tick_edit_only();
+    select(&mut state, &app, &[a, b]);
+
+    app.world.entity_mut(b).insert(RectTransform::default());
+    assert!(BatchMove::start(&state, &app, VIEW).unwrap_err().contains("Canvas"));
+    app.world.entity_mut(b).remove::<RectTransform>();
+    app.world.entity_mut(b).insert(ParentEntity(singular));
+    app.tick_edit_only();
+    assert!(BatchMove::start(&state, &app, VIEW).unwrap_err().contains("singular"));
+    app.world.entity_mut(b).remove::<ParentEntity>();
+    app.tick_edit_only();
+
+    let mut drag = BatchMove::start(&state, &app, VIEW).unwrap();
+    assert!(drag.preview(&mut app.world, Vec3::X));
+    state.locked_entities.insert(b.to_bits());
+    assert!(!drag.current(&state, &app, VIEW));
+    drag.finish(&mut state, &mut app, false);
+    assert_eq!(position(&app, a), Vec3::ZERO);
+    assert_eq!(position(&app, b), Vec3::ZERO);
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 0);
+
+    state.locked_entities.remove(&b.to_bits());
+    app.world.get_mut::<LocalTransform>(b).unwrap().translation[0] = 1e20;
+    let mut drag = BatchMove::start(&state, &app, VIEW).unwrap();
+    assert!(!drag.preview(&mut app.world, Vec3::X));
+    assert_eq!(position(&app, a), Vec3::ZERO);
+    assert_eq!(position(&app, b), Vec3::X * 1e20);
+
+    for mode in [GizmoMode::Rotate, GizmoMode::Scale] {
+        state.gizmo_mode = mode;
+        assert!(!super::super::handles_visible(&state, &app, b));
+    }
+    crate::control_actions::handle_unity_command("GizmoRectBtn", &mut state, &mut app, None);
+    assert!(!state.rect_tool);
+}
+
+#[test]
+fn batch_move_tracks_prefab_child_override_and_undo() {
+    let mut app = crate::build_editor_shell_app(true);
+    let mut state = EditorState::default();
+    let prefab = me_scene::format::PrefabAsset {
+        schema_version: me_scene::format::SCENE_SCHEMA_VERSION, name: "Move fixture".into(),
+        entities: [
+            r#"(stable_id:1,name:"Root",tag:"",translation:(0.0,0.0,0.0),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0))"#,
+            r#"(stable_id:2,name:"Child",tag:"",parent_id:Some(1),translation:(0.0,0.0,0.0),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0))"#,
+        ].into_iter().map(|record| ron::from_str(record).unwrap()).collect(),
+    };
+    let source = me_scene::PrefabSourceRef { guid: None, path: "assets/MoveFixture.prefab.ron".into() };
+    let instances = me_scene::instantiate_linked_prefab(&mut app.world, &prefab, source, Vec3::ZERO).unwrap();
+    let child = instances[1];
+    let peer = object(&mut app, LocalTransform::IDENTITY);
+    app.tick_edit_only();
+    select(&mut state, &app, &[child, peer]);
+
+    let mut drag = BatchMove::start(&state, &app, VIEW).unwrap();
+    assert!(drag.preview(&mut app.world, Vec3::X));
+    drag.finish(&mut state, &mut app, true);
+    assert!(app.world.get::<me_scene::PrefabInstanceNode>(child).unwrap().overridden_fields.contains("transform.translation"));
+    assert_eq!(position(&app, child), Vec3::X);
+    assert_eq!(position(&app, peer), Vec3::X);
+    assert_eq!(state.undo(&mut app).as_deref(), Some(LABEL));
+    assert!(app.world.get::<me_scene::PrefabInstanceNode>(child).unwrap().overridden_fields.is_empty());
+    assert_eq!(position(&app, child), Vec3::ZERO);
+    assert_eq!(position(&app, peer), Vec3::ZERO);
+}

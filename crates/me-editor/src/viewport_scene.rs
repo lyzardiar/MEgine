@@ -16,7 +16,8 @@ pub(crate) mod gizmo_types;
 
 pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConfig {
     let sel = state.selected.filter(|e| state.scene_pickable(*e) && app.world.get_entity(*e).is_ok());
-    let gizmo_origin = sel.filter(|&e| gizmo_drag::handles_visible(state, app, e))
+    let gizmo_origin = sel.filter(|&e| gizmo_drag::handles_visible(state, app, e)
+        && !(state.scene_is_2d && state.multi_selected()))
         .and_then(|e| gizmo_drag::gizmo_origin_for(state, app, e));
     let gizmo_rotation = sel.map(|e| state.gizmo_basis_rotation(app, e)).unwrap_or(Quat::IDENTITY);
     let selection_model = sel

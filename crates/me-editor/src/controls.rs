@@ -374,7 +374,7 @@ impl EditorInputController {
         }
         if matches!(self.active_drag, Some(ActiveDrag::Gizmo(_))) {
             if button == MouseButton::Left && btn_state == ElementState::Released {
-                if self.center_handle_dragging() { self.move_gizmo_to_cursor(state, app); }
+                if self.updates_gizmo_at_release() { self.move_gizmo_to_cursor(state, app); }
                 self.finish_gizmo_drag(state, app, true);
             } else if button == MouseButton::Right && btn_state.is_pressed() {
                 self.finish_gizmo_drag(state, app, false);
@@ -1140,7 +1140,9 @@ impl EditorInputController {
             "RedoButton" => { if !state.is_playing { let _ = state.redo(app); } }
 
             "GizmoMoveBtn" => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Translate; }
+            "GizmoRotBtn" if crate::gizmo_drag::block_multi_transform_tool(state) => {},
             "GizmoRotBtn" => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Rotate; }
+            "GizmoScaleBtn" if crate::gizmo_drag::block_multi_transform_tool(state) => {},
             "GizmoScaleBtn" => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Scale; }
             "ToggleGridBtn" => state.show_grid = !state.show_grid,
             "CamPreset_Persp" => state.set_camera_preset(None, app),

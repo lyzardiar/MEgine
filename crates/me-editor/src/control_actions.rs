@@ -272,7 +272,9 @@ pub fn handle_unity_command(
 
         // Scene View Tools & Context actions
         "GizmoViewBtn" => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::View; }
-        "GizmoRectBtn" => state.set_rect_tool(true),
+        "GizmoRectBtn" => {
+            if !crate::gizmo_drag::block_multi_transform_tool(state) { state.set_rect_tool(true); }
+        }
         "HandlePivotBtn" => {
             state.handle_pivot = match state.handle_pivot {
                 HandlePivot::Pivot => HandlePivot::Center,

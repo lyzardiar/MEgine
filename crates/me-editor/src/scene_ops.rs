@@ -770,12 +770,18 @@ impl EditorState {
     pub(crate) fn edit_transform(&mut self, app: &mut App, e: Entity, mut f: impl FnMut(&mut LocalTransform), label: &str) {
         let Some(mut tr) = app.world.get::<LocalTransform>(e).copied() else { return };
         f(&mut tr);
-        let mut ops = vec![SceneOp::SetTransform {
+        let mut ops = Vec::new();
+        self.append_transform_ops(app, e, tr, &mut ops);
+        self.commit_tx(app, TransactionBatch { label: label.into(), ops });
+    }
+
+    pub(crate) fn append_transform_ops(&self, app: &App, e: Entity, tr: LocalTransform, ops: &mut Vec<SceneOp>) {
+        ops.push(SceneOp::SetTransform {
             entity_bits: e.to_bits(),
             translation: tr.translation,
             rotation: tr.rotation,
             scale: tr.scale,
-        }];
+        });
         // Locked Prefab instances previously recorded only their transform override.
         let auto_key = !self.is_playing && self.tools.tl_auto_key
             && (self.selected == Some(e) || app.world.get::<me_scene::PrefabInstanceNode>(e).is_none());
@@ -785,7 +791,6 @@ impl EditorState {
             timeline.record_transform(&tr);
             ops.push(crate::legacy_animation::timeline_op(e, Some(&timeline)));
         }
-        self.commit_tx(app, TransactionBatch { label: label.into(), ops });
     }
 
     pub fn add_component_selected(&mut self, app: &mut App, kind: &str) {
