@@ -1,4 +1,8 @@
-use super::{grid_mode, project_grid_id, rows::Cursor, selection};
+use super::{
+    grid_mode, project_grid_id,
+    rows::{self, Cursor},
+    selection,
+};
 use crate::{
     state::{EditorState, FocusPanel, OpenMenu},
     theme_ext::pk,
@@ -24,6 +28,13 @@ pub(super) struct Marquee {
     grid: UiRect,
     clip: UiRect,
     scroll: f32,
+    start_offset: f32,
+    offset: f32,
+    layer_origin: [f32; 2],
+    layer_width: f32,
+    cursor: [f32; 2],
+    expansion: u64,
+    two_column: bool,
     zoom: f32,
     mode: Mode,
     preview: Option<Preview>,
@@ -80,6 +91,7 @@ fn matches_view(gesture: &Marquee, state: &EditorState, generation: u64) -> bool
         && gesture.generation == generation
         && gesture.scroll == state.project_scroll
         && gesture.zoom == state.project_zoom
+        && gesture.two_column == state.project_two_column
 }
 
 pub(crate) fn begin(
@@ -96,15 +108,21 @@ pub(crate) fn begin(
     let Some((node, grid, clip)) = grid_at(tree, start, &grid_name) else {
         return false;
     };
-    if !grid_mode(state, grid.width)
-        || !tree.get(node).is_some_and(|grid| {
-            grid.children
-                .iter()
-                .any(|id| tree.get(*id).is_some_and(|row| row.name == VISIBLE_ROWS))
-        })
-    {
+    if !grid_mode(state, grid.width) {
         return false;
     }
+    let Some(layer) = tree.get(node).and_then(|grid| {
+        grid.children
+            .iter()
+            .filter_map(|&id| tree.get(id))
+            .find(|n| n.name == VISIBLE_ROWS)
+    }) else {
+        return false;
+    };
+    let Some((offset, first_top, expansion)) = rows::marquee_view(state) else {
+        return false;
+    };
+    let layer = layer.computed_rect;
     let mode = if shift {
         Mode::Add
     } else if ctrl {
@@ -121,6 +139,13 @@ pub(crate) fn begin(
         grid,
         clip,
         scroll: state.project_scroll,
+        start_offset: offset,
+        offset,
+        layer_origin: [layer.x, layer.y - first_top + offset],
+        layer_width: layer.width,
+        cursor: start,
+        expansion,
+        two_column: state.project_two_column,
         zoom: state.project_zoom,
         mode,
         preview: None,
@@ -158,14 +183,14 @@ fn visible_items(
     }) else {
         return (items, last);
     };
-    for &row in &rows.children {
+    for (index, &row) in rows.children.iter().enumerate() {
         let Some(node) = tree.get(row) else { continue };
         let cells = if node.name.starts_with("ProjectGrid::row_") {
             &node.children[..]
         } else {
             std::slice::from_ref(&row)
         };
-        for &cell in cells {
+        for (column, &cell) in cells.iter().enumerate() {
             let Some(node) = tree.get(cell) else { continue };
             let Some(region) = intersect(rect, node.computed_rect) else {
                 continue;
@@ -184,23 +209,7 @@ fn visible_items(
             if hit.is_none() {
                 continue;
             }
-            let cursor = if let Some(index) = node
-                .name
-                .strip_prefix("ProjItem_")
-                .and_then(|s| s.parse().ok())
-            {
-                state
-                    .project_item(index)
-                    .map(|asset| Cursor::Asset(asset.path))
-            } else {
-                state
-                    .project_slice_at(&node.name)
-                    .map(|(path, key)| Cursor::Slice {
-                        path: path.to_owned(),
-                        key,
-                    })
-            };
-            if let Some(cursor) = cursor {
+            if let Some(cursor) = rows::marquee_cursor(state, index, column) {
                 last = Some(cursor.clone());
                 items.insert(cursor);
             }
@@ -209,38 +218,136 @@ fn visible_items(
     (items, last)
 }
 
+impl Marquee {
+    fn validate(&self, tree: &UiTree, state: &EditorState) -> Option<UiNodeId> {
+        let generation = state.project_display_revision.generation(state);
+        let (grid_id, grid, clip) = grid_at(tree, self.start, &self.grid_name)?;
+        let (offset, _, expansion) = rows::marquee_view(state)?;
+        (matches_view(self, state, generation)
+            && grid == self.grid
+            && clip == self.clip
+            && offset == self.offset
+            && expansion == self.expansion)
+            .then_some(grid_id)
+    }
+
+    /// The pointer is clamped to the viewport, but the original corner travels with the rows.
+    fn area(&self) -> UiRect {
+        let [sx, sy] = self.start;
+        let sy = sy + (self.start_offset - self.offset);
+        let x = self.cursor[0].clamp(self.clip.x, self.clip.x + self.clip.width);
+        let y = self.cursor[1].clamp(self.clip.y, self.clip.y + self.clip.height);
+        UiRect {
+            x: sx.min(x),
+            y: sy.min(y),
+            width: (sx - x).abs(),
+            height: (sy - y).abs(),
+        }
+    }
+
+    fn projected(&self, state: &EditorState, rect: UiRect) -> (HashSet<Cursor>, Option<Cursor>) {
+        let area = UiRect {
+            x: rect.x - self.layer_origin[0],
+            y: rect.y - self.layer_origin[1] + self.offset,
+            ..rect
+        };
+        rows::marquee_items(state, area, self.layer_width)
+    }
+
+    fn finish(mut self, state: &mut EditorState) {
+        let Some(mut preview) = self.preview.take() else {
+            return;
+        };
+        // Visible hits were just tested against the real UI. Only the strip between
+        // the original corner and the current viewport needs the virtual row index.
+        let area = self.area();
+        let bottom = self.clip.y + self.clip.height;
+        let below = area.y + area.height > bottom;
+        if below || area.y < self.clip.y {
+            let hidden = if below {
+                UiRect {
+                    y: bottom,
+                    height: area.y + area.height - bottom,
+                    ..area
+                }
+            } else {
+                UiRect {
+                    height: self.clip.y - area.y,
+                    ..area
+                }
+            };
+            let (items, last) = self.projected(state, hidden);
+            preview.items.extend(items);
+            if below || preview.last.is_none() {
+                preview.last = last.or(preview.last);
+            }
+        }
+        selection::commit_marquee(state, preview.items, preview.last, self.mode);
+    }
+}
+
 pub(crate) fn motion(tree: Option<&UiTree>, state: &EditorState, cursor: [f32; 2]) -> bool {
     let mut slot = state.project_selection.marquee.borrow_mut();
     let Some(gesture) = slot.as_mut() else {
         return false;
     };
-    let generation = state.project_display_revision.generation(state);
-    let Some((tree, (grid_id, grid, clip))) = tree
-        .and_then(|tree| grid_at(tree, gesture.start, &gesture.grid_name).map(|info| (tree, info)))
+    let Some((tree, grid)) =
+        tree.and_then(|tree| gesture.validate(tree, state).map(|id| (tree, id)))
     else {
         *slot = None;
         return true;
     };
-    if !matches_view(gesture, state, generation) || grid != gesture.grid || clip != gesture.clip {
+    let [sx, sy] = gesture.start;
+    let [x, y] = cursor;
+    if !x.is_finite() || !y.is_finite() {
         *slot = None;
         return true;
     }
-    let [sx, sy] = gesture.start;
-    let [x, y] = cursor;
+    gesture.cursor = cursor;
     if gesture.preview.is_none() && (sx - x).hypot(sy - y) < THRESHOLD {
         return true;
     }
-    let rect = UiRect {
-        x: sx.min(x),
-        y: sy.min(y),
-        width: (sx - x).abs(),
-        height: (sy - y).abs(),
-    };
     // Keep the capture armed when the drag temporarily collapses to a line.
-    let rect = intersect(rect, clip).unwrap_or_default();
-    let (items, last) = visible_items(tree, grid_id, state, rect);
+    let rect = intersect(gesture.area(), gesture.clip).unwrap_or_default();
+    let (items, last) = visible_items(tree, grid, state, rect);
     gesture.preview = Some(Preview { rect, items, last });
     true
+}
+
+/// Called exactly once per redraw, before layout. A held pointer need not generate motion.
+pub(crate) fn advance(tree: Option<&UiTree>, state: &mut EditorState, dt: f32) {
+    let drag = state.project_selection.marquee.borrow_mut().take();
+    let Some(mut gesture) = drag else { return };
+    if tree
+        .and_then(|tree| gesture.validate(tree, state))
+        .is_none()
+    {
+        return;
+    }
+    let [x, y] = gesture.cursor;
+    let clip = gesture.clip;
+    if gesture.preview.is_some()
+        && x >= clip.x
+        && x <= clip.x + clip.width
+        && dt.is_finite()
+        && dt > 0.0
+    {
+        let edge = (clip.height * 0.25).min(32.0);
+        let top = (clip.y + edge - y).max(0.0);
+        let bottom = (y - (clip.y + clip.height - edge)).max(0.0);
+        let speed = ((bottom - top) / edge).clamp(-1.0, 1.0);
+        let step = speed * (dt.min(0.05) * 720.0).min(clip.height * 0.5);
+        let next = (gesture.offset + step).clamp(0.0, state.scroll_max.get()[2]);
+        if next != gesture.offset {
+            rows::marquee_scroll(state, next);
+            gesture.scroll = state.project_scroll;
+            gesture.offset = state.project_scroll;
+            let rect = intersect(gesture.area(), clip).unwrap_or_default();
+            let (items, last) = gesture.projected(state, rect);
+            gesture.preview = Some(Preview { rect, items, last });
+        }
+    }
+    *state.project_selection.marquee.borrow_mut() = Some(gesture);
 }
 
 pub(crate) fn pointer(
@@ -256,13 +363,8 @@ pub(crate) fn pointer(
     if button == MouseButton::Left && event == ElementState::Released {
         motion(Some(tree), state, cursor);
         let drag = state.project_selection.marquee.borrow_mut().take();
-        if let Some(Marquee {
-            mode,
-            preview: Some(preview),
-            ..
-        }) = drag
-        {
-            selection::commit_marquee(state, preview.items, preview.last, mode);
+        if let Some(drag) = drag {
+            drag.finish(state);
         }
     } else if button == MouseButton::Right && event.is_pressed() {
         cancel(state);

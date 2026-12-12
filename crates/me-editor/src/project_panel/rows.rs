@@ -423,25 +423,89 @@ pub(super) fn build(
     }
 }
 
+/// The layout can be offset by a zoom reflow or reveal even when the input
+/// scroll value has not changed. Use the actual position of the painted rows.
+pub(super) fn marquee_view(state: &EditorState) -> Option<(f32, f32, u64)> {
+    let cache = state.project_rows.0.borrow();
+    let layout = cache.as_ref()?;
+    if !layout.same_view(state, state.project_matches().as_ref()) { return None; }
+    Some((layout.previous_scroll, layout.pixel_top(layout.first_visible), layout.expansion_revision))
+}
+
+/// Each child of the row layer corresponds to one virtual row. Looking up
+/// a slice by position avoids searching a large sheet by ID on every motion.
+pub(super) fn marquee_cursor(state: &EditorState, row: usize, col: usize) -> Option<Cursor> {
+    let cache = state.project_rows.0.borrow();
+    let layout = cache.as_ref()?;
+    let items = state.project_view(layout.filtered.as_deref());
+    layout.cursor(state, items, (layout.first_visible + row, col))
+}
+
+/// Project an area in unscrolled row-layer coordinates. Only the displayed
+/// page is requested during a drag. Resolve the full span once on release.
+pub(super) fn marquee_items(
+    state: &EditorState,
+    area: me_ui::UiRect,
+    width: f32,
+) -> (HashSet<Cursor>, Option<Cursor>) {
+    let mut hits = HashSet::new();
+    let mut last = None;
+    if area.width <= 0.0 || area.height <= 0.0 || area.x >= width || area.x + area.width <= 0.0 {
+        return (hits, last);
+    }
+    let cache = state.project_rows.0.borrow();
+    let Some(layout) = cache.as_ref() else { return (hits, last) };
+    let items = state.project_view(layout.filtered.as_deref());
+    let gap = layout.slice_stride - super::ROW_H;
+    let tile_width = state.project_zoom + 16.0;
+    let first = layout.row_at((area.y - layout.top).max(0.0), layout.asset_stride, layout.slice_stride);
+    for row in first..layout.total_rows {
+        if layout.pixel_top(row) >= area.y + area.height { break; }
+        if layout.pixel_top(row + 1) - gap <= area.y { continue; }
+        let slice = matches!(layout.row(row).0, Row::Slice { .. });
+        for col in 0..layout.columns_at(items, row) {
+            let x = col as f32 * (tile_width + gap);
+            if x >= area.x + area.width { break; }
+            if !slice && x + tile_width <= area.x { continue; }
+            if let Some(cursor) = layout.cursor(state, items, (row, col)) {
+                last = Some(cursor.clone());
+                hits.insert(cursor);
+            }
+        }
+    }
+    (hits, last)
+}
+
 pub(crate) fn reset(state: &EditorState) {
     state.project_rows.0.borrow_mut().take();
 }
 
 pub(crate) fn scroll(state: &mut EditorState, step: f32) {
+    let offset = take_scroll_offset(state);
+    state.project_scroll = (offset - step).clamp(0.0, state.scroll_max.get()[2]);
+}
+
+pub(super) fn marquee_scroll(state: &mut EditorState, next: f32) {
+    // Clear any pending reveal/reflow like wheel scroll, but the drag uses
+    // the clamped offset of the painted page, even after a resize.
+    take_scroll_offset(state);
+    state.project_scroll = next;
+}
+
+fn take_scroll_offset(state: &mut EditorState) -> f32 {
     let tile_reveal = state.tile_palette.take_project_reveal_offset();
     let reveal = tile_reveal.or(state.script_ui.project_scroll.take());
     state.script_ui.project_reveal.set(false);
     let input = reveal.unwrap_or(state.project_scroll);
     let results = state.project_matches();
     let mut cache = state.project_rows.0.borrow_mut();
-    let offset = if let Some(layout) = cache.as_mut().filter(|layout| layout.same_view(state, results.as_ref())) {
+    if let Some(layout) = cache.as_mut().filter(|layout| layout.same_view(state, results.as_ref())) {
         let offset = reveal.unwrap_or_else(|| layout.reflow.effective(input));
         layout.reflow = Default::default();
         offset
     } else {
         input
-    };
-    state.project_scroll = (offset - step).clamp(0.0, state.scroll_max.get()[2]);
+    }
 }
 
 /// Only look one grid row ahead, or four small list rows. Never expand a sheet here.

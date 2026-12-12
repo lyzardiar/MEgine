@@ -7,6 +7,8 @@ use crate::{
 use me_ui::UiTree;
 use winit::{event::MouseScrollDelta, keyboard::{KeyCode, ModifiersState}};
 
+mod marquee_edge;
+
 fn panel(state: &EditorState, width: f32, height: f32) -> UiTree {
     let mut tree = UiTree::new();
     let root = build_project_body(&mut tree, state, width, height);
