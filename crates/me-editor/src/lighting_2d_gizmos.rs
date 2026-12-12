@@ -197,6 +197,8 @@ fn light_gizmos_visible(state: &EditorState) -> bool {
 
 fn markers<'a>(state: &'a EditorState, app: &'a App, viewport: UiRect) -> impl Iterator<Item = (Entity, &'a Light2D, Vec2)> {
     let visible = light_gizmos_visible(state);
+    let overlays = state.scene_gizmo_types.overlay_bounds();
+    let origin = Vec2::new(viewport.x, viewport.y);
     actions::lights(&app.world).filter_map(move |(entity, light)| {
         if !visible || light.kind != Light2DKind::Point || !actions::active(app, entity, light) || !state.scene_pickable(entity) {
             return None;
@@ -204,7 +206,8 @@ fn markers<'a>(state: &'a EditorState, app: &'a App, viewport: UiRect) -> impl I
         let world = actions::transform(&app.world, entity)?;
         let center = project(state, world.w_axis.truncate().truncate(), viewport);
         let margin = MARKER_SIZE * 0.5;
-        (viewport.contains(center.x - margin, center.y - margin) && viewport.contains(center.x + margin, center.y + margin))
+        (viewport.contains(center.x - margin, center.y - margin) && viewport.contains(center.x + margin, center.y + margin)
+            && overlays.allows(center - origin, MARKER_SIZE))
             .then_some((entity, light, center))
     })
 }

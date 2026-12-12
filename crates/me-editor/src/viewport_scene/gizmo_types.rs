@@ -8,17 +8,43 @@ use me_ecs::{Entity, WorldTransform};
 use me_render::{Camera3D, DirectionalLight, PointLight, SpotLight};
 use me_ui::{UiNodeId, UiRect, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(crate) struct Visibility {
     cameras: bool,
     pub(super) lights_3d: bool,
     pub(crate) lights_2d: bool,
     audio: bool,
+    overlays: std::cell::Cell<OverlayBounds>,
 }
 
 impl Default for Visibility {
     fn default() -> Self {
-        Self { cameras: true, lights_3d: true, lights_2d: true, audio: true }
+        Self { cameras: true, lights_3d: true, lights_2d: true, audio: true, overlays: Default::default() }
+    }
+}
+
+#[derive(Clone, Copy, Default)]
+pub(crate) struct OverlayBounds([Option<UiRect>; 3]);
+
+impl OverlayBounds {
+    pub(crate) fn allows(&self, center: Vec2, size: f32) -> bool {
+        let top_left = center - Vec2::splat(size * 0.5);
+        let glyph = UiRect { x: top_left.x, y: top_left.y, width: size, height: size };
+        !self.0.iter().flatten().any(|rect| me_ui::rect_layout::intersect_rect(glyph, *rect).is_some())
+    }
+}
+
+impl Visibility {
+    pub(crate) fn overlay_bounds(&self) -> OverlayBounds { self.overlays.get() }
+
+    // These absolute controls use fixed sizes in viewport-local logical pixels.
+    // The rail in compact layouts is outside the viewport and has no entries here.
+    pub(crate) fn remember_overlays(&self, tree: &UiTree, controls: [Option<UiNodeId>; 3]) {
+        self.overlays.set(OverlayBounds(controls.map(|control| {
+            let style = &tree.get(control?)?.style;
+            let [x, y] = style.absolute_pos?;
+            Some(UiRect { x, y, width: style.width?, height: style.height? })
+        })));
     }
 }
 
@@ -26,7 +52,7 @@ pub(crate) fn cameras(state: &EditorState) -> bool { state.show_gizmos && state.
 pub(crate) fn audio(state: &EditorState) -> bool { state.show_gizmos && state.scene_gizmo_types.audio }
 
 pub(crate) fn entries(state: &EditorState) -> Vec<MenuEntry> {
-    let settings = state.scene_gizmo_types;
+    let settings = &state.scene_gizmo_types;
     vec![
         item_ex("SceneGizmoCameras", Some(ic::VIDEO), "Cameras", "", true, settings.cameras),
         item_ex("SceneGizmoLights3d", Some(ic::SUN), "3D Lights", "", true, settings.lights_3d),
@@ -59,6 +85,7 @@ struct Marker {
 
 // The press path iterates the same clipped markers as painting and uses their draw order.
 fn markers<'a>(app: &'a App, state: &'a EditorState, size: Vec2) -> impl Iterator<Item = Marker> + 'a {
+    let overlays = state.scene_gizmo_types.overlay_bounds();
     let show_camera = cameras(state);
     let show_light = state.show_gizmos && state.scene_gizmo_types.lights_3d;
     let visible = (show_camera || show_light) && size.min_element() >= SIZE && !state.tools.frame_dbg.frozen(0)
@@ -92,6 +119,7 @@ fn markers<'a>(app: &'a App, state: &'a EditorState, size: Vec2) -> impl Iterato
         ].into_iter().flatten().filter(move |marker| {
             let margin = Vec2::splat(SIZE * 0.5);
             marker.center.cmpge(margin).all() && marker.center.cmple(size - margin).all()
+                && overlays.allows(marker.center, SIZE)
         })
     })
 }
@@ -195,6 +223,93 @@ mod tests {
         let tree = pane(&state, &mut app, 800.0, false);
         assert!(find_named_rect(&tree, &sun_id).is_none());
         assert_eq!(pick(&app, &state, light_point, viewport), None);
+    }
+
+    fn light_at(app: &mut App, state: &EditorState, viewport: UiRect, point: [f32; 2]) -> Entity {
+        let camera = state.build_scene_camera(viewport.width / viewport.height);
+        let anchor_x = point[0] - viewport.x - 11.0;
+        let anchor_y = point[1] - viewport.y;
+        let clip = me_base::Vec4::new(2.0 * anchor_x / viewport.width - 1.0,
+            1.0 - 2.0 * anchor_y / viewport.height, 0.5, 1.0);
+        let world = (camera.proj * camera.view).inverse() * clip;
+        app.world.spawn((LocalTransform::from_translation(world.truncate() / world.w),
+            WorldTransform::IDENTITY, PointLight::default())).id()
+    }
+
+    #[test]
+    fn scene_gizmo_markers_respect_overlay_bounds_and_resize_for_paint_and_pick() {
+        let marker = |entity: Entity| format!("scene_view::light3d_marker::{}", entity.to_bits());
+        for two_d in [false, true] {
+            let mut app = crate::build_editor_app(true);
+            let mut state = EditorState::default();
+            state.scene_is_2d = two_d;
+            state.select_entity(None, &app);
+            let wide = 1440.0;
+            let tree = pane(&state, &mut app, wide, false);
+            let viewport = find_named_rect(&tree, "scene_view").unwrap();
+            let left = find_named_rect(&tree, "SceneToolsOverlay").unwrap();
+            let right = find_named_rect(&tree, "SceneViewOverlay").unwrap();
+            let button = center(find_named_rect(&tree, "ToggleGridBtn").unwrap());
+            let left_point = center(find_named_rect(&tree, "GizmoMoveBtn").unwrap());
+            let edge = [button[0], right.y + right.height + 4.0];
+            let gap = [(left.x + left.width + right.x) * 0.5, button[1]];
+            assert!(gap[0] - left.x - left.width > SIZE && right.x - gap[0] > SIZE);
+            let mut hidden = vec![];
+            for point in [left_point, button, edge] {
+                hidden.push((light_at(&mut app, &state, viewport, point), point));
+            }
+            if !two_d {
+                let axis = center(find_named_rect(&tree, "CamPreset_Iso").unwrap());
+                hidden.push((light_at(&mut app, &state, viewport, axis), axis));
+            }
+            let light_2d = two_d.then(|| {
+                let at = crate::rect_tool::world_at(&state, edge, viewport);
+                app.world.spawn((LocalTransform::from_translation(at), WorldTransform::IDENTITY,
+                    me_render::Light2D { kind: me_render::Light2DKind::Point, ..Default::default() })).id()
+            });
+            let free = light_at(&mut app, &state, viewport, gap);
+            app.tick_edit_only();
+            let tree = pane(&state, &mut app, wide, false);
+            if let Some(lamp) = light_2d {
+                assert!(!tree.iter().any(|(_, node)| node.name == "scene_view::light2d_icon"
+                    && node.computed_rect.contains(edge[0], edge[1])));
+                assert_ne!(crate::lighting_2d_gizmos::pick_marker(&state, &app, edge, viewport), Some(lamp));
+            }
+            for (lamp, point) in hidden {
+                assert!(find_named_rect(&tree, &marker(lamp)).is_none(), "overlay at {point:?}");
+                assert_ne!(pick(&app, &state, point, viewport), Some(lamp));
+            }
+            assert!(find_named_rect(&tree, &marker(free)).unwrap().contains(gap[0], gap[1]));
+            click(&tree, gap, &mut state, &mut app);
+            assert_eq!(state.selected, Some(free));
+            let grid = state.show_grid;
+            click(&tree, button, &mut state, &mut app);
+            assert_ne!(state.show_grid, grid);
+
+            state.select_entity(None, &app);
+            let narrow = 280.0;
+            let tree = pane(&state, &mut app, narrow, false);
+            let viewport = find_named_rect(&tree, "scene_view").unwrap();
+            let rail = find_named_rect(&tree, "SceneToolRail").unwrap();
+            assert!(rail.y + rail.height <= viewport.y);
+            let point = [viewport.x + 48.0, viewport.y + 25.0];
+            let lamp = light_at(&mut app, &state, viewport, point);
+            let point_2d = [point[0] + 40.0, point[1]];
+            if let Some(entity) = light_2d {
+                let at = crate::rect_tool::world_at(&state, point_2d, viewport);
+                *app.world.get_mut::<LocalTransform>(entity).unwrap() = LocalTransform::from_translation(at);
+            }
+            app.tick_edit_only();
+            let tree = pane(&state, &mut app, narrow, false);
+            assert!(find_named_rect(&tree, &marker(lamp)).unwrap().contains(point[0], point[1]));
+            if let Some(entity) = light_2d {
+                assert!(tree.iter().any(|(_, node)| node.name == "scene_view::light2d_icon"
+                    && node.computed_rect.contains(point_2d[0], point_2d[1])));
+                assert_eq!(crate::lighting_2d_gizmos::pick_marker(&state, &app, point_2d, viewport), Some(entity));
+            }
+            click(&tree, point, &mut state, &mut app);
+            assert_eq!(state.selected, Some(lamp));
+        }
     }
 
     #[test]

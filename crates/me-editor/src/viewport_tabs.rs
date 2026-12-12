@@ -58,7 +58,9 @@ pub fn build_scene_pane(
         let rail = tree.spawn("SceneToolRail", WidgetKind::Panel, UiStyle {
             width: Some(w), height: Some(tools_h), flex_shrink: 0.0, fill_color: pk::EDITOR, clip_children: true, ..Default::default()
         });
-        build_scene_tools(tree, rail, scene, state, w, runtime);
+        for control in build_scene_tools(tree, scene, state, w, runtime).into_iter().flatten() {
+            tree.add_child(rail, control);
+        }
         tree.add_child(wrap, rail);
     }
     if brush_h > 0.0 {
@@ -75,12 +77,16 @@ pub fn build_scene_pane(
         tree.add_child(wrap, vp);
         return wrap;
     }
+    let bars = if tools_h == 0.0 { build_scene_tools(tree, scene, state, w, runtime) } else { [None; 3] };
+    let orientation = (!state.scene_is_2d).then(|| build_orientation_gizmo(tree, state, [w, vp_h], if tools_h > 0.0 { 10.0 } else { 50.0 }));
+    state.scene_gizmo_types.remember_overlays(tree, [bars[0], bars[1], orientation]);
     crate::sorting_group_gizmos::remember_view(state, [w, vp_h]);
     crate::sorting_group_gizmos::draw(tree, vp, app, state, [w, vp_h]);
     crate::controls::scene_2d_gizmo_input::draw_scene_guides(tree, vp, app, state, [w, vp_h], tools_h == 0.0);
     crate::gizmo_drag::draw_batch_move_2d(tree, vp, app, state, [w, vp_h]);
-    if tools_h == 0.0 { build_scene_tools(tree, vp, app.world.resource::<ExtractedScene>(), state, w, runtime); }
-    if !state.scene_is_2d { build_orientation_gizmo(tree, vp, state, [w, vp_h], if tools_h > 0.0 { 10.0 } else { 50.0 }); }
+    for control in bars.into_iter().flatten().chain(orientation) {
+        tree.add_child(vp, control);
+    }
     crate::controls::scene_2d_gizmo_input::draw_scene_drop_hint(tree, vp, state, [w, vp_h]);
     if show_overdraw {
         overdraw_legend::build(tree, vp, w, vp_h);
@@ -405,7 +411,7 @@ fn float_bar(tree: &mut UiTree, name: &str, x: f32, w: f32) -> UiNodeId {
 fn scene_tools_stacked(state: &EditorState, w: f32) -> bool { w < if state.scene_is_2d { 850.0 } else { SCENE_STACKED_W } }
 fn scene_anim_stacked(state: &EditorState, w: f32) -> bool { state.scene_is_2d && w < 375.0 }
 
-fn build_scene_tools(tree: &mut UiTree, parent: UiNodeId, scene: &ExtractedScene, state: &EditorState, w: f32, runtime: me_asset::TileAnimationClock) {
+fn build_scene_tools(tree: &mut UiTree, scene: &ExtractedScene, state: &EditorState, w: f32, runtime: me_asset::TileAnimationClock) -> [Option<UiNodeId>; 3] {
     let light_icon_only = w < SCENE_COMPACT_W;
     let pivot_lbl = match state.handle_pivot { HandlePivot::Pivot => "Pivot", HandlePivot::Center => "Center" };
     let batch_2d = state.scene_is_2d && state.multi_selected();
@@ -475,7 +481,6 @@ fn build_scene_tools(tree: &mut UiTree, parent: UiNodeId, scene: &ExtractedScene
     tree.add_child(left, mag);
     let step = kit::text_btn(tree, state, "SnapStepBtn", None, &snap_lbl, false, 24.0, false, false, if state.snap_enabled { pk::HI } else { pk::MUTED });
     tree.add_child(left, step);
-    tree.add_child(parent, left);
 
     let right = float_bar(tree, "SceneViewOverlay", if stack { inset } else { w - right_w - inset }, right_w);
     if stack {
@@ -519,17 +524,17 @@ fn build_scene_tools(tree: &mut UiTree, parent: UiNodeId, scene: &ExtractedScene
             else { kit::text_btn(tree, state, id, Some(ic::COMPASS), "Nav Flow", false, 24.0, false, active, color) };
         tree.add_child(right, nav);
     }
-    tree.add_child(parent, right);
-    if anim_stacked {
+    let animation_bar = anim_stacked.then(|| {
         let band = float_bar(tree, "SceneTileAnimOverlay", 12.0, tile_anim::TOOL_WIDTH + 8.0);
         tree.set_style(band, UiStyle { absolute_pos: Some([12.0, 82.0]), ..tree.get(band).unwrap().style });
         let animation = tile_anim::controls(tree, state, runtime);
         tree.add_child(band, animation);
-        tree.add_child(parent, band);
-    }
+        band
+    });
+    [Some(left), Some(right), animation_bar]
 }
 
-fn build_orientation_gizmo(tree: &mut UiTree, vp: UiNodeId, state: &EditorState, [w, h]: [f32; 2], y: f32) {
+fn build_orientation_gizmo(tree: &mut UiTree, state: &EditorState, [w, h]: [f32; 2], y: f32) -> UiNodeId {
     let size = 76.0;
     let diagram = h >= y + 134.0;
     let controls_y = if diagram { size } else { 0.0 };
@@ -629,5 +634,5 @@ fn build_orientation_gizmo(tree: &mut UiTree, vp: UiNodeId, state: &EditorState,
         },
     );
     tree.add_child(gz, persp);
-    tree.add_child(vp, gz);
+    gz
 }
