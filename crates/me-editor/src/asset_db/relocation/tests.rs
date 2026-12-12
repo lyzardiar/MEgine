@@ -23,6 +23,57 @@ fn fixture(source: &Path) {
 }
 
 #[test]
+#[cfg(any(windows, unix))]
+fn project_move_rechecks_same_size_edits_without_reading_large_sprite_metadata() {
+    use std::{io::Write, time::Instant};
+    let (_stage, state) = project();
+    let path = state.assets_root.join("atlas.png");
+    let meta = AssetMeta::sidecar_path(&path);
+    fixture(&path);
+    File::options().write(true).open(&meta).unwrap().set_len(8 * 1024 * 1024).unwrap();
+    let start = Instant::now();
+    for _ in 0..32 {
+        let pending = MoveSource::capture(&state, &path).unwrap();
+        assert!(pending.current(&state, &path));
+    }
+    println!("32 Project move identity checks, 8 MiB metadata: {:?}", start.elapsed());
+    for item in [&meta, &path] {
+        let pending = MoveSource::capture(&state, &path).unwrap();
+        let previous_time = fs::metadata(item).unwrap().modified().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(20));
+        let mut writer = File::options().write(true).open(item).unwrap();
+        writer.write_all(b"X").unwrap();
+        writer.set_modified(previous_time).unwrap();
+        drop(writer);
+        assert!(!pending.current(&state, &path), "unchanged size and mtime: {item:?}");
+    }
+}
+
+#[test]
+fn pending_rename_rejects_another_file_or_sidecar_at_the_same_path() {
+    let (_stage, mut state) = project();
+    let source = state.assets_root.join("Hero.prefab.ron");
+    let target = state.assets_root.join("Other.prefab.ron");
+    let sidecar = AssetMeta::sidecar_path(&source);
+    fixture(&source);
+    state.refresh_assets();
+    state.selected_asset = Some(source.clone());
+    state.begin_rename_selected_asset();
+    state.asset_rename_draft = "Other".into();
+    fs::write(&sidecar, b"replacement metadata").unwrap();
+    assert!(!state.commit_asset_rename());
+    assert_eq!(fs::read(&sidecar).unwrap(), b"replacement metadata");
+    state.begin_rename_selected_asset();
+    state.asset_rename_draft = "Other".into();
+    fs::rename(&source, state.assets_root.join("Saved.prefab.ron")).unwrap();
+    fs::write(&source, b"other bytes").unwrap();
+    assert!(!state.commit_asset_rename());
+    assert_eq!(fs::read(&source).unwrap(), b"other bytes");
+    assert_eq!(fs::read(&sidecar).unwrap(), b"replacement metadata");
+    assert!(!target.exists() && !AssetMeta::sidecar_path(&target).exists());
+}
+
+#[test]
 fn rename_keeps_compound_type_and_refuses_orphan_meta() {
     let (_stage, mut state) = project();
     let source = state.assets_root.join("Hero.v2.prefab.ron");
@@ -169,6 +220,15 @@ fn unpaired_move_refuses_a_late_orphan_sidecar_without_claiming_it() {
 
 #[test]
 fn native_project_drag_moves_a_paired_file_to_a_directory_row() {
+    drag_to_folder(false);
+}
+
+#[test]
+fn native_project_drag_refuses_a_replaced_sidecar_at_release() {
+    drag_to_folder(true);
+}
+
+fn drag_to_folder(replace: bool) {
     let (_stage, mut state) = project();
     let target = state.assets_root.join("Destination");
     fs::create_dir(&target).unwrap();
@@ -205,6 +265,9 @@ fn native_project_drag_moves_a_paired_file_to_a_directory_row() {
         &mut app,
         None,
     );
+    if replace {
+        fs::write(AssetMeta::sidecar_path(&source), b"foreign metadata").unwrap();
+    }
     let to = at(format!("ProjDir_{target_index}"));
     controls.handle_cursor_moved(to[0], to[1], Some(&tree), &mut state, &mut app);
     controls.handle_mouse_button(
@@ -216,6 +279,12 @@ fn native_project_drag_moves_a_paired_file_to_a_directory_row() {
         None,
     );
     let destination = target.join("readme.txt");
+    if replace {
+        assert_eq!(fs::read(&source).unwrap(), b"asset bytes");
+        assert_eq!(fs::read(AssetMeta::sidecar_path(&source)).unwrap(), b"foreign metadata");
+        assert!(!destination.exists() && !AssetMeta::sidecar_path(&destination).exists());
+        return;
+    }
     assert_eq!(state.selected_asset, Some(destination.clone()));
     assert_eq!(fs::read(&destination).unwrap(), b"asset bytes");
     assert_eq!(

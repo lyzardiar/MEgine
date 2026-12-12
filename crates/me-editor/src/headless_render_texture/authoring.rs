@@ -206,7 +206,7 @@ fn replay(project: &Path, checks: &mut Vec<Value>) -> Result {
     assert_eq!(state.render_texture.hover, Some((actions::CAMERA, true)));
     assert_eq!(node(&inspector(&app, &state, 640.0), actions::CAMERA).style.border_color, crate::theme_ext::pk::OK);
     let mut controller = crate::controls::EditorInputController::default();
-    controller.active_drag = Some(crate::controls::ActiveDrag::SpriteAsset { path: path.clone(), key: None, folder: false, deferred_click: None, start: [0.0; 2], moved: true });
+    controller.active_drag = Some(crate::controls::ActiveDrag::SpriteAsset { source: None, path: path.clone(), key: None, folder: false, deferred_click: None, start: [0.0; 2], moved: true });
     assert!(controller.cancel_sprite_asset_drag(&mut state));
     assert_eq!(state.render_texture.hover, None);
     assert_eq!(tx(&app), count);

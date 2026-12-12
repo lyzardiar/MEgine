@@ -137,6 +137,7 @@ fn confirm(state: &mut EditorState, app: &mut App) {
     state.expanded_dirs.retain(|dir| !dir.starts_with(&path));
     if state.rename_asset_path.as_ref().is_some_and(|p| p.starts_with(&path)) {
         state.rename_asset_path = None;
+        state.rename_asset_source = None;
         state.focused_input = FocusedInput::None;
     }
     if state.current_dir.starts_with(&path) {

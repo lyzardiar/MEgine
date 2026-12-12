@@ -947,6 +947,7 @@ impl EditorInputController {
             state.focused_input = FocusedInput::None;
             state.rename_entity = None;
             state.rename_asset_path = None;
+            state.rename_asset_source = None;
             state.numeric_field = None;
             state.numeric_draft.clear();
             state.canvas_replace_draft = false;

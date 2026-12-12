@@ -372,12 +372,12 @@ pub(crate) fn mouse_press(tree: &UiTree, point: [f32; 2], state: &mut EditorStat
     false
 }
 
-pub(crate) fn finish_asset_pointer(tree: &UiTree, point: [f32; 2], state: &mut EditorState, app: &mut App, path: PathBuf, start: [f32; 2], double: bool, renderer: Option<&mut me_render::SceneRenderer>) {
+pub(crate) fn finish_asset_pointer(tree: &UiTree, point: [f32; 2], state: &mut EditorState, app: &mut App, source: Option<&crate::asset_db::relocation::MoveSource>, path: PathBuf, start: [f32; 2], double: bool, renderer: Option<&mut me_render::SceneRenderer>) {
     state.audio.drop_feedback = None;
     state.audio.drop_probe = None;
     if (point[0] - start[0]).hypot(point[1] - start[1]) >= 5.0 {
         let name = crate::controls_ctx::hover_name(tree, point[0], point[1]);
-        if !crate::asset_db::relocation::drop_in_project(tree, state, app, point, &name, &path, false) {
+        if !crate::asset_db::relocation::drop_in_project(tree, state, app, point, &name, &path, false, source) {
             drop_asset(tree, point, state, app, &path);
         }
     } else {

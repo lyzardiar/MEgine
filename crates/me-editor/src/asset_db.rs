@@ -234,6 +234,13 @@ impl EditorState {
         if !self.project_asset_rename_available() { return; }
         let Some(ref p) = self.selected_asset else { return };
         let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        self.rename_asset_source = match relocation::MoveSource::capture(self, p) {
+            Ok(source) => Some(source),
+            Err(error) => {
+                self.log("ERR", format!("Cannot rename asset: {error}"));
+                return;
+            }
+        };
         self.rename_asset_path = Some(p.clone());
         self.asset_rename_draft = if crate::localization_actions::is_table(p) { crate::localization_actions::table_stem(&name).to_owned() } else if me_asset::SpriteRig2DAsset::is_asset_path(p) { name.trim_end_matches(".spriterig.ron").to_owned() } else { name };
         self.focused_input = FocusedInput::ProjectRename;
@@ -243,7 +250,12 @@ impl EditorState {
     pub fn commit_asset_rename(&mut self) -> bool {
         self.focused_input = FocusedInput::None;
         let Some(source) = self.rename_asset_path.take() else { return false };
+        let original = self.rename_asset_source.take();
         if self.project_sprite_slice != 0 || self.selected_asset.as_ref() != Some(&source) { return false; }
+        if !original.is_some_and(|original| original.current(self, &source)) {
+            self.log("WARN", "Asset or metadata changed on disk. Rename cancelled.");
+            return false;
+        }
         let folder = source.is_dir();
         let result = relocation::rename_name(&source, &self.asset_rename_draft, folder)
             .and_then(|name| {

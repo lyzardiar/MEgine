@@ -1,5 +1,5 @@
-//! File identity for preview invalidation. Only the existing decode/check jobs
-//! use this probe, whether the output is captured or rendered asynchronously.
+//! File identity shared by preview invalidation and pending Project moves.
+//! Query attributes only, including for large image and sprite metadata files.
 
 use std::{fs, path::Path, time::SystemTime};
 
@@ -22,10 +22,20 @@ impl FileStamp {
                 .access_mode(FILE_READ_ATTRIBUTES)
                 .open(path)
             {
-                return Self::from_meta(file.metadata().ok()?, change_token(&file));
+                return Self::from_open(&file);
             }
         }
-        let meta = fs::metadata(path).ok()?;
+        Self::from_metadata(fs::metadata(path).ok()?)
+    }
+
+    pub(crate) fn from_open(file: &fs::File) -> Option<Self> {
+        #[cfg(windows)]
+        return Self::from_meta(file.metadata().ok()?, change_token(file));
+        #[cfg(not(windows))]
+        Self::from_metadata(file.metadata().ok()?)
+    }
+
+    fn from_metadata(meta: fs::Metadata) -> Option<Self> {
         #[cfg(unix)]
         let change = {
             use std::os::unix::fs::MetadataExt;

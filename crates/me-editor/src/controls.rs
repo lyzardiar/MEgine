@@ -634,15 +634,15 @@ impl EditorInputController {
                 Some(ActiveDrag::BoneRotate(drag)) => drag.finish(state, true),
                 Some(ActiveDrag::Timeline2d(drag)) => crate::timeline_2d_actions::finish_pointer(drag, state),
                 Some(ActiveDrag::SpriteSlice(drag)) => crate::sprite_slice_editor::finish_drag(state, *drag, self.cursor_px),
-                Some(ActiveDrag::AudioAsset { path, start, double }) => crate::state::audio::input::finish_asset_pointer(tree, self.cursor_px, state, app, path, start, double, renderer),
-                Some(ActiveDrag::SpriteAsset { path, key, folder, deferred_click, start, moved }) => {
+                Some(ActiveDrag::AudioAsset { source, path, start, double }) => crate::state::audio::input::finish_asset_pointer(tree, self.cursor_px, state, app, source.as_deref(), path, start, double, renderer),
+                Some(ActiveDrag::SpriteAsset { source, path, key, folder, deferred_click, start, moved }) => {
                     crate::inspector_particle_2d::flipbook_actions::cancel_drag(state); state.render_texture.hover = None; crate::inspector_2d::inspector_sprite_shape_2d::sprites::refresh_drop(state, None, self.cursor_px, None, None);
                     crate::inspector_panel::tile_inspector_actions::input::drag_hover(state, None, self.cursor_px, None);
                     let [x, y] = self.cursor_px;
                     let hit = hover_name(tree, x, y);
                     if sprite_asset::completed_drag(state, moved, start, self.cursor_px) {
                         if key.is_none_or(|key| key.slice_id == 0)
-                            && crate::asset_db::relocation::drop_in_project(tree, state, app, self.cursor_px, &hit, &path, folder)
+                            && crate::asset_db::relocation::drop_in_project(tree, state, app, self.cursor_px, &hit, &path, folder, source.as_deref())
                         {
                             return;
                         }
@@ -691,7 +691,7 @@ impl EditorInputController {
         let name = if name == crate::canvas_binding_ui::PIXEL_ROW { crate::canvas_binding_ui::PIXEL_TOGGLE.into() } else { name };
         if button == MouseButton::Left { crate::inspector_2d::adaptive::cancel_for_press(state, &name); }
         if button == MouseButton::Left && name == "ModalBackdrop" && let Some(path) = crate::localization_settings_ui::table_drag_source(tree, state, self.cursor_px) {
-            self.active_drag = Some(ActiveDrag::SpriteAsset { path, key: None, folder: false, deferred_click: None, start: self.cursor_px, moved: false });
+            self.active_drag = Some(ActiveDrag::SpriteAsset { source: None, path, key: None, folder: false, deferred_click: None, start: self.cursor_px, moved: false });
             return;
         }
 
@@ -1140,13 +1140,13 @@ impl EditorInputController {
         }
         if let Some((path, key)) = state.project_slice_at(&name) {
             if state.project_slice_is_current(path, key) {
-                self.active_drag = Some(ActiveDrag::SpriteAsset { path: path.to_owned(), key: Some(key), folder: false, deferred_click: None, start: self.cursor_px, moved: false });
+                self.active_drag = Some(ActiveDrag::SpriteAsset { source: None, path: path.to_owned(), key: Some(key), folder: false, deferred_click: None, start: self.cursor_px, moved: false });
             }
             return;
         }
         let preserve_atlas = name.starts_with("Proj") && find_named_rect(tree, "SpriteAtlasMembers").is_some();
         if preserve_atlas && name == "ProjDir_Root" {
-            self.active_drag = Some(ActiveDrag::SpriteAsset { path: state.assets_root.clone(), key: None, folder: true, deferred_click: Some(dbl), start: self.cursor_px, moved: false });
+            self.active_drag = Some(ActiveDrag::SpriteAsset { source: None, path: state.assets_root.clone(), key: None, folder: true, deferred_click: Some(dbl), start: self.cursor_px, moved: false });
             return;
         }
         let project_row = name.starts_with("ProjItem_") || name.starts_with("ProjDir_");
@@ -1154,8 +1154,9 @@ impl EditorInputController {
             let key = if preserve_atlas && !asset.is_dir && crate::canvas_ops::image_asset(&asset.path) {
                 crate::canvas_preview::asset_meta(&asset.path).map(|meta| me_asset::SpriteKey { guid: meta.guid, slice_id: 0 })
             } else { None };
+            let source = crate::asset_db::relocation::MoveSource::capture(state, &asset.path).ok().map(std::sync::Arc::new);
             if !asset.is_dir && crate::state::audio::is_audio(&asset.path) {
-                self.active_drag = Some(ActiveDrag::AudioAsset { path: asset.path, start: self.cursor_px, double: dbl });
+                self.active_drag = Some(ActiveDrag::AudioAsset { source, path: asset.path, start: self.cursor_px, double: dbl });
                 return;
             }
             let defer = asset.is_dir || crate::asset_db::typed_material::is_asset(&asset.path) && crate::asset_db::typed_material::has_drop_slot(tree)
@@ -1163,7 +1164,7 @@ impl EditorInputController {
                 || asset.name.to_ascii_lowercase().ends_with(".physmat.ron") && find_named_rect(tree, crate::inspector_components::physics_3d::material::PICK).is_some()
                 || crate::asset_db::is_prefab_asset(&asset.path) && find_named_rect(tree, crate::inspector_virtual_list_actions::TEMPLATE).is_some()
                 || preserve_atlas || crate::inspector_2d::inspector_sprite_shape_2d::sprites::preserve(tree) || crate::inspector_skinned_3d::is_model(&asset.path) || name.starts_with("Proj") && crate::canvas_ops::image_asset(&asset.path) && find_named_rect(tree, crate::inspector_particle_2d::flipbook_actions::DROP).is_some();
-            self.active_drag = Some(ActiveDrag::SpriteAsset { path: asset.path, key, folder: asset.is_dir, deferred_click: defer.then_some(dbl), start: self.cursor_px, moved: false });
+            self.active_drag = Some(ActiveDrag::SpriteAsset { source, path: asset.path, key, folder: asset.is_dir, deferred_click: defer.then_some(dbl), start: self.cursor_px, moved: false });
             if defer { return; }
         }
 

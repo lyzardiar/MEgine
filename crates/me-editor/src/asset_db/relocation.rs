@@ -11,6 +11,9 @@ use std::{
     path::{Path, PathBuf},
 };
 
+mod source;
+pub(crate) use source::MoveSource;
+
 const MOVES: &str = "ProjectMoves";
 
 #[derive(Serialize, Deserialize)]
@@ -392,6 +395,7 @@ pub(crate) fn drop_in_project(
     name: &str,
     source: &Path,
     folder: bool,
+    original: Option<&MoveSource>,
 ) -> bool {
     let Some(directory) = drop_directory(tree, state, point, name) else {
         return false;
@@ -399,6 +403,10 @@ pub(crate) fn drop_in_project(
     let Some(file_name) = source.file_name() else {
         return true;
     };
+    if !original.is_some_and(|original| original.current(state, source)) {
+        state.log("WARN", "Asset or metadata changed or unavailable. Move cancelled.");
+        return true;
+    }
     let destination = directory.join(file_name);
     match move_asset(state, source, &destination, folder) {
         Ok(true) => {
