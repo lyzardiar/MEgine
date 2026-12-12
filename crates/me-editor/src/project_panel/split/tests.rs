@@ -79,6 +79,36 @@ fn project_single_grid_slider_wheel_and_list_persist_on_release() {
 }
 
 #[test]
+fn project_layout_replaces_only_its_own_file_and_rejects_invalid_entries() {
+    let (dir, _state) = project();
+    let root = dir.path();
+    save_preference(root, PREF, "324").unwrap();
+    let other = root.join("original");
+    fs::hard_link(root.join(PREF), &other).unwrap();
+    save_preference(root, PREF, "232").unwrap();
+    assert_eq!(fs::read_to_string(&other).unwrap(), "324");
+    assert_eq!(ColumnSplit::load(root).preferred, 232.0);
+    fs::write(root.join(PREF), format!("330{}", " ".repeat(80))).unwrap();
+    assert_eq!(ColumnSplit::load(root).preferred, DEFAULT_WIDTH);
+    fs::create_dir(root.join(VIEW)).unwrap();
+    assert!(save_preference(root, VIEW, "1 96").is_err());
+    assert!(root.join(VIEW).is_dir());
+    assert_eq!(load_view(root), (true, 72.0));
+}
+
+#[cfg(windows)]
+#[test]
+fn project_layout_failed_replacement_keeps_the_previous_complete_value() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (dir, _state) = project();
+    let root = dir.path();
+    save_preference(root, VIEW, "1 96").unwrap();
+    let _file = fs::OpenOptions::new().read(true).share_mode(1).open(root.join(VIEW)).unwrap();
+    assert!(save_preference(root, VIEW, "2 64").is_err());
+    assert_eq!(load_view(root), (false, 96.0));
+}
+
+#[test]
 fn drag_capture_cancel_persist_and_reset() {
     let (dir, mut state) = project();
     let mut input = EditorInputController::default();
