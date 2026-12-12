@@ -85,7 +85,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
     if wide {
         let sidebar = tree.spawn(layout::SLICE_LIST, WidgetKind::Panel, UiStyle { width: Some(list), height: Some(free_h), flex_shrink: 0.0, clip_children: true, border_color: pk::LINE, border_width: 1.0, ..Default::default() });
         tree.add_child(body, sidebar);
-        let list_content = layout::content(tree, sidebar, "SpriteSliceListContent", list, state.sprite_ui.list_scroll, 5.0);
+        let list_content = layout::content(tree, state, sidebar, "SpriteSliceListContent", list, state.sprite_ui.list_scroll, 5.0);
         let heading = kit::text(tree, "SpriteSliceListTitle", "Slices", 12.0, pk::MUTED, FontKind::SansSemibold, None);
         tree.add_child(list_content, heading);
         for slice in &settings.slices {
@@ -117,7 +117,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
     tree.add_child(body, view);
     let props = tree.spawn(layout::SLICE_PROPERTIES, WidgetKind::Panel, UiStyle { width: Some(side), height: Some(free_h - if wide { 0.0 } else { view_h }), flex_shrink: 0.0, clip_children: true, border_width: 1.0, border_color: pk::LINE, ..Default::default() });
     tree.add_child(body, props);
-    let content = layout::content(tree, props, "SpriteSlicePropertyContent", side, state.sprite_ui.properties_scroll, 6.0);
+    let content = layout::content(tree, state, props, "SpriteSlicePropertyContent", side, state.sprite_ui.properties_scroll, 6.0);
     for (i, error) in draft.diagnostics().enumerate() {
         layout::error(tree, content, &format!("SpriteSliceValidation_{i}"), &error);
     }

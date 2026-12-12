@@ -130,15 +130,18 @@ pub(crate) fn text_input(state: &mut EditorState, text: &str) -> bool {
 }
 
 pub(crate) fn remember_geometry(state: &EditorState, tree: &UiTree) {
-    if let (Some(panel), Some(body)) = (find_named_rect(tree, "AudioImporter"), find_named_rect(tree, "AudioImporterBody")) {
+    let importer = find_named_rect(tree, "AudioImporter");
+    if let Some(panel) = importer && let Some(body) = find_named_rect(tree, "AudioImporterBody") {
         crate::panels::set_scroll_max(state, 3, (body.height - panel.height).max(0.0));
     }
     let mut spans = state.audio.focus_spans.borrow_mut();
     spans.clear();
-    let Some(panel) = find_named_rect(tree, "AudioImporter").or_else(|| find_named_rect(tree, "InspectorBody")) else { return };
-    for id in state.audio.focus_order.borrow().iter() {
+    let order = state.audio.focus_order.borrow();
+    if order.is_empty() || is_popup(state.open_menu) { return; }
+    let Some(panel) = importer.or_else(|| find_named_rect(tree, "InspectorBody")) else { return };
+    for id in order.iter() {
         if let Some(rect) = find_named_rect(tree, id) {
-            if !is_popup(state.open_menu) { spans.push((id.clone(), rect.y - panel.y + state.insp_scroll, panel.height - rect.height)); }
+            spans.push((id.clone(), rect.y - panel.y + state.insp_scroll, panel.height - rect.height));
         }
     }
 }

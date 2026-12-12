@@ -622,20 +622,26 @@ fn curve_focus_section(name: &str) -> u8 {
     }
 }
 
-pub(crate) fn register_focus(tree: &mut UiTree, state: &EditorState) {
+#[cfg(test)]
+fn register_focus(tree: &mut UiTree, state: &EditorState) {
+    let controls = crate::workspace::final_controls::FinalControls::collect(tree);
+    register_published_focus(tree, state, &controls);
+}
+
+pub(crate) fn register_published_focus(tree: &mut UiTree, state: &EditorState, controls: &crate::workspace::final_controls::FinalControls) {
     let inspector = &state.particle_inspector;
     inspector.focus_layout_dirty.set(false);
-    inspector.focus_layout_size.set(find_rect(tree, "EditorRoot").map(|root| [root.width, root.height]));
+    inspector.focus_layout_size.set(controls.root.map(|root| [root.width, root.height]));
     let mut order = inspector.order.borrow_mut();
     order.clear();
-    inspector.inspector_bounds.set(find_rect(tree, "InspectorBody").unwrap_or_default());
-    inspector.curve_bounds.set(find_rect(tree, curve::SCROLL).unwrap_or_default());
-    let scroll_max = find_rect(tree, "Particle2DCurveContent").map_or(0.0, |content| (content.height - inspector.curve_bounds.get().height).max(0.0));
+    inspector.inspector_bounds.set(controls.inspector.unwrap_or_default());
+    inspector.curve_bounds.set(controls.particle_2d.rect(tree, curve::SCROLL).unwrap_or_default());
+    let scroll_max = controls.particle_2d.rect(tree, "Particle2DCurveContent").map_or(0.0, |content| (content.height - inspector.curve_bounds.get().height).max(0.0));
     inspector.scroll_max.set(scroll_max);
     let color_open = color_target(state) && state.open_menu == OpenMenu::ColorPicker;
     let curve = inspector.curve.as_ref().filter(|_| !color_open);
     let mut highlight = None;
-    for (id, node) in tree.iter() {
+    for (id, node) in controls.particle_2d.iter(tree) {
         let name = node.name.as_str();
         if !name.starts_with("Particle2D") || name.contains("::") || !matches!(node.kind, WidgetKind::Button { .. }) { continue; }
         let eligible = if color_open { matches!(name, "Particle2DColorApply" | "Particle2DColorCancel") }

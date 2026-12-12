@@ -46,7 +46,7 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     let root = tree.spawn("TileAssetInspector", WidgetKind::Panel, UiStyle {
         direction: FlexDir::Column, width: Some(w), height: Some(h), fill_color: pk::SIDE, clip_children: true, ..Default::default()
     });
-    let body = layout::content(tree, root, "TileAssetInspectorBody", w, state.insp_scroll, 8.0);
+    let body = layout::content(tree, state, root, "TileAssetInspectorBody", w, state.insp_scroll, 8.0);
     let Some(draft) = draft else {
         note(tree, body, "TileNormalError", "Tile asset could not be read.", pk::ERR);
         return root;

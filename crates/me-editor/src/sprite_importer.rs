@@ -151,7 +151,7 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     let root = tree.spawn("SpriteImporter", WidgetKind::Panel, UiStyle {
         direction: FlexDir::Column, width: Some(w), height: Some(h), clip_children: true, fill_color: pk::SIDE, ..Default::default()
     });
-    let body = crate::sprite_authoring_ui::content(tree, root, "SpriteImporterBody", w, state.insp_scroll, 8.0);
+    let body = crate::sprite_authoring_ui::content(tree, state, root, "SpriteImporterBody", w, state.insp_scroll, 8.0);
     let filename = path.file_name().unwrap_or_default().to_string_lossy();
     let title = if draft.dirty() { format!("{filename} *") } else { filename.into_owned() };
     crate::sprite_authoring_ui::title(tree, state, body, "SpriteImporterName", &title, path);

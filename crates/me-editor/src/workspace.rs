@@ -5,6 +5,8 @@
 //! - Floating Dock Windows + live 5-way Dock Drop preview + Topmost cascading menus & modal dialogs
 //! - `24px` status bar (errors / warnings / status / Play badge / FPS / GPU backend).
 
+pub(crate) mod final_controls;
+
 use crate::dock_host::{attach_dock_drag_overlay, attach_floating_windows, build_dock_area};
 use crate::kit;
 use crate::menus::attach_active_popover;
@@ -255,10 +257,11 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     if canvas_mask || sprite_mask { compute_workspace_layout(&mut tree, width, height); }
     crate::state::audio::input::remember_geometry(state, &tree);
     crate::rect_tool_layout::finalize_strokes(&mut tree);
-    crate::inspector_particle_2d::register_focus(&mut tree, state);
-    crate::inspector_particle_3d::register_focus(&mut tree, state);
-    crate::nav_panel::register_focus(&tree, state);
-    crate::nav_actions::link::input::register_focus(&tree, state);
+    let controls = final_controls::FinalControls::collect(&tree);
+    crate::inspector_particle_2d::register_published_focus(&mut tree, state, &controls);
+    crate::inspector_particle_3d::register_focus(&mut tree, state, &controls);
+    crate::nav_panel::register_focus(&tree, state, &controls);
+    crate::nav_actions::link::input::register_focus(&tree, state, &controls);
     crate::sprite_authoring_ui::register(&mut tree, state);
     if crate::sprite_authoring_ui::attach_hint(&mut tree, root, state, [width, height]) { compute_workspace_layout(&mut tree, width, height); }
     if crate::external_project_ui::attach(&mut tree, root, state, width, height) { compute_workspace_layout(&mut tree, width, height); }

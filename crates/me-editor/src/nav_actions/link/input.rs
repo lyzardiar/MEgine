@@ -34,15 +34,16 @@ pub(crate) struct Draft {
     before: NavMeshLink3D,
 }
 
-pub(crate) fn register_focus(tree: &UiTree, state: &EditorState) {
+pub(crate) fn register_focus(tree: &UiTree, state: &EditorState, controls: &crate::workspace::final_controls::FinalControls) {
     let mut order = state.nav.link.order.borrow_mut();
     order.clear();
-    state.nav.link.viewport.set(find_rect(tree, "InspectorBody"));
+    state.nav.link.viewport.set(controls.inspector);
+    if controls.navigation.is_empty() { return; }
     let Some(owner) = state.inspected_entity() else { return; };
     for name in [FOLD, "NavLinkEnabledToggle", "NavLinkStart_X", "NavLinkStart_Y", "NavLinkStart_Z", "NavLinkEditStart",
         "NavLinkEnd_X", "NavLinkEnd_Y", "NavLinkEnd_Z", "NavLinkEditEnd", "NavLinkDirection", "NavLinkCost", MENU] {
         let id = if matches!(name, FOLD | MENU) { name.to_owned() } else { format!("{name}@{}", owner.to_bits()) };
-        if let Some(node) = tree.iter().find_map(|(_, node)| (node.name == id).then_some(node)).filter(|node| !node.style.hit_test_transparent) {
+        if let Some(node) = controls.navigation.iter(tree).find_map(|(_, node)| (node.name == id).then_some(node)).filter(|node| !node.style.hit_test_transparent) {
             order.push((id, node.computed_rect));
         }
     }

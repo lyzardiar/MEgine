@@ -295,15 +295,15 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, [wi
     tree.add_child(pop, footer);
 }
 
-pub(crate) fn register_focus(tree: &mut UiTree, state: &EditorState) {
+pub(crate) fn register_focus(tree: &mut UiTree, state: &EditorState, controls: &crate::workspace::final_controls::FinalControls) {
     let inspector = &state.particle_3d_inspector;
     let popup = inspector.curve.is_some();
     let mut order = inspector.order.borrow_mut();
     order.clear();
-    inspector.curve_bounds.set(find_rect(tree, SCROLL).unwrap_or_default());
-    inspector.curve_scroll_max.set(find_rect(tree, CONTENT).map_or(0.0, |content| (content.height - inspector.curve_bounds.get().height).max(0.0)));
+    inspector.curve_bounds.set(controls.particle_3d.rect(tree, SCROLL).unwrap_or_default());
+    inspector.curve_scroll_max.set(controls.particle_3d.rect(tree, CONTENT).map_or(0.0, |content| (content.height - inspector.curve_bounds.get().height).max(0.0)));
     let mut focus = None;
-    for (id, node) in tree.iter() {
+    for (id, node) in controls.particle_3d.iter(tree) {
         let name = node.name.as_str();
         if !name.starts_with("Particle3D") || name.contains("::") || !matches!(node.kind, WidgetKind::Button { .. }) { continue; }
         let in_popup = name.starts_with("Particle3DCurve") || name.starts_with("Particle3DField_key.");

@@ -24,9 +24,14 @@ pub(crate) fn action_enabled(tree: &mut UiTree, state: &EditorState, parent: UiN
     tree.add_child(parent, button);
 }
 
-pub(crate) fn content(tree: &mut UiTree, parent: UiNodeId, name: &str, width: f32, scroll: f32, pad: f32) -> UiNodeId {
+pub(crate) fn content(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, name: &str, width: f32, scroll: f32, pad: f32) -> UiNodeId {
     let content = tree.spawn(name, WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(width), pad: Some([pad, 4.0, pad, 6.0]), gap: 3.0, absolute_pos: Some([0.0, -scroll]), ..Default::default() });
     tree.add_child(parent, content);
+    if let Some(index) = SCROLLS.iter().position(|(_, body)| *body == name) {
+        let mut pairs = state.sprite_ui.scroll_pairs.get();
+        pairs[index].get_or_insert((parent, content));
+        state.sprite_ui.scroll_pairs.set(pairs);
+    }
     content
 }
 

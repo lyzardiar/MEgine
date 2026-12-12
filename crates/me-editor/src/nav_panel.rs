@@ -222,12 +222,12 @@ pub(super) fn vector(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, o
     }
 }
 
-pub(crate) fn register_focus(tree: &UiTree, state: &EditorState) {
-    let mut fields: Vec<_> = tree.iter().filter(|(_, node)| matches!(node.kind, WidgetKind::Button { .. }) && nav_actions::is_field(&node.name))
+pub(crate) fn register_focus(tree: &UiTree, state: &EditorState, controls: &crate::workspace::final_controls::FinalControls) {
+    let mut fields: Vec<_> = controls.navigation.iter(tree).filter(|(_, node)| matches!(node.kind, WidgetKind::Button { .. }) && nav_actions::is_field(&node.name))
         .map(|(_, node)| (&node.name, node.computed_rect)).collect();
     fields.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
     *state.nav.focus_order.borrow_mut() = fields.into_iter().map(|(name, _)| name.clone()).collect();
-    let limit = crate::workspace::find_rect(tree, "NavPanelContent").zip(crate::workspace::find_rect(tree, "NavPanelScroll"))
+    let limit = controls.navigation.rect(tree, "NavPanelContent").zip(controls.navigation.rect(tree, "NavPanelScroll"))
         .map_or(0.0, |(body, scroll)| (body.height - scroll.height).max(0.0));
     state.nav.scroll_max.set(limit);
 }

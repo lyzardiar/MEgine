@@ -238,7 +238,7 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
     };
     let root = tree.spawn("SpriteAtlasInspector", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), clip_children: true, fill_color: pk::SIDE, ..Default::default() });
     use crate::sprite_authoring_ui as layout;
-    let body = layout::content(tree, root, "SpriteAtlasBody", w, state.insp_scroll, 8.0);
+    let body = layout::content(tree, state, root, "SpriteAtlasBody", w, state.insp_scroll, 8.0);
     layout::title(tree, state, body, "SpriteAtlasTitle", &path.file_name().unwrap_or_default().to_string_lossy(), path);
     let width = layout::inner_width(tree, body);
     picker(tree, state, body, "SpriteAtlasSizePickBtn", "Max Page Size", &draft.author.max_page_size.to_string());

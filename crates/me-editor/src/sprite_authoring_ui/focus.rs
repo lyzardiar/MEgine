@@ -12,6 +12,7 @@ use super::{ASSET_SCROLL, SCROLLS, SLICE_LIST, SLICE_PROPERTIES};
 #[derive(Default)]
 pub(crate) struct State {
     order: RefCell<Vec<Stop>>,
+    pub(super) scroll_pairs: std::cell::Cell<[Option<(UiNodeId, UiNodeId)>; SCROLLS.len()]>,
     pub(super) hints: RefCell<HashMap<String, String>>,
     pub(crate) target: Option<String>,
     pub(crate) grid_anchor: Option<String>,
@@ -31,7 +32,10 @@ impl State {
     pub(crate) fn has_camera_stops(&self) -> bool { self.order.borrow().iter().any(|stop| camera_control(&stop.name)) }
 }
 
-pub(crate) fn begin_frame(state: &EditorState) { state.sprite_ui.hints.borrow_mut().clear(); }
+pub(crate) fn begin_frame(state: &EditorState) {
+    state.sprite_ui.hints.borrow_mut().clear();
+    state.sprite_ui.scroll_pairs.set([None; SCROLLS.len()]);
+}
 
 fn find(tree: &UiTree, name: &str) -> Option<(UiNodeId, UiRect)> {
     tree.iter().find(|(_, node)| node.name == name).map(|(id, node)| (id, node.computed_rect))
@@ -45,12 +49,15 @@ fn offset(tree: &UiTree, viewport: &str, content: &str) -> Option<(UiRect, f32, 
 
 pub(crate) fn clamp_scroll(tree: &mut UiTree, state: &EditorState) -> bool {
     let mut changed = false;
-    for (viewport, content) in SCROLLS {
-        let Some((_, y, max)) = offset(tree, viewport, content) else { continue };
+    for ((viewport, content), pair) in SCROLLS.into_iter().zip(state.sprite_ui.scroll_pairs.get()) {
+        let Some((view, id)) = pair else { continue };
+        let Some(view) = tree.get(view).filter(|node| node.name == viewport) else { continue };
+        let Some(body) = tree.get(id).filter(|node| node.name == content) else { continue };
+        let y = (view.computed_rect.y - body.computed_rect.y).max(0.0);
+        let max = (body.computed_rect.height - view.computed_rect.height).max(0.0);
         if ASSET_SCROLL.contains(&viewport) { crate::panels::set_scroll_max(state, 3, max); }
         if y <= max + 0.01 { continue; }
-        let (id, _) = find(tree, content).unwrap();
-        let style = tree.get(id).unwrap().style;
+        let style = body.style;
         tree.set_style(id, UiStyle { absolute_pos: Some([0.0, -max]), ..style });
         changed = true;
     }
