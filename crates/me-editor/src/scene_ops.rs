@@ -332,7 +332,7 @@ impl EditorState {
         self.lod_views = Default::default();
         self.is_playing = false;
         crate::localization_preview::install(self, &mut app.world);
-        self.tile_preview_clock.reset();
+        self.tile_preview_clock.hold();
         self.script_debug.play_changed(false);
         self.set_play_paused(false);
         app.world.remove_resource::<me_vfx::ParticlePause2D>();

@@ -121,7 +121,17 @@ impl Replay {
         self.click_control("PlayButton");
         assert!(!self.editor.state.is_playing && !self.editor.state.scene_dirty);
         assert_eq!(self.history(), history, "Stop did not restore edit history");
-        assert!(self.game_frame()?.0 == initial, "Stop did not restore the static edit frame");
+        assert!(self.game_frame()?.0 == initial, "Play Stop did not restore the static edit Game frame");
+        let scene = self.scene(0)?;
+        let anim = self.editor.entity(LAYERS[0]);
+        let (restored_preview, _) = self.probe(&scene, anim, [-17, -1])?;
+        assert_eq!(restored_preview, preview, "Play changed the paused Scene animation preview");
+        self.click_control(crate::tile_anim_scene_preview::STOP);
+        let scene = self.scene(0)?;
+        let (stopped, _) = self.probe(&scene, anim, [-17, -1])?;
+        assert_eq!(stopped.get_pixel(4, 4).0, COLORS[1], "Scene Anim Stop did not restore the authored tile");
+        assert_eq!(self.history(), history);
+        assert!(!self.editor.state.scene_dirty);
         initial.save(output.join("editor-static.png"))?;
         Ok(())
     }
