@@ -230,6 +230,7 @@ impl Editor {
     pub(super) fn gizmo(&mut self, scene: &Path) -> Result<Value> {
         self.open(scene)?;
         self.state.scene_is_2d = false;
+        self.state.rect_tool = false;
         self.state.show_grid = false;
         self.state.show_gizmos = true;
         self.state.gizmo_mode = GizmoMode::View;

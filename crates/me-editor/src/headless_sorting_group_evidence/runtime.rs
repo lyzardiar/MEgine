@@ -128,14 +128,14 @@ pub(super) fn cross_page_fixture(project: &Path) -> Result {
         image::RgbaImage::from_pixel(1, 1, image::Rgba(RED)).save(&path)?;
         fs::write(me_asset::AssetMeta::sidecar_path(&path), format!("(schema_version: 2, guid: {guid}, importer: Sprite, sprite: (pixels_per_unit: 16.0, filter_mode: Nearest, srgb: true, mode: Single))\n"))?;
         if id != 250 {
-            authored.push_str(&format!("(stable_id: {id}, name: \"{name}\", sibling_index: {id}, ui_image: Some((sprite_guid: Some({guid}), sprite_path: \"{relative}\"))),\n"));
+            authored.push_str(&format!("(stable_id: {id}, name: \"{name}\", tag: \"Untagged\", rotation: (0.0, 0.0, 0.0, 1.0), translation: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0), sibling_index: {id}, ui_image: Some((sprite_guid: Some({guid}), sprite_path: \"{relative}\"))),\n"));
         }
     }
     authored.push_str(&format!(r#"
-        (stable_id: 2, name: "PageGroup", sibling_index: 1, sorting_group: Some((enabled: true, sorting_layer: "Gameplay", order_in_layer: 0, sort_at_root: false))),
-        (stable_id: 3, name: "Page0Back", parent_id: Some(2), sibling_index: 0, sprite: Some((sprite_guid: Some(((83,71,50,68,174,91,74,129,150,42,199,18,88,204,0,1))), sprite_path: "{PACK}/Textures/Atlas/AtlasSprites.png", sprite_slice_id: 3, order_in_layer: 0))),
-        (stable_id: 4, name: "Page1Middle", parent_id: Some(2), sibling_index: 1, scale: (32.0, 32.0, 1.0), sprite: Some((sprite_guid: Some(((83,71,50,68,174,91,74,129,150,42,199,18,88,204,0,250))), sprite_path: "{PACK}/Textures/Bindless/Slot250.png", order_in_layer: 1))),
-        (stable_id: 5, name: "Page0Front", parent_id: Some(2), sibling_index: 2, sprite: Some((sprite_guid: Some(((83,71,50,68,174,91,74,129,150,42,199,18,88,204,0,1))), sprite_path: "{PACK}/Textures/Atlas/AtlasSprites.png", sprite_slice_id: 1, order_in_layer: 2))),
+        (stable_id: 2, name: "PageGroup", tag: "Untagged", rotation: (0.0, 0.0, 0.0, 1.0), translation: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0), sibling_index: 1, sorting_group: Some((enabled: true, sorting_layer: "Gameplay", order_in_layer: 0, sort_at_root: false))),
+        (stable_id: 3, name: "Page0Back", parent_id: Some(2), tag: "Untagged", rotation: (0.0, 0.0, 0.0, 1.0), translation: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0), sibling_index: 0, sprite: Some((sprite_guid: Some(((83,71,50,68,174,91,74,129,150,42,199,18,88,204,0,1))), sprite_path: "{PACK}/Textures/Atlas/AtlasSprites.png", sprite_slice_id: 3, order_in_layer: 0))),
+        (stable_id: 4, name: "Page1Middle", parent_id: Some(2), tag: "Untagged", rotation: (0.0, 0.0, 0.0, 1.0), translation: (0.0, 0.0, 0.0), sibling_index: 1, scale: (32.0, 32.0, 1.0), sprite: Some((sprite_guid: Some(((83,71,50,68,174,91,74,129,150,42,199,18,88,204,0,250))), sprite_path: "{PACK}/Textures/Bindless/Slot250.png", order_in_layer: 1))),
+        (stable_id: 5, name: "Page0Front", parent_id: Some(2), tag: "Untagged", rotation: (0.0, 0.0, 0.0, 1.0), translation: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0), sibling_index: 2, sprite: Some((sprite_guid: Some(((83,71,50,68,174,91,74,129,150,42,199,18,88,204,0,1))), sprite_path: "{PACK}/Textures/Atlas/AtlasSprites.png", sprite_slice_id: 1, order_in_layer: 2))),
     ],
 )
 "#));
@@ -302,7 +302,7 @@ pub(super) fn legacy(root: &Path, out: &Path) -> Result {
             _ => continue,
         };
         let document = document.map_err(|error| format!("{}: {error}", path.display()))?;
-        require(groups(&document)?.entities.iter().all(|e| e.sorting_group.is_none()), format!("{} acquired SortingGroup", path.display()))?;
+        if version <= 19 { require(groups(&document)?.entities.iter().all(|e| e.sorting_group.is_none()), format!("{} acquired SortingGroup", path.display()))?; }
         require(bytes == fs::read(&path)?, "read-only archive changed its source bytes")?;
         reads.push(json!({"path":path.strip_prefix(root)?,"version":version,"entities":document.entities.len()}));
     }

@@ -79,29 +79,37 @@ class Evidence:
 
 def entry_and_edge(gym, report):
     s1, s2, s4, deck = "Actor_S1", "Actor_S2", "Actor_S4", "Deck_Flat"
+    # Rapier integrates four solver substeps. The contact event is published on
+    # the first step starting at or below the deck after the descending crossing.
+    def flight(y, speed, step):
+        return ballistic(y, speed, step)["four_solver_substeps_position"]
+
+    def landing(y, speed, start):
+        return next(i + 1 for i in range(start, 130) if flight(y, speed, i) <= 2.6)
+
     first = pair_events(gym, s1, deck)
-    report.check("S1 first landing", sequence(first) == ["Enter"] and 15 <= first[0][0] <= 16
+    report.check("S1 first landing", sequence(first) == ["Enter"] and first[0][0] == landing(2.95, 0, 1)
                  and normal_to_actor(gym, s1, first[0])[1] > 0.9998,
-                 "Enter +Y at step 15–16, no Exit",
+                 "Enter +Y at step 17, no Exit",
                  {"events": timed(first), "samples": {str(step): body(gym, step, s1) for step in (15, 16, 17)}},
                  {"step16_free_flight": ballistic(2.95, 0, 16), "geometric_touch_center": 2.6})
     sample = body(gym, 60, s1)
     report.check("S1 settled", settled(sample) and deck in sample["contacts"], "step 60 y=2.595..2.605, |vy|<1e-3 and support contact", sample)
     first = pair_events(gym, s2, deck)
-    samples = {str(step): body(gym, step, s2) for step in (3, 13, 51, 88, 89, 90, 130)}
+    samples = {str(step): body(gym, step, s2) for step in (3, 13, 51, 90, 91, 92, 130)}
     at13 = samples["13"]
     top = max(range(1, 89), key=lambda step: body(gym, step, s2)["position"][1])
     first_step = first[0][0] if first else None
     approaching = body(gym, first_step, s2, "before_fixed_physics") if first_step else None
-    report.check("S2 rising through the deck", abs(at13["position"][1] - 2.672) < 0.001 and abs(at13["velocity"][1] - 6.2745) < 1e-4,
-                 "step 3 approaches underside, step 13 y≈2.672, vy≈6.274", {k: samples[k] for k in ("3", "13")},
+    report.check("S2 rising through the deck", abs(at13["position"][1] - flight(1.1, 8.4, 13)) < 0.001 and abs(at13["velocity"][1] - 6.2745) < 1e-4,
+                 "step 3 approaches underside, step 13 y≈2.685, vy≈6.274", {k: samples[k] for k in ("3", "13")},
                  {"step13_free_flight": ballistic(1.1, 8.4, 13), "clear_top_center": 2.6})
-    report.check("S2 apex", top == 51 and abs(samples["51"]["position"][1] - 4.627) < 0.002,
-                 "step 51 y≈4.627", {"peak_step": top, "step51": samples["51"]},
+    report.check("S2 apex", top == 51 and abs(samples["51"]["position"][1] - flight(1.1, 8.4, 51)) < 0.002,
+                 "step 51 y≈4.679", {"peak_step": top, "step51": samples["51"]},
                  {"step51_free_flight": ballistic(1.1, 8.4, 51)})
-    report.check("S2 descent and landing", sequence(first) == ["Enter"] and first_step in (89, 90) and settled(samples["130"]),
-                 "Enter at 89–90 following silent ascent, stable by 130; no Exit",
-                 {"events": timed(first), "before_first_contact": approaching, "samples": {k: samples[k] for k in ("88", "89", "90", "130")}})
+    report.check("S2 descent and landing", sequence(first) == ["Enter"] and first_step == landing(1.1, 8.4, 51) and settled(samples["130"]),
+                 "Enter at 92 following silent ascent, stable by 130; no Exit",
+                 {"events": timed(first), "before_first_contact": approaching, "samples": {k: samples[k] for k in ("90", "91", "92", "130")}})
     edge = [body(gym, step, s4) for step in range(1, len(gym["steps"]))]
     max_dx = max(abs(state["position"][0] - 2.24) for state in edge)
     max_v_error = max(abs(state["velocity"][1] - ballistic(1.1, 7.5, step)["velocity"])
@@ -154,8 +162,8 @@ def drop_and_reentry(gym, report):
                  {"step150": at150, "before_script": before, "committed": committed, "after_writeback": pulse, "events": timed(events)})
     first_clear = next((step for step in range(152, 185) if deck not in body(gym, step, actor)["exemptions"]), None)
     at181 = body(gym, 181, actor)
-    report.check("S5 overlap hold and removal", first_clear == 181 and at181["position"][1] + 0.4 < 1.795,
-                 "holds through 180, first clear at 181 with y≈1.333 and top below 1.795",
+    report.check("S5 overlap hold and removal", first_clear == 180 and body(gym, 179, actor)["position"][1] + 0.4 >= 1.795 > body(gym, 180, actor)["position"][1] + 0.4,
+                 "holds through 179, first clear at 180 and top below 1.795",
                  {"first_clear": first_clear, "step180": body(gym, 180, actor), "step181": at181, "geometric_center_threshold": 1.795 - 0.4},
                  {"30_steps_from_150": ballistic(at150["position"][1], 0, 30),
                   "31_steps_from_150": ballistic(at150["position"][1], 0, 31)})

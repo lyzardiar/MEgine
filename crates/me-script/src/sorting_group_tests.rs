@@ -104,7 +104,7 @@ fn validates_utf8_layer_bytes_and_saturates_finite_order() {
     let project = Project::new();
     project.write("assets/validate.js", r#"
         export default {
-            onUpdate(ctx) {
+            onStart(ctx) {
                 const target = ctx.entity;
                 const longName = "界".repeat(21) + " ";
                 ctx.setSortingGroupLayer(longName);
@@ -113,7 +113,10 @@ fn validates_utf8_layer_bytes_and_saturates_finite_order() {
                 if (ctx.getSortingGroupOrder() !== -2147483648) throw Error("i32 minimum");
                 ME.setSortingGroupOrder(target, Number.MAX_VALUE);
                 if (ctx.getSortingGroupOrder() !== 2147483647) throw Error("i32 maximum");
-
+            },
+            onUpdate(ctx) {
+                const target = ctx.entity;
+                ctx.setSortingGroupOrder(0);
                 const cases = [
                     [() => ctx.setSortingGroupEnabled(1), TypeError],
                     [() => ME.setSortingGroupSortAtRoot(target, new Boolean(false)), TypeError],
@@ -143,7 +146,7 @@ fn validates_utf8_layer_bytes_and_saturates_finite_order() {
     let entity = app.world.spawn((Group::default(), ScriptComponents::from_slots(vec![slot(1, "assets/validate.js")], 2))).id();
     start(&mut app.world, &project);
     app.tick(0.01);
-    assert_eq!(trace(&mut app.world), ["limits verified"]);
+    assert_eq!(trace(&mut app.world), ["limits verified", "invalid host write in setSortingGroupEnabled"]);
     let state = &app.world.get::<Group>(entity).unwrap().0;
     assert_eq!(state.sorting_layer, format!("{} ", "界".repeat(21)));
     assert_eq!(state.order_in_layer, i32::MAX);
@@ -200,7 +203,7 @@ fn generated_sdk_declares_optional_reads_and_matching_write_overloads() {
     let sdk = generate_sdk_dts(&me_base::TypeRegistry::default());
     let (_, api) = sdk.split_once("export interface ScriptHostApi {").unwrap();
     let (global, context) = api.split_once("export interface ScriptContext extends ScriptHostApi {").unwrap();
-    assert!(sdk.contains("const ME: ScriptHostApi;"));
+    assert!(sdk.contains("const ME: ScriptGlobalHostApi;"));
     for (field, ty) in [("Enabled", "boolean"), ("Layer", "string"), ("Order", "number"), ("SortAtRoot", "boolean")] {
         assert!(global.contains(&format!("getSortingGroup{field}(target?: EntityId | null): {ty} | null;")));
         let explicit = format!("setSortingGroup{field}(target: EntityId | null, value: {ty}): void;");

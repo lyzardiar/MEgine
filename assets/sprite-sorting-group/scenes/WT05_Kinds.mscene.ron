@@ -11,24 +11,24 @@
             )),
         ),
         (
-            stable_id: 2, name: "KindsGroup", sibling_index: 1,
+            stable_id: 2, name: "KindsGroup", tag: "Untagged", rotation: (0.0, 0.0, 0.0, 1.0), translation: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0), sibling_index: 1,
             sorting_group: Some((enabled: true, sorting_layer: "Default", order_in_layer: 0, sort_at_root: false)),
             grid_2d: Some((layout: Rectangular, cell_size: (1.0, 1.0))),
         ),
         (
-            stable_id: 3, name: "ZTied", parent_id: Some(2), sibling_index: 0,
+            stable_id: 3, name: "ZTied", parent_id: Some(2), tag: "Untagged", rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0), sibling_index: 0,
             translation: (0.0, 0.0, -0.00004),
             sprite: Some((sprite_guid: Some(((83,71,50,68,174,91,74,129,150,42,199,18,88,204,0,1))),
                 sprite_path: "assets/sprite-sorting-group/Textures/Atlas/AtlasSprites.png", sprite_slice_id: 4)),
         ),
         (
-            stable_id: 4, name: "ZEarlier", parent_id: Some(2), sibling_index: 1,
+            stable_id: 4, name: "ZEarlier", parent_id: Some(2), tag: "Untagged", rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0), sibling_index: 1,
             translation: (0.0, 0.0, -0.0001),
             sprite: Some((sprite_guid: Some(((83,71,50,68,174,91,74,129,150,42,199,18,88,204,0,1))),
                 sprite_path: "assets/sprite-sorting-group/Textures/Atlas/AtlasSprites.png", sprite_slice_id: 3)),
         ),
         (
-            stable_id: 5, name: "MixedLeaf", parent_id: Some(2), sibling_index: 2,
+            stable_id: 5, name: "MixedLeaf", parent_id: Some(2), tag: "Untagged", rotation: (0.0, 0.0, 0.0, 1.0), translation: (0.0, 0.0, 0.0), scale: (1.0, 1.0, 1.0), sibling_index: 2,
             tilemap: Some((
                 enabled: true, sorting_layer: "Default", order_in_layer: 0,
                 tiles: [(tile_guid: ((83,71,50,68,174,91,74,129,150,42,199,18,88,204,0,4)),

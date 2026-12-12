@@ -5,7 +5,7 @@ use super::{Verification, VerifyResult, copy_fixture};
 use crate::state::EditorLayout;
 use me_app::Time;
 use me_physics::{OneWayPlatform2D, PhysicsWorld2D};
-use me_scene::{TransactionLog, capture_scene_snapshot, scene_record_id};
+use me_scene::{TransactionLog, capture_scene_document, scene_record_id};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
@@ -143,7 +143,7 @@ fn stable_selection(editor: &Verification) -> Option<u64> {
 }
 
 fn run_steps(editor: &mut Verification, length: u32, out: &Path) -> VerifyResult {
-    let before = capture_scene_snapshot(&mut editor.app.world, "one-way edit snapshot");
+    let before = capture_scene_document(&mut editor.app.world, "one-way edit snapshot");
     let saved = (stable_selection(editor), editor.state.scene_dirty, history(editor));
     editor.state.enter_play_mode(&mut editor.app);
     editor.state.toggle_pause();
@@ -175,6 +175,6 @@ fn run_steps(editor: &mut Verification, length: u32, out: &Path) -> VerifyResult
     }
     assert_eq!(editor.app.world.resource::<PhysicsWorld2D>().one_way_pass_through_count(), 0);
     assert_eq!((stable_selection(editor), editor.state.scene_dirty, history(editor)), saved);
-    assert!(capture_scene_snapshot(&mut editor.app.world, "one-way edit snapshot") == before, "edit snapshot changed across Play/Stop");
+    assert!(capture_scene_document(&mut editor.app.world, "one-way edit snapshot") == before, "edit snapshot changed across Play/Stop");
     Ok(())
 }

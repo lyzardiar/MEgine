@@ -59,6 +59,7 @@ fn create(state: &mut EditorState, app: &mut App) {
         state.selected_asset = None;
         state.rule_tile.show_inspector = false;
         state.select_entity(Some(entity), app);
+        state.rect_tool = false;
         if canvas { state.status_message = "Created Sorting Group at Scene Root (SortingGroup governs World 2D renderers)".into(); }
     }
 }

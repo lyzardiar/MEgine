@@ -110,6 +110,7 @@ pub(super) fn creation(editor: &mut Verification) -> VerifyResult {
     control(editor, "P2OneWayAddBoxColBtn");
     assert!(editor.app.world.get::<Collider2D>(empty).is_some());
     editor.click("Menu_Component");
+    editor.click("MenuSub_comp-physics-2d");
     assert!(contains(&editor.tree(), "Already added"), "duplicate component reason");
     let before = history(editor);
     command(editor, "P2Add_OneWayPlatform2D");
