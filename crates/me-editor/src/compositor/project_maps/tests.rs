@@ -47,7 +47,9 @@ fn mesh_texture_cold_start_project_probe() {
     renderer.upload_albedo_rgba(1, 1, &[0, 255, 0, 255]);
     let mut rows = Vec::new();
     for (name, assign) in [("Plain.mscene.ron", None), ("Base.mscene.ron", Some((false, color))),
-        ("Both.mscene.ron", Some((true, normal))), ("Both.mscene.bin", None)] {
+        // The RON source also emits Both.mscene.bin when packaged. Keep the
+        // independently authored binary under a distinct archive name.
+        ("Both.mscene.ron", Some((true, normal))), ("BothBinary.mscene.bin", None)] {
         if let Some((norm, file)) = assign {
             let index = state.asset_index.iter().position(|row| row.path == root.join(file)).unwrap();
             state.assign_project_texture(index, norm, &mut app, Some(&mut renderer));
