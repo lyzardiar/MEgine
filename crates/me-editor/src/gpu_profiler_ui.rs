@@ -16,6 +16,11 @@ pub(crate) enum Mode { #[default] Unknown, Hardware, Disabled, Unsupported }
 #[derive(Clone, Debug)]
 pub(crate) enum Frame { Pending, NotSampled(&'static str), Dropped(&'static str), Ready(Ready) }
 
+pub(crate) struct CapturedFrame {
+    pub(crate) target: Target,
+    pub(crate) data: Frame,
+}
+
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Ready {
     pub span_ms: Option<f64>,
@@ -46,14 +51,12 @@ enum Popup { Target, Details }
 pub(crate) struct View {
     pub mode: Mode,
     pub adapter: String,
-    pub period_ns: f32,
-    pub compute: bool,
     pub requested: Target,
     pub actual: Target,
     pub fallback: bool,
     pub epoch: u64,
     pub device_generation: Option<u64>,
-    pub frames: BTreeMap<u64, Frame>,
+    pub frames: BTreeMap<u64, CapturedFrame>,
     pub latest_ready: Option<u64>,
     pub late: u64,
     pub overhead_us: u64,
@@ -79,7 +82,7 @@ pub(crate) struct View {
 
 impl Default for View {
     fn default() -> Self {
-        Self { mode: Mode::Unknown, adapter: String::new(), period_ns: 0.0, compute: false, requested: Target::Game, actual: Target::Game,
+        Self { mode: Mode::Unknown, adapter: String::new(), requested: Target::Game, actual: Target::Game,
             fallback: false, epoch: 0, device_generation: None, frames: BTreeMap::new(), latest_ready: None, late: 0, overhead_us: 0, gpu_tab: false, compact_timeline: true, sort: Sort::Share, descending: true,
             intervals: false, group_mips: true, show_culled: false, expanded: HashSet::new(), table_scroll: 0, row_count: Cell::new(0),
             visible_rows: Cell::new(0), cpu_scroll: 0, module_scroll: 0, module_limit: Cell::new(0), row_ids: RefCell::new(Vec::new()), popup: None, focus: String::new(), focus_order: RefCell::new(Vec::new()) }
@@ -87,15 +90,15 @@ impl Default for View {
 }
 
 impl View {
-    fn window_stats(&self, label: Option<(&str, bool)>) -> me_render::gpu_profiler::GpuWindowStats {
+    fn window_stats(&self, target: Target, label: Option<(&str, bool)>) -> me_render::gpu_profiler::GpuWindowStats {
         use me_render::gpu_profiler::GpuWindowStats;
         use me_render::gpu_profiler_stats::GPU_PROFILER_WINDOW;
 
         let first = self.frames.last_key_value().map_or(0, |(&frame, _)| frame.saturating_sub(GPU_PROFILER_WINDOW as u64 - 1));
         let mut values = [0.0; GPU_PROFILER_WINDOW];
         let mut stats = GpuWindowStats::default();
-        for (_, row) in self.frames.range(first..).rev() {
-            match row {
+        for (_, row) in self.frames.range(first..).rev().filter(|(_, row)| row.target == target) {
+            match &row.data {
                 Frame::Ready(frame) => {
                     stats.ready_count += 1;
                     let value = match label {
@@ -139,32 +142,56 @@ impl View {
 
     pub(crate) fn selected(&self, selected: Option<u64>) -> Option<(u64, &Frame)> {
         let frame = selected.or(self.latest_ready).or_else(|| self.frames.last_key_value().map(|(&key, _)| key))?;
-        self.frames.get(&frame).map(|sample| (frame, sample))
+        self.frame(frame).map(|sample| (frame, sample))
     }
 
-    pub(crate) fn record(&mut self, frame: u64, sample: Frame) {
-        if matches!(sample, Frame::Ready(_)) { self.latest_ready = self.latest_ready.max(Some(frame)); }
-        self.frames.insert(frame, sample);
-        while self.frames.len() > crate::tool_state::MAX_PROFILER_FRAMES { self.frames.pop_first(); }
+    pub(crate) fn focus(&self) -> &str { &self.focus }
+
+    pub(crate) fn frame(&self, frame: u64) -> Option<&Frame> { self.frames.get(&frame).map(|row| &row.data) }
+
+    pub(crate) fn frame_target(&self, frame: u64) -> Option<Target> { self.frames.get(&frame).map(|row| row.target) }
+
+    pub(crate) fn prune_before(&mut self, frame: u64) {
+        while self.frames.first_key_value().is_some_and(|(&no, _)| no < frame) {
+            self.frames.pop_first();
+        }
+        self.reset_evicted_latest();
+    }
+
+    fn reset_evicted_latest(&mut self) {
         if self.latest_ready.is_some_and(|frame| !self.frames.contains_key(&frame)) { self.latest_ready = None; }
     }
 
-    pub(crate) fn complete(&mut self, epoch: u64, frame: u64, data: Frame) -> bool {
-        if epoch != self.epoch || !matches!(self.frames.get(&frame), Some(Frame::Pending)) {
-            self.late += 1;
-            return false;
+    pub(crate) fn discard_pending(&mut self) {
+        for row in self.frames.values_mut() {
+            if matches!(row.data, Frame::Pending) { row.data = Frame::Dropped("ReadbackAborted"); }
         }
-        self.record(frame, data);
-        true
+    }
+
+    pub(crate) fn record(&mut self, frame: u64, target: Target, sample: Frame) {
+        if matches!(sample, Frame::Ready(_)) { self.latest_ready = self.latest_ready.max(Some(frame)); }
+        self.frames.insert(frame, CapturedFrame { target, data: sample });
+        while self.frames.len() > crate::tool_state::MAX_PROFILER_FRAMES { self.frames.pop_first(); }
+        self.reset_evicted_latest();
+    }
+
+    pub(crate) fn complete(&mut self, epoch: u64, frame: u64, data: Frame) -> bool {
+        if epoch == self.epoch
+            && let Some(row) = self.frames.get_mut(&frame)
+            && matches!(row.data, Frame::Pending)
+        {
+            if matches!(data, Frame::Ready(_)) { self.latest_ready = self.latest_ready.max(Some(frame)); }
+            row.data = data;
+            true
+        } else {
+            self.late += 1;
+            false
+        }
     }
 }
 
 pub(crate) fn clear_history(state: &mut EditorState) {
-    clear_visible_history(state);
     state.tools.live_gpu_profiler.clear();
-}
-
-pub(crate) fn clear_visible_history(state: &mut EditorState) {
     state.frame_ms_history.clear();
     state.tools.prof_frames.clear();
     state.tools.prof_selected_frame_no = None;
@@ -181,31 +208,38 @@ pub(crate) fn ms(value: Option<f64>) -> String {
 
 pub(crate) fn target_name(target: Target) -> &'static str { if target == Target::Game { "Game" } else { "Scene" } }
 
+fn frame_value(view: &View, frame: u64, data: &Frame) -> String {
+    let target = target_name(view.frame_target(frame).unwrap_or(view.actual));
+    let value = match data {
+        Frame::Ready(data) => ms(data.span_ms),
+        Frame::Pending => "Pending".into(),
+        Frame::Dropped(reason) | Frame::NotSampled(reason) => (*reason).into(),
+    };
+    format!("{target} {value}")
+}
+
 pub(crate) fn card_value(state: &EditorState) -> String {
     let view = &state.tools.gpu_profiler;
+    if let Some((frame, data)) = view.selected(state.tools.prof_selected_frame_no) {
+        return frame_value(view, frame, data);
+    }
     match view.mode {
         Mode::Disabled => "Disabled (Flag)".into(),
         Mode::Unsupported => "Unsupported".into(),
-        _ => ms(view.selected(state.tools.prof_selected_frame_no).and_then(|(_, row)| if let Frame::Ready(data) = row { data.span_ms } else { None })),
+        _ => "N/A".into(),
     }
 }
 
-pub(crate) fn status(state: &EditorState, cpu: &crate::tool_state::ProfilerFrameSample) -> String {
+pub(crate) fn status(state: &EditorState, cpu: Option<&crate::tool_state::ProfilerFrameSample>) -> String {
     let view = &state.tools.gpu_profiler;
-    let gpu = |frame: Option<u64>| match frame.and_then(|no| view.frames.get(&no)) {
-        Some(Frame::Ready(data)) => ms(data.span_ms),
-        Some(Frame::Pending) => "Pending".into(),
-        Some(Frame::Dropped(reason)) | Some(Frame::NotSampled(reason)) => (*reason).into(),
-        None => "N/A".into(),
+    let Some(cpu) = cpu else {
+        return if state.profiler_recording { "Waiting for first frame" } else { "Paused · Empty" }.into();
     };
-    if let Some(selected) = state.tools.prof_selected_frame_no {
-        format!("FROZEN #{selected} · CPU {:.2} ms · GPU {}", cpu.total_ms, gpu(Some(selected)))
-    } else if !state.profiler_recording {
-        "PAUSED · 0 GPU queries/f".into()
-    } else {
-        let detail = view.latest_ready.map_or_else(|| "N/A".into(), |no| format!("#{no} ({})", gpu(Some(no))));
-        format!("LIVE CPU #{} ({:.2} ms) · GPU {detail}", cpu.frame_no, cpu.total_ms)
-    }
+    let gpu = view.selected(state.tools.prof_selected_frame_no)
+        .map_or_else(|| "N/A".into(), |(no, data)| format!("#{no} {}", frame_value(view, no, data)));
+    let mode = if cpu.demo { "DEMO" } else if state.tools.prof_selected_frame_no.is_some() { "FROZEN" }
+        else if state.profiler_recording { "LIVE" } else { "PAUSED" };
+    format!("{mode} CPU #{} ({:.2} ms) · GPU {gpu}", cpu.frame_no, cpu.total_ms)
 }
 
 pub(crate) fn toolbar(tree: &mut UiTree, bar: UiNodeId, state: &EditorState, compact: bool) {
@@ -213,16 +247,16 @@ pub(crate) fn toolbar(tree: &mut UiTree, bar: UiNodeId, state: &EditorState, com
     let target = target_name(view.actual);
     let label = if compact { if view.fallback { format!("{target} fallback ▾") } else { format!("{target} ▾") } } else if view.fallback { format!("Target: {target} (fallback) ▾") } else { format!("Target: {target} ▾") };
     button(tree, bar, state, "ProfTargetViewportBtn", &label, if compact { 74.0 } else { 133.0 }, 22.0, view.popup == Some(Popup::Target));
-    button(tree, bar, state, "ProfInspectFrameDbgBtn", "Frame Debug", if compact { 77.0 } else { 92.0 }, 22.0, false);
+    button(tree, bar, state, "ProfInspectFrameDbgBtn", "Capture Next", if compact { 77.0 } else { 92.0 }, 22.0, false);
 }
 
 pub(crate) fn timeline(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32, height: f32, budget: f32) {
     let view = &state.tools.gpu_profiler;
-    let gpu_on = matches!(view.mode, Mode::Hardware | Mode::Unknown);
+    let gpu_on = !view.frames.is_empty() || matches!(view.mode, Mode::Hardware | Mode::Unknown);
     let banner = if gpu_on { 0.0 } else { 22.0_f32.min((height - 24.0).max(0.0)) };
     let lane_h = (height - 12.0 - banner).max(0.0) / if gpu_on { 2.0 } else { 1.0 };
     let cpu_peak = state.tools.prof_frames.iter().map(|f| f.total_ms).fold(0.0, f32::max);
-    let gpu_peak = view.frames.values().filter_map(|sample| if let Frame::Ready(sample) = sample { sample.span_ms } else { None }).fold(0.0, f64::max) as f32;
+    let gpu_peak = view.frames.values().filter_map(|sample| if let Frame::Ready(sample) = &sample.data { sample.span_ms } else { None }).fold(0.0, f64::max) as f32;
     let scale = [(budget * 1.25).max(cpu_peak * 1.15).max(6.0), (budget * 1.25).max(gpu_peak * 1.15).max(2.0)];
     let slot = ((width - 8.0) / crate::tool_state::MAX_PROFILER_FRAMES as f32).max(3.0);
     let frames = &state.tools.prof_frames;
@@ -231,8 +265,8 @@ pub(crate) fn timeline(tree: &mut UiTree, parent: UiNodeId, state: &EditorState,
     let start = state.tools.prof_selected_frame_no.and_then(|f| frames.iter().position(|sample| sample.frame_no == f))
         .map_or(max_start, |index| index.saturating_sub(visible / 2).min(max_start));
     for lane in 0..if gpu_on { 2 } else { 1 } {
-        let (id, label, bar) = if lane == 0 { ("ProfCpuChartPlot", "CPU Usage · Main Thread · ms".into(), "ProfCpuBar") }
-            else { ("ProfGpuChartPlot", format!("GPU Usage · {} · {:.2} ns/tick · Span ms", target_name(view.actual), view.period_ns), "ProfGpuBar") };
+        let (id, label, bar) = if lane == 0 { ("ProfCpuChartPlot", "CPU Redraw · Main Thread · ms", "ProfCpuBar") }
+            else { ("ProfGpuChartPlot", "GPU · Game / Scene · Active Span ms", "ProfGpuBar") };
         let plot = tree.spawn(id, WidgetKind::Panel, UiStyle { height: Some(lane_h), flex_shrink: 0.0, clip_children: true, fill_color: pk::SIDE, ..Default::default() });
         tree.add_child(parent, plot);
         let plot_h = (lane_h - 12.0).max(1.0);
@@ -245,47 +279,34 @@ pub(crate) fn timeline(tree: &mut UiTree, parent: UiNodeId, state: &EditorState,
             tree.add_child(plot, node);
             if state.tools.prof_selected_frame_no == Some(frame) { rect(tree, node, format!("{name}::selection"), [0.0, 0.0], [slot, lane_h], with_alpha(pk::HI, 0.12)); }
             if lane == 0 {
-                let chunks = [(cpu.ui_ms, pk::PINK, true), (cpu.anim_ms, pk::IC_MESH, true), (cpu.physics_ms, pk::IC_PHYSICS, state.tools.prof_mod_phys),
-                    (cpu.scripts_ms, pk::OK, state.tools.prof_mod_cpu), (cpu.render_ms, pk::IC_CANVAS, state.tools.prof_mod_render)];
                 let mut bottom = lane_h;
-                for (index, (time, tint, _)) in chunks.into_iter().enumerate().filter(|(_, (_, _, enabled))| *enabled) {
+                for (index, (stage, time)) in cpu.times.stages().enumerate() {
+                    let tint = crate::profiler_panel::stage_color(stage);
                     let size = plot_h * (time / scale[lane]);
                     bottom -= size;
                     if size > 0.0 { rect(tree, node, format!("{name}::cpu{index}"), [0.0, bottom], [(slot - 0.8).max(2.0), size], tint); }
                 }
             } else {
-                let sample = view.frames.get(&frame);
+                let sample = view.frame(frame);
+                let measured_tint = if view.frame_target(frame) == Some(Target::Scene) { pk::IC_MESH } else { pk::IC_CANVAS };
                 let (size, tint) = match sample {
-                    Some(Frame::Ready(data)) => (data.span_ms.map_or(4.0, |ms| (plot_h * ms as f32 / scale[lane]).clamp(1.0, plot_h)), pk::IC_CANVAS),
-                    Some(Frame::Pending) => (6.0, with_alpha(pk::IC_CANVAS, 0.5)),
+                    Some(Frame::Ready(data)) => match data.span_ms {
+                        Some(ms) => ((plot_h * ms as f32 / scale[lane]).clamp(1.0, plot_h), measured_tint),
+                        None => (4.0, pk::DIM),
+                    },
+                    Some(Frame::Pending) => (6.0, with_alpha(measured_tint, 0.5)),
                     Some(Frame::Dropped("AnomalousCounterDelta")) => (6.0, pk::ERR),
                     Some(Frame::Dropped("ReadbackAborted")) => (5.0, with_alpha(pk::WARN, 0.55)),
                     Some(Frame::Dropped(_)) => (5.0, pk::DIM),
                     _ => (4.0, with_alpha(pk::MUTED, 0.45)),
                 };
                 let bar_w = (slot - 0.8).max(2.0);
-                if let Some(Frame::Ready(data)) = sample && let Some(sum) = data.sum_ms.filter(|&sum| sum > 0.0) {
-                    let mut categories: Vec<([f32; 4], f64)> = Vec::new();
-                    for pass in &data.passes {
-                        if let Some(ms) = pass.ms {
-                            if let Some((_, total)) = categories.iter_mut().find(|(color, _)| *color == pass.tint) { *total += ms; }
-                            else { categories.push((pass.tint, ms)); }
-                        }
-                    }
-                    let mut bottom = lane_h;
-                    for (i, (color, elapsed)) in categories.into_iter().enumerate() {
-                        let segment = size * (elapsed / sum) as f32;
-                        bottom -= segment;
-                        if segment > 0.0 { rect(tree, node, format!("{name}::gpu{i}"), [0.0, bottom], [bar_w, segment], color); }
-                    }
-                } else {
-                    rect(tree, node, format!("{name}::gpu"), [0.0, lane_h - size], [bar_w, size], tint);
-                }
+                rect(tree, node, format!("{name}::gpu"), [0.0, lane_h - size], [bar_w, size], tint);
                 if matches!(sample, Some(Frame::Ready(data)) if data.truncated > 0) { rect(tree, node, format!("{name}::cap"), [0.0, (lane_h - size - 2.0).max(0.0)], [slot, 2.0], pk::WARN); }
             }
             if state.tools.prof_selected_frame_no == Some(frame) { rect(tree, node, format!("{name}::cur"), [(slot - 1.5) * 0.5, 0.0], [1.5, lane_h], pk::HI); }
         }
-        let text = kit::text(tree, format!("{id}::title"), &label, 9.0, pk::TEXT, FontKind::Mono, Some((width - 8.0).max(1.0)));
+        let text = kit::text(tree, format!("{id}::title"), label, 9.0, pk::TEXT, FontKind::Mono, Some((width - 8.0).max(1.0)));
         tree.set_style(text, UiStyle { absolute_pos: Some([4.0, 0.0]), height: Some(12.0), ..tree.get(text).unwrap().style });
         // The title is painted behind the full-height frame hit targets.
         tree.add_child(plot, text);
@@ -308,7 +329,7 @@ pub(crate) fn tabs(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wid
     let view = &state.tools.gpu_profiler;
     let row = kit::row(tree, "ProfDetailBar", 20.0, 4.0, [4.0, 4.0]);
     tree.add_child(parent, row);
-    button(tree, row, state, "ProfDetailTab_Cpu", "CPU Call Tree", 95.0, 20.0, !view.gpu_tab);
+    button(tree, row, state, "ProfDetailTab_Cpu", "CPU Redraw", 95.0, 20.0, !view.gpu_tab);
     button(tree, row, state, "ProfDetailTab_Gpu", "GPU Passes", 86.0, 20.0, view.gpu_tab);
     if inline {
         button(tree, row, state, "ProfMod_Gpu", &format!("GPU {}", card_value(state)), 100.0, 20.0, view.gpu_tab);
@@ -316,8 +337,11 @@ pub(crate) fn tabs(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wid
     if view.gpu_tab {
         button(tree, row, state, "ProfGpuDetails", "Details", 54.0, 20.0, view.popup == Some(Popup::Details));
         if width >= 420.0 {
-            let no = state.tools.prof_selected_frame_no.or(view.latest_ready);
-            let status = no.map_or_else(|| "N/A".into(), |no| if state.tools.prof_selected_frame_no.is_some() { format!("Frame #{no}") } else { format!("Latest Ready: #{no} ({}f)", state.tools.prof_frame_counter.saturating_sub(1).saturating_sub(no)) });
+            let status = view.selected(state.tools.prof_selected_frame_no).map_or_else(|| "N/A".into(), |(no, data)| {
+                let target = target_name(view.frame_target(no).unwrap_or(view.actual));
+                let prefix = if state.tools.prof_selected_frame_no.is_none() && matches!(data, Frame::Ready(_)) { "Latest Ready" } else { "Frame" };
+                format!("{prefix} · {target} #{no}")
+            });
             let title = kit::text_grow(tree, "ProfDetailBar::frame", &status, 10.0, pk::MUTED, FontKind::Mono);
             tree.add_child(row, title);
         }
@@ -350,7 +374,7 @@ pub(crate) fn button(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, i
     tree.add_child(parent, node);
 }
 
-fn label(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, width: f32, height: f32, color: [f32; 4]) {
+pub(crate) fn label(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, width: f32, height: f32, color: [f32; 4]) {
     let node = kit::text(tree, id, text, 10.0, color, FontKind::Mono, Some(width));
     tree.set_style(node, UiStyle { height: Some(height), ellipsis: true, flex_shrink: 0.0, ..tree.get(node).unwrap().style });
     tree.add_child(parent, node);

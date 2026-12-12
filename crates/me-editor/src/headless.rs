@@ -208,17 +208,16 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
             let phase = i as f32 * 0.24;
             let sample = 2.2 + (phase.sin() * 0.5 + 0.5) * 4.2 + if i == 38 { 9.8 } else { 0.0 };
             editor_state.frame_ms_history.push_back(sample);
-            editor_state.tools.prof_frames.push_back(crate::tool_state::ProfilerFrameSample::from_live(
-                100 + i as u64,
-                sample,
-                sample * 0.21,
-                if i == 38 { 48 } else { 4 },
-                if i == 38 { 606_376 } else { 2_480 },
-                8_680.0,
-                24,
-                6,
-                true,
-            ));
+            use crate::tool_state::{CpuStageTimes, ProfilerCounters, ProfilerFrameSample};
+            editor_state.tools.push_profiler_frame(ProfilerFrameSample {
+                demo: true,
+                ..ProfilerFrameSample::new(100 + i as u64, CpuStageTimes::first_stage(sample), ProfilerCounters {
+                    draw_items: if i == 38 { 48 } else { 4 },
+                    mesh_bytes: 8_680 * 1024,
+                    entities: 24,
+                    rigid_bodies_3d: Some(6),
+                })
+            });
         }
         if args.iter().any(|a| a == "--prof-freeze") {
             editor_state.dock.set_split_ratio("r01", 0.43);

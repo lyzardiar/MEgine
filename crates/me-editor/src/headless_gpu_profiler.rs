@@ -204,10 +204,15 @@ impl Probe {
     }
 
     fn frame(&mut self) -> Result {
+        use crate::tool_state::{CpuStage, CpuStageTimer, ProfilerCounters};
+
         let start = Instant::now();
+        let mut cpu_profile = self.state.profiler_recording.then(|| CpuStageTimer::new(start));
         self.app.tick_edit_only();
+        if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::Update, Instant::now()); }
         let tree = self.tree();
         let paint = self.compositor.collect_ui_paint(&tree);
+        if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::Ui, Instant::now()); }
         let (scene, preview, mut game) = self.compositor.prepare_views(&mut self.app, &mut self.state, &paint);
         if let Some((scene, w, h)) = game.as_mut() {
             [*w, *h] = GAME;
@@ -220,20 +225,19 @@ impl Probe {
         let views: Vec<_> = [scene.as_ref(), preview.as_ref(), game.as_ref()].into_iter().enumerate()
             .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
         let overlay = crate::overlay_cfg(&self.app, &self.state);
+        if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::PrepareViews, Instant::now()); }
         let stats = self.compositor.render_frame_with_debugger(&views, overlay, &mut self.state, &paint,
             &self.target.view, [self.target.width, self.target.height]);
         self.app.world.insert_resource(crate::compositor::GameFrameStats(stats));
-        let elapsed = start.elapsed().as_secs_f32() * 1000.0;
+        let submit_end = Instant::now();
+        let elapsed = submit_end.duration_since(start).as_secs_f32() * 1000.0;
         self.state.record_frame_timing(elapsed, 1000.0 / 60.0);
         let frame_no = self.state.tools.prof_frame_counter;
         self.state.tools.prof_frame_counter += 1;
-        if self.state.profiler_recording {
-            let sample = ProfilerFrameSample::from_live(frame_no, elapsed, (elapsed * 0.22).max(0.10),
-                self.app.world.resource::<me_render::ExtractedScene>().draws.len() as u32, 0, 0.0,
-                self.app.world.entities().len(), 0, self.state.is_playing);
-            let history = &mut self.state.tools.prof_frames;
-            if history.len() >= crate::tool_state::MAX_PROFILER_FRAMES { history.pop_front(); }
-            history.push_back(sample);
+        if let Some(mut profile) = cpu_profile {
+            profile.finish_stage(CpuStage::EncodeSubmit, submit_end);
+            let counters = ProfilerCounters::capture(&self.app, self.compositor.scene_renderer.all_meshes());
+            self.state.tools.push_profiler_frame(ProfilerFrameSample::new(frame_no, profile.finish(), counters));
         }
         if let Some(error) = &self.state.tools.frame_dbg.error { return Err(error.clone().into()); }
         Ok(())

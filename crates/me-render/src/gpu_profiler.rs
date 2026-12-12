@@ -130,7 +130,7 @@ impl Session {
         let identity = request.identity;
         let row = self.history.as_mut().and_then(|history| history.frame_mut(identity.frame_no));
         let Some(row) = row.filter(|row| row.identity == identity && identity.session_epoch == self.epoch
-            && identity.target == self.target && row.gpu_state == FrameGpuState::Pending) else {
+            && row.gpu_state == FrameGpuState::Pending) else {
             self.counters.late_discarded_frames += 1;
             self.trace_slot_event(host_frame, SlotEvent::Reclaimed { slot: index, reservation_id: request.id, outcome: ReclaimOutcome::Discarded });
             return;
@@ -241,6 +241,9 @@ impl LiveGpuProfiler {
     pub fn epoch(&self) -> u64 { self.session.epoch }
     pub fn target(&self) -> TargetViewport { self.session.target }
     pub fn set_target(&mut self, target: TargetViewport) { self.session.set_target(target); }
+    /// Select the next target in a continuous Editor recording. Each row and
+    /// in-flight readback retains the target of its original submission.
+    pub fn set_target_preserving_history(&mut self, target: TargetViewport) { self.session.target = target; }
     pub fn timing_mode(&self) -> Option<LiveGpuTimingMode> { self.mode }
     pub fn counters(&self) -> GpuProfilerCounters { self.session.counters }
     pub fn latest_completed_frame(&self) -> Option<u64> {

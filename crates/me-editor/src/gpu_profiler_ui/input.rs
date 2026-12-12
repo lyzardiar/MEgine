@@ -39,7 +39,8 @@ pub(crate) fn command(name: &str, state: &mut EditorState) -> bool {
     if let Some(frame) = name.strip_prefix("ProfCpuBar_").or_else(|| name.strip_prefix("ProfGpuBar_")).and_then(|s| s.parse::<u64>().ok())
         && state.tools.prof_frames.iter().any(|cpu| cpu.frame_no == frame) {
         freeze(state, frame);
-        state.tools.gpu_profiler.gpu_tab |= name.starts_with("ProfGpuBar_");
+        state.audio.profiler_open = false;
+        state.tools.gpu_profiler.gpu_tab = name.starts_with("ProfGpuBar_");
         return true;
     }
     if let Some(index) = name.strip_prefix("ProfBar_").and_then(|s| s.parse::<usize>().ok()) {
@@ -54,7 +55,8 @@ pub(crate) fn command(name: &str, state: &mut EditorState) -> bool {
         "ProfNextFrameBtn" => step(state, 1),
         "ProfClearBtn" => clear_history(state),
         "ProfMod_Gpu" | "ProfDetailTab_Gpu" => { state.audio.profiler_open = false; view.gpu_tab = true; }
-        "ProfDetailTab_Cpu" => { view.gpu_tab = false; view.popup = None; }
+        "ProfMod_Cpu" | "ProfDetailTab_Cpu" => { state.audio.profiler_open = false; view.gpu_tab = false; view.popup = None; }
+        "ProfMod_Audio" => { state.audio.profiler_open = !state.audio.profiler_open; view.popup = None; }
         "ProfTargetViewportBtn" | "ProfGpuDetails" => {
             let popup = if name == "ProfTargetViewportBtn" { Popup::Target } else { Popup::Details };
             if view.popup == Some(popup) { close_popup(view); } else { view.popup = Some(popup); view.focus = String::new(); }
@@ -115,7 +117,7 @@ pub(super) fn enabled(state: &EditorState, name: &str) -> bool {
 fn is_timeline(name: &str) -> bool { name.starts_with("ProfCpuBar_") || name.starts_with("ProfGpuBar_") }
 
 fn is_control(name: &str) -> bool {
-    name.starts_with("Prof") && !name.starts_with("ProfCol_") && !matches!(name, "ProfPopupBackdrop" | "ProfMod_Anim" | "ProfMod_Audio")
+    name.starts_with("Prof") && !name.starts_with("ProfCol_") && !matches!(name, "ProfPopupBackdrop")
 }
 
 pub(super) fn remember_focus(tree: &mut UiTree, root: UiNodeId, state: &EditorState) {
@@ -203,7 +205,7 @@ pub(crate) fn key(code: KeyCode, state: &mut EditorState, app: &mut App, shift: 
             follow(state);
             state.tools.gpu_profiler.focus = "ProfCurrentBtn".into();
         }
-        KeyCode::KeyC | KeyCode::KeyG => { view.gpu_tab = code == KeyCode::KeyG; view.compact_timeline = false; view.focus = tab_name(view).into(); }
+        KeyCode::KeyC | KeyCode::KeyG => { state.audio.profiler_open = false; view.gpu_tab = code == KeyCode::KeyG; view.compact_timeline = false; view.focus = tab_name(view).into(); }
         _ => return false,
     }
     true

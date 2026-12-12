@@ -1,6 +1,6 @@
 //! Selection of the live Editor submission and projection of shared readbacks.
 
-use crate::{gpu_profiler_ui::{self as ui, Frame, Mode, Pass, Ready}, state::EditorState,
+use crate::{gpu_profiler_ui::{Frame, Mode, Pass, Ready}, state::EditorState,
     tool_state::{ToolWindowState, frame_debugger_actions::Target}, theme_ext::pk};
 use me_gpu::GpuDevice;
 use me_render::{ExtractedScene, frame_debugger::TimestampUnavailable, gpu_profiler::{
@@ -42,11 +42,12 @@ pub(crate) fn prepare(state: &mut EditorState, generation: u64, draws: &Draws<'_
     let requested = state.tools.gpu_profiler.requested;
     let target = select(requested, game, scene);
     let device_changed = state.tools.gpu_profiler.device_generation.replace(generation).is_some_and(|old| old != generation);
-    if device_changed || state.tools.gpu_profiler.actual != target {
-        ui::clear_visible_history(state);
-        state.tools.live_gpu_profiler.set_target(shared_target(target));
-        state.tools.gpu_profiler.actual = target;
+    if device_changed {
+        // The GPU ring cannot finish readbacks from the old device.
+        state.tools.gpu_profiler.discard_pending();
+        state.tools.gpu_profiler.adapter.clear();
     }
+    state.tools.gpu_profiler.actual = target;
     state.tools.gpu_profiler.fallback = target != requested;
     let id = target.id();
     let disposition = disposition(if target == Target::Game { game } else { scene }, capture == Some(id), replay == Some(id));
@@ -65,6 +66,7 @@ pub(crate) fn begin<'a>(live: &'a mut LiveGpuProfiler, gpu: &GpuDevice, generati
         return (id, None);
     }
     let target = shared_target(submission.target);
+    live.set_target_preserving_history(target);
     live.set_recording(submission.recording);
     live.set_measure_cpu_overhead(true);
     let sink = live.begin_frame(gpu, submission.frame_no, generation, target, submission.disposition);
@@ -75,25 +77,23 @@ pub(crate) fn sync(tools: &mut ToolWindowState, gpu: &GpuDevice) {
     let live = &tools.live_gpu_profiler;
     let view = &mut tools.gpu_profiler;
     match live.timing_mode() {
-        Some(LiveGpuTimingMode::Hardware { timestamp_period_ns, supports_compute_timestamps }) => {
+        Some(LiveGpuTimingMode::Hardware { .. }) => {
             view.mode = Mode::Hardware;
-            view.period_ns = timestamp_period_ns;
-            view.compute = supports_compute_timestamps;
         }
         Some(LiveGpuTimingMode::Unsupported { reason }) => {
             view.mode = if reason == TimestampUnavailable::DisabledByFlag { Mode::Disabled } else { Mode::Unsupported };
-            view.compute = false;
-            view.period_ns = 0.0;
             if view.adapter.is_empty() { view.adapter = format!("{} ({:?})", gpu.caps.adapter_name, gpu.caps.backend); }
         }
         None => {}
     }
     view.late = live.counters().late_discarded_frames;
     view.overhead_us = live.cpu_overhead_us().unwrap_or(0.0).round() as u64;
-    for sample in live.frames() {
+    let oldest = tools.prof_frames.front().map_or(0, |sample| sample.frame_no);
+    for sample in live.frames().filter(|sample| sample.identity.frame_no >= oldest) {
         let frame = sample.identity.frame_no;
-        match view.frames.get(&frame) {
-            None => view.record(frame, project(sample)),
+        let target = if sample.identity.target == TargetViewport::Scene { Target::Scene } else { Target::Game };
+        match view.frame(frame) {
+            None => view.record(frame, target, project(sample)),
             Some(Frame::Pending) if sample.gpu_state != FrameGpuState::Pending => { view.complete(view.epoch, frame, project(sample)); }
             _ => {}
         }
@@ -113,13 +113,6 @@ fn project(sample: &ProfilerFrameSample) -> Frame {
             GpuDropReason::AnomalousCounterDelta => "AnomalousCounterDelta",
         }),
         FrameGpuState::Ready(report) => {
-            // A cold readback can return zero-filled query slots. A measured pass
-            // with equal nonzero endpoints is still a valid sub-tick interval.
-            if sample.passes.iter().any(|pass| matches!(pass.timing, GpuPassTiming::Measured { start_tick: 0, end_tick: 0, .. }))
-                || !sample.passes.is_empty() && report.gpu_frame_span_ms == Some(0.0)
-            {
-                return Frame::Dropped("AnomalousCounterDelta");
-            }
             let anchor = sample.passes.iter().find_map(|pass| match pass.timing {
                 GpuPassTiming::Measured { start_tick, .. } => Some(start_tick), _ => None,
             }).unwrap_or(0);
@@ -226,7 +219,7 @@ mod tests {
     }
 
     #[test]
-    fn gpu_profiler_compositor_capture_yields_then_resumes_and_switches_epoch() {
+    fn gpu_profiler_compositor_capture_yields_then_resumes_and_keeps_target_history() {
         let mut host = Offscreen::new(false, false);
         assert!(host.gpu.caps.supports_timestamp_query, "hardware timestamp coverage requires a timestamp-capable headless adapter");
         // Prime timestamp queries before checking steady-state capture and replay.
@@ -260,17 +253,17 @@ mod tests {
         let epoch = host.live().epoch();
         host.frame(8, false, 880);
         assert_eq!(host.live().target(), TargetViewport::Scene);
-        assert_eq!(host.live().epoch(), epoch + 1);
+        assert_eq!(host.live().epoch(), epoch);
         assert!(host.state.tools.gpu_profiler.fallback);
-        assert!(host.live().frame(7).is_none());
-        assert!(host.state.tools.gpu_profiler.frames.get(&7).is_none());
-        assert!(host.live().counters().late_discarded_frames > 0);
+        assert_eq!(host.live().frame(7).unwrap().identity.target, TargetViewport::Game);
+        assert_eq!(host.state.tools.gpu_profiler.frame_target(7), Some(Target::Game));
+        assert_eq!(host.state.tools.gpu_profiler.frame_target(8), Some(Target::Scene));
         host.state.profiler_recording = false;
         let writes = host.live().counters().io.query_writes_encoded;
         for no in 9..=12 { host.frame(no, false, 880); }
         assert_eq!(host.live().in_flight_count(), 0);
         assert_eq!(host.live().counters().io.query_writes_encoded, writes);
-        println!("GPU-UE-05/06 compositor 880x640 / 1600x900 (Game 1280x720): {before:?}; Frame #4 NotSampled; replay omitted; #6 resumed; one epoch change; paused writes=0");
+        println!("GPU-UE-05/06 compositor 880x640 / 1600x900 (Game 1280x720): {before:?}; Frame #4 NotSampled; replay omitted; #6 resumed; history retained across target switch; paused writes=0");
     }
 
     #[test]

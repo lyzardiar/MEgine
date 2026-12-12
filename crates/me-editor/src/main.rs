@@ -614,7 +614,11 @@ impl NativeEditorRunner {
                 let dt_sec = (frame_dt_ms * 0.001).clamp(0.001, 0.05);
 
                 if let (Some(gpu), Some(surface), Some(cfg), Some(comp)) = (&self.gpu, &self.surface, &mut self.config, &mut self.compositor) {
+                    use tool_state::{CpuStage, CpuStageTimer, ProfilerCounters, ProfilerFrameSample};
+
                     let cpu_t0 = Instant::now();
+                    let mut cpu_profile = (self.editor_state.profiler_recording && self.editor_state.dock.is_tab_present("profiler"))
+                        .then(|| CpuStageTimer::new(cpu_t0));
                     if self.editor_state.game_live() {
                         comp.canvas.advance_scene(&mut self.app, &mut self.editor_state, &mut comp.scene_renderer);
                     }
@@ -669,6 +673,7 @@ impl NativeEditorRunner {
                     comp.canvas.sync_swap_inspector(&mut self.app, &mut self.editor_state, &mut comp.scene_renderer);
                     comp.canvas.sync_adaptive_inspector(&mut self.app, &mut self.editor_state, &mut comp.scene_renderer);
                     nav_actions::link::reconcile(&mut self.editor_state, &self.app);
+                    if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::Update, Instant::now()); }
                     if let Some(timing) = &mut frame_timing { timing.ui_started = Some(Instant::now()); }
                     let (mut tree, mut paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));
                     let ik_cancelled = scene_ik2d_overlay::cancel_if_hidden(&mut self.editor_state, &mut self.app, &tree);
@@ -676,6 +681,7 @@ impl NativeEditorRunner {
                         (tree, paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));
                     }
                     self.controls.sync_tile_brush_hover(&tree, &mut self.editor_state, &self.app);
+                    if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::Ui, Instant::now()); }
                     if let Some(timing) = &mut frame_timing { timing.views_started = Some(Instant::now()); }
                     let (s0, s1, s2) = comp.prepare_views(&mut self.app, &mut self.editor_state, &paint);
                     let views: Vec<_> = [s0.as_ref(), s1.as_ref(), s2.as_ref()].into_iter().enumerate()
@@ -696,15 +702,20 @@ impl NativeEditorRunner {
                         timing.view_sizes = [s0.as_ref(), s1.as_ref(), s2.as_ref()].map(|slot| slot.map(|(_, w, h)| [*w, *h]));
                         timing.acquire_started = Some(Instant::now());
                     }
+                    if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::PrepareViews, Instant::now()); }
                     let surface_frame = surface.get_current_texture();
                     if let Some(timing) = &mut frame_timing { timing.acquire_finished = Some(Instant::now()); }
                     if let wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) = surface_frame {
+                        if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::Acquire, Instant::now()); }
                         let view = frame.texture.create_view(&Default::default());
                         let stats = comp.render_frame_with_view_plans(&views, ov, &mut self.editor_state, &paint, &view, [cfg.width, cfg.height], &lod);
                         self.app.world.insert_resource(compositor::GameFrameStats(stats));
-                        let cpu_ms = cpu_t0.elapsed().as_secs_f32() * 1000.0;
+                        let submit_end = Instant::now();
+                        let cpu_ms = submit_end.duration_since(cpu_t0).as_secs_f32() * 1000.0;
+                        if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::EncodeSubmit, submit_end); }
                         if let Some(timing) = &mut frame_timing { timing.present_started = Some(Instant::now()); }
                         gpu.queue.present(frame);
+                        if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::Present, Instant::now()); }
                         if let Some(timing) = &mut frame_timing { timing.present_finished = Some(Instant::now()); }
                         if let Err(err) = self.startup_reporter.ready() {
                             return self.fail_startup(event_loop, err);
@@ -713,26 +724,9 @@ impl NativeEditorRunner {
                         self.editor_state.record_frame_timing(cpu_ms, frame_dt_ms);
                         let fno = self.editor_state.tools.prof_frame_counter;
                         self.editor_state.tools.prof_frame_counter += 1;
-                        if self.editor_state.profiler_recording {
-                            let dc = self.app.world.resource::<ExtractedScene>().draws.len() as u32;
-                            let rb = self.app.world.get_resource::<me_physics::PhysicsWorld3D>().map(|p| p.rigid_body_set.len() as u32).unwrap_or(0);
-                            let tris: u32 = self.editor_state.mesh_registry_snapshot.iter().map(|m| m.triangle_count).sum();
-                            let vram_kb: f32 = self.editor_state.mesh_registry_snapshot.iter().map(|m| m.vram_bytes as f32 / 1024.0).sum();
-                            let sample = tool_state::ProfilerFrameSample::from_live(
-                                fno,
-                                cpu_ms,
-                                (cpu_ms * 0.22).max(0.10),
-                                dc,
-                                tris,
-                                vram_kb,
-                                self.app.world.entities().len(),
-                                rb,
-                                self.editor_state.is_playing,
-                            );
-                            if self.editor_state.tools.prof_frames.len() >= tool_state::MAX_PROFILER_FRAMES {
-                                self.editor_state.tools.prof_frames.pop_front();
-                            }
-                            self.editor_state.tools.prof_frames.push_back(sample);
+                        if let Some(profile) = cpu_profile {
+                            let counters = ProfilerCounters::capture(&self.app, comp.scene_renderer.all_meshes());
+                            self.editor_state.tools.push_profiler_frame(ProfilerFrameSample::new(fno, profile.finish(), counters));
                         }
                     }
                     self.last_tree = Some(tree);

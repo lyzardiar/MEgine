@@ -73,9 +73,9 @@ pub(super) fn lighting(editor: &mut Probe, output: &Path) -> Result<Value> {
     editor.click("ProfRecordBtn")?;
     ticks(editor, 3)?;
     let profiler = editor.profiler();
-    let editor_frames = &editor.state.tools.gpu_profiler.frames;
+    let editor_frames = &editor.state.tools.gpu_profiler;
     let ready = profiler.frames().filter_map(|frame| match frame.gpu_state {
-        FrameGpuState::Ready(report) if matches!(editor_frames.get(&frame.identity.frame_no), Some(crate::gpu_profiler_ui::Frame::Ready(_))) => Some((frame, report)),
+        FrameGpuState::Ready(report) if matches!(editor_frames.frame(frame.identity.frame_no), Some(crate::gpu_profiler_ui::Frame::Ready(_))) => Some((frame, report)),
         _ => None,
     }).collect::<Vec<_>>();
     let cpu_frames = &editor.state.tools.prof_frames;
@@ -97,18 +97,18 @@ pub(super) fn lighting(editor: &mut Probe, output: &Path) -> Result<Value> {
     }).collect::<Vec<_>>();
     let projected_drops = profiler.frames().filter_map(|frame| {
         let no = frame.identity.frame_no;
-        match editor_frames.get(&no) {
+        match editor_frames.frame(no) {
             Some(crate::gpu_profiler_ui::Frame::Dropped(reason)) => Some(json!({"frame_no": no, "reason": reason})),
             _ => None,
         }
     }).collect::<Vec<_>>();
-    let count = editor_frames.values().filter(|frame| matches!(frame, crate::gpu_profiler_ui::Frame::Ready(_))).count();
+    let count = editor_frames.frames.values().filter(|frame| matches!(frame.data, crate::gpu_profiler_ui::Frame::Ready(_))).count();
     fs::write(output.join("gp-01-frames.json"), serde_json::to_vec_pretty(&json!({
         "expected_frames": 180, "editor_ready": count, "shared_ready": profiler.counters().completed_gpu_frames,
         "cpu_frames": cpu_frames.iter().map(|row| row.frame_no).collect::<Vec<_>>(),
         "editor_dropped": projected_drops, "assertions": checks, "report": detail,
     }))?)?;
-    require(editor_frames.len() == 180 && cpu_frames.len() == 180, "GP-01 must retain all 180 sampled frames and CPU rows")?;
+    require(editor_frames.frames.len() == 180 && cpu_frames.len() == 180, "GP-01 must retain all 180 sampled frames and CPU rows")?;
     require(count == ready.len(), "GP-01 an Editor Ready row has no corresponding raw Ready sample")?;
     require(ready.len() >= 176, format!("GP-01 only {} of 180 GPU frames completed", ready.len()))?;
     for frame in &checks {
@@ -168,24 +168,28 @@ pub(super) fn isolation(editor: &mut Probe) -> Result<Value> {
     }
     require(cases[0]["passes"] == cases[1]["passes"], "GP-03 resizing the Editor changed the Game Pass sequence")?;
     let original_epoch = editor.profiler().epoch();
+    let original_frame = newest(editor.profiler())?.identity.frame_no;
     if let DockNode::Split { first, .. } = &mut editor.state.dock.main {
         **first = DockNode::Tabs { tabs: vec![DockTab::new("scene_view", "Scene", true)], active: 0 };
     }
     ticks(editor, 8)?;
     let fallback_epoch = editor.profiler().epoch();
-    require(fallback_epoch > original_epoch && editor.state.tools.gpu_profiler.fallback
+    require(fallback_epoch == original_epoch && editor.state.tools.gpu_profiler.fallback
         && editor.state.tools.gpu_profiler.requested == Target::Game && newest(editor.profiler())?.identity.target == TargetViewport::Scene,
-        "GP-03 hidden Game did not start a clean Scene fallback epoch")?;
+        "GP-03 hidden Game did not continue recording the Scene fallback")?;
     editor.workspace(FULL, 280.0, false);
     ticks(editor, 8)?;
     let before = editor.profiler().epoch();
-    require(before > fallback_epoch && !editor.state.tools.gpu_profiler.fallback && newest(editor.profiler())?.identity.target == TargetViewport::Game,
-        "GP-03 visible Game did not start a clean resumed epoch")?;
+    require(before == fallback_epoch && !editor.state.tools.gpu_profiler.fallback && newest(editor.profiler())?.identity.target == TargetViewport::Game,
+        "GP-03 visible Game did not resume recording the Game target")?;
     choose(editor, Target::Scene)?;
     ticks(editor, 12)?;
     let profiler = editor.profiler();
-    require(profiler.epoch() > before && profiler.frames().all(|row| row.identity.target == TargetViewport::Scene),
-        "GP-03 target switch retained a previous-epoch Game frame")?;
+    require(profiler.epoch() == before
+        && profiler.frame(original_frame).is_some_and(|row| row.identity.target == TargetViewport::Game)
+        && editor.state.tools.gpu_profiler.frame_target(original_frame) == Some(Target::Game)
+        && editor.state.tools.prof_frames.iter().any(|frame| frame.frame_no == original_frame),
+        "GP-03 target switch lost the previously captured CPU or Game GPU frame")?;
     require(newest(profiler)?.identity.target == TargetViewport::Scene, "GP-03 Scene did not resume")?;
     Ok(json!({"cases": cases, "fallback_epoch": fallback_epoch, "resumed_game_epoch": before, "scene_epoch": profiler.epoch()}))
 }

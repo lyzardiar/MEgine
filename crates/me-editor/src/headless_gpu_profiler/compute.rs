@@ -76,8 +76,8 @@ pub(super) fn verify(editor: &mut Probe, output: &Path) -> Result<Value> {
     crate::gpu_profiler_host::sync(&mut editor.state.tools, gpu);
     let profiler = editor.profiler();
     let view = &editor.state.tools.gpu_profiler;
-    let ready = view.frames.values().filter(|frame| matches!(frame, Frame::Ready(_))).count();
-    let dropped = view.frames.iter().filter_map(|(frame, state)| match state {
+    let ready = view.frames.values().filter(|frame| matches!(frame.data, Frame::Ready(_))).count();
+    let dropped = view.frames.iter().filter_map(|(frame, state)| match &state.data {
         Frame::Dropped(reason) => Some(json!({"frame_no": frame, "reason": reason})),
         _ => None,
     }).collect::<Vec<_>>();
@@ -98,7 +98,7 @@ pub(super) fn verify(editor: &mut Probe, output: &Path) -> Result<Value> {
         require(computes.len() == 1 && computes[0].timing == GpuPassTiming::UnsupportedOnBackend && computes[0].gpu_ms().is_none(),
             format!("GPU-UE-08 frame {no}: Compute was not N/A"))?;
         render_passes += row.passes.len() as u64 - 1;
-        if !matches!(view.frames.get(&no), Some(Frame::Ready(_))) { continue; }
+        if !matches!(view.frame(no), Some(Frame::Ready(_))) { continue; }
         require(matches!(row.gpu_state, FrameGpuState::Ready(timing) if timing.gpu_frame_span_ms.is_some_and(|ms| ms.is_finite() && ms > 0.0)),
             format!("GPU-UE-08 frame {no}: Ready Render span is not positive"))?;
         let ticks = row.passes.iter().find_map(|pass| match pass.timing {

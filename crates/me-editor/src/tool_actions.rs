@@ -1,5 +1,5 @@
 //! Command & slider handlers for Phase 2 Unity Pro Tool Windows:
-//! - `Profiler`: Frame Freeze (`ProfCpuBar_<frame_no>` / `ProfGpuBar_<frame_no>`), `◄`/`►`/`Current`, Deep Profile, Sortable Call Tree, Scope Fold
+//! - `Profiler`: CPU redraw stages and frame selection
 //! - `Timeline / Animation`: `🔴` Auto-Keying Record, `Dopesheet | Curves`, `Smooth | Linear | Constant`, `.timeline.ron` export
 //! - `Animator`: Parameters (`Float`, `Bool`, `Trigger`, `Int`), State/Transition authoring, `.controller.ron` export
 //! - `Lighting`: `Environment | Realtime Lights | Post-Processing` (Fog, IBL, Bloom, SSAO, AgX Exposure), & Modal windows.
@@ -11,7 +11,7 @@ use crate::state::{
     FocusPanel, OpenMenu, SettingsCategory,
 };
 use crate::tool_state::{
-    AnimatorSelection, AnimatorSidebarTab, LightingTab, ProfilerSortCol, ProfilerViewMode,
+    AnimatorSelection, AnimatorSidebarTab, LightingTab, ProfilerViewMode,
     SelectedKeyframe, TimelineViewMode,
 };
 use me_anim::{
@@ -144,9 +144,9 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
     if crate::build_scenes::command(state, app, name) { return true; }
     // Dynamic prefix handlers for Profiler, Timeline, and Animator
     if crate::gpu_profiler_ui::command(name, state) { return true; }
-    if let Some(scope_id) = name.strip_prefix("ProfScope_") {
-        if !state.tools.prof_collapsed.remove(scope_id) {
-            state.tools.prof_collapsed.insert(scope_id.to_owned());
+    if name == "ProfScope_Redraw" && state.tools.prof_view == ProfilerViewMode::Hierarchy {
+        if !state.tools.prof_collapsed.remove("Redraw") {
+            state.tools.prof_collapsed.insert("Redraw".to_owned());
         }
         return true;
     }
@@ -176,17 +176,8 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         "ModalDialog" => {}
 
         // Profiler Window
-        "ProfDeepToggle" => state.tools.prof_deep = !state.tools.prof_deep,
         "ProfView_Hier" => state.tools.prof_view = ProfilerViewMode::Hierarchy,
-        "ProfView_Bars" => state.tools.prof_view = ProfilerViewMode::TimelineBars,
-        "ProfSort_Total" => state.tools.prof_sort = ProfilerSortCol::TotalPct,
-        "ProfSort_Self" => state.tools.prof_sort = ProfilerSortCol::SelfMs,
-        "ProfSort_Calls" => state.tools.prof_sort = ProfilerSortCol::Calls,
-        "ProfMod_Cpu" => state.tools.prof_mod_cpu = !state.tools.prof_mod_cpu,
-        "ProfMod_Render" => state.tools.prof_mod_render = !state.tools.prof_mod_render,
-        "ProfMod_Mem" => state.tools.prof_mod_mem = !state.tools.prof_mod_mem,
-        "ProfMod_Phys" => state.tools.prof_mod_phys = !state.tools.prof_mod_phys,
-        "ProfMod_Anim" | "ProfMod_Audio" => {}
+        "ProfView_Bars" => state.tools.prof_view = ProfilerViewMode::Flat,
         "ProfTargetBtn" => {
             state.profiler_target_fps = if (state.profiler_target_fps - 60.0).abs() < 1.0 { 120.0 } else { 60.0 };
         }

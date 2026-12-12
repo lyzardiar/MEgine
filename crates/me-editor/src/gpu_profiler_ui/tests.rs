@@ -1,5 +1,5 @@
 use super::*;
-use crate::{controls_ctx::{find_named_rect, hover_name}, state::FocusPanel, tool_state::ProfilerFrameSample};
+use crate::{controls_ctx::{find_named_rect, hover_name}, state::FocusPanel, tool_state::{CpuStage, CpuStageTimer, CpuStageTimes, ProfilerFrameSample}};
 use me_ui::UiRect;
 use winit::keyboard::KeyCode;
 
@@ -12,11 +12,10 @@ fn ready() -> Ready {
 fn fixture() -> EditorState {
     let mut state = EditorState::default();
     for no in 1..=14 {
-        state.tools.prof_frames.push_back(ProfilerFrameSample::from_live(no, 4.0, 1.0, 3, 3, 0.0, 3, 0, false));
+        state.tools.push_profiler_frame(ProfilerFrameSample::new(no, CpuStageTimes::first_stage(4.0), Default::default()));
     }
     state.profiler_recording = true;
     state.tools.gpu_profiler.mode = Mode::Hardware;
-    state.tools.gpu_profiler.period_ns = 1.0;
     state
 }
 
@@ -39,22 +38,65 @@ fn hit(tree: &UiTree, id: &str, min_width: f32) {
 }
 
 #[test]
+fn profiler_cpu_records_only_observed_stages_and_clear_leaves_no_sample() {
+    use std::time::{Duration, Instant};
+
+    let start = Instant::now();
+    let mut timer = CpuStageTimer::new(start);
+    timer.finish_stage(CpuStage::Update, start + Duration::from_millis(2));
+    timer.finish_stage(CpuStage::Ui, start + Duration::from_millis(5));
+    timer.finish_stage(CpuStage::Present, start + Duration::from_millis(9));
+    let sample = ProfilerFrameSample::new(22, timer.finish(), Default::default());
+    assert_eq!(sample.total_ms, 9.0);
+    assert_eq!(sample.times.stages().map(|(stage, ms)| (stage.id(), ms)).collect::<Vec<_>>(),
+        [("Update", 2.0), ("Ui", 3.0), ("Present", 4.0)]);
+
+    let mut state = fixture();
+    state.tools.push_profiler_frame(sample);
+    let app = crate::build_editor_app(true);
+    assert!(command("ProfCpuBar_22", &mut state));
+    let tree = layout(&state, &app, 880.0);
+    rect_for(&tree, "ProfCpuScopeNotice");
+    assert!(find_named_rect(&tree, "ProfDeepToggle").is_none());
+    assert!(find_named_rect(&tree, "ProfCol_Gc").is_none());
+
+    state.tools.gpu_profiler.record(22, Target::Scene, Frame::Pending);
+    let epoch = state.tools.gpu_profiler.epoch;
+    assert!(command("ProfClearBtn", &mut state));
+    assert!(state.tools.prof_frames.is_empty());
+    assert!(state.tools.gpu_profiler.frames.is_empty());
+    assert!(state.tools.prof_selected_frame_no.is_none());
+    assert!(!state.profiler_recording);
+    assert!(!state.tools.gpu_profiler.complete(epoch, 22, Frame::Ready(ready())));
+    let tree = layout(&state, &app, 880.0);
+    rect_for(&tree, "ProfCpuEmpty");
+    assert!(find_named_rect(&tree, "ProfScope_Redraw").is_none());
+    assert!(command("ProfCurrentBtn", &mut state));
+    assert!(state.profiler_recording);
+}
+
+#[test]
 fn gpu_profiler_window_excludes_dropped_frames_and_unsupported_compute() {
     let mut view = View::default();
-    view.record(1, Frame::Ready(ready()));
-    view.record(5, Frame::Dropped("AnomalousCounterDelta"));
+    view.record(1, Target::Game, Frame::Ready(ready()));
+    view.record(5, Target::Game, Frame::Dropped("AnomalousCounterDelta"));
     let mut frame = ready();
     frame.passes.push(Pass { label: "particle_compute_2d".into(), compute: true, ms: None,
         interval_ms: None, reason: Some("Unsupported on Backend"), tint: pk::WARN });
-    view.record(123, Frame::Ready(frame));
-    view.record(124, Frame::Pending);
+    view.record(123, Target::Game, Frame::Ready(frame));
+    view.record(124, Target::Game, Frame::Pending);
 
-    let frame = view.window_stats(None);
+    let mut scene = ready();
+    scene.span_ms = Some(6.0);
+    view.record(122, Target::Scene, Frame::Ready(scene));
+
+    let frame = view.window_stats(Target::Game, None);
     assert_eq!((frame.valid_count, frame.ready_count, frame.dropped_count), (1, 1, 1));
     assert_eq!((frame.mean, frame.p95, frame.drop_rate_pct), (Some(3.5), Some(3.5), Some(50.0)));
-    assert_eq!(view.window_stats(Some(("viewport_pass_1", false))).p50, Some(0.8));
-    assert_eq!(view.window_stats(Some(("viewport_pass_", true))).p50, Some(4.0));
-    assert_eq!(view.window_stats(Some(("particle_compute_2d", false))).valid_count, 0);
+    assert_eq!(view.window_stats(Target::Game, Some(("viewport_pass_1", false))).p50, Some(0.8));
+    assert_eq!(view.window_stats(Target::Game, Some(("viewport_pass_", true))).p50, Some(4.0));
+    assert_eq!(view.window_stats(Target::Game, Some(("particle_compute_2d", false))).valid_count, 0);
+    assert_eq!(view.window_stats(Target::Scene, None).p50, Some(6.0));
 }
 
 #[test]
@@ -62,8 +104,9 @@ fn gpu_profiler_frozen_frame_survives_out_of_order_completions() {
     let mut state = fixture();
     let app = crate::build_editor_app(true);
     let view = &mut state.tools.gpu_profiler;
-    view.record(10, Frame::Pending);
-    view.record(12, Frame::Pending);
+    view.record(10, Target::Game, Frame::Pending);
+    view.record(12, Target::Scene, Frame::Pending);
+    view.actual = Target::Scene;
     let epoch = view.epoch;
     assert!(command("ProfGpuBar_10", &mut state));
     let waiting = layout(&state, &app, 880.0);
@@ -76,8 +119,11 @@ fn gpu_profiler_frozen_frame_survives_out_of_order_completions() {
     assert!(matches!(view.selected(Some(10)), Some((10, Frame::Pending))));
     assert!(view.complete(epoch, 10, Frame::Ready(ready())));
     assert_eq!(view.latest_ready, Some(12));
+    assert_eq!(view.frame_target(10), Some(Target::Game));
     assert_eq!((state.tools.prof_selected_frame_no, &*view.focus, view.sort, view.table_scroll), (Some(10), "ProfGpuSort_Ms", Sort::Ms, 1));
     let tree = layout(&state, &app, 880.0);
+    assert!(tree.iter().any(|(_, node)| node.name == "ProfDetailBar::frame"
+        && matches!(&node.kind, WidgetKind::Label { text, .. } if text.contains("Game #10"))));
     let cpu = rect_for(&tree, "ProfCpuBar_10::cur");
     let gpu = rect_for(&tree, "ProfGpuBar_10::cur");
     assert_eq!(cpu.x, gpu.x);
@@ -94,7 +140,7 @@ fn gpu_profiler_narrow_dock_hit_testing_and_keyboard() {
     let mut app = crate::build_editor_app(true);
     state.open_dock_panel("profiler", "Profiler", &["project"]);
     state.focus_panel = FocusPanel::Profiler;
-    state.tools.gpu_profiler.record(14, Frame::Ready(ready()));
+    state.tools.gpu_profiler.record(14, Target::Game, Frame::Ready(ready()));
     assert!(key(KeyCode::KeyG, &mut state, &mut app, false));
     assert!(command("ProfNextFrameBtn", &mut state));
     assert!(state.profiler_recording && state.tools.prof_selected_frame_no.is_none());
@@ -127,7 +173,7 @@ fn gpu_profiler_narrow_dock_hit_testing_and_keyboard() {
     assert!(state.profiler_recording);
     assert!(key(KeyCode::KeyC, &mut state, &mut app, false));
     let tree = layout(&state, &app, 880.0);
-    hit(&tree, "ProfScope_PlayerLoop", 20.0);
+    hit(&tree, "ProfScope_Redraw", 20.0);
     let mut controls = crate::controls::EditorInputController::default();
     let axis = rect_for(&tree, "ProfSharedFrameAxis");
     controls.cursor_px = [axis.x + axis.width - 2.0, axis.y + axis.height * 0.5];
@@ -149,7 +195,7 @@ fn gpu_profiler_support_banners_distinguish_global_and_compute_modes() {
         let tree = layout(&state, &app, 880.0);
         rect_for(&tree, id);
         assert!(find_named_rect(&tree, "ProfGpuChartPlot").is_none());
-        hit(&tree, "ProfScope_PlayerLoop", 20.0);
+        hit(&tree, "ProfScope_Redraw", 20.0);
     }
     let mut sample = ready();
     sample.passes.truncate(2);
@@ -159,7 +205,7 @@ fn gpu_profiler_support_banners_distinguish_global_and_compute_modes() {
     state.tools.gpu_profiler.mode = Mode::Hardware;
     state.tools.gpu_profiler.gpu_tab = true;
     state.tools.gpu_profiler.sort = Sort::Calls;
-    state.tools.gpu_profiler.record(14, Frame::Ready(sample));
+    state.tools.gpu_profiler.record(14, Target::Game, Frame::Ready(sample));
     let tree = layout(&state, &app, 880.0);
     let text = |name: &str| tree.iter().find(|(_, n)| n.name == name).and_then(|(_, n)| match &n.kind {
         WidgetKind::Label { text, .. } => Some(text.as_str()), _ => None,
@@ -180,7 +226,7 @@ fn gpu_profiler_groups_real_bloom_labels_and_keeps_culled_nodes_separate() {
     frame.passes[1].label = "bloom_down1".into();
     frame.passes.push(Pass { label: "bloom_5mip_kawase".into(), compute: false, ms: None, interval_ms: None,
         reason: Some("Culled (0 queries)"), tint: pk::DIM });
-    state.tools.gpu_profiler.record(14, Frame::Ready(frame));
+    state.tools.gpu_profiler.record(14, Target::Game, Frame::Ready(frame));
     assert!(command("ProfDetailTab_Gpu", &mut state));
     let tree = layout(&state, &app, 880.0);
     hit(&tree, "ProfGpuPassRow_bloom_pyramid", 20.0);

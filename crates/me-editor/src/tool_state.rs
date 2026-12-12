@@ -1,5 +1,5 @@
 //! Dedicated state & telemetry snapshots for Phase 2 Unity Pro Tool Windows:
-//! - `Profiler`: 300-frame multi-module ring buffer, Frame Freeze cursor, and hierarchical Call Tree
+//! - `Profiler`: 300-frame redraw stage history and frame selection
 //! - `Timeline / Animation`: `🔴` Auto-Keying Record mode, `Dopesheet | Curves` view, and keyframe selection/drag
 //! - `Animator`: Blueprint state-machine pan/selection, `Layers | Parameters` sidebar, interactive transition authoring
 //! - `Lighting`: 3-tab `Environment | Realtime Lights | Post-Processing` controls (Fog, IBL, Bloom, SSAO, Exposure).
@@ -11,220 +11,117 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 pub const MAX_PROFILER_FRAMES: usize = 300;
 
-#[derive(Clone, Debug)]
-pub struct ProfileCallRow {
-    pub depth: u8,
-    pub id: &'static str,
-    pub parent_id: Option<&'static str>,
-    pub name: &'static str,
-    /// `0 = Root`, `1 = Render`, `2 = Scripts/ECS`, `3 = Physics`, `4 = Animation`, `5 = UI/Editor`
-    pub category: u8,
-    pub total_ms: f32,
-    pub self_ms: f32,
-    pub calls: u32,
-    pub gc_kb: f32,
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum CpuStage {
+    Update,
+    Ui,
+    PrepareViews,
+    Acquire,
+    EncodeSubmit,
+    Present,
+}
+
+impl CpuStage {
+    pub(crate) const ALL: [Self; 6] = [
+        Self::Update, Self::Ui, Self::PrepareViews, Self::Acquire, Self::EncodeSubmit, Self::Present,
+    ];
+
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::Update => "Editor update",
+            Self::Ui => "UI build and layout",
+            Self::PrepareViews => "Prepare views",
+            Self::Acquire => "Acquire surface texture",
+            Self::EncodeSubmit => "Encode and submit",
+            Self::Present => "Present",
+        }
+    }
+
+    pub(crate) fn id(self) -> &'static str {
+        match self {
+            Self::Update => "Update",
+            Self::Ui => "Ui",
+            Self::PrepareViews => "PrepareViews",
+            Self::Acquire => "Acquire",
+            Self::EncodeSubmit => "EncodeSubmit",
+            Self::Present => "Present",
+        }
+    }
+}
+
+#[derive(Default, Clone, Debug)]
+pub(crate) struct CpuStageTimes([Option<f32>; 6]);
+
+impl CpuStageTimes {
+    pub(crate) fn stages(&self) -> impl Iterator<Item = (CpuStage, f32)> + '_ {
+        CpuStage::ALL.into_iter().zip(self.0).filter_map(|(stage, ms)| Some((stage, ms?)))
+    }
+
+    pub(crate) fn first_stage(ms: f32) -> Self {
+        Self([Some(ms), None, None, None, None, None])
+    }
+}
+
+/// Sequential wall-clock checkpoints of a single redraw, with no per-frame allocation.
+pub(crate) struct CpuStageTimer {
+    checkpoint: std::time::Instant,
+    times: CpuStageTimes,
+}
+
+impl CpuStageTimer {
+    pub(crate) fn new(start: std::time::Instant) -> Self {
+        Self { checkpoint: start, times: CpuStageTimes::default() }
+    }
+
+    pub(crate) fn finish_stage(&mut self, stage: CpuStage, end: std::time::Instant) {
+        self.times.0[stage as usize] = Some(end.duration_since(self.checkpoint).as_secs_f32() * 1000.0);
+        self.checkpoint = end;
+    }
+
+    pub(crate) fn finish(self) -> CpuStageTimes { self.times }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct ProfilerCounters {
+    pub(crate) draw_items: usize,
+    pub(crate) mesh_bytes: u64,
+    pub(crate) entities: u32,
+    pub(crate) rigid_bodies_3d: Option<usize>,
+}
+
+impl ProfilerCounters {
+    pub(crate) fn capture(app: &App, meshes: &[me_render::MeshMetadata]) -> Self {
+        Self {
+            draw_items: app.world.resource::<me_render::ExtractedScene>().draws.len(),
+            mesh_bytes: meshes.iter().map(|mesh| mesh.vram_bytes).sum(),
+            entities: app.world.entities().len(),
+            rigid_bodies_3d: app.world.get_resource::<me_physics::PhysicsWorld3D>()
+                .map(|physics| physics.rigid_body_set.len()),
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
 pub struct ProfilerFrameSample {
     pub frame_no: u64,
     pub total_ms: f32,
-    pub render_ms: f32,
-    pub scripts_ms: f32,
-    pub physics_ms: f32,
-    pub anim_ms: f32,
-    pub ui_ms: f32,
-    pub draw_calls: u32,
-    pub triangles: u32,
-    pub vram_kb: f32,
-    pub entities: u32,
-    pub rb_count: u32,
-    pub call_tree: Vec<ProfileCallRow>,
+    pub(crate) times: CpuStageTimes,
+    pub(crate) counters: ProfilerCounters,
+    pub(crate) demo: bool,
 }
 
 impl ProfilerFrameSample {
-    /// Construct a realistic hierarchical frame breakdown from live frame measurements.
-    #[allow(clippy::too_many_arguments)]
-    pub fn from_live(
-        frame_no: u64,
-        total_ms: f32,
-        ui_ms: f32,
-        draw_calls: u32,
-        triangles: u32,
-        vram_kb: f32,
-        entities: u32,
-        rb_count: u32,
-        is_playing: bool,
-    ) -> Self {
-        let tot = total_ms.max(0.15);
-        let ui = ui_ms.clamp(0.06, (tot * 0.36).max(0.06));
-        let sim_budget = (tot - ui).max(0.08);
-        let phys = if is_playing || rb_count > 0 { sim_budget * 0.16 } else { sim_budget * 0.04 };
-        let anim = if is_playing { sim_budget * 0.12 } else { sim_budget * 0.05 };
-        let scripts = if is_playing { sim_budget * 0.22 } else { sim_budget * 0.11 };
-        let render = (tot - ui - phys - anim - scripts).max(0.05);
-
-        let shadow_ms = render * 0.24;
-        let pbr_ms = render * 0.48;
-        let overlay_ms = render * 0.16;
-        let tonemap_ms = render * 0.12;
-        let sim_total = scripts + phys + anim;
-
-        let call_tree = vec![
-            ProfileCallRow {
-                depth: 0,
-                id: "PlayerLoop",
-                parent_id: None,
-                name: "PlayerLoop (Main Thread)",
-                category: 0,
-                total_ms: tot,
-                self_ms: (tot * 0.02).max(0.01),
-                calls: 1,
-                gc_kb: 0.0,
-            },
-            ProfileCallRow {
-                depth: 1,
-                id: "RenderGraph",
-                parent_id: Some("PlayerLoop"),
-                name: "RenderGraph.Execute (Vulkan)",
-                category: 1,
-                total_ms: render,
-                self_ms: render * 0.03,
-                calls: 1,
-                gc_kb: 0.0,
-            },
-            ProfileCallRow {
-                depth: 2,
-                id: "PbrForward",
-                parent_id: Some("RenderGraph"),
-                name: "ForwardPbrPassNode.DrawBatches",
-                category: 1,
-                total_ms: pbr_ms,
-                self_ms: pbr_ms,
-                calls: draw_calls.max(1),
-                gc_kb: 0.0,
-            },
-            ProfileCallRow {
-                depth: 2,
-                id: "ShadowCsm",
-                parent_id: Some("RenderGraph"),
-                name: "ShadowPassNode.CascadeCSM4",
-                category: 1,
-                total_ms: shadow_ms,
-                self_ms: shadow_ms,
-                calls: draw_calls.max(1),
-                gc_kb: 0.0,
-            },
-            ProfileCallRow {
-                depth: 2,
-                id: "OverlayDepth",
-                parent_id: Some("RenderGraph"),
-                name: "EditorOverlay.DepthGridAndGizmo",
-                category: 1,
-                total_ms: overlay_ms,
-                self_ms: overlay_ms,
-                calls: 2,
-                gc_kb: 0.0,
-            },
-            ProfileCallRow {
-                depth: 2,
-                id: "AgxTonemap",
-                parent_id: Some("RenderGraph"),
-                name: "ToneMapPassNode.AgXAndBlit",
-                category: 1,
-                total_ms: tonemap_ms,
-                self_ms: tonemap_ms,
-                calls: 2,
-                gc_kb: 0.0,
-            },
-            ProfileCallRow {
-                depth: 1,
-                id: "SimLoop",
-                parent_id: Some("PlayerLoop"),
-                name: "Simulation.WorldScheduleTick",
-                category: 2,
-                total_ms: sim_total,
-                self_ms: sim_total * 0.05,
-                calls: 1,
-                gc_kb: 0.0,
-            },
-            ProfileCallRow {
-                depth: 2,
-                id: "QuickJs",
-                parent_id: Some("SimLoop"),
-                name: "ScriptRuntime.QuickJSPodBatch",
-                category: 2,
-                total_ms: scripts,
-                self_ms: scripts,
-                calls: entities.max(1),
-                gc_kb: 0.0,
-            },
-            ProfileCallRow {
-                depth: 2,
-                id: "Rapier3D",
-                parent_id: Some("SimLoop"),
-                name: "PhysicsWorld3D.RapierStep",
-                category: 3,
-                total_ms: phys,
-                self_ms: phys,
-                calls: rb_count.max(1),
-                gc_kb: 0.0,
-            },
-            ProfileCallRow {
-                depth: 2,
-                id: "AnimSys",
-                parent_id: Some("SimLoop"),
-                name: "AnimPlugin.ControllerAndTimeline",
-                category: 4,
-                total_ms: anim,
-                self_ms: anim,
-                calls: 2,
-                gc_kb: 0.0,
-            },
-            ProfileCallRow {
-                depth: 1,
-                id: "EditorUi",
-                parent_id: Some("PlayerLoop"),
-                name: "DockHost.TaffyLayoutAndSdfPaint",
-                category: 5,
-                total_ms: ui,
-                self_ms: ui,
-                calls: 1,
-                gc_kb: 0.0,
-            },
-        ];
-
-        Self {
-            frame_no,
-            total_ms: tot,
-            render_ms: render,
-            scripts_ms: scripts,
-            physics_ms: phys,
-            anim_ms: anim,
-            ui_ms: ui,
-            draw_calls,
-            triangles,
-            vram_kb,
-            entities,
-            rb_count,
-            call_tree,
-        }
+    pub(crate) fn new(frame_no: u64, times: CpuStageTimes, counters: ProfilerCounters) -> Self {
+        let total_ms = times.stages().map(|(_, ms)| ms).sum();
+        Self { frame_no, total_ms, times, counters, demo: false }
     }
-}
-
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub enum ProfilerSortCol {
-    #[default]
-    TotalPct,
-    SelfMs,
-    Calls,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum ProfilerViewMode {
     #[default]
     Hierarchy,
-    TimelineBars,
+    Flat,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -365,14 +262,8 @@ pub struct ToolWindowState {
     pub prof_selected_frame_no: Option<u64>,
     pub(crate) gpu_profiler: crate::gpu_profiler_ui::View,
     pub(crate) live_gpu_profiler: me_render::gpu_profiler::LiveGpuProfiler,
-    pub prof_deep: bool,
     pub prof_view: ProfilerViewMode,
-    pub prof_sort: ProfilerSortCol,
     pub prof_collapsed: HashSet<String>,
-    pub prof_mod_cpu: bool,
-    pub prof_mod_render: bool,
-    pub prof_mod_mem: bool,
-    pub prof_mod_phys: bool,
 
     // Timeline / Animation
     pub(crate) legacy_animation: crate::legacy_animation::State,
@@ -408,6 +299,18 @@ pub struct ToolWindowState {
     pub play_backup: Option<PlayModeRuntimeBackup>,
 }
 
+impl ToolWindowState {
+    pub(crate) fn push_profiler_frame(&mut self, sample: ProfilerFrameSample) {
+        if self.prof_frames.len() >= MAX_PROFILER_FRAMES {
+            self.prof_frames.pop_front();
+        }
+        self.prof_frames.push_back(sample);
+        if let Some(oldest) = self.prof_frames.front() {
+            self.gpu_profiler.prune_before(oldest.frame_no);
+        }
+    }
+}
+
 impl Default for ToolWindowState {
     fn default() -> Self {
         let env = me_render::SceneEnvironment::default();
@@ -421,14 +324,8 @@ impl Default for ToolWindowState {
             prof_selected_frame_no: None,
             gpu_profiler: Default::default(),
             live_gpu_profiler: Default::default(),
-            prof_deep: false,
             prof_view: ProfilerViewMode::Hierarchy,
-            prof_sort: ProfilerSortCol::TotalPct,
             prof_collapsed: HashSet::new(),
-            prof_mod_cpu: true,
-            prof_mod_render: true,
-            prof_mod_mem: true,
-            prof_mod_phys: true,
             legacy_animation: Default::default(),
             tl_auto_key: false,
             tl_view: TimelineViewMode::Dopesheet,

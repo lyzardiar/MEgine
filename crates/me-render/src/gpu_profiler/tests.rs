@@ -42,6 +42,35 @@ fn report(session: &Session, frame_no: u64) -> GpuFrameReport {
 fn close_to(actual: Option<f64>, expected: f64) { assert!((actual.unwrap() - expected).abs() < 1e-10, "{actual:?} vs {expected}"); }
 
 #[test]
+fn editor_target_change_preserves_completed_and_in_flight_samples() {
+    let mut live = LiveGpuProfiler::new();
+    let mut io = MockTimestampBackend::default();
+    let game = record(&mut live.session, 10, 10.0, 1);
+    let epoch = live.epoch();
+    live.set_target_preserving_history(TargetViewport::Scene);
+    let scene = record(&mut live.session, 11, 10.0, 1);
+    io.ready(scene, &[[200_000, 300_000]]);
+    live.session.harvest(11, &mut io);
+    assert_eq!(frame(&live.session, 10).gpu_state, FrameGpuState::Pending);
+    io.ready(game, &[[100_000, 150_000]]);
+    live.session.harvest(12, &mut io);
+    assert_eq!(live.epoch(), epoch);
+    assert_eq!(live.frame(10).unwrap().identity.target, TargetViewport::Game);
+    assert_eq!(live.frame(11).unwrap().identity.target, TargetViewport::Scene);
+    close_to(report(&live.session, 10).gpu_frame_span_ms, 0.5);
+    close_to(report(&live.session, 11).gpu_frame_span_ms, 1.0);
+    assert_eq!(live.latest_completed_frame(), Some(11));
+    assert_eq!(live.counters().late_discarded_frames, 0);
+
+    let pending = record(&mut live.session, 12, 10.0, 1);
+    live.clear();
+    io.ready(pending, &[[100_000, 150_000]]);
+    live.session.harvest(13, &mut io);
+    assert_eq!(live.frames().count(), 0);
+    assert_eq!(live.counters().late_discarded_frames, 1);
+}
+
+#[test]
 fn gpu_profiler_ut01_out_of_order_returns_to_original_frame_and_polls_once() {
     let mut session = Session { recording: true, ..Default::default() };
     let mut io = MockTimestampBackend::default();

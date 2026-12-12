@@ -1,33 +1,25 @@
-//! CPU call tree, module cards and shared CPU/GPU Profiler dock.
+//! Measured CPU redraw stages and shared CPU/GPU Profiler dock.
 
 use crate::gpu_profiler_ui as gpu_ui;
 use crate::kit;
 use crate::state::EditorState;
 use crate::theme_ext::{pk, with_alpha};
-use crate::tool_state::{ProfileCallRow, ProfilerFrameSample, ProfilerSortCol, ProfilerViewMode};
+use crate::tool_state::{CpuStage, ProfilerFrameSample, ProfilerViewMode};
 use me_app::App;
-use me_physics::PhysicsWorld3D;
-use me_render::ExtractedScene;
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 const BAR_H: f32 = 28.0;
 const MOD_W: f32 = 224.0;
 
-const CAT_RENDER: [f32; 4] = [0.22, 0.74, 0.97, 1.0];
-const CAT_SCRIPT: [f32; 4] = [0.18, 0.82, 0.46, 1.0];
-const CAT_PHYS: [f32; 4] = [0.96, 0.62, 0.07, 1.0];
-const CAT_ANIM: [f32; 4] = [0.68, 0.36, 0.96, 1.0];
-const CAT_UI: [f32; 4] = [0.93, 0.30, 0.60, 1.0];
-
-fn cat_color(cat: u8) -> [f32; 4] {
-    match cat {
-        1 => CAT_RENDER,
-        2 => CAT_SCRIPT,
-        3 => CAT_PHYS,
-        4 => CAT_ANIM,
-        5 => CAT_UI,
-        _ => pk::HI,
+pub(crate) fn stage_color(stage: CpuStage) -> [f32; 4] {
+    match stage {
+        CpuStage::Update => pk::OK,
+        CpuStage::Ui => pk::PINK,
+        CpuStage::PrepareViews => pk::IC_MESH,
+        CpuStage::Acquire => pk::WARN,
+        CpuStage::EncodeSubmit => pk::IC_CANVAS,
+        CpuStage::Present => pk::INFO,
     }
 }
 
@@ -46,10 +38,12 @@ pub fn build_profiler_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
         },
     );
 
-    let fallback = build_fallback_sample(app, state);
     let selected = state.tools.prof_selected_frame_no;
-    let sample = selected.and_then(|no| state.tools.prof_frames.iter().find(|frame| frame.frame_no == no))
-        .or_else(|| state.tools.prof_frames.back()).unwrap_or(&fallback);
+    let sample = if let Some(no) = selected {
+        state.tools.prof_frames.iter().find(|frame| frame.frame_no == no)
+    } else {
+        state.tools.prof_frames.back()
+    };
     let compact = w < 720.0 || h < 250.0;
     let bar = kit::row(tree, "ProfilerBar", BAR_H, 4.0, [4.0, 4.0]);
     let fps = state.profiler_target_fps.max(1.0);
@@ -67,8 +61,7 @@ pub fn build_profiler_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
         gpu_ui::button(tree, bar, state, "ProfCompactTimeline", if state.tools.gpu_profiler.compact_timeline { "Details" } else { "Timeline" }, 58.0, 22.0, false);
     }
     if w >= 510.0 && !single_pane {
-        gpu_ui::button(tree, bar, state, "ProfDeepToggle", if compact { "Deep" } else { "Deep Profile" }, if compact { 38.0 } else { 74.0 }, 22.0, state.tools.prof_deep);
-        gpu_ui::button(tree, bar, state, "ProfTargetBtn", &format!("{fps:.0} FPS"), 54.0, 22.0, false);
+        gpu_ui::button(tree, bar, state, "ProfTargetBtn", &format!("{fps:.0} FPS budget"), 94.0, 22.0, false);
     }
     if w >= 650.0 {
         let status = gpu_ui::status(state, sample);
@@ -123,7 +116,7 @@ fn build_modules_sidebar(
     tree: &mut UiTree,
     app: &App,
     state: &EditorState,
-    s: &ProfilerFrameSample,
+    sample: Option<&ProfilerFrameSample>,
     w: f32,
     h: f32,
     compact: bool,
@@ -144,27 +137,36 @@ fn build_modules_sidebar(
         },
     );
     let voices = crate::state::audio::host(app).map_or(0, |host| host.bus(app, crate::state::audio::Bus::Master).voices);
+    let counters = sample.map(|sample| sample.counters);
+    let metric = |value: Option<String>| value.unwrap_or_else(|| "—".into());
     let modules = [
-        ("ProfMod_Cpu", state.tools.prof_mod_cpu, CAT_SCRIPT, "CPU Usage", format!("{:.2} ms", s.total_ms)),
-        ("ProfMod_Render", state.tools.prof_mod_render, CAT_RENDER, "Rendering", format!("{} dc · {}t", s.draw_calls, s.triangles)),
-        ("ProfMod_Mem", state.tools.prof_mod_mem, CAT_UI, "VRAM / Pool", format!("{:.1} MB", s.vram_kb / 1024.0 + 4.2)),
-        ("ProfMod_Phys", state.tools.prof_mod_phys, CAT_PHYS, "Physics 3D", format!("{} RB · {:.2}ms", s.rb_count, s.physics_ms)),
-        ("ProfMod_Gpu", state.tools.gpu_profiler.gpu_tab, CAT_RENDER, "GPU Usage", gpu_ui::card_value(state)),
-        ("ProfMod_Audio", state.audio.profiler_open, pk::IC_AUDIO, "Audio Mixer", if state.game_mute_audio { format!("Editor Muted · {voices} voices active") } else { format!("{voices} voices active") }),
+        ("ProfMod_Cpu", !state.tools.gpu_profiler.gpu_tab && !state.audio.profiler_open, true, pk::OK, "CPU Redraw", metric(sample.map(|sample| format!("{:.2} ms", sample.total_ms)))),
+        ("ProfMod_Render", false, false, pk::IC_CANVAS, "Extracted Scene", metric(counters.map(|counts| format!("{} draw items · {} entities", counts.draw_items, counts.entities)))),
+        ("ProfMod_Mem", false, false, pk::PINK, "Mesh Buffer Data", metric(counters.map(|counts| format!("{:.1} MiB", counts.mesh_bytes as f64 / 1_048_576.0)))),
+        ("ProfMod_Phys", false, false, pk::WARN, "Physics 3D", metric(counters.and_then(|counts| counts.rigid_bodies_3d).map(|count| format!("{count} rigid bodies")))),
+        ("ProfMod_Gpu", state.tools.gpu_profiler.gpu_tab && !state.audio.profiler_open, true, pk::IC_CANVAS, "GPU Usage", gpu_ui::card_value(state)),
+        ("ProfMod_Audio", state.audio.profiler_open, true, pk::IC_AUDIO, "Audio Mixer", if state.game_mute_audio { format!("Editor Muted · {voices} voices active") } else { format!("{voices} voices active") }),
     ];
 
     let row_h = if compact { 22.0 } else { 36.0 };
     let visible = ((h - 4.0) / (row_h + 2.0)).floor().max(1.0) as usize;
     let limit = modules.len().saturating_sub(visible);
     state.tools.gpu_profiler.module_limit.set(limit);
-    for (id, enabled, dot_col, name, metric) in modules.into_iter().skip(state.tools.gpu_profiler.module_scroll.min(limit)).take(visible) {
+    for (id, enabled, actionable, dot_col, name, metric) in modules.into_iter().skip(state.tools.gpu_profiler.module_scroll.min(limit)).take(visible) {
         if compact {
-            gpu_ui::button(tree, col, state, id, &format!("● {name}  {metric}"), w - 8.0, row_h, enabled);
+            let title = format!("{name}  {metric}");
+            if actionable {
+                gpu_ui::button(tree, col, state, id, &title, w - 8.0, row_h, enabled);
+            } else {
+                let label = kit::text(tree, id, &title, 10.0, pk::MUTED, FontKind::Sans, Some(w - 8.0));
+                tree.set_style(label, UiStyle { height: Some(row_h), ellipsis: true, flex_shrink: 0.0, ..tree.get(label).unwrap().style });
+                tree.add_child(col, label);
+            }
             continue;
         }
         let r = tree.spawn(
             id,
-            WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
+            if actionable { WidgetKind::Button { label: String::new(), hovered: false, pressed: false } } else { WidgetKind::Panel },
             UiStyle {
                 direction: FlexDir::Column,
                 height: Some(36.0),
@@ -173,7 +175,7 @@ fn build_modules_sidebar(
                 corner_radius: 4.0,
                 border_width: 1.0,
                 border_color: if enabled { with_alpha(dot_col, 0.45) } else { pk::LINE },
-                fill_color: if state.hovered == id { pk::HOVER } else if enabled { pk::ZEBRA } else { pk::CLEAR },
+                fill_color: if actionable && state.hovered == id { pk::HOVER } else if enabled { pk::ZEBRA } else { pk::CLEAR },
                 flex_shrink: 0.0,
                 ..Default::default()
             },
@@ -199,7 +201,7 @@ fn build_call_tree_section(
     tree: &mut UiTree,
     parent: UiNodeId,
     state: &EditorState,
-    sample: &ProfilerFrameSample,
+    sample: Option<&ProfilerFrameSample>,
     w: f32,
     h: f32,
 ) {
@@ -208,183 +210,96 @@ fn build_call_tree_section(
         WidgetKind::Panel,
         UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
+    tree.add_child(parent, sec);
 
-    // Sub-toolbar (`Hierarchy | Timeline` + Sort indicator)
-    let sub_h = if h >= 88.0 { 24.0 } else { 0.0 };
+    let Some(sample) = sample else {
+        gpu_ui::rows(&state.tools.gpu_profiler, std::iter::empty(), 0);
+        gpu_ui::label(tree, sec, "ProfCpuEmpty", "No recorded CPU frames", w, 22.0, pk::MUTED);
+        return;
+    };
+    let notice = if sample.demo { "Demo data" } else { "Per-system CPU timing and GC data unavailable" };
+    gpu_ui::label(tree, sec, "ProfCpuScopeNotice", notice, w, 18.0, pk::MUTED);
+
+    let sub_h = if h >= 102.0 { 24.0 } else { 0.0 };
+    let hierarchy = state.tools.prof_view == ProfilerViewMode::Hierarchy;
     if sub_h > 0.0 {
         let sub = kit::row(tree, "ProfTreeBar", sub_h, 6.0, [10.0, 10.0]);
         tree.set_style(sub, UiStyle { fill_color: pk::SIDE, ..tree.get(sub).unwrap().style });
-        for (id, lbl, mode) in [
-            ("ProfView_Hier", "Hierarchy", ProfilerViewMode::Hierarchy),
-            ("ProfView_Bars", "Timeline Breakdown", ProfilerViewMode::TimelineBars),
+        for (id, name, active) in [
+            ("ProfView_Hier", "Redraw phases", hierarchy),
+            ("ProfView_Bars", "Flat list", !hierarchy),
         ] {
-            let act = state.tools.prof_view == mode;
-            let b = kit::text_btn(tree, state, id, None, lbl, false, 19.0, true, act, if act { pk::PINK } else { pk::MUTED });
-            tree.add_child(sub, b);
+            let button = kit::text_btn(tree, state, id, None, name, false, 19.0, true, active, if active { pk::PINK } else { pk::MUTED });
+            tree.add_child(sub, button);
         }
-        let ssp = kit::spacer(tree, "ProfTreeBar::sp");
-        tree.add_child(sub, ssp);
-        let info = kit::text(
-            tree,
-            "ProfTreeBar::info",
-            &format!("#{} · Draws {} · Tris {} · Entities {}", sample.frame_no, sample.draw_calls, sample.triangles, sample.entities),
-            10.5,
-            pk::MUTED,
-            FontKind::Mono,
-            None,
-        );
+        let spacer = kit::spacer(tree, "ProfTreeBar::sp");
+        tree.add_child(sub, spacer);
+        let info = kit::text(tree, "ProfTreeBar::info", &format!("Frame #{}", sample.frame_no), 10.5, pk::MUTED, FontKind::Mono, None);
         tree.add_child(sub, info);
         tree.add_child(sec, sub);
-        let sl1 = kit::hline(tree, "ProfTreeBar::l");
-        tree.add_child(sec, sl1);
     }
 
-    // Column Header Row
-    let narrow = w < 570.0;
-    let col_hdr = kit::row(tree, "ProfColHdr", 22.0, 4.0, [10.0, 10.0]);
-    tree.set_style(col_hdr, UiStyle { fill_color: pk::TITLE, ..tree.get(col_hdr).unwrap().style });
-    let ov_h = kit::text_grow(tree, "ProfColHdr::ov", "Overview (Scope)", 10.5, pk::MUTED, FontKind::SansSemibold);
-    tree.add_child(col_hdr, ov_h);
-
-    for (id, title, col_kind, cw) in [
-        ("ProfSort_Total", "Total %", Some(ProfilerSortCol::TotalPct), 72.0),
-        ("ProfCol_SelfPct", "Self %", None, 64.0),
-        ("ProfSort_Calls", "Calls", Some(ProfilerSortCol::Calls), 56.0),
-        ("ProfCol_Gc", "GC Alloc", None, 64.0),
-        ("ProfCol_Time", "Time ms", None, 68.0),
-        ("ProfSort_Self", "Self ms", Some(ProfilerSortCol::SelfMs), 68.0),
-    ] {
-        if narrow && matches!(id, "ProfCol_SelfPct" | "ProfCol_Gc") { continue; }
-        if w < 400.0 && matches!(id, "ProfSort_Calls" | "ProfSort_Self") { continue; }
-        let active = col_kind.is_some_and(|c| c == state.tools.prof_sort);
-        let label = if active { format!("{title} ▼") } else { title.into() };
-        let cell = tree.spawn(
-            id,
-            WidgetKind::Button { label, hovered: false, pressed: false },
-            UiStyle {
-                width: Some(cw),
-                height: Some(20.0),
-                fill_color: if state.hovered == id && col_kind.is_some() { pk::HOVER } else { pk::CLEAR },
-                text_color: if active { pk::PINK } else { pk::MUTED },
-                font: FontKind::SansSemibold,
-                font_size: 10.5,
-                text_align: TextAlign::Right,
-                flex_shrink: 0.0,
-                ..Default::default()
-            },
-        );
-        tree.add_child(col_hdr, cell);
+    let header = kit::row(tree, "ProfColHdr", 22.0, 4.0, [10.0, 10.0]);
+    tree.set_style(header, UiStyle { fill_color: pk::TITLE, ..tree.get(header).unwrap().style });
+    let title = kit::text_grow(tree, "ProfColHdr::ov", "Redraw phase", 10.5, pk::MUTED, FontKind::SansSemibold);
+    tree.add_child(header, title);
+    for (id, text) in [("ProfCol_Pct", "% of redraw"), ("ProfCol_Time", "Wall ms")] {
+        let label = tree.spawn(id, WidgetKind::Label { text: text.into(), font_size: 10.5 },
+            UiStyle { width: Some(80.0), height: Some(20.0), text_color: pk::MUTED, font: FontKind::SansSemibold, text_align: TextAlign::Right, flex_shrink: 0.0, ..Default::default() });
+        tree.add_child(header, label);
     }
-    tree.add_child(sec, col_hdr);
-    let sl2 = kit::hline(tree, "ProfColHdr::l");
-    tree.add_child(sec, sl2);
+    tree.add_child(sec, header);
 
-    let mut rows: Vec<&ProfileCallRow> = sample
-        .call_tree
-        .iter()
-        .filter(|r| r.parent_id.is_none_or(|pid| !state.tools.prof_collapsed.contains(pid)))
-        .collect();
-    if state.tools.prof_sort != ProfilerSortCol::TotalPct || state.tools.prof_view == ProfilerViewMode::TimelineBars {
-        rows.sort_by(|a, b| match state.tools.prof_sort {
-            ProfilerSortCol::TotalPct => b.total_ms.partial_cmp(&a.total_ms).unwrap_or(std::cmp::Ordering::Equal),
-            ProfilerSortCol::SelfMs => b.self_ms.partial_cmp(&a.self_ms).unwrap_or(std::cmp::Ordering::Equal),
-            ProfilerSortCol::Calls => b.calls.cmp(&a.calls),
-        });
+    let mut stages: Vec<_> = sample.times.stages().collect();
+    if !hierarchy {
+        stages.sort_by(|(_, a), (_, b)| b.total_cmp(a));
     }
-
-    let list_h = (h - 23.0 - if sub_h > 0.0 { sub_h + 1.0 } else { 0.0 }).max(0.0);
-    let max_rows = (list_h / 22.0).floor() as usize;
-    let tot_denom = sample.total_ms.max(0.01);
-
-    gpu_ui::rows(&state.tools.gpu_profiler, rows.iter().map(|row| format!("ProfScope_{}", row.id)), max_rows);
+    let collapsed = hierarchy && state.tools.prof_collapsed.contains("Redraw");
+    let mut rows = Vec::with_capacity(stages.len() + 1);
+    if hierarchy {
+        rows.push((None, sample.total_ms));
+    }
+    if !collapsed {
+        rows.extend(stages.into_iter().map(|(stage, ms)| (Some(stage), ms)));
+    }
+    let max_rows = ((h - 40.0 - sub_h).max(0.0) / 22.0).floor() as usize;
+    gpu_ui::rows(&state.tools.gpu_profiler, rows.iter().map(|(stage, _)| format!("ProfScope_{}", stage.map_or("Redraw", CpuStage::id))), max_rows);
     let first = state.tools.gpu_profiler.cpu_scroll.min(rows.len().saturating_sub(max_rows));
-    for (ri, r) in rows.into_iter().enumerate().skip(first).take(max_rows) {
-        let row_id = format!("ProfScope_{}", r.id);
-        let has_children = sample.call_tree.iter().any(|c| c.parent_id == Some(r.id));
-        let collapsed = state.tools.prof_collapsed.contains(r.id);
-        let indent = if state.tools.prof_view == ProfilerViewMode::Hierarchy { r.depth as f32 * 14.0 } else { 0.0 };
-        let pct = ((r.total_ms / tot_denom) * 100.0).clamp(0.0, 100.0);
-        let self_pct = ((r.self_ms / tot_denom) * 100.0).clamp(0.0, 100.0);
-
-        let tr = tree.spawn(
-            row_id.clone(),
-            WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
+    for (index, &(stage, elapsed)) in rows.iter().enumerate().skip(first).take(max_rows) {
+        let row_id = format!("ProfScope_{}", stage.map_or("Redraw", CpuStage::id));
+        let is_root = stage.is_none();
+        let color = stage.map_or(pk::HI, stage_color);
+        let row = tree.spawn(
+            &row_id,
+            if is_root { WidgetKind::Button { label: String::new(), hovered: false, pressed: false } } else { WidgetKind::Panel },
             UiStyle {
                 direction: FlexDir::Row,
                 width: Some(w),
                 height: Some(22.0),
                 gap: 4.0,
-                pad: Some([10.0 + indent, 0.0, 10.0, 0.0]),
-                fill_color: if state.hovered == row_id { pk::HOVER } else if ri % 2 == 1 { pk::ZEBRA } else { pk::CLEAR },
+                pad: Some([if hierarchy && !is_root { 24.0 } else { 10.0 }, 0.0, 10.0, 0.0]),
+                fill_color: if state.hovered == row_id || state.tools.gpu_profiler.focus() == row_id { pk::HOVER } else if index % 2 == 1 { pk::ZEBRA } else { pk::CLEAR },
                 align_items: Some(Align::Center),
                 flex_shrink: 0.0,
                 ..Default::default()
             },
         );
-        if has_children && state.tools.prof_view == ProfilerViewMode::Hierarchy {
-            let ch = kit::icon(
-                tree,
-                format!("{row_id}::ch"),
-                if collapsed { ic::CHEVRON_RIGHT } else { ic::CHEVRON_DOWN },
-                11.0,
-                pk::MUTED,
-            );
-            tree.add_child(tr, ch);
+        if is_root {
+            let icon = kit::icon(tree, format!("{row_id}::ch"), if collapsed { ic::CHEVRON_RIGHT } else { ic::CHEVRON_DOWN }, 11.0, pk::MUTED);
+            tree.add_child(row, icon);
         }
-        let dot = tree.spawn(
-            format!("{row_id}::dot"),
-            WidgetKind::Panel,
-            UiStyle { width: Some(7.0), height: Some(7.0), corner_radius: 3.5, fill_color: cat_color(r.category), flex_shrink: 0.0, ..Default::default() },
-        );
-        let nm = kit::text_grow(tree, format!("{row_id}::nm"), r.name, 11.0, pk::HI, FontKind::Sans);
-        tree.add_child(tr, dot);
-        tree.add_child(tr, nm);
+        let dot = tree.spawn(format!("{row_id}::dot"), WidgetKind::Panel,
+            UiStyle { width: Some(7.0), height: Some(7.0), corner_radius: 3.5, fill_color: color, flex_shrink: 0.0, ..Default::default() });
+        let name = kit::text_grow(tree, format!("{row_id}::nm"), stage.map_or("Editor redraw (main thread)", CpuStage::name), 11.0, pk::HI, FontKind::Sans);
+        tree.add_child(row, dot);
+        tree.add_child(row, name);
 
-        for (ci, (txt, cw, col)) in [
-            (format!("{pct:.1}%"), 72.0, cat_color(r.category)),
-            (format!("{self_pct:.1}%"), 64.0, pk::TEXT),
-            (format!("{}", r.calls), 56.0, pk::TEXT),
-            (format!("{:.1} KB", r.gc_kb), 64.0, pk::MUTED),
-            (format!("{:.3}", r.total_ms), 68.0, pk::HI),
-            (format!("{:.3}", r.self_ms), 68.0, pk::INFO),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if narrow && matches!(ci, 1 | 3) { continue; }
-            if w < 400.0 && matches!(ci, 2 | 5) { continue; }
-            let c = tree.spawn(
-                format!("{row_id}::c{ci}"),
-                WidgetKind::Label { text: txt, font_size: 10.5 },
-                UiStyle { width: Some(cw), height: Some(20.0), text_color: col, font: FontKind::Mono, text_align: TextAlign::Right, flex_shrink: 0.0, ..Default::default() },
-            );
-            tree.add_child(tr, c);
+        let percent = if sample.total_ms > 0.0 { format!("{:.1}%", 100.0 * elapsed / sample.total_ms) } else { "—".into() };
+        for (column, (text, tint)) in [(percent, color), (format!("{elapsed:.3}"), pk::HI)].into_iter().enumerate() {
+            let cell = tree.spawn(format!("{row_id}::c{column}"), WidgetKind::Label { text, font_size: 10.5 },
+                UiStyle { width: Some(80.0), height: Some(20.0), text_color: tint, font: FontKind::Mono, text_align: TextAlign::Right, flex_shrink: 0.0, ..Default::default() });
+            tree.add_child(row, cell);
         }
-        tree.add_child(sec, tr);
+        tree.add_child(sec, row);
     }
-    tree.add_child(parent, sec);
-}
-
-fn build_fallback_sample(app: &App, state: &EditorState) -> ProfilerFrameSample {
-    let scene = app.world.resource::<ExtractedScene>();
-    let rb = app.world.get_resource::<PhysicsWorld3D>().map(|p| p.rigid_body_set.len() as u32).unwrap_or(0);
-    let tris: u32 = scene
-        .draws
-        .iter()
-        .filter_map(|d| state.mesh_registry_snapshot.iter().find(|m| m.mesh_id == d.mesh_id))
-        .map(|m| m.triangle_count)
-        .sum();
-    let vram_kb: f32 = state.mesh_registry_snapshot.iter().map(|m| m.vram_bytes as f32 / 1024.0).sum();
-    let cur = state.frame_ms_history.back().copied().unwrap_or(state.render_cpu_ms.max(1.25));
-    ProfilerFrameSample::from_live(
-        state.tools.prof_frame_counter,
-        cur,
-        (cur * 0.22).max(0.12),
-        scene.draws.len() as u32,
-        tris,
-        vram_kb,
-        app.world.entities().len(),
-        rb,
-        state.is_playing,
-    )
 }

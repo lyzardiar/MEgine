@@ -511,17 +511,10 @@ mod tests {
         assert!((tl.translation_keys[0].1.y - 2.25).abs() < 1e-4);
 
         // 2. Clicking a Profiler frame bar freezes recording and locks `prof_selected_frame_no`
+        use crate::tool_state::{CpuStageTimes, ProfilerFrameSample};
         for f in 0..8 {
-            state.tools.prof_frames.push_back(crate::tool_state::ProfilerFrameSample::from_live(
-                f + 1,
-                1.5 + f as f32 * 0.4,
-                0.25,
-                3,
-                2400,
-                128.0,
-                8,
-                0,
-                false,
+            state.tools.push_profiler_frame(ProfilerFrameSample::new(
+                f + 1, CpuStageTimes::first_stage(1.5 + f as f32 * 0.4), Default::default(),
             ));
         }
         assert!(crate::tool_actions::handle_tool_command("ProfBar_5", &mut state, &mut app));
