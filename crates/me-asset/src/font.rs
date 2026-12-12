@@ -253,6 +253,19 @@ pub(crate) fn decode_sidecar(text: &str, relative: &str) -> Result<AssetMeta> {
     Ok(meta)
 }
 
+/// Read and validate one loose font without importing it or changing its sidecar.
+/// Unimported files use face zero. An invalid selection must not silently display another face.
+pub fn read_font_for_preview(path: &Path) -> Result<(Vec<u8>, FontSummary)> {
+    let bytes = read_font_bytes(path)?;
+    let settings = match read_sidecar(path, &path.to_string_lossy()) {
+        Ok(meta) => meta.font,
+        Err(FontImportError::Io(error)) if error.kind() == io::ErrorKind::NotFound => FontImportSettings::default(),
+        Err(error) => return Err(error),
+    };
+    let summary = FontSummary::from_bytes(path, &bytes, settings)?;
+    Ok((bytes, summary))
+}
+
 /// Validate and publish a new sidecar or update the selected face of an existing font.
 pub fn import_font(project: &Path, relative: &str, settings: FontImportSettings) -> Result<(AssetMeta, FontSummary)> {
     let relative = crate::sprite_index::normalize_asset_path(relative).map_err(|_| FontImportError::InvalidPath(relative.into()))?;

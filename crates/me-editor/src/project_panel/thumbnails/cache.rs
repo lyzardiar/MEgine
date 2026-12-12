@@ -17,7 +17,26 @@ const MAX_ENTRIES: usize = 1024;
 const IN_FLIGHT: usize = 12;
 const RECHECK: Duration = Duration::from_secs(1);
 
-type Stamp = Option<(u64, SystemTime, Option<[u64; 3]>)>;
+type FileStamp = (u64, SystemTime, Option<[u64; 3]>);
+type Stamp = Option<(FileStamp, Option<FileStamp>)>;
+
+fn stamp(path: &Path, disk_enabled: bool) -> Stamp {
+    let font = me_asset::is_font_asset(path);
+    let file = std::fs::metadata(path).ok().filter(|meta| meta.is_file())?;
+    let mark = |path: &Path, meta: std::fs::Metadata, change: bool| {
+        let change = change.then(|| disk::change_token(path, &meta)).flatten();
+        (meta.len(), meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), change)
+    };
+    let with_change = font || (disk_enabled && disk::eligible_size(file.len()));
+    // Font collections may select another face without updating the font file.
+    let sidecar = if font {
+        let path = me_asset::AssetMeta::sidecar_path(path);
+        std::fs::symlink_metadata(&path).ok().map(|meta| mark(&path, meta, true))
+    } else {
+        None
+    };
+    Some((mark(path, file, with_change), sidecar))
+}
 
 struct Part {
     crop: Option<[u32; 4]>,
@@ -54,13 +73,7 @@ struct Reply {
 
 impl Job {
     fn run(mut self, recent: &mut Option<decode::Sheet>) -> Reply {
-        let stamp = std::fs::metadata(&self.path).ok()
-            .filter(|meta| meta.is_file())
-            .map(|meta| {
-                let change = (self.disk_root.is_some() && disk::eligible_size(meta.len()))
-                    .then(|| disk::change_token(&self.path, &meta)).flatten();
-                (meta.len(), meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), change)
-            });
+        let stamp = stamp(&self.path, self.disk_root.is_some());
         if let Some(root) = &self.project_root && let Some(deps) = &self.dependencies && deps.changed(root) {
             for part in &mut self.parts { part.previous = None; }
         }

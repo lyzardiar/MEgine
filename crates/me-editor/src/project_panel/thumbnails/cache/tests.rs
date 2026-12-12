@@ -230,3 +230,54 @@ fn document_cache_rechecks_missing_and_replaced_dependencies_without_scene_chang
     assert!(check_again(&mut cache) > present);
     assert!(cache.visible(&key).unwrap().pixels.is_none());
 }
+
+#[test]
+fn font_thumbnail_worker_rechecks_face_selection_and_source() {
+    let dir = stage();
+    let source = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../assets/canvas-font-assets/assets/Fonts/MeTestCollection.ttc");
+    let path = dir.path().join("Faces.ttc");
+    let sidecar = me_asset::AssetMeta::sidecar_path(&path);
+    fs::copy(&source, &path).unwrap();
+    let key = image_key(&path);
+    let mut cache = Cache::default();
+    cache.begin(1, 80);
+    cache.request_many(std::iter::once(&key), false);
+    assert!(cache.entries.is_empty());
+    let reply = cache.worker.as_ref().unwrap().replies.recv_timeout(Duration::from_secs(5)).unwrap();
+    cache.arrived(reply);
+    let first = cache.entries[&key].pixels.clone().unwrap();
+    let check = |cache: &mut Cache| {
+        cache.entries.get_mut(&key).unwrap().checked -= RECHECK;
+        cache.begin(1, 80);
+        cache.request_many(std::iter::once(&key), true);
+        let entry = cache.visible(&key).unwrap();
+        (entry.version, entry.pixels.clone())
+    };
+    let (version, same) = check(&mut cache);
+    assert_eq!(same.as_ref(), Some(&first));
+    let settings = fs::read_to_string(me_asset::AssetMeta::sidecar_path(&source)).unwrap();
+    fs::write(&sidecar, &settings).unwrap();
+    let (selected, second) = check(&mut cache);
+    assert!(selected > version);
+    assert_ne!(second.unwrap(), first, "face one has different proportions");
+    assert_eq!(check(&mut cache).0, selected);
+    let old_sidecar = fs::metadata(&sidecar).unwrap();
+    let first_settings = settings.replace("face_index: 1", "face_index: 0");
+    assert_ne!(settings, first_settings);
+    assert_eq!(settings.len(), first_settings.len());
+    fs::write(&sidecar, first_settings).unwrap();
+    std::fs::OpenOptions::new().write(true).open(&sidecar).unwrap()
+        .set_times(std::fs::FileTimes::new().set_modified(old_sidecar.modified().unwrap())).unwrap();
+    let (new_version, first_again) = check(&mut cache);
+    assert!(new_version > selected);
+    assert_eq!(first_again.as_ref(), Some(&first));
+    fs::write(&sidecar, settings.replace("face_index: 1", "face_index: 123")).unwrap();
+    let failure = check(&mut cache);
+    assert!(failure.1.is_none());
+    assert_eq!(check(&mut cache), failure);
+    fs::remove_file(&sidecar).unwrap();
+    assert_eq!(check(&mut cache).1, Some(first));
+    fs::write(&path, b"broken").unwrap();
+    assert!(check(&mut cache).1.is_none());
+}
