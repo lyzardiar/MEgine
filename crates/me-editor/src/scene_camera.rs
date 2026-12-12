@@ -14,6 +14,12 @@ mod target;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod navigation_tests;
+
+const ORTHO_DISTANCE_SCALE: f32 = 0.45;
+const ORTHO_MIN_HALF_HEIGHT: f32 = 0.5;
+const SCENE_ZOOM_FAR: f32 = 300.0;
 
 impl EditorState {
     /// Kept as a no-op hook: the Scene View uses an independent editor camera (`build_scene_camera`)
@@ -42,7 +48,7 @@ impl EditorState {
         let forward = (rot * Vec3::NEG_Z).normalize_or_zero();
         let up = (rot * Vec3::Y).normalize_or_zero();
         if self.scene_is_iso || self.scene_is_2d {
-            let half_height = (self.cam_distance * 0.45).max(0.5);
+            let half_height = self.scene_ortho_half_height();
             let mut camera = ExtractedCamera::from_pose_ortho(pos, forward, up, half_height, aspect);
             if self.cam_distance * 3.0 > 500.0 {
                 let half_width = half_height * aspect.clamp(0.25, 4.0);
@@ -52,6 +58,35 @@ impl EditorState {
         } else {
             ExtractedCamera::from_pose_perspective(pos, forward, up, self.scene_cam_fov, aspect, 0.08, (self.cam_distance * 3.0).max(600.0))
         }
+    }
+
+    fn scene_ortho_half_height(&self) -> f32 {
+        (self.cam_distance * ORTHO_DISTANCE_SCALE).max(ORTHO_MIN_HALF_HEIGHT)
+    }
+
+    pub(crate) fn pan_scene(&mut self, [dx, dy]: [f32; 2], viewport_height: f32) {
+        if self.scene_is_2d {
+            if viewport_height <= 0.0 || !viewport_height.is_finite() { return; }
+            let world_per_pixel = 2.0 * self.scene_ortho_half_height() / viewport_height;
+            self.cam_target += Vec3::new(-dx, dy, 0.0) * world_per_pixel;
+        } else {
+            let (_, rotation) = self.scene_camera_pose();
+            let speed = (self.cam_distance * 0.0016).max(0.004);
+            self.cam_target += (-(rotation * Vec3::X) * dx + (rotation * Vec3::Y) * dy) * speed;
+        }
+    }
+
+    pub(crate) fn zoom_scene(&mut self, log_factor: f32) {
+        if log_factor == 0.0 || !log_factor.is_finite() { return; }
+        let near = if self.scene_is_2d || self.scene_is_iso {
+            ORTHO_MIN_HALF_HEIGHT / ORTHO_DISTANCE_SCALE
+        } else {
+            0.5
+        };
+        let current = if self.cam_distance > 0.0 && self.cam_distance.is_finite() { self.cam_distance } else { near };
+        // Framing can legitimately leave the manual range. Permit gradual zoom
+        // toward that range, without jumping or expanding farther from it.
+        self.cam_distance = (current * log_factor.exp()).clamp(near.min(current), SCENE_ZOOM_FAR.max(current));
     }
 
     pub fn gizmo_basis_rotation(&self, app: &App, entity: Entity) -> Quat {

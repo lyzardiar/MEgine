@@ -18,6 +18,22 @@ impl EditorInputController {
             if let Some(tree) = tree { crate::script_debug_ui::paused_wheel(tree, state, self.cursor_px, lines); }
             return;
         }
+        // A held Scene RMB owns fly speed even after the pointer crosses another dock.
+        // Game keeps priority when it actually owns the input capture.
+        if !state.scene_is_2d && !state.game_capture_owned()
+            && let Some(ActiveDrag::SceneRmbFly { moved, .. }) = self.active_drag.as_mut()
+        {
+            let lines = match delta {
+                MouseScrollDelta::LineDelta(_, y) => y,
+                MouseScrollDelta::PixelDelta(p) => p.y as f32 / 36.0,
+            };
+            if lines.is_finite() && lines != 0.0 {
+                *moved = true;
+                self.fly_speed = (self.fly_speed * (1.0 + lines * 0.18).clamp(0.5, 1.8)).clamp(1.0, 80.0);
+                state.status_message = format!("Fly Speed: {:.1} m/s", self.fly_speed);
+            }
+            return;
+        }
         if tree.is_some_and(|tree| self.wheel_frame_debugger_graph(tree, delta, state)) { return; }
         let scroll = match delta { MouseScrollDelta::LineDelta(_, y) => y, MouseScrollDelta::PixelDelta(p) => p.y as f32 / 36.0 };
         if crate::inspector_2d::sprite_browser::wheel(state, scroll) { return; }
@@ -56,17 +72,6 @@ impl EditorInputController {
                 state.insp_scroll = (state.insp_scroll - scroll * 24.0).clamp(0.0, max);
                 return;
             }
-        }
-        if !state.scene_is_2d && let Some(ActiveDrag::SceneRmbFly { moved, .. }) = self.active_drag.as_mut() {
-            let dy = match delta {
-                MouseScrollDelta::LineDelta(_, y) => y,
-                MouseScrollDelta::PixelDelta(p) => p.y as f32 / 36.0,
-            };
-            if dy == 0.0 { return; }
-            *moved = true;
-            self.fly_speed = (self.fly_speed * (1.0 + dy * 0.18).clamp(0.5, 1.8)).clamp(1.0, 80.0);
-            state.status_message = format!("Fly Speed: {:.1} m/s", self.fly_speed);
-            return;
         }
         if state.tile_brush.mode().is_some() && tree.is_some_and(|tree| hover_name(tree, self.cursor_px[0], self.cursor_px[1]) == "scene_view") {
             state.tile_brush.begin_scroll();

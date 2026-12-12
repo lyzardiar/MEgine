@@ -28,7 +28,7 @@ pub fn parse_dock_tab_id(name: &str, prefix: &str) -> Option<(String, usize)> {
 }
 
 pub fn zoom_camera(state: &mut EditorState, app: &mut App, lines: f32) {
-    state.cam_distance = (state.cam_distance * (1.0 - lines * 0.12)).clamp(1.2, 220.0);
+    state.zoom_scene(-lines * 0.12);
     state.apply_camera_to_world(app);
 }
 

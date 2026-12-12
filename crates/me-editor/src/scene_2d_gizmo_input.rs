@@ -164,7 +164,7 @@ impl EditorInputController {
         if !self.space_held && !alt && crate::lighting_2d_gizmos::press(state, app, self.cursor_px, rect, self.modifiers.control_key()) { return; }
         if pan {
             state.tile_brush.pointer_left();
-            self.active_drag = Some(ActiveDrag::Pan);
+            self.active_drag = Some(ActiveDrag::Pan { rect });
         } else if alt && let Some(drag) = crate::canvas_clip_gizmos::begin(app, state, self.cursor_px, rect) {
             self.active_drag = Some(ActiveDrag::Mask(drag));
         } else if let Some(drag) = crate::rect_tool::begin(app, state, self.cursor_px, rect) {

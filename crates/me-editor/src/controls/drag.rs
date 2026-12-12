@@ -54,7 +54,7 @@ pub(crate) enum ActiveDrag {
     SceneRmbFly { start_pos: [f32; 2], rect: UiRect, moved: bool, previous_focus: super::FocusPanel },
     SceneAltOrbit,
     SceneAltZoom,
-    Pan,
+    Pan { rect: UiRect },
     PreviewOrbit,
     Gizmo(GizmoDragState),
     Rect(crate::rect_tool::RectDrag),

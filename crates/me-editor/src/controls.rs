@@ -155,8 +155,7 @@ impl EditorInputController {
                     self.active_drag = Some(ActiveDrag::SceneRmbFly { start_pos, rect, moved, previous_focus });
                 }
                 if moved && state.scene_is_2d {
-                    let speed = (state.cam_distance * 0.9).max(1.0) / rect.height.max(1.0);
-                    state.cam_target += Vec3::new(-dx, dy, 0.0) * speed;
+                    state.pan_scene([dx, dy], rect.height);
                 } else if moved {
                     // Unity RMB Flythrough: rotate IN-PLACE around camera eye, keeping eye fixed!
                     let (eye, _) = state.scene_camera_pose();
@@ -176,15 +175,9 @@ impl EditorInputController {
             }
             ActiveDrag::SceneAltZoom => {
                 // Unity Alt + RMB: smooth exponential dolly zoom
-                let delta = (dx + dy) * 0.006;
-                let factor = (-delta).exp();
-                state.cam_distance = (state.cam_distance * factor).clamp(0.4, 300.0);
+                state.zoom_scene(-(dx + dy) * 0.006);
             }
-            ActiveDrag::Pan => {
-                let (_, rot) = state.scene_camera_pose();
-                let speed = (state.cam_distance * 0.0016).max(0.004);
-                state.cam_target += (-(rot * Vec3::X) * dx + (rot * Vec3::Y) * dy) * speed;
-            }
+            ActiveDrag::Pan { rect } => state.pan_scene([dx, dy], rect.height),
             ActiveDrag::PreviewOrbit => {
                 state.preview_yaw += dx * 0.012;
                 state.preview_pitch = (state.preview_pitch + dy * 0.012).clamp(-1.35, 1.35);
@@ -505,7 +498,7 @@ impl EditorInputController {
             match released {
                 Some(ActiveDrag::AnimGraphLink { source, start_cursor }) => { animator_graph::release_link(source, start_cursor, self.cursor_px, tree, state, app); return; }
                 Some(ActiveDrag::LocalizationParam(drag)) => { drag.finish(state, app, Some(self.cursor_px[0])); return; }
-                Some(ActiveDrag::Pan) if state.tile_brush.mode().is_some() && !self.space_held => {
+                Some(ActiveDrag::Pan { .. }) if state.tile_brush.mode().is_some() && !self.space_held => {
                     tile_brush::update_hover(state, app, Some(tree), self.cursor_px);
                 }
                 Some(ActiveDrag::SceneRmbFly { rect, moved: false, previous_focus, .. }) if button == MouseButton::Right => {
@@ -744,7 +737,7 @@ impl EditorInputController {
                 }
             } else {
                 // MMB or Alt+MMB: Unity Pan
-                ActiveDrag::Pan
+                ActiveDrag::Pan { rect }
             });
             return;
         }
@@ -772,6 +765,9 @@ impl EditorInputController {
         crate::controls_ctx::finish_text_focus_on_press(&name, state, app);
         // Committing an inline rename rebuilds the asset index during this same press.
         if !crate::project_panel::hit::current(tree, self.cursor_px, &name, state) { return; }
+        if crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &["SceneToolsOverlay", "SceneViewOverlay"]).is_some() {
+            state.focus_panel = FocusPanel::Scene;
+        }
         if crate::inspector_2d::inspector_sprite_shape_2d::fields::Slider::press(state, app, tree, &name, self.cursor_px[0]) { return; }
         if let Some(drag) = crate::localization_actions::ParamDrag::begin(state, app, &name, self.cursor_px[0]) {
             self.active_drag = Some(ActiveDrag::LocalizationParam(drag));
