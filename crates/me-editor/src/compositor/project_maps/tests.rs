@@ -5,6 +5,70 @@ use me_gpu::{GpuDevice, wgpu};
 use me_scene::MeshTextureRefs;
 use std::{fs, time::{Duration, Instant}};
 
+/// Export the same authored material through the editor save path for cold-start
+/// comparisons in distinct Editor, Player and packaged Player processes.
+#[test]
+#[ignore = "exports a fresh project for the native material render comparison"]
+fn mesh_texture_cold_start_project_probe() {
+    use me_scene::format::capture_scene_document;
+    let label = std::env::var("ME_MESH_MAP_PROBE").expect("set ME_MESH_MAP_PROBE to a new directory name");
+    assert!(!label.is_empty() && label.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-'));
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
+    fs::create_dir_all(&root).unwrap();
+    let root = root.canonicalize().unwrap().join(label);
+    fs::create_dir(&root).expect("the probe never replaces a previous export");
+    let assets = root.join("assets");
+    fs::create_dir_all(assets.join("Maps")).unwrap();
+    fs::create_dir_all(assets.join("scenes")).unwrap();
+    let color = "assets/Maps/Coral.png";
+    let normal = "assets/Maps/Ridges.png";
+    for (file, kind) in [(color, ImporterKind::TextureColor), (normal, ImporterKind::TextureNormal), ("assets/Maps/Unused.png", ImporterKind::TextureColor)] {
+        let image = image::RgbaImage::from_fn(128, 128, |x, y| {
+            let odd = (x / 16 + y / 16) % 2 == 0;
+            image::Rgba(if file == normal {
+                if odd { [52, 180, 214, 255] } else { [208, 82, 222, 255] }
+            } else if file == color {
+                if odd { [243, 85, 47, 255] } else { [24, 194, 190, 255] }
+            } else { [0, 255, 0, 255] })
+        });
+        image.save(root.join(file)).unwrap();
+        AssetMeta::for_path(file, kind).write(&root.join(file)).unwrap();
+    }
+    let mut state = EditorState::for_project(root.clone(), assets);
+    let mut app = crate::build_editor_app(true);
+    state.select_by_name(&mut app, "HeroSphere");
+    let hero = state.inspected_entity().unwrap();
+    let mut mesh = app.world.get_mut::<MeshRenderer>(hero).unwrap();
+    mesh.metallic = 0.18;
+    mesh.roughness = 0.43;
+    mesh.base_color = [1.0; 4];
+    let mut renderer = SceneRenderer::new(GpuDevice::new_headless(Default::default()).unwrap(), wgpu::TextureFormat::Rgba8UnormSrgb);
+    // Force non-default layer order during authoring. Newly started hosts don't have this layer.
+    renderer.upload_albedo_rgba(1, 1, &[0, 255, 0, 255]);
+    let mut rows = Vec::new();
+    for (name, assign) in [("Plain.mscene.ron", None), ("Base.mscene.ron", Some((false, color))),
+        ("Both.mscene.ron", Some((true, normal))), ("Both.mscene.bin", None)] {
+        if let Some((norm, file)) = assign {
+            let index = state.asset_index.iter().position(|row| row.path == root.join(file)).unwrap();
+            state.assign_project_texture(index, norm, &mut app, Some(&mut renderer));
+            let map = app.world.get::<MeshTextureRefs>(hero).unwrap().get(norm).unwrap();
+            assert_eq!(map.path, file);
+            assert!(map.guid.is_some());
+        }
+        let scene = capture_scene_document(&mut app.world, "Material Preview");
+        let relative = format!("assets/scenes/{name}");
+        let path = root.join(&relative);
+        crate::scene_document::save_scene_document(&path, &relative, &scene).unwrap();
+        let guid = AssetMeta::for_path(&relative, ImporterKind::Scene).guid;
+        let enabled = name.starts_with("Both");
+        rows.push(format!("(guid:{},path:{relative:?},enabled:{enabled})", ron::to_string(&guid).unwrap()));
+    }
+    fs::write(root.join("meproject.ron"), format!("(schema_version:1,name:\"Map Capture\",engine_version:\"2.0.0-alpha.0\",startup_scene:\"assets/scenes/Both.mscene.ron\",scenes:Some([{}]))", rows.join(","))).unwrap();
+    let mesh = app.world.get::<MeshRenderer>(hero).unwrap();
+    assert!(mesh.albedo_tex > 1 && mesh.normal_tex != 0);
+    println!("Map capture {} base={} normal={}", root.display(), mesh.albedo_tex, mesh.normal_tex);
+}
+
 fn native_binding(maps: &mut ProjectMaps, state: &mut EditorState, world: &mut World, renderer: &mut SceneRenderer) {
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {

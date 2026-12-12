@@ -486,6 +486,7 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     }
     let overdraw = args.iter().any(|a| a == "--overdraw");
     if args.iter().any(|a| a == "--viewport-only") {
+        compositor.prepare_capture_maps(&mut app, &mut editor_state);
         app.tick_edit_only();
         if overdraw { crate::control_actions::set_view_mode(&mut app, DebugViewMode::Overdraw); }
         let scene = crate::build_viewport_scene(&app, &editor_state, use_editor_cam, width as f32 / height as f32);

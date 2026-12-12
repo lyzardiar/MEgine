@@ -232,8 +232,12 @@ impl EditorCompositor {
         self.canvas.sprite_atlas_binding(reference)
     }
 
-    pub(crate) fn prepare_viewports(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot) {
+    pub(crate) fn prepare_capture_maps(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState) {
         self.project_maps.sync(&mut app.world, state, &mut self.scene_renderer, true);
+    }
+
+    pub(crate) fn prepare_viewports(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot) {
+        self.prepare_capture_maps(app, state);
         self.project_thumbnails.revision = state.asset_index_revision;
         self.project_thumbnails.set_project_root(&state.project_root);
         self.project_thumbnails.set_disk_cache(state.asset_refresh.native);
