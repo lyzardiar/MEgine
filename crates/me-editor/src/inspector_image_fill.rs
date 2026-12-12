@@ -8,7 +8,9 @@ use crate::insp_widgets::{checkbox_box, compact_inspector_section, field_box, in
 use crate::state::{EditorState, OpenMenu};
 use crate::theme_ext::pk;
 use crate::{canvas_binding_ui, kit};
+use me_app::App;
 use me_base::SpriteDrawMode;
+use me_ecs::Entity;
 use me_scene::{UiImage, prefab_image_fill::{PrefabImageFillField as Field, prefab_image_fill_overrides}};
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
@@ -16,6 +18,7 @@ use me_ui::{Align, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 pub(crate) mod alpha;
 pub(crate) mod checks;
 pub(crate) mod guide;
+pub(crate) mod native_size;
 mod source;
 #[cfg(test)]
 mod tests;
@@ -24,7 +27,7 @@ const SPRITE: &str = "UiImgSpritePickBtn";
 const LOCATE: &str = "UiImgPingAssetBtn";
 const ASPECT: &str = "UiImgPreserveAspectToggle";
 
-pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, image: &UiImage, template: Option<&UiImage>, preview_amount: Option<f32>, mask_enabled: bool, alpha_unavailable: bool, tint: [f32; 4]) {
+pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, entity: Entity, image: &UiImage, template: Option<&UiImage>, preview_amount: Option<f32>, mask_enabled: bool, alpha_unavailable: bool, tint: [f32; 4]) {
     let width = inspector_available_width(tree, body);
     compact_inspector_section(tree, body, width);
     let mut source = source::resolve(state, image);
@@ -70,14 +73,16 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, imag
 
     gradient::build(tree, state, body, image, tint);
     if rt || image.draw_mode == SpriteDrawMode::Simple { number(tree, state, body, "UiImageRadius", "Corner Radius", image.corner_radius); }
-    if rt || source.size.is_some() && (filled || image.draw_mode == SpriteDrawMode::Simple) { check(tree, body, ASPECT, "Preserve Aspect", image.preserve_aspect); }
+    if rt || source.size().is_some() && (filled || image.draw_mode == SpriteDrawMode::Simple) { check(tree, body, ASPECT, "Preserve Aspect", image.preserve_aspect); }
     alpha::build(tree, state, body, image, width, alpha_unavailable);
     check(tree, body, "UiImgClipToggle", "Clip Children", image.clip_children);
     if filled && image.clip_children {
         let inner = inner_width(tree, body, width);
         canvas_binding_ui::wrapped_label(tree, body, "UiImgFilledClipHint", "Clips descendants to full RectTransform bounds (independent of Fill Amount)", pk::MUTED, inner);
     }
-    if !rt && let Some([w, h]) = source.size {
+    let native_width = inner_width(tree, body, width);
+    native_size::build(tree, app, state, body, entity, image, source.region, native_width);
+    if !rt && let Some([w, h]) = source.size() {
         let row = kit::row(tree, "UiImagePreview", 74.0, 10.0, [4.0; 2]);
         let slot = tree.spawn("UiImagePreview::texture", WidgetKind::ViewportSlot {
             view_id: crate::inspector_2d::sprite_browser::IMAGE_VIEW, title: "Source Image".into()

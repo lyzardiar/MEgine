@@ -16,7 +16,7 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, pro
     if !state.scene_is_2d || state.is_playing || state.selected != Some(entity) || image.draw_mode != SpriteDrawMode::Filled
         || projected.frame.view().is_none_or(|view| view.id != 0) { return; }
     let Some([start, front]) = guide_edges(image.fill) else { return; };
-    let size = if image.preserve_aspect { source::resolve(state, image).size } else { None };
+    let size = if image.preserve_aspect { source::resolve(state, image).size() } else { None };
     let Some((rect, local)) = projected.frame.image_fill_frame(entity, image, size) else { return; };
     let point = |uv: Vec2| {
         let pixel = [rect.x + rect.width * uv.x, rect.y + rect.height * uv.y];

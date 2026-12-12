@@ -330,3 +330,167 @@ fn image_fill_tab_follows_slider_then_amount_in_the_registered_inspector() {
     assert_eq!(f.state.canvas_controls.focus.as_deref(), Some(actions::SLIDER));
     assert_eq!(f.state.focused_input, FocusedInput::None);
 }
+
+#[test]
+fn image_native_size_uses_the_slice_ppu_and_locked_inspector_target() {
+    use super::native_size::{BUTTON, LABEL};
+    use me_asset::{AssetMeta, ImporterKind, SpriteMode, SpriteSlice};
+
+    let mut f = Fixture::new();
+    let project = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    f.state.project_root = project.path().to_path_buf();
+    f.state.assets_root = project.path().join("assets");
+    std::fs::create_dir(&f.state.assets_root).unwrap();
+
+    let relative = "assets/badge.png";
+    let path = project.path().join(relative);
+    image::RgbaImage::new(64, 48).save(&path).unwrap();
+    let mut meta = AssetMeta::for_path(relative, ImporterKind::Sprite);
+    meta.sprite.mode = SpriteMode::Multiple;
+    meta.sprite.pixels_per_unit = 200.0;
+    meta.sprite.next_slice_id = 8;
+    meta.sprite.slices.push(SpriteSlice {
+        id: 7,
+        name: "Badge".into(),
+        rect_px: [11, 13, 18, 22],
+        border: None,
+        pivot: None,
+    });
+    meta.write(&path).unwrap();
+    {
+        let mut image = f.app.world.get_mut::<UiImage>(f.owner).unwrap();
+        image.sprite_guid = Some(meta.guid);
+        image.sprite_path = relative.into();
+        image.sprite_slice_id = 7;
+    }
+
+    let before = RectTransform {
+        anchor_min: [0.1, 0.25],
+        anchor_max: [0.8, 0.75],
+        pivot: [0.2, 0.75],
+        anchored_position: [8.0, -3.0],
+        size_delta: [-10.0, -4.0],
+        rotation_degrees: 17.0,
+    };
+    *f.app.world.get_mut::<RectTransform>(f.owner).unwrap() = before;
+    let peer = f
+        .app
+        .world
+        .spawn((RectTransform::default(), UiImage::default()))
+        .id();
+    f.state.inspector_locked = true;
+    f.state.locked_entity = Some(f.owner);
+    f.state.select_entity(Some(peer), &f.app);
+    assert_eq!(f.state.inspected_entity(), Some(f.owner));
+    assert!(matches!(
+        node(&f.form(300.0), BUTTON).kind,
+        WidgetKind::Button { .. }
+    ));
+
+    let queued = f.tx();
+    let image = f.image().clone();
+    let expected = RectTransform {
+        anchor_max: before.anchor_min,
+        size_delta: [9.0, 11.0],
+        ..before
+    };
+    f.state.canvas_controls.focus = Some(BUTTON.into());
+    f.key(KeyCode::Enter, None);
+    assert_eq!(f.app.world.get::<RectTransform>(f.owner), Some(&expected));
+    assert_eq!(
+        f.app.world.get::<RectTransform>(peer),
+        Some(&RectTransform::default())
+    );
+    assert_eq!(f.image(), &image);
+    assert_eq!(f.tx(), queued + 1);
+    f.command(BUTTON);
+    assert_eq!(f.tx(), queued + 1);
+    assert_eq!(f.state.undo(&mut f.app).as_deref(), Some(LABEL));
+    assert_eq!(f.app.world.get::<RectTransform>(f.owner), Some(&before));
+    assert_eq!(f.state.redo(&mut f.app).as_deref(), Some(LABEL));
+    assert_eq!(f.app.world.get::<RectTransform>(f.owner), Some(&expected));
+
+    f.app
+        .world
+        .get_mut::<UiImage>(f.owner)
+        .unwrap()
+        .sprite_slice_id = 0;
+    f.command(BUTTON);
+    assert_eq!(
+        f.app
+            .world
+            .get::<RectTransform>(f.owner)
+            .unwrap()
+            .size_delta,
+        [32.0, 24.0]
+    );
+    f.app
+        .world
+        .get_mut::<UiImage>(f.owner)
+        .unwrap()
+        .sprite_slice_id = 99;
+    let queued = f.tx();
+    let tree = f.form(300.0);
+    assert!(matches!(node(&tree, BUTTON).kind, WidgetKind::Panel));
+    assert!(node(&tree, BUTTON).style.hit_test_transparent);
+    f.command(BUTTON);
+    assert_eq!(f.tx(), queued);
+    assert_eq!(
+        f.app
+            .world
+            .get::<RectTransform>(f.owner)
+            .unwrap()
+            .size_delta,
+        [32.0, 24.0]
+    );
+}
+
+#[test]
+fn image_native_size_uses_bound_render_texture_dimensions() {
+    use super::native_size::BUTTON;
+    use me_asset::{AssetMeta, ImporterKind, RenderTextureAsset};
+
+    let mut f = Fixture::new();
+    let project = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    f.state.project_root = project.path().to_path_buf();
+    f.state.assets_root = project.path().join("assets");
+    std::fs::create_dir(&f.state.assets_root).unwrap();
+
+    let relative = "assets/photo.rendertexture.ron";
+    let path = project.path().join(relative);
+    let meta = AssetMeta::for_path(relative, ImporterKind::RenderTexture);
+    let descriptor = RenderTextureAsset {
+        width: 125,
+        height: 47,
+        ..Default::default()
+    };
+    std::fs::write(&path, ron::to_string(&descriptor).unwrap()).unwrap();
+    meta.write(&path).unwrap();
+    crate::render_texture_actions::refresh(&mut f.state);
+    {
+        let mut image = f.app.world.get_mut::<UiImage>(f.owner).unwrap();
+        image.sprite_path = "assets/missing.png".into();
+        image.render_texture_path = relative.into();
+        image.render_texture_guid = Some(meta.guid);
+    }
+    let queued = f.tx();
+    f.state.locked_entities.insert(f.owner.to_bits());
+    assert!(matches!(
+        node(&f.form(300.0), BUTTON).kind,
+        WidgetKind::Panel
+    ));
+    f.command(BUTTON);
+    assert_eq!(f.tx(), queued);
+
+    f.state.locked_entities.remove(&f.owner.to_bits());
+    f.command(BUTTON);
+    assert_eq!(f.tx(), queued + 1);
+    assert_eq!(
+        f.app
+            .world
+            .get::<RectTransform>(f.owner)
+            .unwrap()
+            .size_delta,
+        [125.0, 47.0]
+    );
+}

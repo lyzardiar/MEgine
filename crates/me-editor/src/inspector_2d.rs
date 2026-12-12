@@ -134,7 +134,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         let tint = image.linear_gradient.and_then(|_| world.get_resource::<me_ui_bridge::CanvasRuntime>())
             .and_then(|runtime| runtime.effective_image_tint(world, entity)).unwrap_or(image.color);
         let alpha_unavailable = crate::inspector_image_fill::alpha::unavailable(world, entity, image);
-        crate::inspector_image_fill::build(tree, state, body, image, None, preview_amount, world.get::<me_scene::UiMask>(entity).is_some_and(|mask| mask.enabled), alpha_unavailable, tint);
+        crate::inspector_image_fill::build(tree, app, state, body, entity, image, None, preview_amount, world.get::<me_scene::UiMask>(entity).is_some_and(|mask| mask.enabled), alpha_unavailable, tint);
         if image.clip_children { clip_hints(tree, body, world, entity); }
         if !image.has_render_texture() { crate::render_texture_ui::image(tree, app, state, body, entity, image); }
     }

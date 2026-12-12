@@ -58,6 +58,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
 }
 
 pub(crate) fn handle(id: &str, state: &mut EditorState, app: &mut App, entity: Entity) -> bool {
+    if crate::inspector_image_fill::native_size::command(id, state, app, entity) { return true; }
     if id == NUMBER { begin_draft(state, app, entity); return true; }
     if matches!(id, alpha::FIELD | alpha::NUMBER) { input::begin_field(state, app, entity, alpha::FIELD); return true; }
     let picker = id.strip_prefix("CanvasPick_").and_then(|item| item.rsplit_once('_')).filter(|(picker, _)| is_picker(picker));

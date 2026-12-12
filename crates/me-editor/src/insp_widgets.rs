@@ -360,7 +360,8 @@ pub(crate) fn shared_tab_control(id: &str) -> bool {
     id.strip_prefix("Scrub_").is_some_and(is_transform_axis)
         || matches!(id, "Fold_Transform" | "CompMenu_Transform" | "InspUniformScaleBtn" | "Fold_Sprite" | "SpriteEnableToggle"
             | "SpriteAssetPickBtn" | "SpritePingAssetBtn" | "OpenColor_Sprite" | "SpriteFlipXToggle" | "SpriteFlipYToggle"
-            | "SortingLayerPickBtn" | "CanvasEdit_OrderInLayer" | "OrderDecBtn" | "OrderIncBtn" | "Particle2DFoldComponent")
+            | "SortingLayerPickBtn" | "CanvasEdit_OrderInLayer" | "OrderDecBtn" | "OrderIncBtn" | "Particle2DFoldComponent"
+            | crate::inspector_image_fill::native_size::BUTTON)
 }
 
 pub(crate) fn sort_tab_rows(order: &mut [(String, UiRect)]) {
