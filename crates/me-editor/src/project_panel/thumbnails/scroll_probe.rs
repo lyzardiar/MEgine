@@ -53,7 +53,7 @@ fn project_dense_grid_native_probe() {
         let tick = Instant::now();
         renderer.prepare(&gpu, surface.format(), &paint, &view, GRID);
         let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        renderer.draw(&mut encoder, &view, false);
+        renderer.draw(&mut encoder, &view, super::Layer::Base);
         gpu.queue.submit([encoder.finish()]);
         gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let (ready, uploads, versions, bytes) = renderer.probe_counters();
@@ -98,7 +98,7 @@ fn frame(state: &EditorState, renderer: &mut Renderer, gpu: &GpuDevice, target: 
     renderer.collect(&tree, &paint);
     renderer.prepare(gpu, target.texture().format(), &paint, target, SIZE);
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
-    renderer.draw(&mut encoder, target, false);
+    renderer.draw(&mut encoder, target, super::Layer::Base);
     gpu.queue.submit([encoder.finish()]);
     let cpu = start.elapsed();
     gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
@@ -186,7 +186,7 @@ fn project_thumbnail_scroll_probe() {
     assert_eq!(returned.ready, end.visible);
     // Read back the actual async atlas. No second prepare is allowed to fix a missing preview.
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
-    renderer.draw(&mut encoder, &output.view, false);
+    renderer.draw(&mut encoder, &output.view, super::Layer::Base);
     gpu.queue.submit([encoder.finish()]);
     let rgba = output.readback_rgba8(&gpu).unwrap();
     assert!(rgba.chunks_exact(4).filter(|p| p.iter().zip(expected).all(|(a,b)| a.abs_diff(b) <= 2)).count() > 1000);
