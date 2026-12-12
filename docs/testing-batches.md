@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E172`、`E173`、`E174` 对应 `281c574f97..0ec06efa93`（含首尾）。Windows Debug 初次编译遇到测试文件多余文本（101）。修正后首测 21 通过，2 失败（101），补齐控件菜单键盘导航和网格测试上下文后 28 项通过（0）。覆盖 Prefab 分项还原和应用、单独折叠、拖动换选、键盘及旧面板。证据在本地 `tmp/docs-artifacts/editor-wave2/batch53-*.{log,txt}`，最终为 `batch53-menu.log`。待真实多窗口焦点切换。
+
 - `E169`、`E170`、`E171` 对应 `4a87b0529b..390c9e01a1`（含首尾）。Windows Debug 编辑器回放 21 项通过（0），覆盖右键边界和滚轮、复位、画布警告、步长输入及单选多选拖动、场景路径和遮挡。证据在本地 `tmp/docs-artifacts/editor-wave2/batch52-integrated.log`。待实机高 DPI 鼠标与多窗口交互。
 
 - `E166`、`E167`、`E168` 对应 `91cfa34d05..fbe5f7265f`（含首尾）。Windows Debug 前两次编译缺失音频缓存函数、夹具依赖和拖入引用（101），已修。首轮 65 通过、1 失败（101），旧法线面板与 Tile 完整面板竞争输入。合并面板后受影响的 12 项回归通过（0），含静态瓦片、动画、Sprite 与图集保护。其余通过结果沿用。证据在本地 `tmp/docs-artifacts/editor-wave2/batch51-*.{log,txt}`，主要为 `batch51-publish` 和 `batch51-tile`。待实际磁盘中断、跨进程锁竞争。
