@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E130`、`E131`、`E132` 对应 `adb13e3090..5164e8cf19`（含首尾）。Windows Debug 14/14，退出 0。三张 4096×2048 测试 PNG 首个读取人为挂起，242 次选择产生 2 次工作请求，最终只发布 1 张。中间切换循环 1.05 ms，含放行和等待 48.92 ms，非整窗帧耗时。核对二进制/文本画面、损坏降级以及构建输入的增删与等长替换。最新 CLI 和真机打包待合并验证。证据在本地 `tmp/docs-artifacts/editor-wave2/batch39-integrated.log`。
+
 - `E123`、`E124`、`E127` 对应 `62fdb2aac4..cb060bd03e`（含首尾）。Windows Debug 初测 16/17，退出 101。重叠光源用例遗漏同位置的默认 Sun，补验证命中下层、两层锁定后无命中，复测 1/1，退出 0。包含固定尺寸相机栈 GPU 读回、输入和计时嵌套。真机多屏 DPI 切换待测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch38-*`。
 
 - `E122`、`E125`、`E129` 对应 `8dec29b47d..eeafbd1b54`（含首尾）。Windows Debug 编辑器 13、场景 7、UI 桥接 5 项全过，退出 0，包含模型 GPU 重选、LOD 历史、MSCENE85 样本迁移与 Scene/Game 文字绘制流。系统字体大范围组合待测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch37-integrated.log`。
