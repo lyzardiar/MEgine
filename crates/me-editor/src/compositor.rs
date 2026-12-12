@@ -673,7 +673,7 @@ impl EditorCompositor {
                 }
             }
         }
-        self.project_thumbnails.draw(&mut enc, swapchain_view, false);
+        self.project_thumbnails.draw(&mut enc, swapchain_view, thumbnails::Layer::Base);
         self.surface_preview.draw(&self.gpu, &mut enc, paint, swapchain_view, swapchain_size, false);
         let mut lod_paint = None;
         for slot in &paint.viewports {
@@ -708,7 +708,7 @@ impl EditorCompositor {
             |(rects, text)| (rects.as_slice(), text.as_slice()));
         if !rects.is_empty() { self.overlay_ui_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, rects, None); }
         if !text.is_empty() { self.overlay_text_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, &self.glyph_atlas, text); }
-        self.project_thumbnails.draw(&mut enc, swapchain_view, true);
+        self.project_thumbnails.draw(&mut enc, swapchain_view, thumbnails::Layer::Floating);
         self.surface_preview.draw(&self.gpu, &mut enc, paint, swapchain_view, swapchain_size, true);
         if let Some(debug) = &debug && let Some(blitters) = &self.frame_debug_blitters {
             for slot in paint.viewports.iter().filter(|slot| (slot.view_id == PREVIEW_VIEW_ID || slot.view_id == debug.target && debug.lod_hud.is_none())
@@ -726,6 +726,7 @@ impl EditorCompositor {
         if !paint.popup_sdf_rects.is_empty() {
             self.popup_ui_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, &paint.popup_sdf_rects, None);
         }
+        self.project_thumbnails.draw(&mut enc, swapchain_view, thumbnails::Layer::Popup);
         for slot in paint.viewports.iter().filter(|slot| crate::inspector_2d::sprite_browser::slot(slot.view_id)) {
             let Some(rt) = self.viewports.iter().find(|target| target.view_id == slot.view_id) else { continue };
             let Some((_, blitter)) = self.blitters.iter().find(|(id, _)| *id == slot.view_id) else { continue };

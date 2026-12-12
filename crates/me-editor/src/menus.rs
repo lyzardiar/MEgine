@@ -378,8 +378,12 @@ pub fn attach_active_popover(
                 ],
             )
         }
-        OpenMenu::AlbedoTexPick => ("AlbedoTexPickBtn", build_texture_pick_entries(state, app, false, mesh.map(|m| m.albedo_tex).unwrap_or(0))),
-        OpenMenu::NormalTexPick => ("NormalTexPickBtn", build_texture_pick_entries(state, app, true, mesh.map(|m| m.normal_tex).unwrap_or(0))),
+        OpenMenu::AlbedoTexPick | OpenMenu::NormalTexPick => {
+            if crate::inspector_2d::sprite_browser::active(state) {
+                crate::inspector_2d::sprite_browser::attach(tree, root, state, [win_w, win_h]);
+            }
+            return;
+        }
         OpenMenu::ColorPicker => {
             let script_anchor = state.script_ui.preview.as_ref().map(|preview| preview.target.id());
             let anchor_id = match &state.color_target {
@@ -626,48 +630,6 @@ pub(crate) fn build_component_menu_tree(state: &EditorState, app: &App, enabled:
         if !reason.is_empty() { crate::component_search::disable_items(&mut entries, reason); }
     }
     entries
-}
-
-fn build_texture_pick_entries(state: &EditorState, app: &App, is_normal: bool, current_layer: u32) -> Vec<MenuEntry> {
-    let editable = state.inspected_entity().is_some_and(|owner| crate::inspector_actions::material::editable(state, app, owner));
-    let prefix = if is_normal { "PickNormTex" } else { "PickAlbTex" };
-    let mut out = vec![item_ex(
-        format!("{prefix}_None"),
-        Some(ic::X),
-        if is_normal { "None (Flat Normal)" } else { "None (White)" },
-        "",
-        editable,
-        current_layer == 0,
-    )];
-    let mut tex_files: Vec<(usize, &str)> = state
-        .asset_index
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| !e.is_dir && matches!(e.ext.as_str(), "png" | "jpg" | "jpeg" | "webp"))
-        .map(|(i, e)| (i, e.name.as_str()))
-        .take(12)
-        .collect();
-    tex_files.sort_by(|a, b| a.1.cmp(b.1));
-    if !tex_files.is_empty() {
-        out.push(MenuEntry::Separator);
-        for (asset_idx, name) in tex_files {
-            let relative = state.rel_path(&state.asset_index[asset_idx].path);
-            let loaded_layer = state
-                .custom_textures
-                .iter()
-                .find(|(n, _, nrm)| *n == relative && *nrm == is_normal)
-                .map(|(_, lid, _)| *lid);
-            out.push(item_ex(
-                format!("{prefix}_Asset_{asset_idx}"),
-                Some(ic::IMAGE),
-                name,
-                "",
-                editable,
-                loaded_layer.is_some_and(|l| l == current_layer && l > 0),
-            ));
-        }
-    }
-    out
 }
 
 fn audio_component_menu(app: &App, state: &EditorState, target: Option<me_ecs::Entity>) -> MenuEntry {

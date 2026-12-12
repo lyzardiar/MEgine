@@ -1,6 +1,9 @@
-//! Scene and project Sprite references. Only the visible cells allocate GPU thumbnail slots.
+//! Scene and project Sprite / material texture references. Only visible cells use thumbnail slots.
 use super::*;
 mod identity;
+mod textures;
+pub(crate) use textures::open_texture;
+use me_render::SceneRenderer;
 use identity::Identity;
 use std::path::PathBuf;
 use crate::controls_ctx::hover_name;
@@ -30,6 +33,7 @@ struct Choice {
 #[derive(Default)]
 pub(crate) struct Browser {
     owner: Option<Entity>,
+    texture: Option<textures::Target>,
     project: PathBuf,
     mount: PathBuf,
     header: String,
@@ -49,8 +53,18 @@ pub(crate) struct Browser {
 }
 
 pub(crate) fn active(state: &EditorState) -> bool {
+    if let Some(texture) = state.sprite_browser.texture {
+        return state.open_menu == texture.menu() && state.sprite_browser.owner.is_some();
+    }
     state.open_menu == OpenMenu::CanvasPicker && state.sprite_browser.owner.is_some()
         && matches!(state.canvas_picker.as_deref(), Some("UiImgSpritePickBtn" | "SpriteAssetPickBtn"))
+}
+
+fn browser(state: &EditorState, owner: Entity) -> Browser {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static OPENINGS: AtomicU64 = AtomicU64::new(0);
+    Browser { owner: Some(owner), project: state.project_root.clone(), mount: state.assets_root.clone(),
+        header: format!("SpriteBrowser::header::{}", OPENINGS.fetch_add(1, Ordering::Relaxed)), zoom: 1, ..Default::default() }
 }
 
 pub(crate) fn open(state: &mut EditorState, app: &App, owner: Entity, picker: &str) {
@@ -76,10 +90,7 @@ pub(crate) fn open(state: &mut EditorState, app: &App, owner: Entity, picker: &s
             if let Some(reference) = resolve(guid, path, slice) { used.insert(reference); }
         });
     }
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static OPENINGS: AtomicU64 = AtomicU64::new(0);
-    let mut browser = Browser { owner: Some(owner), project: state.project_root.clone(), mount: state.assets_root.clone(),
-        header: format!("SpriteBrowser::header::{}", OPENINGS.fetch_add(1, Ordering::Relaxed)), zoom: 1, ..Default::default() };
+    let mut browser = browser(state, owner);
     browser.choices.push(Choice { id: format!("CanvasPick_{picker}_none"), label: "None".into(), search: "none".into(), path: String::new(), index: usize::MAX, slice: 0, scene: true, identity: None });
     actions::visit_sprite_choices(state, |index, region, label| {
         let slice = region.map_or(0, |s| s.id);
@@ -98,6 +109,7 @@ pub(crate) fn open(state: &mut EditorState, app: &App, owner: Entity, picker: &s
 
 impl Browser {
     fn filter(&mut self) {
+        self.visible.get_mut().clear();
         let query = self.query.to_lowercase();
         self.filtered = self.choices.iter().enumerate().filter(|(_, c)| (!self.scene || c.scene)
             && (query.is_empty() || c.search.contains(&query)))
@@ -115,10 +127,13 @@ pub(crate) fn reference(state: &EditorState, id: u32) -> Option<SpriteReference>
     Some(SpriteReference { guid: choice.identity.as_ref()?.guid, path: choice.path.clone(), slice_id: choice.slice })
 }
 
-fn choose(state: &mut EditorState, app: &mut App, index: usize) {
+fn choose(state: &mut EditorState, app: &mut App, index: usize, renderer: Option<&mut SceneRenderer>) {
     let b = &state.sprite_browser;
     let Some(c) = b.choices.get(index) else { return };
     let Some(owner) = b.owner else { return };
+    if let Some(target) = b.texture {
+        return target.apply(state, app, owner, index, renderer);
+    }
     let picker = match state.canvas_picker.as_deref() {
         Some("SpriteAssetPickBtn") => "SpriteAssetPickBtn",
         Some("UiImgSpritePickBtn") => "UiImgSpritePickBtn",
@@ -143,7 +158,16 @@ fn choose(state: &mut EditorState, app: &mut App, index: usize) {
 pub(crate) fn command(state: &mut EditorState, app: &mut App, picker: &str, value: &str) {
     if !active(state) || state.canvas_picker.as_deref() != Some(picker) { return; }
     let id = format!("CanvasPick_{picker}_{value}");
-    if let Some(index) = state.sprite_browser.choices.iter().position(|c| c.id == id) { choose(state, app, index); }
+    if let Some(index) = state.sprite_browser.choices.iter().position(|c| c.id == id) { choose(state, app, index, None); }
+}
+
+pub(crate) fn texture_command(state: &mut EditorState, app: &mut App, name: &str, renderer: Option<&mut SceneRenderer>) -> bool {
+    let b = &state.sprite_browser;
+    if !active(state) || b.texture.is_none() || !name.starts_with("PickAlbTex_") && !name.starts_with("PickNormTex_") { return false; }
+    if let Some(i) = b.choices.iter().position(|c| c.id == name) && (i == 0 || b.filtered.contains(&i)) {
+        choose(state, app, i, renderer);
+    }
+    true
 }
 
 pub(crate) fn search_owner(state: &EditorState) -> Option<Entity> {
@@ -159,7 +183,7 @@ pub(crate) fn insert(state: &mut EditorState, s: &str) -> bool {
     true
 }
 
-pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<'_>, mods: ModifiersState) -> bool {
+pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<'_>, mods: ModifiersState, renderer: Option<&mut SceneRenderer>) -> bool {
     if !active(state) { return false; }
     if !input.pressed { return true; }
     if !state.ime_preedit.is_empty() {
@@ -190,7 +214,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<
             let step = if matches!(code, PageUp | PageDown) { b.capacity.get() } else { b.columns.get() } as isize;
             b.step(if matches!(code, ArrowUp | PageUp) { -step } else { step });
         }
-        Some(Enter | NumpadEnter) => if let Some(&i) = b.filtered.get(b.cursor.get()) { choose(state, app, i); },
+        Some(Enter | NumpadEnter) => if let Some(&i) = b.filtered.get(b.cursor.get()) { choose(state, app, i, renderer); },
         _ if !ctrl && !mods.alt_key() => if let Some(s) = input.text { insert(state, s); },
         _ => {}
     }
@@ -204,8 +228,12 @@ pub(crate) fn wheel(state: &EditorState, lines: f32) -> bool {
     true
 }
 
-pub(crate) fn pointer(tree: &UiTree, [x,y]: [f32; 2], button: MouseButton, event: ElementState, state: &mut EditorState, app: &mut App) -> bool {
-    if !active(state) { return false; }
+pub(crate) fn pointer(tree: &UiTree, [x,y]: [f32; 2], button: MouseButton, event: ElementState, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) -> bool {
+    if !active(state) {
+        // A just-closed popup can still be in the last published tree. Its numeric commands
+        // must not escape to the generic Inspector route and affect a different selection.
+        return event.is_pressed() && crate::controls_ctx::region_at(tree, x, y, &["SpriteBrowser"]).is_some();
+    }
     if !event.is_pressed() { return true; }
     let id = hover_name(tree, x, y);
     let b = &mut state.sprite_browser;
@@ -236,7 +264,7 @@ pub(crate) fn pointer(tree: &UiTree, [x,y]: [f32; 2], button: MouseButton, event
             let index = if b.choices[0].id == id { Some(0) } else {
                 b.visible.borrow().iter().copied().find(|&i| b.choices[i].id == id)
             };
-            if let Some(index) = index { choose(state, app, index); }
+            if let Some(index) = index { choose(state, app, index, renderer); }
         }
     }
     true
@@ -247,13 +275,17 @@ fn search_input(tree: &mut UiTree, state: &EditorState, width: f32) -> UiNodeId 
     let mut edit = b.edit.clone();
     if !b.grid_focus { edit.set_preedit(&state.ime_preedit, b.preedit_cursor, Default::default()); }
     let display = edit.display(&b.query, Default::default(), true);
-    kit::editable_line(tree, "SpriteBrowserSearch", "Search sprites", &display, width, &b.scroll_x, !b.grid_focus)
+    let prompt = if b.texture.is_some() { "Search textures" } else { "Search sprites" };
+    kit::editable_line(tree, "SpriteBrowserSearch", prompt, &display, width, &b.scroll_x, !b.grid_focus)
 }
 
 pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, win: [f32; 2]) {
     let b = &state.sprite_browser;
     let w = (win[0] - 16.0).clamp(184.0, 450.0);
-    let size = [42.0, 62.0, 84.0, 112.0][b.zoom as usize];
+    let texture = b.texture.is_some();
+    let compact = win[1] < 222.0;
+    let fixed = if compact { 123.0 } else { 144.0 };
+    let size = [42.0f32, 62.0, 84.0, 112.0][b.zoom as usize].min((win[1] - fixed - 42.0).max(22.0)).min(w - 24.0);
     let cols = ((w - 16.0) / (size + 20.0)).floor().max(1.0) as usize;
     let cell = ((w - 16.0) / cols as f32).floor();
     let row_h = size + 26.0;
@@ -262,8 +294,9 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, win
     let page = b.cursor.get() / cap;
     b.capacity.set(cap);
     b.columns.set(cols);
-    let h = row_h * rows as f32 + 144.0;
-    let anchor = crate::workspace::find_rect(tree, state.canvas_picker.as_deref().unwrap_or("")).unwrap_or_default();
+    let h = row_h * rows as f32 + fixed;
+    let anchor_id = b.texture.map(|t| t.anchor()).or(state.canvas_picker.as_deref()).unwrap_or("");
+    let anchor = crate::workspace::find_rect(tree, anchor_id).unwrap_or_default();
     let left = crate::workspace::find_rect(tree, "InspectorBody").map_or(anchor.x, |body| body.x);
     let pos = [(left - w - 8.0).clamp(8.0, (win[0] - w - 8.0).max(8.0)), (anchor.y - 80.0).clamp(8.0, (win[1] - h - 8.0).max(8.0))];
     let pop = tree.spawn("SpriteBrowser", WidgetKind::Panel, UiStyle { width: Some(w), height: Some(h), popup: true,
@@ -271,11 +304,18 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, win
         corner_radius: 4.0, shadow_blur: 16.0, padding: 8.0, gap: 4.0, ..Default::default() });
     tree.add_child(root, pop);
     let title = kit::row(tree, &b.header, 22.0, 4.0, [0.0; 2]);
-    let text = kit::text_grow(tree, "SpriteBrowser::title", "Select Sprite", 12.5, pk::HI, FontKind::SansSemibold);
+    let caption = match b.texture {
+        Some(t) if t.normal => "Select Normal Map",
+        Some(_) => "Select Texture",
+        None => "Select Sprite",
+    };
+    let text = kit::text_grow(tree, "SpriteBrowser::title", caption, 12.5, pk::HI, FontKind::SansSemibold);
     let close = kit::icon_btn(tree, state, "SpriteBrowserClose", ic::X, 22.0, 13.0, false, pk::TEXT);
     tree.add_child(title, text);
     if page > 0 || b.filtered.first() != Some(&0) {
-        let clear = kit::text_btn(tree, state, &b.choices[0].id, Some(ic::CIRCLE_X), "None", false, 22.0, true, false, pk::TEXT);
+        let clear = if w < 230.0 { kit::icon_btn(tree, state, &b.choices[0].id, ic::CIRCLE_X, 22.0, 13.0, false, pk::TEXT) }
+            else { kit::text_btn(tree, state, &b.choices[0].id, Some(ic::CIRCLE_X), "None", false, 22.0, true, false, pk::TEXT) };
+        tree.get_mut(clear).unwrap().accessible_label = Some("Clear reference".into());
         tree.add_child(title, clear);
     }
     tree.add_child(title, close);
@@ -293,10 +333,13 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, win
     tree.add_child(pop, search);
     let tabs = kit::row(tree, "SpriteBrowser::tabs", 24.0, 2.0, [0.0; 2]);
     for (id, label, on) in [("SpriteBrowserAssets", "Assets", !b.scene), ("SpriteBrowserScene", "Scene", b.scene)] {
-        let button = kit::text_btn(tree, state, id, None, label, false, 23.0, false, on, pk::TEXT);
-        if id == "SpriteBrowserScene" {
-            tree.get_mut(button).unwrap().accessible_label = Some("Scene: direct sprite references on UI, renderers, masks, shapes and particles".into());
-        }
+        let button = if w < 272.0 {
+            kit::icon_btn(tree, state, id, if id == "SpriteBrowserScene" { ic::BOX } else { ic::FOLDER }, 22.0, 13.0, on, pk::TEXT)
+        } else { kit::text_btn(tree, state, id, None, label, false, 23.0, false, on, pk::TEXT) };
+        let description = if id != "SpriteBrowserScene" { "Assets" } else if texture {
+            "Scene: textures referenced in this material slot on mesh renderers"
+        } else { "Scene: direct sprite references on UI, renderers, masks, shapes and particles" };
+        tree.get_mut(button).unwrap().accessible_label = Some(description.into());
         tree.add_child(tabs, button);
     }
     let sprite_count = b.filtered.len() - usize::from(b.filtered.first() == Some(&0));
@@ -323,15 +366,17 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, win
             absolute_pos: Some([(i % cols) as f32 * cell, (i / cols) as f32 * row_h]), width: Some(cell - 1.0), height: Some(row_h - 1.0),
             align_items: Some(Align::Center), justify: Some(Align::Center), gap: 2.0, fill_color: fill, corner_radius: 3.0, ..Default::default()
         });
-        tree.get_mut(tile).unwrap().accessible_label = Some(c.label.clone());
+        tree.get_mut(tile).unwrap().accessible_label = Some(if texture && idx != 0 { c.path.clone() } else { c.label.clone() });
         let thumb = if idx == 0 {
             tree.spawn("None::icon", WidgetKind::Icon { glyph: ic::CIRCLE_X, size: 24.0 }, UiStyle {
                 width: Some(size), height: Some(size), text_color: pk::MUTED, ..Default::default()
             })
         } else {
-            let view_id = BASE + visible.len() as u32;
+            let (view_id, title) = if texture {
+                (crate::project_panel::thumbnails::picker_id(visible.len()), b.project.join(&c.path).to_string_lossy().into_owned())
+            } else { (BASE + visible.len() as u32, c.label.clone()) };
             visible.push(idx);
-            tree.spawn(format!("{}::thumbnail", c.id), WidgetKind::ViewportSlot { view_id, title: c.label.clone() }, UiStyle {
+            tree.spawn(format!("{}::thumbnail", c.id), WidgetKind::ViewportSlot { view_id, title }, UiStyle {
                 width: Some(size), height: Some(size), hit_test_transparent: true, ..Default::default()
             })
         };
@@ -344,18 +389,31 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, win
         tree.add_child(tile, caption);
         tree.add_child(grid, tile);
     }
+    let no_match = if texture { "No matching textures" } else { "No matching sprites" };
     if sprite_count == 0 {
-        let message = if !b.query.is_empty() { "No matching sprites" } else if b.scene { "No referenced project sprites" } else { "No project sprites" };
+        let message = match (b.query.is_empty(), b.scene, texture) {
+            (false, _, _) => no_match,
+            (_, true, true) => "No referenced project textures",
+            (_, true, false) => "No referenced project sprites",
+            (_, _, true) => "No project textures",
+            _ => "No project sprites",
+        };
         let top = if b.filtered.first() == Some(&0) && cols == 1 { row_h - 20.0 } else { 2.0 };
         let left = if b.filtered.first() == Some(&0) && cols > 1 { cell } else { 0.0 };
         let empty = tree.spawn("SpriteBrowser::empty", WidgetKind::Label { text: message.into(), font_size: 11.5 },
             UiStyle { absolute_pos: Some([left, top]), width: Some(w - 20.0 - left), height: Some(20.0), text_color: pk::MUTED, ..Default::default() });
         tree.add_child(grid, empty);
     }
-    let label = detail.map_or("No matching sprites", |c| c.label.as_str());
-    let scope = if b.scene { "Direct scene sprite references" } else { "Project sprites" };
+    let label = detail.map_or(no_match, |c| c.label.as_str());
+    let scope = match (texture, b.scene) {
+        (true, true) => "Scene textures",
+        (true, false) => "Project textures",
+        (false, true) => "Direct scene sprite references",
+        (false, false) => "Project sprites",
+    };
     let line = format!("{scope}   {} / {}    {}", page + 1, b.filtered.len().div_ceil(cap).max(1), detail.map_or("", |c| c.path.as_str()));
     for (id, text, color) in [("name", label, pk::HI), ("path", line.as_str(), pk::TEXT)] {
+        if compact && id == "name" { continue; }
         let node = tree.spawn(format!("SpriteBrowser::{id}"), WidgetKind::Label { text: text.into(), font_size: 11.5 },
             UiStyle { height: Some(17.0), ellipsis: true, text_color: color, ..Default::default() });
         tree.add_child(pop, node);

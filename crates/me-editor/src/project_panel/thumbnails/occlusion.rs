@@ -82,6 +82,79 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "reads back popup thumbnail layering on a headless GPU"]
+    fn texture_picker_thumbnail_draws_above_floating_windows_and_respects_popup_clip() {
+        use super::super::{FIRST, picker_id};
+
+        let stage = crate::project_panel::tests::stage();
+        let red = [241, 19, 30, 255];
+        let blue = [24, 80, 231, 255];
+        let [red_path, blue_path] = [("red.png", red), ("blue.png", blue)].map(|(name, color)| {
+            let path = stage.path().join("assets").join(name);
+            RgbaImage::from_pixel(8, 8, Rgba(color)).save(&path).unwrap();
+            path
+        });
+        let gpu = GpuDevice::new_headless(GpuDeviceConfig { enable_validation: true, ..Default::default() }).unwrap();
+        let output = OffscreenCaptureTarget::new(&gpu, 96, 96);
+        let mut compositor = crate::compositor::EditorCompositor::new(gpu.clone(), output.format);
+        let mut render = |picker: Option<&std::path::Path>| {
+            let mut tree = UiTree::new();
+            let black = [0.0, 0.0, 0.0, 1.0];
+            let position = |x, y, width, height| UiStyle {
+                width: Some(width), height: Some(height), absolute_pos: Some([x, y]), ..Default::default()
+            };
+            let root = tree.spawn("Root", WidgetKind::Panel, UiStyle {
+                width: Some(96.0), height: Some(96.0), fill_color: black, ..Default::default()
+            });
+            let project = tree.spawn("FloatWin_1", WidgetKind::Panel, UiStyle {
+                overlay: true, fill_color: black, ..position(12.0, 12.0, 44.0, 44.0)
+            });
+            let front = tree.spawn("FloatWin_2", WidgetKind::Panel, UiStyle {
+                overlay: true, fill_color: black, ..position(36.0, 20.0, 52.0, 24.0)
+            });
+            let sprite = |tree: &mut UiTree, name, view_id, path: &std::path::Path, style| tree.spawn(
+                name, WidgetKind::ViewportSlot { view_id, title: path.to_str().unwrap().into() }, style,
+            );
+            let base = sprite(&mut tree, "Base", FIRST, &red_path, position(4.0, 60.0, 16.0, 16.0));
+            let floating = sprite(&mut tree, "Floating", FIRST + 1, &red_path, position(0.0, 0.0, 44.0, 44.0));
+            tree.add_child(root, base);
+            tree.add_child(project, floating);
+            tree.add_child(root, project);
+            tree.add_child(root, front);
+            if let Some(path) = picker {
+                let popup = tree.spawn("Popup", WidgetKind::Panel, UiStyle {
+                    popup: true, clip_children: true, fill_color: black, ..position(44.0, 24.0, 32.0, 32.0)
+                });
+                let preview = sprite(&mut tree, "Picker", picker_id(0), path, position(-8.0, -8.0, 48.0, 48.0));
+                tree.add_child(popup, preview);
+                tree.add_child(root, popup);
+            }
+            tree.set_root(root);
+            tree.compute_layout(96.0, 96.0);
+            let paint = compositor.collect_ui_paint(&tree);
+            compositor.render_frame(&[], Default::default(), false, &paint, &output.view, [96, 96]);
+            RgbaImage::from_raw(96, 96, output.readback_rgba8(&gpu).unwrap()).unwrap()
+        };
+
+        let pixel = |image: &RgbaImage, x, y, wanted: [u8; 4]| {
+            let actual = image.get_pixel(x, y).0;
+            assert!(actual.into_iter().zip(wanted).all(|(a,b)| a.abs_diff(b) < 3), "({x}, {y}): {actual:?}");
+        };
+        let black = [0, 0, 0, 255];
+        for (path, color) in [(&blue_path, blue), (&red_path, red)] {
+            let image = render(Some(path));
+            pixel(&image, 10, 68, red); // Main Project tile.
+            pixel(&image, 20, 32, red); // Uncovered floating tile.
+            pixel(&image, 38, 32, black); // Floating cover in front of the tile and outside the popup.
+            pixel(&image, 50, 32, color); // Popup thumbnail over both floating cards.
+            pixel(&image, 78, 32, black); // Clipped despite lying within the thumbnail slot.
+        }
+        let image = render(None);
+        pixel(&image, 50, 32, black); // Removing the popup removes its atlas draw immediately.
+        pixel(&image, 50, 52, red);
+    }
+
+    #[test]
     fn floating_preview_respects_stack_order_and_keeps_the_uncovered_texture_region() {
         let dir = crate::project_panel::tests::stage();
         let path = dir.path().join("assets/halves.png");

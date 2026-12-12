@@ -11,12 +11,39 @@ pub(crate) mod occlusion;
 mod scroll_probe;
 mod cache;
 
-// Below the color picker, Sprite browser and timeline thumbnail ranges.
+// Below the Inspector preview, Project tiles, color picker, Sprite Browser and timeline ranges.
+const PICKER_FIRST: u32 = 0x03ff_ff00;
+const PICKER_COUNT: u32 = 64;
 pub(crate) const INSPECTOR_PREVIEW: u32 = 0x03ff_ffff;
 const FIRST: u32 = 0x0400_0000;
 const FIRST_SLICE: u32 = 0x0600_0000;
+pub(crate) fn picker_id(index: usize) -> u32 {
+    assert!(index < PICKER_COUNT as usize);
+    PICKER_FIRST + index as u32
+}
+
+fn picker_slot(id: u32) -> bool {
+    (PICKER_FIRST..PICKER_FIRST + PICKER_COUNT).contains(&id)
+}
+
+fn project_slot(id: u32) -> bool {
+    (FIRST..0x0800_0000).contains(&id)
+}
+
 pub(crate) fn slot(id: u32) -> bool {
-    id == INSPECTOR_PREVIEW || (FIRST..0x0800_0000).contains(&id)
+    id == INSPECTOR_PREVIEW || project_slot(id) || picker_slot(id)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Layer { Base, Floating, Popup }
+
+fn belongs_to_popup(tree: &UiTree, mut id: UiNodeId) -> bool {
+    while let Some(node) = tree.get(id) {
+        if node.style.popup { return true; }
+        let Some(parent) = node.parent else { break };
+        id = parent;
+    }
+    false
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -127,7 +154,7 @@ impl Renderer {
 
     pub(crate) fn anticipate(&mut self, state: &super::EditorState) {
         self.ahead.clear();
-        if self.paths.keys().all(|&id| id == INSPECTOR_PREVIEW) { return; }
+        if !self.paths.keys().any(|&id| project_slot(id)) { return; }
         super::rows::adjacent_assets(state, |entry| {
             if !entry.is_dir && supports_image(&entry.path) {
                 self.ahead.push(Source { path: entry.path.clone(), crop: None });
@@ -140,11 +167,18 @@ impl Renderer {
         for host in &mut self.occluders { host.clear(); }
         if !paint.viewports.iter().any(|v| slot(v.view_id)) { return; }
         let mut host_preview = [
-            paint.floating_viewports.iter().find(|&&id| slot(id) && id != INSPECTOR_PREVIEW).copied(),
+            paint.floating_viewports.iter().find(|&&id| project_slot(id)).copied(),
             paint.floating_viewports.contains(&INSPECTOR_PREVIEW).then_some(INSPECTOR_PREVIEW),
         ];
         for (id, node) in tree.iter() {
             if let WidgetKind::ViewportSlot { view_id, title } = &node.kind && slot(*view_id) {
+                if picker_slot(*view_id) {
+                    let path = Path::new(title);
+                    if belongs_to_popup(tree, id) && path.is_absolute() {
+                        self.paths.insert(*view_id, Source { path: path.to_owned(), crop: None });
+                    }
+                    continue;
+                }
                 let host = usize::from(*view_id == INSPECTOR_PREVIEW);
                 if host_preview[host] == Some(*view_id) {
                     occlusion::windows_above(tree, id, &mut self.occluders[host]);
@@ -172,14 +206,16 @@ impl Renderer {
             let clip = clips.get(&v.view_id).copied().unwrap_or(v.rect);
             let Some(scissor) = crate::compositor::scissor(clip, size) else { continue };
             let inspector = v.view_id == INSPECTOR_PREVIEW;
-            let floating = floating.contains(&v.view_id);
-            let covers = &self.occluders[usize::from(v.view_id == INSPECTOR_PREVIEW)];
-            if floating && !covers.is_empty() {
+            let layer = if picker_slot(v.view_id) { Layer::Popup }
+                else if floating.contains(&v.view_id) { Layer::Floating }
+                else { Layer::Base };
+            let covers = &self.occluders[usize::from(inspector)];
+            if layer == Layer::Floating && !covers.is_empty() {
                 for &piece in fragments.uncovered(scissor, covers, size) {
-                    cells.push(atlas::Cell { source, inspector, rect: v.rect, scissor: piece, floating });
+                    cells.push(atlas::Cell { source, inspector, rect: v.rect, scissor: piece, layer });
                 }
             } else {
-                cells.push(atlas::Cell { source, inspector, rect: v.rect, scissor, floating });
+                cells.push(atlas::Cell { source, inspector, rect: v.rect, scissor, layer });
             }
         }
         if cells.is_empty() {
@@ -195,11 +231,13 @@ impl Renderer {
         let capture = target.texture().usage().contains(wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING);
         self.cache.begin(self.revision, layout.edge);
         // All visible fragments of one tile share one cache request and one texture slot.
-        // Selected asset requests precede tiles, and a path shared by both consumers is decoded once.
+        // Selected asset and picker requests precede Project tiles. All three share a path cache.
         let selected = self.paths.get(&INSPECTOR_PREVIEW).filter(|selected|
             cells.iter().any(|cell| std::ptr::eq(cell.source, *selected)));
-        let tiles = cells.chunk_by(|a,b| std::ptr::eq(a.source, b.source));
-        self.cache.request_many(selected.into_iter().chain(tiles.map(|tile| tile[0].source)), capture);
+        let picker = cells.iter().filter(|cell| cell.layer == Layer::Popup).map(|cell| cell.source);
+        let ordinary = cells.chunk_by(|a,b| std::ptr::eq(a.source, b.source)).map(|tile| &tile[0])
+            .filter(|cell| cell.layer != Layer::Popup).map(|cell| cell.source);
+        self.cache.request_many(selected.into_iter().chain(picker).chain(ordinary), capture);
         if !capture { self.cache.prefetch(&self.ahead); }
         self.cache.trim();
         if self.atlas.as_ref().is_none_or(|atlas| atlas.layout != layout) {
@@ -209,9 +247,39 @@ impl Renderer {
         self.atlas.as_mut().unwrap().update(gpu, size, &cells, &self.cache, capture);
     }
 
-    pub(crate) fn draw(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, floating: bool) {
-        if let Some(atlas) = &self.atlas { atlas.draw(encoder, target, floating); }
+    pub(crate) fn draw(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, layer: Layer) {
+        if let Some(atlas) = &self.atlas { atlas.draw(encoder, target, layer); }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn texture_picker_slots_are_disjoint_and_require_a_popup_host() {
+    let ids = (0..64).map(picker_id).collect::<HashSet<_>>();
+    assert_eq!(ids.len(), 64);
+    assert!(ids.iter().all(|&id| slot(id) && !project_slot(id) && id != INSPECTOR_PREVIEW
+        && !crate::inspector_2d::sprite_browser::slot(id) && !crate::color_picker::gpu::slot(id)
+        && id < crate::timeline_2d_panel::FIRST_THUMBNAIL));
+
+    let stage = crate::project_panel::tests::stage();
+    let path = stage.path().join("assets/Picker.png");
+    let mut tree = UiTree::new();
+    let style = UiStyle { width: Some(120.0), height: Some(120.0), ..Default::default() };
+    let root = tree.spawn("Root", WidgetKind::Panel, style.clone());
+    let popup = tree.spawn("Popup", WidgetKind::Panel, UiStyle { popup: true, ..style });
+    tree.add_child(root, popup);
+    for (index, parent, title) in [(0, popup, path.to_str().unwrap()), (1, root, path.to_str().unwrap()), (2, popup, "Picker.png")] {
+        let id = tree.spawn(format!("Item{index}"), WidgetKind::ViewportSlot { view_id: picker_id(index), title: title.into() },
+            UiStyle { width: Some(12.0), height: Some(12.0), ..Default::default() });
+        tree.add_child(parent, id);
+    }
+    tree.set_root(root);
+    tree.compute_layout(120.0, 120.0);
+    let mut renderer = Renderer::default();
+    renderer.collect(&tree, &me_ui::UiPainter::collect(&tree));
+    assert_eq!(renderer.paths.len(), 1);
+    assert_eq!(renderer.paths[&picker_id(0)].path, path);
+    assert!(renderer.occluders.iter().all(Vec::is_empty));
 }
 
 #[cfg(test)]

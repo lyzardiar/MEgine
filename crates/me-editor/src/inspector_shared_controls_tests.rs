@@ -94,6 +94,8 @@ fn near(a: f32, b: f32) { assert!((a - b).abs() <= 1.0, "{a} vs {b}"); }
 
 const CANVAS: &str = "assets/canvas-2d-mvp/scenes/Main.mscene.ron";
 
+mod textures;
+
 #[test]
 fn canvas_inspector_geometry_and_text() {
     for width in [200.0, 368.0, 424.0] {

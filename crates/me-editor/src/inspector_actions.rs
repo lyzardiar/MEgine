@@ -95,6 +95,7 @@ pub fn handle_inspector_command(
     renderer: Option<&mut SceneRenderer>,
 ) -> bool {
     let mut renderer = renderer;
+    if crate::inspector_2d::sprite_browser::texture_command(state, app, name, renderer.as_deref_mut()) { return true; }
     if components::paste_as_new::command(name, state, app) { return true; }
     if crate::surface_preview::command(name, state, app) { return true; }
     if crate::asset_db::typed_material::command(name, state, app) { return true; }

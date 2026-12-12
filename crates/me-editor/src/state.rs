@@ -880,6 +880,8 @@ impl EditorState {
         if crate::inspector_panel::prefab::apply::writing(self) { return; }
         self.restore_probe.get_mut().take();
         self.clear_scene_context();
+        if matches!(self.open_menu, OpenMenu::AlbedoTexPick | OpenMenu::NormalTexPick) { self.skin_ui.mesh_menu_owner = None; }
+        if crate::inspector_2d::sprite_browser::active(self) { self.ime_preedit.clear(); }
         self.sprite_browser = Default::default();
         self.raw_image_picker = None;
         self.color_wheel.reset_interaction();

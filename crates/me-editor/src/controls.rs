@@ -430,7 +430,7 @@ impl EditorInputController {
             return;
         }
         if crate::external_project_ui::pointer(tree, self.cursor_px, button, btn_state, state, app) { return; }
-        if crate::inspector_2d::sprite_browser::pointer(tree, self.cursor_px, button, btn_state, state, app) { return; }
+        if crate::inspector_2d::sprite_browser::pointer(tree, self.cursor_px, button, btn_state, state, app, renderer.as_deref_mut()) { return; }
         if button == MouseButton::Left && btn_state == ElementState::Released
             && crate::preview_lighting::finish(state, app, crate::preview_lighting::Gesture::Slider, true)
         {
@@ -1079,7 +1079,12 @@ impl EditorInputController {
         };
         if let Some(m) = menu_for {
             if m == OpenMenu::AddComponent { crate::component_search::reset(state); }
-            if matches!(m, OpenMenu::MeshPick | OpenMenu::ShadowModePick | OpenMenu::ShaderPick | OpenMenu::AlbedoTexPick | OpenMenu::NormalTexPick) {
+            if matches!(m, OpenMenu::AlbedoTexPick | OpenMenu::NormalTexPick) {
+                if state.open_menu == m { state.close_menus(); }
+                else { crate::inspector_2d::sprite_browser::open_texture(state, app, m == OpenMenu::NormalTexPick); }
+                return;
+            }
+            if matches!(m, OpenMenu::MeshPick | OpenMenu::ShadowModePick | OpenMenu::ShaderPick) {
                 state.skin_ui.mesh_menu_owner = state.inspected_entity().map(|entity| (m, entity));
             }
             state.submenu_id = None;

@@ -442,10 +442,15 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
                 let id = if picker == "sprite" { "SpriteAssetPickBtn" } else { "UiImgSpritePickBtn" };
                 crate::inspector_2d_actions::handle_command(id, &mut editor_state, &mut app);
             }
+            "base-map" | "normal-map" => {
+                crate::inspector_2d::sprite_browser::open_texture(&mut editor_state, &app, picker == "normal-map");
+                assert!(crate::inspector_2d::sprite_browser::active(&editor_state), "Select an editable mesh renderer for --inspector-picker {picker}");
+                if let Some(search) = arg_value(args, "--picker-search") { crate::inspector_2d::sprite_browser::insert(&mut editor_state, search); }
+            }
             "color" => {
                 crate::color_picker::open_canvas_picker(&mut app, &mut editor_state, crate::canvas_color::CanvasColor::Image);
             }
-            _ => panic!("Expected sprite, image or color"),
+            _ => panic!("Expected sprite, image, base-map, normal-map or color"),
         }
     }
     if args.iter().any(|a| a == "--playing") { editor_state.enter_play_mode(&mut app); }

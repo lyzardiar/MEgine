@@ -1,8 +1,8 @@
 //! A single sRGB atlas and at most one draw per active UI layer.
-use super::{Source, cache::Cache};
+use super::{Layer, Source, cache::Cache};
 use me_gpu::{GpuDevice, wgpu};
 use me_ui::UiRect;
-use std::collections::HashMap;
+use std::{collections::HashMap, ops::Range};
 
 const UPLOADS_PER_FRAME: usize = 16;
 
@@ -36,7 +36,7 @@ pub(super) struct Cell<'a> {
     pub source: &'a Source,
     pub rect: UiRect,
     pub scissor: [u32; 4],
-    pub floating: bool,
+    pub layer: Layer,
 }
 
 type Instance = [[f32; 4]; 3];
@@ -96,7 +96,7 @@ pub(super) struct Atlas {
     resident: HashMap<Source, (u32, u64)>,
     free: Vec<u32>,
     instances: Vec<Instance>,
-    base_count: u32,
+    ranges: [Range<u32>; 3],
     #[cfg(test)]
     pub(super) last_uploads: usize,
 }
@@ -130,15 +130,18 @@ impl Atlas {
             layout, pipeline, texture, bind, buffer, resident: HashMap::default(),
             #[cfg(test)]
             last_uploads: 0,
-            free: (0..capacity).rev().collect(), instances: Vec::new(), base_count: 0,
+            free: (0..capacity).rev().collect(), instances: Vec::new(), ranges: Default::default(),
         }
     }
 
     pub fn update(&mut self, gpu: &GpuDevice, size: [u32; 2], cells: &[Cell<'_>], cache: &Cache, capture: bool) {
         let mut uploads = 0;
         let mut next = Vec::with_capacity(cells.len());
-        for floating in [false, true] {
-            for cell in cells.iter().filter(|cell| cell.floating == floating) {
+        // Present the active picker promptly without increasing the frame's upload budget.
+        // The compositor sets draw order independently of upload order.
+        for layer in [Layer::Popup, Layer::Base, Layer::Floating] {
+            let start = next.len() as u32;
+            for cell in cells.iter().filter(|cell| cell.layer == layer) {
                 let Some(entry) = cache.visible(cell.source) else { continue };
                 let Some(image) = &entry.pixels else { continue };
                 let previous = self.resident.get(cell.source).copied();
@@ -168,7 +171,7 @@ impl Atlas {
                 };
                 next.push(cell.instance(size, self.layout.origin(slot), [image.width(), image.height()]));
             }
-            if !floating { self.base_count = next.len() as u32; }
+            self.ranges[layer as usize] = start..next.len() as u32;
         }
         #[cfg(test)]
         { self.last_uploads = uploads; }
@@ -181,8 +184,8 @@ impl Atlas {
     #[cfg(test)]
     pub(super) fn draw_count(&self) -> usize { self.instances.len() }
 
-    pub fn draw(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, floating: bool) {
-        let range = if floating { self.base_count..self.instances.len() as u32 } else { 0..self.base_count };
+    pub fn draw(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, layer: Layer) {
+        let range = self.ranges[layer as usize].clone();
         if range.is_empty() { return; }
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("Project previews"),
@@ -273,7 +276,7 @@ fn project_alpha_preview_hides_transparent_rgb_in_adjacent_atlas_cells() {
     });
     // Shift by a whole number of checkerboard periods so only hidden RGB changes.
     let cells = [0, 1].map(|i| Cell {
-        source: &sources[i], inspector: false, floating: false, scissor: [i as u32 * 48, 0, 48, 48],
+        source: &sources[i], inspector: false, layer: Layer::Base, scissor: [i as u32 * 48, 0, 48, 48],
         rect: UiRect { x: i as f32 * 48.0, y: 0.0, width: 48.0, height: 48.0 },
     });
     let mut cache = Cache::default();
@@ -283,7 +286,7 @@ fn project_alpha_preview_hides_transparent_rgb_in_adjacent_atlas_cells() {
     atlas.update(&gpu, [96, 48], &cells, &cache, true);
     assert_eq!(atlas.draw_count(), 2);
     let mut encoder = gpu.device.create_command_encoder(&Default::default());
-    atlas.draw(&mut encoder, &target.view, false);
+    atlas.draw(&mut encoder, &target.view, Layer::Base);
     gpu.queue.submit([encoder.finish()]);
     let bytes = target.readback_rgba8(&gpu).unwrap();
     for row in bytes.chunks_exact(96 * 4) {
@@ -311,7 +314,7 @@ fn atlas_budget_and_clipped_uvs() {
         source: &Source { path: "a.png".into(), crop: None },
         rect: UiRect { x: 0.0, y: 8.0, width: 64.0, height: 64.0 },
         scissor: [0, 8, 64, 16],
-        floating: false,
+        layer: Layer::Base,
     };
     let data = clipped.instance([800, 500], [3, 4], [40, 10]);
     assert_eq!(data[1], [0.0, 0.0, 1.0, 0.25]);
@@ -321,7 +324,7 @@ fn atlas_budget_and_clipped_uvs() {
 #[test]
 fn asset_preview_drawer_aspect_fit_uses_available_width_and_keeps_portraits_square_pixelled() {
     let source = Source { path: "asset.mat.ron".into(), crop: None };
-    let cell = Cell { source: &source, inspector: true, floating: false,
+    let cell = Cell { source: &source, inspector: true, layer: Layer::Base,
         rect: UiRect { x: 0.0, y: 0.0, width: 400.0, height: 200.0 }, scissor: [0, 0, 400, 200] };
     // The shader samples a centered image inside these square UVs. A 2:1 source spans the whole frame.
     assert_eq!(cell.instance([400, 200], [0, 0], [160, 80])[1], [0.0, 0.25, 1.0, 0.5]);
