@@ -4,8 +4,8 @@ use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
 use me_scene::{SceneOp, TransactionBatch, format::{SerializedAnimatorController, SerializedTimelinePlayer}};
-use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::io;
+use std::path::PathBuf;
 use std::time::Instant;
 
 #[cfg(test)]
@@ -237,33 +237,13 @@ fn export(state: &mut EditorState, name: &str, extension: &str, importer: me_ass
     let name: String = name.trim().chars().map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c }).take(80).collect();
     let name = name.trim_matches(['.', ' ']);
     let stem = if name.is_empty() { "Animation" } else { name };
-    let dir = state.assets_root.join("Animations");
     let result = (|| -> io::Result<PathBuf> {
-        std::fs::create_dir_all(&dir)?;
+        use crate::asset_db::creation;
+        let dir = creation::export_folder(state, "Animations")?;
         let text = ron::ser::to_string_pretty(value, ron::ser::PrettyConfig::default()).map_err(io::Error::other)?;
-        for copy in 1.. {
-            let file = if copy == 1 { format!("{stem}.{extension}") } else { format!("{stem}_{copy}.{extension}") };
-            let asset = dir.join(file);
-            let meta_path = me_asset::AssetMeta::sidecar_path(&asset);
-            if asset.exists() || meta_path.exists() { continue; }
-            let mut meta = me_asset::AssetMeta::for_path(&state.rel_path(&asset), importer);
-            // A renamed export keeps its .meta. Reusing the old filename must create a new asset.
-            meta.guid = me_base::AssetGuid::from_hash(me_project::unique_id().map_err(io::Error::other)?.as_bytes());
-            let meta_text = ron::ser::to_string_pretty(&meta, ron::ser::PrettyConfig::default()).map_err(io::Error::other)?;
-            match write_new(&asset, text.as_bytes()) {
-                Ok(()) => {}
-                Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
-                Err(error) => return Err(error),
-            }
-            match write_new(&meta_path, meta_text.as_bytes()) {
-                Ok(()) => return Ok(asset),
-                Err(error) => {
-                    let _ = std::fs::remove_file(&asset);
-                    return Err(error);
-                }
-            }
-        }
-        unreachable!()
+        let path = creation::available(&dir, stem, extension)?;
+        creation::create(state, &path, text.as_bytes(), importer)?;
+        Ok(path)
     })();
     match result {
         Ok(path) => {
@@ -272,12 +252,4 @@ fn export(state: &mut EditorState, name: &str, extension: &str, importer: me_ass
         }
         Err(error) => state.log("ERR", format!("Export Animation Copy failed: {error}")),
     }
-}
-
-fn write_new(path: &Path, data: &[u8]) -> io::Result<()> {
-    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(path)?;
-    let result = file.write_all(data).and_then(|()| file.sync_all());
-    drop(file);
-    if result.is_err() { let _ = std::fs::remove_file(path); }
-    result
 }

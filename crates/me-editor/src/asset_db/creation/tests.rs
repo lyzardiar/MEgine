@@ -19,6 +19,21 @@ fn read(path: &Path, kind: Kind) -> AssetMeta {
 }
 
 #[test]
+fn creation_and_export_must_stay_inside_the_project_mount() {
+    let (_project, mut state) = project();
+    let (_other, external) = project();
+    assert!(export_folder(&state, "../Animations").is_err());
+    let animations = export_folder(&state, "Animations").unwrap();
+    assert_eq!(animations, state.assets_root.join("Animations"));
+    state.assets_root = external.assets_root;
+    let outside = state.assets_root.join("foreign.timeline.ron");
+    assert!(create(&state, &outside, b"()", Kind::Raw).is_err());
+    assert!(export_folder(&state, "Animations").is_err());
+    assert!(!outside.exists() && !AssetMeta::sidecar_path(&outside).exists());
+    assert!(!state.assets_root.join("Animations").exists());
+}
+
+#[test]
 fn compound_names_keep_type_and_never_replace_orphan_sidecars() {
     let (_stage, state) = project();
     for &(suffix, kind) in COMPOUND {

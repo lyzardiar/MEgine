@@ -4,6 +4,7 @@ use crate::tool_state::AnimatorSelection;
 use me_app::App;
 use me_base::Vec3;
 use me_scene::{SceneName, TransactionLog, capture_scene_document};
+use std::path::Path;
 
 fn scene() -> (EditorState, App, Entity) {
     let mut app = crate::build_editor_app(true);

@@ -71,16 +71,11 @@ fn snapshot(path: &Path) -> Result<Snapshot> {
 
 // Validate both live selections and untrusted on-disk receipts. Pin from the
 // project root down, so intermediate directory aliases are rejected too.
-fn asset_parents(state: &EditorState, path: &Path) -> Result<Vec<File>> {
+pub(in crate::asset_db) fn pin_asset_parents(state: &EditorState, path: &Path) -> Result<Vec<File>> {
     let root = &state.assets_root;
     if root != &state.project_root && *root != state.project_root.join("assets") {
         return Err(Error::other("Cannot edit an external asset mount"));
     }
-    pin_asset_parents(state, path)
-}
-
-pub(in crate::asset_db) fn pin_asset_parents(state: &EditorState, path: &Path) -> Result<Vec<File>> {
-    let root = &state.assets_root;
     let relative = path.strip_prefix(root).map_err(Error::other)?;
     let normalized = me_project::relative_path(relative).map_err(Error::other)?;
     let reserved = normalized.iter().any(|part| {
@@ -115,7 +110,7 @@ pub(in crate::asset_db) fn pin_asset_parents(state: &EditorState, path: &Path) -
 }
 
 pub(super) fn inspect(state: &EditorState, path: &Path) -> Result<Snapshot> {
-    let _pins = asset_parents(state, path)?;
+    let _pins = pin_asset_parents(state, path)?;
     snapshot(path)
 }
 
@@ -159,7 +154,7 @@ pub(in crate::asset_db) fn move_pair(source: &Path, destination: &Path, paired: 
 }
 
 pub(super) fn store(state: &EditorState, path: &Path, expected: &Snapshot) -> Result<PathBuf> {
-    let _assets = asset_parents(state, path)?;
+    let _assets = pin_asset_parents(state, path)?;
     if &snapshot(path)? != expected {
         return Err(Error::other("The selection changed on disk. Review it before deleting"));
     }
@@ -224,7 +219,7 @@ pub(super) fn restore(state: &EditorState) -> Result<PathBuf> {
         }
         let relative = me_project::relative_path(&receipt.relative).map_err(Error::other)?;
         let original = state.assets_root.join(relative);
-        let _assets = asset_parents(state, &original)?;
+        let _assets = pin_asset_parents(state, &original)?;
         move_pair(&payload, &original, stored.meta_hash.is_some())?;
         // Only an empty receipt folder is disposable, never the payload.
         let _ = fs::remove_file(record);

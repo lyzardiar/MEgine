@@ -169,6 +169,30 @@ pub(crate) fn create(state: &EditorState, path: &Path, content: &[u8], kind: Kin
     publish(path, content, Some(&meta))
 }
 
+/// A named export directory directly below the native or legacy project asset root.
+/// Pin each parent before creating the next directory. Recheck the path on publication.
+pub(crate) fn export_folder(state: &EditorState, name: &str) -> Result<PathBuf> {
+    let relative = me_project::relative_path(Path::new(name)).map_err(Error::other)?;
+    if relative.components().count() != 1 || name.starts_with('.') || relative != Path::new(name) {
+        return Err(Error::other("Expected a single export directory name"));
+    }
+    if state.assets_root != state.project_root && state.assets_root != state.project_root.join("assets") {
+        return Err(Error::other("Cannot export to an external asset mount"));
+    }
+    let mut path = state.project_root.clone();
+    let mut pins = vec![me_project::pin_plain_directory(&path)?];
+    for part in state.assets_root.strip_prefix(&state.project_root).map_err(Error::other)?.iter().chain(relative.iter()) {
+        path.push(part);
+        match fs::create_dir(&path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+        pins.push(me_project::pin_plain_directory(&path)?);
+    }
+    Ok(path)
+}
+
 pub(super) fn template(state: &EditorState, folder: &Path, stem: &str, ext: &str, content: &str) -> Result<PathBuf> {
     let path = available(folder, stem, ext)?;
     let _parents = pin_asset_parents(state, &path)?;
