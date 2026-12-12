@@ -4,6 +4,8 @@
 
 ## 2026-12-12　原生编辑器交互审查
 
+- `E70`、`E71`、`E72` 对应 `cca0862356..de9e5e8ff3`（含首尾）。修复窄版刷新按钮作用域后，Windows Debug 本地规划器 3/3、编辑器 13/14。20,005 个文件索引完整，后台刷新保留旧查询到发布。目录行计数原先包含标签和图标，改为逐行匹配 244 px 高度内的末尾 11 个目录，目录、拖放、书签复测 5/5，退出 0。证据 `tmp/docs-artifacts/editor-wave2/batch19-{retest,folder}.log`。未测网络磁盘和大量真实导入器并发。
+
 - `E67`、`E68`、`E69` 对应 `19fe3bfce1..3c5d1e6473`（含首尾）。Windows Debug 修复单相机类型推断后共 37/39，通过模型材质读回、Sun Temple 插件、着色器热更及双视口间接绘制。蒙皮控制回放和拖放失败，改用滚动后控件及真实 Project 网格，修复撤销清空选中状态后重测编辑器 7/7、场景 3/3，退出 0。证据 `tmp/docs-artifacts/editor-wave2/batch18-{retest,history}.log`。未验证多 GPU 和全部 glTF 扩展。
 
 - `E64`、`E65`、`E66` 对应 `da5ea657f4..dbaf9a7ca1`（含首尾）。Windows Debug 初次测试编译缺少旧内联文本反序列化及两处类型导入，修正后编辑器 6、场景 78、UI 6、桥接 4 项全部通过，退出 0。验证文字与点击边距、v80–v82 读回及暂未生效的动态遮挡偏好只读保护。证据 `tmp/docs-artifacts/editor-wave2/batch17-retest2.log`。未覆盖全部字体与多点触控设备。
