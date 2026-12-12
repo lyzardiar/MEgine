@@ -495,7 +495,10 @@ impl EditorInputController {
                         let ray = scene_ray(state, self.cursor_px, rect);
                         state.scene_ctx_hit = crate::scene_camera::pick_scene_mesh(app, state, ray, renderer.as_deref())
                             .map(|hit| (hit.entity, hit.point));
-                        if state.scene_ctx_hit.is_none() { state.scene_ctx_ground = crate::scene_camera::ground_point(ray); }
+                        if state.scene_ctx_hit.is_none() {
+                            state.scene_ctx_ground = crate::scene_camera::placement_ground(state, ray);
+                            if state.scene_ctx_ground.is_none() { state.scene_ctx_front = crate::scene_camera::placement_in_view(state, ray); }
+                        }
                     }
                     state.context_pos = self.cursor_px;
                     state.open_menu = OpenMenu::SceneContext;
@@ -584,7 +587,7 @@ impl EditorInputController {
                         if crate::asset_db::typed_material::drop_asset(state, app, &hit, &path) { return; }
                         if crate::inspector_components::physics_3d::material::drop_asset(state, app, &hit, &path) { return; }
                         if crate::inspector_2d::inspector_sprite_shape_2d::sprites::drop_asset(state, app, tree, self.cursor_px, &path, key) || crate::inspector_raw_image::drop_asset(state, app, &hit, &path) || crate::render_texture_actions::drop_asset(state, app, tree, self.cursor_px, &path) || !folder && crate::localization_settings_ui::drop_table(tree, state, app, self.cursor_px, &path) { return; }
-                        if !folder && (crate::inspector_virtual_list_actions::drop_prefab(state, app, &hit, &path) || sprite_asset::drop_prefab(tree, state, app, self.cursor_px, &hit, &path)) { return; }
+                        if !folder && (crate::inspector_virtual_list_actions::drop_prefab(state, app, &hit, &path) || sprite_asset::drop_prefab(tree, state, app, self.cursor_px, &hit, &path, renderer.as_deref())) { return; }
                         if !folder && !key.is_some_and(|key| key.slice_id != 0 && !state.project_slice_is_current(&path, key))
                             && crate::inspector_panel::tile_inspector_actions::input::drop_asset(state, tree, self.cursor_px, &path, key) { return; }
                         if crate::inspector_font_ui::drop_asset(state, app, &hit, &path) || sprite_asset::drop_rig(tree, state, app, self.cursor_px, &hit, &path) { return; }

@@ -552,7 +552,20 @@ impl EditorState {
     }
 
     pub(crate) fn open_prefab_asset(&mut self, path: &Path, app: &mut App, root_offset: Vec3) -> Result<(), String> {
+        self.instantiate_project_prefab(path, app, root_offset, false)
+    }
+
+    pub(crate) fn place_prefab_asset(&mut self, path: &Path, app: &mut App, point: Vec3) -> Result<(), String> {
+        self.instantiate_project_prefab(path, app, point, true)
+    }
+
+    fn instantiate_project_prefab(&mut self, path: &Path, app: &mut App, offset_or_point: Vec3, at_point: bool) -> Result<(), String> {
         let (prefab, reference, source_path) = self.prepare_prefab_instance(path, app)?;
+        let root_offset = if at_point {
+            let root = prefab.entities.first().ok_or("Prefab has no root")?;
+            offset_or_point - Vec3::from_array(root.translation)
+        } else { offset_or_point };
+        if !root_offset.is_finite() { return Err("Invalid Prefab placement".into()); }
         let batch = me_scene::TransactionBatch { label: "Instantiate Prefab".into(), ops: vec![me_scene::SceneOp::InstantiatePrefab {
             prefab: Box::new(prefab.clone()), source: reference, root_offset: root_offset.to_array(), canvas_parent: None,
         }] };

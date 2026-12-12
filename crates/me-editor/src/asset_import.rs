@@ -269,8 +269,10 @@ pub fn import_single_glb(
     app: &mut App,
     renderer: &mut SceneRenderer,
     parent: Option<Entity>,
+    position: Option<Vec3>,
 ) -> Result<(Entity, String, usize), String> {
     use me_scene::{SceneOp, TransactionBatch, skinning_3d};
+    let translation = crate::scene_camera::local_placement(&app.world, parent, position).ok_or("Invalid model placement transform")?;
     state.sync_skinning_3d(app, Some(renderer));
     let source = ModelSource::from_file(&state.project_root, &state.absolute_scene_path(path))?;
     let model = skinning_3d::load_gltf_import(&mut app.world, &state.project_root, &source, 0)?;
@@ -286,9 +288,9 @@ pub fn import_single_glb(
     let mesh = MeshRenderer::from_gltf_material(skinning_3d::UNRESOLVED_MESH, &model.material);
     skinning_3d::stage_gltf_import(&mut app.world, &state.project_root, &source, 0, model);
     let ops = vec![if let Some(binding) = static_mesh {
-        SceneOp::SpawnStaticGltfModel { name: name.clone(), mesh, binding, parent, triangle_count: tris }
+        SceneOp::SpawnStaticGltfModel { name: name.clone(), mesh, binding, parent, triangle_count: tris, translation }
     } else {
-        SceneOp::SpawnGltfModel { name: name.clone(), mesh, skin, parent, triangle_count: tris }
+        SceneOp::SpawnGltfModel { name: name.clone(), mesh, skin, parent, triangle_count: tris, translation }
     }];
     let e = state.commit_tx(app, TransactionBatch { label: format!("Import {name}"), ops })
         .and_then(|spawned| spawned.first().copied()).ok_or("model import transaction failed")?;

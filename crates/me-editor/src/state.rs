@@ -249,6 +249,7 @@ pub struct EditorState {
     pub(crate) copied_component: Option<crate::inspector_actions::components::Clipboard>,
     pub clipboard_text: String,
     pub scene_ctx_hit: Option<(Entity, Vec3)>,
+    pub(crate) scene_ctx_front: Option<Vec3>,
     pub(crate) scene_ctx_ground: Option<Vec3>,
     pub insp_name_draft: String,
     pub numeric_field: Option<String>,
@@ -580,6 +581,7 @@ impl EditorState {
             copied_component: None,
             clipboard_text: String::new(),
             scene_ctx_hit: None,
+            scene_ctx_front: None,
             scene_ctx_ground: None,
             insp_name_draft: String::new(),
             numeric_field: None,
@@ -786,6 +788,7 @@ impl EditorState {
 
     pub(crate) fn clear_scene_context(&mut self) {
         self.scene_ctx_hit = None;
+        self.scene_ctx_front = None;
         self.scene_ctx_ground = None;
         self.scene_ctx_point_2d = None;
     }

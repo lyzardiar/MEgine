@@ -229,7 +229,7 @@ fn static_mesh_cold_start_uses_guid_and_whole_model_not_slot_order() {
     let mut log = TransactionLog::default();
     let ops = [&a, &b].into_iter().map(|source| SceneOp::SpawnStaticGltfModel {
         name: source.relative.clone(), mesh: MeshRenderer::default(), binding: source.into(),
-        parent: None, triangle_count: 2,
+        parent: None, triangle_count: 2, translation: [0.0; 3],
     }).collect();
     log.apply(&mut world, TransactionBatch { label: "Import".into(), ops }).unwrap();
     log.undo(&mut world).unwrap();

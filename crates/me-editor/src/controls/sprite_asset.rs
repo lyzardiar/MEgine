@@ -12,11 +12,15 @@ pub(super) fn completed_drag(state: &mut EditorState, moved: bool, start: [f32; 
     completed
 }
 
-pub(super) fn drop_prefab(tree: &UiTree, state: &mut EditorState, app: &mut App, cursor: [f32; 2], hit: &str, path: &Path) -> bool {
+pub(super) fn drop_prefab(tree: &UiTree, state: &mut EditorState, app: &mut App, cursor: [f32; 2], hit: &str, path: &Path, renderer: Option<&me_render::SceneRenderer>) -> bool {
     if hit != "scene_view" || state.is_playing || !path.to_string_lossy().ends_with(".prefab.ron") { return false; }
     let Some(rect) = find_named_rect(tree, "scene_view") else { return false; };
-    let point = if state.scene_is_2d { crate::rect_tool::world_at(state, cursor, rect) } else { state.cam_target };
-    if let Err(error) = state.open_prefab_asset(path, app, point) { state.log("ERR", format!("Instantiate Prefab failed: {error}")); }
+    let result = if state.scene_is_2d {
+        state.open_prefab_asset(path, app, crate::rect_tool::world_at(state, cursor, rect))
+    } else if let Some(point) = crate::scene_camera::placement_point(app, state, cursor, rect, renderer) {
+        state.place_prefab_asset(path, app, point)
+    } else { Err("No valid Scene placement point".into()) };
+    if let Err(error) = result { state.log("ERR", format!("Instantiate Prefab failed: {error}")); }
     true
 }
 

@@ -227,12 +227,43 @@ pub(crate) fn ground_point(ray: me_ecs::Ray3) -> Option<Vec3> {
     point.is_finite().then_some(Vec3::new(point.x, 0.0, point.z))
 }
 
+pub(crate) fn placement_ground(state: &EditorState, ray: me_ecs::Ray3) -> Option<Vec3> {
+    let reach = (state.cam_distance * 8.0).max(12.0);
+    ground_point(ray).filter(|point| point.distance(state.cam_target) <= reach)
+}
+
+pub(crate) fn placement_in_view(state: &EditorState, ray: me_ecs::Ray3) -> Option<Vec3> {
+    let (_, rotation) = state.scene_camera_pose();
+    let forward = rotation * Vec3::NEG_Z;
+    let denominator = ray.direction.dot(forward);
+    if denominator <= 1e-6 { return None; }
+    let time = (state.cam_target - ray.origin).dot(forward) / denominator;
+    let point = ray.origin + ray.direction * time;
+    (time >= 0.0 && point.is_finite()).then_some(point)
+}
+
+pub(crate) fn placement_point(app: &mut App, state: &EditorState, cursor: [f32; 2], rect: me_ui::UiRect, renderer: Option<&me_render::SceneRenderer>) -> Option<Vec3> {
+    let ray = crate::gizmo_drag::scene_ray(state, cursor, rect);
+    pick_mesh(app, state, ray, renderer, false).map(|hit| hit.point).filter(|point| point.is_finite())
+        .or_else(|| placement_ground(state, ray)).or_else(|| placement_in_view(state, ray))
+}
+
+pub(crate) fn local_placement(world: &World, parent: Option<Entity>, position: Option<Vec3>) -> Option<[f32; 3]> {
+    let Some(position) = position else { return Some([0.0; 3]); };
+    let parent = parent.map_or(Some(Mat4::IDENTITY), |parent| entity_matrix(world, parent))?;
+    local_pose(parent, LocalTransform::IDENTITY, position, None).map(|local| local.translation)
+}
+
 pub(crate) fn pick_scene_mesh(app: &mut App, state: &EditorState, ray: me_ecs::Ray3, renderer: Option<&me_render::SceneRenderer>) -> Option<me_ecs::RayHit3> {
+    pick_mesh(app, state, ray, renderer, true)
+}
+
+fn pick_mesh(app: &mut App, state: &EditorState, ray: me_ecs::Ray3, renderer: Option<&me_render::SceneRenderer>, skip_locked: bool) -> Option<me_ecs::RayHit3> {
     let mut query = app.world.query::<(Entity, &me_render::MeshRenderer)>();
     let candidates: std::collections::HashSet<_> = query.iter(&app.world).filter_map(|(entity, mesh)| {
         let bits = entity.to_bits();
         (mesh.enabled && mesh.mesh_id != u32::MAX && !state.hidden_entities.contains(&bits)
-            && !state.locked_entities.contains(&bits) && EditorState::is_entity_active(app, entity)).then_some(entity)
+            && (!skip_locked || !state.locked_entities.contains(&bits)) && EditorState::is_entity_active(app, entity)).then_some(entity)
     }).collect();
     let allow = |entity: Entity| candidates.contains(&entity);
     match renderer {

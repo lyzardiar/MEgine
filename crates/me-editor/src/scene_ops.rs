@@ -468,12 +468,14 @@ impl EditorState {
         if kind == "child" && parent.is_none() { return; }
         let count = app.world.entities().len();
         let offset_x = ((count % 5) as f32 - 2.0) * 1.1;
-        let context = parent.is_none().then(|| self.scene_context_position()).flatten();
-        if context.is_some() { self.clear_scene_context(); }
+        let from_scene = parent.is_none() && self.open_menu == crate::state::OpenMenu::SceneContext;
+        let context = from_scene.then(|| self.scene_context_position()).flatten();
+        let front = from_scene.then_some(self.scene_ctx_front).flatten();
+        if from_scene { self.clear_scene_context(); }
         let translation = if parent.is_some() {
             [0.0, 0.5, 0.0]
-        } else if let Some(point) = context {
-            (point + Vec3::Y * if self.scene_is_2d { 0.0 } else { 0.5 }).to_array()
+        } else if let Some(point) = context.or(front) {
+            point.to_array()
         } else {
             [offset_x, if matches!(kind, "physics_box" | "spot_light") { 3.0 } else { 1.0 }, 0.0]
         };

@@ -261,3 +261,72 @@ fn singular_parent_does_not_commit_an_invalid_view_pose() {
     assert_eq!(editor.local(child), local);
     assert_eq!(editor.depth(), 0);
 }
+
+#[test]
+fn scene_placement_front_plane_and_import_transaction_preserve_drop_points() {
+    let mut editor = Editor::new();
+    let tree = editor.tree();
+    let view = find_rect(&tree, "scene_view").unwrap();
+    let middle = center(view);
+    let pixels = [[middle[0] - 80.0, middle[1]], [middle[0] + 80.0, middle[1]]];
+    let points = pixels.map(|px| placement_point(&mut editor.app, &editor.state, px, view, None).unwrap());
+    assert!(points[0].x < editor.state.cam_target.x && points[1].x > editor.state.cam_target.x);
+    assert!(points.iter().all(|point| point.z.abs() < 0.0002));
+
+    editor.click(&tree, pixels[0], MouseButton::Right);
+    near(editor.state.scene_ctx_front.unwrap(), points[0]);
+    let tree = editor.tree();
+    editor.click(&tree, center(find_rect(&tree, "MenuSub_scene-create").unwrap()), MouseButton::Left);
+    let tree = editor.tree();
+    editor.click(&tree, center(find_rect(&tree, "CreateCubeBtn").unwrap()), MouseButton::Left);
+    near(editor.world(editor.state.selected.unwrap()).translation(), points[0]);
+    assert!(editor.state.scene_ctx_front.is_none());
+
+    let parent = editor.node("Model parent", LocalTransform::from_trs(Vec3::new(2.0, 3.0, 4.0), Quat::from_rotation_y(0.71), Vec3::new(2.0, 3.0, 4.0)));
+    editor.app.tick_edit_only();
+    let translation = local_placement(&editor.app.world, Some(parent), Some(points[1])).unwrap();
+    let op = me_scene::SceneOp::SpawnGltfModel { name: "Placed model".into(), mesh: MeshRenderer::default(), skin: None,
+        parent: Some(parent), triangle_count: 0, translation };
+    let spawned = editor.state.commit_tx(&mut editor.app, me_scene::TransactionBatch { label: "Place model".into(), ops: vec![op] }).unwrap()[0];
+    near(editor.world(spawned).translation(), points[1]);
+    editor.state.undo(&mut editor.app).unwrap();
+    assert!(editor.app.world.get_entity(spawned).is_err());
+    editor.state.redo(&mut editor.app).unwrap();
+    let model = editor.app.world.query::<(Entity, &SceneName)>().iter(&editor.app.world).find(|(_, name)| name.0 == "Placed model").unwrap().0;
+    near(editor.world(model).translation(), points[1]);
+    assert_eq!(editor.app.world.get::<ParentEntity>(model).unwrap().0, parent);
+}
+
+#[test]
+fn scene_placement_prefab_release_uses_root_pivot_and_keeps_children() {
+    let artifacts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
+    std::fs::create_dir_all(&artifacts).unwrap();
+    let stage = me_project::StagingDir::new(&artifacts).unwrap();
+    let project = stage.path().canonicalize().unwrap();
+    let asset = me_asset::create_prefab_asset(&project, "assets/Placed.prefab.ron", br#"(schema_version: 2, name: "Placed", entities: [
+        (stable_id: 1, name: "Placed Root", tag: "", translation: (7.0,3.0,-2.0), rotation: (0.0,0.0,0.0,1.0), scale: (2.0,3.0,4.0)),
+        (stable_id: 2, name: "Placed Child", tag: "", parent_id: Some(1), translation: (1.0,0.0,0.0), rotation: (0.0,0.0,0.0,1.0), scale: (1.0,1.0,1.0)),
+    ])"#).unwrap();
+    let mut editor = Editor::new();
+    editor.state.project_root = project.clone();
+    editor.state.assets_root = project.join("assets");
+    editor.state.current_dir = editor.state.assets_root.clone();
+    let tree = editor.tree();
+    let view = find_rect(&tree, "scene_view").unwrap();
+    let at = [view.x + view.width * 0.7, view.y + view.height * 0.45];
+    let expected = placement_point(&mut editor.app, &editor.state, at, view, None).unwrap();
+    editor.input.active_drag = Some(crate::controls::ActiveDrag::SpriteAsset { path: asset.path, key: None, folder: false,
+        deferred_click: None, start: [0.0, 0.0], moved: true });
+    editor.input.cursor_px = at;
+    editor.input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut editor.state, &mut editor.app, None);
+    let root = editor.state.selected.unwrap();
+    let child = editor.app.world.query::<(Entity, &ParentEntity)>().iter(&editor.app.world).find(|(_, parent)| parent.0 == root).unwrap().0;
+    near(editor.world(root).translation(), expected);
+    near(editor.world(child).translation(), expected + Vec3::X * 2.0);
+    assert_eq!(editor.depth(), 1);
+    editor.state.undo(&mut editor.app).unwrap();
+    assert!(editor.app.world.get_entity(root).is_err() && editor.app.world.get_entity(child).is_err());
+    editor.state.redo(&mut editor.app).unwrap();
+    let root = editor.app.world.query::<(Entity, &SceneName)>().iter(&editor.app.world).find(|(_, name)| name.0 == "Placed Root").unwrap().0;
+    near(editor.world(root).translation(), expected);
+}

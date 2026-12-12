@@ -23,17 +23,27 @@ pub(crate) fn drop_gltf_model(tree: &me_ui::UiTree, state: &mut EditorState, app
     if hit != "scene_view" && crate::controls_ctx::region_at(tree, x, y, &["HierarchyBody", "HierarchySection"]).is_none() { return false; }
     let Some(renderer) = renderer else { return false; };
     let parent = hit.strip_prefix("EntityRow_").and_then(|bits| bits.parse().ok()).and_then(Entity::try_from_bits);
-    state.instantiate_model_3d(app, renderer, path, parent);
+    let position = if hit == "scene_view" && !state.scene_is_2d {
+        let point = crate::controls_ctx::find_named_rect(tree, "scene_view")
+            .and_then(|rect| crate::scene_camera::placement_point(app, state, [x, y], rect, Some(renderer)));
+        let Some(point) = point else { state.log("WARN", "No valid model placement point"); return true; };
+        Some(point)
+    } else { None };
+    state.instantiate_model_3d_at(app, renderer, path, parent, position);
     true
 }
 
 impl EditorState {
     pub(crate) fn instantiate_model_3d(&mut self, app: &mut App, renderer: &mut SceneRenderer, path: &Path, parent: Option<Entity>) {
-        match crate::asset_import::import_single_glb(self, path, app, renderer, parent) {
+        self.instantiate_model_3d_at(app, renderer, path, parent, None);
+    }
+
+    fn instantiate_model_3d_at(&mut self, app: &mut App, renderer: &mut SceneRenderer, path: &Path, parent: Option<Entity>, position: Option<me_base::Vec3>) {
+        match crate::asset_import::import_single_glb(self, path, app, renderer, parent, position) {
             Ok((entity, name, tris)) => {
                 self.focus_panel = FocusPanel::Hierarchy;
                 self.select_entity(Some(entity), app);
-                self.focus_selected(app);
+                if position.is_none() { self.focus_selected(app); }
                 self.log("INFO", format!("Imported '{name}' ({tris} tris) into scene"));
             }
             Err(error) => self.log("ERR", format!("GLB import failed: {error}")),
@@ -277,7 +287,7 @@ mod tests {
         let mut binding = skinning_3d::imported_skin_binding(&source, 0, &model).unwrap();
         binding.initial_time = 0.25;
         skinning_3d::stage_gltf_import(&mut app.world, project, &source, 0, Arc::new(model));
-        let ops = vec![SceneOp::SpawnGltfModel { name: "Arm".into(), mesh: MeshRenderer::default(), skin: Some(Box::new(binding.clone())), parent: None, triangle_count: 0 }];
+        let ops = vec![SceneOp::SpawnGltfModel { name: "Arm".into(), mesh: MeshRenderer::default(), skin: Some(Box::new(binding.clone())), parent: None, triangle_count: 0, translation: [0.0; 3] }];
         let entity = edit.commit_tx(&mut app, TransactionBatch { label: "Import".into(), ops }).unwrap()[0];
         let mut controller = AnimatorController::default();
         controller.states[0].motion = "Move".into();
