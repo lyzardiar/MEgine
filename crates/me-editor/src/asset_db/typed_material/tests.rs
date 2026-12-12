@@ -2,7 +2,7 @@ use super::*;
 use crate::state::AssetTypeFilter;
 use me_base::AssetGuid;
 use me_ecs::LocalTransform;
-use std::fs;
+use std::{fs, path::PathBuf};
 
 fn project() -> (me_project::StagingDir, EditorState) {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -60,6 +60,10 @@ fn material_filter_and_inspector_match_the_typed_preview_classifier() {
     tree.compute_layout(375.0, 240.0);
     let id = apply_id(&path, e);
     assert!(crate::workspace::find_rect(&tree, &id).is_some());
+    assert!(tree.iter().any(|(_, node)| matches!(&node.kind,
+        me_ui::WidgetKind::ViewportSlot { view_id, title }
+        if *view_id == crate::project_panel::thumbnails::INSPECTOR_PREVIEW && Path::new(title) == path)));
+
 }
 
 #[test]

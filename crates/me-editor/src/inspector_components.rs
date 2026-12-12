@@ -155,28 +155,7 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
     tree.add_child(content, sep);
 
     let visual = is_file && crate::project_panel::thumbnails::supports_inspector(path);
-    if visual && w > 28.0 && h > 88.0 {
-        let size = (w - 28.0).min((h * 0.42).max(64.0)).min(192.0);
-        let caption = kit::text(tree, "AssetInspectorPreviewCaption", "Static asset preview", 11.0, pk::MUTED, FontKind::Sans, None);
-        tree.add_child(content, caption);
-        let row = tree.spawn("AssetInspectorPreviewRow", WidgetKind::Panel, UiStyle {
-            direction: FlexDir::Row, height: Some(size), justify: Some(me_ui::Align::Center),
-            flex_shrink: 0.0, ..Default::default()
-        });
-        let area = tree.spawn("AssetInspectorPreview", WidgetKind::Panel, UiStyle {
-            width: Some(size), height: Some(size), flex_shrink: 0.0,
-            clip_children: true, fill_color: pk::EDITOR, ..Default::default()
-        });
-        let placeholder = kit::text(tree, "AssetInspectorPreview::placeholder", "Loading or unavailable",
-            10.5, pk::MUTED, FontKind::Sans, Some(size));
-        let style = tree.get(placeholder).unwrap().style;
-        tree.set_style(placeholder, UiStyle { height: Some(size), text_align: TextAlign::Center,
-            hit_test_transparent: true, ..style });
-        tree.add_child(area, placeholder);
-        crate::project_panel::thumbnails::attach_inspector(tree, area, path, size);
-        tree.add_child(row, area);
-        tree.add_child(content, row);
-    }
+    if visual { attach_static_asset_preview(tree, content, path, w, h); }
 
     let sec = section_body(tree, "AssetInspMeta");
     meta_row(tree, sec, "Path", &state.asset_rel(path));
@@ -257,6 +236,31 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
 
     tree.add_child(body, content);
     body
+}
+
+pub(crate) fn attach_static_asset_preview(tree: &mut UiTree, parent: UiNodeId, path: &Path, w: f32, h: f32) {
+    if w > 28.0 && h > 88.0 {
+        let size = (w - 28.0).min((h * 0.42).max(64.0)).min(192.0);
+        let caption = kit::text(tree, "AssetInspectorPreviewCaption", "Static asset preview", 11.0, pk::MUTED, FontKind::Sans, None);
+        tree.add_child(parent, caption);
+        let row = tree.spawn("AssetInspectorPreviewRow", WidgetKind::Panel, UiStyle {
+            direction: FlexDir::Row, height: Some(size), justify: Some(me_ui::Align::Center),
+            flex_shrink: 0.0, ..Default::default()
+        });
+        let area = tree.spawn("AssetInspectorPreview", WidgetKind::Panel, UiStyle {
+            width: Some(size), height: Some(size), flex_shrink: 0.0,
+            clip_children: true, fill_color: pk::EDITOR, ..Default::default()
+        });
+        let placeholder = kit::text(tree, "AssetInspectorPreview::placeholder", "Loading or unavailable",
+            10.5, pk::MUTED, FontKind::Sans, Some(size));
+        let style = tree.get(placeholder).unwrap().style;
+        tree.set_style(placeholder, UiStyle { height: Some(size), text_align: TextAlign::Center,
+            hit_test_transparent: true, ..style });
+        tree.add_child(area, placeholder);
+        crate::project_panel::thumbnails::attach_inspector(tree, area, path, size);
+        tree.add_child(row, area);
+        tree.add_child(parent, row);
+    }
 }
 
 fn meta_row(tree: &mut UiTree, parent: UiNodeId, label: &str, val: &str) {

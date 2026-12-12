@@ -239,7 +239,6 @@ pub struct EditorState {
     pub inspected_glb_meta: RefCell<Option<(PathBuf, MeshMetadata)>>,
     pub(crate) skin_ui: crate::inspector_skinned_3d::SkinUi,
     pub(crate) surface_preview: crate::surface_preview::Authoring,
-    pub(crate) typed_material: crate::asset_db::typed_material::Cache,
     pub custom_textures: Vec<(String, u32, bool)>,
 
     pub color_target: Option<ColorTarget>,
@@ -570,7 +569,6 @@ impl EditorState {
             inspected_glb_meta: RefCell::new(None),
             skin_ui: Default::default(),
             surface_preview: Default::default(),
-            typed_material: Default::default(),
             custom_textures: Vec::new(),
             color_target: None,
             color_wheel: Default::default(),

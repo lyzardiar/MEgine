@@ -11,11 +11,9 @@ use me_render::MeshRenderer;
 use me_scene::{SceneName, SceneOp, TransactionBatch};
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::{
-    cell::RefCell,
     hash::{DefaultHasher, Hash, Hasher},
     io::Read,
-    path::{Path, PathBuf},
-    time::{Duration, Instant},
+    path::Path,
 };
 
 const MAX_BYTES: u64 = 64 * 1024;
@@ -142,33 +140,6 @@ fn read(state: &EditorState, path: &Path) -> Result<MaterialAsset, String> {
         return Err("Material RON exceeds 64 KiB.".into());
     }
     parse(&text)
-}
-
-#[derive(Default)]
-pub(crate) struct Cache(RefCell<Option<Summary>>);
-
-struct Summary {
-    path: PathBuf,
-    revision: u64,
-    checked: Instant,
-    asset: Result<MaterialAsset, String>,
-}
-
-fn inspect(state: &EditorState, path: &Path) -> Result<MaterialAsset, String> {
-    let mut cache = state.typed_material.0.borrow_mut();
-    if cache.as_ref().is_none_or(|entry| {
-        entry.path != path
-            || entry.revision != state.asset_index_revision
-            || entry.checked.elapsed() >= Duration::from_secs(1)
-    }) {
-        *cache = Some(Summary {
-            path: path.to_owned(),
-            revision: state.asset_index_revision,
-            checked: Instant::now(),
-            asset: read(state, path),
-        });
-    }
-    cache.as_ref().unwrap().asset.clone()
 }
 
 pub(crate) fn open(state: &mut EditorState, path: &Path) {
@@ -306,36 +277,9 @@ pub(crate) fn build(
         widest,
     );
     tree.add_child(panel, title);
-    let asset = inspect(state, path);
     let target = state
         .inspected_entity()
         .filter(|&entity| app.world.get::<MeshRenderer>(entity).is_some());
-    let summary = match &asset {
-        Ok(asset) => format!(
-            "{:?} · {:?} · Local Mesh Renderer factors",
-            asset.shading_model, asset.alpha_mode
-        ),
-        Err(error) => error.clone(),
-    };
-    let summary_width = (width - 24.0).max(1.0);
-    let summary_height =
-        kit::wrapped_text_height(&summary, 11.5, FontKind::Sans, summary_width).max(19.0);
-    let summary = tree.spawn(
-        "TypedMaterialSummary",
-        WidgetKind::Label {
-            text: summary,
-            font_size: 11.5,
-        },
-        UiStyle {
-            width: Some(summary_width),
-            height: Some(summary_height),
-            text_color: if asset.is_ok() { pk::MUTED } else { pk::WARN },
-            text_align: me_ui::TextAlign::Left,
-            flex_shrink: 0.0,
-            ..Default::default()
-        },
-    );
-    tree.add_child(panel, summary);
     let description = target.map_or_else(
         || "Select a GameObject with a Mesh Renderer.".into(),
         |entity| {
@@ -357,7 +301,7 @@ pub(crate) fn build(
     );
     tree.add_child(panel, hint);
     let action = kit::row(tree, "TypedMaterialActions", 26.0, 0.0, [0.0; 2]);
-    if let Some(entity) = target.filter(|_| editable(state) && asset.is_ok()) {
+    if let Some(entity) = target.filter(|_| editable(state)) {
         let button = kit::text_btn(
             tree,
             state,
@@ -373,6 +317,7 @@ pub(crate) fn build(
         tree.add_child(action, button);
     }
     tree.add_child(panel, action);
+    crate::inspector_components::attach_static_asset_preview(tree, panel, path, width - 24.0, height);
     panel
 }
 
