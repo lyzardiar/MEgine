@@ -4,6 +4,8 @@
 
 ## 2026-12-12　原生编辑器交互审查
 
+- `E61`、`E62`、`E63` 对应 `2a8b05dd84..370222e103`（含首尾）。Windows Debug 编辑器 42/42，UI 8/8，Canvas 桥接 3/3，退出 0。含离开冲突与取消、Ctrl/Shift 加减选与清空后防误删、链接绘制和命中。证据 `tmp/docs-artifacts/editor-wave2/batch16-integrated.log`。未验证系统剪贴板与第三方程序间的所有格式。
+
 - `E58`、`E59`、`E60` 对应 `8b0b635b16..d022f15c94`（含首尾）。Windows Debug 编辑器 11/11，停靠树 2/2，退出 0。包含无效材质拒绝、应用撤销、脚本暂停、非活动页签草稿保护与非法拖放，证据 `tmp/docs-artifacts/editor-wave2/batch15-integrated.log`。未测多显示器系统窗口。
 
 - `E55`、`E56`、`E57` 对应 `a8d650ac85..5f87fd8968`（含首尾）。Windows Debug 编辑器 10/10，场景 38/38，Sun Temple glTF 插件 1/1，退出 0。包含同级实例隔离、陈旧菜单、切换加载顺序、失效来源不误画、v81 和两种 v80 读取。证据 `tmp/docs-artifacts/editor-wave2/batch14-integrated.log`，未做项目外资产跨机器迁移。
