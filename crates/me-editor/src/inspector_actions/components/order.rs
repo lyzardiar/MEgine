@@ -221,7 +221,7 @@ impl State {
     }
 }
 
-pub(super) fn is_command(id: &str) -> bool {
+pub(crate) fn is_command(id: &str) -> bool {
     matches!(id, UP | DOWN | RESET)
 }
 
