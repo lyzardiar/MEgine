@@ -33,6 +33,14 @@ impl Default for TrailRenderer2D {
 }
 
 impl TrailRenderer2D {
+    /// Width in world units and linear RGBA at a fraction of the strip's length, tail to head.
+    pub fn style_at(&self, fraction: f32) -> (f32, [f32; 4]) {
+        let u = fraction.clamp(0.0, 1.0);
+        let width = self.tail_width * (1.0 - u) + self.head_width * u;
+        let color = Vec4::from_array(self.tail_color).lerp(Vec4::from_array(self.head_color), u);
+        (width, color.to_array())
+    }
+
     pub fn validate(&self) -> Result<(), &'static str> {
         for (field, value, min, max) in [
             ("min_sample_distance", self.min_sample_distance, 0.0001, 1e6),
@@ -138,8 +146,7 @@ impl Track {
             for sample in &mut strip.samples {
                 length += distance(Vec2::from_array(previous), Vec2::from_array(sample.xy));
                 let u = if total > 0.0 { (length / total) as f32 } else { 0.0 };
-                sample.width = config.tail_width * (1.0 - u) + config.head_width * u;
-                sample.rgba_linear = Vec4::from_array(config.tail_color).lerp(Vec4::from_array(config.head_color), u).to_array();
+                (sample.width, sample.rgba_linear) = config.style_at(u);
                 previous = sample.xy;
             }
         }

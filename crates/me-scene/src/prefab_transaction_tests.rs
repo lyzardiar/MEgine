@@ -397,6 +397,12 @@ fn trail_instance_field_add_and_remove_survive_source_refresh_and_scene_reload()
     changed.head_width = 4.0;
     one(&mut log, &mut world, op(edited, TrailEdit::Replace(Box::new(changed))));
     assert_eq!(keys(&world, edited), &BTreeSet::from(["trail_renderer_2d.head_width".into()]));
+    // Reset of a linked instance removes overrides that again match its source.
+    one(&mut log, &mut world, op(edited, TrailEdit::Replace(Box::default())));
+    assert!(keys(&world, edited).is_empty() && keys(&world, peers[0]).is_empty());
+    log.undo(&mut world).unwrap();
+    assert_eq!(world.get::<TrailRenderer2D>(edited).unwrap().head_width, 4.0);
+    assert_eq!(keys(&world, edited), &BTreeSet::from(["trail_renderer_2d.head_width".into()]));
     one(&mut log, &mut world, op(added, TrailEdit::Attach));
     one(&mut log, &mut world, op(removed, TrailEdit::Remove));
     assert!(keys(&world, added).contains("trail_renderer_2d") && keys(&world, removed).contains("trail_renderer_2d"));
@@ -422,4 +428,27 @@ fn trail_instance_field_add_and_remove_survive_source_refresh_and_scene_reload()
     assert!(reopened.get::<TrailRenderer2D>(added).is_some() && reopened.get::<TrailRenderer2D>(removed).is_none());
     assert_eq!(reopened.get::<TrailRenderer2D>(peer).unwrap().head_width, 3.0);
     assert!(keys(&reopened, edited).contains("trail_renderer_2d.head_width") && keys(&reopened, peer).is_empty());
+}
+
+#[test]
+fn trail_reset_uses_component_defaults_without_changing_prefab_source_or_peer() {
+    use crate::transaction::TrailEdit;
+    use me_render::TrailRenderer2D;
+    let source = crate::PrefabSourceRef { guid: None, path: "assets/StyledTrail.prefab.ron".into() };
+    let prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Styled trail".into(),
+        entities: vec![record(10, "Trail", "trail_renderer_2d: Some((head_width: 3.0))")] };
+    let mut world = World::new();
+    let owner = crate::instantiate_linked_prefab(&mut world, &prefab, source.clone(), Vec3::ZERO).unwrap()[0];
+    let peer = crate::instantiate_linked_prefab(&mut world, &prefab, source, Vec3::X).unwrap()[0];
+    let mut log = TransactionLog::default();
+    one(&mut log, &mut world, SceneOp::EditTrail2D { entity_bits: owner.to_bits(), edit: TrailEdit::Replace(Box::default()) });
+    assert_eq!(world.get::<TrailRenderer2D>(owner), Some(&TrailRenderer2D::default()));
+    assert_eq!(keys(&world, owner), &BTreeSet::from(["trail_renderer_2d.head_width".into()]));
+    assert_eq!(world.get::<TrailRenderer2D>(peer).unwrap().head_width, 3.0);
+    assert!(keys(&world, peer).is_empty());
+    log.undo(&mut world).unwrap();
+    assert!(keys(&world, owner).is_empty());
+    assert_eq!(world.get::<TrailRenderer2D>(owner).unwrap().head_width, 3.0);
+    log.redo(&mut world).unwrap();
+    assert_eq!(world.get::<TrailRenderer2D>(owner), Some(&TrailRenderer2D::default()));
 }

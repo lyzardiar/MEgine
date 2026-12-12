@@ -22,6 +22,9 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     for (title, fields) in [("Sampling", &FIELDS[..4]), ("Appearance", &FIELDS[4..8]), ("Sorting", &FIELDS[8..])] {
         let heading = kit::text(tree, format!("Trail2D::{title}"), title, 12.0, pk::HI, FontKind::SansSemibold, None);
         tree.add_child(body, heading);
+        if title == "Appearance" {
+            style_preview(tree, body, value);
+        }
         for &field in fields {
             let id = field.id();
             let unit = match field {
@@ -87,6 +90,28 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
                 wrapped_label(tree, body, "Trail2DTeleportHint", hint, pk::MUTED, wrap);
             }
         }
+    }
+}
+
+// A straight strip isolates the two appearance ramps from movement and sampling.
+fn style_preview(tree: &mut UiTree, body: UiNodeId, value: &TrailRenderer2D) {
+    const SAMPLES: usize = 24;
+    let label = kit::text(tree, "Trail2DStyleLabel", "Tail → Head · Relative width", 11.0, pk::MUTED, FontKind::Sans, None);
+    tree.add_child(body, label);
+    let preview = tree.spawn("Trail2DStylePreview", WidgetKind::Panel, UiStyle {
+        direction: me_ui::FlexDir::Row, align_items: Some(me_ui::Align::Center), height: Some(24.0),
+        gap: 0.0, fill_color: pk::INPUT, flex_shrink: 0.0, clip_children: true, ..Default::default()
+    });
+    tree.add_child(body, preview);
+    let largest = value.tail_width.max(value.head_width);
+    if largest <= 0.0 || value.validate().is_err() { return; }
+    for i in 0..SAMPLES {
+        let (width, fill_color) = value.style_at(i as f32 / (SAMPLES - 1) as f32);
+        let cell = tree.spawn(format!("Trail2DStylePreview::sample{i}"), WidgetKind::Panel, UiStyle {
+            width: Some(0.0), height: Some((width / largest) * 20.0), flex_grow: 1.0, fill_color,
+            corner_radius: 0.0, ..Default::default()
+        });
+        tree.add_child(preview, cell);
     }
 }
 

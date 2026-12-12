@@ -1,5 +1,5 @@
 use crate::inspector_graphic_effects::InspectorDraftText as Text;
-use crate::menu_engine::{MenuEntry, item, item_ex};
+use crate::menu_engine::{MenuEntry, item_ex};
 use crate::state::{ColorTarget, EditorState, FocusPanel, OpenMenu};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
@@ -19,6 +19,8 @@ const FOLD: &str = "Fold_Trail2D";
 const ENABLE: &str = "Trail2DEnabled";
 pub(crate) const MENU: &str = "Menu_Trail2D";
 pub(crate) const LAYER: &str = "Trail2DLayer";
+const RESET: &str = "ResetTrail2D";
+const COMPONENT_ACTIONS: [&str; 2] = [RESET, REMOVE];
 const REMOVE: &str = "RemoveTrail2D";
 const APPLY_COLOR: &str = "Trail2DColorApply";
 const CANCEL_COLOR: &str = "Trail2DColorCancel";
@@ -116,6 +118,7 @@ pub(crate) struct Inspector {
     errors: std::collections::HashMap<Field, String>,
     owner: Option<(Entity, bool)>,
     popup_row: Option<usize>,
+    menu_owner: Option<(Entity, bool)>,
 }
 
 fn owner(state: &EditorState, app: &App) -> Option<Entity> {
@@ -216,6 +219,7 @@ pub(crate) fn close_popup(state: &mut EditorState) {
     }
     if matches!(state.canvas_picker.as_deref(), Some(MENU | LAYER)) { state.canvas_picker = None; }
     state.trail_inspector.popup_row = None;
+    state.trail_inspector.menu_owner = None;
 }
 
 pub(crate) fn blur(state: &mut EditorState, app: &mut App) -> bool {
@@ -305,9 +309,24 @@ fn begin_channel(state: &mut EditorState, index: usize) {
 }
 
 pub(crate) fn popup_entries(state: &EditorState, app: &App, id: &str) -> Vec<MenuEntry> {
-    if id == MENU { return vec![item(REMOVE, None, "Remove Component", "")]; }
+    if id == MENU {
+        let available = menu_owner(state, app).is_some();
+        return vec![
+            item_ex(RESET, None, "Reset", "", available, false),
+            item_ex(REMOVE, None, "Remove Component", "", available, false),
+        ];
+    }
     let current = state.inspected_entity().and_then(|entity| app.world.get::<TrailRenderer2D>(entity));
     crate::inspector_2d_actions::world_sorting_layer_entries("Trail2DLayer_", current.map(|value| value.sorting_layer.as_str()))
+}
+
+fn menu_owner(state: &EditorState, app: &App) -> Option<Entity> {
+    let entity = owner(state, app)?;
+    (state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(MENU)
+        && state.script_debug.paused.is_none() && (state.inspector_locked || state.selected_asset.is_none())
+        && state.trail_inspector.menu_owner == Some((entity, state.is_playing))
+        && state.active_modal == crate::state::ActiveModal::None
+        && app.world.get::<TrailRenderer2D>(entity).is_some()).then_some(entity)
 }
 
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
@@ -320,9 +339,28 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
         begin_channel(state, index);
         return true;
     }
+    if COMPONENT_ACTIONS.contains(&id) {
+        let target = menu_owner(state, app);
+        state.close_menus();
+        if let Some(entity) = target {
+            cancel(state);
+            if id == RESET {
+                let defaults = TrailRenderer2D::default();
+                if app.world.get::<TrailRenderer2D>(entity) != Some(&defaults) {
+                    apply(state, app, entity, "Reset Trail Renderer 2D", TrailEdit::Replace(Box::new(defaults)));
+                }
+                focus(state, MENU);
+            } else {
+                apply(state, app, entity, "Remove Trail Renderer 2D", TrailEdit::Remove);
+                state.canvas_controls.focus = None;
+            }
+            state.trail_inspector.errors.clear();
+        }
+        return true;
+    }
     let field = FIELDS.into_iter().find(|field| field.id() == id);
     let layer = id.strip_prefix("Trail2DLayer_").and_then(|index| index.parse::<usize>().ok()).and_then(|index| crate::canvas_ops::SORTING_LAYERS.get(index));
-    if field.is_none() && layer.is_none() && !matches!(id, ADD | FOLD | ENABLE | MENU | REMOVE) { return false; }
+    if field.is_none() && layer.is_none() && !matches!(id, ADD | FOLD | ENABLE | MENU) { return false; }
     sync_owner(state);
     let Some(entity) = owner(state, app) else { return true; };
     if id == ADD {
@@ -337,19 +375,13 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
     }
     finish_text(state, app);
     let Some(mut value) = app.world.get::<TrailRenderer2D>(entity).cloned() else { return true; };
-    if id == REMOVE {
-        state.close_menus();
-        apply(state, app, entity, "Remove Trail Renderer 2D", TrailEdit::Remove);
-        state.trail_inspector.errors.clear();
-        state.canvas_controls.focus = None;
-        return true;
-    }
     state.close_menus();
     focus(state, id);
     match id {
         FOLD => state.trail_inspector.collapsed ^= true,
         ENABLE => { value.enabled = !value.enabled; replace(state, app, entity, value); }
         MENU | LAYER => {
+            state.trail_inspector.menu_owner = (id == MENU).then_some((entity, state.is_playing));
             state.canvas_picker = Some(id.into());
             state.open_menu = OpenMenu::CanvasPicker;
             state.trail_inspector.popup_row = Some(if id == MENU { 0 } else {
@@ -384,7 +416,7 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
         return false;
     }
     let name = crate::controls_ctx::hover_name(tree, point[0], point[1]);
-    if name == ADD { return command(&name, state, app); }
+    if name == ADD || COMPONENT_ACTIONS.contains(&name.as_str()) { return command(&name, state, app); }
     if matches!(state.color_target, Some(ColorTarget::Trail(_))) {
         if name.starts_with("ColorSwatch_") { return crate::control_actions::handle_unity_command(&name, state, app, None); }
         if command_color_control(&name, state, app) { return true; }
@@ -451,7 +483,7 @@ pub(crate) fn insert_text(state: &mut EditorState, value: &str) -> bool {
 
 pub(crate) fn popup_focused(state: &EditorState, id: &str) -> bool {
     state.open_menu == OpenMenu::CanvasPicker && match state.canvas_picker.as_deref() {
-        Some(MENU) => id == REMOVE,
+        Some(MENU) => state.trail_inspector.popup_row.and_then(|i| COMPONENT_ACTIONS.get(i)).copied() == Some(id),
         Some(LAYER) => state.trail_inspector.popup_row.is_some_and(|row| id == format!("Trail2DLayer_{row}")),
         _ => false,
     }
@@ -464,16 +496,14 @@ pub(crate) fn key(code: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut
         match code {
             KeyCode::Escape => { state.close_menus(); return true; }
             KeyCode::Enter | KeyCode::Space => {
-                let id = if picker == MENU { REMOVE.into() } else { format!("Trail2DLayer_{}", state.trail_inspector.popup_row.unwrap_or(0)) };
+                let id = if picker == MENU { COMPONENT_ACTIONS[state.trail_inspector.popup_row.unwrap_or(0)].into() } else { format!("Trail2DLayer_{}", state.trail_inspector.popup_row.unwrap_or(0)) };
                 return command(&id, state, app);
             }
             KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::Tab => {
-                if picker == LAYER {
-                    let count = crate::canvas_ops::SORTING_LAYERS.len();
-                    let reverse = code == KeyCode::ArrowUp || (code == KeyCode::Tab && shift);
-                    let row = state.trail_inspector.popup_row.unwrap_or(0);
-                    state.trail_inspector.popup_row = Some((row + if reverse { count - 1 } else { 1 }) % count);
-                }
+                let count = if picker == MENU { COMPONENT_ACTIONS.len() } else { crate::canvas_ops::SORTING_LAYERS.len() };
+                let reverse = code == KeyCode::ArrowUp || (code == KeyCode::Tab && shift);
+                let row = state.trail_inspector.popup_row.unwrap_or(0);
+                state.trail_inspector.popup_row = Some((row + if reverse { count - 1 } else { 1 }) % count);
                 return true;
             }
             _ => {}

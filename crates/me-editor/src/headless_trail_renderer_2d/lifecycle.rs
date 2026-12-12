@@ -81,6 +81,13 @@ pub(super) fn run(host: &mut Host, out: &Path, line: &EvidenceCase, evidence: &m
     evidence.frames.insert("step_s3".into(), frame);
 
     runtime_edits(host, out, trail, &ids, &stepped, evidence)?;
+    {
+        let Session { state, app, .. } = host.session();
+        require(trail::command(trail::MENU, state, app) && trail::key(KeyCode::Enter, false, false, false, state, app),
+            "Play component menu did not execute Reset")?;
+    }
+    require(config(host, trail) == &TrailRenderer2D::default(), "Play Reset did not restore defaults")?;
+    passed(evidence, "play_reset", json!({"defaults": config(host, trail)}));
     require(!host.session().state.scene_dirty && history_snapshot(host) == (vec![], vec![]),
         "Play Inspector edits changed the dirty flag or transaction history")?;
     rename(host, trail, "During Play", "Play rename")?;

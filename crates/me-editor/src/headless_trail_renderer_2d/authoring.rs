@@ -18,6 +18,7 @@ const PLAIN: ModifiersState = ModifiersState::empty();
 const SEARCH: &str = crate::component_search::INPUT;
 const ADD: &str = "InspAddTrail2D";
 const MENU: &str = "Menu_Trail2D";
+const RESET: &str = "ResetTrail2D";
 const REMOVE: &str = "RemoveTrail2D";
 const TELEPORT: &str = "Trail2DTeleportDistance";
 const MIN_DISTANCE: &str = "Trail2DMinSampleDistance";
@@ -35,6 +36,7 @@ pub(super) fn run(out: &Path) -> Result<EvidenceCase> {
     let authored = full_fixture();
     for (key, verify) in [
         ("add_remove", Replay::add_remove as fn(&mut Replay, &TrailRenderer2D) -> Result<Value>),
+        ("reset_component", Replay::reset_component),
         ("field_reject", Replay::field_reject),
         ("field_commit", Replay::field_commit),
         ("drag_undo_redo", Replay::drag_undo_redo),
@@ -241,6 +243,62 @@ impl Replay {
             "query": "Trail Renderer 2D", "added": self.trail(EMPTY)?, "restored": authored, "undo_redo": self.history()}))
     }
 
+    fn reset_component(&mut self, authored: &TrailRenderer2D) -> Result<Value> {
+        let defaults = TrailRenderer2D::default();
+        let target = self.entity(AUTHORED).ok_or("missing authored trail")?;
+        let other = self.entity(EMPTY).ok_or("missing second object")?;
+        let preview = |tree: &UiTree, value: &TrailRenderer2D| -> Result {
+            for (index, u) in [(0, 0.0), (12, 12.0 / 23.0), (23, 1.0)] {
+                let name = format!("Trail2DStylePreview::sample{index}");
+                let (_, node) = tree.iter().find(|(_, n)| n.name == name).ok_or("missing strip sample")?;
+                let (width, color) = value.style_at(u);
+                require(node.style.fill_color == color && node.style.height == Some(width / value.head_width.max(value.tail_width) * 20.0),
+                    || format!("preview sample {index} differs from trail style"))?;
+            }
+            Ok(())
+        };
+        preview(&self.tree(), authored)?;
+        self.click(MENU)?;
+        // A selection change between opening and activating the menu must not retarget it.
+        self.app.world.entity_mut(other).insert(authored.clone());
+        self.state.selected = Some(other);
+        crate::control_actions::handle_unity_command(RESET, &mut self.state, &mut self.app, None);
+        self.expect_trail(EMPTY, Some(authored))?;
+        self.expect_trail(AUTHORED, Some(authored))?;
+        self.expect_state([0, 0], false)?;
+        self.state.selected = Some(target);
+        self.click(MENU)?;
+        self.state.locked_entities.insert(target.to_bits());
+        crate::control_actions::handle_unity_command(RESET, &mut self.state, &mut self.app, None);
+        self.expect_trail(AUTHORED, Some(authored))?;
+        self.expect_state([0, 0], false)?;
+        self.state.locked_entities.remove(&target.to_bits());
+
+        self.state.inspector_locked = true;
+        self.state.locked_entity = Some(target);
+        self.state.selected = Some(other);
+        self.click(MENU)?;
+        self.click(RESET)?;
+        self.expect_trail(AUTHORED, Some(&defaults))?;
+        self.expect_trail(EMPTY, Some(authored))?;
+        self.expect_state([1, 0], true)?;
+        preview(&self.tree(), &defaults)?;
+        self.click(MENU)?;
+        self.key(KeyCode::ArrowDown, PLAIN);
+        self.key(KeyCode::ArrowUp, PLAIN);
+        self.key(KeyCode::Enter, PLAIN);
+        self.expect_trail(AUTHORED, Some(&defaults))?;
+        self.expect_state([1, 0], true)?;
+        self.key(KeyCode::KeyZ, CTRL);
+        self.expect_trail(AUTHORED, Some(authored))?;
+        self.expect_state([0, 1], false)?;
+        self.key(KeyCode::KeyY, CTRL);
+        self.expect_trail(AUTHORED, Some(&defaults))?;
+        self.expect_state([1, 0], true)?;
+        require(!self.app.world.contains_resource::<me_render::TrailRuntime2D>(), || "style preview installed Edit history".into())?;
+        Ok(json!({"checked": ["locked Inspector", "locked object", "stale menu", "no-op", "undo", "redo", "appearance ramp"]}))
+    }
+
     fn field_reject(&mut self, authored: &TrailRenderer2D) -> Result<Value> {
         let history = self.history();
         let mut rejected = Vec::new();
@@ -372,4 +430,17 @@ impl Replay {
         Ok(json!({"scene": format!("authoring/{file}"), "stable_id": AUTHORED, "reopened": self.trail(AUTHORED)?, "dirty": false,
             "undo_redo": self.history(), "sha256": sha256(fs::File::open(path).map_err(display)?)?}))
     }
+}
+
+#[test]
+fn trail_component_reset_native_menu_undo_and_locked_target() {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-trail-reset");
+    fs::create_dir_all(&base).unwrap();
+    let stage = me_project::StagingDir::new(&base.canonicalize().unwrap()).unwrap();
+    let out = stage.path().to_owned();
+    std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || {
+        let mut editor = Replay::new(&out)?;
+        editor.select(AUTHORED)?;
+        editor.reset_component(&full_fixture())
+    }).unwrap().join().unwrap().unwrap();
 }
