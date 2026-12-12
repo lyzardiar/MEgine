@@ -176,8 +176,9 @@ fn game_canvas_text_handoff_commit_cancel_and_same_click() {
     editor.key(NativeKey::Escape, None);
     editor.flush();
     assert_eq!(editor.value(), "w中文输入测试甲");
-    assert!(editor.state.game_input.captured);
-    assert_eq!(editor.runtime().focus_state(), CanvasFocusState::Selected);
+    assert!(editor.state.game_captured());
+    assert_eq!(editor.runtime().focus_state(), CanvasFocusState::None);
+    assert_eq!(editor.runtime().focused_entity(), None);
     editor.key(NativeKey::Escape, None);
     editor.flush();
     assert!(!editor.state.game_input.captured);
@@ -539,7 +540,9 @@ fn game_canvas_focus_feedback_uses_capture_tokens_and_an_optional_stats_row() {
     let (_, row) = tree.iter().find(|(_, node)| node.name == "GameStats::focus").unwrap();
     assert!(row.computed_rect.width > 0.0 && row.computed_rect.height > 0.0);
     assert!(matches!(&row.kind, WidgetKind::Label { text, .. } if text == "Focus: Confirm (Selected)"));
-    assert!(crate::game_input::game_view_hit(&tree, [row.computed_rect.x + 1.0, row.computed_rect.y + 1.0]));
+    let focus_point = [row.computed_rect.x + 1.0, row.computed_rect.y + 1.0];
+    assert!(crate::game_input::game_stats_hit(&tree, focus_point));
+    assert!(!crate::game_input::game_view_hit(&tree, focus_point));
 
     editor.state.toggle_pause();
     assert!(find_named_rect(&build(&mut editor), "game_view::capture").is_none());

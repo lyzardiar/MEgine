@@ -239,8 +239,11 @@ fn canvas_pixel_snap_inspector_layout_and_keyboard() {
 
 #[test]
 fn canvas_pixel_snap_inspector_authoring_and_archives() {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/subtask_ef3133a2");
-    fs::create_dir_all(root.join("assets")).unwrap();
+    let fixture_parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2/canvas-pixel-snap");
+    fs::create_dir_all(&fixture_parent).unwrap();
+    let fixture = me_project::StagingDir::new(&fixture_parent.canonicalize().unwrap()).unwrap();
+    let root = fixture.path().to_path_buf();
+    fs::create_dir(root.join("assets")).unwrap();
     let mut editor = Editor::new();
     editor.state.project_root = root.clone();
     editor.state.open_project_assets_dir(root.join("assets"));
@@ -405,7 +408,7 @@ fn save_reopen(editor: &mut Editor, root: &Path, name: &str, mode: Mode, value: 
     let path = root.join(format!("{name}.mscene.ron"));
     editor.state.active_scene_path = Some(path.clone());
     editor.key(KeyCode::KeyS, Mods::CONTROL);
-    assert!(!editor.state.scene_dirty);
+    assert!(!editor.state.scene_dirty, "could not save {}: {}", path.display(), editor.state.status_message);
     assert!(fs::read_to_string(&path).unwrap().contains(&format!("pixel_perfect: {value}")));
     editor.state.new_2d_scene(&mut editor.app);
     editor.state.open_scene_document(&path, &mut editor.app).unwrap();
