@@ -205,7 +205,6 @@ pub fn apply_urp_slider(id: &str, t: f32, app: &mut App) -> bool {
         "Slider_UrpSsaoDirect" => urp.ssao_direct_lighting_strength = t.clamp(0.0, 1.0),
         _ => return false,
     }
-    crate::preview_lighting::change(state, app, |_, app| app.world.insert_resource(urp));
     true
 }
 
@@ -248,5 +247,6 @@ pub fn handle_urp_command(name: &str, state: &mut EditorState, app: &mut App) ->
         }
         _ => return false,
     }
+    crate::preview_lighting::change(state, app, |_, app| app.world.insert_resource(urp));
     true
 }

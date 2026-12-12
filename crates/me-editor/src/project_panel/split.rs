@@ -1,7 +1,10 @@
 //! Project's inner divider uses a preferred pixel width, independent of the surrounding dock tree.
 use super::*;
 use me_ui::UiRect;
-use std::{fs, io::{self, Read, Write}, path::Path};
+use std::path::Path;
+#[cfg(test)]
+use std::fs;
+use crate::state::layout_file::write as save_preference;
 
 pub(crate) const ID: &str = "ProjectColumnDivider";
 pub(super) const GRIP: f32 = 7.0;
@@ -12,42 +15,8 @@ const DEFAULT_WIDTH: f32 = 196.0;
 const PREF: &str = "Library/EditorLayouts/project-tree-width";
 const VIEW: &str = "Library/EditorLayouts/project-view";
 
-fn pin_preferences(root: &Path, create: bool) -> io::Result<[fs::File; 3]> {
-    let base = me_project::pin_plain_directory(root)?;
-    let pin = |path: &Path| {
-        if create && let Err(error) = fs::create_dir(path) && error.kind() != io::ErrorKind::AlreadyExists {
-            return Err(error);
-        }
-        me_project::pin_plain_directory(path)
-    };
-    let library = pin(&root.join("Library"))?;
-    let layouts = pin(&root.join("Library/EditorLayouts"))?;
-    Ok([base, library, layouts])
-}
-
 fn read_preference(root: &Path, name: &str) -> Option<String> {
-    let _pins = pin_preferences(root, false).ok()?;
-    let mut data = String::new();
-    let file = me_project::open_plain_file(&root.join(name), false, false).ok()?;
-    file.take(65).read_to_string(&mut data).ok()?;
-    (data.len() <= 64).then_some(data)
-}
-
-// Preserve the original plain text format. Never truncate a shared file or
-// follow a link in a project's Library when a drag ends.
-fn save_preference(root: &Path, name: &str, data: &str) -> io::Result<()> {
-    let _pins = pin_preferences(root, true)?;
-    let path = root.join(name);
-    match fs::symlink_metadata(&path) {
-        Ok(meta) if !meta.is_file() || me_project::cache_paths::is_reparse_or_symlink(&meta) =>
-            return Err(io::Error::other("Invalid Project preference file")),
-        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
-        _ => {}
-    }
-    let stage = me_project::StagingDir::new(&root.join("Library/EditorLayouts")).map_err(io::Error::other)?;
-    let next = stage.path().join("preference");
-    fs::File::create_new(&next)?.write_all(data.as_bytes())?;
-    fs::rename(next, path)
+    crate::state::layout_file::read(root, name, 64).ok()
 }
 
 pub(crate) fn load_view(root: &Path) -> (bool, f32) {

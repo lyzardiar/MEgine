@@ -4,6 +4,7 @@
 //! - Dual-mode interactive 3D Mesh / Material Preview orbit state & live `MeshMetadata` snapshot.
 
 mod agent;
+pub(crate) mod layout_file;
 
 pub use crate::theme_ext::{
     euler_deg_to_quat, layer_name, quat_to_euler_deg, ActiveModal, AssetFavorite, AssetTypeFilter,
@@ -408,7 +409,7 @@ impl EditorState {
     pub(crate) fn for_project(root: PathBuf, assets_root: PathBuf) -> Self {
         let project_bookmarks = crate::project_panel::favorites::Bookmarks::load(&root);
         let (project_two_column, project_zoom) = crate::project_panel::split::load_view(&root);
-        let saved_dock = std::fs::read_to_string(root.join("Library/EditorLayouts/custom.ron"))
+        let saved_dock = layout_file::read(&root, "Library/EditorLayouts/custom.ron", 1024 * 1024)
             .ok()
             .and_then(|s| ron::from_str::<DockWorkspace>(&s).ok());
         let (dock, layout) = match saved_dock {
@@ -758,11 +759,8 @@ impl EditorState {
     }
 
     pub fn save_custom_layout(&mut self) {
-        let dir = self.project_root.join("Library/EditorLayouts");
-        let _ = std::fs::create_dir_all(&dir);
-        let out = dir.join("custom.ron");
         match ron::ser::to_string_pretty(&self.dock, ron::ser::PrettyConfig::default()) {
-            Ok(txt) => match std::fs::write(&out, txt) {
+            Ok(txt) => match layout_file::write(&self.project_root, "Library/EditorLayouts/custom.ron", &txt) {
                 Ok(()) => {
                     self.layout = EditorLayout::Custom;
                     self.log("INFO", "Saved custom Dock layout -> Library/EditorLayouts/custom.ron");

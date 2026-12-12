@@ -1,4 +1,5 @@
 use super::*;
+use std::fs;
 
 use crate::{controls::EditorInputController, keyboard::EditorKeyInput, state::ColorTarget, workspace::find_rect};
 use me_scene::TransactionLog;
@@ -42,6 +43,29 @@ fn click(input: &mut EditorInputController, id: &str, state: &mut EditorState, a
     for edge in [ElementState::Pressed, ElementState::Released] {
         input.handle_mouse_button(MouseButton::Left, edge, &tree, state, app, None);
     }
+}
+
+#[test]
+fn render_preview_and_dock_limit_reads_and_replace_only_their_own_files() {
+    let project = project();
+    let root = project.path();
+    let (mut state, app) = editor(root);
+    let snapshot = Snapshot::capture(&state, &app);
+    let shared = root.join("shared");
+    let dock = "Library/EditorLayouts/custom.ron";
+    fs::create_dir_all(root.join("Library/EditorLayouts")).unwrap();
+    fs::write(&shared, vec![b'a'; MAX_BYTES as usize + 1]).unwrap();
+    fs::hard_link(&shared, root.join(FILE)).unwrap();
+    fs::hard_link(&shared, root.join(dock)).unwrap();
+    assert_eq!(layout_file::read(root, FILE, MAX_BYTES).unwrap_err().kind(), io::ErrorKind::InvalidData);
+    assert!(layout_file::write(root, "Library/EditorLayouts/../../shared", "oops").is_err());
+    save(&mut state, snapshot);
+    state.save_custom_layout();
+    assert_eq!(fs::read(&shared).unwrap(), vec![b'a'; MAX_BYTES as usize + 1]);
+    let (reopened, next_app) = editor(root);
+    assert!(has_project_preference(&reopened));
+    assert_eq!(Snapshot::capture(&reopened, &next_app), snapshot);
+    assert!(matches!(reopened.layout, crate::state::EditorLayout::Custom));
 }
 
 #[test]

@@ -1,4 +1,5 @@
-use std::{collections::VecDeque, fs, io::{self, Read}};
+use std::{collections::VecDeque, io};
+use crate::state::layout_file;
 
 use me_app::App;
 use me_render::{RenderPipelineAsset, SceneEnvironment};
@@ -98,14 +99,9 @@ pub(crate) struct History {
 
 pub(crate) fn restore(state: &mut EditorState, app: &mut App) {
     state.preview_lighting = History { enabled: true, ..Default::default() };
-    let path = state.project_root.join(FILE);
     let result = (|| -> io::Result<Snapshot> {
-        let mut data = Vec::new();
-        fs::File::open(path)?.take(MAX_BYTES + 1).read_to_end(&mut data)?;
-        if data.len() as u64 > MAX_BYTES {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, "file is too large"));
-        }
-        ron::de::from_bytes::<Snapshot>(&data).map_err(io::Error::other)
+        let data = layout_file::read(&state.project_root, FILE, MAX_BYTES)?;
+        ron::from_str::<Snapshot>(&data).map_err(io::Error::other)
     })();
     match result {
         Ok(settings) if settings.is_valid() => {
@@ -123,11 +119,9 @@ pub(crate) fn has_project_preference(state: &EditorState) -> bool { state.previe
 fn save(state: &mut EditorState, settings: Snapshot) {
     if !state.preview_lighting.enabled { return; }
     state.preview_lighting.has_preference = true;
-    let path = state.project_root.join(FILE);
     let result = (|| -> io::Result<()> {
         let text = ron::to_string(&settings).map_err(io::Error::other)?;
-        fs::create_dir_all(path.parent().expect("preview settings directory"))?;
-        crate::scene_document::atomic_write(&path, text.as_bytes())
+        layout_file::write(&state.project_root, FILE, &text)
     })();
     if let Err(error) = result {
         state.status_message = "Could not save render preview settings".into();
