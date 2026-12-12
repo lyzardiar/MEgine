@@ -1,6 +1,36 @@
 use super::*;
 
 mod document;
+
+#[test]
+fn hierarchy_path_copies_all_ancestors_and_preserves_last_success_on_failure() {
+    let mut app = crate::build_editor_shell_app(true);
+    let mut state = EditorState::default();
+    let root = app.world.spawn(SceneName("世界".into())).id();
+    let mut leaf = root;
+    let mut expected = String::from("世界");
+    for n in 1..=48 {
+        let name = format!("Child {n}");
+        expected.push('/');
+        expected.push_str(&name);
+        leaf = app.world.spawn((SceneName(name), ParentEntity(leaf))).id();
+    }
+    state.selected = Some(leaf);
+    let mut written = String::new();
+    state.copy_hierarchy_path_with(&app, |text| { written.push_str(text); true });
+    assert_eq!(written, expected);
+    assert_eq!(state.clipboard_text, expected);
+
+    state.selected = Some(root);
+    state.copy_hierarchy_path_with(&app, |_| false);
+    assert_eq!(state.console_logs.back().unwrap().level, "WARN");
+    assert_eq!(state.clipboard_text, expected);
+    app.world.entity_mut(root).insert(ParentEntity(leaf));
+    state.copy_hierarchy_path_with(&app, |_| panic!("cycle must not reach clipboard"));
+    app.world.despawn(leaf);
+    state.copy_hierarchy_path_with(&app, |_| panic!("broken link must not reach clipboard"));
+    assert_eq!(state.clipboard_text, expected);
+}
 use me_scene::{PrefabInstanceNode, PrefabSourceState, RectTransform, RuntimeCanvasEntityBinding as Binding,
     SceneStatic, SceneTag, TransientSceneEntity, UiCanvas, UiDragSource, UiImage, UiInputField, UiText};
 use me_script::{ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};

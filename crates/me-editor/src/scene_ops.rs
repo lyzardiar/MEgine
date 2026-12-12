@@ -650,10 +650,19 @@ impl EditorState {
     }
 
     pub fn copy_hierarchy_path(&mut self, app: &App) {
+        self.copy_hierarchy_path_with(app, crate::inspector_panel::script_console::copy_clipboard);
+    }
+
+    fn copy_hierarchy_path_with(&mut self, app: &App, write: impl FnOnce(&str) -> bool) {
         if self.block_single_entity_action() { return; }
         let Some(mut cur) = self.selected else { return };
         let mut parts = Vec::new();
-        for _ in 0..32 {
+        let mut visited = std::collections::HashSet::new();
+        loop {
+            if !visited.insert(cur) || app.world.get_entity(cur).is_err() {
+                self.log("WARN", "Cannot copy a hierarchy path with a cycle or missing object");
+                return;
+            }
             let n = app.world.get::<SceneName>(cur).map(|s| s.0.clone()).unwrap_or_else(|| format!("Entity#{}", cur.index()));
             parts.push(n);
             match app.world.get::<ParentEntity>(cur) {
@@ -663,8 +672,12 @@ impl EditorState {
         }
         parts.reverse();
         let path = parts.join("/");
-        self.clipboard_text = path.clone();
+        if path.contains('\0') || !write(&path) {
+            self.log("WARN", "Could not copy hierarchy path to the system clipboard");
+            return;
+        }
         self.log("INFO", format!("Copied Hierarchy path: {path}"));
+        self.clipboard_text = path;
     }
 
     pub fn save_selected_as_prefab(&mut self, app: &mut App) {
