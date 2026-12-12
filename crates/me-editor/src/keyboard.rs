@@ -299,7 +299,8 @@ impl EditorInputController {
             if self.cancel_joint_drag_for_history(code.unwrap(), state, app) { return; }
             if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; }
             self.cancel_canvas_field_drag(state, app);
-            self.cancel_scene_handles(state, app);
+            // Ctrl+S serializes committed bounds while the polygon drag stays in the draft.
+            self.cancel_scene_handles(state, app, code == Some(KeyCode::KeyS));
         }
         if pressed && !ctrl && !alt && !self.modifiers.super_key() && let Some(code) = code
             && crate::inspector_standard_control_actions::scrollbar_picker_key(code, state, app) { return; }
@@ -649,7 +650,7 @@ impl EditorInputController {
         if state.open_menu == OpenMenu::None && crate::timeline_2d_actions::events::escape(state) { return true; }
         if self.dismiss_canvas_authoring_escape(state, app) { return true; }
         if state.sprite_normal_preview.drag.take().is_some() { return true; }
-        if self.cancel_scene_handles(state, app) { return true; }
+        if self.cancel_scene_handles(state, app, false) { return true; }
         if crate::tile_palette::escape(state) { return true; }
         if crate::inspector_panel::script_input::cancel(state, app) { return true; }
         if state.focused_input == FocusedInput::FrameDebugGraphSearch { return frame_debugger_graph::search_key(Some(KeyCode::Escape), state); }

@@ -16,10 +16,10 @@ pub(crate) fn cancel_sprite_shape(state: &mut EditorState, app: &mut App) -> boo
     crate::inspector_2d::inspector_sprite_shape_2d::actions::cancel_preview(state, app) || shape::finish(state, app, false)
 }
 
-pub(crate) fn cancel_authoring(state: &mut EditorState, app: &mut App) -> bool {
+pub(crate) fn cancel_authoring(state: &mut EditorState, app: &mut App, preserve_polygon_drag: bool) -> bool {
     state.camera_follow.drop_hover = false;
     let scene = camera::finish(state, app, false);
-    let polygon = bounds::finish_drag(state, false);
+    let polygon = !preserve_polygon_drag && bounds::finish_drag(state, false);
     fields::finish_number(state, app, false) | cancel_sprite_shape(state, app) | scene | polygon
 }
 
@@ -130,8 +130,8 @@ impl EditorInputController {
         handled
     }
 
-    pub(crate) fn cancel_scene_handles(&mut self, state: &mut EditorState, app: &mut App) -> bool {
-        let authoring = cancel_authoring(state, app);
+    pub(crate) fn cancel_scene_handles(&mut self, state: &mut EditorState, app: &mut App, preserve_polygon_drag: bool) -> bool {
+        let authoring = cancel_authoring(state, app, preserve_polygon_drag);
         let lighting = lighting::finish(state, app, false);
         if authoring || lighting { self.active_drag = None; }
         authoring || lighting
