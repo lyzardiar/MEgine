@@ -158,3 +158,66 @@ fn sprite_guard_rechecks_after_serialization_before_publishing() {
     assert!(result.unwrap_err().contains("changed on disk"));
     assert_eq!(fs::read(&sidecar).unwrap(), b"next");
 }
+
+#[test]
+fn sprite_importer_controls_share_history_and_preserve_redo_on_noop() {
+    use super::{commit_field, handle_command, normal_map};
+    use me_asset::{SpriteFilterMode, SpriteMode};
+
+    let (_stage, mut state) = fixture();
+    let mut app = crate::build_editor_app(true);
+    let source = state.assets_root.join("Sprite.png");
+    let normal = state.assets_root.join("Normal.png");
+    for path in [&source, &normal] {
+        image::RgbaImage::new(8, 8).save(path).unwrap();
+    }
+    state.selected_asset = Some(source.clone());
+    state.native_sprite_preview.enabled = false;
+    assert!(normal_map::bind(&mut state, &source, &normal));
+    assert!(normal_map::history(&mut state, false));
+    let initial = state.sprite_import.as_ref().unwrap().settings.clone();
+    let (same_filter, other_filter, expected_filter) = match initial.filter_mode {
+        SpriteFilterMode::Linear => ("SpriteImportPick_SpriteFilterPickBtn_0", "SpriteImportPick_SpriteFilterPickBtn_1", SpriteFilterMode::Nearest),
+        SpriteFilterMode::Nearest => ("SpriteImportPick_SpriteFilterPickBtn_1", "SpriteImportPick_SpriteFilterPickBtn_0", SpriteFilterMode::Linear),
+    };
+    assert!(handle_command(same_filter, &mut state, &mut app));
+    assert_eq!(state.sprite_import.as_ref().unwrap().redo.len(), 1);
+    assert!(handle_command(other_filter, &mut state, &mut app));
+    assert!(state.sprite_import.as_ref().unwrap().redo.is_empty());
+    assert!(normal_map::history(&mut state, true));
+    let edit = state.sprite_import.as_ref().unwrap();
+    assert_eq!(edit.settings.filter_mode, expected_filter);
+    assert!(edit.settings.normal_map_guid.is_none());
+
+    for action in [
+        "SpriteImportPick_SpriteModePickBtn_1",
+        "SpriteImportPick_SpritePivotPickBtn_8",
+        "SpriteSrgbToggle",
+        "SpriteImportPick_SpriteTexTypePickBtn_2",
+    ] {
+        assert!(handle_command(action, &mut state, &mut app));
+    }
+    for (field, value) in [("ImportPpu", "77"), ("ImportPivotX", "0.3"), ("ImportPivotY", "0.4")] {
+        state.numeric_draft = value.into();
+        assert!(commit_field(&mut state, field));
+        let count = state.sprite_import.as_ref().unwrap().undo.len();
+        assert!(commit_field(&mut state, field));
+        assert_eq!(state.sprite_import.as_ref().unwrap().undo.len(), count);
+    }
+    let edit = state.sprite_import.as_ref().unwrap();
+    assert_eq!(edit.importer, ImporterKind::TextureNormal);
+    assert_eq!(edit.settings.mode, SpriteMode::Multiple);
+    assert_eq!(edit.settings.pivot, [0.3, 0.4]);
+    assert_eq!(edit.settings.srgb, !initial.srgb);
+    assert_eq!(edit.settings.pixels_per_unit, 77.0);
+    assert_eq!(edit.undo.len(), 8);
+    let expected = edit.settings.clone();
+    for _ in 0..8 { assert!(normal_map::history(&mut state, false)); }
+    let edit = state.sprite_import.as_ref().unwrap();
+    assert_eq!(edit.settings, initial);
+    assert_eq!(edit.importer, ImporterKind::Sprite);
+    for _ in 0..8 { assert!(normal_map::history(&mut state, true)); }
+    let edit = state.sprite_import.as_ref().unwrap();
+    assert_eq!(edit.settings, expected);
+    assert_eq!(edit.importer, ImporterKind::TextureNormal);
+}

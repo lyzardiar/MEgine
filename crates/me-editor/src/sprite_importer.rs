@@ -41,8 +41,8 @@ pub(crate) struct SpriteImportDraft {
     pub(crate) create_rect: bool,
     pub(crate) error: Option<String>,
     pub(crate) confirm_removed: bool,
-    pub(crate) undo: Vec<SpriteImportSettings>,
-    pub(crate) redo: Vec<SpriteImportSettings>,
+    pub(crate) undo: Vec<(ImporterKind, SpriteImportSettings)>,
+    pub(crate) redo: Vec<(ImporterKind, SpriteImportSettings)>,
     applied: SpriteImportSettings,
     applied_importer: ImporterKind,
     original: Result<ImportSnapshot, String>,
@@ -124,9 +124,12 @@ impl SpriteImportDraft {
 
     pub(crate) fn step_history(&mut self, redo: bool) {
         let (from, to) = if redo { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
-        if let Some(mut previous) = from.pop() {
+        if let Some((previous_importer, mut previous)) = from.pop() {
             previous.next_slice_id = previous.next_slice_id.max(self.settings.next_slice_id);
-            to.push(std::mem::replace(&mut self.settings, previous));
+            to.push((
+                std::mem::replace(&mut self.importer, previous_importer),
+                std::mem::replace(&mut self.settings, previous),
+            ));
             self.clear_removed_fields();
             if !self.settings.slices.iter().any(|slice| slice.id == self.selected_slice) { self.selected_slice = self.settings.slices.first().map_or(0, |slice| slice.id); }
             self.confirm_removed = false;
@@ -134,8 +137,15 @@ impl SpriteImportDraft {
         }
     }
 
+    fn set_field<T: PartialEq>(&mut self, field: fn(&mut Self) -> &mut T, value: T) {
+        if *field(self) != value {
+            self.checkpoint();
+            *field(self) = value;
+        }
+    }
+
     pub(crate) fn checkpoint(&mut self) {
-        self.undo.push(self.settings.clone());
+        self.undo.push((self.importer, self.settings.clone()));
         self.redo.clear();
         self.error = None;
         self.confirm_removed = false;
@@ -309,15 +319,23 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     let Some(draft) = draft_mut(state, &path) else { return true };
     match choice {
         Some(("SpriteTexTypePickBtn", index)) => {
-            draft.importer = [ImporterKind::Sprite, ImporterKind::TextureColor, ImporterKind::TextureNormal][index.min(2)];
+            let importer = [ImporterKind::Sprite, ImporterKind::TextureColor, ImporterKind::TextureNormal][index.min(2)];
+            draft.set_field(|draft| &mut draft.importer, importer);
         }
-        Some(("SpriteFilterPickBtn", index)) => { draft.settings.filter_mode = if index == 1 { SpriteFilterMode::Nearest } else { SpriteFilterMode::Linear }; }
+        Some(("SpriteFilterPickBtn", index)) => {
+            let filter = if index == 1 { SpriteFilterMode::Nearest } else { SpriteFilterMode::Linear };
+            draft.set_field(|draft| &mut draft.settings.filter_mode, filter);
+        }
         Some(("SpritePivotPickBtn", index)) => {
-            draft.settings.pivot = pivot(index.min(8));
+            draft.set_field(|draft| &mut draft.settings.pivot, pivot(index.min(8)));
             for field in ["ImportPivotX", "ImportPivotY"] { draft.field_result(field, "", None); }
         }
-        Some(("SpriteModePickBtn", index)) => { draft.settings.mode = if index == 1 { SpriteMode::Multiple } else { SpriteMode::Single }; }
-        _ => draft.settings.srgb = !draft.settings.srgb,
+        Some(("SpriteModePickBtn", index)) => {
+            let mode = if index == 1 { SpriteMode::Multiple } else { SpriteMode::Single };
+            draft.set_field(|draft| &mut draft.settings.mode, mode);
+        }
+        None => draft.set_field(|draft| &mut draft.settings.srgb, !draft.settings.srgb),
+        _ => return false,
     }
     true
 }
@@ -353,9 +371,9 @@ pub(crate) fn commit_field(state: &mut EditorState, field: &str) -> bool {
     match value {
         Ok(value) => {
             match field {
-                "ImportPpu" => draft.settings.pixels_per_unit = value,
-                "ImportPivotX" => draft.settings.pivot[0] = value,
-                _ => draft.settings.pivot[1] = value,
+                "ImportPpu" => draft.set_field(|draft| &mut draft.settings.pixels_per_unit, value),
+                "ImportPivotX" => draft.set_field(|draft| &mut draft.settings.pivot[0], value),
+                _ => draft.set_field(|draft| &mut draft.settings.pivot[1], value),
             }
             draft.field_result(field, &raw, None);
         }

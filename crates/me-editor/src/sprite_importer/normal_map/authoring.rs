@@ -105,9 +105,12 @@ pub(crate) fn drop_texture(state: &mut EditorState, path: &Path) {
 
 pub(crate) fn history(state: &mut EditorState, redo: bool) -> bool {
     if state.is_playing || state.focused_input != FocusedInput::None { return false; }
-    let Some(path) = selected(state).filter(|path| super::super::is_sprite(state, path)) else { return false; };
-    if let Some(draft) = state.sprite_import.as_mut().filter(|draft| draft.path() == path) { draft.step_history(redo); }
-    true
+    let Some(path) = selected(state) else { return false; };
+    if let Some(draft) = state.sprite_import.as_mut().filter(|draft| draft.path() == path) {
+        draft.step_history(redo);
+        return true;
+    }
+    super::super::is_sprite(state, &path)
 }
 
 pub(crate) fn canonicalize(state: &EditorState, albedo: &Path, settings: &mut SpriteImportSettings) {
