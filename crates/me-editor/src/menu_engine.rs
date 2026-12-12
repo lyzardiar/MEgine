@@ -116,7 +116,7 @@ pub fn menu_popover(
         w.min((available - 8.0).max(1.0))
     } else if let Some(body) = body {
         w.min((body.width - 8.0).max(1.0))
-    } else if crate::rule_tile_variant::picker_open(state) || crate::inspector_anim2d::blend::picker_open(state) || crate::inspector_event_trigger::picker_open(state) { w.min((win[0] - 12.0).max(1.0)) } else { w };
+    } else if crate::inspector_raw_image::texture_picker::active(state) || crate::rule_tile_variant::picker_open(state) || crate::inspector_anim2d::blend::picker_open(state) || crate::inspector_event_trigger::picker_open(state) { w.min((win[0] - 12.0).max(1.0)) } else { w };
     let x = if let Some(body) = body { anchor[0].clamp(body.x + 4.0, (body.x + body.width - w - 4.0).max(body.x + 4.0)) }
         else { anchor[0].min((win[0] - w - 6.0).max(4.0)).max(4.0) };
     let h = if let Some(body) = body {

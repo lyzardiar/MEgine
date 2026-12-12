@@ -108,6 +108,10 @@ pub fn attach_active_popover(
                 return crate::inspector_2d::sprite_browser::attach(tree, root, state, [win_w, win_h]);
             }
             let picker = state.canvas_picker.as_deref().unwrap_or("");
+            if crate::inspector_raw_image::texture_picker::active(state) {
+                crate::inspector_raw_image::texture_picker::size(state, [win_w, win_h]);
+                if find_rect(tree, picker).is_none() { return; }
+            }
             if crate::inspector_anim2d::blend::picker_open(state) { crate::inspector_anim2d::blend::size_picker(state, win_h); }
             if picker == crate::canvas_layout_actions::aspect::PICK && !crate::canvas_layout_actions::aspect::mode_in_view(state) { return; }
             if picker == crate::inspector_2d::text_overflow::PICK && !crate::inspector_2d::text_overflow::in_view(state) { return; }
@@ -525,7 +529,7 @@ pub fn attach_active_popover(
     } else { (entries, None) };
     menu_popover(tree, state, root, [r.x, r.y, r.width, r.height], [win_w, win_h], entries, search_focus.as_deref());
     crate::inspector_actions::components::mark_popup(tree, root, state);
-    if let Some(marker) = hierarchy_marker(state).or_else(|| crate::component_search::popup_marker(state)) {
+    if let Some(marker) = hierarchy_marker(state).or_else(|| crate::component_search::popup_marker(state)).or_else(|| crate::inspector_raw_image::texture_picker::marker(state)) {
         let id = tree.spawn(marker, me_ui::WidgetKind::Panel, me_ui::UiStyle {
             absolute_pos: Some([0.0; 2]), width: Some(0.0), height: Some(0.0),
             hit_test_transparent: true, ..Default::default()

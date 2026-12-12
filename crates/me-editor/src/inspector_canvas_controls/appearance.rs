@@ -104,8 +104,9 @@ pub(super) fn constraint_column(tree: &mut UiTree, row: UiNodeId, label: &str, w
 }
 
 pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state: &EditorState, [w, h]: [f32; 2]) -> bool {
-    if state.open_menu != OpenMenu::None { return false; }
     let id = state.hovered.as_str();
+    let texture_choice = crate::inspector_raw_image::texture_picker::choice_tip(state, id).is_some();
+    if state.open_menu != OpenMenu::None && !texture_choice { return false; }
     let control_tip = |id| crate::inspector_raw_image::texture_tip(app, state, id)
         .or_else(|| crate::inspector_event_trigger::hover_tip(&app.world, state, id).map(|tip| (id, tip)))
         .or_else(|| crate::inspector_2d::sprite_reference_tip(app, state, id).map(|tip| (id, tip)))
@@ -151,10 +152,10 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
     };
     let trigger = state.canvas_nav.drop_slot.filter(|_| state.hier_drag_entity.is_some()).unwrap_or(id);
     let anchor = trigger.starts_with("EntityRow_").then(|| crate::workspace::find_rect(tree, &format!("{trigger}::UiMaskBadge"))).flatten();
-    let Some(anchor) = anchor.or_else(|| crate::workspace::find_rect(tree, trigger)) else { return false; };
-    let raw_image_tip = crate::inspector_raw_image::tab_control(trigger);
+    let Some(anchor) = anchor.or_else(|| crate::workspace::find_rect(tree, if texture_choice { "RawImageTexturePick" } else { trigger })) else { return false; };
+    let raw_image_tip = texture_choice || crate::inspector_raw_image::tab_control(trigger);
     let inspector_tip = trigger == "SpriteAssetPickBtn" || crate::inspector_event_trigger::is_control(trigger) || raw_image_tip || crate::inspector_2d::adaptive::tooltip(trigger).is_some();
-    let inspector = inspector_tip.then(|| crate::workspace::find_rect(tree, "InspectorBody")).flatten();
+    let inspector = (inspector_tip && !texture_choice).then(|| crate::workspace::find_rect(tree, "InspectorBody")).flatten();
     if inspector.is_some_and(|body| anchor.y + anchor.height <= body.y || anchor.y >= body.y + body.height) { return false; }
     let sidebar = inspector.and_then(|body| {
         let left = body.x - 8.0;

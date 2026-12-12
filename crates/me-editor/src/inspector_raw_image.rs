@@ -7,6 +7,8 @@ use me_ui::{FontKind, UiNodeId, UiTree, icons::lucide as ic};
 use crate::theme_ext::pk;
 use std::path::Path;
 
+pub(crate) mod texture_picker;
+
 pub(crate) const FOLD: &str = "Fold_UiRawImage";
 const PICK: &str = "RawImageTexturePick";
 const LOCATE: &str = "RawImageTextureLocate";
@@ -67,7 +69,8 @@ pub(crate) fn finish_tint(state: &mut EditorState, app: &mut App, commit: bool) 
 }
 
 pub(crate) fn keep_menu(state: &EditorState, name: &str) -> bool {
-    (state.open_menu == OpenMenu::ColorPicker && state.raw_image_tint_draft.is_some()
+    name.starts_with(texture_picker::PREFIX) || name == texture_picker::NONE
+        || (state.open_menu == OpenMenu::ColorPicker && state.raw_image_tint_draft.is_some()
         && (matches!(name, TINT | APPLY_TINT | CANCEL_TINT) || name.starts_with("ColorSwatch_")))
         || (state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(PICK)
             && matches!(name, "CanvasPickerNext" | "CanvasPickerPrevious"))
@@ -156,6 +159,7 @@ fn texture_reference(texture: &RawImageTexture) -> String {
 }
 
 pub(crate) fn texture_tip<'a>(app: &App, state: &EditorState, id: &'a str) -> Option<(&'a str, String)> {
+    if id.starts_with(texture_picker::PREFIX) { return texture_picker::choice_tip(state, id); }
     let anchor = id.split("::").next().filter(|&name| name == PICK)?;
     let raw = app.world.get::<UiRawImage>(state.inspected_entity()?)?;
     let tip = if raw.texture.is_empty() { "Select Texture".into() } else { texture_reference(&raw.texture) };
@@ -199,24 +203,7 @@ pub(crate) fn cancel(state: &mut EditorState) -> bool {
 }
 
 pub(crate) fn picker(state: &EditorState, picker: &str) -> Option<Vec<crate::menu_engine::MenuEntry>> {
-    use crate::menu_engine::item;
-    if picker != PICK { return None; }
-    let mut entries = vec![item("RawImageTextureClear", None, "None", "")];
-    if let Ok(index) = ColorTextureIndex::scan(&state.project_root) {
-        let choices: Vec<_> = index.iter().filter_map(|source| {
-            let index = state.asset_index.iter().position(|asset| asset.path == source.path)?;
-            Some((index, source))
-        }).collect();
-        const PAGE: usize = 16;
-        let page = state.canvas_picker_page.min(choices.len().saturating_sub(1) / PAGE);
-        for (position, (index, source)) in choices.into_iter().skip(page * PAGE).take(PAGE + 1).enumerate() {
-            if position == PAGE { entries.push(item("CanvasPickerNext", None, "Next", "")); break; }
-            let name = source.path.file_name().unwrap_or_default().to_string_lossy();
-            entries.push(item(format!("RawImageTextureChoice_{index}"), None, name.as_ref(), &source.relative));
-        }
-        if page > 0 { entries.push(item("CanvasPickerPrevious", None, "Previous", "")); }
-    }
-    Some(entries)
+    (picker == PICK).then(|| texture_picker::entries(state))
 }
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, entity: Entity) -> bool {
@@ -233,18 +220,12 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, entity
         state.canvas_replace_draft = true;
         return true;
     }
-    if let Some(index) = name.strip_prefix("RawImageTextureChoice_").and_then(|index| index.parse::<usize>().ok()) {
-        if let Some(asset) = state.asset_index.get(index) { bind(state, app, entity, &asset.path.clone()); }
-        state.close_menus();
-        return true;
-    }
+    if texture_picker::choose(name, state, app) { return true; }
     if !matches!(name, PICK | LOCATE | CLEAR | RESET | RAYCAST) { return false; }
     if !editable(state, entity) { return true; }
     match name {
         PICK => {
-            state.canvas_picker = Some(PICK.into());
-            state.canvas_picker_page = 0;
-            state.open_menu = OpenMenu::CanvasPicker;
+            if app.world.get::<UiRawImage>(entity).is_some() { texture_picker::open(state, entity); }
         }
         LOCATE => {
             if let Some(raw) = app.world.get::<UiRawImage>(entity)
@@ -271,9 +252,14 @@ pub(crate) fn drop_asset(state: &mut EditorState, app: &mut App, hit: &str, path
 }
 
 fn bind(state: &mut EditorState, app: &mut App, entity: Entity, path: &Path) {
+    let relative = state.rel_path(path);
+    bind_reference(state, app, entity, None, &relative);
+}
+
+fn bind_reference(state: &mut EditorState, app: &mut App, entity: Entity, guid: Option<me_base::AssetGuid>, path: &str) {
     if !editable(state, entity) { return; }
     let result = ColorTextureIndex::scan(&state.project_root).and_then(|index| {
-        let source = index.resolve(None, &state.rel_path(path))?;
+        let source = index.resolve(guid, path)?;
         source.validate_decode()?;
         Ok(RawImageTexture { guid: Some(source.meta.guid), path: source.relative.clone() })
     });

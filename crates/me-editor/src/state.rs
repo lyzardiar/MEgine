@@ -113,6 +113,7 @@ pub struct EditorState {
     pub(crate) prefab_ui: crate::inspector_panel::prefab::PrefabUi,
     pub(crate) nested_prefab_asset: crate::inspector_panel::nested_asset::AssetWorkspace,
     pub(crate) prefab_drag: Option<crate::prefab_input::PrefabDrag>,
+    pub(crate) raw_image_picker: Option<crate::inspector_raw_image::texture_picker::Picker>,
     pub(crate) raw_image_draft: Option<crate::inspector_raw_image::Draft>,
     pub(crate) raw_image_tint_draft: Option<(me_ecs::Entity, [f32; 4])>,
     pub(crate) canvas_tab_order: RefCell<(UiRect, Vec<(String, UiRect)>)>,
@@ -487,6 +488,7 @@ impl EditorState {
             prefab_ui: Default::default(),
             nested_prefab_asset: Default::default(),
             prefab_drag: None,
+            raw_image_picker: None,
             raw_image_draft: None,
             raw_image_tint_draft: None,
             canvas_tab_order: RefCell::default(),
@@ -879,6 +881,7 @@ impl EditorState {
         self.restore_probe.get_mut().take();
         self.clear_scene_context();
         self.sprite_browser = Default::default();
+        self.raw_image_picker = None;
         self.color_wheel.reset_interaction();
         if self.raw_image_tint_draft.take().is_some() { self.color_target = None; }
         crate::inspector_standard_control_actions::close_scrollbar_picker(self);

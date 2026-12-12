@@ -441,6 +441,7 @@ impl EditorInputController {
         if button == MouseButton::Left && (btn_state.is_pressed() || matches!(state.open_menu, OpenMenu::Component | OpenMenu::AddComponent))
             && crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1],
                 &["ActivePopoverMenu", "ActiveSubPopoverMenu", "ActiveNestedPopoverMenu"]).is_some() {
+            if crate::inspector_raw_image::texture_picker::stale_tree(state, tree) { return; }
             let marker = tree.iter().find_map(|(_, node)| node.name.starts_with("ComponentTarget::").then_some(node.name.as_str()));
             if marker != crate::component_search::popup_marker(state).as_deref() { return; }
             if marker.is_some() {
