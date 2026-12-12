@@ -64,6 +64,7 @@ pub(crate) fn inspect(state: &mut EditorState, app: &mut App, path: &Path) {
     state.audio.draft = if is_audio(path) {
         host(app).map(|host| {
             let result = if state.is_playing { host.asset(app, &state.project_root, path) } else { host.inspect_asset(app, &state.project_root, path) };
+            state.audio.inspection.published = Some(super::inspection::Revision::read(path));
             AudioImportDraft::new(path, result)
         })
     } else { None };
@@ -117,6 +118,7 @@ fn reimport(state: &mut EditorState, app: &mut App, path: &Path, retain_draft: b
     if super::inspection::request_reimport(state, app, path, retain_draft) { return true; }
     match host.import(app, &state.project_root, path, None) {
         Ok(asset) => {
+            state.audio.inspection.published = Some(super::inspection::Revision::read(path));
             state.audio.draft = Some(AudioImportDraft::new(path, Ok(asset)));
             super::input::index_project(state, app);
             true
@@ -138,18 +140,21 @@ fn apply(state: &mut EditorState, app: &mut App) -> bool {
     if draft.loading { return false; }
     if state.is_playing { return false; }
     if !draft.dirty() { return true; }
-    if draft.dirty() && !super::inspection::safe_to_apply(state, &draft.path) {
+    if state.audio.inspection.published.is_none() || !super::inspection::safe_to_apply(state, &draft.path) {
         state.audio.draft.as_mut().unwrap().error = Some("Audio source or sidecar changed. Revert these edits to load the current file.".into());
         return false;
     }
     let path = draft.path.clone();
-    let settings = draft.settings;
+    let Some(settings) = draft.settings else { return false; };
     invalidate_preview(state, app);
-    match host.import(app, &state.project_root, &path, settings) {
+    let Some(expected) = &state.audio.inspection.published else { return false; };
+    match host.import_draft(app, &state.project_root, &path, settings, expected) {
         Ok(asset) => {
             state.audio.draft = Some(AudioImportDraft::new(&path, Ok(asset)));
             super::input::index_project(state, app);
-            super::inspection::request(state, app, &path);
+            if !super::inspection::request(state, app, &path) {
+                state.audio.inspection.published = Some(super::inspection::Revision::read(&path));
+            }
             true
         }
         Err(error) => {
@@ -252,8 +257,14 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, mut rend
         "AudioImportApplyBtn" => { apply(state, app); }
         "AudioImportReimportBtn" => if let Owner::Asset(path) = owner { request_reimport(state, app, &path); },
         "AudioImportRevertBtn" => {
-            let draft = state.audio.draft.as_mut().unwrap();
-            *draft = AudioImportDraft::new(&draft.path, draft.asset.clone());
+            if !super::inspection::safe_to_apply(state, &draft.path) {
+                let path = draft.path.clone();
+                state.audio.draft = None;
+                inspect(state, app, &path);
+            } else {
+                let draft = state.audio.draft.as_mut().unwrap();
+                *draft = AudioImportDraft::new(&draft.path, draft.asset.clone());
+            }
         }
         "AudioImportLoadTypePickBtn" if draft.settings.is_some() => state.open_menu = OpenMenu::AudioLoadTypePick,
         "AudioAssetPreviewPlayPauseBtn" if draft.settings.is_some() => toggle_transport(state, app, owner),

@@ -101,6 +101,21 @@ pub(crate) fn publish_locator(cache: &Path, guid: AssetGuid, key: CookKey) -> Re
     crate::file::atomic_write(&root.join(relative), &key.0)
 }
 
+/// Drop the mutable GUID lookup after a rejected import. Keep content-addressed
+/// payloads and packaged streams intact, including files shared by other readers.
+pub fn invalidate_audio_backing(project: &Path, guid: AssetGuid) -> Result<(), AssetError> {
+    if guid.is_zero() { return Err(AssetError::NotFound("zero audio GUID".into())); }
+    let root = project.canonicalize()?;
+    if let Some(path) = regular(&root, &Path::new(CACHE_DIR).join(locator_path(guid)))? {
+        match fs::remove_file(path) {
+            Ok(()) => (),
+            Err(err) if err.kind() == io::ErrorKind::NotFound => (),
+            Err(err) => return Err(err.into()),
+        }
+    }
+    Ok(())
+}
+
 fn locator_path(guid: AssetGuid) -> PathBuf { Path::new(LOCATORS).join(format!("{guid}.key")) }
 
 fn read_key(path: &Path) -> Result<CookKey, AssetError> {
@@ -143,7 +158,7 @@ mod tests {
 
     #[test]
     fn invalidating_audio_backing_removes_only_the_locator() {
-        let project = tempfile::tempdir().unwrap();
+        let project = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
         let cache = project.path().join(CACHE_DIR);
         fs::create_dir_all(&cache).unwrap();
         let guid = AssetGuid::from_hash(b"audio cache identity");
@@ -155,6 +170,7 @@ mod tests {
         fs::write(&payload, b"immutable cooked payload").unwrap();
         let locator = cache.join(locator_path(guid));
 
+        invalidate_audio_backing(project.path(), guid).unwrap();
         invalidate_audio_backing(project.path(), guid).unwrap();
 
         assert!(!locator.exists());

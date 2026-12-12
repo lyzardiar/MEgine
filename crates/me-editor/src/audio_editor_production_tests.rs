@@ -107,7 +107,16 @@ fn audio_editor_production_import_reject_apply_and_exclusive_preview() {
 
 #[test]
 fn audio_import_apply_keeps_draft_and_external_sidecar_after_inspector_conflict() {
+    check_external_audio_edit(false);
+    check_external_audio_edit(true);
+}
+
+fn check_external_audio_edit(native: bool) {
     let (project, mut state, mut app, _) = setup();
+    if native {
+        production::install(&mut app, false);
+        input::index_project(&mut state, &mut app);
+    }
     state.focus_panel = FocusPanel::Project;
     let clip = project.0.join("assets/conflict.wav");
     wav(&clip, 24_000);
@@ -128,6 +137,12 @@ fn audio_import_apply_keeps_draft_and_external_sidecar_after_inspector_conflict(
     assert!(draft.error.as_deref().is_some_and(|message| message.contains("changed")));
     assert_eq!(fs::read(&sidecar).unwrap(), external_bytes);
     assert_eq!(me_asset::AssetMeta::read(&clip, "assets/conflict.wav", me_asset::ImporterKind::Audio).unwrap().guid, external.guid);
+    action("AudioImportRevertBtn", &mut state, &mut app);
+    finish_native_inspection(&mut state, &mut app);
+    let loaded = state.audio.draft.as_ref().unwrap();
+    assert!(!loaded.dirty());
+    assert_eq!(loaded.asset.as_ref().unwrap().guid, external.guid);
+    assert_eq!(fs::read(&sidecar).unwrap(), external_bytes);
 }
 
 #[test]

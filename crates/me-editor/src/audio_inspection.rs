@@ -75,7 +75,7 @@ fn sidecar_stamp(path: &Path) -> SidecarStamp {
 }
 
 #[derive(PartialEq, Eq, Debug)]
-pub(super) struct Revision { source: Option<Stamp>, sidecar: SidecarStamp }
+pub(crate) struct Revision { source: Option<Stamp>, sidecar: SidecarStamp }
 
 impl Revision {
     pub(super) fn read(path: &Path) -> Self {
@@ -104,7 +104,7 @@ pub(crate) struct Loader {
     selected: Option<Selection>,
     pending: Option<Request>,
     active: Option<Job>,
-    published: Option<Revision>,
+    pub(super) published: Option<Revision>,
     retain_draft: bool,
     next_check: Option<Instant>,
 }
@@ -291,7 +291,7 @@ mod tests {
 
     #[test]
     fn inspector_revision_hash_detects_sidecar_rewrite_and_allows_first_creation() {
-        let temp = tempfile::tempdir().unwrap();
+        let temp = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
         let path = temp.path().join("clip.wav");
         fs::write(&path, b"audio source").unwrap();
         let missing = Revision::read(&path);

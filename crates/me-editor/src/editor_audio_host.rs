@@ -225,7 +225,11 @@ impl AudioHost for EditorAudioHost {
     }
 
     fn import(&self, app: &mut App, root: &Path, path: &Path, settings: Option<ImportSettings>) -> Result<AssetInfo, ImportError> {
-        assets::import(app, root, path, settings)
+        assets::import(app, root, path, settings, None)
+    }
+
+    fn import_draft(&self, app: &mut App, root: &Path, path: &Path, settings: ImportSettings, expected: &super::inspection::Revision) -> Result<AssetInfo, ImportError> {
+        assets::import(app, root, path, Some(settings), Some(expected))
     }
 
     fn source(&self, app: &App, entity: Entity) -> Option<Source> { app.world.get::<AudioSource>(entity).map(project_source) }

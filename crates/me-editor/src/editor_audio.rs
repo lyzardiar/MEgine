@@ -146,6 +146,9 @@ pub(crate) trait AudioHost {
         self.audio_assets(app, root).into_iter().find_map(|(path, key)| (guid == key).then_some(path))
     }
     fn import(&self, app: &mut App, root: &Path, path: &Path, settings: Option<ImportSettings>) -> Result<AssetInfo, ImportError>;
+    fn import_draft(&self, app: &mut App, root: &Path, path: &Path, settings: ImportSettings, _expected: &inspection::Revision) -> Result<AssetInfo, ImportError> {
+        self.import(app, root, path, Some(settings))
+    }
     fn source(&self, app: &App, entity: Entity) -> Option<Source>;
     fn plan(&self, app: &App, label: &str, edit: Mutation) -> Option<TransactionBatch>;
     fn live_source(&self, app: &mut App, entity: Entity, source: Source);

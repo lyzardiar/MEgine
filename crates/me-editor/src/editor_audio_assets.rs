@@ -298,11 +298,14 @@ pub(super) fn inspect(app: &mut App, root: &Path, path: &Path) -> Result<AssetIn
     Ok(info)
 }
 
-pub(super) fn import(app: &mut App, root: &Path, path: &Path, value: Option<ImportSettings>) -> Result<AssetInfo, ImportError> {
+pub(super) fn import(app: &mut App, root: &Path, path: &Path, value: Option<ImportSettings>, expected: Option<&Revision>) -> Result<AssetInfo, ImportError> {
     let relative = relative(root, path).map_err(|message| error(message, false))?;
     let canonical_root = root.canonicalize().map_err(|message| error(message, false))?;
     let path = me_project::contained_file(&canonical_root, Path::new(&relative), "AudioSourceMissing").map_err(|message| error(message, false))?;
     let before_meta_read = Revision::read(&path);
+    if expected.is_some_and(|revision| revision != &before_meta_read) {
+        return Err(error("Audio source or sidecar changed before import. Keep this draft or revert to load the current file.", false));
+    }
     if value.is_some() && !before_meta_read.has_regular_sidecar() {
         return Err(error("Audio sidecar is missing, invalid, or not a regular file. Keep this draft and repair the sidecar before applying.", false));
     }
@@ -401,8 +404,8 @@ mod tests {
     use super::*;
     use std::fs;
 
-    fn fixture() -> (tempfile::TempDir, PathBuf, AssetMeta) {
-        let temp = tempfile::tempdir().unwrap();
+    fn fixture() -> (me_project::StagingDir, PathBuf, AssetMeta) {
+        let temp = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
         let path = temp.path().join("assets/clip.wav");
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(&path, b"source").unwrap();
