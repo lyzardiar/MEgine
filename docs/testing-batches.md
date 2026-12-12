@@ -9,6 +9,8 @@
 
 - `E04`、`E06`、`E05` 对应 `11c6ffa49f..d7481ec8bc`（含首尾）。44 个 Rust 文件通过语法解析，差异检查退出 0。已静查确认窗输入分派与保存失败路径。未编译或运行新增用例，场景切换和退出、音频导入草稿、成对移动及冲突回滚、引用结果定位待测。复核入口为 `scene_leave`、`asset_db::trash::tests` 和 `asset_db::scene_refs::tests`，本地记录见 `tmp/docs-artifacts/editor-audit/E04-06-static.log`。
 
+- `E07`～`E09` 对应 `364005e747..fac3d929ce`（含首尾）。17 个 Rust 文件通过语法解析，差异检查退出 0。未编译，Gizmo 中途切换选择与撤销、Windows 文件编辑和剪贴板、助手只读查询及中文截断待运行。记录见 `tmp/docs-artifacts/editor-audit/E07-09-static.log`。
+
 ## 2026-12-12　v2 专项集成
 
 `hub_32826711` 覆盖 `ba8912b..b794e72`，共 19 个源分支。按变更范围复用批内未受影响的结果。
