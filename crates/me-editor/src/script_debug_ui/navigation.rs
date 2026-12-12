@@ -38,6 +38,12 @@ pub(crate) fn open_source(state: &mut EditorState, location: &SourceLocation) {
     open_source_with(state, location, spawn_code, open_associated, script_console::copy_clipboard);
 }
 
+/// Open plain text without a line jump, shell command string or clipboard side effect.
+pub(crate) fn edit_text_file(path: &Path) -> bool {
+    let path = display_path(path.to_owned());
+    spawn_code(&["--reuse-window".as_ref(), path.as_os_str()]).is_ok() || open_associated(&path)
+}
+
 pub(crate) fn open_source_with(
     state: &mut EditorState, location: &SourceLocation, code: impl FnOnce(&[&std::ffi::OsStr]) -> io::Result<()>,
     fallback: impl FnOnce(&Path) -> bool, copy: impl FnOnce(&str) -> bool,

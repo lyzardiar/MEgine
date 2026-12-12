@@ -3,7 +3,6 @@
 //! `Copy Path`, `Reimport`, `Find References In Scene`, `Save .mat`, and live project texture loading.
 
 use crate::state::{AssetFavorite, AssetTypeFilter, DiskAssetEntry, EditorState, FocusPanel, FocusedInput};
-use me_agent::ContextAttachment;
 use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind, PrefabAssetIndex, SpriteKey, SpriteMode, SpriteSlice};
@@ -16,6 +15,7 @@ use std::cell::Ref;
 use std::path::{Path, PathBuf};
 
 pub(crate) mod trash;
+pub(crate) mod file_actions;
 
 pub(crate) struct ProjectSpriteSource {
     pub index: usize,
@@ -395,13 +395,6 @@ impl EditorState {
         }
     }
 
-    pub fn copy_selected_asset_path(&mut self) {
-        let target = self.selected_asset.as_deref().unwrap_or(&self.current_dir);
-        let rel = self.asset_rel(target);
-        self.clipboard_text = rel.clone();
-        self.log("INFO", format!("Copied asset path: {rel}"));
-    }
-
     pub fn reimport_selected_asset(&mut self) {
         if self.tools.frame_dbg.session.is_some() { self.close_frame_debugger(Some("Render assets reimported")); }
         self.inspected_glb_meta.borrow_mut().take();
@@ -569,17 +562,6 @@ impl EditorState {
         }
     }
 
-    pub fn show_in_explorer(&mut self) {
-        let target = self.selected_asset.clone().unwrap_or_else(|| self.current_dir.clone());
-        #[cfg(target_os = "windows")]
-        {
-            let _ = std::process::Command::new("explorer")
-                .arg(format!("/select,{}", target.display()))
-                .spawn();
-        }
-        self.log("INFO", format!("Revealed in Explorer: {}", self.rel_path(&target)));
-    }
-
     pub fn open_asset(&mut self, path: &Path, app: &mut App, renderer: Option<&mut SceneRenderer>) {
         let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
@@ -717,16 +699,8 @@ impl EditorState {
                 self.open_dock_panel("inspector", "Inspector", &["lighting"]);
                 self.log("INFO", format!("Opened texture '{name}' in Inspector"));
             }
-        } else if matches!(ext.as_str(), "js" | "ts" | "rs" | "wgsl" | "json" | "ron" | "md" | "txt") {
-            let rel = self.rel_path(path);
-            self.agent.sessions.active_mut().attach(ContextAttachment::File { path: rel.clone() });
-            #[cfg(target_os = "windows")]
-            {
-                let _ = std::process::Command::new("cmd")
-                    .args(["/C", "start", "", &path.display().to_string()])
-                    .spawn();
-            }
-            self.log("INFO", format!("Opened '{rel}' in system editor & attached to AI context"));
+        } else if file_actions::is_text(path) {
+            file_actions::edit(self, path, crate::script_debug_ui::edit_text_file);
         } else {
             self.open_dock_panel("inspector", "Inspector", &["lighting"]);
             self.log("INFO", format!("Opened '{name}' in Inspector"));
