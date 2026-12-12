@@ -147,7 +147,12 @@ impl Replay {
         let world = &mut self.editor.app.world;
         let camera = world.resource::<ExtractedScene>().active_camera.ok_or("missing Game camera for offscreen entry")?;
         world.get_mut::<LocalTransform>(camera).ok_or("missing Game camera transform")?.translation[0] += 320.0;
-        self.editor.app.tick_edit_only();
+        // Publish the moved runtime camera without advancing the animation past F60.
+        self.editor.app.tick(0.0);
+        let world = &self.editor.app.world;
+        assert_eq!(world.resource::<Time>().fixed_steps_this_frame, 0);
+        assert_eq!(tile_animation_clock(world).completed_steps, 60);
+        assert_eq!(world.resource::<ExtractedScene>().camera.position.x, 320.0);
         let (image, inside, inside_activity) = self.measured_game(&target, 60)?;
         let [x, y] = center([0, 0]);
         assert_eq!(image.get_pixel(x, y).0, COLORS[3], "newly visible block did not sample the current F60 image");
