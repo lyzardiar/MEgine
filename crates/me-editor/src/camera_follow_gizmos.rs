@@ -49,7 +49,7 @@ pub(crate) fn preview(state: &EditorState, camera: Entity) -> Option<CameraFollo
 }
 
 fn chosen(state: &EditorState, app: &App) -> Option<(Entity, CameraFollow2D)> {
-    if !state.scene_is_2d || !state.show_gizmos || state.tile_brush.mode().is_some() || state.tools.frame_dbg.frozen(0) { return None; }
+    if !state.scene_is_2d || !crate::viewport_scene::gizmo_types::cameras(state) || state.tile_brush.mode().is_some() || state.tools.frame_dbg.frozen(0) { return None; }
     for camera in [state.selected, state.camera_follow.pinned].into_iter().flatten() {
         if state.hidden_entities.contains(&camera.to_bits()) { continue; }
         if let Some(value) = preview(state, camera).or_else(|| app.world.get::<CameraFollow2D>(camera).cloned()) {

@@ -108,7 +108,7 @@ fn handle_at(view: &View, center: Vec3, source: &Source, cursor: Vec2) -> Option
 }
 
 pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, size: [f32; 2]) {
-    if !state.show_gizmos || !matches!(tree.get(parent).map(|node| &node.kind), Some(WidgetKind::ViewportSlot { view_id: 0, .. })) { return; }
+    if !crate::viewport_scene::gizmo_types::audio(state) || !matches!(tree.get(parent).map(|node| &node.kind), Some(WidgetKind::ViewportSlot { view_id: 0, .. })) { return; }
     let view = View::new(state, Vec2::from_array(size));
     let viewport = UiRect { x: 0.0, y: 0.0, width: size[0], height: size[1] };
     let listener = me_scene::resolve_scene_audio_listener(&app.world);

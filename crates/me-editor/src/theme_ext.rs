@@ -266,6 +266,7 @@ pub enum OpenMenu {
     ProjectTypeFilter,
     ProjectFavorites,
     Shading,
+    SceneGizmoTypes,
     GameAspect,
     LocalePreview,
     CanvasPicker,

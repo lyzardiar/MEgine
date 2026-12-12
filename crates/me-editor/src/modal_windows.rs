@@ -263,7 +263,7 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
             tree.add_child(pane, srow);
             checkbox_row(tree, pane, "SnapToggleBtn", "Enable Grid Snap", state.snap_enabled);
             checkbox_row(tree, pane, "ToggleGridBtn", "Show World Grid", state.show_grid);
-            checkbox_row(tree, pane, "ToggleGizmosBtn", "Show 3D Gizmos", state.show_gizmos);
+            checkbox_row(tree, pane, "ToggleGizmosBtn", "Show Scene Gizmos", state.show_gizmos);
         }
         SettingsCategory::Scenes => crate::build_scenes::draw(tree, pane, state),
         SettingsCategory::TagsLayers => {

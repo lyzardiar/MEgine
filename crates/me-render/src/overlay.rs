@@ -34,6 +34,7 @@ struct OverlayUniforms {
 pub struct OverlayDrawDesc {
     pub show_grid: bool,
     pub show_gizmos: bool,
+    pub show_light_guides: bool,
     pub gizmo_mode: GizmoMode,
     pub gizmo_origin: Option<Vec3>,
     pub gizmo_rotation: Quat,
@@ -65,6 +66,7 @@ impl Default for OverlayDrawDesc {
         Self {
             show_grid: true,
             show_gizmos: true,
+            show_light_guides: true,
             gizmo_mode: GizmoMode::Translate,
             gizmo_origin: None,
             gizmo_rotation: Quat::IDENTITY,
@@ -334,6 +336,8 @@ impl EditorOverlayRenderer {
             if let Some(model) = desc.selection_model {
                 emit_aabb_box(&mut lines, model, sel_bounds.0, sel_bounds.1, [1.0, 0.56, 0.15, 0.18]);
             }
+        }
+        if desc.show_gizmos && desc.show_light_guides {
             if let Some((center, range)) = desc.point_light_gizmo {
                 let col = [1.0, 0.85, 0.35, 0.72];
                 let r = range.clamp(0.2, 60.0);
@@ -344,27 +348,25 @@ impl EditorOverlayRenderer {
             if let Some((origin, dir)) = desc.dir_light_gizmo {
                 emit_dir_light_rays(&mut lines, origin, dir);
             }
-            if let Some(o) = desc.gizmo_origin {
-                let s = if desc.gizmo_scale > 0.05 {
-                    desc.gizmo_scale
-                } else {
-                    ((o - desc.camera_pos).length() * 0.16).clamp(0.25, 24.0)
-                };
-                emit_unity_gizmo(
-                    &mut solids,
-                    &mut lines,
-                    desc.gizmo_mode,
-                    (o, desc.gizmo_rotation),
-                    s,
-                    desc.camera_pos,
-                    desc.active_axis,
-                );
-            }
-        }
-
-        if desc.show_gizmos {
             if let Some(spot) = &desc.spot_light_gizmo { emit_spot_light_cone(&mut lines, spot); }
             for spot in spot_lights { emit_spot_light_cone(&mut lines, spot); }
+        }
+        // A supplied transform handle is independent of the auxiliary Scene gizmos.
+        if let Some(o) = desc.gizmo_origin {
+            let s = if desc.gizmo_scale > 0.05 {
+                desc.gizmo_scale
+            } else {
+                ((o - desc.camera_pos).length() * 0.16).clamp(0.25, 24.0)
+            };
+            emit_unity_gizmo(
+                &mut solids,
+                &mut lines,
+                desc.gizmo_mode,
+                (o, desc.gizmo_rotation),
+                s,
+                desc.camera_pos,
+                desc.active_axis,
+            );
         }
         let gizmo_solid_end = solids.len().min(self.max_solid_verts);
         if let Some(reference) = desc.lod_reference { lod_reference::emit(&mut solids, reference); }

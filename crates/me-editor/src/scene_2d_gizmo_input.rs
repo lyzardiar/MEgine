@@ -40,6 +40,7 @@ pub(crate) fn draw_scene_guides(tree: &mut UiTree, vp: UiNodeId, app: &mut App, 
     crate::nav_panel::overlay(tree, app, state, vp, w, h);
     crate::nav_actions::link::overlay::draw(tree, vp, app, state, size);
     if !state.is_playing && state.tile_brush.mode().is_none() { crate::lighting_2d_gizmos::draw(tree, vp, app, state, size); }
+    crate::viewport_scene::gizmo_types::draw(tree, vp, app, state, size);
     crate::scene_skin2d_overlay::draw(tree, vp, app, state, size);
     crate::canvas_nav_gizmos::draw(tree, vp, app, state, UiRect { x: 0.0, y: 0.0, width: w, height: h }, floating_tools);
     crate::polygon_vertices::draw(tree, vp, app, state, size, sensor_outline || state.selected.is_some_and(|entity| composite.suppressed.contains(&entity)));
@@ -175,6 +176,12 @@ impl EditorInputController {
                 Err(reason) => state.status_message = reason.into(),
             }
         } else {
+            if !alt && let Some(entity) = crate::viewport_scene::gizmo_types::pick(app, state, self.cursor_px, rect)
+                .or_else(|| crate::lighting_2d_gizmos::pick_marker(state, app, self.cursor_px, rect))
+            {
+                crate::state::audio::actions::select(state, app, Some(entity), FocusPanel::Scene);
+                return;
+            }
             let mask = crate::scene_sprite_mask_overlay::pick(app, state, self.cursor_px, rect, renderer);
             if !mask.as_ref().is_some_and(|pick| pick.marker) && state.scene_is_2d && crate::sorting_group_gizmos::pick_click(app, state, self.cursor_px, rect, false) { return; }
             let picked = mask.as_ref().filter(|pick| pick.marker).map(|pick| pick.entity)

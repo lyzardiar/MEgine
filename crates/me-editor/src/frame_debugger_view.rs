@@ -84,6 +84,8 @@ pub(crate) fn viewport_overlay(id: u32, scene: &ExtractedScene, size: [u32; 2], 
     mut overlay: ViewportOverlayConfig, game_gizmos: bool, lod: Option<&LodViewPlan>, hud: Option<LodHudContext>) -> Option<(ViewportOverlayConfig, Mat4, bool)> {
     if id != 0 {
         overlay.spot_light_gizmo = None;
+        overlay.show_light_guides = true;
+        overlay.gizmo_origin = None;
         overlay.navmesh_gizmo = None;
         overlay.nav_agent_gizmo = None;
         overlay.camera_frame = None;
@@ -92,7 +94,7 @@ pub(crate) fn viewport_overlay(id: u32, scene: &ExtractedScene, size: [u32; 2], 
     if id == 0 && let Some(plan) = lod && let Some(camera) = plan.frame_camera() {
         overlay.lod_reference = hud.and_then(|hud| plan.selection(hud.group)?.world_sphere).map(|sphere| LodReferenceOverlay { sphere, camera });
     }
-    if id == 0 && !(overlay.show_grid || overlay.show_gizmos || overlay.navmesh_gizmo.is_some() || overlay.nav_agent_gizmo.is_some()
+    if id == 0 && !(overlay.show_grid || overlay.show_gizmos || overlay.gizmo_origin.is_some() || overlay.navmesh_gizmo.is_some() || overlay.nav_agent_gizmo.is_some()
         || !overlay.physics_outlines.is_empty() || overlay.lod_reference.is_some() || overlay.camera_frame.is_some() || overlay.camera_frustum.is_some())
         || id == 2 && !(game_gizmos && scene.active_camera.is_some()) || !matches!(id, 0 | 2) {
         return None;
@@ -129,6 +131,7 @@ impl EditorCompositor {
         let game_gizmos = state.game_show_gizmos;
         let hud = state.selected.map(|group| LodHudContext { group, read_only: state.is_playing || state.is_paused });
         overlay.show_gizmos &= !self.canvas.tile_brush_active;
+        if self.canvas.tile_brush_active { overlay.gizmo_origin = None; }
         let capture = self.update_debugger(scenes, overlay.clone(), state, paint, swapchain_size, lod, hud);
         state.publish_lod_views(lod);
         let replay = state.tools.frame_dbg.preview.as_ref().map(|_| state.tools.frame_dbg.target.id());
@@ -254,6 +257,23 @@ impl EditorCompositor {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scene_gizmo_filters_leave_game_overlay_and_preserve_transform_only_scene() {
+        let scene = ExtractedScene { active_camera: Some(me_ecs::Entity::PLACEHOLDER), ..Default::default() };
+        let desc = ViewportOverlayConfig {
+            show_grid: false, show_gizmos: false, show_light_guides: false,
+            gizmo_origin: Some(me_base::Vec3::ZERO), point_light_gizmo: Some((me_base::Vec3::ZERO, 2.0)),
+            ..Default::default()
+        };
+        let overlay = |id| viewport_overlay(id, &scene, [64, 64], 4096, desc.clone(), true, None, None).unwrap().0;
+        let scene_overlay = overlay(0);
+        assert!(!scene_overlay.show_gizmos && !scene_overlay.show_light_guides);
+        assert!(scene_overlay.gizmo_origin.is_some());
+        let game_overlay = overlay(2);
+        assert!(game_overlay.show_gizmos && game_overlay.show_light_guides && game_overlay.point_light_gizmo.is_some());
+        assert!(game_overlay.gizmo_origin.is_none());
+    }
 
     #[test]
     fn physics_3d_outlines_stay_in_scene_overlay() {

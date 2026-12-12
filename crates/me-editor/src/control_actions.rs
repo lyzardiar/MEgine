@@ -155,6 +155,7 @@ pub fn handle_unity_command(
         }
     }
     if crate::inspector_lod_group::command(name, state, app) { return true; }
+    if crate::viewport_scene::gizmo_types::toggle(state, name) { return true; }
     if crate::external_project_ui::command(name, state, app) { return true; }
     if crate::inspector_image_fill::gradient::command(name, state, app) { return true; }
     if crate::render_texture_actions::command(name, state, app) { return true; }

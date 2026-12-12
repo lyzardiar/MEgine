@@ -8,7 +8,7 @@ use winit::event::{ElementState, MouseButton};
 fn local_point(rect: UiRect, point: [f32; 2]) -> Vec2 { Vec2::new(point[0] - rect.x, point[1] - rect.y) }
 
 fn scene_at(tree: &UiTree, state: &EditorState, point: [f32; 2]) -> Option<UiRect> {
-    if !state.show_gizmos || state.tools.frame_dbg.frozen(0) || !matches!(state.active_modal, ActiveModal::None) { return None; }
+    if !crate::viewport_scene::gizmo_types::audio(state) || state.tools.frame_dbg.frozen(0) || !matches!(state.active_modal, ActiveModal::None) { return None; }
     let rect = find_named_rect(tree, "scene_view")?;
     (rect.contains(point[0], point[1]) && hover_name(tree, point[0], point[1]) == "scene_view").then_some(rect)
 }
@@ -62,7 +62,7 @@ pub(crate) fn motion(state: &mut EditorState, app: &mut App, tree: Option<&UiTre
     state.audio.scene_gizmos.cursor = tree.and_then(|tree| scene_at(tree, state, point)).map(|rect| local_point(rect, point));
     let Some(drag) = state.audio.scene_gizmos.drag.as_ref() else { return false };
     let rect = tree.and_then(|tree| find_named_rect(tree, "scene_view"));
-    if state.is_playing || !state.show_gizmos || state.tools.frame_dbg.frozen(0) || state.selected != Some(drag.entity) || rect.is_none()
+    if state.is_playing || !crate::viewport_scene::gizmo_types::audio(state) || state.tools.frame_dbg.frozen(0) || state.selected != Some(drag.entity) || rect.is_none()
         || app.world.get::<AudioSource>(drag.entity).is_none_or(|source| !source.spatial)
     {
         return finish(state, app, false);

@@ -470,6 +470,7 @@ pub fn attach_active_popover(
             )
         }
         OpenMenu::Shading => ("ShadingBtn", shading_mode_entries(debug)),
+        OpenMenu::SceneGizmoTypes => ("SceneGizmoTypesBtn", crate::viewport_scene::gizmo_types::entries(state)),
         OpenMenu::LocalePreview => ("__ANCHOR__", crate::localization_preview::entries(state)),
         OpenMenu::GameAspect => (
             "GameAspectBtn",

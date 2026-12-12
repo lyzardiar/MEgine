@@ -12,10 +12,11 @@ use me_render::{AuthoritativeScene, DirectionalLight, ExtractedScene, MeshRender
 use me_ui::PaintOutput;
 
 mod camera_guides;
+pub(crate) mod gizmo_types;
 
 pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConfig {
     let sel = state.selected.filter(|e| state.scene_pickable(*e) && app.world.get_entity(*e).is_ok());
-    let gizmo_origin = sel.filter(|&e| !crate::inspector_components::physics_3d::joint_tool::tool_active(state) && !crate::polygon_vertices::is_editing(state, app, e))
+    let gizmo_origin = sel.filter(|&e| gizmo_drag::handles_visible(state, app, e))
         .and_then(|e| gizmo_drag::gizmo_origin_for(state, app, e));
     let gizmo_rotation = sel.map(|e| state.gizmo_basis_rotation(app, e)).unwrap_or(Quat::IDENTITY);
     let selection_model = sel
@@ -55,6 +56,7 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
         nav_agent_gizmo,
         show_grid: state.show_grid && !state.scene_is_2d,
         show_gizmos: state.show_gizmos && !state.rect_tool,
+        show_light_guides: state.scene_gizmo_types.lights_3d,
         gizmo_mode: state.gizmo_mode,
         gizmo_origin,
         gizmo_rotation,

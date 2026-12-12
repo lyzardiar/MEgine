@@ -15,7 +15,7 @@ pub(super) struct Guides {
 }
 
 pub(super) fn build(app: &App, state: &EditorState, selected: Option<Entity>) -> Guides {
-    if !state.show_gizmos { return Guides::default(); }
+    if !super::gizmo_types::cameras(state) { return Guides::default(); }
     let world = &app.world;
     let selected_camera = selected.filter(|&entity| world.get::<Camera3D>(entity).is_some());
     let frame = match selected_camera {

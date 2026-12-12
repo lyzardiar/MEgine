@@ -1012,6 +1012,7 @@ impl EditorInputController {
             "ProjTypeFilterBtn" => Some(OpenMenu::ProjectTypeFilter),
             crate::project_panel::favorites::BUTTON => Some(OpenMenu::ProjectFavorites),
             "ShadingBtn" => Some(OpenMenu::Shading),
+            "SceneGizmoTypesBtn" => Some(OpenMenu::SceneGizmoTypes),
             "GameAspectBtn" => Some(OpenMenu::GameAspect),
             "RectAnchorPresetBtn" if state.inspected_entity().is_some_and(|e| crate::canvas_layout_actions::driven_parent(app, e).is_none()) => Some(OpenMenu::AnchorPreset),
             _ => None,

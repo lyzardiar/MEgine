@@ -443,6 +443,7 @@ impl EditorCompositor {
         me_base::profile_function!();
         let mut overlay = overlay;
         overlay.show_gizmos &= !self.canvas.tile_brush_active;
+        if self.canvas.tile_brush_active { overlay.gizmo_origin = None; }
         let texture_limit = self.gpu.device.limits().max_texture_dimension_2d;
         let mut pixel_game = false;
         let mut game_stats = None;

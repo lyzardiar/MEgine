@@ -99,6 +99,13 @@ fn scale_component(parent: Mat3, inverse: Mat3, rotation: Quat, axis: Vec3) -> O
     })
 }
 
+pub(crate) fn handles_visible(state: &EditorState, app: &App, entity: Entity) -> bool {
+    state.gizmo_mode != GizmoMode::View && !state.rect_tool && state.tile_brush.mode().is_none()
+        && !state.tools.frame_dbg.frozen(0)
+        && !crate::inspector_components::physics_3d::joint_tool::tool_active(state)
+        && !crate::polygon_vertices::is_editing(state, app, entity)
+}
+
 fn pick_scene_handle(state: &EditorState, ray: me_ecs::Ray3, origin: Vec3, basis: Quat) -> Option<GizmoAxis> {
     let scale = gizmo_scale_at(state, origin);
     if !state.scene_is_2d && state.gizmo_mode == GizmoMode::Translate && me_render::gizmo::pick_move_center(ray, origin, scale) {
@@ -130,10 +137,6 @@ pub fn update_gizmo_hover(
     state: &mut EditorState,
     app: &App,
 ) {
-    if !state.show_gizmos || state.gizmo_mode == GizmoMode::View {
-        state.hovered_gizmo_axis = None;
-        return;
-    }
     let Some(vp_rect) = crate::workspace::find_rect(tree, "scene_view") else {
         state.hovered_gizmo_axis = None;
         return;
@@ -146,7 +149,7 @@ pub fn update_gizmo_hover(
         state.hovered_gizmo_axis = None;
         return;
     };
-    if crate::polygon_vertices::is_editing(state, app, e) {
+    if !handles_visible(state, app, e) {
         state.hovered_gizmo_axis = None;
         return;
     }
@@ -176,11 +179,8 @@ pub(crate) fn begin_gizmo_press(
     state: &mut EditorState,
     app: &App,
 ) -> Option<Result<GizmoDragState, &'static str>> {
-    if !state.show_gizmos || state.gizmo_mode == GizmoMode::View {
-        return None;
-    }
     let e = state.selected?;
-    if crate::polygon_vertices::is_editing(state, app, e) { return None; }
+    if !handles_visible(state, app, e) { return None; }
     let initial = app.world.get::<LocalTransform>(e).copied()?;
     let origin = gizmo_origin_for(state, app, e)?;
     let basis_rot = state.gizmo_basis_rotation(app, e);
@@ -551,6 +551,24 @@ mod tests {
         controls.handle_cursor_moved(x, y, None, &mut state, &mut app);
         assert_vec(Vec3::from_array(app.world.get::<LocalTransform>(owner).unwrap().translation), Vec3::X, GizmoAxis::X);
         (app, state, controls, owner)
+    }
+
+    #[test]
+    fn scene_transform_handle_is_pickable_with_auxiliary_gizmos_hidden() {
+        let mut app = crate::build_editor_app(true);
+        let owner = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
+        app.tick_edit_only();
+        let mut state = EditorState::default();
+        state.selected = Some(owner);
+        state.show_gizmos = false;
+        let point = point_on_handle(&mut state, GizmoAxis::X, Vec3::ZERO, Quat::IDENTITY);
+        let config = crate::viewport_scene::overlay_cfg(&app, &state);
+        assert!(!config.show_gizmos);
+        assert_eq!(config.gizmo_origin, Some(Vec3::ZERO));
+        let cursor = cursor_for(&state, point);
+        assert_eq!(begin_gizmo_press(cursor, VIEWPORT, &mut state, &app).unwrap().unwrap().axis, GizmoAxis::X);
+        state.gizmo_mode = GizmoMode::View;
+        assert!(begin_gizmo_press(cursor, VIEWPORT, &mut state, &app).is_none());
     }
 
     #[test]

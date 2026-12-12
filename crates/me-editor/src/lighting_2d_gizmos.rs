@@ -94,7 +94,7 @@ fn caster_handles(state: &EditorState, entity: Entity, world: Mat4, caster: &Sha
 pub(crate) fn press(state: &mut EditorState, app: &mut App, cursor: [f32; 2], viewport: UiRect, ctrl: bool) -> bool {
     let Some((entity, world)) = chosen(state, app) else { return false };
     if state.locked_entities.contains(&entity.to_bits()) { return false; }
-    let light = app.world.get::<Light2D>(entity).filter(|l| l.kind == Light2DKind::Point && actions::xy_scale(world) > 1e-5);
+    let light = app.world.get::<Light2D>(entity).filter(|l| light_gizmos_visible(state) && l.kind == Light2DKind::Point && actions::xy_scale(world) > 1e-5);
     let caster = app.world.get::<ShadowCaster2D>(entity);
     let cursor = Vec2::from_array(cursor);
     let handles = caster.into_iter().flat_map(|caster| caster_handles(state, entity, world, caster)).chain(light.into_iter().flat_map(|light| radius_handles(world, light)));
@@ -188,33 +188,56 @@ pub(crate) fn delete_vertex(state: &mut EditorState, app: &mut App) -> bool {
     true
 }
 
+const MARKER_SIZE: f32 = 14.0;
+
+fn light_gizmos_visible(state: &EditorState) -> bool {
+    state.scene_is_2d && state.show_gizmos && state.scene_gizmo_types.lights_2d && !state.is_playing
+        && !state.tools.frame_dbg.frozen(0) && state.tile_brush.mode().is_none()
+}
+
+fn markers<'a>(state: &'a EditorState, app: &'a App, viewport: UiRect) -> impl Iterator<Item = (Entity, &'a Light2D, Vec2)> {
+    let visible = light_gizmos_visible(state);
+    actions::lights(&app.world).filter_map(move |(entity, light)| {
+        if !visible || light.kind != Light2DKind::Point || !actions::active(app, entity, light) || !state.scene_pickable(entity) {
+            return None;
+        }
+        let world = actions::transform(&app.world, entity)?;
+        let center = project(state, world.w_axis.truncate().truncate(), viewport);
+        let margin = MARKER_SIZE * 0.5;
+        (viewport.contains(center.x - margin, center.y - margin) && viewport.contains(center.x + margin, center.y + margin))
+            .then_some((entity, light, center))
+    })
+}
+
+pub(crate) fn pick_marker(state: &EditorState, app: &App, cursor: [f32; 2], viewport: UiRect) -> Option<Entity> {
+    let cursor = Vec2::from_array(cursor);
+    markers(state, app, viewport)
+        .filter(|(_, _, center)| (*center - cursor).abs().max_element() <= MARKER_SIZE * 0.5)
+        .last().map(|(entity, _, _)| entity)
+}
+
 pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, [width, height]: [f32; 2]) {
     if !state.scene_is_2d || !state.show_gizmos { return; }
     let viewport = UiRect { x: 0.0, y: 0.0, width, height };
-    let project = |p| project(state, p, viewport);
-    for (e, light) in actions::lights(&app.world).filter(|(e, l)| l.kind == Light2DKind::Point && actions::active(app, *e, l)) {
-        if state.hidden_entities.contains(&e.to_bits()) { continue; }
-        let Some(world) = actions::transform(&app.world, e) else { continue };
-        let pos = project(world.w_axis.truncate().truncate());
-        if viewport.contains(pos.x, pos.y) {
-            let [r, g, b] = light.color;
-            let widget = kit::icon(tree, "scene_view::light2d_icon", me_ui::icons::lucide::LIGHTBULB, 14.0, [r, g, b, 1.0]);
-            tree.set_style(widget, UiStyle { absolute_pos: Some((pos - Vec2::splat(7.0)).to_array()), overlay: true, ..tree.get(widget).unwrap().style });
-            tree.add_child(parent, widget);
-            if state.selected == Some(e) {
-                let at = (pos + Vec2::new(12.0, -9.0)).clamp(Vec2::ZERO, Vec2::new((width - 76.0).max(0.0), (height - 18.0).max(0.0)));
-                tag(tree, parent, at, &format!("H: {:.2}", light.height), pk::IC_LIGHT, 76.0);
-            }
+    for (entity, light, pos) in markers(state, app, viewport) {
+        let [r, g, b] = light.color;
+        let widget = kit::icon(tree, "scene_view::light2d_icon", me_ui::icons::lucide::LIGHTBULB, MARKER_SIZE, [r, g, b, 1.0]);
+        tree.set_style(widget, UiStyle { absolute_pos: Some((pos - Vec2::splat(MARKER_SIZE * 0.5)).to_array()),
+            width: Some(MARKER_SIZE), height: Some(MARKER_SIZE), overlay: true, hit_test_transparent: true, ..tree.get(widget).unwrap().style });
+        tree.add_child(parent, widget);
+        if state.selected == Some(entity) {
+            let at = (pos + Vec2::new(12.0, -9.0)).clamp(Vec2::ZERO, Vec2::new((width - 76.0).max(0.0), (height - 18.0).max(0.0)));
+            tag(tree, parent, at, &format!("H: {:.2}", light.height), pk::IC_LIGHT, 76.0);
         }
     }
     let Some((entity, world)) = chosen(state, app) else { return };
-    if let Some(light) = app.world.get::<Light2D>(entity).filter(|light| light.kind == Light2DKind::Point) {
+    if let Some(light) = app.world.get::<Light2D>(entity).filter(|light| light_gizmos_visible(state) && light.kind == Light2DKind::Point) {
         draw_radii(tree, parent, state, viewport, world, light);
     }
     if let Some(caster) = app.world.get::<ShadowCaster2D>(entity) {
         draw_caster(tree, parent, app, state, viewport, entity, world, caster);
     }
-    if let Some(drag) = &state.lighting_gizmo.drag && drag.entity == entity && let Handle::Radius(inner) = drag.handle
+    if state.scene_gizmo_types.lights_2d && let Some(drag) = &state.lighting_gizmo.drag && drag.entity == entity && let Handle::Radius(inner) = drag.handle
         && let Some(light) = app.world.get::<Light2D>(entity)
     {
         let cursor = local_cursor(state);

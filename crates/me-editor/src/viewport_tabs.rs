@@ -422,7 +422,7 @@ fn build_scene_tools(tree: &mut UiTree, parent: UiNodeId, scene: &ExtractedScene
         let left = 6.0 * tool_box + if compact { 44.0 } else { pivot_w + space_w } + snap_w + 30.0;
         let nav_w = if !state.scene_is_2d { 0.0 } else if compact { 26.0 } else { 43.0 + kit::measure("Nav Flow", 12.0, FontKind::Sans) };
         let lighting_width = if !state.scene_is_2d { 0.0 } else if light_icon_only { tool_box + 2.0 } else { 118.0 };
-        let right = d2_w + if compact { tool_box } else { shade_w } + 3.0 * tool_box + 18.0 + lighting_width + nav_w + anim_w;
+        let right = d2_w + if compact { tool_box } else { shade_w } + 3.0 * tool_box + 36.0 + lighting_width + nav_w + anim_w;
         (tool_box, left, right)
     };
     let inset = 12.0;
@@ -481,6 +481,10 @@ fn build_scene_tools(tree: &mut UiTree, parent: UiNodeId, scene: &ExtractedScene
     let gz_btn = kit::icon_btn(tree, state, "ToggleGizmosBtn", ic::EYE, tool_box, 14.0, state.show_gizmos, if state.show_gizmos { pk::WHITE } else { pk::MUTED });
     tree.set_style(gz_btn, UiStyle { height: Some(24.0), ..tree.get(gz_btn).unwrap().style });
     tree.add_child(right, gz_btn);
+    let types = kit::icon_btn(tree, state, "SceneGizmoTypesBtn", ic::CHEVRON_DOWN, 16.0, 12.0,
+        state.open_menu == OpenMenu::SceneGizmoTypes, pk::TEXT);
+    tree.set_style(types, UiStyle { height: Some(24.0), ..tree.get(types).unwrap().style });
+    tree.add_child(right, types);
     if state.scene_is_2d {
         let id = "Btn_SceneToggle2dLighting";
         let enabled = state.scene_lighting_2d;
