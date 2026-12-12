@@ -56,8 +56,7 @@ struct MaterialRonAsset {
 
 fn texture_ref(state: &EditorState, layer: u32, normal: bool, authored: Option<&MeshTextureRefs>) -> Result<Option<Texture>, String> {
     if let Some(reference) = authored.and_then(|refs| refs.get(normal)) {
-        let path = state.project_map_path(reference).ok_or_else(|| format!("Unavailable map '{}'", reference.path))?;
-        let source = me_asset::mesh_texture::read_selected(&state.project_root, reference.guid, &path)?;
+        let source = resolve_source(state, reference)?;
         source.decode()?;
         return Ok(Some(Texture { path: source.path, guid: source.guid }));
     }
@@ -134,6 +133,13 @@ impl MaterialRonAsset {
     }
 }
 
+fn resolve_source(state: &EditorState, reference: &MeshTextureRef) -> Result<me_asset::mesh_texture::Source, String> {
+    let message = || format!("Cannot resolve texture '{}' in this project", reference.path);
+    let path = state.project_map_path(reference).ok_or_else(message)?;
+    me_asset::mesh_texture::read_selected(&state.project_root, reference.guid, &path)
+        .map_err(|error| format!("{}: {error}", message()))
+}
+
 struct PreparedMap {
     source: Option<MeshTextureRef>,
     normal: bool,
@@ -145,12 +151,11 @@ impl PreparedMap {
     fn load(state: &EditorState, texture: Option<&Texture>, normal: bool, renderer: Option<&SceneRenderer>) -> Result<Self, String> {
         let Some(texture) = texture else { return Ok(Self { source: None, normal, layer: 0, upload: None }) };
         let reference = MeshTextureRef { guid: texture.guid, path: texture.path.clone() };
-        let path = state.project_map_path(&reference).ok_or_else(|| format!("Cannot resolve texture '{}' in this project", texture.path))?;
-        let source = me_asset::mesh_texture::read_selected(&state.project_root, reference.guid, &path)?;
+        let source = resolve_source(state, &reference)?;
         let layer = if let Some(renderer) = renderer {
             renderer.project_texture_layer(normal, source.digest)
         } else {
-            state.custom_textures.iter().find(|(n, id, kind)| n == &path && *kind == normal && *id != 0).map(|(_, id, _)| *id)
+            state.custom_textures.iter().find(|(n, id, kind)| n == &source.path && *kind == normal && *id != 0).map(|(_, id, _)| *id)
         };
         let upload = if layer.is_some() { None } else { Some((source.digest, source.decode()?)) };
         Ok(Self { source: Some(MeshTextureRef { guid: source.guid, path: source.path }), normal, layer: layer.unwrap_or_default(), upload })

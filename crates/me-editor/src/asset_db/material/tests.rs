@@ -100,6 +100,8 @@ fn material_roundtrip_uses_texture_identity_and_restores_renderer_on_undo() {
     let count = app.world.resource::<me_scene::TransactionLog>().undo_len();
     state.open_asset(&saved, &mut app, None);
     assert!(state.status_message.contains("Cannot resolve texture"));
+    assert!(state.status_message.contains("Normal.png"), "{}", state.status_message);
+    assert_eq!(app.world.get::<MeshTextureRefs>(target), None);
     assert_eq!(app.world.get::<MeshRenderer>(target), Some(&old));
     assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), count);
 }
