@@ -44,6 +44,7 @@ fn close_to(actual: Option<f64>, expected: f64) { assert!((actual.unwrap() - exp
 #[test]
 fn editor_target_change_preserves_completed_and_in_flight_samples() {
     let mut live = LiveGpuProfiler::new();
+    live.set_recording(true);
     let mut io = MockTimestampBackend::default();
     let game = record(&mut live.session, 10, 10.0, 1);
     let epoch = live.epoch();
@@ -311,7 +312,33 @@ fn gpu_profiler_headless_render_survives_compute_restriction_and_spans_submits()
         eprintln!("hardware timestamp path unavailable on {} ({:?})", gpu.caps.adapter_name, gpu.caps.backend);
         return;
     }
-    let target = OffscreenCaptureTarget::new(&gpu, 16, 16);
+    // Empty render passes may be folded to fast clears, including both timestamps
+    // landing on one tick. Measure rasterized work across both submits.
+    let target = OffscreenCaptureTarget::new(&gpu, 512, 512);
+    let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("timestamp probe"),
+        source: wgpu::ShaderSource::Wgsl(r#"
+            @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
+                let corner = vec2<f32>(f32((i << 1u) & 2u), f32(i & 2u));
+                return vec4<f32>(corner * 2.0 - 1.0, 0.0, 1.0);
+            }
+            @fragment fn fs(@builtin(position) p: vec4<f32>) -> @location(0) vec4<f32> {
+                return vec4<f32>(p.xy / 512.0, 0.5, 1.0);
+            }
+        "#.into()),
+    });
+    let pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        label: Some("timestamp probe"), layout: None,
+        vertex: wgpu::VertexState {
+            module: &shader, entry_point: Some("vs"), compilation_options: Default::default(), buffers: &[],
+        },
+        primitive: Default::default(), depth_stencil: None, multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: &shader, entry_point: Some("fs"), compilation_options: Default::default(),
+            targets: &[Some(target.format.into())],
+        }),
+        multiview_mask: None, cache: None,
+    });
     let mut profiler = LiveGpuProfiler::new();
     assert!(profiler.begin_frame(&gpu, 0, 1, TargetViewport::Player, GpuFrameDisposition::Draw).is_none());
     assert_eq!(profiler.counters(), GpuProfilerCounters::default());
@@ -329,14 +356,17 @@ fn gpu_profiler_headless_render_survives_compute_restriction_and_spans_submits()
             assert!(compute_writes.is_none());
             drop(encoder.begin_compute_pass(&wgpu::ComputePassDescriptor { label: Some("particle_compute_2d"), timestamp_writes: compute_writes }));
             let pass = DebugPass { label: "forward_pbr_pass", graph: None, color: None, color_graph_id: None, color_link_external: false, color_logical_id: None, color_camera_local: false, color_resolve_source: None, color_full_write: false, directional_colors: None, depth: None, stencil: None, sampled_lightmap: false };
-            drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            let mut draw = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &target.view, depth_slice: None, resolve_target: None,
                     ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
                 })],
                 timestamp_writes: sink.begin_pass(&pass),
                 ..Default::default()
-            }));
+            });
+            draw.set_pipeline(&pipeline);
+            draw.draw(0..3, 0..1);
+            drop(draw);
             sink.end_submit(&mut encoder);
             gpu.queue.submit(Some(encoder.finish()));
         }
@@ -352,7 +382,10 @@ fn gpu_profiler_headless_render_survives_compute_restriction_and_spans_submits()
     assert!(matches!(first.gpu_state, FrameGpuState::Ready(_) | FrameGpuState::Dropped(GpuDropReason::AnomalousCounterDelta)));
     let frame = profiler.frame(2).unwrap();
     let FrameGpuState::Ready(report) = frame.gpu_state else { panic!("expected timing recovery: {:?}", frame.gpu_state); };
-    assert!(report.gpu_frame_span_ms.is_some_and(|ms| ms > 0.0));
+    assert!(report.gpu_frame_span_ms.is_some_and(|ms| ms > 0.0), "span {:?}, passes {:?}", report.gpu_frame_span_ms, frame.passes);
+    let rgba = target.readback_rgba8(&gpu).unwrap();
+    let center = (256 * 512 + 256) * 4;
+    assert!(rgba[center..center + 3].iter().all(|&value| value > 80), "triangle did not cover the center");
     for frame in [first, frame] {
         assert_eq!(frame.passes.len(), 4);
         assert_eq!(frame.passes[0].timing, GpuPassTiming::UnsupportedOnBackend);
