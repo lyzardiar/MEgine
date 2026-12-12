@@ -68,7 +68,7 @@ struct ImageSource {
     pixels: Rc<RgbaImage>,
 }
 
-pub(super) struct Assets<'a> {
+pub(in crate::project_panel) struct Assets<'a> {
     pub(super) paths: Option<&'a crate::asset_db::refresh::PreviewPaths>,
     project: PathBuf,
     mount: PathBuf,
@@ -78,14 +78,14 @@ pub(super) struct Assets<'a> {
 }
 
 impl<'a> Assets<'a> {
-    pub(super) fn new(project: &Path, deps: &'a mut Dependencies) -> Option<Self> {
+    pub(in crate::project_panel) fn new(project: &Path, deps: &'a mut Dependencies) -> Option<Self> {
         let project = project.canonicalize().ok()?;
         let mount = me_project::asset_mount(&project);
         if !mount.is_dir() { return None; }
         Some(Self { paths: None, project, mount, deps, images: HashMap::new(), pixels_left: MAX_PIXELS })
     }
 
-    pub(super) fn document(&mut self, path: &Path) -> Option<PathBuf> {
+    pub(in crate::project_panel) fn document(&mut self, path: &Path) -> Option<PathBuf> {
         let actual = path.canonicalize().ok()?;
         let relative = actual.strip_prefix(&self.project).ok()?.to_owned();
         self.deps.watch(&self.project, &self.mount, relative)
@@ -118,6 +118,17 @@ impl<'a> Assets<'a> {
         let entry = self.images.get(&relative)?;
         if guid.is_some() && guid != entry.guid { return None; }
         Some(entry)
+    }
+
+    pub(super) fn map(&mut self, reference: &me_scene::MeshTextureRef) -> Option<Rc<RgbaImage>> {
+        if reference.guid.is_some_and(|id| id.is_zero()) { return None; }
+        let resolved = match (reference.guid, self.paths) {
+            (Some(id), Some(paths)) => paths.get(&id)?.as_deref()?,
+            _ => Path::new(&reference.path),
+        };
+        if !crate::canvas_ops::image_asset(resolved) { return None; }
+        let image = self.image(&reference.path, reference.guid)?;
+        Some(Rc::clone(&image.pixels))
     }
 
     fn load(&mut self, relative: PathBuf) -> Option<ImageSource> {

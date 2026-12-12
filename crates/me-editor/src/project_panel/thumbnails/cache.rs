@@ -270,7 +270,7 @@ impl Cache {
                 if !capture && self.pending.len() + jobs.len() >= IN_FLIGHT { continue; }
                 let idx = jobs.len();
                 grouped.insert(path, idx);
-                let document = document_previews::supports(path);
+                let document = document_previews::supports(path) || super::super::material_previews::supports(path);
                 jobs.push(Job { path: key.path.clone(), parts: Vec::new(), edge: self.edge,
                     preview_paths: if document { self.preview_paths.clone() } else { None },
                     revision: self.revision, ticket: Weak::new(),

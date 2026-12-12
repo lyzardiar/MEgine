@@ -3,11 +3,12 @@
 mod assets;
 mod mesh;
 mod render;
+mod surface;
 #[cfg(test)]
 mod tests;
 
-pub(in crate::project_panel) use assets::Dependencies;
-use assets::Assets;
+pub(in crate::project_panel) use assets::{Assets, Dependencies};
+pub(in crate::project_panel) use surface::SurfaceMaps;
 use glam::{Mat4, Quat, Vec2, Vec3};
 use me_base::SpriteDrawMode;
 use me_render::{Camera3D, SpriteRenderer};
@@ -47,10 +48,13 @@ pub(super) fn decode_indexed(
     let mut deps = Dependencies::default();
     let result = (|| {
         if edge == 0 || cancelled() { return None; }
-        let format = format(path)?;
-        let prefab = format == Format::PrefabRon;
         let mut assets = Assets::new(project, &mut deps)?;
         assets.paths = paths;
+        if super::material_previews::supports(path) {
+            return super::material_previews::decode_mapped(&mut assets, path, edge, &cancelled);
+        }
+        let format = format(path)?;
+        let prefab = format == Format::PrefabRon;
         let file = assets.document(path)?;
         let bytes = assets::read_file(&file, MAX_DOCUMENT_BYTES)?;
         let source = if format == Format::SceneBinary {

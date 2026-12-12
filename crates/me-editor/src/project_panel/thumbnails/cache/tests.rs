@@ -223,6 +223,48 @@ fn sample_source_before_scaling_tiny_adjacent_sprites() {
 
 
 #[test]
+fn mapped_material_cache_follows_guid_and_rechecks_paired_source_between_frames() {
+    use me_asset::{AssetMeta, ImporterKind};
+    let project = stage();
+    let root = project.path();
+    let actual = root.join("assets/renamed.png");
+    let meta = AssetMeta::for_path("assets/old.png", ImporterKind::TextureColor);
+    let guid = ron::to_string(&meta.guid).unwrap();
+    let mat = root.join("assets/Material.mat.ron");
+    let write = |color| RgbaImage::from_pixel(8, 8, Rgba(color)).save(&actual).unwrap();
+    write([255, 0, 0, 255]);
+    meta.write(&actual).unwrap();
+    fs::write(&mat, format!(r#"(schema_version:1,base_color:(1.0,1.0,1.0,1.0),metallic:0.0,
+        roughness:0.3,shading_model:2,details:Some((albedo:Some((guid:Some({guid}),
+        path:"assets/old.png")),transparent:false,alpha_cutoff:0.0)))"#)).unwrap();
+    let state = crate::state::EditorState::for_project(root.to_owned(), root.join("assets"));
+    let key = image_key(&mat);
+    let mut cache = Cache::default();
+    cache.set_project_root(root);
+    let mut next = || {
+        cache.set_preview_paths(&state.asset_refresh.preview_paths);
+        if let Some(entry) = cache.entries.get_mut(&key) { entry.checked -= RECHECK; }
+        cache.begin(7, 64);
+        cache.request_many([&key, &key].into_iter(), true);
+        let entry = cache.visible(&key).unwrap();
+        (entry.version, entry.pixels.as_ref().map(|image| image[(32, 32)].0))
+    };
+    let (first, red) = next();
+    assert!(red.unwrap()[0] > 170 && red.unwrap()[1] == 0);
+    assert_eq!(next(), (first, red));
+    write([0, 255, 0, 255]);
+    let (second, green) = next();
+    assert!(second > first && green.unwrap()[1] > 170 && green.unwrap()[0] == 0);
+    let sidecar = AssetMeta::sidecar_path(&actual);
+    fs::remove_file(&sidecar).unwrap();
+    assert!(next().1.is_none());
+    meta.write(&actual).unwrap();
+    assert_eq!(next().1, green);
+    AssetMeta::for_path("assets/replacement.png", ImporterKind::TextureColor).write(&actual).unwrap();
+    assert!(next().1.is_none());
+}
+
+#[test]
 fn document_cache_rechecks_missing_and_replaced_dependencies_without_scene_changes() {
     let dir = stage();
     let scene = dir.path().join("assets/Mounted.prefab.ron");
