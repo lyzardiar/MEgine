@@ -23,6 +23,7 @@ pub(crate) struct EditorKeyInput<'a> {
 }
 
 pub fn push_text(state: &mut EditorState, s: &str) {
+    if state.active_modal == ActiveModal::SceneSaveAs { crate::scene_document::save_as::insert(state, s); return; }
     if crate::modal_windows::blocks_workspace(state) { return; }
     if crate::external_project_ui::text(state, s) { return; }
     if crate::inspector_2d::sprite_browser::insert(state, s) { return; }
@@ -105,9 +106,11 @@ impl EditorInputController {
             self.cancel_camera_fly();
             self.space_held = false;
             if !input.pressed && let Some(code) = input.code { self.editor_shortcut_keys.remove(&code); }
-            if state.active_modal == ActiveModal::AssetDelete {
+            if state.active_modal == ActiveModal::SceneSaveAs {
+                crate::scene_document::save_as::key(input, self.modifiers, state, app);
+            } else if state.active_modal == ActiveModal::AssetDelete {
                 if input.pressed && input.code == Some(KeyCode::Escape) { crate::asset_db::trash::cancel(state); }
-            } else {
+            } else if !(input.code == Some(KeyCode::KeyS) && self.modifiers.shift_key()) {
                 crate::scene_leave::key(input, self.modifiers, state, app, renderer);
             }
             return;
@@ -140,6 +143,18 @@ impl EditorInputController {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
+        // Reserve the chord before panel-specific Ctrl+S handlers, even when Save As is disabled.
+        if pressed && ctrl && shift && code == Some(KeyCode::KeyS) && !state.game_capture_owned() {
+            self.editor_shortcut_keys.insert(KeyCode::KeyS);
+            if !repeat && !alt && !self.modifiers.super_key() && self.active_drag.is_none()
+                && crate::scene_document::save_as::available(state)
+            {
+                self.cancel_camera_fly();
+                self.space_held = false;
+                crate::scene_document::save_as::open(state, app);
+            }
+            return;
+        }
         if state.active_modal == ActiveModal::UndoHistory && pressed && !repeat && !ctrl && !alt {
             let command = match code {
                 Some(KeyCode::PageUp) => Some("UndoHistPagePrev"),

@@ -277,3 +277,126 @@ fn startup_and_project_changes_do_not_skip_dirty_mixer_or_scene() {
     assert_eq!(editor.state.active_modal, ActiveModal::BuildSettings);
     assert!(editor.state.mixer.dirty() && editor.state.pending_scene_leave.is_none());
 }
+
+#[test]
+fn save_as_shortcut_recovers_external_edit_with_ime_and_retargets_subsequent_saves() {
+    use me_asset::{AssetMeta, ImporterKind};
+    use winit::event::Ime;
+    let mut editor = Editor::dirty();
+    editor.state.game_window_focus(&mut editor.app, true);
+    editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+    let old = editor.state.active_scene_path.clone().unwrap();
+    let old_meta = fs::read(AssetMeta::sidecar_path(&old)).unwrap();
+    let old_guid = AssetMeta::read(&old, "", ImporterKind::Scene).unwrap().guid;
+    let folder = editor.state.assets_root.join("Backups");
+    fs::create_dir(&folder).unwrap();
+    fs::write(&old, b"external").unwrap();
+    editor.state.spawn_gameobject("empty", None, &mut editor.app);
+    editor.state.begin_rename_selected(&editor.app);
+    editor.state.rename_draft = "LocalOnly".into();
+    finish_scene_text(&mut editor.state, &mut editor.app);
+    editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+    assert!(editor.state.scene_save_conflict.is_some());
+    let selected = editor.state.selected;
+    let history = editor.history();
+    editor.key(KeyCode::KeyS, ModifiersState::CONTROL | ModifiersState::SHIFT);
+    assert_eq!(editor.state.active_modal, ActiveModal::SceneSaveAs);
+    editor.click("SceneSaveAsUp");
+    editor.click("SceneSaveAsFolder0");
+    editor.state.sync_replay_ime(&mut editor.app);
+    editor.state.route_native_ime(&mut editor.app, Ime::Preedit("副".into(), Some((3, 3))));
+    editor.key(KeyCode::Enter, ModifiersState::empty());
+    let theme = crate::theme_ext::build_ide_theme();
+    let tree = crate::workspace::build_editor_ui_tree(&theme, &mut editor.app, &editor.state, 880.0, 640.0);
+    let field = crate::workspace::find_rect(&tree, "SceneSaveAsName::input").unwrap();
+    assert!(field.width > 80.0 && field.height > 10.0);
+    assert!(crate::workspace::find_rect(&tree, "SceneSaveAsName::preedit").is_some());
+    editor.state.route_native_ime(&mut editor.app, Ime::Commit("副本1".into()));
+    editor.key(KeyCode::Backspace, ModifiersState::empty());
+    editor.click("SceneSaveAsCreate");
+    let path = folder.join("副本.mscene.ron");
+    assert_eq!(editor.state.active_modal, ActiveModal::None);
+    assert_eq!(editor.state.active_scene_path.as_ref(), Some(&path));
+    assert_eq!(editor.state.active_scene_name, "副本.mscene.ron");
+    assert!(!editor.state.scene_dirty && editor.state.scene_save_conflict.is_none());
+    assert_eq!((editor.state.selected, editor.history()), (selected, history));
+    let scene = me_scene::load_scene_ron(&path).unwrap();
+    assert_eq!(scene.name, "副本");
+    assert!(scene.entities.iter().any(|e| e.name == "LocalOnly"));
+    let first_bytes = fs::read(&path).unwrap();
+    assert_eq!(editor.state.scene_disk_revision, Some((path.clone(), blake3::hash(&first_bytes))));
+    let guid = AssetMeta::read(&path, "", ImporterKind::Scene).unwrap().guid;
+    assert!(!guid.is_zero() && guid != old_guid);
+    editor.state.spawn_gameobject("empty", None, &mut editor.app);
+    editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+    assert_ne!(fs::read(&path).unwrap(), first_bytes);
+    assert_eq!(AssetMeta::read(&path, "", ImporterKind::Scene).unwrap().guid, guid);
+    assert_eq!(fs::read(&old).unwrap(), b"external");
+    assert_eq!(fs::read(AssetMeta::sidecar_path(&old)).unwrap(), old_meta);
+}
+
+#[test]
+fn save_as_menu_rejects_invalid_names_and_preserves_both_halves_until_retry() {
+    let mut editor = Editor::dirty();
+    let folder = editor.state.assets_root.join("scenes");
+    let orphan = folder.join("Busy.mscene.ron.meta");
+    let occupied = folder.join("Taken.mscene.ron");
+    fs::write(&orphan, b"reserved").unwrap();
+    fs::write(&occupied, b"occupied").unwrap();
+    editor.state.open_menu = crate::state::OpenMenu::File;
+    editor.click("SaveSceneAsBtn");
+    editor.exit();
+    assert_eq!(editor.state.active_modal, ActiveModal::SceneSaveAs);
+    assert!(editor.state.window_action.is_none());
+    let history = editor.history();
+    for name in ["../escape", r"..\escape", "nul", "COM1.log", ".hidden", "trailing.", "x:y", "x*", "Busy", "Taken"] {
+        editor.key(KeyCode::KeyA, ModifiersState::CONTROL);
+        editor.input.handle_ime_commit(name, &mut editor.state);
+        editor.key(KeyCode::Enter, ModifiersState::empty());
+        assert_eq!(editor.state.active_modal, ActiveModal::SceneSaveAs, "{name}");
+        assert!(editor.state.scene_dirty && editor.state.active_scene_path.is_none());
+        assert_eq!(editor.history(), history);
+    }
+    assert!(!folder.join("Busy.mscene.ron").exists());
+    assert!(!folder.join("Taken.mscene.ron.meta").exists());
+    assert!(!editor.state.assets_root.join("escape.mscene.ron").exists());
+    assert_eq!(fs::read(orphan).unwrap(), b"reserved");
+    assert_eq!(fs::read(occupied).unwrap(), b"occupied");
+    editor.input.handle_ime_commit("2", &mut editor.state);
+    editor.key(KeyCode::Enter, ModifiersState::empty());
+    assert_eq!(editor.state.active_scene_path, Some(folder.join("Taken2.mscene.ron")));
+    assert!(!editor.state.scene_dirty);
+    editor.action("SaveSceneAsBtn");
+    editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+    editor.key(KeyCode::Escape, ModifiersState::empty());
+    assert_eq!(editor.state.active_modal, ActiveModal::None);
+    assert!(!folder.join("Taken2 Copy.mscene.ron").exists());
+}
+
+#[test]
+fn deleted_binary_save_as_preserves_format_and_never_recreates_old_path() {
+    let mut editor = Editor::dirty();
+    let old = editor.state.assets_root.join("scenes/Tracked.mscene.bin");
+    crate::scene_document::save_scene_document(&old, "assets/scenes/Tracked.mscene.bin", &crate::canvas_ops::new_2d_template()).unwrap();
+    editor.state.open_scene_document(&old, &mut editor.app).unwrap();
+    editor.state.spawn_gameobject("empty", None, &mut editor.app);
+    fs::remove_file(&old).unwrap();
+    fs::remove_file(me_asset::AssetMeta::sidecar_path(&old)).unwrap();
+    editor.action("SaveSceneBtn");
+    editor.action("SaveSceneAsBtn");
+    editor.input.handle_ime_commit("Tracked", &mut editor.state);
+    editor.key(KeyCode::Enter, ModifiersState::empty());
+    assert_eq!(editor.state.active_modal, ActiveModal::SceneSaveAs);
+    editor.input.handle_ime_commit("2", &mut editor.state);
+    editor.key(KeyCode::Enter, ModifiersState::empty());
+    let path = old.with_file_name("Tracked2.mscene.bin");
+    assert_eq!(editor.state.active_scene_path.as_ref(), Some(&path));
+    assert!(!old.exists() && !me_asset::AssetMeta::sidecar_path(&old).exists());
+    assert_eq!(me_scene::format::load_scene_bin(&path).unwrap().name, "Tracked2");
+    assert!(me_asset::AssetMeta::sidecar_path(&path).is_file());
+    editor.state.enter_play_mode(&mut editor.app);
+    editor.action("SaveSceneAsBtn");
+    editor.key(KeyCode::KeyS, ModifiersState::CONTROL | ModifiersState::SHIFT);
+    assert!(editor.state.is_playing && editor.state.scene_save_as.is_none());
+    assert_eq!(editor.state.active_scene_path.as_ref(), Some(&path));
+}

@@ -260,6 +260,7 @@ pub struct EditorState {
     pub active_scene_path: Option<std::path::PathBuf>,
     pub(crate) opened_scene_title: Option<(std::path::PathBuf, String)>,
     pub(crate) scene_disk_revision: Option<(std::path::PathBuf, blake3::Hash)>,
+    pub(crate) scene_save_as: Option<crate::scene_document::save_as::Draft>,
     pub(crate) scene_save_conflict: Option<&'static str>,
 
     pub hovered: String,
@@ -587,6 +588,7 @@ impl EditorState {
             active_scene_path: None,
             opened_scene_title: None,
             scene_disk_revision: None,
+            scene_save_as: None,
             scene_save_conflict: None,
             hovered: String::new(),
             hier_scroll: 0.0,

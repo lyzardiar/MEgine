@@ -334,7 +334,11 @@ impl EditorInputController {
             self.space_held = false;
             if button == MouseButton::Left && btn_state.is_pressed() {
                 let hit = crate::controls_ctx::hover_name(tree, self.cursor_px[0], self.cursor_px[1]);
-                crate::modal_windows::confirm_command(&hit, state, app, renderer);
+                if hit == "SceneSaveAsName" && state.active_modal == crate::state::ActiveModal::SceneSaveAs {
+                    crate::scene_document::save_as::place_cursor(state, tree, self.cursor_px[0]);
+                } else {
+                    crate::modal_windows::confirm_command(&hit, state, app, renderer);
+                }
             }
             return;
         }

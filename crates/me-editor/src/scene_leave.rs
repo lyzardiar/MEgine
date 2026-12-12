@@ -68,7 +68,7 @@ pub(crate) fn request(action: Action, state: &mut EditorState, app: &mut App, re
 
 fn request_with_choices(action: Action, choices: LeaveChoices, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
     // Repeated OS close requests must never replace the decision currently on screen.
-    if blocking(state) { return; }
+    if blocking(state) || state.active_modal == ActiveModal::SceneSaveAs { return; }
     let leaving_workspace = matches!(action, Action::Project(_) | Action::Exit);
     if leaving_workspace {
         state.input_actions.suspend_capture();
@@ -191,7 +191,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
         if state.is_playing { state.exit_play_mode(app); }
         if !state.try_save_current_scene(app) {
             pending.error = Some(state.scene_save_conflict.map_or("Scene was not saved. Check the Console and try again.",
-                |message| if message.contains("Reload Scene") { "Scene changed on disk. Cancel, then use File → Reload Scene." } else { message }).into());
+                |message| if message.contains("Reload Scene") { "Scene changed on disk. Cancel to Save As or Reload Scene." } else { message }).into());
             state.pending_scene_leave = Some(pending);
             return;
         }

@@ -236,6 +236,66 @@ pub fn text_btn(
     b
 }
 
+const SEARCH_SIZE: f32 = 12.5;
+
+fn prefix_width(text: &str, index: usize) -> f32 {
+    let end = text.char_indices().nth(index).map_or(text.len(), |(offset, _)| offset);
+    measure(&text[..end], SEARCH_SIZE, FontKind::Sans)
+}
+
+pub(crate) fn text_offset(text: &str, dx: f32) -> usize {
+    let len = text.chars().count();
+    let mut low = 0;
+    let mut high = len;
+    while low < high {
+        let mid = (low + high) / 2;
+        if dx < (prefix_width(text, mid) + prefix_width(text, mid + 1)) * 0.5 { high = mid; }
+        else { low = mid + 1; }
+    }
+    low
+}
+
+/// Single-line editor content with selection, composition and horizontal scrolling.
+pub(crate) fn editable_line(
+    tree: &mut UiTree, id: &str, placeholder: &str, display: &me_ui::text_edit::TextEditDisplay,
+    width: f32, scroll_x: &std::cell::Cell<f32>, focused: bool,
+) -> UiNodeId {
+    let caret = prefix_width(&display.text, display.caret);
+    let scroll = scroll_x.get().min(caret).max(caret - width + 4.0).max(0.0);
+    scroll_x.set(scroll);
+    let field = tree.spawn(format!("{id}::input"), WidgetKind::Panel, UiStyle {
+        width: Some(0.0), flex_grow: 1.0, height: Some(22.0), clip_children: true, ..Default::default()
+    });
+    let span = |tree: &mut UiTree, name: &str, x: f32, y, width, height, color| {
+        let mark = tree.spawn(format!("{id}::{name}"), WidgetKind::Panel, UiStyle {
+            absolute_pos: Some([x - scroll, y]), width: Some(width), height: Some(height),
+            fill_color: color, hit_test_transparent: true, ..Default::default()
+        });
+        tree.add_child(field, mark);
+    };
+    if focused && !display.selection.is_empty() {
+        let start = prefix_width(&display.text, display.selection.start);
+        span(tree, "selection", start, 2.0, prefix_width(&display.text, display.selection.end) - start, 18.0, crate::theme_ext::hex(0x345779));
+    }
+    let text_width = measure(&display.text, SEARCH_SIZE, FontKind::Sans).max(width) + 2.0;
+    let text = tree.spawn(format!("{id}::value"), WidgetKind::TextInput {
+        value: display.text.clone(), placeholder: placeholder.into(), focused: false, ime_preedit: String::new()
+    }, UiStyle {
+        absolute_pos: Some([-scroll, 0.0]), width: Some(text_width), height: Some(22.0),
+        font: FontKind::Sans, font_size: SEARCH_SIZE, text_color: pk::HI, text_align: TextAlign::Left, ..Default::default()
+    });
+    tree.get_mut(text).unwrap().accessible_label = Some(placeholder.into());
+    tree.add_child(field, text);
+    if focused {
+        if !display.preedit.is_empty() {
+            let start = prefix_width(&display.text, display.preedit.start);
+            span(tree, "preedit", start, 19.0, prefix_width(&display.text, display.preedit.end) - start, 1.0, pk::IC_CANVAS);
+        }
+        span(tree, "caret", caret, 3.0, 1.0, 16.0, pk::HI);
+    }
+    field
+}
+
 /// PinK search input (`Search Name or UUID`), grows to fill the row.
 pub fn search_box(tree: &mut UiTree, id: &str, value: &str, placeholder: &str, focused: bool, ime: &str) -> UiNodeId {
     tree.spawn(

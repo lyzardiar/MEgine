@@ -1,5 +1,7 @@
 //! Editor scene paths and the shared RON snapshot open/save workflow.
 
+pub(crate) mod save_as;
+
 #[cfg(test)]
 mod tests;
 
@@ -360,7 +362,13 @@ impl EditorState {
 
     // A cancelled preview, a Play-mode save and an I/O failure must all veto navigation.
     pub(crate) fn try_save_current_scene(&mut self, app: &mut App) -> bool {
-        let tracked = self.scene_disk_revision.as_ref().filter(|(path, _)| self.active_scene_path.as_ref() == Some(path));
+        self.try_save_scene_to(app, None)
+    }
+
+    // Save As publishes a fresh asset. Only an in-place save may depend on the old file.
+    fn try_save_scene_to(&mut self, app: &mut App, save_as: Option<PathBuf>) -> bool {
+        let creating = save_as.is_some();
+        let tracked = self.scene_disk_revision.as_ref().filter(|(path, _)| !creating && self.active_scene_path.as_ref() == Some(path));
         let revision = tracked.map(|(_, revision)| *revision);
         if !self.is_playing && let Some((path, revision)) = tracked && let Err(error) = check_scene_revision(path, *revision) {
             let relative = self.rel_path(path);
@@ -379,14 +387,19 @@ impl EditorState {
         crate::state::audio::input::cancel_drag(self, app);
         self.reload_prefab_sources(app);
         let stem = self.active_scene_name.trim_end_matches(".ron").trim_end_matches(".bin").trim_end_matches(".mscene");
-        let path = if let Some(path) = &self.active_scene_path { path.clone() } else {
+        let path = if let Some(new_path) = save_as { new_path } else if let Some(path) = &self.active_scene_path { path.clone() } else {
             match crate::asset_db::creation::available(&self.assets_root.join("scenes"), stem, "mscene.ron") {
                 Ok(path) => path,
                 Err(error) => { self.log("ERR", format!("Choose scene name failed: {error}")); return false; }
             }
         };
-        let title = self.opened_scene_title.as_ref().filter(|(opened, _)| self.active_scene_path.as_ref() == Some(opened))
-            .map_or(stem, |(_, title)| title.as_str());
+        let title = if creating {
+            path.file_name().and_then(|name| name.to_str()).unwrap_or(stem)
+                .trim_end_matches(".mscene.ron").trim_end_matches(".mscene.bin")
+        } else {
+            self.opened_scene_title.as_ref().filter(|(opened, _)| self.active_scene_path.as_ref() == Some(opened))
+                .map_or(stem, |(_, title)| title.as_str())
+        };
         crate::physics_2d::refresh_auto_anchors(&mut app.world);
         let mut snapshot = capture_scene_document(&mut app.world, title);
         let limit_save_point = crate::inspector_particle_2d::limit_save_point(self, &snapshot);
@@ -401,7 +414,7 @@ impl EditorState {
         let relative = self.rel_path(&path);
         let result = if let Some(revision) = revision {
             write_scene_document(&path, &relative, &snapshot, SceneWriteTarget::Tracked(revision)).map(|written| written.unwrap_or(revision))
-        } else if self.active_scene_path.is_some() {
+        } else if !creating && self.active_scene_path.is_some() {
             // Headless replays can supply an explicit export path outside the asset tree.
             write_scene_document(&path, &relative, &snapshot, SceneWriteTarget::NewOutput)
                 .and_then(|written| written.ok_or_else(|| io::Error::other("Existing scene output was not overwritten")))
@@ -487,9 +500,9 @@ impl std::error::Error for SceneDiskConflict {}
 fn check_scene_revision(path: &Path, expected: blake3::Hash) -> io::Result<()> {
     let message = match std::fs::read(path) {
         Ok(bytes) if blake3::hash(&bytes) == expected => return Ok(()),
-        Ok(_) => "Scene changed on disk. Use File → Reload Scene.",
-        Err(error) if error.kind() == io::ErrorKind::NotFound => "Scene was deleted on disk. Restore the file before retrying.",
-        Err(_) => "Scene could not be read. Check the file before retrying.",
+        Ok(_) => "Scene changed on disk. Use Save Scene As or Reload Scene.",
+        Err(error) if error.kind() == io::ErrorKind::NotFound => "Scene was deleted on disk. Use Save Scene As or restore the file.",
+        Err(_) => "Scene could not be read. Use Save Scene As or check the file.",
     };
     Err(io::Error::other(SceneDiskConflict(message)))
 }

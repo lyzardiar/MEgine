@@ -336,6 +336,7 @@ pub fn handle_unity_command(
         "SaveCustomLayoutBtn" => state.save_custom_layout(),
 
         // File & Project Asset actions
+        "SaveSceneAsBtn" => crate::scene_document::save_as::open(state, app),
         "SaveSceneBtn" => { scene_leave::finish_scene_text(state, app); state.save_current_scene(app); }
         "ReloadSceneBtn" => {
             if let Some(path) = state.active_scene_path.clone() {

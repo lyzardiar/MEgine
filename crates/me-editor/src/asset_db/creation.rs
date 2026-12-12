@@ -52,6 +52,19 @@ fn occupied(path: &Path) -> Result<bool> {
     }
 }
 
+/// Pin the same parent chain for browsing, preflight and publication.
+pub(crate) fn pin_folder(state: &EditorState, folder: &Path) -> Result<Vec<File>> {
+    pin_asset_parents(state, &folder.join("new.mscene.ron"))
+}
+
+pub(crate) fn check_vacant(state: &EditorState, path: &Path) -> Result<Vec<File>> {
+    let parents = pin_asset_parents(state, path)?;
+    if occupied(path)? || occupied(&AssetMeta::sidecar_path(path))? {
+        return Err(Error::new(ErrorKind::AlreadyExists, "Asset or .meta already exists"));
+    }
+    Ok(parents)
+}
+
 pub(crate) fn available(folder: &Path, stem: &str, ext: &str) -> Result<PathBuf> {
     let suffix = if ext.is_empty() { String::new() } else { format!(".{ext}") };
     vacant(folder, |index| if index == 1 { format!("{stem}{suffix}") } else { format!("{stem}_{index}{suffix}") })

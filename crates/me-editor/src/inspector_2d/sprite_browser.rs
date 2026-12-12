@@ -186,15 +186,7 @@ pub(crate) fn pointer(tree: &UiTree, [x,y]: [f32; 2], button: MouseButton, event
             b.grid_focus = false;
             if let Some(r) = crate::workspace::find_rect(tree, "SpriteBrowserSearch::input") {
                 let dx = x - r.x + b.scroll_x.get();
-                let len = b.query.chars().count();
-                let mut low = 0;
-                let mut high = len;
-                while low < high {
-                    let mid = (low + high) / 2;
-                    if dx < (prefix_width(&b.query, mid) + prefix_width(&b.query, mid + 1)) * 0.5 { high = mid; }
-                    else { low = mid + 1; }
-                }
-                b.edit.move_to(&b.query, low, false);
+                b.edit.move_to(&b.query, kit::text_offset(&b.query, dx), false);
             }
         }
         "SpriteGrid" => b.grid_focus = true,
@@ -213,52 +205,12 @@ pub(crate) fn pointer(tree: &UiTree, [x,y]: [f32; 2], button: MouseButton, event
     true
 }
 
-const SEARCH_SIZE: f32 = 12.5;
-
-fn prefix_width(text: &str, index: usize) -> f32 {
-    let end = text.char_indices().nth(index).map_or(text.len(), |(offset, _)| offset);
-    kit::measure(&text[..end], SEARCH_SIZE, FontKind::Sans)
-}
-
 fn search_input(tree: &mut UiTree, state: &EditorState, width: f32) -> UiNodeId {
     let b = &state.sprite_browser;
     let mut edit = b.edit.clone();
     if !b.grid_focus { edit.set_preedit(&state.ime_preedit, b.preedit_cursor, Default::default()); }
     let display = edit.display(&b.query, Default::default(), true);
-    let caret = prefix_width(&display.text, display.caret);
-    let scroll = b.scroll_x.get().min(caret).max(caret - width + 4.0).max(0.0);
-    b.scroll_x.set(scroll);
-    let field = tree.spawn("SpriteBrowserSearch::input", WidgetKind::Panel, UiStyle {
-        width: Some(0.0), flex_grow: 1.0, height: Some(22.0), clip_children: true, ..Default::default()
-    });
-    let span = |tree: &mut UiTree, name: &str, x: f32, y, width, height, color| {
-        let mark = tree.spawn(format!("SpriteBrowserSearch::{name}"), WidgetKind::Panel, UiStyle {
-            absolute_pos: Some([x - scroll, y]), width: Some(width), height: Some(height),
-            fill_color: color, hit_test_transparent: true, ..Default::default()
-        });
-        tree.add_child(field, mark);
-    };
-    if !b.grid_focus && !display.selection.is_empty() {
-        let start = prefix_width(&display.text, display.selection.start);
-        span(tree, "selection", start, 2.0, prefix_width(&display.text, display.selection.end) - start, 18.0, crate::theme_ext::hex(0x345779));
-    }
-    let text_width = kit::measure(&display.text, SEARCH_SIZE, FontKind::Sans).max(width) + 2.0;
-    let text = tree.spawn("SpriteBrowserSearch::value", WidgetKind::TextInput {
-        value: display.text.clone(), placeholder: "Search sprites".into(), focused: false, ime_preedit: String::new()
-    }, UiStyle {
-        absolute_pos: Some([-scroll, 0.0]), width: Some(text_width), height: Some(22.0),
-        font: FontKind::Sans, font_size: SEARCH_SIZE, text_color: pk::HI, text_align: TextAlign::Left, ..Default::default()
-    });
-    tree.get_mut(text).unwrap().accessible_label = Some("Search sprites".into());
-    tree.add_child(field, text);
-    if !b.grid_focus {
-        if !display.preedit.is_empty() {
-            let start = prefix_width(&display.text, display.preedit.start);
-            span(tree, "preedit", start, 19.0, prefix_width(&display.text, display.preedit.end) - start, 1.0, pk::IC_CANVAS);
-        }
-        span(tree, "caret", caret, 3.0, 1.0, 16.0, pk::HI);
-    }
-    field
+    kit::editable_line(tree, "SpriteBrowserSearch", "Search sprites", &display, width, &b.scroll_x, !b.grid_focus)
 }
 
 pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, win: [f32; 2]) {
