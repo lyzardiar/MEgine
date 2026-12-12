@@ -198,7 +198,7 @@ fn arrow_contains(tree: &UiTree, point: Vec2, color: [f32; 4]) -> bool {
 fn surface_effector_scene_preview_geometry_and_visibility() {
     let (mut app, mut state, entity) = fixture();
     let parent = app.world.spawn(LocalTransform { translation: [3.0, 4.0, 0.0], rotation: Quat::from_rotation_z(FRAC_PI_2).to_array(), ..LocalTransform::IDENTITY }).id();
-    app.world.entity_mut(entity).insert((ParentEntity(parent), SurfaceEffector2D::default(), OneWayPlatform2D::default()));
+    app.world.entity_mut(entity).insert((ParentEntity(parent), SurfaceEffector2D::default(), me_physics::OneWayPlatform2D::default()));
     let speed_id = "scene_view::surface_effector_speed";
     let has_arrow = |tree: UiTree| tree.iter().any(|(_, node)| node.name == SURFACE_ARROW);
     for (parent_scale, child_scale, speed, center_y, tip_y) in [
