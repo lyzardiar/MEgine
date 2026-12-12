@@ -39,7 +39,7 @@ pub fn build_timeline_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
         return root;
     };
     let ent_name = app.world.get::<SceneName>(e).map(|n| n.0.clone()).unwrap_or_else(|| format!("Entity#{}", e.index()));
-    let Some(tl) = app.world.get::<TimelinePlayer>(e) else {
+    let Some(tl) = crate::legacy_animation::timeline(state, app, e) else {
         build_empty_timeline(
             tree,
             root,
@@ -54,7 +54,8 @@ pub fn build_timeline_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     };
 
     let dur = tl.duration.max(0.5);
-    let frac = (tl.time / dur).clamp(0.0, 1.0);
+    let (playhead, playing) = crate::legacy_animation::preview_clock(state, e, tl);
+    let frac = (playhead / dur).clamp(0.0, 1.0);
     let rec_on = state.tools.tl_auto_key;
 
     // 1. Unity Animation / Timeline Transport & View Toolbar
@@ -82,11 +83,11 @@ pub fn build_timeline_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
         tree,
         state,
         "TlPlayToggle",
-        if tl.playing { ic::PAUSE } else { ic::PLAY },
+        if playing { ic::PAUSE } else { ic::PLAY },
         22.0,
         12.5,
-        tl.playing,
-        if tl.playing { pk::PINK } else { pk::TEXT },
+        playing,
+        if playing { pk::PINK } else { pk::TEXT },
     );
     let fwd = kit::icon_btn(tree, state, "TlStepFwdBtn", ic::ARROW_RIGHT, 22.0, 12.5, false, pk::TEXT);
     let lp = kit::icon_btn(
@@ -103,11 +104,11 @@ pub fn build_timeline_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
         tree.add_child(bar, b);
     }
 
-    let frame_no = (tl.time * 60.0).round() as u32;
+    let frame_no = (playhead * 60.0).round() as u32;
     let time_lbl = kit::text(
         tree,
         "TimelineBar::time",
-        &format!("{:.2}s / {:.2}s (F{frame_no})", tl.time, dur),
+        &format!("{playhead:.2}s / {dur:.2}s (F{frame_no})"),
         11.0,
         pk::HI,
         FontKind::Mono,
@@ -142,10 +143,10 @@ pub fn build_timeline_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     let bsp = kit::spacer(tree, "TimelineBar::sp");
     tree.add_child(bar, bsp);
     let add_k = kit::text_btn(tree, state, "TlAddKeyBtn", Some(ic::PLUS), "Key", false, 21.0, true, false, pk::PINK);
-    let save_b = kit::text_btn(tree, state, "TlSaveAssetBtn", Some(ic::SAVE), "Save", false, 21.0, true, false, pk::TEXT);
+    let save_b = kit::text_btn(tree, state, "TlSaveAssetBtn", Some(ic::SAVE), "Save Scene", false, 21.0, true, false, pk::TEXT);
     let clr_k = kit::icon_btn(tree, state, "TlClearKeysBtn", ic::TRASH_2, 22.0, 12.0, false, pk::MUTED);
-    for b in [add_k, save_b, clr_k] {
-        tree.add_child(bar, b);
+    if !state.is_playing {
+        for b in [add_k, save_b, clr_k] { tree.add_child(bar, b); }
     }
     tree.add_child(root, bar);
     let rl1 = kit::hline(tree, "TimelineBar::line");
@@ -179,8 +180,12 @@ pub fn build_timeline_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     tree.add_child(foot, dur_box);
     let fsp = kit::spacer(tree, "TimelineFoot::sp");
     tree.add_child(foot, fsp);
+    if !state.is_playing {
+        let export = kit::text_btn(tree, state, "TlExportCopyBtn", None, "Export Copy", false, 21.0, true, false, pk::TEXT);
+        tree.add_child(foot, export);
+    }
 
-    let sel_info = if let Some(sk) = state.tools.tl_selected_key {
+    let sel_info = if let Some(sk) = crate::legacy_animation::selected_key(state) {
         let t_opt = match sk.track {
             0 => tl.translation_keys.get(sk.index).map(|(t, v)| format!("Selected Pos Key #{} @ {:.2}s ({:.2}, {:.2}, {:.2})  [Drag to move · Del to remove]", sk.index, t, v.x, v.y, v.z)),
             1 => tl.rotation_keys.get(sk.index).map(|(t, q)| {
@@ -360,7 +365,7 @@ fn build_track_row(
     }
     for (k, &kt) in times.iter().enumerate() {
         let key_id = format!("TlKey_{track_idx}_{k}");
-        let is_sel = state.tools.tl_selected_key == Some(SelectedKeyframe { track: track_idx, index: k });
+        let is_sel = crate::legacy_animation::selected_key(state) == Some(SelectedKeyframe { track: track_idx, index: k });
         let kx = ((kt / dur).clamp(0.0, 1.0) * lane_w - 5.0).clamp(0.0, (lane_w - 10.0).max(0.0));
         let key = tree.spawn(
             key_id,

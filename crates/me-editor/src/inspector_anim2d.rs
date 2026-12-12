@@ -91,7 +91,7 @@ pub(crate) fn sync_controller(state: &mut EditorState, app: &App) {
 pub(crate) fn controller<'a>(state: &'a EditorState, app: &'a App) -> Option<&'a AnimatorController> {
     if state.animator2d.missing { return None; }
     if let Some(reference) = &state.animator2d.active { return Some(&state.animator2d.docs.get(&reference.guid)?.value); }
-    app.world.get::<AnimatorController>(state.inspected_entity()?)
+    crate::legacy_animation::controller(state, app, state.inspected_entity()?)
 }
 
 pub(crate) fn graph<'a>(state: &'a EditorState, app: &'a App) -> Option<Cow<'a, AnimatorController>> {
@@ -165,8 +165,7 @@ pub(crate) fn edit_controller<R>(state: &mut EditorState, app: &mut App, edit: i
         state.animator2d.docs.insert(guid, doc);
         return Some(out);
     }
-    let mut ctrl = app.world.get_mut::<AnimatorController>(state.inspected_entity()?)?;
-    Some(edit(state, &mut ctrl))
+    crate::legacy_animation::edit_controller(state, app, "Edit Animator graph", edit)
 }
 
 pub(crate) fn edit_graph<R>(state: &mut EditorState, app: &mut App, edit: impl FnOnce(&mut EditorState, &mut AnimatorController) -> R) -> Option<R> {
@@ -183,8 +182,13 @@ pub(crate) fn edit_graph<R>(state: &mut EditorState, app: &mut App, edit: impl F
     }).flatten()
 }
 
-pub(crate) fn begin_controller_drag(state: &mut EditorState) {
-    if state.animator2d.active.is_some() && !state.is_playing { state.animator2d.drag_before = controller_mut(state).map(|ctrl| ctrl.clone()); }
+pub(crate) fn begin_controller_drag(state: &mut EditorState, app: &App) {
+    if state.is_playing { return; }
+    if state.animator2d.active.is_some() {
+        state.animator2d.drag_before = controller_mut(state).map(|ctrl| ctrl.clone());
+    } else {
+        crate::legacy_animation::begin_controller_drag(state, app, "Edit Animator graph");
+    }
 }
 
 pub(crate) fn finish_controller_drag(state: &mut EditorState) {

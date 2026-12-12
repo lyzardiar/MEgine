@@ -126,7 +126,7 @@ impl TransactionLog {
                 },
                 SceneOp::AddCameraFollow2D { .. } | SceneOp::UpdateCameraFollow2D { .. } | SceneOp::RemoveCameraFollow2D { .. }
                 | SceneOp::SwitchCameraFollow2DToOrthographic { .. } | SceneOp::RemoveCamera3D { .. } => mutations += 1,
-                SceneOp::SpawnGltfModel { parent, .. } => {
+                SceneOp::SpawnGltfModel { parent, .. } | SceneOp::SpawnTimelineDirector { parent, .. } => {
                     spawns += 1;
                     if let Some(parent) = parent && world.get_entity(*parent).is_err() {
                         errors.push(TxError::UnknownEntity(parent.to_bits()).to_string());
@@ -138,6 +138,20 @@ impl TransactionLog {
                         Ok(entity) if world.get::<me_render::SkinnedMesh3D>(entity).is_some() => {}
                         Ok(_) => errors.push(TxError::MissingSkinnedMesh3D(*entity_bits).to_string()),
                         Err(error) => errors.push(error.to_string()),
+                    }
+                }
+                SceneOp::SetTimelinePlayer { entity_bits, player } => {
+                    use crate::format::SerializedTimelinePlayer;
+                    match Entity::try_from_bits(*entity_bits).filter(|entity| !despawned.contains(entity) && world.get_entity(*entity).is_ok()) {
+                        Some(entity) => mutations += usize::from(world.get::<me_anim::TimelinePlayer>(entity).map(SerializedTimelinePlayer::from).as_ref() != player.as_deref()),
+                        None => errors.push(TxError::UnknownEntity(*entity_bits).to_string()),
+                    }
+                }
+                SceneOp::SetAnimatorController { entity_bits, controller } => {
+                    use crate::format::SerializedAnimatorController;
+                    match Entity::try_from_bits(*entity_bits).filter(|entity| !despawned.contains(entity) && world.get_entity(*entity).is_ok()) {
+                        Some(entity) => mutations += usize::from(world.get::<me_anim::AnimatorController>(entity).map(SerializedAnimatorController::from).as_ref() != controller.as_deref()),
+                        None => errors.push(TxError::UnknownEntity(*entity_bits).to_string()),
                     }
                 }
                 SceneOp::SetAnimatorMotion3D { entity_bits, state, .. } => {

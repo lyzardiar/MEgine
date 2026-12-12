@@ -473,6 +473,8 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
         | SceneOp::RemoveSortingGroup { entity_bits } | SceneOp::ReorderSibling { entity_bits, .. }
         | SceneOp::ReparentEntity { entity_bits, .. } | SceneOp::SetParent { entity_bits, .. } | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::EditParticle2D { entity_bits, .. }
         | SceneOp::SetParticle3D { entity_bits, .. } | SceneOp::SetNavMeshLink3D { entity_bits, .. }
+        | SceneOp::SetTimelinePlayer { entity_bits, .. } | SceneOp::SetAnimatorController { entity_bits, .. }
+        | SceneOp::SetAnimatorMotion3D { entity_bits, .. }
         | SceneOp::AddSpriteShape2D { entity_bits } | SceneOp::UpdateSpriteShape2D { entity_bits, .. } | SceneOp::RemoveSpriteShape2D { entity_bits }
         | SceneOp::SetScripts { entity_bits, .. } | SceneOp::SetGridLayout { entity_bits, .. } | SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetTilemapStyle { entity_bits, .. }
         | SceneOp::PatchTileCells { entity_bits, .. } | SceneOp::AddLight2D { entity_bits, .. } | SceneOp::UpdateLight2D { entity_bits, .. }
@@ -511,6 +513,8 @@ fn validate_edit_input(op: &SceneOp) -> Result<(), TxError> {
     match op {
         SceneOp::SetTransform { translation, rotation, scale, .. } => finite(&(*translation, *rotation, *scale)),
         SceneOp::SetMeshColor { base_color, metallic, roughness, .. } => finite(&(*base_color, *metallic, *roughness)),
+        SceneOp::SetTimelinePlayer { player, .. } => finite(player),
+        SceneOp::SetAnimatorController { controller, .. } => finite(controller),
         SceneOp::SetCanvasComponent { component, .. } => match component.canonical_author_value().as_ref() {
             CanvasComponentEdit::Image(value) => finite(value),
             CanvasComponentEdit::Rect(value) => finite(value),

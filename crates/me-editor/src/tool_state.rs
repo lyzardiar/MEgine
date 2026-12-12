@@ -4,7 +4,6 @@
 //! - `Animator`: Blueprint state-machine pan/selection, `Layers | Parameters` sidebar, interactive transition authoring
 //! - `Lighting`: 3-tab `Environment | Realtime Lights | Post-Processing` controls (Fog, IBL, Bloom, SSAO, Exposure).
 
-use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
 use me_ecs::Entity;
 use std::cell::Cell;
@@ -267,8 +266,6 @@ pub enum LightingTab {
 #[derive(Default)]
 pub struct PlayModeRuntimeBackup {
     pub selected_stable_id: Option<u64>,
-    pub timelines: Vec<(u64, TimelinePlayer)>,
-    pub animators: Vec<(u64, AnimatorController)>,
     pub particles: Vec<(u64, me_vfx::ParticleSystem2D)>,
 }
 
@@ -282,29 +279,13 @@ impl PlayModeRuntimeBackup {
             for ent in arch.entities() {
                 let e = ent.id();
                 let bits = e.to_bits();
-                if let Some(tl) = app.world.get::<TimelinePlayer>(e) {
-                    out.timelines.push((bits, tl.clone()));
-                }
                 if let Some(config) = app.world.get::<me_vfx::ParticleSystem2D>(e) { out.particles.push((bits, config.clone())); }
-                if let Some(ctrl) = app.world.get::<AnimatorController>(e) {
-                    out.animators.push((bits, ctrl.clone()));
-                }
             }
         }
         out
     }
 
     pub fn restore(self, app: &mut App, id_map: &HashMap<u64, Entity>) -> Option<Entity> {
-        for (bits, tl) in self.timelines {
-            if let Some(&e) = id_map.get(&bits) {
-                app.world.entity_mut(e).insert(tl);
-            }
-        }
-        for (bits, ctrl) in self.animators {
-            if let Some(&e) = id_map.get(&bits) {
-                app.world.entity_mut(e).insert(ctrl);
-            }
-        }
         for (bits, config) in self.particles {
             if let Some(&e) = id_map.get(&bits) { app.world.entity_mut(e).insert(config); }
         }
@@ -394,6 +375,7 @@ pub struct ToolWindowState {
     pub prof_mod_phys: bool,
 
     // Timeline / Animation
+    pub(crate) legacy_animation: crate::legacy_animation::State,
     pub tl_auto_key: bool,
     pub tl_view: TimelineViewMode,
     pub tl_selected_key: Option<SelectedKeyframe>,
@@ -447,6 +429,7 @@ impl Default for ToolWindowState {
             prof_mod_render: true,
             prof_mod_mem: true,
             prof_mod_phys: true,
+            legacy_animation: Default::default(),
             tl_auto_key: false,
             tl_view: TimelineViewMode::Dopesheet,
             tl_selected_key: None,

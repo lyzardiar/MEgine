@@ -291,25 +291,8 @@ pub(crate) fn apply_timeline_key_drag(
     state: &mut EditorState,
     app: &mut App,
 ) -> usize {
-    let Some(e) = state.inspected_entity() else { return idx };
-    let mut new_idx = idx;
-    if let Some(mut tl) = app.world.get_mut::<me_anim::TimelinePlayer>(e) {
-        let frac = ((x - lane_x) / lane_w.max(1.0)).clamp(0.0, 1.0);
-        let new_t = frac * tl.duration.max(0.5);
-        if let Some(ni) = tl.move_key(track, idx, new_t) {
-            new_idx = ni;
-        }
-        tl.time = new_t;
-    }
-    if let Some(tl) = app.world.get::<me_anim::TimelinePlayer>(e).cloned()
-        && let Some(mut tr) = app.world.get_mut::<LocalTransform>(e)
-    {
-        tl.apply_to_transform(&mut tr);
-    }
-    state.tools.tl_selected_key = Some(crate::tool_state::SelectedKeyframe { track, index: new_idx });
-    state.scene_dirty = true;
-    app.tick_edit_only();
-    new_idx
+    let fraction = ((x - lane_x) / lane_w.max(1.0)).clamp(0.0, 1.0);
+    crate::legacy_animation::move_key(state, app, track, idx, fraction)
 }
 
 pub(crate) fn apply_anim_node_drag(

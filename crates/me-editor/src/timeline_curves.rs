@@ -182,7 +182,7 @@ pub fn build_curves_view(
         // Interactive keyframe handles on X/Y/Z curves
         for (k, &(kt, kv)) in keys.iter().enumerate() {
             let kx = ((kt / dur).clamp(0.0, 1.0) * lane_w - 4.5).clamp(0.0, (lane_w - 9.0).max(0.0));
-            let is_sel = state.tools.tl_selected_key == Some(SelectedKeyframe { track: active_track, index: k });
+            let is_sel = crate::legacy_animation::selected_key(state) == Some(SelectedKeyframe { track: active_track, index: k });
             let ky_main = map_y(kv.x) - 4.5;
             let handle = tree.spawn(
                 format!("TlKey_{active_track}_{k}"),

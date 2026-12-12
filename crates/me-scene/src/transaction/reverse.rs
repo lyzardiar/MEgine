@@ -1,6 +1,6 @@
 use super::sorting_group_transaction::{restore_group, restore_peers, set_parent};
 use me_ecs::{LocalTransform, WorldTransform};
-use super::{InverseOp, PatchEffects, audio_transaction, camera_follow, camera_stack, camera_stack_transaction, canvas_transaction, joint_bindings, lod_group_transaction, nav_3d, particle_2d_transaction, particle_3d, prefab_transaction, record_id, replace_animator_motion, restore_line_renderer_2d, script_transaction, sprite_skin_2d_transaction, trail_2d_transaction};
+use super::{InverseOp, PatchEffects, audio_transaction, camera_follow, camera_stack, camera_stack_transaction, canvas_transaction, joint_bindings, lod_group_transaction, nav_3d, particle_2d_transaction, particle_3d, prefab_transaction, record_id, replace_animator_motion, restore_legacy_component, restore_line_renderer_2d, script_transaction, sprite_skin_2d_transaction, trail_2d_transaction};
 use bevy_ecs::prelude::{Entity, World};
 use crate::SceneName;
 use me_ecs::{ParentEntity, tilemap::{Grid2D, Tilemap}};
@@ -142,6 +142,11 @@ pub(super) fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool
             if let Ok(mut entity) = world.get_entity_mut(entity) { entity.insert(*binding); }
         }
         InverseOp::RestoreAnimatorMotion3D(entity, state, motion) => { replace_animator_motion(world, entity, &state, motion); }
+        InverseOp::RestoreTimelinePlayer(entity, previous) => restore_legacy_component(world, entity, previous.map(|player| *player)),
+        InverseOp::RestoreAnimatorController(entity, previous) => {
+            restore_legacy_component(world, entity, previous.map(|controller| *controller));
+            crate::skinning_3d::invalidate_skinning_instance(world, entity);
+        }
         InverseOp::DespawnSpawned(e) => {
             let sync = joint_bindings::mark_targets_removed(world, &[e]);
             crate::format::composite_2d::DetachedMembers::detach(world, e);

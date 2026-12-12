@@ -116,14 +116,18 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     );
     let add_s = kit::text_btn(tree, state, "AnimAddStateBtn", (!layers_compact).then_some(ic::PLUS), "Add State", false, 21.0, true, false, pk::PINK);
     let rst_v = kit::icon_btn(tree, state, "AnimResetViewBtn", ic::CROSSHAIR, 22.0, 12.5, false, pk::TEXT);
-    let save_b = kit::text_btn(tree, state, "AnimSaveAssetBtn", (!layers_compact).then_some(ic::SAVE), "Save", false, 21.0, true, false, pk::TEXT);
+    let save_b = kit::text_btn(tree, state, "AnimSaveAssetBtn", (!layers_compact).then_some(ic::SAVE), if is_2d { "Save" } else { "Save Scene" }, false, 21.0, true, false, pk::TEXT);
     for b in [live_b, add_s, rst_v, save_b] {
-        if state.is_playing && state.animator2d.active.is_some() && (b == add_s || b == save_b) { continue; }
+        if state.is_playing && (b == add_s || b == save_b) { continue; }
         if split_toolbar && b == save_b {
             let spacer = kit::spacer(tree, "AnimatorBar::space");
             tree.add_child(bar, spacer);
             tree.add_child(bar, b);
         } else if !layers_compact || b == add_s || b == live_b && state.is_playing { tree.add_child(secondary, b); }
+    }
+    if !is_2d && !state.is_playing {
+        let export = kit::text_btn(tree, state, "AnimExportCopyBtn", None, "Export Copy", false, 21.0, true, false, pk::TEXT);
+        tree.add_child(bar, export);
     }
     tree.add_child(root, bar);
     if split_toolbar { tree.add_child(root, secondary); }
@@ -283,6 +287,14 @@ fn build_animator_sidebar(
                 AnimatorParamValue::Trigger(armed) => {
                     let r = kit::row(tree, format!("AnimTrigRow_{pi}"), 22.0, 6.0, [2.0, 2.0]);
                     let l = kit::text_grow(tree, format!("AnimTrigRow_{pi}::l"), &format!("{} (Trigger)", p.name), 11.5, pk::TEXT, FontKind::Sans);
+                    if !state.is_playing {
+                        let hint = kit::text(tree, format!("AnimTrigRow_{pi}::hint"), "Play Mode", 11.0, pk::MUTED, FontKind::Sans, None);
+                        tree.add_child(r, l);
+                        tree.add_child(r, hint);
+                        tree.add_child(box_n, r);
+                        tree.add_child(side, box_n);
+                        continue;
+                    }
                     let fire = kit::text_btn(
                         tree,
                         state,

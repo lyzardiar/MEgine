@@ -34,7 +34,8 @@ pub(super) fn validate(world: &World, op: &SceneOp) -> Result<(), TxError> {
         | SceneOp::AddSpriteShape2D { entity_bits } | SceneOp::UpdateSpriteShape2D { entity_bits, .. } | SceneOp::RemoveSpriteShape2D { entity_bits }
         | SceneOp::SetPrefabField { entity_bits, .. } | SceneOp::RevertPrefabField { entity_bits, .. }
         | SceneOp::RevertPrefabComponent { entity_bits, .. } | SceneOp::SetSkinnedMesh3D { entity_bits, .. }
-        | SceneOp::SetAnimatorMotion3D { entity_bits, .. } | SceneOp::Despawn { entity_bits, .. }
+        | SceneOp::SetAnimatorMotion3D { entity_bits, .. } | SceneOp::SetTimelinePlayer { entity_bits, .. }
+        | SceneOp::SetAnimatorController { entity_bits, .. } | SceneOp::Despawn { entity_bits, .. }
         | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }
         | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::AddCameraFollow2D { entity_bits, .. }
         | SceneOp::UpdateCameraFollow2D { entity_bits, .. } | SceneOp::RemoveCameraFollow2D { entity_bits, .. }
@@ -57,7 +58,7 @@ pub(super) fn validate(world: &World, op: &SceneOp) -> Result<(), TxError> {
         SceneOp::SetParent { entity_bits, parent_bits } | SceneOp::ReparentEntity { entity_bits, new_parent_bits: parent_bits, .. } => { bits(*entity_bits)?; parent_bits.map_or(Ok(()), bits) }
         SceneOp::RevertPrefabInstance { instance_root_bits } | SceneOp::RevertPrefabInstanceWithOrigin { instance_root_bits }
         | SceneOp::UnpackPrefabInstance { instance_root_bits } => bits(*instance_root_bits),
-        SceneOp::SpawnGltfModel { parent, .. } | SceneOp::SpawnCameraFollow2D { parent, .. }
+        SceneOp::SpawnGltfModel { parent, .. } | SceneOp::SpawnCameraFollow2D { parent, .. } | SceneOp::SpawnTimelineDirector { parent, .. }
         | SceneOp::PasteSubtree { parent, .. } | SceneOp::SpawnTilemap { grid: parent, .. } => parent.map_or(Ok(()), |entity| reject_transient(world, entity)),
         SceneOp::BindCanvasControl { owner, target: binding, .. } => { target(*owner)?; binding.map_or(Ok(()), target) }
         SceneOp::SpawnCanvas(records) => records.iter().try_for_each(|record| {

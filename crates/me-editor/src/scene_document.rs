@@ -30,6 +30,7 @@ impl EditorState {
         if matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Hierarchy) { self.rule_tile.show_inspector = false; self.skin2d.inspect_asset = false; crate::inspector_panel::tile_inspector_actions::input::leave_inspector(self); }
         let discard_bounds = self.selected != entity && self.camera_follow.polygon.as_ref().is_some_and(|draft| draft.changed(self));
         if self.selected != entity {
+            crate::legacy_animation::reset_selection(self);
             crate::inspector_camera_follow_2d::polygon::discard(self, false);
             self.nav.link.mode = None;
             self.nav.link.drag = None;
@@ -331,6 +332,7 @@ impl EditorState {
             self.log("WARN", "Cannot save scene during Play Mode; exit Play Mode first");
             return false;
         }
+        crate::legacy_animation::cancel_drag(self);
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         crate::inspector_canvas_control_actions::cancel_softness_preview(self, app);
         crate::state::audio::input::cancel_drag(self, app);

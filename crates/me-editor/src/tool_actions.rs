@@ -5,6 +5,7 @@
 //! - `Lighting`: `Environment | Realtime Lights | Post-Processing` (Fog, IBL, Bloom, SSAO, AgX Exposure), & Modal windows.
 
 use crate::lighting_panel::find_sun_entity;
+use crate::legacy_animation as legacy;
 use crate::state::{
     euler_deg_to_quat, quat_to_euler_deg, ActiveModal, BuildTarget, ColorTarget, EditorState,
     FocusPanel, OpenMenu, SettingsCategory,
@@ -15,7 +16,7 @@ use crate::tool_state::{
 };
 use me_anim::{
     AnimatorController, AnimatorParam, AnimatorParamValue, AnimatorStateNode, AnimatorTransition,
-    CurveInterpMode, TimelinePlayer,
+    CurveInterpMode,
 };
 use me_app::{App, Time};
 use me_ecs::LocalTransform;
@@ -27,13 +28,16 @@ pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut Ap
         return true;
     }
     if let Some(pi) = id.strip_prefix("Slider_AnimParam_").and_then(|s| s.parse::<usize>().ok()) {
-        crate::inspector_anim2d::edit_controller(state, app, |state, ctrl| {
-            if let Some(p) = ctrl.parameters.get_mut(pi) { p.value = AnimatorParamValue::Float(t * 2.0); }
-            if state.animator2d.active.is_none() {
-                let _ = ctrl.evaluate_transitions();
-                state.scene_dirty = true;
+        let edit = |ctrl: &mut AnimatorController| {
+            if let Some(p) = ctrl.parameters.get_mut(pi) && matches!(p.value, AnimatorParamValue::Float(_)) {
+                p.value = AnimatorParamValue::Float(t * 2.0);
             }
-        });
+        };
+        if state.is_playing && state.animator2d.active.is_none() {
+            if let Some(owner) = state.inspected_entity() && let Some(mut ctrl) = app.world.get_mut::<AnimatorController>(owner) { edit(&mut ctrl); }
+        } else {
+            crate::inspector_anim2d::edit_controller(state, app, |_, ctrl| edit(ctrl));
+        }
         return true;
     }
 
@@ -105,27 +109,13 @@ pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut Ap
             true
         }
         "Slider_TlScrub" | "Slider_TlTime" => {
-            if let Some(e) = state.inspected_entity() {
-                if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) {
-                    tl.time = t * tl.duration.max(0.5);
-                }
-                if let Some(tl) = app.world.get::<TimelinePlayer>(e).cloned()
-                    && let Some(mut tr) = app.world.get_mut::<LocalTransform>(e)
-                {
-                    tl.apply_to_transform(&mut tr);
-                }
-                state.scene_dirty = true;
-                app.tick_edit_only();
+            if let Some(owner) = state.inspected_entity() && let Some(value) = legacy::timeline(state, app, owner) {
+                legacy::scrub(state, app, t * value.duration.max(0.5));
             }
             true
         }
         "Slider_TlClipDur" | "Slider_TlDur" => {
-            if let Some(e) = state.inspected_entity()
-                && let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e)
-            {
-                tl.duration = 0.5 + t * 29.5;
-                state.scene_dirty = true;
-            }
+            legacy::edit_timeline(state, app, "Set Timeline duration", |player| player.duration = 0.5 + t * 29.5);
             true
         }
         "Slider_AnimStateSpeed" => {
@@ -135,13 +125,11 @@ pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut Ap
             true
         }
         "Slider_AnimTransDur" => {
-            if let AnimatorSelection::Transition(ti) = state.tools.anim_selected
-                && let Some(e) = state.inspected_entity()
-                && let Some(mut ctrl) = app.world.get_mut::<AnimatorController>(e)
-                && let Some(tr) = ctrl.transitions.get_mut(ti)
-            {
-                tr.duration = 0.02 + t * 0.98;
-            }
+            crate::inspector_anim2d::edit_graph(state, app, |state, ctrl| {
+                if let AnimatorSelection::Transition(index) = state.tools.anim_selected && let Some(edge) = ctrl.transitions.get_mut(index) {
+                    edge.duration = 0.02 + t * 0.98;
+                }
+            });
             true
         }
         "Slider_SceneFov" => {
@@ -205,6 +193,7 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
 
         // Timeline & Animation Window
         "TlRecordToggle" => {
+            if state.is_playing { return true; }
             state.focus_panel = FocusPanel::Timeline;
             state.tools.tl_auto_key = !state.tools.tl_auto_key;
             state.log("INFO", if state.tools.tl_auto_key { "Timeline Auto-Key Record ON (Gizmo & Inspector edits auto-key!)" } else { "Timeline Auto-Key Record OFF" });
@@ -216,52 +205,43 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         "TlCurveTrack_1" => state.tools.tl_curve_track = 1,
         "TlCurveTrack_2" => state.tools.tl_curve_track = 2,
         "TlInterp_Smooth" | "TlInterp_Linear" | "TlInterp_Stepped" => {
-            if let Some(e) = state.inspected_entity()
-                && let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e)
-            {
+            legacy::edit_timeline(state, app, "Set Timeline interpolation", |tl| {
                 tl.curve_mode = match name {
                     "TlInterp_Linear" => CurveInterpMode::Linear,
                     "TlInterp_Stepped" => CurveInterpMode::Stepped,
                     _ => CurveInterpMode::Smooth,
                 };
-            }
+            });
         }
         "TlStepBackBtn" | "TlStepFwdBtn" => {
-            let delta = if name == "TlStepBackBtn" { -0.1f32 } else { 0.1f32 };
-            if let Some(e) = state.inspected_entity() {
-                if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) {
-                    let dur = tl.duration.max(0.5);
-                    tl.time = (tl.time + delta).clamp(0.0, dur);
-                }
-                if let Some(tl) = app.world.get::<TimelinePlayer>(e).cloned()
-                    && let Some(mut tr) = app.world.get_mut::<LocalTransform>(e)
-                {
-                    tl.apply_to_transform(&mut tr);
-                }
-                app.tick_edit_only();
+            state.focus_panel = FocusPanel::Timeline;
+            let delta = if name == "TlStepBackBtn" { -0.1 } else { 0.1 };
+            if let Some(owner) = state.inspected_entity() && let Some(value) = legacy::timeline(state, app, owner) {
+                let time = legacy::preview_clock(state, owner, value).0;
+                legacy::scrub(state, app, time + delta);
             }
         }
         "TlAddKeyBtn" => {
-            if let Some(e) = state.inspected_entity()
-                && let Some(tr) = app.world.get::<LocalTransform>(e).copied()
-                && let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e)
+            if let Some(owner) = state.inspected_entity()
+                && let Some(tr) = app.world.get::<LocalTransform>(owner).copied()
+                && let Some(value) = legacy::timeline(state, app, owner)
             {
-                tl.record_transform(&tr);
-                let kt = tl.time;
-                state.scene_dirty = true;
-                state.log("INFO", format!("Recorded Pos/Rot/Scale keyframe @ {kt:.2}s"));
+                let time = legacy::preview_clock(state, owner, value).0;
+                legacy::edit_timeline(state, app, "Record Timeline keys", |tl| {
+                    tl.time = time;
+                    tl.record_transform(&tr);
+                });
             }
         }
-        "TlSaveAssetBtn" => save_timeline_asset(state, app),
+        "TlSaveAssetBtn" => state.save_current_scene(app),
+        "TlExportCopyBtn" => legacy::export_timeline(state, app),
         "TlClearKeysBtn" => {
-            if let Some(e) = state.inspected_entity()
-                && let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e)
-            {
+            if legacy::edit_timeline(state, app, "Clear Timeline keys", |tl| {
                 tl.translation_keys.clear();
                 tl.rotation_keys.clear();
                 tl.scale_keys.clear();
+            }).is_some() {
                 state.tools.tl_selected_key = None;
-                state.scene_dirty = true;
             }
         }
 
@@ -369,18 +349,23 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
     }
     let route = |prefix: &str| name.strip_prefix(prefix).and_then(|s| s.parse::<usize>().ok());
     if let Some(index) = ["AnimParamToggle_", "AnimParamTrig_", "AnimParamInc_", "AnimParamDec_"].into_iter().find_map(route) {
-        crate::inspector_anim2d::edit_controller(state, app, |state, ctrl| {
+        let playing = state.is_playing;
+        let edit = |ctrl: &mut AnimatorController| {
             if let Some(param) = ctrl.parameters.get_mut(index) {
                 match (&mut param.value, name) {
                     (AnimatorParamValue::Bool(value), name) if name.starts_with("AnimParamToggle_") => *value = !*value,
-                    (value, name) if name.starts_with("AnimParamTrig_") => *value = AnimatorParamValue::Trigger(true),
+                    (AnimatorParamValue::Trigger(value), name) if name.starts_with("AnimParamTrig_") && playing => *value = true,
                     (AnimatorParamValue::Int(value), name) if name.starts_with("AnimParamInc_") => *value = value.saturating_add(1),
                     (AnimatorParamValue::Int(value), name) if name.starts_with("AnimParamDec_") => *value = value.saturating_sub(1),
                     _ => {}
                 }
             }
-            if state.animator2d.active.is_none() && (name.starts_with("AnimParamToggle_") || name.starts_with("AnimParamTrig_")) { let _ = ctrl.evaluate_transitions(); }
-        });
+        };
+        if state.is_playing && state.animator2d.active.is_none() {
+            if let Some(owner) = state.inspected_entity() && let Some(mut ctrl) = app.world.get_mut::<AnimatorController>(owner) { edit(&mut ctrl); }
+        } else {
+            crate::inspector_anim2d::edit_controller(state, app, |_, ctrl| edit(ctrl));
+        }
         return true;
     }
 
@@ -389,8 +374,10 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
         "AnimTab_Layers" => state.tools.anim_sidebar = AnimatorSidebarTab::Layers,
         "AnimLiveLinkBtn" => state.tools.anim_live_link = !state.tools.anim_live_link,
         "AnimResetViewBtn" => state.tools.anim_pan = [16.0, 14.0],
-        "AnimSaveAssetBtn" => if !crate::inspector_anim2d::save_controller(state) { save_animator_asset(state, app); },
+        "AnimSaveAssetBtn" => if !crate::inspector_anim2d::save_controller(state) { state.save_current_scene(app); },
+        "AnimExportCopyBtn" if state.animator2d.active.is_none() => legacy::export_controller(state, app),
         "AnimBeginTransBtn" => {
+            if state.is_playing { return true; }
             if let AnimatorSelection::State(si) = state.tools.anim_selected {
                 state.tools.anim_pending_src = crate::inspector_anim2d::graph(state, app).and_then(|ctrl| ctrl.states.get(si).map(|st| st.name.clone()));
             }
@@ -402,7 +389,7 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
                 match name {
                     "AnimAddStateBtn" => {
                         let override_layer = state.animator2d.layer.override_selected;
-                        let idx = (ctrl.states.len() + 1..).find(|idx| !override_layer || ctrl.states.iter().all(|node| node.name != format!("State_{idx}"))).unwrap();
+                        let idx = (ctrl.states.len() + 1..).find(|idx| ctrl.states.iter().all(|node| node.name != format!("State_{idx}"))).unwrap();
                         let name = format!("State_{idx}");
                         if override_layer && ctrl.states.is_empty() { ctrl.default_state.clone_from(&name); }
                         ctrl.states.push(AnimatorStateNode { name, motion: if override_layer { String::new() } else { format!("Clips/Motion_{idx}.anim") }, motion_2d: None, blend_tree_1d: None, blend_tree_2d_directional: None,
@@ -437,9 +424,14 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
                             }
                             _ => {}
                         },
-                        AnimatorSelection::Transition(ti) if name == "AnimTransExitToggle" => {
-                            if let Some(tr) = ctrl.transitions.get_mut(ti) { tr.has_exit_time = !tr.has_exit_time; }
-                        }
+                        AnimatorSelection::Transition(ti) if ti < ctrl.transitions.len() => match name {
+                            "AnimTransExitToggle" => ctrl.transitions[ti].has_exit_time = !ctrl.transitions[ti].has_exit_time,
+                            "AnimDelStateBtn" if state.animator2d.active.is_none() => {
+                                ctrl.transitions.remove(ti);
+                                state.tools.anim_selected = AnimatorSelection::None;
+                            }
+                            _ => {}
+                        },
                         _ => {}
                     }
                 }
@@ -448,34 +440,6 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
         _ => return false,
     }
     true
-}
-
-fn save_timeline_asset(state: &mut EditorState, app: &App) {
-    let Some(e) = state.inspected_entity() else { return };
-    let Some(tl) = app.world.get::<TimelinePlayer>(e) else { return };
-    let dir = state.assets_root.join("Animations");
-    let _ = std::fs::create_dir_all(&dir);
-    let out = dir.join("HeroClip.timeline.ron");
-    if let Ok(txt) = ron::ser::to_string_pretty(tl, ron::ser::PrettyConfig::default())
-        && std::fs::write(&out, txt).is_ok()
-    {
-        state.refresh_assets();
-        state.log("INFO", format!("Saved Timeline clip -> '{}'", state.asset_rel(&out)));
-    }
-}
-
-fn save_animator_asset(state: &mut EditorState, app: &App) {
-    let Some(e) = state.inspected_entity() else { return };
-    let Some(ctrl) = app.world.get::<AnimatorController>(e) else { return };
-    let dir = state.assets_root.join("Animations");
-    let _ = std::fs::create_dir_all(&dir);
-    let out = dir.join(format!("{}.controller.ron", ctrl.controller_name));
-    if let Ok(txt) = ron::ser::to_string_pretty(ctrl, ron::ser::PrettyConfig::default())
-        && std::fs::write(&out, txt).is_ok()
-    {
-        state.refresh_assets();
-        state.log("INFO", format!("Saved AnimatorController -> '{}'", state.asset_rel(&out)));
-    }
 }
 
 fn export_build_manifest(state: &mut EditorState) {

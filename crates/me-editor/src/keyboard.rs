@@ -344,6 +344,10 @@ impl EditorInputController {
                 crate::inspector_particle_2d::cancel_limit_input(state);
             }
             self.cancel_bone_drag(state);
+            if crate::legacy_animation::cancel_drag(state) {
+                self.active_drag = None;
+                if matches!(code, Some(KeyCode::KeyZ | KeyCode::KeyY)) { return; }
+            }
             if self.cancel_joint_drag_for_history(code.unwrap(), state, app) { return; }
             self.cancel_one_way_drag(state, app);
             if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; }
@@ -571,11 +575,8 @@ impl EditorInputController {
             KeyCode::Delete | KeyCode::Backspace if pressed && (code == KeyCode::Delete || state.focus_panel == FocusPanel::Timeline) => {
                 if code == KeyCode::Delete && crate::lighting_2d_gizmos::delete_vertex(state, app) { return; }
                 if state.focus_panel == FocusPanel::Timeline {
-                    if let Some(sk) = state.tools.tl_selected_key.take() && let Some(e) = state.inspected_entity()
-                        && let Some(mut tl) = app.world.get_mut::<me_anim::TimelinePlayer>(e)
-                    {
-                        tl.delete_key(sk.track, sk.index);
-                        state.scene_dirty = true;
+                    if !state.is_playing && let Some(sk) = state.tools.tl_selected_key.take() {
+                        crate::legacy_animation::edit_timeline(state, app, "Delete Timeline key", |tl| tl.delete_key(sk.track, sk.index));
                     }
                 } else if state.focus_panel == FocusPanel::Animator {
                     let _ = crate::tool_actions::handle_tool_command("AnimDelStateBtn", state, app);
@@ -727,6 +728,8 @@ impl EditorInputController {
     pub(crate) fn dismiss_editor_escape(&mut self, state: &mut EditorState, app: &mut App) -> bool {
         if crate::animator_override_layers::key(KeyCode::Escape, state, app) || crate::animator_override_preview::cancel_draft(state) { return true; }
         if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; return true; }
+        if crate::legacy_animation::cancel_drag(state) { self.active_drag = None; return true; }
+        if state.focus_panel == FocusPanel::Timeline && crate::legacy_animation::clear_preview(state) { return true; }
         if crate::inspector_anim2d::blend::escape(state) { return true; }
         if state.open_menu == OpenMenu::None
             && crate::animator_sub_state_machine::key(KeyCode::Escape, self.modifiers.control_key(), self.modifiers.alt_key(), state, app) { return true; }

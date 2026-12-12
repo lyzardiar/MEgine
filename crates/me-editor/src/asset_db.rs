@@ -676,17 +676,17 @@ impl EditorState {
         } else if name.ends_with(".anim2d.ron") {
             crate::timeline_2d_actions::open_clip(self, app, path);
         } else if name.ends_with(".timeline.ron") {
-            self.anim2d.legacy = true;
-            self.anim2d.exit_preview();
+            if self.is_playing { self.log("WARN", "Exit Play Mode before importing animation"); return; }
             match std::fs::read_to_string(path).ok().and_then(|s| ron::from_str::<TimelinePlayer>(&s).ok()) {
                 Some(tl) => {
                     if let Some(e) = self.inspected_entity() {
-                        app.world.entity_mut(e).insert(tl);
-                        self.scene_dirty = true;
+                        if !crate::legacy_animation::set_timeline(self, app, e, Some(&tl), "Import Timeline clip") { return; }
+                        crate::legacy_animation::reset_selection(self);
+                        self.anim2d.legacy = true;
+                        self.anim2d.exit_preview();
                         self.open_dock_panel("timeline", "Timeline", &["project", "console"]);
                         self.focus_panel = FocusPanel::Timeline;
-                        app.tick_edit_only();
-                        self.log("INFO", format!("Loaded Timeline clip '{name}' onto selected entity"));
+                        self.log("INFO", format!("Imported Timeline '{name}' into the GameObject. Use Save Scene to keep edits."));
                     } else {
                         self.log("WARN", format!("Select a GameObject first to attach '{name}'"));
                     }
@@ -694,17 +694,15 @@ impl EditorState {
                 None => self.log("ERR", format!("Invalid Timeline RON '{name}'")),
             }
         } else if name.ends_with(".controller.ron") {
+            if self.is_playing { self.log("WARN", "Exit Play Mode before importing animation"); return; }
             match std::fs::read_to_string(path).ok().and_then(|s| ron::from_str::<AnimatorController>(&s).ok()) {
                 Some(ctrl) => {
                     if let Some(e) = self.inspected_entity() {
-                        app.world.entity_mut(e).insert(ctrl);
-                        me_scene::skinning_3d::invalidate_skinning_instance(&mut app.world, e);
-                        self.sync_skinning_3d(app, None);
-                        self.scene_dirty = true;
+                        if !crate::legacy_animation::set_controller(self, app, e, Some(&ctrl), "Import Animator Controller") { return; }
+                        crate::legacy_animation::reset_selection(self);
                         self.open_dock_panel("animator", "Animator", &["scene_view", "game_view"]);
                         self.focus_panel = FocusPanel::Animator;
-                        app.tick_edit_only();
-                        self.log("INFO", format!("Loaded AnimatorController '{name}' onto selected entity"));
+                        self.log("INFO", format!("Imported Animator Controller '{name}' into the GameObject. Use Save Scene to keep edits."));
                     } else {
                         self.log("WARN", format!("Select a GameObject first to attach '{name}'"));
                     }

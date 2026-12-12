@@ -228,6 +228,7 @@ mod timeline_curves;
 mod timeline_2d_panel;
 mod timeline_2d_actions;
 mod timeline_panel;
+mod legacy_animation;
 mod tool_actions;
 mod tool_state;
 mod urp_settings;

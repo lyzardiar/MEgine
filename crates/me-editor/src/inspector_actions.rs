@@ -7,7 +7,7 @@ use crate::state::{
     euler_deg_to_quat, quat_to_euler_deg, ColorTarget, CompKind, EditorState, FocusedInput,
     OpenMenu, PreviewMode, UNITY_LAYERS, UNITY_TAGS,
 };
-use me_anim::{AnimatorController, TimelinePlayer};
+use me_anim::AnimatorController;
 use me_app::App;
 use me_ecs::LocalTransform;
 use me_render::{
@@ -115,22 +115,6 @@ pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &m
         "Slider_CamFar" => {
             if let Some(mut cam) = app.world.get_mut::<Camera3D>(e) {
                 cam.far = 20.0 + t * 1980.0;
-            }
-        }
-        "Slider_TlTime" => {
-            if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) {
-                tl.time = t * tl.duration.max(0.5);
-                let pos = tl.evaluate_translation();
-                let rot = tl.evaluate_rotation();
-                if let Some(mut tr) = app.world.get_mut::<LocalTransform>(e) {
-                    if let Some(p) = pos { tr.translation = p.to_array(); }
-                    if let Some(r) = rot { tr.rotation = r.to_array(); }
-                }
-            }
-        }
-        "Slider_TlDur" => {
-            if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) {
-                tl.duration = 0.5 + t * 29.5;
             }
         }
         _ => return false,
@@ -325,8 +309,15 @@ pub fn handle_inspector_command(
                 cam.active = !cam.active;
             }
         }
-        "TlPlayToggle" => { if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) { tl.playing = !tl.playing; } }
-        "TlLoopToggle" => { if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) { tl.looping = !tl.looping; } }
+        "TlPlayToggle" => { crate::legacy_animation::toggle_preview(state, app); return true; }
+        "TlLoopToggle" => {
+            crate::legacy_animation::edit_timeline(state, app, "Set Timeline looping", |tl| tl.looping = !tl.looping);
+            return true;
+        }
+        "CompCtx_Reset" | "CompCtx_Remove" if matches!(state.context_comp, Some(CompKind::Timeline | CompKind::Animator)) => {
+            if name == "CompCtx_Reset" { reset_component(state, app, e); } else { remove_component(state, app, e); }
+            return true;
+        }
         "CompCtx_Reset" | "CompCtx_Remove" if crate::inspector_graphic_effects::context(name, state, app, e) => return true,
         "CompCtx_Reset" | "CompCtx_Remove" if crate::lighting_2d_actions::component_context(name, state, app, e) => return true,
         "CompCtx_Reset" => reset_component(state, app, e),
@@ -397,8 +388,15 @@ fn reset_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
         CompKind::PointLight => { app.world.entity_mut(e).insert(PointLight::default()); }
         CompKind::Camera => { app.world.entity_mut(e).insert(Camera3D::default()); }
         CompKind::AudioSource | CompKind::AudioListener => return,
-        CompKind::Timeline => { app.world.entity_mut(e).insert(TimelinePlayer { duration: 4.0, looping: true, ..Default::default() }); }
-        CompKind::Animator => { app.world.entity_mut(e).insert(AnimatorController::default_locomotion()); }
+        CompKind::Timeline => {
+            let value = crate::legacy_animation::default_timeline();
+            crate::legacy_animation::set_timeline(state, app, e, Some(&value), "Reset Timeline Player");
+            return;
+        }
+        CompKind::Animator => {
+            crate::legacy_animation::set_controller(state, app, e, Some(&AnimatorController::default_locomotion()), "Reset Animator Controller");
+            return;
+        }
         CompKind::NavAgent3D => { crate::inspector_nav::edit_agent(state, app, e, Some(Default::default()), "Reset NavMesh Agent 3D"); return; }
         CompKind::NavLink3D => { crate::nav_actions::link::edit(state, app, e, Some(Default::default()), "Reset NavMesh Link 3D"); return; }
     }
@@ -449,8 +447,14 @@ fn remove_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
         CompKind::PointLight => { app.world.entity_mut(e).remove::<PointLight>(); }
         CompKind::Camera => { app.world.entity_mut(e).remove::<Camera3D>(); }
         CompKind::AudioSource | CompKind::AudioListener => return,
-        CompKind::Timeline => { app.world.entity_mut(e).remove::<TimelinePlayer>(); }
-        CompKind::Animator => { app.world.entity_mut(e).remove::<AnimatorController>(); }
+        CompKind::Timeline => {
+            crate::legacy_animation::set_timeline(state, app, e, None, "Remove Timeline Player");
+            return;
+        }
+        CompKind::Animator => {
+            crate::legacy_animation::set_controller(state, app, e, None, "Remove Animator Controller");
+            return;
+        }
         CompKind::NavAgent3D => { crate::inspector_nav::edit_agent(state, app, e, None, "Remove NavMesh Agent 3D"); return; }
         CompKind::NavLink3D => { crate::nav_actions::link::edit(state, app, e, None, "Remove NavMesh Link 3D"); return; }
         CompKind::Transform | CompKind::Material | CompKind::Light2D | CompKind::ShadowCaster2D | CompKind::GraphicEffect(_) => return,

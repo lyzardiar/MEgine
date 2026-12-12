@@ -241,6 +241,10 @@ pub enum TxError {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum SceneOp {
+    #[serde(skip)]
+    SpawnTimelineDirector { name: String, translation: [f32; 3], parent: Option<Entity> },
+    SetTimelinePlayer { entity_bits: u64, player: Option<Box<crate::format::SerializedTimelinePlayer>> },
+    SetAnimatorController { entity_bits: u64, controller: Option<Box<crate::format::SerializedAnimatorController>> },
     SpawnSpotLight { name: String, translation: [f32; 3] },
     SetSpotLight { entity_bits: u64, light: me_render::SpotLight },
     #[serde(skip)]
@@ -451,6 +455,8 @@ enum InverseOp {
     RestoreMesh(Entity, Option<MeshRenderer>),
     RestoreSkinBinding(Entity, Box<me_render::SkinnedMesh3D>),
     RestoreAnimatorMotion3D(Entity, String, String),
+    RestoreTimelinePlayer(Entity, Option<Box<me_anim::TimelinePlayer>>),
+    RestoreAnimatorController(Entity, Option<Box<me_anim::AnimatorController>>),
     RestorePhysicsSettings2D(PhysicsSettings2D),
     RestorePhysics3D(Physics3DBefore),
     RestoreJoint3D(Joint3DBefore),
@@ -867,6 +873,51 @@ fn apply_single_op(
             if *skin == next { return Ok(InverseOp::Noop); }
             Ok(InverseOp::RestoreSkinBinding(entity, Box::new(std::mem::replace(&mut *skin, next))))
         }
+        SceneOp::SpawnTimelineDirector { name, translation, parent } => {
+            if let Some(parent) = parent && world.get_entity(*parent).is_err() {
+                return Err(TxError::UnknownEntity(parent.to_bits()));
+            }
+            let mut director = world.spawn((
+                SceneName(name.clone()),
+                SceneTag("EditorCreated".into()),
+                LocalTransform { translation: *translation, ..LocalTransform::IDENTITY },
+                WorldTransform::IDENTITY,
+                me_anim::TimelinePlayer { duration: 5.0, looping: true, ..Default::default() },
+            ));
+            if let Some(parent) = parent { director.insert(ParentEntity(*parent)); }
+            let entity = director.id();
+            spawned.push(entity);
+            Ok(InverseOp::DespawnSpawned(entity))
+        }
+        SceneOp::SetTimelinePlayer { entity_bits, player } => {
+            use crate::format::SerializedTimelinePlayer;
+            let entity = entity_from_bits(*entity_bits)?;
+            if world.get_entity(entity).is_err() { return Err(TxError::UnknownEntity(*entity_bits)); }
+            let previous = world.get::<me_anim::TimelinePlayer>(entity);
+            if previous.map(SerializedTimelinePlayer::from).as_ref() == player.as_deref() {
+                return Ok(InverseOp::Noop);
+            }
+            let mut next = player.as_deref().map(SerializedTimelinePlayer::resolve);
+            if let Some(next) = &mut next && let Some(previous) = previous {
+                next.time = previous.time.clamp(0.0, next.duration.max(0.5));
+            }
+            let inverse = InverseOp::RestoreTimelinePlayer(entity, previous.cloned().map(Box::new));
+            restore_legacy_component(world, entity, next);
+            Ok(inverse)
+        }
+        SceneOp::SetAnimatorController { entity_bits, controller } => {
+            use crate::format::SerializedAnimatorController;
+            let entity = entity_from_bits(*entity_bits)?;
+            if world.get_entity(entity).is_err() { return Err(TxError::UnknownEntity(*entity_bits)); }
+            let previous = world.get::<me_anim::AnimatorController>(entity);
+            if previous.map(SerializedAnimatorController::from).as_ref() == controller.as_deref() {
+                return Ok(InverseOp::Noop);
+            }
+            let inverse = InverseOp::RestoreAnimatorController(entity, previous.cloned().map(Box::new));
+            restore_legacy_component(world, entity, controller.as_deref().map(SerializedAnimatorController::resolve));
+            crate::skinning_3d::invalidate_skinning_instance(world, entity);
+            Ok(inverse)
+        }
         SceneOp::SetAnimatorMotion3D { entity_bits, state, motion } => {
             let entity = entity_from_bits(*entity_bits)?;
             let before = replace_animator_motion(world, entity, state, motion.clone())
@@ -965,6 +1016,11 @@ fn apply_single_op(
             Ok(InverseOp::RestoreMesh(e, prev))
         }
     }
+}
+
+fn restore_legacy_component<T: bevy_ecs::component::Component>(world: &mut World, entity: Entity, value: Option<T>) {
+    let Ok(mut owner) = world.get_entity_mut(entity) else { return };
+    if let Some(value) = value { owner.insert(value); } else { owner.remove::<T>(); }
 }
 
 fn replace_animator_motion(world: &mut World, entity: Entity, state: &str, motion: String) -> Option<String> {

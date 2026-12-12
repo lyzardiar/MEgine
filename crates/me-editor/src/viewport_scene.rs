@@ -190,6 +190,10 @@ pub(crate) fn collect_active_views(
     state: &EditorState,
     paint: &PaintOutput,
 ) -> (ViewportSceneSlot, ViewportSceneSlot, ViewportSceneSlot) {
+    crate::legacy_animation::with_preview_pose(state, app, |app| collect_views(app, state, paint))
+}
+
+fn collect_views(app: &mut App, state: &EditorState, paint: &PaintOutput) -> (ViewportSceneSlot, ViewportSceneSlot, ViewportSceneSlot) {
     let vp0 = paint.viewports.iter().find(|v| v.view_id == 0);
     let vp1 = paint.viewports.iter().find(|v| v.view_id == 1);
     let vp2 = paint.viewports.iter().find(|v| v.view_id == 2);

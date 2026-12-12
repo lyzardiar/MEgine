@@ -95,6 +95,10 @@ impl EditorState {
         crate::inspector_panel::prefab::apply::blur(self);
         crate::inspector_components::physics_3d::joint_tool::cancel(self, app);
         if self.is_playing || audio::importer::guard(self, audio::importer::Deferred::Play) { return 0.0; }
+        crate::legacy_animation::cancel_drag(self);
+        crate::legacy_animation::clear_preview(self);
+        self.tools.tl_auto_key = false;
+        self.tools.anim_pending_src = None;
         crate::inspector_particle_2d::prepare_for_play(self);
         crate::inspector_particle_3d::discard(self);
         self.lod_inspector.cancel();
@@ -202,7 +206,7 @@ impl EditorState {
         if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::debugger_stopped) { me_vfx::reset_particle_simulation_2d(&mut app.world); return 0.0; }
         crate::script_hot_reload::poll(self, app);
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| canvas.begin_play(world));
-        for mut tl in app.world.query::<&mut TimelinePlayer>().iter_mut(&mut app.world) { tl.playing = true; }
+        me_scene::format::start_scene_timelines(&mut app.world);
         crate::inspector_anim2d::blend::reset(self);
         crate::timeline_2d_actions::begin_play(self, app);
         if script_ready && let Err(error) = run(self, app, PlayStartup::AnimationEvents) { self.log("ERR", error.to_string()); }
@@ -364,6 +368,7 @@ impl EditorState {
         ms
     }
     pub fn commit_tx(&mut self, app: &mut App, batch: TransactionBatch) -> Option<Vec<Entity>> {
+        crate::legacy_animation::cancel_drag(self);
         crate::inspector_sorting_group::actions::cancel(self, app);
         if self.is_playing && batch.ops.iter().any(|op| matches!(op, SceneOp::RevertPrefabField { .. } | SceneOp::RevertPrefabComponent { .. }
             | SceneOp::RevertPrefabInstance { .. } | SceneOp::RevertPrefabInstanceWithOrigin { .. } | SceneOp::UnpackPrefabInstance { .. })) { return None; }
@@ -471,6 +476,14 @@ impl EditorState {
                 return;
             }
         }
+        if kind == "timeline_director" {
+            if self.is_playing { return; }
+            let op = SceneOp::SpawnTimelineDirector { name: format!("TimelineDirector_{count}"), translation, parent };
+            if let Some(spawned) = self.commit_tx(app, TransactionBatch { label: "Create Timeline Director".into(), ops: vec![op] }) {
+                self.select_entity(spawned.first().copied(), app);
+            }
+            return;
+        }
         let (name, mesh, point_light) = match kind {
             "empty" | "child" => (format!("GameObject_{count}"), None, None),
             "sphere" => (format!("Sphere_{count}"), Some((1, [0.92, 0.45, 0.24, 1.0], 0.5, 0.25, 0)), None),
@@ -484,7 +497,6 @@ impl EditorState {
             "camera" => (format!("Camera_{count}"), None, None),
             "audio_source" => (format!("AudioSource_{count}"), None, None),
             "audio_listener" => (format!("AudioListener_{count}"), None, None),
-            "timeline_director" => (format!("TimelineDirector_{count}"), None, None),
             "physics_box" => (format!("PhysicsCube_{count}"), Some((0, [0.30, 0.78, 0.62, 1.0], 0.15, 0.4, 0)), None),
             _ => (format!("Cube_{count}"), Some((0, [0.28, 0.62, 0.96, 1.0], 0.2, 0.35, 0)), None),
         };
@@ -529,7 +541,6 @@ impl EditorState {
                 "camera" => { app.world.entity_mut(e).insert(Camera3D { active: false, ..Default::default() }); }
                 "audio_source" => { app.world.entity_mut(e).insert(AudioSource { clip_id: "chime".into(), ..Default::default() }); }
                 "audio_listener" => { app.world.entity_mut(e).insert(AudioListener::default()); }
-                "timeline_director" => { app.world.entity_mut(e).insert(TimelinePlayer { duration: 5.0, looping: true, ..Default::default() }); }
                 "physics_box" => { app.world.entity_mut(e).insert((RigidBody3D::default(), Collider3D::default())); }
                 _ => {}
             }
@@ -738,29 +749,22 @@ impl EditorState {
     pub(crate) fn edit_transform(&mut self, app: &mut App, e: Entity, mut f: impl FnMut(&mut LocalTransform), label: &str) {
         let Some(mut tr) = app.world.get::<LocalTransform>(e).copied() else { return };
         f(&mut tr);
-        let batch = TransactionBatch {
-            label: label.into(),
-            ops: vec![SceneOp::SetTransform {
-                entity_bits: e.to_bits(),
-                translation: tr.translation,
-                rotation: tr.rotation,
-                scale: tr.scale,
-            }],
-        };
-        // A locked Prefab instance previously recorded only its override transaction.
-        let auto_key = self.tools.tl_auto_key
+        let mut ops = vec![SceneOp::SetTransform {
+            entity_bits: e.to_bits(),
+            translation: tr.translation,
+            rotation: tr.rotation,
+            scale: tr.scale,
+        }];
+        // Locked Prefab instances previously recorded only their transform override.
+        let auto_key = !self.is_playing && self.tools.tl_auto_key
             && (self.selected == Some(e) || app.world.get::<me_scene::PrefabInstanceNode>(e).is_none());
-        let _ = self.commit_tx(app, batch);
         if auto_key {
-            if app.world.get::<TimelinePlayer>(e).is_none() {
-                app.world.entity_mut(e).insert(TimelinePlayer { duration: 4.0, looping: true, ..Default::default() });
-            }
-            if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) {
-                tl.record_transform(&tr);
-                let kt = tl.time;
-                self.log("INFO", format!("Auto-Key recorded Transform @ {kt:.2}s"));
-            }
+            let mut timeline = app.world.get::<TimelinePlayer>(e).cloned().unwrap_or_else(crate::legacy_animation::default_timeline);
+            timeline.time = crate::legacy_animation::preview_clock(self, e, &timeline).0;
+            timeline.record_transform(&tr);
+            ops.push(crate::legacy_animation::timeline_op(e, Some(&timeline)));
         }
+        self.commit_tx(app, TransactionBatch { label: label.into(), ops });
     }
 
     pub fn add_component_selected(&mut self, app: &mut App, kind: &str) {
@@ -771,6 +775,23 @@ impl EditorState {
         if matches!(kind, "audio_source" | "audio_listener") && audio::host(app).is_some() {
             audio::actions::add(self, app, e, kind == "audio_listener");
             return;
+        }
+        match kind {
+            "timeline" => {
+                if app.world.get::<TimelinePlayer>(e).is_none() {
+                    let player = crate::legacy_animation::default_timeline();
+                    crate::legacy_animation::set_timeline(self, app, e, Some(&player), "Add Timeline Player");
+                }
+                return;
+            }
+            "animator" => {
+                if app.world.get::<me_anim::AnimatorController>(e).is_none() {
+                    let controller = me_anim::AnimatorController::default_locomotion();
+                    crate::legacy_animation::set_controller(self, app, e, Some(&controller), "Add Animator Controller");
+                }
+                return;
+            }
+            _ => {}
         }
         let mut em = app.world.entity_mut(e);
         let label = match kind {
@@ -785,8 +806,6 @@ impl EditorState {
             "collider_capsule" => { em.insert(Collider3D { shape: ColliderShape3D::CapsuleY { half_height: 0.5, radius: 0.35 }, ..Default::default() }); "CapsuleCollider3D" }
             "audio_source" => { em.insert(AudioSource { clip_id: "chime".into(), ..Default::default() }); "AudioSource" }
             "audio_listener" => { em.insert(AudioListener::default()); "AudioListener" }
-            "timeline" => { em.insert(TimelinePlayer { duration: 4.0, looping: true, ..Default::default() }); "TimelinePlayer" }
-            "animator" => { em.insert(me_anim::AnimatorController::default_locomotion()); "AnimatorController" }
             _ => return,
         };
         self.scene_dirty = true;

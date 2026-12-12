@@ -267,7 +267,16 @@ impl EditorInputController {
             }
             ActiveDrag::ScrubUv { kind, start_x, initial } => apply_scrub_uv(&kind, x, start_x, initial, state, app),
             ActiveDrag::LocalizationParam(drag) => drag.update(app, x),
-            ActiveDrag::Slider { id, rect } => apply_slider_value(&id, crate::audio_mixer_input::slider_fraction(&id, rect, [x, y]), state, app),
+            ActiveDrag::Slider { id, rect } => {
+                let timeline = matches!(id.as_str(), "Slider_TlDur" | "Slider_TlClipDur");
+                let animator = id.starts_with("Slider_Anim") && id != crate::animator_override_layers::SLIDER;
+                let draft = crate::legacy_animation::is_dragging(state) || animator && state.animator2d.drag_before.is_some();
+                if !state.is_playing && (timeline || animator) && !draft {
+                    self.active_drag = None;
+                    return;
+                }
+                apply_slider_value(&id, crate::audio_mixer_input::slider_fraction(&id, rect, [x, y]), state, app);
+            }
             ActiveDrag::FrameDebugPan { rect } => Self::pan_frame_debugger(rect, [dx, dy], state),
             ActiveDrag::FrameDebugPick { rect, start, dragged, can_confirm } => {
                 let distance = (x - start[0]).hypot(y - start[1]);
@@ -288,6 +297,10 @@ impl EditorInputController {
                 self.active_drag = Some(ActiveDrag::TimelineKey { track, idx: new_idx, lane_x, lane_w });
             }
             ActiveDrag::AnimNode { state_idx, start_cursor, start_pos } => {
+                if state.animator2d.drag_before.is_none() && !crate::legacy_animation::is_dragging(state) {
+                    self.active_drag = None;
+                    return;
+                }
                 apply_anim_node_drag(state_idx, [x, y], start_cursor, start_pos, state, app);
             }
             ActiveDrag::AnimGraphLayout { node, group, start_cursor, start_pos } => animator_graph::move_layout(node, group, start_cursor, start_pos, [x, y], state, app),
@@ -435,6 +448,8 @@ impl EditorInputController {
             if button == MouseButton::Left && matches!(&released, Some(ActiveDrag::Slider { id, .. }) if crate::audio_mixer_input::is_mixer_slider(id)) { state.mixer.finish_drag(false, app, state.is_playing); }
             if button == MouseButton::Left { crate::skinning_3d::finish_slider(state, app, renderer.as_deref_mut(), true); }
             crate::inspector_anim2d::finish_controller_drag(state);
+            if button == MouseButton::Left { crate::legacy_animation::finish_drag(state, app); }
+            else { crate::legacy_animation::cancel_drag(state); }
             if button == MouseButton::Left && matches!(&released, Some(ActiveDrag::Slider { id, .. }) if id == crate::animator_override_layers::SLIDER) { crate::animator_override_layers::finish_drag(state, app); }
             crate::timeline_2d_actions::finish_color_drag(state);
             crate::color_picker::finish_input_color_drag(app, state, true);
@@ -862,7 +877,8 @@ impl EditorInputController {
             state.close_menus();
             state.focus_panel = FocusPanel::Timeline;
             state.tools.tl_selected_key = Some(crate::tool_state::SelectedKeyframe { track, index: idx });
-            if let Some(lr) = find_named_rect(tree, &format!("TlLane_{track}")) {
+            if !state.is_playing && let Some(lr) = find_named_rect(tree, &format!("TlLane_{track}")) {
+                crate::legacy_animation::begin_timeline_drag(state, app, "Move Timeline key");
                 self.active_drag = Some(ActiveDrag::TimelineKey { track, idx, lane_x: lr.x, lane_w: lr.width });
             }
             return;
@@ -877,7 +893,12 @@ impl EditorInputController {
         if name.starts_with("Slider_") && name != "Slider_SliderValue" {
             crate::prefab_input::begin(state, app);
             let t = ((self.cursor_px[0] - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0);
-            if name.starts_with("Slider_Anim") && name != crate::animator_override_layers::SLIDER { crate::inspector_anim2d::begin_controller_drag(state); }
+            if name.starts_with("Slider_Anim") && name != crate::animator_override_layers::SLIDER { crate::inspector_anim2d::begin_controller_drag(state, app); }
+            if matches!(name.as_str(), "Slider_TlScrub" | "Slider_TlClipDur") { state.focus_panel = FocusPanel::Timeline; }
+            if matches!(name.as_str(), "Slider_TlTime" | "Slider_TlDur") { state.focus_panel = FocusPanel::Inspector; }
+            if matches!(name.as_str(), "Slider_TlClipDur" | "Slider_TlDur") {
+                crate::legacy_animation::begin_timeline_drag(state, app, "Set Timeline duration");
+            }
             if name.starts_with("Slider_Color") {
                 crate::timeline_2d_actions::begin_color_drag(state);
                 crate::color_picker::begin_input_color_drag(app, state);

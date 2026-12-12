@@ -8,7 +8,7 @@ use crate::mesh_inspector::build_glb_model_inspector;
 use crate::panels::asset_icon;
 use crate::state::EditorState;
 use crate::theme_ext::pk;
-use me_anim::{AnimatorController, TimelinePlayer};
+use me_anim::AnimatorController;
 use me_app::App;
 use me_ecs::Entity;
 #[path = "physics_3d.rs"]
@@ -21,7 +21,8 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
     let width = crate::insp_widgets::inspector_available_width(tree, content);
     physics_3d::build_inspector(tree, app, state, content, e, width);
 
-    if let Some(tl) = app.world.get::<TimelinePlayer>(e) {
+    if let Some(tl) = crate::legacy_animation::timeline(state, app, e) {
+        let (playhead, playing) = crate::legacy_animation::preview_clock(state, e, tl);
         let open = !state.fold_timeline;
         component_header(
             tree,
@@ -35,9 +36,9 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
         );
         if open {
             let sec = section_body(tree, "InspTlBody");
-            slider_row(tree, sec, "Slider_TlTime", "Playhead (s)", tl.time, 0.0, tl.duration.max(0.5));
+            slider_row(tree, sec, "Slider_TlTime", "Playhead (s)", playhead, 0.0, tl.duration.max(0.5));
             slider_row(tree, sec, "Slider_TlDur", "Duration (s)", tl.duration, 0.5, 30.0);
-            checkbox_row(tree, sec, "TlPlayToggle", "Playing", tl.playing);
+            checkbox_row(tree, sec, "TlPlayToggle", if state.is_playing { "Playing" } else { "Preview" }, playing);
             checkbox_row(tree, sec, "TlLoopToggle", "Looping", tl.looping);
             let kr = prop_row(tree, sec, "TlKeysRow", "Keyframes");
             let kl = kit::text_grow(
