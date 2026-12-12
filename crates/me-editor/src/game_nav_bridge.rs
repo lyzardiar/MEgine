@@ -129,7 +129,7 @@ impl EditorState {
 
     pub(crate) fn sync_game_lifecycle(&mut self, app: &mut App) {
         if self.game_input.captured && (!self.game_capture_owned() || !self.dock.is_tab_active("game_view")) { self.release_game_input(); }
-        let frozen = self.is_playing && !self.game_live();
+        let frozen = self.sync_particle_play_pause();
         let ordinary_pause = self.is_paused && self.script_debug.paused.is_none() && !self.tools.frame_dbg.frozen(2);
         if (frozen || self.game_input.frozen) && (!ordinary_pause || self.game_input.actions.listening(&app.world)) {
             self.game_input.canvas_tab_shift = None;
@@ -142,8 +142,12 @@ impl EditorState {
         }
         if frozen != self.game_input.frozen {
             self.game_input.frozen = frozen;
+            self.play_clock = None;
             set_nav_paused(app, frozen);
-            if self.is_playing { crate::state::audio::lifecycle(app, crate::state::audio::Lifecycle::Pause(frozen)); }
+        }
+        if self.is_playing && let Some(paused) = &mut self.play_audio_paused && *paused != frozen {
+            *paused = frozen;
+            crate::state::audio::lifecycle(app, crate::state::audio::Lifecycle::Pause(frozen));
         }
         self.sync_game_action_gate(app);
     }

@@ -12,9 +12,17 @@ pub(crate) const TOGGLE: &str = "SceneTileAnimToggle";
 pub(crate) const RESET: &str = "SceneTileAnimResetBtn";
 pub(crate) const TOOL_WIDTH: f32 = 154.0;
 
+#[derive(Clone, Copy, Default, Eq, PartialEq)]
+enum PreviewPlayback {
+    #[default]
+    Idle,
+    Running,
+    Paused,
+}
+
 #[derive(Default)]
 pub(crate) struct EditorTilePreviewClock {
-    enabled: bool,
+    playback: PreviewPlayback,
     clock: TileAnimationClock,
     remainder: f64,
     previous: Option<Instant>,
@@ -40,12 +48,24 @@ impl EditorTilePreviewClock {
         self.clock.completed_steps = self.clock.completed_steps.saturating_add(steps);
     }
 
-    fn clock(&self) -> Option<TileAnimationClock> { self.enabled.then_some(self.clock) }
+    fn playing(&self) -> bool { self.playback == PreviewPlayback::Running }
+
+    fn toggle(&mut self) {
+        self.playback = match self.playback {
+            PreviewPlayback::Idle | PreviewPlayback::Paused => PreviewPlayback::Running,
+            PreviewPlayback::Running => PreviewPlayback::Paused,
+        };
+        self.hold();
+    }
+
+    fn clock(&self) -> Option<TileAnimationClock> {
+        (self.playback != PreviewPlayback::Idle).then_some(self.clock)
+    }
 }
 
 pub(crate) fn advance(state: &mut EditorState, app: &App, now: Instant) {
     let preview = &mut state.tile_preview_clock;
-    if preview.enabled && !state.is_playing && state.scene_is_2d && state.dock.is_tab_active("scene_view") && !state.tools.frame_dbg.frozen(0) {
+    if preview.playing() && !state.is_playing && state.scene_is_2d && state.dock.is_tab_active("scene_view") && !state.tools.frame_dbg.frozen(0) {
         preview.advance(now, app.world.resource::<Time>());
     } else { preview.hold(); }
 }
@@ -54,8 +74,8 @@ pub(crate) fn click(id: &str, state: &mut EditorState) -> bool {
     if !matches!(id, TOGGLE | RESET) { return false; }
     if state.is_playing || !state.scene_is_2d || state.tools.frame_dbg.frozen(0) { return true; }
     let preview = &mut state.tile_preview_clock;
-    if id == TOGGLE { preview.enabled = !preview.enabled; }
-    preview.reset();
+    if id == TOGGLE { preview.toggle(); }
+    else { preview.reset(); }
     true
 }
 
@@ -107,7 +127,7 @@ pub(crate) fn controls(tree: &mut UiTree, state: &EditorState, runtime: TileAnim
         return group;
     }
     let clock = state.tile_preview_clock.clock();
-    let active = clock.is_some();
+    let active = state.tile_preview_clock.playing();
     let label = clock.map_or_else(|| "Anim".into(), |clock| format!("Anim · t={}", clock.completed_steps));
     let glyph = if active { ic::PAUSE } else { ic::PLAY };
     let toggle = kit::text_btn(tree, state, TOGGLE, Some(glyph), &label, false, 24.0, active, active, pk::TEXT);
@@ -117,7 +137,7 @@ pub(crate) fn controls(tree: &mut UiTree, state: &EditorState, runtime: TileAnim
         border_color: if active { pk::OK } else { style.border_color }, ..style
     });
     tree.add_child(group, toggle);
-    if active {
+    if clock.is_some() {
         let reset = kit::text_btn(tree, state, RESET, None, "⏮", false, 24.0, false, false, pk::TEXT);
         tree.set_style(reset, UiStyle { width: Some(24.0), pad: Some([4.0, 0.0, 4.0, 0.0]), ..tree.get(reset).unwrap().style });
         tree.add_child(group, reset);
@@ -177,6 +197,40 @@ mod tests {
     }
 
     #[test]
+    fn tile_scene_preview_pause_flow_keeps_frame_until_resume_or_reset() {
+        let mut app = App::new();
+        app.world.insert_resource(Time::default());
+        let mut state = EditorState::default();
+        state.scene_is_2d = true;
+        let now = Instant::now();
+        let steps = |state: &EditorState| view_clock(state, &app, ViewportTab::Scene).unwrap().completed_steps;
+
+        assert!(click(TOGGLE, &mut state));
+        advance(&mut state, &app, now);
+        advance(&mut state, &app, now + Duration::from_millis(36));
+        assert_eq!(steps(&state), 2);
+
+        assert!(click(TOGGLE, &mut state));
+        advance(&mut state, &app, now + Duration::from_secs(1));
+        assert_eq!(steps(&state), 2);
+        assert!(view_clock(&state, &app, ViewportTab::Game).is_none());
+        let mut tree = UiTree::new();
+        controls(&mut tree, &state, TileAnimationClock::default());
+        assert!(tree.iter().any(|(_, node)| node.name == RESET));
+        assert_ne!(tree.iter().find(|(_, node)| node.name == TOGGLE).unwrap().1.style.border_color, pk::OK);
+
+        assert!(click(TOGGLE, &mut state));
+        advance(&mut state, &app, now + Duration::from_secs(2));
+        assert_eq!(steps(&state), 2);
+        advance(&mut state, &app, now + Duration::from_millis(2018));
+        assert_eq!(steps(&state), 3);
+        assert!(click(TOGGLE, &mut state));
+        assert!(click(RESET, &mut state));
+        advance(&mut state, &app, now + Duration::from_secs(3));
+        assert_eq!(steps(&state), 0);
+    }
+
+    #[test]
     fn tile_play_clock_counts_only_completed_fixed_substeps() {
         let mut app = App::new();
         register_runtime(&mut app);
@@ -198,7 +252,7 @@ mod tests {
     fn tile_preview_clock_hold_reset_and_reentry_start_at_f00() {
         let mut preview = EditorTilePreviewClock::default();
         assert!(preview.clock().is_none());
-        preview.enabled = true;
+        preview.toggle();
         let now = Instant::now();
         let time = Time::default();
         preview.advance(now, &time);

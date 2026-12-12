@@ -36,11 +36,14 @@ pub(crate) fn enter_play(state: &mut crate::state::EditorState, app: &mut App) {
     crate::audio_mixer_input::mode_changed(state, true);
     if let Err(error) = state.mixer.sync(app) { state.log("WARN", error); }
     super::lifecycle(app, Lifecycle::EnterPlay);
+    state.play_audio_paused = Some(false);
+    state.sync_game_lifecycle(app);
 }
 
 pub(crate) fn exit_play(state: &mut crate::state::EditorState, app: &mut App) {
     state.mixer.finish_drag(true, app, true);
     crate::audio_mixer_input::mode_changed(state, false);
+    state.play_audio_paused = None;
     super::lifecycle(app, Lifecycle::ExitPlay);
 }
 

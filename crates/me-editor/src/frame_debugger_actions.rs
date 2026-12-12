@@ -293,6 +293,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, double
         }
         return true;
     }
+    let was_live = state.game_live();
     let fd = &mut state.tools.frame_dbg;
     match name {
         "Win_FrameDebugger" => state.open_frame_debugger(),
@@ -378,6 +379,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, double
             else { return false; }
         }
     }
+    if was_live != state.game_live() { state.sync_game_lifecycle(app); }
     true
 }
 

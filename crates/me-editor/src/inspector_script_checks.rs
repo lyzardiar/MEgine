@@ -102,10 +102,12 @@ fn error_pause_releases_game_edges_and_freezes_particles_for_logs_and_exceptions
         assert!(!app.world.resource::<GameInputState>().0.is_key_down(KeyCode::W));
         assert!(state.game_input.pointer.is_empty() && state.game_input.frozen);
         assert!(get_particle_state_2d(&app.world, emitter).unwrap().is_paused);
+        assert!(app.world.get_non_send::<me_audio::AudioEngine>().unwrap().session_paused(), "{message}");
         assert!(!state.console_show_err && state.console_search == "does not match");
         state.toggle_audio_pause(&mut app);
         assert!(!state.is_paused && !state.game_input.captured);
         assert!(get_particle_state_2d(&app.world, emitter).unwrap().is_playing);
+        assert!(!app.world.get_non_send::<me_audio::AudioEngine>().unwrap().session_paused(), "{message}");
         super::script_ui::consume_diagnostics(&mut state, &mut app);
         assert!(!state.is_paused);
     }

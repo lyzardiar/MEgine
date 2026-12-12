@@ -282,6 +282,7 @@ impl EditorState {
         }
         let t0 = std::time::Instant::now();
         self.stop_game_input(app);
+        self.frame_debug_pause_override();
         self.close_frame_debugger(Some("Play mode changed"));
         audio::input::cancel_drag(self, app);
         self.audio.number = None;

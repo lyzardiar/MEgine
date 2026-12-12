@@ -113,8 +113,7 @@ impl EditorInputController {
         state.tools.frame_dbg.graph.menu = None;
         if button == MouseButton::Left { state.tools.frame_dbg.pixel_history.focus = PixelFocus::None; }
         if button == MouseButton::Left && name == "Btn_FrozenResumeLive" {
-            state.close_frame_debugger(None);
-            return true;
+            return debugger::command(name, state, app, false);
         }
         if (name == "scene_view" && state.tools.frame_dbg.frozen(0)) || (name == "game_view" && state.tools.frame_dbg.frozen(2)) { return true; }
         false

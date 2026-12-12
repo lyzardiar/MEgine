@@ -613,6 +613,7 @@ impl EditorInputController {
         if state.focus_panel == FocusPanel::TilePalette && !ctrl && !alt { return; }
         let fd_key = !self.modifiers.super_key() || matches!(code, KeyCode::Escape | KeyCode::Delete);
         if state.focus_panel == FocusPanel::FrameDebugger && (pressed && fd_key && frame_debugger::key(code, state, ctrl, shift, alt) || !ctrl && !alt) {
+            if pressed && code == KeyCode::F5 { state.sync_game_lifecycle(app); }
             self.cancel_camera_fly();
             self.space_held = false;
             return;

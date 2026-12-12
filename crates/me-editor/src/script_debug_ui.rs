@@ -357,7 +357,10 @@ pub(crate) fn frame_unwound(state: &mut EditorState, app: &mut me_app::App) -> b
             crate::inspector_panel::script_console::reveal_entity(state, app, entity, None);
         }
     }
-    if waited { state.play_clock = None; }
+    if waited {
+        state.play_clock = None;
+        state.sync_game_lifecycle(app);
+    }
     refresh_client(state);
     waited
 }
@@ -371,12 +374,16 @@ pub(crate) fn keep_alive_with(state: &mut EditorState, site: &PausedSite, pump: 
         if state.focused_input != FocusedInput::ConsoleSearch { state.focused_input = FocusedInput::None; }
         state.close_menus();
         state.script_debug.paused = Some(site.clone());
+        state.sync_particle_play_pause();
     }
     state.script_debug.reload_pending |= state.script_debug.reload_watch.as_ref().is_some_and(ScriptReloadWatch::has_queued_observation);
     pump(state);
     let action = state.script_debug.action.take();
     if action == Some(DebugAction::Detach) && let Some(service) = &state.script_debug.service { service.detach(); }
     if action == Some(DebugAction::Stop) { state.script_debug.action = action; }
-    if action.is_some() { state.script_debug.paused = None; }
+    if action.is_some() {
+        state.script_debug.paused = None;
+        if action != Some(DebugAction::Stop) { state.sync_particle_play_pause(); }
+    }
     action
 }

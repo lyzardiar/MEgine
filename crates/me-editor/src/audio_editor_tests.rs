@@ -305,3 +305,46 @@ fn scene_leave_audio_draft_precedes_exit_and_cancel_preserves_both_drafts() {
     apply("SceneLeaveCancel", &mut state, &mut app);
     assert!(state.scene_dirty && state.window_action.is_none());
 }
+
+#[test]
+fn play_pause_flow_startup_error_notifies_audio_after_enter_and_balances_step() {
+    let (mut state, mut app, _) = setup();
+    state.console_error_pause = true;
+    state.enter_play_mode_with(&mut app, |state, app, _| {
+        state.log("ERR", "error during Play initialization");
+        crate::script_ui::consume_diagnostics(state, app);
+        assert!(state.game_input.frozen && state.is_paused);
+        assert!(!fixture(app).lifecycle.borrow().iter().any(|event| matches!(event, Lifecycle::Pause(_))));
+        Ok(())
+    });
+
+    let assert_lifecycle = |app: &App, expected: &[&str]| {
+        let actions: Vec<_> = fixture(app).lifecycle.borrow().iter().filter_map(|event| match event {
+            Lifecycle::EnterPlay => Some("enter"),
+            Lifecycle::Pause(true) => Some("pause"),
+            Lifecycle::Pause(false) => Some("resume"),
+            Lifecycle::BeforeStep => Some("before-step"),
+            Lifecycle::AfterStep => Some("after-step"),
+            Lifecycle::ExitPlay => Some("stop"),
+            _ => None,
+        }).collect();
+        assert_eq!(actions, expected);
+    };
+    assert_lifecycle(&app, &["enter", "pause"]);
+    state.sync_game_lifecycle(&mut app);
+    assert_lifecycle(&app, &["enter", "pause"]);
+    state.step_play_frame(&mut app);
+    assert!(state.is_playing && state.is_paused);
+    state.toggle_audio_pause(&mut app);
+    assert!(state.game_live());
+
+    assert!(crate::tool_state::frame_debugger_actions::command("Btn_FdToggleEnable", &mut state, &mut app, false));
+    assert!(state.is_paused && state.game_input.frozen);
+    assert!(crate::tool_state::frame_debugger_actions::command("Btn_FrozenResumeLive", &mut state, &mut app, false));
+    assert!(state.game_live() && !state.game_input.frozen);
+
+    assert!(crate::tool_state::frame_debugger_actions::command("Btn_FdToggleEnable", &mut state, &mut app, false));
+    state.exit_play_mode(&mut app);
+    assert_lifecycle(&app, &["enter", "pause", "before-step", "after-step", "resume", "pause", "resume", "pause", "stop"]);
+    assert!(!state.is_playing && !state.is_paused && state.play_audio_paused.is_none());
+}

@@ -131,6 +131,8 @@ pub struct EditorState {
     pub is_playing: bool,
     pub is_paused: bool,
     pub(crate) particle_pause_2d: me_vfx::ParticlePause2D,
+    // None until the audio host has entered Play. Input can freeze earlier, during startup scripts.
+    pub(crate) play_audio_paused: Option<bool>,
     pub play_step_count: u64,
     pub(crate) play_clock: Option<std::time::Instant>,
     pub time_scale: f32,
@@ -393,8 +395,14 @@ impl Default for EditorState {
 impl EditorState {
     pub(crate) fn set_play_paused(&mut self, paused: bool) {
         self.is_paused = paused;
-        self.particle_pause_2d.set(paused);
+        self.sync_particle_play_pause();
         if !paused { self.console_pause_pending = false; }
+    }
+
+    pub(crate) fn sync_particle_play_pause(&self) -> bool {
+        let frozen = self.is_playing && !self.game_live();
+        self.particle_pause_2d.set(frozen);
+        frozen
     }
 
     pub(crate) fn pause_for_console_error(&mut self) {
@@ -472,6 +480,7 @@ impl EditorState {
             is_playing: false,
             is_paused: false,
             particle_pause_2d: Default::default(),
+            play_audio_paused: None,
             play_step_count: 0,
             play_clock: None,
             time_scale: 1.0,
