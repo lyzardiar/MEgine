@@ -7,7 +7,7 @@ use crate::state::EditorState;
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind};
 use me_scene::{PrefabSourceRegistry, SceneAsset, TransactionLog, capture_scene_document};
-use me_scene::format::{load_scene_bin_with_diagnostics, load_scene_ron_with_diagnostics};
+use me_scene::format::{load_scene_bin_bytes_with_diagnostics, load_scene_ron_bytes_with_diagnostics};
 use me_scene::prefab_diff::reconcile_scene_prefabs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -133,8 +133,11 @@ impl EditorState {
     pub(crate) fn open_scene_document(&mut self, path: &Path, app: &mut App) -> Result<(), String> {
         if crate::state::audio::importer::guard(self, crate::state::audio::importer::Deferred::Scene(path.to_owned())) { return Ok(()); }
         let path = self.absolute_scene_path(path);
-        let load = if is_binary_scene(&path) { load_scene_bin_with_diagnostics } else { load_scene_ron_with_diagnostics };
-        let (mut scene, diagnostics) = load(&path).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
+        let bytes = std::fs::read(&path).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
+        let load = if is_binary_scene(&path) { load_scene_bin_bytes_with_diagnostics } else { load_scene_ron_bytes_with_diagnostics };
+        let (mut scene, diagnostics) = load(&path, &bytes).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
+        let revision = blake3::hash(&bytes);
+        drop(bytes);
         if self.is_playing {
             self.exit_play_mode(app);
         }
@@ -171,6 +174,7 @@ impl EditorState {
         self.sync_skinning_3d(app, None);
         self.active_scene_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         self.active_scene_path = Some(path.clone());
+        self.scene_disk_revision = Some((path.clone(), revision));
         self.opened_scene_title = (!is_binary_scene(&path)).then(|| (path.clone(), scene.name.clone()));
         if let Some(record) = scene.entities.iter().find(|record| record.camera.as_ref().is_some_and(|camera| camera.projection == me_render::CameraProjection::Orthographic)) {
             self.frame_2d_scene();
@@ -213,6 +217,8 @@ impl EditorState {
     }
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        self.scene_disk_revision = None;
+        self.clear_scene_save_conflict();
         crate::asset_db::scene_refs::clear(self);
         crate::gpu_profiler_ui::clear_history(self);
         crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(self, app);
@@ -326,8 +332,29 @@ impl EditorState {
         let _ = self.try_save_current_scene(app);
     }
 
+    fn clear_scene_save_conflict(&mut self) {
+        if let Some(message) = self.scene_save_conflict.take() && self.status_message == message {
+            self.status_message = "Ready".into();
+        }
+    }
+
+    fn report_scene_save_error(&mut self, relative: &str, error: &io::Error) {
+        self.log("ERR", format!("Save {relative} failed: {error}"));
+        if let Some(conflict) = error.get_ref().and_then(|cause| cause.downcast_ref::<SceneDiskConflict>()) {
+            self.scene_save_conflict = Some(conflict.0);
+            self.status_message = conflict.0.into();
+        }
+    }
+
     // A cancelled preview, a Play-mode save and an I/O failure must all veto navigation.
     pub(crate) fn try_save_current_scene(&mut self, app: &mut App) -> bool {
+        let tracked = self.scene_disk_revision.as_ref().filter(|(path, _)| self.active_scene_path.as_ref() == Some(path));
+        let revision = tracked.map(|(_, revision)| *revision);
+        if !self.is_playing && let Some((path, revision)) = tracked && let Err(error) = check_scene_revision(path, *revision) {
+            let relative = self.rel_path(path);
+            self.report_scene_save_error(&relative, &error);
+            return false;
+        }
         crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(self, app);
         if crate::inspector_ik2d::cancel(self, app) | crate::scene_ik2d_overlay::finish(self, app, false) { return false; }
         if self.is_playing {
@@ -360,16 +387,22 @@ impl EditorState {
             registry.refresh_document_links(&mut snapshot);
         }
         let relative = self.rel_path(&path);
-        let result = if self.active_scene_path.is_some() {
-            save_scene_document(&path, &relative, &snapshot)
+        let result = if let Some(revision) = revision {
+            write_scene_document(&path, &relative, &snapshot, SceneWriteTarget::Tracked(revision)).map(|written| written.unwrap_or(revision))
+        } else if self.active_scene_path.is_some() {
+            // Headless replays can supply an explicit export path outside the asset tree.
+            write_scene_document(&path, &relative, &snapshot, SceneWriteTarget::NewOutput)
+                .and_then(|written| written.ok_or_else(|| io::Error::other("Existing scene output was not overwritten")))
         } else {
             create_scene_document(self, &path, &snapshot)
         };
         match result {
-            Ok(()) => {
+            Ok(revision) => {
                 self.active_scene_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                 self.opened_scene_title = (!is_binary_scene(&path)).then(|| (path.clone(), snapshot.name));
+                self.scene_disk_revision = Some((path.clone(), revision));
                 self.active_scene_path = Some(path);
+                self.clear_scene_save_conflict();
                 self.scene_dirty = false;
                 crate::inspector_particle_2d::set_limit_save_point(self, limit_save_point);
                 self.refresh_assets();
@@ -378,7 +411,7 @@ impl EditorState {
                 true
             }
             Err(err) => {
-                self.log("ERR", format!("Save {relative} failed: {err}"));
+                self.report_scene_save_error(&relative, &err);
                 false
             }
         }
@@ -393,7 +426,7 @@ impl EditorState {
         };
         template.name = path.file_name().unwrap_or_default().to_string_lossy().trim_end_matches(".mscene.ron").into();
         match create_scene_document(self, &path, &template) {
-            Ok(()) => {
+            Ok(_) => {
                 self.refresh_assets();
                 self.log("INFO", format!("Created scene {}", self.rel_path(&path)));
                 self.selected_asset = Some(path);
@@ -419,23 +452,63 @@ fn canonicalize_sprite_references(project: &Path, scene: &mut SceneAsset) {
     }
 }
 
-fn create_scene_document(state: &EditorState, path: &Path, scene: &SceneAsset) -> io::Result<()> {
+fn create_scene_document(state: &EditorState, path: &Path, scene: &SceneAsset) -> io::Result<blake3::Hash> {
     let folder = path.parent().ok_or_else(|| io::Error::other("Missing scene directory"))?;
     if folder == state.assets_root.join("scenes") && !folder.exists() {
         let _root = me_project::pin_plain_directory(&state.assets_root)?;
         std::fs::create_dir(folder)?;
     }
-    let content = me_scene::format::prepare_scene_ron_save(path, scene).map_err(io::Error::other)?
-        .ok_or_else(|| io::Error::other("Scene already exists"))?;
-    crate::asset_db::creation::create(state, path, content.as_bytes(), ImporterKind::Scene)
+    let content = scene_save_bytes(path, scene)?.ok_or_else(|| io::Error::other("Scene already exists"))?;
+    crate::asset_db::creation::create(state, path, &content, ImporterKind::Scene)?;
+    Ok(blake3::hash(&content))
+}
+
+#[derive(Debug)]
+struct SceneDiskConflict(&'static str);
+
+impl std::fmt::Display for SceneDiskConflict {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str(self.0) }
+}
+
+impl std::error::Error for SceneDiskConflict {}
+
+fn check_scene_revision(path: &Path, expected: blake3::Hash) -> io::Result<()> {
+    let message = match std::fs::read(path) {
+        Ok(bytes) if blake3::hash(&bytes) == expected => return Ok(()),
+        Ok(_) => "Scene changed on disk. Use File → Reload Scene.",
+        Err(error) if error.kind() == io::ErrorKind::NotFound => "Scene was deleted on disk. Restore the file before retrying.",
+        Err(_) => "Scene could not be read. Check the file before retrying.",
+    };
+    Err(io::Error::other(SceneDiskConflict(message)))
+}
+
+fn scene_save_bytes(path: &Path, scene: &SceneAsset) -> io::Result<Option<Vec<u8>>> {
+    if is_binary_scene(path) {
+        me_scene::format::encode_scene_bin(scene).map(Some).map_err(io::Error::other)
+    } else {
+        me_scene::format::prepare_scene_ron_save(path, scene).map(|bytes| bytes.map(String::into_bytes)).map_err(io::Error::other)
+    }
 }
 
 pub(crate) fn save_scene_document(path: &Path, relative: &str, scene: &SceneAsset) -> io::Result<()> {
-    let bytes = if is_binary_scene(path) {
-        Some(me_scene::format::encode_scene_bin(scene).map_err(io::Error::other)?)
-    } else {
-        me_scene::format::prepare_scene_ron_save(path, scene).map_err(io::Error::other)?.map(String::into_bytes)
+    write_scene_document(path, relative, scene, SceneWriteTarget::Unchecked).map(|_| ())
+}
+
+enum SceneWriteTarget { Tracked(blake3::Hash), NewOutput, Unchecked }
+
+fn write_scene_document(path: &Path, relative: &str, scene: &SceneAsset, target: SceneWriteTarget) -> io::Result<Option<blake3::Hash>> {
+    let check = || match target {
+        SceneWriteTarget::Tracked(revision) => check_scene_revision(path, revision),
+        SceneWriteTarget::NewOutput => match std::fs::symlink_metadata(path) {
+            Ok(_) => Err(io::Error::other(SceneDiskConflict("Scene already exists. Use File → Reload Scene."))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        },
+        SceneWriteTarget::Unchecked => Ok(()),
     };
+    check()?;
+    let bytes = scene_save_bytes(path, scene)?;
+    check()?;
     let parent = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "Scene has no parent directory"))?;
     std::fs::create_dir_all(parent)?;
     let meta = AssetMeta::sidecar_path(path);
@@ -444,11 +517,16 @@ pub(crate) fn save_scene_document(path: &Path, relative: &str, scene: &SceneAsse
         let text = ron::ser::to_string_pretty(&value, ron::ser::PrettyConfig::default()).map_err(io::Error::other)?;
         atomic_write(&meta, text.as_bytes())?;
     }
-    if let Some(bytes) = bytes { atomic_write(path, &bytes)?; }
-    Ok(())
+    let Some(bytes) = bytes else { check()?; return Ok(None); };
+    atomic_write_checked(path, &bytes, !matches!(target, SceneWriteTarget::NewOutput), check)?;
+    Ok(Some(blake3::hash(&bytes)))
 }
 
 pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    atomic_write_checked(path, bytes, true, || Ok(()))
+}
+
+fn atomic_write_checked(path: &Path, bytes: &[u8], replace: bool, check: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
     static SERIAL: AtomicU64 = AtomicU64::new(0);
     let filename = path.file_name().unwrap_or_default().to_string_lossy();
     let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
@@ -456,7 +534,9 @@ pub(crate) fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
     let written = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
-    let replaced = written.and_then(|()| std::fs::rename(&temp, path));
+    let replaced = written.and_then(|()| check()).and_then(|()| {
+        if replace { std::fs::rename(&temp, path) } else { me_project::rename_exclusive(&temp, path) }
+    });
     if replaced.is_err() {
         let _ = std::fs::remove_file(temp);
     }

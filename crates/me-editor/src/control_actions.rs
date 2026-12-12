@@ -317,6 +317,11 @@ pub fn handle_unity_command(
 
         // File & Project Asset actions
         "SaveSceneBtn" => { scene_leave::finish_scene_text(state, app); state.save_current_scene(app); }
+        "ReloadSceneBtn" => {
+            if let Some(path) = state.active_scene_path.clone() {
+                scene_leave::request(SceneAction::Open(path), state, app, renderer);
+            }
+        }
         "New2DSceneBtn" => scene_leave::request(SceneAction::New2d, state, app, renderer),
         "GameCreateCam2DBtn" => state.create_canvas_object(app, "MainCamera2D", None, None, None),
         "HierEmptyCreateSpriteBtn" => state.create_canvas_object(app, "Sprite", None, None, None),

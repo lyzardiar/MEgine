@@ -260,6 +260,8 @@ pub struct EditorState {
     pub active_scene_name: String,
     pub active_scene_path: Option<std::path::PathBuf>,
     pub(crate) opened_scene_title: Option<(std::path::PathBuf, String)>,
+    pub(crate) scene_disk_revision: Option<(std::path::PathBuf, blake3::Hash)>,
+    pub(crate) scene_save_conflict: Option<&'static str>,
 
     pub hovered: String,
     pub hier_scroll: f32,
@@ -561,6 +563,8 @@ impl EditorState {
             active_scene_name: "Main.mscene.ron".into(),
             active_scene_path: None,
             opened_scene_title: None,
+            scene_disk_revision: None,
+            scene_save_conflict: None,
             hovered: String::new(),
             hier_scroll: 0.0,
             assets_scroll: 0.0,

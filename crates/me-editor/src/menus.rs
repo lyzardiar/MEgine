@@ -132,6 +132,7 @@ pub fn attach_active_popover(
                 item("ResetDefaultSceneBtn", Some(ic::FILE), "New Scene", "Ctrl+N"),
                 item("New2DSceneBtn", Some(ic::FILE), "New 2D Scene", "Ctrl+Alt+N"),
                 item("SaveSceneBtn", Some(ic::SAVE), "Save Scene", "Ctrl+S"),
+                item_ex("ReloadSceneBtn", None, "Reload Scene", "", state.active_scene_path.is_some(), false),
                 open_project(state),
                 submenu(
                     "file-samples",

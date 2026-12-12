@@ -250,6 +250,12 @@ fn update_paths(state: &mut EditorState, source: &Path, destination: &Path, fold
             *path = new_path.to_string_lossy().replace('\\', "/");
         }
     }
+    if let Some((path, _)) = &mut state.scene_disk_revision && let Some(next) = moved(path) {
+        *path = next;
+    }
+    if let Some((path, _)) = &mut state.opened_scene_title && let Some(next) = moved(path) {
+        *path = next;
+    }
     if let Some(scene) = state.active_scene_path.as_deref().and_then(moved) {
         state.active_scene_name = scene
             .file_name()

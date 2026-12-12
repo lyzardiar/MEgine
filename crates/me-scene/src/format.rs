@@ -128,7 +128,7 @@ mod canvas_inline_sprites_tests;
 #[cfg(test)]
 mod tilemap_tests;
 pub(crate) use binary::{SCENE_BIN_MAGIC, decode_scene_bin};
-pub use binary::{encode_scene_bin, load_scene_bin, load_scene_bin_with_diagnostics, save_scene_bin};
+pub use binary::{encode_scene_bin, load_scene_bin, load_scene_bin_bytes_with_diagnostics, load_scene_bin_with_diagnostics, save_scene_bin};
 #[cfg(test)]
 mod control_tests;
 #[cfg(test)]
@@ -949,8 +949,13 @@ pub fn load_scene_ron(path: &Path) -> Result<SceneAsset, SceneFormatError> {
 }
 
 pub fn load_scene_ron_with_diagnostics(path: &Path) -> Result<(SceneAsset, SceneLoadDiagnostics), SceneFormatError> {
+    load_scene_ron_bytes_with_diagnostics(path, &std::fs::read(path)?)
+}
+
+pub fn load_scene_ron_bytes_with_diagnostics(path: &Path, bytes: &[u8]) -> Result<(SceneAsset, SceneLoadDiagnostics), SceneFormatError> {
+    let text = std::str::from_utf8(bytes).map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
     let mut diagnostics = SceneLoadDiagnostics::default();
-    let mut scene = decode_scene_ron_with_diagnostics(&std::fs::read_to_string(path)?, &mut diagnostics)?;
+    let mut scene = decode_scene_ron_with_diagnostics(text, &mut diagnostics)?;
     crate::physics_material_3d::resolve_scene(path, &mut scene);
     Ok((crate::render_texture_binding::backfill_for_load(path, scene), diagnostics))
 }

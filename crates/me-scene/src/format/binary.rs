@@ -104,8 +104,12 @@ pub fn load_scene_bin(path: &Path) -> Result<SceneAsset, SceneFormatError> {
 }
 
 pub fn load_scene_bin_with_diagnostics(path: &Path) -> Result<(SceneAsset, SceneLoadDiagnostics), SceneFormatError> {
+    load_scene_bin_bytes_with_diagnostics(path, &std::fs::read(path)?)
+}
+
+pub fn load_scene_bin_bytes_with_diagnostics(path: &Path, bytes: &[u8]) -> Result<(SceneAsset, SceneLoadDiagnostics), SceneFormatError> {
     let mut diagnostics = SceneLoadDiagnostics::default();
-    let scene = decode_scene_bin_with_diagnostics(&std::fs::read(path)?, &mut diagnostics)?;
+    let scene = decode_scene_bin_with_diagnostics(bytes, &mut diagnostics)?;
     Ok((crate::render_texture_binding::backfill_for_load(path, scene), diagnostics))
 }
 

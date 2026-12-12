@@ -145,6 +145,88 @@ fn same_path_reopen_and_failed_open_keep_the_correct_draft() {
 }
 
 #[test]
+fn external_edit_blocks_shortcut_and_leave_save_after_stop_until_explicit_reload() {
+    let mut editor = Editor::dirty();
+    editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+    let path = editor.state.active_scene_path.clone().unwrap();
+    let meta = me_asset::AssetMeta::sidecar_path(&path);
+    let original_meta = fs::read(&meta).unwrap();
+    let next = path.with_file_name("Next.mscene.ron");
+    me_scene::save_scene_ron(&next, &crate::canvas_ops::new_2d_template()).unwrap();
+    editor.state.open_scene_document(&path, &mut editor.app).unwrap();
+    editor.state.spawn_gameobject("empty", None, &mut editor.app);
+    editor.state.begin_rename_selected(&editor.app);
+    editor.state.rename_draft = "LocalOnly".into();
+    finish_scene_text(&mut editor.state, &mut editor.app);
+    let history = editor.history();
+    editor.state.enter_play_mode(&mut editor.app);
+    let mut external = me_scene::load_scene_ron(&path).unwrap();
+    external.name = "ExternalTitle".into();
+    me_scene::save_scene_ron(&path, &external).unwrap();
+    let external_bytes = fs::read(&path).unwrap();
+
+    request(Action::Open(next), &mut editor.state, &mut editor.app, None);
+    editor.action("SceneLeaveSave");
+    assert!(!editor.state.is_playing);
+    assert_eq!(editor.state.active_modal, ActiveModal::SceneLeave);
+    assert_eq!(editor.state.active_scene_path.as_ref(), Some(&path));
+    assert!(editor.state.pending_scene_leave.as_ref().unwrap().error.as_deref().unwrap().contains("changed on disk"));
+    assert!(editor.state.scene_dirty);
+    assert_eq!(editor.history(), history);
+    editor.action("SceneLeaveCancel");
+    editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+    assert!(editor.state.scene_dirty);
+    assert_eq!(editor.history(), history);
+    assert_eq!(fs::read(&path).unwrap(), external_bytes);
+    assert_eq!(fs::read(&meta).unwrap(), original_meta);
+
+    editor.action("ReloadSceneBtn");
+    editor.action("SceneLeaveCancel");
+    assert!(editor.state.scene_dirty);
+    assert_eq!(editor.history(), history);
+    editor.action("ReloadSceneBtn");
+    editor.action("SceneLeaveDiscard");
+    assert!(!editor.state.scene_dirty && editor.state.scene_save_conflict.is_none());
+    assert_eq!(editor.history(), 0);
+    assert!(!editor.app.world.query::<&SceneName>().iter(&editor.app.world).any(|label| label.0 == "LocalOnly"));
+
+    editor.state.spawn_gameobject("empty", None, &mut editor.app);
+    editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+    let first_save = fs::read(&path).unwrap();
+    assert_ne!(first_save, external_bytes);
+    assert!(!editor.state.scene_dirty);
+    editor.state.spawn_gameobject("empty", None, &mut editor.app);
+    editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+    assert!(!editor.state.scene_dirty);
+    assert_ne!(fs::read(&path).unwrap(), first_save);
+    assert_eq!(fs::read(meta).unwrap(), original_meta);
+}
+
+#[test]
+fn deleted_or_replaced_binary_scene_is_not_recreated_or_overwritten() {
+    let mut editor = Editor::dirty();
+    let path = editor.state.assets_root.join("scenes/Tracked.mscene.bin");
+    let snapshot = crate::canvas_ops::new_2d_template();
+    crate::scene_document::save_scene_document(&path, "assets/scenes/Tracked.mscene.bin", &snapshot).unwrap();
+    editor.state.open_scene_document(&path, &mut editor.app).unwrap();
+    editor.state.spawn_gameobject("empty", None, &mut editor.app);
+    let meta = me_asset::AssetMeta::sidecar_path(&path);
+    let original_meta = fs::read(&meta).unwrap();
+    fs::remove_file(&path).unwrap();
+    let history = editor.history();
+    editor.action("SaveSceneBtn");
+    assert!(editor.state.scene_save_conflict.unwrap().contains("deleted"));
+    assert!(!path.exists());
+    fs::write(&path, b"external binary bytes").unwrap();
+    editor.action("SaveSceneBtn");
+    assert!(editor.state.scene_save_conflict.unwrap().contains("changed"));
+    assert_eq!(fs::read(&path).unwrap(), b"external binary bytes");
+    assert_eq!(fs::read(meta).unwrap(), original_meta);
+    assert!(editor.state.scene_dirty);
+    assert_eq!(editor.history(), history);
+}
+
+#[test]
 fn leaving_play_saves_the_edit_world_and_cancel_keeps_play_running() {
     let mut editor = Editor::dirty();
     let authored = editor.selected();

@@ -138,7 +138,8 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
         // document, selection and transaction log. Cancel, above, leaves Play untouched.
         if state.is_playing { state.exit_play_mode(app); }
         if !state.try_save_current_scene(app) {
-            pending.error = Some("Scene was not saved. Check the Console and try again.".into());
+            pending.error = Some(state.scene_save_conflict.map_or("Scene was not saved. Check the Console and try again.",
+                |message| if message.contains("Reload Scene") { "Scene changed on disk. Cancel, then use File → Reload Scene." } else { message }).into());
             state.pending_scene_leave = Some(pending);
             return;
         }

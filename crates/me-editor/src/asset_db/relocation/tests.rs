@@ -224,3 +224,30 @@ fn native_project_drag_moves_a_paired_file_to_a_directory_row() {
     );
     assert!(!source.exists());
 }
+
+#[test]
+fn moving_the_open_scene_keeps_its_disk_revision_and_detects_later_edits() {
+    let (_stage, mut state) = project();
+    let mut app = crate::build_editor_app(true);
+    state.new_2d_scene(&mut app);
+    state.spawn_gameobject("empty", None, &mut app);
+    assert!(state.try_save_current_scene(&mut app));
+    let from = state.active_scene_path.clone().unwrap();
+    let title = state.opened_scene_title.as_ref().unwrap().1.clone();
+    let revision = state.scene_disk_revision.as_ref().unwrap().1;
+    let folder = from.parent().unwrap();
+    let dest = state.assets_root.join("RenamedScenes");
+    let path = dest.join(from.file_name().unwrap());
+    assert!(move_asset(&mut state, folder, &dest, true).unwrap());
+    assert_eq!(state.active_scene_path, Some(path.clone()));
+    assert_eq!(state.opened_scene_title, Some((path.clone(), title)));
+    assert_eq!(state.scene_disk_revision, Some((path.clone(), revision)));
+    state.spawn_gameobject("empty", None, &mut app);
+    let mut external = fs::read(&path).unwrap();
+    external.extend_from_slice(b" // External change");
+    fs::write(&path, &external).unwrap();
+    assert!(!state.try_save_current_scene(&mut app));
+    assert!(state.scene_dirty);
+    assert_eq!(fs::read(&path).unwrap(), external);
+    assert!(!from.exists());
+}
