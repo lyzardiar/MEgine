@@ -15,16 +15,16 @@ mod camera_guides;
 pub(crate) mod gizmo_types;
 
 pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConfig {
-    let sel = state.selected.filter(|e| state.scene_pickable(*e) && app.world.get_entity(*e).is_ok());
+    let sel = state.selected.filter(|&e| state.scene_pickable(e) && EditorState::is_entity_active(app, e));
     let gizmo_origin = sel.filter(|&e| gizmo_drag::handles_visible(state, app, e)
         && !(state.scene_is_2d && state.multi_selected()))
         .and_then(|e| gizmo_drag::gizmo_origin_for(state, app, e));
     let gizmo_rotation = sel.map(|e| state.gizmo_basis_rotation(app, e)).unwrap_or(Quat::IDENTITY);
-    let selection_model = sel
-        .filter(|e| app.world.get::<MeshRenderer>(*e).is_some())
+    let mesh_owner = sel.filter(|&e| app.world.get::<MeshRenderer>(e).is_some_and(|mesh| mesh.enabled));
+    let selection_model = mesh_owner
         .and_then(|e| app.world.get::<WorldTransform>(e))
         .map(|wt| wt.to_mat4());
-    let selection_aabb = sel
+    let selection_aabb = mesh_owner
         .and_then(|e| app.world.get::<MeshRenderer>(e))
         .map(|mr| {
             state

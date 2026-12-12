@@ -111,8 +111,15 @@ pub(crate) fn block_multi_transform_tool(state: &mut EditorState) -> bool {
     true
 }
 
+// A disabled, previously selected mesh must not leave an invisible click target
+// on top of the next visible surface. Meshless objects still have transforms.
+pub(crate) fn visible_owner(state: &EditorState, app: &App, entity: Entity) -> bool {
+    state.scene_pickable(entity) && EditorState::is_entity_active(app, entity)
+        && (state.scene_is_2d || app.world.get::<me_render::MeshRenderer>(entity).is_none_or(|mesh| mesh.enabled))
+}
+
 pub(crate) fn handles_visible(state: &EditorState, app: &App, entity: Entity) -> bool {
-    state.gizmo_mode != GizmoMode::View && !state.rect_tool && state.tile_brush.mode().is_none()
+    visible_owner(state, app, entity) && state.gizmo_mode != GizmoMode::View && !state.rect_tool && state.tile_brush.mode().is_none()
         && (!state.multi_selected() || state.gizmo_mode == GizmoMode::Translate && !state.is_playing && !state.is_paused)
         && !state.tools.frame_dbg.frozen(0)
         && !crate::inspector_components::physics_3d::joint_tool::tool_active(state)
@@ -439,7 +446,7 @@ impl GizmoDragState {
             return self.started_in_2d == state.scene_is_2d && batch.current(state, app, self.vp_rect);
         }
         !state.multi_selected() && self.started_in_play == state.is_playing && self.started_in_2d == state.scene_is_2d
-            && state.selected == Some(self.owner) && state.scene_pickable(self.owner)
+            && state.selected == Some(self.owner) && visible_owner(state, app, self.owner)
             && app.world.get::<LocalTransform>(self.owner) == Some(&self.preview)
             && drag_parent(&app.world, self.owner) == Some(self.parent_at_start)
     }
@@ -636,6 +643,16 @@ mod tests {
         assert_eq!(begin_gizmo_press(cursor, VIEWPORT, &mut state, &app).unwrap().unwrap().axis, GizmoAxis::X);
         state.gizmo_mode = GizmoMode::View;
         assert!(begin_gizmo_press(cursor, VIEWPORT, &mut state, &app).is_none());
+    }
+
+    #[test]
+    fn hidden_mesh_mid_drag_releases_the_handle_and_restores_the_preview() {
+        let (mut app, mut state, mut controls, owner) = begin_live_preview();
+        app.world.entity_mut(owner).insert(MeshRenderer { enabled: false, ..Default::default() });
+        controls.handle_mouse_button(winit::event::MouseButton::Left, winit::event::ElementState::Released,
+            &UiTree::new(), &mut state, &mut app, None);
+        assert_eq!(app.world.get::<LocalTransform>(owner), Some(&LocalTransform::IDENTITY));
+        assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), 0);
     }
 
     #[test]

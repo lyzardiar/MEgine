@@ -306,11 +306,17 @@ fn disabled_and_inactive_meshes_do_not_obscure_front_or_back_picks() {
     assert_eq!(editor.state.selected, Some(front));
 
     editor.app.world.get_mut::<MeshRenderer>(front).unwrap().enabled = false;
+    let rect = find_rect(&tree, "scene_view").unwrap();
+    let pick = super::pick_scene_mesh(&mut editor.app, &editor.state, at, rect, None);
+    assert_eq!(pick.map(|h| h.entity), Some(back));
+    let overlay = crate::viewport_scene::overlay_cfg(&editor.app, &editor.state);
+    assert!(overlay.gizmo_origin.is_none() && overlay.selection_model.is_none() && overlay.selection_aabb.is_none());
     editor.click(&tree, at, MouseButton::Left);
     assert_eq!(editor.state.selected, Some(back));
     editor.app.world.get_mut::<MeshRenderer>(front).unwrap().enabled = true;
     editor.app.world.entity_mut(parent).insert(SceneActive(false));
     editor.state.select_entity(Some(front), &editor.app);
+    assert!(crate::viewport_scene::overlay_cfg(&editor.app, &editor.state).gizmo_origin.is_none());
     editor.click(&tree, at, MouseButton::Right);
     assert_eq!(editor.state.scene_ctx_hit.map(|hit| hit.0), Some(back));
     assert_eq!(editor.state.selected, Some(front));
