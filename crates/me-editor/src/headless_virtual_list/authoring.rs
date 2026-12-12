@@ -72,6 +72,36 @@ fn canvas_virtual_list_empty_state_offscreen() {
     std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || verify_empty_state(&root, &output).expect("Virtual List empty-state replay")).unwrap().join().unwrap();
 }
 
+#[test]
+#[ignore = "requires an explicit Virtual List fixture and fresh output directory"]
+fn canvas_virtual_list_empty_state_isolated() -> Result {
+    use std::{env, fs, path::PathBuf};
+
+    let fixture = PathBuf::from(env::var_os("ME_VLIST_EMPTY_FIXTURE").ok_or("missing ME_VLIST_EMPTY_FIXTURE")?).canonicalize()?;
+    let output = PathBuf::from(env::var_os("ME_VLIST_EMPTY_OUTPUT").ok_or("missing ME_VLIST_EMPTY_OUTPUT")?);
+    let parent = output.parent().ok_or("output requires an existing parent")?.canonicalize()?;
+    require(output.is_absolute() && !parent.starts_with(&fixture), "output must be an absolute path outside the fixture")?;
+    let manifest = fs::read(fixture.join("meproject.ron"))?;
+    require(me_project::ProjectManifest::from_ron_bytes(&manifest)?.startup_scene == SCENE, "unexpected Virtual List fixture")?;
+    fs::create_dir(&output)?;
+    let project = output.join("project");
+    let staged = project.join(super::PACK);
+    // Stage only the known fixture files, including their original GUIDs.
+    for (relative, _, _) in super::SIDECARS {
+        let relative = Path::new(relative);
+        let destination = staged.join(relative);
+        fs::create_dir_all(destination.parent().unwrap())?;
+        fs::copy(fixture.join(relative), &destination)?;
+        let sidecar = me_asset::AssetMeta::sidecar_path(relative);
+        fs::copy(fixture.join(&sidecar), staged.join(&sidecar))?;
+    }
+    fs::write(project.join("meproject.ron"), manifest)?;
+    std::thread::Builder::new().stack_size(8 * 1024 * 1024)
+        .spawn(move || verify_empty_state(&project, &output).map_err(|error| error.to_string()))?
+        .join().unwrap()?;
+    Ok(())
+}
+
 #[cfg(test)]
 fn verify_empty_state(project: &Path, output: &Path) -> Result {
     const TAG: &str = "scene_view::vl_empty_tag";
