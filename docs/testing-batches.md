@@ -4,6 +4,8 @@
 
 ## 2026-12-12　原生编辑器交互审查
 
+- `E73`、`E74`、`E75` 对应 `b4b67eb603..e0dec4f7b2`（含首尾）。Windows Debug 62/62，原生截图与两个脚本正常启动退出 0。模拟缺少 Debug 和无效构建清单分别预期退出 1、101。三次截图散列一致，两处 EXE 哈希相同。无变更的 `start-dev.bat` 和 `start-fast.bat` 生成 1600×900 PNG 并退出分别用时 4.00 s 和 2.50 s，首次有改动含等待构建锁，未作启动性能比较。证据 `tmp/docs-artifacts/editor-wave2/batch20-*` 与 `docpreview-batch20.png`。未测桌面窗口可交互时间。
+
 - `E70`、`E71`、`E72` 对应 `cca0862356..de9e5e8ff3`（含首尾）。修复窄版刷新按钮作用域后，Windows Debug 本地规划器 3/3、编辑器 13/14。20,005 个文件索引完整，后台刷新保留旧查询到发布。目录行计数原先包含标签和图标，改为逐行匹配 244 px 高度内的末尾 11 个目录，目录、拖放、书签复测 5/5，退出 0。证据 `tmp/docs-artifacts/editor-wave2/batch19-{retest,folder}.log`。未测网络磁盘和大量真实导入器并发。
 
 - `E67`、`E68`、`E69` 对应 `19fe3bfce1..3c5d1e6473`（含首尾）。Windows Debug 修复单相机类型推断后共 37/39，通过模型材质读回、Sun Temple 插件、着色器热更及双视口间接绘制。蒙皮控制回放和拖放失败，改用滚动后控件及真实 Project 网格，修复撤销清空选中状态后重测编辑器 7/7、场景 3/3，退出 0。证据 `tmp/docs-artifacts/editor-wave2/batch18-{retest,history}.log`。未验证多 GPU 和全部 glTF 扩展。
