@@ -289,8 +289,8 @@ fn audio_plan(state: &EditorState, app: &App, owner: Entity) -> Result<SceneOp, 
     if app.world.get::<AudioSource>(owner).is_some() {
         return Err("Already added");
     }
-    if app.world.get::<PrefabInstanceNode>(owner).is_some() {
-        return Err("Prefab Audio Source additions have no tracked override");
+    if app.world.get::<PrefabInstanceNode>(owner).is_some_and(|node| !node.audio_tracked) {
+        return Err("Legacy Prefab audio is local and has no tracked override");
     }
     if audio::host(app).is_none() {
         return Err("Audio authoring is unavailable");

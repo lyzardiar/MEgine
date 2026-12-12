@@ -347,6 +347,25 @@ fn paste_as_new_plain_audio_with_builtin_clip_and_other_lights() {
     .unwrap()[0];
     state.select_entity(Some(linked), &app);
     press(&mut state, &mut app, "CompMenu_Transform");
+    let command = enabled(&state, &app).unwrap();
+    let before = history(&app);
+    press(&mut state, &mut app, &command);
+    assert_eq!(history(&app), before + 1);
+    let overridden = |app: &App| {
+        app.world.get::<PrefabInstanceNode>(linked).unwrap()
+            .overridden_fields.iter().any(|field| field == "audio_source")
+    };
+    assert!(overridden(&app));
+    assert_eq!(app.world.get::<me_audio::AudioSource>(linked).unwrap().clip, audio.clip);
+    state.undo(&mut app).unwrap();
+    assert!(!overridden(&app));
+    assert!(app.world.get::<me_audio::AudioSource>(linked).is_none());
+    state.redo(&mut app).unwrap();
+    assert!(overridden(&app));
+    assert_eq!(app.world.get::<me_audio::AudioSource>(linked).unwrap().clip, audio.clip);
+    state.undo(&mut app).unwrap();
+    app.world.get_mut::<PrefabInstanceNode>(linked).unwrap().audio_tracked = false;
+    press(&mut state, &mut app, "CompMenu_Transform");
     assert!(enabled(&state, &app).unwrap_err().contains("Prefab"));
 
     app.world
