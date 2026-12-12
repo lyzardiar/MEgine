@@ -114,6 +114,12 @@ struct Stats {
 }
 
 impl Cache {
+    #[cfg(test)]
+    pub(super) fn pixel_bytes(&self) -> usize { self.bytes }
+
+    #[cfg(test)]
+    pub(super) fn decoded_versions(&self) -> u64 { self.version }
+
     pub fn begin(&mut self, revision: u64, edge: u32) {
         self.frame += 1;
         if self.revision != revision || self.edge != edge {

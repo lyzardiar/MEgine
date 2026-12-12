@@ -86,6 +86,8 @@ pub(super) struct Atlas {
     free: Vec<u32>,
     instances: Vec<Instance>,
     base_count: u32,
+    #[cfg(test)]
+    pub(super) last_uploads: usize,
 }
 
 impl Atlas {
@@ -115,6 +117,8 @@ impl Atlas {
         });
         Self {
             layout, pipeline, texture, bind, buffer, resident: HashMap::default(),
+            #[cfg(test)]
+            last_uploads: 0,
             free: (0..capacity).rev().collect(), instances: Vec::new(), base_count: 0,
         }
     }
@@ -150,11 +154,16 @@ impl Atlas {
             }
             if !floating { self.base_count = next.len() as u32; }
         }
+        #[cfg(test)]
+        { self.last_uploads = uploads; }
         if next != self.instances {
             if !next.is_empty() { gpu.queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&next)); }
             self.instances = next;
         }
     }
+
+    #[cfg(test)]
+    pub(super) fn draw_count(&self) -> usize { self.instances.len() }
 
     pub fn draw(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, floating: bool) {
         let range = if floating { self.base_count..self.instances.len() as u32 } else { 0..self.base_count };

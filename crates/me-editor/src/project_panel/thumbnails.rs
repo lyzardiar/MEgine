@@ -6,6 +6,8 @@ use me_ui::{Align, PaintOutput, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}};
 
 mod atlas;
+#[cfg(test)]
+mod scroll_probe;
 mod cache;
 
 // Below the color picker, Sprite browser and timeline thumbnail ranges.
