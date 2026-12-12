@@ -233,7 +233,7 @@ fn build_realtime_lights_tab(tree: &mut UiTree, body: UiNodeId, app: &App, state
             slider_row(tree, sun_sec, "Slider_SunYaw", "Azimuth", deg[1].clamp(-180.0, 180.0), -180.0, 180.0);
         }
     } else {
-        let empty = kit::text_grow(tree, "LightSun::empty", "No directional light", 11.5, pk::MUTED, FontKind::Sans);
+        let empty = kit::text(tree, "LightSun::empty", "No directional light", 11.5, pk::MUTED, FontKind::Sans, None);
         tree.add_child(sun_sec, empty);
     }
     tree.add_child(body, sun_sec);
