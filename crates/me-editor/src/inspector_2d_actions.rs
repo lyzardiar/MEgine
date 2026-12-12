@@ -139,16 +139,20 @@ pub(crate) fn sprite_picker_entries_with_empty(state: &EditorState, picker: &str
 }
 
 pub(crate) fn sprite_choices(state: &EditorState) -> Vec<(usize, u32, String)> {
+    let mut sprites = Vec::new();
+    visit_sprite_choices(state, |index, slice, label| sprites.push((index, slice.map_or(0, |s| s.id), label)));
+    sprites
+}
+
+pub(crate) fn visit_sprite_choices(state: &EditorState, mut visit: impl FnMut(usize, Option<&me_asset::SpriteSlice>, String)) {
     let mut images: Vec<_> = state.asset_index.iter().enumerate().filter(|(_, entry)| !entry.is_dir && crate::canvas_ops::image_asset(&entry.path)).collect();
     images.sort_by_key(|(_, entry)| (entry.path.parent() != Some(&state.current_dir), &entry.path));
-    let mut sprites = Vec::new();
     for (index, entry) in images {
         let slices = state.project_sprite_sources.get(&entry.path).map_or(&[][..], |source| source.slices.as_slice());
         let label = if slices.is_empty() { entry.name.clone() } else { format!("{} / Whole Sprite #0", entry.name) };
-        sprites.push((index, 0, label));
-        sprites.extend(slices.iter().map(|slice| (index, slice.id, format!("{} / {} #{}", entry.name, slice.name, slice.id))));
+        visit(index, None, label);
+        for slice in slices { visit(index, Some(slice), format!("{} / {} #{}", entry.name, slice.name, slice.id)); }
     }
-    sprites
 }
 
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
@@ -427,11 +431,7 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
             Edit::Button(Some(button))
         }
         "SpriteAssetPickBtn" | "UiImgSpritePickBtn" => {
-            if value == "none" {
-                edit_asset_reference(state, app, entity, picker, (None, String::new(), 0));
-            } else {
-                if let Some((path, slice)) = sprite_choice(state, value) { bind_asset(state, app, picker, &path, slice); }
-            }
+            crate::inspector_2d::sprite_browser::command(state, app, picker, value);
             return;
         }
         _ => return,

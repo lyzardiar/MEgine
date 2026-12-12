@@ -1,5 +1,8 @@
 //! Scene and project Sprite references. Only the visible cells allocate GPU thumbnail slots.
 use super::*;
+mod identity;
+use identity::Identity;
+use std::path::PathBuf;
 use crate::controls_ctx::hover_name;
 use crate::inspector_2d_actions as actions;
 use crate::keyboard::EditorKeyInput;
@@ -21,11 +24,15 @@ struct Choice {
     index: usize,
     slice: u32,
     scene: bool,
+    identity: Option<Identity>,
 }
 
 #[derive(Default)]
 pub(crate) struct Browser {
     owner: Option<Entity>,
+    project: PathBuf,
+    mount: PathBuf,
+    header: String,
     choices: Vec<Choice>,
     filtered: Vec<usize>,
     visible: RefCell<Vec<usize>>,
@@ -69,14 +76,19 @@ pub(crate) fn open(state: &mut EditorState, app: &App, owner: Entity, picker: &s
             if let Some(reference) = resolve(guid, path, slice) { used.insert(reference); }
         });
     }
-    let mut browser = Browser { owner: Some(owner), zoom: 1, ..Default::default() };
-    browser.choices.push(Choice { id: format!("CanvasPick_{picker}_none"), label: "None".into(), search: "none".into(), path: String::new(), index: usize::MAX, slice: 0, scene: true });
-    for (index, slice, label) in actions::sprite_choices(state) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static OPENINGS: AtomicU64 = AtomicU64::new(0);
+    let mut browser = Browser { owner: Some(owner), project: state.project_root.clone(), mount: state.assets_root.clone(),
+        header: format!("SpriteBrowser::header::{}", OPENINGS.fetch_add(1, Ordering::Relaxed)), zoom: 1, ..Default::default() };
+    browser.choices.push(Choice { id: format!("CanvasPick_{picker}_none"), label: "None".into(), search: "none".into(), path: String::new(), index: usize::MAX, slice: 0, scene: true, identity: None });
+    actions::visit_sprite_choices(state, |index, region, label| {
+        let slice = region.map_or(0, |s| s.id);
+        let identity = Identity::new(state.asset_refresh.sprite_guid(index), region);
         let path = state.rel_path(&state.asset_index[index].path);
         let key = if slice == 0 { index.to_string() } else { format!("{index}-{slice}") };
         let scene = used.contains(&(path.clone(), slice));
-        browser.choices.push(Choice { id: format!("CanvasPick_{picker}_{key}"), search: format!("{label}\n{path}").to_lowercase(), label, path, index, slice, scene });
-    }
+        browser.choices.push(Choice { id: format!("CanvasPick_{picker}_{key}"), search: format!("{label}\n{path}").to_lowercase(), label, path, index, slice, scene, identity: Some(identity) });
+    });
     browser.filter();
     if let Some((path, slice)) = current && let Some(i) = browser.choices.iter().position(|c| c.path == path && c.slice == slice) {
         browser.cursor.set(i);
@@ -100,16 +112,38 @@ impl Browser {
 pub(crate) fn reference(state: &EditorState, id: u32) -> Option<SpriteReference> {
     let b = &state.sprite_browser;
     let choice = b.choices.get(*b.visible.borrow().get((id - BASE) as usize)?)?;
-    Some(SpriteReference { guid: None, path: choice.path.clone(), slice_id: choice.slice })
+    Some(SpriteReference { guid: choice.identity.as_ref()?.guid, path: choice.path.clone(), slice_id: choice.slice })
 }
 
 fn choose(state: &mut EditorState, app: &mut App, index: usize) {
     let b = &state.sprite_browser;
     let Some(c) = b.choices.get(index) else { return };
-    let valid = state.inspected_entity() == b.owner && (index == 0 || state.asset_index.get(c.index).is_some_and(|entry| state.rel_path(&entry.path) == c.path));
-    let id = c.id.clone();
+    let Some(owner) = b.owner else { return };
+    let picker = match state.canvas_picker.as_deref() {
+        Some("SpriteAssetPickBtn") => "SpriteAssetPickBtn",
+        Some("UiImgSpritePickBtn") => "UiImgSpritePickBtn",
+        _ => return,
+    };
+    if state.inspected_entity() != Some(owner) || state.project_root != b.project || state.assets_root != b.mount {
+        state.close_menus();
+        return;
+    }
+    let reference = match &c.identity {
+        None => Some((None, String::new(), 0)),
+        Some(identity) => identity.resolve(state, c).map(|guid| (Some(guid), c.path.clone(), c.slice)),
+    };
     state.close_menus();
-    if valid { actions::handle_command(&id, state, app); }
+    if let Some(reference) = reference {
+        actions::edit_asset_reference(state, app, owner, picker, reference);
+    } else {
+        state.log("WARN", "Sprite changed or is unavailable. Refresh Project and reopen Select Sprite.");
+    }
+}
+
+pub(crate) fn command(state: &mut EditorState, app: &mut App, picker: &str, value: &str) {
+    if !active(state) || state.canvas_picker.as_deref() != Some(picker) { return; }
+    let id = format!("CanvasPick_{picker}_{value}");
+    if let Some(index) = state.sprite_browser.choices.iter().position(|c| c.id == id) { choose(state, app, index); }
 }
 
 pub(crate) fn search_owner(state: &EditorState) -> Option<Entity> {
@@ -179,6 +213,9 @@ pub(crate) fn pointer(tree: &UiTree, [x,y]: [f32; 2], button: MouseButton, event
         state.close_menus();
         return true;
     }
+    // Widget command names stay stable for automation. Ignore a hit from
+    // the previously published UI tree after a different browser was opened.
+    if crate::workspace::find_rect(tree, &b.header).is_none() { return true; }
     match id.as_str() {
         "SpriteBrowserClose" => state.close_menus(),
         "SpriteBrowserAssets" | "SpriteBrowserScene" => { b.scene = id == "SpriteBrowserScene"; b.filter(); }
@@ -233,7 +270,7 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, win
         absolute_pos: Some(pos), fill_color: pk::POPOVER, border_color: pk::INPUT_BORDER, border_width: 1.0,
         corner_radius: 4.0, shadow_blur: 16.0, padding: 8.0, gap: 4.0, ..Default::default() });
     tree.add_child(root, pop);
-    let title = kit::row(tree, "SpriteBrowser::header", 22.0, 4.0, [0.0; 2]);
+    let title = kit::row(tree, &b.header, 22.0, 4.0, [0.0; 2]);
     let text = kit::text_grow(tree, "SpriteBrowser::title", "Select Sprite", 12.5, pk::HI, FontKind::SansSemibold);
     let close = kit::icon_btn(tree, state, "SpriteBrowserClose", ic::X, 22.0, 13.0, false, pk::TEXT);
     tree.add_child(title, text);

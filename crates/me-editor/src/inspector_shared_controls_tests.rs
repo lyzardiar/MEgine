@@ -216,6 +216,104 @@ fn sprite_browser_scene_sprite_swap_shows_only_the_referenced_slice() {
     assert!(crate::workspace::find_rect(&tree, &name).is_some());
 }
 
+fn isolated_identity_sprite(p: &mut Probe) -> (me_project::StagingDir, std::path::PathBuf) {
+    let scratch = p.state.project_root.join("tmp/docs-artifacts/sprite-picker-identity");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let project = me_project::StagingDir::new(&scratch).unwrap();
+    let assets = project.path().join("assets");
+    std::fs::create_dir(&assets).unwrap();
+    p.state.project_root = project.path().to_owned();
+    p.state.assets_root = assets.clone();
+    p.state.current_dir = assets.clone();
+    let path = assets.join("sprite.png");
+    image::RgbaImage::new(16, 16).save(&path).unwrap();
+    (project, path)
+}
+
+#[test]
+fn sprite_browser_identity_stale_clicks_and_enter_preserve_image_and_history() {
+    use me_asset::{AssetMeta, ImporterKind, SpriteMode};
+    let mut p = Probe::new(368.0, "TopRight_BadgeIcon", Some(CANVAS));
+    let (_project, path) = isolated_identity_sprite(&mut p);
+    let mut meta = AssetMeta::for_path("assets/sprite.png", ImporterKind::Sprite);
+    meta.sprite.mode = SpriteMode::Multiple;
+    let slice = meta.sprite.add_slice("Corner".into(), [0, 0, 8, 8]).unwrap();
+    meta.write(&path).unwrap();
+    p.state.refresh_assets();
+    let index = p.state.asset_index.iter().position(|entry| entry.path == path).unwrap();
+    let whole = format!("CanvasPick_UiImgSpritePickBtn_{index}");
+    let cell = format!("{whole}-{slice}");
+    let before = p.app.world.get::<me_scene::UiImage>(p.entity).unwrap().clone();
+    let history = p.history();
+    p.click("UiImgSpritePickBtn");
+    let old = p.tree();
+    meta.guid = me_base::AssetGuid::from_hash(b"external replacement");
+    meta.write(&path).unwrap();
+    // No refresh yet: the old index still agrees, the sidecar does not.
+    p.click_point(&old, center(rect(&old, &whole)), &whole);
+    assert_eq!(p.app.world.get::<me_scene::UiImage>(p.entity), Some(&before));
+    assert_eq!(p.history(), history);
+
+    p.state.refresh_assets();
+    p.click("UiImgSpritePickBtn");
+    let current = p.tree();
+    p.click_point(&old, center(rect(&old, &cell)), &cell);
+    assert_eq!(p.history(), history);
+    assert!(crate::inspector_2d::sprite_browser::active(&p.state));
+    meta.sprite.slices[0].rect_px = [8, 8, 8, 8];
+    meta.write(&path).unwrap();
+    p.click_point(&current, center(rect(&current, &cell)), &cell);
+    assert_eq!(p.app.world.get::<me_scene::UiImage>(p.entity), Some(&before));
+    assert_eq!(p.history(), history);
+
+    p.state.refresh_assets();
+    p.click("UiImgSpritePickBtn");
+    p.key(KeyCode::KeyC, ModifiersState::empty(), Some("Corner"));
+    // The same slice ID and name survived; a new pivot constitutes a changed region.
+    meta.sprite.slices[0].pivot = Some([0.25, 0.75]);
+    meta.write(&path).unwrap();
+    p.state.refresh_assets();
+    p.tap(KeyCode::Enter);
+    assert_eq!(p.app.world.get::<me_scene::UiImage>(p.entity), Some(&before));
+    assert_eq!(p.history(), history);
+
+    p.click("UiImgSpritePickBtn");
+    p.key(KeyCode::KeyC, ModifiersState::empty(), Some("Corner"));
+    p.state.refresh_assets(); // An unchanged identity survives an unrelated refresh.
+    p.tap(KeyCode::Enter);
+    let assigned = p.app.world.get::<me_scene::UiImage>(p.entity).unwrap();
+    assert_eq!((assigned.sprite_guid, assigned.sprite_slice_id), (Some(meta.guid), slice));
+    assert_eq!(p.history().0, history.0 + 1);
+    p.state.undo(&mut p.app).unwrap();
+    assert_eq!(p.app.world.get::<me_scene::UiImage>(p.entity), Some(&before));
+}
+
+#[test]
+fn sprite_browser_identity_missing_known_meta_is_not_recreated_but_first_import_is_allowed() {
+    use me_asset::{AssetMeta, ImporterKind};
+    let mut p = Probe::new(368.0, "TopRight_BadgeIcon", Some(CANVAS));
+    let (_project, path) = isolated_identity_sprite(&mut p);
+    let meta = AssetMeta::for_path("assets/sprite.png", ImporterKind::Sprite);
+    meta.write(&path).unwrap();
+    let sidecar = AssetMeta::sidecar_path(&path);
+    p.state.refresh_assets();
+    let history = p.history();
+    p.click("UiImgSpritePickBtn");
+    p.key(KeyCode::KeyS, ModifiersState::empty(), Some("sprite.png"));
+    std::fs::remove_file(&sidecar).unwrap();
+    p.tap(KeyCode::Enter);
+    assert!(!sidecar.exists());
+    assert_eq!(p.history(), history);
+
+    p.state.refresh_assets();
+    p.click("UiImgSpritePickBtn");
+    p.key(KeyCode::KeyS, ModifiersState::empty(), Some("sprite.png"));
+    p.tap(KeyCode::Enter);
+    assert_eq!(AssetMeta::read(&path, "assets/sprite.png", ImporterKind::Sprite).unwrap().guid, meta.guid);
+    assert_eq!(p.app.world.get::<me_scene::UiImage>(p.entity).unwrap().sprite_guid, Some(meta.guid));
+    assert_eq!(p.history().0, history.0 + 1);
+}
+
 #[test]
 fn canvas_inspector_sprite_slice_round_trip() {
     let path = "sprite-atlas-pixel-perfect/Textures/Panel.png";

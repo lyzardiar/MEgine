@@ -32,6 +32,7 @@ impl Revision {
         let mut normals = NormalReferences::default();
         let mut atlases = Vec::new();
         let mut guids = HashMap::new();
+        let mut row_guids = HashMap::new();
         let mut sprites = HashMap::new();
         for (index, entry) in catalog.entries.iter().enumerate() {
             if cancel.load(Ordering::Relaxed) { return Err(io::ErrorKind::Interrupted.into()); }
@@ -43,13 +44,14 @@ impl Revision {
             let Some(meta) = project_scan::sprite_meta(&entry.path) else { continue };
             normals.index(index, &meta);
             if !image { continue; }
+            row_guids.insert(index, meta.guid);
             if !meta.guid.is_zero() { guids.entry(meta.guid).and_modify(|index| *index = None).or_insert(Some(index)); }
             if let Some(meta) = multiple_sprite_meta(meta) {
                 sprites.insert(entry.path.clone(), ProjectSpriteSource { index, guid: meta.guid, slices: meta.sprite.slices });
             }
         }
         normals.atlases = atlases.into();
-        Ok(Snapshot { catalog, guids, sprites, normals })
+        Ok(Snapshot { catalog, guids, row_guids, sprites, normals })
     }
 }
 
@@ -75,6 +77,7 @@ impl NormalReferences {
 struct Snapshot {
     normals: NormalReferences,
     catalog: Catalog,
+    row_guids: HashMap<usize, AssetGuid>,
     guids: HashMap<AssetGuid, Option<usize>>,
     sprites: HashMap<PathBuf, ProjectSpriteSource>,
 }
@@ -91,6 +94,7 @@ impl Drop for Job {
 
 #[derive(Default)]
 pub(crate) struct Refresh {
+    row_guids: HashMap<usize, AssetGuid>,
     normals: NormalReferences,
     pub(crate) native: bool,
     job: Option<Job>,
@@ -98,6 +102,8 @@ pub(crate) struct Refresh {
 }
 
 impl Refresh {
+    pub(crate) fn sprite_guid(&self, index: usize) -> Option<AssetGuid> { self.row_guids.get(&index).copied() }
+
     pub(crate) fn running(&self) -> bool { self.job.is_some() }
 }
 
@@ -192,6 +198,7 @@ impl EditorState {
             self.project_results.get_mut().take();
             self.project_sprite_sources.clear();
             self.sprite_picker_guid_indices.clear();
+            self.asset_refresh.row_guids.clear();
             self.asset_refresh.normals = Default::default();
             self.render_texture.index = Default::default();
             self.asset_index_revision = self.asset_index_revision.wrapping_add(1);
@@ -206,6 +213,7 @@ impl EditorState {
         self.asset_index = snapshot.catalog.entries;
         self.asset_children = snapshot.catalog.children;
         self.sprite_picker_guid_indices = snapshot.guids;
+        self.asset_refresh.row_guids = snapshot.row_guids;
         self.asset_refresh.normals = snapshot.normals;
         self.project_sprite_sources = snapshot.sprites;
         self.script_ui.invalidate_assets();
