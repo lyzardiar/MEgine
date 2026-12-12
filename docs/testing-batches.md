@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E231`、`E232`、`E233` 对应 `d85d60cc9a..b62fb2591a`（含首尾）。Windows Debug 布局、输入和持久化 12 项，另 2 项 GPU 预览通过，退出 0。1600×900、RTX 3050，首屏 427.7 毫秒，220/221 帧全可见项就绪，CPU P95 18.83 毫秒，含提交等待 19.20 毫秒。Sun Temple 重开 144/144 命中磁盘缓存，0 次解码和写入，目录走完约 685 毫秒。图在 `tmp/docs-artifacts/editor-wave2/narrow-scroll-shots/`。其他 GPU 和平台待测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch73-*`。
+
 - `E228`、`E229`、`E230` 对应 `159322860e..faa0949c80`（含首尾）。Windows Debug 编辑器 13、UI 桥接 4 项通过，退出 0。完整 Profiler GPU、Sprite IK 与本地化原生回放待新版程序复测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch72-*`。
 
 - `E225`、`E226`、`E227` 对应 `b1e4516f20..3683343f8e`（含首尾）。Windows Debug 首轮 73 项通过，另 8 项运行时集成和 2 项默认跳过的离屏空态验证均通过，合计 83 项，退出 0。原生虚拟列表长滚动首轮 450 秒超时，补进度和复用后待复跑。证据在本地 `tmp/docs-artifacts/editor-wave2/batch71-*`。
