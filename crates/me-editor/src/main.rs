@@ -439,7 +439,17 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
     }
     fn suspended(&mut self, event_loop: &ActiveEventLoop) { self.handle_window_event(event_loop, WindowEvent::Focused(false)); }
     fn exiting(&mut self, _: &ActiveEventLoop) { if self.editor_state.game_input.captured { self.editor_state.game_window_focus(&mut self.app, false); } }
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if self.window.as_ref().is_some_and(|window| window.id() == id) {
+            #[cfg(windows)]
+            if let WindowEvent::DroppedFile(path) = &event {
+                crate::asset_db::creation::os_drop::dropped(self, path.clone());
+                return;
+            }
+            if matches!(&event, WindowEvent::RedrawRequested) {
+                crate::asset_db::creation::os_drop::poll(&mut self.editor_state, &mut self.app);
+            }
+        }
         #[cfg(windows)]
         if let (Some(reader), Some(window)) = (&mut self.screen_reader, &self.window) { reader.process_event(window, &event); }
         script_debug_ui::route_window_event(self, event_loop, event);

@@ -1,4 +1,5 @@
 //! Publish complete Project assets without replacing a file or an orphan sidecar.
+pub(crate) mod os_drop;
 use super::trash::{move_pair, pin_asset_parents};
 use crate::state::EditorState;
 use me_asset::{AssetMeta, ImporterKind as Kind};
