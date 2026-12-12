@@ -104,17 +104,54 @@ fn apply(state: &mut EditorState, app: &mut App, e: Entity, label: &str, edit: E
     commit(state, app, label, ops);
 }
 
+fn sync_input_text(world: &World, target: Entity, input: &UiInputField) -> Option<SceneOp> {
+    let mut text = world.get::<UiText>(target)?.clone();
+    if input.content_type == InputContentType::Password || text.text == input.text {
+        return None;
+    }
+    text.text.clone_from(&input.text);
+    Some(edit_op(target, Edit::Text(Some(text))))
+}
+
+fn clear_input_text_mirror(world: &World, target: Entity, value: &str) -> Option<SceneOp> {
+    let mut text = world.get::<UiText>(target)?.clone();
+    if value.is_empty() || text.text != value {
+        return None;
+    }
+    text.text.clear();
+    Some(edit_op(target, Edit::Text(Some(text))))
+}
+
+fn clear_password_text_mirror(world: &World, input: &UiInputField) -> Option<SceneOp> {
+    if input.content_type != InputContentType::Password {
+        return None;
+    }
+    let target = input.text_entity.resolve(world)?;
+    clear_input_text_mirror(world, target, &input.text)
+}
+
 fn edit_ops(app: &mut App, e: Entity, edit: Edit, move_content: Option<bool>) -> Vec<SceneOp> {
     let mut ops = Vec::new();
     let edit = match edit {
-        Edit::InputField(Some(input)) => {
-            if let Ok(target) = Slot::InputText.resolve(&app.world, e)
-                && let Some(mut text) = app.world.get::<UiText>(target).cloned()
-                && text.text != input.text {
-                text.text.clone_from(&input.text);
-                ops.push(edit_op(target, Edit::Text(Some(text))));
+        Edit::InputField(input) => {
+            let world = &app.world;
+            let previous = world.get::<UiInputField>(e);
+            if let Some(input) = input.as_ref() {
+                if input.content_type == InputContentType::Password {
+                    // Clear the old mirror even when the target was moved out of the Canvas.
+                    if let Some(previous) = previous
+                        && let Some(target) = previous.text_entity.resolve(world)
+                    {
+                        ops.extend(clear_input_text_mirror(world, target, &previous.text)
+                            .or_else(|| clear_input_text_mirror(world, target, &input.text)));
+                    }
+                } else if let Ok(target) = Slot::InputText.resolve(world, e) {
+                    ops.extend(sync_input_text(world, target, input));
+                }
+            } else if let Some(previous) = previous {
+                ops.extend(clear_password_text_mirror(world, previous));
             }
-            Edit::InputField(Some(input))
+            Edit::InputField(input)
         }
         Edit::ScrollRect(Some(mut scroll)) if move_content.is_some() => {
             let frame = frame(app);
@@ -303,9 +340,17 @@ fn bind(state: &mut EditorState, app: &mut App, e: Entity, slot: Slot, target: O
     if prev.is_none() || prev == Some(me_scene::RuntimeCanvasEntityBinding::Unassigned) && target.is_none()
         || target.is_some() && prev.and_then(|v| v.target()) == target { return; }
     let mut ops = vec![bind_op(e, slot, target.map(CanvasEntityTarget::Existing))];
-    if slot == Slot::InputText && let Some(target) = target && let Some(mut text) = app.world.get::<UiText>(target).cloned()
-        && let Some(input) = app.world.get::<UiInputField>(e) && text.text != input.text {
-        text.text.clone_from(&input.text); ops.push(edit_op(target, Edit::Text(Some(text))));
+    if slot == Slot::InputText && let Some(input) = app.world.get::<UiInputField>(e) {
+        let world = &app.world;
+        ops.extend(clear_password_text_mirror(world, input));
+        if let Some(target) = target {
+            let update = if input.content_type == InputContentType::Password {
+                clear_input_text_mirror(world, target, &input.text)
+            } else {
+                sync_input_text(world, target, input)
+            };
+            ops.extend(update);
+        }
     }
     commit(state, app, "Updated Canvas binding", ops);
 }

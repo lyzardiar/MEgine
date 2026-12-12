@@ -204,6 +204,43 @@ fn canvas_control_editor_inspector_recovery_and_narrow_hits() {
 }
 
 #[test]
+fn password_initial_value_stays_on_the_field_when_repairing_text_bindings() {
+    let mut editor = Editor::new();
+    editor.command("Menu_CreateUiInputField");
+    let owner = editor.state.selected.unwrap();
+    let original = Slot::InputText.resolve(&editor.app.world, owner).unwrap();
+    assert!(edit_field(&mut editor.state, &mut editor.app, owner, "Input_FieldInitialText", "before"));
+    assert_eq!(editor.app.world.get::<UiText>(original).unwrap().text, "before");
+
+    editor.command("CanvasControlPick_Drop_FieldContentType_3");
+    assert_eq!(editor.app.world.get::<UiInputField>(owner).unwrap().content_type, InputContentType::Password);
+    assert!(editor.app.world.get::<UiText>(original).unwrap().text.is_empty());
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    assert_eq!(editor.app.world.get::<UiText>(original).unwrap().text, "before");
+    assert!(editor.state.redo(&mut editor.app).is_some());
+    assert!(editor.app.world.get::<UiText>(original).unwrap().text.is_empty());
+
+    let secret = "password-sample";
+    assert!(edit_field(&mut editor.state, &mut editor.app, owner, "Input_FieldInitialText", secret));
+    assert!(editor.app.world.get::<UiText>(original).unwrap().text.is_empty());
+    editor.command("Btn_InputClearText");
+    assert_eq!(Slot::InputText.resolve(&editor.app.world, owner), Err(CanvasBindingError::Unassigned));
+    assert!(editor.app.world.get::<UiText>(original).unwrap().text.is_empty());
+
+    editor.command("Btn_InputCreateTextSubtree");
+    let repaired = Slot::InputText.resolve(&editor.app.world, owner).unwrap();
+    assert_ne!(repaired, original);
+    assert!(editor.app.world.get::<UiText>(repaired).unwrap().text.is_empty());
+    editor.command(&format!("CanvasControlPick_Btn_InputPickText_{}", original.to_bits()));
+    assert_eq!(Slot::InputText.resolve(&editor.app.world, owner), Ok(original));
+    assert!(editor.app.world.get::<UiText>(original).unwrap().text.is_empty());
+
+    let snapshot = me_scene::capture_scene_document(&mut editor.app.world, "Password");
+    assert_eq!(snapshot.entities.iter().find_map(|row| row.ui_input_field.as_ref()).unwrap().text, secret);
+    assert!(snapshot.entities.iter().filter_map(|row| row.ui_text.as_ref()).all(|text| !text.text.contains(secret)));
+}
+
+#[test]
 fn canvas_control_editor_alt_handle_and_single_undo() {
     let mut editor = Editor::new();
     editor.command("Menu_CreateUiScrollView");

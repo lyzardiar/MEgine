@@ -85,6 +85,22 @@ impl ResolvedCanvasBindings {
     }
 }
 
+/// Old editor builds stored the field value in both the field and its text target.
+pub(super) fn password_text_mirrors(records: &[EntityRecord]) -> impl Iterator<Item = u64> + '_ {
+    let mirrors: HashSet<_> = records.iter().filter_map(|record| {
+        let input = record.ui_input_field.as_ref()?;
+        if input.content_type != crate::InputContentType::Password || input.text.is_empty() {
+            return None;
+        }
+        let CanvasEntityBinding::Entity(target) = input.text_entity else { return None };
+        Some((target, input.text.as_str()))
+    }).collect();
+    records.iter().filter_map(move |record| {
+        let text = record.ui_text.as_ref()?;
+        mirrors.contains(&(record.stable_id, text.text.as_str())).then_some(record.stable_id)
+    })
+}
+
 pub(super) fn upgrade_legacy_button(button: &mut UiButton) {
     if button.hovered_color == button.normal_color { button.focused_color = button.normal_color; }
 }

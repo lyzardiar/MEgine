@@ -45,6 +45,8 @@ fn frozen_v10_preserves_canvas_controls_and_defaults_scripts() {
     let archived = load_scene_bin(&root.join("tests/fixtures/legacy-v10.bin")).unwrap();
     let authored = load_scene_ron(&root.join("../../assets/canvas-mask-scroll-input/scenes/Main.mscene.ron")).unwrap();
     assert_eq!(archived, authored);
+    let field = authored.entities.iter().find_map(|record| record.ui_input_field.as_ref()).unwrap();
+    assert_eq!(field.focused_color, [0.12, 0.16, 0.24, 1.0]);
     assert!(archived.entities.iter().any(|record| record.ui_rect_mask_2d.is_some()));
     assert!(archived.entities.iter().any(|record| record.ui_scroll_rect.is_some()));
     assert!(archived.entities.iter().any(|record| record.ui_input_field.is_some()));
@@ -60,7 +62,7 @@ fn control_defaults_include_approved_ue_colors_and_rect_requirement() {
     assert_eq!((scroll.viewport, scroll.content), (CanvasEntityBinding::Unassigned, CanvasEntityBinding::Unassigned));
     assert_eq!((scroll.scroll_sensitivity, scroll.drag_threshold_px, scroll.normalized_position), (24.0, 6.0, [0.0, 1.0]));
     let input: SerializedUiInputField = ron::from_str("()").unwrap();
-    assert_eq!((input.normal_color, input.focused_color, input.disabled_color), ([0.08, 0.09, 0.11, 0.95], [0.12, 0.16, 0.24, 1.0], [0.09, 0.10, 0.12, 0.45]));
+    assert_eq!((input.normal_color, input.focused_color, input.disabled_color), ([0.08, 0.09, 0.11, 0.95], [0.88, 0.94, 1.0, 1.0], [0.09, 0.10, 0.12, 0.45]));
     assert!(input.interactable && !input.read_only && input.text.is_empty());
     assert_eq!((input.character_limit, input.line_type, input.content_type), (0, InputLineType::SingleLine, InputContentType::Standard));
     assert_eq!((input.text_entity, input.placeholder_entity), (CanvasEntityBinding::Unassigned, CanvasEntityBinding::Unassigned));
@@ -81,6 +83,30 @@ fn frozen_v5_matches_old_ron_including_rotated_rects_and_camera_bindings() {
     assert!(archived.entities.iter().any(|record| record.rect_transform.is_some_and(|rect| rect.rotation_degrees == 45.0)));
     assert!(archived.entities.iter().any(|record| record.ui_canvas.is_some_and(|canvas| matches!(canvas.camera_binding, crate::CanvasCameraBinding::Entity(_)))));
     assert!(archived.entities.iter().all(|record| record.ui_rect_mask_2d.is_none() && record.ui_scroll_rect.is_none() && record.ui_input_field.is_none()));
+}
+
+#[test]
+fn legacy_password_text_mirror_is_cleared_even_when_target_was_reparented() {
+    let mut scene = authored_scene();
+    let field = scene.entities.iter().find(|record| record.stable_id == 500).unwrap();
+    let value = field.ui_input_field.as_ref().unwrap().text.clone();
+    let target = scene.entities.iter_mut().find(|record| record.stable_id == 600).unwrap();
+    target.parent_id = Some(100);
+    target.ui_text.as_mut().unwrap().text.clone_from(&value);
+    let unrelated = scene.entities.iter_mut().find(|record| record.stable_id == 700).unwrap();
+    unrelated.ui_text.as_mut().unwrap().text = "Prompt".into();
+
+    let mut world = World::new();
+    let ids = restore_scene_snapshot(&mut world, &scene);
+    assert!(Slot::InputText.resolve(&world, ids[&500]).is_err());
+    assert!(world.get::<UiText>(ids[&600]).unwrap().text.is_empty());
+    assert_eq!(world.get::<UiText>(ids[&700]).unwrap().text, "Prompt");
+    assert_eq!(world.get::<UiInputField>(ids[&500]).unwrap().text, value);
+
+    world.get_mut::<UiText>(ids[&600]).unwrap().text.clone_from(&value);
+    let scene = capture_scene_document(&mut world, "Legacy password");
+    let ron = ron::to_string(&scene).unwrap();
+    assert_eq!(ron.matches(&value).count(), 1);
 }
 
 #[test]

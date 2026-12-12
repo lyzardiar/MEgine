@@ -454,6 +454,11 @@ fn canvas_controls_nav_text_has_three_substates_ime_consumption_and_three_escape
     assert!(draws.iter().any(|draw| draw.entity == placeholder));
     assert!(!draws.iter().any(|draw| draw.entity == text));
     assert_eq!(draws.iter().find(|draw| draw.entity == field).unwrap().color, [0.88, 0.94, 1.0, 1.0]);
+    let authored_focus = [0.12, 0.16, 0.24, 1.0];
+    world.get_mut::<UiInputField>(field).unwrap().focused_color = authored_focus;
+    assert_eq!(runtime.effective_image_tint(&world, field), Some(authored_focus));
+    let draws = runtime.draw_commands(&world, |_, _, _| None);
+    assert_eq!(draws.iter().find(|draw| draw.entity == field).unwrap().color, authored_focus);
 
     assert_eq!(pulse(&mut runtime, &mut world, KeyCode::ArrowUp).focused_entity, Some(confirm));
     let tab = pulse(&mut runtime, &mut world, KeyCode::Tab);

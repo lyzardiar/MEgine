@@ -186,7 +186,7 @@ impl<B: Default + Send + Sync + 'static> Default for UiInputFieldData<B> {
         Self {
             interactable: true, text: String::new(), character_limit: 0, line_type: InputLineType::SingleLine,
             content_type: InputContentType::Standard, read_only: false, text_entity: B::default(), placeholder_entity: B::default(),
-            normal_color: [0.08, 0.09, 0.11, 0.95], focused_color: [0.12, 0.16, 0.24, 1.0], disabled_color: [0.09, 0.10, 0.12, 0.45],
+            normal_color: [0.08, 0.09, 0.11, 0.95], focused_color: [0.88, 0.94, 1.0, 1.0], disabled_color: [0.09, 0.10, 0.12, 0.45],
             on_value_changed: InputTextBinding::None, on_submit: InputTextBinding::None,
         }
     }

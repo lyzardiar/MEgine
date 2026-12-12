@@ -618,13 +618,22 @@ pub(crate) fn capture_scene(world: &mut World, name: String, id_of: impl Fn(&Wor
     let live_parent = |parent| authored_scene_entity(world, parent).then(|| id_of(world, parent));
     let mut entities: Vec<_> = query.iter(world).map(|row| snapshot_record(world, row, &id_of, live_parent)).collect();
     entities.sort_unstable_by_key(|(key, _)| *key);
+    let mut entities: Vec<_> = entities.into_iter().map(|(_, record)| record).collect();
+    let mirrors: std::collections::HashSet<_> = canvas_bindings::password_text_mirrors(&entities).collect();
+    if !mirrors.is_empty() {
+        for record in &mut entities {
+            if mirrors.contains(&record.stable_id) && let Some(text) = record.ui_text.as_mut() {
+                text.text.clear();
+            }
+        }
+    }
     SceneAsset {
         schema_version: SCENE_SCHEMA_VERSION,
         name,
         physics_2d: world.get_resource::<PhysicsSettings2D>().copied().unwrap_or_default(),
         physics_3d: world.get_resource::<PhysicsSettings3D>().copied().unwrap_or_default(),
         audio_startup_snapshot: world.get_resource::<crate::SceneStartupSnapshot>().map(|snapshot| snapshot.0),
-        entities: entities.into_iter().map(|(_, record)| record).collect(),
+        entities,
     }
 }
 

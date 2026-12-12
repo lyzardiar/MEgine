@@ -177,7 +177,8 @@ fn handle_input(name: &str, state: &mut EditorState, app: &mut App, e: Entity) -
                     new_area.sibling_index = crate::canvas_ops::next_sibling(world, Some(e));
                     records.push(new_area);
                 }
-                let mut text = input_text_node(parent, false, &input.text);
+                let value = if input.content_type == InputContentType::Password { "" } else { &input.text };
+                let mut text = input_text_node(parent, false, value);
                 if let Some(area) = area { text.sibling_index = crate::canvas_ops::next_sibling(world, Some(area)); }
                 records.push(text);
                 (Slot::InputText, "Created and bound Text", records)
@@ -188,7 +189,11 @@ fn handle_input(name: &str, state: &mut EditorState, app: &mut App, e: Entity) -
                 (Slot::InputPlaceholder, "Created and bound Placeholder", vec![placeholder])
             };
             let target = CanvasEntityTarget::Spawned(records.len() - 1);
-            commit(state, app, label, vec![SceneOp::SpawnCanvas(records), bind_op(e, slot, Some(target))]);
+            let mut ops = vec![SceneOp::SpawnCanvas(records), bind_op(e, slot, Some(target))];
+            if slot == Slot::InputText {
+                ops.extend(clear_password_text_mirror(world, &input));
+            }
+            commit(state, app, label, ops);
             return true;
         }
         "Btn_InputFixChildRaycast" => {

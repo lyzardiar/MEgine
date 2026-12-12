@@ -55,6 +55,11 @@ pub(crate) fn spawn_prepared_records(
         }
         id_map.insert(rec.stable_id, entity);
     }
+    for id in canvas_bindings::password_text_mirrors(records) {
+        if let Some(mut text) = world.get_mut::<crate::UiText>(id_map[&id]) {
+            text.text.clear();
+        }
+    }
     let mut authored_targets = HashMap::new();
     let has_ik = records.iter().any(|rec| rec.sprite_ik_2d.is_some());
     if has_ik { crate::record_keys::assign_document_ids(world); }

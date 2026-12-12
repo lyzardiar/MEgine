@@ -148,12 +148,10 @@ impl<'a> ImageVisuals<'a> {
     }
 
     fn tint(&self, entity: Entity, image: &UiImage, field: Option<&UiInputField>, button: Option<&UiButton>, state: SelectableVisualState, uses_swap: bool) -> [f32; 4] {
-        // Existing components supply their authored palette. Translate the two previous stock tokens.
         let tint = if uses_swap { [1.0; 4] } else if let Some(field) = field {
             match state {
                 SelectableVisualState::Disabled => field.disabled_color,
                 SelectableVisualState::Pressed => [0.78, 0.82, 0.90, 1.0],
-                SelectableVisualState::Focused if field.focused_color == [0.12, 0.16, 0.24, 1.0] => [0.88, 0.94, 1.0, 1.0],
                 SelectableVisualState::Focused => field.focused_color,
                 SelectableVisualState::Hovered => [0.92, 0.95, 1.0, 1.0],
                 SelectableVisualState::Normal => field.normal_color,
