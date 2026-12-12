@@ -68,6 +68,10 @@ mod modes;
 mod physics;
 mod physics_joints;
 mod rule_tile;
+#[path = "headless_scene_list.rs"]
+mod scene_list;
+#[path = "headless_sorting_group_evidence.rs"]
+mod sorting_group;
 mod rule_tile_variant;
 mod tilemap;
 mod tilemap_verification;
@@ -78,6 +82,13 @@ const TEXT: &str = "Status_CounterText";
 const CRATE: &str = "Sprite_Crate";
 
 pub(crate) fn run_if_requested(args: &[String]) -> bool {
+    if let Some(result) = scene_list::run_if_requested(args).or_else(|| sorting_group::run_if_requested(args)) {
+        if let Err(error) = result {
+            eprintln!("Editor verification: {error}");
+            std::process::exit(1);
+        }
+        return true;
+    }
     if args.iter().any(|arg| arg == "--verify-canvas-raycast-all") {
         me_ui_bridge::verify_canvas_raycast_all(2, crate::game_input::layout_game_canvas, |_, _, _, _| {});
         println!("Editor Play CRA-01..10 passed");
@@ -577,14 +588,18 @@ impl Verification {
     }
 
     fn with_gpu(root: &Path, dimensions: [u32; 2], gpu: Arc<GpuDevice>) -> Self {
-        let target = OffscreenCaptureTarget::new(&gpu, dimensions[0], dimensions[1]);
-        let compositor = EditorCompositor::new(gpu.clone(), target.format);
         let mut state = EditorState::default();
         state.project_root = root.to_owned();
         state.open_project_assets_dir(root.join("assets"));
         state.apply_layout(EditorLayout::Default);
         let mut app = build_editor_app(true);
         app.tick_edit_only();
+        Self::with_editor(app, state, dimensions, gpu)
+    }
+
+    fn with_editor(app: App, state: EditorState, dimensions: [u32; 2], gpu: Arc<GpuDevice>) -> Self {
+        let target = OffscreenCaptureTarget::new(&gpu, dimensions[0], dimensions[1]);
+        let compositor = EditorCompositor::new(gpu.clone(), target.format);
         Self { app, state, controls: EditorInputController::default(), compositor, gpu, target, dimensions }
     }
 

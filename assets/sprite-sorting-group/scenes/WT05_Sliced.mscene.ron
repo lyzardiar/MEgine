@@ -1,0 +1,42 @@
+(
+    schema_version: 20,
+    name: "WT05_Sliced",
+    entities: [
+        (
+            stable_id: 1, name: "MainCamera2D", tag: "MainCamera", parent_id: None, sibling_index: 0,
+            translation: (0.0, 0.0, 10.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            camera: Some((
+                projection: Orthographic, orthographic_size: 3.0, clear_flags: SolidColor,
+                clear_color: (0.0, 0.0, 0.0, 1.0), fov_y_degrees: 60.0, near: 0.1, far: 100.0, active: true,
+            )),
+        ),
+        (
+            stable_id: 2, name: "PanelGroup", tag: "", parent_id: None, sibling_index: 1,
+            translation: (-0.5, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sorting_group: Some((enabled: true, sorting_layer: "Gameplay", order_in_layer: 0, sort_at_root: false)),
+            sprite: Some((
+                sprite_guid: Some(((83, 71, 50, 68, 174, 91, 74, 129, 150, 42, 199, 18, 88, 204, 0, 1))), sprite_path: "assets/sprite-sorting-group/Textures/Atlas/AtlasSprites.png",
+                sprite_slice_id: 5, draw_mode: Sliced, color: (1.0, 1.0, 1.0, 1.0),
+                sorting_layer: "Default", order_in_layer: 0, size: Some((2.0, 2.0)),
+            )),
+        ),
+        (
+            stable_id: 3, name: "Icon", tag: "", parent_id: Some(2), sibling_index: 0,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((
+                sprite_guid: Some(((83, 71, 50, 68, 174, 91, 74, 129, 150, 42, 199, 18, 88, 204, 0, 1))), sprite_path: "assets/sprite-sorting-group/Textures/Atlas/AtlasSprites.png",
+                sprite_slice_id: 1, draw_mode: Simple, color: (1.0, 1.0, 1.0, 1.0),
+                sorting_layer: "Default", order_in_layer: 0,
+            )),
+        ),
+        (
+            stable_id: 4, name: "Ribbon", tag: "", parent_id: Some(2), sibling_index: 1,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            sprite: Some((
+                sprite_guid: Some(((83, 71, 50, 68, 174, 91, 74, 129, 150, 42, 199, 18, 88, 204, 0, 1))), sprite_path: "assets/sprite-sorting-group/Textures/Atlas/AtlasSprites.png",
+                sprite_slice_id: 4, draw_mode: Tiled, color: (1.0, 1.0, 1.0, 1.0),
+                sorting_layer: "Default", order_in_layer: 0, size: Some((4.0, 4.0)),
+            )),
+        ),
+    ],
+)

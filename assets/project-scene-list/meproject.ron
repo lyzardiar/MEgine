@@ -1,0 +1,13 @@
+(
+    schema_version: 1,
+    name: "Wayfinder Outpost",
+    engine_version: "2.0.0-alpha.0",
+    template: Some(Canvas2D),
+    startup_scene: "assets/scenes/Outpost.mscene.ron",
+    script_entry: "scripts/main.js",
+    scenes: Some([
+        (guid: ((152, 190, 44, 78, 184, 204, 82, 245, 180, 30, 254, 56, 216, 233, 68, 157)), path: "assets/scenes/Outpost.mscene.ron", enabled: true),
+        (guid: ((248, 65, 151, 242, 143, 164, 84, 5, 159, 67, 124, 171, 103, 201, 71, 221)), path: "assets/scenes/DraftSandbox.mscene.ron", enabled: false),
+        (guid: ((194, 46, 111, 108, 205, 233, 94, 148, 148, 102, 98, 95, 98, 190, 73, 239)), path: "assets/scenes/Sanctum.mscene.ron", enabled: true),
+    ]),
+)

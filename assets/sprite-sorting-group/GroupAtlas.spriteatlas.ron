@@ -1,0 +1,13 @@
+(
+    schema_version: 1,
+    max_page_size: 2048,
+    padding_px: 2,
+    entries: [
+        Sprite(guid: ((83, 71, 50, 68, 174, 91, 74, 129, 150, 42, 199, 18, 88, 204, 0, 1)), path: "assets/sprite-sorting-group/Textures/Atlas/AtlasSprites.png", slice_id: 1),
+        Sprite(guid: ((83, 71, 50, 68, 174, 91, 74, 129, 150, 42, 199, 18, 88, 204, 0, 1)), path: "assets/sprite-sorting-group/Textures/Atlas/AtlasSprites.png", slice_id: 2),
+        Sprite(guid: ((83, 71, 50, 68, 174, 91, 74, 129, 150, 42, 199, 18, 88, 204, 0, 1)), path: "assets/sprite-sorting-group/Textures/Atlas/AtlasSprites.png", slice_id: 3),
+        Sprite(guid: ((83, 71, 50, 68, 174, 91, 74, 129, 150, 42, 199, 18, 88, 204, 0, 1)), path: "assets/sprite-sorting-group/Textures/Atlas/AtlasSprites.png", slice_id: 4),
+        Sprite(guid: ((83, 71, 50, 68, 174, 91, 74, 129, 150, 42, 199, 18, 88, 204, 0, 1)), path: "assets/sprite-sorting-group/Textures/Atlas/AtlasSprites.png", slice_id: 5),
+        Sprite(guid: ((83, 71, 50, 68, 174, 91, 74, 129, 150, 42, 199, 18, 88, 204, 0, 1)), path: "assets/sprite-sorting-group/Textures/Atlas/AtlasSprites.png", slice_id: 6),
+    ],
+)

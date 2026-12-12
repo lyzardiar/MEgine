@@ -89,6 +89,14 @@ pub struct Checkpoint {
     #[serde(default)]
     pixels: Vec<(u32, u32, [u8; 3])>,
     #[serde(default)]
+    pixel_tolerance: u8,
+    #[serde(default)]
+    texts: Vec<(String, String)>,
+    #[serde(default)]
+    entity_count: Option<usize>,
+    #[serde(default)]
+    sprite_bindings: Vec<(String, String, bool)>,
+    #[serde(default)]
     text_rows: Option<(u32, u32, u32, u32, u32)>,
     #[serde(default)]
     pub text_metrics: Vec<(String, usize, f32, f32)>,
@@ -195,6 +203,17 @@ impl Checkpoint {
             equal(&format!("{name} dispatched clicks"), runtime.click_count(entity(name)?), *count)?;
         }
         self.check_font_frame(&app.world, runtime, entity)?;
+        for (name, expected) in &self.texts {
+            let text = app.world.get::<me_scene::UiText>(entity(name)?).ok_or_else(|| format!("{name} has no UiText"))?;
+            equal(&format!("{name} text"), &text.text, expected)?;
+        }
+        if let Some(count) = self.entity_count { equal("named scene entity count", entities.len(), count)?; }
+        for (guid, path, expected) in &self.sprite_bindings {
+            let guid: me_base::AssetGuid = guid.parse().map_err(|err| format!("invalid sprite GUID for {path}: {err}"))?;
+            let slot = presentation.sprite_sample(Some(guid), path, 0).map(|sample| sample.sprite.texture.texture);
+            equal(&format!("Sprite binding {path}"), slot.is_some(), *expected)?;
+            println!("Canvas binding {} {path} {slot:?}", self.id);
+        }
         if self.pixels.is_empty() && self.text_rows.is_none() { return Ok(()); }
         let [width, height] = canvas.target_size();
         if width == 0 || height == 0 { return Err("checkpoint needs a nonzero capture target".into()); }
@@ -202,7 +221,9 @@ impl Checkpoint {
         let image = image::RgbaImage::from_raw(width, height, rgba).ok_or("invalid capture size")?;
         for &(x, y, expected) in &self.pixels {
             let actual = image.get_pixel_checked(x, y).ok_or_else(|| format!("pixel ({x},{y}) outside {width}x{height}"))?.0;
-            equal(&format!("pixel ({x},{y})"), [actual[0], actual[1], actual[2]], expected)?;
+            if !expected.into_iter().zip(actual).all(|(want, got)| want.abs_diff(got) <= self.pixel_tolerance) {
+                return Err(format!("pixel ({x},{y}): found {actual:?}, expected RGB {expected:?} within {}", self.pixel_tolerance));
+            }
             if self.virtual_list.is_some() {
                 equal("virtual-list pixel alpha", actual[3], 255)?;
                 println!("VirtualList pixel {}", serde_json::json!({"frame": self.id, "pixel": [serde_json::json!(x), serde_json::json!(y), serde_json::json!(actual)]}));
