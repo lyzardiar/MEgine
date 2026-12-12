@@ -14,6 +14,7 @@ use crate::{
     state::{EditorState, FocusPanel, FocusedInput},
 };
 use me_app::App;
+use me_asset::{AssetMeta, ImporterKind};
 use me_base::AssetGuid;
 use me_ecs::Entity;
 use std::{
@@ -36,7 +37,7 @@ struct Target {
 
 impl Target {
     fn read(state: &EditorState, path: &Path, slice: u32) -> Self {
-        let guid = script_assets::safe_meta(state, path).map(|meta| meta.guid).filter(|g| !g.is_zero());
+        let guid = target_meta(state, path).map(|meta| meta.guid).filter(|g| !g.is_zero());
         Self { path: state.rel_path(path), guid, slice }
     }
 
@@ -55,6 +56,20 @@ impl Target {
     fn label(&self) -> String {
         if self.slice == 0 { format!("ref:{}", self.path) } else { format!("ref:{} #{}", self.path, self.slice) }
     }
+}
+
+/// Read the selected asset's identity across importer types. The canvas preview helper
+/// intentionally reads sprite metadata only; using it here drops identities for font
+/// sidecars that use the importer's JSON compatibility format.
+fn target_meta(state: &EditorState, path: &Path) -> Option<AssetMeta> {
+    let relative = state.rel_path(path);
+    let source = script_assets::safe_asset(state, &relative)?;
+    let sidecar = script_assets::safe_asset(state, &format!("{relative}.meta"))?.canonicalize().ok()?;
+    let canonical_source = source.canonicalize().ok()?;
+    if sidecar != AssetMeta::sidecar_path(&canonical_source) { return None; }
+    AssetMeta::read(&source, &relative, ImporterKind::Raw)
+        .or_else(|_| AssetMeta::read(&source, &relative, ImporterKind::Font))
+        .ok()
 }
 
 pub(crate) struct Results {

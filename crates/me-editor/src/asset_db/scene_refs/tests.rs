@@ -2,8 +2,8 @@ use super::*;
 use crate::control_actions::handle_unity_command;
 use me_asset::{AssetMeta, ImporterKind};
 use me_ecs::LocalTransform;
-use me_render::{MeshMetadata, MeshRenderer, SpriteRenderer};
-use me_scene::{SceneName, TransientSceneEntity, UiImage};
+use me_render::{MeshMetadata, MeshRenderer, SkinnedMesh3D, SpriteRenderer};
+use me_scene::{RawImageTexture, SceneName, TransientSceneEntity, UiImage, UiRawImage};
 use me_script::{ScriptComponents, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
 use std::{
     fs,
@@ -27,12 +27,69 @@ fn fixture(root: &Path, relative: &str) -> PathBuf {
 }
 
 fn asset(root: &Path, relative: &str) -> (PathBuf, AssetGuid) {
+    asset_as(root, relative, ImporterKind::Raw)
+}
+
+fn asset_as(root: &Path, relative: &str, importer: ImporterKind) -> (PathBuf, AssetGuid) {
     let path = root.join(relative);
     fs::create_dir_all(path.parent().unwrap()).unwrap();
     fs::write(&path, b"test").unwrap();
-    let meta = AssetMeta::for_path(relative, ImporterKind::Raw);
+    let meta = AssetMeta::for_path(relative, importer);
     meta.write(&path).unwrap();
     (path, meta.guid)
+}
+
+#[test]
+fn audio_sprite_and_model_targets_resolve_their_importer_guid_without_name_matches() {
+    let root = project();
+    let (audio, audio_guid) = asset_as(&root, "assets/audio/impact.wav", ImporterKind::Audio);
+    let (sprite, sprite_guid) = asset_as(&root, "assets/textures/icon.png", ImporterKind::Sprite);
+    let (model, model_guid) = asset_as(&root, "assets/models/hero.glb", ImporterKind::GltfMesh);
+    let mut state = EditorState::for_project(root.clone(), root.join("assets"));
+    let mut app = crate::build_editor_shell_app(true);
+
+    let audio_owner = app.world.spawn((LocalTransform::IDENTITY, me_audio::AudioSource {
+        clip: me_audio::AudioClipRef::Asset { guid: audio_guid, path: "assets/moved/impact.wav".into() },
+        ..Default::default()
+    })).id();
+    let audio_decoy = app.world.spawn((LocalTransform::IDENTITY, me_audio::AudioSource {
+        clip: me_audio::AudioClipRef::Asset { guid: AssetGuid::from_hash(b"different audio"), path: "assets/audio/impact.wav".into() },
+        ..Default::default()
+    })).id();
+    assert_eq!(search(&state, &app, &audio), [Hit { entity: audio_owner, fields: vec!["Audio clip".into()] }]);
+    assert_ne!(audio_owner, audio_decoy);
+
+    let raw_owner = app.world.spawn((LocalTransform::IDENTITY, UiRawImage {
+        texture: RawImageTexture { guid: Some(sprite_guid), path: "assets/moved/icon.png".into() },
+        ..Default::default()
+    })).id();
+    let raw_decoy = app.world.spawn((LocalTransform::IDENTITY, UiRawImage {
+        texture: RawImageTexture { guid: Some(AssetGuid::from_hash(b"different sprite")), path: "assets/textures/icon.png".into() },
+        ..Default::default()
+    })).id();
+    assert_eq!(search(&state, &app, &sprite), [Hit { entity: raw_owner, fields: vec!["Raw image".into()] }]);
+    assert_ne!(raw_owner, raw_decoy);
+
+    let skinned_owner = app.world.spawn((LocalTransform::IDENTITY, SkinnedMesh3D {
+        model_guid: Some(model_guid), model_path: "assets/moved/hero.glb".into(), ..Default::default()
+    })).id();
+    let skinned_decoy = app.world.spawn((LocalTransform::IDENTITY, SkinnedMesh3D {
+        model_guid: Some(AssetGuid::from_hash(b"different model")), model_path: "assets/models/hero.glb".into(), ..Default::default()
+    })).id();
+    assert_eq!(search(&state, &app, &model), [Hit { entity: skinned_owner, fields: vec!["Skinned mesh".into()] }]);
+    assert_ne!(skinned_owner, skinned_decoy);
+}
+
+#[test]
+fn font_json_sidecar_guid_is_available_for_reference_matching() {
+    let root = project();
+    let font = root.join("assets/fonts/ui.ttf");
+    fs::create_dir_all(font.parent().unwrap()).unwrap();
+    fs::write(&font, b"font fixture").unwrap();
+    let guid = AssetGuid::from_hash(b"font JSON identity");
+    fs::write(AssetMeta::sidecar_path(&font), format!(r#"{{"schemaVersion":1,"importer":"font","guid":"{guid}"}}"#)).unwrap();
+    let state = EditorState::for_project(root.clone(), root.join("assets"));
+    assert_eq!(Target::read(&state, &font, 0).guid, Some(guid));
 }
 
 #[test]
