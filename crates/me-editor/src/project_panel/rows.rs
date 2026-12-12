@@ -31,13 +31,14 @@ struct Layout {
     total_rows: usize,
     sheets: Vec<ExpandedSheet>,
     reveal: Option<(PathBuf, u32, Option<usize>)>,
+    keyboard_position: Option<Position>,
     viewport_height: f32,
     asset_stride: f32,
     slice_stride: f32,
     top: f32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Cursor {
     Asset(PathBuf),
     Slice { path: PathBuf, key: me_asset::SpriteKey },
@@ -80,9 +81,10 @@ impl Layout {
             total_rows: asset_rows + slice_rows,
             sheets,
             reveal: None,
+            keyboard_position: None,
             viewport_height: 0.0,
-            asset_stride: ROW_H,
-            slice_stride: ROW_H,
+            asset_stride: crate::kit::ROW_H,
+            slice_stride: crate::kit::ROW_H,
             top: 0.0,
         }
     }
@@ -352,31 +354,63 @@ pub(super) fn build(
     }
 }
 
-fn nav_rows(state: &EditorState, layout: &Layout) -> Vec<Vec<Cursor>> {
-    let filtered = state.project_matches();
-    let items = filtered.as_deref().unwrap_or(&state.disk_entries);
-    (0..layout.total_rows).map(|index| match layout.row(index).0 {
-        Row::Assets(first) => {
-            let end = (first + layout.columns).min(items.len());
-            Some(items[first..end].iter().map(|entry| Cursor::Asset(entry.path.clone())).collect())
-        }
-        Row::Slice { item, slice } => {
-            let entry = items.get(item)?;
-            let source = state.project_sprite_sources.get(&entry.path)?;
-            let slice = source.slices.get(slice)?;
-            Some(vec![Cursor::Slice { path: entry.path.clone(), key: me_asset::SpriteKey { guid: source.guid, slice_id: slice.id } }])
-        }
-    }).map(Option::unwrap_or_default).collect()
-}
+// Keep one position hint. Moving one step does not need the rest of the directory
+// or the other slices of a sheet, and scrolling still uses the virtual row spans.
+type Position = (usize, usize);
 
-fn vertical_column(rows: &[Vec<Cursor>], current: &Cursor, target_row: usize, fallback: usize) -> usize {
-    let same_asset = match current {
-        Cursor::Asset(path) | Cursor::Slice { path, .. } => Some(path),
-    };
-    same_asset.and_then(|path| rows[target_row].iter().position(|candidate| match candidate {
-        Cursor::Asset(candidate) => candidate == path,
-        Cursor::Slice { path: candidate, .. } => candidate == path,
-    })).unwrap_or_else(|| fallback.min(rows[target_row].len() - 1))
+impl Layout {
+    fn columns_at(&self, items: &[DiskAssetEntry], row: usize) -> usize {
+        match self.row(row).0 {
+            Row::Assets(first) => items.len().saturating_sub(first).min(self.columns),
+            Row::Slice { .. } => 1,
+        }
+    }
+
+    fn cursor(&self, state: &EditorState, items: &[DiskAssetEntry], (row, column): Position) -> Option<Cursor> {
+        if row >= self.total_rows || column >= self.columns_at(items, row) { return None; }
+        match self.row(row).0 {
+            Row::Assets(first) => Some(Cursor::Asset(items.get(first + column)?.path.clone())),
+            Row::Slice { item, slice } => {
+                let path = &items.get(item)?.path;
+                let source = state.project_sprite_sources.get(path)?;
+                let key = me_asset::SpriteKey { guid: source.guid, slice_id: source.slices.get(slice)?.id };
+                Some(Cursor::Slice { path: path.clone(), key })
+            }
+        }
+    }
+
+    fn locate(&mut self, state: &EditorState, items: &[DiskAssetEntry], target: &Cursor) -> Option<Position> {
+        if let Some(at) = self.keyboard_position && self.cursor(state, items, at).as_ref() == Some(target) {
+            return Some(at);
+        }
+        let (path, slice_id) = match target {
+            Cursor::Asset(path) => (path, 0),
+            Cursor::Slice { path, key } => (path, key.slice_id),
+        };
+        let row = self.reveal(state, items, path, slice_id)?;
+        match self.row(row).0 {
+            Row::Assets(first) => (0..self.columns_at(items, row))
+                .find(|column| items[first + column].path == *path).map(|column| (row, column)),
+            Row::Slice { .. } => (self.cursor(state, items, (row, 0)).as_ref() == Some(target)).then_some((row, 0)),
+        }
+    }
+
+    fn vertical(&self, items: &[DiskAssetEntry], (row, col): Position, next: usize) -> Position {
+        // A slice takes the whole line. Return to its parent column on ArrowUp.
+        let column = match (self.row(row).0, self.row(next).0) {
+            (Row::Slice { item, .. }, Row::Assets(first)) if (first..first + self.columns).contains(&item) => item - first,
+            _ => col.min(self.columns_at(items, next).saturating_sub(1)),
+        };
+        (next, column)
+    }
+
+    fn page(&self, row: usize, down: bool) -> usize {
+        let top = self.row_top(row, self.asset_stride, self.slice_stride);
+        let distance = self.viewport_height.max(1.0);
+        let offset = if down { top + distance } else { (top - distance).max(0.0) };
+        let next = self.row_at(offset, self.asset_stride, self.slice_stride);
+        if down { next.max(row + 1).min(self.total_rows - 1) } else { next.min(row.saturating_sub(1)) }
+    }
 }
 
 pub(crate) fn key(state: &mut EditorState, app: &mut me_app::App, code: winit::keyboard::KeyCode, _shift: bool) -> bool {
@@ -386,38 +420,28 @@ pub(crate) fn key(state: &mut EditorState, app: &mut me_app::App, code: winit::k
         || state.open_menu != OpenMenu::None || state.submenu_id.is_some()
         || state.active_modal != crate::state::ActiveModal::None || state.is_playing || state.script_debug.paused.is_some()
     { return false; }
+    if !matches!(code, K::Home | K::End | K::PageDown | K::PageUp | K::ArrowLeft | K::ArrowRight
+        | K::ArrowUp | K::ArrowDown | K::Enter | K::NumpadEnter) { return false; }
     let mut cache = state.project_rows.0.borrow_mut();
     let Some(layout) = cache.as_mut() else { return false; };
     let filtered = state.project_matches();
-    if !layout.matches(state, filtered.as_ref(), layout.columns) { return false; }
-    let rows = nav_rows(state, layout);
-    if rows.is_empty() || rows.iter().any(Vec::is_empty) { return false; }
-    let Some(first) = rows.iter().find_map(|row| row.first()).cloned() else { return false; };
+    if layout.total_rows == 0 || !layout.matches(state, filtered.as_ref(), layout.columns) { return false; }
+    let items = filtered.as_deref().unwrap_or(&state.disk_entries);
     let selected = state.project_keyboard_cursor.clone().or_else(|| state.selected_asset.as_ref().map(|path| {
-        if state.project_sprite_slice == 0 { Cursor::Asset(path.clone()) }
-        else { state.project_sprite_sources.get(path).and_then(|source| source.slices.iter().any(|slice| slice.id == state.project_sprite_slice).then_some(me_asset::SpriteKey { guid: source.guid, slice_id: state.project_sprite_slice })).map(|key| Cursor::Slice { path: path.clone(), key }).unwrap_or_else(|| Cursor::Asset(path.clone())) }
+        if state.project_sprite_slice != 0 && let Some(source) = state.project_sprite_sources.get(path) {
+            let key = me_asset::SpriteKey { guid: source.guid, slice_id: state.project_sprite_slice };
+            Cursor::Slice { path: path.clone(), key }
+        } else { Cursor::Asset(path.clone()) }
     }));
-    let current = selected.as_ref().and_then(|key| rows.iter().enumerate().find_map(|(r, row)| row.iter().position(|candidate| candidate == key).map(|c| (r, c)))).unwrap_or_else(|| {
-        (0, rows[0].iter().position(|item| item == &first).unwrap_or(0))
-    });
-    let page_rows = ((layout.viewport_height / layout.slice_stride.max(1.0)).floor() as usize).saturating_sub(1).max(1);
+    let found = selected.as_ref().and_then(|cursor| layout.locate(state, items, cursor));
+    let (row, col) = found.unwrap_or((0, 0));
+    let last = layout.total_rows - 1;
     let next = match code {
         K::Home => (0, 0),
-        K::End => { let r = rows.len() - 1; (r, rows[r].len() - 1) }
-        K::ArrowLeft if current.1 > 0 => (current.0, current.1 - 1),
-        K::ArrowRight if current.1 + 1 < rows[current.0].len() => (current.0, current.1 + 1),
-        K::ArrowUp | K::PageUp if current.0 > 0 => {
-            let delta = if code == K::PageUp { page_rows } else { 1 };
-            let r = current.0.saturating_sub(delta);
-            (r, vertical_column(&rows, &rows[current.0][current.1], r, current.1))
-        }
-        K::ArrowDown | K::PageDown if current.0 + 1 < rows.len() => {
-            let delta = if code == K::PageDown { page_rows } else { 1 };
-            let r = (current.0 + delta).min(rows.len() - 1);
-            (r, vertical_column(&rows, &rows[current.0][current.1], r, current.1))
-        }
-        K::Enter => {
-            let target = rows[current.0][current.1].clone();
+        K::End => (last, layout.columns_at(items, last).saturating_sub(1)),
+        K::Enter | K::NumpadEnter => {
+            let Some(target) = found.and_then(|at| layout.cursor(state, items, at)) else { return true; };
+            drop(cache);
             let context = match target {
                 Cursor::Asset(path) => crate::project_panel::hit::Context::asset(path.clone(), path.is_dir(), [0.0, 0.0]),
                 Cursor::Slice { path, key } => crate::project_panel::hit::Context::slice(path, key, [0.0, 0.0]),
@@ -425,17 +449,25 @@ pub(crate) fn key(state: &mut EditorState, app: &mut me_app::App, code: winit::k
             context.select(state, app);
             return true;
         }
+        _ if found.is_none() => (0, 0),
+        K::ArrowLeft => (row, col.saturating_sub(1)),
+        K::ArrowRight => (row, (col + 1).min(layout.columns_at(items, row).saturating_sub(1))),
+        K::ArrowUp => layout.vertical(items, (row, col), row.saturating_sub(1)),
+        K::ArrowDown => layout.vertical(items, (row, col), (row + 1).min(last)),
+        K::PageUp | K::PageDown => layout.vertical(items, (row, col), layout.page(row, code == K::PageDown)),
         _ => return false,
     };
-    let target = rows[next.0][next.1].clone();
-    let row_top = layout.top + layout.row_top(next.0, layout.asset_stride, layout.slice_stride);
-    let row_height = layout.row_top(next.0 + 1, layout.asset_stride, layout.slice_stride) - layout.row_top(next.0, layout.asset_stride, layout.slice_stride);
-    if row_top < state.project_scroll { state.project_scroll = (row_top - layout.top).max(0.0); }
-    else if row_top + row_height > state.project_scroll + layout.viewport_height { state.project_scroll = (row_top + row_height - layout.viewport_height - layout.top).max(0.0); }
+    let Some(target) = layout.cursor(state, items, next) else { return true; };
+    layout.keyboard_position = Some(next);
+    let top = layout.row_top(next.0, layout.asset_stride, layout.slice_stride);
+    let bottom = layout.top + layout.row_top(next.0 + 1, layout.asset_stride, layout.slice_stride);
+    let scroll = state.script_ui.project_scroll.get().unwrap_or(state.project_scroll);
+    let next_scroll = if top < scroll { top } else { scroll.max(bottom - layout.viewport_height).min(top) };
+    drop(cache);
+    state.project_scroll = next_scroll.clamp(0.0, state.scroll_max.get()[2].max(0.0));
     state.script_ui.project_scroll.set(None);
+    state.tile_palette.take_project_reveal_offset();
     state.project_keyboard_cursor = Some(target);
-    state.focus_panel = FocusPanel::Project;
-    state.open_menu = OpenMenu::None;
     true
 }
 

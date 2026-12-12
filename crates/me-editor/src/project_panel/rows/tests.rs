@@ -55,7 +55,8 @@ fn project_keyboard_traversal_uses_real_key_routing_and_auto_reveals_cursor() {
     let revealed = panel(&state, 700.0, 210.0);
     let row = find_rect(&revealed, "ProjItem_99").expect("End cursor remains materialized");
     let grid = find_rect(&revealed, &project_grid_id(&state)).unwrap();
-    assert!(row.y >= grid.y && row.y + row.height <= grid.y + grid.height);
+    assert!(row.y >= grid.y && row.y + row.height <= grid.y + grid.height,
+        "End must reveal the entire tile {row:?} in {grid:?}, scroll {}", state.project_scroll);
     project_key(&mut state, &mut app, KeyCode::PageUp);
     assert_ne!(state.project_keyboard_cursor, Some(Cursor::Asset(root.join("asset-099.png"))));
     project_key(&mut state, &mut app, KeyCode::PageDown);
@@ -68,6 +69,30 @@ fn project_keyboard_traversal_uses_real_key_routing_and_auto_reveals_cursor() {
     state.focused_input = crate::state::FocusedInput::ProjectSearch;
     project_key(&mut state, &mut app, KeyCode::Home);
     assert_eq!(state.project_keyboard_cursor, cursor, "search input keeps arrow keys");
+}
+
+#[test]
+fn large_grid_navigation_uses_a_single_position_hint_and_real_page_height() {
+    let dir = crate::project_panel::tests::stage();
+    let root = dir.path().join("assets");
+    let mut state = EditorState::for_project(dir.path().into(), root.clone());
+    state.focus_panel = crate::state::FocusPanel::Project;
+    state.project_zoom = 96.0;
+    state.disk_entries = (0..12_000).map(|i| asset(root.join(format!("asset-{i}.png")))).collect();
+    let mut app = crate::build_editor_app(true);
+    let _ = panel(&state, 880.0, 470.0);
+    project_key(&mut state, &mut app, KeyCode::End);
+    let last = state.disk_entries.last().unwrap().path.clone();
+    assert_eq!(state.project_keyboard_cursor, Some(Cursor::Asset(last)));
+    let start = state.project_scroll;
+    let view = state.project_rows.0.borrow().as_ref().unwrap().viewport_height;
+    project_key(&mut state, &mut app, KeyCode::PageUp);
+    assert!(state.project_scroll < start && state.project_scroll >= start - view);
+    project_key(&mut state, &mut app, KeyCode::ArrowUp);
+    let cache = state.project_rows.0.borrow();
+    let layout = cache.as_ref().unwrap();
+    assert_eq!(layout.cursor(&state, &state.disk_entries, layout.keyboard_position.unwrap()), state.project_keyboard_cursor);
+    assert!(layout.reveal.is_none(), "consecutive movement must not search through the directory");
 }
 
 #[test]
