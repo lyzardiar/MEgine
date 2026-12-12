@@ -265,6 +265,10 @@ fn snapshots_pin_only_enabled_content_and_reject_manifest_scene_or_sidecar_edits
     fs::write(root.join("scenes/Unused.mscene.ron"), b"excluded").unwrap();
     let snapshot = inputs::Snapshot::capture(&root, tmp.path(), b"manifest A", std::slice::from_ref(&row)).unwrap();
     assert!(!snapshot.path().join("scenes/Unused.mscene.ron").exists());
+    fs::write(root.join("scenes/Unused.mscene.ron"), b"new excluded authoring edit").unwrap();
+    fs::create_dir(root.join("Library")).unwrap();
+    fs::write(root.join("Library/changed.cache"), b"derived").unwrap();
+    snapshot.verify(&root).unwrap();
     for (path, replacement, original) in [
         (&manifest, b"manifest B".as_slice(), b"manifest A".as_slice()),
         (&scene_path, b"scene B".as_slice(), b"scene A".as_slice()),
@@ -290,4 +294,54 @@ fn snapshots_pin_only_enabled_content_and_reject_manifest_scene_or_sidecar_edits
     meta.guid = AssetGuid::from_hash(b"changed GUID");
     meta.write(&scene_path).unwrap();
     assert!(inputs::Snapshot::capture(&root, tmp.path(), b"manifest A", &[row]).is_err());
+}
+
+#[test]
+fn snapshots_reject_added_removed_and_same_length_asset_script_or_prefab_edits() {
+    let tmp = staging();
+    let project = tmp.path().join("Game");
+    fs::create_dir_all(project.join("scenes")).unwrap();
+    fs::create_dir_all(project.join("Prefabs")).unwrap();
+    fs::create_dir_all(project.join("scripts")).unwrap();
+    fs::create_dir_all(project.join("ProjectSettings")).unwrap();
+    let root = project.canonicalize().unwrap();
+    let row = scene("scenes/Start.mscene.ron");
+    let scene_path = root.join(&row.path);
+    fs::write(&scene_path, b"scene").unwrap();
+    let mut meta = me_asset::AssetMeta::for_path(&row.path, me_asset::ImporterKind::Scene);
+    meta.guid = row.guid;
+    meta.write(&scene_path).unwrap();
+    fs::write(root.join(me_project::PROJECT_FILE), b"manifest").unwrap();
+
+    let prefab = root.join("Prefabs/Hero.prefab.ron");
+    let prefab_meta = root.join("Prefabs/Hero.prefab.ron.meta");
+    let script = root.join("scripts/main.js");
+    let settings = root.join("ProjectSettings/AudioMixer.ron");
+    fs::write(&prefab, b"prefab A").unwrap();
+    fs::write(&prefab_meta, b"prefab meta A").unwrap();
+    fs::write(&script, b"script A").unwrap();
+    fs::write(&settings, b"mixer A").unwrap();
+    let snapshot = inputs::Snapshot::capture(&root, tmp.path(), b"manifest", &[row]).unwrap();
+
+    fs::write(&prefab, b"prefab B").unwrap();
+    assert!(snapshot.verify(&root).unwrap_err().replace('\\', "/").contains("Prefabs/Hero.prefab.ron"));
+    fs::write(&prefab, b"prefab A").unwrap();
+    fs::write(&prefab_meta, b"prefab meta B").unwrap();
+    assert!(snapshot.verify(&root).unwrap_err().contains("Hero.prefab.ron.meta"));
+    fs::write(&prefab_meta, b"prefab meta A").unwrap();
+    fs::write(&script, b"script B").unwrap();
+    assert!(snapshot.verify(&root).unwrap_err().replace('\\', "/").contains("scripts/main.js"));
+    fs::write(&script, b"script A").unwrap();
+    fs::write(&settings, b"mixer B").unwrap();
+    assert!(snapshot.verify(&root).unwrap_err().replace('\\', "/").contains("ProjectSettings/AudioMixer.ron"));
+    fs::write(&settings, b"mixer A").unwrap();
+
+    let added = root.join("Prefabs/New.prefab.ron");
+    fs::write(&added, b"new prefab").unwrap();
+    assert!(snapshot.verify(&root).unwrap_err().contains("added during packaging"));
+    fs::remove_file(&added).unwrap();
+    fs::remove_file(&prefab_meta).unwrap();
+    assert!(snapshot.verify(&root).unwrap_err().contains("removed during packaging"));
+    fs::write(&prefab_meta, b"prefab meta A").unwrap();
+    snapshot.verify(&root).unwrap();
 }

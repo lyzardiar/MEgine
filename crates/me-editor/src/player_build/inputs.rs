@@ -2,11 +2,12 @@
 //! project assets and the import cache in their original locations.
 use me_asset::{AssetMeta, ImporterKind};
 use me_project::{PROJECT_FILE, ProjectSceneEntry, StagingDir};
-use std::{fs::{self, File}, io::{self, Read, Write}, path::{Path, PathBuf}};
+use std::{collections::{BTreeMap, BTreeSet}, fs::{self, File}, io::{self, Read, Write}, path::{Path, PathBuf}};
 
 pub(super) struct Snapshot {
     stage: StagingDir,
     files: Vec<(PathBuf, blake3::Hash)>,
+    dependencies: BTreeMap<PathBuf, blake3::Hash>,
 }
 
 impl Snapshot {
@@ -16,7 +17,7 @@ impl Snapshot {
         let stage = StagingDir::new(parent).map_err(|e| e.to_string())?;
         let layout = if me_project::asset_mount(root) == root { "scenes" } else { "assets" };
         fs::create_dir(stage.path().join(layout)).map_err(|e| e.to_string())?;
-        let mut snapshot = Self { stage, files: Vec::new() };
+        let mut snapshot = Self { stage, files: Vec::new(), dependencies: BTreeMap::new() };
         let manifest_path = Path::new(PROJECT_FILE);
         if snapshot.copy(root, manifest_path)? != blake3::hash(manifest) {
             return Err("The saved project manifest changed. Reopen Build Settings before building.".into());
@@ -31,7 +32,8 @@ impl Snapshot {
                 return Err(format!("Saved scene identity changed: {}", path.display()));
             }
         }
-        snapshot.verify(root)?;
+        snapshot.dependencies = capture_dependencies(root)?;
+        snapshot.verify_saved_scenes(root)?;
         Ok(snapshot)
     }
 
@@ -63,7 +65,7 @@ impl Snapshot {
             .map_err(|e| format!("Publish {}: {e}", destination.display()))
     }
 
-    pub(super) fn verify(&self, root: &Path) -> Result<(), String> {
+    fn verify_saved_scenes(&self, root: &Path) -> Result<(), String> {
         for (path, expected) in &self.files {
             let mut hash = blake3::Hasher::new();
             hash.update_reader(open_source(root, path)?).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -73,6 +75,75 @@ impl Snapshot {
         }
         Ok(())
     }
+
+    pub(super) fn verify(&self, root: &Path) -> Result<(), String> {
+        let current = capture_dependencies(root)?;
+        for (path, expected) in &self.dependencies {
+            let Some(actual) = current.get(path) else {
+                return Err(format!("Build input was removed during packaging: {}. Review the project assets and build again.", path.display()));
+            };
+            if actual != expected {
+                return Err(format!("Build input changed during packaging: {}. Review the project assets and build again.", path.display()));
+            }
+        }
+        if let Some(path) = current.keys().find(|path| !self.dependencies.contains_key(*path)) {
+            return Err(format!("Build input was added during packaging: {}. Review the project assets and build again.", path.display()));
+        }
+        self.verify_saved_scenes(root)
+    }
+}
+
+/// Hash build source trees without copying them or retaining file contents. The CLI
+/// scans the asset mount for Prefabs and indexed image/font assets, archives scene
+/// extras, and copies project scripts. ProjectSettings can live outside `assets`.
+fn capture_dependencies(root: &Path) -> Result<BTreeMap<PathBuf, blake3::Hash>, String> {
+    let mut paths = BTreeSet::new();
+    let assets = me_project::asset_mount(root);
+    collect_tree(root, &assets, true, &mut paths)?;
+    for relative in [Path::new("scripts"), Path::new("ProjectSettings")] {
+        let directory = root.join(relative);
+        collect_tree(root, &directory, false, &mut paths)?;
+    }
+    let mut dependencies = BTreeMap::new();
+    for path in paths {
+        let mut hash = blake3::Hasher::new();
+        hash.update_reader(open_source(root, &path)?).map_err(|error| format!("{}: {error}", path.display()))?;
+        dependencies.insert(path, hash.finalize());
+    }
+    Ok(dependencies)
+}
+
+fn collect_tree(root: &Path, directory: &Path, asset_tree: bool, paths: &mut BTreeSet<PathBuf>) -> Result<(), String> {
+    match fs::symlink_metadata(directory) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(format!("{}: {error}", directory.display())),
+        Ok(_) => {}
+    }
+    let mut pending = vec![directory.to_owned()];
+    while let Some(dir) = pending.pop() {
+        let _pin = me_project::pin_plain_directory(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        for entry in fs::read_dir(&dir).map_err(|error| format!("{}: {error}", dir.display()))? {
+            let entry = entry.map_err(|error| error.to_string())?;
+            let path = entry.path();
+            let meta = entry.metadata().map_err(|error| format!("{}: {error}", path.display()))?;
+            if me_project::cache_paths::is_reparse_or_symlink(&meta)
+                || asset_tree && !me_project::asset_entry_visible(&entry) { continue; }
+            if meta.is_dir() {
+                pending.push(path);
+            } else if meta.is_file() {
+                // The ordered build list owns scene inputs. Changes to a disabled
+                // scene must not cancel an otherwise valid build.
+                if asset_tree {
+                    let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
+                    let name = name.strip_suffix(".meta").unwrap_or(&name);
+                    if name.ends_with(".mscene.ron") || name.ends_with(".mscene.bin") { continue; }
+                }
+                let relative = path.strip_prefix(root).map_err(|error| error.to_string())?;
+                paths.insert(me_project::relative_path(relative).map_err(|error| error.to_string())?);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn open_source(root: &Path, path: &Path) -> Result<File, String> {
