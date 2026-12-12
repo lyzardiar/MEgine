@@ -150,7 +150,9 @@ fn leaving_play_saves_the_edit_world_and_cancel_keeps_play_running() {
     let authored = editor.selected();
     editor.state.enter_play_mode(&mut editor.app);
     assert!(editor.state.is_playing && editor.state.pre_play_dirty);
+    let before = editor.state.selected;
     editor.state.spawn_gameobject("empty", None, &mut editor.app);
+    assert_ne!(editor.state.selected, before);
     let runtime = editor.selected();
     assert_ne!(runtime, authored);
     editor.state.scene_dirty = false;
@@ -162,7 +164,7 @@ fn leaving_play_saves_the_edit_world_and_cancel_keeps_play_running() {
     assert!(!editor.state.is_playing);
     assert_eq!(editor.state.window_action, Some(WindowAction::CloseConfirmed));
     let saved = me_scene::load_scene_ron(editor.state.active_scene_path.as_ref().unwrap()).unwrap();
-    assert!(saved.entities.iter().any(|e| e.name == authored));
+    assert_eq!(saved.entities.iter().filter(|e| e.name == authored).count(), 1);
     assert!(!saved.entities.iter().any(|e| e.name == runtime));
 }
 

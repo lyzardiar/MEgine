@@ -485,6 +485,20 @@ impl EditorState {
             "physics_box" => (format!("PhysicsCube_{count}"), Some((0, [0.30, 0.78, 0.62, 1.0], 0.15, 0.4, 0)), None),
             _ => (format!("Cube_{count}"), Some((0, [0.28, 0.62, 0.96, 1.0], 0.2, 0.35, 0)), None),
         };
+        // An entity slot can be recycled or freed during Play. The count is only a
+        // naming hint. Keep the common path allocation-free after formatting it.
+        let mut names = app.world.query::<&SceneName>();
+        let name = if names.iter(&app.world).any(|existing| existing.0 == name) {
+            let occupied: std::collections::HashSet<_> =
+                names.iter(&app.world).map(|existing| existing.0.as_str()).collect();
+            let prefix = name.rsplit_once('_').map_or(name.as_str(), |(prefix, _)| prefix);
+            let mut suffix = u64::from(count) + 1;
+            loop {
+                let candidate = format!("{prefix}_{suffix}");
+                if !occupied.contains(candidate.as_str()) { break candidate; }
+                suffix += 1;
+            }
+        } else { name };
         let batch = TransactionBatch {
             label: format!("create_{kind}"),
             ops: vec![if kind == "spot_light" { SceneOp::SpawnSpotLight { name, translation } } else { SceneOp::Spawn {
