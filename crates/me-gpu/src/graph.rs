@@ -121,25 +121,64 @@ pub struct GraphResourceInfo {
     pub physical_slot: Option<usize>,
 }
 
-/// Physical transient RenderTarget cache indexed by aliased slot ID.
+struct TransientTexture {
+    desc: ResourceDesc,
+    view: wgpu::TextureView,
+}
+
+/// Physical transient render target cache indexed by aliased slot ID.
 #[derive(Default)]
 pub struct TransientTexturePool {
+    slots: Vec<TransientTexture>,
+    idle: VecDeque<(TransientTexture, u64)>,
+    idle_byte_budget: u64,
+    idle_bytes: u64,
     allocations: u64,
-    slots: Vec<(ResourceDesc, wgpu::Texture, wgpu::TextureView)>,
 }
+
+const MAX_IDLE_TEXTURES: usize = 12;
 
 impl TransientTexturePool {
     pub fn new() -> Self {
         Self::default()
     }
 
+    /// Retain recently displaced textures between sequential graphs of different sizes.
+    /// The budget applies to the estimated texel bytes of idle resources only.
+    pub fn set_idle_byte_budget(&mut self, bytes: u64) {
+        self.idle_byte_budget = bytes;
+        while self.idle_bytes > bytes { self.evict_idle(); }
+    }
+
+    pub fn clear(&mut self) {
+        self.slots.clear();
+        self.idle.clear();
+        self.idle_bytes = 0;
+    }
+
     pub fn ensure_slot(&mut self, gpu: &GpuDevice, slot_idx: usize, desc: ResourceDesc) {
-        if let Some((existing, _, _)) = self.slots.get(slot_idx)
-            && *existing == desc
-        {
-            return;
+        if self.slots.get(slot_idx).is_some_and(|existing| existing.desc == desc) { return; }
+
+        // Only idle textures can be rebound. Two live alias slots with identical
+        // descriptors still require distinct storage.
+        let next = if let Some(index) = self.idle.iter().position(|(texture, _)| texture.desc == desc) {
+            let (texture, bytes) = self.idle.remove(index).expect("idle texture index");
+            self.idle_bytes -= bytes;
+            texture
+        } else {
+            self.allocations += 1;
+            Self::allocate(gpu, desc)
+        };
+        if slot_idx < self.slots.len() {
+            let previous = std::mem::replace(&mut self.slots[slot_idx], next);
+            self.retain_idle(previous);
+        } else {
+            assert_eq!(slot_idx, self.slots.len());
+            self.slots.push(next);
         }
-        self.allocations += 1;
+    }
+
+    fn allocate(gpu: &GpuDevice, desc: ResourceDesc) -> TransientTexture {
         let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("me-gpu-transient-rt"),
             size: wgpu::Extent3d {
@@ -155,16 +194,33 @@ impl TransientTexturePool {
             view_formats: &[],
         });
         let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
-        if slot_idx < self.slots.len() {
-            self.slots[slot_idx] = (desc, tex, view);
-        } else {
-            assert_eq!(slot_idx, self.slots.len());
-            self.slots.push((desc, tex, view));
+        TransientTexture { desc, view }
+    }
+
+    fn retain_idle(&mut self, texture: TransientTexture) {
+        if self.idle_byte_budget == 0 { return; }
+        let desc = texture.desc;
+        let (bw, bh) = desc.format.block_dimensions();
+        let Some(block_bytes) = desc.format.block_copy_size(None) else { return; };
+        let bytes = u64::from(desc.width.max(1)).div_ceil(u64::from(bw))
+            .saturating_mul(u64::from(desc.height.max(1)).div_ceil(u64::from(bh)))
+            .saturating_mul(u64::from(block_bytes))
+            .saturating_mul(u64::from(desc.sample_count.max(1)));
+        if bytes > self.idle_byte_budget { return; }
+        while self.idle.len() >= MAX_IDLE_TEXTURES || self.idle_bytes > self.idle_byte_budget - bytes {
+            self.evict_idle();
         }
+        self.idle.push_back((texture, bytes));
+        self.idle_bytes += bytes;
+    }
+
+    fn evict_idle(&mut self) {
+        let (_, bytes) = self.idle.pop_front().expect("idle texture budget exceeded");
+        self.idle_bytes -= bytes;
     }
 
     pub fn view(&self, slot_idx: usize) -> &wgpu::TextureView {
-        &self.slots[slot_idx].2
+        &self.slots[slot_idx].view
     }
 
     pub fn probe_allocations(&self) -> u64 { self.allocations }
@@ -508,6 +564,49 @@ fn other_writers<T: Copy + PartialEq>(writers: &[T], reader: T) -> impl Iterator
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transient_target_reuse_matches_descriptor_without_aliasing_live_slots_and_bounds_idle_memory() {
+        let Ok(gpu) = GpuDevice::new_headless(crate::GpuDeviceConfig::default()) else {
+            eprintln!("transient target reuse skipped: headless adapter unavailable");
+            return;
+        };
+        let mut pool = TransientTexturePool::new();
+        let budget = 64 * 64 * 4;
+        pool.set_idle_byte_budget(budget);
+        let desc = |size| ResourceDesc { width: size, height: size, format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT, sample_count: 1 };
+        pool.ensure_slot(&gpu, 0, desc(32));
+        pool.ensure_slot(&gpu, 1, desc(32));
+        let scene = pool.view(0).clone();
+        assert_ne!(&scene, pool.view(1));
+        pool.ensure_slot(&gpu, 0, desc(64));
+        let inspector = pool.view(0).clone();
+        pool.ensure_slot(&gpu, 0, desc(32));
+        assert_eq!(&scene, pool.view(0));
+        pool.ensure_slot(&gpu, 0, desc(64));
+        assert_eq!(&inspector, pool.view(0));
+        assert_eq!(pool.probe_allocations(), 3);
+
+        let other_usage = ResourceDesc { usage: desc(32).usage | wgpu::TextureUsages::COPY_SRC, ..desc(32) };
+        pool.ensure_slot(&gpu, 0, other_usage);
+        assert_ne!(&scene, pool.view(0));
+        assert_ne!(pool.view(0), pool.view(1));
+        // The old 64×64 target fills the entire idle budget by itself.
+        assert_eq!(pool.idle_bytes, budget);
+        assert_eq!(pool.idle.len(), 1);
+        pool.ensure_slot(&gpu, 0, desc(128));
+        pool.ensure_slot(&gpu, 0, desc(8));
+        assert!(pool.idle.iter().all(|(texture, _)| texture.desc != desc(128)));
+
+        for size in 1..20 { pool.ensure_slot(&gpu, 0, desc(size)); }
+        assert_eq!(pool.idle.len(), MAX_IDLE_TEXTURES);
+        assert!(pool.idle_bytes <= budget);
+        pool.clear();
+        assert_eq!(pool.physical_slot_count(), 0);
+        assert!(pool.idle.is_empty());
+        assert_eq!(pool.idle_bytes, 0);
+    }
     use std::sync::{Arc, Mutex};
 
     struct LogPass {

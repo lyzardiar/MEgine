@@ -90,7 +90,8 @@ pub struct EditorCompositor {
 impl EditorCompositor {
     pub fn new(gpu: Arc<GpuDevice>, output_format: wgpu::TextureFormat) -> Self {
         static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
-        let scene_renderer = SceneRenderer::new(Arc::clone(&gpu), output_format);
+        let mut scene_renderer = SceneRenderer::new(Arc::clone(&gpu), output_format);
+        scene_renderer.enable_viewport_attachment_reuse();
         let overlay_renderer = EditorOverlayRenderer::new(&gpu, output_format);
         let ui_renderer = SdfUiRenderer::new(&gpu, output_format, 8192);
         let overlay_ui_renderer = SdfUiRenderer::new(&gpu, output_format, 2048);

@@ -28,8 +28,7 @@ pub use capture::CaptureStats;
 
 pub(crate) struct BloomMipPyramid {
     base_size: (u32, u32),
-    _textures: Vec<wgpu::Texture>,
-    views: Vec<wgpu::TextureView>,
+    views: [wgpu::TextureView; 4],
 }
 
 /// Complete scene renderer executing Shadow -> HDR Forward+ PBR (Opaque + Glass) -> Depth SSAO
@@ -56,15 +55,25 @@ pub struct SceneRenderer {
     pool: TransientTexturePool,
     probe_bloom_allocations: u64,
     pub(crate) bloom_pyramid: Option<BloomMipPyramid>,
+    idle_bloom_pyramid: Option<BloomMipPyramid>,
+    reuse_viewport_attachments: bool,
     pub(crate) render_textures: crate::render_texture::RenderTexturePool,
 }
 
 impl SceneRenderer {
     /// Drop surface-size attachments while retaining pipelines and uploaded assets.
     pub fn release_frame_targets(&mut self) {
-        self.pool = TransientTexturePool::new();
+        self.pool.clear();
         self.bloom_pyramid = None;
+        self.idle_bloom_pyramid = None;
         self.frame_2d.release_frame_targets();
+    }
+
+    /// Cache temporary attachments for differently sized Editor viewports submitted in sequence.
+    pub fn enable_viewport_attachment_reuse(&mut self) {
+        if self.gpu.caps.is_software { return; }
+        self.pool.set_idle_byte_budget(32 << 20);
+        self.reuse_viewport_attachments = true;
     }
 
     pub fn new(gpu: Arc<GpuDevice>, output_format: wgpu::TextureFormat) -> Self {
@@ -124,6 +133,8 @@ impl SceneRenderer {
             pool: TransientTexturePool::new(),
             probe_bloom_allocations: 0,
             bloom_pyramid: None,
+            idle_bloom_pyramid: None,
+            reuse_viewport_attachments: false,
             render_textures: Default::default(),
         };
         // Android 2D scenes can run on GLES adapters with limited 3D pipeline capabilities.

@@ -18,22 +18,47 @@ use me_gpu::{PassAccess, RenderGraph, ResourceDesc};
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
+const MAX_IDLE_BLOOM_BYTES: u64 = 8 << 20;
+
+#[cfg(test)]
+mod tests;
+
 impl SceneRenderer {
-    fn ensure_bloom_pyramid(&mut self, width: u32, height: u32) -> Vec<wgpu::TextureView> {
+    fn ensure_bloom_pyramid(&mut self, width: u32, height: u32) -> [wgpu::TextureView; 4] {
         let base = ((width / 2).max(16), (height / 2).max(16));
         if let Some(ref p) = self.bloom_pyramid
             && p.base_size == base
         {
             return p.views.clone();
         }
-        let mut textures = Vec::with_capacity(4);
-        let mut views = Vec::with_capacity(4);
+        let reuse = self.reuse_viewport_attachments && self.frame_2d.render_texture_label.is_none();
+        let pyramid = if reuse && self.idle_bloom_pyramid.as_ref().is_some_and(|p| p.base_size == base) {
+            self.idle_bloom_pyramid.take().expect("matching idle bloom pyramid")
+        } else {
+            let pyramid = self.create_bloom_pyramid(base);
+            self.probe_bloom_allocations += pyramid.views.len() as u64;
+            pyramid
+        };
+        let views = pyramid.views.clone();
+        let previous = self.bloom_pyramid.replace(pyramid);
+        if reuse {
+            self.idle_bloom_pyramid = previous.filter(|pyramid| {
+                let bytes = pyramid.views.iter().map(|view| {
+                    let tex = view.texture();
+                    u64::from(tex.width()) * u64::from(tex.height()) * 8
+                }).sum::<u64>();
+                bytes <= MAX_IDLE_BLOOM_BYTES
+            });
+        }
+        views
+    }
+
+    fn create_bloom_pyramid(&self, base: (u32, u32)) -> BloomMipPyramid {
         let mut cw = base.0;
         let mut ch = base.1;
-        for i in 0..4 {
+        let views = std::array::from_fn(|i| {
             cw = (cw / 2).max(4);
             ch = (ch / 2).max(4);
-            self.probe_bloom_allocations += 1;
             let tex = self.gpu.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some(&format!("me-render-bloom-mip{}", i + 1)),
                 size: wgpu::Extent3d { width: cw, height: ch, depth_or_array_layers: 1 },
@@ -44,13 +69,9 @@ impl SceneRenderer {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_SRC,
                 view_formats: &[],
             });
-            let view = tex.create_view(&Default::default());
-            textures.push(tex);
-            views.push(view);
-        }
-        let ret = views.clone();
-        self.bloom_pyramid = Some(BloomMipPyramid { base_size: base, _textures: textures, views });
-        ret
+            tex.create_view(&Default::default())
+        });
+        BloomMipPyramid { base_size: base, views }
     }
 
     /// Encode the 3D graph for the selected viewport. A stopped session skips the entire submit.
