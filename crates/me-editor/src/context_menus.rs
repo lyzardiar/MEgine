@@ -153,22 +153,23 @@ pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuE
 
 pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
     let has_asset = state.selected_asset.is_some();
+    let whole_asset = has_asset && state.project_sprite_slice == 0;
     let is_file = state.selected_asset.as_ref().is_some_and(|p| p.is_file());
     let mut entries = vec![
         submenu("create", Some(ic::PLUS), "Create", create_asset_entries(state.is_playing)),
         MenuEntry::Separator,
         item("AssetRevealBtn", Some(ic::FOLDER_OPEN), "Show in Explorer", ""),
-        item_ex("AssetOpenSelectedBtn", Some(ic::IMPORT), "Open / Import to Scene", "", has_asset, false),
+        item_ex("AssetOpenSelectedBtn", Some(ic::IMPORT), "Open / Import to Scene", "", whole_asset, false),
         item_ex("AssetPlaceSpriteBtn", Some(ic::IMAGE), "Place Sprite in Scene", "", state.selected_asset.as_deref().is_some_and(crate::canvas_ops::image_asset), false),
-        item_ex("AssetDelBtn", Some(ic::TRASH_2), "Delete...", "Del", has_asset && !state.is_playing && state.project_sprite_slice == 0, false),
+        item_ex("AssetDelBtn", Some(ic::TRASH_2), "Delete...", "Del", whole_asset && !state.is_playing, false),
         item_ex("AssetRestoreBtn", Some(ic::HISTORY), "Restore Last Deleted Asset", "", !state.is_playing, false),
-        item_ex("AssetRenameBtn", Some(ic::PENCIL), "Rename", "F2", has_asset, false),
+        item_ex("AssetRenameBtn", Some(ic::PENCIL), "Rename", "F2", state.project_asset_rename_available(), false),
         item("AssetCopyPathBtn", Some(ic::LINK), "Copy Asset Path", "Ctrl+Alt+C"),
         item_ex("AssetAttachToChatBtn", Some(ic::SPARKLES), "Attach to AI Chat", "",
-            is_file && state.selected_asset.as_deref().is_some_and(crate::asset_db::file_actions::is_text), false),
-        item_ex("AssetDupBtn", Some(ic::COPY), "Duplicate", "Ctrl+D", is_file, false),
+            whole_asset && is_file && state.selected_asset.as_deref().is_some_and(crate::asset_db::file_actions::is_text), false),
+        item_ex("AssetDupBtn", Some(ic::COPY), "Duplicate", "Ctrl+D", whole_asset && is_file, false),
         MenuEntry::Separator,
-        item_ex("AssetReimportBtn", Some(ic::ROTATE_CW), "Reimport", "", has_asset, false),
+        item_ex("AssetReimportBtn", Some(ic::ROTATE_CW), "Reimport", "", whole_asset, false),
         item("AssetRefreshBtn", Some(ic::REFRESH_CW), "Refresh Database", "Ctrl+R"),
         MenuEntry::Separator,
         item_ex("AssetFindRefsBtn", Some(ic::SEARCH), "Find References In Scene", "", is_file, false),

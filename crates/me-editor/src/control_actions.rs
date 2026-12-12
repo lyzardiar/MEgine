@@ -363,6 +363,7 @@ pub fn handle_unity_command(
         "AssetRenameBtn" => state.begin_rename_selected_asset(),
         "AssetCopyPathBtn" => state.copy_selected_asset_path(),
         "AssetAttachToChatBtn" => crate::asset_db::file_actions::attach(state),
+        "AssetReimportBtn" if state.project_sprite_slice != 0 => {}
         "AssetReimportBtn" => {
             if state.selected_asset.as_ref().is_some_and(|p| audio::is_audio(p)) && audio::importer::active(state) {
                 audio::importer::command("AudioImportReimportBtn", state, app, None);

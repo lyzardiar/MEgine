@@ -1,6 +1,6 @@
 //! Confirmation for leaving a dirty asset Inspector or closing the Sprite Editor.
 
-use crate::control_actions::{handle_unity_command, inspect_asset, parse_dock_tab_id, route_dynamic_click};
+use crate::control_actions::{handle_unity_command, inspect_asset, parse_dock_tab_id};
 use crate::sprite_draft_feedback::{guarded_action, issue};
 use crate::state::{ActiveModal, EditorState, FocusPanel};
 use crate::theme_ext::pk;
@@ -10,10 +10,11 @@ use me_ui::{DockNode, FontKind, UiNodeId, UiTree};
 use std::path::{Path, PathBuf};
 
 pub(crate) enum LeaveAction {
-    Dynamic(String, bool),
+    Dynamic(crate::project_panel::hit::Deferred),
     Command(String),
     Slice(PathBuf, u32),
     Reveal(PathBuf),
+    ProjectContext(crate::project_panel::hit::Context),
 }
 
 #[derive(Clone, Copy)]
@@ -58,7 +59,15 @@ pub(crate) fn guard_dynamic(name: &str, dbl: bool, state: &mut EditorState) -> b
     } else { return false };
     if atlas_packing(state, target.as_deref()) { return true; }
     let kind = leaving_asset(state, target.as_deref());
-    request(state, kind, LeaveAction::Dynamic(name.into(), dbl))
+    let Some(kind) = kind else { return false };
+    let action = crate::project_panel::hit::Deferred::click(state, name, dbl);
+    request(state, Some(kind), LeaveAction::Dynamic(action))
+}
+
+pub(crate) fn guard_context(state: &mut EditorState, context: &crate::project_panel::hit::Context) -> bool {
+    if atlas_packing(state, context.path()) { return true; }
+    let kind = leaving_asset(state, context.path());
+    request(state, kind, LeaveAction::ProjectContext(context.clone()))
 }
 
 pub(crate) fn select_slice(state: &mut EditorState, path: PathBuf, id: u32) {
@@ -140,10 +149,11 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, render
     let action = state.pending_sprite_leave.take().unwrap().action;
     state.active_modal = ActiveModal::None;
     match action {
-        LeaveAction::Dynamic(name, dbl) => route_dynamic_click(&name, dbl, state, app, renderer),
+        LeaveAction::Dynamic(action) => action.run(state, app, renderer),
         LeaveAction::Command(name) => { handle_unity_command(&name, state, app, renderer); }
         LeaveAction::Slice(path, id) => select_slice(state, path, id),
         LeaveAction::Reveal(path) => reveal_asset(state, path),
+        LeaveAction::ProjectContext(context) => context.open(state, app),
     }
     true
 }

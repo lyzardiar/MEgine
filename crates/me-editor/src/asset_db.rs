@@ -352,11 +352,13 @@ impl EditorState {
         Some(items)
     }
 
+    pub(crate) fn project_asset_rename_available(&self) -> bool {
+        self.project_sprite_slice == 0 && self.selected_asset.as_ref().is_some_and(|path| path != &self.assets_root)
+    }
+
     pub fn begin_rename_selected_asset(&mut self) {
+        if !self.project_asset_rename_available() { return; }
         let Some(ref p) = self.selected_asset else { return };
-        if p == &self.assets_root {
-            return;
-        }
         let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         self.rename_asset_path = Some(p.clone());
         self.asset_rename_draft = if crate::localization_actions::is_table(p) { crate::localization_actions::table_stem(&name).to_owned() } else if me_asset::SpriteRig2DAsset::is_asset_path(p) { name.trim_end_matches(".spriterig.ron").to_owned() } else { name };

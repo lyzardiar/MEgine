@@ -590,8 +590,9 @@ impl EditorInputController {
                     } else if let Some(dbl) = deferred_click {
                         let same = if hit == "ProjDir_Root" { path == state.assets_root }
                             else { crate::canvas_ops::project_drag_asset(state, &hit).is_some_and(|asset| asset.path == path && asset.is_dir == folder) };
-                        if same { route_dynamic_click(&hit, dbl, state, app, renderer); crate::inspector_particle_2d::flipbook_actions::keep_fill_target(state, tree, &path, dbl); }
+                        if same && crate::project_panel::hit::current(tree, self.cursor_px, &hit, state) { route_dynamic_click(&hit, dbl, state, app, renderer); crate::inspector_particle_2d::flipbook_actions::keep_fill_target(state, tree, &path, dbl); }
                     } else if let Some(key) = key && state.project_slice_is_current(&path, key)
+                        && crate::project_panel::hit::current(tree, self.cursor_px, &hit, state)
                         && state.project_slice_at(&hit) == Some((path.as_path(), key))
                     {
                         crate::sprite_draft_leave::select_slice(state, path, key.slice_id);
@@ -725,6 +726,8 @@ impl EditorInputController {
 
         if crate::inspector_camera_follow_2d::picker::click(&name, state, app) || crate::render_texture_actions::click(&name, state, app) { return; }
         crate::controls_ctx::finish_text_focus_on_press(&name, state, app);
+        // Committing an inline rename rebuilds the asset index during this same press.
+        if !crate::project_panel::hit::current(tree, self.cursor_px, &name, state) { return; }
         if crate::inspector_2d::inspector_sprite_shape_2d::fields::Slider::press(state, app, tree, &name, self.cursor_px[0]) { return; }
         if let Some(drag) = crate::localization_actions::ParamDrag::begin(state, app, &name, self.cursor_px[0]) {
             self.active_drag = Some(ActiveDrag::LocalizationParam(drag));
@@ -970,9 +973,6 @@ impl EditorInputController {
             crate::sprite_authoring_ui::capture_input(state, &name);
             crate::lighting_2d_input::after_command(state, app, &name, self.cursor_px[0]);
             if name == "RectEditPrefSizeBtn" { crate::canvas_layout_ui::reveal_preferred(state, app, tree); }
-            return;
-        }
-        if name.starts_with("ProjSlice") && crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &[&crate::project_panel::project_grid_id(state)]).is_none() {
             return;
         }
         if let Some(index) = name.strip_prefix("ProjSliceFold_").and_then(|index| index.parse::<usize>().ok())

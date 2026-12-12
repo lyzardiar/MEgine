@@ -22,7 +22,7 @@ pub(crate) struct Inspector {
     locale_source: Option<String>,
     filter: usize,
     page: usize,
-    pending_leave: Option<(String, bool)>,
+    pending_leave: Option<crate::project_panel::hit::Deferred>,
     revision: Option<u64>,
 }
 
@@ -331,7 +331,19 @@ pub(crate) fn guard_dynamic(id: &str, double: bool, state: &mut EditorState) -> 
     });
     let navigation = matches!(id, "AssetDir_Root" | "ProjDir_Root" | "HierSceneRoot") || ["Fav_", "Crumb_", "EntityRow_"].iter().any(|prefix| id.starts_with(prefix));
     if !navigation && (asset.is_none() || asset == state.selected_asset) { return false; }
-    state.localization_authoring.table.get_mut().pending_leave = Some((id.into(), double));
+    let action = crate::project_panel::hit::Deferred::click(state, id, double);
+    state.localization_authoring.table.get_mut().pending_leave = Some(action);
+    true
+}
+
+pub(crate) fn guard_project_context(state: &mut EditorState, context: &crate::project_panel::hit::Context) -> bool {
+    if context.path() == state.selected_asset.as_deref() || !active(state)
+        || !state.localization_authoring.table.get_mut().draft.as_ref().is_some_and(|draft| draft.author != draft.applied)
+    {
+        return false;
+    }
+    state.localization_authoring.table.get_mut().pending_leave = Some(crate::project_panel::hit::Deferred::Context(context.clone()));
+    state.close_menus();
     true
 }
 
@@ -344,12 +356,12 @@ pub(crate) fn leave_command(id: &str, state: &mut EditorState, app: &mut App, re
         "LocTableDiscardLeaveBtn" => "LocTableRevertBtn",
         _ => return false,
     };
-    let Some((target, double)) = state.localization_authoring.table.get_mut().pending_leave.clone() else { return false; };
+    let Some(target) = state.localization_authoring.table.get_mut().pending_leave.clone() else { return false; };
     command(action, state, app);
     let inspector = state.localization_authoring.table.get_mut();
     if action == "LocTableApplyBtn" && inspector.error.is_some() { return true; }
     inspector.pending_leave = None;
-    crate::control_actions::route_dynamic_click(&target, double, state, app, renderer);
+    target.run(state, app, renderer);
     true
 }
 

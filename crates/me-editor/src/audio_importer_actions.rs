@@ -41,7 +41,7 @@ impl AudioImportDraft {
 #[derive(Clone)]
 pub(crate) enum Deferred {
     Asset { path: PathBuf, directory: bool, double: bool },
-    ClearAsset,
+    ProjectContext(crate::project_panel::hit::Context),
     Command(String),
     Select(Option<me_ecs::Entity>, FocusPanel),
     Scene(PathBuf),
@@ -172,12 +172,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, mut rend
         "AudioImportDirtyApplyBtn" | "AudioImportDirtyDiscardBtn" => {
             if !resolve_dirty(state, app, id == "AudioImportDirtyApplyBtn") { return true; }
             match state.audio.deferred.take() {
-                Some(Deferred::ClearAsset) => {
-                    invalidate_preview(state, app);
-                    state.audio.draft = None;
-                    state.selected_asset = None;
-                    state.focus_panel = FocusPanel::Project;
-                }
+                Some(Deferred::ProjectContext(context)) => context.open(state, app),
                 Some(Deferred::Asset { path, directory, double }) => crate::control_actions::click_asset(state, path, directory, double, app, renderer),
                 Some(Deferred::Command(command)) => {
                     if !crate::control_actions::handle_unity_command(&command, state, app, renderer.as_deref_mut()) {

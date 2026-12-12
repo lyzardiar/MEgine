@@ -28,7 +28,7 @@ struct Draft {
 
 pub(crate) struct FontImporter {
     draft: Option<Draft>,
-    pending: Option<(String, bool)>,
+    pending: Option<crate::project_panel::hit::Deferred>,
     invalidated: bool,
     specimen: String,
     size: f32,
@@ -126,8 +126,19 @@ pub(crate) fn guard_dynamic(id: &str, double: bool, state: &mut EditorState) -> 
         if !entry.is_dir && Some(&entry.path) == state.selected_asset.as_ref() { return false; }
         true
     } else { ["EntityRow_", "ProjDir_", "Crumb_", "Fav_"].iter().any(|prefix| id.starts_with(prefix)) || matches!(id, "HierSceneRoot" | "ProjDir_Root") };
-    if next { state.font_import.pending = Some((id.into(), double)); }
+    if next { state.font_import.pending = Some(crate::project_panel::hit::Deferred::click(state, id, double)); }
     next
+}
+
+pub(crate) fn guard_project_context(state: &mut EditorState, context: &crate::project_panel::hit::Context) -> bool {
+    if context.path() == state.selected_asset.as_deref() || !state.font_import.dirty()
+        || state.font_import.draft.as_ref().is_none_or(|draft| state.selected_asset.as_ref() != Some(&draft.path))
+    {
+        return false;
+    }
+    state.font_import.pending = Some(crate::project_panel::hit::Deferred::Context(context.clone()));
+    state.close_menus();
+    true
 }
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, path: &Path, width: f32, height: f32) -> UiNodeId {
@@ -280,8 +291,8 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
         "FontDraftPromptApplyBtn" | "FontDraftPromptDiscardBtn" => {
             if id == "FontDraftPromptApplyBtn" && !apply(state, app, Some(current)) { return true; }
             if id == "FontDraftPromptDiscardBtn" { face(state, app, saved); }
-            if let Some((next, double)) = state.font_import.pending.take() {
-                crate::control_actions::route_dynamic_click(&next, double, state, app, renderer);
+            if let Some(next) = state.font_import.pending.take() {
+                next.run(state, app, renderer);
             }
         }
         "FontImportApplyBtn" if state.font_import.dirty() => { apply(state, app, Some(current)); }

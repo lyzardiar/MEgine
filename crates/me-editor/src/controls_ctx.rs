@@ -24,6 +24,9 @@ pub(crate) fn pointer_hit(tree: &UiTree, [x, y]: [f32; 2], button: MouseButton, 
     }
     if (button != MouseButton::Left || region_at(tree, x, y, &["ConnectedBodyPopup"]).is_none()) && crate::physics_2d::dismiss_relative(state) { return None; }
     let hit = tree.hit_test(x, y).and_then(|id| resolve_hit(tree, id));
+    if hit.as_ref().is_some_and(|(name, _)| !crate::project_panel::hit::current(tree, [x, y], name, state)) {
+        return None;
+    }
     if hit.is_none() {
         if crate::physics_2d::area_draft_active(state) { crate::keyboard::finish_text_focus(state, app); }
         crate::inspector_panel::script_input::blur(state, app);
@@ -157,6 +160,8 @@ pub(crate) fn dispatch_right_click(
     state: &mut EditorState,
     app: &mut App,
 ) {
+    use crate::project_panel::hit::{Context, current};
+    if !current(tree, cursor_px, name, state) { return; }
     state.submenu_id = None;
     state.context_pos = cursor_px;
 
@@ -176,14 +181,16 @@ pub(crate) fn dispatch_right_click(
         state.open_menu = OpenMenu::CompContext;
         return;
     }
-    if let Some(i) = name.strip_prefix("ProjItem_").and_then(|s| s.parse::<usize>().ok()) {
-        state.focus_panel = FocusPanel::Project;
-        if let Some(e) = state.project_item(i) {
-            if state.selected_asset.as_ref() != Some(&e.path) && crate::state::audio::importer::guard(state, crate::state::audio::importer::Deferred::Asset { path: e.path.clone(), directory: e.is_dir, double: false }) { return; }
-            crate::state::audio::importer::inspect(state, app, &e.path);
-            crate::control_actions::inspect_asset(state, e.path);
+    if name.starts_with("ProjSlice_") {
+        if let Some((path, key)) = state.project_slice_at(name) {
+            Context::slice(path.to_owned(), key, cursor_px).open(state, app);
         }
-        state.open_menu = OpenMenu::ProjectContext;
+        return;
+    }
+    if let Some(i) = name.strip_prefix("ProjItem_").and_then(|s| s.parse::<usize>().ok()) {
+        if let Some(entry) = state.project_item(i) {
+            Context::asset(entry.path, false, cursor_px).open(state, app);
+        }
         return;
     }
     if let Some(i) = name
@@ -191,16 +198,9 @@ pub(crate) fn dispatch_right_click(
         .or_else(|| name.strip_prefix("AssetRow_"))
         .and_then(|s| s.parse::<usize>().ok())
     {
-        state.focus_panel = FocusPanel::Project;
-        if let Some(e) = state.asset_index.get(i).cloned() {
-            if state.selected_asset.as_ref() != Some(&e.path) && crate::state::audio::importer::guard(state, crate::state::audio::importer::Deferred::Asset { path: e.path.clone(), directory: e.is_dir, double: false }) { return; }
-            crate::state::audio::importer::inspect(state, app, &e.path);
-            if e.is_dir {
-                state.open_folder(e.path.clone());
-            }
-            crate::control_actions::inspect_asset(state, e.path);
+        if let Some(entry) = state.asset_index.get(i) {
+            Context::asset(entry.path.clone(), entry.is_dir, cursor_px).open(state, app);
         }
-        state.open_menu = OpenMenu::ProjectContext;
         return;
     }
     if let Some(bits) = name.strip_prefix("EntityRow_").and_then(|s| s.parse::<u64>().ok()) {
@@ -222,14 +222,7 @@ pub(crate) fn dispatch_right_click(
     )
     .as_deref()
     {
-        Some("ProjectBody" | "AssetsSection") => {
-            if crate::state::audio::importer::guard(state, crate::state::audio::importer::Deferred::ClearAsset) { return; }
-            crate::state::audio::importer::invalidate_preview(state, app);
-            state.audio.draft = None;
-            state.focus_panel = FocusPanel::Project;
-            state.selected_asset = None;
-            state.open_menu = OpenMenu::ProjectContext;
-        }
+        Some("ProjectBody" | "AssetsSection") => Context::empty(cursor_px).open(state, app),
         Some("HierarchySection") => {
             crate::state::audio::actions::select(state, app, None, FocusPanel::Hierarchy);
             if state.audio.deferred.is_some() { return; }

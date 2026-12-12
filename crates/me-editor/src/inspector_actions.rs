@@ -213,7 +213,7 @@ pub fn handle_inspector_command(
         "CompCtx_ExpandAll" => { set_all_folds(state, false); return true; }
         "CompCtx_CollapseAll" => { set_all_folds(state, true); return true; }
         "AssetOpenSelectedBtn" => {
-            if let Some(p) = state.selected_asset.clone() {
+            if state.project_sprite_slice == 0 && let Some(p) = state.selected_asset.clone() {
                 state.open_asset(&p, app, renderer);
             }
             return true;

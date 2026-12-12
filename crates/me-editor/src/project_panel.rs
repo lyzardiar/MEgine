@@ -18,6 +18,7 @@ mod audio_previews;
 mod material_previews;
 mod model_previews;
 pub(crate) mod rows;
+pub(crate) mod hit;
 pub(crate) mod split;
 pub(crate) mod thumbnails;
 #[cfg(test)]
@@ -31,7 +32,7 @@ pub const LIST_MODE_ZOOM: f32 = 40.0;
 
 // A displayed tree can outlive the asset indices it was built with.
 pub(crate) fn project_grid_id(state: &EditorState) -> String {
-    format!("ProjectGrid_{}", state.asset_index_revision)
+    format!("ProjectGrid_{}", state.project_display_revision.generation(state))
 }
 
 pub fn build_project_body(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) -> UiNodeId {
