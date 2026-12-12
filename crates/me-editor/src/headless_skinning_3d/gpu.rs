@@ -154,7 +154,14 @@ pub(super) fn compare_frames(editor: &mut Replay, gpu: &Readback, rest: &Extract
             paths.push(path);
         }
     }
-    probes(bent, f0, f30, report);
+    let sun0 = directional_frame(editor, gpu, rest)?;
+    let sun30 = directional_frame(editor, gpu, bent)?;
+    for (id, frame) in [("F0", &sun0), ("F30", &sun30)] {
+        let path = output.join(format!("MultiInstance-{id}-direct.png"));
+        frame.color.save(&path)?;
+        paths.push(path);
+    }
+    probes(bent, f0, f30, [&sun0, &sun30], report);
     let mut reference = bent.clone();
     static_reference(editor, &mut reference, entity, mesh, true)?;
     let expected = gpu.capture(editor, &reference)?;
@@ -190,38 +197,105 @@ pub(super) fn compare_frames(editor: &mut Replay, gpu: &Readback, rest: &Extract
     Ok(())
 }
 
-fn probes(scene: &ExtractedScene, f0: &Frame, f30: &Frame, report: &mut Report) {
+// The light only modulates the direct PBR term. Separate it from ambient, IBL and
+// post effects just as Player --dark-room does, without changing the normal replay.
+fn directional_frame(editor: &mut Replay, gpu: &Readback, scene: &ExtractedScene) -> Result<Frame> {
+    let mut direct = scene.clone();
+    direct.env = me_render::SceneEnvironment {
+        ambient_intensity: 0.0, ibl_intensity: 0.0, bloom_enabled: false, ssao_enabled: false, ..Default::default()
+    };
+    direct.pipeline.fallback_directional_light = false;
+    direct.pipeline.render_scale = 1.0;
+    direct.pipeline.additional_light_shadows = true;
+    gpu.capture(editor, &direct)
+}
+
+fn bent_receiver_z() -> f32 {
+    // At x = 1.5, the F0 front lower edge (y = 0, z = 0.2) hides
+    // ground behind the eye ray through it. The F0 upper back edge
+    // (y = 0.4, z = -0.2) casts the far end of the rest shadow.
+    // Their midpoint lies on visible lit ground inside the F30 tip shadow.
+    let silhouette = 5.2 - (5.2 - 0.2) * (3.2 + 1.0) / 3.2;
+    let rest_shadow = -0.2 - (0.4 + 1.0) * (0.6 / 0.8);
+    (silhouette + rest_shadow) * 0.5
+}
+
+fn on_receiver(samples: [f32; 2], projected: f32) -> bool {
+    // D16 packing plus up to one raster row between a rounded probe and
+    // its pixel centre (about 1.55 depth codes per row on this ground plane).
+    samples.into_iter().all(|v| (v - projected).abs() <= 3.0 / 65535.0)
+}
+
+fn directional_shadow(values: [f64; 2], ground: [f64; 2], expected: [bool; 2]) -> bool {
+    (0..2).all(|i| ground[i] > 0.0 && if expected[i] {
+        values[i] <= 0.65 * ground[i]
+    } else {
+        (values[i] - ground[i]).abs() <= 0.12 * ground[i]
+    })
+}
+
+fn probes(scene: &ExtractedScene, f0: &Frame, f30: &Frame, direct: [&Frame; 2], report: &mut Report) {
     let red = |[r, g, b, _]: [u8; 4]| r.saturating_sub(g) > 60 && r.saturating_sub(b) > 60;
     let cyan = |[r, g, b, _]: [u8; 4]| g.saturating_sub(r) > 50 && b.saturating_sub(r) > 50;
     let luma = |[r, g, b, _]: [u8; 4]| f64::from(r) * 0.2126 + f64::from(g) * 0.7152 + f64::from(b) * 0.0722;
-    let ground = [luma(f0.color.get_pixel(320, 266).0), luma(f30.color.get_pixel(320, 266).0)];
-    let dark = |value, reference| value <= 0.65 * reference;
+    let ground = [f0, f30].map(|frame| luma(frame.color.get_pixel(320, 266).0));
+    let sun_ground = direct.map(|frame| luma(frame.color.get_pixel(320, 266).0));
     let lit = |value: f64, reference: f64| (value - reference).abs() <= 0.12 * reference;
     for (index, (name, [x, y], world)) in [
         ("A_body_red", [246, 178], [-1.0, 0.2, 0.2]),
         ("B_bent_cyan", [438, 137], [1.5, 0.8, 0.2]),
         ("B_rest_void", [477, 178], [2.1, 0.2, 0.2]),
         ("A_shadow_dark", [261, 205], [-1.0, -1.0, -0.90]),
-        ("B_shadow_bent", [402, 185], [1.5, -1.0, -1.55]),
+        ("B_shadow_bent", [404, 191], [1.5, -1.0, bent_receiver_z()]),
         ("B_shadow_void", [443, 205], [2.1, -1.0, -0.90]),
         ("Ground_lit_ref", [320, 266], [0.0, -1.0, 0.60]),
     ].into_iter().enumerate() {
         let a = f0.color.get_pixel(x, y).0;
         let b = f30.color.get_pixel(x, y).0;
         let l = [luma(a), luma(b)];
+        let p = scene.camera.proj * scene.camera.view * Vec3::from_array(world).extend(1.0);
+        let projection = [(p.x / p.w * 0.5 + 0.5) * SIZE[0] as f32, (0.5 - p.y / p.w * 0.5) * SIZE[1] as f32];
+        let read_depth = |frame: &Frame| f32::from(depth(frame.depth.get_pixel(x, y))) / 65535.0;
+        let device_depth = [f0, f30].map(read_depth);
+        let sun_depth = direct.map(read_depth);
+        let sun_rgb = direct.map(|frame| frame.color.get_pixel(x, y).0);
+        let sun = sun_rgb.map(luma);
+        let receiver = (projection[0] - x as f32).abs() <= 1.0 && (projection[1] - y as f32).abs() <= 1.0
+            && on_receiver(device_depth, p.z / p.w) && on_receiver(sun_depth, p.z / p.w);
         let pass = match index {
             0 => red(a) && red(b),
             1 => !cyan(a) && cyan(b),
             2 => cyan(a) && !cyan(b),
-            3 => dark(l[0], ground[0]) && dark(l[1], ground[1]),
-            4 => lit(l[0], ground[0]) && dark(l[1], ground[1]),
-            5 => dark(l[0], ground[0]) && lit(l[1], ground[1]),
-            _ => l[0] > 0.0 && lit(l[1], l[0]),
+            3..=5 => {
+                let expected = [[true, true], [false, true], [true, false]][index - 3];
+                receiver && directional_shadow(sun, sun_ground, expected) && (0..2).all(|i| {
+                    if expected[i] { l[i] < ground[i] && !lit(l[i], ground[i]) } else { lit(l[i], ground[i]) }
+                })
+            }
+            _ => receiver && l[0] > 0.0 && lit(l[1], l[0]) && sun[0] > 0.0 && lit(sun[1], sun[0]),
         };
-        let p = scene.camera.proj * scene.camera.view * Vec3::from_array(world).extend(1.0);
-        let projection = [(p.x / p.w * 0.5 + 0.5) * SIZE[0] as f32, (0.5 - p.y / p.w * 0.5) * SIZE[1] as f32];
-        let device_depth = [f0, f30].map(|frame| f32::from(depth(frame.depth.get_pixel(x, y))) / 65535.0);
         report.check(name, pass, json!({"pixel": [x, y], "f0": a, "f30": b, "luma": l, "ground_luma": ground,
+            "directional_rgba": sun_rgb, "directional_luma": sun, "directional_ground_luma": sun_ground, "directional_depth": sun_depth,
             "specified_world": world, "world_projected_pixel": projection, "world_projected_depth": p.z / p.w, "gpu_depth": device_depth}));
     }
+}
+
+#[test]
+fn skin_shadow_receiver_excludes_foreground_and_residual_shadows() {
+    let z = bent_receiver_z();
+    // Intersect eye-to-receiver at the front face. Both arms have y >= 0.
+    let front_y = |z: f32| 3.2 - (3.2 + 1.0) * (5.2 - 0.2) / (5.2 - z);
+    assert!(front_y(-1.55) > 0.0 && front_y(z) < 0.0);
+    // A ray toward the sun misses the rest bar at its top and hits the
+    // bent bar between the elbow and tip at x=1.5, z=0.
+    assert!(z + (0.4 + 1.0) * 0.6 / 0.8 < -0.2);
+    assert!((0.3..1.2).contains(&(-1.0 - z * 0.8 / 0.6)));
+    assert!(!on_receiver([0.992508, 0.994705], 0.994705));
+    assert!(!on_receiver([0.994705, 0.992508], 0.994705));
+    let ground = [100.0; 2];
+    assert!(directional_shadow([100.0, 65.0], ground, [false, true]));
+    assert!(!directional_shadow([100.0, 66.0], ground, [false, true]));
+    assert!(!directional_shadow([65.0, 65.0], ground, [true, false]));
+    assert!(!directional_shadow([65.0, 87.0], ground, [true, false]));
+    assert!(!directional_shadow([0.0; 2], [0.0; 2], [true, true]));
 }

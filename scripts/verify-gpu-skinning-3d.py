@@ -22,7 +22,7 @@ PROBES = [
     ("B_bent_cyan", (438, 137)),
     ("B_rest_void", (477, 178)),
     ("A_shadow_dark", (261, 205)),
-    ("B_shadow_bent", (402, 185)),
+    ("B_shadow_bent", (404, 191)),  # projected visible receiver at x=1.5, z=-1.30625
     ("B_shadow_void", (443, 205)),
     ("Ground_lit_ref", (320, 266)),
 ]
@@ -64,7 +64,7 @@ def luma(rgb):
     return r * 0.2126 + g * 0.7152 + b * 0.0722
 
 
-def verify_probes(f0, f30, check):
+def verify_probes(f0, f30, direct, check):
     def red(rgb):
         r, g, b = rgb
         return r > g + 60 and r > b + 60
@@ -80,19 +80,39 @@ def verify_probes(f0, f30, check):
         return abs(value - ref) <= 0.12 * ref
 
     samples = [(f0.getpixel(point), f30.getpixel(point)) for _, point in PROBES]
-    a, b, rest, a_shadow, b_shadow, b_void, ref = samples
+    a, b, rest, _, _, _, ref = samples
     ref0, ref30 = map(luma, ref)
+    # Retain the production images and require the shadow to be visible there.
+    # Test its contrast in direct light, isolated from additive environment terms.
+    sun = [tuple(direct[i].getpixel(point) for i in (0, 30)) for _, point in PROBES]
+    sun_ref = list(map(luma, sun[-1]))
+
+    def shadow_pair(index, expected):
+        for frame, is_shadow in enumerate(expected):
+            value = luma(samples[index][frame])
+            base = (ref0, ref30)[frame]
+            direct_value = luma(sun[index][frame])
+            if sun_ref[frame] <= 0:
+                return False
+            if is_shadow:
+                if value >= base or lit(value, base) or not dark(direct_value, sun_ref[frame]):
+                    return False
+            elif not lit(value, base) or not lit(direct_value, sun_ref[frame]):
+                return False
+        return True
+
     results = [
         red(a[0]) and red(a[1]),
         not cyan(b[0]) and cyan(b[1]),
         cyan(rest[0]) and not cyan(rest[1]),
-        dark(luma(a_shadow[0]), ref0) and dark(luma(a_shadow[1]), ref30),
-        lit(luma(b_shadow[0]), ref0) and dark(luma(b_shadow[1]), ref30),
-        dark(luma(b_void[0]), ref0) and lit(luma(b_void[1]), ref30),
-        ref0 > 0 and lit(ref30, ref0),
+        shadow_pair(3, (True, True)),
+        shadow_pair(4, (False, True)),
+        shadow_pair(5, (True, False)),
+        ref0 > 0 and lit(ref30, ref0) and sun_ref[0] > 0 and lit(sun_ref[1], sun_ref[0]),
     ]
-    for (name, point), (before, after), passed in zip(PROBES, samples, results, strict=True):
-        check("player-" + name, passed, dict(pixel=point, f0=before, f30=after, luma=[luma(before), luma(after)], ground_luma=[ref0, ref30]))
+    for (name, point), (before, after), passed, directional in zip(PROBES, samples, results, sun, strict=True):
+        check("player-" + name, passed, dict(pixel=point, f0=before, f30=after, luma=[luma(before), luma(after)], ground_luma=[ref0, ref30],
+              directional_rgb=directional, directional_ground_luma=sun_ref))
 
 
 def execute(out, editor, player, candidate, static_tests):
@@ -135,7 +155,7 @@ def execute(out, editor, player, candidate, static_tests):
         check(name, passed, detail)
 
     project = editor_out / "project"
-    frames, adapters = {}, []
+    frames, direct, adapters = {}, {}, []
     for scene, frame in [("MultiInstance", 0), ("MultiInstance", 30), ("InvalidWeights", 0)]:
         name = f"{scene}-f{frame}" if scene == "MultiInstance" else scene
         path, startup = out / (name + ".png"), out / (name + "-startup.ron")
@@ -161,20 +181,27 @@ def execute(out, editor, player, candidate, static_tests):
             check(name, frame in frames and launch.get("status") == "Ready", detail)
             adapter = re.search(r"initialized single GpuDevice adapter=(.+?) backend=(\w+)", log)
             adapters.append(dict(name=adapter[1], backend=adapter[2]) if adapter else None)
+            sun_path = out / f"{name}-direct.png"
+            sun_exit = run(f"{name}-direct", [player, "--project", project, "--scene", f"{SCENES}/{scene}.mscene.ron",
+                           "--width", SIZE[0], "--height", SIZE[1], "--frames", frame,
+                           "--dark-room", "--headless-capture", sun_path])
+            if sun_exit == 0 and sun_path.is_file():
+                direct[frame] = capture(sun_path, SIZE)
+            check(f"{name}-direct", frame in direct, dict(exit=sun_exit, path=str(sun_path)))
 
     comparison = {}
     editor_adapter = editor_report.get("evidence", {}).get("adapter", {})
     same_adapter = [dict(name=editor_adapter.get("name"), backend=editor_adapter.get("backend"))] * 2
     check("same-adapter", editor_adapter and adapters == same_adapter, dict(editor=editor_adapter, player=adapters))
-    if len(frames) == 2:
-        verify_probes(frames[0], frames[30], check)
+    if len(frames) == len(direct) == 2:
+        verify_probes(frames[0], frames[30], direct, check)
         for frame, player_image in frames.items():
             editor_path = editor_out / f"MultiInstance-F{frame}-editor.png"
             if editor_path.is_file():
                 delta = ImageChops.difference(player_image, capture(editor_path, SIZE))
                 comparison[f"F{frame}"] = dict(changed_pixels=sum(any(rgb) for rgb in delta.getdata()), max_channel_delta=max(high for _, high in delta.getextrema()))
     else:
-        check("player-seven-probes", False, "Both successful Player PNG readbacks are required")
+        check("player-seven-probes", False, "Both production and directional Player readback pairs are required")
     if static_tests:
         code = run("static-and-animation-tests", ["cargo", "test", "--locked", "-q", "-p", "me-anim", "-p", "me-plugin-gltf-scene"])
         check("static-and-animation-tests", code == 0, commands[-1]["log"])
