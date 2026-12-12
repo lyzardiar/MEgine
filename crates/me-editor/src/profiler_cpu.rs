@@ -1,0 +1,215 @@
+//! Opt-in native main-thread scopes within the Profiler's measured redraw phases.
+
+use crate::tool_state::CpuStage;
+use std::{cell::RefCell, time::{Duration, Instant}};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Scope {
+    GameInput,
+    AdvanceEditor,
+    CanvasReference,
+    Workspace,
+    ProjectPanel,
+    WorkspaceLayout,
+    Paint,
+    WidgetPaint,
+    ThumbnailCollect,
+    SurfaceCollect,
+    GameSlot,
+    PrepareViewportScenes,
+    LodRefresh,
+    ThumbnailPrepare,
+}
+
+pub(crate) struct ScopeInfo {
+    pub(crate) id: &'static str,
+    pub(crate) name: &'static str,
+    pub(crate) stage: CpuStage,
+    pub(crate) parent: Option<Scope>,
+}
+
+impl ScopeInfo {
+    pub(crate) fn parent_id(&self) -> &'static str {
+        self.parent.map_or(self.stage.id(), |parent| parent.info().id)
+    }
+}
+
+pub(crate) const SCOPE_COUNT: usize = 14;
+
+impl Scope {
+    pub(crate) const ALL: [Self; SCOPE_COUNT] = [
+        Self::GameInput, Self::AdvanceEditor, Self::CanvasReference, Self::Workspace, Self::ProjectPanel,
+        Self::WorkspaceLayout, Self::Paint, Self::WidgetPaint, Self::ThumbnailCollect, Self::SurfaceCollect,
+        Self::GameSlot, Self::PrepareViewportScenes, Self::LodRefresh, Self::ThumbnailPrepare,
+    ];
+
+    pub(crate) fn info(self) -> ScopeInfo {
+        use Scope::*;
+        let (id, name, stage, parent) = match self {
+            GameInput => ("GameInput", "Game input dispatch", CpuStage::Update, None),
+            AdvanceEditor => ("AdvanceEditor", "Editor / Play advance", CpuStage::Update, None),
+            CanvasReference => ("CanvasReference", "Refresh Canvas reference", CpuStage::Ui, None),
+            Workspace => ("Workspace", "Workspace build", CpuStage::Ui, None),
+            ProjectPanel => ("ProjectPanel", "Project panel build", CpuStage::Ui, Some(Workspace)),
+            WorkspaceLayout => ("WorkspaceLayout", "Workspace layout", CpuStage::Ui, Some(Workspace)),
+            Paint => ("Paint", "Collect UI paint", CpuStage::Ui, None),
+            WidgetPaint => ("WidgetPaint", "Widget paint and text", CpuStage::Ui, Some(Paint)),
+            ThumbnailCollect => ("ThumbnailCollect", "Collect thumbnails", CpuStage::Ui, Some(Paint)),
+            SurfaceCollect => ("SurfaceCollect", "Collect Inspector previews", CpuStage::Ui, Some(Paint)),
+            GameSlot => ("GameSlot", "Sync Game viewport", CpuStage::Ui, None),
+            PrepareViewportScenes => ("PrepareViewportScenes", "Prepare viewport scenes", CpuStage::PrepareViews, None),
+            LodRefresh => ("LodRefresh", "Rebuild LOD Inspector", CpuStage::PrepareViews, None),
+            ThumbnailPrepare => ("ThumbnailPrepare", "Prepare thumbnails", CpuStage::EncodeSubmit, None),
+        };
+        ScopeInfo { id, name, stage, parent }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Sample {
+    pub(crate) ms: f32,
+    pub(crate) calls: u32,
+}
+
+#[derive(Default, Clone, Debug)]
+pub(crate) struct Details([Option<Sample>; SCOPE_COUNT]);
+
+impl Details {
+    pub(crate) fn get(&self, scope: Scope) -> Option<Sample> { self.0[scope as usize] }
+}
+
+struct State {
+    stage: Option<CpuStage>,
+    scope: Option<Scope>,
+    spans: [(Duration, u32); SCOPE_COUNT],
+}
+
+thread_local! {
+    static ACTIVE: RefCell<Option<State>> = const { RefCell::new(None) };
+}
+
+/// Owns the capture until the redraw succeeds or exits early.
+pub(crate) struct Capture(bool);
+
+impl Capture {
+    pub(crate) fn begin() -> Option<Self> {
+        ACTIVE.with(|current| {
+            let mut current = current.borrow_mut();
+            if current.is_some() { return None; }
+            *current = Some(State { stage: Some(CpuStage::Update), scope: None, spans: Default::default() });
+            Some(Self(true))
+        })
+    }
+
+    pub(crate) fn next_stage(&self, completed: CpuStage) {
+        ACTIVE.with(|current| {
+            if let Some(active) = current.borrow_mut().as_mut() {
+                debug_assert!(active.scope.is_none());
+                active.stage = CpuStage::ALL.get(completed as usize + 1).copied();
+            }
+        });
+    }
+
+    pub(crate) fn finish(mut self) -> Details {
+        self.0 = false;
+        ACTIVE.with(|current| {
+            let active = current.take().expect("active CPU redraw capture");
+            debug_assert!(active.scope.is_none());
+            Details(active.spans.map(|(duration, calls)| (calls > 0).then(|| Sample {
+                ms: duration.as_secs_f32() * 1000.0,
+                calls,
+            })))
+        })
+    }
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        if self.0 { ACTIVE.with(|current| { current.take(); }); }
+    }
+}
+
+pub(crate) struct ScopeTimer {
+    scope: Scope,
+    started: Option<Instant>,
+}
+
+pub(crate) fn scope(scope: Scope) -> Option<ScopeTimer> { enter(scope, Instant::now) }
+
+pub(crate) fn measure<T>(scope_id: Scope, work: impl FnOnce() -> T) -> T {
+    let _scope = scope(scope_id);
+    work()
+}
+
+fn enter(scope: Scope, now: impl FnOnce() -> Instant) -> Option<ScopeTimer> {
+    ACTIVE.with(|current| {
+        let mut current = current.borrow_mut();
+        let current = current.as_mut()?;
+        let info = scope.info();
+        if current.stage != Some(info.stage) || current.scope != info.parent { return None; }
+        current.scope = Some(scope);
+        Some(ScopeTimer { scope, started: Some(now()) })
+    })
+}
+
+impl ScopeTimer {
+    fn finish_at(&mut self, end: Instant) {
+        let Some(started) = self.started.take() else { return };
+        ACTIVE.with(|current| {
+            if let Some(active) = current.borrow_mut().as_mut() {
+                debug_assert_eq!(active.scope, Some(self.scope));
+                let (duration, calls) = &mut active.spans[self.scope as usize];
+                *duration += end.duration_since(started);
+                *calls += 1;
+                active.scope = self.scope.info().parent;
+            }
+        });
+    }
+}
+
+impl Drop for ScopeTimer {
+    fn drop(&mut self) {
+        if self.started.is_some() { self.finish_at(Instant::now()); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tool_state::{CpuStageTimer, ProfilerFrameSample};
+
+    #[test]
+    fn profiler_cpu_scopes_accumulate_observed_calls_without_double_counting_redraw() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        assert!(enter(Scope::GameInput, || panic!("disabled scope read the clock")).is_none());
+        let mut frame = CpuStageTimer::new_native(start);
+        assert!(enter(Scope::Workspace, || panic!("scope opened in the wrong phase")).is_none());
+        frame.finish_stage(CpuStage::Update, at(2));
+        assert!(enter(Scope::ProjectPanel, || panic!("scope opened without a parent")).is_none());
+        for (begin, end) in [(3, 7), (8, 10)] {
+            let mut workspace = enter(Scope::Workspace, || at(begin)).unwrap();
+            let mut project = enter(Scope::ProjectPanel, || at(begin)).unwrap();
+            project.finish_at(at(begin + 1));
+            workspace.finish_at(at(end));
+        }
+        frame.finish_stage(CpuStage::Ui, at(12));
+        let info = ProfilerFrameSample::new(1, frame.finish(), Default::default());
+        assert_eq!(info.total_ms, 12.0);
+        let workspace = info.times.details.get(Scope::Workspace).unwrap();
+        let project = info.times.details.get(Scope::ProjectPanel).unwrap();
+        assert_eq!((workspace.ms, workspace.calls, project.ms, project.calls), (6.0, 2, 2.0, 2));
+        assert!(info.times.details.get(Scope::WorkspaceLayout).is_none());
+        assert!(enter(Scope::GameInput, || panic!("capture already finished")).is_none());
+    }
+
+    #[test]
+    fn profiler_cpu_scopes_release_capture_on_early_redraw_return() {
+        let frame = CpuStageTimer::new_native(Instant::now());
+        assert!(Capture::begin().is_none());
+        measure(Scope::GameInput, || {});
+        drop(frame);
+        let next = Capture::begin().unwrap();
+        assert!(next.finish().get(Scope::GameInput).is_none());
+    }
+}

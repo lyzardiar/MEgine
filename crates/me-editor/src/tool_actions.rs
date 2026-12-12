@@ -83,9 +83,12 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
     if crate::build_scenes::command(state, app, name) { return true; }
     // Dynamic prefix handlers for Profiler, Timeline, and Animator
     if crate::gpu_profiler_ui::command(name, state) { return true; }
-    if name == "ProfScope_Redraw" && state.tools.prof_view == ProfilerViewMode::Hierarchy {
-        if !state.tools.prof_collapsed.remove("Redraw") {
-            state.tools.prof_collapsed.insert("Redraw".to_owned());
+    if state.tools.prof_view == ProfilerViewMode::Hierarchy
+        && let Some(scope) = name.strip_prefix("ProfScope_")
+        && (scope == "Redraw" || crate::profiler_cpu::Scope::ALL.into_iter().any(|row| row.info().parent_id() == scope))
+    {
+        if !state.tools.prof_collapsed.remove(scope) {
+            state.tools.prof_collapsed.insert(scope.to_owned());
         }
         return true;
     }

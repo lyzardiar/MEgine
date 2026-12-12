@@ -48,6 +48,7 @@ fn grid_mode(state: &EditorState, width: f32) -> bool {
 }
 
 pub fn build_project_body(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) -> UiNodeId {
+    let _profile = crate::profiler_cpu::scope(crate::profiler_cpu::Scope::ProjectPanel);
     let body = tree.spawn(
         "ProjectBody",
         WidgetKind::Panel,

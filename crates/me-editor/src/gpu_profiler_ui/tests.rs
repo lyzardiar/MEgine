@@ -38,6 +38,50 @@ fn hit(tree: &UiTree, id: &str, min_width: f32) {
 }
 
 #[test]
+fn profiler_cpu_project_scope_is_measured_and_folds_with_workspace() {
+    use crate::profiler_cpu::Scope;
+    use std::time::Instant;
+
+    let mut app = crate::build_editor_app(true);
+    let mut state = fixture();
+    state.open_dock_panel("project", "Project", &["console"]);
+    let mut timer = CpuStageTimer::new_native(Instant::now());
+    timer.finish_stage(CpuStage::Update, Instant::now());
+    for _ in 0..2 {
+        let tree = crate::workspace::layout_published_workspace(&mut app, &state, 1200.0, 760.0);
+        rect_for(&tree, "ProjectMain");
+    }
+    timer.finish_stage(CpuStage::Ui, Instant::now());
+    let sample = ProfilerFrameSample::new(15, timer.finish(), Default::default());
+    assert_eq!(sample.times.details.get(Scope::Workspace).unwrap().calls, 2);
+    assert_eq!(sample.times.details.get(Scope::ProjectPanel).unwrap().calls, 2);
+    assert!(sample.times.details.get(Scope::WorkspaceLayout).unwrap().calls >= 2);
+    assert!(sample.times.details.get(Scope::Paint).is_none());
+    state.tools.push_profiler_frame(sample);
+
+    let layout = |state: &EditorState, app: &me_app::App| {
+        let mut tree = UiTree::new();
+        let root = crate::profiler_panel::build_profiler_body(&mut tree, app, state, 880.0, 500.0);
+        tree.set_root(root);
+        tree.compute_layout(880.0, 500.0);
+        tree
+    };
+    let tree = layout(&state, &app);
+    let workspace = rect_for(&tree, "ProfScope_Workspace");
+    let project = rect_for(&tree, "ProfScope_ProjectPanel");
+    assert!(workspace.y < project.y);
+    assert!(tree.iter().any(|(_, node)| node.name == "ProfScope_ProjectPanel::nm"
+        && matches!(&node.kind, WidgetKind::Label { text, .. } if text.ends_with("×2"))));
+    assert!(find_named_rect(&tree, "ProfScope_Paint").is_none());
+
+    assert!(crate::tool_actions::handle_tool_command("ProfScope_Workspace", &mut state, &mut app));
+    let folded = layout(&state, &app);
+    rect_for(&folded, "ProfScope_Workspace");
+    assert!(find_named_rect(&folded, "ProfScope_ProjectPanel").is_none());
+    assert!(find_named_rect(&folded, "ProfScope_WorkspaceLayout").is_none());
+}
+
+#[test]
 fn profiler_cpu_records_only_observed_stages_and_clear_leaves_no_sample() {
     use std::time::{Duration, Instant};
 

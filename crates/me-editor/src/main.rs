@@ -187,6 +187,7 @@ mod headless_gpu_profiler;
 mod gpu_profiler_ui;
 mod gpu_profiler_host;
 mod profiler_panel;
+mod profiler_cpu;
 mod slow_frame;
 mod project_panel;
 mod rect_tool;
@@ -631,10 +632,11 @@ impl NativeEditorRunner {
 
                 if let (Some(gpu), Some(surface), Some(cfg), Some(comp)) = (&self.gpu, &self.surface, &mut self.config, &mut self.compositor) {
                     use tool_state::{CpuStage, CpuStageTimer, ProfilerCounters, ProfilerFrameSample};
+                    use profiler_cpu::{Scope, measure};
 
                     let cpu_t0 = Instant::now();
                     let mut cpu_profile = (self.editor_state.profiler_recording && self.editor_state.dock.is_tab_present("profiler"))
-                        .then(|| CpuStageTimer::new(cpu_t0));
+                        .then(|| CpuStageTimer::new_native(cpu_t0));
                     if self.editor_state.game_live() {
                         comp.canvas.advance_scene(&mut self.app, &mut self.editor_state, &mut comp.scene_renderer);
                     }
@@ -647,14 +649,16 @@ impl NativeEditorRunner {
                         comp.canvas.sync_mask_assets(&mut self.app, &mut self.editor_state, &mut comp.scene_renderer);
                         self.editor_state.refresh_canvas_reference(&mut self.app);
                     }
-                    #[cfg(windows)]
-                    self.editor_state.flush_game_input_frame_with(&mut self.app, frame_dt_ms * 0.001, gamepads, window, |state, canvas, world, output| {
-                        if let (Some(reader), Some(window)) = (&mut self.screen_reader, &self.window) {
-                            reader.drain(window, state, canvas, world, self.last_tree.as_ref(), output);
-                        }
+                    measure(Scope::GameInput, || {
+                        #[cfg(windows)]
+                        self.editor_state.flush_game_input_frame_with(&mut self.app, frame_dt_ms * 0.001, gamepads, window, |state, canvas, world, output| {
+                            if let (Some(reader), Some(window)) = (&mut self.screen_reader, &self.window) {
+                                reader.drain(window, state, canvas, world, self.last_tree.as_ref(), output);
+                            }
+                        });
+                        #[cfg(not(windows))]
+                        self.editor_state.flush_game_input_frame(&mut self.app, frame_dt_ms * 0.001, gamepads, window);
                     });
-                    #[cfg(not(windows))]
-                    self.editor_state.flush_game_input_frame(&mut self.app, frame_dt_ms * 0.001, gamepads, window);
                     script_ui::consume_diagnostics(&mut self.editor_state, &mut self.app);
                     state::audio::inspection::poll(&mut self.editor_state, &mut self.app);
                     state::audio::production::report_listener_warning(&mut self.editor_state, &mut self.app);
@@ -663,7 +667,7 @@ impl NativeEditorRunner {
                     let mut native = script_debug_ui::NativePauseFrame { window: self.window.as_deref(), gpu, surface, config: cfg, compositor: comp, close: &mut close };
                     let input_frame = self.app.world.resource::<me_app::Time>().frame_count;
                     let was_playing = self.editor_state.is_playing;
-                    if native.advance(&mut self.editor_state, &mut self.app, now) {
+                    if measure(Scope::AdvanceEditor, || native.advance(&mut self.editor_state, &mut self.app, now)) {
                         self.last_frame_instant = Instant::now();
                         self.controls.finish_gizmo_drag(&mut self.editor_state, &mut self.app, false);
                         self.controls.finish_transform_scrub(&mut self.editor_state, &mut self.app, false);
@@ -700,7 +704,7 @@ impl NativeEditorRunner {
                     self.controls.sync_tile_brush_hover(&tree, &mut self.editor_state, &self.app);
                     if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::Ui, Instant::now()); }
                     if let Some(timing) = &mut frame_timing { timing.views_started = Some(Instant::now()); }
-                    let (s0, s1, s2) = comp.prepare_views(&mut self.app, &mut self.editor_state, &paint);
+                    let (s0, s1, s2) = measure(Scope::PrepareViewportScenes, || comp.prepare_views(&mut self.app, &mut self.editor_state, &paint));
                     let views: Vec<_> = [s0.as_ref(), s1.as_ref(), s2.as_ref()].into_iter().enumerate()
                         .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
                     let lod = comp.plan_lod_views(&views, &mut self.editor_state);

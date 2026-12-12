@@ -2,6 +2,7 @@
 
 use crate::gpu_profiler_ui as gpu_ui;
 use crate::kit;
+use crate::profiler_cpu::{Details, Scope};
 use crate::state::EditorState;
 use crate::theme_ext::{pk, with_alpha};
 use crate::tool_state::{CpuStage, ProfilerFrameSample, ProfilerViewMode};
@@ -217,7 +218,7 @@ fn build_call_tree_section(
         gpu_ui::label(tree, sec, "ProfCpuEmpty", "No recorded CPU frames", w, 22.0, pk::MUTED);
         return;
     };
-    let notice = if sample.demo { "Demo data" } else { "Per-system CPU timing and GC data unavailable" };
+    let notice = if sample.demo { "Demo data" } else { "Recorded redraw wall time · per-system timing and GC unavailable" };
     gpu_ui::label(tree, sec, "ProfCpuScopeNotice", notice, w, 18.0, pk::MUTED);
 
     let sub_h = if h >= 102.0 { 24.0 } else { 0.0 };
@@ -226,8 +227,8 @@ fn build_call_tree_section(
         let sub = kit::row(tree, "ProfTreeBar", sub_h, 6.0, [10.0, 10.0]);
         tree.set_style(sub, UiStyle { fill_color: pk::SIDE, ..tree.get(sub).unwrap().style });
         for (id, name, active) in [
-            ("ProfView_Hier", "Redraw phases", hierarchy),
-            ("ProfView_Bars", "Flat list", !hierarchy),
+            ("ProfView_Hier", "Hierarchy", hierarchy),
+            ("ProfView_Bars", "Phases by time", !hierarchy),
         ] {
             let button = kit::text_btn(tree, state, id, None, name, false, 19.0, true, active, if active { pk::PINK } else { pk::MUTED });
             tree.add_child(sub, button);
@@ -243,54 +244,46 @@ fn build_call_tree_section(
     tree.set_style(header, UiStyle { fill_color: pk::TITLE, ..tree.get(header).unwrap().style });
     let title = kit::text_grow(tree, "ProfColHdr::ov", "Redraw phase", 10.5, pk::MUTED, FontKind::SansSemibold);
     tree.add_child(header, title);
-    for (id, text) in [("ProfCol_Pct", "% of redraw"), ("ProfCol_Time", "Wall ms")] {
+    for (id, text) in [("ProfCol_Pct", "% of redraw"), ("ProfCol_Time", "Inclusive ms")] {
         let label = tree.spawn(id, WidgetKind::Label { text: text.into(), font_size: 10.5 },
             UiStyle { width: Some(80.0), height: Some(20.0), text_color: pk::MUTED, font: FontKind::SansSemibold, text_align: TextAlign::Right, flex_shrink: 0.0, ..Default::default() });
         tree.add_child(header, label);
     }
     tree.add_child(sec, header);
 
-    let mut stages: Vec<_> = sample.times.stages().collect();
-    if !hierarchy {
-        stages.sort_by(|(_, a), (_, b)| b.total_cmp(a));
-    }
-    let collapsed = hierarchy && state.tools.prof_collapsed.contains("Redraw");
-    let mut rows = Vec::with_capacity(stages.len() + 1);
-    if hierarchy {
-        rows.push((None, sample.total_ms));
-    }
-    if !collapsed {
-        rows.extend(stages.into_iter().map(|(stage, ms)| (Some(stage), ms)));
-    }
+    let rows = cpu_rows(sample, hierarchy, &state.tools.prof_collapsed);
     let max_rows = ((h - 40.0 - sub_h).max(0.0) / 22.0).floor() as usize;
-    gpu_ui::rows(&state.tools.gpu_profiler, rows.iter().map(|(stage, _)| format!("ProfScope_{}", stage.map_or("Redraw", CpuStage::id))), max_rows);
+    gpu_ui::rows(&state.tools.gpu_profiler, rows.iter().map(|row| format!("ProfScope_{}", row.id)), max_rows);
     let first = state.tools.gpu_profiler.cpu_scroll.min(rows.len().saturating_sub(max_rows));
-    for (index, &(stage, elapsed)) in rows.iter().enumerate().skip(first).take(max_rows) {
-        let row_id = format!("ProfScope_{}", stage.map_or("Redraw", CpuStage::id));
-        let is_root = stage.is_none();
-        let color = stage.map_or(pk::HI, stage_color);
+    for (index, info) in rows.iter().enumerate().skip(first).take(max_rows) {
+        let row_id = format!("ProfScope_{}", info.id);
+        let color = info.color;
+        let elapsed = info.elapsed;
         let row = tree.spawn(
             &row_id,
-            if is_root { WidgetKind::Button { label: String::new(), hovered: false, pressed: false } } else { WidgetKind::Panel },
+            if info.foldable { WidgetKind::Button { label: String::new(), hovered: false, pressed: false } } else { WidgetKind::Panel },
             UiStyle {
                 direction: FlexDir::Row,
                 width: Some(w),
                 height: Some(22.0),
                 gap: 4.0,
-                pad: Some([if hierarchy && !is_root { 24.0 } else { 10.0 }, 0.0, 10.0, 0.0]),
+                pad: Some([10.0 + f32::from(info.depth) * 14.0, 0.0, 10.0, 0.0]),
                 fill_color: if state.hovered == row_id || state.tools.gpu_profiler.focus() == row_id { pk::HOVER } else if index % 2 == 1 { pk::ZEBRA } else { pk::CLEAR },
                 align_items: Some(Align::Center),
                 flex_shrink: 0.0,
                 ..Default::default()
             },
         );
-        if is_root {
+        if info.foldable {
+            let collapsed = state.tools.prof_collapsed.contains(info.id);
             let icon = kit::icon(tree, format!("{row_id}::ch"), if collapsed { ic::CHEVRON_RIGHT } else { ic::CHEVRON_DOWN }, 11.0, pk::MUTED);
             tree.add_child(row, icon);
         }
         let dot = tree.spawn(format!("{row_id}::dot"), WidgetKind::Panel,
             UiStyle { width: Some(7.0), height: Some(7.0), corner_radius: 3.5, fill_color: color, flex_shrink: 0.0, ..Default::default() });
-        let name = kit::text_grow(tree, format!("{row_id}::nm"), stage.map_or("Editor redraw (main thread)", CpuStage::name), 11.0, pk::HI, FontKind::Sans);
+        let label = if info.calls > 1 { format!("{} ×{}", info.name, info.calls) } else { info.name.to_owned() };
+        let name = kit::text_grow(tree, format!("{row_id}::nm"), &label, 11.0, pk::HI, FontKind::Sans);
+        tree.set_style(name, UiStyle { ellipsis: true, ..tree.get(name).unwrap().style });
         tree.add_child(row, dot);
         tree.add_child(row, name);
 
@@ -301,5 +294,50 @@ fn build_call_tree_section(
             tree.add_child(row, cell);
         }
         tree.add_child(sec, row);
+    }
+}
+
+struct CpuRow {
+    id: &'static str,
+    name: &'static str,
+    elapsed: f32,
+    calls: u32,
+    color: [f32; 4],
+    depth: u8,
+    foldable: bool,
+}
+
+fn cpu_rows(sample: &ProfilerFrameSample, hierarchy: bool, collapsed: &std::collections::HashSet<String>) -> Vec<CpuRow> {
+    let mut rows = Vec::new();
+    if hierarchy {
+        rows.push(CpuRow { id: "Redraw", name: "Editor redraw (main thread)", elapsed: sample.total_ms,
+            calls: 1, color: pk::HI, depth: 0, foldable: sample.times.stages().next().is_some() });
+        if collapsed.contains("Redraw") { return rows; }
+    }
+    for (stage, elapsed) in sample.times.stages() {
+        let id = stage.id();
+        let color = stage_color(stage);
+        let children = hierarchy && Scope::ALL.into_iter().any(|scope| {
+            scope.info().parent_id() == id && sample.times.details.get(scope).is_some()
+        });
+        rows.push(CpuRow { id, name: stage.name(), elapsed, calls: 1, color, depth: u8::from(hierarchy), foldable: children });
+        if children && !collapsed.contains(id) {
+            append_scope_rows(&mut rows, &sample.times.details, collapsed, id, color, 2);
+        }
+    }
+    if !hierarchy { rows.sort_by(|a, b| b.elapsed.total_cmp(&a.elapsed)); }
+    rows
+}
+
+fn append_scope_rows(rows: &mut Vec<CpuRow>, details: &Details, collapsed: &std::collections::HashSet<String>, parent: &str, color: [f32; 4], depth: u8) {
+    for scope in Scope::ALL {
+        let info = scope.info();
+        if info.parent_id() != parent { continue; }
+        let Some(sample) = details.get(scope) else { continue };
+        let foldable = Scope::ALL.into_iter().any(|child| child.info().parent == Some(scope) && details.get(child).is_some());
+        rows.push(CpuRow { id: info.id, name: info.name, elapsed: sample.ms, calls: sample.calls, color, depth, foldable });
+        if foldable && !collapsed.contains(info.id) {
+            append_scope_rows(rows, details, collapsed, info.id, color, depth + 1);
+        }
     }
 }

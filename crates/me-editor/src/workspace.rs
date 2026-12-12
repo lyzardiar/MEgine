@@ -61,6 +61,7 @@ thread_local! {
 }
 
 fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, live: bool, publish_composite: bool) -> UiTree {
+    let _profile = crate::profiler_cpu::scope(crate::profiler_cpu::Scope::Workspace);
     #[cfg(test)]
     let start = std::time::Instant::now();
     if let Some(tree) = crate::external_project_ui::workspace(app, state, width, height) { return tree; }
@@ -144,29 +145,29 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     tree.set_root(root);
     #[cfg(test)]
     let layout = std::time::Instant::now();
-    tree.compute_layout(width, height);
+    compute_workspace_layout(&mut tree, width, height);
     #[cfg(test)]
     let finalize = std::time::Instant::now();
-    if crate::inspector_2d::finalize_rect_clamp(&mut tree, app, state) { tree.compute_layout(width, height); }
+    if crate::inspector_2d::finalize_rect_clamp(&mut tree, app, state) { compute_workspace_layout(&mut tree, width, height); }
 
     crate::inspector_panel::script_input::register_tab_order(&mut tree, state);
-    if crate::inspector_panel::script_console::place_inspector_reveal(&mut tree, state) { tree.compute_layout(width, height); }
-    if crate::sprite_authoring_ui::clamp_scroll(&mut tree, state) { tree.compute_layout(width, height); }
-    if crate::lighting_panel::clamp_scroll(&mut tree, state) { tree.compute_layout(width, height); }
-    if crate::inspector_camera_stack_2d::reveal(&mut tree, state) { tree.compute_layout(width, height); }
-    if crate::inspector_lod_group::reveal(&mut tree, state) { tree.compute_layout(width, height); }
-    if crate::inspector_camera_follow_2d::input::reveal(&mut tree, state) { tree.compute_layout(width, height); }
-    if crate::inspector_2d::adaptive::reveal(&mut tree, state) { tree.compute_layout(width, height); }
-    if crate::rule_tile_variant::ui::reveal(&mut tree, state) { tree.compute_layout(width, height); }
-    if crate::inspector_2d::inspector_ui_mask::reveal_image(&mut tree, state) { tree.compute_layout(width, height); }
-    if crate::particle_preview::reveal_inspector(&mut tree, state) { tree.compute_layout(width, height); }
+    if crate::inspector_panel::script_console::place_inspector_reveal(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
+    if crate::sprite_authoring_ui::clamp_scroll(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
+    if crate::lighting_panel::clamp_scroll(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
+    if crate::inspector_camera_stack_2d::reveal(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
+    if crate::inspector_lod_group::reveal(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
+    if crate::inspector_camera_follow_2d::input::reveal(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
+    if crate::inspector_2d::adaptive::reveal(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
+    if crate::rule_tile_variant::ui::reveal(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
+    if crate::inspector_2d::inspector_ui_mask::reveal_image(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
+    if crate::particle_preview::reveal_inspector(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
     let prefab_reveal = if find_rect(&tree, crate::inspector_panel::nested_asset::ANCHOR).is_some() {
         crate::inspector_panel::nested_asset::place_focus(&mut tree, state)
     } else { crate::inspector_panel::prefab::place_focus(&mut tree, app, state) };
-    if prefab_reveal { tree.compute_layout(width, height); }
-    if crate::inspector_anim2d::blend::layout(&mut tree, state) { tree.compute_layout(width, height); }
-    if crate::physics_2d::reveal_focus(&mut tree, state) { tree.compute_layout(width, height); }
-    if crate::inspector_particle_3d::reveal(&mut tree, state) { tree.compute_layout(width, height); }
+    if prefab_reveal { compute_workspace_layout(&mut tree, width, height); }
+    if crate::inspector_anim2d::blend::layout(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
+    if crate::physics_2d::reveal_focus(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
+    if crate::inspector_particle_3d::reveal(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
     crate::insp_widgets::finalize_sliders(&mut tree);
     if let Some(rect) = find_rect(&tree, "scene_view") {
         state.lighting_view_origin.set([rect.x, rect.y]);
@@ -227,7 +228,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     }
     crate::timeline_2d_panel::attach_banner(&mut tree, root, state);
     crate::timeline_2d_panel::attach_picker(&mut tree, root, state, width, height);
-    if state.anim2d.slice_picker_anchor.is_some() && state.open_menu != OpenMenu::None { tree.compute_layout(width, height); }
+    if state.anim2d.slice_picker_anchor.is_some() && state.open_menu != OpenMenu::None { compute_workspace_layout(&mut tree, width, height); }
     if state.open_menu != OpenMenu::None {
         attach_active_popover(&mut tree, root, app, state, width, height);
     }
@@ -246,11 +247,11 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     if hierarchy_overlay || hierarchy_tooltip || crate::tool_state::frame_debugger_panel::attach_tooltip(&mut tree, root, state, [width, height]) || camera_stack_feedback || palette_tooltip || rule_tooltip || tile_tooltip || atlas_tooltip || canvas_tooltip || lighting_tooltip || audio_tooltip
         || locale_tooltip || animator_tooltip || state.open_menu != OpenMenu::None || state.anim2d.slice_picker_anchor.is_some() || state.anim2d.preview.is_some()
     {
-        tree.compute_layout(width, height);
+        compute_workspace_layout(&mut tree, width, height);
     }
     let canvas_mask = crate::viewport_tabs::canvas_image_mask_gizmos::attach(&mut tree, app, state);
     let sprite_mask = live && crate::scene_sprite_mask_overlay::attach(&mut tree, app, state);
-    if canvas_mask || sprite_mask { tree.compute_layout(width, height); }
+    if canvas_mask || sprite_mask { compute_workspace_layout(&mut tree, width, height); }
     crate::state::audio::input::remember_geometry(state, &tree);
     crate::rect_tool_layout::finalize_strokes(&mut tree);
     crate::inspector_particle_2d::register_focus(&mut tree, state);
@@ -258,11 +259,11 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     crate::nav_panel::register_focus(&tree, state);
     crate::nav_actions::link::input::register_focus(&tree, state);
     crate::sprite_authoring_ui::register(&mut tree, state);
-    if crate::sprite_authoring_ui::attach_hint(&mut tree, root, state, [width, height]) { tree.compute_layout(width, height); }
-    if crate::external_project_ui::attach(&mut tree, root, state, width, height) { tree.compute_layout(width, height); }
+    if crate::sprite_authoring_ui::attach_hint(&mut tree, root, state, [width, height]) { compute_workspace_layout(&mut tree, width, height); }
+    if crate::external_project_ui::attach(&mut tree, root, state, width, height) { compute_workspace_layout(&mut tree, width, height); }
     if crate::modal_windows::blocks_workspace(state) {
         attach_active_modal(&mut tree, root, app, state, width, height);
-        tree.compute_layout(width, height);
+        compute_workspace_layout(&mut tree, width, height);
     }
     #[cfg(test)]
     WORKSPACE_TIMES.with(|timing| {
@@ -270,6 +271,10 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
         timing.set(([create + (layout - start), solve + (finalize - layout), finish + finalize.elapsed()], count + 1));
     });
     tree
+}
+
+fn compute_workspace_layout(tree: &mut UiTree, width: f32, height: f32) {
+    crate::profiler_cpu::measure(crate::profiler_cpu::Scope::WorkspaceLayout, || tree.compute_layout(width, height));
 }
 
 pub fn find_rect(tree: &UiTree, name: &str) -> Option<UiRect> {

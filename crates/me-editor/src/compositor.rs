@@ -160,9 +160,11 @@ impl EditorCompositor {
     }
 
     pub fn collect_ui_paint(&mut self, tree: &UiTree) -> PaintOutput {
-        let paint = UiPainter::collect_with_text(tree, &self.gpu, &mut self.glyph_atlas, &mut self.text_engine);
-        self.project_thumbnails.collect(tree, &paint);
-        self.surface_preview.collect(tree, &paint);
+        use crate::profiler_cpu::{Scope, measure, scope};
+        let _profile = scope(Scope::Paint);
+        let paint = measure(Scope::WidgetPaint, || UiPainter::collect_with_text(tree, &self.gpu, &mut self.glyph_atlas, &mut self.text_engine));
+        measure(Scope::ThumbnailCollect, || self.project_thumbnails.collect(tree, &paint));
+        measure(Scope::SurfaceCollect, || self.surface_preview.collect(tree, &paint));
         paint
     }
 
@@ -377,6 +379,7 @@ impl EditorCompositor {
     pub(crate) fn refresh_lod_inspector(&mut self, state: &mut crate::state::EditorState, plans: &LodViewportPlans,
         rebuild: impl FnOnce(&crate::state::EditorState) -> UiTree) -> Option<(UiTree, PaintOutput)> {
         if !state.publish_lod_views(plans) { return None; }
+        let _profile = crate::profiler_cpu::scope(crate::profiler_cpu::Scope::LodRefresh);
         let tree = rebuild(state);
         let paint = self.collect_ui_paint(&tree);
         Some((tree, paint))
@@ -565,11 +568,11 @@ impl EditorCompositor {
             if thumbnails::slot(slot.view_id) || slot.view_id == crate::surface_preview::VIEW_ID { continue; }
             if slot.view_id != PREVIEW_VIEW_ID && !crate::color_picker::gpu::slot(slot.view_id) && debug.as_ref().is_none_or(|debug| debug.target != slot.view_id) { self.ensure_blitter(slot.view_id); }
         }
-        {
+        crate::profiler_cpu::measure(crate::profiler_cpu::Scope::ThumbnailPrepare, || {
             #[cfg(test)]
             let _probe = project_probe::render_scope(project_probe::RenderStep::Thumbnails);
             self.project_thumbnails.prepare(&self.gpu, self.output_format, paint, swapchain_view, swapchain_size);
-        }
+        });
 
         #[cfg(test)]
         let ui_probe = project_probe::render_scope(project_probe::RenderStep::UiEncode);

@@ -11,7 +11,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 pub const MAX_PROFILER_FRAMES: usize = 300;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum CpuStage {
     Update,
     Ui,
@@ -29,7 +29,7 @@ impl CpuStage {
     pub(crate) fn name(self) -> &'static str {
         match self {
             Self::Update => "Editor update",
-            Self::Ui => "UI build and layout",
+            Self::Ui => "Build UI and collect paint",
             Self::PrepareViews => "Prepare views",
             Self::Acquire => "Acquire surface texture",
             Self::EncodeSubmit => "Encode and submit",
@@ -50,15 +50,18 @@ impl CpuStage {
 }
 
 #[derive(Default, Clone, Debug)]
-pub(crate) struct CpuStageTimes([Option<f32>; 6]);
+pub(crate) struct CpuStageTimes {
+    stages: [Option<f32>; 6],
+    pub(crate) details: crate::profiler_cpu::Details,
+}
 
 impl CpuStageTimes {
     pub(crate) fn stages(&self) -> impl Iterator<Item = (CpuStage, f32)> + '_ {
-        CpuStage::ALL.into_iter().zip(self.0).filter_map(|(stage, ms)| Some((stage, ms?)))
+        CpuStage::ALL.into_iter().zip(self.stages).filter_map(|(stage, ms)| Some((stage, ms?)))
     }
 
     pub(crate) fn first_stage(ms: f32) -> Self {
-        Self([Some(ms), None, None, None, None, None])
+        Self { stages: [Some(ms), None, None, None, None, None], ..Default::default() }
     }
 }
 
@@ -66,19 +69,28 @@ impl CpuStageTimes {
 pub(crate) struct CpuStageTimer {
     checkpoint: std::time::Instant,
     times: CpuStageTimes,
+    capture: Option<crate::profiler_cpu::Capture>,
 }
 
 impl CpuStageTimer {
     pub(crate) fn new(start: std::time::Instant) -> Self {
-        Self { checkpoint: start, times: CpuStageTimes::default() }
+        Self { checkpoint: start, times: CpuStageTimes::default(), capture: None }
+    }
+
+    pub(crate) fn new_native(start: std::time::Instant) -> Self {
+        Self { capture: crate::profiler_cpu::Capture::begin(), ..Self::new(start) }
     }
 
     pub(crate) fn finish_stage(&mut self, stage: CpuStage, end: std::time::Instant) {
-        self.times.0[stage as usize] = Some(end.duration_since(self.checkpoint).as_secs_f32() * 1000.0);
+        self.times.stages[stage as usize] = Some(end.duration_since(self.checkpoint).as_secs_f32() * 1000.0);
         self.checkpoint = end;
+        if let Some(capture) = &self.capture { capture.next_stage(stage); }
     }
 
-    pub(crate) fn finish(self) -> CpuStageTimes { self.times }
+    pub(crate) fn finish(mut self) -> CpuStageTimes {
+        if let Some(capture) = self.capture.take() { self.times.details = capture.finish(); }
+        self.times
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default)]
