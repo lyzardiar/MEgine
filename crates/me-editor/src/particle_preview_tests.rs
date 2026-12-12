@@ -375,6 +375,51 @@ fn tree_layout_keeps_all_controls_reachable_and_narrow_strip_below_scene() {
 }
 
 #[test]
+fn compact_preview_respects_collision_visibility_and_docking() {
+    const PREVIEW_PANE_HEIGHT: f32 = 360.0;
+    for collision_enabled in [false, true] {
+        let mut config = main_emitter(1.0 / 60.0);
+        config.collision.enabled = collision_enabled;
+        let (mut state, mut app, _, _) = fixture(config);
+        let mut controls = EditorInputController::default();
+        for width in [600.0, 300.0, 299.0, 260.0, 259.0, 200.0] {
+            let tree = pane_at_height(&state, &mut app, width, PREVIEW_PANE_HEIGHT);
+            let strip = find_named_rect(&tree, input::ROOT).unwrap();
+            let viewport = find_named_rect(&tree, "scene_view").unwrap();
+            // Floating needs two 8 px margins and at least 64 px of unobstructed Scene above the strip.
+            let collision_summary_needs_dock = collision_enabled && strip.height + 80.0 > PREVIEW_PANE_HEIGHT - viewport.y;
+            if width < 260.0 || collision_summary_needs_dock {
+                assert!((strip.y - viewport.y - viewport.height).abs() < 1.0, "{width} px, collision={collision_enabled}: {strip:?} below {viewport:?}");
+            } else {
+                assert!(strip.x > viewport.x && strip.y + strip.height < viewport.y + viewport.height,
+                    "{width} px, collision={collision_enabled}: {strip:?} inside {viewport:?}");
+            }
+            let mut rects: Vec<UiRect> = Vec::new();
+            for control in input::Control::ALL {
+                if control == input::Control::Contacts && !collision_enabled {
+                    assert!(find_named_rect(&tree, control.id()).is_none(), "Contacts visible with collision off at {width} px");
+                    continue;
+                }
+                let [x, y] = mouse_position(&tree, control.id());
+                assert!(strip.contains(x, y) && rects.iter().all(|rect| !rect.contains(x, y)));
+                let rect = find_named_rect(&tree, control.id()).unwrap();
+                assert!(strip.contains(rect.x, rect.y) && strip.contains(rect.x + rect.width, rect.y + rect.height));
+                rects.push(rect);
+            }
+            assert!(find_named_rect(&tree, "ParticlePreview::Status0").is_some_and(|rect| rect.width > 150.0));
+            let show_counts = find_named_rect(&tree, "ParticlePreview::Counts0").is_some();
+            assert_eq!(show_counts, width >= 260.0);
+        }
+        let tree = pane(&state, &mut app, 200.0);
+        click(&mut controls, &tree, &mut state, &mut app, input::Control::Details.id());
+        let tree = pane(&state, &mut app, 200.0);
+        assert!(find_named_rect(&tree, "ParticlePreview::Details0").is_some());
+        let color = |id| tree.iter().find(|(_, node)| node.name == id).unwrap().1.style.border_color;
+        assert_eq!(color(input::Control::Details.id()), crate::theme_ext::pk::PINK);
+    }
+}
+
+#[test]
 fn real_input_drag_escape_and_blur_respect_scene_ownership() {
     let (mut state, mut app, entity, now) = fixture(main_emitter(1.0 / 60.0));
     let mut controls = EditorInputController::default();
