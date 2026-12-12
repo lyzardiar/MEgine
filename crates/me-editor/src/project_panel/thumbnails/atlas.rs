@@ -124,22 +124,27 @@ impl Atlas {
     }
 
     pub fn update(&mut self, gpu: &GpuDevice, size: [u32; 2], cells: &[Cell<'_>], cache: &Cache, capture: bool) {
-        self.resident.retain(|path, (slot, version)| {
-            let keep = cache.visible(path).is_some_and(|entry| entry.version == *version);
-            if !keep { self.free.push(*slot); }
-            keep
-        });
         let mut uploads = 0;
         let mut next = Vec::with_capacity(cells.len());
         for floating in [false, true] {
             for cell in cells.iter().filter(|cell| cell.floating == floating) {
                 let Some(entry) = cache.visible(cell.source) else { continue };
                 let Some(image) = &entry.pixels else { continue };
-                let slot = if let Some(&(slot, _)) = self.resident.get(cell.source) {
+                let previous = self.resident.get(cell.source).copied();
+                let slot = if let Some((slot, version)) = previous && version == entry.version {
                     slot
                 } else {
                     if !capture && uploads >= UPLOADS_PER_FRAME { continue; }
-                    let Some(slot) = self.free.pop() else { continue };
+                    let slot = if let Some((slot, _)) = previous {
+                        // A changed file can reuse its own slot but never its old pixels.
+                        slot
+                    } else {
+                        if self.free.is_empty() {
+                            recycle_slots(&mut self.resident, &mut self.free, cache, capture);
+                        }
+                        let Some(slot) = self.free.pop() else { continue };
+                        slot
+                    };
                     let [x, y] = self.layout.origin(slot);
                     let mut dst = self.texture.as_image_copy();
                     dst.origin = wgpu::Origin3d { x, y, z: 0 };
@@ -181,6 +186,62 @@ impl Atlas {
         pass.set_vertex_buffer(0, self.buffer.slice(..));
         pass.draw(0..4, range);
     }
+}
+
+/// Keep recently hidden images in otherwise unused atlas slots. This only
+/// scans the map when a new image actually needs space, never on an idle frame.
+fn recycle_slots(resident: &mut HashMap<Source, (u32, u64)>, free: &mut Vec<u32>, cache: &Cache, capture: bool) {
+    let mut ages: Vec<_> = resident.iter()
+        .filter_map(|(key, (_, version))| cache.eviction_rank(key, *version))
+        .collect();
+    if ages.is_empty() { return; }
+    // Reclaim one upload budget at a time. A one-shot capture can fill the
+    // whole texture at once and must not displace any of its remaining draws.
+    let n = if capture { ages.len() } else { UPLOADS_PER_FRAME.min(ages.len()) };
+    let cutoff = *ages.select_nth_unstable(n - 1).1;
+    resident.retain(|key, (slot, version)| {
+        let evict = cache.eviction_rank(key, *version).is_some_and(|last| last <= cutoff);
+        if evict { free.push(*slot); }
+        !evict
+    });
+}
+
+#[cfg(test)]
+#[test]
+fn project_atlas_keeps_recent_pixels_and_pins_visible_sources_during_eviction() {
+    let stage = crate::project_panel::tests::stage();
+    let mut resident = HashMap::new();
+    let mut cache = Cache::default();
+    let mut free = Vec::new();
+    let images: Vec<_> = (0..64u32).map(|i| {
+        let path = stage.path().join("assets").join(format!("tile-{i}.png"));
+        image::RgbaImage::from_pixel(4, 4, image::Rgba([i as u8, 0, 0, 255])).save(&path).unwrap();
+        Source { path, crop: None }
+    }).collect();
+    for group in [0..20, 20..44, 44..64] {
+        cache.begin(1, 32);
+        cache.request_many(images[group.clone()].iter(), true);
+        for i in group {
+            let entry = cache.visible(&images[i]).unwrap();
+            assert!(entry.pixels.is_some());
+            resident.insert(images[i].clone(), (i as u32, entry.version));
+        }
+    }
+    recycle_slots(&mut resident, &mut free, &cache, false);
+    free.sort_unstable();
+    assert_eq!(free, (0u32..20).collect::<Vec<_>>());
+    assert_eq!(resident.len(), 44);
+    // A capture may reclaim all hidden cells but not the current 20 visible ones.
+    recycle_slots(&mut resident, &mut free, &cache, true);
+    assert_eq!(resident.len(), 20);
+    assert!(images[44..].iter().all(|key| resident.contains_key(key)));
+    // The same paths from a new Project index no longer own those pixels.
+    cache.begin(2, 32);
+    cache.request_many(images[44..].iter(), true);
+    recycle_slots(&mut resident, &mut free, &cache, false);
+    assert!(resident.is_empty());
+    free.sort_unstable();
+    assert_eq!(free, (0u32..64).collect::<Vec<_>>());
 }
 
 #[cfg(test)]

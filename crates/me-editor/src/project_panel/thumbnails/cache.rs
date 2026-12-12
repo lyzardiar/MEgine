@@ -329,6 +329,15 @@ impl Cache {
         self.entries.get(source).filter(|e| e.last_seen == self.frame)
     }
 
+    /// An obsolete version has priority for eviction. Current draws are pinned,
+    /// including cells the atlas has not visited yet this frame.
+    pub(super) fn eviction_rank(&self, source: &Source, version: u64) -> Option<u64> {
+        match self.entries.get(source) {
+            Some(entry) if entry.version == version => (entry.last_seen != self.frame).then_some(entry.last_seen),
+            _ => Some(0),
+        }
+    }
+
     pub fn hide(&mut self) {
         self.pending.clear();
     }
