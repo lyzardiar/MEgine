@@ -25,7 +25,8 @@ fn mesh_textures_round_trip_sources_without_resident_layers() {
         let bytes = encode_scene_bin(&snapshot).unwrap();
         assert!(bytes.starts_with(b"MSCENE89"));
         let preview = read_binary_scene_preview(&bytes, 1, || false).unwrap();
-        assert_eq!(preview[0].unsupported_mesh_components, !refs.is_empty());
+        assert!(!preview[0].unsupported_mesh_components);
+        assert_eq!(preview[0].mesh_textures.as_ref(), (!refs.is_empty()).then_some(&refs));
         let ron = ron::to_string(&snapshot).unwrap();
         for mut loaded in [decode_scene_bin(&bytes).unwrap(), decode_scene_ron(&ron).unwrap()] {
             assert_eq!(loaded, snapshot);

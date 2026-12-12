@@ -250,11 +250,14 @@ fn mapped_material_cache_follows_guid_and_rechecks_paired_source_between_frames(
         (entry.version, entry.pixels.as_ref().map(|image| image[(32, 32)].0))
     };
     let (first, red) = next();
-    assert!(red.unwrap()[0] > 170 && red.unwrap()[1] == 0);
+    // URP Neutral compresses a unit primary to 0.88 and mixes in 0.01556
+    // linear white. The thumbnail stores the gamma-encoded display result.
+    assert_eq!(red, Some([241, 38, 38, 255]));
     assert_eq!(next(), (first, red));
     write([0, 255, 0, 255]);
     let (second, green) = next();
-    assert!(second > first && green.unwrap()[1] > 170 && green.unwrap()[0] == 0);
+    assert!(second > first);
+    assert_eq!(green, Some([38, 241, 38, 255]));
     let sidecar = AssetMeta::sidecar_path(&actual);
     fs::remove_file(&sidecar).unwrap();
     assert!(next().1.is_none());
