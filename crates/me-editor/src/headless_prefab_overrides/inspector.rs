@@ -99,7 +99,27 @@ pub(super) fn narrow_play(editor: &mut Editor, report: &mut Report) -> Result {
 
         editor.select(101)?;
         editor.field("Fold_Sprite", "OpenColor_Sprite")?;
-        let tree = editor.reveal("RevertField_sprite.order_in_layer")?;
+        // Enter the Inspector through a real pointer action, then let normal Tab
+        // navigation reveal the stacked heading and controls in the same frame.
+        editor.click("PrefabOverridesBtn")?;
+        editor.key(KeyCode::Escape);
+        let order_revert = "RevertField_sprite.order_in_layer";
+        let mut tree = editor.tree();
+        let count = editor.state.prefab_ui.tab_order.borrow().len();
+        for _ in 0..count {
+            if focus(editor) == Some(order_revert) { break; }
+            editor.key(KeyCode::Tab);
+            tree = editor.tree();
+        }
+        require(focus(editor) == Some(order_revert), "Tab could not reach Order in Layer revert")?;
+        let caption = node(&tree, "OrderInLayerRow::lbl")?.computed_rect;
+        let controls = node(&tree, "OrderInLayerRow::controls")?.computed_rect;
+        let revert = node(&tree, order_revert)?;
+        require(revert.style.border_width > 0.0 && revert.style.border_color == crate::theme_ext::pk::PINK,
+            "Order in Layer revert lost its focus ring")?;
+        require(caption.width > 0.0 && super::editor::right(caption) <= revert.computed_rect.x + 0.01
+            && super::editor::bottom(caption).max(super::editor::bottom(revert.computed_rect)) <= controls.y + 0.01,
+            "Order in Layer heading overlaps its revert or the input row")?;
         let color = node(&tree, "OpenColor_Sprite")?.computed_rect;
         require(color.width >= 102.0, format!("Color input is {} px", color.width))?;
         check_hit_group(&tree, "InspectorBody", &["OpenColor_Sprite", "RevertField_sprite.color", "CanvasEdit_OrderInLayer", "OrderDecBtn", "OrderIncBtn", "RevertField_sprite.order_in_layer"])?;
@@ -145,7 +165,8 @@ pub(super) fn narrow_play(editor: &mut Editor, report: &mut Report) -> Result {
         let before_revert = editor.scene();
         editor.key(KeyCode::Enter);
         editor.tree();
-        require(focus(editor) == Some("OpenColor_Sprite"), "revert did not return focus to the color input")?;
+        require(crate::inspector_panel::prefab::prefab_ops::keyboard_target(&editor.state).as_deref() == Some("OpenColor_Sprite"),
+            "revert did not return focus to the color input")?;
         require(editor.scene() != before_revert, "keyboard revert did not change the scene")?;
         editor.shortcut(KeyCode::KeyZ);
         require(editor.scene() == before_revert, "keyboard field revert is not one-step undoable")

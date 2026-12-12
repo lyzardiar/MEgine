@@ -72,7 +72,23 @@ impl Replay<'_> {
     fn select_asset(&mut self, path: &Path) -> Result {
         self.editor.state.open_folder(path.parent().ok_or("asset has no parent folder")?.to_owned());
         let index = self.editor.state.project_items().iter().position(|entry| entry.path == path).ok_or("asset is missing from Project")?;
-        self.click(&format!("ProjItem_{index}"))?;
+        let id = format!("ProjItem_{index}");
+        let tree = self.editor.tree();
+        let grid = node(&tree, &crate::project_panel::project_grid_id(&self.editor.state))?.computed_rect;
+        let [x, y] = center(node(&tree, &id)?.computed_rect);
+        if y < grid.y || y >= grid.y + grid.height {
+            // The compact Project panel can paint part of the tile above the footer.
+            // Route a wheel event over the grid instead of clicking through the clip.
+            let at = center(grid);
+            let lines = (at[1] - y) / 66.0;
+            crate::controls_ctx::route_wheel_scroll(at, winit::event::MouseScrollDelta::LineDelta(0.0, lines),
+                Some(&tree), &mut self.editor.state, &mut self.editor.app);
+            let scrolled = self.editor.tree();
+            let [sx, sy] = center(node(&scrolled, &id)?.computed_rect);
+            self.note("project-wheel", json!({"control": id, "before": [x, y], "after": [sx, sy], "lines": lines}));
+            require(grid.contains(sx, sy), format!("{id} center outside Project after wheel"))?;
+        }
+        self.click(&id)?;
         require(self.editor.state.selected_asset.as_deref() == Some(path), "Project selected the wrong asset")
     }
 

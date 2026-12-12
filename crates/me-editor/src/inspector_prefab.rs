@@ -542,6 +542,18 @@ pub(crate) fn place_focus(tree: &mut UiTree, app: &App, state: &EditorState) -> 
     let hit = target.and_then(|name| tree.iter().find(|(_, node)| &node.name == name).map(|(id, node)| (id, node.computed_rect, node.style)));
     if let Some((id, rect, style)) = hit.filter(|_| state.focus_panel == FocusPanel::Inspector && state.open_menu == OpenMenu::None) {
         tree.set_style(id, UiStyle { border_width: 1.0, border_color: pk::PINK, ..style });
+        // On narrow Inspectors the revert button lives in a heading above the input.
+        // Reveal the whole property when it fits, keeping the focus ring on the button.
+        let rect = tree.get(id).filter(|button| button.name.starts_with("RevertField_"))
+            .and_then(|button| tree.get(button.parent?))
+            .and_then(|title| {
+                let name = title.name.strip_suffix("::title")?;
+                let group = tree.get(title.parent?)?;
+                (group.name == name && group.computed_rect.height <= body.height
+                    && group.children.iter().any(|&child| tree.get(child).is_some_and(|node|
+                        node.name.strip_suffix("::controls") == Some(name))))
+                    .then_some(group.computed_rect)
+            }).unwrap_or(rect);
         let current = (body.y - content_rect.y).max(0.0);
         if state.prefab_ui.reveal.replace(false) && (rect.y < body.y || rect.y + rect.height > body.y + body.height) {
             let scroll = (current + rect.y + rect.height * 0.5 - body.y - body.height * 0.5).clamp(0.0, (content_rect.height - body.height + 16.0).max(0.0));
