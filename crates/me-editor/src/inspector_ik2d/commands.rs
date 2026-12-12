@@ -72,9 +72,14 @@ fn page<T>(state: &EditorState, items: &[T], make: impl FnMut(&T) -> MenuEntry) 
 }
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Option<Vec<MenuEntry>> {
-    if picker == MENU { return Some(vec![item("Reset_SpriteIk2D", None, "Reset", ""), item("Remove_SpriteIk2D", None, "Remove Component", "")]); }
+    let can_edit = state.inspected_entity().is_some_and(|host| editable(state, host));
+    if picker == MENU {
+        return Some(vec![item_ex("Reset_SpriteIk2D", None, "Reset", "", can_edit, false),
+            item_ex("Remove_SpriteIk2D", None, "Remove Component", "", can_edit, false)]);
+    }
     let (prefix, cid) = control_id(picker)?;
     if !matches!(prefix, TARGET | ROOT | MID | TIP | MIRROR) { return None; }
+    if !can_edit { return Some(Vec::new()); }
     let entries = (|| {
         let host = state.inspected_entity()?;
         let chain = app.world.get::<SpriteIk2D>(host)?.solvers.iter().find(|chain| chain.id == cid)?;
@@ -131,7 +136,7 @@ pub(crate) fn drop_target(state: &mut EditorState, app: &mut App, slot: &str, dr
 
 pub(crate) fn hover_target(state: &EditorState, app: &mut App, slot: Option<&str>, dragged: Entity) -> bool {
     let feedback = slot.and_then(control_id).filter(|(prefix, _)| *prefix == TARGET)
-        .zip(state.inspected_entity()).map(|((_, cid), host)| (host, cid, !state.is_playing && rig(&app.world, host).is_some() && target_ok(&app.world, host, dragged)));
+        .zip(state.inspected_entity()).map(|((_, cid), host)| (host, cid, editable(state, host) && rig(&app.world, host).is_some() && target_ok(&app.world, host, dragged)));
     app.world.get_resource_or_init::<UiState>().drop_feedback = feedback;
     feedback.is_some()
 }
@@ -164,9 +169,18 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
             let mut ui = app.world.get_resource_or_init::<UiState>();
             if ui.folded.remove(&(host, cid)) { state.ik2d_expanded_chain = Some((host, cid)); }
             else { ui.folded.insert((host, cid)); if state.ik2d_expanded_chain == Some((host, cid)) { state.ik2d_expanded_chain = None; } }
-        } else if !state.is_playing { edit(id, keyed, state, app, host); },
+        } else if editable(state, host) || !state.is_playing && inspection_action(id) {
+            edit(id, keyed, state, app, host);
+        } else {
+            input::cancel(state, app);
+        },
     }
     true
+}
+
+pub(super) fn inspection_action(id: &str) -> bool {
+    matches!(id, "Btn_IkInspectUpstreamRig" | "Btn_IkPingDegenerateSource")
+        || matches!(control_id(id), Some(("Btn_IkInspectZeroBoneRig", _)))
 }
 
 fn edit(id: &str, keyed: Option<(&str, u32)>, state: &mut EditorState, app: &mut App, host: Entity) {

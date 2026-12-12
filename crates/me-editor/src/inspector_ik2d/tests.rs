@@ -100,3 +100,42 @@ fn sprite_ik_inspector_authoring_and_compact_geometry() {
     invoke(&mut app, &mut state, "Btn_IkAddChain");
     assert_eq!(app.world.get::<SpriteIk2D>(host).unwrap().solvers.iter().map(|chain| chain.id).collect::<Vec<_>>(), [1, 3]);
 }
+
+#[test]
+fn sprite_ik_locked_host_rolls_back_preview_and_rejects_stale_menu_and_target() {
+    use crate::menu_engine::MenuEntry;
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    state.new_2d_scene(&mut app);
+    let mut ik = SpriteIk2D::default();
+    assert!(ik.add_chain().is_some());
+    let cid = ik.solvers[0].id;
+    let host = app.world.spawn((SceneName("Arm".into()), LocalTransform::IDENTITY, ik)).id();
+    let target = app.world.spawn((SceneName("Goal".into()), LocalTransform::IDENTITY)).id();
+    state.select_entity(Some(host), &app);
+    let before = author::snapshot(&app.world, app.world.get::<SpriteIk2D>(host).unwrap());
+    let history = app.world.resource::<TransactionLog>().undo_len();
+    invoke(&mut app, &mut state, "Input_IkGlobalWeight");
+    state.numeric_draft = "0.25".into();
+    assert!(preview_field(&state, &mut app));
+    assert_eq!(app.world.get::<SpriteIk2D>(host).unwrap().weight, 0.25);
+    state.locked_entities.insert(host.to_bits());
+    state.numeric_draft = "0.15".into();
+    assert!(super::input::commit_field(&mut state, &mut app, "Input_IkGlobalWeight"));
+    let rows = picker_entries(&state, &app, "CompMenu_SpriteIk2D").unwrap();
+    assert_eq!(rows.len(), 2);
+    assert!(rows.iter().all(|row| matches!(row, MenuEntry::Item { enabled: false, .. })));
+    for id in ["Reset_SpriteIk2D", "Remove_SpriteIk2D", "Btn_IkAddSpriteSkin2D"] {
+        invoke(&mut app, &mut state, id);
+    }
+    assert!(app.world.get::<SpriteSkin2D>(host).is_none());
+    invoke(&mut app, &mut state, &format!("IkChoice_Slot_IkTarget_{cid}_{}", target.to_bits()));
+    assert!(!author::bind(&mut state, &mut app, host, cid, Some(target)));
+    assert_eq!(author::snapshot(&app.world, app.world.get::<SpriteIk2D>(host).unwrap()), before);
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), history);
+    state.locked_entities.remove(&host.to_bits());
+    invoke(&mut app, &mut state, "Remove_SpriteIk2D");
+    assert!(app.world.get::<SpriteIk2D>(host).is_none());
+    assert!(state.undo(&mut app).is_some());
+    assert_eq!(author::snapshot(&app.world, app.world.get::<SpriteIk2D>(host).unwrap()), before);
+}

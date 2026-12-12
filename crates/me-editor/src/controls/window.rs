@@ -33,7 +33,7 @@ impl EditorInputController {
             || crate::inspector_2d::adaptive::motion(state, app, x)
             || crate::physics_2d::area_force::move_number_drag(state, x)
             || self.motion_sprite_shape(state, app)
-            || self.ik_inspector_motion(app)
+            || self.ik_inspector_motion(state, app)
             || self.ik2d_motion(tree, state, app)
     }
 

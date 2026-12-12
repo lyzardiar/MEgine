@@ -100,7 +100,9 @@ impl Panel<'_> {
     }
 
     fn fix(&mut self, parent: UiNodeId, id: &str, text: &str, width: f32, enabled: bool) {
-        self.button(parent, id, text, (width - 12.0).clamp(20.0, 210.0), enabled && !self.state.is_playing);
+        let editable = self.state.inspected_entity().is_some_and(|host| author::editable(self.state, host));
+        let inspect = !self.state.is_playing && commands::inspection_action(id);
+        self.button(parent, id, text, (width - 12.0).clamp(20.0, 210.0), enabled && (editable || inspect));
     }
 
     fn weight(&mut self, parent: UiNodeId, cid: Option<u32>, value: f32, width: f32, enabled: bool) {
@@ -162,7 +164,7 @@ pub(crate) fn skin_shortcut(tree: &mut UiTree, app: &App, state: &EditorState, p
         let mut ui = Panel { tree, state, outer: width + 16.0 };
         let row = ui.row(parent, "Skin2d::ikShortcut", width);
         ui.label(row, "Skin2d::ikCaption", "Sprite IK 2D", pk::MUTED, width - 76.0);
-        ui.tinted(row, "Btn_Skin2dAddIk2D", "+ Add IK", 72.0, !state.is_playing, pk::IC_ANIM, None);
+        ui.tinted(row, "Btn_Skin2dAddIk2D", "+ Add IK", 72.0, author::editable(state, host), pk::IC_ANIM, None);
     }
 }
 
@@ -173,7 +175,7 @@ pub(crate) fn component(tree: &mut UiTree, app: &App, state: &EditorState, paren
     let width = (outer - 16.0).max(184.0);
     let mut ui = Panel { tree, state, outer };
     let body = ui.column(parent, "SpriteIk2D", UiStyle { width: Some(outer), pad: Some([8.0, 0.0, 8.0, 0.0]), ..Default::default() });
-    let edit = !state.is_playing;
+    let edit = author::editable(state, host);
     let header = ui.row(body, "SpriteIk2D::header", width);
     let folded = state.canvas_fields_folded.contains("Fold_SpriteIk2D");
     let title = match (folded, ik.enabled) {
@@ -204,7 +206,7 @@ pub(crate) fn component(tree: &mut UiTree, app: &App, state: &EditorState, paren
     if ik.solvers.len() > MAX_IK_SOLVERS_PER_SKIN { ui.banner(body, "Banner_IkSolverCapExceeded", "Only the first 16 solvers execute.", pk::WARN, width); }
     if rig.is_some() && diagnostics::degenerate(world, host, ik) {
         let card = ui.banner(body, "Banner_IkDegenerateTransform", "Degenerate transform or non-finite offset. IK keeps the FK pose.", pk::WARN, width);
-        ui.fix(card, "Btn_IkFixDegenerateTransform", "Restore Valid 2D Scale/Pose", width, true);
+        ui.fix(card, "Btn_IkFixDegenerateTransform", "Restore Valid 2D Scale/Pose", width, author::editable(state, author::degenerate_source(world, host)));
         if author::degenerate_source(world, host) != host { ui.fix(card, "Btn_IkPingDegenerateSource", "Select Source Ancestor", width, true); }
     }
     for (index, chain) in ik.solvers.iter().enumerate() {
@@ -233,7 +235,7 @@ fn draw_chain(ui: &mut Panel<'_>, parent: UiNodeId, world: &World, host: Entity,
     let cid = chain.id;
     let id = |name| format!("{name}_{cid}");
     let width = outer - 12.0;
-    let edit = rig.is_some() && !ui.state.is_playing;
+    let edit = rig.is_some() && author::editable(ui.state, host);
     let card = ui.column(parent, &id("Panel_IkChain"), UiStyle { width: Some(outer), fill_color: pk::INPUT,
         border_width: 1.0, border_color: pk::INPUT_BORDER, corner_radius: 2.0, pad: Some([6.0, 3.0, 6.0, 4.0]), ..Default::default() });
     let first = ui.row(card, &id("Row_IkHead"), width);
@@ -252,7 +254,7 @@ fn draw_chain(ui: &mut Panel<'_>, parent: UiNodeId, world: &World, host: Entity,
     if tiny || wide { ui.label(controls, &id("Lbl_IkWeightHead"), &format!("w_eff {effective:.2}"), pk::MUTED, if tiny { width - 78.0 } else { 45.0 }); }
     ui.button(controls, &id("Btn_IkChainUp"), "↑", 22.0, edit && index > 0);
     ui.button(controls, &id("Btn_IkChainDown"), "↓", 22.0, edit && index + 1 < ik.solvers.len());
-    ui.button(controls, &id("Btn_IkChainDelete"), "×", 22.0, !ui.state.is_playing);
+    ui.button(controls, &id("Btn_IkChainDelete"), "×", 22.0, author::editable(ui.state, host));
     if collapsed { return; }
     draw_joints(ui, card, world, host, rig, chain, width, edit);
     draw_target(ui, card, world, host, rig, chain, width, edit);
@@ -341,12 +343,12 @@ fn draw_target(ui: &mut Panel<'_>, parent: UiNodeId, world: &World, host: Entity
     let create = edit && rig.is_some_and(|rig| author::matrices(world, host, rig, chain, true).is_some()) && author::target_request(world, host, chain.id).is_some();
     if wide {
         ui.button(actions, &id("Btn_IkPingTarget"), "Select", 45.0, bound);
-        ui.button(actions, &id("Btn_IkClearTarget"), "×", 22.0, !ui.state.is_playing && chain.target != RuntimeIkTargetBinding::Unassigned);
+        ui.button(actions, &id("Btn_IkClearTarget"), "×", 22.0, author::editable(ui.state, host) && chain.target != RuntimeIkTargetBinding::Unassigned);
         ui.button(actions, &id("Btn_IkCreateTarget"), if missing { "Recreate" } else { "⌖ At Tip" }, 65.0, create);
     } else {
         ui.button(actions, &id("Btn_IkCreateTarget"), if missing { "Recreate" } else { "⌖ Tip" }, 72.0, create);
         ui.button(actions, &id("Btn_IkPingTarget"), "Sel", 52.0, bound);
-        ui.button(actions, &id("Btn_IkClearTarget"), "×", 40.0, !ui.state.is_playing && chain.target != RuntimeIkTargetBinding::Unassigned);
+        ui.button(actions, &id("Btn_IkClearTarget"), "×", 40.0, author::editable(ui.state, host) && chain.target != RuntimeIkTargetBinding::Unassigned);
     }
     if bound && !active { ui.label(parent, &format!("{slot_id}::inactive"), "(Inactive · Skipped)", pk::MUTED, width); }
 }

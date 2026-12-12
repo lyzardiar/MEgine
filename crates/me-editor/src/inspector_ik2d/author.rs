@@ -24,8 +24,12 @@ pub(super) fn snapshot(world: &World, ik: &SpriteIk2D) -> SerializedSpriteIk2D {
     SerializedSpriteIk2D::capture(ik, |entity| me_scene::scene_record_id(world, entity))
 }
 
+pub(super) fn editable(state: &EditorState, entity: Entity) -> bool {
+    !state.is_playing && !state.locked_entities.contains(&entity.to_bits())
+}
+
 pub(super) fn set(state: &mut EditorState, app: &mut App, host: Entity, value: Option<SerializedSpriteIk2D>, label: &str) -> bool {
-    !state.is_playing && state.commit_tx(app, TransactionBatch { label: label.into(), ops: vec![SceneOp::SetSpriteIk2D { entity_bits: host.to_bits(), value }] }).is_some()
+    editable(state, host) && state.commit_tx(app, TransactionBatch { label: label.into(), ops: vec![SceneOp::SetSpriteIk2D { entity_bits: host.to_bits(), value }] }).is_some()
 }
 
 pub(super) fn save(state: &mut EditorState, app: &mut App, host: Entity, ik: &SpriteIk2D, label: &str) -> bool {
@@ -79,7 +83,7 @@ pub(super) fn target_ok(world: &World, host: Entity, target: Entity) -> bool {
 }
 
 pub(super) fn bind(state: &mut EditorState, app: &mut App, host: Entity, cid: u32, target: Option<Entity>) -> bool {
-    if state.is_playing || target.is_some_and(|target| !target_ok(&app.world, host, target)) { return false; }
+    if !editable(state, host) || target.is_some_and(|target| !target_ok(&app.world, host, target)) { return false; }
     let Some(mut ik) = app.world.get::<SpriteIk2D>(host).map(|ik| snapshot(&app.world, ik)) else { return false };
     let Some(chain) = ik.solvers.iter_mut().find(|chain| chain.id == cid) else { return false };
     let Ok(binding) = me_scene::transaction::bind_sprite_ik_target(&mut app.world, target) else { return false };
@@ -163,6 +167,7 @@ pub(super) fn degenerate_source(world: &World, host: Entity) -> Entity {
 
 pub(super) fn fix_pose(state: &mut EditorState, app: &mut App, host: Entity) {
     let entity = degenerate_source(&app.world, host);
+    if !editable(state, host) || !editable(state, entity) { return; }
     let Some(mut local) = app.world.get::<LocalTransform>(entity).copied() else { return };
     let before = local;
     for x in &mut local.translation { if !x.is_finite() { *x = 0.0; } }

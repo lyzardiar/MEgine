@@ -59,6 +59,7 @@ fn begin(app: &mut App, host: Entity, field: Field) -> Option<String> {
 
 pub(super) fn begin_field(state: &mut EditorState, app: &mut App, host: Entity, id: &str) -> bool {
     let Some(field) = field(id) else { return false };
+    if !author::editable(state, host) { return true; }
     if !matches!(field, Field::GlobalWeight) && author::rig(&app.world, host).is_none() { return true; }
     cancel(state, app);
     if let Some(value) = begin(app, host, field) {
@@ -70,10 +71,17 @@ pub(super) fn begin_field(state: &mut EditorState, app: &mut App, host: Entity, 
     true
 }
 
-fn preview(app: &mut App, text: &str, preserve_display: bool) -> bool {
+fn preview(state: &EditorState, app: &mut App, text: &str, preserve_display: bool) -> bool {
     let Some(mut session) = app.world.get_resource_mut::<UiState>().and_then(|mut ui| ui.session.take()) else { return false };
     let same = app.world.get::<SpriteIk2D>(session.host).is_some_and(|current| matches_snapshot(&app.world, current, &session.last));
     if !same { return false; }
+    if !author::editable(state, session.host) || state.inspected_entity() != Some(session.host) {
+        if !matches_snapshot(&app.world, &session.before, &session.last) {
+            *app.world.get_mut::<SpriteIk2D>(session.host).unwrap() = session.before;
+            app.tick_edit_only();
+        }
+        return false;
+    }
     let mut value = session.before.clone();
     let valid = (preserve_display && text == session.initial) || session.field.write(&mut value, text).is_some();
     if !matches_snapshot(&app.world, &value, &session.last) {
@@ -102,8 +110,8 @@ fn matches_snapshot(world: &me_ecs::World, a: &SpriteIk2D, b: &SpriteIk2D) -> bo
 }
 
 pub(crate) fn preview_field(state: &EditorState, app: &mut App) -> bool {
-    if state.is_playing || !state.numeric_field.as_deref().is_some_and(|id| field(id).is_some()) { return false; }
-    preview(app, &state.numeric_draft, true);
+    if !state.numeric_field.as_deref().is_some_and(|id| field(id).is_some()) { return false; }
+    preview(state, app, &state.numeric_draft, true);
     true
 }
 
@@ -113,14 +121,14 @@ fn finish(state: &mut EditorState, app: &mut App, commit: bool) -> bool {
     if !matches_snapshot(&app.world, current, &session.last) { return true; }
     if matches_snapshot(&app.world, current, &session.before) { return true; }
     *app.world.get_mut::<SpriteIk2D>(session.host).unwrap() = session.before;
-    if !commit || state.is_playing || state.inspected_entity() != Some(session.host)
+    if !commit || !author::editable(state, session.host) || state.inspected_entity() != Some(session.host)
         || !author::save(state, app, session.host, &session.last, "Edit Sprite IK 2D") { app.tick_edit_only(); }
     true
 }
 
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, id: &str) -> bool {
     if field(id).is_none() { return false; }
-    let valid = preview(app, &state.numeric_draft, true);
+    let valid = preview(state, app, &state.numeric_draft, true);
     finish(state, app, valid);
     state.canvas_replace_draft = false;
     state.ime_preedit.clear();
@@ -142,17 +150,17 @@ pub(super) fn press_slider(state: &mut EditorState, app: &mut App, id: &str, fra
     let field = if id == "Slider_IkGlobalWeight" { Some(Field::GlobalWeight) }
         else { commands::control_id(id).filter(|(prefix, _)| *prefix == "Slider_IkChainWeight").map(|(_, cid)| Field::ChainWeight(cid)) };
     let Some(field) = field else { return false };
-    if !state.is_playing && let Some(host) = state.inspected_entity()
+    if let Some(host) = state.inspected_entity().filter(|&host| author::editable(state, host))
         && (matches!(field, Field::GlobalWeight) || author::rig(&app.world, host).is_some()) {
         cancel(state, app);
-        if begin(app, host, field).is_some() { move_slider(app, fraction); }
+        if begin(app, host, field).is_some() { move_slider(state, app, fraction); }
     }
     true
 }
 
-fn move_slider(app: &mut App, fraction: f32) -> bool {
+fn move_slider(state: &EditorState, app: &mut App, fraction: f32) -> bool {
     if !fraction.is_finite() { return false; }
-    preview(app, &fraction.clamp(0.0, 1.0).to_string(), false)
+    preview(state, app, &fraction.clamp(0.0, 1.0).to_string(), false)
 }
 
 pub(crate) fn picker_key(state: &mut EditorState, app: &mut App, code: Option<KeyCode>, input: Option<&str>, ctrl: bool, alt: bool) -> bool {
@@ -185,7 +193,7 @@ impl EditorInputController {
         }
         if slider_active {
             if button == MouseButton::Left && !event.is_pressed() {
-                self.ik_inspector_motion(app);
+                self.ik_inspector_motion(state, app);
                 finish(state, app, true);
                 self.active_drag = None;
             }
@@ -200,10 +208,10 @@ impl EditorInputController {
         true
     }
 
-    pub(crate) fn ik_inspector_motion(&mut self, app: &mut App) -> bool {
+    pub(crate) fn ik_inspector_motion(&mut self, state: &EditorState, app: &mut App) -> bool {
         let Some(ActiveDrag::Slider { id, rect }) = &self.active_drag else { return false; };
         if !ik_slider(id) { return false; }
-        move_slider(app, (self.cursor_px[0] - rect.x) / rect.width.max(1.0));
+        move_slider(state, app, (self.cursor_px[0] - rect.x) / rect.width.max(1.0));
         true
     }
 
