@@ -105,7 +105,8 @@ fn path_feedback(result: &NavPathResult3D, registry: Option<&NavMeshRegistry3D>,
 
 pub(crate) fn overlay(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, w: f32, h: f32) {
     if !nav_actions::visible(app, state) || w < 76.0 || h < 50.0 { return; }
-    let stale = app.world.get_resource::<NavMeshRegistry3D>().is_some_and(|registry| registry.status == NavMeshAssetStatus3D::StaleGeometry);
+    let registry = app.world.get_resource::<NavMeshRegistry3D>();
+    let stale = registry.is_some_and(|registry| registry.status == NavMeshAssetStatus3D::StaleGeometry);
     let notice = "⚠ Out of Date";
     let notice_width = kit::measure(notice, 12.0, FontKind::Sans) + 2.0;
     let rebake_width = kit::text_btn_width("Rebake", false, false);
@@ -119,7 +120,8 @@ pub(crate) fn overlay(tree: &mut UiTree, app: &App, state: &EditorState, parent:
     if stale {
         let msg = kit::text(tree, "NavSceneOverlayBar::stale", notice, 12.0, pk::WARN, FontKind::Sans, Some(notice_width));
         tree.add_child(bar, msg);
-        let rebake = button(tree, state, bar, "NavSceneQuickRebakeBtn", "Rebake", !state.is_playing, false, pk::WARN);
+        let editable = registry.and_then(|registry| registry.active_surface).is_some_and(|owner| nav_actions::surface_editable(state, app, owner));
+        let rebake = button(tree, state, bar, "NavSceneQuickRebakeBtn", "Rebake", editable, false, pk::WARN);
         let style = &mut tree.get_mut(rebake).unwrap().style;
         style.width = Some(rebake_width.min(width - 20.0));
         style.flex_grow = 0.0;

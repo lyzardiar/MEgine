@@ -6,6 +6,7 @@ pub(crate) use fields::{begin_scrub, finish_field, finish_scrub, is_field, key, 
 pub(crate) use viewport::{overlays, pick, visible};
 
 use crate::{nav_panel::Tab, state::{EditorState, FocusPanel}};
+use crate::inspector_panel::prefab::prefab_ops;
 use me_app::App;
 use me_base::Vec3;
 use me_ecs::{Entity, WorldTransform};
@@ -115,17 +116,49 @@ pub(crate) fn component_menu(app: &App, state: &EditorState, target: Option<Enti
     };
     let link_reason = link::add_reason(state, app, target);
     submenu("comp-ai", None, "AI", vec![
-        entry("NavAddSurfaceBtn", "NavMesh Surface 3D", target.is_some_and(|e| app.world.get::<NavMeshSurface3D>(e).is_some())),
+        {
+            let reason = match target {
+                Some(owner) if app.world.get::<NavMeshSurface3D>(owner).is_some() => "Already added",
+                Some(owner) => surface_remove_reason(state, app, owner),
+                None => "Select an object",
+            };
+            item_ex("NavAddSurfaceBtn", None, "NavMesh Surface 3D", reason, reason.is_empty(), false)
+        },
         entry("NavAddAgentBtn", "NavMesh Agent 3D", target.is_some_and(|e| app.world.get::<NavAgent3D>(e).is_some())),
         item_ex("NavAddLinkBtn", None, "NavMesh Link 3D", link_reason, link_reason.is_empty(), false),
     ])
 }
 
 pub(crate) fn edit_surface(state: &mut EditorState, app: &mut App, entity: Entity, surface: NavMeshSurface3D, label: &str) {
-    if app.world.get::<NavMeshSurface3D>(entity) != Some(&surface) {
-        commit(state, app, label, SceneOp::SetNavMeshSurface3D { entity_bits: entity.to_bits(), surface: Some(surface) });
-        me_scene::rebind_navmesh_editor_surface_3d(&mut app.world);
+    let _ = set_surface(state, app, entity, Some(surface), label);
+}
+
+pub(crate) fn surface_editable(state: &EditorState, app: &App, owner: Entity) -> bool {
+    !state.is_playing && !state.locked_entities.contains(&owner.to_bits())
+        && app.world.get::<me_ecs::LocalTransform>(owner).is_some()
+        && app.world.get::<me_scene::TransientSceneEntity>(owner).is_none()
+}
+
+pub(crate) fn surface_remove_reason(state: &EditorState, app: &App, owner: Entity) -> &'static str {
+    if state.is_playing { "Read-only while playing" }
+    else if !surface_editable(state, app, owner) { "Object is locked" }
+    else if prefab_ops::child_locked(app, owner) { "Prefab component is locked" }
+    else { "" }
+}
+
+pub(crate) fn set_surface(state: &mut EditorState, app: &mut App, entity: Entity, surface: Option<NavMeshSurface3D>, label: &str) -> Result<(), &'static str> {
+    let current = app.world.get::<NavMeshSurface3D>(entity);
+    if !surface_editable(state, app, entity) { return Err("Navigation surface is read-only"); }
+    if current == surface.as_ref() { return Ok(()); }
+    if current.is_some() != surface.is_some() {
+        let reason = surface_remove_reason(state, app, entity);
+        if !reason.is_empty() { return Err(reason); }
     }
+    let op = SceneOp::SetNavMeshSurface3D { entity_bits: entity.to_bits(), surface };
+    state.commit_tx(app, TransactionBatch { label: label.into(), ops: vec![op] }).ok_or("Could not update the navigation surface")?;
+    state.nav.next_estimate = None;
+    me_scene::rebind_navmesh_editor_surface_3d(&mut app.world);
+    Ok(())
 }
 
 fn commit(state: &mut EditorState, app: &mut App, label: &str, op: SceneOp) {
@@ -143,19 +176,23 @@ pub(crate) fn bake(state: &mut EditorState, app: &mut App, entity: Entity, rende
         return me_scene::navigation::repair_scene_navmesh_3d(&mut app.world, &state.project_root, snapshot, id, &binding,
             |mesh| renderer.and_then(|renderer| renderer.cpu_mesh(mesh)));
     }
+    if !surface_editable(state, app, entity) { return Err("Navigation surface is read-only".into()); }
+    if !app.world.contains_resource::<me_scene::transaction::TransactionLog>() { return Err("Navigation bake requires scene history".into()); }
     let name = state.active_scene_path.as_deref().and_then(|p| p.file_name()).and_then(|name| name.to_str()).unwrap_or("Untitled");
     let scene = name.split(".mscene").next().unwrap_or(name).to_owned();
-    let (guid, path) = me_scene::bake_scene_navmesh_3d(&mut app.world, &state.project_root, &scene, entity, |id| renderer.and_then(|r| r.cpu_mesh(id)))
+    let cooked = |id| renderer.and_then(|r| r.cpu_mesh(id));
+    let (guid, path) = me_scene::navigation::bake_scene_navmesh_revision_3d(&mut app.world, &state.project_root, &scene, entity, cooked)
         .map_err(|error| match error {
             me_scene::BakeSceneNavMeshError::Bake(NavBakeError::VoxelGridAxisExceeded { .. }) => format!("VoxelGridAxisExceeded: {error}"),
             _ => error.to_string(),
         })?;
     if binding.asset_guid != Some(guid) || binding.asset_path != path {
-        let surface = NavMeshSurface3D { asset_guid: Some(guid), asset_path: path, ..binding.clone() };
-        app.world.entity_mut(entity).insert(binding);
-        edit_surface(state, app, entity, surface, "Bind baked NavMesh");
+        let surface = NavMeshSurface3D { asset_guid: Some(guid), asset_path: path, ..binding };
+        let result = set_surface(state, app, entity, Some(surface), "Bind baked NavMesh");
         state.refresh_assets();
+        result?;
     }
+    me_scene::refresh_navmesh_editor_3d(&mut app.world, &state.project_root, cooked);
     state.nav.next_estimate = None;
     Ok(())
 }
@@ -228,7 +265,7 @@ fn edit_command(name: &str, owner: Option<Entity>, state: &mut EditorState, app:
     state.nav.error_field = None;
     match name {
         "NavAddSurfaceBtn" | "NavCreateSurfaceBtn" => {
-            let target = (if name == "NavAddSurfaceBtn" { owner } else { state.selected }).filter(|&e| app.world.get_entity(e).is_ok()).filter(|&e| name == "NavAddSurfaceBtn"
+            let target = (if name == "NavAddSurfaceBtn" { owner } else { state.selected }).filter(|&e| surface_remove_reason(state, app, e).is_empty()).filter(|&e| name == "NavAddSurfaceBtn"
                 || app.world.get::<SceneStatic>(e).is_some_and(|flag| flag.0) && app.world.get::<me_render::MeshRenderer>(e).is_some());
             if let Some(e) = target {
                 if app.world.get::<NavMeshSurface3D>(e).is_none() { edit_surface(state, app, e, NavMeshSurface3D::default(), "Add NavMesh Surface 3D"); }

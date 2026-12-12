@@ -13,7 +13,7 @@ mod tests;
 mod link_tests;
 
 pub use agent::*;
-pub use bake::{BakeSceneNavMeshError, bake_scene_navmesh_3d, repair_scene_navmesh_3d};
+pub use bake::{BakeSceneNavMeshError, bake_scene_navmesh_3d, bake_scene_navmesh_revision_3d, repair_scene_navmesh_3d};
 pub use geometry::{NavGeometryWarning, NavGeometryWarningKind, StaticNavGeometry3D, collect_static_nav_geometry_3d, collect_visible_nav_geometry_3d};
 pub use links::{NAV_LINK_QUERY_EXTENTS_3D, NavMeshLink3D, NavMeshLinkDiagnostic3D, NavMeshLinkStatus3D, SerializedNavMeshLink3D,
     published_navmesh_link_diagnostic_3d, resolve_navmesh_link_3d};

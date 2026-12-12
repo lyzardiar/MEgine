@@ -19,8 +19,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         let fold = "Fold_NavSurface3D";
         let open = !state.canvas_fields_folded.contains(fold);
         let check = widgets::component_header_checkable(tree, state, parent, fold, &id("NavSurfaceEnabledToggle"), surface.enabled,
-            Some((ic::LAYERS, pk::IC_LIGHT)), "NavMesh Surface 3D", open, "");
-        nav_panel::gate(tree, check, editable);
+            Some((ic::LAYERS, pk::IC_LIGHT)), "NavMesh Surface 3D", open, "CompMenu_NavSurface3D");
+        nav_panel::gate(tree, check, crate::nav_actions::surface_editable(state, app, owner));
         if open {
             let (body, width) = section(tree, parent, "Fold_NavSurface3DBody");
             nav_panel::build_surface(tree, app, state, body, owner, width, true);

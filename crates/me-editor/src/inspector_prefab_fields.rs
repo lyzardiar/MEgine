@@ -19,7 +19,7 @@ const COMPONENTS: &[(&str, &str)] = &[
     ("content_size_fitter", "ContentSizeFitter"), ("ui_toggle_group", "UiToggleGroup"), ("animation_player_2d", "Animation2D"), ("particle_system_2d", "Particle2D"),
     ("ui_navigation", "UiNavigation"), ("canvas_group", "CanvasGroup"), ("ui_slider", "UiSlider"),
     ("ui_toggle", "UiToggle"), ("ui_dropdown", "UiDropdown"), ("ui_input_field", "UiInputField"), ("ui_scroll_rect", "ScrollRect"), ("ui_rect_mask_2d", "RectMask2D"),
-    ("navmesh_link_3d", "NavLink3D"),
+    ("navmesh_surface_3d", "NavSurface3D"), ("navmesh_link_3d", "NavLink3D"),
 ];
 
 // The first control in each binding is the keyboard focus destination.

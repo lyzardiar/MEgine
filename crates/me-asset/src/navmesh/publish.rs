@@ -40,9 +40,52 @@ pub fn repair_navmesh(project: &Path, guid: AssetGuid, path: &str, archive: &Nav
     publish(project, Some(guid), path, "", "", 0, archive, true)
 }
 
+/// Reuse an identical bound asset, or publish a fresh pair without replacing either file.
+pub fn publish_navmesh_revision(project: &Path, saved_guid: Option<AssetGuid>, saved_path: &str, scene: &str, entity: &str,
+    archive: &NavMeshArchiveV1) -> Result<(AssetGuid, String), NavMeshPublishError> {
+    let _publish = PUBLISH.lock();
+    let index = NavMeshAssetIndex::scan(project)?;
+    let Storage::Native(root) = &index.storage else { unreachable!() };
+    let binary = me_nav::encode_navmesh(archive)?;
+    let saved_guid = saved_guid.filter(|guid| !guid.is_zero());
+    if let Ok(Some(source)) = index.resolve(saved_guid, saved_path)
+        && saved_guid.is_none_or(|guid| guid == source.guid)
+        && source.binary.as_ref() == binary.as_slice()
+    {
+        return Ok((source.guid, source.path));
+    }
+
+    // Leave room for the GUID suffix even when scene and entity names use multibyte characters.
+    let base = format!("assets/NavMeshes/{:.20}_{:.20}{NAVMESH_SUFFIX}", safe_name(scene, "Untitled"), safe_name(entity, "Surface"));
+    let stem = base.strip_suffix(NAVMESH_SUFFIX).expect("generated suffix");
+    let mut use_base = saved_guid.is_none() && saved_path.is_empty();
+    loop {
+        let guid = AssetGuid::from_hash(file::unique_name().as_bytes());
+        if index.by_guid.contains_key(&guid) { continue; }
+        let path = if use_base { base.clone() } else { format!("{stem}_{guid}{NAVMESH_SUFFIX}") };
+        use_base = false;
+        let sidecar_path = format!("{path}.meta");
+        let full = checked_path(root, &path)?;
+        let sidecar = checked_path(root, &sidecar_path)?;
+        if full.exists() || sidecar.exists() { continue; }
+        let mut meta = AssetMeta::for_path(&path, ImporterKind::NavMesh3D);
+        meta.guid = guid;
+        let metadata = ron::ser::to_string_pretty(&meta, ron::ser::PrettyConfig::default())?;
+        if let Some(parent) = full.parent() { fs::create_dir_all(parent)?; }
+        checked_path(root, &path)?;
+        checked_path(root, &sidecar_path)?;
+        match file::publish_pair(&full, &binary, &sidecar, metadata.as_bytes()) {
+            Ok(()) => return Ok((guid, path)),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(error.into()),
+        }
+    }
+}
+
+static PUBLISH: parking_lot::Mutex<()> = parking_lot::const_mutex(());
+
 fn publish(project: &Path, saved_guid: Option<AssetGuid>, saved_path: &str, scene: &str, entity: &str, stable_id: u64,
     archive: &NavMeshArchiveV1, repair: bool) -> Result<(AssetGuid, String), NavMeshPublishError> {
-    static PUBLISH: parking_lot::Mutex<()> = parking_lot::const_mutex(());
     let _publish = PUBLISH.lock();
     let index = NavMeshAssetIndex::scan(project)?;
     let Storage::Native(root) = &index.storage else { unreachable!() };

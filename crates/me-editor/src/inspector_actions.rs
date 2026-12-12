@@ -35,6 +35,7 @@ pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
         "CompMenu_AudioLst" | "Fold_AudioLst" => Some(CompKind::AudioListener),
         "CompMenu_Timeline" | "Fold_Timeline" => Some(CompKind::Timeline),
         "CompMenu_Animator" | "Fold_Animator" => Some(CompKind::Animator),
+        "CompMenu_NavSurface3D" | "Fold_NavSurface3D" => Some(CompKind::NavSurface3D),
         "CompMenu_NavAgent3D" | "Fold_NavAgent3D" => Some(CompKind::NavAgent3D),
         "CompMenu_NavLink3D" | "Fold_NavLink3D" => Some(CompKind::NavLink3D),
         _ => None,
@@ -241,6 +242,20 @@ pub fn handle_inspector_command(
     }
 
     let Some(e) = state.inspected_entity() else { return false };
+    if state.context_comp == Some(CompKind::NavSurface3D) && matches!(name, "CompCtx_Reset" | "CompCtx_Remove") {
+        if let Some(current) = app.world.get::<me_scene::NavMeshSurface3D>(e) {
+            let (surface, label) = if name == "CompCtx_Remove" {
+                (None, "Remove NavMesh Surface 3D")
+            } else {
+                let surface = me_scene::NavMeshSurface3D { settings: Default::default(), enabled: true, ..current.clone() };
+                (Some(surface), "Reset NavMesh Surface 3D")
+            };
+            if let Err(reason) = crate::nav_actions::set_surface(state, app, e, surface, label) {
+                state.status_message = reason.into();
+            }
+        }
+        return true;
+    }
     if crate::prefab_input::command(state, app, e, name) { return true; }
     if let Some(kind @ (CompKind::AudioSource | CompKind::AudioListener)) = state.context_comp
         && let Some(action) = name.strip_prefix("CompCtx_")
@@ -399,6 +414,7 @@ fn reset_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
         }
         CompKind::NavAgent3D => { crate::inspector_nav::edit_agent(state, app, e, Some(Default::default()), "Reset NavMesh Agent 3D"); return; }
         CompKind::NavLink3D => { crate::nav_actions::link::edit(state, app, e, Some(Default::default()), "Reset NavMesh Link 3D"); return; }
+        CompKind::NavSurface3D => return,
     }
     state.log("INFO", format!("Reset {}", kind.label()));
 }
@@ -457,6 +473,7 @@ fn remove_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
         }
         CompKind::NavAgent3D => { crate::inspector_nav::edit_agent(state, app, e, None, "Remove NavMesh Agent 3D"); return; }
         CompKind::NavLink3D => { crate::nav_actions::link::edit(state, app, e, None, "Remove NavMesh Link 3D"); return; }
+        CompKind::NavSurface3D => return,
         CompKind::Transform | CompKind::Material | CompKind::Light2D | CompKind::ShadowCaster2D | CompKind::GraphicEffect(_) => return,
     }
     state.log("INFO", format!("Removed {}", kind.label()));

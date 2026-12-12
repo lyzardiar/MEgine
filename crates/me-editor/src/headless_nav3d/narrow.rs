@@ -2,7 +2,7 @@
 mod link;
 pub(super) use link::verify as verify_links;
 
-use super::{Editor, Result, SCENE, SIDE, feedback, reports, require, views::WindowCapture};
+use super::{Editor, MESH, Result, SCENE, SIDE, feedback, reports, require, views::WindowCapture};
 use crate::{controls::EditorInputController, controls_ctx::hover_name, keyboard::EditorKeyInput, nav_panel::Tab, workspace::find_rect};
 use me_scene::{NavMeshAssetStatus3D as Asset, NavPathStatus3D as Status};
 use me_ui::{DockNode, DockTab, SplitAxis, UiNodeId, UiRect, UiTree, WidgetKind};
@@ -19,6 +19,7 @@ pub(super) fn verify(editor: &mut Editor, mut capture: Option<WindowCapture<'_>>
     if let Some(capture) = &mut capture { target_island_frame(editor, capture)?; }
     window(editor, capture.as_mut())?;
     let project = editor.state.project_root.clone();
+    let original_binary = fs::read(project.join(MESH))?;
     let metadata = fs::read(project.join(SIDE))?;
     let scene_path = project.join(SCENE);
     let mut scene = me_scene::load_scene_ron(&scene_path)?;
@@ -52,13 +53,69 @@ pub(super) fn verify(editor: &mut Editor, mut capture: Option<WindowCapture<'_>>
         let tree = layout(editor);
         capture.save(editor, &tree, scene_rect(&tree)?, "nvu-09-stale-scene.png")?;
     }
+    let history = |e: &Editor| e.app.world.resource::<me_scene::transaction::TransactionLog>().undo_len();
+    let before = history(editor);
     editor.command(&command)?;
-    require(editor.registry().status == Asset::Ready && editor.registry().active_guid == Some(super::GUID)
+    let revised_guid = editor.registry().active_guid.ok_or("rebake did not supply a GUID")?;
+    let revised_path = editor.registry().active_path.clone();
+    let revised_binary = fs::read(project.join(&revised_path))?;
+    let revised_sidecar = me_asset::AssetMeta::sidecar_path(&project.join(&revised_path));
+    let revised_metadata = fs::read(&revised_sidecar)?;
+    require(editor.registry().status == Asset::Ready && revised_guid != super::GUID && revised_path != MESH
+        && history(editor) == before + 1 && original_binary != revised_binary
         && editor.registry().loaded_mesh.as_ref().is_some_and(|mesh| mesh.baked().island_count == 4)
-        && fs::read(project.join(SIDE))? == metadata, "Scene Rebake must restore Ready, retain GUID/sidecar bytes, and bake four islands")?;
+        && fs::read(project.join(MESH))? == original_binary && fs::read(project.join(SIDE))? == metadata,
+        "Scene Rebake must bind a new file pair in one transaction, preserve the old files and bake four islands")?;
     require(find_rect(&layout(editor), "NavSceneQuickRebakeBtn").is_none(), "stale action remained after Rebake")?;
-    println!("NVU-09 · 880×640 Scene {viewport:?} · lower-right badge and Rebake before three toggles · Ready · four islands · GUID and sidecar unchanged");
+    require(editor.state.undo(&mut editor.app).is_some(), "rebake Undo failed")?;
+    editor.refresh();
+    require(editor.registry().active_guid == Some(super::GUID) && editor.registry().status == Asset::StaleGeometry,
+        "Undo did not restore the original binding and mesh")?;
+    require(editor.state.redo(&mut editor.app).is_some(), "rebake Redo failed")?;
+    editor.refresh();
+    require(editor.registry().active_guid == Some(revised_guid) && editor.registry().status == Asset::Ready,
+        "Redo did not restore the newer binding and mesh")?;
+    editor.command("NavBakeBtn")?;
+    require(history(editor) == before + 1 && editor.registry().active_guid == Some(revised_guid), "identical rebake created a new revision")?;
+    surface_removal(editor)?;
+    require(fs::read(&revised_sidecar)? == revised_metadata && fs::read(project.join(&revised_path))? == revised_binary,
+        "Undo, Redo or removal changed the newer asset pair")?;
+    println!("NVU-09 · 880×640 Scene {viewport:?} · lower-right badge and Rebake before three toggles · Ready · four islands · reversible binding");
     expect_paths(editor, &["n2-b"])
+}
+
+fn surface_removal(editor: &mut Editor) -> Result {
+    let surface = editor.entity(3)?;
+    editor.state.select_entity(Some(surface), &editor.app);
+    dock(editor, true);
+    require(find_rect(&layout(editor), "CompMenu_NavSurface3D").is_some(), "Surface Inspector menu missing")?;
+    editor.command("CompMenu_NavSurface3D")?;
+    require(crate::context_menus::build_component_context_menu(&editor.state, &editor.app).iter().any(|item|
+        matches!(item, crate::menu_engine::MenuEntry::Item { id, enabled: true, .. } if id == "CompCtx_Remove")), "Surface removal entry is disabled")?;
+    let before = editor.app.world.get::<me_scene::NavMeshSurface3D>(surface).cloned().ok_or("Surface missing before removal")?;
+    editor.command("CompCtx_Remove")?;
+    editor.state.close_menus();
+    require(editor.app.world.get::<me_scene::NavMeshSurface3D>(surface).is_none() && editor.registry().active_surface.is_none(),
+        "Remove did not detach the component and clear the active surface")?;
+    require(editor.state.undo(&mut editor.app).is_some(), "Surface removal Undo failed")?;
+    editor.refresh();
+    require(editor.app.world.get::<me_scene::NavMeshSurface3D>(surface) == Some(&before) && editor.registry().status == Asset::Ready,
+        "Undo did not restore the complete component and its baked mesh")?;
+    require(editor.state.redo(&mut editor.app).is_some(), "Surface removal Redo failed")?;
+    require(editor.app.world.get::<me_scene::NavMeshSurface3D>(surface).is_none(), "Redo did not detach the component")?;
+    require(editor.state.undo(&mut editor.app).is_some(), "Surface removal Undo after Redo failed")?;
+    editor.command("NavClearBtn")?;
+    editor.command("NavBakeBtn")?;
+    let fresh = editor.app.world.get::<me_scene::NavMeshSurface3D>(surface).cloned().ok_or("Surface missing after baking without a binding")?;
+    require(fresh.asset_guid.is_some() && fresh.asset_guid != before.asset_guid, "Bake without a binding did not select a fresh asset")?;
+    require(editor.state.undo(&mut editor.app).is_some(), "Unbound bake Undo failed")?;
+    require(editor.app.world.get::<me_scene::NavMeshSurface3D>(surface).is_some_and(|s| s.asset_guid.is_none()), "Undo Bake did not restore the unbound component")?;
+    require(editor.state.redo(&mut editor.app).is_some(), "Unbound bake Redo failed")?;
+    require(editor.app.world.get::<me_scene::NavMeshSurface3D>(surface) == Some(&fresh), "Redo did not restore the first bake binding")?;
+    require(editor.state.undo(&mut editor.app).is_some() && editor.state.undo(&mut editor.app).is_some(), "Could not restore the original Surface binding")?;
+    editor.refresh();
+    dock(editor, false);
+    Ok(())
 }
 
 fn expect_paths(editor: &mut Editor, cases: &[&str]) -> Result {

@@ -103,6 +103,15 @@ pub(super) fn validate_topology(world: &World, op: &SceneOp, unpacked: &HashSet<
         }
     }
     let (bits, deleting, sibling, parent) = match op {
+        SceneOp::SetNavMeshSurface3D { entity_bits, surface } => {
+            let entity = entity_from_bits(*entity_bits)?;
+            let changes_presence = world.get::<crate::NavMeshSurface3D>(entity).is_some() != surface.is_some();
+            if changes_presence && let Some(node) = world.get::<PrefabInstanceNode>(entity)
+                && node.instance_root != entity && !unpacked.contains(&node.instance_root) {
+                return Err(TxError::PrefabTopologyLocked(*entity_bits));
+            }
+            return Ok(());
+        }
         SceneOp::SetPrefabField { entity_bits, field_key, .. } if matches!(field_key.as_str(), "parent_id" | "sibling_index") => {
             let (entity, node) = node(world, *entity_bits)?;
             return if node.instance_root == entity || unpacked.contains(&node.instance_root) { Ok(()) } else { Err(TxError::PrefabTopologyLocked(*entity_bits)) };
@@ -472,7 +481,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
         | SceneOp::AddSortingGroup { entity_bits, .. } | SceneOp::UpdateSortingGroup { entity_bits, .. }
         | SceneOp::RemoveSortingGroup { entity_bits } | SceneOp::ReorderSibling { entity_bits, .. }
         | SceneOp::ReparentEntity { entity_bits, .. } | SceneOp::SetParent { entity_bits, .. } | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::EditParticle2D { entity_bits, .. }
-        | SceneOp::SetParticle3D { entity_bits, .. } | SceneOp::SetNavMeshLink3D { entity_bits, .. }
+        | SceneOp::SetParticle3D { entity_bits, .. } | SceneOp::SetNavMeshLink3D { entity_bits, .. } | SceneOp::SetNavMeshSurface3D { entity_bits, .. }
         | SceneOp::SetTimelinePlayer { entity_bits, .. } | SceneOp::SetAnimatorController { entity_bits, .. }
         | SceneOp::SetAnimatorMotion3D { entity_bits, .. }
         | SceneOp::AddSpriteShape2D { entity_bits } | SceneOp::UpdateSpriteShape2D { entity_bits, .. } | SceneOp::RemoveSpriteShape2D { entity_bits }
@@ -495,7 +504,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
     };
     let entity = entity_from_bits(bits)?;
     if world.get::<PrefabInstanceNode>(entity).is_none() { return Ok(None); }
-    if !matches!(op, SceneOp::SetVirtualCamera2D { .. } | SceneOp::SetCameraStack2D { .. } | SceneOp::SetLodGroup { .. } | SceneOp::SetCompositeCollider2D { .. } | SceneOp::SetNavMeshLink3D { .. }) { assign_document_ids(world); }
+    if !matches!(op, SceneOp::SetVirtualCamera2D { .. } | SceneOp::SetCameraStack2D { .. } | SceneOp::SetLodGroup { .. } | SceneOp::SetCompositeCollider2D { .. } | SceneOp::SetNavMeshLink3D { .. } | SceneOp::SetNavMeshSurface3D { .. }) { assign_document_ids(world); }
     validate_edit_input(op)?;
     let mut before = capture_document_record(world, entity).ok_or(TxError::UnknownEntity(bits))?;
     if matches!(op, SceneOp::SetGridCellSize { .. })

@@ -107,6 +107,8 @@ fn variant(editor: &Editor, output: &Path, case: &str, query: Query, expected: S
         require(editor.registry().loaded_mesh.as_ref().is_some_and(|mesh| mesh.baked().island_count == 4)
             && fs::read(&side)? == metadata, "sealed bake must produce four islands and preserve sidecar bytes")?;
         bake_banner(&mut editor, "4 islands")?;
+        editor.command("SaveSceneBtn")?;
+        require(!editor.state.scene_dirty, "failed to persist the variant's baked binding for Player comparison")?;
     }
     editor.command("NavTab_PathPreview")?;
     editor.state.nav.enabled = true;

@@ -46,6 +46,44 @@ fn edit(entity: Entity, value: CanvasComponentEdit) -> SceneOp {
 fn name(entity: Entity, value: &str) -> SceneOp { SceneOp::SetName { entity_bits: entity.to_bits(), name: value.into() } }
 
 #[test]
+fn navmesh_surface_binding_and_removal_are_local_prefab_overrides() {
+    use crate::NavMeshSurface3D;
+    let original = NavMeshSurface3D { asset_guid: Some(me_base::AssetGuid::from_hash(b"old")),
+        asset_path: "assets/old.navmesh.bin".into(), ..Default::default() };
+    let mut root = record(10, "Surface prefab", "");
+    root.navmesh_surface_3d = Some(original.clone());
+    let mut child = record(11, "Child surface", "parent_id: Some(10)");
+    child.navmesh_surface_3d = Some(original.clone());
+    let prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Surface prefab".into(), entities: vec![root, child] };
+    let source = crate::PrefabSourceRef { guid: None, path: "assets/Surface.prefab.ron".into() };
+    let mut world = World::new();
+    let a = crate::instantiate_linked_prefab(&mut world, &prefab, source.clone(), Vec3::NEG_X).unwrap();
+    let b = crate::instantiate_linked_prefab(&mut world, &prefab, source, Vec3::X).unwrap();
+    let mut log = TransactionLog::default();
+    let op = |entity: Entity, surface| SceneOp::SetNavMeshSurface3D { entity_bits: entity.to_bits(), surface };
+    let revised = NavMeshSurface3D { asset_guid: Some(me_base::AssetGuid::from_hash(b"new")),
+        asset_path: "assets/new.navmesh.bin".into(), ..original.clone() };
+
+    one(&mut log, &mut world, op(a[1], Some(revised.clone())));
+    assert_eq!(keys(&world, a[1]), &BTreeSet::from(["navmesh_surface_3d.asset_guid".into(), "navmesh_surface_3d.asset_path".into()]));
+    assert_eq!(world.get::<NavMeshSurface3D>(b[1]), Some(&original));
+    assert!(matches!(log.apply(&mut world, batch(vec![op(a[1], None)])), Err(TxError::PrefabTopologyLocked(_))));
+    log.undo(&mut world).unwrap();
+    assert!(keys(&world, a[1]).is_empty());
+    assert_eq!(world.get::<NavMeshSurface3D>(a[1]), Some(&original));
+    log.redo(&mut world).unwrap();
+    assert_eq!(world.get::<NavMeshSurface3D>(a[1]), Some(&revised));
+
+    one(&mut log, &mut world, op(a[0], None));
+    assert!(world.get::<NavMeshSurface3D>(a[0]).is_none());
+    assert!(keys(&world, a[0]).contains("navmesh_surface_3d"));
+    assert_eq!(world.get::<NavMeshSurface3D>(b[0]), Some(&original));
+    log.undo(&mut world).unwrap();
+    assert!(keys(&world, a[0]).is_empty());
+    assert_eq!(world.get::<NavMeshSurface3D>(a[0]), Some(&original));
+}
+
+#[test]
 fn prefab_ordinary_edits_track_for_online_offline_noop_and_rollback() {
     let (mut world, a, b) = fixture();
     let root = a[0];

@@ -47,7 +47,7 @@ pub(crate) fn build_surface(tree: &mut UiTree, app: &App, state: &EditorState, b
     let Some(surface) = app.world.get::<NavMeshSurface3D>(entity) else { return; };
     let id = |base: &str| if inspector { format!("{base}@{}", entity.to_bits()) } else { base.to_owned() };
     let owner = Some(entity);
-    let editable = !state.is_playing;
+    let editable = nav_actions::surface_editable(state, app, entity);
     let registry = app.world.get_resource::<NavMeshRegistry3D>().filter(|r| r.active_surface == owner);
     let (text, color, bake) = status(surface, registry);
     wrapped_label(tree, body, &id("NavStatusBanner"), &text, color, w - 20.0);
@@ -109,8 +109,9 @@ pub(crate) fn build_surface(tree: &mut UiTree, app: &App, state: &EditorState, b
     };
     let bound = surface.asset_guid.is_some() || !surface.asset_path.is_empty();
     button(tree, state, actions, &id("NavClearBtn"), "Clear", editable && bound, false, pk::TEXT);
-    let can_bake = editable && !grid.is_some_and(|grid| grid.exceeds_limit()) || crate::nav_actions::can_repair_in_play(state, app, entity);
-    button(tree, state, actions, &id("NavBakeBtn"), bake, can_bake, false, color);
+    let repair = nav_actions::can_repair_in_play(state, app, entity);
+    let can_bake = editable && !grid.is_some_and(|grid| grid.exceeds_limit()) || repair;
+    button(tree, state, actions, &id("NavBakeBtn"), if repair { "Repair (Keep GUID)" } else { bake }, can_bake, false, color);
 }
 
 fn status(surface: &NavMeshSurface3D, registry: Option<&NavMeshRegistry3D>) -> (String, [f32; 4], &'static str) {
@@ -131,8 +132,8 @@ fn status(surface: &NavMeshSurface3D, registry: Option<&NavMeshRegistry3D>) -> (
             (format!("● Ready · {} verts · {} polys · {} islands · rev #{}\n{} m²", mesh.vertices().len(), mesh.polygons().len(), mesh.baked().island_count, registry.revision, areas), pk::OK, "Rebake")
         }
         NavMeshAssetStatus3D::StaleGeometry => ("⚠ Baked NavMesh is out of date · static geometry or bake settings changed".into(), pk::WARN, "Rebake Now"),
-        NavMeshAssetStatus3D::MissingAsset => (format!("✖ MissingAsset · {} · GUID preserved", surface.asset_path), pk::ERR, "Bake to Restore (Keep GUID)"),
-        NavMeshAssetStatus3D::CorruptNavMesh => (format!("✖ CorruptNavMesh · {diagnostic}"), pk::ERR, "Rebake & Repair (Keep GUID)"),
-        NavMeshAssetStatus3D::UnsupportedVersion => (format!("✖ UnsupportedVersion · {diagnostic}"), pk::ERR, "Rebake as v1 (Keep GUID)"),
+        NavMeshAssetStatus3D::MissingAsset => (format!("✖ MissingAsset · {}", surface.asset_path), pk::ERR, "Bake New Asset"),
+        NavMeshAssetStatus3D::CorruptNavMesh => (format!("✖ CorruptNavMesh · {diagnostic}"), pk::ERR, "Bake New Asset"),
+        NavMeshAssetStatus3D::UnsupportedVersion => (format!("✖ UnsupportedVersion · {diagnostic}"), pk::ERR, "Bake New Asset"),
     }
 }

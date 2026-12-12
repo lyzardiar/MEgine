@@ -1,6 +1,6 @@
 use super::{NavMeshAssetStatus3D, NavMeshRegistry3D, NavMeshSurface3D, collect_static_nav_geometry_3d, registry::{NavMeshLookup3D, active_surface, update_registry}};
 use bevy_ecs::system::RunSystemOnce;
-use me_asset::navmesh::{NavMeshPublishError, publish_navmesh, repair_navmesh};
+use me_asset::navmesh::{NavMeshPublishError, publish_navmesh, publish_navmesh_revision, repair_navmesh};
 use me_base::AssetGuid;
 use me_ecs::{Entity, SceneRecordId, World};
 use me_nav::{NavBakeError, NavMeshArchiveV1, bake_navmesh_3d};
@@ -19,7 +19,7 @@ pub enum BakeSceneNavMeshError {
     Publish(#[from] NavMeshPublishError),
 }
 
-/// Shared baking entry for editor commands and offline tools.
+/// Bake to the existing identity for offline tooling and fixture regeneration.
 pub fn bake_scene_navmesh_3d<'a>(world: &mut World, project: &Path, scene: &str, entity: Entity,
     cooked: impl Fn(u32) -> Option<&'a PickMeshData>) -> Result<(AssetGuid, String), BakeSceneNavMeshError> {
     let surface = world.get::<NavMeshSurface3D>(entity).cloned().ok_or(BakeSceneNavMeshError::MissingSurface(entity))?;
@@ -36,6 +36,16 @@ pub fn bake_scene_navmesh_3d<'a>(world: &mut World, project: &Path, scene: &str,
         update_registry(world, Some(&NavMeshLookup3D::Project(project.into())), Some(archive.source_geometry_blake3), true);
     }
     Ok((guid, path))
+}
+
+/// Prepare an editor bake without changing the scene binding or navigation registry.
+pub fn bake_scene_navmesh_revision_3d<'a>(world: &mut World, project: &Path, scene: &str, entity: Entity,
+    cooked: impl Fn(u32) -> Option<&'a PickMeshData>) -> Result<(AssetGuid, String), BakeSceneNavMeshError> {
+    let surface = world.get::<NavMeshSurface3D>(entity).cloned().ok_or(BakeSceneNavMeshError::MissingSurface(entity))?;
+    if !crate::format::authored_scene_entity(world, entity) { return Err(BakeSceneNavMeshError::NonAuthoredSurface(entity)); }
+    let archive = build_archive(world, &surface, cooked)?;
+    let name = world.get::<crate::SceneName>(entity).map_or("", |name| name.0.as_str());
+    Ok(publish_navmesh_revision(project, surface.asset_guid, &surface.asset_path, scene, name, &archive)?)
 }
 
 pub fn repair_scene_navmesh_3d<'a>(runtime: &mut World, project: &Path, snapshot: &crate::SceneAsset, id: u64,
