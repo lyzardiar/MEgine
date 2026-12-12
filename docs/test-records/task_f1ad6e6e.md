@@ -82,3 +82,41 @@
 
 - Animator 视觉走查入口 `author-all/{409,381,200}/`，含保存、重开、Preview 和 Play 的离屏帧。200 px `saved.png` SHA-256 `ac7e200f081675953da4285aae239200c4f1dec5db35a097ab0680cd0a1b183e`。
 - 既有证据按原候选保留。`dfa4efd` 的 Web 和定向双端 PCM、`a224d65` 的双 ABI APK 签名验签与 PCM、`f27f1b6` 的 Mixer、Animator 轨迹和 Cooked Player VFS，以及 `289084e` 的八项源码测试。修复后的 Mixer 走查、Animator 共享轨迹兼容和隔离 Cook 回归待本候选分项回执。
+
+## 主干候选 d7b2d47 验收
+
+- 远端 `rewrite/v2` 为 `d7b2d4758fc3a67354c20ec9c2b52da3983cac39`。三项前置合入点为 `84ec4b3`、`2d421ae`、`5a6fba1`；作者与 VFS 入口合入点为 `f27f1b6`，窄窗及骨骼修复合入点为 `735f657`。`git merge-base --is-ancestor bd078d5 origin/rewrite/v2` 退出 0。
+- 复用 `tmp/shared-release-candidates/d7b2d47/candidate.json`。目录相对共享仓库 `G:/work/github/MEgine`。二进制构建提交为 `a0a08175d86ca7e019d2fad0c39ed79c87151038`，与候选主干仅有 QA 文档差异，当前验收工作树与主干的非文档差异为零。目标为 Windows x64 MSVC、Release、默认特性。
+- 清单 SHA-256 `c067bde3297822d26e6ca2f32818cd34e53ad074b441e7741547e74fb4c77ddf`，Cargo.lock SHA-256 `99377ccc077b0836254c04f5b22a7d02ba42d7a3974284d2d022f40fc7a33cc3`。清单记录的原构建命令为 `cargo build --locked --release -p me-cli -p me-editor -p me-player --bins --message-format=short`，退出 0。本轮核对锁文件及三份二进制 SHA-256 后直接复用。
+
+| 二进制 | 实测 SHA-256 |
+| --- | --- |
+| `me-editor.exe` | `bc68b728d7421c9b7ef38a56a49218211f3380d23d83b357d162a0f367b82df7` |
+| `me-player.exe` | `ee2a6fcbe643c7d09353ee98e6ae3e641d360e32cb5606baa447bf2b294fdec9` |
+| `me-cli.exe` | `5192f6e9d438c92b741f2e587d4f49a07873b8e06e431f9ad9c376acde841b31` |
+
+`$candidate` 为清单目录的绝对路径。`$run` 为 `G:/work/github/MEgine/tmp/docs-artifacts/task_f1ad6e6e/d7b2d47`。从当前托管工作树运行以下命令。
+
+| 验收项 | 实际命令 | 实测结果 |
+| --- | --- | --- |
+| Mixer | `& "$candidate/me-editor.exe" --nographics --verify-audio-mixer tmp/docs-artifacts/task_f1ad6e6e/d7b2d47/mixer --capture-audio-mixer-frames` | 退出 0，20 通过、0 失败。覆盖 AMX-11、ECHO-U01～06、CMP-U01～06、LP-07、RV-07。v4 回声档保留，保存 v5 后回声和压缩器参数对账通过。 |
+| Animator 作者夹具 | `python scripts/verify-animator-override-layer.py --prepare "$run/author/project"` | 退出 0。 |
+| Animator 作者回放 | `& "$candidate/me-editor.exe" --nographics --verify-animator-override-layer-authoring "$run/author/frames" --project "$run/author/project"` | 退出 0。409／381／200 px 分别检查 36／35／35 帧；三档 Save 命中、保存重开、Preview、Play 通过，200 px 短视口滚动与 Graph 返回通过。 |
+| 骨骼最短弧与 Stop | `python scripts/verify-animator-override-layer.py --bone "$candidate/me-editor.exe" "$candidate/me-player.exe" "$run/bone"` | 退出 0，双端四案均通过。旋转为 170°／175°／180°／−170°，平移与缩放对账通过，Stop 后覆盖清空且两个关节恢复绑定姿态。 |
+| Animator 双端轨迹与专项 | `python "$run/runtime/run-regression.py"` | 退出 0，11 对完整 JSON 轨迹相等。权重、缺轨 F4、旧档、事件顺序、打断、锁定、共享事件预算通过。Editor 的 1D 三案、2D 五案、子状态机一案的基线与覆盖权重对照通过。子命令和退出码见 `runtime/receipt.json`。 |
+| Animator 隔离 Cooked Player VFS | `crew-build -- python scripts/verify-animator-override-layer.py --cooked "$candidate/me-cli.exe" "$run/runtime/project" "G:/work/github/MEgine/tmp/docs-artifacts/task_f1ad6e6e/d7-cook" "$run/runtime/editor"` | 驱动退出 0。weight-0、override-transition 的 Cook 和 Player 均退出 0，包内 VFS 加载 `.mscene.bin`，轨迹与同候选 Editor 相等。缺 `UpperFrames.png` 时 Cook 退出 3、Player 退出 1，均为预期且含 Override Layer 诊断。 |
+
+| 共享证据（相对 `$run`） | SHA-256 |
+| --- | --- |
+| `mixer/audio-mixer-editor.json` | `e215bb817cd65f65f9d6a86933016b7d7f82c24e3591a267f2054e35b2652d2b` |
+| `bone/bone-comparison.json` | `55b489da194918d590a883704e76100b16a539e5aaff3fdfc0802b1bdf658e28` |
+| `runtime/receipt.json` | `d3d4f61fd5a342db2c115060615e800476bb7b7bfca02401b2e9078bd7a35635` |
+| `runtime/compatibility/compatibility.json` | `5ddafda9a306376b3176612ac0b1a9d9dc623ab0dc2d74834851145f9045067c` |
+| 回声走查 `mixer/echo-u06-frames/mixer-200.png` | `f5bbc2e51da28f5bba2a8477a024a43577945ebbc7eb1f51a274ca42e9570e04` |
+| 压缩器走查 `mixer/cmp-u-frames/compressor-mixer-200.png` | `b535b66f0d5a5090e757b1d1f06643c6b28c978ce6f1358b4b54b48dfb1ae80a` |
+| Animator 走查 `author/frames/200/saved.png` | `ac7e200f081675953da4285aae239200c4f1dec5db35a097ab0680cd0a1b183e` |
+
+- Animator 三档的完整阶段和截图索引在 `author/frames/{409,381,200}/verdict.json`。
+- Cook 证据位于共享 `tmp/docs-artifacts/task_f1ad6e6e/d7-cook/`。`cooked-comparison.json` SHA-256 `b6927b4512cfc87eec4aabfbea2df254a263d37c8fcef8f5c1670fd7a56ed4f1`。两案的 VFS 回执分别在 `weight-0/package-vfs.json` 和 `override-transition/package-vfs.json`，负例日志在 `weight-0/`。
+- 交叉核对旧候选 `735f657` 的三份分项回执，Mixer 20/20、Animator 11 对及图兼容、VFS 两案与缺 Sprite 负例通过。见 `subtask_34d795c8.md`、`subtask_561da9a5.md`、`subtask_3cfbf595.md`。
+- 保留 `289084e` 的八项源码测试，以及 `f27f1b6` 的 Mixer、双端轨迹和 VFS 回执。当前差异未涉及 Mixer DSP、归档、PCM 捕获、Cook CLI 或发布实现。本轮沿用 `dfa4efd` 的 Web 和 PCM、`a224d65` 的隔离 Cooked Player PCM 与双 ABI APK 验签证据。隔离 PCM 六案最大差 0，首抽头帧 5928。Android v1/v2 与 16 KiB 对齐通过，使用调试密钥。正式商店签名、浏览器实机及 Android 设备运行未执行。历史 JSON 回执按原字节保存在共享 `tmp/docs-artifacts/task_f1ad6e6e/prior-evidence/`。
