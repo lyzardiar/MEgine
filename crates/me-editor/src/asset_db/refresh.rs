@@ -119,10 +119,14 @@ impl EditorState {
     /// Filesystem commands rely on immediate visibility. Detaching the previous
     /// receiver invalidates even a result already queued by the native refresh.
     pub fn refresh_assets(&mut self) {
+        self.refresh_asset_index_now();
+    }
+
+    pub(super) fn refresh_asset_index_now(&mut self) -> bool {
         self.asset_refresh.job = None;
         match Revision::capture(self).scan(false, &AtomicBool::new(false)) {
-            Ok(snapshot) => self.install_catalog(snapshot),
-            Err(error) => self.asset_refresh_failed(error),
+            Ok(snapshot) => { self.install_catalog(snapshot); true }
+            Err(error) => { self.asset_refresh_failed(error); false }
         }
     }
 

@@ -420,11 +420,27 @@ pub fn handle_unity_command(
         "AssetAttachToChatBtn" => crate::asset_db::file_actions::attach(state),
         "AssetReimportBtn" if state.project_sprite_slice != 0 => {}
         "AssetReimportBtn" => {
-            if let Some(path) = state.selected_asset.clone().filter(|path| audio::is_audio(path)) {
+            let Some(path) = state.selected_asset.clone() else { return true };
+            if !path.exists() {
+                state.log("WARN", format!("Asset unavailable: {}", state.asset_rel(&path)));
+            } else if path.is_file() && audio::is_audio(&path) {
                 audio::importer::request_reimport(state, app, &path);
-            } else {
+            } else if path.is_file() && crate::inspector_skinned_3d::is_model(&path) {
+                if state.is_playing { return true; }
+                let Some(renderer) = renderer.as_deref_mut() else {
+                    state.log("WARN", "Model reimport needs a renderer");
+                    return true;
+                };
+                if state.tools.frame_dbg.session.is_some() { state.close_frame_debugger(Some("Model reimport requested")); }
+                state.inspected_glb_meta.borrow_mut().take();
+                let result = state.reimport_skinned_model_3d(app, renderer, &path);
+                crate::inspector_skinned_3d::invalidate_importer(state);
+                match result {
+                    Ok(()) => state.log("INFO", format!("Reimported {}", state.rel_path(&path))),
+                    Err(error) => state.log("ERR", format!("Model reimport failed: {error}")),
+                }
+            } else if state.reimport_selected_asset() {
                 audio::importer::invalidate_preview(state, app);
-                state.reimport_selected_asset();
                 audio::input::index_project(state, app);
             }
         }

@@ -410,7 +410,7 @@ fn selected_details(flow: &mut Flow<'_>, catalog: &assets::Catalog, reference: &
         else if details.rule.is_some() { flow.action("TilePaletteEditRulesBtn", "Edit Rules", false); }
         if !rule { flow.action("TilePaletteEditTileBtn", "Edit Tile", false); }
         flow.layout.paths.push(("TilePalettePing".into(), reference.tile_path.clone()));
-        if details.error.is_some() { flow.action("TilePaletteReimport", "Reimport", flow.state.is_playing); }
+        if details.error.is_some() { flow.action("TilePaletteReimport", "Refresh Index", flow.state.is_playing); }
     }
     if details.fallback.is_some() {
         flow.message("atlasFallback", "Source Sprite fallback", pk::WARN);

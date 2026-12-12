@@ -441,8 +441,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
                 if name == "TilePaletteEditRulesBtn" { crate::rule_tile_actions::edit_rules(state, path); return true; }
                 if matches!(name, "TilePaletteEditTileBtn" | "TilePaletteInspectVariantBtn") { assets::edit_tile(state, path); return true; }
                 assets::ping(state, path);
-                if name == "TilePaletteReimport" && !state.is_playing {
-                    state.reimport_selected_asset();
+                if name == "TilePaletteReimport" && !state.is_playing && state.reimport_selected_asset() {
                     diagnose(state);
                 }
             }

@@ -177,7 +177,7 @@ pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
             single && whole_asset && is_file && state.selected_asset.as_deref().is_some_and(crate::asset_db::file_actions::is_text), false),
         item_ex("AssetDupBtn", Some(ic::COPY), "Duplicate", "Ctrl+D", single && whole_asset && is_file && state.selected_asset.as_deref().is_some_and(|p| p.is_file()), false),
         MenuEntry::Separator,
-        item_ex("AssetReimportBtn", Some(ic::ROTATE_CW), "Reimport", "", whole_asset, false),
+        state.reimport_menu_entry(whole_asset),
         item("AssetRefreshBtn", Some(ic::REFRESH_CW), "Refresh Database", "Ctrl+R"),
         MenuEntry::Separator,
         item_ex("AssetFindRefsBtn", Some(ic::SEARCH), "Find References In Scene", "", single && is_file, false),

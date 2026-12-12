@@ -2,6 +2,39 @@ use super::*;
 use me_asset::{AssetMeta, ImporterKind};
 use std::{fs, path::Path, time::{Duration, Instant}};
 
+#[test]
+fn asset_reimport_reports_index_failure_and_limits_success_to_completed_work() {
+    use crate::menu_engine::MenuEntry;
+    let dir = stage();
+    let mut state = editor(&dir);
+    let mut app = crate::build_editor_shell_app(true);
+    let file = dir.path().join("assets/notes.txt");
+    fs::write(&file, "notes").unwrap();
+    state.selected_asset = Some(file.clone());
+    let click = |state: &mut EditorState, app: &mut App| {
+        assert!(crate::control_actions::handle_unity_command("AssetReimportBtn", state, app, None));
+    };
+    assert!(matches!(state.reimport_menu_entry(true), MenuEntry::Item { label, enabled: true, .. } if label == "Refresh Asset Index"));
+    click(&mut state, &mut app);
+    assert!(state.asset_index.iter().any(|entry| entry.path == file));
+    assert!(state.console_logs.iter().any(|entry| entry.message.starts_with("Refreshed asset index")));
+    assert!(!state.console_logs.iter().any(|entry| entry.message.starts_with("Reimported")));
+    let model = dir.path().join("assets/test.glb");
+    fs::write(&model, []).unwrap();
+    state.selected_asset = Some(model);
+    assert!(matches!(state.reimport_menu_entry(true), MenuEntry::Item { label, enabled: true, .. } if label == "Reimport"));
+    click(&mut state, &mut app);
+    assert_eq!(state.status_message, "Model reimport needs a renderer");
+    state.is_playing = true;
+    assert!(matches!(state.reimport_menu_entry(true), MenuEntry::Item { enabled: false, .. }));
+    state.is_playing = false;
+    state.selected_asset = Some(file);
+    state.assets_root = dir.path().join("missing-mount");
+    click(&mut state, &mut app);
+    assert!(state.status_message.starts_with("Project refresh failed:"));
+    assert_eq!(state.console_logs.back().unwrap().level, "ERR");
+}
+
 fn stage() -> me_project::StagingDir {
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2/bigindex/checks");
     fs::create_dir_all(&base).unwrap();

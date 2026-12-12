@@ -268,12 +268,19 @@ impl EditorState {
         }
     }
 
-    pub fn reimport_selected_asset(&mut self) {
-        if self.tools.frame_dbg.session.is_some() { self.close_frame_debugger(Some("Render assets reimported")); }
+    pub(crate) fn reimport_menu_entry(&self, enabled: bool) -> crate::menu_engine::MenuEntry {
+        let import = self.selected_asset.as_deref().is_some_and(|path| path.is_file()
+            && (crate::state::audio::is_audio(path) || crate::inspector_skinned_3d::is_model(path)));
+        crate::menu_engine::item_ex("AssetReimportBtn", Some(me_ui::icons::lucide::ROTATE_CW),
+            if import { "Reimport" } else { "Refresh Asset Index" }, "", enabled && !(import && self.is_playing), false)
+    }
+
+    pub fn reimport_selected_asset(&mut self) -> bool {
+        if !self.refresh_asset_index_now() { return false; }
+        if self.tools.frame_dbg.session.is_some() { self.close_frame_debugger(Some("Asset index refreshed")); }
         self.inspected_glb_meta.borrow_mut().take();
-        self.refresh_assets();
-        let label = self.selected_asset.as_deref().map(|p| self.asset_rel(p)).unwrap_or_else(|| "assets".into());
-        self.log("INFO", format!("Reimported '{label}' & refreshed cache"));
+        self.log("INFO", format!("Refreshed asset index ({} entries)", self.asset_index.len()));
+        true
     }
 
     pub(crate) fn duplicate_selected_asset_live(&mut self, app: &mut me_app::App) {

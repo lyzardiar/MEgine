@@ -204,7 +204,7 @@ pub fn attach_active_popover(
                 item_ex("AssetRenameBtn", Some(ic::PENCIL), "Rename", "F2", state.project_asset_rename_available(), false),
                 item("AssetCopyPathBtn", Some(ic::LINK), "Copy Path", "Ctrl+Alt+C"),
                 MenuEntry::Separator,
-                item_ex("AssetReimportBtn", Some(ic::ROTATE_CW), "Reimport", "", state.selected_asset.is_some() && state.project_sprite_slice == 0, false),
+                state.reimport_menu_entry(state.selected_asset.is_some() && state.project_sprite_slice == 0),
                 item("AssetRefreshBtn", Some(ic::REFRESH_CW), "Refresh", "Ctrl+R"),
                 MenuEntry::Separator,
                 item_ex("AssetFindRefsBtn", Some(ic::SEARCH), "Find References In Scene", "", state.selected_asset.as_deref().is_some_and(std::path::Path::is_file), false),
