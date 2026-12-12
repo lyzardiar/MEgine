@@ -213,6 +213,15 @@ impl SceneRenderer {
         self.render_composed_frame_with_world(scene, target, canvas, &[], Lighting2DPreview::Enabled, None, debug, None, None)
     }
 
+    /// Record the actual viewport's Pass timestamps through the same composed-frame path.
+    pub fn render_frame_with_live_gpu_timings(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, canvas: CanvasDraw<'_>, preview: Lighting2DPreview, timing: &mut crate::gpu_profiler::LiveGpuTimingSink<'_>) -> Frame2dStats {
+        self.render_composed_frame_with_debug_lighting(scene, target, CanvasPaint::Ordered(canvas), preview, timing)
+    }
+
+    pub fn render_frame_profiled_lod(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, canvas: CanvasDraw<'_>, preview: Lighting2DPreview, timing: &mut crate::gpu_profiler::LiveGpuTimingSink<'_>, lod: Option<&crate::LodViewPlan>) -> Frame2dStats {
+        self.render_composed_frame_with_world(scene, target, CanvasPaint::Ordered(canvas), &[], preview, None, Some(timing), None, lod)
+    }
+
     pub(crate) fn render_composed_frame_with_debug_lighting(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, canvas: CanvasPaint<'_>, preview: Lighting2DPreview, debug: &mut dyn FrameDebug3d) -> Frame2dStats {
         self.render_composed_frame_with_world(scene, target, canvas, &[], preview, None, Some(debug), None, None)
     }

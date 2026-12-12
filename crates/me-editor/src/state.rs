@@ -681,6 +681,7 @@ impl EditorState {
             FocusPanel::Animator => ("animator", "Animator"),
             FocusPanel::AudioMixer => ("audio_mixer", "Audio Mixer"),
             FocusPanel::FrameDebugger => ("frame_debugger", "Frame Debugger"),
+            FocusPanel::Profiler => ("profiler", "Profiler"),
             FocusPanel::InputActions => (input_actions_editor::ID, input_actions_editor::TITLE),
             FocusPanel::TilePalette => (crate::tile_palette::ID, crate::tile_palette::TITLE),
         };

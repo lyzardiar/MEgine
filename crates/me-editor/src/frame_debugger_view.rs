@@ -122,8 +122,12 @@ impl EditorCompositor {
         let game_gizmos = state.game_show_gizmos;
         let hud = state.selected.map(|group| LodHudContext { group, read_only: state.is_playing || state.is_paused });
         overlay.show_gizmos &= !self.canvas.tile_brush_active;
-        self.update_debugger(scenes, overlay.clone(), state, paint, swapchain_size, lod, hud);
+        let capture = self.update_debugger(scenes, overlay.clone(), state, paint, swapchain_size, lod, hud);
         state.publish_lod_views(lod);
+        let replay = state.tools.frame_dbg.preview.as_ref().map(|_| state.tools.frame_dbg.target.id());
+        let gpu = std::sync::Arc::clone(&self.gpu);
+        let profile = crate::gpu_profiler_host::prepare(state, self.gpu_generation, scenes, paint, swapchain_size, capture, replay);
+        let timing = crate::gpu_profiler_host::begin(&mut state.tools.live_gpu_profiler, &gpu, self.gpu_generation, profile);
         let fd = &mut state.tools.frame_dbg;
         let panel_clip = paint.viewport_clips.iter().find(|(id, _)| *id == PREVIEW_VIEW_ID).map(|&(_, rect)| rect);
         let panel_slot = paint.viewports.iter().find(|slot| slot.view_id == PREVIEW_VIEW_ID);
@@ -150,14 +154,16 @@ impl EditorCompositor {
         });
         if debug.is_some() { self.frame_debug_blitters.get_or_insert_with(|| DebugBlitters::new(&self.gpu, self.output_format)); }
         else { self.frame_debug_blitters = None; }
-        let stats = self.render_composite(scenes, overlay, game_gizmos, paint, swapchain_view, swapchain_size, debug, lod, hud);
+        let stats = self.render_composite(scenes, overlay, game_gizmos, paint, swapchain_view, swapchain_size, debug, lod, hud, timing);
+        crate::gpu_profiler_host::sync(&mut state.tools, &gpu);
         state.lighting_stats = self.lighting_stats;
         std::mem::swap(&mut state.skin_ui.telemetry, &mut self.skin_telemetry);
         stats
     }
 
     fn update_debugger(&mut self, scenes: &[(u32, &ExtractedScene, u32, u32)], overlay: ViewportOverlayConfig,
-        state: &mut EditorState, paint: &PaintOutput, output_size: [u32; 2], lod: &LodViewportPlans, hud: Option<LodHudContext>) {
+        state: &mut EditorState, paint: &PaintOutput, output_size: [u32; 2], lod: &LodViewportPlans, hud: Option<LodHudContext>) -> Option<u32> {
+        let mut capture = None;
         let texture_limit = self.gpu.device.limits().max_texture_dimension_2d;
         let game_gizmos = state.game_show_gizmos;
         let visible = |id: u32| {
@@ -173,7 +179,8 @@ impl EditorCompositor {
         if fd.status == Status::Armed {
             let target = fd.target;
             let active = if target == Target::Game { game } else { scene };
-            let Some((scene, size)) = active else { state.frame_debug_missed(); return };
+            let Some((scene, size)) = active else { state.frame_debug_missed(); return None };
+            capture = Some(target.id());
             let plan = lod_viewport::view_index(target.id()).and_then(|index| lod[index].as_ref());
             let overlay = viewport_overlay(target.id(), scene, size, texture_limit, overlay, game_gizmos, plan, hud)
                 .map(|(desc, projection, depth)| FrameDebugOverlay { desc, projection, depth });
@@ -196,7 +203,7 @@ impl EditorCompositor {
             };
             match captured.and_then(|session| fd.accept(session)) {
                 Ok(()) => {}
-                Err(err) => { state.frame_debug_unavailable(Some(err)); return; }
+                Err(err) => { state.frame_debug_unavailable(Some(err)); return capture; }
             }
         }
         if fd.status == Status::Frozen && fd.preview_dirty && let Some(session) = &mut fd.session {
@@ -205,6 +212,7 @@ impl EditorCompositor {
                 Err(err) => state.frame_debug_unavailable(Some(err)),
             }
         }
+        capture
     }
 
     fn freeze_game_stack(&mut self, scene: &ExtractedScene, plan: Option<&LodViewPlan>) -> Option<Result<me_render::frame_debugger::FrozenFrameSession, String>> {

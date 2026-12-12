@@ -171,6 +171,7 @@ pub struct FrameDebugFeatures(u8);
 
 impl FrameDebugFeatures {
     pub const GRAPH_INSPECTION: Self = Self(1);
+    pub const CULLED_NODE_NAMES: Self = Self(4);
     pub(crate) const GEOMETRY_ONLY: Self = Self(2);
 
     pub fn contains(self, flags: Self) -> bool { self.0 & flags.0 == flags.0 }
@@ -178,6 +179,9 @@ impl FrameDebugFeatures {
 
 /// The caller owns the report, global cursor and timing collector across scene and overlay submits.
 pub trait FrameDebug3d {
+    fn captures_draw_events(&self) -> bool { true }
+    fn graph_culled_node(&mut self, _name: &str) {}
+    fn begin_compute_pass(&mut self, _label: &str) -> Option<wgpu::ComputePassTimestampWrites<'_>> { None }
     fn stopped(&self) -> bool;
     /// A resource-validated viewport plan held by the capture session.
     fn frozen_lod_plan(&self) -> Option<std::sync::Arc<crate::LodViewPlan>> { None }
@@ -205,7 +209,11 @@ pub(crate) fn begin_graph_submit<D>(debug: &mut Option<&mut dyn FrameDebug3d>, l
     let Some(debug) = debug.as_deref_mut() else { return; };
     debug.graph_compiled(compiled.culled_pass_count);
     debug.begin_submit(label);
-    if debug.features().contains(FrameDebugFeatures::GRAPH_INSPECTION) {
+    let features = debug.features();
+    if compiled.culled_pass_count > 0 && features.contains(FrameDebugFeatures::CULLED_NODE_NAMES) {
+        for name in graph.culled_node_names(compiled) { debug.graph_culled_node(name); }
+    }
+    if features.contains(FrameDebugFeatures::GRAPH_INSPECTION) {
         debug.graph_inspected(graph.inspect(compiled));
     }
 }
@@ -234,7 +242,7 @@ pub(crate) fn close_pass(mut pass: wgpu::RenderPass<'_>, debug: Option<&DebugPas
 }
 
 pub(crate) fn record_clear(debug: &mut Option<&mut dyn FrameDebug3d>, label: &'static str, cpu_encode_us: f64) {
-    if let Some(debug) = debug.as_deref_mut() {
+    if let Some(debug) = debug.as_deref_mut().filter(|debug| debug.captures_draw_events()) {
         debug.event(DebugEvent { kind: DebugEventKind::ClearPass, stage: "clear", source_label: label, mesh: None,
             pipeline: None, bindings: &[], cpu_encode_us });
     }
@@ -245,13 +253,14 @@ pub(crate) fn encode_draw(
     kind: DebugEventKind, stage: &'static str, source_label: &'static str,
     pipeline: Option<&DebugPipeline>, bindings: &'static [&'static str], mesh: Option<DebugMeshDraw>,
 ) -> bool {
-    let started = debug.as_ref().map(|_| Instant::now());
+    let trace = debug.as_deref_mut().filter(|debug| debug.captures_draw_events());
+    let started = trace.as_ref().map(|_| Instant::now());
     match kind {
         DebugEventKind::ClearPass => unreachable!("attachment clears are encoded at pass begin"),
         DebugEventKind::Draw { vertices: (v0, v1), instances: (i0, i1) } => pass.draw(v0..v1, i0..i1),
         DebugEventKind::DrawIndexed { indices: (i0, i1), base_vertex, instances: (s0, s1) } => pass.draw_indexed(i0..i1, base_vertex, s0..s1),
     }
-    if let Some(debug) = debug.as_deref_mut() {
+    if let Some(debug) = trace {
         debug.event(DebugEvent { kind, stage, source_label, mesh, pipeline: pipeline.map(|pipe| pipe.state), bindings, cpu_encode_us: elapsed_us(started) });
         return debug.stopped();
     }

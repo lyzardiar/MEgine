@@ -41,6 +41,7 @@ pub use resources::{
 };
 pub use sdf_ui::{SdfRectInstance, SdfUiRenderer};
 pub use surface::SrgbSurfaceConfig;
+pub use timestamp::{GpuTimestampRing, GpuTimestampRingCounters, RawGpuTimestamps, LIVE_RING_SLOTS};
 pub use timestamp::{GpuTimestampCollector, GpuTimestampFrame, GpuTimestampReadback, MAX_TIMESTAMP_PASSES};
 pub use ui_text::{TextQuadInstance, UiTextRenderer};
 pub use viewport_blit::{BlitParams, ViewportBlitRenderer};

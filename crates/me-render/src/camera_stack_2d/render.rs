@@ -85,6 +85,10 @@ impl SceneRenderer {
         self.render_camera_stack_2d_inner(input, target, None, Some(lod))
     }
 
+    pub fn render_camera_stack_2d_profiled(&mut self, input: CameraStackDrawInput2D<'_>, target: FrameTarget<'_>, timing: &mut crate::gpu_profiler::LiveGpuTimingSink<'_>, lod: Option<&crate::LodViewPlan>) -> Result<CameraStackFrameStats2D, CameraStackRenderError2D> {
+        self.render_camera_stack_2d_inner(input, target, Some(timing), lod)
+    }
+
     pub(crate) fn render_camera_stack_2d_inner(&mut self, input: CameraStackDrawInput2D<'_>, target: FrameTarget<'_>, mut debug: Option<&mut dyn FrameDebug3d>, lod: Option<&crate::LodViewPlan>) -> Result<CameraStackFrameStats2D, CameraStackRenderError2D> {
         let CameraStackDrawInput2D { plan, scene, entity_layers, canvas } = input;
         if plan.target().size != target.size || plan.target().has_depth != target.depth.is_some() { return Err(CameraStackRenderError2D::TargetChanged); }

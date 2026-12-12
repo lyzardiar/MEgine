@@ -32,11 +32,12 @@ pub(crate) struct SsaoPassNode {
     pub(crate) pipelines: Arc<SharedPipelines>,
     pub(crate) depth_id: GraphResourceId,
     pub(crate) ssao_raw_id: GraphResourceId,
+    pub(crate) coverage_only: bool,
 }
 
 impl RenderNode<Option<&mut dyn FrameDebug3d>> for SsaoPassNode {
     fn name(&self) -> &str {
-        "ssao_half"
+        if self.coverage_only { "depth_coverage" } else { "ssao_half" }
     }
 
     fn execute(&self, ctx: &mut PassContext<'_, '_>) {
@@ -50,7 +51,8 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for SsaoPassNode {
                 wgpu::BindGroupEntry { binding: 2, resource: self.pipelines.globals_buf.as_entire_binding() },
             ],
         });
-        fullscreen(ctx, "ssao_half_pass", "ssao_raw", self.ssao_raw_id, false, &self.pipelines.ssao_pipeline, &bg, wgpu::LoadOp::Clear(wgpu::Color::WHITE), &["main_depth", "point sampler", "frame globals"]);
+        let (label, output) = if self.coverage_only { ("depth_coverage_pass", "depth_coverage") } else { ("ssao_half_pass", "ssao_raw") };
+        fullscreen(ctx, label, output, self.ssao_raw_id, false, &self.pipelines.ssao_pipeline, &bg, wgpu::LoadOp::Clear(wgpu::Color::WHITE), &["main_depth", "point sampler", "frame globals"]);
     }
 }
 
@@ -153,7 +155,8 @@ pub(crate) struct ToneMapPassNode {
     pub(crate) env_hdr_view: wgpu::TextureView,
     pub(crate) hdr_id: GraphResourceId,
     pub(crate) bloom_id: GraphResourceId,
-    pub(crate) ssao_id: GraphResourceId,
+    pub(crate) ssao_input: GraphResourceId,
+    pub(crate) texture_bindings: &'static [&'static str],
     pub(crate) out_id: GraphResourceId,
 }
 
@@ -165,7 +168,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ToneMapPassNode {
     fn execute(&self, ctx: &mut PassContext<'_, '_>) {
         let hdr_view = ctx.view(self.hdr_id).expect("hdr view");
         let bloom_view = ctx.view(self.bloom_id).expect("bloom view");
-        let ssao_view = ctx.view(self.ssao_id).expect("ssao view");
+        let ssao_view = ctx.view(self.ssao_input).expect("occlusion or coverage view");
         let bg = ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("me-render-tm-bg"),
             layout: &self.pipelines.tonemap_bgl,
@@ -179,7 +182,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ToneMapPassNode {
                 wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(ssao_view) },
             ],
         });
-        fullscreen(ctx, "tonemap_agx_pass", "tonemapped_color", self.out_id, false, &self.pipelines.tonemap_pipeline, &bg, wgpu::LoadOp::Clear(wgpu::Color::BLACK), &["hdr_color", "linear sampler", "frame globals", "environment HDR", "environment sampler", "bloom_mip0", "ssao_blurred"]);
+        fullscreen(ctx, "tonemap_agx_pass", "tonemapped_color", self.out_id, false, &self.pipelines.tonemap_pipeline, &bg, wgpu::LoadOp::Clear(wgpu::Color::BLACK), self.texture_bindings);
     }
 }
 

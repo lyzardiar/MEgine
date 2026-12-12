@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-exclude = ["third_party/wgpu-hal"]
+exclude = ["third_party/wgpu-hal", "third_party/wgpu", "third_party/wgpu-core"]
 members = [
     "crates/me-base",
     "crates/me-nav",
@@ -100,6 +100,10 @@ symphonia          = { version = "0.6.0", default-features = false, features = [
 
 [patch.crates-io]
 wgpu-hal = { path = "third_party/wgpu-hal" }
+
+# Native allocation-free buffer map signaling for live GPU profiling.
+wgpu = { path = "third_party/wgpu" }
+wgpu-core = { path = "third_party/wgpu-core" }
 
 [profile.release]
 lto = "thin"

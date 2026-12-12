@@ -11,7 +11,7 @@ fn draw_mesh(
     debug: &mut Option<&mut dyn FrameDebug3d>, pass: &mut wgpu::RenderPass<'_>, pkt: &DrawPacket,
     pipeline: &DebugPipeline, stage: &'static str, group: &'static [&'static str], indices: MeshAllocation,
 ) -> bool {
-    let mesh = debug.is_some().then(|| DebugMeshDraw {
+    let mesh = debug.as_ref().is_some_and(|debug| debug.captures_draw_events()).then(|| DebugMeshDraw {
         mesh_id: pkt.mesh_id, entity: pkt.entity, obj_idx: pkt.obj_idx,
         vertex_count: pkt.mesh.vertex_count, triangle_count: pkt.mesh.index_count / 3,
         vertex_offset_bytes: pkt.mesh.vertex_offset_bytes, index_offset_bytes: indices.index_offset_bytes,

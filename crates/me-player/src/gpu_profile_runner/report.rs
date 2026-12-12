@@ -1,0 +1,95 @@
+use super::{CpuSample, Run, Traffic, micros};
+use me_gpu::{GpuDevice, wgpu};
+use me_render::{frame_debugger::TimestampUnavailable, gpu_profiler::{FrameGpuState, GpuPassTiming, LiveGpuProfiler, LiveGpuTimingMode}};
+use serde_json::{Value, json};
+use std::collections::VecDeque;
+
+impl Traffic {
+    pub(super) fn read(profiler: &LiveGpuProfiler) -> Self {
+        let counters = profiler.counters();
+        let io = counters.io;
+        Self {
+            query_set_creations: io.query_sets_created, buffer_creations: io.buffers_created, query_writes_encoded: io.query_writes_encoded,
+            resolves: io.resolves_encoded, copies: io.copies_encoded, buffer_maps_requested: io.maps_requested, polls: io.polls,
+            waits: io.waits, dropped_slot_exhausted_frames: counters.dropped_slot_exhausted_frames,
+        }
+    }
+}
+
+pub(super) fn device(gpu: &GpuDevice) -> Value {
+    let adapter = gpu.adapter.get_info();
+    json!({
+        "adapter": adapter.name, "backend": format!("{:?}", adapter.backend), "driver": adapter.driver, "driver_info": adapter.driver_info,
+        "software": gpu.caps.is_software, "adapter_features": format!("{:?}", gpu.adapter.features()),
+        "device_features": format!("{:?}", gpu.device.features()),
+        "device_timestamp_query": gpu.device.features().contains(wgpu::Features::TIMESTAMP_QUERY),
+        "timestamp_query_disabled_by_config": gpu.caps.timestamp_query_disabled_by_config
+    })
+}
+
+pub(super) fn timing_name(profiler: &LiveGpuProfiler) -> &'static str {
+    match profiler.timing_mode() {
+        Some(LiveGpuTimingMode::Hardware { .. }) => "Hardware",
+        Some(LiveGpuTimingMode::Unsupported { reason: TimestampUnavailable::DisabledByFlag }) => "DisabledByFlag",
+        Some(LiveGpuTimingMode::Unsupported { reason: TimestampUnavailable::AdapterFeatureMissing }) => "AdapterFeatureMissing",
+        None => "Uninitialized",
+    }
+}
+
+pub(super) fn counters(profiler: &LiveGpuProfiler) -> Value {
+    let count = profiler.counters();
+    json!({
+        "completed_gpu_frames": count.completed_gpu_frames, "late_discarded_frames": count.late_discarded_frames,
+        "dropped_slot_exhausted_frames": count.dropped_slot_exhausted_frames, "truncated_pass_frames": count.truncated_pass_frames,
+        "aborted_readback_frames": count.aborted_readback_frames, "anomalous_counter_frames": count.anomalous_counter_frames,
+        "in_flight_frames": profiler.in_flight_count(), "ring_allocated": profiler.has_gpu_pool(), "traffic": Traffic::read(profiler),
+    })
+}
+
+pub(super) fn continuous(run: &Run, cpu: &VecDeque<(u64, CpuSample)>) -> Value {
+    let profiler = &run.profiler;
+    let timing = match profiler.timing_mode() {
+        Some(LiveGpuTimingMode::Hardware { timestamp_period_ns, supports_compute_timestamps }) => Some((timestamp_period_ns, supports_compute_timestamps)),
+        _ => None,
+    };
+    let frames: Vec<_> = cpu.iter().map(|&(frame_no, sample)| {
+        let row = profiler.frame(frame_no);
+        let gpu = row.and_then(|row| match row.gpu_state { FrameGpuState::Ready(report) => Some(report), _ => None });
+        let passes: Vec<_> = row.into_iter().flat_map(|row| row.passes.iter()).map(|pass| {
+            let (state, ticks) = match pass.timing {
+                GpuPassTiming::Measured { start_tick, end_tick, .. } => ("Measured", Some([start_tick, end_tick])),
+                GpuPassTiming::Pending => ("Pending", None),
+                GpuPassTiming::UnsupportedOnBackend => ("UnsupportedOnBackend", None),
+                GpuPassTiming::Truncated => ("Truncated", None),
+                GpuPassTiming::Unavailable => ("Unavailable", None),
+            };
+            json!({ "pass_index": pass.pass_index, "label": pass.label.as_str(), "submit": pass.submit_label,
+                "category": format!("{:?}", pass.category), "state": state, "raw_ticks": ticks, "gpu_ms": pass.gpu_ms(),
+                "share_pct": gpu.zip(pass.gpu_ms()).and_then(|(gpu, ms)| gpu.share_pct(ms)) })
+        }).collect();
+        let (state, reason) = match row.map(|row| row.gpu_state) {
+            Some(FrameGpuState::Pending) => ("Pending", None),
+            Some(FrameGpuState::Ready(_)) => ("Ready", None),
+            Some(FrameGpuState::Dropped(reason)) => ("Dropped", Some(format!("{reason:?}"))),
+            Some(FrameGpuState::NotSampled(reason)) => ("NotSampled", Some(format!("{reason:?}"))),
+            None => ("Unavailable", Some(timing_name(profiler).to_owned())),
+        };
+        json!({ "frame_no": frame_no, "target": "Player", "session_epoch": row.map(|row| row.identity.session_epoch),
+            "device_generation": row.map(|row| row.identity.device_generation), "cpu_frame_ms": micros(sample.frame) / 1000.0,
+            "cpu_render_submit_ms": micros(sample.render_submit) / 1000.0, "profiler_cpu_overhead_us": sample.direct_us,
+            "state": state, "reason": reason, "gpu_frame_span_ms": gpu.and_then(|r| r.gpu_frame_span_ms),
+            "gpu_pass_sum_ms": gpu.and_then(|r| r.gpu_pass_sum_ms), "gpu_envelope_span_ms": gpu.and_then(|r| r.gpu_envelope_span_ms),
+            "gpu_bubble_ms": gpu.and_then(|r| r.gpu_bubble_ms), "truncated_passes": gpu.map(|r| r.truncated_passes),
+            "culled_graph_passes": row.map(|r| r.culled_passes),
+            "culled_graph_nodes": row.map(|r| r.culled_nodes.iter().map(|name| name.as_str()).collect::<Vec<_>>()), "passes": passes })
+    }).collect();
+    let window = profiler.window_stats(None);
+    json!({
+        "schema_version": 1, "gpu_timing_mode": timing_name(profiler), "device": device(&run.gpu),
+        "timestamp_period_ns": timing.map(|(period, _)| period), "supports_compute_timestamps": timing.map(|(_, compute)| compute),
+        "frames_rendered": run.frame_no, "latest_completed_frame": profiler.latest_completed_frame(),
+        "target_size": run.canvas.target_size(), "counters": counters(profiler), "frames": frames,
+        "window": { "valid_count": window.valid_count, "ready_count": window.ready_count, "dropped_count": window.dropped_count,
+            "drop_rate_pct": window.drop_rate_pct, "min": window.min, "mean": window.mean, "p50": window.p50, "p95": window.p95, "max": window.max }
+    })
+}

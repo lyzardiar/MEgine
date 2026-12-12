@@ -1,6 +1,10 @@
 use crate::{GpuDevice, GpuError};
 use std::sync::{mpsc, Arc};
 
+#[path = "timestamp_ring.rs"]
+mod ring;
+pub use ring::{GpuTimestampRing, GpuTimestampRingCounters, RawGpuTimestamps, LIVE_RING_SLOTS};
+
 pub const MAX_TIMESTAMP_PASSES: u32 = 128;
 const QUERIES_PER_PASS: u32 = 2;
 const BYTES_PER_PASS: u64 = QUERIES_PER_PASS as u64 * size_of::<u64>() as u64;

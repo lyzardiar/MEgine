@@ -209,6 +209,7 @@ impl WorldMaskRenderer {
 struct ReceiverTrace<'a> { debug: &'a mut dyn FrameDebug3d, mode: MaskDraw }
 
 impl OrderedDrawObserver for ReceiverTrace<'_> {
+    fn captures_draw_events(&self) -> bool { self.debug.captures_draw_events() }
     fn draw(&mut self, draw: OrderedDrawInfo) -> bool {
         self.debug.world_mask_receiver_draw(self.mode.pair, self.mode.mode, draw);
         self.debug.stopped()

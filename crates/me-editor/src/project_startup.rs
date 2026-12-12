@@ -7,6 +7,7 @@ pub(crate) struct Startup {
     pub scene: Option<PathBuf>,
     pub reporter: StartupReporter,
     pub nographics: bool,
+    pub disable_timestamp_query: bool,
     pub dap_port: Option<u16>,
     pub screen_reader: Option<crate::headless_screen_reader::Options>,
 }
@@ -58,7 +59,7 @@ impl Startup {
                 return Err(err);
             }
         };
-        Ok(Self { project, scene, reporter, nographics, dap_port, screen_reader })
+        Ok(Self { project, scene, reporter, nographics, dap_port, screen_reader, disable_timestamp_query: args.iter().any(|arg| arg == "--no-gpu-timestamps") })
     }
 }
 

@@ -28,6 +28,8 @@ fn pass_info<'a>(info: &LightMap2DPassInfo<'a>) -> DebugPass<'a> {
 }
 
 impl LightMap2DObserver for LightMapTrace<'_> {
+    fn captures_draw_events(&self) -> bool { self.debug.captures_draw_events() }
+
     fn begin_pass(&mut self, info: &LightMap2DPassInfo<'_>) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
         self.debug.begin_pass(&pass_info(info))
     }
@@ -61,6 +63,8 @@ pub(crate) struct StoppingLightMapObserver<'a> {
 }
 
 impl LightMap2DObserver for StoppingLightMapObserver<'_> {
+    fn captures_draw_events(&self) -> bool { self.observer.captures_draw_events() }
+
     fn begin_pass(&mut self, info: &LightMap2DPassInfo<'_>) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
         self.observer.begin_pass(info)
     }

@@ -574,7 +574,10 @@ fn effect_texture_binding(binding: u32) -> wgpu::BindGroupLayoutEntry {
 }
 
 fn trace_parts(trace: Option<OrderedPassTrace<'_>>) -> (&str, Option<wgpu::RenderPassTimestampWrites<'_>>, Option<&mut dyn OrderedDrawObserver>) {
-    trace.map_or(("me-gpu-quad-batch-pass", None, None), |trace| (trace.label, trace.writes, Some(trace.draws)))
+    trace.map_or(("me-gpu-quad-batch-pass", None, None), |trace| {
+        let draws = trace.draws.captures_draw_events().then_some(trace.draws);
+        (trace.label, trace.writes, draws)
+    })
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

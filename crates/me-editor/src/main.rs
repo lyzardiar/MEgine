@@ -174,6 +174,9 @@ mod panels;
 mod physics_2d;
 mod composite_scene;
 mod polygon_vertices;
+mod headless_gpu_profiler;
+mod gpu_profiler_ui;
+mod gpu_profiler_host;
 mod profiler_panel;
 mod slow_frame;
 mod project_panel;
@@ -300,6 +303,7 @@ struct NativeEditorRunner {
     screen_reader: Option<screen_reader::windows::WindowScreenReader>,
     #[cfg(windows)]
     event_proxy: winit::event_loop::EventLoopProxy<EditorUserEvent>,
+    disable_timestamp_query: bool,
     app: App,
     startup_scene: Option<std::path::PathBuf>,
     startup_error: Option<me_project::ProjectError>,
@@ -381,7 +385,7 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         }
         self.editor_state.game_window_focus(&mut self.app, window.has_focus());
         let size = window.inner_size();
-        let (gpu, surface) = match GpuDevice::new_for_surface(GpuDeviceConfig::default(), Arc::clone(&window)) {
+        let (gpu, surface) = match GpuDevice::new_for_surface(GpuDeviceConfig { disable_timestamp_query: self.disable_timestamp_query, ..Default::default() }, Arc::clone(&window)) {
             Ok(resources) => resources,
             Err(err) => return self.fail_startup(event_loop, me_project::ProjectError::new("GraphicsInitFailed", err.to_string())),
         };
@@ -683,9 +687,9 @@ impl NativeEditorRunner {
                         }
                         me_base::new_profiler_frame();
                         self.editor_state.record_frame_timing(cpu_ms, frame_dt_ms);
+                        let fno = self.editor_state.tools.prof_frame_counter;
+                        self.editor_state.tools.prof_frame_counter += 1;
                         if self.editor_state.profiler_recording {
-                            let fno = self.editor_state.tools.prof_frame_counter;
-                            self.editor_state.tools.prof_frame_counter += 1;
                             let dc = self.app.world.resource::<ExtractedScene>().draws.len() as u32;
                             let rb = self.app.world.get_resource::<me_physics::PhysicsWorld3D>().map(|p| p.rigid_body_set.len() as u32).unwrap_or(0);
                             let tris: u32 = self.editor_state.mesh_registry_snapshot.iter().map(|m| m.triangle_count).sum();
@@ -737,6 +741,13 @@ fn main() {
     }
     if headless::run_physics_verifier(&args_os) { return; }
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
+    if let Some(result) = headless_gpu_profiler::run_if_requested(&args) {
+        if let Err(error) = result {
+            eprintln!("GPU Profiler verification failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if headless_canvas::pixel_snap::run_if_requested(&args_os) { return; }
     if let Some(result) = headless_canvas_alpha_hit::run_if_requested(&args_os) {
         if let Err(error) = result { eprintln!("Canvas Image Alpha verification failed: {error}"); std::process::exit(1); }
@@ -923,7 +934,7 @@ fn main() {
 }
 
 fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
-    let project_startup::Startup { project, scene: startup_scene, mut reporter, nographics, dap_port, screen_reader } = project_startup::Startup::parse(args)?;
+    let project_startup::Startup { project, scene: startup_scene, mut reporter, nographics, dap_port, screen_reader, disable_timestamp_query } = project_startup::Startup::parse(args)?;
     let mut state = project.map_or_else(EditorState::default, |project| EditorState::for_project(project.root, project.assets));
     script_debug_ui::open_startup(&mut state, dap_port);
     if nographics { return project_startup::run_headless(state, startup_scene, reporter, screen_reader); }
@@ -944,6 +955,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         startup_scene,
         startup_reporter: reporter,
         startup_error: None,
+        disable_timestamp_query,
         editor_state: state,
         controls: EditorInputController::default(),
         gamepads: me_platform::NativeGamepads::new(),

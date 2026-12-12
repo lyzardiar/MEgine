@@ -397,6 +397,19 @@ impl Presentation {
 
     pub(crate) fn scene_renderer(&mut self) -> &mut SceneRenderer { &mut self.renderer }
 
+    pub(crate) fn render_profiled(&mut self, app: &mut App, gpu: &GpuDevice, target: FrameTarget<'_>,
+        sink: &mut me_render::gpu_profiler::LiveGpuTimingSink<'_>,
+    ) -> Result<(), String> {
+        self.prepare_frame(app, gpu)?;
+        let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: Some(&self.text) };
+        if let Some(screen) = &self.screen {
+            let scene = app.world.resource::<ExtractedScene>();
+            return screen.with_draws(scene, canvas.primitives, &self.spans, canvas.glyph_atlas, |input| self.renderer.render_camera_stack_2d_profiled(input, target, sink, None)).map(|_| ()).map_err(|err| err.to_string());
+        }
+        self.renderer.render_frame_with_live_gpu_timings(app.world.resource::<ExtractedScene>(), target, canvas, me_render::Lighting2DPreview::Enabled, sink);
+        Ok(())
+    }
+
     pub fn render(&mut self, app: &mut App, gpu: &GpuDevice, target: FrameTarget<'_>) -> Result<(), String> {
         self.render_with_stats(app, gpu, target).map(|_| ())
     }

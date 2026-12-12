@@ -1,0 +1,203 @@
+//! Fixed-step offscreen reports through the shared asynchronous profiler.
+
+mod benchmark;
+mod report;
+mod slot_diagnostics;
+
+use crate::{args::Options, begin_player_session, canvas::PlayerCanvas, load_app, presentation::Presentation};
+use benchmark::{Samples, Traffic};
+use me_app::App;
+use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
+use me_render::{FrameTarget, gpu_profiler::{FrameGpuState, GpuDropReason, LiveGpuProfiler, LiveGpuTimingMode, TargetViewport}};
+use serde_json::json;
+use std::{collections::VecDeque, path::Path, sync::Arc, time::{Duration, Instant}};
+
+const GENERATION: u64 = 1;
+
+pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option<&Path>, script: Option<String>, options: &Options) -> Result<(), String> {
+    let path = options.gpu_profile_report.as_deref().ok_or("missing GPU profile report output path")?;
+    let size = [options.width, options.height];
+    if options.benchmark_overhead {
+        if scene.is_none() { return Err("--benchmark-overhead requires a scene or a project with a startup scene".into()); }
+        let mut modes = [
+            Run::new(app, device(true)?, project, legacy, script.clone(), size, false)?,
+            Run::new(load_app(project, scene, true)?, device(false)?, project, legacy, script.clone(), size, false)?,
+            Run::new(load_app(project, scene, true)?, device(false)?, project, legacy, script, size, true)?,
+        ];
+        return run_benchmark(&mut modes, path);
+    }
+    let mut run = Run::new(app, device(options.no_gpu_timestamps)?, project, legacy, script, size, true)?;
+    let limit = me_render::gpu_profiler::GPU_PROFILER_HISTORY;
+    let mut cpu_frames = VecDeque::with_capacity(limit);
+    for _ in 0..options.frames {
+        let sample = run.frame()?;
+        if cpu_frames.len() == limit { cpu_frames.pop_front(); }
+        cpu_frames.push_back((run.frame_no, sample));
+    }
+    run.drain();
+    let report = report::continuous(&run, &cpu_frames);
+    crate::platformer_capture::write_json(path, &report)?;
+    let hardware = matches!(run.profiler.timing_mode(), Some(LiveGpuTimingMode::Hardware { .. }));
+    let counters = run.profiler.counters();
+    if counters.io.waits != 0 || counters.io.polls > u64::from(options.frames) + 3 {
+        return Err(format!("GPU report exceeded its nonblocking poll budget: {}", path.display()));
+    }
+    if hardware && counters.completed_gpu_frames + counters.dropped_slot_exhausted_frames
+        + counters.aborted_readback_frames + counters.anomalous_counter_frames + counters.late_discarded_frames != u64::from(options.frames)
+    {
+        return Err(format!("GPU report did not settle all {} frames: {}", options.frames, path.display()));
+    }
+    if !hardware && (run.profiler.has_gpu_pool() || !Traffic::read(&run.profiler).is_idle()) {
+        return Err(format!("unavailable GPU timestamps generated profiler work: {}", path.display()));
+    }
+    println!("GPU profile report {} ({}, {} frames, {} ready)", path.display(), report::timing_name(&run.profiler), options.frames,
+        counters.completed_gpu_frames);
+    Ok(())
+}
+
+fn device(disable_timestamp_query: bool) -> Result<Arc<GpuDevice>, String> {
+    GpuDevice::new_headless(GpuDeviceConfig { disable_timestamp_query, ..Default::default() })
+        .map_err(|error| format!("initialize GPU profiler device: {error}"))
+}
+
+struct Run {
+    app: App,
+    canvas: PlayerCanvas,
+    presentation: Presentation,
+    target: OffscreenCaptureTarget,
+    gpu: Arc<GpuDevice>,
+    profiler: LiveGpuProfiler,
+    frame_no: u64,
+}
+
+impl Run {
+    fn new(mut app: App, gpu: Arc<GpuDevice>, project: &Path, legacy: Option<&Path>, script: Option<String>, size: [u32; 2], live: bool) -> Result<Self, String> {
+        let canvas = PlayerCanvas::new(&mut app, size[0], size[1], 1.0, gpu.device.limits().max_texture_dimension_2d)?;
+        begin_player_session(&mut app, project, script).inspect_err(|_| me_script::end_play_session(&mut app.world))?;
+        let [width, height] = canvas.target_size();
+        let target = OffscreenCaptureTarget::new(&gpu, width, height);
+        let presentation = Presentation::new(&mut app, gpu.clone(), target.format, project, legacy).inspect_err(|_| {
+            me_script::end_play_session(&mut app.world);
+        })?;
+        me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
+        let mut profiler = LiveGpuProfiler::new();
+        profiler.set_recording(live);
+        profiler.set_measure_cpu_overhead(live);
+        Ok(Self { app, canvas, presentation, target, gpu, profiler, frame_no: 0 })
+    }
+
+    fn frame(&mut self) -> Result<CpuSample, String> {
+        let start = Instant::now();
+        if !self.canvas.tick_fixed(&mut self.app) { return Err("GPU profile requires an active viewport".into()); }
+        self.frame_no += 1;
+        let submit = Instant::now();
+        let target = FrameTarget { color: &self.target.view, depth: None, size: self.canvas.target_size(), format: self.target.format };
+        match self.profiler.begin_prepared_draw(&self.gpu, self.frame_no, GENERATION, TargetViewport::Player) {
+            Some(mut sink) => {
+                self.presentation.render_profiled(&mut self.app, &self.gpu, target, &mut sink)?;
+                sink.finish(&self.gpu);
+            }
+            None => self.presentation.render(&mut self.app, &self.gpu, target)?,
+        }
+        let render_submit = submit.elapsed();
+        if self.profiler.is_recording() && self.profiler.has_gpu_pool() {
+            std::hint::black_box(self.profiler.measure_window_stats(None));
+        }
+        Ok(CpuSample { frame: start.elapsed(), render_submit, direct_us: self.profiler.cpu_overhead_us() })
+    }
+
+    fn drain(&mut self) {
+        self.profiler.set_recording(false);
+        for offset in 1..=3 {
+            if self.profiler.in_flight_count() == 0 { break; }
+            self.profiler.tick(&self.gpu, self.frame_no + offset, GENERATION);
+        }
+    }
+}
+
+impl Drop for Run {
+    fn drop(&mut self) {
+        self.profiler.close(&self.gpu);
+        me_script::end_play_session(&mut self.app.world);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct CpuSample { frame: Duration, render_submit: Duration, direct_us: Option<f64> }
+
+fn run_benchmark(modes: &mut [Run; 3], path: &Path) -> Result<(), String> {
+    let adapter = modes[0].gpu.adapter.get_info();
+    if modes[1..].iter().any(|mode| mode.gpu.adapter.get_info() != adapter) {
+        return Err("GPU overhead modes selected different adapters".into());
+    }
+    let mut diagnostics = slot_diagnostics::BenchmarkSlotDiagnostics::enable(modes)?;
+    let mut samples: [Samples; 3] = std::array::from_fn(|_| Samples {
+        render_submit_us: Vec::with_capacity(benchmark::SAMPLES_PER_MODE),
+        cpu_frame_us: Vec::with_capacity(benchmark::SAMPLES_PER_MODE),
+        direct_us: Vec::with_capacity(benchmark::SAMPLES_PER_MODE),
+    });
+    let mut exhausted_frames = Vec::with_capacity(benchmark::SAMPLES_PER_MODE);
+    for (mode, run) in modes.iter_mut().enumerate() {
+        for _ in 0..benchmark::WARMUP {
+            if let Some(diagnostics) = &mut diagnostics { diagnostics.frame(mode, run)?; }
+            else { run.frame()?; }
+        }
+    }
+    if let Some(diagnostics) = &mut diagnostics { diagnostics.measured_start(modes); }
+    let hardware = matches!(modes[2].profiler.timing_mode(), Some(LiveGpuTimingMode::Hardware { .. }));
+    let initial = modes.each_ref().map(|mode| Traffic::read(&mode.profiler));
+    for round in 0..benchmark::ROUNDS {
+        for (segment, mode) in benchmark::SCHEDULE.into_iter().enumerate() {
+            let first_frame = modes[mode].frame_no + 1;
+            for _ in 0..benchmark::SEGMENT {
+                let sample = if let Some(diagnostics) = &mut diagnostics { diagnostics.frame(mode, &mut modes[mode])? }
+                    else { modes[mode].frame()? };
+                samples[mode].render_submit_us.push(micros(sample.render_submit));
+                samples[mode].cpu_frame_us.push(micros(sample.frame));
+                samples[mode].direct_us.push(sample.direct_us.unwrap_or_default());
+                if mode == 2 {
+                    let run = &modes[mode];
+                    if run.profiler.frame(run.frame_no).is_some_and(|frame| {
+                        frame.gpu_state == FrameGpuState::Dropped(GpuDropReason::SlotExhausted)
+                    }) {
+                        exhausted_frames.push(run.frame_no);
+                    }
+                }
+            }
+            if let Some(diagnostics) = &mut diagnostics {
+                diagnostics.segment(round, segment, mode, first_frame, modes[mode].frame_no);
+            }
+        }
+    }
+    let steady = modes.each_ref().map(|mode| Traffic::read(&mode.profiler));
+    let traffic = std::array::from_fn(|mode| steady[mode].since(initial[mode]));
+    let (mut result, mut passed) = benchmark::evaluate(samples, traffic, hardware)?;
+    let active_features = modes[1].gpu.device.features() == modes[2].gpu.device.features();
+    let init_idle = initial[0].is_idle() && initial[1].is_idle();
+    let complete_drops = traffic[2].dropped_slot_exhausted_frames == exhausted_frames.len() as u64;
+    passed &= init_idle && active_features && complete_drops;
+    if !passed { result["status"] = json!("failed"); }
+    result["checks"]["matching_active_device_features"] = json!(active_features);
+    result["checks"]["inactive_initialization_is_idle"] = json!(init_idle);
+    result["checks"]["complete_slot_exhaustion_records"] = json!(complete_drops);
+    result["slot_exhausted_frames"] = json!(exhausted_frames.into_iter().map(|frame_no| {
+        json!({ "frame_no": frame_no, "reason": "SlotExhausted" })
+    }).collect::<Vec<_>>());
+    result["schema_version"] = json!(1);
+    result["gpu_timing_mode"] = json!(report::timing_name(&modes[2].profiler));
+    result["device_modes"] = json!(modes.each_ref().map(|mode| report::device(&mode.gpu)));
+    result["initialization_and_warmup"] = json!(initial);
+    for mode in &mut *modes { mode.drain(); }
+    result["final_mode_counters"] = json!(modes.each_ref().map(|mode| report::counters(&mode.profiler)));
+    if let Some(diagnostics) = diagnostics {
+        let complete = diagnostics.attach(modes, &mut result);
+        result["checks"]["complete_slot_trace"] = json!(complete);
+        passed &= complete;
+        if !complete { result["status"] = json!("failed"); }
+    }
+    crate::platformer_capture::write_json(path, &result)?;
+    println!("GPU overhead benchmark {} ({})", path.display(), result["status"]);
+    if passed { Ok(()) } else { Err(format!("GP-07 failed one or more overhead requirements: {}", path.display())) }
+}
+
+fn micros(duration: Duration) -> f64 { duration.as_secs_f64() * 1_000_000.0 }

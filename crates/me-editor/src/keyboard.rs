@@ -418,6 +418,12 @@ impl EditorInputController {
             return;
         }
 
+        if state.focus_panel == FocusPanel::Profiler && state.focused_input == FocusedInput::None && state.dock.is_tab_active("profiler")
+            && !ctrl && !alt && !self.modifiers.super_key() && let Some(code) = code
+            && (pressed && crate::gpu_profiler_ui::key(code, state, app, shift) || !pressed && self.editor_shortcut_keys.contains(&code)) {
+            if pressed { self.editor_shortcut_keys.insert(code); } else { self.editor_shortcut_keys.remove(&code); }
+            return;
+        }
         let Some(code) = code else { return };
         if matches!(code, KeyCode::KeyZ | KeyCode::KeyY) && ctrl && pressed && state.tile_brush.captured() {
             state.tile_brush.cancel(if code == KeyCode::KeyZ { "Undo" } else { "Redo" });

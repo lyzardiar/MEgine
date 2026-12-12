@@ -209,6 +209,7 @@ impl EditorState {
     }
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        crate::gpu_profiler_ui::clear_history(self);
         crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(self, app);
         crate::inspector_camera_follow_2d::polygon::discard(self, true);
         app.world.insert_resource(crate::game_input::GameCameraFrame::default());

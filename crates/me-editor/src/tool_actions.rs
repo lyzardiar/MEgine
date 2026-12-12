@@ -1,5 +1,5 @@
 //! Command & slider handlers for Phase 2 Unity Pro Tool Windows:
-//! - `Profiler`: Frame Freeze (`ProfBar_{i}`), `◄`/`►`/`Current`, Deep Profile, Sortable Call Tree, Scope Fold
+//! - `Profiler`: Frame Freeze (`ProfCpuBar_<frame_no>` / `ProfGpuBar_<frame_no>`), `◄`/`►`/`Current`, Deep Profile, Sortable Call Tree, Scope Fold
 //! - `Timeline / Animation`: `🔴` Auto-Keying Record, `Dopesheet | Curves`, `Smooth | Linear | Constant`, `.timeline.ron` export
 //! - `Animator`: Parameters (`Float`, `Bool`, `Trigger`, `Int`), State/Transition authoring, `.controller.ron` export
 //! - `Lighting`: `Environment | Realtime Lights | Post-Processing` (Fog, IBL, Bloom, SSAO, AgX Exposure), & Modal windows.
@@ -154,16 +154,7 @@ pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut Ap
 
 pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     // Dynamic prefix handlers for Profiler, Timeline, and Animator
-    if let Some(fi) = name.strip_prefix("ProfBar_").and_then(|s| s.parse::<usize>().ok()) {
-        if fi < state.tools.prof_frames.len() {
-            state.profiler_recording = false;
-            state.tools.prof_selected_frame = Some(fi);
-            let fno = state.tools.prof_frames[fi].frame_no;
-            let ms = state.tools.prof_frames[fi].total_ms;
-            state.log("INFO", format!("Profiler frozen at Frame #{fno} ({ms:.2} ms)"));
-        }
-        return true;
-    }
+    if crate::gpu_profiler_ui::command(name, state) { return true; }
     if let Some(scope_id) = name.strip_prefix("ProfScope_") {
         if !state.tools.prof_collapsed.remove(scope_id) {
             state.tools.prof_collapsed.insert(scope_id.to_owned());
@@ -195,32 +186,6 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         "ModalDialog" => {}
 
         // Profiler Window
-        "ProfRecordBtn" => {
-            state.profiler_recording = !state.profiler_recording;
-            if state.profiler_recording {
-                state.tools.prof_selected_frame = None;
-            }
-        }
-        "ProfPrevFrameBtn" => {
-            let n = state.tools.prof_frames.len();
-            if n > 0 {
-                state.profiler_recording = false;
-                let cur = state.tools.prof_selected_frame.unwrap_or(n - 1);
-                state.tools.prof_selected_frame = Some(cur.saturating_sub(1));
-            }
-        }
-        "ProfNextFrameBtn" => {
-            let n = state.tools.prof_frames.len();
-            if n > 0 {
-                state.profiler_recording = false;
-                let cur = state.tools.prof_selected_frame.unwrap_or(n - 1);
-                state.tools.prof_selected_frame = Some((cur + 1).min(n - 1));
-            }
-        }
-        "ProfCurrentBtn" => {
-            state.tools.prof_selected_frame = None;
-            state.profiler_recording = true;
-        }
         "ProfDeepToggle" => state.tools.prof_deep = !state.tools.prof_deep,
         "ProfView_Hier" => state.tools.prof_view = ProfilerViewMode::Hierarchy,
         "ProfView_Bars" => state.tools.prof_view = ProfilerViewMode::TimelineBars,
@@ -232,11 +197,6 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         "ProfMod_Mem" => state.tools.prof_mod_mem = !state.tools.prof_mod_mem,
         "ProfMod_Phys" => state.tools.prof_mod_phys = !state.tools.prof_mod_phys,
         "ProfMod_Anim" | "ProfMod_Audio" => {}
-        "ProfClearBtn" => {
-            state.frame_ms_history.clear();
-            state.tools.prof_frames.clear();
-            state.tools.prof_selected_frame = None;
-        }
         "ProfTargetBtn" => {
             state.profiler_target_fps = if (state.profiler_target_fps - 60.0).abs() < 1.0 { 120.0 } else { 60.0 };
         }

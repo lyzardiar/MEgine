@@ -546,7 +546,7 @@ mod tests {
         assert_eq!(tl.translation_keys.len(), 1);
         assert!((tl.translation_keys[0].1.y - 2.25).abs() < 1e-4);
 
-        // 2. Clicking a Profiler frame bar freezes recording and locks `prof_selected_frame`
+        // 2. Clicking a Profiler frame bar freezes recording and locks `prof_selected_frame_no`
         for f in 0..8 {
             state.tools.prof_frames.push_back(crate::tool_state::ProfilerFrameSample::from_live(
                 f + 1,
@@ -562,7 +562,7 @@ mod tests {
         }
         assert!(crate::tool_actions::handle_tool_command("ProfBar_5", &mut state, &mut app));
         assert!(!state.profiler_recording);
-        assert_eq!(state.tools.prof_selected_frame, Some(5));
+        assert_eq!(state.tools.prof_selected_frame_no, state.tools.prof_frames.get(5).map(|frame| frame.frame_no));
     }
 
     #[test]

@@ -62,6 +62,7 @@ pub(super) fn clear_target(gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, 
 struct QuadTrace<'a> { debug: &'a mut dyn FrameDebug3d, stage: &'static str }
 
 impl OrderedDrawObserver for QuadTrace<'_> {
+    fn captures_draw_events(&self) -> bool { self.debug.captures_draw_events() }
     fn draw(&mut self, draw: OrderedDrawInfo) -> bool {
         self.debug.ordered_draw(self.stage, draw);
         self.debug.stopped()

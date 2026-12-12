@@ -4,6 +4,7 @@
 mod animation_capture;
 mod animator_step_events;
 mod animated_tiles_report;
+mod gpu_profile_runner;
 mod args;
 mod audio_capture;
 mod audio_report;
@@ -280,6 +281,7 @@ struct PlayerWindowApp {
     project: PathBuf,
     legacy_scene: Option<PathBuf>,
     script_entry: Option<String>,
+    no_gpu_timestamps: bool,
     width: u32,
     height: u32,
     canvas: Option<PlayerCanvas>,
@@ -321,7 +323,8 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
             Err(err) => { self.error = Some(err.to_string()); event_loop.exit(); return; }
         };
         let size = window.inner_size();
-        let (gpu, surface) = match GpuDevice::new_for_surface(GpuDeviceConfig::default(), Arc::clone(&window)) {
+        let config = GpuDeviceConfig { disable_timestamp_query: self.no_gpu_timestamps, ..Default::default() };
+        let (gpu, surface) = match GpuDevice::new_for_surface(config, Arc::clone(&window)) {
             Ok(gpu) => gpu,
             Err(err) => { self.error = Some(err.to_string()); event_loop.exit(); return; }
         };
@@ -680,6 +683,12 @@ fn run() -> me_project::Result<()> {
             Err(error) => publish_failure(&mut reporter, ProjectError::new("AudioReportFailed", error)),
         };
     }
+    if options.gpu_profile_report.is_some() {
+        if let Err(err) = gpu_profile_runner::run(app, &project, scene.as_deref(), legacy.as_deref(), script_entry, &options) {
+            return publish_failure(&mut reporter, ProjectError::new("CaptureFailed", err));
+        }
+        return reporter.ready();
+    }
     if options.is_headless() {
         let result = if let Some(output) = &options.rigidbody_2d_interpolation_report {
             rigidbody_2d_interpolation_report::run(&mut app, &project, scene.as_deref(), script_entry, &options, output)
@@ -704,6 +713,7 @@ fn run() -> me_project::Result<()> {
         Err(err) => return publish_failure(&mut reporter, ProjectError::new("GraphicsInitFailed", err.to_string())),
     };
     let mut runner = PlayerWindowApp {
+        no_gpu_timestamps: options.no_gpu_timestamps,
         app, project, legacy_scene: legacy, script_entry, width: options.width, height: options.height, reporter,
         canvas: None, canvas_input: NativeCanvasInput::default(), window: None, gpu: None,
         #[cfg(windows)]
@@ -756,7 +766,12 @@ fn prepare_player_startup(options: &Options, reporter: &mut StartupReporter, ove
     } else {
         let scene = options.scene.clone().or_else(|| {
             let default = PathBuf::from("scenes/Main.mscene.ron");
-            ((options.nographics || options.audio_report.is_some() || options.audio_capture.is_some()) && project.join(&default).is_file()).then_some(default)
+            if (options.nographics || options.audio_report.is_some() || options.audio_capture.is_some() || options.gpu_profile_report.is_some()) && project.join(&default).is_file() {
+                Some(default)
+            } else if options.benchmark_overhead {
+                let fixture = PathBuf::from("assets/lighting-2d-mvp/scenes/Main.mscene.ron");
+                project.join(&fixture).is_file().then_some(fixture)
+            } else { None }
         });
         (scene, me_project::conventional_script_entry(&project), None)
     };
