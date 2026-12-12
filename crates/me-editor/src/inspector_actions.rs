@@ -173,6 +173,10 @@ pub fn handle_inspector_command(
     }
 
     match name {
+        "MrDynOccToggle" => {
+            state.status_message = "Dynamic Occlusion is unavailable in the current renderer".into();
+            return true;
+        }
         "InspLockBtn" => {
             crate::inspector_2d::adaptive::cancel(state);
             if state.inspected_entity() != state.selected {
@@ -288,11 +292,6 @@ pub fn handle_inspector_command(
         "MrRecvShadowsToggle" => {
             if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
                 mr.receive_shadows = !mr.receive_shadows;
-            }
-        }
-        "MrDynOccToggle" => {
-            if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
-                mr.dynamic_occlusion = !mr.dynamic_occlusion;
             }
         }
         "PickAlbTex_None" => {

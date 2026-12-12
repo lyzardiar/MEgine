@@ -125,7 +125,6 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, entity: Entity, na
         "InspStaticToggle" => { let next = !app.world.get::<SceneStatic>(entity).is_some_and(|value| value.0); edit(state, app, entity, "is_static", &next) }
         "MrEnabledToggle" => toggle!(MeshRenderer, enabled, "mesh.enabled"),
         "MrRecvShadowsToggle" => toggle!(MeshRenderer, receive_shadows, "mesh.receive_shadows"),
-        "MrDynOccToggle" => toggle!(MeshRenderer, dynamic_occlusion, "mesh.dynamic_occlusion"),
         "DirLightShadowsToggle" => toggle!(DirectionalLight, cast_shadows, "dir_light.cast_shadows"),
         "CamActiveToggle" => toggle!(Camera3D, active, "camera.active"),
         "PickAlbTex_None" => edit(state, app, entity, "mesh.albedo_tex", &0u32),

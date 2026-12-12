@@ -22,6 +22,10 @@ use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::path::Path;
 
+#[cfg(test)]
+#[path = "mesh_inspector/tests.rs"]
+mod tests;
+
 pub const PREVIEW_HDR_H: f32 = 28.0;
 pub const PREVIEW_VP_H: f32 = 148.0;
 pub const PREVIEW_FOOT_H: f32 = 22.0;
@@ -148,7 +152,16 @@ pub fn build_unity_mesh_sections(
         );
         tree.add_child(cs_row, cs_pick);
         checkbox_row(tree, sec, "MrRecvShadowsToggle", "Receive Shadows", mr.receive_shadows);
-        checkbox_row(tree, sec, "MrDynOccToggle", "Dyn Occlusion", mr.dynamic_occlusion);
+        let occlusion = tree.spawn("MrDynOccStatus", WidgetKind::Panel, UiStyle {
+            direction: FlexDir::Column, height: Some(34.0), flex_shrink: 0.0, ..Default::default()
+        });
+        let width = (crate::insp_widgets::inspector_available_width(tree, content) - 30.0).clamp(0.0, 240.0);
+        let status = kit::text(tree, "MrDynOccAvailability", "Dynamic Occlusion unavailable", 11.0, pk::MUTED, FontKind::Sans, Some(width));
+        let stored = if mr.dynamic_occlusion { "Stored preference: On" } else { "Stored preference: Off" };
+        let value = kit::text(tree, "MrDynOccStored", stored, 10.5, pk::MUTED, FontKind::Sans, Some(width));
+        tree.add_child(occlusion, status);
+        tree.add_child(occlusion, value);
+        tree.add_child(sec, occlusion);
 
         if let Some(wt) = app.world.get::<WorldTransform>(e) {
             let (wc, ws) = compute_world_bounds(wt, meta.aabb_min, meta.aabb_max);
