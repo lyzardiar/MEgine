@@ -479,7 +479,8 @@ pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
         "CompMenu_LayoutGroup" => "layout_group", "CompMenu_LayoutElement" => "layout_element",
         _ => return None,
     }.into()); }
-    if crate::inspector_actions::components::stale_component_menu(state) { return None; }
+    if state.open_menu == OpenMenu::CompContext && (crate::inspector_actions::components::stale_component_menu(state)
+        || crate::canvas_layout_actions::owns_component_menu(&state.context_anchor_id)) { return None; }
     Some(match state.context_comp? {
         CompKind::Transform => "transform", CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::Material => "mesh",
         CompKind::DirectionalLight => "dir_light", CompKind::PointLight => "point_light",

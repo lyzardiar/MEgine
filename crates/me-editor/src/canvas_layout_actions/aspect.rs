@@ -79,7 +79,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, entity:
     if !matches!(name, PICK | FIELD | MENU | REMOVE) && !name.starts_with(OPTION) { return false; }
     let Some(fitter) = app.world.get::<AspectRatioFitter>(entity).copied().filter(|_| editable(state, entity)) else { return true; };
     match name {
-        MENU => { state.context_anchor_id = MENU.into(); state.open_menu = OpenMenu::CompContext; }
+        MENU => crate::inspector_actions::components::bind_named_menu(state, OpenMenu::CompContext, MENU),
         REMOVE => put(state, app, entity, "Remove Aspect Ratio Fitter", None),
         PICK => {
             if !mode_in_view(state) { return true; }

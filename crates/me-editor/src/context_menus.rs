@@ -200,13 +200,17 @@ pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
 pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> Vec<MenuEntry> {
     let kind = state.context_comp.unwrap_or(CompKind::Transform);
     use crate::inspector_actions::components;
-    let editable = if components::handles(kind) {
-        state.inspected_entity().is_some_and(|owner| components::blocked(state, app, owner).is_empty()
-            && !(kind == CompKind::MeshFilter && app.world.get::<me_render::SkinnedMesh3D>(owner).is_some()))
-    } else if kind == CompKind::NavSurface3D { state.inspected_entity().is_some_and(|owner| crate::nav_actions::surface_editable(state, app, owner)) }
-        else if kind == CompKind::NavLink3D { state.inspected_entity().is_some_and(|owner| crate::nav_actions::link::editable(state, app, owner)) }
-        else { !state.is_playing || !matches!(kind, CompKind::RigidBody | CompKind::Collider | CompKind::GraphicEffect(_) | CompKind::AudioSource | CompKind::AudioListener | CompKind::NavAgent3D) };
-    let reason = if !editable { if state.is_playing { "Read-only while playing" } else { "Object is locked" } }
+    let owner = components::current_owner(state, app);
+    let owner_current = owner.is_some();
+    let blocked = owner.map_or("Reopen the component menu", |owner| components::blocked(state, app, owner));
+    let editable = owner.is_some_and(|owner| blocked.is_empty() && match kind {
+        CompKind::MeshFilter => app.world.get::<me_render::SkinnedMesh3D>(owner).is_none(),
+        CompKind::NavSurface3D => crate::nav_actions::surface_editable(state, app, owner),
+        CompKind::NavLink3D => crate::nav_actions::link::editable(state, app, owner),
+        _ => true,
+    });
+    let reason = if !blocked.is_empty() { blocked }
+        else if !editable { "Component is read-only" }
         else if kind == CompKind::NavSurface3D { state.inspected_entity().map_or("Select an object", |owner| crate::nav_actions::surface_remove_reason(state, app, owner)) }
         else if kind == CompKind::NavLink3D && state.inspected_entity().is_some_and(|owner| crate::inspector_panel::prefab::prefab_ops::child_locked(app, owner)) { "Prefab component is locked" }
         else if components::handles(kind) {
@@ -214,7 +218,7 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
         } else { "" };
     let can_remove = reason.is_empty() && !matches!(kind, CompKind::Transform | CompKind::Material);
     let can_reset = editable && (kind != CompKind::AudioListener || state.inspected_entity().and_then(|entity| app.world.get::<me_audio::AudioListener>(entity)).is_some_and(|listener| !listener.enabled));
-    let can_copy = components::handles(kind) || kind == CompKind::AudioSource;
+    let can_copy = owner_current && (components::handles(kind) || kind == CompKind::AudioSource);
     let can_paste = editable && if kind == CompKind::AudioSource { state.audio.copied_source.is_some() }
         else { components::can_paste(state, kind) };
     let remove_label = if kind == CompKind::MeshRenderer { "Remove Mesh Filter + Mesh Renderer" } else { "Remove Component" };
@@ -228,7 +232,7 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
         MenuEntry::Separator,
     ];
     entries.extend(crate::inspector_actions::folds::entries(state, app));
-    if kind == CompKind::Camera && let Some(entity) = state.inspected_entity() && app.world.get::<me_scene::CameraTargetTexture>(entity).is_some() {
+    if kind == CompKind::Camera && let Some(entity) = components::current_owner(state, app) && app.world.get::<me_scene::CameraTargetTexture>(entity).is_some() {
         entries.insert(1, item_ex("CamRemoveTargetCompBtn", None, "Switch to Main Display", "", crate::render_texture_actions::edit_allowed(state, entity), false));
     }
     entries

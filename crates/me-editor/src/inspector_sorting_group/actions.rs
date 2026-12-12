@@ -134,7 +134,12 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
     if state.locked_entities.contains(&entity.to_bits()) { return true; }
     let Some(mut group) = app.world.get::<SortingGroup>(entity).cloned() else { return true; };
     let label = match id {
-        LAYER | MENU => { state.canvas_picker = Some(id.into()); state.canvas_picker_page = 0; state.open_menu = OpenMenu::CanvasPicker; return true; }
+        MENU => {
+            state.canvas_picker_page = 0;
+            crate::inspector_actions::components::bind_named_menu(state, OpenMenu::CanvasPicker, MENU);
+            return true;
+        }
+        LAYER => { state.canvas_picker = Some(id.into()); state.canvas_picker_page = 0; state.open_menu = OpenMenu::CanvasPicker; return true; }
         "CanvasEdit_SortingGroupOrder" => {
             if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(ORDER) { return true; }
             state.focus_panel = FocusPanel::Inspector;

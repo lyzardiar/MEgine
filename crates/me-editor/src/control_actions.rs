@@ -142,7 +142,8 @@ pub fn handle_unity_command(
         crate::modal_windows::confirm_command(name, state, app, renderer);
         return true;
     }
-    if crate::inspector_actions::folds::command(name, state, app) { return true; }
+    if crate::inspector_actions::folds::command(name, state, app)
+        || crate::inspector_actions::components::reject_command(name, state, app) { return true; }
     if crate::scene_ops::multi_selection::single_target(name) && state.block_single_entity_action() { return true; }
     if state.multi_selected() && matches!(name, "HierKeepPrimary" | "HierClearSelection") {
         let next = if name == "HierKeepPrimary" { state.selected } else { None };

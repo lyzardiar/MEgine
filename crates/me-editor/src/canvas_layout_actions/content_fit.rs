@@ -230,7 +230,7 @@ pub(super) fn handle(name: &str, state: &mut EditorState, app: &mut App, entity:
         ADD => add(state, app, entity, [false; 2]),
         TEXT => { if let Some(axes) = text_axes(app, entity) { add(state, app, entity, axes); } }
         SETUP => { setup(state, app, entity); }
-        MENU => { state.context_anchor_id = MENU.into(); state.open_menu = OpenMenu::CompContext; }
+        MENU => crate::inspector_actions::components::bind_named_menu(state, OpenMenu::CompContext, MENU),
         BAKE => {
             if bake(state, app, entity).is_none() { state.status_message = "Fitted layout preview is unavailable for Bake".into(); }
         }

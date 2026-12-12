@@ -98,6 +98,10 @@ pub(crate) fn picker_entries(picker: &str) -> Option<&'static [&'static str]> {
     })
 }
 
+pub(crate) fn owns_component_menu(anchor: &str) -> bool {
+    matches!(anchor, GROUP_MENU | ELEMENT_MENU | aspect::MENU | content_fit::MENU)
+}
+
 pub(crate) fn context_entries(state: &EditorState, app: &App) -> Option<Vec<MenuEntry>> {
     if state.context_anchor_id == aspect::MENU { return Some(aspect::context_entries(state)); }
     use me_ui::icons::lucide as ic;

@@ -11,7 +11,8 @@ fn press(state: &mut EditorState, app: &mut App, id: &str) {
 }
 
 fn command(state: &mut EditorState, app: &mut App, kind: CompKind, id: &str) {
-    state.context_comp = Some(kind);
+    set_context(state, kind);
+    state.open_menu = OpenMenu::CompContext;
     press(state, app, id);
 }
 

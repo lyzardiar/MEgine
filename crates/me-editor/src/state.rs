@@ -268,7 +268,7 @@ pub struct EditorState {
     pub color_target: Option<ColorTarget>,
     pub(crate) color_wheel: crate::color_picker::wheel::Wheel,
     pub context_comp: Option<CompKind>,
-    pub(crate) component_menu_owner: Option<(CompKind, Option<Entity>)>,
+    pub(crate) component_menu_owner: Option<crate::inspector_actions::components::MenuOwner>,
     pub(crate) inspector_folds: crate::inspector_actions::folds::State,
     pub copied_entity: Option<SceneSubtree>,
     pub copied_transform: Option<LocalTransform>,
@@ -880,6 +880,7 @@ impl EditorState {
         if self.open_menu == OpenMenu::AddComponent { self.ime_preedit.clear(); }
         self.component_search = Default::default();
         self.inspector_folds.menu_owner = None;
+        self.component_menu_owner = None;
         self.open_menu = OpenMenu::None;
         self.inline_sprite_inspector.close_picker();
         crate::inspector_particle_2d::collision::popup::dismiss(self);

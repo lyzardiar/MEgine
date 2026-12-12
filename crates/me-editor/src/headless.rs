@@ -141,7 +141,7 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
                 state::OpenMenu::ProjectContext
             }
             "compctx" | "comp-ctx" => {
-                editor_state.context_comp = Some(CompKind::MeshRenderer);
+                crate::inspector_actions::components::set_context(&mut editor_state, CompKind::MeshRenderer);
                 editor_state.context_anchor_id = "CompMenu_MeshRenderer".into();
                 state::OpenMenu::CompContext
             }

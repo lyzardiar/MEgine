@@ -99,8 +99,8 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App,
             if !state.canvas_fields_folded.remove(fold) { state.canvas_fields_folded.insert(fold); }
         }
         GROUP_MENU | ELEMENT_MENU => {
-            state.context_anchor_id = name.into();
-            state.open_menu = OpenMenu::CompContext;
+            let anchor = if name == GROUP_MENU { GROUP_MENU } else { ELEMENT_MENU };
+            crate::inspector_actions::components::bind_named_menu(state, OpenMenu::CompContext, anchor);
         }
         "LayoutMenu_Reset" => {
             if let Some(group) = app.world.get::<UiLayoutGroup>(entity) {

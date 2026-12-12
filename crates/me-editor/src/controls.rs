@@ -773,6 +773,17 @@ impl EditorInputController {
             return;
         }
 
+        if crate::inspector_actions::components::command_is_item(&name) {
+            // A queued pointer event can still refer to the previous popup's hit tree.
+            if !crate::inspector_actions::components::pointer_menu_current(tree, state) { return; }
+            // Component menu commands validate the live popup before it is dismissed.
+            crate::controls_ctx::finish_text_focus_on_press(&name, state, app);
+            let menu = state.open_menu;
+            handle_unity_command(&name, state, app, renderer.as_deref_mut());
+            if state.open_menu == menu { state.close_menus(); }
+            return;
+        }
+
         if crate::inspector_camera_follow_2d::picker::click(&name, state, app) || crate::render_texture_actions::click(&name, state, app) { return; }
         crate::controls_ctx::finish_text_focus_on_press(&name, state, app);
         // Committing an inline rename rebuilds the asset index during this same press.

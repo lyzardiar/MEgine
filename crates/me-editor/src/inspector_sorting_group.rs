@@ -11,7 +11,7 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, Widg
 pub(crate) mod actions;
 
 pub(crate) const FOLD: &str = "Fold_SortingGroup";
-const MENU: &str = "CompMenu_SortingGroup";
+pub(crate) const MENU: &str = "CompMenu_SortingGroup";
 const LAYER: &str = "SortingGroupLayerPickBtn";
 const ORDER: &str = "SortingGroupOrder";
 const SCRUB: &str = "SortingGroupOrderScrub";

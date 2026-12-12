@@ -12,6 +12,9 @@ use me_scene::{CameraTargetTexture, CanvasComponentEdit as Edit, SceneOp, Transa
 #[cfg(test)]
 mod tests;
 
+mod owner;
+pub(crate) use owner::{MenuOwner, bind_named_menu, command_is_item, current_owner, mark_popup, pointer_menu_current, reject_command, selection_changed, stale_component_menu};
+
 #[derive(Clone, Debug)]
 pub(crate) enum Clipboard {
     Camera(Camera3D),
@@ -28,15 +31,11 @@ pub(crate) fn handles(kind: CompKind) -> bool {
 
 pub(crate) fn set_context(state: &mut EditorState, kind: CompKind) {
     state.context_comp = Some(kind);
+    state.context_anchor_id.clear();
+    state.submenu_id = None;
+    state.menu_navigation.reset();
     super::folds::begin_menu(state);
-    state.component_menu_owner = handles(kind).then(|| (kind, state.inspected_entity()));
-}
-
-// Menu clicks can arrive after the popup has closed and the Inspector has changed target.
-pub(crate) fn stale_component_menu(state: &EditorState) -> bool {
-    state.component_menu_owner.is_some_and(|(kind, owner)| {
-        state.context_comp == Some(kind) && state.inspected_entity() != owner
-    })
+    state.component_menu_owner = state.inspected_entity().map(|entity| MenuOwner::component(entity, kind));
 }
 
 pub(crate) fn can_paste(state: &EditorState, kind: CompKind) -> bool {
@@ -233,10 +232,6 @@ fn edits(state: &EditorState, app: &mut App, entity: Entity, kind: CompKind, act
 pub(super) fn context(state: &mut EditorState, app: &mut App, entity: Entity, action: &str) -> bool {
     if !matches!(action, "CompCtx_Reset" | "CompCtx_Remove" | "CompCtx_Copy" | "CompCtx_Paste") { return false; }
     let Some(kind) = state.context_comp.filter(|kind| handles(*kind)) else { return false; };
-    if stale_component_menu(state) {
-        state.status_message = "Inspector target changed. Reopen the component menu.".into();
-        return true;
-    }
     if action == "CompCtx_Copy" { copy(state, app, entity, kind); return true; }
     let reason = blocked(state, app, entity);
     if !reason.is_empty() { state.log("WARN", reason); return true; }

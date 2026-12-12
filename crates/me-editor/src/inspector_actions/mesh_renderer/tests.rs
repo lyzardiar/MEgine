@@ -41,7 +41,7 @@ fn mesh_edit_flags_round_trip_extraction_history_and_renderer_reset() {
     }
     assert_eq!(history(&app), count + 7);
     let before_reset = read(&app, entity);
-    state.context_comp = Some(CompKind::MeshRenderer);
+    command(&mut state, &mut app, "CompMenu_MeshRenderer");
     command(&mut state, &mut app, "CompCtx_Reset");
     assert_eq!(read(&app, entity), original);
     assert_eq!(history(&app), count + 8);
@@ -119,7 +119,7 @@ fn mesh_edit_prefab_filter_revert_and_flags_are_independent() {
     state.select_entity(Some(linked), &app);
     let fields = |app: &App| app.world.get::<PrefabInstanceNode>(linked).unwrap().overridden_fields.clone();
     let count = history(&app);
-    state.context_comp = Some(CompKind::MeshFilter);
+    command(&mut state, &mut app, "CompMenu_MeshFilter");
     command(&mut state, &mut app, "CompCtx_Reset");
     assert_eq!(read(&app, linked).mesh_id, 0);
     assert!(app.world.get::<StaticMesh3D>(linked).is_none());
@@ -127,7 +127,7 @@ fn mesh_edit_prefab_filter_revert_and_flags_are_independent() {
     for name in ["MrEnabledToggle", "ShadowMode_2", "MrRecvShadowsToggle"] { command(&mut state, &mut app, name); }
     assert_eq!(history(&app), count + 4);
     assert_eq!(fields(&app).into_iter().collect::<Vec<_>>(), ["mesh.cast_shadows", "mesh.enabled", "mesh.mesh_id", "mesh.receive_shadows"]);
-    state.context_comp = Some(CompKind::MeshRenderer);
+    command(&mut state, &mut app, "CompMenu_MeshRenderer");
     command(&mut state, &mut app, "CompCtx_Reset");
     assert_eq!(fields(&app).into_iter().collect::<Vec<_>>(), ["mesh.mesh_id"]);
     assert_eq!(read(&app, linked).metallic, 0.86);

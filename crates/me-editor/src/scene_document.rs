@@ -106,6 +106,7 @@ impl EditorState {
         }
             crate::inspector_sorting_group::actions::selection_changed(self);
         self.selected = entity;
+        crate::inspector_actions::components::selection_changed(self);
         if self.inspector_folds.menu_owner.is_some() && self.inspector_folds.menu_owner != self.inspected_entity() {
             self.inspector_folds.menu_owner = None;
         }

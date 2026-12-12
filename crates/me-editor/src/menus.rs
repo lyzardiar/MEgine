@@ -338,7 +338,11 @@ pub fn attach_active_popover(
         OpenMenu::ProjectContext => ("__CONTEXT__", build_project_context_menu(state)),
         OpenMenu::CompContext => {
             let existing = crate::canvas_layout_actions::context_entries(state, app).unwrap_or_else(|| build_component_context_menu(state, app));
-            ("__ANCHOR__", prefab::augment_component_entries(app, state, existing))
+            if crate::inspector_actions::components::current_owner(state, app).is_some() {
+                ("__ANCHOR__", prefab::augment_component_entries(app, state, existing))
+            } else {
+                ("__ANCHOR__", vec![item_ex("CompCtx_Stale", None, "Reopen the component menu", "", false, false)])
+            }
         }
         OpenMenu::InspectorFolds => ("__CONTEXT__", crate::inspector_actions::folds::entries(state, app).into()),
         OpenMenu::SceneContext => ("__CONTEXT__", build_scene_context_menu(app, state)),
@@ -513,6 +517,7 @@ pub fn attach_active_popover(
         result
     } else { (entries, None) };
     menu_popover(tree, state, root, [r.x, r.y, r.width, r.height], [win_w, win_h], entries, search_focus.as_deref());
+    crate::inspector_actions::components::mark_popup(tree, root, state);
 }
 
 pub(crate) fn add_component_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {

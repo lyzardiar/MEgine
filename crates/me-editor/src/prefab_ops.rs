@@ -300,6 +300,10 @@ fn revert_item(state: &mut EditorState, app: &mut App, entity: Entity, key: &str
 
 /// Called before generic menu closing and command dispatch, with the current hit tree.
 pub(crate) fn click(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if state.open_menu == OpenMenu::CompContext
+        && matches!(name, "CompCtx_RevertComp" | "CompCtx_RemoveAddedComp" | "CompCtx_ApplyPrefab")
+        && crate::inspector_actions::components::current_owner(state, app).is_none()
+    { return true; }
     if apply::command(name, state, app) { return true; }
     let hier = name.starts_with("HierPrefab");
     let row = name.starts_with("PrefabOvrItem_") || name.starts_with("PrefabOvrRevert_");

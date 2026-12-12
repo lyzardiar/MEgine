@@ -1,0 +1,237 @@
+use crate::{
+    canvas_layout_actions as layout,
+    inspector_graphic_effects::Kind,
+    state::{CompKind, EditorState, OpenMenu},
+};
+use me_app::App;
+use me_ecs::{Entity, LocalTransform};
+use me_ui::{UiNodeId, UiStyle, UiTree, WidgetKind};
+
+const COPY: &str = "CompCtx_Copy";
+const PASTE: &str = "CompCtx_Paste";
+const RESET: &str = "CompCtx_Reset";
+const REMOVE: &str = "CompCtx_Remove";
+const REMOVE_CAMERA_TARGET: &str = "CamRemoveTargetCompBtn";
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Source {
+    Component(CompKind),
+    Named(OpenMenu, &'static str),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct MenuOwner {
+    entity: Entity,
+    source: Source,
+}
+
+impl MenuOwner {
+    pub(super) fn component(entity: Entity, kind: CompKind) -> Self {
+        Self {
+            entity,
+            source: Source::Component(kind),
+        }
+    }
+
+    fn matches_popup(self, state: &EditorState) -> bool {
+        match self.source {
+            Source::Component(kind) => {
+                state.open_menu == OpenMenu::CompContext && state.context_comp == Some(kind)
+            }
+            Source::Named(menu, anchor) => {
+                state.open_menu == menu
+                    && if menu == OpenMenu::CanvasPicker {
+                        state.canvas_picker.as_deref() == Some(anchor)
+                    } else {
+                        state.context_anchor_id == anchor
+                    }
+            }
+        }
+    }
+
+    fn has_component(self, state: &EditorState, app: &App) -> bool {
+        let world = &app.world;
+        let entity = self.entity;
+        match self.source {
+            Source::Component(kind) => match kind {
+                CompKind::Transform => world.get::<LocalTransform>(entity).is_some(),
+                CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::Material => {
+                    world.get::<me_render::MeshRenderer>(entity).is_some()
+                }
+                CompKind::DirectionalLight => {
+                    world.get::<me_render::DirectionalLight>(entity).is_some()
+                }
+                CompKind::PointLight => world.get::<me_render::PointLight>(entity).is_some(),
+                CompKind::SpotLight => world.get::<me_render::SpotLight>(entity).is_some(),
+                CompKind::Light2D => world.get::<me_render::Light2D>(entity).is_some(),
+                CompKind::ShadowCaster2D => {
+                    world.get::<me_render::ShadowCaster2D>(entity).is_some()
+                }
+                CompKind::Camera => world.get::<me_render::Camera3D>(entity).is_some(),
+                CompKind::RigidBody => world.get::<me_physics::RigidBody3D>(entity).is_some(),
+                CompKind::Collider => world.get::<me_physics::Collider3D>(entity).is_some(),
+                CompKind::AudioSource => {
+                    crate::state::audio::actions::source(app, entity).is_some()
+                }
+                CompKind::AudioListener => world.get::<me_audio::AudioListener>(entity).is_some(),
+                CompKind::Timeline => {
+                    crate::legacy_animation::timeline(state, app, entity).is_some()
+                }
+                CompKind::Animator => world.get::<me_anim::AnimatorController>(entity).is_some(),
+                CompKind::NavSurface3D => world.get::<me_scene::NavMeshSurface3D>(entity).is_some(),
+                CompKind::NavAgent3D => world.get::<me_scene::NavAgent3D>(entity).is_some(),
+                CompKind::NavLink3D => world.get::<me_scene::NavMeshLink3D>(entity).is_some(),
+                CompKind::GraphicEffect(Kind::Shadow) => {
+                    world.get::<me_scene::UiShadow>(entity).is_some()
+                }
+                CompKind::GraphicEffect(Kind::Outline) => {
+                    world.get::<me_scene::UiOutline>(entity).is_some()
+                }
+                CompKind::ScriptSlot(_) => false, // Script slots have their own owner and command path.
+            },
+            Source::Named(_, anchor) => match anchor {
+                layout::GROUP_MENU => world.get::<me_scene::UiLayoutGroup>(entity).is_some(),
+                layout::ELEMENT_MENU => world.get::<me_scene::UiLayoutElement>(entity).is_some(),
+                layout::aspect::MENU => world.get::<me_scene::AspectRatioFitter>(entity).is_some(),
+                layout::content_fit::MENU => {
+                    world.get::<me_scene::ContentSizeFitter>(entity).is_some()
+                }
+                crate::inspector_sorting_group::MENU => {
+                    world.get::<me_render::SortingGroup>(entity).is_some()
+                }
+                _ => false,
+            },
+        }
+    }
+}
+
+pub(crate) fn bind_named_menu(state: &mut EditorState, menu: OpenMenu, anchor: &'static str) {
+    state.component_menu_owner = state.inspected_entity().map(|entity| MenuOwner {
+        entity,
+        source: Source::Named(menu, anchor),
+    });
+    state.context_comp = None;
+    state.submenu_id = None;
+    state.menu_navigation.reset();
+    if menu == OpenMenu::CanvasPicker {
+        state.canvas_picker = Some(anchor.into());
+    } else {
+        state.context_anchor_id = anchor.into();
+    }
+    state.open_menu = menu;
+}
+
+pub(crate) fn stale_component_menu(state: &EditorState) -> bool {
+    state
+        .component_menu_owner
+        .is_some_and(|owner| state.inspected_entity() != Some(owner.entity))
+}
+
+pub(crate) fn selection_changed(state: &mut EditorState) {
+    if let Some(owner) = state.component_menu_owner
+        && state.inspected_entity() != Some(owner.entity)
+    {
+        state.component_menu_owner = None;
+        if owner.matches_popup(state) {
+            state.close_menus();
+        }
+    }
+}
+
+pub(crate) fn current_owner(state: &EditorState, app: &App) -> Option<Entity> {
+    let owner = state.component_menu_owner?;
+    (owner.matches_popup(state)
+        && !stale_component_menu(state)
+        && state.audio.deferred.is_none()
+        && crate::inspector_panel::asset_lock::selected_preview(state).is_none()
+        && owner.has_component(state, app))
+    .then_some(owner.entity)
+}
+
+fn popup_marker(state: &EditorState) -> Option<String> {
+    let owner = state.component_menu_owner?;
+    owner.matches_popup(state).then(|| {
+        format!(
+            "ComponentMenuOwner::{}::{:?}",
+            owner.entity.to_bits(),
+            owner.source
+        )
+    })
+}
+
+pub(crate) fn mark_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorState) {
+    let Some(marker) = popup_marker(state) else {
+        return;
+    };
+    let node = tree.spawn(
+        marker,
+        WidgetKind::Panel,
+        UiStyle {
+            absolute_pos: Some([0.0; 2]),
+            width: Some(0.0),
+            height: Some(0.0),
+            hit_test_transparent: true,
+            ..Default::default()
+        },
+    );
+    tree.add_child(root, node);
+}
+
+pub(crate) fn pointer_menu_current(tree: &UiTree, state: &EditorState) -> bool {
+    popup_marker(state).is_some_and(|marker| tree.iter().any(|(_, node)| node.name == marker))
+}
+
+fn named_action(id: &str) -> Option<&'static str> {
+    match id {
+        "LayoutMenu_Reset" | "LayoutMenu_Remove" | "LayoutMenu_BakeToRects" => {
+            Some(layout::GROUP_MENU)
+        }
+        "LayoutElemMenu_Reset" | "LayoutElemMenu_Remove" => Some(layout::ELEMENT_MENU),
+        "FitterMenu_Reset" | "FitterMenu_Remove" | layout::content_fit::BAKE => {
+            Some(layout::content_fit::MENU)
+        }
+        "AspectFitterMenu_Remove" => Some(layout::aspect::MENU),
+        _ => None,
+    }
+}
+
+pub(crate) fn command_is_item(id: &str) -> bool {
+    matches!(id, COPY | PASTE | RESET | REMOVE | REMOVE_CAMERA_TARGET) || named_action(id).is_some()
+}
+
+fn accepts(source: Source, id: &str) -> bool {
+    match source {
+        Source::Component(kind) if id == REMOVE_CAMERA_TARGET => kind == CompKind::Camera,
+        Source::Component(_) => matches!(id, COPY | PASTE | RESET | REMOVE),
+        Source::Named(_, anchor) if anchor == crate::inspector_sorting_group::MENU => {
+            matches!(id, RESET | REMOVE)
+        }
+        Source::Named(_, anchor) => named_action(id) == Some(anchor),
+    }
+}
+
+/// Any route that can interpret shared component commands must see the same live menu.
+pub(crate) fn reject_command(id: &str, state: &mut EditorState, app: &App) -> bool {
+    if !command_is_item(id) {
+        return false;
+    }
+    let Some(owner) = current_owner(state, app).filter(|_| {
+        state
+            .component_menu_owner
+            .is_some_and(|owner| accepts(owner.source, id))
+    }) else {
+        state.status_message = "Inspector target changed. Reopen the component menu.".into();
+        return true;
+    };
+    if id != COPY {
+        let reason = super::blocked(state, app, owner);
+        if !reason.is_empty() {
+            state.status_message = reason.into();
+            return true;
+        }
+    }
+    false
+}
+
+#[cfg(test)]
+mod tests;
