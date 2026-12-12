@@ -159,6 +159,16 @@ pub(super) fn finish_drag(mix: &mut MixerEditor, app: &mut App, playing: bool, c
 }
 
 pub(super) fn key(input: &EditorKeyInput<'_>, state: &mut EditorState, app: &mut App) -> bool {
+    edit_key(input, false, state, app)
+}
+
+pub(super) fn is_number(name: &str) -> bool { Field::ALL.into_iter().any(|field| field.id() == name) }
+
+pub(super) fn paste(text: &str, state: &mut EditorState, app: &mut App) -> bool {
+    edit_key(&EditorKeyInput { code: None, pressed: true, repeat: false, text: Some(text) }, true, state, app)
+}
+
+fn edit_key(input: &EditorKeyInput<'_>, paste: bool, state: &mut EditorState, app: &mut App) -> bool {
     let mix = &mut state.mixer;
     let Some(field) = Field::ALL.into_iter().find(|field| Some(field.id()) == mix.focus.as_deref()) else { return false; };
     let group = mix.group;
@@ -182,7 +192,7 @@ pub(super) fn key(input: &EditorKeyInput<'_>, state: &mut EditorState, app: &mut
                 mix.compressor_input.clear_draft();
                 mix.notice = set(mix, app, playing, group, value).err();
             }
-            _ => draft.edit(input),
+            _ => draft.edit_unbounded(input),
         }
         return true;
     }
@@ -199,9 +209,8 @@ pub(super) fn key(input: &EditorKeyInput<'_>, state: &mut EditorState, app: &mut
         mix.compressor_input.draft = Some((field, Draft::new(field.value(value).to_string(), true)));
         return true;
     }
-    if let Some(text) = input.text.filter(|text| !text.trim().is_empty() && text.bytes().all(|ch| ch.is_ascii_digit() || matches!(ch, b'.' | b'+' | b'-' | b' '))) {
-        let text: String = text.chars().take(32).collect();
-        mix.compressor_input.draft = Some((field, Draft::new(text, false)));
+    if let Some(text) = input.text.filter(|text| !text.is_empty() && (paste || !text.trim().is_empty() && text.bytes().all(|ch| ch.is_ascii_digit() || matches!(ch, b'.' | b'+' | b'-' | b' ')))) {
+        mix.compressor_input.draft = Some((field, Draft::new(text.to_owned(), false)));
         return true;
     }
     false
@@ -247,12 +256,23 @@ fn parameter(tree: &mut UiTree, state: &EditorState, body: UiNodeId, width: f32,
     tree.add_child(line, heading);
     ui::text(tree, heading, &format!("{}Label", field.id()), field.label(), pk::TEXT, false);
     let draft = state.mixer.compressor_input.draft.as_ref().filter(|(active, _)| *active == field && enabled).map(|(_, draft)| draft);
-    let number = draft.map_or_else(|| field.value(value).to_string(), Draft::display);
     let (min, max) = field.range();
     let fraction = ((f64::from(field.value(value)) - min) / (max - min)) as f32;
     if !narrow { super::audio_mixer_panel::parameter_slider(tree, line, field.slider(), slider_width, 24.0, fraction, enabled); }
+    let number = if draft.is_some() { String::new() } else { field.value(value).to_string() };
     let number_box = button(tree, state, line, field.id(), &number, number_width, pk::TEXT, enabled);
-    tree.set_style(number_box, me_ui::UiStyle { clip_children: true, ..tree.get(number_box).unwrap().style });
+    let style = tree.get(number_box).unwrap().style;
+    tree.set_style(number_box, me_ui::UiStyle { clip_children: true, ..style });
+    if let Some(draft) = draft {
+        let [left, _, right, _] = style.pad.unwrap_or_default();
+        let label = tree.get(number_box).unwrap().children[0];
+        let label = tree.get_mut(label).unwrap();
+        if let me_ui::WidgetKind::Label { text, font_size } = &mut label.kind {
+            let width = number_width - left - right;
+            *text = draft.display_fitting(|text| crate::kit::measure(text, *font_size, label.style.font) <= width);
+            label.style.ellipsis = false;
+        }
+    }
     let unit = ui::column(tree, &format!("{}UnitBox", field.id()), unit_width, 0.0);
     tree.add_child(line, unit);
     ui::text(tree, unit, &format!("{}Unit", field.id()), field.unit(), pk::TEXT, false);
