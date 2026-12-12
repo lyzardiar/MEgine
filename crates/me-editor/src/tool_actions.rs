@@ -266,16 +266,27 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
             state.tools.ssao_enabled = env.ssao_enabled;
             state.tools.ssao_radius = env.ssao_radius;
         }
-        "OpenColor_Sun" => { state.color_target = Some(ColorTarget::SunColor); state.open_menu = OpenMenu::ColorPicker; }
-        "OpenColor_Sky" => { state.color_target = Some(ColorTarget::SkyColor); state.open_menu = OpenMenu::ColorPicker; }
+        "OpenColor_Sun" => {
+            if let Some(sun) = find_sun_entity(app) {
+                state.color_target = Some(ColorTarget::SunColor(sun));
+                state.open_menu = OpenMenu::ColorPicker;
+            }
+        }
+        "OpenColor_Sky" => {
+            if let Some(camera) = crate::lighting_panel::find_main_camera(app) {
+                state.color_target = Some(ColorTarget::SkyColor(camera));
+                state.open_menu = OpenMenu::ColorPicker;
+            }
+        }
         "OpenColor_Fog" => { state.color_target = Some(ColorTarget::FogColor); state.open_menu = OpenMenu::ColorPicker; }
         "SunShadowsToggle" => {
-            if let Some(sun) = find_sun_entity(app)
-                && let Some(mut dl) = app.world.get_mut::<DirectionalLight>(sun)
-            {
-                dl.cast_shadows = !dl.cast_shadows;
-                state.scene_dirty = true;
-                app.tick_edit_only();
+            if let Some(sun) = find_sun_entity(app) {
+                if crate::prefab_input::command(state, app, sun, "DirLightShadowsToggle") { return true; }
+                if let Some(mut light) = app.world.get_mut::<DirectionalLight>(sun) {
+                    light.cast_shadows = !light.cast_shadows;
+                    state.scene_dirty = true;
+                    app.tick_edit_only();
+                }
             }
         }
 

@@ -157,7 +157,7 @@ fn extracted(app: &mut App) -> ExtractedScene {
     scene.camera.position = eye;
     scene.camera.view = glam::camera::rh::view::look_at_mat4(eye, Vec3::new(0.0, -0.2, -0.4), Vec3::Y);
     scene.camera.proj = glam::camera::rh::proj::directx::perspective(45.0_f32.to_radians(), SIZE[0] as f32 / SIZE[1] as f32, 0.05, 50.0);
-    scene.dir_light = Some(ExtractedDirLight { direction: SUN, color: Vec3::ONE, intensity: 3.2 });
+    scene.dir_light = Some(ExtractedDirLight { source: None, cast_shadows: true, direction: SUN, color: Vec3::ONE, intensity: 3.2 });
     scene.env.ambient_intensity = 0.45;
     scene.env.ibl_intensity = 0.05;
     scene.env.bloom_enabled = false;

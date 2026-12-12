@@ -54,7 +54,7 @@ impl Fixture {
         assert_eq!(scene.active_camera, Some(self.camera));
         scene.camera.proj.y_axis.y = 1.0;
         scene.camera.proj.x_axis.x = 1.0 / aspect;
-        scene.dir_light = Some(ExtractedDirLight { direction: Vec3::new(-0.4, -0.8, -0.4).normalize(), color: Vec3::ONE, intensity: 3.0 });
+        scene.dir_light = Some(ExtractedDirLight { source: None, cast_shadows: true, direction: Vec3::new(-0.4, -0.8, -0.4).normalize(), color: Vec3::ONE, intensity: 3.0 });
         scene
     }
 

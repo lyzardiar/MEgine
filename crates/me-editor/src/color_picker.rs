@@ -41,12 +41,10 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
         Some(ColorTarget::RuleTileTint) => crate::rule_tile_actions::draft(state).map_or([1.0; 4], |draft| draft.author.tint),
         Some(ColorTarget::TileTint) => crate::inspector_panel::tile_inspector_actions::draft(state).map_or([1.0; 4], |draft| draft.asset.tint),
         Some(ColorTarget::ScriptField { .. }) => crate::inspector_panel::script_actions::color(state, app),
-        Some(ColorTarget::SunColor) => find_sun_entity(app)
-            .and_then(|e| app.world.get::<DirectionalLight>(e))
+        Some(ColorTarget::SunColor(entity)) => app.world.get::<DirectionalLight>(*entity)
             .map(|l| [l.color[0], l.color[1], l.color[2], 1.0])
             .unwrap_or([1.0; 4]),
-        Some(ColorTarget::SkyColor) => find_main_camera(app)
-            .and_then(|e| app.world.get::<Camera3D>(e))
+        Some(ColorTarget::SkyColor(entity)) => app.world.get::<Camera3D>(*entity)
             .map(|c| c.clear_color)
             .unwrap_or([0.07, 0.08, 0.11, 1.0]),
         Some(ColorTarget::FogColor) => state.tools.fog_color,
@@ -96,21 +94,18 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
     match state.color_target.clone() {
         Some(ColorTarget::ScriptField { .. }) => { crate::inspector_panel::script_actions::apply_color(state, app, rgba); return; }
         Some(ColorTarget::Timeline2dRgb) => { crate::timeline_2d_actions::set_key_color(state, rgba); return; }
-        Some(ColorTarget::SunColor) => {
-            if let Some(sun) = find_sun_entity(app) && crate::prefab_input::edit(state, app, sun, "dir_light.color", &[rgba[0], rgba[1], rgba[2]]) { return; }
-            if let Some(sun) = find_sun_entity(app)
-                && let Some(mut l) = app.world.get_mut::<DirectionalLight>(sun)
-            {
-                l.color = [rgba[0], rgba[1], rgba[2]];
-            }
+        Some(ColorTarget::SunColor(sun)) => {
+            if find_sun_entity(app) != Some(sun) { return; }
+            let rgb = [rgba[0], rgba[1], rgba[2]];
+            if crate::prefab_input::edit(state, app, sun, "dir_light.color", &rgb) { return; }
+            let Some(mut light) = app.world.get_mut::<DirectionalLight>(sun) else { return };
+            light.color = rgb;
         }
-        Some(ColorTarget::SkyColor) => {
-            if let Some(cam) = find_main_camera(app) && crate::prefab_input::edit(state, app, cam, "camera.clear_color", &rgba) { return; }
-            if let Some(cam) = find_main_camera(app)
-                && let Some(mut c) = app.world.get_mut::<Camera3D>(cam)
-            {
-                c.clear_color = rgba;
-            }
+        Some(ColorTarget::SkyColor(camera)) => {
+            if find_main_camera(app) != Some(camera) { return; }
+            if crate::prefab_input::edit(state, app, camera, "camera.clear_color", &rgba) { return; }
+            let Some(mut component) = app.world.get_mut::<Camera3D>(camera) else { return };
+            component.clear_color = rgba;
         }
         Some(ColorTarget::FogColor) => {
             state.tools.fog_color = rgba;
@@ -340,8 +335,8 @@ pub fn attach_color_picker(
         Some(ColorTarget::Emissive) => "Color · Emissive",
         Some(ColorTarget::LightColor) => "Color · Light",
         Some(ColorTarget::CameraClear) => "Color · Camera Clear",
-        Some(ColorTarget::SunColor) => "Color · Sun Light",
-        Some(ColorTarget::SkyColor) => "Color · Sky Clear",
+        Some(ColorTarget::SunColor(_)) => "Color · Sun Light",
+        Some(ColorTarget::SkyColor(_)) => "Color · Game Clear",
         Some(ColorTarget::FogColor) => "Color · Atmospheric Fog",
         Some(ColorTarget::Canvas(crate::canvas_color::CanvasColor::Light2D)) => "Color · Light 2D (sRGB)",
         Some(ColorTarget::Timeline2dRgb) => "Color · Timeline RGB",

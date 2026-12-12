@@ -15,6 +15,7 @@ struct Trace<'a> {
     passes: Vec<(String, Option<String>)>,
     events: Vec<DebugEvent>,
     preview: Option<&'a OffscreenCaptureTarget>,
+    directional_depth: Option<&'a OffscreenCaptureTarget>,
     forward_preview: Option<(&'a OffscreenCaptureTarget, &'a OffscreenCaptureTarget)>,
 }
 
@@ -56,6 +57,9 @@ impl FrameDebug3d for Trace<'_> {
     }
 
     fn end_pass(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, pass: &DebugPass<'_>) {
+        if let Some(target) = self.directional_depth.filter(|_| pass.label == "shadow_csm_pass") {
+            sample_attachment(gpu, encoder, pass.depth.as_ref().unwrap().view, &target.view, true);
+        }
         if let Some((color, depth)) = self.forward_preview.filter(|_| pass.label == "forward_pbr_pass") {
             sample_attachment(gpu, encoder, pass.color.as_ref().unwrap().view, &color.view, false);
             sample_attachment(gpu, encoder, pass.depth.as_ref().unwrap().view, &depth.view, true);
@@ -130,7 +134,7 @@ fn frame_debug_3d_truncates_live_gpu_passes_and_preserves_final_color() {
     let frame_target = || FrameTarget { color: &target.view, depth: None, size: SIZE, format: target.format };
     let mut scene = ExtractedScene::material_preview(None, SIZE[0] as f32 / SIZE[1] as f32);
     scene.pipeline.additional_light_shadows = true;
-    scene.dir_light = Some(ExtractedDirLight { direction: Vec3::new(-0.5, -1.0, -0.5).normalize(), color: Vec3::ONE, intensity: 3.0 });
+    scene.dir_light = Some(ExtractedDirLight { source: None, cast_shadows: true, direction: Vec3::new(-0.5, -1.0, -0.5).normalize(), color: Vec3::ONE, intensity: 3.0 });
     scene.point_lights.push(ExtractedPointLight { position: Vec3::new(0.0, 3.0, 0.0), range: 10.0, color: Vec3::ONE, intensity: 6.0 });
     let mut transparent = scene.draws[0];
     transparent.render_flags[3] = 1.0;
@@ -208,4 +212,32 @@ fn frame_debug_3d_truncates_live_gpu_passes_and_preserves_final_color() {
     assert_eq!(empty.events.len(), 2);
     assert!(empty.events.iter().all(|event| matches!(event.kind, DebugEventKind::ClearPass)));
     eprintln!("Frame Debugger GPU probe: {} nodes, {} bloom passes, {} events, final max-channel delta 0", nodes.len(), bloom.len(), full.events.len());
+}
+
+#[test]
+fn directional_cast_shadows_disables_only_the_sun_depth_draws() {
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless device");
+    let target = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);
+    let depth = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);
+    let mut renderer = SceneRenderer::new(gpu.clone(), target.format);
+    let mut scene = ExtractedScene::material_preview(None, SIZE[0] as f32 / SIZE[1] as f32);
+    scene.pipeline.additional_light_shadows = true;
+    scene.point_lights.clear();
+    scene.point_lights.push(ExtractedPointLight {
+        position: Vec3::new(0.0, 3.0, 0.0), range: 10.0, color: Vec3::ONE, intensity: 6.0,
+    });
+
+    for cast_shadows in [true, false, true] {
+        scene.dir_light.as_mut().unwrap().cast_shadows = cast_shadows;
+        let mut trace = Trace { directional_depth: Some(&depth), ..Default::default() };
+        let frame = FrameTarget { color: &target.view, depth: None, size: SIZE, format: target.format };
+        renderer.render_urp_with_debug(&scene, frame, Some(&mut trace));
+        assert!(trace.passes.iter().any(|(label, _)| label == "shadow_local_pass[0]"));
+        let caster_count = trace.events.iter().filter(|event| event.stage == "shadow_caster").count();
+        assert_eq!(caster_count, 1 + usize::from(cast_shadows), "one mesh, one local shadow plus optional sun shadow");
+        assert!(trace.events.iter().any(|event| event.stage == "pbr_opaque"));
+
+        let pixels = depth.readback_rgba8(&gpu).unwrap();
+        assert_eq!(pixels.chunks_exact(4).any(|pixel| pixel[0] < 255), cast_shadows);
+    }
 }

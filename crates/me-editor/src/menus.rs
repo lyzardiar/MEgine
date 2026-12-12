@@ -403,8 +403,8 @@ pub fn attach_active_popover(
                 Some(ColorTarget::ParticleGradient) => "Particle2DGradientColor",
                 Some(ColorTarget::RuleTileTint) => "OpenColor_RuleTileTint",
                 Some(ColorTarget::TileTint) => "OpenColor_TileTint",
-                Some(ColorTarget::SunColor) => "OpenColor_Sun",
-                Some(ColorTarget::SkyColor) => "OpenColor_Sky",
+                Some(ColorTarget::SunColor(_)) => "OpenColor_Sun",
+                Some(ColorTarget::SkyColor(_)) => "OpenColor_Sky",
                 Some(ColorTarget::FogColor) => "OpenColor_Fog",
                 None => "InspectorBody",
             };

@@ -9,41 +9,36 @@ use crate::state::{quat_to_euler_deg, EditorState};
 use crate::theme_ext::pk;
 use crate::tool_state::LightingTab;
 use me_app::App;
-use me_ecs::{Entity, LocalTransform};
+use me_ecs::{Entity, LocalTransform, WorldTransform};
 use me_render::{Camera3D, DebugViewMode, DirectionalLight, ExtractedScene, PointLight, SpotLight};
 use me_scene::SceneName;
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 pub fn find_sun_entity(app: &App) -> Option<Entity> {
-    for arch in app.world.archetypes().iter() {
-        for ent in arch.entities() {
-            let e = ent.id();
-            if app.world.get::<DirectionalLight>(e).is_some() {
-                return Some(e);
-            }
-        }
-    }
-    None
+    let sun = me_render::AuthoritativeScene::get(&app.world).dir_light?.source?;
+    (app.world.get::<DirectionalLight>(sun).is_some() && EditorState::is_entity_active(app, sun)).then_some(sun)
 }
 
 pub fn find_main_camera(app: &App) -> Option<Entity> {
-    let mut fallback = None;
-    for arch in app.world.archetypes().iter() {
-        for ent in arch.entities() {
-            let e = ent.id();
-            if let Some(c) = app.world.get::<Camera3D>(e) {
-                if c.active {
-                    return Some(e);
-                }
-                if fallback.is_none() {
-                    fallback = Some(e);
-                }
-            }
-        }
-    }
-    fallback
+    let screen = app.world.get_resource::<crate::game_input::GameScreenPlan>()
+        .and_then(|screen| screen.0.as_deref());
+    let entity = match screen {
+        Some(screen) => screen.plan.members().first()?.entity()?,
+        None => app.world.get_resource::<ExtractedScene>()?.active_camera?,
+    };
+    (app.world.get::<Camera3D>(entity).is_some_and(|camera| camera.active)
+        && app.world.get::<WorldTransform>(entity).is_some()
+        && app.world.get::<me_render::VirtualCamera2D>(entity).is_none()
+        && app.world.get::<me_render::CameraTargetTexture>(entity).is_none()
+        && app.world.get_resource::<me_render::ScreenCameraTargets2D>()
+            .is_none_or(|targets| targets.target(entity) == me_render::ScreenCameraTarget2D::Screen)
+        && EditorState::is_entity_active(app, entity)).then_some(entity)
 }
+
+#[cfg(test)]
+#[path = "lighting_panel/tests.rs"]
+mod tests;
 
 pub fn build_lighting_panel(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
     let body = tree.spawn(
@@ -136,13 +131,16 @@ fn build_env_tab(tree: &mut UiTree, body: UiNodeId, app: &App, state: &EditorSta
     component_header(tree, state, body, "LightSec_Env", Some((ic::GLOBE, pk::INFO)), "Sky & Ambient Lighting", open_env, None);
     if open_env {
     let env = section_body(tree, "LightEnvBody");
-    let sky = find_main_camera(app)
-        .and_then(|e| app.world.get::<Camera3D>(e))
-        .map(|c| c.clear_color)
-        .unwrap_or([0.07, 0.08, 0.11, 1.0]);
-    let r = prop_row(tree, env, "SkyColorRow", "Sky / Clear");
-    let sw = color_swatch_btn(tree, state, "OpenColor_Sky", sky);
-    tree.add_child(r, sw);
+    let r = prop_row(tree, env, "SkyColorRow", "Game Clear");
+    if let Some(camera) = find_main_camera(app)
+        && let Some(component) = app.world.get::<Camera3D>(camera)
+    {
+        let swatch = color_swatch_btn(tree, state, "OpenColor_Sky", component.clear_color);
+        tree.add_child(r, swatch);
+    } else {
+        let missing = kit::text_grow(tree, "SkyColorUnavailable", "No active screen camera", 11.0, pk::MUTED, FontKind::Sans);
+        tree.add_child(r, missing);
+    }
     slider_row(tree, env, "Slider_LightAmbient", "Ambient Mult", state.tools.ambient_intensity, 0.0, 3.0);
 
     let mode = app.world.resource::<ExtractedScene>().debug_mode;
@@ -225,7 +223,7 @@ fn build_realtime_lights_tab(tree: &mut UiTree, body: UiNodeId, app: &App, state
         tree.add_child(cr, csw);
 
         slider_row(tree, sun_sec, "Slider_SunIntensity", "Intensity", dl.intensity, 0.0, 10.0);
-        checkbox_row(tree, sun_sec, "SunShadowsToggle", "Cast Shadows (CSM4)", dl.cast_shadows);
+        checkbox_row(tree, sun_sec, "SunShadowsToggle", "Cast Shadows", dl.cast_shadows);
 
         if let Some(tr) = app.world.get::<LocalTransform>(sun_e) {
             let deg = quat_to_euler_deg(tr.rotation);

@@ -7,7 +7,7 @@ struct FrameGlobals {
     inv_view_proj: mat4x4<f32>,
     light_vp: mat4x4<f32>,
     camera_pos: vec4<f32>,
-    dir_light_dir: vec4<f32>,
+    dir_light_dir: vec4<f32>, // xyz direction, w enables directional shadow sampling
     dir_light_color: vec4<f32>,
     fog_color: vec4<f32>, // rgb=linear fog color, w=fog_density (0=disabled)
     env_post: vec4<f32>,  // x=exposure_ev, y=bloom_intensity, z=bloom_threshold, w=ssao_radius
@@ -357,7 +357,10 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     let energy_comp = vec3<f32>(1.0) + f0 * (1.0 / max(dfg.x + dfg.y, 0.05) - 1.0);
 
     let l_dir = normalize(-globals.dir_light_dir.xyz);
-    let shadow = select(1.0, sample_shadow(in.world_pos, ng, l_dir), obj.flags.x > 0.5);
+    var shadow = 1.0;
+    if (obj.flags.x > 0.5 && globals.dir_light_dir.w > 0.5) {
+        shadow = sample_shadow(in.world_pos, ng, l_dir);
+    }
 
     var radiance = vec3<f32>(0.0);
     if (model_id == 1u) {

@@ -315,9 +315,12 @@ impl ExtractedMeshDraw {
 
 #[derive(Clone, Copy, Debug)]
 pub struct ExtractedDirLight {
+    /// ECS source of the main light, absent for built-in preview lights.
+    pub source: Option<Entity>,
     pub direction: Vec3,
     pub color: Vec3,
     pub intensity: f32,
+    pub cast_shadows: bool,
 }
 
 #[derive(Clone, Copy, Debug)]

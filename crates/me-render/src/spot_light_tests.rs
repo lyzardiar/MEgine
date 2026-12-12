@@ -216,7 +216,7 @@ fn spot_light_wgsl_matches_point_inside_and_has_no_contribution_outside() {
     let mut renderer = SceneRenderer::new(gpu.clone(), target.format);
     let mut scene = ExtractedScene::material_preview(None, width as f32 / height as f32);
     scene.point_lights.clear();
-    scene.dir_light = Some(ExtractedDirLight { direction: -Vec3::Y, color: Vec3::ONE, intensity: 0.0 });
+    scene.dir_light = Some(ExtractedDirLight { source: None, cast_shadows: true, direction: -Vec3::Y, color: Vec3::ONE, intensity: 0.0 });
     let render = |renderer: &mut SceneRenderer, scene: &ExtractedScene| {
         renderer.render_urp_with_debug(scene, FrameTarget { color: &target.view, depth: None, size: [width, height], format: target.format }, None);
         target.readback_rgba8(&gpu).unwrap()

@@ -135,6 +135,8 @@ impl SceneRenderer {
             urp.main_light_shadow_resolution.size()
         };
         let dir_light = scene.dir_light.unwrap_or(crate::extract::ExtractedDirLight {
+            source: None,
+            cast_shadows: false,
             direction: Vec3::new(-0.4, -0.8, -0.4).normalize(),
             color: Vec3::new(1.0, 0.96, 0.88),
             intensity: if urp.fallback_directional_light { 3.0 } else { 0.0 },
@@ -197,7 +199,7 @@ impl SceneRenderer {
             inv_view_proj: inv_view_proj_mat.to_cols_array_2d(),
             light_vp: dir_light_vp,
             camera_pos: camera.position.extend(1.0).to_array(),
-            dir_light_dir: dir_light.direction.extend(0.0).to_array(),
+            dir_light_dir: dir_light.direction.extend(f32::from(dir_light.cast_shadows)).to_array(),
             dir_light_color: dir_light.color.extend(dir_light.intensity).to_array(),
             fog_color: fog_lin,
             env_post: [
@@ -406,7 +408,7 @@ impl SceneRenderer {
                 skin_palette: self.skin_palette.buffer.clone(),
                 draws: packets,
                 shadow_id,
-                sun_shadows: scene.dir_light.is_some(),
+                sun_shadows: dir_light.cast_shadows,
                 local_shadow_ids,
             }),
             &shadow_access,

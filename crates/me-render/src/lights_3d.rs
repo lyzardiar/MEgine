@@ -134,9 +134,11 @@ impl LightingQueries3D<'_, '_> {
                 axis.normalize()
             };
             ExtractedDirLight {
+                source: Some(entity),
                 direction,
                 color: Vec3::from_array(light.color),
-                intensity: if light.cast_shadows { light.intensity } else { light.intensity * 0.9999 },
+                intensity: light.intensity,
+                cast_shadows: light.cast_shadows,
             }
         });
 
