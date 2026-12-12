@@ -53,7 +53,16 @@ pub(crate) fn layout_published_workspace(app: &mut App, state: &EditorState, wid
     build_workspace(app, state, width, height, false, false)
 }
 
+#[cfg(test)]
+thread_local! {
+    // Includes secondary layout passes in the finalization bucket.
+    pub(crate) static WORKSPACE_TIMES: std::cell::Cell<([std::time::Duration; 3], usize)> =
+        const { std::cell::Cell::new(([std::time::Duration::ZERO; 3], 0)) };
+}
+
 fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, live: bool, publish_composite: bool) -> UiTree {
+    #[cfg(test)]
+    let start = std::time::Instant::now();
     if let Some(tree) = crate::external_project_ui::workspace(app, state, width, height) { return tree; }
     state.nav.link.diagnosis.borrow_mut().take();
     state.mixer.focus_order.borrow_mut().clear();
@@ -133,7 +142,11 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     crate::inspector_particle_2d::attach(&mut tree, root, state, [width, height]);
     crate::inspector_particle_3d::attach(&mut tree, root, state, [width, height]);
     tree.set_root(root);
+    #[cfg(test)]
+    let layout = std::time::Instant::now();
     tree.compute_layout(width, height);
+    #[cfg(test)]
+    let finalize = std::time::Instant::now();
     if crate::inspector_2d::finalize_rect_clamp(&mut tree, app, state) { tree.compute_layout(width, height); }
 
     crate::inspector_panel::script_input::register_tab_order(&mut tree, state);
@@ -251,6 +264,11 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
         attach_active_modal(&mut tree, root, app, state, width, height);
         tree.compute_layout(width, height);
     }
+    #[cfg(test)]
+    WORKSPACE_TIMES.with(|timing| {
+        let ([create, solve, finish], count) = timing.get();
+        timing.set(([create + (layout - start), solve + (finalize - layout), finish + finalize.elapsed()], count + 1));
+    });
     tree
 }
 

@@ -26,6 +26,8 @@ struct Frame {
     decoded: u64,
     cached: usize,
     text_quads: usize,
+    steps: [Duration; 6],
+    rebuilds: [usize; 2],
     ui: Duration,
     submit: Duration,
     complete: Duration,
@@ -92,8 +94,19 @@ impl Probe {
             input.handle_wheel(MouseScrollDelta::LineDelta(0.0, lines), Some(tree), state, app);
         }
         app.tick_edit_only();
-        let (mut tree, mut paint) = state.build_live_viewport_tree(app, SIZE, |t| compositor.collect_ui_paint(t));
+        let input_and_tick = start.elapsed();
+        crate::workspace::WORKSPACE_TIMES.with(|t| t.take());
+        let mut paint_time = Duration::ZERO;
+        let mut paints = 0;
+        let (mut tree, mut paint) = state.build_live_viewport_tree(app, SIZE, |t| {
+            let started = Instant::now();
+            let paint = compositor.collect_ui_paint(t);
+            paint_time += started.elapsed();
+            paints += 1;
+            paint
+        });
         let ui = start.elapsed();
+        let ([create, layout, finalize], builds) = crate::workspace::WORKSPACE_TIMES.with(|t| t.take());
         let (s0, s1, s2) = compositor.prepare_viewports(app, state, &paint);
         let ov = crate::overlay_cfg(app, state);
         let views: Vec<_> = [s0.as_ref(), s1.as_ref(), s2.as_ref()]
@@ -127,6 +140,8 @@ impl Probe {
             decoded,
             cached,
             text_quads,
+            steps: [input_and_tick, create, layout, finalize, paint_time, submit - ui],
+            rebuilds: [builds, paints],
             ui,
             submit,
             complete,
@@ -242,6 +257,9 @@ fn project_full_editor_scroll() {
     let mut max_cached = 0;
     let mut full = 0;
     let mut min_quads = usize::MAX;
+    let mut steps: [Vec<Duration>; 6] = Default::default();
+    let mut max_builds = 0;
+    let mut max_paints = 0;
     let max = run.state.scroll_max.get()[2];
     assert!(max > 5000.0);
     while run.state.project_scroll < max {
@@ -254,6 +272,11 @@ fn project_full_editor_scroll() {
         peak_uploads = peak_uploads.max(frame.uploads);
         max_cached = max_cached.max(frame.cached);
         min_quads = min_quads.min(frame.text_quads);
+        max_builds = max_builds.max(frame.rebuilds[0]);
+        max_paints = max_paints.max(frame.rebuilds[1]);
+        for (series, elapsed) in steps.iter_mut().zip(frame.steps) {
+            series.push(elapsed);
+        }
         full += usize::from(frame.ready == frame.visible);
     }
     assert!(cpu.len() > 100);
@@ -271,6 +294,13 @@ fn project_full_editor_scroll() {
     complete.sort_unstable();
     let n = cpu.len();
     let p95 = (n * 95).div_ceil(100) - 1;
+    eprintln!("Workspace per scroll frame: max_builds={max_builds} max_paints={max_paints}");
+    for (name, mut series) in ["input_tick", "build", "initial_layout", "finalize", "collect_paint", "prepare_render"]
+        .into_iter().zip(steps)
+    {
+        series.sort_unstable();
+        eprintln!("Workspace {name} p50={:?} p95={:?}", series[n / 2], series[p95]);
+    }
     eprintln!(
         "Full editor scroll gpu={} assets={COUNT} size={SIZE:?} visible={} after_drag={} cold_to_full={cold:?} frames={n} fully_ready_frames={full} min_text_quads={min_quads} ui_p95={:?} cpu_p50={:?} cpu_p95={:?} submit_and_wait_p95={:?} peak_uploads={peak_uploads} peak_cached_pixels={max_cached} return_new_decodes=0",
         run.state.gpu_label,

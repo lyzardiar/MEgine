@@ -563,6 +563,9 @@ fn edit_line(run: &cosmic_text::LayoutRun<'_>, (offset, bytes): &(usize, Vec<usi
 }
 
 #[cfg(test)]
+mod cache_probe;
+
+#[cfg(test)]
 #[path = "text/canvas_tests.rs"]
 mod canvas_tests;
 
