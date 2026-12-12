@@ -561,6 +561,15 @@ pub(crate) fn creation_entries(playing: bool) -> Vec<MenuEntry> {
     PRESETS.iter().map(|(id, title, _, _)| item_ex(*id, Some(ic::PACKAGE), *title, if playing { "Read-only while playing" } else { "" }, !playing, false)).chain([one_way::creation_entry(playing)]).collect()
 }
 
+fn basic_attachment(id: &str) -> bool {
+    matches!(id, "P2AddBody" | "P2AddBox" | "P2AddCircle" | "P2AddCapsule" | "P2AddPolygon" | "P2AddEdge")
+}
+
+pub(crate) fn is_attachment(id: &str) -> bool {
+    basic_attachment(id) || matches!(id, "P2Add_FixedJoint2D" | "P2Add_HingeJoint2D" | one_way::ADD
+        | composite::ADD | area_force::ADD | surface_effector::ADD | constant_force::ADD | buoyancy_effector::ADD | relative::ADD)
+}
+
 pub(crate) fn component_menu(state: &EditorState, app: &App) -> MenuEntry {
     let entity = if state.open_menu == OpenMenu::Component { state.selected } else { state.inspected_entity() };
     let entries = [
@@ -568,7 +577,6 @@ pub(crate) fn component_menu(state: &EditorState, app: &App) -> MenuEntry {
         ("P2AddCircle", "Circle Collider 2D"), ("P2AddCapsule", "Capsule Collider 2D"),
         ("P2AddPolygon", "Polygon Collider 2D"), ("P2AddEdge", "Edge Collider 2D"),
     ].into_iter().map(|(id, name)| {
-        let entity = if matches!(id, "P2AddPolygon" | "P2AddEdge") { entity } else { state.inspected_entity() };
         let body = id == "P2AddBody";
         let present = entity.is_some_and(|e| if body { app.world.get::<RigidBody2D>(e).is_some() } else { app.world.get::<Collider2D>(e).is_some() });
         let hint = if state.is_playing { "Read-only while playing" } else if entity.is_none() { "Select an object" }
@@ -576,6 +584,15 @@ pub(crate) fn component_menu(state: &EditorState, app: &App) -> MenuEntry {
             else if present { if body { "Already added" } else { "Already added · use Shape to change" } } else { "" };
         item_ex(id, Some(ic::PACKAGE), name, hint, hint.is_empty(), false)
     }).chain([tile_collider::menu_entry(state, app, entity), one_way::component_entry(state, app), constant_force::menu_entry(state, app, entity), area_force::menu_entry(state, app, entity), surface_effector::menu_entry(state, app, entity), buoyancy_effector::menu_entry(state, app, entity), composite::menu_entry(state, app, entity)]).chain(joints::menu_entries(state, app, entity)).chain([relative::menu_entry(state, app, entity)]).collect();
+    let mut entries: Vec<MenuEntry> = entries;
+    if entity.is_some_and(|e| state.locked_entities.contains(&e.to_bits())) {
+        for entry in &mut entries {
+            if let MenuEntry::Item { enabled, shortcut, .. } = entry {
+                *enabled = false;
+                *shortcut = "GameObject is locked".into();
+            }
+        }
+    }
     submenu("comp-physics-2d", Some(ic::PACKAGE), "Physics 2D", entries)
 }
 
@@ -687,6 +704,14 @@ fn collider_edit(name: &str, current: Option<&Collider2D>) -> Option<Edit> {
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if begin_field(name, state, app) { return true; }
     if tile_collider::command(name, state, app) { return true; }
+    if is_attachment(name) {
+        let owner = if state.open_menu == OpenMenu::Component { state.selected } else { state.inspected_entity() };
+        if owner.is_some_and(|e| state.locked_entities.contains(&e.to_bits())) {
+            state.close_menus();
+            state.status_message = "GameObject is locked".into();
+            return true;
+        }
+    }
     if one_way::command(name, state, app) { return true; }
     if !name.starts_with("P2") { return false; }
     if constant_force::command(name, state, app) || area_force::command(name, state, app) || surface_effector::command(name, state, app) || buoyancy_effector::command(name, state, app) { return true; }
@@ -703,9 +728,10 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         spawn_preset(state, app, title, kind, color);
         return true;
     }
-    let target = if matches!(name, "P2AddPolygon" | "P2AddEdge") && state.open_menu == OpenMenu::Component {
+    let target = if basic_attachment(name) && state.open_menu == OpenMenu::Component {
+        let selected = state.selected;
         state.close_menus();
-        state.selected
+        selected
     } else { state.inspected_entity() };
     let Some(e) = target else { return true; };
     if name.starts_with("P2Add") && app.world.get::<me_physics::CompositeCollider2D>(e).is_some() {
@@ -764,6 +790,47 @@ pub(crate) fn report_diagnostics(state: &mut EditorState, app: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn physics_attachments_respect_menu_origin_and_object_lock() {
+        use crate::inspector_components::physics_3d;
+        use me_physics::{FixedJoint3D, HingeJoint3D, RigidBody3D, Collider3D};
+        let mut app = crate::build_editor_app(true);
+        let mut state = EditorState::default();
+        let selected = app.world.spawn(LocalTransform::default()).id();
+        let inspected = app.world.spawn(LocalTransform::default()).id();
+        state.select_entity(Some(selected), &app);
+        state.inspector_locked = true;
+        state.locked_entity = Some(inspected);
+        for id in ["P2AddBody", "P2AddEdge", "P2AddBox", "P2AddPolygon", "P2AddCapsule", "P2AddCircle",
+            "AddComp_FixedJoint3D", "AddComp_HingeJoint3D", "AddComp_RigidBody", "AddComp_BoxCollider3D"] {
+            let two_d = id.starts_with("P2");
+            if two_d { assert!(is_attachment(id)); }
+            let present = |app: &App, e| match id {
+                "P2AddBody" => app.world.get::<RigidBody2D>(e).is_some(),
+                "AddComp_FixedJoint3D" => app.world.get::<FixedJoint3D>(e).is_some(),
+                "AddComp_HingeJoint3D" => app.world.get::<HingeJoint3D>(e).is_some(),
+                "AddComp_RigidBody" => app.world.get::<RigidBody3D>(e).is_some(),
+                "AddComp_BoxCollider3D" => app.world.get::<Collider3D>(e).is_some(),
+                _ => app.world.get::<Collider2D>(e).is_some(),
+            };
+            for (menu, target, other) in [(OpenMenu::Component, selected, inspected), (OpenMenu::AddComponent, inspected, selected)] {
+                for locked in [true, false] {
+                    state.open_menu = menu;
+                    if locked { state.locked_entities.insert(target.to_bits()); }
+                    let entries = if two_d { component_menu(&state, &app) } else { physics_3d::component_menu(&state, &app, Some(target)) };
+                    let MenuEntry::Submenu { children, .. } = entries else { unreachable!() };
+                    assert!(children.iter().any(|item| matches!(item, MenuEntry::Item { id: key, enabled, .. } if key == id && *enabled != locked)), "{id}");
+                    assert!(if two_d { handle_command(id, &mut state, &mut app) } else { physics_3d::command(id, &mut state, &mut app) });
+                    assert_eq!(present(&app, target), !locked, "{id}");
+                    assert!(!present(&app, other), "{id}");
+                    state.locked_entities.remove(&target.to_bits());
+                    if !locked { assert!(state.undo(&mut app).is_some()); }
+                    assert!(!present(&app, target));
+                }
+            }
+        }
+    }
 
     #[test]
     fn field_values_enforce_finite_and_shape_limits() {

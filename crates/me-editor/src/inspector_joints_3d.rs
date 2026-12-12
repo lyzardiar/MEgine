@@ -309,7 +309,8 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         return true;
     }
     if let Some(kind) = attachment(name) {
-        if let Some(entity) = state.inspected_entity().filter(|&e| !state.is_playing && Joint::read(&app.world, e, kind).is_none()) {
+        let target = if state.open_menu == OpenMenu::Component { state.selected } else { state.inspected_entity() };
+        if let Some(entity) = target.filter(|&e| !state.is_playing && Joint::read(&app.world, e, kind).is_none()) {
             commit(app, state, entity, if kind == JointKind3D::Fixed { Joint3DEdit::Fixed(Some(FixedJoint3D::default())) } else { Joint3DEdit::Hinge(Some(HingeJoint3D::default())) });
         }
         return true;

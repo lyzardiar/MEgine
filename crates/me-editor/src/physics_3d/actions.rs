@@ -260,12 +260,14 @@ pub(crate) fn component_menu(state: &EditorState, app: &App, entity: Option<Enti
     let mut entries: Vec<_> = ADD.into_iter().enumerate().map(|(i, (id, icon, title))| {
         let existing = entity.is_some_and(|entity| if i == 0 { app.world.get::<RigidBody3D>(entity).is_some() } else { app.world.get::<Collider3D>(entity).is_some() });
         let hint = if entity.is_none() { "Select an object" } else if state.is_playing { "Read-only while playing" }
+            else if entity.is_some_and(|e| state.locked_entities.contains(&e.to_bits())) { "GameObject is locked" }
             else if existing && i == 0 { "Already added" } else if existing { "Already added · use Shape to change" } else { "" };
         item_ex(id, Some(icon), title, hint, hint.is_empty(), false)
     }).collect();
     entries.extend([("AddComp_FixedJoint3D", "Fixed Joint 3D"), ("AddComp_HingeJoint3D", "Hinge Joint 3D")].map(|(id, title)| {
         let hint = if state.is_playing { "Read-only while playing" } else if let Some(entity) = entity {
-            if super::joints::Joint::read(&app.world, entity, super::joints::attachment(id).unwrap()).is_some() { "Already added" } else { "" }
+            if state.locked_entities.contains(&entity.to_bits()) { "GameObject is locked" }
+            else if super::joints::Joint::read(&app.world, entity, super::joints::attachment(id).unwrap()).is_some() { "Already added" } else { "" }
         } else { "Select an object" };
         item_ex(id, Some(ic::PACKAGE), title, hint, hint.is_empty(), false)
     }));
@@ -281,6 +283,13 @@ pub(super) fn focusable(name: &str, settings: bool) -> bool {
         || LOCKS.contains(&name) || DIRECTIONS.contains(&name) || name.starts_with("Btn_Col3d") || name.starts_with("Btn_Phys3d")
 }
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if is_attachment(name) {
+        let target = if state.open_menu == crate::state::OpenMenu::Component { state.selected } else { state.inspected_entity() };
+        if target.is_some_and(|e| state.locked_entities.contains(&e.to_bits())) {
+            state.status_message = "GameObject is locked".into();
+            return true;
+        }
+    }
     if super::joints::command(name, state, app) { return true; }
     if begin_field(name, state, app) { return true; }
     if let Some((_, _, gravity)) = PRESETS.iter().find(|(id, ..)| *id == name) {
