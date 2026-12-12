@@ -14,7 +14,7 @@ impl EditorInputController {
         }
         if state.scene_is_2d { return; }
         // Unity authentic Flythrough: WASD+QE fly ONLY while holding RMB in Scene View!
-        let Some(ActiveDrag::SceneRmbFly { start_pos, rect, .. }) = self.active_drag else {
+        let Some(ActiveDrag::SceneRmbFly { moved, .. }) = self.active_drag.as_mut() else {
             return;
         };
         let down = |key| u8::from(self.fly_keys.contains(&key)) as f32;
@@ -23,7 +23,7 @@ impl EditorInputController {
         if local.length_squared() < 1e-4 && world_y.abs() < 1e-4 {
             return;
         }
-        self.active_drag = Some(ActiveDrag::SceneRmbFly { start_pos, rect, moved: true });
+        *moved = true;
         let rot = Quat::from_rotation_y(state.cam_yaw) * Quat::from_rotation_x(state.cam_pitch);
         let boost = if self.modifiers.shift_key() { 3.0 } else { 1.0 };
         let step = (rot * local + Vec3::Y * world_y) * (self.fly_speed * boost * dt);

@@ -231,17 +231,19 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
 pub fn build_scene_context_menu(app: &App, state: &EditorState) -> Vec<MenuEntry> {
     let has_sel = state.selected.is_some();
     let can_move = state.can_move_selected_in_view(app);
+    let hit = state.scene_hit_target(app, false);
+    let can_edit_hit = state.scene_hit_target(app, true).is_some();
     let has_point = state.scene_context_position().is_some();
     let debug = app.world.resource::<ExtractedScene>().debug_mode;
-    let hit_label = match state.scene_ctx_hit {
-        Some((e, _)) => {
+    let hit_label = match hit {
+        Some(e) => {
             let n = app.world.get::<SceneName>(e).map(|s| s.0.as_str()).unwrap_or("Entity");
             format!("Hit: {n}")
         }
         None => "Scene Viewport".into(),
     };
     vec![
-        item_ex("SceneCtx_SelectHit", Some(ic::MOUSE_POINTER_2), hit_label, "", state.scene_ctx_hit.is_some(), false),
+        item_ex("SceneCtx_SelectHit", Some(ic::MOUSE_POINTER_2), hit_label, "", hit.is_some(), false),
         MenuEntry::Separator,
         item_ex("InspFocusBtn", Some(ic::CROSSHAIR), "Frame Selected", "F", has_sel, false),
         item_ex("SceneCtx_MoveHere", Some(ic::LOCATE_FIXED), "Move Selected Here", "", can_move && has_point, false),
@@ -251,8 +253,8 @@ pub fn build_scene_context_menu(app: &App, state: &EditorState) -> Vec<MenuEntry
         submenu("scene-create", Some(ic::PLUS), "Create Object Here", crate::canvas_menus::scene_create_entries(state.is_playing, state.scene_is_2d)),
         submenu("scene-shading", Some(ic::SUN), "Shading Mode", shading_mode_entries(debug)),
         MenuEntry::Separator,
-        item_ex("HierDupBtn", Some(ic::COPY), "Duplicate", "Ctrl+D", has_sel, false),
-        item_ex("HierDelBtn", Some(ic::TRASH_2), "Delete", "Del", has_sel, false),
+        item_ex("SceneCtx_DuplicateHit", Some(ic::COPY), "Duplicate", "Ctrl+D", can_edit_hit, false),
+        item_ex("SceneCtx_DeleteHit", Some(ic::TRASH_2), "Delete", "Del", can_edit_hit, false),
         item("SceneCtx_ResetCam", Some(ic::ROTATE_CCW), "Reset Scene Camera", ""),
     ]
 }

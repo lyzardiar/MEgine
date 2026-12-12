@@ -54,17 +54,17 @@ impl EditorInputController {
     }
 
     pub(crate) fn refresh_rect_drag(&mut self, state: &EditorState, app: &mut App, tree: &me_ui::UiTree) -> bool {
-        let Some(super::ActiveDrag::Rect(drag @ crate::rect_tool::RectDrag::Ui { .. })) = &self.active_drag else { return false };
+        let Some(super::ActiveDrag::Rect(drag)) = &self.active_drag else { return false };
         let viewport = crate::workspace::find_rect(tree, "scene_view");
         if viewport.is_some() && !crate::rect_tool::invalidated(drag, state, app, viewport) { return false; }
-        self.cancel_ui_rect_drag(app);
-        true
+        self.cancel_rect_drag(app)
     }
 
-    fn cancel_ui_rect_drag(&mut self, app: &mut App) {
-        let Some(super::ActiveDrag::Rect(drag @ crate::rect_tool::RectDrag::Ui { .. })) = &self.active_drag else { return };
+    pub(crate) fn cancel_rect_drag(&mut self, app: &mut App) -> bool {
+        let Some(super::ActiveDrag::Rect(drag)) = &self.active_drag else { return false };
         crate::rect_tool::cancel(drag, app);
         self.active_drag = None;
+        true
     }
 
     pub(crate) fn cancel_joint_drag_for_history(&mut self, code: winit::keyboard::KeyCode, state: &mut EditorState, app: &mut App) -> bool {
@@ -101,33 +101,8 @@ impl EditorInputController {
         }
     }
 
-    pub(crate) fn cancel_prefab_transform_drag(&mut self, state: &mut EditorState, app: &mut App) -> bool {
-        use crate::{controls::ActiveDrag, rect_tool::RectDrag};
-        use me_ecs::LocalTransform;
-        use me_scene::PrefabInstanceNode;
-
-        let restore_local = |app: &mut App, owner, initial: LocalTransform| {
-            if app.world.get::<PrefabInstanceNode>(owner).is_none() { return false; }
-            let Some(mut live) = app.world.get_mut::<LocalTransform>(owner) else { return false; };
-            *live = initial;
-            true
-        };
-        let restored = match self.active_drag.as_ref() {
-            Some(ActiveDrag::Rect(RectDrag::Sprite { entity, initial, .. })) => restore_local(app, *entity, *initial),
-            Some(ActiveDrag::Rect(drag @ RectDrag::Ui { entity, .. })) if app.world.get::<PrefabInstanceNode>(*entity).is_some() => {
-                crate::rect_tool::cancel(drag, app);
-                true
-            }
-            _ => false,
-        };
-        if restored {
-            self.active_drag = None;
-            state.sync_after_scene_edit(app);
-        }
-        restored
-    }
-
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        self.cancel_rect_drag(app);
         self.finish_gizmo_drag(state, app, false);
         self.finish_transform_scrub(state, app, false);
         if state.focused_input == crate::state::FocusedInput::InspectorNumber
@@ -176,9 +151,7 @@ impl EditorInputController {
         if crate::timeline_2d_actions::events::cancel_drag(state) { self.active_drag = None; }
         if state.numeric_field.as_deref() == Some("SortingGroupOrder") { crate::keyboard::finish_text_focus(state, app); }
         self.cancel_canvas_field_drag(state, app);
-        self.cancel_ui_rect_drag(app);
         crate::inspector_sprite_mask::cancel_authoring(state);
-        self.cancel_prefab_transform_drag(state, app);
         crate::inspector_panel::tile_inspector_actions::input::cancel(state);
         crate::inspector_image_fill_actions::cancel_drag(state, app);
         crate::inspector_image_fill_actions::finish_draft(state, app, false);

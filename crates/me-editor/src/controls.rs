@@ -85,8 +85,12 @@ impl EditorInputController {
             return;
         }
         // Do not route a captured Scene drag to the Game viewport under the pointer.
+        if let Some(ActiveDrag::Rect(drag @ crate::rect_tool::RectDrag::Sprite { .. })) = &self.active_drag {
+            self.move_rect_drag(drag.clone(), [x, y], tree, state, app);
+            return;
+        }
         if let Some(ActiveDrag::Gizmo(g)) = self.active_drag.as_mut() {
-            if state.is_playing != g.started_in_play || state.selected != Some(g.owner) || app.world.get::<LocalTransform>(g.owner) != Some(&g.preview) {
+            if state.is_playing != g.started_in_play || !state.scene_pickable(g.owner) || state.selected != Some(g.owner) || app.world.get::<LocalTransform>(g.owner) != Some(&g.preview) {
                 self.finish_gizmo_drag(state, app, false);
             } else if state.script_debug.paused.is_none() {
                 apply_gizmo_drag(g, self.cursor_px, self.modifiers.control_key(), state, app);
@@ -143,10 +147,10 @@ impl EditorInputController {
         };
 
         match drag {
-            ActiveDrag::SceneRmbFly { start_pos, rect, mut moved } => {
+            ActiveDrag::SceneRmbFly { start_pos, rect, mut moved, previous_focus } => {
                 if !moved && ((x - start_pos[0]).hypot(y - start_pos[1]) >= 3.5) {
                     moved = true;
-                    self.active_drag = Some(ActiveDrag::SceneRmbFly { start_pos, rect, moved });
+                    self.active_drag = Some(ActiveDrag::SceneRmbFly { start_pos, rect, moved, previous_focus });
                 }
                 if moved && state.scene_is_2d {
                     let speed = (state.cam_distance * 0.9).max(1.0) / rect.height.max(1.0);
@@ -329,6 +333,7 @@ impl EditorInputController {
         if crate::modal_windows::blocks_workspace(state) {
             self.finish_gizmo_drag(state, app, false);
             self.finish_transform_scrub(state, app, false);
+            self.cancel_rect_drag(app);
             self.cancel_sprite_asset_drag(state);
             self.cancel_camera_fly();
             self.space_held = false;
@@ -339,6 +344,18 @@ impl EditorInputController {
                 } else {
                     crate::modal_windows::confirm_command(&hit, state, app, renderer);
                 }
+            }
+            return;
+        }
+        if matches!(self.active_drag, Some(ActiveDrag::Rect(crate::rect_tool::RectDrag::Sprite { .. }))) {
+            if button == MouseButton::Left && btn_state == ElementState::Released {
+                let viewport = find_named_rect(tree, "scene_view");
+                if let Some(ActiveDrag::Rect(drag)) = self.active_drag.take() {
+                    if viewport.is_some() { crate::rect_tool::finish(drag, state, app, viewport); }
+                    else { crate::rect_tool::cancel(&drag, app); }
+                }
+            } else if button == MouseButton::Right && btn_state.is_pressed() {
+                self.cancel_rect_drag(app);
             }
             return;
         }
@@ -466,8 +483,10 @@ impl EditorInputController {
                 Some(ActiveDrag::Pan) if state.tile_brush.mode().is_some() && !self.space_held => {
                     tile_brush::update_hover(state, app, Some(tree), self.cursor_px);
                 }
-                Some(ActiveDrag::SceneRmbFly { rect, moved: false, .. }) => {
+                Some(ActiveDrag::SceneRmbFly { rect, moved: false, previous_focus, .. }) if button == MouseButton::Right => {
                     state.close_menus();
+                    // Fly needs Scene focus on press. A context click only takes it on command.
+                    state.focus_panel = previous_focus;
                     if state.scene_is_2d {
                         let point = crate::rect_tool::world_at(state, self.cursor_px, rect);
                         state.scene_ctx_point_2d = Some(point);
@@ -597,6 +616,7 @@ impl EditorInputController {
             crate::hierarchy_reparent::clear(state);
             return;
         }
+        let previous_focus = state.focus_panel;
         let Some((name, rect)) = crate::controls_ctx::pointer_hit(tree, self.cursor_px, button, state, app) else { return; };
         if button == MouseButton::Left && crate::gpu_profiler_ui::press(tree, self.cursor_px, &name, state, app) {
             self.space_held = false;
@@ -692,7 +712,7 @@ impl EditorInputController {
                 if alt && !state.scene_is_2d {
                     ActiveDrag::SceneAltZoom
                 } else {
-                    ActiveDrag::SceneRmbFly { start_pos: self.cursor_px, rect, moved: false }
+                    ActiveDrag::SceneRmbFly { start_pos: self.cursor_px, rect, moved: false, previous_focus }
                 }
             } else {
                 // MMB or Alt+MMB: Unity Pan

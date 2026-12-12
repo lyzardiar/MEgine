@@ -1,4 +1,6 @@
 use super::*;
+
+mod target;
 use crate::controls::{EditorInputController, hover_name};
 use crate::keyboard::EditorKeyInput;
 use crate::state::{FocusPanel, OpenMenu};

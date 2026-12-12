@@ -10,6 +10,8 @@ use std::f32::consts::FRAC_PI_2;
 use me_base::{Mat3, Mat4};
 use me_ecs::{World, WorldTransform};
 
+mod target;
+
 #[cfg(test)]
 mod tests;
 
@@ -171,7 +173,7 @@ impl EditorState {
 
     pub(crate) fn can_move_selected_in_view(&self, app: &App) -> bool {
         !self.is_playing && self.selected.is_some_and(|entity| {
-            !self.locked_entities.contains(&entity.to_bits()) && app.world.get::<LocalTransform>(entity).is_some()
+            self.scene_pickable(entity) && app.world.get::<LocalTransform>(entity).is_some()
         })
     }
 

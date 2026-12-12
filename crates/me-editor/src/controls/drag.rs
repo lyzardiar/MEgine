@@ -51,7 +51,7 @@ impl TransformScrub {
 #[derive(Clone, Debug)]
 pub(crate) enum ActiveDrag {
     OneWay(crate::physics_2d::OneWayDrag),
-    SceneRmbFly { start_pos: [f32; 2], rect: UiRect, moved: bool },
+    SceneRmbFly { start_pos: [f32; 2], rect: UiRect, moved: bool, previous_focus: super::FocusPanel },
     SceneAltOrbit,
     SceneAltZoom,
     Pan,

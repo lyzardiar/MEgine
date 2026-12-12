@@ -314,11 +314,8 @@ pub fn handle_unity_command(
             }
         }
         "InspFocusBtn" => state.focus_selected(app),
-        "SceneCtx_SelectHit" => {
-            if let Some((e, _)) = state.scene_ctx_hit && app.world.get_entity(e).is_ok() {
-                crate::state::audio::actions::select(state, app, Some(e), FocusPanel::Scene);
-            }
-        }
+        "SceneCtx_SelectHit" | "SceneCtx_DuplicateHit" | "SceneCtx_DeleteHit" => state.scene_hit_command(app, name),
+        "HierDupBtn" | "HierDelBtn" if state.open_menu == OpenMenu::SceneContext => state.scene_hit_command(app, name),
         "SceneCtx_MoveHere" => state.move_selected_here(app),
         "SceneCtx_ResetCam" => {
             state.cam_target = Vec3::new(-0.3, 0.7, 0.0);

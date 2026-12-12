@@ -21,7 +21,7 @@ use me_ui_bridge::{CanvasFrame, CanvasView, overlay_plane};
 #[derive(Clone, Debug)]
 pub(crate) enum RectDrag {
     Ui { entity: Entity, initial: RectTransform, preview: RectTransform, area: CanvasRect, parent: CanvasRect, projection: std::sync::Arc<DragProjection>, start: Vec2, pivot: Vec2, handle: RectHandle, access: RectAccess },
-    Sprite { entity: Entity, initial: LocalTransform, size: Vec2, units: f32, start: Vec2, handle: RectHandle },
+    Sprite { entity: Entity, initial: LocalTransform, preview: LocalTransform, size: Vec2, units: f32, start: Vec2, handle: RectHandle },
 }
 
 pub(crate) struct DragProjection {
@@ -96,7 +96,7 @@ pub(crate) fn screen_at(state: &EditorState, point: Vec3, viewport: UiRect) -> V
 }
 
 fn visible(state: &EditorState, entity: Entity) -> bool {
-    !state.hidden_entities.contains(&entity.to_bits()) && !state.locked_entities.contains(&entity.to_bits())
+    state.scene_pickable(entity)
 }
 
 pub(crate) fn pick(app: &mut App, state: &EditorState, cursor: [f32; 2], vp: UiRect) -> Option<Entity> {
@@ -180,7 +180,7 @@ fn handle_at(area: UiRect, pivot: Option<[f32; 2]>, cursor: Vec2, collapsed: [bo
 }
 
 pub(crate) fn begin(app: &mut App, state: &EditorState, cursor: [f32; 2], vp: UiRect) -> Option<RectDrag> {
-    if !state.rect_tool || !state.show_gizmos || state.is_playing || !contains_pixel(vp, cursor) { return None; }
+    if !state.rect_tool || !state.show_gizmos || state.is_playing || state.tools.frame_dbg.frozen(0) || !contains_pixel(vp, cursor) { return None; }
     let entity = state.selected.filter(|&entity| visible(state, entity) && app.world.get::<me_scene::TransientSceneEntity>(entity).is_none())?;
     let start = Vec2::from_array(cursor);
     if let Some(initial) = app.world.get::<RectTransform>(entity).copied() {
@@ -204,12 +204,13 @@ pub(crate) fn begin(app: &mut App, state: &EditorState, cursor: [f32; 2], vp: Ui
         let projection = std::sync::Arc::new(DragProjection { frame, camera_plane });
         Some(RectDrag::Ui { entity, initial, preview: initial, area, parent, projection, start, pivot, handle, access })
     } else {
-        if !state.scene_is_2d { return None; }
+        if !state.scene_is_2d || !EditorState::is_entity_active(app, entity)
+            || !app.world.get::<SpriteRenderer>(entity)?.enabled { return None; }
         let initial = *app.world.get::<LocalTransform>(entity)?;
         let (area, size) = sprite_rect(app, state, entity, vp)?;
         let handle = handle_at(area, None, start, [false; 2])?;
         if handle == RectHandle::Move && crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, entity, "transform.translation") { return None; }
-        Some(RectDrag::Sprite { entity, initial, size, units: ortho_height(state) / vp.height.max(1.0), start, handle })
+        Some(RectDrag::Sprite { entity, initial, preview: initial, size, units: ortho_height(state) / vp.height.max(1.0), start, handle })
     }
 }
 
@@ -246,16 +247,48 @@ fn restore_preview(live: &mut RectTransform, initial: RectTransform, preview: Re
 pub(crate) fn cancel(drag: &RectDrag, app: &mut App) {
     if let RectDrag::Ui { entity, initial, preview, .. } = *drag && let Some(mut live) = app.world.get_mut::<RectTransform>(entity) {
         restore_preview(&mut live, initial, preview);
+    } else if let RectDrag::Sprite { entity, initial, preview, handle, .. } = *drag
+        && let Some(mut live) = app.world.get_mut::<LocalTransform>(entity)
+    {
+        // Restore only axes still carrying our preview. Another edit may have
+        // changed rotation, Z or even one of the dragged axes in the meantime.
+        let (values, before, shown) = if handle == RectHandle::Move {
+            (&mut live.translation, initial.translation, preview.translation)
+        } else {
+            (&mut live.scale, initial.scale, preview.scale)
+        };
+        let mut changed = false;
+        for axis in 0..2 {
+            if before[axis] != shown[axis] && values[axis] == shown[axis] {
+                values[axis] = before[axis];
+                changed = true;
+            }
+        }
+        drop(live);
+        if changed { app.tick_edit_only(); }
     }
 }
 
 pub(crate) fn invalidated(drag: &RectDrag, state: &EditorState, app: &mut App, viewport: Option<UiRect>) -> bool {
-    matches!(drag, RectDrag::Ui { .. }) && current_access(drag, state, app, viewport).is_none()
+    match *drag {
+        RectDrag::Ui { .. } => current_access(drag, state, app, viewport).is_none(),
+        RectDrag::Sprite { entity, preview, handle, .. } => {
+            !state.rect_tool || !state.show_gizmos || !state.scene_is_2d || state.is_playing
+                || state.tools.frame_dbg.frozen(0) || state.selected != Some(entity) || !state.scene_pickable(entity)
+                || !EditorState::is_entity_active(app, entity) || app.world.get::<me_scene::TransientSceneEntity>(entity).is_some()
+                || !app.world.get::<SpriteRenderer>(entity).is_some_and(|sprite| sprite.enabled)
+                || app.world.get::<LocalTransform>(entity) != Some(&preview)
+                || handle == RectHandle::Move && crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, entity, "transform.translation")
+        }
+    }
 }
 
 pub(crate) fn update(drag: &mut RectDrag, cursor: [f32; 2], shift: bool, snap: bool, state: &EditorState, app: &mut App, viewport: Option<UiRect>) -> bool {
     let current = current_access(drag, state, app, viewport);
-    if matches!(drag, RectDrag::Ui { .. }) && current.is_none() {
+    if match drag {
+        RectDrag::Ui { .. } => current.is_none(),
+        RectDrag::Sprite { .. } => invalidated(drag, state, app, viewport),
+    } {
         cancel(drag, app);
         return false;
     }
@@ -328,7 +361,7 @@ fn update_preview(drag: &mut RectDrag, cursor: [f32; 2], shift: bool, snap: bool
                 *preview = next;
             }
         }
-        RectDrag::Sprite { entity, mut initial, size, units, start, handle } => {
+        RectDrag::Sprite { entity, mut initial, ref mut preview, size, units, start, handle } => {
             let delta = (cursor - start) * Vec2::new(units, -units);
             let transform = app.world.get::<ParentEntity>(entity).and_then(|p| app.world.get::<WorldTransform>(p.0)).map(|t| t.to_mat4().inverse());
             let local_delta = transform.map_or(delta.extend(0.0), |matrix| matrix.transform_vector3(delta.extend(0.0)));
@@ -347,7 +380,11 @@ fn update_preview(drag: &mut RectDrag, cursor: [f32; 2], shift: bool, snap: bool
                 }
                 RectHandle::Pivot | RectHandle::Recover(_) | RectHandle::Rotate => {}
             }
-            if let Some(mut live) = app.world.get_mut::<LocalTransform>(entity) { *live = initial; }
+            if !initial.translation_vec().is_finite() || !initial.scale_vec().is_finite() { return; }
+            if let Some(mut live) = app.world.get_mut::<LocalTransform>(entity) {
+                *live = initial;
+                *preview = initial;
+            }
             app.tick_edit_only();
         }
     }

@@ -102,6 +102,7 @@ impl EditorInputController {
         if crate::modal_windows::blocks_workspace(state) {
             state.input_actions.consume_owned_key(&input);
             self.finish_gizmo_drag(state, app, false);
+            self.cancel_rect_drag(app);
             self.finish_transform_scrub(state, app, false);
             self.cancel_sprite_asset_drag(state);
             self.cancel_camera_fly();
@@ -118,7 +119,7 @@ impl EditorInputController {
             }
             return;
         }
-        if input.pressed && matches!(self.active_drag, Some(crate::controls::ActiveDrag::Gizmo(_) | crate::controls::ActiveDrag::ScrubTransform(_)))
+        if input.pressed && matches!(self.active_drag, Some(ActiveDrag::Gizmo(_) | ActiveDrag::ScrubTransform(_) | ActiveDrag::Rect(crate::rect_tool::RectDrag::Sprite { .. })))
             && let Some(key) = input.code
             && !matches!(key, KeyCode::ControlLeft | KeyCode::ControlRight | KeyCode::ShiftLeft | KeyCode::ShiftRight
                 | KeyCode::AltLeft | KeyCode::AltRight | KeyCode::SuperLeft | KeyCode::SuperRight)
@@ -126,6 +127,7 @@ impl EditorInputController {
             if input.repeat { return; }
             // Saving, duplicating and changing tools must see the committed scene.
             self.finish_gizmo_drag(state, app, false);
+            self.cancel_rect_drag(app);
             self.finish_transform_scrub(state, app, false);
             if key == KeyCode::Escape {
                 self.editor_shortcut_keys.insert(key);
@@ -134,6 +136,21 @@ impl EditorInputController {
         }
         if self.modifiers.is_empty() && let Some(code) = input.code
             && crate::menu_engine::navigation::key(state, app, code, input.pressed, input.repeat, renderer.as_deref_mut()) { return; }
+        if state.open_menu == OpenMenu::SceneContext && input.pressed && let Some(code) = input.code {
+            // Keep menu shortcuts scoped to the hit, even if Project had keyboard focus.
+            if input.repeat { return; }
+            let command = match code {
+                KeyCode::Delete if self.modifiers.is_empty() => "SceneCtx_DeleteHit",
+                KeyCode::KeyD if self.modifiers == winit::keyboard::ModifiersState::CONTROL => "SceneCtx_DuplicateHit",
+                KeyCode::Escape => { state.close_menus(); return; }
+                _ => return,
+            };
+            self.editor_shortcut_keys.insert(code);
+            crate::control_actions::handle_unity_command(command, state, app, renderer);
+            if state.open_menu == OpenMenu::SceneContext { state.close_menus(); }
+            else { state.clear_scene_context(); }
+            return;
+        }
         if crate::external_project_ui::key(input, self.modifiers, state, app) {
             state.input_actions.consume_owned_key(&input);
             return;
@@ -791,7 +808,7 @@ impl EditorInputController {
             state.close_menus();
             return true;
         }
-        if self.cancel_prefab_transform_drag(state, app) || self.cancel_bone_drag(state) { return true; }
+        if self.cancel_rect_drag(app) || self.cancel_bone_drag(state) { return true; }
         let softness = crate::inspector_canvas_control_actions::cancel_softness_draft(state);
         if crate::inspector_components::physics_3d::joint_tool::finish(state, app, false) || crate::physics_2d::joints_gizmo::finish(state, app, false) || self.cancel_one_way_drag(state, app) || self.cancel_canvas_field_drag(state, app) || softness { return true; }
         if crate::canvas_nav_actions::active_pick(state, &app.world).is_some() {

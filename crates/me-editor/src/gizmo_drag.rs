@@ -69,6 +69,7 @@ fn local_anchor(state: &EditorState, app: &App, e: me_ecs::Entity) -> Vec3 {
 }
 
 pub fn gizmo_origin_for(state: &EditorState, app: &App, e: me_ecs::Entity) -> Option<Vec3> {
+    if !state.scene_pickable(e) { return None; }
     let world = app.world.get::<WorldTransform>(e)?.to_mat4();
     let origin = world.transform_point3(local_anchor(state, app, e));
     origin.is_finite().then_some(origin)
@@ -228,7 +229,7 @@ pub fn apply_gizmo_drag(
     app: &mut App,
 ) {
     let e = drag.owner;
-    if state.selected != Some(e) { return; }
+    if state.selected != Some(e) || !state.scene_pickable(e) { return; }
     let ray = scene_ray(state, cursor, drag.vp_rect);
     let axis_dir = (drag.basis_rot * drag.axis.unit()).normalize_or_zero();
     let mut tr = drag.initial;
@@ -299,7 +300,7 @@ impl crate::controls::EditorInputController {
         self.active_drag = None;
         state.hovered_gizmo_axis = None;
         if !same_mode || initial == preview || app.world.get::<LocalTransform>(owner) != Some(&preview) { return; }
-        if commit && state.selected == Some(owner) {
+        if commit && state.selected == Some(owner) && state.scene_pickable(owner) {
             crate::controls_ctx::commit_transform_drag(state, app, initial, "gizmo_transform");
         } else if let Some(mut live) = app.world.get_mut::<LocalTransform>(owner) {
             *live = initial;
@@ -480,6 +481,26 @@ mod tests {
         controls.handle_cursor_moved(x, y, None, &mut state, &mut app);
         assert_vec(Vec3::from_array(app.world.get::<LocalTransform>(owner).unwrap().translation), Vec3::X, GizmoAxis::X);
         (app, state, controls, owner)
+    }
+
+    #[test]
+    fn scene_target_hidden_or_locked_gizmo_cannot_start_continue_or_commit() {
+        for hidden in [true, false] {
+            let (mut app, mut state, mut controls, owner) = begin_live_preview();
+            app.world.entity_mut(owner).insert(me_render::MeshRenderer::default());
+            if hidden { state.hidden_entities.insert(owner.to_bits()); }
+            else { state.locked_entities.insert(owner.to_bits()); }
+            let overlay = crate::viewport_scene::overlay_cfg(&app, &state);
+            assert!(overlay.gizmo_origin.is_none() && overlay.selection_model.is_none() && overlay.selection_aabb.is_none());
+            if hidden { controls.handle_cursor_moved(100.0, 122.0, None, &mut state, &mut app); }
+            controls.handle_mouse_button(winit::event::MouseButton::Left, winit::event::ElementState::Released,
+                &UiTree::new(), &mut state, &mut app, None);
+            assert_eq!(app.world.get::<LocalTransform>(owner), Some(&LocalTransform::IDENTITY));
+            assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), 0);
+            let start = point_on_handle(&mut state, GizmoAxis::X, Vec3::ZERO, Quat::IDENTITY);
+            let cursor = cursor_for(&state, start);
+            assert!(begin_gizmo_press(cursor, VIEWPORT, &mut state, &app).is_none());
+        }
     }
 
     #[test]
