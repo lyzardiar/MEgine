@@ -26,7 +26,8 @@ struct Source {
 }
 
 pub(crate) fn supports_inspector(path: &Path) -> bool {
-    super::material_previews::supports(path) || super::document_previews::supports(path)
+    supports_image(path) || me_asset::is_font_asset(path)
+        || super::material_previews::supports(path) || super::document_previews::supports(path)
 }
 
 pub(crate) fn attach_inspector(tree: &mut UiTree, parent: UiNodeId, path: &Path, size: f32) {

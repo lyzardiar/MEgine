@@ -47,6 +47,10 @@ pub(crate) fn selected_preview(state: &EditorState) -> Option<&Path> {
 }
 
 fn asset_kind(path: &Path) -> Option<&'static str> {
+    if crate::canvas_ops::image_asset(path) || path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("tga")) {
+        return Some("Texture");
+    }
+    if me_asset::is_font_asset(path) { return Some("Font"); }
     if crate::inspector_skinned_3d::is_model(path) {
         return Some("glTF model");
     }
@@ -65,6 +69,9 @@ pub(crate) fn disabled_reason(state: &EditorState) -> Option<&'static str> {
         return None;
     }
     if state.audio.deferred.is_some()
+        || state.pending_sprite_leave.is_some()
+        || state.sprite_import.as_ref().is_some_and(|draft| draft.dirty())
+        || state.font_import.dirty_under(&state.assets_root)
         || crate::state::input_actions_editor::inspector_selected(state)
         || crate::inspector_skin2d::swap::asset_selected(state)
         || crate::inspector_skin2d::selected(state)
@@ -231,11 +238,37 @@ mod tests {
     }
 
     #[test]
+    fn asset_inspector_lock_pins_texture_preview_and_never_hides_dirty_import_settings() {
+        let (_temp, mut state) = stage();
+        let mut app = App::new();
+        let texture = state.assets_root.join("Image.png");
+        image::RgbaImage::from_pixel(8, 6, image::Rgba([41, 113, 17, 255])).save(&texture).unwrap();
+        state.selected_asset = Some(texture.clone());
+        lock(&mut state, &mut app);
+        assert!(state.inspector_locked);
+        state.selected_asset = Some(state.assets_root.join("Other.png"));
+        let mut tree = UiTree::new();
+        build_inspector(&mut tree, &app, &state, 260.0, 440.0);
+        assert!(has(&tree, "LockedAssetInspector"));
+        assert!(!has(&tree, "SpriteImportApplyBtn"));
+        assert!(tree.iter().any(|(_, node)| matches!(&node.kind,
+            WidgetKind::ViewportSlot { title, .. } if Path::new(title) == texture)));
+        lock(&mut state, &mut app);
+        state.selected_asset = Some(texture);
+        state.numeric_draft = "217".into();
+        assert!(crate::sprite_importer::commit_field(&mut state, "ImportPpu"));
+        assert!(state.sprite_import.as_ref().unwrap().dirty());
+        lock(&mut state, &mut app);
+        assert!(!state.inspector_locked);
+        assert_eq!(state.sprite_import.as_ref().unwrap().settings.pixels_per_unit, 217.0);
+    }
+
+    #[test]
     fn asset_inspector_lock_rejects_specialized_editors_and_resets_for_new_project() {
         let (_temp, mut state) = stage();
         let mut app = App::new();
         state.selected = Some(app.world.spawn_empty().id());
-        for name in ["Clip.wav", "Image.png", "Data.inputactions.ron"] {
+        for name in ["Clip.wav", "Atlas.spriteatlas.ron", "Data.inputactions.ron"] {
             let path = state.assets_root.join(name);
             fs::write(&path, []).unwrap();
             state.selected_asset = Some(path.clone());
