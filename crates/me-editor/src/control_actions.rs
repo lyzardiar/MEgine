@@ -212,6 +212,7 @@ pub fn handle_unity_command(
         "Win_Console" | "StatusProblemsBtn" => {
             state.open_dock_panel("console", "Console", &["project", "profiler"]);
             state.focus_panel = FocusPanel::Console;
+            if name == "StatusProblemsBtn" { crate::console_panel::reveal_problem(state); }
         }
         "Win_FrameDebugger" => state.open_frame_debugger(),
         "Win_Profiler" => state.open_dock_panel("profiler", "Profiler", &["console", "project"]),

@@ -335,6 +335,8 @@ pub struct EditorState {
     pub console_collapse: bool,
     pub console_clear_on_play: bool,
     pub console_error_pause: bool,
+    // log() has no App. Complete world-side cancellation at the diagnostics boundary.
+    pub(crate) console_pause_pending: bool,
     pub console_selected: Option<usize>,
     pub console_logs: VecDeque<ConsoleEntry>,
     pub frame_ms_history: VecDeque<f32>,
@@ -375,6 +377,17 @@ impl EditorState {
     pub(crate) fn set_play_paused(&mut self, paused: bool) {
         self.is_paused = paused;
         self.particle_pause_2d.set(paused);
+        if !paused { self.console_pause_pending = false; }
+    }
+
+    pub(crate) fn pause_for_console_error(&mut self) {
+        if !self.is_playing || !self.console_error_pause { return; }
+        // Closing a frame capture must not undo an error pause.
+        self.frame_debug_pause_override();
+        self.set_play_paused(true);
+        self.play_clock = None;
+        self.release_game_input();
+        self.console_pause_pending = true;
     }
 
     pub(crate) fn for_project(root: PathBuf, assets_root: PathBuf) -> Self {
@@ -639,6 +652,7 @@ impl EditorState {
             console_collapse: false,
             console_clear_on_play: false,
             console_error_pause: false,
+            console_pause_pending: false,
             console_selected: None,
             console_logs: VecDeque::with_capacity(256),
             frame_ms_history: VecDeque::with_capacity(64),
@@ -814,9 +828,7 @@ impl EditorState {
         let secs = t.as_secs();
         let time = format!("{:02}:{:02}:{:02}.{:03}", secs / 3600, (secs / 60) % 60, secs % 60, t.subsec_millis());
         self.console_logs.push_back(ConsoleEntry { time, level, message, origin });
-        if auto_pause && level == "ERR" && self.is_playing && self.console_error_pause {
-            self.set_play_paused(true);
-        }
+        if auto_pause && level == "ERR" { self.pause_for_console_error(); }
     }
 
     pub fn register_click(&mut self, id: &str) -> bool {

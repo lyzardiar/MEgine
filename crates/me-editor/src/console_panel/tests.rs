@@ -129,6 +129,42 @@ fn collapsed_stack_keeps_source_identity_and_mapped_location() {
 }
 
 #[test]
+fn status_counts_reveal_latest_error_or_warning_without_resetting_compatible_filters() {
+    let mut state = console();
+    let mut app = crate::build_editor_app(true);
+    state.console_page_rows.set(1);
+    state.console_collapse = true;
+    state.console_show_err = false;
+    state.console_show_info = false;
+    state.console_search = "hidden".into();
+    state.log("ERR", "Denied");
+    state.log("WARN", "warning");
+    state.log("ERR", "Denied");
+    state.log("WARN", "newer warning");
+    assert!(crate::control_actions::handle_unity_command("Win_Console", &mut state, &mut app, None));
+    assert!(!state.console_show_err && state.console_search == "hidden");
+    assert!(crate::control_actions::handle_unity_command("StatusProblemsBtn", &mut state, &mut app, None));
+    assert!(state.console_show_err && !state.console_show_info && state.console_search.is_empty());
+    assert_eq!(state.console_selected, Some(2));
+    assert_eq!(detail_entry(&state).unwrap().message, "Denied");
+    assert_eq!(display_rows(&state)[0].count, 2);
+    assert_eq!(state.console_scroll, 2.0);
+
+    state.clear_console();
+    state.log("WARN", "first");
+    state.log("WARN", "last warning");
+    state.console_search = "LAST".into();
+    state.console_show_warn = false;
+    paused(&mut state);
+    script_debug_ui::paused_click(&mut state, "StatusProblemsBtn", false);
+    assert_eq!(state.console_selected, Some(1));
+    assert_eq!(state.console_search, "LAST");
+    assert!(state.console_show_warn && !state.console_show_info);
+    assert_eq!(detail_entry(&state).unwrap().message, "last warning");
+    assert!(state.script_debug.action.is_none());
+}
+
+#[test]
 fn filtered_navigation_and_scroll_stay_inside_rendered_page() {
     let mut state = console();
     for i in 0..24 {

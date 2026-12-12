@@ -69,6 +69,25 @@ fn display_rows(state: &EditorState) -> Vec<DisplayRow<'_>> {
     rows
 }
 
+/// Status counts include hidden records. Reveal the most recent error, falling
+/// back to a warning. Keep every filter that can still show this record.
+pub(crate) fn reveal_problem(state: &mut EditorState) {
+    let Some(index) = state.console_logs.iter().rposition(|entry| entry.level == "ERR")
+        .or_else(|| state.console_logs.iter().rposition(|entry| entry.level == "WARN")) else { return };
+    if state.console_logs[index].level == "ERR" { state.console_show_err = true; }
+    else { state.console_show_warn = true; }
+    if state.focused_input == FocusedInput::ConsoleSearch {
+        state.focused_input = FocusedInput::None;
+        state.ime_preedit.clear();
+    }
+    // Collapse retains the selected occurrence, including its timestamp.
+    state.console_selected = Some(index);
+    if !state.console_search.is_empty() && !display_rows(state).iter().any(|row| row.selected) {
+        state.console_search.clear();
+    }
+    reveal_record(state, Some(index));
+}
+
 pub(crate) fn reveal_record(state: &mut EditorState, index: Option<usize>) {
     state.console_selected = index;
     state.script_ui.console_detail_scroll = 0;

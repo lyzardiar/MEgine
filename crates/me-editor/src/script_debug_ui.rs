@@ -255,6 +255,7 @@ pub(crate) fn paused_click(state: &mut EditorState, name: &str, alt: bool) {
         state.focused_input = FocusedInput::None;
         state.open_dock_panel("console", "Console", &["project", "profiler"]);
         state.focus_panel = FocusPanel::Console;
+        if name == "StatusProblemsBtn" { crate::console_panel::reveal_problem(state); }
     } else if !name.starts_with("OpenMenu::") {
         state.close_menus();
         state.status_message = LOCKED.into();

@@ -244,6 +244,16 @@ pub(crate) struct AdditiveProbeReadsScriptLogs;
 
 /// Call after session start and each tick, after staged callback writes have settled.
 pub(crate) fn consume_diagnostics(state: &mut EditorState, app: &mut App) {
+    drain_diagnostics(state, app, true);
+    // The VM borrow is over. Cancel queued input and update the runtime even if
+    // no script host produced logs (ordinary editor errors use the same path).
+    if std::mem::take(&mut state.console_pause_pending) && state.is_playing && state.is_paused {
+        state.flush_game_pointer(app);
+        crate::state::audio::lifecycle(app, crate::state::audio::Lifecycle::Pause(true));
+    }
+}
+
+fn drain_diagnostics(state: &mut EditorState, app: &mut App, allow_pause: bool) {
     if app.world.contains_resource::<AdditiveProbeReadsScriptLogs>() { return; }
     state.script_ui.reload = if state.is_playing { me_script::script_reload_status(&app.world) } else { Vec::new() };
     let pending = std::mem::take(&mut state.script_ui.schema.get_mut().pending);
@@ -267,12 +277,12 @@ pub(crate) fn consume_diagnostics(state: &mut EditorState, app: &mut App) {
             if state.script_ui.fault_logs.contains_key(&key) { continue; }
             state.script_ui.fault_logs.insert(key, log.clone());
         }
-        push_log(state, log, false);
+        // Explicit script error logs carry no fault. Exceptions follow the host
+        // request so rejected reloads and non-pausing lifecycle faults stay passive.
+        let explicit_log = log.fault_kind.is_none();
+        push_log(state, log, allow_pause && explicit_log);
     }
-    if state.is_playing && state.console_error_pause && pause {
-        state.is_paused = true;
-        state.release_game_input();
-    }
+    if allow_pause && pause { state.pause_for_console_error(); }
 }
 
 pub(crate) fn push_log(state: &mut EditorState, log: ScriptLog, auto_pause: bool) {
@@ -282,7 +292,7 @@ pub(crate) fn push_log(state: &mut EditorState, log: ScriptLog, auto_pause: bool
 
 /// Drain teardown logs and clear transient Inspector state before restoring the edit snapshot.
 pub(crate) fn end_session(state: &mut EditorState, app: &mut App) {
-    consume_diagnostics(state, app);
+    drain_diagnostics(state, app, false);
     state.script_ui.fault_logs.clear();
     state.script_ui.reload.clear();
     state.script_ui.preview = None;

@@ -52,6 +52,80 @@ fn scene(fixture: &Fixture, app: &mut App) -> (EditorState, Entity) {
 fn rect(tree: &UiTree, name: &str) -> UiRect { find_rect(tree, name).unwrap_or_else(|| panic!("Missing node {name}")) }
 
 #[test]
+fn error_pause_releases_game_edges_and_freezes_particles_for_logs_and_exceptions() {
+    use crate::game_input::GameInputState;
+    use me_platform::KeyCode;
+    use me_vfx::{ParticlePause2D, ParticleSystem2D, get_particle_state_2d};
+
+    let fixture = Fixture::new();
+    let path = "assets/ErrorPause.mjs";
+    std::fs::write(fixture.0.join(path), r#"export default {
+        onUpdate(ctx) {
+            if (!this.logged) {
+                this.logged = true;
+                ctx.log.error("reported by script");
+            } else {
+                throw Error("thrown by script");
+            }
+        }
+    };"#).unwrap();
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::for_project(fixture.0.clone(), fixture.0.join("assets"));
+    let emitter = app.world.spawn((me_ecs::LocalTransform::IDENTITY, me_ecs::WorldTransform::IDENTITY,
+        me_scene::SceneName("Error pause".into()), ParticleSystem2D::default(),
+        ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 1, script_path: path.into(), ..Default::default() }], 2))).id();
+    state.enter_play_mode(&mut app);
+    assert!(state.is_playing && !state.is_paused);
+    state.log("ERR", "pause disabled");
+    assert!(!state.is_paused);
+    state.console_error_pause = true;
+    state.console_search = "does not match".into();
+    state.console_show_err = false;
+    state.log("WARN", "not an error");
+    assert!(!state.is_paused);
+    let dt = app.world.resource::<me_app::Time>().fixed_dt;
+    for message in ["reported by script", "thrown by script", "editor error"] {
+        state.focus_panel = FocusPanel::Game;
+        state.game_input.captured = true;
+        state.game_input.platform.set_key(KeyCode::W, true);
+        state.game_input.key_presses.push(KeyCode::W);
+        state.game_input.canvas_tab_shift = Some(true);
+        app.world.resource_mut::<GameInputState>().0.set_key(KeyCode::W, true);
+        state.play_clock = Some(std::time::Instant::now());
+        if message == "editor error" { state.log("ERR", message); }
+        else { app.tick(dt); }
+        super::script_ui::consume_diagnostics(&mut state, &mut app);
+        assert!(state.console_logs.iter().any(|entry| entry.level == "ERR" && entry.message.contains(message)), "{message}");
+        assert!(state.is_paused && state.play_clock.is_none() && !state.game_input.captured, "{message}");
+        assert!(state.game_input.key_presses.is_empty() && state.game_input.canvas_tab_shift.is_none());
+        assert!(!state.game_input.platform.is_key_just_pressed(KeyCode::W));
+        assert!(!app.world.resource::<GameInputState>().0.is_key_down(KeyCode::W));
+        assert!(state.game_input.pointer.is_empty() && state.game_input.frozen);
+        assert!(get_particle_state_2d(&app.world, emitter).unwrap().is_paused);
+        assert!(!state.console_show_err && state.console_search == "does not match");
+        state.toggle_audio_pause(&mut app);
+        assert!(!state.is_paused && !state.game_input.captured);
+        assert!(get_particle_state_2d(&app.world, emitter).unwrap().is_playing);
+        super::script_ui::consume_diagnostics(&mut state, &mut app);
+        assert!(!state.is_paused);
+    }
+    state.arm_frame_debugger();
+    state.log("ERR", "while the debugger owns the pause");
+    state.close_frame_debugger(None);
+    assert!(state.is_paused && state.console_pause_pending);
+    state.exit_play_mode(&mut app);
+    assert!(!state.is_paused && !state.is_playing && !state.console_pause_pending);
+    assert!(!app.world.contains_resource::<ParticlePause2D>());
+    state.log("ERR", "outside Play");
+    assert!(!state.is_paused);
+    state.console_clear_on_play = true;
+    state.enter_play_mode(&mut app);
+    assert!(state.is_playing && !state.is_paused && state.console_error_pause);
+    assert!(!state.console_logs.iter().any(|entry| entry.message == "outside Play"));
+    state.exit_play_mode(&mut app);
+}
+
+#[test]
 fn hot_reload_feedback_tracks_active_generation_mapped_failure_and_retry() {
     use me_script::{ScriptReloadGate, ScriptReloadStage, ScriptReloadState, ScriptSessionOptions};
     use super::{script_input, script_ui};
@@ -85,6 +159,7 @@ fn hot_reload_feedback_tracks_active_generation_mapped_failure_and_retry() {
     assert_eq!(script_ui::reload_label(receipt), "Applied · Generation 1");
     assert_eq!(script_ui::reload_slots(&app, receipt), format!("Reload owner ({entity}) · Behaviour.ts #1 · Gen 1 · Active"));
 
+    state.console_error_pause = true;
     write("export default {\n  onStart() {\n    throw Error('candidate rejected');\n  }\n};");
     let rejected_count = |state: &EditorState| state.console_logs.iter().filter(|entry| entry.message.contains("Rejected · onStart")).count();
     for _ in 0..2 {
@@ -92,6 +167,7 @@ fn hot_reload_feedback_tracks_active_generation_mapped_failure_and_retry() {
         app.tick_fixed_once();
         script_ui::consume_diagnostics(&mut state, &mut app);
         assert_eq!(rejected_count(&state), 1);
+        assert!(!state.is_paused, "candidate rejection must not pause the active script");
     }
     assert!(!state.script_ui.fault_logs.contains_key(&(entity, 1)));
     let log = state.console_logs.iter().find(|entry| entry.message.contains("Rejected · onStart")).unwrap();
