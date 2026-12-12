@@ -1,3 +1,4 @@
+#[cfg(not(target_arch = "wasm32"))]
 use rquickjs::{Ctx, Error, Exception, IntoJs, Value};
 
 /// Authored values on an attached SortingGroup.
@@ -17,9 +18,13 @@ pub enum SortingGroupWrite {
     SortAtRoot(bool),
 }
 
+// The shared state and commands above are also used by the browser host.
+// Only the native dispatcher converts them to and from QuickJS values.
+#[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Copy)]
 pub(crate) enum SortingGroupField { Enabled, Layer, Order, SortAtRoot }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl SortingGroupField {
     pub fn getter(op: &str) -> Option<Self> {
         match op {
