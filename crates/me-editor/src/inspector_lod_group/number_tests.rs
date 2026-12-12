@@ -203,7 +203,16 @@ fn lod_component_header_reset_remove_and_history_release_preview_and_retain_chil
     e.click(MENU);
     assert_eq!(e.state.open_menu, crate::state::OpenMenu::CanvasPicker);
     assert_eq!(e.state.canvas_picker.as_deref(), Some(MENU));
-    assert_eq!(crate::inspector_2d_actions::picker_entries(&e.state, &e.app).len(), 2);
+    use crate::menu_engine::MenuEntry;
+    let entries = crate::inspector_2d_actions::picker_entries(&e.state, &e.app);
+    assert!(matches!(entries.as_slice(), [
+        MenuEntry::Item { id: reset, enabled: true, .. },
+        MenuEntry::Item { id: remove, enabled: true, .. },
+        MenuEntry::Separator,
+        MenuEntry::Item { id: expand, .. },
+        MenuEntry::Item { id: collapse, .. },
+    ] if reset == context::RESET && remove == context::REMOVE
+        && expand == "CompCtx_ExpandAll" && collapse == "CompCtx_CollapseAll"));
     e.command(context::RESET);
     assert_eq!(e.group(), &LodGroup::default());
     assert_eq!(e.state.lod_scene_preview(e.owner), LodScenePreviewMode::Auto);

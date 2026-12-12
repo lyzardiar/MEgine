@@ -143,6 +143,11 @@ fn fallback(scene: &mut SceneProbe<'_>) -> Result {
 
     scene.probe.select(SOURCE)?;
     scene.camera(LOCAL, DISTANCE);
+    // Narrow Inspector scrolling can require additional UI frames before this point.
+    // Revealing the status below must reuse the last failed publication. The very
+    // next Edit publication must recover the group and retire both fallback owners.
+    let failed_publication = crate::composite_scene::frame(&scene.probe.editor.app, &scene.probe.editor.state)
+        .ok_or("missing fallback publication before recovery")?.composite_publication();
     reveal_source(scene)?;
     scene.retire(SOURCE)?;
     scene.retire(CURVE)?;
@@ -152,9 +157,9 @@ fn fallback(scene: &mut SceneProbe<'_>) -> Result {
     let publication = recovered["publication"].as_u64().unwrap();
     let retired = recovered["retired_handles"].as_array().unwrap();
     let first = retired.iter().map(|row| row["owner_stable_id"].as_u64()).eq([Some(SOURCE), Some(CURVE)])
-        && retired.iter().all(|row| row["previous_publication"].as_u64() == publication.checked_sub(1));
-    require(first && publication == 67 && before_failure == 2 && recovered["generation"] == 3,
-        || format!("expected recovery from publication 66 to 67 and generation 2 to 3, got publication {publication} and generation {}", recovered["generation"]))?;
+        && retired.iter().all(|row| row["previous_publication"].as_u64() == Some(failed_publication));
+    require(first && failed_publication.checked_add(1) == Some(publication) && before_failure == 2 && recovered["generation"] == 3,
+        || format!("expected both fallback owners to retire on the first publication after {failed_publication} and generation 2 to 3, got publication {publication}, generation {} to {} and retired {retired:?}", before_failure, recovered["generation"]))?;
 
     scene.retire(GROUP)?;
     let group = scene.probe.entity(GROUP)?;

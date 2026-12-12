@@ -352,14 +352,15 @@ fn reject_input(editor: &mut Editor) -> Result<Value> {
     editor.add(OpenMenu::AddComponent)?;
     editor.seed(SEED);
     editor.state.scene_dirty = false;
-    for (name, error_row, expected) in [(FIELDS[0], "P2ConstantWorldRowError", "X: "), (FIELDS[3], "P2ConstantLocalRowError", "Y: "), (FIELDS[4], "P2ConstantTorqueRowError", "")] {
+    for (name, error_row, expected) in [(FIELDS[0], "P2ConstantWorldRowError", "X · "), (FIELDS[3], "P2ConstantLocalRowError", "Y · "), (FIELDS[4], "P2ConstantTorqueRowError", "")] {
         for text in ["", "invalid", "NaN", "inf", "-inf", "1e100"] {
             for exit in [KeyCode::Escape, KeyCode::Tab] {
                 editor.input(name, text)?;
                 editor.key(KeyCode::Enter);
                 require(editor.state.focused_input == FocusedInput::InspectorCanvas && editor.state.numeric_draft == text, "Invalid Enter did not retain the focused draft")?;
                 let tree = editor.tree(1400.0);
-                require(labels(&tree, error_row) == format!("{expected}Enter a finite number."), "Field error is not visible")?;
+                let actual = labels(&tree, error_row);
+                require(actual == format!("{expected}Enter a finite number."), &format!("{error_row} for {text:?} showed {actual:?}"))?;
                 let before = find_rect(&tree, name).ok_or(name)?;
                 let err = find_rect(&tree, &format!("{error_row}::0")).ok_or(error_row)?;
                 require(err.y >= before.y + before.height && err.x + err.width <= editor.width, "Field error overlaps a control")?;

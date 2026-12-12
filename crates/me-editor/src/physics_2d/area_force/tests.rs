@@ -237,14 +237,21 @@ fn af04_menu_transactions_validation_and_read_only() {
         editor.click("MenuSub_comp-physics-2d");
         assert!(find_rect(&editor.tree(), ADD).is_none());
         assert!(matches!(menu_entry(&editor.state, &editor.app, Some(editor.entity)), MenuEntry::Item { enabled: false, shortcut, .. } if shortcut == "Already added"));
+        // Escape backs out one level of a cascading menu at a time.
         editor.tap(KeyCode::Escape);
+        assert_eq!(editor.state.open_menu, if menu == ADD_COMPONENT { OpenMenu::AddComponent } else { OpenMenu::Component });
+        assert!(editor.state.submenu_id.is_none());
+        editor.tap(KeyCode::Escape);
+        assert_eq!(editor.state.open_menu, OpenMenu::None);
         if menu == "Menu_Component" { assert!(editor.state.undo(&mut editor.app).is_some()); }
     }
 
     focus(&mut editor.state, FOLD);
     editor.tree();
-    editor.tap(KeyCode::Tab); // Enabled
-    editor.tap(KeyCode::Tab); // Direction
+    editor.tap(KeyCode::Tab);
+    editor.focused(ENABLE);
+    editor.tap(KeyCode::Tab);
+    editor.focused(DIRECTION);
     for invalid in ["NaN", "Infinity", "abc"] {
         editor.key(KeyCode::KeyA, ModifiersState::CONTROL);
         editor.type_value(invalid);
