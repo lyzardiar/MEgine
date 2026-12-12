@@ -21,10 +21,14 @@ impl Navigation {
     }
 
     pub(super) fn publish(&self, menu: OpenMenu, entries: Vec<MenuEntry>) {
-        // Text pickers and flat menus retain their own navigation. Move an existing
-        // cascade into the snapshot so multiple key events can precede the next frame.
-        *self.rendered.borrow_mut() = entries.iter().any(|entry| matches!(entry, MenuEntry::Submenu { .. }))
-            .then_some((menu, entries));
+        // Flat component menus have no separate keyboard handler. Use the same
+        // snapshot as cascades without taking keys from independent text pickers.
+        let navigable = entries.iter().any(|entry| match entry {
+            MenuEntry::Submenu { .. } => true,
+            MenuEntry::Item { id, .. } => crate::inspector_actions::folds::is_command(id),
+            _ => false,
+        });
+        *self.rendered.borrow_mut() = navigable.then_some((menu, entries));
     }
 }
 

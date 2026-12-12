@@ -109,7 +109,13 @@ fn inspector_allfolds_context_mouse_and_keyboard_cover_offscreen_component_roots
         &mut app,
     );
     layout(&state, &mut app);
-    state.menu_navigation.focus = Some(EXPAND.into());
+    for (key, expected) in [(KeyCode::End, COLLAPSE), (KeyCode::ArrowUp, EXPAND)] {
+        input.route_key(
+            EditorKeyInput { code: Some(key), pressed: true, repeat: false, text: None },
+            &mut state, &mut app, None,
+        );
+        assert_eq!(state.menu_navigation.focus.as_deref(), Some(expected));
+    }
     input.route_key(
         EditorKeyInput {
             code: Some(KeyCode::Enter),
@@ -122,7 +128,9 @@ fn inspector_allfolds_context_mouse_and_keyboard_cover_offscreen_component_roots
         None,
     );
     let expanded = layout(&state, &mut app);
-    assert!(bodies.iter().all(|id| shows(&expanded, id)));
+    for id in bodies {
+        assert!(shows(&expanded, id), "missing {id} after expanding by keyboard");
+    }
     assert!(!state.fold_mesh && !state.fold_mesh_filter);
     assert!(state.audio.mixer_open);
     assert!(state.canvas_fields_folded.contains("Fold_RectAnchors"));
