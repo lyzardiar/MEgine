@@ -34,6 +34,7 @@ pub(crate) struct CanvasPreview {
     views: HashMap<u32, Vec<OrderedQuad>>,
     textures: HashMap<(Option<AssetGuid>, u32), HashMap<String, SpriteCacheEntry>>,
     scene_runtime: CanvasRuntime,
+    scene_glyphs: SceneGlyphs,
     ghost_scene_runtime: CanvasRuntime,
     scene_without_camera_runtime: CanvasRuntime,
     overlay_scene_runtime: CanvasRuntime,
@@ -63,6 +64,49 @@ pub(crate) struct CanvasPreview {
 }
 
 mod normal_orbit;
+
+#[derive(Default)]
+struct SceneGlyphs {
+    atlas: Option<GlyphAtlas>,
+    publication: Option<(u64, usize)>,
+    saturated: bool,
+}
+
+impl SceneGlyphs {
+    fn enabled() -> bool {
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ENABLED.get_or_init(|| std::env::var_os("MENGINE_SCENE_TEXT_RASTER").is_none_or(|value| value != "0"))
+    }
+
+    fn bind(&mut self, frame: &me_ui_bridge::CanvasFrame, gpu: &GpuDevice, wanted: Option<bool>) {
+        let Some(dense) = wanted else {
+            self.release(frame);
+            self.publication = None;
+            self.saturated = false;
+            return;
+        };
+        let publication = frame.font_publication_identity();
+        if self.publication != Some(publication) {
+            self.release(frame);
+            self.publication = Some(publication);
+            self.saturated = false;
+        }
+        if self.saturated || (!dense && self.atlas.is_none()) { return; }
+        let atlas = self.atlas.get_or_insert_with(|| GlyphAtlas::new(gpu, 2048));
+        frame.with_layout_text(|text| text.set_scene_canvas_atlas(Some(atlas)));
+    }
+
+    fn release(&mut self, frame: &me_ui_bridge::CanvasFrame) {
+        if self.atlas.take().is_some() { frame.with_layout_text(|text| text.set_scene_canvas_atlas(None)); }
+    }
+
+    fn fallback(&mut self, frame: &me_ui_bridge::CanvasFrame) {
+        // Replay the unfinished paint with the original atlas. Avoid repeatedly
+        // allocating a full auxiliary atlas while the same publication is visible.
+        self.release(frame);
+        self.saturated = true;
+    }
+}
 
 use normal_orbit::NormalPreview as ImporterNormalPreview;
 
@@ -174,6 +218,8 @@ impl CanvasPreview {
         self.resolved_sprite(reference).map(|sprite| sprite.texture.filter).ok_or("Editor Canvas draw binding is unavailable".into())
     }
 
+    pub(crate) fn scene_glyph_atlas(&self) -> Option<&GlyphAtlas> { self.scene_glyphs.atlas.as_ref() }
+
     pub(crate) fn scene_frame(&self) -> &me_ui_bridge::CanvasFrame { self.scene_runtime.frame() }
 
     pub(crate) fn primitives(&self, view_id: u32) -> &[OrderedPrimitive] {
@@ -278,6 +324,12 @@ impl CanvasPreview {
 
     pub(crate) fn prepare(&mut self, app: &mut App, state: &mut EditorState, paint: &PaintOutput, scenes: [Option<&mut crate::ViewportSceneSlot>; 2], mut resources: CanvasResources<'_>, authoring_masks: Vec<SpriteReference>, playing_particles_3d: ParticleDrawFrame3D) {
         crate::localization_preview::sync(state, &mut app.world);
+        if self.scene_glyphs.publication.is_some()
+            && (!state.scene_is_2d || !paint.viewports.iter().any(|slot| slot.view_id == 0)
+                || scenes[0].as_ref().is_none_or(|scene| scene.is_none()))
+        {
+            self.scene_glyphs.bind(self.scene_runtime.frame(), resources.gpu, None);
+        }
         crate::sprite_atlas_ui::poll_pack(state);
         self.sync_mask_assets(app, state, resources.renderer);
         for quads in self.views.values_mut() { quads.clear(); }
@@ -421,19 +473,37 @@ impl CanvasPreview {
                     app.world.resource_scope(|world, mut runtime: me_ecs::Mut<CanvasRuntime>| { runtime.layout_frame(world, authoring); });
                 }
                 self.scene_runtime.layout_frame_with_text(&mut app.world, authoring, &mut *resources.text);
+                let wants_scene_atlas = (state.scene_is_2d && SceneGlyphs::enabled())
+                    .then(|| self.scene_runtime.scene_text_atlas_requirement(&app.world)).flatten();
+                self.scene_glyphs.bind(self.scene_runtime.frame(), resources.gpu, wants_scene_atlas);
                 for issue in self.scene_runtime.take_diagnostics().into_iter().filter(|issue| issue.reason.is_image_mask()) {
                     state.log_canvas_diagnostic(issue);
                 }
                 state.log_content_fit_diagnostics(self.scene_runtime.take_content_fit_diagnostics());
                 crate::inspector_image_fill::gradient::with_scene_preview(state, &mut app.world, |world| {
                     if !show_camera_planes {
-                        let mut image_ghosts = Vec::new();
-                        if state.scene_is_2d && !state.scene_mask_clip {
-                            self.ghost_scene_runtime.prepare_visual_subpass(self.scene_runtime.frame());
-                            crate::canvas_clip_ghost::append(self.scene_runtime.frame(), &mut self.ghost_scene_runtime, world, &mut resources, resolve, primitives, &mut image_ghosts);
+                        let mut append = |resources: &mut CanvasResources<'_>, primitives: &mut Vec<OrderedPrimitive>| {
+                            let mut image_ghosts = Vec::new();
+                            if state.scene_is_2d && !state.scene_mask_clip {
+                                self.ghost_scene_runtime.prepare_visual_subpass(self.scene_runtime.frame());
+                                crate::canvas_clip_ghost::append(self.scene_runtime.frame(), &mut self.ghost_scene_runtime, world, resources, resolve, primitives, &mut image_ghosts);
+                            }
+                            self.scene_runtime.append_primitives(world, resources.gpu, resources.atlas, resources.text, resolve, primitives);
+                            primitives.extend(image_ghosts);
+                        };
+                        let scene_start = primitives.len();
+                        if let Some(atlas) = self.scene_glyphs.atlas.as_mut() {
+                            let mut preview = CanvasResources { gpu: resources.gpu, atlas: &mut *atlas,
+                                renderer: &mut *resources.renderer, text: &mut *resources.text };
+                            append(&mut preview, primitives);
+                            if atlas.allocation_failures() > 0 {
+                                primitives.truncate(scene_start);
+                                self.scene_glyphs.fallback(self.scene_runtime.frame());
+                                append(&mut resources, primitives);
+                            }
+                        } else {
+                            append(&mut resources, primitives);
                         }
-                        self.scene_runtime.append_primitives(world, resources.gpu, resources.atlas, resources.text, resolve, primitives);
-                        primitives.extend(image_ghosts);
                     } else {
                         // Build the World/Overlay stream separately so Camera falls between both bands.
                         let mut without_camera_planes = authoring;
@@ -854,4 +924,39 @@ fn sprite_live_preview_upload_key_uses_pixels_and_srgb_and_caches_errors() {
     preview.error = Some("upload failed".into());
     assert!(!preview.retry(&path, &original, preview.reimport_revision, false));
     assert!(preview.retry(&path, &original, state.asset_index_revision, false));
+}
+
+#[cfg(test)]
+mod scene_text_raster_tests {
+    use super::*;
+
+    #[test]
+    fn scene_glyph_raster_atlas_is_lazy_reused_released_and_suppresses_pressure() {
+        let Ok(gpu) = GpuDevice::new_headless(me_gpu::GpuDeviceConfig::default()) else { return; };
+        let runtime = CanvasRuntime::default();
+        let frame = runtime.frame();
+        let mut scene = SceneGlyphs::default();
+        scene.bind(frame, &gpu, Some(false));
+        assert!(scene.atlas.is_none());
+        scene.bind(frame, &gpu, Some(true));
+        let atlas = scene.atlas.as_ref().unwrap();
+        let stamp = atlas.cache_stamp();
+        assert_eq!([atlas.texture.width(), atlas.texture.height()], [2048, 2048]);
+        scene.bind(frame, &gpu, Some(false));
+        assert_eq!(scene.atlas.as_ref().unwrap().cache_stamp(), stamp);
+        // No room for padding around an atlas-sized glyph.
+        let atlas = scene.atlas.as_mut().unwrap();
+        assert!(atlas.allocate_and_upload(&gpu, 2048, 2048, &[]).is_none());
+        assert_eq!(atlas.allocation_failures(), 1);
+        scene.fallback(frame);
+        scene.bind(frame, &gpu, Some(true));
+        assert!(scene.atlas.is_none());
+
+        scene.bind(frame, &gpu, None);
+        assert!(scene.publication.is_none());
+        scene.bind(frame, &gpu, Some(true));
+        assert_ne!(scene.atlas.as_ref().unwrap().cache_stamp(), stamp);
+        scene.bind(frame, &gpu, None);
+        assert!(scene.atlas.is_none());
+    }
 }

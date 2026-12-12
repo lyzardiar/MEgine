@@ -24,6 +24,7 @@ pub struct GlyphAtlas {
     allocator: Option<BucketedAtlasAllocator>,
     cache_stamp: (u64, u64),
     uploads: u64,
+    allocation_failures: u64,
     pub texture: wgpu::Texture,
     pub view: wgpu::TextureView,
 }
@@ -52,6 +53,7 @@ impl GlyphAtlas {
             allocator: Some(BucketedAtlasAllocator::new(size2(size as i32, size as i32))),
             cache_stamp: (NEXT_ATLAS_ID.fetch_add(1, Ordering::Relaxed), 0),
             uploads: 0,
+            allocation_failures: 0,
             texture,
             view,
         }
@@ -60,7 +62,7 @@ impl GlyphAtlas {
     /// Freeze the current texels for replay with the same UVs. Frozen atlases reject uploads.
     pub fn read_handle(&self) -> Self {
         Self { width: self.width, height: self.height, allocator: None, cache_stamp: self.cache_stamp, uploads: self.uploads,
-            texture: self.texture.clone(), view: self.view.clone() }
+            allocation_failures: self.allocation_failures, texture: self.texture.clone(), view: self.view.clone() }
     }
 
     pub fn snapshot(&self, gpu: &GpuDevice) -> Self {
@@ -80,7 +82,7 @@ impl GlyphAtlas {
         // Flush existing glyph uploads ahead of the copy and order future live uploads after it.
         gpu.queue.submit(Some(encoder.finish()));
         let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        Self { width: self.width, height: self.height, allocator: None, uploads: 0, cache_stamp: (NEXT_ATLAS_ID.fetch_add(1, Ordering::Relaxed), 0), texture, view }
+        Self { width: self.width, height: self.height, allocator: None, uploads: 0, allocation_failures: 0, cache_stamp: (NEXT_ATLAS_ID.fetch_add(1, Ordering::Relaxed), 0), texture, view }
     }
 
     pub fn allocate_and_upload(
@@ -93,7 +95,10 @@ impl GlyphAtlas {
         if w == 0 || h == 0 {
             return None;
         }
-        let alloc = self.allocator.as_mut()?.allocate(size2((w + 2) as i32, (h + 2) as i32))?;
+        let Some(alloc) = self.allocator.as_mut()?.allocate(size2((w + 2) as i32, (h + 2) as i32)) else {
+            self.allocation_failures += 1;
+            return None;
+        };
         let x = alloc.rectangle.min.x as u32 + 1;
         let y = alloc.rectangle.min.y as u32 + 1;
         gpu.queue.write_texture(
@@ -129,6 +134,9 @@ impl GlyphAtlas {
     }
 
     pub fn upload_count(&self) -> u64 { self.uploads }
+
+    /// Count rejected allocations in this mutable atlas lifetime.
+    pub fn allocation_failures(&self) -> u64 { self.allocation_failures }
 
     pub fn clear(&mut self) {
         if let Some(allocator) = &mut self.allocator {

@@ -481,7 +481,9 @@ impl EditorCompositor {
                 let target = me_render::FrameTarget { color: &rt.view, depth: Some(&rt.depth_view), size: [rt.width, rt.height], format: self.output_format };
                 let lod = lod_viewport::view_index(view_id).and_then(|index| lod_plans[index].as_ref());
                 let primitives = self.canvas.primitives(view_id);
-                let canvas = me_render::CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.canvas_atlas) };
+                let atlas = if view_id == 0 { self.canvas.scene_glyph_atlas().unwrap_or(&self.canvas_atlas) }
+                    else { &self.canvas_atlas };
+                let canvas = me_render::CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(atlas) };
                 let preview = if view_id == 0 { self.scene_lighting_preview } else { me_render::Lighting2DPreview::Enabled };
                 let mut sink = if view_id == profile_id { timing.take() } else { None };
                 let trace = self.lod_draws.is_some() && matches!(view_id, 0 | 2);

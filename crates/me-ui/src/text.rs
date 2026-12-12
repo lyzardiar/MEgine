@@ -135,6 +135,12 @@ pub struct CachedLayout {
     registered_fonts: bool,
 }
 
+struct SceneRasters {
+    atlas_id: u64,
+    registered: RasterCache,
+    legacy: RasterCache,
+}
+
 pub struct TextEngine {
     editor_font_system: FontSystem,
     legacy_canvas_font_system: FontSystem,
@@ -143,6 +149,7 @@ pub struct TextEngine {
     editor_raster: RasterCache,
     legacy_canvas_raster: RasterCache,
     canvas_raster: RasterCache,
+    scene_rasters: Option<Box<SceneRasters>>,
     layout_cache: LayoutCache,
     canvas_cache_hits: u64,
     canvas_shapes: u64,
@@ -198,6 +205,7 @@ impl TextEngine {
             editor_raster: RasterCache::new(),
             legacy_canvas_raster: RasterCache::new(),
             canvas_raster: RasterCache::new(),
+            scene_rasters: None,
             layout_cache: LayoutCache::default(),
             canvas_cache_hits: 0,
             canvas_shapes: 0,
@@ -421,7 +429,7 @@ impl TextEngine {
 
     /// Shape text (O(1) cached after first frame), upload missing glyphs, and emit `TextQuadInstance`s.
     pub fn emit_text(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, run: TextRun<'_>, out_quads: &mut Vec<TextQuadInstance>) {
-        self.emit_run(gpu, atlas, run, None, false, out_quads);
+        self.emit_run(gpu, atlas, run, None, false, 1.0, out_quads);
     }
 
     pub fn emit_canvas_text(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, run: TextRun<'_>, layout: CanvasTextLayout, out_quads: &mut Vec<TextQuadInstance>) {
@@ -444,7 +452,9 @@ impl TextEngine {
         self.supports_canvas_password_bullet(font, Default::default())
     }
 
-    fn emit_run(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, run: TextRun<'_>, style: Option<CanvasTextStyle<'_>>, edit: bool, out_quads: &mut Vec<TextQuadInstance>) {
+    fn emit_run(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, run: TextRun<'_>, style: Option<CanvasTextStyle<'_>>,
+        edit: bool, raster_scale: f32, out_quads: &mut Vec<TextQuadInstance>,
+    ) {
         let canvas = style.map(|style| style.layout);
         let rect = run.rect;
         let min_size = if canvas.is_some() { 1.0 } else { 4.0 };
@@ -460,7 +470,9 @@ impl TextEngine {
             }
         };
         if canvas.is_none() && self.emit_widget_line(gpu, atlas, run, &layout, out_quads) { return; }
-        self.emit_layout(gpu, atlas, run, canvas, &layout, out_quads, |_| run.color);
+        self.emit_layout_items(gpu, atlas, run, canvas, &layout, None, raster_scale, |item| {
+            if let CanvasRichTextItem::Glyph(quad) = item { out_quads.push(quad); }
+        }, |_| run.color);
     }
 
     fn emit_layout(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, run: TextRun<'_>, canvas: Option<CanvasTextLayout>, layout: &CachedLayout,
@@ -476,10 +488,13 @@ impl TextEngine {
         parsed: Option<&'a crate::ParsedRichText>, raster_scale: f32, mut emit: impl FnMut(CanvasRichTextItem<'a>), mut color: impl FnMut(Option<&RichTextGlyph>) -> [f32; 4],
     ) {
         let base_y = block_y(run, layout, canvas);
+        let scene = self.scene_rasters.as_mut().filter(|scene| canvas.is_some() && scene.atlas_id == atlas.cache_stamp().0);
         let (raster, fonts) = if layout.registered_fonts {
-            (&mut self.canvas_raster, &mut self.canvas_registry.system)
+            let raster = scene.map_or(&mut self.canvas_raster, |scene| &mut scene.registered);
+            (raster, &mut self.canvas_registry.system)
         } else if canvas.is_some() {
-            (&mut self.legacy_canvas_raster, &mut self.legacy_canvas_font_system)
+            let raster = scene.map_or(&mut self.legacy_canvas_raster, |scene| &mut scene.legacy);
+            (raster, &mut self.legacy_canvas_font_system)
         } else {
             (&mut self.editor_raster, &mut self.editor_font_system)
         };

@@ -199,7 +199,9 @@ impl EditorCompositor {
                 result.map(|session| super::frame_debugger_capture::from_view_session(session, &self.scene_renderer, hud))
             } else {
                 let primitives = self.canvas.primitives(target.id());
-                let canvas = CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(&self.canvas_atlas) };
+                let atlas = if target.id() == 0 { self.canvas.scene_glyph_atlas().unwrap_or(&self.canvas_atlas) }
+                    else { &self.canvas_atlas };
+                let canvas = CanvasDraw { primitives, glyph_atlas: (!primitives.is_empty()).then_some(atlas) };
                 let target = if target == Target::Game { FrameDebugTarget::GameView } else { FrameDebugTarget::SceneView };
                 if let Some(plan) = plan {
                     let preview = if target == FrameDebugTarget::SceneView { self.scene_lighting_preview } else { me_render::Lighting2DPreview::Enabled };

@@ -81,6 +81,7 @@ impl TextEngine {
         self.visible_canvas_cache.clear();
         self.legacy_canvas_raster = RasterCache::new();
         self.canvas_raster = RasterCache::new();
+        self.scene_rasters = None;
         atlas.reset(gpu);
         true
     }
@@ -178,7 +179,30 @@ impl TextEngine {
 
     #[allow(clippy::too_many_arguments)]
     pub fn emit_canvas_text_with_fonts(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, run: TextRun<'_>, style: CanvasTextStyle<'_>, edit: bool, out_quads: &mut Vec<TextQuadInstance>) {
-        self.emit_run(gpu, atlas, run, Some(style), edit, out_quads);
+        self.emit_run(gpu, atlas, run, Some(style), edit, 1.0, out_quads);
+    }
+
+    /// Keep the editor Scene atlas from invalidating Game's glyph cache.
+    pub fn set_scene_canvas_atlas(&mut self, atlas: Option<&GlyphAtlas>) {
+        let atlas_id = atlas.map(|atlas| atlas.cache_stamp().0);
+        if self.scene_rasters.as_ref().map(|scene| scene.atlas_id) == atlas_id { return; }
+        self.scene_rasters = atlas_id.map(|atlas_id| Box::new(super::SceneRasters {
+            atlas_id,
+            registered: RasterCache::new(),
+            legacy: RasterCache::new(),
+        }));
+    }
+
+    pub fn is_scene_canvas_atlas(&self, atlas: &GlyphAtlas) -> bool {
+        self.scene_rasters.as_ref().is_some_and(|scene| scene.atlas_id == atlas.cache_stamp().0)
+    }
+
+    /// Rasterize at the Scene target's density while retaining logical advances, wrapping and alignment.
+    pub fn emit_scene_canvas_text(&mut self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, run: TextRun<'_>, style: CanvasTextStyle<'_>,
+        edit: bool, raster_scale: f32, out_quads: &mut Vec<TextQuadInstance>,
+    ) {
+        debug_assert!(self.is_scene_canvas_atlas(atlas));
+        self.emit_run(gpu, atlas, run, Some(style), edit, raster_scale, out_quads);
     }
 
     pub fn layout_canvas_edit_text_with_fonts(&mut self, run: TextRun<'_>, style: CanvasTextStyle<'_>) -> TextEditLayout {
@@ -288,4 +312,51 @@ fn shape_registered(registry: &mut CanvasFontRegistry, host: &fontdb::Database, 
     let mut seen = HashSet::new();
     missing.retain(|ch| seen.insert(*ch));
     CachedLayout { metrics, preferred_width: None, runs, missing, registered_fonts: true }
+}
+
+#[cfg(test)]
+mod scene_text_raster_tests {
+    use super::*;
+
+    #[test]
+    fn scene_glyph_raster_keeps_game_atlas_and_logical_layout_stable() {
+        let Ok(gpu) = GpuDevice::new_headless(me_gpu::GpuDeviceConfig::default()) else { return; };
+        let mut game_atlas = GlyphAtlas::new(&gpu, 512);
+        let mut scene_atlas = GlyphAtlas::new(&gpu, 512);
+        let mut engine = TextEngine::new();
+        let style = CanvasTextStyle { layout: CanvasTextLayout { line_height_scale: 1.3, vertical: Default::default(), wrap: false, pixel_perfect: false }, fonts: CanvasFontQuery::default() };
+        let run = TextRun { text: "Enter text...", font_size: 18.0, font: FontKind::Sans, color: [1.0; 4],
+            rect: crate::UiRect { x: 0.25, y: 0.5, width: 120.0, height: 24.0 }, clip: [0.0, 0.0, 120.0, 24.0],
+            align: crate::TextAlign::Left, ellipsis: false };
+        let before = engine.shape_canvas_cached(run.text, run.font_size, run.font, style, Some(line_width(run)), false);
+        let mut game = Vec::new();
+        engine.emit_canvas_text_with_fonts(&gpu, &mut game_atlas, run, style, false, &mut game);
+        let uploads = game_atlas.upload_count();
+        assert!(uploads > 0 && !game.is_empty());
+
+        engine.set_scene_canvas_atlas(Some(&scene_atlas));
+        let mut scene = Vec::new();
+        engine.emit_scene_canvas_text(&gpu, &mut scene_atlas, run, style, false, 1.25, &mut scene);
+        assert_eq!(scene.len(), game.len());
+        assert!(scene.iter().zip(&game).any(|(a, b)| a.bounds != b.bounds));
+        let scene_uploads = scene_atlas.upload_count();
+        let after = engine.shape_canvas_cached(run.text, run.font_size, run.font, style, Some(line_width(run)), false);
+        assert!(Arc::ptr_eq(&before, &after));
+
+        let mut game_again = Vec::new();
+        engine.emit_canvas_text_with_fonts(&gpu, &mut game_atlas, run, style, false, &mut game_again);
+        assert_eq!(game_atlas.upload_count(), uploads);
+        for (a, b) in game_again.iter().zip(&game) {
+            assert_eq!(a.bounds, b.bounds);
+            assert_eq!(a.uv_rect, b.uv_rect);
+            assert_eq!(a.clip_rect, b.clip_rect);
+        }
+        assert_eq!(game_again.len(), game.len());
+        scene.clear();
+        engine.set_scene_canvas_atlas(Some(&scene_atlas));
+        engine.emit_scene_canvas_text(&gpu, &mut scene_atlas, run, style, false, 1.25, &mut scene);
+        assert_eq!(scene_atlas.upload_count(), scene_uploads);
+        engine.set_scene_canvas_atlas(None);
+        assert!(!engine.is_scene_canvas_atlas(&scene_atlas));
+    }
 }

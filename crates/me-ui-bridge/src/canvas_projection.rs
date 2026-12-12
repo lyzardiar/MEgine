@@ -6,6 +6,9 @@ use me_scene::UiCanvas;
 use me_ui::UiRect;
 use me_ui::rect_layout::{CanvasRect, CanvasViewport};
 
+#[cfg(test)]
+mod scene_text_tests;
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct ScreenMap {
     pub rect: UiRect,
@@ -77,6 +80,12 @@ impl CanvasProjection {
             plane_to_clip, visible: UiRect { x, y, width, height }, screen,
             target_size, world: Some((camera, plane)),
         })
+    }
+
+    pub(crate) fn scene_text_raster_scale(self, local_to_plane: Mat3) -> Option<f32> {
+        let (camera, _) = self.world?;
+        if self.screen.is_some() || camera.projection != CameraProjection::Orthographic { return None; }
+        quantized_scene_glyph_scale(self.plane_to_clip * mat4_from_2d(local_to_plane), self.target_size)
     }
 
     pub fn project(self, point: Vec2) -> Option<Vec2> {
@@ -167,6 +176,17 @@ pub fn overlay_plane(reference: CanvasViewport, logical: Vec2) -> Mat4 {
     let size = Vec2::new(reference.window_slot.width, reference.window_slot.height) * 0.01;
     let scale = size / logical;
     Mat4::from_scale_rotation_translation(Vec3::new(scale.x, scale.y, 1.0), me_base::Quat::IDENTITY, (-size * 0.5).extend(0.0))
+}
+
+fn quantized_scene_glyph_scale(local_to_clip: Mat4, target_size: Vec2) -> Option<f32> {
+    if !local_to_clip.is_finite() || local_to_clip.row(3) != Vec4::W { return None; }
+    let half = target_size * 0.5;
+    let x = local_to_clip.x_axis.truncate().truncate() * half;
+    let y = local_to_clip.y_axis.truncate().truncate() * half;
+    if !x.is_finite() || !y.is_finite() || x.x <= 0.0 || y.y <= 0.0
+        || x.y.abs() > x.x * 1e-5 || y.x.abs() > y.y * 1e-5 { return None; }
+    // Five fixed sizes per font and glyph. Ignore tiny differences when the viewport is resized.
+    Some((4.0 * x.x.max(y.y).clamp(1.0, 2.0)).round() * 0.25)
 }
 
 pub(crate) fn mat4_from_2d(transform: Mat3) -> Mat4 {

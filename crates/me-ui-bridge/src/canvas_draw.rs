@@ -439,7 +439,41 @@ impl CanvasRuntime {
     }
 }
 
+impl CanvasRuntime {
+    /// None when no eligible text is visible. Otherwise reports if any of it benefits from a denser atlas.
+    pub fn scene_text_atlas_requirement(&self, world: &World) -> Option<bool> {
+        let frame = self.frame();
+        let mut visible = false;
+        for node in &frame.nodes {
+            if node.clipped_out || node.effective_group.effective_alpha <= 0.0
+                || self.inputs.placeholder_opacity.get(&node.entity) == Some(&0.0) { continue; }
+            let Some(text) = world.get::<UiText>(node.entity) else { continue; };
+            if text.rich_text || text.inline_sprites_enabled { continue; }
+            let has_text = if frame.input_text_owners.contains_key(&node.entity) {
+                self.inputs.visuals.get(&node.entity).is_some_and(|visual| !visual.text.trim().is_empty())
+            } else { !crate::canvas_localization::effective_ui_text(world, node.entity).unwrap_or_default().trim().is_empty() };
+            let root = frame.roots[node.root_index];
+            if has_text && intersect_rect(node.target_rect, root.projection.visible).is_some()
+                && let Some(scale) = frame.scene_text_scale(node)
+            {
+                if scale > 1.0 { return Some(true); }
+                visible = true;
+            }
+        }
+        visible.then_some(false)
+    }
+}
+
 impl CanvasFrame {
+    pub fn font_publication_identity(&self) -> (u64, usize) { self.fonts.identity() }
+
+    fn scene_text_scale(&self, node: &CanvasNode) -> Option<f32> {
+        let view = self.view()?;
+        let root = self.roots[node.root_index];
+        if view.id != 0 || view.overlay_preview.is_none() || node.legacy || !root.is_projected_overlay() { return None; }
+        root.projection.scene_text_raster_scale(node.paint_to_plane)
+    }
+
     /// Paint the same text command in a host-owned projection (e.g. Scene guides).
     pub fn emit_command_text(&self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, command: &CanvasDrawCommand<'_>, glyphs: &mut Vec<TextQuadInstance>) {
         self.with_layout_text(|engine| self.emit_command_text_with_engine(gpu, atlas, engine, command, glyphs));
@@ -522,6 +556,11 @@ impl CanvasFrame {
             } else {
                 engine.emit_shaped_canvas_rich_text(gpu, atlas, run, style, &rich.layout.shaped, glyphs, color);
             }
+        } else if command.projected && engine.is_scene_canvas_atlas(atlas)
+            && let Some(scale) = self.node(command.entity).and_then(|node| self.scene_text_scale(node))
+            && scale > 1.0
+        {
+            engine.emit_scene_canvas_text(gpu, atlas, run, style, edit, scale, glyphs);
         } else { engine.emit_canvas_text_with_fonts(gpu, atlas, run, style, edit, glyphs); }
         for glyph in &mut glyphs[start..] { map_glyph_to_paint(glyph, layout, geometry); }
     }
