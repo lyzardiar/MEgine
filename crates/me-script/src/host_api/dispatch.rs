@@ -366,6 +366,14 @@ fn parse_write<'js>(ctx: &Ctx<'js>, op: &str, target: Option<Entity>, value: Val
     }
     let Some(target) = target else { return Ok(None); };
     let operation = match op {
+        "setSpotLight" => {
+            let light = Object::from_js(ctx, value)?;
+            let inner: f32 = light.get("innerAngleDeg")?;
+            let outer: f32 = light.get("outerAngleDeg")?;
+            let color = checked_vector::<3>(ctx, light.get("color")?, "non-finite spot light color", true)?;
+            if !inner.is_finite() || !outer.is_finite() { return Err(Exception::throw_range(ctx, "non-finite spot light angles")); }
+            StagedOp::Runtime(target, ScriptRuntimeCommand::SpotLight { inner, outer, color })
+        }
         "setPosition" => StagedOp::Position(target, finite_vector(ctx, value, "non-finite transform")?),
         "setTransform" => {
             let trs = Object::from_js(ctx, value)?;

@@ -511,7 +511,7 @@ impl CommittedTransaction {
         for op in &mut self.forward_ops {
             match op {
                 SceneOp::CreateSpriteIkTarget2D { host_bits, .. } => rebind_bits(host_bits),
-                SceneOp::Spawn { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SpawnPhysics3D { .. } | SceneOp::SpawnSpriteShape2D { .. }
+                SceneOp::Spawn { .. } | SceneOp::SpawnSpotLight { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SpawnPhysics3D { .. } | SceneOp::SpawnSpriteShape2D { .. }
                 | SceneOp::SetPhysicsSettings2D(_) | SceneOp::SetPhysicsSettings3D(_) => {}
                 SceneOp::SpawnGltfModel { parent, .. } | SceneOp::SpawnCameraFollow2D { parent, .. } => {
                     if let Some(parent) = parent { rebind_entity(entities, parent); }
@@ -568,7 +568,7 @@ impl CommittedTransaction {
                 | SceneOp::SetNavMeshSurface3D { entity_bits, .. } | SceneOp::SetNavMeshLink3D { entity_bits, .. } | SceneOp::SetNavAgent3D { entity_bits, .. }
                 | SceneOp::SetLineRenderer2D { entity_bits, .. }
                 | SceneOp::AddSpriteShape2D { entity_bits } | SceneOp::UpdateSpriteShape2D { entity_bits, .. } | SceneOp::RemoveSpriteShape2D { entity_bits }
-                | SceneOp::RemoveCameraFollow2D { entity_bits } | SceneOp::SwitchCameraFollow2DToOrthographic { entity_bits } | SceneOp::RemoveCamera3D { entity_bits } | SceneOp::SetCameraActive { entity_bits, .. }
+                | SceneOp::RemoveCameraFollow2D { entity_bits } | SceneOp::SwitchCameraFollow2DToOrthographic { entity_bits } | SceneOp::RemoveCamera3D { entity_bits } | SceneOp::SetSpotLight { entity_bits, .. } | SceneOp::SetCameraActive { entity_bits, .. }
                 | SceneOp::AddLight2D { entity_bits, .. } | SceneOp::UpdateLight2D { entity_bits, .. }
                 | SceneOp::RemoveLight2D { entity_bits } | SceneOp::AddShadowCaster2D { entity_bits, .. } | SceneOp::UpdateShadowCaster2D { entity_bits, .. }
                 | SceneOp::RemoveShadowCaster2D { entity_bits } | SceneOp::SetSpriteLightMode { entity_bits, .. }
@@ -623,7 +623,7 @@ impl InverseOp {
             | Self::RestoreLightingComponent(entity, _) | Self::RestoreSpriteLightMode(entity, _)
             | Self::RestoreAudioSource(entity, _) | Self::RestoreAudioListener(entity, _)
             | Self::RestoreSharedSpriteSkeleton2D(entity, _)
-            | Self::RestoreSpriteIk2D(entity, _) | Self::RestoreSpriteSkin2D(entity, _) | Self::RestoreCamera3D(entity, _) => rebind(entity),
+            | Self::RestoreSpriteIk2D(entity, _) | Self::RestoreSpriteSkin2D(entity, _) | Self::RestoreSpotLight(entity, _) | Self::RestoreCamera3D(entity, _) => rebind(entity),
             Self::RestoreCameraFollow(entity, before) => {
                 rebind(entity);
                 if let Some(follow) = &mut before.follow { crate::format::camera_follow::rebind(follow, entities); }

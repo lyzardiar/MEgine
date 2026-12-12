@@ -339,6 +339,7 @@
             },
             stopAgent: (target = entity) => call(token, "stopAgent", target),
             getCollisionMask3D: read("getCollisionMask3D"),
+            setSpotLight: write("setSpotLight"),
             setCollisionMask3D: write("setCollisionMask3D"),
             raycast3D(origin, direction, maxDistance, options) {
                 const hit = call(token, "raycast3D", { origin, direction, maxDistance, options });

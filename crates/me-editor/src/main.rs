@@ -79,6 +79,7 @@ mod render_texture_actions;
 mod render_texture_ui;
 mod headless_project_save;
 mod headless_lighting_2d;
+mod headless_spot_light;
 mod headless_sprite_normal_2d;
 mod headless_sprite_adaptive_tiling;
 mod headless_sprite_shape_2d;
@@ -741,6 +742,13 @@ fn main() {
     }
     if headless::run_physics_verifier(&args_os) { return; }
     let args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
+    if let Some(result) = headless_spot_light::run_if_requested(&args) {
+        if let Err(error) = result {
+            eprintln!("Spot Light 3D verification failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     if let Some(result) = headless_gpu_profiler::run_if_requested(&args) {
         if let Err(error) = result {
             eprintln!("GPU Profiler verification failed: {error}");

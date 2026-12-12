@@ -124,6 +124,7 @@ pub(crate) fn apply_record_patch(
     if before.dir_light != after.dir_light {
         put(&mut owner, after.dir_light.as_ref().map(|l| DirectionalLight { color: l.color, intensity: l.intensity, cast_shadows: l.cast_shadows }));
     }
+    if before.spot_light != after.spot_light { put(&mut owner, after.spot_light); }
     if before.point_light != after.point_light {
         put(&mut owner, after.point_light.as_ref().map(|l| PointLight { color: l.color, intensity: l.intensity, range: l.range }));
     }

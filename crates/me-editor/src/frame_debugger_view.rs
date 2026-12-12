@@ -82,7 +82,7 @@ fn pixel_marker(geometry: PixelPickGeometry, pixel: [u32; 2], picking: bool) -> 
 
 pub(crate) fn viewport_overlay(id: u32, scene: &ExtractedScene, size: [u32; 2], texture_limit: u32,
     mut overlay: ViewportOverlayConfig, game_gizmos: bool, lod: Option<&LodViewPlan>, hud: Option<LodHudContext>) -> Option<(ViewportOverlayConfig, Mat4, bool)> {
-    if id != 0 { overlay.navmesh_gizmo = None; overlay.nav_agent_gizmo = None; }
+    if id != 0 { overlay.spot_light_gizmo = None; overlay.navmesh_gizmo = None; overlay.nav_agent_gizmo = None; }
     if id == 0 && let Some(plan) = lod && let Some(camera) = plan.frame_camera() {
         overlay.lod_reference = hud.and_then(|hud| plan.selection(hud.group)?.world_sphere).map(|sphere| LodReferenceOverlay { sphere, camera });
     }

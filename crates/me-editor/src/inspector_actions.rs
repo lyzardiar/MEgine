@@ -55,6 +55,24 @@ pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &m
     }
 
     let Some(e) = state.inspected_entity() else { return false };
+    if let Some(field) = id.strip_prefix("Slider_Spot") {
+        let Some(mut light) = app.world.get::<me_render::SpotLight>(e).copied() else { return false };
+        match field {
+            "Red" => light.color[0] = t,
+            "Green" => light.color[1] = t,
+            "Blue" => light.color[2] = t,
+            "Intensity" => light.intensity = t * 100.0,
+            "Range" => light.range = 0.05 + t * 59.95,
+            "InnerAngle" => { light.inner_angle_deg = t * 179.0; light.outer_angle_deg = light.outer_angle_deg.max(light.inner_angle_deg); }
+            "OuterAngle" => light.outer_angle_deg = 1.0 + t * 178.0,
+            "ShadowBias" => light.shadow_bias = t * 0.05,
+            "ShadowNear" => light.shadow_near = 0.05 + t * 1.95,
+            _ => return false,
+        }
+        let op = me_scene::SceneOp::SetSpotLight { entity_bits: e.to_bits(), light };
+        state.commit_tx(app, me_scene::TransactionBatch { label: "Edit Spot Light".into(), ops: vec![op] });
+        return true;
+    }
     if crate::prefab_input::slider(state, app, e, id, t) { return true; }
     match id {
         "Slider_Metallic" => {
@@ -289,6 +307,13 @@ pub fn handle_inspector_command(
             if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
                 mr.cast_shadows = ShadowCastingMode::from_u8(sm);
             }
+        }
+        "SpotEnabledToggle" | "SpotShadowsToggle" => {
+            let Some(mut light) = app.world.get::<me_render::SpotLight>(e).copied() else { return false };
+            if name == "SpotEnabledToggle" { light.enabled = !light.enabled; } else { light.cast_shadows = !light.cast_shadows; }
+            let op = me_scene::SceneOp::SetSpotLight { entity_bits: e.to_bits(), light };
+            state.commit_tx(app, me_scene::TransactionBatch { label: "Edit Spot Light".into(), ops: vec![op] });
+            return true;
         }
         "DirLightShadowsToggle" => {
             if let Some(mut dl) = app.world.get_mut::<DirectionalLight>(e) {

@@ -170,6 +170,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
             cast_shadows: l.cast_shadows,
         });
     }
+    if let Some(l) = rec.spot_light { cmd.insert(l.normalized()); }
     if let Some(l) = &rec.point_light {
         cmd.insert(PointLight {
             color: l.color,

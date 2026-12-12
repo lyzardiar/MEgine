@@ -146,6 +146,6 @@ fn unparen(mut node: Node<'_>) -> Node<'_> {
 }
 
 fn is_host_write(name: &str) -> bool {
-    matches!(name, "setPosition" | "setTransform" | "setText" | "setActive" | "setSpriteOrder"
+    matches!(name, "setPosition" | "setSpotLight" | "setTransform" | "setText" | "setActive" | "setSpriteOrder"
         | "setSliderValue" | "setToggleOn" | "setDropdownValue" | "setDropdownOptions" | "setSpriteColor" | "info" | "warn" | "error")
 }

@@ -12,16 +12,17 @@ struct FrameGlobals {
     fog_color: vec4<f32>, // rgb=linear fog color, w=fog_density (0=disabled)
     env_post: vec4<f32>,  // x=exposure_ev, y=bloom_intensity, z=bloom_threshold, w=ssao_radius
     amb_ibl: vec4<f32>,   // x=ambient_intensity, y=ibl_intensity, z=shadow_texel_size, w=sky_exposure
-    params: vec4<u32>,    // x=point_light_count, y=debug_mode, z=tonemap_mode, w=output_is_srgb
+    params: vec4<u32>,    // x=local_light_count, y=debug_mode, z=tonemap_mode, w=output_is_srgb
     urp_params: vec4<f32>,// x=mip_lod_bias, y=ssao_intensity, z=ssao_direct_strength, w=cas_sharpness
-    urp_extra: vec4<f32>, // x=shadow_softness, y=aa_enabled, z=solid_clear, w=0
+    urp_extra: vec4<f32>, // x=shadow_softness, y=aa_enabled, z=solid_clear, w=additive_particles
     local_shadow_vp: array<mat4x4<f32>, 8>,
-    local_shadow_indices: array<vec4<i32>, 2>, // point light index per local shadow layer (-1 = inactive)
     clear_srgb: vec4<f32>,
 };
-struct GpuPointLight {
+struct GpuLocalLight {
     pos_range: vec4<f32>,
     color_intensity: vec4<f32>,
+    dir_scale: vec4<f32>,
+    offset_shadow: vec4<f32>,
 };
 struct GpuDrawObject {
     model: mat4x4<f32>,
@@ -36,7 +37,7 @@ struct GpuDrawObject {
 
 @group(0) @binding(0) var<uniform> globals: FrameGlobals;
 @group(0) @binding(1) var<storage, read> objects: array<GpuDrawObject>;
-@group(0) @binding(2) var<storage, read> point_lights: array<GpuPointLight>;
+@group(0) @binding(2) var<storage, read> local_lights: array<GpuLocalLight>;
 @group(0) @binding(3) var shadow_tex: texture_depth_2d;
 @group(0) @binding(4) var shadow_sampler: sampler_comparison;
 @group(0) @binding(5) var albedo_array: texture_2d_array<f32>;
@@ -254,25 +255,20 @@ fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec3<f32>) -> f32 {
     return sum * 0.0625;
 }
 
-fn find_local_shadow_slot(light_idx: i32) -> i32 {
-    let idx0 = globals.local_shadow_indices[0];
-    if (idx0.x == light_idx) { return 0; }
-    if (idx0.y == light_idx) { return 1; }
-    if (idx0.z == light_idx) { return 2; }
-    if (idx0.w == light_idx) { return 3; }
-    let idx1 = globals.local_shadow_indices[1];
-    if (idx1.x == light_idx) { return 4; }
-    if (idx1.y == light_idx) { return 5; }
-    if (idx1.z == light_idx) { return 6; }
-    if (idx1.w == light_idx) { return 7; }
-    return -1;
+fn local_cone_attenuation(light: GpuLocalLight, l_dir: vec3<f32>) -> f32 {
+    let scale = light.dir_scale.w;
+    let delta = dot(light.dir_scale.xyz, -l_dir) - light.offset_shadow.w;
+    let offset = select(0.0, light.offset_shadow.x, scale == 0.0);
+    let soft = clamp(delta * max(scale, 0.0) + offset, 0.0, 1.0);
+    let t = select(soft, step(0.0, delta), scale < 0.0);
+    return t * t;
 }
 
-fn sample_local_shadow(slot: i32, world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec3<f32>) -> f32 {
+fn sample_local_shadow(slot: i32, world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec3<f32>, spot_bias: f32, is_point: bool) -> f32 {
     let ndl = max(dot(n, l_dir), 0.0);
-    let normal_bias = mix(0.012, 0.003, ndl);
+    let normal_bias = select(0.0, mix(0.012, 0.003, ndl), is_point);
     let lp = globals.local_shadow_vp[slot] * vec4<f32>(world_pos + n * normal_bias, 1.0);
-    if (lp.w <= 0.05) {
+    if (lp.w <= select(0.0, 0.05, is_point)) {
         return 1.0;
     }
     let ndc = lp.xyz / lp.w;
@@ -280,10 +276,10 @@ fn sample_local_shadow(slot: i32, world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec
     if (uv.x <= 0.005 || uv.x >= 0.995 || uv.y <= 0.005 || uv.y >= 0.995 || ndc.z <= 0.0 || ndc.z >= 1.0) {
         return 1.0;
     }
-    let texel = (1.0 / 1024.0) * 0.90;
+    let texel = select(1.0 / f32(textureDimensions(local_shadow_array).x), 1.0 / 1024.0, is_point) * 0.90;
     // Perspective depth is highly non-linear near far plane, so keep depth bias tight to preserve
     // thin bollard, chair leg, Vespa wheel, and menu-stand shadows without peter-panning.
-    let depth_bias = mix(0.00018, 0.00004, ndl);
+    let depth_bias = select(spot_bias, mix(0.00018, 0.00004, ndl), is_point);
     let offs = array<vec2<f32>, 9>(
         vec2<f32>(-1.0, -1.0), vec2<f32>(0.0, -1.0), vec2<f32>(1.0, -1.0),
         vec2<f32>(-1.0,  0.0), vec2<f32>(0.0,  0.0), vec2<f32>(1.0,  0.0),
@@ -378,10 +374,10 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
             * globals.dir_light_color.rgb * globals.dir_light_color.w * shadow;
     }
 
-    let pt_count = globals.params.x;
+    let local_count = globals.params.x;
     let recv_sh = obj.flags.x > 0.5;
-    for (var i = 0u; i < pt_count; i++) {
-        let pt = point_lights[i];
+    for (var i = 0u; i < local_count; i++) {
+        let pt = local_lights[i];
         let to_l = pt.pos_range.xyz - in.world_pos;
         let dist2 = dot(to_l, to_l);
         let range = pt.pos_range.w;
@@ -389,14 +385,14 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
             let dist = sqrt(max(dist2, 1e-6));
             let ratio = dist / max(range, 1e-4);
             let window = clamp(1.0 - ratio * ratio * ratio * ratio, 0.0, 1.0);
-            let atten = (window * window) / (dist2 + 0.35);
             let l_pt = to_l / dist;
+            let cone = local_cone_attenuation(pt, l_pt);
+            if (cone <= 0.0) { continue; }
+            let atten = ((window * window) / (dist2 + 0.35)) * cone;
             var pt_shadow = 1.0;
-            if (recv_sh) {
-                let slot = find_local_shadow_slot(i32(i));
-                if (slot >= 0) {
-                    pt_shadow = sample_local_shadow(slot, in.world_pos, ng, l_pt);
-                }
+            let slot = i32(pt.offset_shadow.y);
+            if (recv_sh && slot >= 0) {
+                pt_shadow = sample_local_shadow(slot, in.world_pos, ng, l_pt, pt.offset_shadow.z, pt.dir_scale.w == 0.0);
             }
             if (model_id == 3u) {
                 radiance += eval_standard_blinn(n, v, l_pt, albedo, metallic, roughness)

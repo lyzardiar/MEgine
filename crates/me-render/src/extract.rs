@@ -13,7 +13,8 @@ use crate::{SpriteRenderer, SpriteRigAssets2D, SpriteSkin2D};
 use crate::sprite_pass::{extract_sprites, ExtractedSprite, SpriteAdaptivePreview, SpriteQuery};
 use crate::extract_lighting_2d::{ExtractedLighting2D, LightingQueries2D};
 use crate::tilemap::{ExtractedTilemaps, TilemapQueries};
-use me_base::{Mat4, Vec3, Vec4};
+use me_base::{Mat4, Vec3};
+use crate::lights_3d::{ExtractedSpotLight, LightingQueries3D, PointLightSource};
 use me_ecs::transform::RuntimeDisplayTransforms;
 use me_ecs::{Component, Entity, Query, Res, ResMut, Resource, SceneHierarchy, SceneRecordId, Without, World, WorldTransform};
 
@@ -373,6 +374,8 @@ pub struct ExtractedScene {
     pub pipeline: RenderPipelineAsset,
     pub dir_light: Option<ExtractedDirLight>,
     pub point_lights: Vec<ExtractedPointLight>,
+    pub point_light_sources: Vec<PointLightSource>,
+    pub spot_lights: Vec<ExtractedSpotLight>,
     pub draws: Vec<ExtractedMeshDraw>,
     /// Per-frame member ownership and availability candidates, shared by viewport snapshots.
     pub lod_groups: ExtractedLodGroups,
@@ -398,7 +401,7 @@ impl Default for ExtractedScene {
         Self {
             camera: ExtractedCamera::default(), active_camera: None, uses_runtime_display: false, aspect: 0.0,
             debug_mode: DebugViewMode::default(), env: SceneEnvironment::default(), pipeline: RenderPipelineAsset::default(),
-            dir_light: None, point_lights: Vec::new(), draws: Vec::new(), lod_groups: Default::default(), sprites: Vec::new(), sprite_masks: Vec::new(), sprite_mask_receivers: Default::default(),
+            dir_light: None, point_lights: Vec::new(), point_light_sources: Vec::new(), spot_lights: Vec::new(), draws: Vec::new(), lod_groups: Default::default(), sprites: Vec::new(), sprite_masks: Vec::new(), sprite_mask_receivers: Default::default(),
             sprite_shapes_2d: Vec::new(), trails_2d: Vec::new(), lines_2d: Vec::new(), line_diagnostics_2d: Vec::new(), sorting_groups_2d: Default::default(),
             particle_draws_2d: Default::default(), tilemaps: ExtractedTilemaps::default(), lighting_2d: ExtractedLighting2D::default(),
             particle_draws_3d: Default::default(),
@@ -442,8 +445,7 @@ pub struct SceneQueries<'w, 's> {
     trail_runtime: Option<Res<'w, crate::TrailRuntime2D>>,
     sorting_groups: crate::sorting_group::SortingGroupQueries<'w, 's>,
     cameras: Query<'w, 's, (Entity, &'static Camera3D, &'static WorldTransform, Option<&'static crate::CameraFollow2D>), (Without<crate::VirtualCamera2D>, Without<crate::render_texture::CameraTargetTexture>)>,
-    dir_lights: Query<'w, 's, (Entity, &'static DirectionalLight, &'static WorldTransform)>,
-    point_lights: Query<'w, 's, (Entity, &'static PointLight, &'static WorldTransform)>,
+    lights_3d: LightingQueries3D<'w, 's>,
     meshes: MeshQueries<'w, 's>,
     sprites: SpriteQuery<'w, 's>,
     masks: crate::sprite_mask::SpriteMaskQuery<'w, 's>,
@@ -479,7 +481,7 @@ pub fn extract_scene_system(mut out: ResMut<ExtractedScene>, pipe: Option<Res<Re
 }
 
 fn extract_scene(out: &mut ExtractedScene, queries: &mut SceneQueries, display: Option<&RuntimeDisplayTransforms>, rigs: Option<&SpriteRigAssets2D>) {
-    let SceneQueries { hierarchy, cameras, dir_lights, point_lights, meshes, sprites, masks, visuals, adaptive_preview, lighting, shapes, trails, lines, trail_runtime, sorting_groups, .. } = queries;
+    let SceneQueries { hierarchy, cameras, lights_3d, meshes, sprites, masks, visuals, adaptive_preview, lighting, shapes, trails, lines, trail_runtime, sorting_groups, .. } = queries;
     out.uses_runtime_display = display.is_some();
     let aspect = if out.aspect > 0.0 { out.aspect.max(0.05) } else { 16.0 / 9.0 };
     let active_camera = cameras.iter().find(|(entity, cam, ..)| cam.active && hierarchy.is_active(*entity));
@@ -488,31 +490,7 @@ fn extract_scene(out: &mut ExtractedScene, queries: &mut SceneQueries, display: 
         ExtractedCamera::from_component(cam, display_transform(display, entity, wt), aspect, follow.and_then(|follow| follow.active_bounds(cam)))
     });
 
-    out.dir_light = dir_lights.iter().next().map(|(entity, dl, wt)| {
-        let m = display_transform(display, entity, wt).to_mat4();
-        let d = (m * Vec4::new(0.0, 0.0, -1.0, 0.0)).truncate();
-        let dir = if d.length_squared() < 1e-4 || (d.x.abs() < 1e-3 && d.y.abs() < 1e-3) {
-            Vec3::new(-0.45, -0.82, -0.35).normalize()
-        } else {
-            d.normalize()
-        };
-        ExtractedDirLight {
-            direction: dir,
-            color: Vec3::from_array(dl.color),
-            intensity: if dl.cast_shadows { dl.intensity } else { dl.intensity * 0.9999 },
-        }
-    });
-
-    out.point_lights.clear();
-    for (entity, pl, wt) in point_lights.iter() {
-        out.point_lights.push(ExtractedPointLight {
-            position: display_transform(display, entity, wt).translation(),
-            range: pl.range,
-            color: Vec3::from_array(pl.color),
-            intensity: pl.intensity,
-        });
-    }
-
+    lights_3d.extract(out, hierarchy, display);
     out.lod_groups = meshes.lod.extract(hierarchy, display);
     out.draws.clear();
     out.skin_matrices.clear();

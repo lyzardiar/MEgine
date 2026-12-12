@@ -388,6 +388,7 @@ export interface ScriptHostApi {
   stopAgent(target?: EntityId | null): void;
   getCollisionMask3D(target?: EntityId | null): number | null;
   /** Stage an unsigned integer 0..0xffffffff. Published on callback success, and used by physics at the next sync. */
+  setSpotLight(target: EntityId | null, light: { innerAngleDeg: number; outerAngleDeg: number; color: [number, number, number] }): void;
   setCollisionMask3D(target: EntityId | null, mask: number): void;
   getInput(): ScriptInputSample;
   getBodyVelocity2D(target?: EntityId | null): ScriptVec2 | null;
@@ -555,7 +556,9 @@ export interface ScriptContext extends ScriptHostApi {
   setImageFill(target: EntityId | null, patch: ScriptImageFillPatch): void;
   setImageFillAmount(amount: number): void;
   setImageFillAmount(target: EntityId | null, amount: number): void;
+  setSpotLight(light: { innerAngleDeg: number; outerAngleDeg: number; color: [number, number, number] }): void;
   setCollisionMask3D(mask: number): void;
+  setSpotLight(target: EntityId | null, light: { innerAngleDeg: number; outerAngleDeg: number; color: [number, number, number] }): void;
   setCollisionMask3D(target: EntityId | null, mask: number): void;
   getDragSource(target?: EntityId | null): DragSourceState | null;
   setDragSourceInteractable(value: boolean): void;

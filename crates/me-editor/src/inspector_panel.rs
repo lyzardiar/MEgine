@@ -304,6 +304,33 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         }
     }
 
+    if let Some(light) = app.world.get::<me_render::SpotLight>(e) {
+        let open = !state.fold_light;
+        component_header(tree, state, content, "Fold_Light", Some((ic::LIGHTBULB, pk::IC_LIGHT)), "Spot Light", open, None);
+        if open {
+            let sec = section_body(tree, "InspSpotLightBody");
+            checkbox_row(tree, sec, "SpotEnabledToggle", "Enabled", light.enabled);
+            checkbox_row(tree, sec, "SpotShadowsToggle", "Cast Shadows", light.cast_shadows);
+            for (id, caption, value, min, max) in [
+                ("Slider_SpotIntensity", "Intensity", light.intensity, 0.0, 100.0),
+                ("Slider_SpotRange", "Range", light.range, 0.05, 60.0),
+                ("Slider_SpotInnerAngle", "Inner Angle", light.inner_angle_deg, 0.0, 179.0),
+                ("Slider_SpotOuterAngle", "Outer Angle", light.outer_angle_deg, 1.0, 179.0),
+                ("Slider_SpotRed", "Red", light.color[0], 0.0, 1.0),
+                ("Slider_SpotGreen", "Green", light.color[1], 0.0, 1.0),
+                ("Slider_SpotBlue", "Blue", light.color[2], 0.0, 1.0),
+                ("Slider_SpotShadowBias", "Shadow Bias", light.shadow_bias, 0.0, 0.05),
+                ("Slider_SpotShadowNear", "Shadow Near", light.shadow_near, 0.05, 2.0),
+            ] {
+                let row = crate::insp_widgets::property_rows(tree, sec, &format!("{id}_Row"), caption, 88.0, 4.0).1;
+                let slider = tree.spawn(id, WidgetKind::Slider { label: format!("{value:.3}"), value, min, max },
+                    UiStyle { flex_grow: 1.0, width: Some(0.0), height: Some(FIELD_H), corner_radius: 3.0, fill_color: pk::INPUT, ..Default::default() });
+                tree.add_child(row, slider);
+            }
+            tree.add_child(content, sec);
+        }
+    }
+
     // Camera component
     if let Some(cam) = app.world.get::<Camera3D>(e) {
         let open = !state.fold_camera;

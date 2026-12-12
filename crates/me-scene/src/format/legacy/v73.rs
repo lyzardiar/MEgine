@@ -118,6 +118,7 @@ fn v79_defaults_to_two_way_without_losing_existing_components() {
     let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&scene).unwrap();
     let migrated = decode_bin_v79(&bytes).unwrap();
     assert!(migrated.entities[0].one_way_platform_2d.is_none());
+    assert!(migrated.entities[0].spot_light.is_none());
     assert!(migrated.entities[0].buoyancy_effector_2d.is_some());
 }
 

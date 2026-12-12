@@ -1,0 +1,250 @@
+use super::*;
+use crate::{DirectionalLight, ExtractedCamera, ExtractedDirLight, FrameTarget, PointLight, PointLightShadows, SceneRenderer, extract_scene_system, spot_light_world_direction};
+use me_base::{Quat, Vec3};
+use me_ecs::{LocalTransform, ParentEntity, SceneActive, Schedule, World, WorldTransform};
+use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
+
+fn transform(matrix: Mat4) -> WorldTransform { WorldTransform { matrix: matrix.to_cols_array() } }
+
+fn spot(entity: Entity, light: SpotLight, position: Vec3, direction: Vec3) -> ExtractedSpotLight {
+    let mut matrix = Mat4::from_translation(position);
+    matrix.z_axis = (-direction).extend(0.0);
+    ExtractedSpotLight::from_world_transform(entity, light, &transform(matrix)).unwrap()
+}
+
+fn local_scene() -> ExtractedScene {
+    let mut scene = ExtractedScene {
+        camera: ExtractedCamera { view: Mat4::IDENTITY, position: Vec3::ZERO, ..Default::default() },
+        ..Default::default()
+    };
+    scene.pipeline.additional_light_shadows = true;
+    scene
+}
+
+#[test]
+fn spot_light_normalizes_fields_and_world_axis() {
+    let d = SpotLight::default();
+    assert_eq!(d.normalized(), d);
+    let missing = serde::de::value::MapDeserializer::<_, serde::de::value::Error>::new(std::iter::empty::<(&str, f32)>());
+    assert_eq!(<SpotLight as serde::Deserialize>::deserialize(missing).unwrap(), d);
+    let light = SpotLight {
+        enabled: false, color: [f32::NAN, -1.0, 3.0], intensity: f32::INFINITY, range: -1.0,
+        inner_angle_deg: f32::INFINITY, outer_angle_deg: -90.0, cast_shadows: false,
+        shadow_near: f32::INFINITY, shadow_bias: f32::NAN,
+    }.normalized();
+    assert_eq!(light, SpotLight {
+        enabled: false, color: [1.0, 0.0, 1.0], range: 0.05, shadow_near: 0.025, cast_shadows: false,
+        inner_angle_deg: 1.0, outer_angle_deg: 1.0, ..d
+    });
+    assert_eq!(light.normalized(), light);
+    let light = SpotLight {
+        intensity: 10001.0, range: 1001.0, inner_angle_deg: -1.0, outer_angle_deg: 180.0, shadow_bias: 0.1, shadow_near: 500.0, ..d
+    }.normalized();
+    assert_eq!(light, SpotLight { intensity: 10000.0, range: 1000.0, inner_angle_deg: 0.0, outer_angle_deg: 179.0, shadow_bias: 0.05, shadow_near: 250.0, ..d });
+    let facing = |z| transform(Mat4::from_scale_rotation_translation(Vec3::new(10.0, 20.0, z), Quat::from_rotation_x(-std::f32::consts::FRAC_PI_2), Vec3::ONE));
+    assert!(spot_light_world_direction(&facing(4.0)).unwrap().abs_diff_eq(-Vec3::Y, 1e-6));
+    assert!(spot_light_world_direction(&facing(-4.0)).unwrap().abs_diff_eq(Vec3::Y, 1e-6));
+    assert!(spot_light_world_direction(&facing(1e30)).unwrap().abs_diff_eq(-Vec3::Y, 1e-6));
+    assert!(spot_light_world_direction(&facing(1e-6)).is_none());
+    assert!(spot_light_world_direction(&facing(f32::NAN)).is_none());
+}
+
+#[test]
+fn spot_light_extraction_respects_ancestors_and_point_shadow_override() {
+    let mut world = World::new();
+    world.insert_resource(ExtractedScene::default());
+    let parent = world.spawn(SceneActive(false)).id();
+    let link = ParentEntity(parent);
+    world.spawn((DirectionalLight { intensity: 80.0, ..Default::default() }, WorldTransform::IDENTITY, link));
+    world.spawn((PointLight::default(), WorldTransform::IDENTITY, link));
+    let hidden_spot = world.spawn((SpotLight::default(), link)).id();
+    world.spawn(SpotLight { enabled: false, ..Default::default() });
+    world.spawn((SpotLight::default(), transform(Mat4::from_scale(Vec3::new(10.0, 1.0, 0.0)))));
+    let active_spot = world.spawn(SpotLight::default()).id();
+    assert!(world.get::<LocalTransform>(active_spot).is_some());
+    assert!(world.get::<WorldTransform>(active_spot).is_some());
+    world.spawn((DirectionalLight::default(), WorldTransform::IDENTITY));
+    let active_point = world.spawn((PointLight::default(), transform(Mat4::from_translation(Vec3::new(0.0, 3.0, 0.0))), PointLightShadows(false))).id();
+
+    let mut schedule = Schedule::default();
+    schedule.add_systems(extract_scene_system);
+    schedule.run(&mut world);
+    let scene = world.resource::<ExtractedScene>();
+    assert_eq!(scene.dir_light.unwrap().intensity, DirectionalLight::default().intensity);
+    assert_eq!(scene.spot_lights.len(), 1);
+    assert_eq!(scene.spot_lights[0].entity, active_spot);
+    assert_eq!(scene.point_light_sources.len(), 1);
+    assert_eq!(scene.local_light_shadow_state(active_point).unwrap().status, LocalLightShadowStatus::Disabled);
+    assert!(scene.local_light_shadow_state(hidden_spot).is_none());
+}
+
+#[test]
+fn spot_light_hard_and_narrow_cones_pack_stable_parameters() {
+    // The same arithmetic as local_cone_attenuation in pbr_forward.wgsl, evaluated at cosine boundaries.
+    let weight = |scale: f32, outer: f32, cosine: f32| {
+        let delta = cosine - outer;
+        let t = if scale < 0.0 { if delta >= 0.0 { 1.0 } else { 0.0 } } else { (delta * scale).clamp(0.0, 1.0) };
+        t * t
+    };
+    for outer_angle_deg in [1.0, 45.0, 160.0, 179.0] {
+        let (scale, outer) = cone_parameters(SpotLight { inner_angle_deg: outer_angle_deg, outer_angle_deg, ..Default::default() });
+        assert!(scale.is_finite() && outer.is_finite());
+        assert_eq!(weight(scale, outer, outer.next_down()), 0.0);
+        assert_eq!(weight(scale, outer, outer), 1.0);
+        assert_eq!(weight(scale, outer, 1.0), 1.0);
+    }
+    let inner_angle_deg: f32 = 0.99;
+    let (scale, outer) = cone_parameters(SpotLight { inner_angle_deg, outer_angle_deg: 1.0, ..Default::default() });
+    let inner = (inner_angle_deg.to_radians() * 0.5).cos();
+    assert!(scale.is_finite() && scale > 1e5);
+    assert_eq!(weight(scale, outer, inner), 1.0);
+    assert_eq!(weight(scale, outer, outer), 0.0);
+    assert!(weight(scale, outer, outer.next_up()) > 0.0);
+    assert!(weight(scale, outer, outer.next_up()) < 1.0);
+}
+
+#[test]
+fn spot_light_shadow_slots_cover_horizontal_short_and_wide_cones() {
+    let mut world = World::new();
+    let mut scene = local_scene();
+    let position = Vec3::new(0.0, 0.3, -4.0);
+    for outer_angle_deg in [160.0, 170.0, 179.0, 1.0] {
+        let entity = world.spawn_empty().id();
+        scene.spot_lights.push(spot(entity, SpotLight { outer_angle_deg, range: 0.05, ..Default::default() }, position, Vec3::X));
+    }
+    let plan = LocalLightPlan::new(&scene);
+    let gpu = plan.gpu_lights();
+    for (index, light) in scene.spot_lights.iter().enumerate() {
+        let state = scene.local_light_shadow_state(light.entity).unwrap();
+        if matches!(index, 1 | 2) {
+            assert_eq!(state.status, LocalLightShadowStatus::AngleLimitExceeded);
+            assert_eq!(gpu[index].offset_shadow[1], -1.0);
+            assert!(gpu[index].offset_shadow[3] < (80.0f32.to_radians()).cos());
+            assert!(gpu[index].color_intensity[3] > 0.0);
+            continue;
+        }
+        let slot = state.slot().unwrap();
+        assert_eq!(gpu[index].offset_shadow[1], slot as f32);
+        let vp = plan.shadow_matrices[slot].unwrap();
+        assert!(vp.is_finite());
+        let depth = |distance: f32| vp.project_point3(position + Vec3::X * distance);
+        assert!(depth(light.light.shadow_near).abs_diff_eq(Vec3::ZERO, 2e-5));
+        assert!(depth(light.light.range).abs_diff_eq(Vec3::Z, 2e-5));
+        let half_angle = light.light.outer_angle_deg.max(4.0).to_radians() * 0.5;
+        let edge = vp.project_point3(position + (Vec3::X + Vec3::Y * half_angle.tan()) * 0.03);
+        assert!((edge.y - 1.0).abs() < 2e-5);
+        assert!(edge.z > 0.0 && edge.z < 1.0);
+    }
+    let vertical = spot(Entity::PLACEHOLDER, SpotLight::default(), position, -Vec3::Y);
+    assert!(spot_shadow_view_projection(vertical).is_finite());
+    scene.pipeline.additional_light_shadows = false;
+    assert!(LocalLightPlan::new(&scene).shadow_matrices.iter().all(Option::is_none));
+}
+
+#[test]
+fn spot_light_plan_preserves_legacy_point_order_and_shadows() {
+    let mut scene = local_scene();
+    let mut world = World::new();
+    let mut add = |position, intensity, cast_shadows| {
+        let entity = world.spawn_empty().id();
+        scene.point_lights.push(ExtractedPointLight { position, intensity, range: 100.0, color: Vec3::ONE });
+        scene.point_light_sources.push(PointLightSource { entity, hierarchy_order: u32::MAX, cast_shadows });
+        entity
+    };
+    let low = add(Vec3::new(0.0, 0.5, -9.0), 100.0, true);
+    let first_pos = Vec3::new(0.0, 2.0, -9.0);
+    let first = add(first_pos, 12.0, true);
+    let duplicate = add(first_pos + Vec3::X * 0.1, 12.0, true);
+    let second = add(first_pos + Vec3::X * 2.0, 8.0, true);
+    let switched_off = add(first_pos + Vec3::X * 3.0, 100.0, false);
+    for i in 5..=MAX_LIGHTS {
+        add(Vec3::new(i as f32, 0.0, -9.0), 100.0, true);
+    }
+    let plan = LocalLightPlan::new(&scene);
+    let gpu = plan.gpu_lights();
+    assert_eq!(gpu.len(), MAX_LIGHTS);
+    for (packed, source) in gpu.iter().zip(&scene.point_lights) {
+        assert_eq!(packed.pos_range, source.position.extend(100.0).to_array());
+        assert_eq!(packed.dir_scale, [0.0, -1.0, 0.0, 0.0]);
+        assert_eq!(packed.offset_shadow[0], 1.0);
+    }
+    let statuses: HashMap<_, _> = scene.local_light_shadow_states().into_iter().map(|s| (s.entity, s.status)).collect();
+    assert_eq!(statuses[&low], LocalLightShadowStatus::Unassigned);
+    assert_eq!(statuses[&first], LocalLightShadowStatus::Assigned(0));
+    assert_eq!(statuses[&duplicate], LocalLightShadowStatus::Unassigned);
+    assert_eq!(statuses[&second], LocalLightShadowStatus::Assigned(1));
+    assert_eq!(statuses[&switched_off], LocalLightShadowStatus::Disabled);
+    assert_eq!(statuses[&scene.point_light_sources[MAX_LIGHTS].entity], LocalLightShadowStatus::NotUploaded);
+    let expected = glam::camera::rh::proj::directx::perspective(142.0f32.to_radians(), 1.0, 0.55, 22.0)
+        * glam::camera::rh::view::look_at_mat4(first_pos, first_pos - Vec3::Y * 4.0, Vec3::Z);
+    assert_eq!(plan.shadow_matrices[0], Some(expected));
+}
+
+#[test]
+fn spot_light_mixed_budget_uses_score_hierarchy_and_entity() {
+    let mut scene = local_scene();
+    let mut world = World::new();
+    let position = Vec3::new(0.0, 2.0, -9.0);
+    let point = world.spawn_empty().id();
+    scene.point_lights.push(ExtractedPointLight { position, intensity: 16.0, range: 10.0, color: Vec3::ONE });
+    scene.point_light_sources.push(PointLightSource { entity: point, hierarchy_order: 0, cast_shadows: true });
+    for _ in 0..=MAX_LIGHTS {
+        scene.spot_lights.push(spot(world.spawn_empty().id(), SpotLight::default(), position, -Vec3::Z));
+    }
+    scene.spot_lights[0].light.intensity = 40.0;
+    scene.spot_lights.sort_by_key(|s| std::cmp::Reverse(s.entity.to_bits()));
+    let strongest = scene.spot_lights.iter().find(|s| s.light.intensity == 40.0).unwrap().entity;
+    let expected_spot = scene.spot_lights.iter().filter(|s| s.entity != strongest).min_by_key(|s| s.entity.to_bits()).unwrap().entity;
+    let plan = LocalLightPlan::new(&scene);
+    assert_eq!(plan.lights.len(), MAX_LIGHTS);
+    assert_eq!(plan.lights[0].light.entity(), Some(strongest));
+    assert_eq!(plan.lights[1].light.entity(), Some(point));
+    assert_eq!(plan.lights[2].light.entity(), Some(expected_spot));
+    assert_eq!(plan.shadow_matrices.iter().flatten().count(), MAX_LOCAL_SHADOWS);
+    assert_eq!(scene.local_light_shadow_state(strongest).unwrap().slot(), Some(0));
+    assert_eq!(scene.local_light_shadow_state(point).unwrap().slot(), Some(1));
+    assert_eq!(scene.local_light_shadow_state(expected_spot).unwrap().slot(), Some(2));
+    let excluded = scene.spot_lights.iter().filter(|s| s.entity != strongest).max_by_key(|s| s.entity.to_bits()).unwrap().entity;
+    assert_eq!(scene.local_light_shadow_state(excluded).unwrap().status, LocalLightShadowStatus::NotUploaded);
+}
+
+#[test]
+fn spot_light_wgsl_matches_point_inside_and_has_no_contribution_outside() {
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless device");
+    let [width, height] = [96, 64];
+    let target = OffscreenCaptureTarget::new(&gpu, width, height);
+    let mut renderer = SceneRenderer::new(gpu.clone(), target.format);
+    let mut scene = ExtractedScene::material_preview(None, width as f32 / height as f32);
+    scene.point_lights.clear();
+    scene.dir_light = Some(ExtractedDirLight { direction: -Vec3::Y, color: Vec3::ONE, intensity: 0.0 });
+    let render = |renderer: &mut SceneRenderer, scene: &ExtractedScene| {
+        renderer.render_urp_with_debug(scene, FrameTarget { color: &target.view, depth: None, size: [width, height], format: target.format }, None);
+        target.readback_rgba8(&gpu).unwrap()
+    };
+    let baseline = render(&mut renderer, &scene);
+    let position = Vec3::new(0.0, 3.0, 4.0);
+    let intensity = 32.0;
+    scene.point_lights.push(ExtractedPointLight { position, intensity, range: 10.0, color: Vec3::ONE });
+    let point = render(&mut renderer, &scene);
+    let changed = baseline.iter().zip(&point).filter(|(a, b)| a != b).count();
+    assert!(changed > 100, "{changed} bytes changed by the point light");
+
+    scene.point_lights.clear();
+    let light = SpotLight { color: [1.0; 3], intensity, range: 10.0, inner_angle_deg: 45.0, outer_angle_deg: 45.0, ..Default::default() };
+    scene.spot_lights.push(spot(Entity::PLACEHOLDER, light, position, -position.normalize()));
+    let inside = render(&mut renderer, &scene);
+    let inside_delta = inside.iter().zip(&point).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+    assert_eq!(inside_delta, 0, "max byte delta inside the hard cone");
+
+    scene.pipeline.additional_light_shadows = true;
+    scene.spot_lights[0].light.inner_angle_deg = 160.0;
+    scene.spot_lights[0].light.outer_angle_deg = 170.0;
+    let wide = render(&mut renderer, &scene);
+    let wide_delta = wide.iter().zip(&point).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+    assert_eq!(wide_delta, 0, "max byte delta with a 170-degree shadow bypass");
+
+    scene.spot_lights[0].direction = position.normalize();
+    let outside = render(&mut renderer, &scene);
+    let outside_delta = outside.iter().zip(&baseline).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+    assert_eq!(outside_delta, 0, "max byte delta outside the hard cone");
+}

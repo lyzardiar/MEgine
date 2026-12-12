@@ -39,7 +39,7 @@ pub(super) fn validate(world: &World, op: &SceneOp) -> Result<(), TxError> {
         | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::AddCameraFollow2D { entity_bits, .. }
         | SceneOp::UpdateCameraFollow2D { entity_bits, .. } | SceneOp::RemoveCameraFollow2D { entity_bits, .. }
         | SceneOp::SwitchCameraFollow2DToOrthographic { entity_bits, .. } | SceneOp::RemoveCamera3D { entity_bits, .. } | SceneOp::SetCameraActive { entity_bits, .. }
-        | SceneOp::SetVirtualCamera2D { entity_bits, .. } | SceneOp::SetCameraStack2D { entity_bits, .. }
+        | SceneOp::SetSpotLight { entity_bits, .. } | SceneOp::SetVirtualCamera2D { entity_bits, .. } | SceneOp::SetCameraStack2D { entity_bits, .. }
         | SceneOp::SetLodGroup { entity_bits, .. } | SceneOp::AddLight2D { entity_bits, .. }
         | SceneOp::UpdateLight2D { entity_bits, .. } | SceneOp::RemoveLight2D { entity_bits, .. }
         | SceneOp::AddShadowCaster2D { entity_bits, .. } | SceneOp::UpdateShadowCaster2D { entity_bits, .. }
@@ -71,7 +71,7 @@ pub(super) fn validate(world: &World, op: &SceneOp) -> Result<(), TxError> {
             members.iter().try_for_each(|&member| bits(member))
         }
         SceneOp::SetCollisionMasks3D { updates } => updates.iter().try_for_each(|&(entity, _)| bits(entity)),
-        SceneOp::Spawn { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SpawnPhysics3D { .. } | SceneOp::SpawnSpriteShape2D { .. }
+        SceneOp::Spawn { .. } | SceneOp::SpawnSpotLight { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SpawnPhysics3D { .. } | SceneOp::SpawnSpriteShape2D { .. }
         | SceneOp::InstantiatePrefab { .. } | SceneOp::SetPhysicsSettings2D(_) | SceneOp::SetPhysicsSettings3D(_) => Ok(()),
     }
 }

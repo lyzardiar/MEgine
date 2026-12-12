@@ -292,7 +292,7 @@ pub(super) fn decode_bin_v2(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError
             }),
             camera_follow_2d: None,
             dir_light: entity.dir_light.map(Into::into),
-            point_light: entity.point_light.map(Into::into),
+            spot_light: None, point_light: entity.point_light.map(Into::into),
             sprite: None,
             rect_transform: None,
             ui_canvas: None,

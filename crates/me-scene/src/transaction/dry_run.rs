@@ -60,6 +60,10 @@ impl TransactionLog {
             match op {
                 SceneOp::PatchTileCells { .. } | SceneOp::SetGridCellSize { .. } | SceneOp::SetGridLayout { .. } => {}
                 SceneOp::SetCameraStack2D { .. } => {}
+                SceneOp::SetSpotLight { entity_bits, light } => match Entity::try_from_bits(*entity_bits).filter(|entity| !despawned.contains(entity)).and_then(|entity| world.get::<me_render::SpotLight>(entity)) {
+                    Some(current) => mutations += usize::from(*current != light.normalized()),
+                    None => errors.push(TxError::MissingLightingComponent { entity_bits: *entity_bits, component: "SpotLight" }.to_string()),
+                },
                 SceneOp::SetCameraActive { entity_bits, active } => match Entity::try_from_bits(*entity_bits).filter(|entity| !despawned.contains(entity)).and_then(|entity| world.get::<Camera3D>(entity)) {
                     Some(camera) => mutations += usize::from(camera.active != *active),
                     None => errors.push(TxError::CameraFollowRequiresCamera(*entity_bits).to_string()),
@@ -112,7 +116,7 @@ impl TransactionLog {
                     if let Err(err) = edit.validate(world, Entity::from_bits(*entity_bits)) { errors.push(err.to_string()); }
                 }
                 SceneOp::SpawnPhysics3D { preset: super::Physics3DPreset::HingePendulum, .. } => spawns += 2,
-                SceneOp::Spawn { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SpawnCameraFollow2D { .. } | SceneOp::SpawnPhysics3D { .. }
+                SceneOp::Spawn { .. } | SceneOp::SpawnSpotLight { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SpawnCameraFollow2D { .. } | SceneOp::SpawnPhysics3D { .. }
                 | SceneOp::SpawnSpriteShape2D { .. } => spawns += 1,
                 SceneOp::CreateSpriteIkTarget2D { host_bits, solver_id, local, .. } => match sprite_ik_transaction::preview_target(world, &batch.ops[..index], &despawned, *host_bits, *solver_id, *local) {
                     Ok(()) => { spawns += 1; mutations += 1; }

@@ -332,6 +332,8 @@ pub struct EntityRecord {
     #[serde(default)]
     pub point_light: Option<SerializedPointLight>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub spot_light: Option<me_render::SpotLight>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sprite: Option<SerializedSpriteRenderer>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rect_transform: Option<SerializedRectTransform>,
@@ -678,6 +680,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
             intensity: l.intensity,
             cast_shadows: l.cast_shadows,
         }),
+        spot_light: world.get::<me_render::SpotLight>(e).copied(),
         point_light: plight.map(|l| SerializedPointLight {
             color: l.color,
             intensity: l.intensity,

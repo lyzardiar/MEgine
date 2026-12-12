@@ -451,7 +451,7 @@ impl EditorState {
         } else if let Some((_, hit_pt)) = self.scene_ctx_hit.take() {
             [hit_pt.x, hit_pt.y + 0.5, hit_pt.z]
         } else {
-            [offset_x, if kind == "physics_box" { 3.0 } else { 1.0 }, 0.0]
+            [offset_x, if matches!(kind, "physics_box" | "spot_light") { 3.0 } else { 1.0 }, 0.0]
         };
         if matches!(kind, "audio_source" | "audio_listener") {
             if self.is_playing { return; }
@@ -470,7 +470,7 @@ impl EditorState {
             "cylinder" => (format!("Cylinder_{count}"), Some((4, [0.76, 0.58, 0.92, 1.0], 0.25, 0.35, 0)), None),
             "quad" => (format!("Quad_{count}"), Some((5, [0.88, 0.88, 0.92, 1.0], 0.05, 0.6, 0)), None),
             "light" | "point_light" => (format!("PointLight_{count}"), None, Some(([1.0, 0.82, 0.52], 12.0, 14.0))),
-            "spot_light" => (format!("SpotLight_{count}"), None, Some(([0.75, 0.88, 1.0], 18.0, 18.0))),
+            "spot_light" => (format!("SpotLight_{count}"), None, None),
             "dir_light" => (format!("DirectionalLight_{count}"), None, None),
             "camera" => (format!("Camera_{count}"), None, None),
             "audio_source" => (format!("AudioSource_{count}"), None, None),
@@ -481,7 +481,7 @@ impl EditorState {
         };
         let batch = TransactionBatch {
             label: format!("create_{kind}"),
-            ops: vec![SceneOp::Spawn {
+            ops: vec![if kind == "spot_light" { SceneOp::SpawnSpotLight { name, translation } } else { SceneOp::Spawn {
                 name,
                 tag: "EditorCreated".into(),
                 translation,
@@ -489,7 +489,7 @@ impl EditorState {
                 scale: [1.0, 1.0, 1.0],
                 mesh,
                 point_light,
-            }],
+            }}],
         };
         if let Some(spawned) = self.commit_tx(app, batch)
             && let Some(&e) = spawned.first()

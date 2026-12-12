@@ -68,6 +68,7 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
         active_axis: state.hovered_gizmo_axis,
         selection_model,
         selection_aabb,
+        spot_light_gizmo: sel.filter(|_| !state.scene_is_2d).and_then(|entity| AuthoritativeScene::get(&app.world).spot_lights.iter().find(|spot| spot.entity == entity).cloned()),
         point_light_gizmo,
         dir_light_gizmo,
         camera_frustum,

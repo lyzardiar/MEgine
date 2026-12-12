@@ -86,7 +86,7 @@ macro_rules! entity_v27 {
                     mesh: self.mesh,
                     camera: self.camera,
                     dir_light: self.dir_light,
-                    point_light: self.point_light,
+                    spot_light: None, point_light: self.point_light,
                     sprite: self.sprite.map(Into::into),
                     rect_transform: self.rect_transform,
                     ui_canvas: self.ui_canvas,

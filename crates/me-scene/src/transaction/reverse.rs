@@ -100,6 +100,9 @@ pub(super) fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool
             if sync { joint_bindings::sync_runtime_3d(world); }
         }
         InverseOp::RestoreCameraFollow(entity, previous) => previous.restore(world, entity),
+        InverseOp::RestoreSpotLight(entity, light) => {
+            if let Some(mut value) = world.get_mut::<me_render::SpotLight>(entity) { *value = light; }
+        }
         InverseOp::RestoreVirtualCamera(entity, camera, rig) => crate::virtual_camera_2d::restore_author(world, entity, camera, rig),
         InverseOp::RestoreCameraStack(entity, previous) => camera_stack_transaction::restore(world, entity, previous),
         InverseOp::RestoreLodGroup(entity, previous) => lod_group_transaction::restore(world, entity, previous),

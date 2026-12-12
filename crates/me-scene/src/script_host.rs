@@ -554,6 +554,11 @@ impl ScriptHostAdapter for SceneScriptHost {
             SetAgentDestination3D { goal, options } => crate::set_agent_destination_3d(world, entity, me_base::Vec3::from_array(goal), options),
             StopAgent3D => crate::stop_nav_agent_3d(world, entity),
             CameraFollow(command) => crate::camera_follow_2d::apply_script_command(world, entity, command),
+            SpotLight { inner, outer, color } => {
+                if let Some(mut light) = world.get_mut::<me_render::SpotLight>(entity) {
+                    *light = me_render::SpotLight { inner_angle_deg: inner, outer_angle_deg: outer, color, ..*light }.normalized();
+                }
+            }
             CollisionMask3D(mask) => physics_3d::set_mask(world, entity, mask),
             Joint3D(command) => joints_3d::apply(world, entity, command),
             BodyVelocity2D(velocity) => {

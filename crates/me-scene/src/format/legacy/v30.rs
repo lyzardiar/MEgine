@@ -118,7 +118,7 @@ fn into_current<C>(scene: SceneV30<C>) -> SceneAsset where ParticleV23<C>: Into<
             mesh: row.mesh,
             camera: row.camera,
             dir_light: row.dir_light,
-            point_light: row.point_light,
+            spot_light: None, point_light: row.point_light,
             sprite: row.sprite.map(Into::into),
             rect_transform: row.rect_transform,
             ui_canvas: row.ui_canvas,

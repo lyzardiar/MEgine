@@ -229,6 +229,8 @@ pub enum TxError {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum SceneOp {
+    SpawnSpotLight { name: String, translation: [f32; 3] },
+    SetSpotLight { entity_bits: u64, light: me_render::SpotLight },
     #[serde(skip)]
     SpawnParticle2D { local: LocalTransform, sibling_index: u32 },
     #[serde(skip)]
@@ -390,6 +392,7 @@ enum InverseOp {
     RestoreVirtualCamera(Entity, Option<me_render::VirtualCamera2D>, Option<me_render::VirtualCameraRig2D>),
     RestoreCameraStack(Entity, Option<CameraStack2D>),
     RestoreLodGroup(Entity, Option<me_render::LodGroup>),
+    RestoreSpotLight(Entity, me_render::SpotLight),
     RestoreCamera3D(Entity, Camera3D),
     RestorePrefabLinks(Vec<(Entity, Option<crate::PrefabInstanceNode>)>),
     RestorePrefabOverrides(Entity, std::collections::BTreeSet<String>),
@@ -689,6 +692,7 @@ impl TransactionLog {
     }
 }
 
+mod spot_light;
 fn apply_single_op(
     world: &mut World,
     op: &SceneOp,
@@ -756,6 +760,8 @@ fn apply_single_op(
         SceneOp::SetPrefabLinks(_) | SceneOp::SetPrefabField { .. } | SceneOp::RevertPrefabField { .. } | SceneOp::RevertPrefabComponent { .. }
         | SceneOp::RevertPrefabInstance { .. } | SceneOp::RevertPrefabInstanceWithOrigin { .. } | SceneOp::UnpackPrefabInstance { .. } =>
             prefab_transaction::apply_command(world, op, spawned),
+        SceneOp::SpawnSpotLight { name, translation } => Ok(spot_light::spawn(world, name, *translation, spawned)),
+        SceneOp::SetSpotLight { entity_bits, light } => spot_light::set(world, *entity_bits, *light),
         SceneOp::SpawnParticle2D { local, sibling_index } => Ok(particle_2d_transaction::spawn(world, *local, *sibling_index, spawned)),
         SceneOp::EditParticle2D { entity_bits, edit } => {
             let inverse = particle_2d_transaction::apply(world, *entity_bits, edit)?;
@@ -836,13 +842,7 @@ fn apply_single_op(
             Ok(InverseOp::RestoreAnimatorMotion3D(entity, state.clone(), before))
         }
         SceneOp::Spawn {
-            name,
-            tag,
-            translation,
-            rotation,
-            scale,
-            mesh,
-            point_light,
+            name, tag, translation, rotation, scale, mesh, point_light,
         } => {
             let mut ec = world.spawn((
                 SceneName(name.clone()),

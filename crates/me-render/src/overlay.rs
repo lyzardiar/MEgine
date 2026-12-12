@@ -5,6 +5,10 @@
 //! - Selection Orange (`#FF8E26`) real-AABB bounding wireframe, Light spheres/rays, and Camera Frustum.
 
 use crate::pbr_pipeline::frame_debug_3d::{DebugEventKind, DebugPass, DebugPipeline, FrameDebug3d, begin_pass, capture_editor_overlay, close_pass, encode_draw};
+use crate::ExtractedSpotLight;
+mod spot_cone;
+use spot_cone::emit_spot_light_cone;
+
 use crate::gizmo::{GizmoAxis, GizmoMode};
 use crate::overlay_physics_3d::{self as physics, ColliderOutline3D};
 use crate::gizmo_mesh::{emit_unity_gizmo, LineVertex, SolidVertex};
@@ -37,6 +41,7 @@ pub struct OverlayDrawDesc {
     pub active_axis: Option<GizmoAxis>,
     pub selection_model: Option<Mat4>,
     pub selection_aabb: Option<([f32; 3], [f32; 3])>,
+    pub spot_light_gizmo: Option<ExtractedSpotLight>,
     pub point_light_gizmo: Option<(Vec3, f32)>,
     pub dir_light_gizmo: Option<(Vec3, Vec3)>,
     pub camera_frustum: Option<(Mat4, f32, f32)>,
@@ -67,6 +72,7 @@ impl Default for OverlayDrawDesc {
             active_axis: None,
             selection_model: None,
             selection_aabb: None,
+            spot_light_gizmo: None,
             point_light_gizmo: None,
             dir_light_gizmo: None,
             camera_frustum: None,
@@ -269,7 +275,15 @@ impl EditorOverlayRenderer {
         view_proj: Mat4,
         desc: OverlayDrawDesc,
     ) {
-        self.encode_overlay(gpu, target_view, depth_view, view_proj, desc, None);
+        self.render_desc_with_spot_lights(gpu, target_view, depth_view, view_proj, desc, &[]);
+    }
+
+    /// Supply selected or globally visible spot lights for the Scene 3D overlay.
+    pub fn render_desc_with_spot_lights(
+        &self, gpu: &GpuDevice, target_view: &wgpu::TextureView, depth_view: Option<&wgpu::TextureView>,
+        view_proj: Mat4, desc: OverlayDrawDesc, spot_lights: &[ExtractedSpotLight],
+    ) {
+        self.encode_overlay(gpu, target_view, depth_view, view_proj, desc, spot_lights, None);
     }
 
     /// Capture and replay only the selected viewport's eligible overlay.
@@ -279,7 +293,7 @@ impl EditorOverlayRenderer {
         debug: &mut dyn FrameDebug3d,
     ) {
         if capture_editor_overlay(target_view_id, view_id, game_show_gizmos) {
-            self.encode_overlay(gpu, target_view, depth_view, view_proj, desc, Some(debug));
+            self.encode_overlay(gpu, target_view, depth_view, view_proj, desc, &[], Some(debug));
         } else {
             self.render_desc_with_depth(gpu, target_view, depth_view, view_proj, desc);
         }
@@ -287,7 +301,7 @@ impl EditorOverlayRenderer {
 
     fn encode_overlay(
         &self, gpu: &GpuDevice, target_view: &wgpu::TextureView, depth_view: Option<&wgpu::TextureView>,
-        view_proj: Mat4, desc: OverlayDrawDesc, mut debug: Option<&mut dyn FrameDebug3d>,
+        view_proj: Mat4, desc: OverlayDrawDesc, spot_lights: &[ExtractedSpotLight], mut debug: Option<&mut dyn FrameDebug3d>,
     ) {
         if debug.as_ref().is_some_and(|capture| capture.stopped()) {
             return;
@@ -348,12 +362,23 @@ impl EditorOverlayRenderer {
             }
         }
 
+        if desc.show_gizmos {
+            if let Some(spot) = &desc.spot_light_gizmo { emit_spot_light_cone(&mut lines, spot); }
+            for spot in spot_lights { emit_spot_light_cone(&mut lines, spot); }
+        }
         let gizmo_solid_end = solids.len().min(self.max_solid_verts);
         if let Some(reference) = desc.lod_reference { lod_reference::emit(&mut solids, reference); }
         if !desc.show_grid && lines.is_empty() && solids.is_empty() && !show_nav {
             return;
         }
-        let total_lines = lines.len().min(self.max_line_verts);
+        let total_lines = lines.len();
+        let expanded_lines = (total_lines > self.max_line_verts).then(|| gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("me-render-overlay-spot-lines"),
+            size: (total_lines * std::mem::size_of::<LineVertex>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        }));
+        let line_buffer = expanded_lines.as_ref().unwrap_or(&self.line_vb);
         let total_solids = solids.len().min(self.max_solid_verts);
         let u = OverlayUniforms {
             view_proj: view_proj.to_cols_array_2d(),
@@ -367,7 +392,7 @@ impl EditorOverlayRenderer {
         };
         gpu.queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&u));
         if total_lines > 0 {
-            gpu.queue.write_buffer(&self.line_vb, 0, bytemuck::cast_slice(&lines[..total_lines]));
+            gpu.queue.write_buffer(line_buffer, 0, bytemuck::cast_slice(&lines));
         }
         if total_solids > 0 {
             gpu.queue.write_buffer(&self.solid_vb, 0, bytemuck::cast_slice(&solids[..total_solids]));
@@ -413,14 +438,14 @@ impl EditorOverlayRenderer {
                 let pipeline = if depth_view.is_some() { &self.depth_line_pipeline } else { &self.top_line_pipeline };
                 pass.set_pipeline(&pipeline.raw);
                 pass.set_bind_group(0, &self.uniform_bg, &[]);
-                pass.set_vertex_buffer(0, self.line_vb.slice(..));
+                pass.set_vertex_buffer(0, line_buffer.slice(..));
                 if bounds_end > 0 { stopped = overlay_draw(&mut debug, &mut pass, pipeline, "selection bounds", (0, bounds_end as u32)); }
                 if !stopped && visible_end > bounds_end { stopped = overlay_draw(&mut debug, &mut pass, pipeline, "3D collider outlines", (bounds_end as u32, visible_end as u32)); }
             }
             if !stopped && depth_line_count > visible_end {
                 pass.set_pipeline(&self.occluded_line_pipeline.raw);
                 pass.set_bind_group(0, &self.uniform_bg, &[]);
-                pass.set_vertex_buffer(0, self.line_vb.slice(..));
+                pass.set_vertex_buffer(0, line_buffer.slice(..));
                 stopped = overlay_draw(&mut debug, &mut pass, &self.occluded_line_pipeline, "occluded 3D collider outlines", (visible_end as u32, depth_line_count as u32));
             }
             close_pass(pass, info.as_ref());
@@ -450,7 +475,7 @@ impl EditorOverlayRenderer {
             if total_lines > depth_line_count {
                 pass.set_pipeline(&self.top_line_pipeline.raw);
                 pass.set_bind_group(0, &self.uniform_bg, &[]);
-                pass.set_vertex_buffer(0, self.line_vb.slice(..));
+                pass.set_vertex_buffer(0, line_buffer.slice(..));
                 stopped = overlay_draw(&mut debug, &mut pass, &self.top_line_pipeline, "gizmo lines", (depth_line_count as u32, total_lines as u32));
             }
             if !stopped && total_solids > 0 {

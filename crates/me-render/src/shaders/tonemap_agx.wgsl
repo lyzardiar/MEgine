@@ -15,7 +15,6 @@ struct FrameGlobals {
     urp_params: vec4<f32>, // x=mip_lod_bias, y=ssao_intensity, z=ssao_direct_strength, w=cas_sharpness
     urp_extra: vec4<f32>,  // x=shadow_softness, y=aa_enabled, z=solid_clear, w=additive_particles
     local_shadow_vp: array<mat4x4<f32>, 8>,
-    local_shadow_indices: array<vec4<i32>, 2>,
     clear_srgb: vec4<f32>,
 };
 

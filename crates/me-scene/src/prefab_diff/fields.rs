@@ -117,6 +117,7 @@ const CORE: &[Component] = &[
     component!(camera_stack_2d: enabled, base_layer_mask, overlays;),
     component!(lod_group: local_center, local_diameter, levels;),
     component!(dir_light: color, intensity, cast_shadows;),
+    component!(spot_light: enabled, color, intensity, range, inner_angle_deg, outer_angle_deg, cast_shadows, shadow_bias, shadow_near;),
     component!(point_light: color, intensity, range;),
     component!(sprite: enabled, draw_mode, tile_mode, size, color, flip_x, flip_y, sorting_layer, order_in_layer, light_mode, mask_interaction;
         sprite!(sprite),
