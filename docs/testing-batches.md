@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E197`、`E198`、`E199` 及 `E196` 补充对应 `648f9d3059..4938ef582b`（含首尾）。初跑 10 过 1 失败，退出 101。区域力修复前两次复现或追踪仍各有一项失败，分别 2、24 项通过，退出 101。修正搜索框残留焦点和菜单分层退出后，受影响的 8 项全过。另测 Prefab 双实例 3 过 1 失败，退出 101。按标题和数值两行分别核对布局及点击，恢复步进按钮宽度，针对性 2 项及原失败项 1 项均退出 0。跨模块初跑尚余 3 项待复验。证据在本地 `tmp/docs-artifacts/editor-wave2/batch61-*`、`ignored-prefab/run-*/result.log`。
+
 - `E194`、`E195`、`E196` 对应 `3e2f050e6b..c9b1808014`（含首尾）。`batch60-integrated` 通过 15 项，退出 0。复验原失败项 8 个，含改为按实际菜单和滚动命中回放的用例。跨模块初跑的 25 项失败中还有 11 项待查。证据在本地 `tmp/docs-artifacts/editor-wave2/batch60-integrated.log` 和 `export/suite-retests.tsv`。
 
 - `E191`、`E192`、`E193` 对应 `04fbdcd2aa..7a4584867b`（含首尾）。Windows Debug 的 `batch59-integrated` 通过 40 项，跳过 2 项独立吞吐探针。`stable-scroll` 另过 2 项，均退出 0。RTX 3050 Vulkan 1600×900，1,200 张 PNG 滚动 216/221 帧可见项全就绪，首屏 428 ms，CPU 至提交 P95 18.53 ms。Sun Temple 144 张 JPEG 首轮全目录 1.40 s，回访 676 ms，144 命中、无重解码。证据在本地 `tmp/docs-artifacts/editor-wave2/` 同名日志及 `stable-scroll-shots/`。这是单机测量，非帧率保证。
