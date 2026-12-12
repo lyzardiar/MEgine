@@ -12,10 +12,10 @@ use me_scene::{CameraTargetTexture, CanvasComponentEdit as Edit, SceneOp, Transa
 #[cfg(test)]
 mod tests;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) enum Clipboard {
     Camera(Camera3D),
-    Mesh(CompKind, MeshRenderer),
+    Mesh(CompKind, MeshRenderer, Option<me_scene::skinning_3d::StaticMesh3D>),
     Directional(DirectionalLight),
     Point(PointLight),
 }
@@ -26,12 +26,12 @@ pub(crate) fn handles(kind: CompKind) -> bool {
 }
 
 pub(crate) fn can_paste(state: &EditorState, kind: CompKind) -> bool {
-    match (kind, state.copied_component) {
+    match (kind, state.copied_component.as_ref()) {
         (CompKind::Transform, _) => state.copied_transform.is_some(),
         (CompKind::Camera, Some(Clipboard::Camera(_)))
         | (CompKind::DirectionalLight, Some(Clipboard::Directional(_)))
         | (CompKind::PointLight, Some(Clipboard::Point(_))) => true,
-        (target, Some(Clipboard::Mesh(source, _))) => source == target,
+        (target, Some(Clipboard::Mesh(source, _, _))) => *source == target,
         _ => false,
     }
 }
@@ -64,7 +64,7 @@ pub(crate) fn entry(state: &EditorState, app: &App, target: Option<Entity>, kind
 
 pub(crate) fn add(state: &mut EditorState, app: &mut App, entity: Entity, kind: &str) -> bool {
     let (edit, label) = match kind {
-        "mesh" => (Edit::MeshRenderer(Some(Default::default())), "Add Mesh Filter + Mesh Renderer"),
+        "mesh" => (Edit::MeshRenderer(Some(Default::default()), None), "Add Mesh Filter + Mesh Renderer"),
         "camera" => (Edit::Camera(Some(Camera3D { active: false, ..Default::default() })), "Add Camera"),
         "dir_light" => (Edit::DirectionalLight(Some(Default::default())), "Add Directional Light"),
         "point_light" | "light" => (Edit::PointLight(Some(Default::default())), "Add Point Light"),
@@ -123,7 +123,7 @@ fn camera_ops(state: &EditorState, app: &mut App, entity: Entity, action: &str) 
     // Keep the routing components on the destination. A settings paste cannot detach a stack.
     let constrained = base || !links.is_empty() || app.world.get::<CameraFollow2D>(entity).is_some();
     let next = if action == "CompCtx_Paste" {
-        let Some(Clipboard::Camera(camera)) = state.copied_component else { return Err("Copy a Camera first"); };
+        let Some(Clipboard::Camera(camera)) = state.copied_component.clone() else { return Err("Copy a Camera first"); };
         if constrained && camera.projection != CameraProjection::Orthographic
             || !links.is_empty() && (!camera.active || camera.pixel_perfect_2d.is_some()) {
             return Err("Copied settings conflict with this camera stack or Camera Follow 2D");
@@ -146,10 +146,17 @@ fn copy(state: &mut EditorState, app: &App, entity: Entity, kind: CompKind) {
             CompKind::Camera => world.get::<Camera3D>(entity).copied().map(Clipboard::Camera),
             CompKind::DirectionalLight => world.get::<DirectionalLight>(entity).copied().map(Clipboard::Directional),
             CompKind::PointLight => world.get::<PointLight>(entity).copied().map(Clipboard::Point),
-            _ => world.get::<MeshRenderer>(entity).copied().map(|mesh| Clipboard::Mesh(kind, mesh)),
+            _ => world.get::<MeshRenderer>(entity).copied().and_then(|mut mesh| {
+                let binding = world.get::<me_scene::skinning_3d::StaticMesh3D>(entity).cloned();
+                if kind == CompKind::MeshFilter && (world.get::<me_render::SkinnedMesh3D>(entity).is_some()
+                    || (mesh.mesh_id >= 6 && binding.is_none())) { return None; }
+                if binding.is_some() { mesh.mesh_id = me_scene::skinning_3d::UNRESOLVED_MESH; }
+                Some(Clipboard::Mesh(kind, mesh, binding))
+            }),
         };
     }
     if can_paste(state, kind) { state.log("INFO", format!("Copied {} values", kind.label())); }
+    else if kind == CompKind::MeshFilter { state.log("WARN", "Only built-in and static model filters can be copied"); }
 }
 
 fn edits(state: &EditorState, app: &mut App, entity: Entity, kind: CompKind, action: &str) -> Result<Vec<SceneOp>, &'static str> {
@@ -159,7 +166,7 @@ fn edits(state: &EditorState, app: &mut App, entity: Entity, kind: CompKind, act
         let reason = remove_reason(state, app, entity, kind);
         if !reason.is_empty() { return Err(reason); }
     }
-    let copied = state.copied_component.filter(|_| paste);
+    let copied = state.copied_component.clone().filter(|_| paste);
     let edit = match kind {
         CompKind::Camera => return camera_ops(state, app, entity, action),
         CompKind::DirectionalLight => {
@@ -174,7 +181,7 @@ fn edits(state: &EditorState, app: &mut App, entity: Entity, kind: CompKind, act
         }
         CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::Material => {
             let mut live = *app.world.get::<MeshRenderer>(entity).ok_or("Missing Mesh Renderer")?;
-            let source = if let Some(Clipboard::Mesh(_, mesh)) = copied { mesh } else { Default::default() };
+            let (source, binding) = if let Some(Clipboard::Mesh(_, mesh, binding)) = copied { (mesh, binding) } else { Default::default() };
             if kind == CompKind::Material {
                 if remove { return Err("Material is part of Mesh Renderer"); }
                 return Ok(vec![SceneOp::SetMeshMaterial { entity_bits: entity.to_bits(), material: Box::new(source) }]);
@@ -182,13 +189,15 @@ fn edits(state: &EditorState, app: &mut App, entity: Entity, kind: CompKind, act
             if kind == CompKind::MeshFilter {
                 if app.world.get::<me_render::SkinnedMesh3D>(entity).is_some() { return Err("Change the skinned mesh source instead"); }
                 live.mesh_id = source.mesh_id;
+                return Ok(vec![edit_op(entity, Edit::MeshRenderer(Some(live), binding))]);
             } else {
                 live.enabled = source.enabled;
                 live.cast_shadows = source.cast_shadows;
                 live.receive_shadows = source.receive_shadows;
                 live.dynamic_occlusion = source.dynamic_occlusion;
             }
-            Edit::MeshRenderer((!remove).then_some(live))
+            let binding = app.world.get::<me_scene::skinning_3d::StaticMesh3D>(entity).filter(|_| !remove).cloned();
+            Edit::MeshRenderer((!remove).then_some(live), binding)
         }
         _ => return Err("Unsupported component"),
     };

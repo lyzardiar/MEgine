@@ -58,7 +58,7 @@ pub(super) fn validate(world: &World, op: &SceneOp) -> Result<(), TxError> {
         SceneOp::SetParent { entity_bits, parent_bits } | SceneOp::ReparentEntity { entity_bits, new_parent_bits: parent_bits, .. } => { bits(*entity_bits)?; parent_bits.map_or(Ok(()), bits) }
         SceneOp::RevertPrefabInstance { instance_root_bits } | SceneOp::RevertPrefabInstanceWithOrigin { instance_root_bits }
         | SceneOp::UnpackPrefabInstance { instance_root_bits } => bits(*instance_root_bits),
-        SceneOp::SpawnGltfModel { parent, .. } | SceneOp::SpawnCameraFollow2D { parent, .. } | SceneOp::SpawnTimelineDirector { parent, .. }
+        SceneOp::SpawnGltfModel { parent, .. } | SceneOp::SpawnStaticGltfModel { parent, .. } | SceneOp::SpawnCameraFollow2D { parent, .. } | SceneOp::SpawnTimelineDirector { parent, .. }
         | SceneOp::PasteSubtree { parent, .. } | SceneOp::SpawnTilemap { grid: parent, .. } => parent.map_or(Ok(()), |entity| reject_transient(world, entity)),
         SceneOp::BindCanvasControl { owner, target: binding, .. } => { target(*owner)?; binding.map_or(Ok(()), target) }
         SceneOp::SpawnCanvas(records) => records.iter().try_for_each(|record| {

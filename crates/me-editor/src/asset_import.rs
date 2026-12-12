@@ -277,14 +277,20 @@ pub fn import_single_glb(
     let name = path.file_stem().and_then(|name| name.to_str()).unwrap_or("ImportedMesh").to_owned();
     let tris = model.mesh.indices.len() / 3;
     let skin = skinning_3d::imported_skin_binding(&source, 0, &model).map(Box::new);
-    let mesh_id = if skin.is_some() {
-        skinning_3d::stage_gltf_import(&mut app.world, &state.project_root, &source, 0, model);
-        skinning_3d::UNRESOLVED_MESH
-    } else {
-        renderer.upload_named_mesh(name.clone(), Some(source.relative), &model.mesh).ok_or("MegaBuffer full")?
-    };
+    let static_mesh = if skin.is_none() {
+        let binding = crate::skinning_3d::static_source(&state.project_root, &source)?;
+        let key = me_render::SkinMeshKey::new(source.guid, &source.relative, 0);
+        renderer.upload_static_model(key, &name, source.relative.clone(), &model.mesh).ok_or("MegaBuffer full")?;
+        Some(binding)
+    } else { None };
+    skinning_3d::stage_gltf_import(&mut app.world, &state.project_root, &source, 0, model);
+    let mesh_id = skinning_3d::UNRESOLVED_MESH;
     let mesh = MeshRenderer { mesh_id, base_color: [0.85, 0.82, 0.78, 1.0], metallic: 0.1, roughness: 0.55, ..Default::default() };
-    let ops = vec![SceneOp::SpawnGltfModel { name: name.clone(), mesh, skin, parent, triangle_count: tris }];
+    let ops = vec![if let Some(binding) = static_mesh {
+        SceneOp::SpawnStaticGltfModel { name: name.clone(), mesh, binding, parent, triangle_count: tris }
+    } else {
+        SceneOp::SpawnGltfModel { name: name.clone(), mesh, skin, parent, triangle_count: tris }
+    }];
     let e = state.commit_tx(app, TransactionBatch { label: format!("Import {name}"), ops })
         .and_then(|spawned| spawned.first().copied()).ok_or("model import transaction failed")?;
     if state.sync_skinning_3d(app, Some(renderer)) { app.tick_edit_only(); }

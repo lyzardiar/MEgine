@@ -191,6 +191,8 @@ pub enum TxError {
     MissingSkinnedMesh3D(u64),
     #[error("entity {0} has no Animator state '{1}'")]
     MissingAnimatorState(u64, String),
+    #[error("Mesh Filter source conflicts with the renderer or skin")]
+    InvalidMeshFilter,
     #[error("entity {entity}: {source}")]
     InvalidParticleSettings { entity: u64, source: me_vfx::ParticleValidationError },
     #[error("entity {entity}: invalid Particle System 3D {source}")]
@@ -291,6 +293,8 @@ pub enum SceneOp {
     UnpackPrefabInstance { instance_root_bits: u64 },
     #[serde(skip)]
     SpawnGltfModel { name: String, mesh: MeshRenderer, skin: Option<Box<crate::SerializedSkinnedMesh3D>>, parent: Option<Entity>, triangle_count: usize },
+    #[serde(skip)]
+    SpawnStaticGltfModel { name: String, mesh: MeshRenderer, binding: crate::skinning_3d::StaticMesh3D, parent: Option<Entity>, triangle_count: usize },
     SetSkinnedMesh3D { entity_bits: u64, binding: Box<crate::SerializedSkinnedMesh3D> },
     #[serde(skip)]
     SetAnimatorMotion3D { entity_bits: u64, state: String, motion: String },
@@ -886,11 +890,15 @@ fn apply_single_op(
         SceneOp::SetPhysicsSettings3D(_) | SceneOp::SetRigidBody3D { .. } | SceneOp::SetCollider3D { .. } | SceneOp::SetColliderMaterial3D { .. }
         | SceneOp::SetSceneLayer { .. } | SceneOp::SetCollisionMasks3D { .. } => physics_3d_transaction::apply(world, op),
         SceneOp::SetScripts { entity_bits, before, after } => script_transaction::apply(world, *entity_bits, before, after),
-        SceneOp::SpawnGltfModel { name, mesh, skin, parent, triangle_count } => {
+        SceneOp::SpawnGltfModel { name, mesh, parent, triangle_count, .. }
+        | SceneOp::SpawnStaticGltfModel { name, mesh, parent, triangle_count, .. } => {
             if let Some(parent) = parent && world.get_entity(*parent).is_err() { return Err(TxError::UnknownEntity(parent.to_bits())); }
             let info = crate::skinning_3d::ImportedGltfMesh { source_file: name.clone(), triangle_count: *triangle_count };
-            let mut entity = world.spawn((SceneName(name.clone()), SceneTag("ImportedGLB".into()), *mesh, info, LocalTransform::IDENTITY, WorldTransform::IDENTITY));
-            if let Some(skin) = skin { entity.insert(me_render::SkinnedMesh3D::from(skin.as_ref())); }
+            let mut mesh = *mesh;
+            if !matches!(op, SceneOp::SpawnGltfModel { skin: None, .. }) { mesh.mesh_id = crate::skinning_3d::UNRESOLVED_MESH; }
+            let mut entity = world.spawn((SceneName(name.clone()), SceneTag("ImportedGLB".into()), mesh, info, LocalTransform::IDENTITY, WorldTransform::IDENTITY));
+            if let SceneOp::SpawnGltfModel { skin: Some(skin), .. } = op { entity.insert(me_render::SkinnedMesh3D::from(skin.as_ref())); }
+            if let SceneOp::SpawnStaticGltfModel { binding, .. } = op { entity.insert(binding.clone()); }
             if let Some(parent) = parent { entity.insert(ParentEntity(*parent)); }
             let entity = entity.id();
             spawned.push(entity);

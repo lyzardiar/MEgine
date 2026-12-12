@@ -20,6 +20,7 @@ pub(crate) struct SkinUi {
     pub(crate) folded: bool,
     pub(crate) sidebar: bool,
     pub(crate) picker: Option<(String, Entity, usize)>,
+    pub(crate) mesh_page: usize,
     pub(crate) draft: Option<(Entity, bool, f32)>,
     pub(crate) telemetry: std::collections::HashMap<Entity, me_render::SkinInstanceTelemetry>,
 }
@@ -97,7 +98,10 @@ pub(crate) fn sync_preview(state: &EditorState, renderer: &mut SceneRenderer) {
         model.mesh_id = renderer.upload_cooked_skin_mesh(key, name, model.source.relative.clone(), &model.cooked.mesh, skin);
         model.upload_failed = model.mesh_id.is_none();
     }
-    if model.mesh_id.is_none_or(|id| renderer.mesh_metadata(id).is_none()) {
+    if model.cooked.skin.is_none() {
+        let key = SkinMeshKey::new(model.source.guid, &model.source.relative, 0);
+        model.mesh_id = renderer.upload_static_model(key, name, model.source.relative.clone(), &model.cooked.mesh);
+    } else if model.mesh_id.is_none_or(|id| renderer.mesh_metadata(id).is_none()) {
         model.mesh_id = renderer.upload_named_mesh(name, Some(model.source.relative.clone()), &model.cooked.mesh);
     }
     if let Some(meta) = model.mesh_id.and_then(|id| renderer.mesh_metadata(id)) {

@@ -348,11 +348,7 @@ pub fn handle_inspector_command(
         "CompCtx_Copy" | "CompCtx_Paste" => return true,
         "CompCtx_Remove" => remove_component(state, app, e),
         other => {
-            if let Some(mid) = other.strip_prefix("MatMesh_").and_then(|s| s.parse::<u32>().ok()) {
-                if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
-                    mr.mesh_id = mid;
-                }
-            } else if let Some(i) = other.strip_prefix("SetTag_").and_then(|s| s.parse::<usize>().ok())
+            if let Some(i) = other.strip_prefix("SetTag_").and_then(|s| s.parse::<usize>().ok())
                 && let Some(&tag) = UNITY_TAGS.get(i)
             {
                 app.world.entity_mut(e).insert(SceneTag(tag.into()));

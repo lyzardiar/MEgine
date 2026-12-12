@@ -1,4 +1,4 @@
-//! Frozen MSCENE73 through MSCENE80 layouts from parallel scene writers.
+//! Frozen MSCENE73 through MSCENE81 layouts from parallel scene writers.
 use super::CameraFollowV72;
 use super::particle_v72::{LimitParticle, ParticleV72, TrailLimitParticle, TrailParticle};
 use super::sprite_renderer::{LegacySpriteRenderer, SpriteRendererV74};
@@ -113,6 +113,44 @@ archive_scene!(SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedC
 archive_scene!(SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
     [spot_light: Option<me_render::SpotLight>,], SpotEntityV80, SpotSceneV80,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>);
+
+// V81 retained the spot layout and appended these three fields after the skipped repair copy.
+archive_scene!(SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+    [spot_light: Option<me_render::SpotLight>,], EntityV81, SceneV81,
+    buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
+    timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorController>,
+    collider_material_3d: Option<me_physics::ColliderMaterial3D>);
+
+pub(in crate::format) fn decode_bin_v81(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    decode_scene_layout!(payload, 81, ArchivedSceneV81, SceneV81, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
+        surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d, buoyancy_effector_2d, navmesh_link_3d,
+        one_way_platform_2d, spot_light, timeline_player, animator_controller, collider_material_3d);
+    Err(SceneFormatError::Binary("unrecognized MSCENE81 entity layout".into()))
+}
+
+#[test]
+fn v81_retains_spot_and_collider_material_without_guessing_a_static_source() {
+    let old = SceneV81 { schema_version: 81, entities: vec![EntityV81 {
+        stable_id: 112, spot_light: Some(Default::default()), collider_material_3d: Some(Default::default()),
+        animator_controller: Some(SerializedAnimatorController::from(&me_anim::AnimatorController::default())),
+        timeline_player: Some(SerializedTimelinePlayer { duration: 2.0, looping: true, curve_mode: Default::default(),
+            translation_keys: vec![(0.25, [1.0; 3])], rotation_keys: vec![], scale_keys: vec![] }),
+        mesh: Some(SerializedMeshRenderer::from(&MeshRenderer { mesh_id: 11, ..Default::default() })), ..Default::default()
+    }], ..Default::default() };
+    let mut bytes = b"MSCENE81".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
+    let scene = crate::format::binary::decode_scene_bin(&bytes).unwrap();
+    let row = &scene.entities[0];
+    assert_eq!(row.stable_id, 112);
+    assert!(row.spot_light.is_some() && row.collider_material_3d.is_some());
+    assert!(row.static_mesh_3d.is_none());
+    assert!(row.animator_controller.is_some());
+    assert_eq!(row.timeline_player.as_ref().unwrap().translation_keys, [(0.25, [1.0; 3])]);
+    assert_eq!(row.mesh.as_ref().unwrap().mesh_id, 11);
+    let output = encode_scene_bin(&scene).unwrap();
+    assert_eq!(&output[..8], b"MSCENE82");
+    assert_eq!(crate::format::binary::decode_scene_bin(&output).unwrap(), scene);
+}
 
 pub(in crate::format) fn decode_bin_v80(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     decode_scene_layout!(payload, 80, ArchivedSpotSceneV80, SpotSceneV80, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,

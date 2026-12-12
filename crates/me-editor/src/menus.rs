@@ -342,24 +342,7 @@ pub fn attach_active_popover(
         OpenMenu::ConsoleContext => ("__CONTEXT__", build_console_context_menu(state)),
         OpenMenu::AnimatorContext => ("__CONTEXT__", crate::context_menus::build_animator_context_menu(state)),
         OpenMenu::AddComponent => ("OpenAddCompBtn", add_component_entries(state, app)),
-        OpenMenu::MeshPick => {
-            let cur = mesh.map(|m| m.mesh_id).unwrap_or(u32::MAX);
-            let mut list = Vec::new();
-            if state.mesh_registry_snapshot.is_empty() {
-                for (id, lbl) in [(0, "Cube"), (1, "Sphere"), (2, "Plane"), (3, "Capsule"), (4, "Cylinder"), (5, "Quad")] {
-                    list.push(item_ex(format!("MatMesh_{id}"), Some(ic::HEXAGON), lbl, "", true, cur == id));
-                }
-            } else {
-                for m in &state.mesh_registry_snapshot {
-                    if m.mesh_id == 6 {
-                        list.push(MenuEntry::Separator);
-                    }
-                    let stats = format!("{} tris", m.triangle_count);
-                    list.push(item_ex(format!("MatMesh_{}", m.mesh_id), Some(ic::HEXAGON), m.name.clone(), stats, true, cur == m.mesh_id));
-                }
-            }
-            ("InspMeshField", list)
-        }
+        OpenMenu::MeshPick => ("InspMeshField", crate::skinning_3d::static_mesh::entries(state, app, win_h)),
         OpenMenu::ShaderPick => {
             let cur = mesh.map(|m| m.shading_model).unwrap_or(u32::MAX);
             (

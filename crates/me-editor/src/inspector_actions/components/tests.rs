@@ -172,3 +172,49 @@ fn adding_a_camera_to_a_linked_instance_only_changes_the_instance() {
     assert!(app.world.get::<Camera3D>(entity).is_none());
     assert_eq!(std::fs::read_to_string(source.path).unwrap(), data);
 }
+
+#[test]
+fn static_filter_copy_reset_remove_undo_and_skin_protection_use_the_inspector_target() {
+    use me_scene::skinning_3d::{StaticMesh3D, UNRESOLVED_MESH};
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    state.project_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/E57/Missing");
+    let binding = StaticMesh3D { model_guid: None, model_path: "assets/Static.glb".into() };
+    let source = app.world.spawn((LocalTransform::IDENTITY, binding.clone(), MeshRenderer { mesh_id: 73, ..Default::default() })).id();
+    let target = app.world.spawn((LocalTransform::IDENTITY, MeshRenderer { mesh_id: 1, metallic: 0.43, ..Default::default() })).id();
+    state.select_entity(Some(source), &app);
+    command(&mut state, &mut app, CompKind::MeshFilter, "CompCtx_Copy");
+    state.inspector_locked = true;
+    state.locked_entity = Some(target);
+    command(&mut state, &mut app, CompKind::MeshFilter, "CompCtx_Paste");
+    assert_eq!(app.world.get::<StaticMesh3D>(target), Some(&binding));
+    assert_eq!(app.world.get::<MeshRenderer>(target).unwrap().mesh_id, UNRESOLVED_MESH);
+    assert_eq!(app.world.get::<MeshRenderer>(target).unwrap().metallic, 0.43);
+    state.undo(&mut app).unwrap();
+    assert!(app.world.get::<StaticMesh3D>(target).is_none());
+    assert_eq!(app.world.get::<MeshRenderer>(target).unwrap().mesh_id, 1);
+    state.redo(&mut app).unwrap();
+    press(&mut state, &mut app, "MatMesh_2");
+    assert!(app.world.get::<StaticMesh3D>(target).is_none());
+    assert_eq!(app.world.get::<MeshRenderer>(target).unwrap().mesh_id, 2);
+    state.undo(&mut app).unwrap();
+    assert_eq!(app.world.get::<StaticMesh3D>(target), Some(&binding));
+    command(&mut state, &mut app, CompKind::MeshFilter, "CompCtx_Reset");
+    assert!(app.world.get::<StaticMesh3D>(target).is_none());
+    state.undo(&mut app).unwrap();
+    command(&mut state, &mut app, CompKind::MeshRenderer, "CompCtx_Remove");
+    assert!(app.world.get::<StaticMesh3D>(target).is_none());
+    state.undo(&mut app).unwrap();
+    assert_eq!(app.world.get::<StaticMesh3D>(target), Some(&binding));
+
+    let skin = app.world.spawn((LocalTransform::IDENTITY, me_render::SkinnedMesh3D::default(),
+        MeshRenderer { mesh_id: 83, ..Default::default() })).id();
+    state.locked_entity = Some(skin);
+    let before = history(&app);
+    press(&mut state, &mut app, "MatMesh_0");
+    command(&mut state, &mut app, CompKind::MeshFilter, "CompCtx_Paste");
+    command(&mut state, &mut app, CompKind::MeshFilter, "CompCtx_Reset");
+    assert_eq!(history(&app), before);
+    assert_eq!(app.world.get::<MeshRenderer>(skin).unwrap().mesh_id, 83);
+    assert!(app.world.get::<StaticMesh3D>(skin).is_none());
+}

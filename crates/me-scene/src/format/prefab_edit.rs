@@ -89,10 +89,17 @@ pub(crate) fn apply_record_patch(
         let mut local = owner.get_mut::<LocalTransform>().expect("record has a transform");
         (local.translation, local.rotation, local.scale) = (after.translation, after.rotation, after.scale);
     }
-    if before.mesh != after.mesh {
+    if before.mesh != after.mesh || before.static_mesh_3d != after.static_mesh_3d {
         let mut mesh = after.mesh.as_ref().map(materialize_mesh);
-        if after.skinned_mesh_3d.is_some() && let (Some(live), Some(mesh)) = (owner.get::<MeshRenderer>(), &mut mesh) { mesh.mesh_id = live.mesh_id; }
+        if after.skinned_mesh_3d.is_some() || after.static_mesh_3d.is_some() {
+            if let Some(mesh) = &mut mesh {
+                mesh.mesh_id = owner.get::<MeshRenderer>().filter(|_| before.static_mesh_3d == after.static_mesh_3d)
+                    .map_or(crate::skinning_3d::UNRESOLVED_MESH, |live| live.mesh_id);
+            }
+        }
         put(&mut owner, mesh);
+        if before.static_mesh_3d != after.static_mesh_3d { crate::skinning_3d::invalidate_static_mesh(&mut owner); }
+        component!(static_mesh_3d);
     }
     component!(camera);
     component!(navmesh_surface_3d);

@@ -193,7 +193,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 81;
+pub const SCENE_SCHEMA_VERSION: u32 = 82;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -510,6 +510,8 @@ pub struct EntityRecord {
     pub animator_controller: Option<SerializedAnimatorController>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub collider_material_3d: Option<me_physics::ColliderMaterial3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>,
 }
 
 #[derive(
@@ -667,6 +669,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
     let joints = JointComponents::capture(world, e);
     let joints_3d = JointComponents3D::capture(world, e);
     let skinned_mesh_3d = world.get::<me_render::SkinnedMesh3D>(e).map(Into::into);
+    let static_mesh_3d = mesh.filter(|_| skinned_mesh_3d.is_none()).and_then(|_| world.get::<crate::skinning_3d::StaticMesh3D>(e)).cloned();
     let mut record = EntityRecord {
         trail_renderer_2d: world.get::<me_render::TrailRenderer2D>(e).cloned(),
         line_renderer_2d: world.get::<LineRenderer2D>(e).cloned(),
@@ -685,7 +688,10 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         scale: local.scale,
         mesh: mesh.map(|mesh| {
             let mut record = SerializedMeshRenderer::from(mesh);
-            if skinned_mesh_3d.is_some() { record.mesh_id = crate::skinning_3d::UNRESOLVED_MESH; }
+            if skinned_mesh_3d.is_some() || static_mesh_3d.is_some()
+                || (record.mesh_id >= 6 && stag.is_some_and(|tag| tag.0 == "ImportedGLB")) {
+                record.mesh_id = crate::skinning_3d::UNRESOLVED_MESH;
+            }
             record
         }),
         camera: cam.copied(),
@@ -761,6 +767,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         fixed_joint_2d: joints.fixed.map(|joint| SerializedFixedJoint2D::capture(joint, target_id)),
         hinge_joint_2d: joints.hinge.map(|joint| SerializedHingeJoint2D::capture(joint, target_id)),
         skinned_mesh_3d,
+        static_mesh_3d,
         sprite_skin_2d: world.get::<SpriteSkin2D>(e).map(SerializedSpriteSkin2D::from),
         sprite_ik_2d: sprite_ik::capture(world, e, target_id),
         rigid_body_3d: world.get::<RigidBody3D>(e).copied(),

@@ -96,6 +96,9 @@ pub fn import_gltf_directory(
     let mut total_triangles = 0usize;
     let mut ops = Vec::with_capacity(list.len());
 
+    let index = if list.iter().any(|(_, _, model, in_project)| *in_project && model.skin.is_none()) {
+        Some(me_asset::ModelAssetIndex::scan(&project).map_err(|error| error.to_string())?)
+    } else { None };
     for (idx, (name, source, model, in_project)) in list.iter().enumerate() {
         let mesh = &model.mesh;
         let tris = mesh.indices.len() / 3;
@@ -107,18 +110,30 @@ pub fn import_gltf_directory(
         }
 
         let skin = in_project.then(|| skinning_3d::imported_skin_binding(source, 0, model)).flatten();
-        let mesh_id = if skin.is_some() {
+        let mut static_binding = None;
+        let mesh_id = if *in_project {
+            if skin.is_none() {
+                let resolved = index.as_ref().expect("project models indexed").resolve(source.guid, &source.relative)?;
+                if resolved.relative != source.relative || resolved.guid != source.guid {
+                    return Err(format!("model identity changed during import: {}", source.relative));
+                }
+                static_binding = Some(skinning_3d::StaticMesh3D::from(resolved));
+            }
             skinning_3d::stage_gltf_import(&mut app.world, &project, source, 0, Arc::clone(model));
             skinning_3d::UNRESOLVED_MESH
-        } else if let Some(r) = renderer.as_deref_mut() {
-            r.upload_named_mesh(name, Some(source.relative.clone()), mesh).unwrap_or(0)
         } else {
-            0
+            tracing::warn!(model = %source.relative, "outside the active project, geometry is available only during this session");
+            renderer.as_deref_mut().and_then(|r| r.upload_named_mesh(name, Some(source.relative.clone()), mesh))
+                .unwrap_or(skinning_3d::UNRESOLVED_MESH)
         };
         // Subtle warm stone/marble albedo variation so untextured geometry reads clearly under PBR.
         let tint = 0.72 + ((idx % 7) as f32) * 0.035;
         let mesh = MeshRenderer { mesh_id, base_color: [tint, tint * 0.96, tint * 0.90, 1.0], metallic: 0.08, roughness: 0.62, ..Default::default() };
-        ops.push(SceneOp::SpawnGltfModel { name: name.clone(), mesh, skin: skin.map(Box::new), parent: None, triangle_count: tris });
+        ops.push(if let Some(binding) = static_binding {
+            SceneOp::SpawnStaticGltfModel { name: name.clone(), mesh, binding, parent: None, triangle_count: tris }
+        } else {
+            SceneOp::SpawnGltfModel { name: name.clone(), mesh, skin: skin.map(Box::new), parent: None, triangle_count: tris }
+        });
     }
     if !ops.is_empty() {
         let mut transactions = app.world.remove_resource::<TransactionLog>().unwrap_or_default();
@@ -289,5 +304,12 @@ mod tests {
         };
         assert_eq!(stats["meshEntities"].as_u64(), Some(48));
         assert_eq!(stats["totalTriangles"].as_u64(), Some(606_376));
+        let scene = me_scene::capture_scene_document(&mut app.world, "Models");
+        let imported: Vec<_> = scene.entities.iter().filter(|row| row.tag == "ImportedGLB").collect();
+        assert_eq!(imported.len(), 48);
+        assert!(imported.iter().all(|row| {
+            row.mesh.as_ref().unwrap().mesh_id == skinning_3d::UNRESOLVED_MESH
+                && (row.static_mesh_3d.is_some() ^ row.skinned_mesh_3d.is_some())
+        }));
     }
 }

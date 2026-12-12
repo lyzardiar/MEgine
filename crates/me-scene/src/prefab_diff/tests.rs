@@ -287,3 +287,23 @@ fn prefab_reconcile_normalizes_coupled_slider_and_component_masks() {
     assert!(instance.ui_button.is_none() && instance.ui_text.is_some());
     assert!(keys(&instance).is_empty());
 }
+
+#[test]
+fn static_mesh_source_and_primitive_are_one_reversible_prefab_field() {
+    let mut source = record(1, "Filter", "");
+    source.mesh = Some(crate::format::SerializedMeshRenderer::from(&me_render::MeshRenderer::default()));
+    let mut instance = source.clone();
+    let binding = crate::skinning_3d::StaticMesh3D { model_guid: Some(AssetGuid::from_hash(b"model")), model_path: "assets/A.glb".into() };
+    let field = key("mesh.mesh_id");
+    write_prefab_field(&mut instance, &field, Some(&PrefabFieldValue::new(&binding).unwrap())).unwrap();
+    assert_eq!(instance.mesh.as_ref().unwrap().mesh_id, crate::skinning_3d::UNRESOLVED_MESH);
+    let diff = diff_prefab_instance(&instance, Some(&source), &HashMap::new()).unwrap();
+    assert_eq!(diff.iter().map(|change| change.field.as_str()).collect::<Vec<_>>(), ["mesh.mesh_id"]);
+    let mut clone = source.clone();
+    write_prefab_field(&mut clone, &key("mesh"), read_prefab_field(&instance, &key("mesh")).unwrap().as_ref()).unwrap();
+    assert_eq!(clone.static_mesh_3d.as_ref(), Some(&binding));
+    write_prefab_field(&mut clone, &field, read_prefab_field(&source, &field).unwrap().as_ref()).unwrap();
+    assert_eq!(clone, source);
+    clone.skinned_mesh_3d = Some(Default::default());
+    assert!(write_prefab_field(&mut clone, &field, Some(&PrefabFieldValue::new(&binding).unwrap())).is_err());
+}

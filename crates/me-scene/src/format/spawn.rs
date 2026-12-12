@@ -164,7 +164,17 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     ));
     if let Some(mesh) = &rec.mesh {
         let mut mesh = materialize_mesh(mesh);
-        if rec.skinned_mesh_3d.is_some() { mesh.mesh_id = crate::skinning_3d::UNRESOLVED_MESH; }
+        if rec.skinned_mesh_3d.is_none() && let Some(binding) = &rec.static_mesh_3d {
+            cmd.insert(binding.clone());
+        }
+        if rec.skinned_mesh_3d.is_some() || rec.static_mesh_3d.is_some() {
+            mesh.mesh_id = crate::skinning_3d::UNRESOLVED_MESH;
+        } else if rec.tag == "ImportedGLB" && mesh.mesh_id >= 6 {
+            // Legacy ordinary imports only recorded a process-local slot. A later upload may
+            // occupy it with unrelated geometry. Leave manifest-owned slots untouched.
+            mesh.mesh_id = crate::skinning_3d::UNRESOLVED_MESH;
+            tracing::warn!(entity = rec.stable_id, "glTF import has no persistent source. Select the model in Mesh Filter to repair it");
+        }
         cmd.insert(mesh);
     }
     if let Some(timeline) = &rec.timeline_player { cmd.insert(timeline.resolve()); }

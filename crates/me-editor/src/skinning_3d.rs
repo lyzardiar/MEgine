@@ -7,8 +7,15 @@ use me_render::{SceneRenderer, SkinnedMesh3D};
 use me_scene::{SceneOp, SerializedSkinnedMesh3D, TransactionBatch, skinning_3d};
 use std::path::Path;
 
+pub(crate) mod static_mesh;
+pub(crate) use static_mesh::static_source;
+
 pub(crate) fn drop_gltf_model(tree: &me_ui::UiTree, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>, [x, y]: [f32; 2], hit: &str, path: &Path) -> bool {
     if !ui::is_model(path) { return false; }
+    if hit == "InspMeshField" {
+        static_mesh::assign(state, app, renderer, path);
+        return true;
+    }
     if hit == "Slot_Skin3dModel" && let Some(entity) = state.inspected_entity() {
         if !state.is_playing { rebind(state, app, renderer, entity, path); }
         return true;
@@ -119,7 +126,8 @@ pub(crate) fn picker_entries<'a>(state: &'a EditorState, app: &App, height: f32)
     Some((if anchor == "SkinMenu_Rebind" { "CompMenu_SkinnedMesh3D" } else { anchor }, page))
 }
 
-pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) -> bool {
+pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, mut renderer: Option<&mut SceneRenderer>) -> bool {
+    if static_mesh::command(state, app, name, renderer.as_deref_mut()) { return true; }
     if ui::preview_command(state, name) || crate::animator_skin3d_ext::command(name, state) { return true; }
     match name {
         "Fold_SkinnedMesh3D" => { state.skin_ui.folded = !state.skin_ui.folded; return true; }

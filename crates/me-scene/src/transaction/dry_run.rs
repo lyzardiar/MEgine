@@ -126,7 +126,7 @@ impl TransactionLog {
                 },
                 SceneOp::AddCameraFollow2D { .. } | SceneOp::UpdateCameraFollow2D { .. } | SceneOp::RemoveCameraFollow2D { .. }
                 | SceneOp::SwitchCameraFollow2DToOrthographic { .. } | SceneOp::RemoveCamera3D { .. } => mutations += 1,
-                SceneOp::SpawnGltfModel { parent, .. } | SceneOp::SpawnTimelineDirector { parent, .. } => {
+                SceneOp::SpawnGltfModel { parent, .. } | SceneOp::SpawnStaticGltfModel { parent, .. } | SceneOp::SpawnTimelineDirector { parent, .. } => {
                     spawns += 1;
                     if let Some(parent) = parent && world.get_entity(*parent).is_err() {
                         errors.push(TxError::UnknownEntity(parent.to_bits()).to_string());

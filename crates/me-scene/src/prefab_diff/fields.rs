@@ -107,8 +107,54 @@ const CORE: &[Component] = &[
         present: |_| true,
         optional: false,
     },
-    component!(mesh: mesh_id, enabled, base_color, metallic, roughness, emissive, shading_model, albedo_tex, normal_tex, orm_tex,
-        emissive_tex, alpha_cutoff, double_sided, transparent, cast_shadows, receive_shadows, dynamic_occlusion, normal_scale, uv_tiling, uv_offset;),
+    // Keep the public field key and legacy primitive values. A static asset and its
+    // unresolved slot are one override, including when reverting the whole renderer.
+    Component {
+        whole: Field {
+            key: "mesh",
+            read: |record| record.mesh.as_ref().map(|mesh| match &record.static_mesh_3d {
+                Some(binding) => Value::new(&(mesh, binding)),
+                None => Value::new(mesh),
+            }).transpose(),
+            write: |record, value| {
+                let (mesh, binding) = match value {
+                    Some(value) => match value.decode::<(crate::format::SerializedMeshRenderer, crate::skinning_3d::StaticMesh3D)>() {
+                        Ok((mut mesh, binding)) => { mesh.mesh_id = crate::skinning_3d::UNRESOLVED_MESH; (Some(mesh), Some(binding)) }
+                        Err(_) => (Some(value.decode()?), None),
+                    },
+                    None => (None, None),
+                };
+                if record.skinned_mesh_3d.is_some() && (binding.is_some() || mesh.as_ref().is_none_or(|m| m.mesh_id != crate::skinning_3d::UNRESOLVED_MESH)) {
+                    return Err(Error::InvalidValue("Skinned Mesh requires its own source".into()));
+                }
+                record.mesh = mesh;
+                record.static_mesh_3d = binding;
+                Ok(())
+            },
+        },
+        ..component!(mesh: enabled, base_color, metallic, roughness, emissive, shading_model, albedo_tex, normal_tex, orm_tex,
+            emissive_tex, alpha_cutoff, double_sided, transparent, cast_shadows, receive_shadows, dynamic_occlusion, normal_scale, uv_tiling, uv_offset;
+            Field {
+                key: "mesh.mesh_id",
+                read: |record| record.mesh.as_ref().map(|mesh| match &record.static_mesh_3d {
+                    Some(binding) => Value::project(binding, &asset_identity((binding.model_guid, &binding.model_path, 0))),
+                    None => Value::new(&mesh.mesh_id),
+                }).transpose(),
+                write: |record, value| {
+                    let value = required(value)?;
+                    let (id, binding) = match value.decode::<u32>() {
+                        Ok(id) => (id, None),
+                        Err(_) => (crate::skinning_3d::UNRESOLVED_MESH, Some(value.decode()?)),
+                    };
+                    if record.skinned_mesh_3d.is_some() && (binding.is_some() || id != crate::skinning_3d::UNRESOLVED_MESH) {
+                        return Err(Error::InvalidValue("Use Rebind Model for Skinned Mesh".into()));
+                    }
+                    record.mesh.as_mut().ok_or(Error::ComponentMissing)?.mesh_id = id;
+                    record.static_mesh_3d = binding;
+                    Ok(())
+                },
+            })
+    },
     component!(camera: projection, orthographic_size, clear_flags, pixel_perfect_2d, fov_y_degrees, near, far, clear_color, active;),
     component!(camera_follow_2d: enabled, target, offset, dead_zone, damping, snap_on_start, on_target_changed,
         teleport_distance, bounds_enabled, bounds_min, bounds_max, bounds_shape, bounds_vertices;),

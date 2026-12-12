@@ -932,7 +932,10 @@ impl EditorInputController {
             "LayoutMenuBtn" => Some(OpenMenu::Layout),
             "Hier_Create" => Some(OpenMenu::Create),
             "OpenAddCompBtn" => Some(OpenMenu::AddComponent),
-            "InspMeshField" => Some(OpenMenu::MeshPick),
+            "InspMeshField" => {
+                state.skin_ui.mesh_page = 0;
+                Some(OpenMenu::MeshPick)
+            }
             "CycleShaderBtn" => Some(OpenMenu::ShaderPick),
             "ShadowModePickBtn" => Some(OpenMenu::ShadowModePick),
             "AlbedoTexPickBtn" => Some(OpenMenu::AlbedoTexPick),

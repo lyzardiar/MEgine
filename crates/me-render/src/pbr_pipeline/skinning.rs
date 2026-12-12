@@ -16,6 +16,7 @@ struct ResidentSkinMesh {
 #[derive(Default)]
 pub(super) struct SkinMeshes {
     keys: HashMap<SkinMeshKey, u32>,
+    static_keys: HashMap<SkinMeshKey, u32>,
     allocations: HashMap<u32, ResidentSkinMesh>,
     telemetry: HashMap<Entity, SkinInstanceTelemetry>,
     preview_telemetry: Option<SkinInstanceTelemetry>,
@@ -72,6 +73,19 @@ impl SceneRenderer {
         Some(id)
     }
 
+    /// Static glTF geometry is shared by Project previews and scene instances. A separate
+    /// lookup prevents a static draw from inheriting a skin stream when a source changes.
+    pub fn upload_static_model(&mut self, key: SkinMeshKey, name: impl Into<String>, path: String, mesh: &CookedMesh) -> Option<u32> {
+        if let Some(id) = self.static_model_id(&key) { return Some(id); }
+        let id = self.upload_named_mesh(name, Some(path), mesh)?;
+        self.skin_meshes.static_keys.insert(key, id);
+        Some(id)
+    }
+
+    pub fn static_model_id(&self, key: &SkinMeshKey) -> Option<u32> {
+        self.skin_meshes.static_keys.get(key).copied()
+    }
+
     pub fn skinned_mesh_id(&self, key: &SkinMeshKey) -> Option<u32> {
         self.skin_meshes.keys.get(key).copied()
     }
@@ -79,6 +93,7 @@ impl SceneRenderer {
     /// Reimport may replace the lookup. Existing draws keep their allocation until scene clear.
     pub fn forget_skinned_mesh(&mut self, key: &SkinMeshKey) {
         self.skin_meshes.keys.remove(key);
+        self.skin_meshes.static_keys.remove(key);
     }
 
     pub fn mesh_skin_joint_count(&self, mesh_id: u32) -> Option<u16> {

@@ -13,6 +13,21 @@ use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::Arc};
 pub const UNRESOLVED_MESH: u32 = u32::MAX;
 const CACHE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
 
+/// The glTF cooker produces one combined geometry for all static meshes and primitives.
+/// The asset identifies that whole geometry. A renderer slot is only a residency detail.
+#[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+pub struct StaticMesh3D {
+    #[serde(default)]
+    pub model_guid: Option<AssetGuid>,
+    pub model_path: String,
+}
+
+impl From<&ModelSource> for StaticMesh3D {
+    fn from(source: &ModelSource) -> Self {
+        Self { model_guid: source.guid, model_path: source.relative.clone() }
+    }
+}
+
 #[derive(Component, Clone, Debug)]
 pub struct ImportedGltfMesh {
     pub source_file: String,
@@ -66,6 +81,7 @@ pub struct SkinningIssue {
 
 #[derive(Component)]
 struct Assembly {
+    static_model: bool,
     binding: SkinnedMesh3D,
     key: Option<SkinMeshKey>,
     issues: Vec<SkinningIssue>,
@@ -153,6 +169,12 @@ pub fn imported_skin_binding(source: &ModelSource, skin_index: u32, model: &Cook
     Some(SerializedSkinnedMesh3D { model_guid: source.guid, model_path: source.relative.clone(), skin_index, clip_name, ..Default::default() })
 }
 
+pub(crate) fn invalidate_static_mesh(entity: &mut EntityWorldMut<'_>) {
+    if entity.get::<Assembly>().is_some_and(|assembly| assembly.static_model) {
+        entity.remove::<Assembly>();
+    }
+}
+
 pub fn skinning_issues(world: &World, entity: Entity) -> &[SkinningIssue] {
     world.get::<Assembly>(entity).map_or(&[], |assembly| &assembly.issues)
 }
@@ -192,6 +214,10 @@ pub fn reimport_skinning_model(world: &mut World, project: &Path, renderer: &mut
     assets.index = None;
     assets.models.extend(models);
     for (entity, _) in affected { invalidate_skinning_instance(world, entity); }
+    let static_instances: Vec<_> = world.query::<(Entity, &StaticMesh3D)>().iter(world)
+        .filter(|(_, binding)| source.guid.is_some_and(|guid| binding.model_guid == Some(guid)) || binding.model_path == source.relative)
+        .map(|(entity, _)| entity).collect();
+    for entity in static_instances { invalidate_skinning_instance(world, entity); }
     sync_skinning_3d(world, project, Some(renderer));
     failure.map_or(Ok(()), Err)
 }
@@ -227,16 +253,23 @@ impl Assets {
             renderer.clear_custom_assets();
             for model in self.models.values_mut() { model.gpu = None; }
         }
-        let entities: Vec<_> = world.query_filtered::<Entity, With<SkinnedMesh3D>>().iter(world).collect();
+        let entities: Vec<_> = world.query_filtered::<Entity, Or<(With<SkinnedMesh3D>, (With<StaticMesh3D>, With<MeshRenderer>))>>().iter(world).collect();
         if entities.iter().any(|&entity| crate::scene_record_id(world, entity).is_none()) { crate::record_keys::assign_document_ids(world); }
         let mut changed = false;
         let mut current_issues = HashSet::new();
         for entity in entities {
-            let binding = world.get::<SkinnedMesh3D>(entity).unwrap();
-            let controller_bound = world.get::<AnimatorController>(entity).is_some();
-            if world.get::<Assembly>(entity).is_none_or(|assembly| !same_binding(&assembly.binding, binding) || assembly.controller_bound != controller_bound) {
-                self.assemble(world, entity, binding.clone());
-                changed = true;
+            let assembly = world.get::<Assembly>(entity);
+            if let Some(binding) = world.get::<SkinnedMesh3D>(entity) {
+                let controller_bound = world.get::<AnimatorController>(entity).is_some();
+                if assembly.is_none_or(|a| a.static_model || !same_binding(&a.binding, binding) || a.controller_bound != controller_bound) {
+                    self.assemble(world, entity, binding.clone());
+                    changed = true;
+                }
+            } else if let Some(binding) = world.get::<StaticMesh3D>(entity) {
+                if assembly.is_none_or(|a| !a.static_model || a.binding.model_guid != binding.model_guid || a.binding.model_path != binding.model_path) {
+                    self.assemble_static(world, entity, binding.clone());
+                    changed = true;
+                }
             }
             if let Some(renderer) = renderer.as_deref_mut() { changed |= self.upload(world, entity, renderer); }
             for issue in skinning_issues(world, entity) {
@@ -248,11 +281,44 @@ impl Assets {
         changed
     }
 
+    fn assemble_static(&mut self, world: &mut World, entity: Entity, binding: StaticMesh3D) {
+        let stable_id = crate::record_keys::record_id(world, entity);
+        let mut assembly = Assembly {
+            static_model: true, key: None, controller_bound: false, issues: Vec::new(),
+            binding: SkinnedMesh3D { model_guid: binding.model_guid, model_path: binding.model_path, ..Default::default() },
+        };
+        let mut id = UNRESOLVED_MESH;
+        match self.resolve(&assembly.binding) {
+            Ok(source) => {
+                let key = mesh_key(&source, 0);
+                let model = self.models.entry(key.clone()).or_insert_with(|| {
+                    let cooked = cook(&source, &self.project, 0, false);
+                    Model { source: source.clone(), cooked, gpu: None }
+                });
+                let resolved = StaticMesh3D { model_guid: source.guid.or(binding.model_guid), model_path: source.relative };
+                assembly.binding.model_guid = resolved.model_guid;
+                assembly.binding.model_path.clone_from(&resolved.model_path);
+                world.entity_mut(entity).insert(resolved);
+                match &model.cooked {
+                    Ok(cooked) if cooked.skin.is_some() => assembly.issue(stable_id, "StaticMeshRequiresSkin", "model now requires a Skinned Mesh", false),
+                    Ok(_) => {
+                        assembly.key = Some(key);
+                        if let Some((resident, false)) = model.gpu { id = resident; }
+                    }
+                    Err(error) => assembly.issue(stable_id, "StaticMeshInvalid", error.clone(), false),
+                }
+            }
+            Err(error) => assembly.issue(stable_id, "StaticMeshMissing", error, false),
+        }
+        world.get_mut::<MeshRenderer>(entity).unwrap().mesh_id = id;
+        world.entity_mut(entity).insert(assembly);
+    }
+
     fn assemble(&mut self, world: &mut World, entity: Entity, mut binding: SkinnedMesh3D) {
         let source = self.resolve(&binding);
         let stable_id = crate::record_keys::record_id(world, entity);
         let controller_bound = world.get::<AnimatorController>(entity).is_some();
-        let mut assembly = Assembly { binding: binding.clone(), key: None, issues: Vec::new(), controller_bound };
+        let mut assembly = Assembly { static_model: false, binding: binding.clone(), key: None, issues: Vec::new(), controller_bound };
         let mut mesh = world.get::<MeshRenderer>(entity).copied().unwrap_or_default();
         mesh.mesh_id = UNRESOLVED_MESH;
         let mut runtime = None;
@@ -314,12 +380,20 @@ impl Assets {
     }
 
     fn upload(&mut self, world: &mut World, entity: Entity, renderer: &mut SceneRenderer) -> bool {
-        let Some(key) = world.get::<Assembly>(entity).and_then(|assembly| assembly.key.as_ref()) else { return false; };
+        let Some(assembly) = world.get::<Assembly>(entity) else { return false; };
+        let Some(key) = assembly.key.as_ref() else { return false; };
+        let static_model = assembly.static_model;
         let Some(model) = self.models.get_mut(key) else { return false; };
         let Ok(cooked) = &model.cooked else { return false; };
+        if static_model && model.gpu.is_some_and(|(id, failed)| !failed && renderer.static_model_id(key) != Some(id)) {
+            model.gpu = None;
+        }
         let (id, failed) = *model.gpu.get_or_insert_with(|| {
             let name = model.source.path.file_stem().and_then(|name| name.to_str()).unwrap_or("Model");
             let path = model.source.relative.clone();
+            if static_model {
+                return renderer.upload_static_model(key.clone(), name, path, &cooked.mesh).map_or((UNRESOLVED_MESH, true), |id| (id, false));
+            }
             if let Some(Ok(skin)) = &cooked.skin {
                 if let Some(id) = renderer.upload_cooked_skin_mesh(key.clone(), name, path.clone(), &cooked.mesh, skin) { return (id, false); }
                 return (renderer.upload_named_mesh(name, Some(path), &cooked.mesh).unwrap_or(UNRESOLVED_MESH), true);
@@ -328,7 +402,7 @@ impl Assets {
         });
         if failed && !skinning_issues(world, entity).iter().any(|issue| issue.code == "MeshUploadFailed") {
             let stable_id = crate::record_keys::record_id(world, entity);
-            world.get_mut::<Assembly>(entity).unwrap().issue(stable_id, "MeshUploadFailed", "could not allocate GPU geometry for the model", true);
+            world.get_mut::<Assembly>(entity).unwrap().issue(stable_id, "MeshUploadFailed", "could not allocate GPU geometry for the model", !static_model);
         }
         let mut mesh = world.get_mut::<MeshRenderer>(entity).unwrap();
         if mesh.mesh_id == id { return false; }

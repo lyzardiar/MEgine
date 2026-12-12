@@ -16,7 +16,7 @@ use me_render::{Camera3D, Light2D, LightMode2D, ShadowCaster2D, SpriteMask2D, Sp
 pub enum CanvasComponentEdit {
     Sibling(Option<u32>),
     Camera(Option<Camera3D>),
-    MeshRenderer(Option<me_render::MeshRenderer>),
+    MeshRenderer(Option<me_render::MeshRenderer>, Option<crate::skinning_3d::StaticMesh3D>),
     DirectionalLight(Option<me_render::DirectionalLight>),
     PointLight(Option<me_render::PointLight>),
     CameraTargetTexture(Option<crate::CameraTargetTexture>),
@@ -150,7 +150,20 @@ impl CanvasComponentEdit {
         match self {
             Self::Sibling(index) => Self::Sibling(swap(&mut entity, &index.map(SiblingIndex)).map(|i| i.0)),
             Self::Camera(value) => Self::Camera(swap(&mut entity, value)),
-            Self::MeshRenderer(value) => Self::MeshRenderer(swap(&mut entity, value)),
+            Self::MeshRenderer(value, binding) => {
+                let old_binding = swap(&mut entity, binding);
+                if old_binding != *binding { crate::skinning_3d::invalidate_static_mesh(&mut entity); }
+                let mut next = *value;
+                if let Some(mesh) = &mut next && (binding.is_some() || entity.contains::<me_render::SkinnedMesh3D>()) {
+                    mesh.mesh_id = entity.get::<me_render::MeshRenderer>().filter(|_| old_binding == *binding)
+                        .map_or(crate::skinning_3d::UNRESOLVED_MESH, |previous| previous.mesh_id);
+                }
+                let mut old = swap(&mut entity, &next);
+                if let Some(mesh) = &mut old && (old_binding.is_some() || entity.contains::<me_render::SkinnedMesh3D>()) {
+                    mesh.mesh_id = crate::skinning_3d::UNRESOLVED_MESH;
+                }
+                Self::MeshRenderer(old, old_binding)
+            }
             Self::DirectionalLight(value) => Self::DirectionalLight(swap(&mut entity, value)),
             Self::PointLight(value) => Self::PointLight(swap(&mut entity, value)),
             Self::CameraTargetTexture(value) => Self::CameraTargetTexture(swap(&mut entity, value)),
@@ -319,7 +332,19 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
     let component = component.canonical_author_value();
     let unchanged = match component.as_ref() {
         CanvasComponentEdit::Camera(value) => live.get::<Camera3D>() == value.as_ref(),
-        CanvasComponentEdit::MeshRenderer(value) => live.get::<me_render::MeshRenderer>() == value.as_ref(),
+        CanvasComponentEdit::MeshRenderer(value, binding) => {
+            let current = live.get::<me_render::MeshRenderer>();
+            if live.contains::<me_render::SkinnedMesh3D>() && (binding.is_some() || value.is_none()
+                || current.map(|mesh| mesh.mesh_id) != value.map(|mesh| mesh.mesh_id)) {
+                return Err(TxError::InvalidMeshFilter);
+            }
+            if value.is_none() && binding.is_some() { return Err(TxError::InvalidMeshFilter); }
+            let mut next = *value;
+            if binding.is_some() && let (Some(previous), Some(next)) = (current, &mut next) {
+                next.mesh_id = previous.mesh_id;
+            }
+            live.get::<crate::skinning_3d::StaticMesh3D>() == binding.as_ref() && current == next.as_ref()
+        }
         CanvasComponentEdit::DirectionalLight(value) => {
             let fields = |light: &me_render::DirectionalLight| (light.color, light.intensity, light.cast_shadows);
             live.get::<me_render::DirectionalLight>().map(fields) == value.as_ref().map(fields)
@@ -530,7 +555,7 @@ impl CommittedTransaction {
                 SceneOp::SetTimelinePlayer { entity_bits, .. } | SceneOp::SetAnimatorController { entity_bits, .. } => rebind_bits(entity_bits),
                 SceneOp::Spawn { .. } | SceneOp::SpawnSpotLight { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SpawnPhysics3D { .. } | SceneOp::SpawnSpriteShape2D { .. }
                 | SceneOp::SetPhysicsSettings2D(_) | SceneOp::SetPhysicsSettings3D(_) => {}
-                SceneOp::SpawnGltfModel { parent, .. } | SceneOp::SpawnCameraFollow2D { parent, .. } | SceneOp::SpawnTimelineDirector { parent, .. } => {
+                SceneOp::SpawnGltfModel { parent, .. } | SceneOp::SpawnStaticGltfModel { parent, .. } | SceneOp::SpawnCameraFollow2D { parent, .. } | SceneOp::SpawnTimelineDirector { parent, .. } => {
                     if let Some(parent) = parent { rebind_entity(entities, parent); }
                 }
                 SceneOp::AddCameraFollow2D { entity_bits, follow } | SceneOp::UpdateCameraFollow2D { entity_bits, follow } => {

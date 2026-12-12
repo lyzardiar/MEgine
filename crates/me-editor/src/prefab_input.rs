@@ -135,8 +135,6 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, entity: Entity, na
                 edit(state, app, entity, "mesh.shading_model", &id)
             } else if let Some(id) = name.strip_prefix("ShadowMode_").and_then(|text| text.parse::<u8>().ok()).filter(|id| *id <= 3) {
                 edit(state, app, entity, "mesh.cast_shadows", &id)
-            } else if let Some(id) = name.strip_prefix("MatMesh_").and_then(|text| text.parse::<u32>().ok()) {
-                edit(state, app, entity, "mesh.mesh_id", &id)
             } else if let Some(tag) = name.strip_prefix("SetTag_").and_then(|text| text.parse::<usize>().ok()).and_then(|id| crate::state::UNITY_TAGS.get(id)) {
                 edit(state, app, entity, "tag", tag)
             } else if let Some((layer, _)) = name.strip_prefix("SetLayer_").and_then(|text| text.parse::<usize>().ok()).and_then(|id| crate::state::UNITY_LAYERS.get(id)) {

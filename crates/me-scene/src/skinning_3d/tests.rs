@@ -206,3 +206,99 @@ fn skinning_3d_copy_rebind_undo_and_redo_resample() {
     sync_skinning_3d(&mut world, &fixture.0, None);
     assert_eq!(world.query::<&SkinnedMesh3D>().iter(&world).filter(|binding| binding.model_guid == another.guid).count(), 1);
 }
+
+impl Fixture {
+    fn static_model(&self, name: &str) -> ModelSource {
+        let source = self.model(name, 1.0);
+        let json = std::fs::read_to_string(&source.path).unwrap()
+            .replace(r#","skin":0"#, "")
+            .replace(r#""skins":[{"joints":[1]}],"#, "")
+            .replace(r#"{"attributes":{"POSITION":0,"JOINTS_0":1,"WEIGHTS_0":2}}"#,
+                     r#"{"attributes":{"POSITION":0}},{"attributes":{"POSITION":0}}"#);
+        std::fs::write(&source.path, json).unwrap();
+        source
+    }
+}
+
+#[test]
+fn static_mesh_cold_start_uses_guid_and_whole_model_not_slot_order() {
+    let fixture = Fixture::new();
+    let a = fixture.static_model("A");
+    let b = fixture.static_model("B");
+    let mut world = World::new();
+    let mut log = TransactionLog::default();
+    let ops = [&a, &b].into_iter().map(|source| SceneOp::SpawnStaticGltfModel {
+        name: source.relative.clone(), mesh: MeshRenderer::default(), binding: source.into(),
+        parent: None, triangle_count: 2,
+    }).collect();
+    log.apply(&mut world, TransactionBatch { label: "Import".into(), ops }).unwrap();
+    log.undo(&mut world).unwrap();
+    assert_eq!(world.query::<&StaticMesh3D>().iter(&world).count(), 0);
+    log.redo(&mut world).unwrap();
+    let mut originals: Vec<_> = world.query::<(Entity, &StaticMesh3D)>().iter(&world)
+        .map(|(entity, binding)| (entity, binding.model_path.clone())).collect();
+    originals.sort_by_key(|(_, path)| path.clone());
+    for (index, (entity, _)) in originals.iter().enumerate() { world.get_mut::<MeshRenderer>(*entity).unwrap().mesh_id = 6 + index as u32; }
+    let subtree = capture_scene_subtree(&mut world, originals[0].0).unwrap();
+    let (_, copies) = log.apply(&mut world, TransactionBatch { label: "Copy".into(), ops: vec![
+        SceneOp::PasteSubtree { subtree: Box::new(subtree), parent: None, root_offset: [1.0; 3] },
+    ] }).unwrap();
+    assert_eq!(world.get::<StaticMesh3D>(copies[0]), Some(&StaticMesh3D::from(&a)));
+    let scene = capture_scene_document(&mut world, "Static");
+    assert_eq!(scene.entities.len(), 3);
+    assert!(scene.entities.iter().all(|record| record.mesh.as_ref().unwrap().mesh_id == UNRESOLVED_MESH));
+    let ron = fixture.0.join("Static.mscene.ron");
+    let bin = fixture.0.join("Static.mscene.bin");
+    save_scene_ron(&ron, &scene).unwrap();
+    save_scene_bin(&bin, &scene).unwrap();
+    let moved = fixture.0.join("assets/Moved.gltf");
+    std::fs::rename(&a.path, &moved).unwrap();
+    std::fs::rename(AssetMeta::sidecar_path(&a.path), AssetMeta::sidecar_path(&moved)).unwrap();
+    for loaded in [load_scene_ron(&ron).unwrap(), load_scene_bin(&bin).unwrap()] {
+        let mut world = World::new();
+        restore_scene_snapshot(&mut world, &loaded);
+        // Simulate the Player's residency cache with opposite slot order, no GPU required.
+        for (source, id) in [(&b, 6), (&ModelSource::from_file(&fixture.0, &moved).unwrap(), 7)] {
+            let cooked = load_gltf_import(&mut world, &fixture.0, source, 0).unwrap();
+            assert!(cooked.skin.is_none());
+            assert_eq!(cooked.mesh.indices.len(), 6);
+            stage_gltf_import(&mut world, &fixture.0, source, 0, cooked);
+            world.resource_mut::<Assets>().models.get_mut(&mesh_key(source, 0)).unwrap().gpu = Some((id, false));
+        }
+        preflight_skinning_3d(&mut world, &fixture.0, None).unwrap();
+        assert_eq!(world.resource::<Assets>().models.len(), 2);
+        for (binding, mesh) in world.query::<(&StaticMesh3D, &MeshRenderer)>().iter(&world) {
+            if binding.model_guid == a.guid {
+                assert_eq!(binding.model_path, "assets/Moved.gltf");
+                assert_eq!(mesh.mesh_id, 7);
+            } else {
+                assert_eq!(binding.model_guid, b.guid);
+                assert_eq!(mesh.mesh_id, 6);
+            }
+        }
+        assert!(!sync_skinning_3d(&mut world, &fixture.0, None));
+    }
+}
+
+#[test]
+fn static_mesh_missing_changed_type_and_legacy_import_do_not_draw_an_unrelated_slot() {
+    let fixture = Fixture::new();
+    let skin = fixture.model("Skin", 1.0);
+    let mut world = World::new();
+    let mesh = MeshRenderer { mesh_id: 11, ..Default::default() };
+    let missing = world.spawn((LocalTransform::IDENTITY, mesh, StaticMesh3D { model_guid: None, model_path: "assets/lost.gltf".into() })).id();
+    let changed = world.spawn((LocalTransform::IDENTITY, mesh, StaticMesh3D::from(&skin))).id();
+    sync_skinning_3d(&mut world, &fixture.0, None);
+    assert_eq!(skinning_issues(&world, missing)[0].code, "StaticMeshMissing");
+    assert_eq!(skinning_issues(&world, changed)[0].code, "StaticMeshRequiresSkin");
+    for entity in [missing, changed] {
+        assert_eq!(world.get::<MeshRenderer>(entity).unwrap().mesh_id, UNRESOLVED_MESH);
+        assert!(world.get::<Skeleton>(entity).is_none());
+    }
+    let legacy = crate::format::decode_scene_ron(r#"(schema_version:81,name:"Legacy",entities:[(
+        stable_id:1,name:"A",tag:"ImportedGLB",translation:(0.,0.,0.),rotation:(0.,0.,0.,1.),scale:(1.,1.,1.),
+        mesh:Some((mesh_id:11,base_color:(1.,1.,1.,1.),metallic:0.,roughness:0.5,emissive:(0.,0.,0.),shading_model:0))
+    )])"#).unwrap();
+    let entities = restore_scene_snapshot(&mut world, &legacy);
+    assert_eq!(world.get::<MeshRenderer>(entities[&1]).unwrap().mesh_id, UNRESOLVED_MESH);
+}
