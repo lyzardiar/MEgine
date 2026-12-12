@@ -279,7 +279,16 @@ fn prefab_ui_fixture_headless_layout_and_selection() {
 fn prefab_ui_fixture_headless_local_reverts_and_focus() {
     let mut inspector = changed_instances();
     inspector.select(101);
+    // A 200 px inspector stacks properties. Exercise the normal focus reveal
+    // before testing the row, which can initially be below the scroll clip.
+    let initial = inspector.tree(200.0);
+    let field = rect(&initial, "CanvasEdit_OrderInLayer");
+    let body = rect(&initial, "InspectorBody");
+    eprintln!("narrow Inspector before reveal: field={field:?}, body={body:?}");
+    super::focus(&mut inspector.state, "RevertField_sprite.order_in_layer".into());
     let left = inspector.tree(200.0);
+    let field = rect(&left, "CanvasEdit_OrderInLayer");
+    assert!(field.y >= body.y && field.y + field.height <= body.y + body.height, "{field:?} outside {body:?}");
     hit_row(&left, &["OpenColor_Sprite", "RevertField_sprite.color"]);
     assert!(rect(&left, "OpenColor_Sprite").width >= 102.0);
     hit_row(&left, &["CanvasEdit_OrderInLayer", "OrderDecBtn", "OrderIncBtn", "RevertField_sprite.order_in_layer"]);
@@ -294,6 +303,8 @@ fn prefab_ui_fixture_headless_local_reverts_and_focus() {
     let left = inspector.tree(200.0);
     assert!(find_rect(&left, "RevertField_sprite.color").is_none());
     assert_eq!(prefab_ops::keyboard_target(&inspector.state).as_deref(), Some("OpenColor_Sprite"));
+    super::focus(&mut inspector.state, "CompMenu_Sprite".into());
+    let left = inspector.tree(200.0);
     inspector.click(&left, "CompMenu_Sprite", MouseButton::Left);
     let menu = inspector.tree(200.0);
     inspector.click(&menu, "CompCtx_RevertComp", MouseButton::Left);
