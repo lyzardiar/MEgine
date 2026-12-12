@@ -5,7 +5,7 @@
 //!   and inline `F2` asset rename (`ProjRenameInput`).
 
 use crate::kit::{self, TreeRowSpec, ROW_H};
-use crate::panels::{asset_icon, push_dir, set_scroll_max, split_ext};
+use crate::panels::{asset_icon, set_scroll_max, split_ext};
 use crate::state::{
     AssetFavorite, AssetTypeFilter, DiskAssetEntry, EditorState, FocusPanel, FocusedInput, OpenMenu,
 };
@@ -16,6 +16,7 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, Widg
 mod asset_previews;
 mod audio_previews;
 pub(crate) mod favorites;
+pub(crate) mod folders;
 pub(crate) mod material_previews;
 mod model_previews;
 pub(crate) mod rows;
@@ -75,10 +76,7 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, width: f32, h: f32)
         ("Fav_Scripts", "All Scripts", AssetFavorite::AllScripts),
         ("Fav_Audio", "All Audio", AssetFavorite::AllAudio),
     ];
-    let mut flat: Vec<(Option<usize>, usize)> = vec![(None, 0)];
-    if state.expanded_dirs.contains(&state.assets_root) {
-        push_dir(state, &state.assets_root, 1, &mut flat, false);
-    }
+    let flat = state.project_folders.rows(state);
     // Scroll the whole column. Pinning favorites hid the directory tree in short docks.
     let fixed_rows = favorites.len() + 1;
     let header_rows = fixed_rows + state.project_bookmarks.entries.len();
@@ -131,7 +129,9 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, width: f32, h: f32)
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_else(|| "assets".into());
 
-    for (idx, depth) in flat.into_iter().take(end.saturating_sub(header_rows)).skip(start.saturating_sub(header_rows)) {
+    let first_folder = start.saturating_sub(header_rows).min(flat.len());
+    let last_folder = end.saturating_sub(header_rows).min(flat.len());
+    for &(idx, depth) in &flat[first_folder..last_folder] {
         let row = match idx {
             None => kit::tree_row(
                 tree,
@@ -153,18 +153,10 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, width: f32, h: f32)
             ),
             Some(i) => {
                 let e = &state.asset_index[i];
-                let expanded = e.is_dir && state.expanded_dirs.contains(&e.path);
-                let has_children = e.is_dir
-                    && state
-                        .asset_children
-                        .get(&e.path)
-                        .is_some_and(|k| !k.is_empty());
+                let expanded = state.expanded_dirs.contains(&e.path);
+                let has_children = folders::has_children(state, &e.path);
                 let (glyph, color) = asset_icon(e, expanded);
-                let is_selected = if e.is_dir {
-                    state.project_favorite.is_none() && state.current_dir == e.path && state.selected_asset.is_none()
-                } else {
-                    state.selected_asset.as_ref() == Some(&e.path)
-                };
+                let is_selected = state.project_favorite.is_none() && state.current_dir == e.path && state.selected_asset.is_none();
                 kit::tree_row(
                     tree,
                     state,
@@ -176,7 +168,7 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, width: f32, h: f32)
                         icon: glyph,
                         icon_color: color,
                         label: &e.name,
-                        label_color: if e.is_dir { pk::HI } else { pk::TEXT },
+                        label_color: pk::HI,
                         suffix: None,
                         badge: None,
                         selected: is_selected,
