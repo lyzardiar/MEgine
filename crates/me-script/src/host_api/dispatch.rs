@@ -32,6 +32,18 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     };
     let overlay = reload.as_ref().and_then(super::reload::ReloadAccess::overlay);
     let a = a.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+    if matches!(op, "allowOneWayPassThrough" | "clearOneWayPassThrough") {
+        let parse = |value: &Value| {
+            let object = value.as_object()?;
+            let half = |key| object.get::<_, Value>(key).inspect_err(|_| { ctx.catch(); }).ok()?.as_number();
+            super::particle_emit::entity_reference(half("lo"), half("hi"))
+        };
+        let actor = parse(&a);
+        let platform = b.as_ref().and_then(|v| if v.is_null() { Some(None) } else { parse(v).map(Some) });
+        let allow = op == "allowOneWayPassThrough";
+        let accepted = super::physics2d::stage(current.borrow_mut().as_mut().unwrap(), allow, actor, platform, notify.as_ref().and_then(Value::as_number));
+        return if allow { accepted.into_js(ctx) } else { Ok(Value::new_undefined(ctx.clone())) };
+    }
     if op == "getBodyMassProperties2D" {
         let target = match parse_target(ctx, a, entity) {
             Ok(target) => target,

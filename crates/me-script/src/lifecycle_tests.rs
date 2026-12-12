@@ -10,6 +10,8 @@ mod scene_switch_tests;
 
 #[path = "action_input_tests.rs"]
 mod action_input_tests;
+#[path = "one_way_tests.rs"]
+mod one_way_tests;
 
 #[path = "anim_events_tests.rs"]
 mod anim_events_tests;

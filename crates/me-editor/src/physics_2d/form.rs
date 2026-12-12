@@ -24,7 +24,7 @@ impl Form<'_> {
     pub(super) fn message(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, color: [f32; 4]) {
         let padding = tree.get(parent).and_then(|node| node.style.pad).map_or(0.0, |[left, _, right, _]| left + right);
         let width = self.width - (padding + 2.0).max(22.0);
-        let line_id = |index| if index == 0 && id.starts_with("P2Relative") { id.to_owned() } else { format!("{id}::{index}") };
+        let line_id = |index| if index == 0 && (id.starts_with("P2Relative") || id.ends_with("::lbl")) { id.to_owned() } else { format!("{id}::{index}") };
         let mut line = String::new();
         let mut index = 0;
         for word in text.split_whitespace() {
@@ -46,17 +46,21 @@ impl Form<'_> {
     }
 
     pub(super) fn row(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str) -> UiNodeId {
+        self.row_tinted(tree, parent, id, title, pk::TEXT)
+    }
+
+    pub(super) fn row_tinted(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, color: [f32; 4]) -> UiNodeId {
         let caption_width = if self.width < 300.0 { 100.0 } else { 126.0 };
         let narrow = self.width < 260.0 || self.width < 300.0 && matches!(id, "P2AreaForceMaskRow" | "P2SurfaceEffectorMaskRow" | "P2BuoyancyMaskRow")
             || (self.width < 300.0 || title.ends_with("(Auto-derived)")) && kit::measure(title, 11.5, FontKind::Sans) > caption_width;
         if narrow {
             let title_id = format!("{id}::title");
-            if title.ends_with("(Auto-derived)") { self.message(tree, parent, &title_id, title, pk::TEXT); }
-            else { label(tree, parent, &title_id, title, pk::TEXT); }
+            if title.ends_with("(Auto-derived)") { self.message(tree, parent, &title_id, title, color); }
+            else { label(tree, parent, &title_id, title, color); }
         }
         let row = kit::row(tree, id, 24.0, 5.0, [0.0; 2]);
         if !narrow {
-            let caption = kit::text(tree, format!("{id}::title"), title, 11.5, pk::TEXT, FontKind::Sans, Some(caption_width));
+            let caption = kit::text(tree, format!("{id}::title"), title, 11.5, color, FontKind::Sans, Some(caption_width));
             tree.add_child(row, caption);
         }
         tree.add_child(parent, row);
@@ -77,6 +81,10 @@ impl Form<'_> {
     }
 
     pub(super) fn number(&self, tree: &mut UiTree, parent: UiNodeId, field: Field, title: &str) {
+        self.number_with_row(tree, parent, field, title, None);
+    }
+
+    pub(super) fn number_with_row(&self, tree: &mut UiTree, parent: UiNodeId, field: Field, title: &str, existing: Option<UiNodeId>) {
         let data = if let Field::Relative(number) = field && self.state.is_playing {
             self.entity.and_then(|entity| super::relative::authored_joint(self.state, &self.app.world, entity)).map(|joint| (number.values(joint), false))
         } else if let Field::Joint(kind, number) = field && self.state.is_playing {
@@ -86,10 +94,13 @@ impl Form<'_> {
         let buoyancy = matches!(field, Field::Buoyancy(_));
         let editable = allowed && if buoyancy { self.entity.is_some_and(|entity| super::buoyancy_effector::editable(self.state, entity)) }
             else { !self.state.is_playing || field == Field::SurfaceSpeed };
-        let group = if matches!(field, Field::Joint(..)) { format!("{}::row", field.key(0)) } else { format!("P2{}Row", field.name()) };
+        let group = if field == Field::OneWayPenetration { "P2OneWayPenRow".into() } else if matches!(field, Field::Joint(..)) { format!("{}::row", field.key(0)) } else { format!("P2{}Row", field.name()) };
         let relative = matches!(field, Field::Relative(_));
         let constant_force = field.is_constant_force();
-        let (row, input_width) = if constant_force { self.constant_force_row(tree, parent, &group, title) }
+        let (row, input_width) = if let Some(row) = existing { (row, 0.0) }
+            else if field == Field::OneWayPenetration { (super::one_way_form::penetration_row(tree, self, parent, &group, editable), 0.0) }
+            else if super::one_way::is_field(field) { (self.row_tinted(tree, parent, &group, title, if editable { pk::TEXT } else { pk::MUTED }), 0.0) }
+            else if constant_force { self.constant_force_row(tree, parent, &group, title) }
             else if relative { (super::relative_form::row(tree, self, parent, &group, title), 0.0) }
             else { (self.row(tree, parent, &group, title), 0.0) };
         let draft = self.state.physics_ui.draft.as_ref().filter(|d| d.field == field && d.entity == self.entity);
@@ -110,7 +121,7 @@ impl Form<'_> {
                 tree.add_child(row, axis);
             }
             let key = field.key(axis);
-            let id = if editable { format!("CanvasEdit_{key}") } else { format!("P2Readonly::{key}") };
+            let id = if editable { format!("CanvasEdit_{key}") } else if super::one_way::is_field(field) { format!("CanvasEdit_{key}::readonly") } else { format!("P2Readonly::{key}") };
             let button = field_box(tree, &id, editable && self.state.hovered == id);
             if constant_force || buoyancy {
                 let accessible = if field.count() == 2 { format!("{title} {}", ["X", "Y"][axis]) } else { title.into() };
@@ -121,7 +132,7 @@ impl Form<'_> {
                 || (matches!(field, Field::Extents | Field::Radius | Field::HalfLength | Field::Joint(..)) && field.validate(&value.to_string()).is_err());
             let style = tree.get(button).unwrap().style;
             let composite = matches!(field, Field::CompositeFriction | Field::CompositeRestitution);
-            let read_only = !editable && (relative || constant_force || buoyancy || composite || matches!(field, Field::AreaDirection | Field::AreaForce));
+            let read_only = !editable && (super::one_way::is_field(field) || relative || constant_force || buoyancy || composite || matches!(field, Field::AreaDirection | Field::AreaForce));
             if focused || invalid || read_only || relative || constant_force || buoyancy {
                 tree.set_style(button, UiStyle { border_color: if invalid { pk::ERR } else if focused { pk::PINK } else { style.border_color }, hit_test_transparent: read_only, clip_children: relative || constant_force || buoyancy || style.clip_children, ..style });
             }
@@ -142,7 +153,7 @@ impl Form<'_> {
                     value: shown.into(), placeholder: String::new(), focused: true, ime_preedit: self.state.ime_preedit.clone(),
                 }, UiStyle { width: (constant_force || buoyancy).then_some(0.0), flex_grow: 1.0, height: Some(24.0), text_color: pk::HI, font_size: 12.0, ..Default::default() })
             } else {
-                let text = draft.map_or_else(|| if buoyancy { super::buoyancy_effector::number_text(value) } else { value.to_string() }, |d| d.text[axis].clone());
+                let text = draft.map_or_else(|| if super::one_way::is_field(field) { super::one_way_form::format_value(field, value) } else if buoyancy { super::buoyancy_effector::number_text(value) } else { value.to_string() }, |d| d.text[axis].clone());
                 kit::text_grow(tree, format!("{id}::value"), &text, 12.0, if editable { pk::HI } else { pk::MUTED }, FontKind::Sans)
             };
             tree.add_child(button, value);
@@ -157,7 +168,9 @@ impl Form<'_> {
         } else if let Field::Buoyancy(number) = field
             && let Some((_, _, text, invalid)) = self.state.physics_ui.buoyancy_number_feedback.filter(|(entity, n, _, _)| Some(*entity) == self.entity && *n == number) {
             self.message(tree, parent, &format!("{group}Feedback"), text, if invalid { pk::ERR } else { pk::MUTED });
-        } else if let Some(effective) = fallback(field, values) {
+        } else if let Some(message) = super::one_way_form::fallback_message(field, values) {
+            self.message(tree, parent, &format!("{group}Fallback"), &message, pk::WARN);
+        } else if !super::one_way::is_field(field) && let Some(effective) = fallback(field, values) {
             self.message(tree, parent, &format!("{group}Fallback"), &format!("Runtime uses {effective} · enter a valid value to repair"), pk::MUTED);
         }
     }
@@ -250,6 +263,7 @@ pub(crate) fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState,
     super::relative_form::build(tree, &form, parent, entity);
     super::area_force::build(tree, &form, parent, entity);
     super::surface_effector::build(tree, &form, parent, entity);
+    super::one_way_form::build(tree, &form, parent, entity);
     super::buoyancy_effector::build(tree, &form, parent, entity);
 }
 

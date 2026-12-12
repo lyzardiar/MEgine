@@ -45,6 +45,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
        me-player --nographics --verify-polygon-collider-2d DIR [--polygon-collider-scene SAVED.mscene.ron]
        me-player --nographics --verify-edge-collider-2d DIR [--edge-collider-case EC-01] [--edge-collider-fixtures DIR] [--edge-collider-authored-scene SAVED.mscene.ron]
        me-player --nographics --verify-physics-2d-area-force DIR [--area-force-project DIR]
+       me-player --nographics --scene PATH --physics-2d-one-way-report JSON [--frames N]
        me-player --nographics --verify-surface-effector-2d JSON --surface-effector-project COOKED_DIR
        me-player --nographics --verify-buoyancy-effector-2d JSON --buoyancy-effector-project COOKED_DIR
        me-player --nographics --verify-physics-2d-box-cast DIR [--box-cast-project DIR]
@@ -112,6 +113,7 @@ pub struct Options {
     pub physics_2d_joints_state: Option<PathBuf>,
     pub physics_3d_joints_replay: Option<(ReplayCase, PathBuf)>,
     pub platformer_state_report: Option<PathBuf>,
+    pub physics_2d_one_way_report: Option<PathBuf>,
     pub nav_state_report: Option<PathBuf>,
     pub nav_query_plan: Option<PathBuf>,
     pub camera_follow_report: Option<PathBuf>,
@@ -185,6 +187,7 @@ impl Options {
             physics_2d_joints_state: None,
             physics_3d_joints_replay: None,
             platformer_state_report: None,
+            physics_2d_one_way_report: None,
             nav_state_report: None,
             nav_query_plan: None,
             camera_follow_report: None,
@@ -255,6 +258,7 @@ impl Options {
                     joint_report = Some(PathBuf::from(path));
                 }
                 "--platformer-state-report" => options.platformer_state_report = Some(value()?.into()),
+                "--physics-2d-one-way-report" => options.physics_2d_one_way_report = Some(value()?.into()),
                 "--nav-state-report" => options.nav_state_report = Some(value()?.into()),
                 "--nav-query-plan" => options.nav_query_plan = Some(value()?.into()),
                 "--sprite-skin-report" => options.sprite_skin_report = Some(value()?.into()),
@@ -474,7 +478,7 @@ impl Options {
             (true, Some(_)) if options.capture.is_none() && options.camera_polygon_replay.is_some() => {}
             (true, Some(dir)) if options.capture.is_none() => options.capture = Some(dir.join("player.png")),
             (true, Some(_)) => return Err("--nographics --out conflicts with --headless-capture".into()),
-            (true, None) if options.audio_report.is_none() && options.animated_tiles_report.is_none() && options.physics_3d_joints_replay.is_none()
+            (true, None) if options.physics_2d_one_way_report.is_none() && options.audio_report.is_none() && options.animated_tiles_report.is_none() && options.physics_3d_joints_replay.is_none()
                 && options.particle_2d_subemitters_report.is_none() && options.screen_reader_replay.is_none() && options.localization_replay.is_none() && options.static_mesh_lod_plan.is_none()
                 && options.cooked_physics_report_flag().is_none() && options.animator_blend_tree_1d_trace.is_none() && options.audio_capture.is_none() => return Err("--nographics requires --out DIR".into()),
             (true, None) => {}
@@ -547,6 +551,15 @@ impl Options {
             return Err("--canvas-rect-mask-softness-report requires a JSON file, --headless-capture and --canvas-event-script".into());
         }
         options.validate_gpu_profile(frames)?;
+        if let Some(report) = &options.physics_2d_one_way_report {
+            if options.scene.is_none() { return Err("--physics-2d-one-way-report requires --scene".into()); }
+            if options.benchmark.is_some() || options.event_script.is_some() || !options.clicks.is_empty() || options.audio_capture.is_some() || options.gpu_profile_report.is_some() || options.audio_report.is_some() {
+                return Err("--physics-2d-one-way-report requires fixed scene input".into());
+            }
+            if [&options.capture, &options.platformer_state_report, &options.camera_follow_report, &options.sprite_skin_report, &options.physics_2d_joints_state].into_iter().any(|path| path.as_ref() == Some(report)) {
+                return Err("--physics-2d-one-way-report requires a distinct output path".into());
+            }
+        }
         if !options.is_headless() {
             for (used, flag) in [(options.event_script.is_some(), "--canvas-event-script"), (!options.clicks.is_empty(), "--simulate-click"), (frames.is_some(), "--frames")] {
                 if used { return Err(format!("{flag} requires --headless-capture or --frame-debug-capture")); }
@@ -702,7 +715,7 @@ impl Options {
         else { None }
     }
 
-    fn has_replay_output(&self) -> bool { self.capture.is_some() || self.animator_blend_tree_1d_trace.is_some() || self.particle_2d_collision_report.is_some() || self.particle_2d_subemitters_report.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() || self.physics_3d_joints_replay.is_some() || self.animated_tiles_report.is_some() || self.audio_report.is_some() || self.screen_reader_replay.is_some() || self.localization_replay.is_some() || self.cooked_physics_report_flag().is_some() }
+    fn has_replay_output(&self) -> bool { self.physics_2d_one_way_report.is_some() || self.capture.is_some() || self.animator_blend_tree_1d_trace.is_some() || self.particle_2d_collision_report.is_some() || self.particle_2d_subemitters_report.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() || self.physics_3d_joints_replay.is_some() || self.animated_tiles_report.is_some() || self.audio_report.is_some() || self.screen_reader_replay.is_some() || self.localization_replay.is_some() || self.cooked_physics_report_flag().is_some() }
 
     fn validate_gpu_profile(&self, frames: Option<u32>) -> Result<(), String> {
         if self.gpu_profile_report.is_none() {

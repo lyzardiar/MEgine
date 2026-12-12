@@ -34,6 +34,7 @@ mod presentation;
 mod platformer_benchmark;
 mod platformer_capture;
 mod physics_joints_capture;
+mod physics_one_way_capture;
 mod area_force_2d_replay;
 mod buoyancy_effector_2d_replay;
 mod relative_joint_2d_replay;

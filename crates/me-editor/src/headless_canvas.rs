@@ -17,6 +17,7 @@ use std::sync::Arc;
 use winit::event::{ElementState, MouseButton};
 
 mod animated_tiles;
+mod physics_one_way;
 mod atlas;
 #[path = "headless_anim2d.rs"]
 pub(crate) mod anim2d;
@@ -89,6 +90,7 @@ pub(crate) fn run_if_requested(args: &[String]) -> bool {
         }
         return true;
     }
+    if let Some(index) = args.iter().position(|arg| arg == "--verify-physics-2d-one-way") { return physics_one_way::run(args, index); }
     if args.iter().any(|arg| arg == "--verify-canvas-raycast-all") {
         me_ui_bridge::verify_canvas_raycast_all(2, crate::game_input::layout_game_canvas, |_, _, _, _| {});
         println!("Editor Play CRA-01..10 passed");

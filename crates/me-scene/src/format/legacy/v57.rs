@@ -207,7 +207,7 @@ macro_rules! archived_scene {
                     ui_drag_source: $source,
                     ui_drop_zone: $zone,
                     navmesh_surface_3d: None,
-                    nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None, buoyancy_effector_2d: None, navmesh_link_3d: None,
+                    nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None, buoyancy_effector_2d: None, navmesh_link_3d: None, one_way_platform_2d: None, one_way_platform_2d_source: None,
                 }
             }
         }

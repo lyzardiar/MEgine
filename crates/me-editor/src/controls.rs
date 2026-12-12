@@ -164,6 +164,7 @@ impl EditorInputController {
             }
             ActiveDrag::Gizmo(g) => apply_gizmo_drag(&g, [x, y], self.modifiers.control_key(), state, app),
             ActiveDrag::Mask(drag) => crate::canvas_clip_gizmos::update(&drag, [x, y], app),
+            ActiveDrag::OneWay(drag) => drag.update(x, state, app),
             ActiveDrag::CanvasField(drag) => drag.update_from_pointer(x, self.modifiers.shift_key(), state, app),
             ActiveDrag::Rect(drag) => self.move_rect_drag(drag, [x, y], tree, state, app),
             ActiveDrag::AudioAsset { path, start, .. } => {
@@ -300,6 +301,14 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
+        if let Some(ActiveDrag::OneWay(drag)) = self.active_drag {
+            if button == MouseButton::Left && btn_state == ElementState::Released {
+                drag.update(self.cursor_px[0], state, app);
+                crate::physics_2d::finish_one_way_drag(state, app, true);
+                self.active_drag = None;
+            }
+            return;
+        }
         if crate::external_project_ui::pointer(tree, self.cursor_px, button, btn_state, state, app) { return; }
         if self.authoring_pointer(button, btn_state, tree, state, app, renderer.as_deref()) { return; }
         let preview_3d = state.particle_preview.is_3d();
@@ -821,6 +830,10 @@ impl EditorInputController {
         }
         if self.press_legacy_anim_state(&name, state, app, renderer.as_deref_mut()) { return; }
 
+        if let Some(drag) = crate::physics_2d::begin_one_way_drag(&name, rect, self.cursor_px[0], state, app) {
+            self.active_drag = Some(ActiveDrag::OneWay(drag));
+            return;
+        }
         if (button == MouseButton::Left && self.begin_mixer_fader(&name, rect, state, app)) || self.begin_canvas_field(&name, rect, state, app) { return; }
         if name.starts_with("Slider_") && name != "Slider_SliderValue" {
             crate::prefab_input::begin(state, app);
@@ -887,7 +900,7 @@ impl EditorInputController {
             return;
         }
         if crate::nav_actions::begin_scrub(state, app, &name, self.cursor_px[0]) || matches!(name.as_str(), "NavAddSurfaceBtn" | "NavAddAgentBtn" | "NavAddLinkBtn") && crate::nav_actions::command(&name, state, app, renderer.as_deref()) { return; } else if crate::inspector_components::physics_3d::is_attachment(&name) && crate::inspector_components::physics_3d::command(&name, state, app) { state.close_menus(); return; }
-        let keep_group_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), crate::inspector_canvas_group_actions::ADD | "Add2D_Shadow" | "Add2D_Outline" | "Add2D_DragSource" | "Add2D_DropZone");
+        let keep_group_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), crate::inspector_canvas_group_actions::ADD | crate::physics_2d::ADD_ONE_WAY | "Add2D_Shadow" | "Add2D_Outline" | "Add2D_DragSource" | "Add2D_DropZone");
         let keep_audio_menu = crate::state::audio::input::is_popup(state.open_menu) && name.starts_with("Audio") || matches!(name.as_str(), "AddComp_AudioSrc" | "AddComp_AudioLst");
         let keep_physics_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), "P2Add_FixedJoint2D" | "P2Add_HingeJoint2D" | "P2AddPolygon" | crate::physics_2d::composite::ADD | crate::physics_2d::area_force::ADD | crate::physics_2d::surface_effector::ADD | crate::physics_2d::constant_force::ADD | crate::physics_2d::buoyancy_effector::ADD | crate::physics_2d::relative::ADD);
         let keep_canvas_mode = name == crate::canvas_binding_ui::MODE_PICKER && state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(name.as_str());

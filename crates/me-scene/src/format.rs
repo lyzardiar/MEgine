@@ -21,7 +21,7 @@ use me_base::Vec3;
 use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, sibling_sort_key};
 pub use me_ecs::SceneActive;
 pub use me_physics::SceneLayer;
-use me_physics::{AreaDirectionalForce2D, BuoyancyEffector2D, Collider2D, Collider3D, CompositeCollider2D, CompositeMember2D, ConstantForce2D, PhysicsSettings2D, PhysicsSettings3D, PhysicsWorld2D, PhysicsWorld3D, RigidBody2D, RigidBody3D, SerializedTilemapCollider2D, SurfaceEffector2D, reset_physics_2d, reset_physics_3d, set_physics_settings_2d, set_physics_settings_3d};
+use me_physics::{AreaDirectionalForce2D, BuoyancyEffector2D, OneWayPlatform2D, Collider2D, Collider3D, CompositeCollider2D, CompositeMember2D, ConstantForce2D, PhysicsSettings2D, PhysicsSettings3D, PhysicsWorld2D, PhysicsWorld3D, RigidBody2D, RigidBody3D, SerializedTilemapCollider2D, SurfaceEffector2D, reset_physics_2d, reset_physics_3d, set_physics_settings_2d, set_physics_settings_3d};
 use me_render::{Camera3D, DirectionalLight, LineRenderer2D, MeshRenderer, PointLight, SpriteRenderer};
 use me_render::sprite_skin::{SharedSpriteSkeleton2D, SpriteSkin2D};
 use me_script::model::{ScriptComponents, ScriptSlot};
@@ -155,6 +155,9 @@ mod content_fit_tests;
 mod navigation_tests;
 #[cfg(test)]
 mod physics_tests;
+mod one_way;
+#[cfg(test)]
+mod one_way_tests;
 #[cfg(test)]
 mod area_force_archive_tests;
 #[cfg(test)]
@@ -188,7 +191,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 79;
+pub const SCENE_SCHEMA_VERSION: u32 = 80;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -491,6 +494,12 @@ pub struct EntityRecord {
     pub buoyancy_effector_2d: Option<BuoyancyEffector2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub navmesh_link_3d: Option<crate::NavMeshLink3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none", serialize_with = "one_way::serialize_platform")]
+    pub one_way_platform_2d: Option<OneWayPlatform2D>,
+    /// Invalid source values retained in memory for Inspector repair and undo.
+    #[serde(skip)]
+    #[rkyv(with = rkyv::with::Skip)]
+    pub one_way_platform_2d_source: Option<OneWayPlatform2D>,
 }
 
 #[derive(
@@ -582,7 +591,7 @@ pub fn capture_scene_snapshot(world: &mut World, name: impl Into<String>) -> Sce
     let has_id_bindings = snapshot.entities.iter().any(|record| record.prefab_link.is_some() || record.audio_source.is_some() || record.audio_listener.is_some() || joints_3d::has_joint(record) || record.fixed_joint_2d.is_some() || record.hinge_joint_2d.is_some() || record.relative_joint_2d.is_some() || record.sprite_skin_2d.is_some() || record.sprite_ik_2d.is_some() || record.camera_follow_2d.is_some() || record.camera_stack_2d.is_some() || record.virtual_camera_rig_2d.is_some()
         || record.particle_system_2d.as_ref().is_some_and(|particle| particle.trigger_only || !particle.sub_emitters.is_empty()));
     let has_id_bindings = has_id_bindings || snapshot.entities.iter().any(|record| record.ui_event_trigger.is_some() || record.ui_virtual_list.is_some() || record.ui_scrollbar.is_some() || drag_drop::has_components(record) || record.lod_group.is_some() || record.composite_collider_2d.is_some() || record.composite_member_2d.is_some() || record.navmesh_link_3d.is_some());
-    let preserve_document_ids = has_id_bindings || snapshot.entities.iter().any(|record| record.buoyancy_effector_2d.is_some());
+    let preserve_document_ids = has_id_bindings || snapshot.entities.iter().any(|record| record.buoyancy_effector_2d.is_some() || record.one_way_platform_2d.is_some());
     if preserve_document_ids { assign_document_ids(world); }
     if preserve_document_ids || snapshot.physics_3d != PhysicsSettings3D::default()
         || snapshot.entities.iter().any(|record| record.rigid_body_3d.is_some() || record.collider_3d.is_some() || record.ui_mask.is_some()
@@ -704,6 +713,8 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         ui_event_trigger: world.get::<crate::UiEventTrigger>(e).cloned().map(|trigger| trigger.map_targets(control_binding)),
         navmesh_surface_3d: world.get::<crate::NavMeshSurface3D>(e).cloned(),
         navmesh_link_3d: world.get::<crate::NavMeshLink3D>(e).copied(),
+        one_way_platform_2d: world.get::<OneWayPlatform2D>(e).copied(),
+        one_way_platform_2d_source: None,
         nav_agent_3d: world.get::<crate::NavAgent3D>(e).copied(),
         surface_effector_2d: world.get::<SurfaceEffector2D>(e).map(|value| value.normalized()),
         constant_force_2d: world.get::<ConstantForce2D>(e).map(|value| value.normalized()),

@@ -86,6 +86,8 @@ pub enum ScriptRuntimeCommand {
     CameraFollow(crate::ScriptCameraFollowCommand),
     BodyVelocity2D([f32; 2]),
     BodyFrozen2D(bool),
+    AllowOneWayPassThrough2D { platform: Option<Entity>, duration_sec: f32 },
+    ClearOneWayPassThrough2D,
     CollisionMask3D(u32),
     FixedJointEnabled(bool),
     FixedJointConnectedBody(Option<(Entity, u64)>),

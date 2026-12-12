@@ -1,5 +1,13 @@
 //! Editor authoring and presentation of scene-owned 2D physics.
 
+mod one_way;
+mod one_way_form;
+mod one_way_gizmo;
+#[cfg(test)]
+mod one_way_tests;
+pub(crate) use one_way::{ADD as ADD_ONE_WAY, adjust_slider as adjust_one_way_slider, sync_after_edit as sync_one_way_after_edit};
+pub(crate) use one_way::{begin_drag as begin_one_way_drag, finish_drag as finish_one_way_drag, cancel_for_play as cancel_one_way_for_play, OneWayDrag};
+pub(crate) use one_way_gizmo::one_way_segments;
 pub(crate) mod area_force;
 pub(crate) mod composite;
 mod composite_form;
@@ -66,6 +74,8 @@ pub(crate) const SENSOR: [f32; 4] = [56.0 / 255.0, 189.0 / 255.0, 248.0 / 255.0,
 #[derive(Default)]
 pub(crate) struct PhysicsUi {
     draft: Option<Draft>,
+    one_way_drag: Option<one_way::SliderBefore>,
+    one_way_synced: bool,
     area_number_drag: Option<area_force::NumberDrag>,
     pub(crate) settings_scroll: f32,
     pub(crate) keyboard_target: Option<String>,
@@ -109,6 +119,7 @@ struct Draft {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Field {
+    OneWayUp, OneWayArc, OneWayPenetration,
     Gravity, GravityScale, LinearDamping, AngularDamping, Velocity, AngularVelocity,
     Extents, Offset, Radius, HalfLength, Friction, Restitution, Density,
     CompositeFriction, CompositeRestitution,
@@ -119,7 +130,8 @@ enum Field {
 }
 
 impl Field {
-    const ALL: [Self; 21] = [
+    const ALL: [Self; 24] = [
+        Self::OneWayUp, Self::OneWayArc, Self::OneWayPenetration,
         Self::Gravity, Self::GravityScale, Self::LinearDamping, Self::AngularDamping, Self::Velocity, Self::AngularVelocity,
         Self::Extents, Self::Offset, Self::Radius, Self::HalfLength, Self::Friction, Self::Restitution, Self::Density,
         Self::CompositeFriction, Self::CompositeRestitution,
@@ -129,6 +141,7 @@ impl Field {
     fn name(self) -> &'static str {
         match self {
             Self::Gravity => "Gravity", Self::GravityScale => "GravityScale", Self::LinearDamping => "LinearDamping",
+            Self::OneWayUp => "OneWayUp", Self::OneWayArc => "OneWayArc", Self::OneWayPenetration => "OneWayPenetration",
             Self::AngularDamping => "AngularDamping", Self::Velocity => "Velocity", Self::AngularVelocity => "AngularVelocity",
             Self::Extents => "Extents", Self::Offset => "Offset", Self::Radius => "Radius", Self::HalfLength => "HalfLength",
             Self::Friction => "Friction", Self::Restitution => "Restitution", Self::Density => "Density",
@@ -142,7 +155,7 @@ impl Field {
     }
 
     fn count(self) -> usize {
-        if matches!(self, Self::Gravity | Self::Velocity | Self::Extents | Self::Offset | Self::ConstantWorld | Self::ConstantLocal | Self::Joint(_, joints::Number::AnchorA | joints::Number::AnchorB) | Self::Relative(relative_form::Number::Linear)) { 2 } else { 1 }
+        if matches!(self, Self::OneWayUp | Self::Gravity | Self::Velocity | Self::Extents | Self::Offset | Self::ConstantWorld | Self::ConstantLocal | Self::Joint(_, joints::Number::AnchorA | joints::Number::AnchorB) | Self::Relative(relative_form::Number::Linear)) { 2 } else { 1 }
     }
 
     fn is_constant_force(self) -> bool { matches!(self, Self::ConstantWorld | Self::ConstantLocal | Self::ConstantTorque) }
@@ -171,7 +184,7 @@ impl Field {
             Self::Radius | Self::Extents | Self::Density if value < MIN_COLLIDER_SIZE_2D => Err("Must be at least 0.0001"),
             Self::LinearDamping | Self::AngularDamping | Self::HalfLength | Self::Friction | Self::CompositeFriction | Self::Joint(_, joints::Number::MotorTorque) if value < 0.0 => Err("Must be at least 0"),
             Self::Restitution | Self::CompositeRestitution if !(0.0..=1.0).contains(&value) => Err("Bounciness must be between 0 and 1"),
-            _ => Ok(value),
+            _ => one_way::validate(self, value),
         }
     }
 
@@ -179,6 +192,7 @@ impl Field {
         let scalar = |v: f32, enabled| Some(([v, 0.0], enabled));
         if self == Self::Gravity { return Some((settings(world).gravity, true)); }
         let entity = entity?;
+        if one_way::is_field(self) { return one_way::read(self, world, entity); }
         if matches!(self, Self::AreaDirection | Self::AreaForce) {
             let value = world.get::<AreaDirectionalForce2D>(entity)?.normalized();
             return scalar(if self == Self::AreaDirection { value.direction_degrees } else { value.force_newtons }, true);
@@ -234,6 +248,7 @@ impl Field {
     }
 
     fn edit(self, world: &World, entity: Entity, v: [f32; 2]) -> Option<Edit> {
+        if one_way::is_field(self) { return one_way::field_edit(self, world, entity, v); }
         if let Self::Relative(number) = self { return Some(Edit::RelativeJoint2D(Some(number.write(*world.get::<me_physics::RelativeJoint2D>(entity)?, v)))); }
         if matches!(self, Self::AreaDirection | Self::AreaForce) {
             let original = world.get::<AreaDirectionalForce2D>(entity)?.normalized();
@@ -305,7 +320,7 @@ pub(crate) fn has_joint(world: &World, entity: Entity) -> bool {
 
 pub(crate) fn has_physics(world: &World, entity: Entity) -> bool {
     world.get::<RigidBody2D>(entity).is_some() || world.get::<Collider2D>(entity).is_some()
-        || has_joint(world, entity) || world.get::<me_physics::TilemapCollider2D>(entity).is_some()
+        || one_way::present(world, entity) || has_joint(world, entity) || world.get::<me_physics::TilemapCollider2D>(entity).is_some()
         || world.get::<AreaDirectionalForce2D>(entity).is_some() || surface_effector::get(world, entity).is_some() || constant_force::get(world, entity).is_some() || buoyancy_effector::get(world, entity).is_some()
         || world.get::<me_physics::CompositeCollider2D>(entity).is_some() || world.get::<me_physics::CompositeMember2D>(entity).is_some()
 }
@@ -449,6 +464,11 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, keep_invalid:
             }
         }
     }
+    if draft.field == Field::OneWayUp && !one_way::valid_up(next) {
+        let axis = usize::from(draft.changed[1]);
+        reject_draft(state, draft, axis, "Local Up cannot be zero", keep_invalid);
+        return true;
+    }
     if let (Field::Buoyancy(number), Some(entity)) = (draft.field, draft.entity) {
         if next[0] < 0.0 && number != buoyancy_effector::Number::Offset {
             state.physics_ui.buoyancy_number_feedback = Some((entity, number, "Value set to 0", false));
@@ -482,6 +502,20 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, keep_invalid:
     true
 }
 
+pub(crate) fn has_one_way_draft(state: &EditorState) -> bool { state.physics_ui.draft.as_ref().is_some_and(|d| one_way::is_field(d.field)) }
+
+fn reject_draft(state: &mut EditorState, mut draft: Draft, axis: usize, error: &'static str, keep_invalid: bool) {
+    if keep_invalid {
+        draft.error = Some((axis, error));
+        state.numeric_field = Some(draft.field.key(axis));
+        state.numeric_draft.clone_from(&draft.text[axis]);
+        state.focused_input = FocusedInput::InspectorCanvas;
+        state.physics_ui.draft = Some(draft);
+    } else {
+        state.status_message = format!("{error} · Reverted to the last valid value");
+    }
+}
+
 fn set_gravity(state: &mut EditorState, app: &mut App, gravity: [f32; 2]) {
     if state.is_playing || settings(&app.world).gravity == gravity { return; }
     state.commit_tx(app, TransactionBatch { label: "Edit 2D Gravity".into(), ops: vec![SceneOp::SetPhysicsSettings2D(PhysicsSettings2D { gravity })] });
@@ -494,7 +528,7 @@ const PRESETS: [(&str, &str, Option<BodyKind>, [f32; 4]); 3] = [
 ];
 
 pub(crate) fn creation_entries(playing: bool) -> Vec<MenuEntry> {
-    PRESETS.iter().map(|(id, title, _, _)| item_ex(*id, Some(ic::PACKAGE), *title, if playing { "Read-only while playing" } else { "" }, !playing, false)).collect()
+    PRESETS.iter().map(|(id, title, _, _)| item_ex(*id, Some(ic::PACKAGE), *title, if playing { "Read-only while playing" } else { "" }, !playing, false)).chain([one_way::creation_entry(playing)]).collect()
 }
 
 pub(crate) fn component_menu(state: &EditorState, app: &App) -> MenuEntry {
@@ -511,11 +545,12 @@ pub(crate) fn component_menu(state: &EditorState, app: &App) -> MenuEntry {
             else if entity.is_some_and(|e| app.world.get::<me_physics::CompositeCollider2D>(e).is_some()) { composite::GROUP_CONFLICT }
             else if present { if body { "Already added" } else { "Already added · use Shape to change" } } else { "" };
         item_ex(id, Some(ic::PACKAGE), name, hint, hint.is_empty(), false)
-    }).chain([constant_force::menu_entry(state, app, entity), area_force::menu_entry(state, app, entity), surface_effector::menu_entry(state, app, entity), buoyancy_effector::menu_entry(state, app, entity), composite::menu_entry(state, app, entity)]).chain(joints::menu_entries(state, app, entity)).chain([relative::menu_entry(state, app, entity)]).collect();
+    }).chain([one_way::component_entry(state, app), constant_force::menu_entry(state, app, entity), area_force::menu_entry(state, app, entity), surface_effector::menu_entry(state, app, entity), buoyancy_effector::menu_entry(state, app, entity), composite::menu_entry(state, app, entity)]).chain(joints::menu_entries(state, app, entity)).chain([relative::menu_entry(state, app, entity)]).collect();
     submenu("comp-physics-2d", Some(ic::PACKAGE), "Physics 2D", entries)
 }
 
 pub(crate) fn picker_entries(picker: &str) -> Option<Vec<MenuEntry>> {
+    if picker == "P2OneWayMenu" { return Some(one_way::picker_entries()); }
     if picker == relative::MENU { return Some(vec![item(relative::REMOVE, None, "Remove Component", "")]); }
     if let Some(entries) = joints::picker_entries(picker) { return Some(entries); }
     let options: &[(&str, &str)] = match picker {
@@ -621,6 +656,7 @@ fn collider_edit(name: &str, current: Option<&Collider2D>) -> Option<Edit> {
 
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if begin_field(name, state, app) { return true; }
+    if one_way::command(name, state, app) { return true; }
     if !name.starts_with("P2") { return false; }
     if constant_force::command(name, state, app) || area_force::command(name, state, app) || surface_effector::command(name, state, app) || buoyancy_effector::command(name, state, app) { return true; }
     if interpolation::press(name, state, app) { return true; }
@@ -684,6 +720,7 @@ pub(crate) fn report_diagnostics(state: &mut EditorState, app: &mut App) {
     let mut query = app.world.query::<(Entity, &Collider2D)>();
     let mut active: HashSet<_> = query.iter(&app.world).filter_map(|(e, c)| collider_issue(app, e, c).map(|(code, _)| (e, code))).collect();
     joints_form::collect_diagnostics(app, &mut active);
+    one_way::add_diagnostics(app, &mut active);
     let mut new: Vec<_> = active.difference(&state.physics_ui.diagnosed).copied().collect();
     new.sort_unstable_by_key(|(entity, _)| entity.to_bits());
     state.physics_ui.diagnosed = active;

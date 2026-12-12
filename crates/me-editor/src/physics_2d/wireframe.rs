@@ -5,7 +5,7 @@ use crate::state::EditorState;
 use me_app::App;
 use me_base::{Mat4, Vec2, Vec3};
 use me_ecs::{Entity, LocalTransform, WorldTransform, bevy_ecs};
-use me_physics::{AreaDirectionalForce2D, BuoyancyEffector2D, BuoyancyStatus2D, Collider2D, ColliderShape2D, OneWayPlatform2D, PhysicsWorld2D, buoyancy_surface_2d, effective_collider_2d, effective_one_way_normal_2d, live_physics_transform_2d};
+use me_physics::{AreaDirectionalForce2D, BuoyancyEffector2D, BuoyancyStatus2D, Collider2D, ColliderShape2D, PhysicsWorld2D, buoyancy_surface_2d, effective_collider_2d, live_physics_transform_2d};
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -19,7 +19,6 @@ const BUOYANCY_CYAN: [f32; 4] = [56.0 / 255.0, 189.0 / 255.0, 248.0 / 255.0, 1.0
 #[derive(me_ecs::Resource)]
 pub(crate) struct SuppressSurfaceEffectorPreview;
 const SURFACE_CYAN: [f32; 4] = [0.26, 0.93, 1.0, 1.0];
-const ONE_WAY_TEAL: [f32; 4] = [0.27, 0.80, 0.65, 1.0];
 
 const AREA_ARROW: &str = "scene_view::area_force_arrow";
 
@@ -42,7 +41,6 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
     let mut outlines = Vec::new();
     let mut replaces_author_outline = false;
     let mut arrow = None;
-    let mut one_way = None;
     for (entity, collider, local, world) in query.iter(&app.world) {
         if suppressed.contains(&entity) { continue; }
         let selected = state.selected == Some(entity);
@@ -64,11 +62,6 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
         if let Some(force) = force {
             let direction = force.world_direction(effective.angle);
             arrow = projected_direction(matrix, viewport, effective.center, z, direction).map(|(origin, unit)| (origin, unit, area_force::stopped_reason(*force).is_none()));
-        }
-        if selected && state.show_gizmos && !collider.is_sensor
-            && let Some(platform) = app.world.get::<OneWayPlatform2D>(entity) {
-            let direction = effective_one_way_normal_2d(platform, local, world);
-            one_way = projected_direction(matrix, viewport, effective.center, z, direction).map(|(origin, unit)| (origin, unit, platform.sanitized()));
         }
         let open = matches!(effective.shape, ColliderShape2D::Edge { .. });
         let points = boundary(effective.shape).into_iter().map(|point| {
@@ -98,20 +91,15 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
             line.draw(tree, tip, tip - Vec2::from_angle(angle).rotate(unit) * 7.0, 0.0);
         }
     }
-    if let Some((origin, unit, platform)) = one_way {
-        let color = if platform.enabled { ONE_WAY_TEAL } else { crate::theme_ext::pk::MUTED };
-        let line = Outline { parent, viewport, width: 1.5, color, dashed: !platform.enabled, name: ONE_WAY_ARROW, hit_test_transparent: true };
-        draw_arrow(tree, &line, origin, unit, 25.0);
-        let half_arc = platform.surface_arc_deg.to_radians() * 0.5;
-        let arc = Outline { color: [color[0], color[1], color[2], 0.5], dashed: true, ..line };
-        let mut travelled = 0.0;
-        for i in 0..12 {
-            let point = |i: usize| origin + Vec2::from_angle(-half_arc + 2.0 * half_arc * i as f32 / 12.0).rotate(unit) * 19.0;
-            let (start, end) = (point(i), point(i + 1));
-            arc.draw(tree, start, end, travelled);
-            travelled += start.distance(end);
+    let mut labelled = false;
+    for segment in super::one_way_segments(app, state, viewport, matrix) {
+        if suppressed.contains(&segment.entity) { continue; }
+        let line = Outline { parent, viewport, width: segment.width, color: segment.color, dashed: segment.dashed, name: ONE_WAY_ARROW, hit_test_transparent: true };
+        line.draw(tree, segment.start, segment.end, segment.offset);
+        if !labelled && state.show_gizmos && state.selected == Some(segment.entity) {
+            preview_label(tree, &line, "scene_view::one_way_platform_label", "One Way", (segment.start + segment.end) * 0.5, 30.0);
+            labelled = true;
         }
-        preview_label(tree, &line, "scene_view::one_way_platform_label", "One Way", origin, 30.0);
     }
     if state.show_gizmos && !app.world.contains_resource::<SuppressSurfaceEffectorPreview>()
         && let Some(entity) = state.selected.filter(|entity| !suppressed.contains(entity) && !state.hidden_entities.contains(&entity.to_bits()))

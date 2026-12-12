@@ -81,6 +81,11 @@ impl EditorInputController {
         true
     }
 
+    pub(crate) fn cancel_one_way_drag(&mut self, state: &mut EditorState, app: &mut App) -> bool {
+        if matches!(self.active_drag, Some(super::ActiveDrag::OneWay(_))) { self.active_drag = None; }
+        crate::physics_2d::finish_one_way_drag(state, app, false)
+    }
+
     pub(crate) fn cancel_canvas_field_drag(&mut self, state: &mut EditorState, app: &mut App) -> bool {
         use crate::controls::ActiveDrag;
         if !matches!(self.active_drag, Some(ActiveDrag::CanvasField(_))) { return false; }
@@ -117,6 +122,8 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        self.cancel_one_way_drag(state, app);
+        if crate::physics_2d::has_one_way_draft(state) { crate::keyboard::finish_text_focus(state, app); }
         state.tools.frame_dbg.pixel_history.cancel_pick();
         if matches!(self.active_drag, Some(super::ActiveDrag::FrameDebugPick { .. } | super::ActiveDrag::FrameDebugPan { .. })) { self.active_drag = None; }
         crate::nav_actions::link::input::finish_drag(state, app, false);

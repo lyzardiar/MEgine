@@ -328,7 +328,15 @@ export interface ScriptBodyMassProperties2D {
   inertia: number;
 }
 
+export interface ScriptPhysics2D {
+  /** Suppress support from one platform, or pass null for all one-way platforms. Defaults to 0.2 seconds. */
+  allowOneWayPassThrough(actorEntityId: EntityId, platformEntityIdOrNull: EntityId | null, durationSec?: number): boolean;
+  /** Remove all one-way pass-through requests for the actor. */
+  clearOneWayPassThrough(actorEntityId: EntityId): void;
+}
+
 export interface ScriptHostApi {
+  readonly physics2d: ScriptPhysics2D;
   resizeRenderTexture(rt: string | ScriptAssetRef | EntityId, width: number, height: number): void;
   getRenderTextureSize(rt?: string | ScriptAssetRef | EntityId): readonly [number, number] | null;
   readonly localization: ScriptLocalization;

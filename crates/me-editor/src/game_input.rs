@@ -254,6 +254,7 @@ impl EditorState {
     }
 
     pub(crate) fn sync_after_scene_edit(&mut self, app: &mut App) {
+        crate::physics_2d::sync_one_way_after_edit(self, app);
         self.sync_skinning_3d(app, None);
         app.tick_edit_only();
         if !self.is_playing && app.world.get_resource::<me_scene::NavMeshRegistry3D>().is_some_and(|registry| registry.loaded_mesh.is_some()) {

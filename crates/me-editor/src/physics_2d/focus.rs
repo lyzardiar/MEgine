@@ -32,7 +32,9 @@ pub(crate) fn register(tree: &mut UiTree, app: &App, state: &EditorState) {
             name == "InspLayerPick" || area::is_control(name) || surface::is_control(name) || constant::is_control(name) || buoyancy::is_control(name) || name == area::ADD_COMPONENT && area_entry
                 || name.starts_with("CanvasEdit_") && !read_only || button && (super::composite::is_control(name) || super::relative::is_control(name)) || (button && super::joints::is_joint_control(name) && !name.starts_with("P2Fold") && !name.ends_with("Menu")) || button
                 && (name == crate::canvas_layout_actions::aspect::PICK || crate::inspector_canvas_control_actions::is_field(name) || crate::inspector_canvas_control_actions::is_check(name) || crate::inspector_standard_control_actions::is_scrollbar_control(name) || crate::inspector_canvas_sprite_swap::tab_control(name)) || matches!(name,
-                "P2FoldBody" | "P2FoldCollider" | "P2FoldSurface" | "P2BodyEnabled" | "P2ColliderEnabled" | "P2BodyMenu" | "P2ColliderMenu"
+                "P2FoldOneWay" | "P2OneWayEnabled" | "P2OneWayMenu" | "P2OneWayConvertSolidBtn" | "P2OneWayAddBoxColBtn"
+                | "P2OneWayPreset_Up" | "P2OneWayPreset_Down" | "P2OneWayPreset_Left" | "P2OneWayPreset_Right" | "Slider_P2OneWayArc"
+                | "P2FoldBody" | "P2FoldCollider" | "P2FoldSurface" | "P2BodyEnabled" | "P2ColliderEnabled" | "P2BodyMenu" | "P2ColliderMenu"
                 | "P2BodyKind" | super::interpolation::PICK | "P2Shape" | "P2EditVertices" | "P2Direction" | "P2Lock" | "P2Ccd" | "P2Sleep" | "P2Trigger" | "P2Mask")
         };
         if !eligible { continue; }
@@ -42,9 +44,11 @@ pub(crate) fn register(tree: &mut UiTree, app: &App, state: &EditorState) {
         }
     }
     let constant_header = find_rect(tree, constant::FOLD);
+    let one_way_header = find_rect(tree, super::one_way::FOLD);
     let relative_header = find_rect(tree, relative::FOLD);
     let top = |name: &str, rect: UiRect| match name {
         constant::ENABLE | constant::MENU => constant_header.map_or(rect.y, |header| header.y),
+        "P2OneWayEnabled" | "P2OneWayMenu" => one_way_header.map_or(rect.y, |header| header.y),
         relative::ENABLE | relative::MENU => relative_header.map_or(rect.y, |header| header.y),
         _ => rect.y,
     };
@@ -92,6 +96,10 @@ fn settings_focus(state: &EditorState) -> bool {
 pub(crate) fn navigate(key: KeyCode, reverse: bool, state: &mut EditorState, app: &mut App) -> bool {
     if state.open_menu != OpenMenu::None || (state.focus_panel != FocusPanel::Inspector && !settings_focus(state))
         || !matches!(state.focused_input, FocusedInput::None | FocusedInput::InspectorCanvas) { return false; }
+    if state.focused_input == FocusedInput::None && state.physics_ui.keyboard_target.as_deref() == Some(super::one_way::ARC_SLIDER)
+        && matches!(key, KeyCode::ArrowLeft | KeyCode::ArrowRight) {
+        return super::adjust_one_way_slider(if key == KeyCode::ArrowLeft { -1.0 } else { 1.0 }, state, app);
+    }
     if !settings_focus(state) && crate::inspector_canvas_control_actions::inspector_key(key, reverse, state, app) { return true; }
     if key == KeyCode::Tab {
         let is_check = crate::inspector_canvas_control_actions::is_check;

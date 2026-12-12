@@ -64,6 +64,13 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
             };
             (invocation.entity, invocation.snapshot.clone())
         };
+        if matches!(op.as_str(), "allowOneWayPassThrough" | "clearOneWayPassThrough") {
+            let actor = parse_entity(&target, None).ok().flatten();
+            let platform = if value.is_null() { Some(None) } else { parse_entity(&value, None).ok().flatten().map(Some) };
+            let allow = op == "allowOneWayPassThrough";
+            let accepted = super::physics2d::stage(current.borrow_mut().as_mut().unwrap(), allow, actor, platform, notify.as_f64());
+            return Ok(if allow { accepted.into() } else { JsValue::UNDEFINED });
+        }
         if op == "getBodyMassProperties2D" {
             let properties = parse_entity(&target, entity).ok().flatten().and_then(|entity| snapshot.entities.get(&entity)?.body_mass_properties);
             return properties.map_or(Ok(JsValue::NULL), |properties| object([

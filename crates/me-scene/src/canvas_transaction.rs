@@ -9,7 +9,7 @@ use crate::{AnimationPlayer2D, AspectRatioFitter, CanvasBindingError, CanvasBind
     SceneLayer, SceneName, ScrollRect, SiblingIndex, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiLayoutElement, UiLayoutGroup, UiNavigation, UiScrollbar, UiSlider, UiText, UiToggle, UiToggleGroup, UiDragSource, UiDropZone};
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
-use me_physics::{AreaDirectionalForce2D, BuoyancyEffector2D, Collider2D, ConstantForce2D, FixedJoint2D, HingeJoint2D, PhysicsSettings2D, RigidBody2D, RuntimeBodyBinding, SurfaceEffector2D, TilemapCollider2D, set_physics_settings_2d};
+use me_physics::{AreaDirectionalForce2D, BuoyancyEffector2D, OneWayPlatform2D, Collider2D, ConstantForce2D, FixedJoint2D, HingeJoint2D, PhysicsSettings2D, RigidBody2D, RuntimeBodyBinding, SurfaceEffector2D, TilemapCollider2D, set_physics_settings_2d};
 use me_render::{Camera3D, Light2D, LightMode2D, ShadowCaster2D, SpriteMask2D, SpriteRenderer};
 
 #[derive(Clone, Debug)]
@@ -46,6 +46,7 @@ pub enum CanvasComponentEdit {
     RelativeJoint2D(Option<me_physics::RelativeJoint2D>),
     HingeJoint2D(Option<HingeJoint2D>),
     Collider2D(Option<Collider2D>),
+    OneWayPlatform2D(Option<OneWayPlatform2D>),
     AreaDirectionalForce2D(Option<AreaDirectionalForce2D>),
     SurfaceEffector2D(Option<SurfaceEffector2D>),
     ConstantForce2D(Option<ConstantForce2D>),
@@ -180,6 +181,7 @@ impl CanvasComponentEdit {
             Self::RelativeJoint2D(value) => Self::RelativeJoint2D(swap(&mut entity, value)),
             Self::HingeJoint2D(value) => Self::HingeJoint2D(swap(&mut entity, value)),
             Self::Collider2D(value) => Self::Collider2D(swap(&mut entity, value)),
+            Self::OneWayPlatform2D(value) => Self::OneWayPlatform2D(swap(&mut entity, value)),
             Self::AreaDirectionalForce2D(value) => Self::AreaDirectionalForce2D(swap(&mut entity, value)),
             Self::SurfaceEffector2D(value) => Self::SurfaceEffector2D(swap(&mut entity, value)),
             Self::ConstantForce2D(value) => Self::ConstantForce2D(swap(&mut entity, value)),

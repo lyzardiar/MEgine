@@ -176,6 +176,10 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         Ok(())
     };
     sample_follow(app, &canvas)?;
+    if options.physics_2d_one_way_report.is_some() {
+        crate::physics_one_way_capture::install(app);
+        crate::physics_one_way_capture::start(app);
+    }
     let mut fixed_steps = 0u64;
     let mut navigation = if options.nav_state_report.is_some() {
         Some(crate::nav_state_report::Report::begin(&mut app.world, scene, project, nav_queries)?)
@@ -323,6 +327,9 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     let [width, height] = canvas.target_size();
     if let Some(dir) = &options.frame_debug_capture {
         presentation.capture_frame_debug(app, &gpu, [width, height], options.replay_step, dir)?;
+    }
+    if let Some(path) = &options.physics_2d_one_way_report {
+        crate::physics_one_way_capture::write(app, path, options.frames)?;
     }
     let mut render_evidence = None;
     if let Some(path) = &options.particle_2d_prewarm_report {

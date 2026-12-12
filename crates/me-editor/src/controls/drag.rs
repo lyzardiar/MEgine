@@ -5,6 +5,7 @@ use me_ui::{SplitAxis, UiRect};
 
 #[derive(Clone, Debug)]
 pub(crate) enum ActiveDrag {
+    OneWay(crate::physics_2d::OneWayDrag),
     SceneRmbFly { start_pos: [f32; 2], rect: UiRect, moved: bool },
     SceneAltOrbit,
     SceneAltZoom,

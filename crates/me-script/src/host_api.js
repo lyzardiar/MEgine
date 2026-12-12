@@ -258,6 +258,10 @@
             setCanvasGroupIgnoreParentGroups: scopedWrite("setCanvasGroupIgnoreParentGroups"),
             isActive: read("isActive"),
             getInput: read("getInput"),
+            physics2d: freeze({
+                allowOneWayPassThrough: (actor, platform, durationSec = 0.2) => call(token, "allowOneWayPassThrough", actor, platform, durationSec),
+                clearOneWayPassThrough: (actor) => call(token, "clearOneWayPassThrough", actor, true),
+            }),
             getBodyVelocity2D: read("getBodyVelocity2D"),
             getBodyMassProperties2D(...args) {
                 return args.length <= 1 ? call(token, "getBodyMassProperties2D", args[0]) : null;

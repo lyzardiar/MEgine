@@ -23,6 +23,9 @@ pub(crate) enum PlayStartup {
     AnimationEvents,
 }
 
+#[cfg(test)]
+mod one_way_tests;
+
 impl EditorState {
     pub fn select_by_name(&mut self, app: &mut App, target: &str) {
         let mut q = app.world.query::<(Entity, &SceneName)>();
@@ -85,6 +88,7 @@ impl EditorState {
         crate::prefab_input::finish(app, self, false);
         crate::color_picker::cancel_linked_color_drag(app, self); crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(self, app);
         if self.is_playing || crate::inspector_panel::prefab::apply::writing(self) { return 0.0; }
+        crate::physics_2d::cancel_one_way_for_play(self, app);
         crate::inspector_panel::prefab::apply::blur(self);
         crate::inspector_components::physics_3d::joint_tool::cancel(self, app);
         if self.is_playing || audio::importer::guard(self, audio::importer::Deferred::Play) { return 0.0; }

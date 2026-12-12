@@ -14,6 +14,9 @@ use std::{cell::Cell, rc::Rc};
 #[cfg(not(target_arch = "wasm32"))]
 mod dispatch;
 mod staging;
+#[path = "host_physics2d.rs"]
+mod physics2d;
+pub use physics2d::ScriptOneWaySupport2D;
 mod particle_emit;
 #[cfg(not(target_arch = "wasm32"))]
 mod actions;
@@ -107,6 +110,7 @@ pub trait ScriptHostAdapter {
     fn set_sprite_color(&self, _world: &mut World, _entity: Entity, _rgba: [f32; 4]) {}
 
     fn get_body_motion_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptBodyMotion2D> { None }
+    fn one_way_support_2d(&self, _world: &World, _entity: Entity) -> ScriptOneWaySupport2D { ScriptOneWaySupport2D::Unsupported }
     fn get_body_mass_properties_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptBodyMassProperties2D> { None }
     fn get_body_point_velocity_2d(&self, _world: &World, _entity: Entity, _point: [f32; 2], _local: bool) -> Option<[f32; 2]> { None }
     fn box_cast_2d(&self, _world: &World, _query: crate::ScriptBoxCastQuery2D) -> Option<crate::ScriptBoxCastHit2D> { None }

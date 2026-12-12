@@ -1,4 +1,4 @@
-//! Frozen MSCENE73 through MSCENE78 layouts from parallel scene writers.
+//! Frozen MSCENE73 through MSCENE79 layouts from parallel scene writers.
 use super::CameraFollowV72;
 use super::particle_v72::{LimitParticle, ParticleV72, TrailLimitParticle, TrailParticle};
 use super::sprite_renderer::{LegacySpriteRenderer, SpriteRendererV74};
@@ -103,6 +103,24 @@ archive_scene!(SpriteRendererV74, LimitParticle, CameraFollowV76, [sprite_shape_
 archive_scene!(SpriteRendererV74, TrailLimitParticle, CameraFollowV76, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], TrailLimitEntityV78, TrailLimitSceneV78,
     navmesh_link_3d: Option<crate::NavMeshLink3D>);
 
+archive_scene!(SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], EntityV79, SceneV79,
+    buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>);
+
+pub(in crate::format) fn decode_bin_v79(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    decode_scene_layout!(payload, 79, ArchivedSceneV79, SceneV79, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
+        surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d, buoyancy_effector_2d, navmesh_link_3d);
+    Err(SceneFormatError::Binary("unrecognized MSCENE79 entity layout".into()))
+}
+
+#[test]
+fn v79_defaults_to_two_way_without_losing_existing_components() {
+    let scene = SceneV79 { schema_version: 79, entities: vec![EntityV79 { stable_id: 1, buoyancy_effector_2d: Some(Default::default()), ..Default::default() }], ..Default::default() };
+    let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&scene).unwrap();
+    let migrated = decode_bin_v79(&bytes).unwrap();
+    assert!(migrated.entities[0].one_way_platform_2d.is_none());
+    assert!(migrated.entities[0].buoyancy_effector_2d.is_some());
+}
+
 pub(in crate::format) fn decode_bin_v73(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     decode_scene_layout!(payload, 73, ArchivedSceneV73, SceneV73, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
         surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d);
@@ -195,7 +213,7 @@ fn merged_archive_migrates_both_v78_layouts_and_saves_combined_data() {
         scene.entities[0].particle_system_2d = Some(particle.clone());
         scene.entities[0].buoyancy_effector_2d = Some(buoyancy);
         let bytes = encode_scene_bin(&scene).unwrap();
-        assert!(bytes.starts_with(b"MSCENE79"));
+        assert!(bytes.starts_with(binary::SCENE_BIN_MAGIC));
         let saved = decode_scene_bin(&bytes).unwrap();
         assert_eq!(saved.entities[0].particle_system_2d.as_ref(), Some(&particle));
         assert_eq!(saved.entities[0].buoyancy_effector_2d, Some(buoyancy));

@@ -6,11 +6,11 @@ use me_base::Vec2;
 use me_audio::{AudioEngine, AudioSource, MixerCurve, MixerGroupId, MixerGroupRef};
 #[cfg(not(target_arch = "wasm32"))]
 use me_base::AssetGuid;
-use me_ecs::{Entity, ParentEntity, World};
-use me_physics::{FixedJoint2D, HingeJoint2D, JointKind2D, PhysicsEventKind, PhysicsEvents2D, PhysicsWorld2D, RigidBody2D, RuntimeBodyBinding, effective_joint_gizmo_2d};
+use me_ecs::{DetectChangesMut, Entity, ParentEntity, World};
+use me_physics::{OneWayPlatform2D, FixedJoint2D, HingeJoint2D, JointKind2D, PhysicsEventKind, PhysicsEvents2D, PhysicsWorld2D, RigidBody2D, RuntimeBodyBinding, effective_joint_gizmo_2d};
 use me_render::{Light2D, Light2DKind, SpriteRenderer};
 use me_script::localization_api::{BindingWrite, Param};
-use me_script::{CanvasControlCommand, CanvasControlValue, CanvasValueChange, ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptHostAdapter, ScriptImageFillPatch, ScriptImageFillState, ScriptRuntimeCommand};
+use me_script::{CanvasControlCommand, CanvasControlValue, CanvasValueChange, ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptHostAdapter, ScriptImageFillPatch, ScriptImageFillState, ScriptOneWaySupport2D, ScriptRuntimeCommand};
 #[cfg(not(target_arch = "wasm32"))]
 use me_script::{ScriptAudioCommand, ScriptAudioCurve, ScriptAudioGroup};
 
@@ -44,7 +44,47 @@ impl SceneScriptHost {
 mod tests {
     use super::*;
     use crate::CanvasGroup;
+    use me_ecs::{LocalTransform, SceneActive, WorldTransform};
+    use me_physics::Collider2D;
     use me_script::{CanvasGroupState, CanvasGroupWrite};
+
+    #[test]
+    fn one_way_runtime_commands_apply_and_revalidate_live_scene() {
+        use ScriptRuntimeCommand::{AllowOneWayPassThrough2D, ClearOneWayPassThrough2D};
+        let mut world = World::new();
+        world.insert_resource(PhysicsWorld2D::default());
+        let host = SceneScriptHost;
+        let actor = world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY, Collider2D::default())).id();
+        let parent = world.spawn(SceneActive(true)).id();
+        let platform = world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY, Collider2D::default(), OneWayPlatform2D::default(), ParentEntity(parent))).id();
+        let accepts = |world: &World| world.resource::<PhysicsWorld2D>().is_one_way_pass_through_active(platform, actor);
+        let request = |world: &mut World| host.apply_runtime_command(world, actor, AllowOneWayPassThrough2D { platform: Some(platform), duration_sec: 0.0 });
+        assert_eq!(host.one_way_support_2d(&world, actor), ScriptOneWaySupport2D::Actor);
+        assert_eq!(host.one_way_support_2d(&world, platform), ScriptOneWaySupport2D::Platform);
+        request(&mut world);
+        assert!(accepts(&world));
+        host.apply_runtime_command(&mut world, actor, ClearOneWayPassThrough2D);
+        assert!(!accepts(&world));
+
+        world.get_mut::<Collider2D>(actor).unwrap().is_sensor = true;
+        request(&mut world);
+        assert!(!accepts(&world));
+        world.get_mut::<Collider2D>(actor).unwrap().is_sensor = false;
+        world.get_mut::<OneWayPlatform2D>(platform).unwrap().enabled = false;
+        request(&mut world);
+        assert!(!accepts(&world));
+        world.get_mut::<OneWayPlatform2D>(platform).unwrap().enabled = true;
+        world.get_mut::<SceneActive>(parent).unwrap().0 = false;
+        request(&mut world);
+        assert!(!accepts(&world));
+
+        assert!(world.despawn(platform));
+        let replacement = world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY, Collider2D::default(), OneWayPlatform2D::default())).id();
+        request(&mut world);
+        let physics = world.resource::<PhysicsWorld2D>();
+        assert!(!physics.is_one_way_pass_through_active(platform, actor));
+        assert!(!physics.is_one_way_pass_through_active(replacement, actor));
+    }
 
     #[test]
     fn canvas_group_adapter_normalizes_attached_group_and_preserves_noop_change_tick() {
@@ -488,6 +528,19 @@ impl ScriptHostAdapter for SceneScriptHost {
         physics_3d::events(world, cursor)
     }
 
+    fn one_way_support_2d(&self, world: &World, entity: Entity) -> ScriptOneWaySupport2D {
+        let collider = world.get::<me_physics::Collider2D>(entity);
+        let tilemap = world.get::<me_physics::TilemapCollider2D>(entity);
+        if (collider.is_none() && tilemap.is_none()) || !world.contains_resource::<PhysicsWorld2D>() || !PhysicsWorld2D::can_allow_one_way_pass_through(world, entity, None, 0.0) {
+            return ScriptOneWaySupport2D::Unsupported;
+        }
+        if world.get::<OneWayPlatform2D>(entity).is_some_and(|platform| platform.enabled) && !collider.is_some_and(|value| value.is_sensor) && !tilemap.is_some_and(|value| value.is_sensor) {
+            ScriptOneWaySupport2D::Platform
+        } else {
+            ScriptOneWaySupport2D::Actor
+        }
+    }
+
     fn trigger_enters_2d(&self, world: &World, cursor: &mut usize) -> Vec<(Entity, Entity)> {
         let Some(events) = world.get_resource::<PhysicsEvents2D>() else { return Vec::new(); };
         let start = (*cursor).min(events.triggers.len());
@@ -508,6 +561,18 @@ impl ScriptHostAdapter for SceneScriptHost {
             }
             BodyFrozen2D(frozen) => {
                 if let Some(mut physics) = world.get_resource_mut::<PhysicsWorld2D>() { physics.set_body_frozen(entity, frozen); }
+            }
+            AllowOneWayPassThrough2D { platform, duration_sec } => {
+                world.try_resource_scope(|world, mut physics: me_ecs::Mut<PhysicsWorld2D>| {
+                    if physics.bypass_change_detection().allow_one_way_pass_through(world, entity, platform, duration_sec) { physics.set_changed(); }
+                });
+            }
+            ClearOneWayPassThrough2D => {
+                if !PhysicsWorld2D::can_allow_one_way_pass_through(world, entity, None, 0.0) { return; }
+                if let Some(mut physics) = world.get_resource_mut::<PhysicsWorld2D>()
+                    && physics.bypass_change_detection().clear_one_way_pass_through(entity) {
+                    physics.set_changed();
+                }
             }
             FixedJointEnabled(enabled) => {
                 if let Some(mut joint) = world.get_mut::<FixedJoint2D>(entity) { joint.enabled = enabled; }

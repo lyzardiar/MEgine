@@ -89,7 +89,7 @@ pub use debug_rewrite::{DebugFunction, DebugModule, DebugRewrite, StatementSite,
 pub use diagnostics::{ScriptFault, ScriptFaultKind, ScriptLog, ScriptLogLevel, ScriptLogOrigin, SourceLocation, StackFrameMapper};
 #[cfg(not(target_arch = "wasm32"))]
 pub use diagnostics::{DebugResumeAction, JsStackInspector, ScriptDebugHook};
-pub use host_api::{NoScriptHostAdapter, ScriptHostAdapter};
+pub use host_api::{NoScriptHostAdapter, ScriptHostAdapter, ScriptOneWaySupport2D};
 pub use camera_follow::ScriptCameraFollowCommand;
 pub use image_fill::{ScriptImageFillPatch, ScriptImageFillState};
 pub use physics_2d::{ScriptBoxCastHit2D, ScriptBoxCastQuery2D, ScriptCapsuleAxis2D, ScriptCapsuleCastHit2D, ScriptCapsuleCastQuery2D, ScriptColliderDistance2D, ScriptColliderDistanceRef2D, ScriptCapsuleOverlapHit2D, ScriptCapsuleOverlapQuery2D, ScriptColliderSlot2D, ScriptOverlapPointQuery2D};
