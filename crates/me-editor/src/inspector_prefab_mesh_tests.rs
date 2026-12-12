@@ -33,7 +33,7 @@ fn fixture() -> Inspector {
 }
 
 fn menu(editor: &mut Inspector, kind: CompKind) -> usize {
-    editor.state.context_comp = Some(kind);
+    crate::inspector_actions::components::set_context(&mut editor.state, kind);
     editor.state.open_menu = OpenMenu::CompContext;
     augment_component_entries(&editor.app, &editor.state, Vec::new()).len()
 }
