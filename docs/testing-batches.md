@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E118`、`E119`、`E120` 对应 `f9c0996ea9..60e9b5f496`（含首尾）。Windows Debug 通过 27/27，退出 0。覆盖两万项筛选、展开切片、反向及组合框选、预览区拖动与失焦。实际大目录连续输入延迟待测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch35-integrated.log`。
+
 - `E115`、`E116`、`E117` 对应 `bcb6c756fe..8c13f56636`（含首尾）。Windows Debug，基线 8/8、图集复用 4/4，均退出 0。RTX 3050 上最近两页往返各从 16 次上传降至 0，返回首帧 16/16 就绪，三张截图 SHA-256 一致。1,200 张不同 PNG 整窗滚动就绪帧均为 216/221，CPU P95 33.90→33.39 ms。两视口仍有每帧重复纹理分配。证据在本地 `tmp/docs-artifacts/editor-wave2/batch34-*`，待多尺寸资源复用验证。
 
 - `E112`、`E113`、`E114` 对应 `d36a62a552..5c29454d9f`（含首尾）。Windows Debug 编辑器 18/18 退出 0，覆盖真实网格预览与计数、Mesh Filter 和独立渲染标记、材质和预制体历史、固定菜单目标、灯光复测。E111 导入清理已随批复编。证据在本地 `tmp/docs-artifacts/editor-wave2/batch33-integrated.log`。自定义 GPU 专有网格待测。
