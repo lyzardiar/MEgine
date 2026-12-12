@@ -4,6 +4,8 @@
 
 ## 2026-12-12　原生编辑器交互审查
 
+- `E52`、`E53`、`E54` 对应 `7818c69e3a..a482511c00`（含首尾）。Windows Debug 编辑器 8/8，过绘实测 1/1，渲染初轮 2/4，修正预览自带补光及已关闭 SSAO 的测试前提后 3/3 退出 0。RTX 3050 帧调试器最终像素最大通道差 0，粒子 HDR 最大误差 1/255。离屏 40 帧结束后在途查询为 0。证据 `tmp/docs-artifacts/editor-wave2/batch13-*` 与同目录 `profiler-final.png`、`overdraw-final.png`。未测其他 GPU。
+
 - `E49`、`E50`、`E51` 对应 `c46a44cd3b..ae4ee82ae0`（含首尾）。Windows Debug 编译及外部工程适配器回放退出 0。音频资源 13/13，编辑器初轮 39/42。按真实 Profiler 总线、输出组控件和可见滚动区修正旧用例，修正测试访问私有字段后复测 7/8，最后窄屏 1/1 退出 0，含异步重选和音量一次撤销。证据在 `tmp/docs-artifacts/editor-wave2/batch12-*`。未测实际多声卡切换。
 
 - `E46`、`E47`、`E48` 对应 `d7b4fb0e1e..5572309f2c`（含首尾）。Windows Debug 先因滑块旧测试少传缩放值退出 101。修正后编辑器 30/30、UI 桥接 15/15。检查截图发现网格盖住文字，调整后再测编辑器 25/25，构建及前后像素核对退出 0。证据在本地 `tmp/docs-artifacts/editor-wave2/batch11-*`、`input-final.png` 和各 Inspector 截图。桌面级跨窗口取色未实现。
