@@ -4,7 +4,7 @@ use crate::cook::CookSummary;
 use crate::font_pack::{is_loose_font, regular_source, reparse};
 use me_project::{PROJECT_FONT_SETTINGS_REL_PATH, StagingDir, relative_path};
 use serde::Deserialize;
-use std::{collections::{BTreeMap, BTreeSet}, fs, io::ErrorKind, path::{Path, PathBuf}};
+use std::{collections::BTreeMap, fs, io::ErrorKind, path::{Path, PathBuf}};
 
 pub(crate) fn stage_package(output: &Path, publish: impl FnOnce(&Path) -> Result<(CookSummary, PathBuf), String>) -> Result<(CookSummary, PathBuf), String> {
     assemble(output, publish, false)
@@ -88,7 +88,14 @@ fn assemble<E: From<String>>(output: &Path, publish: impl FnOnce(&Path) -> Resul
         Ok(meta) if meta.is_dir() && !reparse(&meta) => {
             let obsolete = obsolete_payload(output, stage.path(), relative, true)?;
             merge_files(stage.path(), output, &manifest)?;
-            for path in obsolete { fs::remove_file(&path).map_err(|error| format!("{}: {error}", path.display()))?; }
+            for (path, expected) in obsolete {
+                let relative = path.strip_prefix(output).map_err(|e| e.to_string())?;
+                let Some(path) = regular_source(output, relative)? else { continue };
+                if hash_payload_file(&path)? != expected {
+                    return Err(format!("Package file changed before cleanup: {}", path.display()).into());
+                }
+                fs::remove_file(&path).map_err(|error| format!("{}: {error}", path.display()))?;
+            }
             fs::rename(&manifest, &destination).map_err(|error| format!("{}: {error}", destination.display()))?;
         }
         Ok(_) => return Err(format!("{}: expected a regular package output directory", output.display()).into()),
@@ -105,7 +112,14 @@ fn replace_web_output(output: &Path, parent: &Path, manifest: &Path, stage: Stag
         if parsed.target != "web-wasm" { return Err(format!("{}: expected a Web package manifest", previous.display())); }
         let mut files = std::collections::BTreeSet::from([manifest.to_owned(), PathBuf::from("index.html"), PathBuf::from("mengine-web-host.js")]);
         for entry in parsed.files {
-            files.insert(relative_path(Path::new(&entry.path)).map_err(|error| error.to_string())?);
+            let relative = relative_path(Path::new(&entry.path)).map_err(|error| error.to_string())?;
+            if crate::mesh_texture_pkg::is_map(&relative)
+                && let Some(path) = regular_source(output, &relative)?
+                && entry.blake3.as_deref() != Some(hash_payload_file(&path)?.as_str())
+            {
+                return Err(format!("Web texture package file changed: {}", path.display()));
+            }
+            files.insert(relative);
         }
         obsolete_payload(output, stage.path(), manifest, false)?;
         preserve_web_files(output, output, stage.path(), &files)?;
@@ -154,10 +168,12 @@ fn preserve_web_files(root: &Path, directory: &Path, stage: &Path, files: &std::
 struct PreviousWeb { target: String, files: Vec<PreviousWebFile> }
 
 #[derive(Deserialize)]
-struct PreviousWebFile { path: String }
+struct PreviousWebFile { path: String, blake3: Option<String> }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct PreviousPayload {
+    #[serde(default)]
+    mesh_texture_payload: BTreeMap<String, String>,
     #[serde(default)]
     font_payload: BTreeMap<String, String>,
     #[serde(default)]
@@ -177,16 +193,58 @@ struct PreviousPayload {
 #[derive(Clone, Copy)]
 enum PayloadKind { Font, RuleTile, SharedSprite, Localization, Navigation }
 
-fn obsolete_payload(output: &Path, stage: &Path, manifest: &Path, desktop: bool) -> Result<Vec<PathBuf>, String> {
-    let Some(previous) = regular_source(output, manifest)? else { return Ok(Vec::new()); };
-    let error = |detail| format!("{}: cannot read previous package payload: {detail}", previous.display());
-    let text = fs::read_to_string(&previous).map_err(|err| error(err.to_string()))?;
-    let old: PreviousPayload = if manifest.extension().is_some_and(|ext| ext == "json") {
-        serde_json::from_str(&text).map_err(|err| error(err.to_string()))?
-    } else {
-        ron::from_str(&text).map_err(|err| error(err.to_string()))?
-    };
-    let mut obsolete = BTreeSet::new();
+// The output directory may contain user files. Validate both retained and
+// retired maps before the desktop merge can replace anything.
+fn check_mesh_outputs(output: &Path, stage: &Path, manifest: &Path, old: &PreviousPayload,
+    obsolete: &mut BTreeMap<PathBuf, String>) -> Result<(), String> {
+    let text = fs::read_to_string(stage.join(manifest)).map_err(|e| e.to_string())?;
+    let new: PreviousPayload = ron::from_str(&text).map_err(|e| e.to_string())?;
+    let previous = &old.mesh_texture_payload;
+    for (path, hash) in previous {
+        let relative = relative_path(Path::new(path)).map_err(|e| e.to_string())?;
+        if !crate::mesh_texture_pkg::is_map(&relative)
+            || path.contains('\\') || path.split('/').any(|part| part.starts_with('.'))
+            || ["Library", "ProjectSettings", "tmp", "target"].iter().any(|name| path.split('/').next().unwrap_or("").eq_ignore_ascii_case(name))
+            || path.strip_suffix(".meta").is_some_and(|image| !previous.contains_key(image))
+        {
+            return Err(format!("Invalid mesh texture payload path {path:?}"));
+        }
+        let Some(file) = regular_source(output, &relative)? else { continue };
+        if hash_payload_file(&file)? != *hash {
+            return Err(format!("MeshTexturePackageFileChanged: {}", file.display()));
+        }
+        if regular_source(stage, &relative)?.is_none() { obsolete.insert(file, hash.clone()); }
+    }
+    for path in new.mesh_texture_payload.keys().filter(|key| !key.ends_with(".meta")) {
+        for candidate in [path.clone(), format!("{path}.meta")] {
+            let relative = relative_path(Path::new(&candidate)).map_err(|e| e.to_string())?;
+            if previous.contains_key(&candidate) { continue; }
+            if let Some(file) = regular_source(output, &relative)? {
+                // The same source may have been staged by another tracked payload.
+                let owned = old.shared_sprite_payload.get(&candidate).or_else(|| old.rule_tile_payload.get(&candidate));
+                if !new.mesh_texture_payload.contains_key(&candidate)
+                    || owned != Some(&hash_payload_file(&file)?)
+                {
+                    return Err(format!("Refusing to replace unrelated mesh texture file {}", file.display()));
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+fn obsolete_payload(output: &Path, stage: &Path, manifest: &Path, desktop: bool) -> Result<BTreeMap<PathBuf, String>, String> {
+    let error = |detail: String| format!("{}: cannot read previous package payload: {detail}", output.join(manifest).display());
+    let old: PreviousPayload = if let Some(previous) = regular_source(output, manifest)? {
+        let text = fs::read_to_string(&previous).map_err(|err| error(err.to_string()))?;
+        if manifest.extension().is_some_and(|ext| ext == "json") {
+            serde_json::from_str(&text).map_err(|err| error(err.to_string()))?
+        } else {
+            ron::from_str(&text).map_err(|err| error(err.to_string()))?
+        }
+    } else { PreviousPayload::default() };
+    let mut obsolete = BTreeMap::new();
+    if desktop { check_mesh_outputs(output, stage, manifest, &old, &mut obsolete)?; }
     for (hash, relative, error_code) in [
         (old.audio_mixer_hash.filter(|_| desktop), me_project::audio_mixer::PROJECT_AUDIO_MIXER_REL_PATH, "AudioMixerPackageFileChanged"),
         (old.input_actions_hash, me_platform::action_model::INPUT_ACTIONS_PATH, "InputActionsPackageFileChanged"),
@@ -197,7 +255,7 @@ fn obsolete_payload(output: &Path, stage: &Path, manifest: &Path, desktop: bool)
             if hash_payload_file(&path)? != hash {
                 return Err(format!("{error_code}: {}", path.display()));
             }
-            obsolete.insert(path);
+            obsolete.insert(path, hash);
         }
     }
     let fonts = old.font_payload.into_iter().map(|entry| (entry, PayloadKind::Font));
@@ -224,9 +282,9 @@ fn obsolete_payload(output: &Path, stage: &Path, manifest: &Path, desktop: bool)
         if stage.join(&relative).is_file() { continue; }
         let Some(path) = regular_source(output, &relative)? else { continue; };
         if hash_payload_file(&path)? != hash { return Err(format!("{code}: {}", path.display())); }
-        obsolete.insert(path);
+        obsolete.insert(path, hash);
     }
-    Ok(obsolete.into_iter().collect())
+    Ok(obsolete)
 }
 
 pub(crate) fn hash_payload_file(path: &Path) -> Result<String, String> {

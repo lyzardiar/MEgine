@@ -37,6 +37,8 @@ struct BuildManifest<'a> {
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     shared_sprite_payload: std::collections::BTreeMap<String, String>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    mesh_texture_payload: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     navmesh_payload: std::collections::BTreeMap<String, String>,
     fonts_packaged: usize,
     font_bytes: u64,
@@ -147,6 +149,7 @@ impl From<BuildError> for String {
 pub fn build_project(project_dir: &Path, out_dir: &Path, mixer: AudioMixerPack) -> Result<(CookSummary, PathBuf), BuildError> {
     let scenes = PackageScenes::read(project_dir, true)?;
     let render_textures = crate::render_texture_pkg::RenderTexturePack::collect(project_dir, scenes.iter()).map_err(BuildError::ScenePreflight)?;
+    let mesh_textures = crate::mesh_texture_pkg::MeshTexturePack::collect(project_dir, scenes.iter()).map_err(BuildError::ScenePreflight)?;
     let raw_images = crate::raw_image_pkg::RawImagePack::collect(project_dir, scenes.iter())?;
     let fonts = FontPack::collect(project_dir, true, scenes.iter())?;
     let (mut summary, payload) = SpritePayload::cook_for_windows(project_dir, &scenes)?;
@@ -155,11 +158,11 @@ pub fn build_project(project_dir: &Path, out_dir: &Path, mixer: AudioMixerPack) 
     Ok(stage_package(out_dir, |stage| {
         raw_images.stage(stage)?;
         render_textures.stage(stage).map_err(|error| error.to_string())?;
-        publish_desktop(project_dir, stage, summary, payload, &fonts, &scenes, mixer, raw_images.generic_color_copies())
+        publish_desktop(project_dir, stage, summary, payload, &fonts, &scenes, mixer, raw_images.generic_color_copies(), &mesh_textures)
     })?)
 }
 
-fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, payload: SpritePayload, fonts: &FontPack, scenes: &PackageScenes, mixer: AudioMixerPack, generic_color_copies: &BTreeSet<PathBuf>) -> Result<(CookSummary, PathBuf), String> {
+fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, payload: SpritePayload, fonts: &FontPack, scenes: &PackageScenes, mixer: AudioMixerPack, generic_color_copies: &BTreeSet<PathBuf>, mesh_textures: &crate::mesh_texture_pkg::MeshTexturePack) -> Result<(CookSummary, PathBuf), String> {
     let cache_src = project_dir.join("Library").join("Cache");
     if cache_src.exists() || !summary.audio.is_empty() {
         let atlas_cache = SpriteAtlasCatalog::index_path(project_dir);
@@ -245,6 +248,7 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
         .and_then(|s| s.to_str())
         .unwrap_or("MEngineApp")
         .to_string();
+    let mesh_texture_payload = mesh_textures.stage(project_dir, out_dir)?;
     let manifest = BuildManifest {
         project_name,
         target: std::env::consts::OS.to_string(),
@@ -265,6 +269,7 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
         rule_tile_variants: &summary.rule_tile_variant_dependencies,
         rule_tile_payload,
         shared_sprite_payload,
+        mesh_texture_payload,
         navmesh_payload: scenes.navigation.hashes(),
         fonts_packaged: summary.fonts_packaged,
         font_bytes: summary.font_bytes,

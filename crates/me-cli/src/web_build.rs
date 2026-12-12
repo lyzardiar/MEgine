@@ -9,6 +9,8 @@ use std::{fmt, fs, io::ErrorKind, path::{Component, Path, PathBuf}};
 mod animation_tests;
 #[cfg(test)]
 mod render_texture_tests;
+#[cfg(test)]
+mod mesh_texture_tests;
 
 const USAGE: &str = "me-cli build <project> --target web-wasm --out <dir> [--release | --debug] [--scene <rel_path>]";
 
@@ -118,6 +120,8 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
     let mut plan = ScenePlan::read(&root, options.scene.as_deref())?;
     let render_textures = crate::render_texture_pkg::RenderTexturePack::collect(&root, plan.records())
         .map_err(|error| WebBuildError::scene(&error.code, error.message))?;
+    let mesh_textures = crate::mesh_texture_pkg::MeshTexturePack::collect(&root, plan.records())
+        .map_err(|error| WebBuildError::scene(&error.code, error.message))?;
     let scripts = scripts(&root, plan.script_entry())?;
     let fonts = FontPack::collect(&root, true, plan.records()).map_err(asset_error)?;
     let (mut summary, sprites) = SpritePayload::cook_for_web(&root, plan.startup(), plan.records()).map_err(asset_error)?;
@@ -138,6 +142,10 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
         let html = include_str!("web_host/index.html").replace("/* ME_WEB_REPORT */", include_str!("web_host/report.js"));
         fs::write(stage.join("index.html"), html).map_err(WebBuildError::io)?;
         fs::write(stage.join("mengine-web-host.js"), include_str!("web_host/host.js")).map_err(WebBuildError::io)?;
+        let maps = mesh_textures.stage(&root, stage).map_err(WebBuildError::io)?;
+        if let Some(path) = maps.keys().find(|path| path.starts_with("pkg/")) {
+            return Err(WebBuildError::io(format!("Mesh texture outside the Web VFS: {path}")));
+        }
         let manifest = plan.manifest(stage, &fonts, sprite_payload, &sprites.authored.animation_sources, options.profile)?;
         Ok((summary, manifest))
     })?;
