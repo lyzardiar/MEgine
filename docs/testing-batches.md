@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E175`、`E176`、`E177` 与验证 `E178` 对应 `a45dd47a25..3c35bad652`（含首尾）。Windows Debug 专项 26 项、独立原生回放 5 项、字形对照 2 次均通过（0）。1600×900 的 InputField 在 1.25 和 2 倍时变化 689 和 623 像素，均限占位文字内，边缘梯度 P95 从 88、91 提升至 104.75、125。1 倍和 Game 零差异。证据在本地 `tmp/docs-artifacts/editor-wave2/batch54-*.{log,txt}` 与 `raster-auto-74632-metrics.json`。待透视放大、多屏 DPI 及多字体压力验证。
+
 - `E172`、`E173`、`E174` 对应 `281c574f97..0ec06efa93`（含首尾）。Windows Debug 初次编译遇到测试文件多余文本（101）。修正后首测 21 通过，2 失败（101），补齐控件菜单键盘导航和网格测试上下文后 28 项通过（0）。覆盖 Prefab 分项还原和应用、单独折叠、拖动换选、键盘及旧面板。证据在本地 `tmp/docs-artifacts/editor-wave2/batch53-*.{log,txt}`，最终为 `batch53-menu.log`。待真实多窗口焦点切换。
 
 - `E169`、`E170`、`E171` 对应 `4a87b0529b..390c9e01a1`（含首尾）。Windows Debug 编辑器回放 21 项通过（0），覆盖右键边界和滚轮、复位、画布警告、步长输入及单选多选拖动、场景路径和遮挡。证据在本地 `tmp/docs-artifacts/editor-wave2/batch52-integrated.log`。待实机高 DPI 鼠标与多窗口交互。
