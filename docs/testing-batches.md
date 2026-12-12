@@ -11,6 +11,8 @@
 
 - `E07`～`E09` 对应 `364005e747..fac3d929ce`（含首尾）。17 个 Rust 文件通过语法解析，差异检查退出 0。未编译，Gizmo 中途切换选择与撤销、Windows 文件编辑和剪贴板、助手只读查询及中文截断待运行。记录见 `tmp/docs-artifacts/editor-audit/E07-09-static.log`。
 
+- `E10`～`E12` 对应 `fe9ee0d335..5a4bdbfc05`（含首尾）。30 个 Rust 文件通过语法解析，差异检查退出 0。锁定后的输入、拖动、撤销与重做，密码旧场景往返和聚焦，以及切片、PPU、Render Texture 原生尺寸仍待运行验证。记录见 `tmp/docs-artifacts/editor-audit/E10-12-static.log`。
+
 ## 2026-12-12　v2 专项集成
 
 `hub_32826711` 覆盖 `ba8912b..b794e72`，共 19 个源分支。按变更范围复用批内未受影响的结果。
