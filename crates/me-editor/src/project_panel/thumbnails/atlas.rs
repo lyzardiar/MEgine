@@ -33,6 +33,7 @@ impl Layout {
 
 pub(super) struct Cell<'a> {
     pub path: &'a Path,
+    pub crop: Option<[u32; 4]>,
     pub rect: UiRect,
     pub scissor: [u32; 4],
     pub floating: bool,
@@ -40,15 +41,31 @@ pub(super) struct Cell<'a> {
 
 type Instance = [[f32; 4]; 3];
 
+// Use only whole thumbnail texels inside a sprite. Invalid or sub-texel crops
+// leave the normal icon visible instead of sampling a neighboring sprite.
+fn region(original: [u32; 2], scaled: [u32; 2], crop: Option<[u32; 4]>) -> Option<[u32; 4]> {
+    let Some([x, y, w, h]) = crop else { return Some([0, 0, scaled[0], scaled[1]]) };
+    let axis = |offset: u32, length: u32, full: u32, small: u32| {
+        let end = offset.checked_add(length)?;
+        if full == 0 || end > full { return None; }
+        let first = (u64::from(offset) * u64::from(small)).div_ceil(u64::from(full)) as u32;
+        let last = (u64::from(end) * u64::from(small) / u64::from(full)) as u32;
+        (last > first).then(|| (first, last - first))
+    };
+    let (left, width) = axis(x, w, original[0], scaled[0])?;
+    let (top, height) = axis(y, h, original[1], scaled[1])?;
+    Some([left, top, width, height])
+}
+
 impl Cell<'_> {
-    fn instance(&self, size: [u32; 2], origin: [u32; 2], image: &image::RgbaImage) -> Instance {
+    fn instance(&self, size: [u32; 2], origin: [u32; 2], region: [u32; 4]) -> Instance {
         let [x, y, w, h] = self.scissor.map(|v| v as f32);
         let [sx, sy] = size.map(|v| 2.0 / v as f32);
         let rect = self.rect;
         [
             [x * sx - 1.0, 1.0 - y * sy, w * sx, -h * sy],
             [(x - rect.x) / rect.width, (y - rect.y) / rect.height, w / rect.width, h / rect.height],
-            [origin[0] as f32, origin[1] as f32, image.width() as f32, image.height() as f32],
+            [(origin[0] + region[0]) as f32, (origin[1] + region[1]) as f32, region[2] as f32, region[3] as f32],
         ]
     }
 }
@@ -130,7 +147,9 @@ impl Atlas {
         for floating in [false, true] {
             for cell in cells.iter().filter(|cell| cell.floating == floating) {
                 let Some(entry) = cache.visible(cell.path) else { continue };
-                let Some(image) = &entry.pixels else { continue };
+                let Some(preview) = &entry.pixels else { continue };
+                let image = &preview.image;
+                let Some(bounds) = region(preview.original, [image.width(), image.height()], cell.crop) else { continue };
                 let slot = if let Some(&(slot, _)) = self.resident.get(cell.path) {
                     slot
                 } else {
@@ -146,7 +165,7 @@ impl Atlas {
                     uploads += 1;
                     slot
                 };
-                next.push(cell.instance(size, self.layout.origin(slot), image));
+                next.push(cell.instance(size, self.layout.origin(slot), bounds));
             }
             if !floating { self.base_count = next.len() as u32; }
         }
@@ -188,11 +207,23 @@ fn atlas_budget_and_clipped_uvs() {
     }
     let clipped = Cell {
         path: Path::new("a.png"),
+        crop: None,
         rect: UiRect { x: 0.0, y: 8.0, width: 64.0, height: 64.0 },
         scissor: [0, 8, 64, 16],
         floating: false,
     };
-    let data = clipped.instance([800, 500], [3, 4], &image::RgbaImage::new(40, 10));
+    let data = clipped.instance([800, 500], [3, 4], [0, 0, 40, 10]);
     assert_eq!(data[1], [0.0, 0.0, 1.0, 0.25]);
     assert_eq!(data[2], [3.0, 4.0, 40.0, 10.0]);
+}
+
+#[cfg(test)]
+#[test]
+fn slices_share_scaled_sheet_coordinates() {
+    let crop = |r| region([512, 256], [160, 80], Some(r));
+    assert_eq!(crop([256, 0, 256, 128]), Some([80, 0, 80, 40]));
+    assert_eq!(crop([1, 129, 254, 127]), Some([1, 41, 78, 39]));
+    assert_eq!(crop([0, 256, 3, 1]), None);
+    assert_eq!(crop([0, 0, 1, 1]), None);
+    assert_eq!(crop([2, 0, u32::MAX, 40]), None);
 }

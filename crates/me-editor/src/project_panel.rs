@@ -495,10 +495,18 @@ fn build_project_rows(tree: &mut UiTree, state: &EditorState, grid: UiNodeId, it
                     selected: state.selected_asset.as_ref() == Some(&entry.path) && state.project_sprite_slice == slice.id,
                     focused_panel,
                 });
+                if let Some(icon) = row_icon(tree, row) {
+                    let _ = thumbnails::attach_slice(tree, icon, r, index, entry, slice);
+                }
                 tree.add_child(grid, row);
             }
         }
     }
+}
+
+fn row_icon(tree: &UiTree, row: UiNodeId) -> Option<UiNodeId> {
+    tree.get(row)?.children.iter().copied()
+        .find(|id| tree.get(*id).is_some_and(|node| matches!(node.kind, WidgetKind::Icon { .. })))
 }
 
 fn asset_list_row(tree: &mut UiTree, state: &EditorState, i: usize, entry: &DiskAssetEntry, focused_panel: bool) -> UiNodeId {
@@ -529,9 +537,7 @@ fn asset_list_row(tree: &mut UiTree, state: &EditorState, i: usize, entry: &Disk
         selected: project_asset_highlight(state, &entry.path),
         focused_panel,
     });
-    if let Some(icon) = tree.get(row).unwrap().children.iter().copied()
-        .find(|id| tree.get(*id).is_some_and(|node| matches!(node.kind, WidgetKind::Icon { .. })))
-    {
+    if let Some(icon) = row_icon(tree, row) {
         let _ = thumbnails::attach(tree, icon, i, entry, 18.0, 0.0);
     }
     prefab_ping_border(tree, state, row, &entry.path);

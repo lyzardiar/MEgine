@@ -69,6 +69,35 @@ fn thumbnail_grid_and_list_hit_the_asset() {
 }
 
 #[test]
+fn expanded_sheet_previews_keep_slice_hit_targets() {
+    let dir = stage();
+    let root = dir.path().join("assets");
+    let sheet = root.join("sheet.png");
+    RgbaImage::from_pixel(128, 64, Rgba([8, 35, 170, 255])).save(&sheet).unwrap();
+    let mut state = EditorState::for_project(dir.path().into(), root);
+    let index = state.asset_index.iter().position(|e| e.path == sheet).unwrap();
+    let guid = me_base::AssetGuid::from_hash(b"project-sheet");
+    let slices = [0, 64].into_iter().map(|x| me_asset::SpriteSlice {
+        id: x + 1, name: format!("part-{x}"), rect_px: [x, 0, 64, 64], pivot: None, border: None,
+    }).collect();
+    state.project_sprite_sources.insert(sheet.clone(), crate::asset_db::ProjectSpriteSource { index, guid, slices });
+    state.expanded_project_sprites.insert(guid);
+    for zoom in [72.0, ZOOM_MIN] {
+        state.project_zoom = zoom;
+        let tree = panel(&state, 300.0);
+        let paint = me_ui::UiPainter::collect(&tree);
+        let slots: std::collections::HashSet<_> = paint.viewports.iter()
+            .filter(|v| thumbnails::slot(v.view_id)).map(|v| v.view_id).collect();
+        assert_eq!(slots.len(), 3);
+        for x in [0, 64] {
+            let name = format!("ProjSlice_{index}-{}", x + 1);
+            let r = find_rect(&tree, &format!("{name}::preview_{x}_0_64_64")).unwrap();
+            assert_eq!(hover_name(&tree, r.x + 9.0, r.y + 9.0), name);
+        }
+    }
+}
+
+#[test]
 fn project_thumbnails_render_in_first_capture() {
     let dir = stage();
     let root = dir.path().join("assets");

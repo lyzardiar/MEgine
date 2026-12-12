@@ -12,9 +12,15 @@ const MAX_ENTRIES: usize = 1024;
 const IN_FLIGHT: usize = 12;
 const RECHECK: Duration = Duration::from_secs(1);
 
-fn decode(path: &Path, edge: u32) -> Option<RgbaImage> {
+pub(super) struct Preview {
+    pub original: [u32; 2],
+    pub image: RgbaImage,
+}
+
+fn decode(path: &Path, edge: u32) -> Option<Preview> {
     if !crate::canvas_ops::image_asset(path) {
-        return super::super::asset_previews::decode(path, edge);
+        let image = super::super::asset_previews::decode(path, edge)?;
+        return Some(Preview { original: [image.width(), image.height()], image });
     }
     let mut input = image::ImageReader::open(path).ok()?;
     let mut limits = image::Limits::default();
@@ -23,11 +29,13 @@ fn decode(path: &Path, edge: u32) -> Option<RgbaImage> {
     limits.max_alloc = Some(128 * 1024 * 1024);
     input.limits(limits);
     let image = input.decode().ok()?;
-    Some(if image.width().max(image.height()) <= edge {
+    let original = [image.width(), image.height()];
+    let image = if image.width().max(image.height()) <= edge {
         image.into_rgba8()
     } else {
         image.thumbnail(edge, edge).into_rgba8()
-    })
+    };
+    Some(Preview { original, image })
 }
 
 type Stamp = Option<(u64, SystemTime)>;
@@ -44,7 +52,7 @@ struct Job {
 struct Reply {
     job: Job,
     stamp: Stamp,
-    pixels: Option<RgbaImage>,
+    pixels: Option<Preview>,
 }
 
 impl Job {
@@ -54,7 +62,7 @@ impl Job {
             .map(|meta| (meta.len(), meta.modified().unwrap_or(SystemTime::UNIX_EPOCH)));
         let pixels = if stamp.is_some() && self.previous != Some(stamp) {
             std::panic::catch_unwind(|| decode(&self.path, self.edge)).ok().flatten()
-                .filter(|p| p.width().min(p.height()) > 0 && p.width().max(p.height()) <= self.edge)
+                .filter(|p| p.image.width().min(p.image.height()) > 0 && p.image.width().max(p.image.height()) <= self.edge)
         } else {
             None
         };
@@ -82,7 +90,7 @@ impl Worker {
 }
 
 pub(super) struct Entry {
-    pub pixels: Option<RgbaImage>,
+    pub pixels: Option<Preview>,
     pub version: u64,
     last_seen: u64,
     checked: Instant,
@@ -91,7 +99,7 @@ pub(super) struct Entry {
 
 impl Entry {
     fn bytes(&self) -> usize {
-        self.pixels.as_ref().map_or(0, |p| p.as_raw().capacity())
+        self.pixels.as_ref().map_or(0, |p| p.image.as_raw().capacity())
     }
 }
 

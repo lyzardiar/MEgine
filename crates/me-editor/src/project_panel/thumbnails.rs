@@ -10,6 +10,7 @@ mod cache;
 
 // Below the color picker, Sprite browser and timeline thumbnail ranges.
 const FIRST: u32 = 0x0400_0000;
+const FIRST_SLICE: u32 = 0x0600_0000;
 pub(crate) fn slot(id: u32) -> bool {
     (FIRST..0x0800_0000).contains(&id)
 }
@@ -20,9 +21,32 @@ pub(super) fn attach(
     if entry.is_dir || !(crate::canvas_ops::image_asset(&entry.path) || super::asset_previews::supports(&entry.path)) {
         return None;
     }
-    let view_id = FIRST.checked_add(u32::try_from(index).ok()?).filter(|id| slot(*id))?;
+    let view_id = FIRST.checked_add(u32::try_from(index).ok()?).filter(|id| *id < FIRST_SLICE)?;
+    spawn(tree, parent, view_id, format!("ProjItem_{index}::preview"), entry, size, inset, &entry.name)
+}
+
+pub(super) fn attach_slice(
+    tree: &mut UiTree, parent: UiNodeId, row: usize, index: usize, entry: &DiskAssetEntry, slice: &me_asset::SpriteSlice,
+) -> Option<UiNodeId> {
+    let view_id = FIRST_SLICE.checked_add(u32::try_from(row).ok()?).filter(|id| slot(*id))?;
+    // Capture the crop with this UI tree. Never look up a potentially reordered slice by row at paint time.
+    let [x, y, w, h] = slice.rect_px;
+    let name = format!("ProjSlice_{index}-{}::preview_{x}_{y}_{w}_{h}", slice.id);
+    spawn(tree, parent, view_id, name, entry, 18.0, 0.0, &slice.name)
+}
+
+fn crop_from_name(name: &str) -> Option<[u32; 4]> {
+    let mut parts = name.split_once("::preview_")?.1.split('_');
+    let mut crop = [0; 4];
+    for n in &mut crop { *n = parts.next()?.parse().ok()?; }
+    parts.next().is_none().then_some(crop)
+}
+
+fn spawn(
+    tree: &mut UiTree, parent: UiNodeId, view_id: u32, name: String, entry: &DiskAssetEntry, size: f32, inset: f32, label: &str,
+) -> Option<UiNodeId> {
     let preview = tree.spawn(
-        format!("ProjItem_{index}::preview"),
+        name,
         WidgetKind::ViewportSlot { view_id, title: entry.path.to_str()?.to_owned() },
         UiStyle {
             absolute_pos: Some([inset, inset * 0.5]),
@@ -34,7 +58,7 @@ pub(super) fn attach(
             ..Default::default()
         },
     );
-    tree.get_mut(preview).unwrap().accessible_label = Some(entry.name.clone());
+    tree.get_mut(preview).unwrap().accessible_label = Some(label.to_owned());
     tree.add_child(parent, preview);
     Some(preview)
 }
@@ -42,7 +66,7 @@ pub(super) fn attach(
 #[derive(Default)]
 pub(crate) struct Renderer {
     pub(crate) revision: u64,
-    paths: HashMap<u32, PathBuf>,
+    paths: HashMap<u32, (PathBuf, Option<[u32; 4]>)>,
     cache: cache::Cache,
     pipeline: Option<wgpu::RenderPipeline>,
     atlas: Option<atlas::Atlas>,
@@ -54,7 +78,11 @@ impl Renderer {
         if !paint.viewports.iter().any(|v| slot(v.view_id)) { return; }
         for (_, node) in tree.iter() {
             if let WidgetKind::ViewportSlot { view_id, title } = &node.kind && slot(*view_id) {
-                self.paths.insert(*view_id, PathBuf::from(title));
+                let crop = if *view_id >= FIRST_SLICE {
+                    let Some(rect) = crop_from_name(&node.name) else { continue };
+                    Some(rect)
+                } else { None };
+                self.paths.insert(*view_id, (PathBuf::from(title), crop));
             }
         }
     }
@@ -64,10 +92,10 @@ impl Renderer {
         target: &wgpu::TextureView, size: [u32; 2],
     ) {
         let cells: Vec<_> = paint.viewports.iter().filter_map(|v| {
-            let path = self.paths.get(&v.view_id)?;
+            let (path, crop) = self.paths.get(&v.view_id)?;
             let clip = paint.viewport_clips.iter().find(|(id, _)| *id == v.view_id).map_or(v.rect, |(_, clip)| *clip);
             let scissor = crate::compositor::scissor(clip, size)?;
-            Some(atlas::Cell { path, rect: v.rect, scissor, floating: paint.floating_viewports.contains(&v.view_id) })
+            Some(atlas::Cell { path, crop: *crop, rect: v.rect, scissor, floating: paint.floating_viewports.contains(&v.view_id) })
         }).collect();
         if cells.is_empty() {
             self.cache.hide();

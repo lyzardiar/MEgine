@@ -10,8 +10,9 @@ fn thumbnail_decode_refresh_and_formats() {
         let path = dir.path().join(format!("test.{ext}"));
         RgbImage::from_pixel(320, 80, Rgb([220, 0, 1])).save(&path).unwrap();
         let preview = decode(&path, 160).unwrap();
-        assert_eq!(preview.dimensions(), (160, 40));
-        assert!(preview.get_pixel(30, 20)[0] > 200);
+        assert_eq!(preview.original, [320, 80]);
+        assert_eq!(preview.image.dimensions(), (160, 40));
+        assert!(preview.image.get_pixel(30, 20)[0] > 200);
     }
     let path = dir.path().join("refresh.png");
     fs::write(&path, b"broken").unwrap();
@@ -28,7 +29,7 @@ fn thumbnail_decode_refresh_and_formats() {
     cache.begin(1, 160);
     cache.request(&path, true);
     let fixed = cache.visible(&path).unwrap();
-    assert_eq!(fixed.pixels.as_ref().unwrap().get_pixel(2, 2).0, [1, 20, 150, 128]);
+    assert_eq!(fixed.pixels.as_ref().unwrap().image.get_pixel(2, 2).0, [1, 20, 150, 128]);
     let version = fixed.version;
     cache.entries.get_mut(&path).unwrap().checked -= RECHECK;
     cache.request(&path, true);
@@ -37,6 +38,18 @@ fn thumbnail_decode_refresh_and_formats() {
     cache.begin(2, 160);
     cache.request(&path, true);
     assert!(cache.visible(&path).unwrap().pixels.is_none(), "explicit refresh");
+}
+
+#[test]
+fn repeated_sheet_requests_share_one_job() {
+    let dir = stage();
+    let path = dir.path().join("sheet.png");
+    RgbaImage::from_pixel(128, 64, Rgba([3, 67, 91, 255])).save(&path).unwrap();
+    let mut cache = Cache::default();
+    cache.begin(1, 160);
+    for _ in 0..32 { cache.request(&path, false); }
+    assert_eq!(cache.stats.enqueued, 1);
+    assert_eq!(cache.pending.len(), 1);
 }
 
 #[test]
