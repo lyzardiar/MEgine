@@ -408,18 +408,14 @@ pub fn track_prefab_edits(before: &EntityRecord, after: &EntityRecord, source: O
         // A legacy edit must also claim any pre-existing, untracked local values.
         // Re-adding a removed component can replace its presence override with
         // field overrides, even though the ordinary before/after diff has no leaves.
-        let mut claimed_audio = [false; 2];
+        let mut claimed = BTreeSet::new();
         for difference in &changed {
             let key = difference.field.as_str();
-            let audio = match key.split('.').next() {
-                Some("audio_source") => Some((0, "audio_source")),
-                Some("audio_listener") => Some((1, "audio_listener")),
-                _ => None,
-            };
-            if let Some((index, component)) = audio {
-                if claimed_audio[index] { continue; }
-                if !before.prefab_audio_tracked || key == component || keys.contains(component) {
-                    claimed_audio[index] = true;
+            if let Some(component @ ("audio_source" | "audio_listener" | "timeline_player" | "animator_controller")) = key.split('.').next() {
+                if claimed.contains(component) { continue; }
+                let legacy_audio = !before.prefab_audio_tracked && matches!(component, "audio_source" | "audio_listener");
+                if legacy_audio || key == component || keys.contains(component) {
+                    claimed.insert(component);
                     keys.remove(component);
                     clear_component_fields(&mut keys, component);
                     if source.is_some() {

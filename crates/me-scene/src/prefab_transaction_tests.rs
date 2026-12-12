@@ -577,3 +577,64 @@ fn prefab_audio_fresh_instances_follow_source_legacy_values_require_explicit_rev
         assert!(world.get::<AudioListener>(entity).is_none());
     }
 }
+
+#[test]
+fn legacy_animation_prefab_readd_and_upstream_removal_preserve_local_tracks_and_graph() {
+    use crate::format::{SerializedAnimatorController, SerializedTimelinePlayer, decode_scene_bin, encode_scene_bin};
+    use me_anim::{AnimatorController, TimelinePlayer};
+
+    let source = crate::PrefabSourceRef { guid: None, path: "assets/Animated.prefab.ron".into() };
+    let mut root = record(10, "Animated", "");
+    let mut timeline = SerializedTimelinePlayer::from(&TimelinePlayer { duration: 4.0, looping: true, ..Default::default() });
+    let mut graph = SerializedAnimatorController::from(&AnimatorController::default_locomotion());
+    root.timeline_player = Some(timeline.clone());
+    root.animator_controller = Some(graph.clone());
+    let mut prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Animated".into(), entities: vec![root] };
+    let mut world = World::new();
+    let owner = crate::instantiate_linked_prefab(&mut world, &prefab, source.clone(), Vec3::ZERO).unwrap()[0];
+    let peer = crate::instantiate_linked_prefab(&mut world, &prefab, source.clone(), Vec3::X).unwrap()[0];
+    let entity_bits = owner.to_bits();
+    let mut log = TransactionLog::default();
+    log.apply(&mut world, batch(vec![
+        SceneOp::SetTimelinePlayer { entity_bits, player: None },
+        SceneOp::SetAnimatorController { entity_bits, controller: None },
+    ])).unwrap();
+    let presence = BTreeSet::from(["animator_controller".to_owned(), "timeline_player".to_owned()]);
+    assert_eq!(keys(&world, owner), &presence);
+    timeline.translation_keys = vec![(0.5, [3.0, 2.0, 1.0])];
+    graph.states[0].motion = "Local.anim".into();
+    log.apply(&mut world, batch(vec![
+        SceneOp::SetTimelinePlayer { entity_bits, player: Some(Box::new(timeline.clone())) },
+        SceneOp::SetAnimatorController { entity_bits, controller: Some(Box::new(graph.clone())) },
+    ])).unwrap();
+    let overrides = BTreeSet::from(["animator_controller.states".to_owned(), "timeline_player.translation_keys".to_owned()]);
+    assert_eq!(keys(&world, owner), &overrides);
+    log.undo(&mut world).unwrap();
+    assert_eq!(keys(&world, owner), &presence);
+    log.redo(&mut world).unwrap();
+    assert_eq!(keys(&world, owner), &overrides);
+
+    let saved = capture_scene_document(&mut world, "Scene");
+    let mut document = decode_scene_bin(&encode_scene_bin(&saved).unwrap()).unwrap();
+    let owner_id = crate::scene_record_id(&world, owner).unwrap();
+    let state = world.resource::<PrefabSourceRegistry>().get(&source).unwrap().state.clone();
+    prefab.entities[0].animator_controller.as_mut().unwrap().controller_name = "Updated".into();
+    prefab.entities[0].timeline_player.as_mut().unwrap().duration = 8.0;
+    let mut registry = world.resource_mut::<PrefabSourceRegistry>();
+    registry.remember(source.clone(), state.clone(), prefab.clone());
+    reconcile_scene_prefabs(&mut document, &mut registry).unwrap();
+    let reopened = document.entities.iter().find(|record| record.stable_id == owner_id).unwrap();
+    graph.controller_name = "Updated".into();
+    timeline.duration = 8.0;
+    assert_eq!(reopened.animator_controller.as_ref(), Some(&graph));
+    assert_eq!(reopened.timeline_player.as_ref(), Some(&timeline));
+
+    prefab.entities[0].timeline_player = None;
+    prefab.entities[0].animator_controller = None;
+    registry.remember(source, state, prefab);
+    reconcile_live_prefabs(&mut world).unwrap();
+    assert_eq!(keys(&world, owner), &presence);
+    assert_eq!(world.get::<AnimatorController>(owner).unwrap().states[0].motion, "Local.anim");
+    assert_eq!(world.get::<TimelinePlayer>(owner).unwrap().translation_keys[0].1.x, 3.0);
+    assert!(world.get::<AnimatorController>(peer).is_none() && world.get::<TimelinePlayer>(peer).is_none());
+}
