@@ -129,28 +129,40 @@ pub struct RenderTextureAssetIndex {
 
 impl RenderTextureAssetIndex {
     pub fn scan(project: &Path) -> Result<Self, crate::AssetError> {
+        Ok(Self::scan_except(project, None, &|| false)?)
+    }
+
+    /// Render textures may also live outside the mounted assets directory.
+    pub(crate) fn scan_except(project: &Path, skip: Option<&Path>, cancelled: &impl Fn() -> bool) -> io::Result<Self> {
         let root = project.canonicalize()?;
         let mut index = Self { root: Some(root.clone()), ..Self::default() };
-        index.scan_directory(&root, &root)?;
+        let mut pending = vec![root.clone()];
+        while let Some(directory) = pending.pop() {
+            if cancelled() { return Err(io::ErrorKind::Interrupted.into()); }
+            if skip == Some(directory.as_path()) { continue; }
+            let relative = directory.strip_prefix(&root).expect("directory in project");
+            if !relative.as_os_str().is_empty() && check_native_path(&root, relative).is_err() { continue; }
+            for entry in fs::read_dir(directory)? {
+                if cancelled() { return Err(io::ErrorKind::Interrupted.into()); }
+                let entry = entry?;
+                let path = entry.path();
+                if entry.file_type()?.is_dir() && me_project::asset_entry_visible(&entry) { pending.push(path); }
+                else { index.observe(&path); }
+            }
+        }
         Ok(index)
     }
 
-    fn scan_directory(&mut self, root: &Path, directory: &Path) -> io::Result<()> {
-        let relative = directory.strip_prefix(root).expect("directory in project");
-        if !relative.as_os_str().is_empty() && check_native_path(root, relative).is_err() { return Ok(()); }
-        for entry in fs::read_dir(directory)? {
-            let entry = entry?;
-            let path = entry.path();
-            let relative = path.strip_prefix(root).expect("entry in project").to_string_lossy().replace('\\', "/");
-            let Some(descriptor) = candidate(&relative) else {
-                if entry.file_type()?.is_dir() && me_project::asset_entry_visible(&entry) { self.scan_directory(root, &path)?; }
-                continue;
-            };
-            if self.by_path.contains_key(descriptor) { continue; }
-            let sidecar = format!("{descriptor}.meta");
-            self.insert(descriptor, read_native(root, descriptor), read_native(root, &sidecar));
-        }
-        Ok(())
+    pub(crate) fn observe(&mut self, path: &Path) {
+        let Some(name) = path.file_name().and_then(|name| name.to_str()) else { return };
+        if !name.strip_suffix(".meta").unwrap_or(name).ends_with(RENDER_TEXTURE_SUFFIX) { return; }
+        let Some(root) = self.root.as_deref() else { return };
+        let Ok(relative) = path.strip_prefix(root) else { return };
+        let relative = relative.to_string_lossy().replace('\\', "/");
+        let Some(descriptor) = candidate(&relative) else { return };
+        if self.by_path.contains_key(descriptor) { return; }
+        let sidecar = format!("{descriptor}.meta");
+        self.insert(descriptor, read_native(root, descriptor), read_native(root, &sidecar));
     }
 
     pub fn from_mounted_vfs(vfs: &Vfs) -> Result<Self, crate::AssetError> {

@@ -694,13 +694,8 @@ pub fn route_dynamic_click(
             return;
         }
         "Fold_Assets" => { state.fold_assets = !state.fold_assets; return; }
-        "AssetRefreshBtn" => {
-            state.refresh_assets();
-            state.reload_prefab_sources(app);
-            audio::input::index_project(state, app);
-            state.log("INFO", format!("Asset database refreshed ({} entries)", state.asset_index.len()));
-            return;
-        }
+        "AssetRefreshBtn" => { state.request_asset_refresh(app); return; }
+        "AssetCancelRefreshBtn" => { state.cancel_asset_refresh(); return; }
         "AssetCollapseAll" => {
             let root = state.assets_root.clone();
             state.expanded_dirs.clear();

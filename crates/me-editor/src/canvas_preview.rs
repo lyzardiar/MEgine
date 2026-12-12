@@ -731,7 +731,7 @@ pub(crate) struct CanvasResources<'a> {
 }
 
 pub(crate) fn asset_meta(path: &Path) -> Option<AssetMeta> {
-    AssetMeta::read(path, "", ImporterKind::Sprite).ok()
+    me_asset::project_scan::sprite_meta(path)
 }
 
 pub(crate) fn resolve_sprite_source(state: &EditorState, guid: Option<AssetGuid>, relative: &str) -> Option<PathBuf> {
@@ -744,9 +744,12 @@ pub(crate) fn resolve_sprite_source(state: &EditorState, guid: Option<AssetGuid>
     let meta = path.as_deref().and_then(asset_meta).filter(|meta| meta.importer == ImporterKind::Sprite);
     let Some(guid) = guid else { return meta.map(|_| path.unwrap()) };
     if meta.as_ref().is_some_and(|meta| meta.guid == guid) { return path; }
-    state.asset_index.iter().filter(|entry| crate::canvas_ops::image_asset(&entry.path))
-        .find(|entry| allowed(&entry.path) && asset_meta(&entry.path).is_some_and(|meta| meta.guid == guid && meta.importer == ImporterKind::Sprite))
-        .map(|entry| entry.path.clone())
+    // A missing hint used to re-open every image sidecar on each preview frame.
+    // Only accept a unique indexed identity and still validate the chosen file.
+    let index = state.sprite_picker_guid_indices.get(&guid).copied().flatten()?;
+    let path = &state.asset_index.get(index)?.path;
+    (allowed(path) && asset_meta(path).is_some_and(|meta| meta.guid == guid && meta.importer == ImporterKind::Sprite))
+        .then(|| path.clone())
 }
 
 pub(crate) fn sprite_preview_source_slice(state: &EditorState, guid: Option<AssetGuid>, path: &str, slice_id: u32) -> Option<PathBuf> {

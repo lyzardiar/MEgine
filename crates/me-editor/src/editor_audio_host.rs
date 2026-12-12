@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 
 #[path = "editor_audio_assets.rs"]
 mod assets;
+pub(crate) use assets::install_index;
 
 struct EditorAudioHost;
 

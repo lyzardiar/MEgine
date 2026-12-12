@@ -35,13 +35,7 @@ pub enum WindowAction {
     Drag,
 }
 
-#[derive(Clone, Debug)]
-pub struct DiskAssetEntry {
-    pub name: String,
-    pub path: PathBuf,
-    pub is_dir: bool,
-    pub ext: String,
-}
+pub use me_asset::project_scan::ProjectEntry as DiskAssetEntry;
 
 #[derive(Clone, Debug)]
 pub struct ConsoleEntry {
@@ -310,7 +304,7 @@ pub struct EditorState {
     pub current_dir: PathBuf,
     pub disk_entries: Vec<DiskAssetEntry>,
     pub expanded_dirs: HashSet<PathBuf>,
-    pub dir_cache: HashMap<PathBuf, Vec<DiskAssetEntry>>,
+    pub(crate) asset_refresh: crate::asset_db::refresh::Refresh,
     pub asset_index: Vec<DiskAssetEntry>,
     pub(crate) asset_index_revision: u64,
     pub(crate) project_rows: crate::project_panel::rows::Cache,
@@ -634,7 +628,7 @@ impl EditorState {
             assets_root,
             disk_entries: Vec::new(),
             expanded_dirs: HashSet::new(),
-            dir_cache: HashMap::new(),
+            asset_refresh: Default::default(),
             asset_index: Vec::new(),
             asset_index_revision: 0,
             project_rows: Default::default(),

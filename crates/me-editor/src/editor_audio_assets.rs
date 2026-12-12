@@ -19,6 +19,14 @@ pub(super) struct Index {
     registered: HashMap<AssetGuid, (PathBuf, SystemTime)>,
 }
 
+pub(crate) fn install_index(app: &mut App, root: &Path, entries: Vec<(PathBuf, AssetGuid)>, sources: Option<AudioAssetIndex>) -> bool {
+    let Some(mut runtime) = app.world.get_non_send_mut::<Runtime>() else { return false };
+    runtime.assets.entries = entries;
+    runtime.assets.sources = sources;
+    runtime.assets.root = root.to_owned();
+    true
+}
+
 pub(super) fn refresh(app: &mut App, root: &Path) {
     if let Some(mut runtime) = app.world.get_non_send_mut::<Runtime>() {
         runtime.assets.entries = scan(root);

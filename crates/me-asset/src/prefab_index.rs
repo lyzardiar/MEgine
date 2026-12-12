@@ -86,20 +86,28 @@ pub struct PrefabAssetIndex {
 impl PrefabAssetIndex {
     pub fn scan(project: &Path) -> Result<Self, PrefabIndexError> {
         let (flat, files) = project_asset_files(project).map_err(|err| invalid(err.to_string()))?;
-        let mut index = Self { flat, project: project.to_owned(), ..Self::default() };
+        let mut index = Self::empty(project, flat);
         for (relative, path) in files.into_iter().filter(|(relative, _)| is_prefab_path(relative)) {
-            let result = read_guid(&path, &relative).and_then(|(guid, importer)| {
-                if let Some(guid) = guid {
-                    index.guids.entry(guid).or_default().push(relative.clone());
-                }
-                if !matches!(importer, ImporterKind::Raw | ImporterKind::Prefab) {
-                    return Err(invalid(format!("{relative}: unexpected Prefab importer {importer:?}")));
-                }
-                Ok(PrefabAssetLocation { guid, relative: relative.clone(), path })
-            });
-            index.paths.insert(relative, result);
+            index.add_file(relative, path);
         }
         Ok(index)
+    }
+
+    pub(crate) fn empty(project: &Path, flat: bool) -> Self {
+        Self { flat, project: project.to_owned(), ..Self::default() }
+    }
+
+    pub(crate) fn add_file(&mut self, relative: String, path: PathBuf) {
+        let result = read_guid(&path, &relative).and_then(|(guid, importer)| {
+            if let Some(guid) = guid {
+                self.guids.entry(guid).or_default().push(relative.clone());
+            }
+            if !matches!(importer, ImporterKind::Raw | ImporterKind::Prefab) {
+                return Err(invalid(format!("{relative}: unexpected Prefab importer {importer:?}")));
+            }
+            Ok(PrefabAssetLocation { guid, relative: relative.clone(), path })
+        });
+        self.paths.insert(relative, result);
     }
 
     pub fn resolve(&self, guid: Option<AssetGuid>, hint: &str) -> Result<PrefabAssetMatch<'_>, PrefabIndexError> {
@@ -182,7 +190,7 @@ fn read_guid(path: &Path, relative: &str) -> Result<(Option<AssetGuid>, Importer
     Ok((Some(meta.guid), meta.importer))
 }
 
-fn is_prefab_path(relative: &str) -> bool { relative.ends_with(".prefab.ron") }
+pub(crate) fn is_prefab_path(relative: &str) -> bool { relative.ends_with(".prefab.ron") }
 
 fn normalized_relative(relative: &str, flat: bool) -> Option<String> {
     let path = me_project::relative_path(Path::new(relative)).ok()?;

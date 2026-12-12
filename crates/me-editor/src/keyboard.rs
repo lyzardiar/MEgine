@@ -592,10 +592,7 @@ impl EditorInputController {
             KeyCode::KeyF if pressed && ctrl && shift && scene_shortcuts => state.align_selected_with_view(app),
             KeyCode::KeyF if pressed && ctrl && alt && scene_shortcuts => state.move_selected_to_view(app),
             KeyCode::KeyR if pressed && ctrl && !repeat => {
-                state.refresh_assets();
-                state.reload_prefab_sources(app);
-                crate::state::audio::input::index_project(state, app);
-                state.log("INFO", "Refreshed Asset Database");
+                state.request_asset_refresh(app);
             }
             KeyCode::KeyP if pressed && !repeat && alt && !ctrl && !shift && in_project && state.selected_asset.is_some() => {
                 state.open_dock_panel("inspector", "Inspector", &["lighting", "copilot"]);

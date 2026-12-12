@@ -16,6 +16,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 pub(crate) mod creation;
+pub(crate) mod refresh;
 pub(crate) mod trash;
 pub(crate) mod file_actions;
 #[cfg(test)]
@@ -169,80 +170,8 @@ impl EditorState {
         }
     }
 
-    fn read_dir_entries(&self, dir: &Path) -> Vec<DiskAssetEntry> {
-        let config = self.project_root.join(me_platform::action_model::INPUT_ACTIONS_PATH);
-        let mut out = Vec::new();
-        let Ok(rd) = std::fs::read_dir(dir) else { return out };
-        for entry in rd.flatten() {
-            let p = entry.path();
-            let name = entry.file_name().to_string_lossy().to_string();
-            if p == config || !me_project::asset_entry_visible(&entry) || name.ends_with(".meta") {
-                continue;
-            }
-            let is_dir = p.is_dir();
-            let ext = p.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-            out.push(DiskAssetEntry { name, path: p, is_dir, ext });
-        }
-        out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.to_ascii_lowercase().cmp(&b.name.to_ascii_lowercase())));
-        out
-    }
-
-    pub fn dir_entries(&mut self, dir: &Path) -> Vec<DiskAssetEntry> {
-        if let Some(v) = self.dir_cache.get(dir) {
-            return v.clone();
-        }
-        let v = self.read_dir_entries(dir);
-        self.dir_cache.insert(dir.to_path_buf(), v.clone());
-        v
-    }
-
-    pub fn refresh_assets(&mut self) {
-        crate::render_texture_actions::refresh(self);
-        self.script_ui.invalidate_assets();
-        self.sprite_normal_runtime.clear();
-        self.asset_index_revision = self.asset_index_revision.wrapping_add(1);
-        self.project_results.get_mut().take();
-        self.dir_cache.clear();
-        self.asset_index.clear();
-        self.asset_children.clear();
-        let mut stack = vec![self.assets_root.clone()];
-        while let Some(d) = stack.pop() {
-            let mut kids = Vec::new();
-            for e in self.read_dir_entries(&d) {
-                if e.is_dir {
-                    stack.push(e.path.clone());
-                }
-                kids.push(self.asset_index.len());
-                self.asset_index.push(e);
-            }
-            self.asset_children.insert(d, kids);
-            if self.asset_index.len() > 20_000 {
-                break;
-            }
-        }
-        self.sprite_picker_guid_indices.clear();
-        self.project_sprite_sources = self.asset_index.iter().enumerate().filter_map(|(index, entry)| {
-            if entry.is_dir || !crate::canvas_ops::image_asset(&entry.path) { return None; }
-            let meta = crate::canvas_preview::asset_meta(&entry.path)?;
-            if !meta.guid.is_zero() {
-                self.sprite_picker_guid_indices.entry(meta.guid).and_modify(|index| *index = None).or_insert(Some(index));
-            }
-            let meta = multiple_sprite_meta(meta)?;
-            Some((entry.path.clone(), ProjectSpriteSource { index, guid: meta.guid, slices: meta.sprite.slices }))
-        }).collect();
-        if !self.expanded_project_sprites.is_empty() {
-            let guids: std::collections::HashSet<_> = self.project_sprite_sources.values().map(|source| source.guid).collect();
-            self.expanded_project_sprites.retain(|guid| guids.contains(guid));
-        }
-        if let Some(path) = &self.selected_asset
-            && !self.project_sprite_sources.get(path).is_some_and(|source| source.slices.iter().any(|slice| slice.id == self.project_sprite_slice))
-        {
-            self.project_sprite_slice = 0;
-        }
-        self.refresh_disk_entries();
-        crate::tile_palette::refresh_selected(self);
-        crate::rule_tile_actions::refresh(self);
-        crate::inspector_panel::tile_inspector_actions::refresh(self);
+    pub fn dir_entries(&self, dir: &Path) -> Vec<DiskAssetEntry> {
+        self.asset_children.get(dir).into_iter().flatten().filter_map(|&i| self.asset_index.get(i).cloned()).collect()
     }
 
     pub(crate) fn project_slice_at(&self, name: &str) -> Option<(&Path, SpriteKey)> {

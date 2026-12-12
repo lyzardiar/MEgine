@@ -486,6 +486,7 @@ impl NativeEditorRunner {
     }
 
     fn handle_window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
+        self.editor_state.asset_refresh.native = true;
         let mut frame_timing = None;
         match event {
             WindowEvent::CloseRequested => self.request_close(event_loop),
@@ -605,6 +606,7 @@ impl NativeEditorRunner {
                 player_build::poll(&mut self.editor_state, self.window.as_deref());
                 external_project_ui::poll_window(self);
                 if external_project_ui::render_window(self) { return; }
+                self.editor_state.poll_asset_refresh(&mut self.app);
                 frame_timing = slow_frame::Timing::start(self.last_traced_redraw_end.take());
                 let gamepads = self.gamepads.poll();
                 if self.window.as_ref().is_some_and(|window| {

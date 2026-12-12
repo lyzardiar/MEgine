@@ -24,14 +24,22 @@ impl AudioAssetIndex {
     pub fn scan(project: &Path) -> Result<Self, AssetError> {
         let project = project.canonicalize()?;
         let (_, files) = project_asset_files(&project)?;
-        let mut sources = BTreeMap::<_, Vec<_>>::new();
+        let mut index = Self::empty(project);
         for (relative, path) in files {
-            if !is_audio(&path) { continue; }
-            let Some(meta) = read_sidecar(&path, &relative)? else { continue; };
-            if meta.guid.is_zero() || !matches!(meta.importer, ImporterKind::Audio | ImporterKind::Raw) { continue; }
-            sources.entry(meta.guid).or_default().push(AudioAssetSource { guid: meta.guid, relative, path, settings: meta.audio });
+            if is_audio(&path) { index.add_file(relative, path)?; }
         }
-        Ok(Self { project, sources })
+        Ok(index)
+    }
+
+    pub(crate) fn empty(project: PathBuf) -> Self {
+        Self { project, sources: BTreeMap::new() }
+    }
+
+    pub(crate) fn add_file(&mut self, relative: String, path: PathBuf) -> Result<Option<AssetGuid>, AssetError> {
+        let Some(meta) = read_sidecar(&path, &relative)? else { return Ok(None); };
+        if meta.guid.is_zero() || !matches!(meta.importer, ImporterKind::Audio | ImporterKind::Raw) { return Ok(None); }
+        self.sources.entry(meta.guid).or_default().push(AudioAssetSource { guid: meta.guid, relative, path, settings: meta.audio });
+        Ok(Some(meta.guid))
     }
 
     /// Publish a single validated import without rescanning unrelated assets.

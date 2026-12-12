@@ -280,15 +280,23 @@ impl EditorState {
     }
 
     pub(crate) fn reload_prefab_sources(&mut self, app: &mut App) {
+        self.reload_indexed_prefabs(app, None);
+    }
+
+    pub(crate) fn reload_indexed_prefabs(&mut self, app: &mut App, index: Option<me_asset::PrefabAssetIndex>) {
         if self.is_playing {
             self.pending_prefab_reload = true;
             return;
         }
         if crate::inspector_panel::prefab::apply::writing(self) { return; }
-        if let Err(error) = self.try_reload_prefab_sources(app, None) { self.log("WARN", error); }
+        if let Err(error) = self.reload_prefab_registry(app, None, index) { self.log("WARN", error); }
     }
 
     pub(crate) fn try_reload_prefab_sources(&mut self, app: &mut App, published: Option<&me_scene::transaction::PrefabApplyPreview>) -> Result<(), String> {
+        self.reload_prefab_registry(app, published, None)
+    }
+
+    fn reload_prefab_registry(&mut self, app: &mut App, published: Option<&me_scene::transaction::PrefabApplyPreview>, index: Option<me_asset::PrefabAssetIndex>) -> Result<(), String> {
         let expected = published.map(me_scene::transaction::PrefabApplyPreview::source);
         if app.world.query::<&me_scene::PrefabInstanceNode>().iter(&app.world).next().is_none() && expected.is_none() { return Ok(()); }
         crate::prefab_input::finish(app, self, false);
@@ -297,8 +305,11 @@ impl EditorState {
         let registry = app.world.get_resource_or_insert_with(PrefabSourceRegistry::default);
         let registry = registry.into_inner();
         let previous = expected.map(|_| registry.clone());
-        registry.reload_preserving(&self.project_root, |source, resolved| crate::inspector_panel::prefab::apply::preserve_source(self, source, resolved, expected))
-            .map_err(|error| format!("Prefab source scan failed: {error}"))?;
+        let index = match index {
+            Some(index) => index,
+            None => me_asset::PrefabAssetIndex::scan(&self.project_root).map_err(|error| format!("Prefab source scan failed: {error}"))?,
+        };
+        registry.reload_from_index(index, |source, resolved| crate::inspector_panel::prefab::apply::preserve_source(self, source, resolved, expected));
         if let Some(expected) = expected {
             let source = &registry.register(expected).state;
             if source.resolved_source().is_none_or(|found| found.guid != expected.guid) {

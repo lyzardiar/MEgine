@@ -1,0 +1,191 @@
+//! The worker only reads files. ECS, editor drafts and visible rows change together on the UI thread.
+
+use super::{EditorState, ProjectSpriteSource, multiple_sprite_meta};
+use crate::state::audio;
+use me_app::App;
+use me_asset::project_scan::{self, Catalog, Identities};
+use me_base::AssetGuid;
+use std::{collections::HashMap, io, path::PathBuf, sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc}};
+
+#[cfg(test)]
+mod tests;
+
+#[derive(Clone, PartialEq, Eq)]
+struct Revision {
+    project: PathBuf,
+    mount: PathBuf,
+    index: u64,
+}
+
+impl Revision {
+    fn capture(state: &EditorState) -> Self {
+        Self { project: state.project_root.clone(), mount: state.assets_root.clone(), index: state.asset_index_revision }
+    }
+
+    fn current(&self, state: &EditorState) -> bool {
+        self.index == state.asset_index_revision && self.project == state.project_root && self.mount == state.assets_root
+    }
+
+    fn scan(&self, identities: bool, cancel: &AtomicBool) -> io::Result<Snapshot> {
+        let excluded = self.project.join(me_platform::action_model::INPUT_ACTIONS_PATH);
+        let catalog = project_scan::scan(&self.project, &self.mount, &excluded, identities, || cancel.load(Ordering::Relaxed))?;
+        let mut guids = HashMap::new();
+        let mut sprites = HashMap::new();
+        for (index, entry) in catalog.entries.iter().enumerate() {
+            if cancel.load(Ordering::Relaxed) { return Err(io::ErrorKind::Interrupted.into()); }
+            if entry.is_dir || !crate::canvas_ops::image_asset(&entry.path) { continue; }
+            if !entry.path.parent().is_some_and(|dir| catalog.metadata_dirs.contains(dir)) { continue; }
+            let Some(meta) = project_scan::sprite_meta(&entry.path) else { continue };
+            if !meta.guid.is_zero() { guids.entry(meta.guid).and_modify(|index| *index = None).or_insert(Some(index)); }
+            if let Some(meta) = multiple_sprite_meta(meta) {
+                sprites.insert(entry.path.clone(), ProjectSpriteSource { index, guid: meta.guid, slices: meta.sprite.slices });
+            }
+        }
+        Ok(Snapshot { catalog, guids, sprites })
+    }
+}
+
+struct Snapshot {
+    catalog: Catalog,
+    guids: HashMap<AssetGuid, Option<usize>>,
+    sprites: HashMap<PathBuf, ProjectSpriteSource>,
+}
+
+struct Job {
+    revision: Revision,
+    cancel: Arc<AtomicBool>,
+    result: mpsc::Receiver<io::Result<Snapshot>>,
+}
+
+impl Drop for Job {
+    fn drop(&mut self) { self.cancel.store(true, Ordering::Relaxed); }
+}
+
+#[derive(Default)]
+pub(crate) struct Refresh {
+    pub(crate) native: bool,
+    job: Option<Job>,
+    mounted: Option<(PathBuf, PathBuf)>,
+}
+
+impl Refresh {
+    pub(crate) fn running(&self) -> bool { self.job.is_some() }
+}
+
+impl EditorState {
+    /// Filesystem commands rely on immediate visibility. Detaching the previous
+    /// receiver invalidates even a result already queued by the native refresh.
+    pub fn refresh_assets(&mut self) {
+        self.asset_refresh.job = None;
+        match Revision::capture(self).scan(false, &AtomicBool::new(false)) {
+            Ok(snapshot) => self.install_catalog(snapshot),
+            Err(error) => self.asset_refresh_failed(error),
+        }
+    }
+
+    pub(crate) fn request_asset_refresh(&mut self, app: &mut App) {
+        if self.asset_refresh.job.as_ref().is_some_and(|job| job.revision.current(self)) { return; }
+        self.asset_refresh.job = None;
+        let revision = Revision::capture(self);
+        if !self.asset_refresh.native {
+            self.complete_asset_refresh(app, revision.scan(true, &AtomicBool::new(false)));
+            return;
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = cancel.clone();
+        let request = revision.clone();
+        let (send, result) = mpsc::channel();
+        match std::thread::Builder::new().name("project-index".into()).spawn(move || {
+            let _ = send.send(request.scan(true, &stop));
+        }) {
+            Ok(_) => {
+                self.asset_refresh.job = Some(Job { revision, cancel, result });
+                self.log("INFO", "Refreshing Project assets…");
+            }
+            Err(error) => self.asset_refresh_failed(error),
+        }
+    }
+
+    pub(crate) fn cancel_asset_refresh(&mut self) {
+        if self.asset_refresh.job.take().is_some() { self.log("INFO", "Project refresh cancelled"); }
+    }
+
+    pub(crate) fn poll_asset_refresh(&mut self, app: &mut App) {
+        let Some(job) = &self.asset_refresh.job else { return };
+        if !job.revision.current(self) { self.asset_refresh.job = None; return; }
+        if crate::inspector_panel::prefab::apply::writing(self) { return; }
+        let result = match job.result.try_recv() {
+            Ok(result) => result,
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Err(io::Error::other("project index worker stopped")),
+        };
+        self.asset_refresh.job = None;
+        self.complete_asset_refresh(app, result);
+    }
+
+    fn complete_asset_refresh(&mut self, app: &mut App, result: io::Result<Snapshot>) {
+        let mut snapshot = match result {
+            Ok(snapshot) => snapshot,
+            Err(error) => { self.asset_refresh_failed(error); return; }
+        };
+        let identities = snapshot.catalog.identities.take();
+        self.install_catalog(snapshot);
+        if let Some(Identities { prefabs, audio: sources, clips }) = identities {
+            self.reload_indexed_prefabs(app, Some(prefabs));
+            let paths = clips.iter().map(|(path, _)| path.clone()).collect();
+            if audio::production::install_index(app, &self.project_root, clips, sources) {
+                self.project_results.get_mut().take();
+                self.audio.indexed_paths = Some(paths);
+            } else {
+                audio::input::index_project(self, app);
+            }
+        } else {
+            self.reload_prefab_sources(app);
+            audio::input::index_project(self, app);
+        }
+        self.log("INFO", format!("Asset database refreshed ({} entries)", self.asset_index.len()));
+    }
+
+    fn asset_refresh_failed(&mut self, error: io::Error) {
+        // A failed remount must never expose paths belonging to the last project.
+        if self.asset_refresh.mounted.as_ref().is_some_and(|(project, mount)| project != &self.project_root || mount != &self.assets_root) {
+            self.asset_index.clear();
+            self.asset_children.clear();
+            self.disk_entries.clear();
+            self.project_results.get_mut().take();
+            self.project_sprite_sources.clear();
+            self.sprite_picker_guid_indices.clear();
+            self.render_texture.index = Default::default();
+            self.asset_index_revision = self.asset_index_revision.wrapping_add(1);
+            self.asset_refresh.mounted = None;
+        }
+        self.log("ERR", format!("Project refresh failed: {error}"));
+    }
+
+    fn install_catalog(&mut self, snapshot: Snapshot) {
+        self.asset_refresh.mounted = Some((self.project_root.clone(), self.assets_root.clone()));
+        self.render_texture.index = snapshot.catalog.textures;
+        self.asset_index = snapshot.catalog.entries;
+        self.asset_children = snapshot.catalog.children;
+        self.sprite_picker_guid_indices = snapshot.guids;
+        self.project_sprite_sources = snapshot.sprites;
+        self.script_ui.invalidate_assets();
+        self.sprite_normal_runtime.clear();
+        self.asset_index_revision = self.asset_index_revision.wrapping_add(1);
+        self.project_results.get_mut().take();
+        if !self.expanded_project_sprites.is_empty() {
+            let guids: std::collections::HashSet<_> = self.project_sprite_sources.values().map(|source| source.guid).collect();
+            self.expanded_project_sprites.retain(|guid| guids.contains(guid));
+        }
+        if let Some(path) = &self.selected_asset
+            && !self.project_sprite_sources.get(path).is_some_and(|source| source.slices.iter().any(|slice| slice.id == self.project_sprite_slice))
+        {
+            self.project_sprite_slice = 0;
+        }
+        self.refresh_disk_entries();
+        crate::tile_palette::refresh_selected(self);
+        crate::rule_tile_actions::refresh(self);
+        crate::inspector_panel::tile_inspector_actions::refresh(self);
+    }
+
+}

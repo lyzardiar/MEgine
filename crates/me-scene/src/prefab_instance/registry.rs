@@ -49,12 +49,17 @@ impl PrefabSourceRegistry {
 
     /// Leave selected cached templates intact until their deferred refresh is requested.
     pub fn reload_preserving(&mut self, project: &Path, keep: impl Fn(&PrefabSourceRef, &PrefabSourceState) -> bool) -> Result<(), PrefabIndexError> {
-        self.index = PrefabAssetIndex::scan(project)?;
+        self.reload_from_index(PrefabAssetIndex::scan(project)?, keep);
+        Ok(())
+    }
+
+    /// Reuse a completed project scan while preserving the live registry's deferred edits.
+    pub fn reload_from_index(&mut self, index: PrefabAssetIndex, keep: impl Fn(&PrefabSourceRef, &PrefabSourceState) -> bool) {
+        self.index = index;
         for (source, old) in std::mem::take(&mut self.entries) {
             if keep(&source, &old.state) { self.entries.insert(source, old); }
             else { self.register(&source); }
         }
-        Ok(())
     }
 
     pub fn take_warnings(&mut self) -> Vec<String> { std::mem::take(&mut self.warnings) }
