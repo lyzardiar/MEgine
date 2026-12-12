@@ -151,7 +151,10 @@ pub(crate) fn sprite_choices(state: &EditorState) -> Vec<(usize, u32, String)> {
 }
 
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
-    if let Some(fold) = ["Fold_RectAnchors", "Fold_UiTextExtra", "Fold_UiTextConfigured"].into_iter().find(|&id| id == name) {
+    use crate::inspector_2d::canvas_form::{IMAGE_LAYOUT_FOLD, TEXT_LAYOUT_FOLD};
+    if let Some(fold) = ["Fold_RectAnchors", "Fold_UiTextExtra", "Fold_UiTextConfigured", TEXT_LAYOUT_FOLD, IMAGE_LAYOUT_FOLD]
+        .into_iter().find(|&id| id == name)
+    {
         if !state.canvas_fields_folded.remove(fold) { state.canvas_fields_folded.insert(fold); }
         return true;
     }

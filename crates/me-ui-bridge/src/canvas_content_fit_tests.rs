@@ -46,10 +46,10 @@ fn fitter_resolves_each_axis_and_reissues_only_after_conflict_clears() {
     let mut runtime = CanvasRuntime::default();
     let frame = runtime.layout_frame(&mut world, viewport(320));
     assert_eq!(frame.layout_axis(child, 0).unwrap(), CanvasLayoutAxis {
-        source: CanvasLayoutAxisSource::ParentGroup, min_size: 0.0, preferred_size: 42.0, final_size: 100.0, parent: Some(parent)
+        source: CanvasLayoutAxisSource::ParentGroup, min_size: 0.0, preferred_size: 42.0, flexible_weight: Some(1.0), final_size: 100.0, parent: Some(parent)
     });
     assert_eq!(frame.layout_axis(child, 1).unwrap(), CanvasLayoutAxis {
-        source: CanvasLayoutAxisSource::SelfFitter, min_size: 26.0, preferred_size: 39.0, final_size: 26.0, parent: Some(parent)
+        source: CanvasLayoutAxisSource::SelfFitter, min_size: 26.0, preferred_size: 39.0, flexible_weight: None, final_size: 26.0, parent: Some(parent)
     });
     assert_eq!(frame.layout_axis(child, 2), None);
     assert_eq!(frame.layout_group_info(parent).unwrap().participating, 1);
@@ -68,6 +68,7 @@ fn fitter_resolves_each_axis_and_reissues_only_after_conflict_clears() {
     let frame = runtime.layout_frame(&mut world, viewport(320));
     assert!(frame.content_fit_issues().is_empty());
     assert_eq!(frame.layout_driver(child), None);
+    assert_eq!(frame.layout_axis(child, 0).unwrap().flexible_weight, None);
     rectangle(frame, child, [0.0, 0.0, 42.0, 26.0]);
     world.get_mut::<UiLayoutElement>(child).unwrap().ignore_layout = false;
     runtime.layout_frame(&mut world, viewport(320));
@@ -378,4 +379,23 @@ fn fitted_scroll_holds_top_and_midpoint_on_growth_and_unrestricted_offsets_on_sh
         }
         assert_eq!(world.get::<RectTransform>(fixture.content), Some(&fixture.authored));
     }
+}
+
+#[test]
+fn canvas_layout_properties_grid_has_no_flexible_weight_even_with_an_override() {
+    let mut world = World::new();
+    let root = canvas(&mut world);
+    let parent = world.spawn((ParentEntity(root), top_left([100.0, 100.0]), UiLayoutGroup {
+        kind: LayoutGroupKind::Grid(GridLayout { cell_size: [20.0, 30.0], ..Default::default() }),
+        ..Default::default()
+    })).id();
+    let image = world.spawn((ParentEntity(parent), top_left([12.0, 12.0]), UiImage::default(),
+        UiLayoutElement { flexible_width: Some(2.0), ..Default::default() })).id();
+    let mut runtime = CanvasRuntime::default();
+    let frame = runtime.layout_frame(&mut world, viewport(320));
+    let x = frame.layout_axis(image, 0).unwrap();
+    assert_eq!(x.source, CanvasLayoutAxisSource::ParentGroup);
+    assert_eq!(x.preferred_size, 12.0);
+    assert_eq!(x.final_size, 20.0);
+    assert_eq!(x.flexible_weight, None);
 }

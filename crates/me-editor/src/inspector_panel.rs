@@ -417,9 +417,6 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     tree.add_child(add, pt);
     tree.add_child(wrap, add);
     tree.add_child(content, wrap);
-    if let Some(text) = app.world.get::<me_scene::UiText>(e) && !state.canvas_fields_folded.contains("Fold_UiText") {
-        crate::inspector_2d::canvas_form::layout_properties(tree, app, state, content, e, text);
-    }
     tree.add_child(body, content);
     tree.add_child(outer, body);
 

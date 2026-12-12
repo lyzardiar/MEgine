@@ -157,7 +157,10 @@ fn text_lines(editor: &mut Verification, size: [u32; 2], expected: usize) {
     let height = (expected * 20) as f32;
     assert_eq!((metrics.line_count, metrics.line_height, metrics.preferred_height), (expected, 20., height));
     let tree = editor.tree();
-    let caption = label(&tree, "UiTextIntrinsicSummary");
+    let caption = tree.iter().filter_map(|(_, node)| {
+        let WidgetKind::Label { text, .. } = &node.kind else { return None };
+        (node.name == "UiTextIntrinsicSummary" || node.name.starts_with("UiTextIntrinsicSummary::line_")).then_some(text.as_str())
+    }).collect::<Vec<_>>().join(" ");
     let lines = if expected == 1 { "line" } else { "lines" };
     assert!(caption.contains(&format!("{expected} {lines} × 20 px = Pref H {}", expected * 20)), "{caption}");
 }

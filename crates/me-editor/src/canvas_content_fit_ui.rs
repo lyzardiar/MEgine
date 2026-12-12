@@ -148,6 +148,7 @@ pub(crate) fn diagnostics(tree: &mut UiTree, app: &App, state: &EditorState, bod
 }
 
 pub(crate) fn text_intrinsic(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, entity: Entity, text: &UiText) {
+    let width = crate::sprite_authoring_ui::inner_width(tree, body);
     if let Some(frame) = frame(&app.world) {
         let locale = app.world.get_resource::<ResolvedCanvasTexts>().and_then(|texts| texts.get(entity)).and_then(|result| result.locale.as_deref());
         let prefix = locale.map_or_else(|| "Intrinsic".to_owned(), |locale| format!("Intrinsic [{locale}]"));
@@ -162,10 +163,12 @@ pub(crate) fn text_intrinsic(tree: &mut UiTree, app: &App, state: &EditorState, 
                 } else { format!("{prefix} (Unwrapped): {w} × {h} px ({} {lines})", measure.line_count) }
             })
         };
-        if let Some(summary) = summary { wrap(tree, body, "UiTextIntrinsicSummary", &summary, pk::MUTED); }
+        if let Some(summary) = summary {
+            crate::canvas_binding_ui::wrapped_label(tree, body, "UiTextIntrinsicSummary", &summary, pk::MUTED, width);
+        }
     }
     if app.world.get::<UiLayoutElement>(entity).is_some_and(|element| element.preferred_width.is_some() || element.preferred_height.is_some()) {
-        wrap(tree, body, "UiTextIntrinsicSummary::override", "Overridden by Layout Element Preferred Size", pk::MUTED);
+        crate::canvas_binding_ui::wrapped_label(tree, body, "UiTextIntrinsicSummary::override", "Overridden by Layout Element Preferred Size", pk::MUTED, width);
     }
     if fit::text_axes(app, entity).is_some() { shortcut(tree, state, body, fit::TEXT, "Fit Rect to Text"); }
 }

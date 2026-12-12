@@ -13,6 +13,8 @@ use winit::keyboard::{KeyCode, ModifiersState};
 mod content_fit;
 #[path = "tests/aspect.rs"]
 mod aspect_authoring;
+#[path = "tests/layout_properties.rs"]
+mod layout_properties;
 
 struct Editor {
     app: App,

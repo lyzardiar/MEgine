@@ -23,6 +23,8 @@ pub struct CanvasLayoutAxis {
     pub source: CanvasLayoutAxisSource,
     pub min_size: f32,
     pub preferred_size: f32,
+    /// Weight applied by a parent linear layout that controls this axis.
+    pub flexible_weight: Option<f32>,
     pub final_size: f32,
     /// Direct parent inside this Canvas boundary, when present.
     pub parent: Option<Entity>,
@@ -108,7 +110,7 @@ impl CanvasAutoLayout {
             if node.cycles.contains(&true) { self.cycle_fallbacks.insert(node.entity); }
             self.axes.insert(node.entity, std::array::from_fn(|axis| CanvasLayoutAxis {
                 source: node.source[axis], min_size: node.item.measure.min[axis], preferred_size: node.item.measure.preferred[axis],
-                final_size: node.local.size()[axis], parent: node.parent_entity,
+                flexible_weight: node.flexible_weight(axis), final_size: node.local.size()[axis], parent: node.parent_entity,
             }));
             if let Some(driver) = node.driver { self.slots.insert(node.entity, (node.placed, driver)); }
             if node.entity != root.entity && (node.group.is_some() || node.parent_group.is_some()) {
@@ -278,6 +280,14 @@ struct SolveNode {
 }
 
 impl SolveNode {
+    fn flexible_weight(&self, axis: usize) -> Option<f32> {
+        let parent = self.parent_group.as_ref()?;
+        if self.source[axis] != CanvasLayoutAxisSource::ParentGroup || matches!(parent.kind, me_scene::LayoutGroupKind::Grid(_)) {
+            return None;
+        }
+        Some(self.item.flexible[axis].unwrap_or_else(|| group_flex(parent)[axis]))
+    }
+
     fn fitted(&self, axis: usize) -> Option<f32> {
         (self.source[axis] == CanvasLayoutAxisSource::SelfFitter).then(|| math::fitted_size(
             self.mode[axis] == ContentFitMode::PreferredSize, self.item.measure.min[axis], self.item.measure.preferred[axis],

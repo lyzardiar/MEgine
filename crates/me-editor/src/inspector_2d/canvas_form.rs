@@ -9,35 +9,75 @@ pub(crate) fn heading(tree: &mut UiTree, body: UiNodeId, id: &str, title: &str) 
     tree.add_child(body, bar);
 }
 
-pub(crate) fn layout_properties(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, e: Entity, value: &UiText) {
-    heading(tree, parent, "TextLayoutTitle", "Layout Properties");
-    let section = section_body(tree, "TextLayoutBody");
+pub(crate) const TEXT_LAYOUT_FOLD: &str = "Fold_TextLayoutProperties";
+pub(crate) const IMAGE_LAYOUT_FOLD: &str = "Fold_ImageLayoutProperties";
+
+pub(super) fn layout_properties(
+    tree: &mut UiTree,
+    app: &App,
+    state: &EditorState,
+    parent: UiNodeId,
+    entity: Entity,
+    text: Option<&UiText>,
+) {
+    let (id, prefix) = if text.is_some() {
+        (TEXT_LAYOUT_FOLD, "TextLayout")
+    } else {
+        (IMAGE_LAYOUT_FOLD, "ImageLayout")
+    };
+    let open = !state.canvas_fields_folded.contains(id);
+    if !fold(tree, state, parent, id, "Layout Properties", open) { return; }
+    let section = section_body(tree, &format!("{prefix}Body"));
     tree.add_child(parent, section);
     let width = crate::insp_widgets::inspector_available_width(tree, parent);
     crate::insp_widgets::compact_inspector_section(tree, section, width);
     tree.set_style(section, UiStyle { gap: 1.0, ..tree.get(section).unwrap().style });
-    if let Some(frame) = crate::canvas_layout_actions::frame(&app.world)
-        && let (Some(x), Some(y)) = (frame.layout_axis(e, 0), frame.layout_axis(e, 1))
-    {
-        let flexible = app.world.get::<me_scene::UiLayoutElement>(e).filter(|element| !element.ignore_layout);
+
+    let inner_width = crate::sprite_authoring_ui::inner_width(tree, section);
+    let axes = crate::canvas_layout_actions::frame(&app.world)
+        .and_then(|frame| frame.layout_axis(entity, 0).zip(frame.layout_axis(entity, 1)));
+    if let Some((width, height)) = axes {
+        let flex = |value: Option<f32>| value.map_or_else(|| "—".into(), fmt_num);
         for (i, values) in [
             ["Property".into(), "Width".into(), "Height".into()],
-            ["Minimum".into(), fmt_num(x.min_size), fmt_num(y.min_size)],
-            ["Preferred".into(), fmt_num(x.preferred_size), fmt_num(y.preferred_size)],
-            ["Flexible".into(), flexible.and_then(|el| el.flexible_width).map_or("—".into(), fmt_num),
-                flexible.and_then(|el| el.flexible_height).map_or("—".into(), fmt_num)],
-            ["Actual".into(), fmt_num(x.final_size), fmt_num(y.final_size)],
+            ["Minimum".into(), fmt_num(width.min_size), fmt_num(height.min_size)],
+            ["Preferred".into(), fmt_num(width.preferred_size), fmt_num(height.preferred_size)],
+            ["Flexible".into(), flex(width.flexible_weight), flex(height.flexible_weight)],
+            ["Actual".into(), fmt_num(width.final_size), fmt_num(height.final_size)],
         ].into_iter().enumerate() {
-            let row = kit::row(tree, format!("TextLayoutRow{i}"), 18.0, 4.0, [0.0; 2]);
+            let row = kit::row(tree, format!("{prefix}Row{i}"), 18.0, 4.0, [0.0; 2]);
             for (j, value) in values.iter().enumerate() {
                 let font = if i == 0 { FontKind::SansSemibold } else { FontKind::Sans };
-                let cell = kit::text_grow(tree, format!("TextLayoutRow{i}::cell{j}"), value, 11.5, pk::TEXT, font);
+                let cell = kit::text_grow(tree, format!("{prefix}Row{i}::cell{j}"), value, 11.0, pk::TEXT, font);
+                if j == 0 {
+                    let style = tree.get(cell).unwrap().style;
+                    tree.set_style(cell, UiStyle { width: Some(55.0), flex_grow: 0.0, ..style });
+                }
                 tree.add_child(row, cell);
             }
             tree.add_child(section, row);
         }
+        for (axis, source) in [("Width", width.source), ("Height", height.source)] {
+            let label = format!("{axis} source · {}", layout_size_source(source));
+            crate::canvas_binding_ui::wrapped_label(tree, section, &format!("{prefix}{axis}Source"), &label, pk::MUTED, inner_width);
+        }
+    } else {
+        crate::canvas_binding_ui::wrapped_label(tree, section, &format!("{prefix}Unavailable"), "Canvas layout unavailable", pk::MUTED, inner_width);
     }
-    crate::canvas_layout_ui::content_fit::text_intrinsic(tree, app, state, section, e, value);
+    if let Some(text) = text {
+        crate::canvas_layout_ui::content_fit::text_intrinsic(tree, app, state, section, entity, text);
+    }
+}
+
+fn layout_size_source(source: me_ui_bridge::CanvasLayoutAxisSource) -> &'static str {
+    use me_ui_bridge::CanvasLayoutAxisSource::*;
+    match source {
+        ScreenCanvasRoot => "Canvas viewport",
+        ParentGroup => "Parent Layout Group",
+        SelfFitter => "Content Size Fitter",
+        AuthoredRect => "Rect Transform",
+        AspectRatioFitter => "Aspect Ratio Fitter",
+    }
 }
 
 pub(super) fn fold(tree: &mut UiTree, state: &EditorState, body: UiNodeId, id: &str, title: &str, open: bool) -> bool {

@@ -139,6 +139,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         crate::inspector_image_fill::build(tree, app, state, body, entity, image, None, preview_amount, world.get::<me_scene::UiMask>(entity).is_some_and(|mask| mask.enabled), alpha_unavailable, tint);
         if image.clip_children { clip_hints(tree, body, world, entity); }
         if !image.has_render_texture() { crate::render_texture_ui::image(tree, app, state, body, entity, image); }
+        canvas_form::layout_properties(tree, app, state, body, entity, None);
     }
     crate::inspector_raw_image::build(tree, app, state, parent, entity);
     inspector_ui_mask::build(tree, app, state, parent, entity);
@@ -194,6 +195,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             crate::inspector_font_ui::build(tree, body, app, state, entity, outer_width);
             if role.is_none() { inline_sprites::build(tree, app, state, body, entity, value); }
         }
+        canvas_form::layout_properties(tree, app, state, body, entity, Some(value));
     }
     crate::inspector_graphic_effects::build(tree, app, state, parent, entity);
     if let Some(button) = world.get::<UiButton>(entity)
