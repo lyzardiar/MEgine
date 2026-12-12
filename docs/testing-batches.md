@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E243`、`E244`、`E245` 对应 `8a78964dce..8db503f6dd`（含首尾）。Windows Debug 粒子、音频、物理与场景定向测试 31 项通过，退出 0。三组原生回放随下一次构建复测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch77-*`。
+
 - `E240`、`E241`、`E242` 对应 `dcf0c8baff..4266ee2cad`（含首尾）。Windows Debug 两组定向测试分别通过 24 和 26 项。额外启用 4 项默认跳过的 Prefab 界面测试，全通过，退出 0。完整原生回放待测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch76-*`。
 
 - `E237`、`E238`、`E239` 对应 `887aafb051..304ca5a539`（含首尾）。Windows Debug 含 `E231` 测试清理。70 项通过，另 1 项离屏 Inspector 通过，退出 0。15 个状态槽、原色、切片矩形和 Git 元数据均通过，`npm run check:asset-meta` 检查 162 个资产，0 缺失。修正样例后旧程序隔离回放 `runs/swap-stage` 退出 0。完整菜单和拖动复跑另测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch75-*`。
