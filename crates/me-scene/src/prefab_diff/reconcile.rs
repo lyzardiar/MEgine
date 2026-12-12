@@ -35,7 +35,7 @@ pub fn materialize_scene_prefabs(scene: &mut SceneAsset, registry: &mut PrefabSo
     materialize_linked_sources(scene, registry, true)
 }
 
-fn materialize_linked_sources(scene: &mut SceneAsset, registry: &mut PrefabSourceRegistry, include_nested: bool) -> Result<PrefabReconcileReport, PrefabVariantMaterializationError> {
+fn materialize_linked_sources(scene: &mut SceneAsset, registry: &mut PrefabSourceRegistry, include_non_variants: bool) -> Result<PrefabReconcileReport, PrefabVariantMaterializationError> {
     let root_links: HashMap<_, _> = scene.entities.iter().filter_map(|record| {
         record.prefab_link.as_ref().filter(|link| record.stable_id == link.instance_root_id).map(|link| (record.stable_id, &link.source))
     }).collect();
@@ -45,7 +45,7 @@ fn materialize_linked_sources(scene: &mut SceneAsset, registry: &mut PrefabSourc
     for link in scene.entities.iter().filter_map(|record| record.prefab_link.as_ref()) {
         let entry = registry.register(&link.source);
         if let Some(issue) = &entry.variant_issue { return Err(Box::new(issue.clone()).into()); }
-        if include_nested {
+        if include_non_variants {
             if let Some(issue) = &entry.nested_issue { return Err(Box::new(issue.clone()).into()); }
             if let Some(nested) = &entry.nested {
                 let parent = nested.parent.clone();
@@ -76,6 +76,9 @@ fn materialize_linked_sources(scene: &mut SceneAsset, registry: &mut PrefabSourc
         }
         roots.insert(link.instance_root_id);
         if seen.insert(source.clone()) { identities.push((source, base)); }
+    }
+    if include_non_variants {
+        roots.extend(root_links.into_iter().filter_map(|(root, source)| registry.get(source)?.template.as_ref().map(|_| root)));
     }
     reconcile_selected_prefabs(scene, registry, &roots).map_err(|source| PrefabVariantMaterializationError::Reconcile { identities, source })
 }

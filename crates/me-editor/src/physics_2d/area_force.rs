@@ -5,12 +5,12 @@ use crate::canvas_ops::edit_components;
 use crate::insp_widgets::component_header_checkable;
 use crate::menu_engine::{MenuEntry, item_ex};
 use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
-use crate::{kit, theme_ext::pk};
+use crate::theme_ext::pk;
 use me_app::App;
 use me_ecs::{Entity, LocalTransform, World, WorldTransform};
 use me_physics::{AreaDirectionalForce2D, Collider2D, PhysicsWorld2D, effective_collider_2d, live_physics_transform_2d};
 use me_scene::CanvasComponentEdit as Edit;
-use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
+use me_ui::{UiNodeId, UiStyle, UiTree, icons::lucide as ic};
 
 pub(crate) const ADD: &str = "P2AddAreaForce";
 pub(super) const FOLD: &str = "P2FoldAreaForce";
@@ -144,21 +144,6 @@ pub(super) fn build(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity
     if state.is_playing {
         let style = tree.get(check).unwrap().style;
         tree.set_style(check, UiStyle { border_color: pk::INPUT_BORDER, fill_color: if force.enabled { pk::MUTED } else { pk::INPUT }, ..style });
-    }
-    let available_title = form.width - 86.0;
-    if kit::measure(TITLE, 12.0, FontKind::SansSemibold) > available_title {
-        let header = tree.get(check).unwrap().parent.unwrap();
-        let title = tree.get(header).unwrap().children.iter().copied()
-            .find(|&id| tree.get(id).unwrap().name == "P2FoldAreaForce::lbl").unwrap();
-        let style = tree.get(header).unwrap().style;
-        tree.set_style(header, UiStyle { height: Some(40.0), ..style });
-        tree.get_mut(title).unwrap().kind = WidgetKind::Panel;
-        tree.set_style(title, UiStyle { direction: FlexDir::Column, flex_grow: 1.0, ..Default::default() });
-        let color = if force.enabled { pk::HI } else { pk::MUTED };
-        for (id, line) in [("P2FoldAreaForce::line1", "Area Directional"), ("P2FoldAreaForce::line2", "Force 2D")] {
-            let text = kit::text(tree, id, line, 12.0, color, FontKind::SansSemibold, None);
-            tree.add_child(title, text);
-        }
     }
     if !open { return; }
     let section = form.section(tree, parent, "P2AreaForceSection");

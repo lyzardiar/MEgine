@@ -23,8 +23,14 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result<(), String>> {
         let option = |flag| args.iter().position(|arg| arg == flag).map(|index| value(args, index)).transpose();
         let project = Path::new(option("--project")?.unwrap_or(".")).canonicalize().map_err(|error| error.to_string())?;
         if args[index] == OVERRIDE_LAYER_AUTHOR {
+            let width = args.iter().position(|arg| arg == "--width").map(|index| match args.get(index + 1).map(String::as_str) {
+                Some("409") => Ok(409),
+                Some("381") => Ok(381),
+                Some("200") => Ok(200),
+                _ => Err("--width requires 409, 381, or 200".to_owned()),
+            }).transpose()?;
             return std::thread::scope(|scope| std::thread::Builder::new().name("animator-override-layer-authoring".into()).stack_size(8 * 1024 * 1024)
-                .spawn_scoped(scope, || sidebar::run_override_layer(&project, Path::new(output))).map_err(|error| error.to_string())?
+                .spawn_scoped(scope, || sidebar::run_override_layer(&project, Path::new(output), width)).map_err(|error| error.to_string())?
                 .join().map_err(|_| "Animator override layer authoring replay panicked".to_owned())?);
         }
         if args[index] == SSM_SIDEBAR {
