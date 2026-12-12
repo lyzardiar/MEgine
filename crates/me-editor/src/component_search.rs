@@ -236,3 +236,7 @@ pub(crate) fn input(tree: &mut UiTree, state: &EditorState, menu: UiNodeId, widt
     tree.add_child(id, line);
     tree.add_child(menu, id);
 }
+
+#[cfg(test)]
+#[path = "component_search/command_tests.rs"]
+mod command_tests;

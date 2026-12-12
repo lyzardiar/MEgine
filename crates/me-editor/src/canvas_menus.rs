@@ -72,7 +72,11 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
     let graphic = |id, label| item_ex(id, Some(ic::IMAGE), label, if has_graphic { "A graphic component already exists" } else { "" }, enabled && !has_graphic && !state.is_playing, false);
     let button_reason = crate::inspector_2d_actions::button_add_reason(state, app, entity);
     let canvas_root = entity.is_some_and(|e| app.world.get::<UiCanvas>(e).is_some());
-    let entry = |name: &str, id: &str, glyph| item_ex(id, Some(glyph), name, "", enabled, false);
+    let has_sprite = entity.is_some_and(|e| app.world.get::<me_render::SpriteRenderer>(e).is_some());
+    let has_text = entity.is_some_and(|e| app.world.get::<me_scene::UiText>(e).is_some());
+    let entry = |name: &str, id: &str, glyph, added: bool| {
+        item_ex(id, Some(glyph), name, if added { "Already added" } else { "" }, enabled && !added, false)
+    };
     let input_entry = |id: &str, icon, title: &str, added: bool| {
         let blocker = entity.and_then(|e| scrollbar::mount_blocker(state, &app.world, e, id));
         let hint = if added { "Already added" } else { blocker.unwrap_or("") };
@@ -84,7 +88,7 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
     };
     [
         submenu("comp-render-2d", Some(ic::IMAGE), "Rendering 2D", {
-            let mut entries = vec![entry("Sprite Renderer", "Add2D_Sprite", ic::IMAGE), crate::inspector_sprite_mask::add_entry(state, app, group_target, enabled), crate::inspector_2d::inspector_sprite_shape_2d::actions::add_entry(state, app, group_target, enabled)];
+            let mut entries = vec![entry("Sprite Renderer", "Add2D_Sprite", ic::IMAGE, has_sprite), crate::inspector_sprite_mask::add_entry(state, app, group_target, enabled), crate::inspector_2d::inspector_sprite_shape_2d::actions::add_entry(state, app, group_target, enabled)];
             entries.push(crate::inspector_sorting_group::actions::add_entry(&app.world, group_target, state.is_playing, group_editable));
             let has_shared = entity.is_some_and(|e| app.world.get::<me_render::sprite_skin::SharedSpriteSkeleton2D>(e).is_some());
             entries.push(item_ex("AddComp_SharedSpriteSkeleton2D", Some(ic::SHAPES), "Shared Sprite Skeleton", "", enabled && !has_shared && !state.is_playing, false));
@@ -97,12 +101,12 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
         }),
         submenu("comp-ui", Some(ic::LAYOUT_GRID), "UI", {
             let mut entries = vec![
-                entry("Canvas", "Add2D_Canvas", ic::LAYOUT_GRID), graphic("Add2D_Image", "Image"), {
+                entry("Canvas", "Add2D_Canvas", ic::LAYOUT_GRID, canvas_root), graphic("Add2D_Image", "Image"), {
                     let reason = crate::inspector_raw_image::add_reason(state, app, entity);
                     item_ex("Add2D_RawImage", Some(ic::IMAGE), "Raw Image", reason, enabled && reason.is_empty(), false)
                 },
                 crate::inspector_2d::inspector_ui_mask_actions::add_entry(&app.world, group_target, group_editable),
-                entry("Text", "Add2D_Text", ic::FILE_TEXT), item_ex("Add2D_Button", Some(ic::MOUSE_POINTER_2), "Button", button_reason, enabled && button_reason.is_empty(), false),
+                entry("Text", "Add2D_Text", ic::FILE_TEXT, has_text), item_ex("Add2D_Button", Some(ic::MOUSE_POINTER_2), "Button", button_reason, enabled && button_reason.is_empty(), false),
                 crate::inspector_canvas_group_actions::add_entry(&app.world, group_target, group_editable),
                 crate::inspector_event_trigger::add_entry(state, &app.world, group_target, enabled),
                 MenuEntry::Separator,
