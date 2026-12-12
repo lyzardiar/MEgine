@@ -16,6 +16,36 @@ fn write_scene(project: &Path, name: &str, nodes: &[String]) -> std::path::PathB
 }
 
 #[test]
+fn preview_guid_follows_a_move_but_not_an_ambiguous_or_replaced_sidecar() {
+    let project = stage();
+    let root = project.path();
+    let old = "assets/old.png";
+    let actual = root.join("assets/current.png");
+    let meta = AssetMeta::for_path(old, ImporterKind::Sprite);
+    RgbaImage::from_pixel(8, 8, Rgba([0, 187, 40, 255])).save(&actual).unwrap();
+    RgbaImage::from_pixel(8, 8, Rgba([230, 0, 0, 255])).save(root.join(old)).unwrap();
+    meta.write(&actual).unwrap();
+    let id = ron::to_string(&meta.guid).unwrap();
+    let path = write_scene(root, "moved.mscene.ron", &[
+        node(1, None, &format!("sprite:Some((sprite_guid:Some({id}),sprite_path:\"{old}\")),"))
+    ]);
+    let mut state = crate::state::EditorState::for_project(root.to_owned(), root.join("assets"));
+    let render = |s: &crate::state::EditorState| decode_indexed(root, &path, 64, Some(&s.asset_refresh.preview_paths), || false);
+    let (picture, deps) = render(&state);
+    assert!(picture.unwrap().pixels().any(|p| p[1] > 140 && p[0] == 0));
+    assert!(!deps.changed(root));
+    meta.write(&root.join(old)).unwrap();
+    state.refresh_assets();
+    assert!(render(&state).0.is_none());
+    fs::remove_file(AssetMeta::sidecar_path(&root.join(old))).unwrap();
+    state.refresh_assets();
+    assert!(render(&state).0.is_some());
+    AssetMeta::for_path("assets/other.png", ImporterKind::Sprite).write(&actual).unwrap();
+    assert!(deps.changed(root));
+    assert!(render(&state).0.is_none());
+}
+
+#[test]
 fn anchored_canvas_and_sprite_sheet_use_real_authored_pixels() {
     let project = stage();
     let root = project.path();

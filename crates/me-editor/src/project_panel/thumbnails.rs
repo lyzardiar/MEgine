@@ -153,6 +153,7 @@ impl Renderer {
     }
 
     pub(crate) fn anticipate(&mut self, state: &super::EditorState) {
+        self.cache.set_preview_paths(&state.asset_refresh.preview_paths);
         self.ahead.clear();
         if !self.paths.keys().any(|&id| project_slot(id)) { return; }
         super::rows::adjacent_assets(state, |entry| {

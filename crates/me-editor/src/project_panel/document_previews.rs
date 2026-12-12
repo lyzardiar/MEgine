@@ -35,13 +35,22 @@ fn format(path: &Path) -> Option<Format> {
 
 pub(super) fn supports(path: &Path) -> bool { format(path).is_some() }
 
+#[cfg(test)]
 pub(super) fn decode(project: &Path, path: &Path, edge: u32, cancelled: impl Fn() -> bool) -> (Option<image::RgbaImage>, Dependencies) {
+    decode_indexed(project, path, edge, None, cancelled)
+}
+
+pub(super) fn decode_indexed(
+    project: &Path, path: &Path, edge: u32,
+    paths: Option<&crate::asset_db::refresh::PreviewPaths>, cancelled: impl Fn() -> bool,
+) -> (Option<image::RgbaImage>, Dependencies) {
     let mut deps = Dependencies::default();
     let result = (|| {
         if edge == 0 || cancelled() { return None; }
         let format = format(path)?;
         let prefab = format == Format::PrefabRon;
         let mut assets = Assets::new(project, &mut deps)?;
+        assets.paths = paths;
         let file = assets.document(path)?;
         let bytes = assets::read_file(&file, MAX_DOCUMENT_BYTES)?;
         let source = if format == Format::SceneBinary {

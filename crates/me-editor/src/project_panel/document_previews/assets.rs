@@ -69,6 +69,7 @@ struct ImageSource {
 }
 
 pub(super) struct Assets<'a> {
+    pub(super) paths: Option<&'a crate::asset_db::refresh::PreviewPaths>,
     project: PathBuf,
     mount: PathBuf,
     deps: &'a mut Dependencies,
@@ -81,7 +82,7 @@ impl<'a> Assets<'a> {
         let project = project.canonicalize().ok()?;
         let mount = me_project::asset_mount(&project);
         if !mount.is_dir() { return None; }
-        Some(Self { project, mount, deps, images: HashMap::new(), pixels_left: MAX_PIXELS })
+        Some(Self { paths: None, project, mount, deps, images: HashMap::new(), pixels_left: MAX_PIXELS })
     }
 
     pub(super) fn document(&mut self, path: &Path) -> Option<PathBuf> {
@@ -92,9 +93,23 @@ impl<'a> Assets<'a> {
 
     pub(super) fn texture(&mut self, path: &str, guid: Option<AssetGuid>, slice: u32) -> Option<Option<Texture>> {
         let guid = guid.filter(|guid| !guid.is_zero());
-        if path.is_empty() { return (guid.is_none() && slice == 0).then_some(None); }
+        if path.is_empty() && guid.is_none() { return (slice == 0).then_some(None); }
+        let entry = self.image(path, guid)?;
+        if slice != 0 && (entry.settings.mode != me_asset::SpriteMode::Multiple
+            || entry.settings.slices.iter().filter(|item| item.id == slice).take(2).count() != 1)
+        { return None; }
+        let region = entry.settings.region([entry.pixels.width(), entry.pixels.height()], slice).ok()?;
+        Some(Some(Texture { pixels: Rc::clone(&entry.pixels), region }))
+    }
+
+    // Resolve by identity before looking at the hint. Recheck the actual
+    // sidecar when opening it so a replacement cannot inherit an old preview.
+    fn image(&mut self, path: &str, guid: Option<AssetGuid>) -> Option<&ImageSource> {
         if path.len() > 1024 { return None; }
-        let relative = me_project::relative_path(Path::new(path)).ok()?;
+        let relative = match (guid, self.paths) {
+            (Some(id), Some(paths)) => paths.get(&id)?.clone()?,
+            _ => me_project::relative_path(Path::new(path)).ok()?,
+        };
         if !self.images.contains_key(&relative) {
             if self.images.len() == MAX_IMAGES { return None; }
             let child = self.load(relative.clone())?;
@@ -102,11 +117,7 @@ impl<'a> Assets<'a> {
         }
         let entry = self.images.get(&relative)?;
         if guid.is_some() && guid != entry.guid { return None; }
-        if slice != 0 && (entry.settings.mode != me_asset::SpriteMode::Multiple
-            || entry.settings.slices.iter().filter(|item| item.id == slice).take(2).count() != 1)
-        { return None; }
-        let region = entry.settings.region([entry.pixels.width(), entry.pixels.height()], slice).ok()?;
-        Some(Some(Texture { pixels: Rc::clone(&entry.pixels), region }))
+        Some(entry)
     }
 
     fn load(&mut self, relative: PathBuf) -> Option<ImageSource> {

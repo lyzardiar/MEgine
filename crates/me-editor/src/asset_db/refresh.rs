@@ -10,6 +10,10 @@ use std::{collections::HashMap, io, path::{Path, PathBuf}, sync::{Arc, atomic::{
 #[cfg(test)]
 mod tests;
 
+/// Read-only relative image paths for background previews. Ambiguous GUIDs
+/// deliberately have no winner. Publish with the same revision as the picker.
+pub(crate) type PreviewPaths = HashMap<AssetGuid, Option<PathBuf>>;
+
 #[derive(Clone, PartialEq, Eq)]
 struct Revision {
     project: PathBuf,
@@ -33,16 +37,22 @@ impl Revision {
         let mut atlases = Vec::new();
         let mut guids = HashMap::new();
         let mut row_guids = HashMap::new();
+        let mut preview_paths = PreviewPaths::new();
         let mut sprites = HashMap::new();
         for (index, entry) in catalog.entries.iter().enumerate() {
             if cancel.load(Ordering::Relaxed) { return Err(io::ErrorKind::Interrupted.into()); }
             if !entry.is_dir && me_asset::SpriteAtlas::is_asset_path(&entry.path) { atlases.push(entry.path.clone()); }
             let image = crate::canvas_ops::image_asset(&entry.path);
             let tga = entry.path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("tga"));
-            if entry.is_dir || !(image || tga) { continue; }
+            let bmp = entry.path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("bmp"));
+            if entry.is_dir || !(image || tga || bmp) { continue; }
             if !entry.path.parent().is_some_and(|dir| catalog.metadata_dirs.contains(dir)) { continue; }
             let Some(meta) = project_scan::sprite_meta(&entry.path) else { continue };
-            normals.index(index, &meta);
+            if !meta.guid.is_zero() {
+                preview_paths.entry(meta.guid).and_modify(|path| *path = None)
+                    .or_insert_with(|| entry.path.strip_prefix(&self.project).ok().map(Path::to_owned));
+            }
+            if !bmp { normals.index(index, &meta); }
             if !image { continue; }
             row_guids.insert(index, meta.guid);
             if !meta.guid.is_zero() { guids.entry(meta.guid).and_modify(|index| *index = None).or_insert(Some(index)); }
@@ -51,7 +61,7 @@ impl Revision {
             }
         }
         normals.atlases = atlases.into();
-        Ok(Snapshot { catalog, guids, row_guids, sprites, normals })
+        Ok(Snapshot { catalog, guids, row_guids, sprites, normals, preview_paths })
     }
 }
 
@@ -75,6 +85,7 @@ impl NormalReferences {
 }
 
 struct Snapshot {
+    preview_paths: PreviewPaths,
     normals: NormalReferences,
     catalog: Catalog,
     row_guids: HashMap<usize, AssetGuid>,
@@ -94,6 +105,7 @@ impl Drop for Job {
 
 #[derive(Default)]
 pub(crate) struct Refresh {
+    pub(crate) preview_paths: Arc<PreviewPaths>,
     row_guids: HashMap<usize, AssetGuid>,
     normals: NormalReferences,
     pub(crate) native: bool,
@@ -220,6 +232,7 @@ impl EditorState {
             self.project_sprite_sources.clear();
             self.sprite_picker_guid_indices.clear();
             self.asset_refresh.row_guids.clear();
+            self.asset_refresh.preview_paths = Arc::default();
             self.asset_refresh.normals = Default::default();
             self.render_texture.index = Default::default();
             self.asset_index_revision = self.asset_index_revision.wrapping_add(1);
@@ -235,6 +248,7 @@ impl EditorState {
         self.asset_children = snapshot.catalog.children;
         self.sprite_picker_guid_indices = snapshot.guids;
         self.asset_refresh.row_guids = snapshot.row_guids;
+        self.asset_refresh.preview_paths = Arc::new(snapshot.preview_paths);
         self.asset_refresh.normals = snapshot.normals;
         // A slice ID is local to one sheet. Neither a replacement sheet nor
         // its parent file is a safe fallback target for a pending command.

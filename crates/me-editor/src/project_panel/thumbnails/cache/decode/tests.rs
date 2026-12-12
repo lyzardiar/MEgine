@@ -17,6 +17,7 @@ fn job(path: &str) -> (Arc<()>, Job) {
         edge: 48,
         revision: 1,
         project_root: None,
+        preview_paths: None,
         dependencies: None,
         ticket: Arc::downgrade(&ticket),
     };

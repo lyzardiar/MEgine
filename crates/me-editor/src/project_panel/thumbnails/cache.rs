@@ -1,5 +1,6 @@
 //! Decode one visible batch per source file. Failed decodes are cached until the file changes.
 use super::Source;
+use crate::asset_db::refresh::PreviewPaths;
 use super::super::{document_previews::{self, Dependencies}, preview_stamp::FileStamp};
 use image::RgbaImage;
 use std::{
@@ -36,6 +37,7 @@ struct Part {
 }
 
 struct Job {
+    preview_paths: Option<Arc<PreviewPaths>>,
     path: PathBuf,
     parts: Vec<Part>,
     disk_root: Option<Arc<PathBuf>>,
@@ -65,7 +67,8 @@ struct Reply {
 impl Job {
     fn run(mut self, recent: Option<&decode::Recent>) -> Reply {
         let stamp = stamp(&self.path);
-        if let Some(root) = &self.project_root && let Some(deps) = &self.dependencies && deps.changed(root) {
+        if self.ticket.strong_count() > 0 && let Some(root) = &self.project_root
+            && let Some(deps) = &self.dependencies && deps.changed(root) {
             for part in &mut self.parts { part.previous = None; }
         }
         let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| decode::fill(&mut self, stamp, recent)));
@@ -142,6 +145,7 @@ impl Entry {
 
 #[derive(Default)]
 pub(super) struct Cache {
+    preview_paths: Option<Arc<PreviewPaths>>,
     entries: HashMap<Source, Entry>,
     project_root: Option<Arc<PathBuf>>,
     disk_enabled: bool,
@@ -183,6 +187,13 @@ impl Cache {
     pub(super) fn set_project_root(&mut self, root: &Path) {
         if self.project_root.as_deref().is_some_and(|previous| previous == root) { return; }
         self.project_root = Some(Arc::new(root.to_owned()));
+        self.preview_paths = None;
+        self.clear();
+    }
+
+    pub(super) fn set_preview_paths(&mut self, paths: &Arc<PreviewPaths>) {
+        if self.preview_paths.as_ref().is_some_and(|previous| Arc::ptr_eq(previous, paths)) { return; }
+        self.preview_paths = Some(Arc::clone(paths));
         self.clear();
     }
 
@@ -261,6 +272,7 @@ impl Cache {
                 grouped.insert(path, idx);
                 let document = document_previews::supports(path);
                 jobs.push(Job { path: key.path.clone(), parts: Vec::new(), edge: self.edge,
+                    preview_paths: if document { self.preview_paths.clone() } else { None },
                     revision: self.revision, ticket: Weak::new(),
                     disk_root: self.project_root.clone().filter(|_| self.disk_enabled && !capture && super::supports_image(path)),
                     #[cfg(test)]

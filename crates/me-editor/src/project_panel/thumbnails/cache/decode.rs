@@ -112,7 +112,9 @@ fn thumbnail(image: &DynamicImage, crop: Option<[u32; 4]>, edge: u32) -> Option<
 pub(super) fn fill(job: &mut Job, stamp: Stamp, recent: Option<&Recent>) {
     if job.ticket.strong_count() == 0 || stamp.is_none() || job.parts.iter().all(|p| p.previous == Some(stamp)) { return; }
     if let Some(root) = job.project_root.as_ref() {
-        let (pixels, deps) = super::super::super::document_previews::decode(root, &job.path, job.edge, || job.ticket.strong_count() == 0);
+        let (pixels, deps) = super::super::super::document_previews::decode_indexed(
+            root, &job.path, job.edge, job.preview_paths.as_deref(), || job.ticket.strong_count() == 0,
+        );
         job.dependencies = Some(Arc::new(deps));
         if let Some(part) = job.parts.iter_mut().find(|part| part.crop.is_none()) { part.pixels = pixels; }
         return;
