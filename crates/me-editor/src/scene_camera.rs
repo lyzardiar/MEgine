@@ -22,6 +22,11 @@ const ORTHO_MIN_HALF_HEIGHT: f32 = 0.5;
 const SCENE_ZOOM_FAR: f32 = 300.0;
 const FREE_PITCH_LIMIT: f32 = 1.46;
 
+pub(crate) const DEFAULT_TARGET: Vec3 = Vec3::new(-0.3, 0.7, 0.0);
+pub(crate) const DEFAULT_ANGLES: (f32, f32) = (0.30, -0.32);
+pub(crate) const DEFAULT_DISTANCE: f32 = 5.8;
+pub(crate) const DEFAULT_FOV: f32 = 55.0;
+
 #[derive(Clone, Copy)]
 pub(crate) struct SceneAxisView {
     pub button: &'static str,
@@ -184,7 +189,7 @@ impl EditorState {
         self.tile_brush.deactivate("Scene 2D closed");
         self.scene_is_2d = false;
         self.set_rect_tool(false);
-        let (yaw, pitch) = axis.map_or((0.30, -0.32), |axis| (axis.yaw, axis.pitch));
+        let (yaw, pitch) = axis.map_or(DEFAULT_ANGLES, |axis| (axis.yaw, axis.pitch));
         self.cam_yaw = yaw;
         self.cam_pitch = pitch;
         self.apply_camera_to_world(app);

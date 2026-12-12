@@ -12,7 +12,6 @@ use crate::state::{
 use crate::tool_actions::{apply_tool_slider, handle_tool_command};
 use me_agent::ContextAttachment;
 use me_app::App;
-use me_base::Vec3;
 use me_ecs::Entity;
 use me_render::{DebugViewMode, ExtractedScene, GizmoMode, SceneRenderer};
 use me_ui::DockTab;
@@ -30,6 +29,16 @@ pub fn parse_dock_tab_id(name: &str, prefix: &str) -> Option<(String, usize)> {
 pub fn zoom_camera(state: &mut EditorState, app: &mut App, lines: f32) {
     state.zoom_scene(-lines * 0.12);
     state.apply_camera_to_world(app);
+}
+
+fn toggle_scene_2d(state: &mut EditorState, app: &mut App) {
+    crate::inspector_ik2d::cancel(state, app); crate::scene_ik2d_overlay::finish(state, app, false);
+    state.canvas_nav.pick = None;
+    state.skin2d.brush.exit();
+    state.lod_inspector.cancel();
+    state.clear_lod_scene_preview();
+    state.scene_is_2d = !state.scene_is_2d;
+    if !state.scene_is_2d { crate::polygon_vertices::close(state); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); }
 }
 
 pub fn toggle_play(state: &mut EditorState, app: &mut App) {
@@ -301,13 +310,7 @@ pub fn handle_unity_command(
         }
         "SceneNavFlowBtn" => { state.canvas_nav.visualize = !state.canvas_nav.visualize; }
         "Scene2DBtn" => {
-            crate::inspector_ik2d::cancel(state, app); crate::scene_ik2d_overlay::finish(state, app, false);
-            state.canvas_nav.pick = None;
-            state.skin2d.brush.exit();
-            state.lod_inspector.cancel();
-            state.clear_lod_scene_preview();
-            state.scene_is_2d = !state.scene_is_2d;
-            if !state.scene_is_2d { crate::polygon_vertices::close(state); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); }
+            toggle_scene_2d(state, app);
             state.log("INFO", if state.scene_is_2d { "Scene View -> 2D mode" } else { "Scene View -> 3D mode" });
         }
         "ToggleGizmosBtn" => state.show_gizmos = !state.show_gizmos,
@@ -328,12 +331,14 @@ pub fn handle_unity_command(
         "HierDupBtn" | "HierDelBtn" if state.open_menu == OpenMenu::SceneContext => state.scene_hit_command(app, name),
         "SceneCtx_MoveHere" => state.move_selected_here(app),
         "SceneCtx_ResetCam" => {
-            state.cam_target = Vec3::new(-0.3, 0.7, 0.0);
-            state.cam_yaw = 0.30;
-            state.cam_pitch = -0.32;
-            state.cam_distance = 5.8;
-            state.apply_camera_to_world(app);
-            state.log("INFO", "Reset Scene View camera");
+            // Leave 2D through the normal tool cleanup. The default preset
+            // restores orientation only; also restore the orbit and projection.
+            if state.scene_is_2d { toggle_scene_2d(state, app); }
+            state.scene_is_iso = false;
+            state.scene_cam_fov = state.preferred_scene_fov;
+            state.cam_target = crate::scene_camera::DEFAULT_TARGET;
+            state.cam_distance = crate::scene_camera::DEFAULT_DISTANCE;
+            state.set_camera_preset(None, app);
         }
 
         // Layouts

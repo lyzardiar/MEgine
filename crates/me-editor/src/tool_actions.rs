@@ -72,6 +72,7 @@ pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut Ap
         }
         "Slider_SceneFov" => {
             state.scene_cam_fov = 30.0 + t * 70.0;
+            state.preferred_scene_fov = state.scene_cam_fov;
             true
         }
         _ => false,

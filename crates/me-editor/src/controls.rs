@@ -78,6 +78,12 @@ impl Default for EditorInputController {
     }
 }
 
+// Compare physical pointer positions, never the distance of a single event.
+// Recheck on release too: other overlays can consume motion before the fly handler.
+fn scene_rmb_dragged(start: [f32; 2], at: [f32; 2]) -> bool {
+    (at[0] - start[0]).hypot(at[1] - start[1]) >= 3.0
+}
+
 impl EditorInputController {
     pub fn handle_cursor_moved(&mut self, x: f32, y: f32, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
@@ -146,7 +152,7 @@ impl EditorInputController {
 
         match drag {
             ActiveDrag::SceneRmbFly { start_pos, rect, mut moved, previous_focus } => {
-                if !moved && ((x - start_pos[0]).hypot(y - start_pos[1]) >= 3.5) {
+                if !moved && scene_rmb_dragged(start_pos, self.cursor_px) {
                     moved = true;
                     self.active_drag = Some(ActiveDrag::SceneRmbFly { start_pos, rect, moved, previous_focus });
                 }
@@ -527,7 +533,8 @@ impl EditorInputController {
                 Some(ActiveDrag::Pan { .. }) if state.tile_brush.mode().is_some() && !self.space_held => {
                     tile_brush::update_hover(state, app, Some(tree), self.cursor_px);
                 }
-                Some(ActiveDrag::SceneRmbFly { rect, moved: false, previous_focus, .. }) if button == MouseButton::Right => {
+                Some(ActiveDrag::SceneRmbFly { start_pos, rect, moved: false, previous_focus })
+                    if button == MouseButton::Right && !scene_rmb_dragged(start_pos, self.cursor_px) => {
                     state.close_menus();
                     // Fly needs Scene focus on press. A context click only takes it on command.
                     state.focus_panel = previous_focus;

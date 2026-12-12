@@ -421,3 +421,86 @@ fn scene_axis_views_polar_drags_resume_orbit_and_fly() {
         assert_eq!(state.open_menu, OpenMenu::None);
     }
 }
+
+#[test]
+fn scene_navigation_rmb_three_pixels_starts_pan_or_fly_and_keeps_scene_focus() {
+    let (_stage, mut state, mut app, mut input) = editor();
+    let scene = tree("scene_view", 360.0);
+    for two_d in [false, true] {
+        state.scene_is_2d = two_d;
+        for (dx, dy, drag) in [(2.0, 0.0, false), (2.0, 2.0, false), (3.0, 0.0, true), (0.0, -4.0, true)] {
+            state.close_menus();
+            state.focus_panel = FocusPanel::Project;
+            let (eye, rotation) = state.scene_camera_pose();
+            let start = state.cam_target;
+            input.cursor_px = [100.0, 100.0];
+            button(&mut input, &mut state, &mut app, &scene, MouseButton::Right, ElementState::Pressed);
+            // Split motion so the threshold is crossed relative to the press, not the last event.
+            for scale in [0.5, 1.0] {
+                input.handle_cursor_moved(100.0 + scale * dx, 100.0 + scale * dy, Some(&scene), &mut state, &mut app);
+            }
+            if drag {
+                if two_d {
+                    assert_ne!(state.cam_target, start);
+                    assert_eq!(state.scene_camera_pose().1, rotation);
+                } else {
+                    assert!(state.scene_camera_pose().0.abs_diff_eq(eye, 1e-5));
+                    assert_ne!(state.scene_camera_pose().1, rotation);
+                }
+                // Returning to the press location must not resurrect the menu.
+                input.handle_cursor_moved(100.0, 100.0, Some(&scene), &mut state, &mut app);
+            } else {
+                assert_eq!(state.scene_camera_pose(), (eye, rotation));
+            }
+            button(&mut input, &mut state, &mut app, &scene, MouseButton::Right, ElementState::Released);
+            assert_eq!(state.open_menu, if drag { OpenMenu::None } else { OpenMenu::SceneContext });
+            assert_eq!(state.focus_panel, if drag { FocusPanel::Scene } else { FocusPanel::Project });
+        }
+    }
+}
+
+#[test]
+fn scene_navigation_rmb_reset_restores_perspective_and_respects_editor_fov() {
+    let (_stage, mut state, mut app, mut input) = editor();
+    let scene = tree("scene_view", 360.0);
+    for two_d in [false, true] {
+        if two_d {
+            crate::control_actions::apply_slider_value("Slider_SceneFov", 0.5, &mut state, &mut app);
+        }
+        let expected_fov = if two_d { 65.0 } else { 55.0 };
+        assert_eq!(state.scene_cam_fov, expected_fov);
+        let camera = state.build_scene_camera(1.5);
+        let pivot = state.cam_target;
+        state.set_camera_preset(Some(SCENE_AXIS_VIEWS[1]), &mut app);
+        state.cam_target = Vec3::splat(25.0);
+        state.cam_distance = 180.0;
+        state.scene_cam_fov = 92.0; // ORCA import temporarily aligns to the loaded camera.
+        state.scene_is_iso = true;
+        state.set_rect_tool(two_d);
+        state.show_grid = false;
+        state.snap_increment = 1.0;
+        state.scene_dirty = true;
+        state.focus_panel = FocusPanel::Project;
+        input.cursor_px = [100.0, 100.0];
+        for event in [ElementState::Pressed, ElementState::Released] {
+            button(&mut input, &mut state, &mut app, &scene, MouseButton::Right, event);
+        }
+        assert_eq!(state.focus_panel, FocusPanel::Project);
+        let popup = crate::workspace::build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), &mut app, &state, 1600.0, 1000.0);
+        let item = find_rect(&popup, "SceneCtx_ResetCam").unwrap();
+        input.cursor_px = [item.x + item.width * 0.5, item.y + item.height * 0.5];
+        for event in [ElementState::Pressed, ElementState::Released] {
+            button(&mut input, &mut state, &mut app, &popup, MouseButton::Left, event);
+        }
+        assert_eq!(state.focus_panel, FocusPanel::Scene);
+        assert_eq!(state.open_menu, OpenMenu::None);
+        assert!(!state.scene_is_2d && !state.scene_is_iso && !state.rect_tool);
+        assert_eq!(state.scene_cam_fov, expected_fov);
+        assert_eq!(state.cam_target, pivot);
+        let restored = state.build_scene_camera(1.5);
+        assert_eq!(restored.view, camera.view);
+        assert_eq!(restored.proj, camera.proj);
+        assert!(state.scene_dirty && !state.show_grid);
+        assert_eq!(state.snap_increment, 1.0);
+    }
+}
