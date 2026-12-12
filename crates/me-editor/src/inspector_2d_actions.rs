@@ -154,6 +154,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         if !state.canvas_fields_folded.remove(fold) { state.canvas_fields_folded.insert(fold); }
         return true;
     }
+    if crate::inspector_2d::raycast_padding::command(name, state, app) { return true; }
     if adaptive::command(name, state, app) { return true; }
     if crate::inspector_drag_drop_actions::entry_command(name, state, app) { return true; }
     if crate::inspector_2d::inspector_sprite_shape_2d::actions::command(name, state, app) || crate::inspector_sprite_mask::command(name, state, app) { return true; }
@@ -570,6 +571,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if crate::inspector_sorting_group::actions::commit_field(state, app, &field) { return; }
     if crate::inspector_ik2d::input::commit_field(state, app, &field) { return; }
     let replace = std::mem::take(&mut state.canvas_replace_draft);
+    if crate::inspector_2d::raycast_padding::commit(&field, state, app) { return; }
     if controls::SOFTNESS.contains(&field.as_str()) {
         state.ime_preedit.clear();
         if replace && let Some(owner) = state.inspected_entity()

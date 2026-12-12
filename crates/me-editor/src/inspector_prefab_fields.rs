@@ -63,6 +63,8 @@ const FIELDS: &[(&str, &[&str])] = &[
     (crate::inspector_image_fill::gradient::KEY, &[crate::inspector_image_fill::gradient::ENABLE]),
     ("ui_raw_image.texture", &["RawImageTexturePick"]), ("ui_raw_image.uv_rect", &["RawImageResetUv"]),
     ("ui_raw_image.tint", &["OpenColor_UiRawImage"]), ("ui_raw_image.raycast_target", &["RawImageRaycast"]),
+    ("ui_image.raycast_padding", &["Fold_ImageRaycastPadding", "CanvasEdit_ImageRayLeft", "CanvasEdit_ImageRayBottom", "CanvasEdit_ImageRayRight", "CanvasEdit_ImageRayTop"]),
+    ("ui_text.raycast_padding", &["Fold_TextRaycastPadding", "CanvasEdit_TextRayLeft", "CanvasEdit_TextRayBottom", "CanvasEdit_TextRayRight", "CanvasEdit_TextRayTop"]),
     ("ui_image.preserve_aspect", &["UiImgPreserveToggle"]), ("ui_image.raycast_target", &["UiImgRaycastToggle", "UiImageRaycastToggle"]),
     ("ui_navigation.select_on_up", &["UiNavUpPickBtn", "UiNavSelectUpBtn"]), ("ui_navigation.select_on_down", &["UiNavDownPickBtn", "UiNavSelectDownBtn"]),
     ("ui_navigation.select_on_left", &["UiNavLeftPickBtn", "UiNavSelectLeftBtn"]), ("ui_navigation.select_on_right", &["UiNavRightPickBtn", "UiNavSelectRightBtn"]),

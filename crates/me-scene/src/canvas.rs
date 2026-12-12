@@ -168,6 +168,9 @@ pub struct UiImage {
     pub corner_radius: f32,
     pub clip_children: bool,
     pub raycast_target: bool,
+    /// Left, bottom, right, top in local canvas units. Negative values expand the hit area.
+    #[serde(default, skip_serializing_if = "no_raycast_padding")]
+    pub raycast_padding: [f32; 4],
     #[serde(default, skip_serializing_if = "me_base::ImageFillConfig::is_default")]
     pub fill: me_base::ImageFillConfig,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -180,9 +183,11 @@ pub struct UiImage {
     pub linear_gradient: Option<crate::UiImageLinearGradient>,
 }
 
+fn no_raycast_padding(padding: &[f32; 4]) -> bool { *padding == [0.0; 4] }
+
 impl Default for UiImage {
     fn default() -> Self {
-        Self { sprite_guid: None, sprite_path: String::new(), sprite_slice_id: 0, draw_mode: me_base::SpriteDrawMode::Simple, color: [1.0; 4], preserve_aspect: false, corner_radius: 0.0, clip_children: false, raycast_target: true, fill: me_base::ImageFillConfig::DEFAULT, alpha_hit_threshold: None, render_texture_guid: None, render_texture_path: String::new(), linear_gradient: None }
+        Self { sprite_guid: None, sprite_path: String::new(), sprite_slice_id: 0, draw_mode: me_base::SpriteDrawMode::Simple, color: [1.0; 4], preserve_aspect: false, corner_radius: 0.0, clip_children: false, raycast_target: true, raycast_padding: [0.0; 4], fill: me_base::ImageFillConfig::DEFAULT, alpha_hit_threshold: None, render_texture_guid: None, render_texture_path: String::new(), linear_gradient: None }
     }
 }
 
@@ -239,6 +244,9 @@ pub struct UiText {
     pub v_align: UiTextAlignV,
     pub wrap: bool,
     pub raycast_target: bool,
+    /// Left, bottom, right, top in local canvas units. Negative values expand the hit area.
+    #[serde(default, skip_serializing_if = "no_raycast_padding")]
+    pub raycast_padding: [f32; 4],
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub rich_text: bool,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
@@ -251,7 +259,7 @@ impl Default for UiText {
     fn default() -> Self {
         Self {
             text: "New Text".into(), font: None, fallback_fonts: Vec::new(), font_size: 24.0, line_height_scale: 1.3, color: [0.95, 0.96, 0.98, 1.0],
-            h_align: UiTextAlignH::Left, v_align: UiTextAlignV::Middle, wrap: true, raycast_target: false, rich_text: false,
+            h_align: UiTextAlignH::Left, v_align: UiTextAlignV::Middle, wrap: true, raycast_target: false, raycast_padding: [0.0; 4], rich_text: false,
             inline_sprites_enabled: false, inline_sprite_bindings: Vec::new(),
         }
     }

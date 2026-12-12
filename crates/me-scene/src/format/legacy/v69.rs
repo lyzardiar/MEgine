@@ -5,7 +5,7 @@ use crate::format::*;
 
 macro_rules! raw_image_scene {
     ($particle:ty, $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident $(, $extra:ident: $ty:ty)*) => {
-        archived_scene!(@particle [Collider2D] [$particle] $(#[$entity_attr])* $entity, $(#[$scene_attr])* $scene, SerializedUiImage, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
+        archived_scene!(@particle [Collider2D] [$particle] $(#[$entity_attr])* $entity, $(#[$scene_attr])* $scene, super::image_v82::ImageV82, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
             camera_target_texture: Option<crate::CameraTargetTexture>,
             ui_drag_source: Option<crate::SerializedUiDragSource>,
             ui_drop_zone: Option<crate::SerializedUiDropZone>,

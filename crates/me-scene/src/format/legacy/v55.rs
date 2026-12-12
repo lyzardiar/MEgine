@@ -28,7 +28,7 @@ struct EntityV55 {
     /// Standalone scaler. Scalers on Canvas roots are stored in `ui_canvas`.
     canvas_scaler: Option<CanvasScaler>,
     ui_image: Option<super::UiImageBeforeRenderTexture>,
-    ui_text: Option<SerializedUiText>,
+    ui_text: Option<super::v33::InlineTextV37>,
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
     ui_button: Option<SerializedUiButton>,
@@ -134,7 +134,7 @@ impl From<EntityV55> for EntityRecord {
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
             ui_image: row.ui_image.map(Into::into),
-            ui_text: row.ui_text,
+            ui_text: row.ui_text.map(Into::into),
             ui_shadow: row.ui_shadow,
             ui_outline: row.ui_outline,
             ui_button: row.ui_button,
@@ -208,7 +208,7 @@ fn mscene55_migrates_literal_and_dropdown_without_authoring_bindings() {
     let dropdown = SerializedUiDropdown { value: 1, options, ..Default::default() };
     let old = SceneV55 { schema_version: 55, name: "Legacy Canvas".into(), physics_2d: Default::default(), physics_3d: Default::default(),
         entities: vec![EntityV55 { stable_id: 1, name: "Label".into(), active: true, rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3],
-            rect_transform: Some(Default::default()), ui_text: Some(literal.clone()), ui_dropdown: Some(dropdown.clone().into()), ..Default::default() }] };
+            rect_transform: Some(Default::default()), ui_text: Some(literal.clone().into()), ui_dropdown: Some(dropdown.clone().into()), ..Default::default() }] };
     let mut bytes = b"MSCENE55".to_vec();
     bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
     let migrated = decode_scene_bin(&bytes).unwrap();

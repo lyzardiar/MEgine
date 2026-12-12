@@ -1,4 +1,4 @@
-//! Frozen MSCENE73 through MSCENE81 layouts from parallel scene writers.
+//! Frozen MSCENE73 through MSCENE82 layouts from parallel scene writers.
 use super::CameraFollowV72;
 use super::particle_v72::{LimitParticle, ParticleV72, TrailLimitParticle, TrailParticle};
 use super::sprite_renderer::{LegacySpriteRenderer, SpriteRendererV74};
@@ -51,7 +51,7 @@ impl From<SerializedCameraFollow2D> for CameraFollowV76 {
 macro_rules! archive_scene {
     ($sprite:ty, $particle:ty, $camera:ty, [$($before_snapshot:tt)*], $([$($after_point:tt)*],)? $entity:ident, $scene:ident $(, $extra:ident: $ty:ty)*) => {
         archived_scene!(@with_camera [$camera] [$sprite] [Collider2D] [$particle]
-            [$($before_snapshot)*] $([$($after_point)*])? $entity, $scene, SerializedUiImage, SerializedAudioListener,
+            [$($before_snapshot)*] $([$($after_point)*])? $entity, $scene, super::image_v82::ImageV82, SerializedAudioListener,
             row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
             camera_target_texture: Option<crate::CameraTargetTexture>,
             ui_drag_source: Option<crate::SerializedUiDragSource>,
@@ -128,6 +128,49 @@ pub(in crate::format) fn decode_bin_v81(payload: &[u8]) -> Result<SceneAsset, Sc
     Err(SceneFormatError::Binary("unrecognized MSCENE81 entity layout".into()))
 }
 
+archive_scene!(SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+    [spot_light: Option<me_render::SpotLight>,], EntityV82, SceneV82,
+    buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
+    timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorController>,
+    collider_material_3d: Option<me_physics::ColliderMaterial3D>, static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>);
+
+pub(in crate::format) fn decode_bin_v82(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    decode_scene_layout!(payload, 82, ArchivedSceneV82, SceneV82, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
+        surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d, buoyancy_effector_2d, navmesh_link_3d,
+        one_way_platform_2d, spot_light, timeline_player, animator_controller, collider_material_3d, static_mesh_3d);
+    Err(SceneFormatError::Binary("unrecognized MSCENE82 entity layout".into()))
+}
+
+#[test]
+fn v82_frozen_graphics_migrate_with_zero_raycast_padding_and_keep_static_source() {
+    let image = UiImage { sprite_path: "assets/Icon.png".into(), raycast_target: false, alpha_hit_threshold: Some(0.25), ..Default::default() };
+    let text = UiText { text: "Click".into(), raycast_target: true, rich_text: true, ..Default::default() };
+    let binding = crate::skinning_3d::StaticMesh3D { model_guid: None, model_path: "assets/Example.glb".into() };
+    let old = SceneV82 { schema_version: 82, entities: vec![EntityV82 {
+        stable_id: 82, ui_image: Some(image.clone().into()), ui_text: Some(text.clone().into()), static_mesh_3d: Some(binding.clone()),
+        mesh: Some(SerializedMeshRenderer::from(&MeshRenderer { mesh_id: 0, ..Default::default() })),
+        ..Default::default()
+    }], ..Default::default() };
+    let mut bytes = b"MSCENE82".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
+    let mut scene = binary::decode_scene_bin(&bytes).unwrap();
+    let mut old_ron = scene.clone();
+    old_ron.schema_version = 82;
+    let old_ron = ron::to_string(&old_ron).unwrap();
+    assert!(!old_ron.contains("raycast_padding"));
+    assert_eq!(decode_scene_ron(&old_ron).unwrap(), scene);
+    let row = &mut scene.entities[0];
+    assert_eq!(row.ui_image.as_ref(), Some(&image));
+    assert_eq!(row.ui_text.as_ref(), Some(&text));
+    assert_eq!(row.static_mesh_3d.as_ref(), Some(&binding));
+    row.ui_image.as_mut().unwrap().raycast_padding = [1.0, 2.0, 3.0, 4.0];
+    row.ui_text.as_mut().unwrap().raycast_padding = [-5.0, 0.0, -7.0, 8.0];
+    let output = encode_scene_bin(&scene).unwrap();
+    assert_eq!(&output[..8], b"MSCENE83");
+    assert_eq!(binary::decode_scene_bin(&output).unwrap(), scene);
+    assert_eq!(decode_scene_ron(&ron::to_string(&scene).unwrap()).unwrap(), scene);
+}
+
 #[test]
 fn v81_retains_spot_and_collider_material_without_guessing_a_static_source() {
     let old = SceneV81 { schema_version: 81, entities: vec![EntityV81 {
@@ -148,7 +191,7 @@ fn v81_retains_spot_and_collider_material_without_guessing_a_static_source() {
     assert_eq!(row.timeline_player.as_ref().unwrap().translation_keys, [(0.25, [1.0; 3])]);
     assert_eq!(row.mesh.as_ref().unwrap().mesh_id, 11);
     let output = encode_scene_bin(&scene).unwrap();
-    assert_eq!(&output[..8], b"MSCENE82");
+    assert_eq!(&output[..8], binary::SCENE_BIN_MAGIC);
     assert_eq!(crate::format::binary::decode_scene_bin(&output).unwrap(), scene);
 }
 

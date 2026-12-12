@@ -12,7 +12,7 @@ archived_scene!(@collider [Collider2D] EntityV65, SceneV65, UiImageBeforeGradien
     navmesh_surface_3d: Option<crate::SerializedNavMeshSurface3D>,
     nav_agent_3d: Option<crate::SerializedNavAgent3D>);
 
-archived_scene!(@collider [Collider2D] GradientEntityV66, GradientSceneV66, SerializedUiImage, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
+archived_scene!(@collider [Collider2D] GradientEntityV66, GradientSceneV66, super::image_v82::ImageV82, SerializedAudioListener, row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
     camera_target_texture: Option<crate::CameraTargetTexture>,
     ui_drag_source: Option<crate::SerializedUiDragSource>,
     ui_drop_zone: Option<crate::SerializedUiDropZone>,
@@ -50,7 +50,7 @@ fn reads_both_mscene66_branch_layouts() {
     image.linear_gradient = Some(crate::UiImageLinearGradient::default());
     let gradient_scene = GradientSceneV66 {
         schema_version: 66, name: "Canvas Image gradient".into(), physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None,
-        entities: vec![GradientEntityV66 { stable_id: 1, ui_image: Some(image.clone()), ..Default::default() }],
+        entities: vec![GradientEntityV66 { stable_id: 1, ui_image: Some(image.clone().into()), ..Default::default() }],
     };
     let trigger = crate::SerializedUiEventTrigger { click_to_focus: true, ..Default::default() };
     let event_scene = EventSceneV66 {

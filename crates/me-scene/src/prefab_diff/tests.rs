@@ -307,3 +307,27 @@ fn static_mesh_source_and_primitive_are_one_reversible_prefab_field() {
     clone.skinned_mesh_3d = Some(Default::default());
     assert!(write_prefab_field(&mut clone, &field, Some(&PrefabFieldValue::new(&binding).unwrap())).is_err());
 }
+
+#[test]
+fn raycast_padding_tracks_image_and_text_as_independent_prefab_fields() {
+    let mut source = record(1, "Graphic", "");
+    source.ui_image = Some(crate::UiImage::default());
+    source.ui_text = Some(crate::UiText::default());
+    let mut before = source.clone();
+    linked(&mut before, &PrefabSourceRef::default(), 1, 1);
+    let mut after = before.clone();
+    let image = [-4.0_f32, 2.0, 3.0, 4.0];
+    let label = [1.0_f32, -2.0, 8.0, 3.0];
+    for (name, padding) in [("ui_image.raycast_padding", image), ("ui_text.raycast_padding", label)] {
+        write_prefab_field(&mut after, &key(name), Some(&PrefabFieldValue::new(&padding).unwrap())).unwrap();
+    }
+    assert_eq!(after.ui_image.as_ref().unwrap().raycast_padding, image);
+    assert_eq!(after.ui_text.as_ref().unwrap().raycast_padding, label);
+    let edit = track_prefab_edits(&before, &after, Some(&source), &HashMap::new()).unwrap();
+    assert_eq!(edit.overridden_fields, BTreeSet::from(["ui_image.raycast_padding".into(), "ui_text.raycast_padding".into()]));
+    after.prefab_link.as_mut().unwrap().overridden_fields = edit.overridden_fields;
+    let mut reset = after.clone();
+    reset.ui_image = source.ui_image.clone();
+    let edit = track_prefab_edits(&after, &reset, Some(&source), &HashMap::new()).unwrap();
+    assert_eq!(edit.overridden_fields, BTreeSet::from(["ui_text.raycast_padding".into()]));
+}

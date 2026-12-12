@@ -202,8 +202,8 @@ impl CanvasFrame {
     }
 
     pub(crate) fn raycast_text_link(&self, entity: Entity, point: CanvasLocalPoint) -> Option<LinkTarget> {
-        if !(point.in_view && point.in_frustum && point.in_rect && point.in_clip) { return None; }
         let node = self.node(entity)?;
+        if !(point.in_view && point.in_frustum && node.text_contains(point) && point.in_clip) { return None; }
         let layout = self.text_links.get(&entity).filter(|layout| layout.accepts_raycast)?;
         let point = if node.legacy { point.target } else { [point.local[0], -point.local[1]] };
         let span_index = hit_link(&layout.segments, point)?.span_index;

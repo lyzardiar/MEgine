@@ -441,3 +441,98 @@ fn image_alpha_hit_snapshot_changes_with_the_next_layout() {
     assert!(f.route(point, PointerAction::Release(Left)).click.is_none());
     assert_eq!(f.counts(), [0, 0]);
 }
+
+#[test]
+fn raycast_padding_changes_only_hit_edges_and_routes_outside_clicks_to_the_parent_button() {
+    let mut f = Fixture::new(SpriteDrawMode::Simple, [50.0; 2]);
+    f.image().alpha_hit_threshold = None;
+    f.layout();
+    let original = f.frame().node(f.top).unwrap().target_rect;
+    f.image().raycast_padding = [6.0, 7.0, 8.0, 9.0];
+    f.layout();
+    for point in [[5.0, 25.0], [25.0, 44.0], [43.0, 25.0], [25.0, 8.0]] {
+        assert_eq!(f.winner(point), f.under);
+    }
+    assert_eq!(f.winner([25.0, 25.0]), f.top);
+    f.image().raycast_padding = [25.0, 0.0, 25.0, 0.0];
+    f.layout();
+    assert_eq!(f.winner([25.0, 25.0]), f.under);
+    f.image().raycast_padding = [-6.0, -7.0, -8.0, -9.0];
+    f.layout();
+    let expanded = [[-5.0, 25.0], [25.0, 56.0], [57.0, 25.0], [25.0, -8.0]];
+    for point in expanded {
+        let window = Fixture::window(point);
+        assert_eq!(f.winner(point), f.top);
+        assert!(!f.frame().window_to_local(f.top, window).unwrap().in_rect);
+        assert_eq!(f.frame().hit_test_detail_touch(&f.world, window).unwrap().entity, f.top);
+    }
+    assert_eq!(f.frame().node(f.top).unwrap().target_rect, original);
+    let draw = f.runtime.draw_commands(&f.world, |_, _, _| Some(sprite(QuadFilter::Nearest)));
+    assert_eq!(draw.iter().find(|cmd| cmd.entity == f.top).unwrap().rect, original);
+    f.image().raycast_target = false;
+    let label = f.world.spawn((ParentEntity(f.top), rect(0.0, 0.0, 50.0, 50.0),
+        UiText { raycast_target: true, raycast_padding: [-6.0, 7.0, 8.0, 9.0], ..Default::default() })).id();
+    f.layout();
+    assert_eq!(f.winner(expanded[0]), label);
+    assert_eq!(f.winner([25.0, 44.0]), f.under);
+    f.route(expanded[0], PointerAction::Press(Left));
+    f.route(expanded[0], PointerAction::Release(Left));
+    assert_eq!(f.counts(), [1, 0]);
+    f.world.entity_mut(f.top).insert(CanvasGroup { blocks_raycasts: false, ..Default::default() });
+    f.layout();
+    assert!(f.frame().hit_test(Fixture::window(expanded[0])).is_none());
+}
+
+#[test]
+fn raycast_padding_obeys_alpha_mask_and_clip_in_local_space() {
+    let mut f = Fixture::new(SpriteDrawMode::Simple, [50.0; 2]);
+    f.image().raycast_padding = [6.0, 0.0, -9.0, 0.0];
+    f.layout();
+    assert_eq!(f.probe([5.0, 25.0]).failure, Some(CanvasImageAlphaHitFailure::OutsideRect));
+    assert_eq!(f.probe([15.0, 25.0]).failure, Some(CanvasImageAlphaHitFailure::Transparent));
+    assert_eq!(f.probe([55.0, 25.0]).failure, Some(CanvasImageAlphaHitFailure::OutsideImage));
+    assert!(f.frame().hit_test(Fixture::window([55.0, 25.0])).is_none());
+    f.image().alpha_hit_threshold = None;
+    f.world.get_mut::<RectTransform>(f.top).unwrap().rotation_degrees = 30.0;
+    f.layout();
+    let projected = |local| {
+        let frame = f.frame();
+        frame.view().unwrap().viewport.target_to_window(frame.project_local(f.top, local).unwrap()).unwrap()
+    };
+    assert_eq!(f.frame().hit_test(projected([52.0, -25.0])).unwrap().entity, f.top);
+    assert!(f.frame().hit_test(projected([3.0, -25.0])).is_none_or(|hit| hit.entity != f.top));
+
+    let parent = f.world.spawn((ParentEntity(f.canvas), SiblingIndex(1), rect(20.0, 20.0, 50.0, 50.0))).id();
+    f.world.entity_mut(f.top).insert((ParentEntity(parent), rect(20.0, 0.0, 20.0, 50.0)));
+    f.image().raycast_padding = [-18.0, 0.0, 0.0, 0.0];
+    f.layout();
+    assert_eq!(f.winner([5.0, 25.0]), f.top);
+    f.world.entity_mut(parent).insert(RectMask2D { padding: [10.0, 0.0, 0.0, 0.0], ..Default::default() });
+    f.layout();
+    assert_eq!(f.winner([5.0, 25.0]), f.under);
+    f.world.entity_mut(parent).remove::<RectMask2D>();
+    f.world.entity_mut(parent).insert((UiMask { alpha_cutoff: EQUAL, ..Default::default() },
+        UiImage { sprite_path: "point".into(), raycast_target: false, ..Default::default() }));
+    f.layout();
+    assert_eq!(f.winner([5.0, 25.0]), f.top);
+    assert_eq!(f.winner([15.0, 25.0]), f.under);
+}
+
+#[test]
+fn raycast_padding_keeps_text_and_image_candidates_independent() {
+    let mut f = Fixture::new(SpriteDrawMode::Simple, [50.0; 2]);
+    f.image().raycast_padding = [0.0, 0.0, 30.0, 0.0];
+    f.world.entity_mut(f.top).insert(UiText { raycast_target: true, raycast_padding: [28.0, 0.0, -7.0, 0.0], ..Default::default() });
+    f.layout();
+    assert_eq!([5.0, 15.0, 25.0, 35.0, 55.0].map(|x| f.winner([x, 25.0])), [f.top, f.under, f.under, f.top, f.top]);
+    f.image().raycast_target = false;
+    f.world.entity_mut(f.top).insert((UiText { text: "<link=info>Info</link>".into(), font_size: 12.0, rich_text: true, ..Default::default() }, UiTextLinks::default()));
+    f.layout();
+    let r = f.frame().text_link_segments(f.top)[0].rect;
+    let point = [r.x + r.width * 0.5, r.y + r.height * 0.5];
+    assert!(f.frame().hit_test_text_link(point).is_some());
+    f.world.get_mut::<UiText>(f.top).unwrap().raycast_padding = [26.0, 0.0, 26.0, 0.0];
+    f.layout();
+    assert!(f.frame().hit_test_text_link(point).is_none());
+    assert_eq!(f.frame().hit_test(point).unwrap().entity, f.under);
+}

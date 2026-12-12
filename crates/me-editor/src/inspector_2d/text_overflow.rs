@@ -119,6 +119,7 @@ fn read_only_row(tree: &mut UiTree, body: UiNodeId) -> UiNodeId {
 pub(crate) fn tab_control(id: &str) -> bool {
     super::text_style::control(id) || matches!(id, PICK | WRAP | RAYCAST | "UiTextRichToggle" | "Fold_RectAnchors" | "Fold_UiTextExtra" | "Fold_UiTextConfigured")
         || id.starts_with("CanvasPick_UiAlign") && !id.contains("::")
+        || matches!(id, "Fold_ImageRaycastPadding" | "Fold_TextRaycastPadding")
 }
 pub(crate) fn picked(state: &EditorState) -> bool { state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(PICK) }
 pub(crate) fn keep_picker(state: &EditorState, id: &str) -> bool { picked(state) && (id == PICK || id.starts_with(OPTION)) }

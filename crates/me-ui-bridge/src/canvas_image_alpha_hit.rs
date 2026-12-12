@@ -118,7 +118,7 @@ impl CanvasFrame {
             None => Some(NoProjection),
             Some(point) if !point.in_view => Some(OutsideView),
             Some(point) if !point.in_frustum => Some(OutsideFrustum),
-            Some(point) if !point.in_rect => {
+            Some(point) if !node.image_contains(point) => {
                 probe.alpha = Some(0.0);
                 Some(OutsideRect)
             }

@@ -145,7 +145,7 @@ impl From<UiText> for TextV36 {
 }
 
 #[derive(Archive, Deserialize, Serialize)]
-struct InlineTextV37 {
+pub(super) struct InlineTextV37 {
     text: String,
     font: Option<FontAssetRef>,
     fallback_fonts: Vec<FontAssetRef>,
@@ -164,6 +164,14 @@ struct InlineTextV37 {
 impl From<InlineTextV37> for UiText {
     fn from(old: InlineTextV37) -> Self {
         let InlineTextV37 { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, rich_text, inline_sprites_enabled, inline_sprite_bindings } = old;
+        Self { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, rich_text, inline_sprites_enabled, inline_sprite_bindings, raycast_padding: [0.0; 4] }
+    }
+}
+
+#[cfg(test)]
+impl From<UiText> for InlineTextV37 {
+    fn from(text: UiText) -> Self {
+        let UiText { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, rich_text, inline_sprites_enabled, inline_sprite_bindings, .. } = text;
         Self { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, rich_text, inline_sprites_enabled, inline_sprite_bindings }
     }
 }

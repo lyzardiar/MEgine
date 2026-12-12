@@ -52,6 +52,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, body: UiN
     }
     swatch(tree, state, body, "OpenColor_UiImage", "Color", image.color);
     check(tree, body, "UiImgRaycastToggle", "Raycast Target", image.raycast_target);
+    use crate::inspector_2d::raycast_padding;
+    raycast_padding::build(tree, state, body, raycast_padding::IMAGE, image.raycast_padding);
     if app.world.get::<me_scene::UiInputField>(entity).is_some() {
         let wrap = inner_width(tree, body, width);
         canvas_binding_ui::wrapped_label(tree, body, "UiImgInputRaycastHint",

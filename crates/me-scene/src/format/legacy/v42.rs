@@ -31,7 +31,7 @@ struct EntityV42 {
     ui_canvas: Option<SerializedUiCanvas>,
     canvas_scaler: Option<CanvasScaler>,
     ui_image: Option<ImageV22>,
-    ui_text: Option<SerializedUiText>,
+    ui_text: Option<super::v33::InlineTextV37>,
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
     ui_button: Option<super::canvas_sprite_swap::ButtonV52>,
@@ -107,7 +107,7 @@ pub(in crate::format) fn decode_bin_v42(payload: &[u8]) -> Result<SceneAsset, Sc
                 rotation: row.rotation, scale: row.scale, mesh: row.mesh,
                 camera: row.camera, dir_light: row.dir_light, spot_light: None, point_light: row.point_light,
                 sprite: row.sprite.map(Into::into), rect_transform: row.rect_transform, ui_canvas: row.ui_canvas,
-                canvas_scaler: row.canvas_scaler, ui_image: row.ui_image.map(Into::into), ui_text: row.ui_text,
+                canvas_scaler: row.canvas_scaler, ui_image: row.ui_image.map(Into::into), ui_text: row.ui_text.map(Into::into),
                 ui_shadow: row.ui_shadow, ui_outline: row.ui_outline, ui_button: row.ui_button.map(Into::into),
                 rigid_body_2d: row.rigid_body_2d.map(Into::into), collider_2d: row.collider_2d.map(Into::into), tilemap_collider_2d: row.tilemap_collider_2d,
                 animation_player_2d: row.animation_player_2d, layout_group: row.layout_group, layout_element: row.layout_element,
@@ -139,7 +139,7 @@ fn text_overflow_mscene42_preserves_lod_and_authored_text() {
         levels: vec![SerializedLodLevel { min_screen_height: 0.5, members: vec![SerializedLodMemberRef::Entity(20), SerializedLodMemberRef::Missing(30)] }],
     };
     let text = UiText { text: "<link=reward>Original</link>".into(), rich_text: true, ..Default::default() };
-    let label = EntityV42 { stable_id: 10, ui_text: Some(text.clone()), lod_group: Some(lod.clone()), ..Default::default() };
+    let label = EntityV42 { stable_id: 10, ui_text: Some(text.clone().into()), lod_group: Some(lod.clone()), ..Default::default() };
     let member = EntityV42 { stable_id: 20, parent_id: Some(10), ..Default::default() };
     let scene = SceneV42 { schema_version: 42, name: "LOD archive with Canvas text".into(), physics_2d: Default::default(), physics_3d: Default::default(),
         entities: vec![label, member] };

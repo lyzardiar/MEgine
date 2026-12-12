@@ -28,7 +28,7 @@ impl From<UiImageBeforeGradient> for UiImage {
             draw_mode: image.draw_mode, color: image.color, preserve_aspect: image.preserve_aspect,
             corner_radius: image.corner_radius, clip_children: image.clip_children, raycast_target: image.raycast_target,
             fill: image.fill, alpha_hit_threshold: image.alpha_hit_threshold, render_texture_guid: image.render_texture_guid,
-            render_texture_path: image.render_texture_path, linear_gradient: None,
+            render_texture_path: image.render_texture_path, linear_gradient: None, raycast_padding: [0.0; 4],
         }
     }
 }

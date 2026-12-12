@@ -153,6 +153,9 @@ pub struct CanvasNode {
     pub(crate) target_aligned: bool,
     authored_preferred: [f32; 2],
     pub(crate) independent_raycast_target: bool,
+    text_raycast_target: bool,
+    image_hit_rect: Option<CanvasRect>,
+    text_hit_rect: Option<CanvasRect>,
     pub(crate) image_raycast_target: bool,
     scrollbar_ancestor: Option<Entity>,
     pub effective_group: me_ui::EffectiveCanvasGroup,
@@ -166,7 +169,19 @@ impl CanvasNode {
     /// Image-mask depth for this node's color and hit geometry.
     pub fn stencil_depth(&self) -> u8 { self.stencil_depth }
 
-    pub fn raycast_candidate(&self) -> bool { (self.independent_raycast_target || self.image_raycast_target) && self.effective_group.effective_blocks_raycasts }
+    pub fn raycast_candidate(&self) -> bool {
+        (self.independent_raycast_target || self.image_raycast_target || self.text_raycast_target) && self.effective_group.effective_blocks_raycasts
+    }
+
+    // Keep the original pixel-edge rule for zero padding. The inverse paint transform
+    // already accounts for canvas scaling, rotation, scroll displacement and snapping.
+    pub(crate) fn image_contains(&self, point: CanvasLocalPoint) -> bool {
+        self.image_hit_rect.map_or(point.in_rect, |rect| rect.contains(point.local.into()))
+    }
+
+    pub(crate) fn text_contains(&self, point: CanvasLocalPoint) -> bool {
+        self.text_hit_rect.map_or(point.in_rect, |rect| rect.contains(point.local.into()))
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -195,6 +210,7 @@ pub struct CanvasLocalPoint {
     pub local: [f32; 2],
     pub in_view: bool,
     pub in_frustum: bool,
+    /// Geometric RectTransform containment, independent of per-graphic raycast padding.
     pub in_rect: bool,
     pub in_clip: bool,
 }
@@ -423,7 +439,8 @@ impl CanvasFrame {
             let projection = self.roots[node.root_index].projection;
             let point = if node.legacy {
                 let pixel = if node.target_aligned { target } else { old_target? };
-                if !contains_pixel(node.target_rect, pixel) || !node.clip.is_some_and(|clip| contains_pixel(clip, pixel)) { return None; }
+                if node.image_hit_rect.is_none() && node.text_hit_rect.is_none() && !contains_pixel(node.target_rect, pixel) { return None; }
+                if !node.clip.is_some_and(|clip| contains_pixel(clip, pixel)) { return None; }
                 self.local_at(node, pixel, old_target, projection.unproject(pixel.into())?)?
             } else {
                 if !contains_pixel(projection.visible, target) { return None; }
@@ -434,11 +451,15 @@ impl CanvasFrame {
                 self.local_at(node, target, old_target, sample?)?
             };
             if self.outside_scrollbar_hit(node, point) { return None; }
-            if !(point.in_view && point.in_frustum && point.in_rect && point.in_clip) { return None; }
-            if !include(node.entity) { return None; }
-            let text_shields = self.text_blocks_control_fallback(node.entity, point);
-            (text_shields || node.independent_raycast_target || node.image_raycast_target && self.image_alpha_passes(node, point)
-                || self.raycast_text_link(node.entity, point).is_some()).then_some(CanvasHitDetail {
+            if !(point.in_view && point.in_frustum && point.in_clip) { return None; }
+            let text_inside = node.text_contains(point);
+            let image_inside = node.image_raycast_target && node.image_contains(point);
+            let control_inside = node.independent_raycast_target && point.in_rect;
+            if !(text_inside || image_inside || control_inside) || !include(node.entity) { return None; }
+            let text_shields = text_inside && self.text_blocks_control_fallback(node.entity, point);
+            (text_shields || control_inside || text_inside && node.text_raycast_target
+                || image_inside && self.image_alpha_passes(node, point)
+                || text_inside && self.raycast_text_link(node.entity, point).is_some()).then_some(CanvasHitDetail {
                 entity: node.entity, canvas: node.canvas, button: node.button.filter(|_| !text_shields), input: node.input.filter(|_| !text_shields),
                 interactable: !text_shields && node.effective_group.effective_interactable && node.receiver_interactable == Some(true) && node.receiver_accepts_pointer, point,
             })

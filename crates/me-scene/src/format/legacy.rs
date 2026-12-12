@@ -142,6 +142,7 @@ pub(super) use v62::decode_bin_v62;
 mod v63;
 pub(super) use v63::decode_bin_v63;
 mod ui_image_before_gradient;
+mod image_v82;
 use ui_image_before_gradient::UiImageBeforeGradient;
 mod v64;
 pub(super) use v64::decode_bin_v64;
@@ -153,7 +154,7 @@ mod particle_v72;
 mod v72;
 pub(super) use v72::decode_bin_v72;
 mod v73;
-pub(super) use v73::{decode_bin_v73, decode_bin_v74, decode_bin_v75, decode_bin_v76, decode_bin_v77, decode_bin_v78, decode_bin_v79, decode_bin_v80, decode_bin_v81};
+pub(super) use v73::{decode_bin_v73, decode_bin_v74, decode_bin_v75, decode_bin_v76, decode_bin_v77, decode_bin_v78, decode_bin_v79, decode_bin_v80, decode_bin_v81, decode_bin_v82};
 #[cfg(test)]
 pub(super) use v73::encode_particle_limit_legacy_fixture;
 #[cfg(test)]

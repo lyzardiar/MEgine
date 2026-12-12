@@ -21,6 +21,7 @@ pub(crate) mod text_overflow;
 pub(crate) mod text_style;
 pub(crate) mod adaptive;
 pub(crate) mod canvas_form;
+pub(crate) mod raycast_padding;
 pub(crate) mod sprite_browser;
 #[path = "inspector_sprite_shape_2d.rs"] pub(crate) mod inspector_sprite_shape_2d;
 
@@ -172,6 +173,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         let row = crate::insp_widgets::property_rows(tree, body, "UiTextRaycastToggle_Row", "Raycast Target", 20.0, 4.0).1;
         let check = crate::insp_widgets::checkbox_box(tree, text_overflow::RAYCAST, value.raycast_target);
         tree.add_child(row, check);
+        raycast_padding::build(tree, state, body, raycast_padding::TEXT, value.raycast_padding);
         if role.is_none() { checkbox_row(tree, body, "UiTextRichToggle", "Rich Text", value.rich_text); }
         let configured = value.inline_sprites_enabled || !value.inline_sprite_bindings.is_empty() || !value.fallback_fonts.is_empty()
             || world.get::<me_scene::LocalizedTextBinding>(entity).is_some_and(|binding| binding.enabled)
@@ -579,7 +581,8 @@ pub(crate) fn field_in_row_with_prefix(tree: &mut UiTree, state: &EditorState, r
     let style = if state.script_ui.flashing(&id) { UiStyle { border_color: pk::ERR, ..style } } else { style };
     tree.set_style(button, style);
     let node = if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(field) {
-        let invalid = (field == "RectRotZ" || field.starts_with("Layout")) && !crate::canvas_layout_actions::valid_number(field, &state.numeric_draft)
+        let invalid = raycast_padding::invalid(field, &state.numeric_draft)
+            || (field == "RectRotZ" || field.starts_with("Layout")) && !crate::canvas_layout_actions::valid_number(field, &state.numeric_draft)
             || PIXEL_CAMERA_FIELDS.contains(&field) && pixel_camera_value(&state.numeric_draft).is_none()
             || text_style::spacing_field(field) && text_style::spacing(&state.numeric_draft).is_none()
             || field == "OrderInLayer" && shared_order_invalid(state);

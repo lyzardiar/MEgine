@@ -28,7 +28,7 @@ struct EntityV53 {
     /// Standalone scaler. Scalers on Canvas roots are stored in `ui_canvas`.
     canvas_scaler: Option<CanvasScaler>,
     ui_image: Option<super::UiImageBeforeRenderTexture>,
-    ui_text: Option<SerializedUiText>,
+    ui_text: Option<super::v33::InlineTextV37>,
     ui_shadow: Option<UiShadow>,
     ui_outline: Option<UiOutline>,
     ui_button: Option<ButtonV52>,
@@ -131,7 +131,7 @@ impl From<EntityV53> for EntityRecord {
             ui_canvas: row.ui_canvas,
             canvas_scaler: row.canvas_scaler,
             ui_image: row.ui_image.map(Into::into),
-            ui_text: row.ui_text,
+            ui_text: row.ui_text.map(Into::into),
             ui_shadow: row.ui_shadow,
             ui_outline: row.ui_outline,
             ui_button: row.ui_button.map(Into::into),
