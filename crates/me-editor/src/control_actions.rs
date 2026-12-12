@@ -332,6 +332,7 @@ pub fn handle_unity_command(
         "Layout_Tall" => state.apply_layout(EditorLayout::Tall),
         "Layout_Wide" => state.apply_layout(EditorLayout::Wide),
         "SaveCustomLayoutBtn" => state.save_custom_layout(),
+        "LoadCustomLayoutBtn" => state.restore_custom_layout(app),
 
         // File & Project Asset actions
         "OpenSceneBtn" | "OpenRecentBtn" => crate::scene_document::open_recent::show(state, app, name == "OpenRecentBtn"),

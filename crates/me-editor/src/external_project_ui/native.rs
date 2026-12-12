@@ -22,6 +22,7 @@ pub(super) fn prepare(state: &mut EditorState, root: &Path, headless: bool) -> O
         let mut app = crate::build_editor_app(headless);
         crate::preview_lighting::restore(&mut next, &mut app);
         if let Err(error) = next.mixer.sync(&mut app) { next.log("WARN", error); }
+        next.sync_game_layout(&mut app);
         let mut scene_path = startup.scene;
         if headless && let Some(scene) = scene_path.take() {
             next.open_scene_document(&scene, &mut app)

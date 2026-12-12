@@ -69,6 +69,7 @@ pub(crate) fn run_headless(mut state: crate::state::EditorState, scene: Option<P
     let mut app = crate::build_editor_app(true);
     crate::preview_lighting::restore(&mut state, &mut app);
     if let Err(error) = state.mixer.sync(&mut app) { state.log("WARN", error); }
+    state.sync_game_layout(&mut app);
     if let Some(path) = scene && let Err(err) = state.open_scene_document(&path, &mut app) {
         let err = ProjectError::at("SceneCorruptOrUnsupported", &path, err);
         if let Err(report_error) = reporter.failed(&err) { eprintln!("{report_error}"); }

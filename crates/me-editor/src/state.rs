@@ -4,6 +4,7 @@
 //! - Dual-mode interactive 3D Mesh / Material Preview orbit state & live `MeshMetadata` snapshot.
 
 mod agent;
+mod game_layout;
 pub(crate) mod layout_file;
 pub(crate) mod snap_step;
 
@@ -449,12 +450,9 @@ impl EditorState {
         let console_clears = crate::console_panel::auto_clear::Preferences::load(&root);
         let project_bookmarks = crate::project_panel::favorites::Bookmarks::load(&root);
         let (project_two_column, project_zoom) = crate::project_panel::split::load_view(&root);
-        let saved_dock = layout_file::read(&root, "Library/EditorLayouts/custom.ron", 1024 * 1024)
-            .ok()
-            .and_then(|s| ron::from_str::<DockWorkspace>(&s).ok());
-        let (dock, layout) = match saved_dock {
-            Some(ws) => (ws, EditorLayout::Custom),
-            None => (DockWorkspace::default_editor_layout(), EditorLayout::Default),
+        let (dock, layout, game) = match game_layout::load(&root) {
+            Ok(saved) => (saved.dock, EditorLayout::Custom, saved.game),
+            Err(_) => (DockWorkspace::default_editor_layout(), EditorLayout::Default, None),
         };
         let mut s = Self {
             external_projects: Default::default(),
@@ -783,6 +781,7 @@ impl EditorState {
             render_cpu_ms: 0.0,
             fps_ewma: 0.0,
         };
+        if let Some(game) = game { game.install(&mut s); }
         let root_dir = s.assets_root.clone();
         s.expanded_dirs.insert(root_dir.clone());
         let scenes_sub = root_dir.join("scenes");
@@ -818,19 +817,6 @@ impl EditorState {
             EditorLayout::Wide => DockWorkspace::unity_wide_layout(),
         };
         self.log("INFO", format!("Switched Unity layout -> {}", layout.label()));
-    }
-
-    pub fn save_custom_layout(&mut self) {
-        match ron::ser::to_string_pretty(&self.dock, ron::ser::PrettyConfig::default()) {
-            Ok(txt) => match layout_file::write(&self.project_root, "Library/EditorLayouts/custom.ron", &txt) {
-                Ok(()) => {
-                    self.layout = EditorLayout::Custom;
-                    self.log("INFO", "Saved custom Dock layout -> Library/EditorLayouts/custom.ron");
-                }
-                Err(e) => self.log("ERR", format!("Save layout failed: {e}")),
-            },
-            Err(e) => self.log("ERR", format!("Serialize layout failed: {e}")),
-        }
     }
 
     pub fn open_dock_panel(&mut self, id: &str, title: &str, siblings: &[&str]) {

@@ -423,6 +423,7 @@ pub(crate) fn poll_window(runner: &mut crate::NativeEditorRunner) {
         next.app.world.insert_resource(crate::game_input::GameViewportMetrics {
             texture_limit: gpu.device.limits().max_texture_dimension_2d, dpi_scale: window.scale_factor() as f32,
         });
+        next.state.sync_game_layout(&mut next.app);
         next.state.game_window_focus(&mut next.app, window.has_focus());
     }
     runner.editor_state = next.state;

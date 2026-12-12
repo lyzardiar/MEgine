@@ -176,7 +176,7 @@ impl CompKind {
 }
 
 /// Unity Game View aspect ratio presets.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, me_ecs::Resource)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize, me_ecs::Resource)]
 pub enum GameAspect {
     #[default]
     Free,

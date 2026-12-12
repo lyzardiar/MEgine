@@ -79,6 +79,14 @@ pub(crate) struct Draft {
 }
 
 impl Draft {
+    pub(crate) fn last_custom(&self) -> Option<[u32; 2]> { self.last_custom }
+
+    pub(crate) fn from_saved_custom(last_custom: Option<[u32; 2]>) -> Self { Self { last_custom, ..Self::default() } }
+
+    pub(crate) fn filter_saved_custom(&mut self, texture_limit: u32) {
+        self.last_custom = self.last_custom.filter(|size| validate(*size, texture_limit).is_ok());
+    }
+
     fn focus(&mut self, field: usize) {
         self.field = field;
         self.edit.select_all(&self.fields[field]);

@@ -1,0 +1,156 @@
+use super::*;
+use crate::{controls::EditorInputController, controls_ctx::{find_named_rect, hover_name}, game_input::GameViewportMetrics, state::OpenMenu};
+use me_audio::{AudioBus, AudioEngine};
+use me_ui::{DockTab, UiRect, UiStyle, UiTree, WidgetKind};
+use tempfile::tempdir;
+use winit::event::{ElementState, MouseButton};
+
+fn editor(root: &Path) -> EditorState {
+    let assets = root.join("assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    EditorState::for_project(root.to_owned(), assets)
+}
+
+fn run_command(id: &str, state: &mut EditorState, app: &mut App) {
+    assert!(crate::control_actions::handle_unity_command(id, state, app, None), "{id}");
+}
+
+fn click(input: &mut EditorInputController, app: &mut App, state: &mut EditorState, tree: &UiTree, name: &str) {
+    let rect = find_named_rect(tree, name).unwrap();
+    let [x, y] = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
+    assert_eq!(hover_name(tree, x, y), name);
+    input.handle_cursor_moved(x, y, Some(tree), state, app);
+    input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, tree, state, app, None);
+    input.handle_mouse_button(MouseButton::Left, ElementState::Released, tree, state, app, None);
+}
+
+fn layout_menu(state: &EditorState, app: &mut App) -> UiTree {
+    let mut tree = UiTree::new();
+    let root = tree.spawn("LayoutFixture", WidgetKind::Panel, UiStyle { width: Some(640.0), height: Some(420.0), ..Default::default() });
+    let anchor = crate::kit::text_btn(&mut tree, state, "LayoutMenuBtn", None, "Layout", true, 22.0, true, false, crate::theme_ext::pk::TEXT);
+    tree.add_child(root, anchor);
+    tree.set_root(root);
+    tree.compute_layout(640.0, 420.0);
+    crate::menus::attach_active_popover(&mut tree, root, app, state, 640.0, 420.0);
+    tree.compute_layout(640.0, 420.0);
+    tree
+}
+
+fn audio_muted(app: &App) -> bool { app.world.get_non_send::<AudioEngine>().unwrap().editor_mute() }
+
+#[test]
+fn custom_layout_game_preview_roundtrip_menu_updates_render_and_audio() {
+    let project = tempdir().unwrap();
+    let other = tempdir().unwrap();
+    let mut state = editor(project.path());
+    let mut app = crate::build_editor_app(true);
+    let size = [901, 577];
+    state.apply_layout(EditorLayout::TwoByThree);
+    state.game_aspect = GameAspect::Fixed(size);
+    state.game_resolution = resolution::Draft::from_saved_custom(Some(size));
+    for id in ["GameStatsBtn", "GameGizmosBtn", "GameMuteBtn", "GameMaxOnPlayBtn"] {
+        run_command(id, &mut state, &mut app);
+    }
+    let mode = ron::to_string(&state.dock).unwrap();
+    state.pre_play_maximized = Some(None);
+    state.dock.maximized = Some(DockTab::new("game_view", "Game", true));
+    run_command("SaveCustomLayoutBtn", &mut state, &mut app);
+    let disk = std::fs::read(project.path().join(FILE)).unwrap();
+
+    let mut fresh = editor(project.path());
+    let mut reopened = crate::build_editor_app(true);
+    fresh.sync_game_layout(&mut reopened);
+    assert_eq!(fresh.layout, EditorLayout::Custom);
+    assert_eq!(ron::to_string(&fresh.dock).unwrap(), mode);
+    assert!(!fresh.is_playing && fresh.selected.is_none());
+    assert_eq!(fresh.game_aspect, GameAspect::Fixed(size));
+    assert_eq!(fresh.game_resolution.last_custom(), Some(size));
+    assert!(fresh.game_show_stats && fresh.game_show_gizmos && fresh.game_mute_audio && fresh.game_maximize_on_play);
+    assert!(audio_muted(&reopened));
+    assert_eq!(reopened.world.get_non_send::<AudioEngine>().unwrap().bus_telemetry(AudioBus::Master).effective_gain, 0.0);
+
+    fresh.apply_layout(EditorLayout::Tall);
+    assert_eq!(fresh.game_aspect, GameAspect::Fixed(size));
+    run_command("Aspect_Free", &mut fresh, &mut reopened);
+    run_command("GameMuteBtn", &mut fresh, &mut reopened);
+    assert!(!audio_muted(&reopened));
+    let mut input = EditorInputController::default();
+    let tree = layout_menu(&fresh, &mut reopened);
+    click(&mut input, &mut reopened, &mut fresh, &tree, "LayoutMenuBtn");
+    assert_eq!(fresh.open_menu, OpenMenu::Layout);
+    let tree = layout_menu(&fresh, &mut reopened);
+    click(&mut input, &mut reopened, &mut fresh, &tree, "LoadCustomLayoutBtn");
+    assert_eq!(fresh.layout, EditorLayout::Custom);
+    assert_eq!(reopened.world.get_resource::<GameAspect>(), Some(&GameAspect::Fixed(size)));
+    assert!(audio_muted(&reopened) && fresh.game_mute_audio);
+    fresh.sync_game_slot(&mut reopened, UiRect { width: 450.0, height: 290.0, ..Default::default() });
+    assert_eq!(reopened.world.resource::<me_ui_bridge::CanvasRuntime>().frame().view().unwrap().viewport.target_size, size);
+    assert_eq!(std::fs::read(project.path().join(FILE)).unwrap(), disk);
+
+    let other_state = editor(other.path());
+    assert_eq!(other_state.layout, EditorLayout::Default);
+    assert_eq!(other_state.game_aspect, GameAspect::Free);
+    assert!(!other_state.game_mute_audio && !other.path().join(FILE).exists());
+}
+
+#[test]
+fn custom_layout_game_preview_reads_old_dock_and_recovers_corrupt_preferences() {
+    let project = tempdir().unwrap();
+    let root = project.path();
+    let original = DockWorkspace::unity_wide_layout();
+    let old_ron = ron::to_string(&original).unwrap();
+    layout_file::write(root, FILE, &old_ron).unwrap();
+    let mut state = editor(root);
+    let mut app = crate::build_editor_shell_app(true);
+    assert_eq!(state.layout, EditorLayout::Custom);
+    assert_eq!(ron::to_string(&state.dock).unwrap(), old_ron);
+    assert_eq!(state.game_aspect, GameAspect::Free);
+    run_command("Aspect_16x10", &mut state, &mut app);
+    state.apply_layout(EditorLayout::Tall);
+    run_command("LoadCustomLayoutBtn", &mut state, &mut app);
+    assert_eq!(state.game_aspect, GameAspect::Ratio16x10);
+    assert_eq!(ron::to_string(&state.dock).unwrap(), old_ron);
+
+    layout_file::write(root, FILE, "(bad RON").unwrap();
+    state.apply_layout(EditorLayout::Tall);
+    run_command("LoadCustomLayoutBtn", &mut state, &mut app);
+    assert_eq!(state.layout, EditorLayout::Tall);
+    assert_eq!(state.game_aspect, GameAspect::Ratio16x10);
+    let fallback = editor(root);
+    assert_eq!(fallback.layout, EditorLayout::Default);
+    assert_eq!(fallback.game_aspect, GameAspect::Free);
+
+    let wrong_size = CustomLayout { version: VERSION, dock: original, game: Some(GamePreview {
+        aspect: GameAspect::Fixed([0, 9000]), last_custom: Some([491, 373]), stats: true, ..Default::default()
+    }) };
+    layout_file::write(root, FILE, &ron::to_string(&wrong_size).unwrap()).unwrap();
+    let restored = editor(root);
+    assert_eq!(restored.layout, EditorLayout::Custom);
+    assert_eq!(restored.game_aspect, GameAspect::Free);
+    assert_eq!(restored.game_resolution.last_custom(), Some([491, 373]));
+    assert!(restored.game_show_stats);
+}
+
+#[test]
+fn custom_layout_game_preview_keeps_the_custom_size_and_honors_device_limits() {
+    let project = tempdir().unwrap();
+    let mut state = editor(project.path());
+    let mut app = crate::build_editor_shell_app(true);
+    let size = [1400, 700];
+    state.game_aspect = GameAspect::Ratio4x3;
+    state.game_resolution = resolution::Draft::from_saved_custom(Some(size));
+    state.save_custom_layout();
+    let mut reopened = editor(project.path());
+    assert_eq!(reopened.game_aspect, GameAspect::Ratio4x3);
+    assert_eq!(reopened.game_resolution.last_custom(), Some(size));
+
+    reopened.game_aspect = GameAspect::Fixed(size);
+    reopened.save_custom_layout();
+    let mut limited = editor(project.path());
+    app.world.insert_resource(GameViewportMetrics { texture_limit: 1024, dpi_scale: 1.0 });
+    limited.sync_game_layout(&mut app);
+    assert_eq!(limited.game_aspect, GameAspect::Free);
+    assert_eq!(limited.game_resolution.last_custom(), None);
+    assert_eq!(app.world.get_resource::<GameAspect>(), Some(&GameAspect::Free));
+    assert_eq!(editor(project.path()).game_aspect, GameAspect::Fixed(size));
+}

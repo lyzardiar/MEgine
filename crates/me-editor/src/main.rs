@@ -407,6 +407,7 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         self.app.world.insert_resource(game_input::GameViewportMetrics {
             texture_limit: gpu.device.limits().max_texture_dimension_2d, dpi_scale: window.scale_factor() as f32,
         });
+        self.editor_state.sync_game_layout(&mut self.app);
         let caps = surface.get_capabilities(&gpu.adapter);
         let format = caps.formats.iter().copied().find(|f| f.is_srgb()).unwrap_or(caps.formats[0]);
         let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
@@ -997,6 +998,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
     let mut app = build_editor_app(false);
     preview_lighting::restore(&mut state, &mut app);
     if let Err(error) = state.mixer.sync(&mut app) { state.log("WARN", error); }
+    state.sync_game_layout(&mut app);
     let mut runner = NativeEditorRunner {
         #[cfg(windows)]
         screen_reader: None,
