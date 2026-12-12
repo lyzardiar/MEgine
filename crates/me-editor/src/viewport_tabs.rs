@@ -51,6 +51,7 @@ pub fn build_scene_pane(
     let preview_h = crate::particle_preview::ui::reserved_height(state, w, available);
     let vp_h = (available - preview_h).max(1.0);
     let scene = app.world.resource::<ExtractedScene>();
+    let show_overdraw = !state.scene_is_2d && scene.debug_mode == DebugViewMode::Overdraw;
     let runtime = tile_anim::runtime_clock(app);
     if tools_h > 0.0 {
         let rail = tree.spawn("SceneToolRail", WidgetKind::Panel, UiStyle {
@@ -79,7 +80,7 @@ pub fn build_scene_pane(
     if tools_h == 0.0 { build_scene_tools(tree, vp, app.world.resource::<ExtractedScene>(), state, w, runtime); }
     if !state.scene_is_2d { build_orientation_gizmo(tree, vp, state, w, if tools_h > 0.0 { 10.0 } else { 50.0 }); }
     crate::controls::scene_2d_gizmo_input::draw_scene_drop_hint(tree, vp, state, [w, vp_h]);
-    if !state.scene_is_2d && scene.debug_mode == DebugViewMode::Overdraw {
+    if show_overdraw {
         overdraw_legend::build(tree, vp, w, vp_h);
     }
     tree.add_child(wrap, vp);
