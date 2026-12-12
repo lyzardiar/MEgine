@@ -10,7 +10,7 @@ use crate::state::{
 use me_anim::AnimatorController;
 use me_app::App;
 use me_ecs::LocalTransform;
-use me_render::{DebugViewMode, SceneRenderer};
+use me_render::SceneRenderer;
 use me_scene::{SceneName, SceneOp, SceneStatic, SceneTag, TransactionBatch, transaction::CanvasComponentEdit};
 
 pub(crate) mod components;
