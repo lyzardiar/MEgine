@@ -1,7 +1,7 @@
 //! CG-01–07 and CG-11 through the native Inspector, transactions and Scene overlay.
 
 use super::{MAIN, WIDE, Verification, VerifyResult, capture, open, runtime, slot};
-use crate::{controls_ctx::{find_named_rect, hover_name}, headless_canvas::auto_layout::{key, redo, undo}, state::{EditorLayout, FocusPanel, FocusedInput}, theme_ext::pk};
+use crate::{controls_ctx::{find_named_rect, hover_name}, headless_canvas::auto_layout::{key, redo, undo}, state::{EditorLayout, FocusPanel, FocusedInput, OpenMenu}, theme_ext::pk};
 use me_ecs::{Entity, LocalTransform};
 use me_scene::{CanvasGroup, RectTransform, SceneName, TransactionLog, capture_scene_document, load_scene_ron, save_scene_ron, scene_record_id};
 use me_ui::{DockNode, DockTab, SplitAxis, UiNode, UiRect, UiTree, WidgetKind};
@@ -54,6 +54,10 @@ fn mount(editor: &mut Verification) {
     editor.click_position(center(disabled.computed_rect));
     assert_eq!(history(editor), before + 1, "CG-01 disabled item changed history");
     key(editor, KeyCode::Escape, ModifiersState::empty());
+    assert_eq!(editor.state.open_menu, OpenMenu::AddComponent, "CG-01 Escape returns to the component search");
+    assert!(editor.state.submenu_id.is_none(), "CG-01 UI submenu is still open");
+    key(editor, KeyCode::Escape, ModifiersState::empty());
+    assert_eq!(editor.state.open_menu, OpenMenu::None, "CG-01 Escape closes component search before scene undo");
     undo(editor);
     assert!(editor.app.world.get::<CanvasGroup>(entity).is_none() && editor.app.world.get::<RectTransform>(entity).is_none());
     assert_eq!(history(editor), before);
