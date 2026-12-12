@@ -112,6 +112,31 @@ fn tangent_unit(edge: vec2<f32>, fallback: vec2<f32>) -> vec2<f32> {
     return fallback;
 }
 
+struct ParticleVertex {
+    @location(0) origin: vec4<f32>,
+    @location(1) axes: vec4<f32>,
+    @location(3) tint: vec4<f32>,
+    @location(4) uv: vec4<f32>,
+    @location(8) uv_clamp: vec4<f32>,
+    @location(7) material: vec4<u32>,
+};
+
+@vertex
+fn vs_particle(@builtin(vertex_index) vid: u32, particle: ParticleVertex) -> VsOut {
+    let points = array(0u, 1u, 2u, 2u, 1u, 3u);
+    let i = points[vid];
+    let corner = vec2<f32>(f32(i & 1u), f32(i >> 1u));
+    let xy = particle.origin.xy + particle.axes.xy * corner.x + particle.axes.zw * corner.y;
+    let world = vec4<f32>(xy, particle.origin.z, 1.0);
+    let material = particle.material;
+    let unclip = vec4<f32>(-3.402823466e38, -3.402823466e38, 3.402823466e38, 3.402823466e38);
+    let texel = vec3<f32>(bitcast<f32>(material.z), bitcast<f32>(material.w), 0.0);
+    let quad = QuadMaterial(particle.tint, particle.uv, unclip, texel, vec3<u32>(material.x & 0xffu, material.x >> 8u, material.y), particle.uv_clamp, vec4<f32>(0.0), vec4<f32>(0.0), vec4<u32>(0u));
+    var out = quad_output(u.view_proj * world, corner, quad, vec4<f32>(1.0, 0.0, 0.0, 1.0));
+    out.color = vec4<f32>(particle.tint.rgb, clamp(particle.tint.a, 0.0, 1.0));
+    return out;
+}
+
 @vertex
 fn vs_main(@builtin(vertex_index) vid: u32, geometry: QuadGeometry, quad: QuadMaterial) -> VsOut {
     let corner = vec2<f32>(f32(vid & 1u), f32(vid >> 1u));

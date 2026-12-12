@@ -69,9 +69,26 @@ pub struct OrderedDrawInfo {
     pub stencil: Option<crate::CanvasStencilState>,
 }
 
+/// An actual six-vertex draw_indirect command. Its visible count remains GPU-resident.
+pub struct OrderedParticleDrawInfo {
+    pub indirect_offset: u64,
+    pub first_instance: u32,
+    pub capacity: u32,
+    pub texture_page: usize,
+    pub blend: crate::QuadBlend,
+    pub source: Option<OrderedQuadSource>,
+    pub cpu_encode_us: f64,
+}
+
 pub trait OrderedDrawObserver {
     fn captures_draw_events(&self) -> bool { true }
     fn draw(&mut self, draw: OrderedDrawInfo) -> bool;
+
+    fn draw_particle_indirect(&mut self, draw: OrderedParticleDrawInfo) -> bool {
+        let first = draw.first_instance;
+        self.draw(OrderedDrawInfo { vertices: 0..6, instances: first..first, texture_page: draw.texture_page, normal_texture_page: None, stencil: None,
+            quads_by_kind: [0; 4], sources: Vec::new(), cpu_encode_us: draw.cpu_encode_us })
+    }
 }
 
 #[cfg(test)]

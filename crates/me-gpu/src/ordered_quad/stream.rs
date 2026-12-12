@@ -78,6 +78,8 @@ impl OrderedQuadRenderer {
         for draw in frame.draws {
             if let OrderedQuadDraw::Cached(buffer) = draw {
                 assert!(buffer.is_empty() || buffer.is_compatible(textures), "cached quads require upload for this texture table or normal format revision");
+            } else if let OrderedQuadDraw::Particle(particle) = draw {
+                assert!(Arc::ptr_eq(particle.table, &textures.identity), "particle quads belong to a different texture table");
             }
         }
         let (label, writes, mut observer) = trace_parts(trace);
@@ -110,6 +112,12 @@ impl OrderedQuadRenderer {
             } else if let OrderedQuadDraw::Cached(buffer) = draw {
                 pass.set_pipeline(&self.pipeline);
                 if buffer.buffers.iter().any(|instances| instances.draw(gpu, textures, &mut pass, &mut stats, normals, &mut observer)) { break; }
+            } else if let OrderedQuadDraw::Particle(particle) = draw {
+                let index = usize::from(particle.blend == QuadBlend::Additive);
+                let pipeline = self.particle_pipelines[index].get_or_init(|| create_pipeline(gpu, &self.shader, &self.layout, self.format, Geometry::Particle, particle.blend, None, false));
+                pass.set_pipeline(pipeline);
+                normals.bind(gpu, textures, &mut pass, None);
+                if draw_particle(gpu, textures, &mut pass, &mut stats, particle, &mut observer) { break; }
             } else if let OrderedQuadDraw::Primitives { primitives, light_slice } = draw
                 && self.draw_primitives(gpu, textures, &mut pass, &mut stats, &shared, primitives, light_slice, false, &mut observer)
             {
@@ -121,6 +129,23 @@ impl OrderedQuadRenderer {
     }
 }
 
+fn draw_particle(gpu: &GpuDevice, textures: &mut BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, stats: &mut OrderedQuadStats,
+    particle: crate::particle_compute::OrderedParticleIndirect<'_>, observer: &mut Option<&mut dyn OrderedDrawObserver>,
+) -> bool {
+    pass.set_vertex_buffer(0, particle.instances.slice(particle.instance_buffer_range()));
+    pass.set_bind_group(1, textures.page_bind_group(gpu, particle.page), &[]);
+    let started = observer.as_ref().map(|_| crate::time::Instant::now());
+    pass.draw_indirect(particle.args, particle.offset);
+    stats.batches += 1;
+    observer.as_deref_mut().is_some_and(|observer| observer.draw_particle_indirect(crate::OrderedParticleDrawInfo {
+        indirect_offset: particle.offset, first_instance: particle.first_instance, capacity: particle.capacity,
+        texture_page: particle.page, blend: particle.blend, source: particle.source,
+        cpu_encode_us: started.unwrap().elapsed().as_secs_f64() * 1_000_000.0,
+    }))
+}
+
+enum Geometry { Quad, Projected, Particle }
+
 pub(super) fn create_ordered_pipeline(gpu: &GpuDevice, shader: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, format: wgpu::TextureFormat, projected: bool, blend: QuadBlend) -> wgpu::RenderPipeline {
     create_ordered_pipeline_with_stencil(gpu, shader, layout, format, projected, blend, None, false)
 }
@@ -129,6 +154,17 @@ pub(super) fn create_ordered_pipeline(gpu: &GpuDevice, shader: &wgpu::ShaderModu
 pub(super) fn create_ordered_pipeline_with_stencil(gpu: &GpuDevice, shader: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, format: wgpu::TextureFormat,
     projected: bool, blend: QuadBlend, stencil: Option<super::CanvasStencilState>, soft: bool,
 ) -> wgpu::RenderPipeline {
+    let geometry = if projected { Geometry::Projected } else { Geometry::Quad };
+    create_pipeline(gpu, shader, layout, format, geometry, blend, stencil, soft)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn create_pipeline(gpu: &GpuDevice, shader: &wgpu::ShaderModule, layout: &wgpu::PipelineLayout, format: wgpu::TextureFormat,
+    geometry: Geometry, blend: QuadBlend, stencil: Option<super::CanvasStencilState>, soft: bool,
+) -> wgpu::RenderPipeline {
+    const PARTICLE_ATTRS: [wgpu::VertexAttribute; 6] = wgpu::vertex_attr_array![
+        0 => Float32x4, 1 => Float32x4, 3 => Float32x4, 4 => Float32x4, 8 => Float32x4, 7 => Uint32x4
+    ];
     const ATTRS: [wgpu::VertexAttribute; 12] = wgpu::vertex_attr_array![
         0 => Float32x3, 1 => Float32x3, 2 => Float32x3, 3 => Float32x4,
         4 => Float32x4, 5 => Float32x4, 6 => Float32x3, 7 => Uint32x3, 8 => Float32x4,
@@ -148,7 +184,11 @@ pub(super) fn create_ordered_pipeline_with_stencil(gpu: &GpuDevice, shader: &wgp
         }
         attrs
     };
-    let (entry_point, array_stride, attributes, primitive) = if soft {
+    let projected = matches!(geometry, Geometry::Projected);
+    let particle = matches!(geometry, Geometry::Particle);
+    let (entry_point, array_stride, attributes, primitive) = if particle {
+        ("vs_particle", 96, PARTICLE_ATTRS.as_slice(), wgpu::PrimitiveState::default())
+    } else if soft {
         ("vs_projected_soft", std::mem::size_of::<super::soft_clip::SoftTriangle>() as u64, SOFT_ATTRS.as_slice(), wgpu::PrimitiveState::default())
     } else if projected {
         ("vs_projected", std::mem::size_of::<ProjectedTriangleInstance>() as u64, PROJECTED_ATTRS.as_slice(), wgpu::PrimitiveState::default())
@@ -156,9 +196,10 @@ pub(super) fn create_ordered_pipeline_with_stencil(gpu: &GpuDevice, shader: &wgp
         ("vs_main", std::mem::size_of::<QuadInstance>() as u64, ATTRS.as_slice(), quad_primitive())
     };
     let (label, blend) = match blend {
+        QuadBlend::Alpha if particle => ("me-gpu-ordered-particle-pipeline", wgpu::BlendState::ALPHA_BLENDING),
         QuadBlend::Alpha if projected => ("me-gpu-ordered-projected-pipeline", wgpu::BlendState::ALPHA_BLENDING),
         QuadBlend::Alpha => ("me-gpu-ordered-quad-pipeline", wgpu::BlendState::ALPHA_BLENDING),
-        QuadBlend::Additive => ("me-gpu-ordered-additive-pipeline", wgpu::BlendState {
+        QuadBlend::Additive => (if particle { "me-gpu-ordered-particle-additive-pipeline" } else { "me-gpu-ordered-additive-pipeline" }, wgpu::BlendState {
             color: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::SrcAlpha, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
             alpha: wgpu::BlendComponent { src_factor: wgpu::BlendFactor::Zero, dst_factor: wgpu::BlendFactor::One, operation: wgpu::BlendOperation::Add },
         }),
