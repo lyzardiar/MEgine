@@ -290,7 +290,10 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     if let Some(m) = arg_value(args, "--modal") {
         editor_state.active_modal = match m {
             "settings" => state::ActiveModal::ProjectSettings,
-            "build" => state::ActiveModal::BuildSettings,
+            "build" => {
+                crate::build_scenes::open(&mut editor_state, state::ActiveModal::BuildSettings);
+                state::ActiveModal::BuildSettings
+            }
             "undo" => {
                 editor_state.spawn_gameobject("capsule", None, &mut app);
                 editor_state.edit_selected_transform(&mut app, |t| t.translation[1] += 0.5, "move_capsule_up");

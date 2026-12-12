@@ -5,6 +5,8 @@ use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::{fs, path::Path};
 use winit::keyboard::KeyCode;
 
+const PAGE_ROWS: usize = 3;
+
 #[derive(Default)]
 pub(crate) struct Draft {
     source: Vec<u8>,
@@ -89,12 +91,39 @@ impl Draft {
         self.selected = self.selected.min(self.rows.len().saturating_sub(1));
         self.picker = None;
     }
+
+    fn page(&mut self, forward: bool) {
+        let start = self.selected / PAGE_ROWS * PAGE_ROWS;
+        self.selected = if forward { start.saturating_add(PAGE_ROWS) } else { start.saturating_sub(PAGE_ROWS) };
+        self.focused = true;
+        self.normalize();
+    }
+
+    pub(crate) fn blocked(&self) -> Option<&str> {
+        if self.source.is_empty() { return Some("Open a valid MEngine project to enable building."); }
+        if self.rows.is_empty() { return Some("Save a scene and add it to the build list."); }
+        if self.first().is_none() { return Some("Enable at least one startup scene."); }
+        if let Some(issue) = self.rows.iter().filter(|s| s.enabled).find_map(|s| self.issue(s)) {
+            return Some(if issue == "SceneFileMissing" { "Relink or disable the missing scene." }
+                else { "Repair or disable the unreadable scene." });
+        }
+        (self.rows != self.original).then_some("Save the modified scene list before building.")
+    }
 }
 
 pub(crate) fn open(state: &mut EditorState, modal: ActiveModal) {
     state.active_modal = modal;
     if state.build_scenes.rows == state.build_scenes.original {
-        state.build_scenes = Draft::load(&state.project_root).unwrap_or_else(|notice| Draft { notice, ..Default::default() });
+        state.build_scenes = match Draft::load(&state.project_root) {
+            Ok(draft) => draft,
+            Err(error) => {
+                let missing = !state.project_root.join(me_project::PROJECT_FILE).is_file();
+                let notice = if missing { "This folder has no meproject.ron. Open a project to choose its scenes." }
+                    else { "Could not read the project scene list. Check meproject.ron and the Console." };
+                state.log("WARN", format!("{notice} {error}"));
+                Draft { notice: notice.into(), ..Default::default() }
+            }
+        };
     }
 }
 
@@ -107,6 +136,8 @@ pub(crate) fn key(state: &mut EditorState, code: KeyCode, ctrl: bool, alt: bool,
     let d = &mut state.build_scenes;
     let i = d.selected;
     match code {
+        KeyCode::KeyS if ctrl && d.source.is_empty() => {}
+        KeyCode::PageDown | KeyCode::PageUp if !d.rows.is_empty() => d.page(code == KeyCode::PageDown),
         KeyCode::KeyS if ctrl && state.player_build.running() => d.notice = "Wait for the current build before saving the scene list.".into(),
         KeyCode::KeyS if ctrl => d.notice = d.save(&state.project_root).err().unwrap_or_default(),
         KeyCode::KeyZ if ctrl => if let Some(old) = d.undo.pop() { d.redo.push(std::mem::replace(&mut d.rows, old)); d.normalize(); },
@@ -140,6 +171,15 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str) -> bool 
     if !active(state) { return false; }
     let d = &mut state.build_scenes;
     match id {
+        "Btn_BuildOpenProject" if d.source.is_empty() && !state.player_build.running() => {
+            state.active_modal = ActiveModal::None;
+            crate::external_project_ui::command(crate::external_project_ui::OPEN_NATIVE, state, app);
+        }
+        "Btn_BuildRetry" if d.source.is_empty() => {
+            let modal = state.active_modal;
+            open(state, modal);
+        }
+        "Btn_BuildPrevPage" | "Btn_BuildNextPage" if !d.rows.is_empty() => d.page(id == "Btn_BuildNextPage"),
         "Btn_BuildSaveManifest" if state.player_build.running() => d.notice = "Wait for the current build before saving the scene list.".into(),
         "Btn_BuildSaveManifest" => d.notice = d.save(&state.project_root).err().unwrap_or_default(),
         "Btn_BuildEnableFirst" if !d.rows.is_empty() => d.edit(|rows| rows[0].enabled = true),
@@ -198,15 +238,33 @@ pub(crate) fn ready(state: &EditorState) -> bool {
 
 pub(crate) fn draw(tree: &mut UiTree, pane: UiNodeId, state: &EditorState) {
     let d = &state.build_scenes;
+    if d.source.is_empty() {
+        let banner = kit::text(tree, "StartupBanner", &d.notice, 12.0, pk::WARN, FontKind::Sans, None);
+        tree.add_child(pane, banner);
+        let buttons = kit::row(tree, "BuildProjectTools", 26.0, 6.0, [0.0, 0.0]);
+        tree.add_child(pane, buttons);
+        button(tree, buttons, "Btn_BuildOpenProject", "Open Project", Some(120.0), false);
+        button(tree, buttons, "Btn_BuildRetry", "Retry", Some(72.0), false);
+        return;
+    }
     let startup = d.first().map_or("NoEnabledStartupScene", |s| scene_short_name(&s.path));
     let kind = if d.legacy { "Legacy Implicit List" } else if d.rows != d.original { "Startup *" } else { "Startup" };
     let title = format!("{kind}: {startup}    {}", d.notice);
-    let banner = kit::text(tree, "StartupBanner", &title, 12.0, pk::HI, FontKind::SansSemibold, None);
-    tree.add_child(pane, banner);
+    let heading = kit::row(tree, "BuildSceneHeading", 26.0, 4.0, [0.0, 0.0]);
+    tree.add_child(pane, heading);
+    let banner = kit::text_grow(tree, "StartupBanner", &title, 12.0, pk::HI, FontKind::SansSemibold);
+    tree.add_child(heading, banner);
+    let start = d.selected / PAGE_ROWS * PAGE_ROWS;
+    if d.rows.len() > PAGE_ROWS {
+        if start > 0 { button(tree, heading, "Btn_BuildPrevPage", "Prev", Some(50.0), false); }
+        let range = format!("{}–{} / {}", start + 1, (start + PAGE_ROWS).min(d.rows.len()), d.rows.len());
+        let status = kit::text(tree, "BuildSceneRange", &range, 11.0, pk::MUTED, FontKind::Mono, None);
+        tree.add_child(heading, status);
+        if start + PAGE_ROWS < d.rows.len() { button(tree, heading, "Btn_BuildNextPage", "Next", Some(50.0), false); }
+    }
     let list = tree.spawn("BuildScenesScroll", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, height: Some(90.0), gap: 3.0, clip_children: true, flex_shrink: 0.0, ..Default::default() });
     tree.add_child(pane, list);
-    let start = d.selected.saturating_sub(2);
-    for (i, row) in d.rows.iter().enumerate().skip(start).take(3) {
+    for (i, row) in d.rows.iter().enumerate().skip(start).take(PAGE_ROWS) {
         let line = kit::row(tree, format!("SceneLine_{i}"), 26.0, 4.0, [0.0, 0.0]);
         tree.add_child(list, line);
         let code = match d.issue(row) {
@@ -226,7 +284,7 @@ pub(crate) fn draw(tree: &mut UiTree, pane: UiNodeId, state: &EditorState) {
     let listed = current(state).is_some_and(|s| d.rows.iter().any(|r| r.guid == s.guid));
     button(tree, tools, "Btn_BuildAddOpenScene", if listed { "In List" } else { "Add Open Scene" }, None, false);
     button(tree, tools, "Btn_BuildSaveManifest", "Save List", Some(80.0), false);
-    if d.first().is_none() { button(tree, tools, "Btn_BuildEnableFirst", "Enable First", Some(92.0), false); }
+    if d.first().is_none() && !d.rows.is_empty() { button(tree, tools, "Btn_BuildEnableFirst", "Enable First", Some(92.0), false); }
     if ready(state) { button(tree, tools, "Btn_PlayFromStartup", "Play Startup", Some(100.0), false); }
     else {
         let label = kit::text(tree, "Btn_PlayFromStartup", "Play Startup", 11.5, pk::MUTED, FontKind::Sans, Some(100.0));
@@ -244,5 +302,37 @@ pub(crate) fn draw(tree: &mut UiTree, pane: UiNodeId, state: &EditorState) {
     } else {
         let hint = kit::text(tree, "SceneKeys", "Arrows: select    Alt + arrows: move    Space: enable    Ctrl + S: save", 11.0, pk::MUTED, FontKind::Sans, None);
         tree.add_child(pane, hint);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn build_pages_reach_last_scene_and_keep_errors_distinct() {
+        let mut d = Draft::default();
+        assert!(d.blocked().unwrap().contains("project"));
+        d.source.push(1);
+        assert!(d.blocked().unwrap().contains("add it"));
+        for i in 0..8 {
+            let path = format!("assets/scenes/Level{i}.mscene.ron");
+            d.rows.push(Entry { guid: me_base::AssetGuid::from_hash(path.as_bytes()), path, enabled: false });
+        }
+        d.page(true);
+        assert_eq!(d.selected, 3);
+        d.page(true);
+        assert_eq!(d.selected, 6);
+        d.page(false);
+        assert_eq!(d.selected, 3);
+        assert!(d.blocked().unwrap().contains("Enable"));
+        d.rows[6].enabled = true;
+        assert!(d.blocked().unwrap().contains("Save"));
+        d.original.clone_from(&d.rows);
+        assert_eq!(d.blocked(), None);
+        d.issues.push((d.rows[6].path.clone(), "SceneFileMissing"));
+        assert!(d.blocked().unwrap().contains("Relink"));
+        d.issues[0].1 = "SceneCorruptOrUnsupported";
+        assert!(d.blocked().unwrap().contains("Repair"));
     }
 }
