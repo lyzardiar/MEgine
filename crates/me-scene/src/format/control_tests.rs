@@ -312,3 +312,22 @@ fn component_add_edit_remove_and_undo_restore_rect_and_values() {
     assert_eq!(world.get::<RectMask2D>(entity).unwrap().padding, [0.0; 4]);
     assert!(world.get::<ScrollRect>(entity).is_none() && world.get::<UiInputField>(entity).is_none());
 }
+
+#[test]
+fn input_focus_legacy_ron_only_defaults_omitted_colors() {
+    let current = SerializedUiInputField::default().focused_color;
+    let legacy = [0.12, 0.16, 0.24, 1.0];
+    let custom = [0.2, 0.5, 0.3, 0.9];
+    for (version, omitted) in [(10, legacy), (11, legacy), (80, legacy), (81, current), (SCENE_SCHEMA_VERSION, current)] {
+        let rows = ["", "focused_color: (0.88, 0.94, 1.0, 1.0)", "focused_color: (0.2, 0.5, 0.3, 0.9)"]
+            .iter().enumerate().map(|(index, fields)| format!(r#"(
+                stable_id: {}, name: "Field", tag: "", parent_id: None,
+                translation: (0.,0.,0.), rotation: (0.,0.,0.,1.), scale: (1.,1.,1.),
+                ui_input_field: Some((text: "focused_color: not a property", {fields})),
+            )"#, index + 1)).collect::<Vec<_>>().join(",");
+        let scene = decode_scene_ron(&format!(r#"(schema_version: {version}, name: "Input", entities: [{rows}])"#)).unwrap();
+        let colors = scene.entities.iter().map(|row| row.ui_input_field.as_ref().unwrap().focused_color).collect::<Vec<_>>();
+        assert_eq!(colors, [omitted, current, custom], "version {version}");
+        assert_eq!(decode_scene_ron(&ron::to_string(&scene).unwrap()).unwrap(), scene);
+    }
+}

@@ -39,6 +39,42 @@ pub(super) fn matches_existing_scene_ron(path: &Path, canonical: &str, without_s
     ron::ser::to_string_pretty(scene.as_ref(), ron::ser::PrettyConfig::default()).is_ok_and(|text| text == canonical)
 }
 
+/// Early RON documents could omit the input focus color. Binary archives
+/// carry the actual value and must never be recolored during migration.
+pub(super) fn restore_legacy_input_focus(scene: &mut SceneAsset, text: &str) -> Result<(), SceneFormatError> {
+    // InputField arrived in v10. The default changed during v80, whose
+    // writer, like later writers, explicitly includes the authored color.
+    if !(10..=80).contains(&scene.schema_version) { return Ok(()); }
+    let current = super::SerializedUiInputField::default().focused_color;
+    if !scene.entities.iter().filter_map(|row| row.ui_input_field.as_ref()).any(|input| input.focused_color == current) {
+        return Ok(());
+    }
+
+    // Only the original RON can distinguish an omitted field from an
+    // explicit choice of the current default, even within the same scene.
+    #[derive(serde::Deserialize)]
+    #[serde(rename = "SceneAsset")]
+    struct Colors { entities: Vec<Row> }
+    #[derive(serde::Deserialize)]
+    #[serde(rename = "EntityRecord")]
+    struct Row { ui_input_field: Option<Input> }
+    #[derive(serde::Deserialize)]
+    #[serde(rename = "UiInputFieldData")]
+    struct Input {
+        #[serde(default = "legacy_color")]
+        focused_color: [f32; 4],
+    }
+    fn legacy_color() -> [f32; 4] { [0.12, 0.16, 0.24, 1.0] }
+
+    let colors: Colors = ron::from_str(text)?;
+    for (record, row) in scene.entities.iter_mut().zip(colors.entities) {
+        if let (Some(input), Some(authored)) = (&mut record.ui_input_field, row.ui_input_field) {
+            input.focused_color = authored.focused_color;
+        }
+    }
+    Ok(())
+}
+
 fn has_noncanonical_sprite_threshold(text: &str) -> bool {
     #[derive(serde::Deserialize)]
     struct SceneThresholds { entities: Vec<EntityThreshold> }

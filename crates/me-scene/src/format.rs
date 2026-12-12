@@ -991,7 +991,9 @@ pub(crate) fn decode_scene_ron(text: &str) -> Result<SceneAsset, SceneFormatErro
 }
 
 fn decode_scene_ron_with_diagnostics(text: &str, diagnostics: &mut SceneLoadDiagnostics) -> Result<SceneAsset, SceneFormatError> {
-    upgrade_scene_with_diagnostics(ron::from_str(text)?, diagnostics)
+    let mut scene: SceneAsset = ron::from_str(text)?;
+    upgrade::restore_legacy_input_focus(&mut scene, text)?;
+    upgrade_scene_with_diagnostics(scene, diagnostics)
 }
 
 #[cfg(test)]
