@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E106`、`E107`、`E108` 对应 `1f4c308d39..7ea37e92e3`（含首尾）。Windows Debug 编辑器 13/13，退出 0。覆盖 LOD 失焦、Tab、非法值与撤销，多灯同宿主、过期菜单、聚光灯 Prefab 覆盖和播放自动暂停。证据在本地 `tmp/docs-artifacts/editor-wave2/batch31-integrated.log`，多设备音频实听待测。
+
 - `E103`、`E104`、`E105` 对应 `abd74bb7f5..3554198d7a`（含首尾）。Windows Debug 首两轮因旧版归档序列化和 Quality 命令位置错误中止，修复后通过场景 1、UI Bridge 2、编辑器 24/25。修正光标间隔输入追加旧值后，同组编辑器回归 10/10 退出 0。证据在本地 `tmp/docs-artifacts/editor-wave2/batch30-*`。待原生输入法及高 DPI 手柄联测。
 
 - `E100`、`E101`、`E102` 对应 `5422be72b3..06fd4973eb`（含首尾）。Windows Debug 12/12 通过，退出 0。覆盖 2D Sprite、Overlay、透视与等轴取景、导航及焦点、另存为和历史分支、未入历史编辑及外部冲突。证据在本地 `tmp/docs-artifacts/editor-wave2/batch29-integrated.*`。待高 DPI 实窗与长场景延迟。
