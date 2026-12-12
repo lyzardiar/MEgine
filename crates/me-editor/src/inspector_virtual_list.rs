@@ -14,7 +14,7 @@ use me_ecs::Entity;
 use me_scene::{CanvasEntityBinding, RectTransform, RuntimeCanvasEntityBinding, SceneActive, SceneName, UiVirtualList, VirtualListRowBinding};
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
-pub(crate) use status::{diagnose, effective_count, metrics, primary_owner, template_details, text_children, viewport};
+pub(crate) use status::{diagnose, effective_count, metrics, primary_owner, template_details, text_target_count, text_targets, viewport};
 
 const TEMPLATE_COLOR: [f32; 4] = rgba(0xD2A8FFFF);
 
@@ -111,8 +111,12 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         let example = draft(FIELDS[10].0).unwrap_or(template).replace("{key}", "row_0000").replace("{index}", "0").replace("{number}", "1");
         form.caption("VListBindExample", &format!("Preview Row #0 → {example}"), pk::MUTED);
         let child_name = draft(FIELDS[9].0).unwrap_or(child_name);
-        if let Some(root) = value.row_template.resolve(world) && !status::text_children(world, root).iter().any(|(_, name)| name == child_name) {
-            form.caption("VListBindMissingChild", &format!("No UiText named '{child_name}' found in RowTemplate"), pk::WARN);
+        if let Some(root) = value.row_template.resolve(world) {
+            match text_target_count(&text_targets(world, root), child_name) {
+                0 => form.caption("VListBindMissingChild", &format!("No UiText named '{child_name}' found in RowTemplate"), pk::WARN),
+                1 => {}
+                _ => form.caption("VListBindDuplicateChild", &format!("Multiple UiText objects named '{child_name}'. Rename them or choose a unique name."), pk::WARN),
+            }
         }
     }
 }
@@ -211,13 +215,12 @@ impl Form<'_> {
         let active = self.editable && self.state.numeric_field.as_deref() == Some(id);
         let node = field_box(self.tree, id, active || self.state.hovered == id);
         let style = self.tree.get(node).unwrap().style;
-        let missing_child = field == 9 && self.state.inspected_entity().and_then(|owner| self.app.world.get::<UiVirtualList>(owner))
-            .and_then(|list| list.row_template.resolve(&self.app.world)).is_some_and(|root| {
-                let name = if active { self.state.numeric_draft.clone() } else { input::display(value, field) };
-                !status::text_children(&self.app.world, root).iter().any(|(_, child)| child == &name)
-            });
+        let unresolved_child = field == 9 && value.row_template.resolve(&self.app.world).is_some_and(|root| {
+            let name = if active { self.state.numeric_draft.clone() } else { input::display(value, field) };
+            text_target_count(&text_targets(&self.app.world, root), &name) != 1
+        });
         let border = if self.flashing(id, 0.2) || active && field < 9 && input::parse(field, &self.state.numeric_draft).is_none() { pk::ERR }
-            else if missing_child { pk::WARN } else { style.border_color };
+            else if unresolved_child { pk::WARN } else { style.border_color };
         self.tree.set_style(node, UiStyle { height: Some(24.0), gap: 3.0, pad: Some([4.0, 0.0, 4.0, 0.0]), border_color: border,
             hit_test_transparent: !self.editable, clip_children: true, ..style });
         if !axis.is_empty() {

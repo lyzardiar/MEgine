@@ -282,11 +282,15 @@ impl CanvasRuntime {
             let indexed = matches!(declaration, VirtualListRowBinding::FormatChildText { template, .. } if template.contains("{index}") || template.contains("{number}"));
             let bind = pool.payloads.insert(row, payload) != Some(payload);
             if bind || moved && indexed {
-                if let VirtualListRowBinding::FormatChildText { child_name, template } = declaration
-                    && let Some(target) = pool.slots[&row].iter().copied().find(|&entity| world.get::<UiText>(entity).is_some() && world.get::<SceneName>(entity).is_some_and(|name| name.0 == *child_name))
-                {
-                    let text = template.replace("{index}", &index.to_string()).replace("{number}", &(index + 1).to_string()).replace("{key}", &data.key.0);
-                    changed |= me_scene::localization::set_literal_text(world, target, text);
+                if let VirtualListRowBinding::FormatChildText { child_name, template } = declaration {
+                    let mut matches = pool.slots[&row].iter().copied().filter(|&entity| {
+                        world.get::<UiText>(entity).is_some() && world.get::<SceneName>(entity).is_some_and(|name| name.0 == *child_name)
+                    });
+                    // Older archives store only a name. A duplicate must not silently target the first clone.
+                    if let Some(target) = matches.next().filter(|_| matches.next().is_none()) {
+                        let text = template.replace("{index}", &index.to_string()).replace("{number}", &(index + 1).to_string()).replace("{key}", &data.key.0);
+                        changed |= me_scene::localization::set_literal_text(world, target, text);
+                    }
                 }
                 self.virtual_lists.events.push(CanvasVirtualListEvent::Bind { row: identity(world, row).unwrap(), record: data.clone() });
             }

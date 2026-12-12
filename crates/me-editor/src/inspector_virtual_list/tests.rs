@@ -44,6 +44,46 @@ fn virtual_list_preset_drag_and_undo() {
 }
 
 #[test]
+fn virtual_list_text_picker_rejects_duplicate_names_and_accepts_unique_children() {
+    use crate::menu_engine::MenuEntry;
+    use me_ecs::ParentEntity;
+    use me_scene::{RectTransform, UiText, VirtualListRowBinding};
+
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    state.new_2d_scene(&mut app);
+    actions::create(&mut state, &mut app);
+    let owner = state.selected.unwrap();
+    let root = resolve_virtual_list(&app.world, owner).unwrap().row_template;
+    let before = app.world.get::<UiVirtualList>(owner).unwrap().on_bind_row.clone();
+    let history = app.world.resource::<TransactionLog>().undo_len();
+
+    let mut add_text = |name: &str| {
+        let entity = app.world.spawn((ParentEntity(root), SceneName(name.into()), RectTransform::default(), UiText::default())).id();
+        format!("VListChild_{}", entity.to_bits())
+    };
+    let first = add_text("Repeated");
+    let second = add_text("Repeated");
+    let unique = add_text("Unique");
+    assert!(actions::handle(actions::BIND_CHILD, &mut state, &mut app, owner));
+    let entries = actions::picker_entries(&state, &app, actions::BIND_CHILD).unwrap();
+    for id in [&first, &second] {
+        assert!(entries.iter().any(|entry| matches!(entry, MenuEntry::Item { id: key, enabled: false, shortcut, .. }
+            if key == id && shortcut.contains("Duplicate name"))));
+        assert!(actions::handle(id, &mut state, &mut app, owner));
+        assert_eq!(app.world.get::<UiVirtualList>(owner).unwrap().on_bind_row, before);
+        assert_eq!(app.world.resource::<TransactionLog>().undo_len(), history);
+    }
+    assert!(entries.iter().any(|entry| matches!(entry, MenuEntry::Item { id, enabled: true, .. } if id == &unique)));
+    assert!(actions::handle(&unique, &mut state, &mut app, owner));
+    assert!(matches!(&app.world.get::<UiVirtualList>(owner).unwrap().on_bind_row,
+        VirtualListRowBinding::FormatChildText { child_name, .. } if child_name == "Unique"));
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), history + 1);
+    assert!(state.undo(&mut app).is_some());
+    assert_eq!(app.world.get::<UiVirtualList>(owner).unwrap().on_bind_row, before);
+}
+
+#[test]
 fn virtual_list_template_token_uses_unicode_caret() {
     use crate::state::FocusedInput;
     use winit::keyboard::KeyCode;

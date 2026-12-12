@@ -2,6 +2,7 @@
 
 use crate::canvas_ops::{self as canvas, edit_components, edit_op, control_node, rgba, stretch_rect};
 use crate::menu_engine::{MenuEntry, item_ex};
+use crate::inspector_virtual_list::{text_target_count, text_targets};
 use crate::state::{EditorState, FocusedInput, OpenMenu};
 use me_app::App;
 use me_ecs::{Entity, ParentEntity, World};
@@ -178,8 +179,12 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
     if picker == BIND_MODE { return Some([("None", "VList_BindNone"), ("Format Child Text", "VList_BindText")].into_iter().map(|(title, id)| item_ex(id, None, title, "", !state.is_playing, false)).collect()); }
     if picker == BIND_CHILD {
         let root = app.world.get::<UiVirtualList>(state.inspected_entity()?)?.row_template.resolve(&app.world)?;
-        return Some(crate::inspector_virtual_list::text_children(&app.world, root).into_iter().map(|(e, label)|
-            item_ex(&format!("VListChild_{}", e.to_bits()), None, &label, "", !state.is_playing, false)).collect());
+        let targets = text_targets(&app.world, root);
+        return Some(targets.iter().filter(|(entity, _)| *entity != root).map(|(entity, label)| {
+            let unique = text_target_count(&targets, label) == 1;
+            let reason = if unique { "" } else { "Duplicate name in Row Template" };
+            item_ex(format!("VListChild_{}", entity.to_bits()), None, label, reason, !state.is_playing && unique, false)
+        }).collect());
     }
     let slot = slot(picker)?;
     let owner = state.inspected_entity()?;
@@ -293,11 +298,13 @@ fn handle_button(name: &str, state: &mut EditorState, app: &mut App, e: Entity, 
         "VList_Remove" => edit_components(state, app, e, "Remove Virtual List", [Edit::VirtualList(None)]),
         "Btn_VListAddScrollRect" => repair_scroll(state, app, e),
         name if name.starts_with("VListChild_") => {
-            if let Some(selected) = name.strip_prefix("VListChild_").and_then(|id| id.parse().ok()).and_then(Entity::try_from_bits)
-                && let Some(root) = template
-                && let Some((_, label)) = crate::inspector_virtual_list::text_children(&app.world, root).into_iter().find(|(entity, _)| *entity == selected)
+            let Some(root) = template else { return true; };
+            let selected = name.strip_prefix("VListChild_").and_then(|id| id.parse().ok()).and_then(Entity::try_from_bits);
+            let targets = text_targets(&app.world, root);
+            if let Some((_, label)) = targets.iter().find(|(entity, _)| *entity != root && Some(*entity) == selected)
+                && text_target_count(&targets, label) == 1
                 && let VirtualListRowBinding::FormatChildText { child_name, .. } = &mut value.on_bind_row {
-                *child_name = label;
+                child_name.clone_from(label);
                 set(state, app, e, "Set Virtual List Text Child", value.clone());
             }
         }

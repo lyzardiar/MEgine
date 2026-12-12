@@ -71,11 +71,17 @@ pub(crate) fn template_details(world: &World, root: Entity) -> (usize, Option<En
     (count, offender)
 }
 
-pub(crate) fn text_children(world: &World, root: Entity) -> Vec<(Entity, String)> {
-    let mut children: Vec<_> = entities(world).filter(|&e| e != root && world.get::<UiText>(e).is_some() && descendant(world, e, root))
+pub(crate) fn text_targets(world: &World, root: Entity) -> Vec<(Entity, String)> {
+    // Existing scenes can bind the template root by name as well as its children.
+    let mut targets: Vec<_> = entities(world).filter(|&e| world.get::<TransientSceneEntity>(e).is_none()
+        && world.get::<UiText>(e).is_some() && descendant(world, e, root))
         .filter_map(|e| Some((e, world.get::<SceneName>(e)?.0.clone()))).collect();
-    children.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.to_bits().cmp(&b.0.to_bits())));
-    children
+    targets.sort_by(|a, b| a.1.cmp(&b.1).then(a.0.to_bits().cmp(&b.0.to_bits())));
+    targets
+}
+
+pub(crate) fn text_target_count(targets: &[(Entity, String)], name: &str) -> usize {
+    targets.iter().filter(|(_, candidate)| candidate == name).count()
 }
 
 pub(crate) fn viewport(world: &World, owner: Entity, list: &UiVirtualList) -> Option<Entity> {

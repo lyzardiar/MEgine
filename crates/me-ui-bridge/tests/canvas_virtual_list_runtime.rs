@@ -94,6 +94,31 @@ fn clamps_and_reconciles_shrinking_list_in_the_same_frame() {
 }
 
 #[test]
+fn format_child_text_requires_a_unique_text_name_in_the_row() {
+    use me_scene::{UiText, VirtualListRowBinding};
+
+    for (second_name, expected_first) in [("Label", "First"), ("Other", "Row 1 (a)")] {
+        let (mut test, authored) = Fixture::with_template(0, |world, template| {
+            [("Label", "First"), (second_name, "Second")].map(|(name, text)| {
+                world.spawn((ParentEntity(template), SceneName(name.into()), RectTransform::default(),
+                    UiText { text: text.into(), ..Default::default() })).id()
+            })
+        });
+        test.world.get_mut::<UiVirtualList>(test.list).unwrap().on_bind_row = VirtualListRowBinding::FormatChildText {
+            child_name: "Label".into(), template: "Row {number} ({key})".into(),
+        };
+        test.set_keys(&["a"]);
+        let row = test.row("a").row_entity;
+        let mut texts: Vec<_> = test.world.query::<(&ParentEntity, &UiText)>().iter(&test.world)
+            .filter(|(parent, _)| parent.0 == row).map(|(_, text)| text.text.as_str()).collect();
+        texts.sort_unstable();
+        assert_eq!(texts, [expected_first, "Second"]);
+        assert_eq!(test.world.get::<UiText>(authored[0]).unwrap().text, "First");
+        assert_eq!(test.world.get::<UiText>(authored[1]).unwrap().text, "Second");
+    }
+}
+
+#[test]
 fn stable_key_reorder_keeps_capture_and_releases_only_over_the_original_control() {
     let mut test = Fixture::new(0);
     test.set_keys(&["a", "b", "c"]);
