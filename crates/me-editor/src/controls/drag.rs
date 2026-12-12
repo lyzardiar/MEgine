@@ -4,6 +4,51 @@ use me_ecs::{Entity, LocalTransform};
 use me_ui::{SplitAxis, UiRect};
 
 #[derive(Clone, Debug)]
+pub(crate) struct TransformScrub {
+    owner: Entity,
+    kind: String,
+    start_x: f32,
+    initial: LocalTransform,
+    preview: LocalTransform,
+    moved: bool,
+    started_in_play: bool,
+}
+
+impl TransformScrub {
+    pub(super) fn new(owner: Entity, kind: &str, x: f32, initial: LocalTransform, playing: bool) -> Self {
+        Self { owner, kind: kind.into(), start_x: x, initial, preview: initial, moved: false, started_in_play: playing }
+    }
+
+    pub(super) fn motion(&mut self, x: f32, state: &super::EditorState, app: &mut super::App) -> bool {
+        if state.inspected_entity() != Some(self.owner) || state.is_playing != self.started_in_play
+            || app.world.get::<LocalTransform>(self.owner) != Some(&self.preview) { return false; }
+        let dx = x - self.start_x;
+        self.moved |= dx.abs() >= 3.0;
+        if self.moved {
+            self.preview = crate::controls_ctx::scrub_transform_value(&self.kind, dx, self.initial, state.uniform_scale_lock);
+            if let Some(mut live) = app.world.get_mut::<LocalTransform>(self.owner) { *live = self.preview; }
+        }
+        true
+    }
+
+    pub(super) fn finish(self, commit: bool, state: &mut super::EditorState, app: &mut super::App) {
+        if state.is_playing != self.started_in_play || app.world.get::<LocalTransform>(self.owner) != Some(&self.preview) { return; }
+        let commit = commit && state.inspected_entity() == Some(self.owner);
+        if self.initial != self.preview {
+            // Restore before applying SetTransform so undo captures the original value.
+            if let Some(mut live) = app.world.get_mut::<LocalTransform>(self.owner) { *live = self.initial; }
+            if commit {
+                state.edit_transform(app, self.owner, |tr| *tr = self.preview, "scrub_transform");
+            } else {
+                state.sync_after_scene_edit(app);
+            }
+        } else if commit && !self.moved {
+            crate::inspector_actions::begin_transform_edit(state, app, &self.kind);
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
 pub(crate) enum ActiveDrag {
     OneWay(crate::physics_2d::OneWayDrag),
     SceneRmbFly { start_pos: [f32; 2], rect: UiRect, moved: bool },
@@ -25,7 +70,7 @@ pub(crate) enum ActiveDrag {
     DockSplitter { path: String, axis: SplitAxis, parent_rect: UiRect },
     FloatMove { wid: u64, offset: [f32; 2] },
     FloatResize { wid: u64, start_pos: [f32; 2], start_size: [f32; 2] },
-    ScrubTransform { kind: String, start_x: f32, initial: LocalTransform },
+    ScrubTransform(TransformScrub),
     ScrubUv { kind: String, start_x: f32, initial: [f32; 4] },
     Slider { id: String, rect: UiRect },
     FrameDebugPan { rect: UiRect },

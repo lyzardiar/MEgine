@@ -309,6 +309,65 @@ fn inspector_shared_controls_transform() {
 }
 
 #[test]
+fn locked_transform_edits_and_history_follow_the_inspector() {
+    let mut p = Probe::new(368.0, "HeroSphere", None);
+    let owner = p.entity;
+    p.state.inspector_locked = true;
+    p.state.locked_entity = Some(owner);
+    p.state.select_by_name(&mut p.app, "Sun");
+    let selected = p.state.selected.unwrap();
+    assert_ne!(owner, selected);
+    assert_eq!(p.state.inspected_entity(), Some(owner));
+    let local = |p: &Probe, e| *p.app.world.get::<LocalTransform>(e).unwrap();
+    let initial = local(&p, owner);
+    let other = local(&p, selected);
+    let history = p.history().0;
+
+    p.click("Scrub_Pos_X");
+    p.replace_number("37");
+    p.tap(KeyCode::Enter);
+    let typed = local(&p, owner);
+    assert_eq!(typed.translation[0], 37.0);
+    assert_eq!(local(&p, selected), other);
+    assert_eq!(p.history(), (history + 1, 0));
+    p.state.undo(&mut p.app).unwrap();
+    assert_eq!(local(&p, owner), initial);
+    assert_eq!(local(&p, selected), other);
+    p.state.redo(&mut p.app).unwrap();
+    assert_eq!(local(&p, owner), typed);
+
+    let tree = p.tree();
+    let [x, y] = center(rect(&tree, "Scrub_Pos_Y"));
+    for commit in [false, true] {
+        p.input.cursor_px = [x, y];
+        p.input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut p.state, &mut p.app, None);
+        p.input.handle_cursor_moved(x + 25.0, y, Some(&tree), &mut p.state, &mut p.app);
+        let preview = local(&p, owner);
+        assert_eq!(preview.translation[1], typed.translation[1] + 0.5);
+        assert_eq!(local(&p, selected), other);
+        assert_eq!(p.history(), (history + 1, 0));
+        if !commit { p.input.handle_window_focus_lost(&mut p.state, &mut p.app); }
+        p.input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut p.state, &mut p.app, None);
+        if commit {
+            assert_eq!(local(&p, owner), preview);
+            assert_eq!(p.history(), (history + 2, 0));
+            p.state.undo(&mut p.app).unwrap();
+        }
+        assert_eq!(local(&p, owner), typed);
+        assert_eq!(local(&p, selected), other);
+        assert_eq!(p.state.selected, Some(selected));
+    }
+
+    p.click("Scrub_Pos_Z");
+    p.replace_number("19");
+    p.state.inspector_locked = false;
+    p.input.handle_window_focus_lost(&mut p.state, &mut p.app);
+    assert_eq!(p.history(), (history + 1, 1));
+    assert_eq!(local(&p, owner), typed);
+    assert_eq!(local(&p, selected), other);
+}
+
+#[test]
 fn inspector_shared_controls_sprite() {
     let scene = "assets/sprite-normal-lighting-2d/scenes/FlipRotation.mscene.ron";
     for width in [368.0, 200.0] {

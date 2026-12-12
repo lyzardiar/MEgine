@@ -93,6 +93,14 @@ impl EditorInputController {
         true
     }
 
+    pub(crate) fn finish_transform_scrub(&mut self, state: &mut EditorState, app: &mut App, commit: bool) {
+        if !matches!(self.active_drag, Some(ActiveDrag::ScrubTransform(_))) { return; }
+        if let Some(ActiveDrag::ScrubTransform(mut drag)) = self.active_drag.take() {
+            let commit = commit && state.script_debug.paused.is_none() && drag.motion(self.cursor_px[0], state, app);
+            drag.finish(commit, state, app);
+        }
+    }
+
     pub(crate) fn cancel_prefab_transform_drag(&mut self, state: &mut EditorState, app: &mut App) -> bool {
         use crate::{controls::ActiveDrag, rect_tool::RectDrag};
         use me_ecs::LocalTransform;
@@ -105,7 +113,6 @@ impl EditorInputController {
             true
         };
         let restored = match self.active_drag.as_ref() {
-            Some(ActiveDrag::ScrubTransform { initial, .. }) => state.inspected_entity().is_some_and(|owner| restore_local(app, owner, *initial)),
             Some(ActiveDrag::Rect(RectDrag::Sprite { entity, initial, .. })) => restore_local(app, *entity, *initial),
             Some(ActiveDrag::Rect(drag @ RectDrag::Ui { entity, .. })) if app.world.get::<PrefabInstanceNode>(*entity).is_some() => {
                 crate::rect_tool::cancel(drag, app);
@@ -122,6 +129,11 @@ impl EditorInputController {
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
         self.finish_gizmo_drag(state, app, false);
+        self.finish_transform_scrub(state, app, false);
+        if state.focused_input == crate::state::FocusedInput::InspectorNumber
+            && state.numeric_field.as_deref().is_some_and(crate::insp_widgets::is_transform_axis) {
+            crate::keyboard::finish_text_focus(state, app);
+        }
         state.project_split.cancel();
         crate::color_picker::wheel::blur(state, app);
         self.cancel_one_way_drag(state, app);

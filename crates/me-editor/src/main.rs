@@ -462,6 +462,8 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
 
 impl NativeEditorRunner {
     fn request_close(&mut self, event_loop: &ActiveEventLoop) {
+        self.controls.finish_gizmo_drag(&mut self.editor_state, &mut self.app, false);
+        self.controls.finish_transform_scrub(&mut self.editor_state, &mut self.app, false);
         scene_leave::request(scene_leave::Action::Exit, &mut self.editor_state, &mut self.app, None);
         if self.editor_state.window_action == Some(WindowAction::CloseConfirmed) {
             self.editor_state.window_action = None;
@@ -640,9 +642,11 @@ impl NativeEditorRunner {
                     if native.advance(&mut self.editor_state, &mut self.app, now) {
                         self.last_frame_instant = Instant::now();
                         self.controls.finish_gizmo_drag(&mut self.editor_state, &mut self.app, false);
+                        self.controls.finish_transform_scrub(&mut self.editor_state, &mut self.app, false);
                         self.controls.active_drag = None;
                     } else if was_playing != self.editor_state.is_playing {
                         self.controls.finish_gizmo_drag(&mut self.editor_state, &mut self.app, false);
+                        self.controls.finish_transform_scrub(&mut self.editor_state, &mut self.app, false);
                     }
                     if self.app.world.resource::<me_app::Time>().frame_count != input_frame { me_ui_bridge::begin_game_touches(&mut self.app.world); }
                     self.editor_state.flush_game_action_save(&mut self.app);

@@ -385,7 +385,7 @@ fn reset_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
         CompKind::RigidBody | CompKind::Collider => { crate::inspector_components::physics_3d::command("CompCtx_Reset", state, app); return; }
         CompKind::ScriptSlot(id) => { crate::inspector_panel::script_actions::slot_action(state, app, e, id, "Reset"); return; }
         CompKind::Light2D | CompKind::ShadowCaster2D | CompKind::GraphicEffect(_) => return,
-        CompKind::Transform => state.edit_selected_transform(app, |t| *t = LocalTransform::IDENTITY, "reset_transform"),
+        CompKind::Transform => state.edit_transform(app, e, |t| *t = LocalTransform::IDENTITY, "reset_transform"),
         CompKind::MeshFilter => { if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) { m.mesh_id = 0; } }
         CompKind::MeshRenderer | CompKind::Material => {
             if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
@@ -423,7 +423,7 @@ fn paste_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
     match state.context_comp {
         Some(CompKind::Transform) => {
             if let Some(cp) = state.copied_transform {
-                state.edit_selected_transform(app, |t| *t = cp, "paste_transform");
+                state.edit_transform(app, e, |t| *t = cp, "paste_transform");
             }
         }
         Some(CompKind::MeshRenderer | CompKind::Material) => {
@@ -472,8 +472,8 @@ pub fn commit_inspector_name(state: &mut EditorState, app: &mut App) {
     let _ = state.commit_tx(app, batch);
 }
 
-fn transform_number(state: &EditorState, app: &App, field: &str) -> Option<f32> {
-    let transform = app.world.get::<LocalTransform>(state.inspected_entity()?)?;
+fn transform_number(app: &App, entity: me_ecs::Entity, field: &str) -> Option<f32> {
+    let transform = app.world.get::<LocalTransform>(entity)?;
     let (kind, axis) = field.split_once('_')?;
     let axis = match axis { "X" => 0, "Y" => 1, "Z" => 2, _ => return None };
     match kind {
@@ -485,11 +485,13 @@ fn transform_number(state: &EditorState, app: &App, field: &str) -> Option<f32> 
 }
 
 pub(crate) fn begin_transform_edit(state: &mut EditorState, app: &App, field: &str) {
-    if field.starts_with("Pos_") && state.inspected_entity().is_some_and(|entity| crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, entity, "transform.translation")) {
+    let Some(entity) = state.inspected_entity() else { return; };
+    if field.starts_with("Pos_") && crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, entity, "transform.translation") {
         state.status_message = "Nested placement is locked in the scene".into();
         return;
     }
-    let Some(value) = transform_number(state, app, field) else { return; };
+    let Some(value) = transform_number(app, entity, field) else { return; };
+    state.transform_number_owner = Some(entity);
     state.numeric_field = Some(field.into());
     state.numeric_draft = crate::insp_widgets::fmt_num(value);
     state.canvas_replace_draft = false;
@@ -527,7 +529,9 @@ pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
         }
         return;
     }
-    if transform_number(state, app, &field).is_some_and(|old| old == val || crate::insp_widgets::fmt_num(old) == state.numeric_draft.trim()) { return; }
+    let Some(entity) = state.transform_number_owner.take().filter(|&owner| Some(owner) == state.inspected_entity()) else { return; };
+    let Some(old) = transform_number(app, entity, &field) else { return; };
+    if old == val || crate::insp_widgets::fmt_num(old) == state.numeric_draft.trim() { return; }
     let uniform = state.uniform_scale_lock;
     let update = |tr: &mut LocalTransform| match field.as_str() {
             "Pos_X" => tr.translation[0] = val,
@@ -541,12 +545,5 @@ pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
             "Scale_Z" => { let v = val.max(0.01); if uniform { tr.scale = [v; 3]; } else { tr.scale[2] = v; } }
             _ => {}
     };
-    if let Some(entity) = state.inspected_entity().filter(|owner| Some(*owner) != state.selected && app.world.get::<me_scene::PrefabInstanceNode>(*owner).is_some())
-        && let Some(mut transform) = app.world.get::<LocalTransform>(entity).copied()
-    {
-        update(&mut transform);
-        crate::prefab_input::commit_transform(state, app, entity, transform, "edit_transform_num");
-    } else {
-        state.edit_selected_transform(app, update, "edit_transform_num");
-    }
+    state.edit_transform(app, entity, update, "edit_transform_num");
 }

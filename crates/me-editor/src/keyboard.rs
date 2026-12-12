@@ -92,6 +92,7 @@ impl EditorInputController {
     pub(crate) fn route_key(&mut self, input: EditorKeyInput<'_>, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
         if crate::modal_windows::blocks_workspace(state) {
             self.finish_gizmo_drag(state, app, false);
+            self.finish_transform_scrub(state, app, false);
             self.cancel_sprite_asset_drag(state);
             self.move_axes = [0.0; 3];
             self.space_held = false;
@@ -103,7 +104,7 @@ impl EditorInputController {
             }
             return;
         }
-        if input.pressed && matches!(self.active_drag, Some(crate::controls::ActiveDrag::Gizmo(_)))
+        if input.pressed && matches!(self.active_drag, Some(crate::controls::ActiveDrag::Gizmo(_) | crate::controls::ActiveDrag::ScrubTransform(_)))
             && let Some(key) = input.code
             && !matches!(key, KeyCode::ControlLeft | KeyCode::ControlRight | KeyCode::ShiftLeft | KeyCode::ShiftRight
                 | KeyCode::AltLeft | KeyCode::AltRight | KeyCode::SuperLeft | KeyCode::SuperRight)
@@ -111,6 +112,7 @@ impl EditorInputController {
             if input.repeat { return; }
             // Saving, duplicating and changing tools must see the committed scene.
             self.finish_gizmo_drag(state, app, false);
+            self.finish_transform_scrub(state, app, false);
             if key == KeyCode::Escape {
                 self.editor_shortcut_keys.insert(key);
                 return;

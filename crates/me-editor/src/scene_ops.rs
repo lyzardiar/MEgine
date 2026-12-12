@@ -779,8 +779,13 @@ impl EditorState {
             if let Some(host) = ik_host.filter(|&host| app.world.get_entity(host).is_ok()) { self.select_entity(Some(host), app); } else { self.selected = None; }
         }
     }
-    pub fn edit_selected_transform(&mut self, app: &mut App, mut f: impl FnMut(&mut LocalTransform), label: &str) {
-        let Some(e) = self.selected else { return };
+    pub fn edit_selected_transform(&mut self, app: &mut App, f: impl FnMut(&mut LocalTransform), label: &str) {
+        if let Some(entity) = self.selected {
+            self.edit_transform(app, entity, f, label);
+        }
+    }
+
+    pub(crate) fn edit_transform(&mut self, app: &mut App, e: Entity, mut f: impl FnMut(&mut LocalTransform), label: &str) {
         let Some(mut tr) = app.world.get::<LocalTransform>(e).copied() else { return };
         f(&mut tr);
         let batch = TransactionBatch {
@@ -792,8 +797,11 @@ impl EditorState {
                 scale: tr.scale,
             }],
         };
+        // A locked Prefab instance previously recorded only its override transaction.
+        let auto_key = self.tools.tl_auto_key
+            && (self.selected == Some(e) || app.world.get::<me_scene::PrefabInstanceNode>(e).is_none());
         let _ = self.commit_tx(app, batch);
-        if self.tools.tl_auto_key {
+        if auto_key {
             if app.world.get::<TimelinePlayer>(e).is_none() {
                 app.world.entity_mut(e).insert(TimelinePlayer { duration: 4.0, looping: true, ..Default::default() });
             }

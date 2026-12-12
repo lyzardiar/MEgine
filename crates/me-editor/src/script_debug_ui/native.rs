@@ -57,6 +57,7 @@ fn dispatch_window_event(runner: &mut crate::NativeEditorRunner, event_loop: &Ac
         if outcome.waited || runner.editor_state.script_debug.reload_gate() == Some(me_script::ScriptReloadGate::DebuggerPaused) {
             runner.editor_state.release_game_input();
             runner.controls.finish_gizmo_drag(&mut runner.editor_state, &mut runner.app, false);
+            runner.controls.finish_transform_scrub(&mut runner.editor_state, &mut runner.app, false);
             runner.controls.active_drag = None;
             if outcome.stop { runner.editor_state.script_debug.action = Some(DebugAction::Stop); }
             super::frame_unwound(&mut runner.editor_state, &mut runner.app);

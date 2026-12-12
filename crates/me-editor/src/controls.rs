@@ -23,7 +23,7 @@ use crate::control_actions::{
 };
 pub use crate::controls_ctx::hover_name;
 use crate::controls_ctx::{
-    apply_anim_node_drag, apply_scrub_transform, apply_scrub_uv, apply_timeline_key_drag,
+    apply_anim_node_drag, apply_scrub_uv, apply_timeline_key_drag,
     compute_dock_drop, dispatch_right_click, find_named_rect,
     sync_focus_panel_from_tab, update_menu_hover,
 };
@@ -91,6 +91,12 @@ impl EditorInputController {
             } else if state.script_debug.paused.is_none() {
                 apply_gizmo_drag(g, self.cursor_px, self.modifiers.control_key(), state, app);
                 if let Some(live) = app.world.get::<LocalTransform>(g.owner) { g.preview = *live; }
+            }
+            return;
+        }
+        if let Some(ActiveDrag::ScrubTransform(drag)) = self.active_drag.as_mut() {
+            if state.script_debug.paused.is_some() || !drag.motion(x, state, app) {
+                self.finish_transform_scrub(state, app, false);
             }
             return;
         }
@@ -177,7 +183,7 @@ impl EditorInputController {
                 state.preview_yaw += dx * 0.012;
                 state.preview_pitch = (state.preview_pitch + dy * 0.012).clamp(-1.35, 1.35);
             }
-            ActiveDrag::Gizmo(_) => return, // Already handled above.
+            ActiveDrag::Gizmo(_) | ActiveDrag::ScrubTransform(_) => return, // Already handled above.
             ActiveDrag::Mask(drag) => crate::canvas_clip_gizmos::update(&drag, [x, y], app),
             ActiveDrag::OneWay(drag) => drag.update(x, state, app),
             ActiveDrag::CanvasField(drag) => drag.update_from_pointer(x, self.modifiers.shift_key(), state, app),
@@ -259,7 +265,6 @@ impl EditorInputController {
             ActiveDrag::LeftSplitV { start_y, start_val } => {
                 state.left_split_ratio = (start_val + (y - start_y) / 700.0).clamp(0.2, 0.8);
             }
-            ActiveDrag::ScrubTransform { kind, start_x, initial } => apply_scrub_transform(&kind, x, start_x, initial, state, app),
             ActiveDrag::ScrubUv { kind, start_x, initial } => apply_scrub_uv(&kind, x, start_x, initial, state, app),
             ActiveDrag::LocalizationParam(drag) => drag.update(app, x),
             ActiveDrag::Slider { id, rect } => apply_slider_value(&id, crate::audio_mixer_input::slider_fraction(&id, rect, [x, y]), state, app),
@@ -310,6 +315,7 @@ impl EditorInputController {
     ) {
         if crate::modal_windows::blocks_workspace(state) {
             self.finish_gizmo_drag(state, app, false);
+            self.finish_transform_scrub(state, app, false);
             self.cancel_sprite_asset_drag(state);
             self.move_axes = [0.0; 3];
             self.space_held = false;
@@ -324,6 +330,14 @@ impl EditorInputController {
                 self.finish_gizmo_drag(state, app, true);
             } else if button == MouseButton::Right && btn_state.is_pressed() {
                 self.finish_gizmo_drag(state, app, false);
+            }
+            return;
+        }
+        if matches!(self.active_drag, Some(ActiveDrag::ScrubTransform(_))) {
+            if button == MouseButton::Left && btn_state == ElementState::Released {
+                self.finish_transform_scrub(state, app, true);
+            } else if button == MouseButton::Right && btn_state.is_pressed() {
+                self.finish_transform_scrub(state, app, false);
             }
             return;
         }
@@ -525,13 +539,6 @@ impl EditorInputController {
                         state.focused_input = FocusedInput::InspectorNumber;
                     }
                     return;
-                }
-                Some(ActiveDrag::ScrubTransform { kind, start_x, initial }) => {
-                    if (self.cursor_px[0] - start_x).abs() < 3.0 {
-                        crate::inspector_actions::begin_transform_edit(state, app, &kind);
-                        return;
-                    }
-                    crate::controls_ctx::commit_inspector_transform_drag(state, app, initial);
                 }
                 Some(ActiveDrag::Mask(drag)) => crate::canvas_clip_gizmos::finish(drag, state, app, true),
                 Some(ActiveDrag::CanvasField(drag)) => drag.finish(self.cursor_px[0], self.modifiers.shift_key(), state, app, true),
@@ -842,7 +849,7 @@ impl EditorInputController {
                     });
                 }
             } else if let Some(initial) = app.world.get::<LocalTransform>(e).copied() {
-                self.active_drag = Some(ActiveDrag::ScrubTransform { kind: kind.to_owned(), start_x: self.cursor_px[0], initial });
+                self.active_drag = Some(ActiveDrag::ScrubTransform(drag::TransformScrub::new(e, kind, self.cursor_px[0], initial, state.is_playing)));
             }
             return;
         }
