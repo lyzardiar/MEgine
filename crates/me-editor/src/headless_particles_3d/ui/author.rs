@@ -3,7 +3,7 @@ use me_asset::{AssetMeta, ImporterKind, SpriteAssetIndex};
 use me_vfx::{ParticleBlendMode, ParticleBurst, ParticleSystem3D};
 use serde_json::json;
 use std::{fs, path::Path};
-use winit::{event::{ElementState, MouseScrollDelta}, keyboard::{KeyCode, ModifiersState}};
+use winit::{event::ElementState, keyboard::{KeyCode, ModifiersState}};
 
 pub(super) const PREVIEW: &str = "Particle3DPreviewKind";
 pub(super) const PREVIEW_2D: &str = "CanvasPick_Particle3DPreviewKind_0";
@@ -221,15 +221,18 @@ impl Driver<'_> {
     fn redo(&mut self) { self.key(KeyCode::KeyY, ModifiersState::CONTROL, None); }
 
     pub(super) fn reveal(&mut self, id: &str) -> Result {
-        let tree = self.tree();
-        let [x, y] = center(rect(&tree, id)?);
-        let body = rect(&tree, "InspectorBody")?;
-        if !body.contains(x, y) {
-            self.move_to(&tree, center(body));
-            self.input.handle_wheel(MouseScrollDelta::PixelDelta(winit::dpi::PhysicalPosition::new(0.0, f64::from(center(body)[1] - y))),
-                Some(&tree), &mut self.editor.state, &mut self.editor.app);
+        let mut previous_distance = f32::INFINITY;
+        loop {
+            let tree = self.tree();
+            let [x, y] = center(rect(&tree, id)?);
+            let body = rect(&tree, "InspectorBody")?;
+            if body.contains(x, y) { return Ok(()); }
+            let target = center(body);
+            let delta = target[1] - y;
+            require(delta.abs() < previous_distance, format!("Inspector wheel could not reveal {id} at ({x}, {y}) in {body:?}"))?;
+            previous_distance = delta.abs();
+            self.wheel(&tree, target, delta.signum());
         }
-        Ok(())
     }
 
     pub(super) fn click_inspector(&mut self, id: &str) -> Result {
