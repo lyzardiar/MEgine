@@ -184,6 +184,16 @@ mod tests {
         let tree = pane(&state, &mut app, 800.0, false);
         assert!(find_named_rect(&tree, &light_id).is_none());
         let viewport = find_named_rect(&tree, "scene_view").unwrap();
+        // The default Sun sits at the origin too. Locking the top marker
+        // must expose that light, and locking both must release the hit.
+        let sun = app.world.query::<(Entity, &me_scene::SceneName)>().iter(&app.world)
+            .find(|(_, name)| name.0 == "Sun").unwrap().0;
+        let sun_id = format!("scene_view::light3d_marker::{}", sun.to_bits());
+        assert_eq!(center(find_named_rect(&tree, &sun_id).unwrap()), light_point);
+        assert_eq!(pick(&app, &state, light_point, viewport), Some(sun));
+        state.locked_entities.insert(sun.to_bits());
+        let tree = pane(&state, &mut app, 800.0, false);
+        assert!(find_named_rect(&tree, &sun_id).is_none());
         assert_eq!(pick(&app, &state, light_point, viewport), None);
     }
 
