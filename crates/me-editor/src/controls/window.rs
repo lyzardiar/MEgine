@@ -105,6 +105,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        crate::project_panel::marquee::cancel(state);
         self.cancel_rect_drag(app);
         self.finish_gizmo_drag(state, app, false);
         self.finish_transform_scrub(state, app, false);

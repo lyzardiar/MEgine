@@ -458,3 +458,276 @@ fn project_searchperf_filtered_sheets_preserve_order_and_ignore_unrelated_expans
     assert!(!layout.matches(&state, Some(&matches), 2));
     assert_eq!(Layout::new(&state, Some(&matches), 2).total_rows, 50);
 }
+
+#[test]
+fn project_marquee_reverse_visible_rows_and_modifiers_preserve_inspector() {
+    use crate::{
+        controls::EditorInputController,
+        project_panel::{marquee, selection},
+    };
+    use winit::event::{ElementState, MouseButton};
+    let dir = crate::project_panel::tests::stage();
+    let root = dir.path().join("assets");
+    let mut state = EditorState::for_project(dir.path().into(), root.clone());
+    state.project_two_column = false;
+    state.project_zoom = 54.0;
+    state.disk_entries = (0..40)
+        .map(|i| asset(root.join(format!("asset-{i:02}.mat.ron"))))
+        .collect();
+    state.asset_index = state.disk_entries.clone();
+    let first = state.disk_entries[0].path.clone();
+    let second = state.disk_entries[1].path.clone();
+    std::fs::write(&first, b"material").unwrap();
+    state.selected_asset = Some(first.clone());
+    state.focus_panel = crate::state::FocusPanel::Project;
+    state.locked_asset = crate::inspector_panel::asset_lock::target(&state).unwrap();
+    assert!(state.locked_asset.is_some());
+    state.inspector_locked = true;
+    let mut app = crate::build_editor_app(true);
+    let mut input = EditorInputController::default();
+    let tree = panel(&state, 570.0, 250.0);
+    let grid = find_rect(&tree, &project_grid_id(&state)).unwrap();
+    let start = [grid.x + grid.width - 2.0, grid.y + grid.height - 2.0];
+    let end = [grid.x - 32.0, grid.y - 32.0];
+    let expected = tree
+        .iter()
+        .filter_map(|(_, node)| {
+            let index: usize = node.name.strip_prefix("ProjItem_")?.parse().ok()?;
+            let rect = node.computed_rect;
+            (rect.x < start[0]
+                && rect.x + rect.width > grid.x
+                && rect.y < start[1]
+                && rect.y + rect.height > grid.y)
+                .then(|| state.disk_entries[index].path.clone())
+        })
+        .collect::<std::collections::HashSet<_>>();
+    assert!(expected.len() > 8 && expected.len() < state.disk_entries.len());
+    input.cursor_px = start;
+    input.handle_mouse_button(
+        MouseButton::Left,
+        ElementState::Pressed,
+        &tree,
+        &mut state,
+        &mut app,
+        None,
+    );
+    assert!(marquee::active(&state));
+    input.handle_cursor_moved(end[0], end[1], Some(&tree), &mut state, &mut app);
+    assert_eq!(selection::count(&state), 0);
+    let preview = panel(&state, 570.0, 250.0);
+    assert!(find_rect(&preview, "ProjectGrid::marquee").is_some());
+    assert_eq!(
+        hover_name(&preview, start[0], start[1]),
+        project_grid_id(&state)
+    );
+    input.handle_mouse_button(
+        MouseButton::Left,
+        ElementState::Released,
+        &preview,
+        &mut state,
+        &mut app,
+        None,
+    );
+    assert_eq!(
+        selection::ordered_paths(&state)
+            .into_iter()
+            .collect::<std::collections::HashSet<_>>(),
+        expected
+    );
+    assert!(!marquee::active(&state));
+    assert_eq!(state.selected_asset.as_ref(), Some(&first));
+    assert_eq!(
+        state.locked_asset.as_ref().map(|asset| &asset.path),
+        Some(&first)
+    );
+
+    selection::single(&state, Cursor::Asset(first.clone()));
+    for (modifiers, paths) in [
+        (ModifiersState::SHIFT, vec![first.clone(), second.clone()]),
+        (ModifiersState::CONTROL, vec![first.clone()]),
+        (
+            ModifiersState::CONTROL | ModifiersState::SHIFT,
+            vec![first.clone(), second.clone()],
+        ),
+        (ModifiersState::empty(), vec![second.clone()]),
+    ] {
+        let tree = panel(&state, 570.0, 250.0);
+        let tile = find_rect(&tree, "ProjItem_1").unwrap();
+        input.modifiers = modifiers;
+        input.cursor_px = [tile.x - 2.0, tile.y - 2.0];
+        input.handle_mouse_button(
+            MouseButton::Left,
+            ElementState::Pressed,
+            &tree,
+            &mut state,
+            &mut app,
+            None,
+        );
+        assert!(marquee::active(&state));
+        input.handle_cursor_moved(
+            tile.x + 12.0,
+            tile.y + 12.0,
+            Some(&tree),
+            &mut state,
+            &mut app,
+        );
+        input.handle_mouse_button(
+            MouseButton::Left,
+            ElementState::Released,
+            &tree,
+            &mut state,
+            &mut app,
+            None,
+        );
+        assert_eq!(selection::ordered_paths(&state), paths);
+    }
+}
+
+#[test]
+fn project_marquee_cancels_on_escape_focus_loss_and_refresh_and_ignores_non_grid_hits() {
+    use crate::{
+        controls::EditorInputController,
+        project_panel::{marquee, selection},
+    };
+    use winit::event::{ElementState, MouseButton};
+    let dir = crate::project_panel::tests::stage();
+    let root = dir.path().join("assets");
+    let mut state = EditorState::for_project(dir.path().into(), root.clone());
+    state.project_two_column = true;
+    state.project_zoom = 54.0;
+    state.disk_entries = (0..24)
+        .map(|i| asset(root.join(format!("asset-{i:02}.png"))))
+        .collect();
+    state.asset_index = state.disk_entries.clone();
+    let first = state.disk_entries[0].path.clone();
+    let mut input = EditorInputController::default();
+    let mut app = crate::build_editor_app(true);
+    for cause in 0..3 {
+        let tree = panel(&state, 700.0, 250.0);
+        selection::single(&state, Cursor::Asset(first.clone()));
+        let grid = find_rect(&tree, &project_grid_id(&state)).unwrap();
+        input.cursor_px = [grid.x + 2.0, grid.y + 2.0];
+        input.handle_mouse_button(
+            MouseButton::Left,
+            ElementState::Pressed,
+            &tree,
+            &mut state,
+            &mut app,
+            None,
+        );
+        assert!(marquee::active(&state));
+        input.handle_cursor_moved(
+            grid.x + 165.0,
+            grid.y + 92.0,
+            Some(&tree),
+            &mut state,
+            &mut app,
+        );
+        match cause {
+            0 => input.route_key(
+                crate::keyboard::EditorKeyInput {
+                    code: Some(KeyCode::Escape),
+                    pressed: true,
+                    repeat: false,
+                    text: None,
+                },
+                &mut state,
+                &mut app,
+                None,
+            ),
+            1 => input.handle_window_focus_lost(&mut state, &mut app),
+            _ => state.asset_index_revision = state.asset_index_revision.wrapping_add(1),
+        }
+        input.handle_mouse_button(
+            MouseButton::Left,
+            ElementState::Released,
+            &tree,
+            &mut state,
+            &mut app,
+            None,
+        );
+        assert!(!marquee::active(&state));
+        assert_eq!(selection::count(&state), if cause == 2 { 0 } else { 1 });
+    }
+
+    let tree = panel(&state, 700.0, 250.0);
+    let divider = find_rect(&tree, crate::project_panel::split::ID).unwrap();
+    input.cursor_px = [divider.x + divider.width * 0.5, divider.y + 10.0];
+    input.handle_mouse_button(
+        MouseButton::Left,
+        ElementState::Pressed,
+        &tree,
+        &mut state,
+        &mut app,
+        None,
+    );
+    assert!(state.project_split.dragging() && !marquee::active(&state));
+    state.project_split.cancel();
+    let item = find_rect(&tree, "ProjItem_0").unwrap();
+    input.cursor_px = [item.x + item.width * 0.5, item.y + item.height * 0.5];
+    input.handle_mouse_button(
+        MouseButton::Left,
+        ElementState::Pressed,
+        &tree,
+        &mut state,
+        &mut app,
+        None,
+    );
+    assert!(matches!(
+        input.active_drag,
+        Some(crate::controls::ActiveDrag::SpriteAsset { .. })
+    ));
+    input.handle_mouse_button(
+        MouseButton::Left,
+        ElementState::Released,
+        &tree,
+        &mut state,
+        &mut app,
+        None,
+    );
+    assert!(!marquee::active(&state));
+
+    let mut covered = panel(&state, 700.0, 250.0);
+    let grid = find_rect(&covered, &project_grid_id(&state)).unwrap();
+    let popup = covered.spawn(
+        "ActivePopoverMenu",
+        me_ui::WidgetKind::Panel,
+        me_ui::UiStyle {
+            width: Some(45.0),
+            height: Some(45.0),
+            absolute_pos: Some([grid.x, grid.y]),
+            popup: true,
+            ..Default::default()
+        },
+    );
+    covered.add_child(covered.root().unwrap(), popup);
+    covered.compute_layout(700.0, 250.0);
+    input.cursor_px = [grid.x + 2.0, grid.y + 2.0];
+    assert_eq!(
+        hover_name(&covered, input.cursor_px[0], input.cursor_px[1]),
+        "ActivePopoverMenu"
+    );
+    input.handle_mouse_button(
+        MouseButton::Left,
+        ElementState::Pressed,
+        &covered,
+        &mut state,
+        &mut app,
+        None,
+    );
+    assert!(!marquee::active(&state));
+
+    state.project_zoom = ZOOM_MIN;
+    let list = panel(&state, 700.0, 250.0);
+    let grid = find_rect(&list, &project_grid_id(&state)).unwrap();
+    input.cursor_px = [grid.x + 2.0, grid.y + 2.0];
+    input.handle_mouse_button(
+        MouseButton::Left,
+        ElementState::Pressed,
+        &list,
+        &mut state,
+        &mut app,
+        None,
+    );
+    assert!(!marquee::active(&state));
+}

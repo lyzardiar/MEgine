@@ -6,7 +6,10 @@ use crate::state::{EditorState, FocusPanel};
 use std::{cell::RefCell, collections::HashSet, path::PathBuf};
 
 #[derive(Default)]
-pub(crate) struct Selection(RefCell<SelectionState>);
+pub(crate) struct Selection {
+    committed: RefCell<SelectionState>,
+    pub(super) marquee: RefCell<Option<super::marquee::Marquee>>,
+}
 
 #[derive(Default)]
 struct SelectionState {
@@ -14,15 +17,13 @@ struct SelectionState {
     anchor: Option<Cursor>,
     focus: Option<Cursor>,
     generation: Option<u64>,
+    explicit: bool,
 }
 fn sync(state: &EditorState) -> std::cell::RefMut<'_, SelectionState> {
     let generation = state.project_display_revision.generation(state);
-    let mut selected = state.project_selection.0.borrow_mut();
+    let mut selected = state.project_selection.committed.borrow_mut();
     if selected.generation != Some(generation) {
-        selected.items.clear();
-        selected.anchor = None;
-        selected.focus = None;
-        selected.generation = Some(generation);
+        *selected = SelectionState { generation: Some(generation), ..Default::default() };
     }
     selected
 }
@@ -37,7 +38,7 @@ pub(crate) fn is_multi(state: &EditorState) -> bool {
 
 pub(crate) fn has_foreign_target(state: &EditorState) -> bool {
     let selected = sync(state);
-    if selected.items.len() > 1 || selected.focus.is_some() && selected.items.is_empty() {
+    if selected.items.len() > 1 || (selected.focus.is_some() || selected.explicit) && selected.items.is_empty() {
         return true;
     }
     selected.items.iter().any(|cursor| match cursor {
@@ -50,20 +51,24 @@ pub(crate) fn has_foreign_target(state: &EditorState) -> bool {
 
 pub(crate) fn highlighted(state: &EditorState, cursor: &Cursor) -> bool {
     let selected = sync(state);
-    if selected.focus.is_some() {
-        return selected.items.contains(cursor);
-    }
-    match cursor {
-        Cursor::Asset(path) => state.selected_asset.as_ref() == Some(path) && state.project_sprite_slice == 0,
-        Cursor::Slice { path, key } => state.selected_asset.as_ref() == Some(path) && state.project_sprite_slice == key.slice_id,
-    }
+    let committed = if selected.focus.is_some() || selected.explicit {
+        selected.items.contains(cursor)
+    } else {
+        match cursor {
+            Cursor::Asset(path) => state.selected_asset.as_ref() == Some(path) && state.project_sprite_slice == 0,
+            Cursor::Slice { path, key } => state.selected_asset.as_ref() == Some(path) && state.project_sprite_slice == key.slice_id,
+        }
+    };
+    super::marquee::highlighted(state, cursor, selected.generation, committed)
 }
 
 pub(crate) fn clear(state: &EditorState) {
+    super::marquee::cancel(state);
     let mut selected = sync(state);
     selected.items.clear();
     selected.anchor = None;
     selected.focus = None;
+    selected.explicit = false;
 }
 
 pub(crate) fn single(state: &EditorState, cursor: Cursor) {
@@ -101,10 +106,39 @@ fn set_range(items: &mut SelectionState, order: &[Cursor], target: &Cursor, unio
 }
 
 fn seed(state: &EditorState) {
-    if sync(state).focus.is_some() { return; }
+    let selected = sync(state);
+    if selected.focus.is_some() || selected.explicit { return; }
+    drop(selected);
     if let Some(cursor) = super::rows::visible_inspection(state) {
         single(state, cursor);
     }
+}
+
+pub(super) fn commit_marquee(
+    state: &mut EditorState,
+    items: HashSet<Cursor>,
+    last: Option<Cursor>,
+    mode: super::marquee::Mode,
+) {
+    use super::marquee::Mode;
+    if mode != Mode::Replace { seed(state); }
+    let mut selected = sync(state);
+    match mode {
+        Mode::Replace => selected.items = items,
+        Mode::Add => selected.items.extend(items),
+        Mode::Toggle => {
+            for item in items {
+                if !selected.items.remove(&item) { selected.items.insert(item); }
+            }
+        }
+    }
+    let focus = last.filter(|cursor| selected.items.contains(cursor))
+        .or_else(|| state.project_keyboard_cursor.clone().filter(|cursor| selected.items.contains(cursor)));
+    selected.anchor = focus.clone();
+    selected.focus = focus.clone();
+    selected.explicit = true;
+    drop(selected);
+    state.project_keyboard_cursor = focus;
 }
 
 pub(crate) fn modified_click(state: &mut EditorState, target: Cursor, ctrl: bool, shift: bool) {
@@ -240,6 +274,7 @@ mod tests {
             anchor: Some(order[2].clone()),
             focus: Some(order[6].clone()),
             generation: Some(4),
+            explicit: false,
         };
 
         set_range(&mut selection, &order, &order[5], true);
@@ -264,6 +299,7 @@ mod tests {
             anchor: Some(asset("filtered-anchor")),
             focus: None,
             generation: Some(4),
+            explicit: false,
         };
         let order = vec![asset("visible")];
         set_range(&mut selection, &order, &order[0], false);

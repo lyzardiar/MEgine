@@ -104,6 +104,7 @@ impl EditorInputController {
             if input.repeat && self.fly_keys.contains(&code) { return; }
         }
         if crate::modal_windows::blocks_workspace(state) {
+            crate::project_panel::marquee::cancel(state);
             state.input_actions.consume_owned_key(&input);
             self.finish_gizmo_drag(state, app, false);
             self.cancel_rect_drag(app);
@@ -120,6 +121,13 @@ impl EditorInputController {
                 if input.pressed && input.code == Some(KeyCode::Escape) { crate::asset_db::trash::cancel(state); }
             } else if !(input.code == Some(KeyCode::KeyS) && self.modifiers.shift_key()) {
                 crate::scene_leave::key(input, self.modifiers, state, app, renderer);
+            }
+            return;
+        }
+        if input.pressed && crate::project_panel::marquee::active(state) {
+            if input.code == Some(KeyCode::Escape) {
+                crate::project_panel::marquee::cancel(state);
+                self.editor_shortcut_keys.insert(KeyCode::Escape);
             }
             return;
         }

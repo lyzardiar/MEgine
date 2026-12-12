@@ -9,6 +9,7 @@ use winit::event::MouseScrollDelta;
 
 impl EditorInputController {
     pub fn handle_wheel(&mut self, delta: MouseScrollDelta, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
+        crate::project_panel::marquee::cancel(state);
         if crate::modal_windows::blocks_workspace(state) { return; }
         if state.project_split.dragging() { return; }
         if crate::external_project_ui::wheel(delta, tree, self.cursor_px, state) { return; }

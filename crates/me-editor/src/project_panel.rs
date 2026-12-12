@@ -25,6 +25,7 @@ pub(crate) mod rows;
 mod footer;
 pub(crate) use footer::Selection as FooterSelection;
 pub(crate) mod hit;
+pub(crate) mod marquee;
 pub(crate) mod selection;
 pub(crate) mod split;
 pub(crate) mod thumbnails;
@@ -40,6 +41,10 @@ pub const LIST_MODE_ZOOM: f32 = 40.0;
 // A displayed tree can outlive the asset indices it was built with.
 pub(crate) fn project_grid_id(state: &EditorState) -> String {
     format!("ProjectGrid_{}", state.project_display_revision.generation(state))
+}
+
+fn grid_mode(state: &EditorState, width: f32) -> bool {
+    width >= split::MIN_ASSETS && state.project_zoom >= LIST_MODE_ZOOM
 }
 
 pub fn build_project_body(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) -> UiNodeId {
@@ -356,9 +361,9 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
         tree.add_child(grid, recover);
         set_scroll_max(state, 2, 0.0);
     } else {
-        let list = w < split::MIN_ASSETS || state.project_zoom < LIST_MODE_ZOOM;
-        rows::build(tree, state, grid, results.as_ref(), w, grid_h, list);
+        rows::build(tree, state, grid, results.as_ref(), w, grid_h, !grid_mode(state, w));
     }
+    marquee::draw(tree, state, grid);
     tree.add_child(main, grid);
 
     let l2 = kit::hline(tree, "ProjectFoot::line");

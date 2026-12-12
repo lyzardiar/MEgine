@@ -84,9 +84,11 @@ impl EditorInputController {
         self.cursor_px = [x, y];
         if crate::modal_windows::blocks_workspace(state) {
             state.asset_preview.release();
+            crate::project_panel::marquee::cancel(state);
             state.hovered = tree.map(|tree| crate::controls_ctx::hover_name(tree, x, y)).unwrap_or_default();
             return;
         }
+        if crate::project_panel::marquee::motion(tree, state, self.cursor_px) { return; }
         // Do not route a captured Scene drag to the Game viewport under the pointer.
         if let Some(ActiveDrag::Rect(drag @ crate::rect_tool::RectDrag::Sprite { .. })) = &self.active_drag {
             self.move_rect_drag(drag.clone(), [x, y], tree, state, app);
@@ -322,6 +324,7 @@ impl EditorInputController {
     ) {
         if crate::modal_windows::blocks_workspace(state) {
             state.asset_preview.release();
+            crate::project_panel::marquee::cancel(state);
             if material::dragging(state) {
                 material::cancel(state, app);
                 self.active_drag = None;
@@ -342,6 +345,8 @@ impl EditorInputController {
             }
             return;
         }
+        if crate::project_panel::marquee::pointer(tree, state, self.cursor_px, button, btn_state) { return; }
+        let no_popup = state.open_menu == OpenMenu::None && state.submenu_id.is_none();
         if material::dragging(state) {
             if button == MouseButton::Left && btn_state == ElementState::Released {
                 if let Some(ActiveDrag::ScrubUv { kind, start_x }) = self.active_drag.take() {
@@ -772,6 +777,12 @@ impl EditorInputController {
         crate::controls_ctx::finish_text_focus_on_press(&name, state, app);
         // Committing an inline rename rebuilds the asset index during this same press.
         if !crate::project_panel::hit::current(tree, self.cursor_px, &name, state) { return; }
+        if no_popup && name.starts_with("ProjectGrid_") && self.active_drag.is_none()
+            && !self.space_held && !self.modifiers.alt_key() && !self.editor_touch
+            && crate::project_panel::marquee::begin(tree, state, self.cursor_px, self.modifiers.control_key(), self.modifiers.shift_key())
+        {
+            return;
+        }
         if crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &["SceneToolsOverlay", "SceneViewOverlay"]).is_some() {
             state.focus_panel = FocusPanel::Scene;
         }
