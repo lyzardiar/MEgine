@@ -4,6 +4,8 @@
 
 ## 2026-12-12　原生编辑器交互审查
 
+- `E58`、`E59`、`E60` 对应 `8b0b635b16..d022f15c94`（含首尾）。Windows Debug 编辑器 11/11，停靠树 2/2，退出 0。包含无效材质拒绝、应用撤销、脚本暂停、非活动页签草稿保护与非法拖放，证据 `tmp/docs-artifacts/editor-wave2/batch15-integrated.log`。未测多显示器系统窗口。
+
 - `E55`、`E56`、`E57` 对应 `a8d650ac85..5f87fd8968`（含首尾）。Windows Debug 编辑器 10/10，场景 38/38，Sun Temple glTF 插件 1/1，退出 0。包含同级实例隔离、陈旧菜单、切换加载顺序、失效来源不误画、v81 和两种 v80 读取。证据 `tmp/docs-artifacts/editor-wave2/batch14-integrated.log`，未做项目外资产跨机器迁移。
 
 - `E52`、`E53`、`E54` 对应 `7818c69e3a..a482511c00`（含首尾）。Windows Debug 编辑器 8/8，过绘实测 1/1，渲染初轮 2/4，修正预览自带补光及已关闭 SSAO 的测试前提后 3/3 退出 0。RTX 3050 帧调试器最终像素最大通道差 0，粒子 HDR 最大误差 1/255。离屏 40 帧结束后在途查询为 0。证据 `tmp/docs-artifacts/editor-wave2/batch13-*` 与同目录 `profiler-final.png`、`overdraw-final.png`。未测其他 GPU。
