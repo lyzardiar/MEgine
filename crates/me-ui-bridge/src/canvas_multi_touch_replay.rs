@@ -1,15 +1,19 @@
 //! Headless replay of the Canvas multi-touch contract using the host input queue.
 
-use crate::{ButtonState, CanvasCancelReason, CanvasDragEvent, CanvasDragPhase, CanvasGameTouches, CanvasPointerEvent, CanvasPointerSample, CanvasRuntime,
+use crate::{ButtonState, CanvasCancelReason, CanvasDragEvent, CanvasDragPhase, CanvasGameTouches, CanvasNavInput, CanvasPointerEvent, CanvasPointerSample, CanvasRuntime,
     CanvasTouchInput, CanvasTouchKey, CanvasTouchPhase, CanvasView, CanvasViewport, MOUSE_POINTER_ID, PointerAction, SelectableVisualState,
     begin_game_touches, publish_game_touch};
 use me_ecs::{Entity, ParentEntity, Resource, SiblingIndex, World};
-use me_platform::{InputState, MouseButton::Left};
-use me_scene::{CanvasScaleMode, CanvasScaler, RectTransform, SceneName, UiButton, UiCanvas, UiDragSource, UiImage, UiInputField, UiSlider};
+use me_platform::{InputState, KeyCode, Modifiers, MouseButton::Left};
+use me_scene::{CanvasScaleMode, CanvasScaler, RectTransform, SceneName, ScrollRect, UiButton, UiCanvas, UiDragSource, UiImage, UiInputField, UiSlider};
 use me_ui::{UiRect, rect_layout::contains_pixel};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{collections::BTreeMap, path::Path};
+
+#[cfg(not(target_arch = "wasm32"))]
+mod offscreen;
+mod ue;
 
 const WINDOW: u64 = 1;
 const VIEW: u64 = 1;
@@ -25,10 +29,18 @@ struct Fixture {
 #[derive(Deserialize)]
 struct Case {
     id: String,
+    #[serde(default)]
+    layout: Layout,
     input: Vec<Vec<Value>>,
     expect: Vec<Vec<Value>>,
     checks: Vec<Vec<Value>>,
+    #[serde(default)]
+    captures: Vec<usize>,
 }
+
+#[derive(Clone, Copy, Default, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+enum Layout { #[default] Route, Ue, UeNestedSlider }
 
 #[derive(Serialize)]
 pub struct CanvasMultiTouchReplayReport {
@@ -36,6 +48,8 @@ pub struct CanvasMultiTouchReplayReport {
     pub passed: usize,
     pub failed: usize,
     pub cases: Vec<CanvasMultiTouchReplayCase>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub offscreen: Option<Value>,
 }
 
 #[derive(Serialize)]
@@ -47,19 +61,39 @@ pub struct CanvasMultiTouchReplayCase {
 }
 
 pub fn verify_canvas_multi_touch_replay(fixture: &str) -> Result<CanvasMultiTouchReplayReport, String> {
+    run(fixture, |_, _, _| Ok(None))
+}
+
+fn run(fixture: &str, mut capture: impl FnMut(&Replay, &str, usize) -> Result<Option<Value>, String>) -> Result<CanvasMultiTouchReplayReport, String> {
     let fixture_blake3 = blake3::hash(fixture.as_bytes()).to_hex().to_string();
     let fixture: Fixture = serde_json::from_str(fixture).map_err(|error| error.to_string())?;
     if fixture.version != 1 || fixture.cases.is_empty() { return Err("Expected a nonempty Canvas multi-touch v1 fixture".into()); }
-    let mut report = CanvasMultiTouchReplayReport { fixture_blake3, passed: 0, failed: 0, cases: Vec::new() };
+    let mut report = CanvasMultiTouchReplayReport { fixture_blake3, passed: 0, failed: 0, cases: Vec::new(), offscreen: None };
     for case in fixture.cases {
-        let mut replay = Replay::new(fixture.viewport)?;
+        if !case.captures.is_empty() && (case.id.is_empty() || !case.id.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-' || c == b'_')
+            || case.captures.windows(2).any(|steps| steps[0] >= steps[1]) || case.captures.last() > Some(&case.input.len())
+            || report.cases.iter().any(|prior| prior.id.eq_ignore_ascii_case(&case.id))) {
+            return Err(format!("{}: expected a unique capture-safe case ID and increasing capture steps in 0..={}", case.id, case.input.len()));
+        }
+        let mut replay = Replay::new(fixture.viewport, case.layout)?;
         let mut errors = Vec::new();
+        if case.captures.first() == Some(&0) { replay.record(0, "initial", Value::Null); }
+        let mut capture_boundary = |replay: &mut Replay, step: usize, errors: &mut Vec<String>| {
+            if case.captures.binary_search(&step).is_err() { return; }
+            match capture(replay, &case.id, step) {
+                Ok(Some(frame)) => replay.boundaries.last_mut().unwrap()["capture"] = frame,
+                Ok(None) => {},
+                Err(error) => errors.push(format!("step {step} capture: {error}")),
+            }
+        };
+        capture_boundary(&mut replay, 0, &mut errors);
         for (step, input) in case.input.iter().enumerate() {
             let step = step + 1;
             if let Err(error) = replay.apply(step, input) { errors.push(format!("step {step}: {error}")); break; }
             for check in case.checks.iter().filter(|check| check.first().and_then(Value::as_u64) == Some(step as u64)) {
                 if let Err(error) = replay.check(check) { errors.push(format!("step {step}: {error}")); }
             }
+            capture_boundary(&mut replay, step, &mut errors);
         }
         for check in &case.checks {
             if !check.first().and_then(Value::as_u64).is_some_and(|step| (1..=case.input.len() as u64).contains(&step)) {
@@ -80,6 +114,9 @@ pub fn verify_canvas_multi_touch_replay(fixture: &str) -> Result<CanvasMultiTouc
 
 pub fn write_canvas_multi_touch_report(fixture: &Path, report_dir: &Path) -> Result<(), String> {
     let input = std::fs::read_to_string(fixture).map_err(|error| format!("{}: {error}", fixture.display()))?;
+    #[cfg(not(target_arch = "wasm32"))]
+    let report = offscreen::run(&input, report_dir)?;
+    #[cfg(target_arch = "wasm32")]
     let report = verify_canvas_multi_touch_replay(&input)?;
     std::fs::create_dir_all(report_dir).map_err(|error| format!("{}: {error}", report_dir.display()))?;
     let path = report_dir.join("canvas-multi-touch.json");
@@ -107,7 +144,9 @@ struct Replay {
     mouse_edges_since_touch_down: usize,
     focused: bool,
     viewport: CanvasViewport,
+    layout: Layout,
     nodes: BTreeMap<&'static str, Entity>,
+    sliders: BTreeMap<&'static str, ue::SliderGraphics>,
     ids: BTreeMap<u64, String>,
     rows: Vec<Vec<Value>>,
     boundaries: Vec<Value>,
@@ -115,12 +154,30 @@ struct Replay {
 }
 
 impl Replay {
-    fn new(viewport: [f32; 7]) -> Result<Self, String> {
+    fn new(viewport: [f32; 7], layout: Layout) -> Result<Self, String> {
         let viewport = parse_viewport(viewport)?;
         let mut world = World::new();
         let root = world.spawn((UiCanvas::default(), CanvasScaler { scale_mode: CanvasScaleMode::ScaleWithScreenSize,
             reference_resolution: viewport.target_size.map(|size| size as f32), ..Default::default() })).id();
         let mut nodes = BTreeMap::new();
+        let sliders = if layout != Layout::Route {
+            ue::spawn(&mut world, root, layout, &mut nodes)
+        } else {
+            Self::spawn_route_controls(&mut world, root, &mut nodes);
+            BTreeMap::new()
+        };
+        world.insert_resource(DragEvents::default());
+        let mut runtime = CanvasRuntime::default();
+        runtime.set_canvas_drag_dispatch(Some(record_drag));
+        runtime.begin_play(&mut world);
+        let mut replay = Self { world, runtime, touch: CanvasTouchInput::default(), mouse: InputState::default(), mouse_press: false,
+            mouse_edges_since_touch_down: 0, focused: true,
+            viewport, layout, nodes, sliders, ids: BTreeMap::new(), rows: Vec::new(), boundaries: Vec::new(), last_event: None };
+        replay.layout();
+        Ok(replay)
+    }
+
+    fn spawn_route_controls(world: &mut World, root: Entity, nodes: &mut BTreeMap<&'static str, Entity>) {
         for (index, (name, rect)) in [("A", [80.0, 80.0, 80.0, 80.0]), ("B", [480.0, 80.0, 80.0, 80.0]),
             ("I", [80.0, 240.0, 120.0, 80.0]), ("J", [480.0, 240.0, 120.0, 80.0]), ("L", [280.0, 240.0, 160.0, 80.0])].into_iter().enumerate()
         {
@@ -134,15 +191,6 @@ impl Replay {
             }
             nodes.insert(name, entity);
         }
-        world.insert_resource(DragEvents::default());
-        let mut runtime = CanvasRuntime::default();
-        runtime.set_canvas_drag_dispatch(Some(record_drag));
-        runtime.begin_play(&mut world);
-        let mut replay = Self { world, runtime, touch: CanvasTouchInput::default(), mouse: InputState::default(), mouse_press: false,
-            mouse_edges_since_touch_down: 0, focused: true,
-            viewport, nodes, ids: BTreeMap::new(), rows: Vec::new(), boundaries: Vec::new(), last_event: None };
-        replay.layout();
-        Ok(replay)
     }
 
     fn layout(&mut self) { self.runtime.layout_frame(&mut self.world, CanvasView::new(VIEW, self.viewport, None)); }
@@ -214,8 +262,26 @@ impl Replay {
                 self.layout();
             }
             "disable" | "enable" => self.set_enabled(self.node(input, 1)?, kind == "enable"),
+            "tab" | "shiftTab" | "enterDown" | "enterHeld" | "enterUp" | "tick" if self.layout != Layout::Route => {
+                let mut nav = CanvasNavInput { unscaled_dt_sec: 1.0 / 60.0, ..Default::default() };
+                match kind {
+                    "tab" | "shiftTab" => {
+                        nav.keys_just_pressed.push(KeyCode::Tab);
+                        nav.modifiers = Modifiers { shift: kind == "shiftTab", ..Default::default() };
+                    }
+                    "enterDown" => { nav.keys_down.push(KeyCode::Enter); nav.keys_just_pressed.push(KeyCode::Enter); }
+                    "enterHeld" => nav.keys_down.push(KeyCode::Enter),
+                    "enterUp" => nav.keys_just_released.push(KeyCode::Enter),
+                    _ => {},
+                }
+                if self.focused {
+                    let output = self.runtime.route_nav_input(&mut self.world, &nav);
+                    for click in output.clicks { self.rows.push(vec![json!(step), json!("click"), json!("key"), Value::Null, json!(self.name(click.button))]); }
+                }
+            }
             _ => return Err(format!("Unknown replay input {kind}")),
         }
+        if self.layout != Layout::Route && self.runtime.flush_standard_values(&mut self.world) { self.layout(); }
         self.mouse_edges_since_touch_down += self.mouse.edges().len();
         self.record(step, kind, metadata);
         Ok(())
@@ -285,12 +351,14 @@ impl Replay {
             };
             self.push(step, phase, event.pointer_id, hit, self.name(event.source.entity), detail);
         }
-        self.boundaries.push(json!({"step": step, "input": kind, "contact": metadata, "events": diagnostics,
+        let mut boundary = json!({"step": step, "input": kind, "contact": metadata, "events": diagnostics,
             "focused": self.runtime.focused_entity().and_then(|entity| self.name(entity)), "ime": self.runtime.ime_cursor_area(&self.world).is_some(),
             "pressed": self.nodes.iter().filter_map(|(name, entity)| (self.runtime.selectable_visual_state(&self.world, *entity) == SelectableVisualState::Pressed).then_some(name)).collect::<Vec<_>>(),
             "slider": self.world.get::<UiSlider>(self.nodes["L"]).map(|slider| slider.value),
             "writer": self.runtime.slider_writer(self.nodes["L"]), "activeContacts": self.touch.active_count(),
-            "gameEdges": self.world.get_resource::<CanvasGameTouches>().map(|state| state.edges().iter().map(|event| (event.sample.pointer_id, format!("{:?}", event.phase))).collect::<Vec<_>>())}));
+            "gameEdges": self.world.get_resource::<CanvasGameTouches>().map(|state| state.edges().iter().map(|event| (event.sample.pointer_id, format!("{:?}", event.phase))).collect::<Vec<_>>())});
+        if self.layout != Layout::Route { boundary["controls"] = ue::observe(self); }
+        self.boundaries.push(boundary);
     }
 
     fn event_details(&self, event: &CanvasPointerEvent) -> Value {
@@ -320,6 +388,7 @@ impl Replay {
 
     fn id(&self, row: &[Value], index: usize) -> Result<u64, String> {
         let key = string(row, index)?;
+        if key == "m" { return Ok(MOUSE_POINTER_ID); }
         self.ids.iter().find_map(|(&id, name)| (name == key).then_some(id)).ok_or_else(|| format!("Unknown contact {key}"))
     }
 
@@ -340,10 +409,12 @@ impl Replay {
                 return Ok(());
             }
             "pressed" => (json!(self.runtime.selectable_visual_state(&self.world, self.node(row, 2)?) == SelectableVisualState::Pressed), 3),
+            "visual" => (json!(format!("{:?}", self.runtime.selectable_visual_state(&self.world, self.node(row, 2)?))), 3),
             "captured" => (json!(self.runtime.pointer_capture(self.id(row, 2)?).and_then(|capture| self.name(capture.entity))), 3),
             "suppressed" => (json!(self.runtime.pointer_suppressed(self.id(row, 2)?)), 3),
             "focused" => (json!(self.runtime.focused_entity().and_then(|entity| self.name(entity))), 2),
             "ime" => (json!(self.runtime.ime_cursor_area(&self.world).is_some()), 2),
+            "submit" => (json!(self.runtime.nav.submit.and_then(|submit| self.name(submit.entity))), 2),
             "mouseEdges" => (json!(self.mouse_edges_since_touch_down), 2),
             "gameTouchEdges" => (json!(self.world.get_resource::<CanvasGameTouches>().map_or_else(Vec::new, |state| state.edges().iter()
                 .map(|event| (self.pointer(event.sample.pointer_id), format!("{:?}", event.phase))).collect())), 2),
@@ -356,10 +427,15 @@ impl Replay {
                 return Ok(());
             }
             "writer" => (json!(self.runtime.slider_writer(self.node(row, 2)?).and_then(|id| self.pointer(id))), 3),
-            "slider" => {
-                let actual = self.world.get::<UiSlider>(self.node(row, 2)?).ok_or("Expected a Slider")?.value;
+            "scrollDrag" => (json!(self.runtime.active_scroll_drag(self.id(row, 2)?).and_then(|receiver| self.name(receiver.entity))), 3),
+            "sliderChanges" => (json!(self.runtime.standard.slider_and_toggle_counts().0), 2),
+            "readout" => (json!(self.sliders.get(string(row, 2)?).and_then(|parts| parts.readout(&self.world))), 3),
+            "slider" | "scrollY" => {
+                let entity = self.node(row, 2)?;
+                let actual = if kind == "slider" { self.world.get::<UiSlider>(entity).ok_or("Expected a Slider")?.value }
+                    else { self.runtime.scroll_status(&self.world, entity).ok_or("Expected a ScrollRect")?.offset[1] };
                 let expected = number(row, 3)?;
-                return if close(f64::from(actual), expected) { Ok(()) } else { Err(format!("slider: expected {expected}, got {actual}")) };
+                return if close(f64::from(actual), expected) { Ok(()) } else { Err(format!("{kind}: expected {expected}, got {actual}")) };
             }
             _ => return Err(format!("Unknown replay check {kind}")),
         };
@@ -371,18 +447,21 @@ impl Replay {
         if self.touch.active_count() != 0 { errors.push(format!("{} raw contacts remain", self.touch.active_count())); }
         if self.world.get_resource::<CanvasGameTouches>().is_some_and(|state| state.held().next().is_some()) { errors.push("Game touch state remains held".into()); }
         for &id in self.ids.keys() {
-            if self.runtime.pointer_capture(id).is_some() || self.runtime.pointer_suppressed(id) {
-                errors.push(format!("{} retains capture or suppression", self.pointer(id).unwrap()));
+            if self.runtime.pointer_capture(id).is_some() || self.runtime.pointer_suppressed(id) || self.runtime.active_scroll_drag(id).is_some() {
+                errors.push(format!("{} retains capture, suppression or scroll ownership", self.pointer(id).unwrap()));
             }
         }
-        if self.runtime.pointer_capture(MOUSE_POINTER_ID).is_some() || self.runtime.slider_writer(self.nodes["L"]).is_some() {
-            errors.push("Mouse capture or Slider writer remains".into());
+        if self.runtime.pointer_capture(MOUSE_POINTER_ID).is_some() || self.runtime.nav.submit.is_some() {
+            errors.push("Mouse capture or confirmation latch remains".into());
         }
-        for name in ["A", "B"] {
-            let expected = case.expect.iter().filter(|row| row.get(1).and_then(Value::as_str) == Some("click") && row.get(4).and_then(Value::as_str) == Some(name)).count();
-            let actual = self.runtime.click_count(self.nodes[name]);
-            if actual as usize != expected { errors.push(format!("{name} click count: expected {expected}, got {actual}")); }
-            if self.runtime.selectable_visual_state(&self.world, self.nodes[name]) == SelectableVisualState::Pressed {
+        for (&name, &entity) in &self.nodes {
+            if self.runtime.slider_writer(entity).is_some() { errors.push(format!("{name} retains Slider ownership")); }
+            if self.world.get::<UiButton>(entity).is_some() {
+                let expected = case.expect.iter().filter(|row| row.get(1).and_then(Value::as_str) == Some("click") && row.get(4).and_then(Value::as_str) == Some(name)).count();
+                let actual = self.runtime.click_count(entity);
+                if actual as usize != expected { errors.push(format!("{name} click count: expected {expected}, got {actual}")); }
+            }
+            if self.runtime.selectable_visual_state(&self.world, entity) == SelectableVisualState::Pressed {
                 errors.push(format!("{name} remains pressed"));
             }
         }
