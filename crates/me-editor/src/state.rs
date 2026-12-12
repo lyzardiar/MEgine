@@ -319,6 +319,7 @@ pub struct EditorState {
     pub(crate) missing_sprite_references: HashSet<(Option<AssetGuid>, String, u32)>,
     pub asset_children: HashMap<PathBuf, Vec<usize>>,
     pub project_favorite: Option<AssetFavorite>,
+    pub(crate) project_bookmarks: crate::project_panel::favorites::Bookmarks,
     pub project_type_filter: AssetTypeFilter,
     pub project_two_column: bool,
     pub(crate) project_split: crate::project_panel::split::ColumnSplit,
@@ -390,6 +391,7 @@ impl EditorState {
     }
 
     pub(crate) fn for_project(root: PathBuf, assets_root: PathBuf) -> Self {
+        let project_bookmarks = crate::project_panel::favorites::Bookmarks::load(&root);
         let saved_dock = std::fs::read_to_string(root.join("Library/EditorLayouts/custom.ron"))
             .ok()
             .and_then(|s| ron::from_str::<DockWorkspace>(&s).ok());
@@ -643,6 +645,7 @@ impl EditorState {
             missing_sprite_references: HashSet::new(),
             asset_children: HashMap::new(),
             project_favorite: None,
+            project_bookmarks,
             project_type_filter: AssetTypeFilter::All,
             project_two_column: true,
             selected_asset: None,

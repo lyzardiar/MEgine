@@ -186,6 +186,7 @@ pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
         let reason = state.prefab_variant_creation_reason(path);
         entries.insert(1, item_ex("AssetCreate_PrefabVariant", Some(ic::PACKAGE), "Create Prefab Variant", reason.unwrap_or_default(), reason.is_none(), false));
     }
+    if let Some(entry) = crate::project_panel::favorites::context_entry(state) { entries.insert(1, entry); }
     entries
 }
 

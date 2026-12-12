@@ -447,6 +447,7 @@ pub fn attach_active_popover(
             item_ex(&id, None, kind.label(), "", true, current)
         }).collect()),
         OpenMenu::ProjectCreate => ("ProjCreateBtn", create_asset_entries(state.is_playing)),
+        OpenMenu::ProjectFavorites => (crate::project_panel::favorites::BUTTON, crate::project_panel::favorites::entries(state)),
         OpenMenu::ProjectTypeFilter => {
             let cur = state.project_type_filter;
             (

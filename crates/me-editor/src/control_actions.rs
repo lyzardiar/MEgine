@@ -172,6 +172,7 @@ pub fn handle_unity_command(
     if name == "ProfMod_Audio" { state.audio.profiler_open = !state.audio.profiler_open; return true; }
     if crate::font_settings_ui::command(name, state, app) || crate::font_importer::command(name, state, app, renderer.as_deref_mut()) || crate::inspector_font_ui::command(name, state, app) { return true; }
     if crate::localization_table_ui::leave_command(name, state, app, renderer.as_deref_mut()) || crate::localization_actions::command(name, state, app) { return true; }
+    if crate::project_panel::favorites::command(name, state, app) { return true; }
     if crate::inspector_particle_3d::handle(name, state, app) { return true; }
     if crate::inspector_particle_2d::handle(name, state, app) || crate::tile_palette::command(name, state, app)
         || crate::inspector_tilemap::command(name, state, app)
@@ -683,6 +684,7 @@ pub fn route_dynamic_click(
         audio::importer::invalidate_preview(state, app);
         state.audio.draft = None;
     }
+    if crate::project_panel::favorites::is_activation(other) { crate::project_panel::favorites::activate(other, state, app); return; }
     match other {
         "Fold_Hierarchy" => { state.fold_hierarchy = !state.fold_hierarchy; return; }
         "Fold_SceneRoot" => { toggle_set(&mut state.collapsed_nodes, SCENE_ROOT_KEY); return; }

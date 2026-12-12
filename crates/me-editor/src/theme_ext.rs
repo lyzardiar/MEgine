@@ -262,6 +262,7 @@ pub enum OpenMenu {
     AudioLoadTypePick,
     ProjectCreate,
     ProjectTypeFilter,
+    ProjectFavorites,
     Shading,
     GameAspect,
     LocalePreview,
@@ -386,7 +387,7 @@ pub fn layer_name(layer: u8) -> &'static str {
 }
 
 #[allow(clippy::enum_variant_names)]
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum AssetFavorite {
     AllFonts,
     AllModels,
@@ -397,7 +398,7 @@ pub enum AssetFavorite {
     AllAudio,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum AssetTypeFilter {
     Fonts,
     Localization,

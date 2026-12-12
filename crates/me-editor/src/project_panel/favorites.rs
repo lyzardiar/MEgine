@@ -1,0 +1,266 @@
+//! Project-specific bookmarks for folders and saved searches.
+use crate::{menu_engine::{MenuEntry, item_ex, submenu}, state::{AssetFavorite, AssetTypeFilter, EditorState, FocusPanel, FocusedInput, OpenMenu, audio}};
+use me_app::App;
+use me_project::{DirectoryFileId, cache_paths::is_reparse_or_symlink, directory_file_id, open_plain_file, pin_plain_directory};
+use me_ui::icons::lucide as ic;
+use serde::{Deserialize, Serialize};
+use std::{fs, io::{self, Read}, path::{Component, Path, PathBuf}};
+
+pub(crate) const BUTTON: &str = "ProjectFavoritesBtn";
+const ADD: &str = "ProjectFavoriteFolder";
+const ADD_SELECTED: &str = "ProjectFavoriteSelectedFolder";
+const SAVE_SEARCH: &str = "ProjectFavoriteSearch";
+const OPEN: &str = "Fav_User_";
+const REMOVE: &str = "ProjectFavoriteRemove_";
+const FILE: &str = "ProjectFavorites.ron";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Folder {
+    relative: PathBuf,
+    identity: DirectoryFileId,
+}
+
+impl Folder {
+    fn identify(root: &Path, path: &Path) -> io::Result<Self> {
+        let relative = path.strip_prefix(root).map_err(io::Error::other)?;
+        Ok(Self { relative: relative.to_owned(), identity: checked_folder(root, relative)? })
+    }
+
+    fn resolve(&self, root: &Path) -> Option<PathBuf> {
+        (checked_folder(root, &self.relative).ok()? == self.identity).then(|| root.join(&self.relative))
+    }
+}
+
+fn checked_folder(root: &Path, relative: &Path) -> io::Result<DirectoryFileId> {
+    let mut path = root.to_owned();
+    let mut pins = vec![pin_plain_directory(root)?];
+    for part in relative.components() {
+        let Component::Normal(part) = part else { return Err(io::Error::other("Invalid bookmark path")); };
+        path.push(part);
+        pins.push(pin_plain_directory(&path)?);
+    }
+    directory_file_id(&path)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+struct Search {
+    query: String,
+    favorite: Option<AssetFavorite>,
+    filter: AssetTypeFilter,
+}
+
+impl Search {
+    fn current(state: &EditorState) -> Self {
+        Self { query: state.project_search.trim().to_owned(), favorite: state.project_favorite, filter: state.project_type_filter }
+    }
+
+    fn active(&self) -> bool { !self.query.is_empty() || self.favorite.is_some() || self.filter != AssetTypeFilter::All }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub(crate) struct Bookmark {
+    id: u64,
+    folder: Folder,
+    search: Option<Search>,
+}
+
+impl Bookmark {
+    pub(super) fn command(&self) -> String { format!("{OPEN}{}", self.id) }
+
+    pub(super) fn icon(&self) -> char { if self.search.is_some() { ic::SEARCH } else { ic::FOLDER } }
+
+    pub(super) fn label(&self, root: &Path) -> String {
+        let folder = self.folder.relative.file_name().or_else(|| root.file_name()).map_or_else(|| "Assets".into(), |name| name.to_string_lossy());
+        let Some(search) = &self.search else { return folder.into_owned(); };
+        if !search.query.is_empty() { return format!("{} · {folder}", search.query); }
+        if search.filter != AssetTypeFilter::All { return format!("{} · {folder}", search.filter.label()); }
+        format!("{} · {folder}", search.favorite.map_or("Search", favorite_label))
+    }
+
+    pub(super) fn selected(&self, state: &EditorState) -> bool {
+        let global = self.search.as_ref().is_some_and(|saved| saved.favorite.is_some());
+        (global || state.current_dir.strip_prefix(&state.assets_root).is_ok_and(|path| path == self.folder.relative))
+            && state.selected_asset.is_none()
+            && self.search.as_ref().map_or_else(|| !Search::current(state).active(), |saved| *saved == Search::current(state))
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub(crate) struct Bookmarks {
+    next_id: u64,
+    pub(super) entries: Vec<Bookmark>,
+    #[serde(skip)]
+    load_failed: bool,
+}
+
+impl Bookmarks {
+    pub(crate) fn load(root: &Path) -> Self {
+        let read = || -> Result<Self, Box<dyn std::error::Error>> {
+            let library = root.join("Library");
+            let _root = pin_plain_directory(root)?;
+            let _library = pin_plain_directory(&library)?;
+            let mut text = String::new();
+            open_plain_file(&library.join(FILE), false, false)?.read_to_string(&mut text)?;
+            let saved: Self = ron::from_str(&text)?;
+            let mut ids = std::collections::HashSet::new();
+            if saved.entries.iter().any(|entry| entry.id >= saved.next_id || !ids.insert(entry.id)) {
+                return Err(io::Error::other("Invalid bookmark identities").into());
+            }
+            Ok(saved)
+        };
+        match read() {
+            Ok(saved) => saved,
+            Err(error) if error.downcast_ref::<io::Error>().is_some_and(|error| error.kind() == io::ErrorKind::NotFound) => Self::default(),
+            Err(_) => Self { load_failed: true, ..Default::default() },
+        }
+    }
+
+    fn save(&self, root: &Path) -> Result<(), Box<dyn std::error::Error>> {
+        if self.load_failed { return Err(io::Error::other("Project favorites could not be read").into()); }
+        let library = root.join("Library");
+        let _root = pin_plain_directory(root)?;
+        match fs::create_dir(&library) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
+        let _library = pin_plain_directory(&library)?;
+        let path = library.join(FILE);
+        match fs::symlink_metadata(&path) {
+            Ok(meta) if !meta.is_file() || is_reparse_or_symlink(&meta) => return Err(io::Error::other("Invalid project favorites file").into()),
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error.into()),
+        }
+        me_project::atomic_ron(&path, self, true)?;
+        Ok(())
+    }
+}
+
+fn favorite_label(favorite: AssetFavorite) -> &'static str {
+    match favorite {
+        AssetFavorite::AllModels => "All Models", AssetFavorite::AllTextures => "All Textures",
+        AssetFavorite::AllScenes => "All Scenes", AssetFavorite::AllMaterials => "All Materials",
+        AssetFavorite::AllFonts => "All Fonts", AssetFavorite::AllScripts => "All Scripts", AssetFavorite::AllAudio => "All Audio",
+    }
+}
+
+fn save_new(state: &mut EditorState, path: &Path, search: Option<Search>) -> Result<(), Box<dyn std::error::Error>> {
+    let folder = Folder::identify(&state.assets_root, path)?;
+    let mut saved = state.project_bookmarks.clone();
+    if saved.entries.iter().any(|entry| entry.folder == folder && entry.search == search) { return Ok(()); }
+    let id = saved.next_id;
+    saved.next_id = id.checked_add(1).ok_or_else(|| io::Error::other("Too many project favorites"))?;
+    saved.entries.push(Bookmark { id, folder, search });
+    saved.save(&state.project_root)?;
+    state.project_bookmarks = saved;
+    Ok(())
+}
+
+pub(crate) fn remap_folder(state: &mut EditorState, from: &Path, to: &Path) {
+    let Ok(from) = from.strip_prefix(&state.assets_root) else { return; };
+    let Ok(to) = to.strip_prefix(&state.assets_root) else { return; };
+    let mut moved = false;
+    for entry in &mut state.project_bookmarks.entries {
+        if let Ok(tail) = entry.folder.relative.strip_prefix(from) {
+            entry.folder.relative = to.join(tail);
+            moved = true;
+        }
+    }
+    if moved && let Err(error) = state.project_bookmarks.save(&state.project_root) {
+        state.log("WARN", format!("Could not save moved Project favorites: {error}"));
+    }
+}
+
+pub(crate) fn entries(state: &EditorState) -> Vec<MenuEntry> {
+    let mut items = vec![
+        item_ex(ADD, Some(ic::FOLDER), "Favorite Current Folder", "", true, false),
+        item_ex(SAVE_SEARCH, Some(ic::SEARCH), "Save Current Search", "", Search::current(state).active(), false),
+    ];
+    if !state.project_bookmarks.entries.is_empty() {
+        items.push(MenuEntry::Separator);
+        let mut remove = Vec::new();
+        for entry in &state.project_bookmarks.entries {
+            let label = entry.label(&state.assets_root);
+            items.push(item_ex(entry.command(), Some(entry.icon()), label.clone(), "", true, entry.selected(state)));
+            remove.push(item_ex(format!("{REMOVE}{}", entry.id), Some(ic::TRASH_2), label, "", true, false));
+        }
+        items.push(submenu("ProjectFavoriteRemove", None, "Remove Favorite", remove));
+    }
+    items
+}
+
+pub(crate) fn context_entry(state: &EditorState) -> Option<MenuEntry> {
+    state.selected_asset.as_ref().filter(|path| path.starts_with(&state.assets_root) && path.is_dir())?;
+    Some(item_ex(ADD_SELECTED, Some(ic::STAR), "Favorite Folder", "", true, false))
+}
+
+pub(crate) fn open_menu(state: &mut EditorState, app: &mut App) {
+    crate::keyboard::finish_text_focus(state, app);
+    state.close_menus();
+    state.focus_panel = FocusPanel::Project;
+    state.open_menu = OpenMenu::ProjectFavorites;
+}
+
+pub(crate) fn is_activation(id: &str) -> bool { id.starts_with(OPEN) }
+
+pub(crate) fn activate(id: &str, state: &mut EditorState, app: &mut App) {
+    let Some(id) = id.strip_prefix(OPEN).and_then(|id| id.parse::<u64>().ok()) else { return; };
+    let Some(entry) = state.project_bookmarks.entries.iter().find(|entry| entry.id == id).cloned() else { return; };
+    let Some(path) = entry.folder.resolve(&state.assets_root) else {
+        state.log("WARN", format!("Favorite folder unavailable: {}", entry.folder.relative.display()));
+        return;
+    };
+    state.open_folder(path);
+    state.selected_asset = None;
+    state.project_sprite_slice = 0;
+    state.project_keyboard_cursor = None;
+    state.focused_input = FocusedInput::None;
+    state.focus_panel = FocusPanel::Project;
+    state.project_search.clear();
+    state.project_type_filter = AssetTypeFilter::All;
+    if let Some(search) = entry.search {
+        state.project_search = search.query;
+        state.project_favorite = search.favorite;
+        state.project_type_filter = search.filter;
+        if search.favorite == Some(AssetFavorite::AllAudio) || search.filter == AssetTypeFilter::Audio {
+            audio::input::index_project(state, app);
+        }
+    }
+    state.reset_project_scroll();
+}
+
+pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if is_activation(id) {
+        crate::control_actions::route_dynamic_click(id, false, state, app, None);
+        return true;
+    }
+    let result = match id {
+        ADD => save_new(state, &state.current_dir.clone(), None),
+        ADD_SELECTED => {
+            let Some(path) = state.selected_asset.clone() else { return true; };
+            save_new(state, &path, None)
+        }
+        SAVE_SEARCH => {
+            let search = Search::current(state);
+            if !search.active() { return true; }
+            let folder = if search.favorite.is_some() { state.assets_root.clone() } else { state.current_dir.clone() };
+            save_new(state, &folder, Some(search))
+        }
+        _ => {
+            let Some(id) = id.strip_prefix(REMOVE).and_then(|id| id.parse::<u64>().ok()) else { return false; };
+            let mut saved = state.project_bookmarks.clone();
+            let previous = saved.entries.len();
+            saved.entries.retain(|entry| entry.id != id);
+            if saved.entries.len() == previous { return true; }
+            let result = saved.save(&state.project_root);
+            if result.is_ok() { state.project_bookmarks = saved; }
+            result
+        }
+    };
+    if let Err(error) = result { state.log("WARN", format!("Could not update Project favorites: {error}")); }
+    true
+}
+
+#[cfg(test)]
+mod tests;

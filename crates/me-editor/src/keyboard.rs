@@ -151,6 +151,10 @@ impl EditorInputController {
                 return;
             }
         }
+        if pressed && !repeat && code == Some(KeyCode::KeyB) && ctrl && !shift && alt && !self.modifiers.super_key()
+            && state.focus_panel == FocusPanel::Project && state.active_modal == ActiveModal::None && state.open_menu == OpenMenu::None
+            && self.active_drag.is_none() && state.focused_input == FocusedInput::None
+        { crate::project_panel::favorites::open_menu(state, app); return; }
         if pressed && let Some(key) = code
             && self.active_drag.is_none()
             && (!self.modifiers.super_key())

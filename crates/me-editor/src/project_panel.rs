@@ -15,6 +15,7 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, Widg
 
 mod asset_previews;
 mod audio_previews;
+pub(crate) mod favorites;
 pub(crate) mod material_previews;
 mod model_previews;
 pub(crate) mod rows;
@@ -79,7 +80,8 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, width: f32, h: f32)
         push_dir(state, &state.assets_root, 1, &mut flat, false);
     }
     // Scroll the whole column. Pinning favorites hid the directory tree in short docks.
-    let header_rows = favorites.len() + 1;
+    let fixed_rows = favorites.len() + 1;
+    let header_rows = fixed_rows + state.project_bookmarks.entries.len();
     let height = (h - 2.0).max(ROW_H);
     let whole_rows = (height / ROW_H).floor() as usize;
     let max_start = (flat.len() + header_rows).saturating_sub(whole_rows);
@@ -114,6 +116,14 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, width: f32, h: f32)
             },
         );
         tree.add_child(pane, r);
+    }
+    for entry in state.project_bookmarks.entries.iter().take(end.saturating_sub(fixed_rows)).skip(start.saturating_sub(fixed_rows)) {
+        let row = kit::tree_row(tree, state, TreeRowSpec {
+            id: entry.command(), depth: 0, expanded: None, fold_id: String::new(), icon: entry.icon(), icon_color: pk::MUTED,
+            label: &entry.label(&state.assets_root), label_color: pk::TEXT, suffix: None, badge: None,
+            selected: entry.selected(state), focused_panel,
+        });
+        tree.add_child(pane, row);
     }
     let root_label = state
         .assets_root
@@ -188,6 +198,11 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
     );
 
     let compact = w < 420.0;
+    let filt_active = state.project_type_filter != AssetTypeFilter::All;
+    let filt_lbl = if filt_active { state.project_type_filter.label() } else { "Type" };
+    let search_width = (w * 0.28).clamp(140.0, 220.0);
+    let crumb_width = if compact { w - 16.0 - 3.0 * 24.0 - 3.0 * 5.0 }
+        else { w - 16.0 - 3.0 * 24.0 - 5.0 * 5.0 - kit::text_btn_width(filt_lbl, true, true) - search_width };
     let bar = kit::row(tree, "ProjectBar", BAR_H, 5.0, [8.0, 8.0]);
     let add = kit::icon_btn(tree, state, "ProjCreateBtn", ic::PLUS, 24.0, 15.0, state.open_menu == OpenMenu::ProjectCreate, pk::TEXT);
     tree.add_child(bar, add);
@@ -211,18 +226,32 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
             tree.add_child(crumbs, t);
         }
         None => {
-            let rel = state.asset_rel(&state.current_dir);
-            let segs: Vec<&str> = rel.split('/').collect();
-            for (i, s) in segs.iter().enumerate() {
+            let root = state.assets_root.file_name().map_or_else(|| "Assets".into(), |name| name.to_string_lossy());
+            let relative = state.current_dir.strip_prefix(&state.assets_root).unwrap_or_else(|_| std::path::Path::new(""));
+            let segs: Vec<_> = std::iter::once(root).chain(relative.iter().map(|part| part.to_string_lossy())).collect();
+            let ancestor_width = |label: &str| kit::measure(label, 12.0, FontKind::Sans) + 10.0;
+            let elide_cost = ancestor_width("…") + 22.0;
+            let leaf_width = kit::measure(segs.last().unwrap(), 12.0, FontKind::SansSemibold) + 10.0;
+            let mut budget = crumb_width - leaf_width.clamp(48.0, 112.0);
+            let mut first = segs.len() - 1;
+            if !compact {
+                while first > 0 {
+                    let cost = ancestor_width(&segs[first - 1]) + 22.0;
+                    if budget < cost + if first > 1 { elide_cost } else { 0.0 } { break; }
+                    first -= 1;
+                    budget -= cost;
+                }
+            }
+            let ellipsis = first.checked_sub(1).filter(|_| budget >= elide_cost);
+            for i in ellipsis.into_iter().chain(first..segs.len()) {
                 let last = i + 1 == segs.len();
-                if compact && i + 2 < segs.len() { continue; }
-                if i > 0 && (!compact || last) {
+                if i > ellipsis.unwrap_or(first) {
                     let c = kit::icon(tree, format!("ProjectBar::sep{i}"), ic::CHEVRON_RIGHT, 12.0, pk::MUTED);
                     tree.add_child(crumbs, c);
                 }
-                let label = if compact && !last { "…" } else { s };
+                let label = if ellipsis == Some(i) { "…" } else { segs[i].as_ref() };
                 let id = format!("Crumb_{i}");
-                let tw = kit::measure(label, 12.0, if last { FontKind::SansSemibold } else { FontKind::Sans }) + 10.0;
+                let tw = ancestor_width(label);
                 let b = tree.spawn(
                     id.clone(),
                     WidgetKind::Button { label: label.into(), hovered: false, pressed: false },
@@ -247,9 +276,9 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
         }
     }
     tree.add_child(bar, crumbs);
+    let favorite = kit::icon_btn(tree, state, favorites::BUTTON, ic::STAR, 24.0, 13.0, state.open_menu == OpenMenu::ProjectFavorites, pk::TEXT);
+    tree.add_child(bar, favorite);
 
-    let filt_active = state.project_type_filter != AssetTypeFilter::All;
-    let filt_lbl = if filt_active { state.project_type_filter.label() } else { "Type" };
     let filt_selected = state.open_menu == OpenMenu::ProjectTypeFilter || filt_active;
     let filt_color = if filt_active { pk::PINK } else { pk::TEXT };
     let filt = if compact { kit::icon_btn(tree, state, "ProjTypeFilterBtn", ic::FILTER, 24.0, 13.0, filt_selected, filt_color) } else { kit::text_btn(
@@ -276,7 +305,7 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) ->
         "ProjectSearchWrap",
         WidgetKind::Panel,
         UiStyle {
-            direction: FlexDir::Row, width: (!compact).then_some((w * 0.28).clamp(140.0, 220.0)),
+            direction: FlexDir::Row, width: (!compact).then_some(search_width),
             height: Some(if compact { BAR_H } else { 24.0 }), pad: compact.then_some([8.0, 0.0, 8.0, 0.0]),
             align_items: Some(Align::Center), flex_shrink: 0.0, ..Default::default()
         },
