@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E182`、`E183`、`E184` 及 `E123` 避让补充对应 `8c19cfe8cf..14b9b37bc7`（含首尾）。Windows Debug 专项 23、GLES 着色器转译 1、整窗滚动 2、文字回放 2 通过（0）。三档图标遮挡像素均由 43 降到 0。RTX 3050 Vulkan、1600×900、1,200 PNG、221 帧，216 帧全可见项就绪，CPU 至提交 P95 19.55 ms，含等待 19.90 ms。回滚 16/16 就绪、零再解码和上传。144 JPEG 初次 1.48 s、再开 0.69 s，后者 144 命中和零写入、零解码。证据在本地 `tmp/docs-artifacts/editor-wave2/batch56-*`、`final-scroll.log` 和 `final-scroll-shots/`。未测交互桌面帧率与真机 GLES。
+
 - `E179`、`E180`、`E181` 对应 `dd6119ed4a..e9f77e2606`（含首尾）。Windows Debug 首轮编译遇到排序命令可见性和测试依赖问题（101）。修复后重跑 24 项全部通过（0）。覆盖组件移动与保存失败、旧布局回读、设备尺寸限制和音频静音，另用两种投影回读 96×96 GPU 像素，切回 Lit 后逐像素一致。证据在本地 `tmp/docs-artifacts/editor-wave2/batch55-*.{log,txt}`。待多窗口和跨设备还原。
 
 - `E175`、`E176`、`E177` 与验证 `E178` 对应 `a45dd47a25..3c35bad652`（含首尾）。Windows Debug 专项 26 项、独立原生回放 5 项、字形对照 2 次均通过（0）。1600×900 的 InputField 在 1.25 和 2 倍时变化 689 和 623 像素，均限占位文字内，边缘梯度 P95 从 88、91 提升至 104.75、125。1 倍和 Game 零差异。证据在本地 `tmp/docs-artifacts/editor-wave2/batch54-*.{log,txt}` 与 `raster-auto-74632-metrics.json`。待透视放大、多屏 DPI 及多字体压力验证。
