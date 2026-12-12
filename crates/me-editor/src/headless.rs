@@ -271,7 +271,10 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         editor_state.open_dock_panel("animator", "Animator", &["scene_view", "game_view"]);
         editor_state.tools.anim_selected = crate::tool_state::AnimatorSelection::State(1);
     }
-    if args.iter().any(|a| a == "--lighting-post") {
+    if args.iter().any(|a| a == "--lighting-realtime") {
+        editor_state.open_dock_panel("lighting", "Lighting", &["inspector"]);
+        editor_state.tools.light_tab = crate::tool_state::LightingTab::RealtimeLights;
+    } else if args.iter().any(|a| a == "--lighting-post") {
         editor_state.open_dock_panel("lighting", "Lighting", &["inspector"]);
         editor_state.tools.light_tab = crate::tool_state::LightingTab::PostProcessing;
     }
