@@ -163,8 +163,16 @@ pub(crate) fn key(key: winit::keyboard::KeyCode, shift: bool, state: &mut Editor
         match key {
             KeyCode::Tab | KeyCode::Escape => { state.close_menus(); return key == KeyCode::Escape; }
             KeyCode::ArrowUp | KeyCode::ArrowDown => {
-                let i = usize::from(state.hovered == format!("{OPTION}0"));
-                state.hovered = format!("{OPTION}{i}");
+                let count = LAYOUTS.len();
+                let current = state.hovered.strip_prefix(OPTION)
+                    .and_then(|index| index.parse::<usize>().ok())
+                    .filter(|&index| index < count);
+                let next = if key == KeyCode::ArrowUp {
+                    current.map_or(count - 1, |index| (index + count - 1) % count)
+                } else {
+                    current.map_or(0, |index| (index + 1) % count)
+                };
+                state.hovered = format!("{OPTION}{next}");
             }
             _ if activate => {
                 let option = state.hovered.clone();

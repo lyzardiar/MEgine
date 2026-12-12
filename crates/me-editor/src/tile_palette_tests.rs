@@ -217,6 +217,53 @@ fn tilemap_isometric_creation_and_grid_inspector() {
 }
 
 #[test]
+fn grid_layout_picker_keyboard_reaches_both_hex_layouts() {
+    use crate::inspector_tilemap as inspector;
+    let (_project, mut state, mut app) = editor();
+    let mut input = EditorInputController::default();
+    let layer = inspector::spawn_with_layout(&mut state, &mut app, None, GridLayout2D::Rectangular).unwrap();
+    let grid = app.world.get::<ParentEntity>(layer).unwrap().0;
+    state.select_entity(Some(grid), &app);
+    let initial = *app.world.get::<Grid2D>(grid).unwrap();
+    let initial_history = app.world.resource::<TransactionLog>().undo_len();
+    let workspace = crate::workspace::layout_published_workspace(&mut app, &state, 1024.0, 720.0);
+    click(&mut input, &workspace, "TileGridLayoutPickBtn", &mut state, &mut app);
+    assert!(inspector::picked(&state));
+    let popup = crate::workspace::layout_published_workspace(&mut app, &state, 1024.0, 720.0);
+    for index in 0..4 {
+        rect(&popup, &format!("CanvasPick_TileGridLayout_{index}"));
+    }
+
+    key(&mut input, KeyCode::ArrowUp, ModifiersState::empty(), &mut state, &mut app);
+    assert_eq!(state.hovered, "CanvasPick_TileGridLayout_3");
+    key(&mut input, KeyCode::ArrowDown, ModifiersState::empty(), &mut state, &mut app);
+    assert_eq!(state.hovered, "CanvasPick_TileGridLayout_0");
+    key(&mut input, KeyCode::Escape, ModifiersState::empty(), &mut state, &mut app);
+    assert!(!inspector::picked(&state));
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), initial_history);
+
+    key(&mut input, KeyCode::Enter, ModifiersState::empty(), &mut state, &mut app);
+    assert!(inspector::picked(&state));
+    for index in 1..=2 {
+        key(&mut input, KeyCode::ArrowDown, ModifiersState::empty(), &mut state, &mut app);
+        assert_eq!(state.hovered, format!("CanvasPick_TileGridLayout_{index}"));
+    }
+    key(&mut input, KeyCode::Enter, ModifiersState::empty(), &mut state, &mut app);
+    assert!(!inspector::picked(&state));
+    assert_eq!(app.world.get::<Grid2D>(grid).unwrap().layout, GridLayout2D::HexagonalPointyTop);
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), initial_history + 1);
+
+    key(&mut input, KeyCode::Enter, ModifiersState::empty(), &mut state, &mut app);
+    key(&mut input, KeyCode::ArrowDown, ModifiersState::empty(), &mut state, &mut app);
+    key(&mut input, KeyCode::Space, ModifiersState::empty(), &mut state, &mut app);
+    assert!(!inspector::picked(&state));
+    assert_eq!(app.world.get::<Grid2D>(grid).unwrap().layout, GridLayout2D::HexagonalFlatTop);
+    assert_eq!(state.undo(&mut app).as_deref(), Some("Set Grid Layout"));
+    assert_eq!(state.undo(&mut app).as_deref(), Some("Set Grid Layout"));
+    assert_eq!(app.world.get::<Grid2D>(grid), Some(&initial));
+}
+
+#[test]
 fn tile_palette_creation_and_repair_use_one_transaction_each() {
     let (_project, mut state, mut app) = editor();
     assert!(command("CreateTilemapBtn", &mut state, &mut app));
