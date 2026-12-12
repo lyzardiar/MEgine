@@ -737,6 +737,8 @@ fn prewarm_scene_preview_restarts_scrubs_and_survives_game_play() {
     let f0 = [(2, 2), (3, 1), (4, 1), (5, 0)];
     let f1 = [(3, 2), (4, 2), (5, 1), (6, 0), (7, 0)];
     assert_eq!(samples(preview), f0);
+    preview.toggle(no_seed);
+    assert_eq!(preview.playback(), Playback::Paused);
     preview.step(no_seed);
     assert_eq!(samples(preview), f1);
     preview.restart();

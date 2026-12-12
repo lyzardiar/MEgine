@@ -229,12 +229,14 @@ mod tests {
     fn gpu_profiler_compositor_capture_yields_then_resumes_and_switches_epoch() {
         let mut host = Offscreen::new(false, false);
         assert!(host.gpu.caps.supports_timestamp_query, "hardware timestamp coverage requires a timestamp-capable headless adapter");
+        // Prime timestamp queries before checking steady-state capture and replay.
+        host.frame(0, true, 880);
         host.frame(1, true, 880);
         host.frame(2, true, 1600);
         host.frame(3, true, 880);
         let labels = |live: &LiveGpuProfiler, no| {
             let frame = live.frame(no).unwrap();
-            assert!(matches!(frame.gpu_state, FrameGpuState::Ready(report) if report.gpu_frame_span_ms.is_some()));
+            assert!(matches!(frame.gpu_state, FrameGpuState::Ready(report) if report.gpu_frame_span_ms.is_some()), "frame {no}: {:?}, counters: {:?}", frame.gpu_state, live.counters());
             assert_eq!(frame.identity.target, TargetViewport::Game);
             frame.passes.iter().map(|pass| pass.label.as_str().to_owned()).collect::<Vec<_>>()
         };
