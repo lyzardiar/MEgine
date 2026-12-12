@@ -59,10 +59,13 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
         let scrollbar = record.ui_scrollbar.as_ref().map(|scrollbar| scrollbar.bindings());
         let toggle = record.ui_toggle.as_ref().map(|toggle| toggle.bindings());
         let dropdown = record.ui_dropdown.as_ref().map(|dropdown| dropdown.bindings());
+        let drag = record.ui_drag_source.as_ref().map(|source| [Some(source.preview_entity), source.on_drag_event.target().copied()]);
+        let drop_zone = record.ui_drop_zone.as_ref().map(|zone| [Some(zone.target_graphic), zone.on_drop_event.target().copied()]);
+        let drag_targets = drag.into_iter().chain(drop_zone).flatten().flatten();
         let trigger_targets = record.ui_event_trigger.iter().flat_map(|trigger| crate::CanvasTriggerKind::ALL.into_iter()
             .flat_map(|kind| trigger.bindings(kind).iter().map(|row| row.target)));
         for binding in scroll.into_iter().chain(list.into_iter().flatten()).chain(text).chain(first).chain(navigation.into_iter().flatten())
-            .chain(slider.into_iter().flatten()).chain(scrollbar.into_iter().flatten()).chain(toggle.into_iter().flatten()).chain(dropdown.into_iter().flatten()).chain(trigger_targets)
+            .chain(slider.into_iter().flatten()).chain(scrollbar.into_iter().flatten()).chain(toggle.into_iter().flatten()).chain(dropdown.into_iter().flatten()).chain(trigger_targets).chain(drag_targets)
         {
             if let CanvasEntityBinding::Entity(id) = binding && !ids.contains(&id) {
                 let target = Entity::from_bits(id);
@@ -85,7 +88,9 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
             external_binding_ids.insert(id, record_id(world, target));
         }
         let joints = record.fixed_joint_2d.as_ref().map(|joint| joint.connected_body)
-            .into_iter().chain(record.hinge_joint_2d.as_ref().map(|joint| joint.connected_body));
+            .into_iter().chain(record.hinge_joint_2d.as_ref().map(|joint| joint.connected_body))
+            .chain(record.fixed_joint_3d.as_ref().map(|joint| joint.connected_body))
+            .chain(record.hinge_joint_3d.as_ref().map(|joint| joint.connected_body));
         for binding in joints {
             if let SerializedBodyBinding::Entity(id) = binding && !ids.contains(&id) {
                 let target = Entity::from_bits(id);
@@ -160,12 +165,18 @@ pub(crate) fn prefab_subtree_order(records: &[EntityRecord], root: u64) -> Vec<u
 }
 
 impl SceneSubtree {
-    pub(crate) fn source_entities(&self) -> impl Iterator<Item = Entity> + '_ {
+    /// Original handles in root-first order. They may be stale after the source scene changes.
+    pub fn source_entities(&self) -> impl Iterator<Item = Entity> + '_ {
         self.records.iter().map(|record| Entity::from_bits(record.stable_id))
     }
 
     pub fn has_skinning_3d(&self) -> bool { self.records.iter().any(|record| record.skinned_mesh_3d.is_some()) }
     pub fn has_constant_force_2d(&self) -> bool { self.records.iter().any(|record| record.constant_force_2d.is_some()) }
+
+    /// Check the same record constraints as a same-world paste before a destructive cut.
+    pub fn validate_for_paste(&self) -> Result<(), SceneFormatError> {
+        crate::format::prepare_spawn_records(&self.records).map(|_| ())
+    }
 
     pub fn rename_root(&mut self, name: String) { self.records[0].name = name; }
 

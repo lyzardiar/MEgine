@@ -85,7 +85,8 @@ pub fn shading_mode_entries(debug: DebugViewMode) -> Vec<MenuEntry> {
 
 pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuEntry> {
     let has_sel = state.selected.is_some();
-    let has_clip = state.copied_entity.is_some();
+    let can_copy = has_sel && !state.is_playing;
+    let has_clip = state.copied_entity.is_some() && !state.is_playing;
     let hidden = state.selected.is_some_and(|e| state.hidden_entities.contains(&e.to_bits()));
     let locked = state.selected.is_some_and(|e| state.locked_entities.contains(&e.to_bits()));
     let has_parent = state.selected.is_some_and(|e| app.world.get::<ParentEntity>(e).is_some());
@@ -100,13 +101,13 @@ pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuE
     use crate::inspector_panel::prefab::prefab_ops;
     let child_locked = state.selected.is_some_and(|entity| prefab_ops::child_locked(app, entity));
     let mut entries = vec![
-        item_ex("HierCutBtn", Some(ic::SCISSORS), "Cut", "Ctrl+X", has_sel && !child_locked, false),
-        item_ex("HierCopyBtn", Some(ic::COPY), "Copy", "Ctrl+C", has_sel, false),
+        item_ex("HierCutBtn", Some(ic::SCISSORS), "Cut", "Ctrl+X", can_copy && !child_locked, false),
+        item_ex("HierCopyBtn", Some(ic::COPY), "Copy", "Ctrl+C", can_copy, false),
         item_ex("HierPasteBtn", Some(ic::CLIPBOARD), "Paste", "Ctrl+V", has_clip, false),
-        item_ex("HierPasteChildBtn", Some(ic::CORNER_DOWN_RIGHT), "Paste As Child", "Ctrl+Shift+V", has_clip && has_sel, false),
+        item_ex("HierPasteChildBtn", Some(ic::CORNER_DOWN_RIGHT), "Paste As Child", "Ctrl+Shift+V", has_clip && has_sel && !child_locked, false),
         MenuEntry::Separator,
         item_ex("HierRenameBtn", Some(ic::PENCIL), "Rename", "F2", has_sel, false),
-        item_ex("HierDupBtn", Some(ic::COPY_PLUS), "Duplicate", "Ctrl+D", has_sel, false),
+        item_ex("HierDupBtn", Some(ic::COPY_PLUS), "Duplicate", "Ctrl+D", can_copy && !child_locked, false),
         item_ex("HierDelBtn", Some(ic::TRASH_2), "Delete", "Del", has_sel && !child_locked, false),
         MenuEntry::Separator,
         item_ex("HierToggleVisibility", Some(ic::EYE), if hidden { "Show in Scene" } else { "Hide in Scene" }, "", has_sel, false),

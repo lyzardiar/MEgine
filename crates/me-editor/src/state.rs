@@ -17,7 +17,7 @@ use me_agent::{
 use me_base::{AssetGuid, Vec3};
 use me_ecs::{Entity, LocalTransform};
 use me_render::{DebugViewMode, GizmoAxis, GizmoMode, MeshMetadata, MeshRenderer};
-use me_scene::{EntityRecord, SceneAsset};
+use me_scene::{SceneAsset, SceneSubtree};
 use me_ui::{DockDropZone, DockTab, DockWorkspace, SplitAxis, UiRect};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -247,7 +247,7 @@ pub struct EditorState {
     pub color_target: Option<ColorTarget>,
     pub(crate) color_wheel: crate::color_picker::wheel::Wheel,
     pub context_comp: Option<CompKind>,
-    pub copied_entity: Option<EntityRecord>,
+    pub copied_entity: Option<SceneSubtree>,
     pub copied_transform: Option<LocalTransform>,
     pub copied_mesh_renderer: Option<MeshRenderer>,
     pub clipboard_text: String,

@@ -380,29 +380,6 @@ pub(crate) fn slot_target(world: &World, owner: Entity, slot: u32) -> Option<Ent
     else { world.get::<AnimationPlayer2D>(owner)?.bindings().get(&slot)?.target(world) }
 }
 
-pub(crate) fn duplicate_animated_subtree(state: &mut EditorState, app: &mut App, root: Entity) -> bool {
-    let world = &mut app.world;
-    let animated = world.query_filtered::<Entity, me_ecs::Or<(me_ecs::With<AnimationPlayer2D>, me_ecs::With<me_render::SpriteIk2D>)>>().iter(world).any(|owner| {
-        let mut current = owner;
-        for _ in 0..world.entities().len() {
-            if current == root { return true; }
-            let Some(parent) = world.get::<me_ecs::ParentEntity>(current) else { return false };
-            current = parent.0;
-        }
-        false
-    });
-    if !animated { return false; }
-    let parent = world.get::<me_ecs::ParentEntity>(root).map(|parent| parent.0);
-    let Some(subtree) = me_scene::capture_scene_subtree(world, root) else { return true };
-    let batch = me_scene::TransactionBatch { label: "Duplicate Animation Subtree".into(), ops: vec![
-        me_scene::SceneOp::PasteSubtree { subtree: Box::new(subtree), parent, root_offset: [1.2, 0.0, 0.0] },
-    ] };
-    if let Some(entity) = state.commit_tx(app, batch).and_then(|spawned| spawned.first().copied()) {
-        state.select_entity(Some(entity), app);
-    }
-    true
-}
-
 pub(crate) fn entity_name(world: &World, entity: Entity) -> &str {
     world.get::<me_scene::SceneName>(entity).map_or("Entity", |name| &name.0)
 }

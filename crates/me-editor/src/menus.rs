@@ -60,7 +60,9 @@ pub fn attach_active_popover(
     if prefab::prefab_ops::is_menu(state.open_menu) { return prefab::inspector_prefab_popup::attach(tree, root, app, state, [win_w, win_h]); }
     if crate::inspector_skin2d::swap::is_open(state) { return crate::inspector_skin2d::swap::attach(tree, root, state, app, [win_w, win_h]); }
     let has_sel = state.selected.is_some();
-    let has_clip = state.copied_entity.is_some();
+    let child_locked = state.selected.is_some_and(|entity| prefab::prefab_ops::child_locked(app, entity));
+    let can_copy = has_sel && !state.is_playing;
+    let has_clip = state.copied_entity.is_some() && !state.is_playing;
     let has_parent = state.selected.is_some_and(|e| app.world.get::<ParentEntity>(e).is_some());
     let debug = app.world.resource::<ExtractedScene>().debug_mode;
     let mesh = state.inspected_entity().and_then(|e| app.world.get::<MeshRenderer>(e)).copied();
@@ -163,12 +165,12 @@ pub fn attach_active_popover(
                 item_ex("RedoButton", Some(ic::REDO_2), redo_lbl, "Ctrl+Y", can_redo, false),
                 item("OpenUndoHistoryBtn", Some(ic::HISTORY), "Undo History...", ""),
                 MenuEntry::Separator,
-                item_ex("HierCutBtn", Some(ic::SCISSORS), "Cut", "Ctrl+X", has_sel, false),
+                item_ex("HierCutBtn", Some(ic::SCISSORS), "Cut", "Ctrl+X", can_copy && !child_locked, false),
                 if crate::console_panel::focused(state) {
                     item_ex("ConsoleCopyMsgBtn", Some(ic::COPY), "Copy Message", "Ctrl+C", crate::console_panel::detail_entry(state).is_some(), false)
-                } else { item_ex("HierCopyBtn", Some(ic::COPY), "Copy", "Ctrl+C", has_sel, false) },
+                } else { item_ex("HierCopyBtn", Some(ic::COPY), "Copy", "Ctrl+C", can_copy, false) },
                 item_ex("HierPasteBtn", Some(ic::CLIPBOARD), "Paste", "Ctrl+V", has_clip, false),
-                item_ex("HierDupBtn", Some(ic::COPY_PLUS), "Duplicate", "Ctrl+D", has_sel, false),
+                item_ex("HierDupBtn", Some(ic::COPY_PLUS), "Duplicate", "Ctrl+D", can_copy && !child_locked, false),
                 item_ex("HierDelBtn", Some(ic::TRASH_2), "Delete", "Del", has_sel, false),
                 MenuEntry::Separator,
                 item_ex("InspFocusBtn", Some(ic::CROSSHAIR), "Frame Selected", "F", has_sel, false),

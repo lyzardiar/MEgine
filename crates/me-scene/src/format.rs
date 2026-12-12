@@ -110,7 +110,7 @@ mod upgrade;
 pub use sprite_skin_2d::SerializedSpriteSkin2D;
 pub use me_render::SpriteShape2D as SerializedSpriteShape2D;
 pub(crate) use spawn::spawn_prepared_records;
-pub(crate) use spawn::{spawn_record, spawn_records};
+pub(crate) use spawn::{prepare_spawn_records, spawn_record, spawn_records};
 pub(crate) use upgrade::scene_for_save;
 use upgrade::upgrade_scene_with_diagnostics;
 #[cfg(test)]

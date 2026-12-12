@@ -13,6 +13,12 @@ use me_render::sprite_skin::SpriteSkin2D;
 use me_script::model::ScriptEntityRef;
 use std::collections::HashMap;
 
+pub(crate) fn prepare_spawn_records(records: &[EntityRecord]) -> Result<Vec<Option<Tilemap>>, SceneFormatError> {
+    if let Some(err) = records.iter().flat_map(particle_record_errors).next() { return Err(err); }
+    super::validate_line_renderers(records)?;
+    tilemap::prepare_records(records)
+}
+
 pub(crate) fn spawn_records(
     world: &mut World,
     records: &[EntityRecord],
@@ -22,9 +28,7 @@ pub(crate) fn spawn_records(
     external_binding_ids: Option<&HashMap<u64, u64>>,
     document_ids: Option<&HashMap<u64, u64>>,
 ) -> Result<HashMap<u64, Entity>, SceneFormatError> {
-    if let Some(err) = records.iter().flat_map(particle_record_errors).next() { return Err(err); }
-    super::validate_line_renderers(records)?;
-    let tilemaps = tilemap::prepare_records(records)?;
+    let tilemaps = prepare_spawn_records(records)?;
     Ok(spawn_prepared_records(world, records, schema_version, root_offset, external_targets, external_binding_ids, document_ids, tilemaps))
 }
 
