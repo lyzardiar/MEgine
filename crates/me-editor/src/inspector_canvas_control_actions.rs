@@ -22,6 +22,10 @@ impl Control {
     pub fn title(self) -> &'static str { match self { Self::Mask => "Rect Mask 2D", Self::Scroll => "Scroll Rect", Self::Input => "Input Field" } }
     pub fn key(self) -> &'static str { match self { Self::Mask => "RectMask2D", Self::Scroll => "ScrollRect", Self::Input => "UiInputField" } }
     pub fn fold_id(self) -> &'static str { match self { Self::Mask => "Fold_RectMask2D", Self::Scroll => "Fold_ScrollRect", Self::Input => "Fold_UiInputField" } }
+    pub(crate) fn menu_id(self) -> &'static str {
+        match self { Self::Mask => "Menu_RectMask2D", Self::Scroll => "Menu_ScrollRect", Self::Input => "Menu_UiInputField" }
+    }
+    pub(crate) fn from_menu(id: &str) -> Option<Self> { Self::ALL.into_iter().find(|kind| kind.menu_id() == id) }
     pub fn add_id(self) -> &'static str { match self { Self::Mask => "AddComp_RectMask2D", Self::Scroll => "AddComp_ScrollRect", Self::Input => "AddComp_UiInputField" } }
     pub fn icon(self) -> char { match self { Self::Mask => ic::SQUARE_DASHED, Self::Scroll => ic::LAYOUT_GRID, Self::Input => ic::FILE_TEXT } }
     pub fn present(self, world: &World, e: Entity) -> bool {
@@ -418,15 +422,8 @@ pub(crate) fn path(world: &World, mut e: Entity) -> String {
 }
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option<Vec<MenuEntry>> {
-    for kind in Control::ALL {
-        if id == format!("Menu_{}", kind.key()) {
-            let owner = state.inspected_entity()?;
-            let present: Vec<_> = state.canvas_controls.order(owner).into_iter().filter(|c| c.present(&app.world, owner)).collect();
-            let index = present.iter().position(|c| *c == kind)?;
-            return Some([("Reset", "Reset", true), ("MoveUp", "Move Up", index > 0), ("MoveDown", "Move Down", index + 1 < present.len()), ("Remove", "Remove Component", true)].into_iter().map(|(key, label, enabled)| {
-                item_ex(format!("CanvasControl_{key}_{}", kind.key()), None, label, "", enabled, false)
-            }).collect());
-        }
+    if let Some(kind) = Control::from_menu(id) {
+        return Some(menu::entries(state, app, kind));
     }
     if let Some((_, labels)) = ENUMS.iter().find(|(key, _)| *key == id) {
         return Some(labels.iter().enumerate().map(|(i, label)| item(format!("CanvasControlPick_{id}_{i}"), None, *label, "")).collect());
@@ -444,6 +441,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option
 
 mod command;
 mod drag;
+pub(crate) mod menu;
 pub(crate) use command::{first_content, handle, inspector_key};
 pub(crate) use drag::{FieldDrag, ScalarDrag, cancel_range_previews, cancel_softness_preview};
 

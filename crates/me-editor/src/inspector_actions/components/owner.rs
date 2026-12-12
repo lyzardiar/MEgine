@@ -1,5 +1,6 @@
 use crate::{
     canvas_layout_actions as layout,
+    inspector_canvas_control_actions::{Control, menu as canvas_control_menu},
     inspector_graphic_effects::Kind,
     state::{CompKind, EditorState, OpenMenu},
 };
@@ -99,7 +100,7 @@ impl MenuOwner {
                 crate::inspector_sorting_group::MENU => {
                     world.get::<me_render::SortingGroup>(entity).is_some()
                 }
-                _ => false,
+                _ => Control::from_menu(anchor).is_some_and(|kind| kind.present(world, entity)),
             },
         }
     }
@@ -151,11 +152,12 @@ pub(crate) fn current_owner(state: &EditorState, app: &App) -> Option<Entity> {
 fn popup_marker(state: &EditorState) -> Option<String> {
     let owner = state.component_menu_owner?;
     owner.matches_popup(state).then(|| {
-        format!(
-            "ComponentMenuOwner::{}::{:?}",
-            owner.entity.to_bits(),
-            owner.source
-        )
+        let marker = format!("ComponentMenuOwner::{}::{:?}", owner.entity.to_bits(), owner.source);
+        match owner.source {
+            Source::Named(OpenMenu::CanvasPicker, anchor) if Control::from_menu(anchor).is_some() =>
+                format!("{marker}::{}", state.canvas_control_menu_revision),
+            _ => marker,
+        }
     })
 }
 
@@ -191,7 +193,7 @@ fn named_action(id: &str) -> Option<&'static str> {
             Some(layout::content_fit::MENU)
         }
         "AspectFitterMenu_Remove" => Some(layout::aspect::MENU),
-        _ => None,
+        _ => canvas_control_menu::anchor_for_action(id),
     }
 }
 

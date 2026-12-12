@@ -22,6 +22,9 @@ mod appearance;
 pub(crate) use appearance::{ControlUi, attach_tooltip, badge, badge_width, badges, highlight_check, wrap_caption};
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, e: Entity) {
+    if Control::ALL.into_iter().any(|kind| kind.present(&app.world, e)) {
+        actions::menu::mark_header(tree, parent, e);
+    }
     for kind in state.canvas_controls.order(e) {
         let (enabled, check) = match kind {
             Control::Mask => (app.world.get::<RectMask2D>(e).map(|v| v.enabled), CHECKS[0]),
@@ -31,9 +34,9 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         let Some(enabled) = enabled else { continue; };
         let fold = kind.fold_id();
         let open = !state.canvas_fields_folded.contains(fold);
-        let menu = format!("Menu_{}", kind.key());
+        let menu = kind.menu_id();
         let title = if kind == Control::Input && app.world.get::<UiInputField>(e).is_some_and(|input| input.read_only) { "Input Field · RO" } else { kind.title() };
-        component_header_checkable(tree, state, parent, fold, check, enabled, Some((kind.icon(), pk::IC_CANVAS)), title, open, &menu);
+        component_header_checkable(tree, state, parent, fold, check, enabled, Some((kind.icon(), pk::IC_CANVAS)), title, open, menu);
         appearance::highlight_check(tree, state, check);
         if !open {
             if kind == Control::Scroll { crate::inspector_virtual_list::build(tree, app, state, parent, e); }

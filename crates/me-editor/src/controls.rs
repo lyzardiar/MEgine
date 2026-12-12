@@ -797,6 +797,11 @@ impl EditorInputController {
             return;
         }
 
+        if crate::inspector_canvas_control_actions::Control::from_menu(&name).is_some()
+            && !crate::inspector_canvas_control_actions::menu::header_current(tree, state)
+        {
+            return;
+        }
         if crate::inspector_actions::components::command_is_item(&name) {
             // A queued pointer event can still refer to the previous popup's hit tree.
             if !crate::inspector_actions::components::pointer_menu_current(tree, state) { return; }

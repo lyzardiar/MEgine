@@ -3,9 +3,13 @@ use super::*;
 pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, e: Entity) -> bool {
     if drag_drop::handle(name, state, app, e) { return true; }
     if standard::handle(name, state, app, e) { return true; }
+    if let Some(kind) = Control::from_menu(name) {
+        menu::open(state, app, kind, e);
+        return true;
+    }
+    if menu::command(name, state, app) { return true; }
     let world = &app.world;
     for kind in Control::ALL {
-        let key = kind.key();
         if name == kind.add_id() {
             if !kind.present(world, e) {
                 let mut ops = Vec::new();
@@ -18,20 +22,6 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, e: Enti
         }
         if name == kind.fold_id() {
             if !state.canvas_fields_folded.remove(name) { state.canvas_fields_folded.insert(kind.fold_id()); }
-            return true;
-        }
-        if name == format!("CanvasControl_MoveUp_{key}") || name == format!("CanvasControl_MoveDown_{key}") {
-            let mut order = state.canvas_controls.order(e);
-            if let Some(index) = order.iter().position(|c| *c == kind) {
-                let other = if name.starts_with("CanvasControl_MoveUp_") { (0..index).rev().find(|&i| order[i].present(world, e)) }
-                    else { (index + 1..order.len()).find(|&i| order[i].present(world, e)) };
-                if let Some(other) = other { order.swap(index, other); state.canvas_controls.orders.insert(e, order); }
-            }
-            return true;
-        }
-        let reset = name == format!("CanvasControl_Reset_{key}");
-        if reset || name == format!("CanvasControl_Remove_{key}") {
-            if kind.present(world, e) { apply(state, app, e, &format!("{} {}", if reset { "Reset" } else { "Remove" }, kind.title()), kind.edit(world, e, !reset), (reset && matches!(kind, Control::Scroll)).then_some(true)); }
             return true;
         }
     }
@@ -48,7 +38,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, e: Enti
         return true;
     }
     if name.starts_with("List_InputOn") && !event_editable(state, e) { return true; }
-    if SLOTS.iter().any(|s| s.2 == name) || ENUMS.iter().any(|(id, _)| *id == name) || Control::ALL.iter().any(|kind| name == format!("Menu_{}", kind.key())) {
+    if SLOTS.iter().any(|s| s.2 == name) || ENUMS.iter().any(|(id, _)| *id == name) {
         open_picker(state, name);
         return true;
     }

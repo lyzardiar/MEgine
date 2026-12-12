@@ -8,6 +8,7 @@ use winit::event::{ElementState, MouseButton};
 use winit::keyboard::{KeyCode, ModifiersState};
 
 mod softness;
+mod menu_owner;
 
 struct Editor { app: App, state: EditorState, ctrl: EditorInputController }
 
@@ -308,7 +309,9 @@ fn input_inspector_shows_effective_text_settings_and_restores_saved_overflow_on_
     let placeholder = Slot::InputPlaceholder.resolve(&editor.app.world, owner).unwrap();
     editor.app.world.entity_mut(text).insert(UiTextOverflow::Ellipsis);
     editor.app.world.get_mut::<UiInputField>(owner).unwrap().focused_color = [1.0; 4];
-    editor.command("CanvasControl_Reset_UiInputField");
+    editor.click(Control::Input.menu_id());
+    let reset = menu::action_id(&editor.state, Control::Input, menu::Action::Reset);
+    editor.click(&reset);
     assert_eq!(editor.app.world.get::<UiInputField>(owner).unwrap().focused_color, crate::canvas_ops::rgba(0x1F3148FF));
     assert_eq!(Slot::InputText.resolve(&editor.app.world, owner), Ok(text));
     assert_eq!(Slot::InputPlaceholder.resolve(&editor.app.world, owner), Ok(placeholder));
