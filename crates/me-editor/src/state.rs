@@ -885,6 +885,11 @@ impl EditorState {
         crate::rule_tile_actions::finish_tint(self);
         self.tile_brush.menu_open = false;
         if self.open_menu == OpenMenu::AddComponent { self.ime_preedit.clear(); }
+        // The search field lives inside the popup. Leaving its id here steals the
+        // first Tab from the newly added component, even after the popup is gone.
+        if self.canvas_controls.focus.as_deref() == Some(crate::component_search::INPUT) {
+            self.canvas_controls.focus = None;
+        }
         self.component_search = Default::default();
         self.inspector_folds.menu_owner = None;
         self.component_menu_owner = None;

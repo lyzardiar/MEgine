@@ -70,13 +70,27 @@ impl Editor {
     }
 
     fn tap(&mut self, code: KeyCode) { self.key(code, ModifiersState::empty()); }
+    fn leave_physics_menu(&mut self, parent: OpenMenu) {
+        // Escape backs out one level of a cascading menu at a time.
+        assert!(self.state.submenu_id.is_some());
+        self.tap(KeyCode::Escape);
+        assert_eq!(self.state.open_menu, parent);
+        assert!(self.state.submenu_id.is_none());
+        self.tap(KeyCode::Escape);
+        assert_eq!(self.state.open_menu, OpenMenu::None);
+        assert_ne!(self.state.canvas_controls.focus.as_deref(), Some(crate::component_search::INPUT));
+    }
     fn type_value(&mut self, text: &str) { self.input.handle_ime_commit(text, &mut self.state); }
     fn history(&self) -> usize { self.app.world.resource::<TransactionLog>().undo_len() }
     fn value(&self) -> AreaDirectionalForce2D { *self.app.world.get::<AreaDirectionalForce2D>(self.entity).unwrap() }
     fn seed(&mut self, value: AreaDirectionalForce2D) { self.app.world.entity_mut(self.entity).insert(value); }
 
+    #[track_caller]
     fn focused(&mut self, expected: &str) {
-        assert_eq!(self.state.physics_ui.keyboard_target.as_deref(), Some(expected));
+        assert_eq!(self.state.physics_ui.keyboard_target.as_deref(), Some(expected),
+            "order={:?}, field={:?}, canvas={:?}, menu={:?}",
+            self.state.physics_ui.keyboard_order.borrow().1.iter().map(|(name, _)| name).collect::<Vec<_>>(),
+            self.state.numeric_field, self.state.canvas_controls.focus, self.state.open_menu);
         let tree = self.tree();
         contained(rect(&tree, "InspectorBody"), rect(&tree, expected));
         let style = tree.iter().find(|(_, node)| node.name == expected).unwrap().1.style;
@@ -237,17 +251,12 @@ fn af04_menu_transactions_validation_and_read_only() {
         editor.click("MenuSub_comp-physics-2d");
         assert!(find_rect(&editor.tree(), ADD).is_none());
         assert!(matches!(menu_entry(&editor.state, &editor.app, Some(editor.entity)), MenuEntry::Item { enabled: false, shortcut, .. } if shortcut == "Already added"));
-        // Escape backs out one level of a cascading menu at a time.
-        editor.tap(KeyCode::Escape);
-        assert_eq!(editor.state.open_menu, if menu == ADD_COMPONENT { OpenMenu::AddComponent } else { OpenMenu::Component });
-        assert!(editor.state.submenu_id.is_none());
-        editor.tap(KeyCode::Escape);
-        assert_eq!(editor.state.open_menu, OpenMenu::None);
+        editor.leave_physics_menu(if menu == ADD_COMPONENT { OpenMenu::AddComponent } else { OpenMenu::Component });
         if menu == "Menu_Component" { assert!(editor.state.undo(&mut editor.app).is_some()); }
     }
 
     focus(&mut editor.state, FOLD);
-    editor.tree();
+    editor.focused(FOLD);
     editor.tap(KeyCode::Tab);
     editor.focused(ENABLE);
     editor.tap(KeyCode::Tab);
@@ -297,7 +306,12 @@ fn af04_menu_transactions_validation_and_read_only() {
     editor.tap(KeyCode::Tab); // Apply
     editor.tap(KeyCode::Enter);
     assert_eq!((editor.value().affected_layers, editor.history()), (1 << 31, 4));
-    for _ in 0..3 { editor.key(KeyCode::Tab, ModifiersState::SHIFT); editor.tree(); }
+    editor.focused(MASK);
+    for name in [FORCE, DIRECTION, ENABLE] {
+        editor.key(KeyCode::Tab, ModifiersState::SHIFT);
+        assert_eq!(editor.state.physics_ui.keyboard_target.as_deref(), Some(name), "Shift-Tab");
+        editor.tree();
+    }
     editor.focused(ENABLE);
     editor.tap(KeyCode::Space);
     assert!(!editor.value().enabled);
@@ -346,7 +360,7 @@ fn af04_menu_transactions_validation_and_read_only() {
         editor.click("Menu_Component");
         editor.click("MenuSub_comp-physics-2d");
         assert!(find_rect(&editor.tree(), ADD).is_none());
-        editor.tap(KeyCode::Escape);
+        editor.leave_physics_menu(OpenMenu::Component);
     }
     editor.app.world.entity_mut(editor.entity).remove::<AreaDirectionalForce2D>();
     editor.state.exit_play_mode(&mut editor.app);

@@ -970,6 +970,7 @@ fn add_component_native_search_ime_keyboard_and_mouse_share_results() {
     p.key(KeyCode::KeyL, ModifiersState::empty(), Some("Line Renderer 2D"));
     assert_eq!(crate::component_search::focused(&p.state, &p.app).as_deref(), Some(crate::inspector_panel::line_renderer_2d::ADD));
     p.click(crate::inspector_panel::line_renderer_2d::ADD);
+    assert_ne!(p.state.canvas_controls.focus.as_deref(), Some(crate::component_search::INPUT));
     assert!(p.app.world.get::<me_render::LineRenderer2D>(p.entity).is_some());
 }
 
