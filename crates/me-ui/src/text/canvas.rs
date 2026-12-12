@@ -1,4 +1,4 @@
-use super::{block_y, canvas_mode, edit_line, line_width, line_x, CachedLayout, CachedRun, LayoutKey, LayoutMode, RasterCache, RichShape, RichTextGlyph, TextEngine, TextRun, CanvasTextLayout, FontKind, ShapedTextMetrics, MAX_LAYOUT_CACHE_ENTRIES};
+use super::{block_y, canvas_mode, edit_line, line_width, line_x, CachedLayout, CachedRun, LayoutKey, LayoutMode, RasterCache, RichShape, RichTextGlyph, TextEngine, TextRun, CanvasTextLayout, FontKind, ShapedTextMetrics};
 use crate::canvas_font::{CanvasFontCatalog, CanvasFontQuery, CanvasFontRegistry, MissingGlyphDiagnostic, ResolvedStack};
 use crate::font_fallback;
 use crate::text_edit::TextEditLayout;
