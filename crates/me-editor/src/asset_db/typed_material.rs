@@ -16,12 +16,14 @@ use std::{
     path::Path,
 };
 
+mod legacy;
+
 const MAX_BYTES: u64 = 64 * 1024;
 const DROP_PREFIX: &str = "TypedMaterialDrop_";
 const APPLY: &str = "ApplyTypedMaterial_";
 
 pub(crate) fn is_asset(path: &Path) -> bool {
-    path.extension()
+    legacy::supports(path) || path.extension()
         .is_some_and(|ext| ext.eq_ignore_ascii_case("ron"))
         && path.file_stem().is_some_and(|stem| {
             Path::new(stem)
@@ -124,9 +126,12 @@ fn material(asset: &MaterialAsset, current: MeshRenderer) -> MeshRenderer {
     }
 }
 
-fn read(state: &EditorState, path: &Path) -> Result<MaterialAsset, String> {
+fn read_text(state: &EditorState, path: &Path) -> Result<String, String> {
     if !is_asset(path) {
-        return Err("Expected a .mmat.ron material".into());
+        return Err("Expected a .mmat.ron or .mmat material.".into());
+    }
+    if legacy::supports(path) && !path.starts_with(&state.assets_root) {
+        return Err("Expected a .mmat file in the mounted Project assets.".into());
     }
     let path = script_assets::safe_asset(state, &state.rel_path(path))
         .ok_or("Expected a project material file")?;
@@ -137,9 +142,9 @@ fn read(state: &EditorState, path: &Path) -> Result<MaterialAsset, String> {
         .read_to_string(&mut text)
         .map_err(|error| error.to_string())?;
     if text.len() as u64 > MAX_BYTES {
-        return Err("Material RON exceeds 64 KiB.".into());
+        return Err("Material exceeds 64 KiB.".into());
     }
-    parse(&text)
+    Ok(text)
 }
 
 pub(crate) fn open(state: &mut EditorState, path: &Path) {
@@ -150,6 +155,12 @@ pub(crate) fn open(state: &mut EditorState, path: &Path) {
     crate::control_actions::inspect_asset(state, path.to_owned());
     state.focus_panel = FocusPanel::Project;
     state.open_dock_panel("inspector", "Inspector", &["lighting"]);
+    if legacy::supports(path) && let Err(error) = read_text(state, path)
+        .and_then(|text| legacy::parse(&text))
+        .and_then(|factors| factors.merge(MeshRenderer::default()))
+    {
+        state.log("WARN", format!("Cannot apply '{}': {error}", state.asset_rel(path)));
+    }
 }
 
 fn editable(state: &EditorState) -> bool {
@@ -157,18 +168,29 @@ fn editable(state: &EditorState) -> bool {
 }
 
 fn apply(state: &mut EditorState, app: &mut App, path: &Path, target: Option<Entity>) {
+    let legacy = legacy::supports(path);
     let result = (|| {
         if !editable(state) {
             return Err("Stop Play mode or resume the editor before applying a material.".into());
         }
         let entity = target.ok_or("Select a GameObject with a Mesh Renderer.")?;
+        if legacy {
+            let reason = crate::inspector_actions::components::blocked(state, app, entity);
+            if !reason.is_empty() { return Err(reason.into()); }
+            if state.prefab_drag.is_some() { return Err("Finish the current Inspector edit first.".into()); }
+        }
         let current = app
             .world
             .get::<MeshRenderer>(entity)
             .copied()
             .ok_or("The target has no Mesh Renderer.")?;
-        let asset = read(state, path)?;
-        Ok::<_, String>((entity, material(&asset, current)))
+        let text = read_text(state, path)?;
+        let next = if legacy {
+            legacy::parse(&text)?.merge(current)?
+        } else {
+            material(&parse(&text)?, current)
+        };
+        Ok::<_, String>((entity, next))
     })();
     match result {
         Ok((entity, material)) => {
@@ -179,13 +201,13 @@ fn apply(state: &mut EditorState, app: &mut App, path: &Path, target: Option<Ent
             let _ = state.commit_tx(
                 app,
                 TransactionBatch {
-                    label: "Apply Typed Material".into(),
+                    label: if legacy { "Apply Legacy Material Factors" } else { "Apply Typed Material" }.into(),
                     ops: vec![op],
                 },
             );
         }
         Err(error) => state.log(
-            "ERR",
+            if legacy { "WARN" } else { "ERR" },
             format!("Cannot apply '{}': {error}", state.asset_rel(path)),
         ),
     }
@@ -300,8 +322,18 @@ pub(crate) fn build(
         widest,
     );
     tree.add_child(panel, hint);
+    let legacy = legacy::supports(path);
+    if legacy {
+        let note = kit::text(
+            tree, "LegacyMaterialScope", "Factors only · source texture maps are unsupported",
+            11.0, pk::MUTED, FontKind::Sans, widest,
+        );
+        tree.add_child(panel, note);
+    }
     let action = kit::row(tree, "TypedMaterialActions", 26.0, 0.0, [0.0; 2]);
-    if let Some(entity) = target.filter(|_| editable(state)) {
+    if let Some(entity) = target.filter(|&entity| editable(state)
+        && (!legacy || crate::inspector_actions::components::blocked(state, app, entity).is_empty()))
+    {
         let button = kit::text_btn(
             tree,
             state,
@@ -317,7 +349,8 @@ pub(crate) fn build(
         tree.add_child(action, button);
     }
     tree.add_child(panel, action);
-    crate::inspector_components::static_preview::attach(tree, panel, state, path, width - 24.0, height - 114.0);
+    let controls_height = if legacy { 137.0 } else { 114.0 };
+    crate::inspector_components::static_preview::attach(tree, panel, state, path, width - 24.0, height - controls_height);
     panel
 }
 

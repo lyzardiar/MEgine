@@ -390,43 +390,6 @@ impl EditorState {
             if let Err(error) = self.open_prefab_asset(path, app, Vec3::new(0.6, 0.0, 0.4)) { self.log("ERR", format!("Instantiate Prefab '{name}' failed: {error}")); }
         } else if typed_material::is_asset(path) {
             typed_material::open(self, path);
-        } else if ext == "mmat" {
-            #[derive(serde::Deserialize, Default)]
-            struct JsonMmat {
-                #[serde(default)]
-                base_color: [f32; 4],
-                #[serde(default)]
-                metallic: f32,
-                #[serde(default)]
-                roughness: f32,
-                #[serde(default)]
-                emissive: [f32; 3],
-                #[serde(default)]
-                emissive_strength: f32,
-            }
-            if let Some(m) = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str::<JsonMmat>(&s).ok()) {
-                if let Some(e) = self.inspected_entity()
-                    && let Some(mut mr) = app.world.get::<MeshRenderer>(e).copied()
-                {
-                    if m.base_color[3] > 0.0 {
-                        mr.base_color = m.base_color;
-                    }
-                    mr.metallic = m.metallic.clamp(0.0, 1.0);
-                    mr.roughness = m.roughness.clamp(0.04, 1.0);
-                    let es = if m.emissive_strength > 0.0 { m.emissive_strength } else { 1.0 };
-                    mr.emissive = [m.emissive[0] * es, m.emissive[1] * es, m.emissive[2] * es];
-                    if crate::prefab_input::edit(self, app, e, "mesh", &me_scene::format::SerializedMeshRenderer::from(&mr)) { return; }
-                    app.world.entity_mut(e).insert(mr);
-                    self.scene_dirty = true;
-                    app.tick_edit_only();
-                    self.log("INFO", format!("Applied PBR material '{name}' to selected MeshRenderer"));
-                } else {
-                    self.open_dock_panel("inspector", "Inspector", &["lighting"]);
-                    self.log("INFO", format!("Inspecting material '{name}' (select a Mesh to apply)"));
-                }
-            } else {
-                self.log("ERR", format!("Invalid PBR material '{name}'"));
-            }
         } else if name.ends_with(".mat.ron") {
             self.apply_editor_material(path, app, renderer);
         } else if me_asset::SpriteRig2DAsset::is_asset_path(path) {

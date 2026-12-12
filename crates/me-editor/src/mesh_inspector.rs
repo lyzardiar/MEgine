@@ -108,8 +108,8 @@ pub fn build_unity_mesh_sections(
         tree.add_child(sec, mat_hdr);
         let mr_row = prop_row(tree, sec, "MrMatElem0", "Element 0");
         let drop_id = crate::asset_db::typed_material::drop_name(e);
-        let mf = kit::text_grow(tree, drop_id, "Drop .mmat.ron", 11.5, pk::HI, FontKind::Sans);
-        tree.get_mut(mf).unwrap().accessible_label = Some("Drop a compatible .mmat.ron to apply local material factors".into());
+        let mf = kit::text_grow(tree, drop_id, "Drop material", 11.5, pk::HI, FontKind::Sans);
+        tree.get_mut(mf).unwrap().accessible_label = Some("Drop a compatible .mmat.ron or .mmat file to apply material factors".into());
         let save_btn = kit::text_btn(tree, state, "SaveMatAssetBtn", Some(ic::SAVE), "Save .mat", false, 22.0, true, false,
             if state.is_playing { pk::MUTED } else { pk::PINK });
         if state.is_playing { tree.get_mut(save_btn).unwrap().kind = WidgetKind::Panel; }
