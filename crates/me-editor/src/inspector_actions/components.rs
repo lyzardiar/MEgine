@@ -54,9 +54,15 @@ pub(crate) fn can_paste(state: &EditorState, kind: CompKind) -> bool {
     }
 }
 
-pub(crate) fn blocked(state: &EditorState, app: &App, entity: Entity) -> &'static str {
+pub(crate) fn edit_lock(state: &EditorState, entity: Entity) -> &'static str {
     if state.is_playing || state.is_paused || state.script_debug.paused.is_some() { "Read-only while playing" }
     else if state.locked_entities.contains(&entity.to_bits()) { "GameObject is locked" }
+    else { "" }
+}
+
+pub(crate) fn blocked(state: &EditorState, app: &App, entity: Entity) -> &'static str {
+    let reason = edit_lock(state, entity);
+    if !reason.is_empty() { reason }
     else if app.world.get::<LocalTransform>(entity).is_none() { "Select a GameObject" }
     else { "" }
 }
