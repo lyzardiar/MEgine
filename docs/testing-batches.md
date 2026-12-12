@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E207`、`E208`、`E209` 对应 `acd07c0579..ab61e609a1`（含首尾）。Windows Debug 20 项通过，退出 0。保留已占用资产对，检查导入设置撤销和单步播放。网络盘待测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch65-*`。
+
 - `E204`、`E205`、`E206` 对应 `052b2841b4..e56262903e`（含首尾）。Windows Debug 首测 13 过、1 失败，退出 101。无音频宿主时错误写入了运行期 clip_id，改为内置音频引用后复测编辑器 26、场景 1 项全部通过，退出 0。证据在本地 `tmp/docs-artifacts/editor-wave2/batch64-*`。真机音频播放待测。
 
 - `E201`、`E202`、`E203` 对应 `2f54646062..809d0fc75d`（含首尾）。4K 网格窄图大量可见时旧调度在第 400 帧仍缺 1,010 张，复现退出 101。修复后 22 项通过、1 项独立吞吐检查默认跳过，4K 实测和另 2 项整窗探针均退出 0。RTX 3050 Vulkan 1600×900，1,200 张 160×96 PNG，220/221 帧全部就绪，首屏 417 ms，CPU 至提交 P95 19.21 ms，含等待 19.51 ms。真实 JPEG 回访 144 命中。证据在本地 `tmp/docs-artifacts/editor-wave2/dense-{before,after}.log`、`batch63-integrated.log`、`fair-scroll.log`。
