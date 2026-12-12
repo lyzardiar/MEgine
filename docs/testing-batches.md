@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E139`、`E140`、`E144` 对应 `ed66820a1b..32bbf61d70`（含首尾）。Windows Debug 旧 Job 测试遗漏新增字段导致编译退出 101，补齐后 Editor 13、Scene 2、UI Bridge 4，合计 19/19，退出 0。含 Game 输出截图、IME 与 Tab、MSCENE86 兼容、构建重复启动保护。系统输入法实机交互和多屏待测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch42-*`。
+
 - `E135`、`E137`、`E138` 对应 `abdf3ed119..7292a9a866`（含首尾）。Windows Debug 首次音频模块路径与测试类型编译失败，修正后 17/18，均退出 101。修复已禁用网格的残留手柄后，拾取、拖动与撤销复测 22/22，退出 0。局部透明穿透与外部音频设备待测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch41-*`。
 
 - `E133`、`E136`、`E134` 对应 `008b8a34e9..fa475db742`（含首尾）。Windows Debug 初测 11/12，定向重现 0/1，均退出 101。修复 2D 组平移轴线拦截鼠标后 6/6，退出 0，覆盖中心和双轴真实按下、Esc、右键、瓦片时钟。大场景多选性能待测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch40-*`。
