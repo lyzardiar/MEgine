@@ -1,6 +1,6 @@
 use crate::physics_3d_joints_replay::ReplayCase;
 use me_base::Vec2;
-use me_scene::particle_subemitter_evidence::{ACTIONS, Budgets, COLLISION_QUERY_BUDGET, SESSION_CAPACITY, STEP_BUDGET};
+use me_scene::particle_subemitter_evidence::{ACTIONS, Budgets, COLLISION_QUERY_BUDGET, SESSION_CAPACITY, STEP_BUDGET, TRAIL_BUDGET, TRAIL_EVIDENCE};
 use std::ffi::OsString;
 use std::path::PathBuf;
 
@@ -71,6 +71,7 @@ Capture advances N fixed steps (default: 1, 0 captures the initial state).
 --animator-step-events applies JSON parameter events before numbered capture steps and logs the final Animator state.
 --particle-2d-prewarm-report JSON records the PPW fixture at F0 through F7 with --headless-capture.
 --particles-3d-report requires --headless-capture and records F0 through FN without input replay.
+--particle-2d-trail-evidence adds per-frame history, draws and pixel evidence to --particle-2d-subemitters-report.
 --nav-state-report RON requires --headless-capture and records F0, acceptance steps and the final step.
 --nav-query-plan RON adds named start/goal/options queries at F0 to the navigation report.
 Frame Debugger writes report.ron and preview.png (default: last step).
@@ -118,6 +119,7 @@ pub struct Options {
     pub particle_2d_subemitters_report: Option<PathBuf>,
     pub particle_2d_subemitter_actions: Option<PathBuf>,
     pub particle_2d_budgets: Budgets,
+    pub particle_2d_trail_evidence: bool,
     pub audio_report: Option<PathBuf>,
     pub audio_capture: Option<PathBuf>,
     pub audio_capture_actions: Option<PathBuf>,
@@ -188,6 +190,7 @@ impl Options {
             particle_2d_subemitters_report: None,
             particle_2d_subemitter_actions: None,
             particle_2d_budgets: Budgets::default(),
+            particle_2d_trail_evidence: false,
             audio_report,
             audio_capture: None,
             audio_capture_actions: None,
@@ -281,7 +284,8 @@ impl Options {
                     if options.particle_2d_subemitter_actions.is_some() { return Err(format!("duplicate {ACTIONS}")); }
                     options.particle_2d_subemitter_actions = Some(value()?.into());
                 }
-                STEP_BUDGET | SESSION_CAPACITY | COLLISION_QUERY_BUDGET => options.particle_2d_budgets.set(flag, unsigned_integer(value()?, flag)?)?,
+                TRAIL_EVIDENCE => options.particle_2d_trail_evidence = true,
+                STEP_BUDGET | SESSION_CAPACITY | COLLISION_QUERY_BUDGET | TRAIL_BUDGET => options.particle_2d_budgets.set(flag, unsigned_integer(value()?, flag)?)?,
                 "--camera-follow-report" => options.camera_follow_report = Some(value()?.into()),
                 "--camera-polygon-replay" => options.camera_polygon_replay = Some(value()?.into()),
                 "--rigidbody-2d-interpolation-report" => {
@@ -628,6 +632,7 @@ impl Options {
         } else {
             if !options.particle_2d_budgets.is_default() { return Err("particle budget flags require --particle-2d-subemitters-report".into()); }
             if options.particle_2d_subemitter_actions.is_some() { return Err(format!("{ACTIONS} requires --particle-2d-subemitters-report")); }
+            if options.particle_2d_trail_evidence { return Err(format!("{TRAIL_EVIDENCE} requires --particle-2d-subemitters-report")); }
         }
         if options.static_mesh_lod_plan.is_some() {
             if options.capture.is_none() && options.frame_debug_capture.is_none() {

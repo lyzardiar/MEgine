@@ -103,11 +103,10 @@ impl Probe {
         let state = &self.editor.state;
         let p = &state.particle_preview;
         let (sim, key) = p.sampled_emitter(state.selected.ok_or("PT2 emitter not selected")?).ok_or("missing PT2 completed emitter")?;
-        let trails = sim.trails(key).ok_or("missing PT2 trails")?;
-        let points: Vec<_> = trails.particles().map(|trail| json!({
+        let points = sim.trails(key).map_or_else(Vec::new, |trails| trails.particles().map(|trail| json!({
             "ordinal": trail.ordinal, "points": trail.points.map(|p| (p.completed_step, p.center.to_array())).collect::<Vec<_>>(),
-        })).collect();
-        let stats = p.trail_stats().ok_or("missing PT2 completed trail stats")?;
+        })).collect());
+        let stats = sim.trail_stats();
         let quads = particle_preview::scene_quads(state, &self.editor.app, 0).map_or(0, |draw| draw.quads.len());
         let (frame, seed) = (p.frame(), p.seed());
         Ok(json!({ "frame": frame, "seed": seed, "retained": stats.retained_points, "dropped": stats.points_dropped_budget,
@@ -193,10 +192,24 @@ impl Probe {
             && particle_preview::scene_quads(&self.editor.state, &self.editor.app, 0).is_none(), "toolbar Play did not suspend local resources")?;
         self.pt2_click("PauseButton")?;
         require(self.editor.state.is_paused, "toolbar Pause did not pause global Play")?;
-        self.pt2_click("StepButton")?;
-        let selected = self.editor.state.selected.ok_or("missing play-mode PT2 selection")?;
-        let global_frame = self.editor.app.world.get_resource::<ParticleRuntime2D>().and_then(|runtime| runtime.simulation().frame(selected.to_bits()));
-        require(global_frame == Some(1), "toolbar Step did not publish global F1")?;
+        let mut global_frames = Vec::new();
+        for (step, expected) in frames.iter().enumerate() {
+            if step > 0 { self.pt2_click("StepButton")?; }
+            let slot = self.editor.slot();
+            let (image, draws) = self.editor.compositor.capture_game_with_particles(&mut self.editor.app, &mut self.editor.state, slot)?;
+            let render = self.editor.compositor.freeze_game_capture(&mut self.editor.app, &mut self.editor.state, slot)?;
+            let sample = me_scene::particle_subemitter_evidence::trails::sample(&self.editor.app.world, render.report(), image.as_raw())?;
+            let draw = draws.first().ok_or("missing global PT2 emitter")?;
+            let runtime = self.editor.app.world.resource::<ParticleRuntime2D>().simulation();
+            let histories: Vec<_> = runtime.trails(draw.entity.to_bits()).ok_or("missing global PT2 histories")?.particles().map(|trail| json!({
+                "ordinal": trail.ordinal, "points": trail.points.map(|p| (p.completed_step, p.center.to_array())).collect::<Vec<_>>(),
+            })).collect();
+            let actual = serde_json::to_value(sample)?;
+            require(draw.frame == step as u64 && draw.seed == Some(7) && Some(&histories) == expected["histories"].as_array()
+                && actual["quads"] == expected["quads"] && actual["segments"] == expected["segments"]
+                && actual["retained"] == expected["retained"] && actual["dropped"] == expected["dropped"], format!("global Play disagrees with Scene at F{step}: {actual}"))?;
+            global_frames.push(actual);
+        }
         self.pt2_click("PlayButton")?;
         self.pt2_sync(now);
         require(self.editor.state.particle_preview.playback() == Playback::Paused && self.pt2_snapshot()? == frames[3]
@@ -206,7 +219,8 @@ impl Probe {
             && self.editor.state.cam_target == camera && self.input.active_drag.is_none(), "Scene transport changed authoring or viewport navigation")?;
         Ok(json!({ "scene": bounds(scene), "strip": bounds(strip), "center_hits": hits, "focus": focus, "f3_details": details, "frames": frames,
             "f3_scene_rgba_blake3": blake3::hash(image.as_raw()).to_hex().to_string(),
-            "global_step": global_frame, "history_before_after": [history, self.editor.history()], "dirty_before_after": [dirty, self.editor.state.scene_dirty] }))
+            "global_step": global_frames[1]["emitters"][0]["step"], "global_frames": global_frames,
+            "history_before_after": [history, self.editor.history()], "dirty_before_after": [dirty, self.editor.state.scene_dirty] }))
     }
 
     fn pt2_full_budget(&mut self) -> Result<Value> {
