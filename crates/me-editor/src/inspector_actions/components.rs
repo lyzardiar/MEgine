@@ -6,7 +6,7 @@ use crate::{
 };
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
-use me_render::{Camera3D, CameraFollow2D, CameraProjection, CameraStack2D, DirectionalLight, MeshRenderer, PointLight, RuntimeEntityBinding};
+use me_render::{Camera3D, CameraFollow2D, CameraProjection, CameraStack2D, DirectionalLight, MeshRenderer, PointLight, RuntimeEntityBinding, SpotLight};
 use me_scene::{CameraTargetTexture, CanvasComponentEdit as Edit, SceneOp, TransactionBatch};
 
 #[cfg(test)]
@@ -18,11 +18,27 @@ pub(crate) enum Clipboard {
     Mesh(CompKind, MeshRenderer, Option<me_scene::skinning_3d::StaticMesh3D>),
     Directional(DirectionalLight),
     Point(PointLight),
+    Spot(SpotLight),
 }
 
 pub(crate) fn handles(kind: CompKind) -> bool {
     matches!(kind, CompKind::Transform | CompKind::Camera | CompKind::MeshFilter | CompKind::MeshRenderer
-        | CompKind::Material | CompKind::DirectionalLight | CompKind::PointLight)
+        | CompKind::Material | CompKind::DirectionalLight | CompKind::PointLight | CompKind::SpotLight)
+}
+
+fn light(kind: CompKind) -> bool {
+    matches!(kind, CompKind::DirectionalLight | CompKind::PointLight | CompKind::SpotLight)
+}
+
+pub(crate) fn set_context(state: &mut EditorState, kind: CompKind) {
+    state.context_comp = Some(kind);
+    state.light_menu_owner = state.inspected_entity().filter(|_| light(kind));
+}
+
+// Menu clicks can arrive after the popup has closed and the Inspector has changed target.
+pub(crate) fn stale_light_menu(state: &EditorState) -> bool {
+    state.context_comp.is_some_and(light) && state.light_menu_owner.is_some()
+        && state.light_menu_owner != state.inspected_entity()
 }
 
 pub(crate) fn can_paste(state: &EditorState, kind: CompKind) -> bool {
@@ -30,7 +46,8 @@ pub(crate) fn can_paste(state: &EditorState, kind: CompKind) -> bool {
         (CompKind::Transform, _) => state.copied_transform.is_some(),
         (CompKind::Camera, Some(Clipboard::Camera(_)))
         | (CompKind::DirectionalLight, Some(Clipboard::Directional(_)))
-        | (CompKind::PointLight, Some(Clipboard::Point(_))) => true,
+        | (CompKind::PointLight, Some(Clipboard::Point(_)))
+        | (CompKind::SpotLight, Some(Clipboard::Spot(_))) => true,
         (target, Some(Clipboard::Mesh(source, _, _))) => *source == target,
         _ => false,
     }
@@ -154,6 +171,7 @@ fn copy(state: &mut EditorState, app: &App, entity: Entity, kind: CompKind) {
             CompKind::Camera => world.get::<Camera3D>(entity).copied().map(Clipboard::Camera),
             CompKind::DirectionalLight => world.get::<DirectionalLight>(entity).copied().map(Clipboard::Directional),
             CompKind::PointLight => world.get::<PointLight>(entity).copied().map(Clipboard::Point),
+            CompKind::SpotLight => world.get::<SpotLight>(entity).copied().map(Clipboard::Spot),
             _ => world.get::<MeshRenderer>(entity).copied().and_then(|mut mesh| {
                 let binding = world.get::<me_scene::skinning_3d::StaticMesh3D>(entity).cloned();
                 if kind == CompKind::MeshFilter && (world.get::<me_render::SkinnedMesh3D>(entity).is_some()
@@ -187,6 +205,11 @@ fn edits(state: &EditorState, app: &mut App, entity: Entity, kind: CompKind, act
             let value = if let Some(Clipboard::Point(light)) = copied { light } else { Default::default() };
             Edit::PointLight((!remove).then_some(value))
         }
+        CompKind::SpotLight => {
+            app.world.get::<SpotLight>(entity).ok_or("Missing Spot Light")?;
+            let value = if let Some(Clipboard::Spot(light)) = copied { light.normalized() } else { Default::default() };
+            Edit::SpotLight((!remove).then_some(value))
+        }
         CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::Material => {
             let mut live = *app.world.get::<MeshRenderer>(entity).ok_or("Missing Mesh Renderer")?;
             let (source, binding) = if let Some(Clipboard::Mesh(_, mesh, binding)) = copied { (mesh, binding) } else { Default::default() };
@@ -215,6 +238,10 @@ fn edits(state: &EditorState, app: &mut App, entity: Entity, kind: CompKind, act
 pub(super) fn context(state: &mut EditorState, app: &mut App, entity: Entity, action: &str) -> bool {
     if !matches!(action, "CompCtx_Reset" | "CompCtx_Remove" | "CompCtx_Copy" | "CompCtx_Paste") { return false; }
     let Some(kind) = state.context_comp.filter(|kind| handles(*kind)) else { return false; };
+    if stale_light_menu(state) {
+        state.status_message = "Light target changed. Reopen the component menu.".into();
+        return true;
+    }
     if action == "CompCtx_Copy" { copy(state, app, entity, kind); return true; }
     let reason = blocked(state, app, entity);
     if !reason.is_empty() { state.log("WARN", reason); return true; }

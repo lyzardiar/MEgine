@@ -29,8 +29,9 @@ pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
         "CompMenu_MeshFilter" | "Fold_MeshFilter" => Some(CompKind::MeshFilter),
         "CompMenu_MeshRenderer" | "Fold_Mesh" => Some(CompKind::MeshRenderer),
         "CompMenu_Material" | "Fold_Material" => Some(CompKind::Material),
-        "CompMenu_DirLight" => Some(CompKind::DirectionalLight),
-        "CompMenu_PointLight" => Some(CompKind::PointLight),
+        "CompMenu_DirLight" | "Fold_DirLight" => Some(CompKind::DirectionalLight),
+        "CompMenu_PointLight" | "Fold_PointLight" => Some(CompKind::PointLight),
+        "CompMenu_SpotLight" | "Fold_SpotLight" | "Fold_Light" => Some(CompKind::SpotLight),
         "CompMenu_Light2D" | "Fold_Light2D" => Some(CompKind::Light2D),
         "CompMenu_UiShadow" | "Fold_UiShadow" => Some(CompKind::GraphicEffect(crate::inspector_graphic_effects::Kind::Shadow)),
         "CompMenu_UiOutline" | "Fold_UiOutline" => Some(CompKind::GraphicEffect(crate::inspector_graphic_effects::Kind::Outline)),
@@ -65,6 +66,8 @@ pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &m
     if light3d::slider(id, t, state, app) { return true; }
     let Some(e) = state.inspected_entity() else { return false };
     if let Some(field) = id.strip_prefix("Slider_Spot") {
+        if !t.is_finite() { return true; }
+        let t = t.clamp(0.0, 1.0);
         let Some(mut light) = app.world.get::<me_render::SpotLight>(e).copied() else { return false };
         match field {
             "Red" => light.color[0] = t,
@@ -78,8 +81,7 @@ pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &m
             "ShadowNear" => light.shadow_near = 0.05 + t * 1.95,
             _ => return false,
         }
-        let op = me_scene::SceneOp::SetSpotLight { entity_bits: e.to_bits(), light };
-        state.commit_tx(app, me_scene::TransactionBatch { label: "Edit Spot Light".into(), ops: vec![op] });
+        light3d::set_spot(state, app, e, light);
         return true;
     }
     if camera::slider(state, app, e, id, t) { return true; }
@@ -121,7 +123,7 @@ pub fn handle_inspector_command(
     if name.starts_with("CompMenu_")
         && let Some(kind) = comp_from_trigger(name)
     {
-        state.context_comp = Some(kind);
+        components::set_context(state, kind);
         state.context_anchor_id = name.to_owned();
         state.open_menu = OpenMenu::CompContext;
         return true;
@@ -208,7 +210,7 @@ pub fn handle_inspector_command(
         "Fold_MeshFilter" => { state.fold_mesh_filter = !state.fold_mesh_filter; return true; }
         "Fold_Mesh" => { state.fold_mesh = !state.fold_mesh; return true; }
         "Fold_Material" => { state.fold_material = !state.fold_material; return true; }
-        "Fold_Light" => { state.fold_light = !state.fold_light; return true; }
+        "Fold_Light" | "Fold_SpotLight" => { state.fold_light = !state.fold_light; return true; }
         "Fold_DirLight" => { state.fold_directional_light = !state.fold_directional_light; return true; }
         "Fold_PointLight" => { state.fold_point_light = !state.fold_point_light; return true; }
         "Fold_Camera" => { state.fold_camera = !state.fold_camera; return true; }
@@ -322,8 +324,7 @@ pub fn handle_inspector_command(
         "SpotEnabledToggle" | "SpotShadowsToggle" => {
             let Some(mut light) = app.world.get::<me_render::SpotLight>(e).copied() else { return false };
             if name == "SpotEnabledToggle" { light.enabled = !light.enabled; } else { light.cast_shadows = !light.cast_shadows; }
-            let op = me_scene::SceneOp::SetSpotLight { entity_bits: e.to_bits(), light };
-            state.commit_tx(app, me_scene::TransactionBatch { label: "Edit Spot Light".into(), ops: vec![op] });
+            light3d::set_spot(state, app, e, light);
             return true;
         }
         "DirLightShadowsToggle" => { light3d::toggle_shadows(state, app, e); return true; }
@@ -404,7 +405,7 @@ fn reset_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
         CompKind::ScriptSlot(id) => { crate::inspector_panel::script_actions::slot_action(state, app, e, id, "Reset"); return; }
         CompKind::Light2D | CompKind::ShadowCaster2D | CompKind::GraphicEffect(_) => return,
         CompKind::Transform | CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::Material
-        | CompKind::DirectionalLight | CompKind::PointLight | CompKind::Camera => return,
+        | CompKind::DirectionalLight | CompKind::PointLight | CompKind::SpotLight | CompKind::Camera => return,
         CompKind::AudioSource | CompKind::AudioListener => return,
         CompKind::Timeline => {
             let value = crate::legacy_animation::default_timeline();
@@ -426,7 +427,7 @@ fn remove_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
     match kind {
         CompKind::RigidBody | CompKind::Collider => { crate::inspector_components::physics_3d::command("CompCtx_Remove", state, app); return; }
         CompKind::ScriptSlot(id) => { crate::inspector_panel::script_actions::slot_action(state, app, e, id, "Remove"); return; }
-        CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::DirectionalLight | CompKind::PointLight | CompKind::Camera => return,
+        CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::DirectionalLight | CompKind::PointLight | CompKind::SpotLight | CompKind::Camera => return,
         CompKind::AudioSource | CompKind::AudioListener => return,
         CompKind::Timeline => {
             crate::legacy_animation::set_timeline(state, app, e, None, "Remove Timeline Player");

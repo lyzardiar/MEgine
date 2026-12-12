@@ -2,7 +2,7 @@ use crate::lighting_panel::find_sun_entity;
 use crate::state::{ColorTarget, EditorState, euler_deg_to_quat, quat_to_euler_deg};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
-use me_render::{DirectionalLight, PointLight};
+use me_render::{DirectionalLight, PointLight, SpotLight};
 use me_scene::{SceneOp, TransactionBatch, transaction::Light3DEdit};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -11,6 +11,7 @@ pub enum LightKind { Directional, Point }
 #[derive(Clone, Copy, PartialEq)]
 enum Value {
     Property(Light3DEdit),
+    Spot(SpotLight),
     Rotation([f32; 4]),
 }
 
@@ -18,6 +19,7 @@ impl Value {
     fn current(self, app: &App, entity: Entity) -> Option<Self> {
         Some(match self {
             Self::Property(value) => Self::Property(value.current(&app.world, entity)?),
+            Self::Spot(_) => Self::Spot(*app.world.get::<SpotLight>(entity)?),
             Self::Rotation(_) => Self::Rotation(app.world.get::<LocalTransform>(entity)?.rotation),
         })
     }
@@ -25,6 +27,11 @@ impl Value {
     fn preview(self, app: &mut App, entity: Entity) -> bool {
         match self {
             Self::Property(value) => value.preview(&mut app.world, entity),
+            Self::Spot(value) => {
+                let Some(mut light) = app.world.get_mut::<SpotLight>(entity) else { return false };
+                *light = value;
+                true
+            }
             Self::Rotation(rotation) => {
                 let Some(mut local) = app.world.get_mut::<LocalTransform>(entity) else { return false };
                 local.rotation = rotation;
@@ -41,6 +48,7 @@ impl Value {
             Self::Property(Light3DEdit::PointColor(_)) => "point_light.color",
             Self::Property(Light3DEdit::PointIntensity(_)) => "point_light.intensity",
             Self::Property(Light3DEdit::PointRange(_)) => "point_light.range",
+            Self::Spot(_) => "spot_light",
             Self::Rotation(_) => "transform.rotation",
         }
     }
@@ -48,6 +56,7 @@ impl Value {
     fn commit(self, state: &mut EditorState, app: &mut App, entity: Entity) {
         let op = match self {
             Self::Property(value) => SceneOp::SetLight3D { entity_bits: entity.to_bits(), value },
+            Self::Spot(light) => SceneOp::SetSpotLight { entity_bits: entity.to_bits(), light },
             Self::Rotation(rotation) => {
                 let Some(local) = app.world.get::<LocalTransform>(entity) else { return };
                 SceneOp::SetTransform { entity_bits: entity.to_bits(), translation: local.translation,
@@ -59,6 +68,7 @@ impl Value {
             Self::Property(Light3DEdit::DirectionalIntensity(_) | Light3DEdit::PointIntensity(_)) => "Set Light Intensity",
             Self::Property(Light3DEdit::DirectionalShadows(_)) => "Set Light Cast Shadows",
             Self::Property(Light3DEdit::PointRange(_)) => "Set Point Light Range",
+            Self::Spot(_) => "Edit Spot Light",
             Self::Rotation(_) => "Rotate Directional Light",
         };
         state.commit_tx(app, TransactionBatch { label: label.into(), ops: vec![op] });
@@ -71,7 +81,7 @@ impl Drag {
     pub(crate) fn finish(self, state: &mut EditorState, app: &mut App, commit: bool) {
         if self.last.current(app, self.entity) != Some(self.last) { return; }
         if self.before.preview(app, self.entity) {
-            if commit && self.before != self.last {
+            if commit && self.before != self.last && editable(state, self.entity) {
                 self.last.commit(state, app, self.entity);
             } else {
                 app.tick_edit_only();
@@ -80,8 +90,17 @@ impl Drag {
     }
 }
 
+pub(super) fn set_spot(state: &mut EditorState, app: &mut App, entity: Entity, light: SpotLight) {
+    edit(state, app, entity, Value::Spot(light.normalized()));
+}
+
+fn editable(state: &EditorState, entity: Entity) -> bool {
+    !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
+        && !state.locked_entities.contains(&entity.to_bits())
+}
+
 fn edit(state: &mut EditorState, app: &mut App, entity: Entity, value: Value) {
-    if state.is_playing || state.script_debug.paused.is_some() { return; }
+    if !editable(state, entity) { return; }
     if crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, entity, value.prefab_key()) {
         state.status_message = "Nested placement is locked in the scene".into();
         return;

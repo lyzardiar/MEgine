@@ -428,6 +428,17 @@ fn mesh_menu(section: PrefabMeshSection) -> &'static str {
 }
 
 fn component_scope(app: &App, state: &EditorState, entity: Entity, key: &str) -> Option<PrefabApplyScope> {
+    if matches!(key, "dir_light" | "point_light" | "spot_light") {
+        if !crate::inspector_actions::components::blocked(state, app, entity).is_empty() { return None; }
+        // A stale live menu must not apply a removal. Removed components have a separate popup.
+        if state.open_menu == OpenMenu::CompContext {
+            match key {
+                "dir_light" => { app.world.get::<me_render::DirectionalLight>(entity)?; }
+                "point_light" => { app.world.get::<me_render::PointLight>(entity)?; }
+                _ => { app.world.get::<me_render::SpotLight>(entity)?; }
+            }
+        }
+    }
     if key != "mesh" { return key.parse().ok().map(PrefabApplyScope::Component); }
     let node = linked(app, entity)?;
     if node.overridden_fields.contains("mesh") {
@@ -458,9 +469,11 @@ pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
         "CompMenu_LayoutGroup" => "layout_group", "CompMenu_LayoutElement" => "layout_element",
         _ => return None,
     }.into()); }
+    if crate::inspector_actions::components::stale_light_menu(state) { return None; }
     Some(match state.context_comp? {
         CompKind::Transform => "transform", CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::Material => "mesh",
-        CompKind::DirectionalLight => "dir_light", CompKind::PointLight => "point_light", CompKind::Camera => "camera",
+        CompKind::DirectionalLight => "dir_light", CompKind::PointLight => "point_light",
+        CompKind::SpotLight => "spot_light", CompKind::Camera => "camera",
         CompKind::Light2D => "light_2d", CompKind::ShadowCaster2D => "shadow_caster_2d",
         CompKind::NavSurface3D => "navmesh_surface_3d",
         CompKind::NavLink3D => "navmesh_link_3d",

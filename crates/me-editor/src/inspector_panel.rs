@@ -318,7 +318,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
 
     if let Some(light) = app.world.get::<me_render::SpotLight>(e) {
         let open = !state.fold_light;
-        component_header(tree, state, content, "Fold_Light", Some((ic::LIGHTBULB, pk::IC_LIGHT)), "Spot Light", open, None);
+        component_header(tree, state, content, "Fold_SpotLight", Some((ic::LIGHTBULB, pk::IC_LIGHT)), "Spot Light", open, Some(("CompMenu_SpotLight", ic::MORE_VERTICAL)));
         if open {
             let sec = section_body(tree, "InspSpotLightBody");
             checkbox_row(tree, sec, "SpotEnabledToggle", "Enabled", light.enabled);
@@ -435,7 +435,7 @@ fn node_icon(app: &App, e: me_ecs::Entity) -> (char, [f32; 4]) {
         (ic::VIDEO, pk::IC_CAMERA)
     } else if app.world.get::<DirectionalLight>(e).is_some() {
         (ic::SUN, pk::IC_LIGHT)
-    } else if app.world.get::<PointLight>(e).is_some() {
+    } else if app.world.get::<PointLight>(e).is_some() || app.world.get::<me_render::SpotLight>(e).is_some() {
         (ic::LIGHTBULB, pk::IC_LIGHT)
     } else if let Some(m) = app.world.get::<MeshRenderer>(e) {
         (

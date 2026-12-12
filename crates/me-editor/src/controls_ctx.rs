@@ -185,7 +185,7 @@ pub(crate) fn dispatch_right_click(
     }
     if let Some(comp) = comp_from_trigger(name) {
         state.focus_panel = FocusPanel::Inspector;
-        state.context_comp = Some(comp);
+        crate::inspector_actions::components::set_context(state, comp);
         state.context_anchor_id.clear();
         state.open_menu = OpenMenu::CompContext;
         return;

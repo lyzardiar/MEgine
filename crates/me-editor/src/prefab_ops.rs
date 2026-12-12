@@ -102,7 +102,8 @@ pub(crate) fn on_selection(state: &mut EditorState, app: &App) {
         }
     }
     if is_menu(state.open_menu) || (state.open_menu == OpenMenu::CompContext
-        && super::component_context_key(state).as_deref() == Some("mesh")) { state.close_menus(); }
+        && (crate::inspector_actions::components::stale_light_menu(state)
+            || super::component_context_key(state).as_deref() == Some("mesh"))) { state.close_menus(); }
     state.prefab_ui.owner = None;
     state.prefab_ui.target = None;
     state.prefab_ui.keyboard = None;
@@ -232,6 +233,9 @@ fn jump(state: &mut EditorState, app: &mut App, entity: Entity, key: &str) {
     let fold = key.parse::<PrefabFieldId>().ok().and_then(|key| key.component_key().and_then(component_fold));
     if let Some(fold) = fold {
         if fold == "Fold_Transform" { state.fold_transform = false; }
+        else if fold == "Fold_DirLight" { state.fold_directional_light = false; }
+        else if fold == "Fold_PointLight" { state.fold_point_light = false; }
+        else if fold == "Fold_SpotLight" { state.fold_light = false; }
         else if let Some(slot) = fold.strip_prefix("Fold_Script_").and_then(|slot| slot.parse::<u32>().ok()) {
             state.script_ui.folded_slots.remove(&(entity, slot));
         } else { state.canvas_fields_folded.remove(fold.as_str()); }
