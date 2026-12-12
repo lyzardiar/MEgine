@@ -4,7 +4,7 @@ use crate::state::{EditorState, HandleSpace};
 use me_app::App;
 use me_base::{Quat, Vec3};
 use me_ecs::{Entity, LocalTransform, ParentEntity};
-use me_render::{ExtractedCamera, GizmoMode};
+use me_render::ExtractedCamera;
 use std::f32::consts::FRAC_PI_2;
 
 use me_base::{Mat3, Mat4};
@@ -58,14 +58,13 @@ impl EditorState {
             HandleSpace::Local => {
                 let Some(local) = app.world.get::<LocalTransform>(entity) else { return Quat::IDENTITY };
                 let mut rotation = Quat::from_array(local.rotation);
-                if self.gizmo_mode == GizmoMode::Translate {
-                    let mut ancestor = entity;
-                    for _ in 0..app.world.entities().len() {
-                        let Some(parent) = app.world.get::<ParentEntity>(ancestor) else { break };
-                        let Some(transform) = app.world.get::<LocalTransform>(parent.0) else { break };
-                        rotation = Quat::from_array(transform.rotation) * rotation;
-                        ancestor = parent.0;
-                    }
+                // Keep the displayed Local axes identical for Move, Rotate and Scale.
+                let mut ancestor = entity;
+                for _ in 0..app.world.entities().len() {
+                    let Some(parent) = app.world.get::<ParentEntity>(ancestor) else { break };
+                    let Some(transform) = app.world.get::<LocalTransform>(parent.0) else { break };
+                    rotation = Quat::from_array(transform.rotation) * rotation;
+                    ancestor = parent.0;
                 }
                 rotation.normalize()
             }

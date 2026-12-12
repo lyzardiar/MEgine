@@ -2,7 +2,7 @@
 
 use super::{ActiveDrag, App, EditorInputController, EditorState, Entity, FocusPanel, GizmoMode, SceneRenderer, UiRect, scene_ray, tile_brush};
 use crate::{camera_follow_gizmos as camera, inspector_camera_follow_2d::{input as fields, polygon as bounds}, lighting_2d_input as lighting};
-use crate::gizmo_drag::try_begin_gizmo_drag;
+use crate::gizmo_drag::begin_gizmo_press;
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use winit::event::{ElementState, MouseButton};
 use winit::keyboard::KeyCode;
@@ -169,8 +169,11 @@ impl EditorInputController {
             self.active_drag = Some(ActiveDrag::Mask(drag));
         } else if let Some(drag) = crate::rect_tool::begin(app, state, self.cursor_px, rect) {
             self.active_drag = Some(ActiveDrag::Rect(drag));
-        } else if !state.rect_tool && let Some(g) = try_begin_gizmo_drag(self.cursor_px, rect, state, app) {
-            self.active_drag = Some(ActiveDrag::Gizmo(g));
+        } else if !state.rect_tool && let Some(press) = begin_gizmo_press(self.cursor_px, rect, state, app) {
+            match press {
+                Ok(drag) => self.active_drag = Some(ActiveDrag::Gizmo(drag)),
+                Err(reason) => state.status_message = reason.into(),
+            }
         } else {
             let mask = crate::scene_sprite_mask_overlay::pick(app, state, self.cursor_px, rect, renderer);
             if !mask.as_ref().is_some_and(|pick| pick.marker) && state.scene_is_2d && crate::sorting_group_gizmos::pick_click(app, state, self.cursor_px, rect, false) { return; }
