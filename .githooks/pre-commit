@@ -1,5 +1,9 @@
 #!/bin/sh
 # Author: MiYu. Enforce MEngine v2 architecture guardrails and asset/.meta integrity.
 cd "$(git rev-parse --show-toplevel)" || exit 1
+if ! git diff --cached --quiet --no-renames --diff-filter=A -- ':(icase,glob)docs/test-records/**/*.md'; then
+  echo 'New task Markdown is disabled. Use the AgentCrew receipt and batch summary.' >&2
+  exit 1
+fi
 python scripts/check-arch.py || exit 1
 exec python scripts/check-frost-asset-meta.py
