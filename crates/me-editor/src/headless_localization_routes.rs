@@ -1,7 +1,8 @@
 //! Production editor input replay for Canvas localization authoring.
 
 use super::{Editor, Result, SCENE_LOCALE, authoring::widget, expect, workspace as ws};
-use crate::{controls::{EditorInputController, hover_name}, keyboard::EditorKeyInput, localization_actions as actions, theme_ext::pk};
+use crate::{controls::{EditorInputController, hover_name}, keyboard::EditorKeyInput, localization_actions as actions, state::EditorState, theme_ext::pk};
+use me_app::App;
 use me_asset::{AssetMeta, string_table::StringTableIndex};
 use me_ecs::Entity;
 use me_scene::{LocalizedTextBinding as Binding, LocalizedParamValue as Param};
@@ -9,7 +10,7 @@ use me_script::localization_api::LocalizationRuntime;
 use me_ui::{PaintOutput, UiTree, WidgetKind, rect_layout::intersect_rect};
 use serde_json::{Value, json};
 use std::{fs, path::Path};
-use winit::{event::MouseButton, keyboard::{KeyCode, ModifiersState}};
+use winit::{event::{MouseButton, MouseScrollDelta}, keyboard::{KeyCode, ModifiersState}};
 
 const SETTINGS: &str = "ProjectSettings/LocalizationSettings.ron";
 const QUEST: &str = "assets/tables/UiQuest.loctable.ron";
@@ -279,8 +280,88 @@ fn trace(editor: &mut Editor, input: &mut EditorInputController, output: &Path, 
         "trace_geometry": geometry_trace, "table_geometry": geometry_target}))
 }
 
-fn project_item(editor: &Editor, path: &Path) -> Result<String> {
-    editor.state.project_items().iter().position(|item| item.path == path).map(|index| format!("ProjItem_{index}")).ok_or_else(|| format!("Project item absent: {}", path.display()).into())
+fn reveal_project_item(
+    state: &mut EditorState,
+    app: &mut App,
+    input: &mut EditorInputController,
+    path: &Path,
+) -> Result<(UiTree, String)> {
+    let index = state.project_items().iter().position(|item| item.path == path)
+        .ok_or_else(|| format!("Project item absent: {}", path.display()))?;
+    let id = format!("ProjItem_{index}");
+    let [width, height] = ws::SIZE.map(|size| size as f32);
+    let layout = |state: &EditorState, app: &mut App| crate::workspace::layout_published_workspace(app, state, width, height);
+    let mut tree = layout(state, app);
+    let mut start_at_top = true;
+    loop {
+        if let Some(item) = widget(&tree, &id) {
+            let rect = item.computed_rect;
+            if hover_name(&tree, rect.x + rect.width * 0.5, rect.y + rect.height * 0.5) == id {
+                return Ok((tree, id));
+            }
+        }
+
+        // Virtualized rows can be absent or have only a clipped edge on screen.
+        // Page from the top until the same center used by press() is hittable.
+        let grid = ws::rect(&tree, &crate::project_panel::project_grid_id(state))?;
+        let before = state.project_scroll;
+        let distance = if start_at_top { state.scroll_max.get()[2] } else { -grid.height * 0.5 };
+        input.handle_cursor_moved(grid.x + grid.width * 0.5, grid.y + grid.height * 0.5, Some(&tree), state, app);
+        input.handle_wheel(MouseScrollDelta::LineDelta(0.0, distance / 66.0), Some(&tree), state, app);
+        if !start_at_top && state.project_scroll == before {
+            return Err(format!("Project item {} could not be reached by scrolling", path.display()).into());
+        }
+        start_at_top = false;
+        tree = layout(state, app);
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn localization_project_replay_reveals_virtualized_asset_before_pointer_press() {
+    use me_ui::{DockNode, DockTab, SplitAxis};
+
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-audit");
+    fs::create_dir_all(&artifacts).unwrap();
+    let project = me_project::StagingDir::new(&artifacts).unwrap();
+    let assets = project.path().join("assets");
+    fs::create_dir(&assets).unwrap();
+    for index in 0..24 {
+        fs::write(assets.join(format!("a{index:02}.txt")), b"project row fixture").unwrap();
+    }
+    let target = assets.join("a23.txt");
+    let mut state = EditorState::for_project(project.path().to_path_buf(), assets.clone());
+    let mut app = crate::build_editor_shell_app(true);
+    let mut input = EditorInputController::default();
+    let tab = |id, title| Box::new(DockNode::Tabs { tabs: vec![DockTab::new(id, title, true)], active: 0 });
+    state.dock.main = DockNode::Split {
+        axis: SplitAxis::Vertical,
+        ratio: 0.7,
+        first: tab("scene_view", "Scene"),
+        second: tab("project", "Project"),
+    };
+    state.project_zoom = 88.0;
+    let original = assets.join("a00.txt");
+    state.selected_asset = Some(original.clone());
+
+    let [width, height] = ws::SIZE.map(|size| size as f32);
+    let initial = crate::workspace::layout_published_workspace(&mut app, &state, width, height);
+    assert!(state.scroll_max.get()[2] > 0.0);
+    assert!(widget(&initial, "ProjItem_23").is_none());
+
+    let (tree, id) = reveal_project_item(&mut state, &mut app, &mut input, &target).unwrap();
+    assert_eq!(id, "ProjItem_23");
+    let hit = ws::rect(&tree, &id).unwrap();
+    assert_eq!(hover_name(&tree, hit.x + hit.width * 0.5, hit.y + hit.height * 0.5), id);
+    assert!(state.project_scroll > 0.0);
+    assert_eq!(state.selected_asset.as_ref(), Some(&original));
+
+    input.handle_cursor_moved(hit.x + hit.width * 0.5, hit.y + hit.height * 0.5, Some(&tree), &mut state, &mut app);
+    for edge in [winit::event::ElementState::Pressed, winit::event::ElementState::Released] {
+        input.handle_mouse_button(MouseButton::Right, edge, &tree, &mut state, &mut app, None);
+    }
+    assert_eq!(state.selected_asset.as_ref(), Some(&target));
+    assert_eq!(state.open_menu, crate::state::OpenMenu::ProjectContext);
 }
 
 fn created(editor: &mut Editor, name: &str) -> Result<Value> {
@@ -306,8 +387,7 @@ fn project_routes(editor: &mut Editor, input: &mut EditorInputController, output
     let first = created(editor, "NewStringTable")?;
     tap(editor, input, KeyCode::Escape);
     let old = editor.state.project_root.join(QUEST);
-    let item = project_item(editor, &old)?;
-    let tree = ws::tree(editor);
+    let (tree, item) = reveal_project_item(&mut editor.state, &mut editor.app, input, &old)?;
     let right = ws::press(editor, input, &tree, &item, MouseButton::Right)?;
     let create = click(editor, input, "MenuSub_create")?;
     let localization = click(editor, input, "MenuNestedSub_assets-create-localization")?;
@@ -322,7 +402,8 @@ fn project_routes(editor: &mut Editor, input: &mut EditorInputController, output
     let old_meta = AssetMeta::sidecar_path(&old);
     let meta = fs::read(&old_meta)?;
     let bytes = fs::read(&old)?;
-    let select = click(editor, input, &project_item(editor, &old)?)?;
+    let (tree, item) = reveal_project_item(&mut editor.state, &mut editor.app, input, &old)?;
+    let select = ws::click(editor, input, &tree, &item)?;
     tap(editor, input, KeyCode::F2);
     let tree = ws::tree(editor);
     let f2 = widget(&tree, "ProjRenameInput").is_some() && editor.state.rename_asset_path.as_ref() == Some(&old);
