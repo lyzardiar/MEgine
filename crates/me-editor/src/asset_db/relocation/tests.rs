@@ -252,3 +252,22 @@ fn moving_the_open_scene_keeps_its_disk_revision_and_detects_later_edits() {
     assert_eq!(fs::read(&path).unwrap(), external);
     assert!(!from.exists());
 }
+
+#[test]
+fn project_root_chevron_accepts_drops_only_for_the_painted_workspace() {
+    let (_stage, state) = project();
+    let mut tree = UiTree::new();
+    let panel = build_project_body(&mut tree, &state, 800.0, 310.0);
+    tree.set_root(panel);
+    tree.compute_layout(800.0, 310.0);
+    let name = "AssetFold_Root";
+    let rect = find_rect(&tree, name).unwrap();
+    let point = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
+    let actual = crate::controls_ctx::hover_name(&tree, point[0], point[1]);
+    assert_eq!(actual, name);
+    assert_eq!(drop_directory(&tree, &state, point, &actual).as_ref(), Some(&state.assets_root));
+
+    // Both workspaces are on their first displayed catalog revision.
+    let (_other_stage, other) = project();
+    assert!(drop_directory(&tree, &other, point, &actual).is_none());
+}

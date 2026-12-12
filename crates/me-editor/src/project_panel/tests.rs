@@ -25,20 +25,20 @@ fn folder_scroll_reaches_last_row_in_a_short_dock() {
     let dir = stage();
     let root = dir.path().join("assets");
     for name in ["A", "B", "C", "Last"] { fs::create_dir(root.join(name)).unwrap(); }
-    let mut state = EditorState::for_project(dir.path().into(), root);
+    let state = EditorState::for_project(dir.path().into(), root);
     for height in [81.0, 134.0, 250.0] {
-        state.assets_scroll = 0.0;
+        state.project_folders.scroll.set(0.0);
         let first = panel(&state, height);
         assert!(find_rect(&first, "ProjFavHeader").is_some());
-        let max = state.scroll_max.get()[1];
+        let max = state.project_folders.scroll_max.get();
         assert!(max > 0.0);
-        state.assets_scroll = max;
+        state.project_folders.scroll.set(max);
         let bottom = panel(&state, height);
         let last = find_rect(&bottom, "ProjDir_3").expect("last directory");
         assert!(last.y + last.height <= height, "{last:?} must be fully visible");
         assert_eq!(hover_name(&bottom, last.x + 80.0, last.y + 11.0), "ProjDir_3");
     }
-    state.assets_scroll = ROW_H * 7.0;
+    state.project_folders.scroll.set(ROW_H * 7.0);
     let middle = panel(&state, 81.0);
     let fav = find_rect(&middle, "Fav_Audio").unwrap();
     let root = find_rect(&middle, "ProjDir_Root").unwrap();

@@ -10,6 +10,7 @@ use std::{
     cell::RefCell,
     path::{Path, PathBuf},
     rc::{Rc, Weak},
+    sync::atomic::{AtomicU64, Ordering},
 };
 
 #[derive(Default)]
@@ -39,9 +40,9 @@ impl DisplayRevision {
         {
             return previous.generation;
         }
-        let generation = display
-            .as_ref()
-            .map_or(0, |old| old.generation.wrapping_add(1));
+        // The last painted tree may belong to a previous EditorState.
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let generation = NEXT.fetch_add(1, Ordering::Relaxed);
         *display = Some(Display {
             generation,
             index: state.asset_index_revision,

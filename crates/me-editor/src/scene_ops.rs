@@ -870,6 +870,7 @@ impl EditorState {
         self.project_favorite = None;
         self.selected_asset = None;
         self.assets_scroll = 0.0;
+        self.project_folders.scroll.set(0.0);
         self.project_scroll = 0.0;
         self.current_dir = if scenes_dir.is_dir() { scenes_dir } else { assets_dir };
         self.refresh_assets();

@@ -359,7 +359,9 @@ fn drop_directory(
     {
         return None;
     }
-    if name == "ProjDir_Root" {
+    if matches!(name, "ProjDir_Root" | "AssetFold_Root")
+        && region_at(tree, point[0], point[1], &["ProjectFolders"]).is_some()
+    {
         return Some(state.assets_root.clone());
     }
     if let Some(index) = name

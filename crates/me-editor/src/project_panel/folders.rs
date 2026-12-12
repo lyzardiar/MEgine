@@ -1,6 +1,6 @@
 use crate::state::EditorState;
 use std::{
-    cell::{Ref, RefCell},
+    cell::{Cell, Ref, RefCell},
     collections::{HashSet, hash_set::Drain},
     path::{Path, PathBuf},
     rc::Rc,
@@ -71,6 +71,8 @@ type Row = (Option<usize>, usize);
 #[derive(Default)]
 pub(crate) struct Cache {
     layout: RefCell<Option<Layout>>,
+    pub(crate) scroll: Cell<f32>,
+    pub(crate) scroll_max: Cell<f32>,
     #[cfg(test)]
     rebuilds: std::cell::Cell<usize>,
 }

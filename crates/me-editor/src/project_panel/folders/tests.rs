@@ -72,6 +72,9 @@ fn project_folders_reuse_visible_layout_and_keep_files_in_the_asset_pane() {
     assert!(find_rect(&single, "ProjectFolders").is_none());
     state.project_two_column = true;
 
+    // A separately drawn Assets pane has its own position and a much shorter range.
+    state.assets_scroll = ROW_H;
+    crate::panels::set_scroll_max(&state, 1, ROW_H * 2.0);
     let mut app = crate::build_editor_app(true);
     route_wheel_scroll(
         [60.0, 30.0],
@@ -80,7 +83,9 @@ fn project_folders_reuse_visible_layout_and_keep_files_in_the_asset_pane() {
         &mut state,
         &mut app,
     );
-    assert_eq!(state.assets_scroll, state.scroll_max.get()[1]);
+    assert_eq!(state.project_folders.scroll.get(), state.project_folders.scroll_max.get());
+    assert_eq!(state.assets_scroll, ROW_H);
+    assert_eq!(state.scroll_max.get()[1], ROW_H * 2.0);
     assert_eq!(state.project_scroll, 0.0);
     let end = panel(&state, 800.0, 244.0);
     let at = point(&end, "ProjDir_449");
@@ -123,57 +128,124 @@ fn project_folders_reuse_visible_layout_and_keep_files_in_the_asset_pane() {
 }
 
 #[test]
-fn expanded_directory_cache_tracks_collapse_and_catalog_reordering() {
+fn expanded_directory_cache_reuses_ten_thousand_folders_across_scroll_and_refresh() {
     let stage = stage();
     let root = stage.path().join("assets");
     let mut state = EditorState::for_project(stage.path().to_owned(), root.clone());
-    for i in 0..1_200 {
+    for i in 0..5_000 {
         let path = root.join(format!("Parent_{i:04}"));
         state.asset_index.push(entry(path.clone(), true));
         state.expanded_dirs.insert(path);
     }
-    for i in 0..1_200 {
+    for i in 0..5_000 {
         let path = state.asset_index[i].path.clone();
-        state.asset_children.insert(path.clone(), vec![1200 + i]);
+        state.asset_children.insert(path.clone(), vec![5000 + i]);
         state.asset_index.push(entry(path.join("Child"), true));
     }
     state
         .asset_children
-        .insert(root.clone(), (0..1200).collect());
+        .insert(root.clone(), (0..5000).collect());
     state.refresh_disk_entries();
     state.asset_index_revision += 1;
     let rows = state.project_folders.rows(&state);
-    assert_eq!(rows.len(), 2401);
+    assert_eq!(rows.len(), 10_001);
     assert_eq!(
         &rows[..5],
         &[
             (None, 0),
             (Some(0), 1),
-            (Some(1200), 2),
+            (Some(5000), 2),
             (Some(1), 1),
-            (Some(1201), 2)
+            (Some(5001), 2)
         ]
     );
     drop(rows);
 
+    // Exercise the actual folder renderer at widely separated offsets. The last
+    // parent has the same number of painted nodes as the first, with no rebuild.
+    for start in [9usize, 1_009, 5_009, 9_999] {
+        state.project_folders.scroll.set(start as f32 * ROW_H);
+        let mut tree = UiTree::new();
+        let height = ROW_H * 5.0 + 2.0;
+        let pane = crate::project_panel::build_folder_pane(&mut tree, &state, 124.0, height);
+        tree.set_root(pane);
+        tree.compute_layout(124.0, height);
+        let first_parent = (start - 9) / 2;
+        assert!(find_rect(&tree, &format!("ProjDir_{first_parent}")).is_some());
+        assert_eq!(tree.get(pane).unwrap().children.len(), 5);
+        assert_eq!(state.project_folders.rebuilds.get(), 1);
+    }
+
     state.expanded_dirs.remove(&root.join("Parent_0000"));
-    assert_eq!(state.project_folders.rows(&state).len(), 2400);
+    assert_eq!(state.project_folders.rows(&state).len(), 10_000);
     assert!(!state.expanded_dirs.remove(&root.join("Parent_0000")));
-    assert_eq!(state.project_folders.rows(&state).len(), 2400);
+    assert_eq!(state.project_folders.rows(&state).len(), 10_000);
     assert_eq!(state.project_folders.rebuilds.get(), 2);
 
     state.asset_children.get_mut(&root).unwrap().swap(0, 1);
     state.asset_index_revision += 1;
     assert_eq!(
         &state.project_folders.rows(&state)[..4],
-        &[(None, 0), (Some(1), 1), (Some(1201), 2), (Some(0), 1)]
+        &[(None, 0), (Some(1), 1), (Some(5001), 2), (Some(0), 1)]
     );
     assert_eq!(state.project_folders.rebuilds.get(), 3);
 
-    state.assets_scroll = 0.0;
+    state.project_folders.scroll.set(0.0);
     state.project_favorite = Some(AssetFavorite::AllModels);
     let pane = panel(&state, 800.0, 244.0);
     assert!(find_rect(&pane, "Fav_Models").is_some());
     assert!(find_rect(&pane, "ProjDir_1").is_some());
     assert_eq!(state.project_folders.rebuilds.get(), 3);
+}
+
+#[test]
+fn narrow_deep_folder_keeps_its_label_and_chevron_clickable_after_scroll() {
+    let stage = stage();
+    let root = stage.path().join("assets");
+    let mut path = root.clone();
+    for _ in 0..12 {
+        path.push("directory");
+    }
+    let leaf = path.join("child");
+    std::fs::create_dir_all(&leaf).unwrap();
+    let mut state = EditorState::for_project(stage.path().to_owned(), root.clone());
+    for ancestor in path.ancestors().filter(|p| p.starts_with(&root)).skip(1) {
+        state.expanded_dirs.insert(ancestor.to_owned());
+    }
+    let index = state.asset_index.iter().position(|e| e.path == path).unwrap();
+    let row = format!("ProjDir_{index}");
+    let fold = format!("AssetFold_{index}");
+    // Anchor the viewport above the target so expanding it keeps the row in view.
+    state.project_folders.scroll.set(17.0 * ROW_H);
+    let size = (343.0, ROW_H * 6.0 + 2.0);
+    let mut app = crate::build_editor_app(true);
+    let mut controls = EditorInputController::default();
+    for click in 0..2 {
+        let tree = panel(&state, size.0, size.1);
+        let pane = find_rect(&tree, "ProjectFolders").unwrap();
+        let label = find_rect(&tree, &format!("{row}::lbl")).unwrap();
+        let pos = [label.x + 3.0, label.y + label.height * 0.5];
+        assert!(pane.contains(pos[0], pos[1]));
+        assert_eq!(hover_name(&tree, pos[0], pos[1]), row);
+        controls.cursor_px = pos;
+        if click == 1 {
+            // Register a preceding press now so slow layout or debug builds do
+            // not turn this into two disjoint single clicks.
+            state.last_click = Some((row.clone(), std::time::Instant::now()));
+        }
+        for event in [ElementState::Pressed, ElementState::Released] {
+            controls.handle_mouse_button(MouseButton::Left, event, &tree, &mut state, &mut app, None);
+        }
+        assert_eq!(state.current_dir, path);
+        assert!(state.expanded_dirs.contains(&path));
+    }
+    let tree = panel(&state, size.0, size.1);
+    let arrow = find_rect(&tree, &fold).unwrap();
+    controls.cursor_px = [arrow.x + arrow.width * 0.5, arrow.y + arrow.height * 0.5];
+    assert_eq!(hover_name(&tree, controls.cursor_px[0], controls.cursor_px[1]), fold);
+    for event in [ElementState::Pressed, ElementState::Released] {
+        controls.handle_mouse_button(MouseButton::Left, event, &tree, &mut state, &mut app, None);
+    }
+    assert!(!state.expanded_dirs.contains(&path));
+    assert_eq!(state.current_dir, path);
 }

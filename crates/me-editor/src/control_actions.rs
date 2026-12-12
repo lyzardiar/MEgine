@@ -740,6 +740,7 @@ pub fn route_dynamic_click(
             state.expanded_dirs.clear();
             state.expanded_dirs.insert(root);
             state.assets_scroll = 0.0;
+            state.project_folders.scroll.set(0.0);
             return;
         }
         "AssetFold_Root" => { toggle_dir(state, state.assets_root.clone()); return; }
@@ -825,8 +826,10 @@ pub fn route_dynamic_click(
         }
     } else if let Some(i) = other.strip_prefix("ProjDir_").and_then(|s| s.parse::<usize>().ok()) {
         state.focus_panel = FocusPanel::Project;
-        if let Some(e) = state.asset_index.get(i).cloned() {
-            click_asset(state, e.path, e.is_dir, dbl, app, renderer);
+        if let Some(e) = state.asset_index.get(i).filter(|e| e.is_dir).cloned() {
+            // The first click opens the folder and reveals its children. Keep it
+            // open on the second click; the chevron explicitly collapses it.
+            click_asset(state, e.path, true, false, app, renderer);
         }
     } else if let Some(i) = other.strip_prefix("ProjItem_").and_then(|s| s.parse::<usize>().ok()) {
         state.focus_panel = FocusPanel::Project;

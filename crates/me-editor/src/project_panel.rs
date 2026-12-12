@@ -93,8 +93,11 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, width: f32, h: f32)
     let height = (h - 2.0).max(ROW_H);
     let whole_rows = (height / ROW_H).floor() as usize;
     let max_start = (flat.len() + header_rows).saturating_sub(whole_rows);
-    set_scroll_max(state, 1, max_start as f32 * ROW_H);
-    let start = ((state.assets_scroll / ROW_H).floor() as usize).min(max_start);
+    let maximum = max_start as f32 * ROW_H;
+    state.project_folders.scroll_max.set(maximum);
+    let offset = state.project_folders.scroll.get().clamp(0.0, maximum);
+    state.project_folders.scroll.set(offset);
+    let start = ((offset / ROW_H).floor() as usize).min(max_start);
     let end = start + (height / ROW_H).ceil() as usize;
     if start == 0 {
         let fav_hdr = kit::row(tree, "ProjFavHeader", ROW_H, 4.0, [8.0, 6.0]);
@@ -141,6 +144,8 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, width: f32, h: f32)
 
     let first_folder = start.saturating_sub(header_rows).min(flat.len());
     let last_folder = end.saturating_sub(header_rows).min(flat.len());
+    // Each level takes 16px. Reserve room for the arrow, icon, padding and folder name.
+    let max_depth = ((width - 96.0).max(0.0) / 16.0) as usize;
     for &(idx, depth) in &flat[first_folder..last_folder] {
         let row = match idx {
             None => kit::tree_row(
@@ -172,7 +177,7 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, width: f32, h: f32)
                     state,
                     TreeRowSpec {
                         id: format!("ProjDir_{i}"),
-                        depth,
+                        depth: depth.min(max_depth),
                         expanded: has_children.then_some(expanded),
                         fold_id: format!("AssetFold_{i}"),
                         icon: glyph,

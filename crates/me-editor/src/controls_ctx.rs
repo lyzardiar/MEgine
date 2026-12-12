@@ -422,7 +422,11 @@ pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, t
         Some("NavPanelScroll") => state.nav.scroll = (state.nav.scroll - step).clamp(0.0, state.nav.scroll_max.get()),
         Some("MaterialPreviewViewport") => state.preview_zoom = (state.preview_zoom * (1.0 - lines * 0.10)).clamp(0.45, 3.0),
         Some("HierarchySection") => state.hier_scroll = (state.hier_scroll - step).clamp(0.0, max[0]),
-        Some("AssetsSection" | "ProjectFolders") => state.assets_scroll = (state.assets_scroll - step).clamp(0.0, max[1]),
+        Some("ProjectFolders") => {
+            let folders = &state.project_folders;
+            folders.scroll.set((folders.scroll.get() - step).clamp(0.0, folders.scroll_max.get()));
+        }
+        Some("AssetsSection") => state.assets_scroll = (state.assets_scroll - step).clamp(0.0, max[1]),
         Some("ProjectMain") => {
             state.project_scroll = (state.tile_palette.take_project_reveal_offset().unwrap_or(state.project_scroll) - step).clamp(0.0, max[2]);
         }
