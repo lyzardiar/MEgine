@@ -583,7 +583,11 @@ def inspector_replay(editor, root, report):
         return f"Virtual2D_{control}"
 
     fallback = "Base fallback · No eligible virtual camera"
-    add("select_base", slots=[None, None], undo=0, status=fallback, fallback_layout=(1, "Unassigned", "Unassigned"))
+    add("select_base", slots=[None, None], undo=0, status=fallback)
+    # Camera and Camera Stack may place the rig below the initial Inspector clip.
+    # Scroll through the real input path before requiring the entire diagnostic group.
+    add("reveal:Issue1", slots=[None, None], undo=0, status=fallback,
+        fallback_layout=(1, "Unassigned", "Unassigned"), same_scene=True)
     add("click:Fold", focus=focused("Fold"))
     add("key:enter", focus=focused("Fold"))
     add("key:tab", focus=focused("RigEnabled"))

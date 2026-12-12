@@ -124,6 +124,8 @@ impl AuthorReplay {
                 *ratio = (available - 200.0 + 0.25) / available;
             }
             _ if operation.starts_with("click:") => click(editor, &operation[6..])?,
+            // Diagnostics are labels rather than enabled buttons, but must still be reachable by scrolling.
+            _ if operation.starts_with("reveal:") => { point_in_inspector(editor, &operation[7..], false)?; }
             _ if operation.starts_with("text:") => type_text(editor, &operation[5..]),
             _ if operation.starts_with("key:") => {
                 let (key, modifiers) = match &operation[4..] {
