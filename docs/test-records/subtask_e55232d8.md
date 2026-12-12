@@ -9,3 +9,4 @@
 - 作者样本首次暂存退出 3，`SceneFileMissing`，原因是复制的 Player 夹具缺少作者 RON；补入冻结 Editor 输出及 sidecar 后重新执行同一 build，退出 0。`package-authoring/scenes/CPC-authoring.mscene.bin` SHA-256 `e92362bebb68110f8027ba0207451c267d4265e1d3d732de57d8f49b72152789`；包内 Player 用上述相同回放参数读取该 BIN，退出 0，所有报告字段（捕获文件名除外）一致，像素最大差 0。
 - 待覆盖：历史启用矩形样本开关与端点保存重开、默认开关／脚本切换、极值交换和非有限修复；CPC-U07 选点／捕获不入档的独立断言。不能由已有关闭样本或组合回执代替。
 
+- 两个暂存包内 Player 的 SHA-256 与冻结候选一致。验后删除重复副本；复现时使用冻结 Player 并以对应包作为 --project。
