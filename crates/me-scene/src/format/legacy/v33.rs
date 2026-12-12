@@ -145,6 +145,7 @@ impl From<UiText> for TextV36 {
 }
 
 #[derive(Archive, Deserialize, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub(super) struct InlineTextV37 {
     text: String,
     font: Option<FontAssetRef>,

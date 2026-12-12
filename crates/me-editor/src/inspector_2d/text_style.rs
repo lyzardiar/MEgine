@@ -1,6 +1,7 @@
 //! Whole-text Inspector styles use the same markup as Canvas layout and authoring.
 use super::*;
 use crate::canvas_ops::edit_components;
+use crate::tool_state::FocusPanel;
 use me_scene::{BoolValueBinding, CanvasBindingSlot, CanvasComponentEdit, FloatValueBinding, IntValueBinding, SceneName, UiDropdown, UiSlider, UiToggle};
 
 mod markup;

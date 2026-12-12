@@ -1,5 +1,6 @@
 use super::*;
 use crate::control_actions::handle_unity_command;
+use me_scene::SceneName;
 use me_scene::{SceneAsset, TransactionLog, capture_scene_document, prefab_diff::{PrefabFieldId, read_prefab_field}};
 
 #[test]
