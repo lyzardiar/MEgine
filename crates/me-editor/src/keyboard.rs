@@ -157,6 +157,11 @@ impl EditorInputController {
         // An open particle curve or the focused emitter control owns traversal.
         // Other sections must not start a new Tab cycle over that focus.
         if pressed && !ctrl && !alt && !self.modifiers.super_key()
+            && state.active_modal == ActiveModal::None && !state.game_capture_owned()
+            && crate::inspector_particle_3d::curve_open(state)
+            && let Some(key @ (KeyCode::Tab | KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space | KeyCode::Escape)) = code
+            && crate::inspector_particle_3d::key(key, ctrl, shift, alt, state, app) { return; }
+        if pressed && !ctrl && !alt && !self.modifiers.super_key()
             && matches!(code, Some(KeyCode::Tab | KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space))
             && state.active_modal == ActiveModal::None && state.open_menu == OpenMenu::None
             && state.focus_panel == FocusPanel::Inspector && !state.game_capture_owned()

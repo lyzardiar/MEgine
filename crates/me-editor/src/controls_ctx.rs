@@ -588,11 +588,13 @@ mod tests {
         assert!(crate::tool_actions::handle_tool_command("BuildTarget_Wasm", &mut state, &mut app));
         assert_eq!(state.build_target, crate::state::BuildTarget::WebWasm);
 
-        let tmp = std::env::temp_dir().join(format!("mengine_open_ron_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&tmp).unwrap();
-        state.assets_root = tmp.clone();
-        state.current_dir = tmp.clone();
+        let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2/asset-open");
+        std::fs::create_dir_all(&scratch).unwrap();
+        let project = me_project::StagingDir::new(&scratch.canonicalize().unwrap()).unwrap();
+        state.project_root = project.path().to_owned();
+        state.assets_root = state.project_root.join("assets");
+        std::fs::create_dir(&state.assets_root).unwrap();
+        state.current_dir = state.assets_root.clone();
 
         state.create_asset_file("material");
         let mat_path = state.selected_asset.clone().unwrap();
@@ -612,7 +614,6 @@ mod tests {
         state.open_asset(&prefab_path, &mut app, None);
         let after = app.world.query::<&me_scene::SceneName>().iter(&app.world).count();
         assert_eq!(after, before + 1);
-        let _ = std::fs::remove_dir_all(&tmp);
     }
 
     #[test]

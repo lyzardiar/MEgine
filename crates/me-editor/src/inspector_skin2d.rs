@@ -388,7 +388,8 @@ pub(crate) fn component(tree: &mut UiTree, app: &App, state: &EditorState, paren
     if folded { return; }
     if state.is_playing { label(tree, frame, "Skin2d::EnabledValue", if skin.enabled { "Enabled · read-only" } else { "Disabled · read-only" }, pk::MUTED, width); }
     else { action(tree, state, frame, "Chk_Skin2dEnabled", if skin.enabled { "✓ Enabled" } else { "□ Enabled" }, pk::TEXT, width); }
-    if swap::mode(tree, state, app, frame, entity, width) {
+    let member = swap::mode(tree, state, app, frame, entity, width);
+    if member {
         swap::member(tree, state, app, frame, entity, width);
         if let Some(sprite) = app.world.get::<SpriteRenderer>(entity) {
             wrapped(tree, frame, "Skin2d::sorting", &format!("Inherits SpriteRenderer ({}, Order {})", sprite.sorting_layer, sprite.order_in_layer), pk::MUTED, width);
@@ -399,6 +400,7 @@ pub(crate) fn component(tree: &mut UiTree, app: &App, state: &EditorState, paren
     let view_width = if views == frame { width } else { (width - 4.0) / 2.0 };
     action(tree, state, views, "Chk_Skin2dShowBones", if state.skin2d.show_bones { "✓ Show Bones" } else { "□ Show Bones" }, pk::TEXT, view_width);
     action(tree, state, views, "Chk_Skin2dShowWire", if state.skin2d.show_wire { "✓ Mesh Wire" } else { "□ Mesh Wire" }, pk::TEXT, view_width);
+    if !member { brush::component(tree, app, state, frame, entity, width, w < 240.0); }
     if !state.is_playing { action(tree, state, frame, "RemoveComp_SpriteSkin2D", "Remove", pk::MUTED, width); }
 }
 
@@ -441,5 +443,4 @@ fn independent(tree: &mut UiTree, state: &EditorState, app: &App, frame: UiNodeI
         wrapped(tree, frame, "Skin2d::missingRenderer", "⚠ SpriteRenderer required for skinning source & sorting", pk::WARN, width);
         if !state.is_playing { action(tree, state, frame, "Btn_Skin2dAddSpriteRenderer", "+ Add SpriteRenderer", pk::INFO, width); }
     }
-    brush::component(tree, app, state, frame, entity, width, tiny);
 }

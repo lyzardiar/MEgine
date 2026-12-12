@@ -336,6 +336,10 @@ pub(crate) fn pointer_move(cursor: [f32; 2], state: &mut EditorState) -> bool {
     fields::move_scrub(state, cursor[0])
 }
 
+pub(crate) fn curve_open(state: &EditorState) -> bool {
+    state.particle_3d_inspector.curve.is_some()
+}
+
 pub(crate) fn key(key: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut EditorState, app: &mut App) -> bool {
     if ctrl && matches!(key, KeyCode::KeyZ | KeyCode::KeyY) && fields::current(state).is_some() { discard(state); }
     if ctrl || alt || state.open_menu != OpenMenu::None { return false; }
