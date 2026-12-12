@@ -72,21 +72,16 @@ pub(crate) fn focus(state: &mut EditorState, app: &mut App) -> bool {
         let viewport = state.canvas_reference(&mut app.world);
         let frame = me_ui_bridge::layout_frame(&mut app.world, CanvasView::new(2, viewport, None));
         let Some(node) = frame.node(entity) else { return false; };
-        let plane = overlay_plane(viewport, frame.root(node.canvas).unwrap().layout.logical_size.into());
+        let Some(root) = frame.root(node.canvas) else { return false; };
+        let plane = overlay_plane(viewport, root.layout.logical_size.into());
         let from_local = node.local_from_plane.and_then(|inverse| inverse.try_inverse()).unwrap_or(node.plane_from_local);
         let world = |point| plane.transform_point3(from_local.transform_point2(Vec2::from_array(point)).extend(0.0));
-        state.cam_target = world(((Vec2::from_array(node.local_rect.min) + Vec2::from_array(node.local_rect.max)) * 0.5).to_array());
-        let half = corners(node.local_rect).map(|point| (world(point) - state.cam_target).abs()).into_iter().reduce(Vec3::max).unwrap();
-        state.cam_distance = (half.y.max(half.x / state.scene_view_aspect.get().clamp(0.25, 4.0)) * 4.4 / 0.9).clamp(0.6, 250.0);
-        return true;
+        return state.frame_world_points(&corners(node.local_rect).map(world), 2.2, 0.6);
     }
     if !state.scene_is_2d { return false; }
-    let viewport = state.canvas_reference(&mut app.world).window_slot;
-    let Some((rect, _)) = sprite_rect(app, state, entity, viewport) else { return false };
-    state.cam_target = world_at(state, [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5], viewport);
-    let aspect = state.scene_view_aspect.get().clamp(0.25, 4.0);
-    state.cam_distance = (rect.height.max(rect.width / aspect) * ortho_height(state) / viewport.height * 2.2 / 0.9).clamp(0.6, 250.0);
-    true
+    let Some(world) = crate::scene_camera::focus_matrix(&app.world, entity) else { return false; };
+    let Some((points, _)) = sprite_local_corners(app, state, entity) else { return false; };
+    state.frame_world_points(&points.map(|point| world.transform_point3(point.extend(0.0))), 2.2, 0.6)
 }
 
 pub(crate) fn screen_at(state: &EditorState, point: Vec3, viewport: UiRect) -> Vec2 {
@@ -120,8 +115,20 @@ pub(crate) fn pick_in_frame(world: &me_ecs::World, state: &EditorState, frame: &
 }
 
 fn sprite_rect(app: &App, state: &EditorState, entity: Entity, viewport: UiRect) -> Option<(UiRect, Vec2)> {
-    let sprite = app.world.get::<SpriteRenderer>(entity)?;
     let world = app.world.get::<WorldTransform>(entity)?.to_mat4();
+    let (points, size) = sprite_local_corners(app, state, entity)?;
+    let mut min = Vec2::splat(f32::INFINITY);
+    let mut max = Vec2::splat(f32::NEG_INFINITY);
+    for point in points {
+        let screen = screen_at(state, world.transform_point3(point.extend(0.0)), viewport);
+        min = min.min(screen);
+        max = max.max(screen);
+    }
+    Some((UiRect { x: min.x, y: min.y, width: max.x - min.x, height: max.y - min.y }, size))
+}
+
+fn sprite_local_corners(app: &App, state: &EditorState, entity: Entity) -> Option<([Vec2; 4], Vec2)> {
+    let sprite = app.world.get::<SpriteRenderer>(entity)?;
     let region = crate::canvas_preview::sprite_preview_source_slice(state, sprite.sprite_guid, &sprite.sprite_path, sprite.sprite_slice_id)
         .and_then(|path| {
             let (width, height) = image::image_dimensions(&path).ok()?;
@@ -137,15 +144,7 @@ fn sprite_rect(app: &App, state: &EditorState, entity: Entity, viewport: UiRect)
     };
     let low = -size * Vec2::from_array(pivot);
     let high = low + size;
-    let points = [low, high, Vec2::new(low.x, high.y), Vec2::new(high.x, low.y)];
-    let mut min = Vec2::splat(f32::INFINITY);
-    let mut max = Vec2::splat(f32::NEG_INFINITY);
-    for point in points {
-        let screen = screen_at(state, world.transform_point3(point.extend(0.0)), viewport);
-        min = min.min(screen);
-        max = max.max(screen);
-    }
-    Some((UiRect { x: min.x, y: min.y, width: max.x - min.x, height: max.y - min.y }, size))
+    Some(([low, high, Vec2::new(low.x, high.y), Vec2::new(high.x, low.y)], size))
 }
 
 pub(crate) const HANDLES: [(i8, i8); 8] = [(-1, 1), (0, 1), (1, 1), (-1, 0), (1, 0), (-1, -1), (0, -1), (1, -1)];

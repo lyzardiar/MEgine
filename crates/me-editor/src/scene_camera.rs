@@ -110,40 +110,44 @@ impl EditorState {
     pub fn focus_selected(&mut self, app: &mut App) {
         if crate::rect_tool::focus(self, app) { return; }
         let Some(entity) = self.selected else { return };
-        let Some(world) = entity_matrix(&app.world, entity) else { return };
-        let (center, distance) = if let Some(mesh) = app.world.get::<me_render::MeshRenderer>(entity) {
+        let Some(world) = focus_matrix(&app.world, entity) else { return };
+        let framed = if let Some(mesh) = app.world.get::<me_render::MeshRenderer>(entity).filter(|mesh| mesh.enabled && mesh.mesh_id != u32::MAX) {
             let bounds = crate::mesh_inspector::resolve_mesh_meta(self, mesh.mesh_id);
-            self.frame_mesh(world, Vec3::from_array(bounds.aabb_min), Vec3::from_array(bounds.aabb_max))
+            let corners = std::array::from_fn::<_, 8, _>(|corner| world.transform_point3(Vec3::from_array(
+                std::array::from_fn(|axis| if corner & (1 << axis) == 0 { bounds.aabb_min[axis] } else { bounds.aabb_max[axis] })
+            )));
+            self.frame_world_points(&corners, 1.15, 1.6)
         } else {
-            (world.w_axis.truncate(), 3.76)
+            self.frame_world_points(&[world.w_axis.truncate()], 1.0, 3.76)
         };
-        if !center.is_finite() || !distance.is_finite() { return; }
-        self.cam_target = center;
-        self.cam_distance = distance;
-        self.log("INFO", "Focused camera on selected entity");
+        if framed { self.log("INFO", "Focused camera on selected entity"); }
     }
 
-    fn frame_mesh(&self, world: Mat4, lower: Vec3, upper: Vec3) -> (Vec3, f32) {
-        let center = world.transform_point3((lower + upper) * 0.5);
+    pub(crate) fn frame_world_points(&mut self, points: &[Vec3], margin: f32, minimum_distance: f32) -> bool {
+        let Some(&first) = points.first() else { return false; };
+        if points.iter().any(|point| !point.is_finite()) { return false; }
+        let (min, max) = points.iter().fold((first, first), |(min, max), &point| (min.min(point), max.max(point)));
+        let center = min * 0.5 + max * 0.5;
         let inverse_camera = self.scene_camera_pose().1.inverse();
-        let aspect = self.scene_view_aspect.get().clamp(0.25, 4.0);
+        let aspect = self.scene_view_aspect.get();
+        // Use the slot aspect even in narrow docks. The Scene projection can be narrower
+        // than a very wide slot, so keep that upper projection bound when measuring fit.
+        let aspect = if aspect.is_finite() && aspect > 0.0 { aspect.clamp(0.01, 4.0) } else { 16.0 / 9.0 };
         let tan_y = (self.scene_cam_fov.clamp(15.0, 140.0).to_radians() * 0.5).tan();
-        let mut distance = 1.6f32;
-        for x in [lower.x, upper.x] {
-            for y in [lower.y, upper.y] {
-                for z in [lower.z, upper.z] {
-                    let offset = inverse_camera * (world.transform_point3(Vec3::new(x, y, z)) - center);
-                    let half_height = offset.y.abs().max(offset.x.abs() / aspect) * 1.15;
-                    let required = if self.scene_is_2d || self.scene_is_iso {
-                        (half_height / 0.45).max(offset.z + 0.1)
-                    } else {
-                        offset.z + (half_height / tan_y).max(0.1)
-                    };
-                    distance = distance.max(required);
-                }
-            }
+        let ortho = self.scene_is_2d || self.scene_is_iso;
+        if !inverse_camera.is_finite() || !ortho && !tan_y.is_finite() { return false; }
+        let mut distance = minimum_distance;
+        for point in points {
+            let offset = inverse_camera * (*point - center);
+            let half_height = offset.y.abs().max(offset.x.abs() / aspect) * margin;
+            let required = if ortho { (half_height / 0.45).max(offset.z + 0.1) }
+                else { offset.z + (half_height / tan_y).max(0.1) };
+            distance = distance.max(required);
         }
-        (center, distance)
+        if !center.is_finite() || !distance.is_finite() { return false; }
+        self.cam_target = center;
+        self.cam_distance = distance;
+        true
     }
 
     pub fn align_selected_with_view(&mut self, app: &mut App) {
@@ -197,6 +201,17 @@ fn entity_matrix(world: &World, entity: Entity) -> Option<Mat4> {
     if let Some(value) = world.get::<WorldTransform>(entity) { return Some(value.to_mat4()); }
     if world.get::<ParentEntity>(entity).is_some() { return None; }
     world.get::<LocalTransform>(entity).map(|local| Mat4::from(local.to_affine()))
+}
+
+pub(crate) fn focus_matrix(world: &World, mut entity: Entity) -> Option<Mat4> {
+    let mut from_local = Mat4::IDENTITY;
+    for _ in 0..=128 {
+        if let Some(value) = world.get::<WorldTransform>(entity) { return Some(value.to_mat4() * from_local); }
+        from_local = Mat4::from(world.get::<LocalTransform>(entity)?.to_affine()) * from_local;
+        let Some(parent) = world.get::<ParentEntity>(entity) else { return Some(from_local); };
+        entity = parent.0;
+    }
+    None
 }
 
 fn local_pose(parent: Mat4, mut local: LocalTransform, position: Vec3, rotation: Option<Quat>) -> Option<LocalTransform> {

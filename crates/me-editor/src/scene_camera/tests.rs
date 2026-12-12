@@ -115,6 +115,110 @@ fn frame_selected_uses_world_bounds_and_scene_aspect() {
     assert!(editor.state.cam_distance < narrow_distance);
 }
 
+fn assert_frame_contains(state: &EditorState, aspect: f32, points: impl IntoIterator<Item = Vec3>) {
+    let camera = state.build_scene_camera(aspect);
+    for point in points {
+        let clip = camera.proj * camera.view * point.extend(1.0);
+        assert!(clip.w > 0.0 && clip.x.abs() < clip.w && clip.y.abs() < clip.w
+            && clip.z >= 0.0 && clip.z <= clip.w, "frame clipped world corner {point:?}: {clip:?}");
+    }
+}
+
+#[test]
+fn frame_selected_fits_a_large_rotated_child_in_perspective_and_iso() {
+    let mut editor = Editor::new();
+    let parent = editor.node("Large parent", LocalTransform::from_trs(Vec3::new(280.0, 25.0, -30.0),
+        Quat::from_rotation_y(0.43), Vec3::new(900.0, 6.0, 480.0)));
+    let child = editor.node("Large child", LocalTransform::from_trs(Vec3::new(1.0, 2.0, -1.0),
+        Quat::from_rotation_z(0.4), Vec3::new(0.5, 2.0, 1.2)));
+    editor.app.world.entity_mut(child).insert((ParentEntity(parent), MeshRenderer::default()));
+    editor.app.tick_edit_only();
+    editor.state.select_entity(Some(child), &editor.app);
+    editor.state.focus_panel = FocusPanel::Scene;
+    let world = editor.world(child).to_mat4();
+    let (lower, upper) = me_render::builtin_mesh_aabb(0);
+    let corners = std::array::from_fn::<_, 8, _>(|corner| world.transform_point3(Vec3::from_array(std::array::from_fn(|axis|
+        if corner & (1 << axis) == 0 { lower[axis] } else { upper[axis] }))));
+    for iso in [false, true] {
+        editor.state.scene_is_iso = iso;
+        editor.state.scene_view_aspect.set(0.16);
+        editor.key(KeyCode::KeyF, ModifiersState::empty());
+        assert!(editor.state.cam_distance > 250.0);
+        assert_frame_contains(&editor.state, 0.16, corners);
+    }
+    assert_eq!(editor.depth(), 0);
+}
+
+#[test]
+fn frame_selected_uses_parent_chain_without_a_child_world_transform() {
+    let mut editor = Editor::new();
+    let parent_pose = LocalTransform::from_trs(Vec3::new(4.0, -2.0, 12.0), Quat::from_rotation_y(0.8), Vec3::new(2.0, 3.0, 8.0));
+    let parent = editor.app.world.spawn((SceneName("Parent".into()), parent_pose)).id();
+    let local = Vec3::new(1.0, 2.0, 3.0);
+    let child = editor.app.world.spawn((SceneName("Child camera".into()), ParentEntity(parent),
+        LocalTransform::from_translation(local), Camera3D::default())).id();
+    editor.state.select_entity(Some(child), &editor.app);
+    assert!(crate::control_actions::handle_unity_command("InspFocusBtn", &mut editor.state, &mut editor.app, None));
+    near(editor.state.cam_target, parent_pose.to_affine().transform_point3(local));
+    assert_eq!(editor.depth(), 0);
+}
+
+#[test]
+fn frame_selected_overlay_right_click_uses_scene_ratio_and_preserves_rotation_handles() {
+    use me_scene::{CanvasRenderMode, RectTransform, UiCanvas, UiImage};
+    let mut editor = Editor::new();
+    editor.state.scene_is_2d = true;
+    let canvas = editor.node("Overlay canvas", LocalTransform::IDENTITY);
+    editor.app.world.entity_mut(canvas).insert(UiCanvas { render_mode: CanvasRenderMode::ScreenSpaceOverlay, ..Default::default() });
+    let node = editor.node("Wide overlay", LocalTransform::IDENTITY);
+    editor.app.world.entity_mut(node).insert((ParentEntity(canvas), RectTransform {
+        size_delta: [1100.0, 190.0], anchored_position: [360.0, 160.0], rotation_degrees: 33.0, ..Default::default()
+    }, UiImage::default()));
+    editor.app.tick_edit_only();
+    editor.state.select_entity(Some(node), &editor.app);
+    let tree = build_editor_ui_tree(&build_ide_theme(), &mut editor.app, &editor.state, 1000.0, 1900.0);
+    let view = find_rect(&tree, "scene_view").unwrap();
+    assert!((editor.state.scene_view_aspect.get() - view.width / view.height).abs() < 1e-6);
+    editor.click(&tree, center(view), MouseButton::Right);
+    let menu = build_editor_ui_tree(&build_ide_theme(), &mut editor.app, &editor.state, 1000.0, 1900.0);
+    let command = menu.iter().find(|(_, row)| row.name == "InspFocusBtn"
+        && row.parent.and_then(|parent| menu.get(parent)).is_some_and(|card| card.name == "ActivePopoverMenu")).unwrap().1;
+    let at = center(command.computed_rect);
+    editor.click(&menu, at, MouseButton::Left);
+
+    let frame = crate::rect_tool::viewport_frame(&mut editor.app, view, &editor.state);
+    let rect = frame.node(node).unwrap().local_rect;
+    for corner in crate::rect_tool_projection::corners(rect) {
+        let p = crate::rect_tool_projection::node_point(&frame, node, corner, None).unwrap();
+        assert!(view.contains(p.x, p.y), "overlay corner {p:?} outside {view:?}");
+    }
+    let (edge, rotation) = crate::rect_tool_projection::rotation_handle(&frame, node, rect, None).unwrap();
+    assert!(((rotation - edge).length() - 18.0).abs() < 0.01 && view.contains(rotation.x, rotation.y));
+    assert_eq!(editor.app.world.get::<RectTransform>(node).unwrap().rotation_degrees, 33.0);
+    assert_eq!(editor.depth(), 0);
+}
+
+#[test]
+fn frame_selected_large_2d_sprite_uses_world_corners_and_keeps_depth() {
+    let mut editor = Editor::new();
+    editor.state.scene_is_2d = true;
+    editor.state.scene_view_aspect.set(0.18);
+    let parent = editor.node("Sprite parent", LocalTransform::from_trs(Vec3::new(25.0, -51.0, 24.0),
+        Quat::from_rotation_z(0.5), Vec3::new(1100.0, 550.0, 2.0)));
+    let sprite = editor.node("Large sprite", LocalTransform::from_translation(Vec3::new(0.5, 0.0, 3.0)));
+    editor.app.world.entity_mut(sprite).insert((ParentEntity(parent), me_render::SpriteRenderer::default()));
+    editor.app.tick_edit_only();
+    editor.state.select_entity(Some(sprite), &editor.app);
+    editor.state.focus_panel = FocusPanel::Scene;
+    editor.key(KeyCode::KeyF, ModifiersState::empty());
+    let world = editor.world(sprite).to_mat4();
+    near(editor.state.cam_target, world.w_axis.truncate());
+    assert!(editor.state.cam_distance > 250.0);
+    assert_frame_contains(&editor.state, 0.18, [Vec3::new(-0.5, -0.5, 0.0), Vec3::new(0.5, -0.5, 0.0),
+        Vec3::new(-0.5, 0.5, 0.0), Vec3::new(0.5, 0.5, 0.0)].map(|point| world.transform_point3(point)));
+    assert_eq!(editor.depth(), 0);
+}
+
 #[test]
 fn align_and_move_shortcuts_respect_rotated_scaled_parent_and_undo() {
     let mut editor = Editor::new();

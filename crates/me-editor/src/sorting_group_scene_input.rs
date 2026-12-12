@@ -93,13 +93,7 @@ pub(crate) fn remember_view(state: &EditorState, size: [f32; 2]) { state.sorting
 pub(crate) fn focus(state: &mut EditorState, app: &App, entity: Entity) -> bool {
     if !enabled(state) || app.world.get::<SortingGroup>(entity).is_none() || !data::visible(app, state, entity) { return false; }
     let Some(origin) = data::origin(&app.world, entity) else { return false };
-    let bounds = data::scope(app, state, entity).bounds;
-    let [w, h] = state.sorting_scene.viewport.get().unwrap_or([1.0, 1.0]);
-    let (position, height) = bounds.map_or((origin, 6.0), |bounds| {
-        let extent = bounds.max - bounds.min;
-        (((bounds.min + bounds.max) * 0.5).extend(origin.z), (extent.y.max(extent.x * h / w.max(1.0)) * 1.1).max(1.0))
-    });
-    state.cam_target = position;
-    state.cam_distance = height / 0.9;
-    true
+    if let Some(bounds) = data::scope(app, state, entity).bounds {
+        state.frame_world_points(&[bounds.min.extend(origin.z), bounds.max.extend(origin.z)], 1.1, 1.0 / 0.9)
+    } else { state.frame_world_points(&[origin], 1.0, 6.0 / 0.9) }
 }
