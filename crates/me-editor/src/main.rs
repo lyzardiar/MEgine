@@ -250,7 +250,7 @@ use me_app::{App, CorePlugin, FrameExecutionMode};
 use me_audio::AudioPlugin;
 use me_gpu::{wgpu, GpuDevice, GpuDeviceConfig};
 use me_physics::PhysicsPlugin;
-use me_render::{ExtractedScene, RenderPlugin};
+use me_render::RenderPlugin;
 use me_scene::ScenePlugin;
 use me_script::ScriptPlugin;
 use me_ui::{SplitAxis, UiTree};

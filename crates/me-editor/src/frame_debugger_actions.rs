@@ -12,7 +12,7 @@ use winit::keyboard::KeyCode;
 pub(crate) const PREVIEW_VIEW_ID: u32 = 6;
 pub(crate) const PANEL: &str = "frame_debugger";
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Target { #[default] Game, Scene }
 impl Target {
     pub(crate) fn id(self) -> u32 { match self { Self::Game => 2, Self::Scene => 0 } }
