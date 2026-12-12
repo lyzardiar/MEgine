@@ -81,7 +81,7 @@ pub(crate) fn toolbar(tree: &mut UiTree, state: &EditorState, width: f32, game: 
     let accent = if state.is_playing { pk::PINK } else if explicit { pk::IC_CANVAS } else { pk::TEXT };
     let open = state.open_menu == OpenMenu::LocalePreview && state.context_anchor_id == id;
     let cycle = game && width >= 560.0;
-    let icon_only = width < 240.0;
+    let icon_only = width < 240.0 || game && width < 480.0;
     let button = if icon_only { kit::icon_btn(tree, state, id, ic::GLOBE, 22.0, 13.0, open, accent) }
     else {
         let label = if width >= 560.0 {
@@ -91,6 +91,14 @@ pub(crate) fn toolbar(tree: &mut UiTree, state: &EditorState, width: f32, game: 
         } else { locale.to_owned() };
         kit::text_btn(tree, state, id, (width >= 360.0).then_some(ic::GLOBE), &label, width >= 360.0, 22.0, true, open, accent)
     };
+    if game && !icon_only {
+        // Long locale tags must not consume the fixed toolbar actions. The menu and
+        // accessible label retain the full locale even when the caption is ellipsized.
+        let limit = if width < 560.0 { 90.0 } else { 140.0 };
+        let style = &mut tree.get_mut(button).unwrap().style;
+        style.width = style.width.map(|value| value.min(limit));
+    }
+    tree.get_mut(button).unwrap().accessible_label = Some(format!("Preview locale: {locale}"));
     if state.is_playing || explicit {
         let style = &mut tree.get_mut(button).unwrap().style;
         style.border_width = 1.0;

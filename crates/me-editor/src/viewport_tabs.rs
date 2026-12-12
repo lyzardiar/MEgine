@@ -5,6 +5,8 @@
 //!   Display 1, Aspect Ratio letterbox framing, Maximize on Play, Mute Audio, Stats HUD, Gizmos toggle.
 
 mod game_stats;
+#[cfg(test)]
+mod toolbar_tests;
 pub(crate) mod canvas_warnings;
 pub(crate) mod scene_path;
 mod overdraw_legend;
@@ -295,9 +297,8 @@ pub(crate) fn build_vp_breadcrumb(tree: &mut UiTree, state: &EditorState, width:
 pub(crate) fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: GamePixelStatus, width: f32, hidden: usize, lit: bool) -> UiNodeId {
     let has_pixel_status = pixel != GamePixelStatus::Disabled;
     let narrow = width < 360.0;
-    let icon_actions = width < 440.0;
     let tight = width < 250.0 && has_pixel_status;
-    let dense_diagnostics = width < 240.0 && hidden > 0;
+    let dense_diagnostics = width < 240.0;
     let gap = if dense_diagnostics { 2.0 } else if tight { 3.0 } else if narrow { 4.0 } else if hidden > 0 && width < 440.0 { 5.0 } else { 6.0 };
     let padding = if tight || dense_diagnostics { [6.0, 6.0] } else { [8.0, 8.0] };
     let bar = kit::row(tree, "GameToolbar", GAME_BAR_H, gap, padding);
@@ -334,6 +335,7 @@ pub(crate) fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: 
         + action_labels.iter().map(|label| kit::text_btn_width(label, false, false)).sum::<f32>()
         + full_diagnostic.as_deref().map_or(0.0, |label| kit::text_btn_width(label, false, false));
     let compact = width < if hidden == 0 { 660.0 } else { 720.0 } || width < full_width;
+    let icon_actions = compact;
     if !compact {
         let disp = kit::text_btn(tree, state, "GameDisplayLbl", None, "Camera", true, 22.0, true, state.open_menu == OpenMenu::GameCamera, pk::HI);
         tree.get_mut(disp).unwrap().accessible_label = Some("Game preview camera".into());
@@ -358,8 +360,14 @@ pub(crate) fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: 
         ("GameGizmosBtn", action_labels[3], icon_actions.then_some(ic::EYE), state.game_show_gizmos),
     ].into_iter().map(|(id, label, icon, active)| {
         let color = if active { pk::PINK } else { pk::TEXT };
-        if let Some(icon) = icon { kit::icon_btn(tree, state, id, icon, 22.0, 13.0, active, color) }
-        else { kit::text_btn(tree, state, id, None, label, false, 22.0, true, active, color) }
+        if let Some(icon) = icon {
+            let button = kit::icon_btn(tree, state, id, icon, 22.0, 13.0, active, color);
+            tree.get_mut(button).unwrap().accessible_label = Some(match id {
+                "GameMaxOnPlayBtn" => "Maximize On Play", "GameMuteBtn" => "Mute Audio",
+                "GameStatsBtn" => "Stats", _ => "Gizmos",
+            }.into());
+            button
+        } else { kit::text_btn(tree, state, id, None, label, false, 22.0, true, active, color) }
     }).collect::<Vec<_>>();
     if lit && let GamePixelStatus::Active(layout) = pixel { state.lighting_game_tooltip.set(Some(layout.reference_resolution)); }
     if has_pixel_status && (hidden == 0 || width >= 380.0) {

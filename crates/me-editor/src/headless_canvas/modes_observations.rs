@@ -96,14 +96,21 @@ pub(super) fn toolbar(editor: &mut Verification, output: &Path) -> VerifyResult 
             capture(editor, output, &format!("toolbar-{w}x{h}-{name}-{}", if pixel { "pixel" } else { "hidden" }))?;
             println!("M14 {w}x{h} {name}, Pixel Perfect={pixel}, toolbar {:.1}px, Gizmos right margin {:.1}px", toolbar.width, right(toolbar) - right(gizmos));
         }
-        for width in [249.0, 250.0, 359.0, 360.0, 379.0, 380.0, 439.0, 440.0, 442.0, 639.0, 640.0, 719.0, 720.0] {
+        for width in [249.0, 250.0, 359.0, 360.0, 379.0, 380.0, 439.0, 440.0, 442.0, 479.0, 480.0, 559.0, 560.0, 639.0, 640.0, 719.0, 720.0] {
             let mut tree = UiTree::new();
             let pane = crate::viewport_tabs::build_game_pane(&mut tree, &mut editor.app, &editor.state, width, 420.0);
             tree.set_root(pane);
             tree.compute_layout(width, 420.0);
             let toolbar = check_toolbar(&tree, true);
-            let compact = width < if pixel { 720.0 } else { 640.0 };
-            assert_eq!(show(&tree, "GameDisplayLbl"), !compact, "display at {width}px, Pixel Perfect={pixel}");
+            let compact = !show(&tree, "GameDisplayLbl");
+            let gap = if width < 250.0 && pixel { 3.0 } else if width < 360.0 { 4.0 } else if width < 440.0 { 5.0 } else { 6.0 };
+            let padding = if width < 250.0 && pixel { 12.0 } else { 16.0 };
+            let locale = find_named_rect(&tree, if width >= 560.0 { "GameLocalePreview" } else { "GameLocalePreviewBtn" }).unwrap().width;
+            let full_width = padding + 8.0 * gap + crate::kit::text_btn_width("Camera", false, true)
+                + find_named_rect(&tree, "GameAspectBtn").unwrap().width + locale
+                + ["Maximize On Play", "Mute Audio", "Stats", "Gizmos"].into_iter().map(|s| crate::kit::text_btn_width(s, false, false)).sum::<f32>()
+                + crate::kit::text_btn_width("⚠ 1 Canvas Hidden", false, false);
+            assert_eq!(compact, width < 720.0 || width < full_width, "display at {width}px, Pixel Perfect={pixel}");
             let expected_diag = if width < 440.0 { "⚠ 1" } else if compact { "⚠ 1 Hidden" } else { "⚠ 1 Canvas Hidden" };
             assert_eq!(label_text(&tree, "GameCanvasDiagBtn::lbl"), expected_diag, "diagnostic at {width}px, Pixel Perfect={pixel}");
             assert_eq!(show(&tree, "GamePixelPerfectStatus"), pixel && width >= 380.0, "pixel status at {width}px");
