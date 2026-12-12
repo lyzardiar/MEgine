@@ -6,6 +6,11 @@ use winit::keyboard::{KeyCode, ModifiersState};
 
 pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) {
     use Folder::*;
+    if matches!(name, "WinCloseBtn" | "ExternalExit") {
+        state.window_action = Some(crate::state::WindowAction::Close);
+        state.close_menus();
+        return;
+    }
     let ui = &mut state.external_projects;
     if matches!(name, "Menu_File" | "Menu_Edit") && ui.dialog.is_none() {
         let menu = if name == "Menu_File" { OpenMenu::File } else { OpenMenu::Edit };
@@ -295,6 +300,7 @@ pub(crate) fn key(input: EditorKeyInput<'_>, modifiers: ModifiersState, state: &
     if !input.pressed { return true; }
     let ctrl = modifiers.control_key() || modifiers.super_key();
     let action = match input.code {
+        Some(KeyCode::F4) if modifiers.alt_key() && !ctrl && !input.repeat => Some("WinCloseBtn".to_owned()),
         Some(KeyCode::Escape) if state.open_menu != OpenMenu::None => { state.close_menus(); focus_file(state); return true; }
         Some(KeyCode::Escape) if ui.dialog.is_some() => Some("ExternalCancel".to_owned()),
         Some(KeyCode::Escape) if ui.content != Content::Preview => Some("ExternalPreviewTab".to_owned()),
@@ -416,7 +422,7 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
     }
     if button == MouseButton::Left {
         if !modal && state.open_menu != OpenMenu::None
-            && !matches!(name.as_str(), "Menu_File" | "Menu_Edit" | OPEN_NATIVE | OPEN_EXTERNAL | PREFERENCES)
+            && !matches!(name.as_str(), "Menu_File" | "Menu_Edit" | OPEN_NATIVE | OPEN_EXTERNAL | PREFERENCES | "WinCloseBtn" | "ExternalExit")
             && !crate::controls_ctx::press_submenu(&name, state)
         {
             state.close_menus();

@@ -380,6 +380,7 @@ pub(crate) fn browse_build_parent(window: &Window) -> Result<Option<PathBuf>, St
 }
 
 fn poll_effect(state: &mut EditorState, window: Option<&Window>) -> Option<native::Replacement> {
+    if crate::scene_leave::blocking(state) { return None; }
     state.external_projects.poll();
     let effect = state.external_projects.effect.take()?;
     match effect {
@@ -454,6 +455,7 @@ pub(crate) fn render_window(runner: &mut crate::NativeEditorRunner) -> bool {
         }
     }
     runner.last_frame_instant = std::time::Instant::now();
+    runner.editor_state.play_clock = None;
     runner.sync_game_text_window();
     true
 }

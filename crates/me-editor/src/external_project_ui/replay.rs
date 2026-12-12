@@ -67,6 +67,8 @@ pub(crate) fn verify(fixture: &Path, native_root: &Path) -> Result<(), String> {
     replay.key(KeyCode::F2, ModifiersState::empty());
     require(replay.state.scene_dirty && !replay.state.is_playing && replay.state.selected == selected
         && replay.app.world.resource::<me_scene::TransactionLog>().undo_len() == history, "external shortcuts changed the native draft")?;
+    replay.check_creator_exit_guards()?;
+    let selected = replay.state.selected;
     replay.open(OPEN_NATIVE)?;
     replay.text_path(fixture)?;
     replay.click("ExternalSubmit")?;
@@ -123,6 +125,56 @@ impl Replay {
         self.click("ExternalPath")?;
         self.key(KeyCode::KeyA, ModifiersState::CONTROL);
         crate::keyboard::handle_ime_commit(&mut self.state, path.to_str().ok_or("invalid replay path")?);
+        Ok(())
+    }
+
+    fn dispatch_window_close(&mut self) -> Result<(), String> {
+        require(self.state.window_action.take() == Some(crate::state::WindowAction::Close), "preview skipped the guarded window close")?;
+        crate::scene_leave::request(crate::scene_leave::Action::Exit, &mut self.state, &mut self.app, None);
+        Ok(())
+    }
+
+    fn check_creator_exit_guards(&mut self) -> Result<(), String> {
+        use crate::state::ActiveModal;
+        let before = self.state.mixer.asset.clone();
+        self.state.mixer.edit(|asset| {
+            asset.scene_load_policy = match asset.scene_load_policy {
+                me_project::audio_mixer::SceneLoadMixerPolicy::ResetToStartupSnapshot => me_project::audio_mixer::SceneLoadMixerPolicy::KeepCurrentSnapshot,
+                me_project::audio_mixer::SceneLoadMixerPolicy::KeepCurrentSnapshot => me_project::audio_mixer::SceneLoadMixerPolicy::ResetToStartupSnapshot,
+            };
+        })?;
+        require(self.state.mixer.dirty(), "fixture did not create a dirty authoring mixer")?;
+        self.state.enter_play_mode(&mut self.app);
+        require(self.state.is_playing && self.state.pre_play_dirty, "fixture did not suspend a dirty Play session")?;
+        self.key(KeyCode::KeyP, ModifiersState::CONTROL);
+        self.key(KeyCode::KeyS, ModifiersState::CONTROL);
+        require(self.state.is_playing && self.state.mixer.dirty(), "preview leaked Play or Save shortcut into the native workspace")?;
+        self.click("WinCloseBtn")?;
+        self.dispatch_window_close()?;
+        require(self.state.active_modal == ActiveModal::AudioMixerLeave, "preview title close missed the Mixer prompt")?;
+        require(crate::workspace::find_rect(&self.layout(), "MixerLeaveCancel").is_some(), "Mixer prompt was not visible above Creator preview")?;
+        self.key(KeyCode::Enter, ModifiersState::empty());
+        require(self.ui().active() && self.state.is_playing && self.state.mixer.dirty(), "default Cancel changed the suspended workspace")?;
+
+        self.key(KeyCode::F4, ModifiersState::ALT);
+        self.dispatch_window_close()?;
+        self.key(KeyCode::Tab, ModifiersState::SHIFT);
+        self.key(KeyCode::Enter, ModifiersState::empty());
+        require(self.state.active_modal == ActiveModal::SceneLeave && self.state.mixer.dirty(), "Mixer discard took effect before the scene decision")?;
+        self.click("SceneLeaveCancel")?;
+        require(self.ui().active() && self.state.is_playing && self.state.pre_play_dirty && self.state.mixer.dirty()
+            && self.state.window_action.is_none(), "cancelling the scene prompt lost a suspended draft or stopped Play")?;
+
+        self.click("Menu_File")?;
+        self.click("ExternalExit")?;
+        self.dispatch_window_close()?;
+        self.click("MixerLeaveDiscard")?;
+        self.click("SceneLeaveDiscard")?;
+        require(self.state.window_action.take() == Some(crate::state::WindowAction::CloseConfirmed), "affirmative exit did not reach the runner")?;
+
+        // The replay intercepts CloseConfirmed and continues with native-project navigation.
+        self.state.exit_play_mode(&mut self.app);
+        self.state.mixer.asset = before;
         Ok(())
     }
 }

@@ -44,9 +44,15 @@ pub(crate) fn leave_dialog(tree: &mut UiTree, parent: UiNodeId, state: &EditorSt
     tree.add_child(parent, body);
     ui::text(tree, body, "MixerLeaveMessage", "AudioMixer.ron has unsaved changes.", pk::TEXT, false);
     let choices = row(tree, body, "MixerLeaveChoices", 4.0);
-    button(tree, state, choices, "MixerLeaveSave", "Save Mixer & Continue", 146.0, pk::PINK, state.mixer.writable());
-    button(tree, state, choices, "MixerLeaveDiscard", "Discard", 64.0, pk::TEXT, true);
-    button(tree, state, choices, "MixerLeaveCancel", "Cancel", 64.0, pk::TEXT, true);
+    let focus = crate::scene_leave::mixer_focus(state);
+    for (index, (label, size, color, enabled)) in [
+        ("Save Mixer & Continue", 146.0, pk::PINK, state.mixer.writable()),
+        ("Discard", 64.0, pk::TEXT, true),
+        ("Cancel", 64.0, pk::TEXT, true),
+    ].into_iter().enumerate() {
+        let node = button(tree, state, choices, crate::scene_leave::MIXER_CHOICES[index], label, size, color, enabled);
+        if enabled && focus == Some(index) && let Some(node) = tree.get_mut(node) { node.style.border_color = pk::PINK; }
+    }
     if let Some(error) = &state.mixer.notice { ui::notice(tree, body, "MixerLeaveError", error, width - 32.0, pk::ERR, me_ui::icons::lucide::TRIANGLE_ALERT); }
 }
 

@@ -341,13 +341,12 @@ impl MixerEditor {
 
 pub(crate) enum MixerLeave {
     Tab(String, usize),
-    Project(std::path::PathBuf),
-    Exit,
+    Workspace,
 }
 
 pub(crate) fn request_leave(state: &mut crate::state::EditorState, app: &mut App, action: MixerLeave) -> bool {
     state.mixer.finish_drag(true, app, state.is_playing);
-    if !state.mixer.dirty() { return false; }
+    if !state.mixer.dirty() && state.mixer.draft.is_none() { return false; }
     state.close_menus();
     state.mixer.leave = Some(action);
     state.mixer.notice = None;

@@ -10,30 +10,31 @@ use crate::{audio_mixer_compressor as compressor, audio_mixer_echo as echo, audi
 pub(crate) fn leave_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if state.active_modal != ActiveModal::AudioMixerLeave { return false; }
     match name {
+        "MixerLeaveSave" if state.mixer.draft.is_some() => {
+            state.mixer.notice = Some("Cancel leaving, then apply or cancel the current mixer field edit.".into());
+            return true;
+        }
         "MixerLeaveSave" => if let Err(error) = state.mixer.save(&state.project_root) {
             state.mixer.notice = Some(error);
             return true;
         },
-        "MixerLeaveDiscard" => {
-            let leave = state.mixer.leave.take();
-            state.mixer = actions::MixerEditor::load(&state.project_root);
-            state.mixer.leave = leave;
-            if !state.is_playing { state.mixer.notice = state.mixer.sync(app).err(); }
-        }
-        "MixerLeaveCancel" | "CloseModalBtn" | "ModalBackdrop" => {
-            state.mixer.leave = None;
-            state.active_modal = ActiveModal::None;
-            return true;
-        }
+        "MixerLeaveDiscard" | "MixerLeaveCancel" | "CloseModalBtn" | "ModalBackdrop" => {},
         _ => return false,
     }
-    crate::state::audio::lifecycle(app, crate::state::audio::Lifecycle::StopPreview);
-    state.active_modal = ActiveModal::None;
+    let accepted = matches!(name, "MixerLeaveSave" | "MixerLeaveDiscard");
     match state.mixer.leave.take() {
-        Some(actions::MixerLeave::Project(root)) => crate::scene_leave::request(crate::scene_leave::Action::Project(root), state, app, None),
-        Some(actions::MixerLeave::Tab(path, index)) => { let _ = state.dock.close_tab(&path, index); }
-        Some(actions::MixerLeave::Exit) => state.window_action = Some(crate::state::WindowAction::Close),
-        None => {}
+        Some(actions::MixerLeave::Workspace) => crate::scene_leave::resume_after_mixer(state, app, accepted),
+        Some(actions::MixerLeave::Tab(path, index)) if accepted => {
+            state.active_modal = ActiveModal::None;
+            if state.dock.close_tab(&path, index).is_some() {
+                crate::state::audio::lifecycle(app, crate::state::audio::Lifecycle::StopPreview);
+                if name == "MixerLeaveDiscard" {
+                    state.mixer = actions::MixerEditor::load(&state.project_root);
+                    if !state.is_playing { state.mixer.notice = state.mixer.sync(app).err(); }
+                }
+            }
+        }
+        _ => state.active_modal = ActiveModal::None,
     }
     true
 }

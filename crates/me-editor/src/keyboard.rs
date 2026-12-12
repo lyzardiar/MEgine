@@ -24,8 +24,8 @@ pub(crate) struct EditorKeyInput<'a> {
 
 pub fn push_text(state: &mut EditorState, s: &str) {
     if crate::modal_windows::blocks_workspace(state) { return; }
-    if crate::inspector_2d::sprite_browser::insert(state, s) { return; }
     if crate::external_project_ui::text(state, s) { return; }
+    if crate::inspector_2d::sprite_browser::insert(state, s) { return; }
     if crate::inspector_2d::adaptive::text(state, s) { return; }
     if crate::inspector_virtual_list::input::insert_template_text(state, s) { return; }
     if crate::localization_actions::insert_text(state, s) { return; }

@@ -268,5 +268,12 @@ fn startup_and_project_changes_do_not_skip_dirty_mixer_or_scene() {
     editor.action("MixerLeaveDiscard");
     assert_eq!(editor.state.active_modal, ActiveModal::SceneLeave);
     editor.action("SceneLeaveCancel");
-    assert!(editor.state.scene_dirty && editor.state.window_action.is_none());
+    assert!(editor.state.scene_dirty && editor.state.mixer.dirty() && editor.state.window_action.is_none());
+
+    editor.state.active_modal = ActiveModal::BuildSettings;
+    editor.exit();
+    assert_eq!(editor.state.active_modal, ActiveModal::AudioMixerLeave);
+    editor.key(KeyCode::Enter, ModifiersState::empty());
+    assert_eq!(editor.state.active_modal, ActiveModal::BuildSettings);
+    assert!(editor.state.mixer.dirty() && editor.state.pending_scene_leave.is_none());
 }

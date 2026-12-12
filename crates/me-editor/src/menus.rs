@@ -124,7 +124,7 @@ pub fn attach_active_popover(
             let Some((anchor, entries)) = crate::skinning_3d::picker_entries(state, app, win_h) else { return };
             (anchor, entries)
         }
-        OpenMenu::File if state.external_projects.active() => ("Menu_File", vec![open_project(state)]),
+        OpenMenu::File if state.external_projects.active() => ("Menu_File", vec![open_project(state), item("ExternalExit", None, "Exit", "Alt+F4")]),
         OpenMenu::Edit if state.external_projects.active() => ("Menu_Edit", vec![preferences()]),
         OpenMenu::File => (
             "Menu_File",

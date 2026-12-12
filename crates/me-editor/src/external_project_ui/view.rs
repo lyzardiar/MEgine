@@ -145,7 +145,7 @@ pub(crate) fn workspace(app: &mut App, state: &EditorState, width: f32, height: 
         focus.clear();
         focus.push(if state.open_menu == OpenMenu::File { "Menu_File" } else { "Menu_Edit" }.into());
         let mut menu_focus = None;
-        for (id, node) in tree.iter().filter(|(_, node)| node.name.starts_with("MenuSub_") || matches!(node.name.as_str(), OPEN_NATIVE | OPEN_EXTERNAL | PREFERENCES)) {
+        for (id, node) in tree.iter().filter(|(_, node)| node.name.starts_with("MenuSub_") || matches!(node.name.as_str(), OPEN_NATIVE | OPEN_EXTERNAL | PREFERENCES | "ExternalExit")) {
             focus.push(node.name.clone());
             if node.name == state.external_projects.focus { menu_focus = Some(id); }
         }

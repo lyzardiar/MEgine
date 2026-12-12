@@ -32,6 +32,13 @@ pub(crate) struct Pending {
     audio: bool,
     focus: usize,
     error: Option<String>,
+    choices: LeaveChoices,
+}
+
+#[derive(Default)]
+struct LeaveChoices {
+    audio_discard: bool,
+    mixer_resolved: bool,
 }
 
 pub(crate) fn blocking(state: &EditorState) -> bool {
@@ -52,6 +59,10 @@ pub(crate) fn sample(path: &str, state: &mut EditorState, app: &mut App, rendere
 }
 
 pub(crate) fn request(action: Action, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+    request_with_choices(action, LeaveChoices::default(), state, app, renderer);
+}
+
+fn request_with_choices(action: Action, choices: LeaveChoices, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
     // Repeated OS close requests must never replace the decision currently on screen.
     if blocking(state) { return; }
     if matches!(action, Action::Project(_) | Action::Exit) && crate::player_build::wait_before_leave(state) { return; }
@@ -64,14 +75,15 @@ pub(crate) fn request(action: Action, state: &mut EditorState, app: &mut App, re
 
     // The importer normally prompts in the Inspector. An external preview or a settings
     // dialog can hide it, so resolve the same draft above the workspace in that case.
-    let audio = state.audio.draft.as_ref().is_some_and(|draft| draft.dirty());
-    if !audio {
-        let mixer = match &action {
-            Action::Project(root) => Some(MixerLeave::Project(root.clone())),
-            Action::Exit => Some(MixerLeave::Exit),
-            _ => None,
-        };
-        if let Some(mixer) = mixer && audio_mixer_actions::request_leave(state, app, mixer) { return; }
+    let audio = !choices.audio_discard && state.audio.draft.as_ref().is_some_and(|draft| draft.dirty());
+    let previous = state.active_modal;
+    if !audio && !choices.mixer_resolved && matches!(action, Action::Project(_) | Action::Exit)
+        && audio_mixer_actions::request_leave(state, app, MixerLeave::Workspace)
+    {
+        state.release_game_input();
+        state.flush_game_pointer(app);
+        state.pending_scene_leave = Some(Pending { action, previous, audio: false, focus: 2, error: None, choices });
+        return;
     }
     // A deferred Prefab refresh can make a previously clean edit snapshot dirty at Stop.
     if state.is_playing && !state.pre_play_dirty && state.pending_prefab_reload {
@@ -83,7 +95,7 @@ pub(crate) fn request(action: Action, state: &mut EditorState, app: &mut App, re
         state.release_game_input();
         state.flush_game_pointer(app);
         state.pending_scene_leave = Some(Pending {
-            action, previous: state.active_modal, audio, focus: 0, error: None,
+            action, previous, audio, focus: 0, error: None, choices,
         });
         state.active_modal = ActiveModal::SceneLeave;
     } else {
@@ -105,6 +117,20 @@ fn proceed(action: Action, state: &mut EditorState, app: &mut App, renderer: Opt
 }
 
 const CHOICES: [&str; 3] = ["SceneLeaveSave", "SceneLeaveDiscard", "SceneLeaveCancel"];
+pub(super) const MIXER_CHOICES: [&str; 3] = ["MixerLeaveSave", "MixerLeaveDiscard", "MixerLeaveCancel"];
+
+pub(crate) fn mixer_focus(state: &EditorState) -> Option<usize> {
+    state.pending_scene_leave.as_ref().map(|pending| pending.focus)
+}
+
+pub(crate) fn resume_after_mixer(state: &mut EditorState, app: &mut App, accepted: bool) {
+    let Some(mut pending) = state.pending_scene_leave.take() else { return; };
+    state.active_modal = pending.previous;
+    if accepted {
+        pending.choices.mixer_resolved = true;
+        request_with_choices(pending.action, pending.choices, state, app, None);
+    }
+}
 
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
     if state.active_modal == ActiveModal::AudioMixerLeave {
@@ -123,14 +149,16 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
         _ => { state.pending_scene_leave = Some(pending); return; }
     };
     if pending.audio {
-        if !audio::importer::resolve_dirty(state, app, save) {
+        if !save && matches!(pending.action, Action::Project(_) | Action::Exit) {
+            pending.choices.audio_discard = true;
+        } else if !audio::importer::resolve_dirty(state, app, save) {
             pending.error = Some("Audio import failed. Review the import settings and try again.".into());
             state.pending_scene_leave = Some(pending);
             return;
         }
         state.audio.deferred = None;
         state.active_modal = pending.previous;
-        request(pending.action, state, app, renderer);
+        request_with_choices(pending.action, pending.choices, state, app, renderer);
         return;
     }
     if save {
@@ -151,7 +179,27 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
 pub(crate) fn key(input: EditorKeyInput<'_>, mods: ModifiersState, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
     if !input.pressed || input.repeat { return; }
     if state.active_modal == ActiveModal::AudioMixerLeave {
-        if input.code == Some(KeyCode::Escape) { crate::audio_mixer_input::leave_command("MixerLeaveCancel", state, app); }
+        if input.code == Some(KeyCode::Escape) {
+            crate::audio_mixer_input::leave_command(MIXER_CHOICES[2], state, app);
+        } else if let Some(pending) = &mut state.pending_scene_leave {
+            let writable = state.mixer.writable();
+            match input.code {
+                Some(KeyCode::Tab | KeyCode::ArrowLeft | KeyCode::ArrowRight) => {
+                    let back = input.code == Some(KeyCode::ArrowLeft) || input.code == Some(KeyCode::Tab) && mods.shift_key();
+                    let step = if back { 2 } else { 1 };
+                    pending.focus = (pending.focus + step) % MIXER_CHOICES.len();
+                    if pending.focus == 0 && !writable { pending.focus = step; }
+                }
+                Some(KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space) if mods.is_empty() => {
+                    let selected = MIXER_CHOICES[pending.focus];
+                    crate::audio_mixer_input::leave_command(selected, state, app);
+                }
+                Some(KeyCode::KeyS) if mods.control_key() || mods.super_key() => {
+                    crate::audio_mixer_input::leave_command(MIXER_CHOICES[0], state, app);
+                }
+                _ => {}
+            }
+        }
         return;
     }
     let Some(pending) = &mut state.pending_scene_leave else { return; };
