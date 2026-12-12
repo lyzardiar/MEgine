@@ -1,8 +1,8 @@
 //! Keep a single recently used sheet on the worker while scrolling consecutive slices.
 //! The main thumbnail cache only contains downscaled pixels, never the source image.
-use super::{Job, Stamp};
+use super::{Job, Stamp, disk::Input};
 use image::{DynamicImage, GenericImageView, RgbaImage};
-use std::{path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant}};
+use std::{io::{BufRead, Cursor, Seek}, path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant}};
 
 const MAX_SHEET_BYTES: usize = 32 * 1024 * 1024;
 pub(super) const IDLE: Duration = Duration::from_secs(2);
@@ -20,7 +20,10 @@ pub(super) fn expire(recent: &mut Option<Sheet>) {
 }
 
 fn read(path: &Path) -> Option<DynamicImage> {
-    let mut input = image::ImageReader::open(path).ok()?;
+    read_image(image::ImageReader::open(path).ok()?)
+}
+
+fn read_image<R: BufRead + Seek>(mut input: image::ImageReader<R>) -> Option<DynamicImage> {
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(16_384);
     limits.max_image_height = Some(16_384);
@@ -64,6 +67,30 @@ pub(super) fn fill(job: &mut Job, stamp: Stamp, recent: &mut Option<Sheet>) {
         return;
     }
     let has_slices = job.parts.iter().any(|part| part.crop.is_some());
+    if !has_slices && let Some(root) = &job.disk_root
+        && let Some(input) = Input::read(root, &job.path, job.edge, || job.ticket.strong_count() == 0)
+    {
+        let Some(part) = job.parts.first_mut() else { return };
+        if let Some(pixels) = input.cached() {
+            part.pixels = Some(pixels);
+            #[cfg(test)]
+            { job.disk_work.hits += 1; }
+            return;
+        }
+        if job.ticket.strong_count() == 0 { return; }
+        #[cfg(test)]
+        { job.disk_work.decodes += 1; }
+        part.pixels = read_image(image::ImageReader::with_format(Cursor::new(&input.bytes), input.format))
+            .and_then(|image| thumbnail(&image, None, job.edge));
+        if job.ticket.strong_count() > 0 && let Some(pixels) = &part.pixels {
+            let stored = input.store(pixels);
+            #[cfg(test)]
+            { job.disk_work.writes += usize::from(stored); }
+            #[cfg(not(test))]
+            let _ = stored;
+        }
+        return;
+    }
     if recent.as_ref().is_some_and(|s| s.used.elapsed() >= IDLE || s.revision != job.revision) {
         *recent = None;
     }

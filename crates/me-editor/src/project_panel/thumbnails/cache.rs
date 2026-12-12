@@ -10,13 +10,14 @@ use std::{
 };
 
 mod decode;
+mod disk;
 
 const MAX_BYTES: usize = 48 * 1024 * 1024;
 const MAX_ENTRIES: usize = 1024;
 const IN_FLIGHT: usize = 12;
 const RECHECK: Duration = Duration::from_secs(1);
 
-type Stamp = Option<(u64, SystemTime)>;
+type Stamp = Option<(u64, SystemTime, Option<[u64; 3]>)>;
 
 struct Part {
     crop: Option<[u32; 4]>,
@@ -27,12 +28,23 @@ struct Part {
 struct Job {
     path: PathBuf,
     parts: Vec<Part>,
+    disk_root: Option<Arc<PathBuf>>,
+    #[cfg(test)]
+    disk_work: DiskWork,
     edge: u32,
     revision: u64,
     project_root: Option<Arc<PathBuf>>,
     dependencies: Option<Arc<Dependencies>>,
     // Scrolling or refreshing cancels queued work, including jobs for a reused path.
     ticket: Weak<()>,
+}
+
+#[cfg(test)]
+#[derive(Default)]
+struct DiskWork {
+    hits: usize,
+    decodes: usize,
+    writes: usize,
 }
 
 struct Reply {
@@ -44,7 +56,11 @@ impl Job {
     fn run(mut self, recent: &mut Option<decode::Sheet>) -> Reply {
         let stamp = std::fs::metadata(&self.path).ok()
             .filter(|meta| meta.is_file())
-            .map(|meta| (meta.len(), meta.modified().unwrap_or(SystemTime::UNIX_EPOCH)));
+            .map(|meta| {
+                let change = (self.disk_root.is_some() && disk::eligible_size(meta.len()))
+                    .then(|| disk::change_token(&self.path, &meta)).flatten();
+                (meta.len(), meta.modified().unwrap_or(SystemTime::UNIX_EPOCH), change)
+            });
         if let Some(root) = &self.project_root && let Some(deps) = &self.dependencies && deps.changed(root) {
             for part in &mut self.parts { part.previous = None; }
         }
@@ -127,6 +143,7 @@ impl Entry {
 pub(super) struct Cache {
     entries: HashMap<Source, Entry>,
     project_root: Option<Arc<PathBuf>>,
+    disk_enabled: bool,
     worker: Option<Worker>,
     pending: HashMap<PathBuf, (u64, Arc<()>)>,
     revision: u64,
@@ -144,6 +161,9 @@ struct Stats {
     enqueued: usize,
     hits: usize,
     evicted: usize,
+    disk_hits: usize,
+    disk_decodes: usize,
+    disk_writes: usize,
 }
 
 impl Cache {
@@ -157,6 +177,13 @@ impl Cache {
         if self.project_root.as_deref().is_some_and(|previous| previous == root) { return; }
         self.project_root = Some(Arc::new(root.to_owned()));
         self.clear();
+    }
+
+    pub(super) fn set_disk_enabled(&mut self, enabled: bool) {
+        if self.disk_enabled != enabled {
+            self.disk_enabled = enabled;
+            self.clear();
+        }
     }
 
     fn clear(&mut self) {
@@ -213,6 +240,9 @@ impl Cache {
                 let document = document_previews::supports(path);
                 jobs.push(Job { path: key.path.clone(), parts: Vec::new(), edge: self.edge,
                     revision: self.revision, ticket: Weak::new(),
+                    disk_root: self.project_root.clone().filter(|_| self.disk_enabled && !capture && super::supports_image(path)),
+                    #[cfg(test)]
+                    disk_work: DiskWork::default(),
                     project_root: self.project_root.clone().filter(|_| document),
                     dependencies: previous.as_ref().and_then(|(_, _, deps)| deps.clone()) });
                 idx
@@ -255,6 +285,12 @@ impl Cache {
 
     fn accept(&mut self, reply: Reply, capture: bool) {
         let Reply { job, stamp } = reply;
+        #[cfg(test)]
+        {
+            self.stats.disk_hits += job.disk_work.hits;
+            self.stats.disk_decodes += job.disk_work.decodes;
+            self.stats.disk_writes += job.disk_work.writes;
+        }
         for part in job.parts {
             let key = Source { path: job.path.clone(), crop: part.crop };
             if part.previous == Some(stamp) {

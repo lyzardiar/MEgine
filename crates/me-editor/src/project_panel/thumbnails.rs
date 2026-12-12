@@ -114,6 +114,13 @@ impl Renderer {
         self.cache.set_project_root(root);
     }
 
+    pub(crate) fn set_disk_cache(&mut self, native: bool) {
+        static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        self.cache.set_disk_enabled(native && *ENABLED.get_or_init(|| {
+            std::env::var_os("MENGINE_PROJECT_THUMB_DISK_CACHE").is_none_or(|value| value != "0")
+        }));
+    }
+
     pub(crate) fn anticipate(&mut self, state: &super::EditorState) {
         self.ahead.clear();
         if self.paths.keys().all(|&id| id == INSPECTOR_PREVIEW) { return; }

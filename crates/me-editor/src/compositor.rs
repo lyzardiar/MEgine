@@ -193,6 +193,7 @@ impl EditorCompositor {
     pub(crate) fn prepare_views(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot) {
         self.project_thumbnails.revision = state.asset_index_revision;
         self.project_thumbnails.set_project_root(&state.project_root);
+        self.project_thumbnails.set_disk_cache(state.asset_refresh.native);
         self.project_thumbnails.anticipate(state);
         self.surface_preview.prepare(&self.gpu, state, self.output_format);
         self.prepare_color_wheel(app, state, paint);
@@ -224,6 +225,7 @@ impl EditorCompositor {
     pub(crate) fn prepare_viewports(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot) {
         self.project_thumbnails.revision = state.asset_index_revision;
         self.project_thumbnails.set_project_root(&state.project_root);
+        self.project_thumbnails.set_disk_cache(state.asset_refresh.native);
         self.project_thumbnails.anticipate(state);
         self.surface_preview.prepare(&self.gpu, state, self.output_format);
         self.prepare_color_wheel(app, state, paint);
