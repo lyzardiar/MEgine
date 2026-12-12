@@ -219,7 +219,7 @@ fn component_tree(editor: &Editor, entity: me_ecs::Entity) -> UiTree {
     let mut tree = UiTree::new();
     let root = tree.spawn("InspectorBody", WidgetKind::Panel, UiStyle { width: Some(200.0), height: Some(1000.0), ..Default::default() });
     if let Some(sprite) = editor.app.world.get::<SpriteRenderer>(entity) {
-        crate::inspector_lighting_2d::renderer_mode(&mut tree, &editor.app, &editor.state, root, sprite);
+        crate::inspector_lighting_2d::renderer_mode(&mut tree, &editor.app, &editor.state, root, entity, sprite);
     }
     crate::inspector_lighting_2d::build(&mut tree, &editor.app, &editor.state, root, entity);
     tree.set_root(root);

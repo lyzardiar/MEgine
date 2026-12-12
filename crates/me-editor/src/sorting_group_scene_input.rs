@@ -41,11 +41,11 @@ fn same_pick(state: &EditorState, hit: Entity, cursor: Vec2) -> bool {
     state.selected == Some(hit) && state.sorting_scene.last_pick.is_some_and(|(entity, p)| entity == hit && p.distance_squared(cursor) < 4.0)
 }
 
-pub(crate) fn finish_sprite_click(state: &mut EditorState, app: &App, hit: Entity, start: Vec2) {
+pub(crate) fn finish_sprite_click(state: &mut EditorState, app: &mut App, hit: Entity, start: Vec2) {
     if same_pick(state, hit, start) { select_hit(state, app, hit, start, false); }
 }
 
-pub(super) fn select_hit(state: &mut EditorState, app: &App, hit: Entity, cursor: Vec2, immediate: bool) -> bool {
+pub(super) fn select_hit(state: &mut EditorState, app: &mut App, hit: Entity, cursor: Vec2, immediate: bool) -> bool {
     let repeat = same_pick(state, hit, cursor);
     state.sorting_scene.last_pick = None;
     let parent = (enabled(state) && app.world.get::<me_render::SpriteRenderer>(hit).is_some())

@@ -140,7 +140,7 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         let audio = app.world.get::<AudioSource>(e).is_some() || app.world.get::<AudioListener>(e).is_some();
         let anim = app.world.get::<TimelinePlayer>(e).is_some();
         let group = app.world.get::<me_render::SortingGroup>(e);
-        let sprite = app.world.get::<me_render::SpriteRenderer>(e).is_some();
+        let sprite = app.world.get::<me_render::SpriteRenderer>(e);
         let tilemap = app.world.get::<me_ecs::tilemap::Tilemap>(e).is_some();
         let particle = app.world.get::<me_vfx::ParticleSystem2D>(e).is_some();
         let (icon, color, type_tags) = if cam.is_some_and(|cam| cam.projection == me_render::CameraProjection::Orthographic) {
@@ -153,7 +153,7 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
             (glyph, color, "light light2d")
         } else if let Some(icon) = canvas_icon(app, e) {
             icon
-        } else if sprite {
+        } else if sprite.is_some() {
             (ic::IMAGE, pk::IC_IMAGE, "sprite renderer")
         } else if tilemap {
             (ic::LAYOUT_GRID, pk::IC_IMAGE, "tilemap renderer")

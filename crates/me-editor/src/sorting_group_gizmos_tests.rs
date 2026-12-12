@@ -181,7 +181,7 @@ fn sorting_group_scene_clicks_cycle_leaf_and_container() {
     let mut state = EditorState::default();
     state.scene_is_2d = true;
     let point = Vec2::new(50.0, 50.0);
-    let click = |state: &mut EditorState, p, alt_shift| input::select_hit(state, &app, leaf, p, alt_shift);
+    let mut click = |state: &mut EditorState, p, alt_shift| input::select_hit(state, &mut app, leaf, p, alt_shift);
     assert!(click(&mut state, point, false));
     assert_eq!(state.selected, Some(leaf));
     assert!(click(&mut state, point + Vec2::X * 2.0, false));
