@@ -582,7 +582,8 @@ fn audio_clip_picker_project_refresh_import_bind_preview_and_duplicate_identity(
     };
 
     state.request_asset_refresh(&mut app);
-    action("Fav_Audio", &mut state, &mut app);
+    crate::control_actions::route_dynamic_click("Fav_Audio", false, &mut state, &mut app, None);
+    assert_eq!(state.project_favorite, Some(crate::theme_ext::AssetFavorite::AllAudio));
     assert_eq!(state.project_items().first().map(|item| &item.path), Some(&source));
     assert!(!me_asset::AssetMeta::sidecar_path(&source).exists());
     action("AudioClipPickBtn", &mut state, &mut app);
