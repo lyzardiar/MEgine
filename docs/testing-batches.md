@@ -7407,6 +7407,40 @@ HI-03／04 执行 `crew-build -- python -B tmp/docs-artifacts/hub-release-retest
 - **失败。** CPC-U07 在 RON 保存后报 `saving changed the draft or omitted save confirmation`，脚本及 Editor 退出 1，13 个 Player 回放各退出 0。已写出的 RON 保留启用开关、逆绕向顶点顺序和旧矩形端点。**未执行。** CPC-U07 的 Editor RON 重开、迟到释放及停用 BIN 保存和重开，CPC-09 的 Editor 归档分项随之未通过。标准探针之外的 CPC-05／U02 其余非法轮廓和 CPC-06 旧脚本入口未单独执行。[Editor 回执](../tmp/docs-artifacts/task_a1575f9c/56c58ca/replay/task_a1575f9c_56c58ca/editor/summary.json)
 - 历史候选 `c54358336d01b99c4c1873ac31bc955f34a0bba6` 的[双端子单](test-records/subtask_aa909e6a.md)及[旧档与 Cook 子单](test-records/subtask_e55232d8.md)原文保留。
 
+## 共享 Release｜2D 区域、浮力与 Canvas 多点触控
+
+- `task_e6fb9c51` 冻结基线 `16a675a5605fc88c515db2a3d609269a23afcd6f`，包含区域 `91ddfda`、浮力 `b441c22`、触控 `5a0ced4`。三程序构建退出 0。[候选清单](../tmp/shared-release-candidates/16a675a/candidate.json) · [验收分片](test-records/task_e6fb9c51.md)
+- 区域双端版本 2 的 30 条轨迹、159 步一致；触控 CMT-01～10 双端各 10/10，报告一致。浮力 Editor 6/7：BE2-U01 的 Layer 31 Apply 断言失败，U02～U06 和 BE2-07 通过。区域和浮力 Editor 已有基础离屏帧。生产 Cook、BIN 启动、浮力 Player 与完整视觉矩阵尚待本批回填。[证据](../tmp/docs-artifacts/task_e6fb9c51/)
+- 浮力生产 Cook 退出 0，包内 Player 指纹与候选一致，离屏启动退出 0。Player 专用回放失败：内部参数缺少 `--out`，外部补该参数又被拒绝。具体位置、复现和日志见分片；双端逐步对账未完成。
+- 浮力生产 Cook 定向测试退出 101：`Inherited` 场景读回浮力组件为 `None`，预期为有效组件（`crates/me-cli/tests/buoyancy_effector_cook.rs:96`）。区域 Cook 首轮遇跨盘移动错误，已改用同盘目录排队复跑。
+- 为及时交付失败项，区域 Cook 同盘重试和触控共享单测在队列等待期间撤回，均无退出码。区域生产 BIN 和完整视觉矩阵仍未执行；浮力 Player 回放待修复后重测。
+
+
+### `task_e6fb9c51` 返工复验（`18fe4b2`）
+
+- 冻结 Windows Release Editor／Player／CLI；候选清单及 SHA-256 位于 `G:/work/github/MEgine/tmp/shared-release-candidates/18fe4b2/candidate.json`，构建退出 0。验证细节、命令和证据见 [任务分片](test-records/task_e6fb9c51.md) 与 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/rework/`。
+- 区域双端 30 条轨迹、159 步一致；生产 Cook 定向回归 1 通过，九个生产 BIN 启动与 Ready 路径通过，包内 Player 指纹匹配。Editor 定向回归 12 通过、1 失败：窄栏标题查找在 `crates/me-editor/src/physics_2d/area_force.rs:152` 触发 unwrap。九张区域／浮力离屏采样完成，完整视觉矩阵未签收。
+- 多点触控 CMT-01～10 双端各 10/10 且报告一致，定向单测 7 通过。浮力 Editor 6/7，BE2-U01 Layer 31 Apply 失败；浮力生产 Cook 和 Player 离屏启动成功，Player 专用回放因 `--out` 参数冲突失败，双端逐步对账未完成。待程序修复后重测失败项。
+- 浮力 Prefab Cook 在本候选定向重跑 0 通过、1 失败：Inherited 读回 None，预期浮力组件，断言 `crates/me-cli/tests/buoyancy_effector_cook.rs:96`。首次运行因共享缓存目录缺失未进用例，补建该目录后复现，详见任务分片及 `buoyancy-cook-retry.log`。
+
+### `task_e6fb9c51` 再次核对主干
+
+- 2026-12-12 获取的 `origin/rewrite/v2` 为 `f8804b75430efe8c97ebdcf951a02432df107694`；相对已验 `18fe4b2`，Cargo 配置、锁文件、crates 和 assets 仅外部工程目录提示文件变化。区域窄栏、浮力 Layer 31、Player 参数冲突和 Prefab Cook 失败项尚无修复后复验，不能签收。复现命令和原始退出码见 [任务记录](test-records/task_e6fb9c51.md)。
+- 保留 `18fe4b2` 的区域 30 条双端轨迹与 9 个生产 BIN 启动、触控 CMT-01～10 双端回放以及浮力生产包启动证据；这些结果仍归属原候选。三程序清单 `G:/work/github/MEgine/tmp/shared-release-candidates/18fe4b2/candidate.json`。`2c8ab23` 清单仅有 Editor，不是同提交三程序候选。本次未重新编译或重复测试。
+- 既有采样入口：区域 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/rework/area-montage.jpg`；浮力 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/rework/buoyancy-montage.jpg`；触控双端报告 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/rework/cmt-editor/` 和 `cmt-player/`。这些不是修复后同候选完整视觉矩阵；触控当前入口为回放报告而非视觉帧。
+
+### `task_e6fb9c51` 修复后共享候选 `92eb1e2`
+
+- 集成 `a22689a`、`e8c4a92`；共享 Release 三程序构建退出 0，候选清单 `G:/work/github/MEgine/tmp/shared-release-candidates/92eb1e2/candidate.json`，逐程序指纹和命令见 [任务记录](test-records/task_e6fb9c51.md)。原 `18fe4b2` 结果保留原版本归属。
+- 区域双端 30 轨迹一致，AF-04 通过；窄栏测试重试 13/13，首次共享缓存目录缺失未运行用例。生产 Cook 与 9 个 BIN 启动退出 0，Ready 路径和包内 Player 指纹核对通过。浮力 Editor 7/7，Layer 31 Apply 通过，生产 Cook 和包内 Player 回放通过，首步逐字段一致；Prefab Cook 1/1、Prefab 差异回归 10/10。触控 CMT-01～10 双端各 10/10 且报告一致。
+- 包内 Player 回放追加 `--out` 仍退出 1，提示 `unexpected buoyancy option "--out"`；不传该参数可通过。浮力完整多步对账、普通／变体／嵌套 Prefab 完整生产矩阵及完整视觉矩阵未完成。三个入口与具体限制见任务记录；触控入口是状态报告，尚无并发触控视觉帧。证据根 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/92eb1e2/`。
+
+### `task_e6fb9c51` 多步探针候选 `d7b2d47`
+
+- Release Editor／Player／CLI 构建退出 0，包含 `aa490ec`；清单 `G:/work/github/MEgine/tmp/shared-release-candidates/d7b2d47/candidate.json`，指纹、命令及此前 `18fe4b2`／`92eb1e2` 版本归属见 [任务记录](test-records/task_e6fb9c51.md)。
+- 浮力 Editor 7/7，生产 Cook 与包内 Player 退出 0，BE2-07 八步逐字段一致；普通、变体、嵌套 Prefab 浮力生产 Cook 和 BIN 读回专项最终 2/2。区域双端 30 轨迹一致，触控双端 CMT-01～10 各 10/10。Player 附加 `--out` 的参数检查退出 1，报告 `unexpected buoyancy option "--out"`；正式专项以报告路径输出。
+- 区域和浮力同候选离屏走查命令与采样位于 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/d7b2d47/`。触控同候选回放只提供状态报告，没有可观察并发触控的画面入口，仍需补充离屏绘制驱动；完整视觉矩阵由走查单负责。
+
 ## 共享 Release｜Mixer 与 Animator 覆盖层
 
 - `task_f1ad6e6e`：基线 `4dbf631` 已含三项前置；隔离 Animator 夹具生成通过。受管 Release 构建排队期间中止，候选未冻结；ECHO、CMP、AOL、双端 PCM、Cook、发布和离屏均未执行，无功能通过或失败结论。命令与后续入口见 `docs/test-records/task_f1ad6e6e.md`。
@@ -7416,3 +7450,13 @@ HI-03／04 执行 `crew-build -- python -B tmp/docs-artifacts/hub-release-retest
 - `task_f1ad6e6e` Android 整合候选 `a224d65`：受管 Release 双 ABI 构建、v1/v2 验签、16 KiB 对齐和 Mixer 包内字节对账均退出 0。APK SHA-256 `b3e2dcec0ab453f8da593eaa234b554aae149c778b3f709ef54a339a79763aa8`，使用调试密钥，正式商店签名与设备运行未验证；详见任务分片。
 
 - `task_f1ad6e6e` 最终复验通过。主干 `d7b2d4758fc3a67354c20ec9c2b52da3983cac39` 已含三项前置、`task_f019984e` 和 `task_2cd7cb97`。复用 Windows x64 Release 候选，清单 SHA-256 `c067bde3297822d26e6ca2f32818cd34e53ad074b441e7741547e74fb4c77ddf`。Mixer 20/20，Animator 三档作者回放 106 帧、骨骼四案、11 对双端轨迹、1D／2D／子状态机对照和隔离 VFS 两案均通过。缺 Sprite 负例退出码符合预期，无复验失败。沿用 `dfa4efd` 的 Web／PCM、`a224d65` 的 PCM／Android 验签、`f27f1b6` 的功能回执和 `289084e` 的源码测试。正式商店签名、浏览器实机及 Android 设备运行未执行。命令、退出码、二进制指纹和回声／压缩器／Animator 三项离屏入口见 [分片记录](test-records/task_f1ad6e6e.md)。
+
+### `task_e6fb9c51` 触控入口合入后复验准备
+
+- 本地跟踪主干 `f24768fc8eaec8c7795f2d241e1a3c6a5a11c1c2` 已包含 `91f48d5`。未找到输入一致的三程序候选。Release 构建在受管队列等待锁期间撤回，未开始编译，未冻结新候选；日志及复现命令见 [任务记录](test-records/task_e6fb9c51.md)。
+- 新候选双宿主触控画面、报告比对及三个同候选走查入口均未执行。此前 `18fe4b2`、`92eb1e2`、`d7b2d47` 证据保留原版本归属。
+
+### `task_e6fb9c51` 触控绘制入口候选 `f24768f`
+
+- Windows x64 Release Editor／Player／CLI 构建退出 0；清单 `G:/work/github/MEgine/tmp/shared-release-candidates/f24768f/candidate.json`，SHA-256 `aa66f585be3dfa224744e3df9df31623fbf43857d5f7d4b2c9e9a68ae8d33c32`。程序指纹和命令见 [任务记录](test-records/task_e6fb9c51.md)。
+- 新触控视觉夹具双端各 15/15，原 CMT-01～10 各 10/10，均退出 0；新夹具报告与 72 对 PNG 双端一致。区域、浮力抓帧均退出 0；三个同候选走查命令、帧索引及证据根 `G:/work/github/MEgine/tmp/docs-artifacts/task_e6fb9c51/f24768f/` 见任务记录。完整视觉矩阵由既有走查单执行。此前浮力与 Prefab 等结果保留原候选版本归属。
