@@ -114,8 +114,10 @@ fn animator_slider_undo_and_play_mutation_guard() {
 #[test]
 fn timeline_import_is_undoable_and_export_preserves_the_original_asset() {
     let (mut state, mut app, owner) = scene();
-    let root = std::env::temp_dir().join(format!("me-legacy-animation-{}-{}", std::process::id(),
-        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2/animation");
+    std::fs::create_dir_all(&base).unwrap();
+    let fixture = me_project::StagingDir::new(&base).unwrap();
+    let root = fixture.path().canonicalize().unwrap();
     state.project_root = root.clone();
     state.assets_root = root.join("assets");
     state.current_dir = state.assets_root.clone();
@@ -136,5 +138,11 @@ fn timeline_import_is_undoable_and_export_preserves_the_original_asset() {
     export_timeline(&mut state, &app);
     assert_eq!(std::fs::read_to_string(&source).unwrap(), source_text);
     assert!(copy.is_file() && me_asset::AssetMeta::sidecar_path(&copy).is_file());
-    std::fs::remove_dir_all(root).unwrap();
+    let guid = || me_asset::AssetMeta::read(&copy, "copy", me_asset::ImporterKind::Raw).unwrap().guid;
+    let original_guid = guid();
+    let moved = animations.join("Moved.timeline.ron");
+    std::fs::rename(&copy, &moved).unwrap();
+    std::fs::rename(me_asset::AssetMeta::sidecar_path(&copy), me_asset::AssetMeta::sidecar_path(&moved)).unwrap();
+    export_timeline(&mut state, &app);
+    assert_ne!(original_guid, guid());
 }

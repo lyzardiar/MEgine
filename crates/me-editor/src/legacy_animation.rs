@@ -246,7 +246,9 @@ fn export(state: &mut EditorState, name: &str, extension: &str, importer: me_ass
             let asset = dir.join(file);
             let meta_path = me_asset::AssetMeta::sidecar_path(&asset);
             if asset.exists() || meta_path.exists() { continue; }
-            let meta = me_asset::AssetMeta::for_path(state.rel_path(&asset), importer);
+            let mut meta = me_asset::AssetMeta::for_path(&state.rel_path(&asset), importer);
+            // A renamed export keeps its .meta. Reusing the old filename must create a new asset.
+            meta.guid = me_base::AssetGuid::from_hash(me_project::unique_id().map_err(io::Error::other)?.as_bytes());
             let meta_text = ron::ser::to_string_pretty(&meta, ron::ser::PrettyConfig::default()).map_err(io::Error::other)?;
             match write_new(&asset, text.as_bytes()) {
                 Ok(()) => {}
