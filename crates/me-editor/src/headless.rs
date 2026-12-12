@@ -534,6 +534,17 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
             if record == 0 {
                 editor_state.profiler_recording = false;
                 editor_state.tools.prof_selected_frame_no = Some(frame_no);
+                // The last query is asynchronous. Only the offscreen capture drains it,
+                // after the timed region so the wait cannot inflate a CPU stage.
+                let tools = &mut editor_state.tools;
+                if let Some(generation) = tools.gpu_profiler.device_generation
+                    && tools.live_gpu_profiler.in_flight_count() > 0
+                {
+                    gpu.device.poll(wgpu::PollType::wait_indefinitely()).expect("drain offscreen GPU profile");
+                    tools.live_gpu_profiler.tick(&gpu, tools.prof_frame_counter, generation);
+                    crate::gpu_profiler_host::sync(tools, &gpu);
+                }
+                println!("Offscreen GPU profile: {} queries still in flight", tools.live_gpu_profiler.in_flight_count());
                 println!("Offscreen edit profile: {requested_frames} measured CPU redraws, no acquire or present");
             }
             continue;

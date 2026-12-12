@@ -93,7 +93,8 @@ fn particle_3d_hdr_depth_uv_blend_and_empty_path() {
         ParticleDrawFrame3D::prepare(&simulation(inputs), renderer, assets, ParticleSpritePolicy::Player).unwrap()
     };
     let probe = |renderer: &mut SceneRenderer, scene: &ExtractedScene| {
-        let mut trace = Trace { forward_preview: Some((&hdr, &depth)), ..Default::default() };
+        // Disabled SSAO leaves both its half-resolution and blur passes unreferenced.
+        let mut trace = Trace { forward_preview: Some((&hdr, &depth)), expected_culled: 2, ..Default::default() };
         renderer.render_urp_with_debug(scene, target(), Some(&mut trace));
         let submitted: usize = trace.events.iter().filter(|event| event.stage == "particle_3d").map(|event| {
             let state = event.pipeline.unwrap();
@@ -112,6 +113,7 @@ fn particle_3d_hdr_depth_uv_blend_and_empty_path() {
     }, ..Default::default() };
     scene.env.bloom_enabled = false;
     scene.env.ssao_enabled = false;
+    scene.env.fog_enabled = false;
     let mut max_delta = 0;
 
     // Check the same asymmetric slice through both filters and camera projections.
@@ -185,7 +187,8 @@ fn particle_3d_hdr_depth_uv_blend_and_empty_path() {
         let stages: Vec<_> = events.iter().map(|event| event.stage).collect();
         let part = stages.iter().position(|&stage| stage == "particle_3d").unwrap();
         assert_eq!(stages[part - 1], "pbr_transparent");
-        assert_eq!(events[part + 1].source_label, "ssao_half_pass");
+        assert_eq!(events[part + 1].source_label, "bloom_prefilter");
+        assert!(!events.iter().any(|e| e.source_label.starts_with("ssao_")));
         scene.particle_draws_3d = snapshot(&mut renderer, &mut assets, &[(0, Vec3::NEG_Z, &solid)]);
         let (equal, depth, _) = probe(&mut renderer, &scene);
         assert_ne!(pixel(&equal, [42, 32]), pixel(&base, [42, 32]), "equal-depth {blend:?}");

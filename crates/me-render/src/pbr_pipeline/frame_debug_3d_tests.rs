@@ -11,6 +11,7 @@ const SIZE: [u32; 2] = [96, 64];
 #[derive(Default)]
 struct Trace<'a> {
     limit: Option<usize>,
+    expected_culled: usize,
     submits: Vec<&'static str>,
     passes: Vec<(String, Option<String>)>,
     events: Vec<DebugEvent>,
@@ -25,7 +26,7 @@ impl FrameDebug3d for Trace<'_> {
     }
 
     fn graph_compiled(&mut self, culled_passes: usize) {
-        assert_eq!(culled_passes, 0);
+        assert_eq!(culled_passes, self.expected_culled);
     }
 
     fn begin_submit(&mut self, label: &'static str) {
@@ -135,6 +136,8 @@ fn frame_debug_3d_truncates_live_gpu_passes_and_preserves_final_color() {
     let mut scene = ExtractedScene::material_preview(None, SIZE[0] as f32 / SIZE[1] as f32);
     scene.pipeline.additional_light_shadows = true;
     scene.dir_light = Some(ExtractedDirLight { source: None, cast_shadows: true, direction: Vec3::new(-0.5, -1.0, -0.5).normalize(), color: Vec3::ONE, intensity: 3.0 });
+    // The material preview has two fill lights. This trace needs exactly one local shadow.
+    scene.point_lights.clear();
     scene.point_lights.push(ExtractedPointLight { position: Vec3::new(0.0, 3.0, 0.0), range: 10.0, color: Vec3::ONE, intensity: 6.0 });
     let mut transparent = scene.draws[0];
     transparent.render_flags[3] = 1.0;
