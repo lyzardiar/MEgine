@@ -80,7 +80,8 @@ pub(crate) fn phased_stroke_segment(tree: &mut UiTree, parent: UiNodeId, viewpor
             absolute_pos: Some(pos.to_array()), width: Some(size.x), height: Some(size.y), overlay: true,
             fill_color: color, corner_radius: 0.0, hit_test_transparent: name.starts_with("scene_view::polygon_") || name.starts_with(crate::composite_scene::STROKE_PREFIX)
                 || name.starts_with(crate::canvas_clip_gizmos::STROKE_PREFIX) || name.starts_with(crate::sprite_shape_gizmo::STROKE_PREFIX)
-                || matches!(name, "scene_view::aspect_parent_stroke" | crate::scene_ik2d_overlay::STROKE), ..Default::default()
+                || matches!(name, "scene_view::aspect_parent_stroke" | crate::scene_ik2d_overlay::STROKE
+                    | "MoveGroup2DX" | "MoveGroup2DY"), ..Default::default()
         });
         tree.add_child(parent, id);
         step = next;

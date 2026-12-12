@@ -5,7 +5,7 @@ use me_app::{App, Time};
 use me_asset::{TileAnimationClock, TileAnimationSampler};
 use me_ecs::tilemap::{CellCoord, TileRef};
 use me_render::sprite_assets::SpriteReference;
-use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
+use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
 use std::time::Instant;
 
 pub(crate) const TOGGLE: &str = "SceneTileAnimToggle";

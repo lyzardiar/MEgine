@@ -184,6 +184,20 @@ fn multient_scene_modifier_picks_extend_and_toggle_without_entering_single_drag(
             let marker = format!("scene_view::selection_{}", hit.to_bits());
             assert!(tree.iter().any(|(_, n)| n.name == marker && n.style.hit_test_transparent));
             editor.input.modifiers = ModifiersState::empty();
+            if two_d {
+                // Even the stroke between the center and the square handle
+                // must reach Scene for both drag picking and context clicks.
+                for [x, y] in [at, [at[0] + 17.0, at[1]], [at[0], at[1] - 17.0]] {
+                    assert_eq!(hover_name(&tree, x, y), "scene_view");
+                    editor.input.handle_cursor_moved(x, y, Some(&tree), &mut editor.state, &mut editor.app);
+                    editor.input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree,
+                        &mut editor.state, &mut editor.app, None);
+                    assert!(matches!(editor.input.active_drag, Some(ActiveDrag::Gizmo(_))));
+                    editor.key(KeyCode::Escape, ModifiersState::empty());
+                    assert!(editor.input.active_drag.is_none());
+                    assert_eq!(editor.state.selected_entities(), &[first, hit]);
+                }
+            }
             let menu = context(&mut editor, Some(hit));
             assert!(find_rect(&menu, "SceneCtx_DeleteHit").is_none());
             editor.key(KeyCode::Delete, ModifiersState::empty());
