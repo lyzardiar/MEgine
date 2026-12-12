@@ -193,8 +193,18 @@ fn missing(replay: &mut Replay<'_>) -> VerifyResult {
     require(record(&before, TARGET)?.name == record(&before, ALTERNATE)?.name, "missing case requires a same-named target")?;
     replay.key(KeyCode::Delete, false);
     let deleted = replay.snapshot();
-    require(replay.entity(TARGET).is_none() && replay.entity(ALTERNATE).is_some(), "Hierarchy Delete removed the wrong target")?;
-    require(record(&deleted, TARGET + 1)?.parent_id.is_none(), "the surviving Viewport archived a deleted parent handle")?;
+    let removed = TARGET..=TARGET + 3;
+    for id in removed.clone() {
+        record(&before, id)?;
+        require(replay.entity(id).is_none() && deleted.entities.iter().all(|record| record.stable_id != id),
+            format!("Hierarchy Delete did not remove subtree record #{id}"))?;
+    }
+    for id in ALTERNATE..=ALTERNATE + 3 {
+        require(replay.entity(id).is_some() && record(&deleted, id)? == record(&before, id)?,
+            format!("Hierarchy Delete altered the alternate subtree record #{id}"))?;
+    }
+    require(deleted.entities.iter().all(|record| record.parent_id.is_none_or(|id| !removed.contains(&id))),
+        "saved scene retains a parent ID from the deleted subtree")?;
     for id in [HORIZONTAL, VERTICAL] { require(binding(&deleted, id)? == Binding::Missing(TARGET), "delete rewrote a bound stable ID or rebound to the same-named target")?; }
     replay.step("deleted target", json!({"missing_id": TARGET, "still_live_same_name_id": ALTERNATE, "old_entity_bits": old.to_bits()}));
     replay.undo_redo("delete ScrollRect and retain Missing", &before, &deleted, history)?;
