@@ -127,7 +127,8 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     let probe_animator = animator_events.is_some();
     let setup = |app: &mut App, script_entry| -> Result<_, String> {
         let (canvas, presentation) = begin_offscreen_session(app, project, legacy, script_entry, options, &gpu)?;
-        if options.frames == 0 || probe_animator || options.camera_follow_report.is_some() || options.animated_tiles_report.is_some() || options.particles_3d_report.is_some() { canvas.refresh(app); }
+        if options.frames == 0 || probe_animator || options.camera_follow_report.is_some() || options.animated_tiles_report.is_some()
+            || options.particles_3d_report.is_some() || options.particle_2d_trail_evidence { canvas.refresh(app); }
         Ok((canvas, presentation))
     };
     let prewarm_scene = if let Some(report) = &options.particle_2d_prewarm_report {
@@ -196,9 +197,18 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         report.sample(&app.world, 0, cameras)?;
         Some(report)
     } else { None };
+    let sample_subemitters = |report: &mut particle_subemitter_evidence::Report, app: &mut App, presentation: &mut Presentation,
+                              size: [u32; 2], frame, actions: Option<&mut particle_subemitter_evidence::ReplayActions>| -> Result<(), String> {
+        let trails = if options.particle_2d_trail_evidence {
+            let (rgba, _) = presentation.capture(app, &gpu, size[0], size[1])?;
+            let render = presentation.freeze_frame(app, &gpu, size)?;
+            Some(particle_subemitter_evidence::trails::sample(&app.world, render.report(), &rgba)?)
+        } else { None };
+        report.sample_with_trails(&mut app.world, frame, actions, trails)
+    };
     let mut subemitters = if subemitter_path.is_some() {
         let mut report = particle_subemitter_evidence::Report::begin(&mut app.world, options.particle_2d_budgets)?;
-        report.sample_with_actions(&mut app.world, 0, subemitter_actions.as_mut())?;
+        sample_subemitters(&mut report, app, &mut presentation, canvas.target_size(), 0, subemitter_actions.as_mut())?;
         Some(report)
     } else { None };
     let mut follow_lifecycle = options.camera_follow_lifecycle_check.then(camera_follow_report::LifecycleCheck::default);
@@ -224,7 +234,7 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         }
         if let Some(report) = &mut subemitters {
             if fixed_steps != u64::from(step) { return Err(format!("Player did not reach fixed step {step}")); }
-            report.sample_with_actions(&mut app.world, fixed_steps, subemitter_actions.as_mut())?;
+            sample_subemitters(report, app, &mut presentation, canvas.target_size(), fixed_steps, subemitter_actions.as_mut())?;
         }
         if report_platformer { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
     }

@@ -1,6 +1,7 @@
 //! Shared fixed-step report contract for the Editor and Player sub-emitter probes.
 
 mod actions;
+pub mod trails;
 
 pub use actions::{ActionReceipt, ReplayActions};
 use crate::particle_collision_evidence;
@@ -15,12 +16,16 @@ pub const STEP_BUDGET: &str = "--particle-2d-subemitter-step-budget";
 pub const SESSION_CAPACITY: &str = "--particle-2d-session-capacity";
 pub const COLLISION_QUERY_BUDGET: &str = "--particle-2d-collision-query-budget";
 pub const ACTIONS: &str = "--particle-2d-subemitter-actions";
+pub const TRAIL_EVIDENCE: &str = "--particle-2d-trail-evidence";
+pub const TRAIL_BUDGET: &str = "--particle-2d-trail-point-budget";
 
 #[derive(Clone, Copy, Debug, Default, Serialize)]
 pub struct Budgets {
     subemitter_step: Option<u32>,
     session_capacity: Option<u32>,
     collision_queries: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trail_points: Option<u32>,
 }
 
 impl Budgets {
@@ -31,6 +36,8 @@ impl Budgets {
             STEP_BUDGET => &mut self.subemitter_step,
             SESSION_CAPACITY => &mut self.session_capacity,
             COLLISION_QUERY_BUDGET => &mut self.collision_queries,
+            TRAIL_BUDGET if value as usize <= me_vfx::MAX_PARTICLE_TRAIL_POINTS_PER_SESSION_2D => &mut self.trail_points,
+            TRAIL_BUDGET => return Err(format!("{flag} exceeds the production trail point capacity")),
             _ => return Err(format!("unknown particle budget {flag}")),
         };
         if slot.is_some() { return Err(format!("duplicate {flag}")); }
@@ -38,7 +45,7 @@ impl Budgets {
         Ok(())
     }
 
-    pub fn is_default(self) -> bool { self.subemitter_step.is_none() && self.session_capacity.is_none() && self.collision_queries.is_none() }
+    pub fn is_default(self) -> bool { self.subemitter_step.is_none() && self.session_capacity.is_none() && self.collision_queries.is_none() && self.trail_points.is_none() }
 }
 
 #[derive(Serialize)]
@@ -55,6 +62,8 @@ struct Frame {
     subemitters: Step,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     actions: Vec<ActionReceipt>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    trails: Option<trails::Frame>,
 }
 
 #[derive(Serialize)]
@@ -120,6 +129,7 @@ impl Report {
         if let Some(limit) = budgets.subemitter_step { sim.set_max_sub_emitter_births_per_step(limit); }
         if let Some(limit) = budgets.session_capacity { sim.set_max_particles_per_session(limit as usize); }
         if let Some(limit) = budgets.collision_queries { sim.set_max_collision_queries_per_step(limit); }
+        if let Some(limit) = budgets.trail_points { sim.set_max_trail_points_per_session(limit as usize); }
         sim.capture_sub_emitter_trace(true);
         sim.capture_collision_trace(true);
         Ok(Self { fixed_dt: sim.fixed_dt(), budgets, frames: Vec::new() })
@@ -145,7 +155,7 @@ impl Report {
             return Err(format!("sub-emitter counts and trace disagree at F{frame}"));
         }
         let collision = particle_collision_evidence::sample(world, frame).ok_or("missing ParticleRuntime2D")?;
-        self.frames.push(Frame { collision, actions: Vec::new(), subemitters: Step {
+        self.frames.push(Frame { collision, actions: Vec::new(), trails: None, subemitters: Step {
             requested: stats.requested, born: stats.born, dropped, rejected, alive: stats.alive, drops, rejections, requests, births, warnings,
         } });
         Ok(())
@@ -153,9 +163,15 @@ impl Report {
 
     /// Sample first, then apply and record any actions at this fixed-step boundary.
     pub fn sample_with_actions(&mut self, world: &mut World, frame: u64, actions: Option<&mut ReplayActions>) -> Result<(), String> {
+        self.sample_with_trails(world, frame, actions, None)
+    }
+
+    pub fn sample_with_trails(&mut self, world: &mut World, frame: u64, actions: Option<&mut ReplayActions>, trails: Option<trails::Frame>) -> Result<(), String> {
         self.sample(world, frame)?;
+        let sample = self.frames.last_mut().unwrap();
+        sample.trails = trails;
         if let Some(actions) = actions {
-            self.frames.last_mut().unwrap().actions = actions.after_sample(world, frame)?;
+            sample.actions = actions.after_sample(world, frame)?;
         }
         Ok(())
     }

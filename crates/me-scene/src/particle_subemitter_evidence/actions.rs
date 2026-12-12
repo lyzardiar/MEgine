@@ -1,12 +1,12 @@
 use crate::{SceneOp, TransactionBatch, TransactionLog, scene_record_id};
-use me_ecs::{Entity, SceneRecordId, World};
+use me_ecs::{Entity, LocalTransform, SceneRecordId, World};
 use me_vfx::{ParticleRuntime2D, ParticleSystem2D};
 use serde::{Deserialize, Serialize};
 use std::{collections::{BTreeMap, VecDeque}, fs, path::Path};
 
 #[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-enum Action { DeleteEntity, RestoreEntity, StopEmitter, DisableEmitter }
+enum Action { DeleteEntity, RestoreEntity, StopEmitter, DisableEmitter, DisableTrails, MoveX }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -14,6 +14,7 @@ struct Checkpoint {
     after_frame: u64,
     action: Action,
     id: u64,
+    x: Option<f32>,
 }
 
 #[derive(Serialize)]
@@ -23,6 +24,8 @@ pub struct ActionReceipt {
     id: u64,
     record_id_before: Option<u64>,
     record_id_after: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    x: Option<f32>,
 }
 
 /// Fixed-step actions shared by the Player and Editor probes.
@@ -38,6 +41,9 @@ impl ReplayActions {
         let mut checkpoints: Vec<Checkpoint> = serde_json::from_reader(file).map_err(|error| context(&error))?;
         if let Some(checkpoint) = checkpoints.iter().find(|checkpoint| checkpoint.after_frame > final_frame) {
             return Err(format!("sub-emitter action after F{} exceeds final frame F{final_frame}", checkpoint.after_frame));
+        }
+        if checkpoints.iter().any(|row| matches!(row.action, Action::MoveX) != row.x.is_some() || row.x.is_some_and(|x| !x.is_finite())) {
+            return Err("move_x requires a finite x and other replay actions do not accept x".into());
         }
         checkpoints.sort_by_key(|checkpoint| checkpoint.after_frame);
         Ok(Self { pending: checkpoints.into(), deleted: BTreeMap::new() })
@@ -56,7 +62,7 @@ impl ReplayActions {
     }
 
     fn apply(&mut self, world: &mut World) -> Result<ActionReceipt, String> {
-        let &Checkpoint { after_frame, action, id } = self.pending.front().unwrap();
+        let &Checkpoint { after_frame, action, id, x } = self.pending.front().unwrap();
         let before = find_record(world, id)?;
         match action {
             Action::RestoreEntity => {
@@ -85,6 +91,12 @@ impl ReplayActions {
                     Action::DisableEmitter => {
                         world.get_mut::<ParticleSystem2D>(entity).ok_or_else(|| format!("record {id} has no ParticleSystem2D"))?.enabled = false;
                     }
+                    Action::DisableTrails => {
+                        world.get_mut::<ParticleSystem2D>(entity).ok_or_else(|| format!("record {id} has no ParticleSystem2D"))?.trails = None;
+                    }
+                    Action::MoveX => {
+                        world.get_mut::<LocalTransform>(entity).ok_or_else(|| format!("record {id} has no LocalTransform"))?.translation[0] = x.unwrap();
+                    }
                     Action::RestoreEntity => unreachable!(),
                 }
             }
@@ -94,7 +106,7 @@ impl ReplayActions {
             return Err(format!("unexpected presence of scene record {id} after action"));
         }
         Ok(ActionReceipt { after_frame, action, id,
-            record_id_before: before.map(|_| id), record_id_after: after.map(|_| id) })
+            record_id_before: before.map(|_| id), record_id_after: after.map(|_| id), x })
     }
 }
 

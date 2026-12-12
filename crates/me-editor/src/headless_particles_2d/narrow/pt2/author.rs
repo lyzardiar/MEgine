@@ -130,8 +130,15 @@ impl Probe {
         require(self.pt2_trails()?.is_none() && self.editor.history() == (3, 0) && self.editor.state.particle_preview.playback() == Playback::Ready
             && self.editor.state.particle_preview.trail_stats().is_none() && self.pt2_segments()? == 0, "disable did not clear the completed Scene snapshot")?;
         for _ in 0..3 { self.pt2_click(STEP)?; }
-        require(self.pt2_segments()? == 0 && particle_preview::scene_quads(&self.editor.state, &self.editor.app, 0).is_some_and(|draw| draw.quads.len() == 1),
+        let closed_f3 = self.pt2_snapshot()?;
+        require(closed_f3["retained"] == 0 && closed_f3["quads"] == 1 && closed_f3["segments"] == 0,
             "disabled replay did not preserve the quad or submitted a ribbon")?;
+        self.pt2_click("PlayButton")?;
+        self.pt2_click("StepButton")?;
+        self.pt2_click("PlayButton")?;
+        self.pt2_sync(Instant::now());
+        require(self.editor.state.particle_preview.playback() == Playback::Paused && self.pt2_snapshot()? == closed_f3
+            && !self.editor.app.world.contains_resource::<ParticleRuntime2D>(), "Stop did not restore the closed preview at F3")?;
         self.key_with_modifiers(KeyCode::KeyZ, ModifiersState::CONTROL, None);
         self.pt2_sync(Instant::now());
         require(self.pt2_trails()? == custom && self.editor.history() == (2, 1)
@@ -147,7 +154,7 @@ impl Probe {
         require(self.pt2_trails()? == Some(ParticleTrails2D::default()) && self.editor.history() == (1, 0),
             "re-enabling from saved None did not create defaults with one transaction")?;
         Ok(json!({ "inspector": bounds(body), "hits": hits, "tab": tab, "error_lines": errors, "overflow_x": overflow,
-            "enabled_f3": f3, "undo": [2, 1], "archive": [archive, disabled] }))
+            "enabled_f3": f3, "closed_f3_after_stop": closed_f3, "undo": [2, 1], "archive": [archive, disabled] }))
     }
 
     fn pt2_archive(&mut self, width: f32, name: &str, expected: Option<&ParticleTrails2D>) -> Result<Value> {
