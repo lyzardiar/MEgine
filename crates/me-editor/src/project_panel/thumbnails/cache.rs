@@ -7,7 +7,7 @@ use image::RgbaImage;
 use std::{
     collections::{HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, Weak, mpsc::{self, Receiver, SyncSender}},
+    sync::{Arc, Mutex, Weak, atomic::{AtomicBool, Ordering}, mpsc::{self, Receiver, SyncSender}},
     time::{Duration, Instant},
 };
 
@@ -51,6 +51,14 @@ struct ClipFrames {
     drawn: Option<(usize, [u8; 4])>,
 }
 
+// Only the UI owns the ticket. A decoder can borrow its flag without extending
+// the request lifetime: revocation interrupts a reader already inside a file.
+struct Ticket(Arc<AtomicBool>);
+
+impl Drop for Ticket {
+    fn drop(&mut self) { self.0.store(true, Ordering::Relaxed); }
+}
+
 struct Job {
     clip: Option<ClipFrames>,
     preview_paths: Option<Arc<PreviewPaths>>,
@@ -64,7 +72,7 @@ struct Job {
     project_root: Option<Arc<PathBuf>>,
     dependencies: Option<Arc<Dependencies>>,
     // Scrolling or refreshing cancels queued work, including jobs for a reused path.
-    ticket: Weak<()>,
+    ticket: Weak<AtomicBool>,
 }
 
 #[cfg(test)]
@@ -177,7 +185,7 @@ pub(super) struct Cache {
     worker: Option<Worker>,
     // Keep cancelled paths until the worker acknowledges completion. Until
     // then a new viewport must not start a second decode of the same source.
-    pending: HashMap<PathBuf, (u64, Option<Arc<()>>)>,
+    pending: HashMap<PathBuf, (u64, Option<Ticket>)>,
     revision: u64,
     edge: u32,
     frame: u64,
@@ -279,7 +287,8 @@ impl Cache {
     }
 
     fn arrived(&mut self, reply: Reply) {
-        let live = reply.job.ticket.strong_count() > 0;
+        // A decoder may still hold the flag when its UI ticket has been revoked.
+        let live = reply.job.ticket.upgrade().is_some_and(|flag| !flag.load(Ordering::Relaxed));
         self.pending.remove(&reply.job.path);
         if live {
             self.accept(reply, false);
@@ -348,8 +357,8 @@ impl Cache {
             jobs[idx].parts.push(Part { crop: key.crop, previous: previous.map(|(stamp, _, _)| stamp), pixels: None });
         }
         for mut job in jobs {
-            let ticket = Arc::new(());
-            job.ticket = Arc::downgrade(&ticket);
+            let ticket = Ticket(Arc::new(AtomicBool::new(false)));
+            job.ticket = Arc::downgrade(&ticket.0);
             if capture {
                 // A one-shot export has no subsequent redraw to pick up a completed job.
                 if let Some((_, pending)) = self.pending.get_mut(&job.path) { pending.take(); }

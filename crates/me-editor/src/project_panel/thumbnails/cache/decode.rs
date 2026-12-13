@@ -132,8 +132,10 @@ pub(super) fn fill(job: &mut Job, stamp: Stamp, recent: Option<&Recent>) {
         return;
     }
     if !super::super::supports_image(&job.path) {
-        if let Some(item) = job.parts.iter_mut().find(|part| part.crop.is_none()) {
-            item.pixels = super::super::super::asset_previews::decode(&job.path, job.edge);
+        if let Some(item) = job.parts.iter_mut().find(|part| part.crop.is_none())
+            && let Some(cancelled) = job.ticket.upgrade()
+        {
+            item.pixels = super::super::super::asset_previews::decode(&job.path, job.edge, &cancelled);
         }
         return;
     }

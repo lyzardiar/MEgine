@@ -2,6 +2,7 @@
 
 use image::{Rgba, RgbaImage};
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 // Limit both container scans and decompression. A tiny Vorbis file can encode long
 // stretches of silence. Leave over-budget clips on the normal audio icon.
@@ -13,7 +14,7 @@ pub(super) fn supports(path: &Path) -> bool {
     crate::state::audio::is_audio(path)
 }
 
-pub(super) fn decode(path: &Path, max_edge: u32) -> Option<RgbaImage> {
+pub(super) fn decode(path: &Path, max_edge: u32, cancelled: &AtomicBool) -> Option<RgbaImage> {
     if max_edge == 0 || !supports(path) {
         return None;
     }
@@ -21,16 +22,18 @@ pub(super) fn decode(path: &Path, max_edge: u32) -> Option<RgbaImage> {
     let margin = edge / 16;
     let width = edge - 2 * margin;
     let mut waveform = None;
-    me_asset::cooker::audio::visit_audio_samples(
+    me_asset::cooker::audio::visit_audio_samples_cancellable(
         path,
         MAX_BYTES,
         MAX_FRAMES,
+        cancelled,
         |channels, frames, samples| {
             let plot = waveform.get_or_insert_with(|| Waveform::new(width, channels, frames));
             plot.push(samples);
         },
     )
     .ok()?;
+    if cancelled.load(Ordering::Relaxed) { return None; }
     Some(waveform?.draw(edge, margin))
 }
 
@@ -182,10 +185,11 @@ mod tests {
         assert!(!supports(Path::new("voice.mp3")));
         for name in ["dc_right_pos040.wav", "bgm_pad_48k.ogg"] {
             let path = clips.join(name);
-            let image = decode(&path, 64).unwrap();
+            let image = decode(&path, 64, &AtomicBool::new(false)).unwrap();
             assert_eq!(image.dimensions(), (64, 64));
             assert!(image.pixels().any(|pixel| pixel[3] > 0));
-            assert!(decode(&path, 0).is_none());
+            assert!(decode(&path, 0, &AtomicBool::new(false)).is_none());
+            assert!(decode(&path, 64, &AtomicBool::new(true)).is_none());
             for (bytes, frames) in [(8, MAX_FRAMES), (MAX_BYTES, 1)] {
                 let result = me_asset::cooker::audio::visit_audio_samples(
                     &path,

@@ -511,6 +511,42 @@ fn dense_grid_cold_tiles_and_oldest_rechecks_progress_even_when_every_frame_is_o
 }
 
 #[test]
+fn project_audio_scrolling_revokes_active_packet_and_reopening_rebuilds_waveform() {
+    let (jobs, queue) = mpsc::sync_channel(IN_FLIGHT);
+    let (_done, replies) = mpsc::sync_channel(IN_FLIGHT);
+    let mut cache = Cache { worker: Some(Worker { jobs, replies }), ..Default::default() };
+    let source = image_key(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/audio-mixer-snapshots/clips/bgm_pad_48k.ogg"));
+    cache.begin(1, 96);
+    cache.request_many(std::iter::once(&source), false);
+    cache.trim();
+    let job = queue.try_recv().unwrap();
+    let flag = job.ticket.upgrade().unwrap();
+    let mut packets = 0;
+    let result = me_asset::cooker::audio::visit_audio_samples_cancellable(
+        &source.path, 32 << 20, 8 << 20, &flag, |_, _, _| {
+            packets += 1;
+            // Scroll away during the first decoded packet, not before dispatch.
+            cache.begin(1, 96);
+            cache.trim();
+        });
+    assert!(result.unwrap_err().to_string().contains("cancelled"));
+    assert_eq!(packets, 1);
+    assert!(flag.load(Ordering::Relaxed));
+    let stale = job.run(None);
+    assert!(stale.job.parts[0].pixels.is_none());
+    cache.arrived(stale);
+    assert!(cache.entries.is_empty() && cache.pending.is_empty());
+
+    cache.begin(1, 96);
+    cache.request_many(std::iter::once(&source), false);
+    cache.arrived(queue.try_recv().unwrap().run(None));
+    cache.request_many(std::iter::once(&source), false);
+    let image = cache.visible(&source).unwrap().pixels.as_ref().unwrap();
+    assert_eq!(image.dimensions(), (96, 96));
+    assert!(image.pixels().any(|pixel| pixel[3] != 0));
+}
+
+#[test]
 fn dense_grid_visible_upload_budget_is_available_after_a_prefetch_reversal() {
     let (jobs, queue) = mpsc::sync_channel(IN_FLIGHT);
     let (_done, replies) = mpsc::sync_channel(IN_FLIGHT);

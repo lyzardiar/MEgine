@@ -1,10 +1,10 @@
 use super::*;
 use crate::project_panel::thumbnails::cache::Part;
 use image::Rgba;
-use std::{sync::mpsc, thread};
+use std::{sync::{atomic::AtomicBool, mpsc}, thread};
 
-fn job(path: &str) -> (Arc<()>, Job) {
-    let ticket = Arc::new(());
+fn job(path: &str) -> (Arc<AtomicBool>, Job) {
+    let ticket = Arc::new(AtomicBool::new(false));
     let job = Job {
         clip: None,
         path: PathBuf::from(path),

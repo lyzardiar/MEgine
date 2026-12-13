@@ -115,7 +115,7 @@ mod tests {
             let path = dir.join(target);
             fs::copy(source, &path).unwrap();
             assert!(asset_previews::supports(&path));
-            let image = asset_previews::decode(&path, 80).unwrap();
+            let image = asset_previews::decode(&path, 80, &std::sync::atomic::AtomicBool::new(false)).unwrap();
             assert_eq!(image.dimensions(), (80, 80));
             assert!(image.pixels().any(|pixel| pixel[0] > 200));
             assert!(image.pixels().any(|pixel| pixel[0] < 60));
