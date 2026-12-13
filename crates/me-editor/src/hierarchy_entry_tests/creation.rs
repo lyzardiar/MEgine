@@ -200,3 +200,46 @@ fn game_object_entry_read_only_creation_commands_are_disabled_during_play() {
     assert!(has(&submenu, "CreateCamera2DBtn"));
     assert_eq!(editor.history(), 0);
 }
+
+#[test]
+fn hierarchy_play_creation_menus_disable_directional_light_and_timeline_director() {
+    let mut editor = Editor::new();
+    editor.node("Menu owner", None, 0);
+    editor.state.enter_play_mode(&mut editor.app);
+    editor.key(KeyCode::Digit4, Mods::CONTROL);
+    let owner = editor.named("Menu owner").unwrap();
+    let history = editor.history();
+    let entities = editor.app.world.entities().len();
+
+    for (branch, id, label) in [
+        ("light", "CreateDirLightBtn", "Directional Light"),
+        ("anim", "CreateTimelineDirectorBtn", "Timeline Director"),
+    ] {
+        let menu = editor.hierarchy(owner);
+        let submenu = editor.branch(&menu, branch);
+        assert!(has_text(&submenu, label));
+        assert!(has_text(&submenu, "Read-only while playing"));
+        assert!(!has(&submenu, id));
+        assert!(crate::control_actions::handle_unity_command(id, &mut editor.state, &mut editor.app, None));
+    }
+    let menu = editor.top(OpenMenu::Create, "Hier_Create");
+    let submenu = editor.branch(&menu, "create-light");
+    assert!(!has(&submenu, "CreateDirLightBtn"));
+    assert!(has(&submenu, "CreateLightBtn") && has(&submenu, "CreateSpotLightBtn"));
+    assert_eq!(editor.app.world.entities().len(), entities);
+    assert_eq!(editor.history(), history);
+
+    editor.state.close_menus();
+    editor.state.exit_play_mode(&mut editor.app);
+    editor.key(KeyCode::Digit4, Mods::CONTROL);
+    let owner = editor.named("Menu owner").unwrap();
+    let menu = editor.hierarchy(owner);
+    let submenu = editor.branch(&menu, "anim");
+    editor.click(&submenu, "CreateTimelineDirectorBtn", MouseButton::Left);
+    assert!(editor.app.world.get::<me_anim::TimelinePlayer>(editor.selected()).is_some());
+    editor.undo();
+    let menu = editor.top(OpenMenu::Create, "Hier_Create");
+    let submenu = editor.branch(&menu, "create-light");
+    editor.click(&submenu, "CreateDirLightBtn", MouseButton::Left);
+    assert!(editor.app.world.get::<DirectionalLight>(editor.selected()).is_some());
+}

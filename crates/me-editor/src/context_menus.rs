@@ -30,9 +30,9 @@ pub fn create_3d_object_entries(playing: bool) -> Vec<MenuEntry> {
     entries
 }
 
-pub fn create_light_entries() -> Vec<MenuEntry> {
+pub fn create_light_entries(playing: bool) -> Vec<MenuEntry> {
     vec![
-        item("CreateDirLightBtn", Some(ic::SUN), "Directional Light", ""),
+        item_ex("CreateDirLightBtn", Some(ic::SUN), "Directional Light", if playing { "Read-only while playing" } else { "" }, !playing, false),
         item("CreateLightBtn", Some(ic::LIGHTBULB), "Point Light", ""),
         item("CreateSpotLightBtn", Some(ic::SPARKLES), "Spot Light", ""),
         MenuEntry::Separator,
@@ -127,9 +127,11 @@ pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuE
         submenu("3d-object", Some(ic::HEXAGON), "3D Object", create_3d_object_entries(state.is_playing)),
         crate::canvas_menus::sprite_menu(state.is_playing),
         crate::canvas_menus::ui_menu(state.is_playing),
-        submenu("light", Some(ic::SUN), "Light", create_light_entries()),
+        submenu("light", Some(ic::SUN), "Light", create_light_entries(state.is_playing)),
         submenu("audio", Some(ic::MUSIC), "Audio", create_audio_entries(!state.is_playing)),
-        submenu("anim", Some(ic::ACTIVITY), "Animation", vec![item("CreateTimelineDirectorBtn", Some(ic::HISTORY), "Timeline Director", "")]),
+        submenu("anim", Some(ic::ACTIVITY), "Animation", vec![
+            item_ex("CreateTimelineDirectorBtn", Some(ic::HISTORY), "Timeline Director", if state.is_playing { "Read-only while playing" } else { "" }, !state.is_playing, false),
+        ]),
         crate::canvas_menus::camera_menu(state.is_playing),
         MenuEntry::Separator,
         item_ex("SavePrefabBtn", Some(ic::PACKAGE), "Save As Prefab...", "", has_sel && !state.is_playing && !child_locked, false),
