@@ -288,9 +288,28 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, field: &str) 
     true
 }
 
+// A clip row may outlive both the Project index and the controller state it described.
+// The history revision changes across controller reloads as well as Undo/Redo.
+pub(crate) fn clip_stamp(state: &EditorState) -> Option<String> {
+    let owner = state.inspected_entity()?.to_bits();
+    let index = selected(state)?;
+    let active = state.animator2d.active.as_ref()?;
+    let doc = state.animator2d.docs.get(&active.guid)?;
+    doc.value.states.get(index)?;
+    Some(format!("{}-{owner}-{}-{index}", state.asset_index_revision, doc.revision()))
+}
+
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
     if !id.starts_with("AnimBt") && !id.starts_with("Input_AnimBt") || id.starts_with("Input_AnimSSM") { return false; }
     if state.is_playing || state.animator2d.active.is_none() { return true; }
+    let id = if id.starts_with("AnimBtSetClip_") || id.starts_with("AnimBtDirSetClip_") || id.starts_with("AnimBtDirSetCenter_") {
+        let Some((choice, stamp)) = id.split_once('@') else { return true; };
+        if clip_stamp(state).as_deref() != Some(stamp) {
+            state.status_message = "Animation or asset list changed. Reopen the clip picker.".into();
+            return true;
+        }
+        choice
+    } else { id };
     if state.numeric_field.as_deref() == Some(id) && directional::coordinate(id).is_some() { return true; }
     if let Some(previous) = state.numeric_field.clone().filter(|field| directional::coordinate(field).is_some()) && previous != id {
         if directional::coordinate(&previous).map(|(row, _)| row) == directional::coordinate(id).map(|(row, _)| row) {
@@ -359,7 +378,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
                 "Delete" => edit_parameter(state, app, id, |params| { if index < params.len() { params.remove(index); } }),
                 _ => if let Some((kind, row)) = indexed(kind, "Set") {
                     if kind == "Clip" {
-                        let clip = state.asset_index.get(index).and_then(|asset| tl::clip_reference(state, &asset.path));
+                        let clip = directional::clip_at(state, index);
                         let field = format!("AnimBtClip_{row}");
                         if let Some(clip) = clip {
                             edit_tree(state, app, &field, |tree| { tree.children.get_mut(row)?.clip = clip; Some(()) });
@@ -403,8 +422,9 @@ pub(crate) fn picker(state: &EditorState, app: &App, anchor: &str) -> Option<Vec
     let (kind, row) = indexed(anchor, "AnimBt")?;
     match kind {
         "Clip" => {
+            let stamp = clip_stamp(state)?;
             let mut entries: Vec<_> = state.asset_index.iter().enumerate().filter(|(_, asset)| !asset.is_dir && tl::is_clip(&asset.path))
-                .map(|(index, asset)| item(format!("AnimBtSetClip_{row}_{index}"), None, &asset.name, "")).collect();
+                .map(|(index, asset)| item(format!("AnimBtSetClip_{row}_{index}@{stamp}"), None, &asset.name, "")).collect();
             if entries.is_empty() { entries.push(item_ex("AnimBtNoClips", None, "No 2D clips", "", false, false)); }
             Some(tl::paginate_by(state, entries, state.animator2d.blend.picker_page_size.get().max(1)))
         }

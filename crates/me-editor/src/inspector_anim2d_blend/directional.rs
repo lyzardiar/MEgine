@@ -159,8 +159,8 @@ pub(super) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
     true
 }
 
-fn clip_at(state: &EditorState, index: usize) -> Option<ClipRef> {
-    state.asset_index.get(index).filter(|asset| !asset.is_dir && asset.path.is_file())
+pub(super) fn clip_at(state: &EditorState, index: usize) -> Option<ClipRef> {
+    state.asset_index.get(index).filter(|asset| !asset.is_dir && tl::is_clip(&asset.path) && asset.path.is_file())
         .and_then(|asset| tl::clip_reference(state, &asset.path))
 }
 
@@ -177,8 +177,9 @@ pub(super) fn picker(state: &EditorState, app: &App, anchor: &str) -> Option<Vec
         let prefix = if anchor == "AnimBtDirCenter" { "AnimBtDirSetCenter".into() }
             else if let Some(("Clip", row)) = indexed(anchor, "AnimBtDir") && row < tree.directions.len() { format!("AnimBtDirSetClip_{row}") }
             else { return None };
+        let stamp = super::clip_stamp(state)?;
         state.asset_index.iter().enumerate().filter(|(_, asset)| !asset.is_dir && tl::is_clip(&asset.path))
-            .map(|(index, asset)| item(format!("{prefix}_{index}"), None, &asset.name, "")).collect()
+            .map(|(index, asset)| item(format!("{prefix}_{index}@{stamp}"), None, &asset.name, "")).collect()
     };
     if entries.is_empty() { entries.push(item_ex("AnimBtDirNone", None, "No matching assets or parameters", "", false, false)); }
     Some(tl::paginate_by(state, entries, state.animator2d.blend.picker_page_size.get().max(1)))

@@ -94,7 +94,8 @@ pub(super) fn run_directional(project: &Path, output: &Path) -> Result<(), Strin
         command("AnimBtDirClear", &mut state, &mut app)?;
         if directional_tree(&state, &app)?.center.is_some() { return Err("Center was not cleared".into()); }
         capture.frame("center-cleared", &state, &mut app)?;
-        command(&format!("AnimBtDirSetCenter_{center}"), &mut state, &mut app)?;
+        let stamp = doc::blend::clip_stamp(&state).ok_or("missing directional clip target")?;
+        command(&format!("AnimBtDirSetCenter_{center}@{stamp}"), &mut state, &mut app)?;
         if directional_tree(&state, &app)?.center.is_none() { return Err("Center was not restored".into()); }
         command(&format!("AnimBtDirSetAxis_0_{y}"), &mut state, &mut app)?;
         let axes = directional_tree(&state, &app)?;
@@ -104,7 +105,10 @@ pub(super) fn run_directional(project: &Path, output: &Path) -> Result<(), Strin
         let previous = directional_tree(&state, &app)?.clone();
         command("AnimBtEnable", &mut state, &mut app)?;
         command(&format!("AnimBtBind_{x}"), &mut state, &mut app)?;
-        for row in 0..2 { command(&format!("AnimBtSetClip_{row}_{center}"), &mut state, &mut app)?; }
+        for row in 0..2 {
+            let stamp = doc::blend::clip_stamp(&state).ok_or("missing linear clip target")?;
+            command(&format!("AnimBtSetClip_{row}_{center}@{stamp}"), &mut state, &mut app)?;
+        }
         command("AnimBtApply", &mut state, &mut app)?;
         let node = doc::controller(&state, &app).and_then(|graph| graph.states.first()).ok_or("missing Move state")?;
         if node.blend_tree_1d.is_none() || node.blend_tree_2d_directional.is_some() { return Err("mode change did not replace the tree".into()); }

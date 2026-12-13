@@ -57,7 +57,7 @@ impl Fixture {
         let anchor = self.state.canvas_picker.as_deref().unwrap();
         assert!(picker(&self.state, &self.app, anchor).is_some());
         self.state.close_menus();
-        self.click(&format!("AnimBtSetClip_{row}_{index}"));
+        self.click(&format!("AnimBtSetClip_{row}_{index}@{}", clip_stamp(&self.state).unwrap()));
     }
     fn key(&mut self, code: KeyCode) {
         for pressed in [true, false] {
@@ -318,7 +318,8 @@ fn choose_animation_blend_row(fx: &mut Fixture, anchor: &str, id: &str) {
 
 fn directional_clip_choice(fx: &mut Fixture, anchor: &str, target: &str, name: &str) {
     let index = fx.state.asset_index.iter().position(|asset| asset.name == name).unwrap();
-    choose_animation_blend_row(fx, anchor, &format!("{target}_{index}"));
+    let stamp = clip_stamp(&fx.state).unwrap();
+    choose_animation_blend_row(fx, anchor, &format!("{target}_{index}@{stamp}"));
 }
 
 #[test]
@@ -386,13 +387,14 @@ fn animator_directional_menu_replaces_a_linear_tree_and_keeps_axes_center_and_ro
     assert_eq!(fs::read(&sidecar_path).unwrap(), previous_meta);
 
     let stale_center = fx.state.asset_index.iter().position(|asset| asset.name == "Once.anim2d.ron").unwrap();
+    let stamp = clip_stamp(&fx.state).unwrap();
     fx.click("AnimLayerAdd");
     fx.click("AnimAddStateBtn");
     assert!(fx.state.animator2d.layer.override_selected);
     assert_eq!(fx.state.tools.anim_selected, AnimatorSelection::State(0));
     assert!(picker(&fx.state, &fx.app, "AnimBtDirCenter").is_none());
     let override_history = doc::controller_history_lengths(&fx.state);
-    fx.click(&format!("AnimBtDirSetCenter_{stale_center}"));
+    fx.click(&format!("AnimBtDirSetCenter_{stale_center}@{stamp}"));
     assert_eq!(fx.node().blend_tree_2d_directional.as_ref(), Some(&authored));
     assert_eq!(doc::controller_history_lengths(&fx.state), override_history);
 }
@@ -469,7 +471,7 @@ fn animator_blend_commands_reject_invalid_axis_clip_row_parameter_and_state() {
     assert!(picker(&fx.state, &fx.app, "AnimBtDirClip_99").is_none());
     let clip = fx.state.asset_index.iter().position(|asset| asset.name == "Once.anim2d.ron").unwrap();
     for command in ["AnimBtDirAxis_2".into(), "AnimBtDirSetAxis_2_2".into(), "AnimBtDirSetAxis_1_3".into(),
-        "AnimBtDirClip_99".into(), format!("AnimBtDirSetClip_99_{clip}"), "AnimBtDirSetCenter_9999".into()] {
+        "AnimBtDirClip_99".into(), format!("AnimBtDirSetClip_99_{clip}@{}", clip_stamp(&fx.state).unwrap()), "AnimBtDirSetCenter_9999".into()] {
         fx.click(&command);
         assert_eq!(fx.state.open_menu, OpenMenu::None);
         assert_eq!(fx.state.animator2d.blend.directional.draft.as_ref(), Some(&draft));
@@ -492,4 +494,39 @@ fn animator_blend_commands_reject_invalid_axis_clip_row_parameter_and_state() {
     assert!(fx.state.animator2d.blend.draft.is_none());
     assert_eq!(doc::controller_history_lengths(&fx.state), history);
     assert_eq!(fs::read(&fx.graph).unwrap(), bytes);
+}
+
+#[test]
+fn blend_clip_rows_expire_when_files_shift_or_the_controller_changes() {
+    use crate::menu_engine::MenuEntry;
+    let mut fx = Fixture::new();
+    fx.enable();
+    let history = doc::controller_history_lengths(&fx.state);
+    let before = fx.tree().unwrap().clone();
+    let name = "Once.anim2d.ron";
+    let index = fx.state.asset_index.iter().position(|asset| asset.name == name).unwrap();
+    let path = fx.state.asset_index[index].path.clone();
+    fx.click("AnimBtClip_1");
+    size_picker(&fx.state, 540.0);
+    let stale = picker(&fx.state, &fx.app, "AnimBtClip_1").unwrap().into_iter().find_map(|row| match row {
+        MenuEntry::Item { id, enabled: true, .. } if id.starts_with(&format!("AnimBtSetClip_1_{index}@")) => Some(id),
+        _ => None,
+    }).unwrap();
+    fx.state.close_menus();
+    fs::copy(&path, path.with_file_name("Aardvark.anim2d.ron")).unwrap();
+    fx.state.refresh_assets();
+    assert_eq!(fx.state.asset_index[index].name, "Loop.anim2d.ron");
+    fx.click(&stale);
+    assert_eq!(fx.tree(), Some(&before));
+    assert_eq!(doc::controller_history_lengths(&fx.state), history);
+
+    // The same row still resolves after a controller edit, but is no longer authorized.
+    let old = format!("AnimBtSetClip_1_{index}@{}", clip_stamp(&fx.state).unwrap());
+    fx.clip(1, name);
+    let changed = fx.tree().unwrap().clone();
+    assert!(changed.children[1].clip.path.ends_with(name));
+    let edited = doc::controller_history_lengths(&fx.state);
+    fx.click(&old);
+    assert_eq!(fx.tree(), Some(&changed));
+    assert_eq!(doc::controller_history_lengths(&fx.state), edited);
 }
