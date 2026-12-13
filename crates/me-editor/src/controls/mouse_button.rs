@@ -882,6 +882,13 @@ impl EditorInputController {
             return;
         }
         if crate::nav_actions::begin_scrub(state, app, &name, self.cursor_px[0]) || matches!(name.as_str(), "NavAddSurfaceBtn" | "NavAddAgentBtn" | "NavAddLinkBtn") && crate::nav_actions::command(&name, state, app, renderer.as_deref()) { return; } else if crate::inspector_components::physics_3d::is_attachment(&name) && crate::inspector_components::physics_3d::command(&name, state, app) { state.close_menus(); return; }
+        if name == crate::project_panel::favorites::ADD_SELECTED {
+            if crate::project_panel::favorites::pointer_context_current(tree, state) {
+                handle_unity_command(&name, state, app, renderer.as_deref_mut());
+                state.close_menus();
+            }
+            return;
+        }
         let keep_audio_menu = crate::state::audio::input::is_popup(state.open_menu) && name.starts_with("Audio");
         let keep_canvas_warning = state.open_menu == OpenMenu::GameCanvasWarnings
             && crate::viewport_tabs::canvas_warnings::routes_in_menu(&name);

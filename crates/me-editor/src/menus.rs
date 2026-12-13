@@ -545,6 +545,7 @@ pub fn attach_active_popover(
     menu_popover(tree, state, root, [r.x, r.y, r.width, r.height], [win_w, win_h], entries, search_focus.as_deref());
     crate::inspector_actions::components::mark_popup(tree, root, state);
     if let Some(marker) = hierarchy_marker(state)
+        .or_else(|| crate::project_panel::favorites::context_marker(state))
         .or_else(|| crate::component_search::popup_marker(state))
         .or_else(|| crate::inspector_raw_image::texture_picker::marker(state))
         .or_else(|| crate::inspector_particle_2d::flipbook_actions::marker(state))

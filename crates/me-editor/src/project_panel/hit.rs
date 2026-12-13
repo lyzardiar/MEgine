@@ -238,6 +238,7 @@ impl Context {
                 state.focus_panel = FocusPanel::Project;
                 state.context_pos = self.position;
                 state.open_menu = OpenMenu::ProjectContext;
+                super::favorites::prepare_context(state);
                 return;
             }
         }
@@ -312,6 +313,7 @@ impl Context {
             state.project_keyboard_cursor = None;
             state.context_pos = self.position;
             state.open_menu = OpenMenu::ProjectContext;
+            super::favorites::prepare_context(state);
         }
     }
 

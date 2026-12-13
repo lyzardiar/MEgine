@@ -4,11 +4,11 @@ use me_app::App;
 use me_project::{DirectoryFileId, cache_paths::is_reparse_or_symlink, directory_file_id, open_plain_file, pin_plain_directory};
 use me_ui::icons::lucide as ic;
 use serde::{Deserialize, Serialize};
-use std::{fs, io::{self, Read}, path::{Component, Path, PathBuf}};
+use std::{fs, io::{self, Read}, path::{Component, Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
 
 pub(crate) const BUTTON: &str = "ProjectFavoritesBtn";
 const ADD: &str = "ProjectFavoriteFolder";
-const ADD_SELECTED: &str = "ProjectFavoriteSelectedFolder";
+pub(crate) const ADD_SELECTED: &str = "ProjectFavoriteSelectedFolder";
 const SAVE_SEARCH: &str = "ProjectFavoriteSearch";
 const OPEN: &str = "Fav_User_";
 const REMOVE: &str = "ProjectFavoriteRemove_";
@@ -18,6 +18,14 @@ const FILE: &str = "ProjectFavorites.ron";
 struct Folder {
     relative: PathBuf,
     identity: DirectoryFileId,
+}
+
+#[derive(Clone, Debug)]
+struct FolderContext {
+    project: PathBuf,
+    path: PathBuf,
+    folder: Option<Folder>,
+    generation: u64,
 }
 
 impl Folder {
@@ -91,6 +99,8 @@ pub(crate) struct Bookmarks {
     pub(super) entries: Vec<Bookmark>,
     #[serde(skip)]
     load_failed: bool,
+    #[serde(skip)]
+    folder_context: Option<FolderContext>,
 }
 
 impl Bookmarks {
@@ -152,14 +162,18 @@ fn favorite_label(favorite: AssetFavorite) -> &'static str {
 
 fn save_new(state: &mut EditorState, path: &Path, search: Option<Search>) -> Result<(), Box<dyn std::error::Error>> {
     let folder = Folder::identify(&state.assets_root, path)?;
+    save_bookmark(state, folder, search).map(|_| ())
+}
+
+fn save_bookmark(state: &mut EditorState, folder: Folder, search: Option<Search>) -> Result<bool, Box<dyn std::error::Error>> {
     let mut saved = state.project_bookmarks.clone();
-    if saved.entries.iter().any(|entry| entry.folder == folder && entry.search == search) { return Ok(()); }
+    if saved.entries.iter().any(|entry| entry.folder == folder && entry.search == search) { return Ok(false); }
     let id = saved.next_id;
     saved.next_id = id.checked_add(1).ok_or_else(|| io::Error::other("Too many project favorites"))?;
     saved.entries.push(Bookmark { id, folder, search });
     saved.save(&state.project_root)?;
     state.project_bookmarks = saved;
-    Ok(())
+    Ok(true)
 }
 
 pub(crate) fn remap_folder(state: &mut EditorState, from: &Path, to: &Path) {
@@ -195,9 +209,60 @@ pub(crate) fn entries(state: &EditorState) -> Vec<MenuEntry> {
     items
 }
 
+pub(super) fn prepare_context(state: &mut EditorState) {
+    // Distinguish queued pointer input from a prior popup without changing the command ID.
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    state.project_bookmarks.folder_context = state.selected_asset.as_ref()
+        .filter(|path| !super::selection::has_foreign_target(state)
+            && path.starts_with(&state.assets_root) && path.is_dir())
+        .map(|path| FolderContext {
+            project: state.project_root.clone(),
+            path: path.clone(),
+            folder: Folder::identify(&state.assets_root, path).ok(),
+            generation: NEXT.fetch_add(1, Ordering::Relaxed),
+        });
+}
+
 pub(crate) fn context_entry(state: &EditorState) -> Option<MenuEntry> {
-    state.selected_asset.as_ref().filter(|path| path.starts_with(&state.assets_root) && path.is_dir())?;
-    Some(item_ex(ADD_SELECTED, Some(ic::STAR), "Favorite Folder", "", true, false))
+    if state.open_menu != OpenMenu::ProjectContext { return None; }
+    let available = state.project_bookmarks.folder_context.as_ref()?.folder.is_some();
+    let reason = if available { "" } else { "Folder identity unavailable" };
+    Some(item_ex(ADD_SELECTED, Some(ic::STAR), "Favorite Folder", reason, available, false))
+}
+
+pub(crate) fn context_marker(state: &EditorState) -> Option<String> {
+    if state.open_menu != OpenMenu::ProjectContext { return None; }
+    let generation = state.project_bookmarks.folder_context.as_ref()?.generation;
+    Some(format!("ProjectFavoriteContext::{generation}"))
+}
+
+pub(crate) fn pointer_context_current(tree: &me_ui::UiTree, state: &mut EditorState) -> bool {
+    if context_marker(state).is_some_and(|marker| tree.iter().any(|(_, node)| node.name == marker)) {
+        return true;
+    }
+    state.status_message = "Favorite folder selection changed. Open the Project menu again.".into();
+    false
+}
+
+fn save_selected(state: &mut EditorState) -> Result<(), Box<dyn std::error::Error>> {
+    let context = state.project_bookmarks.folder_context.as_ref().filter(|target|
+        state.open_menu == OpenMenu::ProjectContext
+        && state.project_root == target.project
+        && state.selected_asset.as_ref() == Some(&target.path)
+        && !super::selection::has_foreign_target(state)
+    );
+    let Some(folder) = context.and_then(|target| {
+        let folder = target.folder.as_ref()?;
+        (folder.resolve(&state.assets_root).as_ref() == Some(&target.path)).then(|| folder.clone())
+    }) else {
+        return Err(io::Error::other("Favorite folder unavailable or changed. Open the Project menu again.").into());
+    };
+    state.status_message = if save_bookmark(state, folder, None)? {
+        "Folder added to Project favorites."
+    } else {
+        "Folder is already in Project favorites."
+    }.into();
+    Ok(())
 }
 
 pub(crate) fn open_menu(state: &mut EditorState, app: &mut App) {
@@ -239,10 +304,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
     }
     let result = match id {
         ADD => save_new(state, &state.current_dir.clone(), None),
-        ADD_SELECTED => {
-            let Some(path) = state.selected_asset.clone() else { return true; };
-            save_new(state, &path, None)
-        }
+        ADD_SELECTED => save_selected(state),
         SAVE_SEARCH => {
             let search = Search::current(state);
             if !search.active() { return true; }
@@ -260,7 +322,10 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
             result
         }
     };
-    if let Err(error) = result { state.log("WARN", format!("Could not update Project favorites: {error}")); }
+    if let Err(error) = result {
+        if id == ADD_SELECTED { state.status_message = error.to_string(); }
+        state.log("WARN", format!("Could not update Project favorites: {error}"));
+    }
     true
 }
 
