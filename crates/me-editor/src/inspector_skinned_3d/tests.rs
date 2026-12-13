@@ -66,6 +66,8 @@ fn click(tree: &UiTree, input: &mut EditorInputController, state: &mut EditorSta
     input.handle_mouse_button(MouseButton::Left, ElementState::Released, tree, state, app, None);
 }
 
+mod scene_surface;
+
 #[test]
 fn skin3d_importer_samples_each_duplicate_clip_name_by_source_index() {
     let stage = stage();

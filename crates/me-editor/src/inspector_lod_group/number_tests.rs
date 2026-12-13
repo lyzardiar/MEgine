@@ -68,6 +68,8 @@ impl Editor {
     fn group(&self) -> &LodGroup { self.app.world.get(self.owner).unwrap() }
 }
 
+mod lod_tab;
+
 #[test]
 fn lod_number_click_switch_commits_once_then_undo_redo_uses_the_real_history() {
     let mut e = Editor::new();
