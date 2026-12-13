@@ -66,6 +66,51 @@ fn hierarchy_sidebar_short_split_drag_fold_and_partial_asset_row() {
 }
 
 #[test]
+fn hierarchy_sidebar_co_mounted_drag_drop_badges_fit_154px() {
+    let mut app = crate::build_editor_shell_app(true);
+    let mut state = EditorState::default();
+    state.show_sidebar_assets = false;
+    let parent = app.world.spawn((SceneName("DragDrop_AuthorProbe".into()),
+        UiDragSource::default(), UiDropZone::default())).id();
+    let child = app.world.spawn((SceneName("NestedDragDropAuthorProbe".into()),
+        me_ecs::ParentEntity(parent), UiDragSource::default(), UiDropZone::default())).id();
+
+    for entity in [parent, child] {
+        let bits = entity.to_bits();
+        let id = format!("EntityRow_{bits}");
+        let name_id = format!("{id}::lbl");
+        state.hovered = id.clone();
+        for locked in [false, true] {
+            if locked { state.locked_entities.insert(bits); }
+            let tree = pane(&mut app, &state, 154.0, 240.0);
+            let row = find_named_rect(&tree, &id).expect("entity row");
+            let body = find_named_rect(&tree, "HierarchyBody").expect("hierarchy body");
+            let name = find_named_rect(&tree, &name_id).expect("entity name");
+            assert_eq!(row.width, 154.0);
+            assert!(name.width >= 31.0, "{id}: {name:?}");
+            let mut left = name.x + name.width;
+            for label in ["DRAG", "DROP"] {
+                let badge_id = format!("{id}::Badge::{label}");
+                let badge = find_named_rect(&tree, &badge_id).unwrap_or_else(|| panic!("missing {badge_id}"));
+                assert!(badge.x >= left, "{badge_id}: {badge:?}");
+                assert!(badge.width >= kit::measure(label, 10.0, FontKind::Mono) + 2.0);
+                for bounds in [row, body] {
+                    assert!(bounds.contains(badge.x, badge.y)
+                        && bounds.contains(badge.x + badge.width, badge.y + badge.height),
+                        "{badge_id}: {badge:?} outside {bounds:?}");
+                }
+                center(&tree, &badge_id, &id);
+                left = badge.x + badge.width;
+            }
+            assert!(find_named_rect(&tree, &format!("{id}::more")).is_none());
+            let gutter = if locked { format!("HierLock_{bits}") } else { format!("HierVis_{bits}") };
+            assert!(find_named_rect(&tree, &format!("{gutter}::ic")).is_some());
+            center(&tree, &gutter, &gutter);
+        }
+    }
+}
+
+#[test]
 fn hierarchy_sidebar_badge_overflow_keeps_name_gutter_and_summary_reachable() {
     let mut app = crate::build_editor_shell_app(true);
     let mut state = EditorState::default();
@@ -82,7 +127,17 @@ fn hierarchy_sidebar_badge_overflow_keeps_name_gutter_and_summary_reachable() {
     center(&tree, &vis, &vis);
     let more = format!("{id}::more");
     let (_, count) = tree.iter().find(|(_, n)| n.name == more).unwrap();
-    assert!(count.accessible_label.as_deref().unwrap().contains("Sorting Group"));
+    let omitted = count.accessible_label.as_deref().unwrap();
+    assert!(omitted.contains("Sorting Group") && omitted.contains("DROP"), "{omitted}");
+    assert!(find_named_rect(&tree, &format!("{id}::Badge::DROP")).is_none());
+    assert!(find_named_rect(&tree, &format!("{id}::sg_badge")).is_none());
+    let (_, strip) = tree.iter().find(|(_, node)| node.name == format!("{id}::statuses")).unwrap();
+    assert!(!strip.children.is_empty(), "the narrow strip must display some badges alongside +N");
+    for &badge in &strip.children {
+        let rect = tree.get(badge).unwrap().computed_rect;
+        assert!(rect.x >= strip.computed_rect.x && rect.x + rect.width <= count.computed_rect.x,
+            "{rect:?} overlaps the overflow count");
+    }
     assert!(count.computed_rect.x + count.computed_rect.width <= 150.1);
     let mut input = EditorInputController::default();
     input.cursor_px = center(&tree, &more, &id);

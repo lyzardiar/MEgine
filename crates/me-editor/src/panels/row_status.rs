@@ -50,7 +50,10 @@ pub(super) fn fit(tree: &mut UiTree, row: UiNodeId, strip: UiNodeId, indent: Opt
         let labels = badges[shown..].iter().filter_map(|&n| caption(tree, n)).collect::<Vec<_>>().join(", ");
         tree.get_mut(count).unwrap().accessible_label = Some(labels);
         tree.get_mut(strip).unwrap().style.width = Some(strip_width);
-        if shown > 0 { tree.add_child(row, strip); }
+        if shown > 0 {
+            tree.truncate_children(strip, shown);
+            tree.add_child(row, strip);
+        }
         tree.add_child(row, count);
     } else {
         tree.get_mut(strip).unwrap().style.width = Some(full);

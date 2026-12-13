@@ -46,6 +46,16 @@ impl Inputs {
         true
     }
 
+    pub(super) fn remove_last_children(&mut self, parent: usize, count: usize) {
+        let mut end = self.edges.len();
+        for _ in 0..count {
+            let index = self.edges[..end].iter().rposition(|&(owner, _)| owner == parent)
+                .expect("recorded child edge");
+            self.edges.remove(index);
+            end = index;
+        }
+    }
+
     pub(super) fn set_style(&mut self, slot: usize, style: LayoutStyle) {
         self.styles[slot] = style;
     }

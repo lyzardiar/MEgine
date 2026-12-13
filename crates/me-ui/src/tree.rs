@@ -292,6 +292,30 @@ impl UiTree {
         true
     }
 
+    /// At construction time, detach any children after the specified prefix.
+    /// Detached subtrees keep their handles and are outside the parent's layout.
+    pub fn truncate_children(&mut self, parent: UiNodeId, keep: usize) {
+        let Some(node) = self.nodes.get(parent) else { return; };
+        let total = node.children.len();
+        if total <= keep { return; }
+        match (&mut self.layout, node.solver) {
+            (LayoutEngine::Immediate(taffy), SolverNode::Immediate(id)) => {
+                taffy.remove_children_range(id, keep..).expect("valid child range");
+            }
+            (LayoutEngine::Recorded(inputs), SolverNode::Recorded(id)) => {
+                inputs.remove_last_children(id, total - keep);
+            }
+            _ => unreachable!("a UI tree owns one layout engine"),
+        }
+        for index in keep..total {
+            let child = self.nodes.get(parent).unwrap().children[index];
+            self.nodes.get_mut(child).unwrap().parent = None;
+        }
+        let node = self.nodes.get_mut(parent).unwrap();
+        node.children.truncate(keep);
+        node.layout_dirty = true;
+    }
+
     pub fn add_child(&mut self, parent: UiNodeId, child: UiNodeId) {
         let Some(p_taffy) = self.nodes.get(parent).map(|n| n.solver) else {
             return;
@@ -651,6 +675,44 @@ mod tests {
                 assert_eq!(top(nested), top(a));
                 assert_eq!(tree.get(nested).unwrap().parent, Some(a));
             }
+        }
+    }
+
+    #[test]
+    fn truncate_children_updates_layout_and_preserves_other_edges() {
+        for mut tree in [
+            UiTree::new(),
+            UiTree::with_engine(LayoutEngine::Recorded(layout_cache::Inputs::default())),
+        ] {
+            let root = tree.spawn("root", WidgetKind::Panel, UiStyle {
+                direction: FlexDir::Row, width: Some(100.0), height: Some(24.0), gap: 0.0,
+                ..Default::default()
+            });
+            tree.set_root(root);
+            let strip = tree.spawn("strip", WidgetKind::Panel, UiStyle {
+                direction: FlexDir::Row, gap: 0.0, ..Default::default()
+            });
+            let badge_style = UiStyle { width: Some(30.0), flex_shrink: 0.0, ..Default::default() };
+            let kept = tree.spawn("kept", WidgetKind::Panel, badge_style);
+            let removed = tree.spawn("removed", WidgetKind::Panel, badge_style);
+            let removed_last = tree.spawn("removed-last", WidgetKind::Panel, badge_style);
+            let kept_child = tree.spawn("kept-child", WidgetKind::Panel, UiStyle::default());
+            let suffix = tree.spawn("suffix", WidgetKind::Panel, badge_style);
+            tree.add_child(root, strip);
+            tree.add_child(strip, kept);
+            tree.add_child(strip, removed);
+            tree.add_child(kept, kept_child);
+            tree.add_child(strip, removed_last);
+            tree.add_child(root, suffix);
+            tree.truncate_children(strip, 1);
+            tree.compute_layout(100.0, 24.0);
+
+            assert_eq!(tree.get(strip).unwrap().children, [kept]);
+            assert_eq!(tree.get(kept_child).unwrap().parent, Some(kept));
+            assert_eq!(tree.get(removed).unwrap().parent, None);
+            assert_eq!(tree.get(removed_last).unwrap().parent, None);
+            assert_eq!(tree.get(suffix).unwrap().computed_rect.x, 30.0);
+            assert_eq!(tree.hit_test(45.0, 12.0), Some(suffix));
         }
     }
 

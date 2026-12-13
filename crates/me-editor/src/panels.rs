@@ -319,7 +319,7 @@ fn build_entity_row(
     let renaming = state.focused_input == FocusedInput::HierarchyRename && state.rename_entity == Some(e);
     let hovered_row = state.hovered == id || state.hovered == format!("HierVis_{bits}") || state.hovered == format!("HierLock_{bits}");
     let has_drag_badge = !renaming && n.controls.iter().any(|(name, _)| matches!(*name, "DRAG" | "DROP"));
-    let gap = if narrow && has_drag_badge { 2.0 } else { layout.gap };
+    let gap = if narrow && has_drag_badge { layout.gap.min(2.0) } else { layout.gap };
 
     let (fill, bw, bc) = if let Some(color) = crate::state::audio::overlay::drop_color(state, &id) {
         (pk::SEL, 1.0, color)
