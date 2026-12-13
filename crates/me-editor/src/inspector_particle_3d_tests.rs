@@ -177,6 +177,8 @@ fn particle_3d_component_reset_duplicate_and_play_lock() {
     assert_eq!(editor.state.redo(&mut editor.app).as_deref(), Some("Reset Particle System 3D"));
     assert_eq!(editor.value(), &ParticleSystem3D::default());
     editor.state.undo(&mut editor.app).unwrap();
+    let edit_history = editor.history();
+    assert_eq!(edit_history, (2, 1));
 
     editor.click(MENU);
     editor.command("PlayButton");
@@ -188,6 +190,7 @@ fn particle_3d_component_reset_duplicate_and_play_lock() {
 
     let selection = editor.state.selected;
     let history = editor.history();
+    assert_eq!(history, (0, 0), "Play uses its own transaction log");
     for action in [MENU, "Particle3DReset", "Particle3DRemove", ADD, ADD_INSP, CREATE] {
         editor.command(action);
         assert_eq!(editor.state.open_menu, OpenMenu::None, "{action}");
@@ -203,8 +206,13 @@ fn particle_3d_component_reset_duplicate_and_play_lock() {
     editor.command("PlayButton");
     assert!(!editor.state.is_playing);
     assert_eq!(editor.value(), &authored);
-    assert_eq!(editor.history(), history);
+    assert_eq!(editor.history(), edit_history);
     assert!(find_rect(&editor.tree(), MENU).is_some());
+    assert_eq!(editor.state.redo(&mut editor.app).as_deref(), Some("Reset Particle System 3D"));
+    assert_eq!(editor.value(), &ParticleSystem3D::default());
+    editor.state.undo(&mut editor.app).unwrap();
+    assert_eq!(editor.value(), &authored);
+    assert_eq!(editor.history(), edit_history);
 }
 
 #[test]
