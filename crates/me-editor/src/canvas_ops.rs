@@ -2,7 +2,6 @@
 
 use crate::state::EditorState;
 use me_app::App;
-use me_asset::{AssetMeta, ImporterKind};
 use me_base::{AssetGuid, Vec3};
 use me_ecs::{Entity, LocalTransform, ParentEntity, World};
 use me_render::{Camera3D, CameraClearFlags, CameraProjection, SpriteRenderer};
@@ -74,7 +73,12 @@ fn first_active_canvas(app: &App, matches: impl Fn(&UiCanvas) -> bool) -> Option
 }
 
 pub(crate) fn image_asset(path: &Path) -> bool {
-    path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| matches!(ext.to_ascii_lowercase().as_str(), "png" | "jpg" | "jpeg" | "webp"))
+    mesh_texture_asset(path) || path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("tga"))
+}
+
+// Keep this list in sync with me_asset::mesh_texture's supported source formats.
+pub(crate) fn mesh_texture_asset(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ["png", "jpg", "jpeg", "webp"].iter().any(|value| ext.eq_ignore_ascii_case(value)))
 }
 
 pub(crate) fn project_drag_asset(state: &EditorState, node: &str) -> Option<crate::state::DiskAssetEntry> {
@@ -130,10 +134,9 @@ impl EditorState {
 
     pub(crate) fn place_sprite_slice(&mut self, app: &mut App, path: &Path, position: Option<Vec3>, parent: Option<Entity>, slice_id: u32) {
         if !image_asset(path) { return; }
-        let relative = self.rel_path(path);
-        match AssetMeta::load_or_create(path, &relative, ImporterKind::Sprite) {
-            Ok(meta) => self.create_canvas_object(app, "Sprite", Some((meta.guid, relative, slice_id)), position, parent),
-            Err(err) => self.log("ERR", format!("Sprite metadata: {err}")),
+        if let Some(reference) = crate::inspector_2d_actions::load_sprite_reference(self, path, slice_id)
+            && let Some(guid) = reference.guid {
+            self.create_canvas_object(app, "Sprite", Some((guid, reference.path, slice_id)), position, parent);
         }
     }
 

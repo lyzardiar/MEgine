@@ -4,7 +4,7 @@ use super::{ImportSnapshot, SpriteImportDraft, disk_stamps, live, normal_map::{B
 use crate::{kit, state::EditorState, theme_ext::pk};
 use me_asset::{AssetMeta, CookedTexture};
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
-use std::{fs::File, io::Read, path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc}, time::{Duration, Instant}};
+use std::{io::Read, path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc}, time::{Duration, Instant}};
 
 #[cfg(test)]
 mod tests;
@@ -209,7 +209,7 @@ fn load(request: &Request, normals: &mut Catalog) -> Outcome {
     if let Some(known) = &request.known && known.stamps == before { return Outcome::Same(check_binding(known)); }
     let bytes = (|| {
         let mut bytes = Vec::new();
-        let mut file = File::open(path).map_err(|e| format!("Read Sprite {}: {e}", path.display()))?;
+        let mut file = me_project::open_plain_file(path, false, false).map_err(|e| format!("Read Sprite {}: {e}", path.display()))?;
         if file.metadata().map(|m| m.len()).unwrap_or(0) > BYTE_LIMIT { return Err("Texture preview source exceeds 512 MiB".to_owned()); }
         let mut chunk = [0u8; 64 * 1024];
         while !cancelled() {
@@ -224,7 +224,7 @@ fn load(request: &Request, normals: &mut Catalog) -> Outcome {
     let snapshot = bytes.as_ref().map_err(Clone::clone).and_then(|b| ImportSnapshot::from_bytes(path, b, blake3::hash(b)));
     let size = match &snapshot {
         Ok((_, size)) => Some(*size),
-        Err(_) => bytes.as_ref().ok().and_then(|b| image::ImageReader::new(std::io::Cursor::new(b)).with_guessed_format().ok()?.into_dimensions().ok()).map(|(w,h)| [w,h]),
+        Err(_) => bytes.as_ref().ok().and_then(|b| me_asset::source_image_dimensions(path, b).ok()).map(|(w,h)| [w,h]),
     };
     let meta = crate::canvas_preview::asset_meta(path).map(Arc::new);
     let source = live::Source { stamps: before, size, meta, preview_error: Default::default(), fallback: Default::default() };
@@ -233,7 +233,7 @@ fn load(request: &Request, normals: &mut Catalog) -> Outcome {
     let pixels = bytes.and_then(|bytes| {
         let [w, h] = size.ok_or("Texture preview source is missing or unreadable")?;
         if u64::from(w) * u64::from(h) > BYTE_LIMIT / 4 { return Err("Texture preview RGBA image exceeds 512 MiB".into()); }
-        me_asset::decode_sprite_texture(&bytes, source.srgb()).map_err(|e| e.to_string())
+        me_asset::decode_sprite_texture_at(path, &bytes, source.srgb()).map_err(|e| e.to_string())
     });
     if cancelled() { return Outcome::ChangedDuringRead; }
     let binding = check_binding(&source);

@@ -50,9 +50,8 @@ impl Revision {
             if cancel.load(Ordering::Relaxed) { return Err(io::ErrorKind::Interrupted.into()); }
             if !entry.is_dir && me_asset::SpriteAtlas::is_asset_path(&entry.path) { atlases.push(entry.path.clone()); }
             let image = crate::canvas_ops::image_asset(&entry.path);
-            let tga = entry.path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("tga"));
             let bmp = entry.path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("bmp"));
-            if entry.is_dir || !(image || tga || bmp) { continue; }
+            if entry.is_dir || !(image || bmp) { continue; }
             // Never open paths that disappeared from the new mount. One sheet
             // may back hundreds of visible slices, but needs only one check.
             if !visible.is_empty() && let Some(path) = visible.take(&entry.path) {
@@ -159,10 +158,10 @@ impl EditorState {
         if let Some(guid) = source.guid {
             let index = self.sprite_picker_guid_indices.get(&guid).copied().flatten()?;
             let entry = self.asset_index.get(index)?;
-            if entry.is_dir || self.asset_refresh.sprite_guid(index) != Some(guid) { return None; }
+            if entry.is_dir || !crate::canvas_ops::mesh_texture_asset(&entry.path) || self.asset_refresh.sprite_guid(index) != Some(guid) { return None; }
             Some(self.rel_path(&entry.path))
         } else {
-            crate::canvas_ops::image_asset(Path::new(&source.path)).then(|| source.path.clone())
+            crate::canvas_ops::mesh_texture_asset(Path::new(&source.path)).then(|| source.path.clone())
         }
     }
 

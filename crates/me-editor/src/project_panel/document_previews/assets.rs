@@ -189,7 +189,7 @@ impl<'a> Assets<'a> {
             (Some(id), Some(paths)) => paths.get(&id)?.as_deref()?,
             _ => Path::new(&reference.path),
         };
-        if !crate::canvas_ops::image_asset(resolved) { return None; }
+        if !crate::canvas_ops::mesh_texture_asset(resolved) { return None; }
         let image = self.image(&reference.path, reference.guid)?;
         Some(Rc::clone(&image.pixels))
     }

@@ -34,6 +34,45 @@ fn finish(state: &mut EditorState, worker: &mut Worker, now: Instant) {
     }
 }
 
+#[test]
+fn tga_preview_preserves_pixels_and_picker_requires_applied_sprite_import() {
+    use me_asset::ImporterKind;
+    let (_stage, mut state) = fixture();
+    let path = state.assets_root.join("Rows.TGA");
+    let bytes = [0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 0, 32, 8,
+        122, 110, 100, 65, 33, 22, 11, 128];
+    fs::write(&path, bytes).unwrap();
+    let meta = AssetMeta::for_path(&state.rel_path(&path), ImporterKind::TextureColor);
+    meta.write(&path).unwrap();
+    let sidecar = AssetMeta::sidecar_path(&path);
+    let initial = fs::read(&sidecar).unwrap();
+    state.refresh_assets();
+    let listed = |state: &EditorState| crate::inspector_2d_actions::sprite_choices(state).iter().any(|(_, _, name)| name == "Rows.TGA");
+    assert!(!listed(&state));
+    let mut app = crate::build_editor_app(true);
+    let count = app.world.entities().len();
+    state.place_sprite_slice(&mut app, &path, None, None, 0);
+    assert_eq!(count, app.world.entities().len());
+    let mut worker = Worker::default();
+    select(&mut state, &mut worker, &path);
+    finish(&mut state, &mut worker, Instant::now());
+    let ready = state.native_sprite_preview.ready(&state, &path).unwrap();
+    let pixels = ready.pixels.as_ref().unwrap();
+    assert_eq!((pixels.width, pixels.height), (1, 2));
+    assert_eq!(pixels.data, [11, 22, 33, 128, 100, 110, 122, 65]);
+    assert_eq!(fs::read(&sidecar).unwrap(), initial);
+
+    assert_eq!(state.sprite_import.as_ref().unwrap().importer, ImporterKind::TextureColor);
+    assert!(super::super::handle_command("SpriteImportPick_SpriteTexTypePickBtn_0", &mut state, &mut app));
+    assert!(super::super::handle_command("SpriteImportApplyBtn", &mut state, &mut app));
+    super::super::revert(&mut state);
+    let reloaded = state.sprite_import.as_ref().unwrap();
+    assert_eq!(reloaded.importer, ImporterKind::Sprite);
+    assert_eq!(reloaded.source_size, [1, 2]);
+    assert_eq!(reloaded.original_meta().unwrap().guid, meta.guid);
+    assert!(listed(&state));
+}
+
 fn burst(width: u32, height: u32, selections: usize) {
     let (_stage, mut state) = fixture();
     let files = [image_file(&state, "A.png", width, height, 11),

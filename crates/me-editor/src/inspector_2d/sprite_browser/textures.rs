@@ -52,7 +52,7 @@ fn layer(mesh: &MeshRenderer, normal: bool) -> u32 {
 fn verify(state: &EditorState, choice: &Choice) -> Option<Vec<std::fs::File>> {
     let entry = state.asset_index.get(choice.index)?;
     if entry.is_dir || entry.name != choice.label || state.rel_path(&entry.path) != choice.path
-        || !crate::canvas_ops::image_asset(&entry.path) { return None; }
+        || !crate::canvas_ops::mesh_texture_asset(&entry.path) { return None; }
     let expected = choice.identity.as_ref()?.guid;
     if state.asset_refresh.sprite_guid(choice.index) != expected { return None; }
     let mut pins = crate::asset_db::creation::pin_folder(state, entry.path.parent()?).ok()?;
@@ -89,7 +89,7 @@ pub(crate) fn open_texture(state: &mut EditorState, app: &App, normal: bool) {
         path: String::new(), index: usize::MAX, slice: 0, scene: true, identity: None });
     let mut cursor = 0;
     for (index, entry) in state.asset_index.iter().enumerate() {
-        if entry.is_dir || !crate::canvas_ops::image_asset(&entry.path) || !entry.path.starts_with(&state.assets_root) { continue; }
+        if entry.is_dir || !crate::canvas_ops::mesh_texture_asset(&entry.path) || !entry.path.starts_with(&state.assets_root) { continue; }
         let path = state.rel_path(&entry.path);
         if current.as_ref() == Some(&path) { cursor = b.choices.len(); }
         let scene = used.contains(&path);

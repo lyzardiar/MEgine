@@ -2,7 +2,6 @@
 
 use crate::sprite_draft_feedback::{FileStamp, check_bytes, file_stamp, read_optional};
 use me_asset::{AssetMeta, ImporterKind, SpriteImportSettings};
-use std::io::Cursor;
 use std::path::Path;
 
 pub(super) struct InputError {
@@ -23,7 +22,7 @@ impl ImportSnapshot {
     }
 
     pub(super) fn from_bytes(path: &Path, bytes: &[u8], source: blake3::Hash) -> Result<(Self, [u32; 2]), String> {
-        let size = (|| -> image::ImageResult<_> { image::ImageReader::new(Cursor::new(bytes)).with_guessed_format()?.into_dimensions() })()
+        let size = me_asset::source_image_dimensions(path, bytes)
             .map(|(w, h)| [w, h]).map_err(|err| format!("Read Sprite source dimensions {}: {err}", path.display()))?;
         let sidecar_path = AssetMeta::sidecar_path(path);
         let sidecar = read_optional(&sidecar_path).map_err(|err| format!("Read Sprite sidecar {}: {err}", sidecar_path.display()))?;

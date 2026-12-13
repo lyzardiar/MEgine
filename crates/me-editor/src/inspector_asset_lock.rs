@@ -47,7 +47,7 @@ pub(crate) fn selected_preview(state: &EditorState) -> Option<&Path> {
 }
 
 fn asset_kind(path: &Path) -> Option<&'static str> {
-    if crate::canvas_ops::image_asset(path) || path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("tga")) {
+    if crate::canvas_ops::image_asset(path) {
         return Some("Texture");
     }
     if me_asset::is_font_asset(path) { return Some("Font"); }

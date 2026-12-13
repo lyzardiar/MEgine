@@ -366,7 +366,7 @@ impl EditorState {
         renderer: Option<&mut SceneRenderer>,
     ) {
         let Some(entry) = self.asset_index.get(asset_idx) else { return };
-        if entry.is_dir || !crate::canvas_ops::image_asset(&entry.path) { return; }
+        if entry.is_dir || !crate::canvas_ops::mesh_texture_asset(&entry.path) { return; }
         let Some(e) = self.inspected_entity().filter(|&e| crate::inspector_actions::material::editable(self, app, e)) else { return };
         let path = self.rel_path(&entry.path);
         let mut reference = me_scene::MeshTextureRef { guid: self.asset_refresh.sprite_guid(asset_idx), path };

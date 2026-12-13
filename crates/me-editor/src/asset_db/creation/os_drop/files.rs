@@ -54,12 +54,12 @@ fn prepare_file(source: &Path, folder: &Path, project: &Path, stage: &Path, inde
         .map_err(|e| Error::other(format!("Expected an ordinary file; directories and links cannot be imported ({e})")))?;
     let ext = name.extension().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
     let importer = match ext.as_str() {
-        "png" | "jpg" | "jpeg" | "webp" | "wav" | "ogg" | "glb" => {
+        "png" | "jpg" | "jpeg" | "webp" | "tga" | "wav" | "ogg" | "glb" => {
             super::super::classify(&name)?.2.ok_or_else(|| Error::other("Missing importer for this file"))?
         }
         "gltf" | "obj" | "fbx" => return Err(Error::other("Dependency sets are unsupported. Export a self-contained GLB.")),
         "meta" => return Err(Error::other("External sidecars are excluded. Imported files receive a new GUID.")),
-        _ => return Err(Error::other("Supported files: PNG, JPEG, WebP, WAV, OGG Vorbis and self-contained GLB")),
+        _ => return Err(Error::other("Supported files: PNG, JPEG, WebP, TGA, WAV, OGG Vorbis and self-contained GLB")),
     };
     // Keep the real extension for the image and audio importers.
     let staged = stage.join(format!("incoming-{index}.{ext}"));
@@ -83,7 +83,9 @@ fn prepare_file(source: &Path, folder: &Path, project: &Path, stage: &Path, inde
         ImporterKind::GltfMesh => validate_glb(&staged)?,
         _ => {
             let expected = image::ImageFormat::from_extension(&ext).ok_or_else(|| Error::other("Unsupported image extension"))?;
-            let input = image::ImageReader::new(BufReader::new(File::open(&staged)?)).with_guessed_format()?;
+            let mut input = image::ImageReader::new(BufReader::new(File::open(&staged)?)).with_guessed_format()?;
+            // TGA has no required magic. Preserve the mismatch check for recognizable formats.
+            if expected == image::ImageFormat::Tga && input.format().is_none() { input.set_format(expected); }
             if input.format() != Some(expected) { return Err(Error::other("Image bytes do not match the filename extension")); }
             input.decode().map_err(Error::other)?;
         }

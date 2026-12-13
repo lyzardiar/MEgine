@@ -56,6 +56,43 @@ fn batch_publishes_pairs_once_preserves_sources_and_reports_collisions() {
     assert!(prepared(&state, vec![a]).assets.is_empty());
 }
 
+#[test]
+fn tga_drop_imports_valid_pixels_and_rejects_truncated_or_disguised_files() {
+    let (_stage, mut state, external) = project();
+    let name = "Leaf.TGA";
+    let good = external.join(name);
+    let short = external.join("short.tga");
+    let disguised = external.join("disguised.tga");
+    // Uncompressed true-color, bottom-left origin, 8 alpha bits. File order is BGRA.
+    let header = [0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 0, 32, 8];
+    let mut bytes = header.to_vec();
+    bytes.extend([70, 60, 50, 40, 30, 20, 10, 0]);
+    fs::write(&good, &bytes).unwrap();
+    fs::write(&short, &bytes[..19]).unwrap();
+    let png_file = external.join("source.png");
+    png(&png_file);
+    fs::copy(png_file, &disguised).unwrap();
+
+    let staged = prepared(&state, vec![good, short, disguised]);
+    assert_eq!(staged.assets.len(), 1);
+    assert_eq!(staged.errors.len(), 2);
+    let mut app = crate::build_editor_app(true);
+    publish(&mut state, &mut app, staged);
+    let path = state.assets_root.join(name);
+    assert!(!state.assets_root.join("short.tga").exists());
+    assert!(!state.assets_root.join("disguised.tga").exists());
+    let meta = AssetMeta::read(&path, "", ImporterKind::Sprite).unwrap();
+    assert_eq!(meta.importer, ImporterKind::Sprite);
+    let pixels = me_asset::decode_sprite_texture_at(&path, &fs::read(&path).unwrap(), true).unwrap();
+    assert_eq!((pixels.width, pixels.height), (1, 2));
+    assert_eq!(pixels.data, [10, 20, 30, 0, 50, 60, 70, 40]);
+
+    state.place_sprite_slice(&mut app, &path, None, None, 0);
+    let placed = app.world.get::<me_render::SpriteRenderer>(state.selected.unwrap()).unwrap();
+    assert_eq!(placed.sprite_guid, Some(meta.guid));
+    assert_eq!(placed.sprite_path, state.rel_path(&path));
+}
+
 fn glb(path: &Path, doc: &str) {
     let mut json = doc.as_bytes().to_vec();
     while json.len() % 4 != 0 { json.push(b' '); }

@@ -540,7 +540,21 @@ pub(crate) fn sprite_choice(state: &EditorState, value: &str) -> Option<(std::pa
 
 pub(crate) fn load_sprite_reference(state: &mut EditorState, path: &Path, slice: u32) -> Option<me_scene::InlineSpriteRef> {
     let relative = state.rel_path(path);
-    match AssetMeta::load_or_create(path, &relative, ImporterKind::Sprite) {
+    let metadata = (|| -> std::io::Result<AssetMeta> {
+        let _pins = crate::asset_db::creation::pin_folder(state, path.parent().ok_or_else(|| std::io::Error::other("Missing Sprite folder"))?)?;
+        let _source = me_project::open_plain_file(path, false, false)?;
+        let sidecar = AssetMeta::sidecar_path(path);
+        match me_project::open_plain_file(&sidecar, false, false) {
+            Ok(_sidecar) => AssetMeta::read(path, &relative, ImporterKind::Sprite).map_err(std::io::Error::other),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound && slice == 0 => {
+                let meta = AssetMeta::for_path(&relative, ImporterKind::Sprite);
+                me_project::atomic_ron(&sidecar, &meta, false).map_err(std::io::Error::other)?;
+                Ok(meta)
+            }
+            Err(error) => Err(error),
+        }
+    })();
+    match metadata {
         Ok(meta) if meta.importer == ImporterKind::Sprite && (slice == 0 || meta.sprite.slices.iter().any(|region| region.id == slice)) => {
             return Some(me_scene::InlineSpriteRef { guid: Some(meta.guid), path: relative, slice_id: slice });
         }

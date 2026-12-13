@@ -82,7 +82,6 @@ pub(crate) fn attach_inspector(tree: &mut UiTree, parent: UiNodeId, path: &Path,
 
 pub(super) fn supports_image(path: &Path) -> bool {
     crate::canvas_ops::image_asset(path)
-        || path.extension().is_some_and(|e| e.eq_ignore_ascii_case("tga"))
         || cache::supports_hdr(path)
 }
 
