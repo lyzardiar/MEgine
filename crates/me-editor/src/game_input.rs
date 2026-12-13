@@ -676,6 +676,9 @@ impl crate::NativeEditorRunner {
                 if crate::inspector_camera_follow_2d::picker::is_open(&self.editor_state) {
                     return crate::workspace::find_rect(tree, crate::inspector_camera_follow_2d::picker::SEARCH).map(|r| [r.x, r.y, r.width, r.height]);
                 }
+                if let Some(id) = crate::inspector_2d::text_edit::caret_id(&self.editor_state) {
+                    return crate::workspace::find_rect(tree, id).map(|r| [r.x, r.y, r.width, r.height]);
+                }
                 crate::rule_tile_ui::ime_anchor(tree, &self.editor_state)
             });
             self.editor_state.sync_game_text_window(window, &self.app, cursor, request, editor_anchor);

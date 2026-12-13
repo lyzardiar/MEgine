@@ -63,6 +63,9 @@ impl EditorInputController {
         if button != MouseButton::Right && matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
             return;
         }
+        if button == MouseButton::Left && crate::inspector_2d::text_edit::pointer_boundary(
+            state, app, tree, self.cursor_px, btn_state.is_pressed(),
+        ) { return; }
         if crate::project_panel::marquee::pointer(tree, state, app, self.cursor_px, button, btn_state) { return; }
         let no_popup = state.open_menu == OpenMenu::None && state.submenu_id.is_none();
         if material::dragging(state) {
@@ -886,6 +889,7 @@ impl EditorInputController {
         let keep_mask_picker = crate::inspector_2d::inspector_ui_mask_actions::keep_sprite_picker(state, &name);
         if !keep_mask_picker && !keep_canvas_warning && !keep_audio_menu && !keep_canvas_mode && !crate::inspector_tilemap::keep_picker(state, &name) && !crate::inspector_skin2d::swap::keep_picker(state, &name) && !crate::inspector_2d::text_overflow::keep_picker(state, &name) && !crate::inspector_canvas_sprite_swap::keep_picker(state, &name) && !crate::canvas_layout_actions::aspect::keep_menu(state, &name) && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) && !crate::sprite_importer::normal_map::keep_menu(state, &name) && !crate::inspector_sprite_mask::keep_menu(state, &name) && !crate::inspector_2d::inline_sprites::keep_picker(state, &name) && !crate::inspector_standard_control_actions::keep_scrollbar_picker(state, &name) { state.close_menus(); }
         if handle_unity_command(&name, state, app, renderer.as_deref_mut()) {
+            crate::inspector_2d::text_edit::press(state, app, &name, tree, self.cursor_px, self.modifiers.shift_key());
             crate::physics_2d::area_force::begin_number_drag(state, &name, self.cursor_px[0]);
             crate::sprite_authoring_ui::capture_input(state, &name);
             crate::lighting_2d_input::after_command(state, app, &name, self.cursor_px[0]);

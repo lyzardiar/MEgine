@@ -43,6 +43,14 @@ pub fn measure(text: &str, size: f32, font: FontKind) -> f32 {
     })
 }
 
+/// Use the shell's font database and the same line spacing as editor widgets.
+pub(crate) fn edit_layout(text: &str, size: f32, rect: me_ui::UiRect, wrap: bool) -> me_ui::text_edit::TextEditLayout {
+    let run = me_ui::TextRun { text, font_size: size, rect, font: FontKind::Sans, align: TextAlign::Left,
+        color: pk::HI, clip: [0.0; 4], ellipsis: false };
+    let layout = me_ui::CanvasTextLayout { wrap, vertical: me_ui::TextAlignV::Top, line_height_scale: 1.35, pixel_perfect: false };
+    MEASURE.with(|m| m.borrow_mut().0.get_or_insert_with(TextEngine::new).layout_canvas_edit_text(run, layout))
+}
+
 pub(crate) fn wrapped_text_height(text: &str, size: f32, font: FontKind, width: f32) -> f32 {
     MEASURE.with(|m| m.borrow_mut().0.get_or_insert_with(TextEngine::new).measure_with(text, size, font, width).height)
 }

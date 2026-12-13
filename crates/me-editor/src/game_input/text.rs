@@ -159,6 +159,7 @@ impl EditorState {
             Some(TextOwner::ComponentSearch | TextOwner::Editor(_) | TextOwner::FontPanel(_)) => match event {
                 Ime::Preedit(text, cursor) => {
                     if self.open_menu == crate::state::OpenMenu::AddComponent { self.component_search.preedit_cursor = cursor; }
+                    else { crate::inspector_2d::text_edit::preedit_cursor(self, cursor); }
                     self.ime_preedit = text;
                 }
                 Ime::Commit(text) => {

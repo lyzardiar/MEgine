@@ -25,6 +25,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
     if crate::inspector_graphic_effects::insert_text(state, s) { return; }
     if crate::inspector_font_ui::text(state, s) { return; }
     if crate::state::audio::input::text_input(state, s) || crate::inspector_2d::inspector_sprite_shape_2d::sprites::picker_text(state, s) || crate::sprite_importer::normal_map::picker_text(state, s) || crate::rule_tile_actions::text(state, s) || crate::tile_palette::text(state, s) || crate::inspector_image_fill_actions::insert_text(state, s) { return; }
+    if crate::inspector_2d::text_edit::insert(state, s) { return; }
     match state.focused_input {
         FocusedInput::InspectorScript => crate::inspector_panel::script_actions::input_text(state, s),
         FocusedInput::CameraStackSearch => { crate::inspector_camera_stack_2d::text(state, s); }
@@ -79,6 +80,7 @@ pub(super) fn commit_project_rename(state: &mut EditorState, app: &mut App) {
 }
 
 pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
+    if crate::inspector_2d::text_edit::finish(state, app) { return; }
     crate::nav_actions::link::input::finish_draft(state, app, false, false);
     if crate::inspector_2d::adaptive::finish_text(state, app, false) { return; }
     if crate::nav_actions::finish_field(state, app, true) { return; }

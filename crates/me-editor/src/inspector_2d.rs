@@ -17,6 +17,7 @@ use me_ui::rect_layout::{CanvasRect, CanvasViewport};
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 
 pub(crate) mod inline_sprites;
+pub(crate) mod text_edit;
 pub(crate) mod text_overflow;
 pub(crate) mod text_style;
 pub(crate) mod adaptive;
@@ -170,7 +171,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         } else if crate::localization_ui::literal_visible(state, world, entity, value, tree, body) {
             let text_row = kit::row(tree, "UiTextRow", 72.0, 0.0, [0.0; 2]);
             tree.add_child(body, text_row);
-            field_in_row(tree, state, text_row, "UiText", &value.text, 72.0);
+            text_edit::field(tree, state, body, text_row, entity, &value.text, None, 72.0);
             inline_sprites::apply_source_read_only(tree, state, value, text_row);
         }
         canvas_form::heading(tree, body, "TextMainTitle", "Main Settings");
@@ -615,20 +616,9 @@ pub(crate) fn field_in_row_with_prefix(tree: &mut UiTree, state: &EditorState, r
         tree.spawn(format!("{id}::draft"), WidgetKind::TextInput {
             value: state.numeric_draft.clone(), placeholder: String::new(), focused: true, ime_preedit: state.ime_preedit.clone(),
         }, UiStyle { flex_grow: 1.0, width: Some(0.0), height: Some(height), text_color: pk::HI, text_align: TextAlign::Left, font_size: 12.0, ..Default::default() })
-    } else if field == "UiText" {
-        tree.spawn(format!("{id}::value"), WidgetKind::Label { text: value.into(), font_size: 12.0 }, UiStyle {
-            width: Some(0.0), flex_grow: 1.0, height: Some(height - 8.0), text_color: pk::HI, text_align: TextAlign::Left, ..Default::default()
-        })
     } else {
         kit::text_grow(tree, format!("{id}::value"), value, 12.0, pk::HI, FontKind::Sans)
     };
-    if field == "UiText" {
-        tree.set_style(button, UiStyle { clip_children: true, align_items: Some(Align::Start), pad: Some([6.0, 4.0, 6.0, 4.0]), ..tree.get(button).unwrap().style });
-        let lines = if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some("UiText") { &state.numeric_draft } else { value };
-        let width = (crate::insp_widgets::inspector_available_width(tree, row) - 42.0).max(64.0);
-        let rows = lines.split('\n').map(|line| (kit::measure(line, 12.0, FontKind::Sans) / width).ceil().max(1.0)).sum::<f32>();
-        tree.set_style(node, UiStyle { height: Some((rows * 17.0).min(height - 8.0)), ..tree.get(node).unwrap().style });
-    }
     tree.add_child(button, node);
     tree.add_child(row, button);
     button

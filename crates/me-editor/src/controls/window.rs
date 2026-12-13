@@ -106,6 +106,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        crate::inspector_2d::text_edit::finish(state, app);
         crate::physics_material_2d::asset::cancel(state, app);
         crate::state::snap_step::cancel(state);
         crate::project_panel::marquee::cancel(state);

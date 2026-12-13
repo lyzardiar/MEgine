@@ -265,6 +265,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
             state.focus_panel = FocusPanel::Inspector;
             state.numeric_field = Some(field.into());
             if camera_field { state.camera_field_owner = app.world.get::<Camera3D>(entity).map(|camera| (entity, *camera)); }
+            if field == "UiText" { crate::inspector_2d::text_edit::begin(state, entity, &value, None); }
             state.numeric_draft = value;
             state.canvas_replace_draft = !matches!(field, "UiText" | "ActionTarget" | "ActionTemplate" | "ActionCounter" | "ActionSprite" | "ActionScript");
         }
@@ -664,6 +665,7 @@ pub(crate) fn pixel_camera_value(input: &str) -> Option<u32> {
 }
 
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
+    if crate::inspector_2d::text_edit::finish(state, app) { return; }
     if rect_scale::finish(state, app) { return; }
     if crate::inspector_2d::shared_order_invalid(state)
         && state.inspected_entity().is_some_and(|entity| !object_locked(state, &app.world, entity)) { return; }

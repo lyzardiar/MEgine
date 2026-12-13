@@ -74,11 +74,6 @@ pub(crate) fn inspector_key(key: winit::keyboard::KeyCode, shift: bool, state: &
         crate::inspector_2d_actions::commit_field(state, app);
         return true;
     }
-    if shift && key == KeyCode::Enter && state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some("Input_FieldInitialText")
-        && app.world.get::<UiInputField>(owner).is_some_and(|input| input.line_type != InputLineType::SingleLine) {
-        state.numeric_draft.push('\n');
-        return true;
-    }
     if !shift && matches!(key, KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter) && state.focused_input == FocusedInput::None
         && let Some(id) = state.canvas_controls.focus.clone() {
         return handle(&id, state, app, owner);

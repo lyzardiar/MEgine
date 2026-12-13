@@ -347,7 +347,7 @@ impl Form<'_> {
         let row = self.row("InputState", "", 24.0, false);
         self.check(row, CHECKS[4], "Interactable", input.interactable);
         self.check(row, CHECKS[5], "Read Only", input.read_only);
-        let count = input.text.chars().count();
+        let count = crate::inspector_2d::text_edit::initial_value(self.state, self.e, input).chars().count();
         let limit = input.character_limit;
         let quota = if limit == 0 { "∞".into() } else { limit.to_string() };
         let row = self.row("InputTextCaption", "", 22.0, false);
@@ -359,10 +359,9 @@ impl Form<'_> {
         let password = input.content_type == InputContentType::Password;
         let shown = self.state.canvas_controls.show_password == Some(self.e);
         if password { self.button(row, "Btn_InputShowPassword", if shown { "Hide" } else { "Show" }, false); }
-        let hidden_text = "•".repeat(count);
         let height = if input.line_type == InputLineType::SingleLine { 24.0 } else { (input.text.lines().count().max(2).min(5) as f32 + 0.5) * 16.0 };
         let row = self.row("Input_FieldInitialText", "", height, false);
-        self.field_box(row, "Input_FieldInitialText", "", (password && !shown).then_some(hidden_text.as_str()), None, height);
+        crate::inspector_2d::text_edit::field(self.tree, self.state, self.body, row, self.e, &input.text, Some(actions::text_options(input)), height);
         if self.narrow() {
             let row = self.row("InputConstraints", "", 42.0, false);
             let limit = appearance::constraint_column(self.tree, row, "Char Limit", 2.0);

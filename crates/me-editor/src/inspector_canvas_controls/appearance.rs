@@ -32,6 +32,7 @@ pub(crate) fn badge(tree: &mut UiTree, row: UiNodeId, id: &str, text: &str, colo
 
 #[derive(Default)]
 pub(crate) struct ControlUi {
+    pub(crate) text_edit: Option<crate::inspector_2d::text_edit::Draft>,
     pub(crate) sprite_shape: crate::inspector_2d::inspector_sprite_shape_2d::actions::UiState,
     pub(crate) sprite_mask: crate::inspector_sprite_mask::EditorUi,
     pub mask_drag_side: Option<usize>,

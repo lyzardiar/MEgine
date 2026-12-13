@@ -70,11 +70,15 @@ pub(crate) const ENUMS: [(&str, &[&str]); 6] = [
 ];
 
 pub(crate) fn normalized_text(input: &UiInputField, text: &str) -> String {
+    text_options(input).normalize(text)
+}
+
+pub(crate) fn text_options(input: &UiInputField) -> me_ui::text_edit::TextEditOptions {
     use me_ui::text_edit::{InputContentType as Content, InputLineType as Line, TextEditOptions};
     TextEditOptions { character_limit: input.character_limit, read_only: false,
         line_type: match input.line_type { InputLineType::SingleLine => Line::SingleLine, InputLineType::MultiLineSubmit => Line::MultiLineSubmit, InputLineType::MultiLineNewline => Line::MultiLineNewline },
         content_type: match input.content_type { InputContentType::Standard => Content::Standard, InputContentType::IntegerNumber => Content::IntegerNumber, InputContentType::DecimalNumber => Content::DecimalNumber, InputContentType::Password => Content::Password },
-    }.normalize(text)
+    }
 }
 
 pub(crate) fn frame(app: &mut App) -> CanvasFrame {
@@ -485,6 +489,11 @@ pub(crate) fn cancel_softness_draft(state: &mut EditorState) -> bool {
 
 pub(crate) fn start_field(state: &mut EditorState, app: &App, e: Entity, id: &str) {
     if axis_editable(state, &app.world, e, id) && let Some(value) = value(&app.world, e, id) {
+        if id == crate::inspector_2d::text_edit::INITIAL {
+            if crate::inspector_2d_actions::object_locked(state, &app.world, e) { return; }
+            let Some(input) = app.world.get::<UiInputField>(e) else { return };
+            crate::inspector_2d::text_edit::begin(state, e, &value, Some(text_options(input)));
+        }
         state.focus_panel = FocusPanel::Inspector;
         state.focused_input = FocusedInput::InspectorCanvas;
         state.numeric_field = Some(id.into());

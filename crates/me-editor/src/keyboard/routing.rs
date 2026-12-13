@@ -124,6 +124,8 @@ impl EditorInputController {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
+        if pressed && state.open_menu == OpenMenu::None && state.active_modal == ActiveModal::None
+            && crate::inspector_2d::text_edit::key(state, app, input, self.modifiers) { return; }
         if pressed && !repeat && alt && !ctrl && !shift && !self.modifiers.super_key()
             && self.active_drag.is_none() && let Some(key) = code
             && crate::project_panel::pathnav::shortcut(state, app, key)
