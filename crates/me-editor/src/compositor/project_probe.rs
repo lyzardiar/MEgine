@@ -289,6 +289,74 @@ impl Probe {
 }
 
 #[test]
+#[ignore = "explicit Project material, reference and deletion UI readback"]
+fn project_material_reference_panel_and_delete_readback() {
+    use me_asset::{AssetMeta, ImporterKind, physics_material_2d::{encode, PhysicsMaterial2DAsset}};
+    use crate::state::ActiveModal;
+
+    let work = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2/ref-fixtures");
+    fs::create_dir_all(&work).unwrap();
+    let scratch = me_project::StagingDir::new(&work.canonicalize().unwrap()).unwrap();
+    let root = scratch.path();
+    let rel = "assets/Polished Ice.pmat2d.ron";
+    let material = root.join(rel);
+    fs::create_dir_all(root.join("assets/Scenes")).unwrap();
+    fs::write(&material, encode(&PhysicsMaterial2DAsset::default()).unwrap()).unwrap();
+    AssetMeta::for_path(rel, ImporterKind::PhysicsMaterial2D).write(&material).unwrap();
+    for (id, name) in ["Ice Cavern", "Lake Crossing", "Mountain Pass", "Snowfield", "The Summit", "Training"].iter().enumerate() {
+        let file = format!("assets/Scenes/{name}.mscene.ron");
+        let schema = me_scene::SCENE_SCHEMA_VERSION;
+        let number = id + 1;
+        let text = format!(r#"(schema_version:{schema},name:"{name}",entities:[(
+            stable_id:{number},name:"Ice floor",tag:"",parent_id:None,
+            translation:(0.,0.,0.),rotation:(0.,0.,0.,1.),scale:(1.,1.,1.),
+            collider_2d:Some(()),collider_2d_material_path:"{rel}",
+        )])"#);
+        fs::write(root.join(&file), text).unwrap();
+        AssetMeta::for_path(&file, ImporterKind::Raw).write(&root.join(file)).unwrap();
+    }
+    let mut run = Probe::new(root);
+    crate::project_panel::hit::locate_reference(&mut run.state, &mut run.app, material.clone());
+    assert_eq!(run.state.selected_asset.as_ref(), Some(&material));
+    run.settle();
+    run.evidence("material-2d.png");
+    run.app.world.spawn((me_ecs::LocalTransform::IDENTITY, me_physics::Collider2D::default(),
+        me_scene::PhysicsMaterial2DPaths { collider: rel.into(), ..Default::default() }));
+    run.state.delete_selected_asset(&run.app);
+    assert_eq!(run.state.active_modal, ActiveModal::AssetDelete);
+    let click = |run: &mut Probe, id: &str| {
+        let frame = run.frame(None);
+        let rect = crate::workspace::find_rect(&frame.tree, id).unwrap();
+        let x = rect.x + rect.width * 0.5;
+        let y = rect.y + rect.height * 0.5;
+        assert_eq!(crate::controls::hover_name(&frame.tree, x, y), id);
+        run.input.handle_cursor_moved(x, y, Some(&frame.tree), &mut run.state, &mut run.app);
+        for edge in [ElementState::Pressed, ElementState::Released] {
+            run.input.handle_mouse_button(MouseButton::Left, edge, &frame.tree, &mut run.state, &mut run.app, None);
+        }
+    };
+    click(&mut run, "AssetDeleteReview");
+    assert_eq!(run.state.active_modal, ActiveModal::AssetReferences);
+    let start = Instant::now();
+    loop {
+        let frame = run.frame(None);
+        if crate::workspace::find_rect(&frame.tree, "ProjectRefsRefresh").is_some() {
+            assert_eq!(frame.tree.iter().filter(|(_, node)| node.name.starts_with("ProjectRefsReveal_")).count(), 6);
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(15));
+    }
+    run.evidence("references.png");
+    click(&mut run, "ProjectRefsClose");
+    assert_eq!(run.state.active_modal, ActiveModal::AssetDelete);
+    run.frame(None);
+    run.evidence("delete-with-impact.png");
+    click(&mut run, "AssetDeleteCancel");
+    assert!(material.is_file() && AssetMeta::sidecar_path(&material).is_file());
+    assert!(run.state.project_refs.is_none());
+}
+
+#[test]
 #[ignore = "explicit full editor GPU, text, file and scroll measurement"]
 fn project_full_editor_scroll() {
     let work = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2/full-scroll");
