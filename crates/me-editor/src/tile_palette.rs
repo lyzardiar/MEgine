@@ -449,6 +449,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
             state.open_dock_panel("project", "Project", &[ID, "console"]);
             state.focus_panel = FocusPanel::Project;
         }
+        "TilePaletteReimport" if state.is_playing => return true,
         "TileOpenAtlasBtn" if state.focus_panel != FocusPanel::TilePalette => return false,
         "TilePalettePing" | "TilePaletteReimport" | "TilePaletteAtlas" | "TileOpenAtlasBtn" | "RuleTileOpenAtlasBtn" | "TilePaletteEditRulesBtn" | "TilePaletteEditTileBtn" | "TilePaletteInspectVariantBtn" => {
             let Some(reference) = &state.tile_palette.chosen else { return true };
@@ -462,7 +463,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
                 if name == "TilePaletteEditRulesBtn" { crate::rule_tile_actions::edit_rules(state, path); return true; }
                 if matches!(name, "TilePaletteEditTileBtn" | "TilePaletteInspectVariantBtn") { assets::edit_tile(state, path); return true; }
                 assets::ping(state, path);
-                if name == "TilePaletteReimport" && !state.is_playing && state.reimport_selected_asset() {
+                if name == "TilePaletteReimport" && state.reimport_selected_asset() {
                     diagnose(state);
                 }
             }
@@ -487,6 +488,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
 }
 
 pub(crate) fn press(name: &str, state: &mut EditorState, app: &mut App) {
+    if name == "TilePaletteReimport" && state.is_playing { return; }
     state.release_game_input();
     state.focus_panel = FocusPanel::TilePalette;
     if name != "TilePaletteSearch" { crate::keyboard::finish_text_focus(state, app); }

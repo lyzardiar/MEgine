@@ -66,6 +66,9 @@ mod variants;
 #[path = "tile_palette_tests/isometric.rs"]
 mod isometric;
 
+#[path = "tile_palette_tests/collider_and_refresh.rs"]
+mod collider_and_refresh;
+
 #[test]
 fn scene_context_fourth_card_flips_left_and_creates_one_undoable_tilemap() {
     let (_project, mut state, mut app) = editor();
