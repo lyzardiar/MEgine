@@ -26,6 +26,10 @@ use std::path::Path;
 #[path = "mesh_inspector/tests.rs"]
 mod tests;
 
+#[cfg(test)]
+#[path = "mesh_inspector/interaction_tests.rs"]
+mod interaction_tests;
+
 const PREVIEW_HDR_H: f32 = 28.0;
 const PREVIEW_VP_H: f32 = 148.0;
 const PREVIEW_FOOT_H: f32 = 22.0;
