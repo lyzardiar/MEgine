@@ -11,11 +11,14 @@ fn sliced_tiled_image_pixels_and_mask_follow_center_and_density() {
         filter: QuadFilter::Nearest, border: [1.0; 4], ..Default::default() };
     let image = UiImage { sprite_path: "half".into(), draw_mode: SpriteDrawMode::Sliced,
         pixels_per_unit_multiplier: 0.5, ..Default::default() };
-    let node = probe.world.spawn((ParentEntity(probe.root), rect(8.0, 8.0, 11.0, 9.0), image)).id();
-    let read_row = |pixels: &[u8], y: u32| std::array::from_fn::<_, 11, _>(|x| pixel(pixels, 8 + x as u32, 8 + y));
-    let stretched = [RED, RED, GREEN, GREEN, GREEN, BLUE, BLUE, BLUE, BLUE, WHITE, WHITE];
-    let repeated = [RED, RED, GREEN, GREEN, BLUE, BLUE, GREEN, GREEN, BLUE, WHITE, WHITE];
-    let hollow = [RED, RED, CLEAR, CLEAR, CLEAR, CLEAR, CLEAR, CLEAR, CLEAR, WHITE, WHITE];
+    // A six-pixel interior samples each of the two texels three times without
+    // placing any pixel center on the nearest-filter tie. Tiling ends halfway
+    // through the second repeat, so its last two samples must both be green.
+    let node = probe.world.spawn((ParentEntity(probe.root), rect(8.0, 8.0, 10.0, 9.0), image)).id();
+    let read_row = |pixels: &[u8], y: u32| std::array::from_fn::<_, 10, _>(|x| pixel(pixels, 8 + x as u32, 8 + y));
+    let stretched = [RED, RED, GREEN, GREEN, GREEN, BLUE, BLUE, BLUE, WHITE, WHITE];
+    let repeated = [RED, RED, GREEN, GREEN, BLUE, BLUE, GREEN, GREEN, WHITE, WHITE];
+    let hollow = [RED, RED, CLEAR, CLEAR, CLEAR, CLEAR, CLEAR, CLEAR, WHITE, WHITE];
     for (mode, expected) in [(SpriteDrawMode::Sliced, stretched), (SpriteDrawMode::Tiled, repeated)] {
         probe.world.get_mut::<UiImage>(node).unwrap().draw_mode = mode;
         for fill in [true, false] {
@@ -30,7 +33,11 @@ fn sliced_tiled_image_pixels_and_mask_follow_center_and_density() {
     let mut assets = CanvasMaskAssets::default();
     assets.insert_probe("half", sprite, &[255; 16]);
     probe.world.insert_resource(assets);
-    probe.world.entity_mut(node).insert(UiMask { show_mask_graphic: false, ..Default::default() });
+    // Keep odd dimensions for the independent mask and hit-test boundary checks.
+    probe.world.entity_mut(node).insert((
+        rect(8.0, 8.0, 11.0, 9.0),
+        UiMask { show_mask_graphic: false, ..Default::default() },
+    ));
     let child = probe.world.spawn((ParentEntity(node), rect(0.0, 0.0, 11.0, 9.0),
         UiImage { color: [0.0, 1.0, 0.0, 1.0], ..Default::default() })).id();
     for mode in [SpriteDrawMode::Sliced, SpriteDrawMode::Tiled] {
