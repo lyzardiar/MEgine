@@ -11,6 +11,7 @@ const ALPHA: &str = "AssetPreviewAlpha";
 const AREA: &str = "AssetInspectorPreview";
 const SPRITE: &str = "SpritePreviewBox";
 const DEFAULT_HEIGHT: f32 = 180.0;
+const MAX_AUTO_HEIGHT: f32 = 360.0;
 
 struct Capture {
     path: PathBuf,
@@ -32,8 +33,12 @@ pub(crate) struct State {
 
 impl State {
     pub(crate) fn height(&self, limit: f32) -> f32 {
+        self.height_or(limit, DEFAULT_HEIGHT)
+    }
+
+    fn height_or(&self, limit: f32, preferred: f32) -> f32 {
         self.limit.set(limit);
-        self.requested_height.unwrap_or(DEFAULT_HEIGHT).clamp(48.0_f32.min(limit), limit)
+        self.requested_height.unwrap_or(preferred).clamp(48.0_f32.min(limit), limit)
     }
 
     pub(crate) fn release(&mut self) { self.capture = None; self.pressed = false; }
@@ -77,9 +82,15 @@ pub(crate) fn grip(tree: &mut UiTree, parent: UiNodeId) {
 pub(crate) fn attach(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, path: &Path, width: f32, available: f32) {
     let limit = available - 42.0;
     if width < 72.0 || limit < 32.0 { return; }
-    let height = state.asset_preview.height(limit);
+    let detail = crate::project_panel::thumbnails::supports_detail(path);
+    let height = if detail {
+        // Preserve an explicit drag until a double-click restores automatic sizing.
+        state.asset_preview.height_or(limit, width.min(MAX_AUTO_HEIGHT))
+    } else {
+        state.asset_preview.height(limit)
+    };
     let magnified = state.asset_preview.magnified.as_deref() == Some(path);
-    let caption = if crate::project_panel::thumbnails::supports_detail(path) {
+    let caption = if detail {
         "Preview · ≤512 px"
     } else {
         "Thumbnail · ≤160 px"
@@ -208,7 +219,7 @@ mod tests {
         let mut input = EditorInputController::default();
         let tree = document(&state, &path, 528.0);
         let area = rect(&tree, AREA);
-        assert_eq!((area.width, area.height), (528.0, DEFAULT_HEIGHT));
+        assert_eq!((area.width, area.height), (528.0, MAX_AUTO_HEIGHT));
         assert!(rect(&tree, "AssetInspActions").y + rect(&tree, "AssetInspActions").height <= area.y);
         let grip = center(rect(&tree, GRIP));
         button(&mut input, &mut state, &mut app, &tree, grip, true);
@@ -216,14 +227,17 @@ mod tests {
         input.handle_cursor_moved(end[0], end[1], Some(&tree), &mut state, &mut app);
         button(&mut input, &mut state, &mut app, &tree, end, false);
         let tree = document(&state, &path, 528.0);
-        assert_eq!(rect(&tree, AREA).height, DEFAULT_HEIGHT + 72.0);
+        assert_eq!(rect(&tree, AREA).height, MAX_AUTO_HEIGHT + 72.0);
+        let resized = document(&state, &path, 290.0);
+        assert_eq!(rect(&resized, AREA).height, MAX_AUTO_HEIGHT + 72.0);
         let grip = center(rect(&tree, GRIP));
         for _ in 0..2 {
             button(&mut input, &mut state, &mut app, &tree, grip, true);
             button(&mut input, &mut state, &mut app, &tree, grip, false);
         }
         let tree = document(&state, &path, 528.0);
-        assert_eq!(rect(&tree, AREA).height, DEFAULT_HEIGHT);
+        assert_eq!(rect(&tree, AREA).height, MAX_AUTO_HEIGHT);
+        assert_eq!(rect(&document(&state, &path, 290.0), AREA).height, 290.0);
         let toggle = center(rect(&tree, ZOOM));
         button(&mut input, &mut state, &mut app, &tree, toggle, true);
         button(&mut input, &mut state, &mut app, &tree, toggle, false);
@@ -245,6 +259,33 @@ mod tests {
         assert_eq!(state.focus_panel, FocusPanel::Project);
         assert!(!state.scene_dirty);
         assert_eq!(std::fs::read_to_string(path).unwrap(), "asset");
+    }
+
+    #[test]
+    fn asset_preview_drawer_scene_actions_and_grip_fit_short_narrow_inspectors() {
+        let stage = super::super::asset_preview_tests::stage();
+        for name in ["Sample.mscene.ron", "Sample.mscene.bin"] {
+            let path = stage.path().join(name);
+            std::fs::write(&path, []).unwrap();
+            let mut state = EditorState::default();
+            state.selected_asset = Some(path.clone());
+            for (w,h) in [(180.0, 360.0), (240.0, 420.0), (368.0, 807.0)] {
+                let mut tree = UiTree::new();
+                let root = super::super::build_asset_inspector(&mut tree, &state, &path, w, h);
+                tree.set_root(root);
+                tree.compute_layout(w, h);
+                let area = rect(&tree, AREA);
+                assert!(area.height <= area.width && area.height >= 128.0);
+                if w > 360.0 { assert_eq!(area.height, MAX_AUTO_HEIGHT); }
+                for id in ["AssetOpenSelectedBtn", "AssetRevealBtn", ZOOM, GRIP] {
+                    let button = rect(&tree, id);
+                    assert!(button.x >= 0.0 && button.x + button.width <= w + 0.5, "{id}: {button:?}");
+                    assert!(button.y + button.height <= h + 0.5, "{id}: {button:?}");
+                    let [x,y] = center(button);
+                    assert_eq!(hover_name(&tree, x, y), id);
+                }
+            }
+        }
     }
 
     #[test]

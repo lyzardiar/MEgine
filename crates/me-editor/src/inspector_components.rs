@@ -147,7 +147,9 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
     let fake_entry = crate::state::DiskAssetEntry { name: name.clone(), path: path.to_path_buf(), is_dir, ext: ext.clone() };
     let (glyph, color) = asset_icon(&fake_entry, false);
 
-    let hdr = kit::row(tree, "AssetInspHdr", 44.0, 10.0, [14.0, 14.0]);
+    const HEADER_H: f32 = 44.0;
+    const ACTIONS_H: f32 = 38.0;
+    let hdr = kit::row(tree, "AssetInspHdr", HEADER_H, 10.0, [14.0, 14.0]);
     let icn = kit::icon(tree, "AssetInspHdr::ic", glyph, 20.0, color);
     let title = kit::text_grow(tree, "AssetInspHdr::lbl", &name, 13.5, pk::HI, FontKind::SansSemibold);
     tree.add_child(hdr, icn);
@@ -197,15 +199,31 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
     tree.add_child(content, sec);
 
     if script { crate::inspector_panel::script::asset_summary(tree, state, content, path, w); }
-    let act = kit::row(tree, "AssetInspActions", 38.0, 8.0, [14.0, 14.0]);
-    if !is_dir && (ext == "mscene" || name.ends_with(".mscene.ron")) {
-        let b = kit::text_btn(tree, state, "AssetOpenSelectedBtn", Some(ic::IMPORT), "Open Scene", false, 26.0, true, false, pk::PINK);
+    let scene = !is_dir && (ext == "mscene" || crate::scene_document::is_scene_document(path));
+    let padding = if w < 260.0 { 8.0 } else { 14.0 };
+    let available = w - 2.0 * padding;
+    let open_width = if scene { kit::text_btn_width("Open Scene", true, false) + 8.0 } else { 0.0 };
+    let compact = open_width + kit::text_btn_width("Show in Explorer", true, false) > available;
+    let act = kit::row(tree, "AssetInspActions", ACTIONS_H, 8.0, [padding; 2]);
+    if scene {
+        let b = kit::text_btn(tree, state, "AssetOpenSelectedBtn", (!compact).then_some(ic::IMPORT), if compact { "Open" } else { "Open Scene" }, false, 26.0, true, false, pk::PINK);
+        tree.get_mut(b).unwrap().accessible_label = Some("Open Scene".into());
         tree.add_child(act, b);
     }
-    let rev = kit::text_btn(tree, state, "AssetRevealBtn", Some(ic::FOLDER_OPEN), "Show in Explorer", false, 26.0, true, false, pk::TEXT);
+    let rev = kit::text_btn(tree, state, "AssetRevealBtn", (!compact).then_some(ic::FOLDER_OPEN), if compact { "Reveal" } else { "Show in Explorer" }, false, 26.0, true, false, pk::TEXT);
+    tree.get_mut(rev).unwrap().accessible_label = Some("Show in Explorer".into());
     tree.add_child(act, rev);
     tree.add_child(content, act);
-    if visual { static_preview::attach(tree, content, state, path, w, h - 48.0); }
+    if visual {
+        let metadata = tree.get(sec).unwrap();
+        let [_, top, _, bottom] = metadata.style.padding_sides();
+        let rows = metadata.children.len();
+        let meta_h = top + bottom + rows as f32 * crate::insp_widgets::FIELD_H
+            + rows.saturating_sub(1) as f32 * metadata.style.gap;
+        // Keep the grip reachable in a short Inspector. Very small windows can still scroll.
+        let room = (h - HEADER_H - 1.0 - meta_h - ACTIONS_H).max(138.0);
+        static_preview::attach(tree, content, state, path, w, room);
+    }
 
     if !visual && matches!(ext.as_str(), "ron" | "js" | "mjs" | "ts" | "rs" | "wgsl" | "json" | "toml" | "md")
         && (!script || crate::inspector_panel::script_assets::safe_asset(state, &state.rel_path(path)).is_some())
