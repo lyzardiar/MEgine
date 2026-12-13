@@ -357,6 +357,9 @@ fn project_material_reference_panel_and_delete_readback() {
                 node.name.starts_with("ProjectRefsReveal_") && matches!(node.kind, me_ui::WidgetKind::Button { .. })
             }).collect::<Vec<_>>();
             assert_eq!(buttons.len(), 6);
+            let list = crate::workspace::find_rect(&frame.tree, "ProjectRefsList").unwrap();
+            let detail = crate::workspace::find_rect(&frame.tree, "ProjectRefsRow_5::detail").unwrap();
+            assert!(detail.y + detail.height <= list.y + list.height, "last row detail must fit above footer");
             for button in buttons {
                 let r = button.computed_rect;
                 assert_eq!(crate::controls::hover_name(&frame.tree, r.x + r.width * 0.5, r.y + r.height * 0.5), button.name);

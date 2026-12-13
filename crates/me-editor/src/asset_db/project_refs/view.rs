@@ -76,7 +76,7 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
     let available = (height - 86.0 - footer_height).max(78.0);
     let row_height = (available / PAGE as f32).floor();
     let list = tree.spawn("ProjectRefsList", WidgetKind::Panel, UiStyle {
-        height: Some(available), flex_shrink: 0.0, clip_children: true, direction: FlexDir::Column,
+        height: Some(available), gap: 0.0, flex_shrink: 0.0, clip_children: true, direction: FlexDir::Column,
         ..Default::default()
     });
     tree.add_child(parent, list);
@@ -96,7 +96,7 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
         let detail = if item.depth > 1 { format!("{} hops · {}", item.depth, item.detail) } else { item.detail.clone() };
         if row_height >= 36.0 {
             let texts = tree.spawn(format!("{id}::body"), WidgetKind::Panel, UiStyle {
-                direction: FlexDir::Column, flex_grow: 1.0, width: Some(0.0), height: Some(35.0),
+                direction: FlexDir::Column, gap: 0.0, flex_grow: 1.0, width: Some(0.0), height: Some(35.0),
                 align_items: Some(Align::Stretch), clip_children: true, ..Default::default()
             });
             tree.add_child(row, texts);

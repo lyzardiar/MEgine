@@ -61,7 +61,7 @@ pub fn attach_active_modal(
         ActiveModal::ProjectSettings => ("Project Settings", ic::SETTINGS, if state.settings_category == SettingsCategory::AudioMixer { 763.0 } else { 720.0 }, 470.0f32),
         ActiveModal::BuildSettings => ("Build Settings", ic::PACKAGE, 620.0f32, 540.0f32),
         ActiveModal::UndoHistory => ("Undo History", ic::HISTORY, 460.0f32, 430.0f32),
-        ActiveModal::AssetDelete => ("Move to Project Trash?", ic::TRASH_2, 510.0f32, 314.0f32),
+        ActiveModal::AssetDelete => ("Move to Project Trash?", ic::TRASH_2, 510.0f32, 260.0f32),
         ActiveModal::AssetReferences => ("Asset References · Saved Files", ic::SEARCH, 700.0f32, 470.0f32),
         ActiveModal::SpriteDraftLeave => ("Unsaved Sprite Changes", ic::SETTINGS, 460.0f32, 260.0f32),
         ActiveModal::GameResolution => ("Custom Game Resolution", ic::SETTINGS, 372.0, 226.0),

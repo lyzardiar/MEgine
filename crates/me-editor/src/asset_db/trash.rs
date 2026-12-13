@@ -252,46 +252,68 @@ pub(crate) fn restore(state: &mut EditorState, app: &mut App) {
 
 pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32) {
     let Some(request) = &state.pending_asset_delete else { return };
+    use crate::kit;
     let width = width - 32.0;
     let warning = if request.before.folder {
-        "Move this folder, all its contents and their metadata to Project Trash?"
+        "Move this folder, its contents and metadata?"
     } else {
-        "Move this asset and its metadata to Project Trash?"
+        "Move this asset and its metadata?"
     };
-    let note = "References may break. Assets > Restore Last Deleted Asset can recover it until Library is cleared.";
+    let note = "References may break. Use Assets > Restore Last Deleted Asset before clearing Library.";
     let body = tree.spawn(
         "AssetDeleteBody",
         me_ui::WidgetKind::Panel,
         me_ui::UiStyle {
             width: Some(width + 32.0),
+            flex_grow: 1.0,
             direction: me_ui::FlexDir::Column,
             pad: Some([14.0, 12.0, 14.0, 12.0]),
             gap: 4.0,
             ..Default::default()
         },
     );
-    let actions = crate::kit::row(tree, "AssetDeleteActions", 32.0, 6.0, [0.0, 0.0]);
-    crate::inspector_2d::action(tree, state, actions, "AssetDeleteReview", if width < 400.0 { "References" } else { "Review References" });
-    crate::inspector_2d::action(tree, state, actions, "AssetDeleteCancel", "Cancel");
-    crate::inspector_2d::action(tree, state, actions, "AssetDeleteConfirm", "Move to Trash");
     crate::canvas_binding_ui::wrapped_label(tree, body, "AssetDeleteWarning", warning, pk::HI, width);
-    let prefix = if request.changed { "References changed. Confirm again" } else { "Current scene" };
+    let path = state.asset_rel(&request.path);
+    let mut display = path.as_str();
+    if kit::measure(display, 12.0, me_ui::FontKind::Sans) > width - 4.0 {
+        // Keep the leaf visible even for a deep selection. Never push actions out of the dialog.
+        let mut visible = "";
+        for (index, _) in display.char_indices().rev().take(160) {
+            if kit::measure(&display[index..], 12.0, me_ui::FontKind::Sans) > width - 24.0 { break; }
+            visible = &display[index..];
+        }
+        display = visible;
+    }
+    let text = if path == display { path.clone() } else { format!("…{display}") };
+    let label = kit::text(tree, "AssetDeletePath", &text, 12.0, pk::HI, me_ui::FontKind::SansSemibold, Some(width));
+    tree.get_mut(label).unwrap().accessible_label = Some(path);
+    tree.add_child(body, label);
+    let rule = kit::hline(tree, "AssetDeleteDivider");
+    tree.add_child(body, rule);
+    let prefix = if request.changed { "Changed · Confirm again" } else { "Current scene" };
     let kind = if request.before.folder { "folder path matches" } else { "referencing objects" };
-    let live = format!("{prefix} · {} {kind}", request.live.len());
+    let live = format!("{prefix} · {kind}  {}", request.live.len());
     let color = if request.live.is_empty() && !request.changed { pk::TEXT } else { pk::WARN };
     crate::canvas_binding_ui::wrapped_label(tree, body, "AssetDeleteLive", &live, color, width);
-    let saved = super::project_refs::trash_summary(state, &request.path)
-        .unwrap_or_else(|| "Saved files not checked · Review References to scan".into());
-    crate::canvas_binding_ui::wrapped_label(tree, body, "AssetDeleteSaved", &saved, pk::TEXT, width);
+    let saved = super::project_refs::trash_summary(state, &request.path).unwrap_or_else(|| "Saved files not checked".into());
+    let review = kit::row(tree, "AssetDeleteReport", 30.0, 6.0, [0.0, 0.0]);
+    let label = kit::text_grow(tree, "AssetDeleteSaved", &saved, 11.0, pk::TEXT, me_ui::FontKind::Sans);
+    tree.add_child(review, label);
+    let check = kit::text_btn(tree, state, "AssetDeleteReview", None, if width < 400.0 { "Review" } else { "Review References" },
+        false, 24.0, true, false, pk::TEXT);
+    tree.add_child(review, check);
+    tree.add_child(body, review);
     crate::canvas_binding_ui::wrapped_label(tree, body, "AssetDeleteRecovery", note, pk::WARN, width);
+    let space = kit::spacer(tree, "AssetDeleteBodySpace");
+    tree.add_child(body, space);
+    let actions = kit::row(tree, "AssetDeleteActions", 30.0, 8.0, [0.0, 0.0]);
+    let space = kit::spacer(tree, "AssetDeleteActionSpace");
+    tree.add_child(actions, space);
+    let cancel = kit::text_btn(tree, state, "AssetDeleteCancel", None, "Cancel", false, 26.0, true, false, pk::HI);
+    tree.add_child(actions, cancel);
+    let confirm = kit::text_btn(tree, state, "AssetDeleteConfirm", Some(me_ui::icons::lucide::TRASH_2),
+        "Move to Trash", false, 26.0, true, false, pk::ERR);
+    tree.add_child(actions, confirm);
     tree.add_child(body, actions);
-    crate::canvas_binding_ui::wrapped_label(
-        tree,
-        body,
-        "AssetDeletePath",
-        &state.asset_rel(&request.path),
-        pk::TEXT,
-        width,
-    );
     tree.add_child(parent, body);
 }
