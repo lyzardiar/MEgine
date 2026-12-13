@@ -69,3 +69,216 @@ fn lighting_window_and_inspector_toggle_the_extracted_sun_without_changing_its_i
     assert!(handle_unity_command("DirLightShadowsToggle", &mut state, &mut app, None));
     assert!(app.world.resource::<ExtractedScene>().dir_light.unwrap().cast_shadows);
 }
+
+fn laid_out_lighting(app: &App, state: &EditorState, width: f32, height: f32) -> UiTree {
+    let mut tree = UiTree::new();
+    let root = build_lighting_panel(&mut tree, app, state, width, height);
+    tree.set_root(root);
+    tree.compute_layout(width, height);
+    if clamp_scroll(&mut tree, state) {
+        tree.compute_layout(width, height);
+    }
+    tree
+}
+
+fn click_lighting(
+    input: &mut crate::controls::EditorInputController,
+    tree: &UiTree,
+    app: &mut App,
+    state: &mut EditorState,
+    id: &str,
+) {
+    use winit::event::{ElementState, MouseButton};
+
+    let rect = crate::workspace::find_rect(tree, id).unwrap_or_else(|| panic!("missing {id}"));
+    let (x, y) = (rect.x + rect.width * 0.5, rect.y + rect.height * 0.5);
+    assert_eq!(crate::controls::hover_name(tree, x, y), id);
+    input.handle_cursor_moved(x, y, Some(tree), state, app);
+    input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, tree, state, app, None);
+    input.handle_mouse_button(MouseButton::Left, ElementState::Released, tree, state, app, None);
+}
+
+fn render_preview_project() -> (me_project::StagingDir, EditorState, App) {
+    let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let project = me_project::StagingDir::new(&scratch.canonicalize().unwrap()).unwrap();
+    let (state, app) = open_render_preview(project.path());
+    (project, state, app)
+}
+
+fn open_render_preview(path: &std::path::Path) -> (EditorState, App) {
+    let mut state = EditorState::for_project(path.to_owned(), path.join("assets"));
+    let mut app = crate::build_editor_app(true);
+    crate::preview_lighting::restore(&mut state, &mut app);
+    (state, app)
+}
+
+#[test]
+fn lighting_narrow_tabs_reset_scroll_and_keep_section_folds() {
+    use crate::{controls::EditorInputController, workspace::find_rect};
+    use winit::event::MouseScrollDelta;
+
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    state.scene_is_2d = false;
+    for index in 0..12 {
+        app.world.spawn((SceneName(format!("Point {index}")), PointLight::default()));
+    }
+    let mut input = EditorInputController::default();
+    let panel = |app: &App, state: &EditorState| laid_out_lighting(app, state, 240.0, 180.0);
+    let pages = [
+        ("LightTab_Real", LightingTab::RealtimeLights, "LightSec_Sun", "LightSunBody"),
+        ("LightTab_Post", LightingTab::PostProcessing, "PostSec_Ibl", "PostIblBody"),
+        ("LightTab_Env", LightingTab::Environment, "LightSec_Env", "LightEnvBody"),
+    ];
+
+    for (tab, page, _, _) in pages {
+        let tree = panel(&app, &state);
+        let view = find_rect(&tree, "LightingScroll").unwrap();
+        input.handle_cursor_moved(view.x + 10.0, view.y + 12.0, Some(&tree), &mut state, &mut app);
+        input.handle_wheel(MouseScrollDelta::LineDelta(0.0, -1.0), Some(&tree), &mut state, &mut app);
+        assert!(state.tools.light_scroll.get() > 0.0);
+        let tab_rect = find_rect(&tree, tab).unwrap();
+        assert!(tab_rect.width > 20.0 && tab_rect.x + tab_rect.width <= 240.0);
+        click_lighting(&mut input, &tree, &mut app, &mut state, tab);
+        assert_eq!(state.tools.light_tab, page);
+        assert_eq!(state.tools.light_scroll.get(), 0.0);
+    }
+
+    for (tab, _, header, body) in pages {
+        let tree = panel(&app, &state);
+        click_lighting(&mut input, &tree, &mut app, &mut state, tab);
+        let tree = panel(&app, &state);
+        assert!(find_rect(&tree, body).is_some());
+        click_lighting(&mut input, &tree, &mut app, &mut state, header);
+        assert!(find_rect(&panel(&app, &state), body).is_none());
+    }
+
+    for (tab, _, _, body) in pages {
+        let tree = panel(&app, &state);
+        click_lighting(&mut input, &tree, &mut app, &mut state, tab);
+        assert!(find_rect(&panel(&app, &state), body).is_none());
+    }
+    let tree = panel(&app, &state);
+    click_lighting(&mut input, &tree, &mut app, &mut state, "LightSec_Env");
+    assert!(find_rect(&panel(&app, &state), "LightEnvBody").is_some());
+    assert!(state.tools.light_folded.contains("LightSec_Sun"));
+    assert!(state.tools.light_folded.contains("PostSec_Ibl"));
+}
+
+#[test]
+fn lighting_shading_buttons_change_only_the_scene_view_in_all_six_modes() {
+    use crate::controls::EditorInputController;
+    use me_render::MeshRenderer;
+    use me_ui::{PaintOutput, UiRect, ViewportSlotRect};
+
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    state.scene_is_2d = false;
+    let camera = app.world.spawn((Camera3D::default(), LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
+    let mesh = app.world.spawn((MeshRenderer::default(), LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
+    app.tick_edit_only();
+    let rect = UiRect { width: 300.0, height: 200.0, ..Default::default() };
+    let paint = PaintOutput {
+        viewports: vec![ViewportSlotRect { view_id: 0, rect }, ViewportSlotRect { view_id: 2, rect }],
+        ..Default::default()
+    };
+    let mut input = EditorInputController::default();
+    for (id, mode) in [
+        ("ViewMode_ShadedWire", DebugViewMode::ShadedWireframe),
+        ("ViewMode_Wireframe", DebugViewMode::Wireframe),
+        ("ViewMode_Normal", DebugViewMode::Normal),
+        ("ViewMode_Albedo", DebugViewMode::Albedo),
+        ("ViewMode_Overdraw", DebugViewMode::Overdraw),
+        ("ViewMode_Lit", DebugViewMode::Lit),
+    ] {
+        let tree = laid_out_lighting(&app, &state, 360.0, 500.0);
+        click_lighting(&mut input, &tree, &mut app, &mut state, id);
+        let (scene, _, game) = crate::viewport_scene::collect_active_views(&mut app, &state, &paint);
+        let (scene, _, _) = scene.expect("Scene viewport");
+        let (game, _, _) = game.expect("Game viewport");
+        assert_eq!(scene.debug_mode, mode, "{id}");
+        assert!(scene.draws.iter().any(|draw| draw.entity == mesh));
+        assert_eq!(game.active_camera, Some(camera));
+        assert_eq!(game.debug_mode, DebugViewMode::Lit, "{id}");
+    }
+    assert!(!state.scene_dirty);
+    assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), 0);
+}
+
+#[test]
+fn lighting_post_fx_render_scale_drag_resizes_game_except_pixel_perfect_and_reopens() {
+    use crate::{controls::EditorInputController, game_input::sync_game_view, state::GameAspect, workspace::find_rect};
+    use me_render::{PixelPerfectCamera2D, RenderPipelineAsset};
+    use me_ui::UiRect;
+    use winit::event::{ElementState, MouseButton};
+
+    let (project, mut state, mut app) = render_preview_project();
+    state.new_2d_scene(&mut app);
+    state.game_aspect = GameAspect::Free;
+    let camera = find_main_camera(&app).expect("2D camera");
+    let slot = UiRect { width: 320.0, height: 180.0, ..Default::default() };
+    let game_target = |app: &mut App, state: &EditorState| {
+        let (scene, view) = sync_game_view(app, state, slot);
+        let (scene, width, height) = scene.expect("Game viewport");
+        assert_eq!(scene.active_camera, Some(camera));
+        assert_eq!(view.viewport.target_size, [width, height]);
+        [width, height]
+    };
+    app.world.get_mut::<Camera3D>(camera).unwrap().pixel_perfect_2d = None;
+    let mut input = EditorInputController::default();
+    let tree = laid_out_lighting(&app, &state, 460.0, 740.0);
+    click_lighting(&mut input, &tree, &mut app, &mut state, "LightTab_Post");
+    for (end_fraction, scale, size) in [(-0.1, 0.5, [160, 90]), (1.1, 2.0, [640, 360])] {
+        let tree = laid_out_lighting(&app, &state, 460.0, 740.0);
+        let id = "Slider_UrpRenderScale";
+        let bar = find_rect(&tree, id).expect("Render Scale slider");
+        let (x, y) = (bar.x + bar.width * 0.5, bar.y + bar.height * 0.5);
+        assert_eq!(crate::controls::hover_name(&tree, x, y), id);
+        input.handle_cursor_moved(x, y, Some(&tree), &mut state, &mut app);
+        input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut state, &mut app, None);
+        input.handle_cursor_moved(bar.x + bar.width * end_fraction, y, Some(&tree), &mut state, &mut app);
+        input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut state, &mut app, None);
+        assert_eq!(app.world.resource::<RenderPipelineAsset>().render_scale, scale);
+        assert_eq!(game_target(&mut app, &state), size);
+
+        app.world.get_mut::<Camera3D>(camera).unwrap().pixel_perfect_2d = Some(PixelPerfectCamera2D::default());
+        assert_eq!(game_target(&mut app, &state), [320, 180]);
+        assert!(matches!(
+            crate::game_input::game_pixel_status_for_slot(&app.world, slot),
+            crate::game_input::GamePixelStatus::Active(_)
+        ));
+        app.world.get_mut::<Camera3D>(camera).unwrap().pixel_perfect_2d = None;
+    }
+    assert_eq!(crate::game_input::viewport_dimensions(&app.world, [20.0, 4098.0]), [128, 4096]);
+    assert!(!state.scene_dirty);
+    assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), 0);
+    let (_, reopened) = open_render_preview(project.path());
+    assert_eq!(reopened.world.resource::<RenderPipelineAsset>().render_scale, 2.0);
+}
+
+#[test]
+fn lighting_post_fx_ssao_resolution_toggle_persists_and_reaches_scene_extraction() {
+    use crate::controls::EditorInputController;
+    use me_render::RenderPipelineAsset;
+
+    let (project, mut state, mut app) = render_preview_project();
+    let initial = *app.world.resource::<RenderPipelineAsset>();
+    let mut input = EditorInputController::default();
+    let tree = laid_out_lighting(&app, &state, 460.0, 740.0);
+    click_lighting(&mut input, &tree, &mut app, &mut state, "LightTab_Post");
+    let tree = laid_out_lighting(&app, &state, 460.0, 740.0);
+    click_lighting(&mut input, &tree, &mut app, &mut state, "UrpSsaoFullBtn");
+
+    let expected = RenderPipelineAsset { ssao_full_resolution: !initial.ssao_full_resolution, ..initial };
+    let pipeline = |state: &EditorState, app: &App| crate::viewport_scene::build_viewport_scene(app, state, true, 1.5).pipeline;
+    assert_eq!(pipeline(&state, &app), expected);
+    assert!(handle_unity_command("RenderPreviewUndo", &mut state, &mut app, None));
+    assert_eq!(pipeline(&state, &app), initial);
+    assert!(handle_unity_command("RenderPreviewRedo", &mut state, &mut app, None));
+    assert_eq!(pipeline(&state, &app), expected);
+    let (reopened, next_app) = open_render_preview(project.path());
+    assert_eq!(pipeline(&reopened, &next_app), expected);
+    assert!(!state.scene_dirty);
+    assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), 0);
+}

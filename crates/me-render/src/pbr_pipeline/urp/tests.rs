@@ -33,3 +33,44 @@ fn bloom_target_reuse_keeps_two_sizes_and_releases_cached_views() {
     assert!(renderer.bloom_pyramid.is_none() && renderer.idle_bloom_pyramid.is_none());
     assert_ne!(renderer.ensure_bloom_pyramid(864, 480), scene);
 }
+
+#[test]
+fn urp_ssao_full_resolution_allocates_both_targets_and_falls_back_for_software() {
+    use crate::CanvasDraw;
+    use crate::frame_debugger::{FrameDebugCaptureInput, FrameDebugTarget};
+
+    let size = [96, 64];
+    let format = wgpu::TextureFormat::Rgba8UnormSrgb;
+    // Keep the actual device and shader capabilities, while explicitly exercising each policy.
+    for software in [false, true] {
+        let mut gpu = me_gpu::GpuDevice::new_headless(me_gpu::GpuDeviceConfig {
+            disable_timestamp_query: true,
+            ..Default::default()
+        }).expect("headless GPU device");
+        std::sync::Arc::get_mut(&mut gpu).unwrap().caps.is_software = software;
+        let mut renderer = SceneRenderer::new(gpu, format);
+        let mut scene = crate::ExtractedScene::material_preview(None, size[0] as f32 / size[1] as f32);
+        scene.env.ssao_enabled = true;
+
+        for full_resolution in [false, true] {
+            scene.pipeline.ssao_full_resolution = full_resolution;
+            let capture = renderer.capture_frame_debug(FrameDebugCaptureInput {
+                target: FrameDebugTarget::GameView,
+                size,
+                format,
+                scene: &scene,
+                canvas: CanvasDraw::default(),
+                overlay: None,
+            }, None).unwrap();
+            let report = capture.report();
+            let expected = if full_resolution && !software { [96, 64] } else { [48, 32] };
+            for label in ["ssao_raw", "ssao_blurred"] {
+                let resource = report.render_graph.graphs().iter().flat_map(|graph| &graph.resources)
+                    .find(|resource| resource.label == label).unwrap_or_else(|| panic!("missing {label}"));
+                assert_eq!([resource.desc.width, resource.desc.height], expected, "{label}, software={software}, full_resolution={full_resolution}");
+                assert!(resource.physical_slot.is_some(), "{label} has no physical allocation");
+                assert!(!resource.live_writers.is_empty() && !resource.live_readers.is_empty(), "{label} is unused");
+            }
+        }
+    }
+}
