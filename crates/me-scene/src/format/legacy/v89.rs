@@ -6,7 +6,7 @@ use super::v73::archive_scene;
 use super::v91::{ImageV91, TextV91};
 use crate::format::*;
 
-archive_scene!(@controls [SerializedUiInputField] [ImageV91] [TextV91]
+archive_scene!(@controls [super::input_field_v84::InputFieldV92] [ImageV91] [TextV91]
     SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D,
     [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV89, SceneV89,

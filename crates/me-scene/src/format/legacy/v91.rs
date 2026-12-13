@@ -150,7 +150,7 @@ impl From<UiText> for TextV91 {
 }
 
 archive_scene!(@controls @material [physics_material::WithMaterial]
-    [SerializedUiInputField] [ImageV91] [TextV91]
+    [super::input_field_v84::InputFieldV92] [ImageV91] [TextV91]
     SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D,
     [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV91, SceneV91,
@@ -280,7 +280,7 @@ fn canvas_style_mscene91_preserves_existing_graphics_and_renderer_presence() {
     });
     label.override_color_tags = true;
     let saved = encode_scene_bin(&scene).unwrap();
-    assert!(saved.starts_with(b"MSCENE92"));
+    assert!(saved.starts_with(SCENE_BIN_MAGIC));
     assert_eq!(decode_scene_bin(&saved).unwrap(), scene);
     assert_eq!(
         decode_scene_ron(&ron::to_string(&scene).unwrap()).unwrap(),

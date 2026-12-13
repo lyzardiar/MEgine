@@ -291,6 +291,11 @@ impl TextEditLayout {
     /// Subtract it from glyph and decoration origins, or add it to a hit position.
     pub fn horizontal_scroll(&self, caret: usize, current: f32, viewport: UiRect) -> f32 {
         let Some(caret) = self.caret_rect(caret) else { return 0.0; };
+        self.horizontal_scroll_for_rect(caret, current, viewport)
+    }
+
+    /// Follow an authored caret rectangle in the same unscrolled space as the shaped text.
+    pub fn horizontal_scroll_for_rect(&self, caret: UiRect, current: f32, viewport: UiRect) -> f32 {
         let end = self.lines.iter().flat_map(|line| &line.spans)
             .map(|span| span.leading.max(span.trailing)).fold(caret.x, f32::max);
         follow_horizontal_scroll(current, caret, end, viewport)

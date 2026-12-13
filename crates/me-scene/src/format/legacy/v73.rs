@@ -202,7 +202,7 @@ pub(in crate::format) fn decode_bin_v86(payload: &[u8]) -> Result<SceneAsset, Sc
     Err(SceneFormatError::Binary("unrecognized MSCENE86 entity layout".into()))
 }
 
-archive_scene!(@controls [SerializedUiInputField] [ImageV91] [TextV91] SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+archive_scene!(@controls [super::input_field_v84::InputFieldV92] [ImageV91] [TextV91] SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV87, SceneV87,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
     timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorController>,
@@ -215,7 +215,7 @@ pub(in crate::format) fn decode_bin_v87(payload: &[u8]) -> Result<SceneAsset, Sc
     Err(SceneFormatError::Binary("unrecognized MSCENE87 entity layout".into()))
 }
 
-archive_scene!(@controls [SerializedUiInputField] [ImageV91] [TextV91] SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+archive_scene!(@controls [super::input_field_v84::InputFieldV92] [ImageV91] [TextV91] SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV88, SceneV88,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
     timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorController>,
@@ -973,6 +973,7 @@ fn input_field_edit_style_reads_mscene84_and_round_trips_both_formats() {
         caret_color: [0.8, 0.1, 0.2, 1.0],
         selection_color: [0.1, 0.8, 0.2, 0.35],
         caret_blink_interval_ms: 0,
+        caret_width: 4,
     };
     scene.entities[0].ui_input_field.as_mut().unwrap().set_edit_style(style);
     let bytes = encode_scene_bin(&scene).unwrap();

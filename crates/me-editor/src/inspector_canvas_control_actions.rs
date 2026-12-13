@@ -195,10 +195,13 @@ fn edit_ops(app: &mut App, e: Entity, edit: Edit, move_content: Option<bool>) ->
 }
 
 pub(crate) fn is_field(id: &str) -> bool {
-    drag_drop::is_field(id) || standard::is_field(id) || PADDING.contains(&id) || SOFTNESS.contains(&id) || NORM.contains(&id) || matches!(id, "Input_ScrollSensitivity" | "Input_ScrollDragThreshold" | "Input_FieldInitialText" | "Input_FieldCharLimit" | "Input_FieldBlinkInterval") || id.starts_with("Input_InputEvent")
+    drag_drop::is_field(id) || standard::is_field(id) || PADDING.contains(&id) || SOFTNESS.contains(&id) || NORM.contains(&id) || matches!(id, "Input_ScrollSensitivity" | "Input_ScrollDragThreshold" | "Input_FieldInitialText" | "Input_FieldCharLimit" | "Input_FieldBlinkInterval" | "Input_FieldCaretWidth") || id.starts_with("Input_InputEvent")
 }
 fn blink_interval(text: &str) -> Option<u32> {
     text.trim().parse::<u32>().ok().filter(|value| *value <= me_scene::InputFieldEditStyle::MAX_CARET_BLINK_INTERVAL_MS)
+}
+fn caret_width(text: &str) -> Option<u32> {
+    text.trim().parse::<u32>().ok().filter(|value| (me_scene::InputFieldEditStyle::MIN_CARET_WIDTH..=me_scene::InputFieldEditStyle::MAX_CARET_WIDTH).contains(value))
 }
 fn number(text: &str) -> Option<f32> { text.trim().parse::<f32>().ok().filter(|n| n.is_finite()) }
 fn softness_number(text: &str) -> Option<u32> {
@@ -216,12 +219,13 @@ pub(crate) fn valid_draft(id: &str, text: &str) -> bool {
     if standard::is_field(id) { return standard::valid_draft(id, text); }
     if SOFTNESS.contains(&id) { return softness_number(text).is_some(); }
     if id == "Input_FieldBlinkInterval" { return blink_interval(text).is_some(); }
+    if id == "Input_FieldCaretWidth" { return caret_width(text).is_some(); }
     !is_field(id) || id == "Input_FieldInitialText" || id.starts_with("Input_InputEvent")
         || if id == "Input_FieldCharLimit" { text.trim().parse::<i64>().is_ok() } else { number(text).is_some() }
 }
 pub(crate) fn step(id: &str) -> Option<f32> {
     if id == "Input_FieldBlinkInterval" { Some(10.0) }
-    else if PADDING.contains(&id) || SOFTNESS.contains(&id) || matches!(id, "Input_FieldCharLimit" | "Input_ScrollSensitivity") { Some(1.0) }
+    else if PADDING.contains(&id) || SOFTNESS.contains(&id) || matches!(id, "Input_FieldCharLimit" | "Input_ScrollSensitivity" | "Input_FieldCaretWidth") { Some(1.0) }
     else if id == "Input_ScrollDragThreshold" { Some(0.5) } else if NORM.contains(&id) { Some(0.01) } else { None }
 }
 pub(crate) fn value(world: &World, e: Entity, id: &str) -> Option<String> {
@@ -240,6 +244,7 @@ pub(crate) fn value(world: &World, e: Entity, id: &str) -> Option<String> {
         "Input_FieldInitialText" => world.get::<UiInputField>(e)?.text.clone(),
         "Input_FieldCharLimit" => world.get::<UiInputField>(e)?.character_limit.to_string(),
         "Input_FieldBlinkInterval" => world.get::<UiInputField>(e)?.effective_edit_style().caret_blink_interval_ms.to_string(),
+        "Input_FieldCaretWidth" => world.get::<UiInputField>(e)?.effective_edit_style().caret_width.to_string(),
         _ => {
             let (binding, part) = event_field(world.get::<UiInputField>(e)?, id)?;
             match binding { InputTextBinding::SyncText { target_name, prefix } => if part == "Prefix" { prefix.clone() } else { target_name.clone() },
@@ -266,11 +271,17 @@ pub(crate) fn event_editable(state: &EditorState, e: Entity) -> bool {
         && !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
 }
 
+pub(crate) fn caret_width_editable(state: &EditorState, world: &World, e: Entity) -> bool {
+    event_editable(state, e) && !crate::inspector_2d_actions::object_locked(state, world, e)
+        && world.get::<UiInputField>(e).is_some()
+}
+
 pub(crate) fn edit_field(state: &mut EditorState, app: &mut App, e: Entity, id: &str, text: &str) -> bool {
     if drag_drop::edit_field(state, app, e, id, text) { return true; }
     if standard::edit_field(state, app, e, id, text) { return true; }
     if !is_field(id) { return false; }
     if id.starts_with("Input_InputEvent") && !event_editable(state, e) { return true; }
+    if id == "Input_FieldCaretWidth" && !caret_width_editable(state, &app.world, e) { return true; }
     if SOFTNESS.contains(&id) && !axis_editable(state, &app.world, e, id) { return true; }
     if !valid_draft(id, text) {
         if !SOFTNESS.contains(&id) { state.canvas_controls.flash = Some((e, id.into(), std::time::Instant::now())); }
@@ -319,6 +330,11 @@ fn field_change(world: &World, e: Entity, id: &str, text: &str) -> Option<(&'sta
             "Input_FieldBlinkInterval" => {
                 let mut style = input.effective_edit_style();
                 style.caret_blink_interval_ms = blink_interval(text)?;
+                input.set_edit_style(style);
+            }
+            "Input_FieldCaretWidth" => {
+                let mut style = input.effective_edit_style();
+                style.caret_width = caret_width(text)?;
                 input.set_edit_style(style);
             }
             _ => if let Some((_, part)) = event_field(&input, id) {
@@ -463,6 +479,7 @@ pub(crate) fn issue(error: CanvasBindingError) -> String {
 pub(crate) fn axis_editable(state: &EditorState, world: &World, e: Entity, id: &str) -> bool {
     if drag_drop::is_field(id) { return drag_drop::editable(state, e); }
     if id.starts_with("Input_InputEvent") { return event_editable(state, e); }
+    if id == "Input_FieldCaretWidth" { return caret_width_editable(state, world, e); }
     if SOFTNESS.contains(&id) {
         return !state.is_playing && state.inspected_entity() == Some(e)
             && !state.canvas_fields_folded.contains(Control::Mask.fold_id()) && world.get::<RectMask2D>(e).is_some();

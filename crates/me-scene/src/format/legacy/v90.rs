@@ -9,7 +9,7 @@ use crate::format::*;
 // MSCENE90 stores a GUID next to each archived 2D collider. Applying this
 // adapter to any earlier layout would change the offsets of subsequent fields.
 archive_scene!(@controls @material [physics_material::WithMaterial]
-    [SerializedUiInputField] [ImageV91] [TextV91]
+    [super::input_field_v84::InputFieldV92] [ImageV91] [TextV91]
     SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D,
     [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV90, SceneV90,

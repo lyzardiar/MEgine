@@ -183,6 +183,9 @@ pub struct InputFieldEditStyle {
     pub selection_color: [f32; 4],
     /// Milliseconds per visible or hidden phase. Zero keeps the caret visible.
     pub caret_blink_interval_ms: u32,
+    /// Caret thickness in Canvas units.
+    #[serde(skip_serializing_if = "InputFieldEditStyle::is_default_caret_width")]
+    pub caret_width: u32,
 }
 
 impl Default for InputFieldEditStyle {
@@ -191,12 +194,19 @@ impl Default for InputFieldEditStyle {
             caret_color: [97.0 / 255.0, 175.0 / 255.0, 239.0 / 255.0, 1.0],
             selection_color: [0.24, 0.52, 0.96, 0.38],
             caret_blink_interval_ms: 530,
+            caret_width: 2,
         }
     }
 }
 
 impl InputFieldEditStyle {
     pub const MAX_CARET_BLINK_INTERVAL_MS: u32 = 5000;
+    pub const MIN_CARET_WIDTH: u32 = 1;
+    pub const MAX_CARET_WIDTH: u32 = 5;
+
+    fn is_default_caret_width(width: &u32) -> bool {
+        *width == Self::default().caret_width
+    }
 
     fn normalized(self) -> Self {
         let default = Self::default();
@@ -204,6 +214,7 @@ impl InputFieldEditStyle {
             caret_color: normalize_state_color(self.caret_color, default.caret_color),
             selection_color: normalize_state_color(self.selection_color, default.selection_color),
             caret_blink_interval_ms: self.caret_blink_interval_ms.min(Self::MAX_CARET_BLINK_INTERVAL_MS),
+            caret_width: self.caret_width.clamp(Self::MIN_CARET_WIDTH, Self::MAX_CARET_WIDTH),
         }
     }
 }

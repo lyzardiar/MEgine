@@ -9,7 +9,7 @@ use me_platform::{KeyCode, Modifiers};
 use me_scene::{CanvasBindingSlot, InputContentType, InputLineType, InputTextBinding, UiInputField, UiText};
 use me_script::call_canvas_global_input;
 use me_ui::rect_layout::{clip_bounds, intersect_rect};
-use me_ui::text_edit::{TextEdit, TextEditDisplay, TextEditLayout, TextEditOptions, TextMove};
+use me_ui::text_edit::{CARET_WIDTH, TextEdit, TextEditDisplay, TextEditLayout, TextEditOptions, TextMove};
 use me_ui::{CanvasFontQuery, CanvasTextLayout, CanvasTextStyle, FontKind, TextAlign, TextEngine, TextRun, UiRect};
 use std::collections::HashMap;
 use std::ops::Range;
@@ -128,15 +128,23 @@ impl InputVisual {
             let run = TextRun { text: &visual.text, font_size, font: FontKind::Sans, color: text.color, rect: shape, clip: clip_bounds(shape), align: TextAlign::Left, ellipsis: false };
             let geometry = engine.layout_canvas_edit_text_with_fonts(run, CanvasTextStyle { layout, fonts: query });
             let [scale_x, scale_y] = text_space.scale;
+            let width = field.effective_edit_style().caret_width as f32;
+            let caret_scale = if node.legacy && !text_space.logical { frame.roots[node.root_index].layout.target_scale()[0] } else { 1.0 };
+            let caret = geometry.caret_rect(display.caret).map(|caret| UiRect { width: width * caret_scale, ..caret });
+            let visible = if node.legacy { node.clip.and_then(|clip| intersect_rect(rect, clip)).unwrap_or(rect) } else { rect };
+            let [x, y] = text_space.to_shape([visible.x, visible.y]);
+            let viewport = UiRect { x, y, width: visible.width / scale_x, height: visible.height / scale_y };
             focus.scroll = if layout.wrap {
-                let viewport = if node.legacy {
-                    node.clip.and_then(|clip| intersect_rect(rect, clip)).unwrap_or(rect)
-                } else { rect };
-                let [x, y] = text_space.to_shape([viewport.x, viewport.y]);
-                let viewport = UiRect { x, y, width: viewport.width / scale_x, height: viewport.height / scale_y };
                 [0.0, geometry.vertical_scroll(display.caret, focus.scroll[1] / scale_y, viewport) * scale_y]
-            } else {
+            } else if width == CARET_WIDTH {
+                // Preserve existing scroll offsets for fields with the default-width caret.
                 [geometry.horizontal_scroll(display.caret, focus.scroll[0] / scale_x, shape) * scale_x, 0.0]
+            } else {
+                // A mask may inset either edge of the text rectangle. Align scroll zero to its left edge.
+                let offset = shape.x - viewport.x;
+                let current = focus.scroll[0] / scale_x - offset;
+                let scroll = caret.map_or(0.0, |caret| geometry.horizontal_scroll_for_rect(caret, current, UiRect { x: shape.x, ..viewport }) + offset);
+                [scroll * scale_x, 0.0]
             };
             visual.scroll = focus.scroll;
             let shift = |decoration| {
@@ -145,8 +153,11 @@ impl InputVisual {
                 rect.y -= focus.scroll[1];
                 rect
             };
-            visual.caret = geometry.caret_rect(display.caret).map(|mut caret| {
-                if node.legacy && !text_space.logical { caret.width *= frame.roots[node.root_index].layout.target_scale()[0]; }
+            visual.caret = caret.map(|mut caret| {
+                if layout.wrap && width != CARET_WIDTH {
+                    // A wrapped line can fill the shaping rectangle exactly, leaving no trailing space.
+                    caret.x = caret.x.min(shape.x + (shape.width - caret.width).max(0.0));
+                }
                 shift(caret)
             });
             visual.selections = geometry.selection_rects(display.selection).into_iter().map(shift).collect();
@@ -530,7 +541,9 @@ impl CanvasInputFields {
             intersect_rect(visual.caret?, visual.rect)?
         } else {
             let rect = if node.legacy { node.target_rect } else { node.local_rect.top_down() };
-            UiRect { width: rect.width.min(2.0), ..rect }
+            let width = world.get::<UiInputField>(owner)?.effective_edit_style().caret_width as f32;
+            let scale = if node.legacy && width != CARET_WIDTH { frame.roots[node.root_index].layout.target_scale()[0] } else { 1.0 };
+            UiRect { width: rect.width.min(width * scale), ..rect }
         };
         frame.clipped_paint_rect(node, rect)
     }

@@ -441,6 +441,26 @@ fn prefab_mesh_patch_retains_only_matching_live_texture_layers() {
 }
 
 #[test]
+fn caret_width_prefab_override_keeps_the_existing_edit_style_key() {
+    let mut source = record(1, "Input", "");
+    let legacy = ron::from_str::<crate::InputFieldEditStyle>("(caret_blink_interval_ms:275)").unwrap();
+    assert_eq!(legacy.caret_width, 2);
+    source.ui_input_field = Some(crate::SerializedUiInputField {
+        edit_style: Some(legacy),
+        ..Default::default()
+    });
+    let mut before = source.clone();
+    linked(&mut before, &PrefabSourceRef::default(), 1, 1);
+    let mut after = before.clone();
+    let property = "ui_input_field.edit_style";
+    let style = Some(crate::InputFieldEditStyle { caret_width: 4, ..legacy });
+    write_prefab_field(&mut after, &key(property), Some(&PrefabFieldValue::new(&style).unwrap())).unwrap();
+    assert_eq!(after.ui_input_field.as_ref().unwrap().edit_style, style);
+    let edit = track_prefab_edits(&before, &after, Some(&source), &HashMap::new()).unwrap();
+    assert_eq!(edit.overridden_fields, BTreeSet::from([property.into()]));
+}
+
+#[test]
 fn end_edit_prefab_override_keeps_submit_and_change_separate() {
     let mut source = record(1, "Input", "");
     source.ui_input_field = Some(crate::SerializedUiInputField::default());

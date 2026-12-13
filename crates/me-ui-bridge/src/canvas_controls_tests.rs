@@ -347,6 +347,7 @@ fn input_field_edit_style_draws_only_for_focused_caret_and_selection() {
         caret_color: [0.73, 0.18, 0.55, 1.0],
         selection_color: [0.41, 0.15, 0.92, 0.44],
         caret_blink_interval_ms: 0,
+        ..Default::default()
     };
     world.get_mut::<UiInputField>(field).unwrap().set_edit_style(style);
     let viewport = CanvasViewport::from_target(420, 360, 1.0);
@@ -372,6 +373,47 @@ fn input_field_edit_style_draws_only_for_focused_caret_and_selection() {
     runtime.layout_frame(&mut world, viewport);
     assert!(!visible(&runtime, &world, style.caret_color));
     assert!(!visible(&runtime, &world, style.selection_color));
+}
+
+#[test]
+fn input_field_caret_width_tracks_masked_scrolling_draw_and_ime_at_scale() {
+    let mut world = World::new();
+    let TextFixture { field, text, .. } = text_fixture(&mut world);
+    world.get_mut::<RectTransform>(text).unwrap().size_delta[0] = 220.0;
+    world.get_mut::<UiInputField>(field).unwrap().character_limit = 0;
+    let viewport = CanvasViewport {
+        window_slot: me_ui::UiRect { x: 23.0, y: 31.0, width: 420.0, height: 360.0 },
+        target_size: [525, 450],
+        dpi_scale: 1.5,
+    };
+    let mut runtime = CanvasRuntime::default();
+    runtime.begin_play(&mut world);
+    runtime.layout_frame(&mut world, viewport);
+    let point = local(&runtime, text, [0.0; 2]);
+    click(&mut runtime, &mut world, point);
+    assert!(runtime.route_text(&mut world, &"W".repeat(80), 2).value_changed);
+
+    for width in [1, 5] {
+        let style = me_scene::InputFieldEditStyle { caret_width: width, caret_blink_interval_ms: 0, ..Default::default() };
+        world.get_mut::<UiInputField>(field).unwrap().set_edit_style(style);
+        for edge in [KeyCode::Home, KeyCode::End] {
+            assert!(key(&mut runtime, &mut world, edge, 3).consumed);
+            let state = runtime.input_state(&world, field).unwrap();
+            let caret = state.caret.expect("caret inside the narrower parent mask");
+            assert_eq!(state.caret_index, Some(if edge == KeyCode::Home { 0 } else { 80 }));
+            assert!((caret.width - width as f32 * viewport.dpi_scale).abs() < 0.001);
+            assert_eq!(runtime.ime_cursor_area(&world), Some(caret));
+            let draws = runtime.draw_commands(&world, |_, _, _| None);
+            let draw = draws.iter().find(|draw| draw.entity == text && draw.color == style.caret_color
+                && matches!(draw.primitive, CanvasPrimitive::Solid { .. })).unwrap();
+            assert!(draw.rect.x >= draw.clip.x - 0.001 && draw.rect.x + draw.rect.width <= draw.clip.x + draw.clip.width + 0.001);
+            assert!((draw.rect.width * viewport.window_slot.width / viewport.target_size[0] as f32 - caret.width).abs() < 0.001);
+            runtime.layout_frame(&mut world, viewport);
+            let next = runtime.input_state(&world, field).unwrap();
+            assert_eq!(next.caret, Some(caret));
+            assert_eq!(next.scroll_x, state.scroll_x);
+        }
+    }
 }
 
 #[test]

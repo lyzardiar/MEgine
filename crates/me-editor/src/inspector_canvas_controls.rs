@@ -111,6 +111,7 @@ impl Form<'_> {
     pub(crate) fn field_box(&mut self, row: UiNodeId, id: &str, axis: &str, display: Option<&str>, disabled: Option<&str>, height: f32) {
         let stored = actions::value(&self.app.world, self.e, id).unwrap_or_default();
         let soft_read_only = self.state.is_playing && SOFTNESS.contains(&id)
+            || id == "Input_FieldCaretWidth" && !actions::caret_width_editable(self.state, &self.app.world, self.e)
             || id.starts_with("Input_InputEvent") && !actions::event_editable(self.state, self.e);
         let disabled = disabled.or(soft_read_only.then_some(stored.as_str()));
         let active = self.state.focused_input == FocusedInput::InspectorCanvas && self.state.numeric_field.as_deref() == Some(id) && disabled.is_none();
@@ -419,6 +420,7 @@ impl Form<'_> {
             let swatch = color_swatch_btn(self.tree, self.state, id, color);
             self.tree.add_child(row, swatch);
         }
+        self.field("Input_FieldCaretWidth", "Caret Width (px)");
         self.field("Input_FieldBlinkInterval", "Caret Blink Interval (ms)");
         self.caption("Lbl_InputBlinkInterval", "0 keeps the caret visible.", pk::MUTED);
         crate::inspector_2d::canvas_form::heading(self.tree, self.body, "InputEventTitle", "Events");

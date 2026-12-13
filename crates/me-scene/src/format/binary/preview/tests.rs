@@ -32,8 +32,23 @@ fn binary_preview_original_writers_match_scene_records() {
     let paths: Vec<PathBuf> = std::env::split_paths(&archives).collect();
     assert!(!paths.is_empty());
     for path in paths {
+        // Pass a paired .ron explicitly to compare the writer's original authored fields as well.
+        let reference = path.extension().is_some_and(|ext| ext == "ron")
+            .then(|| crate::format::load_scene_ron(&path).unwrap());
+        let path = if reference.is_some() { path.with_extension("bin") } else { path };
         let bytes = std::fs::read(&path).unwrap();
         let scene = decode_scene_bin(&bytes).unwrap();
+        if let Some(source) = reference {
+            let inputs = |scene: &crate::format::SceneAsset| scene.entities.iter().filter_map(|row| {
+                row.ui_input_field.as_ref().map(|field| (row.stable_id, field.clone()))
+            }).collect::<std::collections::BTreeMap<_, _>>();
+            let expected = inputs(&source);
+            assert!(!expected.is_empty(), "provide a paired scene with an Input Field");
+            assert_eq!(inputs(&scene), expected, "old writer lost an Input Field property");
+            let saved = encode_scene_bin(&scene).unwrap();
+            assert_eq!(inputs(&decode_scene_bin(&saved).unwrap()), expected);
+            println!("Input Field source, archive and current re-save agree, input count={}", expected.len());
+        }
         let rows = read_binary_scene_preview(&bytes, 384, || false).unwrap();
         assert_eq!(scene.entities.len(), rows.len());
         for (source, row) in scene.entities.iter().zip(&rows) {

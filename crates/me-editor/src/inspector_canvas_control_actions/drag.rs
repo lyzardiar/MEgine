@@ -141,7 +141,7 @@ impl ScalarDrag {
         let (id, slider) = match name {
             "Slider_CanvasScrollNorm0" => (NORM[0], Some(rect)),
             "Slider_CanvasScrollNorm1" => (NORM[1], Some(rect)),
-            _ => (PADDING.into_iter().chain(SOFTNESS).chain(NORM).chain(["Input_ScrollSensitivity", "Input_ScrollDragThreshold", "Input_FieldCharLimit", "Input_FieldBlinkInterval"]).find(|&id| id == name)?, None),
+            _ => (PADDING.into_iter().chain(SOFTNESS).chain(NORM).chain(["Input_ScrollSensitivity", "Input_ScrollDragThreshold", "Input_FieldCharLimit", "Input_FieldBlinkInterval", "Input_FieldCaretWidth"]).find(|&id| id == name)?, None),
         };
         if !axis_editable(state, &app.world, owner, id) { return None; }
         let initial = number(&value(&app.world, owner, id)?)?;
@@ -168,6 +168,9 @@ impl ScalarDrag {
                 if self.id == "Input_FieldBlinkInterval" {
                     return value.clamp(0.0, me_scene::InputFieldEditStyle::MAX_CARET_BLINK_INTERVAL_MS as f32).to_string();
                 }
+                if self.id == "Input_FieldCaretWidth" {
+                    return value.clamp(me_scene::InputFieldEditStyle::MIN_CARET_WIDTH as f32, me_scene::InputFieldEditStyle::MAX_CARET_WIDTH as f32).to_string();
+                }
                 return value.to_string();
             }
             let value = f64::from(self.initial) + f64::from((delta / 3.0).trunc()) * f64::from(self.step);
@@ -185,6 +188,7 @@ impl ScalarDrag {
         }
         let mut preview = self.preview.borrow_mut();
         let _ = preview.log.undo(&mut app.world);
+        if self.id == "Input_FieldCaretWidth" && !axis_editable(state, &app.world, self.owner, self.id) { return; }
         let Some(draft) = self.draft(&app.world, x) else { return; };
         preview.moved = true;
         if let Some((label, ops)) = standard::field_ops(&app.world, self.owner, self.id, &draft) && !ops.is_empty() {
@@ -203,6 +207,7 @@ impl ScalarDrag {
         } else {
             let _ = self.preview.borrow_mut().log.undo(&mut app.world);
         }
+        if self.id == "Input_FieldCaretWidth" && !axis_editable(state, &app.world, self.owner, self.id) { return; }
         if !save { return; }
         if let Some(draft) = self.draft(&app.world, x) {
             if self.is_softness() { cancel_softness_draft(state); }

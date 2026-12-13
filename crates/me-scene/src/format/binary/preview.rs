@@ -54,6 +54,7 @@ pub fn read_binary_scene_preview(
     let (magic, payload) = bytes.split_at_checked(8).ok_or_else(unsupported)?;
     let read: Reader = match magic {
         m if m == SCENE_BIN_MAGIC => read_current,
+        m if m == super::SCENE_BIN_MAGIC_V92 => legacy::preview_v92,
         m if m == super::SCENE_BIN_MAGIC_V91 => legacy::preview_v91,
         m if m == super::SCENE_BIN_MAGIC_V90 => legacy::preview_v90,
         m if m == super::SCENE_BIN_MAGIC_V89 => legacy::preview_v89,

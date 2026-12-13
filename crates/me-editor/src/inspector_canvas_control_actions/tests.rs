@@ -12,6 +12,7 @@ mod event_trigger_owner;
 
 mod softness;
 mod menu_owner;
+mod input_style_roundtrip;
 
 #[path = "tests/control_commands.rs"]
 mod control_commands;

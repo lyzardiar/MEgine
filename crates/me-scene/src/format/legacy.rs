@@ -155,6 +155,8 @@ mod particle_v72;
 mod v72;
 pub(super) use v72::decode_bin_v72;
 mod input_field_v84;
+mod v92;
+pub(super) use v92::{decode_bin_v92, preview_v92};
 mod v91;
 pub(super) use v91::{decode_bin_v91, preview_v91};
 mod v90;
