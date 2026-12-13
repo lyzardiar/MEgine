@@ -531,3 +531,7 @@ fn image_gradient_lock_rejects_open_picker_and_stale_color_confirmation() {
     assert!(fx.state.undo(&mut fx.app).is_some());
     assert_eq!(fx.image().linear_gradient.as_ref(), Some(&original));
 }
+
+#[cfg(test)]
+#[path = "tests/direction_menu.rs"]
+mod direction_menu;

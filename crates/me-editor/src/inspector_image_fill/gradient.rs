@@ -187,6 +187,14 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option
 
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
     if !tab_control(id) && !matches!(id, HORIZONTAL | VERTICAL | RESET | REVERT | CONFIRM | CANCEL) { return false; }
+    let anchor = match id {
+        HORIZONTAL | VERTICAL => Some(DIRECTION),
+        RESET | REVERT => Some(MENU),
+        _ => None,
+    };
+    if let Some(anchor) = anchor
+        && (state.canvas_picker.as_deref() != Some(anchor)
+            || crate::inspector_actions::components::current_owner(state, app).is_none()) { return true; }
     if discard_locked_owner(state, &app.world) { return true; }
     if id == CANCEL { return cancel(state); }
     if id == CONFIRM {
@@ -216,9 +224,9 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
             let same = state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(id);
             state.close_menus();
             if !same {
-                state.canvas_picker = Some(id.into());
+                let anchor = if id == DIRECTION { DIRECTION } else { MENU };
+                crate::inspector_actions::components::bind_named_menu(state, OpenMenu::CanvasPicker, anchor);
                 state.canvas_picker_page = usize::from(id == DIRECTION && value.is_some_and(|value| value.direction == Direction::Vertical));
-                state.open_menu = OpenMenu::CanvasPicker;
             }
         }
         START | END => {
@@ -315,6 +323,8 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, phase
         if crate::controls_ctx::region_at(tree, point[0], point[1], &["ColorPickerPopover"]).is_some() { return true; }
         cancel(state);
     }
+    if matches!(id.as_str(), HORIZONTAL | VERTICAL | RESET | REVERT)
+        && !crate::inspector_actions::components::pointer_menu_current(tree, state) { return true; }
     if tab_control(&id) || matches!(id.as_str(), HORIZONTAL | VERTICAL | RESET | REVERT) { return command(&id, state, app); }
     false
 }

@@ -929,3 +929,7 @@ fn particle_locked_owner_blocks_stale_commands_and_preserves_repair() {
     editor.state.undo(&mut editor.app).unwrap();
     assert_eq!(editor.settings(), &original);
 }
+
+#[cfg(test)]
+#[path = "inspector_particle_2d_tests/flipbook_menu.rs"]
+mod flipbook_menu;

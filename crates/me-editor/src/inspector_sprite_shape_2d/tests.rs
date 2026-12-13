@@ -163,3 +163,7 @@ fn sprite_shape_inspector_prefab_fields_have_independent_hits() {
         assert_eq!((bar.style.width, bar.style.corner_radius, bar.style.fill_color), (Some(2.0), 0.0, crate::theme_ext::pk::IC_CANVAS));
     }
 }
+
+#[cfg(test)]
+#[path = "tests/sprite_menu.rs"]
+mod sprite_menu;

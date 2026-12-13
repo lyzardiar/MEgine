@@ -163,10 +163,14 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
     if fields::focus(state, app, owner, &shape, id) { return true; }
     if picker(id) { open_picker(state, owner, id); return true; }
     if let Some(value) = id.strip_prefix("ShapePick_") {
-        if state.canvas_controls.sprite_shape.picker == Some(owner) && let Some(picker) = state.canvas_picker.clone().filter(|id| self::picker(id)) {
+        let Some(picker) = state.canvas_picker.clone().filter(|_| state.open_menu == OpenMenu::CanvasPicker) else { return true; };
+        if state.canvas_controls.sprite_shape.picker == Some(owner)
+            && picker_entries(state, app, &picker).is_some_and(|rows| rows.iter().any(|row|
+                matches!(row, MenuEntry::Item { id: key, enabled: true, .. } if key == id)))
+        {
             apply_pick(state, app, owner, &picker, value, shape);
+            state.close_menus();
         }
-        state.close_menus();
         return true;
     }
     if sprites::command(id, state, app, owner, &shape) { return true; }

@@ -48,6 +48,14 @@ fn raw_texture_picker_bounded_pages_keep_identity_and_owner() {
     }
     assert_eq!(seen.len(), 24);
     let chosen = choice_tip(&state, &final_id).unwrap().1;
+    assert!(crate::control_actions::handle_unity_command("CanvasPickerPrevious", &mut state, &mut app, None));
+    let earlier = entries(&state);
+    assert!(earlier.iter().any(|row| matches!(row, MenuEntry::Item { id, .. } if id == "CanvasPickerNext")));
+    assert!(choice_tip(&state, &final_id).is_none());
+    assert_eq!(state.open_menu, OpenMenu::CanvasPicker);
+    assert!(crate::control_actions::handle_unity_command("CanvasPickerNext", &mut state, &mut app, None));
+    let _ = entries(&state);
+    assert_eq!(choice_tip(&state, &final_id).unwrap().1, chosen);
     let old_index: usize = final_id.strip_prefix(PREFIX).unwrap().parse().unwrap();
     let other = state.asset_index.iter().position(|entry| !entry.is_dir && entry.path != root.join(&chosen)).unwrap();
     state.asset_index.swap(old_index, other);
@@ -57,6 +65,13 @@ fn raw_texture_picker_bounded_pages_keep_identity_and_owner() {
     assert_eq!(texture.guid, Some(AssetMeta::for_path(&chosen, ImporterKind::TextureColor).guid));
     let depth = app.world.resource::<me_scene::TransactionLog>().undo_len();
     assert_eq!(depth, 1);
+    assert!(crate::control_actions::handle_unity_command(PICK, &mut state, &mut app, None));
+    assert!(entries(&state).iter().any(|row| matches!(row, MenuEntry::Item { id, label, enabled: true, .. } if id == NONE && label == "None")));
+    assert!(crate::control_actions::handle_unity_command(NONE, &mut state, &mut app, None));
+    assert_eq!(state.open_menu, OpenMenu::None);
+    assert!(app.world.get::<UiRawImage>(a).unwrap().texture.is_empty());
+    assert_eq!(state.undo(&mut app).as_deref(), Some("Clear Raw Image Texture"));
+    assert_eq!(app.world.get::<UiRawImage>(a).unwrap().texture.path, chosen);
     assert!(state.undo(&mut app).is_some());
     assert!(app.world.get::<UiRawImage>(a).unwrap().texture.is_empty());
 
@@ -105,5 +120,5 @@ fn raw_texture_picker_bounded_pages_keep_identity_and_owner() {
     assert!(active(&state));
     assert!(!stale_tree(&state, &fresh));
     assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), 0);
-    assert_eq!(app.world.resource::<me_scene::TransactionLog>().redo_len(), 1);
+    assert_eq!(app.world.resource::<me_scene::TransactionLog>().redo_len(), 2);
 }

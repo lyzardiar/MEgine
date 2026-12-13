@@ -371,3 +371,7 @@ fn camera_follow_inspector_fits_200_pixels_and_keeps_drafts_local() {
     ed.undo();
     assert_eq!(ed.app.world.get::<LocalTransform>(camera).unwrap().translation, [0.0, 0.0, 10.0]);
 }
+
+#[cfg(test)]
+#[path = "camera_follow_editor_tests/command_menu.rs"]
+mod command_menu;

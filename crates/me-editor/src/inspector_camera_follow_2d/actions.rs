@@ -126,8 +126,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
         return true;
     }
     if id == MENU {
-        state.canvas_picker = Some(MENU.into());
-        state.open_menu = OpenMenu::CanvasPicker;
+        crate::inspector_actions::components::bind_named_menu(state, OpenMenu::CanvasPicker, MENU);
         return true;
     }
     if id == "CamFollow2DPingBtn" {

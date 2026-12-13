@@ -455,7 +455,8 @@ impl EditorInputController {
         if button == MouseButton::Left && (btn_state.is_pressed() || matches!(state.open_menu, OpenMenu::Component | OpenMenu::AddComponent))
             && crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1],
                 &["ActivePopoverMenu", "ActiveSubPopoverMenu", "ActiveNestedPopoverMenu"]).is_some() {
-            if crate::inspector_raw_image::texture_picker::stale_tree(state, tree) { return; }
+            if crate::inspector_raw_image::texture_picker::stale_tree(state, tree)
+                || crate::inspector_particle_2d::flipbook_actions::stale_tree(state, tree) { return; }
             let marker = tree.iter().find_map(|(_, node)| node.name.starts_with("ComponentTarget::").then_some(node.name.as_str()));
             if marker != crate::component_search::popup_marker(state).as_deref() { return; }
             if marker.is_some() {
@@ -1155,6 +1156,7 @@ impl EditorInputController {
         }
         if crate::inspector_actions::folds::is_command(&name)
             || matches!(name.as_str(), crate::inspector_lod_group::RESET | crate::inspector_lod_group::REMOVE)
+            || crate::inspector_particle_2d::flipbook_actions::keep_menu(state, &name)
             || crate::inspector_ik2d::keep_picker_open(state, &name) || crate::inspector_panel::line_renderer_2d::keep_color_menu(state, &name) || crate::inspector_raw_image::keep_menu(state, &name) || crate::inspector_2d::inspector_sprite_shape_2d::actions::keep_menu(state, &name) {
             handle_unity_command(&name, state, app, renderer.as_deref_mut());
             return;

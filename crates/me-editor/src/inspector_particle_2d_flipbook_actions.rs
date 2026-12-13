@@ -21,6 +21,7 @@ pub(super) const EDIT_MODE: &str = "Edit Particle Flipbook Mode";
 #[derive(Default)]
 pub(super) struct State {
     pub page: usize,
+    picker_owner: Option<me_ecs::Entity>,
     pub hover: Option<(String, DropFeedback)>,
     pub scrub: Option<fields::NumericScrub>,
 }
@@ -169,7 +170,42 @@ pub(super) fn picker_entries(state: &EditorState, id: &str) -> Option<Vec<MenuEn
     Some(entries)
 }
 
+fn open_frame_picker(state: &mut EditorState, id: &str) {
+    state.particle_inspector.flipbook.picker_owner = state.inspected_entity();
+    open_picker(state, id);
+}
+
+fn current_picker(state: &EditorState) -> Option<&str> {
+    let id = state.canvas_picker.as_deref()?;
+    (state.open_menu == crate::state::OpenMenu::CanvasPicker && id.starts_with(PREFIX)
+        && state.particle_inspector.flipbook.picker_owner.is_some()
+        && state.particle_inspector.flipbook.picker_owner == state.inspected_entity()).then_some(id)
+}
+
+const MARKER: &str = "ParticleFlipbookPicker::";
+
+pub(crate) fn marker(state: &EditorState) -> Option<String> {
+    let id = current_picker(state)?;
+    let owner = state.particle_inspector.flipbook.picker_owner?;
+    Some(format!("{MARKER}{}:{id}:{}:{}", owner.to_bits(), state.canvas_picker_page, state.asset_index_revision))
+}
+
+pub(crate) fn stale_tree(state: &EditorState, tree: &me_ui::UiTree) -> bool {
+    let rendered = tree.iter().find_map(|(_, node)| node.name.starts_with(MARKER).then_some(node.name.as_str()));
+    rendered != marker(state).as_deref()
+}
+
+pub(crate) fn keep_menu(state: &EditorState, id: &str) -> bool {
+    id.starts_with("CanvasPick_Particle2DFlipbook") || current_picker(state).is_some()
+        && matches!(id, "CanvasPickerNext" | "CanvasPickerPrevious")
+}
+
 pub(super) fn select(state: &mut EditorState, app: &mut App, id: &str, key: &str) {
+    if current_picker(state) != Some(id) { return; }
+    let command = format!("CanvasPick_{id}_{key}");
+    if !picker_entries(state, id).is_some_and(|rows| rows.iter().any(|row|
+        matches!(row, MenuEntry::Item { id, enabled: true, .. } if id == &command))) { return; }
+    state.close_menus();
     if options(id).is_some() {
         mutate(state, app, EDIT_MODE, |value| match (id, key) {
             ("Particle2DFlipbookMode", "0") if !matches!(value.mode, Mode::OverLifetime { .. }) => value.mode = Mode::default(),
@@ -225,8 +261,8 @@ pub(super) fn command(state: &mut EditorState, app: &mut App, id: &str) {
             if let Some(path) = state.asset_index.iter().find(|entry| crate::sprite_atlas_ui::is_atlas(&entry.path)
                 && asset_meta(&entry.path).is_some_and(|meta| Some(meta.guid) == atlas)).map(|entry| entry.path.clone()) { reveal(state, path, None); }
         }
-        ADD if editable(state, app) && len < LIMIT => open_picker(state, id),
-        _ if editable(state, app) && (options(id).is_some() || picker_slot(id).is_some_and(|i| i < len)) => open_picker(state, id),
+        ADD if editable(state, app) && len < LIMIT => open_frame_picker(state, id),
+        _ if editable(state, app) && (options(id).is_some() || picker_slot(id).is_some_and(|i| i < len)) => open_frame_picker(state, id),
         _ => {
             let Some((action, i)) = id.strip_prefix(PREFIX).and_then(|part| part.rsplit_once('_'))
                 .and_then(|(action, i)| i.parse::<usize>().ok().filter(|&i| i < len).map(|i| (action, i))) else { return; };

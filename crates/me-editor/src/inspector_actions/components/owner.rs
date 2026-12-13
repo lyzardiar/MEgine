@@ -91,6 +91,7 @@ impl MenuOwner {
                 CompKind::ScriptSlot(_) => false, // Script slots have their own owner and command path.
             },
             Source::Named(_, anchor) => match anchor {
+                crate::inspector_camera_follow_2d::MENU => world.get::<me_render::CameraFollow2D>(entity).is_some(),
                 crate::lighting_2d_actions::LIGHT_LAYER_PICKER => world.get::<me_render::Light2D>(entity).is_some(),
                 crate::lighting_2d_actions::SHADOW_LAYER_PICKER => world.get::<me_render::ShadowCaster2D>(entity).is_some(),
                 "RbKindPickBtn" => world.get::<me_physics::RigidBody3D>(entity).is_some_and(|body| body.enabled),
@@ -101,6 +102,9 @@ impl MenuOwner {
                 layout::aspect::MENU => world.get::<me_scene::AspectRatioFitter>(entity).is_some(),
                 layout::content_fit::MENU => {
                     world.get::<me_scene::ContentSizeFitter>(entity).is_some()
+                }
+                crate::inspector_image_fill::gradient::MENU | crate::inspector_image_fill::gradient::DIRECTION => {
+                    world.get::<me_scene::UiImage>(entity).is_some()
                 }
                 crate::inspector_sorting_group::MENU => {
                     world.get::<me_render::SortingGroup>(entity).is_some()
@@ -195,6 +199,9 @@ fn named_action(id: &str) -> Option<&'static str> {
         return Some(anchor);
     }
     match id {
+        "CamFollow2DCtx_Pin" | "CamFollow2DCtx_Reset" | "CamFollow2DCtx_AlignNow" | "CamFollow2DCtx_Remove" => {
+            Some(crate::inspector_camera_follow_2d::MENU)
+        }
         "RbKind_Dynamic" | "RbKind_Fixed" | "RbKind_Kinematic" => Some("RbKindPickBtn"),
         "ColShape_Box" | "ColShape_Sphere" | "ColShape_Capsule" => Some("ColShapePickBtn"),
         "LayoutMenu_Reset" | "LayoutMenu_Remove" | "LayoutMenu_BakeToRects" => {
@@ -244,7 +251,7 @@ pub(crate) fn reject_command(id: &str, state: &mut EditorState, app: &App) -> bo
         state.status_message = "Inspector target changed. Reopen the component menu.".into();
         return true;
     };
-    if id != COPY {
+    if !matches!(id, COPY | "CamFollow2DCtx_Pin") {
         let reason = super::blocked(state, app, owner);
         if !reason.is_empty() {
             state.status_message = reason.into();
