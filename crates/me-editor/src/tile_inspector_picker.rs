@@ -65,7 +65,7 @@ pub(crate) fn entries(state: &EditorState, id: &str) -> Option<Vec<MenuEntry>> {
             let meta = crate::canvas_preview::asset_meta(&state.asset_index.get(i)?.path)?;
             if meta.guid != guid { return None; }
         }
-        Some(menu(id, format!("{i}-{slice}"), label))
+        Some(menu(id, format!("{}~{i}-{slice}", state.asset_index_revision), label))
     }).collect::<Vec<_>>();
     let page = state.canvas_picker_page.min(rows.len().saturating_sub(1) / 12);
     let more = rows.len() > (page + 1) * 12;
@@ -110,9 +110,16 @@ pub(super) fn command(name: &str, state: &mut EditorState) -> bool {
         });
         return true;
     }
-    let Some((entry, slice)) = value.split_once('-').and_then(|(i, s)| Some((i.parse::<usize>().ok()?, s.parse::<u32>().ok()?))) else { return true };
+    let Some((revision, choice)) = value.split_once('~') else { return true };
+    if revision.parse::<u64>().ok() != Some(state.asset_index_revision) { return true; }
+    let Some((entry, slice)) = choice.split_once('-').and_then(|(i, s)| Some((i.parse::<usize>().ok()?, s.parse::<u32>().ok()?))) else { return true };
     let Some(path) = state.asset_index.get(entry).map(|e| e.path.clone()) else { return true };
     let Some((mut key, relative, _)) = crate::rule_tile_actions::sprite(state, &path, slice) else { return true };
+    if kind == "TileFrameSlicePick"
+        && draft(state).and_then(|d| d.asset.sprite_reference(index)).is_none_or(|reference| reference.sprite.guid != key.guid)
+    {
+        return true;
+    }
     if kind == "TileCreateSpritePick" { creation::pick_source(state, &path, slice); return true; }
     if matches!(kind, "TileFrameSourcePick" | "TileFrameNewSourcePick") {
         key.slice_id = creation::sprite_ids(&path).first().copied().unwrap_or(0);

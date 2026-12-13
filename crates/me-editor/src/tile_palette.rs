@@ -355,7 +355,11 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         return true;
     }
     if let Some(bits) = name.strip_prefix("TilePaletteLayer_").and_then(|tail| tail.parse::<u64>().ok()) {
-        if !state.is_playing { select_layer(state, app, Entity::from_bits(bits)); }
+        if !state.is_playing && let Some(layer) = Entity::try_from_bits(bits)
+            && app.world.get::<Tilemap>(layer).is_some()
+        {
+            select_layer(state, app, layer);
+        }
         return true;
     }
     if let Some(raw) = name.strip_prefix("TilePaletteTile_").and_then(|raw| raw.parse::<me_base::AssetGuid>().ok()) {
@@ -396,10 +400,13 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         }
         "TilePaletteTarget" | "TileTargetNext" | "TileTargetPrevious" => {
             if state.is_playing { return true; }
-            state.tile_palette.layer_page = match name {
-                "TileTargetNext" => state.tile_palette.layer_page + 1,
-                "TileTargetPrevious" => state.tile_palette.layer_page.saturating_sub(1),
-                _ => 0,
+            state.tile_palette.layer_page = if name == "TilePaletteTarget" {
+                0
+            } else {
+                let count = app.world.query::<&Tilemap>().iter(&app.world).count();
+                let last = count.saturating_sub(1) / topology::TARGET_PAGE_SIZE;
+                let current = state.tile_palette.layer_page.min(last);
+                if name == "TileTargetNext" { (current + 1).min(last) } else { current.saturating_sub(1) }
             };
             state.tile_palette.picker_focus = None;
             state.canvas_picker = Some("TilePaletteTarget".into());

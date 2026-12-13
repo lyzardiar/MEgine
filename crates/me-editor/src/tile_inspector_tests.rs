@@ -266,3 +266,6 @@ fn creation_commands_group_slices_and_refuse_overwrite() {
     assert_eq!(asset.sprite_slice_id, 1);
     assert_eq!(asset.animation.unwrap().frames.iter().map(|f| f.sprite_slice_id).collect::<Vec<_>>(), [1, 3]);
 }
+
+#[path = "tile_inspector_menu_review_tests.rs"]
+mod tile_inspector_menu_review_tests;

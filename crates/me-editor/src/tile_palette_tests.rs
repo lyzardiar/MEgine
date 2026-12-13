@@ -817,3 +817,6 @@ fn tile_scene_preview_crosses_four_chunks_and_restores_play_state() {
     reset_scene(&mut state);
     assert!(preview::view_clock(&state, &app, ViewportTab::Scene).is_none());
 }
+
+#[path = "tile_target_menu_review_tests.rs"]
+mod tile_target_menu_review_tests;

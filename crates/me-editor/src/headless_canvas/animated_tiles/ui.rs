@@ -369,7 +369,8 @@ impl Replay {
         self.click_control("TileFrameRebind_2");
         let sheet = self.root().join(SHEET);
         let index = self.editor.state.asset_index.iter().position(|entry| entry.path == sheet).ok_or("missing rebind sheet")?;
-        let choice = format!("CanvasPick_TileFrameRebind_2_{index}-2");
+        let revision = self.editor.state.asset_index_revision;
+        let choice = format!("CanvasPick_TileFrameRebind_2_{revision}~{index}-2");
         for _ in 0..self.editor.state.asset_index.len() {
             if self.has(&choice) || !self.has("CanvasPickerNext") { break; }
             self.click_control("CanvasPickerNext");

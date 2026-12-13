@@ -10,6 +10,7 @@ pub(super) const POINTY: &str = "Menu_CreateTilemap_Pointy";
 pub(super) const FLAT: &str = "Menu_CreateTilemap_Flat";
 pub(super) const ISO: &str = "Menu_CreateTilemap_Iso";
 pub(crate) const INVALID_SIZE: &str = "(Invalid Grid Cell Size)";
+pub(super) const TARGET_PAGE_SIZE: usize = 10;
 
 pub(crate) fn creation_entries(playing: bool) -> Vec<MenuEntry> {
     vec![item_ex(RECT, None, "Rectangular", "", !playing, false),
@@ -69,10 +70,10 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
     if picker == CREATE { return Some(creation_entries(state.is_playing)); }
     if picker != "TilePaletteTarget" { return None; }
     let layers = layers(&app.world);
-    let page = state.tile_palette.layer_page.min(layers.len().saturating_sub(1) / 10);
+    let page = state.tile_palette.layer_page.min(layers.len().saturating_sub(1) / TARGET_PAGE_SIZE);
     let mut entries = Vec::new();
     let mut previous_grid = None;
-    for &layer in layers.iter().skip(page * 10).take(10) {
+    for &layer in layers.iter().skip(page * TARGET_PAGE_SIZE).take(TARGET_PAGE_SIZE) {
         let grid = app.world.get::<ParentEntity>(layer).map(|parent| parent.0);
         if !entries.is_empty() && previous_grid != grid { entries.push(MenuEntry::Separator); }
         previous_grid = grid;
@@ -83,7 +84,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
         entries.push(item_ex(format!("TilePaletteLayer_{}", layer.to_bits()), Some(ic::LAYERS), path, hint, !state.is_playing, state.tile_palette.target.get() == Some(layer)));
     }
     if page > 0 { entries.push(item("TileTargetPrevious", None, "Previous", "")); }
-    if layers.len() > (page + 1) * 10 { entries.push(item("TileTargetNext", None, "Next", "")); }
+    if layers.len() > (page + 1) * TARGET_PAGE_SIZE { entries.push(item("TileTargetNext", None, "Next", "")); }
     if entries.is_empty() { entries.push(item_ex("TileTargetEmpty", None, "No Tilemap in this scene", "", false, false)); }
     Some(entries)
 }

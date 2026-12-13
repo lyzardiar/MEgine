@@ -921,7 +921,14 @@ impl EditorInputController {
         }
         if crate::inspector_event_trigger::command(&name, state, app) { return; }
         if crate::inspector_particle_2d::sub_emitter_page_command(&name, state, app) { return; }
-        if (crate::inspector_anim2d::blend::picker_open(state) || crate::inspector_canvas_sprite_swap::keep_picker(state, &name) || crate::inspector_drag_drop_actions::picker_open(state)) && matches!(name.as_str(), "CanvasPickerNext" | "CanvasPickerPrevious") {
+        let tile_source_picker = state.open_menu == OpenMenu::CanvasPicker
+            && state.tile_asset_draft.picker_anchor.is_some()
+            && state.canvas_picker.as_deref().is_some_and(|picker| picker.starts_with("TileFrameNewSourcePick_"));
+        if matches!(name.as_str(), "CanvasPickerNext" | "CanvasPickerPrevious")
+            && (tile_source_picker || crate::inspector_anim2d::blend::picker_open(state)
+                || crate::inspector_canvas_sprite_swap::keep_picker(state, &name)
+                || crate::inspector_drag_drop_actions::picker_open(state))
+        {
             crate::inspector_2d_actions::handle_command(&name, state, app);
             return;
         }
