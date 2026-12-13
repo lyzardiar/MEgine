@@ -220,6 +220,19 @@ pub(super) fn save_button(tree: &mut UiTree, state: &EditorState, parent: UiNode
     if blocked { tree.set_style(button, UiStyle { fill_color: pk::TITLE, hit_test_transparent: true, ..tree.get(button).unwrap().style }); }
 }
 
+pub(super) fn pending_event(tree: &mut UiTree, state: &EditorState, root: UiNodeId, width: f32, y: f32) -> bool {
+    let Some(index) = tl::events::pending_event(state) else { return false };
+    let notice = event_row(tree, root, "Tl2dPendingEvent", y, width, 26.0);
+    tree.set_style(notice, UiStyle { fill_color: ERROR_BG, ..tree.get(notice).unwrap().style });
+    let hint = if state.anim2d.read_only { "Open with a player to fix the pending event" }
+        else { "Fix the field or press Esc to cancel it" };
+    growing_text(tree, notice, "Tl2dPendingEvent::summary", &format!("Event #{} · {hint}", index + 1), pk::ERR);
+    if !state.anim2d.read_only {
+        control(tree, state, notice, "Btn_Tl2dReviewEvent", "Review event", 90.0, pk::TEXT, true);
+    }
+    true
+}
+
 pub(super) fn load_notice(tree: &mut UiTree, state: &EditorState, root: UiNodeId, width: f32, y: f32) -> bool {
     let Some(warning) = tl::events::load_notice(state) else { return false };
     let notice = event_row(tree, root, "Tl2dClipLoadDiagBanner", y, width, 26.0);

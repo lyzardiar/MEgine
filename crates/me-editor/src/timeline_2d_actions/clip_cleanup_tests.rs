@@ -64,9 +64,13 @@ fn animation_clip_filtered_data_requires_consent_for_toolbar_shortcut_and_leave_
 
         let confirm = button(&replay, "Delete skipped on save");
         replay.command(&confirm);
-        replay.state.anim2d.event_drafts.insert("Input_Tl2dEventFunc", "invalid event".into());
-        assert!(save_clip_document(&mut replay.state, reference.guid).is_err());
-        replay.state.anim2d.event_drafts.clear();
+        if events {
+            replay.command("Btn_Tl2dNextEvent");
+            replay.command("Input_Tl2dEventFunc");
+            replay.state.numeric_draft = "invalid event".into();
+            assert!(save_clip_document(&mut replay.state, reference.guid).is_err());
+            assert!(events::escape(&mut replay.state));
+        }
         assert_eq!(fs::read(&path).unwrap(), original.as_bytes());
         let cancel = button(&replay, "Cancel deletion");
         replay.command(&cancel);

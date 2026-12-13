@@ -4,6 +4,7 @@ mod fields;
 pub(crate) use fields::{field_error, has_field_focus, param_kind, param_text, save_error};
 pub(crate) use fields::field_value;
 pub(super) use fields::commit_field;
+pub(crate) use fields::finish_input;
 
 use super::*;
 use crate::menu_engine::{MenuEntry, item, item_ex, submenu};
@@ -14,6 +15,30 @@ use winit::keyboard::KeyCode;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct EventSelection { pub tick: u32, pub sub_index: usize }
+
+// Markers do not have persistent IDs. Keep a sparse list of rejected fields,
+// remapping their row indices alongside event edits, even for identical markers.
+pub(super) struct EventDraft {
+    pub(super) guid: AssetGuid,
+    index: usize,
+    field: &'static str,
+    text: String,
+}
+
+pub(crate) fn pending_event(state: &EditorState) -> Option<usize> {
+    let guid = state.anim2d.active.as_ref()?.guid;
+    state.anim2d.event_drafts.iter().find(|draft| draft.guid == guid).map(|draft| draft.index)
+}
+
+fn remap_drafts(state: &mut EditorState, map: impl Fn(usize) -> Option<usize>) {
+    let Some(guid) = state.anim2d.active.as_ref().map(|active| active.guid) else { return };
+    state.anim2d.event_drafts.retain_mut(|draft| {
+        if draft.guid != guid { return true; }
+        let Some(index) = map(draft.index) else { return false };
+        draft.index = index;
+        true
+    });
+}
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct MarkerDrag {
@@ -39,7 +64,6 @@ pub(crate) fn selected(state: &EditorState) -> Option<(usize, &AnimationEventMar
 }
 
 fn select(state: &mut EditorState, selection: EventSelection) {
-    if state.anim2d.event_selection != Some(selection) { state.anim2d.event_drafts.clear(); }
     state.anim2d.selection = None;
     state.anim2d.event_selection = Some(selection);
     state.anim2d.seek(selection.tick);
@@ -80,6 +104,7 @@ pub(super) fn add(state: &mut EditorState, tick: u32) {
     let tick = tick.min(clip.duration_ticks);
     let index = tick_range(clip, tick).end;
     state.anim2d.edit(|clip| clip.events.insert(index, AnimationEventMarker2D { tick, slot: 0, function: "onAnimEvent".into(), param: Default::default() }));
+    remap_drafts(state, |row| Some(if row >= index { row + 1 } else { row }));
     select_index(state, index);
     super::commands::focus_field(state, fields::FUNCTION, "onAnimEvent".into());
 }
@@ -88,7 +113,11 @@ fn delete(state: &mut EditorState) {
     let Some((index, event)) = selected(state) else { return; };
     let tick = event.tick;
     state.anim2d.edit(|clip| { clip.events.remove(index); });
-    state.anim2d.event_drafts.clear();
+    remap_drafts(state, |row| match row.cmp(&index) {
+        std::cmp::Ordering::Equal => None,
+        std::cmp::Ordering::Less => Some(row),
+        std::cmp::Ordering::Greater => Some(row - 1),
+    });
     let range = tick_range(clip(state).unwrap(), tick);
     if range.is_empty() { state.anim2d.event_selection = None; }
     else { select_index(state, index.min(range.end - 1)); }
@@ -98,9 +127,8 @@ fn reorder(state: &mut EditorState, direction: isize) {
     let Some((index, event)) = selected(state) else { return; };
     let Some(next) = index.checked_add_signed(direction).filter(|index| tick_range(clip(state).unwrap(), event.tick).contains(index)) else { return; };
     state.anim2d.edit(|clip| clip.events.swap(index, next));
-    let drafts = std::mem::take(&mut state.anim2d.event_drafts);
+    remap_drafts(state, |row| Some(if row == index { next } else if row == next { index } else { row }));
     select_index(state, next);
-    state.anim2d.event_drafts = drafts;
 }
 
 pub(super) fn move_to(state: &mut EditorState, tick: u32, group: bool) {
@@ -109,15 +137,19 @@ pub(super) fn move_to(state: &mut EditorState, tick: u32, group: bool) {
     let tick = tick.min(clip.duration_ticks);
     if tick == event.tick { return; }
     let source = if group { tick_range(clip, event.tick) } else { index..index + 1 };
-    let sub_index = tick_range(clip, tick).len() + index - source.start;
+    let target = tick_range(clip, tick);
+    let sub_index = target.len() + index - source.start;
+    let destination = if tick > event.tick { target.end - source.len() } else { target.end };
     state.anim2d.edit(|clip| {
-        let moved: Vec<_> = clip.events.drain(source).map(|event| AnimationEventMarker2D { tick, ..event }).collect();
-        let index = tick_range(clip, tick).end;
-        clip.events.splice(index..index, moved);
+        let moved: Vec<_> = clip.events.drain(source.clone()).map(|event| AnimationEventMarker2D { tick, ..event }).collect();
+        clip.events.splice(destination..destination, moved);
     });
-    let drafts = std::mem::take(&mut state.anim2d.event_drafts);
+    remap_drafts(state, |row| {
+        if source.contains(&row) { return Some(destination + row - source.start); }
+        let after_drain = if row >= source.end { row - source.len() } else { row };
+        Some(if after_drain >= destination { after_drain + source.len() } else { after_drain })
+    });
     select(state, EventSelection { tick, sub_index });
-    state.anim2d.event_drafts = drafts;
 }
 
 pub(super) fn clamp_duration(state: &mut EditorState, duration: u32) {
@@ -163,6 +195,13 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         return false;
     }
     match name {
+        "Btn_Tl2dReviewEvent" => if let Some(index) = pending_event(state) {
+            select_index(state, index);
+            if let Some(draft) = fields::selected_draft(state, None) {
+                let (field, text) = (draft.field, draft.text.clone());
+                super::commands::focus_field(state, field, text);
+            }
+        },
         "Btn_Tl2dPrevEvent" => navigate(state, false, false),
         "Btn_Tl2dNextEvent" => navigate(state, true, false),
         "Btn_Tl2dEventSubPrev" => navigate(state, false, true),
@@ -289,6 +328,7 @@ pub(crate) fn escape(state: &mut EditorState) -> bool { cancel_drag(state) || fi
 pub(crate) fn right_click(name: &str, state: &mut EditorState) -> bool {
     if state.is_playing || state.anim2d.read_only { return false; }
     let Some(tick) = name.strip_prefix("Tl2dEventMarker_").and_then(|value| value.parse().ok()) else { return false; };
+    finish_input(state);
     if clip(state).is_none_or(|clip| tick_range(clip, tick).is_empty()) { return false; }
     let selection = state.anim2d.event_selection.filter(|selection| selection.tick == tick).unwrap_or(EventSelection { tick, sub_index: 0 });
     select(state, selection);

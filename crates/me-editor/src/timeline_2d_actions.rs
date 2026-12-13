@@ -107,7 +107,7 @@ pub(crate) struct Timeline2D {
     pub cursor: u32,
     pub selection: Option<KeySelection>,
     pub event_selection: Option<events::EventSelection>,
-    event_drafts: HashMap<&'static str, String>,
+    event_drafts: Vec<events::EventDraft>,
     pub event_drag_tick: Option<u32>,
     pub event_drag_group: bool,
     event_drag_from: Option<u32>,
@@ -193,6 +193,7 @@ pub(crate) fn uses_panel(state: &EditorState, app: &App) -> bool {
 
 pub(crate) fn activate(state: &mut EditorState, owner: Option<Entity>, reference: Option<ClipRef>, read_only: bool) {
     if state.anim2d.owner == owner && state.anim2d.active == reference && state.anim2d.read_only == read_only { return; }
+    events::finish_input(state);
     state.anim2d.exit_preview();
     state.anim2d.owner = owner;
     state.anim2d.active = reference;
@@ -258,7 +259,6 @@ impl Timeline2D {
 
     fn clear_events(&mut self) {
         self.event_selection = None;
-        self.event_drafts.clear();
         self.event_drag_from = None;
         self.event_drag_tick = None;
         self.event_drag_group = false;

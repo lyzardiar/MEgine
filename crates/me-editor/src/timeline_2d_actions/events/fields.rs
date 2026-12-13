@@ -30,9 +30,36 @@ pub(crate) fn has_field_focus(state: &EditorState) -> bool {
     state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref().is_some_and(|field| FIELDS.contains(&field))
 }
 
+pub(crate) fn finish_input(state: &mut EditorState) {
+    if !has_field_focus(state) { return; }
+    let field = state.numeric_field.take().unwrap();
+    state.focused_input = FocusedInput::None;
+    state.canvas_replace_draft = false;
+    commit_field(state, &field);
+    state.ime_preedit.clear();
+}
+
+pub(super) fn selected_draft<'a>(state: &'a EditorState, field: Option<&str>) -> Option<&'a EventDraft> {
+    let guid = state.anim2d.active.as_ref()?.guid;
+    let (index, _) = selected(state)?;
+    state.anim2d.event_drafts.iter().find(|draft| {
+        draft.guid == guid && draft.index == index && field.is_none_or(|name| draft.field == name)
+    })
+}
+
+fn clear_draft(state: &mut EditorState, field: Option<&str>) -> bool {
+    let Some((index, _)) = selected(state) else { return false };
+    let guid = state.anim2d.active.as_ref().unwrap().guid;
+    let count = state.anim2d.event_drafts.len();
+    state.anim2d.event_drafts.retain(|draft| {
+        draft.guid != guid || draft.index != index || field.is_some_and(|name| draft.field != name)
+    });
+    state.anim2d.event_drafts.len() != count
+}
+
 fn draft<'a>(state: &'a EditorState, field: &str) -> Option<&'a str> {
     if has_field_focus(state) && state.numeric_field.as_deref() == Some(field) { Some(&state.numeric_draft) }
-    else { state.anim2d.event_drafts.get(field).map(String::as_str) }
+    else { selected_draft(state, Some(field)).map(|draft| draft.text.as_str()) }
 }
 
 pub(crate) fn field_value(state: &EditorState, field: &str) -> Option<String> {
@@ -89,25 +116,35 @@ pub(crate) fn field_error(state: &EditorState, field: &str) -> Option<String> {
 }
 
 pub(crate) fn save_error(state: &EditorState) -> Option<String> {
-    FIELDS.into_iter().find_map(|field| field_error(state, field)).or_else(|| clip(state)?.validate().err().map(|error| error.to_string()))
+    if let Some(error) = FIELDS.into_iter().find_map(|field| field_error(state, field)) { return Some(error); }
+    let guid = state.anim2d.active.as_ref()?.guid;
+    if state.anim2d.has_event_drafts(guid) {
+        // A valid correction in the focused field will commit on the Save press.
+        let editing = if has_field_focus(state) {
+            selected(state).map(|(index, _)| index).zip(state.numeric_field.as_deref())
+        } else { None };
+        if state.anim2d.event_drafts.iter().any(|draft| draft.guid == guid && editing != Some((draft.index, draft.field))) {
+            return Some("Use Review event to fix or cancel the pending fields before saving".into());
+        }
+    }
+    clip(state)?.validate().err().map(|error| error.to_string())
 }
 
 pub(in crate::timeline_2d_actions) fn commit_field(state: &mut EditorState, field: &str) -> bool {
     let Some(field) = FIELDS.into_iter().find(|&known| known == field) else { return false; };
     if state.is_playing || state.anim2d.read_only { return true; }
     let Some((index, event)) = selected(state) else { return true; };
-    let text = &state.numeric_draft;
-    if field == TICK && text.trim().parse::<u32>().is_err() {
-        state.anim2d.event_drafts.remove(field);
-        return true;
-    }
-    match candidate(event, field, text, clip(state).unwrap().duration_ticks) {
+    let value = candidate(event, field, &state.numeric_draft, clip(state).unwrap().duration_ticks);
+    clear_draft(state, Some(field));
+    match value {
         Ok(marker) => {
-            state.anim2d.event_drafts.remove(field);
             if field == TICK { move_to(state, marker.tick, false); }
             else { state.anim2d.edit(|clip| clip.events[index] = marker); }
         }
-        Err(_) => { state.anim2d.event_drafts.insert(field, text.clone()); }
+        Err(_) => {
+            let guid = state.anim2d.active.as_ref().unwrap().guid;
+            state.anim2d.event_drafts.push(EventDraft { guid, index, field, text: state.numeric_draft.clone() });
+        }
     }
     true
 }
@@ -115,7 +152,7 @@ pub(in crate::timeline_2d_actions) fn commit_field(state: &mut EditorState, fiel
 pub(super) fn change_function(state: &mut EditorState, function: &str) {
     let Some((index, event)) = selected(state) else { return; };
     if let Ok(marker) = candidate(event, FUNCTION, function, clip(state).unwrap().duration_ticks) {
-        state.anim2d.event_drafts.remove(FUNCTION);
+        clear_draft(state, Some(FUNCTION));
         state.anim2d.edit(|clip| clip.events[index] = marker);
     }
 }
@@ -131,19 +168,16 @@ pub(super) fn change_param(state: &mut EditorState, kind: &str) {
         "String" => AnimationEventParam2D::String(String::new()),
         _ => return,
     };
-    state.anim2d.event_drafts.remove(PARAM);
+    clear_draft(state, Some(PARAM));
     state.anim2d.edit(|clip| clip.events[index].param = param);
 }
 
 pub(super) fn cancel(state: &mut EditorState) -> bool {
     if has_field_focus(state) {
-        if let Some(field) = state.numeric_field.take() { state.anim2d.event_drafts.remove(field.as_str()); }
+        if let Some(field) = state.numeric_field.take() { clear_draft(state, Some(&field)); }
         state.focused_input = FocusedInput::None;
         state.numeric_draft.clear();
         state.canvas_replace_draft = false;
         true
-    } else if state.focus_panel == FocusPanel::Timeline && !state.anim2d.event_drafts.is_empty() {
-        state.anim2d.event_drafts.clear();
-        true
-    } else { false }
+    } else { state.focus_panel == FocusPanel::Timeline && !state.anim2d.read_only && clear_draft(state, None) }
 }

@@ -14,6 +14,8 @@ use winit::keyboard::KeyCode;
 
 #[path = "clip_cleanup_tests.rs"]
 mod clip_cleanup_tests;
+#[path = "event_retain_tests.rs"]
+mod event_retain_tests;
 
 struct Replay {
     state: EditorState,
@@ -327,12 +329,11 @@ fn animation_event_cluster_selects_orders_and_undoes_single_marker_edits() {
     assert!(!item_enabled(&rows, &replay.event_row("Anim2dEventOrder_Down_3")));
     assert!(menu_item(&rows, &replay.event_row("Anim2dEventCluster_4")).is_none());
 
-    replay.state.anim2d.event_drafts.insert("Input_Tl2dEventFunc", "invalid marker name".into());
     replay.state.anim2d.selection = Some(KeySelection { track: 0, tick: Some(4) });
     replay.choose_event("Anim2dEventCluster_2");
     assert_eq!(replay.state.anim2d.cursor, 15);
     assert_eq!(events::selected(&replay.state).unwrap().1.function, "second");
-    assert!(replay.state.anim2d.event_drafts.is_empty() && replay.state.anim2d.selection.is_none());
+    assert!(replay.state.anim2d.selection.is_none());
     assert!(!replay.state.anim2d.dirty());
 
     assert!(events::right_click("Tl2dEventMarker_15", &mut replay.state));

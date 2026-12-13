@@ -61,8 +61,8 @@ impl LoadNotice {
 }
 
 impl Timeline2D {
-    fn has_event_drafts(&self, guid: AssetGuid) -> bool {
-        !self.event_drafts.is_empty() && self.active.as_ref().is_some_and(|active| active.guid == guid)
+    pub(super) fn has_event_drafts(&self, guid: AssetGuid) -> bool {
+        self.event_drafts.iter().any(|draft| draft.guid == guid)
     }
 
     pub(super) fn clip_dirty(&self, guid: AssetGuid) -> bool {
@@ -92,13 +92,19 @@ pub(crate) fn load_clip(state: &mut EditorState, reference: &ClipRef) -> Result<
     let guid = reference.guid;
     let source = motion_path(state, guid, &reference.path, ImporterKind::Animation2DClip)
         .and_then(|path| fs::read_to_string(&path).map(|text| (path, text)).map_err(|e| e.to_string()));
-    let (path, source) = source.inspect_err(|_| state.anim2d.invalidate_cleanup(guid))?;
+    let active = state.anim2d.active.as_ref().is_some_and(|reference| reference.guid == guid);
+    let (path, source) = source.inspect_err(|_| {
+        if active { events::finish_input(state); }
+        state.anim2d.invalidate_cleanup(guid);
+    })?;
     let hash = blake3::hash(source.as_bytes());
     let previous = state.anim2d.disk.get(&guid);
     if previous.is_some_and(|disk| disk.hash == hash && disk.path == path) && state.anim2d.documents.contains_key(&guid) {
         return Ok(());
     }
     let same_contents = previous.is_some_and(|disk| disk.hash == hash);
+    // Commit against the old event list before accepting a replacement from the asset worker.
+    if active { events::finish_input(state); }
     state.anim2d.invalidate_cleanup(guid);
     let (clip, diagnostics) = AnimationClip2D::from_ron(&source).map_err(|e| e.to_string())?;
     for diagnostic in &diagnostics { state.log("WARN", format!("Animation 2D: {diagnostic}")); }
@@ -162,9 +168,10 @@ pub(super) fn save_clip(state: &mut EditorState) -> Result<(), String> {
 pub(crate) fn save_clip_document(state: &mut EditorState, guid: AssetGuid) -> Result<(), String> {
     if state.is_playing { return Err("Return to Edit Mode to save an Animation Clip".into()); }
     if state.anim2d.active.as_ref().is_some_and(|active| active.guid == guid) {
+        events::finish_input(state);
         if let Some(error) = events::save_error(state) { return Err(error); }
-        if state.anim2d.has_event_drafts(guid) { return Err("Resolve the pending Timeline event fields before saving".into()); }
     }
+    if state.anim2d.has_event_drafts(guid) { return Err("Use Review event in Timeline to fix or cancel the pending fields before saving".into()); }
     let path = checked_target(state, guid)?;
     let doc = state.anim2d.documents.get(&guid).ok_or("Animation Clip is not open")?;
     let disk = &state.anim2d.disk[&guid];

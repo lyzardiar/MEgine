@@ -90,6 +90,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
         y += 27.0;
     }
     if !state.is_playing && events_ui::load_notice(tree, state, root, w, y) { y += 26.0; }
+    if !state.is_playing && events_ui::pending_event(tree, state, root, w, y) { y += 26.0; }
     let headers = if narrow { 144.0 } else if w < 760.0 { 196.0 } else { 260.0 };
     let lane = (w - headers - 36.0).max(32.0);
     let ruler = block(tree, root, "Timeline2dRuler", [headers, y, lane, RULER], STRIP);

@@ -253,6 +253,8 @@ fn choice(name: &str, state: &mut EditorState, app: &mut App) -> bool {
 }
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if events::has_field_focus(state) && !state.is_playing
+        && (name.contains("Tl2d") || name.starts_with("Anim2dEvent")) { events::finish_input(state); }
     if name == "Btn_Tl2dLegacy" { state.anim2d.legacy = true; state.anim2d.exit_preview(); return true; }
     if name == "Btn_Tl2dMode" { state.anim2d.legacy = false; return true; }
     if let Some(bits) = name.strip_prefix("Btn_Tl2dSelectWinner_").and_then(|bits| bits.parse().ok()) {
@@ -430,6 +432,14 @@ pub(crate) fn key(code: KeyCode, control: bool, state: &mut EditorState, app: &m
     if events::key(code, control, state) { return true; }
     match (code, control) {
         (KeyCode::KeyZ | KeyCode::KeyY, true) => {
+            if let Some(guid) = state.anim2d.active.as_ref().map(|r| r.guid)
+                && state.anim2d.has_event_drafts(guid)
+                && let Some(doc) = state.anim2d.documents.get(&guid)
+                && (if code == KeyCode::KeyY { doc.redo.last() } else { doc.undo.last() }).is_some_and(|other| other.events != doc.value.events)
+            {
+                state.log("WARN", "Review or cancel pending event fields before changing event history");
+                return true;
+            }
             if let Some(doc) = state.anim2d.active.as_ref().and_then(|r| state.anim2d.documents.get_mut(&r.guid)) { doc.step(code == KeyCode::KeyY); }
             state.anim2d.selection = None;
             state.anim2d.clear_events();
@@ -465,6 +475,7 @@ pub(crate) enum PointerDrag {
 
 pub(crate) fn begin_pointer(name: &str, tree: &UiTree, x: f32, double: bool, state: &mut EditorState, app: &App) -> Option<PointerDrag> {
     if state.is_playing { return None; }
+    events::finish_input(state);
     if let Some(tick) = name.strip_prefix("Tl2dEventMarker_").and_then(|tick| tick.parse().ok()) {
         let lane = crate::workspace::find_rect(tree, "Tl2dEventLane")?;
         return events::begin_marker(state, tick, lane, x).map(PointerDrag::Event);

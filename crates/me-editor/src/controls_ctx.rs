@@ -674,6 +674,8 @@ mod tests {
 }
 
 pub(crate) fn finish_text_focus_on_press(name: &str, state: &mut EditorState, app: &mut App) {
+    // Search inputs bypass the generic blur below and replace focused_input directly.
+    crate::timeline_2d_actions::events::finish_input(state);
     if matches!(name, "PlayButton" | "InspLockBtn") || !state.inspector_locked && (name == "HierSceneRoot" || name.starts_with("Hier_")) {
         crate::physics_2d::cancel_joint_and_buoyancy_drafts(state);
     }

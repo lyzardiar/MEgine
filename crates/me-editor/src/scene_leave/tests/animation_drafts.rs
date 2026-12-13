@@ -114,6 +114,41 @@ fn animation_exit_discard_is_scoped_to_one_request_and_cancel_preserves_history(
 }
 
 #[test]
+fn animation_exit_retains_invalid_inactive_event_across_scene_change_save_failure_and_cancel() {
+    let mut editor = clean();
+    let relative = "assets/Events.anim2d.ron";
+    let body = AnimationClip2D {
+        events: vec![me_anim::anim2d::AnimationEventMarker2D { tick: 5, function: "onStep".into(), slot: 0, param: Default::default() }],
+        ..Default::default()
+    }.to_ron().unwrap();
+    let (path, guid) = asset(&mut editor, relative, ImporterKind::Animation2DClip, body.clone());
+    let driver = AnimationDriver2D::Timeline(ClipRef { guid, path: relative.into() });
+    select_player(&mut editor, driver.clone());
+    editor.action("Btn_Tl2dNextEvent");
+    editor.action("Input_Tl2dEventFunc");
+    editor.state.numeric_draft = "bad-name".into();
+    let scene = editor.state.active_scene_path.clone().unwrap();
+    request(Action::Open(scene), &mut editor.state, &mut editor.app, None);
+    assert!(editor.state.anim2d.active.is_none());
+    assert_eq!(timeline::dirty_clips(&editor.state), [guid]);
+    editor.exit();
+    assert!(prompted(&editor) == Document::Clip(guid));
+    editor.action("SceneLeaveSave");
+    assert!(prompted(&editor) == Document::Clip(guid));
+    assert!(editor.state.pending_scene_leave.as_ref().unwrap().error.as_ref().unwrap().contains("Review event"));
+    editor.action("SceneLeaveCancel");
+    assert!(editor.state.window_action.is_none());
+    select_player(&mut editor, driver);
+    editor.action("Btn_Tl2dReviewEvent");
+    assert_eq!(editor.state.numeric_draft, "bad-name");
+    editor.exit();
+    assert!(prompted(&editor) == Document::Clip(guid));
+    editor.action("SceneLeaveDiscard");
+    assert_eq!(editor.state.window_action, Some(WindowAction::CloseConfirmed));
+    assert_eq!(fs::read_to_string(path).unwrap(), body);
+}
+
+#[test]
 fn animation_exit_unapplied_tree_needs_its_own_discard_choice() {
     let mut editor = clean();
     let (path, guid) = graph(&mut editor);
