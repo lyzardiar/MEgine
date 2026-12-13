@@ -1,4 +1,4 @@
-use super::{ActiveDrag, App, EditorInputController, EditorState, FocusPanel, FocusedInput, KeyCode, OpenMenu, Quat, Vec3};
+use super::{ActiveDrag, App, EditorInputController, EditorState, FocusPanel, FocusedInput, KeyCode, OpenMenu, Vec3};
 
 impl EditorInputController {
     pub(crate) fn cancel_camera_fly(&mut self) {
@@ -24,7 +24,7 @@ impl EditorInputController {
             return;
         }
         *moved = true;
-        let rot = Quat::from_rotation_y(state.cam_yaw) * Quat::from_rotation_x(state.cam_pitch);
+        let rot = state.scene_camera_rotation();
         let boost = if self.modifiers.shift_key() { 3.0 } else { 1.0 };
         let step = (rot * local + Vec3::Y * world_y) * (self.fly_speed * boost * dt);
         state.cam_target += step;

@@ -34,16 +34,6 @@ pub fn zoom_camera(state: &mut EditorState, app: &mut App, lines: f32) {
     state.apply_camera_to_world(app);
 }
 
-fn toggle_scene_2d(state: &mut EditorState, app: &mut App) {
-    crate::inspector_ik2d::cancel(state, app); crate::scene_ik2d_overlay::finish(state, app, false);
-    state.canvas_nav.pick = None;
-    state.skin2d.brush.exit();
-    state.lod_inspector.cancel();
-    state.clear_lod_scene_preview();
-    state.scene_is_2d = !state.scene_is_2d;
-    if !state.scene_is_2d { crate::polygon_vertices::close(state); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); }
-}
-
 pub fn toggle_play(state: &mut EditorState, app: &mut App) {
     if state.is_playing {
         state.exit_play_mode(app);
@@ -346,7 +336,10 @@ fn run_command(
         "GameGizmosBtn" => state.game_show_gizmos = !state.game_show_gizmos,
 
         // Scene View Tools & Context actions
-        "GizmoViewBtn" => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::View; }
+        "GizmoViewBtn" => state.select_scene_gizmo(GizmoMode::View, app),
+        "GizmoMoveBtn" => state.select_scene_gizmo(GizmoMode::Translate, app),
+        "GizmoRotBtn" => state.select_scene_gizmo(GizmoMode::Rotate, app),
+        "GizmoScaleBtn" => state.select_scene_gizmo(GizmoMode::Scale, app),
         "GizmoRectBtn" => state.select_scene_rect_tool(),
         "HandlePivotBtn" => {
             state.handle_pivot = match state.handle_pivot {
@@ -354,6 +347,7 @@ fn run_command(
                 HandlePivot::Center => HandlePivot::Pivot,
             };
         }
+        "HandleSpaceBtn" if state.scene_is_2d && state.multi_selected() => {}
         "HandleSpaceBtn" => {
             state.handle_space = match state.handle_space {
                 HandleSpace::Global => HandleSpace::Local,
@@ -365,18 +359,13 @@ fn run_command(
         crate::state::snap_step::EDIT => crate::state::snap_step::begin(state),
         "SceneNavFlowBtn" => { state.canvas_nav.visualize = !state.canvas_nav.visualize; }
         "Scene2DBtn" => {
-            toggle_scene_2d(state, app);
+            state.set_scene_2d(!state.scene_is_2d, app);
             state.log("INFO", if state.scene_is_2d { "Scene View -> 2D mode" } else { "Scene View -> 3D mode" });
         }
         "ToggleGizmosBtn" => state.show_gizmos = !state.show_gizmos,
         "CamPreset_Iso" => {
             if state.scene_is_2d {
-                crate::inspector_ik2d::cancel(state, app); crate::scene_ik2d_overlay::finish(state, app, false);
-                state.skin2d.brush.exit();
-                state.tile_brush.deactivate("Scene 2D closed");
-                crate::polygon_vertices::close(state);
-                state.scene_is_2d = false;
-                state.set_rect_tool(false);
+                state.set_scene_2d(false, app);
             } else {
                 state.scene_is_iso = !state.scene_is_iso;
             }
@@ -388,7 +377,6 @@ fn run_command(
         "SceneCtx_ResetCam" => {
             // Leave 2D through the normal tool cleanup. The default preset
             // restores orientation only; also restore the orbit and projection.
-            if state.scene_is_2d { toggle_scene_2d(state, app); }
             state.scene_is_iso = false;
             state.scene_cam_fov = state.preferred_scene_fov;
             state.cam_target = crate::scene_camera::DEFAULT_TARGET;

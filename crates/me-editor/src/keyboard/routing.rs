@@ -622,6 +622,8 @@ impl EditorInputController {
             return;
         }
 
+        let tool_key = pressed && !repeat && self.modifiers.is_empty() && self.active_drag.is_none();
+        let shading_key = tool_key && state.focus_panel == FocusPanel::Scene;
         match code {
             KeyCode::KeyB if pressed && ctrl && shift => crate::build_scenes::open(state, ActiveModal::BuildSettings),
             KeyCode::KeyZ if pressed && ctrl && !state.is_playing => { let _ = state.undo(app); }
@@ -704,37 +706,24 @@ impl EditorInputController {
             KeyCode::KeyF if pressed && !ctrl => state.focus_selected(app),
             KeyCode::KeyW | KeyCode::KeyA | KeyCode::KeyS | KeyCode::KeyD | KeyCode::KeyQ | KeyCode::KeyE
                 if pressed && !ctrl && !alt && !modifiers.super_key && matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) => {
-                    if !repeat && !state.scene_is_2d && state.focus_panel == FocusPanel::Scene { self.fly_keys.insert(code); }
+                    if !repeat && !state.scene_is_2d && state.focus_panel == FocusPanel::Scene {
+                        self.fly_keys.insert(code);
+                        self.editor_shortcut_keys.insert(code);
+                        if let Some(ActiveDrag::SceneRmbFly { moved, .. }) = self.active_drag.as_mut() { *moved = true; }
+                    }
                 }
-            KeyCode::KeyW if pressed && !ctrl && !alt => {
-                state.skin2d.brush.exit();
-                crate::tile_palette::deactivate_tool(state, "Tool changed");
-                state.set_rect_tool(false);
-                crate::inspector_components::physics_3d::joint_tool::cancel(state, app); state.gizmo_mode = GizmoMode::Translate;
-            }
-            KeyCode::KeyQ if pressed && !ctrl && !alt => {
-                state.skin2d.brush.exit();
-                crate::tile_palette::deactivate_tool(state, "Tool changed");
-                state.set_rect_tool(false);
-                state.gizmo_mode = GizmoMode::View;
-            }
-            KeyCode::KeyE | KeyCode::KeyR if pressed && !ctrl && !alt
-                && crate::gizmo_drag::block_multi_transform_tool(state) => {}
-            KeyCode::KeyE if pressed && !ctrl && !alt => {
-                state.skin2d.brush.exit();
-                crate::tile_palette::deactivate_tool(state, "Tool changed");
-                state.set_rect_tool(false);
-                crate::inspector_components::physics_3d::joint_tool::cancel(state, app); state.gizmo_mode = GizmoMode::Rotate;
-            }
-            KeyCode::KeyR if pressed && !ctrl && !alt => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); crate::inspector_components::physics_3d::joint_tool::cancel(state, app); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Scale; }
-            KeyCode::KeyT if pressed && !ctrl && !alt => state.select_scene_rect_tool(),
-            KeyCode::KeyX if pressed && !ctrl && !alt => {
+            KeyCode::KeyW if tool_key => state.select_scene_gizmo(GizmoMode::Translate, app),
+            KeyCode::KeyQ if tool_key => state.select_scene_gizmo(GizmoMode::View, app),
+            KeyCode::KeyE if tool_key => state.select_scene_gizmo(GizmoMode::Rotate, app),
+            KeyCode::KeyR if tool_key => state.select_scene_gizmo(GizmoMode::Scale, app),
+            KeyCode::KeyT if tool_key => state.select_scene_rect_tool(),
+            KeyCode::KeyX if tool_key && !(state.scene_is_2d && state.multi_selected()) => {
                 state.handle_space = match state.handle_space {
                     crate::state::HandleSpace::Global => crate::state::HandleSpace::Local,
                     crate::state::HandleSpace::Local => crate::state::HandleSpace::Global,
                 };
             }
-            KeyCode::KeyZ if pressed && !ctrl && !alt => {
+            KeyCode::KeyZ if tool_key => {
                 state.handle_pivot = match state.handle_pivot {
                     crate::state::HandlePivot::Pivot => crate::state::HandlePivot::Center,
                     crate::state::HandlePivot::Center => crate::state::HandlePivot::Pivot,
@@ -744,13 +733,13 @@ impl EditorInputController {
                 self.space_held = pressed;
                 if pressed { state.tile_brush.pointer_left(); state.skin2d.brush.cancel(); }
             }
-            KeyCode::Digit1 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Lit),
-            KeyCode::Digit2 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Normal),
-            KeyCode::Digit3 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Albedo),
-            KeyCode::Digit4 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Wireframe),
-            KeyCode::Digit5 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Depth),
-            KeyCode::Digit6 if pressed && !ctrl => set_view_mode(app, DebugViewMode::Overdraw),
-            KeyCode::Digit7 if pressed && !ctrl => set_view_mode(app, DebugViewMode::ShadedWireframe),
+            KeyCode::Digit1 if shading_key => set_view_mode(app, DebugViewMode::Lit),
+            KeyCode::Digit2 if shading_key => set_view_mode(app, DebugViewMode::Normal),
+            KeyCode::Digit3 if shading_key => set_view_mode(app, DebugViewMode::Albedo),
+            KeyCode::Digit4 if shading_key => set_view_mode(app, DebugViewMode::Wireframe),
+            KeyCode::Digit5 if shading_key => set_view_mode(app, DebugViewMode::Depth),
+            KeyCode::Digit6 if shading_key => set_view_mode(app, DebugViewMode::Overdraw),
+            KeyCode::Digit7 if shading_key => set_view_mode(app, DebugViewMode::ShadedWireframe),
             _ => {}
         }
     }

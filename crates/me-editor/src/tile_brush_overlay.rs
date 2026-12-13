@@ -34,7 +34,7 @@ pub(super) struct Projection {
 impl Projection {
     pub(super) fn from_scene_rect(state: &EditorState, app: &App, rect: UiRect) -> Option<Self> {
         let target = crate::viewport_dimensions(&app.world, [rect.width, rect.height]);
-        let aspect = rect.width.round().max(64.0) / rect.height.round().max(64.0);
+        let aspect = rect.width / rect.height.max(1.0);
         Self::new(app, rect, target, state.build_scene_camera(aspect))
     }
 
@@ -236,5 +236,36 @@ fn line(view: &Projection, start: Vec2, end: Vec2, width: f32, color: [f32; 4], 
         let end = (offset + 5.0).min(extent);
         if end > 0.0 { draw(first + offset.max(0.0) / length, first + end / length); }
         offset += 9.0;
+    }
+}
+
+
+#[cfg(test)]
+mod projection_tests {
+    use super::*;
+    use me_ecs::tilemap::Grid2D;
+
+    #[test]
+    fn scene_roundtrip_isometric_pick_tracks_narrow_and_wide_scene_grid() {
+        let app = crate::build_editor_shell_app(true);
+        let mut state = EditorState::default();
+        state.scene_is_2d = true;
+        state.cam_distance = 12.0;
+        let grid = Grid2D { layout: GridLayout2D::Isometric, cell_size: [0.04, 0.02] }
+            .geometry(me_base::Mat4::IDENTITY).unwrap();
+        let cell = CellCoord::new(3, -2);
+        let world = grid.cell_world_center(cell).unwrap();
+        for (width, height) in [(40.0, 500.0), (1200.0, 140.0)] {
+            let rect = UiRect { x: 20.0, y: 35.0, width, height };
+            state.cam_target = world;
+            state.pan_scene([width * 0.2, -height * 0.1], height);
+            state.zoom_scene(-0.2);
+            let cursor = crate::rect_tool::screen_at(&state, world, rect);
+            let view = Projection::from_scene_rect(&state, &app, rect).unwrap();
+            let p = view.project(world).unwrap() / view.target;
+            let drawn = Vec2::new(rect.x + p.x * width, rect.y + p.y * height);
+            assert!(drawn.abs_diff_eq(cursor, 0.002));
+            assert_eq!(view.cell_at(grid, cursor.to_array()), Some(cell));
+        }
     }
 }

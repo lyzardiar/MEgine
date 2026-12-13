@@ -101,10 +101,11 @@ impl EditorState {
         let mut camera = if self.scene_is_iso || self.scene_is_2d {
             let half_height = self.scene_ortho_half_height();
             let mut camera = ExtractedCamera::from_pose_ortho(origin, forward, up, half_height, aspect);
-            if self.cam_distance * 3.0 > 500.0 {
-                let half_width = half_height * aspect.clamp(0.25, 4.0);
+            let measured_aspect = if self.scene_is_2d && aspect.is_finite() && aspect > 0.0 { aspect } else { aspect.clamp(0.25, 4.0) };
+            if self.cam_distance * 3.0 > 500.0 || !(0.25..=4.0).contains(&measured_aspect) {
+                let half_width = half_height * measured_aspect;
                 camera.proj = glam::camera::rh::proj::directx::orthographic(
-                    -half_width, half_width, -half_height, half_height, -200.0, self.cam_distance * 3.0,
+                    -half_width, half_width, -half_height, half_height, -200.0, (self.cam_distance * 3.0).max(500.0),
                 );
             }
             camera
@@ -184,10 +185,39 @@ impl EditorState {
         }
     }
 
+    pub(crate) fn select_scene_gizmo(&mut self, mode: me_render::GizmoMode, app: &mut App) {
+        use me_render::GizmoMode;
+        if matches!(mode, GizmoMode::Rotate | GizmoMode::Scale) && crate::gizmo_drag::block_multi_transform_tool(self) {
+            return;
+        }
+        self.skin2d.brush.exit();
+        crate::tile_palette::deactivate_tool(self, "Tool changed");
+        self.set_rect_tool(false);
+        crate::inspector_components::physics_3d::joint_tool::cancel(self, app);
+        self.gizmo_mode = mode;
+    }
+
+    pub(crate) fn set_scene_2d(&mut self, enabled: bool, app: &mut App) {
+        if self.scene_is_2d == enabled { return; }
+        crate::inspector_ik2d::cancel(self, app);
+        crate::scene_ik2d_overlay::finish(self, app, false);
+        crate::physics_2d::joints_gizmo::finish(self, app, false);
+        crate::inspector_components::physics_3d::joint_tool::cancel(self, app);
+        self.canvas_nav.pick = None;
+        self.skin2d.brush.exit();
+        self.lod_inspector.cancel();
+        self.clear_lod_scene_preview();
+        if !enabled {
+            crate::tile_palette::deactivate_tool(self, "Scene 2D closed");
+            crate::polygon_vertices::close(self);
+            self.set_rect_tool(false);
+        }
+        self.scene_is_2d = enabled;
+    }
+
     pub(crate) fn set_camera_preset(&mut self, axis: Option<SceneAxisView>, app: &mut App) {
         crate::physics_2d::joints_gizmo::finish(self, app, false);
-        self.tile_brush.deactivate("Scene 2D closed");
-        self.scene_is_2d = false;
+        self.set_scene_2d(false, app);
         self.set_rect_tool(false);
         let (yaw, pitch) = axis.map_or(DEFAULT_ANGLES, |axis| (axis.yaw, axis.pitch));
         self.cam_yaw = yaw;

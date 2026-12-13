@@ -11,7 +11,7 @@ use crate::inspector_actions::material;
 use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
-use me_render::{GizmoMode, SceneRenderer};
+use me_render::SceneRenderer;
 use me_ui::{UiTree, pointer::PointerAction};
 use winit::event::{ElementState, MouseButton};
 
@@ -58,6 +58,9 @@ impl EditorInputController {
                     crate::modal_windows::confirm_command(&hit, state, app, renderer);
                 }
             }
+            return;
+        }
+        if button != MouseButton::Right && matches!(self.active_drag, Some(ActiveDrag::SceneRmbFly { .. })) {
             return;
         }
         if crate::project_panel::marquee::pointer(tree, state, app, self.cursor_px, button, btn_state) { return; }
@@ -961,11 +964,6 @@ impl EditorInputController {
             "ProjectSearchInput" => { state.focused_input = FocusedInput::ProjectSearch; state.focus_panel = FocusPanel::Project; }
             "ConsoleSearchInput" => { state.focused_input = FocusedInput::ConsoleSearch; state.focus_panel = FocusPanel::Console; }
 
-            "GizmoMoveBtn" => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Translate; }
-            "GizmoRotBtn" if crate::gizmo_drag::block_multi_transform_tool(state) => {},
-            "GizmoRotBtn" => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Rotate; }
-            "GizmoScaleBtn" if crate::gizmo_drag::block_multi_transform_tool(state) => {},
-            "GizmoScaleBtn" => { state.skin2d.brush.exit(); crate::tile_palette::deactivate_tool(state, "Tool changed"); state.set_rect_tool(false); state.gizmo_mode = GizmoMode::Scale; }
             "ToggleGridBtn" => state.show_grid = !state.show_grid,
             "CamPreset_Persp" => state.set_camera_preset(None, app),
             "game_view" => sync_focus_panel_from_tab(state, "game_view"),

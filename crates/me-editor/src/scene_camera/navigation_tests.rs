@@ -504,3 +504,7 @@ fn scene_navigation_rmb_reset_restores_perspective_and_respects_editor_fov() {
         assert_eq!(state.snap_increment, 1.0);
     }
 }
+
+
+#[path = "navigation_tests/scene_tool_roundtrips.rs"]
+mod scene_tool_roundtrips;

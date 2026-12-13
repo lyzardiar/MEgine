@@ -31,7 +31,7 @@ use crate::state::{
     DockDragPreview, EditorState, FocusPanel, FocusedInput, OpenMenu,
 };
 use me_app::App;
-use me_base::{Quat, Vec3};
+use me_base::Vec3;
 use me_render::{GizmoMode, SceneRenderer};
 use me_ui::pointer::PointerAction;
 use me_ui::{SplitAxis, UiRect, UiTree};
