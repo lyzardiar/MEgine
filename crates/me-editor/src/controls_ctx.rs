@@ -24,7 +24,13 @@ pub(crate) fn pointer_hit(tree: &UiTree, [x, y]: [f32; 2], button: MouseButton, 
         return None;
     }
     if (button != MouseButton::Left || region_at(tree, x, y, &["ConnectedBodyPopup"]).is_none()) && crate::physics_2d::dismiss_relative(state) { return None; }
-    let hit = tree.hit_test(x, y).and_then(|id| resolve_hit(tree, id));
+    let target = tree.hit_test(x, y);
+    let hit = target.and_then(|id| resolve_hit(tree, id));
+    if let (Some(id), Some((name, _))) = (target, &hit)
+        && name.starts_with("Console") && !crate::console_panel::current_pointer_target(tree, id, name, state)
+    {
+        return None;
+    }
     // The Game route has already had the press. Its passive surface (including
     // letterbox bars) has no editor command or context-menu target of its own.
     if state.game_live() && state.open_menu == OpenMenu::None

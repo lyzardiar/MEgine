@@ -47,6 +47,8 @@ fn paused(state: &mut EditorState) {
     });
 }
 
+mod source_routes;
+
 #[test]
 fn copy_targets_filtered_detail_and_preserves_clipboard_on_empty_or_failure() {
     let mut state = console();

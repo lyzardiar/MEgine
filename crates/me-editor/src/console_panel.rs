@@ -156,6 +156,40 @@ pub(crate) fn detail_entry(state: &EditorState) -> Option<&ConsoleEntry> {
     detail_row(&display_rows(state)).map(|row| row.entry)
 }
 
+// A row index can mean a different log after eviction, filtering or Clear.
+// Keep the public control names stable and stamp one existing child of each
+// row/detail with the retained log's sequence number.
+fn record_id(state: &EditorState, index: usize) -> u64 {
+    state.console_checkpoint().saturating_sub((state.console_logs.len() - index) as u64)
+}
+
+pub(crate) fn current_pointer_target(tree: &UiTree, mut hit: UiNodeId, id: &str, state: &EditorState) -> bool {
+    let row = id.strip_prefix("ConsoleRow_").and_then(|s| s.parse::<usize>().ok());
+    if row.is_none() && !id.starts_with("ConsoleStackRow_")
+        && !matches!(id, "ConsoleOpenIdeBtn" | "ConsoleSelectOriginBtn" | "ConsoleLocateScriptBtn"
+            | "ConsoleCopyStackBtn" | "ConsoleDetailCopyBtn") {
+        return true;
+    }
+    let parent = if row.is_some() { id } else { "ConsoleDetailPane" };
+    while let Some(node) = tree.get(hit) {
+        if node.name == parent {
+            let rows = display_rows(state);
+            let record = match row {
+                Some(index) => rows.get(index),
+                None => detail_row(&rows),
+            };
+            let Some(record) = record else { return false };
+            let sequence = record_id(state, record.index);
+            let marker = if row.is_some() { format!("{id}::ic_{sequence}") } else { format!("ConsoleDetail::hdr_{sequence}") };
+            return node.children.iter().any(|&c| tree.get(c).is_some_and(|child| child.name == marker));
+        }
+        let Some(next) = node.parent else { break };
+        hit = next;
+    }
+    // The context menu also offers Copy Stack and has its own target.
+    id == "ConsoleCopyStackBtn"
+}
+
 fn source_label(origin: &me_script::ScriptLogOrigin) -> String {
     let (path, line, col) = match &origin.source_location {
         Some(source) => (&source.script_path, Some(source.line), Some(source.col)),
@@ -385,7 +419,7 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
             },
         );
         let (g, c) = level_icon(dr.entry.level);
-        let i = kit::icon(tree, format!("{id}::ic"), g, 13.0, c);
+        let i = kit::icon(tree, format!("{id}::ic_{}", record_id(state, dr.index)), g, 13.0, c);
         tree.add_child(r, i);
         if state.console_show_timestamp {
             let t = kit::text(tree, format!("{id}::t"), &dr.entry.time, 11.5, pk::MUTED, FontKind::Mono, None);
@@ -445,7 +479,7 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
         let sel_row = detail_row(&rows);
         if let Some(dr) = sel_row {
             let (g, c) = level_icon(dr.entry.level);
-            let hrow = kit::row(tree, "ConsoleDetail::hdr", 22.0, 4.0, [0.0; 2]);
+            let hrow = kit::row(tree, format!("ConsoleDetail::hdr_{}", record_id(state, dr.index)), 22.0, 4.0, [0.0; 2]);
             let hi = kit::icon(tree, "ConsoleDetail::ic", g, 12.5, c);
             let ht = kit::text_grow(tree, "ConsoleDetail::meta", &format!("[{}] {}", dr.entry.time, dr.entry.level), 11.0, pk::MUTED, FontKind::Mono);
             tree.add_child(hrow, hi);
