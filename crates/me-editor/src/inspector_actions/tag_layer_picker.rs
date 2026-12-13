@@ -63,3 +63,85 @@ fn inspector_layer_menu_maps_each_row_without_modifying_children() {
         assert_eq!(editor.count(), depth);
     }
 }
+
+#[test]
+fn settings_time_controls_drive_play_clock_and_fixed_steps() {
+    use me_app::Time;
+    use std::time::{Duration, Instant};
+
+    let mut editor = Inspector::new();
+    assert!(crate::control_actions::handle_unity_command("OpenProjectSettingsBtn", &mut editor.state, &mut editor.app, None));
+    editor.click("SettingsCat_Time");
+    editor.click("FixedHz_30");
+    assert_eq!(editor.app.world.resource::<Time>().fixed_dt, 1.0 / 30.0);
+
+    let tree = editor.tree();
+    let rect = find_rect(&tree, "Slider_TimeScale").unwrap();
+    let y = rect.y + rect.height * 0.5;
+    editor.move_to(&tree, rect.x + rect.width * 0.5, y);
+    editor.button(&tree, ElementState::Pressed);
+    editor.move_to(&tree, rect.x + rect.width * 0.25, y);
+    editor.button(&tree, ElementState::Released);
+    assert!((editor.state.time_scale - 0.5).abs() < 0.01);
+
+    let start = Instant::now();
+    editor.state.is_playing = true;
+    editor.state.play_clock = Some(start);
+    crate::script_debug_ui::advance_clock_frame(&mut editor.state, &mut editor.app, start + Duration::from_millis(110), |_, app, dt| app.tick(dt));
+    let time = editor.app.world.resource::<Time>();
+    assert!((time.delta_seconds - 0.055).abs() < 0.001);
+    assert_eq!(time.fixed_steps_this_frame, 1);
+    crate::script_debug_ui::advance_clock_frame(&mut editor.state, &mut editor.app, start + Duration::from_millis(220), |_, app, dt| app.tick(dt));
+    assert_eq!(editor.app.world.resource::<Time>().fixed_steps_this_frame, 2);
+
+    editor.state.is_playing = false;
+    editor.click("ResetTimeScaleBtn");
+    assert_eq!(editor.state.time_scale, 1.0);
+    for (id, expected) in [("FixedHz_60", 1.0 / 60.0), ("FixedHz_120", 1.0 / 120.0)] {
+        editor.click(id);
+        assert_eq!(editor.app.world.resource::<Time>().fixed_dt, expected);
+    }
+    assert!(crate::tool_actions::handle_tool_command("FixedHz_50", &mut editor.state, &mut editor.app));
+    assert_eq!(editor.app.world.resource::<Time>().fixed_dt, 1.0 / 50.0);
+    let fresh = Inspector::new();
+    assert_eq!(fresh.state.time_scale, 1.0);
+    assert_eq!(fresh.app.world.resource::<Time>().fixed_dt, 1.0 / 60.0);
+}
+
+#[test]
+fn settings_tags_page_and_inspector_edits_survive_scene_roundtrip() {
+    let mut editor = Inspector::new();
+    let owner = editor.spawn("Settings owner", [1.0; 3]);
+    let other = editor.spawn("Settings other", [1.0; 3]);
+    editor.select(owner);
+    assert!(crate::control_actions::handle_unity_command("OpenProjectSettingsBtn", &mut editor.state, &mut editor.app, None));
+    editor.click("SettingsCat_Tags");
+    let tree = editor.tree();
+    for index in 0..crate::theme_ext::UNITY_TAGS.len() {
+        assert!(find_rect(&tree, &format!("SetTL::t{index}")).is_some());
+    }
+    for &(layer, _) in crate::theme_ext::UNITY_LAYERS {
+        assert!(find_rect(&tree, &format!("SetTL::l{layer}")).is_some());
+    }
+    editor.click("CloseModalBtn");
+    editor.click("InspTagPick");
+    editor.click("SetTag_2");
+    editor.click("InspLayerPick");
+    editor.click("SetLayer_4");
+    assert_eq!(editor.app.world.get::<SceneTag>(owner).unwrap().0, "Player");
+    assert_eq!(editor.app.world.get::<SceneLayer>(owner).unwrap().0, 5);
+    assert!(editor.app.world.get::<SceneTag>(other).is_none());
+    assert!(editor.app.world.get::<SceneLayer>(other).is_none());
+
+    let snapshot = me_scene::capture_scene_snapshot(&mut editor.app.world, "Tags and layers");
+    let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let path = stage.path().join("scene.mscene.ron");
+    me_scene::save_scene_ron(&path, &snapshot).unwrap();
+    let loaded = me_scene::load_scene_ron(&path).unwrap();
+    let mut restored = me_ecs::World::new();
+    let map = me_scene::restore_scene_snapshot(&mut restored, &loaded);
+    assert_eq!(restored.get::<SceneTag>(map[&owner.to_bits()]).unwrap().0, "Player");
+    assert_eq!(restored.get::<SceneLayer>(map[&owner.to_bits()]).unwrap().0, 5);
+    assert_eq!(restored.get::<SceneTag>(map[&other.to_bits()]).unwrap().0, "");
+    assert_eq!(restored.get::<SceneLayer>(map[&other.to_bits()]).unwrap().0, 0);
+}
