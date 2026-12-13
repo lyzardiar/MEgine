@@ -254,7 +254,8 @@ fn transform_polygon(polygon: &ShadowPolygon2D, world: Mat4) -> Result<ShadowPol
     polygon.transformed(world)
 }
 
-fn rect_polygon([min, max]: [Vec2; 2], world: Mat4) -> Result<ShadowPolygon2D, ShadowPolygonError> {
+/// Transform a local bounds rectangle using the same unit mesh for previews and runtime shadows.
+pub fn rect_polygon([min, max]: [Vec2; 2], world: Mat4) -> Result<ShadowPolygon2D, ShadowPolygonError> {
     static UNIT_RECT: OnceLock<ShadowPolygon2D> = OnceLock::new();
     let unit = UNIT_RECT.get_or_init(|| ShadowPolygon2D::new(&[Vec2::ZERO, Vec2::X, Vec2::ONE, Vec2::Y]).unwrap());
     let model = world * Mat4::from_translation(min.extend(0.0)) * Mat4::from_scale((max - min).extend(1.0));

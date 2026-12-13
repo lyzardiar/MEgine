@@ -11,6 +11,9 @@ use me_render::{Light2D, Light2DKind, Light2DIssue, ShadowCaster2D, ShadowShape2
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
+#[cfg(test)]
+mod shadow_tests;
+
 pub(crate) const VERTEX_ROW_H: f32 = 26.0;
 pub(crate) const VERTEX_LIST_H: f32 = 160.0;
 
@@ -147,14 +150,30 @@ fn build_caster(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeI
             if let Some(issue) = crate::lighting_2d_geometry::caster_issue(state, &app.world, entity, caster) {
                 let card = card(tree, body, "Shadow2dInvalidRect", pk::ERR);
                 note(tree, card, "Shadow2dInvalidRectText", &issue, pk::ERR);
-                button(tree, state, card, "Btn_Shadow2dResetRect", "Switch to Rect (1×1)", false, pk::IC_CANVAS, true);
+                let matrix = actions::transform(&app.world, entity).unwrap_or_default();
+                if matches!(crate::lighting_2d_geometry::rect_world(*size, *offset, matrix), Err(me_base::shadow_2d::ShadowPolygonError::InvalidTransform))
+                    && caster.validate().is_ok()
+                {
+                    flatten_button(tree, state, card);
+                } else {
+                    button(tree, state, card, "Btn_Shadow2dResetRect", "Switch to Rect (1×1)", false, pk::IC_CANVAS, true);
+                }
             }
         }
-        ShadowShape2D::SpriteBounds => if let Some((size, _)) = sprite {
-            let mode = app.world.get::<SpriteRenderer>(entity).unwrap().draw_mode;
-            note(tree, body, "Lbl_Shadow2dSpriteBounds", &format!("Live Bounds: {:.2} × {:.2} · {mode:?}", size[0], size[1]), pk::MUTED);
-        } else {
-            missing_source(tree, state, body, "Missing enabled SpriteRenderer (or 0 area); shadow skipped.", app.world.get::<SpriteRenderer>(entity).is_none());
+        ShadowShape2D::SpriteBounds => match crate::lighting_2d_geometry::sprite_local_bounds(state, &app.world, entity) {
+            Ok(bounds) => {
+                let matrix = actions::transform(&app.world, entity).unwrap_or_default();
+                if let Err(issue) = me_render::lighting_2d::shadow_rect_world(bounds, matrix) {
+                    let card = card(tree, body, "Shadow2dInvalidBounds", pk::ERR);
+                    note(tree, card, "Shadow2dBoundsIssue", &format!("{issue}. Shadow skipped."), pk::ERR);
+                    if issue == me_base::shadow_2d::ShadowPolygonError::InvalidTransform { flatten_button(tree, state, card); }
+                } else {
+                    let size = bounds[1] - bounds[0];
+                    let mode = app.world.get::<SpriteRenderer>(entity).unwrap().draw_mode;
+                    note(tree, body, "Lbl_Shadow2dSpriteBounds", &format!("Live Bounds: {:.2} × {:.2} · {mode:?}", size.x, size.y), pk::MUTED);
+                }
+            }
+            Err(reason) => missing_source(tree, state, body, reason, app.world.get::<SpriteRenderer>(entity).is_none()),
         },
         ShadowShape2D::Polygon { vertices } => polygon(tree, app, state, body, entity, vertices, sprite.is_some()),
         ShadowShape2D::TilemapSolidCells => {
@@ -166,6 +185,10 @@ fn build_caster(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeI
     }
     checkbox_row(tree, body, "Chk_Shadow2dSelfShadows", "Self Shadows", caster.self_shadows);
     mask(tree, state, body, "Shadow2d", &caster.target_sorting_layers);
+}
+
+fn flatten_button(tree: &mut UiTree, state: &EditorState, card: UiNodeId) {
+    button(tree, state, card, "Btn_Shadow2dFlatten", "Flatten Rotation to Z-Only", false, pk::TEXT, true);
 }
 
 fn missing_source(tree: &mut UiTree, state: &EditorState, body: UiNodeId, message: &str, add_sprite: bool) {
@@ -181,13 +204,13 @@ fn polygon(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, en
     let status = crate::lighting_2d_geometry::polygon_world(vertices, actions::transform(&app.world, entity).unwrap_or_default());
     if let Err(issue) = status {
         let card = card(tree, body, "Shadow2dInvalidPoly", pk::ERR);
-        note(tree, card, "Shadow2dPolyIssue", &format!("Invalid polygon: {issue}. Caster disabled."), pk::ERR);
+        note(tree, card, "Shadow2dPolyIssue", &format!("Invalid polygon: {issue}. Shadow skipped."), pk::ERR);
         button(tree, state, card, "Btn_Shadow2dResetBox", "Reset to Unit Box", false, pk::PINK, true);
         let mut merged = vertices.to_vec();
         actions::clean_vertices(&mut merged);
         button(tree, state, card, "Btn_Shadow2dMerge", "Merge Duplicate Points", false, pk::IC_CANVAS, merged.len() != vertices.len());
         if matches!(issue, me_base::shadow_2d::ShadowPolygonError::InvalidTransform) {
-            button(tree, state, card, "Btn_Shadow2dFlatten", "Flatten Rotation to Z-Only", false, pk::TEXT, true);
+            flatten_button(tree, state, card);
         }
     } else {
         button(tree, state, body, "Btn_Shadow2dResetBox", "Reset Box", false, pk::TEXT, true);

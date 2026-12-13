@@ -18,12 +18,25 @@ pub(crate) fn sync_textures(state: &mut EditorState, world: &mut World, assets: 
 }
 
 pub(crate) fn sprite_bounds(state: &EditorState, world: &World, entity: Entity) -> Option<([f32; 2], [f32; 2])> {
-    let sprite = world.get::<SpriteRenderer>(entity).filter(|sprite| sprite.enabled)?;
-    let (reference, texture) = state.lighting_sprite_textures.get(&entity)?;
-    if (reference.guid, reference.path.as_str(), reference.slice_id) != (sprite.sprite_guid, sprite.sprite_path.as_str(), sprite.sprite_slice_id) { return None; }
+    let [min, max] = sprite_local_bounds(state, world, entity).ok()?;
+    Some(((max - min).to_array(), ((min + max) * 0.5).to_array()))
+}
+
+pub(crate) fn sprite_local_bounds(state: &EditorState, world: &World, entity: Entity) -> Result<[Vec2; 2], &'static str> {
+    let sprite = world.get::<SpriteRenderer>(entity).ok_or("Missing SpriteRenderer; shadow skipped.")?;
+    if !sprite.enabled { return Err("SpriteRenderer is disabled; shadow skipped."); }
+    let (_, texture) = state.lighting_sprite_textures.get(&entity)
+        .filter(|(r, _)| (r.guid, r.path.as_str(), r.slice_id) == (sprite.sprite_guid, sprite.sprite_path.as_str(), sprite.sprite_slice_id))
+        .ok_or("Sprite texture or slice unresolved; shadow skipped.")?;
     let [min, max] = texture.local_bounds(sprite.draw_mode, sprite.size);
     (min.is_finite() && max.is_finite() && max.cmpgt(min).all())
-        .then(|| ((max - min).to_array(), ((min + max) * 0.5).to_array()))
+        .then_some([min, max]).ok_or("Sprite has invalid or zero area; shadow skipped.")
+}
+
+pub(crate) fn rect_world(size: [f32; 2], offset: [f32; 2], world: Mat4) -> Result<ShadowPolygon2D, ShadowPolygonError> {
+    let half = Vec2::from_array(size) * 0.5;
+    let offset = Vec2::from_array(offset);
+    me_render::lighting_2d::shadow_rect_world([offset - half, offset + half], world)
 }
 
 pub(crate) type SpriteTextures = std::collections::HashMap<Entity, (SpriteReference, SpriteTexture)>;
@@ -40,18 +53,19 @@ pub(crate) fn polygon_world(vertices: &[[f32; 2]], world: Mat4) -> Result<Shadow
 
 pub(crate) fn caster_issue(state: &EditorState, world: &World, entity: Entity, caster: &ShadowCaster2D) -> Option<String> {
     if let Err(issue) = caster.validate() { return Some(issue.to_string()); }
-    let vertices = match &caster.shape {
-        ShadowShape2D::Rect { size, offset } => actions::corners(*size, *offset).to_vec(),
-        ShadowShape2D::SpriteBounds => match sprite_bounds(state, world, entity) {
-            Some((size, offset)) => actions::corners(size, offset).to_vec(),
-            None => return Some(ShadowCaster2DIssue::MissingSpriteBounds.to_string()),
+    let matrix = actions::transform(world, entity).unwrap_or_default();
+    let polygon = match &caster.shape {
+        ShadowShape2D::Rect { size, offset } => rect_world(*size, *offset, matrix),
+        ShadowShape2D::SpriteBounds => match sprite_local_bounds(state, world, entity) {
+            Ok(bounds) => me_render::lighting_2d::shadow_rect_world(bounds, matrix),
+            Err(reason) => return Some(reason.into()),
         },
-        ShadowShape2D::Polygon { vertices } => vertices.clone(),
+        ShadowShape2D::Polygon { vertices } => polygon_world(vertices, matrix),
         ShadowShape2D::TilemapSolidCells => {
             if world.get::<Tilemap>(entity).is_none() { return Some(ShadowCaster2DIssue::MissingTilemap.to_string()); }
             return (!tilemap_outlines(world, entity).is_some_and(|outlines| outlines.chunks().values().any(|chunk| !chunk.rings.is_empty())))
                 .then(|| "No enabled Tilemap solid-cell geometry; shadow skipped".into());
         }
     };
-    polygon_world(&vertices, actions::transform(world, entity).unwrap_or_default()).err().map(|issue| issue.to_string())
+    polygon.err().map(|issue| issue.to_string())
 }

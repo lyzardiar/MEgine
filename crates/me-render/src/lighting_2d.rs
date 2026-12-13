@@ -4,6 +4,8 @@ use me_ecs::{Component, LocalTransform, WorldTransform};
 use std::collections::{BTreeSet, HashSet};
 use std::sync::{Mutex, OnceLock};
 
+pub use crate::extract_lighting_2d::rect_polygon as shadow_rect_world;
+
 mod reflection;
 
 pub(crate) fn register_reflection(app: &mut me_app::App) { reflection::register(app); }

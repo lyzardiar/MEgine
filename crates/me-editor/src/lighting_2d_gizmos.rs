@@ -277,13 +277,17 @@ fn draw_radii(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, viewport
 
 #[allow(clippy::too_many_arguments)]
 fn draw_caster(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, viewport: UiRect, entity: Entity, world: Mat4, caster: &ShadowCaster2D) {
-    let vertices = match &caster.shape {
-        ShadowShape2D::Rect { size, offset } => actions::corners(*size, *offset).to_vec(),
+    let (vertices, polygon) = match &caster.shape {
+        ShadowShape2D::Rect { size, offset } => (
+            actions::corners(*size, *offset).to_vec(),
+            crate::lighting_2d_geometry::rect_world(*size, *offset, world),
+        ),
         ShadowShape2D::SpriteBounds => {
-            let Some((size, offset)) = actions::sprite_bounds(state, &app.world, entity) else { return };
-            actions::corners(size, offset).to_vec()
+            let Ok([min, max]) = crate::lighting_2d_geometry::sprite_local_bounds(state, &app.world, entity) else { return };
+            let corners = vec![min.to_array(), [max.x, min.y], max.to_array(), [min.x, max.y]];
+            (corners, me_render::lighting_2d::shadow_rect_world([min, max], world))
         }
-        ShadowShape2D::Polygon { vertices } => vertices.iter().take(65).copied().collect(),
+        ShadowShape2D::Polygon { vertices } => (vertices.iter().take(65).copied().collect(), polygon_world(vertices, world)),
         ShadowShape2D::TilemapSolidCells => {
             if let Some(outlines) = tilemap_outlines(&app.world, entity) {
                 for ring in outlines.chunks().values().flat_map(|chunk| &chunk.rings) {
@@ -298,7 +302,6 @@ fn draw_caster(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorSta
     };
     let project = |p| project(state, p, viewport);
     let points: Vec<_> = vertices.iter().map(|&p| project(point(world, p))).collect();
-    let polygon = polygon_world(&vertices, world);
     let invalid = polygon.is_err() || caster.validate().is_err();
     for (index, &p) in points.iter().enumerate() {
         stroke_segment(tree, parent, viewport, [p, points[(index + 1) % points.len()]], if invalid { INVALID } else { OUTLINE }, 2.0, invalid);

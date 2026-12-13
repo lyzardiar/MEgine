@@ -62,6 +62,53 @@ fn lighting_2d_visible_quad_and_resolved_bounds_use_actual_geometry() {
     }
 }
 
+#[test]
+fn lighting_2d_shadow_bounds_follow_resolved_slice_flip_stretch_and_recovery() {
+    use crate::extract_lighting_2d::LightingIssue;
+    let mut app = app();
+    let guid = AssetGuid::from_hash(b"caster fixture");
+    let entity = app.world.spawn((
+        SpriteRenderer {
+            sprite_guid: Some(guid), sprite_slice_id: 3, draw_mode: SpriteDrawMode::Tiled,
+            size: Some([4.0, 8.0]), flip_x: true, flip_y: true, ..Default::default()
+        },
+        ShadowCaster2D { shape: ShadowShape2D::SpriteBounds, self_shadows: true, ..Default::default() },
+        LocalTransform::from_translation(Vec3::new(2.0, 3.0, 0.0)),
+    )).id();
+    let texture = SpriteTexture { texture_size: [16; 2], rect_px: [0, 0, 16, 16], pivot: [0.25, 0.75], ..Default::default() };
+    let mut textures = HashMap::from([((guid, 2), texture)]);
+    let bounds = |app: &App, textures: &HashMap<(AssetGuid, u32), SpriteTexture>| {
+        let scene = app.world.resource::<ExtractedScene>();
+        let caster = &scene.lighting_2d.casters[0];
+        assert!(caster.self_shadows);
+        let sprites = HashMap::from([(entity, &scene.sprites[0])]);
+        match caster.geometry(&sprites, textures, None) {
+            Ok(Some(CasterGeometry::Polygon(polygon))) => Ok(polygon.bounds()),
+            Err(issue) => Err(issue),
+            _ => panic!("expected rectangular shadow geometry"),
+        }
+    };
+    app.tick(0.0);
+    assert_eq!(bounds(&app, &textures), Err(LightingIssue::SpriteGeometry));
+    textures.insert((guid, 3), texture);
+    let expected = Ok([Vec2::new(1.0, -3.0), Vec2::new(5.0, 5.0)]);
+    assert_eq!(bounds(&app, &textures), expected);
+    app.world.get_mut::<SpriteRenderer>(entity).unwrap().size = Some([0.0, 8.0]);
+    app.tick(0.0);
+    assert_eq!(bounds(&app, &textures), Err(LightingIssue::SpriteGeometry));
+    app.world.get_mut::<SpriteRenderer>(entity).unwrap().size = Some([4.0, 8.0]);
+    app.tick(0.0);
+    for shape in [
+        ShadowShape2D::SpriteBounds,
+        ShadowShape2D::Rect { size: [4.0, 8.0], offset: [1.0, -2.0] },
+        ShadowShape2D::Polygon { vertices: vec![[-1.0, -6.0], [3.0, -6.0], [3.0, 2.0], [-1.0, 2.0]] },
+    ] {
+        app.world.get_mut::<ShadowCaster2D>(entity).unwrap().shape = shape;
+        app.tick(0.0);
+        assert_eq!(bounds(&app, &textures), expected);
+    }
+}
+
 #[derive(Default)]
 struct Observer {
     slices: Vec<(u32, [u32; 2])>,
