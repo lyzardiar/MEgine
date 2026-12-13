@@ -311,12 +311,17 @@ impl Context {
         }
     }
 
+    pub(crate) fn select(mut self, state: &mut EditorState, app: &mut App) {
+        self.open_context = false;
+        self.open(state, app);
+    }
+
     pub(super) fn select_cursor(state: &mut EditorState, app: &mut App, cursor: super::rows::Cursor, activate: bool) {
         let target = match cursor {
             super::rows::Cursor::Asset(path) => Target::Asset { navigate: activate && path.is_dir(), path },
             super::rows::Cursor::Slice { path, key } => Target::Slice { path, key },
         };
-        Self { target, position: [0.0; 2], open_context: false }.open(state, app);
+        Self { target, position: [0.0; 2], open_context: false }.select(state, app);
     }
 }
 

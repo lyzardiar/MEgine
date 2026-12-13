@@ -117,8 +117,8 @@ fn scene_path_mouse_reveals_dirty_file_and_parent_without_stale_shortcut_targets
     key(&mut state, &mut app, KeyCode::Delete);
     assert_eq!(state.active_modal, ActiveModal::AssetDelete);
     let mut dialog = UiTree::new();
-    let parent = dialog.spawn("Test", me_ui::WidgetKind::Panel, Default::default());
-    crate::asset_db::trash::build(&mut dialog, parent, &state, 700.0);
+    let body = dialog.spawn("Test", me_ui::WidgetKind::Panel, Default::default());
+    crate::asset_db::trash::build(&mut dialog, body, &state, 700.0);
     assert!(dialog.iter().any(|(_, n)| n.name == "AssetDeletePath"
         && matches!(&n.kind, me_ui::WidgetKind::Label { text, .. } if *text == state.asset_rel(&adjacent))));
     key(&mut state, &mut app, KeyCode::Escape);
