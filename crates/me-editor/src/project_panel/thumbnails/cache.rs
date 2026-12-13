@@ -445,14 +445,8 @@ impl Cache {
         let sample = (request.index, request.tint);
         if self.clip.drawn == Some(sample) { return; }
         self.bytes -= entry.bytes();
-        entry.pixels = self.clip.pixels.get(request.index).and_then(Clone::clone);
-        if request.tint != [255; 4] && let Some(image) = &mut entry.pixels {
-            for pixel in image.pixels_mut() {
-                for (value, tint) in pixel.0.iter_mut().zip(request.tint) {
-                    *value = ((u16::from(*value) * u16::from(tint) + 127) / 255) as u8;
-                }
-            }
-        }
+        entry.pixels = self.clip.pixels.get(request.index).and_then(Option::as_ref)
+            .map(|image| me_asset::thumbnail::tinted_rgba8(image, request.tint));
         self.bytes += entry.bytes();
         self.version += 1;
         entry.version = self.version;

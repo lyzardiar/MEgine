@@ -37,6 +37,7 @@ pub(crate) struct Session {
     tick: f64,
     playing: Option<Instant>,
     duration: u32,
+    sample_start: usize,
     sample: Option<Sample>,
 }
 
@@ -115,25 +116,33 @@ impl Session {
             self.playing = None;
             self.draft = draft;
             self.duration = clip.duration_ticks;
+            self.sample = None;
         }
-        self.sample = None;
+        let last = self.sample.take();
         if width < 96.0 || self.duration == 0 { return; }
         self.advance(clip, Instant::now());
         let tick = self.tick.floor() as u32;
         let origin = if timeline { "Timeline" } else { "File" };
         if let Some(track) = thumbnails::frame_track(clip)
             && let Some((frame, tint)) = thumbnails::sample_frame(clip, track, self.tick)
-            && let (TrackKind2D::SpriteFrame { keys } | TrackKind2D::ImageFrame { keys }) = &track.kind
+            && let TrackKind2D::SpriteFrame { keys } | TrackKind2D::ImageFrame { keys } = &track.kind
         {
             let index = keys.partition_point(|k| k.tick <= tick).saturating_sub(1);
             let start = index / PAGE * PAGE;
-            let mut page = Vec::new();
-            for key in keys.iter().skip(start).take(PAGE) {
-                if !page.contains(&key.value) { page.push(key.value.clone()); }
-            }
-            if let Some(index) = page.iter().position(|value| value == &frame) {
-                self.sample = Some(Sample { path: self.path.clone(), frames: Arc::new(page), index,
-                    tint: tint.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8) });
+            // Opening another clip or changing its disk stamp resets the whole
+            // session. The same page can be reused across scrubs and UI frames.
+            let mut current = last.filter(|s| self.sample_start == start && s.frames.contains(&frame)).unwrap_or_else(|| {
+                let mut page = Vec::new();
+                for key in keys.iter().skip(start).take(PAGE) {
+                    if !page.contains(&key.value) { page.push(key.value.clone()); }
+                }
+                Sample { path: self.path.clone(), frames: Arc::new(page), index: 0, tint: [255; 4] }
+            });
+            if let Some(i) = current.frames.iter().position(|value| value == &frame) {
+                self.sample_start = start;
+                current.index = i;
+                current.tint = tint.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+                self.sample = Some(current);
             }
             let caption = format!("{origin} · {:?} #{} · {}/{}", track.kind.property(), track.slot, index + 1, keys.len());
             label(tree, parent, "ClipPreview::track", &caption, pk::MUTED, width);

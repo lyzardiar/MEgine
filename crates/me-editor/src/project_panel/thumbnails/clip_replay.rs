@@ -88,10 +88,13 @@ fn clip_inspector_replays_scrub_play_draft_and_async_slice_invalidation() {
     assert!(rail.x >= 0.0 && rail.x + rail.width <= 176.0);
     assert!(rect(&tree, "ClipEventAsset_0::value").y > rail.y + rail.height);
     assert_eq!(frame(&mut renderer, &tree, &state).unwrap(), RgbaImage::from_pixel(8, 8, red));
+    let page = crate::inspector_anim2d::events::preview::selected(&state, &path).unwrap().frames;
     button(&mut input, &mut app, &mut state, &tree, point(rail, 0.05), Pressed);
     let end = point(rail, 0.75);
     input.handle_cursor_moved(end[0], end[1], Some(&tree), &mut state, &mut app);
     let moved = panel(&app, &state);
+    let scrubbed = crate::inspector_anim2d::events::preview::selected(&state, &path).unwrap();
+    assert!(std::sync::Arc::ptr_eq(&page, &scrubbed.frames));
     assert_eq!(frame(&mut renderer, &moved, &state).unwrap(), RgbaImage::from_pixel(8, 8, blue));
     button(&mut input, &mut app, &mut state, &moved, end, Released);
     let play = point(rect(&moved, PLAY), 0.5);

@@ -64,6 +64,20 @@ pub fn rgba8(
     Some(out)
 }
 
+/// Copy a preview with a straight-alpha frame tint, without modifying shared
+/// decoded pixels. Keep the inner loop with the other optimized image kernels.
+pub fn tinted_rgba8(source: &RgbaImage, tint: [u8; 4]) -> RgbaImage {
+    let mut output = source.clone();
+    if tint != [255; 4] {
+        for pixel in output.pixels_mut() {
+            for (value, factor) in pixel.0.iter_mut().zip(tint) {
+                *value = ((u16::from(*value) * u16::from(factor) + 127) / 255) as u8;
+            }
+        }
+    }
+    output
+}
+
 /// Fast path for a full opaque RGB8 Project tile. Return None outside the
 /// bounded downsample case so callers can keep their normal resize policy.
 /// Preserve the sample windows and rounding of image 0.25's thumbnail filter:
@@ -125,6 +139,19 @@ pub fn rgb8_downsample(source: &image::RgbImage, edge: u32) -> Option<RgbaImage>
 mod tests {
     use super::*;
     use image::{DynamicImage, Rgb, RgbImage};
+
+    #[test]
+    fn tinted_rgba8_preserves_source_and_rounds_all_channel_pairs() {
+        let input = RgbaImage::from_fn(256, 1, |x, _| Rgba([x as u8; 4]));
+        for f in 0..=u8::MAX {
+            let output = tinted_rgba8(&input, [255, 0, f, 255 - f]);
+            for (x, px) in output.pixels().enumerate() {
+                let expected = |c| (x as f64 * f64::from(c) / 255.0).round() as u8;
+                assert_eq!(px.0, [x as u8, 0, expected(f), expected(255 - f)]);
+            }
+        }
+        assert_eq!(input, tinted_rgba8(&input, [255; 4]));
+    }
 
     #[test]
     fn rgb8_downsample_matches_image_thumbnail_exactly() {
