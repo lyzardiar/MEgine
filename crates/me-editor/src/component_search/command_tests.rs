@@ -142,6 +142,44 @@ fn text_and_scroll_rect_add_defaults_and_rect_without_spawning_children() {
 }
 
 #[test]
+fn mesh_filter_and_renderer_add_to_the_menu_owner_in_one_undo_step() {
+    // Both Inspector sections are backed by the same MeshRenderer component.
+    check_add::<MeshRenderer>("AddComp_Mesh", |ed, owner, added| {
+        assert_eq!(ed.app.world.get::<LocalTransform>(owner), Some(&LocalTransform::IDENTITY));
+        if added { assert!(ed.state.scene_dirty); }
+    });
+}
+
+#[test]
+fn mesh_add_rejects_play_missing_transform_and_existing_authored_mesh() {
+    for menu in [OpenMenu::Component, OpenMenu::AddComponent] {
+        let mut ed = Editor::new();
+        let owner = if menu == OpenMenu::Component { ed.selected } else { ed.pinned };
+        let count = ed.history();
+        ed.state.scene_dirty = false;
+        ed.state.is_playing = true;
+        assert!(!ed.available(menu, "AddComp_Mesh"));
+        ed.add(menu, "AddComp_Mesh");
+        assert!(ed.app.world.get::<MeshRenderer>(owner).is_none());
+        ed.state.is_playing = false;
+
+        ed.app.world.entity_mut(owner).remove::<LocalTransform>();
+        assert!(!ed.available(menu, "AddComp_Mesh"));
+        ed.add(menu, "AddComp_Mesh");
+        assert!(ed.app.world.get::<MeshRenderer>(owner).is_none());
+        assert!(ed.app.world.get::<LocalTransform>(owner).is_none());
+
+        let authored = MeshRenderer { mesh_id: 3, enabled: false, metallic: 0.7, ..Default::default() };
+        ed.app.world.entity_mut(owner).insert((LocalTransform::IDENTITY, authored));
+        assert!(!ed.available(menu, "AddComp_Mesh"));
+        ed.add(menu, "AddComp_Mesh");
+        assert_eq!(ed.app.world.get::<MeshRenderer>(owner), Some(&authored));
+        assert_eq!(ed.history(), count);
+        assert!(!ed.state.scene_dirty);
+    }
+}
+
+#[test]
 fn component_tree_requires_a_selected_target_and_roundtrips_lod_group() {
     let mut ed = Editor::new();
     ed.state.select_entity(None, &ed.app);
