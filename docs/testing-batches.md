@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E432`、`E433`、`E434` 对应 `c2d454b13a..4c8a1f709b`（含首尾）。Windows Debug 集成 50 项通过，1 项定向 Windows Build 按钮测试已另跑通过。补充 DLL 搜索修复后 17 项通过。隔离项目缺库按预期退出 4，重新生成绑定、ARM64 APK、签名、对齐、15 项资产逐字节对照均退出 0。AGP 元数据有 v1 警告，v2 通过。实包记录见 `tmp/docs-artifacts/editor-wave2/android-local/apk5-*`。证据在本地 `tmp/docs-artifacts/editor-wave2/batch140-*`。
+
 - `E429`、`E430`、`E431` 对应 `3f00065914..53772603e1`（含首尾）。Windows Debug 集成 194 项通过，1 项定向多边形回放未执行。编辑器、CLI、Player 和 Hub 构建成功，快速启动副本与编辑器 SHA-256 相同。架构检查 26 个 crate 通过，93 条提醒。证据在本地 `tmp/docs-artifacts/editor-wave2/batch139-*`。
 
 - `E426`、`E427`、`E428` 对应 `bcc36b302d..d64c5e59ec`（含首尾）。Windows Debug 共 268 项通过，无失败和忽略，覆盖原始字节保留、版本冲突、取消清理、非当前文档、停止播放、回滚和重做、手工重绑及旧 ID 复用。ARM64 Android Player 库与测试目标检查通过，工具为 NDK 29，见 arm64-refresh.log。证据在本地 `tmp/docs-artifacts/editor-wave2/batch138-*`。
