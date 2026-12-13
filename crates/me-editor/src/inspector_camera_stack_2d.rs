@@ -103,9 +103,14 @@ fn camera_issue(world: &World, target: Entity) -> Option<Issue> {
         .take_while(|&entity| ancestors.insert(entity)).any(|entity| world.get::<SceneActive>(entity).is_some_and(|active| !active.0));
     if !camera.active || inactive { return Some(Issue::Inactive); }
     if camera.projection != CameraProjection::Orthographic { return Some(Issue::NonOrthographic); }
+    (!valid_orthographic_clip(camera)).then_some(Issue::InvalidProjection)
+}
+
+pub(crate) fn valid_orthographic_clip(camera: &Camera3D) -> bool {
     let depth = camera.far - camera.near;
-    (!camera.orthographic_size.is_finite() || camera.orthographic_size <= 0.0 || !camera.orthographic_size.recip().is_finite()
-        || !depth.is_finite() || depth <= 0.0 || !depth.recip().is_finite()).then_some(Issue::InvalidProjection)
+    camera.orthographic_size.is_finite() && camera.orthographic_size > 0.0
+        && camera.orthographic_size.recip().is_finite()
+        && depth.is_finite() && depth > 0.0 && depth.recip().is_finite()
 }
 
 fn reason(issue: Issue) -> &'static str {

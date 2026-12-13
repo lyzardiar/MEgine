@@ -192,6 +192,11 @@ fn camera_ops(state: &EditorState, app: &mut App, entity: Entity, action: &str) 
             || !links.is_empty() && (!camera.active || camera.pixel_perfect_2d.is_some()) {
             return Err("Copied settings conflict with this 2D camera's projection or overlay role");
         }
+        if (base || !links.is_empty())
+            && !crate::inspector_camera_stack_2d::valid_orthographic_clip(&camera)
+        {
+            return Err("Copied Camera has an invalid orthographic size or clip range for this 2D camera stack");
+        }
         camera
     } else {
         let mut camera = Camera3D { active: current.active, ..Default::default() };

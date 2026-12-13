@@ -6,6 +6,8 @@ use me_scene::TransactionLog;
 
 mod lightmenu;
 mod mesh_textures;
+mod camera_paste;
+mod stack_projection;
 
 fn press(state: &mut EditorState, app: &mut App, id: &str) {
     assert!(handle_unity_command(id, state, app, None), "{id}");
