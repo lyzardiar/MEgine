@@ -1,7 +1,7 @@
 //! Static authoring thumbnails from bounded Scene, Prefab or 2D clip documents;
 //! construct no ECS world and run no project code.
 mod assets;
-mod clip;
+pub(super) mod clip;
 mod mesh;
 mod render;
 mod sprite_atlas;

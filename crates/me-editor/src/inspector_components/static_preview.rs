@@ -1,5 +1,6 @@
 //! Height, fit and magnification for the selected asset. Display-only state is
 //! independent of scene undo, importer drafts, and the Project thumbnail cache.
+use crate::inspector_anim2d::events::preview as clip;
 use crate::{controls_ctx::hover_name, kit, state::{EditorState, OpenMenu}, theme_ext::pk, workspace::find_rect};
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 use std::{cell::Cell, path::{Path, PathBuf}};
@@ -19,10 +20,11 @@ struct Capture {
     action: Gesture,
 }
 
-enum Gesture { Height(f32), Pan { start: [f32; 2], area: UiRect } }
+enum Gesture { Clip, Height(f32), Pan { start: [f32; 2], area: UiRect } }
 
 #[derive(Default)]
 pub(crate) struct State {
+    pub(crate) clip: std::cell::RefCell<clip::Session>,
     requested_height: Option<f32>,
     limit: Cell<f32>,
     magnified: Option<PathBuf>,
@@ -128,6 +130,14 @@ pub(crate) fn pointer(state: &mut EditorState, tree: &UiTree, point: [f32; 2], b
     if button == MouseButton::Left && !edge.is_pressed() { return std::mem::take(&mut state.asset_preview.pressed); }
     if button != MouseButton::Left || state.open_menu != OpenMenu::None || source(state).is_none() { return false; }
     let name = hover_name(tree, point[0], point[1]);
+    if matches!(name.as_str(), clip::PLAY | clip::RAIL) {
+        state.asset_preview.pressed = true;
+        let drag = state.asset_preview.clip.borrow_mut().input(state, tree, point[0], name == clip::PLAY);
+        if let Some(path) = drag {
+            state.asset_preview.capture = Some(Capture { path, origin: point, action: Gesture::Clip });
+        }
+        return true;
+    }
     if !matches!(name.as_str(), GRIP | ZOOM | AREA | ALPHA) { return false; }
     state.asset_preview.pressed = true;
     let Some(path) = source(state).map(Path::to_owned) else { return true };
@@ -166,6 +176,12 @@ pub(crate) fn pointer(state: &mut EditorState, tree: &UiTree, point: [f32; 2], b
 
 pub(crate) fn motion(state: &mut EditorState, tree: Option<&UiTree>, point: [f32; 2]) -> bool {
     let Some(drag) = state.asset_preview.capture.as_ref() else { return false; };
+    if matches!(drag.action, Gesture::Clip) {
+        let valid = state.open_menu == OpenMenu::None && source(state) == Some(drag.path.as_path())
+            && tree.is_some_and(|tree| state.asset_preview.clip.borrow_mut().input(state, tree, point[0], false).is_some());
+        if !valid { state.asset_preview.release(); }
+        return true;
+    }
     if source(state) != Some(drag.path.as_path()) || state.open_menu != OpenMenu::None
         || tree.is_none_or(|tree| find_rect(tree, GRIP).is_none()) {
         state.asset_preview.release();
@@ -175,6 +191,7 @@ pub(crate) fn motion(state: &mut EditorState, tree: Option<&UiTree>, point: [f32
     if dx.abs().max(dy.abs()) < 2.0 && state.last_click.is_some() { return true; }
     state.last_click = None;
     match drag.action {
+        Gesture::Clip => unreachable!(),
         Gesture::Height(start) => {
             let limit = state.asset_preview.limit.get();
             state.asset_preview.requested_height = Some((start + dy).clamp(48.0_f32.min(limit), limit));

@@ -1,9 +1,9 @@
-//! Worker-only contact sheet for one authored frame track, or a timeline of
+//! Contact sheet for one authored frame track, or a timeline of
 //! key and event ticks when the clip has no sprite/image references.
 use super::{Assets, Draw, Picture, assets, render};
 use glam::Mat4;
 use image::{Rgba, RgbaImage};
-use me_anim::anim2d::{AnimationClip2D, Track2D, TrackKind2D, TrackProperty2D, TrackValue2D};
+use me_anim::anim2d::{AnimationClip2D, SpriteFrameRef, Track2D, TrackKind2D, TrackProperty2D, TrackValue2D};
 use me_ui::rect_layout::CanvasRect;
 use std::path::Path;
 
@@ -22,23 +22,23 @@ pub(super) fn decode(
     if cancelled() || clip.tracks.len() > MAX_TRACKS { return None; }
     clip.validate().ok()?;
 
-    // A clip doesn't own its slot bindings, hierarchy or render order. Choose
-    // the most densely keyed frame track instead of compositing unrelated slots.
-    let track = clip.tracks.iter().filter_map(|track| match &track.kind {
-        TrackKind2D::SpriteFrame { keys } | TrackKind2D::ImageFrame { keys }
-            if !keys.is_empty() => Some((track, keys.len())),
-        _ => None,
-    }).max_by_key(|&(_, count)| count);
-    match track {
-        Some((track, _)) => frames(&clip, track, assets, edge, cancelled),
+    match frame_track(&clip) {
+        Some(track) => frames(&clip, track, assets, edge, cancelled),
         None => timeline(&clip, edge, cancelled),
     }
 }
 
-fn frames(
-    clip: &AnimationClip2D, track: &Track2D, assets: &mut Assets<'_>, edge: u32,
-    cancelled: &impl Fn() -> bool,
-) -> Option<RgbaImage> {
+pub(crate) fn frame_track(clip: &AnimationClip2D) -> Option<&Track2D> {
+    // A clip doesn't own its slot bindings, hierarchy or render order. Choose
+    // the most densely keyed frame track instead of compositing unrelated slots.
+    clip.tracks.iter().filter_map(|track| match &track.kind {
+        TrackKind2D::SpriteFrame { keys } | TrackKind2D::ImageFrame { keys }
+            if !keys.is_empty() => Some((track, keys.len())),
+        _ => None,
+    }).max_by_key(|&(_, count)| count).map(|(track, _)| track)
+}
+
+pub(crate) fn sample(clip: &AnimationClip2D, track: &Track2D, tick: f64) -> Option<(SpriteFrameRef, [f32; 4])> {
     use TrackProperty2D::*;
     let (rgb, opacity) = match track.kind.property() {
         SpriteFrame => (SpriteRgb, SpriteOpacity),
@@ -48,19 +48,44 @@ fn frames(
     let channel = |property| clip.tracks.iter()
         .find(|t| t.slot == track.slot && t.kind.property() == property);
     let (rgb, opacity) = (channel(rgb), channel(opacity));
+    let TrackValue2D::SpriteFrame(frame) = track.kind.sample_at_tick(tick)? else { return None };
+    let mut tint = [1.0; 4];
+    if let Some(TrackValue2D::Rgb(color)) = rgb.and_then(|t| t.kind.sample_at_tick(tick)) {
+        tint[..3].copy_from_slice(&color);
+    }
+    if let Some(TrackValue2D::Opacity(alpha)) = opacity.and_then(|t| t.kind.sample_at_tick(tick)) {
+        tint[3] = alpha;
+    }
+    Some((frame, tint))
+}
+
+// Decode a bounded page in the Inspector worker. All slices of the same
+// sheet share one source decode. Only small, untinted crops leave this scope.
+pub(in crate::project_panel) fn page(
+    root: &Path, path: &Path, paths: Option<&crate::asset_db::refresh::PreviewPaths>,
+    deps: &mut super::Dependencies, frames: &[SpriteFrameRef], edge: u32, cancelled: impl Fn() -> bool,
+) -> Option<Vec<Option<RgbaImage>>> {
+    let mut assets = Assets::new(root, deps)?;
+    assets.paths = paths;
+    assets.document(path)?;
+    let mut images = Vec::with_capacity(frames.len());
+    for frame in frames {
+        if cancelled() { return None; }
+        let texture = assets.texture(&frame.sprite_path, Some(frame.sprite_guid), frame.sprite_slice_id).flatten();
+        images.push(texture.and_then(|t| me_asset::thumbnail::rgba8(&t.pixels, t.region.rect_px, edge.min(256))));
+    }
+    Some(images)
+}
+
+fn frames(
+    clip: &AnimationClip2D, track: &Track2D, assets: &mut Assets<'_>, edge: u32,
+    cancelled: &impl Fn() -> bool,
+) -> Option<RgbaImage> {
     let end = f64::from(clip.duration_ticks);
     let mut samples = Vec::with_capacity(3);
     for tick in [0.0, end * 0.5, end] {
         if cancelled() { return None; }
-        let TrackValue2D::SpriteFrame(frame) = track.kind.sample_at_tick(tick)? else { return None };
-        let mut tint = [1.0; 4];
-        if let Some(TrackValue2D::Rgb(color)) = rgb.and_then(|t| t.kind.sample_at_tick(tick)) {
-            tint[..3].copy_from_slice(&color);
-        }
-        if let Some(TrackValue2D::Opacity(alpha)) = opacity.and_then(|t| t.kind.sample_at_tick(tick)) {
-            tint[3] = alpha;
-        }
-        let sample = (frame, tint);
+        let sample = sample(clip, track, tick)?;
         if samples.last() != Some(&sample) { samples.push(sample); }
     }
 

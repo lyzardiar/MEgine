@@ -63,6 +63,9 @@ use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
+    if !asset_lock::selected_preview(state).is_some_and(crate::timeline_2d_actions::is_clip) {
+        state.asset_preview.clip.take();
+    }
     state.inspector_folds.clear_layout();
     state.inspector_order.clear_layout();
     state.script_ui.focus_order.borrow_mut().clear();

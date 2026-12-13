@@ -5,6 +5,7 @@ use me_gpu::{GpuDevice, wgpu};
 use me_ui::{Align, PaintOutput, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, time::{Duration, Instant}};
 
+pub(crate) use super::document_previews::clip::{frame_track, sample as sample_frame};
 mod atlas;
 pub(crate) mod occlusion;
 #[cfg(test)]
@@ -13,6 +14,8 @@ mod scroll_probe;
 mod hold_probe;
 #[cfg(test)]
 mod detail_probe;
+#[cfg(test)]
+mod clip_replay;
 mod cache;
 mod detail;
 
@@ -182,6 +185,11 @@ impl Renderer {
     pub(crate) fn anticipate(&mut self, state: &super::EditorState) {
         self.cache.set_preview_paths(&state.asset_refresh.preview_paths, state.asset_refresh.page_checks.as_ref());
         self.detail.cache.set_preview_paths(&state.asset_refresh.preview_paths, None);
+        let clip = self.paths.get(&INSPECTOR_PREVIEW)
+            .filter(|s| crate::timeline_2d_actions::is_clip(&s.path));
+        let sample = clip.and_then(|s| crate::inspector_anim2d::events::preview::selected(state, &s.path));
+        if clip.is_some() && sample.is_none() { self.paths.remove(&INSPECTOR_PREVIEW); }
+        self.detail.cache.select_clip(sample);
         if !self.paths.keys().any(|&id| project_slot(id)) {
             self.ahead.clear();
             return;
@@ -270,6 +278,8 @@ impl Renderer {
         let capture = target.texture().usage().contains(wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING);
         let status = self.detail.prepare(gpu, format, &mut self.pipeline, size, &detail_cells, self.revision, capture);
         if let Some(first) = detail_cells.first()
+            // A contact sheet never represents the current playback tick.
+            && !crate::timeline_2d_actions::is_clip(&first.source.path)
             && (status == detail::Status::Fallback || status == detail::Status::Pending
                 && (self.cache.cached(first.source) || cells.iter().any(|cell| cell.source == first.source)))
         {

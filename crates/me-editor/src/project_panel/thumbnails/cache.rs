@@ -1,5 +1,6 @@
 //! Decode one visible batch per source file. Failed decodes are cached until the file changes.
 use super::Source;
+use crate::inspector_anim2d::events::preview::Sample;
 use crate::asset_db::refresh::PreviewPaths;
 use super::super::{document_previews::{self, Dependencies}, preview_stamp::{PageChecks, PreviewStamp}};
 use image::RgbaImage;
@@ -43,7 +44,15 @@ struct Part {
     pixels: Option<RgbaImage>,
 }
 
+#[derive(Default)]
+struct ClipFrames {
+    request: Option<Sample>,
+    pixels: Vec<Option<RgbaImage>>,
+    drawn: Option<(usize, [u8; 4])>,
+}
+
 struct Job {
+    clip: Option<ClipFrames>,
     preview_paths: Option<Arc<PreviewPaths>>,
     path: PathBuf,
     parts: Vec<Part>,
@@ -156,6 +165,7 @@ impl Entry {
 
 #[derive(Default)]
 pub(super) struct Cache {
+    clip: ClipFrames,
     #[cfg(test)]
     pub(super) probe_depth: Option<usize>,
     preview_paths: Option<Arc<PreviewPaths>>,
@@ -229,6 +239,8 @@ impl Cache {
     }
 
     pub(super) fn clear(&mut self) {
+        self.clip.pixels.clear();
+        self.clip.drawn = None;
         self.entries.clear();
         self.hide();
         self.bytes = 0;
@@ -321,7 +333,9 @@ impl Cache {
                 grouped.insert(path, idx);
                 let document = document_previews::supports(path) || super::super::material_previews::supports(path);
                 let external_model = super::super::model_previews::supports_external_buffers(path);
-                jobs.push(Job { path: key.path.clone(), parts: Vec::new(), edge: self.edge,
+                jobs.push(Job {
+                    clip: self.clip.request.clone().map(|request| ClipFrames { request: Some(request), ..Default::default() }),
+                    path: key.path.clone(), parts: Vec::new(), edge: self.edge,
                     preview_paths: if document { self.preview_paths.clone() } else { None },
                     revision: self.revision, ticket: Weak::new(),
                     disk_root: self.project_root.clone().filter(|_| self.disk_enabled && !capture && super::supports_image(path)),
@@ -378,7 +392,7 @@ impl Cache {
     }
 
     fn accept(&mut self, reply: Reply, capture: bool) {
-        let Reply { job, stamp } = reply;
+        let Reply { mut job, stamp } = reply;
         #[cfg(test)]
         {
             self.stats.disk_hits += job.disk_work.hits;
@@ -393,6 +407,10 @@ impl Cache {
                     entry.revalidating = false;
                 }
                 continue;
+            }
+            if let Some(frames) = &mut job.clip {
+                self.clip.pixels = std::mem::take(&mut frames.pixels);
+                self.clip.drawn = None;
             }
             self.version += 1;
             let pixels = part.pixels.filter(|p| p.width().min(p.height()) > 0 && p.width().max(p.height()) <= self.edge);
@@ -412,6 +430,35 @@ impl Cache {
         self.entries.get(source).is_some_and(|entry| !self.paths_changed && !entry.revalidating && entry.pixels.is_some())
     }
 
+    pub(super) fn select_clip(&mut self, request: Option<Sample>) {
+        if self.clip.request.as_ref().map(|r| (&r.path, &r.frames))
+            != request.as_ref().map(|r| (&r.path, &r.frames))
+        {
+            self.clear();
+        }
+        self.clip.request = request;
+    }
+
+    fn present_frame(&mut self, source: &Source) {
+        let Some(request) = &self.clip.request else { return };
+        let Some(entry) = self.entries.get_mut(source) else { return };
+        let sample = (request.index, request.tint);
+        if self.clip.drawn == Some(sample) { return; }
+        self.bytes -= entry.bytes();
+        entry.pixels = self.clip.pixels.get(request.index).and_then(Clone::clone);
+        if request.tint != [255; 4] && let Some(image) = &mut entry.pixels {
+            for pixel in image.pixels_mut() {
+                for (value, tint) in pixel.0.iter_mut().zip(request.tint) {
+                    *value = ((u16::from(*value) * u16::from(tint) + 127) / 255) as u8;
+                }
+            }
+        }
+        self.bytes += entry.bytes();
+        self.version += 1;
+        entry.version = self.version;
+        self.clip.drawn = Some(sample);
+    }
+
     /// The Inspector retains just its current selection. Keep the worker across clicks,
     /// but revoke outstanding tickets before looking up the next asset.
     pub(super) fn request_detail(&mut self, source: &Source, capture: bool) -> bool {
@@ -425,6 +472,7 @@ impl Cache {
             if self.worker.is_none() { return false; }
         }
         self.request_many(std::iter::once(source), capture);
+        self.present_frame(source);
         self.trim();
         true
     }

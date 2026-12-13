@@ -6,6 +6,7 @@ use std::{sync::mpsc, thread};
 fn job(path: &str) -> (Arc<()>, Job) {
     let ticket = Arc::new(());
     let job = Job {
+        clip: None,
         path: PathBuf::from(path),
         parts: vec![Part {
             crop: Some([0, 0, 1, 1]),

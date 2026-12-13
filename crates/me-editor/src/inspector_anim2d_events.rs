@@ -1,5 +1,7 @@
 //! Animation event diagnostics in the player, clip asset and Animator sidebars.
 
+#[path = "inspector_anim2d_events/preview.rs"]
+pub(crate) mod preview;
 #[path = "inspector_anim2d_events/receiver.rs"]
 mod receiver;
 #[cfg(test)]
@@ -179,8 +181,9 @@ pub(super) fn asset(tree: &mut UiTree, state: &EditorState, path: &Path, width: 
     tree.add_child(body, content);
     label(tree, content, "InspectorAnim2dAsset::title", "Animation 2D Clip", pk::HI, inner);
     label(tree, content, "InspectorAnim2dAsset::path", &path.file_name().unwrap_or_default().to_string_lossy(), super::CYAN, inner);
-    let decoded = read_clip(path);
-    if let Some((_, diagnostics)) = &decoded {
+    let mut session = state.asset_preview.clip.borrow_mut();
+    let decoded = session.open(state, path);
+    if let Some((_, diagnostics)) = decoded.as_deref() {
         let events: Vec<_> = diagnostics.iter().filter_map(|item| if let ClipDiagnostic2D::Event(event) = item { Some(event) } else { None }).collect();
         if !events.is_empty() {
             let card = tree.spawn("ClipEventLoadDiagCard", WidgetKind::Panel, UiStyle { gap: 2.0, direction: FlexDir::Column,
@@ -198,11 +201,11 @@ pub(super) fn asset(tree: &mut UiTree, state: &EditorState, path: &Path, width: 
             }
         }
     }
-    let reference = tl::clip_reference(state, path);
-    let authored = reference.as_ref().and_then(|reference| state.anim2d.documents.get(&reference.guid)).map(|doc| &doc.value)
-        .or_else(|| decoded.as_ref().map(|(clip, _)| clip));
+    let document = session.document(state);
+    let authored = document.map(|doc| &doc.value).or_else(|| decoded.as_deref().map(|(clip, _)| clip));
     if let Some(clip) = authored {
         label(tree, content, "InspectorAnim2dAsset::tps", &format!("{} ticks · {} TPS · {:?}", clip.duration_ticks, clip.ticks_per_second, clip.wrap_mode), pk::MUTED, inner);
+        session.build(tree, state, content, clip, inner, height, document.is_some());
         label(tree, content, "InspectorAnim2dAsset::events", &format!("Clip Events ({})", clip.events.len()), pk::IC_LIGHT, inner);
         for (index, event) in clip.events.iter().enumerate() {
             label(tree, content, &format!("ClipEventAsset_{index}::slot"), &format!("T{} · Slot {}", event.tick, event.slot), pk::MUTED, inner);
