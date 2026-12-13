@@ -297,6 +297,14 @@ impl CanvasFrame {
     }
 
     pub(crate) fn build_mask(&mut self, world: &World, node: &CanvasNode, image: Option<&UiImage>, mask: UiMask) -> Result<Option<usize>, CanvasIssue> {
+        let Some(shape) = self.resolve_mask_shape(world, node, image, mask)? else { return Ok(None); };
+        let index = self.masks.shapes.len();
+        self.masks.shapes.push(shape);
+        Ok(Some(index))
+    }
+
+    /// Resolve geometry without mutating the frame's stencil or hit-test chain.
+    pub(crate) fn resolve_mask_shape(&self, world: &World, node: &CanvasNode, image: Option<&UiImage>, mask: UiMask) -> Result<Option<MaskShape>, CanvasIssue> {
         if node.stencil_depth >= MAX_UI_MASK_DEPTH { return Err(CanvasIssue::MaskDepthExceeded); }
         let inverse = node.local_from_plane.filter(|_| node.local_rect.size().cmpgt(Vec2::ZERO).all()).ok_or(CanvasIssue::InvalidMaskGeometry)?;
         let image = image.ok_or(CanvasIssue::MissingMaskImage)?;
@@ -318,14 +326,12 @@ impl CanvasFrame {
         }).ok_or(CanvasIssue::InvalidMaskGeometry)?;
         let [l, t, r, b] = bounds;
         let Some(window_bounds) = self.clipped_paint_rect(node, UiRect { x: l, y: t, width: r - l, height: b - t }) else { return Ok(None); };
-        let index = self.masks.shapes.len();
         let cutoff = effective_alpha_cutoff(mask.alpha_cutoff);
-        self.masks.shapes.push(MaskShape {
+        Ok(Some(MaskShape {
             entity: node.entity, sprite, regions: geometry.quads, tile_limit: geometry.tile_limit, cutoff,
             show_graphic: mask.show_mask_graphic, source_fallback: data.source_fallback, parent: node.hit_mask, plane_to_local: (!node.legacy).then_some(inverse),
             sampler, has_alpha: mask_alpha_passes(data.max_alpha, cutoff), window_bounds,
-        });
-        Ok(Some(index))
+        }))
     }
 
     /// Used for receiver lifetime and modal reconciliation. A moved pointer alone does not invalidate a receiver.

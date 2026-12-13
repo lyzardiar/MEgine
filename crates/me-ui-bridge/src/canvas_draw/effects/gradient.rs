@@ -158,8 +158,9 @@ fn canvas_image_gradient_effects_and_mask_isolation() {
     let transparent = UiImageLinearGradient { start_color: [0.0; 4], end_color: [0.0; 4], reverse: true, ..Default::default() };
     probe.world.entity_mut(source).insert(UiMask { alpha_cutoff: 128.0 / 255.0, ..Default::default() });
     probe.world.spawn((ParentEntity(source), rect(0.0, 0.0, 4.0, 2.0), UiImage { color: [0.0, 1.0, 0.0, 1.0], ..Default::default() }));
-    for show in [false, true] {
+    for (show, cull) in [(false, true), (true, false), (true, true)] {
         probe.world.get_mut::<UiMask>(source).unwrap().show_mask_graphic = show;
+        probe.world.entity_mut(source).insert(me_scene::CanvasRendererSettings { cull_transparent_mesh: cull, ..Default::default() });
         probe.world.get_mut::<UiImage>(source).unwrap().linear_gradient = None;
         let baseline = probe.capture(Some(sprite)).0;
         probe.world.get_mut::<UiImage>(source).unwrap().linear_gradient = Some(transparent);
@@ -167,7 +168,7 @@ fn canvas_image_gradient_effects_and_mask_isolation() {
         let mut trace = MaskTrace::default();
         let (pixels, _) = probe.render_with_trace(&stream, Some(OrderedPassTrace { label: "Canvas Image gradient mask", writes: None, draws: &mut trace }));
         assert_eq!(trace.0.iter().filter_map(|draw| draw.stencil.filter(|state| state.writes())).collect::<Vec<_>>(),
-            [CanvasStencilState::Push { parent_depth: 0, show_graphic: show }, CanvasStencilState::Pop { depth: 1 }]);
+            [CanvasStencilState::Push { parent_depth: 0, show_graphic: show && !cull }, CanvasStencilState::Pop { depth: 1 }]);
         for (x, expected) in [GREEN, CLEAR, GREEN, GREEN].into_iter().enumerate() {
             let x = 16 + x as u32;
             assert_eq!(pixel(&pixels, x, 9), expected);

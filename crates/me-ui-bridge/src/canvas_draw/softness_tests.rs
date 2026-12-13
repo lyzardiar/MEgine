@@ -11,6 +11,8 @@ use me_scene::{CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectMask2D, Rect
 use me_ui::TextEngine;
 use std::sync::Arc;
 
+mod maskable;
+
 const SIZE: [u32; 2] = [320, 180];
 const ASPECT: f32 = SIZE[0] as f32 / SIZE[1] as f32;
 

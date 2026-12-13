@@ -95,6 +95,22 @@ pub(crate) fn project_quad(quad: OrderedQuad, sectors: Option<&UnitPolygonList>,
     } else if let Some(quad) = ProjectedQuad::new(quad, local_to_plane, plane_to_clip, clips, target_clip) { emit(quad); }
 }
 
+fn culls_transparent_mesh(world: &World, entity: Entity) -> bool {
+    world.get::<me_scene::CanvasRendererSettings>(entity).is_none_or(|settings| settings.cull_transparent_mesh)
+}
+
+/// Only the color pass sees this copy. Layout, raycasts and mask boundaries keep the original node.
+fn unmasked_color_node(frame: &CanvasFrame, world: &World, node: &CanvasNode) -> Option<CanvasNode> {
+    if !node.clipped_out && node.clip_chain.is_none() && node.stencil_depth == 0 { return None; }
+    if world.get::<me_scene::CanvasRendererSettings>(node.entity).is_none_or(|settings| settings.maskable) { return None; }
+    let mut color = *node;
+    color.clip = Some(frame.roots[node.root_index].projection.visible);
+    color.clip_chain = None;
+    color.clipped_out = false;
+    color.stencil_depth = 0;
+    Some(color)
+}
+
 fn with_alpha(mut color: [f32; 4], alpha: f32) -> [f32; 4] {
     color[3] *= alpha;
     color
@@ -214,7 +230,11 @@ impl CanvasRuntime {
         for node in &self.frame().nodes {
             if effect_hosts.is_some_and(|hosts| !hosts.contains_key(&(node.entity, true)) && !hosts.contains_key(&(node.entity, false))) { continue; }
             let alpha = if coverage { 1.0 } else { node.effective_group.effective_alpha };
-            if alpha <= 0.0 || node.clipped_out || node.local_from_plane.is_none() || toggles.is_suppressed(node.entity) { continue; }
+            if alpha <= 0.0 || node.local_from_plane.is_none() || toggles.is_suppressed(node.entity) { continue; }
+            let unmasked = unmasked_color_node(self.frame(), world, node);
+            let inherited_empty = node.clipped_out;
+            let node = unmasked.as_ref().unwrap_or(node);
+            if node.clipped_out { continue; }
             let dropdown = dropdowns.get(&node.entity);
             let projected = !node.legacy;
             let rect = if projected { node.local_rect.top_down() } else { node.target_rect };
@@ -226,7 +246,13 @@ impl CanvasRuntime {
             let state = if field.is_some() || button.is_some() { self.control_visual_state(world, node.entity, input_hover) } else { SelectableVisualState::Normal };
             use crate::canvas_dropdown::DropdownCaptionImage;
             let caption_image = dropdown.and_then(|value| value.image.as_ref());
-            let mask = self.frame().masks.source(node);
+            // Layout omits stencil shapes under an empty clip. A visible mask Image can still
+            // paint its own color, but a hidden or invalid source must stay hidden.
+            let color_mask = if inherited_empty && let Some(mask) = world.get::<me_scene::UiMask>(node.entity).filter(|mask| mask.enabled) {
+                let Ok(Some(shape)) = self.frame().resolve_mask_shape(world, node, world.get::<UiImage>(node.entity), *mask) else { continue; };
+                Some(shape)
+            } else { None };
+            let mask = color_mask.as_ref().or_else(|| self.frame().masks.source(node));
             let swap = image_visuals.sprite_swap(world, node.entity, button, state);
             if let Some(image) = world.get::<UiImage>(node.entity).filter(|_| {
                 !(replace_scrollbar_images && scrollbar::replaces_image(self.frame(), node.entity))
@@ -396,8 +422,15 @@ impl CanvasRuntime {
 
     /// Legacy adapter for the pixel-aligned Overlay path.
     pub fn append_quads(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine, resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedQuad>) {
-        let commands = self.draw_commands(world, resolve_sprite).into_iter().filter(|command| !command.projected && command.sectors.is_none() && self.frame().node(command.entity).is_some_and(|node| node.stencil_depth == 0));
-        self.frame().fonts.with_draw_text(text_engine, |engine| self.emit_quads(world, commands, gpu, atlas, engine, &mut Vec::new(), |_, quad| out.push(quad)));
+        let commands = self.draw_commands(world, resolve_sprite).into_iter().filter(|command| !command.projected && command.sectors.is_none() && self.frame().node(command.entity)
+            .is_some_and(|node| node.stencil_depth == 0 || unmasked_color_node(self.frame(), world, node).is_some()));
+        self.frame().fonts.with_draw_text(text_engine, |engine| {
+            self.emit_quads(world, commands, gpu, atlas, engine, &mut Vec::new(), |command, quad| {
+                if !quad.canvas_vertices_transparent() || !culls_transparent_mesh(world, command.entity) {
+                    out.push(quad);
+                }
+            });
+        });
     }
 
     fn emit_quads<'a>(&self, world: &World, commands: impl IntoIterator<Item = CanvasDrawCommand<'a>>, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine, glyphs: &mut Vec<TextQuadInstance>, mut emit: impl FnMut(CanvasDrawCommand<'a>, OrderedQuad)) {
@@ -434,7 +467,15 @@ impl CanvasRuntime {
                     continue;
                 }
             };
-            emit(command, command.apply_image_gradient(quad).with_debug_source(command.debug_source()));
+            let mut quad = command.apply_image_gradient(quad);
+            if command.mask_source {
+                // A visible mask can be drawn separately from its stencil write. Keep the
+                // same source-alpha test as a combined visible Push, even for a clipped-out shape.
+                let cutoff = self.frame().node(command.entity).and_then(|node| self.frame().masks.source(node)).map(|shape| shape.cutoff)
+                    .or_else(|| world.get::<me_scene::UiMask>(command.entity).map(|mask| me_ui::image_mask::effective_alpha_cutoff(mask.alpha_cutoff)));
+                if let Some(cutoff) = cutoff { quad = quad.with_canvas_mask_cutoff(cutoff); }
+            }
+            emit(command, quad.with_debug_source(command.debug_source()));
         }
     }
 }
@@ -445,7 +486,7 @@ impl CanvasRuntime {
         let frame = self.frame();
         let mut visible = false;
         for node in &frame.nodes {
-            if node.clipped_out || node.effective_group.effective_alpha <= 0.0
+            if (node.clipped_out && unmasked_color_node(frame, world, node).is_none()) || node.effective_group.effective_alpha <= 0.0
                 || self.inputs.placeholder_opacity.get(&node.entity) == Some(&0.0) { continue; }
             let Some(text) = world.get::<UiText>(node.entity) else { continue; };
             if text.rich_text || text.inline_sprites_enabled { continue; }

@@ -64,6 +64,7 @@ struct VsOut {
 const CANVAS_GRADIENT: u32 = 0x400u;
 const WORLD_TRIANGLE: u32 = 0x800u;
 const ALPHA_PREVIEW: u32 = 0x1000u;
+const MASK_COLOR: u32 = 0x2000u;
 
 fn srgb_to_linear(rgb: vec3<f32>) -> vec3<f32> {
     let c = clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0));
@@ -304,6 +305,9 @@ fn quad_color(in: VsOut) -> vec4<f32> {
     let normal_dy = dpdy(in.normal_uv);
     let uv_dx = dpdx(in.uv);
     let uv_dy = dpdy(in.uv);
+    if ((in.filter_light & MASK_COLOR) != 0u) {
+        return mask_color(in);
+    }
     if (any(in.position.xy < in.clip_edges.xy) || any(in.position.xy >= in.clip_edges.zw)) {
         discard;
     }

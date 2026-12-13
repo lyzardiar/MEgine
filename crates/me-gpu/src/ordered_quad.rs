@@ -140,6 +140,25 @@ impl OrderedQuad {
         quad
     }
 
+    /// Whether a Canvas color quad has zero tint alpha across all its vertices.
+    /// Texture and glyph coverage are applied later and do not affect this test.
+    pub fn canvas_vertices_transparent(&self) -> bool {
+        let material = &self.instance.material;
+        if material.color[3] <= 0.0 { return true; }
+        if material.kind_texture_filter[2] & QuadMaterial::CANVAS_GRADIENT == 0 { return false; }
+        let (start, end) = if material.normal_params[2] & 2 == 0 {
+            (material.normal_uv_rect[3], material.normal_uv_clamp[3])
+        } else {
+            (material.normal_uv_clamp[3], material.normal_uv_rect[3])
+        };
+        // The shader interpolates this coordinate, then clamps it to the gradient range.
+        let first = f32::from_bits(material.normal_params[0]);
+        let last = first + f32::from_bits(material.normal_params[1]);
+        (start == 0.0 && end == 0.0)
+            || (start == 0.0 && first.max(last) <= 0.0)
+            || (end == 0.0 && first.min(last) >= 1.0)
+    }
+
     /// Paint-space bounds of a Canvas source, including its own clip.
     pub fn canvas_coverage_bounds(&self) -> Option<[f32; 4]> {
         let q = self.instance;

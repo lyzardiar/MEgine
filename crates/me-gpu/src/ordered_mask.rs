@@ -7,6 +7,19 @@ use std::sync::{Arc, OnceLock};
 
 const MAX_DEPTH: u8 = 8;
 
+impl super::OrderedQuad {
+    /// Apply the mask sprite's source-alpha test to a color-only draw, independent of stencil state.
+    pub fn with_canvas_mask_cutoff(mut self, cutoff: f32) -> Self {
+        let material = &mut self.instance.material;
+        if material.kind() == OrderedQuadKind::Sprite {
+            const MASK_COLOR: u32 = 1 << 13; // ordered_quad.wgsl
+            material.kind_texture_filter[2] |= MASK_COLOR;
+            material.normal_params[3] = cutoff.to_bits();
+        }
+        self
+    }
+}
+
 /// Projected Sprite pieces and a single source-alpha cutoff shared by Push and Pop.
 #[derive(Clone, Debug)]
 pub struct CanvasMask {

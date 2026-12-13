@@ -24,7 +24,8 @@ impl EffectHost {
         let mut hosts = HashMap::new();
         if world.components().component_id::<UiShadow>().is_none() && world.components().component_id::<UiOutline>().is_none() { return hosts; }
         for node in &frame.nodes {
-            if node.clipped_out || node.local_from_plane.is_none() || node.effective_group.effective_alpha <= 0.0 { continue; }
+            if (node.clipped_out && super::unmasked_color_node(frame, world, node).is_none())
+                || node.local_from_plane.is_none() || node.effective_group.effective_alpha <= 0.0 { continue; }
             let shadow = world.get::<UiShadow>(node.entity).filter(|effect| effect.enabled && effect.is_valid() && effect.color[3] > 0.0).copied();
             let outline = world.get::<UiOutline>(node.entity).filter(|effect| effect.enabled && effect.is_valid() && effect.color[3] > 0.0 && effect.width > 0.0).copied();
             if shadow.is_none() && outline.is_none() { continue; }
@@ -120,10 +121,11 @@ pub(super) struct PaintProjection<'a> {
     clips: &'a [OrientedClip],
     soft_clips: Option<&'a Arc<[CanvasSoftClip]>>,
     empty: bool,
+    cull_transparent_mesh: bool,
 }
 
 impl<'a> PaintProjection<'a> {
-    pub(super) fn new(frame: &CanvasFrame, node: &'a CanvasNode, clips: &'a mut Vec<OrientedClip>, soft_clips: Option<&'a Arc<[CanvasSoftClip]>>, preview: Option<(Mat4, [f32; 4])>) -> Self {
+    pub(super) fn new(frame: &CanvasFrame, node: &'a CanvasNode, clips: &'a mut Vec<OrientedClip>, soft_clips: Option<&'a Arc<[CanvasSoftClip]>>, preview: Option<(Mat4, [f32; 4])>, cull_transparent_mesh: bool) -> Self {
         let root = frame.roots[node.root_index];
         if node.legacy {
             let target_to_clip = OrderedQuadSpace::Screen(root.layout.viewport.target_size).view_proj();
@@ -133,7 +135,7 @@ impl<'a> PaintProjection<'a> {
                 (plane_to_target.inverse(), target_to_clip * plane_to_target, Some((plane_to_target, target_to_clip)))
             } else { (Mat4::IDENTITY, target_to_clip, None) };
             return Self { node, local_to_plane, plane_to_clip, legacy_screen,
-                target_clip: node.clip.map(xywh).unwrap_or([0.0; 4]), clips: &[], soft_clips, empty: node.clip.is_none() };
+                target_clip: node.clip.map(xywh).unwrap_or([0.0; 4]), clips: &[], soft_clips, empty: node.clip.is_none(), cull_transparent_mesh };
         }
         clips.clear();
         let mut visible = root.projection.visible;
@@ -145,11 +147,15 @@ impl<'a> PaintProjection<'a> {
         clips.reverse();
         let local_to_plane = mat4_from_2d(node.paint_to_plane) * Mat4::from_scale(Vec3::new(1.0, -1.0, 1.0));
         let (plane_to_clip, target_clip) = preview.unwrap_or((root.projection.plane_to_clip, xywh(visible)));
-        Self { node, local_to_plane, plane_to_clip, legacy_screen: None, target_clip, clips, soft_clips, empty }
+        Self { node, local_to_plane, plane_to_clip, legacy_screen: None, target_clip, clips, soft_clips, empty, cull_transparent_mesh }
+    }
+
+    pub(super) fn culls_transparent(&self, quad: &OrderedQuad) -> bool {
+        self.cull_transparent_mesh && quad.canvas_vertices_transparent()
     }
 
     pub(super) fn draw(&self, command: CanvasDrawCommand<'_>, quad: OrderedQuad, depth: u8, out: &mut Vec<OrderedPrimitive>) {
-        if self.empty { return; }
+        if self.empty || self.culls_transparent(&quad) { return; }
         if self.node.legacy && command.sectors.is_none() && self.soft_clips.is_none() {
             out.push(OrderedPrimitive::Quad(quad).with_stencil_depth(depth));
         } else {

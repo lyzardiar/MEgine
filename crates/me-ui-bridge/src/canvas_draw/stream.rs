@@ -78,8 +78,9 @@ impl CanvasRuntime {
                 let root = frame.roots[node.root_index];
                 paint_owner(root, out.len());
                 let Some(preview) = projection(root) else { continue; };
-                if node.clipped_out { continue; }
-                if pops.last().is_some_and(Option::is_none) {
+                let unmasked = unmasked_color_node(frame, world, node);
+                let parent_empty = pops.last().is_some_and(Option::is_none);
+                if unmasked.is_none() && (node.clipped_out || parent_empty) {
                     if mask.is_some() { pops.push(None); }
                     continue;
                 }
@@ -87,13 +88,25 @@ impl CanvasRuntime {
                 let mut text_effect = effects.remove(&(node.entity, false));
                 let scrollbar = scrollbar::Appearance::from_frame(self, world, node);
                 if commands.is_empty() && mask.is_none() && image_effect.is_none() && text_effect.is_none() && scrollbar.is_none() { continue; }
+                // A maskable=false graphic still establishes the original boundary for its descendants.
+                // Keep a failed projection on the stack as an empty mask, even while painting this node.
+                if unmasked.is_some() && let Some(source) = mask {
+                    let pair = if parent_empty { None } else {
+                        let boundary = PaintProjection::new(frame, node, &mut clips, None, preview, false);
+                        mask_pair(world, source, &boundary, None, parent_depth)
+                    };
+                    pops.push(pair.map(|(push, pop)| { out.push(push); pop }));
+                }
+                let node = unmasked.as_ref().unwrap_or(node);
+                let mask = mask.filter(|_| unmasked.is_none());
+                let parent_depth = node.stencil_depth - u8::from(mask.is_some());
                 let soft_clips = frame.clips.soft_chain_id(node.clip_chain).map(|id| {
                     &*soft_chains.entry(id).or_insert_with(|| {
                         frame.clips.soft_chain(id).filter_map(|(rect, softness)| CanvasSoftClip::new(rect.min, rect.max, softness))
                             .collect::<Arc<[_]>>()
                     })
                 }).filter(|clips| !clips.is_empty());
-                let paint = PaintProjection::new(frame, node, &mut clips, soft_clips, preview);
+                let paint = PaintProjection::new(frame, node, &mut clips, soft_clips, preview, culls_transparent_mesh(world, node.entity));
                 if let Some(mask) = mask {
                     let graphic = commands.iter().find(|command| command.mask_source);
                     let Some((push, pop)) = mask_pair(world, mask, &paint, graphic, parent_depth) else {
@@ -116,7 +129,7 @@ impl CanvasRuntime {
                 }
                 let depth = node.stencil_depth;
                 if let Some(scrollbar) = scrollbar { scrollbar.append(node, &paint, gpu, atlas, engine, &mut glyphs, out); }
-                let commands = commands.iter().copied().filter(|command| !command.mask_source && !(mask.is_some() && command.is_image_source()));
+                let commands = commands.iter().copied().filter(|command| !(mask.is_some() && command.is_image_source()));
                 self.emit_quads(world, commands, gpu, atlas, engine, &mut glyphs, |command, quad| {
                     if command.font_entity() == Some(command.entity) { append_effect(out, text_effect.take(), &paint, depth); }
                     let start = out.len();
@@ -174,7 +187,12 @@ fn mask_pair(world: &World, mask: &crate::canvas_mask::MaskShape, paint: &PaintP
     let image = world.get::<UiImage>(mask.entity)?;
     let source = OrderedQuadSource { entity_bits: mask.entity.to_bits(), sprite_guid: image.sprite_guid, sprite_slice_id: image.sprite_slice_id, sprite_sort_key: None };
     let sprite = mask.sprite;
-    let show_graphic = mask.show_graphic && graphic.is_some();
+    let show_graphic = mask.show_graphic && graphic.is_some_and(|command| {
+        // One visible mask Image can cover many pieces of the same gradient.
+        let rect = command.gradient.map_or(command.rect, |(_, rect)| rect);
+        let quad = OrderedQuad::solid(xywh(rect), command.color, 0.0, None);
+        !paint.culls_transparent(&command.apply_image_gradient(quad))
+    });
     let pieces = mask.regions.iter().filter_map(|region| {
         let [x, y, right, bottom] = region.target;
         let quad = OrderedQuad::sprite([x, y, right - x, bottom - y], sprite.uv_for_source(region.source), graphic.map_or([1.0; 4], |command| command.color), sprite.texture, sprite.filter, None);
