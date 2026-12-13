@@ -1,5 +1,5 @@
 use super::*;
-use me_scene::{ContentFitMode, ContentSizeFitter, TransactionLog};
+use me_scene::{ContentFitMode, ContentSizeFitter, TransactionLog, UiText};
 use me_ui_bridge::CanvasLayoutAxisSource;
 
 #[test]
@@ -62,7 +62,7 @@ fn wave2_canvas_fitter_reset_releases_both_driven_axes_and_undoes() {
         );
     }
     let before = editor.app.world.resource::<TransactionLog>().undo_len();
-    editor.click(content_fit::MENU);
+    editor.click(crate::canvas_layout_actions::content_fit::MENU);
     editor.click("FitterMenu_Reset");
     assert_eq!(
         editor.app.world.get::<ContentSizeFitter>(owner),
