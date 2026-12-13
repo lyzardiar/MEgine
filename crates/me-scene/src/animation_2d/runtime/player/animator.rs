@@ -29,6 +29,8 @@ impl AnimatorPlayback {
         Self { controller, clock, guid, trees, parameters: Vec::new(), fixed_frame: None, faults: Vec::new(), graph_issues_pending: true }
     }
 
+    pub fn set_fixed_dt(&mut self, fixed_dt: f64) { self.clock.set_fixed_dt(fixed_dt); }
+
     pub fn has_trees(&self) -> bool { !self.trees.is_empty() }
 
     pub fn sample<'a>(&mut self, assets: &'a AnimationAssets2D, authored: &AnimatorController, owner: Entity, speed: f32,

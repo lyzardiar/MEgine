@@ -442,3 +442,23 @@ fn image_fill_preview_and_play_restore_the_author_amount_exactly() {
     assert_eq!(restored.draw_mode, author.draw_mode);
     assert_eq!(restored.color, author.color);
 }
+
+#[test]
+fn animation_runtime_tracks_fixed_step_changes_during_play() {
+    let project = Project::new();
+    let (mut app, player, image) = setup();
+    let motion = project.clip("StepChange.anim2d.ron", &clip(WrapMode2D::Once));
+    set_driver(&mut app.world, player, image, AnimationDriver2D::Timeline(motion));
+    app.world.resource_mut::<Time>().fixed_dt = 0.125;
+    let assets = AnimationAssets2D::load(&mut app.world, &project.0).unwrap();
+    AnimationRuntime2D::begin(&mut app.world, assets);
+    steps(&mut app, 1);
+    let tick = |app: &App| app.world.resource::<AnimationRuntime2D>().frame(player).unwrap().tick.unwrap();
+    assert!((tick(&app) - 7.5).abs() < 1e-6);
+    app.world.resource_mut::<Time>().fixed_dt = 0.25;
+    steps(&mut app, 1);
+    assert!((tick(&app) - 22.5).abs() < 1e-6);
+    app.world.resource_mut::<Time>().fixed_dt = 0.0625;
+    steps(&mut app, 1);
+    assert!((tick(&app) - 26.25).abs() < 1e-6);
+}

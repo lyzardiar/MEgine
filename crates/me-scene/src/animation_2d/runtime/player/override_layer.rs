@@ -35,6 +35,8 @@ impl OverridePlayback {
             readout: AnimatorOverrideFrame2D { step: 0, weight, frame: Default::default() } })
     }
 
+    pub fn set_fixed_dt(&mut self, fixed_dt: f64) { self.animator.set_fixed_dt(fixed_dt); }
+
     pub fn set_weight(&mut self, weight: f32) -> bool {
         if !weight.is_finite() { return false; }
         self.pending_weight = if weight <= 0.0 { 0.0 } else { weight.min(1.0) };

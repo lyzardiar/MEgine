@@ -81,6 +81,11 @@ impl ActiveBlend2D {
         Self { transition_index, source_state_index, source_clock, config, clock, steps: 0 }
     }
 
+    pub fn set_fixed_dt(&mut self, fixed_dt: f64) {
+        self.clock.set_fixed_dt(fixed_dt);
+        if let Some(source) = &mut self.source_clock { source.set_fixed_dt(fixed_dt); }
+    }
+
     pub fn advance(&mut self, speed: f64) {
         self.clock.advance(speed);
         self.steps += 1;

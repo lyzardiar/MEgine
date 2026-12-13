@@ -329,3 +329,22 @@ fn preview_policy_uses_the_same_step_and_start_path() {
     assert_eq!(clock.step_with_policy(&mut graph, 1.0, AnimatorStepPolicy2D::Force(99), timing).unwrap(),
         reference.step(&mut reference_graph, 1.0, timing).unwrap());
 }
+
+#[test]
+fn changing_fixed_step_retimes_target_source_and_active_blend_without_jumps() {
+    let mut graph = graph();
+    add_trigger_edge(&mut graph, "Idle", "Walk", 1.0, "Go");
+    let mut clock = AnimatorClock2D::new(&mut graph, 0.125);
+    clock.step(&mut graph, 1.0, timing).unwrap();
+    graph.fire_trigger("Go");
+    let before = clock.step(&mut graph, 1.0, timing).unwrap().blend.unwrap();
+    clock.set_fixed_dt(0.25);
+    let unchanged = clock.sample(&graph, timing).unwrap().blend.unwrap();
+    assert_eq!(before.progress, unchanged.progress);
+    assert_eq!(before.source_seconds, unchanged.source_seconds);
+    assert_eq!(before.target_tick, unchanged.target_tick);
+    let after = clock.step(&mut graph, 1.0, timing).unwrap().blend.unwrap();
+    assert!((after.progress - before.progress - 0.25).abs() < 1e-12);
+    assert!((after.source_seconds.unwrap() - before.source_seconds.unwrap() - 0.25).abs() < 1e-12);
+    assert!((after.target_tick.unwrap() - before.target_tick.unwrap() - 15.0).abs() < 1e-12);
+}

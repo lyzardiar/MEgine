@@ -145,3 +145,55 @@ fn settings_tags_page_and_inspector_edits_survive_scene_roundtrip() {
     assert_eq!(restored.get::<SceneTag>(map[&other.to_bits()]).unwrap().0, "");
     assert_eq!(restored.get::<SceneLayer>(map[&other.to_bits()]).unwrap().0, 0);
 }
+
+#[test]
+fn settings_fixed_tick_buttons_retime_a_running_animation() {
+    use me_anim::anim2d::{AnimationClip2D, ClipRef};
+    use me_asset::{AssetMeta, ImporterKind};
+    use me_scene::animation_2d::{AnimationAssets2D, AnimationDriver2D, AnimationPlayer2D, AnimationRuntime2D};
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    let root = std::env::temp_dir().join(format!("mengine-time-panel-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    std::fs::create_dir_all(root.join("assets")).unwrap();
+    let relative = "assets/TimePanel.anim2d.ron";
+    let path = root.join(relative);
+    std::fs::write(&path, AnimationClip2D::default().to_ron().unwrap()).unwrap();
+    let meta = AssetMeta::for_path(relative, ImporterKind::Animation2DClip);
+    meta.write(&path).unwrap();
+    let mut editor = Inspector::new();
+    let mut authored = AnimationPlayer2D::default();
+    authored.driver = AnimationDriver2D::Timeline(ClipRef { guid: meta.guid, path: relative.into() });
+    let player = editor.app.world.spawn(authored).id();
+    let assets = AnimationAssets2D::load(&mut editor.app.world, &root).unwrap();
+    AnimationRuntime2D::begin(&mut editor.app.world, assets);
+    assert!(crate::control_actions::handle_unity_command("OpenProjectSettingsBtn", &mut editor.state, &mut editor.app, None));
+    editor.click("SettingsCat_Time");
+    editor.state.is_playing = true;
+    editor.click("FixedHz_30");
+    editor.app.tick_fixed_once();
+    let tick = |editor: &Inspector| editor.app.world.resource::<AnimationRuntime2D>().frame(player).unwrap().tick.unwrap();
+    assert!((tick(&editor) - 2.0).abs() < 1e-6);
+    editor.click("FixedHz_120");
+    editor.app.tick_fixed_once();
+    assert!((tick(&editor) - 2.5).abs() < 1e-6);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn scene_replacement_discards_focused_3d_gravity_draft_without_selection() {
+    use me_physics::PhysicsSettings3D;
+    let mut editor = Inspector::new();
+    editor.state.select_entity(None, &editor.app);
+    assert!(crate::control_actions::handle_unity_command("OpenProjectSettingsBtn", &mut editor.state, &mut editor.app, None));
+    editor.click("SettingsCat_Physics");
+    editor.click("Input_Phys3dGravY");
+    assert_eq!(editor.state.focused_input, FocusedInput::InspectorCanvas);
+    editor.input.handle_ime_commit("42", &mut editor.state);
+    let before = *editor.app.world.resource::<PhysicsSettings3D>();
+    editor.state.reset_scene_editor_state(&mut editor.app);
+    assert_eq!(editor.state.focused_input, FocusedInput::None);
+    assert!(editor.state.numeric_field.is_none());
+    assert!(!crate::inspector_components::physics_3d::commit_field(&mut editor.state, &mut editor.app, true));
+    assert_eq!(*editor.app.world.resource::<PhysicsSettings3D>(), before);
+}

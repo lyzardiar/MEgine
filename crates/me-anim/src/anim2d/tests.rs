@@ -551,3 +551,17 @@ fn image_fill_v1_ron_filters_bad_keys_and_keeps_existing_tracks() {
     assert_eq!(clip.tracks[1].kind.sample_at_tick(30.0), Some(TrackValue2D::ImageFillAmount(0.5)));
     assert_eq!(AnimationClip2D::from_ron(&clip.to_ron().unwrap()).unwrap(), (clip, Vec::new()));
 }
+
+#[test]
+fn fixed_clock_step_change_preserves_playhead_and_changes_future_rate() {
+    let mut clock = FixedClock2D::new(0.125);
+    for _ in 0..4 { clock.advance(1.0); }
+    assert_eq!(clock.seconds(), 0.5);
+    clock.set_fixed_dt(0.25);
+    assert_eq!(clock.seconds(), 0.5);
+    clock.advance(1.0);
+    assert_eq!(clock.seconds(), 0.75);
+    clock.set_fixed_dt(0.0625);
+    clock.advance(2.0);
+    assert_eq!(clock.seconds(), 0.875);
+}

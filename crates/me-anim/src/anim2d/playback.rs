@@ -75,6 +75,16 @@ impl FixedClock2D {
         if fixed_dt == Self::DEFAULT_DT as f32 { Self::DEFAULT_DT } else { f64::from(fixed_dt.max(1e-4)) }
     }
 
+    /// Change the host step without changing the current playhead.
+    pub fn set_fixed_dt(&mut self, fixed_dt: f64) {
+        assert!(fixed_dt.is_finite() && fixed_dt > 0.0, "2D fixed step must be finite and positive");
+        if self.fixed_dt != fixed_dt {
+            self.segment_start = self.seconds();
+            self.steps = 0;
+            self.fixed_dt = fixed_dt;
+        }
+    }
+
     pub fn seconds(&self) -> f64 {
         self.segment_start + (self.steps as f64 * self.fixed_dt) * self.speed
     }
@@ -148,6 +158,12 @@ pub struct AnimatorClock2D {
 
 impl AnimatorClock2D {
     pub fn seconds(&self) -> f64 { self.clock.seconds() }
+
+    /// Synchronize the state, outgoing source, and blend duration clocks.
+    pub fn set_fixed_dt(&mut self, fixed_dt: f64) {
+        self.clock.set_fixed_dt(fixed_dt);
+        if let Some(blend) = &mut self.blend { blend.set_fixed_dt(fixed_dt); }
+    }
 
     pub fn graph(&self) -> Option<&ResolvedGraph2D> { self.graph.as_ref() }
 

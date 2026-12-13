@@ -94,6 +94,15 @@ impl PlayerState {
             overlay, layer_faults, step_requested: false }
     }
 
+    pub fn set_fixed_dt(&mut self, fixed_dt: f64) {
+        match &mut self.clock {
+            Clock::Timeline(clock) => clock.set_fixed_dt(fixed_dt),
+            Clock::Animator(animator) => animator.set_fixed_dt(fixed_dt),
+            Clock::Unavailable => {}
+        }
+        if let Some(overlay) = &mut self.overlay { overlay.set_fixed_dt(fixed_dt); }
+    }
+
     pub fn animator_mut(&mut self) -> Option<&mut AnimatorController> {
         if let Clock::Animator(animator) = &mut self.clock { Some(&mut animator.controller) } else { None }
     }

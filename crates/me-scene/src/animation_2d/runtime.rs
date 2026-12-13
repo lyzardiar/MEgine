@@ -352,6 +352,12 @@ fn take_part_requests(world: &mut World) {
 fn fixed_step(world: &mut World) {
     if world.contains_resource::<AnimationRuntime2D>() {
         let (step, pending, prepared) = world.resource_scope(|world, mut runtime: Mut<AnimationRuntime2D>| {
+            let fixed_dt = world.get_resource::<Time>().map_or(FixedClock2D::DEFAULT_DT, |time| FixedClock2D::host_fixed_dt(time.fixed_dt));
+            if runtime.fixed_dt != fixed_dt {
+                runtime.fixed_dt = fixed_dt;
+                for player in runtime.players.values_mut() { player.set_fixed_dt(fixed_dt); }
+                for player in runtime.pending_restarts.values_mut() { player.set_fixed_dt(fixed_dt); }
+            }
             runtime.steps += 1;
             runtime.events.delivered.clear();
             let mut pending = PendingAnimationEvents2D::default();

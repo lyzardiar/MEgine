@@ -299,6 +299,8 @@ impl EditorState {
         me_vfx::reset_particle_simulation_2d(&mut app.world);
         me_vfx::reset_particle_simulation_3d(&mut app.world);
         crate::physics_2d::cancel_draft(self);
+        crate::inspector_components::physics_3d::cancel_field(self);
+        self.physics_3d_ui.keyboard_target = None;
         crate::tile_palette::reset_scene(self);
         self.physics_ui = Default::default();
         crate::physics_material_2d::refresh(self, app);
