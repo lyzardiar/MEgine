@@ -175,7 +175,7 @@ fn lighting_shading_buttons_change_only_the_scene_view_in_all_six_modes() {
     let mut app = crate::build_editor_app(true);
     let mut state = EditorState::default();
     state.scene_is_2d = false;
-    let camera = app.world.spawn((Camera3D::default(), LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
+    let camera = find_main_camera(&app).expect("default scene screen camera");
     let mesh = app.world.spawn((MeshRenderer::default(), LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
     app.tick_edit_only();
     let rect = UiRect { width: 300.0, height: 200.0, ..Default::default() };
