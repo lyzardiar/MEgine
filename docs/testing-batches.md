@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E333`、`E334`、`E335` 对应 `a03971192a..24b59fd02a`（含首尾）。Windows Debug 47 项通过，另 1 项旧版文件读取沿用第 106 批的实测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch107-*`。
+
 - `E330`、`E331`、`E332` 对应 `5c3ccf5280..054c05d767`（含首尾）。Windows Debug 38 项通过。另为默认跳过的两项指定改动前的真实 MSCENE88、89 文件，两项均通过。162 份资产侧车检查通过。证据在本地 `tmp/docs-artifacts/editor-wave2/batch106-*`。
 
 - `E327`、`E328`、`E329` 对应 `4a479d7e7c..035dc26be2`（含首尾）。Windows Debug 第 104 批的两项失败修复后连同相邻路径共 14 项通过，原 40 项关联检查无待修失败。证据在本地 `tmp/docs-artifacts/editor-wave2/batch105-*`。
