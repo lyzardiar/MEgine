@@ -52,10 +52,15 @@ impl ActiveDragPreview {
                 collect_frame(frame, world, template, &mut graphics);
             } else if let Some((rect, plane)) = inactive_template(frame, world, template) {
                 template_delta = source_center - center(rect, plane);
-                let mut query = world.try_query::<(Entity, &ParentEntity, Option<&SiblingIndex>, Option<&SiblingOrdinal>)>();
+                // try_query may fail before the first optional sibling component
+                // has been registered. The parent edge alone defines membership.
+                let mut query = world.try_query::<(Entity, &ParentEntity)>();
                 let mut children: HashMap<Entity, Vec<_>> = HashMap::new();
                 if let Some(query) = query.as_mut() {
-                    for (entity, parent, index, ordinal) in query.iter(world) { children.entry(parent.0).or_default().push((sibling_sort_key(entity, index, ordinal), entity)); }
+                    for (entity, parent) in query.iter(world) {
+                        let key = sibling_sort_key(entity, world.get::<SiblingIndex>(entity), world.get::<SiblingOrdinal>(entity));
+                        children.entry(parent.0).or_default().push((key, entity));
+                    }
                 }
                 children.values_mut().for_each(|entries| entries.sort_unstable());
                 collect_template(world, &children, template, rect, plane, frame.effective_group(source.entity).effective_alpha, &mut graphics);
@@ -253,6 +258,7 @@ fn rect_scale_inactive_drag_template_matches_live_graphics() {
     let data = UiDragSource { preview_mode: DragPreviewMode::CustomEntity, preview_entity: RuntimeCanvasEntityBinding::bind(template), ..Default::default() };
     let viewport = crate::CanvasViewport::from_target(640, 480, 1.0);
     let frame = crate::layout_frame(&mut world, viewport.into());
+    assert!(frame.node(template).is_none() && frame.node(child).is_none());
     let preview = ActiveDragPreview::new(&frame, &world, CanvasReceiver { entity: source, canvas }, &data, [320.0, 240.0]).unwrap();
     assert_eq!(preview.graphics.len(), 2);
     assert_eq!([preview.graphics[0].entity, preview.graphics[1].entity], [template, child]);
