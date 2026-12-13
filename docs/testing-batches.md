@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E402`、`E403`、`E404` 对应 `17c740834e..7fa25be941`（含首尾）。Windows Debug 两处编译问题已修正。集成回放 244 项通过、1 项最近邻等距采样断言失败。改为无歧义颜色采样，并保留奇数尺寸遮罩命中，受影响的 25 项全部通过。原版 88 至 91 文件加载与预览 5 项通过，额外核对 78 实体旧二进制及 RON 一致。证据在本地 `tmp/docs-artifacts/editor-wave2/batch130-*`。
+
 - `E399`、`E400`、`E401` 对应 `14ccaa909b..723ba0baac`（含首尾）。Windows Debug 51 项通过。另执行大图连续选择压力回放，242 次切换发出 2 个请求，解码和显示最后 1 张。证据在本地 `tmp/docs-artifacts/editor-wave2/batch129-*`。
 
 - `E396`、`E397`、`E398` 对应 `400a6cd265..4cba95e983`（含首尾）。Windows Debug 28 项通过，另用四份原版文件和 TypeScript 6.0.3 严格模式运行两项专项。架构检查通过。证据在本地 `tmp/docs-artifacts/editor-wave2/batch128-*`。
