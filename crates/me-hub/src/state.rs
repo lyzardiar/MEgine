@@ -259,7 +259,12 @@ impl State {
                 self.update_project_rows(|state| state.snapshot = snapshot);
                 self.state_error = None;
                 if verifying { self.verified_generation = id; }
-                if needs_scan && self.selected_row().is_some() { self.scan_cache(); }
+                if needs_scan && let Some(index) = self.selected.as_deref().and_then(|root| self.visible_index(root)) {
+                    // Creation/import selects a path before the new snapshot contains it.
+                    // Restoring the old first row here can hide the newly selected project.
+                    if self.project_focus().is_none() { self.offset = index; }
+                    self.scan_cache();
+                }
                 let roots: Vec<_> = self.diagnostics.keys().filter(|root| verifying || self.retry_engines.contains_key(*root)).cloned().collect();
                 for root in roots { self.recheck_retry_engine(&root); }
             }

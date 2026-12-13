@@ -69,6 +69,35 @@ fn names(state: &State) -> Vec<&str> {
 }
 
 #[test]
+fn new_project_is_visible_without_losing_the_anchor_on_later_refreshes() {
+    let fixture = Fixture::new();
+    let old = fixture.project("Old", "Old");
+    fixture.register(&[&old]);
+    fixture.store.update(|catalog| {
+        catalog.entries[0].registered_at = 1;
+        Ok(())
+    }).unwrap();
+    let mut state = fixture.state();
+    let new = fixture.project("New", "New");
+    fixture.store.update(|catalog| Ok(catalog.register(&new))).unwrap();
+    state.set_focus("HubNewProjectBtn");
+    state.select(new.root.clone());
+    state.refresh_snapshot();
+    finish_refresh(&mut state);
+    assert_eq!(names(&state), ["New", "Old"]);
+    assert_eq!(state.offset, 0);
+    let layout = crate::shell::build(&state, [1120, 720], 1.0, None);
+    assert!(layout.actionable("ProjRow_0"));
+    assert_eq!(state.selected_row().unwrap().entry.root, new.root);
+
+    state.offset = 1;
+    state.refresh_snapshot();
+    finish_refresh(&mut state);
+    assert_eq!(state.offset, 1);
+    assert_eq!(state.visible_rows().nth(state.offset).unwrap().1.entry.root, old.root);
+}
+
+#[test]
 fn hpin_01_groups_sort_by_history_and_root_and_repeats_do_not_write() {
     let fixture = Fixture::new();
     let a = fixture.project("A", "A");
