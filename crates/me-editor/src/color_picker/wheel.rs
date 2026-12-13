@@ -477,8 +477,8 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &App, state: &Edito
     tree.add_child(line, tag);
     field(tree, state, line, rgba, 4);
     tree.add_child(pop, line);
-    let error = wheel_state.draft.as_ref().and_then(|draft| draft.parse(mode, rgba, wheel_state.hsv(rgba)).err())
-        .or(wheel_state.notice);
+    let field_error = wheel_state.draft.as_ref().and_then(|draft| draft.parse(mode, rgba, wheel_state.hsv(rgba)).err());
+    let error = field_error.or(wheel_state.notice).or(wheel_state.palette.read_error());
     let hint = if wheel_state.sampling { "Click a pixel inside the Editor." }
         else if mode == Mode::Hsv { "H 0–360° · S/V/A 0–100%" }
         else if !wheel_state.palette.colors.is_empty() { "Ctrl+click to select saved swatches." }
@@ -487,7 +487,9 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &App, state: &Edito
         UiStyle { width: Some(w - 16.0), height: Some(16.0), text_color: if error.is_some() { pk::ERR } else { pk::MUTED },
             flex_shrink: 0.0, ellipsis: true, ..Default::default() });
     if let Some(error) = error {
-        tree.get_mut(notice).unwrap().accessible_label = Some(format!("{error} Press Escape to discard an invalid field."));
+        tree.get_mut(notice).unwrap().accessible_label = Some(if field_error.is_some() {
+            format!("{error} Press Escape to discard an invalid field.")
+        } else { error.to_owned() });
     }
     tree.add_child(pop, notice);
     let presets = kit::row(tree, "ColorPicker::swatches", row_h, 3.0, [0.0; 2]);
@@ -531,7 +533,7 @@ fn attach_user_swatches(tree: &mut UiTree, state: &EditorState, pop: UiNodeId, w
     }
     tree.add_child(pop, header);
     let row = kit::row(tree, "ColorPicker::savedSwatches", row_h, 3.0, [0.0; 2]);
-    if palette.colors.is_empty() {
+    if palette.colors.is_empty() && palette.read_error().is_none() {
         let hint = kit::text_grow(tree, "ColorPicker::swatchesEmpty", "Use + to save this color.", 10.5, pk::MUTED, FontKind::Sans);
         tree.add_child(row, hint);
     }
