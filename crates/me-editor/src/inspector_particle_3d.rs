@@ -67,6 +67,7 @@ fn dual(app: &App, entity: Entity) -> bool {
 fn attachment_error(state: &EditorState, app: &App, entity: Option<Entity>) -> Option<&'static str> {
     if state.is_playing { return Some("Locked during Play"); }
     let Some(entity) = entity.filter(|&entity| app.world.get_entity(entity).is_ok()) else { return Some("Select a GameObject"); };
+    if !crate::particle_2d_ops::writable(state, entity) { return Some("GameObject is locked"); }
     app.world.get::<ParticleSystem3D>(entity).map(|_| "Already added")
 }
 

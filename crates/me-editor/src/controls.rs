@@ -920,6 +920,7 @@ impl EditorInputController {
             state.close_menus();
         }
         if crate::inspector_event_trigger::command(&name, state, app) { return; }
+        if crate::inspector_particle_2d::sub_emitter_page_command(&name, state, app) { return; }
         if (crate::inspector_anim2d::blend::picker_open(state) || crate::inspector_canvas_sprite_swap::keep_picker(state, &name) || crate::inspector_drag_drop_actions::picker_open(state)) && matches!(name.as_str(), "CanvasPickerNext" | "CanvasPickerPrevious") {
             crate::inspector_2d_actions::handle_command(&name, state, app);
             return;

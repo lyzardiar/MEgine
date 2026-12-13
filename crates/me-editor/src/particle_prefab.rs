@@ -73,6 +73,7 @@ fn load_source(link: &Source) -> Result<PrefabAsset, String> {
 
 pub(crate) fn open(state: &mut EditorState, app: &App, entity: Entity) -> bool {
     let links = &mut state.particle_inspector.prefab;
+    links.menu = None;
     let Some(link) = links.sources.get(&entity).cloned() else { return false; };
     let Some(authored) = app.world.get::<ParticleSystem2D>(entity) else { return false; };
     match load_source(&link).and_then(|prefab| {
@@ -89,8 +90,6 @@ pub(crate) fn select(state: &mut EditorState, app: &mut App, action: &str) {
     let Some(entity) = state.inspected_entity() else { return; };
     if !crate::particle_2d_ops::writable(state, entity) { return; }
     let links = &state.particle_inspector.prefab;
-    if !links.menu.as_ref().is_some_and(|(owner, _)| *owner == entity) { return; }
-    let Some(link) = links.sources.get(&entity).cloned() else { return; };
     let (field, apply) = match action {
         "RevertSprite" => (Field::Sprite, false), "ApplySprite" => (Field::Sprite, true),
         "RevertFlipbook" => (Field::Flipbook, false), "ApplyFlipbook" => (Field::Flipbook, true),
@@ -100,6 +99,8 @@ pub(crate) fn select(state: &mut EditorState, app: &mut App, action: &str) {
         "RevertTrails" => (Field::Trails, false), "ApplyTrails" => (Field::Trails, true),
         _ => return,
     };
+    if !links.menu.as_ref().is_some_and(|(owner, fields)| *owner == entity && fields.contains(&field)) { return; }
+    let Some(link) = links.sources.get(&entity).cloned() else { return; };
     crate::inspector_particle_2d::cancel_limit_input(state);
     if let Err(error) = edit(state, app, entity, &link, field, apply) {
         state.log("ERR", format!("Particle Prefab {}: {error}", field.key()));

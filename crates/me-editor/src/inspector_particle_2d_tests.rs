@@ -8,6 +8,9 @@ use winit::event::{ElementState, MouseButton};
 
 #[path = "inspector_particle_2d_trails_tests.rs"]
 mod trail_tests;
+#[cfg(test)]
+#[path = "inspector_particle_terminal_tests.rs"]
+mod terminal_tests;
 
 struct Editor {
     app: App,

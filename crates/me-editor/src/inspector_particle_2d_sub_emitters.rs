@@ -122,11 +122,7 @@ pub(super) fn dismiss_picker(state: &mut EditorState) {
     }
 }
 
-pub(super) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option<Vec<MenuEntry>> {
-    let slot = picker(id)?;
-    let Some(owner) = state.inspected_entity().filter(|_| editable(state, app)) else { return Some(Vec::new()); };
-    let Some(source) = settings(state, app).filter(|source| !source.trigger_only) else { return Some(Vec::new()); };
-    let world = &app.world;
+fn candidates(world: &World, owner: Entity) -> Vec<(&str, Option<u64>, u64)> {
     let mut records = HashMap::new();
     let mut candidates = Vec::new();
     #[allow(deprecated)]
@@ -139,6 +135,28 @@ pub(super) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option
     }
     candidates.retain(|(_, id, _)| id.is_none_or(|id| records[&id]));
     candidates.sort_unstable();
+    candidates
+}
+
+pub(crate) fn page_command(name: &str, state: &mut EditorState, app: &App) -> bool {
+    if !matches!(name, "CanvasPickerNext" | "CanvasPickerPrevious")
+        || state.canvas_picker.as_deref().and_then(picker).is_none() { return false; }
+    if state.open_menu != OpenMenu::CanvasPicker || !editable(state, app)
+        || !settings(state, app).is_some_and(|source| !source.trigger_only) { return true; }
+    let Some(owner) = state.inspected_entity() else { return true; };
+    let last = candidates(&app.world, owner).len().saturating_sub(1) / PAGE_SIZE;
+    // Targets may have been removed since the previous paint. Navigate from the visible page.
+    let page = state.canvas_picker_page.min(last);
+    state.canvas_picker_page = if name == "CanvasPickerNext" { (page + 1).min(last) } else { page.saturating_sub(1) };
+    true
+}
+
+pub(super) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option<Vec<MenuEntry>> {
+    let slot = picker(id)?;
+    let Some(owner) = state.inspected_entity().filter(|_| editable(state, app)) else { return Some(Vec::new()); };
+    let Some(source) = settings(state, app).filter(|source| !source.trigger_only) else { return Some(Vec::new()); };
+    let world = &app.world;
+    let candidates = candidates(world, owner);
     let current = slot.binding(source).map(|binding| binding.target.record_id());
     let page = state.canvas_picker_page.min(candidates.len().saturating_sub(1) / PAGE_SIZE);
     let mut entries: Vec<_> = candidates.iter().skip(page * PAGE_SIZE).take(PAGE_SIZE).map(|(name, id, bits)| {

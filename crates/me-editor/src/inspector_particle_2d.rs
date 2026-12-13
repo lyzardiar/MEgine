@@ -50,6 +50,7 @@ const LIMIT_FOLD: &str = "Particle2DFoldLimitVelocity";
 const LIMIT_ENABLED: &str = "Particle2DLimitVelocityEnabled";
 const LIMIT_EDIT: &str = "Edit Particle Limit Velocity";
 
+pub(crate) use sub_emitters::page_command as sub_emitter_page_command;
 pub(crate) use ui::build;
 
 pub(crate) struct Inspector {
@@ -376,7 +377,7 @@ fn select_option(state: &mut EditorState, app: &mut App, field: &str, value: &st
 }
 
 pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool {
-    if particle_2d_ops::handle(name, state, app) { return true; }
+    if sub_emitter_page_command(name, state, app) || particle_2d_ops::handle(name, state, app) { return true; }
     let pick = name.strip_prefix("CanvasPick_Particle2D").and_then(|_| name.strip_prefix("CanvasPick_")?.rsplit_once('_'));
     if let Some((field, value)) = pick {
         if sub_emitters::select(state, app, field, value) { return true; }
