@@ -6,6 +6,7 @@
 
 本轮 `E01` 至 `E441` 的代码和记录从 `84daf4d360` 至 `357fb4ebd8`（含首尾）。本机打开 `tmp/docs-artifacts/editor-wave2/verification.html` 可查 1,601 条审查记录、901 条菜单命令及修订操作、41 个画面和 133 个原生回放入口。406 次回放含前置步骤与重试。记录按入口归类，同一操作可能出现多次，未逐个点击所有命令。329 项操作核对中，300 项有直接断言，29 项仅部分覆盖，涉及动态插件、多轨编排、动态避让与障碍雕刻、跨平台断点重连等。各项边界见同目录 `checks.html`。
 
+- `E445`、`E446`、`E447` 对应 `90537ab283..b7a6774ed4`（含首尾）。修复前复现 Game 顶边失去命中、Profiler 低矮停靠区无完整行、音频 Apply 焦点回退。修复后预览历史、8 种比例及分辨率、相机分页、鼠标、音频、Prefab 等 174 项通过，2 项缺 SR05 冻结输入默认跳过。另 8 项多点触控回放通过，均退出 0。检查高度 159、160、175、176、180 px，验证嵌套折叠、展开、滚动和采样值保持。见 `batch145-before.log`、`batch145-before-height.log`、`batch145-core.log`、`batch145-touch.log`。
 - `E442`、`E443`、`E444` 对应 `b6caedec67..515cce0581`（含首尾）。修复前 10 个新用例中有 4 个失败，涉及第 257 条日志到达后旧按钮误跳、无效的灯光透明度和无效正交投影粘贴。修复后连同灯光、控制台、Inspector 与相机栈回归 80 项通过，退出 0。Alt 双击和堆栈定位通过鼠标输入及注入式 IDE 参数测试，未启动外部 IDE。见 `batch144-before.log`、`batch144-core.log`。
 - `E439`、`E440`、`E441` 对应 `94fe3a1894..357fb4ebd8`（含首尾）。精灵过期选择、InputField 光标和 200 px 窄栏键盘试听等 12 项通过。MSCENE88–93 的 7 份归档预览与完整读取一致。新旧两个输入框样例核对了源 RON、二进制与重存记录。旧档缺省宽度为 2 px，写入 MSCENE93 后须同步更新 Player。见 `batch143-first.log`、`batch143-oldpreview.log` 和 `input-width.png`。
 - Windows Debug 在 `fb1c725e6b` 联合构建编辑器、CLI、Player 和 Hub，在 `357fb4ebd8` 调整光标标签后再用开发入口构建编辑器，均退出 0。最新 23 个测试程序共 3,384 项通过，0 项失败，49 项默认跳过。按完整名称核对其中 46 项在各自批次有通过记录，3 项仍缺 SR05 宿主、动态回放及文字溢出父矩阵的冻结输入。见 `ship143-runtime.log`、`accept143-dev.err`、`batch143-full.log` 和 `export/ignored-reruns.tsv`。
