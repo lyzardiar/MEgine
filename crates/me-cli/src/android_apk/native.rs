@@ -56,6 +56,8 @@ fn cargo_command(tools: &AndroidToolchain, abi: AndroidAbi, profile: AndroidProf
         // Preserve the queue's directory when Cargo changes working directory to the engine.
         cargo.env("CARGO_TARGET_DIR", &tools.target);
     }
+    // Use the exact host library validated before baking, even after chdir.
+    cargo.env("LIBCLANG_PATH", &tools.host_libclang);
     cargo.env(format!("{prefix}_LINKER"), &clang);
     if let Ok(encoded) = env::var("CARGO_ENCODED_RUSTFLAGS") {
         let mut inherited: Vec<_> = encoded.split('\x1f').filter(|flag| !flag.is_empty()).collect();

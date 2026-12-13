@@ -11,6 +11,7 @@ pub struct AndroidToolchain {
     pub(super) zipalign: PathBuf,
     pub(super) apksigner: PathBuf,
     pub(super) llvm: PathBuf,
+    pub(super) host_libclang: PathBuf,
     pub(super) gradle: PathBuf,
     pub(super) workspace: PathBuf,
     pub(super) target: PathBuf,
@@ -45,9 +46,24 @@ pub fn preflight_for_project(project: &Path, abis: &[AndroidAbi]) -> Result<Andr
     let (ndk, llvm) = ndk(&sdk, &abis)?;
     let gradle = gradle(project, &java_home)?;
     let workspace = workspace()?;
+    let host_libclang = host_libclang(clang_sys::load_manually())?;
     // The managed queue owns CARGO_TARGET_DIR. Cargo adds a separate directory for each target triple.
     let target = configured_path("CARGO_TARGET_DIR").unwrap_or_else(|| workspace.join("target"));
-    Ok(AndroidToolchain { abis, java_home, keytool, sdk, ndk, zipalign, apksigner, llvm, gradle, workspace, target })
+    Ok(AndroidToolchain { abis, java_home, keytool, sdk, ndk, zipalign, apksigner, llvm, host_libclang, gradle, workspace, target })
+}
+
+// Both Android ABIs generate QuickJS bindings on the host. The NDK compiler
+// alone is insufficient, especially on Windows where r27c omits libclang.dll.
+fn host_libclang(library: std::result::Result<clang_sys::SharedLibrary, String>) -> Result<PathBuf> {
+    const HINT: &str = "Set LIBCLANG_PATH to the directory or full path of a host LLVM libclang (libclang.dll, libclang.so or libclang.dylib) for Android QuickJS bindings. Keep ANDROID_NDK_ROOT on r27c.";
+    let library = library.map_err(|error| missing("AndroidHostLibclangMissing", error, HINT))?;
+    let functions = &library.functions;
+    if functions.clang_createIndex.is_none() || functions.clang_parseTranslationUnit.is_none()
+        || functions.clang_disposeTranslationUnit.is_none() || functions.clang_getClangVersion.is_none()
+    {
+        return Err(missing("AndroidHostLibclangInvalid", format!("{} lacks the required libclang C API", library.path().display()), HINT));
+    }
+    Ok(absolute(library.path()))
 }
 
 fn rust(abis: &[AndroidAbi]) -> Result<()> {
@@ -195,6 +211,15 @@ fn require_file(path: &Path, code: &'static str, hint: &str) -> Result<()> {
 
 fn missing(code: &'static str, message: impl std::fmt::Display, hint: &str) -> AndroidBuildError {
     AndroidBuildError::new(4, code, message, hint)
+}
+
+#[cfg(test)]
+#[test]
+fn missing_host_libclang_reports_a_toolchain_error_before_baking() {
+    let err = host_libclang(Err("incompatible host architecture".to_string())).unwrap_err();
+    assert_eq!((err.exit, err.code), (4, "AndroidHostLibclangMissing"));
+    assert!(err.message.contains("incompatible host architecture"));
+    assert!(err.hint.contains("LIBCLANG_PATH") && err.hint.contains("r27c"));
 }
 
 #[cfg(test)]
