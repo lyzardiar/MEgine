@@ -33,6 +33,11 @@ use std::collections::HashMap;
 use std::path::Path;
 
 mod binary;
+mod error;
+pub use error::SceneFormatError;
+use error::particle_record_errors;
+mod physics_material;
+pub use physics_material::PhysicsMaterial2DPaths;
 mod legacy_animation;
 pub use legacy_animation::{SerializedAnimatorController, SerializedTimelinePlayer, start_scene_timelines};
 #[cfg(test)]
@@ -181,7 +186,7 @@ mod script_tests;
 mod tests;
 
 pub use me_render::{Camera3D as SerializedCamera3D, SerializedCameraFollow2D};
-use me_vfx::{ParticleValidationError, reset_particle_simulation_2d, reset_particle_simulation_3d};
+use me_vfx::{reset_particle_simulation_2d, reset_particle_simulation_3d};
 pub use me_vfx::{ParticleSystem3D as SerializedParticleSystem3D, SerializedParticleSystem2D};
 pub use me_render::{Light2D as SerializedLight2D, ShadowCaster2D as SerializedShadowCaster2D, SpriteMask2D as SerializedSpriteMask2D, SpriteRenderer as SerializedSpriteRenderer};
 pub use tilemap::{SerializedGrid2D, SerializedGridLayout2D, SerializedTileCell, SerializedTileChunk, SerializedTileRef, SerializedTilemap};
@@ -194,7 +199,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 89;
+pub const SCENE_SCHEMA_VERSION: u32 = 90;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -356,8 +361,10 @@ pub struct EntityRecord {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rigid_body_2d: Option<RigidBody2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[rkyv(with = rkyv::with::Map<physics_material::WithMaterial>)]
     pub collider_2d: Option<Collider2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[rkyv(with = rkyv::with::Map<physics_material::WithMaterial>)]
     pub tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub animation_player_2d: Option<SerializedAnimationPlayer2D>,
@@ -516,6 +523,10 @@ pub struct EntityRecord {
     pub prefab_audio_tracked: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mesh_textures: Option<crate::MeshTextureRefs>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub collider_2d_material_path: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub tilemap_collider_2d_material_path: String,
 }
 
 #[derive(
@@ -552,32 +563,6 @@ pub struct PrefabAsset {
     pub schema_version: u32,
     pub name: String,
     pub entities: Vec<EntityRecord>,
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum SceneFormatError {
-    #[error("io error: {0}")]
-    Io(#[from] std::io::Error),
-    #[error("ron parse error: {0}")]
-    RonDe(#[from] ron::error::SpannedError),
-    #[error("ron serialize error: {0}")]
-    RonSer(#[from] ron::Error),
-    #[error("binary scene decode error: {0}")]
-    Binary(String),
-    #[error("unsupported scene schema version {0}")]
-    UnsupportedVersion(u32),
-    #[error("invalid Prefab: {0}")]
-    InvalidPrefab(String),
-    #[error("entity {entity} ({name}): invalid line_renderer_2d.{reason}")]
-    InvalidLineRenderer2D { entity: u64, name: String, reason: String },
-    #[error("invalid world, owner or content for a transient virtual-list row")]
-    InvalidVirtualListRowTarget,
-    #[error("entity {entity}: {reason}")]
-    InvalidTilemap { entity: u64, reason: String },
-    #[error("entity {entity} ({name}): invalid ParticleSystem2D {source}")]
-    InvalidParticleSettings { entity: u64, name: String, source: ParticleValidationError },
-    #[error("entity {entity} ({name}): invalid ParticleSystem3D {source}")]
-    InvalidParticle3DSettings { entity: u64, name: String, source: ParticleValidationError },
 }
 
 type SceneRecordData = (
@@ -691,6 +676,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
     let skinned_mesh_3d = world.get::<me_render::SkinnedMesh3D>(e).map(Into::into);
     let mesh_textures = mesh.and_then(|_| world.get::<crate::MeshTextureRefs>(e)).filter(|refs| !refs.is_empty());
     let static_mesh_3d = mesh.filter(|_| skinned_mesh_3d.is_none()).and_then(|_| world.get::<crate::skinning_3d::StaticMesh3D>(e)).cloned();
+    let material_paths = world.get::<PhysicsMaterial2DPaths>(e);
     let mut record = EntityRecord {
         trail_renderer_2d: world.get::<me_render::TrailRenderer2D>(e).cloned(),
         line_renderer_2d: world.get::<LineRenderer2D>(e).cloned(),
@@ -803,6 +789,8 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         snapshot_record_id: None,
         prefab_link: world.get::<crate::PrefabInstanceNode>(e).map(crate::PrefabInstanceNode::serialized_link),
         mesh_textures: mesh_textures.cloned(),
+        collider_2d_material_path: material_paths.map(|paths| paths.collider.clone()).unwrap_or_default(),
+        tilemap_collider_2d_material_path: material_paths.map(|paths| paths.tilemap.clone()).unwrap_or_default(),
         prefab_audio_tracked: world.get::<crate::PrefabInstanceNode>(e).is_some_and(|node| node.audio_tracked),
         ui_mask: world.get::<UiMask>(e).copied(),
         sprite_mask_2d: world.get::<SerializedSpriteMask2D>(e).cloned(),
@@ -816,6 +804,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         virtual_camera_rig_2d: world.get::<me_render::VirtualCameraRig2D>(e).map(|rig| virtual_camera::capture(world, rig, target_id)),
         camera_stack_2d: world.get::<me_render::CameraStack2D>(e).map(|stack| camera_stack::capture(world, stack, target_id)),
     };
+    physics_material::normalize(&mut record);
     if let Some(scripts) = world.get::<ScriptComponents>(e) { record.capture_scripts(scripts, target_id); }
     if let Some(runtime) = world.get_resource::<AnimationRuntime2D>() { runtime.capture_authored_channels(e, &mut record); }
     (key, record)
@@ -827,13 +816,6 @@ pub fn restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> HashMap<
         tracing::warn!(%err, "scene snapshot restore rejected");
         HashMap::new()
     })
-}
-
-fn particle_record_errors(record: &EntityRecord) -> impl Iterator<Item = SceneFormatError> + '_ {
-    let particle_2d = record.particle_system_2d.as_ref().and_then(|particle| particle.validate().err())
-        .map(|source| SceneFormatError::InvalidParticleSettings { entity: record.stable_id, name: record.name.clone(), source });
-    particle_2d.into_iter().chain(record.particle_system_3d.as_ref().and_then(|particle| particle.validate().err())
-        .map(|source| SceneFormatError::InvalidParticle3DSettings { entity: record.stable_id, name: record.name.clone(), source }))
 }
 
 pub(crate) fn validate_line_renderers(records: &[EntityRecord]) -> Result<(), SceneFormatError> {

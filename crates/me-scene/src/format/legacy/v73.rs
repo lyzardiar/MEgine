@@ -75,6 +75,8 @@ macro_rules! archive_scene {
     };
 }
 
+pub(super) use archive_scene;
+
 archive_scene!(LegacySpriteRenderer, ParticleV72, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], EntityV73, SceneV73);
 archive_scene!(LegacySpriteRenderer, TrailParticle, CameraFollowV72, [], TrailEntityV73, TrailSceneV73);
 archive_scene!(SpriteRendererV74, ParticleV72, CameraFollowV72, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], EntityV74, SceneV74);

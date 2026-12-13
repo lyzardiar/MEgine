@@ -253,6 +253,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
         if let Some(material) = &rec.collider_material_3d { cmd.insert(material.clone()); }
     }
     if let Some(tilemap) = rec.tilemap_collider_2d { cmd.insert(tilemap); }
+    if let Some(paths) = super::PhysicsMaterial2DPaths::from_record(rec) { cmd.insert(paths); }
     if let Some(group) = rec.layout_group { cmd.insert(group); }
     if let Some(element) = rec.layout_element { cmd.insert(element); }
     if let Some(fitter) = rec.content_size_fitter { cmd.insert(fitter); }

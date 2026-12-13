@@ -1,0 +1,37 @@
+//! Validation and archive errors shared by the scene loaders.
+
+use super::EntityRecord;
+use me_vfx::ParticleValidationError;
+
+#[derive(Debug, thiserror::Error)]
+pub enum SceneFormatError {
+    #[error("io error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("ron parse error: {0}")]
+    RonDe(#[from] ron::error::SpannedError),
+    #[error("ron serialize error: {0}")]
+    RonSer(#[from] ron::Error),
+    #[error("binary scene decode error: {0}")]
+    Binary(String),
+    #[error("unsupported scene schema version {0}")]
+    UnsupportedVersion(u32),
+    #[error("invalid Prefab: {0}")]
+    InvalidPrefab(String),
+    #[error("entity {entity} ({name}): invalid line_renderer_2d.{reason}")]
+    InvalidLineRenderer2D { entity: u64, name: String, reason: String },
+    #[error("invalid world, owner or content for a transient virtual-list row")]
+    InvalidVirtualListRowTarget,
+    #[error("entity {entity}: {reason}")]
+    InvalidTilemap { entity: u64, reason: String },
+    #[error("entity {entity} ({name}): invalid ParticleSystem2D {source}")]
+    InvalidParticleSettings { entity: u64, name: String, source: ParticleValidationError },
+    #[error("entity {entity} ({name}): invalid ParticleSystem3D {source}")]
+    InvalidParticle3DSettings { entity: u64, name: String, source: ParticleValidationError },
+}
+
+pub(super) fn particle_record_errors(record: &EntityRecord) -> impl Iterator<Item = SceneFormatError> + '_ {
+    let particle_2d = record.particle_system_2d.as_ref().and_then(|particle| particle.validate().err())
+        .map(|source| SceneFormatError::InvalidParticleSettings { entity: record.stable_id, name: record.name.clone(), source });
+    particle_2d.into_iter().chain(record.particle_system_3d.as_ref().and_then(|particle| particle.validate().err())
+        .map(|source| SceneFormatError::InvalidParticle3DSettings { entity: record.stable_id, name: record.name.clone(), source }))
+}

@@ -23,7 +23,7 @@ fn mesh_textures_round_trip_sources_without_resident_layers() {
         assert_eq!(world.get::<MeshRenderer>(owner).unwrap().normal_tex, 41);
 
         let bytes = encode_scene_bin(&snapshot).unwrap();
-        assert!(bytes.starts_with(b"MSCENE89"));
+        assert!(bytes.starts_with(super::SCENE_BIN_MAGIC));
         let preview = read_binary_scene_preview(&bytes, 1, || false).unwrap();
         assert!(!preview[0].unsupported_mesh_components);
         assert_eq!(preview[0].mesh_textures.as_ref(), (!refs.is_empty()).then_some(&refs));
