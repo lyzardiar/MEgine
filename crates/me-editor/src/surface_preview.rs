@@ -10,6 +10,7 @@ use me_gpu::{
 };
 use me_ui::{FontKind, PaintOutput, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 use std::{
+    fs::File,
     hash::{DefaultHasher, Hash, Hasher},
     io::Read,
     path::{Path, PathBuf},
@@ -17,6 +18,13 @@ use std::{
 };
 
 pub(crate) const VIEW_ID: u32 = 319;
+const GRID_ID: u32 = 320;
+mod grid;
+pub(crate) use grid::attach_grid_tile;
+
+pub(crate) fn slot(id: u32) -> bool {
+    matches!(id, VIEW_ID | GRID_ID)
+}
 const PREFIX: &str = "SurfacePreview";
 const EDGE: u32 = 144;
 const MAX_BYTES: u64 = 16 * 1024;
@@ -202,28 +210,32 @@ pub(crate) fn supports(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("wgsl"))
 }
 
-fn read(state: &EditorState, path: &Path) -> Result<String, String> {
+fn read(state: &EditorState, path: &Path) -> Result<(String, File), String> {
     let path = crate::inspector_panel::script_assets::safe_asset(state, &state.rel_path(path))
         .ok_or("Expected a WGSL file in this project.")?;
-    let file =
+    let mut file =
         me_project::open_plain_file(&path, false, false).map_err(|error| error.to_string())?;
     let mut text = String::new();
-    file.take(MAX_BYTES + 1)
+    (&mut file)
+        .take(MAX_BYTES + 1)
         .read_to_string(&mut text)
         .map_err(|error| format!("Could not read WGSL: {error}"))?;
     if text.len() as u64 > MAX_BYTES {
         return Err("Shader source exceeds 16 KiB.".into());
     }
-    Ok(text)
+    Ok((text, file))
 }
 
 #[derive(Default)]
 pub(crate) struct Authoring {
     session: Option<Session>,
+    grid: Option<grid::Compiled>,
 }
 
 struct Session {
     path: PathBuf,
+    project: PathBuf,
+    mount: PathBuf,
     live: bool,
     requested: bool,
     recheck: Option<Instant>,
@@ -233,9 +245,11 @@ struct Session {
 }
 
 impl Session {
-    fn new(path: PathBuf) -> Self {
+    fn new(path: PathBuf, project: PathBuf, mount: PathBuf) -> Self {
         Self {
             path,
+            project,
+            mount,
             live: false,
             requested: false,
             recheck: None,
@@ -250,11 +264,7 @@ impl Session {
         gpu: &GpuDevice,
         current: &mut Option<OffscreenCaptureTarget>,
         source: Result<String, String>,
-        force: bool,
     ) {
-        if !force && self.attempted.as_ref() == Some(&source) {
-            return;
-        }
         let result = match &source {
             Ok(text) => bake(gpu, text),
             Err(error) => Err(error.clone()),
@@ -288,6 +298,14 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut me_app::App) 
         return true;
     }
     if id == control("Edit", &path) {
+        if state
+            .surface_preview
+            .grid
+            .as_ref()
+            .is_some_and(|grid| grid.path == path)
+        {
+            state.surface_preview.grid = None;
+        }
         state.open_asset(&path, app, None);
         return true;
     }
@@ -298,8 +316,16 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut me_app::App) 
     }
     state.focus_panel = FocusPanel::Project;
     let active = &mut state.surface_preview.session;
-    if active.as_ref().is_none_or(|session| session.path != path) {
-        *active = Some(Session::new(path));
+    if active.as_ref().is_none_or(|session| {
+        session.path != path
+            || session.project != state.project_root
+            || session.mount != state.assets_root
+    }) {
+        *active = Some(Session::new(
+            path,
+            state.project_root.clone(),
+            state.assets_root.clone(),
+        ));
     }
     let session = active.as_mut().unwrap();
     if live {
@@ -315,7 +341,8 @@ pub(crate) struct Renderer {
     current: Option<OffscreenCaptureTarget>,
     blitter: Option<ViewportBlitRenderer>,
     covers: Vec<UiRect>,
-    panel_present: bool,
+    panel_path: Option<PathBuf>,
+    grid: grid::Tile,
 }
 
 impl Renderer {
@@ -330,7 +357,11 @@ impl Renderer {
                 }
             )
         });
-        self.panel_present = panel.is_some();
+        self.panel_path = panel.and_then(|(_, node)| match &node.kind {
+            WidgetKind::ViewportSlot { title, .. } => Some(PathBuf::from(title)),
+            _ => None,
+        });
+        self.grid.collect(tree, paint);
         if paint.floating_viewports.contains(&VIEW_ID)
             && let Some((id, _)) = panel
         {
@@ -344,13 +375,27 @@ impl Renderer {
         state: &mut EditorState,
         format: wgpu::TextureFormat,
     ) {
-        if !self.panel_present
+        if state
+            .surface_preview
+            .grid
+            .as_ref()
+            .is_some_and(|grid| !grid.current(state))
+        {
+            state.surface_preview.grid = None;
+        }
+        self.grid
+            .prepare(&state.surface_preview.grid, gpu, format, &mut self.blitter);
+        if self.panel_path.is_none()
+            || self.panel_path != state.selected_asset
             || state
                 .surface_preview
                 .session
                 .as_ref()
-                .map(|session| &session.path)
-                != state.selected_asset.as_ref()
+                .is_none_or(|session| {
+                    Some(&session.path) != state.selected_asset.as_ref()
+                        || session.project != state.project_root
+                        || session.mount != state.assets_root
+                })
         {
             state.surface_preview.session = None;
             self.loaded = None;
@@ -360,24 +405,53 @@ impl Renderer {
         let Some(session) = state.surface_preview.session.as_ref() else {
             return;
         };
+        if !session.successful {
+            self.current = None;
+        }
         if !session.requested
             && (!session.live || session.recheck.is_some_and(|at| at.elapsed() < RECHECK))
         {
             return;
         }
         let path = session.path.clone();
-        let source = read(state, &path);
+        let (source, file) = match read(state, &path) {
+            Ok((text, file)) => (Ok(text), Some(file)),
+            Err(error) => (Err(error), None),
+        };
+        let force = session.requested;
+        if !force && session.attempted.as_ref() == Some(&source) {
+            state.surface_preview.session.as_mut().unwrap().recheck = Some(Instant::now());
+            return;
+        }
+        if force
+            || state
+                .surface_preview
+                .grid
+                .as_ref()
+                .is_some_and(|grid| grid.path == path)
+        {
+            state.surface_preview.grid = None;
+            self.grid.view = None;
+        }
         let session = state.surface_preview.session.as_mut().unwrap();
         if self.loaded.as_ref() != Some(&path) {
             self.current = None;
-            self.loaded = Some(path);
+            self.loaded = Some(path.clone());
         }
-        let force = std::mem::take(&mut session.requested);
+        session.requested = false;
         session.recheck = Some(Instant::now());
-        session.update(gpu, &mut self.current, source, force);
+        session.update(gpu, &mut self.current, source);
         if self.current.is_some() {
             self.blitter
                 .get_or_insert_with(|| ViewportBlitRenderer::new(gpu, format));
+        }
+        if force
+            && session.error.is_none()
+            && let (Some(file), Some(Ok(text)), Some(image)) =
+                (file, &session.attempted, &self.current)
+        {
+            state.surface_preview.grid =
+                grid::Compiled::new(path, file, text.clone(), image.view.clone(), state);
         }
     }
 
@@ -390,41 +464,56 @@ impl Renderer {
         size: [u32; 2],
         floating: bool,
     ) {
-        if paint.floating_viewports.contains(&VIEW_ID) != floating {
-            return;
-        }
-        let Some(slot) = paint.viewports.iter().find(|slot| slot.view_id == VIEW_ID) else {
-            return;
-        };
-        let (Some(current), Some(blitter)) = (&self.current, &self.blitter) else {
-            return;
-        };
-        let rect = slot.rect;
-        let clip = paint
-            .viewport_clips
-            .iter()
-            .find(|(id, _)| *id == VIEW_ID)
-            .map_or(rect, |(_, clip)| *clip);
-        let Some(scissor) = crate::compositor::scissor(clip, size) else {
-            return;
-        };
-        let mut fragments = occlusion::Fragments::default();
-        for &scissor in fragments.uncovered(scissor, &self.covers, size) {
-            blitter.blit_preview(
-                gpu,
-                encoder,
-                &current.view,
-                target,
-                BlitParams {
-                    dst_size: size,
-                    rect_px: [rect.x, rect.y, rect.width, rect.height],
-                    corner_radius: 0.0,
-                },
-                me_gpu::viewport_blit::BlitPreviewOptions {
-                    scissor,
-                    checker: None,
-                },
-            );
+        for (id, view, blitter, covers) in [
+            (
+                VIEW_ID,
+                self.current.as_ref().map(|image| &image.view),
+                self.blitter.as_ref(),
+                &self.covers,
+            ),
+            (
+                GRID_ID,
+                self.grid.view.as_ref(),
+                self.grid.blitter.as_ref(),
+                &self.grid.covers,
+            ),
+        ] {
+            let (Some(view), Some(blitter)) = (view, blitter) else {
+                continue;
+            };
+            if paint.floating_viewports.contains(&id) != floating {
+                continue;
+            }
+            let Some(slot) = paint.viewports.iter().find(|slot| slot.view_id == id) else {
+                continue;
+            };
+            let rect = slot.rect;
+            let clip = paint
+                .viewport_clips
+                .iter()
+                .find(|(clip_id, _)| *clip_id == id)
+                .map_or(rect, |(_, clip)| *clip);
+            let Some(scissor) = crate::compositor::scissor(clip, size) else {
+                continue;
+            };
+            let mut fragments = occlusion::Fragments::default();
+            for &scissor in fragments.uncovered(scissor, covers, size) {
+                blitter.blit_preview(
+                    gpu,
+                    encoder,
+                    view,
+                    target,
+                    BlitParams {
+                        dst_size: size,
+                        rect_px: [rect.x, rect.y, rect.width, rect.height],
+                        corner_radius: 0.0,
+                    },
+                    me_gpu::viewport_blit::BlitPreviewOptions {
+                        scissor,
+                        checker: (id == GRID_ID).then_some(true),
+                    },
+                );
+            }
         }
     }
 }
@@ -449,11 +538,11 @@ pub(crate) fn build(
             ..Default::default()
         },
     );
-    let session = state
-        .surface_preview
-        .session
-        .as_ref()
-        .filter(|session| session.path == path);
+    let session = state.surface_preview.session.as_ref().filter(|session| {
+        session.path == path
+            && session.project == state.project_root
+            && session.mount == state.assets_root
+    });
     let inner = (width - 24.0).max(1.0);
     let content = tree.spawn(
         "SurfacePreview::content",
@@ -568,7 +657,7 @@ pub(crate) fn build(
         "SurfacePreviewViewport",
         WidgetKind::ViewportSlot {
             view_id: VIEW_ID,
-            title: "WGSL fragment preview".into(),
+            title: path.to_string_lossy().into_owned(),
         },
         UiStyle {
             width: Some(size),

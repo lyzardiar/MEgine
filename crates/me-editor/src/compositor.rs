@@ -610,7 +610,7 @@ impl EditorCompositor {
             }
         }
         for slot in &paint.viewports {
-            if thumbnails::slot(slot.view_id) || slot.view_id == crate::surface_preview::VIEW_ID { continue; }
+            if thumbnails::slot(slot.view_id) || crate::surface_preview::slot(slot.view_id) { continue; }
             if slot.view_id != PREVIEW_VIEW_ID && !crate::color_picker::gpu::slot(slot.view_id) && debug.as_ref().is_none_or(|debug| debug.target != slot.view_id) { self.ensure_blitter(slot.view_id); }
         }
         crate::profiler_cpu::measure(crate::profiler_cpu::Scope::ThumbnailPrepare, || {
@@ -643,7 +643,7 @@ impl EditorCompositor {
         let mut drawn_thumbnails = std::collections::HashSet::new();
         let mut repeats = 0;
         for slot in paint.viewports.iter().filter(|slot| slot.view_id < crate::timeline_2d_panel::PICKER_THUMBNAIL) {
-            if thumbnails::slot(slot.view_id) || slot.view_id == crate::surface_preview::VIEW_ID { continue; }
+            if thumbnails::slot(slot.view_id) || crate::surface_preview::slot(slot.view_id) { continue; }
             if slot.view_id == crate::external_project_ui::VIEW_ID {
                 if let Some((_, view)) = &self.external_frame
                     && let Some((_, blitter)) = self.blitters.iter().find(|(id, _)| *id == slot.view_id)

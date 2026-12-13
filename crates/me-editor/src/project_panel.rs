@@ -566,7 +566,9 @@ fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEnt
     );
     let (glyph, color) = asset_icon(e, false);
     let inset = if state.project_sprite_sources.contains_key(&e.path) { 20.0 } else { 0.0 };
-    let preview = thumbnails::attach(tree, thumb, i, e, z, inset);
+    let preview = thumbnails::attach(tree, thumb, i, e, z, inset).or_else(|| {
+        crate::surface_preview::attach_grid_tile(tree, thumb, state, i, &e.path, z)
+    });
     let scale = if e.is_dir { 0.74 } else { 0.58 };
     // The preview is opaque, so this placeholder only shows while loading or on failure.
     let ic_node = kit::icon(tree, format!("{id}::ic"), glyph, ((z - inset) * scale).round(), color);
