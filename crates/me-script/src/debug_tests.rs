@@ -149,6 +149,7 @@ fn debug_cross_module_steps_scopes_safe_pages_and_pause_budget() {
     let (transport, wire) = script_debug_channel();
     let beats = Arc::new(AtomicUsize::new(0));
     let count = beats.clone();
+    let observed = beats.clone();
     let hook = ScriptDebugChannelHook::new(transport).with_keep_alive(move |_| { count.fetch_add(1, Ordering::Relaxed); None });
     let mut client = Client::new(wire);
     client.send(breakpoints(MAIN, &[16, 19, 26]));
@@ -230,10 +231,19 @@ fn debug_cross_module_steps_scopes_safe_pages_and_pause_budget() {
         assert!(eval_elapsed >= Duration::from_millis(25));
         assert_eq!(client.evaluate(frame, "data[101]").unwrap().value, "0.25");
         println!("debugger evaluation interrupted after {:.2} ms; the same frame remains readable", eval_elapsed.as_secs_f64() * 1000.0);
+        // A 16 ms timeout can take two timer ticks on Windows. Check actual
+        // progress during this pause instead of assuming a fixed scheduling rate.
+        let start_count = observed.load(Ordering::Relaxed);
+        let deadline = Instant::now() + Duration::from_secs(2);
         thread::sleep(Duration::from_millis(250));
+        while observed.load(Ordering::Relaxed) - start_count < 10 && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(5));
+        }
+        let during_pause = observed.load(Ordering::Relaxed) - start_count;
         assert!(stopped.hit_at.elapsed() >= Duration::from_millis(250));
         client.breakpoints(MAIN, &[]);
         client.resume(DebugResumeAction::Continue);
+        assert!(during_pause >= 10, "only {during_pause} keep-alives during the final pause");
     });
     let (mut app, entity) = play(DRIVER, hook, Some(Rc::new(Mapped)));
     script_update_system(&mut app.world);
