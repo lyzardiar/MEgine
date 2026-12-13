@@ -745,25 +745,142 @@ fn audio_clip_picker_project_refresh_import_bind_preview_and_duplicate_identity(
 #[test]
 fn audio_clip_picker_narrow_mixer_add_snapshot_is_keyboard_reachable() {
     use crate::keyboard::EditorKeyInput;
+    use me_project::audio_mixer::{MixerGroupId, MixerGroupOverride, MixerSnapshotDef, MixerSnapshotId, PROJECT_AUDIO_MIXER_REL_PATH};
     use me_ui::UiTree;
     use winit::keyboard::KeyCode;
 
-    let (_, mut state, mut app, _) = setup();
-    state.focus_panel = FocusPanel::AudioMixer;
-    action("MixerSnapshotPick", &mut state, &mut app);
-    let mut tree = UiTree::new();
-    let root = crate::audio_mixer_panel::build(&mut tree, &app, &state, 200.0, 650.0);
-    tree.set_root(root);
-    tree.compute_layout(200.0, 650.0);
-    let key = |code, shift, state: &mut EditorState, app: &mut App| {
-        assert!(crate::audio_mixer_input::key(EditorKeyInput {
+    fn layout(state: &EditorState, app: &App) {
+        state.mixer.focus_order.borrow_mut().clear();
+        let mut tree = UiTree::new();
+        let root = crate::audio_mixer_panel::build(&mut tree, app, state, 200.0, 650.0);
+        tree.set_root(root);
+        tree.compute_layout(200.0, 650.0);
+    }
+
+    fn key(code: KeyCode, shift: bool, state: &mut EditorState, app: &mut App) -> bool {
+        layout(state, app);
+        crate::audio_mixer_input::key(EditorKeyInput {
             code: Some(code), pressed: true, repeat: false, text: None,
-        }, false, shift, state, app));
+        }, false, shift, state, app)
+    }
+
+    fn activate(id: &str, code: KeyCode, state: &mut EditorState, app: &mut App) {
+        layout(state, app);
+        let count = state.mixer.focus_order.borrow().len();
+        for _ in 0..count {
+            if state.mixer.focus.as_deref() == Some(id) { break; }
+            assert!(key(KeyCode::Tab, false, state, app));
+        }
+        assert_eq!(state.mixer.focus.as_deref(), Some(id));
+        assert!(key(code, false, state, app));
+    }
+
+    let (project, mut state, mut app, _) = setup();
+    let clip = project.0.join("assets/mixer-draft.wav");
+    wav(&clip, 512);
+    state.focus_panel = FocusPanel::Project;
+    click_asset(&mut state, clip.clone(), false, false, &mut app, None);
+    action("AudioImportForceMonoToggle", &mut state, &mut app);
+    assert!(state.audio.draft.as_ref().unwrap().dirty());
+    let sidecar = me_asset::AssetMeta::sidecar_path(&clip);
+    let saved_import = fs::read(&sidecar).unwrap();
+
+    let group = MixerGroupId::MUSIC;
+    let first = MixerSnapshotId::new_v4().unwrap();
+    let second = MixerSnapshotId::new_v4().unwrap();
+    state.mixer.edit(|asset| {
+        for (id, name, volume) in [(first, "First", 0.25), (second, "Second", 0.75)] {
+            asset.snapshots.push(MixerSnapshotDef {
+                id, name: name.into(), overrides: [(group, MixerGroupOverride { volume, muted: None })].into(),
+            });
+        }
+    }).unwrap();
+    state.mixer.save(&project.0).unwrap();
+    state.mixer.sync(&mut app).unwrap();
+    let mixer_path = project.0.join(PROJECT_AUDIO_MIXER_REL_PATH);
+    let saved_mixer = fs::read(&mixer_path).unwrap();
+    let mixer_history = state.mixer.history_depths();
+    let scene_history = history(&app);
+    action("Win_AudioMixer", &mut state, &mut app);
+    let select = |id: MixerSnapshotId, state: &mut EditorState, app: &mut App| {
+        activate("MixerSnapshotPick", KeyCode::Space, state, app);
+        activate(&format!("MixerSelectSnap_{}", id.0), KeyCode::Enter, state, app);
+        assert_eq!(state.mixer.selected, id);
     };
-    key(KeyCode::Tab, true, &mut state, &mut app);
+    let preview = |id: MixerSnapshotId, state: &mut EditorState, app: &mut App| {
+        activate("MixerSnapshotPick", KeyCode::Space, state, app);
+        activate(&format!("Btn_MixerPreviewSnap_{}", id.0), KeyCode::Space, state, app);
+        assert_eq!(audio(app).active_mixer_snapshot().0, id);
+        assert!(audio(app).is_snapshot_transitioning());
+    };
+
+    select(first, &mut state, &mut app);
+    assert_eq!(audio(&app).mixer_group_target_volume(group), Some(0.25));
+    assert!(key(KeyCode::Escape, false, &mut state, &mut app));
+    activate(&format!("MixerStripSelect_{}", group.0), KeyCode::Enter, &mut state, &mut app);
+    activate("MixerAuditionPlayBtn", KeyCode::Enter, &mut state, &mut app);
+    let audition_voice = audio(&app).preview_slot().unwrap();
+    preview(second, &mut state, &mut app);
+    assert_eq!(state.mixer.selected, first);
+    assert_eq!(audio(&app).mixer_group_target_volume(group), Some(0.75));
+    assert!(key(KeyCode::Escape, false, &mut state, &mut app));
+    assert_eq!(state.mixer.focus.as_deref(), Some("MixerSnapshotPick"));
+    assert_eq!(audio(&app).active_mixer_snapshot().0, first);
+    assert_eq!(audio(&app).mixer_group_target_volume(group), Some(0.25));
+    assert!(!audio(&app).is_snapshot_transitioning());
+    assert_eq!(audio(&app).preview_slot(), Some(audition_voice));
+
+    preview(second, &mut state, &mut app);
+    select(second, &mut state, &mut app);
+    assert_eq!(audio(&app).mixer_group_target_volume(group), Some(0.75));
+    assert!(!audio(&app).is_snapshot_transitioning());
+    assert!(key(KeyCode::Escape, false, &mut state, &mut app));
+    assert_eq!(state.mixer.history_depths(), mixer_history);
+
+    preview(first, &mut state, &mut app);
+    app.world.get_non_send_mut::<AudioEngine>().unwrap().advance_mock(0.5);
+    assert!(!audio(&app).is_snapshot_transitioning());
+    let fader = format!("MixerFader_{}", group.0);
+    activate(&fader, KeyCode::ArrowRight, &mut state, &mut app);
+    let edited = state.mixer.selected_snapshot().overrides[&group].volume;
+    assert!(edited > 0.75);
+    activate(&format!("MixerGainEdit_{}", group.0), KeyCode::Enter, &mut state, &mut app);
+    assert!(state.mixer.draft.is_some());
+    assert!(key(KeyCode::Escape, false, &mut state, &mut app));
+    assert!(state.mixer.draft.is_none());
+    assert_eq!(audio(&app).active_mixer_snapshot().0, first);
+    activate("MixerCancelSnapshotPreview", KeyCode::Space, &mut state, &mut app);
+    assert_eq!(state.mixer.focus.as_deref(), Some("MixerSnapshotPick"));
+    assert_eq!(audio(&app).active_mixer_snapshot().0, second);
+    assert_eq!(audio(&app).mixer_group_target_volume(group), Some(edited));
+    assert_eq!(audio(&app).preview_slot(), Some(audition_voice));
+    assert_eq!(state.mixer.history_depths(), [mixer_history[0] + 1, 0]);
+    assert_eq!(fs::read(&mixer_path).unwrap(), saved_mixer);
+    assert!(state.audio.draft.as_ref().unwrap().dirty());
+    assert_eq!(fs::read(sidecar).unwrap(), saved_import);
+    assert_eq!(history(&app), scene_history);
+
+    activate("MixerAuditionStopBtn", KeyCode::Enter, &mut state, &mut app);
+    assert!(audio(&app).preview_slot().is_none());
+    state.is_playing = true;
+    crate::audio_mixer_input::mode_changed(&mut state, true);
+    preview(first, &mut state, &mut app);
+    layout(&state, &app);
+    assert!(!state.mixer.focus_order.borrow().iter().any(|id| {
+        matches!(id.as_str(), "MixerCancelSnapshotPreview" | "Btn_MixerAddSnapshot")
+    }));
+    assert!(!key(KeyCode::Escape, false, &mut state, &mut app));
+    assert_eq!(audio(&app).active_mixer_snapshot().0, first);
+    state.is_playing = false;
+    crate::audio_mixer_input::mode_changed(&mut state, false);
+    assert!(!crate::audio_mixer_input::snapshot_preview_active(&state, &app));
+    state.mixer.sync(&mut app).unwrap();
+
+    activate("MixerSnapshotPick", KeyCode::Space, &mut state, &mut app);
+    assert!(key(KeyCode::Tab, true, &mut state, &mut app));
     assert_eq!(state.mixer.focus.as_deref(), Some("Btn_MixerAddSnapshot"));
     let before = state.mixer.asset.snapshots.len();
-    key(KeyCode::NumpadEnter, false, &mut state, &mut app);
+    assert!(key(KeyCode::NumpadEnter, false, &mut state, &mut app));
     assert_eq!(state.mixer.asset.snapshots.len(), before + 1);
 }
 

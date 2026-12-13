@@ -49,6 +49,7 @@ pub(crate) struct MixerEditor {
     pub solo: BTreeSet<MixerGroupId>,
     pub duration: usize,
     pub curve: usize,
+    pub(super) snapshot_preview: Option<MixerSnapshotId>,
     pub audition: usize,
     pub(super) audition_voice: Option<VoiceId>,
     pub menu: Option<String>,
@@ -73,7 +74,8 @@ impl MixerEditor {
         let (asset, _) = source.for_runtime();
         Self {
             saved: asset.clone(), selected: asset.default_snapshot, asset, revision, legacy, lock, history: Default::default(), drag: None,
-            group: MixerGroupId::MASTER, solo: Default::default(), duration: 2, curve: 0, audition: 0, audition_voice: None, menu: None,
+            group: MixerGroupId::MASTER, solo: Default::default(), duration: 2, curve: 0, snapshot_preview: None,
+            audition: 0, audition_voice: None, menu: None,
             draft: None, reload_confirm: false, notice: None, leave: None, focus: None, reveal_focus: false, focus_order: Default::default(), reverb_input: Default::default(),
             low_pass_input: Default::default(), compressor_input: Default::default(), echo_input: Default::default(),
         }
@@ -345,7 +347,7 @@ impl MixerEditor {
     pub fn sync(&self, app: &mut App) -> Result<(), String> {
         if let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>() {
             audio.apply_mixer_asset(self.asset.clone()).map_err(|err| err.to_string())?;
-            audio.transition_to_snapshot(&self.selected_snapshot().name, 0.0, MixerCurve::LinearAmplitude).map_err(|err| err.to_string())?;
+            audio.transition_to_snapshot(&self.selected_snapshot().id.0.to_string(), 0.0, MixerCurve::LinearAmplitude).map_err(|err| err.to_string())?;
             self.sync_solo(&mut audio);
         }
         Ok(())

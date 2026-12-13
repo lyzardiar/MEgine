@@ -79,6 +79,7 @@ pub(super) fn pointer_target(tree: &me_ui::UiTree, state: &mut EditorState, [x, 
 pub(super) fn mode_changed(state: &mut EditorState, playing: bool) {
     let mix = &mut state.mixer;
     mix.reload_confirm = false;
+    mix.snapshot_preview = None;
     mix.clear_insert_drafts();
     if mix.focus.as_deref().is_some_and(|id| id.starts_with("MixerReverb")
         || id.starts_with("MixerCompressor") && (!mix.writable() || playing && matches!(id, compressor::ADD | compressor::REMOVE))
@@ -88,11 +89,32 @@ pub(super) fn mode_changed(state: &mut EditorState, playing: bool) {
     }
 }
 
+pub(crate) fn snapshot_preview_active(state: &EditorState, app: &App) -> bool {
+    let Some(preview) = state.mixer.snapshot_preview.filter(|_| !state.is_playing) else { return false; };
+    app.world.get_non_send::<AudioEngine>().is_some_and(|audio| {
+        audio.active_mixer_snapshot().0 == preview
+            && (preview != state.mixer.selected_snapshot().id || audio.is_snapshot_transitioning())
+    })
+}
+
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if crate::inspector_audio_routing::command(name, state, app) { return true; }
     match name {
         "Win_AudioMixer" | "OpenMixerPanelBtn" => { echo::finish_drag(&mut state.mixer, app, state.is_playing, true); state.mixer.clear_insert_drafts(); actions::open(state); return true; }
         "SettingsCat_AudioMixer" => { echo::finish_drag(&mut state.mixer, app, state.is_playing, true); state.mixer.clear_insert_drafts(); state.settings_category = SettingsCategory::AudioMixer; state.focus_panel = FocusPanel::AudioMixer; return true; }
+        "MixerCancelSnapshotPreview" => {
+            if snapshot_preview_active(state, app) {
+                state.focus_panel = FocusPanel::AudioMixer;
+                let mix = &mut state.mixer;
+                mix.notice = mix.sync(app).err();
+                if mix.notice.is_none() {
+                    mix.snapshot_preview = None;
+                    if matches!(mix.menu.as_deref(), Some("snapshots" | "snapshot_tools")) { mix.menu = None; }
+                    mix.focus_control("MixerSnapshotPick");
+                }
+            }
+            return true;
+        }
         _ => {}
     }
     if !is_control(name) { return false; }
@@ -121,11 +143,13 @@ fn apply(name: &str, state: &mut EditorState, app: &mut App) -> Result<(), Strin
     let playing = state.is_playing;
     let mix = &mut state.mixer;
     if let Some(id) = name.strip_prefix("Btn_MixerPreviewSnap_").and_then(snapshot_id) {
-        if let Some(snap) = mix.asset.snapshots.iter().find(|snap| snap.id == id) {
+        if let Some(snapshot) = mix.asset.snapshots.iter().find(|snap| snap.id == id) {
             if let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>() {
                 if !playing { audio.apply_mixer_asset(mix.asset.clone()).map_err(|error| error.to_string())?; }
                 let curve = [MixerCurve::LinearAmplitude, MixerCurve::SmoothStep, MixerCurve::EqualPower][mix.curve];
-                audio.transition_to_snapshot(&snap.name, DURATIONS[mix.duration], curve).map_err(|error| error.to_string())?;
+                let key = if playing { snapshot.name.clone() } else { id.0.to_string() };
+                audio.transition_to_snapshot(&key, DURATIONS[mix.duration], curve).map_err(|error| error.to_string())?;
+                if !playing { mix.snapshot_preview = Some(id); }
             }
             if mix.menu.as_deref() == Some("snapshots") {
                 mix.menu = None;
@@ -136,7 +160,7 @@ fn apply(name: &str, state: &mut EditorState, app: &mut App) -> Result<(), Strin
         return Ok(());
     }
     if let Some(id) = name.strip_prefix("MixerSelectSnap_").and_then(snapshot_id) {
-        if let Some(snap) = mix.asset.snapshots.iter().find(|snap| snap.id == id) {
+        if mix.asset.snapshots.iter().any(|snap| snap.id == id) {
             mix.selected = id;
             let from_picker = mix.menu.as_deref() == Some("snapshots");
             mix.menu = if from_picker && !playing { Some("snapshot_tools".into()) } else { None };
@@ -144,9 +168,9 @@ fn apply(name: &str, state: &mut EditorState, app: &mut App) -> Result<(), Strin
                 mix.focus = Some("MixerSnapshotPick".into());
                 mix.reveal_focus = true;
             }
-            if !playing && let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>() {
-                audio.apply_mixer_asset(mix.asset.clone()).map_err(|error| error.to_string())?;
-                audio.transition_to_snapshot(&snap.name, 0.0, MixerCurve::LinearAmplitude).map_err(|error| error.to_string())?;
+            if !playing {
+                mix.sync(app)?;
+                mix.snapshot_preview = None;
             }
         }
         return Ok(());
@@ -407,6 +431,10 @@ pub(super) fn key_with_clipboard(input: EditorKeyInput<'_>, ctrl: bool, shift: b
                 _ => state.mixer.focus.take(),
             };
             state.mixer.reveal_focus = true;
+            true
+        }
+        Some(KeyCode::Escape) if state.audio.deferred.is_none() && snapshot_preview_active(state, app) => {
+            if !input.repeat { command("MixerCancelSnapshotPreview", state, app); }
             true
         }
         Some(KeyCode::Tab | KeyCode::ArrowDown | KeyCode::ArrowUp) => {

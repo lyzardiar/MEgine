@@ -113,7 +113,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, width: f3
         let right = ui::column(tree, "MixerChannelStrips", width - 218.0, 0.0);
         tree.add_child(columns, left);
         tree.add_child(columns, right);
-        snapshots(tree, state, left, 210.0, editable, true);
+        snapshots(tree, app, state, left, 210.0, editable, true);
         for (depth, group) in mix.ordered_groups() { group_row(tree, state, left, 210.0, depth, group, editable); }
         let count = ((width - 218.0 + 4.0) / 82.0).floor().max(1.0) as usize;
         let groups = mix.ordered_groups();
@@ -128,7 +128,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, width: f3
         }
         (right, width - 218.0)
     } else {
-        snapshots(tree, state, body, width, editable, false);
+        snapshots(tree, app, state, body, width, editable, false);
         for (depth, group) in mix.ordered_groups() {
             strip(tree, app, state, body, group, (width, depth), false);
             if group.id == mix.group && width >= 284.0 { route_menu(tree, state, body, width, group, editable); }
@@ -209,7 +209,7 @@ fn runtime_feedback(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, au
     }
 }
 
-fn snapshots(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, width: f32, editable: bool, wide: bool) {
+fn snapshots(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, width: f32, editable: bool, wide: bool) {
     let mix = &state.mixer;
     let snapshot = mix.selected_snapshot();
     let line = row(tree, parent, "MixerSnapshotBar", 4.0);
@@ -219,6 +219,9 @@ fn snapshots(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, width: f3
     let time = row(tree, parent, "MixerTransition", 4.0);
     button(tree, state, time, "MixerDuration", &format!("{} s ▾", DURATIONS[mix.duration]), 84.0_f32.min(width * 0.46), pk::TEXT, true);
     button(tree, state, time, "MixerCurve", CURVES[mix.curve], width - 4.0 - 84.0_f32.min(width * 0.46), pk::TEXT, true);
+    if crate::audio_mixer_input::snapshot_preview_active(state, app) {
+        button(tree, state, parent, "MixerCancelSnapshotPreview", "Cancel Snapshot Preview", width, pk::TEXT, true);
+    }
     if wide || mix.menu.as_deref() == Some("snapshots") {
         let mut snaps: Vec<_> = mix.asset.snapshots.iter().collect();
         snaps.sort_by_key(|item| item.id != MixerSnapshotId::DEFAULT);
