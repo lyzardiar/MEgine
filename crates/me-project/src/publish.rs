@@ -18,19 +18,26 @@ pub fn unique_id() -> Result<String> {
 pub struct StagingDir {
     path: PathBuf,
     published: bool,
+    #[cfg(windows)]
+    owner: DirectoryFileId,
 }
 
 impl StagingDir {
     pub fn new(parent: &Path) -> Result<Self> {
         let path = parent.join(format!(".mengine-stage-{}", unique_id()?));
         fs::create_dir(&path).map_err(|err| ProjectError::at("StagingFailed", &path, err))?;
-        Ok(Self { path, published: false })
+        Ok(Self {
+            #[cfg(windows)]
+            owner: directory_file_id(&path).map_err(|err| ProjectError::at("StagingFailed", &path, err))?,
+            path,
+            published: false,
+        })
     }
 
     pub fn path(&self) -> &Path { &self.path }
 
     pub fn publish(mut self, target: &Path) -> Result<()> {
-        rename_exclusive(&self.path, target).map_err(|err| {
+        self.rename_to(target).map_err(|err| {
             let code = if err.kind() == io::ErrorKind::AlreadyExists || fs::symlink_metadata(target).is_ok() {
                 "DestinationExists"
             } else {
@@ -41,11 +48,42 @@ impl StagingDir {
         self.published = true;
         Ok(())
     }
+
+    #[cfg(not(windows))]
+    fn rename_to(&self, target: &Path) -> io::Result<()> { rename_exclusive(&self.path, target) }
+
+    // A newly written script or binary can still be open briefly on Windows.
+    // Retry just the rename. Re-running a template could change its GUIDs or
+    // clobber a project created by another process during the wait.
+    #[cfg(windows)]
+    fn rename_to(&self, target: &Path) -> io::Result<()> {
+        use std::time::{Duration, Instant};
+        let deadline = Instant::now() + Duration::from_secs(3);
+        let mut delay = Duration::from_millis(20);
+        loop {
+            if directory_file_id(&self.path)? != self.owner {
+                return Err(io::Error::other("Staging directory replaced before publication"));
+            }
+            match rename_exclusive(&self.path, target) {
+                Err(err) if transient_handle_error(&err) => {
+                    let left = deadline.saturating_duration_since(Instant::now());
+                    if left.is_zero() || !fs::symlink_metadata(target).is_err_and(|e| e.kind() == io::ErrorKind::NotFound) {
+                        return Err(err);
+                    }
+                    std::thread::sleep(delay.min(left));
+                    delay = (delay * 2).min(Duration::from_millis(240));
+                }
+                result => return result,
+            }
+        }
+    }
 }
 
 impl Drop for StagingDir {
     fn drop(&mut self) {
         if !self.published {
+            #[cfg(windows)]
+            if directory_file_id(&self.path).ok() != Some(self.owner) { return; }
             let _ = fs::remove_dir_all(&self.path);
         }
     }
@@ -87,15 +125,20 @@ pub fn atomic_bytes_checked(path: &Path, scratch: &Path, bytes: &[u8], replace: 
 }
 
 #[cfg(windows)]
+fn transient_handle_error(err: &io::Error) -> bool {
+    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
+    err.raw_os_error().is_some_and(|code| matches!(code as u32, ERROR_ACCESS_DENIED | ERROR_LOCK_VIOLATION | ERROR_SHARING_VIOLATION))
+}
+
+#[cfg(windows)]
 fn replace_file(source: &Path, target: &Path, mut check: impl FnMut() -> Result<()>) -> Result<()> {
     use std::{thread, time::Duration};
-    use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
 
     // A short-lived Windows file handle can temporarily block replacement.
     for _ in 0..5 {
         check()?;
         match fs::rename(source, target) {
-            Err(err) if err.raw_os_error().is_some_and(|code| matches!(code as u32, ERROR_ACCESS_DENIED | ERROR_LOCK_VIOLATION | ERROR_SHARING_VIOLATION)) => {
+            Err(err) if transient_handle_error(&err) => {
                 thread::sleep(Duration::from_millis(20));
             }
             result => return result.map_err(|err| ProjectError::at("WriteFailed", target, err)),
@@ -156,6 +199,48 @@ pub fn rename_exclusive(_source: &Path, _target: &Path) -> io::Result<()> {
 mod tests {
     use super::*;
     use std::os::windows::ffi::OsStrExt;
+
+    fn workspace() -> StagingDir {
+        let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/project-publish");
+        fs::create_dir_all(&parent).unwrap();
+        StagingDir::new(&parent).unwrap()
+    }
+
+    #[test]
+    fn stage_waits_for_a_windows_handle_without_recreating_the_project() {
+        let temp = workspace();
+        let target = temp.path().join("Pixel 2D");
+        let stage = StagingDir::new(temp.path()).unwrap();
+        let owner = directory_file_id(stage.path()).unwrap();
+        fs::write(stage.path().join("scene.meta"), b"author-guid").unwrap();
+        let lock = pin_plain_directory(stage.path()).unwrap();
+        assert!(rename_exclusive(stage.path(), &target).is_err());
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(350));
+            drop(lock);
+        });
+        stage.publish(&target).unwrap();
+        release.join().unwrap();
+        assert_eq!(directory_file_id(&target).unwrap(), owner);
+        assert_eq!(fs::read(target.join("scene.meta")).unwrap(), b"author-guid");
+    }
+
+    #[test]
+    fn stage_rejects_an_existing_destination_and_leaves_replaced_scratch_untouched() {
+        let temp = workspace();
+        let target = temp.path().join("Other");
+        let stage = StagingDir::new(temp.path()).unwrap();
+        let original = stage.path().to_owned();
+        fs::rename(&original, temp.path().join("displaced")).unwrap();
+        fs::create_dir(&original).unwrap();
+        fs::write(original.join("sentinel"), b"other project").unwrap();
+        assert_eq!(stage.publish(&target).unwrap_err().code, "PublishFailed");
+        assert!(!target.exists());
+        assert_eq!(fs::read(original.join("sentinel")).unwrap(), b"other project");
+        let next = StagingDir::new(temp.path()).unwrap();
+        assert_eq!(next.publish(&original).unwrap_err().code, "DestinationExists");
+        assert_eq!(fs::read(original.join("sentinel")).unwrap(), b"other project");
+    }
 
     #[test]
     fn atomic_ron_publishes_long_paths_without_overwriting() {

@@ -76,11 +76,11 @@ fn verify_legacy(review: &mut Review<'_>, store: Store) -> Result<()> {
     review.click(&mut state, "NewProjEnginePickBtn")?;
     review.click(&mut state, "NewProjEngineChoice_0")?;
     review.capture(&state, "h2-create-2d")?;
-    review.create_project(&mut state, "NewProjCreateOnlyBtn", &canvas)?;
+    review.create_project(&mut state, "NewProjCreateOnlyBtn")?;
     wait(&mut state, |state| state.snapshot.recent.iter().any(|row| row.entry.name == "互动 UI 工程"), "Canvas project creation")?;
     check(Project::open(&canvas)?.manifest.template == Some(ProjectTemplate::Canvas2D), "Canvas template mismatch")?;
     review.new_project(&mut state, &projects, "基础 3D 工程", true)?;
-    review.create_project(&mut state, "NewProjCreateOpenBtn", &world)?;
+    review.create_project(&mut state, "NewProjCreateOpenBtn")?;
     wait(&mut state, |state| state.snapshot.recent.iter().any(|row| row.entry.root == world && row.entry.last_opened_at.is_some()), "Basic 3D Editor Ready")?;
     check(Project::open(&world)?.manifest.template == Some(ProjectTemplate::Basic3D), "Basic 3D template mismatch")?;
     review.new_project(&mut state, &projects, "基础 3D 工程", true)?;
@@ -92,7 +92,7 @@ fn verify_legacy(review: &mut Review<'_>, store: Store) -> Result<()> {
     let external = projects.join("外部 已有工程");
     let install = state.snapshot.engines(Role::Cli)[0].root.clone();
     let outside = Store::new(root.join("Other Hub State"));
-    publish_fixture(&external, || crate::install::scaffold(&outside, &external, "外部 已有工程", ProjectTemplate::Basic3D, &install))?;
+    crate::install::scaffold(&outside, &external, "外部 已有工程", ProjectTemplate::Basic3D, &install)?;
     review.click(&mut state, "Nav_ScanDirs")?;
     review.click(&mut state, "HubAddScanDir")?;
     review.fill(&mut state, "HubPathInput", &projects.display().to_string())?;
@@ -153,7 +153,7 @@ fn verify_legacy(review: &mut Review<'_>, store: Store) -> Result<()> {
     fs::create_dir(&auto_open).map_err(error)?;
     let partial = auto_open.join("启动失败 工程");
     review.new_project(&mut state, &auto_open, "启动失败 工程", true)?;
-    review.create_project(&mut state, "NewProjCreateOpenBtn", &partial)?;
+    review.create_project(&mut state, "NewProjCreateOpenBtn")?;
     wait(&mut state, |state| state.modal.is_none() && state.selected.as_ref() == Some(&partial)
         && state.diagnostics.get(&partial).is_some_and(|failure| failure.error.code == "EngineUnavailable")
         && state.snapshot.recent.iter().any(|row| row.entry.root == partial), "created project retained after failed auto-open")?;
@@ -246,12 +246,10 @@ impl Review<'_> {
         check(matches!(&state.modal, Some(Modal::New(draft)) if draft.folder == name), "project folder did not follow name")
     }
 
-    fn create_project(&self, state: &mut State, button: &str, target: &Path) -> Result<()> {
-        publish_fixture(target, || {
-            self.click(state, button)?;
-            wait(state, |s| s.modal.is_none() || s.modal_error.is_some(), "project creation")?;
-            state.modal_error.clone().map_or(Ok(()), Err)
-        })
+    fn create_project(&self, state: &mut State, button: &str) -> Result<()> {
+        self.click(state, button)?;
+        wait(state, |s| s.modal.is_none() || s.modal_error.is_some(), "project creation")?;
+        state.modal_error.clone().map_or(Ok(()), Err)
     }
 
     fn capture(&mut self, state: &State, name: &str) -> Result<()> {
@@ -291,20 +289,6 @@ fn check(value: bool, label: &str) -> Result<()> {
 fn verify_error(message: impl Into<String>) -> ProjectError { ProjectError::new("UiVerificationFailed", message) }
 
 fn io<T>(path: &Path, result: std::io::Result<T>) -> Result<T> { result.map_err(|err| ProjectError::at("UiVerificationFailed", path, err)) }
-
-fn publish_fixture<T>(target: &Path, mut publish: impl FnMut() -> Result<T>) -> Result<T> {
-    let mut retries = 2;
-    loop {
-        match publish() {
-            Err(err) if cfg!(windows) && retries > 0 && err.code == "PublishFailed" && err.message.contains("os error 5") && !target.exists() => {
-                eprintln!("Retrying fixture publication after Windows access denied: {}", target.display());
-                retries -= 1;
-                thread::sleep(Duration::from_millis(150));
-            }
-            result => return result,
-        }
-    }
-}
 
 struct FixtureExecutable(PathBuf);
 
