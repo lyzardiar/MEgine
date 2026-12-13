@@ -89,6 +89,21 @@ fn narrow_slots_hit_their_own_centers_and_keep_repair_actions() {
 }
 
 #[test]
+fn hovered_scrollbar_reference_tooltip_leaves_neighboring_buttons_clickable() {
+    let mut inspector = Inspector::new();
+    inspector.state.hovered = HANDLE.into();
+    let mut tree = inspector.form(200.0);
+    let root = tree.root().unwrap();
+    assert!(crate::inspector_canvas_controls::attach_tooltip(&mut tree, root, &inspector.app, &inspector.state, [200.0, 640.0]));
+    tree.compute_layout(200.0, 640.0);
+
+    assert!(label(&tree, "CanvasControls::Tooltip").ends_with("#41"));
+    for id in ["Btn_ScrollbarHandlePing", "Btn_ScrollbarHandleClear"] {
+        assert_eq!(hit(&tree, id), id);
+    }
+}
+
+#[test]
 fn frame_readouts_and_play_read_only_use_the_same_form() {
     let mut inspector = Inspector::new();
     let waiting = inspector.form(200.0);

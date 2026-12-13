@@ -181,7 +181,7 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
         (x, if anchor.y + anchor.height + height + 4.0 < h { anchor.y + anchor.height + 3.0 } else { (anchor.y - height - 3.0).max(0.0) })
     };
     let node = kit::text(tree, "CanvasControls::Tooltip", &tip, 11.0, pk::HI, FontKind::Sans, Some(width));
-    tree.set_style(node, UiStyle { absolute_pos: Some([x, y]), popup: true, hit_test_transparent: inspector_tip, height: Some(height), ellipsis: !wrap, padding: 5.0, fill_color: pk::INPUT,
+    tree.set_style(node, UiStyle { absolute_pos: Some([x, y]), popup: true, hit_test_transparent: true, height: Some(height), ellipsis: !wrap, padding: 5.0, fill_color: pk::INPUT,
         border_color: pk::INPUT_BORDER, border_width: 1.0, corner_radius: 4.0, ..tree.get(node).unwrap().style });
     tree.add_child(root, node);
     true
