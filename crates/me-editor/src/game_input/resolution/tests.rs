@@ -154,24 +154,44 @@ fn game_fixed_resolution_captured_mouse_position_and_delta_use_output_pixels() {
         width: 320.0,
         height: 180.0,
     };
+    let left = me_platform::MouseButton::Left;
+    // Multiple native moves may still be queued when the first click acquires Game.
+    for hover in [[45.0, 75.0], [60.0, 90.0]] {
+        assert!(!state.queue_game_pointer(Some(slot), true, hover, PointerAction::Move));
+    }
     assert!(state.queue_game_pointer(
         Some(slot),
         true,
         [200.0, 160.0],
-        PointerAction::Press(me_platform::MouseButton::Left)
+        PointerAction::Press(left)
     ));
     state.flush_game_pointer(&mut app);
     assert_eq!(
         state.game_input.platform.cursor_position.to_array(),
         [320.0, 180.0]
     );
-    let prior = state.game_input.platform.cursor_delta;
+    assert_eq!(state.game_input.platform.cursor_delta.to_array(), [0.0, 0.0]);
+    assert!(state.game_input.platform.is_mouse_down(left));
     assert!(state.queue_game_pointer(Some(slot), true, [205.0, 164.0], PointerAction::Move));
     state.flush_game_pointer(&mut app);
     assert_eq!(
-        (state.game_input.platform.cursor_delta - prior).to_array(),
+        state.game_input.platform.cursor_delta.to_array(),
         [10.0, 8.0]
     );
+    state.game_window_focus(&mut app, false);
+    assert!(!state.game_capture_owned());
+    assert!(!state.game_input.platform.is_mouse_down(left));
+    state.game_window_focus(&mut app, true);
+    assert!(state.queue_game_pointer(Some(slot), true, [80.0, 100.0], PointerAction::Press(left)));
+    state.flush_game_pointer(&mut app);
+    assert_eq!(state.game_input.platform.cursor_position.to_array(), [80.0, 60.0]);
+    assert_eq!(state.game_input.platform.cursor_delta.to_array(), [0.0, 0.0]);
+    assert!(state.game_input.platform.is_mouse_just_pressed(left));
+    assert!(state.queue_game_pointer(Some(slot), true, [83.0, 106.0], PointerAction::Move));
+    assert!(state.queue_game_pointer(Some(slot), true, [83.0, 106.0], PointerAction::Release(left)));
+    state.flush_game_pointer(&mut app);
+    assert_eq!(state.game_input.platform.cursor_delta.to_array(), [6.0, 12.0]);
+    assert!(state.game_input.platform.is_mouse_just_released(left));
     run("Aspect_Free", &mut state, &mut app);
     assert!(!state.game_capture_owned());
 }

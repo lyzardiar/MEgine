@@ -138,11 +138,20 @@ pub(crate) fn game_stats_hit(tree: &UiTree, cursor: [f32; 2]) -> bool {
     hover_name(tree, cursor[0], cursor[1]) == "GameStatsOverlay"
 }
 
+#[derive(Default, PartialEq)]
+enum MousePositionState {
+    #[default]
+    Unset,
+    AwaitingCapturePress,
+    Tracking,
+}
+
 #[derive(Default)]
 pub(crate) struct GameInput {
     pub captured: bool,
     pub(crate) actions: crate::game_actions::GameActions,
     pub platform: InputState,
+    mouse_position: MousePositionState,
     pub pointer: Vec<(PointerAction, Option<[f32; 2]>, UiRect)>,
     touches: CanvasTouchInput<DeviceId>,
     touch_window: Option<u64>,
@@ -214,18 +223,26 @@ impl EditorState {
                     self.game_input.actions.event(&mut app.world, event, true, |_, _| Default::default());
                     continue;
                 }
+                if action == PointerAction::Press(MouseButton::Left)
+                    && self.game_input.mouse_position == MousePositionState::AwaitingCapturePress
+                {
+                    self.game_input.mouse_position = MousePositionState::Unset;
+                }
                 let Some(event) = self.route_game_action_pointer(app, slot, position, action) else { continue };
                 observe(&app.world, &event);
                 if !self.game_captured() { continue; }
                 let input = &mut self.game_input;
-                if let Some(position) = position {
+                if let Some(position) = position && input.mouse_position != MousePositionState::AwaitingCapturePress {
                     let cursor = if resolution::fixed(&app.world).is_some() {
                         physical_game_slot(slot).and_then(|slot| viewport_for_game_slot(&app.world, slot, GamePixelStatus::Disabled)
                             .window_to_target_unbounded(position)).map(Vec2::from_array)
                     } else { Some(Vec2::from_array(position) - Vec2::new(slot.x, slot.y)) };
                     let Some(cursor) = cursor else { continue };
-                    if !event.consumed { input.platform.cursor_delta += cursor - input.platform.cursor_position; }
+                    if input.mouse_position == MousePositionState::Tracking && !event.consumed {
+                        input.platform.cursor_delta += cursor - input.platform.cursor_position;
+                    }
                     input.platform.cursor_position = cursor;
+                    input.mouse_position = MousePositionState::Tracking;
                 }
                 let consumed = event.consumed || event.hit.is_some();
                 match action {
@@ -440,6 +457,7 @@ impl EditorState {
         self.game_input.cancel_touch_contacts();
         self.game_input.canvas_tab_shift = None;
         self.game_input.platform = InputState::default();
+        self.game_input.mouse_position = MousePositionState::Unset;
         self.game_input.clear_pending_text();
         self.game_input.key_presses.clear();
         self.game_input.key_modifiers = None;
@@ -535,6 +553,10 @@ impl EditorState {
     pub(crate) fn queue_game_pointer(&mut self, slot: Option<UiRect>, inside: bool, cursor: [f32; 2], action: PointerAction) -> bool {
         if !self.game_live() || !self.game_input.window_accepts_input() { return false; }
         if inside && action == PointerAction::Press(MouseButton::Left) {
+            if !self.game_capture_owned() {
+                // Hover samples already in the queue precede the click that starts this drag.
+                self.game_input.mouse_position = MousePositionState::AwaitingCapturePress;
+            }
             self.game_input.captured = true;
             self.focus_panel = FocusPanel::Game;
             self.viewport_tab = crate::state::ViewportTab::Game;
