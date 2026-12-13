@@ -1,6 +1,7 @@
 use super::{ActiveModal, Editor, Path, PathBuf, SceneName, SceneRenderer, fs};
 use crate::state::FocusPanel;
 use me_ecs::Entity;
+use me_gpu::wgpu;
 use me_render::{Camera3D, CameraProjection, DirectionalLight, ExtractedScene, MeshRenderer};
 
 fn repository() -> PathBuf {
