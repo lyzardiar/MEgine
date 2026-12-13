@@ -1,6 +1,6 @@
 use super::*;
-use me_ecs::{LocalTransform, SceneRecordId};
-use me_scene::{PrefabInstanceNode, TransactionLog};
+use me_ecs::{HierarchyOrder, LocalTransform, SceneActive, SceneRecordId, WorldTransform};
+use me_scene::{PrefabInstanceNode, SceneName, TransactionLog};
 use me_ui::{UiStyle, WidgetKind};
 
 fn controls(state: &EditorState, app: &App, base: Entity) -> UiTree {
@@ -113,4 +113,52 @@ fn camera_stack_remove_on_linked_prefab_tracks_only_instance_presence_override()
     state.redo(&mut app).unwrap();
     state.redo(&mut app).unwrap();
     assert_eq!(fields(&app), removed_fields);
+}
+
+#[test]
+fn camera_stack_locate_winner_and_overlay_reveals_live_targets_without_editing_stack() {
+    let mut app = crate::build_editor_shell_app(true);
+    let mut state = EditorState::default();
+    let camera = Camera3D { projection: CameraProjection::Orthographic, ..Default::default() };
+    let make_camera = |world: &mut App, id: u64, order: u32, stack: CameraStack2D, name: &str| {
+        world.world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY, SceneActive(true), SceneRecordId(id),
+            SceneName(name.into()), HierarchyOrder(order), camera, stack)).id()
+    };
+    let overlay = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY, SceneActive(true), SceneRecordId(804),
+        SceneName("Overlay Target".into()), HierarchyOrder(3), camera)).id();
+    let base_stack = CameraStack2D { overlays: vec![CameraStackOverlay2D {
+        camera: RuntimeEntityBinding::Entity { entity: overlay, stable_id: 804 }, layer_mask: 8,
+    }], ..Default::default() };
+    let winner = make_camera(&mut app, 801, 1, base_stack.clone(), "Winning Base");
+    let loser_stack = CameraStack2D { enabled: true, base_layer_mask: 15, ..Default::default() };
+    let loser = make_camera(&mut app, 802, 2, loser_stack.clone(), "Losing Base");
+
+    let presentation = me_ui_bridge::CanvasScreenPresentation::build(
+        &mut app.world, &me_render::ExtractedScene::default(), me_render::CameraStackTarget2D {
+            size: [320, 180], max_texture_side: 4096, has_depth: true,
+        },
+    ).expect("screen camera stack presentation");
+    assert!(presentation.plan.diagnostics().iter().any(|row| row.base.entity == loser
+        && matches!(row.issue, me_render::CameraStackIssue2D::BaseConflict(identity) if identity.entity == winner)));
+    app.world.insert_resource(crate::game_input::GameScreenPlan(Some(presentation)));
+    let history = app.world.resource::<TransactionLog>().undo_len();
+
+    state.select_entity(Some(loser), &app);
+    state.hierarchy_search = "winning".into();
+    command(WINNER, &mut state, &mut app);
+    assert_eq!(state.script_ui.reveal_hierarchy.get(), Some(winner));
+    assert!(state.hierarchy_search.is_empty());
+    assert_eq!(app.world.get::<CameraStack2D>(loser), Some(&loser_stack));
+    assert_eq!(app.world.get::<CameraStack2D>(winner), Some(&base_stack));
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), history);
+
+    state.select_entity(Some(winner), &app);
+    state.hierarchy_search = "missing".into();
+    command(&format!("{LOCATE}0"), &mut state, &mut app);
+    assert_eq!(state.script_ui.reveal_hierarchy.get(), Some(overlay));
+    assert!(state.hierarchy_search.is_empty());
+    assert_eq!(app.world.get::<CameraStack2D>(winner), Some(&base_stack));
+    assert_eq!(app.world.get::<CameraStack2D>(loser), Some(&loser_stack));
+    assert!(app.world.get::<Camera3D>(overlay).unwrap().active);
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), history);
 }

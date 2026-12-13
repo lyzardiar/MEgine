@@ -185,3 +185,26 @@ fn camera_inspector_numeric_and_picker_drafts_do_not_follow_selection() {
     assert_eq!(read(&app, b), original);
     assert_eq!(history(&app), count);
 }
+
+#[test]
+fn camera_orthographic_size_clamps_to_supported_range_and_undoes() {
+    let original = Camera3D { projection: CameraProjection::Orthographic, orthographic_size: 3.0, ..Default::default() };
+    let (mut state, mut app, owner) = fixture(original);
+    let count = history(&app);
+
+    command(&mut state, &mut app, "CanvasEdit_CamOrthoSize");
+    state.numeric_draft = "0".into();
+    crate::inspector_2d_actions::commit_field(&mut state, &mut app);
+    assert_eq!(read(&app, owner).orthographic_size, 0.01);
+    assert_eq!(history(&app), count + 1);
+    state.undo(&mut app).unwrap();
+    assert_eq!(read(&app, owner), original);
+
+    command(&mut state, &mut app, "CanvasEdit_CamOrthoSize");
+    state.numeric_draft = "20000".into();
+    crate::inspector_2d_actions::commit_field(&mut state, &mut app);
+    assert_eq!(read(&app, owner).orthographic_size, 10000.0);
+    assert_eq!(history(&app), count + 1);
+    state.undo(&mut app).unwrap();
+    assert_eq!(read(&app, owner), original);
+}

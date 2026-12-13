@@ -4,7 +4,7 @@ use crate::{controls::{EditorInputController, hover_name}, keyboard::EditorKeyIn
 use me_app::App;
 use me_base::Vec3;
 use me_ecs::{Entity, LocalTransform, ParentEntity};
-use me_render::{Camera3D, CameraFollow2D, CameraProjection, GizmoMode, RuntimeEntityBinding};
+use me_render::{Camera3D, CameraFollow2D, CameraFollowBoundsShape, CameraProjection, GizmoMode, RuntimeEntityBinding};
 use me_scene::{SceneActive, SceneName, TransactionLog, scene_record_id};
 use me_ui::{UiRect, UiTree, WidgetKind};
 use winit::{event::{ElementState, MouseButton}, keyboard::{KeyCode, ModifiersState}};
@@ -370,6 +370,87 @@ fn camera_follow_inspector_fits_200_pixels_and_keeps_drafts_local() {
     assert_eq!(ed.count(), count + 2);
     ed.undo();
     assert_eq!(ed.app.world.get::<LocalTransform>(camera).unwrap().translation, [0.0, 0.0, 10.0]);
+}
+
+#[test]
+fn camera_follow_rectangle_bounds_normalize_and_set_view_commit_only_available_framing() {
+    let mut ed = Editor::new();
+    let camera = ed.create();
+    let mut authored = ed.follow(camera);
+    authored.bounds_min = [4.0, 6.0];
+    authored.bounds_max = [-2.0, -8.0];
+    ed.app.world.entity_mut(camera).insert(authored.clone());
+    let count = ed.count();
+
+    assert!(crate::control_actions::handle_unity_command("CamFollow2DNormalizeBoundsBtn", &mut ed.state, &mut ed.app, None));
+    let normalized = ed.follow(camera);
+    assert_eq!(normalized.bounds_min, [-2.0, -8.0]);
+    assert_eq!(normalized.bounds_max, [4.0, 6.0]);
+    assert_eq!(ed.count(), count + 1);
+    ed.state.undo(&mut ed.app).unwrap();
+    assert_eq!(ed.follow(camera), authored);
+
+    let view = crate::inspector_camera_follow_2d::geometry::framing(&ed.app, camera).unwrap();
+    assert!(crate::control_actions::handle_unity_command("CamFollow2DSetViewBoundsBtn", &mut ed.state, &mut ed.app, None));
+    let from_view = ed.follow(camera);
+    assert_eq!(from_view.bounds_min, (view.center - view.half).to_array());
+    assert_eq!(from_view.bounds_max, (view.center + view.half).to_array());
+    assert!(from_view.bounds_enabled);
+    assert_eq!(ed.count(), count + 1);
+
+    let mut no_camera = from_view.clone();
+    no_camera.bounds_min = [11.0, 12.0];
+    no_camera.bounds_max = [13.0, 14.0];
+    ed.app.world.entity_mut(camera).insert(no_camera.clone());
+    ed.app.world.entity_mut(camera).remove::<Camera3D>();
+    let before_no_view = ed.count();
+    assert!(crate::control_actions::handle_unity_command("CamFollow2DSetViewBoundsBtn", &mut ed.state, &mut ed.app, None));
+    assert_eq!(ed.follow(camera), no_camera);
+    assert_eq!(ed.count(), before_no_view);
+}
+
+#[test]
+fn camera_follow_polygon_add_apply_validation_cancel_and_undo_use_a_staged_draft() {
+    let mut ed = Editor::new();
+    let camera = ed.create();
+    let mut authored = ed.follow(camera);
+    authored.bounds_vertices = vec![[-1.0, -1.0], [1.0, -1.0], [1.0, 1.0], [-1.0, 1.0]];
+    ed.app.world.entity_mut(camera).insert(authored.clone());
+    let count = ed.count();
+    let dispatch = |ed: &mut Editor, id: &str| {
+        assert!(crate::control_actions::handle_unity_command(id, &mut ed.state, &mut ed.app, None), "{id}");
+    };
+
+    dispatch(&mut ed, "CamFollow2DPolygonShapeConvex");
+    assert_eq!(ed.follow(camera), authored);
+    dispatch(&mut ed, "CamFollow2DPolygonAdd");
+    let draft = ed.state.camera_follow.polygon.as_ref().unwrap();
+    assert_eq!(draft.points(&ed.state).len(), 5);
+    assert_eq!(ed.follow(camera), authored);
+    dispatch(&mut ed, "CamFollow2DPolygonVertex:4:Remove");
+    assert_eq!(ed.state.camera_follow.polygon.as_ref().unwrap().points(&ed.state).len(), 4);
+    dispatch(&mut ed, "CamFollow2DPolygonAdd");
+    assert_eq!(ed.state.camera_follow.polygon.as_ref().unwrap().points(&ed.state).len(), 5);
+    dispatch(&mut ed, "CamFollow2DPolygonApply");
+    assert_eq!(ed.follow(camera), authored);
+    assert!(ed.state.camera_follow.polygon.is_some(), "invalid duplicate vertex must leave the draft open");
+    assert_eq!(ed.count(), count);
+
+    dispatch(&mut ed, "CamFollow2DPolygonCancel");
+    assert!(ed.state.camera_follow.polygon.is_none());
+    assert_eq!(ed.follow(camera), authored);
+    assert_eq!(ed.count(), count);
+
+    dispatch(&mut ed, "CamFollow2DPolygonShapeConvex");
+    dispatch(&mut ed, "CamFollow2DBoundsEnabled");
+    dispatch(&mut ed, "CamFollow2DPolygonApply");
+    let applied = ed.follow(camera);
+    assert_eq!(applied.bounds_shape, CameraFollowBoundsShape::ConvexPolygon);
+    assert!(applied.bounds_enabled);
+    assert_eq!(applied.bounds_vertices, authored.bounds_vertices);
+    assert_eq!(ed.count(), count + 1);
+    ed.state.undo(&mut ed.app).unwrap();
+    assert_eq!(ed.follow(camera), authored);
 }
 
 #[cfg(test)]
