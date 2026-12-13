@@ -84,7 +84,7 @@ impl From<ColliderV6> for Collider2D {
         };
         Self {
             enabled: collider.enabled, shape, offset: collider.offset, friction: collider.friction,
-            restitution: collider.restitution, density: collider.density, is_sensor: collider.is_sensor, collision_mask: collider.collision_mask,
+            restitution: collider.restitution, density: collider.density, is_sensor: collider.is_sensor, collision_mask: collider.collision_mask, material: None,
         }
     }
 }
@@ -114,7 +114,7 @@ impl From<TilemapColliderV6> for TilemapCollider2D {
         };
         Self {
             enabled: tilemap.enabled, geometry_mode, offset: tilemap.offset, friction: tilemap.friction,
-            restitution: tilemap.restitution, is_sensor: tilemap.is_sensor, collision_mask: tilemap.collision_mask,
+            restitution: tilemap.restitution, is_sensor: tilemap.is_sensor, collision_mask: tilemap.collision_mask, material: None,
         }
     }
 }

@@ -66,7 +66,7 @@ impl From<ColliderV35> for Collider2D {
             ColliderShapeV35::Polygon { vertices } => ColliderShape2D::Polygon { vertices },
         };
         Self { enabled: collider.enabled, shape, offset: collider.offset, friction: collider.friction, restitution: collider.restitution,
-            density: collider.density, is_sensor: collider.is_sensor, collision_mask: collider.collision_mask }
+            density: collider.density, is_sensor: collider.is_sensor, collision_mask: collider.collision_mask, material: None }
     }
 }
 

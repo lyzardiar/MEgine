@@ -50,11 +50,11 @@ fn current_ron_and_binary_keep_authored_physics_and_scene_sidecar() {
     };
     let collider = Collider2D {
         enabled: true, shape: ColliderShape2D::CapsuleX { half_height: 0.75, radius: 0.3 }, offset: [0.2, -0.4],
-        friction: 0.7, restitution: 0.6, density: 1.8, is_sensor: true, collision_mask: 1 << 31,
+        friction: 0.7, restitution: 0.6, density: 1.8, is_sensor: true, collision_mask: 1 << 31, material: None,
     };
     let tilemap = TilemapCollider2D {
         enabled: false, geometry_mode: TileColliderGeometryMode::OutlinePolylines, offset: [-0.2, 0.4],
-        friction: 0.3, restitution: 0.2, is_sensor: true, collision_mask: 1 << 31,
+        friction: 0.3, restitution: 0.2, is_sensor: true, collision_mask: 1 << 31, material: None,
     };
     let chunks = ComputedTileColliderChunks2D {
         chunks: [([1, 2], TileColliderChunk2D {

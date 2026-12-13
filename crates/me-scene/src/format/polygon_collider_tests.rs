@@ -66,7 +66,7 @@ fn polygon_collider_legacy_fields_and_prefab_overrides_keep_values() {
         let expected = Collider2D {
             enabled: i % 2 == 0, shape, offset: offsets[i],
             friction: [0.125, 0.25, 0.375, 0.5][i], restitution: [0.0, 0.125, 0.25, 0.375][i], density: [0.5, 0.75, 1.25, 1.5][i],
-            is_sensor: i % 2 == 0, collision_mask: [1, 5, 1 << 31, u32::MAX][i],
+            is_sensor: i % 2 == 0, collision_mask: [1, 5, 1 << 31, u32::MAX][i], material: None,
         };
         assert_eq!(row.collider_2d.as_ref(), Some(&expected));
     }

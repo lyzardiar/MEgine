@@ -108,6 +108,9 @@ pub fn set_physics_settings_2d(world: &mut World, settings: PhysicsSettings2D) {
 
 /// Start or stop a simulation session. The caller may synchronize the restored scene afterward.
 pub fn reset_physics_2d(world: &mut World, settings: PhysicsSettings2D) {
+    if let Some(mut registry) = world.get_resource_mut::<crate::PhysicsMaterial2DRegistry>() {
+        registry.clear_play_overrides();
+    }
     world.insert_resource(PhysicsWorld2D::default());
     world.insert_resource(PhysicsEvents2D::default());
     set_physics_settings_2d(world, settings);

@@ -142,6 +142,10 @@ pub struct Collider2D {
     pub density: f32,
     pub is_sensor: bool,
     pub collision_mask: u32,
+    /// The scene archive stores this alongside the legacy collider layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[rkyv(with = rkyv::with::Skip)]
+    pub material: Option<me_base::AssetGuid>,
 }
 
 impl Default for Collider2D {
@@ -155,6 +159,7 @@ impl Default for Collider2D {
             density: 1.0,
             is_sensor: false,
             collision_mask: u32::MAX,
+            material: None,
         }
     }
 }

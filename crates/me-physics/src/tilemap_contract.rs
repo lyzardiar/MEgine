@@ -26,6 +26,10 @@ pub struct TilemapCollider2D {
     pub restitution: f32,
     pub is_sensor: bool,
     pub collision_mask: u32,
+    /// The scene archive stores this alongside the legacy collider layout.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[rkyv(with = rkyv::with::Skip)]
+    pub material: Option<me_base::AssetGuid>,
 }
 
 impl Default for TilemapCollider2D {
@@ -38,6 +42,7 @@ impl Default for TilemapCollider2D {
             restitution: 0.0,
             is_sensor: false,
             collision_mask: u32::MAX,
+            material: None,
         }
     }
 }

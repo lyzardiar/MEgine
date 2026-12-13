@@ -2,15 +2,15 @@ use crate::{
     Collider2D, ColliderShape2D, CompositeCollider2D, ComputedTileColliderChunks2D, MIN_COLLIDER_SIZE_2D, TileColliderGeometryMode, TilemapCollider2D,
     components2d::{finite_or, same_dimension}, transforms2d::TransformFrame, world2d::polygon::PolygonGeometry,
 };
-use me_base::Vec2;
+use crate::{PhysicsMaterial2DRegistry, effective_surface_material_2d, material2d::solver_rule};
+use me_base::{PhysicsMaterial2DData, Vec2};
 use rapier2d::prelude::*;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct Surface {
-    friction: f32,
-    restitution: f32,
+    material: PhysicsMaterial2DData,
     density: f32,
     pub sensor: bool,
     group: u32,
@@ -18,10 +18,9 @@ pub(crate) struct Surface {
 }
 
 impl Surface {
-    pub fn collider(config: &Collider2D, group: u32) -> Self {
+    pub fn collider(config: &Collider2D, group: u32, registry: Option<&PhysicsMaterial2DRegistry>) -> Self {
         Self {
-            friction: finite_or(config.friction, 0.5).max(0.0),
-            restitution: finite_or(config.restitution, 0.1).clamp(0.0, 1.0),
+            material: effective_surface_material_2d(config.material, config.friction, config.restitution, false, registry),
             density: if config.density.is_finite() && config.density >= MIN_COLLIDER_SIZE_2D { config.density } else { 1.0 },
             sensor: config.is_sensor,
             group,
@@ -29,10 +28,9 @@ impl Surface {
         }
     }
 
-    pub fn tilemap(config: TilemapCollider2D, group: u32) -> Self {
+    pub fn tilemap(config: TilemapCollider2D, group: u32, registry: Option<&PhysicsMaterial2DRegistry>) -> Self {
         Self {
-            friction: finite_or(config.friction, 0.5).max(0.0),
-            restitution: finite_or(config.restitution, 0.0).clamp(0.0, 1.0),
+            material: effective_surface_material_2d(config.material, config.friction, config.restitution, true, registry),
             density: 1.0,
             sensor: config.is_sensor,
             group,
@@ -42,8 +40,11 @@ impl Surface {
 
     pub fn composite(config: CompositeCollider2D, group: u32) -> Self {
         Self {
-            friction: finite_or(config.friction, 0.5).max(0.0),
-            restitution: finite_or(config.restitution, 0.1).clamp(0.0, 1.0),
+            material: PhysicsMaterial2DData {
+                friction: finite_or(config.friction, 0.5).max(0.0),
+                restitution: finite_or(config.restitution, 0.1).clamp(0.0, 1.0),
+                ..Default::default()
+            },
             density: 1.0, sensor: false, group, mask: config.collision_mask,
         }
     }
@@ -55,8 +56,10 @@ impl Surface {
     pub fn build(self, shape: SharedShape, pose: Pose) -> Collider {
         ColliderBuilder::new(shape)
             .position(pose)
-            .friction(self.friction)
-            .restitution(self.restitution)
+            .friction(self.material.friction)
+            .friction_combine_rule(solver_rule(self.material.friction_combine))
+            .restitution(self.material.restitution)
+            .restitution_combine_rule(solver_rule(self.material.restitution_combine))
             .density(self.density)
             .sensor(self.sensor)
             .collision_groups(self.groups())
@@ -65,13 +68,32 @@ impl Surface {
             .build()
     }
 
-    pub fn apply(self, collider: &mut Collider) {
-        collider.set_friction(self.friction);
-        collider.set_restitution(self.restitution);
+    /// Return whether the effective contact coefficients or their combine rules changed.
+    pub fn apply(self, collider: &mut Collider) -> bool {
+        let friction_rule = solver_rule(self.material.friction_combine);
+        let restitution_rule = solver_rule(self.material.restitution_combine);
+        let material_dirty = collider.friction() != self.material.friction
+            || collider.restitution() != self.material.restitution
+            || collider.friction_combine_rule() != friction_rule
+            || collider.restitution_combine_rule() != restitution_rule;
+        if material_dirty {
+            collider.set_friction(self.material.friction);
+            collider.set_restitution(self.material.restitution);
+            collider.set_friction_combine_rule(friction_rule);
+            collider.set_restitution_combine_rule(restitution_rule);
+        }
         collider.set_density(self.density);
         if collider.collision_groups() != self.groups() {
             collider.set_collision_groups(self.groups());
+        } else if material_dirty {
+            // Rapier 0.36 can recycle an old manifold after a material-only edit.
+            // Mark GROUPS dirty, restoring the exact filter before the next step.
+            let original = collider.solver_groups();
+            let temporary = if original == InteractionGroups::none() { InteractionGroups::all() } else { InteractionGroups::none() };
+            collider.set_solver_groups(temporary);
+            collider.set_solver_groups(original);
         }
+        material_dirty
     }
 }
 
@@ -131,6 +153,7 @@ pub(crate) struct ColliderSpec {
 pub(crate) fn collider_specs(
     frame: TransformFrame, matrix: me_base::Mat4, attached: bool, group: u32, collider: Option<&Collider2D>,
     tilemap: Option<TilemapCollider2D>, computed: Option<&ComputedTileColliderChunks2D>, outline: Option<(Geometry, Vec2)>,
+    registry: Option<&PhysicsMaterial2DRegistry>,
 ) -> BTreeMap<ColliderSlot, ColliderSpec> {
     let pose_with_offset = |offset: Vec2| {
         if attached { Pose::translation(offset.x, offset.y) } else { frame.with_offset(offset) }
@@ -144,7 +167,7 @@ pub(crate) fn collider_specs(
     {
         specs.insert(ColliderSlot::Single, ColliderSpec {
             geometry,
-            surface: Surface::collider(collider, group),
+            surface: Surface::collider(collider, group, registry),
             pose: pose_with_offset(offset),
         });
     }
@@ -152,10 +175,11 @@ pub(crate) fn collider_specs(
         let tile_frame = frame.tilemap_frame(matrix);
         let pose = pose_with_offset(tile_frame.scaled_offset(config.offset));
         if pose.translation.is_finite() {
+            let surface = Surface::tilemap(config, group, registry);
             specs.extend(computed.chunks.iter().map(|(&coord, chunk)| {
                 (ColliderSlot::Chunk(coord), ColliderSpec {
                     geometry: Geometry::Chunk { revision: chunk.revision, signed_scale: tile_frame.signed_scale, mode: config.geometry_mode },
-                    surface: Surface::tilemap(config, group),
+                    surface,
                     pose,
                 })
             }));

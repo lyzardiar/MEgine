@@ -1,6 +1,8 @@
 //! MEngine v2 Layer-4 Physics crate (`me-physics`), wrapping Rapier 3D & 2D.
 
 mod colliders2d;
+mod material2d;
+pub use material2d::{PhysicsMaterial2DRegistry, effective_surface_material_2d};
 mod colliders3d;
 mod components2d;
 mod components3d;
@@ -104,6 +106,7 @@ impl Plugin for PhysicsPlugin {
     }
 
     fn build(&self, app: &mut App) {
+        app.world.init_resource::<PhysicsMaterial2DRegistry>();
         app.insert_resource(PhysicsWorld3D::default())
             .insert_resource(PhysicsSettings3D::default())
             .insert_resource(PhysicsEvents3D::default())
