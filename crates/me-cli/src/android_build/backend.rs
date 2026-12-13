@@ -20,6 +20,7 @@ pub(super) fn run(root: &Path, output: &Path, options: &Options, plan: AndroidPa
     let scenes: Vec<_> = staged.scenes.android_scenes().map(|(build_index, guid, source_path, bundle_path)| {
         AndroidSceneEntry { build_index, guid: guid.to_string(), source_path, bundle_path }
     }).collect();
+    let mut asset_count = 0;
     let manifest = stage_android_package(output, |stage| {
         let request = AndroidPackageRequest {
             project: root, payload: &payload, stage, project_name: staged.scenes.project_name(), app_slug: &staged.app_slug, package_id: &staged.package_id, abis: &abis, profile,
@@ -32,9 +33,12 @@ pub(super) fn run(root: &Path, output: &Path, options: &Options, plan: AndroidPa
             startup_scene: &staged.startup, startup_build_index: staged.scenes.startup_build_index(),
             script_entry: Some(staged.scenes.script_entry()).filter(|entry| !entry.is_empty()), scenes: &scenes,
         };
-        android_apk::package(&toolchain, &request).map(|package| package.manifest_path).map_err(build_error)
+        let package = android_apk::package(&toolchain, &request).map_err(build_error)?;
+        asset_count = package.manifest.assets.len();
+        Ok::<_, BuildError>(package.manifest_path)
     })?;
-    println!("Built Android APK package at {} ({} textures, manifest: {})", output.display(), staged.summary.textures_cooked, manifest.display());
+    println!("Built Android APK package at {} ({} scenes, {asset_count} packaged assets, {} textures cooked, manifest: {})",
+        output.display(), scenes.len(), staged.summary.textures_cooked, manifest.display());
     Ok(())
 }
 
