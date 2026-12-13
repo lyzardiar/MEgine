@@ -528,3 +528,7 @@ fn high_2d_light_intensity_survives_slider_edits_and_undo() {
 #[cfg(test)]
 #[path = "lighting_2d/lighting_2d_picker_entry_tests.rs"]
 mod picker_entry_tests;
+
+#[cfg(test)]
+#[path = "lighting_2d/authoring_hit_tests.rs"]
+mod authoring_hit_tests;

@@ -260,3 +260,7 @@ fn rect_polygon([min, max]: [Vec2; 2], world: Mat4) -> Result<ShadowPolygon2D, S
     let model = world * Mat4::from_translation(min.extend(0.0)) * Mat4::from_scale((max - min).extend(1.0));
     transform_polygon(unit, model)
 }
+
+#[cfg(test)]
+#[path = "extract_lighting_2d/authoring_tests.rs"]
+mod authoring_tests;
