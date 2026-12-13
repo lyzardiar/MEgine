@@ -1,7 +1,7 @@
 //! Responsive Inspector rows, shared curve graph and keyboard focus geometry.
 
 use super::{BLEND, FOLDS, Issue, MENU, PREVIEW, TEXTURE, TITLE, dual, fields, preview_name, selected_kind, sprite_ref, writable};
-use crate::canvas_preview::{SpriteAssetProblem, resolve_sprite_source, sprite_reference_label};
+use crate::canvas_preview::{SpriteAssetProblem, resolve_sprite_source};
 use crate::insp_widgets::{component_header, compact_inspector_section, field_box, picker_field, section_body};
 use crate::inspector_particle_2d::{curve::{Curve, graph_named}, ui::{button, note}};
 use crate::{kit, state::{EditorState, OpenMenu}, theme_ext::pk, workspace::find_rect};
@@ -227,17 +227,12 @@ impl Form<'_> {
 
     fn renderer(&mut self, value: &ParticleSystem3D, problem: Option<&str>) {
         let reference = sprite_ref(value);
-        let name = if reference.is_empty() { "None (White Texture)".into() }
-            else { format!("{}{}", sprite_reference_label(reference.guid, &reference.path),
-                if reference.slice_id == 0 { String::new() } else { format!(" #{}", reference.slice_id) }) };
+        let name = super::texture_name(&reference);
         let row = self.row(TEXTURE, "Texture", self.panel_width < 300.0 || !reference.is_empty());
         self.pick(row, TEXTURE, &name, problem.map(|_| (ic::TRIANGLE_ALERT, pk::WARN)));
         if !reference.is_empty() {
             let row = if self.panel_width < 260.0 { self.row("Particle3DTextureLocator", "", false) } else { row };
             button(self.tree, self.state, row, "Particle3DLocateTexture", "Locate", true);
-            if self.state.hovered == TEXTURE || self.state.particle_3d_inspector.focus.as_deref() == Some(TEXTURE) {
-                note(self.tree, self.parent, "Particle3DTexture::fullName", &name, self.width, pk::TEXT, false);
-            }
         }
         if let Some(reason) = problem {
             note(self.tree, self.parent, "Particle3DTexture::warning", &format!("{reason}. Scene uses the white texture. Production Cook will fail."), self.width, pk::WARN, true);

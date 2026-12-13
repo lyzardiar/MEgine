@@ -122,9 +122,6 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
     if !state.is_playing && state.script_ui.priority_error == Some(key) {
         wrapped(tree, body, &format!("ScriptPriorityError_{id}"), actions::PRIORITY_RANGE, pk::ERR, width - 2.0 * ROW_PAD);
     }
-    if state.is_playing && (state.hovered == asset_id || state.hovered == format!("ScriptMoveUp_{id}") || state.hovered == format!("ScriptMoveDown_{id}")) {
-        wrapped(tree, body, "ScriptStructureLocked::hint", "Stop Play Mode to modify script slot structure", pk::MUTED, width - 16.0);
-    }
     if !assigned {
         wrapped(tree, body, &format!("ScriptUnassigned_{id}::lbl"), "Unassigned slot is skipped silently during Play Mode.", pk::MUTED, width - 2.0 * ROW_PAD);
     } else if resolved != slot.script_path && has_file {

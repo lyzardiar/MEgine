@@ -233,10 +233,6 @@ fn build_collider(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: 
         }
     }
     for (field, title) in [(Field::Half, "Half Extents"), (Field::Radius, "Radius"), (Field::HalfHeight, "Segment Half Length"), (Field::Offset, "Offset")] { form.number(tree, panel, field, title); }
-    if form.state.hovered.starts_with("Input_Col3dHalf") {
-        let hint = if kind == 0 { "Full size = 2 × Half Extents × |WorldScale|" } else { "0.0 = spherical capsule" };
-        form.message(tree, panel, "Col3dDimensionsHelp", hint, pk::MUTED);
-    }
     form.toggle(tree, panel, "ColTriggerToggle", "Is Trigger", col.is_sensor, col.enabled);
     if col.is_sensor { form.message(tree, panel, "Lbl_Col3dSensor", "Sensor · overlap TriggerEvent3D only (no contact impulse)", SENSOR); }
     form.picker(tree, panel, "Col3dMaskBtn", "Collision Mask", &mask_popover::summary(col.collision_mask), col.enabled, OpenMenu::Physics3dLayers);

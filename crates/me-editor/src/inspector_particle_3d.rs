@@ -129,6 +129,21 @@ fn sprite_ref(value: &ParticleSystem3D) -> SpriteReference {
     SpriteReference { guid: value.sprite_guid, path: value.sprite_path.clone(), slice_id: value.sprite_slice_id }
 }
 
+pub(crate) fn focused_texture(state: &EditorState) -> Option<&'static str> {
+    (state.particle_3d_inspector.focus.as_deref() == Some(TEXTURE)).then_some(TEXTURE)
+}
+
+fn texture_name(reference: &SpriteReference) -> String {
+    if reference.is_empty() { return "None (White Texture)".into(); }
+    let name = crate::canvas_preview::sprite_reference_label(reference.guid, &reference.path);
+    if reference.slice_id == 0 { name } else { format!("{name} #{}", reference.slice_id) }
+}
+
+pub(crate) fn texture_tip(state: &EditorState, app: &App, id: &str) -> Option<String> {
+    if id != TEXTURE { return None; }
+    inspected_sprite(state, app).map(|reference| texture_name(&reference))
+}
+
 fn choose_texture(value: &str, state: &mut EditorState, app: &mut App) {
     if value == "none" {
         change(state, app, "Clear Particle Texture", |settings| {

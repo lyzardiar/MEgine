@@ -103,6 +103,18 @@ pub(super) fn constraint_column(tree: &mut UiTree, row: UiNodeId, label: &str, w
     controls
 }
 
+// Form rows must stay still while the pointer moves to the next control.
+// Render transient help in the same hit-transparent layer as reference paths.
+fn field_help(state: &EditorState, id: &str) -> Option<&'static str> {
+    match id {
+        "Input_Col3dHalfX" | "Input_Col3dHalfY" | "Input_Col3dHalfZ" => Some("Full size = 2 × Half Extents × |WorldScale|"),
+        "Input_Col3dHalfHeight" => Some("0.0 = spherical capsule"),
+        _ if state.is_playing && ["ScriptAssetPick_", "ScriptMoveUp_", "ScriptMoveDown_"].iter().any(|prefix| id.starts_with(prefix)) =>
+            Some("Stop Play Mode to modify script slot structure"),
+        _ => None,
+    }
+}
+
 pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state: &EditorState, [w, h]: [f32; 2]) -> bool {
     let id = state.hovered.as_str();
     let texture_choice = crate::inspector_raw_image::texture_picker::choice_tip(state, id).is_some();
@@ -110,11 +122,15 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
     let control_tip = |id| crate::inspector_raw_image::texture_tip(app, state, id)
         .or_else(|| crate::inspector_event_trigger::hover_tip(&app.world, state, id).map(|tip| (id, tip)))
         .or_else(|| crate::inspector_2d::sprite_reference_tip(app, state, id).map(|tip| (id, tip)))
-        .or_else(|| crate::inspector_2d::adaptive::tooltip(id).map(|tip| (id, tip.into())));
+        .or_else(|| crate::inspector_2d::adaptive::tooltip(id).map(|tip| (id, tip.into())))
+        .or_else(|| field_help(state, id).map(|tip| (id, tip.into())))
+        .or_else(|| crate::inspector_particle_3d::texture_tip(state, app, id).map(|tip| (id, tip)));
     let focus_tip = control_tip(id).or_else(|| {
-        let focus = state.canvas_controls.focus.as_deref().filter(|_| state.focus_panel == crate::state::FocusPanel::Inspector)?;
-        control_tip(focus)
+        if state.focus_panel != crate::state::FocusPanel::Inspector { return None; }
+        state.canvas_controls.focus.as_deref().and_then(control_tip)
+            .or_else(|| crate::inspector_particle_3d::focused_texture(state).and_then(control_tip))
     });
+    let inspector_tip = focus_tip.is_some();
     let (id, focus_tip) = focus_tip.map_or((id, None), |(id, tip)| (id, Some(tip)));
     let tip = if let Some(tip) = focus_tip {
         tip
@@ -154,7 +170,6 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
     let anchor = trigger.starts_with("EntityRow_").then(|| crate::workspace::find_rect(tree, &format!("{trigger}::UiMaskBadge"))).flatten();
     let Some(anchor) = anchor.or_else(|| crate::workspace::find_rect(tree, if texture_choice { "RawImageTexturePick" } else { trigger })) else { return false; };
     let raw_image_tip = texture_choice || crate::inspector_raw_image::tab_control(trigger);
-    let inspector_tip = trigger == "SpriteAssetPickBtn" || crate::inspector_event_trigger::is_control(trigger) || raw_image_tip || crate::inspector_2d::adaptive::tooltip(trigger).is_some();
     let inspector = (inspector_tip && !texture_choice).then(|| crate::workspace::find_rect(tree, "InspectorBody")).flatten();
     if inspector.is_some_and(|body| anchor.y + anchor.height <= body.y || anchor.y >= body.y + body.height) { return false; }
     let sidebar = inspector.and_then(|body| {
@@ -173,10 +188,8 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
     let (x, y) = if let Some((_, on_left, body)) = sidebar {
         let x = if on_left { body.x - width - 4.0 } else { body.x + body.width + 4.0 };
         (x, (anchor.y + (anchor.height - height) * 0.5).clamp(4.0, (h - height - 4.0).max(4.0)))
-    } else if let Some(body) = inspector {
-        let y = body.y - height - 4.0;
-        if y < 0.0 { return false; }
-        (x, y)
+    } else if let Some(body) = inspector.filter(|body| body.y >= height + 4.0) {
+        (x, body.y - height - 4.0)
     } else {
         (x, if anchor.y + anchor.height + height + 4.0 < h { anchor.y + anchor.height + 3.0 } else { (anchor.y - height - 3.0).max(0.0) })
     };
