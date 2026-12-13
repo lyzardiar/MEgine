@@ -343,7 +343,9 @@ impl PhysicsWorld3D {
             if let Some(dt) = dt && binding.config.kind == BodyKind::KinematicPosition {
                 let body = &self.rigid_body_set[binding.handle];
                 let target = if externally_moved { pose } else { kinematic_target(*body.position(), binding.config, dt) };
-                if target.translation.is_finite() && target.rotation.is_finite() && pose_changed(*body.next_position(), target) {
+                // Authoring noise is filtered when detecting external edits. A velocity-derived
+                // target must accumulate even when a single fixed step is below that threshold.
+                if target.translation.is_finite() && target.rotation.is_finite() && *body.next_position() != target {
                     self.rigid_body_set[binding.handle].set_next_kinematic_position(target);
                 }
             } else if externally_moved {

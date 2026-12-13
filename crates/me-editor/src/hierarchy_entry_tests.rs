@@ -180,6 +180,8 @@ mod selection;
 mod operations;
 #[path = "hierarchy_entry_tests/creation.rs"]
 mod creation;
+#[path = "hierarchy_entry_tests/rigidbody_3d.rs"]
+mod rigidbody_3d;
 #[path = "hierarchy_entry_tests/prefab.rs"]
 mod prefab;
 #[path = "hierarchy_entry_tests/terminal.rs"]

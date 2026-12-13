@@ -157,7 +157,7 @@ pub(crate) fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState,
     if let Some(body) = body { build_body(tree, &form, parent, body); }
     if let Some(collider) = collider { build_collider(tree, &form, parent, entity, collider, body); }
     super::joints::build(tree, &form, parent, entity);
-    if state.is_playing { telemetry(tree, &form, parent, entity, body); }
+    if state.is_playing { telemetry(tree, &form, parent, entity); }
 }
 
 fn header(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, id: &str, check: &str, title: &str, menu: &str, enabled: bool, open: bool, sensor: bool) {
@@ -266,14 +266,33 @@ pub(super) fn geometry_issue(app: &App, entity: Entity, collider: &Collider3D) -
     super::effective_outline(app, entity, collider, false).is_none().then_some("DegenerateColliderScale3D")
 }
 
-fn telemetry(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: Entity, body: Option<&RigidBody3D>) {
-    let (contacts, overlaps) = form.app.world.get_resource::<PhysicsWorld3D>().map_or((0, 0), |runtime| runtime.interaction_counts(entity));
+fn telemetry(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: Entity) {
+    let runtime = form.app.world.get_resource::<PhysicsWorld3D>();
+    let body = runtime.and_then(|world| world.rigid_body_set.get(world.body_handle(entity)?));
+    let (contacts, overlaps) = runtime.map_or((0, 0), |runtime| runtime.interaction_counts(entity));
     let events = form.app.world.get_resource::<PhysicsEvents3D>().map_or(0, |events| events.triggers.iter().filter(|event| event.sensor == entity || event.other == entity).count());
-    let kind = match body.filter(|body| body.enabled).map(|body| body.kind) {
-        Some(BodyKind::Dynamic) => "Dynamic", Some(BodyKind::Fixed) => "Fixed", Some(BodyKind::KinematicPosition) => "Kinematic", None => "StaticOnly",
+    let kind = match body {
+        Some(body) if body.is_dynamic() => "Dynamic",
+        Some(body) if body.is_fixed() => "Fixed",
+        Some(_) => "Kinematic",
+        None if runtime.and_then(|world| world.collider_handle(entity)).is_some() => "Static collider",
+        None => "Inactive",
     };
     let panel = form.section(tree, parent, "Phys3dRuntimeTelemetry");
     form.message(tree, panel, "Phys3dRuntimeTelemetry::body", &format!("Body: {kind}"), pk::TEXT);
+    if let Some(body) = body.filter(|body| !body.is_fixed()) {
+        for (id, label, value, units) in [
+            ("Phys3dRuntimeTelemetry::linear", "Linear velocity", body.linvel(), "m/s"),
+            ("Phys3dRuntimeTelemetry::angular", "Angular velocity", body.angvel(), "rad/s"),
+        ] {
+            let [x, y, z] = value.to_array();
+            form.message(tree, panel, id, &format!("{label}: [{x:.3}, {y:.3}, {z:.3}] {units}"), pk::TEXT);
+        }
+        if body.is_dynamic() {
+            let activation = if body.is_sleeping() { "Sleeping" } else { "Awake" };
+            form.message(tree, panel, "Phys3dRuntimeTelemetry::mass", &format!("Mass: {:.3} kg · {activation}", body.mass()), pk::TEXT);
+        }
+    }
     form.message(tree, panel, "Phys3dRuntimeTelemetry::contacts", &format!("Active Contacts / Overlaps: {contacts} / {overlaps}"), pk::TEXT);
     form.message(tree, panel, "Phys3dRuntimeTelemetry::events", &format!("Recent Trigger Events: {events}"), pk::MUTED);
 }
