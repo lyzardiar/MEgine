@@ -535,7 +535,9 @@ pub(crate) fn visible_image_paths(state: &EditorState) -> HashSet<PathBuf> {
     paths
 }
 
-/// Only look one grid row ahead, or four small list rows. Never expand a sheet here.
+/// A second row lets idle workers continue when the nearest row is already warm.
+/// Bound the candidate window independently of the cache's in-flight budget.
+/// Keep the existing cap on very wide grids, and never cross an expanded sheet.
 pub(crate) fn adjacent_assets(state: &EditorState, mut visit: impl FnMut(&DiskAssetEntry)) {
     if !state.external_projects.thumbnail_prefetch() { return; }
     let cache = state.project_rows.0.borrow();
@@ -543,7 +545,12 @@ pub(crate) fn adjacent_assets(state: &EditorState, mut visit: impl FnMut(&DiskAs
     if layout.folder != state.current_dir || layout.revision != state.asset_index_revision
         || layout.first_visible == layout.past_visible { return; }
     let items = state.project_view(layout.filtered.as_deref());
-    let rows = if layout.columns == 1 { 4 } else { 1 };
+    let rows = match layout.columns {
+        1 => 4,
+        2..=10 => 2,
+        _ => 1,
+    };
+    let mut remaining = 16;
     for delta in 0..rows {
         let row = if layout.backward {
             let Some(index) = layout.first_visible.checked_sub(1 + delta) else { break };
@@ -553,8 +560,9 @@ pub(crate) fn adjacent_assets(state: &EditorState, mut visit: impl FnMut(&DiskAs
         };
         if row >= layout.total_rows { break; }
         let Row::Assets(first) = layout.row(row).0 else { break };
-        for item in first..(first + layout.columns.min(10)).min(items.len()) {
+        for item in first..(first + layout.columns.min(10).min(remaining)).min(items.len()) {
             visit(&items[item]);
+            remaining -= 1;
         }
     }
 }

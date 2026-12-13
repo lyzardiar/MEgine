@@ -182,13 +182,27 @@ impl Renderer {
     pub(crate) fn anticipate(&mut self, state: &super::EditorState) {
         self.cache.set_preview_paths(&state.asset_refresh.preview_paths, state.asset_refresh.page_checks.as_ref());
         self.detail.cache.set_preview_paths(&state.asset_refresh.preview_paths, None);
-        self.ahead.clear();
-        if !self.paths.keys().any(|&id| project_slot(id)) { return; }
+        if !self.paths.keys().any(|&id| project_slot(id)) {
+            self.ahead.clear();
+            return;
+        }
+        // Reuse paths while the same rows are settling. A changed or empty window
+        // (including disabled prefetch) must stop renewing old tickets this frame.
+        let mut next = 0;
         super::rows::adjacent_assets(state, |entry| {
-            if !entry.is_dir && supports_image(&entry.path) {
-                self.ahead.push(Source { path: entry.path.clone(), crop: None });
+            if entry.is_dir { return; }
+            if self.ahead.get(next).is_some_and(|old| old.path.as_os_str() == entry.path.as_os_str()) {
+                next += 1;
+            } else if supports_image(&entry.path) {
+                if let Some(old) = self.ahead.get_mut(next) {
+                    old.path.clone_from(&entry.path);
+                } else {
+                    self.ahead.push(Source { path: entry.path.clone(), crop: None });
+                }
+                next += 1;
             }
         });
+        self.ahead.truncate(next);
     }
 
     pub(crate) fn collect(&mut self, tree: &UiTree, paint: &PaintOutput) {

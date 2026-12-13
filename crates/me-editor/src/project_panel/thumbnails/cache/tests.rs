@@ -560,3 +560,40 @@ fn dense_grid_prefetch_avoids_redecoding_a_row_that_cannot_fit() {
     assert!(cache.visible(&ahead).is_none());
     assert!(cache.entries.len() <= MAX_ENTRIES);
 }
+
+#[test]
+fn thumbnail_lookahead_promotes_visible_jobs_and_cancels_the_far_row() {
+    let (jobs, queue) = mpsc::sync_channel(IN_FLIGHT);
+    let (_done, replies) = mpsc::sync_channel(IN_FLIGHT);
+    let mut cache = Cache { worker: Some(Worker { jobs, replies }), ..Default::default() };
+    let keys = (0..16).map(|i| image_key(Path::new(&format!("{i}.jpg")))).collect::<Vec<_>>();
+    cache.begin(1, 160);
+    cache.prefetch(&keys);
+    let jobs: Vec<_> = queue.try_iter().collect();
+    assert_eq!(jobs.len(), PREFETCH_DEPTH);
+    for (job, key) in jobs.iter().zip(&keys) { assert_eq!(job.path, key.path); }
+    // The nearest row is visible now. Simulate turning prefetch off while it
+    // is still decoding. A visible path keeps its original ticket and position.
+    cache.begin(1, 160);
+    cache.request_many(keys[..8].iter(), false);
+    cache.prefetch(&[]);
+    cache.trim();
+    assert!(queue.try_recv().is_err());
+    assert!(jobs[..8].iter().all(|job| job.ticket.strong_count() == 1));
+    assert!(jobs[8..].iter().all(|job| job.ticket.strong_count() == 0));
+    // A new zoom must not accept the old edge, even if paths overlap.
+    cache.begin(1, 80);
+    for job in jobs {
+        assert_eq!(job.ticket.strong_count(), 0);
+        cache.arrived(Reply { job, stamp: None });
+    }
+    assert!(cache.entries.is_empty());
+    cache.request_many(keys[..8].iter(), false);
+    cache.prefetch(&keys[8..]);
+    let fresh: Vec<_> = queue.try_iter().collect();
+    assert_eq!(fresh.len(), PREFETCH_DEPTH);
+    for (job, key) in fresh.iter().zip(&keys) {
+        assert_eq!(job.edge, 80);
+        assert_eq!(job.path, key.path);
+    }
+}

@@ -793,3 +793,36 @@ fn project_marquee_cancels_on_escape_focus_loss_and_refresh_and_ignores_non_grid
     );
     assert!(!marquee::active(&state));
 }
+
+#[test]
+fn thumbnail_lookahead_visits_nearest_rows_first_and_respects_view_changes() {
+    let dir = crate::project_panel::tests::stage();
+    let root = dir.path().join("assets");
+    let mut state = EditorState::for_project(dir.path().into(), root.clone());
+    state.disk_entries = (0..128).map(|i| asset(root.join(format!("{i}.jpg")))).collect();
+    let set_view = |columns, backward| {
+        let mut layout = Layout::new(&state, None, columns);
+        layout.first_visible = 3;
+        layout.past_visible = 5;
+        layout.backward = backward;
+        *state.project_rows.0.borrow_mut() = Some(layout);
+    };
+    let ahead = |state: &EditorState| {
+        let mut paths = Vec::new();
+        adjacent_assets(state, |entry| paths.push(entry.path.clone()));
+        paths
+    };
+    let paths = |range: std::ops::Range<usize>| range.map(|i| root.join(format!("{i}.jpg"))).collect::<Vec<_>>();
+    set_view(8, false);
+    assert_eq!(ahead(&state), paths(40..56));
+    set_view(8, true);
+    assert_eq!(ahead(&state), [paths(16..24), paths(8..16)].concat());
+    set_view(9, false);
+    assert_eq!(ahead(&state), paths(45..61));
+    set_view(16, false);
+    assert_eq!(ahead(&state), paths(80..90));
+    set_view(1, false);
+    assert_eq!(ahead(&state), paths(5..9));
+    state.current_dir = root.join("elsewhere");
+    assert!(ahead(&state).is_empty());
+}
