@@ -39,6 +39,16 @@ impl EditorInputController {
                 crate::scene_document::open_recent::key(input, self.modifiers, state, app, renderer);
             } else if state.active_modal == ActiveModal::SceneSaveAs {
                 crate::scene_document::save_as::key(input, self.modifiers, state, app);
+            } else if state.active_modal == ActiveModal::AssetReferences {
+                if input.pressed {
+                    let id = match input.code {
+                        Some(KeyCode::Escape) => "ProjectRefsClose",
+                        Some(KeyCode::ArrowLeft | KeyCode::PageUp) => "ProjectRefsPrev",
+                        Some(KeyCode::ArrowRight | KeyCode::PageDown) => "ProjectRefsNext",
+                        _ => return,
+                    };
+                    crate::asset_db::project_refs::command(id, state, app);
+                }
             } else if state.active_modal == ActiveModal::AssetDelete {
                 if input.pressed && input.code == Some(KeyCode::Escape) { crate::asset_db::trash::cancel(state); }
             } else if !(input.code == Some(KeyCode::KeyS) && self.modifiers.shift_key()) {

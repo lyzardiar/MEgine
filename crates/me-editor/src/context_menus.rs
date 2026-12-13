@@ -183,6 +183,7 @@ pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
         item("AssetRefreshBtn", Some(ic::REFRESH_CW), "Refresh Database", "Ctrl+R"),
         MenuEntry::Separator,
         item_ex("AssetFindRefsBtn", Some(ic::SEARCH), "Find References In Scene", "", single && is_file, false),
+        item_ex("AssetFindProjectRefsBtn", Some(ic::SEARCH), "Find References In Project", "", single && has_asset, false),
         item_ex("AssetFindUnresolvedBtn", Some(ic::TRIANGLE_ALERT), "Find Unresolved Scene References", "", single, false),
         item_ex("Win_Inspector", Some(ic::SETTINGS), "Properties...", "Alt+P", single && has_asset, false),
     ];

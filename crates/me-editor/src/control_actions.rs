@@ -225,7 +225,7 @@ fn run_command(
         if matches!(name,
             "AssetOpenSelectedBtn" | "AssetPlaceSpriteBtn" | "AssetDelBtn" | "AssetRestoreBtn"
             | "AssetRenameBtn" | "AssetDupBtn" | "AssetAttachToChatBtn" | "AssetReimportBtn"
-            | "AssetFindRefsBtn" | "AssetFindUnresolvedBtn" | "AssetRevealBtn" | "Win_Inspector"
+            | "AssetFindRefsBtn" | "AssetFindProjectRefsBtn" | "AssetFindUnresolvedBtn" | "AssetRevealBtn" | "Win_Inspector"
         ) {
             return crate::project_panel::selection::block_single_action(state, "This command");
         }
@@ -498,6 +498,7 @@ fn run_command(
             }
         }
         "AssetFindRefsBtn" => state.find_references_in_scene(app),
+        "AssetFindProjectRefsBtn" => crate::asset_db::project_refs::open(state, false),
         "AssetFindUnresolvedBtn" => state.find_unresolved_in_scene(app),
         id if crate::asset_db::scene_refs::command(id, state, app) => {}
         "AssetRevealBtn" => state.show_in_explorer(),

@@ -8,6 +8,7 @@ use me_app::App;
 use me_asset::{AssetMeta, ImporterKind, PrefabAssetIndex, SpriteKey, SpriteMode, SpriteSlice};
 use me_base::{AssetGuid, Vec3};
 pub(crate) mod scene_refs;
+pub(crate) mod project_refs;
 use me_render::{MeshRenderer, SceneRenderer};
 use me_scene::{PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, prefab_instance::RegisteredPrefabSource};
 use me_scene::prefab_variant::{PREFAB_VARIANT_SCHEMA_VERSION, PrefabVariantDocument};

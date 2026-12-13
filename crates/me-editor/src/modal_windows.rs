@@ -16,11 +16,13 @@ const MODAL_HDR_H: f32 = 38.0;
 
 /// Confirmation dialogs own pointer, keyboard and IME input until the user decides.
 pub(crate) fn blocks_workspace(state: &EditorState) -> bool {
-    matches!(state.active_modal, ActiveModal::AssetDelete | ActiveModal::SceneOpen | ActiveModal::SceneSaveAs | ActiveModal::GameResolution) || crate::scene_leave::blocking(state)
+    matches!(state.active_modal, ActiveModal::AssetDelete | ActiveModal::AssetReferences | ActiveModal::SceneOpen | ActiveModal::SceneSaveAs | ActiveModal::GameResolution) || crate::scene_leave::blocking(state)
 }
 
 pub(crate) fn confirm_command(id: &str, state: &mut EditorState, app: &mut App, renderer: Option<&mut me_render::SceneRenderer>) {
-    if state.active_modal == ActiveModal::GameResolution {
+    if state.active_modal == ActiveModal::AssetReferences {
+        crate::asset_db::project_refs::command(id, state, app);
+    } else if state.active_modal == ActiveModal::GameResolution {
         crate::game_input::resolution::command(id, state, app);
     } else if state.active_modal == ActiveModal::SceneOpen {
         crate::scene_document::open_recent::command(id, state, app, renderer);
@@ -60,6 +62,7 @@ pub fn attach_active_modal(
         ActiveModal::BuildSettings => ("Build Settings", ic::PACKAGE, 620.0f32, 540.0f32),
         ActiveModal::UndoHistory => ("Undo History", ic::HISTORY, 460.0f32, 430.0f32),
         ActiveModal::AssetDelete => ("Move to Project Trash?", ic::TRASH_2, 490.0f32, 270.0f32),
+        ActiveModal::AssetReferences => ("Asset References · Saved Files", ic::SEARCH, 700.0f32, 470.0f32),
         ActiveModal::SpriteDraftLeave => ("Unsaved Sprite Changes", ic::SETTINGS, 460.0f32, 260.0f32),
         ActiveModal::GameResolution => ("Custom Game Resolution", ic::SETTINGS, 372.0, 226.0),
         ActiveModal::SceneOpen => ("Open Scene", ic::FOLDER_OPEN, 540.0f32, 278.0f32),
@@ -111,6 +114,7 @@ pub fn attach_active_modal(
         ActiveModal::BuildSettings => build_build_settings(tree, dlg, state, mw, body_h),
         ActiveModal::UndoHistory => build_undo_history(tree, dlg, app, state, mw, body_h),
         ActiveModal::AssetDelete => crate::asset_db::trash::build(tree, dlg, state, mw),
+        ActiveModal::AssetReferences => crate::asset_db::project_refs::build(tree, dlg, state, mw, body_h),
         ActiveModal::SpriteDraftLeave => crate::sprite_draft_leave::build(tree, dlg, state, mw),
         ActiveModal::GameResolution => crate::game_input::resolution::build(tree, dlg, state, app, mw),
         ActiveModal::SceneOpen => crate::scene_document::open_recent::build(tree, dlg, state, mw),

@@ -37,6 +37,26 @@ fn assert_revealed(target: &Path) {
 }
 
 #[test]
+fn project_reference_dialog_opens_from_assets_and_context_and_keeps_selection() {
+    let mut ui = Project::new();
+    let asset = ui.state.current_dir.join("Doors.prefab.ron");
+    fs::write(&asset, "invalid but never rewritten").unwrap();
+    ui.state.refresh_assets();
+    ui.context(&asset);
+    ui.click("AssetFindProjectRefsBtn");
+    assert_eq!(ui.state.active_modal, ActiveModal::AssetReferences);
+    ui.click("ProjectRefsClose");
+    ui.click("Menu_Assets");
+    ui.click("AssetFindProjectRefsBtn");
+    assert_eq!(ui.state.active_modal, ActiveModal::AssetReferences);
+    ui.click("CloseModalBtn");
+    assert!(ui.state.project_refs.is_none());
+    assert_eq!(ui.state.selected_asset.as_ref(), Some(&asset));
+    assert_eq!(fs::read_to_string(&asset).unwrap(), "invalid but never rewritten");
+    assert!(!AssetMeta::sidecar_path(&asset).exists());
+}
+
+#[test]
 fn project_reveal_top_and_context_use_one_existing_selected_path() {
     let mut ui = Project::new();
     let _ = FILE_MANAGER_COMMANDS.take();

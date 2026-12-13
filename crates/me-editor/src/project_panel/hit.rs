@@ -95,11 +95,12 @@ struct SceneLocation {
     folder: PathBuf,
     identity: me_project::DirectoryFileId,
     file: bool,
+    require_active_scene: bool,
 }
 
 impl SceneLocation {
     fn available(&self, state: &EditorState) -> bool {
-        state.active_scene_path.as_deref().is_some_and(|p| state.absolute_scene_path(p) == self.scene)
+        (!self.require_active_scene || state.active_scene_path.as_deref().is_some_and(|p| state.absolute_scene_path(p) == self.scene))
             && (self.folder == state.assets_root || state.asset_children.contains_key(&self.folder))
             && super::pathnav::identity(state, &self.folder) == Some(self.identity)
             && (!self.file || state.asset_children.get(&self.folder).is_some_and(|children| {
@@ -144,10 +145,30 @@ pub(crate) fn locate_scene(state: &mut EditorState, app: &mut App, scene: PathBu
     };
     if !scene.starts_with(folder) { return; }
     Context {
-        target: Target::Scene(SceneLocation { scene, folder: folder.to_owned(), identity, file }),
+        target: Target::Scene(SceneLocation { scene, folder: folder.to_owned(), identity, file, require_active_scene: true }),
         position: [0.0; 2],
         open_context: false,
     }.open(state, app);
+}
+
+fn reference_target(state: &EditorState, path: &Path) -> Option<SceneLocation> {
+    if !path.starts_with(&state.assets_root) { return None; }
+    let file = !path.is_dir();
+    let folder = if file { path.parent()? } else { path };
+    let identity = super::pathnav::identity(state, folder)?;
+    Some(SceneLocation { scene: path.to_owned(), folder: folder.to_owned(), identity, file, require_active_scene: false })
+}
+
+pub(crate) fn can_locate_reference(state: &EditorState, path: &Path) -> bool {
+    reference_target(state, path).is_some_and(|location| location.available(state))
+}
+
+pub(crate) fn locate_reference(state: &mut EditorState, app: &mut App, path: PathBuf) {
+    let Some(location) = reference_target(state, &path) else {
+        state.status_message = "Asset unavailable. Refresh Project and retry.".into();
+        return;
+    };
+    Context { target: Target::Scene(location), position: [0.0; 2], open_context: false }.open(state, app);
 }
 
 impl Context {
