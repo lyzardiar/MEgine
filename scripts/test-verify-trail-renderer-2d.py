@@ -109,6 +109,10 @@ def fixture(folder, editor):
     }
     if editor:
         cases["TR-08"]["checks"].update({name: {"passed": True, "evidence": "synthetic operation"} for name in VERIFY.EDITOR_CHECKS})
+        cases["TR-08"]["checks"]["paused_remove_reattach"]["evidence"] = {
+            key: {"decision": "seed", "step": step, "strips": [{"samples": [{"birth_step": step}]}]}
+            for key, step in (("seed", 7), ("fixed_first", 8))
+        }
     return {"schema_version": 1, "cases": cases}
 
 
@@ -277,6 +281,27 @@ class ComparatorTests(unittest.TestCase):
         del self.editor["cases"]["TR-08"]["checks"]["drag_escape"]
         self.reject("TR-08", "Editor/author/drag_escape")
         self.assertFalse(self.compare()["cases"]["TR-08"]["editor_author"]["passed"])
+
+    def test_reattach_is_required_only_for_the_editor(self):
+        self.assertEqual(self.compare()["exit_code"], 0)
+        frame = self.editor["cases"]["TR-08"]["frames"].pop("reattach_empty")
+        self.reject("TR-08", "Editor/author/reattach_empty")
+        self.editor["cases"]["TR-08"]["frames"]["reattach_empty"] = frame
+        self.player["cases"]["TR-08"]["frames"]["reattach_empty"] = self.player["cases"]["TR-08"]["frames"]["legacy_ron_loaded"]
+        self.reject("TR-08", "unexpected Editor-only frames")
+
+    def test_reattach_rejects_stale_pixels_draws_and_seed_samples(self):
+        self.pixel("TR-08", "reattach_empty", (1, 1), (100, 11, 18, 255))
+        case = self.editor["cases"]["TR-08"]
+        case["frames"]["reattach_empty"]["draws"] = [draw(12, "trail", "Trail", ("Foreground", 50))]
+        evidence = case["checks"]["paused_remove_reattach"]["evidence"]
+        evidence["seed"]["strips"][0]["samples"].append({"birth_step": 6})
+        evidence["fixed_first"]["decision"] = "append"
+        verdict = self.compare()["cases"]["TR-08"]["editor_author"]
+        self.assertFalse(verdict["passed"])
+        failures = "\n".join(verdict["differences"])
+        for expected in ("pixels differ from edit_before", "still drawn", "sample born at s7", "new seed at s8"):
+            self.assertIn(expected, failures)
 
     def test_rejects_separating_the_fixed_substeps_into_different_frames(self):
         self.player["cases"]["TR-01.same_frame"]["checks"]["render_frame_ids"] = [0, 1, 2, 3]

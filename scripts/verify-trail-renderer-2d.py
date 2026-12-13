@@ -81,12 +81,13 @@ EDITOR_FRAMES = {
     "edit_before": {}, "paused_s2": LINE_PROBES["s2"],
     **dict.fromkeys(("pause_1", "pause_2", "pause_3"), LINE_PROBES["s2"]),
     "step_s3": LINE_PROBES["s3"], "stopped": {},
-    "width": {}, "disabled": {}, "reenabled": {}, "restart": {},
+    "width": {}, "disabled": {}, "reenabled": {}, "restart": {}, "reattach_empty": {},
 }
 EDITOR_CHECKS = (
     "add_remove", "field_commit", "drag_undo_redo", "drag_escape", "delete_undo",
     "ron_roundtrip", "binary_roundtrip", "pause_sample_time", "single_step", "stop_restore",
     "replay_empty_history", "play_width_edit", "play_disable_enable", "next_step_lifetime_budget",
+    "paused_remove_reattach",
 )
 DRAW_ORDER = {
     "group_enabled": (("blue", "Sprite", (("Gameplay", -1),)),
@@ -414,10 +415,26 @@ def verify_editor(case, frames, check):
     checks = obj(case["checks"])
     for name in EDITOR_CHECKS:
         check.run(name, lambda: verify_check(checks, name, check))
-    for baseline, names in (("paused_s2", ("pause_1", "pause_2", "pause_3")), ("edit_before", ("stopped", "disabled", "reenabled", "restart"))):
+    for baseline, names in (("paused_s2", ("pause_1", "pause_2", "pause_3")),
+                            ("edit_before", ("stopped", "disabled", "reenabled", "restart", "reattach_empty"))):
         for name in names:
             if baseline in frames and name in frames:
                 check(equal_target(frames[baseline], frames[name]), f"{name}: pixels differ from {baseline}")
+    if "reattach_empty" in frames:
+        check(not any(source[1] == "Trail" for source in flat(frames["reattach_empty"][2])),
+              "reattach_empty: removed trail was still drawn")
+    # The Editor removes and reinserts the component twice: once with a paused
+    # presentation first and once with the fixed simulation first.
+    def reattach():
+        evidence = obj(checks["paused_remove_reattach"]["evidence"])
+        for key, step in (("seed", 7), ("fixed_first", 8)):
+            record = obj(evidence[key])
+            check(step_ids([record.get("step")], [step]) and record.get("decision") == "seed",
+                  f"{key}: expected a new seed at s{step}")
+            strips = array(record["strips"])
+            births = [obj(sample).get("birth_step") for strip in strips for sample in array(obj(strip)["samples"])]
+            check(len(strips) == 1 and step_ids(births, [step]), f"{key}: expected only the sample born at s{step}")
+    check.run("paused_remove_reattach", reattach)
     check.run("play_steps", lambda: verify_steps("TR-01", case["steps"], LINE, check))
 
 
