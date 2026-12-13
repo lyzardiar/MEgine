@@ -352,12 +352,19 @@ fn project_material_reference_panel_and_delete_readback() {
     loop {
         let frame = run.render_frame(None);
         if crate::workspace::find_rect(&frame.tree, "ProjectRefsRefresh").is_some() {
-            assert_eq!(frame.tree.iter().filter(|(_, node)| node.name.starts_with("ProjectRefsReveal_")).count(), 6);
+            run.evidence("references.png");
+            let buttons = frame.tree.iter().map(|(_, node)| node).filter(|node| {
+                node.name.starts_with("ProjectRefsReveal_") && matches!(node.kind, me_ui::WidgetKind::Button { .. })
+            }).collect::<Vec<_>>();
+            assert_eq!(buttons.len(), 6);
+            for button in buttons {
+                let r = button.computed_rect;
+                assert_eq!(crate::controls::hover_name(&frame.tree, r.x + r.width * 0.5, r.y + r.height * 0.5), button.name);
+            }
             break;
         }
         assert!(start.elapsed() < Duration::from_secs(15));
     }
-    run.evidence("references.png");
     click(&mut run, "ProjectRefsClose");
     assert_eq!(run.state.active_modal, ActiveModal::AssetDelete);
     run.render_frame(None);
