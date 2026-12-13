@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E312`、`E313`、`E314` 对应 `eb3a2d1c0f..1f94b24e76`（含首尾）。Windows Debug 集成 95 项通过，另 1 项离屏 GPU 补跑通过。证据在本地 `tmp/docs-artifacts/editor-wave2/batch100-*`。
+
 - `E309`、`E310`、`E311` 对应 `c0319fac39..50c657e7f5`（含首尾）。Windows Debug 105 项通过，含四条新增层级鼠标回放和保护路径。证据在本地 `tmp/docs-artifacts/editor-wave2/batch99-*`。
 
 - `E306`、`E307`、`E308` 对应 `68fe9a58ed..854c413c5f`（含首尾）。Windows Debug 首轮 42 项编辑器与 3 项场景集成通过。4 项旧 Prefab 用例确认样例已入库并恢复常规执行。补测发现父草稿返回瞬间快捷键引用了子页按钮，修复后 14 项专项全过，包含上述 4 项。证据在本地 `tmp/docs-artifacts/editor-wave2/batch98-*`。
