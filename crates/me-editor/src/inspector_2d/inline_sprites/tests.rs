@@ -68,10 +68,12 @@ impl Editor {
     }
 
     fn click(&mut self, id: &str) {
-        let tree = self.form();
+        // Additional text and gradient settings can push the binding below
+        // the fold. Scroll its Inspector first, except for the floating picker.
+        let tree = if self.state.open_menu == OpenMenu::CanvasPicker { self.form() } else { self.reveal(id) };
         let rect = find_rect(&tree, id).unwrap_or_else(|| panic!("missing {id}"));
         let (x, y) = (rect.x + rect.width.min(140.0) * 0.5, rect.y + rect.height * 0.5);
-        assert_eq!(hover_name(&tree, x, y), id);
+        assert_eq!(hover_name(&tree, x, y), id, "{id} {rect:?} body {:?}", find_rect(&tree, "InspectorBody"));
         self.input.handle_cursor_moved(x, y, Some(&tree), &mut self.state, &mut self.app);
         for phase in [ElementState::Pressed, ElementState::Released] {
             self.input.handle_mouse_button(MouseButton::Left, phase, &tree, &mut self.state, &mut self.app, None);
