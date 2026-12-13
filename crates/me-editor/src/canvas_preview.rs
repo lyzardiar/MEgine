@@ -290,6 +290,7 @@ impl CanvasPreview {
         self.game_spans.clear();
         self.sprite_assets_epoch += 1;
         self.textures.clear();
+        state.sorting_scene.samples.clear();
         // Inspector previews belong to the project and keep their renderer slots on scene switches.
         self.normal_preview.clear();
         self.tiles = TileAssets::default();
@@ -570,6 +571,7 @@ impl CanvasPreview {
             }
             self.project_root.clone_from(&state.project_root);
             self.textures.clear();
+            state.sorting_scene.samples.clear();
             self.particle_3d_warnings.clear();
             state.sprite_normal_runtime.clear();
             state.canvas_controls.mask_fallbacks.clear();
@@ -600,6 +602,7 @@ impl CanvasPreview {
             self.asset_index_revision = state.asset_index_revision;
             self.catalog_stamp = catalog_stamp;
             self.textures.clear();
+            state.sorting_scene.samples.clear();
             state.sprite_normal_runtime.clear();
             state.canvas_controls.mask_fallbacks.clear();
             state.particle_inspector.frame_assets.clear();
@@ -790,9 +793,10 @@ impl CanvasPreview {
         let mut atlas = None;
         let mut diagnostic = None;
         match assets.as_mut().map_err(|error| error.clone()).and_then(|assets| {
-            let (loaded, sampling) = assets.resolve_with_sampling(renderer, &reference)?;
-            if world { bind_world_normal(state, renderer, assets, loaded.key); }
-            Ok((loaded, sampling))
+            let loaded = assets.resolve_with_alpha(renderer, &reference)?;
+            if world { bind_world_normal(state, renderer, assets, loaded.sprite.key); }
+            state.sorting_scene.samples.publish(&reference, loaded.sprite.texture, loaded.alpha);
+            Ok((loaded.sprite, loaded.sampling))
         }) {
             Ok((loaded, sampling)) => {
                 match sampling {
@@ -810,6 +814,7 @@ impl CanvasPreview {
                 sprite = Some(loaded);
             }
             Err(error) => {
+                state.sorting_scene.samples.remove(&reference);
                 if state.missing_sprite_references.insert(missing_key) {
                     let description = sprite_reference_label(reference.guid, &reference.path);
                     let message = format!("Could not load Sprite reference: {description} (slice {}): {error}", reference.slice_id);

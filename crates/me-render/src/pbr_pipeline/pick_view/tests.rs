@@ -168,4 +168,58 @@ fn scene_mesh_pick_uses_resident_pose_and_uploaded_alpha_bounds() {
     assert_eq!(probe(&renderer, &scene), back.entity);
     scene.draws[1].metallic_roughness_model[2] = 0.0;
     assert_eq!(probe(&renderer, &scene), subject.entity);
+
+    // A nonuniform texture must not select the opaque rim when aiming through the center.
+    let mut cutout = vec![255u8; 16 * 16 * 4];
+    for y in 4..12 {
+        for x in 4..12 { cutout[(y * 16 + x) * 4 + 3] = 0; }
+    }
+    let layer = renderer.upload_project_texture(false, [32; 32], 16, 16, &cutout).unwrap();
+    let front = &mut scene.draws[1];
+    front.metallic_roughness_model[3] = layer as f32;
+    front.metallic_roughness_model[2] = 2.0;
+    front.base_color[3] = 1.0;
+    front.render_flags[3] = 0.0;
+    front.tex_extra[2] = 0.5;
+    front.uv_scale_offset = [1.0, 1.0, 0.0, 0.0];
+    assert_eq!(probe(&renderer, &scene), back.entity);
+    let through = pixel(&mut renderer, &scene);
+    assert!(through[2] > through[0], "background seen through local cutout {through:?}");
+    scene.draws[1].uv_scale_offset = [-1.0, 1.0, -0.375, 0.0];
+    assert_eq!(probe(&renderer, &scene), subject.entity);
+    let rim = pixel(&mut renderer, &scene);
+    assert!(rim[0] > rim[2], "opaque rim after UV transform {rim:?}");
+    scene.draws[1].uv_scale_offset = [1.0, 1.0, 0.0, 0.0];
+    scene.draws[1].tex_extra[2] = 0.0;
+    assert_eq!(probe(&renderer, &scene), subject.entity); // opaque material ignores alpha
+    scene.draws[1].render_flags[3] = 1.0;
+    assert_eq!(probe(&renderer, &scene), back.entity); // transparent Unlit
+    scene.draws[1].metallic_roughness_model[2] = 0.0;
+    assert_eq!(probe(&renderer, &scene), subject.entity); // Lit glass still contributes
+}
+
+#[test]
+fn scene_pick_surface_alpha_wrap_seams_invalid_inputs_and_same_mesh_layers() {
+    let alpha = AlphaTest { texels: &[0, 255, 0, 255], size: 2, mode: DebugViewMode::Lit };
+    assert_eq!(alpha.sample([0.0, 0.5]), Some(0.5));
+    assert_eq!(alpha.sample([-0.25, 1.75]), Some(1.0));
+    assert_eq!(alpha.sample([f64::NAN, 0.0]), None);
+    let invalid = AlphaTest { texels: &[255], size: 2, mode: DebugViewMode::Lit };
+    assert_eq!(invalid.sample([0.5, 0.5]), None);
+    let (scene, _) = fixture();
+    let mut draw = scene.draws[0];
+    draw.model = Mat4::IDENTITY;
+    draw.uv_scale_offset = [1.0, 1.0, 0.0, 0.0];
+    draw.tex_extra[2] = 0.5;
+    draw.base_color[3] = 1.0;
+    let mut mesh = PickMeshData::from_cooked(&crate::primitives::create_quad_mesh(0.5));
+    mesh.positions.extend_from_within(..);
+    for p in &mut mesh.positions[4..] { p[2] = -1.0; }
+    mesh.bounds_min.z = -1.0;
+    mesh.indices.extend([4, 5, 6, 4, 6, 7]);
+    mesh.uvs = vec![[0.25; 2]; 4];
+    mesh.uvs.extend([[0.75; 2]; 4]);
+    let ray = Ray { origin: DVec3::Z, direction: DVec3::NEG_Z, far: 10.0 };
+    assert_eq!(intersect(ray, &mesh, &draw, None, true, None), Some(1.0));
+    assert_eq!(intersect(ray, &mesh, &draw, None, true, Some(alpha)), Some(2.0));
 }

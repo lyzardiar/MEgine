@@ -397,28 +397,14 @@ pub(crate) fn pick_scene_mesh(app: &mut App, state: &EditorState, cursor: [f32; 
 }
 
 fn pick_mesh_at(app: &mut App, state: &EditorState, cursor: [f32; 2], rect: me_ui::UiRect, renderer: Option<&me_render::SceneRenderer>, skip_locked: bool) -> Option<me_ecs::RayHit3> {
-    if state.scene_is_2d {
-        return pick_mesh(app, state, crate::gizmo_drag::scene_ray(state, cursor, rect), renderer, skip_locked);
-    }
-    if state.tools.frame_dbg.frozen(0) || rect.width < 1.0 || rect.height < 1.0 { return None; }
+    // Orthographic Scene views draw the same meshes. Their empty AABB corners
+    // must also pass through to objects behind them, including without a GPU.
+    if state.tools.frame_dbg.frozen(0) || !rect.width.is_finite() || !rect.height.is_finite()
+        || rect.width < 1.0 || rect.height < 1.0 { return None; }
     let uv = [(cursor[0] - rect.x) / rect.width, (cursor[1] - rect.y) / rect.height];
     let size = crate::game_input::viewport_dimensions(&app.world, [rect.width, rect.height]);
     let scene = crate::viewport_scene::build_mesh_pick_scene(app, state, rect.width / rect.height);
     me_render::pbr_pipeline::pick_scene_view(renderer, &scene, size, uv, state.lod_preview_override(),
         |entity| !skip_locked || !state.locked_entities.contains(&entity.to_bits()),
         |entity, id| me_scene::skinning_3d::resident_pick_weights(&app.world, entity, id))
-}
-
-fn pick_mesh(app: &mut App, state: &EditorState, ray: me_ecs::Ray3, renderer: Option<&me_render::SceneRenderer>, skip_locked: bool) -> Option<me_ecs::RayHit3> {
-    let mut query = app.world.query::<(Entity, &me_render::MeshRenderer)>();
-    let candidates: std::collections::HashSet<_> = query.iter(&app.world).filter_map(|(entity, mesh)| {
-        let bits = entity.to_bits();
-        (mesh.enabled && mesh.mesh_id != u32::MAX && !state.hidden_entities.contains(&bits)
-            && (!skip_locked || !state.locked_entities.contains(&bits)) && EditorState::is_entity_active(app, entity)).then_some(entity)
-    }).collect();
-    let allow = |entity: Entity| candidates.contains(&entity);
-    match renderer {
-        Some(renderer) => renderer.pick_entity_ray_exact(&mut app.world, ray, allow),
-        None => me_render::pick_entity_ray_filtered(&mut app.world, ray, allow),
-    }
 }

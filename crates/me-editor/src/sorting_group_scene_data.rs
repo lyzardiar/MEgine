@@ -91,6 +91,12 @@ fn layer_slot(step: World2dSortStep) -> String {
 }
 
 fn sprite_local(state: &EditorState, sprite: &ExtractedSprite) -> [Vec2; 2] {
+    if let Some(sample) = state.sorting_scene.samples.get(sprite) {
+        return sample.texture.local_bounds(sprite.draw_mode, sprite.size);
+    }
+    if sprite.sprite_guid.is_none() && sprite.sprite_path.is_empty() {
+        return SpriteTexture { pixels_per_unit: 1.0, ..Default::default() }.local_bounds(sprite.draw_mode, sprite.size);
+    }
     let region = (!sprite.missing_texture).then(|| {
         let path = crate::canvas_preview::sprite_preview_source_slice(state, sprite.sprite_guid, &sprite.sprite_path, sprite.sprite_slice_id)?;
         let (w, h) = image::image_dimensions(&path).ok()?;
@@ -110,18 +116,44 @@ fn sprite_bounds(state: &EditorState, sprite: &ExtractedSprite) -> Option<Bounds
     Bounds::from_corners(corners)
 }
 
+fn sprite_hit(state: &EditorState, sprite: &ExtractedSprite, point: Vec2) -> bool {
+    let model = sprite.model;
+    let [x, y] = [model.x_axis.truncate().truncate(), model.y_axis.truncate().truncate()];
+    let delta = point - model.w_axis.truncate().truncate();
+    let det = x.perp_dot(y);
+    if !det.is_finite() || det == 0.0 { return false; }
+    let local = Vec2::new(delta.perp_dot(y), x.perp_dot(delta)) / det;
+    let [min, max] = sprite_local(state, sprite);
+    let size = max - min;
+    let p = Vec2::new(local.x - min.x, max.y - local.y);
+    if !size.is_finite() || !p.cmpge(Vec2::ZERO).all() || !p.cmplt(size).all() { return false; }
+    let sample = state.sorting_scene.samples.get(sprite);
+    // The renderer draws its missing-asset checker independently of the tint.
+    let missing = sprite.missing_texture || sample.is_none()
+        && (sprite.sprite_guid.is_some() || !sprite.sprite_path.is_empty() || sprite.sprite_slice_id != 0);
+    if missing { return true; }
+    sprite.color[3].is_finite() && sprite.color[3] > 0.0
+        && sample.is_none_or(|sample| sprite.skin.is_some() || sample.covers(sprite, p, size))
+}
+
+fn sprites(app: &App) -> Option<&[ExtractedSprite]> {
+    app.world.get_resource::<ExtractedScene>()?;
+    Some(&me_render::AuthoritativeScene::get(&app.world).sprites)
+}
+
 pub(crate) fn pick_sprite(app: &App, state: &EditorState, point: Vec2) -> Option<Entity> {
-    app.world.get_resource::<ExtractedScene>()?.sprites.iter().rev().find(|sprite| {
-        if !selectable(app, state, sprite.entity) { return false; }
-        let model = sprite.model;
-        let [x, y] = [model.x_axis.truncate().truncate(), model.y_axis.truncate().truncate()];
-        let delta = point - model.w_axis.truncate().truncate();
-        let det = x.perp_dot(y);
-        if !det.is_finite() || det == 0.0 { return false; }
-        let local = Vec2::new(delta.perp_dot(y), x.perp_dot(delta)) / det;
-        let [min, max] = sprite_local(state, sprite);
-        max.cmpgt(min).all() && local.cmpge(min).all() && local.cmple(max).all()
+    if !point.is_finite() { return None; }
+    sprites(app)?.iter().rev().find(|sprite| {
+        sprite_hit(state, sprite, point) && selectable(app, state, sprite.entity)
+            && app.world.get::<me_render::SpriteRenderer>(sprite.entity).is_none_or(|renderer| renderer.enabled)
     }).map(|sprite| sprite.entity)
+}
+
+/// A selected Sprite must not capture a Rect move through a transparent hole.
+/// Keep resize handles and pre-extraction authoring available.
+pub(crate) fn selected_sprite_contains(app: &App, state: &EditorState, entity: Entity, point: Vec2) -> bool {
+    sprites(app).and_then(|sprites| sprites.iter().find(|s| s.entity == entity))
+        .is_none_or(|sprite| sprite_hit(state, sprite, point))
 }
 
 fn tilemap_bounds(world: &World, entity: Entity) -> Option<Bounds> {

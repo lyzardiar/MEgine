@@ -83,7 +83,7 @@ impl Ray {
         true
     }
 
-    fn triangle(self, a: DVec3, b: DVec3, c: DVec3, winding: f64) -> Option<f64> {
+    fn triangle(self, a: DVec3, b: DVec3, c: DVec3, winding: f64) -> Option<(f64, f64, f64)> {
         let (e1, e2) = (b - a, c - a);
         let p = self.direction.cross(e2);
         let det = e1.dot(p);
@@ -95,7 +95,7 @@ impl Ray {
         let q = offset.cross(e1);
         let v = self.direction.dot(q) / det;
         let t = e2.dot(q) / det;
-        (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t >= 0.0 && t < self.far).then_some(t)
+        (u >= 0.0 && v >= 0.0 && u + v <= 1.0 && t >= 0.0 && t < self.far).then_some((t, u, v))
     }
 }
 
@@ -128,12 +128,51 @@ fn posed_positions(
         .collect()
 }
 
+/// The Forward material sampler repeats on both axes. Sample the same uploaded
+/// base level, including the seam between the last and first texel centers.
+struct AlphaTest<'a> {
+    texels: &'a [u8],
+    size: usize,
+    mode: DebugViewMode,
+}
+
+impl AlphaTest<'_> {
+    fn sample(&self, uv: [f64; 2]) -> Option<f32> {
+        let n = self.size;
+        if n == 0 || n.checked_mul(n)? != self.texels.len() || !uv.iter().all(|x| x.is_finite()) {
+            return None;
+        }
+        let axis = |v: f64| {
+            let p = v.rem_euclid(1.0) * n as f64 - 0.5;
+            let i = (p.floor() as i64).rem_euclid(n as i64) as usize;
+            (i, (i + 1) % n, (p - p.floor()) as f32)
+        };
+        let (x0, x1, fx) = axis(uv[0]);
+        let (y0, y1, fy) = axis(uv[1]);
+        let read = |x: usize, y: usize| f32::from(self.texels[y * n + x]) / 255.0;
+        let row = |y| read(x0, y) * (1.0 - fx) + read(x1, y) * fx;
+        Some(row(y0) * (1.0 - fy) + row(y1) * fy)
+    }
+
+    fn passes(&self, mesh: &PickMeshData, draw: &ExtractedMeshDraw, indices: [u32; 3], u: f64, v: f64) -> Option<bool> {
+        let [a, b, c] = indices.map(|i| mesh.uvs.get(i as usize));
+        let (a, b, c) = (a?, b?, c?);
+        let st = draw.uv_scale_offset;
+        let uv = [0, 1].map(|i| {
+            let coord = f64::from(a[i]) * (1.0 - u - v) + f64::from(b[i]) * u + f64::from(c[i]) * v;
+            coord * f64::from(st[i]) + f64::from(st[i + 2])
+        });
+        Some(material_contributes(draw, self.sample(uv)?, self.mode))
+    }
+}
+
 fn intersect(
     ray: Ray,
     mesh: &PickMeshData,
     draw: &ExtractedMeshDraw,
     posed: Option<&[[f32; 3]]>,
     two_sided: bool,
+    alpha: Option<AlphaTest<'_>>,
 ) -> Option<f64> {
     let model = draw.model.as_dmat4();
     if !model.is_finite() || model.determinant() == 0.0 {
@@ -176,7 +215,15 @@ fn intersect(
         .as_chunks::<3>()
         .0
         .iter()
-        .filter_map(|&[a, b, c]| local.triangle(vertex(a)?, vertex(b)?, vertex(c)?, winding))
+        .filter_map(|&[a, b, c]| {
+            let (t, u, v) = local.triangle(vertex(a)?, vertex(b)?, vertex(c)?, winding)?;
+            // Reject before taking the nearest triangle. A cutout may expose another
+            // face of this same draw. Missing UV data retains the geometric fallback.
+            if alpha.as_ref().is_some_and(|test| test.passes(mesh, draw, [a, b, c], u, v) == Some(false)) {
+                return None;
+            }
+            Some(t)
+        })
         .min_by(f64::total_cmp)
 }
 
@@ -274,23 +321,27 @@ pub fn pick_scene_view<'a>(
                 .get(draw.mesh_id as usize)
                 .is_some_and(|wire| wire.index_count > 0)
         });
+        let mut alpha = None;
         if !wire {
-            if scene.debug_mode == DebugViewMode::Wireframe {
+            let mode = scene.debug_mode;
+            if mode == DebugViewMode::Wireframe {
                 continue;
             }
-            let alpha_max = renderer
-                .and_then(|r| {
-                    let layer = r
-                        .model_materials
-                        .resolve(draw.mesh_id, draw.metallic_roughness_model[3]);
-                    r.textures
-                        .albedo_max_alpha
-                        .get(layer.round() as usize)
-                        .copied()
-                })
-                .unwrap_or(255);
-            if !material_contributes(draw, alpha_max, scene.debug_mode) {
-                continue;
+            // Plain opaque and Fresnel surfaces need no texture lookup.
+            if !material_contributes(draw, 0.0, mode) {
+                let binding = renderer.map(|r| {
+                    let layer = r.model_materials.resolve(draw.mesh_id, draw.metallic_roughness_model[3]);
+                    (&r.textures, layer.round() as usize)
+                });
+                let max = binding.and_then(|(bank, layer)| bank.albedo_max_alpha.get(layer)).copied().unwrap_or(255);
+                if !material_contributes(draw, f32::from(max) / 255.0, mode) {
+                    continue;
+                }
+                alpha = binding.and_then(|(bank, layer)| Some(AlphaTest {
+                    texels: bank.albedo_pick_alpha.get(layer)?.as_deref()?,
+                    size: bank.albedo_size as usize,
+                    mode,
+                }));
             }
         }
         let posed = if let Some(palette) = palette {
@@ -310,6 +361,7 @@ pub fn pick_scene_view<'a>(
             draw,
             posed.as_deref(),
             wire || blended || draw.tex_extra[3] > 0.5,
+            alpha,
         ) else {
             continue;
         };
@@ -337,8 +389,8 @@ pub fn pick_scene_view<'a>(
     })
 }
 
-fn material_contributes(draw: &ExtractedMeshDraw, max_alpha: u8, mode: DebugViewMode) -> bool {
-    let bound = draw.base_color[3].max(0.0) * (f32::from(max_alpha) / 255.0);
+fn material_contributes(draw: &ExtractedMeshDraw, alpha: f32, mode: DebugViewMode) -> bool {
+    let bound = draw.base_color[3].max(0.0) * alpha;
     let cutoff = draw.tex_extra[2];
     if cutoff > 0.001 && bound < cutoff {
         return false;

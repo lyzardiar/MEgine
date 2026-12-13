@@ -227,10 +227,11 @@ pub fn pick_gizmo_axis(
     }
 }
 
-/// Lightweight CPU copy of a mesh's positions, triangle indices, and local AABB for exact ray picking.
+/// Lightweight CPU copy of a mesh's positions, UVs, triangle indices, and local AABB for exact ray picking.
 #[derive(Clone, Debug)]
 pub struct PickMeshData {
     pub positions: Vec<[f32; 3]>,
+    pub uvs: Vec<[f32; 2]>,
     pub indices: Vec<u32>,
     pub bounds_min: Vec3,
     pub bounds_max: Vec3,
@@ -253,7 +254,7 @@ impl PickMeshData {
             mx = Vec3::splat(0.5);
         }
         let geometry_blake3 = me_asset::navmesh::mesh_geometry_blake3(&positions, &mesh.indices);
-        Self { positions, indices: mesh.indices.clone(), bounds_min: mn, bounds_max: mx, geometry_blake3 }
+        Self { positions, uvs: mesh.vertices.iter().map(|v| v.uv).collect(), indices: mesh.indices.clone(), bounds_min: mn, bounds_max: mx, geometry_blake3 }
     }
 }
 
@@ -480,6 +481,7 @@ mod tests {
             .id();
         // Mesh vertices baked far from origin (-16, 0.5, 11) like ORCA Bistro Vespa
         let pm = PickMeshData {
+            uvs: Vec::new(),
             geometry_blake3: [0; 32],
             positions: vec![
                 [-16.5, 0.0, 11.0],

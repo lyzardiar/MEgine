@@ -215,7 +215,9 @@ pub(crate) fn begin(app: &mut App, state: &EditorState, cursor: [f32; 2], vp: Ui
         let initial = *app.world.get::<LocalTransform>(entity)?;
         let (area, size) = sprite_rect(app, state, entity, vp)?;
         let handle = handle_at(area, None, start, [false; 2])?;
-        if handle == RectHandle::Move && crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, entity, "transform.translation") { return None; }
+        if handle == RectHandle::Move
+            && (!crate::sorting_group_gizmos::selected_sprite_contains(app, state, entity, world_at(state, cursor, vp).truncate())
+                || crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, entity, "transform.translation")) { return None; }
         Some(RectDrag::Sprite { entity, initial, preview: initial, size, units: ortho_height(state) / vp.height.max(1.0), start, handle })
     }
 }

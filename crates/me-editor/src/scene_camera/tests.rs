@@ -440,3 +440,130 @@ fn scene_placement_prefab_release_uses_root_pivot_and_keeps_children() {
     let root = editor.app.world.query::<(Entity, &SceneName)>().iter(&editor.app.world).find(|(_, name)| name.0 == "Placed Root").unwrap().0;
     near(editor.world(root).translation(), expected);
 }
+
+#[test]
+fn scene_pick_surface_sphere_empty_corner_reveals_back_then_clears_selection() {
+    for mode_2d in [false, true] {
+        let mut editor = Editor::new();
+        editor.state.scene_is_2d = mode_2d;
+        let target = editor.state.cam_target;
+        let sphere = editor.node("Sphere", LocalTransform::from_translation(target));
+        let back = editor.node("Backing", LocalTransform::from_trs(
+            target - Vec3::Z, Quat::IDENTITY, Vec3::splat(2.0),
+        ));
+        editor.app.world.entity_mut(sphere).insert(MeshRenderer { mesh_id: 1, ..Default::default() });
+        editor.app.world.entity_mut(back).insert(MeshRenderer { mesh_id: 5, ..Default::default() });
+        editor.app.tick_edit_only();
+        let tree = editor.tree();
+        let vp = find_rect(&tree, "scene_view").unwrap();
+        let camera = editor.state.build_scene_camera(vp.width / vp.height);
+        let project = |offset: Vec3| {
+            let p = camera.proj * camera.view * (target + offset).extend(1.0);
+            [vp.x + (1.0 + p.x / p.w) * vp.width * 0.5, vp.y + (1.0 - p.y / p.w) * vp.height * 0.5]
+        };
+        // Keep clear of the positive XY translation handle while the sphere is selected.
+        let corner = project(Vec3::new(-0.43, -0.43, 0.0));
+        editor.click(&tree, project(Vec3::new(0.04, 0.08, 0.0)), MouseButton::Left);
+        assert_eq!(editor.state.selected, Some(sphere));
+        editor.click(&tree, corner, MouseButton::Left);
+        assert_eq!(editor.state.selected, Some(back));
+        editor.state.toggle_entity_selection(sphere, &editor.app);
+        assert!(editor.state.multi_selected());
+        editor.state.hidden_entities.insert(back.to_bits());
+        editor.click(&tree, corner, MouseButton::Left);
+        assert_eq!(editor.state.selected, None);
+        assert!(!editor.state.multi_selected());
+        assert_eq!(editor.depth(), 0);
+    }
+}
+
+#[test]
+fn scene_pick_surface_sprite_atlas_hole_respects_flip_rect_and_blank_clicks() {
+    use me_render::{SpriteRenderer, SpriteTexture, sprite_assets::SpriteReference};
+    let mut editor = Editor::new();
+    editor.state.scene_is_2d = true;
+    editor.state.cam_distance = 5.0;
+    let target = editor.state.cam_target;
+    let back = editor.node("Solid", LocalTransform::from_translation(target));
+    let front = editor.node("Cutout", LocalTransform::from_translation(target));
+    editor.app.world.entity_mut(back).insert(SpriteRenderer::default());
+    let reference = SpriteReference { guid: None, path: "assets/sheet.png".into(), slice_id: 7 };
+    editor.app.world.entity_mut(front).insert(SpriteRenderer {
+        sprite_path: reference.path.clone(), sprite_slice_id: reference.slice_id,
+        order_in_layer: 8, ..Default::default()
+    });
+    let texture = SpriteTexture {
+        texture_size: [8, 6], rect_px: [3, 1, 4, 4], pixels_per_unit: 4.0,
+        filter: me_gpu::QuadFilter::Nearest, ..Default::default()
+    };
+    let mut alpha = vec![255u8; 48];
+    alpha[2 * 8 + 4] = 0; // (1,1) inside the slice
+    editor.state.sorting_scene.samples.publish(&reference, texture, alpha.into());
+    editor.app.tick_edit_only();
+    let tree = editor.tree();
+    let vp = find_rect(&tree, "scene_view").unwrap();
+    let at = |x, y| crate::rect_tool::screen_at(&editor.state, target + Vec3::new(x, y, 0.0), vp).to_array();
+    let hole = at(-0.125, 0.125);
+    let flipped = at(0.125, -0.125);
+    editor.click(&tree, flipped, MouseButton::Left);
+    assert_eq!(editor.state.selected, Some(front));
+    editor.state.show_gizmos = true;
+    editor.state.set_rect_tool(true);
+    editor.click(&tree, hole, MouseButton::Left);
+    assert_eq!(editor.state.selected, Some(back));
+    editor.state.set_rect_tool(false);
+    editor.state.show_gizmos = false;
+    {
+        let mut sprite = editor.app.world.get_mut::<SpriteRenderer>(front).unwrap();
+        sprite.flip_x = true;
+        sprite.flip_y = true;
+    }
+    editor.app.tick_edit_only();
+    editor.click(&tree, hole, MouseButton::Left);
+    assert_eq!(editor.state.selected, Some(front));
+    editor.state.locked_entities.insert(back.to_bits());
+    editor.click(&tree, flipped, MouseButton::Left);
+    assert_eq!(editor.state.selected, None);
+    assert_eq!(editor.depth(), 0);
+}
+
+#[test]
+fn scene_pick_surface_sprite_tiled_sliced_and_invalid_alpha_fallback() {
+    use me_base::{SpriteDrawMode, SpriteTileMode, Vec2};
+    use me_render::{SpriteRenderer, SpriteTexture, sprite_assets::SpriteReference};
+    let mut editor = Editor::new();
+    let entity = editor.node("Tiles", LocalTransform::from_trs(
+        Vec3::new(20.0, 1.0, 0.0), Quat::from_rotation_z(0.51), Vec3::new(-1.2, 0.75, 1.0),
+    ));
+    let reference = SpriteReference { guid: None, path: "assets/slice.png".into(), slice_id: 9 };
+    editor.app.world.entity_mut(entity).insert(SpriteRenderer {
+        sprite_path: reference.path.clone(), sprite_slice_id: reference.slice_id,
+        size: Some([6.0, 2.0]), draw_mode: SpriteDrawMode::Tiled, ..Default::default()
+    });
+    let texture = SpriteTexture {
+        texture_size: [2, 2], rect_px: [0, 0, 2, 2], pixels_per_unit: 1.0,
+        pivot: [0.0, 1.0], filter: me_gpu::QuadFilter::Nearest, ..Default::default()
+    };
+    editor.state.sorting_scene.samples.publish(&reference, texture, vec![0u8, 1, 255, 255].into());
+    editor.app.tick_edit_only();
+    let model = editor.world(entity).to_mat4();
+    let hit = |editor: &Editor, x| crate::sorting_group_gizmos::pick_sprite(
+        &editor.app, &editor.state, model.transform_point3(Vec3::new(x, -0.5, 0.0)).truncate(),
+    );
+    for mode in [SpriteTileMode::Continuous, SpriteTileMode::Adaptive] {
+        editor.app.world.get_mut::<SpriteRenderer>(entity).unwrap().tile_mode = mode;
+        editor.app.tick_edit_only();
+        assert_ne!(hit(&editor, 4.5), Some(entity));
+        assert_eq!(hit(&editor, 5.5), Some(entity));
+    }
+    editor.app.world.get_mut::<SpriteRenderer>(entity).unwrap().draw_mode = SpriteDrawMode::Sliced;
+    editor.app.tick_edit_only();
+    assert_ne!(hit(&editor, 1.5), Some(entity));
+    assert_eq!(hit(&editor, 4.5), Some(entity));
+    editor.state.sorting_scene.samples.publish(&reference, texture, vec![0u8].into());
+    assert_eq!(hit(&editor, 1.5), Some(entity));
+    assert_eq!(crate::sorting_group_gizmos::pick_sprite(&editor.app, &editor.state, Vec2::splat(f32::NAN)), None);
+    editor.app.world.get_mut::<SpriteRenderer>(entity).unwrap().color[3] = 0.0;
+    editor.app.tick_edit_only();
+    assert_ne!(hit(&editor, 1.5), Some(entity));
+}

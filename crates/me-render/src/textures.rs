@@ -42,6 +42,8 @@ pub struct MaterialTextureBank {
     next_albedo_layer: u32,
     /// Maximum uploaded alpha over all texels and mip levels, indexed by layer.
     pub(crate) albedo_max_alpha: Vec<u8>,
+    /// Level-zero Alpha for Scene picking. Constant layers need only their scalar bound.
+    pub(crate) albedo_pick_alpha: Vec<Option<Box<[u8]>>>,
     next_normal_layer: u32,
     next_orm_layer: u32,
     next_emissive_layer: u32,
@@ -125,6 +127,7 @@ impl MaterialTextureBank {
             env_sampler,
             next_albedo_layer: 1,
             albedo_max_alpha: vec![255],
+            albedo_pick_alpha: vec![None],
             next_normal_layer: 1,
             next_orm_layer: 1,
             next_emissive_layer: 1,
@@ -225,6 +228,7 @@ impl MaterialTextureBank {
     pub fn reset_custom_layers(&mut self) {
         self.next_albedo_layer = 1;
         self.albedo_max_alpha.truncate(1);
+        self.albedo_pick_alpha.truncate(1);
         self.next_normal_layer = 1;
         self.next_orm_layer = 1;
         self.next_emissive_layer = 1;
@@ -299,7 +303,13 @@ impl MaterialTextureBank {
         let layer = self.next_albedo_layer;
         self.next_albedo_layer += 1;
         let bytes = &mip_blob[..prepared_mip_chain_byte_len(self.albedo_size)];
-        self.albedo_max_alpha.push(bytes.chunks_exact(4).map(|pixel| pixel[3]).max().unwrap_or(255));
+        let pixels = self.albedo_size as usize * self.albedo_size as usize;
+        let (min, max) = bytes.chunks_exact(4).map(|pixel| pixel[3])
+            .fold((255u8, 0u8), |(lo, hi), a| (lo.min(a), hi.max(a)));
+        self.albedo_max_alpha.push(max);
+        self.albedo_pick_alpha.push((min != max).then(|| {
+            bytes.chunks_exact(4).take(pixels).map(|pixel| pixel[3]).collect()
+        }));
         upload_prepared_mips(gpu, &self.albedo_texture, layer, self.albedo_size, mip_blob);
         layer
     }

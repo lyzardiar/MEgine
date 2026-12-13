@@ -2,6 +2,8 @@
 
 #[path = "sorting_group_scene_data.rs"]
 mod data;
+#[path = "scene_sprite_pick.rs"]
+mod sprite_pick;
 #[path = "sorting_group_scene_input.rs"]
 mod input;
 #[cfg(test)]
@@ -30,6 +32,7 @@ type Color = [f32; 4];
 
 #[derive(Default)]
 pub(crate) struct SceneSortingUi {
+    pub(crate) samples: sprite_pick::Samples,
     last_pick: Option<(Entity, Vec2)>,
     collapsed: bool,
     group: Cell<Option<Entity>>,
@@ -43,7 +46,7 @@ pub(crate) struct SceneSortingUi {
 use input::enabled;
 pub(crate) use input::{clear_view, command, finish_sprite_click, focus, pick_before_tools, pick_click, remember_view, scroll, shortcut};
 
-pub(crate) use data::pick_sprite;
+pub(crate) use data::{pick_sprite, selected_sprite_contains};
 
 fn panel(tree: &mut UiTree, parent: UiNodeId, id: impl Into<String>, style: UiStyle) -> UiNodeId {
     let node = tree.spawn(id, WidgetKind::Panel, style);
