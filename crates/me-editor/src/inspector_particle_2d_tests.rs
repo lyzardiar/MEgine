@@ -936,3 +936,6 @@ fn particle_locked_owner_blocks_stale_commands_and_preserves_repair() {
 #[cfg(test)]
 #[path = "inspector_particle_2d_tests/flipbook_menu.rs"]
 mod flipbook_menu;
+
+#[path = "inspector_particle_2d_tests/lifecycle.rs"]
+mod lifecycle;
