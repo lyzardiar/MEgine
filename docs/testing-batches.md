@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E291`、`E292`、`E293` 对应 `e4a98ddb88..d1873c9d23`（含首尾）。Windows Debug 修正命名子模块路径后 80 项通过（退出 0），包括中文空格路径及失效选择、刷新、取消删除后文件和元数据字节不变、Console 和 Animator 右键、快捷键、预制体和视口提交。证据在本地 `tmp/docs-artifacts/editor-wave2/batch93-*`。
+
 - `E288`、`E289`、`E290` 对应 `3adea31ba3..cbe194de18`（含首尾）。Windows Debug 首次 80 项通过、两项排序前提错误，修正排序后 25 项复测通过。单跑 4K 贴图压力通过，242 次选择对应 2 请求、1 发布。额外 RuleTile Variant 离屏回放发现提示拦截下一格点击，修复后 42 项关联测试、5/5 条离屏路径通过（各退出 0）。证据在本地 `tmp/docs-artifacts/editor-wave2/batch92-*`。
 
 - `E285`、`E286`、`E287` 对应 `918bd7305a..be9b4bf709`（含首尾）。Windows Debug 补齐测试的类型和菜单路径后 192 项通过、1 项失败。修正 Play 期间仍预期编辑标签的断言，顶栏 23 项复测通过（退出 0），与首轮合计 193 个不同用例。证据在本地 `tmp/docs-artifacts/editor-wave2/batch91-*`。
