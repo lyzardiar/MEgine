@@ -6,14 +6,16 @@ use me_ui::{UiNodeId, UiTree, icons::lucide as ic};
 mod link;
 
 pub(crate) fn edit_agent(state: &mut EditorState, app: &mut App, owner: Entity, agent: Option<NavAgent3D>, label: &str) {
-    if state.is_playing || app.world.get::<NavAgent3D>(owner).copied() == agent { return; }
+    let current = app.world.get::<NavAgent3D>(owner).copied();
+    if !crate::nav_actions::surface_editable(state, app, owner) || current == agent { return; }
+    if current.is_some() != agent.is_some() && !crate::nav_actions::surface_remove_reason(state, app, owner).is_empty() { return; }
     use me_scene::transaction::{SceneOp, TransactionBatch};
     state.commit_tx(app, TransactionBatch { label: label.into(), ops: vec![SceneOp::SetNavAgent3D { entity_bits: owner.to_bits(), agent }] });
 }
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, owner: Entity) {
     link::build(tree, app, state, parent, owner);
-    let editable = !state.is_playing;
+    let editable = crate::nav_actions::surface_editable(state, app, owner);
     let id = |base: &str| format!("{base}@{}", owner.to_bits());
     if let Some(surface) = app.world.get::<NavMeshSurface3D>(owner) {
         let fold = "Fold_NavSurface3D";
@@ -40,14 +42,15 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         ("NavAgent_BaseOffset", "Base Offset (m)", agent.base_offset),
     ] { nav_panel::number(tree, state, body, Some(owner), &id(key), title, value, width, editable); }
     nav_panel::toggle(tree, state, body, &id("NavAgentAutoBrakingToggle"), "Auto Braking", agent.auto_braking, editable);
-    if let Some(error) = state.nav.error.as_deref().filter(|_| state.nav.error_field.as_deref().is_some_and(|field| field.starts_with("NavAgent_"))) {
+    if let Some(error) = state.nav.error.as_deref().filter(|_| state.nav.error_field.as_deref().is_some_and(|field| field.starts_with("NavAgent_") && field.rsplit_once('@').is_none_or(|(_, bits)| bits.parse::<u64>().ok() == Some(owner.to_bits())))) {
         wrapped_label(tree, body, "NavAgentError::lbl", error, pk::ERR, width - 20.0);
     }
     if state.is_playing {
-        let telemetry = app.world.get::<NavAgentRuntime3D>(owner).map_or_else(|| "State · Stopped".to_owned(), |agent| {
+        let telemetry = app.world.get::<NavAgentRuntime3D>(owner).map_or_else(|| "Agent runtime unavailable".to_owned(), |agent| {
             let path = agent.last_path_status.map_or_else(|| "—".into(), |status| format!("{status:?}"));
             let poly = agent.current_poly.map_or_else(|| "—".into(), |id| format!("#{id}"));
-            format!("State · {:?}\nPath · {path}\nSpeed · {:.2} m/s\nRemaining · {:.2} m\nSegment · {}/{} · Poly {poly}", agent.state, agent.current_speed, agent.remaining_distance,
+            let destination = agent.destination.map_or_else(|| "—".into(), |p| format!("({:.2}, {:.2}, {:.2}) m", p.x, p.y, p.z));
+            format!("State · {:?}\nPath · {path}\nDestination · {destination}\nSpeed · {:.2} m/s\nRemaining · {:.2} m\nSegment · {}/{} · Poly {poly}", agent.state, agent.current_speed, agent.remaining_distance,
                 (agent.current_segment + 1).min(agent.waypoints.len().saturating_sub(1)), agent.waypoints.len().saturating_sub(1))
         });
         let divider = kit::hline(tree, "NavAgentTelemetry::divider");

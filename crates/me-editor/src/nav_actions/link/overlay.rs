@@ -121,7 +121,7 @@ pub(super) fn handle_visible(state: &EditorState, app: &mut App, renderer: Optio
 pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &EditorState, size: [f32; 2]) {
     if !scene3d(state) || !state.show_gizmos || size[0] < 8.0 || size[1] < 8.0 { return; }
     let view = View::new(state, size);
-    let path = super::super::viewport::preview_path(app, state).filter(|path| !path.result.link_spans.is_empty());
+    let path = super::super::viewport::displayed_path(app, state).filter(|path| !path.result.link_spans.is_empty());
     let selected = state.selected.and_then(|owner| diagnosis(app, state, owner).map(|diag| (owner, diag)));
     if selected.is_none() && path.is_none() { return; }
     // Keep the guide strokes out of UI picking so Scene can ray-pick the live axes.

@@ -1,12 +1,13 @@
 use crate::{gizmo_drag::scene_ray, nav_panel::Tab, state::EditorState};
 use me_app::App;
+use me_base::Vec3;
 use me_ecs::WorldTransform;
 use me_render::{NavAgentBodyGizmo, NavAgentGizmo, NavMeshGizmo, NavPathGizmo, SceneRenderer};
-use me_scene::{NavAgent3D, NavAgentRuntime3D, NavMeshRegistry3D, NavMeshSurface3D, NavPathResult3D, NavPathStatus3D};
+use me_scene::{NavAgent3D, NavAgentRuntime3D, NavLinkSpan3D, NavMeshLink3D, NavMeshRegistry3D, NavMeshSurface3D, NavPathResult3D, NavPathStatus3D};
 
 pub(crate) fn visible(app: &App, state: &EditorState) -> bool {
     !state.scene_is_2d && state.show_gizmos && (state.dock.is_tab_active("ai_navigation") || state.selected.is_some_and(|e| {
-        app.world.get::<NavMeshSurface3D>(e).is_some() || app.world.get::<NavAgent3D>(e).is_some()
+        app.world.get::<NavMeshSurface3D>(e).is_some() || app.world.get::<NavAgent3D>(e).is_some() || app.world.get::<NavMeshLink3D>(e).is_some()
     }))
 }
 
@@ -17,25 +18,53 @@ pub(crate) fn overlays(app: &App, state: &EditorState) -> (Option<NavMeshGizmo>,
         guid: r.active_guid, revision: r.revision, mesh: r.loaded_mesh.clone()?, islands: state.nav.islands,
     }));
     if !state.nav.path { return (mesh, None); }
-    let selected_agent = state.selected.and_then(|e| Some((app.world.get::<NavAgent3D>(e)?, app.world.get::<WorldTransform>(e)?, app.world.get::<NavAgentRuntime3D>(e))));
-    let settings = registry.and_then(|r| app.world.get::<NavMeshSurface3D>(r.active_surface?)).map(|surface| surface.settings).unwrap_or_default();
-    let body = selected_agent.filter(|(agent, _, _)| agent.enabled).map(|(_, transform, runtime)| NavAgentBodyGizmo {
-        origin: transform.translation(), radius: settings.agent_radius, height: settings.agent_height,
+    let settings = registry.and_then(|r| r.loaded_mesh.as_ref().map(|mesh| mesh.baked().settings)
+        .or_else(|| app.world.get::<NavMeshSurface3D>(r.active_surface?).map(|surface| surface.settings.sanitize().0))).unwrap_or_default();
+    let body = selected_agent(app, state).map(|(agent, transform, runtime)| NavAgentBodyGizmo {
+        origin: transform.translation() - Vec3::Y * agent.motion_settings().base_offset,
+        radius: settings.agent_radius, height: settings.agent_height,
         velocity: runtime.map(|runtime| runtime.velocity).unwrap_or_default(),
     });
-    let path = if state.is_playing {
-        selected_agent.and_then(|(agent, transform, runtime)| {
-            let runtime = runtime.filter(|_| agent.enabled)?;
-            let goal = runtime.destination?;
-            let start = transform.translation() - me_base::Vec3::Y * agent.base_offset;
-            let mut waypoints = runtime.waypoints.get(runtime.current_segment.saturating_add(1)..).unwrap_or_default().to_vec();
-            if !waypoints.is_empty() { waypoints.insert(0, start); }
-            let status = runtime.last_path_status?;
-            Some(NavPathGizmo { start, goal, extents: runtime.last_query_options.query_extents.into(),
-                result: NavPathResult3D { status, waypoints, start_poly: runtime.current_poly, end_poly: None, link_spans: Vec::new() } })
-        })
-    } else { preview_path(app, state) };
+    let path = displayed_path(app, state);
     (mesh, (body.is_some() || path.is_some()).then_some(NavAgentGizmo { body, path }))
+}
+
+fn selected_agent<'a>(app: &'a App, state: &EditorState) -> Option<(&'a NavAgent3D, &'a WorldTransform, Option<&'a NavAgentRuntime3D>)> {
+    let owner = state.selected?;
+    let agent = app.world.get::<NavAgent3D>(owner)?;
+    if !agent.enabled || !EditorState::is_entity_active(app, owner) || state.hidden_entities.contains(&owner.to_bits()) { return None; }
+    Some((agent, app.world.get::<WorldTransform>(owner)?, app.world.get::<NavAgentRuntime3D>(owner)))
+}
+
+pub(super) fn displayed_path(app: &App, state: &EditorState) -> Option<NavPathGizmo> {
+    if !state.is_playing { return preview_path(app, state); }
+    if !state.nav.path || !visible(app, state) { return None; }
+    let (agent, transform, runtime) = selected_agent(app, state)?;
+    let runtime = runtime?;
+    let status = runtime.last_path_status?;
+    let goal = runtime.destination?;
+    let start = transform.translation() - Vec3::Y * agent.motion_settings().base_offset;
+    let segment = runtime.current_segment;
+    // Paths can start with a link at waypoint zero. Keep its ground approach until the foot reaches the entrance.
+    let approaching_entry = runtime.current_poly.is_some()
+        && runtime.link_spans.iter().any(|span| span.entry_index == segment)
+        && runtime.waypoints.get(segment).is_some_and(|entry| start.distance_squared(*entry) > 1e-10);
+    let first_target = if approaching_entry { segment } else { segment.saturating_add(1) };
+    let tail = runtime.waypoints.get(first_target..).unwrap_or_default();
+    let mut waypoints = Vec::new();
+    if !tail.is_empty() {
+        waypoints.reserve(tail.len() + 1);
+        waypoints.push(start);
+        waypoints.extend_from_slice(tail);
+    }
+    let link_spans = runtime.link_spans.iter().filter(|span| span.entry_index >= segment && span.exit_index < runtime.waypoints.len())
+        .map(|span| NavLinkSpan3D {
+            entry_index: span.entry_index - segment + usize::from(approaching_entry),
+            exit_index: span.exit_index - segment + usize::from(approaching_entry),
+            ..*span
+        }).collect();
+    Some(NavPathGizmo { start, goal, extents: runtime.last_query_options.query_extents.into(),
+        result: NavPathResult3D { status, waypoints, start_poly: runtime.current_poly, end_poly: runtime.last_path_polys[1], link_spans } })
 }
 
 pub(super) fn preview_path(app: &App, state: &EditorState) -> Option<NavPathGizmo> {

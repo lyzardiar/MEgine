@@ -39,7 +39,7 @@ pub(crate) struct State {
 }
 
 pub(crate) fn editable(state: &EditorState, app: &App, owner: Entity) -> bool {
-    !state.is_playing && app.world.get_entity(owner).is_ok() && !state.locked_entities.contains(&owner.to_bits())
+    super::surface_editable(state, app, owner)
 }
 
 pub(crate) fn add_reason(state: &EditorState, app: &App, owner: Option<Entity>) -> &'static str {

@@ -1,9 +1,8 @@
-use super::{commit, edit_surface, surface};
+use super::{edit_surface, surface};
 use crate::state::{EditorState, FocusedInput, OpenMenu};
 use me_app::App;
 use me_ecs::Entity;
 use me_scene::{NavAgent3D, NavBakeSettings3D, NavMeshSurface3D};
-use me_scene::transaction::SceneOp;
 use winit::keyboard::KeyCode;
 
 const BAKE_FIELDS: [&str; 7] = ["NavField_AgentRadius", "NavField_AgentHeight", "NavField_MaxSlope", "NavField_StepHeight", "NavField_CellSize", "NavField_CellHeight", "NavField_MinRegionArea"];
@@ -93,13 +92,13 @@ pub(super) fn begin(state: &mut EditorState, app: &App, id: &str) -> bool {
         })
     };
     let Some(value) = value else { return false; };
-    if state.is_playing { return true; }
+    if state.is_playing || name.starts_with("NavAgent_") && field_owner.is_some_and(|e| !super::surface_editable(state, app, e)) { return true; }
     state.nav.error = None;
     state.nav.error_field = None;
     state.nav.field_owner = field_owner;
     state.focused_input = FocusedInput::InspectorCanvas;
     state.numeric_field = Some(id.to_owned());
-    state.numeric_draft = format!("{value:.4}");
+    state.numeric_draft = if name.starts_with("NavAgent_") { value.to_string() } else { format!("{value:.4}") };
     state.canvas_replace_draft = true;
     true
 }
@@ -128,10 +127,13 @@ pub(crate) fn finish_field(state: &mut EditorState, app: &mut App, apply: bool) 
         if name.starts_with("NavAgent") {
             if let Some(mut agent) = app.world.get::<NavAgent3D>(entity).copied() && let Some(field) = agent_number(name, &mut agent) {
                 let minimum = match name { "NavAgent_BaseOffset" => f32::MIN, "NavAgent_Accel" => 0.01, _ => 0.0 };
-                if value < minimum { state.nav.error = Some(format!("Enter a number of at least {minimum}")); state.nav.error_field = Some(id); }
+                if name == "NavAgent_BaseOffset" && !(-100.0..=100.0).contains(&value) {
+                    state.nav.error = Some("Base Offset must be between -100 and 100 m".into());
+                    state.nav.error_field = Some(id);
+                } else if value < minimum { state.nav.error = Some(format!("Enter a number of at least {minimum}")); state.nav.error_field = Some(id); }
                 else if value != *field {
                     *field = value;
-                    commit(state, app, "Edit NavMesh Agent 3D", SceneOp::SetNavAgent3D { entity_bits: entity.to_bits(), agent: Some(agent) });
+                    crate::inspector_nav::edit_agent(state, app, entity, Some(agent), "Edit NavMesh Agent 3D");
                 }
             }
         } else if let Some(mut surface) = app.world.get::<NavMeshSurface3D>(entity).cloned() && let Some(field) = bake_number(name, &mut surface.settings) {
@@ -174,7 +176,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, shift: 
 
 pub(crate) fn begin_scrub(state: &mut EditorState, app: &App, id: &str, x: f32) -> bool {
     let Some(field) = id.strip_prefix("NavScrub_") else { return false; };
-    if state.is_playing || !begin(state, app, field) { return false; }
+    if state.is_playing || !begin(state, app, field) || state.numeric_field.as_deref() != Some(field) { return false; }
     let value = state.numeric_draft.parse().unwrap_or_default();
     state.nav.scrub = Some((x, value));
     true
@@ -185,8 +187,9 @@ pub(crate) fn scrub_motion(state: &mut EditorState, x: f32, fine: bool) -> bool 
     let field = state.numeric_field.as_deref().unwrap_or_default().split('@').next().unwrap_or_default();
     let step = if field == "NavAgent_AngularSpeed" { 1.0 } else { 0.02 };
     let limit = match field { "NavAgent_Accel" => 0.01, "NavAgent_BaseOffset" => f32::MIN, _ => 0.0 };
-    let value = (initial + (x - origin) * step * if fine { 0.1 } else { 1.0 }).max(limit);
-    state.numeric_draft = format!("{value:.4}");
+    let value = initial + (x - origin) * step * if fine { 0.1 } else { 1.0 };
+    let value = if field == "NavAgent_BaseOffset" { value.clamp(-100.0, 100.0) } else { value.max(limit) };
+    state.numeric_draft = value.to_string();
     true
 }
 

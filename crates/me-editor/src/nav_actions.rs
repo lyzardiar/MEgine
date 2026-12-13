@@ -284,7 +284,7 @@ fn edit_command(name: &str, owner: Option<Entity>, state: &mut EditorState, app:
                     ("NavAgentAutoBrakingToggle", Some(mut agent)) => { agent.auto_braking = !agent.auto_braking; Some(agent) }
                     _ => None,
                 };
-                if let Some(agent) = next { commit(state, app, "Edit NavMesh Agent 3D", SceneOp::SetNavAgent3D { entity_bits: e.to_bits(), agent: Some(agent) }); }
+                if let Some(agent) = next { crate::inspector_nav::edit_agent(state, app, e, Some(agent), "Edit NavMesh Agent 3D"); }
             }
             if name == "NavAddAgentBtn" { state.close_menus(); }
         }
@@ -331,3 +331,6 @@ fn edit_surface_command(name: &str, state: &mut EditorState, app: &mut App, e: E
     };
     edit_surface(state, app, e, surface, label);
 }
+
+#[cfg(test)]
+mod agent_link_tests;

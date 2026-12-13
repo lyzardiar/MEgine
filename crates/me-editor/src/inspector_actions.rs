@@ -308,6 +308,12 @@ pub fn handle_inspector_command(
             crate::legacy_animation::edit_timeline(state, app, "Set Timeline looping", |tl| tl.looping = !tl.looping);
             return true;
         }
+        "CompCtx_Reset" | "CompCtx_Remove" if matches!(state.context_comp, Some(CompKind::NavAgent3D | CompKind::NavLink3D)) => {
+            if components::current_owner(state, app) == Some(e) {
+                if name == "CompCtx_Reset" { reset_component(state, app, e); } else { remove_component(state, app, e); }
+            }
+            return true;
+        }
         "CompCtx_Reset" | "CompCtx_Remove" if matches!(state.context_comp, Some(CompKind::Timeline | CompKind::Animator)) => {
             if name == "CompCtx_Reset" { reset_component(state, app, e); } else { remove_component(state, app, e); }
             return true;
