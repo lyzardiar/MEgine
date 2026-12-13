@@ -118,6 +118,9 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     }
     if let Some(panel) = nested_asset::build(tree, state, w, h) { return panel; }
     if let Some(asset_path) = asset_lock::selected_preview(state) {
+        if me_asset::physics_material_2d::is_material_path(asset_path) {
+            return crate::physics_material_2d::asset::build(tree, app, state, asset_path, w, h);
+        }
         if crate::state::audio::is_audio(asset_path) || crate::state::audio::unsupported(asset_path) {
             return crate::state::audio::importer_ui::build(tree, app, state, asset_path, w, h);
         }

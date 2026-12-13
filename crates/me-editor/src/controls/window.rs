@@ -27,6 +27,7 @@ impl crate::NativeEditorRunner {
 impl EditorInputController {
     pub(super) fn authoring_motion(&mut self, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) -> bool {
         let x = self.cursor_px[0];
+        if crate::physics_material_2d::asset::motion(state, app, x) { return true; }
         self.move_frame_debugger_picker(tree, state);
         crate::nav_actions::link::input::motion(state, app, self.cursor_px, self.modifiers.control_key())
             || crate::inspector_2d::adaptive::motion(state, app, x)
@@ -37,6 +38,7 @@ impl EditorInputController {
     }
 
     pub(super) fn authoring_pointer(&mut self, button: MouseButton, btn_state: ElementState, tree: &UiTree, state: &mut EditorState, app: &mut App, renderer: Option<&SceneRenderer>) -> bool {
+        if crate::physics_material_2d::asset::pointer(tree, self.cursor_px, button, btn_state, state, app) { return true; }
         if button == MouseButton::Left && btn_state.is_pressed() {
             crate::inspector_lod_group::before_press(tree, self.cursor_px, state, app);
         }
@@ -104,6 +106,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        crate::physics_material_2d::asset::cancel(state, app);
         crate::state::snap_step::cancel(state);
         crate::project_panel::marquee::cancel(state);
         self.cancel_rect_drag(app);

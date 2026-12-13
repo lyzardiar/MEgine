@@ -1,5 +1,7 @@
 //! Material identity and physics updates follow the same project revision as Project rows.
 
+pub(crate) mod asset;
+
 use crate::state::EditorState;
 use me_app::App;
 use me_asset::physics_material_2d::MaterialIndex;
@@ -36,11 +38,13 @@ fn cache(state: &EditorState, index: Result<MaterialIndex, String>) -> Cached {
 /// The worker has already read matching entries. Publish only *after* installing
 /// the new revision, so a cancelled or stale job cannot change live contacts.
 pub(crate) fn install(state: &EditorState, materials: Result<MaterialIndex, String>) {
+    state.pmat_drafts.invalidate();
     state.pmat_index.snapshot.replace(Some(cache(state, materials)));
     state.pmat_index.pending.set(true);
 }
 
 pub(crate) fn invalidate_index(state: &EditorState) {
+    state.pmat_drafts.invalidate();
     state.pmat_index.snapshot.replace(None);
     state.pmat_index.pending.set(true);
 }

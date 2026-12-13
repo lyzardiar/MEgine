@@ -123,6 +123,10 @@ pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
     if state.tile_palette.project_reveal().as_ref().is_some_and(|asset| *asset != path) {
         if let Some(scroll) = state.tile_palette.take_project_reveal_offset() { state.project_scroll = scroll; }
     }
+    if state.selected_asset.as_ref() != Some(&path) && me_asset::physics_material_2d::is_material_path(&path) {
+        state.insp_scroll = 0.0;
+        state.pmat_drafts.invalidate();
+    }
     crate::inspector_panel::tile_inspector_actions::inspect(state, &path);
     state.rule_tile.show_inspector = crate::rule_tile_actions::is_asset(&path) || crate::rule_tile_variant::is_asset(&path);
     crate::rule_tile_actions::inspect(state, &path);
@@ -226,6 +230,7 @@ fn run_command(
             return crate::project_panel::selection::block_single_action(state, "This command");
         }
     }
+    if crate::physics_material_2d::asset::command(name, state, app) { return true; }
     if crate::inspector_lod_group::command(name, state, app) { return true; }
     if crate::viewport_tabs::scene_path::command(name, state, app) { return true; }
     if crate::viewport_scene::gizmo_types::toggle(state, name) { return true; }
