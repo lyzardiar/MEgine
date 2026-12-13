@@ -12,6 +12,18 @@ use std::sync::Arc;
 struct ResidentSkinMesh {
     allocation: SkinMeshAllocation,
     joint_count: u16,
+    digest: [u8; 32],
+}
+
+fn geometry_digest(mesh: &CookedMesh, skin: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update((mesh.vertices.len() as u64).to_le_bytes());
+    hash.update(bytemuck::cast_slice::<_, u8>(&mesh.vertices));
+    hash.update((mesh.indices.len() as u64).to_le_bytes());
+    hash.update(bytemuck::cast_slice::<_, u8>(&mesh.indices));
+    hash.update(skin);
+    hash.finalize().into()
 }
 
 #[derive(Default)]
@@ -55,6 +67,18 @@ impl SceneRenderer {
         if let Some(id) = key.as_ref().and_then(|key| self.skinned_mesh_id(key)) {
             return Some(id);
         }
+        let digest = geometry_digest(mesh, skin_vertices);
+        let id = self.stage_skin_stream(name, source_path, mesh, skin_vertices, joint_count, digest)?;
+        if let Some(key) = key {
+            self.skin_meshes.keys.insert(key, id);
+        }
+        Some(id)
+    }
+
+    fn stage_skin_stream(
+        &mut self, name: impl Into<String>, source_path: Option<String>,
+        mesh: &CookedMesh, skin_vertices: &[u8], joint_count: usize, digest: [u8; 32],
+    ) -> Option<u32> {
         if !(1..=MAX_SKIN_JOINTS).contains(&joint_count) || mesh.indices.is_empty() || !mesh.indices.len().is_multiple_of(3)
             || skin_vertices.len() as u64 != mesh.vertices.len() as u64 * SKIN_VERTEX_STRIDE
             || mesh.indices.iter().any(|&index| index as usize >= mesh.vertices.len())
@@ -67,10 +91,9 @@ impl SceneRenderer {
             return None;
         }
         let (id, allocation) = self.upload_mesh_streams(name, source_path, mesh, Some(skin_vertices))?;
-        self.skin_meshes.allocations.insert(id, ResidentSkinMesh { allocation: allocation.expect("skin stream was allocated"), joint_count: joint_count as u16 });
-        if let Some(key) = key {
-            self.skin_meshes.keys.insert(key, id);
-        }
+        self.skin_meshes.allocations.insert(id, ResidentSkinMesh {
+            allocation: allocation.expect("skin stream was allocated"), joint_count: joint_count as u16, digest,
+        });
         Some(id)
     }
 
@@ -90,12 +113,7 @@ impl SceneRenderer {
     }
 
     fn stage_static_model(&mut self, key: &SkinMeshKey, name: impl Into<String>, path: String, mesh: &CookedMesh) -> Option<(u32, [u8; 32])> {
-        use sha2::{Digest, Sha256};
-        let mut hash = Sha256::new();
-        hash.update((mesh.vertices.len() as u64).to_le_bytes());
-        hash.update(bytemuck::cast_slice::<_, u8>(&mesh.vertices));
-        hash.update(bytemuck::cast_slice::<_, u8>(&mesh.indices));
-        let digest: [u8; 32] = hash.finalize().into();
+        let digest = geometry_digest(mesh, &[]);
         if let Some(&(id, previous)) = self.skin_meshes.static_keys.get(key) && previous == digest {
             return Some((id, digest));
         }
@@ -111,8 +129,19 @@ impl SceneRenderer {
         let first_new = self.meshes.len();
         let staged: Result<Vec<_>, String> = models.iter().map(|(key, model)| {
             let allocation = match &model.skin {
-                Some(Ok(skin)) => self.upload_skin_stream(None, name, Some(path.to_owned()), &model.mesh,
-                    bytemuck::cast_slice(&skin.vertices), skin.joints.len()).map(|id| (id, None)),
+                Some(Ok(skin)) => {
+                    // A new rig or animation can reuse identical geometry. The new CPU model
+                    // is still published by the caller after the entire batch succeeds.
+                    let vertices = bytemuck::cast_slice(&skin.vertices);
+                    let digest = geometry_digest(&model.mesh, vertices);
+                    let resident = self.skinned_mesh_id(key).filter(|id| {
+                        self.skin_meshes.allocations.get(id).is_some_and(|mesh| {
+                            mesh.digest == digest && usize::from(mesh.joint_count) == skin.joints.len()
+                        })
+                    });
+                    resident.or_else(|| self.stage_skin_stream(name, Some(path.to_owned()), &model.mesh,
+                        vertices, skin.joints.len(), digest)).map(|id| (id, None))
+                }
                 Some(Err(_)) | None => self.stage_static_model(key, name, path.to_owned(), &model.mesh)
                     .map(|(id, digest)| (id, Some(digest))),
             };
@@ -207,6 +236,33 @@ mod reimport_tests {
             clips: Vec::new(),
         };
         Arc::new(CookedGltfModel { mesh, skin: Some(Ok(skin)), material: Default::default(), warnings: Vec::new() })
+    }
+
+    #[test]
+    fn model_reimport_reuses_unchanged_geometry_but_detects_skin_only_edits() {
+        let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("GPU adapter");
+        let mut renderer = SceneRenderer::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let path = "assets/Arm.gltf";
+        let key = SkinMeshKey::new(None, path, 0);
+        let mut source = model(0.5, true);
+        let upload = |renderer: &mut SceneRenderer, source: &Arc<CookedGltfModel>| {
+            renderer.reimport_model_geometry(&[(key.clone(), Arc::clone(source))], "Arm", path).unwrap()[0]
+        };
+        let first = upload(&mut renderer, &source);
+        let snapshot = |renderer: &SceneRenderer| (renderer.mega_buffer.cursors(),
+            renderer.skin_vertex_bytes_used(), renderer.all_meshes().len());
+        let original = snapshot(&renderer);
+        for _ in 0..32 {
+            assert_eq!(upload(&mut renderer, &model(0.5, true)), first);
+        }
+        assert_eq!(snapshot(&renderer), original);
+        let skin = Arc::get_mut(&mut source).unwrap().skin.as_mut().unwrap().as_mut().unwrap();
+        skin.vertices[0].weights = [0.75, 0.25, 0.0, 0.0];
+        let updated = upload(&mut renderer, &source);
+        assert_ne!(updated, first);
+        assert_eq!(upload(&mut renderer, &source), updated);
+        assert_eq!(renderer.skinned_mesh_id(&key), Some(updated));
+        assert_eq!(renderer.all_meshes().len(), original.2 + 1);
     }
 
     #[test]
