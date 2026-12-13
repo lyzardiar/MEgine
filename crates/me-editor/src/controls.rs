@@ -875,7 +875,9 @@ impl EditorInputController {
         if crate::skinning_3d::picker_row(&name) {
             if state.open_menu == OpenMenu::Skin3dPicker {
                 let handled = handle_unity_command(&name, state, app, renderer.as_deref_mut());
-                if handled && name.starts_with("SkinPage_") {
+                if handled && (name.starts_with("SkinPage_") || name == "SkinMenu_Rebind"
+                    && state.skin_ui.picker.as_ref().is_some_and(|(anchor, _, _)| anchor == "SkinMenu_Rebind"))
+                {
                     state.submenu_id = None;
                     state.menu_navigation.reset();
                 } else { state.close_menus(); }

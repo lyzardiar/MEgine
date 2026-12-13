@@ -144,7 +144,7 @@ fn skin3d_component_menu_locate_and_importer_follow_the_locked_entity() {
     editor.state.project_type_filter = AssetTypeFilter::Audio;
 
     editor.click("CompMenu_SkinnedMesh3D", HEIGHT);
-    editor.click("Btn_Skin3dLocate", HEIGHT);
+    editor.click("SkinMenu_Locate", HEIGHT);
     assert_eq!(editor.state.selected_asset.as_deref(), Some(path.as_path()));
     assert_eq!(editor.state.current_dir.as_path(), path.parent().unwrap());
     assert!(editor.state.project_search.is_empty());
@@ -156,7 +156,7 @@ fn skin3d_component_menu_locate_and_importer_follow_the_locked_entity() {
 
     editor.click("CompMenu_SkinnedMesh3D", HEIGHT);
     editor.state.insp_scroll = 10.0;
-    editor.click("Btn_Skin3dInspect", HEIGHT);
+    editor.click("SkinMenu_Inspect", HEIGHT);
     assert_eq!(editor.state.selected_asset.as_deref(), Some(path.as_path()));
     assert_eq!(editor.state.focus_panel, FocusPanel::Project);
     assert!(!editor.state.inspector_locked);
@@ -181,8 +181,8 @@ fn skin3d_model_reveal_failure_preserves_project_focus_and_lock() {
     editor.state.insp_scroll = 8.0;
 
     for (key, expected) in [
-        (KeyCode::End, "Btn_Skin3dInspect"),
-        (KeyCode::Home, "Btn_Skin3dLocate"),
+        (KeyCode::End, "SkinMenu_Inspect"),
+        (KeyCode::Home, "SkinMenu_Locate"),
     ] {
         assert!(control_actions::handle_unity_command(
             "CompMenu_SkinnedMesh3D",

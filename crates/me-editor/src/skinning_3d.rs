@@ -117,7 +117,8 @@ fn model_entry_id(relative: &str) -> String {
 }
 
 pub(crate) fn picker_row(id: &str) -> bool {
-    ["SkinModel_", "SkinClip_", "SkinPage_"].iter().any(|prefix| id.starts_with(prefix))
+    matches!(id, "SkinMenu_Rebind" | "SkinMenu_Locate" | "SkinMenu_Inspect")
+        || ["SkinModel_", "SkinClip_", "SkinPage_"].iter().any(|prefix| id.starts_with(prefix))
 }
 
 pub(crate) fn open_picker(state: &mut EditorState, entity: Entity, anchor: &str) {
@@ -130,7 +131,7 @@ pub(crate) fn picker_entries<'a>(state: &'a EditorState, app: &App, height: f32)
     if state.open_menu != OpenMenu::Skin3dPicker || state.inspected_entity() != Some(*entity) || state.is_playing { return None; }
     let binding = app.world.get::<SkinnedMesh3D>(*entity)?;
     let mut entries = if anchor == "CompMenu_SkinnedMesh3D" {
-        vec![item("SkinMenu_Rebind", None, "Rebind Model…", ""), item("Btn_Skin3dLocate", None, "Locate Model", ""), item("Btn_Skin3dInspect", None, "Open Model Importer", "")]
+        vec![item("SkinMenu_Rebind", None, "Rebind Model…", ""), item("SkinMenu_Locate", None, "Locate Model", ""), item("SkinMenu_Inspect", None, "Open Model Importer", "")]
     } else if model_picker(anchor) {
         // The asset index can refresh between rendering a row and activating it.
         model_paths(state).map(|path| {
@@ -176,6 +177,16 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, mut re
         _ => {}
     }
     if state.open_menu != OpenMenu::Skin3dPicker && picker_row(name) { return true; }
+    // Inline buttons share the action, but a stale popup must never resolve
+    // against a newly inspected object via the inline command route.
+    if name.starts_with("SkinMenu_") && !state.skin_ui.picker.as_ref().is_some_and(|(anchor, target, _)|
+        anchor == "CompMenu_SkinnedMesh3D" && state.inspected_entity() == Some(*target)
+    ) { return true; }
+    let name = match name {
+        "SkinMenu_Locate" => "Btn_Skin3dLocate",
+        "SkinMenu_Inspect" => "Btn_Skin3dInspect",
+        _ => name,
+    };
     if state.is_playing { return false; }
     let Some(entity) = state.inspected_entity() else { return false };
     let Some(skin) = app.world.get::<SkinnedMesh3D>(entity) else { return false };
