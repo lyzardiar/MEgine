@@ -76,7 +76,7 @@ pub use tilemap_contract::{
     ComputedTileColliderChunks2D, SerializedTilemapCollider2D, TileChunkCollisionShape2D, TileColliderChunk2D, TileColliderGeometryMode, TileColliderProvider2D, TilemapCollider2D,
 };
 pub use transforms2d::{EffectiveCollider2D, effective_collider_2d, live_physics_transform_2d};
-pub use transforms3d::{EffectiveCollider3D, effective_collider_3d};
+pub use transforms3d::{EffectiveCollider3D, degenerate_scale_ancestor_3d, effective_collider_3d};
 pub use world2d::{ColliderRef2D, ParticleQuerySnapshot2D, PhysicsWorld2D, reset_physics_2d, set_physics_settings_2d, sync_bodies_and_colliders_2d};
 pub use world2d::{BodyDisplayPose2D, BodyDisplaySample2D, PhysicsStepEvents2D, refresh_display_bindings};
 pub use world2d::{BodyMassProperties2D, PhysicsBodySample2D, PhysicsContactSample2D, PhysicsRayProbe2D, PhysicsStepSample2D, PolygonColliderDiagnostic2D, PolygonColliderIssue2D, sample_physics_2d};

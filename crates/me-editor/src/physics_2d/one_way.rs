@@ -31,7 +31,7 @@ pub(super) fn is_field(field: Field) -> bool {
 pub(super) fn present(world: &World, entity: Entity) -> bool { world.get::<OneWayPlatform2D>(entity).is_some() }
 
 pub(super) fn sensor(world: &World, entity: Entity) -> bool {
-    world.get::<Collider2D>(entity).is_some_and(|c| c.is_sensor) || world.get::<TilemapCollider2D>(entity).is_some_and(|c| c.is_sensor)
+    world.get::<Collider2D>(entity).is_some_and(|c| c.enabled && c.is_sensor) || world.get::<TilemapCollider2D>(entity).is_some_and(|c| c.enabled && c.is_sensor)
 }
 
 pub(super) fn add_diagnostics(app: &mut App, issues: &mut std::collections::HashSet<(Entity, &'static str)>) {
@@ -186,9 +186,9 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
 }
 
 fn convert_solid(state: &mut EditorState, app: &mut App, entity: Entity) {
-    let collider = app.world.get::<Collider2D>(entity).filter(|c| c.is_sensor)
+    let collider = app.world.get::<Collider2D>(entity).filter(|c| c.enabled && c.is_sensor)
         .map(|c| Edit::Collider2D(Some(Collider2D { is_sensor: false, ..c.clone() })));
-    let tilemap = app.world.get::<TilemapCollider2D>(entity).filter(|c| c.is_sensor)
+    let tilemap = app.world.get::<TilemapCollider2D>(entity).filter(|c| c.enabled && c.is_sensor)
         .map(|c| Edit::TilemapCollider2D(Some(TilemapCollider2D { is_sensor: false, ..*c })));
     if collider.is_some() || tilemap.is_some() {
         edit_components(state, app, entity, "Disable Is Trigger", collider.into_iter().chain(tilemap));
@@ -262,3 +262,7 @@ pub(crate) fn adjust_slider(step: f32, state: &mut EditorState, app: &mut App) -
     }
     true
 }
+
+#[cfg(test)]
+#[path = "one_way_contact_tests.rs"]
+mod contact_tests;

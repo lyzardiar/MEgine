@@ -16,6 +16,9 @@ mod actions;
 #[cfg(test)]
 #[path = "physics_3d/picker_owner_tests.rs"]
 mod picker_owner_tests;
+#[cfg(test)]
+#[path = "physics_3d/contact_filter_tests.rs"]
+mod contact_filter_tests;
 #[path = "physics_3d/material.rs"]
 pub(crate) mod material;
 #[path = "physics_3d/inspector.rs"]

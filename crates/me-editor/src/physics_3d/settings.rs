@@ -3,7 +3,7 @@ use crate::state::{CompKind, EditorState, FocusPanel, OpenMenu};
 use crate::theme_ext::pk;
 use crate::kit;
 use me_app::App;
-use me_ecs::{Entity, ParentEntity};
+use me_ecs::Entity;
 use me_physics::{Collider3D, PhysicsWorld3D, RigidBody3D};
 use me_scene::SceneOp;
 use me_ui::{FontKind, UiNodeId, UiStyle, UiTree};
@@ -112,13 +112,5 @@ pub(super) fn entity_command(name: &str, state: &mut EditorState, app: &mut App)
 }
 
 pub(super) fn scaled_ancestor(app: &App, entity: Entity) -> Option<Entity> {
-    let mut next = entity;
-    let mut parent = None;
-    for _ in 0..128 {
-        next = app.world.get::<ParentEntity>(next)?.0;
-        parent.get_or_insert(next);
-        if app.world.get::<me_ecs::LocalTransform>(next).is_some_and(|local| local.scale.iter().any(|v| !v.is_finite() || v.abs() < 0.0001)) { return Some(next); }
-        if app.world.get::<ParentEntity>(next).is_none() { break; }
-    }
-    parent
+    me_physics::degenerate_scale_ancestor_3d(&app.world, entity)
 }

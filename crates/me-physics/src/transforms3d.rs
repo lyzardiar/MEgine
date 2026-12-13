@@ -23,6 +23,19 @@ pub fn effective_collider_3d(world: &World, entity: Entity, collider: &Collider3
     Some(EffectiveCollider3D { shape, center: pose.translation, rotation: pose.rotation })
 }
 
+/// Locate the ancestor where the effective scale first becomes unusable for this collider.
+pub fn degenerate_scale_ancestor_3d(world: &World, entity: Entity) -> Option<Entity> {
+    let mut frames = HashMap::new();
+    let frame = hierarchy_transform(world, entity, &mut frames);
+    if !frame.active || frame.valid_scale() { return None; }
+    let mut node = entity;
+    while let Some(parent) = world.get::<ParentEntity>(node) {
+        if frames.get(&parent.0).is_none_or(|frame| frame.valid_scale()) { break; }
+        node = parent.0;
+    }
+    (node != entity).then_some(node)
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct TransformFrame3D {
     pub matrix: Mat4,

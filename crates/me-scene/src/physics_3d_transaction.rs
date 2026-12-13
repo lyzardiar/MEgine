@@ -24,7 +24,7 @@ pub fn reciprocate_collision_mask_3d(world: &mut World, source: Entity, target_l
     validate_layer(source_layer)?;
     validate_layer(target_layer)?;
     let mut updates: Vec<_> = world.query::<(Entity, &Collider3D, Option<&SceneLayer>)>().iter(world)
-        .filter(|(_, _, layer)| layer.map_or(0, |layer| layer.0) == target_layer)
+        .filter(|(_, _, layer)| layer.map_or(0, |layer| layer.0.min(31)) == target_layer)
         .filter_map(|(entity, collider, _)| {
             let mask = collider.collision_mask | (1u32 << source_layer);
             (mask != collider.collision_mask).then_some((entity.to_bits(), mask))
