@@ -12,6 +12,8 @@ use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 mod apply_checks;
 #[path = "inspector_prefab_mesh_tests.rs"]
 mod mesh_sections;
+#[path = "inspector_prefab_tests/audio_routes.rs"]
+mod audio_routes;
 
 const ASSETS: &str = "assets/prefab-instance-overrides";
 const SOURCE: &str = "Prefabs/BannerUnit.prefab.ron";

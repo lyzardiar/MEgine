@@ -271,8 +271,7 @@ fn restore_focus(state: &mut EditorState, app: &App, session: &Session, keep_row
         PrefabApplyScope::Field(field) => field_controls(field.as_str()),
         PrefabApplyScope::MeshSection(section) => vec![super::mesh_menu(*section).into()],
         PrefabApplyScope::Component(key) => component_fold(key.as_str()).map(|id| {
-            if let Some(slot) = id.strip_prefix("Fold_Script_") { format!("ScriptMenu_{slot}") }
-            else { format!("CompMenu_{}", id.trim_start_matches("Fold_")) }
+            super::fields::component_menu_id(key.as_str(), id.trim_start_matches("Fold_"))
         }).into_iter().collect(),
         PrefabApplyScope::Instance => Vec::new(),
     };

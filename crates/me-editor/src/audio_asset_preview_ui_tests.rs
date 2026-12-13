@@ -88,6 +88,9 @@ fn is_button(tree: &UiTree, id: &str) -> bool {
     tree.iter().any(|(_, node)| node.name == id && matches!(&node.kind, WidgetKind::Button { .. }))
 }
 
+#[path = "audio_asset_preview_ui_tests/clip_rebind.rs"]
+mod clip_rebind;
+
 #[test]
 fn audio_inspector_unsupported_formats_from_project_clicks_expose_reveal_only() {
     let mut ui = PreviewUi::new();

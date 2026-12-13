@@ -152,6 +152,12 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("tilemap.enabled", &["TilemapEnabledToggle"]), ("tilemap.cells", &["TilemapCellsOverrideRow"]),
 ];
 
+pub(super) fn component_menu_id(key: &str, suffix: &str) -> String {
+    if let Some(slot) = suffix.strip_prefix("Script_") { format!("ScriptMenu_{slot}") }
+    else if key == "audio_source" { "CompMenu_AudioSrc".to_owned() }
+    else { format!("CompMenu_{suffix}") }
+}
+
 pub(super) fn component_fold(key: &str) -> Option<String> {
     if key == "lod_group" { return Some(crate::inspector_lod_group::HEADER.into()); }
     if key == "rigid_body_2d" { return Some("P2FoldBody".into()); }
@@ -409,7 +415,7 @@ pub(super) fn decorate(tree: &mut UiTree, app: &App, state: &EditorState, conten
                 tree.add_child(header, badge);
             }
         }
-        let menu_id = if key == "audio_source" { "CompMenu_AudioSrc".to_owned() } else { format!("CompMenu_{suffix}") };
+        let menu_id = component_menu_id(&key, &suffix);
         if covered && !suffix.is_empty() && locate(tree, &menu_id).is_none() && !suffix.starts_with("Script_") {
             state.prefab_ui.menu_hits.borrow_mut().push((menu_id.clone(), key.clone()));
             button(tree, state, header, &menu_id, "", Some(ic::MORE_VERTICAL), [22.0, 22.0], true, false);
