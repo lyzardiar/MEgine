@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E429`、`E430`、`E431` 对应 `3f00065914..53772603e1`（含首尾）。Windows Debug 集成 194 项通过，1 项定向多边形回放未执行。编辑器、CLI、Player 和 Hub 构建成功，快速启动副本与编辑器 SHA-256 相同。架构检查 26 个 crate 通过，93 条提醒。证据在本地 `tmp/docs-artifacts/editor-wave2/batch139-*`。
+
 - `E426`、`E427`、`E428` 对应 `bcc36b302d..d64c5e59ec`（含首尾）。Windows Debug 共 268 项通过，无失败和忽略，覆盖原始字节保留、版本冲突、取消清理、非当前文档、停止播放、回滚和重做、手工重绑及旧 ID 复用。ARM64 Android Player 库与测试目标检查通过，工具为 NDK 29，见 arm64-refresh.log。证据在本地 `tmp/docs-artifacts/editor-wave2/batch138-*`。
 
 - `E423`、`E424`、`E425` 对应 `b256874636..707bfed65d`（含首尾）。Windows Debug 集成 54 项通过。真包玄武岩和海藻离屏确认参数按钮及警示可见。Web 三份实包在 Edge WebGPU 启动 Ready，640×360 比较底色与法线分别改变 2,840 与 2,670 像素，保留 web-refresh-compare.log 与 compareFinal/result.json。证据在本地 `tmp/docs-artifacts/editor-wave2/batch137-*`。
