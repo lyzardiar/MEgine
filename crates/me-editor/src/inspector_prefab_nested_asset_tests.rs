@@ -123,8 +123,16 @@ fn prefab_nested_asset_visit_child_and_return_keeps_parent_draft_and_undo() {
     press(RETURN, &mut state, &mut app);
     assert_eq!(state.selected_asset.as_deref(), Some(p.as_path()));
     assert_eq!(session(&state).unwrap().workspace.authored(), &draft);
+    // No intervening redraw. The tab order still describes the child view.
     history_key(KeyCode::KeyZ, ModifiersState::CONTROL, &mut state, &mut app);
     assert_eq!(session(&state).unwrap().workspace.authored(), &before);
+    history_key(KeyCode::KeyY, ModifiersState::CONTROL, &mut state, &mut app);
+    assert_eq!(session(&state).unwrap().workspace.authored(), &draft);
+    press(INSERT, &mut state, &mut app);
+    assert!(session(&state).unwrap().form.is_some());
+    history_key(KeyCode::KeyZ, ModifiersState::CONTROL, &mut state, &mut app);
+    history_key(KeyCode::KeyS, ModifiersState::CONTROL, &mut state, &mut app);
+    assert_eq!(session(&state).unwrap().workspace.authored(), &draft);
     assert_eq!([fs::read(&p).unwrap(), fs::read(&c).unwrap()], original);
 }
 

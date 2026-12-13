@@ -371,8 +371,15 @@ fn stage_action(id: &str, session: &mut Session, focus: &mut String) -> Result<(
 
 pub(crate) fn click(id: &str, state: &mut EditorState, app: &mut App) -> bool {
     if !id.starts_with(PREFIX) { return false; }
-    let Some(path) = selected(state).map(Path::to_owned) else { return true; };
     if !state.prefab_ui.tab_order.borrow().iter().any(|entry| entry == id) { return true; }
+    run_action(id, state, app)
+}
+
+fn run_action(id: &str, state: &mut EditorState, app: &mut App) -> bool {
+    let Some(path) = selected(state).map(Path::to_owned) else { return true; };
+    if matches!(id, SAVE | UNDO | REDO) && session(state).is_none_or(|s| {
+        s.form.is_some() || s.removal.is_some() || id == SAVE && s.effective.is_err()
+    }) { return true; }
     if id != CANCEL && id != DISMISS && id != RETURN && !id.starts_with(LOCATE) && !editable(state) { return true; }
     crate::keyboard::finish_text_focus(state, app);
     state.close_menus();
@@ -503,7 +510,12 @@ pub(crate) fn key(input: &EditorKeyInput<'_>, [ctrl, shift, alt]: [bool; 3], sta
             return true;
         }
     };
-    if !input.repeat { click(action, state, app); }
+    if !input.repeat {
+        // Return to Parent can be followed by a shortcut before the next paint.
+        // The child's old tab order cannot decide which parent commands are valid.
+        if matches!(action, SAVE | UNDO | REDO) { run_action(action, state, app); }
+        else { click(action, state, app); }
+    }
     true
 }
 
