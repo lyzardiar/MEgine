@@ -29,6 +29,9 @@ fn reimport(state: &mut EditorState, app: &mut App, renderer: &mut SceneRenderer
     assert!(state.status_message.contains("Reimported"), "{}", state.status_message);
 }
 
+#[path = "model_refresh_tests/mesh_selection.rs"]
+mod mesh_selection;
+
 #[test]
 fn model_refresh_stages_changed_static_and_skinned_buffers_until_reimport() {
     let mut renderer = renderer();
