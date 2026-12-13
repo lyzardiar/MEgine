@@ -212,3 +212,7 @@ fn inspector_header_physics_layer_uses_its_native_history() {
     assert_eq!(editor.app.world.get::<SceneLayer>(entity).unwrap().0, 3);
     assert_eq!(editor.app.world.get::<me_physics::Collider3D>(entity).unwrap().collision_mask, collider.collision_mask);
 }
+
+#[cfg(test)]
+#[path = "tag_layer_picker.rs"]
+mod tag_layer_picker;

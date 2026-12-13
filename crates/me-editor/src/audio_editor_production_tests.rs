@@ -853,3 +853,7 @@ fn audio_drop_rechecks_file_and_refuses_invalid_targets_before_import() {
     assert!(!sidecar.exists());
     assert_eq!(history(&app), before);
 }
+
+#[cfg(test)]
+#[path = "bus_picker.rs"]
+mod bus_picker;

@@ -11,6 +11,10 @@ use me_scene::{CanvasBindingSlot as Slot, RectMask2D, RectTransform, RuntimeCanv
 use me_ui::icons::lucide as ic;
 use std::path::Path;
 
+#[cfg(test)]
+#[path = "invalid_reference.rs"]
+mod invalid_reference;
+
 pub(crate) const CREATE: &str = "Menu_CreateUiVirtualList";
 pub(crate) const ADD: &str = "AddComp_UiVirtualList";
 pub(crate) const FOLD: &str = "Fold_UiVirtualList";
@@ -271,7 +275,11 @@ fn handle_button(name: &str, state: &mut EditorState, app: &mut App, e: Entity, 
     let template = value.row_template.resolve(&app.world);
     if let Some((picker, key)) = name.strip_prefix("VListPick_").and_then(|id| id.rsplit_once('_'))
         && let (Some(slot), Ok(bits)) = (slot(picker), key.parse::<u64>()) {
-        change_binding(state, app, e, slot, (bits != 0).then(|| Entity::try_from_bits(bits)).flatten());
+        if bits == 0 {
+            change_binding(state, app, e, slot, None);
+        } else if let Some(target) = Entity::try_from_bits(bits) {
+            change_binding(state, app, e, slot, Some(target));
+        }
         return true;
     }
     match name {
@@ -315,3 +323,7 @@ fn handle_button(name: &str, state: &mut EditorState, app: &mut App, e: Entity, 
 
 pub(super) fn select_target(state: &mut EditorState, app: &mut App, entity: Entity) { select_reveal(state, app, entity); }
 pub(super) fn commit_value(state: &mut EditorState, app: &mut App, entity: Entity, label: &str, value: UiVirtualList) { set(state, app, entity, label, value); }
+
+#[cfg(test)]
+#[path = "virtual_picker.rs"]
+mod virtual_picker;

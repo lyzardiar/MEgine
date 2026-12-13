@@ -168,3 +168,7 @@ fn drag_drop_editor_bindings_channels_and_color_use_transactions() {
     assert!(state.undo(&mut app).is_some());
     assert_eq!(app.world.get::<UiDropZone>(e).unwrap().hover_accept_color, original);
 }
+
+#[cfg(test)]
+#[path = "drag_picker.rs"]
+mod drag_picker;
