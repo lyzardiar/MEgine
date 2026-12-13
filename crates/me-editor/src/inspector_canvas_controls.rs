@@ -421,8 +421,8 @@ impl Form<'_> {
             self.tree.add_child(row, swatch);
         }
         self.field("Input_FieldCaretWidth", "Caret Width (px)");
-        self.field("Input_FieldBlinkInterval", "Caret Blink Interval (ms)");
-        self.caption("Lbl_InputBlinkInterval", "0 keeps the caret visible.", pk::MUTED);
+        self.field("Input_FieldBlinkInterval", "Blink Interval (ms)");
+        self.caption("Lbl_InputBlinkInterval", "Use 1-5 px. Set the interval to 0 for a steady caret.", pk::MUTED);
         crate::inspector_2d::canvas_form::heading(self.tree, self.body, "InputEventTitle", "Events");
         let history = self.app.world.get_resource::<me_ui_bridge::CanvasRuntime>().filter(|_| self.state.is_playing).map(|runtime| runtime.input_history(&self.app.world, self.e));
         for (id, title, key, event, recent) in [
