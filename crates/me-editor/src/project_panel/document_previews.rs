@@ -1,6 +1,7 @@
-//! Static authoring thumbnails from bounded Scene or Prefab documents;
+//! Static authoring thumbnails from bounded Scene, Prefab or 2D clip documents;
 //! construct no ECS world and run no project code.
 mod assets;
+mod clip;
 mod mesh;
 mod render;
 mod surface;
@@ -24,13 +25,14 @@ const MAX_DEPTH: usize = 24;
 const MAX_EDGE: u32 = super::thumbnails::DETAIL_EDGE;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Format { SceneRon, PrefabRon, SceneBinary }
+enum Format { SceneRon, PrefabRon, SceneBinary, ClipRon }
 
 fn format(path: &Path) -> Option<Format> {
     let name = path.file_name()?.to_str()?.to_ascii_lowercase();
     if name.ends_with(".mscene.bin") { Some(Format::SceneBinary) }
     else if name.ends_with(".mscene.ron") { Some(Format::SceneRon) }
     else if name.ends_with(".prefab.ron") { Some(Format::PrefabRon) }
+    else if name.ends_with(".anim2d.ron") { Some(Format::ClipRon) }
     else { None }
 }
 
@@ -68,6 +70,9 @@ pub(super) fn decode_indexed(
             return super::material_previews::decode_mapped(&mut assets, path, edge, &cancelled);
         }
         let format = format(path)?;
+        if format == Format::ClipRon {
+            return clip::decode(&mut assets, path, edge.min(MAX_EDGE), &cancelled);
+        }
         let prefab = format == Format::PrefabRon;
         let file = assets.document(path)?;
         let bytes = assets::read_file(&file, MAX_DOCUMENT_BYTES)?;
