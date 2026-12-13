@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E423`、`E424`、`E425` 对应 `b256874636..707bfed65d`（含首尾）。Windows Debug 集成 54 项通过。真包玄武岩和海藻离屏确认参数按钮及警示可见。Web 三份实包在 Edge WebGPU 启动 Ready，640×360 比较底色与法线分别改变 2,840 与 2,670 像素，保留 web-refresh-compare.log 与 compareFinal/result.json。证据在本地 `tmp/docs-artifacts/editor-wave2/batch137-*`。
+
 - `E420`、`E421`、`E422` 对应 `c0082b80f0..17af0f288a`（含首尾）。Windows Debug 编辑器与命令行、Hub、Player 构建通过。集成 196 通过，9 个忽略项另开 TypeScript 6.0.3 与 GPU 验证全部通过。完整编辑器 1,200 PNG 在 1600×900 窗口滚动 221 帧，220 帧全就绪，CPU P95 16.98 ms，返回 16/16 且新增解码、上传均 0。4K 1,682/1,682 于 107 帧（2.09 s）就绪。离屏动画 10,880 个不透明像素最大误差 0。实拍图见 basalt.png、kelp.png、ship-scroll-shots。证据在本地 `tmp/docs-artifacts/editor-wave2/batch136-*`。
 
 - `E417`、`E418`、`E419` 对应 `2edad2137b..ede3859342`（含首尾）。Windows Debug 集成 51 通过、2 忽略，覆盖 200／340 像素命中、滚走时在首个 OGG 采样块取消，回看重新得到 96² 波形。原生静态导航、Tilemap 和 Sprite IK 完整回放全部通过，IK 18/18。133 个原生验证入口 132 个独立通过，1 个随拖放验证。移除调试产物的临时夹具验证快速启动提示和退出码 1。证据在本地 `tmp/docs-artifacts/editor-wave2/batch135-*`。
