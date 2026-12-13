@@ -446,6 +446,7 @@ fn remember_axis(state: &mut EditorState) {
 
 pub(crate) fn begin_field(name: &str, state: &mut EditorState, app: &App) -> bool {
     let Some((field, axis)) = name.strip_prefix("CanvasEdit_").and_then(Field::parse_key) else { return false };
+    if field == Field::Gravity && !focus::settings_focus(state) { return true; }
     let entity = if field == Field::Gravity { None } else { state.inspected_entity() };
     if state.is_playing && field != Field::SurfaceSpeed { return true; }
     if (field.is_tile_collider() || field.material_surface_field()) && !entity.is_some_and(|e| tile_collider::editable(state, e)) { return true; }
@@ -489,6 +490,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, keep_invalid:
     state.focused_input = FocusedInput::None;
     state.numeric_field = None;
     state.canvas_replace_draft = false;
+    if draft.field == Field::Gravity && !focus::settings_focus(state) { return true; }
     let buoyancy = matches!(draft.field, Field::Buoyancy(_));
     if draft.field.is_constant_force() || buoyancy { state.ime_preedit.clear(); }
     if (draft.field.is_tile_collider() || draft.field.material_surface_field()) && !draft.entity.is_some_and(|e| state.inspected_entity() == Some(e) && tile_collider::editable(state, e)) { return true; }
@@ -572,7 +574,7 @@ fn reject_draft(state: &mut EditorState, mut draft: Draft, axis: usize, error: &
 }
 
 fn set_gravity(state: &mut EditorState, app: &mut App, gravity: [f32; 2]) {
-    if state.is_playing || settings(&app.world).gravity == gravity { return; }
+    if state.is_playing || !focus::settings_focus(state) || settings(&app.world).gravity == gravity { return; }
     state.commit_tx(app, TransactionBatch { label: "Edit 2D Gravity".into(), ops: vec![SceneOp::SetPhysicsSettings2D(PhysicsSettings2D { gravity })] });
 }
 
@@ -850,6 +852,8 @@ mod tests {
     fn physics_grouped_input_commits_both_axes_as_one_transaction() {
         let mut app = crate::build_editor_app(true);
         let mut state = EditorState::default();
+        state.active_modal = crate::state::ActiveModal::ProjectSettings;
+        state.settings_category = crate::state::SettingsCategory::Physics;
         assert!(begin_field("CanvasEdit_P2_Gravity_0", &mut state, &app));
         state.numeric_draft = "3".into();
         assert!(begin_field("CanvasEdit_P2_Gravity_1", &mut state, &app));

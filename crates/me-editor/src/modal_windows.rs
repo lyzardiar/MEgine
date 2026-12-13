@@ -12,6 +12,9 @@ use me_scene::TransactionLog;
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
+#[cfg(test)]
+mod project_settings_tests;
+
 const MODAL_HDR_H: f32 = 38.0;
 
 /// Confirmation dialogs own pointer, keyboard and IME input until the user decides.
@@ -155,6 +158,8 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
         WidgetKind::Panel,
         UiStyle { direction: FlexDir::Column, width: Some(if input_wide { mw } else { nav_w }), height: Some(nav_h), gap: 3.0, pad: Some(if input_wide { [8.0, 4.0, 8.0, 3.0] } else { [8.0, 10.0, 8.0, 10.0] }), fill_color: pk::TITLE, flex_shrink: 0.0, ..Default::default() },
     );
+    let nav_count = SETTINGS_NAV.len() as f32;
+    let nav_item_h = if input_wide { 28.0 } else { ((nav_h - 20.0 - (nav_count - 1.0) * 3.0) / nav_count).min(28.0) };
     let mut nav_row = nav;
     for (index, (id, glyph, lbl, cat)) in SETTINGS_NAV.into_iter().enumerate() {
         if input_wide && index % 5 == 0 {
@@ -169,7 +174,7 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
             UiStyle {
                 direction: FlexDir::Row,
                 width: input_wide.then_some((mw - 28.0) / 5.0),
-                height: Some(28.0),
+                height: Some(nav_item_h),
                 gap: 8.0,
                 pad: Some([10.0, 0.0, 8.0, 0.0]),
                 corner_radius: 5.0,
@@ -199,7 +204,7 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
             direction: FlexDir::Column,
             width: Some(if input_wide { mw } else { (mw - nav_w - 1.0).max(180.0) }),
             height: Some(if input_wide { h - nav_h - 1.0 } else { h }),
-            gap: 10.0,
+            gap: if state.settings_category == SettingsCategory::Editor && h < 270.0 { 4.0 } else { 10.0 },
             pad: Some(if input_wide { [0.0, 0.0, 0.0, 0.0] } else { [18.0, 14.0, 18.0, 14.0] }),
             clip_children: true,
             flex_shrink: 0.0,
@@ -260,15 +265,18 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
             let hdr = kit::text(tree, "SetEd::hdr", "Editor Camera & Grid Snapping", 13.0, pk::HI, FontKind::SansSemibold, None);
             tree.add_child(pane, hdr);
             slider_row(tree, pane, "Slider_SceneFov", "Scene FOV", state.scene_cam_fov, 30.0, 100.0);
-            let srow = kit::row(tree, "SetEd::snap", 26.0, 6.0, [0.0, 0.0]);
-            let slbl = kit::text(tree, "SetEd::slbl", "Snap Step", 12.0, pk::TEXT, FontKind::Sans, Some(96.0));
-            tree.add_child(srow, slbl);
-            for (id, lbl, val) in [("SnapPreset_025", "0.25 m", 0.25f32), ("SnapPreset_05", "0.50 m", 0.5), ("SnapPreset_10", "1.00 m", 1.0)] {
-                let active = state.snap_increment == val;
-                let b = kit::text_btn(tree, state, id, None, lbl, false, 24.0, true, active, if active { pk::PINK } else { pk::TEXT });
-                tree.add_child(srow, b);
+            crate::state::snap_step::draw_settings(tree, pane, state);
+            if mw - nav_w - 37.0 >= 280.0 {
+                let srow = kit::row(tree, "SetEd::snap", 26.0, 6.0, [0.0; 2]);
+                let slbl = kit::text(tree, "SetEd::slbl", "Presets", 12.0, pk::TEXT, FontKind::Sans, Some(76.0));
+                tree.add_child(srow, slbl);
+                for (id, lbl, val) in [("SnapPreset_025", "0.25 m", 0.25f32), ("SnapPreset_05", "0.50 m", 0.5), ("SnapPreset_10", "1.00 m", 1.0)] {
+                    let active = state.snap_increment == val;
+                    let b = kit::text_btn(tree, state, id, None, lbl, false, 24.0, true, active, if active { pk::PINK } else { pk::TEXT });
+                    tree.add_child(srow, b);
+                }
+                tree.add_child(pane, srow);
             }
-            tree.add_child(pane, srow);
             checkbox_row(tree, pane, "SnapToggleBtn", "Enable Grid Snap", state.snap_enabled);
             checkbox_row(tree, pane, "ToggleGridBtn", "Show World Grid", state.show_grid);
             checkbox_row(tree, pane, "ToggleGizmosBtn", "Show Scene Gizmos", state.show_gizmos);

@@ -89,7 +89,7 @@ fn scroll_delta(bounds: UiRect, next: UiRect) -> f32 {
     if next.y < bounds.y { next.y - bounds.y } else { (next.y + next.height - bounds.y - bounds.height).max(0.0) }
 }
 
-fn settings_focus(state: &EditorState) -> bool {
+pub(super) fn settings_focus(state: &EditorState) -> bool {
     state.active_modal == ActiveModal::ProjectSettings && state.settings_category == SettingsCategory::Physics
 }
 

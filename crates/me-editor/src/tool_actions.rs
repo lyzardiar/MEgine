@@ -236,6 +236,7 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
             }
         }
         "ResetTimeScaleBtn" => state.time_scale = 1.0,
+        crate::state::snap_step::EDIT_SETTINGS => crate::state::snap_step::begin_settings(state),
         "SnapPreset_025" | "SnapPreset_05" | "SnapPreset_10" => {
             let step = match name {
                 "SnapPreset_025" => 0.25,

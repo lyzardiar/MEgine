@@ -478,7 +478,7 @@ fn build_scene_tools(tree: &mut UiTree, scene: &ExtractedScene, state: &EditorSt
     let compact = light_icon_only || state.scene_is_2d && stack || !stack && full_left + full_right + 2.0 * inset + 2.0 > w;
     let (tool_box, left_w, right_w) = if compact { measure(true) } else { full };
     let left = float_bar(tree, "SceneToolsOverlay", inset, left_w);
-    if state.snap_draft.is_some() {
+    if crate::state::snap_step::toolbar_draft(state) {
         crate::state::snap_step::draw(tree, state, left);
     } else {
         for (id, glyph, mode) in [

@@ -1,5 +1,5 @@
 //! The Scene toolbar and Editor settings share one per-project grid increment.
-use super::{ActiveModal, EditorState, FocusPanel, FocusedInput, OpenMenu, layout_file};
+use super::{ActiveModal, EditorState, FocusPanel, FocusedInput, OpenMenu, SettingsCategory, layout_file};
 use crate::{keyboard::EditorKeyInput, kit, theme_ext::pk};
 use me_ui::{FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
 use serde::{Deserialize, Serialize};
@@ -11,6 +11,7 @@ mod tests;
 
 const FILE: &str = "Library/EditorLayouts/scene-snap.ron";
 pub(crate) const EDIT: &str = "SnapStepEditBtn";
+pub(crate) const EDIT_SETTINGS: &str = "SettingsSnapStepEdit";
 const FIELD: &str = "SnapStepInput";
 const APPLY: &str = "SnapStepApply";
 const CANCEL: &str = "SnapStepCancel";
@@ -22,7 +23,23 @@ struct Settings {
     move_step: f32,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Surface {
+    Toolbar,
+    Settings,
+}
+
+impl Surface {
+    fn active(self, state: &EditorState) -> bool {
+        match self {
+            Self::Toolbar => state.active_modal == ActiveModal::None && state.focus_panel == FocusPanel::Scene,
+            Self::Settings => state.active_modal == ActiveModal::ProjectSettings && state.settings_category == SettingsCategory::Editor,
+        }
+    }
+}
+
 pub(crate) struct Draft {
+    surface: Surface,
     value: String,
     replace: bool,
     overflow: bool,
@@ -62,9 +79,22 @@ pub(crate) fn cycle(state: &mut EditorState) {
 
 pub(crate) fn begin(state: &mut EditorState) {
     if state.active_modal != ActiveModal::None || state.focused_input != FocusedInput::None || state.game_captured() { return; }
-    state.close_menus();
     state.focus_panel = FocusPanel::Scene;
-    state.snap_draft = Some(Draft { value: state.snap_increment.to_string(), replace: true, overflow: false });
+    begin_on(state, Surface::Toolbar);
+}
+
+pub(crate) fn begin_settings(state: &mut EditorState) {
+    begin_on(state, Surface::Settings);
+}
+
+fn begin_on(state: &mut EditorState, surface: Surface) {
+    if !surface.active(state) || state.focused_input != FocusedInput::None || state.game_captured() { return; }
+    state.close_menus();
+    state.snap_draft = Some(Draft { surface, value: state.snap_increment.to_string(), replace: true, overflow: false });
+}
+
+pub(crate) fn toolbar_draft(state: &EditorState) -> bool {
+    Surface::Toolbar.active(state) && state.snap_draft.as_ref().is_some_and(|draft| draft.surface == Surface::Toolbar)
 }
 
 pub(crate) fn cancel(state: &mut EditorState) {
@@ -72,9 +102,9 @@ pub(crate) fn cancel(state: &mut EditorState) {
 }
 
 fn editing(state: &mut EditorState) -> bool {
-    if state.snap_draft.is_none() { return false; }
-    if state.focus_panel == FocusPanel::Scene && state.focused_input == FocusedInput::None
-        && state.active_modal == ActiveModal::None && state.open_menu == OpenMenu::None && !state.game_captured()
+    let Some(draft) = &state.snap_draft else { return false; };
+    if draft.surface.active(state) && state.focused_input == FocusedInput::None
+        && state.open_menu == OpenMenu::None && !state.game_captured()
     { return true; }
     cancel(state);
     false
@@ -147,6 +177,21 @@ pub(crate) fn key(state: &mut EditorState, event: EditorKeyInput<'_>, modifiers:
         _ => {}
     }
     true
+}
+
+pub(crate) fn draw_settings(tree: &mut UiTree, parent: UiNodeId, state: &EditorState) {
+    let row = kit::row(tree, "SettingsSnapStep", 26.0, 6.0, [0.0; 2]);
+    tree.add_child(parent, row);
+    if state.snap_draft.as_ref().is_some_and(|draft| draft.surface == Surface::Settings) {
+        draw(tree, state, row);
+    } else {
+        let label = kit::text(tree, "SettingsSnapStep::label", "Move Step", 12.0, pk::TEXT, FontKind::Sans, Some(76.0));
+        let step = format!("{} m", state.snap_increment);
+        let edit = kit::text_btn(tree, state, EDIT_SETTINGS, Some(ic::PENCIL), &step, false, 24.0, true, false, pk::TEXT);
+        tree.get_mut(edit).unwrap().accessible_label = Some(format!("Edit custom grid step. Current step {step}."));
+        tree.add_child(row, label);
+        tree.add_child(row, edit);
+    }
 }
 
 pub(crate) fn draw(tree: &mut UiTree, state: &EditorState, bar: UiNodeId) {
