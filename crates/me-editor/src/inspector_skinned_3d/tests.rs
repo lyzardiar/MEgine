@@ -306,3 +306,7 @@ fn mesh_info_project_model_uses_its_mesh_in_lit_and_albedo_without_a_material_ta
     assert!(lit_pixels.chunks_exact(4).zip(albedo_pixels.chunks_exact(4)).any(|(a, b)|
         a.iter().zip(b).take(3).any(|(a, b)| a.abs_diff(*b) > 5)));
 }
+
+#[cfg(test)]
+#[path = "skin3d_picker_entry_tests.rs"]
+mod picker_entry_tests;

@@ -84,3 +84,60 @@ fn physics_picker_rechecks_component_lock_type_and_pinned_owner() {
     command("P2RemoveBody", &mut state, &mut app);
     assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 1);
 }
+
+#[test]
+fn physics_inspector_pickers_accept_home_end_enter_and_recheck_lock() {
+    use crate::keyboard::EditorKeyInput;
+    use me_physics::{Collider3D, ColliderShape3D};
+    use winit::keyboard::KeyCode;
+
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    let owner = app.world.spawn((RigidBody2D::default(), Collider3D::default())).id();
+    state.select_entity(Some(owner), &app);
+    let mut input = EditorInputController::default();
+    let mut key = |code, state: &mut EditorState, app: &mut App| {
+        for pressed in [true, false] {
+            input.route_key(
+                EditorKeyInput {
+                    code: Some(code),
+                    pressed,
+                    repeat: false,
+                    text: None,
+                },
+                state,
+                app,
+                None,
+            );
+        }
+    };
+    command("P2BodyKind", &mut state, &mut app);
+    let _ = tree(&state, &mut app);
+    key(KeyCode::Home, &mut state, &mut app);
+    assert_eq!(state.menu_navigation.focus.as_deref(), Some("P2KindFixed"));
+    key(KeyCode::Enter, &mut state, &mut app);
+    assert_eq!(state.open_menu, OpenMenu::None);
+    assert_eq!(app.world.get::<RigidBody2D>(owner).unwrap().kind, BodyKind::Fixed);
+
+    command("ColShapePickBtn", &mut state, &mut app);
+    let _ = tree(&state, &mut app);
+    key(KeyCode::End, &mut state, &mut app);
+    assert_eq!(state.menu_navigation.focus.as_deref(), Some("ColShape_Capsule"));
+    state.locked_entities.insert(owner.to_bits());
+    key(KeyCode::Enter, &mut state, &mut app);
+    assert_eq!(app.world.get::<Collider3D>(owner).unwrap().shape, Collider3D::default().shape);
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 1);
+    state.locked_entities.remove(&owner.to_bits());
+    command("ColShapePickBtn", &mut state, &mut app);
+    let _ = tree(&state, &mut app);
+    key(KeyCode::End, &mut state, &mut app);
+    key(KeyCode::Enter, &mut state, &mut app);
+    assert_eq!(
+        app.world.get::<Collider3D>(owner).unwrap().shape,
+        ColliderShape3D::CapsuleY {
+            half_height: 0.5,
+            radius: 0.35
+        }
+    );
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 2);
+}

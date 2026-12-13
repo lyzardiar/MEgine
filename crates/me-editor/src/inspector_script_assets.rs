@@ -80,9 +80,9 @@ fn create_file(state: &EditorState, attach: bool, ext: &str) -> std::io::Result<
     Ok(path)
 }
 
-pub(crate) fn locate(state: &mut EditorState, relative: &str) {
-    let Some(path) = safe_asset(state, relative) else { return };
-    let Some(parent) = path.parent() else { return };
+pub(crate) fn locate(state: &mut EditorState, relative: &str) -> bool {
+    let Some(path) = safe_asset(state, relative) else { return false };
+    let Some(parent) = path.parent() else { return false };
     state.open_dock_panel("project", "Project", &["console", "profiler"]);
     state.project_search.clear();
     state.project_type_filter = crate::state::AssetTypeFilter::All;
@@ -90,6 +90,7 @@ pub(crate) fn locate(state: &mut EditorState, relative: &str) {
     crate::control_actions::inspect_asset(state, path);
     state.script_ui.project_reveal.set(true);
     state.focus_panel = FocusPanel::Project;
+    true
 }
 
 pub(crate) fn open_external(state: &mut EditorState, relative: &str) {

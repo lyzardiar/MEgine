@@ -524,3 +524,7 @@ fn high_2d_light_intensity_survives_slider_edits_and_undo() {
     assert!(actions::finish_slider(&mut state, &mut app, false));
     assert_eq!(intensity(&app), 32.0);
 }
+
+#[cfg(test)]
+#[path = "lighting_2d/lighting_2d_picker_entry_tests.rs"]
+mod picker_entry_tests;

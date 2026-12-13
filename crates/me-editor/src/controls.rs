@@ -872,6 +872,16 @@ impl EditorInputController {
         if name == "PlayButton" && state.is_playing { state.canvas_controls.focus = Some(name.clone()); }
 
         if crate::controls_ctx::press_submenu(&name, state) { return; }
+        if crate::skinning_3d::picker_row(&name) {
+            if state.open_menu == OpenMenu::Skin3dPicker {
+                let handled = handle_unity_command(&name, state, app, renderer.as_deref_mut());
+                if handled && name.starts_with("SkinPage_") {
+                    state.submenu_id = None;
+                    state.menu_navigation.reset();
+                } else { state.close_menus(); }
+            }
+            return;
+        }
         if state.open_menu == OpenMenu::SceneContext {
             let on_menu = crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1],
                 &["ActivePopoverMenu", "ActiveSubPopoverMenu", "ActiveNestedPopoverMenu"]).is_some();

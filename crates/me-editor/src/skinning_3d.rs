@@ -108,6 +108,18 @@ fn model_paths(state: &EditorState) -> impl Iterator<Item = &Path> {
     state.asset_index.iter().filter(|entry| !entry.is_dir && ui::is_model(&entry.path)).map(|entry| entry.path.as_path())
 }
 
+fn model_picker(anchor: &str) -> bool {
+    matches!(anchor, "Slot_Skin3dModel" | "Btn_Skin3dRebind" | "SkinMenu_Rebind")
+}
+
+fn model_entry_id(relative: &str) -> String {
+    format!("SkinModel_{}", me_base::AssetGuid::from_hash(relative.as_bytes()))
+}
+
+pub(crate) fn picker_row(id: &str) -> bool {
+    ["SkinModel_", "SkinClip_", "SkinPage_"].iter().any(|prefix| id.starts_with(prefix))
+}
+
 pub(crate) fn open_picker(state: &mut EditorState, entity: Entity, anchor: &str) {
     state.skin_ui.picker = Some((anchor.into(), entity, 0));
     state.open_menu = OpenMenu::Skin3dPicker;
@@ -115,12 +127,16 @@ pub(crate) fn open_picker(state: &mut EditorState, entity: Entity, anchor: &str)
 
 pub(crate) fn picker_entries<'a>(state: &'a EditorState, app: &App, height: f32) -> Option<(&'a str, Vec<MenuEntry>)> {
     let (anchor, entity, start) = state.skin_ui.picker.as_ref()?;
-    if state.inspected_entity() != Some(*entity) || state.is_playing { return None; }
+    if state.open_menu != OpenMenu::Skin3dPicker || state.inspected_entity() != Some(*entity) || state.is_playing { return None; }
     let binding = app.world.get::<SkinnedMesh3D>(*entity)?;
     let mut entries = if anchor == "CompMenu_SkinnedMesh3D" {
         vec![item("SkinMenu_Rebind", None, "Rebind Model…", ""), item("Btn_Skin3dLocate", None, "Locate Model", ""), item("Btn_Skin3dInspect", None, "Open Model Importer", "")]
-    } else if matches!(anchor.as_str(), "Slot_Skin3dModel" | "Btn_Skin3dRebind" | "SkinMenu_Rebind") {
-        model_paths(state).enumerate().map(|(i, path)| item(format!("SkinModel_{i}"), None, state.rel_path(path), "")).collect()
+    } else if model_picker(anchor) {
+        // The asset index can refresh between rendering a row and activating it.
+        model_paths(state).map(|path| {
+            let relative = state.rel_path(path);
+            item(model_entry_id(&relative), None, relative, "")
+        }).collect()
     } else {
         let current = if anchor == "Pick_AnimStateMotion3D" { crate::animator_skin3d_ext::motion(state, app, *entity)? } else { &binding.clip_name };
         clip_names(app, *entity).iter().enumerate().map(|(i, name)| item_ex(format!("SkinClip_{i}"), None, ui::label_for_clip(name), "", true, name == current)).collect()
@@ -159,6 +175,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, mut re
         }
         _ => {}
     }
+    if state.open_menu != OpenMenu::Skin3dPicker && picker_row(name) { return true; }
     if state.is_playing { return false; }
     let Some(entity) = state.inspected_entity() else { return false };
     let Some(skin) = app.world.get::<SkinnedMesh3D>(entity) else { return false };
@@ -170,9 +187,15 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, mut re
         }
         "SkinMenu_Rebind" => { open_picker(state, entity, "SkinMenu_Rebind"); return true; }
         "Btn_Skin3dLocate" | "Btn_Skin3dInspect" => {
-            crate::inspector_panel::script_assets::locate(state, &binding.model_path);
-            if name == "Btn_Skin3dLocate" { state.focus_panel = FocusPanel::Inspector; }
-            else if state.focus_panel == FocusPanel::Project { state.inspector_locked = false; state.locked_entity = None; state.insp_scroll = 0.0; }
+            if !crate::inspector_panel::script_assets::locate(state, &binding.model_path) {
+                state.log("WARN", format!("Cannot locate model '{}'", binding.model_path));
+            } else if name == "Btn_Skin3dLocate" {
+                state.focus_panel = FocusPanel::Inspector;
+            } else {
+                state.inspector_locked = false;
+                state.locked_entity = None;
+                state.insp_scroll = 0.0;
+            }
             return true;
         }
         "Chk_Skin3dEnabled" => { binding.enabled = !binding.enabled; "Toggle Skinned Mesh 3D" }
@@ -186,9 +209,12 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, mut re
                 state.open_menu = OpenMenu::Skin3dPicker;
                 return true;
             }
-            if let Some(index) = name.strip_prefix("SkinModel_").and_then(|value| value.parse().ok()) {
-                let path = model_paths(state).nth(index).map(Path::to_owned);
-                if let Some(path) = path { rebind(state, app, renderer, entity, &path); }
+            if name.starts_with("SkinModel_") {
+                if model_picker(&anchor)
+                    && let Some(path) = model_paths(state).find(|path| model_entry_id(&state.rel_path(path)) == name).map(Path::to_owned)
+                {
+                    rebind(state, app, renderer, entity, &path);
+                }
                 state.skin_ui.picker = None;
                 return true;
             }

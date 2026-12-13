@@ -26,14 +26,25 @@ impl Navigation {
         self.component_owner.set(target);
         // Flat component menus have no separate keyboard handler. Use the same
         // snapshot as cascades without taking keys from independent text pickers.
-        let navigable = menu == OpenMenu::GameCanvasWarnings || entries.iter().any(|entry| match entry {
-            MenuEntry::Submenu { .. } => true,
-            MenuEntry::Item { id, .. } => crate::inspector_actions::folds::is_command(id)
-                || crate::inspector_canvas_control_actions::menu::anchor_for_action(id).is_some(),
-            _ => false,
-        });
+        let navigable = matches!(menu, OpenMenu::GameCanvasWarnings | OpenMenu::Help | OpenMenu::Layout | OpenMenu::Skin3dPicker | OpenMenu::BodyKindPick | OpenMenu::ColliderShapePick)
+            || entries.iter().any(|entry| match entry {
+                MenuEntry::Submenu { .. } => true,
+                MenuEntry::Item { id, .. } => crate::inspector_actions::folds::is_command(id)
+                    || crate::inspector_canvas_control_actions::menu::anchor_for_action(id).is_some()
+                    || menu == OpenMenu::CanvasPicker && keyboard_canvas_entry(id),
+                _ => false,
+            });
         *self.rendered.borrow_mut() = navigable.then_some((menu, entries));
     }
+}
+
+fn lighting_layer_entry(id: &str) -> bool {
+    id.starts_with("Chk_Light2dLayer_") || id.starts_with("Chk_Shadow2dLayer_")
+}
+
+fn keyboard_canvas_entry(id: &str) -> bool {
+    crate::physics_2d::component_picker::anchor_for_action(id).is_some() || lighting_layer_entry(id) || ["SkinRigPick_", "RigSourcePick_", "RigParentPick_", "RigWeightPick_"]
+        .iter().any(|prefix| id.starts_with(prefix))
 }
 
 pub(crate) fn card_depth(name: &str) -> Option<usize> {
@@ -162,11 +173,26 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, pressed
                     return true;
                 }
                 if menu == OpenMenu::SceneContext { state.focus_panel = FocusPanel::Scene; }
+                let canvas_before = (menu == OpenMenu::CanvasPicker)
+                    .then(|| (state.canvas_picker.clone(), state.canvas_picker_page));
+                let skin_before = (menu == OpenMenu::Skin3dPicker)
+                    .then(|| state.skin_ui.picker.clone()).flatten();
                 crate::control_actions::handle_unity_command(name, state, app, renderer);
-                if state.open_menu == menu
-                    && !(menu == OpenMenu::GameCanvasWarnings && crate::viewport_tabs::canvas_warnings::page_command(name))
-                { state.close_menus(); }
-                else if menu == OpenMenu::SceneContext { state.clear_scene_context(); }
+                if state.open_menu == menu {
+                    let changed_canvas = canvas_before.is_some_and(|(picker, page)| {
+                        picker != state.canvas_picker || page != state.canvas_picker_page
+                    });
+                    let changed_skin = menu == OpenMenu::Skin3dPicker
+                        && state.skin_ui.picker.is_some() && state.skin_ui.picker != skin_before;
+                    if changed_canvas || changed_skin {
+                        state.submenu_id = None;
+                        state.menu_navigation.reset();
+                    } else {
+                        let keep_open = menu == OpenMenu::CanvasPicker && lighting_layer_entry(name)
+                            || menu == OpenMenu::GameCanvasWarnings && crate::viewport_tabs::canvas_warnings::page_command(name);
+                        if !keep_open { state.close_menus(); }
+                    }
+                } else if menu == OpenMenu::SceneContext { state.clear_scene_context(); }
             }
         }
     }

@@ -444,3 +444,7 @@ fn independent(tree: &mut UiTree, state: &EditorState, app: &App, frame: UiNodeI
         if !state.is_playing { action(tree, state, frame, "Btn_Skin2dAddSpriteRenderer", "+ Add SpriteRenderer", pk::INFO, width); }
     }
 }
+
+#[cfg(test)]
+#[path = "inspector_skin2d/skin2d_picker_entry_tests.rs"]
+mod picker_entry_tests;

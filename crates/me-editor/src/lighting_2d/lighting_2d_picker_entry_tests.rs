@@ -1,0 +1,133 @@
+use super::*;
+use crate::menu_engine::MenuEntry;
+
+const WIDTH: f32 = 460.0;
+const HEIGHT: f32 = 1000.0;
+const LAYERS: [(&str, &str); 5] = [
+    ("Background", "-100"),
+    ("Default", "0"),
+    ("Gameplay", "100"),
+    ("Foreground", "200"),
+    ("Overlay2D", "300"),
+];
+
+fn form(app: &mut App, state: &EditorState) -> UiTree {
+    let mut tree = UiTree::new();
+    let root = crate::inspector_panel::build_inspector(&mut tree, app, state, WIDTH, HEIGHT);
+    tree.set_root(root);
+    tree.compute_layout(WIDTH, HEIGHT);
+    crate::menus::attach_active_popover(&mut tree, root, app, state, WIDTH, HEIGHT);
+    tree.compute_layout(WIDTH, HEIGHT);
+    tree
+}
+
+fn click_row(
+    control: &mut EditorInputController,
+    tree: &UiTree,
+    app: &mut App,
+    state: &mut EditorState,
+    id: &str,
+) {
+    let rect = find_rect(tree, id).unwrap_or_else(|| panic!("missing {id}"));
+    let point = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
+    assert_eq!(hover_name(tree, point[0], point[1]), id);
+    click(control, tree, app, state, point, MouseButton::Left);
+}
+
+fn check_rows(app: &App, state: &EditorState, picker: &str, prefix: &str, bits: u8) {
+    let entries = crate::inspector_2d_actions::picker_entries(state, app);
+    assert_eq!(state.canvas_picker.as_deref(), Some(picker));
+    assert_eq!(entries.len(), LAYERS.len());
+    for (index, (entry, (expected_name, expected_rank))) in entries.iter().zip(LAYERS).enumerate() {
+        assert!(
+            matches!(entry, MenuEntry::Item { id, label, shortcut, enabled: true, checked, .. }
+            if id == &format!("{prefix}{index}")
+            && label == expected_name && shortcut == expected_rank
+            && *checked == (bits & (1 << index) != 0)),
+            "{picker} row {index}"
+        );
+    }
+}
+
+fn mask(app: &App, entity: Entity, shadow: bool) -> &SortingLayerMask2D {
+    if shadow {
+        &app.world
+            .get::<ShadowCaster2D>(entity)
+            .unwrap()
+            .target_sorting_layers
+    } else {
+        &app.world
+            .get::<Light2D>(entity)
+            .unwrap()
+            .target_sorting_layers
+    }
+}
+
+#[test]
+fn lighting_2d_layer_picker_rows_toggle_only_one_component_and_restore_checks() {
+    let (mut app, mut state) = setup();
+    let mut input = EditorInputController::default();
+    command(&mut app, &mut state, "Create_PointLight2D");
+    let owner = state.selected.unwrap();
+    command(&mut app, &mut state, "AddComp_ShadowCaster2D");
+    let initial_history = undo_count(&app);
+
+    for (shadow, picker, prefix, label) in [
+        (
+            false,
+            "Drop_Light2dLayers",
+            "Chk_Light2dLayer_",
+            "Edit Light 2D",
+        ),
+        (
+            true,
+            "Drop_Shadow2dLayers",
+            "Chk_Shadow2dLayer_",
+            "Edit Shadow Caster 2D",
+        ),
+    ] {
+        for index in 0..LAYERS.len() {
+            let inspector = form(&mut app, &state);
+            click_row(&mut input, &inspector, &mut app, &mut state, picker);
+            let popup = form(&mut app, &state);
+            check_rows(&app, &state, picker, prefix, 0b11111);
+            let choice = format!("{prefix}{index}");
+            if index == LAYERS.len() - 1 {
+                key(&mut input, &mut app, &mut state, KeyCode::End);
+                assert_eq!(
+                    state.menu_navigation.focus.as_deref(),
+                    Some(choice.as_str())
+                );
+                key(&mut input, &mut app, &mut state, KeyCode::Enter);
+            } else {
+                click_row(&mut input, &popup, &mut app, &mut state, &choice);
+            }
+            let changed = 0b11111 ^ (1 << index);
+            assert_eq!(state.open_menu, OpenMenu::CanvasPicker);
+            check_rows(&app, &state, picker, prefix, changed);
+            assert_eq!(mask(&app, owner, shadow).bits(), changed);
+            assert_eq!(mask(&app, owner, !shadow), &SortingLayerMask2D::All);
+            assert_eq!(undo_count(&app), initial_history + 1);
+            state.close_menus();
+            assert_eq!(state.undo(&mut app).as_deref(), Some(label));
+            assert_eq!(mask(&app, owner, shadow), &SortingLayerMask2D::All);
+            command(&mut app, &mut state, picker);
+            check_rows(&app, &state, picker, prefix, 0b11111);
+            state.close_menus();
+        }
+    }
+
+    command(&mut app, &mut state, "Drop_Shadow2dLayers");
+    let stale = form(&mut app, &state);
+    app.world.entity_mut(owner).remove::<ShadowCaster2D>();
+    click_row(
+        &mut input,
+        &stale,
+        &mut app,
+        &mut state,
+        "Chk_Shadow2dLayer_0",
+    );
+    assert!(app.world.get::<ShadowCaster2D>(owner).is_none());
+    assert_eq!(mask(&app, owner, false), &SortingLayerMask2D::All);
+    assert_eq!(undo_count(&app), initial_history);
+}
