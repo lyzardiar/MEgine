@@ -141,6 +141,79 @@ fn game_camera_output_capture_tracks_selected_3d_camera() {
 }
 
 #[test]
+fn game_no_screen_camera_keeps_overlay_clickable_until_screen_output_returns() {
+    use crate::controls::EditorInputController;
+    use crate::workspace::find_rect;
+    use me_scene::{RectTransform, UiButton, UiCanvas, UiImage};
+    use me_ui_bridge::CanvasRuntime;
+    use winit::event::{ElementState, MouseButton};
+
+    let (mut app, mut state) = fixture();
+    state.game_aspect = crate::state::GameAspect::Free;
+    state.game_show_stats = false;
+    let pane = |app: &mut App, state: &EditorState| {
+        let mut tree = UiTree::new();
+        let root = crate::viewport_tabs::build_game_pane(&mut tree, app, state, 640.0, 360.0);
+        tree.set_root(root);
+        tree.compute_layout(640.0, 360.0);
+        tree
+    };
+    app.tick_edit_only();
+    let empty = pane(&mut app, &state);
+    let warning = find_rect(&empty, "GameNoCameraWarning").unwrap();
+    let full = find_rect(&empty, "game_view").unwrap();
+    assert!(warning.contains(full.x + full.width * 0.5, full.y + full.height * 0.5));
+    let (packet, _) = crate::game_input::sync_game_view(&mut app, &state, full);
+    let empty_scene = packet.unwrap().0;
+    assert!(empty_scene.active_camera.is_none() && empty_scene.draws.is_empty());
+    assert_eq!(empty_scene.camera.clear_flags, CameraClearFlags::SolidColor);
+    assert_eq!(empty_scene.camera.clear_color, crate::viewport_tabs::GAME_STAGE_COLOR);
+
+    let camera = spawn_camera(&mut app, 101, [0.8, 0.2, 0.1, 1.0]);
+    app.world.entity_mut(camera).insert(me_render::CameraTargetTexture {
+        target_path: "assets/aux.rendertexture.ron".into(),
+        ..Default::default()
+    });
+    let canvas = app.world.spawn(UiCanvas::default()).id();
+    let button = app.world.spawn((
+        ParentEntity(canvas),
+        RectTransform { size_delta: [140.0, 48.0], ..Default::default() },
+        UiImage::default(),
+        UiButton::default(),
+    )).id();
+    state.enter_play_mode(&mut app);
+    state.game_window_focus(&mut app, true);
+    app.tick_edit_only();
+    let overlay = pane(&mut app, &state);
+    let banner = find_rect(&overlay, "GameNoCameraWarning").unwrap();
+    let slot = find_rect(&overlay, "game_view").unwrap();
+    assert!(banner.height > 0.0 && banner.y + banner.height <= slot.y + 0.5);
+    assert!(slot.height < full.height);
+    assert!(crate::game_input::sync_game_view(&mut app, &state, slot).0.unwrap().0.active_camera.is_none());
+    state.sync_game_slot(&mut app, slot);
+    let frame = app.world.resource::<CanvasRuntime>().frame();
+    let target = frame.project_local(button, [0.0; 2]).unwrap();
+    let point = frame.view().unwrap().viewport.target_to_window(target).unwrap();
+    assert!(crate::game_input::game_view_hit(&overlay, point));
+    let mut controls = EditorInputController::default();
+    controls.cursor_px = point;
+    for edge in [ElementState::Pressed, ElementState::Released] {
+        controls.handle_mouse_button(MouseButton::Left, edge, &overlay, &mut state, &mut app, None);
+    }
+    assert_eq!(app.world.resource::<CanvasRuntime>().click_count(button), 1);
+
+    app.world.entity_mut(camera).remove::<me_render::CameraTargetTexture>();
+    app.tick_edit_only();
+    let restored = pane(&mut app, &state);
+    assert!(find_rect(&restored, "GameNoCameraWarning").is_none());
+    let restored_slot = find_rect(&restored, "game_view").unwrap();
+    assert_eq!(restored_slot, full);
+    let (packet, view) = crate::game_input::sync_game_view(&mut app, &state, restored_slot);
+    assert_eq!(packet.unwrap().0.active_camera, Some(camera));
+    assert_eq!(view.presented_camera, Some(camera));
+}
+
+#[test]
 fn game_camera_recovery_preserves_scene_tools_and_blocks_play_creation() {
     let (mut app, mut state) = fixture();
     state.scene_is_2d = false;
