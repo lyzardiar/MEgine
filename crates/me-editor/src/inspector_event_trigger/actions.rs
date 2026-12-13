@@ -26,6 +26,16 @@ pub(crate) fn add_entry(state: &EditorState, world: &World, owner: Option<Entity
 
 pub(crate) fn picker_open(state: &EditorState) -> bool {
     state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref().and_then(parse_row).is_some()
+        && state.event_trigger_picker.is_some_and(|(owner, _)| state.inspected_entity() == Some(owner) && editable(state, owner))
+}
+
+pub(crate) fn picker_marker(state: &EditorState) -> Option<String> {
+    let (owner, serial) = state.event_trigger_picker.filter(|_| picker_open(state))?;
+    Some(format!("EventTriggerPicker::{}:{serial}", owner.to_bits()))
+}
+
+pub(crate) fn picker_row(id: &str) -> bool {
+    id.starts_with(PICK) || matches!(id, "EventTriggerPrev" | "EventTriggerNext" | "EventTriggerCancel")
 }
 
 fn options(state: &EditorState, app: &App, owner: Entity, picker: &str) -> Option<Vec<(String, String)>> {
@@ -57,7 +67,7 @@ fn options(state: &EditorState, app: &App, owner: Entity, picker: &str) -> Optio
 }
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Option<Vec<MenuEntry>> {
-    let owner = state.inspected_entity()?;
+    let (owner, _) = state.event_trigger_picker.filter(|_| picker_open(state))?;
     let options = options(state, app, owner, picker)?;
     let last = options.len().saturating_sub(1) / PAGE_SIZE;
     let page = state.canvas_picker_page.min(last);
@@ -76,7 +86,8 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         if !state.canvas_fields_folded.remove(fold) { state.canvas_fields_folded.insert(fold); }
         return true;
     }
-    if matches!(name, "EventTriggerPrev" | "EventTriggerNext") && picker_open(state) {
+    if picker_row(name) && !picker_open(state) { return true; }
+    if matches!(name, "EventTriggerPrev" | "EventTriggerNext") {
         state.canvas_picker_page = if name == "EventTriggerNext" { state.canvas_picker_page.saturating_add(1) } else { state.canvas_picker_page.saturating_sub(1) };
         state.canvas_controls.focus = state.canvas_picker.clone();
         return true;
@@ -122,6 +133,9 @@ fn edit(name: &str, state: &mut EditorState, app: &mut App, owner: Entity, choic
         if index >= rows.len() { return; }
         match action {
             "Target" | "Slot" | "Method" => {
+                use std::sync::atomic::{AtomicU64, Ordering};
+                static NEXT_PICKER: AtomicU64 = AtomicU64::new(1);
+                state.event_trigger_picker = Some((owner, NEXT_PICKER.fetch_add(1, Ordering::Relaxed)));
                 state.canvas_picker = Some(name.into());
                 state.canvas_picker_page = 0;
                 state.open_menu = OpenMenu::CanvasPicker;

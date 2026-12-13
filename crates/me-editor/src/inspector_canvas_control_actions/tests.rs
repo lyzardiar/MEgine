@@ -7,6 +7,9 @@ use me_ui::{UiRect, UiStyle, UiTree, WidgetKind};
 use winit::event::{ElementState, MouseButton};
 use winit::keyboard::{KeyCode, ModifiersState};
 
+#[path = "tests/event_trigger_owner.rs"]
+mod event_trigger_owner;
+
 mod softness;
 mod menu_owner;
 
@@ -487,3 +490,6 @@ fn canvas_locked_input_blocks_stale_choices_rebinding_and_mirror_edits() {
     assert!(ed.state.undo(&mut ed.app).is_some());
     assert_eq!(ed.app.world.get::<UiInputField>(owner), Some(&saved));
 }
+
+#[path = "tests/terminal_commands.rs"]
+mod terminal_commands;

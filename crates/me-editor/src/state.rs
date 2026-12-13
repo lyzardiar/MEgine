@@ -183,6 +183,7 @@ pub struct EditorState {
     pub(crate) scaler_picker: crate::inspector_2d_actions::screen_match::Picker,
     pub(crate) canvas_swap: crate::inspector_canvas_sprite_swap::Inspector,
     pub(crate) canvas_picker_page: usize,
+    pub(crate) event_trigger_picker: Option<(Entity, u64)>,
     pub(crate) sprite_browser: crate::inspector_2d::sprite_browser::Browser,
     pub(crate) text_overflow_picker_owner: Option<Entity>,
     pub(crate) inline_sprite_inspector: crate::inspector_2d::inline_sprites::AuthorState,
@@ -555,6 +556,7 @@ impl EditorState {
             scaler_picker: Default::default(),
             canvas_swap: Default::default(),
             canvas_picker_page: 0,
+            event_trigger_picker: None,
             sprite_browser: Default::default(),
             text_overflow_picker_owner: None,
             inline_sprite_inspector: Default::default(),
@@ -914,6 +916,7 @@ impl EditorState {
         self.skin2d.joint_picker = None;
         self.open_menu = OpenMenu::None;
         self.inline_sprite_inspector.close_picker();
+        self.event_trigger_picker = None;
         crate::inspector_particle_2d::collision::popup::dismiss(self);
         self.physics_3d_ui.clear_popup();
         self.physics_ui.dismiss_popups();

@@ -380,3 +380,7 @@ pub(crate) fn ui_mask_editor_badges_follow_five_states_and_shared_menu() {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "tests/terminal_mask.rs"]
+mod terminal_mask;

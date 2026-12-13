@@ -541,6 +541,7 @@ pub fn attach_active_popover(
         .or_else(|| crate::component_search::popup_marker(state))
         .or_else(|| crate::inspector_raw_image::texture_picker::marker(state))
         .or_else(|| crate::inspector_particle_2d::flipbook_actions::marker(state))
+        .or_else(|| crate::inspector_event_trigger::picker_marker(state))
         .or_else(|| crate::inspector_skin2d::joint_picker_marker(state))
     {
         let id = tree.spawn(marker, me_ui::WidgetKind::Panel, me_ui::UiStyle {

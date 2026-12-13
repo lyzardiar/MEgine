@@ -3,7 +3,7 @@
 #[path = "inspector_event_trigger/actions.rs"]
 mod actions;
 
-pub(crate) use actions::{add_entry, command, picker_entries, picker_open};
+pub(crate) use actions::{add_entry, command, picker_entries, picker_marker, picker_open, picker_row};
 
 use crate::{insp_widgets as widgets, kit, state::{EditorState, OpenMenu}, theme_ext::pk};
 use me_app::App;

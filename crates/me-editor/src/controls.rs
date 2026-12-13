@@ -919,6 +919,12 @@ impl EditorInputController {
             }
             state.close_menus();
         }
+        if crate::inspector_event_trigger::picker_row(&name)
+            && !crate::inspector_event_trigger::picker_marker(state)
+                .is_some_and(|marker| tree.iter().any(|(_, node)| node.name == marker))
+        {
+            return;
+        }
         if crate::inspector_event_trigger::command(&name, state, app) { return; }
         if crate::inspector_particle_2d::sub_emitter_page_command(&name, state, app) { return; }
         let tile_source_picker = state.open_menu == OpenMenu::CanvasPicker
