@@ -230,7 +230,7 @@ fn thumbnail_cache_roundtrip_and_budget() {
     cache.begin(1, 160);
     cache.request_many(keys.iter(), false);
     let enqueue = start.elapsed();
-    assert_eq!(cache.pending.len(), IN_FLIGHT);
+    assert_eq!(cache.pending.len(), 12, "full-size tiles keep the ordinary decode budget");
     assert!(cache.entries.is_empty(), "the UI thread must not decode");
     while cache.entries.len() != images.len() {
         assert!(start.elapsed() < Duration::from_secs(15), "worker stalled");

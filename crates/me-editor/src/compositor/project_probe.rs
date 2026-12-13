@@ -130,9 +130,10 @@ impl Probe {
         let mut compositor = EditorCompositor::new(gpu, target.format);
         // Compare queue depths in the same binary, keeping the GPU and frame
         // instrumentation identical. This switch does not exist in editor builds.
-        if std::env::var_os("ME_PROJECT_PROBE_LEGACY_DEPTH").is_some_and(|value| value == "1") {
-            compositor.project_thumbnails.probe_previous_queue_depth();
-            eprintln!("Project queue control: 12 in-flight paths");
+        if let Ok(value) = std::env::var("ME_PROJECT_PROBE_DEPTH") {
+            let depth = value.parse().unwrap();
+            compositor.project_thumbnails.probe_queue_depth(depth);
+            eprintln!("Project queue control: {depth} in-flight paths");
         }
         state.mesh_registry_snapshot = compositor.scene_renderer.all_meshes().to_vec();
         crate::font_watcher::frame_start(&mut state, &mut app, &mut compositor, Instant::now());

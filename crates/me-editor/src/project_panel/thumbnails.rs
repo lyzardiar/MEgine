@@ -148,8 +148,9 @@ pub(crate) struct Renderer {
 
 impl Renderer {
     #[cfg(test)]
-    pub(crate) fn probe_previous_queue_depth(&mut self) {
-        self.cache.probe_legacy_depth = true;
+    pub(crate) fn probe_queue_depth(&mut self, depth: usize) {
+        assert!(matches!(depth, 12 | 16));
+        self.cache.probe_depth = Some(depth);
     }
 
     #[cfg(test)]

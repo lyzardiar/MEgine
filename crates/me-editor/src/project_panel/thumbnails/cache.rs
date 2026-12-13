@@ -18,6 +18,7 @@ const MAX_ENTRIES: usize = 1024;
 // Feed a full frame of distinct visible sources. Keep speculative work capped
 // independently so a reversal or a newly opened picker can still submit jobs.
 const IN_FLIGHT: usize = super::atlas::UPLOADS_PER_FRAME;
+const NORMAL_DEPTH: usize = 12;
 const PREFETCH_DEPTH: usize = 10;
 const MAX_ENCODED_INPUT: u64 = 64 * 1024 * 1024 + 1024;
 const RECHECK: Duration = Duration::from_secs(1);
@@ -153,7 +154,7 @@ impl Entry {
 #[derive(Default)]
 pub(super) struct Cache {
     #[cfg(test)]
-    pub(super) probe_legacy_depth: bool,
+    pub(super) probe_depth: Option<usize>,
     preview_paths: Option<Arc<PreviewPaths>>,
     page_checks: Option<Arc<PageChecks>>,
     entries: HashMap<Source, Entry>,
@@ -271,9 +272,11 @@ impl Cache {
     }
 
     pub fn request_many<'a>(&mut self, sources: impl Iterator<Item = &'a Source>, capture: bool) {
-        let limit = IN_FLIGHT;
+        // Only dense grids trade resolution for throughput. Keep the original
+        // decode budget for large tiles and the single-selection Inspector.
+        let limit = if self.edge < 160 { IN_FLIGHT } else { NORMAL_DEPTH };
         #[cfg(test)]
-        let limit = if self.probe_legacy_depth { 12 } else { limit };
+        let limit = self.probe_depth.unwrap_or(limit);
         let mut grouped = HashMap::<&Path, usize>::new();
         let mut jobs: Vec<Job> = Vec::new();
         let mut seen = HashSet::new();
