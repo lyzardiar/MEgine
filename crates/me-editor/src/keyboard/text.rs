@@ -1,0 +1,117 @@
+use crate::inspector_actions::{commit_inspector_name, commit_inspector_number};
+use crate::panels::hierarchy_search;
+use crate::state::{ActiveModal, EditorState, FocusedInput};
+use me_app::App;
+
+pub fn push_text(state: &mut EditorState, s: &str) {
+    if crate::state::snap_step::text(state, s) { return; }
+    if state.active_modal == ActiveModal::SceneOpen { crate::scene_document::open_recent::insert(state, s); return; }
+    if state.active_modal == ActiveModal::SceneSaveAs { crate::scene_document::save_as::insert(state, s); return; }
+    if crate::modal_windows::blocks_workspace(state) { return; }
+    if crate::physics_material_2d::asset::text(state, s) { return; }
+    if crate::component_search::text(state, s) { return; }
+    if crate::external_project_ui::text(state, s) { return; }
+    if crate::inspector_2d::sprite_browser::insert(state, s) { return; }
+    if crate::inspector_2d::adaptive::text(state, s) { return; }
+    if crate::inspector_virtual_list::input::insert_template_text(state, s) { return; }
+    if crate::localization_actions::insert_text(state, s) { return; }
+    if crate::state::input_actions_editor::text(state, s) { return; }
+    if crate::inspector_panel::nested_asset::insert_text(state, s) { return; }
+    if crate::inspector_panel::trail::insert_text(state, s) { return; }
+    if crate::inspector_panel::line_renderer_2d::insert_text(state, s) { return; }
+    if crate::inspector_lod_group::text(state, s) { return; }
+    if crate::inspector_image_fill::gradient::insert_text(state, s) { return; }
+    if crate::inspector_graphic_effects::insert_text(state, s) { return; }
+    if crate::inspector_font_ui::text(state, s) { return; }
+    if crate::state::audio::input::text_input(state, s) || crate::inspector_2d::inspector_sprite_shape_2d::sprites::picker_text(state, s) || crate::sprite_importer::normal_map::picker_text(state, s) || crate::rule_tile_actions::text(state, s) || crate::tile_palette::text(state, s) || crate::inspector_image_fill_actions::insert_text(state, s) { return; }
+    match state.focused_input {
+        FocusedInput::InspectorScript => crate::inspector_panel::script_actions::input_text(state, s),
+        FocusedInput::CameraStackSearch => { crate::inspector_camera_stack_2d::text(state, s); }
+        FocusedInput::RenderTextureSearch => { crate::render_texture_actions::text(state, s); }
+        FocusedInput::CameraFollowTargetSearch => { crate::inspector_camera_follow_2d::picker::text(state, s); }
+        FocusedInput::ScriptMenuSearch => crate::inspector_panel::script_input::update_search(state, s),
+        FocusedInput::PhysicsMaterialSearch => crate::physics_2d::material::picker::text(state, s),
+        FocusedInput::PhysicsBodySearch => crate::physics_2d::connected_search_text(state, s),
+        FocusedInput::AgentPrompt => state.agent_draft.push_str(s),
+        FocusedInput::HierarchySearch => { state.hierarchy_search.push_str(s); hierarchy_search::reset_scroll(state); }
+        FocusedInput::HierarchyRename => state.rename_draft.push_str(s),
+        FocusedInput::ProjectRename => state.asset_rename_draft.push_str(s),
+        FocusedInput::InspectorName => state.insp_name_draft.push_str(s),
+        FocusedInput::InspectorCanvas => {
+            if std::mem::take(&mut state.canvas_replace_draft) { state.numeric_draft.clear(); }
+            state.numeric_draft.push_str(s);
+        }
+        FocusedInput::InspectorNumber => {
+            if std::mem::take(&mut state.canvas_replace_draft) { state.numeric_draft.clear(); }
+            for ch in s.chars() {
+                if ch.is_ascii_digit() || matches!(ch, '.' | '-' | '+') {
+                    state.numeric_draft.push(ch);
+                }
+            }
+        }
+        FocusedInput::AssetSearch => state.asset_search.push_str(s),
+        FocusedInput::ProjectSearch => { state.project_search.push_str(s); state.reset_project_scroll(); }
+        FocusedInput::ConsoleSearch => {
+            state.console_search.extend(s.chars().filter(|ch| !ch.is_control()));
+            crate::console_panel::reset_scroll(state);
+        }
+        FocusedInput::FrameDebugSearch => state.tools.frame_dbg.insert_search(s),
+        FocusedInput::FrameDebugGraphSearch => state.tools.frame_dbg.graph.insert_search(s),
+        FocusedInput::None | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup => {}
+    }
+}
+
+pub(crate) fn handle_ime_commit(state: &mut EditorState, text: &str) {
+    if state.game_captured() {
+        state.game_input.platform.ime.committed.push_str(text);
+    } else {
+        state.ime_preedit.clear();
+        push_text(state, text);
+    }
+}
+
+pub(super) fn commit_project_rename(state: &mut EditorState, app: &mut App) {
+    let source = state.rename_asset_path.clone();
+    if state.commit_asset_rename() && let Some((source, path)) = source.zip(state.selected_asset.clone()) {
+        crate::asset_db::relocation::refresh_live(state, app, &source, &path, path.is_dir());
+    }
+}
+
+pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
+    crate::nav_actions::link::input::finish_draft(state, app, false, false);
+    if crate::inspector_2d::adaptive::finish_text(state, app, false) { return; }
+    if crate::nav_actions::finish_field(state, app, true) { return; }
+    if crate::animator_override_layers::cancel_draft(state) || crate::animator_override_preview::cancel_draft(state) { return; }
+    if crate::localization_actions::finish_field(state, app) { return; }
+    if crate::canvas_layout_actions::aspect::cancel_ratio(state) { return; }
+    if crate::inspector_canvas_control_actions::cancel_softness_draft(state) { return; }
+    if crate::inspector_sprite_mask::cancel_number(state) { return; }
+    if crate::inspector_panel::trail::finish_text(state, app) { return; }
+    if crate::inspector_panel::line_renderer_2d::finish_text(state, app) { return; }
+    if crate::inspector_graphic_effects::finish_text(state, app) { return; }
+    if crate::inspector_image_fill_actions::finish_draft(state, app, false) { return; }
+    crate::state::audio::input::finish_number(state, app, false);
+    if crate::inspector_panel::tile_inspector_actions::input::commit_text(state) || crate::rule_tile_actions::commit_text(state) { return; }
+    if crate::inspector_particle_2d::fields::finish(state, app, false) { return; }
+    if crate::inspector_particle_3d::finish(state, app, false) { return; }
+    if crate::inspector_components::physics_3d::commit_field(state, app, false) { return; }
+    if crate::physics_2d::commit_field(state, app, false) { return; }
+    match state.focused_input {
+        FocusedInput::HierarchyRename => state.commit_rename(app),
+        FocusedInput::ProjectRename => commit_project_rename(state, app),
+        FocusedInput::InspectorName => commit_inspector_name(state, app),
+        FocusedInput::InspectorNumber => commit_inspector_number(state, app),
+        FocusedInput::InspectorCanvas => crate::inspector_2d_actions::commit_field(state, app),
+        FocusedInput::InspectorScript => crate::inspector_panel::script_actions::commit_draft(state, app),
+        _ => {}
+    }
+    if matches!(state.focused_input, FocusedInput::InspectorNumber | FocusedInput::InspectorCanvas)
+        && (state.numeric_field.as_deref().is_some_and(crate::insp_widgets::is_transform_axis) || crate::inspector_2d::shared_order_invalid(state))
+    {
+        state.numeric_field = None;
+        state.numeric_draft.clear();
+        state.canvas_replace_draft = false;
+        state.ime_preedit.clear();
+    }
+    state.focused_input = FocusedInput::None;
+}
