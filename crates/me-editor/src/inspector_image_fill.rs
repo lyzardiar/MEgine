@@ -26,7 +26,7 @@ mod tests;
 
 const SPRITE: &str = "UiImgSpritePickBtn";
 const LOCATE: &str = "UiImgPingAssetBtn";
-const ASPECT: &str = "UiImgPreserveAspectToggle";
+pub(crate) const ASPECT: &str = "UiImgPreserveAspectToggle";
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, entity: Entity, image: &UiImage, template: Option<&UiImage>, preview_amount: Option<f32>, mask_enabled: bool, alpha_unavailable: bool, tint: [f32; 4]) {
     let width = inspector_available_width(tree, body);

@@ -111,7 +111,7 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("ui_raw_image.tint", &["OpenColor_UiRawImage"]), ("ui_raw_image.raycast_target", &["RawImageRaycast"]),
     ("ui_image.raycast_padding", &["Fold_ImageRaycastPadding", "CanvasEdit_ImageRayLeft", "CanvasEdit_ImageRayBottom", "CanvasEdit_ImageRayRight", "CanvasEdit_ImageRayTop"]),
     ("ui_text.raycast_padding", &["Fold_TextRaycastPadding", "CanvasEdit_TextRayLeft", "CanvasEdit_TextRayBottom", "CanvasEdit_TextRayRight", "CanvasEdit_TextRayTop"]),
-    ("ui_image.preserve_aspect", &["UiImgPreserveAspectToggle"]), ("ui_image.raycast_target", &["UiImgRaycastToggle"]),
+    ("ui_image.preserve_aspect", &[crate::inspector_image_fill::ASPECT]), ("ui_image.raycast_target", &["UiImgRaycastToggle"]),
     ("ui_navigation.select_on_up", &["UiNavUpPickBtn"]), ("ui_navigation.select_on_down", &["UiNavDownPickBtn"]),
     ("ui_navigation.select_on_left", &["UiNavLeftPickBtn"]), ("ui_navigation.select_on_right", &["UiNavRightPickBtn"]),
     ("ui_slider.target_graphic", &["Slot_SliderTargetGraphic"]),
