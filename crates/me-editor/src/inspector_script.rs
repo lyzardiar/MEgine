@@ -257,6 +257,9 @@ fn build_field(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNode
                     (_, Some(id)) => format!("Missing Entity (stable #{id})"),
                     _ => "None (Entity)".into(),
                 };
+                if editable && !state.locked_entities.contains(&target.entity.to_bits()) {
+                    tree.get_mut(row).unwrap().name = assets::entity_drop_marker(target.entity);
+                }
                 picker(tree, state, row, &format!("ScriptField_Entity_{id}_{name}"), &text, stable.is_some() && entity.is_none(), editable, Some(ic::CROSSHAIR));
                 button(tree, state, row, &format!("ScriptFieldPing_{id}_{name}"), if narrow { "" } else { "Locate" }, Some(ic::SEARCH), Some(if narrow { 22.0 } else { 54.0 }), entity.is_some());
             }

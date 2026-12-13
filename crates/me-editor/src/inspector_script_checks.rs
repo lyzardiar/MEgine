@@ -368,8 +368,101 @@ fn script_inspector_routes_picker_and_drag_drops() {
     assert_eq!(actions::slot(&app, entity, 2).unwrap().script_path, "assets/Behaviour.mjs");
     assert!(drop(&mut state, &mut app, "ScriptField_Asset_1_asset".into()));
     assert!(matches!(actions::saved(actions::slot(&app, entity, 1).unwrap(), "asset"), Some(ScriptFieldValue::AssetRef { guid: Some(_), .. })));
-    assert!(assets::drop_entity(&mut state, &mut app, "ScriptField_Entity_1_target", other));
+    let target = super::script_ui::FieldTarget { entity, slot: 1, name: "target".into(), axis: None };
+    assets::assign_entity(&mut state, &mut app, &target, Some(other));
     assert!(matches!(actions::saved(actions::slot(&app, entity, 1).unwrap(), "target"), Some(ScriptFieldValue::EntityRef(reference)) if reference.target(&app.world) == Some(other)));
+}
+
+#[test]
+fn hierarchy_pointer_assigns_script_entity_reference_to_the_displayed_inspector() {
+    use crate::controls::EditorInputController;
+    use me_ecs::{LocalTransform, WorldTransform};
+    use me_scene::{SceneName, SiblingIndex, TransactionLog};
+    use winit::event::{ElementState, MouseButton};
+
+    let fixture = Fixture::new();
+    std::fs::write(fixture.0.join("assets/Reference.mjs"),
+        r#"export default { fields: { target: { type: "entity" } } };"#).unwrap();
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::for_project(fixture.0.clone(), fixture.0.join("assets"));
+    let mut spawn = |name: &str, index: u32, has_script: bool| {
+        let mut obj = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY, SceneName(name.into()), SiblingIndex(index)));
+        if has_script {
+            obj.insert(ScriptComponents::from_slots(vec![
+                ScriptSlot { slot_id: 1, script_path: "assets/Reference.mjs".into(), ..Default::default() },
+            ], 2));
+        }
+        obj.id()
+    };
+    let owner = spawn("Script owner", 0, true);
+    let source = spawn("Reference", 1, false);
+    let other = spawn("Another script owner", 2, true);
+    state.select_entity(Some(owner), &app);
+
+    let mut input = EditorInputController::default();
+    let mut mouse = |app: &mut App, state: &mut EditorState, tree: &UiTree, id: &str, edge| {
+        let r = rect(tree, id);
+        let [x, y] = [r.x + r.width * 0.5, r.y + r.height * 0.5];
+        assert_eq!(controls_ctx::hover_name(tree, x, y), id);
+        input.handle_cursor_moved(x, y, Some(tree), state, app);
+        input.handle_mouse_button(MouseButton::Left, edge, tree, state, app, None);
+    };
+    let layout = |app: &mut App, state: &EditorState| crate::workspace::layout_published_workspace(app, state, 1600.0, 1080.0);
+    let target = |app: &App, owner| match actions::saved(actions::slot(app, owner, 1).unwrap(), "target") {
+        Some(ScriptFieldValue::EntityRef(reference)) => reference.target(&app.world),
+        _ => None,
+    };
+    let transactions = |app: &App| app.world.resource::<TransactionLog>().undo_len();
+    let initial = transactions(&app);
+    let source_row = format!("EntityRow_{}", source.to_bits());
+    let other_row = format!("EntityRow_{}", other.to_bits());
+    let field = "ScriptField_Entity_1_target";
+
+    let tree = layout(&mut app, &state);
+    mouse(&mut app, &mut state, &tree, &source_row, ElementState::Pressed);
+    assert_eq!(state.inspected_entity(), Some(owner));
+    let tree = layout(&mut app, &state);
+    mouse(&mut app, &mut state, &tree, field, ElementState::Released);
+    assert_eq!(target(&app, owner), Some(source));
+    assert_eq!(state.selected, Some(owner));
+    assert_eq!(transactions(&app), initial + 1);
+    assert_eq!(state.undo(&mut app).as_deref(), Some("set_script_field"));
+    assert_eq!(target(&app, owner), None);
+    assert_eq!(state.redo(&mut app).as_deref(), Some("set_script_field"));
+    assert_eq!(target(&app, owner), Some(source));
+
+    let tree = layout(&mut app, &state);
+    mouse(&mut app, &mut state, &tree, &source_row, ElementState::Pressed);
+    mouse(&mut app, &mut state, &tree, &source_row, ElementState::Released);
+    assert_eq!(state.selected, Some(source));
+    assert_eq!(transactions(&app), initial + 1);
+
+    state.inspector_locked = true;
+    state.locked_entity = Some(owner);
+    let tree = layout(&mut app, &state);
+    mouse(&mut app, &mut state, &tree, &other_row, ElementState::Pressed);
+    mouse(&mut app, &mut state, &tree, field, ElementState::Released);
+    assert_eq!(state.inspected_entity(), Some(owner));
+    assert_eq!(state.selected, Some(other));
+    assert_eq!(target(&app, owner), Some(other));
+    assert_eq!(target(&app, other), None);
+    assert_eq!(transactions(&app), initial + 2);
+
+    let tree = layout(&mut app, &state);
+    mouse(&mut app, &mut state, &tree, &source_row, ElementState::Pressed);
+    state.locked_entity = Some(other);
+    // A release on the old field must never edit the newly pinned object.
+    mouse(&mut app, &mut state, &tree, field, ElementState::Released);
+    assert_eq!(target(&app, owner), Some(other));
+    assert_eq!(target(&app, other), None);
+    assert_eq!(transactions(&app), initial + 2);
+
+    let tree = layout(&mut app, &state);
+    mouse(&mut app, &mut state, &tree, &source_row, ElementState::Pressed);
+    state.locked_entities.insert(other.to_bits());
+    mouse(&mut app, &mut state, &tree, field, ElementState::Released);
+    assert_eq!(target(&app, other), None);
+    assert_eq!(transactions(&app), initial + 2);
 }
 
 #[test]

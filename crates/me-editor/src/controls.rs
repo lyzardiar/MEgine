@@ -214,11 +214,11 @@ impl EditorInputController {
                 self.active_drag = Some(ActiveDrag::BoneRotate(drag));
             }
             ActiveDrag::Timeline2d(drag) => crate::timeline_2d_actions::move_pointer(drag, x, state),
-            ActiveDrag::HierReparent { entity, stable_id, start, mut active, camera_canvas, preserve_inspector } => {
+            ActiveDrag::HierReparent { entity, stable_id, start, mut active, camera_canvas, preserve_inspector, script_drop_owner, deferred_script_click } => {
                 if !active && (y - start[1]).hypot(x - start[0]) >= 5.0 {
                     active = true;
                     state.hier_drag_entity = Some(entity);
-                    self.active_drag = Some(ActiveDrag::HierReparent { entity, stable_id, start, active, camera_canvas, preserve_inspector });
+                    self.active_drag = Some(ActiveDrag::HierReparent { entity, stable_id, start, active, camera_canvas, preserve_inspector, script_drop_owner, deferred_script_click });
                 }
                 if active
                     && let Some(t) = tree
@@ -625,10 +625,10 @@ impl EditorInputController {
                     state.dock_drag = None;
                     return;
                 }
-                Some(ActiveDrag::HierReparent { entity, stable_id, active: true, camera_canvas, .. }) => {
+                Some(ActiveDrag::HierReparent { entity, stable_id, active: true, camera_canvas, script_drop_owner, .. }) => {
                     let hit = hover_name(tree, self.cursor_px[0], self.cursor_px[1]);
                     crate::inspector_ik2d::hover_target(state, app, None, entity);
-                    if crate::inspector_ik2d::drop_target(state, app, &hit, entity) || crate::inspector_camera_follow_2d::input::drop_target(state, app, &hit, entity) || crate::inspector_components::physics_3d::drop_joint_body(state, app, &hit, entity) || crate::physics_2d::drop_joint_body(state, app, &hit, entity, stable_id) || crate::canvas_nav_actions::drop_entity(state, app, &hit, entity) || crate::inspector_virtual_list_actions::drop_entity(state, app, &hit, entity) || crate::inspector_canvas_control_actions::drop_entity(state, app, &hit, entity) || crate::inspector_panel::script_assets::drop_entity(state, app, &hit, entity) || crate::timeline_2d_actions::drop_entity(state, app, &hit, entity) {
+                    if crate::inspector_ik2d::drop_target(state, app, &hit, entity) || crate::inspector_camera_follow_2d::input::drop_target(state, app, &hit, entity) || crate::inspector_components::physics_3d::drop_joint_body(state, app, &hit, entity) || crate::physics_2d::drop_joint_body(state, app, &hit, entity, stable_id) || crate::canvas_nav_actions::drop_entity(state, app, &hit, entity) || crate::inspector_virtual_list_actions::drop_entity(state, app, &hit, entity) || crate::inspector_canvas_control_actions::drop_entity(state, app, &hit, entity) || crate::inspector_panel::script_assets::drop_entity(tree, self.cursor_px, state, app, &hit, entity, script_drop_owner) || crate::timeline_2d_actions::drop_entity(state, app, &hit, entity) {
                         state.hier_drop_target = None;
                     } else if hit == "CanvasCameraPickBtn"
                         && let Some(canvas) = camera_canvas
@@ -637,6 +637,10 @@ impl EditorInputController {
                         state.hier_drop_target = None;
                     } else { crate::hierarchy_reparent::finish(tree, state, app, entity, self.cursor_px, &hit); }
                     crate::hierarchy_reparent::clear(state);
+                    return;
+                }
+                Some(ActiveDrag::HierReparent { entity, active: false, deferred_script_click: Some(double_click), .. }) => {
+                    route_dynamic_click(&format!("EntityRow_{}", entity.to_bits()), double_click, state, app, renderer);
                     return;
                 }
                 Some(ActiveDrag::HierReparent { entity, active: false, preserve_inspector: true, .. }) => {
@@ -1040,10 +1044,15 @@ impl EditorInputController {
                 app.world.get::<me_render::Camera3D>(entity).is_some() && app.world.get::<me_scene::UiCanvas>(canvas)
                     .is_some_and(|canvas| canvas.render_mode != me_scene::CanvasRenderMode::ScreenSpaceOverlay)
             });
-            let preserve_inspector = camera_canvas.is_some() || crate::canvas_nav_actions::has_slots(state, &app.world) || crate::timeline_2d_actions::active_player(state, app).is_some()
+            let script_drop_owner = crate::inspector_panel::script_assets::entity_drop_owner(tree, state);
+            let deferred_script_click = (script_drop_owner.is_some() && !state.inspector_locked).then_some(dbl);
+            let preserve_inspector = deferred_script_click.is_some() || camera_canvas.is_some() || crate::canvas_nav_actions::has_slots(state, &app.world) || crate::timeline_2d_actions::active_player(state, app).is_some()
                 || state.inspected_entity().is_some_and(|e| app.world.get::<me_render::SpriteIk2D>(e).is_some() || app.world.get::<me_render::CameraFollow2D>(e).is_some() || app.world.get::<me_scene::ScrollRect>(e).is_some() || app.world.get::<me_scene::UiInputField>(e).is_some() || crate::physics_2d::has_joint(&app.world, e));
             let stable_id = crate::physics_2d::relative::stable_id(&app.world, entity);
-            self.active_drag = Some(ActiveDrag::HierReparent { entity, stable_id, start: self.cursor_px, active: false, camera_canvas, preserve_inspector });
+            self.active_drag = Some(ActiveDrag::HierReparent {
+                entity, stable_id, start: self.cursor_px, active: false, camera_canvas, preserve_inspector, script_drop_owner, deferred_script_click,
+            });
+            if deferred_script_click.is_some() { state.close_menus(); }
             if preserve_inspector { return; }
         }
         if let Some(kind) = name.strip_prefix("Scrub_") && let Some(e) = state.inspected_entity() {

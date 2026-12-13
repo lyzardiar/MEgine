@@ -194,10 +194,27 @@ pub(crate) fn drop_asset(tree: &UiTree, state: &mut EditorState, app: &mut App, 
     false
 }
 
-pub(crate) fn drop_entity(state: &mut EditorState, app: &mut App, hit: &str, entity: Entity) -> bool {
-    let Some(owner) = state.inspected_entity() else { return false };
-    let Some(target) = FieldTarget::parse(owner, hit, "ScriptField_Entity_") else { return false };
-    if state.inspector_locked { assign_entity(state, app, &target, Some(entity)); }
+pub(crate) fn entity_drop_marker(owner: Entity) -> String { format!("ScriptEntityDropOwner::{}", owner.to_bits()) }
+
+pub(crate) fn entity_drop_owner(tree: &UiTree, state: &EditorState) -> Option<Entity> {
+    let owner = state.inspected_entity()?;
+    let marker = entity_drop_marker(owner);
+    tree.iter().any(|(_, node)| node.name == marker).then_some(owner)
+}
+
+pub(crate) fn drop_entity(
+    tree: &UiTree, cursor: [f32; 2], state: &mut EditorState, app: &mut App, hit: &str, entity: Entity,
+    drag_owner: Option<Entity>,
+) -> bool {
+    if !hit.starts_with("ScriptField_Entity_") { return false; }
+    if let Some(owner) = drag_owner.filter(|owner| Some(*owner) == state.inspected_entity())
+        && !state.locked_entities.contains(&owner.to_bits())
+        && region_at(tree, cursor[0], cursor[1], &[&entity_drop_marker(owner)]).is_some()
+        && let Some(target) = FieldTarget::parse(owner, hit, "ScriptField_Entity_")
+        && !state.script_ui.folded_slots.contains(&(owner, target.slot))
+    {
+        assign_entity(state, app, &target, Some(entity));
+    }
     true
 }
 
