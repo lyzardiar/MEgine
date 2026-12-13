@@ -73,8 +73,12 @@ use std::collections::HashSet;
 
 pub(crate) const SAMPLE: &str = "assets/physics-2d-mvp/scenes/Main.mscene.ron";
 pub(crate) fn open_sample(state: &mut EditorState, app: &mut App) {
-    state.load_sample_preset(SAMPLE, app, None);
-    if state.active_scene_path.as_deref() == Some(state.project_root.join(SAMPLE).as_path()) {
+    let path = state.project_root.join(SAMPLE);
+    if let Err(error) = state.try_load_mscene_path_into_viewport(&path, app, None) {
+        state.log("ERR", error);
+        return;
+    }
+    if state.active_scene_path.as_deref() == Some(path.as_path()) {
         state.rect_tool = false;
         state.focus_panel = FocusPanel::Scene;
         state.open_dock_panel("scene_view", "Scene", &["game_view"]);

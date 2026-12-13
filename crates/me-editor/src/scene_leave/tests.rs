@@ -4,6 +4,8 @@ use me_scene::{SceneName, TransactionLog};
 use std::{fs, path::Path, time::{SystemTime, UNIX_EPOCH}};
 use winit::event::{ElementState, MouseButton};
 
+mod file_menu;
+
 struct Editor {
     state: EditorState,
     app: App,
@@ -40,6 +42,10 @@ impl Editor {
     }
 
     fn click(&mut self, id: &str) {
+        self.click_with_renderer(id, None);
+    }
+
+    fn click_with_renderer(&mut self, id: &str, mut renderer: Option<&mut SceneRenderer>) {
         let theme = crate::theme_ext::build_ide_theme();
         let tree = crate::workspace::build_editor_ui_tree(&theme, &mut self.app, &self.state, 880.0, 640.0);
         let rect = crate::workspace::find_rect(&tree, id).unwrap();
@@ -48,7 +54,7 @@ impl Editor {
         assert_eq!(crate::controls_ctx::hover_name(&tree, x, y), id);
         self.input.handle_cursor_moved(x, y, Some(&tree), &mut self.state, &mut self.app);
         for event in [ElementState::Pressed, ElementState::Released] {
-            self.input.handle_mouse_button(MouseButton::Left, event, &tree, &mut self.state, &mut self.app, None);
+            self.input.handle_mouse_button(MouseButton::Left, event, &tree, &mut self.state, &mut self.app, renderer.as_deref_mut());
         }
     }
 
