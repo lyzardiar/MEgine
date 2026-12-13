@@ -137,3 +137,58 @@ fn clip_inspector_replays_scrub_play_draft_and_async_slice_invalidation() {
     button(&mut input, &mut app, &mut state, &motion, point(rail, 0.8), Pressed);
     assert_eq!(state.anim2d.cursor, 7);
 }
+
+#[test]
+fn clip_inspector_streams_seven_large_sources_and_scrubs_back_without_page_loss() {
+    let project = crate::project_panel::tests::stage();
+    let root = project.path();
+    let path = root.join("assets/Seven.anim2d.ron");
+    let mut keys = Vec::new();
+    let color = |i: u8| Rgba([20 + i * 30, 66, 144, 255]);
+    for i in 0..7u8 {
+        let relative = format!("assets/frame{i}.png");
+        let sheet = root.join(&relative);
+        RgbaImage::from_pixel(1024, 1024, color(i)).save(&sheet).unwrap();
+        let meta = AssetMeta::for_path(&relative, ImporterKind::Sprite);
+        meta.write(&sheet).unwrap();
+        let guid = ron::to_string(&meta.guid).unwrap();
+        keys.push(format!(r#"(tick:{},value:(sprite_guid:{guid},sprite_path:"{relative}"))"#, i * 10));
+    }
+    let text = format!("(duration_ticks:70,ticks_per_second:10,wrap_mode:Loop,tracks:[(slot:2,kind:SpriteFrame(keys:[{}]))])", keys.join(","));
+    fs::write(&path, text).unwrap();
+    AssetMeta::for_path("assets/Seven.anim2d.ron", ImporterKind::Animation2DClip).write(&path).unwrap();
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::for_project(root.into(), root.join("assets"));
+    state.focus_panel = FocusPanel::Project;
+    state.selected_asset = Some(path.clone());
+    let mut renderer = Renderer::default();
+    let mut input = EditorInputController::default();
+    let tree = panel(&app, &state);
+    let rail = rect(&tree, RAIL);
+    // Cold jump to the seventh sheet. The first worker reply should already
+    // contain it, without loading the six independent sheets before it.
+    let end = point(rail, 0.93);
+    button(&mut input, &mut app, &mut state, &tree, end, ElementState::Pressed);
+    let moved = panel(&app, &state);
+    let last = frame(&mut renderer, &moved, &state).unwrap();
+    assert_eq!(last.dimensions(), (256, 256));
+    assert_eq!(last[(90, 150)], color(6));
+    assert_eq!(renderer.detail.cache.clip_completed(), vec![6]);
+
+    // Keep dragging while the next sheet is being decoded. Never substitute
+    // the preceding image when the current scrub target isn't ready yet.
+    for i in [0u8, 5, 2, 1, 3, 4, 6, 0] {
+        let pos = point(rail, (f32::from(i) + 0.5) / 7.0);
+        input.handle_cursor_moved(pos[0], pos[1], Some(&tree), &mut state, &mut app);
+        let moved = panel(&app, &state);
+        assert_eq!(frame(&mut renderer, &moved, &state).unwrap()[(50, 50)], color(i));
+    }
+    assert_eq!(renderer.detail.cache.clip_completed(), (0..7).collect::<Vec<_>>());
+    let start = point(rail, 0.5 / 7.0);
+    button(&mut input, &mut app, &mut state, &tree, start, ElementState::Released);
+    let still = panel(&app, &state);
+    let version = renderer.detail.cache.decoded_versions();
+    assert_eq!(frame(&mut renderer, &still, &state).unwrap()[(0, 0)], color(0));
+    assert_eq!(renderer.detail.cache.decoded_versions(), version, "paused frame should not reupload");
+    assert!(!state.is_playing && state.anim2d.preview.is_none());
+}

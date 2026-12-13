@@ -84,12 +84,25 @@ fn observe(root: &Path, mount: &Path, relative: &Path, reject_links: bool) -> Op
 }
 
 pub(super) fn read_file(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    read_bounded(path, limit, None)
+}
+
+fn read_bounded(path: &Path, limit: u64, cancelled: Option<&dyn Fn() -> bool>) -> Option<Vec<u8>> {
+    if cancelled.is_some_and(|stop| stop()) { return None; }
     if !fs::symlink_metadata(path).ok()?.is_file() { return None; }
     let mut file = fs::File::open(path).ok()?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() || meta.len() > limit { return None; }
     let mut contents = Vec::with_capacity(meta.len() as usize);
-    (&mut file).take(limit + 1).read_to_end(&mut contents).ok()?;
+    if let Some(stop) = cancelled {
+        while contents.len() as u64 <= limit {
+            if stop() { return None; }
+            let bytes = (limit + 1 - contents.len() as u64).min(64 * 1024);
+            if (&mut file).take(bytes).read_to_end(&mut contents).ok()? == 0 { break; }
+        }
+    } else {
+        (&mut file).take(limit + 1).read_to_end(&mut contents).ok()?;
+    }
     (contents.len() as u64 <= limit).then_some(contents)
 }
 
@@ -104,8 +117,19 @@ pub(super) struct ImageSource {
     pub(super) pixels: Rc<RgbaImage>,
 }
 
+impl ImageSource {
+    pub(super) fn texture(&self, slice: u32) -> Option<Texture> {
+        if slice != 0 && (self.settings.mode != me_asset::SpriteMode::Multiple
+            || self.settings.slices.iter().filter(|item| item.id == slice).take(2).count() != 1)
+        { return None; }
+        let region = self.settings.region([self.pixels.width(), self.pixels.height()], slice).ok()?;
+        Some(Texture { pixels: Rc::clone(&self.pixels), region })
+    }
+}
+
 pub(in crate::project_panel) struct Assets<'a> {
     pub(super) paths: Option<&'a crate::asset_db::refresh::PreviewPaths>,
+    pub(super) cancelled: Option<&'a dyn Fn() -> bool>,
     project: PathBuf,
     mount: PathBuf,
     deps: &'a mut Dependencies,
@@ -118,7 +142,7 @@ impl<'a> Assets<'a> {
         let project = project.canonicalize().ok()?;
         let mount = me_project::asset_mount(&project);
         if !mount.is_dir() { return None; }
-        Some(Self { paths: None, project, mount, deps, images: HashMap::new(), pixels_left: MAX_PIXELS })
+        Some(Self { paths: None, cancelled: None, project, mount, deps, images: HashMap::new(), pixels_left: MAX_PIXELS })
     }
 
     pub(in crate::project_panel) fn document(&mut self, path: &Path) -> Option<PathBuf> {
@@ -157,17 +181,12 @@ impl<'a> Assets<'a> {
     pub(super) fn texture(&mut self, path: &str, guid: Option<AssetGuid>, slice: u32) -> Option<Option<Texture>> {
         let guid = guid.filter(|guid| !guid.is_zero());
         if path.is_empty() && guid.is_none() { return (slice == 0).then_some(None); }
-        let entry = self.image(path, guid)?;
-        if slice != 0 && (entry.settings.mode != me_asset::SpriteMode::Multiple
-            || entry.settings.slices.iter().filter(|item| item.id == slice).take(2).count() != 1)
-        { return None; }
-        let region = entry.settings.region([entry.pixels.width(), entry.pixels.height()], slice).ok()?;
-        Some(Some(Texture { pixels: Rc::clone(&entry.pixels), region }))
+        self.image(path, guid)?.texture(slice).map(Some)
     }
 
     // Resolve by identity before looking at the hint. Recheck the actual
     // sidecar when opening it so a replacement cannot inherit an old preview.
-    fn image(&mut self, path: &str, guid: Option<AssetGuid>) -> Option<&ImageSource> {
+    pub(super) fn image(&mut self, path: &str, guid: Option<AssetGuid>) -> Option<&ImageSource> {
         if path.len() > 1024 { return None; }
         let relative = match (guid, self.paths) {
             (Some(id), Some(paths)) => paths.get(&id)?.clone()?,
@@ -207,7 +226,7 @@ impl<'a> Assets<'a> {
         // Watch missing sidecars too. A newly imported slice must invalidate a cached failure.
         let meta = self.deps.watch(&self.project, &self.mount, sidecar, require_sprite);
         let (guid, settings) = if let Some(path) = meta {
-            let bytes = read_file(&path, MAX_META_BYTES)?;
+            let bytes = read_bounded(&path, MAX_META_BYTES, self.cancelled)?;
             let text = std::str::from_utf8(&bytes).ok()?.trim_start_matches('\u{feff}');
             let meta: AssetMeta = ron::Options::default().with_recursion_limit(16).from_str(text).ok()?;
             if require_sprite && (meta.guid.is_zero() || meta.importer != me_asset::ImporterKind::Sprite
@@ -218,7 +237,8 @@ impl<'a> Assets<'a> {
             if require_sprite { return None; }
             (None, SpriteImportSettings::default())
         };
-        let bytes = read_file(&source, MAX_IMAGE_BYTES)?;
+        let bytes = read_bounded(&source, MAX_IMAGE_BYTES, self.cancelled)?;
+        if self.cancelled.is_some_and(|stop| stop()) { return None; }
         let reader = || ImageReader::with_format(Cursor::new(bytes.as_slice()), format);
         let (w, h) = reader().into_dimensions().ok()?;
         if w == 0 || h == 0 || w.max(h) > 2048 { return None; }
@@ -230,6 +250,7 @@ impl<'a> Assets<'a> {
         caps.max_image_height = Some(2048);
         caps.max_alloc = Some(32 * 1024 * 1024);
         reader.limits(caps);
+        if self.cancelled.is_some_and(|stop| stop()) { return None; }
         let pixels = Rc::new(reader.decode().ok()?.into_rgba8());
         Some(ImageSource { guid, settings, pixels })
     }

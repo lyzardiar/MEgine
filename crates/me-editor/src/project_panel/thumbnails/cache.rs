@@ -14,6 +14,8 @@ use std::{
 mod decode;
 mod disk;
 mod hdr;
+mod clip;
+use clip::{ClipBatch, ClipFrames};
 
 pub(super) use hdr::supports as supports_hdr;
 
@@ -44,13 +46,6 @@ struct Part {
     pixels: Option<RgbaImage>,
 }
 
-#[derive(Default)]
-struct ClipFrames {
-    request: Option<Sample>,
-    pixels: Vec<Option<document_previews::clip::ClipFrame>>,
-    drawn: Option<(usize, [u8; 4])>,
-}
-
 // Only the UI owns the ticket. A decoder can borrow its flag without extending
 // the request lifetime: revocation interrupts a reader already inside a file.
 struct Ticket(Arc<AtomicBool>);
@@ -60,7 +55,7 @@ impl Drop for Ticket {
 }
 
 struct Job {
-    clip: Option<ClipFrames>,
+    clip: Option<ClipBatch>,
     preview_paths: Option<Arc<PreviewPaths>>,
     path: PathBuf,
     parts: Vec<Part>,
@@ -247,8 +242,7 @@ impl Cache {
     }
 
     pub(super) fn clear(&mut self) {
-        self.clip.pixels.clear();
-        self.clip.drawn = None;
+        self.clip.invalidate();
         self.entries.clear();
         self.hide();
         self.bytes = 0;
@@ -261,6 +255,7 @@ impl Cache {
             self.clear();
         } else if self.paths_changed || self.revision != revision {
             self.hide();
+            self.clip.invalidate();
             // An image and its crop are entirely described by the source stamp and
             // cache key. Scenes, material maps and import settings also depend on the
             // index, so they must be resolved again. Never revalidate on the UI thread.
@@ -343,7 +338,7 @@ impl Cache {
                 let document = document_previews::supports(path) || super::super::material_previews::supports(path);
                 let external_model = super::super::model_previews::supports_external_buffers(path);
                 jobs.push(Job {
-                    clip: self.clip.request.clone().map(|request| ClipFrames { request: Some(request), ..Default::default() }),
+                    clip: None,
                     path: key.path.clone(), parts: Vec::new(), edge: self.edge,
                     preview_paths: if document { self.preview_paths.clone() } else { None },
                     revision: self.revision, ticket: Weak::new(),
@@ -356,21 +351,23 @@ impl Cache {
             };
             jobs[idx].parts.push(Part { crop: key.crop, previous: previous.map(|(stamp, _, _)| stamp), pixels: None });
         }
-        for mut job in jobs {
-            let ticket = Ticket(Arc::new(AtomicBool::new(false)));
-            job.ticket = Arc::downgrade(&ticket.0);
-            if capture {
-                // A one-shot export has no subsequent redraw to pick up a completed job.
-                if let Some((_, pending)) = self.pending.get_mut(&job.path) { pending.take(); }
-                self.accept(job.run(None), true);
-            } else {
-                if self.worker.is_none() { self.worker = Worker::start(); }
-                let path = job.path.clone();
-                if self.worker.as_ref().is_some_and(|w| w.jobs.try_send(job).is_ok()) {
-                    self.pending.insert(path, (self.frame, Some(ticket)));
-                    #[cfg(test)]
-                    { self.stats.enqueued += 1; }
-                }
+        for job in jobs { self.submit(job, capture); }
+    }
+
+    fn submit(&mut self, mut job: Job, capture: bool) {
+        let ticket = Ticket(Arc::new(AtomicBool::new(false)));
+        job.ticket = Arc::downgrade(&ticket.0);
+        if capture {
+            // A one-shot export has no subsequent redraw to pick up a completed job.
+            if let Some((_, pending)) = self.pending.get_mut(&job.path) { pending.take(); }
+            self.accept(job.run(None), true);
+        } else {
+            if self.worker.is_none() { self.worker = Worker::start(); }
+            let path = job.path.clone();
+            if self.worker.as_ref().is_some_and(|w| w.jobs.try_send(job).is_ok()) {
+                self.pending.insert(path, (self.frame, Some(ticket)));
+                #[cfg(test)]
+                { self.stats.enqueued += 1; }
             }
         }
     }
@@ -408,6 +405,11 @@ impl Cache {
             self.stats.disk_decodes += job.disk_work.decodes;
             self.stats.disk_writes += job.disk_work.writes;
         }
+        if let Some(batch) = job.clip.take() {
+            let unchanged = job.parts[0].previous == Some(stamp);
+            self.clip.accept(batch, stamp, job.dependencies, unchanged);
+            return;
+        }
         for part in job.parts {
             let key = Source { path: job.path.clone(), crop: part.crop };
             if part.previous == Some(stamp) {
@@ -416,10 +418,6 @@ impl Cache {
                     entry.revalidating = false;
                 }
                 continue;
-            }
-            if let Some(frames) = &mut job.clip {
-                self.clip.pixels = std::mem::take(&mut frames.pixels);
-                self.clip.drawn = None;
             }
             self.version += 1;
             let pixels = part.pixels.filter(|p| p.width().min(p.height()) > 0 && p.width().max(p.height()) <= self.edge);
@@ -439,34 +437,6 @@ impl Cache {
         self.entries.get(source).is_some_and(|entry| !self.paths_changed && !entry.revalidating && entry.pixels.is_some())
     }
 
-    pub(super) fn select_clip(&mut self, request: Option<Sample>) {
-        if self.clip.request.as_ref().map(|r| (&r.path, &r.frames))
-            != request.as_ref().map(|r| (&r.path, &r.frames))
-        {
-            self.clear();
-        }
-        self.clip.request = request;
-    }
-
-    fn present_frame(&mut self, source: &Source) {
-        let Some(request) = &self.clip.request else { return };
-        let Some(entry) = self.entries.get_mut(source) else { return };
-        let sample = (request.index, request.tint);
-        if self.clip.drawn == Some(sample) { return; }
-        self.bytes -= entry.bytes();
-        entry.pixels = self.clip.pixels.get(request.index).and_then(Option::as_ref)
-            .map(|frame| me_asset::thumbnail::tinted_rgba8(&frame.pixels, request.tint));
-        self.bytes += entry.bytes();
-        self.version += 1;
-        entry.version = self.version;
-        self.clip.drawn = Some(sample);
-    }
-
-    pub(super) fn nearest_frame(&self) -> bool {
-        self.clip.drawn.and_then(|(i, _)| self.clip.pixels.get(i))
-            .and_then(Option::as_ref).is_some_and(|frame| frame.nearest)
-    }
-
     /// The Inspector retains just its current selection. Keep the worker across clicks,
     /// but revoke outstanding tickets before looking up the next asset.
     pub(super) fn request_detail(&mut self, source: &Source, capture: bool) -> bool {
@@ -479,8 +449,11 @@ impl Cache {
             self.worker = Worker::with_count(1);
             if self.worker.is_none() { return false; }
         }
-        self.request_many(std::iter::once(source), capture);
-        self.present_frame(source);
+        if self.clip.request.is_some() {
+            self.request_clip(source, capture);
+        } else {
+            self.request_many(std::iter::once(source), capture);
+        }
         self.trim();
         true
     }

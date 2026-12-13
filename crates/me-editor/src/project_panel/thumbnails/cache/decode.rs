@@ -117,10 +117,10 @@ fn thumbnail(image: &DynamicImage, crop: Option<[u32; 4]>, edge: u32) -> Option<
 pub(super) fn fill(job: &mut Job, stamp: Stamp, recent: Option<&Recent>) {
     if job.ticket.strong_count() == 0 || stamp.is_none() || job.parts.iter().all(|p| p.previous == Some(stamp)) { return; }
     if let Some(root) = job.project_root.as_ref() {
-        if let Some(clip) = &mut job.clip && let Some(sample) = &clip.request {
+        if let Some(clip) = &mut job.clip {
             let mut deps = super::Dependencies::default();
-            clip.pixels = super::document_previews::clip::page(root, &job.path, job.preview_paths.as_deref(),
-                &mut deps, &sample.frames, job.edge, || job.ticket.strong_count() == 0).unwrap_or_default();
+            clip.decode(root, &job.path, job.preview_paths.as_deref(), &mut deps, job.edge,
+                || job.ticket.strong_count() == 0);
             job.dependencies = Some(Arc::new(deps));
             return;
         }

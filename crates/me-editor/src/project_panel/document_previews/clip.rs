@@ -59,25 +59,30 @@ pub(crate) fn sample(clip: &AnimationClip2D, track: &Track2D, tick: f64) -> Opti
     Some((frame, tint))
 }
 
-// Decode a bounded page in the Inspector worker. All slices of the same
-// sheet share one source decode. Only small, untinted crops leave this scope.
+// One source per Inspector job. Neither unvisited sheets nor their pixels
+// count against the selected sheet's decode budget.
 pub(in crate::project_panel) struct ClipFrame {
     pub pixels: RgbaImage,
     pub nearest: bool,
 }
 
-pub(in crate::project_panel) fn page(
+pub(in crate::project_panel) fn sheet(
     root: &Path, path: &Path, paths: Option<&crate::asset_db::refresh::PreviewPaths>,
-    deps: &mut super::Dependencies, frames: &[SpriteFrameRef], edge: u32, cancelled: impl Fn() -> bool,
+    deps: &mut super::Dependencies, source: &SpriteFrameRef, slices: impl Iterator<Item = u32>,
+    edge: u32, cancelled: impl Fn() -> bool,
 ) -> Option<Vec<Option<ClipFrame>>> {
+    if cancelled() { return None; }
     let mut assets = Assets::new(root, deps)?;
     assets.paths = paths;
+    assets.cancelled = Some(&cancelled);
     assets.document(path)?;
-    let mut images = Vec::with_capacity(frames.len());
-    for frame in frames {
+    if cancelled() { return None; }
+    let guid = (!source.sprite_guid.is_zero()).then_some(source.sprite_guid);
+    let sheet = assets.image(&source.sprite_path, guid)?;
+    let mut images = Vec::new();
+    for slice in slices {
         if cancelled() { return None; }
-        let texture = assets.texture(&frame.sprite_path, Some(frame.sprite_guid), frame.sprite_slice_id).flatten();
-        images.push(texture.and_then(|t| Some(ClipFrame {
+        images.push(sheet.texture(slice).and_then(|t| Some(ClipFrame {
             pixels: me_asset::thumbnail::rgba8(&t.pixels, t.region.rect_px, edge.min(256))?,
             nearest: t.region.filter_mode == me_asset::SpriteFilterMode::Nearest,
         })));
