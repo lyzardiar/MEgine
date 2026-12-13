@@ -152,6 +152,8 @@ impl Entry {
 
 #[derive(Default)]
 pub(super) struct Cache {
+    #[cfg(test)]
+    pub(super) probe_legacy_depth: bool,
     preview_paths: Option<Arc<PreviewPaths>>,
     page_checks: Option<Arc<PageChecks>>,
     entries: HashMap<Source, Entry>,
@@ -269,6 +271,9 @@ impl Cache {
     }
 
     pub fn request_many<'a>(&mut self, sources: impl Iterator<Item = &'a Source>, capture: bool) {
+        let limit = IN_FLIGHT;
+        #[cfg(test)]
+        let limit = if self.probe_legacy_depth { 12 } else { limit };
         let mut grouped = HashMap::<&Path, usize>::new();
         let mut jobs: Vec<Job> = Vec::new();
         let mut seen = HashSet::new();
@@ -290,14 +295,14 @@ impl Cache {
                 *seen = self.frame;
                 continue;
             }
-            if !capture && self.pending.len() >= IN_FLIGHT { continue; }
+            if !capture && self.pending.len() >= limit { continue; }
             has_rechecks |= previous.is_some();
             candidates.push((key, previous));
         }
         // A dense grid can take longer than RECHECK to visit once. Giving each
         // expired row its original position would starve the bottom rows forever.
         // Keep new requests in paint order, then service the oldest checks first.
-        if !capture && has_rechecks && candidates.len() + self.pending.len() > IN_FLIGHT {
+        if !capture && has_rechecks && candidates.len() + self.pending.len() > limit {
             candidates.sort_by_key(|(_, previous)| previous.as_ref().and_then(|(_, checked, _)| *checked));
         }
         for (key, previous) in candidates {
@@ -305,7 +310,7 @@ impl Cache {
             let idx = if let Some(&idx) = grouped.get(path) {
                 idx
             } else {
-                if !capture && self.pending.len() + jobs.len() >= IN_FLIGHT { continue; }
+                if !capture && self.pending.len() + jobs.len() >= limit { continue; }
                 let idx = jobs.len();
                 grouped.insert(path, idx);
                 let document = document_previews::supports(path) || super::super::material_previews::supports(path);

@@ -148,6 +148,11 @@ pub(crate) struct Renderer {
 
 impl Renderer {
     #[cfg(test)]
+    pub(crate) fn probe_previous_queue_depth(&mut self) {
+        self.cache.probe_legacy_depth = true;
+    }
+
+    #[cfg(test)]
     pub(crate) fn probe_disk_counts(&self) -> (usize, usize, usize) { self.cache.disk_counts() }
 
     #[cfg(test)]
