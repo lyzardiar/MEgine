@@ -12,6 +12,9 @@ use me_scene::{SceneName, TransactionLog, format::SerializedTimelinePlayer};
 use std::fs;
 use winit::keyboard::KeyCode;
 
+#[path = "clip_cleanup_tests.rs"]
+mod clip_cleanup_tests;
+
 struct Replay {
     state: EditorState,
     app: App,
@@ -423,11 +426,13 @@ fn animation_clip_can_save_acknowledged_event_cleanup_after_clean_reload() {
     fs::write(&path, &external_text).unwrap();
     load_clip(&mut replay.state, &reference).unwrap();
     assert_eq!(clip(&replay.state), Some(&authored));
-    assert_eq!(events::load_notice(&replay.state).map(|(count, _)| count), Some(1));
+    let warning = events::load_notice(&replay.state).unwrap();
+    assert!(warning.summary.contains("1 event(s) skipped"));
+    let action = warning.action();
 
     replay.command("Btn_Tl2dSave");
     assert_eq!(fs::read(&path).unwrap(), external_text.as_bytes());
-    replay.command("Btn_Tl2dDismissLoadDiag");
+    replay.command(&action);
     replay.command("Btn_Tl2dSave");
     assert_eq!(read_clip(&path), authored);
     assert!(events::load_notice(&replay.state).is_none());

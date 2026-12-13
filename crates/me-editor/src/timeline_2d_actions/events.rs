@@ -25,18 +25,7 @@ pub(crate) struct MarkerDrag {
     cycle_on_release: bool,
 }
 
-#[derive(Clone)]
-pub(crate) struct LoadNotice {
-    pub skipped: usize,
-    pub detail: String,
-    pub source: String,
-    pub acknowledged: bool,
-}
-
-pub(crate) fn load_notice(state: &EditorState) -> Option<(usize, &str)> {
-    let notice = state.anim2d.event_load.get(&state.anim2d.active.as_ref()?.guid)?;
-    (!notice.acknowledged).then_some((notice.skipped, notice.detail.as_str()))
-}
+pub(crate) use super::clip_disk::load_notice;
 
 pub(crate) fn tick_range(clip: &AnimationClip2D, tick: u32) -> Range<usize> {
     clip.events.partition_point(|event| event.tick < tick)..clip.events.partition_point(|event| event.tick <= tick)
@@ -183,7 +172,8 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         "Btn_Tl2dEventDelete" => delete(state),
         "Btn_Tl2dEventMoveUp" => reorder(state, -1),
         "Btn_Tl2dEventMoveDown" => reorder(state, 1),
-        "Btn_Tl2dDismissLoadDiag" => if let Some(notice) = state.anim2d.active.as_ref().and_then(|clip| state.anim2d.event_load.get_mut(&clip.guid)) { notice.acknowledged = true; },
+        _ if name.starts_with("Btn_Tl2dDismissLoadDiag") || name.starts_with("Btn_Tl2dCancelCleanup") =>
+            super::clip_disk::cleanup_command(state, name),
         "Btn_Tl2dEventClusterBtn" | "Btn_Tl2dPickEventFunc" | "Pick_Tl2dEventSlot" | "Pick_Tl2dEventParamKind" =>
             super::commands::open_picker(state, name, state.anim2d.owner),
         "Anim2dEventNewSlot" => if let Some(slot) = state.anim2d.owner.and_then(|_| (1..).find(|slot| !super::commands::slots(state, &app.world).contains(slot))) {

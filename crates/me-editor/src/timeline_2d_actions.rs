@@ -1,5 +1,6 @@
 //! Authoring state and transactions for the integer 2D Timeline.
 mod author;
+mod clip_disk;
 mod commands;
 pub(crate) mod event_receivers;
 pub(crate) mod events;
@@ -15,6 +16,8 @@ mod menu_replay_tests;
 pub(crate) use author::{author_value, component, display, auto_record, record_color, driven, recorded_color, key_color, set_key_color, begin_color_drag, finish_color_drag};
 pub(crate) use author::{linear, recording_slot, record_value};
 use author::add_missing_component;
+pub(crate) use clip_disk::{dirty_clips, load_clip, save_clip_document};
+use clip_disk::save_clip;
 pub(crate) use commands::{command, key, commit_field, drop_entity, drop_motion, pick_entries, begin_pointer, move_pointer, finish_pointer, PointerDrag, source_path};
 pub(crate) use commands::{open_picker, focus_field, paginate_by};
 pub(crate) use preview::{pose, advance, begin_fixed_runtime, begin_play, end_play, refresh_diagnostics, refresh_shared_parts, render_app, image_fill_amount};
@@ -94,7 +97,7 @@ impl History<AnimationClip2D> {
 #[derive(Default)]
 pub(crate) struct Timeline2D {
     pub documents: HashMap<AssetGuid, History<AnimationClip2D>>,
-    disk_fingerprints: HashMap<AssetGuid, blake3::Hash>,
+    disk: HashMap<AssetGuid, clip_disk::Baseline>,
     pub active: Option<ClipRef>,
     pub motion_missing: bool,
     motion_revision: Option<u64>,
@@ -105,7 +108,6 @@ pub(crate) struct Timeline2D {
     pub selection: Option<KeySelection>,
     pub event_selection: Option<events::EventSelection>,
     event_drafts: HashMap<&'static str, String>,
-    event_load: HashMap<AssetGuid, events::LoadNotice>,
     pub event_drag_tick: Option<u32>,
     pub event_drag_group: bool,
     event_drag_from: Option<u32>,
@@ -189,32 +191,6 @@ pub(crate) fn uses_panel(state: &EditorState, app: &App) -> bool {
         || state.inspected_entity().is_some_and(|e| supports(&app.world, e) && app.world.get::<me_anim::TimelinePlayer>(e).is_none())
 }
 
-pub(crate) fn load_clip(state: &mut EditorState, reference: &ClipRef) -> Result<(), String> {
-    let path = motion_path(state, reference.guid, &reference.path, ImporterKind::Animation2DClip)?;
-    let source = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let fingerprint = blake3::hash(source.as_bytes());
-    let (clip, diagnostics) = AnimationClip2D::from_ron(&source).map_err(|e| e.to_string())?;
-    let event_diagnostics: Vec<_> = diagnostics.iter().filter_map(|diagnostic| match diagnostic {
-        me_anim::anim2d::ClipDiagnostic2D::Event(event) => Some(event), _ => None,
-    }).collect();
-    if let Some(first) = event_diagnostics.first() {
-        if state.anim2d.event_load.get(&reference.guid).is_none_or(|notice| notice.source != source) {
-            state.anim2d.event_load.insert(reference.guid, events::LoadNotice { skipped: event_diagnostics.iter().map(|event| event.skipped_count).sum(),
-                detail: format!("{:?}", first.reason), source, acknowledged: false });
-        }
-    } else { state.anim2d.event_load.remove(&reference.guid); }
-    for diagnostic in diagnostics { state.log("WARN", format!("Animation 2D: {diagnostic}")); }
-    let saved = clip.to_ron().map_err(|e| e.to_string())?;
-    let current = state.anim2d.documents.get(&reference.guid);
-    if current.is_none_or(|doc| !doc.dirty()) {
-        if current.is_none_or(|doc| doc.saved != saved) {
-            state.anim2d.documents.insert(reference.guid, History::new(clip, saved));
-        }
-        state.anim2d.disk_fingerprints.insert(reference.guid, fingerprint);
-    }
-    Ok(())
-}
-
 pub(crate) fn activate(state: &mut EditorState, owner: Option<Entity>, reference: Option<ClipRef>, read_only: bool) {
     if state.anim2d.owner == owner && state.anim2d.active == reference && state.anim2d.read_only == read_only { return; }
     state.anim2d.exit_preview();
@@ -277,7 +253,7 @@ impl Timeline2D {
     }
 
     pub fn dirty(&self) -> bool {
-        !self.event_drafts.is_empty() || self.active.as_ref().and_then(|r| self.documents.get(&r.guid)).is_some_and(History::dirty)
+        self.active.as_ref().is_some_and(|reference| self.clip_dirty(reference.guid))
     }
 
     fn clear_events(&mut self) {
@@ -372,28 +348,6 @@ fn create_clip(state: &mut EditorState, app: &mut App, attach: bool) -> Result<(
         state.focus_panel = FocusPanel::Project;
         state.begin_rename_selected_asset();
     }
-    Ok(())
-}
-
-fn save_clip(state: &mut EditorState) -> Result<(), String> {
-    if let Some(error) = events::save_error(state) { return Err(error); }
-    if state.anim2d.read_only { return Ok(()); }
-    let Some(reference) = state.anim2d.active.clone() else { return Ok(()) };
-    let path = motion_path(state, reference.guid, &reference.path, ImporterKind::Animation2DClip)?;
-    let Some(doc) = state.anim2d.documents.get_mut(&reference.guid) else { return Ok(()) };
-    let baseline = state.anim2d.disk_fingerprints.get_mut(&reference.guid).ok_or("Animation Clip has no disk baseline")?;
-    let disk = std::fs::read(&path).map_err(|e| e.to_string())?;
-    let cleanup = state.anim2d.event_load.get(&reference.guid).filter(|notice| notice.acknowledged);
-    // Clip decoding normalizes the source and can drop invalid tracks and events.
-    if blake3::hash(&disk) != *baseline || cleanup.is_some_and(|notice| notice.source.as_bytes() != disk.as_slice()) {
-        return Err("Animation Clip changed on disk while open".into());
-    }
-    let body = doc.value.to_ron().map_err(|e| e.to_string())?;
-    if body == doc.saved && cleanup.is_none() { return Ok(()); }
-    crate::scene_document::atomic_write(&path, body.as_bytes()).map_err(|e| e.to_string())?;
-    *baseline = blake3::hash(body.as_bytes());
-    doc.saved = body;
-    state.anim2d.event_load.remove(&reference.guid);
     Ok(())
 }
 

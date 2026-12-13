@@ -214,17 +214,23 @@ pub(super) fn key_nav(tree: &mut UiTree, root: UiNodeId, state: &EditorState, cl
 }
 
 pub(super) fn save_button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, label: &str) {
-    let blocked = tl::events::save_error(state).is_some();
+    let blocked = tl::events::save_error(state).is_some()
+        || tl::events::load_notice(state).is_some_and(|warning| !warning.confirmed && state.anim2d.dirty());
     let button = button(tree, state, parent, "Btn_Tl2dSave", label, if blocked { pk::MUTED } else { pk::TEXT });
     if blocked { tree.set_style(button, UiStyle { fill_color: pk::TITLE, hit_test_transparent: true, ..tree.get(button).unwrap().style }); }
 }
 
 pub(super) fn load_notice(tree: &mut UiTree, state: &EditorState, root: UiNodeId, width: f32, y: f32) -> bool {
-    let Some((count, summary)) = tl::events::load_notice(state) else { return false };
+    let Some(warning) = tl::events::load_notice(state) else { return false };
     let notice = event_row(tree, root, "Tl2dClipLoadDiagBanner", y, width, 26.0);
     tree.set_style(notice, UiStyle { fill_color: WARNING_BG, ..tree.get(notice).unwrap().style });
-    growing_text(tree, notice, "Tl2dClipLoadDiagBanner::summary", &format!("{count} event(s) skipped · {summary}"), pk::WARN);
-    control(tree, state, notice, "Btn_Tl2dDismissLoadDiag", "Acknowledge", 88.0, pk::WARN, true);
+    let label = if warning.confirmed { format!("Save will delete skipped data · {}", warning.summary) }
+        else { warning.summary.clone() };
+    growing_text(tree, notice, "Tl2dClipLoadDiagBanner::summary", &label, pk::WARN);
+    if !state.anim2d.read_only {
+        let action = if warning.confirmed { "Cancel deletion" } else { "Delete skipped on save" };
+        control(tree, state, notice, &warning.action(), action, 132.0, pk::WARN, true);
+    }
     true
 }
 
