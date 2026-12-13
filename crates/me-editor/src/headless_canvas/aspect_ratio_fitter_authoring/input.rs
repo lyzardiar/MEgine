@@ -44,15 +44,27 @@ fn scroll(editor: &mut Verification, distance: f32) {
 }
 
 pub(super) fn reveal(editor: &mut Verification, id: &str) {
-    let tree = editor.tree();
-    let field = rect(&tree, id);
-    let clip = inspect_clip(&tree, id).expect("Inspector clip");
-    let above = field.y - clip.y;
-    let below = clip.y + clip.height - field.y - field.height;
-    if above < 2.0 * EDGE { scroll(editor, above - 2.0 * EDGE); }
-    if below < 4.0 * EDGE { scroll(editor, 4.0 * EDGE - below); }
-    let tree = editor.tree();
-    assert!(contains(inspect_clip(&tree, id).expect("Inspector clip after scroll"), rect(&tree, id)), "{id} not visible after Inspector wheel input");
+    let mut previous_gap = f32::INFINITY;
+    loop {
+        let tree = editor.tree();
+        let field = rect(&tree, id);
+        let clip = inspect_clip(&tree, id).expect("Inspector clip");
+        if contains(clip, field) { return; }
+
+        let above = clip.y - field.y;
+        let below = field.y + field.height - clip.y - clip.height;
+        let gap = above.max(below);
+        assert!(gap > 0.0 && gap < previous_gap,
+            "{id} not visible after Inspector wheel input: field {field:?}, clip {clip:?}, scroll {}, previous gap {previous_gap}",
+            editor.state.insp_scroll);
+        previous_gap = gap;
+
+        // Wheel pixels and content pixels have different scales. Read back the presented
+        // geometry between gestures so a tall Inspector cannot scroll past the target.
+        let step = (clip.height * 0.25).max(1.0);
+        let distance = if above > 0.0 { -(above + 2.0 * EDGE) } else { below + 4.0 * EDGE };
+        scroll(editor, distance.clamp(-step, step));
+    }
 }
 
 fn tap(editor: &mut Verification, code: KeyCode) { key(editor, code, ModifiersState::empty()); }
