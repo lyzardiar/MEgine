@@ -154,7 +154,7 @@ fn tilemap_isometric_creation_and_grid_inspector() {
     assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 1);
     assert!(state.scene_is_2d && state.dock.is_tab_active(ID) && state.focus_panel == FocusPanel::Scene);
 
-    assert!(command("Menu_CreateTilemap_Rect", &mut state, &mut app));
+    assert!(command(ISO, &mut state, &mut app));
     let added = state.selected.unwrap();
     assert_eq!(app.world.get::<ParentEntity>(added), Some(&ParentEntity(grid)));
     assert_eq!(app.world.get::<LocalTransform>(added), Some(&LocalTransform::IDENTITY));

@@ -376,10 +376,13 @@ pub(crate) fn press(state: &mut EditorState, app: &App, cursor: [f32; 2], rect: 
     match mode {
         Mode::Pick => {
             let tile = tilemap.tile_at(cell).cloned();
-            brush.pinned_cell = tile.as_ref().map(|_| cell);
+            let picked = tile.is_some();
+            brush.pinned_cell = picked.then_some(cell);
             let invalid = crate::tile_palette::pick_tile(state, tile);
             if invalid && target.grid.layout() != GridLayout2D::Rectangular {
                 crate::tile_palette::focus_diagnostic(state);
+            } else if picked && !invalid {
+                crate::tile_palette::activate_tool(state, app, crate::tile_palette::TileTool::Paint);
             }
             state.tile_brush.hover = Some(cell);
         }

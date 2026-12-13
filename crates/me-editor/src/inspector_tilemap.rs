@@ -19,16 +19,30 @@ const REPAIR: &str = "TileGridRepairPresetBtn";
 const SIZE_ERROR: &str = "Grid cell sizes must be finite and greater than 0.0001";
 const LAYOUTS: [GridLayout2D; 4] = [GridLayout2D::Rectangular, GridLayout2D::Isometric, GridLayout2D::HexagonalPointyTop, GridLayout2D::HexagonalFlatTop];
 
-pub(crate) fn spawn_with_layout(state: &mut EditorState, app: &mut App, grid: Option<Entity>, layout: GridLayout2D) -> Option<Entity> {
-    if state.is_playing { return None; }
-    let grid = grid.and_then(|entity| {
-        let world = &app.world;
+pub(crate) fn creation_grid(world: &me_ecs::World, candidate: Option<Entity>) -> Option<Entity> {
+    candidate.and_then(|entity| {
         if world.get::<Grid2D>(entity).is_some() { return Some(entity); }
         me_scene::transaction::tilemap_target_geometry(world, entity).ok()?;
         world.get::<ParentEntity>(entity).map(|parent| parent.0)
-    }).filter(|&grid| me_scene::transaction::validate_tilemap_grid(&app.world, grid).is_ok());
-    let label = if grid.is_some() { "Add Tilemap Layer" } else { "Create Grid and Tilemap" };
-    state.commit_tx(app, TransactionBatch { label: label.into(), ops: vec![SceneOp::SpawnTilemap { grid, layout }] }).and_then(|entities| entities.last().copied())
+    }).filter(|&grid| me_scene::transaction::validate_tilemap_grid(world, grid).is_ok())
+}
+
+pub(crate) fn spawn_with_layout(state: &mut EditorState, app: &mut App, grid: Option<Entity>, layout: GridLayout2D) -> Option<Entity> {
+    if state.is_playing { return None; }
+    let mut ops = Vec::new();
+    let label = if let Some(entity) = grid {
+        let current = app.world.get::<Grid2D>(entity)?;
+        if current.layout != layout {
+            ops.push(SceneOp::SetGridLayout { entity_bits: entity.to_bits(), layout });
+            "Change Grid Layout and Add Tilemap Layer"
+        } else {
+            "Add Tilemap Layer"
+        }
+    } else {
+        "Create Grid and Tilemap"
+    };
+    ops.push(SceneOp::SpawnTilemap { grid, layout });
+    state.commit_tx(app, TransactionBatch { label: label.into(), ops }).and_then(|entities| entities.last().copied())
 }
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, width: f32) {
@@ -91,7 +105,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
 
 fn readonly(id: &str, disabled: bool) -> &str { if disabled { "TilemapInspector::readonly" } else { id } }
 
-fn layout_name(layout: GridLayout2D) -> &'static str {
+pub(crate) fn layout_name(layout: GridLayout2D) -> &'static str {
     match layout { GridLayout2D::Rectangular => "Rectangular", GridLayout2D::Isometric => "Isometric", GridLayout2D::HexagonalPointyTop => "Hexagonal Pointy Top", GridLayout2D::HexagonalFlatTop => "Hexagonal Flat Top" }
 }
 

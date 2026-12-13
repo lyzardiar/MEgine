@@ -10,7 +10,7 @@ pub(crate) use inspector_create::{begin_tile, begin_empty_tile, tile_create_name
 mod ui;
 #[path = "tile_palette_topology.rs"]
 mod topology;
-use topology::{CREATE, ISO, RECT, POINTY, FLAT, create_layer, invalid_grid_parent, parent_grid};
+use topology::{APPLY_LAYOUT, CANCEL_LAYOUT, CREATE, ISO, RECT, POINTY, FLAT, invalid_grid_parent, parent_grid};
 pub(crate) use topology::{INVALID_SIZE, choose_creation_in_palette, creation_entries, picker_entries, target_caption, topology_badge};
 #[cfg(test)]
 #[path = "tile_palette_tests.rs"]
@@ -63,6 +63,7 @@ pub(crate) struct TilePalette {
     create: Option<assets::CreateTile>,
     layer_page: usize,
     picker_focus: Option<String>,
+    layout_creation: Option<topology::LayoutCreation>,
     project_reveal: RefCell<Option<std::path::PathBuf>>,
     project_reveal_offset: Cell<Option<f32>>,
     reported_errors: std::collections::HashMap<me_base::AssetGuid, (TileRef, String)>,
@@ -123,7 +124,7 @@ fn set_target(state: &mut EditorState, world: &World, layer: Entity) {
 
 pub(crate) fn sync(state: &EditorState, app: &App) {
     let palette = &state.tile_palette;
-    if state.is_playing || !state.scene_is_2d || !state.dock.is_tab_present(ID) { palette.deactivate(); }
+    if state.is_playing || !state.scene_is_2d { palette.deactivate(); }
     if palette.group.get().is_some_and(|group| app.world.get::<Grid2D>(group).is_none()) { palette.group.set(None); }
     if let Some(entity) = palette.target.get().filter(|&e| layer_problem(&app.world, e).is_some()) {
         palette.inactive_target.set(Some(entity));
@@ -137,6 +138,7 @@ pub(crate) fn reset_scene(state: &mut EditorState) {
     state.tile_palette.target.set(None);
     state.tile_palette.inactive_target.set(None);
     state.tile_palette.group.set(None);
+    state.tile_palette.layout_creation = None;
     state.tile_palette.deactivate();
 }
 
@@ -336,7 +338,7 @@ pub(crate) fn deactivate_tool(state: &mut EditorState, reason: &str) {
 
 pub(crate) fn activate_tool(state: &mut EditorState, app: &App, tool: TileTool) -> bool {
     sync(state, app);
-    if state.is_playing || state.tile_palette.target_layer(&app.world).is_none() || !state.scene_is_2d || !state.dock.is_tab_present(ID) { return false; }
+    if state.is_playing || state.tile_palette.target_layer(&app.world).is_none() || !state.scene_is_2d { return false; }
     if tool.paints() && state.tile_palette.selected_tile(state).is_none() {
         state.status_message = "Select a Tile to paint".into();
         if state.tile_palette.chosen.is_some() { return false; }
@@ -371,20 +373,32 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     match name {
         "Win_TilePalette" => open(state),
         "CreateTilemapBtn" | RECT | ISO | POINTY | FLAT => {
-            let grid = if state.canvas_picker.as_deref() == Some(CREATE) { state.tile_palette.group.get() } else { state.selected };
+            let picker_open = state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(CREATE);
+            if picker_open && state.tile_palette.layout_creation.is_some() { return true; }
+            let grid = if picker_open { state.tile_palette.group.get() } else { state.selected };
             state.close_menus();
+            state.tile_palette.layout_creation = None;
             let layout = match name {
-                ISO => GridLayout2D::Isometric,
-                POINTY => GridLayout2D::HexagonalPointyTop,
-                FLAT => GridLayout2D::HexagonalFlatTop,
-                _ => GridLayout2D::Rectangular,
+                RECT => Some(GridLayout2D::Rectangular),
+                ISO => Some(GridLayout2D::Isometric),
+                POINTY => Some(GridLayout2D::HexagonalPointyTop),
+                FLAT => Some(GridLayout2D::HexagonalFlatTop),
+                _ => None,
             };
-            create_layer(state, app, grid, layout);
+            topology::request_creation(state, app, grid, layout);
         }
+        APPLY_LAYOUT | CANCEL_LAYOUT => topology::finish_creation(state, app, name == APPLY_LAYOUT),
         CREATE => {
             if state.is_playing { return true; }
+            if state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(CREATE)
+                && state.tile_palette.layout_creation.is_some()
+            {
+                topology::finish_creation(state, app, false);
+                return true;
+            }
+            state.tile_palette.layout_creation = None;
             if let Some(grid) = state.tile_palette.group.get().filter(|&grid| me_scene::transaction::validate_tilemap_grid(&app.world, grid).is_ok()) {
-                create_layer(state, app, Some(grid), GridLayout2D::Rectangular);
+                topology::request_creation(state, app, Some(grid), None);
             } else {
                 state.tile_palette.picker_focus = None;
                 state.canvas_picker = Some(CREATE.into());
@@ -476,6 +490,12 @@ pub(crate) fn press(name: &str, state: &mut EditorState, app: &mut App) {
     state.release_game_input();
     state.focus_panel = FocusPanel::TilePalette;
     if name != "TilePaletteSearch" { crate::keyboard::finish_text_focus(state, app); }
+    if name == CREATE && state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(CREATE)
+        && state.tile_palette.layout_creation.is_some()
+    {
+        topology::finish_creation(state, app, false);
+        return;
+    }
     state.close_menus();
     state.tile_palette.focus = Some(name.into());
     if name.starts_with("TilePaletteTile_") { state.tile_palette.list_focus = Some(name.into()); }
@@ -519,6 +539,11 @@ fn picker_key(state: &mut EditorState, app: &mut App, code: KeyCode, reverse: bo
     let ids: Vec<_> = picker_entries(state, app, picker).unwrap_or_default().into_iter().filter_map(|entry| match entry {
         MenuEntry::Item { id, enabled: true, .. } => Some(id), _ => None,
     }).collect();
+    if code == KeyCode::Escape && picker == CREATE {
+        state.tile_palette.layout_creation = None;
+        state.close_menus();
+        return true;
+    }
     if ids.is_empty() { return true; }
     let focus = state.tile_palette.picker_focus.as_deref().and_then(|focus| ids.iter().position(|id| id == focus));
     match code {
