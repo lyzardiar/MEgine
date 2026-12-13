@@ -261,6 +261,7 @@ fn deleting_scene_used_slice_requires_confirmation_before_publishing_sidecar() {
     assert!(handle_command("SpriteSliceDeleteBtn", &mut state, &mut app));
     assert!(state.sprite_import.as_ref().unwrap().can_apply());
     assert!(!apply_checked(&mut state, &mut app, &path));
+    removal::wait(&mut state, &mut app);
     let warning = state.sprite_import.as_ref().unwrap().error.as_deref().unwrap();
     assert!(warning.contains("Player portrait (#7)"), "unexpected warning: {warning}");
     assert_eq!(fs::read(AssetMeta::sidecar_path(&path)).unwrap(), before);
@@ -275,11 +276,161 @@ fn deleting_scene_used_slice_requires_confirmation_before_publishing_sidecar() {
         sprite_slice_id: 7, ..Default::default()
     }));
     assert!(!apply_checked(&mut state, &mut app, &path));
+    removal::wait(&mut state, &mut app);
     let warning = state.sprite_import.as_ref().unwrap().error.as_deref().unwrap();
     assert!(warning.contains("UI Image (#7)") && !warning.contains("Different sheet"), "{warning}");
     assert_eq!(fs::read(AssetMeta::sidecar_path(&path)).unwrap(), before);
-    assert!(apply_checked(&mut state, &mut app, &path));
+    assert!(!apply_checked(&mut state, &mut app, &path));
+    removal::wait(&mut state, &mut app);
     let saved = AssetMeta::read(&path, "assets/Sheet.png", ImporterKind::Sprite).unwrap();
     assert_eq!(saved.sprite.slices.iter().map(|slice| slice.id).collect::<Vec<_>>(), [8]);
     assert_eq!(app.world.get::<me_render::SpriteRenderer>(entity).unwrap().sprite_slice_id, 7);
+}
+
+fn protected_sheet() -> (me_project::StagingDir, EditorState, me_app::App, PathBuf, AssetMeta) {
+    fixture(vec![
+        panel_slice(),
+        SpriteSlice { id: 8, name: "Other".into(), rect_px: [40, 0, 16, 16], pivot: None, border: None },
+    ])
+}
+
+fn saved_owner(slice: u32) -> String {
+    let schema = me_scene::SCENE_SCHEMA_VERSION;
+    format!(r#"(schema_version:{schema}, name:"Room", entities:[(
+        stable_id:1, name:"Door", tag:"", parent_id:None,
+        translation:(0.,0.,0.), rotation:(0.,0.,0.,1.), scale:(1.,1.,1.),
+        sprite:Some((sprite_path:"./assets\\Sheet.png", sprite_slice_id:{slice})),
+    )])"#)
+}
+
+fn checked_apply(state: &mut EditorState, app: &mut App, path: &Path) {
+    assert!(!apply_checked(state, app, path));
+    assert!(state.sprite_import.as_ref().unwrap().diagnostics().any(|s| s.contains("Checking saved")));
+    assert!(!apply_checked(state, app, path), "a second click cannot accept an unread result");
+    removal::wait(state, app);
+}
+
+#[test]
+fn slice_removal_rechecks_saved_scene_prefab_atlas_animation_and_tile_before_confirming() {
+    let (_stage, mut state, mut app, path, meta) = protected_sheet();
+    let root = state.assets_root.clone();
+    let guid = ron::to_string(&meta.guid).unwrap();
+    let before = fs::read(AssetMeta::sidecar_path(&path)).unwrap();
+    fs::write(root.join("Other.mscene.ron"), saved_owner(7)).unwrap();
+    fs::write(root.join("Door.prefab.ron"), saved_owner(7)).unwrap();
+    fs::write(root.join("UI.spriteatlas.ron"), format!(r#"(entries:[
+        Sprite(guid:{guid},path:"assets/Old.png",slice_id:8),
+        Sprite(guid:{guid},path:"assets/Old.png",slice_id:7),
+    ])"#)).unwrap();
+    fs::write(root.join("Blink.anim2d.ron"), format!(r#"(version:1,name:"Blink",ticks_per_second:60,duration_ticks:8,
+        wrap_mode:Loop,tracks:[(slot:1,kind:SpriteFrame(keys:[(tick:0,value:(
+        sprite_guid:{guid},sprite_path:"assets/Old.png",sprite_slice_id:7))]))],events:[])"#)).unwrap();
+    fs::write(root.join("Road.tile.ron"), format!(r#"(version:1,sprite_guid:{guid},sprite_slice_id:7,
+        sprite_path:"assets/Old.png",tint:(1.,1.,1.,1.),collision:None)"#)).unwrap();
+    handle_command("SpriteSliceDeleteBtn", &mut state, &mut app);
+    checked_apply(&mut state, &mut app, &path);
+    let warning = state.sprite_import.as_ref().unwrap().error.as_deref().unwrap();
+    for owner in ["Other.mscene.ron", "Door.prefab.ron", "UI.spriteatlas.ron", "Blink.anim2d.ron", "Road.tile.ron"] {
+        assert!(warning.contains(&format!("{owner} (#7)")), "{warning}");
+    }
+    assert!(!warning.contains("(#8)"));
+    assert_eq!(fs::read(AssetMeta::sidecar_path(&path)).unwrap(), before);
+
+    // External edits need not have triggered a Project refresh.
+    fs::write(root.join("Later.prefab.ron"), saved_owner(7)).unwrap();
+    checked_apply(&mut state, &mut app, &path);
+    assert!(state.sprite_import.as_ref().unwrap().error.as_ref().unwrap().contains("Later.prefab.ron (#7)"));
+    assert_eq!(fs::read(AssetMeta::sidecar_path(&path)).unwrap(), before);
+    checked_apply(&mut state, &mut app, &path);
+    let saved = AssetMeta::read(&path, "", ImporterKind::Sprite).unwrap();
+    assert_eq!(saved.guid, meta.guid);
+    assert_eq!(saved.sprite.slices, meta.sprite.slices[1..]);
+}
+
+#[test]
+fn slice_removal_skips_retained_ids_whole_sheet_and_conflicting_guids() {
+    let (_stage, mut state, mut app, path, meta) = protected_sheet();
+    let other = ron::to_string(&me_base::AssetGuid::from_hash(b"different")).unwrap();
+    let guid = ron::to_string(&meta.guid).unwrap();
+    fs::write(state.assets_root.join("Keep.spriteatlas.ron"), format!(r#"(entries:[
+        Sprite(guid:{guid},path:"assets/Sheet.png",slice_id:8),
+        Sprite(guid:{guid},path:"assets/Sheet.png",slice_id:0),
+        Sprite(guid:{other},path:"assets/Sheet.png",slice_id:7),
+        Folder(path:"assets"),
+    ])"#)).unwrap();
+    handle_command("SpriteSliceDeleteBtn", &mut state, &mut app);
+    checked_apply(&mut state, &mut app, &path);
+    assert_eq!(AssetMeta::read(&path, "", ImporterKind::Sprite).unwrap().sprite.slices, meta.sprite.slices[1..]);
+}
+
+#[test]
+fn slice_removal_rejects_incomplete_stale_and_external_changes_but_allows_ordinary_edits() {
+    let (_stage, mut state, mut app, path, mut meta) = protected_sheet();
+    let broken = state.assets_root.join("Broken.prefab.ron");
+    fs::write(&broken, "unreadable").unwrap();
+    state.numeric_draft = "Renamed".into();
+    commit_field(&mut state, "SliceName");
+    assert!(apply_checked(&mut state, &mut app, &path));
+    let sidecar = AssetMeta::sidecar_path(&path);
+    let before = fs::read(&sidecar).unwrap();
+    handle_command("SpriteSliceDeleteBtn", &mut state, &mut app);
+    checked_apply(&mut state, &mut app, &path);
+    assert!(state.sprite_import.as_ref().unwrap().error.as_ref().unwrap().contains("Broken.prefab.ron"));
+    fs::remove_file(broken).unwrap();
+    assert!(!apply_checked(&mut state, &mut app, &path));
+    state.asset_index_revision = state.asset_index_revision.wrapping_add(1);
+    removal::wait(&mut state, &mut app);
+    assert_eq!(fs::read(&sidecar).unwrap(), before);
+    assert!(state.sprite_import.as_ref().unwrap().error.as_ref().unwrap().contains("changed"));
+    meta.sprite.pixels_per_unit = 123.0;
+    meta.write(&path).unwrap();
+    let external = fs::read(&sidecar).unwrap();
+    checked_apply(&mut state, &mut app, &path);
+    assert!(state.sprite_import.as_ref().unwrap().diagnostics().any(|s| s.contains("changed on disk")));
+    assert_eq!(fs::read(&sidecar).unwrap(), external);
+}
+
+#[test]
+fn slice_removal_importer_mode_change_resumes_modal_only_after_review() {
+    use crate::{sprite_draft_leave, state::ActiveModal};
+    let (_stage, mut state, mut app, path, _) = protected_sheet();
+    let other = state.assets_root.join("Other.png");
+    image::RgbaImage::new(8, 8).save(&other).unwrap();
+    fs::write(state.assets_root.join("Door.prefab.ron"), saved_owner(8)).unwrap();
+    let before = fs::read(AssetMeta::sidecar_path(&path)).unwrap();
+    assert!(crate::sprite_importer::handle_command("SpriteImportPick_SpriteModePickBtn_0", &mut state, &mut app));
+    sprite_draft_leave::reveal_asset(&mut state, other);
+    assert_eq!(state.active_modal, ActiveModal::SpriteDraftLeave);
+    assert!(sprite_draft_leave::command("SpriteDraftApply", &mut state, &mut app, None));
+    removal::wait(&mut state, &mut app);
+    assert_eq!(state.active_modal, ActiveModal::SpriteDraftLeave);
+    assert!(state.sprite_import.as_ref().unwrap().error.as_ref().unwrap().contains("Door.prefab.ron (#8)"));
+    assert_eq!(fs::read(AssetMeta::sidecar_path(&path)).unwrap(), before);
+    assert!(sprite_draft_leave::command("SpriteDraftApply", &mut state, &mut app, None));
+    removal::wait(&mut state, &mut app);
+    assert_eq!(state.active_modal, ActiveModal::None);
+    assert_eq!(AssetMeta::read(&path, "", ImporterKind::Sprite).unwrap().sprite.mode, SpriteMode::Single);
+}
+
+#[test]
+fn slice_removal_grid_history_and_leave_cancel_discard_previous_permission() {
+    let (_stage, mut state, mut app, path, _) = protected_sheet();
+    fs::write(state.assets_root.join("Door.prefab.ron"), saved_owner(7)).unwrap();
+    let before = fs::read(AssetMeta::sidecar_path(&path)).unwrap();
+    handle_command("SpriteSliceGridBtn", &mut state, &mut app);
+    handle_command("SpriteSliceUseGridBtn", &mut state, &mut app);
+    checked_apply(&mut state, &mut app, &path);
+    assert!(!apply_checked(&mut state, &mut app, &path));
+    handle_command("SpriteSliceUndoBtn", &mut state, &mut app);
+    handle_command("SpriteSliceRedoBtn", &mut state, &mut app);
+    removal::poll(&mut state, &mut app, None);
+    checked_apply(&mut state, &mut app, &path);
+    assert!(state.sprite_import.as_ref().unwrap().error.as_ref().unwrap().contains("Door.prefab.ron"));
+    leave::request(&mut state, Leave::Close);
+    handle_command("SpriteLeaveApply", &mut state, &mut app);
+    assert!(state.sprite_import.as_ref().unwrap().confirm_removed.busy());
+    handle_command("SpriteLeaveStay", &mut state, &mut app);
+    removal::poll(&mut state, &mut app, None);
+    assert!(!state.sprite_import.as_ref().unwrap().confirm_removed.busy());
+    assert_eq!(fs::read(AssetMeta::sidecar_path(&path)).unwrap(), before);
 }

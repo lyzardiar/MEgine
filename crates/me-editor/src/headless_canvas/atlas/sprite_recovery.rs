@@ -227,9 +227,11 @@ fn sprite_recovery_slice_rejects_external_changes_and_preserves_geometry() {
     command(&mut state, &mut app, "SpriteSliceSelect_2");
     command(&mut state, &mut app, "SpriteSliceDeleteBtn");
     command(&mut state, &mut app, "SpriteEditorApplyBtn");
+    crate::sprite_slice_editor::removal::wait(&mut state, &mut app);
     assert!(state.sprite_import.as_ref().unwrap().diagnostics().any(|reason| reason.contains("Uses Second (#2)")));
     assert_eq!(AssetMeta::read(&image, "", ImporterKind::Sprite).unwrap().sprite, saved.sprite);
     command(&mut state, &mut app, "SpriteEditorApplyBtn");
+    crate::sprite_slice_editor::removal::wait(&mut state, &mut app);
     let mut assets = SpriteAssets::open(&project.0).unwrap();
     let reference = SpriteReference { guid: Some(meta.guid), path: "assets/source.png".into(), slice_id: 2 };
     assert!(assets.validate_source(&reference).unwrap_err().contains("missing slice ID 2"));

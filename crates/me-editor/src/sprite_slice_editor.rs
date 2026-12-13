@@ -5,7 +5,7 @@ use crate::inspector_2d::{action, picker};
 use crate::sprite_draft_feedback::{edit_field, guarded_action};
 use crate::kit;
 use crate::sprite_authoring_ui::leave::{self, Leave};
-use crate::sprite_importer::{EDITOR_VIEW_ID, SpriteImportDraft, apply_draft};
+use crate::sprite_importer::{EDITOR_VIEW_ID, SpriteImportDraft, publish_checked};
 use crate::state::{EditorState, FocusedInput, OpenMenu};
 use crate::theme_ext::pk;
 use me_app::App;
@@ -423,10 +423,8 @@ pub(crate) fn apply(state: &mut EditorState, app: &mut App) -> bool {
 }
 
 pub(crate) fn apply_checked(state: &mut EditorState, app: &mut App, path: &std::path::Path) -> bool {
-    let relative = state.rel_path(path);
-    let Some(draft) = state.sprite_import.as_mut().filter(|draft| draft.path() == path && draft.can_apply()) else { return false };
-    if !removal::confirmed(draft, app, &relative) { return false; }
-    apply_draft(state, path)
+    if !removal::confirmed(state, app, path) { return false; }
+    publish_checked(state, app, path)
 }
 
 fn apply_grid(draft: &mut SpriteImportDraft) {

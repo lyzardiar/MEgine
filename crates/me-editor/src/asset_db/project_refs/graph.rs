@@ -26,6 +26,8 @@ pub(super) struct Report {
     pub issues: Vec<Row>,
     pub problem_count: usize,
     pub documents: usize,
+    pub slice_uses: Vec<super::slices::SavedUse>,
+    pub checked: Option<std::time::Instant>,
 }
 
 impl Report {

@@ -640,6 +640,7 @@ impl NativeEditorRunner {
 
                     let cpu_t0 = Instant::now();
                     comp.canvas.native_previews.tick(&mut self.editor_state, now);
+                    sprite_slice_editor::removal::poll(&mut self.editor_state, &mut self.app, Some(&mut comp.scene_renderer));
                     let mut cpu_profile = (self.editor_state.profiler_recording && self.editor_state.dock.is_tab_present("profiler"))
                         .then(|| CpuStageTimer::new_native(cpu_t0));
                     if self.editor_state.game_live() {

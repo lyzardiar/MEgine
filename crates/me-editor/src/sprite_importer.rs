@@ -44,7 +44,7 @@ pub(crate) struct SpriteImportDraft {
     pub(crate) preview: PreviewCamera,
     pub(crate) create_rect: bool,
     pub(crate) error: Option<String>,
-    pub(crate) confirm_removed: Vec<crate::sprite_slice_editor::removal::SliceUse>,
+    pub(crate) confirm_removed: crate::sprite_slice_editor::removal::Guard,
     pub(crate) undo: Vec<(ImporterKind, SpriteImportSettings)>,
     pub(crate) redo: Vec<(ImporterKind, SpriteImportSettings)>,
     applied: SpriteImportSettings,
@@ -77,7 +77,7 @@ impl SpriteImportDraft {
         Self {
             slice_revision: Arc::new(()),
             path: path.to_owned(), importer, applied: settings.clone(), applied_importer: importer, settings, selected_slice, source_size, grid: None, show_border: true,
-            preview: PreviewCamera::default(), create_rect: false, error: None, confirm_removed: Vec::new(), undo: Vec::new(), redo: Vec::new(),
+            preview: PreviewCamera::default(), create_rect: false, error: None, confirm_removed: Default::default(), undo: Vec::new(), redo: Vec::new(),
             original, invalid_fields: BTreeMap::new(), save_error: None, disk_error: None, disk_stamps,
         }
     }
@@ -93,7 +93,16 @@ impl SpriteImportDraft {
     pub(crate) fn dirty(&self) -> bool { self.has_field_errors() || !same_settings(&self.settings, &self.applied) || self.importer != self.applied_importer }
 
     pub(crate) fn original_meta(&self) -> Option<&AssetMeta> { self.original.as_ref().ok()?.meta.as_ref() }
-    pub(crate) fn can_apply(&self) -> bool { self.original.is_ok() && !self.has_field_errors() && self.validation_error().is_none() }
+    pub(crate) fn start_reference_check(&mut self) {
+        self.error = None;
+        self.save_error = None;
+    }
+
+    pub(crate) fn disables_slices(&self) -> bool {
+        self.applied_importer == ImporterKind::Sprite && self.applied.mode == SpriteMode::Multiple
+            && (self.importer != ImporterKind::Sprite || self.settings.mode != SpriteMode::Multiple)
+    }
+    pub(crate) fn can_apply(&self) -> bool { !self.confirm_removed.busy() && self.original.is_ok() && !self.has_field_errors() && self.validation_error().is_none() }
 
     fn has_field_errors(&self) -> bool { self.invalid_fields.keys().any(|(_, field)| !field.starts_with("SliceCell")) }
 
@@ -102,7 +111,8 @@ impl SpriteImportDraft {
     }
 
     pub(crate) fn diagnostics(&self) -> impl Iterator<Item = String> + '_ {
-        self.original.as_ref().err().or(self.disk_error.as_ref()).or(self.save_error.as_ref()).or(self.error.as_ref()).cloned().into_iter()
+        let status = self.confirm_removed.busy().then(|| "Checking saved slice references… Apply pending.".to_owned());
+        status.or_else(|| self.original.as_ref().err().or(self.disk_error.as_ref()).or(self.save_error.as_ref()).or(self.error.as_ref()).cloned()).into_iter()
             .chain(self.invalid_fields.values().map(|issue| issue.reason.clone()))
             .chain(self.validation_error())
     }
@@ -390,7 +400,13 @@ pub(crate) fn commit_field(state: &mut EditorState, field: &str) -> bool {
     true
 }
 
-pub(crate) fn apply_draft(state: &mut EditorState, path: &Path) -> bool {
+#[cfg(test)]
+fn apply_draft(state: &mut EditorState, path: &Path) -> bool {
+    let mut app = crate::build_editor_app(true);
+    crate::sprite_slice_editor::apply_checked(state, &mut app, path)
+}
+
+pub(crate) fn publish_checked(state: &mut EditorState, app: &mut App, path: &Path) -> bool {
     let Some(draft) = state.sprite_import.as_ref().filter(|draft| draft.path == path) else { return false };
     if !draft.can_apply() { return false; }
     let mut settings = draft.settings.clone();
@@ -416,7 +432,12 @@ pub(crate) fn apply_draft(state: &mut EditorState, path: &Path) -> bool {
             loaded.show_border = draft.show_border;
             state.sprite_import = Some(loaded);
             state.native_sprite_preview.invalidate();
-            state.refresh_assets();
+            if state.asset_refresh.native {
+                state.cancel_asset_refresh();
+                state.request_asset_refresh(app);
+            } else {
+                state.refresh_assets();
+            }
             state.log("INFO", format!("Applied Sprite import settings to {}", state.rel_path(path)));
             true
         }

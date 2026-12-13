@@ -38,6 +38,37 @@ fn kind(path: &str) -> Option<Media> {
 
 pub(super) fn supports(path: &str) -> bool { kind(path).is_some() }
 
+// Atlas folders are dynamic membership, not serialized references to
+// individual IDs. Only their explicit Sprite entries can become dangling.
+pub(super) fn supports_slices(path: &str) -> bool {
+    let file = std::path::Path::new(path);
+    matches!(kind(path), Some(Media::Clip | Media::Atlas | Media::Tile | Media::RuleTile | Media::RuleTileVariant))
+        || me_asset::SpriteRig2DAsset::is_asset_path(file) || me_asset::SpriteParts2DAsset::is_asset_path(file)
+}
+
+pub(super) fn visit_slices(path: &str, bytes: &[u8], emit: &mut impl FnMut(&str, Option<AssetGuid>, &str, u32)) -> Result<(), String> {
+    let file = std::path::Path::new(path);
+    let text = std::str::from_utf8(bytes).map_err(|error| error.to_string())?.trim_start_matches('\u{feff}');
+    if matches!(kind(path), Some(Media::Atlas)) { return atlas(parse(text)?, emit, true); }
+    if me_asset::SpriteRig2DAsset::is_asset_path(file) {
+        let rig: me_asset::SpriteRig2DAsset = parse(text)?;
+        if rig.schema_version != me_asset::SpriteRig2DAsset::SCHEMA_VERSION { return Err("Unsupported Sprite Rig schema".into()); }
+        let mesh = &rig.mesh;
+        reference(emit, "Rig Sprite", Some(mesh.source_sprite_guid), &mesh.source_sprite_path, mesh.source_sprite_slice_id);
+        return Ok(());
+    }
+    if me_asset::SpriteParts2DAsset::is_asset_path(file) {
+        let parts: me_asset::SpriteParts2DAsset = parse(text)?;
+        if parts.version != 1 { return Err("Unsupported Sprite Parts version".into()); }
+        for part in parts.categories.iter().flat_map(|category| &category.parts) {
+            let mesh = &part.mesh;
+            reference(emit, "Part Sprite", Some(mesh.source_sprite_guid), &mesh.source_sprite_path, mesh.source_sprite_slice_id);
+        }
+        return Ok(());
+    }
+    visit(path, bytes, emit)
+}
+
 pub(super) fn visit(path: &str, bytes: &[u8], emit: &mut impl FnMut(&str, Option<AssetGuid>, &str, u32)) -> Result<(), String> {
     let kind = kind(path).ok_or("Unsupported animation, Sprite, Tile or material document")?;
     let text = std::str::from_utf8(bytes).map_err(|error| error.to_string())?.trim_start_matches('\u{feff}');
@@ -47,7 +78,7 @@ pub(super) fn visit(path: &str, bytes: &[u8], emit: &mut impl FnMut(&str, Option
             controller(parse(text)?, emit);
             Ok(())
         }
-        Media::Atlas => atlas(parse(text)?, emit),
+        Media::Atlas => atlas(parse(text)?, emit, false),
         Media::Tile => tiles::tile(parse(text)?, emit),
         Media::RuleTile => tiles::rule_tile(parse(text)?, emit),
         Media::RuleTileVariant => tiles::variant(parse(text)?, emit),
@@ -90,7 +121,7 @@ fn controller(controller: AnimatorController, emit: &mut impl FnMut(&str, Option
     }
 }
 
-fn atlas(atlas: SpriteAtlas, emit: &mut impl FnMut(&str, Option<AssetGuid>, &str, u32)) -> Result<(), String> {
+fn atlas(atlas: SpriteAtlas, emit: &mut impl FnMut(&str, Option<AssetGuid>, &str, u32), explicit_only: bool) -> Result<(), String> {
     if atlas.schema_version != SpriteAtlas::default().schema_version {
         return Err(format!("Unsupported Sprite Atlas schema {}", atlas.schema_version));
     }
@@ -108,6 +139,6 @@ fn atlas(atlas: SpriteAtlas, emit: &mut impl FnMut(&str, Option<AssetGuid>, &str
     if !matches!(atlas.max_page_size, 2048 | 4096) || !SpriteAtlas::is_valid_padding(atlas.padding_px) {
         return Err("Invalid Sprite Atlas page size or padding".into());
     }
-    if has_folder { return Err("Sprite Atlas folder members were not expanded".into()); }
+    if has_folder && !explicit_only { return Err("Sprite Atlas folder members were not expanded".into()); }
     Ok(())
 }

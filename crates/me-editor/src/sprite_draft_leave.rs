@@ -137,6 +137,7 @@ pub(crate) fn guard_atlas_locate(state: &mut EditorState, location: crate::sprit
 }
 
 pub(crate) fn stay(state: &mut EditorState) {
+    if let Some(draft) = &mut state.sprite_import { draft.confirm_removed.clear(); }
     state.pending_sprite_leave = None;
     state.active_modal = ActiveModal::None;
 }

@@ -2,7 +2,7 @@ use crate::state::{EditorState, FocusPanel, ViewportTab};
 use me_app::App;
 use me_ui::DockNode;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) enum Leave {
     Close,
     Activate { path: String, index: usize },
@@ -26,10 +26,11 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     if !matches!(name, "SpriteLeaveApply" | "SpriteLeaveDiscard" | "SpriteLeaveStay") { return false; }
     let Some(leave) = state.sprite_ui.leave.clone() else { return true; };
     if name == "SpriteLeaveStay" {
+        if let Some(draft) = &mut state.sprite_import { draft.confirm_removed.clear(); }
         state.sprite_ui.leave = None;
     } else if name == "SpriteLeaveDiscard" || crate::sprite_slice_editor::apply(state, app) {
         finish(state, leave);
-    } else {
+    } else if !state.sprite_import.as_ref().is_some_and(|draft| draft.confirm_removed.busy()) {
         state.sprite_ui.leave = None;
         state.sprite_ui.properties_scroll = 0.0;
     }

@@ -14,6 +14,7 @@ mod documents;
 mod graph;
 mod media;
 mod records;
+pub(crate) mod slices;
 mod view;
 #[cfg(test)]
 mod tests;
@@ -103,7 +104,7 @@ fn query(state: &EditorState, path: &Path, folder: bool, from_trash: bool) -> Se
     let slice = if folder || from_trash { 0 } else { state.project_sprite_slice };
     let job = launch(Request {
         project: state.project_root.clone(), assets: state.assets_root.clone(),
-        target: target.clone(), slice, folder,
+        target: target.clone(), slice, folder, slices: None,
     });
     static SERIAL: AtomicUsize = AtomicUsize::new(1);
     Session { serial: SERIAL.fetch_add(1, Ordering::Relaxed), job, target, slice, folder, from_trash, revision: state.asset_index_revision,
