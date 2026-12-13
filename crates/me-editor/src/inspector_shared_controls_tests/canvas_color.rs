@@ -116,6 +116,44 @@ fn canvas_inspector_color_numeric_edit_uses_the_caret_and_commits_once() {
 }
 
 #[test]
+fn color_discard_closes_invalid_fields_without_reverting_the_last_commit() {
+    let mut p = Probe::new(200.0, "TopRight_BadgeIcon", Some(CANVAS));
+    let color = |p: &Probe| p.app.world.get::<me_scene::UiImage>(p.entity).unwrap().color;
+    let before = color(&p);
+    let history = p.history();
+    p.click("OpenColor_UiImage");
+    p.click("ColorHex");
+    p.replace_number("12345678");
+    p.tap(KeyCode::Enter);
+    let saved = color(&p);
+    assert_eq!(saved, [18., 52., 86., 120.].map(|v| v / 255.0));
+    assert_eq!(p.history().0, history.0 + 1);
+    for (field, bad) in [("ColorHex", "ZZ"), ("ColorValueR", "999")] {
+        p.click(field);
+        p.replace_number(bad);
+        p.tap(KeyCode::Enter);
+        p.click("ColorClose");
+        let tree = p.tree();
+        let discard = rect(&tree, "ColorDiscardClose");
+        let close = rect(&tree, "ColorClose");
+        assert!(discard.x + discard.width <= close.x);
+        p.click("ColorDiscardClose");
+        assert!(crate::workspace::find_rect(&p.tree(), "ColorPickerPopover").is_none());
+        assert_eq!(color(&p), saved);
+        assert_eq!(p.history().0, history.0 + 1);
+        p.click("OpenColor_UiImage");
+        assert!(crate::workspace::find_rect(&p.tree(), "ColorDiscardClose").is_none());
+    }
+    #[cfg(windows)]
+    p.click("ColorSample");
+    p.click("ColorClose");
+    assert!(crate::workspace::find_rect(&p.tree(), "ColorPickerPopover").is_none());
+    assert_eq!(p.history().0, history.0 + 1);
+    p.state.undo(&mut p.app).unwrap();
+    assert_eq!(color(&p), before);
+}
+
+#[test]
 fn canvas_inspector_color_wheel_modes_retain_invalid_input_and_undo() {
     let mut p = Probe::new(200.0, "TopRight_BadgeIcon", Some(CANVAS));
     let color = |p: &Probe| p.app.world.get::<me_scene::UiImage>(p.entity).unwrap().color;

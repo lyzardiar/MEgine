@@ -14,6 +14,7 @@ use numeric::{Draft, Mode, rgb};
 use palette::{PAGE_SIZE, Palette};
 
 const OWNED_HEADER: &str = "ColorPicker::owned_header:";
+const DISCARD: &str = "ColorDiscardClose";
 const TRACKS: [&str; 4] = ["Slider_ColorR", "Slider_ColorG", "Slider_ColorB", "Slider_ColorA"];
 const FIELDS: [&str; 5] = ["ColorValueR", "ColorValueG", "ColorValueB", "ColorValueA", "ColorHex"];
 
@@ -41,6 +42,10 @@ pub(crate) fn active(state: &EditorState) -> bool {
 }
 
 impl Wheel {
+    fn field_error(&self, color: [f32; 4]) -> Option<&'static str> {
+        self.draft.as_ref()?.parse(self.mode, color, self.hsv(color)).err()
+    }
+
     pub(crate) fn reset_interaction(&mut self) {
         self.hue = 0.0;
         self.saturation = 0.0;
@@ -259,6 +264,19 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
     }
     let [x,y] = point;
     let id = hover_name(tree, x, y);
+    if id == DISCARD {
+        // A delayed click on a previous frame must never discard a corrected field.
+        if state.color_wheel.field_error(current_color(app, state)).is_some() {
+            state.color_wheel.draft = None;
+            blur(state, app);
+        }
+        return true;
+    }
+    if id == "ColorClose" {
+        // An explicit close is not an eyedropper sample.
+        if commit(state, app) { blur(state, app); }
+        return true;
+    }
     #[cfg(windows)]
     if std::mem::take(&mut state.color_wheel.sampling) {
         if let Some([r,g,b]) = sample() {
@@ -269,7 +287,7 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
         }
         return true;
     }
-    if id == "ColorClose" || !find_named_rect(tree, "ColorPickerPopover").is_some_and(|rect| rect.contains(x,y)) {
+    if !find_named_rect(tree, "ColorPickerPopover").is_some_and(|rect| rect.contains(x,y)) {
         if commit(state, app) { blur(state, app); }
         return true;
     }
@@ -410,6 +428,7 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &App, state: &Edito
     let rgba = current_color(app, state);
     let wheel_state = &state.color_wheel;
     let mode = wheel_state.mode;
+    let field_error = wheel_state.field_error(rgba);
     let w = (win[0] - 12.0).clamp(160.0, 256.0);
     let row_h = (win[1] / 14.0).clamp(16.0, 20.0);
     let gap = 4.0;
@@ -429,17 +448,27 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &App, state: &Edito
         "ColorPicker::header".to_owned()
     };
     let header = kit::row(tree, &header_id, 22.0, 5.0, [0.0; 2]);
-    let label = kit::text_grow(tree, "ColorPicker::title", "Color", 12.5, pk::HI, FontKind::SansSemibold);
-    tree.add_child(header, label);
-    #[cfg(windows)] {
-        let sample = kit::icon_btn(tree, state, "ColorSample", ic::CROSSHAIR, 22.0, 15.0, state.color_wheel.sampling, pk::TEXT);
-        tree.get_mut(sample).unwrap().accessible_label = Some("Pick a pixel inside the Editor".into());
-        tree.add_child(header, sample);
+    if field_error.is_some() {
+        let discard = kit::text_btn(tree, state, DISCARD, None, "Discard & Close", false, 22.0, true, false, pk::TEXT);
+        tree.get_mut(discard).unwrap().accessible_label = Some("Discard the invalid field and keep the last applied color".into());
+        tree.add_child(header, discard);
+        let spacer = kit::text_grow(tree, "ColorPicker::spacer", "", 11.0, pk::TEXT, FontKind::Sans);
+        tree.add_child(header, spacer);
+    } else {
+        let label = kit::text_grow(tree, "ColorPicker::title", "Color", 12.5, pk::HI, FontKind::SansSemibold);
+        tree.add_child(header, label);
+        #[cfg(windows)] {
+            let sample = kit::icon_btn(tree, state, "ColorSample", ic::CROSSHAIR, 22.0, 15.0, state.color_wheel.sampling, pk::TEXT);
+            tree.get_mut(sample).unwrap().accessible_label = Some("Pick a pixel inside the Editor".into());
+            tree.add_child(header, sample);
+        }
     }
-    let preview = tree.spawn("ColorPicker::preview", WidgetKind::Panel, UiStyle {
-        width: Some(42.0), height: Some(20.0), fill_color: rgba, corner_radius: 2.0, ..Default::default()
-    });
-    tree.add_child(header, preview);
+    if field_error.is_none() || w >= 216.0 {
+        let preview = tree.spawn("ColorPicker::preview", WidgetKind::Panel, UiStyle {
+            width: Some(42.0), height: Some(20.0), fill_color: rgba, corner_radius: 2.0, ..Default::default()
+        });
+        tree.add_child(header, preview);
+    }
     let close = kit::icon_btn(tree, state, "ColorClose", ic::X, 22.0, 13.0, false, pk::TEXT);
     tree.add_child(header, close);
     tree.add_child(pop, header);
@@ -477,7 +506,6 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &App, state: &Edito
     tree.add_child(line, tag);
     field(tree, state, line, rgba, 4);
     tree.add_child(pop, line);
-    let field_error = wheel_state.draft.as_ref().and_then(|draft| draft.parse(mode, rgba, wheel_state.hsv(rgba)).err());
     let error = field_error.or(wheel_state.notice).or(wheel_state.palette.read_error());
     let hint = if wheel_state.sampling { "Click a pixel inside the Editor." }
         else if mode == Mode::Hsv { "H 0–360° · S/V/A 0–100%" }
