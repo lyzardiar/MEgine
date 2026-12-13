@@ -12,6 +12,7 @@ use crate::canvas_preview::{PreviewCamera, PreviewTransform};
 use me_ui::{FlexDir, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 pub(crate) mod live;
 pub(crate) mod native;
@@ -31,6 +32,9 @@ const PREVIEW_INSET: f32 = 10.0;
 
 pub(crate) struct SpriteImportDraft {
     path: PathBuf,
+    // A capture must not commit across a reload, edit or history change,
+    // even if the new sheet has the same path and selected slice ID.
+    pub(crate) slice_revision: Arc<()>,
     importer: ImporterKind,
     pub(crate) settings: SpriteImportSettings,
     pub(crate) source_size: [u32; 2],
@@ -71,6 +75,7 @@ impl SpriteImportDraft {
         let settings = meta.map_or_else(SpriteImportSettings::default, |m| m.sprite.clone());
         let selected_slice = settings.slices.first().map_or(0, |slice| slice.id);
         Self {
+            slice_revision: Arc::new(()),
             path: path.to_owned(), importer, applied: settings.clone(), applied_importer: importer, settings, selected_slice, source_size, grid: None, show_border: true,
             preview: PreviewCamera::default(), create_rect: false, error: None, confirm_removed: Vec::new(), undo: Vec::new(), redo: Vec::new(),
             original, invalid_fields: BTreeMap::new(), save_error: None, disk_error: None, disk_stamps,
@@ -126,6 +131,7 @@ impl SpriteImportDraft {
     pub(crate) fn step_history(&mut self, redo: bool) {
         let (from, to) = if redo { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
         if let Some((previous_importer, mut previous)) = from.pop() {
+            self.slice_revision = Arc::new(());
             previous.next_slice_id = previous.next_slice_id.max(self.settings.next_slice_id);
             to.push((
                 std::mem::replace(&mut self.importer, previous_importer),
@@ -146,6 +152,7 @@ impl SpriteImportDraft {
     }
 
     pub(crate) fn checkpoint(&mut self) {
+        self.slice_revision = Arc::new(());
         self.undo.push((self.importer, self.settings.clone()));
         self.redo.clear();
         self.error = None;

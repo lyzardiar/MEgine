@@ -38,6 +38,188 @@ fn sprite_editor_tree(state: &EditorState, app: &me_app::App) -> (UiTree, me_ui:
     (tree, canvas)
 }
 
+fn panel_slice() -> SpriteSlice {
+    SpriteSlice { id: 7, name: "Panel".into(), rect_px: [8, 8, 32, 28], pivot: None, border: None }
+}
+
+fn capture(
+    input: &mut EditorInputController, state: &mut EditorState, app: &mut me_app::App,
+    button: MouseButton, from: [f32; 2], to: [f32; 2],
+) -> UiTree {
+    let (tree, canvas) = sprite_editor_tree(state, app);
+    let transform = state.sprite_import.as_ref().unwrap().preview_transform(canvas);
+    let [x, y] = transform.to_canvas(from);
+    input.handle_cursor_moved(x, y, Some(&tree), state, app);
+    input.handle_mouse_button(button, ElementState::Pressed, &tree, state, app, None);
+    assert!(input.active_drag.is_some(), "no capture at {from:?}");
+    let [x, y] = transform.to_canvas(to);
+    input.handle_cursor_moved(x, y, Some(&tree), state, app);
+    tree
+}
+
+fn drag_slice(
+    input: &mut EditorInputController, state: &mut EditorState, app: &mut me_app::App,
+    from: [f32; 2], to: [f32; 2],
+) {
+    let tree = capture(input, state, app, MouseButton::Left, from, to);
+    input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, state, app, None);
+    assert!(input.active_drag.is_none());
+}
+
+#[test]
+fn slice_move_corner_edge_clamp_undo_apply_and_reopen() {
+    let (_stage, mut state, mut app, path, meta) = fixture(vec![panel_slice()]);
+    let before = fs::read(AssetMeta::sidecar_path(&path)).unwrap();
+    let mut input = EditorInputController::default();
+    assert!(handle_command("SpriteSliceOneToOneBtn", &mut state, &mut app));
+    for (step, (from, to, expected)) in [
+        ([16., 16.], [22., 20.], [14, 12, 32, 28]),
+        ([46., 40.], [80., 46.], [14, 12, 50, 34]),
+        ([14., 29.], [10., 0.], [10, 12, 54, 34]),
+        ([20., 20.], [-10., 80.], [0, 30, 54, 34]),
+        // Grab the corner two pixels outside the source and move by (+5, +2).
+        ([-2., 28.], [3., 30.], [5, 32, 49, 32]),
+    ].into_iter().enumerate() {
+        drag_slice(&mut input, &mut state, &mut app, from, to);
+        let draft = state.sprite_import.as_ref().unwrap();
+        assert_eq!(draft.settings.slices[0].rect_px, expected);
+        assert_eq!(draft.undo.len(), step + 1);
+        assert!(draft.can_apply());
+    }
+    assert!(handle_command("SpriteSliceUndoBtn", &mut state, &mut app));
+    assert_eq!(state.sprite_import.as_ref().unwrap().settings.slices[0].rect_px, [0, 30, 54, 34]);
+    assert!(handle_command("SpriteSliceRedoBtn", &mut state, &mut app));
+    assert_eq!(fs::read(AssetMeta::sidecar_path(&path)).unwrap(), before);
+    assert!(handle_command("SpriteEditorApplyBtn", &mut state, &mut app));
+    assert!(!state.sprite_import.as_ref().unwrap().dirty());
+    assert!(handle_command("SpriteEditorCancelBtn", &mut state, &mut app));
+    assert!(state.sprite_import.is_none());
+    crate::sprite_importer::open_editor(&mut state, &path, 7);
+    let draft = state.sprite_import.as_ref().unwrap();
+    assert_eq!(draft.original_meta().unwrap().guid, meta.guid);
+    assert_eq!(draft.selected_slice, 7);
+    assert_eq!(draft.settings.slices, [SpriteSlice { rect_px: [5, 32, 49, 32], ..panel_slice() }]);
+    assert!(draft.undo.is_empty() && !draft.dirty());
+}
+
+#[test]
+fn slice_zero_borders_grab_offsets_and_invalid_resize_preserve_geometry() {
+    let (_stage, mut state, mut app, path, _) = fixture(vec![panel_slice()]);
+    let mut input = EditorInputController::default();
+    assert!(handle_command("SpriteSliceOneToOneBtn", &mut state, &mut app));
+    // Tangential motion must keep the inherited border and leave history alone.
+    drag_slice(&mut input, &mut state, &mut app, [10., 16.], [10., 20.]);
+    let draft = state.sprite_import.as_ref().unwrap();
+    assert_eq!(draft.settings.slices[0].border, None);
+    assert!(draft.undo.is_empty() && !draft.dirty());
+    for (from, to, expected) in [
+        ([40., 16.], [34., 16.], [0., 0., 6., 0.]),
+        ([16., 36.], [16., 32.], [0., 4., 6., 0.]),
+        ([10., 16.], [13., 16.], [3., 4., 6., 0.]),
+        ([16., 9.], [16., 14.], [3., 4., 6., 5.]),
+        ([11., 16.], [80., 16.], [26., 4., 6., 5.]),
+    ] {
+        drag_slice(&mut input, &mut state, &mut app, from, to);
+        assert_eq!(state.sprite_import.as_ref().unwrap().settings.slices[0].border, Some(expected));
+    }
+    drag_slice(&mut input, &mut state, &mut app, [40., 36.], [9., 9.]);
+    let draft = state.sprite_import.as_ref().unwrap();
+    assert!(draft.error.as_deref().unwrap().contains("Border"));
+    assert_eq!(draft.undo.len(), 5);
+    assert_eq!(draft.settings.slices[0].rect_px, panel_slice().rect_px);
+    assert!(handle_command("SpriteSliceUndoBtn", &mut state, &mut app));
+    assert!(apply_checked(&mut state, &mut app, &path));
+    let saved = AssetMeta::read(&path, "assets/Sheet.png", ImporterKind::Sprite).unwrap();
+    assert_eq!(saved.sprite.slices[0].border, Some([3., 4., 6., 5.]));
+}
+
+#[test]
+fn slice_reload_and_history_invalidate_capture_and_apply_guards_external_edits() {
+    let (_stage, mut state, mut app, path, mut meta) = fixture(vec![panel_slice()]);
+    let mut input = EditorInputController::default();
+    let tree = capture(&mut input, &mut state, &mut app, MouseButton::Left, [16., 16.], [20., 18.]);
+    meta.sprite.slices[0].rect_px = [10, 8, 32, 28];
+    meta.write(&path).unwrap();
+    crate::sprite_importer::revert(&mut state);
+    input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut state, &mut app, None);
+    let draft = state.sprite_import.as_ref().unwrap();
+    assert_eq!(draft.settings, meta.sprite);
+    assert!(draft.undo.is_empty() && !draft.dirty());
+
+    drag_slice(&mut input, &mut state, &mut app, [16., 16.], [20., 18.]);
+    let tree = capture(&mut input, &mut state, &mut app, MouseButton::Left, [20., 18.], [30., 24.]);
+    assert!(handle_command("SpriteSliceUndoBtn", &mut state, &mut app));
+    input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut state, &mut app, None);
+    assert_eq!(state.sprite_import.as_ref().unwrap().settings, meta.sprite);
+    assert!(handle_command("SpriteSliceRedoBtn", &mut state, &mut app));
+    meta.sprite.slices[0].name = "External".into();
+    meta.write(&path).unwrap();
+    let external = fs::read(AssetMeta::sidecar_path(&path)).unwrap();
+    assert!(!apply_checked(&mut state, &mut app, &path));
+    assert_eq!(fs::read(AssetMeta::sidecar_path(&path)).unwrap(), external);
+    let draft = state.sprite_import.as_ref().unwrap();
+    assert!(draft.dirty() && draft.diagnostics().any(|err| err.contains("changed on disk")));
+    assert_eq!(draft.settings.slices[0].rect_px, [14, 10, 32, 28]);
+}
+
+#[test]
+fn slice_wheel_anchor_pan_and_focus_loss_do_not_leak_edits() {
+    use winit::event::MouseScrollDelta;
+    let (_stage, mut state, mut app, _path, meta) = fixture(vec![panel_slice()]);
+    let mut input = EditorInputController::default();
+    assert!(handle_command("SpriteSliceOneToOneBtn", &mut state, &mut app));
+    let tree = capture(&mut input, &mut state, &mut app, MouseButton::Middle, [16., 16.], [20., 23.]);
+    assert_eq!(state.sprite_import.as_ref().unwrap().preview.pan_px, [4., 7.]);
+    input.handle_mouse_button(MouseButton::Middle, ElementState::Released, &tree, &mut state, &mut app, None);
+    assert!(input.active_drag.is_none());
+    let tree = capture(&mut input, &mut state, &mut app, MouseButton::Middle, [17., 24.], [10., 30.]);
+    assert_eq!(state.sprite_import.as_ref().unwrap().preview.pan_px, [-3., 13.]);
+    input.handle_window_focus_lost(&mut state, &mut app);
+    assert!(input.active_drag.is_none());
+    input.handle_mouse_button(MouseButton::Middle, ElementState::Released, &tree, &mut state, &mut app, None);
+    assert_eq!(state.sprite_import.as_ref().unwrap().preview.pan_px, [4., 7.]);
+
+    let (tree, canvas) = sprite_editor_tree(&state, &app);
+    let anchor = [16., 16.];
+    let [x, y] = state.sprite_import.as_ref().unwrap().preview_transform(canvas).to_canvas(anchor);
+    input.handle_cursor_moved(x, y, Some(&tree), &mut state, &mut app);
+    input.handle_wheel(MouseScrollDelta::LineDelta(0., 4.), Some(&tree), &mut state, &mut app);
+    let zoom = state.sprite_import.as_ref().unwrap().preview_transform(canvas);
+    let [ax, ay] = zoom.to_canvas(anchor);
+    assert!((ax - x).hypot(ay - y) < 0.002);
+    assert!(zoom.to_canvas([17., 16.])[0] - ax > 1.);
+    let tree = capture(&mut input, &mut state, &mut app, MouseButton::Left, anchor, [20., 23.]);
+    input.handle_wheel(MouseScrollDelta::LineDelta(0., 2.), Some(&tree), &mut state, &mut app);
+    input.handle_window_focus_lost(&mut state, &mut app);
+    assert!(input.active_drag.is_none());
+    input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut state, &mut app, None);
+    let draft = state.sprite_import.as_ref().unwrap();
+    assert_eq!(draft.preview_transform(canvas).to_canvas(anchor), [ax, ay]);
+    assert_eq!(draft.settings, meta.sprite);
+    assert!(draft.undo.is_empty() && !draft.dirty());
+    drag_slice(&mut input, &mut state, &mut app, anchor, [20., 23.]);
+    assert_eq!(state.sprite_import.as_ref().unwrap().settings.slices[0].rect_px, [12, 15, 32, 28]);
+}
+
+#[test]
+fn slice_grid_preview_cannot_drag_hidden_slices() {
+    let (_stage, mut state, mut app, _path, meta) = fixture(vec![panel_slice()]);
+    let mut input = EditorInputController::default();
+    assert!(handle_command("SpriteSliceGridBtn", &mut state, &mut app));
+    let (tree, canvas) = sprite_editor_tree(&state, &app);
+    let transform = state.sprite_import.as_ref().unwrap().preview_transform(canvas);
+    for (action, source) in [(ElementState::Pressed, [16., 16.]), (ElementState::Released, [20., 23.])] {
+        let [x, y] = transform.to_canvas(source);
+        input.handle_cursor_moved(x, y, Some(&tree), &mut state, &mut app);
+        input.handle_mouse_button(MouseButton::Left, action, &tree, &mut state, &mut app, None);
+        assert!(input.active_drag.is_none());
+    }
+    assert!(handle_command("SpriteSliceCancelGridBtn", &mut state, &mut app));
+    let draft = state.sprite_import.as_ref().unwrap();
+    assert_eq!(draft.settings, meta.sprite);
+    assert!(draft.undo.is_empty() && !draft.dirty());
+}
+
 #[test]
 fn sprite_slice_canvas_pointer_drag_creates_and_history_restores_geometry() {
     let (_stage, mut state, mut app, _path, _) = fixture(Vec::new());
