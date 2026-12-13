@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E339`、`E340`、`E341` 对应 `da5fdd5442..6efb8d141f`（含首尾）。Windows Debug 联合回归初跑 2,953 通过、3 失败、42 忽略。修复同帧重复锁存和重绑测试键冲突后，Player 串行 76 通过、3 忽略，含曾报显存不足的精灵法线用例。共享库 Canvas 相关复测 287 通过，未重复累计。架构检查 26 个 crate 无硬限制错误，保留 85 条软警告。证据在本地 `tmp/docs-artifacts/editor-wave2/batch109-*`。
+
 - `E336`、`E337`、`E338` 对应 `6984734474..46652bc536`（含首尾）。Windows Debug 101 项通过。另跑默认跳过的 20,005 文件测试通过，刷新派发 94 μs，后台至就绪 98.94 ms，发布 6.99 ms。证据在本地 `tmp/docs-artifacts/editor-wave2/batch108-*`。
 
 - `E333`、`E334`、`E335` 对应 `a03971192a..24b59fd02a`（含首尾）。Windows Debug 47 项通过，另 1 项旧版文件读取沿用第 106 批的实测。证据在本地 `tmp/docs-artifacts/editor-wave2/batch107-*`。
