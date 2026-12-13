@@ -150,6 +150,75 @@ fn sprite_browser_identity_stale_clicks_and_enter_preserve_image_and_history() {
 }
 
 #[test]
+fn sprite_browser_renderer_rejects_stale_sidecars_and_undoes_bind_and_clear() {
+    use me_asset::{AssetMeta, ImporterKind, SpriteMode};
+    let scene = "assets/sprite-normal-lighting-2d/scenes/FlipRotation.mscene.ron";
+    let mut p = Probe::new(368.0, "GemWest_FlipX", Some(scene));
+    let (_project, path) = isolated_identity_sprite(&mut p);
+    let mut meta = AssetMeta::for_path("assets/sprite.png", ImporterKind::Sprite);
+    meta.sprite.mode = SpriteMode::Multiple;
+    let slice = meta.sprite.add_slice("Corner".into(), [0, 0, 8, 8]).unwrap();
+    meta.write(&path).unwrap();
+    p.state.refresh_assets();
+    let index = p.state.asset_index.iter().position(|entry| entry.path == path).unwrap();
+    let cell = format!("CanvasPick_SpriteAssetPickBtn_{index}-{slice}");
+    let before = p.sprite().clone();
+    let history = p.history();
+
+    let mut replaced = meta.clone();
+    replaced.guid = me_base::AssetGuid::from_hash(b"replacement sprite");
+    let mut renumbered = meta.clone();
+    renumbered.sprite.slices.clear();
+    assert_ne!(renumbered.sprite.add_slice("Corner".into(), [0, 0, 8, 8]).unwrap(), slice);
+    let mut duplicate = meta.clone();
+    duplicate.sprite.add_slice("Other".into(), [8, 0, 8, 8]).unwrap();
+    duplicate.sprite.slices[1].id = slice;
+
+    // Keep the index and visible choice unchanged while the on-disk sidecar changes.
+    for changed in [replaced, renumbered, duplicate] {
+        for keyboard in [false, true] {
+            p.click("SpriteAssetPickBtn");
+            p.key(KeyCode::KeyC, ModifiersState::empty(), Some("Corner"));
+            let tree = p.tree();
+            let point = center(rect(&tree, &cell));
+            changed.write(&path).unwrap();
+            p.state.status_message.clear();
+            if keyboard {
+                p.tap(KeyCode::Enter);
+            } else {
+                p.click_point(&tree, point, &cell);
+            }
+            assert!(p.state.status_message.contains("Refresh Project and reopen Select Sprite"));
+            assert!(!crate::inspector_2d::sprite_browser::active(&p.state));
+            assert_eq!(p.sprite(), &before);
+            assert_eq!(p.history(), history);
+            assert!(!p.state.scene_dirty);
+            meta.write(&path).unwrap();
+        }
+    }
+
+    p.state.refresh_assets();
+    p.click("SpriteAssetPickBtn");
+    p.key(KeyCode::KeyC, ModifiersState::empty(), Some("Corner"));
+    p.tap(KeyCode::Enter);
+    let mut bound = before.clone();
+    bound.sprite_guid = Some(meta.guid);
+    bound.sprite_path = "assets/sprite.png".into();
+    bound.sprite_slice_id = slice;
+    assert_eq!(p.sprite(), &bound);
+    assert_eq!(p.history(), (history.0 + 1, 0));
+    p.click("SpriteAssetPickBtn");
+    p.click("CanvasPick_SpriteAssetPickBtn_none");
+    assert!(p.sprite().sprite_guid.is_none() && p.sprite().sprite_path.is_empty());
+    assert_eq!(p.sprite().sprite_slice_id, 0);
+    assert_eq!(p.history(), (history.0 + 2, 0));
+    p.state.undo(&mut p.app).unwrap();
+    assert_eq!(p.sprite(), &bound);
+    p.state.undo(&mut p.app).unwrap();
+    assert_eq!(p.sprite(), &before);
+}
+
+#[test]
 fn sprite_browser_identity_missing_known_meta_is_not_recreated_but_first_import_is_allowed() {
     use me_asset::{AssetMeta, ImporterKind};
     let mut p = Probe::new(368.0, "TopRight_BadgeIcon", Some(CANVAS));
