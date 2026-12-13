@@ -153,6 +153,7 @@ pub fn build_project(project_dir: &Path, out_dir: &Path, mixer: AudioMixerPack) 
     let raw_images = crate::raw_image_pkg::RawImagePack::collect(project_dir, scenes.iter())?;
     let fonts = FontPack::collect(project_dir, true, scenes.iter())?;
     let (mut summary, payload) = SpritePayload::cook_for_windows(project_dir, &scenes)?;
+    scenes.materials.publish(&project_dir.join("Library/Cache"))?;
     summary.fonts_packaged = fonts.count();
     summary.font_bytes = fonts.bytes();
     Ok(stage_package(out_dir, |stage| {
@@ -169,6 +170,8 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
         let mut excluded: BTreeSet<_> = summary.audio.iter().filter_map(|clip| clip.stream_cache_path(&cache_src)).collect();
         excluded.extend(atlas_cache.parent().map(Path::to_path_buf));
         excluded.extend(generic_color_copies.iter().cloned());
+        let material_table = cache_src.join(me_asset::physics_material_2d::cook::TABLE_PATH);
+        excluded.insert(material_table.parent().expect("material table directory").to_owned());
         copy_dir_recursive(&cache_src, &out_dir.join("Library").join("Cache"), &excluded)?;
         audio_assets::stage_windows(&cache_src, out_dir, &summary.audio)?;
     }
@@ -299,7 +302,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path, exclude: &BTreeSet<PathBuf>) -> Re
     std::fs::create_dir_all(dst).map_err(|e| e.to_string())?;
     for entry in std::fs::read_dir(src).map_err(|e| e.to_string())?.flatten() {
         let from = entry.path();
-        if exclude.contains(&from) { continue; }
+        if exclude.contains(&from) || crate::physics_material_pack::loose_source(&from) { continue; }
         let to = dst.join(entry.file_name());
         if from.is_dir() {
             copy_dir_recursive(&from, &to, exclude)?;

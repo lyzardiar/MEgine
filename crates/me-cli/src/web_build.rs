@@ -11,6 +11,8 @@ mod animation_tests;
 mod render_texture_tests;
 #[cfg(test)]
 mod mesh_texture_tests;
+#[cfg(test)]
+mod physics_material_tests;
 
 const USAGE: &str = "me-cli build <project> --target web-wasm --out <dir> [--release | --debug] [--scene <rel_path>]";
 
@@ -127,6 +129,7 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
     let (mut summary, sprites) = SpritePayload::cook_for_web(&root, plan.startup(), plan.records()).map_err(asset_error)?;
     summary.fonts_packaged = fonts.count();
     summary.font_bytes = fonts.bytes();
+    plan.materials.publish(&crate::web_cook::web_cache_root(&root).map_err(asset_error)?).map_err(asset_error)?;
     let bindings = compile(options.profile)?;
     let (summary, manifest) = stage_web_package(&output, |stage| -> Result<_, WebBuildError> {
         bindings(stage)?;

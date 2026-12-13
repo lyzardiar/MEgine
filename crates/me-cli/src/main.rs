@@ -14,6 +14,7 @@ mod localization_pack;
 mod navmesh_pack;
 mod package_output;
 mod package_scenes;
+mod physics_material_pack;
 mod render_texture_pkg;
 mod mesh_texture_pkg;
 mod raw_image_pkg;

@@ -14,7 +14,7 @@ struct SelectedScene {
     build_index: Option<u32>,
     asset: me_scene::SceneAsset,
     sidecar: Vec<u8>,
-    navigation_rewritten: bool,
+    rewritten: bool,
 }
 
 pub(crate) struct ScenePlan {
@@ -23,6 +23,7 @@ pub(crate) struct ScenePlan {
     scenes: Vec<SelectedScene>,
     startup: PathBuf,
     navigation: NavMeshPack,
+    pub(crate) materials: crate::physics_material_pack::PhysicsMaterialPack,
 }
 
 impl ScenePlan {
@@ -98,11 +99,14 @@ impl ScenePlan {
         };
         let mut navigation = NavMeshPack::default();
         let mut index = None;
+        let mut materials = crate::physics_material_pack::PhysicsMaterialPack::default();
+        let mut material_index = None;
         for scene in &mut scenes {
-            scene.navigation_rewritten = navigation.bind_scene(root, &scene.path, &mut scene.asset, &mut index)
-                .map_err(path_error)?;
+            scene.rewritten = navigation.bind_scene(root, &scene.path, &mut scene.asset, &mut index)
+                .map_err(path_error)? && is_scene(&scene.path, ".mscene.bin");
+            scene.rewritten |= materials.bind_scene(root, &scene.path, &mut scene.asset, &mut material_index).map_err(path_error)?;
         }
-        Ok(Self { inputs: inputs.to_owned(), project, scenes, startup, navigation })
+        Ok(Self { inputs: inputs.to_owned(), project, scenes, startup, navigation, materials })
     }
 
     pub(crate) fn records(&self) -> impl Iterator<Item = (&Path, &me_scene::SceneAsset)> { self.scenes.iter().map(|scene| (scene.path.as_path(), &scene.asset)) }
@@ -127,7 +131,7 @@ impl ScenePlan {
             let archived = bundle_path(&scene.path);
             let target = stage.join(&archived);
             fs::create_dir_all(target.parent().expect("scene archive parent")).map_err(WebBuildError::io)?;
-            if is_scene(&scene.path, ".mscene.bin") && !scene.navigation_rewritten {
+            if is_scene(&scene.path, ".mscene.bin") && !scene.rewritten {
                 fs::copy(self.inputs.join(&scene.path), &target).map_err(WebBuildError::io)?;
             } else {
                 me_scene::save_scene_bin(&target, &scene.asset).map_err(scene_error)?;
@@ -137,6 +141,7 @@ impl ScenePlan {
                 short_name: scene_short_name(&scene.path),
                 source_path: slash(&scene.path), bundle_path: slash(&archived) });
         }
+        self.materials.publish(&stage.join("Library/Cache")).map_err(WebBuildError::io)?;
         self.navigation.stage(stage).map_err(WebBuildError::io)?;
         let startup_scene = slash(&bundle_path(&self.startup));
         self.project.startup_scene.clone_from(&startup_scene);
@@ -152,7 +157,7 @@ impl ScenePlan {
             let archived = bundle_path(&scene.path);
             let target = stage.join(&archived);
             fs::create_dir_all(target.parent().expect("scene archive parent")).map_err(WebBuildError::io)?;
-            if is_scene(&scene.path, ".mscene.bin") && !scene.navigation_rewritten {
+            if is_scene(&scene.path, ".mscene.bin") && !scene.rewritten {
                 fs::copy(&source, &target).map_err(WebBuildError::io)?;
             } else {
                 me_scene::save_scene_bin(&target, &scene.asset).map_err(scene_error)?;
@@ -160,10 +165,12 @@ impl ScenePlan {
             fs::write(AssetMeta::sidecar_path(&target), &scene.sidecar).map_err(WebBuildError::io)?;
             if profile == Profile::Debug && archived != scene.path {
                 let debug_source = stage.join(&scene.path);
-                fs::copy(source, &debug_source).map_err(WebBuildError::io)?;
+                if scene.rewritten { me_scene::save_scene_ron(&debug_source, &scene.asset).map_err(scene_error)?; }
+                else { fs::copy(source, &debug_source).map_err(WebBuildError::io)?; }
                 fs::write(AssetMeta::sidecar_path(&debug_source), &scene.sidecar).map_err(WebBuildError::io)?;
             }
         }
+        self.materials.publish(&stage.join("Library/Cache")).map_err(WebBuildError::io)?;
         self.navigation.stage(stage).map_err(WebBuildError::io)?;
         self.project.startup_scene = slash(&bundle_path(&self.startup));
         let text = ron::ser::to_string_pretty(&self.project, ron::ser::PrettyConfig::default()).map_err(WebBuildError::io)?;
@@ -237,7 +244,7 @@ fn checked_scene(root: &Path, inputs: &Path, path: &Path, expected: Option<Asset
     let asset = read_scene(root, &path, &source, registry).map_err(scene_error)?;
     me_scene::format::try_restore_scene_snapshot(&mut me_ecs::World::new(), &asset)
         .map_err(|error| scene_error(format!("{}: {error}", path.display())))?;
-    Ok(SelectedScene { path, guid: meta.guid, build_index, asset, sidecar, navigation_rewritten: false })
+    Ok(SelectedScene { path, guid: meta.guid, build_index, asset, sidecar, rewritten: false })
 }
 
 #[derive(Serialize)]

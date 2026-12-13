@@ -14,6 +14,7 @@ pub(crate) struct PackageScenes {
     records: BTreeMap<PathBuf, SceneAsset>,
     rewritten: BTreeSet<PathBuf>,
     pub(crate) navigation: NavMeshPack,
+    pub(crate) materials: crate::physics_material_pack::PhysicsMaterialPack,
     pub(crate) catalog: Option<me_project::RuntimeSceneCatalog>,
 }
 
@@ -83,6 +84,8 @@ impl PackageScenes {
         let mut rewritten = BTreeSet::new();
         let mut navigation = NavMeshPack::default();
         let mut nav_index = None;
+        let mut materials = crate::physics_material_pack::PhysicsMaterialPack::default();
+        let mut material_index = None;
         for path in paths {
             if is_scene(&path, ".mscene.ron") && records.contains_key(&path.with_extension("bin")) {
                 return Err(corrupt(&path, "enabled scenes share the same binary archive path".into()));
@@ -91,10 +94,11 @@ impl PackageScenes {
                 .map_err(|error| corrupt(&path, error))?;
             me_scene::format::validate_scene_for_restore(&scene)
                 .map_err(|error| corrupt(&path, error.to_string()))?;
-            if require_startup && navigation.bind_scene(project, &path, &mut scene, &mut nav_index).map_err(settings_error)? { rewritten.insert(path.clone()); }
+            if require_startup && navigation.bind_scene(project, &path, &mut scene, &mut nav_index).map_err(settings_error)? && is_scene(&path, ".mscene.bin") { rewritten.insert(path.clone()); }
+            if materials.bind_scene(project, &path, &mut scene, &mut material_index).map_err(settings_error)? { rewritten.insert(path.clone()); }
             records.insert(path, scene);
         }
-        Ok(Self { inputs: inputs.to_owned(), scene_dir, startup, records, rewritten, navigation, catalog })
+        Ok(Self { inputs: inputs.to_owned(), scene_dir, startup, records, rewritten, navigation, materials, catalog })
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&Path, &SceneAsset)> {
@@ -106,11 +110,15 @@ impl PackageScenes {
         if source.is_dir() { copy_scene_extras(&source, &output.join(&self.scene_dir))?; }
         for (path, scene) in self.iter() {
             crate::build_cmd::copy_asset_with_meta(&self.inputs.join(path), &output.join(path))?;
+            if is_scene(path, ".mscene.ron") && self.rewritten.contains(path) {
+                me_scene::save_scene_ron(&output.join(path), scene).map_err(|error| format!("{}: {error}", path.display()))?;
+            }
             if is_scene(path, ".mscene.ron") || self.rewritten.contains(path) {
                 save_scene_bin(&output.join(path).with_extension("bin"), scene)
                     .map_err(|error| format!("{}: {error}", path.display()))?;
             }
         }
+        self.materials.publish(&output.join("Library/Cache"))?;
         self.navigation.stage(output)
     }
 }
@@ -135,7 +143,7 @@ fn copy_scene_extras(source: &Path, output: &Path) -> Result<(), String> {
         let kind = entry.file_type().map_err(|error| format!("{}: {error}", path.display()))?;
         if kind.is_dir() {
             copy_scene_extras(&path, &target)?;
-        } else if kind.is_file() && !crate::mesh_texture_pkg::is_map(&path) && !staged_by_sprite_payload(&path) && !is_loose_font(&path) && !is_navmesh_payload(&path) && !crate::render_texture_pkg::loose_render_texture(&path) && ![".mscene", ".mscene.meta", ".mscene.ron", ".mscene.ron.meta", ".mscene.bin", ".mscene.bin.meta", ".prefab.ron", ".prefab.ron.meta",
+        } else if kind.is_file() && !crate::physics_material_pack::loose_source(&path) && !crate::mesh_texture_pkg::is_map(&path) && !staged_by_sprite_payload(&path) && !is_loose_font(&path) && !is_navmesh_payload(&path) && !crate::render_texture_pkg::loose_render_texture(&path) && ![".mscene", ".mscene.meta", ".mscene.ron", ".mscene.ron.meta", ".mscene.bin", ".mscene.bin.meta", ".prefab.ron", ".prefab.ron.meta",
             ".ruletile.ron", ".ruletile.ron.meta", ".ruletilevariant.ron", ".ruletilevariant.ron.meta",
             ".spriteskeleton.ron", ".spriteskeleton.ron.meta", ".spriteparts.ron", ".spriteparts.ron.meta"]
             .iter().any(|suffix| is_scene(&path, suffix))

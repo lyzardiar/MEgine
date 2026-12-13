@@ -118,6 +118,7 @@ pub(crate) fn cook_locked(project_dir: &Path, clean_cache: bool, delegation: Opt
     let fonts = FontPack::collect(&root, false, scenes.iter()).map_err(failed)?;
     let authored = AuthoredSprites::collect(&root, &sprites, &scenes.startup, scenes.iter(), Collection::Legacy).map_err(|error| failed(error.into()))?;
     let mut summary = cook_impl(&root, clean_cache, delegation.is_some(), &sprites, &authored, None).map_err(failed)?;
+    scenes.materials.publish(&root.join("Library/Cache")).map_err(failed)?;
     summary.fonts_packaged = fonts.count();
     summary.font_bytes = fonts.bytes();
     Ok(summary)

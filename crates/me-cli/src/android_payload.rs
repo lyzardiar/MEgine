@@ -59,6 +59,7 @@ impl AndroidPayload {
     pub(crate) fn stage(self, root: &Path, payload: &Path, cache: PathBuf) -> Result<StagedPayload, BuildError> {
         let Self { mut scenes, settings, package_id, app_slug, sprites, render_textures, mesh_textures, scripts, fonts, input_settings, audio, mixer } = self;
         let (mut summary, sprites) = sprites.cook_mobile(root, cache.clone()).map_err(asset_error)?;
+        scenes.materials.publish(&cache).map_err(asset_error)?;
         let cooked_sprites = sprites.stage_assets(root, payload, &summary).map_err(asset_error)?;
         audio.stage(&cache, payload).map_err(asset_error)?;
         for (relative, source) in scripts {
@@ -135,6 +136,7 @@ fn index_directory(root: &Path, directory: &Path, files: &mut BTreeMap<String, F
         } else if meta.is_file() {
             let relative = slash(path.strip_prefix(root).expect("indexed file is in payload"));
             if relative == INDEX { continue; }
+            if crate::physics_material_pack::loose_source(&path) { return Err(std::io::Error::other(format!("PhysicsMaterial2DSourceInPackage: {relative}"))); }
             if relative == "Save" || relative.starts_with("Save/") || relative.contains(':') || relative.chars().any(char::is_control) {
                 return Err(std::io::Error::other(format!("invalid Android VFS path {relative:?}")));
             }

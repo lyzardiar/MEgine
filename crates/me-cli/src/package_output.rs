@@ -79,6 +79,7 @@ fn assemble<E: From<String>>(output: &Path, publish: impl FnOnce(&Path) -> Resul
     fs::create_dir_all(parent).map_err(|error| format!("{}: {error}", parent.display()))?;
     let stage = StagingDir::new(parent).map_err(|error| error.to_string())?;
     let (summary, manifest) = publish(stage.path())?;
+    crate::physics_material_pack::reject_loose_sources(stage.path())?;
     let relative = manifest.strip_prefix(stage.path()).expect("build manifest is in the staging directory");
     let destination = output.join(relative);
     match fs::symlink_metadata(output) {
@@ -86,6 +87,7 @@ fn assemble<E: From<String>>(output: &Path, publish: impl FnOnce(&Path) -> Resul
         Err(error) => return Err(format!("{}: {error}", output.display()).into()),
         Ok(meta) if meta.is_dir() && !reparse(&meta) && replace_web => replace_web_output(output, parent, relative, stage)?,
         Ok(meta) if meta.is_dir() && !reparse(&meta) => {
+            crate::physics_material_pack::reject_loose_sources(output)?;
             let obsolete = obsolete_payload(output, stage.path(), relative, true)?;
             merge_files(stage.path(), output, &manifest)?;
             for (path, expected) in obsolete {
@@ -123,6 +125,7 @@ fn replace_web_output(output: &Path, parent: &Path, manifest: &Path, stage: Stag
         }
         obsolete_payload(output, stage.path(), manifest, false)?;
         preserve_web_files(output, output, stage.path(), &files)?;
+        crate::physics_material_pack::reject_loose_sources(stage.path())?;
     }
     replace_output(output, parent, stage)
 }
