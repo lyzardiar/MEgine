@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E375`、`E376`、`E377` 对应 `bbd10335bf..0d78f40262`（含首尾）。Windows Debug 117 项通过。版本夹具 2 项另行执行，连同更早格式共 3 项通过。另用旧程序写出的 MSCENE90 文本、二进制核对 78 个实体逐字段相等。集成测试启动后仅更正提交编号，源码树已核对一致。证据在本地 `tmp/docs-artifacts/editor-wave2/batch121-*`。
+
 - `E372`、`E373`、`E374` 对应 `31630ce4a3..d948871ca5`（含首尾）。Windows Debug 72 项通过，架构检查无错误。证据在本地 `tmp/docs-artifacts/editor-wave2/batch120-*`。
 
 - `E369`、`E370`、`E371` 对应 `1a30eea425..bd363ed84a`（含首尾）。Windows Debug 首轮 30 通过、1 项隐藏拖拽子图形失败。修复后桥接层 18 项通过，固定步长及场景草稿 2 项复测通过，合并去重 31 项。证据在本地 `tmp/docs-artifacts/editor-wave2/batch119-*`。
