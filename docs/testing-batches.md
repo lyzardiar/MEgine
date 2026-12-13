@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E297`、`E298`、`E299` 对应 `4f4931f4a7..87d52babb1`（含首尾）。Windows Debug 68 项通过（退出 0）。瓦片二级来源菜单保留位置、缩页回退、监听器换选、脚本锁定、音频烘焙及 Play 语言恢复均有匹配记录。证据在本地 `tmp/docs-artifacts/editor-wave2/batch95-*`。
+
 - `E294`、`E295`、`E296` 对应 `b5b2a3c901..9ddde93594`（含首尾）。Windows Debug 首轮 49 过 1 失败，按真实分页操作后 10 项复测通过。再运行混合树和时间线 23 项通过（退出 0），新回归在资源行换位和控制器编辑后保持原值与撤销栈。证据在本地 `tmp/docs-artifacts/editor-wave2/batch94-*`。
 
 - `E291`、`E292`、`E293` 对应 `e4a98ddb88..d1873c9d23`（含首尾）。Windows Debug 修正命名子模块路径后 80 项通过（退出 0），包括中文空格路径及失效选择、刷新、取消删除后文件和元数据字节不变、Console 和 Animator 右键、快捷键、预制体和视口提交。证据在本地 `tmp/docs-artifacts/editor-wave2/batch93-*`。
