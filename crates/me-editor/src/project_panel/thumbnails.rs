@@ -80,7 +80,7 @@ pub(crate) fn attach_inspector(tree: &mut UiTree, parent: UiNodeId, path: &Path,
     tree.add_child(parent, preview);
 }
 
-fn supports_image(path: &Path) -> bool {
+pub(super) fn supports_image(path: &Path) -> bool {
     crate::canvas_ops::image_asset(path)
         || path.extension().is_some_and(|e| e.eq_ignore_ascii_case("tga"))
 }
@@ -174,8 +174,8 @@ impl Renderer {
     }
 
     pub(crate) fn anticipate(&mut self, state: &super::EditorState) {
-        self.cache.set_preview_paths(&state.asset_refresh.preview_paths);
-        self.detail.cache.set_preview_paths(&state.asset_refresh.preview_paths);
+        self.cache.set_preview_paths(&state.asset_refresh.preview_paths, state.asset_refresh.page_checks.as_ref());
+        self.detail.cache.set_preview_paths(&state.asset_refresh.preview_paths, None);
         self.ahead.clear();
         if !self.paths.keys().any(|&id| project_slot(id)) { return; }
         super::rows::adjacent_assets(state, |entry| {

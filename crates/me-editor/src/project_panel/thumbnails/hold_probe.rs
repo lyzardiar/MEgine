@@ -246,7 +246,7 @@ fn project_tab_atlas_hot_return() {
                     .unwrap();
             }
             renderer.revision += 1;
-            renderer.cache.set_preview_paths(&Default::default());
+            renderer.cache.set_preview_paths(&Default::default(), None);
             let start = Instant::now();
             let (ready, first_uploads) = frame(&mut renderer, &gpu, &native, &grid);
             assert_eq!((ready, first_uploads), (0, 0));

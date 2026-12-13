@@ -84,7 +84,7 @@ fn thumbnail_reindex_reuses_only_validated_pixels_and_rejects_missing_paths() {
     cache.request_many(keys.into_iter(), true);
     let versions = keys.map(|key| cache.visible(key).unwrap().version);
     let bytes = cache.pixel_bytes();
-    cache.set_preview_paths(&Arc::default());
+    cache.set_preview_paths(&Arc::default(), None);
     assert!(keys.iter().all(|key| cache.visible(key).is_none()));
     cache.begin(2, 64);
     cache.request_many(keys.into_iter(), false);
@@ -101,6 +101,49 @@ fn thumbnail_reindex_reuses_only_validated_pixels_and_rejects_missing_paths() {
     cache.request_many(keys.into_iter(), true);
     assert!(keys.iter().all(|key| cache.visible(key).unwrap().pixels.is_none()));
     assert_eq!(cache.pixel_bytes(), 0);
+}
+
+#[test]
+fn thumbnail_reindex_accepts_only_current_verified_visible_sources_once() {
+    let dir = stage();
+    let [first, second] = ["first.png", "second.png"].map(|name| image_key(&dir.path().join(name)));
+    let slice = Source { path: first.path.clone(), crop: Some([0, 0, 4, 4]) };
+    let keys = [&first, &slice, &second];
+    for key in [&first, &second] {
+        RgbaImage::from_pixel(8, 8, Rgba([200, 0, 20, 255])).save(&key.path).unwrap();
+    }
+    let mut cache = Cache::default();
+    cache.begin(1, 64);
+    cache.request_many(keys.into_iter(), true);
+    let before = cache.decoded_versions();
+    let read = |revision| PageChecks::read(revision, vec![first.path.clone(), second.path.clone()], || false).unwrap();
+    for (revision, page) in [(2, read(1)), (3, {
+        let mut expired = read(3);
+        expired.checked -= RECHECK;
+        expired
+    })] {
+        cache.set_preview_paths(&Arc::default(), Some(&Arc::new(page)));
+        cache.begin(revision, 64);
+        assert!(keys.iter().all(|key| !cache.cached(key)));
+    }
+    RgbaImage::from_pixel(8, 8, Rgba([20, 220, 30, 255])).save(&second.path).unwrap();
+    let paths = Arc::default();
+    let checks = Arc::new(read(4));
+    cache.set_preview_paths(&paths, Some(&checks));
+    cache.begin(4, 64);
+    assert!(cache.cached(&first) && cache.cached(&slice));
+    assert!(!cache.cached(&second));
+    cache.request_many(keys.into_iter(), false);
+    assert_eq!(cache.pending.len(), 1);
+    assert!(cache.pending.contains_key(&second.path));
+    let reply = cache.worker.as_ref().unwrap().replies.recv_timeout(Duration::from_secs(5)).unwrap();
+    cache.arrived(reply);
+    assert_eq!(cache.decoded_versions(), before + 1);
+    cache.set_preview_paths(&paths, Some(&checks));
+    assert!(cache.page_checks.is_none());
+    cache.begin(5, 64);
+    assert!(keys.iter().all(|key| !cache.cached(key)));
+    assert!(matches!(PageChecks::read(6, vec![first.path], || true), Err(e) if e.kind() == std::io::ErrorKind::Interrupted));
 }
 
 #[test]
@@ -274,7 +317,7 @@ fn mapped_material_cache_follows_guid_and_rechecks_paired_source_between_frames(
     let mut cache = Cache::default();
     cache.set_project_root(root);
     let mut next = || {
-        cache.set_preview_paths(&state.asset_refresh.preview_paths);
+        cache.set_preview_paths(&state.asset_refresh.preview_paths, None);
         if let Some(entry) = cache.entries.get_mut(&key) { entry.checked -= RECHECK; }
         cache.begin(7, 64);
         cache.request_many([&key, &key].into_iter(), true);

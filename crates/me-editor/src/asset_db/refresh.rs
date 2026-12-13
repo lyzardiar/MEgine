@@ -1,6 +1,7 @@
 //! The worker only reads files. ECS, editor drafts and visible rows change together on the UI thread.
 
 use super::{EditorState, ProjectSpriteSource, multiple_sprite_meta};
+use crate::project_panel::preview_stamp::PageChecks;
 use crate::state::audio;
 use me_app::App;
 use me_asset::project_scan::{self, Catalog, Identities};
@@ -31,6 +32,10 @@ impl Revision {
     }
 
     fn scan(&self, identities: bool, cancel: &AtomicBool) -> io::Result<Snapshot> {
+        self.scan_page(identities, cancel, HashSet::new())
+    }
+
+    fn scan_page(&self, identities: bool, cancel: &AtomicBool, mut visible: HashSet<PathBuf>) -> io::Result<Snapshot> {
         let excluded = self.project.join(me_platform::action_model::INPUT_ACTIONS_PATH);
         let catalog = project_scan::scan(&self.project, &self.mount, &excluded, identities, || cancel.load(Ordering::Relaxed))?;
         let mut normals = NormalReferences::default();
@@ -38,6 +43,7 @@ impl Revision {
         let mut guids = HashMap::new();
         let mut row_guids = HashMap::new();
         let mut preview_paths = PreviewPaths::new();
+        let mut images = Vec::with_capacity(visible.len());
         let mut unavailable_sprites = HashSet::new();
         let mut sprites = HashMap::new();
         for (index, entry) in catalog.entries.iter().enumerate() {
@@ -47,6 +53,11 @@ impl Revision {
             let tga = entry.path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("tga"));
             let bmp = entry.path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("bmp"));
             if entry.is_dir || !(image || tga || bmp) { continue; }
+            // Never open paths that disappeared from the new mount. One sheet
+            // may back hundreds of visible slices, but needs only one check.
+            if !visible.is_empty() && let Some(path) = visible.take(&entry.path) {
+                images.push(path);
+            }
             if !entry.path.parent().is_some_and(|dir| catalog.metadata_dirs.contains(dir)) { continue; }
             let Some(meta) = project_scan::sprite_meta(&entry.path) else {
                 if image && !matches!(std::fs::symlink_metadata(me_asset::AssetMeta::sidecar_path(&entry.path)),
@@ -71,7 +82,10 @@ impl Revision {
             }
         }
         normals.atlases = atlases.into();
-        Ok(Snapshot { catalog, guids, row_guids, sprites, normals, preview_paths, unavailable_sprites })
+        let page_checks = if images.is_empty() { None } else {
+            Some(Arc::new(PageChecks::read(self.index.wrapping_add(1), images, || cancel.load(Ordering::Relaxed))?))
+        };
+        Ok(Snapshot { catalog, guids, row_guids, sprites, normals, preview_paths, page_checks, unavailable_sprites })
     }
 }
 
@@ -95,6 +109,7 @@ impl NormalReferences {
 }
 
 struct Snapshot {
+    page_checks: Option<Arc<PageChecks>>,
     unavailable_sprites: HashSet<usize>,
     preview_paths: PreviewPaths,
     normals: NormalReferences,
@@ -116,6 +131,7 @@ impl Drop for Job {
 
 #[derive(Default)]
 pub(crate) struct Refresh {
+    pub(crate) page_checks: Option<Arc<PageChecks>>,
     unavailable_sprites: HashSet<usize>,
     pub(crate) preview_paths: Arc<PreviewPaths>,
     row_guids: HashMap<usize, AssetGuid>,
@@ -187,9 +203,10 @@ impl EditorState {
         let cancel = Arc::new(AtomicBool::new(false));
         let stop = cancel.clone();
         let request = revision.clone();
+        let visible = crate::project_panel::rows::visible_image_paths(self);
         let (send, result) = mpsc::channel();
         match std::thread::Builder::new().name("project-index".into()).spawn(move || {
-            let _ = send.send(request.scan(true, &stop));
+            let _ = send.send(request.scan_page(true, &stop, visible));
         }) {
             Ok(_) => {
                 self.asset_refresh.job = Some(Job { revision, cancel, result });
@@ -250,6 +267,7 @@ impl EditorState {
             self.sprite_picker_guid_indices.clear();
             self.asset_refresh.row_guids.clear();
             self.asset_refresh.preview_paths = Arc::default();
+            self.asset_refresh.page_checks = None;
             self.asset_refresh.unavailable_sprites.clear();
             self.asset_refresh.normals = Default::default();
             self.render_texture.index = Default::default();
@@ -267,6 +285,7 @@ impl EditorState {
         self.sprite_picker_guid_indices = snapshot.guids;
         self.asset_refresh.row_guids = snapshot.row_guids;
         self.asset_refresh.preview_paths = Arc::new(snapshot.preview_paths);
+        self.asset_refresh.page_checks = snapshot.page_checks;
         self.asset_refresh.unavailable_sprites = snapshot.unavailable_sprites;
         self.asset_refresh.normals = snapshot.normals;
         // A slice ID is local to one sheet. Neither a replacement sheet nor

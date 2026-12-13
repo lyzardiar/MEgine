@@ -1,7 +1,7 @@
 //! Decode one visible batch per source file. Failed decodes are cached until the file changes.
 use super::Source;
 use crate::asset_db::refresh::PreviewPaths;
-use super::super::{document_previews::{self, Dependencies}, preview_stamp::PreviewStamp};
+use super::super::{document_previews::{self, Dependencies}, preview_stamp::{PageChecks, PreviewStamp}};
 use image::RgbaImage;
 use std::{
     collections::{HashMap, HashSet},
@@ -150,6 +150,7 @@ impl Entry {
 #[derive(Default)]
 pub(super) struct Cache {
     preview_paths: Option<Arc<PreviewPaths>>,
+    page_checks: Option<Arc<PageChecks>>,
     entries: HashMap<Source, Entry>,
     paths_changed: bool,
     project_root: Option<Arc<PathBuf>>,
@@ -199,13 +200,15 @@ impl Cache {
         if self.project_root.as_deref().is_some_and(|previous| previous == root) { return false; }
         self.project_root = Some(Arc::new(root.to_owned()));
         self.preview_paths = None;
+        self.page_checks = None;
         self.clear();
         true
     }
 
-    pub(super) fn set_preview_paths(&mut self, paths: &Arc<PreviewPaths>) {
+    pub(super) fn set_preview_paths(&mut self, paths: &Arc<PreviewPaths>, checks: Option<&Arc<PageChecks>>) {
         if self.preview_paths.as_ref().is_some_and(|previous| Arc::ptr_eq(previous, paths)) { return; }
         self.preview_paths = Some(Arc::clone(paths));
+        self.page_checks = checks.cloned();
         self.paths_changed = true;
     }
 
@@ -224,6 +227,7 @@ impl Cache {
 
     pub fn begin(&mut self, revision: u64, edge: u32) {
         self.frame += 1;
+        let checked = self.page_checks.take().filter(|page| page.revision == revision && page.checked.elapsed() < RECHECK);
         if self.edge != edge {
             self.clear();
         } else if self.paths_changed || self.revision != revision {
@@ -232,9 +236,16 @@ impl Cache {
             // cache key. Scenes, material maps and import settings also depend on the
             // index, so they must be resolved again. Never revalidate on the UI thread.
             self.entries.retain(|source, entry| {
+                let Some((stamp, None)) = entry.stamp else { return false };
+                if entry.pixels.is_none() || entry.dependencies.is_some() || !super::supports_image(&source.path) {
+                    return false;
+                }
                 entry.revalidating = true;
-                entry.pixels.is_some() && entry.stamp.is_some() && entry.dependencies.is_none()
-                    && super::supports_image(&source.path)
+                if let Some(page) = &checked && page.stamps.get(&source.path) == Some(&stamp) {
+                    entry.checked = page.checked;
+                    entry.revalidating = false;
+                }
+                true
             });
             self.bytes = self.entries.values().map(Entry::bytes).sum();
         }

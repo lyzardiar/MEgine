@@ -508,6 +508,33 @@ fn take_scroll_offset(state: &mut EditorState) -> f32 {
     }
 }
 
+/// Capture just the displayed page when a native refresh is requested. Never
+/// expand the search or walk a sheet's off-screen slices for this operation.
+pub(crate) fn visible_image_paths(state: &EditorState) -> HashSet<PathBuf> {
+    const LIMIT: usize = 2048;
+    let mut paths = HashSet::new();
+    let cache = state.project_rows.0.borrow();
+    let Some(layout) = cache.as_ref() else { return paths };
+    if layout.folder != state.current_dir || layout.revision != state.asset_index_revision {
+        return paths;
+    }
+    let items = state.project_view(layout.filtered.as_deref());
+    for row in layout.first_visible..layout.past_visible {
+        let (first, count) = match layout.row(row).0 {
+            Row::Assets(first) => (first, layout.columns),
+            Row::Slice { item, .. } => (item, 1),
+        };
+        for index in first..first.saturating_add(count).min(items.len()) {
+            let entry = &items[index];
+            if !entry.is_dir && !paths.contains(&entry.path) && super::thumbnails::supports_image(&entry.path) {
+                paths.insert(entry.path.clone());
+                if paths.len() == LIMIT { return paths; }
+            }
+        }
+    }
+    paths
+}
+
 /// Only look one grid row ahead, or four small list rows. Never expand a sheet here.
 pub(super) fn adjacent_assets(state: &EditorState, mut visit: impl FnMut(&DiskAssetEntry)) {
     let cache = state.project_rows.0.borrow();

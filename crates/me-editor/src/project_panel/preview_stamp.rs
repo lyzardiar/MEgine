@@ -1,9 +1,36 @@
 //! File identity shared by preview invalidation and pending Project moves.
 //! Input handlers use attributes only. Preview workers can additionally check small files.
 
-use std::{fs, path::Path, time::SystemTime};
+use std::{
+    collections::HashMap,
+    fs, io,
+    path::{Path, PathBuf},
+    time::{Instant, SystemTime},
+};
 
 const CONTENT_LIMIT: usize = 8 * 1024;
+
+/// A native scan can verify the old page while it is still on screen. Only the
+/// next publication may consume these observations. They contain no pixel data.
+pub(crate) struct PageChecks {
+    pub(super) checked: Instant,
+    pub(super) revision: u64,
+    pub(super) stamps: HashMap<PathBuf, PreviewStamp>,
+}
+
+impl PageChecks {
+    pub(crate) fn read(
+        revision: u64, paths: Vec<PathBuf>, cancelled: impl Fn() -> bool,
+    ) -> io::Result<Self> {
+        let checked = Instant::now();
+        let mut stamps = HashMap::with_capacity(paths.len());
+        for path in paths {
+            if cancelled() { return Err(io::ErrorKind::Interrupted.into()); }
+            if let Some(stamp) = PreviewStamp::observe(&path) { stamps.insert(path, stamp); }
+        }
+        Ok(Self { checked, revision, stamps })
+    }
+}
 
 /// Two in-place writes within one filesystem tick can have the same identity
 /// and change time, especially when an importer restores the old mtime.
