@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E390`、`E391`、`E392` 对应 `f5b56ef782..32a5e8ebfe`（含首尾）。Windows Debug 12 项和独立 GPU 测试通过。六轮 221 帧复现，Scene 均绘制 221 次，静态 Inspector 热身后 221→0，重访无新增解码。Sun Temple 独立项目首开 103 次解码，重开 144 命中、零解码。证据在本地 `tmp/docs-artifacts/editor-wave2/batch126-*`。
+
 - `E387`、`E388`、`E389` 对应 `10473cdf93..46f36f77df`（含首尾）。Windows Debug 24 项通过，架构检查无错误。证据在本地 `tmp/docs-artifacts/editor-wave2/batch125-*`。
 
 - `E384`、`E385`、`E386` 对应 `d47629a6c7..1db4bbab61`（含首尾）。Windows Debug 首轮 61 项通过。Windows 换行断言修正后旧档 1 项复测通过，另跑 1 项 GPU 隔离测试通过。拖尾对照退出 1，16 项通过，TR-08 缺旧基准，见 `batch124-cross.json`。证据在本地 `tmp/docs-artifacts/editor-wave2/batch124-*`。
