@@ -1,10 +1,10 @@
 //! In-memory linked Prefabs exercise the Inspector with no project fixture or disk writes.
 use super::*;
-use crate::{controls::EditorInputController, keyboard::EditorKeyInput, workspace::find_rect};
+use crate::{controls::EditorInputController, controls_ctx::hover_name, keyboard::EditorKeyInput, workspace::find_rect};
 use me_ecs::LocalTransform;
 use me_render::{Camera3D, CameraProjection, DirectionalLight, MeshRenderer, PointLight, SpotLight};
-use me_scene::TransactionLog;
-use winit::keyboard::KeyCode;
+use me_scene::{RectTransform, TransactionLog, UiImage};
+use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
 struct Editor {
     state: EditorState,
@@ -23,6 +23,10 @@ impl Editor {
             MeshRenderer { mesh_id: 0, enabled: true, metallic: 0.1, ..Default::default() },
             Camera3D { projection: CameraProjection::Perspective, active: false, fov_y_degrees: 53.0, ..Default::default() },
             DirectionalLight::default(), PointLight::default(), SpotLight::default()));
+        Self::with_template(app, template)
+    }
+
+    fn with_template(mut app: App, template: Entity) -> Self {
         let prefab = me_scene::capture_prefab_subtree(&mut app.world, template).unwrap().prefab;
         let source = PrefabSourceRef { guid: None, path: "assets/Graphics.prefab.ron".into() };
         let instance = me_scene::instantiate_linked_prefab(&mut app.world, &prefab, source.clone(), me_base::Vec3::ZERO).unwrap();
@@ -56,6 +60,16 @@ impl Editor {
         assert!(prefab_ops::click(id, &mut self.state, &mut self.app), "{id}");
     }
 
+    fn click_control(&mut self, tree: &UiTree, id: &str, button: MouseButton) {
+        let rect = find_rect(tree, id).unwrap_or_else(|| panic!("missing {id}"));
+        let [x, y] = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
+        assert_eq!(hover_name(tree, x, y), id);
+        self.input.handle_cursor_moved(x, y, Some(tree), &mut self.state, &mut self.app);
+        for edge in [ElementState::Pressed, ElementState::Released] {
+            self.input.handle_mouse_button(button, edge, tree, &mut self.state, &mut self.app, None);
+        }
+    }
+
     fn jump(&mut self, key: &str, expected: &str) -> UiTree {
         self.state.select_entity(Some(self.root), &self.app);
         self.click("PrefabOverridesBtn");
@@ -78,6 +92,69 @@ impl Editor {
     }
 
     fn history(&self) -> usize { self.app.world.resource::<TransactionLog>().undo_len() }
+}
+
+#[test]
+fn prefab_image_checkboxes_show_and_revert_their_own_overrides() {
+    const ASPECT: &str = "UiImgPreserveAspectToggle";
+    const ASPECT_KEY: &str = "ui_image.preserve_aspect";
+    const ASPECT_BAR: &str = "UiImgPreserveAspectToggleRow::ovr_bar";
+    const RAYCAST: &str = "UiImgRaycastToggle";
+    const RAYCAST_KEY: &str = "ui_image.raycast_target";
+    const RAYCAST_BAR: &str = "UiImgRaycastToggleRow::ovr_bar";
+    const WIDTH: f32 = 360.0;
+
+    let mut app = crate::build_editor_app(true);
+    let template = app.world.spawn((LocalTransform::IDENTITY, SceneName("Image Template".into()))).id();
+    app.world.spawn((
+        LocalTransform::IDENTITY,
+        ParentEntity(template),
+        SceneName("Badge".into()),
+        RectTransform::default(),
+        UiImage {
+            sprite_path: "assets/canvas-2d-mvp/Textures/fg_shield_badge.png".into(),
+            ..Default::default()
+        },
+    ));
+    let mut e = Editor::with_template(app, template);
+    e.state.project_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    e.state.assets_root = e.state.project_root.join("assets");
+
+    for (control, key, bar) in [(ASPECT, ASPECT_KEY, ASPECT_BAR), (RAYCAST, RAYCAST_KEY, RAYCAST_BAR)] {
+        focus(&mut e.state, control.into());
+        let tree = e.tree(WIDTH);
+        assert!(find_rect(&tree, bar).is_none());
+        e.click_control(&tree, control, MouseButton::Left);
+        assert!(linked(&e.app, e.member).unwrap().overridden_fields.contains(key));
+        let tree = e.tree(WIDTH);
+        assert!(find_rect(&tree, bar).is_some(), "missing override bar for {key}");
+    }
+    let changed = e.app.world.get::<UiImage>(e.member).unwrap().clone();
+    assert!(changed.preserve_aspect);
+    assert!(!changed.raycast_target);
+
+    focus(&mut e.state, ASPECT.into());
+    let tree = e.tree(WIDTH);
+    e.click_control(&tree, ASPECT, MouseButton::Right);
+    assert_eq!(e.state.open_menu, OpenMenu::PrefabFieldContext);
+    assert_eq!(e.state.prefab_ui.target.as_deref(), Some(ASPECT_KEY));
+    let tree = e.tree(WIDTH);
+    assert!(find_rect(&tree, "FieldCtx_RevertField").is_some());
+    let before = e.history();
+    e.press(KeyCode::Enter, false);
+
+    assert_eq!(e.history(), before + 1);
+    let image = e.app.world.get::<UiImage>(e.member).unwrap();
+    assert!(!image.preserve_aspect);
+    assert!(!image.raycast_target);
+    let keys = &linked(&e.app, e.member).unwrap().overridden_fields;
+    assert!(!keys.contains(ASPECT_KEY));
+    assert!(keys.contains(RAYCAST_KEY));
+    let tree = e.tree(WIDTH);
+    assert!(find_rect(&tree, ASPECT_BAR).is_none());
+    assert!(find_rect(&tree, RAYCAST_BAR).is_some());
+    e.state.undo(&mut e.app).unwrap();
+    assert_eq!(e.app.world.get::<UiImage>(e.member).unwrap(), &changed);
 }
 
 #[test]
