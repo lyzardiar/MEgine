@@ -36,6 +36,8 @@ fn fixture(mode: GizmoMode, space: HandleSpace) -> (App, EditorState, me_ecs::En
     (app, state, entity)
 }
 
+mod center_cancel;
+
 #[test]
 fn green_ring_follows_cursor_in_both_spaces_and_preserves_offset_center() {
     for space in [HandleSpace::Global, HandleSpace::Local] {

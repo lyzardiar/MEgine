@@ -63,6 +63,7 @@ pub(crate) fn motion(state: &mut EditorState, app: &mut App, tree: Option<&UiTre
     let Some(drag) = state.audio.scene_gizmos.drag.as_ref() else { return false };
     let rect = tree.and_then(|tree| find_named_rect(tree, "scene_view"));
     if state.is_playing || !crate::viewport_scene::gizmo_types::audio(state) || state.tools.frame_dbg.frozen(0) || state.selected != Some(drag.entity) || rect.is_none()
+        || position(app, state, drag.entity).is_none()
         || app.world.get::<AudioSource>(drag.entity).is_none_or(|source| !source.spatial)
     {
         return finish(state, app, false);

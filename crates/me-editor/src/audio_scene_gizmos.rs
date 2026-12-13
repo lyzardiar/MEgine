@@ -75,7 +75,7 @@ impl View {
 }
 
 fn position(app: &App, state: &EditorState, entity: Entity) -> Option<Vec3> {
-    if state.hidden_entities.contains(&entity.to_bits()) || !EditorState::is_entity_active(app, entity) { return None; }
+    if !state.scene_pickable(entity) || !EditorState::is_entity_active(app, entity) { return None; }
     let position = app.world.get::<WorldTransform>(entity)?.translation();
     position.is_finite().then_some(position)
 }

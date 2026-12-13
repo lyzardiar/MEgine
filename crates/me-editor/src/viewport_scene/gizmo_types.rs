@@ -175,6 +175,8 @@ pub(crate) fn pick(app: &App, state: &EditorState, point: [f32; 2], rect: UiRect
 
 #[cfg(test)]
 mod tests {
+    mod category_routes;
+
     use super::*;
     use crate::{controls::EditorInputController, controls_ctx::find_named_rect, state::OpenMenu};
     use me_base::Vec3;

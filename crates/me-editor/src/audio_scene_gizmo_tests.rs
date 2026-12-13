@@ -83,7 +83,7 @@ fn audio_scene_gizmo_drag_undo_and_redo_in_2d_and_3d() {
 
 #[test]
 fn audio_scene_gizmo_escape_focus_and_play_restore_preview() {
-    for cancel in 0..3 {
+    for cancel in 0..4 {
         let (mut state, mut app, entity) = setup(true);
         let mut controller = EditorInputController::default();
         let tree = tree(&state, &app, 0);
@@ -95,7 +95,11 @@ fn audio_scene_gizmo_escape_focus_and_play_restore_preview() {
         match cancel {
             0 => controller.route_key(EditorKeyInput { code: Some(KeyCode::Escape), pressed: true, repeat: false, text: None }, &mut state, &mut app, None),
             1 => controller.handle_window_focus_lost(&mut state, &mut app),
-            _ => { state.enter_play_mode(&mut app); assert!(state.is_playing); }
+            2 => { state.enter_play_mode(&mut app); assert!(state.is_playing); }
+            _ => {
+                state.locked_entities.insert(entity.to_bits());
+                controller.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut state, &mut app, None);
+            }
         }
         assert!(!captured(&state));
         assert_eq!(range(&app, entity), [1.0, 2.0]);
