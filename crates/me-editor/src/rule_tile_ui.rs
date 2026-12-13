@@ -369,7 +369,7 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, state: &EditorSt
     let width = (kit::measure(&text, 11.0, FontKind::Sans) + 16.0).min((w - 12.0).max(1.0));
     let label = kit::text(tree, "RuleTileTooltip::label", &text, 11.0, pk::HI, FontKind::Sans, Some(width));
     tree.set_style(label, UiStyle { absolute_pos: Some([rect.x.min((w - width - 6.0).max(0.0)), (rect.y + rect.height + 4.0).min((h - ROW).max(0.0))]),
-        fill_color: pk::POPOVER, border_width: 1.0, border_color: pk::LINE, padding: 5.0, height: Some(ROW), corner_radius: 0.0, popup: true, ..tree.get(label).unwrap().style });
+        fill_color: pk::POPOVER, border_width: 1.0, border_color: pk::LINE, padding: 5.0, height: Some(ROW), corner_radius: 0.0, popup: true, hit_test_transparent: true, ..tree.get(label).unwrap().style });
     tree.add_child(root, label);
     true
 }

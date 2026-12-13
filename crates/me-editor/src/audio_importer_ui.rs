@@ -374,6 +374,7 @@ pub(crate) fn tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state: &Edit
     style.border_width = 1.0;
     style.border_color = pk::INPUT_BORDER;
     style.overlay = true;
+    style.hit_test_transparent = true;
     tree.set_style(label, style);
     tree.add_child(root, label);
     true

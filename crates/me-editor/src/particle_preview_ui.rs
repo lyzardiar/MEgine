@@ -197,7 +197,7 @@ fn tooltip(tree: &mut UiTree, root: UiNodeId, hint: &str, panel_width: f32) {
     let height = text.len() as f32 * LINE + 8.0;
     let tip = tree.spawn("ParticlePreview::Tooltip", WidgetKind::Panel, UiStyle {
         absolute_pos: Some([0.0, -height]), width: Some(width), height: Some(height), padding: 4.0,
-        overlay: true, fill_color: pk::POPOVER, border_color: pk::FLOAT_BORDER, border_width: 1.0, corner_radius: 3.0,
+        overlay: true, hit_test_transparent: true, fill_color: pk::POPOVER, border_color: pk::FLOAT_BORDER, border_width: 1.0, corner_radius: 3.0,
         ..Default::default()
     });
     tree.add_child(root, tip);

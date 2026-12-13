@@ -190,7 +190,7 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, state: &EditorSt
     };
     let tip = tree.spawn("AtlasMemberTooltip", WidgetKind::Panel, UiStyle {
         absolute_pos: Some([x, y]), width: Some(width), height: Some(height), padding: 4.0, gap: 0.0,
-        popup: true, fill_color: pk::POPOVER, border_width: 1.0, border_color: pk::LINE, ..Default::default()
+        popup: true, hit_test_transparent: true, fill_color: pk::POPOVER, border_width: 1.0, border_color: pk::LINE, ..Default::default()
     });
     for (line, label) in labels.into_iter().enumerate() {
         super::text(tree, tip, &format!("AtlasMemberTooltip::{line}"), label, pk::HI, (width - 8.0).max(1.0));

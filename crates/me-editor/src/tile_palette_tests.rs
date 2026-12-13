@@ -542,6 +542,26 @@ mod rule_tile {
     }
 
     #[test]
+    fn tile_rule_hover_hint_does_not_steal_the_next_cell_click() {
+        let (_project, mut state, mut app) = editor();
+        let (_, guid) = source(&mut state);
+        let asset = save_rule(&mut state, guid, "HintOverlap", vec![TilingRule::new(1)]);
+        author::edit_rules(&mut state, asset.path);
+        let mut tree = inspector(&state, 200.0, 1200.0);
+        state.hovered = "RuleCell_0_1".into();
+        let root = tree.root().unwrap();
+        assert!(rule_tile_ui::attach_tooltip(&mut tree, root, &state, [200.0, 1200.0]));
+        tree.compute_layout(200.0, 1200.0);
+        let center = rect(&tree, "RuleCenter_0");
+        let x = center.x + center.width * 0.5;
+        let y = center.y + center.height * 0.5;
+        assert!(rect(&tree, "RuleTileTooltip::label").contains(x, y));
+        assert_eq!(crate::controls_ctx::hover_name(&tree, x, y), "RuleCenter_0");
+        click(&mut EditorInputController::default(), &tree, "RuleCenter_0", &mut state, &mut app);
+        assert_eq!(author::draft(&state).unwrap().author.rules[0].symmetry, RuleSymmetry::Rotate90);
+    }
+
+    #[test]
     fn tile_rule_narrow_matrix_clicks_bubble_and_palette_filters_both_asset_kinds() {
         let (_project, mut state, mut app) = editor();
         let (_, guid) = source(&mut state);

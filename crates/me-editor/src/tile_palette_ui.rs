@@ -479,7 +479,7 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, state: &EditorSt
     let y = if pane.y >= 52.0 { pane.y - 51.0 } else { (h - 23.0).max(0.0) };
     let tip = kit::text(tree, "TilePaletteTooltip::label", text, 11.0, pk::HI, FontKind::Sans, Some(width));
     tree.set_style(tip, UiStyle { absolute_pos: Some([x, y]), height: Some(22.0), padding: 5.0, fill_color: pk::POPOVER,
-        border_width: 1.0, border_color: pk::LINE, popup: true, ..tree.get(tip).unwrap().style });
+        border_width: 1.0, border_color: pk::LINE, popup: true, hit_test_transparent: true, ..tree.get(tip).unwrap().style });
     tree.add_child(root, tip);
     true
 }

@@ -536,7 +536,7 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, state: &EditorSt
     }
     let x = anchor.x.clamp(4.0, (w - width - 4.0).max(4.0));
     let y = if anchor.y + anchor.height + 26.0 < h { anchor.y + anchor.height + 3.0 } else { (anchor.y - 25.0).max(0.0) };
-    let tooltip = node(tree, root, "FdTooltip", UiStyle { absolute_pos: Some([x, y]), popup: true, width: Some(width), height: Some(22.0),
+    let tooltip = node(tree, root, "FdTooltip", UiStyle { absolute_pos: Some([x, y]), popup: true, hit_test_transparent: true, width: Some(width), height: Some(22.0),
         padding: 4.0, corner_radius: 4.0, border_width: 1.0, border_color: pk::INPUT_BORDER, fill_color: CARD, direction: FlexDir::Row,
         align_items: Some(Align::Center), ..Default::default() });
     caption(tree, tooltip, "FdTooltip::Label", &tip, pk::HI, None, FontKind::Sans);

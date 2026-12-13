@@ -186,7 +186,7 @@ pub(crate) fn tooltip(tree: &mut UiTree, root: UiNodeId, state: &EditorState, [w
     let w = (kit::measure(&text, 11.0, FontKind::Sans) + 16.0).min(width);
     let tip = tree.spawn("LocalePreviewTooltip::text", WidgetKind::Label { text, font_size: 11.0 }, UiStyle {
         absolute_pos: Some([rect.x.clamp(0.0, (width - w - 4.0).max(0.0)), (rect.y + rect.height + 5.0).min(height - 23.0)]),
-        popup: true, width: Some(w), height: Some(22.0), padding: 4.0, fill_color: pk::POPOVER,
+        popup: true, hit_test_transparent: true, width: Some(w), height: Some(22.0), padding: 4.0, fill_color: pk::POPOVER,
         text_color: pk::HI, border_width: 1.0, border_color: pk::INPUT_BORDER, corner_radius: 3.0, ..Default::default()
     });
     tree.add_child(root, tip);
