@@ -77,8 +77,19 @@ pub(super) fn telemetry(editor: &mut Editor, stable_id: u64, frame: u64) -> Resu
     crate::inspector_nav::build(&mut tree, &editor.app, &editor.state, root, entity);
     let card = labels(&tree, "NavAgentTelemetry");
     let status = agent.last_path_status.map_or_else(|| "—".into(), |status| format!("{status:?}"));
-    let expected = format!("State · {:?} Path · {status} Speed · {:.2} m/s Remaining · {:.2} m", agent.state, agent.current_speed, agent.remaining_distance);
-    require(card.starts_with(&expected), format!("F{frame} Inspector telemetry differs: {card}"))?;
+    let destination = agent.destination.map_or_else(|| "—".into(), |position| {
+        let [x, y, z] = position.to_array();
+        format!("({x:.2}, {y:.2}, {z:.2}) m")
+    });
+    let poly = agent.current_poly.map_or_else(|| "—".into(), |id| format!("#{id}"));
+    let segment_count = agent.waypoints.len().saturating_sub(1);
+    let segment = (agent.current_segment + 1).min(segment_count);
+    let expected = format!(
+        "State · {state:?} Path · {status} Destination · {destination} Speed · {speed:.2} m/s \
+         Remaining · {distance:.2} m Segment · {segment}/{segment_count} · Poly {poly}",
+        state = agent.state, speed = agent.current_speed, distance = agent.remaining_distance,
+    );
+    require(card == expected, format!("F{frame} Inspector telemetry differs for agent #{stable_id}\nExpected {expected}\nObserved {card}"))?;
     println!("NVU-11 F{frame} · {card}");
     Ok(card)
 }
