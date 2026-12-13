@@ -150,11 +150,6 @@ fn list_badge(world: &World, e: Entity, active: bool, narrow: bool) -> Option<Ba
     Some((if narrow { "VL" } else { "VList" }, if narrow { 20.0 } else { 38.0 }, [0x162C3D, 0x38BDF8, 0x79C0FF]))
 }
 
-pub(crate) fn badge_width(world: &World, e: Entity, template: bool, narrow: bool) -> f32 {
-    let list_width = if world.get::<UiVirtualList>(e).is_some() { if narrow { 34.0 } else { 52.0 } } else { 0.0 };
-    list_width + if template { if narrow { 28.0 } else { 48.0 } } else { 0.0 }
-}
-
 pub(crate) fn badge(tree: &mut UiTree, row: UiNodeId, id: &str, world: &World, e: Entity, active: bool, template: bool, narrow: bool) {
     let template = template.then_some((if narrow { "Tpl" } else { "RowTpl" }, if narrow { 24.0 } else { 44.0 }, [0x2B2144, 0xA371F7, 0xD2A8FF]));
     for (label, width, colors) in [list_badge(world, e, active, narrow), template].into_iter().flatten() {

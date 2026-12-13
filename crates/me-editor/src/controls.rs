@@ -269,8 +269,8 @@ impl EditorInputController {
                     ];
                 }
             }
-            ActiveDrag::LeftSplitV { start_y, start_val } => {
-                state.left_split_ratio = (start_val + (y - start_y) / 700.0).clamp(0.2, 0.8);
+            ActiveDrag::LeftSplitV { origin_y, available } => {
+                state.left_split_ratio = ((y - origin_y) / available).clamp(0.2, 0.8);
             }
             ActiveDrag::ScrubUv { kind, start_x } => material::scrub_uv(state, app, &kind, x - start_x),
             ActiveDrag::LocalizationParam(drag) => drag.update(app, x),

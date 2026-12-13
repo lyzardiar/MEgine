@@ -283,13 +283,20 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
     let owner = nearest_group(&app.world, entity);
     let group = app.world.get::<SortingGroup>(entity);
     let layer = group.map(|g| (g.sorting_layer.as_str(), g.order_in_layer)).or_else(|| draw_layer(&app.world, entity).map(|(layer, order, _)| (layer, order)));
-    let Some((layer, order)) = layer else { return false };
+    let overflow_id = format!("EntityRow_{}::more", entity.to_bits());
+    let overflow = tree.iter().find(|(_, n)| n.name == overflow_id).and_then(|(_, n)| n.accessible_label.clone());
+    let Some((layer, order)) = layer else {
+        let Some(text) = overflow else { return false };
+        bubble(tree, root, "Hierarchy::StatusTooltip", &text, [rect.x, rect.y + rect.height - 8.0], bounds, pk::DIM);
+        return true;
+    };
     let scope = if group.is_some_and(|g| !g.enabled) { "Disabled · Pass-through".into() }
         else if group.is_some_and(|g| g.sort_at_root) { "Root Escape".into() }
         else { owner.map_or_else(|| "Root".into(), |g| format!("In {}", name(&app.world, g))) };
     let rank = tree.iter().find_map(|(_, n)| (n.name == format!("EntityRow_{}::tie_rank", entity.to_bits())).then_some(&n.kind)).and_then(|kind| match kind {
         WidgetKind::Label { text, .. } => Some(format!(" · Hierarchy {text}")), _ => None,
     }).unwrap_or_default();
-    bubble(tree, root, "Hierarchy::GroupTooltip", &format!("{scope} · {layer}:{order}{rank}"), [rect.x, rect.y + rect.height - 8.0], bounds, pk::DIM);
+    let statuses = overflow.map_or_else(String::new, |text| format!(" · {text}"));
+    bubble(tree, root, "Hierarchy::GroupTooltip", &format!("{scope} · {layer}:{order}{rank}{statuses}"), [rect.x, rect.y + rect.height - 8.0], bounds, pk::DIM);
     true
 }

@@ -686,7 +686,16 @@ impl EditorInputController {
             return;
         }
         if name == "Splitter_LeftV" {
-            self.active_drag = Some(ActiveDrag::LeftSplitV { start_y: self.cursor_px[1], start_val: state.left_split_ratio });
+            if let Some(hit) = tree.hit_test(self.cursor_px[0], self.cursor_px[1])
+                && let Some(split) = std::iter::successors(Some(hit), |&id| tree.get(id)?.parent)
+                    .filter_map(|id| tree.get(id)).find(|n| n.name == "Splitter_LeftV")
+                && let Some(side) = split.parent.and_then(|id| tree.get(id)) {
+                let available = side.computed_rect.height - split.computed_rect.height;
+                if available > 0.0 {
+                    let origin_y = side.computed_rect.y + self.cursor_px[1] - split.computed_rect.y;
+                    self.active_drag = Some(ActiveDrag::LeftSplitV { origin_y, available });
+                }
+            }
             return;
         }
         // Floating Dock Window move & resize

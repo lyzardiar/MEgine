@@ -311,7 +311,7 @@ impl Form<'_> {
     }
 }
 
-pub(crate) use status::{badge, badge_width, hover_tip, templates};
+pub(crate) use status::{badge, hover_tip, templates};
 
 #[cfg(test)]
 mod tests;

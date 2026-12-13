@@ -20,6 +20,9 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, Widg
 use std::collections::HashMap;
 use std::path::Path;
 
+mod row_status;
+#[cfg(test)]
+mod sidebar_layout_tests;
 pub(crate) mod hierarchy_order;
 pub(crate) mod hierarchy_search;
 #[cfg(test)]
@@ -52,21 +55,19 @@ pub fn build_hierarchy_pane(tree: &mut UiTree, app: &mut App, state: &EditorStat
         return side;
     }
 
-    let avail = h;
-    let (hier_h, assets_h) = match (state.fold_hierarchy, state.fold_assets) {
-        (true, true) => (SECTION_HDR_H, SECTION_HDR_H),
-        (true, false) => (SECTION_HDR_H, (avail - SECTION_HDR_H - 3.0).max(SECTION_HDR_H)),
-        (false, true) => ((avail - SECTION_HDR_H - 3.0).max(SECTION_HDR_H), SECTION_HDR_H),
-        (false, false) => {
-            let hh = ((avail - 3.0) * state.left_split_ratio.clamp(0.2, 0.8)).round();
-            (hh, (avail - 3.0 - hh).max(SECTION_HDR_H))
-        }
-    };
+    let split = !state.fold_hierarchy && !state.fold_assets && h > 2.0 * SECTION_HDR_H + crate::workspace::SPLIT;
+    let available = (h - if split { crate::workspace::SPLIT } else { 0.0 }).max(0.0);
+    let header = SECTION_HDR_H.min(available / 2.0);
+    let hier_h = if state.fold_hierarchy { header } else if state.fold_assets { available - header }
+        else { (available * state.left_split_ratio.clamp(0.2, 0.8)).round().clamp(header, available - header) };
+    let assets_h = if state.fold_assets { header } else { available - hier_h };
 
     let hier = build_hierarchy_section(tree, app, state, w, hier_h, true);
     tree.add_child(side, hier);
-    let sp = h_splitter(tree, "Splitter_LeftV", pk::SIDE);
-    tree.add_child(side, sp);
+    if split {
+        let sp = h_splitter(tree, "Splitter_LeftV", pk::SIDE);
+        tree.add_child(side, sp);
+    }
     let assets = build_assets_section(tree, state, assets_h);
     tree.add_child(side, assets);
     side
@@ -76,7 +77,7 @@ fn section(tree: &mut UiTree, name: &str, h: f32) -> UiNodeId {
     tree.spawn(
         name,
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Column, height: Some(h.max(SECTION_HDR_H)), gap: 0.0, corner_radius: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default() },
+        UiStyle { direction: FlexDir::Column, height: Some(h.max(0.0)), gap: 0.0, corner_radius: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     )
 }
 
@@ -101,6 +102,7 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
     let open = !show_fold_hdr || !state.fold_hierarchy;
     if show_fold_hdr {
         let hdr = kit::section_header(tree, state, "Fold_Hierarchy", "HIERARCHY", open, &[]);
+        tree.get_mut(hdr).unwrap().style.height = Some(h.min(SECTION_HDR_H));
         tree.add_child(sec, hdr);
     }
     if !open {
@@ -375,21 +377,14 @@ fn build_entity_row(
     }
 
     // Tree indent + chevron
-    if depth > 0 {
-        let mut indent = depth as f32 * layout.step;
-        let list_width = crate::inspector_virtual_list::badge_width(&app.world, e, n.row_template, narrow);
-        if n.image_mask || list_width > 0.0 || has_drag_badge {
-            let badge_width = |name: &str| crate::inspector_canvas_controls::badge_width(name) + gap;
-            let group = n.group_badge.as_ref().map_or(0.0, |(name, _)| badge_width(name));
-            let controls: f32 = n.controls.iter().map(|(name, _)| badge_width(name)).sum();
-            let mask = if n.image_mask { if narrow { 26.0 } else { 80.0 } } else { 0.0 };
-            let row_budget = 112.0 - (4.0 - gap) * 7.0;
-            indent = indent.min((width - row_budget - group - controls - mask - list_width).max(0.0));
-        }
+    let indent_node = if depth > 0 {
+        let indent = (depth as f32 * layout.step).min((width - 100.0).max(0.0));
         let ind = kit::fixed(tree, format!("{id}::ind"), indent, ROW_H);
         if let Some(group) = group { group.draw_rails(tree, &id, ind, depth, layout, next_group); }
+        tree.get_mut(ind).unwrap().style.clip_children = indent < depth as f32 * layout.step;
         tree.add_child(r, ind);
-    }
+        Some(ind)
+    } else { None };
     if row.has_children {
         let open = !state.collapsed_nodes.contains(&bits);
         let chev = tree.spawn(
@@ -454,21 +449,23 @@ fn build_entity_row(
             tree.add_child(r, badge);
             return r;
         }
-        if let Some((name, colors)) = &n.group_badge { crate::inspector_canvas_controls::badge(tree, r, &id, name, *colors); }
-        crate::localization_ui::hierarchy_badge(tree, r, &id, &app.world, e, narrow);
-        for &(name, colors) in n.controls.iter().filter(|(name, _)| *name == "Mask") { crate::inspector_canvas_controls::badge(tree, r, &id, name, colors); }
-        if n.image_mask { crate::inspector_2d::inspector_ui_mask::hierarchy_badge(tree, r, &id, state, app, e, narrow); }
-        for &(name, colors) in n.controls.iter().filter(|(name, _)| *name != "Mask") { crate::inspector_canvas_controls::badge(tree, r, &id, name, colors); }
-        if n.font_issue { crate::inspector_canvas_controls::badge(tree, r, &id, "!Font", [0x3E1B20, 0xF04D58, 0xFF9EA5]); }
-        if n.camera_follow_badge { crate::inspector_camera_follow_2d::badge(tree, r); }
+        let badges = row_status::strip(tree, &id, gap);
+        if let Some((name, colors)) = &n.group_badge { crate::inspector_canvas_controls::badge(tree, badges, &id, name, *colors); }
+        crate::localization_ui::hierarchy_badge(tree, badges, &id, &app.world, e, narrow);
+        for &(name, colors) in n.controls.iter().filter(|(name, _)| *name == "Mask") { crate::inspector_canvas_controls::badge(tree, badges, &id, name, colors); }
+        if n.image_mask { crate::inspector_2d::inspector_ui_mask::hierarchy_badge(tree, badges, &id, state, app, e, narrow); }
+        for &(name, colors) in n.controls.iter().filter(|(name, _)| *name != "Mask") { crate::inspector_canvas_controls::badge(tree, badges, &id, name, colors); }
+        if n.font_issue { crate::inspector_canvas_controls::badge(tree, badges, &id, "!Font", [0x3E1B20, 0xF04D58, 0xFF9EA5]); }
+        if n.camera_follow_badge { crate::inspector_camera_follow_2d::badge(tree, badges); }
         let group_badge = group.is_some_and(GroupRow::has_badge);
-        if !group_badge || layout.width >= 260.0 { crate::lighting_2d_panel::draw_hierarchy_badges(tree, r, &id, &n.lighting_badges); }
-        crate::inspector_virtual_list::badge(tree, r, &id, &app.world, e, n.active, n.row_template, narrow);
+        if !group_badge || layout.width >= 260.0 { crate::lighting_2d_panel::draw_hierarchy_badges(tree, badges, &id, &n.lighting_badges); }
+        crate::inspector_virtual_list::badge(tree, badges, &id, &app.world, e, n.active, n.row_template, narrow);
         if !group_badge && n.lighting_badges.iter().all(Option::is_none) && let Some((badge, color)) = &n.badge {
             let badge = kit::text(tree, format!("{id}::badge"), badge, 10.5, *color, FontKind::Mono, None);
-            tree.add_child(r, badge);
+            tree.add_child(badges, badge);
         }
-        if let Some(group) = group { group.draw_badge(tree, r, &id, state, n.active, hidden, layout, depth); }
+        if let Some(group) = group { group.draw_badge(tree, badges, &id, state, n.active, hidden, layout, depth); }
+        row_status::fit(tree, r, badges, indent_node, width, &id);
     }
     r
 }
@@ -525,6 +522,7 @@ fn build_assets_section(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNod
     let sec = section(tree, "AssetsSection", h);
     let open = !state.fold_assets;
     let hdr = kit::section_header(tree, state, "Fold_Assets", "ASSETS", open, &[("AssetRefreshBtn", ic::REFRESH_CW)]);
+    tree.get_mut(hdr).unwrap().style.height = Some(h.min(SECTION_HDR_H));
     tree.add_child(sec, hdr);
     if !open {
         return sec;
@@ -555,7 +553,7 @@ fn build_assets_section(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNod
     let body_h = (h - SECTION_HDR_H - TOOLBAR_H).max(0.0);
     let body = kit::grow_col(tree, "AssetsBody", pk::CLEAR);
     let visible = (body_h / ROW_H).ceil() as usize + 1;
-    let max_start = flat.len().saturating_sub((body_h / ROW_H).floor() as usize);
+    let max_start = flat.len().saturating_sub(((body_h / ROW_H).floor() as usize).max(1));
     set_scroll_max(state, 1, max_start as f32 * ROW_H);
     let start = ((state.assets_scroll / ROW_H).floor() as usize).min(max_start);
     let focused_panel = state.focus_panel == FocusPanel::Assets;
