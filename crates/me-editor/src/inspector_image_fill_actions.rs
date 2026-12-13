@@ -1,6 +1,8 @@
 //! Typed UiImage Inspector actions and one-transaction Fill Amount drag.
 
 use crate::canvas_ops::edit_components;
+use crate::timeline_2d_actions as timeline;
+use me_anim::anim2d::{AnimationClip2D, TrackProperty2D, TrackValue2D};
 use crate::menu_engine::{MenuEntry, item};
 use crate::state::{EditorState, FocusPanel, OpenMenu};
 use me_app::App;
@@ -111,8 +113,22 @@ fn write(state: &mut EditorState, app: &mut App, entity: Entity, image: UiImage)
     else { edit_components(state, app, entity, EDIT_LABEL, [Edit::Image(Some(image))]); }
 }
 
+fn edit_amount(state: &EditorState, app: &App, entity: Entity) -> Option<f32> {
+    let image = filled(state, app, entity)?;
+    if timeline::recording_slot(state, &app.world, entity).is_some() {
+        return Some(timeline::image_fill_amount(state, app, entity).unwrap_or(image.fill.amount));
+    }
+    Some(image.fill.amount)
+}
+
 fn set_amount(state: &mut EditorState, app: &mut App, entity: Entity, amount: f32) {
     if let Some(mut image) = filled(state, app, entity).cloned() {
+        if timeline::recording_slot(state, &app.world, entity).is_some() {
+            if edit_amount(state, app, entity) != Some(amount) {
+                timeline::auto_record(state, &app.world, entity, [(TrackProperty2D::ImageFillAmount, TrackValue2D::ImageFillAmount(amount))]);
+            }
+            return;
+        }
         image.fill.amount = amount;
         write(state, app, entity, image);
     }
@@ -133,11 +149,33 @@ struct FillDrag {
     before: UiImage,
     rect: UiRect,
     playing: bool,
+    recording: Option<RecordingDrag>,
+}
+
+struct RecordingDrag {
+    owner: Entity,
+    guid: me_base::AssetGuid,
+    slot: u32,
+    tick: u32,
+    clip: AnimationClip2D,
+}
+
+fn recording_address(state: &EditorState, app: &App, entity: Entity) -> Option<(Entity, me_base::AssetGuid, u32, u32)> {
+    let (preview, slot) = timeline::recording_slot(state, &app.world, entity)?;
+    Some((preview.owner, preview.guid, slot, preview.tick))
+}
+
+pub(crate) fn recording_clip<'a>(state: &'a EditorState, app: &App) -> Option<std::cell::Ref<'a, AnimationClip2D>> {
+    std::cell::Ref::filter_map(state.canvas_controls.image_fill.drag.borrow(), |drag| {
+        let drag = drag.as_ref()?;
+        drag.current(state, app).then_some(&drag.recording.as_ref()?.clip)
+    }).ok()
 }
 
 impl FillDrag {
     fn current(&self, state: &EditorState, app: &App) -> bool {
         state.selected == self.selected && state.inspected_entity() == Some(self.entity) && state.is_playing == self.playing
+            && recording_address(state, app, self.entity) == self.recording.as_ref().map(|r| (r.owner, r.guid, r.slot, r.tick))
             && !crate::inspector_2d_actions::object_locked(state, &app.world, self.entity)
     }
 
@@ -148,7 +186,7 @@ impl FillDrag {
 
     fn restore(&self, app: &mut App) -> bool {
         let Some(mut live) = app.world.get_mut::<UiImage>(self.entity) else { return false; };
-        if *live != self.before { *live = self.before.clone(); }
+        if self.recording.is_none() && *live != self.before { *live = self.before.clone(); }
         true
     }
 }
@@ -158,15 +196,22 @@ pub(crate) fn begin_drag(state: &EditorState, app: &App, rect: UiRect) -> bool {
     let Some(before) = filled(state, app, entity).cloned() else { return false; };
     let mut slot = state.canvas_controls.image_fill.drag.borrow_mut();
     if slot.is_some() || !rect.x.is_finite() || !rect.width.is_finite() || rect.width <= 12.0 { return false; }
-    *slot = Some(FillDrag { entity, selected: state.selected, before, rect, playing: state.is_playing });
+    let recording = recording_address(state, app, entity).and_then(|(owner, guid, slot, tick)| {
+        Some(RecordingDrag { owner, guid, slot, tick, clip: state.anim2d.documents.get(&guid)?.value.clone() })
+    });
+    *slot = Some(FillDrag { entity, selected: state.selected, before, rect, playing: state.is_playing, recording });
     true
 }
 
 pub(crate) fn update_drag(state: &EditorState, app: &mut App, x: f32, shift: bool) {
     cancel_if_stale(state, app);
-    let slot = state.canvas_controls.image_fill.drag.borrow();
-    let Some(drag) = slot.as_ref().filter(|_| x.is_finite()) else { return; };
+    let mut slot = state.canvas_controls.image_fill.drag.borrow_mut();
+    let Some(drag) = slot.as_mut().filter(|_| x.is_finite()) else { return; };
     let amount = drag.amount(x, shift);
+    if let Some(recording) = &mut drag.recording {
+        timeline::record_value(&mut recording.clip, recording.slot, recording.tick, TrackProperty2D::ImageFillAmount, TrackValue2D::ImageFillAmount(amount));
+        return;
+    }
     if let Some(mut image) = app.world.get_mut::<UiImage>(drag.entity) && image.fill.amount.to_bits() != amount.to_bits() { image.fill.amount = amount; }
 }
 
@@ -175,6 +220,10 @@ pub(crate) fn finish_drag(state: &mut EditorState, app: &mut App, x: f32, shift:
     if drag.restore(app) && commit && x.is_finite() && drag.current(state, app) {
         set_amount(state, app, drag.entity, drag.amount(x, shift));
     }
+}
+
+pub(crate) fn recording_drag_active(state: &EditorState) -> bool {
+    state.canvas_controls.image_fill.drag.borrow().as_ref().is_some_and(|drag| drag.recording.is_some())
 }
 
 pub(crate) fn drag_active(state: &EditorState) -> bool { state.canvas_controls.image_fill.drag.borrow().is_some() }

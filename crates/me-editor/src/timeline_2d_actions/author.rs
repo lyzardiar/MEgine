@@ -63,24 +63,33 @@ pub(super) fn add_missing_component(state: &mut EditorState, app: &mut App, inde
     } else { crate::inspector_2d_actions::add_component(state, app, target, kind); }
 }
 
+pub(crate) fn recording_slot(state: &EditorState, world: &World, entity: Entity) -> Option<(PreviewSession2D, u32)> {
+    if state.is_playing || !state.anim2d.auto_key { return None; }
+    let preview = state.anim2d.preview?;
+    let player = world.get::<AnimationPlayer2D>(preview.owner)?;
+    let slot = if entity == preview.owner { 0 } else {
+        *player.bindings().iter().find(|(_, target)| target.target(world) == Some(entity))?.0
+    };
+    Some((preview, slot))
+}
+
+pub(crate) fn record_value(clip: &mut AnimationClip2D, slot: u32, tick: u32, property: TrackProperty2D, value: TrackValue2D) {
+    let index = clip.tracks.iter().position(|track| track.slot == slot && track.kind.property() == property).unwrap_or_else(|| {
+        clip.tracks.push(Track2D { slot, kind: property.empty_kind() });
+        clip.tracks.len() - 1
+    });
+    clip.tracks[index].kind.upsert_key(tick.min(clip.duration_ticks), value);
+}
+
 pub(crate) fn auto_record(state: &mut EditorState, world: &World, entity: Entity, values: impl IntoIterator<Item = (TrackProperty2D, TrackValue2D)>) -> bool {
-    if state.is_playing || !state.anim2d.auto_key { return false; }
-    let Some(preview) = state.anim2d.preview else { return false };
-    let Some(player) = world.get::<AnimationPlayer2D>(preview.owner) else { return false };
-    let slot = if entity == preview.owner { Some(0) } else { player.bindings().iter().find(|(_, target)| target.target(world) == Some(entity)).map(|(slot, _)| *slot) };
-    let Some(slot) = slot else { return false };
+    let Some((preview, slot)) = recording_slot(state, world, entity) else { return false };
     let values: Vec<_> = values.into_iter().filter(|(kind, _)| *kind != TrackProperty2D::AnchoredPosition
         || (world.get::<me_scene::UiCanvas>(entity).is_none() && crate::canvas_ops::canvas_ancestor(world, entity).is_some())).collect();
     if values.is_empty() { return false; }
     let Some(doc) = state.anim2d.documents.get_mut(&preview.guid) else { return false };
     let edit = |clip: &mut AnimationClip2D| {
         for (property, value) in values {
-            let index = clip.tracks.iter().position(|track| track.slot == slot && track.kind.property() == property).unwrap_or_else(|| {
-                let i = clip.tracks.len();
-                clip.tracks.push(Track2D { slot, kind: property.empty_kind() });
-                i
-            });
-            clip.tracks[index].kind.upsert_key(preview.tick.min(clip.duration_ticks), value);
+            record_value(clip, slot, preview.tick, property, value);
         }
     };
     if state.anim2d.key_edit_drag.as_ref().is_some_and(|(guid, _)| *guid == preview.guid) { edit(&mut doc.value); }

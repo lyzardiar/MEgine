@@ -23,7 +23,7 @@ pub(crate) fn begin_draft(state: &mut EditorState, app: &App, entity: Entity) {
 
 pub(super) fn begin_field(state: &mut EditorState, app: &App, entity: Entity, field: &str) {
     if active_field(state) == Some(field) { return; }
-    let value = if field == alpha::FIELD { alpha::edit_value(state, app, entity) } else { filled(state, app, entity).map(|image| image.fill.amount) };
+    let value = if field == alpha::FIELD { alpha::edit_value(state, app, entity) } else { edit_amount(state, app, entity) };
     let Some(value) = value else { return; };
     state.focus_panel = FocusPanel::Inspector;
     state.focused_input = FocusedInput::InspectorCanvas;
@@ -143,10 +143,10 @@ pub(crate) fn key(code: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut
     if id == SLIDER {
         if drag_active(state) && matches!(code, KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Home | KeyCode::End) { return true; }
         let step = if shift { 0.10 } else { 0.01 };
-        let Some(image) = filled(state, app, entity) else { return false; };
+        let Some(current) = edit_amount(state, app, entity) else { return false; };
         let amount = match code {
-            KeyCode::ArrowLeft => image.fill.amount - step,
-            KeyCode::ArrowRight => image.fill.amount + step,
+            KeyCode::ArrowLeft => current - step,
+            KeyCode::ArrowRight => current + step,
             KeyCode::Home => 0.0,
             KeyCode::End => 1.0,
             KeyCode::Delete | KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => return true,

@@ -7,11 +7,13 @@ mod preview;
 #[cfg(test)]
 mod save_clip_tests;
 #[cfg(test)]
+mod recording_replay_tests;
+#[cfg(test)]
 #[path = "timeline_2d_actions/menu_replay_tests.rs"]
 mod menu_replay_tests;
 
 pub(crate) use author::{author_value, component, display, auto_record, record_color, driven, recorded_color, key_color, set_key_color, begin_color_drag, finish_color_drag};
-pub(crate) use author::linear;
+pub(crate) use author::{linear, recording_slot, record_value};
 use author::add_missing_component;
 pub(crate) use commands::{command, key, commit_field, drop_entity, drop_motion, pick_entries, begin_pointer, move_pointer, finish_pointer, PointerDrag, source_path};
 pub(crate) use commands::{open_picker, focus_field, paginate_by};
@@ -266,6 +268,7 @@ impl Timeline2D {
 
     pub fn exit_preview(&mut self) {
         self.preview = None;
+        self.dragged_tick = None;
         self.preview_event_tick = None;
         self.preview_event_until = None;
         self.auto_key = false;
@@ -330,9 +333,13 @@ pub(crate) fn edit_player(state: &mut EditorState, app: &mut App, owner: Entity,
 }
 
 pub(crate) fn open_clip(state: &mut EditorState, app: &mut App, path: &Path) {
+    let owner = state.selected;
+    open_clip_for(state, app, path, owner);
+}
+
+fn open_clip_for(state: &mut EditorState, app: &mut App, path: &Path, owner: Option<Entity>) {
     let Some(reference) = clip_reference(state, path) else { state.log("WARN", "Animation 2D Clip requires its asset sidecar"); return };
     if let Err(error) = load_clip(state, &reference) { state.log("WARN", format!("Animation 2D: {error}")); return; }
-    let owner = state.selected;
     if let Some(owner) = owner {
         if !edit_player(state, app, owner, "Attach Animation 2D Clip", |player| player.driver = AnimationDriver2D::Timeline(reference.clone())) { return; }
         state.selected_asset = None;
@@ -356,7 +363,10 @@ fn create_clip(state: &mut EditorState, app: &mut App, attach: bool) -> Result<(
     let clip = AnimationClip2D::default().to_ron().map_err(|e| e.to_string())?;
     crate::asset_db::creation::create(state, &path, clip.as_bytes(), ImporterKind::Animation2DClip).map_err(|error| error.to_string())?;
     state.refresh_assets();
-    if attach { open_clip(state, app, &path); }
+    if attach {
+        let owner = state.inspected_entity();
+        open_clip_for(state, app, &path, owner);
+    }
     else {
         state.selected_asset = Some(path);
         state.focus_panel = FocusPanel::Project;

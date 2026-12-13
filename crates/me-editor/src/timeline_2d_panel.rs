@@ -47,7 +47,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
         button(tree, state, top, "Btn_Tl2dAutoKey", record, if state.anim2d.auto_key { pk::ERR } else { pk::TEXT });
         if narrow { toolbar_actions(tree, state, top, true); }
     } else {
-        text(tree, top, "Tl2dTransport::readonly", if state.is_playing { "Play Mode" } else { "Read Only" }, pk::MUTED, None);
+        text(tree, top, "Tl2dTransport::readonly", if state.is_playing && state.anim2d.dirty() { "Play Mode · Saved Clip" } else if state.is_playing { "Play Mode" } else { "Read Only" }, pk::MUTED, None);
     }
     if !narrow && dual { button(tree, state, top, "Btn_Tl2dLegacy", if tight { "3D" } else { "Legacy 3D" }, pk::MUTED); }
     let meta = if narrow {
@@ -73,6 +73,13 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h
         toolbar_actions(tree, state, top, tight);
     }
     y += 27.0;
+    if let Some(preview) = state.anim2d.preview.filter(|preview| state.selected != Some(preview.owner)) {
+        let context = row(tree, root, "Tl2dPreviewOwner", y, w);
+        let owner = tl::entity_name(&app.world, preview.owner);
+        let selected = state.selected.map_or("None", |entity| tl::entity_name(&app.world, entity));
+        text(tree, context, "Tl2dPreviewOwner::names", &format!("Preview: {owner}   ·   Selected: {selected}"), CYAN, None);
+        y += 27.0;
+    }
     if let Some(duration) = state.anim2d.pending_duration {
         let warn = row(tree, root, "Tl2dDurationConfirm", y, w);
         let keys = clip.tracks.iter().flat_map(|track| track.kind.key_ticks()).filter(|&tick| tick > duration).count();
