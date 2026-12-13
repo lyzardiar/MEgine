@@ -220,7 +220,7 @@ pub fn trigger_project_primary(state: &mut State, index: usize, prefer_player: b
     let Some((_, row)) = state.visible_rows().nth(index) else { return; };
     let path = row.entry.root.clone();
     if state.active.contains(&path) || state.cache.is_running(&path) { return; }
-    let (status, _) = projects_view::status(state, row);
+    let (status, _) = projects_view::action_status(state, row);
     let has_choices = projects_view::has_engine_choices(state, row);
     state.select(path);
     match status.as_str() {

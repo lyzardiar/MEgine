@@ -56,18 +56,8 @@ pub struct Snapshot {
     pub warnings: Vec<String>,
 }
 
-pub struct ProjectRow {
-    pub entry: Entry,
-    pub project: Result<Project>,
-}
-
-impl ProjectRow {
-    fn read(mut entry: Entry) -> Self {
-        let project = Project::open(&entry.root);
-        if let Ok(project) = &project { entry.refresh(project); }
-        Self { entry, project }
-    }
-}
+mod project_row;
+pub use project_row::ProjectRow;
 
 impl Snapshot {
     fn load(store: &Store) -> Result<Self> {
@@ -393,11 +383,12 @@ impl State {
                 self.update_project_rows(|state| {
                     catalog.sorted();
                     let mut cached: HashMap<_, _> = std::mem::take(&mut state.snapshot.recent)
-                        .into_iter().map(|row| (row.entry.root, row.project)).collect();
+                        .into_iter().map(|row| (row.entry.root.clone(), row)).collect();
                     state.snapshot.recent = catalog.entries.iter().cloned().map(|mut entry| {
-                        if let Some(project) = cached.remove(&entry.root) {
-                            if let Ok(project) = &project { entry.refresh(project); }
-                            ProjectRow { entry, project }
+                        if let Some(mut row) = cached.remove(&entry.root) {
+                            if let Ok(project) = &row.project { entry.refresh(project); }
+                            row.entry = entry;
+                            row
                         } else {
                             ProjectRow::read(entry)
                         }

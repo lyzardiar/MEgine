@@ -111,8 +111,8 @@ mod input_tests {
             let missing = Entry { root: self.0.join("Moved"), name: "Moved".into(), ..entry.clone() };
             state.snapshot.catalog.entries = vec![entry.clone(), missing.clone()];
             state.snapshot.recent = vec![
-                ProjectRow { entry: entry.clone(), project: Ok(project) },
-                ProjectRow { entry: missing, project: Err(ProjectError::new("ProjectMissing", "moved")) },
+                ProjectRow::new(entry.clone(), Ok(project)),
+                ProjectRow::new(missing, Err(ProjectError::new("ProjectMissing", "moved"))),
             ];
             state.projects_loading = false;
             state.select(entry.root);
@@ -475,6 +475,9 @@ mod input_tests {
         let root = state.snapshot.recent[0].entry.root.clone();
         let scene = root.join("Main.mscene.ron");
         fs::remove_file(&scene).unwrap();
+        let row = &state.snapshot.recent[0];
+        assert!(matches!(row.scene(&state, false), Ok(std::borrow::Cow::Borrowed(_))));
+        assert_eq!(row.scene(&state, true).unwrap_err().code, "StartupSceneMissing");
         enter(&mut state, "ProjRow_0", ModifiersState::SHIFT);
         assert!(matches!(state.modal.take(), Some(Modal::Path { kind: Prompt::Scene, .. })));
         fs::write(&scene, "fixture").unwrap();

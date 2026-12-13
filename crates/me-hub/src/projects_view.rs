@@ -223,14 +223,21 @@ fn opened(time: Option<u64>) -> String {
 }
 
 pub fn status(state: &State, row: &ProjectRow) -> (String, Color) {
+    project_status(state, row, false)
+}
+
+pub fn action_status(state: &State, row: &ProjectRow) -> (String, Color) {
+    project_status(state, row, true)
+}
+
+fn project_status(state: &State, row: &ProjectRow, live: bool) -> (String, Color) {
     if state.cache.is_running(&row.entry.root) { return ("Maintaining…".into(), AMBER); }
     if state.active.contains(&row.entry.root) { return ("Opening…".into(), AMBER); }
     let project = match &row.project {
         Ok(project) => project,
         Err(err) => return (err.code.clone(), if err.code.starts_with("Project") { AMBER } else { RED }),
     };
-    let override_path = state.override_path().filter(|_| state.selected.as_ref() == Some(&row.entry.root));
-    if let Err(err) = project.scene(override_path, Role::Editor, false) { return (err.code, RED); }
+    if let Err(err) = row.scene(state, live) { return (err.code, RED); }
     let installs = state.snapshot.engines(Role::Editor);
     let mut matching = installs.iter().filter(|install| install.matches(project)).peekable();
     if let Some(first) = matching.next() {
@@ -282,7 +289,7 @@ fn details(ui: &mut Ui<'_>, pane: UiNodeId, width: f32) {
     }
     if let Some(project) = project {
         engine_and_scene(ui, content, row, project);
-        if let Some(warning) = project.script_warning() {
+        if let Some(warning) = &row.script_warning {
             ui.label(content, "HubScriptMissing", &clean_error_text(&warning.to_string()), AMBER, 11.0, 21.0);
         }
     }
@@ -313,7 +320,7 @@ fn engine_and_scene(ui: &mut Ui<'_>, pane: UiNodeId, row: &ProjectRow, project: 
         }
     }
     ui.label(pane, "HubDetails::scene", "Startup Scene", MUTED, 11.0, 18.0);
-    let scene = project.scene(ui.state.override_path(), Role::Editor, false);
+    let scene = row.scene(ui.state, false);
     let label = scene.as_ref().map_or_else(|_| ui.state.override_path().map_or_else(|| project.manifest.startup_scene.clone(), display_path), |scene| display_path(&scene.relative));
     ui.button(pane, "HubSceneOverridePickBtn", &format!("{label} ▾"), (None, 27.0), CARD, true);
     if ui.state.override_path().is_some() { ui.label(pane, "HubDetails::scene_override", "One-shot override for next launch", CYAN, 11.0, 19.0); }
