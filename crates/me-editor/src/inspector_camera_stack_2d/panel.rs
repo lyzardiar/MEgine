@@ -47,6 +47,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let world = &app.world;
     let stack = world.get::<CameraStack2D>(base);
     if stack.is_none() && world.get::<Camera3D>(base).is_none() { return; }
+    *state.camera_stack.layout_stack.borrow_mut() = Some((base, stack.cloned()));
     let width = (outer_width - 16.0).max(1.0);
     let section = tree.spawn("CameraStack2D_Section", WidgetKind::Panel, UiStyle {
         direction: FlexDir::Column, width: Some(outer_width), padding: 8.0, gap: 4.0, flex_shrink: 0.0, corner_radius: 0.0,
@@ -211,7 +212,8 @@ pub(crate) fn reveal(tree: &mut UiTree, state: &EditorState) -> bool {
 
 pub(crate) fn decorate(tree: &mut UiTree, root: UiNodeId, app: &App, state: &EditorState, size: [f32; 2]) -> bool {
     if let Some(drag) = state.camera_stack.drag.borrow().as_ref().filter(|drag| drag.moved) {
-        let Some((_, list, y)) = insertion(tree, drag) else { return false; };
+        if !edit_allowed(state, drag.base) || app.world.get::<CameraStack2D>(drag.base) != Some(&drag.before) { return false; }
+        let Some((_, list, y)) = drop_target(tree, drag) else { return false; };
         let Some(body) = find_rect(tree, "InspectorBody") else { return false; };
         let line = tree.spawn("CameraStack2D_InsertLine", WidgetKind::Panel, UiStyle {
             absolute_pos: Some([list.x, y.clamp(body.y, (body.y + body.height - 2.0).max(body.y))]), width: Some(list.width), height: Some(2.0),

@@ -8,6 +8,8 @@ use me_scene::{CanvasComponentEdit as Edit, TransactionBatch};
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod pixel_tests;
 
 pub(crate) fn editable(state: &EditorState, app: &App, owner: Entity) -> bool {
     !state.locked_entities.contains(&owner.to_bits()) && state.script_debug.paused.is_none()

@@ -4,6 +4,8 @@ mod panel;
 mod popup;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod row_tests;
 
 pub(crate) use panel::{build, decorate, reveal};
 pub(crate) use panel::shift_scroll as shift_inspector_scroll;
@@ -39,6 +41,7 @@ const REMOVE: &str = "CameraStack2D_Remove_";
 pub(crate) struct State {
     focus: Option<String>,
     order: RefCell<Vec<String>>,
+    layout_stack: RefCell<Option<(Entity, Option<CameraStack2D>)>>,
     reveal: Cell<Option<String>>,
     drag: RefCell<Option<Drag>>,
     swallow_release: bool,
@@ -219,7 +222,16 @@ fn command(id: &str, state: &mut EditorState, app: &mut App) {
     }
 }
 
-pub(crate) fn clear_layout(state: &EditorState) { state.camera_stack.order.borrow_mut().clear(); }
+pub(crate) fn clear_layout(state: &EditorState) {
+    state.camera_stack.order.borrow_mut().clear();
+    state.camera_stack.layout_stack.borrow_mut().take();
+}
+
+fn layout_current(state: &EditorState, app: &App) -> bool {
+    state.camera_stack.layout_stack.borrow().as_ref().is_some_and(|(base, stack)| {
+        state.inspected_entity() == Some(*base) && app.world.get::<CameraStack2D>(*base) == stack.as_ref()
+    })
+}
 
 pub(crate) fn dismiss_popup(state: &mut EditorState) {
     if let Some(popup) = state.camera_stack.popup.take() { state.camera_stack.focus = Some(popup.anchor); }
@@ -242,27 +254,32 @@ pub(crate) fn motion(state: &EditorState, point: [f32; 2]) -> bool {
     true
 }
 
-fn insertion(tree: &UiTree, drag: &Drag) -> Option<(usize, me_ui::UiRect, f32)> {
+fn drop_target(tree: &UiTree, drag: &Drag) -> Option<(usize, me_ui::UiRect, f32)> {
     let body = find_rect(tree, "InspectorBody")?;
     let list = find_rect(tree, ROWS)?;
     let [x, y] = drag.cursor;
     if !body.contains(x, y) || !list.contains(x, y) { return None; }
     for row in 0..drag.before.overlays.len() {
         let rect = find_rect(tree, &format!("{ROW}{row}"))?;
-        if y < rect.y + rect.height * 0.5 { return Some((row, list, rect.y)); }
+        if y < rect.y + rect.height * 0.5 {
+            let to = row - usize::from(row > drag.from);
+            return (to != drag.from).then_some((to, list, rect.y));
+        }
     }
-    Some((drag.before.overlays.len(), list, list.y + list.height))
+    let to = drag.before.overlays.len() - 1;
+    (to != drag.from).then_some((to, list, list.y + list.height))
 }
 
 pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event: ElementState, state: &mut EditorState, app: &mut App) -> bool {
     if state.camera_stack.drag.get_mut().is_some() {
+        if button == MouseButton::Right && event.is_pressed() { cancel(state); }
         if button == MouseButton::Left && !event.is_pressed() {
             motion(state, point);
             let drag = state.camera_stack.drag.get_mut().take().unwrap();
             if drag.moved && edit_allowed(state, drag.base) && app.world.get::<CameraStack2D>(drag.base) == Some(&drag.before)
-                && let Some((slot, _, _)) = insertion(tree, &drag)
+                && let Some((to, _, _)) = drop_target(tree, &drag)
             {
-                reorder(state, app, drag.base, drag.before, drag.from, slot - usize::from(slot > drag.from), REF);
+                reorder(state, app, drag.base, drag.before, drag.from, to, REF);
             }
         }
         return true;
@@ -280,9 +297,9 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
         state.camera_stack.focus = None;
         return false;
     }
+    if !state.camera_stack.order.borrow().contains(&id) || !layout_current(state, app) { return true; }
     crate::keyboard::finish_text_focus(state, app);
-    let enabled = state.camera_stack.order.borrow().contains(&id);
-    if enabled {
+    if layout_current(state, app) {
         focus(state, id.clone(), false);
         if let Some(from) = index(&id, DRAG) {
             if let Some(base) = state.inspected_entity().filter(|&base| edit_allowed(state, base))
@@ -312,7 +329,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: Option<KeyCode>,
     let action = current.as_deref().or_else(|| (state.sprite_ui.target.as_deref() == Some(ADD)).then_some(ADD));
     if matches!(code, Some(KeyCode::Space | KeyCode::Enter)) && let Some(id) = action {
         if !state.camera_stack.order.borrow().iter().any(|entry| entry == id) { return false; }
-        if !repeat {
+        if !repeat && layout_current(state, app) {
             if id == ADD { state.sprite_ui.target = None; }
             command(id, state, app);
         }

@@ -225,7 +225,16 @@ pub(crate) fn key(code: KeyCode, shift: bool, state: &mut EditorState, app: &mut
             };
             order[index].clone()
         };
-        if !popup { crate::keyboard::finish_text_focus(state, app); }
+        if !popup {
+            if state.focused_input == FocusedInput::InspectorCanvas
+                && state.numeric_field.as_deref().is_some_and(|field| crate::inspector_2d_actions::PIXEL_CAMERA_FIELDS.contains(&field))
+            {
+                crate::inspector_2d_actions::commit_field(state, app);
+                if state.focused_input == FocusedInput::InspectorCanvas { return true; }
+            } else {
+                crate::keyboard::finish_text_focus(state, app);
+            }
+        }
         if let Some((area, offset, _)) = stop.reveal { set_scroll(state, area, offset); }
         state.sprite_ui.target = Some(stop.name.clone());
         if stop.name.starts_with("CanvasEdit_") {
