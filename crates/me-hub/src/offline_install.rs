@@ -4,7 +4,7 @@ use crate::{catalog::{Catalog, Store}, engine_package as pkg, install::{self, In
 use me_project::{ENGINE_FILE, EngineManifest, ProjectError, Result, Role, atomic_ron_in, directory_file_id, same_absolute_path, unique_id};
 use me_project::cache_paths::to_display_path;
 use serde::{Deserialize, Serialize};
-use std::{fs, path::{Path, PathBuf}, sync::atomic::{AtomicBool, Ordering}};
+use std::{fs, path::{Path, PathBuf}, sync::atomic::{AtomicBool, Ordering}, time::Duration};
 
 mod journal;
 mod paths;
@@ -212,11 +212,11 @@ impl<F: FnMut(Event)> Transaction<'_, F> {
         if root_identity(stage)? != self.log.identity { return Err(ProjectError::at("EngineIdentityMismatch", stage, "package and installed manifest identities differ")); }
         package.verify_roles(stage, self.cancel)?;
         check_cancel(self.cancel)?;
-        self.require_payload(stage)?;
+        self.require_payload(stage, self.cancel)?;
         self.log.transition(self.layout, Phase::Verified)?;
         self.event(Some(Checkpoint::Verified));
         check_cancel(self.cancel)?;
-        self.require_payload(stage)?;
+        self.require_payload(stage, self.cancel)?;
 
         let bundled = install::bundled_root();
         for _ in 0..3 {
@@ -225,7 +225,7 @@ impl<F: FnMut(Event)> Transaction<'_, F> {
             let state_lock = self.store.lock();
             check_cancel(self.cancel)?;
             let state_lock = state_lock?;
-            let state = load_catalog(self.store)?;
+            let mut state = load_catalog(self.store)?;
             if matching_root(&state, target, &self.log.identity, bundled.as_deref())? != existing { continue; }
             check_cancel(self.cancel)?;
             if let Some(path) = existing {
@@ -239,9 +239,27 @@ impl<F: FnMut(Event)> Transaction<'_, F> {
             self.log.transition(self.layout, Phase::Publishing)?;
             check_cancel(self.cancel)?;
             self.event(None);
-            publish_directory(stage, target, id)?;
+            let mut waited = false;
+            let state_lock = publish_directory(stage, target, id, state_lock, Duration::from_secs(10), || {
+                waited = true;
+                let lock = self.store.lock()?;
+                state = load_catalog(self.store)?;
+                if matching_root(&state, target, &self.log.identity, bundled.as_deref())?.is_some() {
+                    return Err(conflict(target, "installation identity was registered while waiting to publish"));
+                }
+                let present = state_exists(self.store)?;
+                if self.log.state_was_present && !present {
+                    return Err(recovery_error(&self.store.path(), "catalogue disappeared during publication"));
+                }
+                if present && !self.log.state_was_present {
+                    self.log.state_was_present = true;
+                    self.log.write(self.layout, true)?;
+                }
+                Ok(lock)
+            })?;
             self.event(Some(Checkpoint::Renamed));
             if optional_id(target)? != self.log.directory { return Err(recovery_error(target, "publication directory identity changed")); }
+            if waited { self.require_payload(target, &AtomicBool::new(false))?; }
             let mut current = load_catalog(self.store)?;
             if current.engines != state.engines || self.log.state_was_present && !state_exists(self.store)? {
                 return Err(recovery_error(&self.store.path(), "catalogue changed during publication"));
@@ -255,10 +273,10 @@ impl<F: FnMut(Event)> Transaction<'_, F> {
         Err(conflict(target, "installations changed repeatedly during verification; retry"))
     }
 
-    fn require_payload(&self, path: &Path) -> Result<()> {
+    fn require_payload(&self, path: &Path, cancel: &AtomicBool) -> Result<()> {
         let _pins = pin_chain(path, false).map_err(|err| recovery_error(path, err))?;
         if optional_id(path)? != self.log.directory { return Err(recovery_error(path, "staging directory identity changed")); }
-        if tree_fingerprint(path, self.cancel)? != self.log.payload_fingerprint { return Err(ProjectError::at("EnginePackageIntegrityMismatch", path, "staging payload fingerprint changed")); }
+        if tree_fingerprint(path, cancel)? != self.log.payload_fingerprint { return Err(ProjectError::at("EnginePackageIntegrityMismatch", path, "installation payload fingerprint changed")); }
         Ok(())
     }
 }

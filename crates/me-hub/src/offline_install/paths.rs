@@ -2,7 +2,7 @@ use super::{conflict, recovery_error};
 use crate::catalog::Store;
 use me_project::{DirectoryFileId, ProjectError, Result, directory_file_id, open_plain_file, pin_plain_directory, rename_exclusive, same_absolute_path};
 use me_project::cache_paths::{is_reparse_or_symlink, to_verbatim_fs_path, valid_tx_id};
-use std::{fs::{self, File, Metadata}, io::{self, Read}, path::{Path, PathBuf}};
+use std::{fs::{self, File, Metadata}, io::{self, Read}, path::{Path, PathBuf}, thread, time::{Duration, Instant}};
 
 const CONTROL: &str = ".offline-install";
 const LOCK: &str = "operation.lock";
@@ -134,33 +134,56 @@ pub(super) fn checked_remove(path: &Path, id: DirectoryFileId) -> Result<()> {
             if meta.is_dir() { pending.push(path); }
         }
     }
-    mutate_owned_directory(path, id, |path| fs::remove_dir_all(path)).map_err(|err| recovery_error(path, err))
+    let remove = || check_owner(path, id).and_then(|()| fs::remove_dir_all(path));
+    for _ in 0..10 {
+        match remove() {
+            Err(err) if transient_handle_error(&err) => thread::sleep(Duration::from_millis(25)),
+            result => return result.map_err(|err| recovery_error(path, err)),
+        }
+    }
+    remove().map_err(|err| recovery_error(path, err))
 }
 
-pub(super) fn publish_directory(stage: &Path, target: &Path, id: DirectoryFileId) -> Result<()> {
-    mutate_owned_directory(stage, id, |stage| rename_exclusive(stage, target))
-        .map_err(|err| ProjectError::at("EngineInstallPublishFailed", target, err))
-}
-
-fn mutate_owned_directory(path: &Path, id: DirectoryFileId, mut operation: impl FnMut(&Path) -> io::Result<()>) -> io::Result<()> {
-    let mut attempt = || {
-        if directory_file_id(path)? != id { return Err(io::Error::other("transaction directory identity changed")); }
-        operation(path)
-    };
-    #[cfg(windows)]
-    {
-        use std::{thread, time::Duration};
-        use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
-        // Windows may briefly retain an executable image or a scanner handle after the probe exits.
-        // Keep the operation lock and recheck ownership before every retry.
-        for _ in 0..10 {
-            match attempt() {
-                Err(err) if err.raw_os_error().is_some_and(|code| matches!(code as u32, ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION)) => thread::sleep(Duration::from_millis(25)),
-                result => return result,
+pub(super) fn publish_directory(stage: &Path, target: &Path, id: DirectoryFileId, mut state_lock: File,
+    wait_limit: Duration, mut reacquire: impl FnMut() -> Result<File>) -> Result<File> {
+    let deadline = Instant::now() + wait_limit;
+    let mut backoff = Duration::from_millis(25);
+    loop {
+        match check_owner(stage, id).and_then(|()| rename_exclusive(stage, target)) {
+            Ok(()) => return Ok(state_lock),
+            Err(err) => {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() || !transient_handle_error(&err) {
+                    return Err(ProjectError::at("EngineInstallPublishFailed", target,
+                        format!("could not rename {}: {err}", me_project::cache_paths::display(stage))));
+                }
+                // A staged executable can still be open after --engine-info exits.
+                // Keep the install operation lock, but allow unrelated catalogue updates while waiting.
+                drop(state_lock);
+                thread::sleep(backoff.min(remaining));
+                backoff = (backoff * 2).min(Duration::from_millis(500));
+                state_lock = reacquire()?;
             }
         }
     }
-    attempt()
+}
+
+fn check_owner(path: &Path, id: DirectoryFileId) -> io::Result<()> {
+    if directory_file_id(path)? != id { return Err(io::Error::other("transaction directory identity changed")); }
+    Ok(())
+}
+
+fn transient_handle_error(error: &io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_LOCK_VIOLATION, ERROR_SHARING_VIOLATION};
+        error.raw_os_error().is_some_and(|code| matches!(code as u32, ERROR_ACCESS_DENIED | ERROR_SHARING_VIOLATION | ERROR_LOCK_VIOLATION))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = error;
+        false
+    }
 }
 
 pub(super) fn assert_under_managed_root_is_registered(store: &Store, root: &Path, registered: bool) -> Result<()> {

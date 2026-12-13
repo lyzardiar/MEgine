@@ -310,6 +310,83 @@ fn registration_write_failure_restores_only_the_current_publication() {
 
 #[cfg(windows)]
 #[test]
+fn publication_waits_for_child_handle_and_allows_unrelated_catalogue_updates() {
+    use std::{os::windows::fs::OpenOptionsExt, thread};
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+    let f = Fixture::new();
+    let package = f.zip("a", "build-a", CompressionMethod::Stored, b"engine A");
+    let original = fs::read(&package).unwrap();
+    let target = f.target(&package);
+    let scan_dir = f.root.path().join("scan-during-publish");
+    let mut release = None;
+    let mut stage_id = None;
+    let mut renamed = 0;
+    let cancel = AtomicBool::new(false);
+    let report = execute(&f.store, &package, &cancel, |event| {
+        if event.phase == Phase::Publishing && event.checkpoint.is_none() {
+            let layout = Layout::open(&f.store, false).unwrap().unwrap();
+            let stage = layout.stage(&layout.attempts().unwrap()[0]);
+            stage_id = Some(directory_file_id(&stage).unwrap());
+            let handle = File::options().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+                .open(stage.join("editor.exe")).unwrap();
+            let store = f.store.clone();
+            let added = scan_dir.clone();
+            release = Some(thread::spawn(move || {
+                // The other writer must acquire the catalogue lock before the handle is released.
+                store.update(|state| { state.scan_dirs.push(added); Ok(()) }).unwrap();
+                thread::sleep(Duration::from_millis(600));
+                drop(handle);
+            }));
+            cancel.store(true, Ordering::Release);
+        }
+        if event.checkpoint == Some(Checkpoint::Renamed) { renamed += 1; }
+    });
+    release.unwrap().join().unwrap();
+    assert_eq!((report.status, report.exit_code(), renamed), (Status::Installed, 0, 1), "{:?}", report.error);
+    assert_eq!(stage_id, Some(directory_file_id(&target).unwrap()));
+    assert_eq!(f.store.load().unwrap().scan_dirs, vec![scan_dir]);
+    assert_eq!(fs::read(&package).unwrap(), original);
+    assert!(recover(&f.store).unwrap().is_empty());
+    f.assert_old();
+}
+
+#[cfg(windows)]
+#[test]
+fn publication_times_out_with_the_os_error_and_preserves_an_occupied_destination() {
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+
+    let f = Fixture::new();
+    let stage = f.root.path().join("stage");
+    let target = f.root.path().join("target");
+    write_files(&stage, &payload("build-a", b"owned"));
+    let id = directory_file_id(&stage).unwrap();
+    let handle = File::options().read(true).share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+        .open(stage.join("editor.exe")).unwrap();
+    let mut retries = 0;
+    let failure = publish_directory(&stage, &target, id, f.store.lock().unwrap(), Duration::from_millis(120), || {
+        retries += 1;
+        f.store.lock()
+    }).unwrap_err();
+    assert!(retries > 0);
+    assert_eq!(failure.code, "EngineInstallPublishFailed");
+    assert!(failure.message.contains("os error"), "{failure}");
+    assert!(!target.exists());
+    drop(handle);
+
+    write_files(&target, &payload("build-b", b"foreign"));
+    let foreign_id = directory_file_id(&target).unwrap();
+    assert!(publish_directory(&stage, &target, id, f.store.lock().unwrap(), Duration::ZERO, || unreachable!()).is_err());
+    assert_eq!(directory_file_id(&stage).unwrap(), id);
+    assert_eq!(directory_file_id(&target).unwrap(), foreign_id);
+    assert_eq!(fs::read(stage.join("editor.exe")).unwrap(), b"owned");
+    assert_eq!(fs::read(target.join("editor.exe")).unwrap(), b"foreign");
+    assert_eq!(fs::read(f.store.path()).unwrap(), f.old_state);
+}
+
+#[cfg(windows)]
+#[test]
 fn transient_registration_sharing_violation_can_finish_the_same_publication() {
     use std::{os::windows::fs::OpenOptionsExt, thread, time::Duration};
     let f = Fixture::new();
