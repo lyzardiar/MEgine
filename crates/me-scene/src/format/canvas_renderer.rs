@@ -76,7 +76,7 @@ mod tests {
             let text = ron::to_string(&scene).unwrap();
             assert_eq!(text.contains("canvas_renderer:"), settings.is_some());
             let bytes = encode_scene_bin(&scene).unwrap();
-            assert!(bytes.starts_with(b"MSCENE91"));
+            assert!(bytes.starts_with(crate::format::SCENE_BIN_MAGIC));
             for loaded in [
                 decode_scene_bin(&bytes).unwrap(),
                 decode_scene_ron(&text).unwrap(),

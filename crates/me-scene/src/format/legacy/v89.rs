@@ -3,9 +3,10 @@
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
 use super::v73::archive_scene;
+use super::v91::{ImageV91, TextV91};
 use crate::format::*;
 
-archive_scene!(@controls [SerializedUiInputField] [UiImage] [UiText]
+archive_scene!(@controls [SerializedUiInputField] [ImageV91] [TextV91]
     SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D,
     [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV89, SceneV89,
@@ -19,7 +20,7 @@ archive_scene!(@controls [SerializedUiInputField] [UiImage] [UiText]
     prefab_audio_tracked: bool,
     mesh_textures: Option<crate::MeshTextureRefs>);
 
-crate::format::binary::preview::preview_reader!(preview_v89, ArchivedSceneV89, 89, UiImage, row =>
+crate::format::binary::preview::preview_reader!(preview_v89, ArchivedSceneV89, 89, ImageV91, row =>
     crate::format::binary::preview::read_option(&row.mesh_textures)?);
 
 pub(in crate::format) fn decode_bin_v89(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {

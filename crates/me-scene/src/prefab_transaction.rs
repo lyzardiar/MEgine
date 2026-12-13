@@ -549,6 +549,11 @@ fn validate_edit_input(op: &SceneOp) -> Result<(), TxError> {
         SceneOp::SetTimelinePlayer { player, .. } => finite(player),
         SceneOp::SetAnimatorController { controller, .. } => finite(controller),
         SceneOp::SetCanvasComponent { component, .. } => match component.canonical_author_value().as_ref() {
+            CanvasComponentEdit::Image(Some(image)) if !image.pixels_per_unit_multiplier.is_finite() => {
+                // Let the Canvas transaction compare the multiplier to its historical value.
+                let checked = crate::UiImage { pixels_per_unit_multiplier: 1.0, ..image.clone() };
+                finite(&checked)
+            }
             CanvasComponentEdit::Image(value) => finite(value),
             CanvasComponentEdit::Rect(value) => finite(value),
             CanvasComponentEdit::Slider(value) => finite(&value.clone().map(|value| value.map_bindings(|_| crate::CanvasEntityBinding::Unassigned))),

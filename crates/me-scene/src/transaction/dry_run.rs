@@ -26,6 +26,8 @@ impl TransactionLog {
         let mut despawns = 0;
         let mut staged_trails = HashMap::<Entity, Option<me_render::TrailRenderer2D>>::new();
         let mut staged_shapes = SpriteShapePreview::default();
+        let mut staged_images = HashMap::<Entity, Option<&crate::UiImage>>::new();
+        let mut staged_text = HashMap::<Entity, Option<&crate::UiText>>::new();
         let mut staged_lines = HashMap::<Entity, Option<&me_render::LineRenderer2D>>::new();
         let mut staged_particles_3d = HashMap::<Entity, Option<&me_vfx::ParticleSystem3D>>::new();
         let mut staged_particles = HashMap::<Entity, Option<me_vfx::ParticleSystem2D>>::new();
@@ -340,8 +342,22 @@ impl TransactionLog {
                             path: previous.filter(|before| before.material == material).map_or("", |before| before.path),
                         });
                     }
-                    if let CanvasComponentEdit::Text(Some(text)) = component.as_ref() && let Err(err) = text.validate_inline_sprite_bindings() {
-                        errors.push(err.to_string());
+                    match component.as_ref() {
+                        CanvasComponentEdit::Image(value) => {
+                            let before = staged_images.entry(entity).or_insert_with(|| world.get::<crate::UiImage>(entity));
+                            match component.validate_author_value(*before, None) {
+                                Ok(()) => *before = value.as_ref(),
+                                Err(err) => errors.push(err.to_string()),
+                            }
+                        }
+                        CanvasComponentEdit::Text(value) => {
+                            let before = staged_text.entry(entity).or_insert_with(|| world.get::<crate::UiText>(entity));
+                            match component.validate_author_value(None, *before) {
+                                Ok(()) => *before = value.as_ref(),
+                                Err(err) => errors.push(err.to_string()),
+                            }
+                        }
+                        _ => {}
                     }
                     lighting.canvas_edit(entity, component);
                 }

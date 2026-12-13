@@ -159,7 +159,18 @@ impl CanvasComponentEdit {
                     guid: value.guid.filter(|guid| !guid.is_zero()), path: value.path.trim().into(),
                 }))
             }
-            Self::Text(Some(value)) if font::needs_normalization(value) => Cow::Owned(Self::Text(Some(font::normalize_ui_text_fonts(value.clone())))),
+            Self::Text(Some(value)) => {
+                let gradient = value.linear_gradient;
+                let canonical = gradient.and_then(crate::UiImageLinearGradient::normalized_for_authoring).or(gradient);
+                let gradient_changed = gradient.zip(canonical).is_some_and(|(current, next)| {
+                    current.start_color.map(f32::to_bits) != next.start_color.map(f32::to_bits)
+                        || current.end_color.map(f32::to_bits) != next.end_color.map(f32::to_bits)
+                });
+                if !gradient_changed && !font::needs_normalization(value) { return Cow::Borrowed(self); }
+                let mut text = font::normalize_ui_text_fonts(value.clone());
+                text.linear_gradient = canonical;
+                Cow::Owned(Self::Text(Some(text)))
+            }
             Self::TextOverflow(Some(UiTextOverflow::Legacy)) => Cow::Owned(Self::TextOverflow(None)),
             Self::Shadow(Some(value)) if *value != value.normalized() => Cow::Owned(Self::Shadow(Some(value.normalized()))),
             Self::Outline(Some(value)) if *value != value.normalized() => Cow::Owned(Self::Outline(Some(value.normalized()))),
@@ -191,7 +202,7 @@ impl CanvasComponentEdit {
         }
     }
 
-    fn validate_author_value(&self) -> Result<(), TxError> {
+    pub(super) fn validate_author_value(&self, image: Option<&UiImage>, text: Option<&UiText>) -> Result<(), TxError> {
         match self {
             Self::CameraTargetTexture(Some(value)) => validate_render_texture_path(&value.target_path),
             Self::ImageRenderTexture(value) => validate_render_texture_path(&value.path),
@@ -201,7 +212,17 @@ impl CanvasComponentEdit {
             Self::Outline(Some(value)) if !value.is_valid() => Err(TxError::InvalidCanvasGraphicEffect("Outline")),
             Self::RawImage(Some(value)) if !crate::UiRawImage::valid_uv(value.uv_rect) => Err(TxError::InvalidRawImage("UV Rect")),
             Self::RawImage(Some(value)) if !crate::UiRawImage::valid_tint(value.tint) => Err(TxError::InvalidRawImage("Tint")),
-            Self::Text(Some(value)) => value.validate_inline_sprite_bindings().map_err(Into::into),
+            Self::Image(Some(value)) if !UiImage::PIXELS_PER_UNIT_MULTIPLIER_RANGE.contains(&value.pixels_per_unit_multiplier)
+                && !image.is_some_and(|old| old.pixels_per_unit_multiplier.to_bits() == value.pixels_per_unit_multiplier.to_bits()) => {
+                Err(TxError::InvalidImagePixelsPerUnitMultiplier)
+            }
+            Self::Text(Some(value)) => {
+                if value.linear_gradient.is_some_and(|gradient| !gradient.is_valid())
+                    && !text.is_some_and(|old| old.linear_gradient == value.linear_gradient) {
+                    return Err(TxError::InvalidTextLinearGradient);
+                }
+                value.validate_inline_sprite_bindings().map_err(Into::into)
+            }
             _ => Ok(()),
         }
     }
@@ -446,7 +467,7 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
         }
     } else if !matches!(component.as_ref(), CanvasComponentEdit::AspectRatioFitter(Some(value))
         if live.get::<AspectRatioFitter>().is_some_and(|old| old.aspect_ratio.to_bits() == value.aspect_ratio.to_bits())) {
-        component.validate_author_value()?;
+        component.validate_author_value(live.get::<UiImage>(), live.get::<UiText>())?;
     }
     let component = component.canonical_author_value();
     let unchanged = match component.as_ref() {
@@ -652,7 +673,7 @@ pub struct CanvasSpawn {
 
 pub(super) fn validate_canvas_spawn(world: &World, records: &[CanvasSpawn]) -> Result<(), TxError> {
     for (index, record) in records.iter().enumerate() {
-        for component in &record.components { component.validate_author_value()?; }
+        for component in &record.components { component.validate_author_value(None, None)?; }
         if record.components.iter().any(|edit| matches!(edit, CanvasComponentEdit::RawImage(Some(_))))
             && record.components.iter().any(|edit| matches!(edit, CanvasComponentEdit::Image(Some(_)))) {
             return Err(TxError::InvalidRawImage("a graphic component already exists"));

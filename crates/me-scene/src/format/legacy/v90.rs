@@ -3,12 +3,13 @@
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
 use super::v73::archive_scene;
+use super::v91::{ImageV91, TextV91};
 use crate::format::*;
 
 // MSCENE90 stores a GUID next to each archived 2D collider. Applying this
 // adapter to any earlier layout would change the offsets of subsequent fields.
 archive_scene!(@controls @material [physics_material::WithMaterial]
-    [SerializedUiInputField] [UiImage] [UiText]
+    [SerializedUiInputField] [ImageV91] [TextV91]
     SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D,
     [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV90, SceneV90,
@@ -24,7 +25,7 @@ archive_scene!(@controls @material [physics_material::WithMaterial]
     collider_2d_material_path: String,
     tilemap_collider_2d_material_path: String);
 
-crate::format::binary::preview::preview_reader!(preview_v90, ArchivedSceneV90, 90, UiImage, row =>
+crate::format::binary::preview::preview_reader!(preview_v90, ArchivedSceneV90, 90, ImageV91, row =>
     crate::format::binary::preview::read_option(&row.mesh_textures)?);
 
 pub(in crate::format) fn decode_bin_v90(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
@@ -86,7 +87,7 @@ fn canvas_renderer_mscene90_preserves_materials_and_omits_implicit_settings() {
             EntityV90 {
                 stable_id: 28,
                 name: "Image".into(),
-                ui_image: Some(UiImage::default()),
+                ui_image: Some(UiImage::default().into()),
                 ..Default::default()
             },
         ],

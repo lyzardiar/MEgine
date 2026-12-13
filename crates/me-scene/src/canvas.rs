@@ -189,17 +189,41 @@ pub struct UiImage {
     pub render_texture_path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub linear_gradient: Option<crate::UiImageLinearGradient>,
+    /// Draw the center region of a sliced or tiled sprite.
+    #[serde(skip_serializing_if = "fill_center_is_default")]
+    pub fill_center: bool,
+    /// Scale sprite pixel density for sliced borders and tiled regions.
+    #[serde(skip_serializing_if = "default_pixel_density")]
+    pub pixels_per_unit_multiplier: f32,
 }
+
+fn fill_center_is_default(value: &bool) -> bool { *value }
+
+fn default_pixel_density(value: &f32) -> bool { *value == 1.0 }
 
 fn no_raycast_padding(padding: &[f32; 4]) -> bool { *padding == [0.0; 4] }
 
 impl Default for UiImage {
     fn default() -> Self {
-        Self { sprite_guid: None, sprite_path: String::new(), sprite_slice_id: 0, draw_mode: me_base::SpriteDrawMode::Simple, color: [1.0; 4], preserve_aspect: false, corner_radius: 0.0, clip_children: false, raycast_target: true, raycast_padding: [0.0; 4], fill: me_base::ImageFillConfig::DEFAULT, alpha_hit_threshold: None, render_texture_guid: None, render_texture_path: String::new(), linear_gradient: None }
+        Self {
+            sprite_guid: None, sprite_path: String::new(), sprite_slice_id: 0, draw_mode: me_base::SpriteDrawMode::Simple,
+            color: [1.0; 4], preserve_aspect: false, corner_radius: 0.0, clip_children: false, raycast_target: true,
+            raycast_padding: [0.0; 4], fill: me_base::ImageFillConfig::DEFAULT, alpha_hit_threshold: None,
+            render_texture_guid: None, render_texture_path: String::new(), linear_gradient: None,
+            fill_center: true, pixels_per_unit_multiplier: 1.0,
+        }
     }
 }
 
 impl UiImage {
+    pub const PIXELS_PER_UNIT_MULTIPLIER_RANGE: std::ops::RangeInclusive<f32> = 0.01..=100.0;
+
+    /// Use a safe density without rewriting invalid source values on load.
+    pub fn effective_pixels_per_unit_multiplier(&self) -> f32 {
+        let value = self.pixels_per_unit_multiplier;
+        if Self::PIXELS_PER_UNIT_MULTIPLIER_RANGE.contains(&value) { value } else { 1.0 }
+    }
+
     pub fn render_texture(&self) -> me_asset::RenderTextureRef {
         me_asset::RenderTextureRef { guid: self.render_texture_guid, path: self.render_texture_path.clone() }
     }
@@ -291,6 +315,11 @@ pub struct UiText {
     pub inline_sprites_enabled: bool,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub inline_sprite_bindings: Vec<crate::InlineSpriteBinding>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub linear_gradient: Option<crate::UiImageLinearGradient>,
+    /// Ignore rich-text color tags while retaining the other text styles.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub override_color_tags: bool,
 }
 
 impl Default for UiText {
@@ -300,6 +329,7 @@ impl Default for UiText {
             h_align: UiTextAlignH::Left, v_align: UiTextAlignV::Middle, wrap: true, raycast_target: false, raycast_padding: [0.0; 4], rich_text: false,
             underline: false, strikethrough: false,
             inline_sprites_enabled: false, inline_sprite_bindings: Vec::new(),
+            linear_gradient: None, override_color_tags: false,
         }
     }
 }

@@ -165,7 +165,7 @@ pub(super) struct InlineTextV37 {
 impl From<InlineTextV37> for UiText {
     fn from(old: InlineTextV37) -> Self {
         let InlineTextV37 { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, rich_text, inline_sprites_enabled, inline_sprite_bindings } = old;
-        Self { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, rich_text, inline_sprites_enabled, inline_sprite_bindings, raycast_padding: [0.0; 4], auto_size: Default::default(), underline: false, strikethrough: false }
+        Self { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, rich_text, inline_sprites_enabled, inline_sprite_bindings, raycast_padding: [0.0; 4], auto_size: Default::default(), underline: false, strikethrough: false, linear_gradient: None, override_color_tags: false }
     }
 }
 
@@ -198,7 +198,7 @@ pub(super) struct TextV83 {
 impl From<TextV83> for UiText {
     fn from(old: TextV83) -> Self {
         let TextV83 { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, raycast_padding, rich_text, inline_sprites_enabled, inline_sprite_bindings } = old;
-        Self { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, raycast_padding, rich_text, inline_sprites_enabled, inline_sprite_bindings, auto_size: Default::default(), underline: false, strikethrough: false }
+        Self { text, font, fallback_fonts, font_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, raycast_padding, rich_text, inline_sprites_enabled, inline_sprite_bindings, auto_size: Default::default(), underline: false, strikethrough: false, linear_gradient: None, override_color_tags: false }
     }
 }
 
@@ -232,7 +232,7 @@ pub(super) struct TextV85 {
 impl From<TextV85> for UiText {
     fn from(old: TextV85) -> Self {
         let TextV85 { text, font, fallback_fonts, font_size, auto_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, raycast_padding, rich_text, inline_sprites_enabled, inline_sprite_bindings } = old;
-        Self { text, font, fallback_fonts, font_size, auto_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, raycast_padding, rich_text, inline_sprites_enabled, inline_sprite_bindings, underline: false, strikethrough: false }
+        Self { text, font, fallback_fonts, font_size, auto_size, line_height_scale, color, h_align, v_align, wrap, raycast_target, raycast_padding, rich_text, inline_sprites_enabled, inline_sprite_bindings, underline: false, strikethrough: false, linear_gradient: None, override_color_tags: false }
     }
 }
 

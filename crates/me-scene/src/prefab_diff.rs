@@ -11,6 +11,7 @@ mod graphic_effects;
 mod nav_link;
 pub(crate) use nav_link::bits as nav_link_bits;
 mod image_alpha;
+mod text_style;
 pub(crate) mod merge;
 mod mesh_textures;
 pub(crate) use mesh_textures::identity as mesh_texture_identity;
@@ -284,6 +285,16 @@ pub(crate) fn validate_authored_field(record: &mut EntityRecord, key: &PrefabFie
             || (whole || field == "ui_raw_image.tint") && !crate::UiRawImage::valid_tint(raw.tint) {
             return Err(PrefabDiffError::InvalidValue(field.into()));
         }
+    }
+    if matches!(key.as_str(), "ui_image" | image_alpha::MULTIPLIER_KEY)
+        && record.ui_image.as_ref().is_some_and(|image| !crate::UiImage::PIXELS_PER_UNIT_MULTIPLIER_RANGE.contains(&image.pixels_per_unit_multiplier)) {
+        return Err(PrefabDiffError::InvalidValue(image_alpha::MULTIPLIER_KEY.into()));
+    }
+    if matches!(key.as_str(), "ui_text" | text_style::GRADIENT_KEY)
+        && let Some(text) = &mut record.ui_text
+        && let Some(gradient) = text.linear_gradient {
+        text.linear_gradient = Some(gradient.normalized_for_authoring()
+            .ok_or_else(|| PrefabDiffError::InvalidValue(text_style::GRADIENT_KEY.into()))?);
     }
     graphic_effects::validate_edit(record, key.as_str())
 }

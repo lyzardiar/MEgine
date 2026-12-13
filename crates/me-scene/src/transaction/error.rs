@@ -14,6 +14,10 @@ pub enum TxError {
     SpriteShapeOnRectTransform(u64),
     #[error("Invalid Raw Image: {0}")]
     InvalidRawImage(&'static str),
+    #[error("Image Pixels Per Unit Multiplier must be finite and within 0.01..=100.0")]
+    InvalidImagePixelsPerUnitMultiplier,
+    #[error("Text Linear Gradient requires a known direction and finite RGBA channels within 0..=1")]
+    InvalidTextLinearGradient,
     #[error("entity {0} does not exist or was despawned")]
     UnknownEntity(u64),
     #[error("cannot edit transient scene entity {0}")]
