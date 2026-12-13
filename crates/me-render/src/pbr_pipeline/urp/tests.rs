@@ -74,3 +74,25 @@ fn urp_ssao_full_resolution_allocates_both_targets_and_falls_back_for_software()
         }
     }
 }
+
+#[test]
+fn urp_material_sampler_selects_each_tier_and_preserves_software_fallback() {
+    for software in [false, true] {
+        let Ok(mut gpu) = GpuDevice::new_headless(me_gpu::GpuDeviceConfig::default()) else {
+            eprintln!("material sampler check skipped: headless adapter unavailable");
+            return;
+        };
+        std::sync::Arc::get_mut(&mut gpu).unwrap().caps.is_software = software;
+        let renderer = SceneRenderer::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let sampler = |tier| renderer.material_sampler(crate::RenderPipelineAsset::from_tier(tier).anisotropic_filtering);
+        use crate::UrpQualityTier::{Balanced, HighFidelity, Performant, Ultra};
+        let low = sampler(Performant);
+        let medium = sampler(Balanced);
+        let high = sampler(HighFidelity);
+        assert!(std::ptr::eq(high, sampler(Ultra)));
+        assert!(std::ptr::eq(low, sampler(Performant)));
+        assert_eq!(std::ptr::eq(low, medium), software);
+        assert_eq!(std::ptr::eq(medium, high), software);
+        assert_eq!(std::ptr::eq(high, low), software);
+    }
+}

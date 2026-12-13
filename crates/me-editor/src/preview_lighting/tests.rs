@@ -36,12 +36,15 @@ fn move_to(input: &mut EditorInputController, tree: &UiTree, [x, y]: [f32; 2], s
 }
 
 fn click(input: &mut EditorInputController, id: &str, state: &mut EditorState, app: &mut App) {
-    let tree = lighting(state, app);
-    let [x, y] = point(&tree, id, 0.5);
-    assert_eq!(crate::controls::hover_name(&tree, x, y), id);
-    move_to(input, &tree, [x, y], state, app);
+    click_in(input, &lighting(state, app), id, 0.5, state, app);
+}
+
+fn click_in(input: &mut EditorInputController, tree: &UiTree, id: &str, fraction: f32, state: &mut EditorState, app: &mut App) {
+    let [x, y] = point(tree, id, fraction);
+    assert_eq!(crate::controls::hover_name(tree, x, y), id);
+    move_to(input, tree, [x, y], state, app);
     for edge in [ElementState::Pressed, ElementState::Released] {
-        input.handle_mouse_button(MouseButton::Left, edge, &tree, state, app, None);
+        input.handle_mouse_button(MouseButton::Left, edge, tree, state, app, None);
     }
 }
 
@@ -63,7 +66,6 @@ fn render_preview_and_dock_limit_reads_and_replace_only_their_own_files() {
     state.save_custom_layout();
     assert_eq!(fs::read(&shared).unwrap(), vec![b'a'; MAX_BYTES as usize + 1]);
     let (reopened, next_app) = editor(root);
-    assert!(has_project_preference(&reopened));
     assert_eq!(Snapshot::capture(&reopened, &next_app), snapshot);
     assert!(matches!(reopened.layout, crate::state::EditorLayout::Custom));
 }
@@ -149,4 +151,166 @@ fn render_preview_fog_color_and_cas_keep_scene_clean_and_share_history() {
     let (reopened, next_app) = editor(project.path());
     assert_eq!(Snapshot::capture(&reopened, &next_app), current);
     assert!(!state.scene_dirty);
+}
+
+fn click_settings(input: &mut EditorInputController, id: &str, fraction: f32, state: &mut EditorState, app: &mut App) {
+    let mut tree = UiTree::new();
+    let root = tree.spawn("TestWorkspace", me_ui::WidgetKind::Panel, me_ui::UiStyle::default());
+    tree.set_root(root);
+    crate::modal_windows::attach_active_modal(&mut tree, root, app, state, 1000.0, 700.0);
+    tree.compute_layout(1000.0, 700.0);
+    crate::insp_widgets::finalize_sliders(&mut tree);
+    click_in(input, &tree, id, fraction, state, app);
+}
+
+fn check_viewports(state: &EditorState, app: &App, pipeline: RenderPipelineAsset, environment: SceneEnvironment) {
+    for is_scene_view in [true, false] {
+        let view = crate::build_viewport_scene(app, state, is_scene_view, 16.0 / 9.0);
+        assert_eq!(view.active_camera.is_some(), !is_scene_view);
+        assert_eq!(view.pipeline, pipeline);
+        assert_eq!(view.env, environment);
+    }
+}
+
+#[test]
+fn quality_settings_pointer_changes_reach_scene_and_game_in_edit_and_play() {
+    use crate::state::SettingsCategory;
+    use me_render::{AnisotropicMode, UrpQualityTier};
+
+    let project = project();
+    let (mut state, mut app) = editor(project.path());
+    let mut input = EditorInputController::default();
+    let environment = SceneEnvironment::default();
+    app.tick_edit_only();
+    let history = app.world.resource::<TransactionLog>().undo_len();
+
+    state.settings_category = SettingsCategory::TagsLayers;
+    assert!(crate::tool_actions::handle_tool_command("OpenProjectSettingsBtn", &mut state, &mut app));
+    click_settings(&mut input, "SettingsCat_Quality", 0.5, &mut state, &mut app);
+    assert_eq!(state.settings_category, SettingsCategory::QualityUrp);
+
+    for (id, tier) in [
+        ("UrpTier_Low", UrpQualityTier::Performant),
+        ("UrpTier_Med", UrpQualityTier::Balanced),
+        ("UrpTier_High", UrpQualityTier::HighFidelity),
+        ("UrpTier_Ultra", UrpQualityTier::Ultra),
+    ] {
+        click_settings(&mut input, id, 0.5, &mut state, &mut app);
+        check_viewports(&state, &app, RenderPipelineAsset::from_tier(tier), environment);
+    }
+    click_settings(&mut input, "Slider_UrpRenderScale", 0.25, &mut state, &mut app);
+    let mut expected = RenderPipelineAsset { render_scale: 0.875, ..Default::default() };
+    // The slider's pointer coordinate is derived from the computed layout.
+    let edited_scale = app.world.resource::<RenderPipelineAsset>().render_scale;
+    assert!((edited_scale - expected.render_scale).abs() < 1e-5);
+    expected.render_scale = edited_scale;
+    check_viewports(&state, &app, expected, environment);
+
+    click_settings(&mut input, "CloseModalBtn", 0.5, &mut state, &mut app);
+    state.enter_play_mode_with(&mut app, |_, _, _| Ok(()));
+    assert!(state.is_playing);
+    check_viewports(&state, &app, expected, environment);
+    assert!(crate::tool_actions::handle_tool_command("OpenProjectSettingsBtn", &mut state, &mut app));
+    click_settings(&mut input, "UrpAniso_8x", 0.5, &mut state, &mut app);
+    expected.anisotropic_filtering = AnisotropicMode::PerTexture8x;
+    check_viewports(&state, &app, expected, environment);
+
+    click_settings(&mut input, "CloseModalBtn", 0.5, &mut state, &mut app);
+    state.exit_play_mode(&mut app);
+    assert!(!state.is_playing);
+    check_viewports(&state, &app, expected, environment);
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), history);
+    assert!(!state.scene_dirty);
+    let (reopened, next_app) = editor(project.path());
+    let persisted = Snapshot::capture(&reopened, &next_app);
+    assert_eq!(persisted.pipeline, expected);
+    assert!(!persisted.environment_override);
+}
+
+fn switch_example_environment(state: &mut EditorState, app: &mut App, title: &str, exposure_ev: f32) -> SceneEnvironment {
+    let environment = SceneEnvironment {
+        exposure_ev,
+        fog_enabled: true,
+        fog_density: 0.045,
+        ..Default::default()
+    };
+    let [r, g, b] = environment.fog_color;
+    state.apply_loaded_orca_scene(app, crate::asset_import::LoadedOrcaScene {
+        title: title.into(),
+        count: 0,
+        total_tris: 0,
+        point_light_count: 0,
+        cam_pos: me_base::Vec3::new(0.6, 2.2, 5.2),
+        cam_rot: me_base::Quat::IDENTITY,
+        cam_fov: 55.0,
+        ambient_intensity: environment.ambient_intensity,
+        ibl_intensity: environment.ibl_intensity,
+        exposure_ev,
+        bloom_intensity: environment.bloom_intensity,
+        bloom_threshold: environment.bloom_threshold,
+        ssao_radius: environment.ssao_radius,
+        fog_enabled: environment.fog_enabled,
+        fog_color: [r, g, b, 1.0],
+        fog_density: environment.fog_density,
+        load_ms: 0.0,
+        first_mesh_name: None,
+        assets_dir: state.assets_root.clone(),
+    });
+    app.tick_edit_only();
+    environment
+}
+
+#[test]
+fn quality_only_preference_keeps_each_scene_environment_and_undo_returns_to_current_scene() {
+    use me_render::UrpQualityTier;
+
+    let project = project();
+    let (mut state, mut app) = editor(project.path());
+    let first = switch_example_environment(&mut state, &mut app, "Courtyard", 0.4);
+    assert!(crate::tool_actions::handle_tool_command("UrpTier_Low", &mut state, &mut app));
+    let quality = RenderPipelineAsset::from_tier(UrpQualityTier::Performant);
+    check_viewports(&state, &app, quality, first);
+    let saved_path = project.path().join(FILE);
+    let saved = fs::read(&saved_path).unwrap();
+    let second = switch_example_environment(&mut state, &mut app, "Interior", 1.6);
+    check_viewports(&state, &app, quality, second);
+    assert_eq!(fs::read(&saved_path).unwrap(), saved);
+
+    let (mut reopened, mut next_app) = editor(project.path());
+    switch_example_environment(&mut reopened, &mut next_app, "Interior", 1.6);
+    check_viewports(&reopened, &next_app, quality, second);
+    click(&mut EditorInputController::default(), "LightFogToggle", &mut reopened, &mut next_app);
+    let override_env = SceneEnvironment { fog_enabled: false, ..second };
+    switch_example_environment(&mut reopened, &mut next_app, "Courtyard", 0.4);
+    check_viewports(&reopened, &next_app, quality, override_env);
+    assert!(command(&mut reopened, &mut next_app, "RenderPreviewUndo"));
+    check_viewports(&reopened, &next_app, quality, first);
+    assert!(command(&mut reopened, &mut next_app, "RenderPreviewRedo"));
+    check_viewports(&reopened, &next_app, quality, override_env);
+    assert!(command(&mut reopened, &mut next_app, "RenderPreviewUndo"));
+    reopened.new_2d_scene(&mut next_app);
+    assert_eq!(Snapshot::capture(&reopened, &next_app).environment, SceneEnvironment::default());
+    assert_eq!(*next_app.world.resource::<RenderPipelineAsset>(), quality);
+}
+
+#[test]
+fn legacy_render_preview_file_preserves_its_environment_override() {
+    #[derive(Serialize)]
+    struct LegacySnapshot {
+        environment: SceneEnvironment,
+        fog_alpha: f32,
+        pipeline: RenderPipelineAsset,
+    }
+
+    let project = project();
+    let path = project.path();
+    let legacy = LegacySnapshot {
+        environment: SceneEnvironment { exposure_ev: 1.2, ..Default::default() },
+        fog_alpha: 1.0,
+        pipeline: RenderPipelineAsset::from_tier(me_render::UrpQualityTier::Balanced),
+    };
+    layout_file::write(path, FILE, &ron::to_string(&legacy).unwrap()).unwrap();
+    let (mut state, mut app) = editor(path);
+    switch_example_environment(&mut state, &mut app, "Courtyard", 0.4);
+    check_viewports(&state, &app, legacy.pipeline, legacy.environment);
 }

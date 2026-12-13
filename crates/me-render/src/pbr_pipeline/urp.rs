@@ -8,7 +8,7 @@ use crate::pbr_resources::{
     FrameGlobals, GpuDrawObject, ShadowPassUniform, MAX_DRAWS,
     MAX_LOCAL_SHADOWS, SHADOW_SIZE_SW,
 };
-use crate::pipeline_asset::{AntiAliasingMode, UpscalingFilter};
+use crate::pipeline_asset::{AnisotropicMode, AntiAliasingMode, UpscalingFilter};
 use crate::extract::CameraClearFlags;
 use crate::particle_3d_frame::ParticleSubmission3D;
 use crate::lod_group::{LodMeshIdentity, LodPlanResources, LodScenePreviewOverride, LodViewPlan, plan_view};
@@ -43,6 +43,28 @@ impl SceneRenderer {
             .max()
             .filter(|&size| size == 4096);
         self.pool.set_frame_attachment(size.map(shadow_attachment));
+    }
+
+    fn material_sampler(&self, mode: AnisotropicMode) -> &wgpu::Sampler {
+        if self.gpu.caps.is_software {
+            return &self.textures.sampler;
+        }
+        let cached = match mode {
+            AnisotropicMode::Disabled => &self.material_sampler_off,
+            AnisotropicMode::PerTexture8x => &self.material_sampler_8x,
+            AnisotropicMode::Forced16x => return &self.textures.sampler,
+        };
+        cached.get_or_init(|| self.gpu.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("me-render-material-sampler"),
+            address_mode_u: wgpu::AddressMode::Repeat,
+            address_mode_v: wgpu::AddressMode::Repeat,
+            address_mode_w: wgpu::AddressMode::ClampToEdge,
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: mode.clamp_count(),
+            ..Default::default()
+        }))
     }
 
     fn ensure_bloom_pyramid(&mut self, width: u32, height: u32) -> [wgpu::TextureView; 4] {
@@ -364,6 +386,7 @@ impl SceneRenderer {
             orm: self.textures.orm_view.clone(),
             emissive: self.textures.emissive_view.clone(),
             env_hdr: self.textures.env_hdr_view.clone(),
+            material_sampler: self.material_sampler(urp.anisotropic_filtering).clone(),
         };
         let packets = Arc::new(packets);
         let forward_packets = if packets.iter().all(|packet| packet.color_visible) { Arc::clone(&packets) }

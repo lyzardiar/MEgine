@@ -258,6 +258,7 @@ impl EditorState {
     }
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        crate::preview_lighting::reset_scene_environment(self, app);
         self.audio.draft = None;
         self.audio.deferred = None;
         // Only a completed replacement severs external clipboard bindings. Save As,

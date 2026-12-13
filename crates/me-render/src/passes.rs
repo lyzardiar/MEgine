@@ -44,6 +44,7 @@ pub(crate) struct SceneTextureViews {
     pub orm: wgpu::TextureView,
     pub emissive: wgpu::TextureView,
     pub env_hdr: wgpu::TextureView,
+    pub material_sampler: wgpu::Sampler,
 }
 
 mod geometry;

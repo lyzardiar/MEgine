@@ -124,7 +124,6 @@ pub(crate) struct SharedPipelines {
     pub(crate) shadow_sampler: wgpu::Sampler,
     pub(crate) linear_sampler: wgpu::Sampler,
     pub(crate) ssao_sampler: wgpu::Sampler,
-    pub(crate) mat_sampler: wgpu::Sampler,
     pub(crate) env_sampler: wgpu::Sampler,
     pub(crate) globals_buf: wgpu::Buffer,
     pub(crate) objects_buf: wgpu::Buffer,
@@ -197,7 +196,6 @@ impl SharedPipelines {
     pub(crate) fn new(
         gpu: &GpuDevice,
         output_format: wgpu::TextureFormat,
-        mat_sampler: wgpu::Sampler,
         env_sampler: wgpu::Sampler,
     ) -> Self {
         let shadow_shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -519,7 +517,7 @@ impl SharedPipelines {
             overdraw_pipelines: std::sync::OnceLock::new(),
             bloom_prefilter_pipeline, bloom_down_pipeline, bloom_up_pipeline,
             tonemap_pipeline, resolve_pipeline, resolve_capture_pipeline, shadow_bgl, pbr_bgl, post_tex_bgl, ssao_bgl, tonemap_bgl,
-            shadow_sampler, linear_sampler, ssao_sampler, mat_sampler, env_sampler,
+            shadow_sampler, linear_sampler, ssao_sampler, env_sampler,
             globals_buf, objects_buf, lights_buf,
             dir_shadow_vp_buf, local_shadow_vp_bufs,
             _local_shadow_tex: local_shadow_tex,

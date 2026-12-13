@@ -121,13 +121,20 @@ pub fn build_urp_project_settings(tree: &mut UiTree, pane: UiNodeId, app: &App, 
     }
     tree.add_child(pane, flags);
 
-    let summary = format!(
-        "Active: {} · {} · MaxTex {} · Skybox 2K · {}",
-        urp.quality_tier.short_label(),
-        urp.anisotropic_filtering.label(),
-        urp.max_texture_size,
-        urp.tonemap_mode.label(),
+    pill_row(
+        tree,
+        pane,
+        state,
+        "UrpRow_Aniso",
+        "Anisotropic Filter",
+        [
+            ("UrpAniso_Off", "Off", urp.anisotropic_filtering == AnisotropicMode::Disabled),
+            ("UrpAniso_8x", "8x", urp.anisotropic_filtering == AnisotropicMode::PerTexture8x),
+            ("UrpAniso_16x", "16x", urp.anisotropic_filtering == AnisotropicMode::Forced16x),
+        ],
     );
+
+    let summary = format!("Material texture cap on scene import: {} px", urp.max_texture_size);
     let info = kit::text(tree, "SetUrp::info", &summary, 11.0, pk::MUTED, FontKind::Sans, None);
     tree.add_child(pane, info);
 }
@@ -238,6 +245,9 @@ pub fn handle_urp_command(name: &str, state: &mut EditorState, app: &mut App) ->
         "UrpTm_Neutral" => urp.tonemap_mode = TonemapMode::Neutral,
         "UrpTm_AgxBase" => urp.tonemap_mode = TonemapMode::AgxBase,
         "UrpTm_AgxPunchy" => urp.tonemap_mode = TonemapMode::AgxPunchy,
+        "UrpAniso_Off" => urp.anisotropic_filtering = AnisotropicMode::Disabled,
+        "UrpAniso_8x" => urp.anisotropic_filtering = AnisotropicMode::PerTexture8x,
+        "UrpAniso_16x" => urp.anisotropic_filtering = AnisotropicMode::Forced16x,
         "UrpAniso_Cycle" => {
             urp.anisotropic_filtering = match urp.anisotropic_filtering {
                 AnisotropicMode::Disabled => AnisotropicMode::PerTexture8x,

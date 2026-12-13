@@ -3,7 +3,7 @@ use crate::asset_import;
 use crate::state::{EditorState, audio};
 use me_app::App;
 use me_base::Vec3;
-use me_render::SceneRenderer;
+use me_render::{SceneEnvironment, SceneRenderer};
 
 impl EditorState {
     /// Mount a project's `assets/` folder as the Project browser root and expand `assets/scenes`.
@@ -50,19 +50,20 @@ impl EditorState {
             }
         }
         self.selected_asset = None;
-        if !crate::preview_lighting::has_project_preference(self) {
-            self.tools.ambient_intensity = loaded.ambient_intensity;
-            self.tools.ibl_intensity = loaded.ibl_intensity;
-            self.tools.exposure_ev = loaded.exposure_ev;
-            self.tools.bloom_enabled = true;
-            self.tools.bloom_intensity = loaded.bloom_intensity;
-            self.tools.bloom_threshold = loaded.bloom_threshold;
-            self.tools.ssao_enabled = true;
-            self.tools.ssao_radius = loaded.ssao_radius;
-            self.tools.fog_enabled = loaded.fog_enabled;
-            self.tools.fog_color = loaded.fog_color;
-            self.tools.fog_density = loaded.fog_density;
-        }
+        let [r, g, b, fog_alpha] = loaded.fog_color;
+        crate::preview_lighting::set_scene_environment(self, SceneEnvironment {
+            ambient_intensity: loaded.ambient_intensity,
+            ibl_intensity: loaded.ibl_intensity,
+            exposure_ev: loaded.exposure_ev,
+            bloom_enabled: true,
+            bloom_intensity: loaded.bloom_intensity,
+            bloom_threshold: loaded.bloom_threshold,
+            ssao_enabled: true,
+            ssao_radius: loaded.ssao_radius,
+            fog_enabled: loaded.fog_enabled,
+            fog_color: [r, g, b],
+            fog_density: loaded.fog_density,
+        }, fog_alpha);
         self.scene_is_2d = false;
         self.set_rect_tool(false);
         self.scene_is_iso = false;

@@ -12,7 +12,7 @@ use me_asset::{CookedMesh, CookedVertex};
 use me_gpu::{
     wgpu, GpuDevice, MegaBuffer, MeshAllocation, TransientTexturePool,
 };
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 pub mod frame_debug_3d;
 mod skinning;
@@ -43,6 +43,8 @@ pub struct SceneRenderer {
     pipelines: Option<Arc<SharedPipelines>>,
     pipeline_format: wgpu::TextureFormat,
     textures: MaterialTextureBank,
+    material_sampler_off: OnceLock<wgpu::Sampler>,
+    material_sampler_8x: OnceLock<wgpu::Sampler>,
     mega_buffer: Arc<MegaBuffer>,
     builtin_mesh_count: usize,
     builtin_mega_cursors: (u64, u64),
@@ -121,6 +123,8 @@ impl SceneRenderer {
             pipelines: None,
             pipeline_format: output_format,
             textures,
+            material_sampler_off: OnceLock::new(),
+            material_sampler_8x: OnceLock::new(),
             mega_buffer: Arc::new(mega),
             builtin_mesh_count,
             builtin_mega_cursors,
@@ -150,7 +154,7 @@ impl SceneRenderer {
 
     fn shared_pipelines(&mut self) -> &Arc<SharedPipelines> {
         self.pipelines.get_or_insert_with(|| Arc::new(SharedPipelines::new(
-            &self.gpu, self.pipeline_format, self.textures.sampler.clone(), self.textures.env_sampler.clone(),
+            &self.gpu, self.pipeline_format, self.textures.env_sampler.clone(),
         )))
     }
 

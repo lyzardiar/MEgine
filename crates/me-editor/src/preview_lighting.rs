@@ -17,14 +17,25 @@ struct Snapshot {
     environment: SceneEnvironment,
     fog_alpha: f32,
     pipeline: RenderPipelineAsset,
+    // Existing files applied their saved environment to every scene.
+    #[serde(default = "legacy_environment_override")]
+    environment_override: bool,
 }
 
-impl Snapshot {
-    fn capture(state: &EditorState, app: &App) -> Self {
+fn legacy_environment_override() -> bool { true }
+
+#[derive(Clone, Copy, PartialEq)]
+struct PreviewEnvironment {
+    settings: SceneEnvironment,
+    fog_alpha: f32,
+}
+
+impl PreviewEnvironment {
+    fn capture(state: &EditorState) -> Self {
         let tools = &state.tools;
         let [r, g, b, fog_alpha] = tools.fog_color;
         Self {
-            environment: SceneEnvironment {
+            settings: SceneEnvironment {
                 ambient_intensity: tools.ambient_intensity,
                 ibl_intensity: tools.ibl_intensity,
                 fog_enabled: tools.fog_enabled,
@@ -38,12 +49,11 @@ impl Snapshot {
                 ssao_radius: tools.ssao_radius,
             },
             fog_alpha,
-            pipeline: app.world.get_resource::<RenderPipelineAsset>().copied().unwrap_or_default(),
         }
     }
 
-    fn install(self, state: &mut EditorState, app: &mut App) {
-        let env = self.environment;
+    fn install(self, state: &mut EditorState) {
+        let env = self.settings;
         let tools = &mut state.tools;
         tools.ambient_intensity = env.ambient_intensity;
         tools.ibl_intensity = env.ibl_intensity;
@@ -57,6 +67,32 @@ impl Snapshot {
         tools.bloom_threshold = env.bloom_threshold;
         tools.ssao_enabled = env.ssao_enabled;
         tools.ssao_radius = env.ssao_radius;
+    }
+}
+
+impl Snapshot {
+    fn capture(state: &EditorState, app: &App) -> Self {
+        let env = PreviewEnvironment::capture(state);
+        Self {
+            environment: env.settings,
+            fog_alpha: env.fog_alpha,
+            pipeline: app.world.get_resource::<RenderPipelineAsset>().copied().unwrap_or_default(),
+            environment_override: state.preview_lighting.environment_override,
+        }
+    }
+
+    fn environment(self) -> PreviewEnvironment {
+        PreviewEnvironment { settings: self.environment, fog_alpha: self.fog_alpha }
+    }
+
+    fn install(self, state: &mut EditorState, app: &mut App) {
+        let environment = if self.environment_override {
+            self.environment()
+        } else {
+            state.preview_lighting.scene_environment.unwrap_or_else(|| self.environment())
+        };
+        environment.install(state);
+        state.preview_lighting.environment_override = self.environment_override;
         app.world.insert_resource(self.pipeline);
     }
 
@@ -91,34 +127,48 @@ pub(crate) enum Gesture { Slider, FogColor }
 #[derive(Default)]
 pub(crate) struct History {
     enabled: bool,
-    has_preference: bool,
+    environment_override: bool,
+    scene_environment: Option<PreviewEnvironment>,
     pending: Option<(Gesture, Snapshot)>,
     undo: VecDeque<(Snapshot, Snapshot)>,
     redo: Vec<(Snapshot, Snapshot)>,
 }
 
 pub(crate) fn restore(state: &mut EditorState, app: &mut App) {
-    state.preview_lighting = History { enabled: true, ..Default::default() };
+    state.preview_lighting = History {
+        enabled: true,
+        scene_environment: Some(PreviewEnvironment::capture(state)),
+        ..Default::default()
+    };
     let result = (|| -> io::Result<Snapshot> {
         let data = layout_file::read(&state.project_root, FILE, MAX_BYTES)?;
         ron::from_str::<Snapshot>(&data).map_err(io::Error::other)
     })();
     match result {
-        Ok(settings) if settings.is_valid() => {
-            settings.install(state, app);
-            state.preview_lighting.has_preference = true;
-        }
+        Ok(settings) if settings.is_valid() => settings.install(state, app),
         Ok(_) => state.log("WARN", "Ignored out-of-range render preview settings"),
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => state.log("WARN", format!("Could not restore render preview settings: {error}")),
     }
 }
 
-pub(crate) fn has_project_preference(state: &EditorState) -> bool { state.preview_lighting.has_preference }
+pub(crate) fn set_scene_environment(state: &mut EditorState, settings: SceneEnvironment, fog_alpha: f32) {
+    let environment = PreviewEnvironment { settings, fog_alpha };
+    state.preview_lighting.scene_environment = Some(environment);
+    if !state.preview_lighting.environment_override {
+        environment.install(state);
+    }
+}
+
+pub(crate) fn reset_scene_environment(state: &mut EditorState, app: &mut App) {
+    if let Some((_, before)) = state.preview_lighting.pending.take() {
+        before.install(state, app);
+    }
+    set_scene_environment(state, SceneEnvironment::default(), 1.0);
+}
 
 fn save(state: &mut EditorState, settings: Snapshot) {
     if !state.preview_lighting.enabled { return; }
-    state.preview_lighting.has_preference = true;
     let result = (|| -> io::Result<()> {
         let text = ron::to_string(&settings).map_err(io::Error::other)?;
         layout_file::write(&state.project_root, FILE, &text)
@@ -130,9 +180,14 @@ fn save(state: &mut EditorState, settings: Snapshot) {
 }
 
 fn record(state: &mut EditorState, app: &App, before: Snapshot) {
-    let after = Snapshot::capture(state, app);
+    let mut after = Snapshot::capture(state, app);
     if before == after { return; }
     let history = &mut state.preview_lighting;
+    if before.environment() != after.environment() {
+        history.scene_environment.get_or_insert_with(|| before.environment());
+        history.environment_override = true;
+        after.environment_override = true;
+    }
     if history.undo.len() == HISTORY_LIMIT { history.undo.pop_front(); }
     history.undo.push_back((before, after));
     history.redo.clear();
