@@ -48,21 +48,28 @@ fn finish_loop(state: &mut EditorState, app: &mut App, enter: bool) {
     }
 }
 
-pub(super) struct NumericScrub { x: f32, initial: f32, min: f32, max: f32, moved: bool }
+pub(super) struct NumericScrub { x: f32, initial: f32, min: f32, max: f32, steps_per_unit: f32, moved: bool }
 
 pub(super) fn begin_scrub(state: &mut EditorState, app: &mut App, id: &str, x: f32) -> bool {
-    let Some(field) = id.strip_prefix(PREFIX).filter(|f| matches!(*f, CYCLES | FPS | START)) else { return false; };
+    let Some(field) = id.strip_prefix(PREFIX).filter(|f| matches!(*f, CYCLES | FPS | START) || limit_field(f).is_some()) else { return false; };
     let Some(value) = settings(state, app).filter(|_| super::editable(state, app)) else { return false; };
     let (initial, min, max) = match (field, value.flipbook.mode, value.flipbook.start_phase) {
+        ("limit_velocity.speed_limit", _, _) if value.limit_velocity.enabled => (value.limit_velocity.speed_limit, 0.0, 1000.0),
+        ("limit_velocity.dampen", _, _) if value.limit_velocity.enabled => (value.limit_velocity.dampen, 0.0, 1.0),
         (CYCLES, Mode::OverLifetime { cycles }, _) => (cycles as f32, 1.0, me_vfx::MAX_PARTICLE_FLIPBOOK_CYCLES as f32),
         (FPS, Mode::FixedFps { fps }, _) => (fps, 0.01, me_vfx::MAX_PARTICLE_FLIPBOOK_FPS),
         (START, _, Phase::FixedFrame(i)) => (i as f32, 0.0, value.flipbook.frames.len().saturating_sub(1).min(me_vfx::MAX_PARTICLE_FLIPBOOK_FRAMES - 1) as f32),
         _ => return false,
     };
+    let steps_per_unit = match limit_field(field) {
+        Some(0) => 10.0,
+        Some(_) => 100.0,
+        None => 1.0,
+    };
     if !same_group(state, id) { crate::keyboard::finish_text_focus(state, app); }
     begin(field, state, app);
     state.particle_inspector.focus = Some(id.into());
-    state.particle_inspector.flipbook.scrub = Some(NumericScrub { x, initial, min, max, moved: false });
+    state.particle_inspector.flipbook.scrub = Some(NumericScrub { x, initial, min, max, steps_per_unit, moved: false });
     true
 }
 
@@ -71,7 +78,10 @@ pub(super) fn move_scrub(state: &mut EditorState, x: f32) -> bool {
     let delta = x - scrub.x;
     scrub.moved |= delta.abs() >= 3.0;
     if scrub.moved {
-        let value = if delta.abs() < 0.5 { scrub.initial } else { (scrub.initial + (delta / 4.0).round()).clamp(scrub.min, scrub.max) };
+        let steps = (delta / 4.0).round();
+        let value = if steps == 0.0 { scrub.initial } else {
+            (scrub.initial + steps / scrub.steps_per_unit).clamp(scrub.min, scrub.max)
+        };
         state.numeric_draft = value.to_string();
     }
     true
@@ -146,6 +156,8 @@ fn blur(state: &mut EditorState) {
 }
 
 pub(super) fn cancel(state: &mut EditorState) {
+    // Limit fields handle Escape before the generic pointer release path.
+    state.particle_inspector.flipbook.scrub = None;
     blur(state);
     state.particle_inspector.text = Draft::default();
 }
