@@ -184,6 +184,11 @@ impl Cache {
     pub(super) fn pixel_bytes(&self) -> usize { self.bytes }
 
     #[cfg(test)]
+    pub(super) fn raster_bytes(&self) -> usize {
+        self.entries.values().filter_map(|e| e.pixels.as_ref()).map(|p| p.as_raw().len()).sum()
+    }
+
+    #[cfg(test)]
     pub(super) fn decoded_versions(&self) -> u64 { self.version }
     #[cfg(test)]
     pub(super) fn disk_counts(&self) -> (usize, usize, usize) {

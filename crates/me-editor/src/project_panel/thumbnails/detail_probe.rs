@@ -22,7 +22,7 @@ fn inspector_detail_replaces_the_previous_source_and_reuses_the_current_one() {
     for source in [&red, &green, &red] {
         cache.begin(1, 64);
         assert!(cache.request_detail(source, true));
-        assert_eq!(cache.pixel_bytes(), 64 * 64 * 4);
+        assert_eq!(cache.raster_bytes(), 64 * 64 * 4);
         assert!(cache.cached(source));
         assert!(!cache.cached(if source == &red { &green } else { &red }));
     }
@@ -136,8 +136,10 @@ fn project_dense_inspector_detail_gpu_fragments_switch_and_release() {
     let detail = renderer.detail.atlas.as_ref().unwrap();
     assert_eq!(detail.layout.edge, DETAIL_EDGE);
     assert_eq!((detail.draw_count(), detail.last_uploads), (4, 1));
-    let bytes = renderer.detail.cache.pixel_bytes();
+    let bytes = renderer.detail.cache.raster_bytes();
+    let accounted = renderer.detail.cache.pixel_bytes();
     assert_eq!(bytes, 512 * 512 * 4);
+    assert!(accounted >= bytes);
     let image = pixels(&renderer, &gpu, &output);
     assert_eq!(rgb(&image, 320, 256), [0; 3], "covered center");
     assert_eq!(rgb(&image, 65, 1), [0; 3], "transparent corner");
@@ -178,13 +180,13 @@ fn project_dense_inspector_detail_gpu_fragments_switch_and_release() {
     let [r, g, _] = rgb(&changed, 180, 256);
     assert!(g > r);
     assert_eq!(rgb(&changed, 24, 24), rgb(&image, 24, 24));
-    assert_eq!(renderer.detail.cache.pixel_bytes(), bytes);
+    assert_eq!(renderer.detail.cache.raster_bytes(), bytes);
     assert_eq!(renderer.detail.atlas.as_ref().unwrap().last_uploads, 1);
     assert_eq!(renderer.atlas.as_ref().unwrap().last_uploads, 0);
     renderer.prepare(&gpu, output.format, &PaintOutput::default(), &native, SIZE);
     assert!(renderer.detail.atlas.is_none());
     assert_eq!(renderer.detail.cache.pixel_bytes(), 0);
     eprintln!(
-        "detail: slots={grid} grid_edge=40 selected_edge=512 bytes={bytes} fragments=4 uploads=1 hot_uploads=0 switch_submit={first:?} switch_ready={elapsed:?} frames={frames} hidden_bytes=0"
+        "detail: slots={grid} grid_edge=40 selected_edge=512 bytes={bytes} with_dependencies={accounted} fragments=4 uploads=1 hot_uploads=0 switch_submit={first:?} switch_ready={elapsed:?} frames={frames} hidden_bytes=0"
     );
 }

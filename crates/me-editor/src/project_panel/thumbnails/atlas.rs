@@ -282,8 +282,20 @@ fn project_atlas_keeps_recent_pixels_and_pins_visible_sources_during_eviction() 
     recycle_slots(&mut resident, &mut free, &cache, true);
     assert_eq!(resident.len(), 20);
     assert!(images[44..].iter().all(|key| resident.contains_key(key)));
-    // The same paths from a new Project index no longer own those pixels.
+    // Unchanged files keep their slots only after revalidation in the new index.
     cache.begin(2, 32);
+    assert!(images[44..].iter().all(|key| cache.visible(key).is_none()));
+    cache.request_many(images[44..].iter(), true);
+    recycle_slots(&mut resident, &mut free, &cache, false);
+    assert_eq!(resident.len(), 20);
+    assert!(images[44..].iter().all(|key| {
+        cache.visible(key).unwrap().version == resident[key].1
+    }));
+    // Reusing the path with new content must still release every stale slot.
+    for key in &images[44..] {
+        image::RgbaImage::from_pixel(8, 8, image::Rgba([0, 255, 0, 255])).save(&key.path).unwrap();
+    }
+    cache.begin(3, 32);
     cache.request_many(images[44..].iter(), true);
     recycle_slots(&mut resident, &mut free, &cache, false);
     assert!(resident.is_empty());
