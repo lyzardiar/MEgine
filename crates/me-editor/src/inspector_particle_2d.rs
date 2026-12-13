@@ -635,6 +635,21 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, siz
     curve::attach(tree, root, state, size)
 }
 
+pub(crate) fn start_color_changed(state: &EditorState, app: &App) -> bool {
+    state.particle_inspector.color.is_some_and(|color| settings(state, app).is_none_or(|value| value.start_color != color))
+}
+
+pub(crate) fn curve_changed(state: &EditorState) -> bool {
+    let Some(curve) = &state.particle_inspector.curve else { return false; };
+    let picker_changed = state.color_target == Some(ColorTarget::ParticleGradient)
+        && state.particle_inspector.color != curve.rgba();
+    picker_changed || curve.changed(state, fields::display)
+}
+
+pub(crate) fn finish_curve_drag(state: &mut EditorState) {
+    if let Some(curve) = &mut state.particle_inspector.curve { curve.finish_drag(false); }
+}
+
 pub(crate) fn curve_open(state: &EditorState) -> bool { state.particle_inspector.curve.is_some() }
 
 fn curve_focus_section(name: &str) -> u8 {

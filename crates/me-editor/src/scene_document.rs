@@ -169,6 +169,7 @@ impl EditorState {
     }
 
     fn restore_document(&mut self, app: &mut App, path: PathBuf, bytes: Vec<u8>) -> Result<(), String> {
+        crate::scene_leave::check_replacement(self, app)?;
         let load = if is_binary_scene(&path) { load_scene_bin_bytes_with_diagnostics } else { load_scene_ron_bytes_with_diagnostics };
         let (mut scene, diagnostics) = load(&path, &bytes).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
         let revision = blake3::hash(&bytes);
@@ -493,6 +494,9 @@ impl EditorState {
                 self.refresh_assets();
                 open_recent::remember(self);
                 self.log("INFO", format!("Saved scene -> {relative}"));
+                if crate::inspector_particle_2d::curve_changed(self) || crate::inspector_particle_3d::curve_changed(self) {
+                    self.log("INFO", "Saved applied particle settings only. Apply the curve or gradient to include it.");
+                }
                 if self.camera_follow.polygon.is_some() { self.log("INFO", "Saved applied bounds only"); }
                 true
             }

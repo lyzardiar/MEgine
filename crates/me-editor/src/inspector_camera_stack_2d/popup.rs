@@ -36,6 +36,12 @@ enum Kind {
 
 struct Candidate { entity: Entity, id: u64, name: String, issue: Option<Issue> }
 
+pub(crate) fn mask_changed(state: &EditorState) -> bool {
+    let Some(draft) = &state.camera_stack.popup else { return false; };
+    let Kind::Mask { value, .. } = &draft.kind else { return false; };
+    *value != draft.row.map_or(draft.before.base_layer_mask, |row| draft.before.overlays[row].layer_mask)
+}
+
 pub(super) fn open_mask(state: &mut EditorState, base: Entity, row: Option<usize>, before: CameraStack2D) {
     let value = row.map_or(before.base_layer_mask, |row| before.overlays[row].layer_mask);
     let focus = if value == 0 { 0 } else { value.trailing_zeros() as usize };

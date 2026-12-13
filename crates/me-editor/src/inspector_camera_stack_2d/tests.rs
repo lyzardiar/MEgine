@@ -164,6 +164,30 @@ fn camera_stack_locate_winner_and_overlay_reveals_live_targets_without_editing_s
 }
 
 #[test]
+fn camera_mask_survives_cancelled_exit_and_applies_once() {
+    use crate::{scene_leave, state::ActiveModal};
+    let mut state = EditorState::default();
+    let mut app = crate::build_editor_shell_app(true);
+    let camera = Camera3D { projection: CameraProjection::Orthographic, ..Default::default() };
+    let stack = CameraStack2D { base_layer_mask: 1 << 31, ..Default::default() };
+    let base = app.world.spawn((LocalTransform::IDENTITY, SceneRecordId(1101), camera, stack.clone())).id();
+    state.select_entity(Some(base), &app);
+    let depth = app.world.resource::<TransactionLog>().undo_len();
+    command(MASK_BASE, &mut state, &mut app);
+    assert!(!mask_changed(&state));
+    assert!(popup::press("CameraStack2D_MaskLayer_31", &mut state, &mut app));
+    scene_leave::request(scene_leave::Action::Exit, &mut state, &mut app, None);
+    assert_eq!(state.active_modal, ActiveModal::SceneLeave);
+    assert!(state.window_action.is_none());
+    scene_leave::command("SceneLeaveCancel", &mut state, &mut app, None);
+    assert!(mask_changed(&state));
+    assert_eq!(app.world.get::<CameraStack2D>(base), Some(&stack));
+    assert!(popup::press("CameraStack2D_MaskApply", &mut state, &mut app));
+    assert_eq!(app.world.get::<CameraStack2D>(base).unwrap().base_layer_mask, 0);
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), depth + 1);
+}
+
+#[test]
 fn project_layer_name_in_camera_stack_popup_keeps_bit_31_and_undo() {
     use crate::state::tag_layers;
     let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();

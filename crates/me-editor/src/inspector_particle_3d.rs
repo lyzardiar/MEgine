@@ -369,6 +369,15 @@ pub(crate) fn pointer_move(cursor: [f32; 2], state: &mut EditorState) -> bool {
     fields::move_scrub(state, cursor[0])
 }
 
+pub(crate) fn curve_changed(state: &EditorState) -> bool {
+    let Some(curve) = &state.particle_3d_inspector.curve else { return false; };
+    curve.changed(state, fields::display)
+}
+
+pub(crate) fn finish_curve_drag(state: &mut EditorState) {
+    if let Some(curve) = &mut state.particle_3d_inspector.curve { curve.finish_drag(false); }
+}
+
 pub(crate) fn curve_open(state: &EditorState) -> bool {
     state.particle_3d_inspector.curve.is_some()
 }

@@ -365,7 +365,7 @@ pub(crate) enum MixerLeave {
 pub(crate) fn request_leave(state: &mut crate::state::EditorState, app: &mut App, action: MixerLeave) -> bool {
     state.mixer.finish_drag(true, app, state.is_playing);
     if !state.mixer.dirty() && state.mixer.draft.is_none() { return false; }
-    state.close_menus();
+    crate::scene_leave::close_transient_menus(state);
     state.mixer.leave = Some(action);
     state.mixer.notice = None;
     state.active_modal = crate::state::ActiveModal::AudioMixerLeave;

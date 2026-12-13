@@ -45,7 +45,7 @@ fn folders(state: &EditorState, folder: &Path) -> io::Result<Vec<PathBuf>> {
 pub(crate) fn open(state: &mut EditorState, app: &mut App) {
     if !available(state) { return; }
     crate::scene_leave::finish_scene_text(state, app);
-    state.close_menus();
+    crate::scene_leave::close_transient_menus(state);
     state.input_actions.suspend_capture();
     state.release_game_input();
     state.flush_game_pointer(app);

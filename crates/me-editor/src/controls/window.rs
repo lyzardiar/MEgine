@@ -153,14 +153,22 @@ impl EditorInputController {
         crate::canvas_layout_actions::aspect::cancel_ratio(state);
         crate::inspector_canvas_control_actions::cancel_softness_draft(state);
         if crate::canvas_layout_actions::aspect::picked(state) { state.close_menus(); }
+        // Alt-tabbing during a leave decision must not act as Cancel in an
+        // Apply/Cancel popup behind the modal.
+        let deciding = crate::scene_leave::blocking(state) || matches!(state.active_modal,
+            crate::state::ActiveModal::SceneOpen | crate::state::ActiveModal::SceneSaveAs);
         crate::polygon_vertices::blur(state);
         crate::inspector_panel::line_renderer_2d::scene::blur(state);
-        crate::inspector_camera_stack_2d::cancel(state);
+        if !deciding || !crate::inspector_camera_stack_2d::mask_changed(state) { crate::inspector_camera_stack_2d::cancel(state); }
         crate::inspector_virtual_camera_2d::reset(state);
         crate::inspector_lod_group::blur_number(state, app);
-        if crate::inspector_panel::trail::blur(state, app) { self.active_drag = None; }
-        crate::inspector_image_fill::gradient::cancel(state);
-        if crate::inspector_graphic_effects::cancel(state) { self.active_drag = None; }
+        if !deciding || state.open_menu != crate::state::OpenMenu::ColorPicker {
+            if crate::inspector_panel::trail::blur(state, app) { self.active_drag = None; }
+            crate::inspector_image_fill::gradient::cancel(state);
+            if crate::inspector_graphic_effects::cancel(state) { self.active_drag = None; }
+        } else if matches!(self.active_drag, Some(super::ActiveDrag::Slider { ref id, .. }) if id.starts_with("Slider_Color")) {
+            self.active_drag = None;
+        }
         crate::inspector_components::physics_3d::joint_tool::finish(state, app, false);
         crate::inspector_panel::prefab::apply::blur(state);
         if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; }
@@ -175,7 +183,9 @@ impl EditorInputController {
         crate::inspector_image_fill_actions::finish_draft(state, app, false);
         state.sprite_normal_preview.drag = None;
         crate::state::audio::input::cancel_drag(state, app);
-        crate::inspector_particle_2d::window_unfocus(state, app);
+        if !deciding || (!crate::inspector_particle_2d::curve_open(state) && state.open_menu != crate::state::OpenMenu::ParticleCollisionLayers) {
+            crate::inspector_particle_2d::window_unfocus(state, app);
+        }
         crate::inspector_particle_3d::window_unfocus(state);
         crate::particle_preview::input::window_blur(&mut state.particle_preview);
         state.tile_brush.cancel("Window lost focus");

@@ -111,6 +111,7 @@ impl EditorState {
     }
 
     pub(crate) fn new_2d_scene(&mut self, app: &mut App) {
+        if let Err(message) = crate::scene_leave::check_replacement(self, app) { self.log("WARN", message); return; }
         if self.is_playing { self.exit_play_mode(app); }
         if crate::state::audio::importer::guard(self, crate::state::audio::importer::Deferred::Command("New2DSceneBtn".into())) { return; }
         self.close_scene_audio(app);

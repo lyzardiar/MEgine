@@ -145,6 +145,11 @@ fn commit(state: &mut EditorState, app: &mut App, entity: Entity, kind: Kind, va
     edit_components(state, app, entity, label, [kind.edit(value)]);
 }
 
+pub(crate) fn color_changed(state: &EditorState) -> bool {
+    state.graphic_effects.draft.as_ref().is_some_and(|draft| matches!(draft.mode, input::Mode::Color { .. })
+        && (draft.invalid() || !draft.value.same(draft.before)))
+}
+
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
     if color_command(id, state, app) { return true; }
     let Some(kind) = Kind::ALL.into_iter().find(|kind| [kind.add(), kind.enabled(), kind.fold(), kind.color()].contains(&id)) else {

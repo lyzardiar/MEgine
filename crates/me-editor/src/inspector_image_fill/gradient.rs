@@ -77,6 +77,14 @@ fn popup_target(state: &EditorState) -> Option<&'static str> {
 
 pub(crate) fn popup_focused(state: &EditorState, id: &str) -> bool { popup_target(state) == Some(id) }
 
+pub(crate) fn changed(state: &EditorState) -> bool {
+    state.image_gradient_draft.as_ref().is_some_and(|draft| draft.invalid() || draft.original != draft.value)
+}
+
+pub(crate) fn finish_drag(state: &mut EditorState) {
+    if let Some(draft) = &mut state.image_gradient_draft { draft.drag = None; }
+}
+
 pub(crate) fn cancel(state: &mut EditorState) -> bool {
     let Some(draft) = state.image_gradient_draft.take() else { return false; };
     state.color_target = None;

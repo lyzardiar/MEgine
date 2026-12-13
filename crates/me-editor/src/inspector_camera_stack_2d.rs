@@ -9,7 +9,7 @@ mod row_tests;
 
 pub(crate) use panel::{build, decorate, reveal};
 pub(crate) use panel::shift_scroll as shift_inspector_scroll;
-pub(crate) use popup::{SEARCH, attach, text, wheel};
+pub(crate) use popup::{SEARCH, attach, mask_changed, text, wheel};
 
 use crate::{controls_ctx::hover_name, game_input::GameScreenPlan, state::{EditorState, FocusPanel, FocusedInput, OpenMenu}, workspace::find_rect};
 use me_app::App;
@@ -320,7 +320,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: Option<KeyCode>,
     }
     if state.active_modal != crate::state::ActiveModal::None { return false; }
     if state.open_menu == OpenMenu::CameraStack2D && ctrl && matches!(code, Some(KeyCode::KeyP | KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY)) {
-        cancel(state);
+        if code != Some(KeyCode::KeyS) || !mask_changed(state) { cancel(state); }
         return false;
     }
     if state.open_menu == OpenMenu::CameraStack2D { return popup::key(state, app, code, text, ctrl, shift, alt, repeat); }

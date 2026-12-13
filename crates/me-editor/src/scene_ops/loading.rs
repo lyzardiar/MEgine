@@ -91,6 +91,7 @@ impl EditorState {
     }
 
     pub fn load_suntemple_into_viewport(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+        if let Err(message) = crate::scene_leave::check_replacement(self, app) { self.log("WARN", message); return; }
         let Some(r) = renderer else { return };
         self.close_scene_audio(app);
         match asset_import::load_suntemple_scene(&self.project_root, app, r) {
@@ -100,6 +101,7 @@ impl EditorState {
     }
 
     pub fn load_suntemple_exterior_into_viewport(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+        if let Err(message) = crate::scene_leave::check_replacement(self, app) { self.log("WARN", message); return; }
         let Some(r) = renderer else { return };
         self.close_scene_audio(app);
         match asset_import::load_suntemple_exterior_scene(&self.project_root, app, r) {
@@ -109,6 +111,7 @@ impl EditorState {
     }
 
     pub fn load_bistro_day_into_viewport(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+        if let Err(message) = crate::scene_leave::check_replacement(self, app) { self.log("WARN", message); return; }
         let Some(r) = renderer else { return };
         self.close_scene_audio(app);
         match asset_import::load_bistro_day_scene(&self.project_root, app, r) {
@@ -118,6 +121,7 @@ impl EditorState {
     }
 
     pub fn load_bistro_night_into_viewport(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+        if let Err(message) = crate::scene_leave::check_replacement(self, app) { self.log("WARN", message); return; }
         let Some(r) = renderer else { return };
         self.close_scene_audio(app);
         match asset_import::load_bistro_night_scene(&self.project_root, app, r) {
@@ -144,6 +148,7 @@ impl EditorState {
             if self.sync_skinning_3d(app, renderer) { app.tick_edit_only(); }
             return Ok(());
         }
+        crate::scene_leave::check_replacement(self, app)?;
         let r = renderer.ok_or_else(|| "legacy scene requires a renderer".to_owned())?;
         if self.is_playing {
             self.exit_play_mode(app);

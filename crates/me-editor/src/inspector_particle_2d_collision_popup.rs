@@ -18,6 +18,7 @@ const ROW: f32 = 24.0;
 
 pub(in crate::inspector_particle_2d) struct Draft {
     entity: Entity,
+    before: u32,
     mask: u32,
     focus: u8,
     scroll: f32,
@@ -38,7 +39,11 @@ pub(super) fn open(state: &mut EditorState, app: &App, mask: u32) {
     let focus = mask.trailing_zeros().min(31) as u8 * u8::from(mask != 0);
     state.close_menus();
     state.open_menu = OpenMenu::ParticleCollisionLayers;
-    state.particle_inspector.collision.popup = Some(Draft { entity, mask, focus, scroll: f32::from(focus.saturating_sub(3)) * ROW });
+    state.particle_inspector.collision.popup = Some(Draft { entity, before: mask, mask, focus, scroll: f32::from(focus.saturating_sub(3)) * ROW });
+}
+
+pub(crate) fn changed(state: &EditorState) -> bool {
+    state.particle_inspector.collision.popup.as_ref().is_some_and(|draft| draft.mask != draft.before)
 }
 
 pub(crate) fn dismiss(state: &mut EditorState) {

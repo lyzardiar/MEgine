@@ -4,7 +4,7 @@ use crate::{
     audio_mixer_actions::{self, MixerLeave},
     keyboard::EditorKeyInput,
     kit,
-    state::{ActiveModal, EditorState, FocusedInput, WindowAction, audio},
+    state::{ActiveModal, ColorTarget, EditorState, FocusedInput, OpenMenu, WindowAction, audio},
     theme_ext::pk,
 };
 use me_app::App;
@@ -37,10 +37,11 @@ pub(crate) struct Pending {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Prompt { Audio, InputActions, Scene }
+enum Prompt { Inspector(&'static str), Audio, InputActions, Scene }
 
 #[derive(Default)]
 struct LeaveChoices {
+    inspector_discard: bool,
     audio_discard: bool,
     input_actions_discard: bool,
     mixer_resolved: bool,
@@ -50,7 +51,69 @@ pub(crate) fn blocking(state: &EditorState) -> bool {
     matches!(state.active_modal, ActiveModal::SceneLeave | ActiveModal::AudioMixerLeave)
 }
 
+fn popup_draft(state: &EditorState, app: &App) -> Option<&'static str> {
+    match state.open_menu {
+        OpenMenu::CameraStack2D if crate::inspector_camera_stack_2d::mask_changed(state) => Some("Camera Stack 2D layer mask"),
+        OpenMenu::ParticleCollisionLayers if crate::inspector_particle_2d::collision::popup::changed(state) => Some("Particle System 2D collision mask"),
+        OpenMenu::ColorPicker => match &state.color_target {
+            Some(ColorTarget::ImageGradient(_)) if crate::inspector_image_fill::gradient::changed(state) => Some("Image gradient"),
+            Some(ColorTarget::GraphicEffect(_)) if crate::inspector_graphic_effects::color_changed(state) => Some("Graphic effect color"),
+            Some(ColorTarget::Trail(_)) if crate::inspector_panel::trail::color_changed(state, app) => Some("Trail Renderer 2D color"),
+            Some(ColorTarget::LineRenderer2D) if crate::inspector_panel::line_renderer_2d::color_changed(state, app) => Some("Line Renderer 2D color"),
+            Some(ColorTarget::ParticleStart) if crate::inspector_particle_2d::start_color_changed(state, app) => Some("Particle System 2D start color"),
+            _ if state.raw_image_tint_draft.is_some_and(|(entity, tint)| {
+                app.world.get::<me_scene::UiRawImage>(entity).is_none_or(|raw| raw.preview_tint() != tint)
+            }) => Some("Raw Image tint"),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn inspector_draft(state: &EditorState, app: &App) -> Option<&'static str> {
+    let mut changes = [
+        state.camera_follow.polygon.as_ref().is_some_and(|draft| draft.changed(state)).then_some("Camera Follow 2D polygon bounds"),
+        crate::inspector_particle_2d::curve_changed(state).then_some("Particle System 2D curve or gradient"),
+        crate::inspector_particle_3d::curve_changed(state).then_some("Particle System 3D curve or gradient"),
+        popup_draft(state, app),
+    ].into_iter().flatten();
+    let first = changes.next()?;
+    Some(if changes.next().is_some() { "Multiple pending Inspector edits" } else { first })
+}
+
+// These menus own Apply/Cancel drafts. Keep their controls and text alive
+// beneath every confirmation, including a later mixer or scene decision.
+pub(crate) fn close_transient_menus(state: &mut EditorState) {
+    let keep = match state.open_menu {
+        OpenMenu::CameraStack2D => crate::inspector_camera_stack_2d::mask_changed(state),
+        OpenMenu::ParticleCollisionLayers => true,
+        OpenMenu::ColorPicker => state.raw_image_tint_draft.is_some() || matches!(state.color_target,
+            Some(ColorTarget::GraphicEffect(_) | ColorTarget::ImageGradient(_) | ColorTarget::Trail(_)
+                | ColorTarget::LineRenderer2D | ColorTarget::ParticleStart | ColorTarget::ParticleGradient)),
+        _ => false,
+    };
+    if !keep { state.close_menus(); }
+}
+
+// Startup and non-interactive loaders do not own a modal. Reject replacement
+// before touching the world unless the active leave request authorized it.
+pub(crate) fn check_replacement(state: &EditorState, app: &App) -> Result<(), String> {
+    if !state.inspector_discard_confirmed && let Some(name) = inspector_draft(state, app) {
+        return Err(format!("{name}: Apply or Cancel in the Inspector before changing scenes."));
+    }
+    Ok(())
+}
+
 pub(crate) fn finish_scene_text(state: &mut EditorState, app: &mut App) {
+    if state.open_menu == OpenMenu::ColorPicker && matches!(state.color_target, Some(ColorTarget::GraphicEffect(_) | ColorTarget::ImageGradient(_) | ColorTarget::Trail(_))) {
+        return;
+    }
+    // Curve text belongs to the Apply/Cancel popup. Blurring an invalid key
+    // here would restore the previous value before the user can cancel leaving.
+    if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref().is_some_and(|field| {
+        field.starts_with("Particle2DField_key.") && crate::inspector_particle_2d::curve_open(state)
+            || field.starts_with("Particle3DField_key.") && crate::inspector_particle_3d::curve_open(state)
+    }) { return; }
     if !state.is_playing && matches!(state.focused_input,
         FocusedInput::HierarchyRename | FocusedInput::InspectorName | FocusedInput::InspectorNumber
         | FocusedInput::InspectorCanvas | FocusedInput::InspectorScript)
@@ -86,12 +149,20 @@ fn request_with_choices(action: Action, choices: LeaveChoices, state: &mut Edito
     crate::inspector_panel::prefab::apply::finish_write(state, app);
     finish_scene_text(state, app);
 
+    // A modal consumes the next pointer release. Keep the position reached so
+    // far and end capture so that returning to the draft does not drag a key.
+    crate::inspector_image_fill::gradient::finish_drag(state);
+    crate::inspector_camera_follow_2d::polygon::finish_drag(state, true);
+    crate::inspector_particle_2d::finish_curve_drag(state);
+    crate::inspector_particle_3d::finish_curve_drag(state);
+    let inspector = if choices.inspector_discard { None } else { inspector_draft(state, app) };
+
     // The importer normally prompts in the Inspector. An external preview or a settings
     // dialog can hide it, so resolve the same draft above the workspace in that case.
     let audio = !choices.audio_discard && state.audio.draft.as_ref().is_some_and(|draft| draft.dirty());
     let input_actions = leaving_workspace && !choices.input_actions_discard && state.input_actions.panel.borrow().is_dirty();
     let previous = state.active_modal;
-    if !audio && !input_actions && !choices.mixer_resolved && leaving_workspace
+    if inspector.is_none() && !audio && !input_actions && !choices.mixer_resolved && leaving_workspace
         && audio_mixer_actions::request_leave(state, app, MixerLeave::Workspace)
     {
         state.release_game_input();
@@ -104,23 +175,25 @@ fn request_with_choices(action: Action, choices: LeaveChoices, state: &mut Edito
         state.exit_play_mode(app);
     }
     let dirty = if state.is_playing { state.pre_play_dirty } else { state.scene_dirty };
-    if audio || input_actions || dirty {
-        state.close_menus();
+    if inspector.is_some() || audio || input_actions || dirty {
+        close_transient_menus(state);
         state.release_game_input();
         state.flush_game_pointer(app);
-        let prompt = if audio { Prompt::Audio } else if input_actions { Prompt::InputActions } else { Prompt::Scene };
-        let focus = if prompt == Prompt::InputActions { 2 } else { 0 };
+        let prompt = if let Some(name) = inspector { Prompt::Inspector(name) } else if audio { Prompt::Audio } else if input_actions { Prompt::InputActions } else { Prompt::Scene };
+        let focus = if matches!(prompt, Prompt::Inspector(_) | Prompt::InputActions) { 2 } else { 0 };
         state.pending_scene_leave = Some(Pending { action, previous, prompt, focus, error: None, choices });
         state.active_modal = ActiveModal::SceneLeave;
     } else {
-        proceed(action, choices.audio_discard, state, app, renderer);
+        proceed(action, choices, state, app, renderer);
     }
 }
 
-fn proceed(action: Action, audio_discard: bool, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
-    // The low-level loaders ordinarily guard dirty audio edits as well. An
-    // explicit Discard authorizes this attempt without clearing the draft.
-    state.audio.scene_replacement_confirmed = audio_discard && !matches!(action, Action::Project(_) | Action::Exit);
+fn proceed(action: Action, choices: LeaveChoices, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+    // Only a completed replacement clears drafts. A failed load or a later
+    // cancellation must never consume a discard choice or authorize a retry.
+    let replacing = !matches!(action, Action::Project(_) | Action::Exit);
+    state.audio.scene_replacement_confirmed = choices.audio_discard && replacing;
+    state.inspector_discard_confirmed = choices.inspector_discard && replacing;
     match action {
         Action::New => state.reset_default_scene(app),
         Action::New2d => state.new_2d_scene(app),
@@ -131,6 +204,7 @@ fn proceed(action: Action, audio_discard: bool, state: &mut EditorState, app: &m
         Action::Project(root) => crate::external_project_ui::schedule_native(state, root),
         Action::Exit => state.window_action = Some(WindowAction::CloseConfirmed),
     }
+    state.inspector_discard_confirmed = false;
     state.audio.scene_replacement_confirmed = false;
 }
 
@@ -166,6 +240,14 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
         "SceneLeaveDiscard" => false,
         _ => { state.pending_scene_leave = Some(pending); return; }
     };
+    if matches!(pending.prompt, Prompt::Inspector(_)) {
+        // Save and Ctrl+S cannot publish a staged Inspector edit.
+        if save { state.pending_scene_leave = Some(pending); return; }
+        pending.choices.inspector_discard = true;
+        state.active_modal = pending.previous;
+        request_with_choices(pending.action, pending.choices, state, app, renderer);
+        return;
+    }
     if pending.prompt == Prompt::Audio {
         if !save {
             pending.choices.audio_discard = true;
@@ -206,7 +288,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
         }
     }
     state.active_modal = pending.previous;
-    proceed(pending.action, pending.choices.audio_discard, state, app, renderer);
+    proceed(pending.action, pending.choices, state, app, renderer);
 }
 
 pub(crate) fn key(input: EditorKeyInput<'_>, mods: ModifiersState, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
@@ -241,6 +323,10 @@ pub(crate) fn key(input: EditorKeyInput<'_>, mods: ModifiersState, state: &mut E
         Some(KeyCode::KeyS) if mods.control_key() || mods.super_key() => CHOICES[0],
         Some(KeyCode::Tab | KeyCode::ArrowLeft | KeyCode::ArrowRight) => {
             let back = input.code == Some(KeyCode::ArrowLeft) || input.code == Some(KeyCode::Tab) && mods.shift_key();
+            if matches!(pending.prompt, Prompt::Inspector(_)) {
+                pending.focus = if pending.focus == 2 { 1 } else { 2 };
+                return;
+            }
             pending.focus = (pending.focus + if back { 2 } else { 1 }) % CHOICES.len();
             return;
         }
@@ -252,6 +338,7 @@ pub(crate) fn key(input: EditorKeyInput<'_>, mods: ModifiersState, state: &mut E
 
 pub(crate) fn title(state: &EditorState) -> &'static str {
     match state.pending_scene_leave.as_ref().map(|pending| pending.prompt) {
+        Some(Prompt::Inspector(_)) => "Unapplied Inspector Changes",
         Some(Prompt::Audio) => "Unsaved Audio Import Settings",
         Some(Prompt::InputActions) => "Unsaved Input Actions",
         _ => "Unsaved Scene Changes",
@@ -270,6 +357,7 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
         Action::Exit => "closing the editor".into(),
     };
     let (name, prompt, labels) = match pending.prompt {
+        Prompt::Inspector(name) => (name.into(), format!("Discard changes before {destination}?"), ["", "Discard", "Keep Editing"]),
         Prompt::Audio => {
             let name = state.audio.draft.as_ref().map(|draft| draft.path.display().to_string()).unwrap_or_default();
             (name, format!("Apply settings before {destination}?"), ["Apply", "Discard", "Cancel"])
@@ -285,10 +373,14 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
     };
     line("SceneLeaveName", &name, pk::HI);
     line("SceneLeaveMessage", &prompt, pk::TEXT);
+    if matches!(pending.prompt, Prompt::Inspector(_)) {
+        line("SceneLeaveDraft", "Scene saves exclude drafts. Apply or cancel in the Inspector.", pk::TEXT);
+    }
     if state.is_playing && pending.prompt == Prompt::Scene { line("SceneLeavePlay", "Save stops Play and writes the edit scene.", pk::TEXT); }
     if let Some(error) = &pending.error { line("SceneLeaveError", error, pk::ERR); }
     let row = kit::row(tree, "SceneLeaveChoices", 42.0, 8.0, [14.0, 14.0]);
     for (index, (id, label)) in CHOICES.into_iter().zip(labels).enumerate() {
+        if label.is_empty() { continue; }
         let focus = pending.focus == index;
         let button = kit::text_btn(tree, state, id, None, label, false, 28.0, true, focus, pk::HI);
         if focus && let Some(node) = tree.get_mut(button) { node.style.border_color = pk::PINK; }

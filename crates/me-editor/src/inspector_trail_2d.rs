@@ -269,6 +269,12 @@ fn candidate_color(mut rgba: [f32; 4], channel: Option<&(usize, Text)>) -> Optio
     rgba.iter().all(|value| (0.0..=1.0).contains(value)).then_some(rgba)
 }
 
+pub(crate) fn color_changed(state: &EditorState, app: &App) -> bool {
+    let Some(Edit { field, entity, draft: Draft::Color { rgba, channel }, .. }) = &state.trail_inspector.edit else { return false; };
+    let Some(value) = app.world.get::<TrailRenderer2D>(*entity) else { return true; };
+    candidate_color(*rgba, channel.as_ref()) != Some(field.read_color(value))
+}
+
 pub(crate) fn color(state: &EditorState, app: &App, field: Field) -> [f32; 4] {
     if let Some(edit) = &state.trail_inspector.edit && edit_current(edit, state) && edit.field == field
         && let Draft::Color { mut rgba, ref channel } = edit.draft {

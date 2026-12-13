@@ -271,6 +271,13 @@ fn display_color([r, g, b, a]: [f32; 4]) -> [f32; 4] {
     [r, g, b, a]
 }
 
+pub(crate) fn color_changed(state: &EditorState, app: &App) -> bool {
+    let tool = &state.line_renderer_2d;
+    tool.color.zip(tool.owner).is_some_and(|(color, entity)| {
+        app.world.get::<LineRenderer2D>(entity).is_none_or(|value| color != display_color(value.color))
+    })
+}
+
 pub(crate) fn color(state: &EditorState) -> [f32; 4] { state.line_renderer_2d.color.unwrap_or([1.0; 4]) }
 
 pub(crate) fn stage_color(state: &mut EditorState, rgba: [f32; 4]) {

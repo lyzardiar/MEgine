@@ -11,7 +11,7 @@ pub(super) const POPUP: &str = "Particle2DCurvePopup";
 const PADDING: f32 = 9.0;
 const PLOT_H: f32 = 116.0;
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) enum Keys {
     Size(Vec<ParticleSizeKey>),
     Color(Vec<ParticleColorKey>),
@@ -19,6 +19,7 @@ pub(super) enum Keys {
 
 #[derive(Clone)]
 pub(crate) struct Curve {
+    original: Keys,
     pub(super) keys: Keys,
     pub selected: Option<usize>,
     pub insert: bool,
@@ -46,9 +47,20 @@ impl Curve {
     }
 
     fn from_keys(keys: Keys, fixed_endpoints: bool) -> Self {
-        let mut result = Self { keys, selected: None, insert: false, drag: None, scroll: 0.0, fixed_endpoints, trails: false };
+        let mut result = Self { original: keys.clone(), keys, selected: None, insert: false, drag: None, scroll: 0.0, fixed_endpoints, trails: false };
         if result.len() != 0 { result.selected = Some(0); }
         result
+    }
+
+    // All three editors stage key text as a group before publishing it to keys.
+    // Include invalid/incomplete input, but ignore focus, selection and graph navigation.
+    pub(crate) fn changed(&self, state: &EditorState, display: for<'a> fn(&'a EditorState, &str, &'a str) -> &'a str) -> bool {
+        if self.keys != self.original { return true; }
+        ["key.t", "key.multiplier", "key.rgba[0]", "key.rgba[1]", "key.rgba[2]", "key.rgba[3]"].into_iter().any(|field| {
+            let Some(value) = self.read(field) else { return false; };
+            let draft = display(state, field, &value);
+            draft != value && draft.trim().parse::<f32>().ok() != value.parse::<f32>().ok()
+        })
     }
 
     pub fn len(&self) -> usize { match &self.keys { Keys::Size(keys) => keys.len(), Keys::Color(keys) => keys.len() } }

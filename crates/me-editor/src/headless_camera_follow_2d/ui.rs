@@ -586,7 +586,11 @@ impl Editor {
         require(saved == committed && before_reopen == before_save,
             format!("{}: save changed the committed bounds or draft: before {before_save}, after {before_reopen}", path.display()))?;
 
-        self.open_path(path)?;
+        require(self.state.open_scene_document(path, &mut self.app).is_err()
+            && self.polygon_archive_state(&saved) == before_reopen, "Unconfirmed reopen lost the saved scene's draft")?;
+        crate::scene_leave::request(crate::scene_leave::Action::Open(path.to_owned()), &mut self.state, &mut self.app, None);
+        require(crate::scene_leave::blocking(&self.state), "Reopen skipped the unapplied bounds choice")?;
+        self.click("SceneLeaveDiscard")?;
         let camera = self.entity("Camera")?;
         committed.target = RuntimeEntityBinding::Entity { entity: self.entity("Target_A")?, stable_id };
         let reopened = self.follow(camera)?;

@@ -39,6 +39,7 @@ impl EditorState {
     }
 
     pub fn reset_default_scene(&mut self, app: &mut App) {
+        if let Err(message) = crate::scene_leave::check_replacement(self, app) { self.log("WARN", message); return; }
         if audio::importer::guard(self, audio::importer::Deferred::Command("ResetDefaultSceneBtn".into())) { return; }
         self.close_scene_audio(app);
         if self.is_playing {
