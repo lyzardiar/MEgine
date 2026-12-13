@@ -7,6 +7,10 @@ use me_ecs::LocalTransform;
 use me_render::SpriteRenderer;
 use me_scene::{SceneName, TransactionLog};
 
+#[cfg(test)]
+#[path = "tests/target_menu.rs"]
+mod target_menu;
+
 fn invoke(app: &mut App, state: &mut EditorState, id: &str) {
     assert!(handle_unity_command(id, state, app, None), "{id}");
 }
@@ -40,6 +44,7 @@ fn sprite_ik_inspector_authoring_and_compact_geometry() {
     assert!(crate::inspector_skin2d::drop_rig(&mut state, &mut app, host, &rig));
     invoke(&mut app, &mut state, "Btn_IkAddChain");
     let count = app.world.resource::<TransactionLog>().undo_len();
+    invoke(&mut app, &mut state, "Pick_IkMidJoint_1");
     invoke(&mut app, &mut state, "IkChoice_Pick_IkMidJoint_1_2");
     let chain = &app.world.get::<SpriteIk2D>(host).unwrap().solvers[0];
     assert_eq!((chain.root_joint_id, chain.mid_joint_id, chain.effector), (1, 2, IkEffector2D::default()));
@@ -152,6 +157,7 @@ fn sprite_ik_locked_host_rolls_back_preview_and_rejects_stale_menu_and_target() 
     assert_eq!(author::snapshot(&app.world, app.world.get::<SpriteIk2D>(host).unwrap()), before);
     assert_eq!(app.world.resource::<TransactionLog>().undo_len(), history);
     state.locked_entities.remove(&host.to_bits());
+    invoke(&mut app, &mut state, "CompMenu_SpriteIk2D");
     invoke(&mut app, &mut state, "Remove_SpriteIk2D");
     assert!(app.world.get::<SpriteIk2D>(host).is_none());
     assert!(state.undo(&mut app).is_some());

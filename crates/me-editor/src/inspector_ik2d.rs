@@ -25,6 +25,7 @@ use std::collections::HashSet;
 pub(crate) struct UiState {
     folded: HashSet<(Entity, u32)>,
     search: String,
+    picker_owner: Option<Entity>,
     drop_feedback: Option<(Entity, u32, bool)>,
     session: Option<input::Session>,
 }

@@ -24,7 +24,8 @@ pub(super) fn toggle_fold(state: &mut EditorState, id: &'static str) {
     if !state.canvas_fields_folded.remove(id) { state.canvas_fields_folded.insert(id); }
 }
 
-fn open(state: &mut EditorState, name: &str) {
+fn open(state: &mut EditorState, app: &mut App, host: Entity, name: &str) {
+    app.world.get_resource_or_init::<UiState>().picker_owner = Some(host);
     state.canvas_picker_page = 0;
     state.canvas_picker = Some(name.into());
     state.open_menu = OpenMenu::CanvasPicker;
@@ -79,7 +80,9 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
     }
     let (prefix, cid) = control_id(picker)?;
     if !matches!(prefix, TARGET | ROOT | MID | TIP | MIRROR) { return None; }
-    if !can_edit { return Some(Vec::new()); }
+    if !can_edit || app.world.get_resource::<UiState>().and_then(|ui| ui.picker_owner) != state.inspected_entity() {
+        return Some(Vec::new());
+    }
     let entries = (|| {
         let host = state.inspected_entity()?;
         let chain = app.world.get::<SpriteIk2D>(host)?.solvers.iter().find(|chain| chain.id == cid)?;
@@ -95,6 +98,10 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
 fn choose(name: &str, state: &mut EditorState, app: &mut App, host: Entity) {
     let Some((picker, value)) = name.strip_prefix(CHOICE).and_then(|id| id.rsplit_once('_')) else { return };
     let Some((prefix, cid)) = control_id(picker) else { return };
+    if state.open_menu != OpenMenu::CanvasPicker || state.canvas_picker.as_deref() != Some(picker)
+        || !picker_entries(state, app, picker).is_some_and(|rows| rows.iter().any(|row|
+            matches!(row, MenuEntry::Item { id, enabled: true, .. } if id == name))) { return; }
+    state.close_menus();
     if prefix == TARGET {
         if value == "none" { bind(state, app, host, cid, None); }
         else if let Some(target) = value.parse().ok().and_then(Entity::try_from_bits) { bind(state, app, host, cid, Some(target)); }
@@ -124,7 +131,7 @@ pub(crate) fn target_picker_open(state: &EditorState) -> bool {
 
 pub(crate) fn keep_picker_open(state: &EditorState, id: &str) -> bool {
     let Some((kind, _)) = state.canvas_picker.as_deref().and_then(control_id).filter(|_| state.open_menu == OpenMenu::CanvasPicker) else { return false };
-    (kind == TARGET && id == SEARCH) || (matches!(kind, TARGET | ROOT | MID | TIP) && matches!(id, "CanvasPickerNext" | "CanvasPickerPrevious"))
+    id.starts_with(CHOICE) || (kind == TARGET && id == SEARCH) || (matches!(kind, TARGET | ROOT | MID | TIP) && matches!(id, "CanvasPickerNext" | "CanvasPickerPrevious"))
 }
 
 pub(crate) fn drop_target(state: &mut EditorState, app: &mut App, slot: &str, dragged: Entity) -> bool {
@@ -196,7 +203,7 @@ fn edit(id: &str, keyed: Option<(&str, u32)>, state: &mut EditorState, app: &mut
             state.canvas_controls.focus = Some("Slot_Skin2dRig".into());
             crate::inspector_skin2d::command("Slot_Skin2dRig", state, app);
         }
-        MENU => open(state, MENU),
+        MENU => crate::inspector_actions::components::bind_named_menu(state, OpenMenu::CanvasPicker, MENU),
         SEARCH => {}
         _ if id.starts_with(CHOICE) => choose(id, state, app, host),
         _ if input::begin_field(state, app, host, id) => {}
@@ -231,7 +238,7 @@ fn edit_chain(state: &mut EditorState, app: &mut App, host: Entity, ik: &mut Spr
         ROOT | MID | TIP | TARGET | MIRROR => {
             if resolved.is_some() {
                 if action == TARGET { app.world.get_resource_or_init::<UiState>().search.clear(); }
-                open(state, id);
+                open(state, app, host, id);
             }
             return;
         }

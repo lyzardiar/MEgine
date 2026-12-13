@@ -5,6 +5,10 @@ use me_scene::{RectTransform, TransactionLog, UiCanvas};
 use me_ui::{UiTree, WidgetKind};
 use winit::event::{ElementState, MouseButton};
 
+#[cfg(test)]
+#[path = "tests/layer_menu.rs"]
+mod layer_menu;
+
 struct Editor { app: App, state: EditorState, input: EditorInputController }
 
 impl Editor {

@@ -139,7 +139,11 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
             crate::inspector_actions::components::bind_named_menu(state, OpenMenu::CanvasPicker, MENU);
             return true;
         }
-        LAYER => { state.canvas_picker = Some(id.into()); state.canvas_picker_page = 0; state.open_menu = OpenMenu::CanvasPicker; return true; }
+        LAYER => {
+            state.canvas_picker_page = 0;
+            crate::inspector_actions::components::bind_named_menu(state, OpenMenu::CanvasPicker, LAYER);
+            return true;
+        }
         "CanvasEdit_SortingGroupOrder" => {
             if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(ORDER) { return true; }
             state.focus_panel = FocusPanel::Inspector;
@@ -163,7 +167,11 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
             group.order_in_layer = group.order_in_layer.saturating_add(delta);
             "Change Sorting Group Order"
         }
-        _ if layer.is_some() => { group.sorting_layer = layer.unwrap().0.into(); "Change Sorting Group Layer" }
+        _ if layer.is_some() => {
+            state.close_menus();
+            group.sorting_layer = layer.unwrap().0.into();
+            "Change Sorting Group Layer"
+        }
         _ => return true,
     };
     write(state, app, entity, group, label);

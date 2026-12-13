@@ -12,7 +12,7 @@ pub(crate) mod actions;
 
 pub(crate) const FOLD: &str = "Fold_SortingGroup";
 pub(crate) const MENU: &str = "CompMenu_SortingGroup";
-const LAYER: &str = "SortingGroupLayerPickBtn";
+pub(crate) const LAYER: &str = "SortingGroupLayerPickBtn";
 const ORDER: &str = "SortingGroupOrder";
 const SCRUB: &str = "SortingGroupOrderScrub";
 const ORDER_INPUT: &str = "CanvasEdit_SortingGroupOrder";

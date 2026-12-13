@@ -34,6 +34,10 @@ const LAYER_PREFIX: &str = "Line2DLayer_";
 const ROW_PREFIX: &str = "Line2DPoint_";
 const MAX_POINTS: usize = LineRenderer2D::MAX_POINTS;
 
+#[cfg(test)]
+#[path = "inspector_line_renderer_2d/remove_menu.rs"]
+mod remove_menu;
+
 #[derive(Clone, Copy, PartialEq)]
 enum Field { Width, Order, Point(usize, usize) }
 
@@ -217,7 +221,8 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
         EDIT => {
             if scene::editable(state, app, entity) { state.line_renderer_2d.edit_points ^= true; }
         }
-        MENU | LAYER => { state.canvas_picker = Some(id.into()); state.open_menu = OpenMenu::CanvasPicker; }
+        MENU => crate::inspector_actions::components::bind_named_menu(state, OpenMenu::CanvasPicker, MENU),
+        LAYER => { state.canvas_picker = Some(id.into()); state.open_menu = OpenMenu::CanvasPicker; }
         COLOR => {
             state.line_renderer_2d.color = Some(display_color(value.color));
             state.color_target = Some(ColorTarget::LineRenderer2D);

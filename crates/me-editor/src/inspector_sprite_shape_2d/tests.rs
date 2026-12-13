@@ -8,6 +8,10 @@ use me_render::SpriteShape2D;
 use me_scene::{RectTransform, TransactionLog};
 use me_ui::{UiRect, UiTree};
 
+#[cfg(test)]
+#[path = "tests/paste_menu.rs"]
+mod paste_menu;
+
 fn setup() -> (App, EditorState) {
     let mut app = crate::build_editor_app(true);
     let mut state = EditorState::default();

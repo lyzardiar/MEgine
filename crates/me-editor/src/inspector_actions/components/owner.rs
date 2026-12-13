@@ -98,6 +98,8 @@ impl MenuOwner {
                 "ColShapePickBtn" => world.get::<me_physics::Collider3D>(entity).is_some_and(|collider| collider.enabled),
                 crate::canvas_binding_ui::CAMERA_PICKER => world.get::<me_scene::UiCanvas>(entity).is_some(),
                 layout::GROUP_MENU => world.get::<me_scene::UiLayoutGroup>(entity).is_some(),
+                "CompMenu_SpriteIk2D" => world.get::<me_render::SpriteIk2D>(entity).is_some(),
+                crate::inspector_panel::line_renderer_2d::MENU => world.get::<me_render::LineRenderer2D>(entity).is_some(),
                 layout::ELEMENT_MENU => world.get::<me_scene::UiLayoutElement>(entity).is_some(),
                 layout::aspect::MENU => world.get::<me_scene::AspectRatioFitter>(entity).is_some(),
                 layout::content_fit::MENU => {
@@ -106,7 +108,7 @@ impl MenuOwner {
                 crate::inspector_image_fill::gradient::MENU | crate::inspector_image_fill::gradient::DIRECTION => {
                     world.get::<me_scene::UiImage>(entity).is_some()
                 }
-                crate::inspector_sorting_group::MENU => {
+                crate::inspector_sorting_group::MENU | crate::inspector_sorting_group::LAYER => {
                     world.get::<me_render::SortingGroup>(entity).is_some()
                 }
                 _ => Control::from_menu(anchor).is_some_and(|kind| kind.present(world, entity))
@@ -211,6 +213,9 @@ fn named_action(id: &str) -> Option<&'static str> {
         "FitterMenu_Reset" | "FitterMenu_Remove" | layout::content_fit::BAKE => {
             Some(layout::content_fit::MENU)
         }
+        "Line2DRemove" => Some(crate::inspector_panel::line_renderer_2d::MENU),
+        "Reset_SpriteIk2D" | "Remove_SpriteIk2D" => Some("CompMenu_SpriteIk2D"),
+        _ if id.starts_with("SortingGroupLayer_") => Some(crate::inspector_sorting_group::LAYER),
         "AspectFitterMenu_Remove" => Some(layout::aspect::MENU),
         _ => canvas_control_menu::anchor_for_action(id)
             .or_else(|| crate::physics_2d::component_picker::anchor_for_action(id)),
@@ -252,6 +257,10 @@ pub(crate) fn reject_command(id: &str, state: &mut EditorState, app: &App) -> bo
         return true;
     };
     if !matches!(id, COPY | "CamFollow2DCtx_Pin") {
+        // Layer changes during Play update the runtime group without editing the saved scene.
+        if id.starts_with("SortingGroupLayer_") && state.is_playing && !state.locked_entities.contains(&owner.to_bits()) {
+            return false;
+        }
         let reason = super::blocked(state, app, owner);
         if !reason.is_empty() {
             state.status_message = reason.into();

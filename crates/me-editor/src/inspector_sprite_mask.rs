@@ -35,6 +35,10 @@ const PICKERS: [&str; 5] = [SOURCE, LOWER_LAYER, UPPER_LAYER, INTERACTION, MENU]
 const MODES: [(SpriteMaskInteraction, &str, &str); 3] = [(SpriteMaskInteraction::None, "None", "None"),
     (SpriteMaskInteraction::VisibleInside, "VisibleInside", "Visible Inside"), (SpriteMaskInteraction::VisibleOutside, "VisibleOutside", "Visible Outside")];
 
+#[cfg(test)]
+#[path = "inspector_sprite_mask/source_menu_tests.rs"]
+mod source_menu_tests;
+
 #[derive(Default)]
 pub(crate) struct EditorUi {
     drag: Cell<Option<CutoffDrag>>,
@@ -216,7 +220,12 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         return true;
     }
     if let Some((id, value)) = selection {
-        if picker_active(state, id) { apply_pick(state, app, owner, id, value); state.close_menus(); }
+        if picker_active(state, id) && (id != SOURCE || picker_entries(state, id).is_some_and(|rows|
+            rows.iter().any(|row| matches!(row, MenuEntry::Item { id, enabled: true, .. } if id == name))))
+        {
+            apply_pick(state, app, owner, id, value);
+            state.close_menus();
+        }
         return true;
     }
     if name == INTERACTION {
