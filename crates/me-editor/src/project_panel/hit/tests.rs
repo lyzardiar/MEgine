@@ -166,6 +166,89 @@ fn refresh_does_not_retarget_slice_selection_to_another_sheet_or_parent() {
 }
 
 #[test]
+fn project_sprite_and_slice_drag_create_root_sprites_at_the_scene_drop_point() {
+    use me_base::Vec3;
+    use me_ecs::{LocalTransform, ParentEntity};
+    use me_render::SpriteRenderer;
+    use me_scene::TransactionLog;
+
+    let dir = stage();
+    let root = dir.path().join("assets");
+    let whole_path = root.join("whole.png");
+    let sheet_path = root.join("sheet.png");
+    let image = image::RgbaImage::from_pixel(32, 32, image::Rgba([255; 4]));
+    image.save(&whole_path).unwrap();
+    image.save(&sheet_path).unwrap();
+    let whole = AssetMeta::for_path("assets/whole.png", ImporterKind::Sprite);
+    whole.write(&whole_path).unwrap();
+    let mut sheet = AssetMeta::for_path("assets/sheet.png", ImporterKind::Sprite);
+    sheet.sprite.mode = SpriteMode::Multiple;
+    let slice = sheet.sprite.add_slice("Offset".into(), [8, 8, 16, 16]).unwrap();
+    sheet.write(&sheet_path).unwrap();
+
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::for_project(dir.path().to_owned(), root.clone());
+    state.new_2d_scene(&mut app);
+    state.open_folder(root);
+    state.project_zoom = ZOOM_MIN;
+    state.expanded_project_sprites.insert(sheet.guid);
+    state.snap_enabled = false;
+    state.cam_target = Vec3::new(3.0, -2.0, 0.0);
+    state.cam_distance = 20.0;
+    let asset_index = |path: &Path| state.asset_index.iter().position(|entry| entry.path == path).unwrap();
+    let cases = [
+        (format!("ProjItem_{}", asset_index(&whole_path)), "whole", whole.guid, 0, 1.0, Vec3::new(4.8, -2.9, 0.0)),
+        (format!("ProjSlice_{}-{slice}", asset_index(&sheet_path)), "sheet", sheet.guid, slice, -1.0, Vec3::new(1.2, -1.1, 0.0)),
+    ];
+    let assert_sprite = |app: &App, entity, name: &str, guid, slice_id, expected| {
+        let sprite = app.world.get::<SpriteRenderer>(entity).unwrap();
+        assert_eq!((sprite.sprite_guid, sprite.sprite_slice_id), (Some(guid), slice_id));
+        assert_eq!(sprite.sprite_path, format!("assets/{name}.png"));
+        assert!(app.world.get::<ParentEntity>(entity).is_none());
+        let position = app.world.get::<LocalTransform>(entity).unwrap().translation_vec();
+        assert!(position.abs_diff_eq(expected, 0.0001), "{position:?} != {expected:?}");
+    };
+    let history = |app: &App| app.world.resource::<TransactionLog>().undo_len();
+    let mut input = EditorInputController::default();
+    for (source, name, guid, slice_id, direction, expected) in &cases {
+        let tree = crate::workspace::layout_published_workspace(&mut app, &state, 1600.0, 1000.0);
+        let from = point(&tree, source);
+        let viewport = find_rect(&tree, "scene_view").unwrap();
+        let to = [
+            viewport.x + viewport.width * 0.5 + direction * viewport.height * 0.1,
+            viewport.y + viewport.height * 0.5 + direction * viewport.height * 0.05,
+        ];
+        assert_eq!(hover_name(&tree, from[0], from[1]), *source);
+        assert_eq!(hover_name(&tree, to[0], to[1]), "scene_view");
+        let before = history(&app);
+        input.handle_cursor_moved(from[0], from[1], Some(&tree), &mut state, &mut app);
+        input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut state, &mut app, None);
+        assert!(matches!(input.active_drag, Some(crate::controls::ActiveDrag::SpriteAsset { .. })));
+        input.handle_cursor_moved(to[0], to[1], Some(&tree), &mut state, &mut app);
+        input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut state, &mut app, None);
+
+        let entity = state.selected.unwrap();
+        assert_sprite(&app, entity, name, *guid, *slice_id, *expected);
+        assert!(state.rect_tool);
+        assert_eq!(history(&app), before + 1);
+        assert_eq!(state.undo(&mut app).as_deref(), Some("Create Sprite"));
+        assert!(app.world.get_entity(entity).is_err());
+        assert_eq!(history(&app), before);
+        assert_eq!(state.redo(&mut app).as_deref(), Some("Create Sprite"));
+        state.select_by_name(&mut app, name);
+        assert_sprite(&app, state.selected.unwrap(), name, *guid, *slice_id, *expected);
+    }
+
+    assert!(state.try_save_current_scene(&mut app));
+    let path = state.active_scene_path.clone().unwrap();
+    state.open_scene_document(&path, &mut app).unwrap();
+    for (_, name, guid, slice_id, _, expected) in &cases {
+        state.select_by_name(&mut app, name);
+        assert_sprite(&app, state.selected.unwrap(), name, *guid, *slice_id, *expected);
+    }
+}
+
+#[test]
 fn slice_context_replays_a_stable_target_after_draft_discard_and_blocks_file_edits() {
     let dir = stage();
     let root = dir.path().join("assets");
