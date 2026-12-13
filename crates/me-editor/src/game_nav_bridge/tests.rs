@@ -168,7 +168,14 @@ fn failed_binding_load_uses_defaults_and_stop_reloads_repaired_asset() {
     let mut asset = InputActionAsset::builtin_default();
     let repaired = InputBinding::new(InputTrigger::Key(KeyCode::Q));
     asset.maps[0].actions.iter_mut().find(|action| action.name == "Jump").unwrap().bindings[0] = repaired;
-    asset.save(&path).unwrap();
+    // Ordinary authoring cannot silently replace an unreadable project asset.
+    // Simulate a separate repair, then require Play to read it from disk.
+    assert!(asset.save(&path).is_err());
+    assert_eq!(std::fs::read(&path).unwrap(), b"invalid (");
+    let replacement = path.with_extension("repaired.ron");
+    asset.save(&replacement).unwrap();
+    std::fs::rename(replacement, &path).unwrap();
+    assert_eq!(InputActionAsset::load(&path).unwrap(), asset);
     editor.state.enter_play_mode(&mut editor.app);
     assert_eq!(editor.eval().effective_binding("Gameplay/Jump", 0), Some(repaired));
     assert_eq!(editor.eval().effective_binding("Gameplay/MoveUp", 0), Some(InputBinding::new(InputTrigger::Key(KeyCode::W))));
