@@ -384,6 +384,12 @@ fn skin3d_importer_reimport_is_disabled_in_play_and_failure_retains_the_previous
     assert_eq!(metadata(&state, &path).unwrap().mesh_id, original);
 
     model(project.path(), "Arm", 1.0);
+    // Restore the source with a real geometry change. Reimporting identical
+    // bytes must keep the old GPU slot, even after a failed attempt.
+    let buffer = project.path().join("assets/Arm.bin");
+    let mut vertices = std::fs::read(&buffer).unwrap();
+    vertices[12..16].copy_from_slice(&0.75f32.to_le_bytes());
+    std::fs::write(&buffer, vertices).unwrap();
     let tree = inspector(&app, &state, 320.0, 640.0);
     let button = rect(&tree, "Btn_GlbReimport");
     let mut input = EditorInputController::default();
@@ -397,4 +403,11 @@ fn skin3d_importer_reimport_is_disabled_in_play_and_failure_retains_the_previous
     assert_ne!(updated, original);
     sync_preview(&state, &mut renderer);
     assert_eq!(metadata(&state, &path).unwrap().mesh_id, updated);
+    let slots = renderer.all_meshes().len();
+    assert!(control_actions::handle_unity_command("Btn_GlbReimport", &mut state, &mut app, Some(&mut renderer)));
+    assert!(state.status_message.contains("Reimported"), "{}", state.status_message);
+    sync_preview(&state, &mut renderer);
+    assert_eq!(app.world.get::<MeshRenderer>(entity).unwrap().mesh_id, updated);
+    assert_eq!(metadata(&state, &path).unwrap().mesh_id, updated);
+    assert_eq!(renderer.all_meshes().len(), slots);
 }
