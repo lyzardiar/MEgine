@@ -243,3 +243,6 @@ fn canvas_graphic_effects_local_coverage_and_order_offscreen() {
     assert_eq!((stats.coverage_hosts, stats.color_layers, stats.passes), (1, 1, 3));
     eprintln!("Canvas effects offscreen {:?} on {}, isolated Shadow alpha={alpha}/255", probe.gpu.caps.backend, probe.gpu.caps.adapter_name);
 }
+
+#[path = "sliced_image.rs"]
+mod sliced_image;

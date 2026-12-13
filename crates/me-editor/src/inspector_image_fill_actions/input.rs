@@ -8,9 +8,14 @@ pub(crate) fn draft_active(state: &EditorState) -> bool {
     active_field(state) == Some(AMOUNT)
 }
 
-fn active_field(state: &EditorState) -> Option<&str> {
+fn active_field(state: &EditorState) -> Option<&'static str> {
     if state.focused_input != FocusedInput::InspectorCanvas { return None; }
-    state.numeric_field.as_deref().filter(|field| matches!(*field, AMOUNT | alpha::FIELD))
+    match state.numeric_field.as_deref()? {
+        AMOUNT => Some(AMOUNT),
+        alpha::FIELD => Some(alpha::FIELD),
+        slicing::FIELD => Some(slicing::FIELD),
+        _ => None,
+    }
 }
 
 pub(crate) fn draft_value(text: &str) -> Option<f32> {
@@ -22,8 +27,20 @@ pub(crate) fn begin_draft(state: &mut EditorState, app: &App, entity: Entity) {
 }
 
 pub(super) fn begin_field(state: &mut EditorState, app: &App, entity: Entity, field: &str) {
-    if active_field(state) == Some(field) { return; }
-    let value = if field == alpha::FIELD { alpha::edit_value(state, app, entity) } else { edit_amount(state, app, entity) };
+    if active_field(state) == Some(field) {
+        if field != slicing::FIELD || slicing::draft_is_current(state, app) { return; }
+        clear_draft(state, slicing::FIELD);
+    }
+    let value = match field {
+        alpha::FIELD => alpha::edit_value(state, app, entity),
+        slicing::FIELD => {
+            let Some(draft) = slicing::Draft::begin(state, app, entity) else { return; };
+            let value = draft.before;
+            state.canvas_controls.image_fill.slicing_draft = Some(draft);
+            Some(value)
+        }
+        _ => edit_amount(state, app, entity),
+    };
     let Some(value) = value else { return; };
     state.focus_panel = FocusPanel::Inspector;
     state.focused_input = FocusedInput::InspectorCanvas;
@@ -34,6 +51,7 @@ pub(super) fn begin_field(state: &mut EditorState, app: &App, entity: Entity, fi
     state.canvas_controls.image_fill.show_error = false;
     state.canvas_controls.image_fill.threshold_owner = (field == alpha::FIELD).then_some(entity);
     if field == alpha::FIELD { alpha::focus(state, app, entity, alpha::NUMBER); }
+    if field == slicing::FIELD { slicing::focus(state, app, entity, slicing::NUMBER); }
 }
 
 pub(crate) fn draft_cursor(state: &EditorState) -> usize {
@@ -57,11 +75,27 @@ fn clear_draft(state: &mut EditorState, field: &'static str) {
     state.ime_preedit.clear();
     state.canvas_controls.image_fill.show_error = false;
     state.canvas_controls.image_fill.threshold_owner = None;
-    let prefab_threshold = field == alpha::FIELD && state.prefab_ui.keyboard.as_deref() == Some(alpha::NUMBER);
-    state.canvas_controls.focus = (!prefab_threshold).then(|| field.to_owned());
+    state.canvas_controls.image_fill.slicing_draft = None;
+    let prefab_numeric = matches!((field, state.prefab_ui.keyboard.as_deref()),
+        (alpha::FIELD, Some(alpha::NUMBER)) | (slicing::FIELD, Some(slicing::NUMBER)));
+    state.canvas_controls.focus = (!prefab_numeric).then(|| field.to_owned());
 }
 
 pub(crate) fn finish_draft(state: &mut EditorState, app: &mut App, explicit: bool) -> bool {
+    if active_field(state) == Some(slicing::FIELD) {
+        if explicit && let Some(draft) = state.canvas_controls.image_fill.slicing_draft
+            && draft.current(state, app) {
+            let Some(value) = slicing::parse(&state.numeric_draft) else {
+                state.canvas_controls.image_fill.show_error = true;
+                return true;
+            };
+            clear_draft(state, slicing::FIELD);
+            draft.commit(state, app, value);
+        } else {
+            clear_draft(state, slicing::FIELD);
+        }
+        return true;
+    }
     if active_field(state) == Some(alpha::FIELD) {
         if explicit && let Some(entity) = state.canvas_controls.image_fill.threshold_owner.filter(|entity| Some(*entity) == state.inspected_entity())
             && alpha::edit_value(state, app, entity).is_some() {
@@ -84,11 +118,20 @@ pub(crate) fn finish_draft(state: &mut EditorState, app: &mut App, explicit: boo
 }
 
 pub(crate) fn key(code: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut EditorState, app: &mut App) -> bool {
-    if let Some(field) = active_field(state).map(|field| if field == alpha::FIELD { alpha::FIELD } else { AMOUNT }) {
+    if let Some(field) = active_field(state) {
+        if field == slicing::FIELD && ctrl && !alt && matches!(code, KeyCode::KeyZ | KeyCode::KeyY) {
+            clear_draft(state, field);
+            return false;
+        }
         match code {
             KeyCode::Enter | KeyCode::NumpadEnter if !ctrl && !alt => return finish_draft(state, app, true),
             KeyCode::Escape => { clear_draft(state, field); return true; }
             KeyCode::Tab if !ctrl && !alt => {
+                if field == slicing::FIELD {
+                    finish_draft(state, app, true);
+                    if active_field(state).is_some() { return true; }
+                    if state.prefab_ui.keyboard.as_deref() == Some(slicing::NUMBER) { return false; }
+                }
                 if field == alpha::FIELD && state.prefab_ui.keyboard.as_deref() == Some(alpha::NUMBER) { return false; }
                 return crate::inspector_2d_actions::tab_field(state, app, shift);
             }
@@ -138,7 +181,7 @@ pub(crate) fn key(code: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut
         return true;
     }
     if state.open_menu != OpenMenu::None { return false; }
-    let Some(id) = state.canvas_controls.focus.clone().filter(|id| is_control(id)) else { return false; };
+    let Some(id) = state.canvas_controls.focus.clone().filter(|id| is_control(id) || id == slicing::FIELD) else { return false; };
     let Some(entity) = state.inspected_entity() else { return false; };
     if id == SLIDER {
         if drag_active(state) && matches!(code, KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Home | KeyCode::End) { return true; }

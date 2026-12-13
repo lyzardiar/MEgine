@@ -527,10 +527,13 @@ pub(crate) fn place_focus(tree: &mut UiTree, app: &App, state: &EditorState) -> 
             nodes.extend(node.children.iter().rev());
         }
         crate::inspector_standard_control_actions::order_scrollbar_header(&mut order, String::as_str);
-        use crate::inspector_image_fill_actions::alpha::{NUMBER, REVERT};
-        if let (Some(number), Some(revert)) = (order.iter().position(|id| id == NUMBER), order.iter().position(|id| id == REVERT)) && revert < number {
-            let revert = order.remove(revert);
-            order.insert(number, revert);
+        use crate::inspector_image_fill_actions::{alpha, slicing};
+        for (number_id, revert_id) in [(alpha::NUMBER, alpha::REVERT), (slicing::NUMBER, slicing::MULTIPLIER_REVERT)] {
+            if let (Some(number), Some(revert)) = (order.iter().position(|id| id == number_id), order.iter().position(|id| id == revert_id))
+                && revert < number {
+                let revert = order.remove(revert);
+                order.insert(number, revert);
+            }
         }
         if let Some(index) = order.iter().position(|id| id == "PrefabRescanSourceBtn") {
             let id = order.remove(index);

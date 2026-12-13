@@ -14,6 +14,7 @@ use std::cell::RefCell;
 
 mod input;
 pub(crate) mod alpha;
+pub(crate) mod slicing;
 pub(crate) use input::{begin_draft, draft_active, draft_cursor, draft_value, finish_draft, insert_text, key};
 
 pub(crate) const DRAW_MODE: &str = "UiImgDrawModePickBtn";
@@ -38,7 +39,7 @@ pub(crate) fn radial(method: ImageFillMethod) -> bool { method.origin_count() ==
 
 pub(crate) fn is_control(id: &str) -> bool {
     matches!(id, "UiImgSpritePickBtn" | "UiImgPingAssetBtn" | DRAW_MODE | METHOD | ORIGIN | SLIDER | CLOCKWISE
-        | "OpenColor_UiImage" | "UiImgPreserveAspectToggle" | "UiImgRaycastToggle" | "UiImgClipToggle" | alpha::PICK | alpha::FIELD)
+        | "OpenColor_UiImage" | "UiImgPreserveAspectToggle" | "UiImgRaycastToggle" | "UiImgClipToggle" | alpha::PICK | alpha::FIELD | slicing::CENTER)
 }
 
 pub(crate) fn is_picker(id: &str) -> bool { matches!(id, DRAW_MODE | METHOD | ORIGIN | alpha::PICK) }
@@ -61,6 +62,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
 
 pub(crate) fn handle(id: &str, state: &mut EditorState, app: &mut App, entity: Entity) -> bool {
     if crate::inspector_image_fill::native_size::command(id, state, app, entity) { return true; }
+    if slicing::command(id, state, app, entity) { return true; }
     if id == NUMBER { begin_draft(state, app, entity); return true; }
     if matches!(id, alpha::FIELD | alpha::NUMBER) { input::begin_field(state, app, entity, alpha::FIELD); return true; }
     let picker = id.strip_prefix("CanvasPick_").and_then(|item| item.rsplit_once('_')).filter(|(picker, _)| is_picker(picker));
@@ -141,6 +143,7 @@ pub(crate) struct FillUi {
     pub(super) show_error: bool,
     pub(super) menu_index: Option<usize>,
     threshold_owner: Option<Entity>,
+    slicing_draft: Option<slicing::Draft>,
 }
 
 struct FillDrag {

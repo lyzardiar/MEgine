@@ -100,6 +100,8 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("ui_image.fill.origin", &[crate::inspector_image_fill_actions::ORIGIN]),
     ("ui_image.fill.amount", &[crate::inspector_image_fill_actions::NUMBER, crate::inspector_image_fill_actions::SLIDER]),
     ("ui_image.fill.clockwise", &[crate::inspector_image_fill_actions::CLOCKWISE]),
+    (crate::inspector_image_fill_actions::slicing::CENTER_KEY, &[crate::inspector_image_fill_actions::slicing::CENTER]),
+    (crate::inspector_image_fill_actions::slicing::MULTIPLIER_KEY, &[crate::inspector_image_fill_actions::slicing::NUMBER]),
     (crate::inspector_image_fill_actions::alpha::OVERRIDE, &[crate::inspector_image_fill_actions::alpha::PICK, crate::inspector_image_fill_actions::alpha::NUMBER]),
     (crate::inspector_image_fill::gradient::KEY, &[crate::inspector_image_fill::gradient::ENABLE]),
     ("ui_raw_image.texture", &["RawImageTexturePick"]), ("ui_raw_image.uv_rect", &["RawImageResetUv"]),
@@ -199,9 +201,15 @@ pub(super) fn enabled(name: &str, app: &App, state: &EditorState, entity: Entity
         "PrefabUnpackBtn" => super::prefab_ops::can_unpack(state, app, node),
         "PrefabRescanSourceBtn" => !state.is_playing,
         "PrefabRevertAllBtn" | "PrefabRevertMenuBtn" => super::prefab_ops::can_revert_instance(state, app, node),
-        _ if name.starts_with("Revert") => super::prefab_ops::can_revert_member(state, entity, node),
+        _ if name.starts_with("Revert") => super::prefab_ops::can_revert_member(state, entity, node)
+            && name.strip_prefix("RevertField_").is_none_or(|key| can_revert_row(state, app, entity, key)),
         _ => true,
     }
+}
+
+fn can_revert_row(state: &EditorState, app: &App, entity: Entity, key: &str) -> bool {
+    use crate::inspector_image_fill_actions::slicing;
+    !matches!(key, slicing::CENTER_KEY | slicing::MULTIPLIER_KEY) || slicing::editable(state, app, entity).is_some()
 }
 
 fn locate(tree: &UiTree, name: &str) -> Option<UiNodeId> {
@@ -277,7 +285,7 @@ pub(super) fn decorate_field(tree: &mut UiTree, app: &App, state: &EditorState, 
     let header = header_field(key);
     let row = field_row(tree, control, key, header);
     let name = tree.get(row).unwrap().name.clone();
-    let can_revert = super::prefab_ops::can_revert_member(state, entity, node);
+    let can_revert = super::prefab_ops::can_revert_member(state, entity, node) && can_revert_row(state, app, entity, key);
     // These records span separate rows. Mark the additional rows, but keep one revert action per record.
     if matches!(key, "spot_light.color" | "camera.pixel_perfect_2d") {
         for id in &controls {

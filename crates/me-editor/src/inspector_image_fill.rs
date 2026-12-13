@@ -20,6 +20,7 @@ pub(crate) mod checks;
 pub(crate) mod guide;
 pub(crate) mod native_size;
 mod source;
+mod slicing;
 #[cfg(test)]
 mod tests;
 
@@ -60,6 +61,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, body: UiN
             "Input Field also receives hits. For pass-through, turn off Blocks Raycasts on a Canvas Group.", pk::MUTED, wrap);
     }
     if !rt { picker(tree, state, body, actions::DRAW_MODE, "Image Type", &format!("{:?}", image.draw_mode)); }
+    slicing::build(tree, app, state, body, entity, image, width);
     let filled = !rt && image.draw_mode == SpriteDrawMode::Filled;
     if filled {
         let mut overrides = [false; 4];

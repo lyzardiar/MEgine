@@ -120,8 +120,9 @@ impl CanvasFrame {
     pub(crate) fn sliced_or_tiled_image_geometry(&self, node: &CanvasNode, image: &UiImage, sprite: CanvasSprite) -> SpriteGeometry {
         let layout = self.roots[node.root_index].layout;
         let (outer, units) = if node.legacy { (layout.to_target(node.logical_rect, false), layout.target_scale()) } else { (node.local_rect.top_down(), [1.0; 2]) };
-        let scale = units.map(|scale| scale * (100.0 / sprite.pixels_per_unit.max(1.0)));
-        me_ui::image_mask::canvas_mask_geometry(outer, image.draw_mode, sprite.size(), sprite.border, scale, false, node.pixel_perfect)
+        let units_per_pixel = (100.0 / sprite.pixels_per_unit.max(1.0)) / image.effective_pixels_per_unit_multiplier();
+        me_ui::image_mask::canvas_image_geometry(outer, image.draw_mode, sprite.size(), sprite.border,
+            units.map(|scale| scale * units_per_pixel), false, node.pixel_perfect, image.fill_center)
     }
 }
 

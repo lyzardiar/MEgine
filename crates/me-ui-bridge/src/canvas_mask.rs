@@ -313,12 +313,15 @@ impl CanvasFrame {
         let data = world.get_resource::<CanvasMaskAssets>().and_then(|assets| assets.sprites.get(&key)).ok_or(CanvasIssue::MissingMaskSprite)?;
         let sprite = data.sprite;
         let sampler = CpuMaskSampler::new(Arc::clone(&data.alpha), sprite.texture_size, sprite.rect_px, sprite.filter).ok_or(CanvasIssue::MissingMaskSprite)?;
-        let root = self.roots[node.root_index];
-        let (outer, units) = if !node.legacy { (node.local_rect.top_down(), [1.0; 2]) }
-            else if image.draw_mode == me_base::SpriteDrawMode::Simple { (node.target_rect, [1.0; 2]) }
-            else { (root.layout.to_target(node.logical_rect, false), root.layout.target_scale()) };
-        let scale = units.map(|scale| scale * (100.0 / sprite.pixels_per_unit.max(1.0)));
-        let geometry = canvas_mask_geometry(outer, image.draw_mode, sprite.size(), sprite.border, scale, image.preserve_aspect, node.pixel_perfect);
+        let geometry = if matches!(image.draw_mode, SpriteDrawMode::Sliced | SpriteDrawMode::Tiled) {
+            let geometry = self.sliced_or_tiled_image_geometry(node, image, sprite);
+            // An authored hollow frame may have no drawable border (or none after snapping).
+            if !image.fill_center && geometry.quads.is_empty() { return Ok(None); }
+            geometry
+        } else {
+            let outer = if node.legacy { node.target_rect } else { node.local_rect.top_down() };
+            canvas_mask_geometry(outer, image.draw_mode, sprite.size(), sprite.border, [1.0; 2], image.preserve_aspect, node.pixel_perfect)
+        };
         if geometry.invalid_border { warn_sprite_geometry(key.guid, &key.path, key.slice_id, SpriteGeometryIssue::InvalidBorder); }
         if geometry.tile_limit { warn_sprite_geometry(key.guid, &key.path, key.slice_id, SpriteGeometryIssue::TileLimit); }
         let bounds = geometry.quads.iter().map(|region| region.target).reduce(|[l, t, r, b], [x0, y0, x1, y1]| {

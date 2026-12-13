@@ -535,3 +535,6 @@ fn image_gradient_lock_rejects_open_picker_and_stale_color_confirmation() {
 #[cfg(test)]
 #[path = "tests/direction_menu.rs"]
 mod direction_menu;
+
+#[path = "tests/slicing.rs"]
+mod slicing;

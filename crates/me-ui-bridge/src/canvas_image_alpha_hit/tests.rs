@@ -536,3 +536,35 @@ fn raycast_padding_keeps_text_and_image_candidates_independent() {
     assert!(f.frame().hit_test_text_link(point).is_none());
     assert_eq!(f.frame().hit_test(point).unwrap().entity, f.under);
 }
+
+#[test]
+fn sliced_tiled_hollow_alpha_hits_follow_scaled_snapped_and_rotated_borders() {
+    let mut f = Fixture::new(SpriteDrawMode::Sliced, [11.0, 9.0]);
+    f.image().fill_center = false;
+    f.image().pixels_per_unit_multiplier = 0.5;
+    f.world.get_mut::<UiCanvas>(f.canvas).unwrap().pixel_perfect = true;
+    for mode in [SpriteDrawMode::Sliced, SpriteDrawMode::Tiled] {
+        f.image().draw_mode = mode;
+        for rotation in [0.0, 30.0] {
+            f.world.get_mut::<RectTransform>(f.top).unwrap().rotation_degrees = rotation;
+            f.layout();
+            let frame = f.frame();
+            for (point, expected) in [([1.5, -4.5], None), ([2.5, -4.5], Some(CanvasImageAlphaHitFailure::OutsideImage))] {
+                let window = frame.view().unwrap().viewport.target_to_window(frame.project_local(f.top, point).unwrap()).unwrap();
+                let probe = frame.image_alpha_hit_probe(f.top, window).unwrap();
+                assert_eq!(probe.failure, expected, "{mode:?}, rotation {rotation}");
+                assert_eq!(probe.alpha, Some(if expected.is_none() { 1.0 } else { 0.0 }));
+            }
+        }
+    }
+    f.world.get_mut::<RectTransform>(f.top).unwrap().rotation_degrees = 0.0;
+    for value in [1.0, f32::NAN, f32::INFINITY, 0.0, -2.0, 101.0] {
+        f.image().pixels_per_unit_multiplier = value;
+        f.layout();
+        assert_eq!(f.winner([0.5, 4.5]), f.top);
+        assert_eq!(f.winner([1.5, 4.5]), f.under);
+    }
+    f.image().alpha_hit_threshold = None;
+    f.layout();
+    assert_eq!(f.winner([5.5, 4.5]), f.top);
+}

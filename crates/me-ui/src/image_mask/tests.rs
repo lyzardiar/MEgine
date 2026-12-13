@@ -69,7 +69,7 @@ fn tiled_tail_uses_the_whole_block_and_sliced_reuses_draw_fallback() {
     let squeeze = build(UiRect { width: 1.0, ..outer }, SpriteDrawMode::Sliced);
     assert_eq!(squeeze.quads[0].target, [0.0, 0.0, 0.5, 1.0]);
     assert_eq!(squeeze.quads[1].target, [0.5, 0.0, 1.0, 1.0]);
-    assert!((sampler.alpha_at([0.5, 0.5], &squeeze.quads) - 383.0 / 510.0).abs() < 1e-6);
+    assert_eq!(sampler.alpha_at([0.5, 0.5], &squeeze.quads), 1.0);
     assert_eq!(sampler.alpha_at([0.75, 0.5], &squeeze.quads), 1.0);
 }
 
@@ -81,7 +81,7 @@ fn source_alpha_clamps_sliced_blocks_and_keeps_the_full_tiled_tail_block() {
     let sliced = build(SpriteDrawMode::Sliced);
     let point = [1.0, 2.5];
     let center = sliced.quads.iter().find(|quad| sampler.observe_quad(point, quad).is_some()).unwrap();
-    assert_eq!(sampler.observe_quad(point, center).unwrap().alpha, 0.5);
+    assert_eq!(sampler.observe_quad(point, center).unwrap().alpha, 0.0);
     assert_eq!(sampler.observe_sliced_quad(point, center).unwrap().alpha, 0.0);
 
     let tiled = build(SpriteDrawMode::Tiled);
@@ -106,4 +106,30 @@ fn cutoff_is_inclusive_for_positive_alpha_and_normalizes_invalid_values() {
         assert!(!mask_alpha_passes(254.0 / 255.0, cutoff));
         assert!(mask_alpha_passes(1.0, cutoff));
     }
+}
+
+#[test]
+fn hollow_geometry_counts_only_drawable_tiles_and_preserves_collapsed_edges() {
+    let make = |size: f32, border: [f32; 4], mode| {
+        canvas_image_geometry(UiRect { x: 0.0, y: 0.0, width: size, height: size }, mode,
+            [3; 2], border, [1.0; 2], false, false, false)
+    };
+    let ring = make(100.0, [1.0; 4], SpriteDrawMode::Tiled);
+    assert!(!ring.tile_limit);
+    assert_eq!(ring.quads.len(), 4 + 4 * 98);
+    let over_limit = make(5000.0, [1.0; 4], SpriteDrawMode::Tiled);
+    assert!(over_limit.tile_limit);
+    assert_eq!(over_limit.quads.len(), 8);
+    assert_eq!(over_limit.quads, make(5000.0, [1.0; 4], SpriteDrawMode::Sliced).quads);
+    let left_only = make(8192.0, [1.0, 0.0, 0.0, 0.0], SpriteDrawMode::Tiled);
+    assert!(!left_only.tile_limit);
+    assert_eq!(left_only.quads.len(), 2731);
+    let no_border = make(8192.0, [0.0; 4], SpriteDrawMode::Tiled);
+    assert!(!no_border.tile_limit && no_border.quads.is_empty());
+    assert_eq!(make(10.0, [0.0; 4], SpriteDrawMode::Sliced).quads.len(), 1);
+    let invalid = make(10.0, [f32::NAN; 4], SpriteDrawMode::Tiled);
+    assert!(invalid.invalid_border && invalid.quads.is_empty());
+    let collapsed = make(1.0, [1.0; 4], SpriteDrawMode::Sliced);
+    assert_eq!(collapsed.quads.len(), 4);
+    assert_eq!(collapsed.quads[3].target, [0.5, 0.5, 1.0, 1.0]);
 }

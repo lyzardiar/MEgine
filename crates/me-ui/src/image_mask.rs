@@ -26,6 +26,13 @@ pub fn canvas_mask_geometry(
     rect: UiRect, mode: SpriteDrawMode, source: [u32; 2], border: [f32; 4],
     target_units_per_pixel: [f32; 2], preserve_aspect: bool, pixel_perfect: bool,
 ) -> SpriteGeometry {
+    canvas_image_geometry(rect, mode, source, border, target_units_per_pixel, preserve_aspect, pixel_perfect, true)
+}
+
+pub fn canvas_image_geometry(
+    rect: UiRect, mode: SpriteDrawMode, source: [u32; 2], border: [f32; 4],
+    target_units_per_pixel: [f32; 2], preserve_aspect: bool, pixel_perfect: bool, fill_center: bool,
+) -> SpriteGeometry {
     if !matches!(mode, SpriteDrawMode::Simple | SpriteDrawMode::Sliced | SpriteDrawMode::Tiled)
         || [rect.x, rect.y, rect.width, rect.height].into_iter().any(|v| !v.is_finite())
         || rect.width <= 0.0 || rect.height <= 0.0 {
@@ -33,7 +40,7 @@ pub fn canvas_mask_geometry(
     }
     let rect = if mode == SpriteDrawMode::Simple && preserve_aspect { contain_aspect(rect, source) } else { rect };
     let scale = if mode == SpriteDrawMode::Simple { [1.0; 2] } else { target_units_per_pixel };
-    let mut geometry = SpriteGeometry::build(mode, [rect.width, rect.height], source, border, scale, [false; 2]);
+    let mut geometry = SpriteGeometry::build_canvas(mode, [rect.width, rect.height], source, border, scale, fill_center);
     for quad in &mut geometry.quads {
         let [x0, y0, x1, y1] = quad.target;
         quad.target = [rect.x + x0, rect.y + y0, rect.x + x1, rect.y + y1];
