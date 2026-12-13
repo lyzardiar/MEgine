@@ -228,6 +228,42 @@ fn enter(index: usize, value: &str, state: &mut EditorState, app: &mut App) {
 }
 
 #[test]
+fn prefab_nested_blank_reference_repair_clears_only_selected_binding_before_removal() {
+    let (_stage, mut state, mut app) = staged();
+    let path = state.project_root.join(PARENT);
+    let child_path = state.project_root.join(CHILD);
+    let child_before = fs::read(&child_path).unwrap();
+    let mut parent = payload(&path);
+    parent.entities[0].ui_navigation = Some(me_scene::SerializedUiNavigation {
+        mode: me_scene::NavigationMode::Explicit,
+        select_on_right: me_scene::CanvasEntityBinding::Entity(21),
+        select_on_left: me_scene::CanvasEntityBinding::Entity(31),
+        ..Default::default()
+    });
+    fs::write(&path, ron::to_string(&parent).unwrap()).unwrap();
+    let parent_before = fs::read(&path).unwrap();
+    inspect(&mut state, PARENT);
+    press(OPEN, &mut state, &mut app);
+    press(&format!("{REMOVE}20"), &mut state, &mut app);
+    layout(&state, &app);
+    assert!(!state.prefab_ui.tab_order.borrow().iter().any(|id| id == CONFIRM));
+    press(&format!("{REPAIR}0"), &mut state, &mut app);
+    press(ACCEPT, &mut state, &mut app);
+    let session = session(&state).unwrap();
+    assert!(session.form.is_none());
+    assert!(session.removal.as_ref().unwrap().1.inbound_references.is_empty());
+    assert_eq!(fs::read(&path).unwrap(), parent_before);
+    press(CONFIRM, &mut state, &mut app);
+    press(SAVE, &mut state, &mut app);
+    let saved = payload(&path);
+    assert!(saved.entities.iter().all(|record| record.stable_id != 21));
+    let nav = saved.entities[0].ui_navigation.unwrap();
+    assert_eq!(nav.select_on_right, me_scene::CanvasEntityBinding::Unassigned);
+    assert_eq!(nav.select_on_left, me_scene::CanvasEntityBinding::Entity(31));
+    assert_eq!(fs::read(&child_path).unwrap(), child_before);
+}
+
+#[test]
 fn prefab_nested_asset_replays_embed_move_field_repair_and_remove() {
     let (_stage, mut state, mut app) = staged();
     let p = state.project_root.join(PARENT);

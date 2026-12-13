@@ -169,11 +169,36 @@ impl NestedPrefabWorkspace {
     pub fn repair_reference(&mut self, member: u64, field: &PrefabFieldId, value: Option<&PrefabFieldValue>) -> Result<(), String> {
         let mut next = self.draft.clone();
         let record = next.entities.iter_mut().find(|record| record.stable_id == member).ok_or("Select a parent member")?;
-        let mut keys = HashSet::new();
-        map_references(record, |key, id, missing| { keys.insert(key.to_owned()); Some((id, missing)) });
+        let mut cleared = record.clone();
+        let mut found = false;
+        map_references(&mut cleared, |key, id, missing| {
+            if key == field.as_str() {
+                found = true;
+                None
+            } else { Some((id, missing)) }
+        });
         let owned_parent_field = field.as_str() == "parent_id" && record.prefab_link.is_none() && record.parent_id.is_some();
-        if !owned_parent_field && !keys.contains(field.as_str()) { return Err("Select an existing reference field".into()); }
-        write_raw(record, field.as_str(), value).map_err(|error| error.to_string())?;
+        if !owned_parent_field && !found { return Err("Select an existing reference field".into()); }
+        if let Some(value) = value {
+            write_raw(record, field.as_str(), Some(value)).map_err(|error| error.to_string())?;
+        } else {
+            if owned_parent_field { return Err("Choose another parent member. A Prefab must have a single root.".into()); }
+            // Lost targets remain Missing for these two bindings. An explicit clear has a different authored value.
+            if field.as_str() == crate::format::relative_joint_2d::BINDING_FIELD {
+                if let Some(joint) = &mut cleared.relative_joint_2d { joint.connected_body = crate::SerializedRelativeBodyBinding2D::World; }
+            }
+            if field.as_str() == crate::format::composite_2d::GROUP_FIELD {
+                if let Some(member) = &mut cleared.composite_member_2d { member.group = me_physics::SerializedBodyBinding::Unassigned; }
+            }
+            let mut still_bound = false;
+            map_references(&mut cleared, |key, id, missing| {
+                still_bound |= key == field.as_str();
+                Some((id, missing))
+            });
+            if still_bound { return Err(format!("{field} requires a replacement value. Enter the repaired field in RON.")); }
+            let cleared_value = read_prefab_field(&cleared, field).map_err(|error| error.to_string())?;
+            write_raw(record, field.as_str(), cleared_value.as_ref()).map_err(|error| error.to_string())?;
+        }
         if let Some(link) = &mut record.prefab_link { link.overridden_fields.insert(field.as_str().to_owned()); }
         references_closed(&next.entities).map_err(debug)?;
         let next = upgrade_prefab(next).map_err(|error| error.to_string())?;

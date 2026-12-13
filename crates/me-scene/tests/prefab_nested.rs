@@ -40,6 +40,38 @@ fn prefab(name: &str, entities: Vec<EntityRecord>) -> PrefabAsset {
     PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: name.into(), entities }
 }
 
+#[test]
+fn nested_reference_repair_preserves_required_targets_and_clears_optional_physics_bindings() {
+    let scratch = Scratch::new();
+    let mut owner = record(1, None);
+    owner.relative_joint_2d = Some(SerializedRelativeJoint2D {
+        connected_body: SerializedRelativeBodyBinding2D::Entity(2), ..Default::default()
+    });
+    owner.composite_member_2d = Some(SerializedCompositeMember2D { group: me_physics::SerializedBodyBinding::Entity(2) });
+    owner.lod_group = Some(SerializedLodGroup {
+        local_center: [0.0; 3], local_diameter: 1.0,
+        levels: vec![SerializedLodLevel { min_screen_height: 0.1, members: vec![SerializedLodMemberRef::Entity(2)] }],
+    });
+    let parent = source(&scratch.0, "Parent", &prefab("Parent", vec![owner, record(2, Some(1))]));
+    let mut workspace = NestedPrefabWorkspace::open(&scratch.0, &parent).unwrap();
+    let initial = workspace.authored().clone();
+    for (member, key, message) in [(2, "parent_id", "Choose another parent"), (1, "lod_group.levels", "requires a replacement")] {
+        let error = workspace.repair_reference(member, &key.parse().unwrap(), None).unwrap_err();
+        assert!(error.contains(message), "{error}");
+        assert_eq!(workspace.authored(), &initial);
+        assert!(!workspace.undo());
+    }
+    workspace.repair_reference(1, &"relative_joint_2d.connected_body".parse().unwrap(), None).unwrap();
+    workspace.repair_reference(1, &"composite_member_2d.group".parse().unwrap(), None).unwrap();
+    let owner = &workspace.authored().entities[0];
+    assert_eq!(owner.relative_joint_2d.unwrap().connected_body, SerializedRelativeBodyBinding2D::World);
+    assert_eq!(owner.composite_member_2d.unwrap().group, me_physics::SerializedBodyBinding::Unassigned);
+    assert_eq!(owner.lod_group, initial.entities[0].lod_group);
+    assert!(workspace.undo());
+    assert!(workspace.undo());
+    assert_eq!(workspace.authored(), &initial);
+}
+
 fn source(project: &Path, name: &str, prefab: &PrefabAsset) -> PrefabSourceRef {
     let location = create_prefab_asset(project, &format!("assets/{name}.prefab.ron"), ron::to_string(prefab).unwrap().as_bytes()).unwrap();
     (&location).into()
