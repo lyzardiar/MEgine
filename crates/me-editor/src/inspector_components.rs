@@ -15,39 +15,10 @@ use me_ecs::Entity;
 pub(crate) mod physics_3d;
 pub(crate) mod static_preview;
 use me_ui::icons::lucide as ic;
-use me_ui::{FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
-use std::{cell::RefCell, fs::{File, Metadata}, io::Read, path::{Path, PathBuf}, time::SystemTime};
+use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
+use std::{fs::Metadata, path::Path};
 
-const CODE_PREVIEW_BYTES: u64 = 16 * 1024;
-
-#[derive(Default)]
-struct CodePreview {
-    key: Option<(PathBuf, u64, Option<SystemTime>)>,
-    lines: Vec<String>,
-}
-
-thread_local! {
-    static CODE_PREVIEW: RefCell<CodePreview> = RefCell::new(CodePreview::default());
-}
-
-fn code_preview(path: &Path, metadata: &Metadata, mut show: impl FnMut(&[String])) {
-    let stamp = (metadata.len(), metadata.modified().ok());
-    CODE_PREVIEW.with(|cache| {
-        let mut cache = cache.borrow_mut();
-        if !cache.key.as_ref().is_some_and(|(cached, size, time)| cached == path && (*size, *time) == stamp) {
-            cache.key = Some((path.to_owned(), stamp.0, stamp.1));
-            cache.lines.clear();
-            let mut bytes = Vec::new();
-            if File::open(path).and_then(|file| file.take(CODE_PREVIEW_BYTES).read_to_end(&mut bytes)).is_ok()
-                && !bytes.contains(&0)
-            {
-                cache.lines.extend(String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}')
-                    .lines().take(14).map(|line| line.chars().take(256).collect()));
-            }
-        }
-        show(&cache.lines);
-    });
-}
+mod code_preview;
 
 pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId, e: Entity) {
     let width = crate::insp_widgets::inspector_available_width(tree, content);
@@ -124,8 +95,12 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
 
 pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32, h: f32) -> UiNodeId {
     let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
-    let metadata = std::fs::metadata(path).ok();
-    let is_file = metadata.as_ref().is_some_and(Metadata::is_file);
+    let has_viewer = crate::project_panel::thumbnails::supports_inspector(path);
+    let preview = !has_viewer && code_preview::supports(&ext);
+    // Validate before any script metadata/schema access as well as before previewing source.
+    let checked = if preview { code_preview::metadata(state, path) } else { std::fs::metadata(path).map_err(|_| "Unavailable") };
+    let metadata = checked.as_ref().ok();
+    let is_file = metadata.is_some_and(Metadata::is_file);
     let script = is_file && crate::inspector_panel::script_assets::is_script(path);
     if matches!(ext.as_str(), "glb" | "gltf") && is_file {
         return build_glb_model_inspector(tree, state, path, w, h);
@@ -136,14 +111,14 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
         WidgetKind::Panel,
         UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, fill_color: pk::SIDE, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
-    let visual = is_file && crate::project_panel::thumbnails::supports_inspector(path);
+    let visual = is_file && has_viewer;
     let content = tree.spawn(
         "InspectorContent",
         WidgetKind::Panel,
         UiStyle { direction: FlexDir::Column, gap: 0.0, width: Some(w), absolute_pos: (script || visual).then_some([0.0, -state.insp_scroll]), ..Default::default() },
     );
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-    let is_dir = metadata.as_ref().is_some_and(Metadata::is_dir);
+    let is_dir = metadata.is_some_and(Metadata::is_dir);
     let fake_entry = crate::state::DiskAssetEntry { name: name.clone(), path: path.to_path_buf(), is_dir, ext: ext.clone() };
     let (glyph, color) = asset_icon(&fake_entry, false);
 
@@ -180,7 +155,7 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
             &ext
         },
     );
-    if let Some(md) = metadata.as_ref().filter(|md| md.is_file())
+    if let Some(md) = metadata.filter(|md| md.is_file())
     {
         let sz = if md.len() >= 1024 * 1024 {
             format!("{:.2} MB", md.len() as f64 / (1024.0 * 1024.0))
@@ -225,31 +200,8 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
         static_preview::attach(tree, content, state, path, w, room);
     }
 
-    if !visual && matches!(ext.as_str(), "ron" | "js" | "mjs" | "ts" | "rs" | "wgsl" | "json" | "toml" | "md")
-        && (!script || crate::inspector_panel::script_assets::safe_asset(state, &state.rel_path(path)).is_some())
-        && let Some(metadata) = metadata.as_ref().filter(|md| md.is_file())
-    {
-        code_preview(path, metadata, |lines| {
-            if lines.is_empty() { return; }
-            let sep2 = kit::hline(tree, "AssetInsp::sep2");
-            tree.add_child(content, sep2);
-            let box_p = tree.spawn(
-                "AssetCodePreview",
-                WidgetKind::Panel,
-                UiStyle { direction: FlexDir::Column, gap: 2.0, pad: Some([14.0, 8.0, 14.0, 10.0]), flex_shrink: 0.0, ..Default::default() },
-            );
-            let ph = kit::text(tree, "AssetCodePreview::h", "Preview", 11.5, pk::MUTED, FontKind::SansSemibold, None);
-            tree.add_child(box_p, ph);
-            for (idx, line) in lines.iter().enumerate() {
-                let l = tree.spawn(
-                    format!("AssetCode::l{idx}"),
-                    WidgetKind::Label { text: line.to_owned(), font_size: 11.0 },
-                    UiStyle { height: Some(15.0), text_color: pk::TEXT, text_align: TextAlign::Left, font: FontKind::Mono, ellipsis: true, flex_shrink: 0.0, ..Default::default() },
-                );
-                tree.add_child(box_p, l);
-            }
-            tree.add_child(content, box_p);
-        });
+    if preview && !is_dir {
+        code_preview::attach(tree, content, state, path, [w, h], checked.err());
     }
 
     tree.add_child(body, content);
@@ -292,25 +244,5 @@ mod asset_preview_tests {
             assert_eq!(titles.next(), visual.then(|| path.to_str().unwrap()));
             assert!(titles.next().is_none());
         }
-    }
-
-    #[test]
-    fn asset_code_preview_caps_lines_and_reloads_on_stamp_change() {
-        let stage = stage();
-        let path = stage.path().join("large.ron");
-        let mut source = "abcdefghijkl".repeat(2048);
-        source.push_str("\nOUTSIDE THE PREFIX");
-        std::fs::write(&path, source).unwrap();
-        let initial_metadata = std::fs::metadata(&path).unwrap();
-        code_preview(&path, &initial_metadata, |lines| {
-            assert_eq!(lines.len(), 1);
-            assert_eq!(lines[0].chars().count(), 256);
-            assert!(!lines[0].contains("OUTSIDE"));
-        });
-        std::fs::write(&path, "replacement").unwrap();
-        code_preview(&path, &initial_metadata, |lines| assert_eq!(lines[0].chars().count(), 256));
-        code_preview(&path, &std::fs::metadata(&path).unwrap(), |lines| {
-            assert_eq!(lines, ["replacement"]);
-        });
     }
 }
