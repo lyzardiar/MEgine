@@ -119,6 +119,7 @@ fn hierarchy_entry_prefab_revert_and_unpack_from_members_preserve_source_and_sup
     let menu = editor.hierarchy(members[0]);
     let submenu = editor.branch(&menu, "prefab");
     assert!(!has(&submenu, "HierPrefabRevertAll"));
+    assert!(!has(&submenu, "HierPrefabUnpack"));
     assert_eq!(editor.history(), history);
     editor.state.locked_entities.clear();
 

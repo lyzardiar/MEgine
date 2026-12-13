@@ -271,7 +271,7 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
         button(tree, state, row, "PrefabRescanSourceBtn", "Re-scan", None, [62.0, 20.0], !state.is_playing, false);
         space(tree, row, "PrefabBannerActions::gap3", 6.0);
     }
-    button(tree, state, row, "PrefabUnpackBtn", "Unpack", None, [if resolved(node) { widths[3] } else { 54.0 }, 20.0], !state.is_playing, false);
+    button(tree, state, row, "PrefabUnpackBtn", "Unpack", None, [if resolved(node) { widths[3] } else { 54.0 }, 20.0], prefab_ops::can_unpack(state, app, node), false);
     if (is_variant || nested_parent) && !resolved(node) && !confirming { wide_button(tree, state, banner, apply::RESCAN, "Re-scan", width, pad, !state.is_playing); }
     if let Some(issue) = nested_issue {
         wrapped_notice(tree, banner, "PrefabNestedIssue", &format!("Position #{} · {}", issue.position, nested_failure_label(&issue.failure)), pk::ERR, width, pad);
@@ -317,7 +317,7 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
         wrapped_notice(tree, banner, "PrefabNestedParentPath", &format!("P: {}", position.parent.path), pk::MUTED, width, pad);
         wrapped_notice(tree, banner, "PrefabNestedChildPath", &format!("C: {}", position.child.path), pk::MUTED, width, pad);
         wide_button(tree, state, banner, "PrefabSelectNestedChildBtn", "Select C", width, pad, prefab_ops::nested_child_path(state, &position).is_some());
-        wide_button(tree, state, banner, "PrefabRevertNestedPositionBtn", "Revert Position Overrides to P", width, pad, prefab_ops::can_revert_member(state, entity, node));
+        wide_button(tree, state, banner, "PrefabRevertNestedPositionBtn", "Revert Position Overrides to P", width, pad, prefab_ops::can_revert_position(state, app, node, &position));
         wrapped_notice(tree, banner, "PrefabNestedLock", "Scene structure and position root placement are locked", pk::MUTED, width, pad);
     } else if nested_parent {
         wrapped_notice(tree, banner, "PrefabNestedParentPath", &format!("P: {path}"), pk::MUTED, width, pad);

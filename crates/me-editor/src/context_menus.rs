@@ -140,7 +140,7 @@ pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuE
         let children = vec![
             item_ex("HierPrefabSelectAsset", Some(ic::PACKAGE), "Select Prefab Asset", "", locate, false),
             item_ex("HierPrefabRevertAll", Some(ic::ROTATE_CCW), "Revert All", "", prefab_ops::can_revert_instance(state, app, node), false),
-            item_ex("HierPrefabUnpack", None, "Unpack Prefab", "", !state.is_playing, false),
+            item_ex("HierPrefabUnpack", None, "Unpack Prefab", "", prefab_ops::can_unpack(state, app, node), false),
         ];
         entries.insert(0, MenuEntry::Separator);
         if child_locked {

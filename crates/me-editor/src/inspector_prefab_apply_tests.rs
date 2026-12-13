@@ -85,6 +85,31 @@ fn nested_colors(editor: &Inspector) -> [[f32; 4]; 4] {
 }
 
 #[test]
+fn prefab_nested_locked_sibling_blocks_only_its_position_and_whole_instance_actions() {
+    let mut editor = nested_inspector();
+    let before = nested_colors(&editor);
+    let history = editor.undo_len();
+    editor.select(220);
+    let locked = editor.entity(221);
+    editor.state.locked_entities.insert(locked.to_bits());
+    for action in ["PrefabRevertNestedPositionBtn", "PrefabUnpackBtn", "HierPrefabUnpack", "PrefabRevertAllBtn"] {
+        assert!(prefab_ops::click(action, &mut editor.state, &mut editor.app));
+        assert_eq!(nested_colors(&editor), before);
+        assert_eq!(editor.undo_len(), history);
+        assert!(editor.app.world.get::<me_scene::PrefabInstanceNode>(locked).is_some());
+    }
+    // Moving the lock to another position in this instance must not lock #20.
+    editor.state.locked_entities.clear();
+    let other = editor.entity(231);
+    editor.state.locked_entities.insert(other.to_bits());
+    nested_click(&mut editor, "PrefabRevertNestedPositionBtn");
+    assert_eq!(nested_colors(&editor), [GREEN, BLUE, GREEN, BLUE]);
+    assert_eq!(editor.undo_len(), history + 1);
+    editor.state.undo(&mut editor.app).unwrap();
+    assert_eq!(nested_colors(&editor), before);
+}
+
+#[test]
 fn prefab_nested_scene_revert_and_rescan_at_200px() {
     let mut editor = nested_inspector();
     let unchanged = [GREEN, BLUE, YELLOW, BLUE];

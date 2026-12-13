@@ -50,9 +50,34 @@ pub(super) fn can_revert_member(state: &EditorState, entity: Entity, node: &Pref
     !state.locked_entities.contains(&entity.to_bits()) && revertible(state, node)
 }
 
+fn locked_members<'a>(state: &'a EditorState, app: &'a App, root: Entity) -> impl Iterator<Item = &'a PrefabInstanceNode> {
+    state.locked_entities.iter().filter_map(move |bits| linked(app, Entity::try_from_bits(*bits)?))
+        .filter(move |member| member.instance_root == root)
+}
+
 pub(crate) fn can_revert_instance(state: &EditorState, app: &App, node: &PrefabInstanceNode) -> bool {
-    revertible(state, node) && (state.locked_entities.is_empty()
-        || !super::members(app, node.instance_root).iter().any(|e| state.locked_entities.contains(&e.to_bits())))
+    revertible(state, node) && locked_members(state, app, node.instance_root).next().is_none()
+}
+
+pub(crate) fn can_unpack(state: &EditorState, app: &App, node: &PrefabInstanceNode) -> bool {
+    // A missing or invalid source must remain recoverable by unpacking its stored scene members.
+    !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
+        && !apply::writing(state) && locked_members(state, app, node.instance_root).next().is_none()
+}
+
+pub(super) fn can_revert_position(
+    state: &EditorState, app: &App, node: &PrefabInstanceNode, position: &SceneNestedPrefabPosition,
+) -> bool {
+    if !revertible(state, node) || position.issue.is_some() { return false; }
+    let Some(scope) = app.world.get_resource::<PrefabSourceRegistry>()
+        .and_then(|registry| registry.get(&node.source))
+        .and_then(|entry| entry.nested.as_ref())
+        .and_then(|nested| nested.positions.get(&position.position_id)) else { return false };
+    // Use exactly the source IDs affected by revert_scene_position. Sibling
+    // placements and other instances of this source are independent.
+    !locked_members(state, app, node.instance_root).any(|member| {
+        scope.members.values().any(|id| *id == member.source_entity_id)
+    })
 }
 
 pub(super) fn source_path(state: &EditorState, node: &PrefabInstanceNode) -> Option<PathBuf> {
@@ -357,7 +382,8 @@ pub(crate) fn click(name: &str, state: &mut EditorState, app: &mut App) -> bool 
             if nested_child_path(state, &position).is_none() { return true; }
             select_nested_asset(state, &position.child);
         }
-        "PrefabRevertNestedPositionBtn" if can_revert => {
+        "PrefabRevertNestedPositionBtn" if scene_position(&app.world, entity)
+            .is_some_and(|position| can_revert_position(state, app, &node, &position)) => {
             match revert_scene_position(&mut app.world, entity) {
                 Ok(batch) if !batch.ops.is_empty() => { state.commit_tx(app, batch); }
                 Ok(_) => {}
@@ -399,7 +425,7 @@ pub(crate) fn click(name: &str, state: &mut EditorState, app: &mut App) -> bool 
                 apply::open(state, app, entity, scope);
             }
         }
-        "PrefabUnpackBtn" | "HierPrefabUnpack" if !state.is_playing => {
+        "PrefabUnpackBtn" | "HierPrefabUnpack" if can_unpack(state, app, &node) => {
             state.close_menus();
             state.prefab_ui.keyboard = None;
             transact(state, app, "Unpack Prefab", SceneOp::UnpackPrefabInstance { instance_root_bits: node.instance_root.to_bits() });

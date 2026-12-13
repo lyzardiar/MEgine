@@ -189,8 +189,10 @@ pub(super) fn enabled(name: &str, app: &App, state: &EditorState, entity: Entity
         "PrefabSelectAssetBtn" => super::prefab_ops::source_path(state, node).is_some(),
         "PrefabSelectBaseBtn" => super::base_path(app, state, node).is_some(),
         "PrefabSelectNestedChildBtn" => super::scene_position(&app.world, entity).is_some_and(|position| super::prefab_ops::nested_child_path(state, &position).is_some()),
-        "PrefabRevertNestedPositionBtn" => super::prefab_ops::can_revert_member(state, entity, node),
-        "PrefabUnpackBtn" | "PrefabRescanSourceBtn" => !state.is_playing,
+        "PrefabRevertNestedPositionBtn" => super::scene_position(&app.world, entity)
+            .is_some_and(|position| super::prefab_ops::can_revert_position(state, app, node, &position)),
+        "PrefabUnpackBtn" => super::prefab_ops::can_unpack(state, app, node),
+        "PrefabRescanSourceBtn" => !state.is_playing,
         "PrefabRevertAllBtn" | "PrefabRevertMenuBtn" => super::prefab_ops::can_revert_instance(state, app, node),
         _ if name.starts_with("Revert") => super::prefab_ops::can_revert_member(state, entity, node),
         _ => true,
