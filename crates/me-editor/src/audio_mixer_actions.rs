@@ -1,7 +1,7 @@
 //! Project mixer authoring state and transactions.
 
 use me_app::App;
-use me_audio::{AudioEngine, MixerCurve};
+use me_audio::{AudioEngine, MixerCurve, PlaybackState, VoiceId};
 use me_project::audio_mixer::*;
 use std::{cell::RefCell, collections::BTreeSet, path::Path};
 
@@ -50,6 +50,7 @@ pub(crate) struct MixerEditor {
     pub duration: usize,
     pub curve: usize,
     pub audition: usize,
+    pub(super) audition_voice: Option<VoiceId>,
     pub menu: Option<String>,
     pub(super) draft: Option<(DraftTarget, String)>,
     pub(super) reload_confirm: bool,
@@ -72,9 +73,23 @@ impl MixerEditor {
         let (asset, _) = source.for_runtime();
         Self {
             saved: asset.clone(), selected: asset.default_snapshot, asset, revision, legacy, lock, history: Default::default(), drag: None,
-            group: MixerGroupId::MASTER, solo: Default::default(), duration: 2, curve: 0, audition: 0, menu: None,
+            group: MixerGroupId::MASTER, solo: Default::default(), duration: 2, curve: 0, audition: 0, audition_voice: None, menu: None,
             draft: None, reload_confirm: false, notice: None, leave: None, focus: None, reveal_focus: false, focus_order: Default::default(), reverb_input: Default::default(),
             low_pass_input: Default::default(), compressor_input: Default::default(), echo_input: Default::default(),
+        }
+    }
+
+    pub(super) fn audition_active(&self, app: &App) -> bool {
+        self.audition_voice.and_then(|id| {
+            let audio = app.world.get_non_send::<AudioEngine>()?;
+            (audio.preview_slot() == Some(id)).then(|| audio.voice_telemetry(id)).flatten()
+        }).is_some_and(|voice| voice.state != PlaybackState::Stopped)
+    }
+
+    pub(crate) fn stop_audition(&mut self, app: &mut App) {
+        let Some(id) = self.audition_voice.take() else { return; };
+        if let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>() && audio.preview_slot() == Some(id) {
+            audio.stop_preview();
         }
     }
 
@@ -139,7 +154,9 @@ impl MixerEditor {
             self.lock = Some(WriteLock::External(error.clone()));
             return Err(error);
         }
+        let audition_voice = self.audition_voice;
         *self = next;
+        self.audition_voice = audition_voice;
         Ok(())
     }
 

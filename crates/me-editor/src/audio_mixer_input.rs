@@ -34,7 +34,7 @@ pub(crate) fn leave_command(name: &str, state: &mut EditorState, app: &mut App) 
                    _ => false,
                };
                if closed {
-                crate::state::audio::lifecycle(app, crate::state::audio::Lifecycle::StopPreview);
+                state.mixer.stop_audition(app);
                 if name == "MixerLeaveDiscard" {
                     state.mixer = actions::MixerEditor::load(&state.project_root);
                     if !state.is_playing { state.mixer.notice = state.mixer.sync(app).err(); }
@@ -96,6 +96,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         _ => {}
     }
     if !is_control(name) { return false; }
+    if name == "MixerAuditionStopBtn" && !state.mixer.audition_active(app) { return true; }
     if !matches!(name, "MixerReload" | "MixerConfirmReload" | "MixerCancelReload") { state.mixer.reload_confirm = false; }
     echo::finish_drag(&mut state.mixer, app, state.is_playing, true);
     state.focus_panel = FocusPanel::AudioMixer;
@@ -187,14 +188,20 @@ fn apply(name: &str, state: &mut EditorState, app: &mut App) -> Result<(), Strin
             crate::state::audio::lifecycle(app, crate::state::audio::Lifecycle::StopPreview);
             state.audio.preview_owner = None;
             state.audio.preview_cursor = 0;
-            if let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>() {
-                let clip = AudioClipRef::BuiltIn(["chime", "beep"][mix.audition].into());
-                let group = MixerGroupRef { id: mix.group, name_hint: mix.group(mix.group).map_or_else(String::new, |group| group.name.clone()) };
-                audio.play_group_preview(&clip, VoiceParams { looping: true, ..Default::default() }, group).map_err(|error| error.to_string())?;
-            }
+            mix.audition_voice = None;
+            let mut audio = app.world.get_non_send_mut::<AudioEngine>().ok_or("Audio Engine unavailable")?;
+            let clip = AudioClipRef::BuiltIn(["chime", "beep"][mix.audition].into());
+            let group = MixerGroupRef { id: mix.group, name_hint: mix.group(mix.group).map_or_else(String::new, |group| group.name.clone()) };
+            let voice = audio.play_group_preview(&clip, VoiceParams { looping: true, ..Default::default() }, group)
+                .map_err(|error| error.to_string())?;
+            mix.audition_voice = Some(voice);
             return Ok(());
         }
-        "MixerAuditionStopBtn" => { crate::state::audio::lifecycle(app, crate::state::audio::Lifecycle::StopPreview); return Ok(()); }
+        "MixerAuditionStopBtn" => {
+            mix.stop_audition(app);
+            mix.focus_control("MixerAuditionPlayBtn");
+            return Ok(());
+        }
         _ => {}
     }
     if let Some(id) = name.strip_prefix("MixerGainEdit_").and_then(group_id) {

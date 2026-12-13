@@ -178,6 +178,7 @@ impl EditorInputController {
             && ((!ctrl && !alt) || state.focus_panel == FocusPanel::Project && state.focused_input == FocusedInput::None
                 && (ctrl && !alt && key == KeyCode::KeyA || ctrl && alt && key == KeyCode::KeyC))
             && (!repeat || key != KeyCode::Enter)
+            && !crate::state::audio::input::claims_project_key(state, key)
             && crate::project_panel::rows::key(state, app, key, shift, ctrl, alt, repeat)
         { return; }
         if crate::inspector_2d::sprite_browser::key(state, app, input, self.modifiers, renderer.as_deref_mut()) { return; }

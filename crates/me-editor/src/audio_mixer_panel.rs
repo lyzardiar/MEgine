@@ -104,7 +104,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, width: f3
         let audition = row(tree, body, "MixerAudition", 4.0);
         button(tree, state, audition, "MixerAuditionClipPick", ["Audition: Chime", "Audition: Beep"][mix.audition], width - 64.0, pk::IC_AUDIO, true);
         button(tree, state, audition, "MixerAuditionPlayBtn", "▶", 28.0, pk::TEXT, true);
-        button(tree, state, audition, "MixerAuditionStopBtn", "■", 28.0, pk::TEXT, true);
+        button(tree, state, audition, "MixerAuditionStopBtn", "■", 28.0, pk::TEXT, mix.audition_active(app));
     }
     let (path_parent, path_width) = if width >= 544.0 {
         let columns = tree.spawn("MixerColumns", WidgetKind::Panel, UiStyle { direction: FlexDir::Row, gap: 8.0, ..Default::default() });

@@ -653,7 +653,7 @@ fn handle_dock_widget_command(name: &str, state: &mut EditorState, app: &mut App
             if crate::audio_mixer_actions::request_leave(state, app, crate::audio_mixer_actions::MixerLeave::Floating(wid)) {
                 return true;
             }
-            audio::lifecycle(app, audio::Lifecycle::StopPreview);
+            state.mixer.stop_audition(app);
         }
         close_floating(state, wid);
         return true;
@@ -664,7 +664,7 @@ fn handle_dock_widget_command(name: &str, state: &mut EditorState, app: &mut App
         && state.dock.get_tab(path, *index).is_some_and(|tab| tab.id == "audio_mixer")
     {
         if crate::audio_mixer_actions::request_leave(state, app, crate::audio_mixer_actions::MixerLeave::Tab(path.clone(), *index)) { return true; }
-        audio::lifecycle(app, audio::Lifecycle::StopPreview);
+        state.mixer.stop_audition(app);
     }
     if let Some((path, index)) = target && state.dock.get_tab(&path, index).is_some_and(|tab| tab.id == "sprite_editor") {
         use crate::sprite_authoring_ui::leave::{self, Leave};

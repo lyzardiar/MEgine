@@ -12,6 +12,7 @@ pub(crate) struct AudioImportDraft {
     pub asset: Result<AssetInfo, ImportError>,
     pub settings: Option<ImportSettings>,
     pub error: Option<String>,
+    cue_frame: u64,
     undo: Vec<ImportSettings>,
     redo: Vec<ImportSettings>,
 }
@@ -19,7 +20,7 @@ pub(crate) struct AudioImportDraft {
 impl AudioImportDraft {
     pub(super) fn new(path: &Path, asset: Result<AssetInfo, ImportError>) -> Self {
         let settings = asset.as_ref().ok().map(|asset| asset.settings);
-        Self { path: path.to_owned(), loading: false, asset, settings, error: None, undo: Vec::new(), redo: Vec::new() }
+        Self { path: path.to_owned(), loading: false, asset, settings, error: None, cue_frame: 0, undo: Vec::new(), redo: Vec::new() }
     }
 
     pub(super) fn pending(path: &Path) -> Self {
@@ -59,6 +60,7 @@ pub(crate) enum Deferred {
 pub(crate) fn inspect(state: &mut EditorState, app: &mut App, path: &Path) {
     if state.audio.draft.as_ref().is_some_and(|draft| draft.path == path) { return; }
     invalidate_preview(state, app);
+    state.audio.keyboard = None;
     state.audio.inspection.clear();
     if is_audio(path) && super::inspection::request(state, app, path) { return; }
     state.audio.draft = if is_audio(path) {
@@ -77,6 +79,7 @@ pub(crate) fn invalidate_preview(state: &mut EditorState, app: &mut App) {
     state.audio.preview_spatial = false;
     state.audio.preview_cursor = 0;
     state.audio.transport_error = None;
+    if let Some(draft) = &mut state.audio.draft { draft.cue_frame = 0; }
 }
 
 pub(crate) fn guard(state: &mut EditorState, next: Deferred) -> bool {
@@ -95,10 +98,18 @@ pub(crate) fn guard(state: &mut EditorState, next: Deferred) -> bool {
     false
 }
 
+fn selected_audio(state: &EditorState) -> Option<&Path> {
+    crate::inspector_panel::asset_lock::selected_preview(state)
+        .filter(|path| is_audio(path) || super::unsupported(path))
+}
+
+pub(super) fn has_surface(state: &EditorState) -> bool {
+    state.audio.deferred.is_some() || selected_audio(state).is_some()
+}
+
 pub(crate) fn active(state: &EditorState) -> bool {
-    state.audio.deferred.is_some() || !state.inspector_locked
-        && matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets)
-        && state.audio.draft.as_ref().is_some_and(|draft| state.selected_asset.as_ref() == Some(&draft.path))
+    state.audio.deferred.is_some() || state.audio.draft.as_ref()
+        .is_some_and(|draft| selected_audio(state) == Some(draft.path.as_path()))
 }
 
 pub(crate) fn history(state: &mut EditorState, redo: bool) -> bool {
@@ -181,27 +192,57 @@ pub(crate) fn resolve_dirty(state: &mut EditorState, app: &mut App, save: bool) 
 
 pub(crate) fn voice(state: &EditorState, app: &App, owner: &Owner) -> super::Voice {
     let mut voice = host(app).map_or_else(super::Voice::default, |host| host.voice(app, owner));
-    if !matches!(owner, Owner::Runtime(_)) && state.audio.preview_owner.as_ref() == Some(owner) && voice.playback == Playback::Stopped {
-        voice.frame = state.audio.preview_cursor;
+    if voice.playback == Playback::Stopped {
+        match owner {
+            Owner::Asset(path) => {
+                if let Some(draft) = state.audio.draft.as_ref().filter(|draft| draft.path == *path) {
+                    voice.frame = draft.cue_frame;
+                }
+            }
+            Owner::Source(_) if state.audio.preview_owner.as_ref() == Some(owner) => {
+                voice.frame = state.audio.preview_cursor;
+            }
+            _ => {}
+        }
     }
     voice
 }
 
 pub(crate) fn transport(state: &mut EditorState, app: &mut App, owner: Owner, action: Transport) {
     let Some(host) = host(app) else { return };
-    if let Owner::Asset(path) = &owner
-        && !matches!(action, Transport::Stop)
-        && (!active(state) || state.audio.draft.as_ref().is_none_or(|draft| draft.path != *path || draft.asset.is_err())
-            || !super::inspection::current_for_playback(state, app, path)) { return; }
     let preview = !matches!(owner, Owner::Runtime(_));
     if preview && state.is_playing { return; }
+    let playback = host.voice(app, &owner).playback;
+    let mut action = action;
+    let mut asset_cue = None;
+    if let Owner::Asset(path) = &owner {
+        if !active(state) || state.audio.draft.as_ref().is_none_or(|draft| {
+            draft.path != *path || draft.loading || draft.asset.is_err()
+        }) { return; }
+        if !matches!(action, Transport::Stop) && !super::inspection::current_for_playback(state, app, path) { return; }
+        let draft = state.audio.draft.as_mut().unwrap();
+        match action {
+            Transport::Seek(frame) => {
+                let clip = &draft.asset.as_ref().unwrap().clip;
+                let frame = frame.min(clip.frames.saturating_sub(1));
+                if playback == Playback::Stopped {
+                    // Position the next playback without taking another panel's preview slot.
+                    draft.cue_frame = frame;
+                    return;
+                }
+                action = Transport::Seek(frame);
+            }
+            Transport::Play => asset_cue = Some(draft.cue_frame),
+            Transport::Stop => draft.cue_frame = 0,
+            _ => {}
+        }
+    }
     let owns = state.audio.preview_owner.as_ref() == Some(&owner);
     if preview && matches!(action, Transport::Play | Transport::Seek(_)) && !owns {
         super::lifecycle(app, Lifecycle::StopPreview);
         state.audio.preview_owner = Some(owner.clone());
         state.audio.preview_cursor = 0;
     }
-    let playback = host.voice(app, &owner).playback;
     let mut result = match action {
         Transport::Seek(frame) if preview && playback == Playback::Stopped => { state.audio.preview_cursor = frame; Ok(()) }
         _ => host.transport(app, &state.project_root, &owner, action),
@@ -209,8 +250,12 @@ pub(crate) fn transport(state: &mut EditorState, app: &mut App, owner: Owner, ac
     if preview && matches!(action, Transport::Play) && result.is_ok() {
         let option = match owner { Owner::Asset(_) => Transport::Loop(state.audio.asset_loop), _ => Transport::Spatial(state.audio.preview_spatial) };
         result = host.transport(app, &state.project_root, &owner, option);
-        if result.is_ok() && state.audio.preview_cursor != 0 {
-            result = host.transport(app, &state.project_root, &owner, Transport::Seek(state.audio.preview_cursor));
+        let cursor = asset_cue.unwrap_or(state.audio.preview_cursor);
+        if result.is_ok() && cursor != 0 {
+            result = host.transport(app, &state.project_root, &owner, Transport::Seek(cursor));
+        }
+        if result.is_ok() && asset_cue.is_some() && let Some(draft) = &mut state.audio.draft {
+            draft.cue_frame = 0;
         }
         state.audio.preview_cursor = 0;
     }
@@ -279,7 +324,12 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, mut rend
         }
         "AudioImportLoadTypePickBtn" if draft.settings.is_some() => state.open_menu = OpenMenu::AudioLoadTypePick,
         "AudioAssetPreviewPlayPauseBtn" if draft.settings.is_some() => toggle_transport(state, app, owner),
-        "AudioAssetPreviewStopBtn" if draft.settings.is_some() => transport(state, app, owner, Transport::Stop),
+        "AudioAssetPreviewStopBtn" if draft.settings.is_some() => {
+            transport(state, app, owner, Transport::Stop);
+            if state.audio.keyboard.as_deref() == Some(id) {
+                state.audio.keyboard = Some("AudioAssetPreviewPlayPauseBtn".into());
+            }
+        }
         "AudioAssetPreviewLoopToggle" if draft.settings.is_some() => {
             state.audio.asset_loop = !state.audio.asset_loop;
             if state.audio.preview_owner.as_ref() == Some(&owner) {

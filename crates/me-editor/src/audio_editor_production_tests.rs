@@ -9,6 +9,9 @@ use std::{fs, sync::atomic::{AtomicU64, Ordering}};
 #[path = "audio_terminal_picker.rs"]
 mod audio_terminal_picker;
 
+#[path = "audio_asset_preview_ui_tests.rs"]
+mod audio_asset_preview_ui_tests;
+
 struct Project(PathBuf);
 
 impl Drop for Project {

@@ -147,6 +147,14 @@ pub(crate) fn remember_geometry(state: &EditorState, tree: &UiTree) {
     }
 }
 
+pub(crate) fn claims_project_key(state: &EditorState, code: KeyCode) -> bool {
+    let Some(id) = state.audio.keyboard.as_deref() else { return false; };
+    importer::has_surface(state)
+        && state.audio.focus_order.borrow().iter().any(|control| control == id)
+        && (matches!(code, KeyCode::Enter | KeyCode::NumpadEnter) || id == "AudioAssetWaveBar"
+            && matches!(code, KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Home | KeyCode::End))
+}
+
 pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<'_>, [ctrl, shift, alt]: [bool; 3]) -> bool {
     if state.is_playing {
         if state.open_menu == OpenMenu::AudioLoadTypePick { close_popup(state); }
@@ -168,7 +176,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<
     }
     if super::picker::key(state, app, input, [ctrl, shift, alt]) { return true; }
     if input.pressed && code == Some(KeyCode::Tab) && !ctrl && !alt && state.focused_input == FocusedInput::None
-        && (importer::active(state) || matches!(state.focus_panel, FocusPanel::Inspector))
+        && (importer::has_surface(state) || matches!(state.focus_panel, FocusPanel::Inspector))
     {
         let order = state.audio.focus_order.borrow();
         if !order.is_empty() {
@@ -215,13 +223,45 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<
     }
     if state.focused_input != FocusedInput::None { return false; }
     if input.pressed && ctrl && matches!(code, Some(KeyCode::KeyZ | KeyCode::KeyY)) && importer::history(state, shift || code == Some(KeyCode::KeyY)) { return true; }
-    if input.pressed && !ctrl && !alt && matches!(code, Some(KeyCode::Enter | KeyCode::Space))
-        && (importer::active(state) || state.focus_panel == FocusPanel::Inspector)
+    let asset_surface = importer::has_surface(state);
+    if input.pressed && !ctrl && !alt
+        && (asset_surface || state.focus_panel == FocusPanel::Inspector)
         && let Some(id) = state.audio.keyboard.clone()
     {
-        return crate::control_actions::handle_unity_command(&id, state, app, None);
+        if asset_surface && !state.audio.focus_order.borrow().contains(&id) {
+            state.audio.keyboard = None;
+            return false;
+        }
+        if id == "AudioAssetWaveBar" {
+            return wave_key(input, state, app);
+        }
+        if matches!(code, Some(KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space)) {
+            return input.repeat && asset_surface
+                || crate::control_actions::handle_unity_command(&id, state, app, None);
+        }
     }
     false
+}
+
+fn wave_key(input: EditorKeyInput<'_>, state: &mut EditorState, app: &mut App) -> bool {
+    let Some(draft) = state.audio.draft.as_ref() else { return false; };
+    let Ok(asset) = &draft.asset else { return false; };
+    let owner = Owner::Asset(draft.path.clone());
+    let cursor = importer::voice(state, app, &owner).frame;
+    let step = u64::from(asset.clip.sample_rate).max(10) / 10;
+    let frame = match input.code {
+        Some(KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter) => {
+            if !input.repeat { importer::toggle_transport(state, app, owner); }
+            return true;
+        }
+        Some(KeyCode::ArrowLeft) => cursor.saturating_sub(step),
+        Some(KeyCode::ArrowRight) => cursor.saturating_add(step),
+        Some(KeyCode::Home) => 0,
+        Some(KeyCode::End) => asset.clip.frames.saturating_sub(1),
+        _ => return false,
+    };
+    importer::transport(state, app, owner, Transport::Seek(frame));
+    true
 }
 
 pub(crate) fn begin_drag(id: &str, rect: UiRect, x: f32, state: &mut EditorState, app: &mut App) -> bool {
@@ -368,7 +408,13 @@ pub(crate) fn mouse_press(tree: &UiTree, point: [f32; 2], state: &mut EditorStat
     if is_popup(state.open_menu) && !id.starts_with("Audio") && !id.starts_with("Slider_Audio") { close_popup(state); }
     if id.starts_with("AudioEdit_") { return focus_number(&id, state, app); }
     if begin_drag(&id, rect, point[0], state, app) { return true; }
-    if !id.starts_with("Audio") && !id.starts_with("Fold_Audio") { state.audio.keyboard = None; }
+    if importer::has_surface(state) && region_at(tree, point[0], point[1], &["AudioImporter"]).is_some()
+        && state.audio.focus_order.borrow().contains(&id)
+    {
+        state.audio.keyboard = Some(id);
+    } else if !id.starts_with("Audio") && !id.starts_with("Fold_Audio") {
+        state.audio.keyboard = None;
+    }
     false
 }
 

@@ -23,7 +23,7 @@ pub(crate) fn text(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, c
 }
 
 pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, icon: Option<char>, label: &str, w: f32, color: [f32; 4], enabled: bool, active: bool) -> UiNodeId {
-    let focused = state.audio.keyboard.as_deref() == Some(id);
+    let focused = enabled && state.audio.keyboard.as_deref() == Some(id);
     let color = if !enabled { pk::DIM } else { color };
     let node = if label.is_empty() && let Some(icon) = icon {
         kit::icon_btn(tree, state, id, icon, w, 13.0, active || focused, color)
@@ -208,7 +208,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, path: &Pa
     if !narrow { text(tree, body, "AudioAssetHdr::path", &state.rel_path(path), pk::MUTED, false); }
     if super::unsupported(path) {
         let ext = path.extension().unwrap_or_default().to_string_lossy();
-        notice(tree, body, "AudioUnsupportedBanner", &format!("Unsupported audio format '.{ext}'. MEngine supports uncompressed PCM/Float '.wav' and single-stream Vorbis I '.ogg' only."), usable, pk::ERR, ic::CIRCLE_X);
+        notice(tree, body, "AudioUnsupportedBanner", &format!("'.{ext}' cannot be imported or previewed. Convert the source to PCM/Float WAV (.wav) or single-stream Vorbis (.ogg), then add the converted file to Project."), usable, pk::ERR, ic::CIRCLE_X);
         set_scroll_max(state, 3, (186.0 - h).max(0.0));
         return root;
     }
@@ -301,8 +301,14 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, path: &Pa
     let voice = importer::voice(state, app, &owner);
     let row = kit::row(tree, "AudioAssetTransport", 24.0, 4.0, [0.0; 2]);
     let (icon, label) = play_pause(&voice);
-    for (id, icon, label, active) in [("AudioAssetPreviewPlayPauseBtn", icon, label, false), ("AudioAssetPreviewStopBtn", ic::SQUARE, "Stop", false), ("AudioAssetPreviewLoopToggle", ic::ROTATE_CW, "Loop", state.audio.asset_loop)] {
-        button(tree, state, row, id, Some(icon), if narrow { "" } else { label }, if narrow { 24.0 } else { 70.0 }, if active { pk::PINK } else { pk::TEXT }, !state.is_playing, active);
+    let ready = !state.is_playing && clip.frames != 0;
+    let can_stop = voice.playback != Playback::Stopped || voice.frame != 0;
+    for (id, icon, label, enabled, active) in [
+        ("AudioAssetPreviewPlayPauseBtn", icon, label, ready, false),
+        ("AudioAssetPreviewStopBtn", ic::SQUARE, "Stop", ready && can_stop, false),
+        ("AudioAssetPreviewLoopToggle", ic::ROTATE_CW, "Loop", ready, state.audio.asset_loop),
+    ] {
+        button(tree, state, row, id, Some(icon), if narrow { "" } else { label }, if narrow { 24.0 } else { 70.0 }, if active { pk::PINK } else { pk::TEXT }, enabled, active);
     }
     if narrow { text(tree, row, "AudioAssetClock", &clock_text(&voice, clip.frames, clip.sample_rate, true), pk::TEXT, true); }
     tree.add_child(body, row);
@@ -310,7 +316,10 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, path: &Pa
     if let Some(message) = &clip.waveform_warning {
         wrapped_text(tree, body, "AudioWaveformWarning", message, usable, pk::WARN);
     }
-    seek(tree, state, body, "AudioAssetWaveBar", usable, ratio(&voice, clip.frames), clip.waveform_warning.is_none().then_some(&clip.peaks), !state.is_playing);
+    seek(tree, state, body, "AudioAssetWaveBar", usable, ratio(&voice, clip.frames), clip.waveform_warning.is_none().then_some(&clip.peaks), ready);
+    if state.audio.keyboard.as_deref() == Some("AudioAssetWaveBar") && ready {
+        wrapped_text(tree, body, "AudioAssetSeekKeys", "Space: Play / Pause · Left / Right: Seek · Home / End: First / Last frame", usable, pk::MUTED);
+    }
     diagnostic(tree, state, body, &owner, &voice, usable);
     set_scroll_max(state, 3, (480.0 + if state.audio.deferred.is_some() { 100.0 } else { 0.0 } - h).max(0.0));
     root
@@ -328,8 +337,9 @@ pub(crate) fn play_pause(voice: &Voice) -> (char, &'static str) {
 }
 
 pub(crate) fn diagnostic(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, owner: &Owner, voice: &Voice, w: f32) {
-    if let Some((warning, message)) = voice.diagnostic.as_ref().map(|(warning, text)| (*warning, text.as_str()))
-        .or_else(|| state.audio.transport_error.as_ref().filter(|(key, _)| key == owner).map(|(_, text)| (false, text.as_str())))
+    if let Some((warning, message)) = state.audio.transport_error.as_ref().filter(|(key, _)| key == owner)
+        .map(|(_, text)| (false, text.as_str()))
+        .or_else(|| voice.diagnostic.as_ref().map(|(warning, text)| (*warning, text.as_str())))
     {
         notice(tree, parent, "AudioTransportError", message, w, if warning { pk::WARN } else { pk::ERR }, if warning { ic::TRIANGLE_ALERT } else { ic::CIRCLE_X });
     }
