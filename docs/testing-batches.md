@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E396`、`E397`、`E398` 对应 `400a6cd265..4cba95e983`（含首尾）。Windows Debug 28 项通过，另用四份原版文件和 TypeScript 6.0.3 严格模式运行两项专项。架构检查通过。证据在本地 `tmp/docs-artifacts/editor-wave2/batch128-*`。
+
 - `E393`、`E394`、`E395` 对应 `48d4acb496..2d1e51cc57`（含首尾）。Windows Debug 47 项通过，2 项独立性能探针按需运行。目录联接防护专项 2 项通过。证据在本地 `tmp/docs-artifacts/editor-wave2/batch127-*`。
 
 - `E390`、`E391`、`E392` 对应 `f5b56ef782..32a5e8ebfe`（含首尾）。Windows Debug 12 项和独立 GPU 测试通过。六轮 221 帧复现，Scene 均绘制 221 次，静态 Inspector 热身后 221→0，重访无新增解码。Sun Temple 独立项目首开 103 次解码，重开 144 命中、零解码。证据在本地 `tmp/docs-artifacts/editor-wave2/batch126-*`。
