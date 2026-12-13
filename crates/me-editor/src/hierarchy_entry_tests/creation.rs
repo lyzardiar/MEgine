@@ -202,6 +202,82 @@ fn game_object_entry_read_only_creation_commands_are_disabled_during_play() {
 }
 
 #[test]
+fn hierarchy_create_toolbar_wraps_the_current_child_and_rejects_stale_clicks() {
+    let mut editor = Editor::new();
+    let parent = editor.node("Parent", None, 0);
+    let first = editor.node("First", Some(parent), 0);
+    let second = editor.node("Second", Some(parent), 1);
+    editor.select(Some(first));
+    let old = editor.top(OpenMenu::Create, "Hier_Create");
+    editor.key(KeyCode::ArrowDown, Mods::CONTROL);
+    assert_eq!(editor.state.selected, Some(second));
+    assert_eq!(editor.state.open_menu, OpenMenu::None);
+    for id in ["CreateParentBtn", "CreateChildBtn"] {
+        let current = editor.top(OpenMenu::Create, "Hier_Create");
+        editor.click(&old, id, MouseButton::Left);
+        assert_eq!(editor.state.open_menu, OpenMenu::Create);
+        assert_eq!(editor.history(), 0);
+        editor.click(&current, id, MouseButton::Left);
+        let added = editor.selected();
+        if id == "CreateParentBtn" {
+            assert_eq!(editor.children(parent), [first, added]);
+            assert_eq!(editor.children(added), [second]);
+        } else {
+            assert_eq!(editor.children(second), [added]);
+        }
+        editor.undo();
+        assert_eq!(editor.children(parent), [first, second]);
+        assert!(editor.children(second).is_empty());
+        editor.select(Some(second));
+    }
+}
+
+#[test]
+fn hierarchy_create_timeline_director_accepts_pointer_keyboard_and_blank_context() {
+    let mut editor = Editor::new();
+    let owner = editor.node("Menu owner", None, 0);
+    for (host, button, branch) in [
+        (OpenMenu::GameObject, "Menu_GameObject", "go-anim"),
+        (OpenMenu::Create, "Hier_Create", "create-anim"),
+    ] {
+        editor.select(Some(owner));
+        let menu = editor.top(host, button);
+        let submenu = editor.branch(&menu, branch);
+        editor.click(&submenu, "CreateTimelineDirectorBtn", MouseButton::Left);
+        let director = editor.selected();
+        assert!(editor.app.world.get::<me_anim::TimelinePlayer>(director).is_some());
+        assert_eq!(editor.parent(director), None);
+        editor.undo();
+        assert!(editor.app.world.get_entity(director).is_err());
+    }
+    editor.select(None);
+    let menu = editor.top(OpenMenu::Create, "Hier_Create");
+    assert!(!has(&menu, "CreateParentBtn") && !has(&menu, "CreateChildBtn"));
+    for key in [KeyCode::End, KeyCode::ArrowUp, KeyCode::ArrowRight] {
+        editor.key(key, Mods::empty());
+    }
+    assert_eq!(editor.state.submenu_id.as_deref(), Some("create-anim"));
+    assert!(has(&editor.tree(), "CreateTimelineDirectorBtn"));
+    editor.key(KeyCode::Enter, Mods::empty());
+    assert!(editor.app.world.get::<me_anim::TimelinePlayer>(editor.selected()).is_some());
+    editor.undo();
+
+    editor.select(Some(owner));
+    let tree = editor.tree();
+    let blank = center(find_rect(&tree, "HierarchySection").unwrap());
+    editor.mouse(&tree, blank, MouseButton::Right);
+    assert_eq!(editor.state.open_menu, OpenMenu::HierContext);
+    assert_eq!(editor.state.selected, None);
+    let menu = editor.tree();
+    assert!(!has(&menu, "CreateParentBtn") && !has(&menu, "CreateChildBtn"));
+    let submenu = editor.branch(&menu, "anim");
+    editor.click(&submenu, "CreateTimelineDirectorBtn", MouseButton::Left);
+    assert!(editor.app.world.get::<me_anim::TimelinePlayer>(editor.selected()).is_some());
+    editor.undo();
+    assert_eq!(editor.history(), 0);
+}
+
+#[test]
 fn hierarchy_play_creation_menus_disable_directional_light_and_timeline_director() {
     let mut editor = Editor::new();
     editor.node("Menu owner", None, 0);
@@ -221,6 +297,16 @@ fn hierarchy_play_creation_menus_disable_directional_light_and_timeline_director
         assert!(has_text(&submenu, "Read-only while playing"));
         assert!(!has(&submenu, id));
         assert!(crate::control_actions::handle_unity_command(id, &mut editor.state, &mut editor.app, None));
+    }
+    for (host, button, branch) in [
+        (OpenMenu::GameObject, "Menu_GameObject", "go-anim"),
+        (OpenMenu::Create, "Hier_Create", "create-anim"),
+    ] {
+        let menu = editor.top(host, button);
+        assert!(!has(&menu, "CreateParentBtn") && !has(&menu, "CreateChildBtn"));
+        let submenu = editor.branch(&menu, branch);
+        assert!(has_text(&submenu, "Read-only while playing"));
+        assert!(!has(&submenu, "CreateTimelineDirectorBtn"));
     }
     let menu = editor.top(OpenMenu::Create, "Hier_Create");
     let submenu = editor.branch(&menu, "create-light");

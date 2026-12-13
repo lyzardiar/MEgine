@@ -35,7 +35,7 @@ impl EditorState {
     pub fn select_entity(&mut self, entity: Option<me_ecs::Entity>, app: &App) {
         if self.selected != entity { crate::timeline_2d_actions::events::finish_input(self); }
         if (self.selected != entity || self.multi_selected())
-            && matches!(self.open_menu, crate::state::OpenMenu::HierContext | crate::state::OpenMenu::Edit | crate::state::OpenMenu::GameObject | crate::state::OpenMenu::Component)
+            && (crate::menus::hierarchy_menu(self.open_menu) || self.open_menu == crate::state::OpenMenu::Component)
         {
             self.close_menus();
         }

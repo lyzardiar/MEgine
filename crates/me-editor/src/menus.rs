@@ -5,8 +5,7 @@ use crate::color_picker::attach_color_picker;
 use crate::context_menus::{
     build_component_context_menu, build_console_context_menu, build_dock_tab_context_menu,
     build_hierarchy_context_menu, build_project_context_menu, build_scene_context_menu,
-    create_3d_object_entries, create_asset_entries, create_audio_entries, create_light_entries,
-    shading_mode_entries,
+    create_asset_entries, object_creation_entries, shading_mode_entries,
 };
 use crate::menu_engine::{item, item_ex, menu_popover, submenu, MenuEntry};
 use crate::state::{
@@ -218,27 +217,17 @@ pub fn attach_active_popover(
                 item("AssetFindUnresolvedBtn", Some(ic::TRIANGLE_ALERT), "Find Unresolved Scene References", ""),
             ],
         ),
-        OpenMenu::GameObject => (
-            "Menu_GameObject",
-            vec![
-                item("CreateEmptyBtn", Some(ic::BOX), "Create Empty", "Ctrl+Shift+N"),
-                item_ex("CreateParentBtn", Some(ic::FOLDER_PLUS), "Create Empty Parent", "", has_sel && !state.is_playing && !child_locked, false),
-                item_ex("CreateChildBtn", Some(ic::PLUS), "Create Empty Child", "Alt+Shift+N", has_sel && !state.is_playing && !child_locked, false),
-                MenuEntry::Separator,
-                submenu("go-3d", Some(ic::HEXAGON), "3D Object", create_3d_object_entries(state.is_playing)),
-                crate::canvas_menus::sprite_menu(state.is_playing),
-                crate::canvas_menus::effects_menu(state.is_playing),
-                crate::canvas_menus::ui_menu(state.is_playing),
-                submenu("go-light", Some(ic::SUN), "Light", create_light_entries(state.is_playing)),
-                submenu("go-audio", Some(ic::MUSIC), "Audio", create_audio_entries(!state.is_playing)),
-                crate::canvas_menus::camera_menu(state.is_playing),
+        OpenMenu::GameObject => {
+            let mut entries = object_creation_entries(state, child_locked, OpenMenu::GameObject);
+            entries.extend([
                 MenuEntry::Separator,
                 item_ex("AlignWithViewBtn", Some(ic::COMPASS), "Align With View", "Ctrl+Shift+F", state.can_move_selected_in_view(app), false),
                 item_ex("MoveToViewBtn", Some(ic::LOCATE_FIXED), "Move To View", "Ctrl+Alt+F", state.can_move_selected_in_view(app), false),
                 item_ex("ToggleActiveBtn", Some(ic::EYE), "Toggle Active State", "Alt+Shift+A", has_sel && !state.is_playing, false),
                 item_ex("UnparentBtn", Some(ic::ARROW_LEFT), "Unparent", "", has_parent && !state.is_playing && !child_locked, false),
-            ],
-        ),
+            ]);
+            ("Menu_GameObject", entries)
+        }
         OpenMenu::Component => (
             "Menu_Component",
             build_component_menu_tree(state, app, has_sel),
@@ -330,21 +319,7 @@ pub fn attach_active_popover(
                 item("HelpShortcutsBtn", Some(ic::CIRCLE_HELP), "Unity Shortcuts Reference", ""),
             ],
         ),
-        OpenMenu::Create => (
-            "Hier_Create",
-            vec![
-                item("CreateEmptyBtn", Some(ic::BOX), "Create Empty", ""),
-                item_ex("CreateChildBtn", Some(ic::PLUS), "Create Empty Child", "", has_sel && !state.is_playing && !child_locked, false),
-                MenuEntry::Separator,
-                submenu("create-3d", Some(ic::HEXAGON), "3D Object", create_3d_object_entries(state.is_playing)),
-                crate::canvas_menus::sprite_menu(state.is_playing),
-                crate::canvas_menus::effects_menu(state.is_playing),
-                crate::canvas_menus::ui_menu(state.is_playing),
-                submenu("create-light", Some(ic::SUN), "Light", create_light_entries(state.is_playing)),
-                submenu("create-audio", Some(ic::MUSIC), "Audio", create_audio_entries(!state.is_playing)),
-                crate::canvas_menus::camera_menu(state.is_playing),
-            ],
-        ),
+        OpenMenu::Create => ("Hier_Create", object_creation_entries(state, child_locked, OpenMenu::Create)),
         OpenMenu::HierContext => ("__CONTEXT__", build_hierarchy_context_menu(app, state)),
         OpenMenu::ProjectContext => ("__CONTEXT__", build_project_context_menu(state)),
         OpenMenu::CompContext => {
@@ -587,9 +562,13 @@ pub(crate) fn mesh_material_item_current(tree: &UiTree, state: &mut EditorState,
 }
 
 // A queued pointer press can still carry the hit tree of a dismissed popup.
-// Edit, GameObject and the Hierarchy context menu can target the active selection.
+// Edit, GameObject and both Hierarchy menus can target the active selection.
+pub(crate) fn hierarchy_menu(menu: OpenMenu) -> bool {
+    matches!(menu, OpenMenu::HierContext | OpenMenu::Create | OpenMenu::Edit | OpenMenu::GameObject)
+}
+
 fn hierarchy_marker(state: &EditorState) -> Option<String> {
-    matches!(state.open_menu, OpenMenu::HierContext | OpenMenu::Edit | OpenMenu::GameObject)
+    hierarchy_menu(state.open_menu)
         .then(|| format!("HierarchyTarget::{:?}::{:?}", state.open_menu, state.selected.map(|e| e.to_bits())))
 }
 

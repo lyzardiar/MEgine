@@ -9,7 +9,7 @@
 //! 6. `ConsoleContext`: Copy Message, Copy With Timestamp, Copy Stack, Show Timestamp, Clear Console.
 
 use crate::menu_engine::{item, item_ex, submenu, MenuEntry};
-use crate::state::{CompKind, EditorState};
+use crate::state::{CompKind, EditorState, OpenMenu};
 use me_app::App;
 use me_ecs::ParentEntity;
 use me_render::{DebugViewMode, ExtractedScene};
@@ -90,6 +90,39 @@ pub fn shading_mode_entries(debug: DebugViewMode) -> Vec<MenuEntry> {
     ]
 }
 
+/// Keep the same authoring commands in GameObject, Hierarchy + and the
+/// single-selection context menu. Branch IDs belong to their popup host.
+pub(crate) fn object_creation_entries(state: &EditorState, child_locked: bool, host: OpenMenu) -> Vec<MenuEntry> {
+    let (object, light, audio, animation) = match host {
+        OpenMenu::GameObject => ("go-3d", "go-light", "go-audio", "go-anim"),
+        OpenMenu::Create => ("create-3d", "create-light", "create-audio", "create-anim"),
+        OpenMenu::HierContext => ("3d-object", "light", "audio", "anim"),
+        _ => unreachable!("not a GameObject creation menu"),
+    };
+    let can_parent = state.selected.is_some() && !state.multi_selected() && !state.is_playing && !child_locked;
+    let mut entries = vec![
+        item("CreateEmptyBtn", Some(ic::BOX), "Create Empty", "Ctrl+Shift+N"),
+        item_ex("CreateParentBtn", Some(ic::FOLDER_PLUS), "Create Empty Parent", "", can_parent, false),
+        item_ex("CreateChildBtn", Some(ic::PLUS), "Create Empty Child", "Alt+Shift+N", can_parent, false),
+    ];
+    if host != OpenMenu::HierContext {
+        entries.push(MenuEntry::Separator);
+    }
+    entries.extend([
+        submenu(object, Some(ic::HEXAGON), "3D Object", create_3d_object_entries(state.is_playing)),
+        crate::canvas_menus::sprite_menu(state.is_playing),
+        crate::canvas_menus::effects_menu(state.is_playing),
+        crate::canvas_menus::ui_menu(state.is_playing),
+        submenu(light, Some(ic::SUN), "Light", create_light_entries(state.is_playing)),
+        submenu(audio, Some(ic::MUSIC), "Audio", create_audio_entries(!state.is_playing)),
+        submenu(animation, Some(ic::ACTIVITY), "Animation", vec![
+            item_ex("CreateTimelineDirectorBtn", Some(ic::HISTORY), "Timeline Director", if state.is_playing { "Read-only while playing" } else { "" }, !state.is_playing, false),
+        ]),
+        crate::canvas_menus::camera_menu(state.is_playing),
+    ]);
+    entries
+}
+
 pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuEntry> {
     if state.multi_selected() {
         return vec![
@@ -128,23 +161,13 @@ pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuE
         item_ex("HierMoveUpBtn", None, "Move Up", "Alt+Up", has_sel && !state.is_playing && !child_locked, false),
         item_ex("HierMoveDownBtn", None, "Move Down", "Alt+Down", has_sel && !state.is_playing && !child_locked, false),
         MenuEntry::Separator,
-        item("CreateEmptyBtn", Some(ic::BOX), "Create Empty", "Ctrl+Shift+N"),
-        item_ex("CreateParentBtn", Some(ic::FOLDER_PLUS), "Create Empty Parent", "", has_sel && !state.is_playing && !child_locked, false),
-        item_ex("CreateChildBtn", Some(ic::PLUS), "Create Empty Child", "Alt+Shift+N", has_sel && !state.is_playing && !child_locked, false),
-        submenu("3d-object", Some(ic::HEXAGON), "3D Object", create_3d_object_entries(state.is_playing)),
-        crate::canvas_menus::sprite_menu(state.is_playing),
-        crate::canvas_menus::effects_menu(state.is_playing),
-        crate::canvas_menus::ui_menu(state.is_playing),
-        submenu("light", Some(ic::SUN), "Light", create_light_entries(state.is_playing)),
-        submenu("audio", Some(ic::MUSIC), "Audio", create_audio_entries(!state.is_playing)),
-        submenu("anim", Some(ic::ACTIVITY), "Animation", vec![
-            item_ex("CreateTimelineDirectorBtn", Some(ic::HISTORY), "Timeline Director", if state.is_playing { "Read-only while playing" } else { "" }, !state.is_playing, false),
-        ]),
-        crate::canvas_menus::camera_menu(state.is_playing),
+    ];
+    entries.extend(object_creation_entries(state, child_locked, OpenMenu::HierContext));
+    entries.extend([
         MenuEntry::Separator,
         item_ex("SavePrefabBtn", Some(ic::PACKAGE), "Save As Prefab...", "", has_sel && !state.is_playing && !child_locked, false),
         item_ex("Win_Inspector", Some(ic::SETTINGS), "Properties...", "", has_sel, false),
-    ];
+    ]);
     if let Some(node) = state.selected.and_then(|entity| app.world.get::<me_scene::PrefabInstanceNode>(entity)) {
         let locate = !matches!(node.source_state, me_scene::PrefabSourceState::MissingAsset | me_scene::PrefabSourceState::UnsupportedVersion { .. });
         let children = vec![
