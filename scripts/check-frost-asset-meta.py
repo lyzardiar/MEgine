@@ -10,7 +10,7 @@ import uuid
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PREFIX = 'samples/frostbound-realms/Assets/'
 NATIVE_PREFIX = 'assets/'
-NATIVE_TYPES = {'tile': 'Tile', 'rule-tile': 'RuleTile', 'rule-tile-variant': 'RuleTileVariant', 'script': 'Script', 'sprite-rig': 'SpriteRig2D', 'sprite-skeleton': 'SpriteSkeleton2D', 'sprite-parts': 'SpriteParts2D', 'prefab': 'Prefab', 'font': 'Font', 'string-table': 'StringTable', 'render-texture': 'RenderTexture', 'navmesh-3d': 'NavMesh3D'}
+NATIVE_TYPES = {'tile': 'Tile', 'rule-tile': 'RuleTile', 'rule-tile-variant': 'RuleTileVariant', 'script': 'Script', 'sprite-rig': 'SpriteRig2D', 'sprite-skeleton': 'SpriteSkeleton2D', 'sprite-parts': 'SpriteParts2D', 'prefab': 'Prefab', 'font': 'Font', 'string-table': 'StringTable', 'render-texture': 'RenderTexture', 'navmesh-3d': 'NavMesh3D', 'physics-material-2d': 'PhysicsMaterial2D'}
 IMPORTERS = {suffix: kind for kind, suffixes in {
     'scene': ['mscene'], 'script': ['ts', 'js', 'mjs'], 'sprite-atlas': ['matlas'],
     'animation': ['manim'], 'animator-controller': ['mcontroller'], 'avatar-mask': ['mavatar'], 'timeline': ['mtimeline'], 'particle': ['mparticle'],
@@ -60,6 +60,8 @@ def asset_kind(relative):
         return 'render-texture'
     if relative.startswith(NATIVE_PREFIX):
         name = path.name.lower()
+        if name.endswith('.pmat2d.ron'):
+            return 'physics-material-2d'
         if name.endswith('.spriterig.ron'):
             return 'sprite-rig'
         if name.endswith('.spriteskeleton.ron'):
@@ -172,7 +174,7 @@ def check(root, write=False):
                     if relative in tracked:
                         raw = staged_blob(git, relative)
                     else:
-                        if fixture_importer:
+                        if fixture_importer or kind == 'physics-material-2d':
                             report['missing'].append(relative)
                             continue
                         target = root / relative
@@ -192,6 +194,10 @@ def check(root, write=False):
                         report['untracked'].append(relative)
                     if fixture_importer:
                         validate_fixture_metadata(raw, fixture_importer)
+                    elif kind == 'physics-material-2d':
+                        if len(raw) > 64 * 1024:
+                            raise ValueError('PhysicsMaterial2D sidecar exceeds 64 KiB')
+                        validate_fixture_metadata(raw, native_type)
                     elif not native_type:
                         validate_metadata(raw)
                     elif not raw.strip():

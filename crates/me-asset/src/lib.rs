@@ -27,6 +27,7 @@ pub mod mesh_texture;
 pub mod meta;
 mod model_index;
 pub use model_index::{ModelAssetIndex, ModelSource};
+pub mod physics_material_2d;
 mod prefab_index;
 pub mod project_scan;
 pub use prefab_index::{PrefabAssetIndex, PrefabAssetLocation, PrefabAssetMatch, PrefabIndexError, create_prefab_asset};

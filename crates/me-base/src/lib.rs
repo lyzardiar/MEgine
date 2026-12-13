@@ -13,6 +13,7 @@ pub mod font_ref;
 pub mod id;
 pub mod image_fill;
 mod joint_pose_2d;
+pub mod physics_material_2d;
 pub mod pod_ring;
 pub mod reflect;
 mod script_hooks;
@@ -30,6 +31,7 @@ pub use glam::{
 pub use id::{AssetGuid, FlatSlotPool, Handle, TypeUuid};
 pub use image_fill::{ImageFillConfig, ImageFillGeometry, ImageFillMethod, UnitPolygon, UnitPolygonList, normalize_fill_amount};
 pub use joint_pose_2d::JointPose2D;
+pub use physics_material_2d::{PhysicsMaterial2DData, PhysicsMaterialCombine2D, normalize_material_guid};
 pub use pod_ring::{PodCommandReader, PodCommandWriter, PodFrameError};
 pub use reflect::{
     FieldConstraints, FieldKind, FieldMeta, ReflectError, ReflectedType, SchemaVersion, TypeMeta,

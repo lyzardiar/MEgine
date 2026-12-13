@@ -29,6 +29,7 @@ pub struct Catalog {
     pub children: HashMap<PathBuf, Vec<usize>>,
     pub textures: RenderTextureAssetIndex,
     pub metadata_dirs: HashSet<PathBuf>,
+    pub physics_materials_2d: Result<crate::physics_material_2d::MaterialIndex, String>,
     pub identities: Option<Identities>,
 }
 
@@ -68,6 +69,7 @@ pub fn scan(project: &Path, mount: &Path, excluded: &Path, identities: bool, can
     });
     let mut audio_invalid = false;
     let mut metadata_dirs = HashSet::new();
+    let mut material_paths = HashSet::new();
     let mut visited = HashSet::new();
     let mut pending = vec![(mount.to_owned(), true)];
     let mut entries = Vec::new();
@@ -100,6 +102,14 @@ pub fn scan(project: &Path, mount: &Path, excluded: &Path, identities: bool, can
             // the editor omits a reserved folder from the browser.
             if !shown && (identities.is_none() || flat && dir == mount) { continue; }
             let path = entry.path();
+            // An orphaned sidecar still owns its GUID. Omission here could bind
+            // a missing reference to an unrelated file at its old path hint.
+            if shown && kind.is_file() {
+                let source = name.strip_suffix(".meta").unwrap_or(name);
+                if crate::physics_material_2d::is_material_path(Path::new(source)) {
+                    material_paths.insert(actual.join(source));
+                }
+            }
             if kind.is_file() && visible && standard
                 && name.strip_suffix(".meta").unwrap_or(name).ends_with(crate::render_texture::RENDER_TEXTURE_SUFFIX)
             {
@@ -141,5 +151,11 @@ pub fn scan(project: &Path, mount: &Path, excluded: &Path, identities: bool, can
         ids.clips.sort_unstable();
         if audio_invalid { ids.audio = None; }
     }
-    Ok(Catalog { entries, children, textures, metadata_dirs, identities })
+    let physics_materials_2d = if material_paths.is_empty() {
+        Ok(crate::physics_material_2d::MaterialIndex::default())
+    } else {
+        crate::physics_material_2d::MaterialIndex::from_paths(project, material_paths.iter().map(PathBuf::as_path))
+    };
+    check(&cancelled)?;
+    Ok(Catalog { entries, children, textures, metadata_dirs, identities, physics_materials_2d })
 }
