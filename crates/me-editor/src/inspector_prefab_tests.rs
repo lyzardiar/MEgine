@@ -199,7 +199,6 @@ fn prefab_ordinary_instance_revert_menu_preserves_existing_scope() {
 }
 
 #[test]
-#[ignore = "requires task_25e4667d fixture and the shared Prefab event hooks"]
 fn prefab_ui_fixture_headless_layout_and_selection() {
     let mut inspector = changed_instances();
     inspector.select(100);
@@ -275,7 +274,6 @@ fn prefab_ui_fixture_headless_layout_and_selection() {
 }
 
 #[test]
-#[ignore = "requires task_25e4667d fixture and the shared Prefab event hooks"]
 fn prefab_ui_fixture_headless_local_reverts_and_focus() {
     let mut inspector = changed_instances();
     inspector.select(101);
@@ -350,7 +348,6 @@ fn prefab_ui_fixture_headless_local_reverts_and_focus() {
 }
 
 #[test]
-#[ignore = "requires task_25e4667d fixture and the shared Prefab event hooks"]
 fn prefab_ui_fixture_headless_source_recovery_and_play_gate() {
     let mut inspector = changed_instances();
     inspector.select(201);
@@ -412,7 +409,6 @@ fn prefab_ui_fixture_headless_source_recovery_and_play_gate() {
 }
 
 #[test]
-#[ignore = "requires task_25e4667d fixture and the shared Prefab event hooks"]
 fn prefab_ui_fixture_headless_added_and_removed_components() {
     let mut inspector = Inspector::new();
     inspector.select(101);
@@ -438,6 +434,29 @@ fn prefab_ui_fixture_headless_added_and_removed_components() {
     let restored = inspector.tree(200.0);
     assert!(find_rect(&restored, "PrefabRemovedComp_sprite").is_none());
     assert_eq!(prefab_ops::keyboard_target(&inspector.state).as_deref(), Some("Fold_Sprite"));
+}
+
+#[test]
+fn prefab_member_select_root_keeps_an_inspector_lock_and_then_jumps_without_an_edit() {
+    let mut inspector = changed_instances();
+    inspector.select(101);
+    let (root, member) = (inspector.entity(100), inspector.entity(101));
+    let history = inspector.undo_len();
+    inspector.state.inspector_locked = true;
+    inspector.state.locked_entity = Some(member);
+    let locked = inspector.tree(200.0);
+    inspector.click(&locked, "PrefabSelectRootBtn", MouseButton::Left);
+    assert_eq!(inspector.state.inspected_entity(), Some(member));
+    assert!(inspector.state.status_message.contains("Unlock the Inspector"));
+    inspector.state.inspector_locked = false;
+    inspector.state.locked_entity = None;
+    inspector.state.hierarchy_search = "test-filter".into();
+    let tree = inspector.tree(200.0);
+    inspector.click(&tree, "PrefabSelectRootBtn", MouseButton::Left);
+    assert_eq!(inspector.state.selected, Some(root));
+    assert_eq!(inspector.state.inspected_entity(), Some(root));
+    assert!(inspector.state.hierarchy_search.is_empty());
+    assert_eq!(inspector.undo_len(), history);
 }
 
 #[test]

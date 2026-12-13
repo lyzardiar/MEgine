@@ -107,6 +107,28 @@ fn prefab_nested_asset_passive_inspector_previews_selected_source_until_workspac
 }
 
 #[test]
+fn prefab_nested_asset_visit_child_and_return_keeps_parent_draft_and_undo() {
+    let (_stage, mut state, mut app) = staged();
+    let (p, c) = (state.project_root.join(PARENT), state.project_root.join(CHILD));
+    let original = [fs::read(&p).unwrap(), fs::read(&c).unwrap()];
+    inspect(&mut state, PARENT);
+    press(OPEN, &mut state, &mut app);
+    let before = session(&state).unwrap().workspace.authored().clone();
+    press("PrefabNestedAssetRevertField_21/ui_image.color", &mut state, &mut app);
+    let draft = session(&state).unwrap().workspace.authored().clone();
+    assert_ne!(draft, before);
+    press(&format!("{LOCATE}20"), &mut state, &mut app);
+    assert_eq!(state.selected_asset.as_deref(), Some(c.as_path()));
+    assert!(session(&state).is_none());
+    press(RETURN, &mut state, &mut app);
+    assert_eq!(state.selected_asset.as_deref(), Some(p.as_path()));
+    assert_eq!(session(&state).unwrap().workspace.authored(), &draft);
+    history_key(KeyCode::KeyZ, ModifiersState::CONTROL, &mut state, &mut app);
+    assert_eq!(session(&state).unwrap().workspace.authored(), &before);
+    assert_eq!([fs::read(&p).unwrap(), fs::read(&c).unwrap()], original);
+}
+
+#[test]
 fn prefab_nested_asset_replays_parent_revert_scopes_and_independent_history() {
     let (_stage, mut state, mut app) = staged();
     let p = state.project_root.join(PARENT);
