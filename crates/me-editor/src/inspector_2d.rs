@@ -21,6 +21,7 @@ pub(crate) mod text_overflow;
 pub(crate) mod text_style;
 pub(crate) mod adaptive;
 pub(crate) mod canvas_form;
+pub(crate) mod canvas_renderer;
 pub(crate) mod raycast_padding;
 pub(crate) mod rect_scale;
 pub(crate) mod sprite_browser;
@@ -33,7 +34,7 @@ pub(crate) mod inspector_ui_mask_actions;
 #[path = "inspector_ui_mask_diag.rs"]
 pub(crate) mod inspector_ui_mask_diag;
 
-pub(crate) const FOLDS: [&str; 15] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas", "Fold_CanvasScaler", "Fold_UiImage", "Fold_UiText", "Fold_UiButton", "Fold_PixelPerfect2D", crate::canvas_nav_actions::FOLD, crate::inspector_canvas_group_actions::FOLD, inspector_ui_mask_actions::FOLD, crate::inspector_sprite_mask::FOLD, crate::inspector_raw_image::FOLD, inspector_sprite_shape_2d::FOLD, crate::inspector_sorting_group::FOLD];
+pub(crate) const FOLDS: [&str; 16] = ["Fold_Rect", "Fold_Sprite", "Fold_Canvas", "Fold_CanvasScaler", "Fold_UiImage", "Fold_UiText", "Fold_UiButton", "Fold_PixelPerfect2D", crate::canvas_nav_actions::FOLD, crate::inspector_canvas_group_actions::FOLD, inspector_ui_mask_actions::FOLD, crate::inspector_sprite_mask::FOLD, crate::inspector_raw_image::FOLD, inspector_sprite_shape_2d::FOLD, crate::inspector_sorting_group::FOLD, canvas_renderer::FOLD];
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity) {
     let world = &app.world;
@@ -66,6 +67,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     } else if let Some(root) = canvas_ancestor(world, entity) && root != entity && world.get::<RectTransform>(entity).is_none() {
         label(tree, parent, "CanvasPassThrough::label", "Pass-through UI container", pk::MUTED);
     }
+    canvas_renderer::build(tree, state, parent, world, entity);
     crate::inspector_canvas_group::build(tree, state, parent, world, entity);
     crate::inspector_canvas_controls::build(tree, app, state, parent, entity);
     if app.world.get::<me_scene::ScrollRect>(entity).is_none() { crate::inspector_virtual_list::build(tree, app, state, parent, entity); }

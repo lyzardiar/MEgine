@@ -372,6 +372,7 @@ pub(crate) fn is_transform_axis(field: &str) -> bool {
 
 pub(crate) fn shared_tab_control(id: &str) -> bool {
     id.strip_prefix("Scrub_").is_some_and(is_transform_axis)
+        || crate::inspector_2d::canvas_renderer::tab_control(id)
         || crate::mesh_inspector::RENDERER_GROUPS.contains(&id)
         || matches!(id, "Fold_Transform" | "CompMenu_Transform" | "InspUniformScaleBtn" | "Fold_Sprite" | "SpriteEnableToggle"
             | "SpriteAssetPickBtn" | "SpritePingAssetBtn" | "OpenColor_Sprite" | "SpriteFlipXToggle" | "SpriteFlipYToggle"

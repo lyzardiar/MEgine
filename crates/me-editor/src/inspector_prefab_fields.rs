@@ -11,6 +11,7 @@ use me_ui::icons::lucide as ic;
 const COMPONENTS: &[(&str, &str)] = &[
     ("transform", "Transform"), ("rect_transform", "Rect"), ("sprite", "Sprite"), ("ui_canvas", "Canvas"),
     ("ui_shadow", "UiShadow"), ("ui_outline", "UiOutline"),
+    ("canvas_renderer", "CanvasRenderer"),
     ("canvas_scaler", "CanvasScaler"), ("ui_image", "UiImage"), ("ui_text", "UiText"), ("ui_button", "UiButton"),
     ("mesh", "Mesh"), ("dir_light", "DirLight"), ("point_light", "PointLight"),
     ("spot_light", "SpotLight"), ("camera", "Camera"),
@@ -59,6 +60,8 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("ui_canvas.render_mode", &["CanvasRenderModePickBtn"]), ("ui_canvas.sorting_order", &["CanvasEdit_CanvasSortOrder"]),
     ("ui_canvas.pixel_perfect", &["CanvasPixelPerfectToggle"]), ("ui_canvas.camera_binding", &["CanvasCameraPickBtn"]),
     ("ui_canvas.first_selected", &["CanvasFirstSelectedPickBtn"]), ("ui_canvas.world_pixels_per_unit", &["CanvasEdit_WorldPpu"]),
+    ("canvas_renderer.cull_transparent_mesh", &[crate::inspector_2d::canvas_renderer::CULL_ROW]),
+    ("canvas_renderer.maskable", &[crate::inspector_2d::canvas_renderer::MASK_ROW]),
     ("canvas_scaler.scale_mode", &["CanvasScaleModePickBtn", "CanvasScreenMatchPickBtn"]), ("canvas_scaler.reference_resolution", &["CanvasEdit_RefResX"]),
     ("ui_text.text", &["CanvasEdit_UiText"]), ("ui_text.font_size", &["CanvasEdit_UiFontSize"]), ("ui_text.line_height_scale", &["CanvasEdit_UiLineHeight"]),
     ("ui_text.color", &["OpenColor_UiText"]), ("ui_text.h_align", &["UiAlignHPickBtn"]), ("ui_text.v_align", &["UiAlignVPickBtn"]),
@@ -226,7 +229,7 @@ fn mark_label(tree: &mut UiTree, row: UiNodeId, narrow: bool) {
 
 fn field_row(tree: &UiTree, control: UiNodeId, key: &str, header: bool) -> UiNodeId {
     let mut row = tree.get(control).unwrap().parent.unwrap_or(control);
-    if key == "tilemap.cells" { row = control; }
+    if matches!(key, "tilemap.cells" | "canvas_renderer.cull_transparent_mesh" | "canvas_renderer.maskable") { row = control; }
     // property_rows puts a stacked control in a child row and its caption in a sibling heading.
     let stacked = tree.get(row).is_some_and(|controls| {
         controls.name.strip_suffix("::controls").is_some_and(|name| {
@@ -329,7 +332,7 @@ pub(super) fn decorate_field(tree: &mut UiTree, app: &App, state: &EditorState, 
             tree.set_style(label, UiStyle { text_color: pk::HI, font: FontKind::SansSemibold, ..style });
         }
     } else {
-        let compact_label = width < 230.0 && key != crate::inspector_image_fill::gradient::KEY;
+        let compact_label = width < 230.0 && !key.starts_with("canvas_renderer.") && key != crate::inspector_image_fill::gradient::KEY;
         mark_label(tree, title.unwrap_or(row), compact_label);
     }
     if matches!(key, "is_static" | "tag" | "layer" | crate::inspector_image_fill::gradient::KEY) || row_toggle(key) || key == "name" && state.focused_input == FocusedInput::InspectorName { return; }

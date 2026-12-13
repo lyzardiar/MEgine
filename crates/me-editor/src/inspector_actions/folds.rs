@@ -44,6 +44,7 @@ enum Fold {
 const CANVAS_FOLDS: &[&str] = &[
     crate::inspector_lod_group::HEADER,
     "Fold_Rect",
+    crate::inspector_2d::canvas_renderer::FOLD,
     "Fold_Sprite",
     "Fold_Canvas",
     "Fold_CanvasScaler",

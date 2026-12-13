@@ -191,6 +191,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         if !state.canvas_fields_folded.remove(fold) { state.canvas_fields_folded.insert(fold); }
         return true;
     }
+    if crate::inspector_2d::canvas_renderer::command(name, state, app) { return true; }
     if crate::inspector_2d::raycast_padding::command(name, state, app) { return true; }
     if adaptive::command(name, state, app) { return true; }
     if crate::inspector_drag_drop_actions::entry_command(name, state, app) { return true; }

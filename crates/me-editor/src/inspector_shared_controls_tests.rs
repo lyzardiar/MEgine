@@ -97,6 +97,8 @@ const CANVAS: &str = "assets/canvas-2d-mvp/scenes/Main.mscene.ron";
 #[path = "inspector_shared_controls_tests/textures.rs"]
 mod textures;
 
+#[path = "inspector_shared_controls_tests/canvas_renderer.rs"]
+mod canvas_renderer;
 #[path = "inspector_shared_controls_tests/canvas_text.rs"]
 mod canvas_text;
 #[path = "inspector_shared_controls_tests/rect_scale.rs"]
