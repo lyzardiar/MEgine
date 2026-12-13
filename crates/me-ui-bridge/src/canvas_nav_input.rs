@@ -486,7 +486,9 @@ impl CanvasRuntime {
     fn route_submit(&mut self, world: &mut World, input: &CanvasNavInput, pads: &[(GamepadId, GamepadState)], entity: Entity,
         pressed: Option<SubmitSource>, pointer_clicked: bool, output: &mut CanvasNavOutput)
     {
-        if pointer_clicked || self.pointer_press_active() || self.semantic_confirmed_this_tick.contains(&entity) {
+        // Hosts may deliver key edges first and the gamepad snapshot at frame end.
+        // A release that already clicked this button must not arm a second source.
+        if pointer_clicked || self.pointer_press_active() || self.confirmed_this_tick.contains(&entity) {
             self.nav.submit = None;
             return;
         }

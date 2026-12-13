@@ -307,7 +307,15 @@ mod tests {
         let project = stage.path();
         let overrides = project.join("f16-snapshot.ron");
         let mut bindings = ActionBindings::load(&project.join(INPUT_ACTIONS_PATH), None).unwrap();
-        bindings.bind_action("Gameplay/Jump", 0, InputBinding { trigger: InputTrigger::Key(KeyCode::K), ..InputBinding::UNBOUND }, ConflictPolicy::Reject).unwrap();
+        let key = |key| InputBinding { trigger: InputTrigger::Key(key), ..InputBinding::UNBOUND };
+        let original = bindings.effective_binding("Gameplay/Jump", 0);
+        assert_eq!(bindings.bind_action("Gameplay/Jump", 0, key(KeyCode::K), ConflictPolicy::Reject),
+            Err(me_platform::action_model::BindingError::SameMapExactConflict {
+                conflicting_action: "Gameplay/SecondaryAction".into(), conflicting_slot: 1,
+            }));
+        assert_eq!(bindings.effective_binding("Gameplay/Jump", 0), original);
+        assert_eq!(bindings.effective_binding("Gameplay/SecondaryAction", 1), Some(key(KeyCode::K)));
+        bindings.bind_action("Gameplay/Jump", 0, key(KeyCode::L), ConflictPolicy::Reject).unwrap();
         bindings.save_overrides(&overrides).unwrap();
         let before = std::fs::read(&overrides).unwrap();
 
@@ -316,8 +324,8 @@ mod tests {
         crate::begin_player_session(&mut app, project, None).unwrap();
         let mut canvas = PlayerCanvas::new(&mut app, 320, 180, 1.0, 4096).unwrap();
         canvas.refresh(&mut app);
-        let source = r#"CanvasAcceptance(frames: [(input: "[Key(K)]", checks: [(id: "RB-REOPEN", action_events: [("Gameplay/Jump", "Started"), ("Gameplay/Jump", "Released")], pressed_actions: [], binding_labels: [("Gameplay/Jump", 0, "K")])])])"#;
-        let frame = parse_frames(source, Path::new("reopen-k.ron")).unwrap().pop().unwrap();
+        let source = r#"CanvasAcceptance(frames: [(input: "[Key(L)]", checks: [(id: "RB-REOPEN", action_events: [("Gameplay/Jump", "Started"), ("Gameplay/Jump", "Released")], pressed_actions: [], binding_labels: [("Gameplay/Jump", 0, "L")])])])"#;
+        let frame = parse_frames(source, Path::new("reopen-l.ron")).unwrap().pop().unwrap();
         canvas.apply_frame(&mut app, frame.events, 0.0, &[], None).unwrap();
         frame.checks[0].check_actions(&app.world).unwrap();
         crate::action_input::flush(&mut app.world).unwrap();

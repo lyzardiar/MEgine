@@ -75,6 +75,33 @@ fn defaults_wake_tab_and_explicit_targets_respect_canvas_and_view() {
 }
 
 #[test]
+fn ordered_key_release_cannot_rearm_button_from_same_frame_pad_sample() {
+    let mut world = World::new();
+    let canvas = overlay(&mut world, 0);
+    let target = button(&mut world, canvas, 0, [0.0, 0.0]);
+    set_default(&mut world, canvas, target);
+    let mut runtime = CanvasRuntime::default();
+    runtime.begin_play(&mut world);
+    present(&mut runtime, &mut world, 1);
+    let down = CanvasNavInput { keys_down: vec![KeyCode::Enter], keys_just_pressed: vec![KeyCode::Enter], ..Default::default() };
+    let up = CanvasNavInput { keys_just_released: vec![KeyCode::Enter], ..Default::default() };
+    let south = [GamepadButton::South].into_iter().collect();
+    let pad = |state| CanvasNavInput { gamepads: vec![(GamepadId(0), state)], ..Default::default() };
+    let press = pad(GamepadState { connected: true, pressed: south, just_pressed: south, ..Default::default() });
+    let release = pad(GamepadState { connected: true, just_released: south, ..Default::default() });
+    assert!(runtime.route_nav_input(&mut world, &down).clicks.is_empty());
+    runtime.begin_nav_frame();
+    assert_eq!(runtime.route_nav_samples(&mut world, &up, |_, _, _| {}).clicks, [CanvasClick { button: target, count: 1 }]);
+    assert!(runtime.route_nav_samples(&mut world, &press, |_, _, _| {}).clicks.is_empty());
+    runtime.end_nav_frame();
+    assert_eq!(runtime.selectable_visual_state(&world, target), SelectableVisualState::Focused);
+    assert!(runtime.route_nav_input(&mut world, &release).clicks.is_empty());
+    assert!(runtime.route_nav_input(&mut world, &press).clicks.is_empty());
+    assert_eq!(runtime.selectable_visual_state(&world, target), SelectableVisualState::Pressed);
+    assert_eq!(runtime.route_nav_input(&mut world, &release).clicks, [CanvasClick { button: target, count: 2 }]);
+}
+
+#[test]
 fn same_physical_confirm_release_recovers_and_suppresses_pointer_duplicates() {
     let mut world = World::new();
     let canvas = overlay(&mut world, 0);
