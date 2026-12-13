@@ -530,6 +530,9 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         }
         if overdraw { crate::control_actions::set_view_mode(&mut app, DebugViewMode::Overdraw); }
         let (mut tree, mut paint) = editor_state.build_live_viewport_tree(&mut app, [width, height], |tree| compositor.collect_ui_paint(tree));
+        if crate::inspector_components::code_preview::settle_for_capture(&tree, std::time::Duration::from_secs(5)) {
+            (tree, paint) = editor_state.build_live_viewport_tree(&mut app, [width, height], |tree| compositor.collect_ui_paint(tree));
+        }
         if let Some(cpu) = &mut timer { cpu.finish_stage(CpuStage::Ui, Instant::now()); }
         let (s0, s1, s2) = compositor.prepare_viewports(&mut app, &mut editor_state, &paint);
         let ov = overlay_cfg(&app, &editor_state);

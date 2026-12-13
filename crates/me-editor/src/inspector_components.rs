@@ -18,7 +18,7 @@ use me_ui::icons::lucide as ic;
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::{fs::Metadata, path::Path};
 
-mod code_preview;
+pub(crate) mod code_preview;
 
 pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId, e: Entity) {
     let width = crate::insp_widgets::inspector_available_width(tree, content);

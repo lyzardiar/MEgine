@@ -99,15 +99,17 @@ impl Cache {
         }
     }
 
+    fn accept(&mut self, (generation, value): (u64, Snapshot)) {
+        self.busy = false;
+        if generation == self.generation { self.ready = Some((Instant::now(), value)); }
+    }
+
     // One outstanding job, no backlog. Intermediate selections and resize events
     // only change the desired key. A -> B -> A also invalidates A's first response.
     fn poll(&mut self) -> Snapshot {
         if self.busy {
             match self.worker.as_ref().unwrap().receive.try_recv() {
-                Ok((generation, value)) => {
-                    self.busy = false;
-                    if generation == self.generation { self.ready = Some((Instant::now(), value)); }
-                }
+                Ok(reply) => self.accept(reply),
                 Err(mpsc::TryRecvError::Empty) => {}
                 Err(mpsc::TryRecvError::Disconnected) => self.failed(),
             }
@@ -132,6 +134,30 @@ impl Cache {
         self.worker = None;
         self.ready = Some((Instant::now(), Err("Preview unavailable")));
     }
+}
+
+/// Native frames always poll without blocking. A single offscreen image has
+/// no next frame, so let the worker finish and request a fresh layout once.
+/// Waiting on the reply also covers a superseded job already in flight.
+pub(crate) fn settle_for_capture(tree: &UiTree, timeout: Duration) -> bool {
+    if !tree.iter().any(|(_, node)| node.name == "AssetCodePreview") { return false; }
+    CACHE.with(|cell| {
+        let mut cache = cell.borrow_mut();
+        if cache.active.is_none() || cache.ready.is_some() { return false; }
+        let start = Instant::now();
+        while cache.ready.is_none() {
+            let _ = cache.poll();
+            if cache.ready.is_some() { break; }
+            let worker = cache.worker.as_ref().expect("pending source request");
+            let remaining = timeout.saturating_sub(start.elapsed());
+            match worker.receive.recv_timeout(remaining) {
+                Ok(reply) => cache.accept(reply),
+                Err(mpsc::RecvTimeoutError::Disconnected) => cache.failed(),
+                Err(mpsc::RecvTimeoutError::Timeout) => panic!("source preview did not settle for capture"),
+            }
+        }
+        true
+    })
 }
 
 fn snapshot(state: &EditorState, path: &Path, width: f32, error: Option<&'static str>) -> Snapshot {

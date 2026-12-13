@@ -174,3 +174,27 @@ fn source_preview_blocks_external_paths_and_redirected_asset_directories() {
         stamp: FileStamp::observe(&linked).unwrap(), columns: 32 };
     assert_eq!(source::load(&key, &mut None).err(), Some(BLOCKED));
 }
+
+#[test]
+fn source_capture_waits_only_for_current_visible_request_and_renders_error_state() {
+    let (_stage, state) = fixture();
+    let old = state.assets_root.join("old.txt");
+    let current = state.assets_root.join("current.txt");
+    let bad = state.assets_root.join("bad.txt");
+    fs::write(&old, "old").unwrap();
+    fs::write(&current, "visible").unwrap();
+    fs::write(&bad, b"invalid\0binary").unwrap();
+
+    let old_tree = build(&state, &old);
+    assert_eq!(label(&old_tree, "AssetCodePreview::h"), Some("Loading source…"));
+    let pending = build(&state, &current);
+    assert!(!settle_for_capture(&UiTree::new(), Duration::ZERO));
+    assert!(settle_for_capture(&pending, Duration::from_secs(5)));
+    let tree = build(&state, &current);
+    assert_eq!(label(&tree, "AssetCode::l0"), Some("visible"));
+    assert!(!settle_for_capture(&tree, Duration::ZERO));
+    assert!(settle_for_capture(&build(&state, &bad), Duration::from_secs(5)));
+    let tree = build(&state, &bad);
+    assert_eq!(label(&tree, "AssetCodePreview::h"), Some("Binary or non-UTF-8"));
+    assert_eq!(label(&tree, "AssetCode::l0"), None);
+}
