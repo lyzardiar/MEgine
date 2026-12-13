@@ -12,7 +12,7 @@ fn sliced_tiled_image_pixels_and_mask_follow_center_and_density() {
     let image = UiImage { sprite_path: "half".into(), draw_mode: SpriteDrawMode::Sliced,
         pixels_per_unit_multiplier: 0.5, ..Default::default() };
     let node = probe.world.spawn((ParentEntity(probe.root), rect(8.0, 8.0, 11.0, 9.0), image)).id();
-    let read_row = |pixels: &[u8], y| std::array::from_fn::<_, 11, _>(|x| pixel(pixels, 8 + x as u32, 8 + y));
+    let read_row = |pixels: &[u8], y: u32| std::array::from_fn::<_, 11, _>(|x| pixel(pixels, 8 + x as u32, 8 + y));
     let stretched = [RED, RED, GREEN, GREEN, GREEN, BLUE, BLUE, BLUE, BLUE, WHITE, WHITE];
     let repeated = [RED, RED, GREEN, GREEN, BLUE, BLUE, GREEN, GREEN, BLUE, WHITE, WHITE];
     let hollow = [RED, RED, CLEAR, CLEAR, CLEAR, CLEAR, CLEAR, CLEAR, CLEAR, WHITE, WHITE];
