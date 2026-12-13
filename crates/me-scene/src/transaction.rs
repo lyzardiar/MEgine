@@ -5,7 +5,9 @@
 
 #[path = "canvas_transaction.rs"]
 mod canvas_transaction;
+mod error;
 mod history;
+pub use error::TxError;
 mod dry_run;
 mod transient;
 mod physics_material_2d;
@@ -92,167 +94,19 @@ use canvas_transaction::{apply_canvas_edit, apply_control_binding, validate_canv
 use lighting_transaction::{LightingComponentBefore, LightingOp};
 use removed_entity::RemovedEntity;
 use crate::joint_bindings;
-use crate::record_keys::{SceneRecordId, record_id, restore_spawned_document_ids};
-use crate::{CanvasBindingError, CanvasBindingSlot, RuntimeCanvasEntityBinding, SceneName, SceneTag, SerializedSpriteSkin2D};
+use crate::record_keys::{SceneRecordId, record_id};
+use crate::{CanvasBindingSlot, RuntimeCanvasEntityBinding, SceneName, SceneTag, SerializedSpriteSkin2D};
 use tilemap_transaction::{PatchEffects, PatchPreview, entity_from_bits, get_grid, get_tilemap};
 use dry_run::preflight_mixed_patches;
 use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, WorldTransform};
-use me_ecs::tilemap::{Grid2D, GridLayout2D, TileCellEdit, Tilemap, TilemapError};
+use me_ecs::tilemap::{Grid2D, GridLayout2D, TileCellEdit, Tilemap};
 use me_physics::{Collider3D, CompositeCollider2D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D};
 use me_render::{Camera3D, CameraFollow2D, CameraStack2D, Light2D, LightMode2D, MeshRenderer, PointLight, ShadowCaster2D, SortingGroup};
 use me_script::model::ScriptComponents;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-
-#[derive(Debug, thiserror::Error)]
-pub enum TxError {
-    #[error("invalid Sprite Shape 2D: {0}")]
-    InvalidSpriteShape2D(#[source] me_base::spline_shape_2d::SplineShapeError),
-    #[error("entity {0} already has a Sprite Shape 2D")]
-    SpriteShapeAlreadyAttached(u64),
-    #[error("entity {0} has no Sprite Shape 2D")]
-    MissingSpriteShape2D(u64),
-    #[error("entity {0} has a UI RectTransform and uses Canvas")]
-    SpriteShapeOnRectTransform(u64),
-    #[error("Invalid Raw Image: {0}")]
-    InvalidRawImage(&'static str),
-    #[error("entity {0} does not exist or was despawned")]
-    UnknownEntity(u64),
-    #[error("cannot edit transient scene entity {0}")]
-    TransientEntityUnsupported(u64),
-    #[error(transparent)]
-    RenderTexture(#[from] me_asset::RenderTextureError),
-    #[error("entity {0} does not have a UiImage")]
-    MissingRenderTextureImage(u64),
-    #[error("invalid Prefab instance root for entity {0}")]
-    InvalidPrefabRoot(u64),
-    #[error("cannot delete Prefab child member {0}")]
-    CannotDeletePrefabChildMember(u64),
-    #[error("Prefab topology is locked for child member {0}")]
-    PrefabTopologyLocked(u64),
-    #[error("Prefab source is unavailable for entity {0}")]
-    PrefabSourceUnavailable(u64),
-    #[error(transparent)]
-    PrefabSourceHistory(#[from] PrefabApplyError),
-    #[error("invalid Prefab component {0}")]
-    InvalidPrefabComponent(String),
-    #[error(transparent)]
-    PrefabField(#[from] crate::prefab_diff::PrefabDiffError),
-    #[error("parent cycle or self-parenting detected on entity {0}")]
-    InvalidParent(u64),
-    #[error("2D creation parent must refer to an earlier entry")]
-    InvalidSpawnParent,
-    #[error("invalid Sprite IK target for host {host}: {reason}")]
-    InvalidSpriteIkTarget { host: u64, reason: &'static str },
-    #[error("2D gravity must contain only finite values")]
-    InvalidPhysicsGravity,
-    #[error("entity {entity} has no {component}")]
-    MissingPhysicsMaterial2DCollider { entity: u64, component: &'static str },
-    #[error("Physics Material 2D path must be a project-relative assets/ path ending in .pmat2d.ron")]
-    InvalidPhysicsMaterial2DPath,
-    #[error("Constant Force 2D values must be finite")]
-    InvalidConstantForce2D,
-    #[error("invalid 3D physics field: {0}")]
-    InvalidPhysics3DField(&'static str),
-    #[error("a 3D joint cannot connect to its own entity")]
-    InvalidJointSelfConnection,
-    #[error("invalid Composite Collider 2D edit for entity {entity}: {reason}")]
-    InvalidCompositeCollider2D { entity: u64, reason: &'static str },
-    #[error("scene layer {0} is outside 0..=31")]
-    InvalidSceneLayer(u8),
-    #[error("entity {0} has no Collider 3D")]
-    MissingCollider3D(u64),
-    #[error("entity {0} appears more than once in a 3D collision mask edit")]
-    DuplicateCollisionMaskTarget(u64),
-    #[error("no entity spawned at transaction index {0}")]
-    UnknownSpawnIndex(usize),
-    #[error("invalid Canvas binding {0:?}: {1:?}")]
-    InvalidCanvasBinding(CanvasBindingSlot, CanvasBindingError),
-    #[error("invalid Canvas {0} settings")]
-    InvalidCanvasGraphicEffect(&'static str),
-    #[error("Canvas aspect ratio must be finite and greater than zero")]
-    InvalidAspectRatio,
-    #[error(transparent)]
-    InvalidInlineSpriteBinding(#[from] crate::InlineSpriteBindingError),
-    #[error("script slots must have unique nonzero IDs")]
-    InvalidScriptSlotIds,
-    #[error("entity {0} already has Particle System 2D")]
-    ParticleAlreadyAttached(u64),
-    #[error("entity {0} has no Particle System 2D")]
-    MissingParticleComponent(u64),
-    #[error("entity {0} already has Trail Renderer 2D")]
-    TrailAlreadyAttached(u64),
-    #[error("entity {0} has no Trail Renderer 2D")]
-    MissingTrailComponent(u64),
-    #[error("entity {entity}: invalid Trail Renderer 2D field {field}")]
-    InvalidTrailSettings { entity: u64, field: &'static str },
-    #[error("invalid Line Renderer 2D settings on entity {entity}: {field}")]
-    InvalidLineRenderer2D { entity: u64, field: String },
-    #[error("entity {0} has no MeshRenderer")]
-    MissingMeshRenderer(u64),
-    #[error("invalid material parameters: {0}")]
-    InvalidMeshMaterial(&'static str),
-    #[error("entity {0} has no SkinnedMesh3D")]
-    MissingSkinnedMesh3D(u64),
-    #[error("entity {0} has no Animator state '{1}'")]
-    MissingAnimatorState(u64, String),
-    #[error("Mesh Filter source conflicts with the renderer or skin")]
-    InvalidMeshFilter,
-    #[error("entity {entity}: {source}")]
-    InvalidParticleSettings { entity: u64, source: me_vfx::ParticleValidationError },
-    #[error("entity {entity}: invalid Particle System 3D {source}")]
-    InvalidParticle3DSettings { entity: u64, source: me_vfx::ParticleValidationError },
-    #[error("entity {entity}: {key}: {reason}")]
-    InvalidSubEmitterReference { entity: u64, key: &'static str, reason: &'static str },
-    #[error("entity {entity_bits} has no {component}")]
-    MissingLightingComponent { entity_bits: u64, component: &'static str },
-    #[error("entity {entity_bits} already has {component}")]
-    DuplicateLightingComponent { entity_bits: u64, component: &'static str },
-    #[error("invalid directional or point light property")]
-    InvalidLight3DEdit,
-    #[error("entity {entity_bits} already has Sorting Group")]
-    DuplicateSortingGroup { entity_bits: u64 },
-    #[error("entity {entity_bits} has no Sorting Group")]
-    MissingSortingGroup { entity_bits: u64 },
-    #[error("entity {entity_bits} Sorting Group layer must have 1 to 64 UTF-8 bytes and contain non-whitespace")]
-    InvalidSortingGroupLayer { entity_bits: u64 },
-    #[error("entity {0} requires a Camera component")]
-    CameraFollowRequiresCamera(u64),
-    #[error("entity {0} already has Camera Follow 2D")]
-    DuplicateCameraFollow(u64),
-    #[error("entity {0} has no Camera Follow 2D")]
-    MissingCameraFollow(u64),
-    #[error("entity {0}: Self / Child of Camera")]
-    InvalidCameraFollowTarget(u64),
-    #[error("Camera Follow 2D requires finite values and nonnegative dead zone, damping and teleport distance")]
-    InvalidCameraFollowValues,
-    #[error("Invalid camera follow polygon: {0}")]
-    InvalidCameraFollowPolygon(me_base::camera_polygon_2d::PolygonError),
-    #[error("Follow Camera 2D requires a finite spawn position")]
-    InvalidCameraFollowPosition,
-    #[error("Cannot remove Camera while Camera Follow 2D depends on it")]
-    CameraFollowBlocksCameraRemoval,
-    #[error("Invalid virtual camera authoring: {0}")]
-    InvalidVirtualCamera(&'static str),
-    #[error("Camera Stack 2D requires an orthographic base camera on entity {0}")]
-    CameraStackRequiresOrthographic(u64),
-    #[error("{0}")]
-    InvalidLodGroup(&'static str),
-    #[error("Camera Stack 2D on entity {owner} has an ineligible overlay at index {index}")]
-    InvalidCameraStackOverlay { owner: u64, index: usize },
-    #[error("transaction stack is empty")]
-    NothingToUndo,
-    #[error("redo stack is empty")]
-    NothingToRedo,
-    #[error("entity {entity}: {reason}")]
-    InvalidTileLayer { entity: u64, reason: String },
-    #[error(transparent)]
-    TilePatch(#[from] TilemapError),
-    #[error(transparent)]
-    SceneFormat(#[from] crate::format::SceneFormatError),
-}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum SceneOp {
@@ -657,135 +511,6 @@ impl TransactionLog {
         id
     }
 
-    pub fn undo(&mut self, world: &mut World) -> Result<String, TxError> {
-        self.undo_with_restored(world).map(|(label, _)| label)
-    }
-
-    /// Returns the freshly allocated handles for entities restored by Undo.
-    pub fn undo_with_restored(&mut self, world: &mut World) -> Result<(String, Vec<Entity>), TxError> {
-        self.undo_with_clipboard(world, None)
-    }
-
-    /// Keep an external clipboard aligned with history using exact old handles.
-    /// Names and document IDs alone do not identify targets across documents.
-    pub fn undo_with_clipboard(
-        &mut self,
-        world: &mut World,
-        clipboard: Option<&mut SceneSubtree>,
-    ) -> Result<(String, Vec<Entity>), TxError> {
-        let tx = self.undo_stack.last().ok_or(TxError::NothingToUndo)?;
-        if let Some(edit) = &tx.prefab_source_edit {
-            if self.pending_prefab_source_edits.iter().any(|pending| pending.conflicts_with(edit)) { return Err(PrefabApplyError::PendingRefresh.into()); }
-            edit.replay(world, false)?;
-            crate::hierarchy::refresh_group_order(world, false);
-            let label = tx.label.clone();
-            self.redo_stack.push(self.undo_stack.pop().expect("checked transaction"));
-            return Ok((label, Vec::new()));
-        }
-        if tx.inverse_ops.iter().any(|op| matches!(op, InverseOp::PatchTileCells(..))) {
-            PatchPreview::reverse(world, &tx.inverse_ops)?;
-        }
-        let mut tx = self.undo_stack.pop().ok_or(TxError::NothingToUndo)?;
-        let label = tx.label.clone();
-        joint_bindings::assign_joint_target_ids(world, &tx.spawned_entities);
-        tx.spawned_record_ids = tx.spawned_entities.iter().map(|&entity| world.get::<SceneRecordId>(entity).copied()).collect();
-        let mut effects = PatchEffects::default();
-        let remapped = reverse_ops(world, tx.inverse_ops.iter().cloned(), Some(&mut effects));
-        let stable_ids = restored_stable_ids(world, &remapped);
-        self.rebind_history(&remapped, &stable_ids);
-        tx.rebind(&remapped, &stable_ids);
-        if let Some(clipboard) = clipboard { clipboard.rebind_scene_entities(&remapped); }
-        let hierarchy_changed = sorting_group_transaction::changes_hierarchy(&tx.forward_ops);
-        self.redo_stack.push(tx);
-        effects.publish(world);
-        crate::hierarchy::refresh_group_order(world, hierarchy_changed);
-        let mut restored: Vec<_> = remapped.into_iter().collect();
-        restored.sort_unstable_by_key(|(old, _)| *old);
-        Ok((label, restored.into_iter().map(|(_, entity)| entity).collect()))
-    }
-
-    pub fn redo(&mut self, world: &mut World) -> Result<String, TxError> {
-        self.redo_with_clipboard(world, None)
-    }
-
-    /// Rebind the same clipboard on replayed spawns or a rollback that restored entities.
-    pub fn redo_with_clipboard(
-        &mut self,
-        world: &mut World,
-        clipboard: Option<&mut SceneSubtree>,
-    ) -> Result<String, TxError> {
-        let tx = self.redo_stack.last().ok_or(TxError::NothingToRedo)?;
-        if let Some(edit) = &tx.prefab_source_edit {
-            if self.pending_prefab_source_edits.iter().any(|pending| pending.conflicts_with(edit)) { return Err(PrefabApplyError::PendingRefresh.into()); }
-            edit.replay(world, true)?;
-            crate::hierarchy::refresh_group_order(world, false);
-            let label = tx.label.clone();
-            self.undo_stack.push(self.redo_stack.pop().expect("checked transaction"));
-            return Ok(label);
-        }
-        sprite_shape_transaction::preflight(&tx.forward_ops)?;
-        for op in &tx.forward_ops { transient::validate(world, op)?; }
-        prefab_transaction::preflight_topology(world, &tx.forward_ops)?;
-        preflight_mixed_patches(world, &tx.forward_ops, true)?;
-        camera_follow_transaction::preflight(world, &tx.forward_ops)?;
-        let tx = self.redo_stack.pop().ok_or(TxError::NothingToRedo)?;
-        let label = tx.label.clone();
-        let mut batch = TransactionBatch {
-            label: tx.label,
-            ops: tx.forward_ops,
-        };
-        let mut spawned = Vec::new();
-        let mut inverse_ops = Vec::with_capacity(batch.ops.len());
-        let hierarchy_changed = sorting_group_transaction::changes_hierarchy(&batch.ops);
-        let mut effects = PatchEffects::new(batch.ops.len(), true);
-        for (op, replay) in batch.ops.iter().zip(&tx.prefab_replay) {
-            match prefab_transaction::replay(world, op, replay.as_ref(), &mut spawned, &mut effects, &mut inverse_ops, &tx.spawned_record_ids) {
-                Ok(()) => {}
-                Err(err) => {
-                    self.redo_stack.push(CommittedTransaction { label: batch.label, forward_ops: batch.ops, ..tx });
-                    let remapped = reverse_ops(world, inverse_ops, None);
-                    effects.rollback(world, &remapped);
-                    crate::hierarchy::refresh_group_order(world, hierarchy_changed);
-                    self.rebind_history(&remapped, &restored_stable_ids(world, &remapped));
-                    if let Some(clipboard) = clipboard { clipboard.rebind_scene_entities(&remapped); }
-                    return Err(err);
-                }
-            }
-        }
-        if !spawned.is_empty() {
-            restore_spawned_document_ids(world, &spawned, &tx.spawned_record_ids);
-            let remapped = tx.spawned_entities.iter().zip(&spawned).map(|(old, &new)| (old.to_bits(), new)).collect();
-            let stable_ids = restored_stable_ids(world, &remapped);
-            joint_bindings::rebind_world(world, &remapped, &stable_ids);
-            camera_follow::rebind_world(world, &remapped);
-            sprite_ik_transaction::rebind_world(world, &remapped, &stable_ids);
-            camera_stack::rebind_world(world, &remapped);
-            crate::format::virtual_camera::rebind_world(world, &remapped);
-            crate::format::lod_group::rebind_world(world, &remapped);
-            crate::format::composite_2d::rebind_world(world, &remapped);
-            self.rebind_history(&remapped, &stable_ids);
-            if let Some(clipboard) = clipboard { clipboard.rebind_scene_entities(&remapped); }
-        }
-        camera_stack_transaction::prepare_ids(world, &mut batch.ops, &mut inverse_ops, &spawned);
-        lod_group_transaction::prepare_ids(world, &mut batch.ops, &mut inverse_ops);
-        if camera_follow_transaction::needs_document_ids(&batch.ops, world, &spawned) { crate::record_keys::assign_document_ids(world); }
-        joint_3d_transaction::assign_target_ids(world, &batch.ops);
-        composite_2d_transaction::prepare_ids(world, &mut inverse_ops);
-        nav_3d::assign_link_ids(world, &inverse_ops);
-        self.undo_stack.push(CommittedTransaction {
-            id: tx.id,
-            label: batch.label,
-            spawned_entities: spawned,
-            spawned_record_ids: Vec::new(),
-            forward_ops: batch.ops,
-            prefab_replay: tx.prefab_replay,
-            inverse_ops,
-            prefab_source_edit: None,
-        });
-        effects.publish(world);
-        crate::hierarchy::refresh_group_order(world, hierarchy_changed);
-        Ok(label)
-    }
 }
 
 pub fn validate_mesh_material(m: &MeshRenderer) -> Result<(), TxError> {

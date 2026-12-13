@@ -4,8 +4,10 @@
 //! - Dual-mode interactive 3D Mesh / Material Preview orbit state & live `MeshMetadata` snapshot.
 
 mod agent;
+mod console;
 mod game_layout;
 pub(crate) mod layout_file;
+mod menus;
 pub(crate) mod snap_step;
 
 pub use crate::theme_ext::{
@@ -444,16 +446,6 @@ impl EditorState {
         frozen
     }
 
-    pub(crate) fn pause_for_console_error(&mut self) {
-        if !self.is_playing || !self.console_error_pause { return; }
-        // Closing a frame capture must not undo an error pause.
-        self.frame_debug_pause_override();
-        self.set_play_paused(true);
-        self.play_clock = None;
-        self.release_game_input();
-        self.console_pause_pending = true;
-    }
-
     pub(crate) fn for_project(root: PathBuf, assets_root: PathBuf) -> Self {
         let snap_increment = snap_step::load(&root);
         let console_clears = crate::console_panel::auto_clear::Preferences::load(&root);
@@ -875,133 +867,11 @@ impl EditorState {
         );
     }
 
-    pub(crate) fn clear_scene_context(&mut self) {
-        self.scene_ctx_hit = None;
-        self.scene_ctx_front = None;
-        self.scene_ctx_ground = None;
-        self.scene_ctx_point_2d = None;
-    }
-
-    pub fn close_menus(&mut self) {
-        if crate::inspector_panel::prefab::apply::writing(self) { return; }
-        self.restore_probe.get_mut().take();
-        self.clear_scene_context();
-        if matches!(self.open_menu, OpenMenu::AlbedoTexPick | OpenMenu::NormalTexPick) { self.skin_ui.mesh_menu_owner = None; }
-        if crate::inspector_2d::sprite_browser::active(self) { self.ime_preedit.clear(); }
-        self.sprite_browser = Default::default();
-        self.raw_image_picker = None;
-        self.color_wheel.reset_interaction();
-        if self.raw_image_tint_draft.take().is_some() { self.color_target = None; }
-        crate::inspector_standard_control_actions::close_scrollbar_picker(self);
-        crate::canvas_layout_actions::aspect::close_picker(self);
-        crate::inspector_2d::text_overflow::close_picker(self);
-        crate::inspector_canvas_sprite_swap::close_picker(self);
-        self.canvas_controls.mask_picker_owner = None;
-        crate::physics_2d::interpolation::close_picker(self);
-        crate::inspector_panel::trail::close_popup(self);
-        crate::inspector_image_fill::gradient::cancel(self);
-        if matches!(self.color_target, Some(ColorTarget::GraphicEffect(_))) { crate::inspector_graphic_effects::cancel(self); }
-        self.prefab_ui.apply.close();
-        crate::inspector_panel::tile_inspector_actions::input::finish_tint(self);
-        self.tile_asset_draft.picker_anchor = None;
-        audio::input::closed_clip_picker(self);
-        self.audio.search_focused = false;
-        crate::rule_tile_actions::finish_tint(self);
-        self.tile_brush.menu_open = false;
-        if self.open_menu == OpenMenu::AddComponent { self.ime_preedit.clear(); }
-        // The search field lives inside the popup. Leaving its id here steals the
-        // first Tab from the newly added component, even after the popup is gone.
-        if self.canvas_controls.focus.as_deref() == Some(crate::component_search::INPUT) {
-            self.canvas_controls.focus = None;
-        }
-        self.component_search = Default::default();
-        self.inspector_folds.menu_owner = None;
-        self.component_menu_owner = None;
-        self.skin2d.joint_picker = None;
-        self.open_menu = OpenMenu::None;
-        self.inline_sprite_inspector.close_picker();
-        self.event_trigger_picker = None;
-        crate::inspector_particle_2d::collision::popup::dismiss(self);
-        self.physics_3d_ui.clear_popup();
-        self.physics_ui.dismiss_popups();
-        self.physics_ui.dismiss_composite_picker();
-        self.rule_tile.picker_anchor = None;
-        self.script_ui.popup = None;
-        self.camera_follow.picker = None;
-        crate::render_texture_actions::dismiss(self);
-        crate::inspector_camera_stack_2d::dismiss_popup(self);
-        if self.font_ui.picker.take().is_some() { self.ime_preedit.clear(); }
-        self.localization_authoring.picker = None;
-        if self.focused_input == FocusedInput::CameraFollowTargetSearch { self.focused_input = FocusedInput::None; self.ime_preedit.clear(); }
-        if self.focused_input == FocusedInput::ScriptMenuSearch { self.focused_input = FocusedInput::None; }
-        if matches!(self.focused_input, FocusedInput::PhysicsBodySearch | FocusedInput::PhysicsMaterialSearch) {
-            self.focused_input = FocusedInput::None;
-            self.ime_preedit.clear();
-        }
-        self.submenu_id = None;
-        self.menu_navigation.reset();
-    }
-
-    pub fn log(&mut self, level: &'static str, msg: impl Into<String>) {
-        self.push_console(level, msg.into(), None, true);
-    }
-
-    pub(crate) fn push_console(&mut self, level: &'static str, message: String, origin: Option<me_script::ScriptLogOrigin>, auto_pause: bool) {
-        let level = match level { "ERROR" => "ERR", "WARNING" => "WARN", other => other };
-        self.status_message = message.clone();
-        if self.console_logs.len() >= 256 {
-            self.console_logs.pop_front();
-            if let Some(lookup) = &mut self.console_lookup {
-                lookup.evict_first();
-            }
-            if let Some(index) = self.console_selected {
-                self.console_selected = index.checked_sub(1);
-                if self.console_selected.is_none() {
-                    self.script_ui.console_detail_scroll = 0;
-                }
-            }
-        }
-        let t = self.started_at.elapsed();
-        let secs = t.as_secs();
-        let time = format!("{:02}:{:02}:{:02}.{:03}", secs / 3600, (secs / 60) % 60, secs % 60, t.subsec_millis());
-        self.console_logs.push_back(ConsoleEntry { time, level, message, origin });
-        self.console_log_count += 1;
-        if auto_pause && level == "ERR" { self.pause_for_console_error(); }
-    }
-
     pub fn register_click(&mut self, id: &str) -> bool {
         let now = Instant::now();
         let dbl = matches!(&self.last_click, Some((prev, t)) if prev == id && now.duration_since(*t).as_millis() < 400);
         self.last_click = if dbl { None } else { Some((id.to_owned(), now)) };
         dbl
-    }
-
-    pub(crate) fn console_checkpoint(&self) -> u64 {
-        self.console_log_count
-    }
-
-    /// Discard old history after an asynchronous start while retaining any newer messages.
-    pub(crate) fn clear_console_before(&mut self, checkpoint: u64) {
-        let retain = self.console_log_count.saturating_sub(checkpoint);
-        let old = self.console_logs.len().saturating_sub(usize::try_from(retain).unwrap_or(usize::MAX));
-        if old == 0 { return; }
-        drop(self.console_logs.drain(..old));
-        if self.console_logs.is_empty() {
-            crate::console_panel::reset_scroll(self);
-        } else if let Some(lookup) = &mut self.console_lookup {
-            for _ in 0..old { lookup.evict_first(); }
-        }
-        if let Some(index) = self.console_selected {
-            self.console_selected = index.checked_sub(old);
-            if self.console_selected.is_none() { self.script_ui.console_detail_scroll = 0; }
-        }
-    }
-
-    pub fn clear_console(&mut self) {
-        self.console_logs.clear();
-        crate::console_panel::reset_scroll(self);
-        self.console_selected = None;
-        self.status_message = "Console cleared".into();
     }
 
     pub fn record_frame_timing(&mut self, cpu_ms: f32, frame_dt_ms: f32) {
