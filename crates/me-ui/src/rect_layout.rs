@@ -135,24 +135,11 @@ impl CanvasViewport {
         Some([slot.x + target[0] / self.target_size[0] as f32 * slot.width, slot.y + target[1] / self.target_size[1] as f32 * slot.height])
     }
 
-    fn window_fraction(self, position: [f32; 2]) -> Option<[f32; 2]> {
-        let slot = self.window_slot;
-        if slot.width <= 0.0 || slot.height <= 0.0 {
-            return None;
-        }
-        let x = (position[0] - slot.x) / slot.width.max(1.0);
-        let y_up = 1.0 - (position[1] - slot.y) / slot.height.max(1.0);
-        ((0.0..1.0).contains(&x) && (0.0..1.0).contains(&y_up)).then_some([x, y_up])
-    }
-
+    /// Window pixels are top-left inclusive and bottom-right exclusive.
+    /// Captured drags outside the viewport use the unbounded transform.
     pub fn window_to_target(self, position: [f32; 2]) -> Option<[f32; 2]> {
-        let [x, y_up] = self.window_fraction(position)?;
-        let target = self.target_rect();
-        let slot = self.window_slot;
-        // Keep exact coordinates in a 1:1 viewport, including half-open hit boundaries.
-        let x = if slot.width == target.width { position[0] - slot.x } else { x * target.width };
-        let y = if slot.height == target.height { position[1] - slot.y } else { (1.0 - y_up) * target.height };
-        Some([x, y])
+        if !contains_pixel(self.window_slot, position) { return None; }
+        self.window_to_target_unbounded(position)
     }
 }
 
@@ -199,8 +186,9 @@ impl CanvasLayout {
     }
 
     pub fn window_to_canvas(self, position: [f32; 2]) -> Option<[f32; 2]> {
-        let [x, y] = self.viewport.window_fraction(position)?;
-        Some([x * self.logical_size[0], y * self.logical_size[1]])
+        let [x, y] = self.viewport.window_to_target(position)?;
+        let [w, h] = self.viewport.target_size;
+        Some([x / w as f32 * self.logical_size[0], (1.0 - y / h as f32) * self.logical_size[1]])
     }
 }
 
@@ -275,6 +263,30 @@ mod tests {
         assert_eq!(point.solve(parent), CanvasRect { min: [120.0, 68.0], max: [440.0, 136.0] });
         let empty = RectTransformSpec { size_delta: [-1.0, -2.0], ..point }.solve(parent);
         assert_eq!(empty.min, empty.max);
+    }
+
+    #[test]
+    fn viewport_half_open_edges_match_canvas_and_captured_pointers() {
+        for target_size in [[320, 180], [1280, 720]] {
+            let viewport = CanvasViewport {
+                window_slot: UiRect { x: 20.0, y: 30.0, width: 320.0, height: 180.0 },
+                target_size,
+                dpi_scale: 1.5,
+            };
+            let layout = CanvasScaleSpec::default().solve(viewport);
+            let corner = [20.0, 30.0];
+            assert_eq!(viewport.window_to_target(corner), Some([0.0, 0.0]));
+            let canvas_corner = layout.window_to_canvas(corner).unwrap();
+            assert_eq!(canvas_corner, [0.0, layout.logical_size[1]]);
+            assert!(layout.root().contains(Vec2::from_array(canvas_corner)));
+            for point in [[19.5, 30.0], [20.0, 29.5], [340.0, 30.0], [20.0, 210.0]] {
+                assert_eq!(layout.window_to_canvas(point), None);
+                assert_eq!(viewport.window_to_target(point), None);
+                assert!(viewport.window_to_target_unbounded(point).is_some());
+            }
+            assert_eq!(viewport.window_to_target_unbounded([20.0, 210.0]), Some([0.0, target_size[1] as f32]));
+            assert_eq!(viewport.window_to_target([f32::NAN, 120.0]), None);
+        }
     }
 
     #[test]

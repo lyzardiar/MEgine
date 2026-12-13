@@ -49,6 +49,8 @@ fn slot() -> UiRect {
     }
 }
 
+mod game_routes;
+
 #[test]
 fn game_camera_output_pick_drives_view_and_canvas_without_editing_scene() {
     let (mut app, mut state) = fixture();
