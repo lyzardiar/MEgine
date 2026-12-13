@@ -473,15 +473,15 @@ fn run_command(
             } else if path.is_file() && audio::is_audio(&path) {
                 audio::importer::request_reimport(state, app, &path);
             } else if path.is_file() && crate::inspector_skinned_3d::is_model(&path) {
-                if state.is_playing { return true; }
+                if state.is_playing || state.is_paused {
+                    state.status_message = "Stop Play mode before reimporting a model".into();
+                    return true;
+                }
                 let Some(renderer) = renderer.as_deref_mut() else {
                     state.log("WARN", "Model reimport needs a renderer");
                     return true;
                 };
-                if state.tools.frame_dbg.session.is_some() { state.close_frame_debugger(Some("Model reimport requested")); }
-                state.inspected_glb_meta.borrow_mut().take();
                 let result = state.reimport_skinned_model_3d(app, renderer, &path);
-                crate::inspector_skinned_3d::invalidate_importer(state);
                 match result {
                     Ok(()) => state.log("INFO", format!("Reimported {}", state.rel_path(&path))),
                     Err(error) => state.log("ERR", format!("Model reimport failed: {error}")),

@@ -107,12 +107,11 @@ pub(crate) fn sync_preview(state: &EditorState, renderer: &mut SceneRenderer) {
         model.mesh_id = renderer.upload_cooked_skin_mesh(key, name, model.source.relative.clone(), &model.cooked.mesh, skin);
         model.upload_failed = model.mesh_id.is_none();
     }
-    if model.cooked.skin.is_none() {
-        let key = SkinMeshKey::new(model.source.guid, &model.source.relative, 0);
-        if let Some(id) = renderer.static_model_id(&key) {
-            model.mesh_id = Some(id);
-            model.upload_failed = false;
-        } else if !model.upload_failed {
+    if let Some(id) = renderer.static_model_id(&key).filter(|_| model.skin().is_none()) {
+        model.mesh_id = Some(id);
+        model.upload_failed = false;
+    } else if model.cooked.skin.is_none() {
+        if !model.upload_failed {
             model.mesh_id = renderer.upload_static_model(key, name, model.source.relative.clone(), &model.cooked.mesh);
             model.upload_failed = model.mesh_id.is_none();
         }
@@ -188,6 +187,21 @@ pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
     tree.add_child(parent, node);
     node
 }
+
+fn reimport_button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, width: f32, color: [f32; 4]) {
+    if !state.is_playing && !state.is_paused {
+        button(tree, state, parent, id, "Reimport", width, false, color);
+        return;
+    }
+    let node = button(tree, state, parent, &format!("{id}::disabled"), "Reimport", width, false, pk::MUTED);
+    let disabled = tree.get_mut(node).unwrap();
+    disabled.kind = WidgetKind::Panel;
+    disabled.accessible_label = Some("Reimport after stopping Play mode".into());
+    disabled.style.hit_test_transparent = true;
+    for child in disabled.children.clone() {
+        if let Some(child) = tree.get_mut(child) { child.style.hit_test_transparent = true; }
+    }
+}
 pub(crate) fn wrapped(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, width: f32, color: [f32; 4]) {
     let mut lines = Vec::new();
     let mut line = String::new();
@@ -227,7 +241,7 @@ fn diagnostic(tree: &mut UiTree, parent: UiNodeId, id: &str, detail: &str, width
 }
 pub(crate) fn importer_contents(tree: &mut UiTree, state: &EditorState, content: UiNodeId, header: UiNodeId, path: &Path, meta: Option<&MeshMetadata>, w: f32) {
     let width = w - 20.0;
-    button(tree, state, header, "Btn_GlbReimport", "Reimport", 61.0, false, pk::TEXT);
+    reimport_button(tree, state, header, "Btn_GlbReimport", 61.0, pk::TEXT);
     let cache = state.skin_ui.importer.borrow();
     let model = cache.as_ref().and_then(|(_, _, model)| model.as_ref().ok());
     let skin = model.and_then(Importer::skin);
@@ -249,7 +263,7 @@ pub(crate) fn importer_contents(tree: &mut UiTree, state: &EditorState, content:
     if let Some(model) = model {
         if let Some(Err(error)) = &model.cooked.skin {
             let fault = diagnostic(tree, content, "GlbImportFault", &format!("{} · Static bind pose", error), width, true);
-            button(tree, state, fault, "Btn_GlbReimportFault", "Reimport", width - 12.0, false, pk::ERR);
+            reimport_button(tree, state, fault, "Btn_GlbReimportFault", width - 12.0, pk::ERR);
         } else if model.upload_failed {
             diagnostic(tree, content, "GlbImportFault", "MeshUploadFailed · Static bind pose", width, true);
         }

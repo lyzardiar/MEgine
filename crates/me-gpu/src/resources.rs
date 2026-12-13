@@ -157,6 +157,13 @@ impl MegaBuffer {
         self.vertex_cursor = vertex_cursor.min(self.vertex_capacity);
         self.index_cursor = index_cursor.min(self.index_capacity);
     }
+
+    /// Return the offsets reserved by an unpublished mesh upload batch.
+    pub fn rewind_mesh_allocations(&mut self, cursors: (u64, u64), skin_cursor: u64) {
+        self.vertex_cursor = self.vertex_cursor.min(cursors.0);
+        self.index_cursor = self.index_cursor.min(cursors.1);
+        self.skin_vertex_cursor = self.skin_vertex_cursor.min(skin_cursor);
+    }
 }
 
 /// Enforces a strict per-frame GPU streaming upload budget (default 16 MiB/frame) to prevent hitches.

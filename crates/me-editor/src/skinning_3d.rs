@@ -86,10 +86,12 @@ impl EditorState {
 
     pub fn reimport_skinned_model_3d(&mut self, app: &mut App, renderer: &mut SceneRenderer, path: &Path) -> Result<(), String> {
         let source = ModelSource::from_file(&self.project_root, &self.absolute_scene_path(path))?;
-        let result = skinning_3d::reimport_skinning_model(&mut app.world, &self.project_root, renderer, &source);
+        if self.tools.frame_dbg.session.is_some() { self.close_frame_debugger(Some("Model reimport requested")); }
+        skinning_3d::reimport_skinning_model(&mut app.world, &self.project_root, renderer, &source)?;
+        ui::invalidate_importer(self);
         self.sync_skinning_3d(app, None);
         app.tick_edit_only();
-        result
+        Ok(())
     }
 }
 
@@ -159,13 +161,22 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, mut re
     match name {
         "Fold_SkinnedMesh3D" => { state.skin_ui.folded = !state.skin_ui.folded; return true; }
         "Btn_GlbReimport" | "Btn_GlbReimportFault" | "Btn_Skin3dReimport" => {
+            if state.is_playing || state.is_paused {
+                state.status_message = "Stop Play mode before reimporting a model".into();
+                return true;
+            }
             let path = if name == "Btn_Skin3dReimport" {
                 state.inspected_entity().and_then(|entity| app.world.get::<SkinnedMesh3D>(entity)).map(|skin| state.absolute_scene_path(Path::new(&skin.model_path)))
             } else { ui::selected_model(state).map(Path::to_owned) };
-            if !state.is_playing && let (Some(path), Some(renderer)) = (path, renderer) {
-                let result = state.reimport_skinned_model_3d(app, renderer, &path);
-                ui::invalidate_importer(state);
-                match result { Ok(()) => state.log("INFO", format!("Reimported {}", state.rel_path(&path))), Err(error) => state.log("ERR", error) }
+            if let Some(path) = path {
+                let Some(renderer) = renderer else {
+                    state.log("WARN", "Model reimport needs a renderer");
+                    return true;
+                };
+                match state.reimport_skinned_model_3d(app, renderer, &path) {
+                    Ok(()) => state.log("INFO", format!("Reimported {}", state.rel_path(&path))),
+                    Err(error) => state.log("ERR", format!("Model reimport failed: {error}")),
+                }
             }
             return true;
         }

@@ -310,3 +310,63 @@ fn mesh_info_project_model_uses_its_mesh_in_lit_and_albedo_without_a_material_ta
 #[cfg(test)]
 #[path = "skin3d_picker_entry_tests.rs"]
 mod picker_entry_tests;
+
+#[test]
+fn skin3d_importer_reimport_is_disabled_in_play_and_failure_retains_the_previous_model() {
+    use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
+
+    let project = stage();
+    let path = model(project.path(), "Arm", 1.0);
+    let assets = project.path().join("assets");
+    let mut state = EditorState::for_project(project.path().to_owned(), assets);
+    state.focus_panel = FocusPanel::Project;
+    state.selected_asset = Some(path.clone());
+    let mut app = crate::build_editor_app(true);
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("GPU adapter");
+    let output = OffscreenCaptureTarget::new(&gpu, 64, 64);
+    let mut renderer = SceneRenderer::new(gpu, output.format);
+    state.instantiate_model_3d(&mut app, &mut renderer, &path, None);
+    let entity = state.selected.expect("instantiated model");
+    state.focus_panel = FocusPanel::Project;
+    state.selected_asset = Some(path.clone());
+    sync_preview(&state, &mut renderer);
+    let original = metadata(&state, &path).unwrap().mesh_id;
+    assert_eq!(app.world.get::<MeshRenderer>(entity).unwrap().mesh_id, original);
+
+    state.is_playing = true;
+    for paused in [false, true] {
+        state.is_paused = paused;
+        let tree = inspector(&app, &state, 320.0, 640.0);
+        assert!(find_rect(&tree, "Btn_GlbReimport").is_none());
+        let disabled = rect(&tree, "Btn_GlbReimport::disabled");
+        assert_ne!(hover_name(&tree, disabled.x + disabled.width * 0.5, disabled.y + disabled.height * 0.5), "Btn_GlbReimport");
+        assert!(control_actions::handle_unity_command("Btn_GlbReimport", &mut state, &mut app, Some(&mut renderer)));
+        assert!(state.status_message.contains("Stop Play mode"));
+        assert_eq!(app.world.get::<MeshRenderer>(entity).unwrap().mesh_id, original);
+    }
+    state.is_playing = false;
+    state.is_paused = false;
+    assert!(find_rect(&inspector(&app, &state, 320.0, 640.0), "Btn_GlbReimport").is_some());
+
+    std::fs::write(&path, "{}").unwrap();
+    assert!(control_actions::handle_unity_command("Btn_GlbReimport", &mut state, &mut app, Some(&mut renderer)));
+    assert!(state.status_message.contains("Model reimport failed"), "{}", state.status_message);
+    assert_eq!(app.world.get::<MeshRenderer>(entity).unwrap().mesh_id, original);
+    sync_preview(&state, &mut renderer);
+    assert_eq!(metadata(&state, &path).unwrap().mesh_id, original);
+
+    model(project.path(), "Arm", 1.0);
+    let tree = inspector(&app, &state, 320.0, 640.0);
+    let button = rect(&tree, "Btn_GlbReimport");
+    let mut input = EditorInputController::default();
+    input.cursor_px = [button.x + button.width * 0.5, button.y + button.height * 0.5];
+    assert_eq!(hover_name(&tree, input.cursor_px[0], input.cursor_px[1]), "Btn_GlbReimport");
+    for phase in [ElementState::Pressed, ElementState::Released] {
+        input.handle_mouse_button(MouseButton::Left, phase, &tree, &mut state, &mut app, Some(&mut renderer));
+    }
+    assert!(state.status_message.contains("Reimported"), "{}", state.status_message);
+    let updated = app.world.get::<MeshRenderer>(entity).unwrap().mesh_id;
+    assert_ne!(updated, original);
+    sync_preview(&state, &mut renderer);
+    assert_eq!(metadata(&state, &path).unwrap().mesh_id, updated);
+}

@@ -2,10 +2,11 @@ use super::SceneRenderer;
 use crate::extract::ExtractedMeshDraw;
 use crate::skinning_3d::{SkinAssetIdentity, SkinInstanceTelemetry, SkinMeshKey, SkinPaletteBuffer, SkinPaletteStatus};
 use me_anim::SkinMatrixGpu;
-use me_asset::{CookedMesh, gltf_skin::{CookedSkin, SkinVertexData, MAX_SKIN_JOINTS}};
+use me_asset::{CookedMesh, gltf_skin::{CookedGltfModel, CookedSkin, SkinVertexData, MAX_SKIN_JOINTS}};
 use me_ecs::Entity;
 use me_gpu::resources::{SkinMeshAllocation, SKIN_VERTEX_STRIDE};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 #[derive(Clone, Copy)]
 struct ResidentSkinMesh {
@@ -83,18 +84,66 @@ impl SceneRenderer {
     /// Revalidate the geometry of an explicitly selected source even when its GUID or path
     /// already has a preview slot. Publish a changed slot only after its allocation succeeds.
     pub fn upload_checked_static_model(&mut self, key: SkinMeshKey, name: impl Into<String>, path: String, mesh: &CookedMesh) -> Option<u32> {
+        let (id, digest) = self.stage_static_model(&key, name, path, mesh)?;
+        self.skin_meshes.static_keys.insert(key, (id, digest));
+        Some(id)
+    }
+
+    fn stage_static_model(&mut self, key: &SkinMeshKey, name: impl Into<String>, path: String, mesh: &CookedMesh) -> Option<(u32, [u8; 32])> {
         use sha2::{Digest, Sha256};
         let mut hash = Sha256::new();
         hash.update((mesh.vertices.len() as u64).to_le_bytes());
         hash.update(bytemuck::cast_slice::<_, u8>(&mesh.vertices));
         hash.update(bytemuck::cast_slice::<_, u8>(&mesh.indices));
         let digest: [u8; 32] = hash.finalize().into();
-        if let Some(&(id, previous)) = self.skin_meshes.static_keys.get(&key) && previous == digest {
-            return Some(id);
+        if let Some(&(id, previous)) = self.skin_meshes.static_keys.get(key) && previous == digest {
+            return Some((id, digest));
         }
         let id = self.upload_named_mesh(name, Some(path), mesh)?;
-        self.skin_meshes.static_keys.insert(key, (id, digest));
-        Some(id)
+        Some((id, digest))
+    }
+
+    /// Replace an asset's geometry only after every requested skin or static stream is resident.
+    pub fn reimport_model_geometry(&mut self, models: &[(SkinMeshKey, Arc<CookedGltfModel>)], name: &str, path: &str) -> Result<Vec<u32>, String> {
+        let mega = Arc::get_mut(&mut self.mega_buffer).ok_or("GPU mesh buffers are in use. Retry model reimport.")?;
+        let cursors = mega.cursors();
+        let skin_cursor = mega.skin_vertex_bytes_used();
+        let first_new = self.meshes.len();
+        let staged: Result<Vec<_>, String> = models.iter().map(|(key, model)| {
+            let allocation = match &model.skin {
+                Some(Ok(skin)) => self.upload_skin_stream(None, name, Some(path.to_owned()), &model.mesh,
+                    bytemuck::cast_slice(&skin.vertices), skin.joints.len()).map(|id| (id, None)),
+                Some(Err(_)) | None => self.stage_static_model(key, name, path.to_owned(), &model.mesh)
+                    .map(|(id, digest)| (id, Some(digest))),
+            };
+            allocation.ok_or_else(|| format!("Could not upload GPU geometry for '{path}'"))
+        }).collect();
+        let staged = match staged {
+            Ok(staged) => staged,
+            Err(error) => {
+                Arc::get_mut(&mut self.mega_buffer).expect("mesh batch holds no extra references")
+                    .rewind_mesh_allocations(cursors, skin_cursor);
+                self.meshes.truncate(first_new);
+                self.wire_meshes.truncate(first_new);
+                self.mesh_meta.truncate(first_new);
+                self.mesh_index_fingerprints.truncate(first_new);
+                self.pick_meshes.truncate(first_new);
+                self.skin_meshes.allocations.retain(|&id, _| (id as usize) < first_new);
+                return Err(error);
+            }
+        };
+        let mut ids = Vec::with_capacity(staged.len());
+        for ((key, _), (id, digest)) in models.iter().zip(staged) {
+            if let Some(digest) = digest {
+                self.skin_meshes.keys.remove(key);
+                self.skin_meshes.static_keys.insert(key.clone(), (id, digest));
+            } else {
+                self.skin_meshes.static_keys.remove(key);
+                self.skin_meshes.keys.insert(key.clone(), id);
+            }
+            ids.push(id);
+        }
+        Ok(ids)
     }
 
     pub fn static_model_id(&self, key: &SkinMeshKey) -> Option<u32> {
@@ -131,6 +180,58 @@ impl SceneRenderer {
         } else {
             self.skin_meshes.telemetry.get(&entity).copied()
         }
+    }
+}
+
+#[cfg(test)]
+mod reimport_tests {
+    use super::*;
+    use me_asset::gltf_skin::{CookedJoint, CookedJointPose};
+    use me_gpu::{GpuDevice, GpuDeviceConfig, wgpu};
+
+    fn model(extent: f32, valid_stream: bool) -> Arc<CookedGltfModel> {
+        let mesh = crate::primitives::create_quad_mesh(extent);
+        let count = if valid_stream { mesh.vertices.len() } else { 0 };
+        let skin = CookedSkin {
+            vertices: vec![SkinVertexData { joints: [0; 4], weights: [1.0, 0.0, 0.0, 0.0] }; count],
+            joints: vec![CookedJoint {
+                name: "Root".into(),
+                parent: None,
+                inverse_bind_matrix: me_base::Mat4::IDENTITY.to_cols_array_2d(),
+                rest_pose: CookedJointPose {
+                    translation: [0.0; 3],
+                    rotation: [0.0, 0.0, 0.0, 1.0],
+                    scale: [1.0; 3],
+                },
+            }],
+            clips: Vec::new(),
+        };
+        Arc::new(CookedGltfModel { mesh, skin: Some(Ok(skin)), material: Default::default(), warnings: Vec::new() })
+    }
+
+    #[test]
+    fn model_reimport_failed_gpu_upload_keeps_every_resident_skin_and_rewinds_the_batch() {
+        let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("GPU adapter");
+        let mut renderer = SceneRenderer::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let path = "assets/Arm.gltf";
+        let keys = [SkinMeshKey::new(None, path, 0), SkinMeshKey::new(None, path, 1)];
+        let resident = keys.clone().map(|key| (key, model(0.5, true)));
+        let original = renderer.reimport_model_geometry(&resident, "Arm", path).unwrap();
+        let cursors = renderer.mega_buffer.cursors();
+        let skin_bytes = renderer.skin_vertex_bytes_used();
+        let slots = renderer.all_meshes().len();
+        let changed = [(keys[0].clone(), model(0.7, true)), (keys[1].clone(), model(0.8, false))];
+        let error = renderer.reimport_model_geometry(&changed, "Arm", path).unwrap_err();
+        assert!(error.contains("Could not upload GPU geometry"), "{error}");
+        assert_eq!(keys.each_ref().map(|key| renderer.skinned_mesh_id(key)), [Some(original[0]), Some(original[1])]);
+        assert_eq!(renderer.all_meshes().len(), slots);
+        assert_eq!(renderer.mega_buffer.cursors(), cursors);
+        assert_eq!(renderer.skin_vertex_bytes_used(), skin_bytes);
+
+        let repaired = [(keys[0].clone(), model(0.7, true)), (keys[1].clone(), model(0.8, true))];
+        let updated = renderer.reimport_model_geometry(&repaired, "Arm", path).unwrap();
+        assert_eq!(updated, [slots as u32, slots as u32 + 1]);
+        assert_eq!(keys.each_ref().map(|key| renderer.skinned_mesh_id(key)), [Some(updated[0]), Some(updated[1])]);
     }
 }
 

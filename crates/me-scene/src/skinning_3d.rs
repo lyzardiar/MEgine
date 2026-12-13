@@ -209,15 +209,20 @@ pub fn reimport_skinning_model(world: &mut World, project: &Path, renderer: &mut
             source.guid.is_some_and(|guid| binding.model_guid == Some(guid)) || binding.model_path == source.relative
                 || assembly.and_then(|assembly| assembly.key.as_ref()).is_some_and(|key| *key == mesh_key(source, binding.skin_index))
         }).map(|(entity, binding, _)| (entity, binding.skin_index)).collect();
-    let mut indices: HashSet<_> = affected.iter().map(|(_, index)| *index).collect();
-    indices.insert(0);
-    let models: Vec<_> = indices.into_iter().map(|index| {
-        let key = mesh_key(source, index);
-        let cooked = cook(source, project, index, true);
-        renderer.forget_skinned_mesh(&key);
-        (key, Model { source: source.clone(), cooked, gpu: None })
-    }).collect();
-    let failure = models.iter().find_map(|(_, model)| model.cooked.as_ref().err().cloned());
+    let mut indices: Vec<_> = affected.iter().map(|(_, index)| *index).chain([0]).collect();
+    indices.sort_unstable();
+    indices.dedup();
+    let models = indices.into_iter().map(|index| {
+        cook(source, project, index, true).map(|cooked| (mesh_key(source, index), cooked))
+    }).collect::<Result<Vec<_>, _>>()?;
+    if world.resource::<Assets>().clear_renderer {
+        sync_skinning_3d(world, project, Some(renderer));
+    }
+    let name = source.path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("Model");
+    let meshes = renderer.reimport_model_geometry(&models, name, &source.relative)?;
+    let models = models.into_iter().zip(meshes).map(|((key, cooked), id)| {
+        (key, Model { source: source.clone(), cooked: Ok(cooked), gpu: Some((id, false)) })
+    });
     let mut assets = world.resource_mut::<Assets>();
     assets.index = None;
     assets.models.extend(models);
@@ -227,7 +232,7 @@ pub fn reimport_skinning_model(world: &mut World, project: &Path, renderer: &mut
         .map(|(entity, _)| entity).collect();
     for entity in static_instances { invalidate_skinning_instance(world, entity); }
     sync_skinning_3d(world, project, Some(renderer));
-    failure.map_or(Ok(()), Err)
+    Ok(())
 }
 
 /// Prepare CPU rigs and optionally make the corresponding geometry resident. Returns whether ECS
