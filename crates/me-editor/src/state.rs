@@ -911,6 +911,7 @@ impl EditorState {
         self.component_search = Default::default();
         self.inspector_folds.menu_owner = None;
         self.component_menu_owner = None;
+        self.skin2d.joint_picker = None;
         self.open_menu = OpenMenu::None;
         self.inline_sprite_inspector.close_picker();
         crate::inspector_particle_2d::collision::popup::dismiss(self);

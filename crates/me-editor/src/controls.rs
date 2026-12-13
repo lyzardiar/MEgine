@@ -833,7 +833,11 @@ impl EditorInputController {
             crate::controls_ctx::finish_text_focus_on_press(&name, state, app);
             let menu = state.open_menu;
             handle_unity_command(&name, state, app, renderer.as_deref_mut());
-            if state.open_menu == menu { state.close_menus(); }
+            let keep_layers = menu == OpenMenu::CanvasPicker
+                && crate::lighting_2d_actions::layer_picker_anchor(&name)
+                    .is_some_and(|anchor| state.canvas_picker.as_deref() == Some(anchor))
+                && crate::inspector_actions::components::current_owner(state, app).is_some();
+            if state.open_menu == menu && !keep_layers { state.close_menus(); }
             return;
         }
 
@@ -872,6 +876,17 @@ impl EditorInputController {
         if name == "PlayButton" && state.is_playing { state.canvas_controls.focus = Some(name.clone()); }
 
         if crate::controls_ctx::press_submenu(&name, state) { return; }
+        if crate::inspector_skin2d::joint_picker_input(state, &name) {
+            if crate::inspector_skin2d::joint_picker_marker(state)
+                .is_some_and(|marker| tree.iter().any(|(_, node)| node.name == marker))
+            {
+                handle_unity_command(&name, state, app, renderer.as_deref_mut());
+                if matches!(name.as_str(), "CanvasPickerNext" | "CanvasPickerPrevious") {
+                    state.menu_navigation.reset();
+                } else { state.close_menus(); }
+            }
+            return;
+        }
         if crate::skinning_3d::picker_row(&name) {
             if state.open_menu == OpenMenu::Skin3dPicker {
                 let handled = handle_unity_command(&name, state, app, renderer.as_deref_mut());

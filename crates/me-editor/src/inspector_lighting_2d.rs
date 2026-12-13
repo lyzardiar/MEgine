@@ -224,7 +224,7 @@ fn mask(tree: &mut UiTree, state: &EditorState, body: UiNodeId, prefix: &str, ma
         dropdown(tree, state, body, &format!("Drop_{prefix}Layers"), &format!("Layers ({} / 5 Selected)", bits.count_ones()));
     } else {
         for (i, (layer, rank)) in SORTING_LAYERS_2D.iter().enumerate() {
-            let id = format!("Chk_{prefix}Layer_{i}");
+            let id = format!("Chk_{prefix}Layer_Inline_{i}");
             let checked = bits & (1 << i) != 0;
             let row = kit::text_btn(tree, state, &id, Some(if checked { ic::CHECK } else { ic::SQUARE }), layer, false, kit::ROW_H, false, checked, if checked { pk::IC_CANVAS } else { pk::TEXT });
             tree.set_style(row, UiStyle { fill_color: if checked { [0.137, 0.173, 0.231, 1.0] } else { pk::ZEBRA }, ..tree.get(row).unwrap().style });

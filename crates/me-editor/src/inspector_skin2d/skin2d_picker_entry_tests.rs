@@ -370,3 +370,57 @@ fn skin2d_parent_and_weight_picker_rows_change_only_the_target_and_undo() {
     assert!(shortcut(KeyCode::KeyZ, &mut editor.state));
     assert_eq!(influences(&editor), original);
 }
+
+#[test]
+fn skin2d_joint_picker_rejects_rows_from_the_wrong_draft_or_old_mesh() {
+    let mut editor = Editor::new();
+    let another = SpriteRig2DAsset::default()
+        .create(&editor.state.project_root, "assets/OtherRig.spriterig.ron")
+        .unwrap();
+    editor.inspect_rig();
+    let original = editor.rig_draft().history.value.clone();
+    editor.click("Pick_RigJointParent_2");
+    let stale = editor.form();
+    let choice = "RigParentPick_2_0";
+
+    editor.state.focus_panel = FocusPanel::Project;
+    inspect_asset(&mut editor.state, another.path.clone());
+    editor.click_in(&stale, choice);
+    let other_rig = |editor: &Editor| {
+        editor.state.skin2d.drafts[&another.meta.guid]
+            .as_ref()
+            .unwrap()
+            .history
+            .value
+            .clone()
+    };
+    assert_eq!(other_rig(&editor), original);
+    editor.click("Pick_RigJointParent_2");
+    let live = editor.form();
+    editor.click_in(&stale, choice);
+    assert_eq!(other_rig(&editor), original);
+    editor.click_in(&live, choice);
+    assert_eq!(other_rig(&editor).skeleton.joints[1].parent_id, None);
+    assert_eq!(editor.rig_draft().history.value, original);
+
+    editor.inspect_rig();
+    editor.click("Pick_VtxJoint_1_0");
+    let stale = editor.form();
+    editor.command("Btn_RigResetQuadMesh");
+    let rebuilt = editor.rig_draft().history.value.clone();
+    assert_ne!(rebuilt.mesh, original.mesh);
+    editor.click_in(&stale, "RigWeightPick_1_0_2");
+    assert_eq!(editor.rig_draft().history.value, rebuilt);
+    editor.key(KeyCode::Home);
+    editor.key(KeyCode::Enter);
+    assert_eq!(editor.rig_draft().history.value, rebuilt);
+
+    editor.click("Pick_VtxJoint_1_0");
+    editor.click("RigWeightPick_1_0_2");
+    assert_eq!(
+        editor.rig_draft().history.value.mesh.vertices[1].influences[0].joint_id,
+        2
+    );
+    assert!(shortcut(KeyCode::KeyZ, &mut editor.state));
+    assert_eq!(editor.rig_draft().history.value, rebuilt);
+}

@@ -109,7 +109,51 @@ pub(crate) fn shortcut(code: KeyCode, state: &mut EditorState) -> bool {
     true
 }
 
+fn joint_picker_anchor(anchor: &str) -> bool {
+    anchor.starts_with("Pick_RigJointParent_") || anchor.starts_with("Pick_VtxJoint_")
+}
+
+fn joint_choice_anchor(name: &str) -> Option<String> {
+    if let Some([joint, _]) = parts(name, "RigParentPick_") {
+        return Some(format!("Pick_RigJointParent_{joint}"));
+    }
+    let [vertex, slot, _] = parts(name, "RigWeightPick_")?;
+    Some(format!("Pick_VtxJoint_{vertex}_{slot}"))
+}
+
+fn draft_revision(state: &EditorState) -> Option<u64> {
+    let (guid, _) = current(state)?;
+    Some(state.skin2d.drafts.get(&guid)?.as_ref().ok()?.history.revision())
+}
+
+fn current_joint_picker(state: &EditorState) -> Option<(&str, u64)> {
+    let (anchor, revision) = state.skin2d.joint_picker.as_ref()?;
+    (state.open_menu == OpenMenu::CanvasPicker
+        && state.canvas_picker.as_deref() == Some(anchor.as_str())
+        && selected(state)
+        && !state.is_playing
+        && draft_revision(state) == Some(*revision))
+        .then_some((anchor.as_str(), *revision))
+}
+
+pub(crate) fn joint_picker_marker(state: &EditorState) -> Option<String> {
+    let (anchor, revision) = current_joint_picker(state)?;
+    Some(format!("RigJointPicker::{anchor}::{revision}"))
+}
+
+pub(crate) fn joint_picker_input(state: &EditorState, name: &str) -> bool {
+    name.starts_with("RigParentPick_") || name.starts_with("RigWeightPick_")
+        || (state.open_menu == OpenMenu::CanvasPicker
+            && state.canvas_picker.as_deref().is_some_and(joint_picker_anchor)
+            && matches!(name, "CanvasPickerNext" | "CanvasPickerPrevious"))
+}
+
 pub(super) fn open(state: &mut EditorState, anchor: &str) {
+    state.skin2d.joint_picker = if joint_picker_anchor(anchor) {
+        state.submenu_id = None;
+        state.menu_navigation.reset();
+        draft_revision(state).map(|revision| (anchor.to_owned(), revision))
+    } else { None };
     state.canvas_picker = Some(anchor.into());
     state.canvas_picker_page = 0;
     state.open_menu = OpenMenu::CanvasPicker;
@@ -142,6 +186,9 @@ pub(crate) fn picker_entries(state: &EditorState, anchor: &str) -> Option<Vec<Me
         rows.extend(asset.sprite.slices.iter().map(|s| item(format!("RigSourcePick_{guid}_{}", s.id), None, format!("#{} {}", s.id, s.name), "")));
         rows
     } else {
+        if joint_picker_anchor(anchor) && current_joint_picker(state).is_none_or(|(owner, _)| owner != anchor) {
+            return Some(Vec::new());
+        }
         let asset = &state.skin2d.drafts.get(&current(state)?.0)?.as_ref().ok()?.history.value;
         let (prefix, joints): (String, &[me_asset::Joint2DDef]) = if let Some(id) = suffix(anchor, "Pick_RigJointParent_") {
             let row = asset.skeleton.joints.iter().position(|joint| joint.id == id)?;
@@ -277,6 +324,9 @@ fn is_rig_command(name: &str) -> bool {
 
 fn asset_command(name: &str, state: &mut EditorState) {
     if !selected(state) { return; }
+    if let Some(anchor) = joint_choice_anchor(name)
+        && current_joint_picker(state).is_none_or(|(owner, _)| owner != anchor)
+    { return; }
     if name == "Btn_RigSave" { save(state); return; }
     if matches!(name, "Slot_RigSourceSprite") || name.starts_with("RigSourceMore_") || name.starts_with("Pick_Rig") || name.starts_with("Pick_Vtx") { open(state, name); return; }
     if let Some((guid, slice)) = name.strip_prefix("RigSourcePick_").and_then(|raw| raw.rsplit_once('_')) {

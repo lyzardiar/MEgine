@@ -97,8 +97,8 @@ impl Editor {
             }
             self.key(KeyCode::Escape, ModifiersState::empty());
         } else {
-            let tree = self.reveal_control("Chk_Light2dLayer_0")?;
-            verify_controls(&tree, body, &["Btn_Light2dLayersAll", "Btn_Light2dLayersNone", "Chk_Light2dLayer_0"])?;
+            let tree = self.reveal_control("Chk_Light2dLayer_Inline_0")?;
+            verify_controls(&tree, body, &["Btn_Light2dLayersAll", "Btn_Light2dLayersNone", "Chk_Light2dLayer_Inline_0"])?;
         }
         let tree = self.reveal_control("Input_Light2dOuterRadius")?;
         checked_hit(&tree, PREVIEW, PREVIEW)?;

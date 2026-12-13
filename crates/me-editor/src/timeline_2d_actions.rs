@@ -68,6 +68,8 @@ impl<T: Clone> History<T> {
 
     pub fn lengths(&self) -> (usize, usize) { (self.undo.len(), self.redo.len()) }
 
+    pub(crate) fn revision(&self) -> u64 { self.revision }
+
     pub fn step(&mut self, redo: bool) {
         let (from, to) = if redo { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
         if let Some(item) = from.pop() {

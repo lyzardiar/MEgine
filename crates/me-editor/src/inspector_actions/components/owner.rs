@@ -91,6 +91,8 @@ impl MenuOwner {
                 CompKind::ScriptSlot(_) => false, // Script slots have their own owner and command path.
             },
             Source::Named(_, anchor) => match anchor {
+                crate::lighting_2d_actions::LIGHT_LAYER_PICKER => world.get::<me_render::Light2D>(entity).is_some(),
+                crate::lighting_2d_actions::SHADOW_LAYER_PICKER => world.get::<me_render::ShadowCaster2D>(entity).is_some(),
                 "RbKindPickBtn" => world.get::<me_physics::RigidBody3D>(entity).is_some_and(|body| body.enabled),
                 "ColShapePickBtn" => world.get::<me_physics::Collider3D>(entity).is_some_and(|collider| collider.enabled),
                 layout::GROUP_MENU => world.get::<me_scene::UiLayoutGroup>(entity).is_some(),
@@ -188,6 +190,9 @@ pub(crate) fn pointer_menu_current(tree: &UiTree, state: &EditorState) -> bool {
 }
 
 fn named_action(id: &str) -> Option<&'static str> {
+    if let Some(anchor) = crate::lighting_2d_actions::layer_picker_anchor(id) {
+        return Some(anchor);
+    }
     match id {
         "RbKind_Dynamic" | "RbKind_Fixed" | "RbKind_Kinematic" => Some("RbKindPickBtn"),
         "ColShape_Box" | "ColShape_Sphere" | "ColShape_Capsule" => Some("ColShapePickBtn"),

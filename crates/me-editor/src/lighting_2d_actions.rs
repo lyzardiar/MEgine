@@ -1,6 +1,7 @@
 //! Transactional 2D light authoring and shared Inspector/mixer input.
 
 use crate::canvas_ops::{edit_components, next_sibling};
+use crate::inspector_actions::components;
 use crate::menu_engine::{MenuEntry, item, item_ex};
 use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use me_app::App;
@@ -14,6 +15,8 @@ use me_ui::icons::lucide as ic;
 mod fields;
 pub(crate) use fields::{NumberDrag, SliderBefore2D, apply_color, begin_number_drag, commit_field, finish_slider, focus_field, hex, input_id, slider};
 
+pub(crate) const LIGHT_LAYER_PICKER: &str = "Drop_Light2dLayers";
+pub(crate) const SHADOW_LAYER_PICKER: &str = "Drop_Shadow2dLayers";
 pub(crate) const SHAPES: [&str; 4] = ["Rect", "Sprite Bounds", "Polygon", "Tilemap Solid Cells"];
 pub(crate) const UNIT_BOX: [[f32; 2]; 4] = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
 
@@ -59,12 +62,28 @@ pub(crate) fn mask_from_bits(bits: u8) -> SortingLayerMask2D {
     SortingLayerMask2D::Layers(SORTING_LAYERS_2D.iter().enumerate().filter(|(i, _)| bits & (1 << i) != 0).map(|(_, (name, _))| (*name).into()).collect())
 }
 
+fn layer_choice(id: &str) -> Option<(&'static str, usize, bool)> {
+    let (picker, suffix) = if let Some(suffix) = id.strip_prefix("Chk_Light2dLayer_") {
+        (LIGHT_LAYER_PICKER, suffix)
+    } else {
+        (SHADOW_LAYER_PICKER, id.strip_prefix("Chk_Shadow2dLayer_")?)
+    };
+    let (suffix, inline) = suffix.strip_prefix("Inline_").map_or((suffix, false), |index| (index, true));
+    let index = suffix.parse::<usize>().ok()?;
+    (index < SORTING_LAYERS_2D.len()).then_some((picker, index, inline))
+}
+
+pub(crate) fn layer_picker_anchor(id: &str) -> Option<&'static str> {
+    let (picker, _, inline) = layer_choice(id)?;
+    (!inline).then_some(picker)
+}
+
 pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Option<Vec<MenuEntry>> {
     if picker == "Drop_Shadow2dShape" {
         return Some(SHAPES.iter().enumerate().map(|(i, label)| item(format!("Pick_Shadow2dShape_{i}"), None, *label, "")).collect());
     }
-    let shadow = match picker { "Drop_Light2dLayers" => false, "Drop_Shadow2dLayers" => true, _ => return None };
-    let entity = state.inspected_entity()?;
+    let shadow = match picker { LIGHT_LAYER_PICKER => false, SHADOW_LAYER_PICKER => true, _ => return None };
+    let Some(entity) = components::current_owner(state, app) else { return Some(Vec::new()); };
     let mask = if shadow { &app.world.get::<ShadowCaster2D>(entity)?.target_sorting_layers } else { &app.world.get::<Light2D>(entity)?.target_sorting_layers };
     let prefix = if shadow { "Shadow2d" } else { "Light2d" };
     Some(SORTING_LAYERS_2D.iter().enumerate().map(|(i, (label, rank))| {
@@ -182,7 +201,9 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         "AddComp_Light2D" if app.world.get::<Light2D>(entity).is_none() => edit_components(state, app, entity, "Add Light 2D", [Edit::Light2D(Some(Light2D::default()))]),
         "AddComp_ShadowCaster2D" if app.world.get::<ShadowCaster2D>(entity).is_none() => edit_components(state, app, entity, "Add Shadow Caster 2D", [Edit::ShadowCaster2D(Some(ShadowCaster2D::default()))]),
         "AddComp_Light2D" | "AddComp_ShadowCaster2D" => {}
-        "Drop_Shadow2dShape" | "Drop_Light2dLayers" | "Drop_Shadow2dLayers" => reopen_picker(state, name),
+        LIGHT_LAYER_PICKER => components::bind_named_menu(state, OpenMenu::CanvasPicker, LIGHT_LAYER_PICKER),
+        SHADOW_LAYER_PICKER => components::bind_named_menu(state, OpenMenu::CanvasPicker, SHADOW_LAYER_PICKER),
+        "Drop_Shadow2dShape" => reopen_picker(state, name),
         "Btn_Shadow2dEditPoly" => {
             if !app.world.get::<ShadowCaster2D>(entity).is_some_and(|caster| matches!(caster.shape, ShadowShape2D::Polygon { .. })) { return true; }
             let mode = (state.lighting_gizmo.polygon != Some(entity)).then_some(entity);
@@ -235,14 +256,16 @@ pub(crate) fn component_context(name: &str, state: &mut EditorState, app: &mut A
 }
 
 fn component_command(name: &str, state: &mut EditorState, app: &mut App, entity: Entity) -> bool {
-    if let Some(i) = name.strip_prefix("Chk_Light2dLayer_").and_then(|i| i.parse::<usize>().ok()).filter(|&i| i < 5) {
-        edit_light(state, app, entity, |v| v.target_sorting_layers = mask_from_bits(v.target_sorting_layers.bits() ^ (1 << i)));
-        if state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some("Drop_Light2dLayers") { reopen_picker(state, "Drop_Light2dLayers"); }
-        return true;
-    }
-    if let Some(i) = name.strip_prefix("Chk_Shadow2dLayer_").and_then(|i| i.parse::<usize>().ok()).filter(|&i| i < 5) {
-        edit_caster(state, app, entity, |v| v.target_sorting_layers = mask_from_bits(v.target_sorting_layers.bits() ^ (1 << i)));
-        if state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some("Drop_Shadow2dLayers") { reopen_picker(state, "Drop_Shadow2dLayers"); }
+    if let Some((picker, index, inline)) = layer_choice(name) {
+        if !inline && (state.canvas_picker.as_deref() != Some(picker) || components::current_owner(state, app) != Some(entity)) {
+            return true;
+        }
+        let toggle = |mask: &SortingLayerMask2D| mask_from_bits(mask.bits() ^ (1 << index));
+        if picker == SHADOW_LAYER_PICKER {
+            edit_caster(state, app, entity, |caster| caster.target_sorting_layers = toggle(&caster.target_sorting_layers));
+        } else {
+            edit_light(state, app, entity, |light| light.target_sorting_layers = toggle(&light.target_sorting_layers));
+        }
         return true;
     }
     if let Some(index) = name.strip_prefix("Pick_Shadow2dShape_").and_then(|i| i.parse::<usize>().ok()).filter(|i| *i < SHAPES.len()) {

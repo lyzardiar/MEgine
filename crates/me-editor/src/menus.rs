@@ -537,7 +537,11 @@ pub fn attach_active_popover(
     } else { (entries, None) };
     menu_popover(tree, state, root, [r.x, r.y, r.width, r.height], [win_w, win_h], entries, search_focus.as_deref());
     crate::inspector_actions::components::mark_popup(tree, root, state);
-    if let Some(marker) = hierarchy_marker(state).or_else(|| crate::component_search::popup_marker(state)).or_else(|| crate::inspector_raw_image::texture_picker::marker(state)) {
+    if let Some(marker) = hierarchy_marker(state)
+        .or_else(|| crate::component_search::popup_marker(state))
+        .or_else(|| crate::inspector_raw_image::texture_picker::marker(state))
+        .or_else(|| crate::inspector_skin2d::joint_picker_marker(state))
+    {
         let id = tree.spawn(marker, me_ui::WidgetKind::Panel, me_ui::UiStyle {
             absolute_pos: Some([0.0; 2]), width: Some(0.0), height: Some(0.0),
             hit_test_transparent: true, ..Default::default()

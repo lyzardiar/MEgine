@@ -143,3 +143,65 @@ fn lighting_2d_layer_picker_rows_toggle_only_one_component_and_restore_checks() 
     assert_eq!(mask(&app, owner, false), &SortingLayerMask2D::All);
     assert_eq!(undo_count(&app), initial_history);
 }
+
+#[test]
+fn lighting_2d_layer_picker_rejects_the_same_row_from_an_old_owner() {
+    let (mut app, mut state) = setup();
+    let mut input = EditorInputController::default();
+    let mut spawn = |name: &str| {
+        app.world
+            .spawn((
+                me_scene::SceneName(name.into()),
+                me_ecs::LocalTransform::IDENTITY,
+                Light2D::default(),
+                ShadowCaster2D::default(),
+            ))
+            .id()
+    };
+    let first = spawn("First Light");
+    let second = spawn("Second Light");
+    let initial_history = undo_count(&app);
+    for (shadow, picker, id) in [
+        (false, "Drop_Light2dLayers", "Chk_Light2dLayer_2"),
+        (true, "Drop_Shadow2dLayers", "Chk_Shadow2dLayer_2"),
+    ] {
+        state.select_entity(Some(first), &app);
+        command(&mut app, &mut state, picker);
+        let stale = form(&mut app, &state);
+        state.select_entity(Some(second), &app);
+        click_row(&mut input, &stale, &mut app, &mut state, id);
+        assert_eq!(mask(&app, first, shadow), &SortingLayerMask2D::All);
+        assert_eq!(mask(&app, second, shadow), &SortingLayerMask2D::All);
+
+        command(&mut app, &mut state, picker);
+        let live = form(&mut app, &state);
+        click_row(&mut input, &stale, &mut app, &mut state, id);
+        assert_eq!(mask(&app, second, shadow), &SortingLayerMask2D::All);
+        assert_eq!(undo_count(&app), initial_history);
+
+        click_row(&mut input, &live, &mut app, &mut state, id);
+        assert_eq!(state.open_menu, OpenMenu::CanvasPicker);
+        assert_eq!(mask(&app, first, shadow), &SortingLayerMask2D::All);
+        assert_eq!(mask(&app, second, shadow).bits(), 0b11011);
+        assert_eq!(undo_count(&app), initial_history + 1);
+        state.close_menus();
+        state.undo(&mut app).unwrap();
+        assert_eq!(mask(&app, second, shadow), &SortingLayerMask2D::All);
+    }
+
+    // The Inspector also presents direct checkboxes when it has enough width.
+    let mut wide = UiTree::new();
+    let root = crate::inspector_panel::build_inspector(&mut wide, &app, &state, 460.0, HEIGHT);
+    wide.set_root(root);
+    wide.compute_layout(460.0, HEIGHT);
+    click_row(
+        &mut input,
+        &wide,
+        &mut app,
+        &mut state,
+        "Chk_Light2dLayer_Inline_2",
+    );
+    assert_eq!(state.open_menu, OpenMenu::None);
+    assert_eq!(mask(&app, first, false), &SortingLayerMask2D::All);
+    assert_eq!(mask(&app, second, false).bits(), 0b11011);
+}

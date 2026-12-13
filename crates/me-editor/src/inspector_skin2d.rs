@@ -3,7 +3,7 @@ mod actions;
 #[path = "inspector_skin2d/swap.rs"]
 pub(crate) mod swap;
 pub(crate) mod brush;
-pub(crate) use actions::{bind_source, command, commit_field, drop_rig, inspect, picker_entries, selected, shortcut, tab};
+pub(crate) use actions::{bind_source, command, commit_field, drop_rig, inspect, joint_picker_input, joint_picker_marker, picker_entries, selected, shortcut, tab};
 
 use crate::{inspector_anim2d::{button, field, short}, kit, state::EditorState, theme_ext::pk, timeline_2d_actions::History};
 use me_app::App;
@@ -94,6 +94,7 @@ impl Draft {
 pub(crate) struct State {
     swap: swap::Swap,
     drafts: HashMap<AssetGuid, Result<Draft, SpriteRigError>>,
+    pub(crate) joint_picker: Option<(String, u64)>,
     pub brush: brush::Brush,
     pub inspect_asset: bool,
     pub show_bones: bool,
@@ -114,7 +115,7 @@ pub(crate) struct State {
 
 impl Default for State {
     fn default() -> Self {
-        Self { swap: Default::default(), drafts: HashMap::new(), brush: Default::default(), inspect_asset: false, show_bones: true, show_wire: false, expanded: HashSet::new(), bone: None,
+        Self { swap: Default::default(), drafts: HashMap::new(), joint_picker: None, brush: Default::default(), inspect_asset: false, show_bones: true, show_wire: false, expanded: HashSet::new(), bone: None,
             textures: Default::default(), tab_fields: Default::default(), tab_body: Default::default(), stop_focus_first: false, reveal: None,
             rig_stamp: None, disk_stamp: Vec::new(), checked: None, faults: HashSet::new(), revision: 0 }
     }
