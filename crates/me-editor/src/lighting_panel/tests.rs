@@ -4,6 +4,9 @@ use crate::state::{ColorTarget, OpenMenu};
 use me_ecs::{ParentEntity, SceneActive};
 use me_render::{CameraTargetTexture, VirtualCamera2D};
 
+#[path = "tests/light_routes.rs"]
+mod light_routes;
+
 #[test]
 fn environment_clear_edits_the_screen_camera_and_never_retargets_an_open_picker() {
     let mut app = crate::build_editor_app(true);

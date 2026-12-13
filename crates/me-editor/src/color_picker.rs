@@ -363,7 +363,8 @@ pub fn attach_color_picker(
     let gradient = matches!(state.color_target, Some(ColorTarget::ImageGradient(_)));
     let numeric_channels = graphic_effect || trail || gradient;
     let w = if particle || trail { (win[0] - 16.0).clamp(176.0, 248.0) } else { 248.0 };
-    let rgb_only = matches!(state.color_target, Some(ColorTarget::Emissive | ColorTarget::Canvas(crate::canvas_color::CanvasColor::Light2D)));
+    let rgb_only = matches!(state.color_target, Some(ColorTarget::Emissive | ColorTarget::LightColor(..)
+        | ColorTarget::SunColor(_) | ColorTarget::Canvas(crate::canvas_color::CanvasColor::Light2D)));
     let line = state.color_target == Some(ColorTarget::LineRenderer2D);
     let h = if gradient { 328.0 } else if numeric_channels { 296.0 } else if particle || line || raw_image { 264.0 } else if rgb_only { 206.0 } else { 232.0 };
     let x = (anchor.x - w - 8.0).max(8.0).min(win[0] - w - 8.0);
