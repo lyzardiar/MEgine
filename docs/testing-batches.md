@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E369`、`E370`、`E371` 对应 `1a30eea425..bd363ed84a`（含首尾）。Windows Debug 首轮 30 通过、1 项隐藏拖拽子图形失败。修复后桥接层 18 项通过，固定步长及场景草稿 2 项复测通过，合并去重 31 项。证据在本地 `tmp/docs-artifacts/editor-wave2/batch119-*`。
+
 - `E366`、`E367`、`E368` 对应 `1c11790192..f051f97e0d`（含首尾）。Windows Debug 首次编译缺少 GPU 命名空间，修正后 34 项通过。额外用当前 MSCENE90 写入器保存 78 个实体的二进制和 RON，对照旧版属性一致。证据在本地 `tmp/docs-artifacts/editor-wave2/batch118-*`。
 
 - `E363`、`E364`、`E365` 对应 `8ba1a8b4fb..e32804cc74`（含首尾）。Windows Debug 34 项通过，含与上批重绑处理的交叉回归。证据在本地 `tmp/docs-artifacts/editor-wave2/batch117-*`。
