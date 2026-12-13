@@ -787,6 +787,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         if let Err(report_error) = reporter.failed(&err) { eprintln!("{report_error}"); }
         err
     })?;
+    state.bind_native_chat_history();
     state.script_debug.enable_native_controls();
     let mut app = build_editor_app(false);
     preview_lighting::restore(&mut state, &mut app);

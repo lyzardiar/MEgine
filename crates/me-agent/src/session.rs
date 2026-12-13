@@ -217,6 +217,35 @@ impl Default for AgentSessionStore {
 }
 
 impl AgentSessionStore {
+    /// Native chat snapshots restore conversation text only. Check identifiers before
+    /// handing deserialized records to active(), new_session(), or push_turn().
+    pub fn validate_native_history(&self) -> bool {
+        if self.sessions.is_empty() || self.sessions.len() > MAX_STORED_SESSIONS
+            || self.next_seq > u64::from(u32::MAX)
+            || !self.sessions.iter().any(|s| s.id == self.active_id)
+        {
+            return false;
+        }
+        let mut seen = std::collections::HashSet::new();
+        self.sessions.iter().all(|session| {
+            let Some(seq) = session.id.strip_prefix("session-").and_then(|s| s.parse::<u64>().ok()) else {
+                return false;
+            };
+            if seq == 0 || seq >= self.next_seq || !seen.insert(seq)
+                || session.id != format!("session-{seq}") || session.model_id != "mengine/local-agent"
+                || session.next_turn_id == 0 || session.next_turn_id > u64::from(u32::MAX)
+            {
+                return false;
+            }
+            let mut previous = 0;
+            session.turns.iter().all(|turn| {
+                let valid = previous < turn.id && turn.id < session.next_turn_id;
+                previous = turn.id;
+                valid
+            })
+        })
+    }
+
     pub fn new_session(&mut self, model_id: impl Into<String>) -> &mut AgentSession {
         let id = format!("session-{}", self.next_seq);
         self.next_seq += 1;

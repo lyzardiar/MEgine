@@ -849,15 +849,26 @@ pub fn route_dynamic_click(
             crate::project_panel::split::save_view(state);
             return;
         }
-        "AgentNewChatBtn" => {
+        "AgentNewChatBtn" | "AgentPanelNewChatBtn" => {
             state.open_agent_session(None);
             return;
         }
-        "AgentHistoryBtn" => { state.show_sessions_drawer = !state.show_sessions_drawer; return; }
+        "AgentHistoryBtn" | "AgentPanelHistoryBtn" => { state.toggle_chat_drawer(); return; }
+        "AgentToggleSave" => { state.toggle_chat_history(); return; }
+        "AgentClearChats" => {
+            if state.show_sessions_drawer && !state.agent_busy() && state.agent_ui.pending_erase.is_none() {
+                state.agent_ui.pending_erase = Some(crate::state::ChatErase::Conversations);
+            }
+            return;
+        }
+        "AgentStopSavingConfirm" => { state.confirm_stop_chat_saving(); return; }
+        "AgentClearConfirm" => { state.clear_chat_history(); return; }
+        "AgentClearCancel" => { state.agent_ui.pending_erase = None; return; }
         "AgentModeBtn" => {
             if !state.agent_busy() {
                 let next = state.agent.sessions.active().mode.next();
                 state.agent.sessions.active_mut().mode = next;
+                state.persist_chat_history();
             }
             return;
         }
@@ -872,7 +883,11 @@ pub fn route_dynamic_click(
         "AgentStopBtn" => { state.cancel_agent("Stopped. Completed scene edits remain in scene Undo history."); return; }
         "AgentOlderTurns" => { state.agent_ui.history_page = state.agent_ui.history_page.saturating_add(1); return; }
         "AgentNewerTurns" => { state.agent_ui.history_page = state.agent_ui.history_page.saturating_sub(1); return; }
-        "AgentOlderSessions" => { state.agent_ui.session_page = state.agent_ui.session_page.saturating_add(1); return; }
+        "AgentOlderSessions" => {
+            let last = state.agent.sessions.sessions.len().saturating_sub(1) / crate::agent_panel::SESSIONS_PER_PAGE;
+            state.agent_ui.session_page = state.agent_ui.session_page.saturating_add(1).min(last);
+            return;
+        }
         "AgentNewerSessions" => { state.agent_ui.session_page = state.agent_ui.session_page.saturating_sub(1); return; }
         "AgentContextNext" => {
             state.agent_ui.attachment_page = (state.agent_ui.attachment_page + 1).min(state.agent.sessions.active().attachments.len().saturating_sub(1));
@@ -919,8 +934,15 @@ pub fn route_dynamic_click(
                 if dbl { state.open_asset(&e.path, app, renderer); }
             }
         }
-    } else if let Some(idx) = other.strip_prefix("AgentChip_").and_then(|s| s.parse::<usize>().ok()) {
-        if !state.agent_busy() { state.agent.sessions.active_mut().detach(idx); }
+    } else if other.starts_with("AgentChip_") {
+        let session = state.agent.sessions.active();
+        let last = session.attachments.len().saturating_sub(1);
+        let page = state.agent_ui.attachment_page.min(last);
+        if !state.agent_busy() && session.attachments.get(page).is_some_and(|item|
+            crate::agent_panel::chip_action_id(&session.id, page, item) == other) {
+            state.agent.sessions.active_mut().detach(page);
+            state.agent_ui.attachment_page = page.min(last.saturating_sub(1));
+        }
     } else if let Some(sid) = other.strip_prefix("SessionSwitch_") {
         state.open_agent_session(Some(sid));
     } else if let Some(id) = other.strip_prefix("AgentApprove_").and_then(|id| id.parse::<u64>().ok()) {

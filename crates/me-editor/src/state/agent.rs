@@ -7,6 +7,14 @@ use me_render::SceneRenderer;
 use me_scene::TransactionLog;
 use std::collections::HashMap;
 
+mod history;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ChatErase {
+    SavedCopy,
+    Conversations,
+}
+
 #[derive(Default)]
 pub(crate) struct AgentUi {
     pub(crate) approval: Option<Approval>,
@@ -14,6 +22,9 @@ pub(crate) struct AgentUi {
     pub(crate) session_page: usize,
     pub(crate) history_page: usize,
     pub(crate) attachment_page: usize,
+    history: Option<history::Binding>,
+    pub(crate) history_error: String,
+    pub(crate) pending_erase: Option<ChatErase>,
     drafts: HashMap<String, String>,
     approval_sequence: u64,
 }
@@ -29,6 +40,98 @@ fn checkpoint(app: &App) -> Option<(Option<u64>, usize, usize)> {
 }
 
 impl EditorState {
+    pub(crate) fn bind_native_chat_history(&mut self) {
+        self.agent = me_agent::AgentOrchestrator::new();
+        self.agent.sessions = history::empty_sessions();
+        self.agent_ui = AgentUi::default();
+        self.agent_draft.clear();
+        self.show_sessions_drawer = false;
+        match history::Binding::open(&self.project_root) {
+            Ok((binding, sessions)) => {
+                if let Some(sessions) = sessions { self.agent.sessions = sessions; }
+                self.agent_ui.history = Some(binding);
+            }
+            Err(e) => self.agent_ui.history_error = format!("Saved chats unavailable: {e}"),
+        }
+    }
+
+    pub(crate) fn chat_history_available(&self) -> bool { self.agent_ui.history.is_some() }
+
+    pub(crate) fn saves_chat_history(&self) -> bool {
+        self.agent_ui.history.as_ref().is_some_and(|h| h.enabled)
+    }
+
+    fn write_chat_history(&mut self, sessions: Option<&me_agent::AgentSessionStore>) -> bool {
+        let Some(history) = &mut self.agent_ui.history else { return false };
+        match history.save(&self.project_root, sessions, false) {
+            Ok(()) => { self.agent_ui.history_error.clear(); true }
+            Err(e) => { self.agent_ui.history_error = format!("Chat history not saved: {e}"); false }
+        }
+    }
+
+    pub(crate) fn persist_chat_history(&mut self) {
+        let running = self.agent_busy();
+        if let Some(history) = &mut self.agent_ui.history && history.enabled {
+            match history.save(&self.project_root, Some(&self.agent.sessions), running) {
+                Ok(()) => self.agent_ui.history_error.clear(),
+                Err(e) => self.agent_ui.history_error = format!("Chat history not saved: {e}"),
+            }
+        }
+    }
+
+    pub(crate) fn toggle_chat_history(&mut self) {
+        if self.agent_busy() || !self.show_sessions_drawer { return; }
+        if self.saves_chat_history() {
+            self.agent_ui.pending_erase = Some(ChatErase::SavedCopy);
+            return;
+        }
+        if self.agent_ui.pending_erase.is_none() { self.set_chat_saving(true); }
+    }
+
+    pub(crate) fn confirm_stop_chat_saving(&mut self) {
+        if self.agent_busy() || !self.show_sessions_drawer || !self.saves_chat_history()
+            || self.agent_ui.pending_erase != Some(ChatErase::SavedCopy) { return; }
+        self.agent_ui.pending_erase = None;
+        self.set_chat_saving(false);
+    }
+
+    fn set_chat_saving(&mut self, enabled: bool) {
+        let Some(history) = &mut self.agent_ui.history else { return };
+        match history.save(&self.project_root, enabled.then_some(&self.agent.sessions), false) {
+            Ok(()) => {
+                self.agent_ui.history_error.clear();
+                self.agent_ui.status = if !enabled { "Saved copy erased. Chats stay in this window." }
+                    else { "Sent conversations are saved in this project's Library." }.into();
+            }
+            Err(e) => self.agent_ui.history_error = format!("Chat history setting unchanged: {e}"),
+        }
+    }
+
+    pub(crate) fn clear_chat_history(&mut self) {
+        if self.agent_busy() || !self.show_sessions_drawer
+            || self.agent_ui.pending_erase != Some(ChatErase::Conversations) { return; }
+        self.agent_ui.pending_erase = None;
+        let sessions = history::empty_sessions();
+        if self.saves_chat_history() && !self.write_chat_history(Some(&sessions)) { return; }
+        self.agent.sessions = sessions;
+        self.agent_draft.clear();
+        self.agent_ui.drafts.clear();
+        self.agent_ui.history_page = 0;
+        self.agent_ui.session_page = 0;
+        self.agent_ui.attachment_page = 0;
+        self.agent_ui.status = "Cleared conversations in this window.".into();
+    }
+
+    pub(crate) fn toggle_chat_drawer(&mut self) {
+        self.show_sessions_drawer = !self.show_sessions_drawer;
+        self.agent_ui.pending_erase = None;
+        if self.show_sessions_drawer {
+            let active = self.agent.sessions.sessions.iter().position(|s| s.id == self.agent.sessions.active_id).unwrap_or(0);
+            self.agent_ui.session_page = active / crate::agent_panel::SESSIONS_PER_PAGE;
+            if self.focused_input == super::FocusedInput::AgentPrompt { self.focused_input = super::FocusedInput::None; }
+        }
+    }
+
     pub(crate) fn agent_busy(&self) -> bool { self.agent.run_state == AgentRunState::Running }
 
     pub(crate) fn send_agent_draft(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) {
@@ -57,6 +160,7 @@ impl EditorState {
             self.agent_ui.approval = Some(Approval { id: self.agent_ui.approval_sequence, edits, checkpoint: before });
             self.agent_ui.status = "Review the scene edits before applying them.".into();
         }
+        self.persist_chat_history();
         true
     }
 
@@ -68,6 +172,7 @@ impl EditorState {
         }
         self.agent_ui.approval = None;
         self.run_agent(app, renderer, 12);
+        self.persist_chat_history();
     }
 
     pub(crate) fn cancel_agent(&mut self, reason: &str) {
@@ -76,6 +181,7 @@ impl EditorState {
         self.agent_ui.approval = None;
         self.agent_ui.status = reason.into();
         self.agent.sessions.active_mut().push_turn(me_agent::TurnRole::System, reason, Vec::new(), None);
+        self.persist_chat_history();
     }
 
     fn run_agent(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>, steps: usize) {
@@ -108,13 +214,18 @@ impl EditorState {
         let mut host = AgentHost { app, renderer };
         let outcome = self.agent.step_once(&self.agent_kernel, &mut host);
         self.update_agent_result(app, before);
+        self.persist_chat_history();
         outcome
     }
 
     pub(crate) fn open_agent_session(&mut self, id: Option<&str>) {
         if self.agent_busy() { return; }
         let old = self.agent.sessions.active_id.clone();
-        if id == Some(old.as_str()) { self.show_sessions_drawer = false; return; }
+        if id == Some(old.as_str()) {
+            self.show_sessions_drawer = false;
+            self.agent_ui.pending_erase = None;
+            return;
+        }
         if id.is_none() && self.agent.sessions.sessions.len() >= me_agent::session::MAX_STORED_SESSIONS {
             self.agent_ui.status = "The 40-session limit is reached. Select an existing session.".into();
             return;
@@ -129,7 +240,9 @@ impl EditorState {
         self.agent_ui.history_page = 0;
         self.agent_ui.attachment_page = 0;
         self.agent_ui.status.clear();
+        self.agent_ui.pending_erase = None;
         self.show_sessions_drawer = false;
+        self.persist_chat_history();
     }
 }
 

@@ -375,6 +375,15 @@ mod tests {
     use me_scene::ScenePlugin;
 
     #[test]
+    fn file_chip_does_not_request_file_context_for_the_local_planner() {
+        let mut app = App::new();
+        let mut host = AgentHost { app: &mut app, renderer: None };
+        let files = [ContextAttachment::File { path: "mock-project/private/fixture.rs".into() }];
+        let agent = AgentOrchestrator::new();
+        assert!(agent.planner_context(&files, &mut host).is_null());
+    }
+
+    #[test]
     fn result_preview_keeps_whole_characters_at_the_byte_limit() {
         for tail in ["界", "🌋"] {
             let prefix = "a".repeat(511);

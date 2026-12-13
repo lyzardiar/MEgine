@@ -4,6 +4,7 @@
 //! - Dual-mode interactive 3D Mesh / Material Preview orbit state & live `MeshMetadata` snapshot.
 
 mod agent;
+pub(crate) use agent::ChatErase;
 mod console;
 mod game_layout;
 pub(crate) mod layout_file;
