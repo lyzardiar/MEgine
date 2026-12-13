@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E387`、`E388`、`E389` 对应 `10473cdf93..46f36f77df`（含首尾）。Windows Debug 24 项通过，架构检查无错误。证据在本地 `tmp/docs-artifacts/editor-wave2/batch125-*`。
+
 - `E384`、`E385`、`E386` 对应 `d47629a6c7..1db4bbab61`（含首尾）。Windows Debug 首轮 61 项通过。Windows 换行断言修正后旧档 1 项复测通过，另跑 1 项 GPU 隔离测试通过。拖尾对照退出 1，16 项通过，TR-08 缺旧基准，见 `batch124-cross.json`。证据在本地 `tmp/docs-artifacts/editor-wave2/batch124-*`。
 
 - `E381`、`E382`、`E383` 对应 `e63c99f3dc..b7ef1ab9ae`（含首尾）。Windows Debug 首轮 49 项通过。1 项误用播放历史比对编辑历史，更正后重测通过，另核实退出后可重做和撤销。证据在本地 `tmp/docs-artifacts/editor-wave2/batch123-*`。
