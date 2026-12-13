@@ -8,11 +8,13 @@ use crate::{gizmo_drag, viewport_tabs};
 use me_app::App;
 use me_base::{Quat, Vec3, Vec4};
 use me_ecs::WorldTransform;
-use me_render::{AuthoritativeScene, DirectionalLight, ExtractedScene, MeshRenderer, PointLight, RenderPipelineAsset, builtin_mesh_aabb};
+use me_render::{AuthoritativeScene, DirectionalLight, ExtractedScene, ExtractedSpotLight, MeshRenderer, PointLight, RenderPipelineAsset, SpotLight, builtin_mesh_aabb};
 use me_ui::PaintOutput;
 
 mod camera_guides;
 pub(crate) mod gizmo_types;
+#[cfg(test)]
+mod light_guide_tests;
 
 pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConfig {
     let sel = state.selected.filter(|&e| state.scene_pickable(e) && EditorState::is_entity_active(app, e));
@@ -45,6 +47,11 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
         let dir = (wt.to_mat4() * Vec4::new(0.0, 0.0, -1.0, 0.0)).truncate();
         Some((wt.translation(), dir))
     });
+    let spot_light_gizmo = sel.filter(|_| !state.scene_is_2d).and_then(|entity| {
+        let spot = app.world.get::<SpotLight>(entity)?;
+        let world = app.world.get::<WorldTransform>(entity)?;
+        ExtractedSpotLight::from_world_transform(entity, *spot, world)
+    });
     let camera_guides::Guides { frustum: camera_frustum, outline: camera_frame } = camera_guides::build(app, state, sel);
     let (cam_pos, _) = state.scene_camera_pose();
     let gizmo_scale = gizmo_origin
@@ -65,7 +72,7 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
         active_axis: state.hovered_gizmo_axis,
         selection_model,
         selection_aabb,
-        spot_light_gizmo: sel.filter(|_| !state.scene_is_2d).and_then(|entity| AuthoritativeScene::get(&app.world).spot_lights.iter().find(|spot| spot.entity == entity).cloned()),
+        spot_light_gizmo,
         point_light_gizmo,
         dir_light_gizmo,
         camera_frustum,
