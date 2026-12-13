@@ -14,10 +14,7 @@ use me_vfx::{ParticleBlendMode, ParticleRingBuffer2D, ParticleSeed, ParticleShap
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, width: f32) {
     let Some(live) = app.world.get::<ParticleSystem2D>(entity) else { return; };
-    let authored = if state.is_playing {
-        state.tools.play_backup.as_ref().and_then(|backup| backup.particles.iter().find(|(bits, _)| *bits == entity.to_bits()))
-            .map_or(live, |(_, config)| config)
-    } else { live };
+    let authored = super::author_snapshot(state, entity, live);
     let invalid = authored.validate().err().map(Issue::from);
     let repairing = state.particle_inspector.repair.is_some();
     let writable = crate::particle_2d_ops::writable(state, entity);
@@ -308,6 +305,24 @@ fn appearance(form: &mut Form, value: &ParticleSystem2D) {
             form.note(id, &issue.description(), pk::ERR, true);
         }
     }
+}
+
+pub(super) fn ping_sprite(state: &mut EditorState, app: &App) {
+    let Some(reference) = super::inspected_sprite(state, app) else { return; };
+    let Some(source) = crate::canvas_preview::resolve_sprite_source(state, reference.guid, &reference.path) else { return; };
+    let Some(parent) = source.parent() else { return; };
+    let key = state.project_sprite_sources.get(&source)
+        .map(|sprite| me_asset::SpriteKey { guid: sprite.guid, slice_id: reference.slice_id })
+        .filter(|key| key.slice_id != 0 && state.project_slice_is_current(&source, *key));
+    state.project_search.clear();
+    state.open_folder(parent.to_owned());
+    state.selected_asset = Some(source);
+    state.project_sprite_slice = key.map_or(0, |key| {
+        state.expanded_project_sprites.insert(key.guid);
+        key.slice_id
+    });
+    state.focus_panel = crate::state::FocusPanel::Project;
+    state.script_ui.project_reveal.set(true);
 }
 
 fn rendering(form: &mut Form, value: &ParticleSystem2D) {

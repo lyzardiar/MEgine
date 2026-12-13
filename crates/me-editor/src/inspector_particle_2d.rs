@@ -296,8 +296,18 @@ pub(crate) fn sprite_ref(value: &ParticleSystem2D) -> SpriteReference {
     SpriteReference { guid: value.sprite_guid, path: value.sprite_path.clone(), slice_id: value.sprite_slice_id }
 }
 
+fn author_snapshot<'a>(state: &'a EditorState, entity: Entity, live: &'a ParticleSystem2D) -> &'a ParticleSystem2D {
+    state.tools.play_backup.as_ref().filter(|_| state.is_playing)
+        .and_then(|backup| backup.particles.iter().find(|(bits, _)| *bits == entity.to_bits()))
+        .map_or(live, |(_, config)| config)
+}
+
 pub(crate) fn inspected_sprite(state: &EditorState, app: &App) -> Option<SpriteReference> {
-    settings(state, app).map(sprite_ref).filter(|reference| !reference.is_empty())
+    let value = if state.is_playing {
+        author_snapshot(state, state.inspected_entity()?, authored(state, app)?)
+    } else { settings(state, app)? };
+    let reference = sprite_ref(value);
+    (!reference.is_empty()).then_some(reference)
 }
 
 fn choices(id: &str) -> Option<&'static [&'static str]> {
@@ -409,14 +419,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool
         return true;
     }
     if command == "Ping" {
-        if let Some(reference) = inspected_sprite(state, app)
-            && let Some(source) = crate::canvas_preview::resolve_sprite_source(state, reference.guid, &reference.path)
-            && let Some(parent) = source.parent() {
-            state.open_folder(parent.to_owned());
-            state.selected_asset = Some(source);
-            state.project_sprite_slice = reference.slice_id;
-            state.focus_panel = FocusPanel::Project;
-        }
+        ui::ping_sprite(state, app);
         return true;
     }
     if name.starts_with(flipbook_actions::PREFIX) { flipbook_actions::command(state, app, name); return true; }

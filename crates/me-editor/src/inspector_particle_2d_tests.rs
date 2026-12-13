@@ -939,3 +939,6 @@ mod flipbook_menu;
 
 #[path = "inspector_particle_2d_tests/lifecycle.rs"]
 mod lifecycle;
+
+#[path = "inspector_particle_2d_tests/author_controls.rs"]
+mod author_controls;
