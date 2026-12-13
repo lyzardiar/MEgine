@@ -13,6 +13,7 @@ use me_asset::{SpriteImportSettings, SpriteMode, SpriteSlice};
 use me_ui::{FlexDir, FontKind, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 
 mod drag;
+pub(crate) mod removal;
 mod validation;
 pub(crate) use drag::{SliceDrag, begin_drag, finish_drag};
 
@@ -422,27 +423,10 @@ pub(crate) fn apply(state: &mut EditorState, app: &mut App) -> bool {
 }
 
 pub(crate) fn apply_checked(state: &mut EditorState, app: &mut App, path: &std::path::Path) -> bool {
+    let relative = state.rel_path(path);
     let Some(draft) = state.sprite_import.as_mut().filter(|draft| draft.path() == path && draft.can_apply()) else { return false };
-    let removed = removed_references(draft, app);
-    if !removed.is_empty() && !draft.confirm_removed {
-        draft.confirm_removed = true;
-        draft.error = Some(format!("Apply again to remove slices used by: {}", removed.join(", ")));
-        return false;
-    }
+    if !removal::confirmed(draft, app, &relative) { return false; }
     apply_draft(state, path)
-}
-
-fn removed_references(draft: &SpriteImportDraft, app: &mut App) -> Vec<String> {
-    let Some(meta) = crate::canvas_preview::asset_meta(draft.path()) else { return Vec::new() };
-    let ids: Vec<_> = meta.sprite.slices.iter().filter(|old| !draft.settings.slices.iter().any(|slice| slice.id == old.id)).map(|slice| slice.id).collect();
-    if ids.is_empty() { return Vec::new(); }
-    let mut result = Vec::new();
-    for (name, sprite, image) in app.world.query::<(&me_scene::SceneName, Option<&me_render::SpriteRenderer>, Option<&me_scene::UiImage>)>().iter(&app.world) {
-        let sprite = sprite.filter(|sprite| sprite.sprite_guid == Some(meta.guid)).map(|sprite| sprite.sprite_slice_id);
-        let image = image.filter(|image| image.sprite_guid == Some(meta.guid)).map(|image| image.sprite_slice_id);
-        for id in [sprite, image].into_iter().flatten().filter(|id| ids.contains(id)) { result.push(format!("{} (#{id})", name.0)); }
-    }
-    result
 }
 
 fn apply_grid(draft: &mut SpriteImportDraft) {

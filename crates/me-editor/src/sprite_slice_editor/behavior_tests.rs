@@ -83,6 +83,19 @@ fn deleting_scene_used_slice_requires_confirmation_before_publishing_sidecar() {
     assert!(warning.contains("Player portrait (#7)"), "unexpected warning: {warning}");
     assert_eq!(fs::read(AssetMeta::sidecar_path(&path)).unwrap(), before);
     assert_eq!(app.world.get::<me_render::SpriteRenderer>(entity).unwrap().sprite_slice_id, 7);
+    // New dependencies need a fresh confirmation, even for unnamed legacy
+    // controls. A different GUID at the same path must not claim this sheet.
+    app.world.spawn(me_scene::UiImage {
+        sprite_path: "assets\\Sheet.png".into(), sprite_slice_id: 7, ..Default::default()
+    });
+    app.world.spawn((me_scene::SceneName("Different sheet".into()), me_scene::UiImage {
+        sprite_guid: Some(me_base::AssetGuid::from_hash(b"different")), sprite_path: "assets/Sheet.png".into(),
+        sprite_slice_id: 7, ..Default::default()
+    }));
+    assert!(!apply_checked(&mut state, &mut app, &path));
+    let warning = state.sprite_import.as_ref().unwrap().error.as_deref().unwrap();
+    assert!(warning.contains("UI Image (#7)") && !warning.contains("Different sheet"), "{warning}");
+    assert_eq!(fs::read(AssetMeta::sidecar_path(&path)).unwrap(), before);
     assert!(apply_checked(&mut state, &mut app, &path));
     let saved = AssetMeta::read(&path, "assets/Sheet.png", ImporterKind::Sprite).unwrap();
     assert_eq!(saved.sprite.slices.iter().map(|slice| slice.id).collect::<Vec<_>>(), [8]);

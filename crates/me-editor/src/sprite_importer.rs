@@ -40,7 +40,7 @@ pub(crate) struct SpriteImportDraft {
     pub(crate) preview: PreviewCamera,
     pub(crate) create_rect: bool,
     pub(crate) error: Option<String>,
-    pub(crate) confirm_removed: bool,
+    pub(crate) confirm_removed: Vec<crate::sprite_slice_editor::removal::SliceUse>,
     pub(crate) undo: Vec<(ImporterKind, SpriteImportSettings)>,
     pub(crate) redo: Vec<(ImporterKind, SpriteImportSettings)>,
     applied: SpriteImportSettings,
@@ -72,7 +72,7 @@ impl SpriteImportDraft {
         let selected_slice = settings.slices.first().map_or(0, |slice| slice.id);
         Self {
             path: path.to_owned(), importer, applied: settings.clone(), applied_importer: importer, settings, selected_slice, source_size, grid: None, show_border: true,
-            preview: PreviewCamera::default(), create_rect: false, error: None, confirm_removed: false, undo: Vec::new(), redo: Vec::new(),
+            preview: PreviewCamera::default(), create_rect: false, error: None, confirm_removed: Vec::new(), undo: Vec::new(), redo: Vec::new(),
             original, invalid_fields: BTreeMap::new(), save_error: None, disk_error: None, disk_stamps,
         }
     }
@@ -87,6 +87,7 @@ impl SpriteImportDraft {
 
     pub(crate) fn dirty(&self) -> bool { self.has_field_errors() || !same_settings(&self.settings, &self.applied) || self.importer != self.applied_importer }
 
+    pub(crate) fn original_meta(&self) -> Option<&AssetMeta> { self.original.as_ref().ok()?.meta.as_ref() }
     pub(crate) fn can_apply(&self) -> bool { self.original.is_ok() && !self.has_field_errors() && self.validation_error().is_none() }
 
     fn has_field_errors(&self) -> bool { self.invalid_fields.keys().any(|(_, field)| !field.starts_with("SliceCell")) }
@@ -112,7 +113,7 @@ impl SpriteImportDraft {
         if let Some(reason) = reason {
             let reason = if key.0 == 0 { reason } else { format!("Slice #{} · {reason}", key.0) };
             self.invalid_fields.insert(key, InputError { raw: raw.into(), reason });
-            self.confirm_removed = false;
+            self.confirm_removed.clear();
         } else { self.invalid_fields.remove(&key); }
     }
 
@@ -132,7 +133,7 @@ impl SpriteImportDraft {
             ));
             self.clear_removed_fields();
             if !self.settings.slices.iter().any(|slice| slice.id == self.selected_slice) { self.selected_slice = self.settings.slices.first().map_or(0, |slice| slice.id); }
-            self.confirm_removed = false;
+            self.confirm_removed.clear();
             self.error = None;
         }
     }
@@ -148,7 +149,7 @@ impl SpriteImportDraft {
         self.undo.push((self.importer, self.settings.clone()));
         self.redo.clear();
         self.error = None;
-        self.confirm_removed = false;
+        self.confirm_removed.clear();
     }
 }
 
