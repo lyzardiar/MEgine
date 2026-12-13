@@ -4,10 +4,13 @@ use crate::{
     controls_ctx::{hover_name, route_wheel_scroll},
     kit::ROW_H,
     project_panel::{ZOOM_MIN, build_project_body, tests::stage},
-    state::{AssetFavorite, DiskAssetEntry},
-    workspace::find_rect,
+    state::{AssetFavorite, DiskAssetEntry, EditorLayout, FocusPanel},
+    theme_ext::pk,
+    workspace::{find_rect, layout_published_workspace},
 };
+use me_app::App;
 use me_ui::UiTree;
+use std::fs;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta};
 
 fn panel(state: &EditorState, width: f32, height: f32) -> UiTree {
@@ -30,6 +33,111 @@ fn entry(path: PathBuf, is_dir: bool) -> DiskAssetEntry {
 fn point(tree: &UiTree, name: &str) -> [f32; 2] {
     let rect = find_rect(tree, name).unwrap();
     [rect.x + 60.0, rect.y + ROW_H * 0.5]
+}
+
+fn folder_row(state: &EditorState, folder: &Path) -> String {
+    let index = state.asset_index.iter().position(|entry| entry.path == folder).unwrap();
+    format!("ProjDir_{index}")
+}
+
+fn assert_visible_folder(tree: &UiTree, state: &EditorState, folder: &Path, fill: [f32; 4]) {
+    let name = folder_row(state, folder);
+    let row = tree.iter().map(|(_, node)| node).find(|node| node.name == name).unwrap();
+    let pane = find_rect(tree, "ProjectFolders").unwrap();
+    let rect = row.computed_rect;
+    assert!(rect.y >= pane.y && rect.y + rect.height <= pane.y + pane.height + 0.01);
+    let [x, y] = point(tree, &name);
+    assert_eq!(hover_name(tree, x, y), name);
+    assert_eq!(row.style.fill_color, fill);
+}
+
+fn click_workspace_control(id: &str, tree: &UiTree, state: &mut EditorState, app: &mut App) {
+    let rect = find_rect(tree, id).unwrap();
+    let [x, y] = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
+    assert_eq!(hover_name(tree, x, y), id);
+    let mut input = EditorInputController::default();
+    input.handle_cursor_moved(x, y, Some(tree), state, app);
+    for event in [ElementState::Pressed, ElementState::Released] {
+        input.handle_mouse_button(MouseButton::Left, event, tree, state, app, None);
+    }
+}
+
+#[test]
+fn project_workspace_keeps_open_folder_in_view_until_the_user_scrolls() {
+    const WIDTH: f32 = 1600.0;
+    const TALL: f32 = 900.0;
+    const SHORT: f32 = 480.0;
+
+    let stage = stage();
+    let root = stage.path().join("assets");
+    for i in 0..80 {
+        fs::create_dir(root.join(format!("Folder_{i:02}"))).unwrap();
+    }
+    let parent = root.join("Folder_60");
+    let folder = parent.join("Textures");
+    fs::create_dir(&folder).unwrap();
+    let file = folder.join("Example.txt");
+    fs::write(&file, b"Project asset").unwrap();
+    let mut state = EditorState::for_project(stage.path().to_owned(), root.clone());
+    state.apply_layout(EditorLayout::Default);
+    state.project_zoom = ZOOM_MIN;
+    state.focus_panel = FocusPanel::Project;
+    let mut app = crate::build_editor_shell_app(true);
+
+    let two_columns = layout_published_workspace(&mut app, &state, WIDTH, TALL);
+    click_workspace_control("ProjColumnsToggle", &two_columns, &mut state, &mut app);
+    state.navigate_to_subdir("Folder_60/Textures");
+    let one_column = layout_published_workspace(&mut app, &state, WIDTH, TALL);
+    assert!(find_rect(&one_column, "ProjectFolders").is_none());
+    assert!(find_rect(&one_column, "ProjItem_0").is_some());
+    click_workspace_control("ProjColumnsToggle", &one_column, &mut state, &mut app);
+    let tall = layout_published_workspace(&mut app, &state, WIDTH, TALL);
+    assert_visible_folder(&tall, &state, &folder, pk::SEL);
+    let initial_scroll = state.project_folders.scroll.get();
+    assert!(initial_scroll > 0.0);
+
+    let short = layout_published_workspace(&mut app, &state, WIDTH, SHORT);
+    assert_visible_folder(&short, &state, &folder, pk::SEL);
+    let short_scroll = state.project_folders.scroll.get();
+    assert!(short_scroll > initial_scroll);
+    for i in 0..12 {
+        fs::create_dir(root.join(format!("Before_{i:02}"))).unwrap();
+    }
+    state.refresh_assets();
+    let reordered = layout_published_workspace(&mut app, &state, WIDTH, SHORT);
+    assert_visible_folder(&reordered, &state, &folder, pk::SEL);
+    assert!(state.project_folders.scroll.get() > short_scroll);
+
+    crate::project_panel::hit::locate_reference(&mut state, &mut app, file.clone());
+    let located = layout_published_workspace(&mut app, &state, WIDTH, SHORT);
+    assert_eq!(state.selected_asset.as_ref(), Some(&file));
+    assert!(find_rect(&located, "ProjItem_0").is_some());
+    assert_visible_folder(&located, &state, &folder, pk::SEL_UNFOCUSED);
+    click_workspace_control("ProjectPathUp", &located, &mut state, &mut app);
+    let up = layout_published_workspace(&mut app, &state, WIDTH, SHORT);
+    assert_eq!(state.current_dir, parent);
+    assert_visible_folder(&up, &state, &parent, pk::SEL);
+
+    let pane = find_rect(&up, "ProjectFolders").unwrap();
+    route_wheel_scroll(
+        [pane.x + 60.0, pane.y + ROW_H * 0.5],
+        MouseScrollDelta::LineDelta(0.0, 999.0),
+        Some(&up),
+        &mut state,
+        &mut app,
+    );
+    fs::create_dir(root.join("Before_12")).unwrap();
+    state.refresh_assets();
+    for height in [SHORT, TALL, SHORT] {
+        let manual = layout_published_workspace(&mut app, &state, WIDTH, height);
+        assert_eq!(state.project_folders.scroll.get(), 0.0);
+        assert!(find_rect(&manual, &folder_row(&state, &parent)).is_none());
+        assert!(find_rect(&manual, "ProjFavHeader").is_some());
+    }
+    let manual = layout_published_workspace(&mut app, &state, WIDTH, SHORT);
+    click_workspace_control("ProjectPathBack", &manual, &mut state, &mut app);
+    let back = layout_published_workspace(&mut app, &state, WIDTH, SHORT);
+    assert_visible_folder(&back, &state, &folder, pk::SEL);
 }
 
 #[test]

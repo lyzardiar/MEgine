@@ -152,6 +152,8 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, width: f32, h: f32)
 
     let first_folder = start.saturating_sub(header_rows).min(flat.len());
     let last_folder = end.saturating_sub(header_rows).min(flat.len());
+    let folder_focused = focused_panel && state.selected_asset.is_none();
+    let browsing_folders = state.project_favorite.is_none();
     // Each level takes 16px. Reserve room for the arrow, icon, padding and folder name.
     let max_depth = ((width - 96.0).max(0.0) / 16.0) as usize;
     for &(idx, depth) in &flat[first_folder..last_folder] {
@@ -170,8 +172,8 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, width: f32, h: f32)
                     label_color: pk::HI,
                     suffix: None,
                     badge: None,
-                    selected: state.project_favorite.is_none() && state.current_dir == state.assets_root && state.selected_asset.is_none(),
-                    focused_panel,
+                    selected: browsing_folders && state.current_dir == state.assets_root,
+                    focused_panel: folder_focused,
                 },
             ),
             Some(i) => {
@@ -179,7 +181,7 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, width: f32, h: f32)
                 let expanded = state.expanded_dirs.contains(&e.path);
                 let has_children = folders::has_children(state, &e.path);
                 let (glyph, color) = asset_icon(e, expanded);
-                let is_selected = state.project_favorite.is_none() && state.current_dir == e.path && state.selected_asset.is_none();
+                let is_selected = browsing_folders && state.current_dir == e.path;
                 kit::tree_row(
                     tree,
                     state,
@@ -195,7 +197,7 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, width: f32, h: f32)
                         suffix: None,
                         badge: None,
                         selected: is_selected,
-                        focused_panel,
+                        focused_panel: folder_focused,
                     },
                 )
             }

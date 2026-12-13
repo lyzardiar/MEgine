@@ -74,6 +74,7 @@ enum Reveal {
     Idle,
     Requested,
     WaitForIndex(u64),
+    Located { row: usize, header: usize, visible: usize },
 }
 
 #[derive(Default)]
@@ -102,8 +103,8 @@ impl Cache {
         self.reveal.set(Reveal::Idle);
     }
 
-    // The tree can be hidden, or its index still loading, when the folder is opened.
-    // Position once, using the current dock height. Never track the selection while scrolling.
+    // The tree can be hidden or still indexing when navigation requests a reveal.
+    // Keep the located row visible across layout changes until the user takes over.
     pub(super) fn apply_reveal(
         &self,
         state: &EditorState,
@@ -111,30 +112,47 @@ impl Cache {
         header: usize,
         visible: usize,
     ) {
-        match self.reveal.get() {
-            Reveal::Idle => return,
-            Reveal::WaitForIndex(old) if old == state.asset_index_revision => return,
-            _ => self.cancel_reveal(),
-        }
         if state.project_favorite.is_some() {
+            self.cancel_reveal();
             return;
         }
+        let first = (self.scroll.get() / super::ROW_H).floor() as usize;
+        let row = match self.reveal.get() {
+            Reveal::Idle => return,
+            Reveal::WaitForIndex(old) if old == state.asset_index_revision => return,
+            Reveal::Located { header: old_header, visible: old_visible, .. }
+                if old_header == header && old_visible == visible => return,
+            Reveal::Located { row, .. } => row,
+            _ => {
+                let Some(row) = Self::find_current(state, rows, header, first, visible) else {
+                    self.reveal.set(Reveal::WaitForIndex(state.asset_index_revision));
+                    return;
+                };
+                row
+            }
+        };
+        self.reveal.set(Reveal::Located { row, header, visible });
+        let position = header + row;
+        if !(first..first + visible).contains(&position) {
+            self.scroll.set(position.saturating_sub(visible / 2) as f32 * super::ROW_H);
+        }
+    }
+
+    fn find_current(
+        state: &EditorState,
+        rows: &[Row],
+        header: usize,
+        first: usize,
+        visible: usize,
+    ) -> Option<usize> {
         let current = |&(index, _): &Row| match index {
             None => state.current_dir == state.assets_root,
             Some(i) => state.current_dir == state.asset_index[i].path,
         };
-        let first = (self.scroll.get() / super::ROW_H).floor() as usize;
         let end = (first + visible).saturating_sub(header).min(rows.len());
         let start = first.saturating_sub(header).min(end);
-        if rows[start..end].iter().any(current) {
-            return;
-        }
-        if let Some(row) = rows.iter().position(current) {
-            let first = (header + row).saturating_sub(visible / 2);
-            self.scroll.set(first as f32 * super::ROW_H);
-        } else {
-            self.reveal.set(Reveal::WaitForIndex(state.asset_index_revision));
-        }
+        rows[start..end].iter().position(current).map(|row| start + row)
+            .or_else(|| rows.iter().position(current))
     }
 
     pub(super) fn rows<'a>(&'a self, state: &EditorState) -> Ref<'a, [Row]> {
@@ -144,6 +162,9 @@ impl Cache {
                 || !Rc::ptr_eq(&layout.expanded, &state.expanded_dirs.revision)
         }) {
             *self.layout.borrow_mut() = Some(Layout::build(state));
+            if matches!(self.reveal.get(), Reveal::Located { .. }) {
+                self.reveal_current();
+            }
             #[cfg(test)]
             self.rebuilds.set(self.rebuilds.get() + 1);
         }
