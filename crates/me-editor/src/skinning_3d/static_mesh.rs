@@ -47,16 +47,27 @@ pub(crate) fn entries(state: &EditorState, app: &App, height: f32) -> Vec<MenuEn
     };
     let mesh = app.world.get::<MeshRenderer>(entity).unwrap();
     let binding = app.world.get::<StaticMesh3D>(entity);
-    let start = state.skin_ui.mesh_page;
-    let visible = ((height - 60.0) / 25.0).floor().clamp(4.0, 16.0) as usize - 2;
-    let mut rows: Vec<_> = PRIMITIVES.iter().enumerate().map(|(id, label)| {
+    let visible = (((height - 60.0) / 25.0) as usize).clamp(4, 16) - 2;
+    let mut start = state.skin_ui.mesh_page / visible * visible;
+    let mut models = model_paths(state).enumerate().peekable();
+    if start >= PRIMITIVES.len() {
+        let skipped = models.by_ref().take(start - PRIMITIVES.len()).count();
+        if models.peek().is_none() {
+            // Project may have refreshed while the picker was open. Only rewind on a stale page.
+            let last = PRIMITIVES.len() - 1 + skipped;
+            start = last / visible * visible;
+            models = model_paths(state).enumerate().peekable();
+            models.by_ref().take(start.saturating_sub(PRIMITIVES.len())).count();
+        }
+    }
+    let mut rows: Vec<_> = PRIMITIVES.iter().enumerate().skip(start).map(|(id, label)| {
         item_ex(format!("MatMesh_{id}"), Some(ic::HEXAGON), *label, "", true, binding.is_none() && mesh.mesh_id == id as u32)
-    }).chain(model_paths(state).enumerate().skip(start.saturating_sub(PRIMITIVES.len())).map(|(index, path)| {
+    }).chain(models.map(|(index, path)| {
         let label = state.rel_path(path);
         let selected = binding.is_some_and(|binding| binding.model_path == label);
         let command = format!("ProjectMesh_{}_{}_{index}", entity.to_bits(), state.asset_index_revision);
         item_ex(command, Some(ic::HEXAGON), label, "glTF", true, selected)
-    })).skip(start.min(PRIMITIVES.len())).take(visible + 1).collect();
+    })).take(visible + 1).collect();
     if rows.len() > visible {
         rows.truncate(visible);
         rows.push(item(format!("MeshPage_{}", start + visible), None, "Next page", ""));
@@ -102,7 +113,16 @@ pub(crate) fn assign(state: &mut EditorState, app: &mut App, mut renderer: Optio
 
 pub(super) fn command(state: &mut EditorState, app: &mut App, name: &str, renderer: Option<&mut SceneRenderer>) -> bool {
     if let Some(start) = name.strip_prefix("MeshPage_").and_then(|s| s.parse::<usize>().ok()) {
-        state.skin_ui.mesh_page = start.min(PRIMITIVES.len() + state.asset_index.len());
+        if !crate::inspector_actions::mesh_renderer::accept_menu(state, OpenMenu::MeshPick) { return true; }
+        let owner = match target(state, app) {
+            Ok(owner) => owner,
+            Err(reason) => { state.log("WARN", reason); return true; }
+        };
+        // A page click closes the menu before dispatch. Keep the same owner for the new page.
+        state.skin_ui.mesh_menu_owner = Some((OpenMenu::MeshPick, owner));
+        let last_primitive = PRIMITIVES.len() - 1;
+        state.skin_ui.mesh_page = start.min(last_primitive)
+            + model_paths(state).take(start.saturating_sub(last_primitive)).count();
         state.open_menu = OpenMenu::MeshPick;
     } else if let Some(id) = name.strip_prefix("MatMesh_") {
         if !crate::inspector_actions::mesh_renderer::accept_menu(state, OpenMenu::MeshPick) { return true; }

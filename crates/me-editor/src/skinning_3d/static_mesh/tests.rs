@@ -66,6 +66,78 @@ impl Drop for Project {
 }
 
 #[test]
+fn mesh_pages_visit_every_row_and_recover_after_resize_index_shrink_and_oversized_commands() {
+    let project = Project::new();
+    let (mut app, mut state, entity) = project.editor(&[]);
+    for name in ["a.glb", "texture.png", "b.gltf", "folder.glb", "c.glb"] {
+        state.asset_index.push(DiskAssetEntry {
+            name: name.into(), path: project.0.join("assets").join(name), is_dir: name == "folder.glb",
+            ext: name.rsplit('.').next().unwrap().into(),
+        });
+    }
+    let mut all: Vec<_> = (0..PRIMITIVES.len()).map(|i| format!("MatMesh_{i}")).collect();
+    all.extend((0..3).map(|i| format!("ProjectMesh_{}_{}_{i}", entity.to_bits(), state.asset_index_revision)));
+    let check = |state: &EditorState, app: &App, height, expected: &[String], prev: Option<usize>, next: Option<usize>| {
+        let rows: Vec<_> = entries(state, app, height).into_iter().map(|row| match row {
+            MenuEntry::Item { id, enabled: true, .. } => id,
+            _ => panic!("expected a clickable mesh picker row"),
+        }).collect();
+        let mut wanted: Vec<_> = prev.map(|i| format!("MeshPage_{i}")).into_iter().collect();
+        wanted.extend_from_slice(expected);
+        wanted.extend(next.map(|i| format!("MeshPage_{i}")));
+        assert_eq!(rows, wanted);
+        rows
+    };
+    let page = |state: &mut EditorState, app: &mut App, id: &str| {
+        assert!(command(state, app, id, None));
+        assert_eq!(state.open_menu, OpenMenu::MeshPick);
+    };
+    // Three choices per page, including the first page that starts exactly at the model boundary.
+    let first = check(&state, &app, 185.0, &all[..3], None, Some(3));
+    page(&mut state, &mut app, first.last().unwrap());
+    let middle = check(&state, &app, 185.0, &all[3..6], Some(0), Some(6));
+    page(&mut state, &mut app, middle.last().unwrap());
+    let last = check(&state, &app, 185.0, &all[6..], Some(3), None);
+    page(&mut state, &mut app, &last[0]);
+    let middle = check(&state, &app, 185.0, &all[3..6], Some(0), Some(6));
+    page(&mut state, &mut app, &middle[0]);
+    check(&state, &app, 185.0, &all[..3], None, Some(3));
+
+    page(&mut state, &mut app, &format!("MeshPage_{}", usize::MAX));
+    assert_eq!(state.skin_ui.mesh_page, all.len() - 1);
+    check(&state, &app, 185.0, &all[6..], Some(3), None);
+    check(&state, &app, 720.0, &all, None, None);
+    check(&state, &app, 100.0, &all[8..], Some(6), None);
+
+    state.asset_index.retain(|entry| entry.is_dir || entry.name == "texture.png");
+    state.asset_index_revision += 1;
+    let repaired = check(&state, &app, 185.0, &all[3..6], Some(0), None);
+    page(&mut state, &mut app, &repaired[0]);
+    check(&state, &app, 185.0, &all[..3], None, Some(3));
+}
+
+#[test]
+fn mesh_page_commands_stay_with_the_picker_owner_and_recheck_editability() {
+    let project = Project::new();
+    let (mut app, mut state, owner) = project.editor(&[]);
+    let other = app.world.spawn((LocalTransform::IDENTITY, MeshRenderer::default())).id();
+    state.skin_ui.mesh_menu_owner = Some((OpenMenu::MeshPick, owner));
+    assert!(command(&mut state, &mut app, "MeshPage_2", None));
+    assert_eq!(state.skin_ui.mesh_menu_owner, Some((OpenMenu::MeshPick, owner)));
+    state.close_menus();
+    state.select_entity(Some(other), &app);
+    assert!(command(&mut state, &mut app, "MeshPage_4", None));
+    assert_eq!(state.open_menu, OpenMenu::None);
+    assert_eq!(state.skin_ui.mesh_page, 2);
+
+    state.skin_ui.mesh_menu_owner = Some((OpenMenu::MeshPick, other));
+    state.locked_entities.insert(other.to_bits());
+    assert!(command(&mut state, &mut app, "MeshPage_0", None));
+    assert_eq!(state.open_menu, OpenMenu::None);
+    assert_eq!(state.skin_ui.mesh_page, 2);
+}
+
+#[test]
 fn mesh_picker_rechecks_warm_files_preserving_guid_override_and_history() {
     let project = Project::new();
     let (first, first_meta) = project.add("Original");
