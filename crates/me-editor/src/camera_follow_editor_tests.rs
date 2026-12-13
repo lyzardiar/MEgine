@@ -456,3 +456,7 @@ fn camera_follow_polygon_add_apply_validation_cancel_and_undo_use_a_staged_draft
 #[cfg(test)]
 #[path = "camera_follow_editor_tests/command_menu.rs"]
 mod command_menu;
+
+#[cfg(test)]
+#[path = "camera_follow_editor_tests/interaction_bounds.rs"]
+mod interaction_bounds;
