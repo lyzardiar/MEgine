@@ -221,7 +221,9 @@ impl Form<'_> {
 
     fn drag_drop_diagnostics(&mut self, editable: bool, kind: Kind, shared: bool) {
         let world = &self.app.world;
-        if shared {
+        if shared && !EditorState::is_entity_active(self.app, self.e) {
+            self.caption("DragDropRaycastInactive", actions::FIX_INACTIVE, AMBER);
+        } else if shared {
             let (hit, graphic) = actions::raycast(world, self.e);
             if !hit {
                 self.caption("DragDropRaycastWarn", "No raycast target in this UI subtree", AMBER);

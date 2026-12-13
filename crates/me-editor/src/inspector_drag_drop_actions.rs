@@ -27,6 +27,7 @@ pub(crate) const CLEAR_CHANNELS: &str = "Btn_DropClearChannels";
 pub(crate) const CHANNEL: &str = "CanvasEdit_DropChannel_";
 pub(crate) const REMOVE_CHANNEL: &str = "Btn_DropRemoveChannel_";
 pub(crate) const FIX: &str = "Btn_DragDropFixRaycast";
+pub(crate) const FIX_INACTIVE: &str = "Activate this GameObject and its parents to receive raycasts";
 pub(crate) const FIX_LOCKED: &str = "Unlock the graphic GameObject to enable its Raycast Target";
 pub(crate) const LOCATE_GROUP: &str = "Btn_DragDropSelectCanvasGroup";
 
@@ -240,6 +241,10 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, e: Enti
             }),
             CLEAR_CHANNELS => edit_zone(state, app, e, |v| v.accepted_channels.clear()),
             FIX => {
+                if !EditorState::is_entity_active(app, e) {
+                    state.status_message = FIX_INACTIVE.into();
+                    return true;
+                }
                 let (hit, graphic) = raycast(&app.world, e);
                 if !hit {
                     if let Some(target) = graphic {

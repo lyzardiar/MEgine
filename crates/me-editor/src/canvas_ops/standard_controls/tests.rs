@@ -67,6 +67,8 @@ fn assert_slider(world: &World, root: Entity) {
     assert_eq!(Slot::SliderTargetGraphic.resolve(world, root), Ok(handle));
 }
 
+mod drag_drop_routes;
+
 #[test]
 fn standard_control_creation_game_object_slider_roundtrip() {
     let mut editor = Editor::new();
