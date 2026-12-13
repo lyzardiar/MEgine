@@ -4,6 +4,7 @@ use me_scene::{SceneName, TransactionLog};
 use std::{fs, path::Path, time::{SystemTime, UNIX_EPOCH}};
 use winit::event::{ElementState, MouseButton};
 
+mod animation_drafts;
 mod drafts;
 mod file_menu;
 

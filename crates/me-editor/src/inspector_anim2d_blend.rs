@@ -30,6 +30,9 @@ pub(crate) struct Sidebar {
 }
 
 impl Sidebar {
+    pub(crate) fn has_unapplied_tree(&self) -> bool {
+        self.draft.is_some() || self.directional.draft.is_some()
+    }
     pub(crate) fn focus(&self) -> Option<&str> { self.focus.as_deref() }
     pub(crate) fn issue(&self) -> Option<&(String, String)> { self.error.as_ref() }
     pub(crate) fn has_tab_stops(&self) -> bool { !self.controls.borrow().is_empty() }

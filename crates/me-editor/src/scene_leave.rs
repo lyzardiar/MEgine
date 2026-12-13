@@ -13,6 +13,9 @@ use me_ui::{FontKind, UiNodeId, UiTree};
 use std::path::PathBuf;
 use winit::keyboard::{KeyCode, ModifiersState};
 
+mod animation;
+use animation::Document;
+
 #[cfg(test)]
 mod tests;
 
@@ -36,8 +39,8 @@ pub(crate) struct Pending {
     choices: LeaveChoices,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Prompt { Inspector(&'static str), Audio, InputActions, Scene }
+#[derive(PartialEq, Eq)]
+enum Prompt { Inspector(&'static str), Audio, InputActions, Animation(Document, String), Scene }
 
 #[derive(Default)]
 struct LeaveChoices {
@@ -45,6 +48,7 @@ struct LeaveChoices {
     audio_discard: bool,
     input_actions_discard: bool,
     mixer_resolved: bool,
+    discarded_animations: std::collections::BTreeSet<Document>,
 }
 
 pub(crate) fn blocking(state: &EditorState) -> bool {
@@ -72,6 +76,7 @@ fn popup_draft(state: &EditorState, app: &App) -> Option<&'static str> {
 
 fn inspector_draft(state: &EditorState, app: &App) -> Option<&'static str> {
     let mut changes = [
+        state.animator2d.blend.has_unapplied_tree().then_some("Animator Blend Tree"),
         state.camera_follow.polygon.as_ref().is_some_and(|draft| draft.changed(state)).then_some("Camera Follow 2D polygon bounds"),
         crate::inspector_particle_2d::curve_changed(state).then_some("Particle System 2D curve or gradient"),
         crate::inspector_particle_3d::curve_changed(state).then_some("Particle System 3D curve or gradient"),
@@ -162,7 +167,12 @@ fn request_with_choices(action: Action, choices: LeaveChoices, state: &mut Edito
     let audio = !choices.audio_discard && state.audio.draft.as_ref().is_some_and(|draft| draft.dirty());
     let input_actions = leaving_workspace && !choices.input_actions_discard && state.input_actions.panel.borrow().is_dirty();
     let previous = state.active_modal;
-    if inspector.is_none() && !audio && !input_actions && !choices.mixer_resolved && leaving_workspace
+    // Scene changes retain the project's animation documents and their history.
+    // Only replacing the workspace or exiting drops the caches.
+    let animation = if leaving_workspace && inspector.is_none() && !audio && !input_actions {
+        Document::next(state, &choices.discarded_animations)
+    } else { None };
+    if inspector.is_none() && !audio && !input_actions && animation.is_none() && !choices.mixer_resolved && leaving_workspace
         && audio_mixer_actions::request_leave(state, app, MixerLeave::Workspace)
     {
         state.release_game_input();
@@ -171,16 +181,17 @@ fn request_with_choices(action: Action, choices: LeaveChoices, state: &mut Edito
         return;
     }
     // A deferred Prefab refresh can make a previously clean edit snapshot dirty at Stop.
-    if state.is_playing && !state.pre_play_dirty && state.pending_prefab_reload {
+    if animation.is_none() && state.is_playing && !state.pre_play_dirty && state.pending_prefab_reload {
         state.exit_play_mode(app);
     }
     let dirty = if state.is_playing { state.pre_play_dirty } else { state.scene_dirty };
-    if inspector.is_some() || audio || input_actions || dirty {
+    if inspector.is_some() || audio || input_actions || animation.is_some() || dirty {
         close_transient_menus(state);
         state.release_game_input();
         state.flush_game_pointer(app);
-        let prompt = if let Some(name) = inspector { Prompt::Inspector(name) } else if audio { Prompt::Audio } else if input_actions { Prompt::InputActions } else { Prompt::Scene };
-        let focus = if matches!(prompt, Prompt::Inspector(_) | Prompt::InputActions) { 2 } else { 0 };
+        let prompt = if let Some(name) = inspector { Prompt::Inspector(name) } else if audio { Prompt::Audio } else if input_actions { Prompt::InputActions }
+            else if let Some(doc) = animation { Prompt::Animation(doc, doc.name(state)) } else { Prompt::Scene };
+        let focus = if matches!(prompt, Prompt::Inspector(_) | Prompt::InputActions | Prompt::Animation(..)) { 2 } else { 0 };
         state.pending_scene_leave = Some(Pending { action, previous, prompt, focus, error: None, choices });
         state.active_modal = ActiveModal::SceneLeave;
     } else {
@@ -276,6 +287,22 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
         request_with_choices(pending.action, pending.choices, state, app, renderer);
         return;
     }
+    if let Prompt::Animation(doc, _) = pending.prompt {
+        if save {
+            if state.is_playing { state.exit_play_mode(app); }
+            if let Err(error) = doc.save(state) {
+                state.log("ERR", &error);
+                pending.error = Some(error);
+                state.pending_scene_leave = Some(pending);
+                return;
+            }
+        } else {
+            pending.choices.discarded_animations.insert(doc);
+        }
+        state.active_modal = pending.previous;
+        request_with_choices(pending.action, pending.choices, state, app, renderer);
+        return;
+    }
     if save {
         // Saving a Play world would serialize runtime-only edits. Stop restores the edit
         // document, selection and transaction log. Cancel, above, leaves Play untouched.
@@ -337,8 +364,10 @@ pub(crate) fn key(input: EditorKeyInput<'_>, mods: ModifiersState, state: &mut E
 }
 
 pub(crate) fn title(state: &EditorState) -> &'static str {
-    match state.pending_scene_leave.as_ref().map(|pending| pending.prompt) {
+    match state.pending_scene_leave.as_ref().map(|pending| &pending.prompt) {
         Some(Prompt::Inspector(_)) => "Unapplied Inspector Changes",
+        Some(Prompt::Animation(Document::Clip(_), _)) => "Unsaved Timeline Clip",
+        Some(Prompt::Animation(Document::Controller(_), _)) => "Unsaved Animator Controller",
         Some(Prompt::Audio) => "Unsaved Audio Import Settings",
         Some(Prompt::InputActions) => "Unsaved Input Actions",
         _ => "Unsaved Scene Changes",
@@ -358,6 +387,7 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
     };
     let (name, prompt, labels) = match pending.prompt {
         Prompt::Inspector(name) => (name.into(), format!("Discard changes before {destination}?"), ["", "Discard", "Keep Editing"]),
+        Prompt::Animation(_, ref name) => (name.clone(), format!("Save this asset before {destination}?"), ["Save", "Discard", "Cancel"]),
         Prompt::Audio => {
             let name = state.audio.draft.as_ref().map(|draft| draft.path.display().to_string()).unwrap_or_default();
             (name, format!("Apply settings before {destination}?"), ["Apply", "Discard", "Cancel"])
@@ -375,6 +405,9 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
     line("SceneLeaveMessage", &prompt, pk::TEXT);
     if matches!(pending.prompt, Prompt::Inspector(_)) {
         line("SceneLeaveDraft", "Scene saves exclude drafts. Apply or cancel in the Inspector.", pk::TEXT);
+    }
+    if state.is_playing && matches!(pending.prompt, Prompt::Animation(..)) {
+        line("SceneLeavePlay", "Save stops Play and writes the authored asset.", pk::TEXT);
     }
     if state.is_playing && pending.prompt == Prompt::Scene { line("SceneLeavePlay", "Save stops Play and writes the edit scene.", pk::TEXT); }
     if let Some(error) = &pending.error { line("SceneLeaveError", error, pk::ERR); }

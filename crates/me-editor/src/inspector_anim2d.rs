@@ -26,6 +26,7 @@ pub(crate) struct ControllerDocuments {
     pub layer: layers::Session,
     pub preview: crate::animator_override_preview::Session,
     docs: HashMap<AssetGuid, tl::History<AnimatorController>>,
+    disk_fingerprints: HashMap<AssetGuid, blake3::Hash>,
     pub drag_before: Option<AnimatorController>,
     asset_revision: Option<u64>,
     missing: bool,
@@ -62,18 +63,20 @@ pub(crate) fn sync_controller(state: &mut EditorState, app: &App) {
         crate::animator_sub_state_machine::restore_controller_view(state);
     }
     let Some(reference) = state.animator2d.active.clone() else { return };
-    let load = || -> Result<tl::History<AnimatorController>, String> {
+    let load = || -> Result<(tl::History<AnimatorController>, blake3::Hash), String> {
         let path = tl::motion_path(state, reference.guid, &reference.path, ImporterKind::AnimatorController)?;
         let source = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
         let controller = ron::from_str(&source).map_err(|e| e.to_string())?;
         let saved = serialize(&controller)?;
-        Ok(tl::History::new(controller, saved))
+        Ok((tl::History::new(controller, saved), blake3::hash(source.as_bytes())))
     };
     match load() {
-        Ok(doc) => {
-            if state.animator2d.docs.get(&reference.guid).is_none_or(|prior| prior.saved != doc.saved
-                && serialize(&prior.value).is_ok_and(|current| current == prior.saved))
-            {
+        Ok((doc, fingerprint)) => {
+            let prior = state.animator2d.docs.get(&reference.guid);
+            // Rescanning an edited document must keep the original disk baseline.
+            let clean = prior.is_none_or(|prior| !document_dirty(prior));
+            if clean { state.animator2d.disk_fingerprints.insert(reference.guid, fingerprint); }
+            if clean && prior.is_none_or(|prior| prior.saved != doc.saved) {
                 if state.animator2d.docs.contains_key(&reference.guid) { layers::close_document(state, false); blend::reset(state); }
                 if let Some(graph) = &doc.value.sub_state_machine_2d {
                     let mark = state.animator2d.graph.watermark.entry(reference.guid).or_insert(graph.next_id);
@@ -210,32 +213,55 @@ pub(crate) fn set_motion(state: &mut EditorState, value: Option<ClipRef>) {
     }
 }
 
+fn document_dirty(doc: &tl::History<AnimatorController>) -> bool {
+    !serialize(&doc.value).is_ok_and(|text| text == doc.saved)
+}
+
+pub(crate) fn dirty_controllers(state: &EditorState) -> Vec<AssetGuid> {
+    state.animator2d.docs.iter().filter_map(|(&guid, doc)| document_dirty(doc).then_some(guid)).collect()
+}
+
 pub(crate) fn controller_dirty(state: &EditorState) -> bool {
-    state.animator2d.active.as_ref().and_then(|r| state.animator2d.docs.get(&r.guid))
-        .is_some_and(|doc| serialize(&doc.value).is_ok_and(|text| text != doc.saved))
+    state.animator2d.active.as_ref().and_then(|r| state.animator2d.docs.get(&r.guid)).is_some_and(document_dirty)
 }
 
 pub(crate) fn controller_history_lengths(state: &EditorState) -> Option<(usize, usize)> {
     state.animator2d.docs.get(&state.animator2d.active.as_ref()?.guid).map(tl::History::lengths)
 }
 
-pub(crate) fn save_controller(state: &mut EditorState) -> bool {
-    let Some(reference) = state.animator2d.active.clone() else { return false };
-    if state.is_playing { return true; }
-    if layers::block_save_for_draft(state) { return true; }
-    let mut save = || -> Result<(), String> {
-        let path = tl::motion_path(state, reference.guid, &reference.path, ImporterKind::AnimatorController)?;
-        let doc = state.animator2d.docs.get_mut(&reference.guid).ok_or("Missing Animator Controller")?;
-        let disk: AnimatorController = ron::from_str(&std::fs::read_to_string(&path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        if serialize(&disk)? != doc.saved { return Err("Animator Controller changed on disk while open".into()); }
-        let text = serialize(&doc.value)?;
-        me_scene::animation_2d::AnimationAssets2D::validate_authored_override_layer(&state.project_root, reference.guid, &doc.value)?;
-        if text == doc.saved { return Ok(()); }
-        crate::scene_document::atomic_write(&path, text.as_bytes()).map_err(|e| e.to_string())?;
-        doc.saved = text;
-        Ok(())
+pub(crate) fn save_controller_document(state: &mut EditorState, guid: AssetGuid) -> Result<(), String> {
+    if state.is_playing { return Err("Stop Play to save the Animator Controller.".into()); }
+    let active = state.animator2d.active.as_ref().filter(|r| r.guid == guid);
+    if active.is_some() && layers::block_save_for_draft(state) {
+        return Err("Finish editing the layer weight before saving.".into());
+    }
+    let root = &state.project_root;
+    let resolve = || -> Result<_, String> {
+        me_asset::AnimationAssetIndex::scan(root)?.resolve(guid, "", ImporterKind::AnimatorController).map(Path::to_owned)
     };
-    if let Err(error) = (save)() { layers::save_error(state, &error); state.log("ERR", error); }
+    let path = resolve()?;
+    let doc = state.animator2d.docs.get_mut(&guid).ok_or("Missing Animator Controller")?;
+    let baseline = state.animator2d.disk_fingerprints.get_mut(&guid).ok_or("Animator Controller has no disk baseline")?;
+    let text = serialize(&doc.value)?;
+    me_scene::animation_2d::AnimationAssets2D::validate_authored_override_layer(&state.project_root, guid, &doc.value)?;
+    let disk = std::fs::read(&path).map_err(|e| e.to_string())?;
+    if blake3::hash(&disk) != *baseline { return Err("Animator Controller changed on disk while open".into()); }
+    if text == doc.saved { return Ok(()); }
+    crate::scene_document::atomic_write_checked(&path, text.as_bytes(), true, || {
+        if resolve().map_err(std::io::Error::other)? != path || blake3::hash(&std::fs::read(&path)?) != *baseline {
+            return Err(std::io::Error::other("Animator Controller changed on disk while open"));
+        }
+        Ok(())
+    }).map_err(|e| e.to_string())?;
+    *baseline = blake3::hash(text.as_bytes());
+    doc.saved = text;
+    Ok(())
+}
+
+pub(crate) fn save_controller(state: &mut EditorState) -> bool {
+    let Some(guid) = state.animator2d.active.as_ref().map(|r| r.guid) else { return false };
+    if state.is_playing { return true; }
+    if let Err(error) = save_controller_document(state, guid) { layers::save_error(state, &error); state.log("ERR", error); }
     true
 }
 
