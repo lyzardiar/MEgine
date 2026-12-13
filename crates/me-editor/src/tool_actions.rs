@@ -80,6 +80,7 @@ pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut Ap
 }
 
 pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if crate::state::tag_layers::command(state, name) { return true; }
     if handle_undo_history_command(name, state, app) { return true; }
     if crate::build_scenes::command(state, app, name) { return true; }
     // Dynamic prefix handlers for Profiler, Timeline, and Animator
@@ -110,6 +111,7 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
 
     match name {
         // Modals
+        "OpenProjectSettingsBtn" if state.settings_category == SettingsCategory::TagsLayers => crate::state::tag_layers::open(state),
         "OpenProjectSettingsBtn" if state.settings_category == SettingsCategory::Scenes => crate::build_scenes::open(state, ActiveModal::ProjectSettings),
         "OpenProjectSettingsBtn" => state.active_modal = ActiveModal::ProjectSettings,
         crate::inspector_panel::point_shadow::SETTINGS => {
@@ -222,7 +224,7 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         "SettingsCat_Physics" | "SetCat_Physics" => state.settings_category = SettingsCategory::Physics,
         "SettingsCat_Time" | "SetCat_Time" => state.settings_category = SettingsCategory::Time,
         "SettingsCat_Editor" | "SetCat_Editor" => state.settings_category = SettingsCategory::Editor,
-        "SettingsCat_Tags" | "SetCat_TagsLayers" => state.settings_category = SettingsCategory::TagsLayers,
+        "SettingsCat_Tags" | "SetCat_TagsLayers" => crate::state::tag_layers::open(state),
         "ResetGravityBtn" | "MoonGravityBtn" | "ZeroGravityBtn" => return crate::inspector_components::physics_3d::command(name, state, app),
         "FixedHz_30" | "FixedHz_50" | "FixedHz_60" | "FixedHz_120" => {
             let dt = match name {

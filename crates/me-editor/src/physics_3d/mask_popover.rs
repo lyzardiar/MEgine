@@ -176,7 +176,7 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, app
     });
     let layer = raw_layer(&app.world, popup.entity).min(31);
     let entity_name = app.world.get::<SceneName>(popup.entity).map_or("Selected object", |name| name.0.as_str());
-    let title = if is_mask { format!("Collision Mask · {entity_name} → {}", layer_label(layer)) } else { "Entity Layer".into() };
+    let title = if is_mask { format!("Collision Mask · {entity_name} → {}", crate::state::tag_layers::layer_label(state, layer)) } else { "Entity Layer".into() };
     let header = kit::text(tree, format!("{id}::title"), &title, 11.5, pk::HI, FontKind::SansSemibold, Some(width - 12.0));
     tree.add_child(panel, header);
     if is_mask {
@@ -209,7 +209,7 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, app
             tree.add_child(check, icon);
         }
         tree.add_child(row, check);
-        text(tree, row, &format!("{row_id}::name"), &layer_label(index as u8), pk::TEXT, 11.0);
+        text(tree, row, &format!("{row_id}::name"), &crate::state::tag_layers::layer_label(state, index as u8), pk::TEXT, 11.0);
         if let Some(accepted) = &accepted {
             let (reject, mutual) = accepted[index];
             let (label, color) = if selected && reject > 0 && mutual == 0 {

@@ -162,3 +162,34 @@ fn camera_stack_locate_winner_and_overlay_reveals_live_targets_without_editing_s
     assert!(app.world.get::<Camera3D>(overlay).unwrap().active);
     assert_eq!(app.world.resource::<TransactionLog>().undo_len(), history);
 }
+
+#[test]
+fn project_layer_name_in_camera_stack_popup_keeps_bit_31_and_undo() {
+    use crate::state::tag_layers;
+    let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = stage.path().canonicalize().unwrap();
+    let mut state = EditorState::for_project(root.clone(), root);
+    tag_layers::open(&mut state);
+    assert!(tag_layers::command(&mut state, "TagManagerPrevLayer"));
+    assert!(tag_layers::command(&mut state, "TagManagerLayer"));
+    assert!(tag_layers::insert(&mut state, "Glow"));
+    assert!(tag_layers::command(&mut state, "TagManagerSaveLayer"));
+    state.active_modal = crate::state::ActiveModal::None;
+    let mut app = crate::build_editor_shell_app(true);
+    let camera = Camera3D { projection: CameraProjection::Orthographic, ..Default::default() };
+    let stack = CameraStack2D { base_layer_mask: 1 << 31, ..Default::default() };
+    let base = app.world.spawn((LocalTransform::IDENTITY, SceneRecordId(1101), camera, stack.clone())).id();
+    state.select_entity(Some(base), &app);
+    let mut tree = controls(&state, &app, base);
+    let root = tree.iter().find(|(_, n)| n.name == "Inspector").unwrap().0;
+    popup::open_mask(&mut state, base, None, stack.clone());
+    popup::attach(&mut tree, root, &state, &mut app, [600.0, 900.0]);
+    assert!(tree.iter().any(|(_, n)| n.name == "CameraStack2D_MaskLayer_31::lbl"
+        && matches!(&n.kind, WidgetKind::Label { text, .. } if text == "Glow (31)")));
+    assert!(popup::press("CameraStack2D_MaskLayer_31", &mut state, &mut app));
+    assert_eq!(app.world.get::<CameraStack2D>(base), Some(&stack));
+    assert!(popup::press("CameraStack2D_MaskApply", &mut state, &mut app));
+    assert_eq!(app.world.get::<CameraStack2D>(base).unwrap().base_layer_mask, 0);
+    state.undo(&mut app).unwrap();
+    assert_eq!(app.world.get::<CameraStack2D>(base), Some(&stack));
+}

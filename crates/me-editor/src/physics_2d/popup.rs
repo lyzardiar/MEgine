@@ -303,7 +303,7 @@ pub(crate) fn attach_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorStat
     let height = list_height + chrome;
     let panel = popup_panel(tree, "P2LayerPopup", anchor, window, width, height);
     let layer = app.world.get::<SceneLayer>(popup.entity).map_or(0, |l| l.0.min(31));
-    let title = if popup.anchor == surface::MASK { "Affect Layers".into() } else if area { "Affected Layers".into() } else if mask_popup { format!("Collision Mask · {}", layer_label(layer)) } else { "Layer".into() };
+    let title = if popup.anchor == surface::MASK { "Affect Layers".into() } else if area { "Affected Layers".into() } else if mask_popup { format!("Collision Mask · {}", crate::state::tag_layers::layer_label(state, layer)) } else { "Layer".into() };
     let header = kit::text(tree, "P2LayerPopup::title", &title, 11.5, pk::HI, FontKind::SansSemibold, None);
     tree.add_child(panel, header);
     if mask_popup { buttons(tree, panel, state, popup.focus, [(ALL, "Everything", 32), (NOTHING, "Nothing", 33)]); }
@@ -316,7 +316,7 @@ pub(crate) fn attach_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorStat
     for index in offset..offset.saturating_add(count).min(32) {
         let id = format!("P2PopupLayer_{index}");
         let selected = popup.mask.map_or(index == layer, |mask| mask & (1 << index) != 0);
-        let button = kit::text_btn(tree, state, &id, selected.then_some(me_ui::icons::lucide::CHECK), &layer_label(index), false, ROW, false, popup.focus == index, pk::TEXT);
+        let button = kit::text_btn(tree, state, &id, selected.then_some(me_ui::icons::lucide::CHECK), &crate::state::tag_layers::layer_label(state, index), false, ROW, false, popup.focus == index, pk::TEXT);
         tree.set_style(button, UiStyle {
             absolute_pos: Some([0.0, f32::from(index) * ROW - scroll]), width: Some((width - 12.0).max(0.0)), ..tree.get(button).unwrap().style
         });

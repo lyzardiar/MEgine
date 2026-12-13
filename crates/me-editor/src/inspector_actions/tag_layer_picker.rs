@@ -146,6 +146,80 @@ fn settings_tags_page_and_inspector_edits_survive_scene_roundtrip() {
     assert_eq!(restored.get::<SceneLayer>(map[&other.to_bits()]).unwrap().0, 0);
 }
 
+fn project_row(editor: &mut Inspector, picker: &str) -> String {
+    editor.click(picker);
+    let tree = editor.tree();
+    let id = tree.iter().find(|(_, row)| row.name.starts_with("ProjectNamePick_") && !row.name.contains("::"))
+        .expect("custom project option").1.name.clone();
+    id
+}
+
+#[test]
+fn project_tags_layers_editor_reopens_assigns_and_preserves_existing_scene_values() {
+    let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = stage.path().canonicalize().unwrap();
+    let mut editor = Inspector::new();
+    editor.state.project_root = root.clone();
+    let owner = editor.spawn("Tag owner", [1.0; 3]);
+    let other = editor.spawn("Other", [1.0; 3]);
+    editor.select(owner);
+    editor.state.scene_dirty = false;
+    let depth = editor.count();
+    assert!(crate::control_actions::handle_unity_command("OpenProjectSettingsBtn", &mut editor.state, &mut editor.app, None));
+    editor.click("SettingsCat_Tags");
+    editor.click("TagManagerTag");
+    editor.input.handle_ime_commit("传送门", &mut editor.state);
+    editor.click("TagManagerAdd");
+    editor.click("TagManagerPrevLayer"); // Wrap from 9 to 31.
+    editor.click("TagManagerLayer");
+    editor.input.handle_ime_commit("Portal FX", &mut editor.state);
+    editor.key(KeyCode::Enter, ModifiersState::empty());
+    editor.click("CloseModalBtn");
+    assert_eq!(editor.count(), depth);
+    assert!(!editor.state.scene_dirty);
+    assert!(root.join("ProjectSettings/TagManager.ron").is_file());
+    let fresh = EditorState::for_project(root.clone(), root.clone());
+    assert_eq!(crate::state::tag_layers::layer_label(&fresh, 31), "Portal FX (31)");
+    editor.state.tag_layers = fresh.tag_layers;
+    let tag = project_row(&mut editor, "InspTagPick");
+    editor.click(&tag);
+    let layer = project_row(&mut editor, "InspLayerPick");
+    editor.click(&layer);
+    assert_eq!(editor.count(), depth + 2);
+    assert!(editor.state.scene_dirty);
+    assert_eq!(editor.app.world.get::<SceneTag>(owner).unwrap().0, "传送门");
+    assert_eq!(editor.app.world.get::<SceneLayer>(owner).unwrap().0, 31);
+    editor.history(false);
+    assert_ne!(editor.app.world.get::<SceneLayer>(owner).map(|l| l.0), Some(31));
+    editor.history(true);
+    for (picker, id) in [("InspTagPick", &tag), ("InspLayerPick", &layer)] {
+        editor.click(picker);
+        assert_checked(&mut editor, id);
+        editor.click(id);
+    }
+    assert_eq!(editor.count(), depth + 2);
+    editor.select(other);
+    assert!(crate::control_actions::handle_unity_command(&tag, &mut editor.state, &mut editor.app, None));
+    assert!(editor.app.world.get::<SceneTag>(other).is_none());
+    editor.select(owner);
+    editor.click("InspLayerPick");
+    editor.click("SettingsCat_Tags");
+    editor.click("TagManagerPrevLayer");
+    editor.click("TagManagerClearLayer");
+    editor.click("TagManagerUnlist");
+    editor.click("CloseModalBtn");
+    assert_eq!(editor.count(), depth + 2);
+    assert_eq!(crate::state::tag_layers::layer_label(&editor.state, 31), "Layer 31");
+
+    let scene = me_scene::capture_scene_snapshot(&mut editor.app.world, "Unlisted project names");
+    let path = root.join("test.mscene.ron");
+    me_scene::save_scene_ron(&path, &scene).unwrap();
+    let mut restored = me_ecs::World::new();
+    let map = me_scene::restore_scene_snapshot(&mut restored, &me_scene::load_scene_ron(&path).unwrap());
+    assert_eq!(restored.get::<SceneTag>(map[&owner.to_bits()]).unwrap().0, "传送门");
+    assert_eq!(restored.get::<SceneLayer>(map[&owner.to_bits()]).unwrap().0, 31);
+}
+
 #[test]
 fn settings_fixed_tick_buttons_retime_a_running_animation() {
     use me_anim::anim2d::{AnimationClip2D, ClipRef};

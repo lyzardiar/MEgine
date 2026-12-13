@@ -56,6 +56,7 @@ impl EditorInputController {
             }
             return;
         }
+        if crate::state::tag_layers::key(state, input, self.modifiers) { return; }
         if crate::physics_2d::material::picker::key(state, app, input, self.modifiers) { return; }
         if crate::physics_material_2d::asset::key(input, self.modifiers, state, app) {
             if let Some(code) = input.code { self.editor_shortcut_keys.insert(code); }

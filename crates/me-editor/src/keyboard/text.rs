@@ -8,6 +8,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
     if state.active_modal == ActiveModal::SceneOpen { crate::scene_document::open_recent::insert(state, s); return; }
     if state.active_modal == ActiveModal::SceneSaveAs { crate::scene_document::save_as::insert(state, s); return; }
     if crate::modal_windows::blocks_workspace(state) { return; }
+    if crate::state::tag_layers::insert(state, s) { return; }
     if crate::physics_material_2d::asset::text(state, s) { return; }
     if crate::component_search::text(state, s) { return; }
     if crate::external_project_ui::text(state, s) { return; }

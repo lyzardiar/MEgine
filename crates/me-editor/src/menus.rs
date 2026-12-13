@@ -419,20 +419,22 @@ pub fn attach_active_popover(
         }
         OpenMenu::TagPick => {
             let cur = state.inspected_entity().and_then(|e| app.world.get::<SceneTag>(e)).map(|t| t.0.as_str()).unwrap_or("Untagged");
-            let items = UNITY_TAGS
+            let mut items = UNITY_TAGS
                 .iter()
                 .enumerate()
                 .map(|(i, &lbl)| item_ex(TAG_IDS[i], Some(ic::TAG), lbl, "", true, cur == lbl || (cur.is_empty() && i == 0)))
                 .collect();
+            crate::state::tag_layers::append_tags(state, cur, &mut items);
             ("InspTagPick", items)
         }
         OpenMenu::LayerPick => {
             let cur = state.inspected_entity().and_then(|e| app.world.get::<SceneLayer>(e)).map(|l| l.0).unwrap_or(0);
-            let items = UNITY_LAYERS
+            let mut items = UNITY_LAYERS
                 .iter()
                 .enumerate()
                 .map(|(i, &(lid, lbl))| item_ex(LAYER_IDS[i], None, lbl, format!("Layer {lid}"), true, cur == lid))
                 .collect();
+            crate::state::tag_layers::append_layers(state, cur, &mut items);
             ("InspLayerPick", items)
         }
         OpenMenu::BodyKindPick => {

@@ -247,7 +247,11 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     let layer = app.world.get::<SceneLayer>(e).map_or(0, |l| l.0);
     let physics_3d = crate::inspector_components::physics_3d::has_physics(&app.world, e);
     let physics = physics_3d || crate::physics_2d::has_physics(&app.world, e);
-    let layer_str = if physics_3d { crate::inspector_components::physics_3d::layer_label(layer) } else if physics { crate::physics_2d::layer_label(layer) } else { layer_name(layer).into() };
+    let layer_str = if let Some(name) = state.tag_layers.layer(state, layer) {
+        format!("{name} ({layer})")
+    } else if !physics_3d && !physics && !crate::state::UNITY_LAYERS.iter().any(|&(id, _)| id == layer) {
+        format!("Layer {layer}")
+    } else if physics_3d { crate::inspector_components::physics_3d::layer_label(layer) } else if physics { crate::physics_2d::layer_label(layer) } else { layer_name(layer).into() };
     let meta = kit::row(tree, "InspTagLayerRow", 30.0, 6.0, [if ui && w >= 300.0 { 34.0 } else { 10.0 }, 10.0]);
     let tl = kit::text(tree, "InspTag::l", "Tag", 11.5, pk::MUTED, FontKind::Sans, None);
     let tf = picker_field(tree, state, "InspTagPick", None, tag_str, state.open_menu == OpenMenu::TagPick);

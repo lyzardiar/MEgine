@@ -243,8 +243,7 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, app
             let list = list(tree, panel, visible, row_height);
             let start = draft.scroll.min(32usize.saturating_sub(visible));
             for layer in start..(start + visible).min(32) {
-                let label = crate::state::UNITY_LAYERS.iter().find(|(id, _)| usize::from(*id) == layer)
-                    .map_or_else(|| format!("Layer {layer}"), |(_, name)| format!("{name} ({layer})"));
+                let label = crate::state::tag_layers::layer_label(state, layer as u8);
                 option(tree, list, state, &format!("{LAYER}{layer}"), &label, (*value & (1u32 << layer) != 0).then_some(ic::CHECK), width, *focus == layer, true);
             }
             scrollbar(tree, list, width, row_height, start, visible, 32);

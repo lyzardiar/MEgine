@@ -9,6 +9,7 @@ mod game_layout;
 pub(crate) mod layout_file;
 mod menus;
 pub(crate) mod snap_step;
+pub(crate) mod tag_layers;
 
 pub use crate::theme_ext::{
     euler_deg_to_quat, layer_name, quat_to_euler_deg, ActiveModal, AssetFavorite, AssetTypeFilter,
@@ -349,6 +350,7 @@ pub struct EditorState {
     pub hier_drop_target: Option<u64>,
     pub visible_hier_order: RefCell<Vec<Entity>>,
 
+    pub(crate) tag_layers: tag_layers::Settings,
     pub project_root: PathBuf,
     pub assets_root: PathBuf,
     pub current_dir: PathBuf,
@@ -717,6 +719,7 @@ impl EditorState {
             visible_hier_order: RefCell::new(Vec::new()),
             input_actions: input_actions_editor::EditorInputActions::new(&root),
             project_split: crate::project_panel::split::ColumnSplit::load(&root),
+            tag_layers: tag_layers::Settings::load(&root),
             project_root: root,
             current_dir: assets_root.clone(),
             project_path_history: Default::default(),

@@ -270,6 +270,7 @@ pub fn handle_inspector_command(
     if components::context(state, app, e, name) { return true; }
     if name == "CamActiveToggle" && !camera::editable(state, app, e) { return true; }
     if mesh_renderer::command(state, app, e, name) || material::command(state, app, e, name) { return true; }
+    if crate::state::tag_layers::assign(state, app, e, name) { return true; }
     if crate::prefab_input::command(state, app, e, name) { return true; }
     if let Some(kind @ (CompKind::AudioSource | CompKind::AudioListener)) = state.context_comp
         && let Some(action) = name.strip_prefix("CompCtx_")

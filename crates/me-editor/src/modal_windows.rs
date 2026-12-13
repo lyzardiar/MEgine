@@ -5,7 +5,7 @@
 
 use crate::insp_widgets::{checkbox_box, checkbox_row, slider_row};
 use crate::kit;
-use crate::state::{ActiveModal, BuildTarget, EditorState, SettingsCategory, UNITY_LAYERS, UNITY_TAGS};
+use crate::state::{ActiveModal, BuildTarget, EditorState, SettingsCategory};
 use crate::theme_ext::pk;
 use me_app::{App, Time};
 use me_scene::TransactionLog;
@@ -282,28 +282,7 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
             checkbox_row(tree, pane, "ToggleGizmosBtn", "Show Scene Gizmos", state.show_gizmos);
         }
         SettingsCategory::Scenes => crate::build_scenes::draw(tree, pane, state),
-        SettingsCategory::TagsLayers => {
-            let hdr = kit::text(tree, "SetTL::hdr", "Built-in Tags & Layers", 13.0, pk::HI, FontKind::SansSemibold, None);
-            tree.add_child(pane, hdr);
-            let cols = tree.spawn("SetTL::cols", WidgetKind::Panel, UiStyle { direction: FlexDir::Row, gap: 16.0, flex_grow: 1.0, ..Default::default() });
-            let tc = tree.spawn("SetTL::tags", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, flex_grow: 1.0, gap: 3.0, ..Default::default() });
-            let th = kit::text(tree, "SetTL::th", "TAGS", 10.5, pk::MUTED, FontKind::SansSemibold, None);
-            tree.add_child(tc, th);
-            for (i, tag) in UNITY_TAGS.iter().enumerate() {
-                let r = kit::text(tree, format!("SetTL::t{i}"), &format!("{i}: {tag}"), 12.0, pk::TEXT, FontKind::Mono, None);
-                tree.add_child(tc, r);
-            }
-            let lc = tree.spawn("SetTL::layers", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, flex_grow: 1.0, gap: 3.0, ..Default::default() });
-            let lh = kit::text(tree, "SetTL::lh", "LAYERS", 10.5, pk::MUTED, FontKind::SansSemibold, None);
-            tree.add_child(lc, lh);
-            for &(lid, name) in UNITY_LAYERS {
-                let r = kit::text(tree, format!("SetTL::l{lid}"), &format!("Layer {lid}: {name}"), 12.0, pk::TEXT, FontKind::Mono, None);
-                tree.add_child(lc, r);
-            }
-            tree.add_child(cols, tc);
-            tree.add_child(cols, lc);
-            tree.add_child(pane, cols);
-        }
+        SettingsCategory::TagsLayers => crate::state::tag_layers::build(tree, pane, state),
     }
 
     tree.add_child(split, pane);
