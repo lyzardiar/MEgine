@@ -49,6 +49,16 @@ impl Assets<'_> {
 }
 
 impl SurfaceMaps {
+    pub(in crate::project_panel) fn pack(
+        base: Option<Rc<RgbaImage>>, normal: Option<Rc<RgbaImage>>, normal_scale: f32,
+    ) -> Self {
+        Self { base, normal, tiling: Vec2::ONE, offset: Vec2::ZERO, normal_scale }
+    }
+
+    pub(in crate::project_panel) fn channel<const SRGB: bool>(image: &RgbaImage, uv: Vec2) -> Vec3 {
+        sample_repeat::<SRGB>(image, uv - uv.floor()).truncate()
+    }
+
     pub(in crate::project_panel) fn sample(&self, uv: Vec2) -> MapSample {
         let p = uv * self.tiling + self.offset;
         let uv = p - p.floor();

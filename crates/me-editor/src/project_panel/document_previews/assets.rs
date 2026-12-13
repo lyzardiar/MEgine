@@ -117,6 +117,33 @@ pub(super) struct ImageSource {
     pub(super) pixels: Rc<RgbaImage>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ImageKind { Regular, Atlas, Pack }
+
+// The sample packs use v1 JSON sidecars. These carry identity only, never
+// sprite import settings. Do not accept them as a fallback for malformed RON.
+fn pack_guid(text: &str) -> Option<AssetGuid> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields, rename_all = "camelCase")]
+    struct Header {
+        schema_version: u32,
+        guid: String,
+        importer: String,
+    }
+    let guid = if text.trim_start().starts_with('{') {
+        let header: Header = serde_json::from_str(text).ok()?;
+        if header.schema_version != 1 || header.importer != "texture" { return None; }
+        header.guid.parse::<AssetGuid>().ok()?
+    } else {
+        use me_asset::ImporterKind::{Raw, Sprite, TextureColor, TextureNormal};
+        let meta: AssetMeta = ron::Options::default().with_recursion_limit(16).from_str(text).ok()?;
+        if !(1..=me_asset::meta::ASSET_META_SCHEMA_VERSION).contains(&meta.schema_version)
+            || !matches!(meta.importer, Raw | Sprite | TextureColor | TextureNormal) { return None; }
+        meta.guid
+    };
+    (!guid.is_zero()).then_some(guid)
+}
+
 impl ImageSource {
     pub(super) fn texture(&self, slice: u32) -> Option<Texture> {
         if slice != 0 && (self.settings.mode != me_asset::SpriteMode::Multiple
@@ -194,7 +221,7 @@ impl<'a> Assets<'a> {
         };
         if !self.images.contains_key(&relative) {
             if self.images.len() == MAX_IMAGES { return None; }
-            let child = self.load(relative.clone(), false)?;
+            let child = self.load(relative.clone(), ImageKind::Regular)?;
             self.images.insert(relative.clone(), child);
         }
         let entry = self.images.get(&relative)?;
@@ -215,26 +242,54 @@ impl<'a> Assets<'a> {
 
     pub(super) fn atlas_sheet(&mut self, relative: &Path) -> Option<ImageSource> {
         let relative = self.atlas_path(relative)?;
-        self.load(relative, true)
+        self.load(relative, ImageKind::Atlas)
     }
 
-    fn load(&mut self, relative: PathBuf, require_sprite: bool) -> Option<ImageSource> {
+    // The package importer resolves Assets/... against the pack root. Only
+    // infer that root for <pack>/Materials/file.mmat, never search ancestors.
+    pub(in crate::project_panel) fn pack_map(&mut self, file: &Path, raw: &str) -> Option<Rc<RgbaImage>> {
+        let folder = file.strip_prefix(&self.project).ok()?.parent()?;
+        if !folder.file_name()?.eq_ignore_ascii_case("Materials") || raw.len() > 1024 { return None; }
+        let raw = raw.trim().replace('\\', "/");
+        let path = raw.strip_prefix("Assets/").or_else(|| raw.strip_prefix("assets/")).unwrap_or(&raw);
+        let child = me_project::relative_path(Path::new(path)).ok()?;
+        let relative = self.atlas_path(&folder.parent()?.join(child))?;
+        if !crate::canvas_ops::mesh_texture_asset(&relative) { return None; }
+        // Each worker job owns its Assets. A pack job only reads pack maps.
+        if !self.images.contains_key(&relative) {
+            if self.images.len() == MAX_IMAGES { return None; }
+            let image = self.load(relative.clone(), ImageKind::Pack)?;
+            self.images.insert(relative.clone(), image);
+        }
+        Some(Rc::clone(&self.images.get(&relative)?.pixels))
+    }
+
+    fn load(&mut self, relative: PathBuf, kind: ImageKind) -> Option<ImageSource> {
+        let require_sprite = kind == ImageKind::Atlas;
+        let reject_links = kind != ImageKind::Regular;
         let format = ImageFormat::from_path(&relative).ok()?;
         if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Tga | ImageFormat::Bmp) { return None; }
         let sidecar = AssetMeta::sidecar_path(&relative);
-        let source = self.deps.watch(&self.project, &self.mount, relative, require_sprite)?;
+        let source = self.deps.watch(&self.project, &self.mount, relative, reject_links)?;
         // Watch missing sidecars too. A newly imported slice must invalidate a cached failure.
-        let meta = self.deps.watch(&self.project, &self.mount, sidecar, require_sprite);
+        let meta = self.deps.watch(&self.project, &self.mount, sidecar, reject_links);
         let (guid, settings) = if let Some(path) = meta {
             let bytes = read_bounded(&path, MAX_META_BYTES, self.cancelled)?;
             let text = std::str::from_utf8(&bytes).ok()?.trim_start_matches('\u{feff}');
-            let meta: AssetMeta = ron::Options::default().with_recursion_limit(16).from_str(text).ok()?;
-            if require_sprite && (meta.guid.is_zero() || meta.importer != me_asset::ImporterKind::Sprite
-                || meta.sprite.slices.len() > 256) { return None; }
-            let settings = meta.sprite_settings().unwrap_or_default();
-            (Some(meta.guid), settings)
+            if kind == ImageKind::Pack {
+                (Some(pack_guid(text)?), SpriteImportSettings::default())
+            } else {
+                let meta: AssetMeta = ron::Options::default().with_recursion_limit(16).from_str(text).ok()?;
+                if require_sprite && (meta.guid.is_zero() || meta.importer != me_asset::ImporterKind::Sprite
+                    || meta.sprite.slices.len() > 256) { return None; }
+                let settings = meta.sprite_settings().unwrap_or_default();
+                (Some(meta.guid), settings)
+            }
         } else {
             if require_sprite { return None; }
+            // A rejected link or unreadable sidecar is not a missing sidecar.
+            if kind == ImageKind::Pack && !matches!(fs::symlink_metadata(AssetMeta::sidecar_path(&source)),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound) { return None; }
             (None, SpriteImportSettings::default())
         };
         let bytes = read_bounded(&source, MAX_IMAGE_BYTES, self.cancelled)?;

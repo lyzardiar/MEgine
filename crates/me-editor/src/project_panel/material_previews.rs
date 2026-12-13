@@ -6,7 +6,10 @@ use me_scene::{MeshTextureRef, MeshTextureRefs};
 use image::{Rgba, RgbaImage};
 use me_asset::{AlphaMode, ShadingModel};
 use crate::asset_db::typed_material;
-use std::{fs, io::Read, path::Path};
+use std::{fs, io::Read, path::Path, rc::Rc};
+
+#[cfg(test)]
+mod pack_tests;
 
 const MAX_BYTES: u64 = 64 * 1024;
 const MAX_EDGE: u32 = super::thumbnails::DETAIL_EDGE;
@@ -47,9 +50,28 @@ pub(super) fn decode(path: &Path, max_edge: u32) -> Option<RgbaImage> {
 
 pub(super) fn decode_mapped(assets: &mut Assets<'_>, path: &Path, edge: u32, cancelled: &impl Fn() -> bool) -> Option<RgbaImage> {
     if edge == 0 || cancelled() { return None; }
-    let surface = read_surface(&assets.document(path)?)?;
+    let file = assets.document(path)?;
+    let surface = read_surface(&file)?;
     let maps = match &surface.mapping {
-        Some(m) => Some(assets.surface_maps(&m.refs, m.tiling, m.offset, m.normal_scale, cancelled)?),
+        Some(m) => Some(match &m.source {
+            Source::Snapshot(refs) => SphereMaps {
+                surface: assets.surface_maps(refs, m.tiling, m.offset, m.normal_scale, cancelled)?,
+                orm: None,
+                emissive: None,
+            },
+            Source::Pack { base, normal, orm, emissive } => {
+                let mut load = |raw: &str| {
+                    if cancelled() { return None; }
+                    if raw.is_empty() { return Some(None); }
+                    Some(Some(assets.pack_map(&file, raw)?))
+                };
+                SphereMaps {
+                    surface: SurfaceMaps::pack(load(base)?, load(normal)?, m.normal_scale),
+                    orm: load(orm)?,
+                    emissive: load(emissive)?,
+                }
+            }
+        }),
         None => None,
     };
     render_sphere(&surface, edge.min(MAX_EDGE), maps.as_ref(), cancelled)
@@ -70,7 +92,7 @@ fn read_surface(path: &Path) -> Option<Surface> {
     if text.len() as u64 > MAX_BYTES {
         return None;
     }
-    parse(format, &text)
+    parse(format, text.trim_start_matches('\u{feff}'))
 }
 
 // Shared numeric factors in the editor's .mat.ron and the sample packs' .mmat.
@@ -138,8 +160,19 @@ struct SnapshotDetails {
     _double_sided: bool,
 }
 
+enum Source {
+    Snapshot(MeshTextureRefs),
+    Pack { base: String, normal: String, orm: String, emissive: String },
+}
+
+struct SphereMaps {
+    surface: SurfaceMaps,
+    orm: Option<Rc<RgbaImage>>,
+    emissive: Option<Rc<RgbaImage>>,
+}
+
 struct Mapping {
-    refs: MeshTextureRefs,
+    source: Source,
     tiling: [f32; 2],
     offset: [f32; 2],
     normal_scale: f32,
@@ -159,11 +192,60 @@ struct Surface {
     native_blend: bool,
 }
 
+fn parse_pack(text: &str) -> Option<(Factors, Option<Mapping>)> {
+    #[derive(serde::Deserialize)]
+    struct Pack {
+        version: Option<u32>,
+        #[serde(default = "unit_scale")]
+        normal_scale: f32,
+        #[serde(flatten)]
+        factors: Factors,
+        #[serde(flatten)]
+        extra: std::collections::HashMap<String, serde::de::IgnoredAny>,
+    }
+    let Pack { version, normal_scale, mut factors, extra } = serde_json::from_str(text).ok()?;
+    // Only the v10 package slots have defined path and channel semantics.
+    // Other known authoring fields are ignored by V1MaterialFile as well.
+    if version.is_some_and(|v| v != 10)
+        || extra.keys().any(|key| !matches!(key.as_str(),
+            "name" | "double_sided" | "clearcoat" | "clearcoat_roughness" | "anisotropy"
+            | "toon_steps" | "toon_smoothness" | "toon_specular_size" | "toon_shadow_tint" | "toon_rim_color"))
+    { return None; }
+    if !has_maps(&factors) { return Some((factors, None)); }
+    if !normal_scale.is_finite() || normal_scale < 0.0
+        || !factors.base_color.iter().copied().chain([factors.metallic, factors.roughness])
+            .all(|v| (0.0..=1.0).contains(&v))
+        || factors.alpha_cutoff.is_some_and(|v| !(0.0..=1.0).contains(&v))
+        || factors.emissive.iter().any(|&v| v < 0.0)
+        || factors.emissive_strength.is_some_and(|v| v < 0.0)
+    { return None; }
+    let mode = factors.surface.to_ascii_lowercase();
+    let mask = matches!(mode.as_str(), "mask" | "cutout" | "alpha_test");
+    let alpha = factors.base_color[3];
+    let cutoff = if mask { factors.alpha_cutoff.unwrap_or(0.5).clamp(0.05, 0.95) } else { 0.0 };
+    if mask { factors.alpha_cutoff = Some(cutoff); }
+    let mapping = Mapping {
+        source: Source::Pack {
+            base: std::mem::take(&mut factors.base_color_texture),
+            normal: std::mem::take(&mut factors.normal_texture),
+            orm: std::mem::take(&mut factors.metallic_roughness_texture),
+            emissive: std::mem::take(&mut factors.emissive_texture),
+        },
+        tiling: unit_tiling(), offset: [0.0; 2], normal_scale, alpha, cutoff,
+        transparent: !mask && (matches!(mode.as_str(), "blend" | "transparent") || alpha < 0.96),
+    };
+    Some((factors, Some(mapping)))
+}
+
 fn parse(format: Format, text: &str) -> Option<Surface> {
     let ron = ron::Options::default().with_recursion_limit(16);
     let mut mapping = None;
     let data: Factors = match format {
-        Format::Json => serde_json::from_str(text).ok()?,
+        Format::Json => {
+            let (factors, maps) = parse_pack(text)?;
+            mapping = maps;
+            factors
+        }
         Format::EditorRon => {
             let mut factors: Factors = ron.from_str(text).ok()?;
             let snapshot: SnapshotRenderState = ron.from_str(text).ok()?;
@@ -182,7 +264,7 @@ fn parse(format: Format, text: &str) -> Option<Surface> {
                     if [&refs.base, &refs.normal].into_iter().flatten().any(|source| source.path.is_empty()) { return None; }
                     if !refs.is_empty() {
                         mapping = Some(Mapping {
-                            refs, tiling: snapshot.uv_tiling, offset: snapshot.uv_offset, normal_scale: details.normal_scale,
+                            source: Source::Snapshot(refs), tiling: snapshot.uv_tiling, offset: snapshot.uv_offset, normal_scale: details.normal_scale,
                             alpha: factors.base_color[3], cutoff: details.alpha_cutoff, transparent: details.transparent,
                         });
                     }
@@ -224,8 +306,7 @@ fn parse(format: Format, text: &str) -> Option<Surface> {
             }
         }
     };
-    if [&data.base_color_texture, &data.normal_texture, &data.metallic_roughness_texture, &data.emissive_texture]
-        .iter().any(|path| !path.is_empty()) { return None; }
+    if has_maps(&data) { return None; }
     let model = match (data.shader.as_str(), data.shading_model) {
         ("pbr" | "", 0) => Model::Pbr,
         ("toon", 0) | ("", 1) => Model::Toon,
@@ -267,6 +348,11 @@ fn parse(format: Format, text: &str) -> Option<Surface> {
     })
 }
 
+fn has_maps(data: &Factors) -> bool {
+    [&data.base_color_texture, &data.normal_texture, &data.metallic_roughness_texture, &data.emissive_texture]
+        .iter().any(|path| !path.is_empty())
+}
+
 fn smooth(low: f32, high: f32, value: f32) -> f32 {
     let t = ((value - low) / (high - low)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
@@ -292,29 +378,38 @@ fn studio(r: Vec3, rough: f32) -> Vec3 {
         + (Vec3::splat(key * 15.0) + Vec3::new(4.0, 5.2, 7.0) * strip) * (1.0 - rough).powi(2)
 }
 
-fn shade(s: &Surface, n: Vec3, base: Vec3) -> Vec3 {
+fn shade(s: &Surface, n: Vec3, base: Vec3, orm: Vec3, emissive: Vec3) -> Vec3 {
     let key = n.dot(Vec3::new(-0.48, 0.64, 0.6));
     let rim = 1.0 - n.z.max(0.0);
-    let light = 0.19 + 0.11 * n.y + key.max(0.0) * 0.92;
+    // pbr_forward.wgsl: occlusion affects indirect light only. The studio
+    // reflection and ambient gradient stand in for the scene environment.
+    let ao = orm.x.clamp(0.16, 1.0);
+    let rough = (s.rough * orm.y).clamp(0.045, 1.0);
+    let metal = s.metal * orm.z;
+    let emission = s.emission * emissive;
+    let light = (0.19 + 0.11 * n.y) * ao + key.max(0.0) * 0.92;
     let direct = match s.model {
-        Model::Unlit => return base + s.emission,
+        Model::Unlit => return base + emission,
         Model::Toon => {
             let band = 0.65 * smooth(0.05, 0.12, key) + 0.35 * smooth(0.55, 0.62, key);
-            return base * (0.2 + 0.8 * band + 0.32 * rim.powi(3)) + s.emission;
+            return base * (0.2 + 0.8 * band + 0.32 * rim.powi(3)) + emission;
         }
-        Model::Pbr => base * (1.0 - s.metal) * light,
+        Model::Pbr => base * (1.0 - metal) * light,
         Model::Standard => {
             // Half-vector for the key and an orthographic view along +Z.
             let h = n.dot(Vec3::new(-0.26833, 0.35777, 0.89443)).max(0.0);
-            let spec = h.powf(128.0 - 122.0 * s.rough) * (1.0 - s.rough * 0.75);
-            base * (1.0 - 0.5 * s.metal) * light
-                + Vec3::splat(0.25).lerp(base, s.metal) * spec * key.max(0.0)
+            let spec = h.powf(128.0 - 122.0 * rough) * (1.0 - rough * 0.75);
+            base * (1.0 - 0.5 * metal) * light
+                + Vec3::splat(0.25).lerp(base, metal) * spec * key.max(0.0)
         }
     };
-    let f0 = Vec3::splat(0.04).lerp(base, s.metal);
-    let fresnel = f0.lerp(Vec3::splat(1.0 - s.rough).max(f0), rim.powi(5));
-    let reflection = studio(2.0 * n.z * n - Vec3::Z, s.rough);
-    direct + fresnel * reflection + s.emission
+    let f0 = Vec3::splat(0.04).lerp(base, metal);
+    let fresnel = f0.lerp(Vec3::splat(1.0 - rough).max(f0), rim.powi(5));
+    let reflection = studio(2.0 * n.z * n - Vec3::Z, rough);
+    let spec_ao = if ao == 1.0 { 1.0 } else {
+        ((n.z.max(0.0001) + ao).powf((-16.0 * rough - 1.0).exp2()) - 1.0 + ao).clamp(0.28, 1.0)
+    };
+    direct + fresnel * reflection * spec_ao + emission
 }
 
 // Match tonemap_agx.wgsl::tonemap_urp_neutral. All shading above uses linear factors.
@@ -336,7 +431,7 @@ fn sphere(s: &Surface, edge: u32) -> RgbaImage {
     render_sphere(s, edge, None, &|| false).expect("constant material preview cannot be cancelled")
 }
 
-fn render_sphere(s: &Surface, edge: u32, maps: Option<&SurfaceMaps>, cancelled: &impl Fn() -> bool) -> Option<RgbaImage> {
+fn render_sphere(s: &Surface, edge: u32, maps: Option<&SphereMaps>, cancelled: &impl Fn() -> bool) -> Option<RgbaImage> {
     let mut image = RgbaImage::new(edge, edge);
     for (y, row) in image.rows_mut().enumerate() {
         if cancelled() { return None; }
@@ -347,7 +442,7 @@ fn render_sphere(s: &Surface, edge: u32, maps: Option<&SurfaceMaps>, cancelled: 
     Some(image)
 }
 
-fn sphere_pixel(s: &Surface, maps: Option<&SurfaceMaps>, size: f32, x: f32, y: f32) -> Rgba<u8> {
+fn sphere_pixel(s: &Surface, maps: Option<&SphereMaps>, size: f32, x: f32, y: f32) -> Rgba<u8> {
     let radius = size * 0.44;
     let u = (x + 0.5) / size;
     let v = (y + 0.5) / size;
@@ -371,22 +466,24 @@ fn sphere_pixel(s: &Surface, maps: Option<&SurfaceMaps>, size: f32, x: f32, y: f
     };
     let rgb = if coverage > 0.0 {
         let normal = Vec3::new(nx, ny, facing) / distance.max(1.0);
-        let (base, shading_normal) = if let (Some(maps), Some(m)) = (maps, &s.mapping) {
+        let (base, shading_normal, orm, emissive) = if let (Some(maps), Some(m)) = (maps, &s.mapping) {
             // Match the engine sphere's longitude, latitude and positive-handed tangent.
             let theta = normal.z.atan2(normal.x);
             let uv = Vec2::new(theta / std::f32::consts::TAU, normal.y.clamp(-1.0, 1.0).acos() / std::f32::consts::PI);
-            let sample = maps.sample(uv);
+            let sample = maps.surface.sample(uv);
             let fragment_alpha = m.alpha * sample.alpha;
             if m.cutoff > 0.001 && fragment_alpha < m.cutoff { return Rgba([0; 4]); }
             if m.transparent { opacity = fragment_alpha; }
             let (sin, cos) = theta.sin_cos();
             let tangent = Vec3::new(-sin, 0.0, cos);
             let perturbed = tangent * sample.normal.x + normal.cross(tangent) * sample.normal.y + normal * sample.normal.z;
-            (s.base * sample.base, perturbed.normalize_or(normal))
+            let orm = maps.orm.as_ref().map_or(Vec3::ONE, |map| SurfaceMaps::channel::<false>(map, uv));
+            let emissive = maps.emissive.as_ref().map_or(Vec3::ONE, |map| SurfaceMaps::channel::<true>(map, uv));
+            (s.base * sample.base, perturbed.normalize_or(normal), orm, emissive)
         } else {
-            (s.base, normal)
+            (s.base, normal, Vec3::ONE, Vec3::ONE)
         };
-        display(shade(s, shading_normal, base) * (coverage / alpha))
+        display(shade(s, shading_normal, base, orm, emissive) * (coverage / alpha))
     } else {
         [0; 3]
     };
@@ -425,9 +522,9 @@ mod tests {
         )
         .unwrap();
         let mut metal = editor;
-        let diffuse = shade(&metal, Vec3::Z, metal.base);
+        let diffuse = shade(&metal, Vec3::Z, metal.base, Vec3::ONE, Vec3::ONE);
         metal.metal = 1.0;
-        assert_ne!(diffuse, shade(&metal, Vec3::Z, metal.base));
+        assert_ne!(diffuse, shade(&metal, Vec3::Z, metal.base, Vec3::ONE, Vec3::ONE));
 
         let typed = me_asset::MaterialAsset {
             shading_model: ShadingModel::Unlit,
