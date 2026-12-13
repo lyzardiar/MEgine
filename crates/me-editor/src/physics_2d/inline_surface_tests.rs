@@ -11,7 +11,6 @@ fn collider_surface_fields_commit_and_undo_inline_values() {
     let mut state = EditorState::default();
     let owner = app.world.spawn((LocalTransform::IDENTITY, Collider2D::default())).id();
     state.select_entity(Some(owner), &app);
-    state.canvas_fields_folded.insert("P2FoldSurface".into());
     let inspector = |app: &me_app::App| {
         let mut tree = UiTree::new();
         let root = crate::inspector_panel::build_inspector(&mut tree, app, &state, 360.0, 600.0);

@@ -135,7 +135,7 @@ fn verify_collider(editor: &mut Verification, entity: Entity) {
     assert_eq!(editor.app.world.get::<Collider2D>(entity).unwrap().offset, [0.0; 2]);
     assert_eq!(undo_count(editor), before);
 
-    control(editor, "P2FoldSurface");
+    assert!(editor.tree().iter().any(|(_, node)| node.name == "P2ColliderMatPick"));
     for (field_id, value) in [("Friction_0", "-1"), ("Restitution_0", "1.1"), ("Density_0", "0")] {
         field(editor, field_id, value);
         assert_eq!(editor.state.focused_input, FocusedInput::InspectorCanvas);

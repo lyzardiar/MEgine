@@ -92,7 +92,7 @@ impl Form<'_> {
         } else { field.read(&self.app.world, self.entity) };
         let Some((values, allowed)) = data else { return };
         let buoyancy = matches!(field, Field::Buoyancy(_));
-        let editable = allowed && if field.is_tile_collider() { self.entity.is_some_and(|entity| super::tile_collider::editable(self.state, entity)) }
+        let editable = allowed && if field.is_tile_collider() || field.material_surface_field() { self.entity.is_some_and(|entity| super::tile_collider::editable(self.state, entity)) }
             else if buoyancy { self.entity.is_some_and(|entity| super::buoyancy_effector::editable(self.state, entity)) }
             else { !self.state.is_playing || field == Field::SurfaceSpeed };
         let group = if field == Field::OneWayPenetration { "P2OneWayPenRow".into() } else if matches!(field, Field::Joint(..)) { format!("{}::row", field.key(0)) } else { format!("P2{}Row", field.name()) };
@@ -133,7 +133,7 @@ impl Form<'_> {
                 || (matches!(field, Field::Extents | Field::Radius | Field::HalfLength | Field::Joint(..)) && field.validate(&value.to_string()).is_err());
             let style = tree.get(button).unwrap().style;
             let composite = matches!(field, Field::CompositeFriction | Field::CompositeRestitution);
-            let read_only = !editable && (super::one_way::is_field(field) || relative || constant_force || buoyancy || composite || matches!(field, Field::AreaDirection | Field::AreaForce));
+            let read_only = !editable && (super::one_way::is_field(field) || relative || constant_force || buoyancy || composite || field.material_surface_field() || matches!(field, Field::AreaDirection | Field::AreaForce));
             if focused || invalid || read_only || relative || constant_force || buoyancy {
                 tree.set_style(button, UiStyle { border_color: if invalid { pk::ERR } else if focused { pk::PINK } else { style.border_color }, hit_test_transparent: read_only, clip_children: relative || constant_force || buoyancy || style.clip_children, ..style });
             }
@@ -231,6 +231,7 @@ fn fallback(field: Field, values: [f32; 2]) -> Option<String> {
         Field::GravityScale | Field::Density => "1".into(),
         Field::AngularDamping if !v.is_finite() => "0.05".into(),
         Field::TileFriction | Field::Friction | Field::CompositeFriction if !v.is_finite() => "0.5".into(),
+        Field::Friction | Field::TileFriction => me_base::physics_material_2d::sanitize_friction_2d(v, 0.5).to_string(),
         Field::Restitution | Field::CompositeRestitution if !v.is_finite() => "0.1".into(),
         Field::TileRestitution if !v.is_finite() => "0".into(),
         Field::TileRestitution | Field::Restitution | Field::CompositeRestitution => v.clamp(0.0, 1.0).to_string(),
@@ -334,9 +335,10 @@ fn build_collider(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: 
     if co.is_sensor { form.message(tree, section, "P2TriggerHint", "Sensor · overlap events only", pk::MUTED); }
     let mask = super::popup::mask_label(co.collision_mask);
     form.picker(tree, section, "P2Mask", "Collision Mask", &mask, co.enabled);
-    let surface = state.canvas_fields_folded.contains("P2FoldSurface");
+    let surface = !state.canvas_fields_folded.contains("P2FoldSurface");
     component_header(tree, state, section, "P2FoldSurface", None, "Surface", surface, None);
     if surface {
+        super::material::build(tree, form, section, entity, false);
         for (field, title) in [(Field::Friction, "Friction"), (Field::Restitution, "Bounciness"), (Field::Density, "Density")] {
             form.number(tree, section, field, title);
         }

@@ -103,8 +103,14 @@ pub(super) fn build(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity
     form.toggle(tree, body, TRIGGER, "Is Trigger", collider.is_sensor, enabled);
     form.picker(tree, body, MASK, "Collision Mask", &popup::mask_label(collider.collision_mask), enabled);
     form.number(tree, body, Field::TileOffset, "Offset");
-    form.number(tree, body, Field::TileFriction, "Friction");
-    form.number(tree, body, Field::TileRestitution, "Bounciness");
+    let surface = !form.state.canvas_fields_folded.contains("P2FoldTilemapSurface");
+    crate::insp_widgets::component_header(tree, form.state, body, "P2FoldTilemapSurface", None, "Surface", surface, None);
+    if surface {
+        super::material::build(tree, form, body, entity, true);
+        form.number(tree, body, Field::TileFriction, "Friction");
+        form.number(tree, body, Field::TileRestitution, "Bounciness");
+        form.message(tree, body, "P2TilemapDensityNote", "Density · 1.0 (Fixed tilemap chunks)", pk::MUTED);
+    }
     if allowed {
         crate::inspector_2d::action(tree, form.state, body, REMOVE, "Remove Component");
     }

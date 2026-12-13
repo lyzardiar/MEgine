@@ -24,6 +24,7 @@ pub(crate) mod composite_picker;
 pub(crate) mod constant_force;
 mod focus;
 mod form;
+pub(crate) mod material;
 pub(crate) mod tile_collider;
 #[cfg(test)]
 mod tile_collider_tests;
@@ -93,6 +94,9 @@ pub(crate) struct PhysicsUi {
     pub(crate) keyboard_target: Option<String>,
     keyboard_order: RefCell<focus::TabOrder>,
     popup: Option<popup::LayerPopup>,
+    material_picker: Option<material::picker::Picker>,
+    pub(crate) material_hover: Option<(Entity, bool, bool)>,
+    pub(crate) material_drag_owner: Option<Entity>,
     area_menu: Option<(Entity, &'static str, bool)>,
     reveal: RefCell<Option<String>>,
     interpolation_owner: Option<Entity>,
@@ -110,12 +114,12 @@ pub(crate) struct PhysicsUi {
 impl PhysicsUi {
     pub(crate) fn dismiss_composite_picker(&mut self) { self.composite_picker = None; }
     pub(crate) fn clear_composite_error(&mut self) { self.composite_error = None; }
-    pub(crate) fn dismiss_popups(&mut self) { self.popup = None; self.area_menu = None; }
+    pub(crate) fn dismiss_popups(&mut self) { self.popup = None; self.area_menu = None; self.material_picker = None; }
 }
 
 pub(crate) fn pointer_focus(name: &str, state: &mut EditorState) {
     if state.open_menu != OpenMenu::Composite2DPicker && !popup::area_popup_open(state) { state.physics_ui.keyboard_target = None; }
-    if tile_collider::is_control(name) || composite::is_control(name) || name == interpolation::PICK || area_force::is_control(name) || surface_effector::is_control(name) || constant_force::is_control(name) || buoyancy_effector::is_control(name) || relative::is_control(name) {
+    if material::is_control(name) || tile_collider::is_control(name) || composite::is_control(name) || name == interpolation::PICK || area_force::is_control(name) || surface_effector::is_control(name) || constant_force::is_control(name) || buoyancy_effector::is_control(name) || relative::is_control(name) {
         state.focus_panel = FocusPanel::Inspector;
         state.physics_ui.keyboard_target = Some(name.into());
     }
@@ -175,6 +179,8 @@ impl Field {
 
     fn is_tile_collider(self) -> bool { matches!(self, Self::TileOffset | Self::TileFriction | Self::TileRestitution) }
 
+    fn material_surface_field(self) -> bool { matches!(self, Self::Friction | Self::Restitution | Self::Density | Self::TileFriction | Self::TileRestitution) }
+
     fn is_constant_force(self) -> bool { matches!(self, Self::ConstantWorld | Self::ConstantLocal | Self::ConstantTorque) }
 
     fn key(self, axis: usize) -> String {
@@ -200,6 +206,7 @@ impl Field {
             Self::Buoyancy(_) if value == 0.0 && text.split(['e', 'E']).next().is_some_and(|mantissa| mantissa.bytes().any(|digit| (b'1'..=b'9').contains(&digit))) => Err("Enter a finite number"),
             Self::Radius | Self::Extents | Self::Density if value < MIN_COLLIDER_SIZE_2D => Err("Must be at least 0.0001"),
             Self::LinearDamping | Self::AngularDamping | Self::HalfLength | Self::TileFriction | Self::Friction | Self::CompositeFriction | Self::Joint(_, joints::Number::MotorTorque) if value < 0.0 => Err("Must be at least 0"),
+            Self::Friction | Self::TileFriction if value > 100.0 => Err("Friction must be between 0 and 100"),
             Self::TileRestitution | Self::Restitution | Self::CompositeRestitution if !(0.0..=1.0).contains(&value) => Err("Bounciness must be between 0 and 1"),
             _ => one_way::validate(self, value),
         }
@@ -209,6 +216,11 @@ impl Field {
         let scalar = |v: f32, enabled| Some(([v, 0.0], enabled));
         if self == Self::Gravity { return Some((settings(world).gravity, true)); }
         let entity = entity?;
+        if matches!(self, Self::Friction | Self::Restitution | Self::TileFriction | Self::TileRestitution)
+            && let Some(effective) = material::bound_surface(world, entity, self.is_tile_collider()) {
+            let friction = matches!(self, Self::Friction | Self::TileFriction);
+            return scalar(if friction { effective.friction } else { effective.restitution }, false);
+        }
         if self.is_tile_collider() {
             let collider = world.get::<me_physics::TilemapCollider2D>(entity)?;
             let surface = collider.enabled && !collider.is_sensor;
@@ -432,7 +444,7 @@ pub(crate) fn begin_field(name: &str, state: &mut EditorState, app: &App) -> boo
     let Some((field, axis)) = name.strip_prefix("CanvasEdit_").and_then(Field::parse_key) else { return false };
     let entity = if field == Field::Gravity { None } else { state.inspected_entity() };
     if state.is_playing && field != Field::SurfaceSpeed { return true; }
-    if field.is_tile_collider() && !entity.is_some_and(|e| tile_collider::editable(state, e)) { return true; }
+    if (field.is_tile_collider() || field.material_surface_field()) && !entity.is_some_and(|e| tile_collider::editable(state, e)) { return true; }
     let buoyancy = matches!(field, Field::Buoyancy(_));
     if buoyancy && !entity.is_some_and(|entity| buoyancy_effector::editable(state, entity)) { return true; }
     let Some((values, true)) = field.read(&app.world, entity) else { return true };
@@ -475,7 +487,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, keep_invalid:
     state.canvas_replace_draft = false;
     let buoyancy = matches!(draft.field, Field::Buoyancy(_));
     if draft.field.is_constant_force() || buoyancy { state.ime_preedit.clear(); }
-    if draft.field.is_tile_collider() && !draft.entity.is_some_and(|e| state.inspected_entity() == Some(e) && tile_collider::editable(state, e)) { return true; }
+    if (draft.field.is_tile_collider() || draft.field.material_surface_field()) && !draft.entity.is_some_and(|e| state.inspected_entity() == Some(e) && tile_collider::editable(state, e)) { return true; }
     if buoyancy && !draft.entity.is_some_and(|entity| state.inspected_entity() == Some(entity) && buoyancy_effector::editable(state, entity)) { return true; }
     if (state.is_playing && draft.field != Field::SurfaceSpeed) || !draft.changed.contains(&true) { return true; }
     let Some((old, true)) = draft.field.read(&app.world, draft.entity) else { return true };
@@ -691,6 +703,7 @@ fn collider_edit(name: &str, current: Option<&Collider2D>) -> Option<Edit> {
 
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if begin_field(name, state, app) { return true; }
+    if material::command(name, state, app) { return true; }
     if tile_collider::command(name, state, app) { return true; }
     if is_attachment(name) {
         let owner = if state.open_menu == OpenMenu::Component { state.selected } else { state.inspected_entity() };
@@ -705,7 +718,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     if constant_force::command(name, state, app) || area_force::command(name, state, app) || surface_effector::command(name, state, app) || buoyancy_effector::command(name, state, app) { return true; }
     if interpolation::press(name, state, app) { return true; }
     if composite::command(name, state, app) || relative::handle(name, state, app) || joints::repair(name, state, app) || joints::handle(name, state, app) { return true; }
-    if let Some(fold) = ["P2FoldBody", "P2FoldCollider", "P2FoldSurface"].into_iter().find(|&fold| fold == name) {
+    if let Some(fold) = ["P2FoldBody", "P2FoldCollider", "P2FoldSurface", "P2FoldTilemapSurface"].into_iter().find(|&fold| fold == name) {
         if !state.canvas_fields_folded.remove(fold) { state.canvas_fields_folded.insert(fold); }
         return true;
     }

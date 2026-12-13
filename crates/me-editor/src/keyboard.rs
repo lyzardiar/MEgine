@@ -49,6 +49,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
         FocusedInput::RenderTextureSearch => { crate::render_texture_actions::text(state, s); }
         FocusedInput::CameraFollowTargetSearch => { crate::inspector_camera_follow_2d::picker::text(state, s); }
         FocusedInput::ScriptMenuSearch => crate::inspector_panel::script_input::update_search(state, s),
+        FocusedInput::PhysicsMaterialSearch => crate::physics_2d::material::picker::text(state, s),
         FocusedInput::PhysicsBodySearch => crate::physics_2d::connected_search_text(state, s),
         FocusedInput::AgentPrompt => state.agent_draft.push_str(s),
         FocusedInput::HierarchySearch => { state.hierarchy_search.push_str(s); hierarchy_search::reset_scroll(state); }
@@ -130,6 +131,7 @@ impl EditorInputController {
             }
             return;
         }
+        if crate::physics_2d::material::picker::key(state, app, input, self.modifiers) { return; }
         if crate::physics_material_2d::asset::key(input, self.modifiers, state, app) {
             if let Some(code) = input.code { self.editor_shortcut_keys.insert(code); }
             return;
@@ -594,7 +596,7 @@ impl EditorInputController {
                         FocusedInput::AssetSearch => { state.asset_search.pop(); state.assets_scroll = 0.0; }
                         FocusedInput::ProjectSearch => { state.project_search.pop(); state.reset_project_scroll(); }
                         FocusedInput::ConsoleSearch => { state.console_search.pop(); crate::console_panel::reset_scroll(state); }
-                        FocusedInput::None | FocusedInput::FrameDebugSearch | FocusedInput::FrameDebugGraphSearch | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup | FocusedInput::InspectorScript | FocusedInput::ScriptMenuSearch | FocusedInput::CameraFollowTargetSearch | FocusedInput::CameraStackSearch | FocusedInput::PhysicsBodySearch | FocusedInput::RenderTextureSearch => {}
+                        FocusedInput::None | FocusedInput::FrameDebugSearch | FocusedInput::FrameDebugGraphSearch | FocusedInput::TilePaletteSearch | FocusedInput::TileCreateName | FocusedInput::RuleTileCreateName | FocusedInput::RuleTileMatchGroup | FocusedInput::RuleTileConditionGroup | FocusedInput::InspectorScript | FocusedInput::ScriptMenuSearch | FocusedInput::CameraFollowTargetSearch | FocusedInput::CameraStackSearch | FocusedInput::PhysicsBodySearch | FocusedInput::PhysicsMaterialSearch | FocusedInput::RenderTextureSearch => {}
                     }
                     crate::inspector_ik2d::preview_field(state, app);
                     return;

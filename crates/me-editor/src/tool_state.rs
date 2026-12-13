@@ -219,6 +219,7 @@ pub enum FocusedInput {
     RenderTextureSearch,
     CameraStackSearch,
     PhysicsBodySearch,
+    PhysicsMaterialSearch,
     AssetSearch,
     ProjectSearch,
     ConsoleSearch,

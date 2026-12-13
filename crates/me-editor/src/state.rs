@@ -934,7 +934,7 @@ impl EditorState {
         self.localization_authoring.picker = None;
         if self.focused_input == FocusedInput::CameraFollowTargetSearch { self.focused_input = FocusedInput::None; self.ime_preedit.clear(); }
         if self.focused_input == FocusedInput::ScriptMenuSearch { self.focused_input = FocusedInput::None; }
-        if self.focused_input == FocusedInput::PhysicsBodySearch {
+        if matches!(self.focused_input, FocusedInput::PhysicsBodySearch | FocusedInput::PhysicsMaterialSearch) {
             self.focused_input = FocusedInput::None;
             self.ime_preedit.clear();
         }

@@ -107,6 +107,8 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("ui_navigation.select_on_up", &["UiNavUpPickBtn", "UiNavSelectUpBtn"]), ("ui_navigation.select_on_down", &["UiNavDownPickBtn", "UiNavSelectDownBtn"]),
     ("ui_navigation.select_on_left", &["UiNavLeftPickBtn", "UiNavSelectLeftBtn"]), ("ui_navigation.select_on_right", &["UiNavRightPickBtn", "UiNavSelectRightBtn"]),
     ("ui_slider.target_graphic", &["Slot_SliderTargetGraphic"]),
+    ("collider_2d.material", &["P2ColliderMatPick"]),
+    ("tilemap_collider_2d.material", &["P2TilemapMatPick"]),
     ("tilemap_collider_2d.enabled", &["P2TileEnabled"]),
     ("tilemap_collider_2d.geometry_mode", &["P2TileRects", "P2TileOutlines"]),
     ("tilemap_collider_2d.is_sensor", &["P2TileTrigger"]),

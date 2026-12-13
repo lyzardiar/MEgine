@@ -204,6 +204,7 @@ impl EditorInputController {
             }
             ActiveDrag::SpriteAsset { start, moved, path, key, folder, .. } => {
                 let crossed = moved || (x - start[0]).hypot(y - start[1]) >= 5.0;
+                crate::physics_2d::material::drag_hover(state, app, tree, self.cursor_px, crossed.then_some(path.as_path()));
                 if let Some(ActiveDrag::SpriteAsset { moved, .. }) = &mut self.active_drag { *moved = crossed; }
                 crate::inspector_panel::tile_inspector_actions::input::drag_hover(state, tree, self.cursor_px, (crossed && !folder).then_some(path.as_path())); crate::render_texture_actions::drag_hover(state, tree, self.cursor_px, crossed.then_some(path.as_path())); crate::inspector_2d::inspector_sprite_shape_2d::sprites::refresh_drop(state, tree, self.cursor_px, crossed.then_some(path.as_path()), key);
                 if let Some(tree) = tree.filter(|_| crossed && !folder) { crate::inspector_particle_2d::flipbook_actions::drag_hover(state, app, &hover_name(tree, x, y), &path, key); } else { crate::inspector_particle_2d::flipbook_actions::cancel_drag(state); }
@@ -656,6 +657,8 @@ impl EditorInputController {
                 Some(ActiveDrag::SpriteSlice(drag)) => crate::sprite_slice_editor::finish_drag(state, *drag, self.cursor_px),
                 Some(ActiveDrag::AudioAsset { source, path, start, double }) => crate::state::audio::input::finish_asset_pointer(tree, self.cursor_px, state, app, source.as_deref(), path, start, double, renderer),
                 Some(ActiveDrag::SpriteAsset { source, path, key, folder, deferred_click, start, moved }) => {
+                    let material_owner = state.physics_ui.material_drag_owner.take();
+                    state.physics_ui.material_hover = None;
                     crate::inspector_particle_2d::flipbook_actions::cancel_drag(state); state.render_texture.hover = None; crate::inspector_2d::inspector_sprite_shape_2d::sprites::refresh_drop(state, None, self.cursor_px, None, None);
                     crate::inspector_panel::tile_inspector_actions::input::drag_hover(state, None, self.cursor_px, None);
                     let [x, y] = self.cursor_px;
@@ -666,6 +669,7 @@ impl EditorInputController {
                         {
                             return;
                         }
+                        if crate::physics_2d::material::finish_drop(state, app, &hit, &path, material_owner) { return; }
                         if crate::asset_db::typed_material::drop_asset(state, app, &hit, &path) { return; }
                         if crate::inspector_components::physics_3d::material::drop_asset(state, app, &hit, &path) { return; }
                         if crate::inspector_2d::inspector_sprite_shape_2d::sprites::drop_asset(state, app, tree, self.cursor_px, &path, key) || crate::inspector_raw_image::drop_asset(state, app, &hit, &path) || crate::render_texture_actions::drop_asset(state, app, tree, self.cursor_px, &path) || !folder && crate::localization_settings_ui::drop_table(tree, state, app, self.cursor_px, &path) { return; }
@@ -853,6 +857,7 @@ impl EditorInputController {
             }
             return;
         }
+        if crate::physics_2d::material::picker::click(&name, state, app) { return; }
         if crate::inspector_camera_follow_2d::picker::click(&name, state, app) || crate::render_texture_actions::click(&name, state, app) { return; }
         crate::controls_ctx::finish_text_focus_on_press(&name, state, app);
         // Committing an inline rename rebuilds the asset index during this same press.
@@ -1244,7 +1249,9 @@ impl EditorInputController {
                 self.active_drag = Some(ActiveDrag::AudioAsset { source, path: asset.path, start: self.cursor_px, double: dbl });
                 return;
             }
-            let defer = asset.is_dir || crate::asset_db::typed_material::is_asset(&asset.path) && crate::asset_db::typed_material::has_drop_slot(tree)
+            let material_slot = crate::physics_2d::material::has_slot(tree);
+            state.physics_ui.material_drag_owner = state.inspected_entity().filter(|_| material_slot);
+            let defer = asset.is_dir || material_slot || crate::asset_db::typed_material::is_asset(&asset.path) && crate::asset_db::typed_material::has_drop_slot(tree)
                 || crate::render_texture_actions::target_available(tree) || crate::inspector_panel::tile_inspector_actions::input::preserve_inspector_for_drag(state, &asset.path)
                 || asset.name.to_ascii_lowercase().ends_with(".physmat.ron") && find_named_rect(tree, crate::inspector_components::physics_3d::material::PICK).is_some()
                 || crate::asset_db::is_prefab_asset(&asset.path) && find_named_rect(tree, crate::inspector_virtual_list_actions::TEMPLATE).is_some()
