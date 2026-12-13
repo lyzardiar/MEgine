@@ -90,6 +90,124 @@ fn project_editor() -> (Editor, PathBuf, Project) {
 }
 
 #[test]
+fn particle_3d_creation_menu_spawns_an_undoable_standalone_emitter() {
+    let mut editor = Editor::new(EditorState::default());
+    let selected = editor.state.selected.unwrap();
+    let point = me_base::Vec3::new(1.0, 2.0, 3.0);
+    editor.state.cam_target = point;
+
+    editor.click("Menu_GameObject");
+    editor.click("MenuSub_go-effects");
+    editor.click(CREATE);
+
+    let emitter = editor.state.selected.unwrap();
+    assert_ne!(emitter, selected);
+    assert!(editor.app.world.get::<ParticleSystem3D>(selected).is_none());
+    assert!(editor.app.world.get::<me_ecs::ParentEntity>(emitter).is_none());
+    assert!(editor.app.world.get::<ParticleSystem2D>(emitter).is_none());
+    assert_eq!(editor.app.world.get::<me_scene::SceneName>(emitter).unwrap().0, TITLE);
+    assert_eq!(editor.app.world.get::<me_ecs::LocalTransform>(emitter).unwrap().translation, point.to_array());
+    assert_eq!(editor.value(), &ParticleSystem3D::default());
+    assert_eq!(editor.history(), (1, 0));
+
+    assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Create Particle System 3D"));
+    assert!(editor.app.world.get_entity(emitter).is_err());
+    assert_eq!(editor.state.redo(&mut editor.app).as_deref(), Some("Create Particle System 3D"));
+    let (restored, settings) = editor.app.world.query::<(Entity, &ParticleSystem3D)>()
+        .single(&editor.app.world).unwrap();
+    assert_eq!(settings, &ParticleSystem3D::default());
+    assert_eq!(editor.app.world.get::<me_ecs::LocalTransform>(restored).unwrap().translation, point.to_array());
+    assert_eq!(editor.history(), (1, 0));
+
+    editor.state.close_menus();
+    editor.click("Hier_Create");
+    editor.click("MenuSub_go-effects");
+    editor.click(CREATE);
+    assert_ne!(editor.state.selected, Some(restored));
+    assert_eq!(editor.value(), &ParticleSystem3D::default());
+    assert_eq!(editor.history(), (2, 0));
+
+    let tree = editor.tree();
+    let view = find_rect(&tree, "scene_view").unwrap();
+    let [x, y] = [view.x + view.width * 0.4, view.y + view.height * 0.5];
+    editor.input.handle_cursor_moved(x, y, Some(&tree), &mut editor.state, &mut editor.app);
+    for event in [ElementState::Pressed, ElementState::Released] {
+        editor.input.handle_mouse_button(MouseButton::Right, event, &tree, &mut editor.state, &mut editor.app, None);
+    }
+    assert_eq!(editor.state.open_menu, OpenMenu::SceneContext);
+    let point = editor.state.scene_context_position().or(editor.state.scene_ctx_front).unwrap();
+    editor.click("MenuSub_scene-create");
+    editor.click("MenuNestedSub_go-effects");
+    editor.click(CREATE);
+    let emitter = editor.state.selected.unwrap();
+    assert_eq!(editor.app.world.get::<me_ecs::LocalTransform>(emitter).unwrap().translation, point.to_array());
+    assert_eq!(editor.history(), (3, 0));
+    assert_eq!(editor.state.open_menu, OpenMenu::None);
+}
+
+#[test]
+fn particle_3d_component_reset_duplicate_and_play_lock() {
+    let mut editor = Editor::new(EditorState::default());
+    editor.click("OpenAddCompBtn");
+    editor.click("MenuSub_comp-effects");
+    editor.click(ADD_INSP);
+    editor.click("Particle3DAddBurst");
+    let authored = editor.value().clone();
+    assert_ne!(authored, ParticleSystem3D::default());
+
+    for (anchor, add) in [("Menu_Component", ADD), ("OpenAddCompBtn", ADD_INSP)] {
+        editor.click(anchor);
+        editor.click("MenuSub_comp-effects");
+        assert!(find_rect(&editor.tree(), add).is_none());
+        editor.command(add);
+        assert_eq!(editor.value(), &authored);
+        assert_eq!(editor.history(), (2, 0));
+        editor.state.close_menus();
+    }
+
+    editor.click(MENU);
+    editor.click("Particle3DReset");
+    assert_eq!(editor.value(), &ParticleSystem3D::default());
+    assert_eq!(editor.history(), (3, 0));
+    editor.click(MENU);
+    editor.click("Particle3DReset");
+    assert_eq!(editor.history(), (3, 0));
+    assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Reset Particle System 3D"));
+    assert_eq!(editor.value(), &authored);
+    assert_eq!(editor.state.redo(&mut editor.app).as_deref(), Some("Reset Particle System 3D"));
+    assert_eq!(editor.value(), &ParticleSystem3D::default());
+    editor.state.undo(&mut editor.app).unwrap();
+
+    editor.click(MENU);
+    editor.command("PlayButton");
+    assert!(editor.state.is_playing);
+    assert_eq!(editor.state.open_menu, OpenMenu::None);
+    assert!(find_rect(&editor.tree(), MENU).is_none());
+    assert!(picker_entries(&editor.state, &editor.app, MENU).unwrap().iter()
+        .all(|entry| matches!(entry, MenuEntry::Item { enabled: false, .. })));
+
+    let selection = editor.state.selected;
+    let history = editor.history();
+    for action in [MENU, "Particle3DReset", "Particle3DRemove", ADD, ADD_INSP, CREATE] {
+        editor.command(action);
+        assert_eq!(editor.state.open_menu, OpenMenu::None, "{action}");
+    }
+    assert_eq!(editor.state.selected, selection);
+    assert_eq!(editor.value(), &authored);
+    assert_eq!(editor.history(), history);
+
+    editor.click("Menu_GameObject");
+    editor.click("MenuSub_go-effects");
+    assert!(find_rect(&editor.tree(), CREATE).is_none());
+    editor.state.close_menus();
+    editor.command("PlayButton");
+    assert!(!editor.state.is_playing);
+    assert_eq!(editor.value(), &authored);
+    assert_eq!(editor.history(), history);
+    assert!(find_rect(&editor.tree(), MENU).is_some());
+}
+
+#[test]
 fn particle_3d_inspector_author_and_scene_roundtrip() {
     let (mut editor, sprite, _project) = project_editor();
     editor.click("OpenAddCompBtn");

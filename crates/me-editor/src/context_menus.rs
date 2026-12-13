@@ -133,6 +133,7 @@ pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuE
         item_ex("CreateChildBtn", Some(ic::PLUS), "Create Empty Child", "Alt+Shift+N", has_sel && !state.is_playing && !child_locked, false),
         submenu("3d-object", Some(ic::HEXAGON), "3D Object", create_3d_object_entries(state.is_playing)),
         crate::canvas_menus::sprite_menu(state.is_playing),
+        crate::canvas_menus::effects_menu(state.is_playing),
         crate::canvas_menus::ui_menu(state.is_playing),
         submenu("light", Some(ic::SUN), "Light", create_light_entries(state.is_playing)),
         submenu("audio", Some(ic::MUSIC), "Audio", create_audio_entries(!state.is_playing)),

@@ -517,6 +517,26 @@ impl EditorState {
         }
     }
 
+    pub(crate) fn create_particle_3d(&mut self, app: &mut App) {
+        let point = if self.open_menu == crate::state::OpenMenu::SceneContext {
+            self.scene_context_position().or(self.scene_ctx_front).unwrap_or(self.cam_target)
+        } else {
+            self.cam_target
+        };
+        let local = LocalTransform::from_translation(point);
+        let index = crate::canvas_ops::next_sibling(&app.world, None);
+        let name = crate::inspector_particle_3d::TITLE;
+        let op = parent::authored_node(name.into(), "EditorCreated", local, None, index, |world, root| {
+            world.entity_mut(root).insert(me_vfx::ParticleSystem3D::default());
+        });
+        let batch = TransactionBatch { label: format!("Create {name}"), ops: vec![op] };
+        if let Some(root) = self.commit_tx(app, batch).and_then(|entities| entities.first().copied()) {
+            self.collapsed_nodes.remove(&crate::panels::SCENE_ROOT_KEY);
+            self.select_entity(Some(root), app);
+            self.script_ui.reveal_hierarchy.set(Some(root));
+        }
+    }
+
     /// Unity-complete GameObject factory: Empty, Child, 6 3D Primitives, Lights, Camera, Audio, Timeline, Physics.
     pub fn spawn_gameobject(&mut self, kind: &str, parent: Option<Entity>, app: &mut App) {
         if parent.is_some() && self.block_single_entity_action() { return; }

@@ -22,6 +22,7 @@ use std::{cell::{Cell, RefCell}, collections::BTreeMap};
 use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
 pub(crate) const TITLE: &str = "Particle System 3D";
+const CREATE: &str = "CreateParticle3D";
 const ADD: &str = "AddParticle3D";
 const ADD_INSP: &str = "InspAddParticle3D";
 const MENU: &str = "Particle3DComponentMenu";
@@ -64,11 +65,21 @@ fn dual(app: &App, entity: Entity) -> bool {
     app.world.get::<ParticleSystem2D>(entity).is_some() && app.world.get::<ParticleSystem3D>(entity).is_some()
 }
 
+fn writable(state: &EditorState, entity: Entity) -> bool {
+    crate::inspector_actions::components::edit_lock(state, entity).is_empty()
+}
+
 fn attachment_error(state: &EditorState, app: &App, entity: Option<Entity>) -> Option<&'static str> {
     if state.is_playing { return Some("Locked during Play"); }
-    let Some(entity) = entity.filter(|&entity| app.world.get_entity(entity).is_ok()) else { return Some("Select a GameObject"); };
-    if !crate::particle_2d_ops::writable(state, entity) { return Some("GameObject is locked"); }
+    let Some(entity) = entity else { return Some("Select a GameObject"); };
+    let reason = crate::inspector_actions::components::blocked(state, app, entity);
+    if !reason.is_empty() { return Some(reason); }
     app.world.get::<ParticleSystem3D>(entity).map(|_| "Already added")
+}
+
+pub(crate) fn creation_entry(playing: bool) -> MenuEntry {
+    item_ex(CREATE, Some(me_ui::icons::lucide::SPARKLES), TITLE,
+        if playing { "Locked during Play" } else { "" }, !playing, false)
 }
 
 pub(crate) fn add_entry(state: &EditorState, app: &App, entity: Option<Entity>, inspector: bool) -> MenuEntry {
@@ -77,7 +88,7 @@ pub(crate) fn add_entry(state: &EditorState, app: &App, entity: Option<Entity>, 
 }
 
 fn commit(state: &mut EditorState, app: &mut App, entity: Entity, value: Option<ParticleSystem3D>, label: &str) -> Result<(), Issue> {
-    if state.is_playing || app.world.get::<ParticleSystem3D>(entity) == value.as_ref() { return Ok(()); }
+    if !writable(state, entity) || app.world.get::<ParticleSystem3D>(entity) == value.as_ref() { return Ok(()); }
     if let Some(value) = &value { value.validate().map_err(Issue::from)?; }
     let op = SceneOp::SetParticle3D { entity_bits: entity.to_bits(), settings: value.map(Box::new) };
     state.commit_tx(app, TransactionBatch { label: label.into(), ops: vec![op] })
@@ -154,7 +165,14 @@ fn preview_name(kind: PreviewKind) -> &'static str {
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Option<Vec<MenuEntry>> {
     Some(match picker {
-        MENU => vec![item_ex("Particle3DRemove", None, "Remove Component", "", !state.is_playing, false)],
+        MENU => {
+            let entity = state.inspected_entity().filter(|&entity| app.world.get::<ParticleSystem3D>(entity).is_some())?;
+            let reason = crate::inspector_actions::components::edit_lock(state, entity);
+            vec![
+                item_ex("Particle3DReset", None, "Reset", reason, reason.is_empty(), false),
+                item_ex("Particle3DRemove", None, "Remove Component", reason, reason.is_empty(), false),
+            ]
+        }
         TEXTURE => crate::inspector_2d_actions::sprite_picker_entries(state, TEXTURE),
         BLEND => {
             let current = settings(state, app)?.blend_mode;
@@ -174,8 +192,15 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
 }
 
 pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if name == CREATE {
+        if !state.is_playing {
+            state.create_particle_3d(app);
+            state.particle_3d_inspector.folds[0] = true;
+        }
+        return true;
+    }
     if matches!(name, ADD | ADD_INSP) {
-        let target = if name == ADD { state.selected } else { state.inspected_entity() };
+        let target = if name == ADD { state.selected.filter(|_| !state.multi_selected()) } else { state.inspected_entity() };
         if let Some(reason) = attachment_error(state, app, target) { state.status_message = reason.into(); }
         else if let Some(entity) = target {
             state.particle_3d_inspector.issue = commit(state, app, entity, Some(ParticleSystem3D::default()), "Add Particle System 3D").err();
@@ -185,7 +210,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool
     }
     if let Some((picker, value)) = name.strip_prefix("CanvasPick_").and_then(|name| name.rsplit_once('_')) {
         if !matches!(picker, TEXTURE | BLEND | PREVIEW) { return false; }
-        if !state.is_playing {
+        if state.inspected_entity().is_some_and(|entity| writable(state, entity)) {
             match picker {
                 TEXTURE => choose_texture(value, state, app),
                 BLEND => if let Some(blend) = value.parse::<usize>().ok().and_then(|index| BLENDS.get(index)) {
@@ -211,7 +236,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool
     if command == "RevealTexture" { reveal_renderer_field(state, TEXTURE); return true; }
     if command == "RevealMaxAlive" { reveal_renderer_field(state, MAX_ALIVE); return true; }
     if command == "LocateTexture" { locate_texture(state, app); return true; }
-    if state.is_playing { return true; }
+    if !writable(state, entity) { return true; }
     if let Some(field) = name.strip_prefix(fields::PREFIX) { fields::begin(state, app, field); return true; }
     if let Some(index) = command.strip_prefix("DeleteBurst_").and_then(|index| index.parse::<usize>().ok()) {
         change(state, app, "Remove Particle Burst", |value| { if index < value.bursts.len() { value.bursts.remove(index); } });
@@ -221,9 +246,14 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool
         MENU | TEXTURE | BLEND => open_picker(state, name),
         PREVIEW if dual(app, entity) => open_picker(state, name),
         _ => match command {
-            "Remove" => {
+            "Reset" | "Remove" => {
                 discard(state);
-                state.particle_3d_inspector.issue = commit(state, app, entity, None, "Remove Particle System 3D").err();
+                let (value, label) = if command == "Reset" {
+                    (Some(ParticleSystem3D::default()), "Reset Particle System 3D")
+                } else {
+                    (None, "Remove Particle System 3D")
+                };
+                state.particle_3d_inspector.issue = commit(state, app, entity, value, label).err();
             }
             "Enabled" => change(state, app, "Toggle Particle System 3D", |value| value.enabled ^= true),
             "Awake" => change(state, app, "Toggle Play on Awake", |value| value.play_on_awake ^= true),
@@ -280,7 +310,9 @@ fn locate_texture(state: &mut EditorState, app: &App) {
         state.selected_asset = Some(source);
         state.project_sprite_slice = reference.slice_id;
         state.focus_panel = FocusPanel::Project;
-    } else { open_picker(state, TEXTURE); }
+    } else if state.inspected_entity().is_some_and(|entity| writable(state, entity)) {
+        open_picker(state, TEXTURE);
+    }
 }
 
 fn reveal_renderer_field(state: &mut EditorState, field: &str) {

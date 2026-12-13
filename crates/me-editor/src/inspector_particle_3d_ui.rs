@@ -1,6 +1,6 @@
 //! Responsive Inspector rows, shared curve graph and keyboard focus geometry.
 
-use super::{BLEND, FOLDS, Issue, MENU, PREVIEW, TEXTURE, TITLE, dual, fields, preview_name, selected_kind, sprite_ref};
+use super::{BLEND, FOLDS, Issue, MENU, PREVIEW, TEXTURE, TITLE, dual, fields, preview_name, selected_kind, sprite_ref, writable};
 use crate::canvas_preview::{SpriteAssetProblem, resolve_sprite_source, sprite_reference_label};
 use crate::insp_widgets::{component_header, compact_inspector_section, field_box, picker_field, section_body};
 use crate::inspector_particle_2d::{curve::{Curve, graph_named}, ui::{button, note}};
@@ -27,7 +27,7 @@ fn issue_group(field: &str) -> usize {
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, width: f32) {
     let Some(value) = app.world.get::<ParticleSystem3D>(entity) else { return; };
     let inspector = &state.particle_3d_inspector;
-    let editable = !state.is_playing;
+    let editable = writable(state, entity);
     let invalid = value.validate().err().map(Issue::from);
     let issue = inspector.issue.as_ref().or(invalid.as_ref());
     let reference = sprite_ref(value);
@@ -54,7 +54,10 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     component_header(tree, state, parent, "Particle3DFoldComponent", Some((ic::SPARKLES, pk::IC_CANVAS)), TITLE, open,
         editable.then_some((MENU, ic::MORE_VERTICAL)));
     if !open { return; }
-    if !editable { note(tree, parent, "Particle3DLocked", "Author fields locked during Play", width, pk::MUTED, false); }
+    if !editable {
+        let reason = crate::inspector_actions::components::edit_lock(state, entity);
+        note(tree, parent, "Particle3DLocked", reason, width, pk::MUTED, false);
+    }
     for (index, title) in ["Main", "Emission", "Over Lifetime", "Renderer"].into_iter().enumerate() {
         let group = index + 1;
         let id = format!("Particle3DFold{}", FOLDS[group]);

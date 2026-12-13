@@ -1,6 +1,6 @@
 //! Atomic author groups and pointer scrubbing for numeric inputs.
 
-use super::{Curve, Issue, commit, settings};
+use super::{Curve, Issue, commit, settings, writable};
 use crate::state::{EditorState, FocusPanel, FocusedInput};
 use me_app::App;
 use me_vfx::ParticleSystem3D;
@@ -30,7 +30,7 @@ fn remember(state: &mut EditorState) {
 }
 
 pub(super) fn begin(state: &mut EditorState, app: &App, field: &str) {
-    if state.is_playing || current(state) == Some(field) { return; }
+    if !state.inspected_entity().is_some_and(|entity| writable(state, entity)) || current(state) == Some(field) { return; }
     let value = if field.starts_with("key.") {
         state.particle_3d_inspector.curve.as_ref().and_then(|curve| curve.read(field))
     } else { settings(state, app).and_then(|value| read(value, field)) };
@@ -64,7 +64,7 @@ pub(crate) fn finish(state: &mut EditorState, app: &mut App, enter: bool) -> boo
     let Some(field) = current(state).map(str::to_owned) else { return false; };
     remember(state);
     let text = &state.particle_3d_inspector.text;
-    let result = if state.is_playing { Ok(()) }
+    let result = if !state.inspected_entity().is_some_and(|entity| writable(state, entity)) { Ok(()) }
     else if field.starts_with("key.") {
         state.particle_3d_inspector.curve.clone().map_or(Ok(()), |mut curve: Curve| {
             curve.assign(text)?;
@@ -82,7 +82,8 @@ pub(crate) fn finish(state: &mut EditorState, app: &mut App, enter: bool) -> boo
 }
 
 pub(super) fn press(state: &mut EditorState, app: &mut App, field: &str, x: f32) -> bool {
-    if state.is_playing || settings(state, app).and_then(|value| read(value, field)).is_none() { return false; }
+    if !state.inspected_entity().is_some_and(|entity| writable(state, entity))
+        || settings(state, app).and_then(|value| read(value, field)).is_none() { return false; }
     let id = format!("{PREFIX}{field}");
     if !keep_text_focus(state, &id) { crate::keyboard::finish_text_focus(state, app); }
     begin(state, app, field);

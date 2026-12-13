@@ -55,9 +55,15 @@ pub(crate) fn camera_menu(playing: bool) -> MenuEntry {
     ])
 }
 
+pub(crate) fn effects_menu(playing: bool) -> MenuEntry {
+    submenu("go-effects", Some(ic::SPARKLES), "Effects", vec![
+        crate::inspector_particle_3d::creation_entry(playing),
+    ])
+}
+
 pub(crate) fn scene_create_entries(playing: bool, is_2d: bool) -> Vec<MenuEntry> {
     let mut entries = crate::context_menus::create_3d_object_entries(playing);
-    entries.extend([MenuEntry::Separator, sprite_menu(playing), camera_menu(playing), ui_menu(playing)]);
+    entries.extend([MenuEntry::Separator, sprite_menu(playing), effects_menu(playing), camera_menu(playing), ui_menu(playing)]);
     if is_2d { entries.push(submenu("scene-create-light", Some(ic::SUN), "Light", crate::context_menus::create_light_entries(playing))); }
     entries
 }
