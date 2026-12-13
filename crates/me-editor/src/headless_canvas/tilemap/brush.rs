@@ -1,6 +1,7 @@
 use super::{BLUE, RED, Replay, VerifyResult};
+use crate::tile_palette::TileTool;
 use me_base::{Quat, Vec3};
-use me_ecs::{LocalTransform, SceneActive, tilemap::{CELL_MAX, CellCoord, Grid2D}};
+use me_ecs::{LocalTransform, SceneActive, tilemap::{CELL_MAX, CellCoord, Grid2D, TileRef}};
 use std::io::Write;
 use std::path::Path;
 use winit::event::ElementState::{Pressed, Released};
@@ -11,21 +12,39 @@ pub(super) fn pick_layer(replay: &mut Replay) -> VerifyResult {
     let data = replay.ui.snapshot();
     let history = replay.history();
     let dirty = replay.ui.state.scene_dirty;
-    replay.tool("Pick");
-    replay.click_cell(15, 0);
-    replay.assert_selected_asset(&replay.root().join(BLUE));
-
+    pick_and_ping(replay, BLUE);
     replay.target("Front");
-    replay.click_cell(15, 0);
-    replay.assert_selected_asset(&replay.root().join(RED));
+    pick_and_ping(replay, RED);
+
+    replay.tool("Pick");
     replay.click_cell(1, 1);
     assert!(!replay.selection_available(), "consecutive Pick on an empty cell must clear selection");
+    let state = &replay.ui.state;
+    assert_eq!(state.tile_palette.selected_tile(state), None, "empty cell must clear the Palette tile");
+    assert_eq!(state.tile_brush.tile(), None, "empty cell must clear the brush tile");
+    assert_eq!(state.tile_palette.active_tool(), Some(TileTool::Pick));
+    assert_eq!(state.tile_brush.mode(), Some(TileTool::Pick.brush_mode()));
     assert_eq!(replay.ui.snapshot(), data);
     assert_eq!(replay.history(), history);
     assert_eq!(replay.ui.state.scene_dirty, dirty);
     assert_eq!(replay.dimensions(base), (7, 5));
     replay.capture("TP-03-pick")?;
     Ok(())
+}
+
+fn pick_and_ping(replay: &mut Replay, tile: &str) {
+    // A successful Pick activates Paint with the sampled tile.
+    replay.tool("Pick");
+    assert_eq!(replay.ui.state.tile_brush.mode(), Some(TileTool::Pick.brush_mode()));
+    replay.click_cell(15, 0);
+
+    let expected = TileRef { tile_guid: replay.guid(tile), tile_path: tile.into() };
+    let state = &replay.ui.state;
+    assert_eq!(state.tile_palette.selected_tile(state).as_ref(), Some(&expected), "Palette tile after Pick");
+    assert_eq!(state.tile_brush.tile(), Some(&expected), "brush tile after Pick");
+    assert_eq!(state.tile_palette.active_tool(), Some(TileTool::Paint));
+    assert_eq!(state.tile_brush.mode(), Some(TileTool::Paint.brush_mode()));
+    replay.assert_selected_asset(&replay.root().join(tile));
 }
 
 pub(super) fn coordinate_projection(replay: &mut Replay) -> VerifyResult {
