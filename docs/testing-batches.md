@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E321`、`E322`、`E323` 对应 `144de99de0..526834c4ed`（含首尾）。Windows Debug 修正用例的切片序号与动态刚体条件后通过，扩展引用检查后 17 项通过。证据在本地 `tmp/docs-artifacts/editor-wave2/batch103-*`。
+
 - `E318`、`E319`、`E320` 对应 `aa627f33be..aacba9b77b`（含首尾）。Windows Debug 修正新增用例坐标类型及导入后，16 项通过，含四组新增直接断言。证据在本地 `tmp/docs-artifacts/editor-wave2/batch102-*`。
 
 - `E315`、`E316`、`E317` 对应 `dd03836fcd..23d0e6f6a2`（含首尾）。Windows Debug 额外 GPU counters 特性编译因磁盘余量主动中止（101）。改用隔离测试目录和常规特性，最终版本 40 项通过，含实际离屏 GPU。证据在本地 `tmp/docs-artifacts/editor-wave2/batch101-*`。
