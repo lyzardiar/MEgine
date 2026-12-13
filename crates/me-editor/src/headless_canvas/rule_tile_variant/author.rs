@@ -74,7 +74,8 @@ impl Replay {
         let source = self.driver.root().join(SHEET);
         let index = self.driver.editor.state.asset_index.iter().position(|entry| entry.path == source).expect("fixture Sprite indexed");
         self.inspector_click("RuleSlicePick_1");
-        self.click(&format!("CanvasPick_RuleSlicePick_1_{index}-2"));
+        let revision = self.driver.editor.state.asset_index_revision;
+        self.click(&format!("CanvasPick_RuleSlicePick_1_{revision}~{index}-2"));
         assert_eq!(crate::rule_tile_actions::draft(&self.driver.editor.state).expect("base RuleTile draft").author.rules[1],
             me_asset::TilingRule { id:31, ..initial_rules.rules[0].clone() }, "rule 31 must match old rule 10's authored fields");
         self.publish("RuleTileApplyBtn");

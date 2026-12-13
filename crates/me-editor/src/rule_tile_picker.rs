@@ -24,6 +24,11 @@ fn indexed(name: &str) -> Option<(&str, usize)> {
     Some((kind, index.parse().ok()?))
 }
 
+fn asset_row(state: &EditorState, value: &str) -> Option<usize> {
+    let (revision, row) = value.split_once('~')?;
+    (revision.parse::<u64>().ok()? == state.asset_index_revision).then_some(row.parse().ok()?)
+}
+
 fn open(state: &mut EditorState, picker: &str) {
     state.rule_tile.picker_anchor = None;
     state.canvas_picker = Some(picker.into());
@@ -60,7 +65,7 @@ pub(crate) fn picker_entries(state: &EditorState, id: &str) -> Option<Vec<MenuEn
         "RuleSpecificPicker" => return Some(specific_entries(state)),
         "RuleTileCreateFolderPick" => {
             let rows = state.asset_index.iter().enumerate().filter(|(_, e)| e.is_dir && e.path.starts_with(&state.assets_root))
-                .map(|(i, e)| (i.to_string(), state.rel_path(&e.path))).collect();
+                .map(|(i, e)| (format!("{}~{i}", state.asset_index_revision), state.rel_path(&e.path))).collect();
             return Some(page(state, rows, Some(("root", "assets")), id));
         }
         "RuleTileCreateSpritePick" | "RuleTileDefaultSpritePickBtn" => return Some(sprite_entries(state, id, None, false)),
@@ -89,7 +94,7 @@ fn sprite_entries(state: &EditorState, id: &str, source: Option<me_base::AssetGu
         let (key, _, name) = sprite(state, &state.asset_index[i].path, slice)?;
         if source.is_some_and(|guid| guid != key.guid) { return None; }
         let label = if source.is_none() { label } else if slice == 0 { "Whole Sprite · #0".into() } else { format!("{name} · #{slice}") };
-        Some((format!("{i}-{slice}"), label))
+        Some((format!("{}~{i}-{slice}", state.asset_index_revision), label))
     }).collect();
     page(state, rows, prefix, id)
 }
@@ -97,7 +102,7 @@ fn sprite_entries(state: &EditorState, id: &str, source: Option<me_base::AssetGu
 pub(crate) fn specific_entries(state: &EditorState) -> Vec<MenuEntry> {
     let mut rows: Vec<_> = state.asset_index.iter().enumerate()
         .filter(|(_, e)| !e.is_dir && (TileAsset::is_asset_path(&e.path) || is_asset(&e.path)))
-        .map(|(i, e)| (i.to_string(), state.rel_path(&e.path))).collect();
+        .map(|(i, e)| (format!("{}~{i}", state.asset_index_revision), state.rel_path(&e.path))).collect();
     rows.sort_by_cached_key(|(_, path)| path.to_lowercase());
     page(state, rows, None, "RuleSpecificPicker")
 }
@@ -141,7 +146,7 @@ pub(super) fn command(name: &str, state: &mut EditorState) -> bool {
 fn pick(state: &mut EditorState, id: &str, value: &str) {
     if id == "RuleTileCreateFolderPick" {
         let path = if value == "root" { Some(state.assets_root.clone()) } else {
-            value.parse::<usize>().ok().and_then(|i| state.asset_index.get(i)).filter(|e| e.is_dir && e.path.starts_with(&state.assets_root)).map(|e| e.path.clone())
+            asset_row(state, value).and_then(|i| state.asset_index.get(i)).filter(|e| e.is_dir && e.path.starts_with(&state.assets_root)).map(|e| e.path.clone())
         };
         if let Some(dialog) = &mut state.rule_tile.create && let Some(path) = path { dialog.folder = path; dialog.error = None; }
         state.focused_input = FocusedInput::RuleTileCreateName;
@@ -149,7 +154,7 @@ fn pick(state: &mut EditorState, id: &str, value: &str) {
     }
     let sprite = || {
         let (index, slice) = value.split_once('-')?;
-        sprite(state, &state.asset_index.get(index.parse::<usize>().ok()?)?.path, slice.parse().ok()?)
+        sprite(state, &state.asset_index.get(asset_row(state, index)?)?.path, slice.parse().ok()?)
     };
     if id == "RuleTileCreateSpritePick" || id == "RuleTileDefaultSpritePickBtn" {
         if let Some((key, path, _)) = sprite() {
@@ -167,7 +172,8 @@ fn pick(state: &mut EditorState, id: &str, value: &str) {
         return;
     }
     if id == "RuleSpecificPicker" {
-        if let Some(e) = value.parse::<usize>().ok().and_then(|i| state.asset_index.get(i)) {
+        if let Some(e) = asset_row(state, value).and_then(|i| state.asset_index.get(i))
+            .filter(|e| !e.is_dir && (TileAsset::is_asset_path(&e.path) || is_asset(&e.path))) {
             let importer = if is_asset(&e.path) { ImporterKind::RuleTile } else { ImporterKind::Tile };
             if let Ok(meta) = AssetMeta::read(&e.path, "", importer) && meta.importer == importer && !meta.guid.is_zero() {
                 let cond = Cond::Specific { guid: meta.guid, path: state.rel_path(&e.path) };
@@ -204,6 +210,7 @@ fn pick(state: &mut EditorState, id: &str, value: &str) {
     }
     let Some((kind, i)) = indexed(id) else { return };
     let chosen = sprite();
+    let existing_source = draft(state).and_then(|draft| output(&draft.author, i)).map(|(key, _)| key.guid);
     let n = value.parse::<usize>().ok();
     modify(state, |d| {
         let Some(rule) = d.author.rules.get_mut(i) else { return };
@@ -220,7 +227,11 @@ fn pick(state: &mut EditorState, id: &str, value: &str) {
                 rule.sprite_path = path;
                 rule.sprite_slice_id = key.slice_id;
             },
-            "RuleSlicePick" | "RuleRebindSlice" => if let Some((key, _, _)) = chosen { rule.sprite_slice_id = key.slice_id; },
+            "RuleSlicePick" | "RuleRebindSlice" => {
+                if let Some((key, _, _)) = chosen.filter(|(key, _, _)| Some(key.guid) == existing_source) {
+                    rule.sprite_slice_id = key.slice_id;
+                }
+            }
             _ => {}
         }
     });

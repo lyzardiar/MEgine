@@ -162,7 +162,7 @@ fn verify_atlas(editor: &mut Verification, project: &Path, output: &Path) -> Ver
 
     show_page(editor, &atlas, panel.page_index);
     editor.click("SpriteAtlasInspectEntryBtn");
-    editor.click(&format!("SpriteAtlasEntry_{panel_index}"));
+    editor.click(&crate::sprite_atlas_ui::entry_choice(panel_index, panel.key));
     editor.click("SpriteAtlasOneToOneBtn");
     select_asset(editor, &project.join(PANEL));
     editor.click("SpriteSrgbToggle");

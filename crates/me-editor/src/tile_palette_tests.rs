@@ -507,7 +507,8 @@ mod rule_tile {
         click(&mut input, &tree, "RuleTileCreateSpritePick", &mut state, &mut app);
         let tree = crate::workspace::build_editor_ui_tree(&theme, &mut app, &state, 880.0, 640.0);
         let index = state.asset_index.iter().position(|entry| entry.path == path).unwrap();
-        click(&mut input, &tree, &format!("CanvasPick_RuleTileCreateSpritePick_{index}-0"), &mut state, &mut app);
+        let revision = state.asset_index_revision;
+        click(&mut input, &tree, &format!("CanvasPick_RuleTileCreateSpritePick_{revision}~{index}-0"), &mut state, &mut app);
         assert_eq!(state.focused_input, FocusedInput::RuleTileCreateName);
         let tree = crate::workspace::build_editor_ui_tree(&theme, &mut app, &state, 880.0, 640.0);
         click(&mut input, &tree, "RuleTileCreateConfirm", &mut state, &mut app);

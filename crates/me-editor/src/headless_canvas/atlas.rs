@@ -70,7 +70,7 @@ fn verify_cold_preview(editor: &mut Verification, project: &Path, output: &Path)
     for _ in 0..entry.page_index { editor.click(crate::sprite_atlas_ui::PAGE_NEXT); }
     let before = editor.capture(&output.join("atlas-small-entry-unselected.png"))?;
     editor.click("SpriteAtlasInspectEntryBtn");
-    editor.click(&format!("SpriteAtlasEntry_{index}"));
+    editor.click(&crate::sprite_atlas_ui::entry_choice(index, entry.key));
     let highlight = find_named_rect(&editor.tree(), "SpriteAtlasPagePreview::region").expect("selected Sprite outline");
     assert!(highlight.width >= 4.0 && highlight.height >= 4.0);
     let after = editor.capture(&output.join("atlas-small-entry-selected.png"))?;

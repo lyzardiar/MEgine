@@ -10,7 +10,7 @@ use me_ui::icons::lucide as ic;
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::cell::{Ref, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const ROW_HEIGHT: f32 = 22.0;
 const MENU: &str = "SpriteAtlasMemberMenu_";
@@ -199,7 +199,7 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, state: &EditorSt
     true
 }
 
-fn keyed_row(id: &str) -> Option<(usize, SpriteKey)> {
+pub(super) fn keyed_row(id: &str) -> Option<(usize, SpriteKey)> {
     let (row, target) = id.split_once('-')?;
     let (slice, guid) = target.split_once('-')?;
     Some((row.parse().ok()?, SpriteKey { guid: guid.parse().ok()?, slice_id: slice.parse().ok()? }))
@@ -230,7 +230,7 @@ pub(super) fn picker_entries(state: &EditorState, id: &str) -> Option<Vec<MenuEn
     if id == "SpriteAtlasAddFolderBtn" {
         let mut entries = vec![item("SpriteAtlasFolder_current", None, "Current Folder", "")];
         let choices = state.asset_index.iter().enumerate().filter(|(_, entry)| entry.is_dir)
-            .map(|(row, entry)| item(format!("SpriteAtlasFolder_{row}"), None, state.rel_path(&entry.path), "")).collect();
+            .map(|(row, entry)| item(format!("SpriteAtlasFolder_{}~{row}", state.asset_index_revision), None, state.rel_path(&entry.path), "")).collect();
         entries.extend(paginate(state, choices, 13));
         return Some(entries);
     }
@@ -293,7 +293,13 @@ pub(super) fn handle_command(name: &str, state: &mut EditorState) -> bool {
         }
     } else if let Some(value) = name.strip_prefix("SpriteAtlasFolder_") {
         if value == "current" { add(state, &state.current_dir.clone(), None); }
-        else if let Some(path) = value.parse::<usize>().ok().and_then(|row| state.asset_index.get(row)).map(|entry| entry.path.clone()) { add(state, &path, None); }
+        else if let Some((revision, row)) = value.split_once('~')
+            && revision.parse::<u64>().ok() == Some(state.asset_index_revision)
+            && let Some(path) = row.parse::<usize>().ok().and_then(|row| state.asset_index.get(row))
+                .filter(|entry| entry.is_dir).map(|entry| entry.path.clone())
+        {
+            add(state, &path, None);
+        }
     } else if let Some(row) = name.strip_prefix(FOLD).and_then(|id| id.parse::<usize>().ok()) {
         let draft = state.sprite_atlas.as_mut().unwrap();
         if matches!(draft.author.entries.get(row), Some(SpriteAtlasEntry::Folder { .. })) {
@@ -334,16 +340,43 @@ fn locate(state: &mut EditorState, row: usize, child: Option<SpriteKey>) {
         state.sprite_atlas.as_mut().unwrap().members.error = Some(format!("Cannot locate {}", member_path(entry)));
         return;
     };
-    state.project_search.clear();
-    state.focus_panel = FocusPanel::Project;
-    if let Some(key) = key && let Some(dir) = source.parent() {
-        state.open_folder(dir.to_owned());
-        state.selected_asset = Some(source);
-        state.project_sprite_slice = key.slice_id;
-        if key.slice_id != 0 { state.expanded_project_sprites.insert(key.guid); }
-        state.script_ui.project_reveal.set(true);
-    } else {
-        state.open_folder(source);
+    let location = SourceLocation { path: source, key };
+    if !crate::sprite_draft_leave::guard_atlas_locate(state, location.clone()) {
+        location.reveal(state);
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct SourceLocation {
+    path: PathBuf,
+    key: Option<SpriteKey>,
+}
+
+impl SourceLocation {
+    pub(crate) fn is_current(&self, state: &EditorState) -> bool {
+        if let Some(key) = self.key {
+            return crate::canvas_preview::resolve_sprite_source(
+                state, Some(key.guid), &state.rel_path(&self.path),
+            ).as_ref() == Some(&self.path)
+                && (key.slice_id == 0 || state.project_slice_is_current(&self.path, key));
+        }
+        self.path.starts_with(&state.assets_root) && self.path.is_dir()
+            && self.path.canonicalize().ok().zip(state.assets_root.canonicalize().ok())
+                .is_some_and(|(path, root)| path.starts_with(root))
+    }
+
+    pub(crate) fn reveal(self, state: &mut EditorState) {
+        state.project_search.clear();
+        state.focus_panel = FocusPanel::Project;
+        if let Some(key) = self.key && let Some(dir) = self.path.parent() {
+            state.open_folder(dir.to_owned());
+            state.selected_asset = Some(self.path);
+            state.project_sprite_slice = key.slice_id;
+            if key.slice_id != 0 { state.expanded_project_sprites.insert(key.guid); }
+            state.script_ui.project_reveal.set(true);
+        } else {
+            state.open_folder(self.path);
+        }
     }
 }
 

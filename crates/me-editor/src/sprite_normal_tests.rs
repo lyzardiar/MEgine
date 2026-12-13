@@ -139,11 +139,11 @@ fn sprite_normal_importer_binding_repair_and_preview_controls() {
     editor.click(&workspace, normal::PICK);
     assert!(normal::picker_open(&editor.state));
     let index = editor.state.asset_index.iter().position(|entry| entry.path == normal_path).unwrap();
-    let choice = format!("SpriteNormalChoice_{index}");
+    let choice = normal::choice_name(&editor.state, index);
     let menu = editor.workspace();
     assert!(find_rect(&menu, "SpriteNormalChoice_none").is_some());
     let self_index = editor.state.asset_index.iter().position(|entry| entry.path == albedo).unwrap();
-    assert!(find_rect(&menu, &format!("SpriteNormalChoice_{self_index}")).is_none());
+    assert!(find_rect(&menu, &normal::choice_name(&editor.state, self_index)).is_none());
     editor.click(&menu, &choice);
     let draft_guid = |editor: &Editor| editor.state.sprite_import.as_ref().unwrap().settings.normal_map_guid;
     assert_eq!(draft_guid(&editor), Some(normal_meta.guid));

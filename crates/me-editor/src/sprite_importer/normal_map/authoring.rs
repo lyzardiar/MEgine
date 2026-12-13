@@ -29,6 +29,10 @@ pub(crate) fn keep_menu(state: &EditorState, id: &str) -> bool {
     picker_open(state) && matches!(id, SEARCH | "CanvasPickerNext" | "CanvasPickerPrevious")
 }
 
+pub(crate) fn choice_name(state: &EditorState, row: usize) -> String {
+    format!("{CHOICE}{}~{row}", state.asset_index_revision)
+}
+
 pub(crate) fn picker_entries(state: &EditorState) -> Option<Vec<MenuEntry>> {
     if !picker_open(state) { return None; }
     let albedo = state.selected_asset.as_deref()?;
@@ -44,7 +48,7 @@ pub(crate) fn picker_entries(state: &EditorState) -> Option<Vec<MenuEntry>> {
     let page = state.canvas_picker_page.min(choices.len().saturating_sub(1) / PAGE);
     let mut entries = vec![item(format!("{CHOICE}none"), None, "None (Unpaired)", ""),
         item(SEARCH, Some(me_ui::icons::lucide::SEARCH), if query.is_empty() { "Search textures…".into() } else { state.sprite_normal_search.clone() }, "")];
-    entries.extend(choices.iter().skip(page * PAGE).take(PAGE).map(|(i, label)| item(format!("{CHOICE}{i}"), None, label, "")));
+    entries.extend(choices.iter().skip(page * PAGE).take(PAGE).map(|(i, label)| item(choice_name(state, *i), None, label, "")));
     if page > 0 { entries.push(item("CanvasPickerPrevious", None, "Previous", "")); }
     if (page + 1) * PAGE < choices.len() { entries.push(item("CanvasPickerNext", None, "Next", "")); }
     Some(entries)
@@ -121,7 +125,11 @@ pub(crate) fn command(name: &str, state: &mut EditorState, albedo: &Path) -> boo
     if state.is_playing && !name.starts_with("Seg_SpritePreviewMode_") && name != RESET && name != "SpriteNormalPingBtn" { return false; }
     if let Some(choice) = name.strip_prefix(CHOICE) {
         if choice == "none" { set_binding(state, albedo, None, ""); }
-        else if let Some(path) = choice.parse::<usize>().ok().and_then(|i| state.asset_index.get(i)).map(|entry| entry.path.clone()) {
+        else if let Some((revision, row)) = choice.split_once('~')
+            && revision.parse::<u64>().ok() == Some(state.asset_index_revision)
+            && let Some(path) = row.parse::<usize>().ok().and_then(|row| state.asset_index.get(row))
+                .filter(|entry| !entry.is_dir).map(|entry| entry.path.clone())
+        {
             bind(state, albedo, &path);
         }
         return true;

@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 pub(crate) enum LeaveAction {
     Dynamic(crate::project_panel::hit::Deferred),
     Command(String),
+    AtlasLocate(crate::sprite_atlas_ui::SourceLocation),
     Slice(PathBuf, Option<me_asset::SpriteKey>),
     Reveal(PathBuf),
     ProjectContext(crate::project_panel::hit::Context),
@@ -122,12 +123,17 @@ pub(crate) fn guard_command(name: &str, state: &mut EditorState) -> bool {
         if closes_tab(name, state, "sprite_editor") && state.sprite_import.as_ref().is_some_and(|draft| draft.dirty()) {
             Some(DraftKind::Sprite)
         } else if closes_tab(name, state, "inspector") { leaving_asset(state, None) } else { None }
-    } else if name == "AssetCreate_SpriteAtlas" || name.starts_with("SpriteAtlasLocate_") {
+    } else if name == "AssetCreate_SpriteAtlas" {
         leaving_asset(state, None)
     } else if name == "SpriteEditorOpenBtn" {
         leaving_asset(state, state.selected_asset.as_deref())
     } else { return false };
     request(state, kind, LeaveAction::Command(name.into()))
+}
+
+pub(crate) fn guard_atlas_locate(state: &mut EditorState, location: crate::sprite_atlas_ui::SourceLocation) -> bool {
+    let kind = leaving_asset(state, None);
+    request(state, kind, LeaveAction::AtlasLocate(location))
 }
 
 pub(crate) fn stay(state: &mut EditorState) {
@@ -139,13 +145,19 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, render
     if state.active_modal != ActiveModal::SpriteDraftLeave { return false; }
     if matches!(name, "SpriteDraftStay" | "CloseModalBtn" | "ModalBackdrop") { stay(state); return true; }
     let Some(pending) = state.pending_sprite_leave.as_ref() else { return false };
-    if matches!(name, "SpriteDraftApply" | "SpriteDraftDiscard")
-        && let LeaveAction::Slice(path, Some(key)) = &pending.action
-        && !state.project_slice_is_current(path, *key)
-    {
-        stay(state);
-        state.status_message = "Sprite slice changed. Draft kept. Refresh Project and select again.".into();
-        return true;
+    if matches!(name, "SpriteDraftApply" | "SpriteDraftDiscard") {
+        let stale = match &pending.action {
+            LeaveAction::Slice(path, Some(key)) if !state.project_slice_is_current(path, *key) =>
+                Some("Sprite slice changed. Draft kept. Refresh Project and select again."),
+            LeaveAction::AtlasLocate(location) if !location.is_current(state) =>
+                Some("Atlas source changed. Draft kept. Refresh Project and select again."),
+            _ => None,
+        };
+        if let Some(message) = stale {
+            stay(state);
+            state.status_message = message.into();
+            return true;
+        }
     }
     match name {
         "SpriteDraftApply" => {
@@ -172,6 +184,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, render
     match action {
         LeaveAction::Dynamic(action) => action.run(state, app, renderer),
         LeaveAction::Command(name) => { handle_unity_command(&name, state, app, renderer); }
+        LeaveAction::AtlasLocate(location) => location.reveal(state),
         LeaveAction::Slice(path, key) => {
             if key.is_none_or(|key| state.project_slice_is_current(&path, key)) {
                 select_slice(state, path, key.map_or(0, |key| key.slice_id));

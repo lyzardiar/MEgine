@@ -276,7 +276,8 @@ impl Replay {
         self.click("CanvasPick_RuleAdvancedCondBtn_0_5");
         let gold_path = self.root().join(GOLD);
         let index = self.editor.state.asset_index.iter().position(|entry| entry.path == gold_path).unwrap();
-        self.click(&format!("CanvasPick_RuleSpecificPicker_{index}"));
+        let revision = self.editor.state.asset_index_revision;
+        self.click(&format!("CanvasPick_RuleSpecificPicker_{revision}~{index}"));
         assert_eq!(self.rule_draft().rules[0].neighbors[0], Cond::Specific { guid: self.guid(GOLD, ImporterKind::Tile)?, path: GOLD.into() });
         self.click("RuleAdvancedCondBtn_0");
         self.click("CanvasPick_RuleAdvancedCondBtn_0_6");

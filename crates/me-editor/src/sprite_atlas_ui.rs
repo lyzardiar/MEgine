@@ -18,7 +18,7 @@ mod draft;
 pub(crate) use draft::{commit_field, history, poll_pack, save};
 
 mod members;
-pub(crate) use members::{add, add_entry, attach_tooltip};
+pub(crate) use members::{SourceLocation, add, add_entry, attach_tooltip};
 
 pub(crate) const ATLAS_VIEW_ID: u32 = 5;
 pub(crate) const PAGE_PREV: &str = "AtlasPagePrevBtn";
@@ -355,6 +355,10 @@ fn region_name(state: &EditorState, key: SpriteKey) -> String {
     format!("{} #{}", key.guid, key.slice_id)
 }
 
+pub(crate) fn entry_choice(index: usize, key: SpriteKey) -> String {
+    format!("SpriteAtlasEntry_{index}-{}-{}", key.slice_id, key.guid)
+}
+
 pub(crate) fn picker_entries(state: &EditorState, id: &str) -> Option<Vec<MenuEntry>> {
     if let Some(entries) = members::picker_entries(state, id) { return Some(entries); }
     Some(match id {
@@ -363,7 +367,7 @@ pub(crate) fn picker_entries(state: &EditorState, id: &str) -> Option<Vec<MenuEn
             let draft = state.sprite_atlas.as_ref()?;
             let entries: Vec<_> = draft.packed.as_ref()?.entries.iter().enumerate().filter(|(_, entry)| entry.page_index == draft.page).collect();
             let page = state.canvas_picker_page.min(entries.len().saturating_sub(1) / 12);
-            let mut items: Vec<_> = entries.iter().skip(page * 12).take(12).map(|(index, entry)| item(format!("SpriteAtlasEntry_{index}"), None, region_name(state, entry.key), if draft.stale || draft.page_errors.contains_key(&draft.page) { "Source fallback" } else { "" })).collect();
+            let mut items: Vec<_> = entries.iter().skip(page * 12).take(12).map(|(index, entry)| item(entry_choice(*index, entry.key), None, region_name(state, entry.key), if draft.stale || draft.page_errors.contains_key(&draft.page) { "Source fallback" } else { "" })).collect();
             if page > 0 { items.push(item("CanvasPickerPrevious", None, "Previous", "")); }
             if (page + 1) * 12 < entries.len() { items.push(item("CanvasPickerNext", None, "Next", "")); }
             items
@@ -424,10 +428,13 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState) -> bool {
         if size != draft.author.max_page_size { draft.checkpoint(); }
         draft.author.max_page_size = size;
         draft.error = None;
-    } else if let Some(index) = name.strip_prefix("SpriteAtlasEntry_").and_then(|raw| raw.parse::<usize>().ok())
-        && let Some(entry) = draft.packed.as_ref().and_then(|manifest| manifest.entries.get(index)) {
-        draft.selected = Some(entry.key);
-        draft.page = entry.page_index;
+    } else if let Some(row) = name.strip_prefix("SpriteAtlasEntry_") {
+        if let Some((index, key)) = members::keyed_row(row)
+            && let Some(entry) = draft.packed.as_ref().and_then(|manifest| manifest.entries.get(index))
+            && entry.key == key && entry.page_index == draft.page
+        {
+            draft.selected = Some(entry.key);
+        }
     } else {
         match name {
             PAGE_PREV | PAGE_NEXT => draft.turn_page(name == PAGE_NEXT),
@@ -480,3 +487,7 @@ fn create(state: &mut EditorState) {
 
 #[cfg(test)]
 mod guard_tests;
+
+#[cfg(test)]
+#[path = "sprite_atlas_ui/menu_review_tests.rs"]
+mod menu_review_tests;
