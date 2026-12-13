@@ -210,10 +210,13 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, mut re
                 return true;
             }
             if name.starts_with("SkinModel_") {
-                if model_picker(&anchor)
-                    && let Some(path) = model_paths(state).find(|path| model_entry_id(&state.rel_path(path)) == name).map(Path::to_owned)
-                {
-                    rebind(state, app, renderer, entity, &path);
+                if model_picker(&anchor) {
+                    let selected = model_paths(state)
+                        .find(|path| model_entry_id(&state.rel_path(path)) == name)
+                        .map(Path::to_owned);
+                    if let Some(path) = selected {
+                        rebind(state, app, renderer, entity, &path);
+                    }
                 }
                 state.skin_ui.picker = None;
                 return true;
