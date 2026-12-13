@@ -193,6 +193,13 @@ fn frame_debugger_graph_input_keeps_zero_passes_and_culled_nodes_inspectable_and
     state.tools.frame_dbg.accept(session(multiple_submits())).unwrap();
     assert_eq!(selected(&state), (12, None));
     state.close_frame_debugger(Some("Render resources changed"));
+    // This fixture lays the graph out separately from the workspace. F5 must
+    // wait for the real dock tab to become active, even after a pointer click.
+    assert!(!state.dock.is_tab_active(PANEL));
+    tap(&mut input, &mut state, &mut app, KeyCode::F5, ModifiersState::empty());
+    assert!(state.tools.frame_dbg.status == Status::Disabled);
+    tap(&mut input, &mut state, &mut app, KeyCode::Digit8, ModifiersState::CONTROL);
+    assert!(state.focus_panel == FocusPanel::FrameDebugger && state.dock.is_tab_active(PANEL));
     tap(&mut input, &mut state, &mut app, KeyCode::F5, ModifiersState::empty());
     assert!(state.tools.frame_dbg.status == Status::Armed && state.tools.frame_dbg.graph.selection.is_none());
 }
