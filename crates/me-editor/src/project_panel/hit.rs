@@ -208,14 +208,18 @@ impl Context {
         }
     }
 
+    fn available(&self, state: &EditorState) -> bool {
+        match &self.target {
+            Target::Scene(location) => location.available(state),
+            Target::Asset { path, .. } => path.exists(),
+            Target::Slice { path, key } => state.project_slice_is_current(path, *key),
+            Target::Folder(request) => request.available(state),
+            Target::Empty => true,
+        }
+    }
+
     pub(crate) fn open(self, state: &mut EditorState, app: &mut App) {
-        if match &self.target {
-            Target::Scene(location) => !location.available(state),
-            Target::Asset { path, .. } => !path.exists(),
-            Target::Slice { path, key } => !state.project_slice_is_current(path, *key),
-            Target::Folder(request) => !request.available(state),
-            Target::Empty => false,
-        } {
+        if !self.available(state) {
             if matches!(&self.target, Target::Scene(_)) {
                 state.status_message = "Scene path unavailable or changed. Refresh Project and retry.".into();
             }
@@ -311,9 +315,13 @@ impl Context {
         }
     }
 
-    pub(crate) fn select(mut self, state: &mut EditorState, app: &mut App) {
+    pub(crate) fn for_selection(mut self) -> Self {
         self.open_context = false;
-        self.open(state, app);
+        self
+    }
+
+    pub(crate) fn select(self, state: &mut EditorState, app: &mut App) {
+        self.for_selection().open(state, app);
     }
 
     pub(super) fn select_cursor(state: &mut EditorState, app: &mut App, cursor: super::rows::Cursor, activate: bool) {
@@ -344,6 +352,31 @@ impl Deferred {
         }
     }
 
+    fn asset_row(state: &EditorState, name: &str, asset: &DiskAssetEntry) -> Option<String> {
+        let (prefix, _) = name.rsplit_once('_')?;
+        let same_asset = |entry: &DiskAssetEntry| entry.path == asset.path && entry.is_dir == asset.is_dir;
+        let index = if prefix == "ProjItem" {
+            let results = state.project_matches();
+            state.project_view(results.as_deref()).iter().position(same_asset)
+        } else {
+            state.asset_index.iter().position(same_asset)
+        }?;
+        Some(format!("{prefix}_{index}"))
+    }
+
+    pub(crate) fn available(&self, state: &EditorState, app: &App) -> bool {
+        match self {
+            Self::Context(context) => context.available(state),
+            Self::Dynamic { name, asset: Some(asset), .. } =>
+                asset.path.metadata().is_ok_and(|meta| if asset.is_dir { meta.is_dir() } else { meta.is_file() })
+                    && Self::asset_row(state, name, asset).is_some(),
+            Self::Dynamic { name, .. } if name.starts_with("EntityRow_") =>
+                name["EntityRow_".len()..].parse().ok().and_then(me_ecs::Entity::try_from_bits)
+                    .is_some_and(|entity| app.world.get_entity(entity).is_ok()),
+            Self::Dynamic { .. } => true,
+        }
+    }
+
     pub(crate) fn run(
         self,
         state: &mut EditorState,
@@ -358,20 +391,8 @@ impl Deferred {
                 asset,
             } => {
                 if let Some(asset) = asset {
-                    let Some((prefix, _)) = name.rsplit_once('_') else {
-                        return;
-                    };
-                    let same_asset = |entry: &DiskAssetEntry| {
-                        entry.path == asset.path && entry.is_dir == asset.is_dir
-                    };
-                    let index = if prefix == "ProjItem" {
-                        let results = state.project_matches();
-                        state.project_view(results.as_deref()).iter().position(same_asset)
-                    } else {
-                        state.asset_index.iter().position(same_asset)
-                    };
-                    let Some(index) = index else { return };
-                    name = format!("{prefix}_{index}");
+                    let Some(row) = Self::asset_row(state, &name, &asset) else { return };
+                    name = row;
                 }
                 crate::control_actions::route_dynamic_click(&name, double, state, app, renderer);
             }

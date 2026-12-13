@@ -76,7 +76,7 @@ pub(crate) fn guard_context(state: &mut EditorState, context: &crate::project_pa
 }
 
 pub(crate) fn select_slice(state: &mut EditorState, path: PathBuf, id: u32) {
-    if atlas_packing(state, Some(&path)) { return; }
+    if atlas_packing(state, Some(&path)) || crate::font_importer::guard_slice(state, &path, id) { return; }
     if let Some(kind) = leaving_asset(state, Some(&path)) {
         let key = if id == 0 { None } else {
             let Some(source) = state.project_sprite_sources.get(&path) else { return };

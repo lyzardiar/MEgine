@@ -5,6 +5,8 @@ use me_app::App;
 use me_render::SceneRenderer;
 use me_ui::{FlexDir, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 pub(crate) mod painter;
+#[cfg(test)]
+mod tests;
 use std::path::{Path, PathBuf};
 use winit::keyboard::KeyCode;
 
@@ -47,7 +49,7 @@ impl Default for FontImporter {
 }
 
 impl FontImporter {
-    pub fn invalidate(&mut self) { self.invalidated = true; }
+    pub fn invalidate(&mut self) { self.invalidated = true; self.rendered_metrics = None; }
 
     pub fn renamed(&mut self, old: &Path, new: &Path) {
         if let Some(draft) = self.draft.as_mut() && let Ok(suffix) = draft.path.strip_prefix(old) {
@@ -75,8 +77,7 @@ fn inspect(app: &App, root: &Path, path: &Path, face: Option<u32>) -> ImportView
 
 pub(crate) fn sync(state: &mut EditorState, app: &App) {
     let Some(path) = state.selected_asset.clone().filter(|path| recognizes(path)) else {
-        state.font_import.draft = None;
-        state.font_import.preview_focus = false;
+        if state.font_import.draft.is_some() { state.font_import = FontImporter::default(); }
         return;
     };
     let same = state.font_import.draft.as_ref().is_some_and(|draft| draft.path == path);
@@ -100,15 +101,26 @@ pub(crate) fn sync(state: &mut EditorState, app: &App) {
 fn face(state: &mut EditorState, app: &App, next: u32) {
     let Some(draft) = state.font_import.draft.as_mut() else { return; };
     if next == draft.face { return; }
+    state.font_import.rendered_metrics = None;
     draft.face = next;
     draft.issue = None;
     draft.view = inspect(app, &state.project_root, &draft.path, Some(next));
+}
+
+fn revert(state: &mut EditorState, app: &App) {
+    let Some(draft) = state.font_import.draft.as_mut() else { return };
+    draft.view = inspect(app, &state.project_root, &draft.path, None);
+    draft.face = draft.view.selected_face;
+    draft.saved = draft.face;
+    draft.issue = None;
+    state.font_import.rendered_metrics = None;
 }
 
 fn apply(state: &mut EditorState, app: &App, desired: Option<u32>) -> bool {
     if state.is_playing { return false; }
     let Some(backend) = bridge::backend(app) else { return false };
     let Some(draft) = state.font_import.draft.as_mut() else { return false };
+    state.font_import.rendered_metrics = None;
     match backend.apply(&state.project_root, &draft.path, desired) {
         Ok(()) => {
             draft.view = inspect(app, &state.project_root, &draft.path, None);
@@ -118,28 +130,56 @@ fn apply(state: &mut EditorState, app: &App, desired: Option<u32>) -> bool {
             state.font_watcher.request();
             true
         }
-        Err(error) => { draft.issue = Some(error); false }
+        Err(error) => {
+            draft.view = inspect(app, &state.project_root, &draft.path, Some(draft.face));
+            draft.issue = Some(error);
+            false
+        }
     }
+}
+
+fn selected_dirty(state: &EditorState) -> bool {
+    state.font_import.draft.as_ref().is_some_and(|draft|
+        draft.face != draft.saved && state.selected_asset.as_ref() == Some(&draft.path))
+}
+
+fn prompt_leave(state: &mut EditorState, next: crate::project_panel::hit::Deferred) {
+    state.font_import.pending = Some(next);
+    state.font_import.preview_focus = false;
+    state.font_import.replace_text = false;
+    state.ime_preedit.clear();
+    state.focus_panel = FocusPanel::Project;
+    state.font_ui.focus = Some("FontDraftPromptStayBtn".into());
+    state.insp_scroll = 0.0;
+    state.close_menus();
 }
 
 pub(crate) fn guard_dynamic(id: &str, double: bool, state: &mut EditorState) -> bool {
-    if !state.font_import.dirty() || state.font_import.draft.as_ref().is_none_or(|draft| state.selected_asset.as_ref() != Some(&draft.path)) { return false; }
+    if !selected_dirty(state) { return false; }
     let next = if let Some(entry) = crate::canvas_ops::project_drag_asset(state, id) {
         if !entry.is_dir && Some(&entry.path) == state.selected_asset.as_ref() { return false; }
         true
-    } else { ["EntityRow_", "ProjDir_", "Crumb_", "Fav_"].iter().any(|prefix| id.starts_with(prefix)) || matches!(id, "HierSceneRoot" | "ProjDir_Root") };
-    if next { state.font_import.pending = Some(crate::project_panel::hit::Deferred::click(state, id, double)); }
+    } else { ["EntityRow_", "ProjDir_", "Crumb_", "Fav_"].iter().any(|prefix| id.starts_with(prefix)) || matches!(id, "HierSceneRoot" | "HierarchyBody" | "HierarchyNoResults" | "AssetDir_Root" | "ProjDir_Root") };
+    if next { prompt_leave(state, crate::project_panel::hit::Deferred::click(state, id, double)); }
     next
 }
 
+pub(crate) fn guard_slice(state: &mut EditorState, path: &Path, slice_id: u32) -> bool {
+    use crate::project_panel::hit::Context;
+    if !selected_dirty(state) { return false; }
+    let target = if slice_id == 0 {
+        Context::asset(path.to_owned(), false, [0.0; 2])
+    } else {
+        let Some(source) = state.project_sprite_sources.get(path) else { return true };
+        let key = me_asset::SpriteKey { guid: source.guid, slice_id };
+        Context::slice(path.to_owned(), key, [0.0; 2])
+    };
+    guard_project_context(state, &target.for_selection())
+}
+
 pub(crate) fn guard_project_context(state: &mut EditorState, context: &crate::project_panel::hit::Context) -> bool {
-    if context.path() == state.selected_asset.as_deref() || !state.font_import.dirty()
-        || state.font_import.draft.as_ref().is_none_or(|draft| state.selected_asset.as_ref() != Some(&draft.path))
-    {
-        return false;
-    }
-    state.font_import.pending = Some(crate::project_panel::hit::Deferred::Context(context.clone()));
-    state.close_menus();
+    if context.path() == state.selected_asset.as_deref() || !selected_dirty(state) { return false; }
+    prompt_leave(state, crate::project_panel::hit::Deferred::Context(context.clone()));
     true
 }
 
@@ -154,7 +194,11 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, path: &Pa
     font_title(tree, content, "FontImportTitle", "Font Importer");
     let Some(draft) = state.font_import.draft.as_ref().filter(|draft| draft.path == path) else { return outer; };
     let dirty = state.font_import.dirty();
-    if state.font_import.pending.is_some() { leave_card(tree, content, state, w); }
+    if state.font_import.pending.is_some() {
+        leave_card(tree, content, state, w);
+        if let Some(error) = &draft.issue { label(tree, content, "FontDraftLeaveError", &error.message, pk::ERR); }
+        return outer;
+    }
     if let Some(error) = draft.issue.as_ref().or(draft.view.summary.as_ref().err()) { error_card(tree, content, state, error, w); }
     let count = draft.view.faces.len().max(draft.view.summary.as_ref().map_or(0, |summary| summary.count as usize));
     if count == 1 { label(tree, content, "FontFaceLockedBox", "0 (Single Face · 1 of 1)", pk::MUTED); }
@@ -200,7 +244,7 @@ fn leave_card(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f
     let card = card(tree, parent, "FontUnsavedBanner", pk::WARN, WARN_BG);
     label(tree, card, "FontUnsavedBanner::status", "Apply changes before leaving?", pk::WARN);
     for (id, text) in [("FontDraftPromptApplyBtn", "Apply"), ("FontDraftPromptDiscardBtn", "Discard"), ("FontDraftPromptStayBtn", "Stay")] {
-        button(tree, state, card, id, text, Some(width - 16.0), true, id == "FontDraftPromptApplyBtn");
+        button(tree, state, card, id, text, Some(width - 16.0), !state.is_playing || id != "FontDraftPromptApplyBtn", id == "FontDraftPromptApplyBtn");
     }
 }
 
@@ -284,25 +328,38 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
     if !id.starts_with("Font") { return false; }
     let Some(draft) = &state.font_import.draft else { return false; };
     if state.selected_asset.as_ref() != Some(&draft.path) { return false; }
-    let (saved, current, count) = (draft.saved, draft.face, draft.view.faces.len());
+    let (current, count) = (draft.face, draft.view.faces.len());
+    let prompt = id.starts_with("FontDraftPrompt");
+    if state.font_import.pending.is_some() != prompt { return true; }
     state.font_ui.focus = Some(id.into());
     if !id.starts_with("FontSpecimen") { state.font_import.preview_focus = false; }
-    if state.is_playing && !id.starts_with("FontSpecimen") { return true; }
+    if state.is_playing && !id.starts_with("FontSpecimen")
+        && !matches!(id, "FontDraftPromptStayBtn" | "FontDraftPromptDiscardBtn") { return true; }
+    if id.starts_with("FontSpecimen") && id != SPECIMEN { state.font_import.rendered_metrics = None; }
     match id {
-        "FontDraftPromptStayBtn" => { state.font_import.pending = None; }
+        "FontDraftPromptStayBtn" => { state.font_import.pending = None; state.font_ui.focus = Some(FACE_PICK.into()); }
         "FontDraftPromptApplyBtn" | "FontDraftPromptDiscardBtn" => {
+            if !state.font_import.pending.as_ref().is_some_and(|next| next.available(state, app)) {
+                state.font_import.pending = None;
+                state.status_message = "Leave target unavailable. Font draft kept.".into();
+                return true;
+            }
             if id == "FontDraftPromptApplyBtn" && !apply(state, app, Some(current)) { return true; }
-            if id == "FontDraftPromptDiscardBtn" { face(state, app, saved); }
+            if id == "FontDraftPromptDiscardBtn" { revert(state, app); }
             if let Some(next) = state.font_import.pending.take() {
                 next.run(state, app, renderer);
             }
         }
         "FontImportApplyBtn" if state.font_import.dirty() => { apply(state, app, Some(current)); }
         "FontImportApplyBtn" => {}
-        "FontImportRevertBtn" => face(state, app, saved),
+        "FontImportRevertBtn" => revert(state, app),
         "FontResetFaceZeroBtn" => { apply(state, app, Some(0)); }
         "FontReimportBtn" => {
-            if apply(state, app, None) { state.font_import.invalidate(); }
+            let dirty = state.font_import.dirty();
+            if apply(state, app, None) {
+                if dirty { face(state, app, current); }
+                state.font_import.invalidate();
+            }
         }
         FACE_PICK => {
             let page = current as usize / 14;
@@ -339,6 +396,7 @@ pub(crate) fn editing_text(state: &EditorState) -> bool {
 pub(crate) fn text(state: &mut EditorState, value: &str) -> bool {
     if !editing_text(state) { return false; }
     let import = &mut state.font_import;
+    import.rendered_metrics = None;
     if std::mem::take(&mut import.replace_text) { import.specimen.clear(); }
     let available = 256usize.saturating_sub(import.specimen.chars().count());
     import.specimen.extend(value.chars().filter(|ch| !ch.is_control()).take(available));
@@ -346,13 +404,17 @@ pub(crate) fn text(state: &mut EditorState, value: &str) -> bool {
 }
 
 pub(crate) fn key(state: &mut EditorState, code: Option<KeyCode>, value: Option<&str>, ctrl: bool) -> bool {
-    if code == Some(KeyCode::Escape) && state.font_import.pending.take().is_some() { return true; }
+    if code == Some(KeyCode::Escape) && state.font_import.pending.take().is_some() {
+        state.font_ui.focus = Some(FACE_PICK.into());
+        return true;
+    }
     if !editing_text(state) { return false; }
     match code {
         Some(KeyCode::Escape | KeyCode::Enter) => { state.font_import.preview_focus = false; state.ime_preedit.clear(); }
         Some(KeyCode::Tab) => { state.font_import.preview_focus = false; return false; }
         Some(KeyCode::KeyA) if ctrl => state.font_import.replace_text = true,
         Some(KeyCode::Backspace) => {
+            state.font_import.rendered_metrics = None;
             if std::mem::take(&mut state.font_import.replace_text) { state.font_import.specimen.clear(); }
             else { state.font_import.specimen.pop(); }
         }
