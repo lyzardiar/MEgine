@@ -471,7 +471,9 @@ pub(crate) fn click(name: &str, state: &mut EditorState, app: &mut App) -> bool 
             }
         }
         _ => {
-            if let Some(key) = name.strip_prefix("RevertField_").filter(|key| fields::enabled(name, app, state, entity) && node.overridden_fields.contains(*key)) {
+            if let Some(key) = name.strip_prefix("RevertField_").filter(|key| {
+                node.overridden_fields.contains(*key) && super::fields::enabled(name, app, state, entity)
+            }) {
                 if key.parse::<PrefabFieldId>().is_ok_and(|key| !key.is_root_placement(entity == node.instance_root)) {
                     revert_item(state, app, entity, key, false, false);
                 }
