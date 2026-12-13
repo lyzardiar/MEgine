@@ -31,10 +31,24 @@ pub(crate) fn select_group(state: &mut EditorState, app: &App) {
     }
 }
 
-pub(crate) fn place(state: &mut EditorState, app: &mut App, entity: Entity, parent: Option<Entity>, index: usize) {
-    if state.is_playing { return; }
-    if crate::inspector_panel::prefab::prefab_ops::child_locked(app, entity) {
+#[derive(Clone, Copy)]
+enum DropBlock { PlayMode, PrefabMember, InvalidParent }
+
+fn source_block(state: &EditorState, app: &App, entity: Entity) -> Option<DropBlock> {
+    if state.is_playing { Some(DropBlock::PlayMode) }
+    else if crate::inspector_panel::prefab::prefab_ops::child_locked(app, entity) { Some(DropBlock::PrefabMember) }
+    else { None }
+}
+
+fn report_block(state: &mut EditorState, entity: Entity, block: DropBlock) {
+    if let DropBlock::PrefabMember = block {
         crate::inspector_panel::prefab::prefab_ops::topology_feedback(state, entity);
+    }
+}
+
+pub(crate) fn place(state: &mut EditorState, app: &mut App, entity: Entity, parent: Option<Entity>, index: usize) {
+    if let Some(block) = source_block(state, app, entity) {
+        report_block(state, entity, block);
         return;
     }
     let entity_bits = entity.to_bits();
@@ -77,38 +91,40 @@ struct Drop {
     target: Option<Entity>,
     rect: UiRect,
     edge: i8,
-    valid: bool,
+    blocked: Option<DropBlock>,
 }
 
-fn drop_at(tree: &UiTree, app: &App, source: Entity, [x, y]: [f32; 2], hit: &str) -> Option<Drop> {
+fn drop_at(tree: &UiTree, state: &EditorState, app: &App, source: Entity, [x, y]: [f32; 2], hit: &str) -> Option<Drop> {
+    let blocked = |target| source_block(state, app, source).or_else(||
+        validate_reparent(&app.world, source, target).err().map(|_| DropBlock::InvalidParent));
     let bits = ["EntityRow_", "Fold_Ent_", "HierVis_", "HierLock_"].into_iter().find_map(|p| hit.strip_prefix(p)).and_then(|s| s.parse::<u64>().ok());
     if let Some(target) = bits.and_then(Entity::try_from_bits) {
         let rect = find_named_rect(tree, &format!("EntityRow_{}", target.to_bits()))?;
         if !rect.contains(x, y) { return None; }
         let u = (y - rect.y) / rect.height;
         let edge = if u < 0.25 { -1 } else if u > 0.75 { 1 } else { 0 };
-        let valid = validate_reparent(&app.world, source, Some(target)).is_ok();
-        return Some(Drop { target: Some(target), rect, edge, valid });
+        return Some(Drop { target: Some(target), rect, edge, blocked: blocked(Some(target)) });
     }
     if !matches!(hit, "HierSceneRoot" | "Fold_SceneRoot" | "HierarchyBody") { return None; }
     let rect = find_named_rect(tree, "HierSceneRoot").or_else(|| find_named_rect(tree, "HierarchyBody"))?;
-    Some(Drop { target: None, rect, edge: 0, valid: validate_reparent(&app.world, source, None).is_ok() })
+    Some(Drop { target: None, rect, edge: 0, blocked: blocked(None) })
 }
 
 pub(crate) fn track(tree: &UiTree, state: &mut EditorState, app: &App, source: Entity, cursor: [f32; 2]) {
     state.hier_drag_cursor = cursor;
     let hit = hover_name(tree, cursor[0], cursor[1]);
     state.canvas_nav.drop_slot = crate::canvas_nav_actions::slot_id(&hit);
-    let drop = drop_at(tree, app, source, cursor, &hit);
-    state.hier_drop_invalid = drop.is_some_and(|d| !d.valid);
-    state.hier_drop_target = drop.filter(|d| d.valid).map(|d| d.target.map_or(SCENE_ROOT_KEY, Entity::to_bits));
+    let drop = drop_at(tree, state, app, source, cursor, &hit);
+    state.hier_drop_invalid = drop.is_some_and(|d| d.blocked.is_some());
+    state.hier_drop_target = drop.filter(|d| d.blocked.is_none()).map(|d| d.target.map_or(SCENE_ROOT_KEY, Entity::to_bits));
 }
 
 pub(crate) fn finish(tree: &UiTree, state: &mut EditorState, app: &mut App, entity: Entity, cursor: [f32; 2], hit: &str) {
-    if let Some(drop) = drop_at(tree, app, entity, cursor, hit).filter(|d| d.valid) {
-        match drop.target {
-            Some(target) if drop.edge != 0 => state.drop_sibling(app, entity, target, drop.edge > 0),
-            parent => move_into(state, app, entity, parent),
+    if let Some(drop) = drop_at(tree, state, app, entity, cursor, hit) {
+        match (drop.blocked, drop.target) {
+            (Some(block), _) => report_block(state, entity, block),
+            (None, Some(target)) if drop.edge != 0 => state.drop_sibling(app, entity, target, drop.edge > 0),
+            (None, parent) => move_into(state, app, entity, parent),
         }
     }
     clear(state);
@@ -126,13 +142,13 @@ pub(crate) fn overlay(tree: &mut UiTree, root: UiNodeId, state: &EditorState, ap
     let cursor = state.hier_drag_cursor;
     if !cursor[0].is_finite() || !cursor[1].is_finite() { return false; }
     let hit = hover_name(tree, cursor[0], cursor[1]);
-    let Some(drop) = drop_at(tree, app, source, cursor, &hit) else { return false };
+    let Some(drop) = drop_at(tree, state, app, source, cursor, &hit) else { return false };
     let rect = drop.rect;
-    let color = if drop.valid { pk::INFO } else { pk::ERR };
+    let color = if drop.blocked.is_none() { pk::INFO } else { pk::ERR };
     let id = "HierDragOverlay";
     let overlay = tree.spawn(id, WidgetKind::Panel, UiStyle { absolute_pos: Some([0.0; 2]), width: Some(bounds[0]), height: Some(bounds[1]), popup: true, hit_test_transparent: true, ..Default::default() });
     tree.add_child(root, overlay);
-    let wrap = !drop.valid || drop.edge == 0;
+    let wrap = drop.blocked.is_some() || drop.edge == 0;
     let y = if drop.edge > 0 { rect.y + rect.height - 2.0 } else { rect.y };
     let marker = tree.spawn(if wrap { "HierDragOverlay::wrap" } else { "HierDragOverlay::line" }, WidgetKind::Panel, UiStyle {
         absolute_pos: Some([rect.x, if wrap { rect.y } else { y }]), width: Some(rect.width), height: Some(if wrap { rect.height } else { 2.0 }),

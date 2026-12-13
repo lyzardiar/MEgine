@@ -148,3 +148,71 @@ fn hierarchy_entry_prefab_revert_and_unpack_from_members_preserve_source_and_sup
     }
     assert_eq!(members.map(|entity| metallic(&editor, entity)), [0.6, 0.7]);
 }
+
+fn drag_row_to(editor: &mut Editor, source: Entity, target: &str) -> UiTree {
+    let tree = editor.tree();
+    let from = center(find_rect(&tree, &format!("EntityRow_{}::lbl", source.to_bits())).unwrap());
+    editor.input.handle_cursor_moved(from[0], from[1], Some(&tree), &mut editor.state, &mut editor.app);
+    editor.input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut editor.state, &mut editor.app, None);
+    let tree = editor.tree();
+    let to = center(find_rect(&tree, target).unwrap_or_else(|| panic!("Missing {target}")));
+    editor.input.handle_cursor_moved(to[0], to[1], Some(&tree), &mut editor.state, &mut editor.app);
+    assert_eq!(editor.state.hier_drag_entity, Some(source));
+    editor.tree()
+}
+
+fn release_row(editor: &mut Editor, tree: &UiTree) {
+    editor.input.handle_mouse_button(MouseButton::Left, ElementState::Released, tree, &mut editor.state, &mut editor.app, None);
+    assert!(editor.state.hier_drag_entity.is_none());
+    assert!(!editor.state.hier_drop_invalid);
+}
+
+#[test]
+fn hierarchy_drag_rejects_play_mode_in_the_preview_and_on_release() {
+    let mut editor = Editor::new();
+    editor.node("Moving node", None, 0);
+    editor.node("Destination", None, 1);
+    editor.state.enter_play_mode(&mut editor.app);
+    editor.key(KeyCode::Digit4, Mods::CONTROL);
+    let moving = editor.named("Moving node").unwrap();
+    let destination = editor.named("Destination").unwrap();
+    let history = editor.history();
+    let tree = drag_row_to(&mut editor, moving, &format!("EntityRow_{}", destination.to_bits()));
+    assert!(editor.state.hier_drop_invalid && editor.state.hier_drop_target.is_none());
+    assert!(has_text(&tree, "Cannot move hierarchy items during Play Mode"));
+    release_row(&mut editor, &tree);
+    assert_eq!(editor.parent(moving), None);
+    assert_eq!(editor.history(), history);
+    assert!(editor.state.is_playing);
+}
+
+#[test]
+fn hierarchy_drag_locked_prefab_member_rejects_detach_but_can_bind_canvas_camera() {
+    use me_scene::{CanvasRenderMode, UiCanvas};
+
+    let mut editor = Editor::new();
+    let (root, [camera, _], _) = linked_prefab(&mut editor);
+    editor.app.world.entity_mut(camera).insert(Camera3D::default());
+    let history = editor.history();
+    let tree = drag_row_to(&mut editor, camera, "HierSceneRoot");
+    assert!(editor.state.hier_drop_invalid && editor.state.hier_drop_target.is_none());
+    assert!(has_text(&tree, "Cannot move a linked Prefab child. Unpack the Prefab first."));
+    release_row(&mut editor, &tree);
+    assert_eq!(editor.parent(camera), Some(root));
+    assert_eq!(editor.history(), history);
+    assert!(editor.state.prefab_ui.lock_notice.is_some_and(|(entity, _)| entity == camera));
+
+    editor.state.create_canvas_object(&mut editor.app, "Canvas", None, None, None);
+    let canvas = editor.selected();
+    editor.app.world.get_mut::<UiCanvas>(canvas).unwrap().render_mode = CanvasRenderMode::ScreenSpaceCamera;
+    let history = editor.history();
+    let tree = drag_row_to(&mut editor, camera, "CanvasCameraPickBtn");
+    assert!(!editor.state.hier_drop_invalid);
+    assert!(!has(&tree, "HierDragOverlay"));
+    release_row(&mut editor, &tree);
+    assert_eq!(editor.app.world.get::<UiCanvas>(canvas).unwrap().camera_binding.target(), Some(camera));
+    assert_eq!(editor.parent(camera), Some(root));
+    assert_eq!(editor.history(), history + 1);
+    editor.undo();
+    assert!(editor.app.world.get::<UiCanvas>(canvas).unwrap().camera_binding.target().is_none());
+}

@@ -1,4 +1,4 @@
-use super::{Drop, nearest_group, parent_of};
+use super::{Drop, DropBlock, nearest_group, parent_of};
 use crate::{kit, state::EditorState, theme_ext::{hex, pk}};
 use me_app::App;
 use me_ecs::{Entity, HierarchyOrder, World, WorldTransform, tilemap::Tilemap};
@@ -242,9 +242,14 @@ pub(super) fn bubble(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, 
 }
 
 pub(super) fn drop_message(world: &World, source: Entity, drop: Drop) -> String {
-    if !drop.valid {
-        let target = drop.target.map_or_else(|| "Scene Root".into(), |e| name(world, e));
-        return format!("⊗ Invalid Parent: {target} is the dragged object or its descendant");
+    match drop.blocked {
+        Some(DropBlock::PlayMode) => return "Cannot move hierarchy items during Play Mode".into(),
+        Some(DropBlock::PrefabMember) => return "Cannot move a linked Prefab child. Unpack the Prefab first.".into(),
+        Some(DropBlock::InvalidParent) => {
+            let target = drop.target.map_or_else(|| "Scene Root".into(), |e| name(world, e));
+            return format!("⊗ Invalid Parent: {target} is the dragged object or its descendant");
+        }
+        None => {}
     }
     let Some(target) = drop.target else {
         let owner = nearest_group(world, source).map(|e| name(world, e));
