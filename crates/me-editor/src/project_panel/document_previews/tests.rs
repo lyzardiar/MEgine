@@ -107,6 +107,75 @@ fn prefab_fits_local_content_and_inherits_activation_and_rotation() {
     assert!(!image.pixels().any(|pixel| pixel[2] != 0));
 }
 
+
+#[test]
+fn canvas_preview_composes_pivot_rotation_and_signed_scale_in_ron_and_binary() {
+    let project = stage();
+    let root = project.path();
+    let relative = "assets/canvas-mirror.png";
+    let red = Rgba([246, 0, 0, 255]);
+    let green = Rgba([0, 202, 38, 255]);
+    RgbaImage::from_fn(16, 8, |x, _| if x < 8 { red } else { green })
+        .save(root.join(relative)).unwrap();
+
+    let canvas = node(1, None,
+        "rect_transform:Some((rotation_degrees:33.0)),\
+         ui_canvas:Some((render_mode:ScreenSpaceOverlay,reference_resolution:(128.0,128.0),pixel_perfect:false)),")
+        .replace("scale:(1.0,1.0,1.0)", "scale:(9.0,-7.0,1.0)");
+    let parent = node(2, Some(1),
+        "rect_transform:Some((pivot:(0.25,0.75),size_delta:(40.0,32.0),rotation_degrees:90.0)),")
+        .replace("scale:(1.0,1.0,1.0)", "scale:(-2.0,0.5,3.0)");
+    let child = node(3, Some(2), &format!(
+        "rect_transform:Some((anchor_min:(0.0,0.0),anchor_max:(0.0,0.0),pivot:(0.25,0.25),\
+         anchored_position:(21.0,29.0),size_delta:(12.0,16.0),rotation_degrees:90.0)),\
+         ui_image:Some((sprite_path:\"{relative}\")),"
+    )).replace("scale:(1.0,1.0,1.0)", "scale:(1.5,2.0,0.0)");
+
+    let (ron, bin) = binary_pair(root, "Mirrored.mscene.ron", &[canvas, parent, child]);
+    let expected = decode(root, &ron, 128, || false).0.unwrap();
+    assert_eq!(decode(root, &bin, 128, || false).0.as_ref(), Some(&expected));
+    assert_eq!(expected.dimensions(), (128, 128));
+    // With both pivot translations applied, the quad covers x=54.75..63.75
+    // and y=26..90 in Canvas space, with the texture mirrored in x.
+    assert_eq!(expected[(56, 70)], green);
+    assert_eq!(expected[(62, 70)], red);
+    for p in [(54, 70), (64, 70), (60, 37), (60, 102)] {
+        assert_eq!(expected[p], Rgba([0; 4]));
+    }
+}
+
+#[test]
+fn collapsed_canvas_geometry_does_not_load_textures_or_change_prefab_framing() {
+    let project = stage();
+    let root = project.path();
+    let background = node(1, None,
+        "rect_transform:Some((size_delta:(64.0,32.0))),ui_image:Some((color:(0.0,0.5,0.0,1.0))),");
+    let empty_rect = "rect_transform:Some((size_delta:(0.0,1000.0))),";
+    let missing_image = "ui_image:Some((sprite_path:\"assets/missing.png\")),";
+    let visible_child = node(3, Some(2),
+        "rect_transform:Some((size_delta:(8.0,8.0))),ui_image:Some((color:(0.0,0.0,1.0,1.0))),");
+    let baseline = write_scene(root, "Visible.prefab.ron", &[
+        background.clone(), node(2, Some(1), empty_rect), visible_child.clone(),
+    ]);
+    let expected = decode(root, &baseline, 128, || false).0.unwrap();
+    assert_eq!(expected[(64, 32)], Rgba([0, 0, 255, 255]));
+
+    let collapsed_parent = node(4, Some(1),
+        "rect_transform:Some((anchored_position:(400.0,100.0),rotation_degrees:31.0)),")
+        .replace("scale:(1.0,1.0,1.0)", "scale:(0.0,-5.0,1.0)");
+    let collapsed_child = node(5, Some(4), &format!(
+        "rect_transform:Some((size_delta:(200.0,160.0),rotation_degrees:67.0)),{missing_image}"
+    ));
+    let path = write_scene(root, "Collapsed.prefab.ron", &[
+        background, node(2, Some(1), &format!("{empty_rect}{missing_image}")),
+        visible_child, collapsed_parent, collapsed_child,
+    ]);
+    let (actual, deps) = decode(root, &path, 128, || false);
+    assert_eq!(actual, Some(expected));
+    RgbaImage::from_pixel(8, 8, Rgba([255, 0, 0, 255])).save(root.join("assets/missing.png")).unwrap();
+    assert!(!deps.changed(root));
+}
+
 #[test]
 fn escaped_references_and_out_of_mount_sources_have_no_preview() {
     let project = stage();

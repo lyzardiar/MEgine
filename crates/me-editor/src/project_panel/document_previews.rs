@@ -9,11 +9,11 @@ mod tests;
 
 pub(in crate::project_panel) use assets::{Assets, Dependencies};
 pub(in crate::project_panel) use surface::SurfaceMaps;
-use glam::{Mat4, Quat, Vec2, Vec3};
+use glam::{Mat4, Quat, Vec2, Vec3, Vec4};
 use me_base::SpriteDrawMode;
 use me_render::{Camera3D, SpriteRenderer};
 use me_scene::{CanvasRenderMode, RectTransform, SerializedUiCanvas, UiImage};
-use me_ui::rect_layout::{CanvasRect, CanvasViewport};
+use me_ui::rect_layout::{CanvasRect, CanvasViewport, rect_local_transform};
 use render::{Draw, Picture};
 use serde::{Deserialize, de::IgnoredAny};
 use std::{collections::HashMap, path::Path};
@@ -238,6 +238,7 @@ struct Canvas {
     order: i32,
     screen: bool,
     loose: bool,
+    collapsed: bool,
 }
 
 impl Node {
@@ -329,19 +330,32 @@ impl Document {
                 (Some(Canvas::root(canvas, node.rect_transform, pose, viewport)?), true)
             } else if let Some(canvas) = incoming {
                 let rect = node.rect_transform.or_else(|| node.ui_image.as_ref().map(|_| RectTransform::default()));
-                (Some(if let Some(rect) = rect { canvas.child(rect)? } else { canvas }), rect.is_some())
+                let canvas = if let Some(rect) = rect {
+                    canvas.child(rect, Vec2::new(node.scale[0], node.scale[1]))?
+                } else {
+                    canvas
+                };
+                (Some(canvas), rect.is_some())
             } else if prefab && let Some(rect) = node.rect_transform {
                 // A loose UI Prefab has no screen owner until instantiation. Fit its own root.
                 let local = CanvasRect { min: [0.0; 2], max: rect.size_delta };
-                (Some(Canvas { rect: local, from_local: pose, order: 0, screen: false, loose: true }), true)
+                (Some(Canvas { rect: local, from_local: pose, order: 0, screen: false, loose: true, collapsed: false }), true)
             } else {
                 (None, false)
             };
             if let Some(image) = node.ui_image.as_ref().filter(|image| image.color[3] > 0.0) {
-                if !allow_image { return None; }
+                if !allow_image || image.draw_mode != SpriteDrawMode::Simple || image.corner_radius > 0.0
+                    || image.clip_children || image.linear_gradient.is_some() || image.has_render_texture()
+                {
+                    return None;
+                }
                 let canvas = canvas?;
-                bare_image |= canvas.loose;
-                result.draws.push(image_draw(assets, image, canvas, order)?);
+                let size = canvas.rect.size();
+                if !size.is_finite() || size.min_element() < 0.0 { return None; }
+                if !canvas.collapsed && size.min_element() > 0.0 {
+                    bare_image |= canvas.loose;
+                    result.draws.push(image_draw(assets, image, canvas, order)?);
+                }
             }
             canvases[index] = canvas;
         }
@@ -382,17 +396,31 @@ impl Canvas {
             CanvasRenderMode::ScreenSpaceCamera => return None,
         };
         if !from_local.is_finite() || !rect.size().is_finite() || rect.size().min_element() <= 0.0 { return None; }
-        Some(Canvas { rect, from_local, order: canvas.sorting_order, screen, loose: false })
+        Some(Canvas { rect, from_local, order: canvas.sorting_order, screen, loose: false, collapsed: false })
     }
 
-    fn child(self, rect: RectTransform) -> Option<Self> {
+    fn child(self, rect: RectTransform, scale: Vec2) -> Option<Self> {
         let placed = me_ui_bridge::rect_spec(&rect).solve(self.rect);
         let size = placed.size();
         let pivot = Vec2::from_array(rect.pivot) * size;
         let origin = Vec2::from_array(placed.min) + pivot;
-        let from_local = self.from_local * Mat4::from_translation(origin.extend(0.0)) * Mat4::from_rotation_z(rect.rotation_degrees.to_radians());
+        let local = rect_local_transform(origin, rect.rotation_degrees, scale);
+        let from_local = self.from_local * Mat4::from_cols(
+            local.x_axis.extend(0.0),
+            local.y_axis.extend(0.0),
+            Vec4::Z,
+            local.z_axis.truncate().extend(0.0).extend(1.0),
+        );
         if !size.is_finite() || !from_local.is_finite() { return None; }
-        Some(Canvas { rect: CanvasRect { min: (-pivot).to_array(), max: (size - pivot).to_array() }, from_local, ..self })
+        // A descendant of a zero-scale axis has no area even when floating-point
+        // matrix products introduce a small nonzero determinant.
+        let collapsed = self.collapsed || scale.x == 0.0 || scale.y == 0.0;
+        Some(Canvas {
+            rect: CanvasRect { min: (-pivot).to_array(), max: (size - pivot).to_array() },
+            from_local,
+            collapsed,
+            ..self
+        })
     }
 }
 
@@ -411,8 +439,6 @@ fn sprite_draw(assets: &mut Assets<'_>, sprite: &SpriteRenderer, pose: Mat4, ord
 }
 
 fn image_draw(assets: &mut Assets<'_>, image: &UiImage, canvas: Canvas, order: usize) -> Option<Draw> {
-    if image.draw_mode != SpriteDrawMode::Simple || image.corner_radius > 0.0 || image.clip_children
-        || image.linear_gradient.is_some() || image.has_render_texture() { return None; }
     let texture = assets.texture(&image.sprite_path, image.sprite_guid, image.sprite_slice_id)?;
     let mut rect = canvas.rect;
     if image.preserve_aspect && let Some(texture) = &texture {

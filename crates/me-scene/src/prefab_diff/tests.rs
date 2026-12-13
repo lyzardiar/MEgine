@@ -571,3 +571,92 @@ fn prefab_audio_asset_hints_do_not_override_clip_or_routing() {
     let local = refreshed.audio_source.unwrap();
     assert_eq!((local.bus, local.output_group), (me_audio::AudioBus::Music, None));
 }
+
+fn scaled_rescue_fixture() -> (SceneAsset, PrefabSourceRegistry) {
+    let mut root = record(10, "Root", "rect_transform: Some(())");
+    let source = PrefabSourceRef::default();
+    let prefab = PrefabAsset { schema_version: crate::SCENE_SCHEMA_VERSION, name: "Panel".into(), entities: vec![root.clone()] };
+    let mut world = bevy_ecs::world::World::new();
+    crate::instantiate_linked_prefab(&mut world, &prefab, source.clone(), me_base::Vec3::ZERO).unwrap();
+    let registry = world.remove_resource::<PrefabSourceRegistry>().unwrap();
+    root.stable_id = 100;
+    root.parent_id = Some(90);
+    linked(&mut root, &source, 100, 10);
+    let mut removed = record(101, "Former member", "parent_id: Some(100), rect_transform: Some((anchored_position: (12.0, 34.0), rotation_degrees: 90.0))");
+    removed.scale = [2.0, 3.0, 1.0];
+    linked(&mut removed, &source, 100, 11);
+    let mut child = root.clone();
+    child.stable_id = 200;
+    child.parent_id = Some(101);
+    child.rect_transform.as_mut().unwrap().anchored_position = [3.0, 5.0];
+    linked(&mut child, &source, 200, 10);
+    let canvas = record(90, "Canvas", "ui_canvas: Some(()), rect_transform: Some(())");
+    let scene = SceneAsset { schema_version: crate::SCENE_SCHEMA_VERSION, name: "Rescue".into(), physics_2d: Default::default(),
+        physics_3d: Default::default(), audio_startup_snapshot: None, entities: vec![canvas, root, removed, child] };
+    (scene, registry)
+}
+
+#[test]
+fn prefab_rescue_scaled_canvas_attachment_survives_second_reconcile() {
+    let (mut scene, mut registry) = scaled_rescue_fixture();
+    let report = reconcile_scene_prefabs(&mut scene, &mut registry).unwrap();
+    assert_eq!((report.removed_entities, report.rescued_entities), (1, 1));
+    let child = node(&scene, 200);
+    assert_eq!(child.parent_id, Some(100));
+    assert_eq!(child.scale, [2.0, 3.0, 1.0]);
+    let rect = child.rect_transform.unwrap();
+    assert_eq!(rect.rotation_degrees, 90.0);
+    assert_eq!(rect.anchored_position, [-3.0, 40.0]);
+    assert!(keys(child).contains("transform.scale"));
+    assert!(keys(child).contains("rect_transform.rotation_degrees"));
+    assert!(!keys(child).contains("rect_transform.anchored_position"));
+    let stable = scene.clone();
+    reconcile_scene_prefabs(&mut scene, &mut registry).unwrap();
+    assert_eq!(stable, scene);
+}
+
+#[test]
+fn prefab_rescue_rejects_canvas_shear_atomically() {
+    let (mut scene, mut registry) = scaled_rescue_fixture();
+    // Encounter an unrepresentable attachment after one successful staged rescue.
+    let mut second = record(201, "Slanted", "parent_id: Some(101), rect_transform: Some((rotation_degrees: 45.0))");
+    second.scale = [-0.5, 3.0, 1.0];
+    scene.entities.push(second);
+    let original = scene.clone();
+    let error = reconcile_scene_prefabs(&mut scene, &mut registry).unwrap_err().to_string();
+    assert!(error.contains("201") && error.contains("shear"), "{error}");
+    assert_eq!(scene, original);
+}
+
+#[test]
+fn prefab_rescue_scaled_pivot_retains_stretch_across_parent_sizes() {
+    use me_base::Vec2;
+    use me_ui::rect_layout::CanvasRect;
+    let mut parent = record(1, "Panel", "rect_transform: Some(())");
+    let mut child = record(2, "Icon", "rect_transform: Some(())");
+    let panel = crate::RectTransform { anchor_min: [0.0; 2], anchor_max: [1.0; 2], pivot: [0.25, 0.75],
+        size_delta: [-40.0, -12.0], anchored_position: [4.0, 7.0], ..Default::default() };
+    let icon = crate::RectTransform { anchor_min: [0.125, 0.25], anchor_max: [0.625, 1.0], pivot: [0.75, 0.25],
+        size_delta: [10.0, -8.0], anchored_position: [-7.0, 11.0], ..Default::default() };
+    parent.rect_transform = Some(panel);
+    parent.scale = [-2.0, 0.5, 1.0];
+    child.rect_transform = Some(icon);
+    child.scale = [0.5, 3.0, 1.0];
+    placement::preserve_attachment(&mut child, &[&parent], Vec2::new(800.0, 640.0)).unwrap();
+    assert_eq!(child.scale, [-1.0, 1.5, 1.0]);
+    for max in [[800.0, 640.0], [320.0, 200.0]] {
+        let bounds = CanvasRect { min: [0.0; 2], max };
+        let p = placement::rect_spec(panel).solve(bounds);
+        let c = placement::rect_spec(icon).solve(p);
+        let pivot = Vec2::from_array(p.min) + p.size() * Vec2::from_array(panel.pivot);
+        let actual = placement::rect_spec(child.rect_transform.unwrap()).solve(bounds);
+        assert_eq!(actual.size(), c.size());
+        for corner in [Vec2::ZERO, Vec2::X, Vec2::Y, Vec2::ONE] {
+            let local = (corner - Vec2::from_array(icon.pivot)) * c.size();
+            let before = Vec2::from_array(c.min) + c.size() * Vec2::from_array(icon.pivot) + local * Vec2::new(0.5, 3.0);
+            let expected = pivot + (before - pivot) * Vec2::new(-2.0, 0.5);
+            let after = Vec2::from_array(actual.min) + actual.size() * Vec2::from_array(icon.pivot) + local * Vec2::new(-1.0, 1.5);
+            assert!(after.abs_diff_eq(expected, 0.001), "{after:?} != {expected:?}");
+        }
+    }
+}

@@ -15,6 +15,7 @@ pub(crate) mod merge;
 mod mesh_textures;
 pub(crate) use mesh_textures::identity as mesh_texture_identity;
 mod placement;
+pub use placement::reparent_canvas_rect;
 mod reconcile;
 pub use reconcile::{PrefabReconcileReport, reconcile_scene_prefabs};
 pub use reconcile::{PrefabVariantMaterializationError, materialize_scene_prefabs, materialize_scene_variants};

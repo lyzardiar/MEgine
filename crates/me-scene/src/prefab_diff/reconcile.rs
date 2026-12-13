@@ -197,8 +197,14 @@ fn reconcile(scene: &mut SceneAsset, registry: &mut PrefabSourceRegistry, includ
             }
             if !positions.contains_key(&ancestor) { ancestor = root; }
             let mut record = staged[index].clone();
-            placement::preserve_attachment(&mut record, &chain, authored_canvas_parent_size(&staged, &positions, ancestor));
+            placement::preserve_attachment(&mut record, &chain, authored_canvas_parent_size(&staged, &positions, ancestor))?;
             record.parent_id = Some(ancestor);
+            // An attached instance's scale, angle, and stretch are ordinary fields.
+            // Claim the edits or its own source will undo them on the next reload.
+            if record.prefab_link.is_some() {
+                let edits = super::track_prefab_edits(&staged[index], &record, None, &HashMap::new())?;
+                record.prefab_link.as_mut().expect("linked attachment").overridden_fields = edits.overridden_fields;
+            }
             staged[index] = record;
             reordered.insert(ancestor);
             report.rescued_entities += 1;

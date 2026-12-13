@@ -54,14 +54,30 @@ pub(crate) fn place(state: &mut EditorState, app: &mut App, entity: Entity, pare
     let entity_bits = entity.to_bits();
     let new_sibling_index = index as u32;
     let order = parent_of(&app.world, entity) == parent;
-    let op = if order {
-        SceneOp::ReorderSibling { entity_bits, new_sibling_index }
+    let mut ops = Vec::new();
+    if order {
+        ops.push(SceneOp::ReorderSibling { entity_bits, new_sibling_index });
     } else {
-        let Ok(new_local) = reparent_local_preserving_world(&app.world, entity, parent) else { return };
-        SceneOp::ReparentEntity { entity_bits, new_parent_bits: parent.map(Entity::to_bits), new_sibling_index, new_local }
-    };
+        let Ok(mut new_local) = reparent_local_preserving_world(&app.world, entity, parent) else { return };
+        let placement = me_scene::prefab_diff::reparent_canvas_rect(&app.world, entity, parent, |root| {
+            state.canvas_controls.frame.borrow().as_ref().and_then(|frame| frame.root(root)).map(|root| root.local_rect)
+                .or_else(|| crate::canvas_layout_actions::frame(&app.world)?.root(root).map(|root| root.local_rect))
+        });
+        let placement = match placement {
+            Ok(value) => value,
+            Err(reason) => {
+                state.status_message = format!("Cannot reparent UI element: {reason}.");
+                return;
+            }
+        };
+        if let Some((_, scale)) = placement { new_local.scale[..2].copy_from_slice(&scale); }
+        ops.push(SceneOp::ReparentEntity { entity_bits, new_parent_bits: parent.map(Entity::to_bits), new_sibling_index, new_local });
+        if let Some((rect, _)) = placement && app.world.get::<me_scene::RectTransform>(entity) != Some(&rect) {
+            ops.push(crate::canvas_ops::edit_op(entity, me_scene::transaction::CanvasComponentEdit::Rect(Some(rect))));
+        }
+    }
     let label = if order { "Reorder Siblings" } else if parent.is_some() { "Reparent" } else { "Detach to Root" };
-    if state.commit_tx(app, TransactionBatch { label: label.into(), ops: vec![op] }).is_some() && let Some(parent) = parent {
+    if state.commit_tx(app, TransactionBatch { label: label.into(), ops }).is_some() && let Some(parent) = parent {
         state.collapsed_nodes.remove(&parent.to_bits());
     }
 }
@@ -161,4 +177,83 @@ pub(crate) fn overlay(tree: &mut UiTree, root: UiNodeId, state: &EditorState, ap
     }
     feedback::bubble(tree, overlay, "HierDragOverlay::PreviewBubble", &feedback::drop_message(&app.world, source, drop), cursor, bounds, color);
     true
+}
+
+#[cfg(test)]
+mod canvas_tests {
+    use super::*;
+    use me_ecs::LocalTransform;
+    use me_scene::{RectTransform, SceneName, TransactionLog, UiCanvas};
+
+    fn fixture(angle: f32) -> (App, EditorState, Entity, Entity, Entity) {
+        let mut app = crate::build_editor_app(true);
+        let root = app.world.spawn((SceneName("Canvas".into()), UiCanvas::default(),
+            LocalTransform { scale: [4.0, 7.0, 1.0], ..Default::default() })).id();
+        let group = app.world.spawn((SceneName("Group".into()), ParentEntity(root),
+            RectTransform { anchored_position: [20.0, -10.0], rotation_degrees: 90.0, ..Default::default() },
+            LocalTransform { scale: [-2.0, 3.0, 1.0], ..Default::default() })).id();
+        let leaf = app.world.spawn((SceneName("Label".into()), ParentEntity(group),
+            RectTransform { anchored_position: [7.0, 11.0], pivot: [0.25, 0.75], rotation_degrees: angle, ..Default::default() },
+            LocalTransform { scale: [0.5, 2.0, 1.0], ..Default::default() })).id();
+        (app, EditorState::default(), root, group, leaf)
+    }
+
+    #[test]
+    fn hierarchy_reparent_canvas_preserves_pivot_and_reflection_in_one_undo() {
+        let (mut app, mut state, root, group, leaf) = fixture(90.0);
+        let original = *app.world.get::<RectTransform>(leaf).unwrap();
+        let local = *app.world.get::<LocalTransform>(leaf).unwrap();
+        let count = app.world.resource::<TransactionLog>().undo_len();
+        move_into(&mut state, &mut app, leaf, Some(root));
+        assert_eq!(app.world.resource::<TransactionLog>().undo_len(), count + 1);
+        assert_eq!(parent_of(&app.world, leaf), Some(root));
+        let rect = *app.world.get::<RectTransform>(leaf).unwrap();
+        assert_eq!(rect.anchored_position, [-13.0, -24.0]);
+        assert_eq!(rect.pivot, original.pivot);
+        assert_eq!(rect.rotation_degrees, 0.0);
+        assert_eq!(app.world.get::<LocalTransform>(leaf).unwrap().scale, [-1.5, 4.0, 1.0]);
+        assert_eq!(state.undo(&mut app).as_deref(), Some("Reparent"));
+        assert_eq!(parent_of(&app.world, leaf), Some(group));
+        assert_eq!(app.world.get::<RectTransform>(leaf), Some(&original));
+        assert_eq!(app.world.get::<LocalTransform>(leaf), Some(&local));
+        assert_eq!(state.redo(&mut app).as_deref(), Some("Reparent"));
+        assert_eq!(parent_of(&app.world, leaf), Some(root));
+        assert_eq!(app.world.get::<RectTransform>(leaf), Some(&rect));
+        assert_eq!(app.world.get::<LocalTransform>(leaf).unwrap().scale, [-1.5, 4.0, 1.0]);
+
+        // A new placement into the reflected parent must invert its Canvas
+        // matrix independently of the history snapshot.
+        move_into(&mut state, &mut app, leaf, Some(group));
+        assert_eq!(parent_of(&app.world, leaf), Some(group));
+        let restored = app.world.get::<RectTransform>(leaf).unwrap();
+        assert!((restored.rotation_degrees - original.rotation_degrees).abs() < 0.001);
+        for axis in 0..2 {
+            assert!((restored.anchored_position[axis] - original.anchored_position[axis]).abs() < 0.001);
+            assert!((app.world.get::<LocalTransform>(leaf).unwrap().scale[axis] - local.scale[axis]).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn hierarchy_reparent_canvas_rejects_shear_without_history() {
+        let (mut app, mut state, root, group, leaf) = fixture(45.0);
+        let count = app.world.resource::<TransactionLog>().undo_len();
+        move_into(&mut state, &mut app, leaf, Some(root));
+        assert!(state.status_message.contains("shear"));
+        assert_eq!(parent_of(&app.world, leaf), Some(group));
+        assert_eq!(app.world.resource::<TransactionLog>().undo_len(), count);
+        assert_eq!(app.world.get::<RectTransform>(leaf).unwrap().rotation_degrees, 45.0);
+        assert_eq!(app.world.get::<LocalTransform>(leaf).unwrap().scale, [0.5, 2.0, 1.0]);
+    }
+
+    #[test]
+    fn hierarchy_reparent_canvas_singular_target_keeps_original_parent() {
+        let (mut app, mut state, root, group, leaf) = fixture(90.0);
+        let collapsed = app.world.spawn((SceneName("Collapsed".into()), ParentEntity(root), RectTransform::default(),
+            LocalTransform { scale: [0.0, 1.0, 1.0], ..Default::default() })).id();
+        let count = app.world.resource::<TransactionLog>().undo_len();
+        move_into(&mut state, &mut app, leaf, Some(collapsed));
+        assert!(state.status_message.contains("singular"));
+        assert_eq!(parent_of(&app.world, leaf), Some(group));
+        assert_eq!(app.world.resource::<TransactionLog>().undo_len(), count);
+    }
 }
