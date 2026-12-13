@@ -114,6 +114,17 @@ mod editor_scenes;
 
 fn main() {
     let os_args: Vec<_> = std::env::args_os().skip(1).collect();
+    #[cfg(windows)]
+    if os_args == ["--android-host-libclang-path"] {
+        match me_cli::android_apk::probe_host_libclang() {
+            Ok(path) => println!("{}", path.display()),
+            Err(error) => {
+                eprintln!("{}", error.message);
+                std::process::exit(error.exit);
+            }
+        }
+        return;
+    }
     if os_args == ["--engine-info"] {
         me_project::print_engine_info(me_project::Role::Cli);
         return;

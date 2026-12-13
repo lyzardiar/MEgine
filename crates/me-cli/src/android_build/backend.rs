@@ -8,7 +8,7 @@ use std::{fs, path::Path};
 pub(super) fn run(root: &Path, output: &Path, options: &Options, plan: AndroidPayload) -> Result<(), BuildError> {
     let abis: Vec<_> = options.abis.iter().map(|abi| match abi { Abi::Arm64V8a => AndroidAbi::Arm64V8a, Abi::X86_64 => AndroidAbi::X86_64 }).collect();
     let profile = match options.profile { Profile::Debug => AndroidProfile::Debug, Profile::Release => AndroidProfile::Release };
-    let toolchain = android_apk::preflight_for_project(root, &abis).map_err(build_error)?;
+    let toolchain = android_apk::preflight_for_cli(root, &abis).map_err(build_error)?;
     let _lock = SharedProjectLock::acquire(root, ActiveRole::Cli, "Android APK Build")
         .map_err(|error| BuildError::new(5, "ProjectActivityLock", error.to_string(), "Retry after the project cache operation finishes."))?;
     let cache = raw_cache_root(root, "AndroidCache").map_err(BuildError::io)?;

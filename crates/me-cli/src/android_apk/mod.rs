@@ -11,7 +11,7 @@ mod toolchain;
 mod zip;
 
 pub use manifest::{AndroidAssetEntry, AndroidBuildManifest, AndroidNativeLibInfo, AndroidSceneEntry};
-pub use toolchain::{AndroidToolchain, preflight, preflight_for_project};
+pub use toolchain::{AndroidToolchain, preflight, preflight_for_cli, preflight_for_project, probe_host_libclang};
 
 use serde::Serialize;
 use std::{fmt, fs, io, path::{Path, PathBuf}};

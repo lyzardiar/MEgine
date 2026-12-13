@@ -12,6 +12,7 @@ pub struct AndroidToolchain {
     pub(super) apksigner: PathBuf,
     pub(super) llvm: PathBuf,
     pub(super) host_libclang: PathBuf,
+    pub(super) bindgen_path: Option<std::ffi::OsString>,
     pub(super) bindgen_args: std::collections::BTreeMap<String, String>,
     pub(super) gradle: PathBuf,
     pub(super) workspace: PathBuf,
@@ -33,6 +34,16 @@ pub fn preflight(abis: &[AndroidAbi]) -> Result<AndroidToolchain> {
 /// Resolves only installed tools. It does not generate wrappers, initialize
 /// AndroidGradle, start ADB, or download dependencies.
 pub fn preflight_for_project(project: &Path, abis: &[AndroidAbi]) -> Result<AndroidToolchain> {
+    preflight_inner(project, abis, false)
+}
+
+/// Only the CLI implements the isolated DLL probe. Other consumers must not
+/// start a second copy of the application embedding this library.
+pub fn preflight_for_cli(project: &Path, abis: &[AndroidAbi]) -> Result<AndroidToolchain> {
+    preflight_inner(project, abis, cfg!(windows))
+}
+
+fn preflight_inner(project: &Path, abis: &[AndroidAbi], cli_probe: bool) -> Result<AndroidToolchain> {
     let abis = canonical_abis(abis)?;
     rust(&abis)?;
     let (java_home, keytool) = jdk()?;
@@ -47,24 +58,52 @@ pub fn preflight_for_project(project: &Path, abis: &[AndroidAbi]) -> Result<Andr
     let (ndk, llvm) = ndk(&sdk, &abis)?;
     let gradle = gradle(project, &java_home)?;
     let workspace = workspace()?;
-    let host_libclang = host_libclang(clang_sys::load_manually())?;
+    let (host_libclang, bindgen_path) = if cli_probe {
+        let search = bindgen_search_path(&llvm, configured_path("LIBCLANG_PATH").as_deref(), &env::var_os("PATH").unwrap_or_default())?;
+        let cli = env::current_exe().map_err(AndroidBuildError::io)?;
+        let path = run(command(cli).arg("--android-host-libclang-path").env("PATH", &search), 4, "AndroidHostLibclangMissing", HOST_HINT)?;
+        let path = PathBuf::from(path.trim_end());
+        require_file(&path, "AndroidHostLibclangMissing", HOST_HINT)?;
+        (path, Some(search))
+    } else {
+        (probe_host_libclang()?, None)
+    };
     let bindgen_args = super::bindgen::arguments(&llvm, &abis)?;
     // The managed queue owns CARGO_TARGET_DIR. Cargo adds a separate directory for each target triple.
     let target = configured_path("CARGO_TARGET_DIR").unwrap_or_else(|| workspace.join("target"));
-    Ok(AndroidToolchain { abis, java_home, keytool, sdk, ndk, zipalign, apksigner, llvm, host_libclang, bindgen_args,
+    Ok(AndroidToolchain { abis, java_home, keytool, sdk, ndk, zipalign, apksigner, llvm, host_libclang, bindgen_path, bindgen_args,
         gradle, workspace, target })
+}
+
+const HOST_HINT: &str = "Set LIBCLANG_PATH to a host LLVM library or its directory (libclang.dll, libclang.so or libclang.dylib). Verify its dependent libraries can load. Keep ANDROID_NDK_ROOT on r27c.";
+
+// Windows needs the DLLs imported by libclang, e.g. libwinpthread-1.dll.
+// Append the installed tool directories to preserve existing tool priority.
+// Never mutate the parent's environment or search a game asset directory.
+fn bindgen_search_path(llvm: &Path, host: Option<&Path>, path: &std::ffi::OsStr) -> Result<std::ffi::OsString> {
+    let mut dirs: Vec<_> = env::split_paths(path).filter(|dir| !dir.as_os_str().is_empty()).collect();
+    if let Some(host) = host {
+        let host_dir = if host.is_file() { host.parent().unwrap_or(host) } else { host };
+        if host_dir.is_dir() { dirs.push(host_dir.to_path_buf()); }
+    }
+    dirs.push(llvm.join("bin"));
+    env::join_paths(dirs).map_err(|e| missing("AndroidHostLibclangMissing", e, HOST_HINT))
+}
+
+#[doc(hidden)]
+pub fn probe_host_libclang() -> Result<PathBuf> {
+    host_libclang(clang_sys::load_manually())
 }
 
 // Both Android ABIs generate QuickJS bindings on the host. The NDK compiler
 // alone is insufficient, especially on Windows where r27c omits libclang.dll.
 fn host_libclang(library: std::result::Result<clang_sys::SharedLibrary, String>) -> Result<PathBuf> {
-    const HINT: &str = "Set LIBCLANG_PATH to the directory or full path of a host LLVM libclang (libclang.dll, libclang.so or libclang.dylib) for Android QuickJS bindings. Keep ANDROID_NDK_ROOT on r27c.";
-    let library = library.map_err(|error| missing("AndroidHostLibclangMissing", error, HINT))?;
+    let library = library.map_err(|error| missing("AndroidHostLibclangMissing", error, HOST_HINT))?;
     let functions = &library.functions;
     if functions.clang_createIndex.is_none() || functions.clang_parseTranslationUnit.is_none()
         || functions.clang_disposeTranslationUnit.is_none() || functions.clang_getClangVersion.is_none()
     {
-        return Err(missing("AndroidHostLibclangInvalid", format!("{} lacks the required libclang C API", library.path().display()), HINT));
+        return Err(missing("AndroidHostLibclangInvalid", format!("{} lacks the required libclang C API", library.path().display()), HOST_HINT));
     }
     Ok(absolute(library.path()))
 }
@@ -214,6 +253,19 @@ fn require_file(path: &Path, code: &'static str, hint: &str) -> Result<()> {
 
 fn missing(code: &'static str, message: impl std::fmt::Display, hint: &str) -> AndroidBuildError {
     AndroidBuildError::new(4, code, message, hint)
+}
+
+#[cfg(test)]
+#[test]
+fn isolated_probe_keeps_path_order_and_uses_the_same_runtime_directories_as_bindgen() {
+    let llvm = Path::new("ndk with spaces");
+    let executable = std::env::current_exe().unwrap();
+    let host = executable.parent().unwrap();
+    for configured in [&executable as &Path, host] {
+        let search = bindgen_search_path(llvm, Some(configured), std::ffi::OsStr::new("build tools")).unwrap();
+        assert_eq!(env::split_paths(&search).collect::<Vec<_>>(),
+            [PathBuf::from("build tools"), host.to_owned(), llvm.join("bin")]);
+    }
 }
 
 #[cfg(test)]
