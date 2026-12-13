@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E436`、`E437`、`E438` 对应 `57a5e95f45..5d0d2f41a3`（含首尾）。网格列表缩减、键盘翻页、旧对象拒绝、双入口撤销、右键收藏及目录替换等 96 项通过。另 1 项默认忽略，指定 TypeScript 编译器后通过。整窗滚动通过，4 个画面的哈希与上一批一致。拖动 140 px 后分隔线由 1 px 灰色变为 3 px 蓝色，松手后位置保持。开发入口构建和截图退出 0。见 `tmp/docs-artifacts/editor-wave2/` 内 `batch142-core.log`、`batch142-typescript.log`、`menu142-scroll.log`、`menu142-pixels.log` 和 `accept142-dev.txt`。
+
 本轮 `E01` 至 `E435` 的代码及记录从 `84daf4d360` 至 `d6220573f0`（含首尾）。本地证据统一在 `tmp/docs-artifacts/editor-wave2/`。可打开 `verification.html` 核对 1,601 条审查记录、781 条菜单和命令、209 项操作断言及 133 个原生回放入口。审查记录具有关联测试不代表每个命令均已点击。205 项有直接断言。动态插件命令、通用多轨编排、动态避让和障碍雕刻、跨平台断点重连仍只有部分覆盖。
 
 - `E435` 在 `7c1edf2a64` 调整 Debug 的 UI 布局与绘制优化级别。2 组各 3 轮交替滚动，CPU 至提交 P95 中位数 17.24→15.60 ms，UI P95 10.03→8.29 ms。集成配置复测 10 项通过，4 组截图逐组哈希相同。见 `export/scroll-paired.tsv`、`integrated-*.log`。补充 `E349` 在 `d6220573f0` 移除不再使用的宽度导出，6 项通过。启动复测 6 次退出 0，画面一致。见 `batch141-badges.log`、`export/launch.tsv`。
