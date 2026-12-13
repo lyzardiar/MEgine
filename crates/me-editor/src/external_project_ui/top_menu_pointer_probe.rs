@@ -462,13 +462,21 @@ fn top_probe_edit_history_dispatches_and_skips_disabled_rows() {
     editor.key(KeyCode::KeyP, CTRL);
     editor.menu("Menu_Edit", OpenMenu::Edit);
     let tree = editor.tree();
-    let disabled = disabled_row(&tree, PRIMARY, &format!("Undo {edit}"));
+    // Play owns a fresh TransactionLog. The edit label must stay in the saved Edit session.
+    assert!(editor.state.is_playing);
+    assert_eq!(editor.history(), (0, 0));
+    let disabled = disabled_row(&tree, PRIMARY, "Undo");
     let point = editor.point(&tree, disabled.computed_rect, &disabled.name, Some(PRIMARY));
     let play_history = editor.history();
     editor.press(&tree, point, MouseButton::Left);
     assert_eq!(editor.history(), play_history);
     assert!(editor.state.is_playing);
+    editor.key(KeyCode::Escape, NO_MODS);
     editor.key(KeyCode::KeyP, CTRL);
+    assert!(!editor.state.is_playing);
+    assert_eq!(editor.history(), history);
+    editor.menu("Menu_Edit", OpenMenu::Edit);
+    assert_eq!(row_label(&editor.tree(), PRIMARY, "UndoButton"), format!("Undo {edit}"));
 }
 
 #[test]
