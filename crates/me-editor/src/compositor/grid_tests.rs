@@ -70,11 +70,11 @@ fn scene_grid_toolbar_renders_grid_behind_opaque_foreground() {
     let (empty_on, foreground_on) = (capture(&app, &state, &empty), capture(&app, &state, &foreground));
 
     let [cx, cy] = [(slot.x + slot.width * 0.5) as usize, (slot.y + slot.height * 0.5) as usize];
-    let pixel_delta = |a: &[u8], b: &[u8], x, y| {
+    let pixel_delta = |a: &[u8], b: &[u8], x: usize, y: usize| {
         let offset = (y * size[0] as usize + x) * 4;
         (offset..offset + 3).map(|i| a[i].abs_diff(b[i])).max().unwrap()
     };
-    let count_changes = |a: &[u8], b: &[u8], center_x| {
+    let count_changes = |a: &[u8], b: &[u8], center_x: usize| {
         (cy - 12..cy + 12).map(|y| {
             (center_x - 24..center_x + 24).filter(|&x| pixel_delta(a, b, x, y) > 4).count()
         }).sum::<usize>()

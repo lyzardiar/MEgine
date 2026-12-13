@@ -167,6 +167,7 @@ fn refresh_does_not_retarget_slice_selection_to_another_sheet_or_parent() {
 
 #[test]
 fn project_sprite_and_slice_drag_create_root_sprites_at_the_scene_drop_point() {
+    use crate::controls_ctx::hover_name;
     use me_base::Vec3;
     use me_ecs::{LocalTransform, ParentEntity};
     use me_render::SpriteRenderer;
