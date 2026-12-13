@@ -17,7 +17,7 @@ pub(crate) fn badges(world: &World, e: Entity) -> Vec<(&'static str, [u32; 3])> 
 
 const BADGE_FONT_SIZE: f32 = 10.0;
 
-pub(crate) fn badge_width(text: &str) -> f32 {
+fn badge_width(text: &str) -> f32 {
     kit::measure(text, BADGE_FONT_SIZE, FontKind::Mono) + 8.0
 }
 

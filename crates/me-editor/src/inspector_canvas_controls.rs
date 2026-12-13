@@ -21,7 +21,7 @@ pub(crate) struct Form<'a> { pub tree: &'a mut UiTree, pub app: &'a App, pub sta
 mod appearance;
 #[cfg(test)]
 mod hover_tests;
-pub(crate) use appearance::{ControlUi, attach_tooltip, badge, badge_width, badges, highlight_check, wrap_caption};
+pub(crate) use appearance::{ControlUi, attach_tooltip, badge, badges, highlight_check, wrap_caption};
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, e: Entity) {
     if Control::ALL.into_iter().any(|kind| kind.present(&app.world, e)) {
