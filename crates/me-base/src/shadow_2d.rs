@@ -146,7 +146,10 @@ impl ShadowPolygon2D {
 fn extruded_edge(a: DVec2, b: DVec2, light: DVec2, extrusion: f64) -> [Option<[DVec2; 3]>; 3] {
     let ray_a = a - light;
     let ray_b = b - light;
-    if orient(a, b, light) <= MIN_AREA || ray_a.length_squared() <= MIN_EDGE * MIN_EDGE || ray_b.length_squared() <= MIN_EDGE * MIN_EDGE {
+    // A light just inside an edge can cover almost a half-disk. Its signed
+    // area can be arbitrarily small even when the projected shadow is large.
+    // Strict orientation also excludes either endpoint before normalization.
+    if orient(a, b, light) <= 0.0 {
         return [None; 3];
     }
     let length_a = ray_a.length();
@@ -368,7 +371,7 @@ mod tests {
     #[test]
     fn shadow_2d_near_edge_keeps_the_wide_wedge_shadowed_to_the_radius() {
         let wall = polygon(&[[-1.0, 0.0], [1.0, 0.0], [1.0, 2.0], [-1.0, 2.0]]);
-        for light in [Vec2::new(0.0, 0.00001), Vec2::new(0.7, 0.00001)] {
+        for light in [Vec2::new(0.0, 0.00001), Vec2::new(0.7, 0.00001), Vec2::new(0.0, 1.0e-7)] {
             let projection = wall.project(light, 8.0, false);
             assert!(!covers(&projection, [0.0, 1.0]));
             for sample in [[-2.0, -5.0], [0.0, -7.9], [2.0, -5.0]] {
