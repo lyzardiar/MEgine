@@ -76,7 +76,6 @@ fn popup_draft(state: &EditorState, app: &App) -> Option<&'static str> {
 
 fn inspector_draft(state: &EditorState, app: &App) -> Option<&'static str> {
     let mut changes = [
-        state.animator2d.blend.has_unapplied_tree().then_some("Animator Blend Tree"),
         state.camera_follow.polygon.as_ref().is_some_and(|draft| draft.changed(state)).then_some("Camera Follow 2D polygon bounds"),
         crate::inspector_particle_2d::curve_changed(state).then_some("Particle System 2D curve or gradient"),
         crate::inspector_particle_3d::curve_changed(state).then_some("Particle System 3D curve or gradient"),
@@ -160,7 +159,14 @@ fn request_with_choices(action: Action, choices: LeaveChoices, state: &mut Edito
     crate::inspector_camera_follow_2d::polygon::finish_drag(state, true);
     crate::inspector_particle_2d::finish_curve_drag(state);
     crate::inspector_particle_3d::finish_curve_drag(state);
-    let inspector = if choices.inspector_discard { None } else { inspector_draft(state, app) };
+    // Unapplied Blend Trees follow their controller across scene changes. The
+    // project cache is only discarded when exiting or switching projects.
+    let inspector = if choices.inspector_discard { None } else {
+        let other = inspector_draft(state, app);
+        if leaving_workspace && state.animator2d.blend.has_unapplied_tree() {
+            Some(if other.is_some() { "Inspector and Animator Blend Trees" } else { "Animator Blend Tree" })
+        } else { other }
+    };
 
     // The importer normally prompts in the Inspector. An external preview or a settings
     // dialog can hide it, so resolve the same draft above the workspace in that case.
@@ -404,7 +410,14 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
     line("SceneLeaveName", &name, pk::HI);
     line("SceneLeaveMessage", &prompt, pk::TEXT);
     if matches!(pending.prompt, Prompt::Inspector(_)) {
-        line("SceneLeaveDraft", "Scene saves exclude drafts. Apply or cancel in the Inspector.", pk::TEXT);
+        if let Some(summary) = crate::inspector_anim2d::pending_tree_summary(state)
+            && matches!(pending.action, Action::Project(_) | Action::Exit)
+        {
+            line("SceneLeaveDraft", &summary, pk::TEXT);
+            line("SceneLeaveReview", "Keep Editing to resume. Discard drops all drafts.", pk::TEXT);
+        } else {
+            line("SceneLeaveDraft", "Scene saves exclude drafts. Apply or cancel in the Inspector.", pk::TEXT);
+        }
     }
     if state.is_playing && matches!(pending.prompt, Prompt::Animation(..)) {
         line("SceneLeavePlay", "Save stops Play and writes the authored asset.", pk::TEXT);

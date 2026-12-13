@@ -6,6 +6,8 @@ use me_base::AssetGuid;
 use std::cell::{Cell, RefCell};
 use winit::keyboard::KeyCode;
 
+#[path = "inspector_anim2d_blend/drafts.rs"]
+mod drafts;
 #[path = "inspector_anim2d_blend/ui.rs"]
 mod ui;
 #[path = "inspector_anim2d_blend/directional.rs"]
@@ -14,6 +16,8 @@ pub(crate) use ui::{build, layout, parameter, tooltip};
 
 #[derive(Default)]
 pub(crate) struct Sidebar {
+    target: Option<drafts::Target>,
+    parked: std::collections::BTreeMap<drafts::Target, drafts::Parked>,
     pub(super) draft: Option<BlendTree1D>,
     directional: directional::Editor,
     error: Option<(String, String)>,
@@ -31,7 +35,7 @@ pub(crate) struct Sidebar {
 
 impl Sidebar {
     pub(crate) fn has_unapplied_tree(&self) -> bool {
-        self.draft.is_some() || self.directional.draft.is_some()
+        self.editing() || !self.parked.is_empty()
     }
     pub(crate) fn focus(&self) -> Option<&str> { self.focus.as_deref() }
     pub(crate) fn issue(&self) -> Option<&(String, String)> { self.error.as_ref() }
@@ -69,7 +73,8 @@ pub(crate) fn reset(state: &mut EditorState) {
         state.ime_preedit.clear();
     }
     if state.canvas_picker.as_deref().is_some_and(|id| id.starts_with("AnimBt")) { state.close_menus(); }
-    state.animator2d.blend = Sidebar::default();
+    let parked = state.animator2d.blend.park();
+    state.animator2d.blend = Sidebar { parked, ..Default::default() };
 }
 
 pub(crate) fn error(state: &mut EditorState, target: &str, message: impl Into<String>) {
@@ -166,6 +171,7 @@ fn edit_tree(state: &mut EditorState, app: &mut App, target: &str, change: impl 
 }
 
 fn start_draft(state: &mut EditorState, app: &App, adding: bool) {
+    if state.animator2d.blend.directional.draft.is_some() { return; }
     let Some(ctrl) = controller(state, app) else { return };
     let Some(node) = selected(state).and_then(|index| ctrl.states.get(index)) else { return };
     if adding && state.animator2d.blend.adding {
@@ -229,6 +235,8 @@ pub(crate) fn same_direction_group(state: &EditorState, next: &str) -> bool {
 }
 
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, field: &str) -> bool {
+    if (field.starts_with("Input_AnimBtThreshold_") || directional::coordinate(field).is_some())
+        && (!drafts::bound(state) || drafts::pending(state).is_some()) { return true; }
     if directional::coordinate(field).is_some() {
         if !state.is_playing {
             directional::stage(state, app, field);
@@ -305,6 +313,7 @@ pub(crate) fn clip_stamp(state: &EditorState) -> Option<String> {
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
     if !id.starts_with("AnimBt") && !id.starts_with("Input_AnimBt") || id.starts_with("Input_AnimSSM") { return false; }
     if state.is_playing || state.animator2d.active.is_none() { return true; }
+    if drafts::intercept(state, id) { return true; }
     let id = if id.starts_with("AnimBtSetClip_") || id.starts_with("AnimBtDirSetClip_") || id.starts_with("AnimBtDirSetCenter_") {
         let Some((choice, stamp)) = id.split_once('@') else { return true; };
         if clip_stamp(state).as_deref() != Some(stamp) {
@@ -402,9 +411,12 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
 
 pub(crate) fn picker(state: &EditorState, app: &App, anchor: &str) -> Option<Vec<crate::menu_engine::MenuEntry>> {
     use crate::menu_engine::{item, item_ex};
-    if state.is_playing || state.animator2d.active.is_none() { return None; }
+    if state.is_playing || state.animator2d.active.is_none() || !drafts::bound(state) { return None; }
     let ctrl = controller(state, app)?;
     if anchor == "AnimBtMotion" {
+        if state.animator2d.blend.editing() {
+            return Some(vec![item_ex("AnimBtCancel", None, "Discard pending Blend Tree", "", true, false)]);
+        }
         let node = ctrl.states.get(selected(state)?)?;
         let linear = state.animator2d.blend.directional.draft.is_none() && tree(state, node).is_some();
         let directional = directional::tree(state, node).is_some();
@@ -548,7 +560,7 @@ pub(crate) fn escape(state: &mut EditorState) -> bool {
         state.animator2d.blend.error = None;
         return true;
     }
-    cancel_draft(state)
+    drafts::bound(state) && cancel_draft(state)
 }
 
 pub(crate) fn navigate(state: &mut EditorState, app: &mut App, code: KeyCode, shift: bool) -> bool {

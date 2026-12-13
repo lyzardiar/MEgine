@@ -56,6 +56,15 @@ pub(crate) fn build(tree_ui: &mut UiTree, state: &EditorState, app: &App, parent
         readout(tree_ui, state, app, parent, node, width);
         return;
     }
+    if !drafts::bound(state) { return; }
+    if let Some(token) = drafts::pending(state) {
+        label(tree_ui, parent, "AnimBt::pending", "Unapplied Blend Tree", pk::WARN, width);
+        let actions = kit::row(tree_ui, "AnimBt::review", 22.0, 4.0, [0.0, 0.0]);
+        button(tree_ui, state, actions, &format!("AnimBtResume@{token}"), "Resume", (width - 4.0) * 0.5, false);
+        button(tree_ui, state, actions, &format!("AnimBtDiscard@{token}"), "Discard", (width - 4.0) * 0.5, false);
+        tree_ui.add_child(parent, actions);
+        return;
+    }
     let directional = directional::tree(state, node);
     let blend = tree(state, node);
     let draft = state.animator2d.blend.draft.is_some() && !state.animator2d.blend.adding;
@@ -111,6 +120,9 @@ pub(crate) fn build(tree_ui: &mut UiTree, state: &EditorState, app: &App, parent
     }
     button(tree_ui, state, parent, "AnimBtAdd", "+ Add Child", 110.0, false);
     issue(tree_ui, state, parent, &["AnimBtAdd"], width);
+    if state.animator2d.blend.adding {
+        button(tree_ui, state, parent, "AnimBtCancel", "Cancel new child", width, false);
+    }
     if draft {
         let footer = kit::row(tree_ui, "AnimBt::footer", 22.0, 4.0, [0.0, 0.0]);
         button(tree_ui, state, footer, "AnimBtApply", "Apply", (width - 4.0) * 0.5, false);

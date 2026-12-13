@@ -74,7 +74,8 @@ pub(crate) fn sync_controller(state: &mut EditorState, app: &App) {
         Ok((doc, fingerprint)) => {
             let prior = state.animator2d.docs.get(&reference.guid);
             // Rescanning an edited document must keep the original disk baseline.
-            let clean = prior.is_none_or(|prior| !document_dirty(prior));
+            let clean = prior.is_none_or(|prior| !document_dirty(prior))
+                && state.animator2d.blend.pending_for(reference.guid).is_none();
             if clean { state.animator2d.disk_fingerprints.insert(reference.guid, fingerprint); }
             if clean && prior.is_none_or(|prior| prior.saved != doc.saved) {
                 if state.animator2d.docs.contains_key(&reference.guid) { layers::close_document(state, false); blend::reset(state); }
@@ -152,7 +153,15 @@ pub(crate) fn edit_controller<R>(state: &mut EditorState, app: &mut App, edit: i
         let guid = reference.guid;
         let mut doc = state.animator2d.docs.remove(&guid)?;
         let before = doc.value.clone();
+        let selected = state.tools.anim_selected;
         let out = edit(state, &mut doc.value);
+        if state.animator2d.blend.missing_target(guid, &doc.value) {
+            state.tools.anim_selected = selected;
+            doc.value = before;
+            state.animator2d.docs.insert(guid, doc);
+            state.log("WARN", "Apply or discard the Blend Tree before removing its state.");
+            return None;
+        }
         if before.parameters != doc.value.parameters
             && let Some(node) = before.states.iter().find(|node| before.parameters.iter().any(|parameter| {
                 blend::directional::references_parameter(node, &parameter.name)
@@ -203,7 +212,10 @@ pub(crate) fn finish_controller_drag(state: &mut EditorState) {
 pub(crate) fn set_motion(state: &mut EditorState, value: Option<ClipRef>) {
     if state.is_playing { return; }
     let AnimatorSelection::State(index) = state.tools.anim_selected else { return };
-    let Some(doc) = state.animator2d.active.as_ref().and_then(|r| state.animator2d.docs.get_mut(&r.guid)) else { return };
+    let Some(guid) = state.animator2d.active.as_ref().map(|r| r.guid) else { return };
+    let Some(doc) = state.animator2d.docs.get_mut(&guid) else { return };
+    if !state.animator2d.layer.override_selected
+        && doc.value.states.get(index).is_some_and(|node| state.animator2d.blend.protects(guid, &node.name)) { return; }
     let before = doc.value.clone();
     let states = if state.animator2d.layer.override_selected { &mut doc.value.override_layer_2d.as_mut().expect("selected layer").states } else { &mut doc.value.states };
     if let Some(node) = states.get_mut(index) && node.blend_tree_1d.is_none() && node.blend_tree_2d_directional.is_none() && state.animator2d.blend.draft.is_none() && node.motion_2d != value {
@@ -222,7 +234,14 @@ pub(crate) fn dirty_controllers(state: &EditorState) -> Vec<AssetGuid> {
 }
 
 pub(crate) fn controller_dirty(state: &EditorState) -> bool {
-    state.animator2d.active.as_ref().and_then(|r| state.animator2d.docs.get(&r.guid)).is_some_and(document_dirty)
+    state.animator2d.active.as_ref().is_some_and(|r| state.animator2d.blend.pending_for(r.guid).is_some()
+        || state.animator2d.docs.get(&r.guid).is_some_and(document_dirty))
+}
+
+pub(crate) fn pending_tree_summary(state: &EditorState) -> Option<String> {
+    let (count, guid, name) = state.animator2d.blend.pending_summary()?;
+    let controller = state.animator2d.docs.get(&guid)?.value.controller_name.as_str();
+    Some(format!("{count} tree draft(s) · {controller} / {name}"))
 }
 
 pub(crate) fn controller_history_lengths(state: &EditorState) -> Option<(usize, usize)> {
@@ -261,6 +280,10 @@ pub(crate) fn save_controller_document(state: &mut EditorState, guid: AssetGuid)
 pub(crate) fn save_controller(state: &mut EditorState) -> bool {
     let Some(guid) = state.animator2d.active.as_ref().map(|r| r.guid) else { return false };
     if state.is_playing { return true; }
+    if let Some(name) = state.animator2d.blend.pending_for(guid) {
+        state.log("WARN", format!("Select '{name}' and apply or discard its Blend Tree before saving."));
+        return true;
+    }
     if let Err(error) = save_controller_document(state, guid) { layers::save_error(state, &error); state.log("ERR", error); }
     true
 }
@@ -284,7 +307,15 @@ pub(crate) fn key(code: winit::keyboard::KeyCode, ctrl: bool, state: &mut Editor
                     AnimatorSelection::State(index) => layers::states(state.animator2d.layer.override_selected, &doc.value).get(index).map(|node| node.name.clone()),
                     _ => None,
                 };
+                let guid = state.animator2d.active.as_ref().unwrap().guid;
+                let pending = state.animator2d.blend.pending_for(guid).is_some().then(|| doc.value.clone());
+                let revision = doc.revision();
                 doc.step(code == KeyY);
+                if revision != doc.revision() && pending.as_ref().is_some_and(|before| state.animator2d.blend.history_conflict(guid, before, &doc.value)) {
+                    doc.step(code != KeyY);
+                    state.log("WARN", "Apply or discard the pending Blend Tree before changing its motion history.");
+                    return true;
+                }
                 let has_layer = doc.value.override_layer_2d.is_some();
                 weight_changed = weight_before != doc.value.override_layer_2d.as_ref().map(|layer| layer.weight);
                 if has_layer != had_layer { layer_change = Some(has_layer); }

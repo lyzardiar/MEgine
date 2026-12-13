@@ -63,6 +63,7 @@ fn change(state: &mut EditorState, app: &mut App, target: &str, edit: impl FnOnc
 }
 
 fn start(state: &mut EditorState, app: &App, add: bool) {
+    if state.animator2d.blend.draft.is_some() { return; }
     let Some((index, ctrl)) = selected(state).zip(controller(state, app)) else { return };
     let Some(node) = ctrl.states.get(index) else { return };
     let mut draft = if let Some(existing) = current(state, app) { existing.clone() } else {

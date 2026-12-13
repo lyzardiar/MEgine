@@ -6,6 +6,9 @@ use me_ui::{UiRect, UiTree, WidgetKind};
 use std::{fs, path::{Path, PathBuf}};
 use winit::event::MouseScrollDelta;
 
+#[path = "draft_recovery_tests.rs"]
+mod recovery;
+
 const FIXTURES: &str = "assets/sprite-canvas-animation/Animations";
 const GRAPH: &str = "Animation.controller.ron";
 

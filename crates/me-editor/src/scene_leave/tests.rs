@@ -5,6 +5,7 @@ use std::{fs, path::Path, time::{SystemTime, UNIX_EPOCH}};
 use winit::event::{ElementState, MouseButton};
 
 mod animation_drafts;
+mod blend_guard;
 mod drafts;
 mod file_menu;
 
