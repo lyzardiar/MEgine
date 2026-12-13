@@ -1,7 +1,7 @@
 //! Apply authored record changes to live entities while retaining their handles.
 
 use super::{EntityRecord, SceneActive, SceneLayer, SceneName, SceneStatic, SceneTag, SceneFormatError, SceneRecordData, camera_follow, camera_stack, canvas_bindings, composite_2d, lod_group, snapshot_record, spawn::materialize_mesh};
-use crate::{CanvasScaler, MeshTextureRefs, PrefabInstanceNode, PrefabSourceRegistry, PrefabSourceState, RuntimeAnimationTarget2D, UiCanvas, prefab_diff::mesh_texture_identity};
+use crate::{CanvasScaler, MeshTextureRefs, PhysicsMaterial2DPaths, PrefabInstanceNode, PrefabSourceRegistry, PrefabSourceState, RuntimeAnimationTarget2D, UiCanvas, prefab_diff::mesh_texture_identity};
 use crate::record_keys::record_id;
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, tilemap::{CellCoord, Grid2D, TileCellEdit, Tilemap}};
@@ -202,6 +202,14 @@ pub(crate) fn apply_record_patch(
         put(&mut owner, after.area_directional_force_2d.map(me_physics::AreaDirectionalForce2D::normalized));
     }
     component!(tilemap_collider_2d);
+    let before_paths = PhysicsMaterial2DPaths::from_record(before).unwrap_or_default();
+    let after_paths = PhysicsMaterial2DPaths::from_record(after).unwrap_or_default();
+    if before_paths != after_paths {
+        let mut paths = owner.get::<PhysicsMaterial2DPaths>().cloned().unwrap_or_default();
+        if before_paths.collider != after_paths.collider { paths.collider = after_paths.collider; }
+        if before_paths.tilemap != after_paths.tilemap { paths.tilemap = after_paths.tilemap; }
+        put(&mut owner, (!paths.collider.is_empty() || !paths.tilemap.is_empty()).then_some(paths));
+    }
     component!(layout_group);
     component!(layout_element);
     component!(content_size_fitter);

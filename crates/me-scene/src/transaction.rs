@@ -8,6 +8,7 @@ mod canvas_transaction;
 mod history;
 mod dry_run;
 mod transient;
+mod physics_material_2d;
 pub(crate) use transient::reject_transient;
 mod reverse;
 mod light3d;
@@ -147,6 +148,10 @@ pub enum TxError {
     InvalidSpriteIkTarget { host: u64, reason: &'static str },
     #[error("2D gravity must contain only finite values")]
     InvalidPhysicsGravity,
+    #[error("entity {entity} has no {component}")]
+    MissingPhysicsMaterial2DCollider { entity: u64, component: &'static str },
+    #[error("Physics Material 2D path must be a project-relative assets/ path ending in .pmat2d.ron")]
+    InvalidPhysicsMaterial2DPath,
     #[error("Constant Force 2D values must be finite")]
     InvalidConstantForce2D,
     #[error("invalid 3D physics field: {0}")]
@@ -386,6 +391,8 @@ pub enum SceneOp {
     SetAudioListener { entity_bits: u64, present: bool },
     SetAudioListenerState { entity_bits: u64, value: Option<crate::SerializedAudioListener> },
     SetPhysicsSettings2D(PhysicsSettings2D),
+    /// Bind or clear one collider's shared material and its path hint together.
+    SetPhysicsMaterial2D { entity_bits: u64, tilemap: bool, material: Option<me_base::AssetGuid>, path: String },
     SetPhysicsSettings3D(PhysicsSettings3D),
     /// Replace a fixed or hinge joint. Attaching supplies a missing host rigid body in the same edit.
     #[serde(skip)]
@@ -458,6 +465,7 @@ enum InverseOp {
     RestoreSpriteShape2D(Entity, Option<Box<me_render::SpriteShape2D>>),
     RestoreLineRenderer2D(Entity, Option<Box<me_render::LineRenderer2D>>),
     RestoreCanvasComponent(Entity, Box<CanvasComponentEdit>, canvas_transaction::AddedDependency),
+    RestorePhysicsMaterial2D(Entity, bool, Option<me_base::AssetGuid>, String),
     RestoreControlBinding(Entity, CanvasBindingSlot, RuntimeCanvasEntityBinding),
     RestoreScripts(Entity, ScriptComponents),
     RestoreLightingComponent(Entity, Box<LightingComponentBefore>),
@@ -924,6 +932,7 @@ fn apply_single_op(
         SceneOp::SetAudioListener { entity_bits, present } => audio_transaction::apply_listener(world, *entity_bits, *present),
         SceneOp::SetAudioListenerState { entity_bits, value } => audio_transaction::apply_listener_state(world, *entity_bits, *value),
         SceneOp::SetPhysicsSettings2D(settings) => canvas_transaction::apply_physics_settings_2d(world, *settings),
+        SceneOp::SetPhysicsMaterial2D { entity_bits, tilemap, material, path } => physics_material_2d::apply(world, *entity_bits, *tilemap, *material, path),
         SceneOp::SpawnPhysics3D { preset, local, sibling_index } => Ok(physics_3d_transaction::spawn(world, *preset, *local, *sibling_index, spawned)),
         SceneOp::EditJoint3D { entity_bits, edit } => joint_3d_transaction::apply(world, Entity::from_bits(*entity_bits), *edit),
         SceneOp::SetCompositeCollider2D { entity_bits, value } => composite_2d_transaction::set_group(world, *entity_bits, *value),

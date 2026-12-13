@@ -409,12 +409,13 @@ impl CanvasComponentEdit {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub(super) enum AddedDependency {
     None,
     RectTransform,
     RigidBody2D,
     TextLinks { had_text: bool, had_rect: bool },
+    PhysicsMaterial2DPath { tilemap: bool, previous_path: String },
 }
 
 fn validate_render_texture_path(path: &str) -> Result<(), TxError> {
@@ -535,8 +536,23 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
     let text_links_dependencies = matches!(component.as_ref(), CanvasComponentEdit::TextLinks(_)).then(|| AddedDependency::TextLinks {
         had_text: live.contains::<UiText>(), had_rect: live.contains::<RectTransform>(),
     });
+    let material_path = super::physics_material_2d::canvas_material(component.as_ref()).and_then(|(tilemap, next)| {
+        use super::physics_material_2d::path_hint;
+        let previous = if tilemap {
+            live.get::<TilemapCollider2D>().map(|collider| collider.material)
+        } else {
+            live.get::<Collider2D>().map(|collider| collider.material)
+        };
+        (next.is_none() || next != previous).then(|| AddedDependency::PhysicsMaterial2DPath {
+            tilemap,
+            previous_path: previous.map_or("", |_| path_hint(live.get::<crate::PhysicsMaterial2DPaths>(), tilemap)).to_owned(),
+        })
+    });
     let before = component.exchange(live);
     let added = if let Some(dependencies) = text_links_dependencies {
+        dependencies
+    } else if let Some(dependencies @ AddedDependency::PhysicsMaterial2DPath { tilemap, .. }) = material_path {
+        super::physics_material_2d::write_path(&mut world.entity_mut(entity), tilemap, String::new());
         dependencies
     } else if added_rect {
         AddedDependency::RectTransform
@@ -561,6 +577,9 @@ pub(super) fn restore_canvas_edit(world: &mut World, entity: Entity, component: 
                 let mut entity = world.entity_mut(entity);
                 if !had_text { entity.remove::<UiText>(); }
                 if !had_rect { entity.remove::<RectTransform>(); }
+            }
+            AddedDependency::PhysicsMaterial2DPath { tilemap, previous_path } => {
+                super::physics_material_2d::write_path(&mut world.entity_mut(entity), tilemap, previous_path);
             }
             AddedDependency::None if missing_body => { world.entity_mut(entity).remove::<RigidBody2D>(); }
             AddedDependency::None => {}
@@ -741,7 +760,7 @@ impl CommittedTransaction {
                     if let Some(parent) = canvas_parent { rebind_entity(entities, parent); }
                 }
                 SceneOp::SetCollisionMasks3D { updates } => updates.iter_mut().for_each(|(bits, _)| rebind_bits(bits)),
-                SceneOp::SetCompositeCollider2D { entity_bits, .. } => rebind_bits(entity_bits),
+                SceneOp::SetCompositeCollider2D { entity_bits, .. } | SceneOp::SetPhysicsMaterial2D { entity_bits, .. } => rebind_bits(entity_bits),
                 SceneOp::SetCompositeMembers2D { group_bits, members } => {
                     if let Some(bits) = group_bits { rebind_bits(bits); }
                     members.iter_mut().for_each(rebind_bits);
@@ -818,6 +837,7 @@ impl InverseOp {
             | Self::RestoreSortingGroup(entity, _) | Self::RemoveSortingGroupWithTransforms(entity, ..)
             | Self::RestoreLightingComponent(entity, _) | Self::RestoreSpriteLightMode(entity, _)
             | Self::RestoreAudioSource(entity, _) | Self::RestoreAudioListener(entity, _)
+            | Self::RestorePhysicsMaterial2D(entity, ..)
             | Self::RestoreSharedSpriteSkeleton2D(entity, _)
             | Self::RestoreSpriteIk2D(entity, _) | Self::RestoreSpriteSkin2D(entity, _) | Self::RestoreSpotLight(entity, _) | Self::RestoreLight3D(entity, _) | Self::RestoreCamera3D(entity, _) => rebind(entity),
             Self::RestoreCameraFollow(entity, before) => {

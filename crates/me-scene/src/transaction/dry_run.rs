@@ -35,6 +35,7 @@ impl TransactionLog {
         let mut lighting = LightingDryRun::default();
         let mut physics_3d = Physics3DDryRun::default();
         let mut composite_groups = HashMap::new();
+        let mut materials = HashMap::new();
         let mut despawned = std::collections::HashSet::new();
         let mut camera_follow = batch.ops.iter().any(camera_follow_transaction::is_camera_op).then(CameraFollowDryRun::default);
         let mut camera_stack = batch.ops.iter().any(|op| matches!(op, SceneOp::SetCameraStack2D { .. }))
@@ -111,6 +112,24 @@ impl TransactionLog {
                             mutations += usize::from(before != *value);
                         }
                         Ok(_) => errors.push(TxError::UnknownEntity(*entity_bits).to_string()),
+                        Err(error) => errors.push(error.to_string()),
+                    }
+                }
+                SceneOp::SetPhysicsMaterial2D { entity_bits, tilemap, material, path } => {
+                    use physics_material_2d::{Binding, missing_collider, read, validate_path};
+                    let result = entity_from_bits(*entity_bits).and_then(|entity| {
+                        if despawned.contains(&entity) || world.get_entity(entity).is_err() {
+                            return Err(TxError::UnknownEntity(*entity_bits));
+                        }
+                        let previous = materials.entry((entity, *tilemap)).or_insert_with(|| read(world, entity, *tilemap));
+                        let before = previous.ok_or_else(|| missing_collider(entity, *tilemap))?;
+                        validate_path(path)?;
+                        let next = Binding { material: me_base::normalize_material_guid(*material), path };
+                        *previous = Some(next);
+                        Ok(before != next)
+                    });
+                    match result {
+                        Ok(changed) => mutations += usize::from(changed),
                         Err(error) => errors.push(error.to_string()),
                     }
                 }
@@ -313,6 +332,14 @@ impl TransactionLog {
                     if let CanvasComponentEdit::Rect(value) = component.as_ref() { staged_shapes.set_rect(*entity_bits, value.is_some()); }
                     let entity = Entity::from_bits(*entity_bits);
                     if world.get_entity(entity).is_err() { errors.push(format!("unknown entity {entity_bits}")); }
+                    if let Some((tilemap, material)) = physics_material_2d::canvas_material(component) {
+                        use physics_material_2d::{Binding, read};
+                        let previous = materials.entry((entity, tilemap)).or_insert_with(|| read(world, entity, tilemap));
+                        *previous = material.map(|material| Binding {
+                            material,
+                            path: previous.filter(|before| before.material == material).map_or("", |before| before.path),
+                        });
+                    }
                     if let CanvasComponentEdit::Text(Some(text)) = component.as_ref() && let Err(err) = text.validate_inline_sprite_bindings() {
                         errors.push(err.to_string());
                     }

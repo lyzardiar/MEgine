@@ -248,7 +248,8 @@ fn set_field(world: &mut World, bits: u64, key: &str, value: Option<&PrefabField
 
 fn change_record(world: &mut World, entity: Entity, before: EntityRecord, mut after: EntityRecord) -> Result<InverseOp, TxError> {
     // Keep the original representation when an explicit revert only removes metadata.
-    let effective = track_prefab_edits(&before, &after, None, &HashMap::new())?.has_effective_change;
+    let effective = track_prefab_edits(&before, &after, None, &HashMap::new())?.has_effective_change
+        || crate::PhysicsMaterial2DPaths::from_record(&before) != crate::PhysicsMaterial2DPaths::from_record(&after);
     if !effective {
         if before.prefab_link == after.prefab_link { return Ok(InverseOp::Noop); }
         let link = after.prefab_link.take();
@@ -504,6 +505,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
         | SceneOp::AddCameraFollow2D { entity_bits, .. } | SceneOp::UpdateCameraFollow2D { entity_bits, .. }
         | SceneOp::RemoveCameraFollow2D { entity_bits, .. } | SceneOp::SwitchCameraFollow2DToOrthographic { entity_bits, .. }
         | SceneOp::SetLight3D { entity_bits, .. }
+        | SceneOp::SetPhysicsMaterial2D { entity_bits, .. }
         | SceneOp::SetSpotLight { entity_bits, .. } | SceneOp::SetVirtualCamera2D { entity_bits, .. } | SceneOp::RemoveCamera3D { entity_bits, .. } | SceneOp::SetCameraStack2D { entity_bits, .. } | SceneOp::SetCameraActive { entity_bits, .. }
         | SceneOp::SetLodGroup { entity_bits, .. } | SceneOp::RemoveLodGroup { entity_bits } | SceneOp::SetCompositeCollider2D { entity_bits, .. } => *entity_bits,
         SceneOp::SetCanvasComponent { entity_bits, component } => {
@@ -517,7 +519,14 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
     };
     let entity = entity_from_bits(bits)?;
     if world.get::<PrefabInstanceNode>(entity).is_none() { return Ok(None); }
-    if !matches!(op, SceneOp::SetVirtualCamera2D { .. } | SceneOp::SetCameraStack2D { .. } | SceneOp::SetLodGroup { .. } | SceneOp::RemoveLodGroup { .. } | SceneOp::SetCompositeCollider2D { .. } | SceneOp::SetNavMeshLink3D { .. } | SceneOp::SetNavMeshSurface3D { .. }) { assign_document_ids(world); }
+    if let SceneOp::SetPhysicsMaterial2D { tilemap, material, .. } = op
+        && super::physics_material_2d::read(world, entity, *tilemap)
+            .is_some_and(|before| me_base::normalize_material_guid(before.material) == me_base::normalize_material_guid(*material))
+    {
+        // A path-only repair is undoable without creating or clearing an override key.
+        return Ok(None);
+    }
+    if !matches!(op, SceneOp::SetVirtualCamera2D { .. } | SceneOp::SetCameraStack2D { .. } | SceneOp::SetLodGroup { .. } | SceneOp::RemoveLodGroup { .. } | SceneOp::SetCompositeCollider2D { .. } | SceneOp::SetNavMeshLink3D { .. } | SceneOp::SetNavMeshSurface3D { .. } | SceneOp::SetPhysicsMaterial2D { .. }) { assign_document_ids(world); }
     validate_edit_input(op)?;
     let mut before = capture_document_record(world, entity).ok_or(TxError::UnknownEntity(bits))?;
     if matches!(op, SceneOp::SetGridCellSize { .. })

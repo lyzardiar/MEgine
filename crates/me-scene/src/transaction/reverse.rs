@@ -123,6 +123,7 @@ pub(super) fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool
         InverseOp::RestoreNavAgent3D(entity, previous) => nav_3d::restore_agent(world, entity, previous),
         InverseOp::RestoreLineRenderer2D(entity, previous) => restore_line_renderer_2d(world, entity, previous.map(|value| *value)),
         InverseOp::RestoreCanvasComponent(entity, component, added) => canvas_transaction::restore_canvas_edit(world, entity, &component, added),
+        InverseOp::RestorePhysicsMaterial2D(entity, tilemap, material, path) => super::physics_material_2d::restore(world, entity, tilemap, material, path),
         InverseOp::RestoreLightingComponent(entity, before) => before.restore(world, entity),
         InverseOp::RestoreSpriteLightMode(entity, light_mode) => {
             if let Some(mut sprite) = world.get_mut::<SpriteRenderer>(entity) { sprite.light_mode = light_mode; }

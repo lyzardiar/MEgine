@@ -1,6 +1,7 @@
 use super::{PrefabDiffError as Error, PrefabFieldValue as Value, mesh_textures};
 use crate::{AnimationDriver2D, EntityRecord, UiTextOverflow, prefab_image_fill::PrefabImageFillField, prefab_particle_fields::PrefabParticleField};
 use me_base::AssetGuid;
+use me_base::normalize_material_guid;
 
 type Read = fn(&EntityRecord) -> Result<Option<Value>, Error>;
 type Write = fn(&mut EntityRecord, Option<&Value>) -> Result<(), Error>;
@@ -79,6 +80,59 @@ macro_rules! component {
             optional: true,
         }
     };
+}
+
+macro_rules! physics_collider_component {
+    ($collider:ident, $path:ident: $($member:ident),* $(,)?) => {
+        Component {
+            whole: Field {
+                key: stringify!($collider),
+                read: |record| record.$collider.as_ref().map(|collider| {
+                    let mut collider = collider.clone();
+                    collider.material = normalize_material_guid(collider.material);
+                    if record.$path.is_empty() {
+                        Value::new(&collider)
+                    } else {
+                        Value::project(&(&collider, &record.$path), &collider)
+                    }
+                }).transpose(),
+                write: |record, value| {
+                    let (collider, path) = match value {
+                        Some(value) => {
+                            if let Ok((collider, path)) = value.decode::<(_, String)>() {
+                                (Some(collider), path)
+                            } else {
+                                (Some(value.decode()?), String::new())
+                            }
+                        }
+                        None => (None, String::new()),
+                    };
+                    (record.$collider, record.$path) = (collider, path);
+                    Ok(())
+                },
+            },
+            ..component!($collider: $($member),*;
+                Field {
+                    key: concat!(stringify!($collider), ".material"),
+                    read: |record| record.$collider.as_ref().map(|collider| {
+                        let material = normalize_material_guid(collider.material);
+                        Value::project(&(material, &record.$path), &material)
+                    }).transpose(),
+                    write: |record, value| {
+                        let value = required(value)?;
+                        let (material, path) = if let Ok(binding) = value.decode::<(Option<AssetGuid>, String)>() {
+                            binding
+                        } else {
+                            (value.decode()?, String::new())
+                        };
+                        record.$collider.as_mut().ok_or(Error::ComponentMissing)?.material = normalize_material_guid(material);
+                        record.$path = path;
+                        Ok(())
+                    },
+                }
+            )
+        }
+    }
 }
 
 pub(super) const HEADER: &[Field] = &[
@@ -194,7 +248,7 @@ const CORE: &[Component] = &[
         field!(sprite_mask_2d, "sprite_mask_2d.lower.sorting_layer" => lower.sorting_layer), field!(sprite_mask_2d, "sprite_mask_2d.lower.order_in_layer" => lower.order_in_layer),
         field!(sprite_mask_2d, "sprite_mask_2d.upper.sorting_layer" => upper.sorting_layer), field!(sprite_mask_2d, "sprite_mask_2d.upper.order_in_layer" => upper.order_in_layer)),
     component!(rigid_body_2d: enabled, kind, gravity_scale, linear_damping, angular_damping, linear_velocity, angular_velocity, lock_rotation, ccd_enabled, can_sleep;),
-    component!(collider_2d: enabled, shape, offset, friction, restitution, density, is_sensor, collision_mask;),
+    physics_collider_component!(collider_2d, collider_2d_material_path: enabled, shape, offset, friction, restitution, density, is_sensor, collision_mask),
     component!(surface_effector_2d: enabled, speed, affect_layers;),
     component!(constant_force_2d: enabled, world_force, local_force, torque;),
     component!(buoyancy_effector_2d: enabled, surface_offset, density, linear_drag, angular_drag, affected_layers;),
@@ -217,7 +271,7 @@ const CORE: &[Component] = &[
     component!(particle_system_3d: enabled, play_on_awake, looping, duration, seed, rate_per_second, bursts, direction, start_speed, lifetime,
         start_size, color_gradient, size_curve, blend_mode, max_particles; sprite!(particle_system_3d)),
     component!(grid_2d: layout, cell_size;),
-    component!(tilemap_collider_2d: enabled, geometry_mode, offset, friction, restitution, is_sensor, collision_mask;),
+    physics_collider_component!(tilemap_collider_2d, tilemap_collider_2d_material_path: enabled, geometry_mode, offset, friction, restitution, is_sensor, collision_mask),
     component!(tilemap: enabled, sorting_layer, order_in_layer, color, light_mode; TILE_CELLS),
     component!(timeline_player: duration, looping, curve_mode, translation_keys, rotation_keys, scale_keys;),
     component!(animator_controller: controller_name, entry_pos, any_state_pos, exit_pos, default_state, states, transitions,
