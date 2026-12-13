@@ -10,6 +10,8 @@ use me_scene::{PrefabAsset, PrefabInstanceNode, PrefabSourceRef, TransactionLog}
 use me_ui::UiTree;
 use std::{fs, path::PathBuf};
 
+mod mapped;
+
 const FACTORS: &str = r#"{"version":10,"name":"Zero alpha","surface":"transparent","shader":"standard",
     "base_color":[0.0,0.0,0.0,0.0],"metallic":0.3,"roughness":0.6,
     "emissive":[0.2,0.3,0.4],"emissive_strength":0,"normal_texture":""}"#;

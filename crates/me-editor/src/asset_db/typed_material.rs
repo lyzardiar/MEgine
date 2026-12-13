@@ -1,6 +1,7 @@
 use crate::{
     inspector_panel::script_assets,
     kit,
+    project_panel::preview_stamp::FileStamp,
     state::{EditorState, FocusPanel},
     theme_ext::pk,
 };
@@ -13,7 +14,8 @@ use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
     io::Read,
-    path::Path,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 mod legacy;
@@ -21,6 +23,52 @@ mod legacy;
 const MAX_BYTES: u64 = 64 * 1024;
 const DROP_PREFIX: &str = "TypedMaterialDrop_";
 const APPLY: &str = "ApplyTypedMaterial_";
+const FACTORS_ONLY: &str = "ApplyLegacyFactorsOnly_";
+
+#[derive(Clone, Copy)]
+enum Scope {
+    Plain,
+    Mapped(FileStamp, blake3::Hash),
+    Invalid,
+}
+
+pub(crate) struct Inspection {
+    project: PathBuf,
+    mount: PathBuf,
+    path: PathBuf,
+    revision: u64,
+    checked: Instant,
+    scope: Scope,
+}
+
+impl Inspection {
+    fn matches(&self, state: &EditorState, path: &Path) -> bool {
+        self.path == path && self.mount == state.assets_root && self.project == state.project_root
+            && self.revision == state.asset_index_revision
+    }
+}
+
+// One selected material per editor. Never read maps on the UI thread.
+// The cached classification drives layout only. A click always rereads the file.
+fn inspect(state: &EditorState, path: &Path) -> Scope {
+    if let Some(cached) = state.material_asset_inspection.borrow().as_ref()
+        && cached.matches(state, path) && cached.checked.elapsed() < Duration::from_millis(500)
+    {
+        return cached.scope;
+    }
+    let scope = read_text(state, path).and_then(|(text, stamp)| {
+        let factors = legacy::inspect(&text)?;
+        factors.merge(MeshRenderer::default())?;
+        Ok(if factors.mapped()? {
+            Scope::Mapped(stamp, blake3::hash(text.as_bytes()))
+        } else { Scope::Plain })
+    }).unwrap_or(Scope::Invalid);
+    state.material_asset_inspection.replace(Some(Inspection {
+        project: state.project_root.clone(), mount: state.assets_root.clone(), path: path.to_owned(),
+        revision: state.asset_index_revision, checked: Instant::now(), scope,
+    }));
+    scope
+}
 
 pub(crate) fn is_asset(path: &Path) -> bool {
     legacy::supports(path) || path.extension()
@@ -126,25 +174,29 @@ fn material(asset: &MaterialAsset, current: MeshRenderer) -> MeshRenderer {
     }
 }
 
-fn read_text(state: &EditorState, path: &Path) -> Result<String, String> {
+fn read_text(state: &EditorState, path: &Path) -> Result<(String, FileStamp), String> {
     if !is_asset(path) {
         return Err("Expected a .mmat.ron or .mmat material.".into());
     }
-    if legacy::supports(path) && !path.starts_with(&state.assets_root) {
-        return Err("Expected a .mmat file in the mounted Project assets.".into());
-    }
+    let _parents = if legacy::supports(path) {
+        Some(super::trash::pin_asset_parents(state, path).map_err(|error| error.to_string())?)
+    } else { None };
     let path = script_assets::safe_asset(state, &state.rel_path(path))
         .ok_or("Expected a project material file")?;
     let file =
         me_project::open_plain_file(&path, false, false).map_err(|error| error.to_string())?;
+    let stamp = FileStamp::from_open(&file).ok_or("Cannot identify material file.")?;
     let mut text = String::new();
-    file.take(MAX_BYTES + 1)
+    (&file).take(MAX_BYTES + 1)
         .read_to_string(&mut text)
         .map_err(|error| error.to_string())?;
     if text.len() as u64 > MAX_BYTES {
         return Err("Material exceeds 64 KiB.".into());
     }
-    Ok(text)
+    if stamp.len != text.len() as u64 || FileStamp::from_open(&file) != Some(stamp) {
+        return Err("Material changed during inspection.".into());
+    }
+    Ok((text, stamp))
 }
 
 pub(crate) fn open(state: &mut EditorState, path: &Path) {
@@ -155,8 +207,9 @@ pub(crate) fn open(state: &mut EditorState, path: &Path) {
     crate::control_actions::inspect_asset(state, path.to_owned());
     state.focus_panel = FocusPanel::Project;
     state.open_dock_panel("inspector", "Inspector", &["lighting"]);
+    state.material_asset_inspection.take();
     if legacy::supports(path) && let Err(error) = read_text(state, path)
-        .and_then(|text| legacy::parse(&text))
+        .and_then(|(text, _)| legacy::parse(&text))
         .and_then(|factors| factors.merge(MeshRenderer::default()))
     {
         state.log("WARN", format!("Cannot apply '{}': {error}", state.asset_rel(path)));
@@ -167,7 +220,7 @@ fn editable(state: &EditorState) -> bool {
     !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
 }
 
-fn apply(state: &mut EditorState, app: &mut App, path: &Path, target: Option<Entity>) {
+fn apply(state: &mut EditorState, app: &mut App, path: &Path, target: Option<Entity>, explicit: Option<&str>) {
     let legacy = legacy::supports(path);
     let result = (|| {
         if !editable(state) {
@@ -184,14 +237,27 @@ fn apply(state: &mut EditorState, app: &mut App, path: &Path, target: Option<Ent
             .get::<MeshRenderer>(entity)
             .copied()
             .ok_or("The target has no Mesh Renderer.")?;
-        let text = read_text(state, path)?;
-        let next = if legacy {
+        let (text, stamp) = read_text(state, path)?;
+        let next = if let Some(command) = explicit {
+            let digest = blake3::hash(text.as_bytes());
+            let confirmed = state.material_asset_inspection.borrow().as_ref().is_some_and(|displayed| {
+                displayed.matches(state, path) && matches!(displayed.scope,
+                    Scope::Mapped(previous, hash) if previous == stamp && hash == digest)
+            });
+            if !legacy || !confirmed || command != factors_id(path, entity, digest) {
+                return Err("Material or target changed. Review the Inspector and try again.".into());
+            }
+            let factors = legacy::inspect(&text)?;
+            if !factors.mapped()? { return Err("Source texture slots changed.".into()); }
+            factors.merge(current)?
+        } else if legacy {
             legacy::parse(&text)?.merge(current)?
         } else {
             material(&parse(&text)?, current)
         };
         Ok::<_, String>((entity, next))
     })();
+    if explicit.is_some() && result.is_err() { state.material_asset_inspection.take(); }
     match result {
         Ok((entity, material)) => {
             let op = SceneOp::SetMeshMaterial {
@@ -202,7 +268,8 @@ fn apply(state: &mut EditorState, app: &mut App, path: &Path, target: Option<Ent
             let _ = state.commit_tx(
                 app,
                 TransactionBatch {
-                    label: if legacy { "Apply Legacy Material Factors" } else { "Apply Typed Material" }.into(),
+                    label: if explicit.is_some() { "Apply Factors Only" }
+                        else if legacy { "Apply Legacy Material Factors" } else { "Apply Typed Material" }.into(),
                     ops: vec![op],
                 },
             );
@@ -220,15 +287,23 @@ fn apply_id(path: &Path, target: Entity) -> String {
     format!("{APPLY}{}_{:016x}", target.to_bits(), hasher.finish())
 }
 
+fn factors_id(path: &Path, target: Entity, digest: blake3::Hash) -> String {
+    format!("{FACTORS_ONLY}{}_{digest}", apply_id(path, target))
+}
+
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
-    if !name.starts_with(APPLY) {
+    let explicit = name.starts_with(FACTORS_ONLY);
+    if !explicit && !name.starts_with(APPLY) {
         return false;
     }
     if let Some(path) = state.selected_asset.clone().filter(|path| is_asset(path))
         && let Some(entity) = state.inspected_entity()
-        && name == apply_id(&path, entity)
+        && (if explicit {
+            legacy::supports(&path) && !state.inspector_locked && state.selected == Some(entity)
+                && !state.multi_selected()
+        } else { name == apply_id(&path, entity) })
     {
-        apply(state, app, &path, Some(entity));
+        apply(state, app, &path, Some(entity), explicit.then_some(name));
     } else {
         state.log("WARN", "The displayed material or target changed.");
     }
@@ -262,7 +337,7 @@ pub(crate) fn drop_asset(state: &mut EditorState, app: &mut App, hit: &str, path
             "The Inspector target changed before dropping the material.",
         );
     } else {
-        apply(state, app, path, entity);
+        apply(state, app, path, entity, None);
     }
     true
 }
@@ -324,33 +399,58 @@ pub(crate) fn build(
     );
     tree.add_child(panel, hint);
     let legacy = legacy::supports(path);
-    if legacy {
-        let note = kit::text(
-            tree, "LegacyMaterialScope", "Factors only · source texture maps are unsupported",
-            11.0, pk::MUTED, FontKind::Sans, widest,
-        );
+    let scope = if legacy { inspect(state, path) } else { Scope::Plain };
+    let room = (width - 24.0).max(1.0);
+    let notes: &[&str] = match scope {
+        Scope::Mapped(..) if room >= kit::measure("Keep target maps and UVs.", 11.0, FontKind::Sans) + 2.0 =>
+            &["Skip all source maps.", "Keep target maps and UVs."],
+        Scope::Mapped(..) => &["Skip source maps.", "Keep maps & UVs."],
+        Scope::Invalid => &["Cannot apply.", "Check material file."],
+        Scope::Plain if legacy => &["Keep maps & UVs."],
+        Scope::Plain => &[],
+    };
+    let mut fits = true;
+    for (index, &message) in notes.iter().enumerate() {
+        let id = if index == 0 { "LegacyMaterialScope" } else { "LegacyMaterialTargetMaps" };
+        let note = kit::text(tree, id, message, 11.0, pk::MUTED, FontKind::Sans, widest);
+        fits &= kit::measure(message, 11.0, FontKind::Sans) + 2.0 <= room;
         tree.add_child(panel, note);
     }
     let action = kit::row(tree, "TypedMaterialActions", 26.0, 0.0, [0.0; 2]);
+    let controls_height = 114.0 + 23.0 * notes.len() as f32;
+    let label = if matches!(scope, Scope::Mapped(..)) {
+        if kit::text_btn_width("Apply Factors Only", false, false) <= room { "Apply Factors Only" }
+        else { "Factors Only" }
+    } else { "Apply Factors" };
     if let Some(entity) = target.filter(|&entity| editable(state)
-        && (!legacy || crate::inspector_actions::components::blocked(state, app, entity).is_empty()))
+        && (!legacy || state.prefab_drag.is_none() && !state.inspector_locked
+            && crate::inspector_actions::components::blocked(state, app, entity).is_empty()))
+        && !matches!(scope, Scope::Invalid)
+        && fits && kit::text_btn_width(label, false, false) <= room
+        && (!matches!(scope, Scope::Mapped(..)) || height >= controls_height - 20.0)
     {
+        let id = if let Scope::Mapped(_, digest) = scope {
+            factors_id(path, entity, digest)
+        } else { apply_id(path, entity) };
         let button = kit::text_btn(
             tree,
             state,
-            &apply_id(path, entity),
+            &id,
             None,
-            "Apply Factors",
+            label,
             false,
             26.0,
             true,
             false,
             pk::PINK,
         );
+        if matches!(scope, Scope::Mapped(..)) {
+            tree.get_mut(button).unwrap().accessible_label =
+                Some("Apply Factors Only. Skip source textures and keep target maps and UVs.".into());
+        }
         tree.add_child(action, button);
     }
     tree.add_child(panel, action);
-    let controls_height = if legacy { 137.0 } else { 114.0 };
     crate::inspector_components::static_preview::attach(tree, panel, state, path, width - 24.0, height - controls_height);
     panel
 }

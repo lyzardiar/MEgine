@@ -31,7 +31,7 @@ pub(super) struct Factors {
     emissive_texture: Option<String>,
 }
 
-pub(super) fn parse(text: &str) -> Result<Factors, String> {
+pub(super) fn inspect(text: &str) -> Result<Factors, String> {
     let factors = serde_json::from_str::<Factors>(text)
         .map_err(|error| format!("Unsupported or invalid .mmat JSON: {error}"))?;
     if let Some(version) = factors.version
@@ -39,25 +39,46 @@ pub(super) fn parse(text: &str) -> Result<Factors, String> {
     {
         return Err(format!("Unsupported .mmat version {version}."));
     }
-    for (name, path) in [
-        ("base_color_texture", &factors.base_color_texture),
-        ("normal_texture", &factors.normal_texture),
-        (
-            "metallic_roughness_texture",
-            &factors.metallic_roughness_texture,
-        ),
-        ("emissive_texture", &factors.emissive_texture),
-    ] {
-        if path.as_ref().is_some_and(|path| !path.is_empty()) {
-            return Err(format!(
-                "'{name}' references a texture. Standalone .mmat apply only supports material factors."
-            ));
-        }
+    Ok(factors)
+}
+
+// Drag/drop and the old command never implicitly discard a texture.
+pub(super) fn parse(text: &str) -> Result<Factors, String> {
+    let factors = inspect(text)?;
+    if let Some((name, _)) = factors.maps().next() {
+        return Err(format!(
+            "'{name}' references a texture. Use Apply Factors Only in the Inspector to keep the target maps and UVs."
+        ));
     }
     Ok(factors)
 }
 
 impl Factors {
+    fn maps(&self) -> impl Iterator<Item = (&'static str, &str)> {
+        [
+            ("base_color_texture", &self.base_color_texture),
+            ("normal_texture", &self.normal_texture),
+            ("metallic_roughness_texture", &self.metallic_roughness_texture),
+            ("emissive_texture", &self.emissive_texture),
+        ].into_iter().filter_map(|(name, value)| {
+            value.as_deref().filter(|s| !s.is_empty()).map(|s| (name, s))
+        })
+    }
+
+    // These references are never opened, imported, or written to the target.
+    pub(super) fn mapped(&self) -> Result<bool, String> {
+        let mut mapped = false;
+        for (name, value) in self.maps() {
+            let raw = value.trim().replace('\\', "/");
+            let child = raw.strip_prefix("Assets/").or_else(|| raw.strip_prefix("assets/")).unwrap_or(&raw);
+            if raw.len() > 1024 || me_project::relative_path(Path::new(child)).is_err() {
+                return Err(format!("Invalid texture reference in '{name}'."));
+            }
+            mapped = true;
+        }
+        Ok(mapped)
+    }
+
     pub(super) fn merge(&self, mut target: MeshRenderer) -> Result<MeshRenderer, String> {
         if !self
             .base_color
