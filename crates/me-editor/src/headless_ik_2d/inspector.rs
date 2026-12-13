@@ -85,9 +85,16 @@ pub(super) fn create(ed: &mut Verification, evidence: &Evidence) -> VerifyResult
 
     let before = geometry(ed, host)?.effectors[0].position;
     let undo = history(ed).0;
+    let bend = ik(ed, host).solvers[0].bend_direction;
     evidence.state(ed, host, "before_create")?;
-    evidence.click(ed, CREATE)?;
+    reveal(ed, CREATE)?;
+    let [x, y] = center(rect(&ed.tree(), CREATE)?);
+    ed.move_cursor([x, y]);
+    let hit = hover_name(&ed.tree(), x, y);
+    ensure(hit == CREATE, format!("At Tip center [{x}, {y}] hit {hit} after leaving the leaf Joint button"))?;
+    evidence.click_visible(ed, CREATE)?;
     evidence.state(ed, host, "created")?;
+    ensure(ik(ed, host).solvers[0].bend_direction == bend, "creating the IK target changed the bend direction")?;
     let created = target(ed, host);
     let after = geometry(ed, host)?.effectors[0].position;
     ensure(history(ed).0 == undo + 1 && after.into_iter().zip(before).all(|(a, b)| near(a, b)), "create-at-tip moved effector or used multiple Undo entries")?;

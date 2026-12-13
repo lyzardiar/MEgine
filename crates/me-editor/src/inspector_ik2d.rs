@@ -282,7 +282,9 @@ fn draw_joints(ui: &mut Panel<'_>, parent: UiNodeId, world: &World, host: Entity
     let half = (available - 4.0) / 2.0;
     ui.button(row, &id("Btn_IkEffModeJoint"), if is_tip { "● Joint" } else { "Joint" }, half, edit && has_tip);
     ui.button(row, &id("Btn_IkEffModeOffset"), if is_tip { "Offset" } else if half < 72.0 { "● Offset" } else { "● Local Offset" }, half, edit);
-    if !has_tip && rig.is_some() && chain.mid_joint_id != 0 && ui.state.hovered == id("Btn_IkEffModeJoint") {
+    // Keep the explanation in the form for as long as this mid joint is a leaf.
+    // Adding or removing a row on hover moves the controls the user is pointing at.
+    if !has_tip && rig.and_then(|rig| author::joint(rig, chain.mid_joint_id)).is_some() {
         crate::canvas_binding_ui::wrapped_label(ui.tree, parent, &id("IkLeafHint::lbl"),
             &format!("#{} has no child joint; Local Offset drives 2-joint rigs natively", chain.mid_joint_id), pk::MUTED, width);
     }
