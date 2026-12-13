@@ -63,9 +63,17 @@ pub(crate) fn transition_controls(tree: &mut UiTree, state: &EditorState, parent
     doc::button(tree, state, parent, DELETE, "Delete Transition", pk::ERR);
 }
 
-pub(crate) fn picker(state: &EditorState, app: &App, anchor: &str) -> Option<Vec<MenuEntry>> {
-    if anchor != PARAM || !state.animator2d.layer.override_selected { return None; }
+fn parameter_controller<'a>(state: &'a EditorState, app: &'a App) -> Option<&'a AnimatorController> {
+    if state.is_playing || !state.animator2d.layer.override_selected || state.animator2d.layer.confirm_remove { return None; }
+    let AnimatorSelection::Transition(index) = state.tools.anim_selected else { return None };
     let controller = doc::controller(state, app)?;
+    controller.override_layer_2d.as_ref()?.transitions.get(index)?;
+    Some(controller)
+}
+
+pub(crate) fn picker(state: &EditorState, app: &App, anchor: &str) -> Option<Vec<MenuEntry>> {
+    if anchor != PARAM { return None; }
+    let controller = parameter_controller(state, app)?;
     let mut choices = vec![item("AnimLayerParameterNone", None, "None", "")];
     choices.extend(controller.parameters.iter().enumerate().map(|(index, param)| item(format!("AnimLayerParameter_{index}"), None, &param.name, param.value.kind_badge())));
     Some(tl::paginate_by(state, choices, 10))
@@ -97,8 +105,10 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     }
     let AnimatorSelection::Transition(index) = state.tools.anim_selected else { return false; };
     if name == PARAM {
-        tl::open_picker(state, PARAM, state.inspected_entity());
-        doc::blend::set_focus(state, PARAM);
+        if parameter_controller(state, app).is_some() {
+            tl::open_picker(state, PARAM, state.inspected_entity());
+            doc::blend::set_focus(state, PARAM);
+        }
         return true;
     }
     let parameter = name.strip_prefix("AnimLayerParameter_").and_then(|index| index.parse::<usize>().ok());

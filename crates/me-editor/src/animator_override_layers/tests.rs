@@ -312,3 +312,89 @@ fn remove_and_reopen_preserve_graph_order_clips_and_player_bindings() {
     assert_eq!(replay.controller().parameters, shared);
     replay.assert_scene_clean();
 }
+
+#[test]
+fn override_transition_parameter_menu_sets_resets_and_clears_only_the_condition() {
+    use crate::menu_engine::MenuEntry;
+    use me_anim::{AnimatorParamValue, ConditionOp};
+
+    let mut replay = Replay::open();
+    replay.command("AnimLayerAdd");
+    replay.command("AnimAddStateBtn");
+    replay.command("AnimAddStateBtn");
+    replay.command("AnimState_0");
+    replay.command("AnimBeginTransBtn");
+    replay.command("AnimState_1");
+    replay.command("AnimAddParam_Float");
+    replay.command("AnimAddParam_Bool");
+    replay.command("AnimTrans_0");
+
+    let params = &replay.controller().parameters;
+    let float_index = params.iter().rposition(|param| matches!(param.value, AnimatorParamValue::Float(_))).unwrap();
+    let bool_index = params.iter().rposition(|param| matches!(param.value, AnimatorParamValue::Bool(_))).unwrap();
+    let float = params[float_index].clone();
+    let boolean = params[bool_index].clone();
+    let original_edge = replay.layer().transitions[0].clone();
+    assert!(original_edge.has_exit_time);
+    let original_meta = fs::read(me_asset::AssetMeta::sidecar_path(&replay.graph)).unwrap();
+    let original_asset = replay.bytes();
+
+    let anchor = "AnimLayerConditionParam";
+    let choose = |replay: &mut Replay, choice: &str, label: &str, badge: &str| {
+        replay.command(anchor);
+        assert_eq!(replay.state.canvas_picker.as_deref(), Some(anchor));
+        let entries = crate::timeline_2d_actions::pick_entries(&replay.state, &replay.app, anchor).unwrap();
+        assert!(entries.iter().any(|entry| matches!(entry, MenuEntry::Item {
+            id, label: name, shortcut, enabled: true, ..
+        } if id == choice && name == label && shortcut == badge)), "{choice}");
+        replay.state.close_menus();
+        replay.command(choice);
+    };
+
+    choose(&mut replay, &format!("AnimLayerParameter_{float_index}"), &float.name, float.value.kind_badge());
+    let guard = replay.layer().transitions[0].condition.as_ref().unwrap();
+    assert_eq!((guard.param.as_str(), guard.op, guard.threshold), (float.name.as_str(), ConditionOp::Greater, 0.0));
+    replay.command("AnimLayerConditionOp");
+    replay.command("Field_AnimLayerConditionThreshold");
+    replay.state.numeric_draft = "0.75".into();
+    replay.key(KeyCode::Enter);
+    let guard = replay.layer().transitions[0].condition.as_ref().unwrap();
+    assert_eq!((guard.op, guard.threshold), (ConditionOp::Less, 0.75));
+
+    choose(&mut replay, &format!("AnimLayerParameter_{bool_index}"), &boolean.name, boolean.value.kind_badge());
+    let with_boolean = replay.layer().transitions[0].clone();
+    let guard = with_boolean.condition.as_ref().unwrap();
+    assert_eq!((guard.param.as_str(), guard.op, guard.threshold), (boolean.name.as_str(), ConditionOp::IfTrue, 0.0));
+    choose(&mut replay, "AnimLayerParameterNone", "None", "");
+    assert_eq!(replay.layer().transitions, [original_edge.clone()]);
+    assert_eq!(replay.bytes(), original_asset);
+    replay.undo_or_redo(KeyCode::KeyZ);
+    assert_eq!(replay.layer().transitions, [with_boolean]);
+    replay.undo_or_redo(KeyCode::KeyY);
+    assert_eq!(replay.layer().transitions, [original_edge.clone()]);
+    replay.command("AnimTrans_0");
+
+    let current = replay.depth();
+    replay.state.is_playing = true;
+    assert!(crate::timeline_2d_actions::pick_entries(&replay.state, &replay.app, anchor).is_none());
+    handle_unity_command(&format!("AnimLayerParameter_{float_index}"), &mut replay.state, &mut replay.app, None);
+    replay.state.is_playing = false;
+    replay.command("AnimLayerRemove");
+    assert!(crate::timeline_2d_actions::pick_entries(&replay.state, &replay.app, anchor).is_none());
+    handle_unity_command(&format!("AnimLayerParameter_{float_index}"), &mut replay.state, &mut replay.app, None);
+    replay.command("AnimLayerCancel");
+    replay.command("AnimTrans_99");
+    assert!(crate::timeline_2d_actions::pick_entries(&replay.state, &replay.app, anchor).is_none());
+    replay.command(anchor);
+    assert_ne!(replay.state.open_menu, crate::state::OpenMenu::CanvasPicker);
+    replay.command("AnimLayerParameterNone");
+    replay.command(&format!("AnimLayerParameter_{float_index}"));
+    assert_eq!(replay.layer().transitions, [original_edge.clone()]);
+    assert_eq!(replay.depth(), current);
+
+    replay.command("AnimSaveAssetBtn");
+    replay.restart_editor();
+    assert_eq!(replay.layer().transitions, [original_edge]);
+    assert_eq!(fs::read(me_asset::AssetMeta::sidecar_path(&replay.graph)).unwrap(), original_meta);
+    replay.assert_scene_clean();
+}

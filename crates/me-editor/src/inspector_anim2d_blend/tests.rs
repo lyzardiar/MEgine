@@ -291,3 +291,194 @@ fn adding_and_removing_children_each_commit_once() {
     fx.history(false);
     assert_eq!(fx.tree(), Some(&added));
 }
+
+fn choose_animation_blend_row(fx: &mut Fixture, anchor: &str, id: &str) {
+    use crate::menu_engine::MenuEntry;
+
+    fx.click(anchor);
+    assert_eq!(fx.state.open_menu, OpenMenu::CanvasPicker);
+    assert_eq!(fx.state.canvas_picker.as_deref(), Some(anchor));
+    let entries = tl::pick_entries(&fx.state, &fx.app, anchor).unwrap();
+    assert!(entries.iter().any(|entry| matches!(entry,
+        MenuEntry::Item { id: candidate, enabled: true, .. } if candidate == id)), "{id}");
+    fx.state.close_menus();
+    fx.click(id);
+}
+
+fn directional_clip_choice(fx: &mut Fixture, anchor: &str, target: &str, name: &str) {
+    let index = fx.state.asset_index.iter().position(|asset| asset.name == name).unwrap();
+    choose_animation_blend_row(fx, anchor, &format!("{target}_{index}"));
+}
+
+#[test]
+fn animator_directional_menu_replaces_a_linear_tree_and_keeps_axes_center_and_rows_independent() {
+    let mut fx = Fixture::new();
+    fx.enable();
+    let linear = fx.tree().unwrap().clone();
+    let fallback = fx.node().motion_2d.clone().unwrap();
+    let previous = doc::controller_history_lengths(&fx.state).unwrap();
+    let previous_disk = fs::read(&fx.graph).unwrap();
+    let sidecar_path = me_asset::AssetMeta::sidecar_path(&fx.graph);
+    let previous_meta = fs::read(&sidecar_path).unwrap();
+
+    choose_animation_blend_row(&mut fx, "AnimBtMotion", "AnimBtDirEnable");
+    let draft = fx.state.animator2d.blend.directional.draft.as_ref().unwrap();
+    assert_eq!((draft.parameter_x.as_str(), draft.parameter_y.as_str()), ("MoveX", "Speed"));
+    assert_eq!(draft.directions.iter().map(|row| [row.x, row.y]).collect::<Vec<_>>(), [[1.0, 0.0], [0.0, 1.0]]);
+    assert!(draft.center.is_none() && draft.directions.iter().all(|row| row.clip == fallback));
+    assert!(fx.node().blend_tree_2d_directional.is_none());
+    assert_eq!(fx.tree(), Some(&linear));
+    fx.click("AnimBtCancel");
+    assert!(fx.state.animator2d.blend.directional.draft.is_none());
+    assert_eq!(fx.tree(), Some(&linear));
+    assert_eq!(doc::controller_history_lengths(&fx.state), Some(previous));
+    assert_eq!(fs::read(&fx.graph).unwrap(), previous_disk);
+
+    choose_animation_blend_row(&mut fx, "AnimBtMotion", "AnimBtDirEnable");
+    choose_animation_blend_row(&mut fx, "AnimBtDirAxis_0", "AnimBtDirSetAxis_0_1");
+    let draft = fx.state.animator2d.blend.directional.draft.as_ref().unwrap();
+    assert_eq!((draft.parameter_x.as_str(), draft.parameter_y.as_str()), ("Speed", "MoveX"));
+
+    directional_clip_choice(&mut fx, "AnimBtDirClip_0", "AnimBtDirSetClip_0", "Alert.anim2d.ron");
+    directional_clip_choice(&mut fx, "AnimBtDirCenter", "AnimBtDirSetCenter", "Once.anim2d.ron");
+    let before_center_change = fx.state.animator2d.blend.directional.draft.clone().unwrap();
+    assert!(before_center_change.center.as_ref().unwrap().path.ends_with("/Once.anim2d.ron"));
+    directional_clip_choice(&mut fx, "AnimBtDirCenter", "AnimBtDirSetCenter", "Loop.anim2d.ron");
+    let before_row_change = fx.state.animator2d.blend.directional.draft.clone().unwrap();
+    assert_eq!(before_row_change.center.as_ref(), Some(&fallback));
+    assert_eq!(before_row_change.directions, before_center_change.directions);
+
+    directional_clip_choice(&mut fx, "AnimBtDirClip_1", "AnimBtDirSetClip_1", "Once.anim2d.ron");
+    let authored = fx.state.animator2d.blend.directional.draft.clone().unwrap();
+    assert_eq!(authored.center, before_row_change.center);
+    assert_eq!(authored.directions[0], before_row_change.directions[0]);
+    assert!(authored.directions[0].clip.path.ends_with("/Alert.anim2d.ron"));
+    assert!(authored.directions[1].clip.path.ends_with("/Once.anim2d.ron"));
+    assert_eq!([authored.directions[1].x, authored.directions[1].y], [0.0, 1.0]);
+    assert_eq!(fx.tree(), Some(&linear));
+    assert_eq!(doc::controller_history_lengths(&fx.state), Some(previous));
+
+    fx.click("AnimBtDirApply");
+    assert!(fx.tree().is_none());
+    assert_eq!(fx.node().blend_tree_2d_directional.as_ref(), Some(&authored));
+    assert_eq!(doc::controller_history_lengths(&fx.state), Some((previous.0 + 1, 0)));
+    fx.history(false);
+    assert_eq!(fx.tree(), Some(&linear));
+    assert!(fx.node().blend_tree_2d_directional.is_none());
+    fx.history(true);
+    assert_eq!(fx.node().blend_tree_2d_directional.as_ref(), Some(&authored));
+    fx.click("AnimSaveAssetBtn");
+    let on_disk: AnimatorController = ron::from_str(&fs::read_to_string(&fx.graph).unwrap()).unwrap();
+    assert_eq!(on_disk.states[0].blend_tree_2d_directional.as_ref(), Some(&authored));
+    assert_eq!(on_disk.states[0].motion_2d.as_ref(), Some(&fallback));
+    assert!(on_disk.states[0].blend_tree_1d.is_none());
+    assert_eq!(fs::read(&sidecar_path).unwrap(), previous_meta);
+
+    let stale_center = fx.state.asset_index.iter().position(|asset| asset.name == "Once.anim2d.ron").unwrap();
+    fx.click("AnimLayerAdd");
+    fx.click("AnimAddStateBtn");
+    assert!(fx.state.animator2d.layer.override_selected);
+    assert_eq!(fx.state.tools.anim_selected, AnimatorSelection::State(0));
+    assert!(picker(&fx.state, &fx.app, "AnimBtDirCenter").is_none());
+    let override_history = doc::controller_history_lengths(&fx.state);
+    fx.click(&format!("AnimBtDirSetCenter_{stale_center}"));
+    assert_eq!(fx.node().blend_tree_2d_directional.as_ref(), Some(&authored));
+    assert_eq!(doc::controller_history_lengths(&fx.state), override_history);
+}
+
+#[test]
+fn animator_blend_empty_picker_rows_are_disabled_for_keyboard_and_command_replay() {
+    use crate::menu_engine::MenuEntry;
+
+    let mut fx = Fixture::new();
+    doc::edit_controller(&mut fx.state, &mut fx.app, |_, ctrl| {
+        ctrl.parameters = vec![AnimatorParam { name: "Counter".into(), value: AnimatorParamValue::Int(2) }];
+        ctrl.states[0].motion_2d = None;
+    }).unwrap();
+    for name in ["Loop.anim2d.ron", "Alert.anim2d.ron", "Once.anim2d.ron"] {
+        let path = fx.graph.parent().unwrap().join(name);
+        fs::remove_file(me_asset::AssetMeta::sidecar_path(&path)).unwrap();
+        fs::remove_file(&path).unwrap();
+    }
+    fx.state.refresh_assets();
+    let snapshot = fs::read(&fx.graph).unwrap();
+    let history = doc::controller_history_lengths(&fx.state);
+    let assert_placeholder = |fx: &mut Fixture, popup: &str, id: &str, expected: &str| {
+        fx.click(popup);
+        assert_eq!(fx.state.canvas_picker.as_deref(), Some(popup));
+        let choices = tl::pick_entries(&fx.state, &fx.app, popup).unwrap();
+        assert!(matches!(choices.as_slice(), [MenuEntry::Item { id: candidate, label, enabled: false, .. }]
+            if candidate == id && label == expected));
+        fx.key(KeyCode::ArrowDown);
+        fx.key(KeyCode::Enter);
+        assert_eq!(fx.state.open_menu, OpenMenu::CanvasPicker);
+        assert!(!picker_focused(&fx.state, id));
+        fx.key(KeyCode::Escape);
+        assert_eq!(fx.state.open_menu, OpenMenu::None);
+        fx.click(id);
+    };
+
+    fx.click("AnimBtEnable");
+    let linear = fx.state.animator2d.blend.draft.clone().unwrap();
+    assert!(linear.parameter.is_empty());
+    assert_placeholder(&mut fx, "AnimBtParam", "AnimBtNoFloat", "No valid Float parameters");
+    assert_placeholder(&mut fx, "AnimBtClip_0", "AnimBtNoClips", "No 2D clips");
+    fx.click("AnimBtBind_0");
+    assert_eq!(fx.state.animator2d.blend.draft.as_ref(), Some(&linear));
+    assert!(fx.tree().is_none());
+    fx.click("AnimBtCancel");
+
+    choose_animation_blend_row(&mut fx, "AnimBtMotion", "AnimBtDirEnable");
+    let directional = fx.state.animator2d.blend.directional.draft.clone().unwrap();
+    for anchor in ["AnimBtDirAxis_0", "AnimBtDirCenter", "AnimBtDirClip_1"] {
+        assert_placeholder(&mut fx, anchor, "AnimBtDirNone", "No matching assets or parameters");
+    }
+    fx.click("AnimBtDirSetAxis_0_0");
+    assert_eq!(fx.state.animator2d.blend.directional.draft.as_ref(), Some(&directional));
+    assert!(fx.node().blend_tree_2d_directional.is_none());
+    assert_eq!(doc::controller_history_lengths(&fx.state), history);
+    assert_eq!(fs::read(&fx.graph).unwrap(), snapshot);
+}
+
+#[test]
+fn animator_blend_commands_reject_invalid_axis_clip_row_parameter_and_state() {
+    let mut fx = Fixture::new();
+    doc::edit_controller(&mut fx.state, &mut fx.app, |_, ctrl| {
+        ctrl.parameters.extend([
+            AnimatorParam { name: "Drift".into(), value: AnimatorParamValue::Float(0.0) },
+            AnimatorParam { name: "Steps".into(), value: AnimatorParamValue::Int(1) },
+        ]);
+    }).unwrap();
+    let history = doc::controller_history_lengths(&fx.state);
+    let bytes = fs::read(&fx.graph).unwrap();
+
+    choose_animation_blend_row(&mut fx, "AnimBtMotion", "AnimBtDirEnable");
+    let draft = fx.state.animator2d.blend.directional.draft.clone().unwrap();
+    assert!(picker(&fx.state, &fx.app, "AnimBtDirAxis_2").is_none());
+    assert!(picker(&fx.state, &fx.app, "AnimBtDirClip_99").is_none());
+    let clip = fx.state.asset_index.iter().position(|asset| asset.name == "Once.anim2d.ron").unwrap();
+    for command in ["AnimBtDirAxis_2".into(), "AnimBtDirSetAxis_2_2".into(), "AnimBtDirSetAxis_1_3".into(),
+        "AnimBtDirClip_99".into(), format!("AnimBtDirSetClip_99_{clip}"), "AnimBtDirSetCenter_9999".into()] {
+        fx.click(&command);
+        assert_eq!(fx.state.open_menu, OpenMenu::None);
+        assert_eq!(fx.state.animator2d.blend.directional.draft.as_ref(), Some(&draft));
+    }
+    fx.state.tools.anim_selected = AnimatorSelection::State(99);
+    fx.click("AnimBtDirApply");
+    assert!(fx.node().blend_tree_2d_directional.is_none());
+    assert_eq!(fx.state.animator2d.blend.directional.draft.as_ref(), Some(&draft));
+    fx.state.tools.anim_selected = AnimatorSelection::State(0);
+    fx.click("AnimBtCancel");
+
+    fx.click("AnimBtEnable");
+    fx.clip(1, "Alert.anim2d.ron");
+    let draft = fx.state.animator2d.blend.draft.clone().unwrap();
+    fx.state.tools.anim_selected = AnimatorSelection::State(99);
+    fx.click("AnimBtApply");
+    assert!(fx.node().blend_tree_1d.is_none());
+    assert_eq!(fx.state.animator2d.blend.draft.as_ref(), Some(&draft));
+    fx.click("AnimState_1");
+    assert!(fx.state.animator2d.blend.draft.is_none());
+    assert_eq!(doc::controller_history_lengths(&fx.state), history);
+    assert_eq!(fs::read(&fx.graph).unwrap(), bytes);
+}

@@ -39,6 +39,7 @@ impl Sidebar {
 }
 
 fn selected(state: &EditorState) -> Option<usize> {
+    if state.animator2d.layer.override_selected { return None; }
     let AnimatorSelection::State(index) = state.tools.anim_selected else { return None };
     Some(index)
 }
@@ -80,6 +81,12 @@ pub(crate) fn valid_float(parameters: &[AnimatorParam], name: &str) -> bool {
     matches.next().is_some_and(|param| matches!(param.value, AnimatorParamValue::Float(v) if v.is_finite())) && matches.next().is_none()
 }
 
+fn float_parameter(state: &EditorState, app: &App, index: usize) -> Option<String> {
+    let ctrl = controller(state, app)?;
+    let name = &ctrl.parameters.get(index)?.name;
+    valid_float(&ctrl.parameters, name).then(|| name.clone())
+}
+
 fn validate(state: &EditorState, ctrl: &AnimatorController, candidate: &mut BlendTree1D) -> Result<Vec<usize>, (String, &'static str)> {
     use BlendTreeError1D::*;
     let order = candidate.canonicalize(&ctrl.parameters).map_err(|issue| match issue {
@@ -98,6 +105,7 @@ fn validate(state: &EditorState, ctrl: &AnimatorController, candidate: &mut Blen
 
 fn commit_tree(state: &mut EditorState, app: &mut App, mut candidate: BlendTree1D, target: &str) {
     let Some((index, ctrl)) = selected(state).zip(controller(state, app)) else { return };
+    if ctrl.states.get(index).is_none() { return; }
     let order = match validate(state, ctrl, &mut candidate) {
         Ok(order) => order,
         Err((field, message)) => {
@@ -345,7 +353,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
                         Some(())
                     });
                 }
-                "Bind" => if let Some(name) = controller(state, app).and_then(|ctrl| ctrl.parameters.get(index)).map(|p| p.name.clone()) {
+                "Bind" => if let Some(name) = float_parameter(state, app, index) {
                     edit_tree(state, app, "AnimBtParam", |tree| { tree.parameter = name; Some(()) });
                 }
                 "Delete" => edit_parameter(state, app, id, |params| { if index < params.len() { params.remove(index); } }),

@@ -31,6 +31,7 @@ fn missing_clip(state: &EditorState, tree: &BlendTree2DDirectional) -> Option<St
 
 fn commit(state: &mut EditorState, app: &mut App, mut candidate: BlendTree2DDirectional, target: &str) {
     let Some((index, ctrl)) = selected(state).zip(controller(state, app)) else { return };
+    if ctrl.states.get(index).is_none() { return; }
     if let Some(message) = missing_clip(state, &candidate) { error(state, target, message); return; }
     let order = match candidate.canonicalize(&ctrl.parameters) {
         Ok(order) => order,
@@ -121,11 +122,12 @@ pub(super) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
         "AnimBtDirEnable" | "AnimBtDirAdd" => start(state, app, id == "AnimBtDirAdd"),
         "AnimBtDirApply" => if let Some(draft) = state.animator2d.blend.directional.draft.clone() { commit(state, app, draft, "AnimBtDirApply"); },
         "AnimBtDirClear" => change(state, app, "AnimBtDirCenter", |tree| { tree.center = None; Some(()) }),
-        "AnimBtDirCenter" => open_picker(state, id),
+        "AnimBtDirCenter" => if current(state, app).is_some() { open_picker(state, id); },
         _ => {
             let Some((action, index)) = indexed(id, "AnimBtDir") else { return false };
             match action {
-                "Axis" | "Clip" => open_picker(state, id),
+                "Axis" if index < 2 && current(state, app).is_some() => open_picker(state, id),
+                "Clip" if current(state, app).is_some_and(|tree| index < tree.directions.len()) => open_picker(state, id),
                 "Remove" => {
                     let Some(len) = current(state, app).map(|tree| tree.directions.len()) else { return true };
                     if len <= 2 { error(state, id, "Keep at least two directions"); }
@@ -139,7 +141,7 @@ pub(super) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
                     change(state, app, "AnimBtDirCenter", |tree| { tree.center = Some(clip); Some(()) });
                 },
                 _ => if let Some((kind, row)) = indexed(action, "Set") {
-                    if kind == "Axis" && let Some(name) = controller(state, app).and_then(|ctrl| ctrl.parameters.get(index)).map(|param| param.name.clone()) {
+                    if kind == "Axis" && row < 2 && let Some(name) = float_parameter(state, app, index) {
                         change(state, app, &format!("AnimBtDirAxis_{row}"), |tree| {
                             if (row == 0 && tree.parameter_y == name) || (row == 1 && tree.parameter_x == name) {
                                 std::mem::swap(&mut tree.parameter_x, &mut tree.parameter_y);
@@ -158,20 +160,22 @@ pub(super) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
 }
 
 fn clip_at(state: &EditorState, index: usize) -> Option<ClipRef> {
-    state.asset_index.get(index).and_then(|asset| tl::clip_reference(state, &asset.path))
+    state.asset_index.get(index).filter(|asset| !asset.is_dir && asset.path.is_file())
+        .and_then(|asset| tl::clip_reference(state, &asset.path))
 }
 
 pub(super) fn picker(state: &EditorState, app: &App, anchor: &str) -> Option<Vec<crate::menu_engine::MenuEntry>> {
     use crate::menu_engine::{item, item_ex};
     let tree = current(state, app)?;
     let mut entries: Vec<_> = if let Some(("Axis", axis)) = indexed(anchor, "AnimBtDir") {
+        if axis >= 2 { return None; }
         let ctrl = controller(state, app)?;
         let active = if axis == 0 { &tree.parameter_x } else { &tree.parameter_y };
         ctrl.parameters.iter().enumerate().filter(|(_, param)| valid_float(&ctrl.parameters, &param.name))
             .map(|(index, param)| item_ex(format!("AnimBtDirSetAxis_{axis}_{index}"), None, &param.name, "", true, active == &param.name)).collect()
     } else {
         let prefix = if anchor == "AnimBtDirCenter" { "AnimBtDirSetCenter".into() }
-            else if let Some(("Clip", row)) = indexed(anchor, "AnimBtDir") { format!("AnimBtDirSetClip_{row}") }
+            else if let Some(("Clip", row)) = indexed(anchor, "AnimBtDir") && row < tree.directions.len() { format!("AnimBtDirSetClip_{row}") }
             else { return None };
         state.asset_index.iter().enumerate().filter(|(_, asset)| !asset.is_dir && tl::is_clip(&asset.path))
             .map(|(index, asset)| item(format!("{prefix}_{index}"), None, &asset.name, "")).collect()
