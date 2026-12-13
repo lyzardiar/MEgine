@@ -43,6 +43,48 @@ pub(crate) fn attach(state: &mut EditorState) {
     state.open_dock_panel("copilot", "AI Chat", &["inspector", "lighting"]);
 }
 
+fn file_manager_command(target: &Path) -> Command {
+    #[cfg(windows)]
+    {
+        // The project root can be canonicalized as \\?\C:\... or \\?\UNC\... .
+        // Explorer expects ordinary drive / UNC paths as its shell arguments.
+        let mut command = Command::new("explorer.exe");
+        command.arg("/select,").arg(me_project::cache_paths::to_display_path(target));
+        command
+    }
+    #[cfg(target_os = "macos")]
+    {
+        let mut command = Command::new("open");
+        command.arg("-R").arg(target);
+        command
+    }
+    #[cfg(not(any(windows, target_os = "macos")))]
+    {
+        let mut command = Command::new("xdg-open");
+        command.arg(if target.is_dir() { target } else { target.parent().unwrap_or(target) });
+        command
+    }
+}
+
+#[cfg(not(test))]
+fn launch_file_manager(mut command: Command) -> std::io::Result<()> {
+    let mut child = command.spawn()?;
+    std::thread::spawn(move || { let _ = child.wait(); });
+    Ok(())
+}
+
+// Test the final OS arguments through the real menus without opening a desktop window.
+#[cfg(test)]
+thread_local! {
+    pub(crate) static FILE_MANAGER_COMMANDS: std::cell::RefCell<Vec<Command>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+#[cfg(test)]
+fn launch_file_manager(command: Command) -> std::io::Result<()> {
+    FILE_MANAGER_COMMANDS.with_borrow_mut(|requests| requests.push(command));
+    Ok(())
+}
+
 impl EditorState {
     pub fn copy_selected_asset_path(&mut self) {
         self.copy_path_with(script_console::copy_clipboard);
@@ -66,17 +108,8 @@ impl EditorState {
             self.log("WARN", format!("Missing asset: {rel}"));
             return;
         }
-        #[cfg(windows)]
-        let child = Command::new("explorer.exe").arg("/select,").arg(target).spawn();
-        #[cfg(target_os = "macos")]
-        let child = Command::new("open").arg("-R").arg(target).spawn();
-        #[cfg(not(any(windows, target_os = "macos")))]
-        let child = Command::new("xdg-open").arg(if target.is_dir() { target } else { target.parent().unwrap_or(target) }).spawn();
-        match child {
-            Ok(mut child) => {
-                std::thread::spawn(move || { let _ = child.wait(); });
-                self.log("INFO", format!("Requested file manager for '{rel}'"));
-            }
+        match launch_file_manager(file_manager_command(target)) {
+            Ok(()) => self.log("INFO", format!("Requested file manager for '{rel}'")),
             Err(error) => self.log("WARN", format!("Could not open file manager: {error}")),
         }
     }

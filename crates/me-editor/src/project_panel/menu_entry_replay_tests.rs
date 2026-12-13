@@ -16,6 +16,8 @@ use std::{
 };
 use winit::event::{ElementState, MouseButton};
 
+mod asset_commands;
+
 struct Project {
     state: EditorState,
     app: App,
@@ -54,7 +56,13 @@ impl Project {
 
     fn press(&mut self, id: &str, button: MouseButton) {
         let tree = self.tree();
-        let rect = find_rect(&tree, id)
+        // Refresh and some Inspector actions have the same ID in the toolbar and menu.
+        let rect = tree.iter()
+            .map(|(_, node)| node)
+            .find(|node| node.name == id && node.parent.and_then(|p| tree.get(p))
+                .is_some_and(|parent| parent.name == "ActivePopoverMenu"))
+            .map(|node| node.computed_rect)
+            .or_else(|| find_rect(&tree, id))
             .unwrap_or_else(|| panic!("missing {id} in {:?}", self.state.open_menu));
         let x = rect.x + rect.width * 0.5;
         let y = rect.y + rect.height * 0.5;
