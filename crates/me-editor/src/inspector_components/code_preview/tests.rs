@@ -157,9 +157,14 @@ fn source_preview_blocks_external_paths_and_redirected_asset_directories() {
     #[cfg(unix)]
     std::os::unix::fs::symlink(&real, &alias).unwrap();
     #[cfg(windows)]
-    if let Err(error) = std::os::windows::fs::symlink_dir(&real, &alias) {
-        if error.raw_os_error() == Some(1314) { return; } // Requires Developer Mode or SeCreateSymbolicLinkPrivilege.
-        panic!("failed to create fixture link: {error}");
+    {
+        // A junction exercises the reparse-point guard without Developer Mode.
+        use std::os::windows::process::CommandExt;
+        let output = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "mklink", "/J", "alias", "real"])
+            .current_dir(me_project::cache_paths::to_display_path(&state.assets_root))
+            .creation_flags(0x0800_0000).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
     }
     let linked = alias.join("note.txt");
     assert_eq!(metadata(&state, &linked).err(), Some(BLOCKED));
