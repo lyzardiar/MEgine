@@ -359,7 +359,7 @@ pub(crate) fn scale_field_axis(field: &str) -> Option<usize> {
     }
 }
 
-pub(crate) fn edit_scale_axis(initial: [f32; 3], axis: usize, value: f32, locked: bool) -> Option<[f32; 3]> {
+pub(crate) fn edit_scale_axis<const N: usize>(initial: [f32; N], axis: usize, value: f32, locked: bool) -> Option<[f32; N]> {
     if !value.is_finite() { return None; }
     let mut scale = initial;
     if locked {

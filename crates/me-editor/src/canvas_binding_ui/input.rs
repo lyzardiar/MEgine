@@ -7,7 +7,7 @@ use me_scene::UiCanvas;
 use winit::keyboard::KeyCode;
 
 pub(crate) fn tab_control(id: &str) -> bool {
-    matches!(id, MODE_PICKER | PIXEL_TOGGLE | CAMERA_PICKER | "CanvasPingCameraBtn" | "CanvasClearCameraBtn" |
+    matches!(id, MODE_PICKER | PIXEL_TOGGLE | CAMERA_PICKER | crate::inspector_2d::rect_scale::LINK | "CanvasPingCameraBtn" | "CanvasClearCameraBtn" |
         "CanvasBindActiveCamBtn" | "CanvasClampPlaneBtn" | "CanvasFixWorldSizeBtn" | "CanvasCreateCam2DBtn" | "CanvasScaleModePickBtn" | "CanvasScreenMatchPickBtn" |
         "CanvasSendNavToggle" | "CanvasFirstSelectedPickBtn" | "CanvasPingFirstSelectedBtn" | "CanvasClearFirstSelectedBtn" | "CanvasBindFirstFocusableBtn")
 }

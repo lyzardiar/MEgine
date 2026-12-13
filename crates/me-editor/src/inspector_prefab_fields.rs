@@ -48,7 +48,7 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("lod_group.levels", &["LodGroup_Threshold_0", "LodGroup_AddLevel"]),
     ("active", &["InspActiveToggle"]), ("name", &["InspEntityName"]), ("is_static", &["InspStaticToggle"]),
     ("tag", &["InspTagPick"]), ("layer", &["InspLayerPick"]),
-    ("transform.translation", &["Scrub_Pos_X"]), ("transform.rotation", &["Scrub_Rot_X"]), ("transform.scale", &["Scrub_Scale_X"]),
+    ("transform.translation", &["Scrub_Pos_X"]), ("transform.rotation", &["Scrub_Rot_X"]), ("transform.scale", &["Scrub_Scale_X", "CanvasEdit_RectScaleX", "CanvasEdit_RectScaleY"]),
     ("sprite.enabled", &["SpriteEnableToggle"]), ("sprite.sprite", &["SpriteAssetPickBtn"]),
     ("sprite.color", &["OpenColor_Sprite"]), ("sprite.flip_x", &["SpriteFlipXToggle"]), ("sprite.flip_y", &["SpriteFlipYToggle"]),
     ("sprite.sorting_layer", &["SortingLayerPickBtn"]), ("sprite.order_in_layer", &["CanvasEdit_OrderInLayer"]),

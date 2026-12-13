@@ -99,6 +99,8 @@ mod textures;
 
 #[path = "inspector_shared_controls_tests/canvas_text.rs"]
 mod canvas_text;
+#[path = "inspector_shared_controls_tests/rect_scale.rs"]
+mod rect_scale;
 #[path = "inspector_shared_controls_tests/sprite_browser.rs"]
 mod sprite_browser;
 #[path = "inspector_shared_controls_tests/canvas_color.rs"]

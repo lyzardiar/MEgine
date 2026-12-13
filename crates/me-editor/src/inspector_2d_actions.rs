@@ -8,7 +8,7 @@ use crate::canvas_ops::{SORTING_LAYERS, edit_components};
 use crate::canvas_layout_actions::aspect;
 use crate::menu_engine::{MenuEntry, item};
 use crate::inspector_canvas_group_actions as groups;
-use crate::inspector_2d::{adaptive, inline_sprites, text_overflow};
+use crate::inspector_2d::{adaptive, inline_sprites, rect_scale, text_overflow};
 use crate::inspector_image_fill_actions as fills;
 use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use me_app::App;
@@ -212,6 +212,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         return state.selected.is_some_and(|entity| if name == aspect::ADD { aspect::handle(name, state, app, entity) } else { groups::handle(name, state, app, entity) });
     }
     let Some(entity) = state.inspected_entity() else { return false };
+    if rect_scale::command(name, state, app, entity) { return true; }
     if crate::canvas_binding_ui::tab_control(name)
         && !matches!(name, "CanvasPingCameraBtn" | "CanvasPingFirstSelectedBtn") && object_locked(state, &app.world, entity) {
         return true;
@@ -648,6 +649,7 @@ pub(crate) fn pixel_camera_value(input: &str) -> Option<u32> {
 }
 
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
+    if rect_scale::finish(state, app) { return; }
     if crate::inspector_2d::shared_order_invalid(state)
         && state.inspected_entity().is_some_and(|entity| !object_locked(state, &app.world, entity)) { return; }
     if adaptive::finish_text(state, app, true) { return; }

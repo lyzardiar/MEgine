@@ -105,8 +105,10 @@ pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
         FocusedInput::InspectorScript => crate::inspector_panel::script_actions::commit_draft(state, app),
         _ => {}
     }
+    let rect_scale = state.numeric_field.as_deref().and_then(crate::inspector_2d::rect_scale::axis).is_some();
+    if rect_scale { state.rect_scale_draft = None; }
     if matches!(state.focused_input, FocusedInput::InspectorNumber | FocusedInput::InspectorCanvas)
-        && (state.numeric_field.as_deref().is_some_and(crate::insp_widgets::is_transform_axis) || crate::inspector_2d::shared_order_invalid(state))
+        && (rect_scale || state.numeric_field.as_deref().is_some_and(crate::insp_widgets::is_transform_axis) || crate::inspector_2d::shared_order_invalid(state))
     {
         state.numeric_field = None;
         state.numeric_draft.clear();

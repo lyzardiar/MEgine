@@ -290,7 +290,10 @@ fn jump(state: &mut EditorState, app: &mut App, entity: Entity, key: &str) {
     }
     state.hierarchy_search.clear();
     state.select_entity(Some(entity), app);
-    if let Some(fold) = super::fields::destination_fold(key) {
+    if key == "transform.scale" && app.world.get::<me_scene::RectTransform>(entity).is_some()
+        && app.world.get::<me_scene::UiCanvas>(entity).is_none() {
+        state.canvas_fields_folded.remove("Fold_Rect");
+    } else if let Some(fold) = super::fields::destination_fold(key) {
         if fold == "Fold_Transform" { state.fold_transform = false; }
         else if fold == "Fold_MeshFilter" { state.fold_mesh_filter = false; }
         else if fold == "Fold_Mesh" {

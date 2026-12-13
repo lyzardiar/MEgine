@@ -22,6 +22,7 @@ pub(crate) mod text_style;
 pub(crate) mod adaptive;
 pub(crate) mod canvas_form;
 pub(crate) mod raycast_padding;
+pub(crate) mod rect_scale;
 pub(crate) mod sprite_browser;
 #[path = "inspector_sprite_shape_2d.rs"] pub(crate) mod inspector_sprite_shape_2d;
 
@@ -59,6 +60,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             let continuous = rect.rotation_degrees.rem_euclid(90.0) != 0.0 && canvas_ancestor(world, entity).and_then(|root| world.get::<UiCanvas>(root))
                 .is_some_and(|canvas| canvas.pixel_perfect && canvas.render_mode != me_scene::CanvasRenderMode::WorldSpace);
             crate::canvas_binding_ui::rotation(tree, state, body, *rect, continuous);
+            rect_scale::build(tree, app, state, body, entity);
         }
         crate::canvas_layout_ui::content_fit::diagnostics(tree, app, state, body, entity, true);
     } else if let Some(root) = canvas_ancestor(world, entity) && root != entity && world.get::<RectTransform>(entity).is_none() {
@@ -584,7 +586,7 @@ pub(crate) fn field_in_row(tree: &mut UiTree, state: &EditorState, row: UiNodeId
     field_in_row_with_prefix(tree, state, row, field, value, height, None);
 }
 
-pub(crate) fn field_in_row_with_prefix(tree: &mut UiTree, state: &EditorState, row: UiNodeId, field: &str, value: &str, height: f32, prefix: Option<&str>) {
+pub(crate) fn field_in_row_with_prefix(tree: &mut UiTree, state: &EditorState, row: UiNodeId, field: &str, value: &str, height: f32, prefix: Option<&str>) -> UiNodeId {
     let id = format!("CanvasEdit_{field}");
     let button = field_box(tree, &id, state.hovered == id);
     let style = tree.get(button).unwrap().style;
@@ -626,6 +628,7 @@ pub(crate) fn field_in_row_with_prefix(tree: &mut UiTree, state: &EditorState, r
     }
     tree.add_child(button, node);
     tree.add_child(row, button);
+    button
 }
 
 pub(crate) fn shared_order_invalid(state: &EditorState) -> bool {
