@@ -1,5 +1,6 @@
 //! Assemble a verified Android APK inside the dispatcher's publication transaction.
 
+mod bindgen;
 mod gradle;
 mod manifest;
 mod native;

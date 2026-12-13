@@ -12,6 +12,7 @@ pub struct AndroidToolchain {
     pub(super) apksigner: PathBuf,
     pub(super) llvm: PathBuf,
     pub(super) host_libclang: PathBuf,
+    pub(super) bindgen_args: std::collections::BTreeMap<String, String>,
     pub(super) gradle: PathBuf,
     pub(super) workspace: PathBuf,
     pub(super) target: PathBuf,
@@ -47,9 +48,11 @@ pub fn preflight_for_project(project: &Path, abis: &[AndroidAbi]) -> Result<Andr
     let gradle = gradle(project, &java_home)?;
     let workspace = workspace()?;
     let host_libclang = host_libclang(clang_sys::load_manually())?;
+    let bindgen_args = super::bindgen::arguments(&llvm, &abis)?;
     // The managed queue owns CARGO_TARGET_DIR. Cargo adds a separate directory for each target triple.
     let target = configured_path("CARGO_TARGET_DIR").unwrap_or_else(|| workspace.join("target"));
-    Ok(AndroidToolchain { abis, java_home, keytool, sdk, ndk, zipalign, apksigner, llvm, host_libclang, gradle, workspace, target })
+    Ok(AndroidToolchain { abis, java_home, keytool, sdk, ndk, zipalign, apksigner, llvm, host_libclang, bindgen_args,
+        gradle, workspace, target })
 }
 
 // Both Android ABIs generate QuickJS bindings on the host. The NDK compiler
