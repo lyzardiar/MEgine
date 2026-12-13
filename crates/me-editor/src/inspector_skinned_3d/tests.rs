@@ -67,6 +67,34 @@ fn click(tree: &UiTree, input: &mut EditorInputController, state: &mut EditorSta
 }
 
 #[test]
+fn skin3d_importer_samples_each_duplicate_clip_name_by_source_index() {
+    let stage = stage();
+    let path = model(stage.path(), "Duplicate", 1.0);
+    let mut doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let mut other = doc["animations"][0].clone();
+    other["samplers"][0]["interpolation"] = serde_json::json!("STEP");
+    doc["animations"].as_array_mut().unwrap().push(other);
+    std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+    let mut state = EditorState::default();
+    state.project_root = stage.path().into();
+    state.focus_panel = FocusPanel::Project;
+    state.selected_asset = Some(path);
+    let mut app = crate::build_editor_app(true);
+    let mut input = EditorInputController::default();
+    let tree = inspector(&app, &state, 380.0, 1000.0);
+    click(&tree, &mut input, &mut state, &mut app, "GlbTab_2", 0.5);
+    for (row, expected) in [(0, 0.5), (1, 0.0), (0, 0.5)] {
+        let tree = inspector(&app, &state, 380.0, 1000.0);
+        click(&tree, &mut input, &mut state, &mut app, &format!("GlbClipRow_{row}"), 0.5);
+        click(&tree, &mut input, &mut state, &mut app, "Slider_GlbPrevTime", 0.5);
+        let mut scene = ExtractedScene::material_preview(None, 1.0);
+        apply_preview_palette(&state, &mut scene);
+        let x = scene.skin_matrices[1].cols[3][0];
+        assert!((x - expected).abs() < 1e-4, "Move[{row}] x={x}, expected {expected}");
+    }
+}
+
+#[test]
 fn skin3d_ui_importer_tabs_diagnostics_and_shared_preview_sample() {
     let stage = stage();
     let path = model(stage.path(), "Bar", 1.0);

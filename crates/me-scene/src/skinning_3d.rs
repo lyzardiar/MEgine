@@ -2,7 +2,7 @@
 
 use bevy_ecs::{prelude::*, system::SystemState};
 use me_anim::{AnimationClip, AnimatorController, AnimatorStateMachine, CurveInterpMode, Joint, JointChannel, JointPose, JointTrack, Skeleton, SkinBindPose3D, SkinMatrices, SkinMatrixGpu, SkinPlayback3D};
-use me_asset::{CookCache, ModelAssetIndex, ModelSource, gltf_skin::{CookedAnimChannel, CookedAnimInterpolation, CookedGltfModel, CookedSkin, cached_cook_gltf_model, reimport_gltf_model}};
+use me_asset::{CookCache, ModelAssetIndex, ModelSource, gltf_skin::{CookedAnimChannel, CookedAnimClip, CookedAnimInterpolation, CookedGltfModel, CookedSkin, cached_cook_gltf_model, reimport_gltf_model}};
 use me_base::{AssetGuid, Mat4, Quat, Vec3};
 use me_ecs::SceneHierarchy;
 use me_render::{MeshRenderer, SceneRenderer, SkinMeshKey, SkinnedMesh3D};
@@ -459,7 +459,27 @@ pub fn prepare_skin_preview(skin: &CookedSkin) -> (Skeleton, SkinMatrices, Anima
     (skeleton, palette, sampler)
 }
 
+/// glTF animation names are display labels and need not be unique. Importer-only
+/// keys stay separate from the clip names in saved scenes and controllers.
+pub fn preview_clip_key(clip: &CookedAnimClip) -> String {
+    format!("animation#{}", clip.source_animation_index)
+}
+
+pub fn prepare_indexed_skin_preview(skin: &CookedSkin) -> (Skeleton, SkinMatrices, AnimatorStateMachine) {
+    let (skeleton, palette, sampler, _) = assemble_with_clip_names(
+        skin, &SkinnedMesh3D::default(), false, None, preview_clip_key,
+    );
+    (skeleton, palette, sampler)
+}
+
 fn assemble_instance(skin: &CookedSkin, binding: &SkinnedMesh3D, missing: bool, controller: Option<&mut AnimatorController>) -> (Skeleton, SkinMatrices, AnimatorStateMachine, bool) {
+    assemble_with_clip_names(skin, binding, missing, controller, |clip| clip.name.clone())
+}
+
+fn assemble_with_clip_names(
+    skin: &CookedSkin, binding: &SkinnedMesh3D, missing: bool, controller: Option<&mut AnimatorController>,
+    clip_name: impl Fn(&CookedAnimClip) -> String,
+) -> (Skeleton, SkinMatrices, AnimatorStateMachine, bool) {
     let skeleton = Skeleton { joints: skin.joints.iter().map(|joint| Joint {
         name: joint.name.clone(),
         parent: joint.parent,
@@ -473,7 +493,7 @@ fn assemble_instance(skin: &CookedSkin, binding: &SkinnedMesh3D, missing: bool, 
             track.rotation.as_ref().map(|channel| convert_channel(channel, Quat::from_array)),
             track.scale.as_ref().map(|channel| convert_channel(channel, Vec3::from_array)),
         )).collect();
-        animator.add_clip(AnimationClip { name: clip.name.clone(), duration: clip.duration, looping: binding.looping, tracks });
+        animator.add_clip(AnimationClip { name: clip_name(clip), duration: clip.duration, looping: binding.looping, tracks });
     }
     animator.configure_playback(&binding.clip_name, binding.playing && binding.enabled && !missing, binding.looping, binding.speed, binding.initial_time);
     if !missing && let Some(controller) = controller { animator.bind_controller(controller, binding.initial_time); }

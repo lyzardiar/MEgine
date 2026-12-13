@@ -44,7 +44,7 @@ impl Importer {
         let source = ModelSource::from_file(&state.project_root, path)?;
         let cache = skinning_3d::gltf_cook_cache(&state.project_root.join("Library/Cache"))?;
         let cooked = cached_cook_gltf_model(&cache, &source.path, 0).map_err(|error| error.to_string())?;
-        let pose = cooked.skin.as_ref().and_then(|skin| skin.as_ref().ok()).map(skinning_3d::prepare_skin_preview);
+        let pose = cooked.skin.as_ref().and_then(|skin| skin.as_ref().ok()).map(skinning_3d::prepare_indexed_skin_preview);
         let materials = gltf_material_summaries(&source.path).map_err(|error| error.to_string());
         let mut importer = Self { source, cooked, materials, pose, clip: 0, playing_since: None, mesh_id: None, upload_failed: false, texture_error: None };
         importer.select_clip(0);
@@ -56,7 +56,7 @@ impl Importer {
     fn time(&self) -> f32 { self.pose.as_ref().map_or(0.0, |(_, _, sampler)| sampler.current_time) }
 
     fn select_clip(&mut self, index: usize) {
-        let Some(name) = self.skin().and_then(|skin| skin.clips.get(index)).map(|clip| clip.name.clone()) else { return };
+        let Some(name) = self.skin().and_then(|skin| skin.clips.get(index)).map(skinning_3d::preview_clip_key) else { return };
         self.clip = index;
         self.playing_since = None;
         if let Some((skeleton, palette, sampler)) = &mut self.pose {
