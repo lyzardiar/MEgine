@@ -134,6 +134,9 @@ pub(super) struct Entry {
     last_seen: u64,
     held: bool,
     checked: Instant,
+    // A new Project index can reuse a path for different pixels. Hide the previous
+    // entry until the worker validates its source stamp in the current index.
+    revalidating: bool,
     stamp: Stamp,
     dependencies: Option<Arc<Dependencies>>,
 }
@@ -148,6 +151,7 @@ impl Entry {
 pub(super) struct Cache {
     preview_paths: Option<Arc<PreviewPaths>>,
     entries: HashMap<Source, Entry>,
+    paths_changed: bool,
     project_root: Option<Arc<PathBuf>>,
     disk_enabled: bool,
     worker: Option<Worker>,
@@ -197,7 +201,7 @@ impl Cache {
     pub(super) fn set_preview_paths(&mut self, paths: &Arc<PreviewPaths>) {
         if self.preview_paths.as_ref().is_some_and(|previous| Arc::ptr_eq(previous, paths)) { return; }
         self.preview_paths = Some(Arc::clone(paths));
-        self.clear();
+        self.paths_changed = true;
     }
 
     pub(super) fn set_disk_enabled(&mut self, enabled: bool) {
@@ -215,11 +219,23 @@ impl Cache {
 
     pub fn begin(&mut self, revision: u64, edge: u32) {
         self.frame += 1;
-        if self.revision != revision || self.edge != edge {
+        if self.edge != edge {
             self.clear();
-            self.revision = revision;
-            self.edge = edge;
+        } else if self.paths_changed || self.revision != revision {
+            self.hide();
+            // An image and its crop are entirely described by the source stamp and
+            // cache key. Scenes, material maps and import settings also depend on the
+            // index, so they must be resolved again. Never revalidate on the UI thread.
+            self.entries.retain(|source, entry| {
+                entry.revalidating = true;
+                entry.pixels.is_some() && entry.stamp.is_some() && entry.dependencies.is_none()
+                    && super::supports_image(&source.path)
+            });
+            self.bytes = self.entries.values().map(Entry::bytes).sum();
         }
+        self.paths_changed = false;
+        self.revision = revision;
+        self.edge = edge;
         while let Some(reply) = self.worker.as_ref().and_then(|w| w.replies.try_recv().ok()) {
             self.arrived(reply);
         }
@@ -243,9 +259,9 @@ impl Cache {
             if !seen.insert(key) { continue; }
             let previous = self.entries.get_mut(key).map(|entry| {
                 entry.last_seen = self.frame;
-                (entry.stamp, entry.checked, entry.dependencies.clone())
+                (entry.stamp, (!entry.revalidating).then_some(entry.checked), entry.dependencies.clone())
             });
-            if previous.as_ref().is_some_and(|(_, checked, _)| checked.elapsed() < RECHECK) {
+            if previous.as_ref().is_some_and(|(_, checked, _)| checked.is_some_and(|time| time.elapsed() < RECHECK)) {
                 #[cfg(test)]
                 { self.stats.hits += 1; }
                 continue;
@@ -263,7 +279,7 @@ impl Cache {
         // expired row its original position would starve the bottom rows forever.
         // Keep new requests in paint order, then service the oldest checks first.
         if !capture && has_rechecks && candidates.len() + self.pending.len() > IN_FLIGHT {
-            candidates.sort_by_key(|(_, previous)| previous.as_ref().map(|(_, checked, _)| *checked));
+            candidates.sort_by_key(|(_, previous)| previous.as_ref().and_then(|(_, checked, _)| *checked));
         }
         for (key, previous) in candidates {
             let path = key.path.as_path();
@@ -343,13 +359,14 @@ impl Cache {
             if part.previous == Some(stamp) {
                 if let Some(entry) = self.entries.get_mut(&key) {
                     entry.checked = Instant::now();
+                    entry.revalidating = false;
                 }
                 continue;
             }
             self.version += 1;
             let pixels = part.pixels.filter(|p| p.width().min(p.height()) > 0 && p.width().max(p.height()) <= self.edge);
             let held = self.entries.get(&key).is_some_and(|entry| entry.held);
-            let entry = Entry { pixels, stamp, checked: Instant::now(), version: self.version, held,
+            let entry = Entry { pixels, stamp, checked: Instant::now(), revalidating: false, version: self.version, held,
                 last_seen: if capture { self.frame } else { 0 }, dependencies: job.dependencies.clone() };
             self.bytes += entry.bytes();
             if let Some(old) = self.entries.insert(key, entry) { self.bytes -= old.bytes(); }
@@ -357,11 +374,11 @@ impl Cache {
     }
 
     pub fn visible(&self, source: &Source) -> Option<&Entry> {
-        self.entries.get(source).filter(|e| e.last_seen == self.frame)
+        self.entries.get(source).filter(|e| !self.paths_changed && !e.revalidating && e.last_seen == self.frame)
     }
 
     pub(super) fn cached(&self, source: &Source) -> bool {
-        self.entries.get(source).is_some_and(|entry| entry.pixels.is_some())
+        self.entries.get(source).is_some_and(|entry| !self.paths_changed && !entry.revalidating && entry.pixels.is_some())
     }
 
     /// The Inspector retains just its current selection. Keep the worker across clicks,

@@ -72,6 +72,38 @@ fn thumbnail_decode_refresh_and_formats() {
 }
 
 #[test]
+fn thumbnail_reindex_reuses_only_validated_pixels_and_rejects_missing_paths() {
+    let dir = stage();
+    let path = dir.path().join("sheet.png");
+    let sheet = image_key(&path);
+    let slice = Source { path: path.clone(), crop: Some([0, 0, 4, 4]) };
+    let keys = [&sheet, &slice];
+    RgbaImage::from_pixel(8, 8, Rgba([30, 90, 10, 255])).save(&path).unwrap();
+    let mut cache = Cache::default();
+    cache.begin(1, 64);
+    cache.request_many(keys.into_iter(), true);
+    let versions = keys.map(|key| cache.visible(key).unwrap().version);
+    let bytes = cache.pixel_bytes();
+    cache.set_preview_paths(&Arc::default());
+    assert!(keys.iter().all(|key| cache.visible(key).is_none()));
+    cache.begin(2, 64);
+    cache.request_many(keys.into_iter(), false);
+    assert!(keys.iter().all(|key| cache.visible(key).is_none()));
+    assert_eq!(cache.pending.len(), 1);
+    let reply = cache.worker.as_ref().unwrap().replies.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert!(reply.job.parts.iter().all(|part| part.pixels.is_none()));
+    cache.arrived(reply);
+    assert_eq!(keys.map(|key| cache.visible(key).unwrap().version), versions);
+    assert_eq!(cache.pixel_bytes(), bytes);
+
+    fs::rename(&path, path.with_file_name("moved.png")).unwrap();
+    cache.begin(3, 64);
+    cache.request_many(keys.into_iter(), true);
+    assert!(keys.iter().all(|key| cache.visible(key).unwrap().pixels.is_none()));
+    assert_eq!(cache.pixel_bytes(), 0);
+}
+
+#[test]
 fn repeated_sheet_requests_share_one_job() {
     let dir = stage();
     let path = dir.path().join("sheet.png");
@@ -180,7 +212,7 @@ fn thumbnail_cache_roundtrip_and_budget() {
     // Exercise the item bound without decoding a thousand additional files.
     for i in 0..MAX_ENTRIES {
         cache.entries.insert(image_key(Path::new(&format!("bad_{i}"))), Entry {
-            pixels: None, stamp: None, dependencies: None, held: false, version: 0, checked: Instant::now(), last_seen: 0,
+            pixels: None, stamp: None, dependencies: None, held: false, revalidating: false, version: 0, checked: Instant::now(), last_seen: 0,
         });
     }
     cache.trim();
@@ -413,7 +445,7 @@ fn dense_grid_cold_tiles_and_oldest_rechecks_progress_even_when_every_frame_is_o
     for key in warm {
         cache.entries.insert(key.clone(), Entry {
             pixels: None, stamp: None, dependencies: None, held: false, version: 0,
-            checked: Instant::now() - RECHECK, last_seen: 0,
+            revalidating: false, checked: Instant::now() - RECHECK, last_seen: 0,
         });
     }
     // Model a slow redraw without a wall-clock sleep. Every job is eligible
@@ -444,7 +476,7 @@ fn dense_grid_prefetch_avoids_redecoding_a_row_that_cannot_fit() {
     for i in 0..MAX_ENTRIES {
         cache.entries.insert(image_key(Path::new(&format!("visible_{i}.png"))), Entry {
             pixels: None, stamp: None, dependencies: None, held: false, version: 0,
-            checked: Instant::now(), last_seen: cache.frame,
+            revalidating: false, checked: Instant::now(), last_seen: cache.frame,
         });
     }
     cache.prefetch(std::slice::from_ref(&ahead));
@@ -454,7 +486,7 @@ fn dense_grid_prefetch_avoids_redecoding_a_row_that_cannot_fit() {
     for entry in cache.entries.values_mut().take(256) { entry.last_seen = 1; }
     cache.entries.insert(ahead.clone(), Entry {
         pixels: None, stamp: None, dependencies: None, held: false, version: 0,
-        checked: Instant::now(), last_seen: 0,
+        revalidating: false, checked: Instant::now(), last_seen: 0,
     });
     cache.prefetch(std::slice::from_ref(&ahead));
     cache.trim();

@@ -234,6 +234,33 @@ fn project_tab_atlas_hot_return() {
         );
     }
 
+    if !baseline {
+        // The index can move while keeping the same grid of source paths. Verify that
+        // only a replaced image gets new pixels and that no stale version is exposed.
+        let versions = renderer.cache.decoded_versions();
+        for changed in [false, true] {
+            let index = 599;
+            if changed {
+                RgbaImage::from_pixel(16, 16, Rgba(INSPECTOR_COLOR))
+                    .save(assets.join(format!("tile-{index}.png")))
+                    .unwrap();
+            }
+            renderer.revision += 1;
+            renderer.cache.set_preview_paths(&Default::default());
+            let start = Instant::now();
+            let (ready, first_uploads) = frame(&mut renderer, &gpu, &native, &grid);
+            assert_eq!((ready, first_uploads), (0, 0));
+            let (frames, uploads) = settle(&mut renderer, &gpu, &native, &grid);
+            let elapsed = start.elapsed();
+            assert_eq!(uploads, usize::from(changed));
+            assert_eq!(renderer.cache.decoded_versions() - versions, u64::from(changed));
+            let pixels = rgba(&renderer, &gpu, &output);
+            assert_center(&pixels, tile(index), if changed { INSPECTOR_COLOR } else { color(index) });
+            assert_center(&pixels, tile(COUNT - 1), color(COUNT - 1));
+            eprintln!("Project reindex visible={COUNT} replaced={changed} uploads={uploads} frames={} ready={elapsed:?}", frames + 1);
+        }
+    }
+
     // A changed visible grid should use a layout sized for that grid immediately.
     let large = UiRect {
         x: 16.0,
