@@ -113,6 +113,12 @@ impl Editor {
         let tree = self.tree();
         require(rect(&tree, "game_view").is_ok() && !tree.iter().any(|(_, node)| node.name.starts_with("scene_view::cam_follow_")),
             "Game Gizmos showed Scene camera authoring overlays")?;
+        // The preview is still a live draft. Finish the edit through its own
+        // control so the next fixture cannot bypass the scene leave guard.
+        self.click("CamFollow2DPolygonCancel")?;
+        require(self.state.camera_follow.polygon.is_none() && self.follow(camera)?.bounds_vertices == bounds
+            && self.app.world.resource::<TransactionLog>().undo_labels() == history && !self.state.scene_dirty,
+            "Cancelling the preview changed the saved polygon or its history")?;
         Ok(json!({"candidate_center": candidate, "preview_center": preview_center.to_array(), "game_center_before_apply": game.to_array(),
             "game_pixels_unchanged": true, "game_authoring_overlays": 0, "draft": draft, "preview": guides, "resolved_view": resolved}))
     }

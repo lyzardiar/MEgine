@@ -416,6 +416,9 @@ impl Editor {
         require(!self.follow(camera)?.bounds_enabled && self.follow(camera)?.bounds_vertices == before.bounds_vertices, "Cannot disable an existing invalid polygon")?;
         self.click(ENABLED)?;
         require(!self.follow(camera)?.bounds_enabled && self.state.camera_follow.polygon.is_some(), "Invalid polygon was re-enabled without repair")?;
+        self.click(CANCEL)?;
+        require(self.state.camera_follow.polygon.is_none() && !self.follow(camera)?.bounds_enabled,
+            "Cancelled repair unexpectedly re-enabled an invalid polygon")?;
 
         let ron = self.path("CPC-authoring");
         fs::copy(self.path("CPC01-oblique"), &ron)?;
