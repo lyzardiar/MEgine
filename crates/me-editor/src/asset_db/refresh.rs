@@ -85,6 +85,7 @@ impl Revision {
         let page_checks = if images.is_empty() { None } else {
             Some(Arc::new(PageChecks::read(self.index.wrapping_add(1), images, || cancel.load(Ordering::Relaxed))?))
         };
+        if cancel.load(Ordering::Relaxed) { return Err(io::ErrorKind::Interrupted.into()); }
         Ok(Snapshot { catalog, guids, row_guids, sprites, normals, preview_paths, page_checks, unavailable_sprites })
     }
 }
@@ -221,6 +222,7 @@ impl EditorState {
     }
 
     pub(crate) fn poll_asset_refresh(&mut self, app: &mut App) {
+        crate::physics_material_2d::refresh_pending(self, app);
         let Some(job) = &self.asset_refresh.job else { return };
         if !job.revision.current(self) { self.asset_refresh.job = None; return; }
         if crate::inspector_panel::prefab::apply::writing(self) { return; }
@@ -253,6 +255,7 @@ impl EditorState {
             self.reload_prefab_sources(app);
             audio::input::index_project(self, app);
         }
+        crate::physics_material_2d::refresh_pending(self, app);
         self.log("INFO", format!("Asset database refreshed ({} entries)", self.asset_index.len()));
     }
 
@@ -267,6 +270,7 @@ impl EditorState {
             self.sprite_picker_guid_indices.clear();
             self.asset_refresh.row_guids.clear();
             self.asset_refresh.preview_paths = Arc::default();
+            crate::physics_material_2d::invalidate_index(self);
             self.asset_refresh.page_checks = None;
             self.asset_refresh.unavailable_sprites.clear();
             self.asset_refresh.normals = Default::default();
@@ -307,6 +311,7 @@ impl EditorState {
         self.script_ui.invalidate_assets();
         self.sprite_normal_runtime.clear();
         self.asset_index_revision = self.asset_index_revision.wrapping_add(1);
+        crate::physics_material_2d::install(self, snapshot.catalog.physics_materials_2d);
         self.project_results.get_mut().take();
         if !self.expanded_project_sprites.is_empty() {
             let guids: std::collections::HashSet<_> = self.project_sprite_sources.values().map(|source| source.guid).collect();

@@ -148,6 +148,7 @@ impl EditorState {
         for warning in me_scene::physics_material_3d::refresh_world(&mut app.world, &self.project_root) {
             self.log("WARN", warning);
         }
+        crate::physics_material_2d::refresh(self, app);
         let snapshot = capture_scene_document(&mut app.world, "EditWorldBackup");
         let authored_ids = app.world.query_filtered::<Entity, me_ecs::With<LocalTransform>>().iter(&app.world)
             .filter_map(|entity| scene_record_id(&app.world, entity).map(|id| (entity.to_bits(), id))).collect();
@@ -173,6 +174,14 @@ impl EditorState {
         crate::inspector_anim2d::begin_play(self, app);
         me_scene::skinning_3d::restart_skinning_3d(&mut app.world, &self.project_root);
         let project = me_project::Project::open(&self.project_root);
+        // Capture all materials a later Single or additive scene may use.
+        // A scratch editor with no references can start Play without any asset traversal.
+        let materials = if project.is_ok() || me_scene::physics_material_2d::has_bindings(&mut app.world) {
+            (*crate::physics_material_2d::index(self)).clone()
+        } else {
+            Ok(Default::default())
+        };
+        me_scene::physics_material_2d::begin_editor_play(&mut app.world, materials);
         let script_entry = match &project {
             Ok(project) => Some(project.manifest.script_entry.clone()),
             Err(error) if error.code == "ManifestMissing" => me_project::conventional_script_entry(&self.project_root),
@@ -385,6 +394,8 @@ impl EditorState {
         self.insp_scroll = self.pre_play_insp_scroll;
         crate::inspector_skin2d::refresh_rigs(self, app);
         if std::mem::take(&mut self.pending_prefab_reload) { self.reload_prefab_sources(app); }
+        me_scene::physics_material_2d::end_editor_play(&mut app.world);
+        crate::physics_material_2d::refresh(self, app);
         crate::timeline_2d_actions::refresh_shared_parts(self, app);
         app.tick_edit_only();
         crate::particle_preview::sync(self, app, std::time::Instant::now());

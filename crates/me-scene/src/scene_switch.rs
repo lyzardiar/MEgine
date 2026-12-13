@@ -119,6 +119,7 @@ struct PendingChange {
     project: std::path::PathBuf,
     asset_revision: u64,
     change: Change,
+    materials: crate::physics_material_2d::RuntimeSource,
 }
 
 fn prepare_change(
@@ -146,7 +147,9 @@ fn prepare_change(
             let mut scratch = World::new();
             instances::append_survivors(world, &mut scratch, &entities).and_then(|()| preflight(&mut scratch, &project, relative, kind))
                 .map_err(|error| ProjectError::at("SceneCorruptOrUnsupported", relative, error))?;
-            return Ok(Some(PendingChange { project, asset_revision, change: Change::Unload { entities } }));
+            let materials = crate::physics_material_2d::RuntimeSource::prepare_switch(world, &project, None)
+                .map_err(|error| ProjectError::at("SceneCorruptOrUnsupported", relative, error))?;
+            return Ok(Some(PendingChange { project, asset_revision, materials, change: Change::Unload { entities } }));
         }
     };
 
@@ -165,6 +168,7 @@ fn prepare_change(
     }
     let corrupt = |error: &dyn std::fmt::Display| ProjectError::at("SceneCorruptOrUnsupported", relative, error);
     let source = read_target(&project, relative)?;
+    let materials = crate::physics_material_2d::RuntimeSource::prepare_switch(world, &project, Some(&source)).map_err(|error| corrupt(&error))?;
     let scene = instances::PreparedScene::new(world, source, is_additive).map_err(|error| corrupt(&error))?;
     let mut scratch = World::new();
     scene.spawn(&mut scratch);
@@ -186,7 +190,7 @@ fn prepare_change(
         preflight(&mut scratch, &project, relative, kind).map_err(|error| corrupt(&error))?;
         Change::Single { scene, animations, scripts, active }
     };
-    Ok(Some(PendingChange { project, asset_revision, change }))
+    Ok(Some(PendingChange { project, asset_revision, change, materials }))
 }
 
 /// Consume the frame's request. The preflight world describes the post-commit entity
@@ -199,7 +203,7 @@ pub fn apply_pending_with(
 ) -> Option<SceneChangeKind> {
     let request = world.get_resource_mut::<SceneSwitchQueue>()?.take_request()?;
     world.get_non_send::<RuntimeScenes>()?;
-    let PendingChange { project, asset_revision, change } = match prepare_change(world, request, preflight) {
+    let PendingChange { project, asset_revision, change, materials } = match prepare_change(world, request, preflight) {
         Ok(prepared) => prepared?,
         Err(error) => {
             tracing::warn!(%error, "scene switch preflight failed");
@@ -215,7 +219,7 @@ pub fn apply_pending_with(
             remove_additive_for_teardown(world);
             me_script::end_play_session(world);
             teardown(world, SceneChangeKind::Single, &project, Some(scene.asset()));
-            replace_scene(world, scene, animations, scripts, active, &project, asset_revision);
+            replace_scene(world, scene, animations, scripts, active, &project, asset_revision, materials);
             (SceneChangeKind::Single, None)
         }
         Change::Load { scene, animations, entry, active } => {
@@ -223,6 +227,7 @@ pub fn apply_pending_with(
             me_script::ScriptCanvasCoordinates::invalidate(world);
             let generation = instances::next_generation(world);
             let entities = scene.append(world, generation);
+            materials.apply(world, &project);
             for &entity in &entities {
                 if let Some(mut timeline) = world.get_mut::<me_anim::TimelinePlayer>(entity) { timeline.playing = true; }
             }
@@ -239,6 +244,7 @@ pub fn apply_pending_with(
             me_script::destroy_scene_entities(world, &entities);
             teardown(world, SceneChangeKind::AdditiveUnload, &project, None);
             finish_unload(world, &entities);
+            materials.apply(world, &project);
             me_script::ScriptCanvasCoordinates::invalidate(world);
             (SceneChangeKind::AdditiveUnload, None)
         }
@@ -274,12 +280,13 @@ fn finish_unload(world: &mut World, entities: &HashSet<Entity>) {
 }
 
 fn replace_scene(world: &mut World, scene: instances::PreparedScene, animations: AnimationAssets2D, scripts: PreparedPlaySession,
-    active: ActiveRuntimeScene, project: &Path, asset_revision: u64) {
+    active: ActiveRuntimeScene, project: &Path, asset_revision: u64, materials: crate::physics_material_2d::RuntimeSource) {
     let old_time = world.get_resource::<Time>().copied();
     crate::camera_follow_2d::end_play_camera_follow_2d(world);
     me_render::tilemap::reset_tile_animation_clock(world);
     me_render::TrailRuntime2D::end_session(world);
     scene.replace(world);
+    materials.apply(world, project);
     let generation = instances::next_generation(world);
     instances::mark_main(world, generation);
     if let Some(mut history) = world.get_resource_mut::<crate::TransactionLog>() { history.clear_scene_history(); }

@@ -137,8 +137,10 @@ fn read_player_scene(path: &Path) -> Result<me_scene::SceneAsset, String> {
 }
 
 fn restore_player_scene(app: &mut App, project: &Path, path: &Path, scene: &me_scene::SceneAsset) -> Result<(), String> {
+    let materials = me_scene::physics_material_2d::RuntimeSource::prepare(project, Some(scene))?;
     audio_session::reset_for_scene(&mut app.world, project, scene.audio_startup_snapshot)?;
     me_scene::format::try_restore_scene_snapshot(&mut app.world, scene).map_err(|error| error.to_string())?;
+    materials.apply(&mut app.world, project);
     me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);
     me_scene::skinning_3d::preflight_skinning_3d(&mut app.world, project, None).map_err(|error| error.to_string())?;
     presentation::prepare_shared_sprite_parts(&mut app.world, project)?;

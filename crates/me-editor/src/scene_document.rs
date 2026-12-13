@@ -299,6 +299,7 @@ impl EditorState {
         crate::physics_2d::cancel_draft(self);
         crate::tile_palette::reset_scene(self);
         self.physics_ui = Default::default();
+        crate::physics_material_2d::refresh(self, app);
         self.composite_scene = Default::default();
         self.close_frame_debugger(Some("Scene changed"));
         app.world.insert_resource(TransactionLog::default());

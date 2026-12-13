@@ -295,6 +295,7 @@ impl EditorState {
         crate::physics_2d::sync_one_way_after_edit(self, app);
         self.sync_skinning_3d(app, None);
         app.tick_edit_only();
+        crate::physics_material_2d::refresh(self, app);
         if !self.is_playing && app.world.get_resource::<me_scene::NavMeshRegistry3D>().is_some_and(|registry| registry.loaded_mesh.is_some()) {
             me_scene::rebind_navmesh_editor_surface_3d(&mut app.world);
         }

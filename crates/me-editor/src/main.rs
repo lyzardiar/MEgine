@@ -181,6 +181,7 @@ mod build_scenes;
 mod player_build;
 mod panels;
 mod physics_2d;
+mod physics_material_2d;
 mod composite_scene;
 mod polygon_vertices;
 mod headless_gpu_profiler;

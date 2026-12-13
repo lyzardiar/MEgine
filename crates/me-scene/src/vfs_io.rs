@@ -11,6 +11,8 @@ pub enum SceneVfsError {
     Read { path: String, source: VfsError },
     #[error("decode or restore scene {path}: {source}")]
     Scene { path: String, source: SceneFormatError },
+    #[error("load 2D physics materials for {path}: {reason}")]
+    PhysicsMaterials { path: String, reason: String },
     #[error("unsupported scene path {0}: expected .mscene.ron or .mscene.bin")]
     Extension(String),
 }
@@ -35,7 +37,10 @@ pub fn load_scene_from_vfs(vfs: &Vfs, path: &str) -> Result<SceneAsset, SceneVfs
 /// Decode and validate before replacing the current World scene.
 pub fn restore_scene_from_vfs(world: &mut World, vfs: &Vfs, path: &str) -> Result<HashMap<u64, Entity>, SceneVfsError> {
     let scene = load_scene_from_vfs(vfs, path)?;
+    let materials = crate::physics_material_2d::prepare_vfs(vfs, &scene)
+        .map_err(|reason| SceneVfsError::PhysicsMaterials { path: path.into(), reason })?;
     let entities = try_restore_scene_snapshot(world, &scene).map_err(|source| SceneVfsError::Scene { path: path.into(), source })?;
+    materials.install(world);
     crate::set_navmesh_runtime_vfs(world, std::sync::Arc::new(vfs.clone()));
     Ok(entities)
 }
