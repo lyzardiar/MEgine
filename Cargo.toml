@@ -116,6 +116,11 @@ opt-level = 2
 opt-level = 2
 [profile.dev.package.me-gpu]
 opt-level = 2
+# Optimize hot UI layout and painting without optimizing the whole editor.
+[profile.dev.package.me-ui]
+opt-level = 1
+[profile.dev.package.taffy]
+opt-level = 2
 [profile.dev.package.image]
 opt-level = 2
 [profile.dev.package.zune-jpeg]
