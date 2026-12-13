@@ -1,0 +1,104 @@
+use super::*;
+use super::super::{PREFETCH, PREFETCH_FILE};
+
+fn profile() -> StagingDir {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tmp/docs-artifacts/editor-wave2/top-menu-probes");
+    fs::create_dir_all(&base).unwrap();
+    StagingDir::new(&base.canonicalize().unwrap()).unwrap()
+}
+
+fn restart(editor: &mut Workspace, user: &Path) {
+    let root = editor.state.project_root.clone();
+    editor.state = EditorState::for_project(root.clone(), root.join("assets"));
+    editor.state.external_projects = State::with_registry(Registry::with_settings(Some(
+        user.join("external-adapters.ron"),
+    )));
+    editor.state.new_2d_scene(&mut editor.app);
+    editor.input = EditorInputController::default();
+}
+
+fn open(editor: &mut Workspace) {
+    editor.menu("Menu_Edit", OpenMenu::Edit);
+    editor.row(PRIMARY, PREFERENCES);
+    assert_eq!(named_label(&editor.tree(), "ExternalDialogTitle"), "Preferences");
+}
+
+fn check_page(editor: &Workspace, enabled: bool) {
+    let state = &editor.state;
+    let mut tree = UiTree::new();
+    let root = crate::project_panel::build_project_body(&mut tree, state, 800.0, 192.0);
+    tree.set_root(root);
+    tree.compute_layout(800.0, 192.0);
+    let visible = crate::project_panel::rows::visible_image_paths(state);
+    assert!(!visible.is_empty() && visible.len() < 80);
+    let mut ahead = Vec::new();
+    crate::project_panel::rows::adjacent_assets(state, |entry| ahead.push(entry.path.clone()));
+    assert_eq!(!ahead.is_empty(), enabled);
+    assert!(ahead.iter().all(|path| !visible.contains(path)));
+}
+
+#[test]
+fn top_probe_preferences_prefetch_round_trip_across_projects() {
+    let user = profile();
+    let mut first = Workspace::new(760.0);
+    for i in 0..80 {
+        fs::write(first.state.assets_root.join(format!("image{i:02}.png")), []).unwrap();
+    }
+    restart(&mut first, user.path());
+    first.state.project_zoom = 72.0;
+    let history = first.history();
+    let dirty = first.state.scene_dirty;
+    check_page(&first, true);
+    open(&mut first);
+    assert_eq!(named_label(&first.tree(), PREFETCH), "On");
+    first.click("ExternalAdapter_0");
+    let adapters = user.path().join("external-adapters.ron");
+    let saved = fs::read(&adapters).unwrap();
+    first.click(PREFETCH);
+    assert_eq!(named_label(&first.tree(), PREFETCH), "Off");
+    first.click("ExternalCancel");
+    assert_eq!(first.history(), history);
+    assert_eq!(first.state.scene_dirty, dirty);
+    assert_eq!(first.state.project_zoom, 72.0);
+    check_page(&first, false);
+
+    restart(&mut first, user.path());
+    check_page(&first, false);
+    let mut second = Workspace::new(760.0);
+    assert_ne!(first.state.project_root, second.state.project_root);
+    restart(&mut second, user.path());
+    open(&mut second);
+    assert_eq!(named_label(&second.tree(), PREFETCH), "Off");
+    assert!(second.state.external_projects.enabled());
+    second.click(PREFETCH);
+    second.click("ExternalCancel");
+    assert_eq!(fs::read(adapters).unwrap(), saved);
+    restart(&mut first, user.path());
+    check_page(&first, true);
+}
+
+#[test]
+fn top_probe_preferences_prefetch_failed_save_keeps_value_and_retries() {
+    let user = profile();
+    let mut editor = Workspace::new(760.0);
+    let file = user.path().join(PREFETCH_FILE);
+    fs::write(&file, "false").unwrap();
+    restart(&mut editor, user.path());
+    open(&mut editor);
+    let backup = user.path().join("previous.ron");
+    fs::rename(&file, &backup).unwrap();
+    fs::create_dir(&file).unwrap();
+    editor.click(PREFETCH);
+    assert_eq!(named_label(&editor.tree(), PREFETCH), "Off");
+    assert!(named_label(&editor.tree(), "ExternalDialogError").contains("Could not save"));
+    assert!(file.is_dir());
+    fs::remove_dir(&file).unwrap();
+    fs::rename(backup, &file).unwrap();
+    editor.click("ExternalSettingsRetry");
+    assert_eq!(named_label(&editor.tree(), PREFETCH), "On");
+    assert!(editor.state.external_projects.error.is_none());
+    assert!(!user.path().join("external-adapters.ron").exists());
+    restart(&mut editor, user.path());
+    assert!(editor.state.external_projects.thumbnail_prefetch());
+}

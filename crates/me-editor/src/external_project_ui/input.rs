@@ -31,7 +31,10 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) {
     }
     if !name.is_empty() && name != "ExternalOverlay" { ui.focus(name); }
     match name {
-        PREFERENCES => ui.preferences(),
+        PREFERENCES => {
+            ui.preferences();
+            ui.focus(PREFETCH);
+        }
         OPEN_NATIVE => ui.choose_folder(Native),
         OPEN_EXTERNAL if ui.enabled() => ui.choose_folder(External),
         OPEN_EXTERNAL => ui.preferences(),
@@ -88,9 +91,12 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) {
             ui.report_index = None;
             ui.show(Dialog::ProbeReport, "ExternalExport");
         }
-        "ExternalSettingsRetry" => {
-            if let Some((id, enabled)) = ui.retry_setting { ui.apply_enabled(id, enabled); }
-        }
+        PREFETCH if matches!(ui.dialog, Some(Dialog::Settings)) => ui.apply_prefetch(!ui.thumbnail_prefetch()),
+        "ExternalSettingsRetry" => match ui.retry_setting {
+            Some(RetrySetting::Adapter(id, enabled)) => ui.apply_enabled(id, enabled),
+            Some(RetrySetting::Prefetch(enabled)) => ui.apply_prefetch(enabled),
+            None => {}
+        },
         "ExternalDisableConfirm" => {
             if let Some(Dialog::Disable { id }) = ui.dialog { ui.apply_enabled(id, false); }
         }

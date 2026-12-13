@@ -5,7 +5,7 @@ pub(super) fn attach(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
     let Some(dialog) = state.external_projects.dialog.as_ref() else { return; };
     let width_modal = if matches!(dialog, Dialog::ProbeReport) { 780.0_f32 } else { 622.0_f32 }.min((width - 32.0).max(0.0));
     let height_modal = match dialog {
-        Dialog::Settings => 230.0, Dialog::Disable { .. } => 142.0, Dialog::Folder(_) => 184.0, Dialog::Pending => 174.0,
+        Dialog::Settings => 298.0, Dialog::Disable { .. } => 142.0, Dialog::Folder(_) => 184.0, Dialog::Pending => 174.0,
         Dialog::Rejected => 270.0, Dialog::Choice { matches, .. } => 154.0 + matches.len().min(8) as f32 * ROW,
         Dialog::ProbeReport => 560.0,
     }.min((height - 32.0).max(0.0));
@@ -78,9 +78,15 @@ fn error(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, y: f32) {
 }
 
 fn settings(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32) {
-    heading(ui, panel, width, "Preferences · External Project Adapters");
+    heading(ui, panel, width, "Preferences");
+    ui.label(panel, "ExternalUserScope", "User settings \u{00b7} All projects", [width - 197.0, 6.0, 184.0, ROW], pk::TEXT, 12.0);
+    ui.label(panel, "ExternalBrowserHeading", "Project Browser", [13.0, 42.0, width - 26.0, ROW], pk::HI, 13.0);
+    let enabled = ui.ui().thumbnail_prefetch();
+    ui.label(panel, "ExternalPrefetchLabel", "Prefetch thumbnails beyond the visible rows", [13.0, 70.0, width - 130.0, ROW], pk::TEXT, 13.0);
+    ui.button(panel, PREFETCH, if enabled { "On" } else { "Off" }, [width - 101.0, 68.0, 88.0, 28.0], enabled);
+    ui.label(panel, "ExternalAdaptersHeading", "External Project Adapters", [13.0, 106.0, width - 26.0, ROW], pk::HI, 13.0);
     for (i, (adapter, enabled)) in ui.ui().registry.list().into_iter().enumerate() {
-        let y = 48.0 + i as f32 * 36.0;
+        let y = 132.0 + i as f32 * 36.0;
         ui.label(panel, &format!("ExternalAdapterName_{i}"), format!("{}   {}   Read-only preview", adapter.name, adapter.versions.join(", ")),
             [13.0, y + 2.0, width - 130.0, ROW], pk::TEXT, 13.0);
         ui.button(panel, &format!("ExternalAdapter_{i}"), if enabled { "On" } else { "Off" }, [width - 101.0, y, 88.0, 28.0], enabled);

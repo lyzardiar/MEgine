@@ -536,7 +536,8 @@ pub(crate) fn visible_image_paths(state: &EditorState) -> HashSet<PathBuf> {
 }
 
 /// Only look one grid row ahead, or four small list rows. Never expand a sheet here.
-pub(super) fn adjacent_assets(state: &EditorState, mut visit: impl FnMut(&DiskAssetEntry)) {
+pub(crate) fn adjacent_assets(state: &EditorState, mut visit: impl FnMut(&DiskAssetEntry)) {
+    if !state.external_projects.thumbnail_prefetch() { return; }
     let cache = state.project_rows.0.borrow();
     let Some(layout) = cache.as_ref() else { return };
     if layout.folder != state.current_dir || layout.revision != state.asset_index_revision

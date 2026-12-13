@@ -52,7 +52,11 @@ impl Default for Registry {
 impl Registry {
     pub fn memory() -> Self { Self::with_settings(None) }
 
-    pub(super) fn with_settings(settings: Option<PathBuf>) -> Self {
+    pub(crate) fn user_settings_dir(&self) -> Option<&Path> {
+        self.settings.as_deref()?.parent()
+    }
+
+    pub(crate) fn with_settings(settings: Option<PathBuf>) -> Self {
         let enabled = settings.as_ref().and_then(|path| fs::read_to_string(path).ok())
             .and_then(|text| ron::from_str(&text).ok()).unwrap_or_default();
         let mut registry = Self { adapters: BTreeMap::new(), settings, enabled, serial: 0, generation: 0, pending: None, immediate: None, loading: None, session: None };

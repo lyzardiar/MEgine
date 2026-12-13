@@ -288,6 +288,8 @@ fn disabled_row<'a>(tree: &'a UiTree, card: &str, label: &str) -> &'a UiNode {
 
 #[path = "top_menu_pointer_probe/file_edit_menus.rs"]
 mod file_edit_menus;
+#[path = "top_menu_pointer_probe/preferences.rs"]
+mod preferences;
 #[path = "top_menu_pointer_probe/window_menu.rs"]
 mod window_menu;
 #[path = "top_menu_pointer_probe/help_toolbar.rs"]
@@ -324,7 +326,7 @@ fn top_probe_file_open_project_folder_and_adapter_paths_cancel_without_leaving()
     editor.row(FLYOUT, OPEN_EXTERNAL);
     assert_eq!(
         named_label(&editor.tree(), "ExternalDialogTitle"),
-        "Preferences · External Project Adapters"
+        "Preferences"
     );
     editor.click("ExternalAdapter_0");
     assert!(editor.state.external_projects.enabled());
@@ -389,7 +391,7 @@ fn top_probe_external_active_file_and_edit_routes_preserve_native_workspace() {
     editor.row(PRIMARY, PREFERENCES);
     assert_eq!(
         named_label(&editor.tree(), "ExternalDialogTitle"),
-        "Preferences · External Project Adapters"
+        "Preferences"
     );
     editor.click("ExternalCancel");
     assert!(editor.state.external_projects.active());

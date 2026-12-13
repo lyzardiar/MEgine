@@ -82,7 +82,17 @@ impl Frame {
 
 struct Drag { id: &'static str, from: [f32; 2], start: [f32; 2] }
 
+#[derive(Clone, Copy)]
+enum RetrySetting {
+    Adapter(&'static str, bool),
+    Prefetch(bool),
+}
+
+const PREFETCH: &str = "ExternalProjectPrefetch";
+const PREFETCH_FILE: &str = "project-thumbnail-prefetch.ron";
+
 pub(crate) struct State {
+    thumbnail_prefetch: bool,
     registry: Registry,
     dialog: Option<Dialog>,
     underlying: Option<Dialog>,
@@ -93,7 +103,7 @@ pub(crate) struct State {
     notice: Option<String>,
     blocked: Option<(PathBuf, Probe)>,
     pending: Option<PathBuf>,
-    retry_setting: Option<(&'static str, bool)>,
+    retry_setting: Option<RetrySetting>,
     effect: Option<Effect>,
     selected: Option<Selection>,
     selected_scene: Option<String>,
@@ -120,12 +130,24 @@ pub(crate) struct State {
 }
 
 impl Default for State {
-    fn default() -> Self { Self::with_registry(Registry::default()) }
+    fn default() -> Self {
+        #[cfg(test)]
+        let registry = Registry::memory();
+        #[cfg(not(test))]
+        let registry = Registry::default();
+        Self::with_registry(registry)
+    }
 }
 
 impl State {
     fn with_registry(registry: Registry) -> Self {
+        // Resolve once per editor session. In-memory replay has no user directory.
+        let thumbnail_prefetch = registry.user_settings_dir()
+            .and_then(|dir| std::fs::read_to_string(dir.join(PREFETCH_FILE)).ok())
+            .and_then(|value| ron::from_str::<bool>(&value).ok())
+            .unwrap_or(true);
         Self {
+            thumbnail_prefetch,
             registry, dialog: None, underlying: None, path: String::new(), select_path: false, ime_preedit: String::new(), error: None,
             notice: None, blocked: None, pending: None, retry_setting: None, effect: None, selected: None,
             selected_scene: None, project_open: BTreeSet::from(["assets".into()]), hierarchy_closed: BTreeSet::new(),
@@ -171,10 +193,29 @@ impl State {
         self.show(Dialog::Settings, "ExternalAdapter_0");
     }
 
+    pub(crate) fn thumbnail_prefetch(&self) -> bool { self.thumbnail_prefetch }
+
+    fn apply_prefetch(&mut self, enabled: bool) {
+        self.retry_setting = None;
+        if let Some(dir) = self.registry.user_settings_dir() {
+            let result = std::fs::create_dir_all(dir).map_err(|error| error.to_string())
+                .and_then(|()| me_project::atomic_ron(&dir.join(PREFETCH_FILE), &enabled, true)
+                    .map_err(|error| error.to_string()));
+            if let Err(error) = result {
+                self.retry_setting = Some(RetrySetting::Prefetch(enabled));
+                self.show(Dialog::Settings, "ExternalSettingsRetry");
+                self.error = Some(format!("Could not save thumbnail preference: {error}"));
+                return;
+            }
+        }
+        self.thumbnail_prefetch = enabled;
+        self.show(Dialog::Settings, PREFETCH);
+    }
+
     fn apply_enabled(&mut self, id: &'static str, enabled: bool) {
         let had_session = self.active();
         if let Err(error) = self.registry.set_enabled(id, enabled) {
-            self.retry_setting = Some((id, enabled));
+            self.retry_setting = Some(RetrySetting::Adapter(id, enabled));
             self.show(Dialog::Settings, "ExternalSettingsRetry");
             self.error = Some(error);
             return;

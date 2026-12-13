@@ -320,7 +320,7 @@ fn top_probe_edit_project_settings_and_preferences_keep_distinct_modal_routes() 
     editor.row(PRIMARY, PREFERENCES);
     assert_eq!(
         named_label(&editor.tree(), "ExternalDialogTitle"),
-        "Preferences · External Project Adapters"
+        "Preferences"
     );
     editor.click("ExternalCancel");
     assert!(!editor.state.external_projects.routed());
