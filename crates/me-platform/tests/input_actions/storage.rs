@@ -128,3 +128,126 @@ fn asset_loader_demotes_duplicate_slots_in_order_and_rejects_invalid_names() {
     fs::write(&path, ron::to_string(&asset).unwrap()).unwrap();
     assert!(InputActionAsset::load(&path).is_err());
 }
+
+#[test]
+fn authoring_rebind_preserves_ron_extensions_comments_and_undo_baseline() {
+    let scratch = Scratch::new();
+    let path = scratch.0.join("InputActions.ron");
+    let source = concat!(
+        "// 保留注释 Key(Space)\r\n",
+        "(vendor: (text: \"trigger: Key(Space)\"), maps: [\r\n",
+        "  (name: \"Gameplay\", extra: 8, actions: [\r\n",
+        "    (name: \"Jump\", tint: [1,2], bindings: (\r\n",
+        "      (trigger: /* before */ Key(/*nested*/ Space) /*after*/, device: \"kbd\", ",
+        "modifiers: (shift: true, fn_key: true)), (trigger: Unbound))),\r\n",
+        "  ]),\r\n])\r\n",
+    );
+    fs::write(&path, source).unwrap();
+    let (original, revision) = InputActionAsset::load_with_revision(&path).unwrap();
+    let mut edited = original.clone();
+    edited.maps[0].actions[0].bindings[0].trigger = InputTrigger::Key(KeyCode::Q);
+    let saved = edited.save_if_revision(&path, revision.as_deref()).unwrap();
+    assert_eq!(saved, source.replace("*/ Space)", "*/ Q)").as_bytes());
+    assert_eq!(fs::read(&path).unwrap(), saved);
+    assert_eq!(InputActionAsset::load(&path).unwrap(), edited);
+    let restored = original.save_if_revision(&path, Some(&saved)).unwrap();
+    assert_eq!(restored, source.as_bytes());
+    assert_eq!(fs::read(&path).unwrap(), restored);
+}
+
+#[test]
+fn authoring_omitted_fields_append_and_reload_keep_opaque_data() {
+    let scratch = Scratch::new();
+    let path = scratch.0.join("InputActions.ron");
+    let source = r#"(maps: [(name: "Game", actions: [
+        (name: "Jump", bindings: ((trigger: Key(A), modifiers: (shift:true, vendor:8)), (trigger: Unbound)))
+    ])])"#;
+    fs::write(&path, source).unwrap();
+    let (mut edited, revision) = InputActionAsset::load_with_revision(&path).unwrap();
+    let map = &mut edited.maps[0];
+    map.default_enabled = false;
+    map.name = "Play".into();
+    let action = &mut map.actions[0];
+    action.name = "Leap".into();
+    action.bindings[0].modifiers = ModifierMask { ctrl: true, ..ModifierMask::NONE };
+    action.bindings[1] = key(KeyCode::B);
+    action.bindings[1].modifiers.alt = true;
+    map.actions.push(InputActionAsset::builtin_default().maps[1].actions[0].clone());
+    let saved = edited.save_if_revision(&path, revision.as_deref()).unwrap();
+    assert!(std::str::from_utf8(&saved).unwrap().contains("vendor:8"));
+    assert_eq!(InputActionAsset::load_with_revision(&path).unwrap(), (edited, Some(saved)));
+}
+
+#[test]
+fn authoring_blocks_lossy_structural_rewrites_without_touching_source() {
+    let scratch = Scratch::new();
+    let path = scratch.0.join("InputActions.ron");
+    for source in [
+        r#"(maps: [(name:"Gameplay", actions:[], future: true)])"#,
+        r#"(maps: [/* explanation */ (name:"Gameplay", actions:[])])"#,
+    ] {
+        fs::write(&path, source).unwrap();
+        let (mut asset, revision) = InputActionAsset::load_with_revision(&path).unwrap();
+        asset.maps.clear();
+        let error = asset.save_if_revision(&path, revision.as_deref()).unwrap_err();
+        assert!(error.to_string().contains("Original unchanged"));
+        assert_eq!(fs::read(&path).unwrap(), source.as_bytes());
+    }
+    fs::write(&path, r#"(maps: [(name:"Gameplay", actions:[])])"#).unwrap();
+    let (mut plain, revision) = InputActionAsset::load_with_revision(&path).unwrap();
+    plain.maps.clear();
+    plain.save_if_revision(&path, revision.as_deref()).unwrap();
+    assert_eq!(InputActionAsset::load(&path).unwrap(), plain);
+}
+
+#[test]
+fn authoring_rejects_busy_stage_and_stale_comment_only_revision() {
+    use me_platform::action_model::ActionStorageError;
+    let scratch = Scratch::new();
+    let path = scratch.0.join(INPUT_ACTIONS_PATH);
+    let stage = path.with_extension("ron.saving");
+    let mut edited = InputActionAsset::builtin_default();
+    let revision = edited.save_if_revision(&path, None).unwrap();
+    fs::write(&stage, b"another writer").unwrap();
+    edited.maps[0].default_enabled = false;
+    assert!(edited.save_if_revision(&path, Some(&revision)).is_err());
+    assert_eq!(fs::read(&path).unwrap(), revision);
+    assert_eq!(fs::read(&stage).unwrap(), b"another writer");
+    fs::remove_file(stage).unwrap();
+    let external = [b"// external\n".as_slice(), &revision].concat();
+    fs::write(&path, &external).unwrap();
+    for stale in [Some(revision.as_slice()), None] {
+        assert!(matches!(edited.save_if_revision(&path, stale), Err(ActionStorageError::AssetChanged { .. })));
+        assert_eq!(fs::read(&path).unwrap(), external);
+    }
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn authoring_rejects_redirected_project_settings() {
+    let scratch = Scratch::new();
+    let dir = scratch.0.join("ProjectSettings");
+    let other = scratch.0.join("elsewhere");
+    fs::create_dir(&other).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&other, &dir).unwrap();
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let output = std::process::Command::new("cmd.exe")
+            .args(["/d", "/c", "mklink", "/J", "ProjectSettings", "elsewhere"])
+            .current_dir(&scratch.0).creation_flags(0x0800_0000).output().unwrap();
+        assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        assert!(dir.is_dir());
+    }
+    let path = scratch.0.join(INPUT_ACTIONS_PATH);
+    let mut asset = InputActionAsset::builtin_default();
+    assert!(InputActionAsset::load_with_revision(&path).is_err());
+    assert!(asset.save_if_revision(&path, None).is_err());
+    assert_eq!(fs::read_dir(&other).unwrap().count(), 0);
+    let original = ron::to_string(&asset).unwrap();
+    fs::write(other.join("InputActions.ron"), &original).unwrap();
+    asset.maps.clear();
+    assert!(asset.save_if_revision(&path, Some(original.as_bytes())).is_err());
+    assert_eq!(fs::read_to_string(other.join("InputActions.ron")).unwrap(), original);
+}

@@ -7,6 +7,9 @@ use std::str;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+mod authoring;
+mod patch;
+
 pub const INPUT_ACTIONS_PATH: &str = "ProjectSettings/InputActions.ron";
 pub const INPUT_OVERRIDES_PATH: &str = "Save/input_overrides.ron";
 
@@ -25,11 +28,16 @@ pub enum ActionStorageError {
 impl InputActionAsset {
     /// Read an asset path. A missing file uses in-memory defaults without creating a directory.
     pub fn load(path: &Path) -> Result<Self, ActionStorageError> {
-        Self::load_with_revision(path).map(|(asset, _)| asset)
+        Self::read_model(path).map(|(asset, _)| asset)
     }
 
     /// Read the model and its exact disk baseline from the same snapshot.
     pub fn load_with_revision(path: &Path) -> Result<(Self, Option<Vec<u8>>), ActionStorageError> {
+        authoring::check_path(path).map_err(|error| io_error(path, error))?;
+        Self::read_model(path)
+    }
+
+    fn read_model(path: &Path) -> Result<(Self, Option<Vec<u8>>), ActionStorageError> {
         let Some(bytes) = read_optional(path).map_err(|source| io_error(path, source))? else {
             return Ok((Self::builtin_default(), None));
         };
@@ -41,28 +49,34 @@ impl InputActionAsset {
 
     /// Authoring-only save. Runtime callers save an `ActionBindings` override file instead.
     pub fn save(&self, path: &Path) -> Result<(), ActionStorageError> {
-        self.write(path, || Ok(true)).map(|_| ())
+        let revision = authoring::read(path).map_err(|error| io_error(path, error))?;
+        self.save_if_revision(path, revision.as_deref()).map(|_| ())
     }
 
     /// Replace a project asset only if its bytes match the loaded baseline.
     /// A missing baseline is valid for creation. Return the bytes written as the new baseline.
     pub fn save_if_revision(&self, path: &Path, revision: Option<&[u8]>) -> Result<Vec<u8>, ActionStorageError> {
-        self.write(path, || Ok(read_optional(path)?.as_deref() == revision))
-    }
-
-    fn write(&self, path: &Path, unchanged: impl Fn() -> io::Result<bool>) -> Result<Vec<u8>, ActionStorageError> {
-        // Serialize the revision checks and replacement across authoring drafts in this process.
         static PROJECT_ACTIONS_IO: Mutex<()> = Mutex::new(());
         let _guard = PROJECT_ACTIONS_IO.lock();
         let changed = || ActionStorageError::AssetChanged { path: path.into() };
-        if !unchanged().map_err(|source| io_error(path, source))? { return Err(changed()); }
+        if authoring::read(path).map_err(|error| io_error(path, error))?.as_deref() != revision {
+            return Err(changed());
+        }
         let mut asset = self.clone();
         if asset.validate().map_err(|err| ActionStorageError::InvalidAsset { path: path.into(), message: err.to_string() })? {
             warn_once(path, "DuplicateActionBinding");
         }
-        let encoded = encode_ron(&asset)?;
-        // Recheck after staging the bytes to narrow the window for competing external writes.
-        if !write_atomic(path, &encoded, unchanged).map_err(|source| io_error(path, source))? {
+        let encoded = match revision {
+            None => encode_ron(&asset)?,
+            Some(before) => str::from_utf8(before).ok().and_then(|text| patch::encode(text, &asset))
+                .ok_or_else(|| ActionStorageError::InvalidAsset {
+                    path: path.into(),
+                    message: "Cannot safely preserve RON comments or extra fields. Original unchanged. Review the file and reload.".into(),
+                })?,
+        };
+        if Some(encoded.as_slice()) != revision
+            && !authoring::publish(path, &encoded, revision).map_err(|error| io_error(path, error))?
+        {
             return Err(changed());
         }
         Ok(encoded)
