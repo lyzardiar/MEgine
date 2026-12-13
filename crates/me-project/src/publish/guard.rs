@@ -65,7 +65,10 @@ fn open_directory(path: &Path, _pin: bool) -> io::Result<File> {
     {
         use std::os::windows::fs::OpenOptionsExt;
         use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ, FILE_SHARE_WRITE};
-        options.access_mode(0).custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
+        // A metadata-only handle (desired access 0) does not participate in the
+        // Windows sharing check. Request listing access when denying deletion.
+        let access = if _pin { windows_sys::Win32::Storage::FileSystem::FILE_LIST_DIRECTORY } else { 0 };
+        options.access_mode(access).custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT);
         if _pin { options.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE); }
     }
     #[cfg(unix)]

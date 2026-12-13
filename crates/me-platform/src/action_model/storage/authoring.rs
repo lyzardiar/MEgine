@@ -37,12 +37,34 @@ pub(super) fn read(path: &Path) -> io::Result<Option<Vec<u8>>> {
 #[cfg(windows)]
 fn pin_directory(path: &Path) -> io::Result<File> {
     use std::os::windows::fs::OpenOptionsExt;
-    // BACKUP_SEMANTICS | OPEN_REPARSE_POINT, sharing read/write but not delete.
-    let file = OpenOptions::new().access_mode(0).custom_flags(0x02000000 | 0x00200000)
+    // FILE_LIST_DIRECTORY participates in Windows sharing checks; a
+    // metadata-only handle does not prevent a rename of ProjectSettings.
+    const FILE_LIST_DIRECTORY: u32 = 1;
+    let file = OpenOptions::new().access_mode(FILE_LIST_DIRECTORY).custom_flags(0x02000000 | 0x00200000)
         .share_mode(1 | 2).open(path)?;
     let meta = file.metadata()?;
     if redirected(&meta) || !meta.is_dir() { return Err(io::Error::other("Invalid project settings directory")); }
     Ok(file)
+}
+
+#[cfg(all(windows, test))]
+#[test]
+fn authoring_directory_is_pinned_until_publication_finishes() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/input-actions");
+    fs::create_dir_all(&root).unwrap();
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+    let project = root.join(format!("pin-{}-{nonce}", std::process::id()));
+    fs::create_dir(&project).unwrap();
+    let path = project.join("ProjectSettings");
+    let moved = project.join("Moved");
+    fs::create_dir(&path).unwrap();
+    let pin = pin_directory(&path).unwrap();
+    assert!(fs::rename(&path, &moved).is_err());
+    assert!(path.is_dir() && !moved.exists());
+    drop(pin);
+    fs::rename(&path, &moved).unwrap();
+    fs::remove_dir(moved).unwrap();
+    fs::remove_dir(project).unwrap();
 }
 
 pub(super) fn publish(path: &Path, contents: &[u8], revision: Option<&[u8]>) -> io::Result<bool> {
