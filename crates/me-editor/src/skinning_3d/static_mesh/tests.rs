@@ -138,6 +138,46 @@ fn mesh_page_commands_stay_with_the_picker_owner_and_recheck_editability() {
 }
 
 #[test]
+fn mesh_picker_keyboard_pages_keep_focus_on_the_current_menu_and_never_apply_a_missing_row() {
+    use crate::menu_engine::{menu_popover, navigation::key};
+    use winit::keyboard::KeyCode::*;
+    let project = Project::new();
+    let (mut app, mut state, owner) = project.editor(&[]);
+    let publish = |state: &EditorState, app: &App, height: f32| {
+        let mut tree = me_ui::UiTree::new();
+        let root = crate::kit::fixed(&mut tree, "Root", 380.0, height);
+        tree.set_root(root);
+        menu_popover(&mut tree, state, root, [0.0, 0.0, 110.0, 20.0], [380.0, height], entries(state, app, height), None);
+    };
+    let press = |state: &mut EditorState, app: &mut App, code| assert!(key(state, app, code, true, false, None));
+    state.open_menu = OpenMenu::MeshPick;
+    state.skin_ui.mesh_menu_owner = Some((OpenMenu::MeshPick, owner));
+    publish(&state, &app, 185.0);
+    press(&mut state, &mut app, End);
+    assert_eq!(state.menu_navigation.focus.as_deref(), Some("MeshPage_3"));
+    press(&mut state, &mut app, Enter);
+    assert_eq!(state.open_menu, OpenMenu::MeshPick);
+    assert_eq!(state.skin_ui.mesh_page, 3);
+    assert!(state.menu_navigation.focus.is_none());
+    publish(&state, &app, 185.0);
+    press(&mut state, &mut app, End);
+    assert_eq!(state.menu_navigation.focus.as_deref(), Some("MatMesh_5"));
+    press(&mut state, &mut app, NumpadEnter);
+    assert_eq!(state.open_menu, OpenMenu::None);
+    assert_eq!(app.world.get::<MeshRenderer>(owner).unwrap().mesh_id, 5);
+
+    state.open_menu = OpenMenu::MeshPick;
+    state.skin_ui.mesh_page = 0;
+    state.skin_ui.mesh_menu_owner = Some((OpenMenu::MeshPick, owner));
+    publish(&state, &app, 185.0);
+    press(&mut state, &mut app, End);
+    publish(&state, &app, 640.0); // Next page has disappeared. Do not apply Cube in its place.
+    press(&mut state, &mut app, Enter);
+    assert_eq!(state.open_menu, OpenMenu::None);
+    assert_eq!(app.world.get::<MeshRenderer>(owner).unwrap().mesh_id, 5);
+}
+
+#[test]
 fn mesh_picker_rechecks_warm_files_preserving_guid_override_and_history() {
     let project = Project::new();
     let (first, first_meta) = project.add("Original");

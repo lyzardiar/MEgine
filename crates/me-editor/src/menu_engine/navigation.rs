@@ -26,7 +26,7 @@ impl Navigation {
         self.component_owner.set(target);
         // Flat component menus have no separate keyboard handler. Use the same
         // snapshot as cascades without taking keys from independent text pickers.
-        let navigable = matches!(menu, OpenMenu::GameCanvasWarnings | OpenMenu::Help | OpenMenu::Layout | OpenMenu::Skin3dPicker | OpenMenu::BodyKindPick | OpenMenu::ColliderShapePick)
+        let navigable = matches!(menu, OpenMenu::GameCanvasWarnings | OpenMenu::Help | OpenMenu::Layout | OpenMenu::MeshPick | OpenMenu::Skin3dPicker | OpenMenu::BodyKindPick | OpenMenu::ColliderShapePick)
             || entries.iter().any(|entry| match entry {
                 MenuEntry::Submenu { .. } => true,
                 MenuEntry::Item { id, .. } => crate::inspector_actions::folds::is_command(id)
@@ -133,7 +133,8 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, pressed
     // Losing a neighbor can disable the focused move command between frames.
     // Never fall through to the first enabled row (usually Reset Component).
     if current.is_none() && matches!(code, Enter | NumpadEnter)
-        && focus.is_some_and(crate::inspector_actions::components::order::is_command)
+        && (focus.is_some_and(crate::inspector_actions::components::order::is_command)
+            || menu == OpenMenu::MeshPick && focus.is_some())
     {
         state.close_menus();
         return true;
@@ -175,6 +176,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, pressed
                 if menu == OpenMenu::SceneContext { state.focus_panel = FocusPanel::Scene; }
                 let canvas_before = (menu == OpenMenu::CanvasPicker)
                     .then(|| (state.canvas_picker.clone(), state.canvas_picker_page));
+                let mesh_page = state.skin_ui.mesh_page;
                 let skin_before = (menu == OpenMenu::Skin3dPicker)
                     .then(|| state.skin_ui.picker.clone()).flatten();
                 crate::control_actions::handle_unity_command(name, state, app, renderer);
@@ -184,7 +186,8 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, pressed
                     });
                     let changed_skin = menu == OpenMenu::Skin3dPicker
                         && state.skin_ui.picker.is_some() && state.skin_ui.picker != skin_before;
-                    if changed_canvas || changed_skin {
+                    let changed_mesh = menu == OpenMenu::MeshPick && mesh_page != state.skin_ui.mesh_page;
+                    if changed_canvas || changed_skin || changed_mesh {
                         state.submenu_id = None;
                         state.menu_navigation.reset();
                     } else {
