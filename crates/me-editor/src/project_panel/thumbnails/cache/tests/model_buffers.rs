@@ -122,14 +122,31 @@ fn project_gltf_external_buffer_rejects_linked_files_and_directories() {
     fs::create_dir(&real).unwrap();
     let buffer = real.join("mesh.bin");
     fs::write(&buffer, triangle(1.0)).unwrap();
-    if let Err(error) = symlink_dir(&real, models.join("linked")) {
-        if cfg!(windows) && error.raw_os_error() == Some(1314) { return; }
-        panic!("{error}");
+    let mut uris = vec!["linked/mesh.bin"];
+    match symlink_dir(&real, models.join("linked")) {
+        Ok(()) => {
+            symlink_file(&buffer, models.join("linked.bin")).unwrap();
+            uris.push("linked.bin");
+        }
+        #[cfg(windows)]
+        Err(error) if error.raw_os_error() == Some(1314) => {
+            // The standard Windows account can exercise the same directory
+            // reparse-point guard without enabling privileged symlinks.
+            use std::os::windows::process::CommandExt;
+            let output = std::process::Command::new("cmd.exe")
+                .args(["/d", "/c", "mklink", "/J", "linked", "real"])
+                .current_dir(me_project::cache_paths::to_display_path(&models))
+                .creation_flags(0x0800_0000)
+                .output().unwrap();
+            assert!(output.status.success(), "create fixture junction: {}", String::from_utf8_lossy(&output.stderr));
+            eprintln!("Created directory junction. File symlink unavailable (Windows 1314).");
+        }
+        Err(error) => panic!("{error}"),
     }
-    symlink_file(&buffer, models.join("linked.bin")).unwrap();
+    assert_eq!(fs::read(models.join("linked/mesh.bin")).unwrap(), triangle(1.0));
 
     let path = models.join("Model.gltf");
-    for uri in ["linked/mesh.bin", "linked.bin"] {
+    for uri in uris {
         write_model(&path, &model(uri));
         assert!(document_previews::decode(root, &path, 64, || false).0.is_none(), "{uri}");
     }
