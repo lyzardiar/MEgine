@@ -1,7 +1,8 @@
 use super::*;
 use crate::menu_engine::MenuEntry;
 
-const WIDTH: f32 = 460.0;
+// Narrow Inspectors expose the popover. Wide layouts use inline checkboxes.
+const WIDTH: f32 = 200.0;
 const HEIGHT: f32 = 1000.0;
 const LAYERS: [(&str, &str); 5] = [
     ("Background", "-100"),
@@ -87,6 +88,17 @@ fn lighting_2d_layer_picker_rows_toggle_only_one_component_and_restore_checks() 
         ),
     ] {
         for index in 0..LAYERS.len() {
+            let before = form(&mut app, &state);
+            let body = find_rect(&before, "InspectorBody").unwrap();
+            let content = find_rect(&before, "InspectorContent").unwrap();
+            let target = find_rect(&before, picker).expect(picker);
+            crate::panels::set_scroll_max(&mut state, 3, content.height - body.height + 16.0);
+            let dy = target.y + target.height * 0.5 - (body.y + body.height * 0.5);
+            crate::controls_ctx::route_wheel_scroll(
+                [body.x + body.width * 0.5, body.y + body.height * 0.5],
+                winit::event::MouseScrollDelta::LineDelta(0.0, -dy / 66.0),
+                Some(&before), &mut state, &mut app,
+            );
             let inspector = form(&mut app, &state);
             click_row(&mut input, &inspector, &mut app, &mut state, picker);
             let popup = form(&mut app, &state);

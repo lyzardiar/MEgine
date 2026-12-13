@@ -64,7 +64,14 @@ impl Editor {
     }
 
     fn click(&mut self, id: &str, menu_height: f32) {
-        let tree = self.form(menu_height);
+        let tree = if self.state.open_menu == OpenMenu::None
+            && matches!(id, "CompMenu_SkinnedMesh3D" | "Slot_Skin3dModel")
+        {
+            // The material preview drawer intentionally clips the scroll body.
+            reveal(&mut self.app, &mut self.state, id, WIDTH, HEIGHT)
+        } else {
+            self.form(menu_height)
+        };
         click(
             &tree,
             &mut self.input,
