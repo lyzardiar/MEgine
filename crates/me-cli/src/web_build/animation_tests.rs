@@ -463,3 +463,118 @@ fn web_animation_directional_cook_reads_center_directions_and_fallback_from_isol
     fs::remove_file(fixture.project.join(ZERO_TEXTURE)).unwrap();
     rejects("missing-zero-texture", "directions[1].clip");
 }
+
+
+#[test]
+fn tga_sprite_and_linear_normal_package_across_windows_web_and_android() {
+    use crate::android_payload::AndroidPayload;
+    use me_asset::{CookCache, CookedTextureFormat, SpriteAssetIndex, SpriteAtlas, SpriteAtlasCatalog, SpriteAtlasEntry, SpriteKey, decode_cooked_texture_bytes};
+
+    const ALBEDO: &str = "assets/frames/Direct.TGA";
+    const NORMAL: &str = "assets/frames/Direct_normal.tga";
+    const ATLAS: &str = "assets/frames/Direct.spriteatlas.ron";
+
+    let fixture = Fixture::new();
+    let project = fixture.project.canonicalize().unwrap();
+    let albedo_source = project.join(ALBEDO);
+    let old_source = project.join(DIRECT_SPRITE);
+    let direct = project.join(DIRECT);
+    fs::write(&direct, fs::read_to_string(&direct).unwrap().replace(DIRECT_SPRITE, ALBEDO)).unwrap();
+    fs::rename(AssetMeta::sidecar_path(&old_source), AssetMeta::sidecar_path(&albedo_source)).unwrap();
+    fs::remove_file(old_source).unwrap();
+
+    let albedo = image::RgbaImage::from_fn(4, 4, |x, y| image::Rgba([40 + x as u8, 110 + y as u8, 220, (x * 20 + y) as u8]));
+    let normal = image::RgbaImage::from_fn(4, 4, |x, y| image::Rgba([128 + x as u8, 140 + y as u8, 248, 211]));
+    for (relative, pixels) in [(ALBEDO, &albedo), (NORMAL, &normal)] {
+        pixels.save_with_format(project.join(relative), image::ImageFormat::Tga).unwrap();
+        assert!(image::guess_format(&fs::read(project.join(relative)).unwrap()).is_err());
+    }
+
+    let normal_path = project.join(NORMAL);
+    let mut normal_meta = AssetMeta::for_path(NORMAL, ImporterKind::Sprite);
+    normal_meta.sprite.srgb = false;
+    normal_meta.write(&normal_path).unwrap();
+    let mut albedo_meta = AssetMeta::read(&albedo_source, ALBEDO, ImporterKind::Sprite).unwrap();
+    albedo_meta.sprite.normal_map_guid = Some(normal_meta.guid);
+    albedo_meta.sprite.normal_map_path = NORMAL.into();
+    albedo_meta.write(&albedo_source).unwrap();
+    SpriteAtlas {
+        entries: [(ALBEDO, albedo_meta.guid), (NORMAL, normal_meta.guid)]
+            .map(|(path, guid)| SpriteAtlasEntry::Sprite { guid, path: path.into(), slice_id: 0 }).to_vec(),
+        ..Default::default()
+    }.write(&project.join(ATLAS)).unwrap();
+    fixture.sidecar(ATLAS, ImporterKind::SpriteAtlas);
+
+    let windows = fixture.stage.path().join("tga-windows");
+    let web = fixture.stage.path().join("tga-web");
+    let android = fixture.stage.path().join("tga-android");
+    let mixer = || crate::audio_mixer_pack::AudioMixerPack::preflight(&project).unwrap();
+    let android_preflight = || AndroidPayload::preflight(&project, Some(Path::new(STARTUP)), Some("com.mengine.tga"));
+    crate::build_cmd::build_project(&project, &windows, mixer()).unwrap();
+    run_with_bindings(&args(&fixture, &web), |_| Ok(staged_bindings)).unwrap();
+    fs::create_dir_all(&android).unwrap();
+    android_preflight().unwrap().stage(&project, &android, crate::web_cook::raw_cache_root(&project, "AndroidCache").unwrap()).unwrap();
+
+    let web_manifest: IndexedFiles = serde_json::from_slice(&fs::read(web.join("mengine-web-manifest.json")).unwrap()).unwrap();
+    #[derive(Deserialize)]
+    struct AndroidManifest { texture_payload: BTreeMap<String, String> }
+    let android_manifest: AndroidManifest = ron::from_str(&fs::read_to_string(android.join("build-manifest.ron")).unwrap()).unwrap();
+
+    for (output, payload) in [(&windows, None), (&web, Some(&web_manifest.sprite_payload)), (&android, Some(&android_manifest.texture_payload))] {
+        let sprites = SpriteAssetIndex::scan(output).unwrap();
+        let catalog = SpriteAtlasCatalog::open(output, &sprites).unwrap();
+        let pair = sprites.resolve_normal_pair(SpriteKey { guid: albedo_meta.guid, slice_id: 0 }).unwrap().unwrap();
+        assert_eq!(pair.key.guid, normal_meta.guid);
+        let mut native_cache = None;
+        for (relative, meta, original, format) in [
+            (ALBEDO, &albedo_meta, &albedo, CookedTextureFormat::Rgba8Srgb),
+            (NORMAL, &normal_meta, &normal, CookedTextureFormat::Rgba8Unorm),
+        ] {
+            let source = output.join(relative);
+            assert_eq!(fs::read(&source).unwrap(), fs::read(project.join(relative)).unwrap());
+            assert_eq!(fs::read(AssetMeta::sidecar_path(&source)).unwrap(), fs::read(AssetMeta::sidecar_path(&project.join(relative))).unwrap());
+
+            let (manifest, entry) = catalog.lookup(SpriteKey { guid: meta.guid, slice_id: 0 }).unwrap();
+            let page = catalog.load_page(manifest, entry.page_index).unwrap();
+            assert_eq!(page.format, format);
+            let [x, y, w, h] = entry.content_rect_px;
+            assert_eq!([w, h], [4, 4]);
+            for row in 0..h {
+                let offset = ((y + row) * page.width * 4 + x * 4) as usize;
+                assert_eq!(&page.data[offset..offset + 16], &original.as_raw()[(row as usize) * 16..(row as usize + 1) * 16]);
+            }
+
+            let cooked = if let Some(payload) = payload {
+                let bytes = fs::read(output.join(&payload[relative])).unwrap();
+                assert!(bytes.starts_with(b"MECOOK2R"));
+                decode_cooked_texture_bytes(&bytes).unwrap()
+            } else {
+                me_render::sprite_assets::cook_source(output, &mut native_cache, &source, &meta.sprite).unwrap()
+            };
+            assert_eq!(cooked.format, format);
+            assert_eq!((cooked.width, cooked.height), (4, 4));
+            assert_eq!(&cooked.data, original.as_raw());
+        }
+    }
+
+    // A warm content-addressed texture cannot make the same bytes valid under another extension.
+    let cache = CookCache::new(crate::web_cook::web_cache_root(&project).unwrap(), 4 * 1024 * 1024 * 1024).unwrap();
+    let encoded = fs::read(&albedo_source).unwrap();
+    let wrong_extension = fixture.stage.path().join("tga-as-png.png");
+    fs::write(&wrong_extension, &encoded).unwrap();
+    assert!(crate::web_cook::stage_sprite(&cache, &web, &wrong_extension, true).is_err());
+
+    // Retain a valid header and remove the image data after the caches are warm.
+    fs::write(&albedo_source, &encoded[..18]).unwrap();
+    let desktop_error = String::from(crate::build_cmd::build_project(&project, &windows, mixer()).unwrap_err());
+    let web_error = run_with_bindings::<fn(&Path) -> Result<(), WebBuildError>>(
+        &args(&fixture, &web), |_| panic!("compiler ran for a truncated TGA Sprite"),
+    ).unwrap_err();
+    let android_error = android_preflight().err().expect("truncated TGA Sprite must fail Android preflight");
+    for error in [desktop_error, web_error.to_string(), android_error.to_string()] {
+        assert!(error.contains(ALBEDO), "{error}");
+    }
+    for output in [&windows, &web, &android] {
+        assert_eq!(fs::read(output.join(ALBEDO)).unwrap(), encoded);
+    }
+}

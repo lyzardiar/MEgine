@@ -72,7 +72,9 @@ fn encode_page(atlas: &PreparedAtlas, dir: &Path, manifest: &mut SpriteAtlasMani
         let guid = placement.key.guid;
         if let std::collections::btree_map::Entry::Vacant(entry) = decoded.entry(guid) {
             let source = &atlas.sources[&guid];
-            let image = crate::cooker::decode_sprite_rgba8(&source.bytes)?;
+            let image = crate::decode_source_image(&source.path, &source.bytes)
+                .map_err(|error| invalid(format!("Decode Sprite {}: {error}", source.path.display())))?
+                .into_rgba8();
             if [image.width(), image.height()] != source.size { return Err(invalid(format!("Sprite {guid} decoded with unexpected dimensions"))); }
             entry.insert(image);
         }

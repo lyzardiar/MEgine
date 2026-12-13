@@ -222,7 +222,7 @@ impl RuleSpriteValidation {
         let sprite = output.resolve(sprites).map_err(|error| error.to_string())?;
         self.decoded.entry(sprite.key.guid).or_insert_with(|| {
             let image = std::fs::read(&sprite.source.path).map_err(|error| format!("Sprite {}: {error}", sprite.source.relative))?;
-            image::load_from_memory(&image).map(|_| ()).map_err(|error| format!("Sprite {}: {error}", sprite.source.relative))
+            me_asset::decode_source_image(&sprite.source.path, &image).map(|_| ()).map_err(|error| format!("Sprite {}: {error}", sprite.source.relative))
         }).as_ref().map_err(Clone::clone)?;
         Ok(sprite)
     }

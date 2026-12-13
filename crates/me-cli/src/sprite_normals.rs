@@ -34,7 +34,11 @@ impl SpriteNormals {
                 Ok(None) | Err(SpriteNormalIssue::Missing { reason: SpriteNormalMissingReason::Albedo(_), .. }) => {}
                 Err(mut issue) => {
                     if let SpriteNormalIssue::ColorSpaceMismatch { normal_guid, normal_path } = &issue
-                        && let Ok(source) = sprites.resolve(Some(*normal_guid), "") && let Err(error) = image::open(&source.path) {
+                        && let Ok(source) = sprites.resolve(Some(*normal_guid), "")
+                        && let Err(error) = std::fs::read(&source.path)
+                            .map_err(me_asset::AssetError::from)
+                            .and_then(|bytes| me_asset::decode_source_image(&source.path, &bytes).map_err(Into::into))
+                    {
                         issue = SpriteNormalIssue::Missing { normal_guid: Some(*normal_guid), normal_path: normal_path.clone(), reason: SpriteNormalMissingReason::Decode(error.to_string()) };
                     }
                     let path = issue.normal_path();

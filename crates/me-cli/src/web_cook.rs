@@ -20,8 +20,13 @@ pub(crate) fn stage_sprite(cache: &me_asset::CookCache, output: &Path, source: &
     let tag: &[u8] = if srgb { b"web_sprite_rgba8_srgb_v1" } else { b"web_sprite_rgba8_unorm_v1" };
     let key = me_asset::CookKey::compute(&bytes, &[], tag);
     let path = cache.path_for(key);
-    if !cache.contains(key) {
-        let image = image::load_from_memory(&bytes).map_err(|error| error.to_string())?.into_rgba8();
+    if cache.contains(key) {
+        // Magic-less TGA input must still be legal under the current path.
+        if image::guess_format(&bytes).is_err() {
+            me_asset::source_image_dimensions(source, &bytes).map_err(|error| error.to_string())?;
+        }
+    } else {
+        let image = me_asset::decode_source_image(source, &bytes).map_err(|error| error.to_string())?.into_rgba8();
         me_asset::cook_texture_rgba8(cache, key, image.width(), image.height(), &image, srgb, false).map_err(|error| error.to_string())?;
     }
     let data = fs::read(&path).map_err(|error| error.to_string())?;

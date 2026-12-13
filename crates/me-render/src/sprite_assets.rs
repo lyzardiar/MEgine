@@ -570,7 +570,7 @@ fn cook_source_with_key(project: &Path, cache: &mut Option<CookCache>, path: &Pa
         *cache = Some(CookCache::new(project.join("Library/Cache/sprites"), 1 << 30).map_err(|err| format!("open Sprite cache: {err}"))?);
     }
     let bytes = std::fs::read(path).map_err(|err| format!("read Sprite {}: {err}", path.display()))?;
-    me_asset::cooker::cook_sprite_with_key(cache.as_ref().expect("Sprite cache initialized"), &bytes, settings).map_err(|err| format!("import Sprite {}: {err}", path.display()))
+    me_asset::cooker::cook_sprite_with_key_at(path, cache.as_ref().expect("Sprite cache initialized"), &bytes, settings).map_err(|err| format!("import Sprite {}: {err}", path.display()))
 }
 
 impl SceneRenderer {

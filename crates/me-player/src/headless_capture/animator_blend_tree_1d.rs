@@ -57,7 +57,7 @@ pub(super) fn run_cooked(app: &mut App, project: &Path, scene: &Path, script_ent
                 let bytes = vfs.read_bytes(&source.relative).map_err(|error| context(error.to_string()))?;
                 let meta: me_asset::AssetMeta = ron::de::from_bytes(&vfs.read_bytes(&sidecar).map_err(|error| context(error.to_string()))?)
                     .map_err(|error| context(error.to_string()))?;
-                let image = image::load_from_memory(&bytes).map_err(|error| context(error.to_string()))?;
+                let image = me_asset::decode_source_image(&source.path, &bytes).map_err(|error| context(error.to_string()))?;
                 entry.insert((meta.sprite, [image.width(), image.height()]))
             }
         };

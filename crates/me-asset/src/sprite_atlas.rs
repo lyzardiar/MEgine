@@ -382,6 +382,7 @@ struct PreparedAtlas {
 
 #[derive(Debug)]
 struct SourceContent {
+    path: PathBuf,
     bytes: Vec<u8>,
     hash: blake3::Hash,
     size: [u32; 2],
@@ -466,10 +467,10 @@ fn prepare(project: &Path, index: &SpriteAssetIndex, guid: AssetGuid, atlas: &Sp
         if let std::collections::btree_map::Entry::Vacant(entry) = sources.entry(key.guid) {
             let source = index.resolve(Some(key.guid), "")?;
             let bytes = std::fs::read(&source.path).map_err(|err| invalid(format!("Read source {}: {err}", source.relative)))?;
-            let (w, h) = (|| -> image::ImageResult<_> { image::ImageReader::new(std::io::Cursor::new(&bytes)).with_guessed_format()?.into_dimensions() })()
+            let (w, h) = crate::source_image_dimensions(&source.path, &bytes)
                 .map_err(|err| invalid(format!("Read source dimensions {}: {err}", source.relative)))?;
             source.meta.sprite.validate_slices([w, h]).map_err(|error| invalid(format!("{}: {error}", source.relative)))?;
-            entry.insert(SourceContent { hash: blake3::hash(&bytes), bytes, size: [w, h], srgb: source.meta.sprite.srgb });
+            entry.insert(SourceContent { path: source.path.clone(), hash: blake3::hash(&bytes), bytes, size: [w, h], srgb: source.meta.sprite.srgb });
         }
     }
     let derived = normal_slices::derive(index, &sources)?;

@@ -143,3 +143,55 @@ fn stable_identity_moves_and_failed_cooks_keep_last_publication() {
     assert!(bake_sprite_atlases(&fixture.0, true).unwrap_err().to_string().contains("outside source"));
     assert_eq!(std::fs::read(index_path).unwrap(), new_index);
 }
+
+
+#[test]
+fn tga_atlas_preserves_rgba_and_derived_normal_slices_after_failed_rebake() {
+    let fixture = Fixture::new();
+    let albedo_path = "assets/Sprites/Albedo.TGA";
+    let normal_path = "assets/Sprites/Normal.tga";
+    let albedo_pixels = small_sprite();
+    let normal_pixels = image::RgbaImage::from_fn(20, 15, |x, y| image::Rgba([128 + x as u8, 128 + y as u8, 239, 173]));
+    let normal = fixture.sprite(normal_path, 8, &normal_pixels, SpriteImportSettings { srgb: false, ..Default::default() });
+    let mut settings = SpriteImportSettings {
+        mode: SpriteMode::Multiple,
+        normal_map_guid: Some(normal.guid),
+        normal_map_path: normal_path.into(),
+        ..Default::default()
+    };
+    let slice_id = settings.add_slice("Crop".into(), [3, 4, 5, 6]).unwrap();
+    let albedo = SpriteKey { slice_id, ..fixture.sprite(albedo_path, 9, &albedo_pixels, settings) };
+    let authored = SpriteAtlas { entries: vec![SpriteAtlasEntry::Folder { path: "assets/Sprites".into() }], ..Default::default() };
+    fixture.atlas("assets/Tga.spriteatlas.ron", &authored);
+
+    let path = fixture.0.join(albedo_path);
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(image::guess_format(&bytes).is_err());
+    let manifests = bake_sprite_atlases(&fixture.0, false).unwrap();
+    assert_eq!(bake_sprite_atlases(&fixture.0, false).unwrap(), manifests);
+    let catalog = fixture.catalog();
+    let sprites = SpriteAssetIndex::scan(&fixture.0).unwrap();
+    let pair = sprites.resolve_normal_pair(albedo).unwrap().unwrap();
+    assert_eq!(pair.atlas_key(), Some(SpriteKey { slice_id, ..normal }));
+    for (key, expected, format) in [
+        (albedo, &albedo_pixels, CookedTextureFormat::Rgba8Srgb),
+        (pair.atlas_key().unwrap(), &normal_pixels, CookedTextureFormat::Rgba8Unorm),
+    ] {
+        let (manifest, entry) = catalog.lookup(key).unwrap();
+        let [x, y, w, h] = entry.content_rect_px;
+        assert_eq!([w, h], [5, 6]);
+        let page = catalog.load_page(manifest, entry.page_index).unwrap();
+        assert_eq!(page.format, format);
+        assert_eq!(page_pixel(&page, x - 1, y - 1), expected.get_pixel(3, 4).0);
+        assert_eq!(page_pixel(&page, x + w - 1, y + h - 1), expected.get_pixel(7, 9).0);
+    }
+
+    let index = SpriteAtlasCatalog::index_path(&fixture.0);
+    let published = std::fs::read(&index).unwrap();
+    std::fs::write(&path, &bytes[..18]).unwrap();
+    let error = bake_sprite_atlases(&fixture.0, false).unwrap_err().to_string();
+    assert!(error.contains(albedo_path), "{error}");
+    assert_eq!(std::fs::read(index).unwrap(), published);
+    let (manifest, entry) = catalog.lookup(albedo).unwrap();
+    assert!(catalog.load_page(manifest, entry.page_index).is_ok());
+}

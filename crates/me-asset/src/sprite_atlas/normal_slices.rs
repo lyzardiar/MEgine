@@ -1,5 +1,4 @@
 use super::{SourceContent, SpriteAtlasNormalSummary, invalid};
-use crate::cooker::decode_sprite_rgba8;
 use crate::{AssetError, SpriteAssetIndex, SpriteKey, SpriteMode, SpriteRegion};
 use me_base::AssetGuid;
 use std::collections::{BTreeMap, BTreeSet};
@@ -28,7 +27,10 @@ pub(super) fn derive(index: &SpriteAssetIndex, sources: &BTreeMap<AssetGuid, Sou
         let Ok(size) = sources.get(&albedo.meta.guid).map_or_else(|| albedo.dimensions(), |source| Ok(source.size)) else { continue };
         let Ok(region) = settings.region(size, 0) else { continue };
         let pair = SpriteAssetIndex::validate_normal_pair(normal, 0, size, region, || {
-            let decoded = decoded_sizes.entry(normal_guid).or_insert_with(|| decode_sprite_rgba8(&content.bytes).map(|img| [img.width(), img.height()]));
+            let decoded = decoded_sizes.entry(normal_guid).or_insert_with(|| {
+                let image = crate::decode_source_image(&content.path, &content.bytes)?.into_rgba8();
+                Ok::<_, image::ImageError>([image.width(), image.height()])
+            });
             decoded.as_ref().copied().map_err(|err| AssetError::InvalidSprite(err.to_string()))
         });
         if pair.is_err() || settings.validate_slices(size).is_err() { continue; }

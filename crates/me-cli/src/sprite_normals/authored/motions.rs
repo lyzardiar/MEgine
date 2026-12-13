@@ -59,6 +59,6 @@ impl AuthoredSprites {
 }
 
 pub(super) fn validate_pixels(path: &Path) -> Result<(), String> {
-    image::ImageReader::open(path).and_then(|reader| reader.with_guessed_format()).map_err(|error| error.to_string())?
-        .decode().map(|_| ()).map_err(|error| error.to_string())
+    let bytes = std::fs::read(path).map_err(|error| error.to_string())?;
+    me_asset::decode_source_image(path, &bytes).map(|_| ()).map_err(|error| error.to_string())
 }

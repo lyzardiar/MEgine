@@ -9,7 +9,7 @@ use crate::sprite_normals::{AuthoredSprites, Collection, SpriteNormals};
 use crate::font_pack::FontPack;
 use crate::localization_pack::LocalizationPack;
 use me_asset::{
-    AssetMeta, CookCache, CookKey, ImporterKind, RuleTileSpriteDependency, SpriteAssetIndex, SpriteAtlasCatalog, TileAnimationFrameWarning, TileAssetIndex, TileSpriteDependency, cook_gltf_mesh, cook_sprite,
+    AssetMeta, CookCache, CookKey, ImporterKind, RuleTileSpriteDependency, SpriteAssetIndex, SpriteAtlasCatalog, TileAnimationFrameWarning, TileAssetIndex, TileSpriteDependency, cook_gltf_mesh,
     cook_texture_bc5_normal, cook_texture_bc7, import_sprite_readonly, load_cooked_mesh, load_cooked_texture,
 };
 use me_asset::sprite_atlas::bake_sprite_atlases_for_cook_with_tile_fallbacks;
@@ -222,11 +222,10 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
                                     let Some(bad_slices) = bad_slice_sources.get(relative.as_str()) else { return Err(error); };
                                     let mut meta = AssetMeta::read(&path, &relative, ImporterKind::Sprite)?;
                                     let bytes = std::fs::read(&path)?;
-                                    let texture = cook_sprite(&cache, &bytes, &meta.sprite)?;
+                                    let (key, texture) = me_asset::cooker::cook_sprite_with_key_at(&path, &cache, &bytes, &meta.sprite)?;
                                     meta.sprite.slices.retain(|slice| !bad_slices.contains(&slice.id));
                                     meta.sprite.validate([texture.width, texture.height])?;
-                                    let tag: &[u8] = if meta.sprite.srgb { b"sprite_rgba8_srgb" } else { b"sprite_rgba8_unorm" };
-                                    CookKey::compute(&bytes, &[], tag)
+                                    key
                                 }
                                 Err(error) => return Err(error),
                             };
@@ -245,22 +244,22 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
                         src_bytes.fetch_add(raw.len() as u64, Ordering::Relaxed);
                         let tag: &[u8] = if is_normal { b"bc5_mips" } else { b"bc7_srgb_mips" };
                         let key = CookKey::compute(&raw, &[], tag);
-                        let res = if cache.contains(key) {
-                            load_cooked_texture(&cache.path_for(key))
-                        } else {
-                            match image::load_from_memory(&raw) {
-                                Ok(img) => {
-                                    let rgba = img.to_rgba8();
-                                    let (w, h) = rgba.dimensions();
-                                    if is_normal {
-                                        cook_texture_bc5_normal(&cache, key, w, h, &rgba, true)
-                                    } else {
-                                        cook_texture_bc7(&cache, key, w, h, &rgba, true, true)
-                                    }
+                        let res = (|| {
+                            if cache.contains(key) {
+                                // Magic-less TGA input must still be legal under the current path.
+                                if image::guess_format(&raw).is_err() {
+                                    me_asset::source_image_dimensions(&path, &raw)?;
                                 }
-                                Err(e) => Err(me_asset::AssetError::Image(e)),
+                                return load_cooked_texture(&cache.path_for(key));
                             }
-                        };
+                            let rgba = me_asset::decode_source_image(&path, &raw)?.into_rgba8();
+                            let (w, h) = rgba.dimensions();
+                            if is_normal {
+                                cook_texture_bc5_normal(&cache, key, w, h, &rgba, true)
+                            } else {
+                                cook_texture_bc7(&cache, key, w, h, &rgba, true, true)
+                            }
+                        })();
                         match res {
                             Ok(_) => {
                                 tex_count.fetch_add(1, Ordering::Relaxed);
