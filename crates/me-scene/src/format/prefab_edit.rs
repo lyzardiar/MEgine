@@ -172,6 +172,7 @@ pub(crate) fn apply_record_patch(
     }
     component!(ui_image);
     component!(ui_raw_image);
+    component!(canvas_renderer);
     component!(camera_target_texture);
     component!(ui_text);
     component!(ui_text_overflow);

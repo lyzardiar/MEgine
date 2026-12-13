@@ -283,6 +283,7 @@ const CANVAS: &[Component] = &[
     component!(rect_transform: anchor_min, anchor_max, pivot, anchored_position, size_delta, rotation_degrees;),
     component!(ui_canvas: render_mode, sorting_order, pixel_perfect, scale_mode, reference_resolution, match_width_or_height, scale_factor,
         camera_binding, plane_distance, world_pixels_per_unit, first_selected, send_navigation_events;),
+    component!(canvas_renderer: cull_transparent_mesh, maskable;),
     component!(canvas_scaler: scale_mode, reference_resolution, match_width_or_height, scale_factor;),
     component!(camera_target_texture: ;
         Field {

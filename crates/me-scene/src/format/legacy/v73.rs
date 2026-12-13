@@ -52,8 +52,8 @@ macro_rules! archive_scene {
     (@graphics $($layout:tt)*) => {
         archive_scene!(@controls [super::input_field_v84::InputFieldV84] $($layout)*);
     };
-    (@controls [$input:ty] [$image:ty] [$text:ty] $sprite:ty, $particle:ty, $camera:ty, [$($before_snapshot:tt)*], $([$($after_point:tt)*],)? $entity:ident, $scene:ident $(, $extra:ident: $ty:ty)*) => {
-        archived_scene!(@with_input [$input] [$text] [$camera] [$sprite] [Collider2D] [$particle]
+    (@controls $(@material [$material:ty])? [$input:ty] [$image:ty] [$text:ty] $sprite:ty, $particle:ty, $camera:ty, [$($before_snapshot:tt)*], $([$($after_point:tt)*],)? $entity:ident, $scene:ident $(, $extra:ident: $ty:ty)*) => {
+        archived_scene!(@with_input [$input] [$text] [$camera] [$sprite] [Collider2D $(, $material)?] [$particle]
             [$($before_snapshot)*] $([$($after_point)*])? $entity, $scene, $image, SerializedAudioListener,
             row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
             camera_target_texture: Option<crate::CameraTargetTexture>,

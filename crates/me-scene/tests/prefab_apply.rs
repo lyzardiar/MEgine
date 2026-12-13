@@ -141,6 +141,52 @@ fn component_add_and_remove_reconcile_presence_and_report_discarded_sibling_keys
 }
 
 #[test]
+fn canvas_renderer_apply_and_revert_keep_independent_overrides() {
+    use me_scene::CanvasRendererSettings;
+
+    let mut f = Fixture::new();
+    let (left, right) = (f.left[4], f.right[4]);
+    let edit = |entity: Entity, settings| SceneOp::SetCanvasComponent {
+        entity_bits: entity.to_bits(),
+        component: Box::new(CanvasComponentEdit::CanvasRenderer(settings)),
+    };
+    let defaults = CanvasRendererSettings::default();
+    f.edit(edit(left, Some(defaults)));
+    assert_eq!(f.keys(left), ["canvas_renderer"]);
+    let add = preview_prefab_apply(&mut f.world, &f.project, left, component("canvas_renderer")).unwrap();
+    assert_eq!(add.items()[0].kind, PrefabDifferenceKind::AddedComponent);
+    assert_eq!(commit_prefab_apply(&mut f.world, &f.project, &add).unwrap(), 1);
+    assert_eq!(f.world.get::<CanvasRendererSettings>(right), Some(&defaults));
+
+    let visible = CanvasRendererSettings { cull_transparent_mesh: false, ..defaults };
+    let unmasked = CanvasRendererSettings { maskable: false, ..defaults };
+    let both = CanvasRendererSettings { maskable: false, ..visible };
+    f.edit(edit(left, Some(visible)));
+    f.edit(edit(right, Some(unmasked)));
+    let apply = preview_prefab_apply(&mut f.world, &f.project, left, field("canvas_renderer.cull_transparent_mesh")).unwrap();
+    assert_eq!(commit_prefab_apply(&mut f.world, &f.project, &apply).unwrap(), 1);
+    assert_eq!(f.disk().entities[4].canvas_renderer, Some(visible));
+    assert!(f.keys(left).is_empty());
+    assert_eq!(f.keys(right), ["canvas_renderer.maskable"]);
+    assert_eq!(f.world.get::<CanvasRendererSettings>(right), Some(&both));
+
+    f.edit(SceneOp::RevertPrefabField { entity_bits: right.to_bits(), field_key: "canvas_renderer.maskable".into() });
+    assert_eq!(f.world.get::<CanvasRendererSettings>(right), Some(&visible));
+    assert!(f.keys(right).is_empty());
+    f.log.undo(&mut f.world).unwrap();
+    assert_eq!(f.world.get::<CanvasRendererSettings>(right), Some(&both));
+    assert_eq!(f.keys(right), ["canvas_renderer.maskable"]);
+
+    f.edit(edit(left, None));
+    let remove = preview_prefab_apply(&mut f.world, &f.project, left, component("canvas_renderer")).unwrap();
+    assert_eq!(remove.items()[0].kind, PrefabDifferenceKind::RemovedComponent);
+    assert_eq!(commit_prefab_apply(&mut f.world, &f.project, &remove).unwrap(), 1);
+    assert!(f.disk().entities[4].canvas_renderer.is_none());
+    assert!(f.world.get::<CanvasRendererSettings>(right).is_none());
+    assert!(f.keys(right).is_empty());
+}
+
+#[test]
 fn whole_instance_applies_internal_refs_and_protects_scene_attachments_and_root() {
     let mut f = Fixture::new();
     let left_root = f.left[0];

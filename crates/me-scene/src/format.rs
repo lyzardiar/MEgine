@@ -33,6 +33,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 mod binary;
+mod canvas_renderer;
+pub use canvas_renderer::CanvasRendererSettings;
 mod error;
 pub use error::SceneFormatError;
 use error::particle_record_errors;
@@ -200,7 +202,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 90;
+pub const SCENE_SCHEMA_VERSION: u32 = 91;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -528,6 +530,8 @@ pub struct EntityRecord {
     pub collider_2d_material_path: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub tilemap_collider_2d_material_path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub canvas_renderer: Option<CanvasRendererSettings>,
 }
 
 #[derive(
@@ -724,6 +728,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         rect_transform: rect.copied().map(RectTransform::normalized),
         ui_canvas: canvas.map(|c| SerializedUiCanvas::from_components(*c, scaler.copied().unwrap_or_default(), target_id)),
         canvas_scaler: scaler.copied().filter(|_| canvas.is_none()),
+        canvas_renderer: world.get::<CanvasRendererSettings>(e).copied(),
         ui_image: image.cloned().map(UiImage::normalized),
         ui_raw_image: world.get::<crate::UiRawImage>(e).cloned(),
         relative_joint_2d: joints.relative.map(|joint| SerializedRelativeJoint2D::capture(joint, target_id)),

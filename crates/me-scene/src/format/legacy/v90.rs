@@ -1,0 +1,143 @@
+//! Final layout before per-entity CanvasRenderer settings (MSCENE90).
+
+use super::v57::{archived_scene, entity_array_reaches_root};
+use super::v62::decode_scene_layout;
+use super::v73::archive_scene;
+use crate::format::*;
+
+// MSCENE90 stores a GUID next to each archived 2D collider. Applying this
+// adapter to any earlier layout would change the offsets of subsequent fields.
+archive_scene!(@controls @material [physics_material::WithMaterial]
+    [SerializedUiInputField] [UiImage] [UiText]
+    SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D,
+    [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+    [spot_light: Option<me_render::SpotLight>,], EntityV90, SceneV90,
+    buoyancy_effector_2d: Option<BuoyancyEffector2D>,
+    navmesh_link_3d: Option<crate::NavMeshLink3D>,
+    one_way_platform_2d: Option<OneWayPlatform2D>,
+    timeline_player: Option<SerializedTimelinePlayer>,
+    animator_controller: Option<SerializedAnimatorController>,
+    collider_material_3d: Option<me_physics::ColliderMaterial3D>,
+    static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>,
+    prefab_audio_tracked: bool,
+    mesh_textures: Option<crate::MeshTextureRefs>,
+    collider_2d_material_path: String,
+    tilemap_collider_2d_material_path: String);
+
+pub(in crate::format) fn decode_bin_v90(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    decode_scene_layout!(
+        payload,
+        90,
+        ArchivedSceneV90,
+        SceneV90,
+        navmesh_surface_3d,
+        nav_agent_3d,
+        ui_event_trigger,
+        surface_effector_2d,
+        ui_raw_image,
+        constant_force_2d,
+        relative_joint_2d,
+        sprite_shape_2d,
+        buoyancy_effector_2d,
+        navmesh_link_3d,
+        one_way_platform_2d,
+        spot_light,
+        timeline_player,
+        animator_controller,
+        collider_material_3d,
+        static_mesh_3d,
+        prefab_audio_tracked,
+        mesh_textures,
+        collider_2d_material_path,
+        tilemap_collider_2d_material_path
+    );
+    Err(SceneFormatError::Binary(
+        "unrecognized MSCENE90 entity layout".into(),
+    ))
+}
+
+#[test]
+fn canvas_renderer_mscene90_preserves_materials_and_omits_implicit_settings() {
+    let material = Some(me_base::AssetGuid([23; 16]));
+    let tile_material = Some(me_base::AssetGuid([44; 16]));
+    let old = SceneV90 {
+        schema_version: 90,
+        name: "Before CanvasRenderer".into(),
+        entities: vec![
+            EntityV90 {
+                stable_id: 27,
+                name: "Materials".into(),
+                collider_2d: Some(Collider2D {
+                    material,
+                    ..Default::default()
+                }),
+                tilemap_collider_2d: Some(SerializedTilemapCollider2D {
+                    material: tile_material,
+                    ..Default::default()
+                }),
+                collider_2d_material_path: "assets/ice.pmat2d.ron".into(),
+                tilemap_collider_2d_material_path: "assets/stone.pmat2d.ron".into(),
+                prefab_audio_tracked: true,
+                ..Default::default()
+            },
+            EntityV90 {
+                stable_id: 28,
+                name: "Image".into(),
+                ui_image: Some(UiImage::default()),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let mut bytes = b"MSCENE90".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
+    let loaded = decode_scene_bin(&bytes).unwrap();
+    assert_eq!(loaded.schema_version, SCENE_SCHEMA_VERSION);
+    let row = &loaded.entities[0];
+    assert!(row.prefab_audio_tracked);
+    assert_eq!(row.collider_2d.as_ref().unwrap().material, material);
+    assert_eq!(row.tilemap_collider_2d.unwrap().material, tile_material);
+    assert_eq!(row.collider_2d_material_path, "assets/ice.pmat2d.ron");
+    assert_eq!(
+        row.tilemap_collider_2d_material_path,
+        "assets/stone.pmat2d.ron"
+    );
+    assert!(loaded.entities[1].ui_image.is_some());
+    assert!(
+        loaded
+            .entities
+            .iter()
+            .all(|row| row.canvas_renderer.is_none())
+    );
+
+    let mut legacy_ron = loaded.clone();
+    legacy_ron.schema_version = 90;
+    let text = ron::to_string(&legacy_ron).unwrap();
+    assert!(!text.contains("canvas_renderer"));
+    assert_eq!(decode_scene_ron(&text).unwrap(), loaded);
+    let saved = encode_scene_bin(&loaded).unwrap();
+    assert!(saved.starts_with(SCENE_BIN_MAGIC));
+    assert_eq!(decode_scene_bin(&saved).unwrap(), loaded);
+    bytes[..8].copy_from_slice(SCENE_BIN_MAGIC);
+    assert!(decode_scene_bin(&bytes).is_err());
+}
+
+#[test]
+#[ignore = "set ME_MSCENE90_PROBE to a scene saved by the v90 writer"]
+fn canvas_renderer_load_original_mscene90_probe() {
+    let path = std::env::var_os("ME_MSCENE90_PROBE").expect("a v90 scene path");
+    let bytes = std::fs::read(path).unwrap();
+    assert!(bytes.starts_with(b"MSCENE90"));
+    let loaded = decode_scene_bin(&bytes).unwrap();
+    assert_eq!(loaded.schema_version, SCENE_SCHEMA_VERSION);
+    assert!(
+        loaded
+            .entities
+            .iter()
+            .all(|row| row.canvas_renderer.is_none())
+    );
+    assert_eq!(
+        decode_scene_bin(&encode_scene_bin(&loaded).unwrap()).unwrap(),
+        loaded
+    );
+}

@@ -26,7 +26,7 @@ macro_rules! archived_scene {
     (@with_text $($layout:tt)*) => {
         archived_scene!(@with_input [$crate::format::legacy::input_field_v84::InputFieldV84] $($layout)*);
     };
-    (@with_input [$input:ty] [$text:ty] [$camera:ty] [$sprite:ty] [$collider:ty] [$particle:ty] [$($before_snapshot:tt)*] $([$($after_point:tt)*])? $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
+    (@with_input [$input:ty] [$text:ty] [$camera:ty] [$sprite:ty] [$collider:ty $(, $material:ty)?] [$particle:ty] [$($before_snapshot:tt)*] $([$($after_point:tt)*])? $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
         #[derive(Archive, RkyvDeserialize)]
         #[cfg_attr(test, derive(Default, rkyv::Serialize))]
         $(#[$entity_attr])*
@@ -57,7 +57,9 @@ macro_rules! archived_scene {
             ui_outline: Option<UiOutline>,
             ui_button: Option<SerializedUiButton>,
             rigid_body_2d: Option<RigidBody2D>,
+            $(#[rkyv(with = rkyv::with::Map<$material>)])?
             collider_2d: Option<$collider>,
+            $(#[rkyv(with = rkyv::with::Map<$material>)])?
             tilemap_collider_2d: Option<SerializedTilemapCollider2D>,
             animation_player_2d: Option<SerializedAnimationPlayer2D>,
             layout_group: Option<UiLayoutGroup>,
@@ -217,6 +219,7 @@ macro_rules! archived_scene {
                     nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None, buoyancy_effector_2d: None, navmesh_link_3d: None, one_way_platform_2d: None, one_way_platform_2d_source: None,
                     timeline_player: None, animator_controller: None, collider_material_3d: None, static_mesh_3d: None, prefab_audio_tracked: false, mesh_textures: None,
                     collider_2d_material_path: String::new(), tilemap_collider_2d_material_path: String::new(),
+                    canvas_renderer: None,
                 }
             }
         }

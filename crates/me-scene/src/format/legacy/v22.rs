@@ -199,6 +199,7 @@ impl From<EntityV22> for EntityRecord {
             sprite_ik_2d: None, navmesh_surface_3d: None, nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, buoyancy_effector_2d: None, sprite_shape_2d: None, navmesh_link_3d: None, one_way_platform_2d: None, one_way_platform_2d_source: None,
             timeline_player: None, animator_controller: None, collider_material_3d: None, static_mesh_3d: None, prefab_audio_tracked: false, mesh_textures: None,
             collider_2d_material_path: String::new(), tilemap_collider_2d_material_path: String::new(),
+            canvas_renderer: None,
             camera_stack_2d: None,
             fixed_joint_2d: entity.fixed_joint_2d.map(Into::into),
             hinge_joint_2d: entity.hinge_joint_2d.map(Into::into),

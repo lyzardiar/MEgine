@@ -47,7 +47,7 @@ pub(super) fn normalize(record: &mut EntityRecord) {
 }
 
 // The physics types skip their GUID in rkyv because they are embedded by
-// historical readers. Only v90 archives a (legacy collider, GUID) pair.
+// historical readers. Starting with v90, archive a (legacy collider, GUID) pair.
 // Project both fields directly to avoid copying Polygon/Edge vertices.
 pub struct WithMaterial;
 

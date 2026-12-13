@@ -2,7 +2,7 @@
 
 use super::{CommittedTransaction, InverseOp, SceneOp, TransactionLog, TxError, mesh_textures, rebind_entity};
 use super::removed_entity::rebind_control_binding;
-use crate::{UiMask, UiOutline, UiShadow, UiTextLinks, UiTextOverflow, format::font, joint_bindings};
+use crate::{CanvasRendererSettings, UiMask, UiOutline, UiShadow, UiTextLinks, UiTextOverflow, format::font, joint_bindings};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use crate::{AnimationPlayer2D, AspectRatioFitter, CanvasBindingError, CanvasBindingSlot, CanvasGroup, CanvasScaler, ContentSizeFitter, MeshTextureRef, MeshTextureRefs, RectMask2D, RectTransform, RuntimeCanvasEntityBinding,
@@ -94,6 +94,7 @@ pub enum CanvasComponentEdit {
     Rect(Option<RectTransform>),
     Canvas(Option<UiCanvas>),
     Scaler(Option<CanvasScaler>),
+    CanvasRenderer(Option<CanvasRendererSettings>),
     Image(Option<UiImage>),
     RawImage(Option<crate::UiRawImage>),
     Text(Option<UiText>),
@@ -297,6 +298,7 @@ impl CanvasComponentEdit {
             Self::Rect(value) => Self::Rect(swap(&mut entity, &value.map(RectTransform::normalized))),
             Self::Canvas(value) => Self::Canvas(swap(&mut entity, value)),
             Self::Scaler(value) => Self::Scaler(swap(&mut entity, value)),
+            Self::CanvasRenderer(value) => Self::CanvasRenderer(swap(&mut entity, value)),
             Self::RawImage(value) => Self::RawImage(swap(&mut entity, value)),
             Self::Image(value) => Self::Image(swap(&mut entity, &value.clone().map(UiImage::normalized))),
             Self::Text(value) => Self::Text(swap(&mut entity, value)),
@@ -512,6 +514,7 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
             _ => false,
         },
         CanvasComponentEdit::Tag(value) => live.get::<crate::SceneTag>() == value.as_ref(),
+        CanvasComponentEdit::CanvasRenderer(value) => live.get::<CanvasRendererSettings>() == value.as_ref(),
         CanvasComponentEdit::Text(value) => live.get::<UiText>() == value.as_ref(),
         CanvasComponentEdit::LocalizedText(value) => live.get::<crate::LocalizedTextBinding>() == value.as_ref(),
         CanvasComponentEdit::Dropdown(value) => live.get::<UiDropdown>() == value.as_ref(),

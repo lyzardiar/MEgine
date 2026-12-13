@@ -31,7 +31,7 @@ fn both_bindings_survive_ron_binary_preview_and_world_restore() {
     assert_eq!(row.tilemap_collider_2d_material_path, hints.tilemap);
     let text = ron::to_string(&scene).unwrap();
     let bytes = encode_scene_bin(&scene).unwrap();
-    assert!(bytes.starts_with(b"MSCENE90"));
+    assert!(bytes.starts_with(crate::format::SCENE_BIN_MAGIC));
     let mut misaligned = vec![0];
     misaligned.extend_from_slice(&bytes);
     let preview = read_binary_scene_preview(&misaligned[1..], 1, || false).unwrap();
@@ -89,6 +89,7 @@ fn frozen_binary_fixtures_upgrade_without_inventing_bindings() {
         let upgraded = decode_scene_bin(&bytes).unwrap();
         assert_eq!(upgraded.schema_version, SCENE_SCHEMA_VERSION);
         for row in &upgraded.entities {
+            assert!(row.canvas_renderer.is_none());
             assert!(row.collider_2d.as_ref().is_none_or(|c| c.material.is_none()));
             assert!(row.tilemap_collider_2d.is_none_or(|c| c.material.is_none()));
             assert!(row.collider_2d_material_path.is_empty());

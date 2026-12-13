@@ -65,6 +65,7 @@ fn physics_material_mscene89_keeps_inline_bits_mesh_and_audio_tracking() {
     let scene = decode_scene_bin(&bytes).unwrap();
     assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
     let row = &scene.entities[0];
+    assert!(row.canvas_renderer.is_none());
     assert!(row.prefab_audio_tracked);
     assert_eq!(row.mesh_textures.as_ref(), Some(&refs));
     assert_eq!(scene.entities[1].name, "empty");
