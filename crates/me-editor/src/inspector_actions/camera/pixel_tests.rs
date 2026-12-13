@@ -21,7 +21,7 @@ impl Inspector {
         let camera = Camera3D { projection: CameraProjection::Orthographic, clear_flags: CameraClearFlags::SolidColor,
             pixel_perfect_2d: Some(PixelPerfectCamera2D::default()), ..Default::default() };
         let pose = LocalTransform { translation: [0.0, 0.0, 10.0], ..LocalTransform::IDENTITY };
-        let owner = app.world.spawn((SceneName("Pixel Camera".into()), SceneRecordId(9010), pose, camera)).id();
+        let owner = app.world.spawn((SceneName("Pixel Camera".into()), SceneRecordId(9010), pose, me_ecs::WorldTransform::IDENTITY, camera)).id();
         let mut state = EditorState::default();
         state.apply_layout(EditorLayout::Default);
         state.game_aspect = GameAspect::Free;
@@ -116,7 +116,8 @@ fn pixel_perfect_inspector_inputs_validate_and_update_game_projection() {
 
     let verify_output = |editor: &mut Inspector, reference, scale, world_extent: [f32; 2]| {
         editor.refresh_game();
-        let GamePixelStatus::Active(layout) = live_game_pixel_status(&editor.app.world) else { panic!("expected active Game Pixel Perfect"); };
+        let status = live_game_pixel_status(&editor.app.world);
+        let GamePixelStatus::Active(layout) = status else { panic!("expected active Game Pixel Perfect, got {status:?}"); };
         assert_eq!((layout.reference_resolution, layout.scale), (reference, scale));
         let scene = editor.app.world.resource::<ExtractedScene>();
         assert_eq!(scene.active_camera, Some(editor.owner));
