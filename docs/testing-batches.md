@@ -4,6 +4,13 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+本轮 `E01` 至 `E435` 的代码及记录从 `84daf4d360` 至 `d6220573f0`（含首尾）。本地证据统一在 `tmp/docs-artifacts/editor-wave2/`。可打开 `verification.html` 核对 1,601 条审查记录、781 条菜单和命令、209 项操作断言及 133 个原生回放入口。审查记录具有关联测试不代表每个命令均已点击。205 项有直接断言。动态插件命令、通用多轨编排、动态避让和障碍雕刻、跨平台断点重连仍只有部分覆盖。
+
+- `E435` 在 `7c1edf2a64` 调整 Debug 的 UI 布局与绘制优化级别。2 组各 3 轮交替滚动，CPU 至提交 P95 中位数 17.24→15.60 ms，UI P95 10.03→8.29 ms。集成配置复测 10 项通过，4 组截图逐组哈希相同。见 `export/scroll-paired.tsv`、`integrated-*.log`。补充 `E349` 在 `d6220573f0` 移除不再使用的宽度导出，6 项通过。启动复测 6 次退出 0，画面一致。见 `batch141-badges.log`、`export/launch.tsv`。
+- `7c1edf2a64` 的 Windows Debug 编辑器、CLI、Player 和 Hub 联合构建退出 0。23 个测试程序共 3,371 项通过，0 项失败，49 项默认跳过。按完整测试名核对，其中 46 项在各自批次有定向通过记录。其余 3 项缺少 SR05 宿主与动态样例、文字溢出父矩阵的冻结输入，未执行。见 `ship141-runtime.log`、`batch141-full.log`、`export/ignored-reruns.tsv` 和 `isolated-screen/`。
+- 同版 Windows 构建按钮打包并启动 Player 通过。Android 缺失宿主库按预期退出 4。隔离工程的 ARM64 Debug APK 打包、签名、16 KiB 对齐及 15 项载荷核对退出 0。AGP 元数据有 v1 警告，v2 通过。真机和发布签名待验。见 `batch141-winbutton.log`、`batch141-missing6.log`、`android-local/apk6-check.log`。
+- `d6220573f0` 的快速副本与 Debug 编辑器 SHA-256 一致。Hub 离线安装、恢复及四套模板 21 项通过，放大预览的 10,880 个不透明像素全部与目标匹配。26 个 crate 的架构检查退出 0，保留 93 条提示。162 项资产检查无缺失、未跟踪或错误。见 `accept-release-identities.tsv`、`batch141-hub-r4.log`、`profile-ship-clip-pixels.log`、`batch141-arch.log`、`batch141-meta-check.log`。
+
 - `E432`、`E433`、`E434` 对应 `c2d454b13a..4c8a1f709b`（含首尾）。Windows Debug 集成 50 项通过，1 项定向 Windows Build 按钮测试已另跑通过。补充 DLL 搜索修复后 17 项通过。隔离项目缺库按预期退出 4，重新生成绑定、ARM64 APK、签名、对齐、15 项资产逐字节对照均退出 0。AGP 元数据有 v1 警告，v2 通过。实包记录见 `tmp/docs-artifacts/editor-wave2/android-local/apk5-*`。证据在本地 `tmp/docs-artifacts/editor-wave2/batch140-*`。
 
 - `E429`、`E430`、`E431` 对应 `3f00065914..53772603e1`（含首尾）。Windows Debug 集成 194 项通过，1 项定向多边形回放未执行。编辑器、CLI、Player 和 Hub 构建成功，快速启动副本与编辑器 SHA-256 相同。架构检查 26 个 crate 通过，93 条提醒。证据在本地 `tmp/docs-artifacts/editor-wave2/batch139-*`。
@@ -36,7 +43,7 @@
 
 - `E387`、`E388`、`E389` 对应 `10473cdf93..46f36f77df`（含首尾）。Windows Debug 24 项通过，架构检查无错误。证据在本地 `tmp/docs-artifacts/editor-wave2/batch125-*`。
 
-- `E384`、`E385`、`E386` 对应 `d47629a6c7..1db4bbab61`（含首尾）。Windows Debug 首轮 61 项通过。Windows 换行断言修正后旧档 1 项复测通过，另跑 1 项 GPU 隔离测试通过。拖尾对照退出 1，16 项通过，TR-08 缺旧基准，见 `batch124-cross.json`。证据在本地 `tmp/docs-artifacts/editor-wave2/batch124-*`。
+- `E384`、`E385`、`E386` 对应 `d47629a6c7..1db4bbab61`（含首尾）。Windows Debug 首轮 61 项通过。Windows 换行断言修正后旧档 1 项复测通过，另跑 1 项 GPU 隔离测试通过。拖尾对照退出 1，按用例核对为 14/15 通过，见 `batch124-cross.json`。补充提交 `e061de4ae9` 区分编辑专用帧与跨端帧。比较器 19 项回归退出 0，复测 TR-08 两种重挂顺序的编辑端断言通过，仍缺指定旧程序和基准帧，双端总对照退出 1。见 `batch140-trailtests.log`、`batch140-cross.json`。证据在本地 `tmp/docs-artifacts/editor-wave2/batch124-*`。
 
 - `E381`、`E382`、`E383` 对应 `e63c99f3dc..b7ef1ab9ae`（含首尾）。Windows Debug 首轮 49 项通过。1 项误用播放历史比对编辑历史，更正后重测通过，另核实退出后可重做和撤销。证据在本地 `tmp/docs-artifacts/editor-wave2/batch123-*`。
 
