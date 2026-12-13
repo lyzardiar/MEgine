@@ -396,6 +396,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, field: &str) 
             if clip(state).is_some_and(|clip| clip.events.last().is_some_and(|event| event.tick > value) || clip.tracks.iter().any(|t| t.kind.key_ticks().last().is_some_and(|&last| last > value))) {
                 state.anim2d.pending_duration = Some(value);
             } else {
+                state.anim2d.pending_duration = None;
                 state.anim2d.edit(|clip| clip.duration_ticks = value);
                 if state.anim2d.cursor > value { state.anim2d.seek(value); }
             }

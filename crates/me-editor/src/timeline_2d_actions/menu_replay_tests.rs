@@ -361,6 +361,130 @@ fn animation_event_cluster_selects_orders_and_undoes_single_marker_edits() {
 }
 
 #[test]
+fn animation_clip_save_preserves_filtered_external_track_and_local_draft() {
+    let mut replay = Replay::new();
+    let mut opacity = TrackProperty2D::SpriteOpacity.empty_kind();
+    assert!(opacity.upsert_key(0, TrackValue2D::Opacity(0.5)));
+    let authored = AnimationClip2D {
+        tracks: vec![me_anim::anim2d::Track2D { slot: 0, kind: opacity }],
+        ..Default::default()
+    };
+    let (path, _) = replay.timeline_clip(&authored);
+    let original = fs::read(&path).unwrap();
+    let original_sidecar = sidecar(&path);
+    let reference = replay.state.anim2d.active.clone().unwrap();
+    replay.state.anim2d.write_key(0, 15, TrackValue2D::Opacity(0.8));
+    let draft = clip(&replay.state).unwrap().clone();
+    assert!(replay.state.anim2d.dirty());
+
+    let mut external = authored.clone();
+    external.tracks.push(authored.tracks[0].clone());
+    let external_text = ron::to_string(&external).unwrap();
+    let (decoded, diagnostics) = AnimationClip2D::from_ron(&external_text).unwrap();
+    assert_eq!(decoded, authored);
+    assert_eq!(diagnostics.len(), 1);
+    fs::write(&path, &external_text).unwrap();
+
+    replay.command("Btn_Tl2dSave");
+    assert_eq!(fs::read(&path).unwrap(), external_text.as_bytes());
+    assert_eq!(replay.state.status_message, "Animation Clip changed on disk while open");
+
+    load_clip(&mut replay.state, &reference).unwrap();
+    assert!(key(KeyCode::KeyS, true, &mut replay.state, &mut replay.app));
+    assert_eq!(fs::read(&path).unwrap(), external_text.as_bytes());
+    assert_eq!(replay.state.status_message, "Animation Clip changed on disk while open");
+    assert_eq!(clip(&replay.state), Some(&draft));
+    assert!(replay.state.anim2d.dirty());
+    assert_eq!(sidecar(&path), original_sidecar);
+
+    fs::write(&path, original).unwrap();
+    replay.command("Btn_Tl2dSave");
+    assert_eq!(read_clip(&path), draft);
+    assert!(!replay.state.anim2d.dirty());
+    replay.state.anim2d.write_key(0, 20, TrackValue2D::Opacity(0.6));
+    let next_draft = clip(&replay.state).unwrap().clone();
+    replay.command("Btn_Tl2dSave");
+    assert_eq!(read_clip(&path), next_draft);
+    assert!(!replay.state.anim2d.dirty());
+    assert_eq!(sidecar(&path), original_sidecar);
+    replay.assert_scene_clean();
+}
+
+#[test]
+fn animation_clip_can_save_acknowledged_event_cleanup_after_clean_reload() {
+    let mut replay = Replay::new();
+    let authored = AnimationClip2D::default();
+    let (path, _) = replay.timeline_clip(&authored);
+    let reference = replay.state.anim2d.active.clone().unwrap();
+    let original_sidecar = sidecar(&path);
+    let mut external = authored.clone();
+    external.events.push(marker(authored.duration_ticks + 1, 0, "outside"));
+    let external_text = ron::to_string(&external).unwrap();
+    fs::write(&path, &external_text).unwrap();
+    load_clip(&mut replay.state, &reference).unwrap();
+    assert_eq!(clip(&replay.state), Some(&authored));
+    assert_eq!(events::load_notice(&replay.state).map(|(count, _)| count), Some(1));
+
+    replay.command("Btn_Tl2dSave");
+    assert_eq!(fs::read(&path).unwrap(), external_text.as_bytes());
+    replay.command("Btn_Tl2dDismissLoadDiag");
+    replay.command("Btn_Tl2dSave");
+    assert_eq!(read_clip(&path), authored);
+    assert!(events::load_notice(&replay.state).is_none());
+    assert_eq!(sidecar(&path), original_sidecar);
+    replay.assert_scene_clean();
+}
+
+#[test]
+fn animation_clip_new_safe_duration_cancels_earlier_clamp_confirmation() {
+    use crate::{controls::EditorInputController, keyboard::EditorKeyInput};
+
+    let mut replay = Replay::new();
+    let mut opacity = TrackProperty2D::SpriteOpacity.empty_kind();
+    assert!(opacity.upsert_key(45, TrackValue2D::Opacity(0.5)));
+    let authored = AnimationClip2D {
+        duration_ticks: 60,
+        tracks: vec![me_anim::anim2d::Track2D { slot: 0, kind: opacity }],
+        events: vec![marker(40, 0, "late")],
+        ..Default::default()
+    };
+    let (path, _) = replay.timeline_clip(&authored);
+    let mut input = EditorInputController::default();
+    let mut commit_duration = |replay: &mut Replay, duration: &str| {
+        replay.command("Input_Tl2dDurationTicks");
+        replay.state.numeric_draft = duration.into();
+        input.route_key(
+            EditorKeyInput { code: Some(KeyCode::Enter), pressed: true, repeat: false, text: None },
+            &mut replay.state,
+            &mut replay.app,
+            None,
+        );
+    };
+
+    commit_duration(&mut replay, "20");
+    assert_eq!(replay.state.anim2d.pending_duration, Some(20));
+    assert_eq!(clip(&replay.state), Some(&authored));
+    commit_duration(&mut replay, "55");
+    assert_eq!(replay.state.anim2d.pending_duration, None);
+    replay.command("Btn_Tl2dClampDuration");
+    let safe_duration = AnimationClip2D { duration_ticks: 55, ..authored.clone() };
+    assert_eq!(clip(&replay.state), Some(&safe_duration));
+
+    commit_duration(&mut replay, "15");
+    assert_eq!(replay.state.anim2d.pending_duration, Some(15));
+    replay.command("Btn_Tl2dClampDuration");
+    let clamped = clip(&replay.state).unwrap();
+    assert_eq!(clamped.duration_ticks, 15);
+    assert_eq!(clamped.tracks[0].kind.key_ticks(), [15]);
+    assert_eq!(clamped.events[0].tick, 15);
+    replay.timeline_undo(false);
+    assert_eq!(clip(&replay.state), Some(&safe_duration));
+    replay.command("Btn_Tl2dSave");
+    assert_eq!(read_clip(&path), safe_duration);
+    replay.assert_scene_clean();
+}
+
+#[test]
 fn animation_stale_event_cluster_action_preserves_other_markers() {
     let mut replay = Replay::new();
     let original = AnimationClip2D {

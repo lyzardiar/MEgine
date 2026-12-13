@@ -92,6 +92,7 @@ impl History<AnimationClip2D> {
 #[derive(Default)]
 pub(crate) struct Timeline2D {
     pub documents: HashMap<AssetGuid, History<AnimationClip2D>>,
+    disk_fingerprints: HashMap<AssetGuid, blake3::Hash>,
     pub active: Option<ClipRef>,
     pub motion_missing: bool,
     motion_revision: Option<u64>,
@@ -189,6 +190,7 @@ pub(crate) fn uses_panel(state: &EditorState, app: &App) -> bool {
 pub(crate) fn load_clip(state: &mut EditorState, reference: &ClipRef) -> Result<(), String> {
     let path = motion_path(state, reference.guid, &reference.path, ImporterKind::Animation2DClip)?;
     let source = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let fingerprint = blake3::hash(source.as_bytes());
     let (clip, diagnostics) = AnimationClip2D::from_ron(&source).map_err(|e| e.to_string())?;
     let event_diagnostics: Vec<_> = diagnostics.iter().filter_map(|diagnostic| match diagnostic {
         me_anim::anim2d::ClipDiagnostic2D::Event(event) => Some(event), _ => None,
@@ -201,8 +203,12 @@ pub(crate) fn load_clip(state: &mut EditorState, reference: &ClipRef) -> Result<
     } else { state.anim2d.event_load.remove(&reference.guid); }
     for diagnostic in diagnostics { state.log("WARN", format!("Animation 2D: {diagnostic}")); }
     let saved = clip.to_ron().map_err(|e| e.to_string())?;
-    if state.anim2d.documents.get(&reference.guid).is_none_or(|doc| !doc.dirty() && doc.saved != saved) {
-        state.anim2d.documents.insert(reference.guid, History::new(clip, saved));
+    let current = state.anim2d.documents.get(&reference.guid);
+    if current.is_none_or(|doc| !doc.dirty()) {
+        if current.is_none_or(|doc| doc.saved != saved) {
+            state.anim2d.documents.insert(reference.guid, History::new(clip, saved));
+        }
+        state.anim2d.disk_fingerprints.insert(reference.guid, fingerprint);
     }
     Ok(())
 }
@@ -365,14 +371,17 @@ fn save_clip(state: &mut EditorState) -> Result<(), String> {
     let Some(reference) = state.anim2d.active.clone() else { return Ok(()) };
     let path = motion_path(state, reference.guid, &reference.path, ImporterKind::Animation2DClip)?;
     let Some(doc) = state.anim2d.documents.get_mut(&reference.guid) else { return Ok(()) };
-    let disk = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let baseline = state.anim2d.disk_fingerprints.get_mut(&reference.guid).ok_or("Animation Clip has no disk baseline")?;
+    let disk = std::fs::read(&path).map_err(|e| e.to_string())?;
     let cleanup = state.anim2d.event_load.get(&reference.guid).filter(|notice| notice.acknowledged);
-    if cleanup.is_some_and(|notice| notice.source != disk) { return Err("Animation Clip changed on disk while open".into()); }
-    let (decoded, _) = AnimationClip2D::from_ron(&disk).map_err(|e| e.to_string())?;
-    if decoded.to_ron().map_err(|e| e.to_string())? != doc.saved { return Err("Animation Clip changed on disk while open".into()); }
+    // Clip decoding normalizes the source and can drop invalid tracks and events.
+    if blake3::hash(&disk) != *baseline || cleanup.is_some_and(|notice| notice.source.as_bytes() != disk.as_slice()) {
+        return Err("Animation Clip changed on disk while open".into());
+    }
     let body = doc.value.to_ron().map_err(|e| e.to_string())?;
     if body == doc.saved && cleanup.is_none() { return Ok(()); }
     crate::scene_document::atomic_write(&path, body.as_bytes()).map_err(|e| e.to_string())?;
+    *baseline = blake3::hash(body.as_bytes());
     doc.saved = body;
     state.anim2d.event_load.remove(&reference.guid);
     Ok(())
