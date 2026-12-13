@@ -1,0 +1,189 @@
+use super::*;
+
+#[test]
+fn top_probe_help_pointer_routes_about_and_shortcuts_to_console() {
+    let mut editor = Workspace::new(760.0);
+    for (id, marker) in [
+        (
+            "HelpAboutBtn",
+            concat!("MEngine v", env!("CARGO_PKG_VERSION")),
+        ),
+        ("HelpShortcutsBtn", "Ctrl+P Play"),
+    ] {
+        editor.menu("Menu_Help", OpenMenu::Help);
+        let previous = editor.state.console_logs.len();
+        editor.row(PRIMARY, id);
+        assert_eq!(editor.state.console_logs.len(), previous + 1);
+        assert!(
+            editor
+                .state
+                .console_logs
+                .back()
+                .unwrap()
+                .message
+                .contains(marker)
+        );
+        assert_eq!(editor.state.open_menu, OpenMenu::None);
+    }
+}
+
+#[test]
+fn top_probe_flat_help_and_toolbar_layout_support_key_navigation_and_activation() {
+    let mut editor = Workspace::new(760.0);
+    for (key, id, marker) in [
+        (KeyCode::Home, "HelpAboutBtn", "MEngine v"),
+        (KeyCode::End, "HelpShortcutsBtn", "Ctrl+P Play"),
+    ] {
+        editor.menu("Menu_Help", OpenMenu::Help);
+        editor.key(key, NO_MODS);
+        assert_eq!(editor.state.menu_navigation.focus.as_deref(), Some(id));
+        let previous = editor.state.console_logs.len();
+        editor.key(KeyCode::Enter, NO_MODS);
+        assert_eq!(editor.state.console_logs.len(), previous + 1);
+        assert!(
+            editor
+                .state
+                .console_logs
+                .back()
+                .unwrap()
+                .message
+                .contains(marker)
+        );
+        assert_eq!(editor.state.open_menu, OpenMenu::None);
+    }
+
+    editor.menu("LayoutMenuBtn", OpenMenu::Layout);
+    editor.key(KeyCode::Home, NO_MODS);
+    assert_eq!(
+        editor.state.menu_navigation.focus.as_deref(),
+        Some("Layout_Default")
+    );
+    editor.key(KeyCode::ArrowDown, NO_MODS);
+    assert_eq!(
+        editor.state.menu_navigation.focus.as_deref(),
+        Some("Layout_TwoByThree")
+    );
+    editor.key(KeyCode::Enter, NO_MODS);
+    assert_eq!(editor.state.layout, EditorLayout::TwoByThree);
+    assert_eq!(editor.state.open_menu, OpenMenu::None);
+}
+
+#[test]
+fn top_probe_narrow_title_controls_have_unobscured_centers() {
+    let mut editor = Workspace::new(640.0);
+    for width in [640.0, 700.0, 760.0, 880.0, 1024.0] {
+        editor.size[0] = width;
+        let tree = editor.tree();
+        for id in [
+            "Menu_File",
+            "Menu_Edit",
+            "Menu_Assets",
+            "Menu_GameObject",
+            "Menu_Component",
+            "Menu_Window",
+            "Menu_Help",
+            "PlayButton",
+            "PauseButton",
+            "StepButton",
+            "WinMinBtn",
+            "WinMaxBtn",
+            "WinCloseBtn",
+        ] {
+            let rect = crate::workspace::find_rect(&tree, id)
+                .unwrap_or_else(|| panic!("{id} missing at {width}"));
+            let center = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
+            assert!(center[0] < width, "{id} exceeded {width}px");
+            assert_eq!(
+                crate::controls_ctx::hover_name(&tree, center[0], center[1]),
+                id,
+                "at {width}px"
+            );
+        }
+    }
+
+    editor.size[0] = 640.0;
+    editor.click("PlayButton");
+    assert!(editor.state.is_playing);
+    editor.click("PauseButton");
+    assert!(editor.state.is_paused);
+    let steps = editor.state.play_step_count;
+    editor.click("StepButton");
+    assert_eq!(editor.state.play_step_count, steps + 1);
+    editor.click("PlayButton");
+    assert!(!editor.state.is_playing);
+    editor.menu("Menu_Window", OpenMenu::Window);
+    editor.branch("win-layouts");
+    editor.row(FLYOUT, "Layout_Tall");
+    assert_eq!(editor.state.layout, EditorLayout::Tall);
+}
+
+#[test]
+fn top_probe_terminal_toolbar_layout_buttons_restore_each_preset_and_clear_floating() {
+    use me_ui::DockWorkspace;
+    let mut editor = Workspace::new(880.0);
+    let entity = editor.spawn();
+    let history = editor.history();
+    let game_size = crate::state::GameAspect::Fixed([900, 580]);
+    editor.state.game_aspect = game_size;
+    for (command, label, layout, expected) in [
+        (
+            "Layout_TwoByThree",
+            "2 by 3 (Scene + Game)",
+            EditorLayout::TwoByThree,
+            DockWorkspace::unity_two_by_three_layout(),
+        ),
+        (
+            "Layout_Tall",
+            "Tall",
+            EditorLayout::Tall,
+            DockWorkspace::unity_tall_layout(),
+        ),
+        (
+            "Layout_Wide",
+            "Wide",
+            EditorLayout::Wide,
+            DockWorkspace::unity_wide_layout(),
+        ),
+        (
+            "Layout_Default",
+            "Default",
+            EditorLayout::Default,
+            DockWorkspace::default_editor_layout(),
+        ),
+    ] {
+        let mut dock = DockWorkspace::default_editor_layout();
+        assert!(
+            dock.float_existing_tab("r011", 0, [270.0, 110.0], [360.0, 250.0])
+                .is_some()
+        );
+        dock.maximized = Some(DockTab::new("scene_view", "Scene", false));
+        editor.state.dock = dock;
+        editor.menu("LayoutMenuBtn", OpenMenu::Layout);
+        assert_eq!(row_label(&editor.tree(), PRIMARY, command), label);
+        assert!(!checked(&editor.tree(), PRIMARY, command));
+        editor.row(PRIMARY, command);
+        assert_eq!(editor.state.layout, layout);
+        assert_eq!(
+            ron::to_string(&editor.state.dock).unwrap(),
+            ron::to_string(&expected).unwrap()
+        );
+        assert!(editor.state.dock.floating.is_empty() && editor.state.dock.maximized.is_none());
+        assert_eq!(editor.state.game_aspect, game_size);
+        assert_eq!(editor.state.selected, Some(entity));
+        assert_eq!(editor.history(), history);
+        editor.menu("LayoutMenuBtn", OpenMenu::Layout);
+        assert!(checked(&editor.tree(), PRIMARY, command));
+        editor.key(KeyCode::Escape, NO_MODS);
+
+        editor.size[0] = 760.0;
+        let tree = editor.tree();
+        let scene = crate::workspace::find_rect(&tree, "scene_view").unwrap();
+        assert!(scene.width > 0.0 && scene.height > 0.0);
+        if layout == EditorLayout::TwoByThree {
+            let game = crate::workspace::find_rect(&tree, "game_view").unwrap();
+            assert!(game.width > 0.0 && game.height > 0.0);
+            assert!(scene.y + scene.height <= game.y + 1.0);
+        }
+        editor.size[0] = 880.0;
+    }
+}
