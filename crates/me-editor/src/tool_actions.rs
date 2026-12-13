@@ -253,6 +253,7 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         "BuildDevToggle" if state.build_target.supports_profile() => state.build_dev = !state.build_dev,
         "BuildDevToggle" => {}
         "BuildOutputBrowse" => state.player_build.request_folder(),
+        "BuildCopyLogPath" => crate::player_build::copy_log_path(state),
         "RunBuildBtn" | "RunBuildExportBtn" => crate::player_build::start(state),
         _ => return false,
     }

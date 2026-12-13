@@ -130,8 +130,10 @@ fn main() {
     }
     me_base::init_telemetry(false);
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let editor_build = args.first().is_some_and(|arg| arg == "editor-build");
     if let Err(error) = editor_scenes::configure(&mut args) {
         eprintln!("Invalid editor build inputs: {error}");
+        emit_editor_build_diagnostic("InvalidEditorBuildInputs", "Save the scene list and reopen Build Settings before retrying.");
         std::process::exit(2);
     }
     let Some(cmd) = args.first().map(|s| s.as_str()) else {
@@ -188,22 +190,22 @@ fn main() {
             let target_str = match args.iter().position(|arg| arg == "--target") {
                 Some(i) => match args.get(i + 1).filter(|value| !value.starts_with("--")) {
                     Some(value) => value.as_str(),
-                    None => fail_web_build(android_build::invalid("--target requires a value")),
+                    None => fail_web_build(android_build::invalid("--target requires a value"), editor_build),
                 },
                 None => "windows",
             };
             let target = export::ExportTarget::parse(target_str).unwrap_or_else(|message| {
-                fail_web_build(web_build::WebBuildError::new(2, "UnsupportedExportTarget", message, "Pass --target android-apk (or windows, web-wasm)."))
+                fail_web_build(web_build::WebBuildError::new(2, "UnsupportedExportTarget", message, "Pass --target android-apk (or windows, web-wasm)."), editor_build)
             });
             if target == export::ExportTarget::AndroidApk {
-                if let Err(error) = android_build::run(&args[1..]) { fail_web_build(error); }
+                if let Err(error) = android_build::run(&args[1..]) { fail_web_build(error, editor_build); }
                 return;
             }
             if args[1..].iter().any(|arg| matches!(arg.as_str(), "--abi" | "--package-id")) {
-                fail_web_build(android_build::invalid("--abi and --package-id require --target android-apk"));
+                fail_web_build(android_build::invalid("--abi and --package-id require --target android-apk"), editor_build);
             }
             if target == export::ExportTarget::WebWasm {
-                if let Err(error) = web_build::run(&args[1..]) { fail_web_build(error); }
+                if let Err(error) = web_build::run(&args[1..]) { fail_web_build(error, editor_build); }
                 return;
             }
             let project = args.get(1).map(PathBuf::from).ok_or_else(|| "missing <project>".to_string());
@@ -214,11 +216,14 @@ fn main() {
                 .unwrap_or_else(|| PathBuf::from("tmp/docs-artifacts/M6/player-build"));
             project.and_then(|p| {
                 let root = p.canonicalize().map_err(|err| format!("{}: {err}", p.display()))?;
-                let mixer = audio_mixer_pack::AudioMixerPack::preflight(&root).unwrap_or_else(|error| fail_web_build(error));
+                let mixer = audio_mixer_pack::AudioMixerPack::preflight(&root).unwrap_or_else(|error| fail_web_build(error, editor_build));
                 let _cache_lock = match me_project::active_lock::SharedProjectLock::acquire(&root, me_project::active_lock::ActiveRole::Cli, "Build") {
                     Ok(lock) => lock,
                     Err(err) if err.is_activity_conflict() => {
                         eprintln!("me-cli error: {err}");
+                        if editor_build {
+                            emit_editor_build_diagnostic(&err.code, "Retry after the project cache operation finishes.");
+                        }
                         std::process::exit(5);
                     }
                     Err(err) => return Err(err.to_string()),
@@ -228,11 +233,14 @@ fn main() {
                     Err(build_cmd::BuildError::ScenePreflight(error)) => {
                         drop(_cache_lock);
                         eprintln!("me-cli error: {error}");
+                        if editor_build {
+                            emit_editor_build_diagnostic(&error.code, "Check the referenced asset and its .meta file in the build log.");
+                        }
                         std::process::exit(3);
                     }
                     Err(build_cmd::BuildError::AnimationPreflight(message)) => {
                         drop(_cache_lock);
-                        fail_web_build(web_build::WebBuildError::new(3, "AnimationAssetPreflightFailed", message, "Inspect the referenced motion, Sprite and sidecars."));
+                        fail_web_build(web_build::WebBuildError::new(3, "AnimationAssetPreflightFailed", message, "Inspect the referenced motion, Sprite and sidecars."), editor_build);
                     }
                     Err(build_cmd::BuildError::Other(message)) => return Err(message),
                 };
@@ -316,13 +324,27 @@ fn main() {
     };
 
     if let Err(err) = result {
-        if cmd == "build" && let Some(error) = web_build::animation_error(&err) { fail_web_build(error); }
+        if cmd == "build" && let Some(error) = web_build::animation_error(&err) { fail_web_build(error, editor_build); }
         eprintln!("me-cli error: {err}");
+        if editor_build {
+            emit_editor_build_diagnostic("WindowsPackagingFailed", "Check the first failure in the build log and verify the output folder is writable.");
+        }
         std::process::exit(1);
     }
 }
 
-fn fail_web_build(error: web_build::WebBuildError) -> ! {
+fn fail_web_build(error: web_build::WebBuildError, editor_build: bool) -> ! {
     eprintln!("{error}");
+    if editor_build {
+        emit_editor_build_diagnostic(&error.code, &error.hint);
+    }
     std::process::exit(error.exit);
+}
+
+/// Keep this record last. Editor surfaces consume the code and authored action;
+/// interpolated paths, compiler output and tool arguments stay in the full log.
+fn emit_editor_build_diagnostic(code: &str, hint: &str) {
+    if let Ok(record) = serde_json::to_string(&(code, hint)) {
+        eprintln!("MENGINE_EDITOR_BUILD_ERROR {record}");
+    }
 }

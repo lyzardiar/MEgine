@@ -375,3 +375,113 @@ fn console_auto_clear_build_requires_cli_start_and_preserves_new_diagnostics() {
         assert!(state.console_logs.back().unwrap().message.contains("build diagnostic"));
     }
 }
+
+#[test]
+fn cli_failure_reads_only_the_terminal_record_after_large_unicode_output() {
+    let tmp = staging();
+    let path = tmp.path().join("build.log");
+    for (target, code, hint) in [
+        (BuildTarget::AndroidApk, "GradleAssembleFailed", "检查离线 Gradle 缓存，再重试。"),
+        (BuildTarget::WebWasm, "WasmCargoBuildFailed", "Check the me-web-player compiler diagnostics."),
+        (BuildTarget::WindowsX64, "SceneFileMissing", "Check the referenced scene and its sidecar."),
+    ] {
+        let output = format!(
+            "MENGINE_EDITOR_BUILD_ERROR [\"Noise\",\"Ignore earlier tool output.\"]\r\n{}\r\nme-cli error [{code}]: token=fixture-secret {}\r\n  hint: {hint}\r\nMENGINE_EDITOR_BUILD_ERROR {}\r\n",
+            "资源🔥".repeat(2000), "工具".repeat(1500), serde_json::to_string(&(code, hint)).unwrap(),
+        );
+        fs::write(&path, output.as_bytes()).unwrap();
+        let error = BuildFailure::cli_failed(&path, target, "exit status: 5");
+        assert_eq!(error.message, format!("[{code}] {} (exit status: 5)", target.label()));
+        assert_eq!(error.hint.as_deref(), Some(hint));
+        assert!(error.details.is_none());
+        assert_eq!(fs::read(&path).unwrap(), output.as_bytes());
+    }
+}
+
+#[test]
+fn cli_failure_uses_log_guidance_when_no_valid_terminal_record_exists() {
+    let tmp = staging();
+    let path = tmp.path().join("build.log");
+    for output in [
+        "me-cli error: token=fixture-secret",
+        "MENGINE_EDITOR_BUILD_ERROR [\"EarlierCode\",\"Earlier detail.\"]\nraw tool output",
+        "MENGINE_EDITOR_BUILD_ERROR [\"Unexpected Token\",\"Detail.\"]",
+        "MENGINE_EDITOR_BUILD_ERROR [\"UnexpectedControl\",\"Detail.\\nMore.\"]",
+        "MENGINE_EDITOR_BUILD_ERROR [invalid JSON",
+    ] {
+        fs::write(&path, output.as_bytes()).unwrap();
+        let error = BuildFailure::cli_failed(&path, BuildTarget::WebWasm, "exit status: 1");
+        assert!(error.message.starts_with("[BuildProcessFailed]"), "{output}");
+        assert!(error.hint.as_deref().unwrap().contains("full build log"), "{output}");
+        assert!(error.details.is_none());
+    }
+    assert!(read_cli_diagnostic(&tmp.path().join("missing.log")).is_none());
+}
+
+#[test]
+fn build_failure_wraps_in_narrow_settings_and_copies_full_unicode_log_path() {
+    use crate::{
+        controls::EditorInputController,
+        inspector_panel::script_console::TEST_CLIPBOARD_WRITE,
+        workspace::{build_editor_ui_tree, find_rect},
+    };
+    use winit::event::{ElementState, MouseButton};
+
+    let tmp = staging();
+    let root = tmp.path().canonicalize().unwrap();
+    let mut state = EditorState::for_project(root.clone(), root.join("assets"));
+    let mut app = crate::build_editor_shell_app(true);
+    state.active_modal = ActiveModal::BuildSettings;
+    let theme = crate::theme_ext::build_ide_theme();
+    let initial = build_editor_ui_tree(&theme, &mut app, &state, 360.0, 400.0);
+    assert!(find_rect(&initial, "BuildCopyLogPath").is_none());
+
+    let mut path = root;
+    for component in ["项目输出".repeat(17), "构建结果 & release".repeat(10), "日志归档".repeat(13)] {
+        path.push(component);
+    }
+    fs::create_dir_all(&path).unwrap();
+    let path = path.join("build.log");
+    let code = "GradleAssembleFailed";
+    let hint = "Install the locked Gradle distribution and provision the Android SDK and offline build cache, then retry this Android build.";
+    let fixture = format!(
+        "tool output with token=fixture-secret\nMENGINE_EDITOR_BUILD_ERROR {}\n",
+        serde_json::to_string(&(code, hint)).unwrap(),
+    );
+    fs::write(&path, fixture.as_bytes()).unwrap();
+    state.player_build.log_path = Some(path.clone());
+    report_failure(&mut state, BuildFailure::cli_failed(&path, BuildTarget::AndroidApk, "exit status: 5"));
+    let console = state.console_logs.back().unwrap();
+    assert_eq!(console.level, "ERR");
+    let copy_value = to_display_path(&path).to_string_lossy().into_owned();
+    assert!(copy_value.contains("构建结果 & release") && copy_value.len() > 260);
+    let log_line = format!("Build log: {copy_value}");
+    assert_eq!(console.message.lines().collect::<Vec<_>>(), [
+        state.player_build.status.as_str(), hint, log_line.as_str(),
+    ]);
+    assert!(!console.message.contains("fixture-secret"));
+    assert!(state.player_build.status.contains(code));
+
+    let tree = build_editor_ui_tree(&theme, &mut app, &state, 360.0, 400.0);
+    let dialog = find_rect(&tree, "ModalDialog").unwrap();
+    let summary = find_rect(&tree, "BuildFailure::summary").unwrap();
+    let hint_rect = find_rect(&tree, "BuildFailure::hint").unwrap();
+    let copy = find_rect(&tree, "BuildCopyLogPath").unwrap();
+    assert!(hint_rect.height > 20.0, "hint must use more than one line at this width");
+    assert!(summary.y + summary.height <= hint_rect.y);
+    for rect in [summary, hint_rect, copy] {
+        assert!(rect.x >= dialog.x && rect.x + rect.width <= dialog.x + dialog.width);
+        assert!(rect.y >= dialog.y && rect.y + rect.height <= dialog.y + dialog.height);
+    }
+
+    TEST_CLIPBOARD_WRITE.set(Some(|_| true));
+    let mut input = EditorInputController::default();
+    input.handle_cursor_moved(copy.x + copy.width * 0.5, copy.y + copy.height * 0.5, Some(&tree), &mut state, &mut app);
+    input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut state, &mut app, None);
+    input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut state, &mut app, None);
+    TEST_CLIPBOARD_WRITE.set(None);
+    assert_eq!(state.clipboard_text, copy_value);
+    assert_eq!(state.player_build.hint(), Some(hint));
+    assert!(!state.player_build.running());
+    assert_eq!(fs::read(&path).unwrap(), fixture.as_bytes());
+}

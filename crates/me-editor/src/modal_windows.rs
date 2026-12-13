@@ -106,6 +106,10 @@ pub fn attach_active_modal(
     let close = kit::icon_btn(tree, state, "CloseModalBtn", ic::X, 24.0, 14.0, false, pk::TEXT);
     tree.add_child(hdr, ic_n);
     tree.add_child(hdr, t_n);
+    if state.active_modal == ActiveModal::BuildSettings && state.player_build.has_log() {
+        let copy = kit::text_btn(tree, state, "BuildCopyLogPath", None, "Copy Log Path", false, 24.0, true, false, pk::TEXT);
+        tree.add_child(hdr, copy);
+    }
     tree.add_child(hdr, close);
     tree.add_child(dlg, hdr);
     let hline = kit::hline(tree, "ModalHeader::line");
@@ -304,6 +308,26 @@ fn build_build_settings(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, m
         },
     );
 
+    let hint = state.player_build.hint();
+    if let Some(hint) = hint {
+        let feedback = tree.spawn("BuildFailure", WidgetKind::Panel, UiStyle {
+            direction: FlexDir::Column, gap: 2.0, flex_shrink: 0.0, ..Default::default()
+        });
+        let width = mw - 32.0;
+        for (id, text, color, font) in [
+            ("BuildFailure::summary", state.player_build.status.as_str(), pk::WARN, FontKind::SansSemibold),
+            ("BuildFailure::hint", hint, pk::TEXT, FontKind::Sans),
+        ] {
+            let font_size = 11.5;
+            let height = kit::wrapped_text_height(text, font_size, font, width).ceil() + 2.0;
+            let label = tree.spawn(id, WidgetKind::Label { text: text.to_owned(), font_size }, UiStyle {
+                width: Some(width), height: Some(height), text_color: color, font, flex_shrink: 0.0,
+                ..Default::default()
+            });
+            tree.add_child(feedback, label);
+        }
+        tree.add_child(pane, feedback);
+    }
     crate::build_scenes::draw(tree, pane, state);
 
     let ph = kit::text(tree, "Build::ph", "PLATFORM TARGET", 10.5, pk::MUTED, FontKind::SansSemibold, None);
@@ -371,9 +395,10 @@ fn build_build_settings(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, m
     }
     tree.add_child(pane, output_row);
     let blocked = crate::player_build::blocked(state);
-    let status = blocked.unwrap_or(&state.player_build.status);
-    let message = kit::text(tree, "Build::status", status, 11.5, pk::TEXT, FontKind::Sans, Some(mw - 36.0));
-    tree.add_child(pane, message);
+    if let Some(status) = blocked.or_else(|| hint.is_none().then_some(state.player_build.status.as_str())) {
+        let message = kit::text(tree, "Build::status", status, 11.5, pk::TEXT, FontKind::Sans, Some(mw - 36.0));
+        tree.add_child(pane, message);
+    }
 
     let sp = kit::spacer(tree, "Build::sp");
     tree.add_child(pane, sp);

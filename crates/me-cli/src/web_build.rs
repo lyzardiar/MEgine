@@ -26,9 +26,9 @@ impl Profile {
 #[derive(Debug)]
 pub(crate) struct WebBuildError {
     pub(crate) exit: i32,
-    code: String,
+    pub(crate) code: String,
     message: String,
-    hint: String,
+    pub(crate) hint: String,
 }
 
 impl WebBuildError {

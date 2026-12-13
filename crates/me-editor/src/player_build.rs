@@ -15,7 +15,7 @@ use std::{
 use winit::window::Window;
 
 struct Job {
-    worker: JoinHandle<Result<PathBuf, String>>,
+    worker: JoinHandle<Result<PathBuf, BuildFailure>>,
     started: mpsc::Receiver<PathBuf>,
     clear_before: Option<u64>,
 }
@@ -25,7 +25,41 @@ pub(crate) struct BuildState {
     job: Option<Job>,
     output: Option<PathBuf>,
     browse_requested: bool,
+    log_path: Option<PathBuf>,
+    hint: Option<String>,
     pub(crate) status: String,
+}
+
+struct BuildFailure {
+    message: String,
+    hint: Option<String>,
+    details: Option<String>,
+}
+
+impl From<String> for BuildFailure {
+    fn from(message: String) -> Self { Self { message, hint: None, details: None } }
+}
+
+impl From<&str> for BuildFailure {
+    fn from(message: &str) -> Self { message.to_owned().into() }
+}
+
+impl BuildFailure {
+    fn with_hint(message: impl Into<String>, hint: impl Into<String>) -> Self {
+        Self { message: message.into(), hint: Some(hint.into()), details: None }
+    }
+
+    fn at_stage(message: &str, hint: &str, details: String) -> Self {
+        Self { details: Some(details), ..Self::with_hint(message, hint) }
+    }
+
+    fn cli_failed(path: &Path, target: BuildTarget, status: impl std::fmt::Display) -> Self {
+        let (code, hint) = read_cli_diagnostic(path).unwrap_or_else(|| (
+            "BuildProcessFailed".into(),
+            "Check the full build log for the first tool or project failure before retrying.".into(),
+        ));
+        Self::with_hint(format!("[{code}] {} ({status})", target.label()), hint)
+    }
 }
 
 impl Drop for BuildState {
@@ -39,6 +73,8 @@ impl Drop for BuildState {
 impl BuildState {
     pub(crate) fn running(&self) -> bool { self.job.is_some() }
     pub(crate) fn request_folder(&mut self) { self.browse_requested = cfg!(windows) && !self.running(); }
+    pub(crate) fn has_log(&self) -> bool { self.log_path.is_some() }
+    pub(crate) fn hint(&self) -> Option<&str> { self.hint.as_deref() }
 
     pub(crate) fn output_parent<'a>(&'a self, project: &'a Path) -> Option<&'a Path> {
         self.output.as_deref().or_else(|| project.parent())
@@ -73,6 +109,39 @@ pub(crate) fn blocked(state: &EditorState) -> Option<&str> {
 fn report(state: &mut EditorState, level: &'static str, message: String) {
     state.log(level, message.clone());
     state.player_build.status = message;
+    state.player_build.hint = None;
+}
+
+fn report_failure(state: &mut EditorState, error: BuildFailure) {
+    let status = format!("Player build failed: {}", error.message);
+    let mut message = status.clone();
+    if let Some(hint) = &error.hint {
+        message.push('\n');
+        message.push_str(hint);
+    }
+    if let Some(path) = &state.player_build.log_path {
+        message.push_str("\nBuild log: ");
+        message.push_str(&to_display_path(path).to_string_lossy());
+    }
+    if let Some(details) = &error.details {
+        message.push('\n');
+        message.push_str(details);
+    }
+    state.log("ERROR", message);
+    state.player_build.status = status;
+    state.player_build.hint = error.hint;
+}
+
+pub(crate) fn copy_log_path(state: &mut EditorState) {
+    if state.active_modal != ActiveModal::BuildSettings { return; }
+    let Some(path) = &state.player_build.log_path else { return; };
+    let text = to_display_path(path).to_string_lossy().into_owned();
+    if crate::inspector_panel::script_console::copy_clipboard(&text) {
+        state.clipboard_text = text;
+        state.log("INFO", "Copied Player build log path.");
+    } else {
+        state.log("WARN", "Could not copy the Player build log path. See the build log entry in Console.");
+    }
 }
 
 pub(crate) fn wait_before_leave(state: &mut EditorState) -> bool {
@@ -110,13 +179,15 @@ fn finish(state: &mut EditorState) {
         }
         state.player_build.status = "Building Player…".into();
         state.log("INFO", format!("Player build log: {}", to_display_path(&path).display()));
+        state.player_build.log_path = Some(path);
     }
     if !finished { return; }
     let job = state.player_build.job.take().expect("finished Player build");
     match job.worker.join() {
         Ok(Ok(path)) => report(state, "INFO", format!("Built Player: {}", to_display_path(&path).display())),
-        Ok(Err(error)) => report(state, "ERROR", format!("Player build failed: {error}")),
-        Err(_) => report(state, "ERROR", "Player build worker stopped unexpectedly.".into()),
+        Ok(Err(error)) => report_failure(state, error),
+        Err(_) => report_failure(state, BuildFailure::with_hint("Build worker stopped unexpectedly.",
+            "Check the build log if available, then reopen Build Settings and retry.")),
     }
 }
 
@@ -127,6 +198,7 @@ pub(crate) fn start(state: &mut EditorState) {
         report(state, "WARN", reason);
         return;
     }
+    state.player_build.log_path = None;
     let Some(parent) = state.player_build.output_parent(&state.project_root).map(Path::to_owned) else {
         report(state, "ERROR", "Choose an output folder outside the project.".into());
         return;
@@ -156,7 +228,7 @@ struct Request {
 }
 
 impl Request {
-    fn run(self, started: mpsc::Sender<PathBuf>) -> Result<PathBuf, String> {
+    fn run(self, started: mpsc::Sender<PathBuf>) -> Result<PathBuf, BuildFailure> {
         let root = self.project.canonicalize().map_err(|e| e.to_string())?;
         let editor = std::env::current_exe().map_err(|e| e.to_string())?;
         // Cargo runs the integration probe from <profile>/deps. Exercise the same
@@ -166,20 +238,31 @@ impl Request {
             Some(profile) => profile.join(format!("me-editor{}", std::env::consts::EXE_SUFFIX)),
             None => editor,
         };
-        let cli = resolve_cli(&editor)?;
+        let cli = resolve_cli(&editor).map_err(|error| {
+            BuildFailure::at_stage("[BuildCliUnavailable] The Player build CLI is unavailable.",
+                "Install or rebuild the Editor and CLI from the same engine version.", error)
+        })?;
         if self.target == BuildTarget::WindowsX64 {
-            package::require_x64_player(&cli.with_file_name("me-player.exe"))?;
+            package::require_x64_player(&cli.with_file_name("me-player.exe")).map_err(|error| {
+                BuildFailure::at_stage("[WindowsPlayerUnavailable] The installed Windows Player is missing or invalid.",
+                    "Install the matching Windows x64 me-player.exe beside me-cli.exe.", error)
+            })?;
         }
         let parent = validate_parent(&root, &self.parent)?;
-        let directory = reserve_directory(&parent, &root, self.target)?;
+        let directory = reserve_directory(&parent, &root, self.target).map_err(|error| {
+            BuildFailure::at_stage("[BuildOutputUnavailable] Could not create a build folder.",
+                "Choose a writable output folder outside the project.", error)
+        })?;
         let log_path = directory.join("build.log");
         let output = directory.join("Player");
-        let log = File::create_new(&log_path).map_err(|e| format!("{}: {e}", log_path.display()))?;
-        let stderr = log.try_clone().map_err(|e| e.to_string())?;
-        let inputs = inputs::Snapshot::capture(&root, &directory, &self.manifest, &self.scenes)?;
+        let inputs = inputs::Snapshot::capture(&root, &directory, &self.manifest, &self.scenes)
+            .map_err(|error| BuildFailure::at_stage("[BuildInputsUnavailable] Could not capture the saved build inputs.",
+                "Check the scene list, save any edits, and reopen Build Settings before retrying.", error))?;
         let pending = me_project::StagingDir::new(&directory).map_err(|e| e.to_string())?;
         let staged = pending.path().join("Player");
         let mut command = self.command(&cli, &root, inputs.path(), &staged);
+        let log = File::create_new(&log_path).map_err(|e| format!("{}: {e}", log_path.display()))?;
+        let stderr = log.try_clone().map_err(|e| e.to_string())?;
         command.stdin(Stdio::null()).stdout(log).stderr(stderr);
         #[cfg(windows)]
         {
@@ -190,14 +273,16 @@ impl Request {
         let _ = started.send(log_path.clone());
         let status = child.wait().map_err(|e| format!("Could not wait for {}: {e}", cli.display()))?;
         if !status.success() {
-            return Err(format!("{status}: {} (log: {})", diagnostic_tail(&log_path), to_display_path(&log_path).display()));
+            return Err(BuildFailure::cli_failed(&log_path, self.target, status));
         }
         let artifact = package::verify(&staged, self.target, self.development, &self.scenes)
-            .map_err(|e| format!("{e} (log: {})", to_display_path(&log_path).display()))?;
+            .map_err(|error| BuildFailure::at_stage("[BuildArtifactInvalid] The CLI produced an incomplete or invalid Player package.",
+                "Check the package step in the build log and verify that the CLI matches the Editor version.", error))?;
         let staged_root = staged.canonicalize().map_err(|e| e.to_string())?;
         let relative = artifact.strip_prefix(&staged_root).map_err(|e| e.to_string())?;
         inputs.publish(&root, &staged, &output)
-            .map_err(|e| format!("{e} (log: {})", to_display_path(&log_path).display()))?;
+            .map_err(|error| BuildFailure::at_stage("[BuildPublishFailed] Could not publish the Player package.",
+                "Check that the saved build inputs are current and the output folder is writable before retrying.", error))?;
         Ok(output.join(relative))
     }
 
@@ -253,17 +338,25 @@ fn reserve_directory(parent: &Path, project: &Path, target: BuildTarget) -> Resu
     Ok(directory)
 }
 
-fn diagnostic_tail(path: &Path) -> String {
-    let read = || -> io::Result<String> {
+fn read_cli_diagnostic(path: &Path) -> Option<(String, String)> {
+    let read_tail = || -> io::Result<Vec<u8>> {
+        const TAIL_BYTES: u64 = 8192;
         let mut file = File::open(path)?;
-        let offset = file.metadata()?.len().saturating_sub(8192);
+        let offset = file.metadata()?.len().saturating_sub(TAIL_BYTES);
         file.seek(SeekFrom::Start(offset))?;
         let mut bytes = Vec::new();
-        file.take(8192).read_to_end(&mut bytes)?;
-        let text = String::from_utf8_lossy(&bytes);
-        let mut lines: Vec<_> = text.lines().rev().filter(|line| !line.trim().is_empty()).take(3).collect();
-        lines.reverse();
-        Ok(lines.join(" ").chars().take(700).collect())
+        file.take(TAIL_BYTES).read_to_end(&mut bytes)?;
+        Ok(bytes)
     };
-    read().unwrap_or_default()
+    let bytes = read_tail().ok()?;
+    // Only the final CLI record is intended for the UI. Earlier lines can
+    // contain compiler output, tool arguments, or arbitrary project filenames.
+    let last = bytes.rsplit(|byte| *byte == b'\n').map(|line| line.trim_ascii())
+        .find(|line| !line.is_empty())?;
+    let record = last.strip_prefix(b"MENGINE_EDITOR_BUILD_ERROR ")?;
+    let (code, hint): (String, String) = serde_json::from_slice(record).ok()?;
+    let safe_code = !code.is_empty() && code.len() <= 80
+        && code.bytes().all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'));
+    let safe_hint = !hint.trim().is_empty() && hint.chars().count() <= 512 && !hint.chars().any(char::is_control);
+    (safe_code && safe_hint).then_some((code, hint))
 }
