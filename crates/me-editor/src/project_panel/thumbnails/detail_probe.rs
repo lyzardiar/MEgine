@@ -142,7 +142,12 @@ fn project_dense_inspector_detail_gpu_fragments_switch_and_release() {
     assert!(accounted >= bytes);
     let image = pixels(&renderer, &gpu, &output);
     assert_eq!(rgb(&image, 320, 256), [0; 3], "covered center");
-    assert_eq!(rgb(&image, 65, 1), [0; 3], "transparent corner");
+    // Transparent pixels show the two six-pixel checks of the Inspector background.
+    // The occluded center above, by contrast, receives no fragment at all.
+    for (x, expected) in [(65, 81), (71, 53)] {
+        let corner = rgb(&image, x, 1);
+        assert!(corner.iter().all(|&v| v.abs_diff(expected) <= 2), "{x}: {corner:?}");
+    }
     for (x, y) in [(180, 256), (440, 256), (320, 144), (320, 368)] {
         let [r, g, _] = rgb(&image, x, y);
         assert!(r > g, "{x},{y}: {r},{g}");
