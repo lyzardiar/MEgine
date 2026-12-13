@@ -5,6 +5,10 @@ use me_ecs::{LocalTransform, WorldTransform};
 use me_scene::{SceneName, TransactionLog};
 use std::{fs, sync::atomic::{AtomicU64, Ordering}};
 
+#[cfg(test)]
+#[path = "audio_terminal_picker.rs"]
+mod audio_terminal_picker;
+
 struct Project(PathBuf);
 
 impl Drop for Project {

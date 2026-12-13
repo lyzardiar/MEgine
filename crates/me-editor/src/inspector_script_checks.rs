@@ -8,6 +8,10 @@ use me_script::{ScriptComponents, ScriptFieldEntry, ScriptFieldValue, ScriptSlot
 use me_ui::{UiRect, UiStyle, UiTree, WidgetKind};
 use std::{path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
 
+#[cfg(test)]
+#[path = "script_terminal_picker.rs"]
+mod script_terminal_picker;
+
 struct Fixture(PathBuf);
 
 impl Fixture {

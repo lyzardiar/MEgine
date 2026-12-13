@@ -11,6 +11,10 @@ use me_ui_bridge::canvas_localization;
 
 use crate::{kit, menu_engine::{MenuEntry, item, item_ex}, state::{EditorState, OpenMenu}, theme_ext::pk};
 
+#[cfg(test)]
+#[path = "locale_terminal_picker.rs"]
+mod locale_terminal_picker;
+
 const GAME: &str = "GameLocalePreviewBtn";
 const SCENE: &str = "SceneLocalePreviewBtn";
 

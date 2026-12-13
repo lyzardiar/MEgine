@@ -9,6 +9,10 @@ use me_ui::{FlexDir, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic}
 use std::path::PathBuf;
 use winit::keyboard::KeyCode;
 
+#[cfg(test)]
+#[path = "script_context_guard.rs"]
+mod script_context_guard;
+
 enum Choice { Empty, Create, None, Asset(PathBuf), Entity(Entity) }
 
 struct Row {
@@ -97,11 +101,12 @@ pub(crate) fn close(state: &mut EditorState) {
 pub(crate) fn attach_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorState, app: &mut App, win: [f32; 2]) {
     if state.open_menu == OpenMenu::ScriptSlotMenu {
         let Some((entity, id)) = state.script_ui.context else { return };
+        if state.inspected_entity() != Some(entity) { return; }
         let Some(slot) = actions::slot(app, entity, id) else { return };
         let slots = &app.world.get::<me_script::ScriptComponents>(entity).unwrap().slots;
         let index = slots.iter().position(|slot| slot.slot_id == id).unwrap_or(0);
         let file = assets::slot_path(state, slot).is_some();
-        let edit = !state.is_playing && actions::scene_owner(app, entity);
+        let edit = crate::inspector_actions::components::edit_lock(state, entity).is_empty() && actions::scene_owner(app, entity);
         let copied = state.script_ui.copied.is_some() && edit;
         let entries = [
             ("Reset", "Reset Fields to Script Defaults", actions::schema(state, slot).is_some() && edit),
@@ -227,12 +232,17 @@ pub(crate) fn press(state: &mut EditorState, app: &mut App, id: &str, cursor: [f
     if script_console::command(state, app, id, double) { return true; }
     if id == script_ui::RELOAD_RETRY { script_ui::reload_retry(state, app); return true; }
     if id == "ScriptAddMenu" { state.context_pos = cursor; }
-    if assets::asset_command(state, app, id) { return true; }
     if let Some(action) = id.strip_prefix("ScriptCtx_") {
+        if state.open_menu != OpenMenu::ScriptSlotMenu { return true; }
+        if let Some((entity, slot)) = state.script_ui.context.filter(|(owner, _)| Some(*owner) == state.inspected_entity())
+            && (matches!(action, "Copy" | "Locate" | "OpenExt") || crate::inspector_actions::components::edit_lock(state, entity).is_empty())
+            && !assets::asset_command(state, app, id) {
+            actions::slot_action(state, app, entity, slot, action);
+        }
         close(state);
-        if let Some((entity, slot)) = state.script_ui.context { actions::slot_action(state, app, entity, slot, action); }
         return true;
     }
+    if assets::asset_command(state, app, id) { return true; }
     let Some(entity) = state.inspected_entity() else { return false };
     if id == "OpenAddCompBtn" { actions::focus(state, id); }
     if !(id.starts_with("Script") || id.starts_with("Fold_Script")) { return false; }
