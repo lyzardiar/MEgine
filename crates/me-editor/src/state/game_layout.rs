@@ -72,6 +72,34 @@ fn has_finite_geometry(dock: &DockWorkspace) -> bool {
     })
 }
 
+fn duplicate_viewport(dock: &DockWorkspace) -> Option<&'static str> {
+    fn visit(node: &DockNode, seen: &mut [bool; 2]) -> Option<&'static str> {
+        match node {
+            DockNode::Tabs { tabs, .. } => {
+                for tab in tabs {
+                    let (index, title) = match tab.id.as_str() {
+                        "scene_view" => (0, "Scene"),
+                        "game_view" => (1, "Game"),
+                        _ => continue,
+                    };
+                    if std::mem::replace(&mut seen[index], true) {
+                        return Some(title);
+                    }
+                }
+                None
+            }
+            DockNode::Split { first, second, .. } => {
+                visit(first, seen).or_else(|| visit(second, seen))
+            }
+        }
+    }
+
+    // The maximized tab references a panel already in the dock.
+    let mut seen = [false; 2];
+    visit(&dock.main, &mut seen)
+        .or_else(|| dock.floating.iter().find_map(|window| visit(&window.root, &mut seen)))
+}
+
 pub(super) fn load(root: &Path) -> io::Result<CustomLayout> {
     let data = layout_file::read(root, FILE, MAX_BYTES)?;
     let value = match ron::from_str::<CustomLayout>(&data) {
@@ -86,6 +114,9 @@ pub(super) fn load(root: &Path) -> io::Result<CustomLayout> {
     if value.version != VERSION || !has_finite_geometry(&value.dock) {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "Unsupported or invalid custom layout"));
     }
+    if let Some(title) = duplicate_viewport(&value.dock) {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("Duplicate {title} viewport")));
+    }
     Ok(value)
 }
 
@@ -95,6 +126,10 @@ impl EditorState {
         if let Some(prior) = &self.pre_play_maximized { dock.maximized = prior.clone(); }
         if !has_finite_geometry(&dock) {
             self.log("ERR", "Save layout failed: invalid docking geometry");
+            return;
+        }
+        if let Some(title) = duplicate_viewport(&dock) {
+            self.log("ERR", format!("Save layout failed: duplicate {title} viewport"));
             return;
         }
         let value = CustomLayout { version: VERSION, dock, game: Some(GamePreview::capture(self)) };

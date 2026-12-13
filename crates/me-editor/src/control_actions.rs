@@ -701,6 +701,10 @@ fn route_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
         return true;
     }
     if let Some((path, idx)) = parse_dock_tab_id(name, "DockMax_") {
+        // The maximized header occupies a synthetic r/0 in the view tree.
+        if path == "r" && idx == 0 && state.dock.maximized.take().is_some() {
+            return true;
+        }
         if let Some(tab) = state.dock.get_tab(&path, idx) {
             maximize_dock_tab(state, &path, idx, tab);
         }

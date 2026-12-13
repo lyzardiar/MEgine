@@ -477,7 +477,23 @@ pub fn attach_floating_windows(
     win_w: f32,
     win_h: f32,
 ) {
+    fn shows_viewport(node: &DockNode, id: &str) -> bool {
+        match node {
+            DockNode::Tabs { tabs, active } => {
+                tabs.get((*active).min(tabs.len().saturating_sub(1))).is_some_and(|tab| tab.id == id)
+            }
+            DockNode::Split { first, second, .. } => {
+                shows_viewport(first, id) || shows_viewport(second, id)
+            }
+        }
+    }
+
+    let maximized_viewport = state.dock.maximized.as_ref().map(|tab| tab.id.as_str())
+        .filter(|id| matches!(*id, "scene_view" | "game_view"));
     for fl in &state.dock.floating {
+        // The main dock already presents this viewport while maximized.
+        // Hide its original floating window so it cannot overlap the maximized controls.
+        if maximized_viewport.is_some_and(|id| shows_viewport(&fl.root, id)) { continue; }
         build_one_floating(tree, root, app, state, fl, win_w, win_h);
     }
 }

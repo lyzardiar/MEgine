@@ -138,6 +138,140 @@ fn custom_layout_game_preview_reads_old_dock_and_recovers_corrupt_preferences() 
 }
 
 #[test]
+fn custom_layout_rejects_duplicate_viewports_and_preserves_layouts() {
+    let project = tempdir().unwrap();
+    let root = project.path();
+    let mut state = editor(root);
+    let mut app = crate::build_editor_shell_app(true);
+    run_command("SaveCustomLayoutBtn", &mut state, &mut app);
+    let saved = std::fs::read_to_string(root.join(FILE)).unwrap();
+
+    let scene_leaf = || DockNode::Tabs {
+        tabs: vec![DockTab::new("scene_view", "Scene", false)],
+        active: 0,
+    };
+    let mut duplicate_scene = DockWorkspace::unity_two_by_three_layout();
+    duplicate_scene.main = DockNode::Split {
+        axis: me_ui::SplitAxis::Vertical,
+        ratio: 0.5,
+        first: Box::new(scene_leaf()),
+        second: Box::new(scene_leaf()),
+    };
+    let mut duplicate_game = DockWorkspace::default_editor_layout();
+    duplicate_game.detach_to_floating(DockTab::new("game_view", "Game Copy", true), [120.0, 90.0], [520.0, 320.0]);
+
+    for (title, dock, legacy) in [("Scene", duplicate_scene, false), ("Game", duplicate_game, true)] {
+        layout_file::write(root, FILE, &saved).unwrap();
+        state.apply_layout(EditorLayout::Tall);
+        state.dock = dock.clone();
+        let duplicate_workspace = ron::to_string(&state.dock).unwrap();
+        run_command("SaveCustomLayoutBtn", &mut state, &mut app);
+        assert_eq!(state.status_message, format!("Save layout failed: duplicate {title} viewport"));
+        assert_eq!(state.layout, EditorLayout::Tall);
+        assert_eq!(ron::to_string(&state.dock).unwrap(), duplicate_workspace);
+        assert_eq!(std::fs::read(root.join(FILE)).unwrap(), saved.as_bytes());
+
+        let malformed = if legacy {
+            ron::to_string(&dock).unwrap()
+        } else {
+            let invalid = CustomLayout {
+                version: VERSION,
+                dock,
+                game: Some(GamePreview { mute: true, ..Default::default() }),
+            };
+            ron::to_string(&invalid).unwrap()
+        };
+        layout_file::write(root, FILE, &malformed).unwrap();
+        assert_eq!(load(root).err().unwrap().kind(), io::ErrorKind::InvalidData);
+        state.apply_layout(EditorLayout::Tall);
+        run_command("Aspect_16x10", &mut state, &mut app);
+        let current = ron::to_string(&state.dock).unwrap();
+        let mut input = EditorInputController::default();
+        let tree = layout_menu(&state, &mut app);
+        click(&mut input, &mut app, &mut state, &tree, "LayoutMenuBtn");
+        let tree = layout_menu(&state, &mut app);
+        click(&mut input, &mut app, &mut state, &tree, "LoadCustomLayoutBtn");
+        assert_eq!(state.status_message, format!("Could not load custom layout: Duplicate {title} viewport"));
+        assert_eq!(state.layout, EditorLayout::Tall);
+        assert_eq!(ron::to_string(&state.dock).unwrap(), current);
+        assert_eq!(state.game_aspect, GameAspect::Ratio16x10);
+        assert!(!state.game_mute_audio);
+        assert_eq!(std::fs::read(root.join(FILE)).unwrap(), malformed.as_bytes());
+        assert_eq!(editor(root).layout, EditorLayout::Default);
+    }
+}
+
+#[test]
+fn custom_layout_accepts_presets_and_a_maximized_or_floating_viewport() {
+    let project = tempdir().unwrap();
+    let mut state = editor(project.path());
+    for layout in [EditorLayout::Default, EditorLayout::TwoByThree, EditorLayout::Tall, EditorLayout::Wide] {
+        state.apply_layout(layout);
+        let expected = ron::to_string(&state.dock).unwrap();
+        state.save_custom_layout();
+        let saved = load(project.path()).unwrap();
+        assert_eq!(ron::to_string(&saved.dock).unwrap(), expected);
+    }
+
+    state.apply_layout(EditorLayout::Default);
+    assert!(state.dock.float_existing_tab("r010", 1, [120.0, 90.0], [520.0, 320.0]).is_some());
+    state.dock.toggle_maximize(DockTab::new("scene_view", "Scene", false));
+    let expected = ron::to_string(&state.dock).unwrap();
+    state.save_custom_layout();
+    let saved = load(project.path()).unwrap();
+    assert_eq!(ron::to_string(&saved.dock).unwrap(), expected);
+    assert_eq!(saved.dock.maximized.as_ref().unwrap().id, "scene_view");
+    assert_eq!(saved.dock.floating.len(), 1);
+    assert!(saved.dock.is_tab_present("game_view"));
+}
+
+#[test]
+fn maximized_floating_viewport_presents_once_and_its_header_restores_the_window() {
+    for (index, tab_id, slot_id) in [(0, "scene_view", 0), (1, "game_view", 2)] {
+        let project = tempdir().unwrap();
+        let mut state = editor(project.path());
+        let mut app = crate::build_editor_app(true);
+        let viewport = state.dock.float_existing_tab("r010", index, [1070.0, 44.0], [520.0, 320.0]).unwrap().0;
+        let console = state.dock.float_existing_tab("r011", 1, [84.0, 550.0], [480.0, 320.0]).unwrap().0;
+        let viewport_window = format!("FloatWin_{viewport}");
+        let console_window = format!("FloatWin_{console}");
+        let build = |app: &mut App, state: &EditorState| {
+            crate::workspace::layout_published_workspace(app, state, 1600.0, 1000.0)
+        };
+        let slot_count = |tree: &UiTree| tree.iter().filter(|(_, node)| {
+            matches!(&node.kind, WidgetKind::ViewportSlot { view_id, .. } if *view_id == slot_id)
+        }).count();
+
+        let mut input = EditorInputController::default();
+        let tree = build(&mut app, &state);
+        assert_eq!(slot_count(&tree), 1);
+        assert!(find_named_rect(&tree, &viewport_window).is_some());
+        let float_maximize = format!("DockMax_f{viewport}_r_0");
+        click(&mut input, &mut app, &mut state, &tree, &float_maximize);
+        assert_eq!(state.dock.maximized.as_ref().unwrap().id, tab_id);
+        let tree = build(&mut app, &state);
+        assert_eq!(slot_count(&tree), 1);
+        assert!(find_named_rect(&tree, &viewport_window).is_none());
+        assert!(find_named_rect(&tree, &console_window).is_some());
+        assert_eq!(state.dock.floating.len(), 2);
+
+        state.save_custom_layout();
+        let mut reopened = editor(project.path());
+        assert_eq!(reopened.dock.maximized.as_ref().unwrap().id, tab_id);
+        let tree = build(&mut app, &reopened);
+        assert_eq!(slot_count(&tree), 1);
+        assert!(find_named_rect(&tree, &viewport_window).is_none());
+        click(&mut input, &mut app, &mut reopened, &tree, "DockMax_r_0");
+        assert!(reopened.dock.maximized.is_none());
+        let tree = build(&mut app, &reopened);
+        assert_eq!(slot_count(&tree), 1);
+        assert!(find_named_rect(&tree, &viewport_window).is_some());
+        assert!(find_named_rect(&tree, &console_window).is_some());
+        assert!(find_named_rect(&tree, &float_maximize).is_some());
+    }
+}
+
+#[test]
 fn custom_layout_game_preview_keeps_the_custom_size_and_honors_device_limits() {
     let project = tempdir().unwrap();
     let mut state = editor(project.path());
