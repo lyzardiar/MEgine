@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E327`、`E328`、`E329` 对应 `4a479d7e7c..035dc26be2`（含首尾）。Windows Debug 第 104 批的两项失败修复后连同相邻路径共 14 项通过，原 40 项关联检查无待修失败。证据在本地 `tmp/docs-artifacts/editor-wave2/batch105-*`。
+
 - `E324`、`E325`、`E326` 对应 `547a4b6a2f..f148895da9`（含首尾）。Windows Debug 初次有一项相机选择假设错误，修正后 28 项通过。跨模块补测 40 项中 38 项通过，Hub 模板行缺失可复现，脚本暂停心跳单跑通过，均进入修复队列。证据在本地 `tmp/docs-artifacts/editor-wave2/batch104-*`。
 
 - `E321`、`E322`、`E323` 对应 `144de99de0..526834c4ed`（含首尾）。Windows Debug 修正用例的切片序号与动态刚体条件后通过，扩展引用检查后 17 项通过。证据在本地 `tmp/docs-artifacts/editor-wave2/batch103-*`。
