@@ -105,6 +105,7 @@ impl MenuOwner {
                 layout::content_fit::MENU => {
                     world.get::<me_scene::ContentSizeFitter>(entity).is_some()
                 }
+                crate::inspector_image_fill::gradient::text::DIRECTION => world.get::<me_scene::UiText>(entity).is_some(),
                 crate::inspector_image_fill::gradient::MENU | crate::inspector_image_fill::gradient::DIRECTION => {
                     world.get::<me_scene::UiImage>(entity).is_some()
                 }

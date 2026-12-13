@@ -319,6 +319,7 @@ fn jump(state: &mut EditorState, app: &mut App, entity: Entity, key: &str) {
 }
 
 fn revert_item(state: &mut EditorState, app: &mut App, entity: Entity, key: &str, component: bool, keep_popup: bool) {
+    if !crate::inspector_image_fill::gradient::text::field_editable(key, state, &app.world, entity) { return; }
     let op = if component { SceneOp::RevertPrefabComponent { entity_bits: entity.to_bits(), component_key: key.into() } }
         else { SceneOp::RevertPrefabField { entity_bits: entity.to_bits(), field_key: key.into() } };
     if !transact(state, app, "Revert Prefab Override", op) { return; }

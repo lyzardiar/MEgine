@@ -23,7 +23,7 @@ pub(crate) mod drag;
 mod effects;
 mod gradient;
 pub use gradient::evaluate_image_gradient;
-use gradient::ImageGradient;
+use gradient::CanvasGradient;
 mod scrollbar;
 mod stream;
 mod text_lines;
@@ -58,7 +58,7 @@ pub struct CanvasDrawCommand<'a> {
     sprite_slice_id: u32,
     mask_source: bool,
     image_source: bool,
-    gradient: Option<(ImageGradient, UiRect)>,
+    gradient: Option<(CanvasGradient, UiRect)>,
 }
 
 impl CanvasDrawCommand<'_> {
@@ -69,12 +69,15 @@ impl CanvasDrawCommand<'_> {
 
     pub fn is_image_source(&self) -> bool { self.image_source }
 
+    fn apply_gradient(&self, quad: OrderedQuad) -> OrderedQuad {
+        self.gradient.map_or(quad, |(gradient, rect)| gradient.apply(quad, rect))
+    }
+
     fn apply_image_gradient(&self, quad: OrderedQuad) -> OrderedQuad {
-        if let Some((gradient, rect)) = self.gradient
-            && matches!(self.primitive, CanvasPrimitive::Solid { .. } | CanvasPrimitive::Sprite(_) | CanvasPrimitive::SpriteTile { .. })
-        {
-            gradient.apply(quad, rect)
-        } else { quad }
+        match self.primitive {
+            CanvasPrimitive::Solid { .. } | CanvasPrimitive::Sprite(_) | CanvasPrimitive::SpriteTile { .. } => self.apply_gradient(quad),
+            _ => quad,
+        }
     }
 
     /// Font source for generated text, such as a dropdown row's caption.
@@ -278,7 +281,7 @@ impl CanvasRuntime {
                     (mask.is_none() && has_reference && !missing).then(|| resolve_sprite(image.sprite_guid, &image.sprite_path, image.sprite_slice_id)).flatten()
                 });
                 let color = with_alpha(image_visuals.tint(node.entity, image, field, button, state, swap.is_some()), alpha);
-                let gradient = ImageGradient::from_image(image, rect);
+                let gradient = CanvasGradient::for_rect(image.linear_gradient.as_ref(), rect);
                 if image.has_render_texture() && let Some(sample) = crate::render_texture::sample(world, node.entity) {
                     use crate::render_texture::CanvasSample;
                     let (rect, primitive, color) = match sample {
@@ -408,14 +411,16 @@ impl CanvasRuntime {
                 let layout = crate::canvas_content_fit::canvas_text_layout(text, node.pixel_perfect);
                 let rich = if display == effective {
                     let (hover, press) = self.text_link_visual(node.entity);
-                    self.frame().rich_paint(world, node.entity, hover, press)
+                    self.frame().rich_paint(world, node.entity, hover, press, text.override_color_tags)
                 } else { None };
                 let font_size = self.frame().auto_sized_font_size(node.entity).unwrap_or(text.font_size);
                 let primitive = CanvasPrimitive::Text { text: rich.map_or(display, |rich| rich.layout.parsed.text()), font_size: font_size * node.target_scale_y, horizontal, layout, rich };
                 let mut color = text_color;
                 color[3] *= placeholder_opacity;
                 let color = with_alpha(color, alpha);
-                commands.push(CanvasDrawCommand { gradient: None, image_source: false, mask_source: false, entity: node.entity, rect, clip: visible_rect, color, primitive, projected, sectors: None, text_source: Some(node.entity), authored_font_size: Some(font_size), sprite_guid: None, sprite_slice_id: 0 });
+                // The full paint rect is stable across glyphs, line breaks and ancestor clips.
+                let gradient = CanvasGradient::for_rect(text.linear_gradient.as_ref(), rect);
+                commands.push(CanvasDrawCommand { gradient, image_source: false, mask_source: false, entity: node.entity, rect, clip: visible_rect, color, primitive, projected, sectors: None, text_source: Some(node.entity), authored_font_size: Some(font_size), sprite_guid: None, sprite_slice_id: 0 });
             }
         }
         commands
@@ -455,16 +460,8 @@ impl CanvasRuntime {
                 CanvasPrimitive::RawTexture { texture, uv } => OrderedQuad::sprite(rect, uv, command.color, texture, me_gpu::QuadFilter::Nearest, clip),
                 CanvasPrimitive::MissingSprite => OrderedQuad::missing_sprite(rect, clip)
                     .with_opacity(self.frame().effective_group(command.entity).effective_alpha),
-                CanvasPrimitive::Text { rich, .. } => {
+                CanvasPrimitive::Text { .. } => {
                     self.frame().emit_text_quads(world, gpu, atlas, text_engine, &command, glyphs, |quad| emit(command, quad));
-                    if let Some(rich) = rich.filter(|rich| rich.underline())
-                        && !command.font_entity().and_then(|owner| world.get::<UiText>(owner)).is_some_and(|text| text.underline) {
-                        for segment in &rich.layout.segments {
-                            let bounds = [segment.rect.x, segment.underline_y, segment.rect.width, rich.layout.thickness];
-                            let color = rich.underline_color(segment.span_index, command.color[3]);
-                            emit(command, OrderedQuad::solid(bounds, color, 0.0, clip).with_debug_source(command.debug_source()));
-                        }
-                    }
                     continue;
                 }
             };
@@ -516,12 +513,13 @@ impl CanvasFrame {
         root.projection.scene_text_raster_scale(node.paint_to_plane)
     }
 
-    /// Paint the same text command in a host-owned projection (e.g. Scene guides).
+    /// Emit atlas glyphs with their base tints. Use `emit_command_text_quads` to include
+    /// the per-pixel gradient, decorations and inline sprites in a host-owned projection.
     pub fn emit_command_text(&self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, command: &CanvasDrawCommand<'_>, glyphs: &mut Vec<TextQuadInstance>) {
         self.with_layout_text(|engine| self.emit_command_text_with_engine(gpu, atlas, engine, command, glyphs));
     }
 
-    /// Emit glyph and inline Sprite quads in production paint order for a host-owned projection.
+    /// Emit the complete text draw in production paint order for a host-owned projection.
     pub fn emit_command_text_quads(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, command: &CanvasDrawCommand<'_>, glyphs: &mut Vec<TextQuadInstance>, emit: impl FnMut(OrderedQuad)) {
         self.with_layout_text(|engine| self.emit_text_quads(world, gpu, atlas, engine, command, glyphs, emit));
     }
@@ -531,6 +529,9 @@ impl CanvasFrame {
     ) {
         let clip = Some(xywh(command.clip));
         let source = command.debug_source();
+        // Only glyphs and decorations use the text tint. Inline sprites (including
+        // their missing-asset outlines) keep their own RGB and shared opacity.
+        let ink = |quad| command.apply_gradient(quad).with_debug_source(source);
         if let CanvasPrimitive::Text { rich: Some(rich), .. } = command.primitive
             && (rich.layout.visible.is_some() || !rich.layout.inline_boxes.is_empty())
             && let Some((run, layout, _, geometry)) = self.command_text_run(command)
@@ -543,7 +544,7 @@ impl CanvasFrame {
                 match item {
                     CanvasRichTextItem::Glyph(mut glyph) => {
                         map_glyph_to_paint(&mut glyph, layout, geometry);
-                        emit(OrderedQuad::glyph(glyph.bounds, glyph.uv_rect, glyph.color, clip).with_debug_source(source));
+                        emit(ink(OrderedQuad::glyph(glyph.bounds, glyph.uv_rect, glyph.color, clip)));
                     }
                     CanvasRichTextItem::InlineSprite(item) => {
                         let Some(reference) = rich.layout.sprites.get(item.key) else { return; };
@@ -565,7 +566,7 @@ impl CanvasFrame {
                     }
                 }
             };
-            let color = |glyph: &me_ui::RichTextGlyph, color| rich.glyph_color(glyph, color, run.color[3]);
+            let color = |glyph: &me_ui::RichTextGlyph, color| rich.glyph_color(glyph, color, run.color);
             if let Some(visible) = &rich.layout.visible {
                 let raster_scale = geometry.map_or(1.0, CanvasTextGeometry::glyph_raster_scale);
                 engine.emit_canvas_visible_items(gpu, atlas, &rich.layout.parsed, run, style, visible, raster_scale, emit_item, color);
@@ -575,12 +576,22 @@ impl CanvasFrame {
         } else {
             self.emit_command_text_with_engine(gpu, atlas, engine, command, glyphs);
             for glyph in glyphs.drain(..) {
-                emit(OrderedQuad::glyph(glyph.bounds, glyph.uv_rect, glyph.color, clip).with_debug_source(source));
+                emit(ink(OrderedQuad::glyph(glyph.bounds, glyph.uv_rect, glyph.color, clip)));
             }
         }
         self.emit_text_lines(world, engine, command, |rect, color| {
-            emit(OrderedQuad::solid(xywh(rect), color, 0.0, clip).with_debug_source(source));
+            emit(ink(OrderedQuad::solid(xywh(rect), color, 0.0, clip)));
         });
+        if let CanvasPrimitive::Text { rich: Some(rich), .. } = command.primitive
+            && rich.underline()
+            && !command.font_entity().and_then(|owner| world.get::<UiText>(owner)).is_some_and(|text| text.underline)
+        {
+            for segment in &rich.layout.segments {
+                let bounds = [segment.rect.x, segment.underline_y, segment.rect.width, rich.layout.thickness];
+                let color = rich.underline_color(segment.span_index, command.color[3]);
+                emit(ink(OrderedQuad::solid(bounds, color, 0.0, clip)));
+            }
+        }
     }
 
     fn emit_command_text_with_engine(&self, gpu: &GpuDevice, atlas: &mut GlyphAtlas, engine: &mut TextEngine, command: &CanvasDrawCommand<'_>, glyphs: &mut Vec<TextQuadInstance>) {
@@ -590,7 +601,7 @@ impl CanvasFrame {
         if geometry.is_some_and(|geometry| geometry.logical) { shaping_layout.pixel_perfect = false; }
         let style = CanvasTextStyle { layout: shaping_layout, fonts: self.font_query(command.font_entity()) };
         if let CanvasPrimitive::Text { rich: Some(rich), .. } = command.primitive {
-            let color = |glyph: &me_ui::RichTextGlyph, color| rich.glyph_color(glyph, color, run.color[3]);
+            let color = |glyph: &me_ui::RichTextGlyph, color| rich.glyph_color(glyph, color, run.color);
             if let Some(visible) = &rich.layout.visible {
                 let raster_scale = geometry.map_or(1.0, CanvasTextGeometry::glyph_raster_scale);
                 engine.emit_canvas_visible_items(gpu, atlas, &rich.layout.parsed, run, style, visible, raster_scale,

@@ -24,7 +24,7 @@ fn ink_at(rich: CanvasRichTextPaint<'_>, run: TextRun<'_>, scalar: usize) -> Opt
     let index = styles.partition_point(|style| style.byte_range.end <= offset);
     let style = styles.get(index).filter(|style| style.byte_range.contains(&offset)).map(|r| r.style).unwrap_or_default();
     let glyph = RichTextGlyph { char_range: scalar..scalar + 1, color: style.color };
-    let color = rich.glyph_color(&glyph, glyph.authored_color(run.color), run.color[3]);
+    let color = rich.glyph_color(&glyph, glyph.authored_color(run.color), run.color);
     let links = parsed.links();
     let index = links.partition_point(|link| link.char_range.end <= scalar);
     let linked = rich.underline() && links.get(index).is_some_and(|link| link.char_range.contains(&scalar));

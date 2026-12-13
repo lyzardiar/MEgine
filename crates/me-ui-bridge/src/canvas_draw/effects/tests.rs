@@ -96,6 +96,8 @@ impl OrderedDrawObserver for MaskTrace {
 
 #[path = "gradient.rs"]
 mod image_gradient;
+#[path = "text_gradient.rs"]
+mod text_gradient;
 #[path = "transparent_mesh.rs"]
 mod transparent_mesh;
 

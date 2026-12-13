@@ -8,6 +8,8 @@ use me_scene::{EntityRecord, PrefabInstanceNode, prefab_diff::{PrefabFieldId, re
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree};
 use me_ui::icons::lucide as ic;
 
+use crate::inspector_image_fill::gradient::text as text_gradient;
+
 const COMPONENTS: &[(&str, &str)] = &[
     ("transform", "Transform"), ("rect_transform", "Rect"), ("sprite", "Sprite"), ("ui_canvas", "Canvas"),
     ("ui_shadow", "UiShadow"), ("ui_outline", "UiOutline"),
@@ -64,6 +66,7 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("canvas_renderer.maskable", &[crate::inspector_2d::canvas_renderer::MASK_ROW]),
     ("canvas_scaler.scale_mode", &["CanvasScaleModePickBtn", "CanvasScreenMatchPickBtn"]), ("canvas_scaler.reference_resolution", &["CanvasEdit_RefResX"]),
     ("ui_text.text", &["CanvasEdit_UiText"]), ("ui_text.font_size", &["CanvasEdit_UiFontSize"]), ("ui_text.line_height_scale", &["CanvasEdit_UiLineHeight"]),
+    (text_gradient::KEY, &[text_gradient::ENABLE]), (text_gradient::TAGS_KEY, &[text_gradient::TAGS]),
     ("ui_text.color", &["OpenColor_UiText"]), ("ui_text.h_align", &["UiAlignHPickBtn"]), ("ui_text.v_align", &["UiAlignVPickBtn"]),
     ("ui_input_field.on_value_changed", &["List_InputOnValueChanged", "Input_InputEventChanged_Target", "Input_InputEventChanged_Prefix", "Input_InputEventChanged_Function"]),
     ("ui_input_field.on_submit", &["List_InputOnSubmit", "Input_InputEventSubmit_Target", "Input_InputEventSubmit_Prefix", "Input_InputEventSubmit_Function"]),
@@ -209,7 +212,8 @@ pub(super) fn enabled(name: &str, app: &App, state: &EditorState, entity: Entity
 
 fn can_revert_row(state: &EditorState, app: &App, entity: Entity, key: &str) -> bool {
     use crate::inspector_image_fill_actions::slicing;
-    !matches!(key, slicing::CENTER_KEY | slicing::MULTIPLIER_KEY) || slicing::editable(state, app, entity).is_some()
+    text_gradient::field_editable(key, state, &app.world, entity)
+        && (!matches!(key, slicing::CENTER_KEY | slicing::MULTIPLIER_KEY) || slicing::editable(state, app, entity).is_some())
 }
 
 fn locate(tree: &UiTree, name: &str) -> Option<UiNodeId> {
@@ -340,7 +344,7 @@ pub(super) fn decorate_field(tree: &mut UiTree, app: &App, state: &EditorState, 
             tree.set_style(label, UiStyle { text_color: pk::HI, font: FontKind::SansSemibold, ..style });
         }
     } else {
-        let compact_label = width < 230.0 && !key.starts_with("canvas_renderer.") && key != crate::inspector_image_fill::gradient::KEY;
+        let compact_label = width < 230.0 && !key.starts_with("canvas_renderer.") && !matches!(key, crate::inspector_image_fill::gradient::KEY | text_gradient::KEY | text_gradient::TAGS_KEY);
         mark_label(tree, title.unwrap_or(row), compact_label);
     }
     if matches!(key, "is_static" | "tag" | "layer" | crate::inspector_image_fill::gradient::KEY) || row_toggle(key) || key == "name" && state.focused_input == FocusedInput::InspectorName { return; }

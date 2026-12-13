@@ -1,5 +1,8 @@
 use super::*;
 
+#[path = "text_gradient.rs"]
+mod gradient;
+
 #[test]
 fn canvas_inspector_geometry_and_text() {
     for width in [200.0, 368.0, 424.0] {

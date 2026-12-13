@@ -188,6 +188,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         }
         number(tree, state, body, "UiLineHeight", "Line Height", value.line_height_scale);
         swatch(tree, state, body, "OpenColor_UiText", "Vertex Color", value.color);
+        crate::inspector_image_fill::gradient::text::build(tree, state, world, body, entity, value);
         canvas_form::alignment(tree, state, body, value, input_body);
         if !input_body { checkbox_row(tree, body, text_overflow::WRAP, "Word Wrap", value.wrap); }
         text_overflow::build(tree, state, world, body, entity, role);

@@ -194,7 +194,7 @@ impl CanvasRuntime {
                 let clip = root.projection.visible;
                 let root_clip = crate::canvas_dropdown::popup_root_clip(root);
                 for graphic in &preview.graphics {
-                    let Some(command) = graphic.command(preview.alpha, resolve_sprite) else { continue; };
+                    let Some(command) = graphic.command(frame, preview.alpha, resolve_sprite) else { continue; };
                     let transform = mat4_from_2d(translation * graphic.plane * Mat3::from_scale(Vec2::new(1.0, -1.0)));
                     self.emit_quads(world, [command], gpu, atlas, engine, &mut glyphs, |command, quad| {
                         command.project_quad(quad, transform, root.projection.plane_to_clip, &[root_clip], Some([clip.x, clip.y, clip.width, clip.height]),
@@ -207,7 +207,7 @@ impl CanvasRuntime {
 }
 
 impl Graphic {
-    fn command(&self, alpha: f32, resolve_sprite: &mut impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>) -> Option<CanvasDrawCommand<'_>> {
+    fn command(&self, frame: &CanvasFrame, alpha: f32, resolve_sprite: &mut impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>) -> Option<CanvasDrawCommand<'_>> {
         let rect = self.rect.top_down();
         let mut command = CanvasDrawCommand { entity: self.entity, rect, clip: rect, color: [1.0; 4], projected: true, sectors: None,
             primitive: CanvasPrimitive::Solid { corner_radius: 0.0 }, text_source: None, authored_font_size: None, sprite_guid: None, sprite_slice_id: 0,
@@ -217,7 +217,7 @@ impl Graphic {
             let sprite = has_reference.then(|| resolve_sprite(image.sprite_guid, &image.sprite_path, image.sprite_slice_id)).flatten();
             command.color = image.color;
             command.image_source = true;
-            command.gradient = ImageGradient::from_image(image, rect);
+            command.gradient = CanvasGradient::for_rect(image.linear_gradient.as_ref(), rect);
             command.sprite_guid = image.sprite_guid;
             command.sprite_slice_id = image.sprite_slice_id;
             command.primitive = if image.draw_mode == SpriteDrawMode::Filled {
@@ -232,6 +232,9 @@ impl Graphic {
             else { CanvasPrimitive::Solid { corner_radius: image.corner_radius } };
         } else if let Some(text) = &self.text {
             command.color = text.color;
+            if !frame.input_text_owners.contains_key(&self.entity) {
+                command.gradient = CanvasGradient::for_rect(text.linear_gradient.as_ref(), rect);
+            }
             command.text_source = Some(self.entity);
             command.authored_font_size = Some(text.font_size);
             command.primitive = CanvasPrimitive::Text { text: &text.text, font_size: text.font_size, horizontal: crate::canvas_text_links::text_align(text.h_align),

@@ -1,4 +1,4 @@
-//! Canvas Image gradient Inspector and isolated color editing.
+//! Canvas Image and Text gradient Inspector and isolated color editing.
 
 use crate::{kit, menu_engine::{MenuEntry, item_ex}, state::{ColorTarget, EditorState, FocusPanel, OpenMenu}, theme_ext::pk};
 use me_app::App;
@@ -8,6 +8,7 @@ use me_ui::{FontKind, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
 mod ui;
+pub(crate) mod text;
 pub(crate) use ui::{build, picker_channel, picker_footer};
 #[path = "gradient_probe.rs"]
 pub(crate) mod probe;
@@ -30,19 +31,22 @@ const CHANNELS: [&str; 4] = ["UiImageGradientR", "UiImageGradientG", "UiImageGra
 const TRACKS: [&str; 4] = ["Slider_ColorR", "Slider_ColorG", "Slider_ColorB", "Slider_ColorA"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Endpoint { Start, End }
+pub(crate) enum Endpoint { Start, End, TextStart, TextEnd }
 
 impl Endpoint {
-    pub(crate) fn id(self) -> &'static str { match self { Self::Start => START, Self::End => END } }
-    pub(crate) fn title(self) -> &'static str { match self { Self::Start => "Start Color", Self::End => "End Color" } }
-    fn get(self, gradient: &Gradient) -> [f32; 4] { match self { Self::Start => gradient.start_color, Self::End => gradient.end_color } }
-    fn put(self, gradient: &mut Gradient, value: [f32; 4]) { match self { Self::Start => gradient.start_color = value, Self::End => gradient.end_color = value } }
+    fn text(self) -> bool { matches!(self, Self::TextStart | Self::TextEnd) }
+    pub(crate) fn id(self) -> &'static str { match self { Self::Start => START, Self::End => END, Self::TextStart => text::START, Self::TextEnd => text::END } }
+    pub(crate) fn title(self) -> &'static str { match self { Self::Start | Self::TextStart => "Start Color", Self::End | Self::TextEnd => "End Color" } }
+    fn get(self, gradient: &Gradient) -> [f32; 4] { match self { Self::Start | Self::TextStart => gradient.start_color, Self::End | Self::TextEnd => gradient.end_color } }
+    fn put(self, gradient: &mut Gradient, value: [f32; 4]) { match self { Self::Start | Self::TextStart => gradient.start_color = value, Self::End | Self::TextEnd => gradient.end_color = value } }
 }
 
 pub(crate) struct Draft {
     owner: Entity,
     endpoint: Endpoint,
     value: Gradient,
+    original: Gradient,
+    ticket: u64,
     focus: usize,
     text: [Option<crate::inspector_graphic_effects::InspectorDraftText>; 4],
     rejected: bool,
@@ -50,6 +54,7 @@ pub(crate) struct Draft {
 }
 
 impl Draft {
+    fn marker(&self) -> String { format!("GradientPickerSession::{}", self.ticket) }
     fn invalid(&self) -> bool { self.rejected || self.text.iter().flatten().any(|text| parse_channel(&text.value).is_none()) }
 }
 
@@ -57,12 +62,13 @@ fn parse_channel(text: &str) -> Option<f32> { text.trim().parse::<f32>().ok().fi
 
 fn valid(value: f32) -> bool { value.is_finite() && (0.0..=1.0).contains(&value) }
 
-pub(crate) fn tab_control(id: &str) -> bool { matches!(id, MENU | ENABLE | DIRECTION | REVERSE | START | END) }
+pub(crate) fn tab_control(id: &str) -> bool { matches!(id, MENU | ENABLE | DIRECTION | REVERSE | START | END) || text::control(id) }
 
 fn popup_target(state: &EditorState) -> Option<&'static str> {
     if state.open_menu != OpenMenu::CanvasPicker { return None; }
     let items = match state.canvas_picker.as_deref()? {
         DIRECTION => [HORIZONTAL, VERTICAL],
+        text::DIRECTION => [text::HORIZONTAL, text::VERTICAL],
         MENU => [RESET, REVERT],
         _ => return None,
     };
@@ -91,8 +97,8 @@ fn discard_locked_draft(state: &mut EditorState) -> bool {
 }
 
 fn discard_locked_owner(state: &mut EditorState, world: &World) -> bool {
-    if state.image_gradient_draft.as_ref().is_some_and(|draft| crate::inspector_2d_actions::object_locked(state, world, draft.owner)) { return cancel(state); }
-    discard_locked_draft(state)
+    if state.image_gradient_draft.as_ref().is_some_and(|draft| !current(state, world, draft)) { return cancel(state); }
+    false
 }
 
 fn active(state: &EditorState, draft: &Draft) -> bool {
@@ -100,8 +106,19 @@ fn active(state: &EditorState, draft: &Draft) -> bool {
         && state.open_menu == OpenMenu::ColorPicker && state.color_target == Some(ColorTarget::ImageGradient(draft.endpoint))
 }
 
+fn current(state: &EditorState, world: &World, draft: &Draft) -> bool {
+    if !active(state, draft) || crate::inspector_2d_actions::object_locked(state, world, draft.owner) { return false; }
+    let saved = if draft.endpoint.text() {
+        if !text::editable(state, world, draft.owner) { return false; }
+        world.get::<me_scene::UiText>(draft.owner).and_then(|text| text.linear_gradient)
+    } else {
+        world.get::<UiImage>(draft.owner).and_then(|image| image.linear_gradient)
+    };
+    saved == Some(draft.original)
+}
+
 fn preview(state: &EditorState, owner: Entity) -> Option<&Gradient> {
-    state.image_gradient_draft.as_ref().filter(|draft| draft.owner == owner && active(state, draft)).map(|draft| &draft.value)
+    state.image_gradient_draft.as_ref().filter(|draft| !draft.endpoint.text() && draft.owner == owner && active(state, draft)).map(|draft| &draft.value)
 }
 
 pub(crate) fn picker_color(state: &EditorState, endpoint: Endpoint) -> [f32; 4] {
@@ -168,6 +185,7 @@ fn can_revert(state: &EditorState, app: &App, owner: Entity) -> bool {
 }
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option<Vec<MenuEntry>> {
+    if id == text::DIRECTION { return Some(text::direction_entries(state, app)); }
     let owner = state.inspected_entity();
     let value = owner.and_then(|owner| app.world.get::<UiImage>(owner)).and_then(|image| image.linear_gradient.as_ref());
     let can_edit = owner.is_some_and(|owner| editable(state, owner) && !crate::inspector_2d_actions::object_locked(state, &app.world, owner));
@@ -185,7 +203,30 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option
     }
 }
 
+fn open_endpoint(state: &mut EditorState, owner: Entity, endpoint: Endpoint, value: Gradient) {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT_TICKET: AtomicU64 = AtomicU64::new(1);
+    state.close_menus();
+    let mut draft = Draft { owner, endpoint, value, original: value, ticket: NEXT_TICKET.fetch_add(1, Ordering::Relaxed),
+        focus: 0, text: [const { None }; 4], rejected: false, drag: None };
+    focus_picker(&mut draft, 0);
+    state.image_gradient_draft = Some(draft);
+    state.color_target = Some(ColorTarget::ImageGradient(endpoint));
+    state.open_menu = OpenMenu::ColorPicker;
+}
+
+fn focus_control(state: &mut EditorState, app: &mut App, owner: Entity, id: &str) {
+    state.focus_panel = FocusPanel::Inspector;
+    crate::keyboard::finish_text_focus(state, app);
+    state.canvas_controls.focus = Some(id.into());
+    if app.world.get::<PrefabInstanceNode>(owner).is_some() {
+        state.prefab_ui.focus_fallbacks.clear();
+        state.prefab_ui.keyboard = Some(id.into());
+    }
+}
+
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if text::command(id, state, app) { return true; }
     if !tab_control(id) && !matches!(id, HORIZONTAL | VERTICAL | RESET | REVERT | CONFIRM | CANCEL) { return false; }
     let anchor = match id {
         HORIZONTAL | VERTICAL => Some(DIRECTION),
@@ -199,9 +240,10 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
     if id == CANCEL { return cancel(state); }
     if id == CONFIRM {
         if let Some(draft) = state.image_gradient_draft.as_ref().filter(|draft| active(state, draft) && !draft.invalid()) {
-            let (owner, value) = (draft.owner, draft.value.clone());
+            let (owner, value, endpoint) = (draft.owner, draft.value, draft.endpoint);
             cancel(state);
-            commit(state, app, owner, Some(value), "Edit Image Gradient Color");
+            if endpoint.text() { text::write_gradient(state, app, owner, Some(value), "Edit Text Gradient Color"); }
+            else { commit(state, app, owner, Some(value), "Edit Image Gradient Color"); }
         }
         return true;
     }
@@ -209,15 +251,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
     let Some(image) = app.world.get::<UiImage>(owner) else { return true; };
     let mut value = image.linear_gradient.clone();
     if !editable(state, owner) || crate::inspector_2d_actions::object_locked(state, &app.world, owner) { return true; }
-    if tab_control(id) {
-        state.focus_panel = FocusPanel::Inspector;
-        crate::keyboard::finish_text_focus(state, app);
-        state.canvas_controls.focus = Some(id.into());
-        if app.world.get::<PrefabInstanceNode>(owner).is_some() {
-            state.prefab_ui.focus_fallbacks.clear();
-            state.prefab_ui.keyboard = Some(id.into());
-        }
-    }
+    if tab_control(id) { focus_control(state, app, owner, id); }
     match id {
         MENU | DIRECTION => {
             if id == DIRECTION && value.is_none() { return true; }
@@ -231,13 +265,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
         }
         START | END => {
             let Some(value) = value.filter(|value| value.is_valid()) else { return true; };
-            state.close_menus();
-            let endpoint = if id == START { Endpoint::Start } else { Endpoint::End };
-            let mut draft = Draft { owner, endpoint, value, focus: 0, text: [const { None }; 4], rejected: false, drag: None };
-            focus_picker(&mut draft, 0);
-            state.image_gradient_draft = Some(draft);
-            state.color_target = Some(ColorTarget::ImageGradient(endpoint));
-            state.open_menu = OpenMenu::ColorPicker;
+            open_endpoint(state, owner, if id == START { Endpoint::Start } else { Endpoint::End }, value);
         }
         ENABLE => commit(state, app, owner, value.is_none().then(Gradient::default), "Toggle Linear Gradient"),
         HORIZONTAL | VERTICAL | REVERSE => {
@@ -310,6 +338,8 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, phase
     }
     let id = crate::controls_ctx::hover_name(tree, point[0], point[1]);
     if let Some(draft) = state.image_gradient_draft.as_mut() {
+        let marker = draft.marker();
+        if !tree.iter().any(|(_, node)| node.name == marker) { return true; }
         if let Some(channel) = CHANNELS.iter().position(|name| *name == id) { focus_picker(draft, channel); return true; }
         if let Some(channel) = TRACKS.iter().position(|name| *name == id)
             && let Some(rect) = crate::workspace::find_rect(tree, &id) {
@@ -323,9 +353,10 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, phase
         if crate::controls_ctx::region_at(tree, point[0], point[1], &["ColorPickerPopover"]).is_some() { return true; }
         cancel(state);
     }
-    if matches!(id.as_str(), HORIZONTAL | VERTICAL | RESET | REVERT)
+    if text::control(&id) && !text::current_tree(tree, state) { return true; }
+    if matches!(id.as_str(), HORIZONTAL | VERTICAL | RESET | REVERT | text::HORIZONTAL | text::VERTICAL)
         && !crate::inspector_actions::components::pointer_menu_current(tree, state) { return true; }
-    if tab_control(&id) || matches!(id.as_str(), HORIZONTAL | VERTICAL | RESET | REVERT) { return command(&id, state, app); }
+    if tab_control(&id) || matches!(id.as_str(), HORIZONTAL | VERTICAL | RESET | REVERT | text::HORIZONTAL | text::VERTICAL) { return command(&id, state, app); }
     false
 }
 
@@ -345,14 +376,18 @@ pub(crate) fn motion(state: &mut EditorState, x: f32) -> bool {
 /// Temporarily supplies only the Scene Canvas draw with the current draft.
 /// Bypassing change detection also keeps authoring dirty/reconciliation systems out of this draw.
 pub(crate) fn with_scene_preview<R>(state: &EditorState, world: &mut World, draw: impl FnOnce(&mut World) -> R) -> R {
-    let restore = state.image_gradient_draft.as_ref().filter(|draft| active(state, draft) && !crate::inspector_2d_actions::object_locked(state, world, draft.owner)).and_then(|draft| {
-        let mut image = world.get_mut::<UiImage>(draft.owner)?;
-        let saved = image.bypass_change_detection().linear_gradient.replace(draft.value.clone());
-        Some((draft.owner, saved))
-    });
+    let draft = state.image_gradient_draft.as_ref().filter(|draft| current(state, world, draft));
+    let replace = |world: &mut World, draft: &Draft, value: Gradient| {
+        if draft.endpoint.text() {
+            if let Some(mut text) = world.get_mut::<me_scene::UiText>(draft.owner) {
+                text.bypass_change_detection().linear_gradient = Some(value);
+            }
+        } else if let Some(mut image) = world.get_mut::<UiImage>(draft.owner) {
+            image.bypass_change_detection().linear_gradient = Some(value);
+        }
+    };
+    if let Some(draft) = draft { replace(world, draft, draft.value); }
     let result = draw(world);
-    if let Some((owner, saved)) = restore && let Some(mut image) = world.get_mut::<UiImage>(owner) {
-        image.bypass_change_detection().linear_gradient = saved;
-    }
+    if let Some(draft) = draft { replace(world, draft, draft.original); }
     result
 }

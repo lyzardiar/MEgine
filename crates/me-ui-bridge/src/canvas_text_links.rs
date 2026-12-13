@@ -61,6 +61,7 @@ pub struct CanvasRichTextPaint<'a> {
     hovered: Option<u32>,
     pressed: Option<u32>,
     enabled: bool,
+    override_color_tags: bool,
 }
 
 impl CanvasRichTextPaint<'_> {
@@ -81,22 +82,30 @@ impl CanvasRichTextPaint<'_> {
         color
     }
 
-    pub(crate) fn glyph_color(self, glyph: &me_ui::RichTextGlyph, color: [f32; 4], alpha: f32) -> [f32; 4] {
+    fn link_color(self, scalar: usize) -> Option<[u8; 4]> {
+        if self.override_color_tags { None } else { self.layout.parsed.link_color_at(scalar) }
+    }
+
+    pub(crate) fn glyph_color(self, glyph: &me_ui::RichTextGlyph, authored: [f32; 4], base: [f32; 4]) -> [f32; 4] {
+        // Override at paint time so toggling color tags cannot alter the shaped
+        // spans, link hit areas or overflow snapshot. Keep the effective run alpha.
+        let color = if self.override_color_tags { base } else { authored };
+        let alpha = base[3];
         if self.layout.visible.is_some() {
             let ranges = &self.layout.linked_ranges;
             let i = ranges.partition_point(|(range, _)| range.end <= glyph.char_range.start);
             let Some((_, span)) = ranges.get(i).filter(|(range, _)| range.start <= glyph.char_range.start && glyph.char_range.end <= range.end) else { return color; };
-            return self.tint(*span, self.layout.parsed.link_color_at(glyph.char_range.start).map(|_| color), alpha);
+            return self.tint(*span, self.link_color(glyph.char_range.start).map(|_| color), alpha);
         }
         let links = self.layout.parsed.links();
         let index = links.partition_point(|span| span.char_range.end <= glyph.char_range.start);
         links.get(index).filter(|span| span.char_range.contains(&glyph.char_range.start))
-            .map_or(color, |span| self.tint(span.span_index, self.layout.parsed.link_color_at(glyph.char_range.start).map(|_| color), alpha))
+            .map_or(color, |span| self.tint(span.span_index, self.link_color(glyph.char_range.start).map(|_| color), alpha))
     }
 
     pub(crate) fn underline_color(self, span: u32, alpha: f32) -> [f32; 4] {
         let parsed = &self.layout.parsed;
-        let authored = parsed.link_color_at(parsed.links()[span as usize].char_range.start).map(|rgba| {
+        let authored = self.link_color(parsed.links()[span as usize].char_range.start).map(|rgba| {
             let [r, g, b, a] = rgba.map(|channel| f32::from(channel) / 255.0);
             [r, g, b, a * alpha]
         });
@@ -253,11 +262,11 @@ impl CanvasFrame {
             && world.get::<UiTextLinks>(entity).is_none_or(|links| links.interactable)
     }
 
-    pub(crate) fn rich_paint<'a>(&'a self, world: &'a World, entity: Entity, hovered: Option<u32>, pressed: Option<u32>) -> Option<CanvasRichTextPaint<'a>> {
+    pub(crate) fn rich_paint<'a>(&'a self, world: &'a World, entity: Entity, hovered: Option<u32>, pressed: Option<u32>, override_color_tags: bool) -> Option<CanvasRichTextPaint<'a>> {
         let layout = self.text_links.get(&entity)?;
         let settings = world.get::<UiTextLinks>(entity).unwrap_or(&DEFAULT_LINKS);
         let enabled = settings.interactable && self.group_accepts_pointer(entity);
-        Some(CanvasRichTextPaint { layout, settings, hovered, pressed, enabled })
+        Some(CanvasRichTextPaint { layout, settings, hovered, pressed, enabled, override_color_tags })
     }
 }
 
