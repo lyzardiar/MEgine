@@ -103,21 +103,22 @@ pub(crate) fn sync_preview(state: &EditorState, renderer: &mut SceneRenderer) {
     let Some((_, _, Ok(model))) = cache.as_mut() else { return };
     let key = SkinMeshKey::new(model.source.guid, &model.source.relative, 0);
     let name = model.source.path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("Model");
-    if let Some(skin) = model.skin() && (model.mesh_id != renderer.skinned_mesh_id(&key) || model.mesh_id.is_none()) && !model.upload_failed {
-        model.mesh_id = renderer.upload_cooked_skin_mesh(key, name, model.source.relative.clone(), &model.cooked.mesh, skin);
-        model.upload_failed = model.mesh_id.is_none();
-    }
-    if let Some(id) = renderer.static_model_id(&key).filter(|_| model.skin().is_none()) {
-        model.mesh_id = Some(id);
-        model.upload_failed = false;
-    } else if model.cooked.skin.is_none() {
-        if !model.upload_failed {
-            model.mesh_id = renderer.upload_static_model(key, name, model.source.relative.clone(), &model.cooked.mesh);
+    if let Some(skin) = model.skin() {
+        if let Some(id) = renderer.skinned_mesh_id(&key) {
+            model.mesh_id = Some(id);
+            model.upload_failed = false;
+        } else if !model.upload_failed {
+            model.mesh_id = renderer.upload_cooked_skin_mesh(key, name, model.source.relative.clone(), &model.cooked.mesh, skin);
             model.upload_failed = model.mesh_id.is_none();
         }
-    } else if model.mesh_id.and_then(|id| renderer.mesh_metadata(id))
-        .is_none_or(|meta| meta.source_path.as_deref() != Some(model.source.relative.as_str())) {
-        model.mesh_id = renderer.upload_named_mesh(name, Some(model.source.relative.clone()), &model.cooked.mesh);
+    } else if let Some(id) = renderer.static_model_id(&key) {
+        model.mesh_id = Some(id);
+        model.upload_failed = false;
+    } else if !model.upload_failed {
+        // Invalid rigs can still display their static geometry. A failed skin
+        // upload, however, must never silently switch an otherwise valid rig.
+        model.mesh_id = renderer.upload_static_model(key, name, model.source.relative.clone(), &model.cooked.mesh);
+        model.upload_failed = model.mesh_id.is_none();
     }
     if let Some(id) = model.mesh_id {
         model.texture_error = renderer.bind_model_albedo(id, model.cooked.material.albedo.as_ref()).err().map(str::to_owned);
