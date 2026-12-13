@@ -97,13 +97,7 @@ pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuE
     let hidden = state.selected.is_some_and(|e| state.hidden_entities.contains(&e.to_bits()));
     let locked = state.selected.is_some_and(|e| state.locked_entities.contains(&e.to_bits()));
     let has_parent = state.selected.is_some_and(|e| app.world.get::<ParentEntity>(e).is_some());
-    let has_child = state.selected.is_some_and(|sel| {
-        app.world
-            .archetypes()
-            .iter()
-            .flat_map(|a| a.entities())
-            .any(|er| app.world.get::<ParentEntity>(er.id()).is_some_and(|p| p.0 == sel))
-    });
+    let has_child = crate::panels::hierarchy_search::first_child(app, state).is_some();
 
     use crate::inspector_panel::prefab::prefab_ops;
     let child_locked = state.selected.is_some_and(|entity| prefab_ops::child_locked(app, entity));
@@ -123,9 +117,9 @@ pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuE
         item_ex("InspFocusBtn", Some(ic::CROSSHAIR), "Focus Selected", "F", has_sel, false),
         item_ex("HierCopyPathBtn", Some(ic::LINK), "Copy Hierarchy Path", "", has_sel, false),
         item_ex("HierSelectChildrenBtn", Some(ic::LIST_TREE), "Select Child", "", has_child, false),
-        item_ex("UnparentBtn", Some(ic::ARROW_LEFT), "Unparent", "", has_parent && !child_locked, false),
-        item_ex("HierMoveUpBtn", None, "Move Up", "Alt+Up", has_sel && !child_locked, false),
-        item_ex("HierMoveDownBtn", None, "Move Down", "Alt+Down", has_sel && !child_locked, false),
+        item_ex("UnparentBtn", Some(ic::ARROW_LEFT), "Unparent", "", has_parent && !state.is_playing && !child_locked, false),
+        item_ex("HierMoveUpBtn", None, "Move Up", "Alt+Up", has_sel && !state.is_playing && !child_locked, false),
+        item_ex("HierMoveDownBtn", None, "Move Down", "Alt+Down", has_sel && !state.is_playing && !child_locked, false),
         MenuEntry::Separator,
         item("CreateEmptyBtn", Some(ic::BOX), "Create Empty", "Ctrl+Shift+N"),
         item_ex("CreateParentBtn", Some(ic::FOLDER_PLUS), "Create Empty Parent", "", has_sel && !state.is_playing && !child_locked, false),
@@ -142,11 +136,10 @@ pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuE
         item_ex("Win_Inspector", Some(ic::SETTINGS), "Properties...", "", has_sel, false),
     ];
     if let Some(node) = state.selected.and_then(|entity| app.world.get::<me_scene::PrefabInstanceNode>(entity)) {
-        let resolve = matches!(node.source_state, me_scene::PrefabSourceState::Resolved { .. });
         let locate = !matches!(node.source_state, me_scene::PrefabSourceState::MissingAsset | me_scene::PrefabSourceState::UnsupportedVersion { .. });
         let children = vec![
             item_ex("HierPrefabSelectAsset", Some(ic::PACKAGE), "Select Prefab Asset", "", locate, false),
-            item_ex("HierPrefabRevertAll", Some(ic::ROTATE_CCW), "Revert All", "", resolve && !state.is_playing, false),
+            item_ex("HierPrefabRevertAll", Some(ic::ROTATE_CCW), "Revert All", "", prefab_ops::can_revert_instance(state, app, node), false),
             item_ex("HierPrefabUnpack", None, "Unpack Prefab", "", !state.is_playing, false),
         ];
         entries.insert(0, MenuEntry::Separator);

@@ -17,23 +17,44 @@ pub(super) fn entities(app: &mut App, state: &EditorState) -> Vec<Entity> {
     let mut query = app.world.query_filtered::<Entity, (Or<(With<LocalTransform>, With<Tilemap>)>, Without<TransientSceneEntity>)>();
     if raw.is_empty() { return query.iter(&app.world).collect(); }
 
+    let (name, types) = parse_filter(&app.world, raw);
+    let mut hits: Vec<_> = query.iter(&app.world).filter(|&entity| matches_filter(&app.world, entity, &name, &types)).collect();
+    hits.sort_unstable_by_key(|entity| entity.index());
+    hits
+}
+
+fn parse_filter(world: &World, raw: &str) -> (String, Vec<Filter>) {
     let lower = raw.to_lowercase();
     let mut types = Vec::new();
     let mut words = Vec::new();
     for token in lower.split_whitespace() {
         if let Some(ty) = token.strip_prefix("t:") {
-            if !ty.is_empty() { types.push(Filter::new(&app.world, ty)); }
+            if !ty.is_empty() { types.push(Filter::new(world, ty)); }
         } else {
             words.push(token);
         }
     }
-    let name = words.join(" ");
-    let mut hits: Vec<_> = query.iter(&app.world).filter(|&e| {
-        types.iter().all(|ty| ty.matches(&app.world, e))
-            && (name.is_empty() || entity_name(&app.world, e).to_lowercase().contains(&name))
-    }).collect();
-    hits.sort_unstable_by_key(|e| e.index());
-    hits
+    (words.join(" "), types)
+}
+
+fn matches_filter(world: &World, entity: Entity, name: &str, types: &[Filter]) -> bool {
+    types.iter().all(|ty| ty.matches(world, entity))
+        && (name.is_empty() || entity_name(world, entity).to_lowercase().contains(name))
+}
+
+pub(crate) fn first_child(app: &App, state: &EditorState) -> Option<Entity> {
+    let selected = state.selected?;
+    let raw = state.hierarchy_search.trim();
+    let world = &app.world;
+    if let Some(hits) = crate::asset_db::scene_refs::entities(app, state) {
+        return hits.into_iter().find(|&entity|
+            world.get::<me_ecs::ParentEntity>(entity).is_some_and(|parent| parent.0 == selected));
+    }
+    let children = crate::canvas_ops::siblings(world, Some(selected));
+    if raw.is_empty() { return children.first().copied(); }
+    let (name, types) = parse_filter(world, raw);
+    children.into_iter().filter(|&entity| matches_filter(world, entity, &name, &types))
+        .min_by_key(|entity| entity.index())
 }
 
 enum Filter {

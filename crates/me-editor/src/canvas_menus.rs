@@ -49,7 +49,7 @@ pub(crate) fn ui_menu(playing: bool) -> MenuEntry {
 
 pub(crate) fn camera_menu(playing: bool) -> MenuEntry {
     submenu("go-camera", Some(ic::VIDEO), "Camera", vec![
-        item("CreateCameraBtn", Some(ic::VIDEO), "Perspective Camera", ""),
+        item_ex("CreateCameraBtn", Some(ic::VIDEO), "Perspective Camera", if playing { "Read-only while playing" } else { "" }, !playing, false),
         item("CreateCamera2DBtn", Some(ic::VIDEO), "Orthographic 2D Camera", ""),
         item_ex(crate::inspector_camera_follow_2d::actions::CREATE, Some(ic::VIDEO), "Orthographic Follow Camera 2D", if playing { "Read-only while playing" } else { "" }, !playing, false),
     ])

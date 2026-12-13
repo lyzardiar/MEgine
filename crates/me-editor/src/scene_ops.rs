@@ -635,17 +635,9 @@ impl EditorState {
         }
     }
 
-    pub fn select_first_child(&mut self, app: &App) {
-        let Some(sel) = self.selected else { return };
-        for arch in app.world.archetypes().iter() {
-            for er in arch.entities() {
-                let e = er.id();
-                if app.world.get::<ParentEntity>(e).is_some_and(|p| p.0 == sel) {
-                    self.collapsed_nodes.remove(&sel.to_bits());
-                    self.select_entity(Some(e), app);
-                    return;
-                }
-            }
+    pub fn select_first_child(&mut self, app: &mut App) {
+        if let Some(child) = crate::panels::hierarchy_search::first_child(app, self) {
+            audio::actions::select(self, app, Some(child), crate::state::FocusPanel::Hierarchy);
         }
     }
 

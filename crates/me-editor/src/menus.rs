@@ -179,7 +179,7 @@ pub fn attach_active_popover(
                 } else { item_ex("HierCopyBtn", Some(ic::COPY), "Copy", "Ctrl+C", can_copy, false) },
                 item_ex("HierPasteBtn", Some(ic::CLIPBOARD), "Paste", "Ctrl+V", has_clip, false),
                 item_ex("HierDupBtn", Some(ic::COPY_PLUS), "Duplicate", "Ctrl+D", can_copy && !child_locked, false),
-                item_ex("HierDelBtn", Some(ic::TRASH_2), "Delete", "Del", has_sel, false),
+                item_ex("HierDelBtn", Some(ic::TRASH_2), "Delete", "Del", has_sel && !child_locked, false),
                 MenuEntry::Separator,
                 item_ex("InspFocusBtn", Some(ic::CROSSHAIR), "Frame Selected", "F", has_sel, false),
                 MenuEntry::Separator,
@@ -229,10 +229,10 @@ pub fn attach_active_popover(
                 submenu("go-audio", Some(ic::MUSIC), "Audio", create_audio_entries(!state.is_playing)),
                 crate::canvas_menus::camera_menu(state.is_playing),
                 MenuEntry::Separator,
-                item_ex("AlignWithViewBtn", Some(ic::COMPASS), "Align With View", "Ctrl+Shift+F", has_sel, false),
-                item_ex("MoveToViewBtn", Some(ic::LOCATE_FIXED), "Move To View", "Ctrl+Alt+F", has_sel, false),
+                item_ex("AlignWithViewBtn", Some(ic::COMPASS), "Align With View", "Ctrl+Shift+F", state.can_move_selected_in_view(app), false),
+                item_ex("MoveToViewBtn", Some(ic::LOCATE_FIXED), "Move To View", "Ctrl+Alt+F", state.can_move_selected_in_view(app), false),
                 item_ex("ToggleActiveBtn", Some(ic::EYE), "Toggle Active State", "Alt+Shift+A", has_sel && !state.is_playing, false),
-                item_ex("UnparentBtn", Some(ic::ARROW_LEFT), "Unparent", "", has_parent, false),
+                item_ex("UnparentBtn", Some(ic::ARROW_LEFT), "Unparent", "", has_parent && !state.is_playing && !child_locked, false),
             ],
         ),
         OpenMenu::Component => (
@@ -547,9 +547,9 @@ pub fn attach_active_popover(
 }
 
 // A queued pointer press can still carry the hit tree of a dismissed popup.
-// Edit and the Hierarchy context menu share the same command IDs.
+// Edit, GameObject and the Hierarchy context menu can target the active selection.
 fn hierarchy_marker(state: &EditorState) -> Option<String> {
-    matches!(state.open_menu, OpenMenu::HierContext | OpenMenu::Edit)
+    matches!(state.open_menu, OpenMenu::HierContext | OpenMenu::Edit | OpenMenu::GameObject)
         .then(|| format!("HierarchyTarget::{:?}::{:?}", state.open_menu, state.selected.map(|e| e.to_bits())))
 }
 

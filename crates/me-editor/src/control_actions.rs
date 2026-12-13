@@ -18,6 +18,9 @@ use me_ui::DockTab;
 
 #[cfg(test)]
 mod floating_tests;
+#[cfg(test)]
+#[path = "hierarchy_entry_tests.rs"]
+mod hierarchy_entry_tests;
 use std::path::PathBuf;
 
 pub fn parse_dock_tab_id(name: &str, prefix: &str) -> Option<(String, usize)> {

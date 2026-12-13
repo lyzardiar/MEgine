@@ -50,7 +50,7 @@ pub(super) fn can_revert_member(state: &EditorState, entity: Entity, node: &Pref
     !state.locked_entities.contains(&entity.to_bits()) && revertible(state, node)
 }
 
-pub(super) fn can_revert_instance(state: &EditorState, app: &App, node: &PrefabInstanceNode) -> bool {
+pub(crate) fn can_revert_instance(state: &EditorState, app: &App, node: &PrefabInstanceNode) -> bool {
     revertible(state, node) && (state.locked_entities.is_empty()
         || !super::members(app, node.instance_root).iter().any(|e| state.locked_entities.contains(&e.to_bits())))
 }

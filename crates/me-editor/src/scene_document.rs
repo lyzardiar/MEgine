@@ -32,7 +32,7 @@ fn is_binary_scene(path: &Path) -> bool {
 impl EditorState {
     pub fn select_entity(&mut self, entity: Option<me_ecs::Entity>, app: &App) {
         if (self.selected != entity || self.multi_selected())
-            && matches!(self.open_menu, crate::state::OpenMenu::HierContext | crate::state::OpenMenu::Edit | crate::state::OpenMenu::Component)
+            && matches!(self.open_menu, crate::state::OpenMenu::HierContext | crate::state::OpenMenu::Edit | crate::state::OpenMenu::GameObject | crate::state::OpenMenu::Component)
         {
             self.close_menus();
         }
