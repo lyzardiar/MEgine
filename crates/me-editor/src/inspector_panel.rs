@@ -438,6 +438,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
 
     if let (Some(mr), Some(preview)) = (mesh_comp, preview) {
         let meta = resolve_mesh_meta(state, mr.mesh_id);
+        let preview = preview.with_renderer(&mr, app.world.get::<me_render::SkinnedMesh3D>(e));
         attach_dual_preview_drawer(tree, outer, state, meta.as_ref(), preview);
     }
     outer

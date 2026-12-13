@@ -260,15 +260,18 @@ pub(crate) fn edit_slider(state: &mut EditorState, app: &mut App, name: &str, fr
     if name == "Slider_GlbPrevTime" { ui::preview_scrub(state, fraction); return true; }
     let time = name == "Slider_Skin3dTime";
     if !time && name != "Slider_Skin3dSpeed" { return false; }
-    if state.is_playing { return true; }
+    if state.is_playing || !fraction.is_finite() { return true; }
     let Some(entity) = state.inspected_entity() else { return true };
-    let entity = state.skin_ui.draft.map_or(entity, |(target, _, _)| target);
+    if state.skin_ui.draft.is_some_and(|(target, field, _)| target != entity || field != time)
+        || app.world.get::<SkinnedMesh3D>(entity).is_none() { return true; }
+    let fraction = fraction.clamp(0.0, 1.0);
     let value = if time {
         let duration = app.world.get::<AnimatorStateMachine>(entity).and_then(|animator| animator.clips.get(&animator.current_state)).map_or(0.0, |clip| clip.duration);
-        let value = fraction * duration;
-        sample_scrub(app, entity, value);
-        value
+        if duration <= 0.0 { return true; }
+        fraction * duration
     } else { -4.0 + 8.0 * fraction };
+    if state.skin_ui.draft == Some((entity, time, value)) { return true; }
+    if time { sample_scrub(app, entity, value); }
     state.skin_ui.draft = Some((entity, time, value));
     true
 }
@@ -286,7 +289,7 @@ pub(crate) fn finish_slider(state: &mut EditorState, app: &mut App, renderer: Op
     let Some((entity, time, value)) = state.skin_ui.draft.take() else { return false };
     let Some(skin) = app.world.get::<SkinnedMesh3D>(entity) else { return true };
     let mut binding = SerializedSkinnedMesh3D::from(skin);
-    if commit && !state.is_playing {
+    if commit && !state.is_playing && state.inspected_entity() == Some(entity) {
         let label = if time { binding.initial_time = value; "Scrub Skin Initial Time" } else { binding.speed = value; "Set Skin Speed" };
         if let Err(error) = state.edit_skinned_mesh_3d(app, renderer, entity, binding, label) { state.log("ERR", error); }
     } else if time && !state.is_playing { sample_scrub(app, entity, binding.initial_time); }

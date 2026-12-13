@@ -33,6 +33,7 @@ mod interaction_tests;
 const PREVIEW_HDR_H: f32 = 28.0;
 const PREVIEW_VP_H: f32 = 148.0;
 const PREVIEW_FOOT_H: f32 = 22.0;
+const PREVIEW_CONTROLS_H: f32 = 46.0;
 
 const MATERIALS_GROUP: &str = "MrMatHdr";
 const LIGHTING_GROUP: &str = "MrLightHdr";
@@ -334,6 +335,8 @@ pub(crate) struct PreviewDrawerLayout {
     title_visible: bool,
     shade_rows: [usize; SHADING_BUTTONS.len()],
     viewport_height: f32,
+    controls_height: f32,
+    mesh_status: Option<&'static str>,
 }
 
 impl PreviewDrawerLayout {
@@ -367,13 +370,24 @@ impl PreviewDrawerLayout {
 
         let header_height = (1 + shade_rows.last().copied().unwrap_or_default()) as f32 * PREVIEW_HDR_H + 1.0;
         // Budget the preview after the header so a short Inspector keeps its controls in reach.
-        let viewport_height = if expanded { (room - header_height - PREVIEW_FOOT_H).clamp(0.0, PREVIEW_VP_H) } else { 0.0 };
-        Self { width, asset_model, expanded, stacked, title_visible, shade_rows, viewport_height }
+        let available = room - header_height - PREVIEW_FOOT_H;
+        let controls_height = if expanded && asset_model && available >= PREVIEW_CONTROLS_H + 32.0
+            && crate::inspector_skinned_3d::has_preview_controls(state)
+        { PREVIEW_CONTROLS_H } else { 0.0 };
+        let viewport_height = if expanded { (available - controls_height).clamp(0.0, PREVIEW_VP_H) } else { 0.0 };
+        Self { width, asset_model, expanded, stacked, title_visible, shade_rows, viewport_height, controls_height, mesh_status: None }
+    }
+
+    pub(crate) fn with_renderer(mut self, renderer: &MeshRenderer, skin: Option<&me_render::SkinnedMesh3D>) -> Self {
+        self.mesh_status = if !renderer.enabled { Some("Renderer off · Preview only") }
+            else if skin.is_some_and(|skin| !skin.enabled) { Some("Skin off · Bind pose") }
+            else { None };
+        self
     }
 
     pub(crate) fn height(self) -> f32 {
         let headers = (1 + self.shade_rows.last().copied().unwrap_or_default()) as f32 * PREVIEW_HDR_H;
-        1.0 + headers + if self.viewport_height >= 1.0 { self.viewport_height + PREVIEW_FOOT_H } else { 0.0 }
+        1.0 + headers + self.controls_height + if self.viewport_height >= 1.0 { self.viewport_height + PREVIEW_FOOT_H } else { 0.0 }
     }
 }
 
@@ -458,6 +472,9 @@ pub(crate) fn attach_dual_preview_drawer(
     if !layout.stacked { tree.add_child(bar, reset); }
 
     if layout.viewport_height < 1.0 { return; }
+    if layout.controls_height > 0.0 {
+        crate::inspector_skinned_3d::preview_controls(tree, state, outer, layout.controls_height);
+    }
     let pvp = tree.spawn(
         "MaterialPreviewViewport",
         WidgetKind::ViewportSlot { view_id: 1, title: "Preview3D".into() },
@@ -477,7 +494,12 @@ pub(crate) fn attach_dual_preview_drawer(
             if sphere { "Material sphere" } else { &meta.name },
             meta.vertex_count, meta.triangle_count, meta.vram_bytes as f32 / 1024.0),
     );
-    let label = kit::text_grow(tree, "PreviewFooter::lbl", &summary, 10.0, pk::INFO, FontKind::Mono);
+    let status = layout.mesh_status.filter(|_| !sphere && displayed.is_some());
+    let (summary, color) = if let Some(status) = status {
+        (format!("{status} │ {summary}"), pk::WARN)
+    } else { (summary, pk::INFO) };
+    let label = kit::text_grow(tree, "PreviewFooter::lbl", &summary, 10.0, color, FontKind::Mono);
+    tree.get_mut(label).unwrap().accessible_label = Some(summary);
     tree.add_child(foot, label);
     tree.add_child(outer, foot);
 }
@@ -519,6 +541,16 @@ pub fn build_glb_model_inspector(
 
     crate::inspector_skinned_3d::importer_contents(tree, state, content, hdr, path, meta.as_ref(), w);
 
+    if state.show_material_preview && preview.controls_height == 0.0
+        && crate::inspector_skinned_3d::has_preview_controls(state)
+    {
+        // Use the scrollable area on short panes instead of squeezing the viewport away.
+        if preview.viewport_height >= 1.0 {
+            crate::inspector_skinned_3d::preview_controls(tree, state, content, PREVIEW_CONTROLS_H);
+        } else {
+            crate::inspector_skinned_3d::wrapped(tree, content, "GlbPreviewSpace", "Increase Inspector height to preview animation", w - 20.0, pk::WARN);
+        }
+    }
     tree.add_child(body, content);
     tree.add_child(outer, body);
     attach_dual_preview_drawer(tree, outer, state, meta.as_ref(), preview);

@@ -206,6 +206,7 @@ fn collect_views(app: &mut App, state: &EditorState, paint: &PaintOutput) -> (Vi
     let vp0 = paint.viewports.iter().find(|v| v.view_id == 0);
     let vp1 = paint.viewports.iter().find(|v| v.view_id == 1);
     let vp2 = paint.viewports.iter().find(|v| v.view_id == 2);
+    crate::inspector_skinned_3d::advance_preview(state, vp1.is_some());
 
     let s2 = vp2.and_then(|slot| game_input::sync_game_view(app, state, slot.rect).0);
     if vp2.is_none() && let Some(s) = vp0 {

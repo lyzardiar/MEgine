@@ -33,7 +33,7 @@ struct Importer {
     materials: Result<Vec<GltfMaterialSummary>, String>,
     pose: Option<(Skeleton, SkinMatrices, AnimatorStateMachine)>,
     clip: usize,
-    playing_since: Option<Instant>,
+    playing_since: Option<(Instant, f32)>,
     mesh_id: Option<u32>,
     gpu_generation: Option<u64>,
     albedo_layer: u32,
@@ -67,7 +67,20 @@ impl Importer {
         }
     }
 
+    // Anchor the clock to the last explicit Play, avoiding cumulative f32 drift.
+    fn advance(&mut self, now: Instant) {
+        let Some((started, offset)) = self.playing_since else { return };
+        let duration = f64::from(self.duration());
+        if duration <= 0.0 {
+            self.playing_since = None;
+            return;
+        }
+        let elapsed = now.saturating_duration_since(started).as_secs_f64();
+        self.seek((f64::from(offset) + elapsed).rem_euclid(duration) as f32);
+    }
+
     fn seek(&mut self, time: f32) {
+        if time == self.time() { return; }
         if let Some((skeleton, palette, sampler)) = &mut self.pose {
             sampler.seek(time);
             sampler.sample_skin(skeleton, palette);
@@ -96,8 +109,8 @@ fn ensure_importer(state: &EditorState, path: &Path) {
     }
 }
 pub(crate) fn sync_preview(state: &EditorState, renderer: &mut SceneRenderer) {
-    let Some(path) = preview_model(state) else {
-        if let Some((_, _, Ok(model))) = state.skin_ui.importer.borrow_mut().as_mut() { model.playing_since = None; }
+    let Some(path) = preview_model(state).filter(|_| state.show_material_preview) else {
+        pause_preview(state);
         return;
     };
     ensure_importer(state, path);
@@ -125,14 +138,29 @@ pub(crate) fn sync_preview(state: &EditorState, renderer: &mut SceneRenderer) {
     if inspected.is_none() && let Some(meta) = model.mesh_id.and_then(|id| renderer.mesh_metadata(id)) {
         *inspected = Some((path.to_owned(), meta.clone()));
     }
-    if state.show_material_preview && let Some(previous) = model.playing_since {
-        model.playing_since = Some(Instant::now());
-        let duration = model.duration();
-        if duration > 0.0 { model.seek((model.time() + previous.elapsed().as_secs_f32()).rem_euclid(duration)); }
-    } else if !state.show_material_preview {
+}
+
+pub(crate) fn pause_preview(state: &EditorState) {
+    if let Some((_, _, Ok(model))) = state.skin_ui.importer.borrow_mut().as_mut() {
         model.playing_since = None;
     }
 }
+
+// Geometry sync may run both before UI layout and during compositor preparation.
+// Only a visible Animation preview should advance its pose, once per viewport pass.
+pub(crate) fn advance_preview(state: &EditorState, visible: bool) {
+    let mut cache = state.skin_ui.importer.borrow_mut();
+    let Some((path, _, Ok(model))) = cache.as_mut() else { return };
+    if model.playing_since.is_none() { return; }
+    if visible && state.show_material_preview && state.skin_ui.tab.get() == 2
+        && selected_model(state) == Some(path.as_path())
+    {
+        model.advance(Instant::now());
+    } else {
+        model.playing_since = None;
+    }
+}
+
 pub(crate) fn preview_material(state: &EditorState, mesh_id: u32) -> Option<MeshRenderer> {
     let cache = state.skin_ui.importer.borrow();
     let (_, _, Ok(model)) = cache.as_ref()? else { return None; };
@@ -141,24 +169,38 @@ pub(crate) fn preview_material(state: &EditorState, mesh_id: u32) -> Option<Mesh
     Some(material)
 }
 
+fn with_animation(state: &EditorState, action: impl FnOnce(&mut Importer)) {
+    if state.skin_ui.tab.get() != 2 { return; }
+    if let Some((path, _, Ok(model))) = state.skin_ui.importer.borrow_mut().as_mut()
+        && selected_model(state) == Some(path.as_path())
+    {
+        action(model);
+    }
+}
+
 pub(crate) fn preview_command(state: &mut EditorState, name: &str) -> bool {
     if let Some(index) = name.strip_prefix("GlbTab_").and_then(|s| s.parse::<usize>().ok()).filter(|&index| index < 4) {
+        if index != 2 { pause_preview(state); }
         state.skin_ui.tab.set(index);
         state.insp_scroll = 0.0;
-    } else if name == "Btn_GlbPrevPlay" || name.starts_with("GlbClipRow_") {
-        if let Some((_, _, Ok(model))) = state.skin_ui.importer.borrow_mut().as_mut() {
-            if name == "Btn_GlbPrevPlay" {
-                model.playing_since = model.playing_since.is_none().then(Instant::now);
-            } else if let Some(index) = name.strip_prefix("GlbClipRow_").and_then(|s| s.parse().ok()) { model.select_clip(index); }
-        }
+    } else if name == "Btn_GlbPrevPlay" {
+        with_animation(state, |model| {
+            model.playing_since = (state.show_material_preview && model.playing_since.is_none() && model.duration() > 0.0)
+                .then(|| (Instant::now(), model.time()));
+        });
+    } else if let Some(index) = name.strip_prefix("GlbClipRow_").and_then(|s| s.parse().ok()) {
+        with_animation(state, |model| {
+            if model.clip != index { model.select_clip(index); }
+        });
     } else { return false; }
     true
 }
 pub(crate) fn preview_scrub(state: &EditorState, fraction: f32) {
-    if let Some((_, _, Ok(model))) = state.skin_ui.importer.borrow_mut().as_mut() {
+    if !state.show_material_preview || !fraction.is_finite() { return; }
+    with_animation(state, |model| {
         model.playing_since = None;
-        model.seek(model.duration() * fraction);
-    }
+        model.seek(model.duration() * fraction.clamp(0.0, 1.0));
+    });
 }
 pub(crate) fn invalidate_importer(state: &EditorState) {
     // An index refresh before the next draw must not make an invalid entry current again.
@@ -286,16 +328,18 @@ pub(crate) fn importer_contents(tree: &mut UiTree, state: &EditorState, content:
             }
             2 => {
                 if let Some(skin) = skin.filter(|skin| !skin.clips.is_empty()) {
-                    let row = kit::row(tree, "GlbPreviewControls", 22.0, 5.0, [0.0, 0.0]);
-                    tree.add_child(content, row);
-                    button(tree, state, row, "Btn_GlbPrevPlay", if model.playing_since.is_some() { "Pause" } else { "Play" }, 46.0, false, pk::OK);
-                    slider(tree, row, "Slider_GlbPrevTime", model.time(), model.duration(), &format!("{:.2}s / {:.2}s", model.time(), model.duration()), true);
+                    if !state.show_material_preview {
+                        button(tree, state, content, "GlbExpandPreview", "Open Preview", width, false, pk::INFO);
+                    }
                     for (index, clip) in skin.clips.iter().enumerate() {
                         use me_asset::gltf_skin::CookedAnimInterpolation::Step;
                         let step = clip.tracks.iter().any(|t| [t.translation.as_ref().map(|c| c.interpolation), t.rotation.as_ref().map(|c| c.interpolation), t.scale.as_ref().map(|c| c.interpolation)].contains(&Some(Step)));
                         let mode = if clip.cubic_spline_downgraded { "⚠ Cubic→Linear" } else if step { "Step channels" } else { "Linear" };
                         let id = format!("GlbClipRow_{index}");
                         let node = card(tree, content, &id, if index == model.clip { pk::SEL } else { pk::INPUT });
+                        let row = tree.get_mut(node).unwrap();
+                        row.kind = WidgetKind::Button { label: String::new(), hovered: state.hovered == id, pressed: false };
+                        row.accessible_label = Some(format!("Clip {} {}", clip.source_animation_index, clip.name));
                         wrapped(tree, node, &id, &format!("[{}] {} · {:.2}s · {} tracks · {mode}", clip.source_animation_index, clip.name, clip.duration, clip.tracks.len()), width - 12.0, if clip.cubic_spline_downgraded { SOFT } else { pk::HI });
                     }
                 } else { wrapped(tree, content, "GlbNoClips", "No embedded joint clips", width, pk::WARN); }
@@ -358,6 +402,35 @@ pub(crate) fn importer_contents(tree: &mut UiTree, state: &EditorState, content:
     button(tree, state, row, "AssetOpenSelectedBtn", labels[0], action_width, false, pk::PINK);
     button(tree, state, row, "AssetRevealBtn", labels[1], action_width, false, pk::TEXT);
 }
+pub(crate) fn has_preview_controls(state: &EditorState) -> bool {
+    !state.inspector_locked && state.skin_ui.tab.get() == 2
+        && state.skin_ui.importer.borrow().as_ref().is_some_and(|(_, _, model)| {
+            model.as_ref().is_ok_and(|m| m.duration() > 0.0)
+        })
+}
+
+/// The current clip and transport stay usable while scrolling long clip lists.
+/// Keep the time readout outside the drag track so digit changes never resize it.
+pub(crate) fn preview_controls(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, height: f32) {
+    let cache = state.skin_ui.importer.borrow();
+    let Some((_, _, Ok(model))) = cache.as_ref() else { return };
+    let Some(clip) = model.skin().and_then(|skin| skin.clips.get(model.clip)) else { return };
+    let header = kit::row(tree, "GlbPreviewClip", 18.0, 4.0, [6.0; 2]);
+    tree.add_child(parent, header);
+    let name = format!("[{}] {}", clip.source_animation_index, clip.name);
+    let title = kit::text_grow(tree, "GlbPreviewClip::name", &name, 11.0, pk::HI, FontKind::Sans);
+    tree.add_child(header, title);
+    let value = format!("{:.2}s / {:.2}s", model.time(), model.duration());
+    let time = kit::text(tree, "Slider_GlbPrevTime::value", &value, 10.5, pk::HI, FontKind::Mono, None);
+    tree.add_child(header, time);
+    let row = kit::row(tree, "GlbPreviewControls", height - 18.0, 6.0, [6.0; 2]);
+    tree.add_child(parent, row);
+    let playing = model.playing_since.is_some();
+    let label = if playing { "Pause" } else { "Play" };
+    button(tree, state, row, "Btn_GlbPrevPlay", label, 48.0, playing, pk::OK);
+    slider_track(tree, row, "Slider_GlbPrevTime", model.time(), model.duration(), true);
+}
+
 fn field(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, w: f32) -> UiNodeId {
     let row = kit::row(tree, format!("{id}::row"), 22.0, 5.0, [0.0, 0.0]);
     let text = kit::text(tree, format!("{id}::label"), label, 11.5, pk::TEXT, FontKind::Sans, Some(if w < 260.0 { w - 20.0 } else { LABEL_W }));
@@ -366,6 +439,11 @@ fn field(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, w: f32) -> 
     row
 }
 fn slider(tree: &mut UiTree, row: UiNodeId, id: &str, time: f32, max: f32, text: &str, editable: bool) {
+    slider_track(tree, row, id, time, max, editable);
+    let label = kit::text(tree, format!("{id}::value"), text, 10.5, pk::HI, FontKind::Mono, None);
+    tree.add_child(row, label);
+}
+fn slider_track(tree: &mut UiTree, row: UiNodeId, id: &str, time: f32, max: f32, editable: bool) {
     let node = tree.spawn(if editable { id.to_owned() } else { format!("{id}::read") }, WidgetKind::Panel,
         UiStyle { direction: FlexDir::Row, align_items: Some(Align::Center), flex_grow: 1.0, width: Some(0.0), height: Some(22.0), corner_radius: 0.0, ..Default::default() });
     let fraction = if max > 0.0 { (time / max).clamp(0.0, 1.0) } else { 0.0 };
@@ -374,8 +452,6 @@ fn slider(tree: &mut UiTree, row: UiNodeId, id: &str, time: f32, max: f32, text:
         tree.add_child(node, bar);
     }
     tree.add_child(row, node);
-    let label = kit::text(tree, format!("{id}::value"), text, 10.5, pk::HI, FontKind::Mono, None);
-    tree.add_child(row, label);
 }
 pub(crate) fn label_for_clip(name: &str) -> &str { if name.is_empty() { "None (Bind Pose)" } else { name } }
 pub(crate) fn entity_section(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId, entity: Entity, w: f32) {
@@ -429,11 +505,18 @@ pub(crate) fn entity_section(tree: &mut UiTree, app: &App, state: &EditorState, 
         let flags = kit::row(tree, "Skin3dPlaybackFlags", 22.0, 4.0, [0.0, 0.0]);
         tree.add_child(body, flags);
         for (id, label, checked) in [("Chk_Skin3dPlaying", "Playing", skin.playing), ("Chk_Skin3dLoop", "Loop Time", skin.looping)] {
-            let box_node = widgets::checkbox_box(tree, id, checked);
-            tree.set_style(box_node, UiStyle { width: Some(20.0), height: Some(20.0), ..tree.get(box_node).unwrap().style });
-            tree.add_child(flags, box_node);
-            let text = kit::text(tree, format!("{id}::lbl"), label, 11.0, pk::TEXT, FontKind::Sans, None);
-            tree.add_child(flags, text);
+            let toggle = kit::row(tree, id, 22.0, 2.0, [0.0; 2]);
+            let target = tree.get_mut(toggle).unwrap();
+            target.style.flex_grow = 1.0;
+            target.style.width = Some(0.0);
+            target.kind = WidgetKind::Button { label: String::new(), hovered: state.hovered == id, pressed: false };
+            target.accessible_label = Some(format!("{label} {}", if checked { "on" } else { "off" }));
+            let box_node = widgets::checkbox_box(tree, &format!("{id}::box"), checked);
+            tree.add_child(toggle, box_node);
+            let caption = if w < 200.0 && id == "Chk_Skin3dLoop" { "Loop" } else { label };
+            let text = kit::text_grow(tree, format!("{id}::lbl"), caption, 11.0, pk::TEXT, FontKind::Sans);
+            tree.add_child(toggle, text);
+            tree.add_child(flags, toggle);
         }
         let row = field(tree, body, "Skin3dSpeed", "Speed", w);
         let speed = state.skin_ui.draft.filter(|&(target, time, _)| target == entity && !time).map_or(skin.speed, |(_, _, value)| value);

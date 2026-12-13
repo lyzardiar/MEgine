@@ -177,8 +177,13 @@ pub fn handle_inspector_command(
             state.uniform_scale_lock = !state.uniform_scale_lock;
             return true;
         }
-        "ToggleMatPreviewBtn" => {
+        "ToggleMatPreviewBtn" | "PreviewHeaderBar" => {
             state.show_material_preview = !state.show_material_preview;
+            if !state.show_material_preview { crate::inspector_skinned_3d::pause_preview(state); }
+            return true;
+        }
+        "GlbExpandPreview" => {
+            state.show_material_preview = true;
             return true;
         }
         "PreviewMode_Mesh" => { state.preview_mode = PreviewMode::Mesh; return true; }

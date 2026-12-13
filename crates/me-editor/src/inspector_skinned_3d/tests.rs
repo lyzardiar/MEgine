@@ -414,3 +414,198 @@ fn skin3d_importer_reimport_is_disabled_in_play_and_failure_retains_the_previous
     assert_eq!(metadata(&state, &path).unwrap().mesh_id, updated);
     assert_eq!(renderer.all_meshes().len(), slots);
 }
+
+#[test]
+fn skin3d_drawer_switches_targets_and_keeps_mesh_pose_separate_from_material() {
+    use crate::state::PreviewMode;
+    use crate::viewport_scene::build_preview_scene;
+    let project = stage();
+    let path = model(project.path(), "Motion", 1.0);
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    state.project_root = project.path().to_owned();
+    let mesh = MeshRenderer { mesh_id: 3, enabled: false, base_color: [0.7, 0.4, 0.2, 1.0], ..Default::default() };
+    let mut palette = SkinMatrices::default();
+    palette.palette.push(me_anim::SkinMatrixGpu::IDENTITY);
+    palette.palette[0].cols[3][0] = 0.375;
+    let entity = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY, mesh, SkinnedMesh3D::default(), palette)).id();
+    state.select_entity(Some(entity), &app);
+    state.focus_panel = FocusPanel::Hierarchy;
+    state.preview_mode = PreviewMode::Mesh;
+    let mut input = EditorInputController::default();
+    let ui = |app: &App, state: &EditorState| inspector(app, state, 320.0, 720.0);
+    let footer = |tree: &UiTree, prefix: &str| tree.iter().any(|(_, node)| node.name == "PreviewFooter::lbl"
+        && matches!(&node.kind, WidgetKind::Label { text, .. } if text.starts_with(prefix)));
+
+    let tree = ui(&app, &state);
+    assert!(footer(&tree, "Renderer off"));
+    let preview = build_preview_scene(&app, &state, 1.0);
+    assert_eq!(preview.draws[0].mesh_id, 3);
+    assert_eq!(preview.skin_matrices[1].cols[3][0], 0.375);
+    click(&tree, &mut input, &mut state, &mut app, "PreviewMode_Mat", 0.5);
+    let sphere = build_preview_scene(&app, &state, 1.0);
+    assert_eq!(sphere.draws[0].mesh_id, 1);
+    assert_eq!(sphere.draws[0].base_color, mesh.base_color);
+    assert!(sphere.draws[0].skin.is_none());
+    let tree = ui(&app, &state);
+    assert!(footer(&tree, "Material sphere"));
+    click(&tree, &mut input, &mut state, &mut app, "PreviewMode_Mesh", 0.5);
+    app.world.get_mut::<MeshRenderer>(entity).unwrap().enabled = true;
+    app.world.get_mut::<SkinnedMesh3D>(entity).unwrap().enabled = false;
+    let bind = build_preview_scene(&app, &state, 1.0);
+    assert_eq!(bind.draws[0].mesh_id, 3);
+    assert!(bind.draws[0].skin.is_none());
+    let tree = ui(&app, &state);
+    assert!(footer(&tree, "Skin off"));
+    click(&tree, &mut input, &mut state, &mut app, "ToggleMatPreviewBtn", 0.5);
+    assert!(find_rect(&ui(&app, &state), "MaterialPreviewViewport").is_none());
+    state.selected_asset = Some(path);
+    state.focus_panel = FocusPanel::Project;
+    let tree = ui(&app, &state);
+    assert!(find_rect(&tree, "GlbTab_2").is_some());
+    assert!(find_rect(&tree, "MaterialPreviewViewport").is_none());
+    click(&tree, &mut input, &mut state, &mut app, "PreviewHeaderBar", 0.75);
+    assert!(find_rect(&ui(&app, &state), "MaterialPreviewViewport").is_some());
+    state.focus_panel = FocusPanel::Hierarchy;
+    assert!(find_rect(&ui(&app, &state), "PreviewMode_Mesh").is_some());
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 0);
+}
+
+#[test]
+fn skin3d_animation_transport_survives_scroll_drags_wraps_and_pauses_on_hide() {
+    let project = stage();
+    let path = model(project.path(), "Motion", 1.0);
+    let mut doc: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let clip = doc["animations"][0].clone();
+    for _ in 0..14 { doc["animations"].as_array_mut().unwrap().push(clip.clone()); }
+    std::fs::write(&path, serde_json::to_vec(&doc).unwrap()).unwrap();
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    state.project_root = project.path().to_owned();
+    state.selected_asset = Some(path);
+    state.focus_panel = FocusPanel::Project;
+    let mut input = EditorInputController::default();
+    let ui = |app: &App, state: &EditorState| inspector(app, state, 200.0, 610.0);
+    let read = |state: &EditorState| {
+        let cache = state.skin_ui.importer.borrow();
+        let (_, _, Ok(model)) = cache.as_ref().unwrap() else { panic!("failed to import") };
+        (model.clip, model.time(), model.playing_since.is_some())
+    };
+    click(&ui(&app, &state), &mut input, &mut state, &mut app, "GlbTab_2", 0.5);
+    let original = rect(&ui(&app, &state), "Slider_GlbPrevTime");
+    assert!(original.width >= 100.0);
+    let tree = reveal(&mut app, &mut state, "GlbClipRow_13", 200.0, 610.0);
+    assert!(state.insp_scroll > 0.0);
+    assert_eq!(rect(&tree, "Slider_GlbPrevTime").y, original.y);
+    click(&tree, &mut input, &mut state, &mut app, "GlbClipRow_13", 0.5);
+    click(&tree, &mut input, &mut state, &mut app, "Btn_GlbPrevPlay", 0.5);
+    assert_eq!(read(&state), (13, 0.0, true));
+    let tree = ui(&app, &state);
+    assert!(tree.iter().any(|(_, node)| node.name == "Btn_GlbPrevPlay::lbl"
+        && matches!(&node.kind, WidgetKind::Label { text, .. } if text == "Pause")));
+    {
+        let mut cache = state.skin_ui.importer.borrow_mut();
+        let (_, _, Ok(model)) = cache.as_mut().unwrap() else { unreachable!() };
+        let (start, _) = model.playing_since.unwrap();
+        model.advance(start + std::time::Duration::from_millis(2250));
+        assert_eq!(model.time(), 0.25);
+        assert_eq!(model.pose.as_ref().unwrap().1.palette[0].cols[3][0], 0.25);
+    }
+    click(&tree, &mut input, &mut state, &mut app, "Btn_GlbPrevPlay", 0.5);
+    assert_eq!(read(&state), (13, 0.25, false));
+    click(&tree, &mut input, &mut state, &mut app, "Btn_GlbPrevPlay", 0.5);
+    input.cursor_px = [original.x + 2.0, original.y + 11.0];
+    input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut state, &mut app, None);
+    for fraction in [0.45, 1.1, 0.75] {
+        input.handle_cursor_moved(original.x + original.width * fraction, original.y + 11.0, Some(&tree), &mut state, &mut app);
+        let (_, time, playing) = read(&state);
+        assert!(!playing);
+        assert!((time - fraction.min(1.0)).abs() < 1e-5);
+    }
+    input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut state, &mut app, None);
+    click(&tree, &mut input, &mut state, &mut app, "Btn_GlbPrevPlay", 0.5);
+    click(&tree, &mut input, &mut state, &mut app, "ToggleMatPreviewBtn", 0.5);
+    let (_, time, playing) = read(&state);
+    assert!(!playing && (time - 0.75).abs() < 1e-5);
+    state.insp_scroll = 0.0;
+    let tree = ui(&app, &state);
+    assert!(find_rect(&tree, "Btn_GlbPrevPlay").is_none());
+    click(&tree, &mut input, &mut state, &mut app, "GlbExpandPreview", 0.5);
+    let tree = ui(&app, &state);
+    click(&tree, &mut input, &mut state, &mut app, "Btn_GlbPrevPlay", 0.5);
+    assert!(read(&state).2);
+    advance_preview(&state, false);
+    assert!(!read(&state).2);
+    click(&tree, &mut input, &mut state, &mut app, "Btn_GlbPrevPlay", 0.5);
+    click(&tree, &mut input, &mut state, &mut app, "GlbClipRow_1", 0.5);
+    assert_eq!(read(&state), (1, 0.0, false));
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 0);
+}
+
+#[test]
+fn skin3d_playback_labels_and_signed_speed_edit_once_and_cancel_on_target_change() {
+    let project = stage();
+    let path = model(project.path(), "Motion", 1.0);
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    state.project_root = project.path().to_owned();
+    state.focus_panel = FocusPanel::Hierarchy;
+    let binding = SkinnedMesh3D { model_path: "assets/Motion.gltf".into(), clip_name: "Move".into(), ..Default::default() };
+    let entity = app.world.spawn((binding, MeshRenderer::default(), SceneName("Motion".into()),
+        LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
+    state.select_entity(Some(entity), &app);
+    state.sync_after_scene_edit(&mut app);
+    let mut input = EditorInputController::default();
+    let authored = |app: &App| app.world.get::<SkinnedMesh3D>(entity).unwrap().clone();
+    let history = |app: &App| app.world.resource::<TransactionLog>().undo_len();
+    for id in ["Chk_Skin3dPlaying", "Chk_Skin3dLoop"] {
+        let tree = reveal(&mut app, &mut state, id, 200.0, 640.0);
+        click(&tree, &mut input, &mut state, &mut app, id, 0.6);
+    }
+    assert!(!authored(&app).playing && !authored(&app).looping);
+    assert_eq!(history(&app), 2);
+    for (fraction, expected) in [(0.25, -2.0), (0.75, 2.0)] {
+        let tree = reveal(&mut app, &mut state, "Slider_Skin3dSpeed", 200.0, 640.0);
+        let speed = rect(&tree, "Slider_Skin3dSpeed");
+        let old = authored(&app);
+        let count = history(&app);
+        input.cursor_px = [speed.x + 1.0, speed.y + 11.0];
+        input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut state, &mut app, None);
+        for t in [0.45, fraction, fraction] {
+            input.handle_cursor_moved(speed.x + speed.width * t, speed.y + 11.0, Some(&tree), &mut state, &mut app);
+        }
+        assert_eq!(authored(&app), old);
+        input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut state, &mut app, None);
+        assert!((authored(&app).speed - expected).abs() < 1e-4);
+        assert_eq!(history(&app), count + 1);
+        state.undo(&mut app).unwrap();
+        assert_eq!(authored(&app), old);
+        state.redo(&mut app).unwrap();
+        assert!((authored(&app).speed - expected).abs() < 1e-4);
+    }
+    let before = history(&app);
+    let tree = reveal(&mut app, &mut state, "Slider_Skin3dTime", 200.0, 640.0);
+    let track = rect(&tree, "Slider_Skin3dTime");
+    input.cursor_px = [track.x + track.width * 0.5, track.y + 11.0];
+    input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut state, &mut app, None);
+    let sampled = |app: &App| app.world.get::<SkinMatrices>(entity).unwrap().palette[0].cols[3][0];
+    assert!((sampled(&app) - 0.5).abs() < 1e-4);
+    state.select_entity(None, &app);
+    input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut state, &mut app, None);
+    assert_eq!(history(&app), before);
+    assert_eq!(authored(&app).initial_time, 0.0);
+    assert_eq!(sampled(&app), 0.0);
+
+    state.selected_asset = Some(path);
+    state.focus_panel = FocusPanel::Project;
+    state.insp_scroll = 0.0;
+    let tree = inspector(&app, &state, 320.0, 720.0);
+    click(&tree, &mut input, &mut state, &mut app, "GlbTab_2", 0.5);
+    let tree = inspector(&app, &state, 320.0, 720.0);
+    click(&tree, &mut input, &mut state, &mut app, "Slider_GlbPrevTime", 0.75);
+    let mut scene = ExtractedScene::material_preview(None, 1.0);
+    apply_preview_palette(&state, &mut scene);
+    assert!((scene.skin_matrices[1].cols[3][0] - 0.75).abs() < 1e-4);
+    assert_eq!(sampled(&app), 0.0);
+    assert_eq!(history(&app), before);
+}
