@@ -161,11 +161,18 @@ fn native_particle_sprite_ping_reveals_authored_slice_and_falls_back_for_missing
     assert_eq!(editor.state.locked_entity, Some(emitter));
 
     editor.state.project_search = "different asset".into();
+    editor.state.project_type_filter = crate::state::AssetTypeFilter::Models;
+    editor.state.project_keyboard_cursor = Some(crate::project_panel::rows::Cursor::Asset("stale.glb".into()));
     assert!(!editor.state.expanded_project_sprites.contains(&meta.guid));
     editor.click("Particle2DPing");
     assert_eq!(editor.state.selected_asset.as_ref(), Some(&source));
     assert_eq!(editor.state.project_sprite_slice, 4);
     assert!(editor.state.project_search.is_empty());
+    assert_eq!(editor.state.project_type_filter, crate::state::AssetTypeFilter::All);
+    assert_eq!(crate::project_panel::selection::count(&editor.state), 1);
+    assert!(matches!(&editor.state.project_keyboard_cursor,
+        Some(crate::project_panel::rows::Cursor::Slice { path, key })
+        if path == &source && key.guid == meta.guid && key.slice_id == 4));
     assert!(find_rect(&editor.tree(), &format!("ProjSlice_{index}-4")).is_some());
     assert_eq!(editor.history(), (1, 0));
 
@@ -185,6 +192,7 @@ fn native_particle_sprite_ping_reveals_authored_slice_and_falls_back_for_missing
     editor.click("Particle2DPing");
     assert_eq!(editor.state.selected_asset.as_ref(), Some(&source));
     assert_eq!(editor.state.project_sprite_slice, 0);
+    assert_eq!(editor.state.project_keyboard_cursor, Some(crate::project_panel::rows::Cursor::Asset(source.clone())));
     assert_eq!(sprite_ref(editor.settings()), original);
     assert_eq!(editor.history(), (1, 0));
 

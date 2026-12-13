@@ -314,13 +314,22 @@ pub(super) fn ping_sprite(state: &mut EditorState, app: &App) {
     let key = state.project_sprite_sources.get(&source)
         .map(|sprite| me_asset::SpriteKey { guid: sprite.guid, slice_id: reference.slice_id })
         .filter(|key| key.slice_id != 0 && state.project_slice_is_current(&source, *key));
+    use crate::project_panel::rows::Cursor;
+    state.open_dock_panel("project", "Project", &["tile_palette", "console"]);
     state.project_search.clear();
+    state.project_type_filter = crate::state::AssetTypeFilter::All;
     state.open_folder(parent.to_owned());
-    state.selected_asset = Some(source);
+    state.selected_asset = Some(source.clone());
     state.project_sprite_slice = key.map_or(0, |key| {
         state.expanded_project_sprites.insert(key.guid);
         key.slice_id
     });
+    let cursor = match key {
+        Some(key) => Cursor::Slice { path: source, key },
+        None => Cursor::Asset(source),
+    };
+    crate::project_panel::selection::single(state, cursor.clone());
+    state.project_keyboard_cursor = Some(cursor);
     state.focus_panel = crate::state::FocusPanel::Project;
     state.script_ui.project_reveal.set(true);
 }
