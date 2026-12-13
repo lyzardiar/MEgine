@@ -75,7 +75,7 @@ fn project_gltf_external_buffer_rejects_nonlocal_uris_and_enforces_total_budget(
     fs::write(&first, triangle(1.0)).unwrap();
 
     let preview = || document_previews::decode(root, &path, 64, || false).0;
-    let absolute = outside.to_string_lossy().replace('\', "/");
+    let absolute = outside.to_string_lossy().replace('\\', "/");
     for uri in [
         "../escape.bin", "%2e%2e/escape.bin", "..%5cescape.bin", "/mesh.bin",
         "file:///mesh.bin", "https://example.invalid/mesh.bin", "//example.invalid/mesh.bin",
