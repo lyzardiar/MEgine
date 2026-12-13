@@ -155,6 +155,18 @@ pub(super) fn key(code: KeyCode, control: bool, state: &mut EditorState) -> bool
     true
 }
 
+fn active_revision(state: &EditorState) -> Option<u64> {
+    Some(state.anim2d.documents.get(&state.anim2d.active.as_ref()?.guid)?.revision)
+}
+
+fn cluster_index(state: &EditorState, row: &str) -> Option<usize> {
+    let (index, revision) = row.split_once('@')?;
+    if revision.parse::<u64>().ok()? != active_revision(state)? { return None; }
+    let index = index.parse().ok()?;
+    let (_, event) = selected(state)?;
+    tick_range(clip(state)?, event.tick).contains(&index).then_some(index)
+}
+
 pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if state.anim2d.read_only {
         if name == "Btn_Tl2dPrevEvent" || name == "Btn_Tl2dNextEvent" { navigate(state, name == "Btn_Tl2dNextEvent", false); return true; }
@@ -178,9 +190,11 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
             change_slot(state, slot);
             if let Some(owner) = state.anim2d.owner { crate::inspector_anim2d::events::open_binding_picker(state, app, owner, slot, name); }
         },
-        _ if let Some(index) = name.strip_prefix("Anim2dEventCluster_").and_then(|value| value.parse().ok()) => select_index(state, index),
-        _ if let Some((action, index)) = name.strip_prefix("Anim2dEventOrder_").and_then(|value| value.split_once('_'))
-            && let Ok(index) = index.parse() => {
+        _ if let Some(row) = name.strip_prefix("Anim2dEventCluster_") => {
+            if let Some(index) = cluster_index(state, row) { select_index(state, index); }
+        }
+        _ if let Some((action, row)) = name.strip_prefix("Anim2dEventOrder_").and_then(|value| value.split_once('_')) => {
+            let Some(index) = cluster_index(state, row) else { return true };
             select_index(state, index);
             match action { "Up" => reorder(state, -1), "Down" => reorder(state, 1), "Delete" => delete(state), _ => {} }
         }
@@ -205,6 +219,7 @@ pub(super) fn pick_entries(state: &EditorState, app: &App, anchor: &str) -> Opti
         "Btn_Tl2dEventClusterBtn" => {
             let clip = clip(state)?;
             let range = tick_range(clip, event.tick);
+            let revision = active_revision(state)?;
             let mut entries = Vec::new();
             for index in range.clone() {
                 let marker = &clip.events[index];
@@ -212,10 +227,10 @@ pub(super) fn pick_entries(state: &EditorState, app: &App, anchor: &str) -> Opti
                 let label = format!("#{} · Slot {} · {}({})", index - range.start + 1, marker.slot, marker.function, param);
                 let label = crate::inspector_anim2d::short(&label, 35);
                 entries.push(submenu(format!("Anim2dEventRow_{index}"), None, label, vec![
-                    item(format!("Anim2dEventCluster_{index}"), None, "Select", ""),
-                    item_ex(format!("Anim2dEventOrder_Up_{index}"), None, "Move up", "", index > range.start, false),
-                    item_ex(format!("Anim2dEventOrder_Down_{index}"), None, "Move down", "", index + 1 < range.end, false),
-                    item(format!("Anim2dEventOrder_Delete_{index}"), None, "Delete", ""),
+                    item(format!("Anim2dEventCluster_{index}@{revision}"), None, "Select", ""),
+                    item_ex(format!("Anim2dEventOrder_Up_{index}@{revision}"), None, "Move up", "", index > range.start, false),
+                    item_ex(format!("Anim2dEventOrder_Down_{index}@{revision}"), None, "Move down", "", index + 1 < range.end, false),
+                    item(format!("Anim2dEventOrder_Delete_{index}@{revision}"), None, "Delete", ""),
                 ]));
             }
             entries

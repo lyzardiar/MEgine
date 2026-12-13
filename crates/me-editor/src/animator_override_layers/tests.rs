@@ -89,7 +89,7 @@ impl Replay {
         self.command("Slot_AnimStateMotion2D");
         let choice = self.state.asset_index.iter().position(|asset| asset.name == "Loop.anim2d.ron").unwrap();
         self.state.close_menus();
-        self.command(&format!("Anim2dMotion_Slot_AnimStateMotion2D_{choice}"));
+        self.command(&format!("Anim2dMotion_Slot_AnimStateMotion2D_{choice}@{}", self.state.asset_index_revision));
     }
 
     fn ui(&self, width: f32, height: f32) -> UiTree {

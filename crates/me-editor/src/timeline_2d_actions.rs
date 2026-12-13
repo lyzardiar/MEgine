@@ -6,6 +6,9 @@ pub(crate) mod events;
 mod preview;
 #[cfg(test)]
 mod save_clip_tests;
+#[cfg(test)]
+#[path = "timeline_2d_actions/menu_replay_tests.rs"]
+mod menu_replay_tests;
 
 pub(crate) use author::{author_value, component, display, auto_record, record_color, driven, recorded_color, key_color, set_key_color, begin_color_drag, finish_color_drag};
 pub(crate) use author::linear;
@@ -21,7 +24,7 @@ use me_asset::{AnimationAssetIndex, AssetMeta, ImporterKind};
 use me_base::AssetGuid;
 use me_ecs::{Entity, World};
 use me_scene::{animation_2d::{AnimationDiagnostic2D, AnimationDriver2D, AnimationFaultKey2D, AnimationPlayer2D, SpriteFaults2D}, transaction::CanvasComponentEdit};
-use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}};
+use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct PreviewSession2D {
@@ -41,23 +44,36 @@ pub(crate) struct KeySelection {
 pub(crate) struct History<T> {
     pub value: T,
     pub saved: String,
+    revision: u64,
     undo: Vec<T>,
     redo: Vec<T>,
 }
 
 impl<T: Clone> History<T> {
-    pub fn new(value: T, saved: String) -> Self { Self { value, saved, undo: Vec::new(), redo: Vec::new() } }
+    fn next_revision() -> u64 {
+        // Distinguish different open documents, including a reload of the same asset.
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        NEXT.fetch_add(1, Ordering::Relaxed)
+    }
+
+    pub fn new(value: T, saved: String) -> Self {
+        Self { value, saved, revision: Self::next_revision(), undo: Vec::new(), redo: Vec::new() }
+    }
 
     pub fn checkpoint(&mut self, before: T) {
         self.undo.push(before);
         self.redo.clear();
+        self.revision = Self::next_revision();
     }
 
     pub fn lengths(&self) -> (usize, usize) { (self.undo.len(), self.redo.len()) }
 
     pub fn step(&mut self, redo: bool) {
         let (from, to) = if redo { (&mut self.redo, &mut self.undo) } else { (&mut self.undo, &mut self.redo) };
-        if let Some(item) = from.pop() { to.push(std::mem::replace(&mut self.value, item)); }
+        if let Some(item) = from.pop() {
+            to.push(std::mem::replace(&mut self.value, item));
+            self.revision = Self::next_revision();
+        }
     }
 }
 

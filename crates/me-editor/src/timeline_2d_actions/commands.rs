@@ -81,13 +81,14 @@ pub(crate) fn pick_entries(state: &EditorState, app: &App, anchor: &str) -> Opti
         "Slot_Anim2dClip" | "Slot_Anim2dController" | "Slot_AnimStateMotion2D" => {
             let suffix = if anchor == "Slot_Anim2dController" { ".controller.ron" } else { ".anim2d.ron" };
             let mut choices = vec![item(format!("Anim2dMotion_{anchor}_none"), None, if anchor == "Slot_AnimStateMotion2D" { "Empty Pose" } else { "Unassigned" }, "")];
-            choices.extend(state.asset_index.iter().enumerate().filter(|(_, e)| e.name.ends_with(suffix)).map(|(i, e)| item(format!("Anim2dMotion_{anchor}_{i}"), None, &e.name, "")));
+            choices.extend(state.asset_index.iter().enumerate().filter(|(_, e)| !e.is_dir && e.name.ends_with(suffix))
+                .map(|(i, e)| item(format!("Anim2dMotion_{anchor}_{i}@{}", state.asset_index_revision), None, &e.name, "")));
             choices
         }
         "Tl2dSourcePick" => state.asset_index.iter().enumerate().filter_map(|(i, asset)| {
             if asset.is_dir || !crate::canvas_ops::image_asset(&asset.path) || !asset.name.to_lowercase().contains(&state.anim2d.source_filter.to_lowercase()) { return None; }
             crate::canvas_preview::asset_meta(&asset.path).filter(|meta| meta.importer == ImporterKind::Sprite)?;
-            Some(item(format!("Anim2dSpriteSource_{i}"), None, &asset.name, ""))
+            Some(item(format!("Anim2dSpriteSource_{i}@{}", state.asset_index_revision), None, &asset.name, ""))
         }).collect(),
         _ if binding_anchor(anchor) || event_binding_slot(state, anchor).is_some() => {
             let slot = pick_slot(state, app, anchor)?;
@@ -188,6 +189,13 @@ fn append_slices(state: &mut EditorState) {
     state.anim2d.slice_picker_anchor = None;
 }
 
+fn indexed_asset<'a>(state: &'a EditorState, address: &str) -> Option<&'a Path> {
+    let (index, revision) = address.split_once('@')?;
+    if revision.parse::<u64>().ok()? != state.asset_index_revision { return None; }
+    let asset = state.asset_index.get(index.parse::<usize>().ok()?)?;
+    (!asset.is_dir && asset.path.is_file()).then_some(asset.path.as_path())
+}
+
 fn choice(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if let Some((slot, kind)) = parse_pair(name, "Anim2dAddTrack_") {
         let Some(&property) = PROPERTIES.get(kind as usize) else { return true };
@@ -202,22 +210,33 @@ fn choice(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     } else if let Some((slot, bits)) = parse_pair(name, "Anim2dBind_") {
         if let Some(owner) = state.anim2d.picker_owner { set_slot(state, app, owner, slot as u32, Some(Entity::from_bits(bits))); }
     } else if let Some((anchor, index)) = name.strip_prefix("Anim2dMotion_").and_then(|rest| rest.rsplit_once('_')) {
-        if let Some(path) = index.parse::<usize>().ok().and_then(|i| state.asset_index.get(i)).map(|asset| asset.path.clone()) {
-            if anchor == "Slot_AnimStateMotion2D" { drop_motion(state, app, anchor, &path); }
-            else if let Some(owner) = state.anim2d.picker_owner {
-                let Some(meta) = crate::canvas_preview::asset_meta(&path) else { return true };
-                let relative = state.rel_path(&path);
-                let driver = match meta.importer {
-                    ImporterKind::Animation2DClip => AnimationDriver2D::Timeline(ClipRef { guid: meta.guid, path: relative }),
-                    ImporterKind::AnimatorController => AnimationDriver2D::Animator(ControllerRef { guid: meta.guid, path: relative }),
-                    _ => return true,
-                };
-                edit_player(state, app, owner, "Assign Animation 2D Motion", |p| p.driver = driver);
-            }
-        } else if anchor == "Slot_AnimStateMotion2D" { crate::inspector_anim2d::set_motion(state, None); }
-        else if let Some(owner) = state.anim2d.picker_owner { edit_player(state, app, owner, "Clear Animation 2D Motion", |p| p.driver = AnimationDriver2D::Unassigned); }
-    } else if let Some(index) = name.strip_prefix("Anim2dSpriteSource_").and_then(|v| v.parse::<usize>().ok()) {
-        state.anim2d.slice_source = state.asset_index.get(index).and_then(|asset| crate::canvas_preview::asset_meta(&asset.path)).map(|meta| meta.guid);
+        let importer = match anchor {
+            "Slot_Anim2dClip" | "Slot_AnimStateMotion2D" => ImporterKind::Animation2DClip,
+            "Slot_Anim2dController" => ImporterKind::AnimatorController,
+            _ => return true,
+        };
+        if index == "none" {
+            if anchor == "Slot_AnimStateMotion2D" { crate::inspector_anim2d::set_motion(state, None); }
+            else if let Some(owner) = state.anim2d.picker_owner { edit_player(state, app, owner, "Clear Animation 2D Motion", |p| p.driver = AnimationDriver2D::Unassigned); }
+            return true;
+        }
+        let Some(path) = indexed_asset(state, index) else { return true };
+        let Some(meta) = crate::canvas_preview::asset_meta(path).filter(|meta| meta.importer == importer) else { return true };
+        let relative = state.rel_path(path);
+        if anchor == "Slot_AnimStateMotion2D" {
+            crate::inspector_anim2d::set_motion(state, Some(ClipRef { guid: meta.guid, path: relative }));
+        } else if let Some(owner) = state.anim2d.picker_owner {
+            let driver = if importer == ImporterKind::AnimatorController {
+                AnimationDriver2D::Animator(ControllerRef { guid: meta.guid, path: relative })
+            } else {
+                AnimationDriver2D::Timeline(ClipRef { guid: meta.guid, path: relative })
+            };
+            edit_player(state, app, owner, "Assign Animation 2D Motion", |p| p.driver = driver);
+        }
+    } else if let Some(address) = name.strip_prefix("Anim2dSpriteSource_") {
+        let Some(meta) = indexed_asset(state, address).filter(|path| crate::canvas_ops::image_asset(path))
+            .and_then(crate::canvas_preview::asset_meta).filter(|meta| meta.importer == ImporterKind::Sprite) else { return true };
+        state.anim2d.slice_source = Some(meta.guid);
         state.anim2d.slice_filter.clear();
         state.anim2d.slice_page = 0;
     } else if let Some(id) = name.strip_prefix("Tl2dPickSlice_").and_then(|v| v.parse::<u32>().ok()) {
