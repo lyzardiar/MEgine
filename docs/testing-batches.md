@@ -4,11 +4,15 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+本轮 `E01` 至 `E441` 的代码和记录从 `84daf4d360` 至 `357fb4ebd8`（含首尾）。本机打开 `tmp/docs-artifacts/editor-wave2/verification.html` 可查 1,601 条审查记录、901 条菜单命令及修订操作、41 个画面和 133 个原生回放入口。406 次回放含前置步骤与重试。记录按入口归类，同一操作可能出现多次，未逐个点击所有命令。329 项操作核对中，300 项有直接断言，29 项仅部分覆盖，涉及动态插件、多轨编排、动态避让与障碍雕刻、跨平台断点重连等。各项边界见同目录 `checks.html`。
+
+- `E439`、`E440`、`E441` 对应 `94fe3a1894..357fb4ebd8`（含首尾）。精灵过期选择、InputField 光标和 200 px 窄栏键盘试听等 12 项通过。MSCENE88–93 的 7 份归档预览与完整读取一致。新旧两个输入框样例核对了源 RON、二进制与重存记录。旧档缺省宽度为 2 px，写入 MSCENE93 后须同步更新 Player。见 `batch143-first.log`、`batch143-oldpreview.log` 和 `input-width.png`。
+- Windows Debug 在 `fb1c725e6b` 联合构建编辑器、CLI、Player 和 Hub，在 `357fb4ebd8` 调整光标标签后再用开发入口构建编辑器，均退出 0。最新 23 个测试程序共 3,384 项通过，0 项失败，49 项默认跳过。按完整名称核对其中 46 项在各自批次有通过记录，3 项仍缺 SR05 宿主、动态回放及文字溢出父矩阵的冻结输入。见 `ship143-runtime.log`、`accept143-dev.err`、`batch143-full.log` 和 `export/ignored-reruns.tsv`。
+- 两个启动入口各跑 3 次，6 张图哈希一致，快速副本与 Debug 编辑器哈希相同。整窗滚动、4K 网格、重新索引、磁盘缓存与指定 TypeScript 编译器等 10 项通过。拖动前、中、松手和尾页的 4 张图与优化对照逐组哈希一致。放大预览复验 10,880 个不透明像素，偏差为 0。见 `accept143-identities.tsv`、`export/launch.tsv`、`export/scroll.tsv`、`final143-pixels.log`、`final143-scroll.log`、`final143-dense.log`、`final143-other.log` 和 `final143-ship-clip-pixels.log`。
+- Windows 构建按钮打包两场景并启动 Player，Hub 离线流程及四套模板 21 项通过。Edge 的 3 组 WebGPU 输出就绪且有预期像素差异。Android 宿主库缺失时按预期退出 4，ARM64 Debug APK 签名、16 KiB 对齐与 15 项载荷核对通过。保留 AGP 元数据的 v1 警告，真机和发布签名待验。26 个 crate 的架构检查通过，94 条文件长度提示。162 项资产检查无缺失、未跟踪或错误。见 `batch143-winbutton.log`、`batch143-hub.log`、`batch143-web-verify.log`、`batch143-missing7.log`、`android-local/apk7-check.log`、`batch143-arch.log` 和 `batch143-meta-check.log`。
 - `E436`、`E437`、`E438` 对应 `57a5e95f45..5d0d2f41a3`（含首尾）。网格列表缩减、键盘翻页、旧对象拒绝、双入口撤销、右键收藏及目录替换等 96 项通过。另 1 项默认忽略，指定 TypeScript 编译器后通过。整窗滚动通过，4 个画面的哈希与上一批一致。拖动 140 px 后分隔线由 1 px 灰色变为 3 px 蓝色，松手后位置保持。开发入口构建和截图退出 0。见 `tmp/docs-artifacts/editor-wave2/` 内 `batch142-core.log`、`batch142-typescript.log`、`menu142-scroll.log`、`menu142-pixels.log` 和 `accept142-dev.txt`。
 
-本轮 `E01` 至 `E435` 的代码及记录从 `84daf4d360` 至 `d6220573f0`（含首尾）。本地证据统一在 `tmp/docs-artifacts/editor-wave2/`。可打开 `verification.html` 核对 1,601 条审查记录、781 条菜单和命令、209 项操作断言及 133 个原生回放入口。审查记录具有关联测试不代表每个命令均已点击。205 项有直接断言。动态插件命令、通用多轨编排、动态避让和障碍雕刻、跨平台断点重连仍只有部分覆盖。
-
-- `E435` 在 `7c1edf2a64` 调整 Debug 的 UI 布局与绘制优化级别。2 组各 3 轮交替滚动，CPU 至提交 P95 中位数 17.24→15.60 ms，UI P95 10.03→8.29 ms。集成配置复测 10 项通过，4 组截图逐组哈希相同。见 `export/scroll-paired.tsv`、`integrated-*.log`。补充 `E349` 在 `d6220573f0` 移除不再使用的宽度导出，6 项通过。启动复测 6 次退出 0，画面一致。见 `batch141-badges.log`、`export/launch.tsv`。
+- `E435` 在 `7c1edf2a64` 调整 Debug 的 UI 布局与绘制优化级别。2 组各 3 轮交替滚动，CPU 至提交 P95 中位数 17.24→15.60 ms，UI P95 10.03→8.29 ms。集成配置复测 10 项通过，4 组截图逐组哈希相同。见 `export/scroll-paired.tsv`、`integrated-*.log`。补充 `E349` 在 `d6220573f0` 移除不再使用的宽度导出，6 项通过。启动复测 6 次退出 0，画面一致。见 `batch141-badges.log`、`launch141-*.txt`。
 - `7c1edf2a64` 的 Windows Debug 编辑器、CLI、Player 和 Hub 联合构建退出 0。23 个测试程序共 3,371 项通过，0 项失败，49 项默认跳过。按完整测试名核对，其中 46 项在各自批次有定向通过记录。其余 3 项缺少 SR05 宿主与动态样例、文字溢出父矩阵的冻结输入，未执行。见 `ship141-runtime.log`、`batch141-full.log`、`export/ignored-reruns.tsv` 和 `isolated-screen/`。
 - 同版 Windows 构建按钮打包并启动 Player 通过。Android 缺失宿主库按预期退出 4。隔离工程的 ARM64 Debug APK 打包、签名、16 KiB 对齐及 15 项载荷核对退出 0。AGP 元数据有 v1 警告，v2 通过。真机和发布签名待验。见 `batch141-winbutton.log`、`batch141-missing6.log`、`android-local/apk6-check.log`。
 - `d6220573f0` 的快速副本与 Debug 编辑器 SHA-256 一致。Hub 离线安装、恢复及四套模板 21 项通过，放大预览的 10,880 个不透明像素全部与目标匹配。26 个 crate 的架构检查退出 0，保留 93 条提示。162 项资产检查无缺失、未跟踪或错误。见 `accept-release-identities.tsv`、`batch141-hub-r4.log`、`profile-ship-clip-pixels.log`、`batch141-arch.log`、`batch141-meta-check.log`。
