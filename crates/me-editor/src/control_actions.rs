@@ -457,6 +457,7 @@ fn run_command(
             if let Err(error) = state.create_prefab_variant() { state.log("ERR", format!("Create Prefab Variant failed: {error}")); }
         }
         "AssetCreate_PhysMat" => state.create_asset_file("physmat"),
+        crate::asset_db::creation::physics_material_2d::COMMAND => crate::asset_db::creation::physics_material_2d::create_and_select(state, app),
         "AssetCreate_Timeline" => state.create_asset_file("timeline"),
         "AssetDupBtn" => state.duplicate_selected_asset_live(app),
         "AssetDelBtn" => state.delete_selected_asset(),

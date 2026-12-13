@@ -39,7 +39,11 @@ impl Selection {
                 project: state.project_root.clone(),
                 path: path.to_owned(),
                 icon,
-                label: state.asset_rel(path),
+                label: if me_asset::physics_material_2d::is_material_path(path) {
+                    format!("{} · {}", state.asset_rel(path), crate::asset_db::creation::physics_material_2d::LABEL)
+                } else {
+                    state.asset_rel(path)
+                },
             }));
             #[cfg(test)]
             self.rebuilds.set(self.rebuilds.get() + 1);

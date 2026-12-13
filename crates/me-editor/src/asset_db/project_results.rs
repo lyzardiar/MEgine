@@ -171,7 +171,9 @@ fn scope_indices(state: &EditorState) -> Rc<[usize]> {
         "png" | "jpg" | "jpeg" | "webp" | "hdr" | "ktx2" | "dds" | "bmp" | "tga" | "exr"
     );
     let material = |e: &DiskAssetEntry| {
-        crate::project_panel::material_previews::supports(&e.path) || e.ext == "mat"
+        crate::project_panel::material_previews::supports(&e.path)
+            || e.ext == "mat"
+            || me_asset::physics_material_2d::is_material_path(&e.path)
     };
     let audio = |e: &DiskAssetEntry| crate::state::audio::is_audio(&e.path);
     let script = |e: &DiskAssetEntry| {

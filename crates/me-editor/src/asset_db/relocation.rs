@@ -377,6 +377,9 @@ fn remap_mesh_textures(state: &mut EditorState, app: &mut App, source: &Path, de
 }
 
 pub(crate) fn refresh_live(state: &mut EditorState, app: &mut App, source: &Path, path: &Path, folder: bool) {
+    if folder || me_asset::physics_material_2d::is_material_path(path) {
+        crate::physics_material_2d::refresh(state, app);
+    }
     remap_mesh_textures(state, app, source, path);
     if state.audio.indexed_paths.is_some() || crate::state::audio::is_audio(path) {
         crate::state::audio::input::index_project(state, app);

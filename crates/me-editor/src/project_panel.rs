@@ -484,6 +484,7 @@ fn asset_list_row(tree: &mut UiTree, state: &EditorState, i: usize, entry: &Disk
         return row;
     }
     let (stem, ext) = if entry.is_dir { (entry.name.as_str(), "") } else { split_ext(&entry.name) };
+    let warning = !entry.is_dir && crate::asset_db::creation::physics_material_2d::diagnostic(state, &entry.path).is_some();
     let source = state.project_sprite_sources.get(&entry.path);
     let row = kit::tree_row(tree, state, TreeRowSpec {
         id,
@@ -495,7 +496,7 @@ fn asset_list_row(tree: &mut UiTree, state: &EditorState, i: usize, entry: &Disk
         label: stem,
         label_color: pk::TEXT,
         suffix: (!ext.is_empty()).then_some(ext),
-        badge: None,
+        badge: warning.then_some(("●", pk::ERR)),
         selected: project_asset_highlight(state, &entry.path),
         focused_panel,
     });
@@ -569,7 +570,13 @@ fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEnt
     let ic_node = kit::icon(tree, format!("{id}::ic"), glyph, ((z - inset) * scale).round(), color);
     tree.add_child(preview.unwrap_or(thumb), ic_node);
     if preview.is_none() && !e.is_dir && !e.ext.is_empty() && z >= 56.0 {
-        let tag = if crate::localization_actions::is_table(&e.path) { "LOC".into() } else { e.ext.to_ascii_uppercase() };
+        let tag = if me_asset::physics_material_2d::is_material_path(&e.path) {
+            "2D".into()
+        } else if crate::localization_actions::is_table(&e.path) {
+            "LOC".into()
+        } else {
+            e.ext.to_ascii_uppercase()
+        };
         let tw = kit::measure(&tag, 9.0, FontKind::SansSemibold) + 8.0;
         let badge = tree.spawn(
             format!("{id}::tag"),
@@ -587,6 +594,15 @@ fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEnt
             },
         );
         tree.add_child(thumb, badge);
+    }
+    if !e.is_dir && crate::asset_db::creation::physics_material_2d::diagnostic(state, &e.path).is_some() {
+        let dot = tree.spawn(
+            format!("{id}::material_warning"),
+            WidgetKind::Panel,
+            UiStyle { width: Some(8.0), height: Some(8.0), corner_radius: 4.0, fill_color: pk::ERR,
+                absolute_pos: Some([z - 10.0, 2.0]), ..Default::default() },
+        );
+        tree.add_child(thumb, dot);
     }
     if let Some(source) = state.project_sprite_sources.get(&e.path) {
         let id = format!("ProjSliceFold_{}", source.index);

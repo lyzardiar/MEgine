@@ -1,5 +1,6 @@
 //! Publish complete Project assets without replacing a file or an orphan sidecar.
 pub(crate) mod os_drop;
+pub(crate) mod physics_material_2d;
 use super::trash::pin_asset_parents;
 use me_project::rename_exclusive;
 use crate::state::EditorState;
@@ -14,6 +15,7 @@ const COMPOUND: &[(&str, Option<Kind>)] = &[
     (".mscene.ron", Some(Kind::Scene)), (".mscene.bin", Some(Kind::Scene)),
     (".prefab.ron", Some(Kind::Prefab)), (".mat.ron", Some(Kind::Material)), (".mmat.ron", Some(Kind::Material)),
     (".physmat.ron", Some(Kind::Raw)), (".timeline.ron", Some(Kind::Raw)),
+    (me_asset::physics_material_2d::PHYSICS_MATERIAL_2D_EXTENSION, Some(Kind::PhysicsMaterial2D)),
     (".anim2d.ron", Some(Kind::Animation2DClip)), (".controller.ron", Some(Kind::AnimatorController)),
     (".spriteatlas.ron", Some(Kind::SpriteAtlas)), (".spriterig.ron", Some(Kind::SpriteRig2D)),
     (".spriteskeleton.ron", Some(Kind::SpriteSkeleton2D)), (".spriteparts.ron", Some(Kind::SpriteParts2D)),

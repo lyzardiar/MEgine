@@ -19,6 +19,9 @@ use winit::event::{ElementState, MouseButton};
 #[path = "menu_entry_replay_tests/asset_commands.rs"]
 mod asset_commands;
 
+#[path = "menu_entry_replay_tests/physics_material_2d.rs"]
+mod physics_material_2d;
+
 struct Project {
     state: EditorState,
     app: App,
@@ -476,6 +479,7 @@ const FILTER_FILES: &[&str] = &[
     "first-import.png",
     "level.mscene.ron",
     "metal.mat.ron",
+    "Rubber.pmat2d.ron",
     "script.ts",
     "face.ttf",
     "ui.loctable.ron",
@@ -576,7 +580,7 @@ fn project_type_materials_finds_compound_material_files() {
     filter_results(
         &mut filter_project(),
         AssetTypeFilter::Materials,
-        &["metal.mat.ron"],
+        &["metal.mat.ron", "Rubber.pmat2d.ron"],
     );
 }
 

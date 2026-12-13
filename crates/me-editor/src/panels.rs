@@ -523,6 +523,8 @@ pub fn asset_icon(e: &DiskAssetEntry, expanded: bool) -> (char, [f32; 4]) {
         (if expanded { ic::FOLDER_OPEN } else { ic::FOLDER }, if tex { pk::IC_FOLDER_TEX } else { pk::IC_FOLDER })
     } else if e.name.ends_with(".mscene.ron") || e.ext == "mscene" {
         (ic::FLAME, pk::PINK)
+    } else if me_asset::physics_material_2d::is_material_path(&e.path) {
+        (ic::SHAPES, pk::IC_PHYSICS)
     } else if e.name.ends_with(".mat.ron") || e.ext == "mat" {
         (ic::CIRCLE, pk::IC_MESH)
     } else if crate::localization_actions::is_table(&e.path) {

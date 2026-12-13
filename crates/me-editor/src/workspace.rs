@@ -597,10 +597,11 @@ fn build_status_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -
     let brush_status = crate::skinning_3d::hover_status(state, app).or_else(|| crate::script_debug_ui::status_hover(state, w)).or_else(|| state.sorting_scene.status.borrow().clone()).or_else(|| state.tile_brush.status(app, state));
     let bone_path = crate::timeline_2d_bones::hover_status(state, &app.world);
     let prefab = crate::inspector_panel::prefab::hover_status(app, state);
+    let material = crate::asset_db::creation::physics_material_2d::hover_status(state);
     let rect_tool_status = state.rect_tool_status.borrow();
     let message = rect_tool_status.as_deref().or(brush_status.as_deref()).or(bone_path.as_deref())
-        .or(prefab.as_deref()).unwrap_or(&state.status_message);
-    let warning = rect_tool_status.is_some() || state.status_message == crate::inspector_panel::prefab::TOP_LOCK;
+        .or(prefab.as_deref()).or(material.as_deref()).unwrap_or(&state.status_message);
+    let warning = rect_tool_status.is_some() || material.is_some() || state.status_message == crate::inspector_panel::prefab::TOP_LOCK;
     let msg = kit::text_grow(tree, "StatusMsg", message, 11.5, if warning { pk::WARN } else { pk::TEXT }, FontKind::Sans);
     tree.add_child(bar, msg);
 
