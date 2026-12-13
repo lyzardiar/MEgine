@@ -216,3 +216,57 @@ fn hierarchy_entry_copy_path_routes_unicode_and_preserves_last_success_on_failur
     assert_eq!(editor.state.console_logs.back().unwrap().level, "WARN");
     assert_eq!(editor.history(), 0);
 }
+
+#[test]
+fn hierarchy_scene_root_tracks_dirty_name_count_and_clears_selection_without_editing() {
+    fn assert_root(tree: &UiTree, title: &str, count: &str) {
+        for (id, expected) in [("HierSceneRoot::lbl", title), ("HierSceneRoot::badge", count)] {
+            let node = tree.iter().find(|(_, node)| node.name == id).unwrap().1;
+            assert!(matches!(&node.kind, WidgetKind::Label { text, .. } if text == expected), "{id} should show {expected:?}");
+        }
+    }
+
+    let mut editor = Editor::new();
+    let path = editor.state.assets_root.join("雪原.mscene.ron");
+    crate::scene_document::save_scene_document(&path, "assets/雪原.mscene.ron", &crate::canvas_ops::new_2d_template()).unwrap();
+    editor.state.open_scene_document(&path, &mut editor.app).unwrap();
+    editor.key(KeyCode::Digit4, Mods::CONTROL);
+    assert!(!editor.state.scene_dirty);
+    assert_root(&editor.tree(), "雪原", "1");
+
+    let menu = editor.top(OpenMenu::Create, "Hier_Create");
+    editor.click(&menu, "CreateEmptyBtn", MouseButton::Left);
+    let parent = editor.selected();
+    let parent_name = editor.app.world.get::<SceneName>(parent).unwrap().0.clone();
+    let menu = editor.hierarchy(parent);
+    editor.click(&menu, "CreateChildBtn", MouseButton::Left);
+    let child = editor.selected();
+    let child_name = editor.app.world.get::<SceneName>(child).unwrap().0.clone();
+    assert_eq!(editor.parent(child), Some(parent));
+    assert!(editor.state.scene_dirty);
+    assert_root(&editor.tree(), "雪原*", "3");
+    let history = editor.history();
+
+    let tree = editor.tree();
+    editor.input.modifiers = Mods::CONTROL;
+    editor.click(&tree, &format!("EntityRow_{}", parent.to_bits()), MouseButton::Left);
+    editor.input.modifiers = Mods::empty();
+    assert_eq!(editor.state.selected_entities(), &[child, parent]);
+    let tree = editor.tree();
+    assert_root(&tree, "雪原*", "2 selected");
+    editor.click(&tree, "HierSceneRoot", MouseButton::Left);
+    assert!(editor.state.selected.is_none() && editor.state.selected_entities().is_empty());
+    assert_eq!(editor.history(), history);
+    assert!(editor.state.scene_dirty);
+    assert_root(&editor.tree(), "雪原*", "3");
+
+    editor.key(KeyCode::KeyS, Mods::CONTROL);
+    assert!(!editor.state.scene_dirty);
+    assert_eq!(editor.state.active_scene_path.as_deref(), Some(path.as_path()));
+    assert_root(&editor.tree(), "雪原", "3");
+    let saved = me_scene::load_scene_ron(&path).unwrap();
+    assert_eq!(saved.entities.len(), 3);
+    let parent_record = saved.entities.iter().find(|record| record.name == parent_name).unwrap();
+    let child_record = saved.entities.iter().find(|record| record.name == child_name).unwrap();
+    assert_eq!(child_record.parent_id, Some(parent_record.stable_id));
+}
