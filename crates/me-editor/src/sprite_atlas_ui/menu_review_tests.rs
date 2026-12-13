@@ -9,6 +9,8 @@ use winit::event::MouseButton;
 
 #[path = "locate_discard_review_tests.rs"]
 mod locate_discard_review_tests;
+#[path = "sample_preview_tests.rs"]
+mod sample_preview_tests;
 
 struct Fixture {
     _stage: me_project::StagingDir,
@@ -176,6 +178,7 @@ fn unity_wave2_atlas_region_menu_pages_select_packed_slice() {
     assert_eq!(preview_atlas_page(&f.state), Some((path.clone(), last.page_index)));
     let mut tree = UiTree::new();
     build(&mut tree, &f.state, &path, 420.0, 720.0);
+    assert!(!tree.iter().any(|(_, node)| node.name == "AssetInspectorPreview"));
     assert!(tree.iter().any(|(_, node)| node.name == "SpriteAtlasPagePreview::region"));
     assert!(tree.iter().any(|(_, node)|
         matches!(&node.kind, WidgetKind::Label { text, .. } if text.starts_with(&exact_label))));

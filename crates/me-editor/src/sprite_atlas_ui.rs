@@ -264,11 +264,29 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32,
         }
     }
     if draft.invalid_padding.is_some() { issue(tree, body, "AtlasPaddingError", "Padding requires 0 or an integer from 2 to 8 px.", width); }
-    let status = if draft.packing() { "Packing…" } else if draft.packed.is_some() && (draft.stale || draft.dirty() || draft.error.is_some() || draft.page_errors.contains_key(&draft.page)) {
+    let Some(manifest) = &draft.packed else {
+        let missing = draft.watched_inputs.get(path) == Some(&None);
+        let sample = !missing && draft.load_error.is_none() && !draft.applied.entries.is_empty();
+        let status = if missing { "Saved atlas file is unavailable" }
+            else if draft.packing() { "Packing… · Saved member sample" }
+            else if sample { "Not packed · Saved member sample" }
+            else if draft.author.entries.is_empty() { "Add Sprite or Folder" }
+            else { "Not packed" };
+        layout::message(tree, body, "AtlasStatus", status, if missing || draft.dirty() { pk::WARN } else { pk::MUTED });
+        if !missing && draft.author.entries != draft.applied.entries {
+            layout::message(tree, body, "AtlasSampleDraftHint", "Apply to preview member changes.", pk::WARN);
+        }
+        if sample {
+            // The same path-backed slot as the Project detail drawer. Its worker samples the
+            // on-disk document and tracks member textures, sidecars and folder dependencies.
+            crate::inspector_components::static_preview::attach(tree, body, state, path, width, h);
+        }
+        return root;
+    };
+    let status = if draft.packing() { "Packing…" } else if draft.stale || draft.dirty() || draft.error.is_some() || draft.page_errors.contains_key(&draft.page) {
         if draft.stale || draft.dirty() { "Last successful pack · Out of date · Apply or Repack" } else { "Last successful pack" }
-    } else if draft.author.entries.is_empty() { "Add Sprite or Folder" } else if draft.packed.is_none() { "Not packed" } else { "Published" };
+    } else if draft.author.entries.is_empty() { "Add Sprite or Folder" } else { "Published" };
     layout::message(tree, body, "AtlasStatus", status, if draft.stale || draft.dirty() { pk::WARN } else { pk::MUTED });
-    let Some(manifest) = &draft.packed else { return root };
     let Some(page) = manifest.pages.get(draft.page as usize) else { return root };
     let pagers = kit::row(tree, "SpriteAtlasPageControls", 27.0, 4.0, [0.0; 2]);
     page_button(tree, state, pagers, PAGE_PREV, "‹");
