@@ -7,6 +7,7 @@ use std::fs;
 
 #[cfg(any(unix, windows))]
 mod preview_stamp;
+mod model_buffers;
 
 fn image_key(path: &Path) -> Source {
     Source { path: path.to_owned(), crop: None }

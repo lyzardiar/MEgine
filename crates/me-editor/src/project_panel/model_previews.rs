@@ -16,11 +16,20 @@ pub(super) fn supports(path: &Path) -> bool {
         .is_some_and(|ext| ext.eq_ignore_ascii_case("glb") || ext.eq_ignore_ascii_case("gltf"))
 }
 
+pub(super) fn supports_external_buffers(path: &Path) -> bool {
+    path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("gltf"))
+}
+
 pub(super) fn decode(path: &Path, max_edge: u32) -> Option<RgbaImage> {
-    if !supports(path) || max_edge == 0 {
-        return None;
-    }
-    render(source::load(path)?, max_edge.min(192))
+    if !supports(path) { return None; }
+    decode_with_buffers(path, max_edge, |_, _| None)
+}
+
+pub(super) fn decode_with_buffers(
+    path: &Path, max_edge: u32, external: impl FnMut(&Path, u64) -> Option<Vec<u8>>,
+) -> Option<RgbaImage> {
+    if max_edge == 0 { return None; }
+    render(source::load(path, external)?, max_edge.min(192))
 }
 
 #[derive(Clone, Copy)]

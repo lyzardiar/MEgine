@@ -48,6 +48,20 @@ pub(super) fn decode_indexed(
     let mut deps = Dependencies::default();
     let result = (|| {
         if edge == 0 || cancelled() { return None; }
+        if super::model_previews::supports_external_buffers(path) {
+            // Mount restrictions apply to dependency reads. A self-contained
+            // model can still use the original preview path on a custom mount.
+            if let Some(mut assets) = Assets::new(project, &mut deps)
+                && let Some(file) = assets.document(path)
+            {
+                return super::model_previews::decode_with_buffers(&file, edge, |relative, limit| {
+                    if cancelled() { return None; }
+                    let source = assets.model_buffer(&file, relative)?;
+                    assets::read_file(&source, limit)
+                });
+            }
+            return super::model_previews::decode(path, edge);
+        }
         let mut assets = Assets::new(project, &mut deps)?;
         assets.paths = paths;
         if super::material_previews::supports(path) {

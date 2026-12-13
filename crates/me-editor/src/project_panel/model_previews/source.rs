@@ -1,18 +1,20 @@
 //! Read only the static triangle streams needed for a thumbnail. The full
-//! asset cooker also handles external files, tangents, skins and animations.
+//! asset cooker also handles textures, tangents, skins and animations.
 
 use super::{Primitive, Vertex};
 use glam::{Mat3, Mat4, Vec3};
 use gltf::accessor::{DataType, Dimensions, util::ItemIter};
 use gltf::json::{self, Index, validation::Checked::Valid};
 use gltf::mesh::{Mode, Semantic};
-use std::{fs, io::Read, path::Path};
+use std::{fs, io::Read, path::{Path, PathBuf}};
 
 const FILE_LIMIT: u64 = 16 * 1024 * 1024;
 const JSON_LIMIT: usize = 2 * 1024 * 1024;
 const MAX_JSON_ITEMS: usize = 32_768;
 
-pub(super) fn load(path: &Path) -> Option<Vec<Primitive>> {
+pub(super) fn load(
+    path: &Path, external: impl FnMut(&Path, u64) -> Option<Vec<u8>>,
+) -> Option<Vec<Primitive>> {
     let meta = fs::symlink_metadata(path).ok()?;
     if !meta.is_file() || meta.len() > FILE_LIMIT {
         return None;
@@ -26,10 +28,17 @@ pub(super) fn load(path: &Path) -> Option<Vec<Primitive>> {
     if bytes.len() as u64 != meta.len() {
         return None;
     }
-    parse(bytes)
+    parse_with_buffers(bytes, external)
 }
 
+#[cfg(test)]
 pub(super) fn parse(bytes: Vec<u8>) -> Option<Vec<Primitive>> {
+    parse_with_buffers(bytes, |_, _| None)
+}
+
+fn parse_with_buffers(
+    bytes: Vec<u8>, mut external: impl FnMut(&Path, u64) -> Option<Vec<u8>>,
+) -> Option<Vec<Primitive>> {
     // Check the GLB header before the library subtracts its size from length.
     let json = if bytes.starts_with(b"glTF") {
         let length = u32::from_le_bytes(bytes.get(8..12)?.try_into().ok()?);
@@ -55,23 +64,28 @@ pub(super) fn parse(bytes: Vec<u8>) -> Option<Vec<Primitive>> {
     }
     // Validate only the references consumed below with checked indexing. The
     // general glTF validator itself indexes POSITION before checking its range.
-    let gltf::Gltf { document, blob } = gltf::Gltf::from_slice_without_validation(&bytes).ok()?;
+    let gltf::Gltf { document, mut blob } = gltf::Gltf::from_slice_without_validation(&bytes).ok()?;
     drop(bytes);
     let root = document.as_json();
     if root.asset.version != "2.0" || root.buffers.len() > 64 || root.nodes.len() > 4096 {
         return None;
     }
-    for buffer in &root.buffers {
-        if buffer
-            .uri
-            .as_ref()
-            .is_some_and(|uri| !uri.starts_with("data:"))
-        {
-            return None;
-        }
+    let mut bytes_left = FILE_LIMIT;
+    let mut buffers = Vec::with_capacity(root.buffers.len());
+    for buffer in document.buffers() {
+        let declared = root.buffers.get(buffer.index())?.byte_length.0;
+        if declared > bytes_left { return None; }
+        let data = match buffer.source() {
+            gltf::buffer::Source::Uri(uri) if !uri.starts_with("data:") => {
+                gltf::buffer::Data(external(&relative_buffer_path(uri)?, bytes_left)?)
+            }
+            source => gltf::buffer::Data::from_source_and_blob(source, None, &mut blob).ok()?,
+        };
+        let len = u64::try_from(data.len()).ok()?;
+        if len < declared { return None; }
+        bytes_left = bytes_left.checked_sub(len)?;
+        buffers.push(data);
     }
-    // No base path, no external URI resolution, no image decoding.
-    let buffers = gltf::import_buffers(&document, None, blob).ok()?;
     let source = Source { root, buffers };
     let mut primitives = Vec::new();
     let mut vertices_left = 200_000usize;
@@ -99,6 +113,28 @@ pub(super) fn parse(bytes: Vec<u8>) -> Option<Vec<Primitive>> {
         }
     }
     Some(primitives)
+}
+
+// glTF buffer URIs use percent encoding. Validate the decoded path before
+// joining it to the model directory, including encoded absolute and parent paths.
+fn relative_buffer_path(uri: &str) -> Option<PathBuf> {
+    if uri.len() > 1024 || uri.contains(['?', '#', '\\']) { return None; }
+    let mut bytes = uri.as_bytes().iter().copied();
+    let mut decoded = Vec::with_capacity(uri.len());
+    while let Some(byte) = bytes.next() {
+        let byte = if byte == b'%' {
+            let high = char::from(bytes.next()?).to_digit(16)?;
+            let low = char::from(bytes.next()?).to_digit(16)?;
+            ((high << 4) | low) as u8
+        } else {
+            byte
+        };
+        if byte.is_ascii_control() || byte == b'\\' { return None; }
+        decoded.push(byte);
+    }
+    let decoded = std::str::from_utf8(&decoded).ok()?;
+    let path = me_project::relative_path(Path::new(decoded)).ok()?;
+    (path.components().count() <= 16).then_some(path)
 }
 
 fn instances(document: &gltf::Document) -> Option<Vec<(usize, Mat4)>> {

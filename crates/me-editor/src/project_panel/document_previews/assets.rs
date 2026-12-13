@@ -11,7 +11,13 @@ const MAX_IMAGES: usize = 24;
 
 #[derive(Default)]
 pub(in crate::project_panel) struct Dependencies {
-    files: Vec<(PathBuf, Option<FileState>)>,
+    files: Vec<Dependency>,
+}
+
+struct Dependency {
+    relative: PathBuf,
+    reject_links: bool,
+    state: Option<FileState>,
 }
 
 #[derive(PartialEq, Eq)]
@@ -22,27 +28,40 @@ struct FileState {
 
 impl Dependencies {
     pub(in crate::project_panel) fn bytes(&self) -> usize {
-        self.files.capacity() * std::mem::size_of::<(PathBuf, Option<FileState>)>()
-            + self.files.iter().map(|(path, state)| path.capacity() + state.as_ref().map_or(0, |state| state.actual.capacity())).sum::<usize>()
+        self.files.capacity() * std::mem::size_of::<Dependency>()
+            + self.files.iter().map(|source|
+                source.relative.capacity() + source.state.as_ref().map_or(0, |state| state.actual.capacity())
+            ).sum::<usize>()
     }
 
     pub(in crate::project_panel) fn changed(&self, project: &Path) -> bool {
         let Ok(root) = project.canonicalize() else { return true };
         let mount = me_project::asset_mount(&root);
-        self.files.iter().any(|(relative, previous)| observe(&root, &mount, relative).as_ref() != previous.as_ref())
+        self.files.iter().any(|source|
+            observe(&root, &mount, &source.relative, source.reject_links).as_ref() != source.state.as_ref()
+        )
     }
 
-    fn watch(&mut self, root: &Path, mount: &Path, relative: PathBuf) -> Option<PathBuf> {
-        let state = observe(root, mount, &relative);
+    fn watch(&mut self, root: &Path, mount: &Path, relative: PathBuf, reject_links: bool) -> Option<PathBuf> {
+        let state = observe(root, mount, &relative, reject_links);
         let path = state.as_ref().map(|state| state.actual.clone());
-        self.files.push((relative, state));
+        self.files.push(Dependency { relative, reject_links, state });
         path
     }
 }
 
-fn observe(root: &Path, mount: &Path, relative: &Path) -> Option<FileState> {
+fn observe(root: &Path, mount: &Path, relative: &Path, reject_links: bool) -> Option<FileState> {
+    if reject_links {
+        let mut path = root.to_owned();
+        for part in relative.components() {
+            path.push(part);
+            if me_project::cache_paths::is_reparse_or_symlink(&fs::symlink_metadata(&path).ok()?) { return None; }
+        }
+    }
     let actual = me_project::contained_file(root, relative, "Preview source missing").ok()?;
-    if !actual.starts_with(mount) { return None; }
+    if !actual.starts_with(mount)
+        || reject_links && !me_project::same_absolute_path(&actual, &root.join(relative))
+    { return None; }
     let stamp = PreviewStamp::observe(&actual)?;
     Some(FileState { actual, stamp })
 }
@@ -88,7 +107,12 @@ impl<'a> Assets<'a> {
     pub(in crate::project_panel) fn document(&mut self, path: &Path) -> Option<PathBuf> {
         let actual = path.canonicalize().ok()?;
         let relative = actual.strip_prefix(&self.project).ok()?.to_owned();
-        self.deps.watch(&self.project, &self.mount, relative)
+        self.deps.watch(&self.project, &self.mount, relative, false)
+    }
+
+    pub(super) fn model_buffer(&mut self, model: &Path, buffer: &Path) -> Option<PathBuf> {
+        let relative = model.parent()?.strip_prefix(&self.project).ok()?.join(buffer);
+        self.deps.watch(&self.project, &self.mount, relative, true)
     }
 
     pub(super) fn texture(&mut self, path: &str, guid: Option<AssetGuid>, slice: u32) -> Option<Option<Texture>> {
@@ -135,9 +159,9 @@ impl<'a> Assets<'a> {
         let format = ImageFormat::from_path(&relative).ok()?;
         if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Tga | ImageFormat::Bmp) { return None; }
         let sidecar = AssetMeta::sidecar_path(&relative);
-        let source = self.deps.watch(&self.project, &self.mount, relative)?;
+        let source = self.deps.watch(&self.project, &self.mount, relative, false)?;
         // Watch missing sidecars too. A newly imported slice must invalidate a cached failure.
-        let meta = self.deps.watch(&self.project, &self.mount, sidecar);
+        let meta = self.deps.watch(&self.project, &self.mount, sidecar, false);
         let (guid, settings) = if let Some(path) = meta {
             let bytes = read_file(&path, MAX_META_BYTES)?;
             let text = std::str::from_utf8(&bytes).ok()?.trim_start_matches('\u{feff}');

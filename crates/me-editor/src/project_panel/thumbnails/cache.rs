@@ -317,13 +317,14 @@ impl Cache {
                 let idx = jobs.len();
                 grouped.insert(path, idx);
                 let document = document_previews::supports(path) || super::super::material_previews::supports(path);
+                let external_model = super::super::model_previews::supports_external_buffers(path);
                 jobs.push(Job { path: key.path.clone(), parts: Vec::new(), edge: self.edge,
                     preview_paths: if document { self.preview_paths.clone() } else { None },
                     revision: self.revision, ticket: Weak::new(),
                     disk_root: self.project_root.clone().filter(|_| self.disk_enabled && !capture && super::supports_image(path)),
                     #[cfg(test)]
                     disk_work: DiskWork::default(),
-                    project_root: self.project_root.clone().filter(|_| document),
+                    project_root: self.project_root.clone().filter(|_| document || external_model),
                     dependencies: previous.as_ref().and_then(|(_, _, deps)| deps.clone()) });
                 idx
             };
