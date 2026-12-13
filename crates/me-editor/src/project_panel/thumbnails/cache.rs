@@ -47,7 +47,7 @@ struct Part {
 #[derive(Default)]
 struct ClipFrames {
     request: Option<Sample>,
-    pixels: Vec<Option<RgbaImage>>,
+    pixels: Vec<Option<document_previews::clip::ClipFrame>>,
     drawn: Option<(usize, [u8; 4])>,
 }
 
@@ -446,11 +446,16 @@ impl Cache {
         if self.clip.drawn == Some(sample) { return; }
         self.bytes -= entry.bytes();
         entry.pixels = self.clip.pixels.get(request.index).and_then(Option::as_ref)
-            .map(|image| me_asset::thumbnail::tinted_rgba8(image, request.tint));
+            .map(|frame| me_asset::thumbnail::tinted_rgba8(&frame.pixels, request.tint));
         self.bytes += entry.bytes();
         self.version += 1;
         entry.version = self.version;
         self.clip.drawn = Some(sample);
+    }
+
+    pub(super) fn nearest_frame(&self) -> bool {
+        self.clip.drawn.and_then(|(i, _)| self.clip.pixels.get(i))
+            .and_then(Option::as_ref).is_some_and(|frame| frame.nearest)
     }
 
     /// The Inspector retains just its current selection. Keep the worker across clicks,

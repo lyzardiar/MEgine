@@ -88,6 +88,7 @@ fn clip_inspector_replays_scrub_play_draft_and_async_slice_invalidation() {
     assert!(rail.x >= 0.0 && rail.x + rail.width <= 176.0);
     assert!(rect(&tree, "ClipEventAsset_0::value").y > rail.y + rail.height);
     assert_eq!(frame(&mut renderer, &tree, &state).unwrap(), RgbaImage::from_pixel(8, 8, red));
+    assert!(!renderer.detail.cache.nearest_frame());
     let page = crate::inspector_anim2d::events::preview::selected(&state, &path).unwrap().frames;
     button(&mut input, &mut app, &mut state, &tree, point(rail, 0.05), Pressed);
     let end = point(rail, 0.75);
@@ -120,9 +121,11 @@ fn clip_inspector_replays_scrub_play_draft_and_async_slice_invalidation() {
     fs::remove_file(AssetMeta::sidecar_path(&sheet)).unwrap();
     state.refresh_assets();
     assert!(frame(&mut renderer, &panel(&app, &state), &state).is_none());
+    meta.sprite.filter_mode = me_asset::SpriteFilterMode::Nearest;
     meta.write(&sheet).unwrap();
     state.refresh_assets();
     assert!(frame(&mut renderer, &panel(&app, &state), &state).is_some());
+    assert!(renderer.detail.cache.nearest_frame());
     let doc = state.anim2d.documents.get_mut(&clip_meta.guid).unwrap();
     doc.edit(|clip| clip.tracks.retain(|t| matches!(t.kind, TrackKind2D::ImageOpacity { .. })));
     let motion = panel(&app, &state);

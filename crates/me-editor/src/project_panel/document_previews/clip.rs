@@ -61,10 +61,15 @@ pub(crate) fn sample(clip: &AnimationClip2D, track: &Track2D, tick: f64) -> Opti
 
 // Decode a bounded page in the Inspector worker. All slices of the same
 // sheet share one source decode. Only small, untinted crops leave this scope.
+pub(in crate::project_panel) struct ClipFrame {
+    pub pixels: RgbaImage,
+    pub nearest: bool,
+}
+
 pub(in crate::project_panel) fn page(
     root: &Path, path: &Path, paths: Option<&crate::asset_db::refresh::PreviewPaths>,
     deps: &mut super::Dependencies, frames: &[SpriteFrameRef], edge: u32, cancelled: impl Fn() -> bool,
-) -> Option<Vec<Option<RgbaImage>>> {
+) -> Option<Vec<Option<ClipFrame>>> {
     let mut assets = Assets::new(root, deps)?;
     assets.paths = paths;
     assets.document(path)?;
@@ -72,7 +77,10 @@ pub(in crate::project_panel) fn page(
     for frame in frames {
         if cancelled() { return None; }
         let texture = assets.texture(&frame.sprite_path, Some(frame.sprite_guid), frame.sprite_slice_id).flatten();
-        images.push(texture.and_then(|t| me_asset::thumbnail::rgba8(&t.pixels, t.region.rect_px, edge.min(256))));
+        images.push(texture.and_then(|t| Some(ClipFrame {
+            pixels: me_asset::thumbnail::rgba8(&t.pixels, t.region.rect_px, edge.min(256))?,
+            nearest: t.region.filter_mode == me_asset::SpriteFilterMode::Nearest,
+        })));
     }
     Some(images)
 }

@@ -47,7 +47,14 @@ pub(super) struct Cell<'a> {
     pub layer: Layer,
 }
 
-type Instance = [[f32; 4]; 3];
+#[repr(C)]
+#[derive(Clone, Copy, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
+struct Instance {
+    bounds: [f32; 4],
+    clipped: [f32; 4],
+    image: [f32; 4],
+    nearest: u32,
+}
 
 impl Cell<'_> {
     fn instance(&self, size: [u32; 2], origin: [u32; 2], extent: [u32; 2]) -> Instance {
@@ -64,11 +71,12 @@ impl Cell<'_> {
             rect.width = square;
             rect.height = square;
         }
-        [
-            [x * sx - 1.0, 1.0 - y * sy, w * sx, -h * sy],
-            [(x - rect.x) / rect.width, (y - rect.y) / rect.height, w / rect.width, h / rect.height],
-            [origin[0] as f32, origin[1] as f32, extent[0] as f32, extent[1] as f32],
-        ]
+        Instance {
+            bounds: [x * sx - 1.0, 1.0 - y * sy, w * sx, -h * sy],
+            clipped: [(x - rect.x) / rect.width, (y - rect.y) / rect.height, w / rect.width, h / rect.height],
+            image: [origin[0] as f32, origin[1] as f32, extent[0] as f32, extent[1] as f32],
+            nearest: 0,
+        }
     }
 }
 
@@ -83,7 +91,7 @@ pub(super) fn pipeline(gpu: &GpuDevice, format: wgpu::TextureFormat) -> wgpu::Re
             buffers: &[Some(wgpu::VertexBufferLayout {
                 array_stride: size_of::<Instance>() as u64,
                 step_mode: wgpu::VertexStepMode::Instance,
-                attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4],
+                attributes: &wgpu::vertex_attr_array![0 => Float32x4, 1 => Float32x4, 2 => Float32x4, 3 => Uint32],
             })],
         },
         fragment: Some(wgpu::FragmentState {
@@ -174,7 +182,9 @@ impl Atlas {
                     uploads += 1;
                     slot
                 };
-                next.push(cell.instance(size, self.layout.origin(slot), [image.width(), image.height()]));
+                let mut instance = cell.instance(size, self.layout.origin(slot), [image.width(), image.height()]);
+                instance.nearest = u32::from(cell.inspector && cache.nearest_frame());
+                next.push(instance);
             }
             self.ranges[layer as usize] = start..next.len() as u32;
         }
@@ -362,8 +372,8 @@ fn atlas_budget_and_clipped_uvs() {
         layer: Layer::Base,
     };
     let data = clipped.instance([800, 500], [3, 4], [40, 10]);
-    assert_eq!(data[1], [0.0, 0.0, 1.0, 0.25]);
-    assert_eq!(data[2], [3.0, 4.0, 40.0, 10.0]);
+    assert_eq!(data.clipped, [0.0, 0.0, 1.0, 0.25]);
+    assert_eq!(data.image, [3.0, 4.0, 40.0, 10.0]);
 }
 #[cfg(test)]
 #[test]
@@ -372,6 +382,6 @@ fn asset_preview_drawer_aspect_fit_uses_available_width_and_keeps_portraits_squa
     let cell = Cell { source: &source, inspector: true, layer: Layer::Base,
         rect: UiRect { x: 0.0, y: 0.0, width: 400.0, height: 200.0 }, scissor: [0, 0, 400, 200] };
     // The shader samples a centered image inside these square UVs. A 2:1 source spans the whole frame.
-    assert_eq!(cell.instance([400, 200], [0, 0], [160, 80])[1], [0.0, 0.25, 1.0, 0.5]);
-    assert_eq!(cell.instance([400, 200], [0, 0], [80, 160])[1], [-0.5, 0.0, 2.0, 1.0]);
+    assert_eq!(cell.instance([400, 200], [0, 0], [160, 80]).clipped, [0.0, 0.25, 1.0, 0.5]);
+    assert_eq!(cell.instance([400, 200], [0, 0], [80, 160]).clipped, [-0.5, 0.0, 2.0, 1.0]);
 }
