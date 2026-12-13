@@ -241,7 +241,7 @@ fn header_field(key: &str) -> bool {
     matches!(key, "active" | "name" | "is_static" | "tag" | "layer") || row_toggle(key)
 }
 
-pub(super) fn decorate_field(tree: &mut UiTree, state: &EditorState, node: &PrefabInstanceNode, entity: Entity, width: f32, key: &str) {
+pub(super) fn decorate_field(tree: &mut UiTree, app: &App, state: &EditorState, node: &PrefabInstanceNode, entity: Entity, width: f32, key: &str) {
     if let Some((_, controls)) = AUDIO_FIELDS.iter().find(|(field, _)| *field == key) {
         if node.overridden_fields.contains(key) {
             for &id in *controls {
@@ -263,7 +263,8 @@ pub(super) fn decorate_field(tree: &mut UiTree, state: &EditorState, node: &Pref
     }
     let controls = field_controls(key);
     let Some(control) = controls.iter().find_map(|name| locate(tree, name)) else { return; };
-    let placement = entity == node.instance_root && me_scene::prefab_diff::ROOT_PLACEMENT_KEYS.contains(&key);
+    let placement = me_scene::prefab_diff::ROOT_PLACEMENT_KEYS.contains(&key)
+        && (entity == node.instance_root || super::prefab_ops::nested_placement_locked(app, entity, key));
     let covered = !placement && node.overridden_fields.contains(key);
     if !covered && !placement { return; }
     let header = header_field(key);
@@ -402,12 +403,11 @@ pub(super) fn decorate(tree: &mut UiTree, app: &App, state: &EditorState, conten
         if is_variant { attach_origin(tree, state, header, &key, origin_label(app, entity, &key), false, width); }
     }
     for key in ["is_static", "tag", "layer", "transform.translation", "rect_transform.anchored_position"] {
-        if super::prefab_ops::nested_placement_locked(app, entity, key) { continue; }
-        decorate_field(tree, state, node, entity, width, key);
+        decorate_field(tree, app, state, node, entity, width, key);
     }
     for key in &node.overridden_fields {
         if matches!(key.as_str(), "active" | "name" | "is_static" | "tag" | "layer" | "transform.translation" | "rect_transform.anchored_position") || is_whole(key) { continue; }
-        decorate_field(tree, state, node, entity, width, key);
+        decorate_field(tree, app, state, node, entity, width, key);
     }
     append_removed(tree, app, state, content, entity, node, is_variant);
     if is_variant {

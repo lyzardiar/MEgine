@@ -413,7 +413,7 @@ pub(crate) fn clear_frame(state: &EditorState) {
 }
 
 pub(crate) fn decorate_header_field(tree: &mut UiTree, app: &App, state: &EditorState, entity: Entity, width: f32, key: &str) {
-    if let Some(node) = linked(app, entity) { fields::decorate_field(tree, state, node, entity, width, key); }
+    if let Some(node) = linked(app, entity) { fields::decorate_field(tree, app, state, node, entity, width, key); }
 }
 
 pub(crate) fn decorate(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId, entity: Entity, width: f32) {

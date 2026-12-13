@@ -158,7 +158,7 @@ pub(crate) fn right_click(name: &str, state: &mut EditorState, app: &mut App, po
     let key = state.prefab_ui.field_hits.borrow().iter().find(|(id, _)| id == name).map(|(_, key)| key.clone());
     let Some(key) = key else { return false };
     crate::keyboard::finish_text_focus(state, app);
-    if state.inspected_entity() != Some(entity) || nested_placement_locked(app, entity, &key) { return true; }
+    if state.inspected_entity() != Some(entity) { return true; }
     state.focus_panel = FocusPanel::Inspector;
     menu(state, entity, OpenMenu::PrefabFieldContext, Some(key), point);
     state.prefab_ui.field_checkpoint = Some((entity, history_id(app)));

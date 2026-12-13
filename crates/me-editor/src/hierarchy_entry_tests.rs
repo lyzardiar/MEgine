@@ -182,3 +182,5 @@ mod operations;
 mod creation;
 #[path = "hierarchy_entry_tests/prefab.rs"]
 mod prefab;
+#[path = "hierarchy_entry_tests/terminal.rs"]
+mod terminal;
