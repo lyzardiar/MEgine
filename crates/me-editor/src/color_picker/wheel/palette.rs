@@ -9,6 +9,9 @@ use std::{
 
 pub(super) const PAGE_SIZE: usize = 8;
 const MAX_SWATCHES: usize = 96;
+// Interactive settings load. Even 96 fully expanded RGBA tuples fit with
+// plenty of room for formatting. Leave oversized external files untouched.
+const MAX_FILE_BYTES: u64 = 128 * 1024;
 const READ_ERROR: &str = "Cannot read color-swatches.ron. Check file access.";
 const INVALID: &str = "Invalid color-swatches.ron. Repair or move it, then retry.";
 const CHANGED: &str = "Swatches reloaded. Review and retry.";
@@ -18,13 +21,14 @@ const WRITE_ERROR: &str = "Could not save swatches. Check folder access.";
 type Revision = Option<blake3::Hash>;
 
 fn read_disk(path: &Path) -> Result<(Revision, Vec<[f32; 4]>), &'static str> {
-    let mut file = match me_project::open_plain_file(path, false, false) {
+    let file = match me_project::open_plain_file(path, false, false) {
         Ok(file) => file,
         Err(error) if error.kind() == ErrorKind::NotFound => return Ok((None, Vec::new())),
         Err(_) => return Err(READ_ERROR),
     };
     let mut bytes = Vec::new();
-    file.read_to_end(&mut bytes).map_err(|_| READ_ERROR)?;
+    file.take(MAX_FILE_BYTES + 1).read_to_end(&mut bytes).map_err(|_| READ_ERROR)?;
+    if bytes.len() as u64 > MAX_FILE_BYTES { return Err(INVALID); }
     let colors: Vec<[f32; 4]> = ron::de::from_bytes(&bytes).map_err(|_| INVALID)?;
     if colors.len() > MAX_SWATCHES || !colors.iter().flatten().all(|c| (0.0..=1.0).contains(c)) {
         return Err(INVALID);
@@ -176,14 +180,16 @@ mod tests {
         let folder = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
         let path = folder.path().join("swatches.ron");
         let over_limit = ron::to_string(&vec![[0.0f32; 4]; MAX_SWATCHES + 1]).unwrap();
-        for invalid in [&b"broken RON"[..], &[0xff], b"[(2.0,0.0,0.0,1.0)]", over_limit.as_bytes()] {
+        let oversized = [b"[]".as_slice(), &vec![b' '; MAX_FILE_BYTES as usize]].concat();
+        for invalid in [&b"broken RON"[..], &[0xff], b"[(2.0,0.0,0.0,1.0)]", over_limit.as_bytes(), &oversized] {
             fs::write(&path, invalid).unwrap();
             let mut palette = Palette::load(Some(path.clone()));
             assert_eq!(palette.read_error(), Some(INVALID));
             assert_eq!(palette.add([1.0; 4]), Err(INVALID));
             assert_eq!(fs::read(&path).unwrap(), invalid);
 
-            me_project::atomic_ron(&path, &[[0.5f32; 4]], true).unwrap();
+            // The persisted palette is a variable-length RON list, not a tuple.
+            me_project::atomic_ron(&path, &vec![[0.5f32; 4]], true).unwrap();
             assert_eq!(palette.add([1.0; 4]), Err(CHANGED));
             assert_eq!(palette.colors, [[0.5; 4]]);
             assert_eq!(palette.read_error(), None);
