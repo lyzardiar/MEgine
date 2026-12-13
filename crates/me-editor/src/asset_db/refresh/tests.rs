@@ -63,6 +63,35 @@ fn drain(state: &mut EditorState, app: &mut App) -> Duration {
 }
 
 #[test]
+fn native_refresh_checks_only_visible_files_and_forgets_the_page_on_sync_rescan() {
+    let dir = stage();
+    let assets = dir.path().join("assets");
+    for index in 0..120 {
+        fs::write(assets.join(format!("sample-{index:03}.png")), [index as u8]).unwrap();
+    }
+    let mut app = crate::build_editor_shell_app(true);
+    let mut state = editor(&dir);
+    assert!(state.asset_refresh.page_checks.is_none());
+    assert!(crate::project_panel::rows::visible_image_paths(&state).is_empty());
+    let mut tree = me_ui::UiTree::new();
+    let _ = crate::project_panel::build_project_body(&mut tree, &state, 800.0, 290.0);
+    let page = crate::project_panel::rows::visible_image_paths(&state);
+    assert!((2..120).contains(&page.len()), "visible: {}", page.len());
+    let removed = page.iter().next().unwrap();
+    fs::rename(removed, assets.join("outside-view.png")).unwrap();
+    state.request_asset_refresh(&mut app);
+    assert!(state.asset_refresh.page_checks.is_none());
+    drain(&mut state, &mut app);
+    let (revision, mut verified) = state.asset_refresh.page_checks.as_ref().unwrap().observed();
+    assert_eq!(revision, state.asset_index_revision);
+    assert_eq!(verified.len(), page.len() - 1);
+    assert!(verified.all(|path| path != removed && page.contains(path)));
+    drop(verified);
+    state.refresh_assets();
+    assert!(state.asset_refresh.page_checks.is_none());
+}
+
+#[test]
 fn native_refresh_keeps_previous_query_until_complete_and_reuses_one_request() {
     let dir = stage();
     let root = dir.path().join("assets");

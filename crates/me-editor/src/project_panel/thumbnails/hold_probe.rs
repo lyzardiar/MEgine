@@ -261,6 +261,59 @@ fn project_tab_atlas_hot_return() {
         }
     }
 
+    if !baseline {
+        // Repeat with the real native refresh, including the Project row snapshot,
+        // background catalog scan and its handoff to the first post-publication draw.
+        let mut app = crate::build_editor_shell_app(true);
+        let mut state = crate::state::EditorState::for_project(temp.path().into(), assets.clone());
+        state.asset_refresh.native = true;
+        state.project_zoom = crate::project_panel::LIST_MODE_ZOOM;
+        for changed in [false, true] {
+            let mut page = UiTree::new();
+            let root = crate::project_panel::build_project_body(&mut page, &state, SIZE[0] as f32, SIZE[1] as f32);
+            page.set_root(root);
+            assert!(crate::project_panel::rows::visible_image_paths(&state).len() >= COUNT as usize);
+            let index = 599;
+            if changed {
+                RgbaImage::from_pixel(16, 16, Rgba(color(index)))
+                    .save(assets.join(format!("tile-{index}.png")))
+                    .unwrap();
+            }
+            let versions = renderer.cache.decoded_versions();
+            let revision = state.asset_index_revision;
+            let start = Instant::now();
+            state.request_asset_refresh(&mut app);
+            let submitted = start.elapsed();
+            while state.asset_refresh.running() {
+                assert!(start.elapsed() < Duration::from_secs(30));
+                std::thread::sleep(Duration::from_millis(1));
+                state.poll_asset_refresh(&mut app);
+            }
+            let published = start.elapsed();
+            assert_eq!(state.asset_index_revision, revision + 1);
+            renderer.revision = state.asset_index_revision;
+            renderer.anticipate(&state);
+            let (ready, first_uploads) = frame(&mut renderer, &gpu, &native, &grid);
+            let first = start.elapsed();
+            assert_eq!((ready, first_uploads), (COUNT as usize - usize::from(changed), 0));
+            let pixels = rgba(&renderer, &gpu, &output);
+            assert_center(&pixels, tile(index), if changed { BACKGROUND } else { INSPECTOR_COLOR });
+            assert_center(&pixels, tile(COUNT - 1), color(COUNT - 1));
+            let (extra_frames, uploads) = if changed {
+                settle(&mut renderer, &gpu, &native, &grid)
+            } else {
+                (0, 0)
+            };
+            let elapsed = if changed { start.elapsed() } else { first };
+            assert_eq!(uploads, usize::from(changed));
+            assert_eq!(renderer.cache.decoded_versions() - versions, u64::from(changed));
+            if changed {
+                assert_center(&rgba(&renderer, &gpu, &output), tile(index), color(index));
+            }
+            eprintln!("Native reindex replaced={changed} submitted={submitted:?} published={published:?} first={ready}/{COUNT} first_time={first:?} uploads={uploads} frames={} total={elapsed:?}", 1 + extra_frames);
+        }
+    }
+
     // A changed visible grid should use a layout sized for that grid immediately.
     let large = UiRect {
         x: 16.0,

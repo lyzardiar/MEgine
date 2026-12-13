@@ -19,6 +19,11 @@ pub(crate) struct PageChecks {
 }
 
 impl PageChecks {
+    #[cfg(test)]
+    pub(crate) fn observed(&self) -> (u64, impl ExactSizeIterator<Item = &PathBuf>) {
+        (self.revision, self.stamps.keys())
+    }
+
     pub(crate) fn read(
         revision: u64, paths: Vec<PathBuf>, cancelled: impl Fn() -> bool,
     ) -> io::Result<Self> {
