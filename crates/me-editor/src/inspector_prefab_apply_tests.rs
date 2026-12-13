@@ -584,49 +584,5 @@ fn prefab_apply_variant_revert_write_and_history_conflicts() {
     assert_eq!(fs::read(&asset).unwrap(), saved);
 }
 
-#[test]
-fn prefab_apply_variant_rescan_recovers_same_base_and_keeps_local_override() {
-    let (mut editor, direct) = shared_variant();
-    let base = editor.project.asset(SOURCE);
-    let meta = me_asset::AssetMeta::sidecar_path(&base);
-    let base_bytes = fs::read(&base).unwrap();
-    let meta_bytes = fs::read(&meta).unwrap();
-    let variant = editor.project.asset(VARIANT);
-    let variant_bytes = fs::read(&variant).unwrap();
-    fs::remove_file(&base).unwrap();
-    fs::remove_file(&meta).unwrap();
-    editor.state.reload_prefab_sources(&mut editor.app);
-    assert_eq!(editor.sprite(101).color, GREEN);
-    assert_eq!(editor.sprite(201).color, GREEN);
-    assert!(apply::scope_reason(&editor.app, &editor.state, editor.entity(101), &PrefabApplyScope::Instance).is_some());
-    editor.field(101, "sprite.color", &RED);
-    assert!(editor.node(101).overridden_fields.contains("sprite.color"));
-    click(&mut editor, "PrefabOverridesBtn");
-    let stored = editor.tree(WIDTH);
-    assert!(text(&stored, "PrefabOvrItem_101_sprite.color::origin").contains("Stored → Instance"));
-    assert!(find_rect(&stored, "PrefabPopupSelectBaseBtn").is_none());
-    editor.press(KeyCode::Escape);
-
-    let mut changed: me_scene::PrefabAsset = ron::from_str(std::str::from_utf8(&base_bytes).unwrap()).unwrap();
-    changed.entities.iter_mut().find(|row| row.stable_id == 11).unwrap().sprite.as_mut().unwrap().order_in_layer = 9;
-    let changed = ron::to_string(&changed).unwrap();
-    fs::write(&base, &changed).unwrap();
-    me_asset::AssetMeta::for_path("wrong-base.prefab.ron", me_asset::ImporterKind::Prefab).write(&base).unwrap();
-    editor.state.reload_prefab_sources(&mut editor.app);
-    assert_eq!(editor.sprite(201).order_in_layer, 0);
-    assert_eq!(editor.sprite(101).color, RED);
-    assert!(apply::scope_reason(&editor.app, &editor.state, editor.entity(101), &PrefabApplyScope::Instance).is_some());
-
-    fs::write(&meta, &meta_bytes).unwrap();
-    let checkpoint = history(&editor);
-    apply::rescan_variant_source(&mut editor.state, &mut editor.app, &direct);
-    assert_eq!(editor.sprite(101).order_in_layer, 9);
-    assert_eq!(editor.sprite(201).order_in_layer, 9);
-    assert_eq!(editor.sprite(101).color, RED);
-    assert_eq!(editor.sprite(201).color, GREEN);
-    assert!(editor.node(101).overridden_fields.contains("sprite.color"));
-    assert_eq!(history(&editor), checkpoint);
-    assert_eq!(fs::read(&variant).unwrap(), variant_bytes);
-    assert_eq!(fs::read(&base).unwrap(), changed.as_bytes());
-    assert_eq!(fs::read(&meta).unwrap(), meta_bytes);
-}
+#[path = "inspector_prefab_variant_replay.rs"]
+mod variant_asset;

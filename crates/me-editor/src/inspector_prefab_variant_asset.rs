@@ -176,10 +176,19 @@ pub(crate) fn click(name: &str, state: &mut EditorState, app: &mut App) -> bool 
         let path = variant.map(|variant| &variant.base.path).or(inspected.recovery_base.as_ref()).cloned();
         drop(inspected);
         if let Some(path) = path {
-            if let Some(folder) = path.parent() { state.open_folder(folder.to_owned()); }
+            let Some(folder) = path.parent() else { return true; };
+            state.open_dock_panel("project", "Project", &["tile_palette", "console"]);
+            state.fold_assets = false;
+            state.open_folder(folder.to_owned());
             state.project_search.clear();
+            state.project_type_filter = Default::default();
             state.focus_panel = FocusPanel::Project;
-            crate::control_actions::inspect_asset(state, path);
+            crate::control_actions::inspect_asset(state, path.clone());
+            // The inspected asset and the Project command target are independent.
+            let cursor = crate::project_panel::rows::Cursor::Asset(path);
+            crate::project_panel::selection::single(state, cursor.clone());
+            state.project_keyboard_cursor = Some(cursor);
+            state.script_ui.project_reveal.set(true);
         }
     } else if name == RESCAN && entry.is_some_and(|entry| entry.variant_issue.is_some()) {
         drop(inspected);
