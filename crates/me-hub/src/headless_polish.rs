@@ -1,6 +1,6 @@
 //! Fixed-candidate Hub polish acceptance. Native desktop coverage is tracked separately.
 
-use super::{FixtureExecutable, LaunchBaseline, Review, check, cli_exits, entry, fixture_executable, io, new_attempt, node, opened_at, publish_fixture, read_receipt, ready, verify_error, verify_legacy, wait};
+use super::{FixtureExecutable, LaunchBaseline, Review, check, cli_exits, entry, fixture_executable, io, new_attempt, node, opened_at, read_receipt, ready, verify_error, verify_legacy, wait};
 use crate::{catalog::{Catalog, Store}, input, install::{Install, scaffold}, launch_runner::Request, projects_view, shell::{self, Layout}, state::{Modal, Page, Prompt, State}};
 use me_project::{ENGINE_FILE, EngineInfo, LaunchStatus, PROJECT_FILE, Project, ProjectError, ProjectTemplate, Result, Role, atomic_ron, same_directory};
 use me_ui::{UiRect, WidgetKind};
@@ -64,7 +64,7 @@ impl Fixture {
         let store = Store::new(dir.join("state"));
         store.update(|catalog| { catalog.engines = vec![install.root.clone()]; Ok(()) })?;
         let target = parent.join(PROJECT_NAME);
-        let project = publish_fixture(&target, || scaffold(&store, &target, PROJECT_NAME, ProjectTemplate::Basic3D, &install.root))?;
+        let project = scaffold(&store, &target, PROJECT_NAME, ProjectTemplate::Basic3D, &install.root)?;
         Ok(Self { dir, store, project, install: install.clone(), executables: Vec::new() })
     }
 
@@ -341,7 +341,7 @@ fn retry(review: &mut Review<'_>, fixture: &mut Fixture) -> Result<()> {
     let index = state.snapshot.engines(Role::Cli).iter().position(|install| install.root == cli).ok_or_else(|| verify_error("CLI-only choice missing"))?;
     review.click(&mut state, "NewProjEnginePickBtn")?;
     review.click(&mut state, &format!("NewProjEngineChoice_{index}"))?;
-    review.create_project(&mut state, "NewProjCreateOpenBtn", &fixture.dir.join(name))?;
+    review.create_project(&mut state, "NewProjCreateOpenBtn")?;
     wait(&mut state, |s| s.modal.is_none() && s.selected_row().is_some_and(|r| r.entry.name == name) && s.active.is_empty(), "CLI-only Create & Open")?;
     let project = Project::open(&fixture.dir.join(name))?;
     let root = &project.root;

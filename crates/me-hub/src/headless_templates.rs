@@ -1,6 +1,6 @@
 //! Deterministic wizard geometry and input checks, plus engine-backed template creation.
 
-use super::{LaunchBaseline, check, fixture_executable, io, node, opened_at, publish_fixture, ready, verify_error, wait};
+use super::{LaunchBaseline, check, fixture_executable, io, node, opened_at, ready, verify_error, wait};
 use crate::{catalog::{Entry, Store}, input, install::{Install, scaffold_error}, shell::{self, Layout, rgb}, state::{Draft, Modal, State}, templates::CARDS};
 use me_project::{ENGINE_FILE, PROJECT_FILE, Project, ProjectError, ProjectTemplate, Result, Role, atomic_ron, same_directory};
 use me_ui::{UiNode, UiRect, WidgetKind};
@@ -232,15 +232,13 @@ fn create_projects(state: &mut State, parent: &Path, install: &Install, alias: &
         press(state, WIDE, KeyName::Enter, Mods::empty());
         select_engine(state, engine)?;
         let target = parent.join(name);
-        publish_fixture(&target, || {
-            let layout = shell::build(state, WIDE, 1.0, None);
-            check(layout.actionable(button), "HUB-T04 create button missing from focus ring")?;
-            state.set_focus(button);
-            press(state, WIDE, KeyName::Enter, Mods::empty());
-            busy(state)?;
-            wait(state, |s| s.modal.is_none() || s.modal_error.is_some(), "template creation")?;
-            state.modal_error.clone().map_or(Ok(()), Err)
-        })?;
+        let layout = shell::build(state, WIDE, 1.0, None);
+        check(layout.actionable(button), "HUB-T04 create button missing from focus ring")?;
+        state.set_focus(button);
+        press(state, WIDE, KeyName::Enter, Mods::empty());
+        busy(state)?;
+        wait(state, |s| s.modal.is_none() || s.modal_error.is_some(), "template creation")?;
+        state.modal_error.clone().map_or(Ok(()), Err)?;
         let project = Project::open(&target)?;
         let root = &project.root;
         wait(state, |s| s.selected_row().is_some_and(|row| row.entry.root == *root), "new template project in recents")?;
