@@ -37,6 +37,8 @@ fn hit(tree: &UiTree, id: &str, min_width: f32) {
     assert_eq!(hover_name(tree, r.x + r.width * 0.5, r.y + r.height * 0.5), id);
 }
 
+mod cpu_scope;
+
 #[test]
 fn profiler_cpu_project_scope_is_measured_and_folds_with_workspace() {
     use crate::profiler_cpu::Scope;

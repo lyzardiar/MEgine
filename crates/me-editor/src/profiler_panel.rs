@@ -12,6 +12,11 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, Widg
 
 const BAR_H: f32 = 28.0;
 const MOD_W: f32 = 224.0;
+const COMPACT_CHART_H: f32 = 64.0;
+const CPU_HEADER_H: f32 = 40.0;
+const CPU_ROW_H: f32 = 22.0;
+// Toolbar and divider, chart and divider, detail tabs, then one complete CPU row.
+const MIN_SPLIT_H: f32 = BAR_H + 1.0 + COMPACT_CHART_H + 1.0 + 20.0 + CPU_HEADER_H + CPU_ROW_H;
 
 pub(crate) fn stage_color(stage: CpuStage) -> [f32; 4] {
     match stage {
@@ -46,7 +51,9 @@ pub fn build_profiler_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
         state.tools.prof_frames.back()
     };
     let compact = w < 720.0 || h < 250.0;
-    let bar = kit::row(tree, "ProfilerBar", BAR_H, 4.0, [4.0, 4.0]);
+    let single_pane = h < MIN_SPLIT_H;
+    let gap = if single_pane && w < 434.0 { 2.0 } else { 4.0 };
+    let bar = kit::row(tree, "ProfilerBar", BAR_H, gap, [4.0, 4.0]);
     let fps = state.profiler_target_fps.max(1.0);
     let budget_ms = 1000.0 / fps;
     for (id, title, width, active) in [
@@ -56,11 +63,11 @@ pub fn build_profiler_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
         ("ProfCurrentBtn", "Current", 51.0, selected.is_some()),
         ("ProfClearBtn", "Clear", 36.0, false),
     ] { gpu_ui::button(tree, bar, state, id, title, width, 22.0, active); }
-    gpu_ui::toolbar(tree, bar, state, compact);
-    let single_pane = h < 160.0;
+    if !single_pane || w >= 420.0 { gpu_ui::toolbar(tree, bar, state, compact); }
     if single_pane {
         gpu_ui::button(tree, bar, state, "ProfCompactTimeline", if state.tools.gpu_profiler.compact_timeline { "Details" } else { "Timeline" }, 58.0, 22.0, false);
     }
+    if single_pane && w < 420.0 { gpu_ui::toolbar(tree, bar, state, compact); }
     if w >= 510.0 && !single_pane {
         gpu_ui::button(tree, bar, state, "ProfTargetBtn", &format!("{fps:.0} FPS budget"), 94.0, 22.0, false);
     }
@@ -75,7 +82,7 @@ pub fn build_profiler_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     tree.add_child(root, line);
 
     let content_h = (h - BAR_H - 1.0).max(0.0);
-    let left_w = if w < 520.0 || h < 160.0 { 0.0 } else if compact { 168.0 } else { MOD_W };
+    let left_w = if w < 520.0 || single_pane { 0.0 } else if compact { 168.0 } else { MOD_W };
     let right_w = w - if left_w > 0.0 { left_w + 1.0 } else { 0.0 };
     let split = tree.spawn("ProfilerSplit", WidgetKind::Panel, UiStyle { direction: FlexDir::Row, width: Some(w), height: Some(content_h), gap: 0.0, flex_shrink: 0.0, ..Default::default() });
     if left_w > 0.0 {
@@ -88,7 +95,7 @@ pub fn build_profiler_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
         clip_children: true, flex_shrink: 0.0, ..Default::default() });
     let chart_h = if single_pane {
         if state.tools.gpu_profiler.compact_timeline { content_h } else { 0.0 }
-    } else if compact { 64.0 } else { (content_h * 0.42).clamp(64.0, 165.0) };
+    } else if compact { COMPACT_CHART_H } else { (content_h * 0.42).clamp(COMPACT_CHART_H, 165.0) };
     if state.audio.profiler_open {
         crate::state::audio::ui::profiler(tree, app, state, right, right_w);
         gpu_ui::rows(&state.tools.gpu_profiler, std::iter::empty(), 0);
@@ -252,7 +259,7 @@ fn build_call_tree_section(
     tree.add_child(sec, header);
 
     let rows = cpu_rows(sample, hierarchy, &state.tools.prof_collapsed);
-    let max_rows = ((h - 40.0 - sub_h).max(0.0) / 22.0).floor() as usize;
+    let max_rows = ((h - CPU_HEADER_H - sub_h).max(0.0) / CPU_ROW_H).floor() as usize;
     gpu_ui::rows(&state.tools.gpu_profiler, rows.iter().map(|row| format!("ProfScope_{}", row.id)), max_rows);
     let first = state.tools.gpu_profiler.cpu_scroll.min(rows.len().saturating_sub(max_rows));
     for (index, info) in rows.iter().enumerate().skip(first).take(max_rows) {
@@ -265,7 +272,7 @@ fn build_call_tree_section(
             UiStyle {
                 direction: FlexDir::Row,
                 width: Some(w),
-                height: Some(22.0),
+                height: Some(CPU_ROW_H),
                 gap: 4.0,
                 pad: Some([10.0 + f32::from(info.depth) * 14.0, 0.0, 10.0, 0.0]),
                 fill_color: if state.hovered == row_id || state.tools.gpu_profiler.focus() == row_id { pk::HOVER } else if index % 2 == 1 { pk::ZEBRA } else { pk::CLEAR },
