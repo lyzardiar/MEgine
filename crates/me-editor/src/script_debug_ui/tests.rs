@@ -246,10 +246,44 @@ fn viewport_console_and_inspector_geometry_and_bindings() {
 }
 
 #[test]
+fn typed_script_creation_respects_existing_sdk_and_unavailable_project_directory() {
+    let app = crate::build_editor_shell_app(true);
+    for blocked in [true, false] {
+        let fixture = Fixture::new();
+        let mut state = fixture.state();
+        let kept = if blocked {
+            fixture.0.join("scripts")
+        } else {
+            fs::create_dir_all(fixture.0.join("scripts/sdk")).unwrap();
+            fixture.0.join("scripts/sdk/mengine.d.ts")
+        };
+        fs::write(&kept, "// user's declarations\n").unwrap();
+        state.is_playing = true;
+        assert!(script_assets::create_ts(&mut state, &app).is_none());
+        state.is_playing = false;
+        let path = script_assets::create_ts(&mut state, &app).unwrap();
+        let source = fs::read_to_string(path).unwrap();
+        assert_eq!(source.contains("satisfies BehaviourModule"), !blocked);
+        assert_eq!(source.contains("onUpdate(ctx: unknown, dt: number)"), blocked);
+        assert_eq!(fs::read_to_string(&kept).unwrap(), "// user's declarations\n");
+        let schema = me_script::query_script_schema(&fixture.0, None, "assets/NewBehaviour.ts").unwrap();
+        assert_eq!(schema.fields[0].default, me_script::ScriptFieldValue::F32(1.0));
+    }
+}
+
+#[test]
 fn source_boundary_and_paired_typescript_asset() {
     let fixture = Fixture::new();
     let mut state = fixture.state();
-    let path = script_assets::create_ts(&mut state).unwrap();
+    let app = crate::build_editor_shell_app(true);
+    let path = script_assets::create_ts(&mut state, &app).unwrap();
+    let source = fs::read_to_string(&path).unwrap();
+    assert!(source.contains("import type { BehaviourModule } from \"../scripts/sdk/mengine.d.ts\";"));
+    assert!(source.contains("satisfies BehaviourModule"));
+    let schema = me_script::query_script_schema(&fixture.0, None, "assets/NewBehaviour.ts").unwrap();
+    assert_eq!(schema.fields[0].name, "speed");
+    assert_eq!(schema.fields[0].default, me_script::ScriptFieldValue::F32(1.0));
+    assert!(fs::read_to_string(fixture.0.join("scripts/sdk/mengine.d.ts")).unwrap().contains("export type BehaviourModule"));
     assert!(path.ends_with("NewBehaviour.ts") && script_assets::attachable(&path));
     assert_eq!(script_assets::safe_meta(&state, &path).unwrap().importer, me_asset::ImporterKind::Script);
     assert!(!script_assets::attachable(Path::new("asset.D.TS")));

@@ -158,6 +158,8 @@ fn create_script(ext: &str, command: &str) {
     let (original, first) = ui.pair(&name, ImporterKind::Script);
     assert_eq!(ui.state.rename_asset_path.as_ref(), Some(&path));
     let contents = fs::read_to_string(&original).unwrap();
+    assert_eq!(contents.contains("satisfies BehaviourModule"), ext == "ts");
+    assert_eq!(contents.contains("import type { BehaviourModule }"), ext == "ts");
     for text in [
         "../../scripts/sdk/mengine.d.ts",
         "speed",
@@ -200,6 +202,28 @@ impl Project {
 #[test]
 fn project_create_javascript_selects_and_renames_a_new_pair() {
     create_script("js", "AssetCreate_Script");
+}
+
+#[test]
+#[ignore = "requires the TypeScript compiler path in ME_TSC_JS"]
+fn project_typed_script_strict_sdk_checks_use_real_menu_output() {
+    let mut ui = Project::new();
+    let path = ui.create("AssetCreate_TsScript", "NewBehaviour.ts", ImporterKind::Script);
+    let root = &ui.state.project_root;
+    let helper = path.with_file_name("helper.ts");
+    let check = path.with_file_name("check.ts");
+    let invoke = || std::process::Command::new("node")
+        .arg(std::env::var_os("ME_TSC_JS").expect("path to typescript/lib/tsc.js"))
+        .args(["--strict", "--noEmit", "--pretty", "false", "--target", "ES2022", "--module", "ESNext", "--moduleResolution", "Bundler"])
+        .arg(&path).arg(&check).current_dir(root).output().unwrap();
+    fs::write(&check, "import { speed } from './helper';\nexport const value: number = speed;\n").unwrap();
+    fs::write(&helper, "export const speed = 'not a number';\n").unwrap();
+    let error = invoke();
+    let out = String::from_utf8_lossy(&error.stdout);
+    assert!(!error.status.success() && out.contains("check.ts(2,14)") && out.contains("TS2322") && out.matches("error TS").count() == 1, "{error:?}");
+    fs::write(helper, "export const speed = 10;\n").unwrap();
+    let ok = invoke();
+    assert!(ok.status.success(), "{ok:?}");
 }
 
 #[test]

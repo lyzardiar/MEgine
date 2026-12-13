@@ -444,7 +444,7 @@ fn run_command(
         "AssetCreate_Material" => state.create_asset_file("material"),
         "AssetCreate_Shader" => state.create_asset_file("shader"),
         "AssetCreate_Script" => state.create_asset_file("script"),
-        "AssetCreate_TsScript" => { crate::inspector_panel::script_assets::create_ts(state); }
+        "AssetCreate_TsScript" => { crate::inspector_panel::script_assets::create_ts(state, app); }
         "AssetCreate_Prefab" => state.create_asset_file("prefab"),
         "AssetCreate_PrefabVariant" => {
             if let Err(error) = state.create_prefab_variant() { state.log("ERR", format!("Create Prefab Variant failed: {error}")); }
