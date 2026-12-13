@@ -154,7 +154,8 @@ fn unity_wave2_normal_picker_rejects_stale_project_rows_after_refresh() {
     f.cmd(normal_map::PICK);
     let stale = f.id(target_relative);
     let row = f.state.asset_index.iter().position(|entry| entry.path == target).unwrap();
-    let (replacement, _) = f.image("assets/a.png", 0);
+    // Sort after Albedo.png and immediately before b.png.
+    let (replacement, _) = f.image("assets/az.png", 0);
     f.state.refresh_assets();
     assert_eq!(f.state.asset_index[row].path, replacement);
     f.state.close_menus();

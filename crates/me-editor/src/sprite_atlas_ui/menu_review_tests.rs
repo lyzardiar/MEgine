@@ -652,7 +652,8 @@ fn unity_wave2_rule_specific_picker_rejects_stale_project_rows_after_refresh() {
     f.choose("Specific Tile…");
     let stale = f.id(&target.relative);
     let row = f.state.asset_index.iter().position(|entry| entry.path == target.path).unwrap();
-    let replacement = tile.create(&f.state.project_root, "assets/a.tile.ron").unwrap();
+    // Sort after author.ruletile.ron and immediately before b.tile.ron.
+    let replacement = tile.create(&f.state.project_root, "assets/az.tile.ron").unwrap();
     f.state.refresh_assets();
     assert_eq!(f.state.asset_index[row].path, replacement.path);
     f.cmd(&stale);
