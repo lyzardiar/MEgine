@@ -257,7 +257,7 @@ pub(crate) fn focused_control(state: &EditorState) -> Option<&str> { state.parti
 pub(crate) fn focus_component(state: &mut EditorState) { state.particle_inspector.focus = Some("Particle2DFoldComponent".into()); }
 
 pub(crate) fn discard_for_history(state: &mut EditorState, app: &mut App, label: &str) {
-    if matches!(label, LIMIT_TOGGLE | LIMIT_EDIT) {
+    if matches!(label, LIMIT_TOGGLE | LIMIT_EDIT | "Toggle Loop" | "Add Particle Burst" | "Remove Particle Burst") {
         state.particle_inspector.focus_layout_dirty.set(true);
     }
     let ring_focus = state.particle_inspector.focus.as_deref().is_some_and(|id| id == RING_MODE
@@ -487,7 +487,13 @@ fn author_command(name: &str, command: &str, state: &mut EditorState, app: &mut 
             value.light_mode = if name == LIGHT_MODE_LIT { ParticleLightMode2D::Lit } else { ParticleLightMode2D::Unlit };
         });
     } else if let Some(index) = command.strip_prefix("DeleteBurst_").and_then(|i| i.parse::<usize>().ok()) {
-        change(state, app, "Remove Particle Burst", |value| { if index < value.bursts.len() { value.bursts.remove(index); } });
+        if settings(state, app).is_some_and(|value| index < value.bursts.len()) {
+            change(state, app, "Remove Particle Burst", |value| { value.bursts.remove(index); });
+            if settings(state, app).is_some_and(|value| index == value.bursts.len()) {
+                state.particle_inspector.focus = Some("Particle2DAddBurst".into());
+            }
+            state.particle_inspector.focus_layout_dirty.set(true);
+        }
     } else {
         match command {
             "Enabled" => change(state, app, "Toggle Particle System 2D", |value| value.enabled ^= true),
@@ -499,8 +505,14 @@ fn author_command(name: &str, command: &str, state: &mut EditorState, app: &mut 
             "NoiseEnabled" => change(state, app, "Toggle Particle Noise", |value| value.noise.enabled ^= true),
             "Awake" => change(state, app, "Toggle Play On Awake", |value| value.play_on_awake ^= true),
             "Prewarm" => change(state, app, "Toggle Particle Prewarm", |value| value.prewarm ^= true),
-            "Loop" => change(state, app, "Toggle Loop", |value| value.looping ^= true),
-            "AddBurst" => change(state, app, "Add Particle Burst", |value| { if value.bursts.len() < 64 { value.bursts.push(ParticleBurst::default()); } }),
+            "Loop" => {
+                change(state, app, "Toggle Loop", |value| value.looping ^= true);
+                state.particle_inspector.focus_layout_dirty.set(true);
+            }
+            "AddBurst" if settings(state, app).is_some_and(|value| value.bursts.len() < 64) => {
+                change(state, app, "Add Particle Burst", |value| value.bursts.push(ParticleBurst::default()));
+                state.particle_inspector.focus_layout_dirty.set(true);
+            }
             "SizeCurve" | "ColorCurve" => {
                 state.particle_inspector.curve = settings(state, app).map(|value| Curve::new(value, command == "ColorCurve"));
                 state.particle_inspector.issue = None;
@@ -813,12 +825,15 @@ pub(crate) fn key(key: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut 
             return true;
         }
     }
-    if matches!(key, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space) && state.focused_input == FocusedInput::None
-        && let Some(target) = state.particle_inspector.focus.clone()
-        && state.particle_inspector.order.borrow().iter().any(|(name, _)| *name == target) {
-        if matches!((target.as_str(), key), (trails::FOLD, KeyCode::Space) | (trails::ENABLED, KeyCode::Enter | KeyCode::NumpadEnter)) { return true; }
-        if key == KeyCode::NumpadEnter && !matches!(target.as_str(), trails::FOLD | trails::EDIT_GRADIENT) && !curve_open(state) { return false; }
-        return handle(&target, state, app);
+    if matches!(key, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space) && state.focused_input == FocusedInput::None {
+        refresh_focus_layout(state, app);
+        if let Some(target) = state.particle_inspector.focus.clone()
+            && state.particle_inspector.order.borrow().iter().any(|(name, _)| *name == target)
+        {
+            if matches!((target.as_str(), key), (trails::FOLD, KeyCode::Space) | (trails::ENABLED, KeyCode::Enter | KeyCode::NumpadEnter)) { return true; }
+            if key == KeyCode::NumpadEnter && !matches!(target.as_str(), trails::FOLD | trails::EDIT_GRADIENT) && !curve_open(state) { return false; }
+            return handle(&target, state, app);
+        }
     }
     false
 }
