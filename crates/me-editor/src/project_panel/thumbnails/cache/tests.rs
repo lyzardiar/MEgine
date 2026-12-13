@@ -510,6 +510,28 @@ fn dense_grid_cold_tiles_and_oldest_rechecks_progress_even_when_every_frame_is_o
 }
 
 #[test]
+fn dense_grid_visible_upload_budget_is_available_after_a_prefetch_reversal() {
+    let (jobs, queue) = mpsc::sync_channel(IN_FLIGHT);
+    let (_done, replies) = mpsc::sync_channel(IN_FLIGHT);
+    let mut cache = Cache { worker: Some(Worker { jobs, replies }), ..Default::default() };
+    let make = |tag: &str| (0..32).map(|i| image_key(Path::new(&format!("{tag}_{i}.png")))).collect::<Vec<_>>();
+    let (ahead, back) = (make("ahead"), make("back"));
+    cache.begin(1, 40);
+    cache.prefetch(&ahead);
+    assert_eq!(cache.pending.len(), 10);
+    cache.begin(1, 40);
+    cache.request_many(back.iter(), false);
+    cache.trim();
+    let pending: Vec<_> = queue.try_iter().collect();
+    assert_eq!(pending.len(), 16);
+    assert!(pending[..10].iter().all(|j| j.ticket.strong_count() == 0));
+    for (job, source) in pending[10..].iter().zip(&back) {
+        assert_eq!(job.path, source.path);
+        assert_eq!(job.ticket.strong_count(), 1);
+    }
+}
+
+#[test]
 fn dense_grid_prefetch_avoids_redecoding_a_row_that_cannot_fit() {
     let mut cache = Cache::default();
     cache.begin(1, 40);

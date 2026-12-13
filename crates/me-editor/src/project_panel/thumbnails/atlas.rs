@@ -4,7 +4,7 @@ use me_gpu::{GpuDevice, wgpu};
 use me_ui::UiRect;
 use std::{collections::HashMap, ops::Range};
 
-const UPLOADS_PER_FRAME: usize = 16;
+pub(super) const UPLOADS_PER_FRAME: usize = 16;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub(super) struct Layout {

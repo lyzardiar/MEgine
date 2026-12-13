@@ -15,7 +15,10 @@ mod disk;
 
 const MAX_BYTES: usize = 48 * 1024 * 1024;
 const MAX_ENTRIES: usize = 1024;
-const IN_FLIGHT: usize = 12;
+// Feed a full frame of distinct visible sources. Keep speculative work capped
+// independently so a reversal or a newly opened picker can still submit jobs.
+const IN_FLIGHT: usize = super::atlas::UPLOADS_PER_FRAME;
+const PREFETCH_DEPTH: usize = 10;
 const MAX_ENCODED_INPUT: u64 = 64 * 1024 * 1024 + 1024;
 const RECHECK: Duration = Duration::from_secs(1);
 
@@ -355,7 +358,7 @@ impl Cache {
             } else if let Some(entry) = self.entries.get_mut(source) {
                 // Rank the next row above old pages without marking it visible.
                 entry.last_seen = entry.last_seen.max(self.frame.saturating_sub(1));
-            } else if self.pending.len() + waiting.len() < IN_FLIGHT - 2 {
+            } else if self.pending.len() + waiting.len() < PREFETCH_DEPTH {
                 waiting.push(source);
             }
         }
