@@ -127,7 +127,8 @@ pub fn load_scene_bin_bytes_with_diagnostics(path: &Path, bytes: &[u8]) -> Resul
     Ok((crate::render_texture_binding::backfill_for_load(path, scene), diagnostics))
 }
 
-pub(crate) fn decode_scene_bin(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+/// Decode an in-memory scene archive without resolving its project dependencies.
+pub fn decode_scene_bin(bytes: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     decode_scene_bin_with_diagnostics(bytes, &mut SceneLoadDiagnostics::default())
 }
 

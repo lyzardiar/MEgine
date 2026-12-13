@@ -132,7 +132,8 @@ mod canvas_text_links_tests;
 mod canvas_inline_sprites_tests;
 #[cfg(test)]
 mod tilemap_tests;
-pub(crate) use binary::{SCENE_BIN_MAGIC, decode_scene_bin};
+pub(crate) use binary::SCENE_BIN_MAGIC;
+pub use binary::decode_scene_bin;
 pub use binary::{BinaryPreviewNode, read_binary_scene_preview};
 pub use binary::{encode_scene_bin, load_scene_bin, load_scene_bin_bytes_with_diagnostics, load_scene_bin_with_diagnostics, save_scene_bin};
 #[cfg(test)]
@@ -975,7 +976,8 @@ pub fn load_scene_ron_bytes_with_diagnostics(path: &Path, bytes: &[u8]) -> Resul
     Ok((crate::render_texture_binding::backfill_for_load(path, scene), diagnostics))
 }
 
-pub(crate) fn decode_scene_ron(text: &str) -> Result<SceneAsset, SceneFormatError> {
+/// Decode in memory without loading external assets, repairing paths or writing files.
+pub fn decode_scene_ron(text: &str) -> Result<SceneAsset, SceneFormatError> {
     decode_scene_ron_with_diagnostics(text, &mut SceneLoadDiagnostics::default())
 }
 

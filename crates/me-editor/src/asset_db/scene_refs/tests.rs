@@ -40,6 +40,30 @@ fn asset_as(root: &Path, relative: &str, importer: ImporterKind) -> (PathBuf, As
 }
 
 #[test]
+fn collider_references_follow_moved_material_guid_and_path_only_tilemap_binding() {
+    let root = project();
+    let (moved, guid) = asset(&root, "assets/current.pmat2d.ron");
+    let (old, _) = asset(&root, "assets/old.pmat2d.ron");
+    let state = EditorState::for_project(root.clone(), root.join("assets"));
+    let mut app = crate::build_editor_shell_app(true);
+    let owner = app.world.spawn((
+        LocalTransform::IDENTITY,
+        me_physics::Collider2D { material: Some(guid), ..Default::default() },
+        me_physics::TilemapCollider2D::default(),
+        me_scene::PhysicsMaterial2DPaths { collider: state.rel_path(&old), tilemap: state.rel_path(&old) },
+    )).id();
+    assert_eq!(search(&state, &app, &moved), [Hit { entity: owner, fields: vec!["Collider 2D material".into()] }]);
+    assert_eq!(search(&state, &app, &old), [Hit { entity: owner, fields: vec!["Tilemap Collider 2D material".into()] }]);
+    assert!(unresolved::find(&state, &app).is_empty());
+    fs::remove_file(moved).unwrap();
+    let missing = unresolved::find(&state, &app);
+    assert_eq!(missing.len(), 1);
+    assert_eq!(missing[0].entity, owner);
+    assert_eq!(missing[0].fields.len(), 1);
+    assert!(missing[0].fields[0].starts_with("Collider 2D material"));
+}
+
+#[test]
 fn mesh_texture_references_prefer_authored_slots_and_survive_project_trash() {
     use me_scene::{MeshTextureRef, MeshTextureRefs, TransactionLog};
 
