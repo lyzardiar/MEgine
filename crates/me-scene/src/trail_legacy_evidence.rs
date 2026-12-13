@@ -195,3 +195,24 @@ pub fn write_report(
     fs::write(out.join("report.json"), serde_json::to_vec_pretty(&report).map_err(error)?).map_err(error)?;
     if failures.is_empty() { Ok(()) } else { Err(format!("TR-08 {}", failures.join(", "))) }
 }
+
+#[cfg(test)]
+#[test]
+fn old_archives_restore_without_trail_and_replace_existing_history_owner() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for archive in ARCHIVES {
+        let scene = archive.read(&root).unwrap();
+        let mut world = World::new();
+        let old = world.spawn((me_ecs::LocalTransform::default(), TrailRenderer2D::default())).id();
+        let ids = crate::format::try_restore_scene_snapshot(&mut world, &scene).unwrap();
+        assert!(world.get_entity(old).is_err(), "{} retained previous trail owner", archive.name);
+        assert_eq!(ids.len(), scene.entities.len(), "{} lost scene records", archive.name);
+        assert_eq!(instantiated_ids(&mut world, &scene).unwrap().len(), scene.entities.len());
+        let bytes = crate::format::encode_scene_bin(&scene).unwrap();
+        let reopened = crate::format::decode_scene_bin(&bytes).unwrap();
+        assert_eq!(reopened.entities.len(), scene.entities.len());
+        assert!(reopened.entities.iter().all(|row| row.trail_renderer_2d.is_none()));
+        crate::format::try_restore_scene_snapshot(&mut world, &reopened).unwrap();
+        assert_eq!(instantiated_ids(&mut world, &reopened).unwrap().len(), reopened.entities.len());
+    }
+}

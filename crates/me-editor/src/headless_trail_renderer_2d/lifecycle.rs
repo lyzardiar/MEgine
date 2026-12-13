@@ -168,6 +168,35 @@ fn runtime_edits(host: &mut Host, out: &Path, trail: Entity, ids: &HashMap<u64, 
     let seed = observe(host, trail)?;
     require(seed.step == 5 && seed.decision == "seed" && births(&seed) == [5], "re-enabled trail did not reseed on the next fixed step")?;
     passed(evidence, "play_disable_enable", json!({ "frames": ["disabled", "reenabled"], "seed": seed }));
+
+    // A script can remove and reattach between fixed steps. Presentation must
+    // clear the old history even while paused, then preserve the next seed.
+    move_to(host, trail, 16.0)?;
+    step(host);
+    require(births(&observe(host, trail)?) == [5, 6], "reattach setup has no segment")?;
+    let before = config(host, trail).clone();
+    host.app().world.entity_mut(trail).remove::<TrailRenderer2D>();
+    host.app().world.entity_mut(trail).insert(before);
+    host.refresh()?;
+    let empty = host.capture()?;
+    let empty_frame = write_frame(host, out, "reattach_empty", &empty, ids)?;
+    require(last_step(host, trail).is_none() && empty_frame.sha256 == edit_hash,
+        "remove/reattach retained old history during paused presentation")?;
+    evidence.frames.insert("reattach_empty".into(), empty_frame);
+    step(host);
+    let seed = observe(host, trail)?;
+    require(seed.step == 7 && seed.decision == "seed" && births(&seed) == [7],
+        "remove/reattach did not preserve its new seed after presentation")?;
+    // Also let FixedUpdate encounter the removal first; PostUpdate's reader
+    // must not subsequently erase the seed it just created.
+    let value = config(host, trail).clone();
+    host.app().world.entity_mut(trail).remove::<TrailRenderer2D>();
+    host.app().world.entity_mut(trail).insert(value);
+    step(host);
+    let fixed_first = observe(host, trail)?;
+    require(fixed_first.step == 8 && fixed_first.decision == "seed" && births(&fixed_first) == [8],
+        "presentation erased the new seed after FixedUpdate processed removal")?;
+    passed(evidence, "paused_remove_reattach", json!({ "seed": seed, "fixed_first": fixed_first }));
     // Leave enabled changed so Stop exercises restoration of the component toggle as well.
     toggle_enabled(host)
 }

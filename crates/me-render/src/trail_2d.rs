@@ -159,10 +159,22 @@ impl Track {
 pub struct TrailRuntime2D {
     now: f64,
     next_step: u64,
+    // FixedUpdate and PostUpdate have independent removal readers. Deduplicate
+    // their message IDs so a presentation cannot erase a newly seeded track.
+    last_removal_id: Option<usize>,
     tracks: HashMap<Entity, Track>,
 }
 
 impl TrailRuntime2D {
+    fn clear_removed(&mut self, removed: &mut me_ecs::bevy_ecs::lifecycle::RemovedComponents<TrailRenderer2D>) {
+        for (entity, id) in removed.read_with_id() {
+            if self.last_removal_id.is_none_or(|last| id.id > last) {
+                self.tracks.remove(&entity);
+                self.last_removal_id = Some(id.id);
+            }
+        }
+    }
+
     pub fn begin_session(world: &mut me_ecs::World) { world.insert_resource(Self::default()); }
 
     pub fn end_session(world: &mut me_ecs::World) { world.remove_resource::<Self>(); }
@@ -184,7 +196,10 @@ fn active_trail(config: &TrailRenderer2D, world: &WorldTransform) -> bool {
     config.enabled && config.validate().is_ok() && world.translation().is_finite()
 }
 
-pub fn prune_trail_history(mut runtime: ResMut<TrailRuntime2D>, trails: TrailQuery, hierarchy: SceneHierarchy) {
+pub fn prune_trail_history(mut runtime: ResMut<TrailRuntime2D>, trails: TrailQuery, hierarchy: SceneHierarchy,
+    mut removed: me_ecs::bevy_ecs::lifecycle::RemovedComponents<TrailRenderer2D>,
+) {
+    runtime.clear_removed(&mut removed);
     runtime.tracks.retain(|entity, _| trails.get(*entity).is_ok_and(|(_, config, world, _)| hierarchy.is_active(*entity) && active_trail(config, world)));
 }
 
@@ -193,7 +208,7 @@ pub fn sample_trails_fixed(mut runtime: ResMut<TrailRuntime2D>, time: Res<Time>,
 ) {
     let now = runtime.now;
     let step = runtime.next_step;
-    for entity in removed.read() { runtime.tracks.remove(&entity); }
+    runtime.clear_removed(&mut removed);
     runtime.tracks.retain(|entity, _| trails.get(*entity).is_ok_and(|(_, config, world, _)| hierarchy.is_active(*entity) && active_trail(config, world)));
     for (entity, config, world, _) in &trails {
         if active_trail(config, world) && hierarchy.is_active(entity) {

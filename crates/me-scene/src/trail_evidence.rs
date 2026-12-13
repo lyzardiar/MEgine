@@ -350,7 +350,28 @@ fn freeze_checks(host: &mut impl TrailEvidenceHost, out: &Path, ids: &HashMap<u6
     let isolated = host.replay(&mut frozen, last)?;
     if isolated != live { return Err("TR-07: frozen geometry changed".into()); }
     result.frames.insert("last_after_live_change".into(), write_frame(out, "TR-07-last-after-live-change", &isolated, frozen.report(), last, ids)?);
-    Ok(changed)
+
+    // Remove the live component and change the enclosing group's ordering in the
+    // same presentation. A frozen frame must keep its old geometry and order.
+    host.app().world.entity_mut(ids[&TRAIL]).remove::<me_render::TrailRenderer2D>();
+    host.app().world.get_mut::<me_render::SortingGroup>(ids[&GROUP]).unwrap().enabled = false;
+    host.refresh()?;
+    let reordered = host.capture()?;
+    if pixel(&reordered, 16, 47) != blue || pixel(&reordered, 18, 47) != [255, 255, 0, 255] {
+        return Err("TR-07: live component removal or group reordering was not reflected in pixels".into());
+    }
+    let live_frame = host.freeze()?;
+    let order = live_frame.report().events.iter().flat_map(|event| event.quad_sources.iter())
+        .map(|source| source.entity_bits).collect::<Vec<_>>();
+    if order != [ids[&4].to_bits(), ids[&6].to_bits(), ids[&5].to_bits()] {
+        return Err(format!("TR-07: live draw order after removal differs: {order:?}"));
+    }
+    result.frames.insert("live_removed_reordered".into(), write_frame(out, "TR-07-live-removed-reordered", &reordered, live_frame.report(), live_frame.last_step(), ids)?);
+    host.replay(&mut frozen, event - 1)?;
+    let isolated = host.replay(&mut frozen, last)?;
+    if isolated != live { return Err("TR-07: frozen frame changed after live removal or sorting change".into()); }
+    result.frames.insert("last_after_live_removal".into(), write_frame(out, "TR-07-last-after-live-removal", &isolated, frozen.report(), last, ids)?);
+    Ok(reordered)
 }
 
 fn check_trace(case: &str, result: &EvidenceCase) -> Result {
@@ -416,7 +437,7 @@ fn check_probes(case: &str, result: &EvidenceCase) -> Result {
         "TR-04.same_step" => &[("s2", 18, 47, K, 0), ("s2", 22, 47, W, 0)],
         "TR-05" => &[("s2", 18, 47, B, 0), ("s3", 18, 47, K, 0), ("s3", 22, 47, B, 0),
             ("s4", 22, 47, K, 0), ("s4", 26, 47, B, 0), ("s4", 30, 47, B, 0)],
-        "TR-06" => &[("s3", 16, 47, M, 0), ("s3", 17, 47, Y, 0), ("s3", 18, 47, G, 0), ("s3", 19, 47, M, 0)],
+        "TR-06" | "TR-06.same_entity" => &[("s3", 16, 47, M, 0), ("s3", 17, 47, Y, 0), ("s3", 18, 47, G, 0), ("s3", 19, 47, M, 0)],
         "TR-06.disabled_group" => &[("s3", 16, 47, M, 0), ("s3", 17, 47, Y, 0), ("s3", 18, 47, Y, 0), ("s3", 19, 47, M, 0)],
         _ => &[],
     };
