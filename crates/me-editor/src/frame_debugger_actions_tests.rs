@@ -86,6 +86,56 @@ fn frame_debugger_preserves_preferred_attachment_and_recapture_offset() {
 }
 
 #[test]
+fn frame_debugger_frozen_scene_hides_interactive_tools_but_keeps_resume_and_geometry() {
+    use crate::controls::EditorInputController;
+    use crate::controls_ctx::{find_named_rect, hover_name};
+    use winit::event::{ElementState, MouseButton};
+
+    fn scene(state: &EditorState, app: &mut App, width: f32) -> me_ui::UiTree {
+        let mut tree = me_ui::UiTree::new();
+        let root = crate::viewport_tabs::build_scene_pane(&mut tree, app, state, width, 640.0);
+        tree.set_root(root);
+        tree.compute_layout(width, 640.0);
+        tree
+    }
+    let mut app = crate::build_editor_app(true);
+    for (width, two_d) in [(350.0, true), (480.0, false), (560.0, false), (1024.0, false)] {
+        let mut state = EditorState::default();
+        state.scene_is_2d = two_d;
+        let live = scene(&state, &mut app, width);
+        let viewport = find_named_rect(&live, "scene_view").unwrap();
+        let toggle = find_named_rect(&live, "ToggleGridBtn").unwrap();
+        let grid = state.show_grid;
+        state.tools.frame_dbg.target = Target::Scene;
+        state.tools.frame_dbg.accept(fixture()).unwrap();
+        let frozen = scene(&state, &mut app, width);
+        let current = find_named_rect(&frozen, "scene_view").unwrap();
+        assert_eq!([current.y, current.height], [viewport.y, viewport.height]);
+        assert!(find_named_rect(&frozen, "ToggleGridBtn").is_none());
+        assert!(find_named_rect(&frozen, "SceneToolRail").is_none());
+        let resume = find_named_rect(&frozen, "Btn_FrozenResumeLive").unwrap();
+        let x = resume.x + resume.width * 0.5;
+        let y = resume.y + resume.height * 0.5;
+        assert_eq!(hover_name(&frozen, x, y), "Btn_FrozenResumeLive", "{width}px");
+        let mut input = EditorInputController::default();
+        let mut click = |x, y, state: &mut EditorState| {
+            input.handle_cursor_moved(x, y, Some(&frozen), state, &mut app);
+            for edge in [ElementState::Pressed, ElementState::Released] {
+                input.handle_mouse_button(MouseButton::Left, edge, &frozen, state, &mut app, None);
+            }
+        };
+        if toggle.y < viewport.y {
+            click(toggle.x + toggle.width * 0.5, toggle.y + toggle.height * 0.5, &mut state);
+            assert_eq!(state.show_grid, grid);
+            assert!(state.tools.frame_dbg.frozen(0));
+        }
+        click(x, y, &mut state);
+        assert!(!state.tools.frame_dbg.frozen(0));
+        assert!(find_named_rect(&scene(&state, &mut app, width), "ToggleGridBtn").is_some());
+    }
+}
+
+#[test]
 fn frame_debugger_widget_layout_and_hit_targets_at_all_breakpoints() {
     let mut state = EditorState::default();
     state.tools.frame_dbg.accept(fixture()).unwrap();

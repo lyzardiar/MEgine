@@ -57,7 +57,18 @@ pub fn build_scene_pane(
     let scene = app.world.resource::<ExtractedScene>();
     let show_overdraw = !state.scene_is_2d && scene.debug_mode == DebugViewMode::Overdraw;
     let runtime = tile_anim::runtime_clock(app);
-    if tools_h > 0.0 {
+    let frozen = state.tools.frame_dbg.frozen(0);
+    if frozen && tools_h + brush_h > 0.0 {
+        // Keep the captured viewport's geometry, without leaving a live tool or
+        // brush row above it on narrow windows. Resume stays on the viewport.
+        let rail = tree.spawn("SceneFrozenRail", WidgetKind::Panel, UiStyle {
+            width: Some(w), height: Some(tools_h + brush_h), flex_shrink: 0.0, fill_color: pk::EDITOR,
+            align_items: Some(Align::Center), justify: Some(Align::Center), clip_children: true, ..Default::default()
+        });
+        let label = kit::text(tree, "SceneToolsPaused", "Scene tools paused", 12.0, pk::MUTED, FontKind::Sans, None);
+        tree.add_child(rail, label);
+        tree.add_child(wrap, rail);
+    } else if tools_h > 0.0 {
         let rail = tree.spawn("SceneToolRail", WidgetKind::Panel, UiStyle {
             width: Some(w), height: Some(tools_h), flex_shrink: 0.0, fill_color: pk::EDITOR, clip_children: true, ..Default::default()
         });
@@ -66,7 +77,7 @@ pub fn build_scene_pane(
         }
         tree.add_child(wrap, rail);
     }
-    if brush_h > 0.0 {
+    if !frozen && brush_h > 0.0 {
         let row = tile_brush::row(tree, app, state, w);
         tree.add_child(wrap, row);
     }
@@ -75,7 +86,7 @@ pub fn build_scene_pane(
         WidgetKind::ViewportSlot { view_id: 0, title: "Scene".into() },
         UiStyle { width: Some(w), height: Some(vp_h), corner_radius: 0.0, fill_color: pk::CANVAS, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
-    if state.tools.frame_dbg.frozen(0) {
+    if frozen {
         crate::tool_state::frame_debugger_panel::frozen_banner(tree, vp, state, w);
         tree.add_child(wrap, vp);
         return wrap;
