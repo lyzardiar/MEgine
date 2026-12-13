@@ -147,6 +147,12 @@ impl Probe {
     }
 
     fn frame(&mut self, wheel: Option<(&UiTree, f32)>) -> Frame {
+        let frame = self.render_frame(wheel);
+        assert!(frame.visible > 0, "scroll probe requires visible thumbnail slots");
+        frame
+    }
+
+    fn render_frame(&mut self, wheel: Option<(&UiTree, f32)>) -> Frame {
         let start = Instant::now();
         let Self {
             compositor,
@@ -201,8 +207,13 @@ impl Probe {
         let text_quads = paint.text_quads.len() + paint.overlay_text_quads.len() + paint.popup_text_quads.len();
         assert!(text_quads > 100);
         let visible = paint.viewports.iter().filter(|v| thumbnails::slot(v.view_id)).count();
-        let (ready, uploads, decoded, cached) = compositor.project_thumbnails.probe_counters();
-        assert!(visible > 0 && visible < 80 && ready <= visible && uploads <= 16);
+        let (ready, uploads, decoded, cached) = if visible > 0 {
+            compositor.project_thumbnails.probe_counters()
+        } else {
+            // Reference and deletion fixtures may contain only documents and no grid images.
+            (0, 0, 0, 0)
+        };
+        assert!(visible < 80 && ready <= visible && uploads <= 16);
         assert!(cached <= 48 * 1024 * 1024);
         Frame {
             tree,
@@ -318,14 +329,14 @@ fn project_material_reference_panel_and_delete_readback() {
     let mut run = Probe::new(root);
     crate::project_panel::hit::locate_reference(&mut run.state, &mut run.app, material.clone());
     assert_eq!(run.state.selected_asset.as_ref(), Some(&material));
-    run.settle();
+    run.render_frame(None);
     run.evidence("material-2d.png");
     run.app.world.spawn((me_ecs::LocalTransform::IDENTITY, me_physics::Collider2D::default(),
         me_scene::PhysicsMaterial2DPaths { collider: rel.into(), ..Default::default() }));
     run.state.delete_selected_asset(&run.app);
     assert_eq!(run.state.active_modal, ActiveModal::AssetDelete);
     let click = |run: &mut Probe, id: &str| {
-        let frame = run.frame(None);
+        let frame = run.render_frame(None);
         let rect = crate::workspace::find_rect(&frame.tree, id).unwrap();
         let x = rect.x + rect.width * 0.5;
         let y = rect.y + rect.height * 0.5;
@@ -339,7 +350,7 @@ fn project_material_reference_panel_and_delete_readback() {
     assert_eq!(run.state.active_modal, ActiveModal::AssetReferences);
     let start = Instant::now();
     loop {
-        let frame = run.frame(None);
+        let frame = run.render_frame(None);
         if crate::workspace::find_rect(&frame.tree, "ProjectRefsRefresh").is_some() {
             assert_eq!(frame.tree.iter().filter(|(_, node)| node.name.starts_with("ProjectRefsReveal_")).count(), 6);
             break;
@@ -349,7 +360,7 @@ fn project_material_reference_panel_and_delete_readback() {
     run.evidence("references.png");
     click(&mut run, "ProjectRefsClose");
     assert_eq!(run.state.active_modal, ActiveModal::AssetDelete);
-    run.frame(None);
+    run.render_frame(None);
     run.evidence("delete-with-impact.png");
     click(&mut run, "AssetDeleteCancel");
     assert!(material.is_file() && AssetMeta::sidecar_path(&material).is_file());
