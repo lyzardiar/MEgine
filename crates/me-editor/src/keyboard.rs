@@ -711,9 +711,9 @@ impl EditorInputController {
                 state.open_dock_panel("inspector", "Inspector", &["lighting", "copilot"]);
                 state.focus_panel = FocusPanel::Inspector;
             }
-            KeyCode::Digit6 if pressed && ctrl => state.open_dock_panel("timeline", "Timeline", &["console", "project"]),
-            KeyCode::Digit7 if pressed && ctrl => state.open_dock_panel("profiler", "Profiler", &["console", "project"]),
-            KeyCode::Digit9 if pressed && ctrl => state.open_dock_panel("animator", "Animator", &["scene_view", "timeline"]),
+            KeyCode::Digit6 if pressed && ctrl => focus_panel(state, app, FocusPanel::Timeline, "timeline", "Timeline", &["console", "project"]),
+            KeyCode::Digit7 if pressed && ctrl => focus_panel(state, app, FocusPanel::Profiler, "profiler", "Profiler", &["console", "project"]),
+            KeyCode::Digit9 if pressed && ctrl => focus_panel(state, app, FocusPanel::Animator, "animator", "Animator", &["scene_view", "timeline"]),
             KeyCode::F2 if pressed => {
                 if in_project {
                     state.begin_rename_selected_asset();

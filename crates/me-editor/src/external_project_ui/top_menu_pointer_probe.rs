@@ -1357,3 +1357,278 @@ fn top_probe_narrow_title_controls_have_unobscured_centers() {
     editor.row(FLYOUT, "Layout_Tall");
     assert_eq!(editor.state.layout, EditorLayout::Tall);
 }
+
+#[test]
+fn top_probe_terminal_toolbar_layout_buttons_restore_each_preset_and_clear_floating() {
+    use me_ui::DockWorkspace;
+    let mut editor = Workspace::new(880.0);
+    let entity = editor.spawn();
+    let history = editor.history();
+    let game_size = crate::state::GameAspect::Fixed([900, 580]);
+    editor.state.game_aspect = game_size;
+    for (command, label, layout, expected) in [
+        (
+            "Layout_TwoByThree",
+            "2 by 3 (Scene + Game)",
+            EditorLayout::TwoByThree,
+            DockWorkspace::unity_two_by_three_layout(),
+        ),
+        (
+            "Layout_Tall",
+            "Tall",
+            EditorLayout::Tall,
+            DockWorkspace::unity_tall_layout(),
+        ),
+        (
+            "Layout_Wide",
+            "Wide",
+            EditorLayout::Wide,
+            DockWorkspace::unity_wide_layout(),
+        ),
+        (
+            "Layout_Default",
+            "Default",
+            EditorLayout::Default,
+            DockWorkspace::default_editor_layout(),
+        ),
+    ] {
+        let mut dock = DockWorkspace::default_editor_layout();
+        assert!(
+            dock.float_existing_tab("r011", 0, [270.0, 110.0], [360.0, 250.0])
+                .is_some()
+        );
+        dock.maximized = Some(DockTab::new("scene_view", "Scene", false));
+        editor.state.dock = dock;
+        editor.menu("LayoutMenuBtn", OpenMenu::Layout);
+        assert_eq!(row_label(&editor.tree(), PRIMARY, command), label);
+        assert!(!checked(&editor.tree(), PRIMARY, command));
+        editor.row(PRIMARY, command);
+        assert_eq!(editor.state.layout, layout);
+        assert_eq!(
+            ron::to_string(&editor.state.dock).unwrap(),
+            ron::to_string(&expected).unwrap()
+        );
+        assert!(editor.state.dock.floating.is_empty() && editor.state.dock.maximized.is_none());
+        assert_eq!(editor.state.game_aspect, game_size);
+        assert_eq!(editor.state.selected, Some(entity));
+        assert_eq!(editor.history(), history);
+        editor.menu("LayoutMenuBtn", OpenMenu::Layout);
+        assert!(checked(&editor.tree(), PRIMARY, command));
+        editor.key(KeyCode::Escape, NO_MODS);
+
+        editor.size[0] = 760.0;
+        let tree = editor.tree();
+        let scene = crate::workspace::find_rect(&tree, "scene_view").unwrap();
+        assert!(scene.width > 0.0 && scene.height > 0.0);
+        if layout == EditorLayout::TwoByThree {
+            let game = crate::workspace::find_rect(&tree, "game_view").unwrap();
+            assert!(game.width > 0.0 && game.height > 0.0);
+            assert!(scene.y + scene.height <= game.y + 1.0);
+        }
+        editor.size[0] = 880.0;
+    }
+}
+
+#[test]
+fn top_probe_terminal_native_project_preflight_rejects_invalid_and_preserves_dirty_on_cancel() {
+    let mut editor = Workspace::new(760.0);
+    let entity = editor.spawn();
+    let before = editor.history();
+    let root = editor.state.project_root.clone();
+    let alternate = root.join("alternate-native");
+    let assets = alternate.join("assets");
+    fs::create_dir_all(&assets).unwrap();
+    fs::write(
+        alternate.join(me_project::PROJECT_FILE),
+        r#"(schema_version:1,name:"Alternate probe project",engine_version:"2.0.0",startup_scene:"assets/Example.mscene.ron")"#,
+    )
+    .unwrap();
+    let scene = assets.join("Example.mscene.ron");
+    let document = me_scene::capture_scene_document(&mut me_ecs::World::new(), "Example");
+    me_scene::save_scene_ron(&scene, &document).unwrap();
+    me_asset::AssetMeta::for_path("assets/Example.mscene.ron", me_asset::ImporterKind::Scene)
+        .write(&scene)
+        .unwrap();
+
+    editor.menu("Menu_File", OpenMenu::File);
+    editor.branch("file-open-project");
+    editor.row(FLYOUT, OPEN_NATIVE);
+    editor.click("ExternalPath");
+    assert!(super::text(&mut editor.state, "relative/project"));
+    editor.click("ExternalSubmit");
+    assert_eq!(
+        editor.state.external_projects.error.as_deref(),
+        Some("Enter an absolute path.")
+    );
+    assert!(editor.state.external_projects.effect.is_none());
+    editor.key(KeyCode::KeyA, CTRL);
+    assert!(super::text(&mut editor.state, alternate.to_str().unwrap()));
+    editor.click("ExternalSubmit");
+    assert!(editor.state.active_modal == ActiveModal::SceneLeave);
+    editor.click("SceneLeaveCancel");
+    assert!(editor.state.active_modal == ActiveModal::None);
+    assert_eq!(editor.state.selected, Some(entity));
+    assert_eq!(editor.history(), before);
+    assert!(editor.state.scene_dirty);
+    assert!(editor.state.external_projects.effect.is_none());
+    editor.click("ExternalCancel");
+    assert_eq!(editor.state.project_root, root);
+}
+
+#[test]
+fn top_probe_terminal_edit_and_window_settings_preserve_scene_list_draft_through_file_build() {
+    let mut editor = Workspace::new(760.0);
+    editor.menu("Menu_File", OpenMenu::File);
+    editor.row(PRIMARY, "SaveSceneBtn");
+    assert!(
+        editor
+            .state
+            .active_scene_path
+            .as_ref()
+            .is_some_and(|path| path.is_file())
+    );
+    let manifest = editor.state.project_root.join(me_project::PROJECT_FILE);
+    let before = fs::read(&manifest).unwrap();
+    let history = editor.history();
+    editor.menu("Menu_Edit", OpenMenu::Edit);
+    editor.row(PRIMARY, "OpenProjectSettingsBtn");
+    editor.modal(ActiveModal::ProjectSettings, "Project Settings");
+    editor.click("SettingsCat_Scenes");
+    assert_eq!(named_label(&editor.tree(), "Chk_BuildScene_0"), "On");
+    editor.click("Chk_BuildScene_0");
+    assert_eq!(named_label(&editor.tree(), "Chk_BuildScene_0"), "Off");
+    editor.click("CloseModalBtn");
+
+    for (menu, route) in [
+        ("Menu_Edit", OpenMenu::Edit),
+        ("Menu_Window", OpenMenu::Window),
+    ] {
+        editor.menu(menu, route);
+        editor.row(PRIMARY, "OpenProjectSettingsBtn");
+        editor.modal(ActiveModal::ProjectSettings, "Project Settings");
+        assert_eq!(named_label(&editor.tree(), "Chk_BuildScene_0"), "Off");
+        editor.click("CloseModalBtn");
+    }
+    for (menu, route) in [
+        ("Menu_File", OpenMenu::File),
+        ("Menu_Window", OpenMenu::Window),
+    ] {
+        editor.menu(menu, route);
+        editor.row(PRIMARY, "OpenBuildSettingsBtn");
+        editor.modal(ActiveModal::BuildSettings, "Build Settings");
+        assert_eq!(named_label(&editor.tree(), "Chk_BuildScene_0"), "Off");
+        editor.click("CloseModalBtn");
+    }
+    editor.key(KeyCode::KeyB, CTRL | SHIFT);
+    editor.modal(ActiveModal::BuildSettings, "Build Settings");
+    assert_eq!(named_label(&editor.tree(), "Chk_BuildScene_0"), "Off");
+    editor.click("CloseModalBtn");
+    assert_eq!(fs::read(&manifest).unwrap(), before);
+    assert_eq!(editor.history(), history);
+}
+
+#[test]
+fn top_probe_terminal_window_history_opens_the_current_page_and_jumps_to_an_earlier_edit() {
+    let mut editor = Workspace::new(760.0);
+    let page = crate::modal_windows::UNDO_HISTORY_PAGE_SIZE;
+    for _ in 0..page + 5 {
+        editor.spawn();
+    }
+    for _ in 0..=page {
+        editor.key(KeyCode::KeyZ, CTRL);
+    }
+    assert_eq!(editor.history(), (4, page + 1));
+    editor.key(KeyCode::KeyY, CTRL);
+    assert_eq!(editor.history(), (5, page));
+    editor.menu("Menu_Window", OpenMenu::Window);
+    editor.row(PRIMARY, "OpenUndoHistoryBtn");
+    editor.modal(ActiveModal::UndoHistory, "Undo History");
+    assert_eq!(
+        named_label(&editor.tree(), "UndoHistPageStatus"),
+        "Page 2 / 2"
+    );
+    let row = editor
+        .tree()
+        .iter()
+        .filter(|(_, node)| node.name.starts_with("UndoHistJump_undo_"))
+        .map(|(_, node)| node.name.clone())
+        .last()
+        .expect("current page contains undo rows");
+    editor.click(&row);
+    assert!(editor.history().0 < 5);
+    assert_eq!(editor.history().0 + editor.history().1, page + 5);
+}
+
+#[test]
+fn top_probe_terminal_window_navigation_tile_input_audio_actions_set_expected_panel_state() {
+    let mut editor = Workspace::new(760.0);
+    for (branch, command, panel, focus) in [
+        (
+            "win-panels",
+            "Win_TilePalette",
+            crate::tile_palette::ID,
+            FocusPanel::TilePalette,
+        ),
+        (
+            "win-panels",
+            "Win_InputActions",
+            "input_actions",
+            FocusPanel::InputActions,
+        ),
+        (
+            "win-audio",
+            "Win_AudioMixer",
+            "audio_mixer",
+            FocusPanel::AudioMixer,
+        ),
+    ] {
+        editor.state.focus_panel = FocusPanel::Scene;
+        editor.menu("Menu_Window", OpenMenu::Window);
+        editor.branch(branch);
+        editor.row(FLYOUT, command);
+        assert!(editor.state.dock.is_tab_active(panel));
+        assert_eq!(editor.state.focus_panel, focus);
+    }
+    assert!(editor.state.tile_palette.active_tool().is_none());
+    editor.state.nav.mesh = false;
+    editor.menu("Menu_Window", OpenMenu::Window);
+    editor.branch("win-ai");
+    editor.row(FLYOUT, "Win_Navigation");
+    assert!(editor.state.dock.is_tab_active("ai_navigation"));
+    assert!(editor.state.nav.mesh);
+}
+
+#[test]
+fn top_probe_terminal_ctrl_six_seven_nine_focus_the_opened_panel() {
+    let mut editor = Workspace::new(760.0);
+    editor.state.dock.main = DockNode::Tabs {
+        tabs: vec![DockTab::new("scene_view", "Scene", false)],
+        active: 0,
+    };
+    for (key, panel, focus) in [
+        (KeyCode::Digit6, "timeline", FocusPanel::Timeline),
+        (KeyCode::Digit7, "profiler", FocusPanel::Profiler),
+        (KeyCode::Digit9, "animator", FocusPanel::Animator),
+    ] {
+        editor.state.focus_panel = FocusPanel::Scene;
+        assert!(!editor.state.dock.is_tab_present(panel));
+        editor.key(key, CTRL);
+        assert!(editor.state.dock.is_tab_active(panel));
+        assert_eq!(editor.state.focus_panel, focus);
+        editor.key(KeyCode::Space, SHIFT);
+        assert_eq!(
+            editor
+                .state
+                .dock
+                .maximized
+                .as_ref()
+                .map(|tab| tab.id.as_str()),
+            Some(panel)
+        );
+        editor.key(KeyCode::Space, SHIFT);
+        assert!(editor.state.dock.maximized.is_none());
+        editor.key(KeyCode::KeyW, CTRL);
+        assert!(!editor.state.dock.is_tab_present(panel));
+        assert!(editor.state.dock.is_tab_active("scene_view"));
+    }
+}
