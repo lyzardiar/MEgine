@@ -298,9 +298,20 @@ fn choose_animation_blend_row(fx: &mut Fixture, anchor: &str, id: &str) {
     fx.click(anchor);
     assert_eq!(fx.state.open_menu, OpenMenu::CanvasPicker);
     assert_eq!(fx.state.canvas_picker.as_deref(), Some(anchor));
-    let entries = tl::pick_entries(&fx.state, &fx.app, anchor).unwrap();
-    assert!(entries.iter().any(|entry| matches!(entry,
-        MenuEntry::Item { id: candidate, enabled: true, .. } if candidate == id)), "{id}");
+    // A short picker shows one asset or parameter per page. Follow the actual
+    // Next command until the requested enabled item is visible.
+    size_picker(&fx.state, 100.0);
+    loop {
+        let entries = tl::pick_entries(&fx.state, &fx.app, anchor).unwrap();
+        let enabled = |name: &str| entries.iter().any(|entry| matches!(entry,
+            MenuEntry::Item { id: candidate, enabled: true, .. } if candidate == name));
+        if enabled(id) { break; }
+        assert!(enabled("CanvasPickerNext"), "{id} missing from {anchor}");
+        let page = fx.state.canvas_picker_page;
+        fx.click("CanvasPickerNext");
+        assert_eq!(fx.state.canvas_picker_page, page + 1);
+        assert_eq!(fx.state.canvas_picker.as_deref(), Some(anchor));
+    }
     fx.state.close_menus();
     fx.click(id);
 }
