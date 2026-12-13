@@ -103,7 +103,7 @@ pub(crate) fn emit_unity_gizmo(
             }
         }
         GizmoMode::Rotate => {
-            let r = s * 0.92;
+            let r = s * crate::gizmo::AXIS_RING_RADIUS;
             // Subtle Unity trackball glass sphere
             emit_sphere(tris, origin, r * 0.97, 20, 12, [0.55, 0.60, 0.68, 0.09]);
             // 3 smooth 3D torus rings with Unity front-hemisphere brightness

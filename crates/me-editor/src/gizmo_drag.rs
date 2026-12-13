@@ -29,6 +29,7 @@ pub struct GizmoDragState {
     pub start_plane_hit: Option<Vec3>,
     pub start_cursor_x: f32,
     pub start_angle: f32,
+    ring_radius: Option<f32>,
     pub initial: LocalTransform,
     screen_plane: Option<Quat>,
     parent_at_start: Option<(Entity, WorldTransform)>,
@@ -130,6 +131,9 @@ fn pick_scene_handle(state: &EditorState, ray: me_ecs::Ray3, origin: Vec3, basis
     let scale = gizmo_scale_at(state, origin);
     if !state.scene_is_2d && state.gizmo_mode == GizmoMode::Translate && me_render::gizmo::pick_move_center(ray, origin, scale) {
         return Some(GizmoAxis::All);
+    }
+    if state.scene_is_2d && state.gizmo_mode == GizmoMode::Rotate {
+        return me_render::gizmo::pick_planar_rotation_axis(ray, origin, basis, scale);
     }
     // Match the rendered outer ring even when the object is off center.
     // Axis hit bands are intentionally wider, so test this narrow band first.
@@ -257,13 +261,20 @@ pub(crate) fn begin_gizmo_press(
         };
         Some(index)
     } else { None };
-    state.hovered_gizmo_axis = Some(axis);
     let (start_param, _) = ray_line_closest(ray, origin, axis_dir);
     let screen_plane = (state.gizmo_mode == GizmoMode::Translate && axis == GizmoAxis::All).then(|| state.scene_camera_pose().1);
     let plane_normal = screen_plane.map(|rotation| rotation * Vec3::Z)
         .or_else(|| axis.plane_normal().map(|normal| (basis_rot * normal).normalize_or_zero()));
     let start_plane_hit = plane_normal.and_then(|normal| ray_plane_intersect(ray, origin, normal));
-    let start_angle = compute_ring_angle(ray, origin, basis_rot, axis).unwrap_or(0.0);
+    let ring_radius = (!state.scene_is_2d && state.gizmo_mode == GizmoMode::Rotate)
+        .then(|| gizmo_scale_at(state, origin) * me_render::gizmo::AXIS_RING_RADIUS);
+    let start_angle = if state.gizmo_mode == GizmoMode::Rotate {
+        let Some(angle) = compute_ring_angle(ray, origin, basis_rot, axis, ring_radius) else {
+            return Some(Err("Cannot resolve the rotation ring at this pointer position."));
+        };
+        angle
+    } else { 0.0 };
+    state.hovered_gizmo_axis = Some(axis);
     Some(Ok(GizmoDragState {
         owner: e,
         started_in_play: state.is_playing,
@@ -278,6 +289,7 @@ pub(crate) fn begin_gizmo_press(
         start_plane_hit,
         start_cursor_x: cursor[0],
         start_angle,
+        ring_radius,
         initial,
         screen_plane,
         parent_at_start,
@@ -346,7 +358,7 @@ pub fn apply_gizmo_drag(
             }
         }
         GizmoMode::Rotate => {
-            let Some(angle) = compute_ring_angle(ray, drag.origin, drag.basis_rot, drag.axis) else { return };
+            let Some(angle) = compute_ring_angle(ray, drag.origin, drag.basis_rot, drag.axis, drag.ring_radius) else { return };
             let delta = angle - drag.start_angle;
             let angle = state.snap_angle_rad(delta.sin().atan2(delta.cos()), force_snap);
             if angle != 0.0 {
@@ -413,7 +425,7 @@ impl crate::controls::EditorInputController {
     }
 
     pub(crate) fn updates_gizmo_at_release(&self) -> bool {
-        self.center_handle_dragging() || matches!(self.active_drag.as_ref(), Some(crate::controls::ActiveDrag::Gizmo(drag)) if drag.batch.is_some())
+        self.center_handle_dragging() || matches!(self.active_drag.as_ref(), Some(crate::controls::ActiveDrag::Gizmo(drag)) if drag.batch.is_some() || drag.mode == GizmoMode::Rotate && !drag.started_in_2d)
     }
 
     /// Commit transforms owned by this drag and leave independently edited targets intact.
@@ -457,6 +469,7 @@ fn compute_ring_angle(
     origin: Vec3,
     basis_rot: Quat,
     axis: GizmoAxis,
+    radius: Option<f32>,
 ) -> Option<f32> {
     // The view ring uses +Z of the basis frozen at mouse-down.
     let axis = if axis == GizmoAxis::All { GizmoAxis::Z } else { axis };
@@ -467,13 +480,17 @@ fn compute_ring_angle(
         GizmoAxis::Z => (basis_rot * Vec3::X, basis_rot * Vec3::Y),
         _ => return None,
     };
-    let hit = ray_plane_intersect(ray, origin, normal)?;
-    let d = (hit - origin).try_normalize()?;
+    let d = match radius {
+        Some(radius) => me_render::gizmo::rotation_ring_direction(ray, origin, normal, radius)?,
+        None => (ray_plane_intersect(ray, origin, normal)? - origin).try_normalize()?,
+    };
     Some(d.dot(v).atan2(d.dot(u)))
 }
 
 #[cfg(test)]
 mod transform_tests;
+#[cfg(test)]
+mod ring_input_tests;
 
 #[cfg(test)]
 mod tests {
@@ -597,7 +614,7 @@ mod tests {
             let normal = axis.unit();
             let angle = |point: Vec3| compute_ring_angle(
                 me_ecs::spatial_bvh::Ray3 { origin: point + normal * 4.0, direction: -normal },
-                Vec3::ZERO, Quat::IDENTITY, axis,
+                Vec3::ZERO, Quat::IDENTITY, axis, Some(1.0),
             ).unwrap();
             let rotation = Quat::from_axis_angle(normal, angle(end) - angle(start));
             assert_vec(rotation * start, end, axis);

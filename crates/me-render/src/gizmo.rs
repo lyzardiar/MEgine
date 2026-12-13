@@ -7,6 +7,9 @@ use me_base::{Mat4, Quat, Vec2, Vec3, Vec4};
 use me_ecs::spatial_bvh::{Aabb3, Bvh3D, BvhItem, Ray3, RayHit3};
 use me_ecs::{Entity, World, WorldTransform};
 
+/// Radius shared by the rendered colored rings, pointer picking, and rotation drags.
+pub const AXIS_RING_RADIUS: f32 = 0.92;
+
 /// Radius of the view-facing rotation ring in handle units. The colored axes
 /// use 0.92, so keep its hit band well below half the separation.
 pub const VIEW_RING_RADIUS: f32 = 1.04;
@@ -131,6 +134,52 @@ pub fn pick_move_center(ray: Ray3, origin: Vec3, scale: f32) -> bool {
     depth >= 0.0 && (delta - direction * depth).length_squared() <= (scale.max(0.15) * 0.075).powi(2)
 }
 
+/// Map the pointer ray to a radial direction on the selected rotation ring.
+pub fn rotation_ring_direction(ray: Ray3, center: Vec3, normal: Vec3, radius: f32) -> Option<Vec3> {
+    let eye = ray.origin - center;
+    let direction = ray.direction.try_normalize()?;
+    if eye.try_normalize()?.dot(normal).abs() > 0.075 {
+        // Work relative to the center so a small ring offset survives at large world coordinates.
+        let denom = direction.dot(normal);
+        if denom.abs() < 1e-5 { return None; }
+        let depth = -eye.dot(normal) / denom;
+        if depth < 0.0 { return None; }
+        return (eye + direction * depth).try_normalize();
+    }
+
+    // Viewed edge-on, both halves project onto the same narrow strip. Use the
+    // near side of the rotation sphere, which is the bright half of the torus.
+    let depth = -eye.dot(direction);
+    if depth < 0.0 { return None; }
+    let closest = eye + direction * depth;
+    let half_chord = (radius * radius - closest.length_squared()).max(0.0).sqrt();
+    let front = closest - direction * half_chord;
+    (front - normal * front.dot(normal)).try_normalize()
+}
+
+/// Scene 2D retains its planar handles. Looking straight through a sprite must
+/// not turn its interior into a target for tilting it about X or Y.
+pub fn pick_planar_rotation_axis(ray: Ray3, origin: Vec3, basis_rot: Quat, scale: f32) -> Option<GizmoAxis> {
+    let s = scale.max(0.15);
+    let radius = s * AXIS_RING_RADIUS;
+    let band = s * 0.15;
+    let view_dir = (ray.origin - origin).normalize_or_zero();
+    let mut best: Option<(GizmoAxis, f32)> = None;
+    for ax in [GizmoAxis::X, GizmoAxis::Y, GizmoAxis::Z] {
+        let normal = (basis_rot * ax.unit()).normalize_or_zero();
+        if let Some(hit) = ray_plane_intersect(ray, origin, normal) {
+            let radial = hit - origin;
+            let r = radial.length();
+            let err = (r - radius).abs();
+            // Prefer front hemisphere of the rotation sphere just like Unity
+            if err <= band && radial.normalize_or_zero().dot(view_dir) > -0.25 && best.is_none_or(|(_, e)| err < e) {
+                best = Some((ax, err));
+            }
+        }
+    }
+    best.map(|(ax, _)| ax)
+}
+
 /// Hit-test `ray` against the 3D Transform Gizmo handles for `mode` at `(origin, basis_rot, scale)`.
 pub fn pick_gizmo_axis(
     ray: Ray3,
@@ -206,23 +255,28 @@ pub fn pick_gizmo_axis(
             best.map(|(ax, _)| ax)
         }
         GizmoMode::Rotate => {
-            let radius = s * 0.92;
-            let band = s * 0.15;
-            let view_dir = (ray.origin - origin).normalize_or_zero();
-            let mut best: Option<(GizmoAxis, f32)> = None;
+            let radius = s * AXIS_RING_RADIUS;
+            let eye = ray.origin - origin;
+            let direction = ray.direction.try_normalize()?;
+            let view_dir = eye.normalize_or_zero();
+            let band_sq = (s * 0.065).powi(2);
+            let tie_sq = (s * 0.001).powi(2);
+            let mut best: Option<(GizmoAxis, f32, f32)> = None;
             for ax in axes {
                 let normal = (basis_rot * ax.unit()).normalize_or_zero();
-                if let Some(hit) = ray_plane_intersect(ray, origin, normal) {
-                    let radial = hit - origin;
-                    let r = radial.length();
-                    let err = (r - radius).abs();
-                    // Prefer front hemisphere of the rotation sphere just like Unity
-                    if err <= band && radial.normalize_or_zero().dot(view_dir) > -0.25 && best.is_none_or(|(_, e)| err < e) {
-                        best = Some((ax, err));
-                    }
+                let Some(radial) = rotation_ring_direction(ray, origin, normal, radius) else { continue };
+                if radial.dot(view_dir) < -0.25 { continue; }
+                let offset = radial * radius - eye;
+                let depth = offset.dot(direction);
+                let distance_sq = offset.cross(direction).length_squared();
+                if depth >= 0.0 && distance_sq <= band_sq &&
+                    best.is_none_or(|(_, error, near)| distance_sq + tie_sq < error ||
+                        (distance_sq - error).abs() <= tie_sq && depth < near)
+                {
+                    best = Some((ax, distance_sq, depth));
                 }
             }
-            best.map(|(ax, _)| ax)
+            best.map(|(ax, _, _)| ax)
         }
     }
 }
@@ -454,9 +508,9 @@ mod tests {
             pick_gizmo_axis(ray_x, GizmoMode::Scale, origin, Quat::IDENTITY, 1.5),
             Some(GizmoAxis::X)
         );
-        // Ray aiming at Z-ring (XY plane, radius = 0.85 * 1.5 = 1.275) at (1.275, 0, 0)
+        // A diagonal point on the blue ring, away from the edge-on red and green rings.
         let ray_ring_z = Ray3 {
-            origin: Vec3::new(1.275, 0.0, 5.0),
+            origin: Vec3::new(0.6, 0.8, 0.0) * (1.5 * AXIS_RING_RADIUS) + Vec3::Z * 5.0,
             direction: Vec3::NEG_Z,
         };
         assert_eq!(
@@ -468,6 +522,25 @@ mod tests {
             pick_gizmo_axis(ray_x, GizmoMode::View, origin, Quat::IDENTITY, 1.5),
             None
         );
+    }
+
+    #[test]
+    fn rotation_ring_edge_on_strip_uses_the_front_arc_and_misses_empty_pixels() {
+        let center = Vec3::new(125.0, -375.0, 267.0);
+        let radius = AXIS_RING_RADIUS;
+        for (axis, eye_axis) in [(GizmoAxis::X, Vec3::Z), (GizmoAxis::Z, Vec3::X)] {
+            let direction = -eye_axis;
+            let ray = |offset: Vec3| Ray3 { origin: center + eye_axis * 9.0 + offset, direction };
+            let exact = ray(Vec3::Y * (0.6 * radius));
+            let expected = eye_axis * 0.8 + Vec3::Y * 0.6;
+            let radial = rotation_ring_direction(exact, center, axis.unit(), radius).unwrap();
+            assert!(radial.abs_diff_eq(expected, 0.0001), "{axis:?}: {radial:?}");
+            let pick = |ray| pick_gizmo_axis(ray, GizmoMode::Rotate, center, Quat::IDENTITY, 1.0);
+            assert_eq!(pick(exact), Some(axis));
+            assert_eq!(pick_planar_rotation_axis(exact, center, Quat::IDENTITY, 1.0), None);
+            assert_eq!(pick(ray(Vec3::Y * (0.6 * radius) + axis.unit() * 0.03)), Some(axis));
+            assert_eq!(pick(ray(Vec3::Y * (0.6 * radius) + axis.unit() * 0.18)), None);
+        }
     }
 
     #[test]
