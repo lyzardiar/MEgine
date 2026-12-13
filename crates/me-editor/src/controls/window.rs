@@ -113,6 +113,10 @@ impl EditorInputController {
         self.cancel_rect_drag(app);
         self.finish_gizmo_drag(state, app, false);
         self.finish_transform_scrub(state, app, false);
+        if crate::inspector_actions::material::dragging(state) {
+            crate::inspector_actions::material::cancel(state, app);
+            self.active_drag = None;
+        }
         if state.focused_input == crate::state::FocusedInput::InspectorNumber
             && state.numeric_field.as_deref().is_some_and(|field| crate::insp_widgets::is_transform_axis(field)
                 || crate::inspector_actions::material::uv_field(field)) {

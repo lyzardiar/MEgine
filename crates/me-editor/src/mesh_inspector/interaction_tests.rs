@@ -75,6 +75,9 @@ fn center(rect: UiRect) -> [f32; 2] {
     [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5]
 }
 
+#[path = "interaction_tests/material_routes.rs"]
+mod material_routes;
+
 #[test]
 fn inspector_protected_component_remove_cannot_change_scene_or_history() {
     let mut ui = Inspector::new();

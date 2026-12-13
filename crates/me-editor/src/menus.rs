@@ -551,6 +551,7 @@ pub fn attach_active_popover(
         .or_else(|| crate::inspector_particle_2d::flipbook_actions::marker(state))
         .or_else(|| crate::inspector_event_trigger::picker_marker(state))
         .or_else(|| crate::inspector_skin2d::joint_picker_marker(state))
+        .or_else(|| mesh_material_popup_marker(state))
     {
         let id = tree.spawn(marker, me_ui::WidgetKind::Panel, me_ui::UiStyle {
             absolute_pos: Some([0.0; 2]), width: Some(0.0), height: Some(0.0),
@@ -558,6 +559,31 @@ pub fn attach_active_popover(
         });
         tree.add_child(root, id);
     }
+}
+
+fn mesh_material_popup_marker(state: &EditorState) -> Option<String> {
+    let (menu, owner) = state.skin_ui.mesh_menu_owner?;
+    (matches!(menu, OpenMenu::ShaderPick | OpenMenu::ShadowModePick)
+        && state.open_menu == menu && state.inspected_entity() == Some(owner))
+        .then(|| format!("MeshMaterialPopup::{menu:?}::{}", owner.to_bits()))
+}
+
+pub(crate) fn mesh_material_item_current(tree: &UiTree, state: &mut EditorState, name: &str) -> bool {
+    let menu = if name.starts_with("Shader_") {
+        OpenMenu::ShaderPick
+    } else if name.starts_with("ShadowMode_") {
+        OpenMenu::ShadowModePick
+    } else {
+        return true;
+    };
+    if state.open_menu != menu { return false; }
+    let Some(marker) = mesh_material_popup_marker(state) else {
+        state.close_menus();
+        return false;
+    };
+    // Rows keep their command names across selections. The published tree must
+    // also belong to the object that opened the live picker.
+    find_rect(tree, &marker).is_some()
 }
 
 // A queued pointer press can still carry the hit tree of a dismissed popup.
