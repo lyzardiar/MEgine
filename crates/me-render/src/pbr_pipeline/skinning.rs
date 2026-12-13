@@ -12,7 +12,6 @@ use std::sync::Arc;
 struct ResidentSkinMesh {
     allocation: SkinMeshAllocation,
     joint_count: u16,
-    digest: [u8; 32],
 }
 
 fn geometry_digest(mesh: &CookedMesh, skin: &[u8]) -> [u8; 32] {
@@ -29,7 +28,10 @@ fn geometry_digest(mesh: &CookedMesh, skin: &[u8]) -> [u8; 32] {
 #[derive(Default)]
 pub(super) struct SkinMeshes {
     keys: HashMap<SkinMeshKey, u32>,
-    static_keys: HashMap<SkinMeshKey, (u32, [u8; 32])>,
+    static_keys: HashMap<SkinMeshKey, u32>,
+    // One entry per resident version, cleared with its mesh buffer. Previews may
+    // stage a new version without moving the scene's current key to that version.
+    versions: HashMap<(SkinMeshKey, [u8; 32], usize), u32>,
     allocations: HashMap<u32, ResidentSkinMesh>,
     telemetry: HashMap<Entity, SkinInstanceTelemetry>,
     preview_telemetry: Option<SkinInstanceTelemetry>,
@@ -67,8 +69,7 @@ impl SceneRenderer {
         if let Some(id) = key.as_ref().and_then(|key| self.skinned_mesh_id(key)) {
             return Some(id);
         }
-        let digest = geometry_digest(mesh, skin_vertices);
-        let id = self.stage_skin_stream(name, source_path, mesh, skin_vertices, joint_count, digest)?;
+        let id = self.stage_skin_stream(key.as_ref(), name, source_path, mesh, skin_vertices, joint_count)?;
         if let Some(key) = key {
             self.skin_meshes.keys.insert(key, id);
         }
@@ -76,10 +77,13 @@ impl SceneRenderer {
     }
 
     fn stage_skin_stream(
-        &mut self, name: impl Into<String>, source_path: Option<String>,
-        mesh: &CookedMesh, skin_vertices: &[u8], joint_count: usize, digest: [u8; 32],
+        &mut self, key: Option<&SkinMeshKey>, name: impl Into<String>, source_path: Option<String>,
+        mesh: &CookedMesh, skin_vertices: &[u8], joint_count: usize,
     ) -> Option<u32> {
-        if !(1..=MAX_SKIN_JOINTS).contains(&joint_count) || mesh.indices.is_empty() || !mesh.indices.len().is_multiple_of(3)
+        if !(1..=MAX_SKIN_JOINTS).contains(&joint_count) { return None; }
+        let version = key.map(|key| (key.clone(), geometry_digest(mesh, skin_vertices), joint_count));
+        if let Some(id) = version.as_ref().and_then(|version| self.skin_meshes.versions.get(version)) { return Some(*id); }
+        if mesh.indices.is_empty() || !mesh.indices.len().is_multiple_of(3)
             || skin_vertices.len() as u64 != mesh.vertices.len() as u64 * SKIN_VERTEX_STRIDE
             || mesh.indices.iter().any(|&index| index as usize >= mesh.vertices.len())
             || !skin_vertices.as_chunks::<{ SKIN_VERTEX_STRIDE as usize }>().0.iter().all(|bytes| {
@@ -92,8 +96,9 @@ impl SceneRenderer {
         }
         let (id, allocation) = self.upload_mesh_streams(name, source_path, mesh, Some(skin_vertices))?;
         self.skin_meshes.allocations.insert(id, ResidentSkinMesh {
-            allocation: allocation.expect("skin stream was allocated"), joint_count: joint_count as u16, digest,
+            allocation: allocation.expect("skin stream was allocated"), joint_count: joint_count as u16,
         });
+        if let Some(version) = version { self.skin_meshes.versions.insert(version, id); }
         Some(id)
     }
 
@@ -107,18 +112,27 @@ impl SceneRenderer {
     /// Revalidate the geometry of an explicitly selected source even when its GUID or path
     /// already has a preview slot. Publish a changed slot only after its allocation succeeds.
     pub fn upload_checked_static_model(&mut self, key: SkinMeshKey, name: impl Into<String>, path: String, mesh: &CookedMesh) -> Option<u32> {
-        let (id, digest) = self.stage_static_model(&key, name, path, mesh)?;
-        self.skin_meshes.static_keys.insert(key, (id, digest));
+        let id = self.stage_static_model(&key, name, path, mesh)?;
+        self.skin_meshes.static_keys.insert(key, id);
         Some(id)
     }
 
-    fn stage_static_model(&mut self, key: &SkinMeshKey, name: impl Into<String>, path: String, mesh: &CookedMesh) -> Option<(u32, [u8; 32])> {
-        let digest = geometry_digest(mesh, &[]);
-        if let Some(&(id, previous)) = self.skin_meshes.static_keys.get(key) && previous == digest {
-            return Some((id, digest));
-        }
+    fn stage_static_model(&mut self, key: &SkinMeshKey, name: impl Into<String>, path: String, mesh: &CookedMesh) -> Option<u32> {
+        let version = (key.clone(), geometry_digest(mesh, &[]), 0);
+        if let Some(id) = self.skin_meshes.versions.get(&version) { return Some(*id); }
         let id = self.upload_named_mesh(name, Some(path), mesh)?;
-        Some((id, digest))
+        self.skin_meshes.versions.insert(version, id);
+        Some(id)
+    }
+
+    /// Resolve the cooked bytes without changing the scene's published geometry or material.
+    /// Call once per source revision. A valid rig must never silently fall back on upload failure.
+    pub fn stage_model_geometry(&mut self, key: &SkinMeshKey, model: &CookedGltfModel, name: &str, path: &str) -> Option<u32> {
+        match &model.skin {
+            Some(Ok(skin)) => self.stage_skin_stream(Some(key), name, Some(path.to_owned()), &model.mesh,
+                bytemuck::cast_slice(&skin.vertices), skin.joints.len()),
+            Some(Err(_)) | None => self.stage_static_model(key, name, path.to_owned(), &model.mesh),
+        }
     }
 
     /// Replace an asset's geometry only after every requested skin or static stream is resident.
@@ -128,24 +142,8 @@ impl SceneRenderer {
         let skin_cursor = mega.skin_vertex_bytes_used();
         let first_new = self.meshes.len();
         let staged: Result<Vec<_>, String> = models.iter().map(|(key, model)| {
-            let allocation = match &model.skin {
-                Some(Ok(skin)) => {
-                    // A new rig or animation can reuse identical geometry. The new CPU model
-                    // is still published by the caller after the entire batch succeeds.
-                    let vertices = bytemuck::cast_slice(&skin.vertices);
-                    let digest = geometry_digest(&model.mesh, vertices);
-                    let resident = self.skinned_mesh_id(key).filter(|id| {
-                        self.skin_meshes.allocations.get(id).is_some_and(|mesh| {
-                            mesh.digest == digest && usize::from(mesh.joint_count) == skin.joints.len()
-                        })
-                    });
-                    resident.or_else(|| self.stage_skin_stream(name, Some(path.to_owned()), &model.mesh,
-                        vertices, skin.joints.len(), digest)).map(|id| (id, None))
-                }
-                Some(Err(_)) | None => self.stage_static_model(key, name, path.to_owned(), &model.mesh)
-                    .map(|(id, digest)| (id, Some(digest))),
-            };
-            allocation.ok_or_else(|| format!("Could not upload GPU geometry for '{path}'"))
+            self.stage_model_geometry(key, model, name, path)
+                .ok_or_else(|| format!("Could not upload GPU geometry for '{path}'"))
         }).collect();
         let staged = match staged {
             Ok(staged) => staged,
@@ -158,25 +156,27 @@ impl SceneRenderer {
                 self.mesh_index_fingerprints.truncate(first_new);
                 self.pick_meshes.truncate(first_new);
                 self.skin_meshes.allocations.retain(|&id, _| (id as usize) < first_new);
+                self.skin_meshes.versions.retain(|_, id| (*id as usize) < first_new);
                 return Err(error);
             }
         };
-        let mut ids = Vec::with_capacity(staged.len());
-        for ((key, _), (id, digest)) in models.iter().zip(staged) {
-            if let Some(digest) = digest {
+        for ((key, model), &id) in models.iter().zip(&staged) {
+            if !matches!(model.skin, Some(Ok(_))) {
                 self.skin_meshes.keys.remove(key);
-                self.skin_meshes.static_keys.insert(key.clone(), (id, digest));
+                self.skin_meshes.static_keys.insert(key.clone(), id);
             } else {
                 self.skin_meshes.static_keys.remove(key);
                 self.skin_meshes.keys.insert(key.clone(), id);
             }
-            ids.push(id);
+            // The scene will bind the new source image during assembly, even for
+            // texture-only edits that keep the same mesh ID.
+            self.model_materials.unbind(id);
         }
-        Ok(ids)
+        Ok(staged)
     }
 
     pub fn static_model_id(&self, key: &SkinMeshKey) -> Option<u32> {
-        self.skin_meshes.static_keys.get(key).map(|entry| entry.0)
+        self.skin_meshes.static_keys.get(key).copied()
     }
 
     pub fn skinned_mesh_id(&self, key: &SkinMeshKey) -> Option<u32> {
@@ -267,6 +267,8 @@ mod reimport_tests {
 
     #[test]
     fn model_reimport_failed_gpu_upload_keeps_every_resident_skin_and_rewinds_the_batch() {
+        use image::{ImageEncoder, codecs::png::PngEncoder};
+        use me_asset::gltf_skin::ModelAlbedo;
         let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("GPU adapter");
         let mut renderer = SceneRenderer::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
         let path = "assets/Arm.gltf";
@@ -276,6 +278,18 @@ mod reimport_tests {
         let cursors = renderer.mega_buffer.cursors();
         let skin_bytes = renderer.skin_vertex_bytes_used();
         let slots = renderer.all_meshes().len();
+        // Even the reused ID of a texture-only edit must keep its binding if a
+        // later skin in this batch cannot be staged.
+        let mut png = Vec::new();
+        PngEncoder::new(&mut png).write_image(&[200, 90, 40, 255], 1, 1, image::ExtendedColorType::Rgba8).unwrap();
+        let image = ModelAlbedo::from_encoded(png).unwrap();
+        renderer.bind_model_albedo(original[0], Some(&image)).unwrap();
+        let marked = crate::pbr_pipeline::MODEL_SOURCE_ALBEDO as f32;
+        let layer = renderer.model_materials.resolve(original[0], marked);
+        assert!(layer > 0.0);
+        let reused = [(keys[0].clone(), model(0.5, true)), (keys[1].clone(), model(0.8, false))];
+        assert!(renderer.reimport_model_geometry(&reused, "Arm", path).is_err());
+        assert_eq!(renderer.model_materials.resolve(original[0], marked), layer);
         let changed = [(keys[0].clone(), model(0.7, true)), (keys[1].clone(), model(0.8, false))];
         let error = renderer.reimport_model_geometry(&changed, "Arm", path).unwrap_err();
         assert!(error.contains("Could not upload GPU geometry"), "{error}");

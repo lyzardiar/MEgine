@@ -15,7 +15,7 @@ const LABEL_W: f32 = 96.0;
 
 #[derive(Default)]
 pub(crate) struct SkinUi {
-    importer: RefCell<Option<(PathBuf, u64, Result<Importer, String>)>>,
+    importer: RefCell<Option<(PathBuf, Option<u64>, Result<Importer, String>)>>,
     tab: Cell<usize>,
     pub(crate) folded: bool,
     pub(crate) sidebar: bool,
@@ -35,7 +35,8 @@ struct Importer {
     clip: usize,
     playing_since: Option<Instant>,
     mesh_id: Option<u32>,
-    upload_failed: bool,
+    gpu_generation: Option<u64>,
+    albedo_layer: u32,
     texture_error: Option<String>,
 }
 
@@ -46,7 +47,8 @@ impl Importer {
         let cooked = cached_cook_gltf_model(&cache, &source.path, 0).map_err(|error| error.to_string())?;
         let pose = cooked.skin.as_ref().and_then(|skin| skin.as_ref().ok()).map(skinning_3d::prepare_indexed_skin_preview);
         let materials = gltf_material_summaries(&source.path).map_err(|error| error.to_string());
-        let mut importer = Self { source, cooked, materials, pose, clip: 0, playing_since: None, mesh_id: None, upload_failed: false, texture_error: None };
+        let mut importer = Self { source, cooked, materials, pose, clip: 0, playing_since: None,
+            mesh_id: None, gpu_generation: None, albedo_layer: 0, texture_error: None };
         importer.select_clip(0);
         Ok(importer)
     }
@@ -87,9 +89,9 @@ pub(crate) fn preview_model(state: &EditorState) -> Option<&Path> {
 }
 fn ensure_importer(state: &EditorState, path: &Path) {
     let mut cache = state.skin_ui.importer.borrow_mut();
-    if cache.as_ref().is_none_or(|(cached, revision, _)| cached != path || *revision != state.asset_index_revision) {
+    if cache.as_ref().is_none_or(|(cached, revision, _)| cached != path || *revision != Some(state.asset_index_revision)) {
         if cache.as_ref().is_none_or(|(cached, _, _)| cached != path) { state.skin_ui.tab.set(0); }
-        *cache = Some((path.to_owned(), state.asset_index_revision, Importer::load(state, path)));
+        *cache = Some((path.to_owned(), Some(state.asset_index_revision), Importer::load(state, path)));
         state.inspected_glb_meta.borrow_mut().take();
     }
 }
@@ -101,30 +103,27 @@ pub(crate) fn sync_preview(state: &EditorState, renderer: &mut SceneRenderer) {
     ensure_importer(state, path);
     let mut cache = state.skin_ui.importer.borrow_mut();
     let Some((_, _, Ok(model))) = cache.as_mut() else { return };
-    let key = SkinMeshKey::new(model.source.guid, &model.source.relative, 0);
-    let name = model.source.path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("Model");
-    if let Some(skin) = model.skin() {
-        if let Some(id) = renderer.skinned_mesh_id(&key) {
-            model.mesh_id = Some(id);
-            model.upload_failed = false;
-        } else if !model.upload_failed {
-            model.mesh_id = renderer.upload_cooked_skin_mesh(key, name, model.source.relative.clone(), &model.cooked.mesh, skin);
-            model.upload_failed = model.mesh_id.is_none();
+    // Recheck content once per importer revision or renderer reset. Both scene
+    // meshes and texture layer numbers may be reused after clearing assets.
+    let generation = renderer.project_texture_generation();
+    let mut inspected = state.inspected_glb_meta.borrow_mut();
+    if model.gpu_generation != Some(generation) {
+        let key = SkinMeshKey::new(model.source.guid, &model.source.relative, 0);
+        let name = model.source.path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("Model");
+        model.mesh_id = renderer.stage_model_geometry(&key, &model.cooked, name, &model.source.relative);
+        model.gpu_generation = Some(generation);
+        model.albedo_layer = 0;
+        model.texture_error = None;
+        *inspected = None;
+        if model.mesh_id.is_some() && let Some(image) = &model.cooked.material.albedo {
+            match renderer.model_albedo_layer(image) {
+                Ok(layer) => model.albedo_layer = layer,
+                Err(reason) => model.texture_error = Some(reason),
+            }
         }
-    } else if let Some(id) = renderer.static_model_id(&key) {
-        model.mesh_id = Some(id);
-        model.upload_failed = false;
-    } else if !model.upload_failed {
-        // Invalid rigs can still display their static geometry. A failed skin
-        // upload, however, must never silently switch an otherwise valid rig.
-        model.mesh_id = renderer.upload_static_model(key, name, model.source.relative.clone(), &model.cooked.mesh);
-        model.upload_failed = model.mesh_id.is_none();
     }
-    if let Some(id) = model.mesh_id {
-        model.texture_error = renderer.bind_model_albedo(id, model.cooked.material.albedo.as_ref()).err().map(str::to_owned);
-    }
-    if let Some(meta) = model.mesh_id.and_then(|id| renderer.mesh_metadata(id)) {
-        *state.inspected_glb_meta.borrow_mut() = Some((path.to_owned(), meta.clone()));
+    if inspected.is_none() && let Some(meta) = model.mesh_id.and_then(|id| renderer.mesh_metadata(id)) {
+        *inspected = Some((path.to_owned(), meta.clone()));
     }
     if state.show_material_preview && let Some(previous) = model.playing_since {
         model.playing_since = Some(Instant::now());
@@ -137,7 +136,9 @@ pub(crate) fn sync_preview(state: &EditorState, renderer: &mut SceneRenderer) {
 pub(crate) fn preview_material(state: &EditorState, mesh_id: u32) -> Option<MeshRenderer> {
     let cache = state.skin_ui.importer.borrow();
     let (_, _, Ok(model)) = cache.as_ref()? else { return None; };
-    Some(MeshRenderer::from_gltf_material(mesh_id, &model.cooked.material))
+    let mut material = MeshRenderer::from_gltf_material(mesh_id, &model.cooked.material);
+    material.albedo_tex = model.albedo_layer;
+    Some(material)
 }
 
 pub(crate) fn preview_command(state: &mut EditorState, name: &str) -> bool {
@@ -160,7 +161,8 @@ pub(crate) fn preview_scrub(state: &EditorState, fraction: f32) {
     }
 }
 pub(crate) fn invalidate_importer(state: &EditorState) {
-    if let Some((_, revision, _)) = state.skin_ui.importer.borrow_mut().as_mut() { *revision = state.asset_index_revision.wrapping_add(1); }
+    // An index refresh before the next draw must not make an invalid entry current again.
+    if let Some((_, revision, _)) = state.skin_ui.importer.borrow_mut().as_mut() { *revision = None; }
 }
 pub(crate) fn apply_preview_palette(state: &EditorState, scene: &mut ExtractedScene) {
     let cache = state.skin_ui.importer.borrow();
@@ -265,8 +267,8 @@ pub(crate) fn importer_contents(tree: &mut UiTree, state: &EditorState, content:
         if let Some(Err(error)) = &model.cooked.skin {
             let fault = diagnostic(tree, content, "GlbImportFault", &format!("{} · Static bind pose", error), width, true);
             reimport_button(tree, state, fault, "Btn_GlbReimportFault", width - 12.0, pk::ERR);
-        } else if model.upload_failed {
-            diagnostic(tree, content, "GlbImportFault", "MeshUploadFailed · Static bind pose", width, true);
+        } else if model.gpu_generation.is_some() && model.mesh_id.is_none() {
+            diagnostic(tree, content, "GlbImportFault", "MeshUploadFailed · Preview unavailable", width, true);
         }
         match tab {
             1 => {

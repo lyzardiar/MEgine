@@ -339,6 +339,9 @@ fn mesh_info_project_model_uses_its_mesh_in_lit_and_albedo_without_a_material_ta
 #[path = "skin3d_picker_entry_tests.rs"]
 mod picker_entry_tests;
 
+#[path = "model_refresh_tests.rs"]
+mod model_refresh_tests;
+
 #[test]
 fn skin3d_importer_reimport_is_disabled_in_play_and_failure_retains_the_previous_model() {
     use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
