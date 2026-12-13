@@ -16,6 +16,7 @@ use std::{
 };
 use winit::event::{ElementState, MouseButton};
 
+#[path = "menu_entry_replay_tests/asset_commands.rs"]
 mod asset_commands;
 
 struct Project {
