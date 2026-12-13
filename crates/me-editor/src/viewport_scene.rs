@@ -221,9 +221,11 @@ fn collect_views(app: &mut App, state: &EditorState, paint: &PaintOutput) -> (Vi
         (build_viewport_scene(app, state, true, s.rect.width / s.rect.height.max(1.0)), w, h)
     });
     let s1 = vp1.map(|s| {
-        let w = (s.rect.width.round() as u32).max(64);
-        let h = (s.rect.height.round() as u32).max(64);
-        (build_preview_scene(app, state, w as f32 / h as f32), w, h)
+        // The blit uses the rounded drawer size. The minimum texture extent must
+        // not change the projection when a short Inspector shows a shallow preview.
+        let [width, height] = [s.rect.width, s.rect.height].map(|side| side.round().max(2.0));
+        let preview = build_preview_scene(app, state, width / height);
+        (preview, (width as u32).max(64), (height as u32).max(64))
     });
     (s0, s1, s2)
 }
