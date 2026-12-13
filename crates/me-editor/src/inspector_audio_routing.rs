@@ -9,6 +9,10 @@ use me_scene::{SceneOp, SerializedAudioSource, TransactionBatch};
 use me_ui::{UiNodeId, UiTree, icons::lucide as ic};
 use winit::keyboard::KeyCode;
 
+#[cfg(test)]
+#[path = "preview_route.rs"]
+mod preview_route;
+
 fn bus(id: MixerGroupId) -> Option<AudioBus> {
     match id {
         MixerGroupId::MASTER => Some(AudioBus::Master), MixerGroupId::MUSIC => Some(AudioBus::Music),
@@ -139,7 +143,10 @@ fn bind(state: &mut EditorState, app: &mut App, entity: Entity, id: MixerGroupId
         app.world.entity_mut(entity).insert(source);
     } else {
         let op = SceneOp::SetAudioSource { entity_bits: entity.to_bits(), value: Some(SerializedAudioSource::from(&source)) };
-        let _ = state.commit_tx(app, TransactionBatch { label: "Change Audio Output Group".into(), ops: vec![op] });
+        if state.commit_tx(app, TransactionBatch { label: "Change Audio Output Group".into(), ops: vec![op] }).is_some()
+            && state.audio.preview_owner == Some(crate::state::audio::Owner::Source(entity)) {
+            crate::state::audio::production::sync_source_preview(app, entity, state.audio.preview_spatial);
+        }
     }
 }
 

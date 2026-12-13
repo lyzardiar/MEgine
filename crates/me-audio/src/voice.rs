@@ -125,6 +125,14 @@ impl AudioEngine {
         self.play(Owner::Preview, clip, params, binding)
     }
 
+    /// Apply source changes to the current mixer-routed preview without restarting playback.
+    pub fn update_group_preview(&mut self, id: VoiceId, params: VoiceParams, group: &MixerGroupRef) -> Result<(), AudioError> {
+        if self.preview_slot != Some(id) || self.voices.get(&id).is_none_or(|voice| voice.route.binding.is_none()) {
+            return Err(AudioError::InvalidSession);
+        }
+        self.update_bound_voice(id, params, Some(group))
+    }
+
     pub fn preview_slot(&self) -> Option<VoiceId> { self.preview_slot }
     pub fn entity_voice(&self, entity: Entity) -> Option<VoiceId> { self.entities.get(&entity).copied() }
 
@@ -297,7 +305,7 @@ impl AudioEngine {
         let mut params = params.sanitized();
         if voice.preview() { params.bus = AudioBus::Master; }
         let same_binding = voice.route.binding.as_ref() == binding;
-        let group = if voice.preview() || (same_binding && params.bus == voice.params.bus) { voice.route.group }
+        let group = if same_binding && params.bus == voice.params.bus { voice.route.group }
             else { self.resolve_source_group(params.bus, binding) };
         let voice = self.voices.get_mut(&id).unwrap();
         let total = voice.clip.frames();

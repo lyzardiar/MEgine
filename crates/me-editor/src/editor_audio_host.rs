@@ -153,6 +153,10 @@ fn spatial(app: &App, entity: Entity, source: &AudioSource, enabled: bool) -> (f
     source.effective_gain_pan(&listener, position)
 }
 
+fn preview_group(source: &AudioSource) -> MixerGroupRef {
+    source.output_group.clone().unwrap_or_else(|| MixerGroupRef { id: source.bus.into(), name_hint: String::new() })
+}
+
 fn start_voice(app: &mut App, root: &Path, owner: &Owner) -> Result<(), String> {
     let (clip, source, gain, pan) = match owner {
         Owner::Asset(path) => {
@@ -175,8 +179,7 @@ fn start_voice(app: &mut App, root: &Path, owner: &Owner) -> Result<(), String> 
     }
     let params = VoiceParams::from_source(&source, gain, pan);
     if matches!(owner, Owner::Source(_)) {
-        let group = source.output_group.unwrap_or_else(|| MixerGroupRef { id: source.bus.into(), name_hint: String::new() });
-        audio.play_group_preview(&clip, params, group)
+        audio.play_group_preview(&clip, params, preview_group(&source))
     } else {
         audio.play_preview(&clip, params)
     }.map_err(|error| error.to_string())?;
@@ -269,10 +272,12 @@ impl AudioHost for EditorAudioHost {
         if matches!(action, Transport::Play) { return start_voice(app, root, owner); }
         let mut preview = app.world.get_non_send::<Runtime>().and_then(|runtime| runtime.preview.as_ref())
             .filter(|(active, _)| active == owner).map(|(_, params)| *params);
+        let mut group = None;
         if let Transport::Spatial(enabled) = action && let (Owner::Source(entity), Some(params)) = (owner, &mut preview)
             && let Some(source) = app.world.get::<AudioSource>(*entity) {
             let (gain, pan) = spatial(app, *entity, source, enabled);
             *params = VoiceParams::from_source(source, gain, pan);
+            group = Some(preview_group(source));
         }
         let mut audio = app.world.get_non_send_mut::<AudioEngine>().ok_or("Audio Engine unavailable")?;
         let id = match owner { Owner::Runtime(entity) => audio.entity_voice(*entity), _ if preview.is_some() => audio.preview_slot(), _ => None };
@@ -286,7 +291,10 @@ impl AudioHost for EditorAudioHost {
             _ => {}
         }
         if matches!(action, Transport::Spatial(_) | Transport::Loop(_)) && let Some(params) = preview {
-            audio.update_voice(id, params).map_err(|error| error.to_string())?;
+            match group {
+                Some(group) => audio.update_group_preview(id, params, &group),
+                None => audio.update_voice(id, params),
+            }.map_err(|error| error.to_string())?;
             app.world.get_non_send_mut::<Runtime>().unwrap().preview = Some((owner.clone(), params));
         }
         Ok(())
