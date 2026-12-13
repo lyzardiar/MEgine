@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E354`、`E355`、`E356` 对应 `a01b92686b..f7b0482bd7`（含首尾）。Windows Debug 联合 40 项通过。补入冲突筛选和键盘光标后复测 3 项通过，含同一条粒子定位回放。证据在本地 `tmp/docs-artifacts/editor-wave2/batch114-*`。
+
 - `E351`、`E352`、`E353` 对应 `b5b355ad57..53975ec719`（含首尾）。Windows Debug 合并去重 68 项通过。修正测试相机缺少世界变换后重跑，另给固定字体离屏用例提供隔离项目后通过。已用旧写入器保存 12 实体 MSCENE90 兼容样本。证据在本地 `tmp/docs-artifacts/editor-wave2/batch113-*`。
 
 - `E348`、`E349`、`E350` 对应 `571e801b12..6d251e8165`（含首尾）。Windows Debug 首次 39 项通过、1 项因播放提示默认行距挤压失败。修正后同批 40 项通过，含 GPU 捕获失效重试。证据在本地 `tmp/docs-artifacts/editor-wave2/batch112-*`。
