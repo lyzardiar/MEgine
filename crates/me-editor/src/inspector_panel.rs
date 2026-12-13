@@ -450,7 +450,7 @@ fn play_notice(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, w: f32,
     let h = if show_hint { LINE_H * 2.0 } else { LINE_H };
     let banner = tree.spawn("InspectorPlayBanner", WidgetKind::Panel, UiStyle {
         direction: FlexDir::Column, width: Some(w), height: Some(h), pad: Some([10.0, 0.0, 10.0, 0.0]),
-        clip_children: true, flex_shrink: 0.0, fill_color: pk::TITLE_PLAY, ..Default::default()
+        gap: 0.0, corner_radius: 0.0, clip_children: true, flex_shrink: 0.0, fill_color: pk::TITLE_PLAY, ..Default::default()
     });
     let notice = if state.is_paused { format!("Paused (Step #{})", state.play_step_count) } else { "Playing".into() };
     let width = Some((w - 20.0).max(1.0));
