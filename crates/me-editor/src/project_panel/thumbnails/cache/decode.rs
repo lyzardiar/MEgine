@@ -94,6 +94,11 @@ fn thumbnail(image: &DynamicImage, crop: Option<[u32; 4]>, edge: u32) -> Option<
     }
     let Some([x, y, w, h]) = crop else {
         if image.width().max(image.height()) <= edge { return Some(image.to_rgba8()); }
+        if let Some(rgb) = image.as_rgb8()
+            && let Some(pixels) = me_asset::thumbnail::rgb8_downsample(rgb, edge)
+        {
+            return Some(pixels);
+        }
         return Some(image.thumbnail(edge, edge).into_rgba8());
     };
     if w == 0 || h == 0 || x.checked_add(w)? > image.width() || y.checked_add(h)? > image.height() {

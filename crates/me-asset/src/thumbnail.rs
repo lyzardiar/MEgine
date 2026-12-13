@@ -63,3 +63,133 @@ pub fn rgba8(
     }
     Some(out)
 }
+
+/// Fast path for a full opaque RGB8 Project tile. Return None outside the
+/// bounded downsample case so callers can keep their normal resize policy.
+/// Preserve the sample windows and rounding of image 0.25's thumbnail filter:
+/// existing disk cache entries must match the newly decoded pixels exactly.
+pub fn rgb8_downsample(source: &image::RgbImage, edge: u32) -> Option<RgbaImage> {
+    const MAX_EDGE: usize = 160;
+    let (width, height) = source.dimensions();
+    let major = width.max(height);
+    if edge == 0 || edge > MAX_EDGE as u32 || width.min(height) == 0 || major <= edge || major > 16_384 {
+        return None;
+    }
+
+    let scale = f64::from(edge) / f64::from(major);
+    let scaled = |size| ((f64::from(size) * scale).round() as u32).max(1);
+    let (w, h) = (scaled(width), scaled(height));
+    // The end is start + step, not (index + 1) * step. A floating-point
+    // boundary near an integer can otherwise change a whole source column.
+    let window = |index: usize, extent: u32, output: u32| {
+        let step = extent as f32 / output as f32;
+        let start = index as f32 * step;
+        let first = (start.ceil() as u32).min(extent - 1);
+        let end = ((start + step).ceil() as u32).min(extent);
+        (first as usize, end as usize)
+    };
+    let mut columns = [(0, 0); MAX_EDGE];
+    let columns = &mut columns[..w as usize];
+    for (x, span) in columns.iter_mut().enumerate() {
+        *span = window(x, width, w);
+    }
+
+    let input = source.as_raw().as_chunks::<3>().0;
+    let mut out = RgbaImage::new(w, h);
+    out.set_color_space(source.color_space()).ok()?;
+    for (y, row) in out.rows_mut().enumerate() {
+        let (top, bottom) = window(y, height, h);
+        for (pixel, &(left, right)) in row.zip(columns.iter()) {
+            let count = ((right - left) * (bottom - top)) as u32;
+            if count == 0 || count > u32::MAX / 256 {
+                return None;
+            }
+            // The count bound includes rounding headroom. Sum packed source
+            // rows directly, without per-sample image lookups or an RGB output.
+            let (mut r, mut g, mut b) = (count / 2, count / 2, count / 2);
+            for sy in top..bottom {
+                let base = sy * width as usize;
+                for &[red, green, blue] in &input[base + left..base + right] {
+                    r = r.wrapping_add(u32::from(red));
+                    g = g.wrapping_add(u32::from(green));
+                    b = b.wrapping_add(u32::from(blue));
+                }
+            }
+            *pixel = Rgba([(r / count) as u8, (g / count) as u8, (b / count) as u8, 255]);
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use image::{DynamicImage, Rgb, RgbImage};
+
+    #[test]
+    fn rgb8_downsample_matches_image_thumbnail_exactly() {
+        for (width, height, edge) in [
+            (1024, 1024, 160), (641, 321, 160), (161, 163, 160), (200, 100, 81),
+            (163, 577, 80), (29, 997, 40), (1, 8192, 160), (16_384, 1, 48), (257, 255, 1),
+        ] {
+            let source = DynamicImage::ImageRgb8(RgbImage::from_fn(width, height, |x, y| {
+                Rgb([(x * 151 + y * 91) as u8, (y ^ x) as u8, 255])
+            }));
+            let expected = source.thumbnail(edge, edge).into_rgba8();
+            let actual = rgb8_downsample(source.as_rgb8().unwrap(), edge).unwrap();
+            assert_eq!(actual.dimensions(), expected.dimensions());
+            assert!(actual.as_raw() == expected.as_raw(), "{width}x{height}, edge {edge}");
+        }
+        let tiny = RgbImage::new(8, 16);
+        assert!(rgb8_downsample(&tiny, 0).is_none());
+        assert!(rgb8_downsample(&tiny, 16).is_none());
+        assert!(rgb8_downsample(&RgbImage::new(1024, 1), 512).is_none());
+        assert!(rgb8_downsample(&RgbImage::new(0, 1024), 160).is_none());
+    }
+
+    #[test]
+    #[ignore = "explicit CPU comparison on the local Sun Temple JPEG textures"]
+    fn rgb8_downsample_sun_temple_comparison() {
+        use std::time::{Duration, Instant};
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../assets/orca-suntemple/Textures");
+        let mut files = std::fs::read_dir(root).unwrap().map(|entry| entry.unwrap().path())
+            .filter(|p| p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("jpg")))
+            .collect::<Vec<_>>();
+        files.sort();
+        let mut count = 0;
+        let mut pixels = 0_u64;
+        let (mut original, mut direct) = (Duration::ZERO, Duration::ZERO);
+        for path in files {
+            // Decode once outside the timing. Alternate order to share any
+            // benefit from hot input pages. Keep only one source in memory.
+            let image = image::open(&path).unwrap();
+            let Some(rgb) = image.as_rgb8() else { continue };
+            if rgb.width().max(rgb.height()) <= 160 { continue; }
+            let reference = || {
+                let start = Instant::now();
+                let out = image.thumbnail(160, 160).into_rgba8();
+                (out, start.elapsed())
+            };
+            let candidate = || {
+                let start = Instant::now();
+                let out = rgb8_downsample(rgb, 160).unwrap();
+                (out, start.elapsed())
+            };
+            let ((expected, before), (actual, after)) = if count % 2 == 0 {
+                (reference(), candidate())
+            } else {
+                let second = candidate();
+                (reference(), second)
+            };
+            assert_eq!(expected.dimensions(), actual.dimensions());
+            assert!(expected.as_raw() == actual.as_raw(), "{path:?}");
+            original += before;
+            direct += after;
+            count += 1;
+            pixels += u64::from(rgb.width()) * u64::from(rgb.height());
+        }
+        assert!(count > 0, "expected large RGB8 textures");
+        eprintln!("Sun Temple RGB8 identical={count} pixels={pixels} image={original:?} direct={direct:?}");
+    }
+}
