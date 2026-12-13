@@ -2,7 +2,7 @@
 
 use crate::canvas_scene_camera::CameraCanvasPlane;
 use crate::kit;
-use crate::rect_tool::{HANDLES, RectHandle, snap_delta};
+use crate::rect_tool::{HANDLES, RectHandle};
 use crate::rect_tool_projection::{corners, node_point, plane_point, rect_point};
 use crate::state::EditorState;
 use crate::theme_ext::pk;
@@ -96,7 +96,7 @@ impl GuideProjection<'_> {
     }
 }
 
-pub(crate) fn edit_driven_rect(rect: &mut RectTransform, area: CanvasRect, parent: CanvasRect, mut delta: Vec2, handle: RectHandle, shift: bool, snap: Option<Vec2>) {
+pub(crate) fn edit_driven_rect(rect: &mut RectTransform, area: CanvasRect, parent: CanvasRect, delta: Vec2, handle: RectHandle, shift: bool) {
     let size = area.size();
     let axes = match handle {
         RectHandle::Resize(x, y) => Vec2::new(f32::from(x), f32::from(y)),
@@ -107,7 +107,6 @@ pub(crate) fn edit_driven_rect(rect: &mut RectTransform, area: CanvasRect, paren
         }
         _ => return,
     };
-    if let Some(radius) = snap { delta = snap_delta(area, parent, delta, axes, radius); }
     let mut change = delta * axes;
     if shift && axes.x != 0.0 && axes.y != 0.0 && size.x > 0.0 && size.y > 0.0 {
         let ratio = change / size;

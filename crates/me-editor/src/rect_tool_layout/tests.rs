@@ -135,6 +135,114 @@ impl SceneToolTest {
     fn undo_len(&self) -> usize { self.app.world.resource::<TransactionLog>().undo_len() }
 }
 
+fn nested_scaled_rect() -> (SceneToolTest, Entity) {
+    let mut test = SceneToolTest::new(LayoutGroupKind::Horizontal(LinearLayout::default()), LayoutPadding::default());
+    test.state.cam_distance = 7.5;
+    test.app.world.get_mut::<UiLayoutGroup>(test.group).unwrap().enabled = false;
+    test.app.world.get_mut::<RectTransform>(test.group).unwrap().rotation_degrees = -15.0;
+    test.app.world.entity_mut(test.group).insert(LocalTransform { scale: [1.25, 0.75, 1.0], ..Default::default() });
+    let child = test.children[0];
+    test.app.world.entity_mut(child).insert((
+        RectTransform { anchor_min: [0.45; 2], anchor_max: [0.55; 2], size_delta: [64.0, 48.0],
+            pivot: [0.35, 0.6], anchored_position: [2.0, -3.0], rotation_degrees: 30.0 },
+        LocalTransform { scale: [-1.2, 1.5, 3.0], ..Default::default() },
+    ));
+    test.select(child);
+    (test, child)
+}
+
+#[test]
+fn scene_rect_scaled_resize_tracks_mouse_keeps_opposite_corner_and_undoes() {
+    let (mut test, child) = nested_scaled_rect();
+    let initial = test.rect(child);
+    let opposite = test.point(child, -1, -1);
+    let start = test.point(child, 1, 1);
+    let end = test.point_offset(child, 1, 1, Vec2::new(10.0, -6.0));
+    assert_eq!(test.press(start), Some(RectHandle::Resize(1, 1)));
+    test.button(end, ElementState::Released);
+    let resized = test.rect(child);
+    assert!(Vec2::from_array(resized.size_delta).distance(Vec2::new(74.0, 42.0)) < 0.01);
+    assert!(test.point(child, 1, 1).distance(end) < 0.1);
+    assert!(test.point(child, -1, -1).distance(opposite) < 0.1);
+    assert_eq!(test.undo_len(), 1);
+    assert_eq!(test.state.undo(&mut test.app).as_deref(), Some("Rect Tool"));
+    assert_eq!(test.rect(child), initial);
+    assert_eq!(test.state.redo(&mut test.app).as_deref(), Some("Rect Tool"));
+    assert_eq!(test.rect(child), resized);
+    assert_eq!(test.app.world.get::<LocalTransform>(child).unwrap().scale, [-1.2, 1.5, 3.0]);
+}
+
+#[test]
+fn scene_rect_scaled_split_anchor_pivot_preserves_four_corners_and_move_uses_parent_axes() {
+    let (mut test, child) = nested_scaled_rect();
+    let points = |test: &mut SceneToolTest| [(-1, -1), (-1, 1), (1, 1), (1, -1)].map(|(x, y)| test.point(child, x, y));
+    let before = points(&mut test);
+    let frame = test.frame();
+    let size = frame.node(child).unwrap().local_rect.size();
+    let fraction = Vec2::new(0.12, -0.18);
+    let start = node_point(&frame, child, [0.0; 2], None).unwrap();
+    let end = node_point(&frame, child, (size * fraction).to_array(), None).unwrap();
+    assert_eq!(test.press(start), Some(RectHandle::Pivot));
+    test.button(end, ElementState::Released);
+    let rect = test.rect(child);
+    assert!(Vec2::from_array(rect.pivot).distance(Vec2::new(0.35, 0.6) + fraction) < 0.001);
+    assert!(before.into_iter().zip(points(&mut test)).all(|(a, b)| a.distance(b) < 0.1));
+    assert!(node_point(&test.frame(), child, [0.0; 2], None).unwrap().distance(end) < 0.1);
+
+    let frame = test.frame();
+    let grab = node_point(&frame, child, [18.0, 12.0], None).unwrap();
+    let parent_start = Vec2::from_array(frame.window_to_parent(child, grab.to_array()).unwrap());
+    let movement = Vec2::new(8.0, -12.0);
+    let target = node_point(&frame, test.group, (parent_start + movement).to_array(), None).unwrap();
+    assert_eq!(test.press(grab), Some(RectHandle::Move));
+    test.button(target, ElementState::Released);
+    let moved = test.rect(child);
+    assert!((Vec2::from_array(moved.anchored_position) - Vec2::from_array(rect.anchored_position)).distance(movement) < 0.01);
+    assert_eq!(RectTransform { anchored_position: rect.anchored_position, ..moved }, rect);
+}
+
+#[test]
+fn scene_rect_scaled_rotated_edge_snaps_to_parent_guide() {
+    let (mut test, child) = nested_scaled_rect();
+    test.app.world.get_mut::<RectTransform>(child).unwrap().anchored_position[1] = 30.0;
+    let fixed = test.point(child, -1, 0);
+    let start = test.point(child, 1, 0);
+    let step = test.point_offset(child, 1, 0, Vec2::X * 10.0);
+    let frame = test.frame();
+    let parent_point = |p: Vec2| Vec2::from_array(frame.window_to_parent(child, p.to_array()).unwrap());
+    let origin = parent_point(start);
+    let along = parent_point(step) - origin;
+    // Stop three parent units short of its center guide along the rotated edge axis.
+    let near = origin + along * ((-3.0 - origin.x) / along.x);
+    let end = node_point(&frame, test.group, near.to_array(), None).unwrap();
+    assert_eq!(test.press(start), Some(RectHandle::Resize(1, 0)));
+    test.controls.modifiers = winit::keyboard::ModifiersState::CONTROL;
+    test.button(end, ElementState::Released);
+    let result = parent_point(test.point(child, 1, 0));
+    assert!(result.x.abs() < 0.01, "snapped parent point {result:?}");
+    assert!(test.point(child, -1, 0).distance(fixed) < 0.1);
+    assert_eq!(test.undo_len(), 1);
+}
+
+#[test]
+fn scene_rect_zero_scale_cancels_live_mouse_preview() {
+    let (mut test, child) = nested_scaled_rect();
+    let original = test.rect(child);
+    let start = test.point(child, 1, 0);
+    let end = test.point_offset(child, 1, 0, Vec2::new(12.0, 0.0));
+    assert_eq!(test.press(start), Some(RectHandle::Resize(1, 0)));
+    test.drag_to(end);
+    assert_ne!(test.rect(child), original);
+    test.app.world.get_mut::<LocalTransform>(child).unwrap().scale[0] = 0.0;
+    let tree = test.tree();
+    assert!(test.controls.refresh_rect_drag(&test.state, &mut test.app, &tree));
+    assert_eq!(test.rect(child), original);
+    assert!(test.controls.active_drag.is_none());
+    assert_eq!(test.undo_len(), 0);
+    assert!(!tree.iter().any(|(_, n)| n.name == "scene_view::rect_resize"));
+    assert_eq!(test.app.world.get::<LocalTransform>(child).unwrap().scale, [0.0, 1.5, 3.0]);
+}
+
 #[test]
 fn scene_layout_axis_permissions_match_display_and_real_mouse_events() {
     let mut test = SceneToolTest::new(LayoutGroupKind::Horizontal(LinearLayout::default()), LayoutPadding::default());
