@@ -7,7 +7,7 @@ use std::{fs, path::{Path, PathBuf}};
 use winit::event::{ElementState, MouseButton};
 
 fn fixture(slices: Vec<SpriteSlice>) -> (me_project::StagingDir, EditorState, me_app::App, PathBuf, AssetMeta) {
-    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2/tilechecks-sprite");
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
     fs::create_dir_all(&base).unwrap();
     let stage = me_project::StagingDir::new(&base.canonicalize().unwrap()).unwrap();
     let assets = stage.path().join("assets");
@@ -17,6 +17,7 @@ fn fixture(slices: Vec<SpriteSlice>) -> (me_project::StagingDir, EditorState, me
     let mut meta = AssetMeta::for_path("assets/Sheet.png", ImporterKind::Sprite);
     if !slices.is_empty() {
         meta.sprite.mode = SpriteMode::Multiple;
+        meta.sprite.next_slice_id = slices.iter().map(|s| s.id).max().unwrap() + 1;
         meta.sprite.slices = slices;
     }
     meta.write(&path).unwrap();
@@ -76,6 +77,7 @@ fn deleting_scene_used_slice_requires_confirmation_before_publishing_sidecar() {
     crate::sprite_importer::open_editor(&mut state, &path, 7);
     let before = fs::read(AssetMeta::sidecar_path(&path)).unwrap();
     assert!(handle_command("SpriteSliceDeleteBtn", &mut state, &mut app));
+    assert!(state.sprite_import.as_ref().unwrap().can_apply());
     assert!(!apply_checked(&mut state, &mut app, &path));
     let warning = state.sprite_import.as_ref().unwrap().error.as_deref().unwrap();
     assert!(warning.contains("Player portrait (#7)"), "unexpected warning: {warning}");
