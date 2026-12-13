@@ -1,5 +1,4 @@
 use super::{SpriteAssetIndex, SpriteAssetSource, SpriteKey};
-use crate::cooker::decode_sprite_rgba8;
 use crate::meta::ASSET_META_SCHEMA_VERSION;
 use crate::{AssetError, ImporterKind, SpriteFilterMode, SpriteImportSettings, SpriteRegion};
 use me_base::AssetGuid;
@@ -104,7 +103,7 @@ impl SpriteAssetIndex {
         let region = settings.region(albedo_size, slice_id).map_err(albedo_error)?;
         let Some(normal) = self.normal_source_for(albedo, settings)? else { return Ok(None); };
         Self::validate_normal_pair(normal, slice_id, albedo_size, region, || {
-            let decoded = decode_sprite_rgba8(&std::fs::read(&normal.path)?)?;
+            let decoded = crate::decode_source_image(&normal.path, &std::fs::read(&normal.path)?)?;
             Ok([decoded.width(), decoded.height()])
         }).map(Some)
     }

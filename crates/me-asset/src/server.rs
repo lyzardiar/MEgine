@@ -92,6 +92,7 @@ impl AssetServer {
         me_jobs::spawn_io(async move {
             let result = (|| -> Result<LoadedAsset, AssetError> {
                 let raw = vfs.read_bytes(&path_owned)?;
+                let input = crate::source_image::reader(Path::new(&path_owned), &raw)?;
                 let key = CookKey::compute(
                     &raw,
                     &[],
@@ -101,7 +102,7 @@ impl AssetServer {
                     let tex = crate::cooker::load_cooked_texture(&cache.path_for(key))?;
                     return Ok(LoadedAsset::Texture(Arc::new(tex)));
                 }
-                let img = image::load_from_memory(&raw)?.to_rgba8();
+                let img = input.decode()?.into_rgba8();
                 let (w, h) = img.dimensions();
                 let tex = cook_texture_bc7(&cache, key, w, h, img.as_raw(), srgb, true)?;
                 Ok(LoadedAsset::Texture(Arc::new(tex)))

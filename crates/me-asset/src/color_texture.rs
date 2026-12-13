@@ -80,18 +80,21 @@ impl ColorTextureSource {
 
     pub fn cook(&self, cache: &CookCache) -> Result<(PathBuf, CookedTexture), String> {
         let bytes = std::fs::read(&self.path).map_err(|e| e.to_string())?;
+        let unsupported = |e: image::ImageError| format!("Unsupported Texture: {}: {e}", self.relative);
+        let input = crate::source_image::reader(&self.path, &bytes).map_err(unsupported)?;
         let key = CookKey::compute(&bytes, &[], b"rgba8-srgb-base-level-v1");
         let payload = cache.path_for(key);
         let cooked = if payload.is_file() {
             crate::load_cooked_texture(&payload)
         } else {
-            let pixels = image::load_from_memory(&bytes).map_err(|e| format!("Unsupported Texture: {}: {e}", self.relative))?.into_rgba8();
+            let pixels = input.decode().map_err(unsupported)?.into_rgba8();
             cook_texture_rgba8(cache, key, pixels.width(), pixels.height(), pixels.as_raw(), true, false)
         }.map_err(|e| e.to_string())?;
         Ok((payload, cooked))
     }
 
     pub fn validate_decode(&self) -> Result<(), String> {
-        image::open(&self.path).map(|_| ()).map_err(|e| format!("Unsupported Texture: {}: {e}", self.relative))
+        let bytes = std::fs::read(&self.path).map_err(|e| format!("Unsupported Texture: {}: {e}", self.relative))?;
+        crate::decode_source_image(&self.path, &bytes).map(|_| ()).map_err(|e| format!("Unsupported Texture: {}: {e}", self.relative))
     }
 }

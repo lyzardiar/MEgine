@@ -23,7 +23,7 @@ pub struct SpriteAssetSource {
 
 impl SpriteAssetSource {
     pub fn dimensions(&self) -> Result<[u32; 2], AssetError> {
-        let (w, h) = image::ImageReader::open(&self.path)?.with_guessed_format()?.into_dimensions()?;
+        let (w, h) = crate::source_image::file_dimensions(&self.path)?;
         Ok([w, h])
     }
 }

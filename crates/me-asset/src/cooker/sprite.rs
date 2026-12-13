@@ -9,12 +9,18 @@ pub fn cook_sprite(cache: &CookCache, source: &[u8], settings: &SpriteImportSett
 
 /// Return the same identity used by the disk cache so residency can compare uploads.
 pub fn cook_sprite_with_key(cache: &CookCache, source: &[u8], settings: &SpriteImportSettings) -> Result<(CookKey, CookedTexture), AssetError> {
+    cook_sprite_with_key_at(Path::new(""), cache, source, settings)
+}
+
+/// Resolve the source format before consulting the path-independent cache.
+pub fn cook_sprite_with_key_at(path: &Path, cache: &CookCache, source: &[u8], settings: &SpriteImportSettings) -> Result<(CookKey, CookedTexture), AssetError> {
+    let input = crate::source_image::reader(path, source)?;
     let tag: &[u8] = if settings.srgb { b"sprite_rgba8_srgb" } else { b"sprite_rgba8_unorm" };
     let key = CookKey::compute(source, &[], tag);
     if cache.contains(key) {
         return Ok((key, load_cooked_texture(&cache.path_for(key))?));
     }
-    let cooked = decode_sprite_texture(source, settings.srgb)?;
+    let cooked = sprite_texture(input.decode()?.into_rgba8(), settings.srgb)?;
     let header = CookedTextureHeader { width: cooked.width, height: cooked.height, format: cooked.format, mips: cooked.mips.clone() };
     let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&header).map_err(|e| AssetError::CorruptCooked(e.to_string()))?;
     cache.write_mcook(key, &bytes, &cooked.data)?;
@@ -23,7 +29,15 @@ pub fn cook_sprite_with_key(cache: &CookCache, source: &[u8], settings: &SpriteI
 
 /// Original-size, lossless GPU upload without creating a disk cache entry.
 pub fn decode_sprite_texture(source: &[u8], srgb: bool) -> Result<CookedTexture, AssetError> {
-    let image = decode_sprite_rgba8(source)?;
+    decode_sprite_texture_at(Path::new(""), source, srgb)
+}
+
+/// Decode a named Sprite, including TGA sources without a format signature.
+pub fn decode_sprite_texture_at(path: &Path, source: &[u8], srgb: bool) -> Result<CookedTexture, AssetError> {
+    sprite_texture(crate::decode_source_image(path, source)?.into_rgba8(), srgb)
+}
+
+fn sprite_texture(image: image::RgbaImage, srgb: bool) -> Result<CookedTexture, AssetError> {
     let (width, height) = image.dimensions();
     let data = image.into_raw();
     let byte_len = u32::try_from(data.len()).map_err(|_| AssetError::InvalidSprite("RGBA8 payload exceeds the cooked mip size limit".into()))?;
@@ -32,32 +46,25 @@ pub fn decode_sprite_texture(source: &[u8], srgb: bool) -> Result<CookedTexture,
     Ok(CookedTexture { width, height, format, mips, data })
 }
 
-pub(crate) fn decode_sprite_rgba8(source: &[u8]) -> Result<image::RgbaImage, AssetError> {
-    Ok(image::load_from_memory(source)?.into_rgba8())
-}
-
 /// Import a Sprite from disk using its adjacent `.meta` for identity and import settings.
 pub fn import_sprite(cache: &CookCache, source_path: &Path, rel_path: &str) -> Result<(AssetMeta, CookedTexture), AssetError> {
     let source = std::fs::read(source_path)?;
     let meta = AssetMeta::load_or_create(source_path, rel_path, ImporterKind::Sprite)?;
-    cook_imported_sprite(cache, &source, meta, rel_path)
+    cook_imported_sprite(source_path, cache, &source, meta, rel_path).map(|(meta, texture, _)| (meta, texture))
 }
 
 /// Cook a Sprite using its authored sidecar without creating or updating source files.
 pub fn import_sprite_readonly(cache: &CookCache, source_path: &Path, rel_path: &str) -> Result<(AssetMeta, CookedTexture, CookKey), AssetError> {
     let source = std::fs::read(source_path)?;
     let meta = AssetMeta::read(source_path, rel_path, ImporterKind::Sprite)?;
-    let tag: &[u8] = if meta.sprite.srgb { b"sprite_rgba8_srgb" } else { b"sprite_rgba8_unorm" };
-    let key = CookKey::compute(&source, &[], tag);
-    let (meta, texture) = cook_imported_sprite(cache, &source, meta, rel_path)?;
-    Ok((meta, texture, key))
+    cook_imported_sprite(source_path, cache, &source, meta, rel_path)
 }
 
-fn cook_imported_sprite(cache: &CookCache, source: &[u8], meta: AssetMeta, rel_path: &str) -> Result<(AssetMeta, CookedTexture), AssetError> {
+fn cook_imported_sprite(path: &Path, cache: &CookCache, source: &[u8], meta: AssetMeta, rel_path: &str) -> Result<(AssetMeta, CookedTexture, CookKey), AssetError> {
     let settings = meta.sprite_settings().ok_or_else(|| AssetError::InvalidSprite(format!("{rel_path} does not use the Sprite importer")))?;
-    let texture = cook_sprite(cache, source, &settings)?;
+    let (key, texture) = cook_sprite_with_key_at(path, cache, source, &settings)?;
     settings.validate_slices([texture.width, texture.height])?;
-    Ok((meta, texture))
+    Ok((meta, texture, key))
 }
 
 pub(crate) fn write_atlas_page(path: &Path, [width, height]: [u32; 2], srgb: bool, data: &[u8], raw: bool) -> Result<(), AssetError> {
@@ -80,6 +87,35 @@ mod tests {
     use crate::{AssetDatabase, SpriteFilterMode};
     use image::ImageEncoder;
     use me_base::AssetGuid;
+
+    #[test]
+    fn tga_sprite_requires_a_matching_extension_even_on_cache_hits() {
+        let temp = std::env::temp_dir().join(format!("mengine-tga-{}", crate::file::unique_name()));
+        let cache = CookCache::new(temp.join("cache"), 1024 * 1024).unwrap();
+        let path = temp.join("hero.TGA");
+        let bytes = [0, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 32, 0x28, 3, 2, 1, 72];
+        let settings = SpriteImportSettings::default();
+        let linear = decode_sprite_texture_at(&path, &bytes, false).unwrap();
+        assert_eq!(linear.format, CookedTextureFormat::Rgba8Unorm);
+        assert_eq!(linear.data, [1, 2, 3, 72]);
+        assert!(decode_sprite_texture(&bytes, false).is_err());
+        let wrong = Path::new("hero.jpg");
+        assert!(cook_sprite_with_key_at(wrong, &cache, &bytes, &settings).is_err());
+        std::fs::write(&path, bytes).unwrap();
+        let (meta, cold) = import_sprite(&cache, &path, "hero.TGA").unwrap();
+        let expected = CookKey::compute(&bytes, &[], b"sprite_rgba8_srgb");
+        assert!(cache.contains(expected));
+        assert_eq!(cold.format, CookedTextureFormat::Rgba8Srgb);
+        assert_eq!(cold.data, linear.data);
+        let (again, warm, key) = import_sprite_readonly(&cache, &path, "hero.TGA").unwrap();
+        assert_eq!(meta.guid, again.guid);
+        assert_eq!(key, expected);
+        assert_eq!(warm.data, cold.data);
+        assert_eq!(crate::source_image::file_dimensions(&path).unwrap(), (1, 1));
+        assert!(cook_sprite_with_key_at(wrong, &cache, &bytes, &settings).is_err());
+        assert!(cook_sprite(&cache, &bytes, &settings).is_err());
+        std::fs::remove_dir_all(temp).unwrap();
+    }
 
     #[test]
     fn sprite_sidecar_preserves_guid_and_rgba_pixels_across_imports() {
