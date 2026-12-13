@@ -662,3 +662,182 @@ fn stop_delivers_open_dropdown_close_once_without_value_change() {
     editor.state.exit_play_mode(&mut editor.app);
     assert_eq!(receipts(&editor), expected);
 }
+
+#[test]
+fn game_capture_routes_first_buttons_and_repeated_letterbox_presses() {
+    let mut editor = Editor::new();
+    editor.state.game_aspect = crate::state::GameAspect::Fixed([640, 360]);
+    let mut tree = UiTree::new();
+    let pane = crate::viewport_tabs::build_game_pane(&mut tree, &mut editor.app, &editor.state, 480.0, 550.0);
+    tree.set_root(pane);
+    tree.compute_layout(480.0, 550.0);
+    let slot = find_named_rect(&tree, "game_view").unwrap();
+    editor.state.sync_game_slot(&mut editor.app, slot);
+    let inside = [slot.x + 3.0, slot.y + slot.height - 3.0];
+    let bar = [inside[0], slot.y - 3.0];
+    assert_eq!(crate::controls_ctx::hover_name(&tree, bar[0], bar[1]), "GameViewportStage");
+    editor.tree = tree;
+    let button = |editor: &mut Editor, point, button, edge: ElementState| {
+        editor.controls.cursor_px = point;
+        editor.state.track_uncaptured_game_mouse(&mut editor.app, &editor.tree, point, button, edge.is_pressed());
+        editor.controls.handle_mouse_button(button, edge, &editor.tree, &mut editor.state, &mut editor.app, None);
+        editor.state.flush_game_pointer(&mut editor.app);
+    };
+    editor.state.context_pos = [9.0, 12.0];
+    for (native, game) in [(MouseButton::Right, GameMouseButton::Right), (MouseButton::Middle, GameMouseButton::Middle)] {
+        button(&mut editor, inside, native, ElementState::Pressed);
+        assert!(!editor.state.game_capture_owned());
+        assert!(!editor.state.game_input.platform.is_mouse_down(game));
+        button(&mut editor, inside, native, ElementState::Released);
+        assert_eq!(editor.state.context_pos, [9.0, 12.0]);
+    }
+    button(&mut editor, inside, MouseButton::Left, ElementState::Pressed);
+    assert!(editor.state.game_captured());
+    assert!(editor.state.game_input.platform.is_mouse_down(GameMouseButton::Left));
+    button(&mut editor, inside, MouseButton::Left, ElementState::Released);
+    for native in [MouseButton::Right, MouseButton::Left, MouseButton::Middle] {
+        button(&mut editor, bar, native, ElementState::Pressed);
+        button(&mut editor, bar, native, ElementState::Released);
+        assert!(!editor.state.game_capture_owned());
+        assert_eq!(editor.state.context_pos, [9.0, 12.0]);
+        assert_eq!(editor.state.game_input.platform.mouse_buttons_down().count(), 0);
+    }
+    button(&mut editor, inside, MouseButton::Left, ElementState::Pressed);
+    assert!(editor.state.game_input.platform.is_mouse_just_pressed(GameMouseButton::Left));
+    assert_eq!(editor.state.game_input.platform.cursor_delta, me_base::Vec2::ZERO);
+    button(&mut editor, inside, MouseButton::Left, ElementState::Released);
+    // The native event queue can still see the previous tree after a tab shortcut.
+    editor.controls.modifiers = ModifiersState::CONTROL;
+    editor.key(NativeKey::Digit1, None);
+    editor.controls.modifiers = ModifiersState::empty();
+    assert!(!editor.state.dock.is_tab_active("game_view"));
+    button(&mut editor, inside, MouseButton::Left, ElementState::Pressed);
+    assert_eq!(editor.state.focus_panel, crate::state::FocusPanel::Scene);
+    assert!(!editor.state.game_capture_owned());
+}
+
+#[test]
+fn game_wheel_shift_horizontal_and_unhandled_native_units() {
+    let mut editor = Editor::new();
+    let slot = find_named_rect(&editor.tree, "game_view").unwrap();
+    let content = editor.app.world.get::<ParentEntity>(editor.list_item).unwrap().0;
+    editor.app.world.get_mut::<RectTransform>(content).unwrap().size_delta[0] = 320.0;
+    {
+        let mut scroll = editor.app.world.get_mut::<ScrollRect>(editor.scroll).unwrap();
+        scroll.horizontal = true;
+        scroll.vertical = false;
+    }
+    editor.state.sync_game_slot(&mut editor.app, slot);
+    let blank = [slot.x + 3.0, slot.y + slot.height - 3.0];
+    editor.click(blank);
+    editor.flush();
+    let distance = editor.state.cam_distance;
+    editor.controls.modifiers = ModifiersState::SHIFT;
+    editor.controls.cursor_px = editor.point(editor.list_item);
+    let before = editor.runtime().scroll_status(&editor.app.world, editor.scroll).unwrap().normalized_position;
+    editor.controls.handle_wheel(MouseScrollDelta::LineDelta(0.0, 1.0), Some(&editor.tree), &mut editor.state, &mut editor.app);
+    editor.flush();
+    let after = editor.runtime().scroll_status(&editor.app.world, editor.scroll).unwrap().normalized_position;
+    assert!(after[0] > before[0]);
+    assert_eq!(after[1], before[1]);
+    assert_eq!(editor.app.world.resource::<GameInputState>().0.scroll_delta, me_base::Vec2::ZERO);
+
+    editor.controls.cursor_px = blank;
+    for (delta, expected) in [
+        (MouseScrollDelta::LineDelta(-0.75, 1.25), [-0.75, 1.25]),
+        (MouseScrollDelta::PixelDelta(PhysicalPosition::new(17.5, -49.25)), [17.5, -49.25]),
+    ] {
+        editor.controls.handle_wheel(delta, Some(&editor.tree), &mut editor.state, &mut editor.app);
+        editor.flush();
+        assert_eq!(editor.app.world.resource::<GameInputState>().0.scroll_delta.to_array(), expected);
+    }
+    editor.flush();
+    assert_eq!(editor.app.world.resource::<GameInputState>().0.scroll_delta, me_base::Vec2::ZERO);
+    assert_eq!(editor.state.cam_distance, distance);
+}
+
+#[test]
+fn game_focus_loss_and_zero_slot_discard_held_controls_before_recapture() {
+    let mut editor = Editor::new();
+    let slot = find_named_rect(&editor.tree, "game_view").unwrap();
+    let blank = [slot.x + 3.0, slot.y + slot.height - 3.0];
+    for window_loss in [true, false] {
+        editor.mouse(blank, ElementState::Pressed);
+        editor.key_edge(NativeKey::KeyW, true, Some("w"));
+        editor.key_edge(NativeKey::KeyA, true, Some("a"));
+        let mut pad = GamepadState::default();
+        pad.update([GamepadButton::West].into_iter().collect(), me_base::Vec2::ZERO);
+        editor.state.flush_game_input_frame(&mut editor.app, 0.0, &[(GamepadId(3), pad)], None);
+        let snapshot = editor.app.world.resource::<GameInputState>();
+        assert!(snapshot.0.is_key_down(KeyCode::A) && snapshot.0.is_key_down(KeyCode::W));
+        assert!(snapshot.1[0].1.just_pressed.contains(GamepadButton::West));
+        let last_valid = editor.state.last_valid_game_slot;
+        if window_loss {
+            editor.controls.handle_window_focus_lost(&mut editor.state, &mut editor.app);
+            editor.mouse(blank, ElementState::Pressed);
+            assert!(!editor.state.game_capture_owned());
+            editor.state.game_window_focus(&mut editor.app, true);
+        } else {
+            editor.state.sync_game_slot(&mut editor.app, me_ui::UiRect::default());
+            let distance = editor.state.cam_distance;
+            editor.controls.handle_wheel(MouseScrollDelta::LineDelta(0.0, -2.0), None, &mut editor.state, &mut editor.app);
+            assert_eq!(editor.state.cam_distance, distance);
+            assert_eq!(editor.state.last_valid_game_slot, last_valid);
+            editor.state.sync_game_slot(&mut editor.app, slot);
+        }
+        assert!(!editor.state.game_capture_owned());
+        let snapshot = editor.app.world.resource::<GameInputState>();
+        assert_eq!(snapshot.0.keys_down().count(), 0);
+        assert_eq!(snapshot.0.mouse_buttons_down().count(), 0);
+        assert!(snapshot.1.is_empty());
+        editor.mouse(blank, ElementState::Released);
+        editor.click(blank);
+        editor.key_edge(NativeKey::KeyW, false, None);
+        editor.key_edge(NativeKey::KeyA, false, None);
+        editor.flush();
+        let snapshot = editor.app.world.resource::<GameInputState>();
+        assert_eq!(snapshot.0.keys_just_pressed().count(), 0);
+        assert_eq!(snapshot.0.keys_just_released().count(), 0);
+        assert!(snapshot.0.is_mouse_just_pressed(GameMouseButton::Left));
+    }
+}
+
+#[test]
+fn game_focus_loss_drops_script_frame_and_fixed_edges_on_same_frame_recapture() {
+    use me_script::{ScriptComponents, ScriptHost, ScriptSessionOptions, ScriptSlot};
+    let artifacts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2/game-focus");
+    std::fs::create_dir_all(&artifacts).unwrap();
+    let stage = me_project::StagingDir::new(&artifacts).unwrap();
+    std::fs::create_dir(stage.path().join("assets")).unwrap();
+    std::fs::write(stage.path().join("assets/probe.js"), r#"
+        export default {
+            onFixedUpdate(ctx) { ctx.log.info("probe/fixed/" + ctx.getInput().keysPressed.join(",")); },
+            onUpdate(ctx) { ctx.log.info("probe/frame/" + ctx.getInput().keysPressed.join(",")); }
+        };
+    "#).unwrap();
+    let mut editor = Editor::new();
+    editor.app.world.spawn(ScriptComponents::from_slots(vec![ScriptSlot {
+        slot_id: 1, enabled: true, script_path: "assets/probe.js".into(), ..Default::default()
+    }], 2));
+    me_script::begin_play_session(&mut editor.app.world, ScriptSessionOptions::editor(stage.path(), None)).unwrap();
+    let slot = find_named_rect(&editor.tree, "game_view").unwrap();
+    let blank = [slot.x + 3.0, slot.y + slot.height - 3.0];
+    for lose_capture in [false, true] {
+        editor.click(blank);
+        editor.key(NativeKey::KeyW, None);
+        editor.flush();
+        if lose_capture {
+            editor.controls.handle_window_focus_lost(&mut editor.state, &mut editor.app);
+            editor.state.game_window_focus(&mut editor.app, true);
+            editor.click(blank);
+            editor.flush();
+        }
+        me_script::script_fixed_update_system(&mut editor.app.world);
+        me_script::script_update_system(&mut editor.app.world);
+        let logs: Vec<_> = editor.app.world.non_send_mut::<ScriptHost>().drain_logs().into_iter()
+            .map(|log| log.message).filter(|message| message.starts_with("probe/")).collect();
+        let expected = if lose_capture { ["probe/fixed/", "probe/frame/"] } else { ["probe/fixed/W", "probe/frame/W"] };
+        assert_eq!(logs, expected);
+    }
+    me_script::end_play_session(&mut editor.app.world);
+}

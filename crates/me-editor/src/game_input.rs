@@ -211,6 +211,11 @@ impl EditorState {
                     if !window_lost { canvas.set_canvas_event_trigger_input_active(world, false); }
                 });
                 *app.world.resource_mut::<GameInputState>() = GameInputState::default();
+                // A recapture can precede the next frame. Drop any script edges
+                // retained for its independent fixed and frame update queues now.
+                if let Some(mut input) = app.world.get_resource_mut::<me_script::ScriptGameInput>() {
+                    *input = Default::default();
+                }
                 self.game_input.last_hit = None;
             } else if self.game_live() {
                 let escape_pending = self.game_input.key_presses.contains(&KeyCode::Escape);
@@ -552,7 +557,7 @@ impl EditorState {
     }
 
     pub(crate) fn queue_game_pointer(&mut self, slot: Option<UiRect>, inside: bool, cursor: [f32; 2], action: PointerAction) -> bool {
-        if !self.game_live() || !self.game_input.window_accepts_input() { return false; }
+        if !self.game_live() || !self.game_input.window_accepts_input() || !self.dock.is_tab_active("game_view") { return false; }
         if inside && action == PointerAction::Press(MouseButton::Left) {
             if !self.game_capture_owned() {
                 // Hover samples already in the queue precede the click that starts this drag.
@@ -598,7 +603,7 @@ impl EditorState {
         if game_stats_hit(tree, position) { return true; }
         let hit = game_view_hit(tree, position);
         let slot = if hit || app.world.contains_resource::<GameWheelTrace>() { find_named_rect(tree, "game_view").and_then(physical_game_slot) } else { None };
-        let available = self.game_live() && self.game_input.window_accepts_input();
+        let available = self.game_live() && self.game_input.window_accepts_input() && self.dock.is_tab_active("game_view");
         let canvas = slot.filter(|_| hit && available).map(|slot| self.route_game_wheel(app, slot, position, delta, shift));
         let handled = canvas.is_some() || hit && self.is_playing;
         if let Some(mut trace) = app.world.get_resource_mut::<GameWheelTrace>() {

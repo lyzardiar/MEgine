@@ -9,6 +9,8 @@ use winit::event::MouseScrollDelta;
 
 impl EditorInputController {
     pub fn handle_wheel(&mut self, delta: MouseScrollDelta, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
+        // A minimized window drops its last tree. There is no surface to scroll.
+        if tree.is_none() { return; }
         crate::project_panel::marquee::cancel(state);
         if crate::modal_windows::blocks_workspace(state) { return; }
         if state.project_split.dragging() { return; }
