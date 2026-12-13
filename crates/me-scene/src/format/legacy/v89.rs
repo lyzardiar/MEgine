@@ -19,6 +19,9 @@ archive_scene!(@controls [SerializedUiInputField] [UiImage] [UiText]
     prefab_audio_tracked: bool,
     mesh_textures: Option<crate::MeshTextureRefs>);
 
+crate::format::binary::preview::preview_reader!(preview_v89, ArchivedSceneV89, 89, UiImage, row =>
+    crate::format::binary::preview::read_option(&row.mesh_textures)?);
+
 pub(in crate::format) fn decode_bin_v89(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     decode_scene_layout!(payload, 89, ArchivedSceneV89, SceneV89, navmesh_surface_3d,
         nav_agent_3d, ui_event_trigger, surface_effector_2d, ui_raw_image, constant_force_2d,
@@ -59,6 +62,9 @@ fn physics_material_mscene89_keeps_inline_bits_mesh_and_audio_tracking() {
     };
     let mut bytes = b"MSCENE89".to_vec();
     bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
+    let preview = binary::read_binary_scene_preview(&bytes, 2, || false).unwrap();
+    assert_eq!(preview[0].mesh_textures.as_ref(), Some(&refs));
+    assert_eq!(preview[1].stable_id, 8);
     old.entities[0].collider_2d.as_mut().unwrap().material = None;
     old.entities[0].tilemap_collider_2d.as_mut().unwrap().material = None;
     assert_eq!(&bytes[8..], rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap().as_slice());

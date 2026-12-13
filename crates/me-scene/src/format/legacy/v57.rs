@@ -243,7 +243,7 @@ const _: () = assert!(
         >= std::mem::align_of::<ArchivedVirtualListSceneV58>()
 );
 
-pub(super) fn entity_array_reaches_root<E, S>(entities: &[E], root: &S) -> bool {
+pub(in crate::format) fn entity_array_reaches_root<E, S>(entities: &[E], root: &S) -> bool {
     if entities.is_empty() { return true; }
     // The writer serializes the entity array last, immediately before root alignment.
     // Bytecheck alone can accept a smaller array layout that leaves trailing fields unread.

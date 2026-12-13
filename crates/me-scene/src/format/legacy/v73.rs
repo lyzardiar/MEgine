@@ -220,6 +220,9 @@ archive_scene!(@controls [SerializedUiInputField] [UiImage] [UiText] SerializedS
     timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorController>,
     collider_material_3d: Option<me_physics::ColliderMaterial3D>, static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>, prefab_audio_tracked: bool);
 
+crate::format::binary::preview::preview_reader!(preview_v88, ArchivedSceneV88, 88, UiImage, row =>
+    None);
+
 pub(in crate::format) fn decode_bin_v88(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     decode_scene_layout!(payload, 88, ArchivedSceneV88, SceneV88, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
         surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d, buoyancy_effector_2d, navmesh_link_3d,
@@ -242,6 +245,9 @@ fn mesh_textures_upgrade_v88_without_guessing_sources() {
     };
     let mut bytes = b"MSCENE88".to_vec();
     bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
+    let preview = binary::read_binary_scene_preview(&bytes, 2, || false).unwrap();
+    assert_eq!(preview[0].mesh.as_ref(), Some(&mesh));
+    assert!(preview.iter().all(|node| node.mesh_textures.is_none()));
     let upgraded = binary::decode_scene_bin(&bytes).unwrap();
     assert_eq!(upgraded.schema_version, SCENE_SCHEMA_VERSION);
     assert!(upgraded.entities[0].prefab_audio_tracked);

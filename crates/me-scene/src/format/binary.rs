@@ -3,7 +3,7 @@
 use super::{ArchivedSceneAsset, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, SceneLoadDiagnostics, legacy, scene_for_save, upgrade_scene_with_diagnostics};
 use std::path::Path;
 
-mod preview;
+pub(in crate::format) mod preview;
 #[cfg(test)]
 mod mesh_textures_tests;
 pub use preview::{BinaryPreviewNode, read_binary_scene_preview};

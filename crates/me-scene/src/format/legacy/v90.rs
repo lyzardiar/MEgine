@@ -24,6 +24,9 @@ archive_scene!(@controls @material [physics_material::WithMaterial]
     collider_2d_material_path: String,
     tilemap_collider_2d_material_path: String);
 
+crate::format::binary::preview::preview_reader!(preview_v90, ArchivedSceneV90, 90, UiImage, row =>
+    crate::format::binary::preview::read_option(&row.mesh_textures)?);
+
 pub(in crate::format) fn decode_bin_v90(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
     decode_scene_layout!(
         payload,
@@ -91,6 +94,12 @@ fn canvas_renderer_mscene90_preserves_materials_and_omits_implicit_settings() {
     };
     let mut bytes = b"MSCENE90".to_vec();
     bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
+    let preview = binary::read_binary_scene_preview(&bytes, 2, || false).unwrap();
+    assert_eq!(preview[1].ui_image.as_ref(), Some(&UiImage::default()));
+    assert!(binary::read_binary_scene_preview(&bytes, 1, || false).is_err());
+    let mut wrong = bytes.clone();
+    wrong[..8].copy_from_slice(b"MSCENE89");
+    assert!(binary::read_binary_scene_preview(&wrong, 2, || false).is_err());
     let loaded = decode_scene_bin(&bytes).unwrap();
     assert_eq!(loaded.schema_version, SCENE_SCHEMA_VERSION);
     let row = &loaded.entities[0];
