@@ -72,6 +72,7 @@ struct NodeLayoutInput {
     entity: Entity,
     parent: Option<Entity>,
     rect: Option<RectTransform>,
+    scale: me_base::Vec2,
     group: Option<UiLayoutGroup>,
     element: Option<UiLayoutElement>,
     content_fit: Option<ContentSizeFitter>,
@@ -115,9 +116,13 @@ impl CanvasGeometryKey {
                 label.raycast_target = false;
                 label
             });
+            let rect = slider_rects.get(&entity).or_else(|| world.get::<RectTransform>(entity)).copied();
+            let scale = if rect.is_some() && world.get::<me_scene::UiCanvas>(entity).is_none() {
+                crate::canvas::rect_local_scale(world, entity)
+            } else { me_base::Vec2::ONE };
             NodeLayoutInput {
                 entity, parent: world.get::<ParentEntity>(entity).map(|parent| parent.0),
-                rect: slider_rects.get(&entity).or_else(|| world.get::<RectTransform>(entity)).copied(),
+                rect, scale,
                 group: world.get::<UiLayoutGroup>(entity).copied(), element: world.get::<UiLayoutElement>(entity).copied(),
                 content_fit: world.get::<ContentSizeFitter>(entity).copied(), aspect_fit: world.get::<AspectRatioFitter>(entity).copied(),
                 scroll: world.get::<ScrollRect>(entity).copied(), scrollbar: world.get::<UiScrollbar>(entity).copied(),

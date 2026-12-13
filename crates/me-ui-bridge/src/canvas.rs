@@ -23,6 +23,23 @@ use crate::canvas_script_layout::CanvasGeometryKey;
 #[path = "canvas_nodes.rs"]
 mod nodes;
 
+#[cfg(test)]
+#[path = "canvas_scale_tests.rs"]
+mod scale_tests;
+
+/// Canvas roots already carry their own projection, including WorldTransform in World Space.
+pub(crate) fn rect_local_scale(world: &World, entity: Entity) -> Vec2 {
+    world.get::<me_ecs::LocalTransform>(entity).map_or(Vec2::ONE, |local| local.scale_vec().truncate())
+}
+
+pub(crate) fn place_rect(parent: Mat3, rect: &RectTransform, placed: CanvasRect, scale: Vec2) -> (CanvasRect, Mat3) {
+    let size = placed.size();
+    let pivot = Vec2::from_array(rect.pivot) * size;
+    let origin = Vec2::from_array(placed.min) + pivot;
+    let local = CanvasRect { min: (-pivot).to_array(), max: (size - pivot).to_array() };
+    (local, parent * me_ui::rect_layout::rect_local_transform(origin, rect.rotation_degrees, scale))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CanvasView {
     pub id: u64,
@@ -126,9 +143,9 @@ pub enum CanvasOwner {
 pub struct CanvasNode {
     pub entity: Entity,
     pub canvas: Entity,
-    /// The solved rect in parent space, in root coordinates along the legacy path.
+    /// The solved rect in parent space, in root coordinates for unrotated Overlay hierarchies.
     pub logical_rect: CanvasRect,
-    /// Placement in the direct parent's Y-up space after ScrollRect translation and before rotation or snapping.
+    /// Placement in the direct parent's Y-up space after ScrollRect translation and before rotation, scale or snapping.
     pub effective_parent_rect: CanvasRect,
     pub parent_rect: CanvasRect,
     pub parent_local_rect: CanvasRect,
@@ -145,6 +162,8 @@ pub struct CanvasNode {
     /// Unsnapped transform, for authoring relative to the parent.
     pub plane_from_parent: Mat3,
     pub plane_from_local: Mat3,
+    // A singular ancestor can acquire a spurious nonzero determinant through roundoff.
+    pub(crate) scale_collapsed: bool,
     /// Inverse of the rendered transform, including any screen-space edge snapping.
     pub local_from_plane: Option<Mat3>,
     pub(crate) paint_to_plane: Mat3,
@@ -281,7 +300,7 @@ impl CanvasFrame {
         let projections: Vec<_> = self.roots.iter().map(|root| root.projection).collect();
         let nodes: HashMap<_, _> = self.nodes.iter().filter_map(|node| {
             world.get::<RectTransform>(node.entity)?;
-            let inverse = node.plane_from_local.try_inverse().filter(Mat3::is_finite);
+            let inverse = node.plane_from_local.try_inverse().filter(|matrix| !node.scale_collapsed && matrix.is_finite());
             Some((node.entity, (node.root_index, node.local_rect, node.effective_parent_rect, inverse)))
         }).collect();
         let nodes = std::sync::Arc::new(nodes);

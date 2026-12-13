@@ -40,7 +40,6 @@ impl ActiveDragPreview {
     pub fn new(frame: &CanvasFrame, world: &World, source: CanvasReceiver, data: &UiDragSource, origin: [f32; 2]) -> Option<Self> {
         if data.preview_mode == DragPreviewMode::None || normalize_preview_alpha(data.preview_alpha) == 0.0 { return None; }
         let source_node = frame.node(source.entity)?;
-        let root = frame.root(source.canvas)?;
         let press_plane = Vec2::from_array(frame.window_to_local(source.entity, origin)?.plane);
         let source_center = center(source_node.local_rect, source_node.plane_from_local);
         let mut graphics = Vec::new();
@@ -51,11 +50,7 @@ impl ActiveDragPreview {
             if let Some(node) = frame.node(template) {
                 template_delta = source_center - center(node.local_rect, node.plane_from_local);
                 collect_frame(frame, world, template, &mut graphics);
-            } else if let Some(transform) = world.get::<RectTransform>(template) {
-                let parent = world.get::<ParentEntity>(template).and_then(|parent| frame.node(parent.0));
-                let parent_rect = parent.map_or(root.local_rect, |node| node.local_rect);
-                let parent_plane = parent.map_or(Mat3::IDENTITY, |node| node.plane_from_local);
-                let (rect, plane) = place_template(transform, parent_rect, parent_plane);
+            } else if let Some((rect, plane)) = inactive_template(frame, world, template) {
                 template_delta = source_center - center(rect, plane);
                 let mut query = world.try_query::<(Entity, &ParentEntity, Option<&SiblingIndex>, Option<&SiblingOrdinal>)>();
                 let mut children: HashMap<Entity, Vec<_>> = HashMap::new();
@@ -81,13 +76,30 @@ impl ActiveDragPreview {
     }
 }
 
-fn place_template(transform: &RectTransform, parent: CanvasRect, parent_plane: Mat3) -> (CanvasRect, Mat3) {
+// Rebuild inactive ancestors up to the nearest solved node. Their own
+// pivot-relative scale and rotation affect both the graphic and its children.
+fn inactive_template(frame: &CanvasFrame, world: &World, template: Entity) -> Option<(CanvasRect, Mat3)> {
+    world.get::<RectTransform>(template)?;
+    let mut path = Vec::new();
+    let mut entity = template;
+    // canvas_of has already verified that the chain terminates at our Canvas.
+    let parent = loop {
+        if let Some(node) = frame.node(entity) { break node; }
+        if let Some(rect) = world.get::<RectTransform>(entity) { path.push((entity, rect)); }
+        entity = world.get::<ParentEntity>(entity)?.0;
+    };
+    if parent.scale_collapsed { return None; }
+    path.into_iter().rev().try_fold((parent.local_rect, parent.plane_from_local), |(rect, plane), (entity, transform)| {
+        place_template(world, entity, transform, rect, plane)
+    })
+}
+
+fn place_template(world: &World, entity: Entity, transform: &RectTransform, parent: CanvasRect, parent_plane: Mat3) -> Option<(CanvasRect, Mat3)> {
+    let scale = crate::canvas::rect_local_scale(world, entity);
+    if !crate::canvas::rect_is_finite(transform) || !scale.is_finite() || scale.x == 0.0 || scale.y == 0.0 { return None; }
     let placed = rect_spec(transform).solve(parent);
-    let size = placed.size();
-    let pivot = Vec2::from_array(transform.pivot) * size;
-    let origin = Vec2::from_array(placed.min) + pivot;
-    let plane = parent_plane * Mat3::from_scale_angle_translation(Vec2::ONE, transform.rotation_degrees.to_radians(), origin);
-    (CanvasRect { min: (-pivot).to_array(), max: (size - pivot).to_array() }, plane)
+    let (local, plane) = crate::canvas::place_rect(parent_plane, transform, placed, scale);
+    (local.size().is_finite() && plane.is_finite()).then_some((local, plane))
 }
 
 fn center(rect: CanvasRect, plane: Mat3) -> Vec2 { plane.transform_point2(Vec2::from_array(rect.min) + rect.size() * 0.5) }
@@ -127,7 +139,7 @@ fn collect_template(world: &World, children: &TemplateChildren, entity: Entity, 
         if out.len() >= MAX_DRAG_PREVIEW_GRAPHICS { break; }
         if world.get::<SceneActive>(child).is_some_and(|active| !active.0) || world.get::<me_scene::UiCanvas>(child).is_some() { continue; }
         let Some(transform) = world.get::<RectTransform>(child) else { continue; };
-        let (child_rect, child_plane) = place_template(transform, rect, plane);
+        let Some((child_rect, child_plane)) = place_template(world, child, transform, rect, plane) else { continue; };
         collect_template(world, children, child, child_rect, child_plane, alpha, out);
     }
 }
@@ -222,5 +234,34 @@ impl Graphic {
         }
         command.color[3] = (command.color[3] * self.group_alpha * alpha).clamp(0.0, 1.0);
         Some(command)
+    }
+}
+
+#[test]
+fn rect_scale_inactive_drag_template_matches_live_graphics() {
+    use me_ecs::LocalTransform;
+    use me_scene::{RuntimeCanvasEntityBinding, UiCanvas};
+    let mut world = World::new();
+    let canvas = world.spawn(UiCanvas::default()).id();
+    let source = world.spawn((ParentEntity(canvas), UiImage::default())).id();
+    let group = world.spawn((ParentEntity(canvas), SceneActive(false), RectTransform { rotation_degrees: 90.0, ..Default::default() },
+        LocalTransform { scale: [2.0, -3.0, 1.0], ..Default::default() })).id();
+    let template = world.spawn((ParentEntity(group), UiImage::default(), RectTransform { pivot: [0.25, 0.0], ..Default::default() },
+        LocalTransform { scale: [0.5, 2.0, 1.0], ..Default::default() })).id();
+    let child = world.spawn((ParentEntity(template), UiImage::default(), RectTransform { rotation_degrees: -90.0, ..Default::default() },
+        LocalTransform { scale: [3.0, 1.0, 1.0], ..Default::default() })).id();
+    let data = UiDragSource { preview_mode: DragPreviewMode::CustomEntity, preview_entity: RuntimeCanvasEntityBinding::bind(template), ..Default::default() };
+    let viewport = crate::CanvasViewport::from_target(640, 480, 1.0);
+    let frame = crate::layout_frame(&mut world, viewport.into());
+    let preview = ActiveDragPreview::new(&frame, &world, CanvasReceiver { entity: source, canvas }, &data, [320.0, 240.0]).unwrap();
+    assert_eq!(preview.graphics.len(), 2);
+    assert_eq!([preview.graphics[0].entity, preview.graphics[1].entity], [template, child]);
+    assert_eq!(preview.graphics[1].plane.transform_vector2(Vec2::X), Vec2::new(-18.0, 0.0));
+    world.entity_mut(group).insert(SceneActive(true));
+    let live = crate::layout_frame(&mut world, viewport.into());
+    for graphic in preview.graphics {
+        let node = live.node(graphic.entity).unwrap();
+        assert_eq!(graphic.rect, node.local_rect);
+        assert_eq!(graphic.plane, node.plane_from_local);
     }
 }

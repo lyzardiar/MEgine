@@ -1,7 +1,25 @@
 //! Canvas rectangle layout and viewport mapping without ECS.
 
 use crate::UiRect;
-use me_base::Vec2;
+use me_base::{Mat3, Vec2};
+
+/// Transform from pivot-relative, Y-up RectTransform coordinates to the parent's
+/// local plane. Layout sizes and anchor offsets are resolved before this step.
+pub fn rect_local_transform(origin: Vec2, rotation_degrees: f32, scale: Vec2) -> Mat3 {
+    let angle = rotation_degrees % 360.0;
+    // Keep quarter turns exact for nested transforms and half-pixel edges.
+    if angle % 90.0 == 0.0 {
+        let x = match angle.rem_euclid(360.0) as u32 {
+            0 => Vec2::X,
+            90 => Vec2::Y,
+            180 => Vec2::NEG_X,
+            _ => Vec2::NEG_Y,
+        };
+        Mat3::from_cols((x * scale.x).extend(0.0), (x.perp() * scale.y).extend(0.0), origin.extend(1.0))
+    } else {
+        Mat3::from_scale_angle_translation(scale, angle.to_radians(), origin)
+    }
+}
 
 /// A rectangle in Y-up Canvas space, represented by its lower-left and upper-right edges.
 #[derive(Clone, Copy, Debug, PartialEq)]
