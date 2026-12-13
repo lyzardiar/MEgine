@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E363`、`E364`、`E365` 对应 `8ba1a8b4fb..e32804cc74`（含首尾）。Windows Debug 34 项通过，含与上批重绑处理的交叉回归。证据在本地 `tmp/docs-artifacts/editor-wave2/batch117-*`。
+
 - `E360`、`E361`、`E362` 对应 `6c5cb2578d..c614357d41`（含首尾）。Windows Debug 31 项通过，覆盖真实指针、键盘路由及文件重开。证据在本地 `tmp/docs-artifacts/editor-wave2/batch116-*`。
 
 - `E357`、`E358`、`E359` 对应 `f89700d262..c12582482c`（含首尾）。Windows Debug 真实控件及场景和文件往返 34 项通过。证据在本地 `tmp/docs-artifacts/editor-wave2/batch115-*`。
