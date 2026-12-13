@@ -1,5 +1,6 @@
 use super::*;
 
+mod cut_animation;
 mod document;
 
 #[test]

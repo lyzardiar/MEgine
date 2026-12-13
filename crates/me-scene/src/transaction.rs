@@ -434,16 +434,18 @@ impl TransactionLog {
 
         let mut prefab_replay = Vec::with_capacity(batch.ops.len());
         let result = (|| {
-            for op in &batch.ops {
+            for op in &mut batch.ops {
+                if let SceneOp::PasteSubtree { subtree, .. } = op { subtree.prepare_cut_paste(world, spawned_entities.len()); }
                 prefab_replay.push(prefab_transaction::apply_tracked(world, op, &mut spawned_entities, &mut effects, &mut inverse_ops)?);
             }
-            let derived = follow_up(world);
+            let mut derived = follow_up(world);
             sprite_shape_transaction::preflight(&derived)?;
             for op in &derived { transient::validate(world, op)?; }
             prefab_transaction::preflight_topology(world, &derived)?;
             preflight_mixed_patches(world, &derived, false)?;
             camera_follow_transaction::preflight(world, &derived)?;
-            for op in &derived {
+            for op in &mut derived {
+                if let SceneOp::PasteSubtree { subtree, .. } = op { subtree.prepare_cut_paste(world, spawned_entities.len()); }
                 prefab_replay.push(prefab_transaction::apply_tracked(world, op, &mut spawned_entities, &mut effects, &mut inverse_ops)?);
             }
             batch.ops.extend(derived);
@@ -469,6 +471,7 @@ impl TransactionLog {
         composite_2d_transaction::prepare_ids(world, &mut inverse_ops);
         joint_bindings::assign_joint_target_ids(world, &spawned_entities);
         nav_3d::assign_link_ids(world, &inverse_ops);
+        SceneSubtree::connect_cut_slots(world, &mut batch.ops, &spawned_entities);
         let (forward_ops, prefab_replay) = batch.ops.into_iter().zip(prefab_replay).filter(|(op, replay)| {
             !matches!(replay, Some(prefab_transaction::PrefabReplay::Skip)) && !matches!(op, SceneOp::PatchTileCells { edits, .. } if edits.is_empty())
         }).unzip();

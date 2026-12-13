@@ -29,7 +29,10 @@ impl EditorState {
         let name = object_name(app, root);
         subtree.rename_root(format!("{name}_Paste"));
         // Never fall back to an earlier clipboard entry. A failed delete must also keep it intact.
-        if cut && !self.delete_entity_tree(root, app) { return; }
+        if cut {
+            if !self.delete_entity_tree(root, app) { return; }
+            subtree.remember_cut(app.world.resource::<me_scene::TransactionLog>());
+        }
         self.copied_entity = Some(subtree);
         let action = if cut { "Cut" } else { "Copied" };
         self.log("INFO", format!("{action} GameObject '{name}'"));
@@ -63,7 +66,12 @@ impl EditorState {
         } else { None };
         let Some(subtree) = self.copied_entity.clone() else { return };
         let offset = if as_child { 0.0 } else { 0.8 };
-        self.insert_hierarchy(app, subtree, parent, offset, "paste_entity");
+        if self.insert_hierarchy(app, subtree, parent, offset, "paste_entity")
+            && let Some(clipboard) = &mut self.copied_entity
+        {
+            // The committed transaction keeps its own copy for undo/redo.
+            clipboard.finish_cut();
+        }
     }
 
     pub fn duplicate_selected(&mut self, app: &mut App) {
@@ -89,15 +97,15 @@ impl EditorState {
         self.insert_hierarchy(app, subtree, parent, 1.2, label);
     }
 
-    fn insert_hierarchy(&mut self, app: &mut App, mut subtree: SceneSubtree, parent: Option<Entity>, offset: f32, label: &str) {
+    fn insert_hierarchy(&mut self, app: &mut App, mut subtree: SceneSubtree, parent: Option<Entity>, offset: f32, label: &str) -> bool {
         if let Some(parent) = parent {
             if prefab_ops::child_locked(app, parent) {
                 prefab_ops::topology_feedback(self, parent);
-                return;
+                return false;
             }
             if app.world.get::<LocalTransform>(parent).is_none() {
                 self.log("WARN", "Cannot paste under a missing or invalid parent.");
-                return;
+                return false;
             }
         }
         // Inheriting the source index plus a fresh ordinal of zero can place a copy
@@ -110,7 +118,9 @@ impl EditorState {
             if let Some(parent) = parent { self.collapsed_nodes.remove(&parent.to_bits()); }
             self.select_entity(Some(root), app);
             self.script_ui.reveal_hierarchy.set(Some(root));
+            return true;
         }
+        false
     }
 }
 

@@ -50,11 +50,15 @@ impl TransactionLog {
         joint_bindings::assign_joint_target_ids(world, &tx.spawned_entities);
         tx.spawned_record_ids = tx.spawned_entities.iter().map(|&entity| world.get::<SceneRecordId>(entity).copied()).collect();
         let mut effects = PatchEffects::default();
+        SceneSubtree::disconnect_cut_slots(world, &tx.forward_ops, &tx.spawned_entities);
         let remapped = reverse_ops(world, tx.inverse_ops.iter().cloned(), Some(&mut effects));
         let stable_ids = restored_stable_ids(world, &remapped);
         self.rebind_history(&remapped, &stable_ids);
         tx.rebind(&remapped, &stable_ids);
-        if let Some(clipboard) = clipboard { clipboard.rebind_scene_entities(&remapped); }
+        if let Some(clipboard) = clipboard {
+            clipboard.rebind_scene_entities(&remapped);
+            clipboard.set_cut_active(tx.id, false);
+        }
         let hierarchy_changed = sorting_group_transaction::changes_hierarchy(&tx.forward_ops);
         self.redo_stack.push(tx);
         effects.publish(world);
@@ -72,7 +76,7 @@ impl TransactionLog {
     pub fn redo_with_clipboard(
         &mut self,
         world: &mut World,
-        clipboard: Option<&mut SceneSubtree>,
+        mut clipboard: Option<&mut SceneSubtree>,
     ) -> Result<String, TxError> {
         let tx = self.redo_stack.last().ok_or(TxError::NothingToRedo)?;
         if let Some(edit) = &tx.prefab_source_edit {
@@ -124,7 +128,7 @@ impl TransactionLog {
             crate::format::lod_group::rebind_world(world, &remapped);
             crate::format::composite_2d::rebind_world(world, &remapped);
             self.rebind_history(&remapped, &stable_ids);
-            if let Some(clipboard) = clipboard { clipboard.rebind_scene_entities(&remapped); }
+            if let Some(clipboard) = clipboard.as_deref_mut() { clipboard.rebind_scene_entities(&remapped); }
         }
         camera_stack_transaction::prepare_ids(world, &mut batch.ops, &mut inverse_ops, &spawned);
         lod_group_transaction::prepare_ids(world, &mut batch.ops, &mut inverse_ops);
@@ -132,6 +136,8 @@ impl TransactionLog {
         joint_3d_transaction::assign_target_ids(world, &batch.ops);
         composite_2d_transaction::prepare_ids(world, &mut inverse_ops);
         nav_3d::assign_link_ids(world, &inverse_ops);
+        SceneSubtree::connect_cut_slots(world, &mut batch.ops, &spawned);
+        if let Some(clipboard) = clipboard { clipboard.set_cut_active(tx.id, true); }
         self.undo_stack.push(CommittedTransaction {
             id: tx.id,
             label: batch.label,

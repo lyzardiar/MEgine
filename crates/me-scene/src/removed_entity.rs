@@ -163,6 +163,10 @@ impl RemovedEntity {
         Ok(Self { entity, record, prefab, tilemap, joints, joints_3d, light_mode, ordinal, local, has_world_transform, canvas, navigation, referencing_canvases, camera_follows, sprite_ik, ik_target, camera_stacks, virtual_camera_rig, lod_group, composite_member, composite_members, animation, skin_controller, animation_slots, record_id: authored_id, scroll, virtual_list, slider, scrollbar, toggle, drag_source, drop_zone, event_trigger, referencing_triggers, dropdown, input, referencing_controls, scripts, script_references, children })
     }
 
+    pub(super) fn removed_animation_slots(&self) -> (Entity, &[(Entity, u32, u64)]) {
+        (self.entity, &self.animation_slots)
+    }
+
     pub(super) fn tile_state(&self) -> (Entity, TileNode, Option<&Tilemap>, &[Entity]) {
         let record = &self.record;
         let node = TileNode {

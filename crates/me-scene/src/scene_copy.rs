@@ -9,10 +9,14 @@ use me_physics::SerializedBodyBinding;
 use me_script::model::{ScriptEntityRef, ScriptFieldValue};
 use std::collections::{HashMap, HashSet};
 
+#[path = "cut_animation.rs"]
+mod cut_animation;
+
 /// A subtree plus the source-world identities of its external binding targets.
 #[derive(Clone, Debug)]
 pub struct SceneSubtree {
     source_world: Option<WorldId>,
+    cut: Option<cut_animation::CutAnimation>,
     detached_pose: Option<LocalTransform>,
     records: Vec<EntityRecord>,
     external_targets: HashMap<u64, Entity>,
@@ -144,7 +148,7 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
     {
         Some(crate::transaction::reparent_local_preserving_world(world, root, None).ok()?)
     } else { None };
-    Some(SceneSubtree { source_world: Some(world.id()), detached_pose, records, external_targets, external_binding_ids })
+    Some(SceneSubtree { source_world: Some(world.id()), cut: None, detached_pose, records, external_targets, external_binding_ids })
 }
 
 /// Walk preorder, preserving the input order of siblings.
@@ -190,6 +194,7 @@ impl SceneSubtree {
     /// Keep internal links and missing-reference IDs, but never recover external targets there.
     pub fn detach_source_scene(&mut self) {
         self.source_world = None;
+        self.finish_cut();
         self.external_targets.clear();
     }
 
@@ -249,6 +254,7 @@ impl SceneSubtree {
 
     /// Update source handles using the map from restoring the original scene snapshot.
     pub fn rebind_scene_entities(&mut self, entities: &HashMap<u64, Entity>) {
+        if let Some(cut) = &mut self.cut { cut.rebind(entities); }
         for entity in self.external_targets.values_mut() {
             rebind_entity(entities, entity);
         }
