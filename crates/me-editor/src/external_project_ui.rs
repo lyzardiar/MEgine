@@ -5,6 +5,10 @@ mod input;
 mod view;
 mod replay;
 
+#[cfg(test)]
+#[path = "external_project_ui/top_menu_pointer_probe.rs"]
+mod top_menu_pointer_probe;
+
 use crate::external_projects::{Declaration, Issue, JobResult, Probe, Registry, Report, Session};
 use crate::state::{EditorState, OpenMenu};
 use me_app::App;

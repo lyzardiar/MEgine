@@ -337,7 +337,7 @@ fn build_title_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId {
     let gap = kit::fixed(tree, "BrandGap", 6.0, 1.0);
     tree.add_child(bar, gap);
 
-    for (id, label, menu) in [
+    let menus = [
         ("Menu_File", "File", OpenMenu::File),
         ("Menu_Edit", "Edit", OpenMenu::Edit),
         ("Menu_Assets", "Assets", OpenMenu::Assets),
@@ -345,7 +345,11 @@ fn build_title_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId {
         ("Menu_Component", "Component", OpenMenu::Component),
         ("Menu_Window", "Window", OpenMenu::Window),
         ("Menu_Help", "Help", OpenMenu::Help),
-    ] {
+    ];
+    let menu_width = menus.iter().map(|(_, label, _)| kit::text_btn_width(label, false, false)).sum::<f32>();
+    // Leave one bar gap after the last menu before the transport group.
+    let left = 10.0 + 20.0 + 6.0 + menu_width + (menus.len() + 2) as f32;
+    for (id, label, menu) in menus {
         let b = kit::text_btn(tree, state, id, None, label, false, 26.0, false, state.open_menu == menu, pk::TEXT);
         tree.add_child(bar, b);
     }
@@ -353,91 +357,108 @@ fn build_title_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId {
     let drag = tree.spawn("TitleDragArea", WidgetKind::Panel, UiStyle { flex_grow: 1.0, height: Some(TITLE_H), ..Default::default() });
     tree.add_child(bar, drag);
 
-    let scene = state.active_scene_name.trim_end_matches(".ron").trim_end_matches(".mscene");
-    let dirty = if state.scene_dirty { "*" } else { "" };
-    let title_w = if w < 920.0 { 0.0 } else { (136.0 + (w - 920.0) * 0.52).clamp(136.0, 240.0) };
-    let transport_w = 90.0f32;
-    let group_w = title_w + if title_w > 0.0 { 10.0 } else { 0.0 } + transport_w;
-    let group_x = ((w - group_w) * 0.5).max(438.0).min((w - group_w - 206.0).max(438.0));
-    let group = tree.spawn(
-        "TitleCenterGroup",
-        WidgetKind::Panel,
-        UiStyle {
-            direction: FlexDir::Row,
-            width: Some(group_w),
-            height: Some(26.0),
-            gap: 10.0,
-            absolute_pos: Some([group_x, 7.0]),
-            align_items: Some(Align::Center),
-            ..Default::default()
-        },
-    );
-    if title_w > 0.0 {
-        let title = tree.spawn(
-        "TitleDragArea",
-        WidgetKind::Label { text: format!("{scene}{dirty} — MEngine"), font_size: 12.0 },
-        UiStyle {
-            width: Some(title_w),
-            height: Some(26.0),
-            corner_radius: 6.0,
-            border_width: 1.0,
-            fill_color: pk::TITLE_BOX,
-            border_color: if state.is_playing { pk::SEL_BORDER } else { pk::INPUT_BORDER },
-            text_color: pk::TEXT,
-            text_align: TextAlign::Center,
-            ellipsis: true,
-            ..Default::default()
-        },
-    );
-        tree.add_child(group, title);
+    let window_button_width = if w < 720.0 { 34.0 } else { 46.0 };
+    let chrome_width = 3.0 * window_button_width + 3.0;
+    let transport_w = 90.0;
+    let full_layout_width = kit::text_btn_width(state.layout.label(), true, true);
+    let compact_layout_width = 24.0;
+    let layout_spacing = 10.0;
+    let available = w - left - chrome_width;
+    let transport_visible = available >= transport_w;
+    let layout_space = if transport_visible { available - transport_w } else { available };
+    let layout_width = if layout_space >= full_layout_width + layout_spacing {
+        full_layout_width
+    } else if layout_space >= compact_layout_width + layout_spacing {
+        compact_layout_width
+    } else {
+        0.0
+    };
+    let right = w - chrome_width - if layout_width > 0.0 { layout_width + layout_spacing } else { 0.0 };
+    if transport_visible {
+        let requested_title = if w < 920.0 { 0.0 } else { (136.0 + (w - 920.0) * 0.52).clamp(136.0, 240.0) };
+        let title_w = requested_title.min((right - left - transport_w - 10.0).max(0.0));
+        let group_w = title_w + if title_w > 0.0 { 10.0 } else { 0.0 } + transport_w;
+        let group_x = ((w - group_w) * 0.5).max(left).min((right - group_w).max(left));
+        let scene = state.active_scene_name.trim_end_matches(".ron").trim_end_matches(".mscene");
+        let dirty = if state.scene_dirty { "*" } else { "" };
+        let group = tree.spawn(
+            "TitleCenterGroup",
+            WidgetKind::Panel,
+            UiStyle {
+                direction: FlexDir::Row,
+                width: Some(group_w),
+                height: Some(26.0),
+                gap: 10.0,
+                absolute_pos: Some([group_x, 7.0]),
+                align_items: Some(Align::Center),
+                ..Default::default()
+            },
+        );
+        if title_w > 0.0 {
+            let title = tree.spawn(
+            "TitleDragArea",
+            WidgetKind::Label { text: format!("{scene}{dirty} — MEngine"), font_size: 12.0 },
+            UiStyle {
+                width: Some(title_w),
+                height: Some(26.0),
+                corner_radius: 6.0,
+                border_width: 1.0,
+                fill_color: pk::TITLE_BOX,
+                border_color: if state.is_playing { pk::SEL_BORDER } else { pk::INPUT_BORDER },
+                text_color: pk::TEXT,
+                text_align: TextAlign::Center,
+                ellipsis: true,
+                ..Default::default()
+            },
+        );
+            tree.add_child(group, title);
+        }
+
+        let pill = tree.spawn(
+            "PlayTransportPill",
+            WidgetKind::Panel,
+            UiStyle {
+                direction: FlexDir::Row,
+                width: Some(transport_w),
+                height: Some(26.0),
+                gap: 2.0,
+                pad: Some([3.0, 0.0, 3.0, 0.0]),
+                corner_radius: 6.0,
+                border_width: 1.0,
+                fill_color: pk::TITLE_BOX,
+                border_color: if state.is_playing { pk::PINK } else { pk::INPUT_BORDER },
+                align_items: Some(Align::Center),
+                justify: Some(Align::Center),
+                ..Default::default()
+            },
+        );
+        let play = kit::icon_btn(tree, state, "PlayButton", if state.is_playing { ic::SQUARE } else { ic::PLAY }, 26.0, 13.0, state.is_playing, if state.is_playing { pk::PINK } else { pk::TEXT });
+        let transport_focus = state.canvas_controls.focus.as_deref() == Some("PlayButton");
+        tree.set_style(play, UiStyle { height: Some(22.0), border_width: if transport_focus { 1.0 } else { 0.0 }, border_color: pk::HI, ..tree.get(play).unwrap().style });
+        tree.add_child(pill, play);
+        let pause = kit::icon_btn(tree, state, "PauseButton", ic::PAUSE, 26.0, 13.0, state.is_paused || state.script_debug.paused.is_some(), if state.script_debug.paused.is_some() { pk::WARN } else if state.is_paused { pk::PINK } else { pk::TEXT });
+        tree.set_style(pause, UiStyle { height: Some(22.0), ..tree.get(pause).unwrap().style });
+        tree.add_child(pill, pause);
+        let step = kit::icon_btn(tree, state, "StepButton", ic::ARROW_RIGHT, 26.0, 13.0, false, if state.is_playing { pk::HI } else { pk::TEXT });
+        tree.set_style(step, UiStyle { height: Some(22.0), ..tree.get(step).unwrap().style });
+        tree.add_child(pill, step);
+        tree.add_child(group, pill);
+        tree.add_child(bar, group);
     }
 
-    let pill = tree.spawn(
-        "PlayTransportPill",
-        WidgetKind::Panel,
-        UiStyle {
-            direction: FlexDir::Row,
-            width: Some(transport_w),
-            height: Some(26.0),
-            gap: 2.0,
-            pad: Some([3.0, 0.0, 3.0, 0.0]),
-            corner_radius: 6.0,
-            border_width: 1.0,
-            fill_color: pk::TITLE_BOX,
-            border_color: if state.is_playing { pk::PINK } else { pk::INPUT_BORDER },
-            align_items: Some(Align::Center),
-            justify: Some(Align::Center),
-            ..Default::default()
-        },
-    );
-    let play = kit::icon_btn(tree, state, "PlayButton", if state.is_playing { ic::SQUARE } else { ic::PLAY }, 26.0, 13.0, state.is_playing, if state.is_playing { pk::PINK } else { pk::TEXT });
-    let transport_focus = state.canvas_controls.focus.as_deref() == Some("PlayButton");
-    tree.set_style(play, UiStyle { height: Some(22.0), border_width: if transport_focus { 1.0 } else { 0.0 }, border_color: pk::HI, ..tree.get(play).unwrap().style });
-    tree.add_child(pill, play);
-    let pause = kit::icon_btn(tree, state, "PauseButton", ic::PAUSE, 26.0, 13.0, state.is_paused || state.script_debug.paused.is_some(), if state.script_debug.paused.is_some() { pk::WARN } else if state.is_paused { pk::PINK } else { pk::TEXT });
-    tree.set_style(pause, UiStyle { height: Some(22.0), ..tree.get(pause).unwrap().style });
-    tree.add_child(pill, pause);
-    let step = kit::icon_btn(tree, state, "StepButton", ic::ARROW_RIGHT, 26.0, 13.0, false, if state.is_playing { pk::HI } else { pk::TEXT });
-    tree.set_style(step, UiStyle { height: Some(22.0), ..tree.get(step).unwrap().style });
-    tree.add_child(pill, step);
-    tree.add_child(group, pill);
-    tree.add_child(bar, group);
-
-    let layout_btn = kit::text_btn(
-        tree,
-        state,
-        "LayoutMenuBtn",
-        Some(ic::COLUMNS_2),
-        state.layout.label(),
-        true,
-        24.0,
-        true,
-        state.open_menu == OpenMenu::Layout,
-        pk::TEXT,
-    );
-    tree.add_child(bar, layout_btn);
-    let rgap = kit::fixed(tree, "TitleRightGap", 8.0, 1.0);
-    tree.add_child(bar, rgap);
+    if layout_width > 0.0 {
+        let active = state.open_menu == OpenMenu::Layout;
+        let layout_btn = if layout_width == compact_layout_width {
+            let button = kit::icon_btn(tree, state, "LayoutMenuBtn", ic::COLUMNS_2, compact_layout_width, 13.0, active, pk::TEXT);
+            tree.get_mut(button).unwrap().accessible_label = Some(format!("Layout: {}", state.layout.label()));
+            button
+        } else {
+            kit::text_btn(tree, state, "LayoutMenuBtn", Some(ic::COLUMNS_2), state.layout.label(), true, 24.0, true, active, pk::TEXT)
+        };
+        tree.add_child(bar, layout_btn);
+        let gap = kit::fixed(tree, "TitleRightGap", 8.0, 1.0);
+        tree.add_child(bar, gap);
+    }
 
     for (id, glyph) in [("WinMinBtn", ic::MINUS), ("WinMaxBtn", ic::SQUARE), ("WinCloseBtn", ic::X)] {
         let hov = state.hovered == id;
@@ -445,7 +466,7 @@ fn build_title_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId {
             id,
             WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
             UiStyle {
-                width: Some(46.0),
+                width: Some(window_button_width),
                 height: Some(TITLE_H),
                 corner_radius: 0.0,
                 fill_color: if hov { if id == "WinCloseBtn" { pk::CLOSE_HOVER } else { pk::HOVER } } else { pk::CLEAR },

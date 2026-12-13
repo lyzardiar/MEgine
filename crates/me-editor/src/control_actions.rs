@@ -181,6 +181,11 @@ pub fn handle_unity_command(
     run_command(name, state, app, renderer)
 }
 
+fn open_and_focus_panel(state: &mut EditorState, id: &str, title: &str, siblings: &[&str]) {
+    state.open_dock_panel(id, title, siblings);
+    crate::controls_ctx::sync_focus_panel_from_tab(state, id);
+}
+
 fn run_command(
     name: &str,
     state: &mut EditorState,
@@ -305,18 +310,18 @@ fn run_command(
             crate::controls_ctx::sync_focus_panel_from_tab(state, "game_view");
             state.open_dock_panel("game_view", "Game", &["scene_view"]);
         }
-        "Win_Hierarchy" | "ToggleSidebarBtn" => state.open_dock_panel("hierarchy", "Hierarchy", &["scene_view"]),
-        "Win_Project" => state.open_dock_panel("project", "Project", &["console", "profiler"]),
+        "Win_Hierarchy" | "ToggleSidebarBtn" => open_and_focus_panel(state, "hierarchy", "Hierarchy", &["scene_view"]),
+        "Win_Project" => open_and_focus_panel(state, "project", "Project", &["console", "profiler"]),
         "Win_Console" | "StatusProblemsBtn" => {
             state.open_dock_panel("console", "Console", &["project", "profiler"]);
             state.focus_panel = FocusPanel::Console;
             if name == "StatusProblemsBtn" { crate::console_panel::reveal_problem(state); }
         }
         "Win_FrameDebugger" => state.open_frame_debugger(),
-        "Win_Profiler" => state.open_dock_panel("profiler", "Profiler", &["console", "project"]),
-        "Win_Timeline" => state.open_dock_panel("timeline", "Timeline", &["console", "project"]),
-        "Win_Animator" => state.open_dock_panel("animator", "Animator", &["scene_view", "timeline"]),
-        "Win_Inspector" => state.open_dock_panel("inspector", "Inspector", &["lighting", "copilot"]),
+        "Win_Profiler" => open_and_focus_panel(state, "profiler", "Profiler", &["console", "project"]),
+        "Win_Timeline" => open_and_focus_panel(state, "timeline", "Timeline", &["console", "project"]),
+        "Win_Animator" => open_and_focus_panel(state, "animator", "Animator", &["scene_view", "timeline"]),
+        "Win_Inspector" => open_and_focus_panel(state, "inspector", "Inspector", &["lighting", "copilot"]),
         "Win_Lighting" => state.open_dock_panel("lighting", "Lighting", &["inspector", "copilot"]),
         "Win_Chat" => state.open_dock_panel("copilot", "AI Chat", &["inspector", "lighting"]),
         "Win_MaximizeActivePanel" => state.toggle_maximize_focused_panel(),
@@ -732,7 +737,7 @@ fn route_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
         };
         let target_path = state.context_dock_target.as_ref().map(|(p, _)| p.clone()).unwrap_or_else(|| "r".into());
         state.dock.add_tab_to_group(&target_path, DockTab::new(panel_id, title, panel_id != "scene_view"));
-        if panel_id == "console" { state.focus_panel = FocusPanel::Console; }
+        crate::controls_ctx::sync_focus_panel_from_tab(state, panel_id);
         return true;
     }
     match name {
