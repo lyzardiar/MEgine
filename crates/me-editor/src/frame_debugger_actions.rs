@@ -423,7 +423,7 @@ pub(crate) fn key(code: KeyCode, state: &mut EditorState, ctrl: bool, shift: boo
     if super::frame_debugger_graph_actions::key(code, state, ctrl, shift, alt) { return true; }
     let fd = &mut state.tools.frame_dbg;
     match code {
-        KeyCode::F5 => state.arm_frame_debugger(),
+        KeyCode::F5 if !ctrl && !shift && !alt => state.arm_frame_debugger(),
         KeyCode::ArrowLeft | KeyCode::ArrowRight if alt => {
             fd.pixel_history.clear_reveal();
             if let Some(id) = fd.current().map(|(e, _)| e.pass) {
@@ -461,3 +461,6 @@ pub(crate) fn key(code: KeyCode, state: &mut EditorState, ctrl: bool, shift: boo
 #[cfg(test)]
 #[path = "frame_debugger_actions_tests.rs"]
 mod tests;
+#[cfg(test)]
+#[path = "frame_debugger_capture_input_tests.rs"]
+mod capture_input_tests;

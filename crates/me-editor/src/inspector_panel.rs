@@ -24,6 +24,8 @@ mod script_checks;
 #[cfg(test)]
 #[path = "inspector_shared_controls_tests.rs"]
 mod inspector_shared_controls_tests;
+#[cfg(test)]
+mod play_notice_tests;
 #[path = "inspector_script_input.rs"]
 pub(crate) mod script_input;
 #[path = "inspector_script_console.rs"]
@@ -154,8 +156,13 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     );
 
     let lock_h = crate::script_debug_ui::inspector_lock(tree, outer, state, w);
-    let preview = mesh_comp.map(|_| PreviewDrawerLayout::new(state, w, h - lock_h - 80.0, false));
-    let scroll_h = (h - lock_h - preview.map_or(0.0, PreviewDrawerLayout::height)).max(1.0);
+    let mut room = h - lock_h;
+    if sel.is_some() && state.is_playing && state.script_debug.paused.is_none() {
+        let preview_header = mesh_comp.map_or(0.0, |_| PreviewDrawerLayout::new(state, w, 0.0, false).height());
+        room -= play_notice(tree, outer, state, w, room - preview_header);
+    }
+    let preview = mesh_comp.map(|_| PreviewDrawerLayout::new(state, w, room - 80.0, false));
+    let scroll_h = (room - preview.map_or(0.0, PreviewDrawerLayout::height)).max(1.0);
     let body = tree.spawn(
         "InspectorBody",
         WidgetKind::Panel,
@@ -182,12 +189,6 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         WidgetKind::Panel,
         UiStyle { direction: FlexDir::Column, gap: 0.0, corner_radius: 0.0, absolute_pos: Some([0.0, -state.prefab_ui.reveal_scroll.get().or(state.script_ui.reveal_scroll.get()).unwrap_or(state.insp_scroll).max(0.0)]), width: Some(w), ..Default::default() },
     );
-    if state.is_playing {
-        let notice = if state.is_paused { format!("Paused (Step #{}) · Edits revert on Stop", state.play_step_count) } else { "Playing · Scene & Script edits revert on Stop".into() };
-        let banner = kit::text(tree, "InspectorPlayNotice", &notice, 11.0, pk::PINK, FontKind::Sans, None);
-        tree.add_child(content, banner);
-    }
-
     prefab::build_banner(tree, app, state, content, e, w);
     crate::inspector_virtual_list::banner(tree, app, state, content, e, w);
 
@@ -440,6 +441,27 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         attach_dual_preview_drawer(tree, outer, state, meta.as_ref(), preview);
     }
     outer
+}
+
+fn play_notice(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, w: f32, room: f32) -> f32 {
+    const LINE_H: f32 = 17.0;
+    if room < LINE_H + 1.0 { return 0.0; }
+    let show_hint = room >= LINE_H * 2.0 + 1.0;
+    let h = if show_hint { LINE_H * 2.0 } else { LINE_H };
+    let banner = tree.spawn("InspectorPlayBanner", WidgetKind::Panel, UiStyle {
+        direction: FlexDir::Column, width: Some(w), height: Some(h), pad: Some([10.0, 0.0, 10.0, 0.0]),
+        clip_children: true, flex_shrink: 0.0, fill_color: pk::TITLE_PLAY, ..Default::default()
+    });
+    let notice = if state.is_paused { format!("Paused (Step #{})", state.play_step_count) } else { "Playing".into() };
+    let width = Some((w - 20.0).max(1.0));
+    let label = kit::text(tree, "InspectorPlayNotice", &notice, 11.0, pk::PINK, FontKind::Sans, width);
+    tree.add_child(banner, label);
+    if show_hint {
+        let hint = kit::text(tree, "InspectorPlayNotice::Hint", "Scene edits revert on Stop", 11.0, pk::TEXT, FontKind::Sans, width);
+        tree.add_child(banner, hint);
+    }
+    tree.add_child(parent, banner);
+    h
 }
 
 fn node_icon(app: &App, e: me_ecs::Entity) -> (char, [f32; 4]) {

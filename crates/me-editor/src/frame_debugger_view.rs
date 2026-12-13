@@ -305,6 +305,9 @@ mod tests {
 
     #[test]
     fn frame_debugger_constructor_recaptures_after_gpu_resource_invalidation() {
+        use crate::{controls::EditorInputController, keyboard::EditorKeyInput};
+        use winit::keyboard::{KeyCode, ModifiersState};
+
         let Ok(gpu) = GpuDevice::new_headless(me_gpu::GpuDeviceConfig { enable_validation: true, disable_timestamp_query: true, ..Default::default() }) else {
             eprintln!("Frame Debugger compositor test skipped: headless adapter unavailable");
             return;
@@ -312,6 +315,16 @@ mod tests {
         let output = me_gpu::OffscreenCaptureTarget::new(&gpu, 128, 64);
         let mut compositor = EditorCompositor::new(gpu, output.format);
         let mut state = EditorState::default();
+        let mut app = crate::build_editor_shell_app(true);
+        let mut input = EditorInputController::default();
+        let mut tap = |state: &mut EditorState, code, mods| {
+            input.modifiers = mods;
+            for pressed in [true, false] {
+                input.route_key(EditorKeyInput { code: Some(code), pressed, repeat: false, text: None }, state, &mut app, None);
+            }
+        };
+        tap(&mut state, KeyCode::Digit8, ModifiersState::CONTROL);
+        assert!(state.dock.is_tab_active("frame_debugger"));
         let mut scene = ExtractedScene::default();
         scene.camera.projection = me_render::CameraProjection::Orthographic;
         scene.camera.clear_flags = me_render::CameraClearFlags::SolidColor;
@@ -321,7 +334,8 @@ mod tests {
             compositor.render_frame_with_debugger(&[(2, &scene, 64, 64)], ViewportOverlayConfig::default(), state, &paint, &output.view, [128, 64])
         };
 
-        state.arm_frame_debugger();
+        tap(&mut state, KeyCode::F5, ModifiersState::empty());
+        assert!(state.tools.frame_dbg.status == Status::Armed);
         assert!(frame(&mut compositor, &mut state).is_none());
         let fd = &state.tools.frame_dbg;
         assert!(fd.frozen(2) && fd.preview.is_some() && !fd.preview_dirty);
@@ -336,7 +350,19 @@ mod tests {
         assert!(fd.status == Status::Disabled && fd.session.is_none() && fd.preview.is_none());
         assert_eq!(fd.notice.as_deref(), Some("Render resources changed"));
 
-        state.arm_frame_debugger();
+        tap(&mut state, KeyCode::F5, ModifiersState::empty());
+        assert!(state.tools.frame_dbg.status == Status::Armed);
+        let hidden = PaintOutput::default();
+        for expected in [Status::Armed, Status::Armed, Status::Unavailable] {
+            compositor.render_frame_with_debugger(
+                &[(2, &scene, 64, 64)], ViewportOverlayConfig::default(), &mut state, &hidden, &output.view, [128, 64],
+            );
+            assert!(state.tools.frame_dbg.status == expected);
+        }
+        assert!(state.tools.frame_dbg.session.is_none() && state.tools.frame_dbg.preview.is_none());
+
+        tap(&mut state, KeyCode::F5, ModifiersState::empty());
+        assert!(state.tools.frame_dbg.status == Status::Armed);
         assert!(frame(&mut compositor, &mut state).is_none());
         assert!(state.tools.frame_dbg.frozen(2));
     }

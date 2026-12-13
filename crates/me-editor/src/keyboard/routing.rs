@@ -577,12 +577,19 @@ impl EditorInputController {
             return;
         }
         if state.focus_panel == FocusPanel::TilePalette && !ctrl && !alt { return; }
-        let fd_key = !self.modifiers.super_key() || matches!(code, KeyCode::Escape | KeyCode::Delete);
-        if state.focus_panel == FocusPanel::FrameDebugger && (pressed && fd_key && frame_debugger::key(code, state, ctrl, shift, alt) || !ctrl && !alt) {
-            if pressed && code == KeyCode::F5 { state.sync_game_lifecycle(app); }
-            self.cancel_camera_fly();
-            self.space_held = false;
-            return;
+        let fd_key = (!self.modifiers.super_key() || matches!(code, KeyCode::Escape | KeyCode::Delete))
+            && (code != KeyCode::F5 || !repeat && state.dock.is_tab_active(frame_debugger::PANEL));
+        if state.focus_panel == FocusPanel::FrameDebugger {
+            let handled = pressed && fd_key && frame_debugger::key(code, state, ctrl, shift, alt);
+            if handled && code == KeyCode::F5 {
+                self.editor_shortcut_keys.insert(code);
+                state.sync_game_lifecycle(app);
+            }
+            if handled || !ctrl && !alt {
+                self.cancel_camera_fly();
+                self.space_held = false;
+                return;
+            }
         }
         if pressed && crate::animator_sub_state_machine::key(code, ctrl, alt, state, app) { return; }
         if pressed && !alt && (crate::timeline_2d_actions::key(code, ctrl, state, app) || crate::inspector_anim2d::key(code, ctrl, state, app)) { return; }

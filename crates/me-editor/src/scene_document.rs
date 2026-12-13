@@ -5,6 +5,8 @@ pub(crate) mod save_as;
 pub(crate) mod savepoint;
 #[cfg(test)]
 mod savepoint_tests;
+#[cfg(test)]
+mod play_shortcut_tests;
 
 #[cfg(test)]
 mod tests;
