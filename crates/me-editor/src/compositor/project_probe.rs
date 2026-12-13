@@ -32,10 +32,20 @@ pub(super) enum RenderStep { Viewports, OverlayAndLod, Overlay = 5, Thumbnails, 
 struct RenderSamples {
     times: [Duration; RENDER_STEPS.len()],
     views: [Option<([u32; 2], [u64; 2])>; 3],
+    inspector_reuse: Option<[u32; 2]>,
 }
 
 thread_local! {
     static RENDER_SAMPLES: Cell<Option<RenderSamples>> = const { Cell::new(None) };
+}
+
+pub(super) fn inspector_reused(size: [u32; 2]) {
+    RENDER_SAMPLES.with(|samples| {
+        if let Some(mut current) = samples.get() {
+            current.inspector_reuse = Some(size);
+            samples.set(Some(current));
+        }
+    });
 }
 
 pub(super) struct RenderScope(RenderStep, Instant);
@@ -97,6 +107,7 @@ struct Probe {
     state: EditorState,
     app: me_app::App,
     input: EditorInputController,
+    force_inspector_redraw: bool,
 }
 
 impl Probe {
@@ -143,6 +154,7 @@ impl Probe {
             state,
             app,
             input: EditorInputController::default(),
+            force_inspector_redraw: false,
         }
     }
 
@@ -160,6 +172,7 @@ impl Probe {
             state,
             app,
             input,
+            force_inspector_redraw,
         } = self;
         if let Some((tree, lines)) = wheel {
             input.handle_wheel(MouseScrollDelta::LineDelta(0.0, lines), Some(tree), state, app);
@@ -181,7 +194,7 @@ impl Probe {
         RENDER_SAMPLES.with(|samples| samples.set(Some(RenderSamples::default())));
         let (s0, s1, s2) = {
             let _probe = render_scope(RenderStep::Viewports);
-            compositor.prepare_viewports(app, state, &paint)
+            compositor.prepare_views(app, state, &paint)
         };
         let lod_probe = render_scope(RenderStep::OverlayAndLod);
         let ov = crate::overlay_cfg(app, state);
@@ -198,11 +211,16 @@ impl Probe {
         }
         compositor.prepare_font_specimen(state, &tree);
         drop(lod_probe);
-        let _ = compositor.render_frame_with_view_plans(&views, ov, state, &paint, &target.view, SIZE, &lod);
+        if *force_inspector_redraw {
+            compositor.render_frame_with_view_plans(&views, ov, state, &paint, &target.view, SIZE, &lod);
+        } else {
+            compositor.render_live_frame_with_view_plans(app, &views, ov, state, &paint, &target.view, SIZE, &lod);
+        }
         let submit = start.elapsed();
         let render = RENDER_SAMPLES.with(|samples| samples.take().unwrap());
         compositor.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let complete = start.elapsed();
+        state.tools.prof_frame_counter += 1;
         assert!(views.iter().any(|v| v.0 == 0), "Scene must be rendered");
         let text_quads = paint.text_quads.len() + paint.overlay_text_quads.len() + paint.popup_text_quads.len();
         assert!(text_quads > 100);
@@ -246,6 +264,21 @@ impl Probe {
                 frame.visible
             );
         }
+    }
+
+    // Read the composited preview, including the actual UI blit, outside timing.
+    fn inspector_pixels(&self, frame: &Frame) -> Vec<u8> {
+        let rect = crate::workspace::find_rect(&frame.tree, "MaterialPreviewViewport").unwrap();
+        let rgba = self.target.readback_rgba8(&self.compositor.gpu).unwrap();
+        let x0 = rect.x.ceil() as usize + 1;
+        let x1 = (rect.x + rect.width).floor() as usize - 1;
+        let y0 = rect.y.ceil() as usize + 1;
+        let y1 = (rect.y + rect.height).floor() as usize - 1;
+        assert!(x1 > x0 && x1 <= SIZE[0] as usize && y1 > y0 && y1 <= SIZE[1] as usize);
+        let pixels: Vec<u8> = rgba.chunks_exact(SIZE[0] as usize * 4)
+            .take(y1).skip(y0).flat_map(|row| row[x0 * 4..x1 * 4].iter().copied()).collect();
+        assert!(pixels.chunks_exact(4).any(|p| p != &pixels[..4]), "Inspector image must have detail");
+        pixels
     }
 
     fn evidence(&self, name: &str) {
@@ -378,6 +411,111 @@ fn project_material_reference_panel_and_delete_readback() {
 }
 
 #[test]
+#[ignore = "explicit GPU Inspector redraw, reuse and composited pixel readback"]
+fn project_inspector_preview_gpu_reuse() {
+    use crate::state::PreviewMode;
+    use crate::tool_state::frame_debugger_actions::{Status, Target};
+    use me_render::{MeshRenderer, primitives};
+
+    fn check(run: &mut Probe, reused: bool) -> Frame {
+        let frame = run.render_frame(None);
+        assert_eq!(frame.render.inspector_reuse.is_some(), reused);
+        assert_eq!(frame.render.views[1].is_some(), !reused);
+        frame
+    }
+    fn redraw_and_reuse(run: &mut Probe) -> Vec<u8> {
+        let drawn = check(run, false);
+        let pixels = run.inspector_pixels(&drawn);
+        let cached = check(run, true);
+        assert!(pixels == run.inspector_pixels(&cached), "reuse changed composited Inspector pixels");
+        pixels
+    }
+
+    let work = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2/inspector");
+    fs::create_dir_all(&work).unwrap();
+    let scratch = me_project::StagingDir::new(&work.canonicalize().unwrap()).unwrap();
+    fs::create_dir(scratch.path().join("assets")).unwrap();
+    let mut run = Probe::new(scratch.path());
+    let owner = run.state.inspected_entity().unwrap();
+    let first = redraw_and_reuse(&mut run);
+    run.evidence("inspector-reused.png");
+    run.force_inspector_redraw = true;
+    let control = check(&mut run, false);
+    assert!(first == run.inspector_pixels(&control), "capture and live pixels differ");
+    run.force_inspector_redraw = false;
+    redraw_and_reuse(&mut run);
+
+    run.app.world.get_mut::<MeshRenderer>(owner).unwrap().mesh_id = 0;
+    let cube = redraw_and_reuse(&mut run);
+    assert!(cube != first);
+    run.state.preview_yaw += 0.48;
+    let rotated = redraw_and_reuse(&mut run);
+    assert!(rotated != cube);
+    run.state.preview_zoom *= 1.3;
+    assert!(redraw_and_reuse(&mut run) != rotated);
+    run.state.preview_mode = PreviewMode::Material;
+    let material = redraw_and_reuse(&mut run);
+    run.app.world.get_mut::<MeshRenderer>(owner).unwrap().base_color = [1.0; 4];
+    assert!(redraw_and_reuse(&mut run) != material);
+
+    // Same texture index, same draw parameters, different uploaded pixels.
+    run.compositor.scene_renderer.clear_custom_assets();
+    let layer = run.compositor.scene_renderer.upload_albedo_rgba(1, 1, &[255, 0, 0, 255]);
+    assert_ne!(layer, 0);
+    run.app.world.get_mut::<MeshRenderer>(owner).unwrap().albedo_tex = layer;
+    let red = redraw_and_reuse(&mut run);
+    run.compositor.scene_renderer.clear_custom_assets();
+    assert_eq!(run.compositor.scene_renderer.upload_albedo_rgba(1, 1, &[0, 255, 0, 255]), layer);
+    assert!(redraw_and_reuse(&mut run) != red);
+
+    // Replace geometry at the same numeric slot after reset.
+    run.state.preview_mode = PreviewMode::Mesh;
+    run.app.world.get_mut::<MeshRenderer>(owner).unwrap().albedo_tex = 0;
+    let mesh = run.compositor.scene_renderer.upload_mesh(&primitives::create_cube_mesh(0.5)).unwrap();
+    run.app.world.get_mut::<MeshRenderer>(owner).unwrap().mesh_id = mesh;
+    run.state.mesh_registry_snapshot = run.compositor.scene_renderer.all_meshes().to_vec();
+    let before = redraw_and_reuse(&mut run);
+    run.compositor.scene_renderer.clear_custom_assets();
+    let sphere = primitives::create_sphere_mesh(0.5, 16, 24);
+    assert_eq!(run.compositor.scene_renderer.upload_mesh(&sphere), Some(mesh));
+    run.state.mesh_registry_snapshot = run.compositor.scene_renderer.all_meshes().to_vec();
+    assert!(redraw_and_reuse(&mut run) != before);
+    run.compositor.scene_renderer.reset_default_environment();
+    redraw_and_reuse(&mut run);
+    run.compositor.ensure_viewport(1, 73, 73);
+    redraw_and_reuse(&mut run);
+    run.state.show_material_preview = false;
+    let hidden = run.render_frame(None);
+    assert!(hidden.render.views[1].is_none() && hidden.render.inspector_reuse.is_none());
+    run.state.show_material_preview = true;
+    redraw_and_reuse(&mut run);
+    run.app.world.get_mut::<MeshRenderer>(owner).unwrap().enabled = false;
+    let disabled = run.render_frame(None);
+    assert!(disabled.render.inspector_reuse.is_none());
+    run.app.world.get_mut::<MeshRenderer>(owner).unwrap().enabled = true;
+    redraw_and_reuse(&mut run);
+
+    run.state.reset_default_scene(&mut run.app);
+    run.state.select_by_name(&mut run.app, "HeroSphere");
+    redraw_and_reuse(&mut run);
+    run.state.open_dock_panel("profiler", "Profiler", &["project"]);
+    assert!(run.state.dock.is_tab_active("profiler"));
+    check(&mut run, false);
+    check(&mut run, false);
+    run.state.open_dock_panel("project", "Project", &["profiler"]);
+    redraw_and_reuse(&mut run);
+    run.state.tools.frame_dbg.target = Target::Scene;
+    run.state.arm_frame_debugger();
+    check(&mut run, false);
+    assert!(run.state.tools.frame_dbg.status == Status::Frozen);
+    assert!(run.state.tools.frame_dbg.session.is_some());
+    check(&mut run, false);
+    run.state.close_frame_debugger(None);
+    redraw_and_reuse(&mut run);
+    eprintln!("Inspector GPU reuse: live/capture pixels identical, viewport, scene, material, mesh, HDR, Profiler and Frame Debugger invalidations passed");
+}
+
+#[test]
 #[ignore = "explicit full editor GPU, text, file and scroll measurement"]
 fn project_full_editor_scroll() {
     let work = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2/full-scroll");
@@ -406,6 +544,7 @@ fn project_full_editor_scroll() {
         pixels.save(root.join(format!("Token_{i:04}.png"))).unwrap();
     }
     let mut run = Probe::new(scratch.path());
+    run.force_inspector_redraw = std::env::var_os("ME_PROJECT_PROBE_REDRAW_INSPECTOR").is_some();
     assert_eq!(run.state.disk_entries.len(), COUNT);
     let cold = Instant::now();
     assert_eq!(run.frame(None).ready, 0, "unexpected synchronous capture");
@@ -429,7 +568,9 @@ fn project_full_editor_scroll() {
     let mut steps: [Vec<Duration>; 6] = Default::default();
     let mut render_steps: [Vec<Duration>; RENDER_STEPS.len()] = Default::default();
     let mut view_sizes = [None; 3];
-    let mut view_frames = [0; 3];
+    let mut view_frames = [0usize; 3];
+    let mut inspector_hits = 0usize;
+    let initial_inspector = run.inspector_pixels(&frame);
     let mut view_allocations = [[0; 2]; 3];
     let mut max_builds = 0;
     let mut max_paints = 0;
@@ -453,6 +594,11 @@ fn project_full_editor_scroll() {
         for (series, elapsed) in render_steps.iter_mut().zip(frame.render.times) {
             series.push(elapsed);
         }
+        if let Some(size) = frame.render.inspector_reuse {
+            assert!(frame.render.views[1].is_none());
+            view_sizes[1] = Some(size);
+            inspector_hits += 1;
+        }
         for (id, view) in frame.render.views.into_iter().enumerate() {
             if let Some((size, allocations)) = view {
                 view_sizes[id] = Some(size);
@@ -463,6 +609,12 @@ fn project_full_editor_scroll() {
         full += usize::from(frame.ready == frame.visible);
     }
     assert!(cpu.len() > 100);
+    assert_eq!(view_frames[0], cpu.len(), "Scene submissions must remain live");
+    assert_eq!(view_frames[1] + inspector_hits, cpu.len());
+    assert_eq!(inspector_hits, if run.force_inspector_redraw { 0 } else { cpu.len() });
+    assert!(initial_inspector == run.inspector_pixels(&frame), "Inspector pixels changed while scrolling");
+    eprintln!("Inspector scroll frames={} redraw={} reused={inspector_hits} force_redraw={} identical_pixels=true",
+        cpu.len(), view_frames[1], run.force_inspector_redraw);
     let last = run.settle();
     run.evidence("last-page.png");
     let moved = run.frame(Some((&last.tree, 6.0)));

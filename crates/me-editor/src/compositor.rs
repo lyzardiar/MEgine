@@ -20,6 +20,7 @@ use crate::tool_state::frame_debugger_actions::{Capture, PREVIEW_VIEW_ID};
 #[path = "frame_debugger_view.rs"]
 mod frame_debugger_view;
 mod project_maps;
+mod inspector_preview;
 #[path = "frame_debugger_capture.rs"]
 mod frame_debugger_capture;
 #[cfg(test)]
@@ -81,6 +82,7 @@ pub struct EditorCompositor {
     font_specimen: Option<crate::font_importer::painter::SpecimenPainter>,
     pub text_engine: TextEngine,
     viewports: Vec<ViewportRenderTarget>,
+    inspector_preview: Option<inspector_preview::Key>,
     pub(crate) lod_draws: Option<Vec<LodFrameDrawEvidence>>,
     pub(crate) lod_hud_paint: Option<Vec<LodHudPaint>>,
     pub(crate) canvas: CanvasPreview,
@@ -90,6 +92,7 @@ pub struct EditorCompositor {
     frame_debug_capture: Capture,
     frame_debug_blitters: Option<DebugBlitters>,
     animation_preview: Option<me_app::App>,
+    animation_preview_active: bool,
     virtual_camera_preview: Option<ExtractedScene>,
     particle_gpu_preview: crate::particle_gpu_preview::Preview,
 }
@@ -138,6 +141,7 @@ impl EditorCompositor {
             glyph_atlas, canvas_atlas, font_specimen: None,
             text_engine,
             viewports: Vec::new(),
+            inspector_preview: None,
             lod_draws: None,
             lod_hud_paint: None,
             canvas: CanvasPreview::default(),
@@ -146,7 +150,7 @@ impl EditorCompositor {
             skin_telemetry: Default::default(),
             frame_debug_capture: frame_debugger_capture::capture,
             frame_debug_blitters: None,
-            animation_preview: None, virtual_camera_preview: None, particle_gpu_preview: Default::default(),
+            animation_preview: None, animation_preview_active: false, virtual_camera_preview: None, particle_gpu_preview: Default::default(),
         }
     }
 
@@ -219,6 +223,7 @@ impl EditorCompositor {
         self.scene_lighting_preview = crate::lighting_2d_panel::preview(state);
         let masks = crate::canvas_preview::SpriteMaskAuthoringSamples::references(app, state);
         let preview = crate::timeline_2d_actions::render_app(state, app, &mut self.animation_preview);
+        self.animation_preview_active = preview;
         let presented = if preview { self.animation_preview.as_mut().unwrap() } else { &mut *app };
         if preview { self.preview_maps.sync(&mut presented.world, state, &mut self.scene_renderer, false); }
         let resources = CanvasResources { gpu: &self.gpu, renderer: &mut self.scene_renderer, atlas: &mut self.canvas_atlas, text: &mut self.text_engine };
@@ -346,6 +351,8 @@ impl EditorCompositor {
     }
 
     pub fn ensure_viewport(&mut self, view_id: u32, width: u32, height: u32) -> &ViewportRenderTarget {
+        // The caller can render into the returned attachment.
+        if view_id == 1 { self.inspector_preview = None; }
         self.ensure_viewport_size(view_id, width.max(64), height.max(64))
     }
 
@@ -358,6 +365,7 @@ impl EditorCompositor {
             if self.viewports[idx].width == w && self.viewports[idx].height == h {
                 return &self.viewports[idx];
             }
+            if view_id == 1 { self.inspector_preview = None; }
             self.viewports[idx] = self.create_target(view_id, w, h);
             return &self.viewports[idx];
         }
@@ -448,7 +456,7 @@ impl EditorCompositor {
         swapchain_view: &wgpu::TextureView,
         swapchain_size: [u32; 2],
     ) -> Option<Frame2dStats> {
-        self.render_composite(scenes, overlay, game_gizmos, paint, swapchain_view, swapchain_size, None, &[None, None], None, (0, None))
+        self.render_composite(scenes, overlay, game_gizmos, paint, swapchain_view, swapchain_size, None, &[None, None], None, (0, None), None)
     }
 
     pub(crate) fn set_external_frame(&mut self, pixels: Option<&Arc<image::RgbaImage>>) {
@@ -470,8 +478,13 @@ impl EditorCompositor {
         &mut self, scenes: &[(u32, &ExtractedScene, u32, u32)], overlay: ViewportOverlayConfig,
         game_gizmos: bool, paint: &PaintOutput, swapchain_view: &wgpu::TextureView, swapchain_size: [u32; 2],
         debug: Option<DebugBlit<'_>>, lod_plans: &LodViewportPlans, lod_hud: Option<LodHudContext>, (profile_id, mut timing): (u32, Option<LiveGpuTimingSink<'_>>),
+        inspector: Option<inspector_preview::Key>,
     ) -> Option<Frame2dStats> {
         me_base::profile_function!();
+        // Background profiling targets Scene or Game. Never skip the sampled
+        // viewport, consume its timing sink or synthesize any samples.
+        let mut inspector = inspector.filter(|_| debug.is_none() && !(profile_id == 1 && timing.is_some()));
+        if inspector.is_none() { self.inspector_preview = None; }
         let mut overlay = overlay;
         overlay.show_gizmos &= !self.canvas.tile_brush_active;
         if self.canvas.tile_brush_active { overlay.gizmo_origin = None; }
@@ -494,6 +507,13 @@ impl EditorCompositor {
             let [width, height] = self.viewport_target_size(view_id, scene, [w, h]);
             self.ensure_viewport_size(view_id, width, height);
             if let Some(rt) = self.viewports.iter().find(|v| v.view_id == view_id) {
+                if view_id == 1 && inspector.is_some() && self.inspector_preview == inspector {
+                    // Only skip the offscreen draw. Normal UI blitting below still
+                    // samples this same persistent attachment at today's slot rect.
+                    #[cfg(test)]
+                    project_probe::inspector_reused([width, height]);
+                    continue;
+                }
                 let target = me_render::FrameTarget { color: &rt.view, depth: Some(&rt.depth_view), size: [rt.width, rt.height], format: self.output_format };
                 let lod = lod_viewport::view_index(view_id).and_then(|index| lod_plans[index].as_ref());
                 let primitives = self.canvas.primitives(view_id);
@@ -534,6 +554,9 @@ impl EditorCompositor {
                 #[cfg(test)]
                 if let Some(probe) = view_probe {
                     probe.record(view_id, [width, height], self.scene_renderer.probe_urp_allocations());
+                }
+                if view_id == 1 {
+                    self.inspector_preview = inspector.take().filter(|_| stats.geometry.is_some_and(|g| g.mesh_draws > 0));
                 }
                 if view_id == 0 || view_id == 2 {
                     for draw in scene.draws.iter().filter(|draw| draw.skin.is_some()) {
@@ -648,6 +671,7 @@ impl EditorCompositor {
                 continue;
             }
             if slot.view_id == PREVIEW_VIEW_ID || (slot.view_id == 2 && game_stats.is_none())
+                || (slot.view_id == 1 && !scenes.iter().any(|s| s.0 == 1))
                 || scenes.iter().any(|&(id, _, w, h)| id == slot.view_id && (w == 0 || h == 0)) { continue; }
             let dst = if slot.view_id == 2 {
                 let Some(rect) = crate::game_input::physical_game_slot(slot.rect) else { continue; };

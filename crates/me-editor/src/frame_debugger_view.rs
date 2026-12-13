@@ -126,8 +126,23 @@ impl EditorCompositor {
         self.render_frame_with_view_plans(scenes, overlay, state, paint, swapchain_view, swapchain_size, &lod)
     }
 
-    pub(crate) fn render_frame_with_view_plans(&mut self, scenes: &[(u32, &ExtractedScene, u32, u32)], mut overlay: ViewportOverlayConfig,
+    pub(crate) fn render_frame_with_view_plans(&mut self, scenes: &[(u32, &ExtractedScene, u32, u32)], overlay: ViewportOverlayConfig,
         state: &mut EditorState, paint: &PaintOutput, swapchain_view: &wgpu::TextureView, swapchain_size: [u32; 2], lod: &LodViewportPlans) -> Option<Frame2dStats> {
+        self.render_planned(scenes, overlay, state, paint, swapchain_view, swapchain_size, lod, None)
+    }
+
+    /// Opt in only from native presentation. Captures and generic submissions
+    /// always redraw, even when given a previously prepared interactive scene.
+    pub(crate) fn render_live_frame_with_view_plans(&mut self, app: &me_app::App, scenes: &[(u32, &ExtractedScene, u32, u32)],
+        overlay: ViewportOverlayConfig, state: &mut EditorState, paint: &PaintOutput, swapchain_view: &wgpu::TextureView,
+        swapchain_size: [u32; 2], lod: &LodViewportPlans) -> Option<Frame2dStats> {
+        let inspector = self.inspector_preview_key(app, state, scenes, paint);
+        self.render_planned(scenes, overlay, state, paint, swapchain_view, swapchain_size, lod, inspector)
+    }
+
+    fn render_planned(&mut self, scenes: &[(u32, &ExtractedScene, u32, u32)], mut overlay: ViewportOverlayConfig,
+        state: &mut EditorState, paint: &PaintOutput, swapchain_view: &wgpu::TextureView, swapchain_size: [u32; 2],
+        lod: &LodViewportPlans, inspector: Option<super::inspector_preview::Key>) -> Option<Frame2dStats> {
         let game_gizmos = state.game_show_gizmos;
         let hud = state.selected.map(|group| LodHudContext { group, read_only: state.is_playing || state.is_paused });
         overlay.show_gizmos &= !self.canvas.tile_brush_active;
@@ -164,7 +179,7 @@ impl EditorCompositor {
         });
         if debug.is_some() { self.frame_debug_blitters.get_or_insert_with(|| DebugBlitters::new(&self.gpu, self.output_format)); }
         else { self.frame_debug_blitters = None; }
-        let stats = self.render_composite(scenes, overlay, game_gizmos, paint, swapchain_view, swapchain_size, debug, lod, hud, timing);
+        let stats = self.render_composite(scenes, overlay, game_gizmos, paint, swapchain_view, swapchain_size, debug, lod, hud, timing, inspector);
         self.particle_gpu_preview.publish(state);
         crate::gpu_profiler_host::sync(&mut state.tools, &gpu);
         state.lighting_stats = self.lighting_stats;

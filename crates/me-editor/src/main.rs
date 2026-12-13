@@ -735,7 +735,7 @@ impl NativeEditorRunner {
                     if let wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) = surface_frame {
                         if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::Acquire, Instant::now()); }
                         let view = frame.texture.create_view(&Default::default());
-                        let stats = comp.render_frame_with_view_plans(&views, ov, &mut self.editor_state, &paint, &view, [cfg.width, cfg.height], &lod);
+                        let stats = comp.render_live_frame_with_view_plans(&self.app, &views, ov, &mut self.editor_state, &paint, &view, [cfg.width, cfg.height], &lod);
                         self.app.world.insert_resource(comp.game_frame_stats(stats));
                         let submit_end = Instant::now();
                         let cpu_ms = submit_end.duration_since(cpu_t0).as_secs_f32() * 1000.0;

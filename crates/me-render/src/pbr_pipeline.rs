@@ -43,6 +43,7 @@ pub struct SceneRenderer {
     pipelines: Option<Arc<SharedPipelines>>,
     pipeline_format: wgpu::TextureFormat,
     textures: MaterialTextureBank,
+    environment_revision: u64,
     material_sampler_off: OnceLock<wgpu::Sampler>,
     material_sampler_8x: OnceLock<wgpu::Sampler>,
     mega_buffer: Arc<MegaBuffer>,
@@ -123,6 +124,7 @@ impl SceneRenderer {
             pipelines: None,
             pipeline_format: output_format,
             textures,
+            environment_revision: 0,
             material_sampler_off: OnceLock::new(),
             material_sampler_8x: OnceLock::new(),
             mega_buffer: Arc::new(mega),
@@ -214,6 +216,23 @@ impl SceneRenderer {
         self.textures.upload_project_texture(&self.gpu, normal, digest, width, height, rgba)
     }
 
+    /// Identity of the resources used by one ordinary, non-skinned preview.
+    /// Mesh IDs and material array layers are append-only until a bank reset,
+    /// which also advances project_texture_generation. HDR uploads are in-place.
+    /// Reject unresolved layers and the model-source marker (an indirect binding).
+    pub fn static_preview_resources(&self, mesh: u32, layers: [f32; 4]) -> Option<[u64; 2]> {
+        let allocation = self.meshes.get(mesh as usize)?;
+        if allocation.vertex_count == 0 || allocation.index_count < 3 || self.mesh_skin_joint_count(mesh).is_some() {
+            return None;
+        }
+        let bank = &self.textures;
+        let counts = [bank.albedo_count(), bank.normal_count(), bank.orm_count(), bank.emissive_count()];
+        if !layers.into_iter().zip(counts).all(|(layer, count)| {
+            layer >= 0.0 && layer < count as f32 && layer.fract() == 0.0
+        }) { return None; }
+        Some([self.project_texture_generation(), self.environment_revision])
+    }
+
     pub fn environment_texture_size(&self) -> (u32, u32, u32) {
         let t = &self.textures.env_hdr_texture;
         (t.width(), t.height(), t.mip_level_count())
@@ -253,16 +272,19 @@ impl SceneRenderer {
 
     pub fn upload_environment_hdr_rgba32f(&mut self, w: u32, h: u32, rgba32f: &[f32]) {
         self.invalidate_frame_debug_resources();
+        self.environment_revision = self.environment_revision.wrapping_add(1);
         self.textures.upload_environment_hdr_rgba32f(&self.gpu, w, h, rgba32f);
     }
 
     pub fn upload_environment_hdr_f16(&mut self, f16_mip_blob: &[u8]) {
         self.invalidate_frame_debug_resources();
+        self.environment_revision = self.environment_revision.wrapping_add(1);
         self.textures.upload_environment_hdr_f16(&self.gpu, f16_mip_blob);
     }
 
     pub fn reset_default_environment(&mut self) {
         self.invalidate_frame_debug_resources();
+        self.environment_revision = self.environment_revision.wrapping_add(1);
         self.textures.upload_default_studio_environment(&self.gpu);
     }
 
