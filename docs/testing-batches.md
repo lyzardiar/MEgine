@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E366`、`E367`、`E368` 对应 `1c11790192..f051f97e0d`（含首尾）。Windows Debug 首次编译缺少 GPU 命名空间，修正后 34 项通过。额外用当前 MSCENE90 写入器保存 78 个实体的二进制和 RON，对照旧版属性一致。证据在本地 `tmp/docs-artifacts/editor-wave2/batch118-*`。
+
 - `E363`、`E364`、`E365` 对应 `8ba1a8b4fb..e32804cc74`（含首尾）。Windows Debug 34 项通过，含与上批重绑处理的交叉回归。证据在本地 `tmp/docs-artifacts/editor-wave2/batch117-*`。
 
 - `E360`、`E361`、`E362` 对应 `6c5cb2578d..c614357d41`（含首尾）。Windows Debug 31 项通过，覆盖真实指针、键盘路由及文件重开。证据在本地 `tmp/docs-artifacts/editor-wave2/batch116-*`。
