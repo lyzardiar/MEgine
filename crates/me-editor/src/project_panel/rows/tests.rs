@@ -8,6 +8,7 @@ use me_ui::UiTree;
 use winit::{event::MouseScrollDelta, keyboard::{KeyCode, ModifiersState}};
 
 mod marquee_edge;
+mod preview_tests;
 
 fn panel(state: &EditorState, width: f32, height: f32) -> UiTree {
     let mut tree = UiTree::new();
@@ -363,7 +364,7 @@ fn project_multi_selection_refuses_single_target_open_and_batch_delete() {
     assert!(super::super::selection::select_all(&mut state));
     let mut app = me_app::App::new();
 
-    assert!(crate::project_panel::rows::key(&mut state, &mut app, KeyCode::Enter, false, false, false));
+    project_key(&mut state, &mut app, KeyCode::Enter);
     assert!(state.status_message.contains("single Project item"));
     assert!(crate::project_panel::selection::block_single_action(&mut state, "Delete"));
     assert!(state.status_message.contains("choose a single item"));
@@ -534,6 +535,7 @@ fn project_marquee_reverse_visible_rows_and_modifiers_preserve_inspector() {
     let first = state.disk_entries[0].path.clone();
     let second = state.disk_entries[1].path.clone();
     std::fs::write(&first, b"material").unwrap();
+    std::fs::write(&second, b"other material").unwrap();
     state.selected_asset = Some(first.clone());
     state.focus_panel = crate::state::FocusPanel::Project;
     state.locked_asset = crate::inspector_panel::asset_lock::target(&state).unwrap();
@@ -637,6 +639,10 @@ fn project_marquee_reverse_visible_rows_and_modifiers_preserve_inspector() {
         );
         assert_eq!(selection::ordered_paths(&state), paths);
     }
+    assert_eq!(state.selected_asset.as_ref(), Some(&second));
+    assert_eq!(state.project_keyboard_cursor, Some(Cursor::Asset(second)));
+    assert!(!selection::has_foreign_target(&state));
+    assert_eq!(state.locked_asset.as_ref().map(|asset| &asset.path), Some(&first));
 }
 
 #[test]

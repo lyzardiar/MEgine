@@ -652,14 +652,14 @@ pub(super) fn displayed(state: &EditorState) -> Vec<Cursor> {
     order
 }
 
-pub(crate) fn key(state: &mut EditorState, app: &mut me_app::App, code: winit::keyboard::KeyCode, shift: bool, ctrl: bool, alt: bool) -> bool {
-    use crate::state::{FocusPanel, OpenMenu};
+pub(crate) fn key(state: &mut EditorState, app: &mut me_app::App, code: winit::keyboard::KeyCode, shift: bool, ctrl: bool, alt: bool, repeat: bool) -> bool {
     use winit::keyboard::KeyCode as K;
-    if state.focus_panel != FocusPanel::Project || state.focused_input != crate::state::FocusedInput::None
-        || state.open_menu != OpenMenu::None || state.submenu_id.is_some()
-        || state.active_modal != crate::state::ActiveModal::None || state.is_playing || state.script_debug.paused.is_some()
-    { return false; }
-    if ctrl && !alt && code == K::KeyA { return super::selection::select_all(state); }
+    if !super::selection::keyboard_active(state) { return false; }
+    if ctrl && !alt && code == K::KeyA {
+        if !super::selection::select_all(state) { return false; }
+        super::selection::preview_single(state, app);
+        return true;
+    }
     if ctrl && alt && code == K::KeyC && (super::selection::count(state) > 0 || super::selection::has_foreign_target(state)) {
         return crate::control_actions::handle_unity_command("AssetCopyPathBtn", state, app, None);
     }
@@ -689,12 +689,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut me_app::App, code: winit::k
                 return true;
             }
             drop(cache);
-            let context = match target {
-                Cursor::Asset(path) => crate::project_panel::hit::Context::asset(path.clone(), path.is_dir(), [0.0, 0.0]),
-                Cursor::Slice { path, key } => crate::project_panel::hit::Context::slice(path, key, [0.0, 0.0]),
-            };
-            super::selection::clear(state);
-            context.select(state, app);
+            super::hit::Context::select_cursor(state, app, target, true);
             return true;
         }
         _ if found.is_none() => (0, 0),
@@ -718,6 +713,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut me_app::App, code: winit::k
     state.script_ui.project_scroll.set(None);
     state.tile_palette.take_project_reveal_offset();
     super::selection::keyboard_extend(state, target, shift);
+    super::selection::after_key(state, app, code, repeat);
     true
 }
 

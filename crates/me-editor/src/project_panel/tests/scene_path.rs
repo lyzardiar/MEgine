@@ -110,9 +110,20 @@ fn scene_path_mouse_reveals_dirty_file_and_parent_without_stale_shortcut_targets
         state.project_keyboard_cursor,
         Some(Cursor::Asset(state.disk_entries[file - 1].path.clone()))
     );
-    assert!(selection::has_foreign_target(&state));
+    let adjacent = state.disk_entries[file - 1].path.clone();
+    assert!(!selection::has_foreign_target(&state));
+    assert_eq!(state.selected_asset.as_ref(), Some(&adjacent));
+    assert_eq!(state.active_scene_path.as_ref(), Some(&scene));
     key(&mut state, &mut app, KeyCode::Delete);
+    assert_eq!(state.active_modal, ActiveModal::AssetDelete);
+    let mut dialog = UiTree::new();
+    let parent = dialog.spawn("Test", me_ui::WidgetKind::Panel, Default::default());
+    crate::asset_db::trash::build(&mut dialog, parent, &state, 700.0);
+    assert!(dialog.iter().any(|(_, n)| n.name == "AssetDeletePath"
+        && matches!(&n.kind, me_ui::WidgetKind::Label { text, .. } if *text == state.asset_rel(&adjacent))));
+    key(&mut state, &mut app, KeyCode::Escape);
     assert_eq!(state.active_modal, ActiveModal::None);
+    assert_eq!(fs::read(adjacent).unwrap(), b"placeholder");
     press(&bar, &mut state, &mut app, 2);
     assert_eq!(state.current_dir, parent);
     assert!(state.selected_asset.is_none() && state.project_keyboard_cursor.is_none());

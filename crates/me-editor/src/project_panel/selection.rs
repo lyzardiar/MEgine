@@ -4,6 +4,7 @@
 use super::rows::Cursor;
 use crate::state::{EditorState, FocusPanel};
 use std::{cell::RefCell, collections::HashSet, path::PathBuf};
+use winit::keyboard::KeyCode;
 
 #[derive(Default)]
 pub(crate) struct Selection {
@@ -14,6 +15,7 @@ pub(crate) struct Selection {
 #[derive(Default)]
 struct SelectionState {
     items: HashSet<Cursor>,
+    repeating: Option<KeyCode>,
     anchor: Option<Cursor>,
     focus: Option<Cursor>,
     generation: Option<u64>,
@@ -41,12 +43,16 @@ pub(crate) fn has_foreign_target(state: &EditorState) -> bool {
     if selected.items.len() > 1 || (selected.focus.is_some() || selected.explicit) && selected.items.is_empty() {
         return true;
     }
-    selected.items.iter().any(|cursor| match cursor {
-        Cursor::Asset(path) => {
-            state.selected_asset.as_ref() != Some(path) || state.project_sprite_slice != 0
-        }
-        Cursor::Slice { .. } => true,
-    })
+    selected.items.iter().any(|cursor| !inspected(state, cursor))
+}
+
+fn inspected(state: &EditorState, cursor: &Cursor) -> bool {
+    match cursor {
+        Cursor::Asset(path) => state.selected_asset.as_ref() == Some(path) && state.project_sprite_slice == 0,
+        Cursor::Slice { path, key } => state.selected_asset.as_ref() == Some(path)
+            && state.project_sprite_slice == key.slice_id
+            && state.project_sprite_sources.get(path).is_some_and(|source| source.guid == key.guid),
+    }
 }
 
 pub(crate) fn highlighted(state: &EditorState, cursor: &Cursor) -> bool {
@@ -54,10 +60,7 @@ pub(crate) fn highlighted(state: &EditorState, cursor: &Cursor) -> bool {
     let committed = if selected.focus.is_some() || selected.explicit {
         selected.items.contains(cursor)
     } else {
-        match cursor {
-            Cursor::Asset(path) => state.selected_asset.as_ref() == Some(path) && state.project_sprite_slice == 0,
-            Cursor::Slice { path, key } => state.selected_asset.as_ref() == Some(path) && state.project_sprite_slice == key.slice_id,
-        }
+        inspected(state, cursor)
     };
     super::marquee::highlighted(state, cursor, selected.generation, committed)
 }
@@ -66,6 +69,7 @@ pub(crate) fn clear(state: &EditorState) {
     super::marquee::cancel(state);
     let mut selected = sync(state);
     selected.items.clear();
+    selected.repeating = None;
     selected.anchor = None;
     selected.focus = None;
     selected.explicit = false;
@@ -73,10 +77,48 @@ pub(crate) fn clear(state: &EditorState) {
 
 pub(crate) fn single(state: &EditorState, cursor: Cursor) {
     let mut selected = sync(state);
+    selected.repeating = None;
     selected.items.clear();
     selected.items.insert(cursor.clone());
     selected.anchor = Some(cursor.clone());
     selected.focus = Some(cursor);
+}
+
+// Only a committed singleton can replace the Inspector. In particular, the
+// last Ctrl-click or marquee hit may have just removed the focused item.
+pub(crate) fn preview_single(state: &mut EditorState, app: &mut me_app::App) {
+    let mut selected = sync(state);
+    selected.repeating = None;
+    if selected.items.len() != 1 { return; }
+    let Some(cursor) = selected.items.iter().next().cloned() else { return };
+    drop(selected);
+    single(state, cursor.clone());
+    state.project_keyboard_cursor = Some(cursor.clone());
+    if !inspected(state, &cursor) {
+        super::hit::Context::select_cursor(state, app, cursor, false);
+    }
+}
+
+// Key repeat moves the highlight and scroll only. Avoid loading every asset
+// crossed in a long traversal. Foreign-target checks stay active until key-up.
+pub(super) fn after_key(state: &mut EditorState, app: &mut me_app::App, key: KeyCode, repeat: bool) {
+    if repeat {
+        sync(state).repeating = Some(key);
+    } else {
+        preview_single(state, app);
+    }
+}
+
+pub(super) fn keyboard_active(state: &EditorState) -> bool {
+    state.focus_panel == FocusPanel::Project && state.focused_input == crate::state::FocusedInput::None
+        && state.open_menu == crate::state::OpenMenu::None && state.submenu_id.is_none()
+        && state.active_modal == crate::state::ActiveModal::None && !state.is_playing
+        && state.script_debug.paused.is_none() && !super::marquee::active(state)
+}
+
+pub(crate) fn release(state: &mut EditorState, app: &mut me_app::App, key: KeyCode) {
+    if state.project_selection.committed.borrow().repeating != Some(key) { return; }
+    if sync(state).repeating.take().is_some() && keyboard_active(state) { preview_single(state, app); }
 }
 
 fn set_range(items: &mut SelectionState, order: &[Cursor], target: &Cursor, union: bool) {
@@ -274,6 +316,7 @@ mod tests {
             anchor: Some(order[2].clone()),
             focus: Some(order[6].clone()),
             generation: Some(4),
+            repeating: None,
             explicit: false,
         };
 
@@ -299,6 +342,7 @@ mod tests {
             anchor: Some(asset("filtered-anchor")),
             focus: None,
             generation: Some(4),
+            repeating: None,
             explicit: false,
         };
         let order = vec![asset("visible")];

@@ -254,7 +254,7 @@ impl Marquee {
         rows::marquee_items(state, area, self.layer_width)
     }
 
-    fn finish(mut self, state: &mut EditorState) {
+    fn finish(mut self, state: &mut EditorState, app: &mut me_app::App) {
         let Some(mut preview) = self.preview.take() else {
             return;
         };
@@ -283,6 +283,7 @@ impl Marquee {
             }
         }
         selection::commit_marquee(state, preview.items, preview.last, self.mode);
+        selection::preview_single(state, app);
     }
 }
 
@@ -353,6 +354,7 @@ pub(crate) fn advance(tree: Option<&UiTree>, state: &mut EditorState, dt: f32) {
 pub(crate) fn pointer(
     tree: &UiTree,
     state: &mut EditorState,
+    app: &mut me_app::App,
     cursor: [f32; 2],
     button: MouseButton,
     event: ElementState,
@@ -364,7 +366,7 @@ pub(crate) fn pointer(
         motion(Some(tree), state, cursor);
         let drag = state.project_selection.marquee.borrow_mut().take();
         if let Some(drag) = drag {
-            drag.finish(state);
+            drag.finish(state, app);
         }
     } else if button == MouseButton::Right && event.is_pressed() {
         cancel(state);

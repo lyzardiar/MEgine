@@ -60,7 +60,7 @@ impl EditorInputController {
             }
             return;
         }
-        if crate::project_panel::marquee::pointer(tree, state, self.cursor_px, button, btn_state) { return; }
+        if crate::project_panel::marquee::pointer(tree, state, app, self.cursor_px, button, btn_state) { return; }
         let no_popup = state.open_menu == OpenMenu::None && state.submenu_id.is_none();
         if material::dragging(state) {
             if button == MouseButton::Left && btn_state == ElementState::Released {
@@ -892,6 +892,7 @@ impl EditorInputController {
                 let shift = self.modifiers.shift_key();
                 if ctrl || shift {
                     crate::project_panel::selection::modified_click(state, cursor, ctrl, shift);
+                    crate::project_panel::selection::preview_single(state, app);
                     return;
                 }
                 crate::project_panel::selection::clear(state);

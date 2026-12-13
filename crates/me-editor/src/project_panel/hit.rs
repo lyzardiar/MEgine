@@ -237,6 +237,15 @@ impl Context {
                 return;
             }
         }
+        let row = !self.open_context && matches!(self.target, Target::Asset { .. } | Target::Slice { .. });
+        if row && self.path() != state.selected_asset.as_deref()
+            && state.render_texture.draft.as_ref().is_some_and(|d| d.candidate(state).0 != d.applied)
+        {
+            state.status_message = "Apply or revert the Render Texture before changing selection".into();
+            super::selection::clear(state);
+            state.project_keyboard_cursor = None;
+            return;
+        }
         if crate::sprite_draft_leave::guard_context(state, &self)
             || crate::font_importer::guard_project_context(state, &self)
             || crate::localization_table_ui::guard_project_context(state, &self)
@@ -246,10 +255,17 @@ impl Context {
                     audio::importer::Deferred::ProjectContext(self.clone()),
                 )
         {
+            // Stay keeps the prior inspection highlighted. A confirmed
+            // deferred action will revalidate and select the requested row.
+            if row {
+                super::selection::clear(state);
+                state.project_keyboard_cursor = None;
+            }
             return;
         }
 
         super::selection::clear(state);
+        if row { state.project_keyboard_cursor = None; }
         match self.target {
             Target::Scene(location) => location.enter(state, app),
             Target::Asset { path, navigate } => {
@@ -259,10 +275,12 @@ impl Context {
                     state.selected_asset = None;
                     state.project_sprite_slice = 0;
                 } else {
+                    if row { state.project_keyboard_cursor = Some(super::rows::Cursor::Asset(path.clone())); }
                     inspect_asset(state, path);
                 }
             }
             Target::Slice { path, key } => {
+                if row { state.project_keyboard_cursor = Some(super::rows::Cursor::Slice { path: path.clone(), key }); }
                 audio::importer::inspect(state, app, &path);
                 inspect_asset(state, path);
                 state.project_sprite_slice = key.slice_id;
@@ -283,6 +301,9 @@ impl Context {
             }
         }
         state.focus_panel = FocusPanel::Project;
+        if row && let Some(cursor) = state.project_keyboard_cursor.clone() {
+            super::selection::single(state, cursor);
+        }
         if self.open_context {
             state.project_keyboard_cursor = None;
             state.context_pos = self.position;
@@ -290,9 +311,12 @@ impl Context {
         }
     }
 
-    pub(crate) fn select(mut self, state: &mut EditorState, app: &mut App) {
-        self.open_context = false;
-        self.open(state, app);
+    pub(super) fn select_cursor(state: &mut EditorState, app: &mut App, cursor: super::rows::Cursor, activate: bool) {
+        let target = match cursor {
+            super::rows::Cursor::Asset(path) => Target::Asset { navigate: activate && path.is_dir(), path },
+            super::rows::Cursor::Slice { path, key } => Target::Slice { path, key },
+        };
+        Self { target, position: [0.0; 2], open_context: false }.open(state, app);
     }
 }
 

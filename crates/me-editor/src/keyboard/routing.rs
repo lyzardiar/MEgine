@@ -169,13 +169,16 @@ impl EditorInputController {
             && state.focus_panel == FocusPanel::Project && state.active_modal == ActiveModal::None && state.open_menu == OpenMenu::None
             && self.active_drag.is_none() && state.focused_input == FocusedInput::None
         { crate::project_panel::favorites::open_menu(state, app); return; }
+        if !pressed && let Some(key) = code && self.active_drag.is_none() {
+            crate::project_panel::selection::release(state, app, key);
+        }
         if pressed && let Some(key) = code
             && self.active_drag.is_none()
             && (!self.modifiers.super_key())
             && ((!ctrl && !alt) || state.focus_panel == FocusPanel::Project && state.focused_input == FocusedInput::None
                 && (ctrl && !alt && key == KeyCode::KeyA || ctrl && alt && key == KeyCode::KeyC))
             && (!repeat || key != KeyCode::Enter)
-            && crate::project_panel::rows::key(state, app, key, shift, ctrl, alt)
+            && crate::project_panel::rows::key(state, app, key, shift, ctrl, alt, repeat)
         { return; }
         if crate::inspector_2d::sprite_browser::key(state, app, input, self.modifiers, renderer.as_deref_mut()) { return; }
         if crate::color_picker::wheel::key(state, app, input, ctrl, shift) { return; }
