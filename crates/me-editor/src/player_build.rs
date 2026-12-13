@@ -153,12 +153,15 @@ pub(crate) fn wait_before_leave(state: &mut EditorState) -> bool {
 }
 
 pub(crate) fn poll(state: &mut EditorState, window: Option<&Window>) {
+    poll_with_picker(state, || window.map_or(Ok(None), crate::external_project_ui::browse_build_parent));
+}
+
+fn poll_with_picker(state: &mut EditorState, choose: impl FnOnce() -> Result<Option<PathBuf>, String>) {
     finish(state);
     if std::mem::take(&mut state.player_build.browse_requested)
         && state.active_modal == ActiveModal::BuildSettings && !state.player_build.running()
-        && let Some(window) = window
     {
-        match crate::external_project_ui::browse_build_parent(window) {
+        match choose() {
             Ok(Some(parent)) => match validate_parent(&state.project_root, &parent) {
                 Ok(parent) => state.player_build.output = Some(to_display_path(&parent)),
                 Err(error) => report(state, "ERROR", error),

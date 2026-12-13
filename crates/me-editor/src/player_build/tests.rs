@@ -203,17 +203,70 @@ fn windows_build_button_runs_packaged_player() {
         entries[0].path, ron::to_string(&entries).unwrap()
     );
     fs::write(project.join(me_project::PROJECT_FILE), &manifest).unwrap();
-    let mut state = EditorState::for_project(project.clone(), project.join("assets"));
-    for action in ["OpenBuildSettingsBtn", "Target_Win64", "RunBuildBtn"] {
-        assert!(crate::control_actions::handle_unity_command(action, &mut state, &mut app, None), "{action}");
-    }
-    assert!(state.player_build.running(), "{}", state.player_build.status);
-    let start = Instant::now();
-    while state.player_build.running() {
-        assert!(start.elapsed() < Duration::from_secs(120), "build failed to exit");
-        thread::sleep(Duration::from_millis(20));
-        poll(&mut state, None);
-    }
+    let mut action = |state: &mut EditorState, id: &str| {
+        assert!(crate::control_actions::handle_unity_command(id, state, &mut app, None), "{id}");
+    };
+    let reopen = || EditorState::for_project(project.clone(), project.join("assets"));
+    let mut prefs = reopen();
+    action(&mut prefs, "ConsoleClearOnBuildBtn");
+    assert!(prefs.console_clear_on_build);
+    drop(prefs);
+    let mut state = reopen();
+    assert!(state.console_clear_on_build);
+    action(&mut state, "OpenBuildSettingsBtn");
+    action(&mut state, "Target_Win64");
+    let saw = |state: &EditorState, text: &str| state.console_logs.iter().any(|line| line.message.contains(text));
+    state.log("INFO", "previous diagnostic");
+    action(&mut state, "BuildOutputBrowse");
+    let mut cancelled = false;
+    poll_with_picker(&mut state, || {
+        cancelled = true;
+        Ok(None)
+    });
+    assert!(cancelled && state.player_build.output.is_none());
+    state.scene_dirty = true;
+    action(&mut state, "RunBuildBtn");
+    assert!(!state.player_build.running() && !state.player_build.has_log());
+    assert!(saw(&state, "previous diagnostic") && saw(&state, "Save the active scene"));
+    state.scene_dirty = false;
+
+    let wait = |state: &mut EditorState| {
+        assert!(state.player_build.running(), "{}", state.player_build.status);
+        let start = Instant::now();
+        while state.player_build.running() {
+            assert!(start.elapsed() < Duration::from_secs(120), "build failed to exit");
+            thread::sleep(Duration::from_millis(20));
+            poll(state, None);
+        }
+        assert!(state.player_build.has_log(), "{}", state.player_build.status);
+        assert!(saw(state, "Preparing ") && saw(state, "Player build log:"));
+    };
+
+    // The worker may start and finish between polls. Only the CLI start
+    // receipt authorizes clearing messages older than the build request.
+    let input = project.join(&entries[0].path);
+    let saved = fs::read(&input).unwrap();
+    fs::write(&input, b"(bad-scene").unwrap();
+    action(&mut state, "RunBuildBtn");
+    assert!(saw(&state, "previous diagnostic"));
+    state.log("WARN", "during failed preparation");
+    wait(&mut state);
+    assert!(!saw(&state, "previous diagnostic") && saw(&state, "during failed preparation"));
+    assert!(state.player_build.status.starts_with("Player build failed:"), "{}", state.player_build.status);
+    assert!(saw(&state, "Player build failed:"));
+    let failed_log = state.player_build.log_path.clone().unwrap();
+    assert!(failed_log.is_file() && !failed_log.parent().unwrap().join("Player").exists());
+    eprintln!("Rejected corrupt isolated scene after CLI launch: {}", state.player_build.status);
+
+    fs::write(&input, &saved).unwrap();
+    action(&mut state, "RunBuildBtn");
+    state.log("WARN", "during successful preparation");
+    wait(&mut state);
+    assert_ne!(state.player_build.log_path.as_deref(), Some(failed_log.as_path()));
+    assert!(!saw(&state, "during failed preparation") && !saw(&state, "Player build failed:"));
+    assert!(saw(&state, "during successful preparation") && saw(&state, "Built Player:"));
+    assert_eq!(fs::read(input).unwrap(), saved);
+    eprintln!("Clear on Build verified after reopening, picker cancel, unsaved scene, failed CLI and successful CLI.");
     let path = state.player_build.status.strip_prefix("Built Player: ")
         .unwrap_or_else(|| panic!("{}", state.player_build.status));
     let exe = Path::new(path);
@@ -238,6 +291,7 @@ fn windows_build_button_runs_packaged_player() {
         fs::create_dir_all(&evidence).unwrap();
         for (source, name) in [
             (image_path, "frame.png"), (root.join("build-manifest.ron"), "build-manifest.ron"),
+            (failed_log, "rejected-input.log"),
             (root.parent().unwrap().join("build.log"), "build.log")
         ] {
             fs::copy(source, evidence.join(name)).unwrap();
