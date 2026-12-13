@@ -160,7 +160,7 @@ fn refresh_does_not_retarget_slice_selection_to_another_sheet_or_parent() {
         state.refresh_assets();
         assert!(state.selected_asset.is_none());
         assert_eq!(state.project_sprite_slice, 0);
-        state.delete_selected_asset();
+        state.delete_selected_asset(&me_app::App::new());
         assert_eq!(state.active_modal, ActiveModal::None);
     }
 }

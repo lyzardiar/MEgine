@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 pub(crate) struct PendingDelete {
     path: PathBuf,
     before: storage::Snapshot,
+    live: Vec<super::scene_refs::Hit>,
+    changed: bool,
 }
 
 fn blocked(state: &EditorState, target: &Path) -> Option<&'static str> {
@@ -68,7 +70,7 @@ pub(crate) fn dirty_under(state: &EditorState, target: &Path) -> bool {
 
 impl EditorState {
     /// Menu and keyboard share this request. No filesystem writes until confirmation.
-    pub fn delete_selected_asset(&mut self) {
+    pub fn delete_selected_asset(&mut self, app: &App) {
         if self.active_modal != ActiveModal::None {
             return;
         }
@@ -81,7 +83,9 @@ impl EditorState {
             Ok(before) => {
                 self.project_split.cancel();
                 self.close_menus();
-                self.pending_asset_delete = Some(PendingDelete { path, before });
+                let live = super::scene_refs::deletion_impact(self, app, &path, before.folder);
+                self.project_refs = None;
+                self.pending_asset_delete = Some(PendingDelete { path, before, live, changed: false });
                 self.active_modal = ActiveModal::AssetDelete;
             }
             Err(e) => self.log("WARN", format!("Cannot delete '{}': {e}", self.asset_rel(&path))),
@@ -94,6 +98,7 @@ pub(crate) fn cancel(state: &mut EditorState) {
         return;
     }
     state.pending_asset_delete = None;
+    state.project_refs = None;
     state.active_modal = ActiveModal::None;
 }
 
@@ -102,6 +107,14 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         return false;
     }
     match name {
+        "AssetDeleteReview" => {
+            if state.pending_asset_delete.as_ref().is_some_and(|request| state.selected_asset.as_ref() == Some(&request.path)) {
+                super::project_refs::open(state, true);
+            } else {
+                cancel(state);
+                state.log("WARN", "Selection changed. Delete cancelled.");
+            }
+        }
         "AssetDeleteConfirm" => confirm(state, app),
         "AssetDeleteCancel" | "CloseModalBtn" | "ModalBackdrop" => cancel(state),
         _ => {}
@@ -111,7 +124,8 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
 
 fn confirm(state: &mut EditorState, app: &mut App) {
     state.active_modal = ActiveModal::None;
-    let Some(PendingDelete { path, before }) = state.pending_asset_delete.take() else {
+    state.project_refs = None;
+    let Some(PendingDelete { path, before, live, .. }) = state.pending_asset_delete.take() else {
         return;
     };
     if state.selected_asset.as_ref() != Some(&path) {
@@ -120,6 +134,14 @@ fn confirm(state: &mut EditorState, app: &mut App) {
     }
     if let Some(reason) = blocked(state, &path) {
         state.log("WARN", reason);
+        return;
+    }
+    let current = super::scene_refs::deletion_impact(state, app, &path, before.folder);
+    if current != live {
+        // Keep the original file snapshot. Reconfirming must not authorize
+        // deletion of a replacement that appeared while the dialog was open.
+        state.pending_asset_delete = Some(PendingDelete { path, before, live: current, changed: true });
+        state.active_modal = ActiveModal::AssetDelete;
         return;
     }
     let location = match storage::store(state, &path, &before) {
@@ -236,8 +258,7 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
     } else {
         "Move this asset and its metadata to Project Trash?"
     };
-    let note =
-        "References may break. Use Assets > Restore Last Deleted Asset to recover it. Clearing Library removes this backup.";
+    let note = "References may break. Assets > Restore Last Deleted Asset can recover it until Library is cleared.";
     let body = tree.spawn(
         "AssetDeleteBody",
         me_ui::WidgetKind::Panel,
@@ -249,10 +270,19 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
             ..Default::default()
         },
     );
-    let actions = crate::kit::row(tree, "AssetDeleteActions", 32.0, 12.0, [0.0, 0.0]);
+    let actions = crate::kit::row(tree, "AssetDeleteActions", 32.0, 6.0, [0.0, 0.0]);
+    crate::inspector_2d::action(tree, state, actions, "AssetDeleteReview", if width < 400.0 { "References" } else { "Review References" });
     crate::inspector_2d::action(tree, state, actions, "AssetDeleteCancel", "Cancel");
     crate::inspector_2d::action(tree, state, actions, "AssetDeleteConfirm", "Move to Trash");
     crate::canvas_binding_ui::wrapped_label(tree, body, "AssetDeleteWarning", warning, pk::HI, width);
+    let prefix = if request.changed { "References changed. Confirm again" } else { "Current scene" };
+    let kind = if request.before.folder { "folder path matches" } else { "referencing objects" };
+    let live = format!("{prefix} · {} {kind}", request.live.len());
+    let color = if request.live.is_empty() && !request.changed { pk::TEXT } else { pk::WARN };
+    crate::canvas_binding_ui::wrapped_label(tree, body, "AssetDeleteLive", &live, color, width);
+    let saved = super::project_refs::trash_summary(state, &request.path)
+        .unwrap_or_else(|| "Saved files not checked · Review References to scan".into());
+    crate::canvas_binding_ui::wrapped_label(tree, body, "AssetDeleteSaved", &saved, pk::TEXT, width);
     crate::canvas_binding_ui::wrapped_label(tree, body, "AssetDeleteRecovery", note, pk::WARN, width);
     tree.add_child(body, actions);
     crate::canvas_binding_ui::wrapped_label(

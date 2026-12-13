@@ -682,7 +682,7 @@ impl EditorInputController {
                 } else if state.focus_panel == FocusPanel::Animator {
                     let _ = crate::tool_actions::handle_tool_command("AnimDelStateBtn", state, app);
                 } else if in_project {
-                    if !repeat && self.active_drag.is_none() { state.delete_selected_asset(); }
+                    if !repeat && self.active_drag.is_none() { state.delete_selected_asset(app); }
                 } else if let Some(entity) = state.selected.filter(|&entity| crate::inspector_panel::prefab::prefab_ops::child_locked(app, entity)) {
                     crate::inspector_panel::prefab::prefab_ops::topology_feedback(state, entity);
                 } else {

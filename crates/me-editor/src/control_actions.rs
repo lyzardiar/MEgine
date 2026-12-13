@@ -465,7 +465,7 @@ fn run_command(
         crate::asset_db::creation::physics_material_2d::COMMAND => crate::asset_db::creation::physics_material_2d::create_and_select(state, app),
         "AssetCreate_Timeline" => state.create_asset_file("timeline"),
         "AssetDupBtn" => state.duplicate_selected_asset_live(app),
-        "AssetDelBtn" => state.delete_selected_asset(),
+        "AssetDelBtn" => state.delete_selected_asset(app),
         "AssetRestoreBtn" => crate::asset_db::trash::restore(state, app),
         "AssetRenameBtn" => state.begin_rename_selected_asset(),
         "AssetCopyPathBtn" => state.copy_selected_asset_path(),

@@ -95,7 +95,7 @@ fn mesh_texture_references_prefer_authored_slots_and_survive_project_trash() {
     let before = history(&app);
     let original_meta = fs::read(AssetMeta::sidecar_path(&base)).unwrap();
     state.selected_asset = Some(base.clone());
-    state.delete_selected_asset();
+    state.delete_selected_asset(&app);
     assert!(base.is_file());
     assert!(crate::asset_db::trash::command("AssetDeleteConfirm", &mut state, &mut app));
     assert!(!base.exists());

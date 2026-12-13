@@ -51,6 +51,44 @@ fn click(state: &mut EditorState, app: &mut App, id: &str) {
 }
 
 #[test]
+fn asset_delete_saved_review_back_cancel_and_scene_change_reconfirmation() {
+    let (_temp, mut state) = project();
+    let mut app = crate::build_editor_shell_app(true);
+    let path = pair(&state);
+    let meta = fs::read(AssetMeta::sidecar_path(&path)).unwrap();
+    state.refresh_assets();
+    state.selected_asset = Some(path.clone());
+    state.delete_selected_asset(&app);
+    assert!(state.pending_asset_delete.as_ref().unwrap().live.is_empty());
+    click(&mut state, &mut app, "AssetDeleteReview");
+    assert_eq!(state.active_modal, ActiveModal::AssetReferences);
+    assert!(state.project_refs.is_some());
+    click(&mut state, &mut app, "ProjectRefsClose");
+    assert_eq!(state.active_modal, ActiveModal::AssetDelete);
+    assert!(super::super::project_refs::trash_summary(&state, &path).is_some());
+    click(&mut state, &mut app, "AssetDeleteCancel");
+    assert!(state.project_refs.is_none() && state.pending_asset_delete.is_none());
+    assert_eq!(fs::read(&path).unwrap(), b"original");
+    assert_eq!(fs::read(AssetMeta::sidecar_path(&path)).unwrap(), meta);
+
+    state.delete_selected_asset(&app);
+    let owner = app.world.spawn((
+        me_ecs::LocalTransform::IDENTITY, me_physics::Collider2D::default(),
+        me_scene::PhysicsMaterial2DPaths { collider: state.rel_path(&path), ..Default::default() },
+    )).id();
+    click(&mut state, &mut app, "AssetDeleteConfirm");
+    assert_eq!(state.active_modal, ActiveModal::AssetDelete);
+    let request = state.pending_asset_delete.as_ref().unwrap();
+    assert!(request.changed && request.live.len() == 1 && request.live[0].entity == owner);
+    assert_eq!(fs::read(&path).unwrap(), b"original");
+    fs::write(&path, b"changed by another writer").unwrap();
+    click(&mut state, &mut app, "AssetDeleteConfirm");
+    assert_eq!(fs::read(&path).unwrap(), b"changed by another writer");
+    assert_eq!(fs::read(AssetMeta::sidecar_path(&path)).unwrap(), meta);
+    assert_eq!(state.active_modal, ActiveModal::None);
+}
+
+#[test]
 fn asset_delete_requests_confirmation_and_cancel_is_read_only() {
     let (temp, mut state) = project();
     let mut app = crate::build_editor_shell_app(true);
@@ -83,7 +121,7 @@ fn asset_delete_requests_confirmation_and_cancel_is_read_only() {
         click(&mut state, &mut app, id);
         assert_eq!(state.active_modal, ActiveModal::None);
     }
-    state.delete_selected_asset();
+    state.delete_selected_asset(&app);
     assert!(command("ModalBackdrop", &mut state, &mut app));
     assert!(!command("AssetDeleteConfirm", &mut state, &mut app));
     assert_eq!(state.selected_asset, Some(path.clone()));
@@ -110,7 +148,7 @@ fn asset_delete_restores_paired_folder_after_restart() {
     fs::write(&folder_meta, b"legacy-sidecar").unwrap();
     state.open_folder(sub.clone());
     state.selected_asset = Some(folder.clone());
-    state.delete_selected_asset();
+    state.delete_selected_asset(&app);
     assert!(folder.is_dir());
     click(&mut state, &mut app, "AssetDeleteConfirm");
     assert!(!folder.exists() && !folder_meta.exists());
@@ -145,24 +183,24 @@ fn asset_delete_rechecks_selection_disk_state_and_protected_paths() {
         meta.clone(),
     ] {
         state.selected_asset = Some(denied);
-        state.delete_selected_asset();
+        state.delete_selected_asset(&app);
         assert!(state.pending_asset_delete.is_none());
     }
     state.selected_asset = Some(path.clone());
     state.is_playing = true;
-    state.delete_selected_asset();
+    state.delete_selected_asset(&app);
     assert!(state.pending_asset_delete.is_none());
     state.is_playing = false;
     state.project_sprite_slice = 3;
-    state.delete_selected_asset();
+    state.delete_selected_asset(&app);
     assert!(state.pending_asset_delete.is_none());
     state.project_sprite_slice = 0;
-    state.delete_selected_asset();
+    state.delete_selected_asset(&app);
     state.selected_asset = Some(other.clone());
     assert!(command("AssetDeleteConfirm", &mut state, &mut app));
     assert!(path.is_file() && other.is_file());
     state.selected_asset = Some(path.clone());
-    state.delete_selected_asset();
+    state.delete_selected_asset(&app);
     fs::write(&meta, b"edited").unwrap();
     assert!(command("AssetDeleteConfirm", &mut state, &mut app));
     assert_eq!(fs::read(meta).unwrap(), b"edited");
@@ -171,7 +209,7 @@ fn asset_delete_rechecks_selection_disk_state_and_protected_paths() {
     fs::create_dir(&scenes).unwrap();
     state.active_scene_path = Some(scenes.join("current.mscene.ron"));
     state.selected_asset = Some(scenes);
-    state.delete_selected_asset();
+    state.delete_selected_asset(&app);
     assert!(state.pending_asset_delete.is_none());
 }
 

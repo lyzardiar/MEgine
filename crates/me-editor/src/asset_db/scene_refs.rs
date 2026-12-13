@@ -134,9 +134,20 @@ fn matches(state: &EditorState, app: &App, target: &Target) -> Vec<Hit> {
 }
 
 /// Whole-file reference query, independent of the currently highlighted sprite slice.
-#[cfg(test)]
-fn search(state: &EditorState, app: &App, path: &Path) -> Vec<Hit> {
+pub(super) fn search(state: &EditorState, app: &App, path: &Path) -> Vec<Hit> {
     matches(state, app, &Target::read(state, path, 0))
+}
+
+/// For a folder, avoid rescanning all sidecars on the UI thread. Prefer the
+/// existing image index after moves and clearly mark the remaining path hints.
+pub(super) fn deletion_impact(state: &EditorState, app: &App, path: &Path, folder: bool) -> Vec<Hit> {
+    if !folder { return search(state, app, path); }
+    let root = state.rel_path(path);
+    scan(state, app, |label, guid, hint, slice| {
+        let current = guid.and_then(|guid| state.asset_refresh.preview_paths.get(&guid))
+            .and_then(Option::as_deref).unwrap_or_else(|| Path::new(hint));
+        current.starts_with(&root).then(|| format!("{label} · {} #{slice}", current.display()))
+    })
 }
 
 impl EditorState {
