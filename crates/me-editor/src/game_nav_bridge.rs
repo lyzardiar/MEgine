@@ -1,5 +1,8 @@
 //! Editor Game host for the shared Canvas navigation state machine.
 
+#[cfg(test)]
+mod tests;
+
 use crate::controls::EditorInputController;
 use crate::game_input::{GameInput, GameInputState};
 use crate::keyboard::EditorKeyInput;
@@ -97,7 +100,9 @@ impl EditorState {
 
     pub(crate) fn game_captured(&self) -> bool { self.game_live() && self.game_capture_owned() }
 
-    pub(crate) fn game_capture_owned(&self) -> bool { self.game_input.captured && self.focus_panel == FocusPanel::Game }
+    pub(crate) fn game_capture_owned(&self) -> bool {
+        self.game_input.captured && self.focus_panel == FocusPanel::Game && self.active_modal == crate::state::ActiveModal::None
+    }
 
     pub(crate) fn game_editing(&self, app: &App) -> bool {
         let canvas = app.world.resource::<CanvasRuntime>();
@@ -107,6 +112,16 @@ impl EditorState {
     pub(crate) fn sync_game_action_gate(&mut self, app: &mut App) {
         let captured = self.game_captured();
         self.game_input.actions.set_enabled(&mut app.world, captured);
+        if captured && self.game_input.actions.listening(&app.world) {
+            // Rebinding takes physical ups away from the raw Game snapshot. Cancel
+            // prior holds here, without synthesizing submit/release edges.
+            self.game_input.platform.clear_all_holds();
+            self.game_input.clear_key_and_mouse_frame();
+            self.game_input.canvas_tab_shift = None;
+            for event in std::mem::take(&mut self.game_input.actions.pending_keys) {
+                self.game_input.actions.event(&mut app.world, event, true, |_, _| Default::default());
+            }
+        }
     }
 
     pub(crate) fn flush_game_action_save(&mut self, app: &mut App) {
@@ -343,12 +358,16 @@ impl GameInput {
 
     fn finish_input_frame(&mut self) {
         self.platform.begin_frame();
+        self.clear_key_and_mouse_frame();
+        for (_, pad) in &mut self.gamepads { pad.begin_frame(); }
+    }
+
+    fn clear_key_and_mouse_frame(&mut self) {
         self.key_presses.clear();
         self.key_modifiers = None;
         self.typed_samples.clear();
         self.hidden_mouse_releases.clear();
         self.clear_pending_text();
-        for (_, pad) in &mut self.gamepads { pad.begin_frame(); }
     }
 
     /// Recreate only the admitted controls, preserving both edges of a within-frame tap.
