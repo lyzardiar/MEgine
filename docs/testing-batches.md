@@ -4,6 +4,8 @@
 
 ## 2026-12-13　原生编辑器交互审查
 
+- `E357`、`E358`、`E359` 对应 `f89700d262..c12582482c`（含首尾）。Windows Debug 真实控件及场景和文件往返 34 项通过。证据在本地 `tmp/docs-artifacts/editor-wave2/batch115-*`。
+
 - `E354`、`E355`、`E356` 对应 `a01b92686b..f7b0482bd7`（含首尾）。Windows Debug 联合 40 项通过。补入冲突筛选和键盘光标后复测 3 项通过，含同一条粒子定位回放。证据在本地 `tmp/docs-artifacts/editor-wave2/batch114-*`。
 
 - `E351`、`E352`、`E353` 对应 `b5b355ad57..53975ec719`（含首尾）。Windows Debug 合并去重 68 项通过。修正测试相机缺少世界变换后重跑，另给固定字体离屏用例提供隔离项目后通过。已用旧写入器保存 12 实体 MSCENE90 兼容样本。证据在本地 `tmp/docs-artifacts/editor-wave2/batch113-*`。
