@@ -12,6 +12,7 @@ const MAX_IMAGES: usize = 24;
 #[derive(Default)]
 pub(in crate::project_panel) struct Dependencies {
     files: Vec<Dependency>,
+    folders: Vec<(PathBuf, Option<std::time::SystemTime>)>,
 }
 
 struct Dependency {
@@ -29,6 +30,8 @@ struct FileState {
 impl Dependencies {
     pub(in crate::project_panel) fn bytes(&self) -> usize {
         self.files.capacity() * std::mem::size_of::<Dependency>()
+            + self.folders.capacity() * std::mem::size_of::<(PathBuf, Option<std::time::SystemTime>)>()
+            + self.folders.iter().map(|(path, _)| path.capacity()).sum::<usize>()
             + self.files.iter().map(|source|
                 source.relative.capacity() + source.state.as_ref().map_or(0, |state| state.actual.capacity())
             ).sum::<usize>()
@@ -39,7 +42,7 @@ impl Dependencies {
         let mount = me_project::asset_mount(&root);
         self.files.iter().any(|source|
             observe(&root, &mount, &source.relative, source.reject_links).as_ref() != source.state.as_ref()
-        )
+        ) || self.folders.iter().any(|(path, stamp)| folder_stamp(&root, &mount, path) != *stamp)
     }
 
     fn watch(&mut self, root: &Path, mount: &Path, relative: PathBuf, reject_links: bool) -> Option<PathBuf> {
@@ -48,6 +51,20 @@ impl Dependencies {
         self.files.push(Dependency { relative, reject_links, state });
         path
     }
+}
+
+fn folder_stamp(root: &Path, mount: &Path, relative: &Path) -> Option<std::time::SystemTime> {
+    let path = root.join(relative);
+    if !path.starts_with(mount) { return None; }
+    let mut child = root.to_owned();
+    for part in relative.components() {
+        child.push(part);
+        let meta = fs::symlink_metadata(&child).ok()?;
+        if !meta.is_dir() || me_project::cache_paths::is_reparse_or_symlink(&meta) { return None; }
+    }
+    let actual = path.canonicalize().ok()?;
+    if !actual.starts_with(mount) || !me_project::same_absolute_path(&actual, &path) { return None; }
+    fs::metadata(actual).ok()?.modified().ok()
 }
 
 fn observe(root: &Path, mount: &Path, relative: &Path, reject_links: bool) -> Option<FileState> {
@@ -81,10 +98,10 @@ pub(super) struct Texture {
     pub region: SpriteRegion,
 }
 
-struct ImageSource {
-    guid: Option<AssetGuid>,
-    settings: SpriteImportSettings,
-    pixels: Rc<RgbaImage>,
+pub(super) struct ImageSource {
+    pub(super) guid: Option<AssetGuid>,
+    pub(super) settings: SpriteImportSettings,
+    pub(super) pixels: Rc<RgbaImage>,
 }
 
 pub(in crate::project_panel) struct Assets<'a> {
@@ -108,6 +125,28 @@ impl<'a> Assets<'a> {
         let actual = path.canonicalize().ok()?;
         let relative = actual.strip_prefix(&self.project).ok()?.to_owned();
         self.deps.watch(&self.project, &self.mount, relative, false)
+    }
+
+    pub(super) fn atlas_path(&self, relative: &Path) -> Option<PathBuf> {
+        if relative.as_os_str().len() > 1024 { return None; }
+        let relative = me_project::relative_path(relative).ok()?;
+        if relative.components().count() > 32 || !self.project.join(&relative).starts_with(&self.mount)
+            || relative.components().any(|part| part.as_os_str().to_string_lossy().starts_with('.'))
+        { return None; }
+        Some(relative)
+    }
+
+    pub(super) fn atlas_document(&mut self, relative: &Path) -> Option<PathBuf> {
+        let relative = self.atlas_path(relative)?;
+        self.deps.watch(&self.project, &self.mount, relative, true)
+    }
+
+    pub(super) fn atlas_folder(&mut self, relative: &Path) -> Option<PathBuf> {
+        let relative = self.atlas_path(relative)?;
+        let stamp = folder_stamp(&self.project, &self.mount, &relative);
+        let actual = stamp.map(|_| self.project.join(&relative));
+        self.deps.folders.push((relative, stamp));
+        actual
     }
 
     pub(super) fn model_buffer(&mut self, model: &Path, buffer: &Path) -> Option<PathBuf> {
@@ -136,7 +175,7 @@ impl<'a> Assets<'a> {
         };
         if !self.images.contains_key(&relative) {
             if self.images.len() == MAX_IMAGES { return None; }
-            let child = self.load(relative.clone())?;
+            let child = self.load(relative.clone(), false)?;
             self.images.insert(relative.clone(), child);
         }
         let entry = self.images.get(&relative)?;
@@ -155,26 +194,35 @@ impl<'a> Assets<'a> {
         Some(Rc::clone(&image.pixels))
     }
 
-    fn load(&mut self, relative: PathBuf) -> Option<ImageSource> {
+    pub(super) fn atlas_sheet(&mut self, relative: &Path) -> Option<ImageSource> {
+        let relative = self.atlas_path(relative)?;
+        self.load(relative, true)
+    }
+
+    fn load(&mut self, relative: PathBuf, require_sprite: bool) -> Option<ImageSource> {
         let format = ImageFormat::from_path(&relative).ok()?;
         if !matches!(format, ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP | ImageFormat::Tga | ImageFormat::Bmp) { return None; }
         let sidecar = AssetMeta::sidecar_path(&relative);
-        let source = self.deps.watch(&self.project, &self.mount, relative, false)?;
+        let source = self.deps.watch(&self.project, &self.mount, relative, require_sprite)?;
         // Watch missing sidecars too. A newly imported slice must invalidate a cached failure.
-        let meta = self.deps.watch(&self.project, &self.mount, sidecar, false);
+        let meta = self.deps.watch(&self.project, &self.mount, sidecar, require_sprite);
         let (guid, settings) = if let Some(path) = meta {
             let bytes = read_file(&path, MAX_META_BYTES)?;
             let text = std::str::from_utf8(&bytes).ok()?.trim_start_matches('\u{feff}');
             let meta: AssetMeta = ron::Options::default().with_recursion_limit(16).from_str(text).ok()?;
+            if require_sprite && (meta.guid.is_zero() || meta.importer != me_asset::ImporterKind::Sprite
+                || meta.sprite.slices.len() > 256) { return None; }
             let settings = meta.sprite_settings().unwrap_or_default();
             (Some(meta.guid), settings)
         } else {
+            if require_sprite { return None; }
             (None, SpriteImportSettings::default())
         };
         let bytes = read_file(&source, MAX_IMAGE_BYTES)?;
         let reader = || ImageReader::with_format(Cursor::new(bytes.as_slice()), format);
         let (w, h) = reader().into_dimensions().ok()?;
         if w == 0 || h == 0 || w.max(h) > 2048 { return None; }
+        if require_sprite { settings.validate([w, h]).ok()?; }
         self.pixels_left = self.pixels_left.checked_sub((w * h) as usize)?;
         let mut reader = reader();
         let mut caps = image::Limits::default();

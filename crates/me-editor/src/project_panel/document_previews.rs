@@ -4,6 +4,7 @@ mod assets;
 mod clip;
 mod mesh;
 mod render;
+mod sprite_atlas;
 mod surface;
 #[cfg(test)]
 mod tests;
@@ -36,7 +37,9 @@ fn format(path: &Path) -> Option<Format> {
     else { None }
 }
 
-pub(super) fn supports(path: &Path) -> bool { format(path).is_some() }
+pub(super) fn supports(path: &Path) -> bool {
+    me_asset::SpriteAtlas::is_asset_path(path) || format(path).is_some()
+}
 
 #[cfg(test)]
 pub(super) fn decode(project: &Path, path: &Path, edge: u32, cancelled: impl Fn() -> bool) -> (Option<image::RgbaImage>, Dependencies) {
@@ -66,6 +69,10 @@ pub(super) fn decode_indexed(
         }
         let mut assets = Assets::new(project, &mut deps)?;
         assets.paths = paths;
+        if me_asset::SpriteAtlas::is_asset_path(path) {
+            let relative = path.strip_prefix(project).ok()?;
+            return sprite_atlas::decode(&mut assets, relative, edge.min(MAX_EDGE), &cancelled);
+        }
         if super::material_previews::supports(path) {
             return super::material_previews::decode_mapped(&mut assets, path, edge, &cancelled);
         }
