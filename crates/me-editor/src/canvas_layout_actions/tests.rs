@@ -16,6 +16,9 @@ mod aspect_authoring;
 #[path = "tests/layout_properties.rs"]
 mod layout_properties;
 
+#[path = "tests/layout_commands.rs"]
+mod layout_commands;
+
 struct Editor {
     app: App,
     state: EditorState,

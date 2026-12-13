@@ -421,3 +421,78 @@ fn assert_legacy_canvas(editor: &mut Editor, expected: Option<bool>) {
     let canvases: Vec<_> = query.iter(&editor.app.world).map(|(name, canvas)| (name.0.as_str(), canvas.pixel_perfect)).collect();
     assert_eq!(canvases, expected.map(|value| ("Canvas", value)).into_iter().collect::<Vec<_>>());
 }
+#[test]
+fn wave2_canvas_camera_picker_ignores_a_delayed_press_from_another_canvas() {
+    let mut editor = Editor::new();
+    let camera = super::presented(&editor.app.world).unwrap();
+    for index in 0..2 {
+        editor
+            .state
+            .create_canvas_object(&mut editor.app, "Canvas", None, None, None);
+        editor.mode(1);
+        editor
+            .app
+            .world
+            .get_mut::<SceneName>(editor.state.selected.unwrap())
+            .unwrap()
+            .0 = format!("Canvas {index}");
+    }
+    editor.state.select_by_name(&mut editor.app, "Canvas 0");
+    let first = editor.state.inspected_entity().unwrap();
+    let picker = "CanvasCameraPickBtn";
+    let row = format!("CanvasPick_{picker}_{}", camera.to_bits());
+    editor.click(picker);
+    let old = editor.tree();
+    let target = rect(&old, &row);
+    let press_old = |editor: &mut Editor| {
+        editor.controls.cursor_px = [
+            target.x + target.width * 0.5,
+            target.y + target.height * 0.5,
+        ];
+        for phase in [ElementState::Pressed, ElementState::Released] {
+            editor.controls.handle_mouse_button(
+                MouseButton::Left,
+                phase,
+                &old,
+                &mut editor.state,
+                &mut editor.app,
+                None,
+            );
+        }
+    };
+
+    editor.state.select_by_name(&mut editor.app, "Canvas 1");
+    let second = editor.state.inspected_entity().unwrap();
+    let history = editor.history();
+    press_old(&mut editor);
+    assert!(editor.canvas().camera_binding.target().is_none());
+    assert_eq!(editor.history(), history);
+
+    editor.click(picker);
+    press_old(&mut editor);
+    assert!(editor.canvas().camera_binding.target().is_none());
+    assert_eq!(editor.history(), history);
+    assert_eq!(editor.state.open_menu, OpenMenu::CanvasPicker);
+    editor.click(&row);
+    assert_eq!(editor.canvas().camera_binding.target(), Some(camera));
+    assert_eq!(editor.history().0, history.0 + 1);
+    assert!(
+        editor
+            .app
+            .world
+            .get::<UiCanvas>(first)
+            .unwrap()
+            .camera_binding
+            .target()
+            .is_none()
+    );
+
+    assert!(editor.state.undo(&mut editor.app).is_some());
+    editor.state.select_entity(Some(second), &editor.app);
+    editor.click(picker);
+    editor.key(KeyCode::ArrowDown, NO_MODS);
+    editor.key(KeyCode::ArrowDown, NO_MODS);
+    editor.key(KeyCode::Enter, NO_MODS);
+    assert_eq!(editor.canvas().camera_binding.target(), Some(camera));
+    assert_eq!(editor.state.open_menu, OpenMenu::None);
+}

@@ -272,7 +272,14 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         screen_match::open(state, app, entity, name);
         return true;
     }
-    if matches!(name, "CanvasCameraPickBtn" | "SortingLayerPickBtn" | "CamProjPickBtn" | "CamClearFlagsPickBtn"
+    if name == crate::canvas_binding_ui::CAMERA_PICKER {
+        if app.world.get::<UiCanvas>(entity).is_some() && !object_locked(state, &app.world, entity) {
+            state.canvas_picker_page = 0;
+            crate::inspector_actions::components::bind_named_menu(state, OpenMenu::CanvasPicker, crate::canvas_binding_ui::CAMERA_PICKER);
+        }
+        return true;
+    }
+    if matches!(name, "SortingLayerPickBtn" | "CamProjPickBtn" | "CamClearFlagsPickBtn"
         | "UiAlignHPickBtn" | "UiAlignVPickBtn" | "UiBtnActionPickBtn" | "SpriteAssetPickBtn" | "UiImgSpritePickBtn") {
         if object_locked(state, &app.world, entity) { return true; }
         if matches!(name, "CamProjPickBtn" | "CamClearFlagsPickBtn") {

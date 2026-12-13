@@ -1,4 +1,4 @@
-use super::{MODE_PICKER, MODES, PIXEL_TOGGLE};
+use super::{CAMERA_PICKER, MODE_PICKER, MODES, PIXEL_TOGGLE};
 use crate::inspector_2d_actions::{handle_command, picker_entries};
 use crate::menu_engine::MenuEntry;
 use crate::state::{ActiveModal, EditorState, FocusPanel, FocusedInput, OpenMenu};
@@ -7,13 +7,13 @@ use me_scene::UiCanvas;
 use winit::keyboard::KeyCode;
 
 pub(crate) fn tab_control(id: &str) -> bool {
-    matches!(id, MODE_PICKER | PIXEL_TOGGLE | "CanvasCameraPickBtn" | "CanvasPingCameraBtn" | "CanvasClearCameraBtn" |
+    matches!(id, MODE_PICKER | PIXEL_TOGGLE | CAMERA_PICKER | "CanvasPingCameraBtn" | "CanvasClearCameraBtn" |
         "CanvasBindActiveCamBtn" | "CanvasClampPlaneBtn" | "CanvasFixWorldSizeBtn" | "CanvasCreateCam2DBtn" | "CanvasScaleModePickBtn" | "CanvasScreenMatchPickBtn" |
         "CanvasSendNavToggle" | "CanvasFirstSelectedPickBtn" | "CanvasPingFirstSelectedBtn" | "CanvasClearFirstSelectedBtn" | "CanvasBindFirstFocusableBtn")
 }
 
 pub(crate) fn owns_picker(id: &str) -> bool {
-    matches!(id, MODE_PICKER | "CanvasCameraPickBtn" | "CanvasScaleModePickBtn" | "CanvasScreenMatchPickBtn" | "CanvasFirstSelectedPickBtn")
+    matches!(id, MODE_PICKER | CAMERA_PICKER | "CanvasScaleModePickBtn" | "CanvasScreenMatchPickBtn" | "CanvasFirstSelectedPickBtn")
 }
 
 pub(crate) fn command(id: &str, state: &mut EditorState, canvas: Option<&UiCanvas>) -> bool {
@@ -51,7 +51,9 @@ pub(crate) fn key(key: KeyCode, repeat: bool, state: &mut EditorState, app: &mut
                 KeyCode::ArrowUp => state.hovered = items[current.map_or(count - 1, |i| (i + count - 1) % count)].clone(),
                 _ if !repeat => {
                     let selected = &items[current.unwrap_or(0)];
-                    if !matches!(selected.as_str(), "CanvasPickerNext" | "CanvasPickerPrevious") { state.close_menus(); }
+                    if anchor != CAMERA_PICKER && !matches!(selected.as_str(), "CanvasPickerNext" | "CanvasPickerPrevious") {
+                        state.close_menus();
+                    }
                     state.canvas_controls.focus = Some(anchor);
                     handle_command(selected, state, app);
                 }

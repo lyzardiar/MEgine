@@ -95,6 +95,7 @@ impl MenuOwner {
                 crate::lighting_2d_actions::SHADOW_LAYER_PICKER => world.get::<me_render::ShadowCaster2D>(entity).is_some(),
                 "RbKindPickBtn" => world.get::<me_physics::RigidBody3D>(entity).is_some_and(|body| body.enabled),
                 "ColShapePickBtn" => world.get::<me_physics::Collider3D>(entity).is_some_and(|collider| collider.enabled),
+                crate::canvas_binding_ui::CAMERA_PICKER => world.get::<me_scene::UiCanvas>(entity).is_some(),
                 layout::GROUP_MENU => world.get::<me_scene::UiLayoutGroup>(entity).is_some(),
                 layout::ELEMENT_MENU => world.get::<me_scene::UiLayoutElement>(entity).is_some(),
                 layout::aspect::MENU => world.get::<me_scene::AspectRatioFitter>(entity).is_some(),

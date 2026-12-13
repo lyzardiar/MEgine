@@ -26,6 +26,14 @@ mod input;
 mod tests;
 pub(crate) use input::{command, key, owns_picker, reconcile_focus, tab_control};
 pub(crate) const MODE_PICKER: &str = "CanvasRenderModePickBtn";
+pub(crate) const CAMERA_PICKER: &str = "CanvasCameraPickBtn";
+
+pub(crate) fn camera_picker_press(state: &EditorState, id: &str) -> bool {
+    id.starts_with("CanvasPick_CanvasCameraPickBtn_")
+        || (matches!(id, "CanvasPickerNext" | "CanvasPickerPrevious")
+            && state.open_menu == OpenMenu::CanvasPicker
+            && state.canvas_picker.as_deref() == Some(CAMERA_PICKER))
+}
 pub(crate) const PIXEL_TOGGLE: &str = "CanvasPixelPerfectToggle";
 pub(crate) const PIXEL_ROW: &str = "CanvasPixelPerfectToggle_Row";
 
@@ -130,7 +138,7 @@ pub(crate) fn build_canvas(tree: &mut UiTree, app: &App, state: &EditorState, bo
         Binding::Entity { stable_id, .. } | Binding::Missing(stable_id) => format!("Missing Camera (ID #{stable_id})"),
     };
     let title = if camera { "Render Camera" } else { "Event Camera" };
-    let id = "CanvasCameraPickBtn";
+    let id = CAMERA_PICKER;
     let row = property_row(tree, body, "CanvasCameraPickBtnRow", title);
     let lead = match reason {
         Some(CanvasIssue::CameraMissing) => Some((me_ui::icons::lucide::CIRCLE_X, pk::ERR)),
@@ -253,9 +261,10 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
             let mode = state.inspected_entity().and_then(|entity| app.world.get::<UiCanvas>(entity)).map(|canvas| canvas.render_mode);
             Some(MODES.iter().enumerate().map(|(i, (value, name))| item_ex(format!("CanvasPick_{picker}_{i}"), None, *name, "", true, Some(*value) == mode)).collect())
         }
-        "CanvasCameraPickBtn" => {
+        CAMERA_PICKER => {
             let world = &app.world;
-            let camera_mode = state.inspected_entity().and_then(|e| world.get::<UiCanvas>(e)).is_some_and(|c| c.render_mode == Mode::ScreenSpaceCamera);
+            let owner = crate::inspector_actions::components::current_owner(state, app)?;
+            let camera_mode = world.get::<UiCanvas>(owner).is_some_and(|c| c.render_mode == Mode::ScreenSpaceCamera);
             let mut entries = vec![item(format!("CanvasPick_{picker}_none"), None, if camera_mode { "None (Camera Required)" } else { "None (Auto)" }, "")];
             let mut cameras: Vec<_> = world.archetypes().iter().flat_map(|a| a.entities()).map(|e| e.id()).filter(|e| world.get::<Camera3D>(*e).is_some()).collect();
             cameras.sort_by_cached_key(|&e| hierarchy_key(world, e));
@@ -340,7 +349,13 @@ pub(crate) fn select_in_hierarchy(state: &mut EditorState, app: &App, entity: En
 
 pub(crate) fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: &str, value: &str) -> bool {
     match picker {
-        "CanvasCameraPickBtn" => {
+        CAMERA_PICKER => {
+            if state.canvas_picker.as_deref() != Some(CAMERA_PICKER)
+                || crate::inspector_actions::components::current_owner(state, app) != Some(entity)
+            {
+                return true;
+            }
+            state.close_menus();
             if value == "none" { bind_camera(state, app, entity, None); }
             else if let Ok(bits) = value.parse() && let Some(camera) = Entity::try_from_bits(bits) { bind_camera(state, app, entity, Some(camera)); }
         }

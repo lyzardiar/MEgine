@@ -841,6 +841,13 @@ impl EditorInputController {
             return;
         }
 
+        if crate::canvas_binding_ui::camera_picker_press(state, &name) {
+            if crate::inspector_actions::components::pointer_menu_current(tree, state) {
+                crate::controls_ctx::finish_text_focus_on_press(&name, state, app);
+                handle_unity_command(&name, state, app, renderer.as_deref_mut());
+            }
+            return;
+        }
         if crate::inspector_camera_follow_2d::picker::click(&name, state, app) || crate::render_texture_actions::click(&name, state, app) { return; }
         crate::controls_ctx::finish_text_focus_on_press(&name, state, app);
         // Committing an inline rename rebuilds the asset index during this same press.

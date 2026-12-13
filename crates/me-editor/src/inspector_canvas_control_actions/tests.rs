@@ -10,6 +10,13 @@ use winit::keyboard::{KeyCode, ModifiersState};
 mod softness;
 mod menu_owner;
 
+#[path = "tests/control_commands.rs"]
+mod control_commands;
+#[path = "tests/picker_commands.rs"]
+mod picker_commands;
+#[path = "tests/sorting_commands.rs"]
+mod sorting_commands;
+
 struct Editor { app: App, state: EditorState, ctrl: EditorInputController }
 
 impl Editor {
