@@ -12,6 +12,9 @@ use std::{
 
 mod decode;
 mod disk;
+mod hdr;
+
+pub(super) use hdr::supports as supports_hdr;
 
 const MAX_BYTES: usize = 48 * 1024 * 1024;
 const MAX_ENTRIES: usize = 1024;

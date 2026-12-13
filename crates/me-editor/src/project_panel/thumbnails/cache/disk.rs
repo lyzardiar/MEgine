@@ -1,10 +1,10 @@
 //! A bounded disk cache for native, non-sliced Project images. Every slot is optional.
-use super::MAX_ENCODED_INPUT;
+use super::{MAX_ENCODED_INPUT, hdr};
 use image::{ImageFormat, RgbaImage};
 use me_project::{cache_paths::to_verbatim_fs_path, open_plain_file, pin_plain_directory};
 use std::{
     fs::{self, File},
-    io::{Cursor, ErrorKind, Read, Write},
+    io::{BufReader, Cursor, ErrorKind, Read, Seek, Write},
     path::{Component, Path, PathBuf},
     sync::Mutex,
 };
@@ -57,6 +57,7 @@ impl Key {
             ImageFormat::Jpeg => b"jpeg".as_slice(),
             ImageFormat::WebP => b"webp".as_slice(),
             ImageFormat::Tga => b"tga".as_slice(),
+            ImageFormat::Hdr => b"hdr-reinhard-v1".as_slice(),
             _ => return None,
         };
         let mut hash = blake3::Hasher::new();
@@ -224,6 +225,14 @@ impl Input {
         if !eligible_size(length) {
             return None;
         }
+        let format = ImageFormat::from_path(&path).ok()?;
+        if format == ImageFormat::Hdr {
+            let (width, height) = hdr::dimensions(BufReader::new(&mut file))?;
+            if length < ENCODED_THRESHOLD && width.max(height) < DECODED_EDGE {
+                return None;
+            }
+            file.rewind().ok()?;
+        }
         let mut bytes = Vec::with_capacity(length as usize);
         let mut buffer = [0_u8; 64 * 1024];
         while !cancelled() {
@@ -239,9 +248,8 @@ impl Input {
         if cancelled() || bytes.len() as u64 != length {
             return None;
         }
-        let format = ImageFormat::from_path(&path).ok()?;
-        // A large, highly compressible PNG is still expensive to decode.
-        if length < ENCODED_THRESHOLD {
+        // A large, highly compressible image is still expensive to decode.
+        if format != ImageFormat::Hdr && length < ENCODED_THRESHOLD {
             let (width, height) =
                 image::ImageReader::with_format(Cursor::new(bytes.as_slice()), format)
                     .into_dimensions()

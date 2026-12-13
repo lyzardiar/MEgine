@@ -1,6 +1,6 @@
 //! Keep a single recently used sheet on the worker while scrolling consecutive slices.
 //! The main thumbnail cache only contains downscaled pixels, never the source image.
-use super::{Job, MAX_ENCODED_INPUT, Stamp, disk::Input};
+use super::{Job, MAX_ENCODED_INPUT, Stamp, disk::Input, hdr};
 use image::{DynamicImage, GenericImageView, ImageFormat, ImageReader, RgbaImage};
 use std::{io::{BufRead, Cursor, Read, Seek}, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::{Duration, Instant}};
 
@@ -139,14 +139,24 @@ pub(super) fn fill(job: &mut Job, stamp: Stamp, recent: Option<&Recent>) {
         if job.ticket.strong_count() == 0 { return; }
         #[cfg(test)]
         { job.disk_work.decodes += 1; }
-        part.pixels = read_image(image::ImageReader::with_format(Cursor::new(&input.bytes), input.format))
-            .and_then(|image| thumbnail(&image, None, job.edge));
+        part.pixels = if input.format == ImageFormat::Hdr {
+            hdr::decode(Cursor::new(&input.bytes), job.edge, || job.ticket.strong_count() == 0)
+        } else {
+            read_image(ImageReader::with_format(Cursor::new(&input.bytes), input.format))
+                .and_then(|image| thumbnail(&image, None, job.edge))
+        };
         if job.ticket.strong_count() > 0 && let Some(pixels) = &part.pixels {
             let stored = input.store(pixels);
             #[cfg(test)]
             { job.disk_work.writes += usize::from(stored); }
             #[cfg(not(test))]
             let _ = stored;
+        }
+        return;
+    }
+    if hdr::supports(&job.path) {
+        if let Some(part) = job.parts.iter_mut().find(|part| part.crop.is_none() && part.previous != Some(stamp)) {
+            part.pixels = hdr::open(&job.path, job.edge, || job.ticket.strong_count() == 0);
         }
         return;
     }
@@ -162,6 +172,9 @@ pub(super) fn fill(job: &mut Job, stamp: Stamp, recent: Option<&Recent>) {
 
 #[cfg(test)]
 pub(super) fn decode(path: &Path, edge: u32) -> Option<RgbaImage> {
+    if hdr::supports(path) {
+        return hdr::open(path, edge, || false);
+    }
     thumbnail(&read(path)?, None, edge)
 }
 
