@@ -107,22 +107,36 @@ impl EditorState {
         Ok(roots)
     }
 
-    pub(crate) fn extend_hierarchy_step(&mut self, down: bool, app: &mut App) {
-        let next = {
-            let order = self.visible_hier_order.borrow();
-            let index = self.selected.and_then(|sel| order.iter().position(|&e| e == sel))
-                .map_or(0, |i| if down { i + 1 } else { i.saturating_sub(1) });
-            order.get(index).copied()
+    pub fn step_hierarchy_selection(&mut self, delta: i32, app: &mut App) {
+        let order = crate::panels::hierarchy_order::selectable(app, self);
+        if order.is_empty() {
+            return;
+        }
+        let next = match self.selected.and_then(|s| order.iter().position(|&e| e == s)) {
+            Some(idx) => order[(idx as i32 + delta).clamp(0, order.len() as i32 - 1) as usize],
+            None => order[0],
         };
-        if let Some(next) = next { self.pick_entity(app, Some(next), FocusPanel::Hierarchy, false, true); }
+        audio::actions::select(self, app, Some(next), FocusPanel::Hierarchy);
     }
 
-    fn extend_selection(&self, hit: Entity, panel: FocusPanel, ctrl: bool, shift: bool) -> Selection {
+    pub(crate) fn extend_hierarchy_step(&mut self, down: bool, app: &mut App) {
+        let order = crate::panels::hierarchy_order::selectable(app, self);
+        let index = self.selected.and_then(|sel| order.iter().position(|&e| e == sel))
+            .map_or(0, |i| if down { i + 1 } else { i.saturating_sub(1) });
+        let Some(&next) = order.get(index) else { return; };
+        if self.is_playing {
+            audio::actions::select(self, app, Some(next), FocusPanel::Hierarchy);
+        } else {
+            let selection = self.extend_selection(next, Some(&order), false);
+            self.apply_extended_selection(app, selection, FocusPanel::Hierarchy);
+        }
+    }
+
+    fn extend_selection(&self, hit: Entity, range_order: Option<&[Entity]>, ctrl: bool) -> Selection {
         let mut members = self.selected_entities().to_vec();
         if members.is_empty() { members.extend(self.selected); }
         let mut anchor = Some(hit);
-        if shift && panel == FocusPanel::Hierarchy {
-            let order = self.visible_hier_order.borrow();
+        if let Some(order) = range_order {
             let start = self.entity_selection.anchor.or(self.selected)
                 .and_then(|first| order.iter().position(|&e| e == first));
             let end = order.iter().position(|&e| e == hit);
@@ -160,7 +174,7 @@ impl EditorState {
 
     #[cfg(test)]
     pub(crate) fn toggle_entity_selection(&mut self, hit: Entity, app: &App) {
-        let selection = self.extend_selection(hit, FocusPanel::Hierarchy, true, false);
+        let selection = self.extend_selection(hit, None, true);
         self.select_entity(selection.members.last().copied(), app);
         self.install_selection(selection);
     }
@@ -188,7 +202,15 @@ impl EditorState {
             audio::actions::select(self, app, Some(hit), panel);
             return;
         }
-        let selection = self.extend_selection(hit, panel, ctrl, shift);
+        let selection = {
+            let order = self.visible_hier_order.borrow();
+            let range_order = (shift && panel == FocusPanel::Hierarchy).then_some(order.as_slice());
+            self.extend_selection(hit, range_order, ctrl)
+        };
+        self.apply_extended_selection(app, selection, panel);
+    }
+
+    fn apply_extended_selection(&mut self, app: &mut App, selection: Selection, panel: FocusPanel) {
         if selection.members.iter().any(|&e| !live(app, e)) {
             self.reconcile_entity_selection(app);
             return;

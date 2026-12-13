@@ -4,7 +4,7 @@ use super::{host, importer, Bus, Clip, Mutation, Owner, Playback, Source, Transp
 use crate::state::{EditorState, FocusPanel, OpenMenu};
 use me_app::App;
 use me_base::Vec3;
-use me_ecs::{Entity, ParentEntity, WorldTransform};
+use me_ecs::{Entity, WorldTransform};
 use std::path::Path;
 
 #[path = "inspector_audio_distance.rs"]
@@ -29,12 +29,7 @@ pub(crate) fn select(state: &mut EditorState, app: &mut App, entity: Option<Enti
     if panel == FocusPanel::Hierarchy {
         state.script_ui.reveal_hierarchy.set(entity);
         if let Some(entity) = entity {
-            let mut next = app.world.get::<ParentEntity>(entity);
-            for _ in 0..app.world.entities().len() {
-                let Some(parent) = next else { break };
-                state.collapsed_nodes.remove(&parent.0.to_bits());
-                next = app.world.get::<ParentEntity>(parent.0);
-            }
+            crate::panels::hierarchy_order::expand_ancestors(&app.world, state, entity);
         }
     }
 }

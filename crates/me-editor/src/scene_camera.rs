@@ -198,6 +198,7 @@ impl EditorState {
     }
 
     pub fn focus_selected(&mut self, app: &mut App) {
+        crate::panels::hierarchy_order::reveal_selection(app, self);
         if crate::rect_tool::focus(self, app) { return; }
         let Some(entity) = self.selected else { return };
         let Some(world) = focus_matrix(&app.world, entity) else { return };

@@ -12,7 +12,7 @@ use crate::workspace::h_splitter;
 use me_anim::TimelinePlayer;
 use me_app::App;
 use me_audio::{AudioListener, AudioSource};
-use me_ecs::{Entity, ParentEntity};
+use me_ecs::Entity;
 use me_physics::{Collider3D, RigidBody3D};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight};
 use me_ui::icons::lucide as ic;
@@ -20,6 +20,7 @@ use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, Widg
 use std::collections::HashMap;
 use std::path::Path;
 
+pub(crate) mod hierarchy_order;
 pub(crate) mod hierarchy_search;
 #[cfg(test)]
 mod hierarchy_search_tests;
@@ -93,7 +94,6 @@ struct HierNode {
     group_badge: Option<(String, [u32; 3])>,
     row_template: bool,
     controls: Vec<(&'static str, [u32; 3])>,
-    children: Vec<Entity>,
 }
 
 fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState, w: f32, h: f32, show_fold_hdr: bool) -> UiNodeId {
@@ -126,12 +126,10 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
     tree.add_child(sec, bar);
     let refs_h = crate::asset_db::scene_refs::toolbar(tree, sec, app, state, w);
 
-    // Gather nodes + real parent/child links + component types.
     let mut nodes: HashMap<Entity, HierNode> = HashMap::new();
-    let mut parent_of: Vec<(Entity, Entity)> = Vec::new();
-    let mut roots: Vec<Entity> = Vec::new();
     let raw_filter = state.hierarchy_search.trim();
     let entities = hierarchy_search::entities(app, state);
+    let flat = hierarchy_order::rows(&app.world, state, &entities);
     let groups = GroupRows::collect(app, state, entities.iter().copied());
     let layout = RowLayout::new(w);
     let row_templates = crate::inspector_virtual_list::templates(&app.world);
@@ -201,52 +199,14 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         let lighting_badges = crate::lighting_2d_panel::hierarchy_badges(app, state, e, active);
         let group_badge = app.world.get::<me_scene::CanvasGroup>(e).map(|group| crate::inspector_canvas_group::hierarchy_badge(*group, w < 220.0));
         let row_template = row_templates.contains(&e);
-        nodes.insert(e, HierNode { name, icon, color, active, prefab: crate::inspector_panel::prefab::hierarchy_mark(app, e), image_mask: app.world.get::<me_scene::UiMask>(e).is_some(), badge, lighting_badges, camera_follow_badge: crate::inspector_camera_follow_2d::has_badge(app, e), group_badge, row_template, font_issue: crate::inspector_font_ui::hierarchy_issue(app, e), controls: crate::inspector_canvas_controls::badges(&app.world, e).into_iter().chain(crate::inspector_standard_controls::badges(&app.world, e)).chain(crate::inspector_drag_drop::badges(&app.world, e)).chain(crate::inspector_2d::inspector_sprite_shape_2d::sprites::badge(app, state, e)).collect(), children: Vec::new() });
-        if !raw_filter.is_empty() { continue; }
-        match app.world.get::<ParentEntity>(e) {
-            Some(p) => parent_of.push((e, p.0)),
-            None => roots.push(e),
-        }
-    }
-    for (child, parent) in parent_of {
-        if nodes.contains_key(&parent) {
-            nodes.get_mut(&parent).unwrap().children.push(child);
-        } else {
-            roots.push(child);
-        }
-    }
-    roots.sort_by_key(|&e| crate::canvas_ops::order_key(&app.world, e));
-    for n in nodes.values_mut() {
-        n.children.sort_by_key(|&e| crate::canvas_ops::order_key(&app.world, e));
+        nodes.insert(e, HierNode { name, icon, color, active, prefab: crate::inspector_panel::prefab::hierarchy_mark(app, e), image_mask: app.world.get::<me_scene::UiMask>(e).is_some(), badge, lighting_badges, camera_follow_badge: crate::inspector_camera_follow_2d::has_badge(app, e), group_badge, row_template, font_issue: crate::inspector_font_ui::hierarchy_issue(app, e), controls: crate::inspector_canvas_controls::badges(&app.world, e).into_iter().chain(crate::inspector_standard_controls::badges(&app.world, e)).chain(crate::inspector_drag_drop::badges(&app.world, e)).chain(crate::inspector_2d::inspector_sprite_shape_2d::sprites::badge(app, state, e)).collect() });
     }
 
-    // Flatten (scene root + DFS of expanded nodes, or Unity `t:` + name search).
-    struct Flat { e: Option<Entity>, depth: usize }
-    let mut flat: Vec<Flat> = Vec::new();
-    if !raw_filter.is_empty() {
-        flat.extend(entities.into_iter().map(|e| Flat { e: Some(e), depth: 0 }));
-    } else {
-        flat.push(Flat { e: None, depth: 0 });
-        if !state.collapsed_nodes.contains(&SCENE_ROOT_KEY) {
-            let mut stack: Vec<(Entity, usize)> = roots.iter().rev().map(|e| (*e, 1)).collect();
-            while let Some((e, d)) = stack.pop() {
-                flat.push(Flat { e: Some(e), depth: d });
-                if !state.collapsed_nodes.contains(&e.to_bits())
-                    && let Some(n) = nodes.get(&e)
-                {
-                    for c in n.children.iter().rev() {
-                        stack.push((*c, d + 1));
-                    }
-                }
-            }
-        }
-    }
-
-    // Publish visible entity order for Up/Down keyboard navigation.
+    // Pointer range selection uses the order displayed by this UI tree.
     {
-        let mut ord = state.visible_hier_order.borrow_mut();
-        ord.clear();
-        ord.extend(flat.iter().filter_map(|f| f.e));
+        let mut order = state.visible_hier_order.borrow_mut();
+        order.clear();
+        order.extend(flat.iter().filter_map(|row| row.entity));
     }
 
     let body_h = (h - hdr_h - TOOLBAR_H - refs_h).max(0.0);
@@ -257,9 +217,15 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
     let visible = (body_h / ROW_H).ceil() as usize + 1;
     let page_rows = ((body_h / ROW_H).floor() as usize).max(1);
     let max_start = flat.len().saturating_sub(page_rows);
-    set_scroll_max(state, 0, max_start as f32 * ROW_H);
-    let mut start = ((state.script_ui.hierarchy_scroll.get().unwrap_or(state.hier_scroll) / ROW_H).floor() as usize).min(max_start);
-    if let Some(index) = state.script_ui.reveal_hierarchy.take().and_then(|entity| flat.iter().position(|row| row.e == Some(entity))) {
+    let max_scroll = max_start as f32 * ROW_H;
+    set_scroll_max(state, 0, max_scroll);
+    let scroll = state.script_ui.hierarchy_scroll.get().unwrap_or(state.hier_scroll);
+    let bounded_scroll = scroll.clamp(0.0, max_scroll);
+    if scroll != bounded_scroll {
+        state.script_ui.hierarchy_scroll.set(Some(bounded_scroll));
+    }
+    let mut start = ((bounded_scroll / ROW_H).floor() as usize).min(max_start);
+    if let Some(index) = state.script_ui.reveal_hierarchy.take().and_then(|entity| flat.iter().position(|row| row.entity == Some(entity))) {
         // Moving the selection must not jump a visible row to the top on every click.
         start = start.clamp((index + 1).saturating_sub(page_rows), index);
         state.script_ui.hierarchy_scroll.set(Some(start as f32 * ROW_H));
@@ -271,8 +237,8 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         format!("{} selected", state.selected_entities().len())
     } else { nodes.len().to_string() };
 
-    for (index, f) in flat.iter().enumerate().skip(start).take(visible) {
-        let row = match f.e {
+    for (index, entry) in flat.iter().enumerate().skip(start).take(visible) {
+        let row = match entry.entity {
             None => kit::tree_row(
                 tree,
                 state,
@@ -293,8 +259,8 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
             ),
             Some(e) => {
                 let Some(n) = nodes.get(&e) else { continue };
-                let next = flat.get(index + 1).and_then(|row| row.e).and_then(|e| groups.row(e));
-                build_entity_row(tree, state, e, n, f.depth, focused_panel, app, layout, groups.row(e), next)
+                let next = flat.get(index + 1).and_then(|row| row.entity).and_then(|e| groups.row(e));
+                build_entity_row(tree, state, e, n, entry, focused_panel, app, layout, groups.row(e), next)
             }
         };
         tree.add_child(body, row);
@@ -333,7 +299,7 @@ fn build_entity_row(
     state: &EditorState,
     e: Entity,
     n: &HierNode,
-    depth: usize,
+    row: &hierarchy_order::Row,
     focused_panel: bool,
     app: &App,
     layout: RowLayout,
@@ -342,6 +308,7 @@ fn build_entity_row(
 ) -> UiNodeId {
     let width = layout.width;
     let narrow = width < 220.0;
+    let depth = row.depth;
     let bits = e.to_bits();
     let id = format!("EntityRow_{bits}");
     let hidden = state.hidden_entities.contains(&bits);
@@ -423,7 +390,7 @@ fn build_entity_row(
         if let Some(group) = group { group.draw_rails(tree, &id, ind, depth, layout, next_group); }
         tree.add_child(r, ind);
     }
-    if !n.children.is_empty() && state.hierarchy_search.trim().is_empty() {
+    if row.has_children {
         let open = !state.collapsed_nodes.contains(&bits);
         let chev = tree.spawn(
             format!("Fold_Ent_{bits}"),

@@ -184,3 +184,5 @@ mod creation;
 mod prefab;
 #[path = "hierarchy_entry_tests/terminal.rs"]
 mod terminal;
+#[path = "hierarchy_entry_tests/navigation.rs"]
+mod navigation;

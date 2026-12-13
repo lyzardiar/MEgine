@@ -797,18 +797,6 @@ impl EditorState {
         let _ = self.commit_tx(app, batch);
     }
 
-    pub fn step_hierarchy_selection(&mut self, delta: i32, app: &mut App) {
-        let order = self.visible_hier_order.borrow().clone();
-        if order.is_empty() {
-            return;
-        }
-        let next = match self.selected.and_then(|s| order.iter().position(|&e| e == s)) {
-            Some(idx) => order[(idx as i32 + delta).clamp(0, order.len() as i32 - 1) as usize],
-            None => order[0],
-        };
-        audio::actions::select(self, app, Some(next), crate::state::FocusPanel::Hierarchy);
-    }
-
     pub fn delete_selected(&mut self, app: &mut App) {
         if self.block_single_entity_action() { return; }
         let Some(e) = self.selected else { return };
