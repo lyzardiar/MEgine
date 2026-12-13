@@ -151,10 +151,10 @@ fn settings_fixed_tick_buttons_retime_a_running_animation() {
     use me_anim::anim2d::{AnimationClip2D, ClipRef};
     use me_asset::{AssetMeta, ImporterKind};
     use me_scene::animation_2d::{AnimationAssets2D, AnimationDriver2D, AnimationPlayer2D, AnimationRuntime2D};
-    use std::sync::atomic::{AtomicUsize, Ordering};
-
-    static NEXT: AtomicUsize = AtomicUsize::new(0);
-    let root = std::env::temp_dir().join(format!("mengine-time-panel-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+    let scratch = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2/time-panel");
+    std::fs::create_dir_all(&scratch).unwrap();
+    let stage = me_project::StagingDir::new(&scratch).unwrap();
+    let root = stage.path();
     std::fs::create_dir_all(root.join("assets")).unwrap();
     let relative = "assets/TimePanel.anim2d.ron";
     let path = root.join(relative);
@@ -165,7 +165,7 @@ fn settings_fixed_tick_buttons_retime_a_running_animation() {
     let mut authored = AnimationPlayer2D::default();
     authored.driver = AnimationDriver2D::Timeline(ClipRef { guid: meta.guid, path: relative.into() });
     let player = editor.app.world.spawn(authored).id();
-    let assets = AnimationAssets2D::load(&mut editor.app.world, &root).unwrap();
+    let assets = AnimationAssets2D::load(&mut editor.app.world, root).unwrap();
     AnimationRuntime2D::begin(&mut editor.app.world, assets);
     assert!(crate::control_actions::handle_unity_command("OpenProjectSettingsBtn", &mut editor.state, &mut editor.app, None));
     editor.click("SettingsCat_Time");
@@ -177,7 +177,6 @@ fn settings_fixed_tick_buttons_retime_a_running_animation() {
     editor.click("FixedHz_120");
     editor.app.tick_fixed_once();
     assert!((tick(&editor) - 2.5).abs() < 1e-6);
-    std::fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
