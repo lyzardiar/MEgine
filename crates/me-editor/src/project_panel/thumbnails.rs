@@ -11,7 +11,13 @@ pub(crate) mod occlusion;
 mod scroll_probe;
 #[cfg(test)]
 mod hold_probe;
+#[cfg(test)]
+mod detail_probe;
 mod cache;
+mod detail;
+
+// One selected material, document or font may use a 1 MiB texture, independent of grid density.
+pub(crate) const DETAIL_EDGE: u32 = 512;
 
 // Below the Inspector preview, Project tiles, color picker, Sprite Browser and timeline ranges.
 const PICKER_FIRST: u32 = 0x03ff_ff00;
@@ -56,8 +62,12 @@ struct Source {
 }
 
 pub(crate) fn supports_inspector(path: &Path) -> bool {
-    supports_image(path) || me_asset::is_font_asset(path)
-        || super::material_previews::supports(path) || super::document_previews::supports(path)
+    supports_image(path) || supports_detail(path)
+}
+
+pub(crate) fn supports_detail(path: &Path) -> bool {
+    me_asset::is_font_asset(path) || super::material_previews::supports(path)
+        || super::document_previews::supports(path)
 }
 
 pub(crate) fn attach_inspector(tree: &mut UiTree, parent: UiNodeId, path: &Path, [x, y, w, h]: [f32; 4]) {
@@ -130,6 +140,7 @@ pub(crate) struct Renderer {
     ahead: Vec<Source>,
     occluders: [Vec<me_ui::UiRect>; 2],
     cache: cache::Cache,
+    detail: detail::Detail,
     pipeline: Option<wgpu::RenderPipeline>,
     atlas: Option<atlas::Atlas>,
     project_hidden_since: Option<Instant>,
@@ -147,6 +158,8 @@ impl Renderer {
 
     pub(crate) fn set_project_root(&mut self, root: &Path) {
         if self.cache.set_project_root(root) {
+            self.detail.cache.set_project_root(root);
+            self.detail.atlas = None;
             self.atlas = None;
             self.project_hidden_since = None;
             self.cache.hold_visible(false);
@@ -162,6 +175,7 @@ impl Renderer {
 
     pub(crate) fn anticipate(&mut self, state: &super::EditorState) {
         self.cache.set_preview_paths(&state.asset_refresh.preview_paths);
+        self.detail.cache.set_preview_paths(&state.asset_refresh.preview_paths);
         self.ahead.clear();
         if !self.paths.keys().any(|&id| project_slot(id)) { return; }
         super::rows::adjacent_assets(state, |entry| {
@@ -209,6 +223,7 @@ impl Renderer {
         let clips: HashMap<_, _> = paint.viewport_clips.iter().copied().collect();
         let floating: HashSet<_> = paint.floating_viewports.iter().copied().collect();
         let mut cells = Vec::with_capacity(self.paths.len());
+        let mut detail_cells = Vec::new();
         let mut fragments = occlusion::Fragments::default();
         let mut project_visible = false;
         for v in &paint.viewports {
@@ -220,15 +235,27 @@ impl Renderer {
                 else if floating.contains(&v.view_id) { Layer::Floating }
                 else { Layer::Base };
             let covers = &self.occluders[usize::from(inspector)];
-            let before = cells.len();
+            let slots = if inspector && supports_detail(&source.path) { &mut detail_cells } else { &mut cells };
+            let before = slots.len();
             if layer == Layer::Floating && !covers.is_empty() {
                 for &piece in fragments.uncovered(scissor, covers, size) {
-                    cells.push(atlas::Cell { source, inspector, rect: v.rect, scissor: piece, layer });
+                    slots.push(atlas::Cell { source, inspector, rect: v.rect, scissor: piece, layer });
                 }
             } else {
-                cells.push(atlas::Cell { source, inspector, rect: v.rect, scissor, layer });
+                slots.push(atlas::Cell { source, inspector, rect: v.rect, scissor, layer });
             }
-            project_visible |= project_slot(v.view_id) && cells.len() > before;
+            project_visible |= project_slot(v.view_id) && slots.len() > before;
+        }
+        // Offscreen capture has no next frame. Interactive views never wait on a decoder.
+        let capture = target.texture().usage().contains(wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING);
+        let status = self.detail.prepare(gpu, format, &mut self.pipeline, size, &detail_cells, self.revision, capture);
+        if let Some(first) = detail_cells.first()
+            && (status == detail::Status::Fallback || status == detail::Status::Pending
+                && (self.cache.cached(first.source) || cells.iter().any(|cell| cell.source == first.source)))
+        {
+            // A grid tile can stand in while the detailed raster is pending. Never draw both
+            // over the same Inspector pixels: that would change the alpha at cutout edges.
+            cells.extend(detail_cells);
         }
         // Inspector and picker cells can remain visible without the Project tab.
         // Give its previous layout time to return before shrinking for those cells.
@@ -252,9 +279,6 @@ impl Renderer {
         let layout = self.atlas.as_ref().map(|a| a.layout)
             .filter(|layout| layout.fits(cells.len()) || holding && layout.can_hold(cells.len()))
             .unwrap_or_else(|| atlas::Layout::new(cells.len(), gpu.device.limits().max_texture_dimension_2d));
-        // The editor's native surfaces are RENDER_ATTACHMENT only. OffscreenCaptureTarget
-        // additionally requests readback and sampling and must be complete in one frame.
-        let capture = target.texture().usage().contains(wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::TEXTURE_BINDING);
         self.cache.begin(self.revision, layout.edge);
         // All visible fragments of one tile share one cache request and one texture slot.
         // Selected asset and picker requests precede Project tiles. All three share a path cache.
@@ -275,6 +299,7 @@ impl Renderer {
 
     pub(crate) fn draw(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, layer: Layer) {
         if let Some(atlas) = &self.atlas { atlas.draw(encoder, target, layer); }
+        if let Some(atlas) = &self.detail.atlas { atlas.draw(encoder, target, layer); }
     }
 }
 

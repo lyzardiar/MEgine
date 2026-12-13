@@ -13,6 +13,10 @@ pub(super) struct Layout {
 }
 
 impl Layout {
+    pub(super) fn detail(limit: u32) -> Self {
+        Self { side: 1, edge: super::DETAIL_EDGE.min(limit) }
+    }
+
     pub fn new(count: usize, limit: u32) -> Self {
         let side = ((count as f64).sqrt().ceil() as u32).next_power_of_two().max(4);
         // Large grids trade resolution for density, keeping the atlas within 25 MiB.
@@ -126,10 +130,7 @@ impl Atlas {
                 wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&sampler) },
             ],
         });
-        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Project preview instances"), size: u64::from(capacity) * size_of::<Instance>() as u64,
-            mapped_at_creation: false, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-        });
+        let buffer = instance_buffer(gpu, capacity as usize);
         Self {
             layout, pipeline, texture, bind, buffer, resident: HashMap::default(),
             #[cfg(test)]
@@ -180,6 +181,11 @@ impl Atlas {
         #[cfg(test)]
         { self.last_uploads = uploads; }
         if next != self.instances {
+            // One floating preview may be split into several visible scissor rectangles.
+            // These share a texture slot but require a vertex instance per fragment.
+            if (next.len() * size_of::<Instance>()) as u64 > self.buffer.size() {
+                self.buffer = instance_buffer(gpu, next.len().next_power_of_two());
+            }
             if !next.is_empty() { gpu.queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&next)); }
             self.instances = next;
         }
@@ -211,6 +217,13 @@ impl Atlas {
         pass.set_vertex_buffer(0, self.buffer.slice(..));
         pass.draw(0..4, range);
     }
+}
+
+fn instance_buffer(gpu: &GpuDevice, capacity: usize) -> wgpu::Buffer {
+    gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Project preview instances"), size: (capacity * size_of::<Instance>()) as u64,
+        mapped_at_creation: false, usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+    })
 }
 
 /// Keep recently hidden images in otherwise unused atlas slots. This only

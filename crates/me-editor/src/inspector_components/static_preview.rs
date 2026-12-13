@@ -79,7 +79,12 @@ pub(crate) fn attach(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, p
     if width < 72.0 || limit < 32.0 { return; }
     let height = state.asset_preview.height(limit);
     let magnified = state.asset_preview.magnified.as_deref() == Some(path);
-    toolbar(tree, state, parent, "Thumbnail · ≤160 px", magnified, None);
+    let caption = if crate::project_panel::thumbnails::supports_detail(path) {
+        "Preview · ≤512 px"
+    } else {
+        "Thumbnail · ≤160 px"
+    };
+    toolbar(tree, state, parent, caption, magnified, None);
     let area = tree.spawn(AREA, WidgetKind::Panel, UiStyle {
         direction: FlexDir::Column, width: Some(width), height: Some(height), flex_shrink: 0.0,
         clip_children: true, fill_color: pk::EDITOR, ..Default::default()

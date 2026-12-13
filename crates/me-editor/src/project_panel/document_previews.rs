@@ -21,7 +21,7 @@ use std::{collections::HashMap, path::Path};
 const MAX_DOCUMENT_BYTES: u64 = 512 * 1024;
 const MAX_NODES: usize = 384;
 const MAX_DEPTH: usize = 24;
-const MAX_EDGE: u32 = 192;
+const MAX_EDGE: u32 = super::thumbnails::DETAIL_EDGE;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Format { SceneRon, PrefabRon, SceneBinary }

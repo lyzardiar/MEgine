@@ -9,7 +9,7 @@ use crate::asset_db::typed_material;
 use std::{fs, io::Read, path::Path};
 
 const MAX_BYTES: u64 = 64 * 1024;
-const MAX_EDGE: u32 = 256;
+const MAX_EDGE: u32 = super::thumbnails::DETAIL_EDGE;
 
 enum Format {
     Json,

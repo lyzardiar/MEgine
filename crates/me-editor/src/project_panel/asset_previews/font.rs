@@ -7,7 +7,7 @@ use swash::{
     zeno::{Mask, Transform},
 };
 
-const MAX_EDGE: u32 = 160;
+const MAX_EDGE: u32 = crate::project_panel::thumbnails::DETAIL_EDGE;
 const MAX_POINTS: usize = 8192;
 const FALLBACK_GLYPHS: u16 = 64;
 

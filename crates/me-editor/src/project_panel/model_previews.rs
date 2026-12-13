@@ -65,7 +65,7 @@ pub(super) struct BuiltinInstance {
 pub(super) fn render_builtins(instances: &[BuiltinInstance], edge: u32, cancelled: &impl Fn() -> bool) -> Option<RgbaImage> {
     const MAX_TRIANGLES: usize = 12_000;
     static BUILTINS: OnceLock<[(&'static str, me_asset::CookedMesh); 6]> = OnceLock::new();
-    if edge == 0 || edge > 192 || cancelled() { return None; }
+    if edge == 0 || edge > super::thumbnails::DETAIL_EDGE || cancelled() { return None; }
     let mut budget = MAX_TRIANGLES;
     let mut primitives = Vec::with_capacity(instances.len());
     for instance in instances {
@@ -125,12 +125,15 @@ fn render_cancellable(mut meshes: Vec<Primitive>, edge: u32, cancelled: &impl Fn
     }
     let size = (max - min).max_element();
     let center = min + (max - min) * 0.5;
-    let scale = edge as f32 * 2.0 * 0.88 / size;
+    // Keep 2x edge coverage for grid thumbnails. The larger Inspector raster already
+    // oversamples its usual display area. Keep its depth target and overdraw bounded.
+    let supersample = edge <= 192;
+    let side = if supersample { edge * 2 } else { edge };
+    let scale = side as f32 * 0.88 / size;
     if !scale.is_finite() || scale <= 0.0 {
         return None;
     }
 
-    let side = edge * 2;
     let mut target = Target {
         image: RgbaImage::new(side, side),
         depth: vec![f32::NEG_INFINITY; (side * side) as usize],
@@ -140,7 +143,7 @@ fn render_cancellable(mut meshes: Vec<Primitive>, edge: u32, cancelled: &impl Fn
     for mesh in &mut meshes {
         for vertex in &mut mesh.vertices {
             let p = vertex.position;
-            let xy = (p.truncate() - center) * scale + Vec2::splat(edge as f32);
+            let xy = (p.truncate() - center) * scale + Vec2::splat(side as f32 * 0.5);
             vertex.position = xy.extend(p.z * scale);
             if !vertex.position.is_finite() {
                 return None;
@@ -156,7 +159,7 @@ fn render_cancellable(mut meshes: Vec<Primitive>, edge: u32, cancelled: &impl Fn
             }
         }
     }
-    target.resolve()
+    target.resolve(supersample)
 }
 
 struct Target {
@@ -240,10 +243,11 @@ impl Target {
         Some(())
     }
 
-    fn resolve(self) -> Option<RgbaImage> {
+    fn resolve(self, supersample: bool) -> Option<RgbaImage> {
         if !self.depth.iter().any(|z| z.is_finite()) {
             return None;
         }
+        if !supersample { return Some(self.image); }
         // Resolve 2x2 coverage into straight alpha, retaining the edge color.
         let edge = self.image.width() / 2;
         Some(RgbaImage::from_fn(edge, edge, |x, y| {

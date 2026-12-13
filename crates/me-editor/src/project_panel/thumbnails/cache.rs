@@ -207,7 +207,7 @@ impl Cache {
         }
     }
 
-    fn clear(&mut self) {
+    pub(super) fn clear(&mut self) {
         self.entries.clear();
         self.hide();
         self.bytes = 0;
@@ -358,6 +358,27 @@ impl Cache {
 
     pub fn visible(&self, source: &Source) -> Option<&Entry> {
         self.entries.get(source).filter(|e| e.last_seen == self.frame)
+    }
+
+    pub(super) fn cached(&self, source: &Source) -> bool {
+        self.entries.get(source).is_some_and(|entry| entry.pixels.is_some())
+    }
+
+    /// The Inspector retains just its current selection. Keep the worker across clicks,
+    /// but revoke outstanding tickets before looking up the next asset.
+    pub(super) fn request_detail(&mut self, source: &Source, capture: bool) -> bool {
+        self.entries.retain(|key, _| key == source);
+        self.bytes = self.entries.get(source).map_or(0, Entry::bytes);
+        for (path, (_, ticket)) in &mut self.pending {
+            if path != &source.path { ticket.take(); }
+        }
+        if !capture && self.worker.is_none() {
+            self.worker = Worker::with_count(1);
+            if self.worker.is_none() { return false; }
+        }
+        self.request_many(std::iter::once(source), capture);
+        self.trim();
+        true
     }
 
     /// An obsolete version has priority for eviction. Current draws are pinned,
