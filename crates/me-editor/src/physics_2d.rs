@@ -863,3 +863,6 @@ mod tests {
         assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), 0);
     }
 }
+
+#[cfg(test)]
+mod inline_surface_tests;

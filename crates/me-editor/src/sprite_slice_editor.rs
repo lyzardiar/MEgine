@@ -526,3 +526,6 @@ pub(crate) fn commit_field(state: &mut EditorState, field: &str) -> bool {
     }
     true
 }
+
+#[cfg(test)]
+mod behavior_tests;
