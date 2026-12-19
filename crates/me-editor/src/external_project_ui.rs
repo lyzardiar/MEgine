@@ -108,6 +108,9 @@ impl AssetTree {
 #[derive(Default)]
 struct Preview {
     receiver: Option<mpsc::Receiver<Frame>>,
+    hidden: BTreeSet<usize>,
+    suppressed: BTreeSet<usize>,
+    rerender: bool,
     frame: Option<Frame>,
     serial: u64,
     zoom: Option<f32>,
@@ -444,7 +447,7 @@ impl State {
                     self.session_report = self.session().map(Session::report);
                     if let Some(path) = self.startup_scene_path.take() {
                         self.open_scene_path(path);
-                        self.project_scenes = self.session().is_some_and(|session| session.data.scenes.len() > 1);
+                        self.project_scenes = view::scene_rows(self).count() > 1;
                     } else if let Some(scene) = self.session().and_then(|session| (session.data.scenes.len() == 1).then(|| &session.data.scenes[0])) {
                         self.selected_scene = Some(scene.id.clone());
                         self.render_preview();
@@ -483,9 +486,13 @@ impl State {
         if let Some(receiver) = &self.preview.receiver {
             match receiver.try_recv() {
                 Ok(frame) => {
-                    self.preview.frame = Some(frame);
-                    self.preview.serial = self.preview.serial.wrapping_add(1);
                     self.preview.receiver = None;
+                    if std::mem::take(&mut self.preview.rerender) {
+                        self.render_filtered();
+                    } else {
+                        self.preview.frame = Some(frame);
+                        self.preview.serial = self.preview.serial.wrapping_add(1);
+                    }
                 }
                 Err(mpsc::TryRecvError::Disconnected) => {
                     self.preview.receiver = None;
@@ -513,7 +520,42 @@ impl State {
         if render { self.render_preview(); }
     }
 
+    fn toggle_visibility(&mut self, index: Option<usize>) {
+        let Some(scene) = self.scene() else { return; };
+        let mut hidden = self.preview.hidden.clone();
+        if let Some(index) = index {
+            let Some(node) = scene.node(index) else { return; };
+            if self.preview.suppressed.contains(&index) {
+                // Revealing a child also reveals its hidden ancestors.
+                let mut current = Some(node);
+                while let Some(node) = current {
+                    hidden.remove(&node.object_index);
+                    current = node.parent.and_then(|parent| scene.node(parent));
+                }
+            } else {
+                hidden.insert(index);
+            }
+        } else {
+            hidden.clear();
+        }
+        // Traversal stores parents before children. Keep visibility local to the
+        // preview and reuse all decoded images when filtering out a branch.
+        let mut suppressed = BTreeSet::new();
+        for node in &scene.nodes {
+            if hidden.contains(&node.object_index) || node.parent.is_some_and(|p| suppressed.contains(&p)) {
+                suppressed.insert(node.object_index);
+            }
+        }
+        self.preview.hidden = hidden;
+        self.preview.suppressed = suppressed;
+        self.content = Content::Preview;
+        self.render_filtered();
+    }
+
     fn render_preview(&mut self) {
+        self.preview.hidden.clear();
+        self.preview.suppressed.clear();
+        self.preview.rerender = false;
         self.preview.receiver = None;
         self.preview.frame = None;
         if let Some((scene_id, frame)) = self.registry.take_viewport() && self.selected_scene.as_deref() == Some(scene_id.as_str()) {
@@ -521,11 +563,20 @@ impl State {
             self.preview.serial = self.preview.serial.wrapping_add(1);
             return;
         }
+        self.render_filtered();
+    }
+
+    fn render_filtered(&mut self) {
+        if self.preview.receiver.is_some() {
+            self.preview.rerender = true;
+            return;
+        }
         let Some(prepared) = self.scene().and_then(|scene| scene.preview.clone()) else { return; };
+        let hidden = self.preview.suppressed.clone();
         let (send, receive) = mpsc::channel();
         match std::thread::Builder::new().name("external-preview".into()).spawn(move || {
             let [width, height] = prepared.preview_dimensions();
-            let frame = prepared.render(width, height, 1.0).map_or_else(|error| Frame::unavailable(error.to_string()), Frame::decoded);
+            let frame = prepared.render_visible(width, height, 1.0, &hidden).map_or_else(|error| Frame::unavailable(error.to_string()), Frame::decoded);
             let _ = send.send(frame);
         }) {
             Ok(_) => self.preview.receiver = Some(receive),

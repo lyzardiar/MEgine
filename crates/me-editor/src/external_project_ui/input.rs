@@ -122,6 +122,8 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) {
         "ExternalReferenceMode" => { ui.references = true; ui.pages.details = 0; }
         "ExternalPreviewTab" => ui.content = Content::Preview,
         "ExternalReportTab" | "ExternalOpenReport" | "ExternalViewReport" => { ui.content = Content::Report; ui.focus("ExternalReportTab"); }
+        "ExternalShowAll" => ui.toggle_visibility(None),
+        name if index(name, "ExternalNodeVisibility_").is_some() => ui.toggle_visibility(index(name, "ExternalNodeVisibility_")),
         "ExternalFit" => { ui.preview.zoom = None; ui.preview.pan = [0.0, 0.0]; }
         "ExternalActualSize" => { ui.preview.zoom = Some(1.0); ui.preview.pan = [0.0, 0.0]; }
         "ExternalAssetRoot" => {

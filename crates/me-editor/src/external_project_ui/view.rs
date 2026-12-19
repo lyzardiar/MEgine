@@ -1,6 +1,6 @@
 use super::*;
 use crate::theme_ext::pk;
-use me_ui::{UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
+use me_ui::{FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
 
 mod details;
 mod dialogs;
@@ -57,12 +57,43 @@ impl Ui<'_> {
     }
 
     fn copy(&mut self, parent: UiNodeId, id: &str, title: &str, value: &str, rect: Rect, selected: bool) {
+        let label = if title.is_empty() { value.to_owned() } else { format!("{title}  {value}") };
+        self.copy_as(parent, id, &label, value, rect, selected);
+    }
+
+    fn copy_path(&mut self, parent: UiNodeId, id: &str, title: &str, path: &str, rect: Rect, selected: bool) {
+        let prefix = if title.is_empty() { String::new() } else { format!("{title}  ") };
+        let width = rect[2] - 46.0 - crate::kit::measure(&prefix, 12.0, FontKind::Sans);
+        let label = prefix + &fit_tail(path, width);
+        self.copy_as(parent, id, &label, path, rect, selected);
+    }
+
+    fn copy_as(&mut self, parent: UiNodeId, id: &str, label: &str, value: &str, rect: Rect, selected: bool) {
         self.ui().copy_values.borrow_mut().insert(id.into(), value.into());
         let [x, y, width, height] = rect;
-        self.row(parent, id, format!("{title}  {value}"), [x, y, width - 50.0, height], selected, pk::TEXT);
+        let copy_width = width.clamp(0.0, 26.0);
+        let copy_height = (height - 4.0).clamp(0.0, 22.0);
+        self.row(parent, id, label, [x, y, width - copy_width - 4.0, height], selected, pk::TEXT);
         let copy_id = format!("{id}_Copy");
         self.ui().copy_values.borrow_mut().insert(copy_id.clone(), value.into());
-        self.button(parent, &copy_id, "Copy", [x + width - 46.0, y + 2.0, 46.0, 24.0], false);
+        self.icon_button(parent, &copy_id, ic::COPY, [x + width - copy_width, y + (height - copy_height) * 0.5, copy_width, copy_height], false, "Copy value");
+    }
+
+    fn icon_button(&mut self, parent: UiNodeId, id: &str, glyph: char, rect: Rect, row: bool, accessible_label: &str) {
+        let [_, _, width, height] = rect;
+        let button = self.button_style(parent, id, "", rect, false, row, pk::TEXT);
+        if let Some(node) = self.tree.get_mut(button) {
+            node.style.padding = 0.0;
+            node.accessible_label = Some(accessible_label.into());
+        }
+        self.node(button, format!("{id}::icon"), WidgetKind::Icon { glyph, size: 14.0 }, [0.0, 0.0, width, height], UiStyle {
+            hit_test_transparent: true, text_color: pk::TEXT, ..Default::default()
+        });
+    }
+
+    fn tree_toggle(&mut self, parent: UiNodeId, id: &str, open: bool, rect: Rect) {
+        self.icon_button(parent, id, if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }, rect, true,
+            if open { "Collapse" } else { "Expand" });
     }
 
     fn chrome_icon(&mut self, parent: UiNodeId, id: &str, glyph: char, [x, y, width, height]: Rect) {
@@ -186,7 +217,7 @@ fn actions(ui: &mut Ui<'_>, root: UiNodeId, width: f32) {
     let name = if probe.name.is_empty() { session.root.file_name().unwrap_or_default().to_string_lossy().into_owned() } else { probe.name.clone() };
     let adapter = probe.declaration.map_or("External project", |declaration| declaration.name);
     let version = version_text(probe.version.as_ref());
-    let root_text = session.root.display().to_string();
+    let root_text = me_project::cache_paths::display(&session.root);
     let stale = session.stale;
     let issues = ui.ui().report_issues().len();
     let busy = ui.ui().registry.busy() && ui.ui().pending.is_none();
@@ -204,7 +235,7 @@ fn actions(ui: &mut Ui<'_>, root: UiNodeId, width: f32) {
         ui.label(bar, "ExternalSnapshotStatus", state_label, [width - 306.0, 6.0, 296.0, 24.0], pk::MUTED, 12.0);
     }
     let action_x = width - 509.0;
-    ui.copy(bar, "ExternalRootPath", "Folder", &root_text, [8.0, 32.0, (action_x - 16.0).max(0.0), 28.0], false);
+    ui.copy_path(bar, "ExternalRootPath", "Folder", &root_text, [8.0, 32.0, (action_x - 16.0).max(0.0), 28.0], false);
     let (refresh_id, refresh_text) = if busy { ("ExternalCancelRefresh", "Cancel Refresh") } else if stale { ("ExternalRefresh", "Retry") } else { ("ExternalRefresh", "Refresh") };
     ui.button(bar, refresh_id, refresh_text, [action_x, 33.0, 105.0, 28.0], false);
     ui.button(bar, "ExternalOpenReport", format!("Report ({issues})"), [action_x + 111.0, 33.0, 94.0, 28.0], ui.ui().content == Content::Report);
@@ -236,6 +267,11 @@ pub(super) fn node_rows(state: &State) -> Vec<(&crate::external_projects::cocos:
     rows
 }
 
+pub(super) fn scene_rows(state: &State) -> impl Iterator<Item = (usize, &crate::external_projects::cocos::Scene)> {
+    state.session().into_iter().flat_map(|session| session.data.scenes.iter().enumerate())
+        .filter(|(_, scene)| Path::new(&scene.path).extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("scene")))
+}
+
 fn visible(total: usize, requested: usize, height: f32, reserved: f32, row: f32) -> (usize, usize) {
     let count = (((height - reserved).max(0.0) / row).floor() as usize).min(256);
     (requested.min(total.saturating_sub(count)), count)
@@ -248,16 +284,16 @@ fn project(ui: &mut Ui<'_>, parent: UiNodeId, rect: Rect, heading: bool) {
         ui.row(panel, "ExternalProjectTitle", "Project", [0.0, 0.0, width, TITLE], false, pk::HI); TITLE
     } else { 0.0 };
     let list = ui.panel(panel, "ExternalProjectList", [0.0, offset, width, height - offset], pk::SIDE, true);
-    let scene_count = ui.ui().session().unwrap().data.scenes.len();
+    let scene_count = scene_rows(ui.ui()).count();
     if ui.ui().project_scenes {
         ui.button(list, "ExternalAssetsMode", "Assets", [5.0, 0.0, 68.0, ROW], false);
         ui.label(list, "ExternalScenesHeading", format!("Scenes ({scene_count})"), [82.0, 0.0, width - 94.0, ROW], pk::HI, 12.0);
         let (start, count) = visible(scene_count, ui.ui().pages.scenes, height - offset, ROW * 2.0, ROW);
         ui.ui().project_scroll.set(ScrollWindow { total: scene_count, start, count });
-        for (row, index) in (start..(start + count).min(scene_count)).enumerate() {
-            let scene = &ui.ui().session().unwrap().data.scenes[index];
-            let selected = ui.ui().selected_scene.as_ref() == Some(&scene.id);
-            let title = shorten(&scene.path, ((width - 20.0) / 7.0).max(12.0) as usize);
+        let rows: Vec<_> = scene_rows(ui.ui()).skip(start).take(count).map(|(index, scene)| {
+            (index, file_name(&scene.path).to_owned(), ui.ui().selected_scene.as_ref() == Some(&scene.id))
+        }).collect();
+        for (row, (index, title, selected)) in rows.into_iter().enumerate() {
             ui.row(list, &format!("ExternalScene_{index}"), title, [5.0, (row + 1) as f32 * ROW, width - 13.0, ROW], selected, pk::TEXT);
         }
         if start + count < scene_count && count > 0 {
@@ -274,12 +310,14 @@ fn project(ui: &mut Ui<'_>, parent: UiNodeId, rect: Rect, heading: bool) {
     }
     let searching = !ui.ui().asset_query.is_empty();
     let search_focused = ui.ui().search_focused();
-    let query = ui.ui().asset_query.clone();
-    let ime_preedit = if search_focused { ui.ui().ime_preedit.clone() } else { String::new() };
+    let search_width = width - 44.0;
+    let preedit = if search_focused { ui.ui().ime_preedit.as_str() } else { "" };
+    let (query, ime_preedit) = search_display(&ui.ui().asset_query, preedit, search_focused, search_width - 10.0);
     ui.ui().focus_order.borrow_mut().push("ExternalAssetSearch".into());
     ui.node(list, "ExternalAssetSearch", WidgetKind::TextInput { value: query, placeholder: "Search assets by path".into(), focused: search_focused, ime_preedit },
-        [5.0, ROW, width - 44.0, ROW], UiStyle { fill_color: pk::INPUT, text_color: pk::TEXT, border_width: 1.0,
-            border_color: if search_focused { pk::SEL_BORDER } else { pk::LINE }, padding: 4.0, font_size: 12.0, ..Default::default() });
+        [5.0, ROW, search_width, ROW], UiStyle { fill_color: pk::INPUT, text_color: pk::TEXT, border_width: 1.0,
+            border_color: if search_focused { pk::SEL_BORDER } else { pk::LINE }, padding: 4.0, font_size: 12.0,
+            text_align: TextAlign::Left, ellipsis: true, ..Default::default() });
     if searching { ui.button(list, "ExternalClearAssetSearch", "×", [width - 37.0, ROW, 29.0, ROW], false); }
     let (total, start, count, rows) = {
         let rows = asset_rows(ui.ui());
@@ -292,14 +330,15 @@ fn project(ui: &mut Ui<'_>, parent: UiNodeId, rect: Rect, heading: bool) {
     ui.ui().project_scroll.set(ScrollWindow { total, start, count });
     for (offset, (index, depth)) in rows.into_iter().enumerate() {
         let asset = &ui.ui().session().unwrap().data.assets.entries()[index];
-        let title = if searching { &asset.path } else { asset.path.rsplit('/').next().unwrap_or(&asset.path) }.to_owned();
+        let title = if searching { asset.path.as_str() } else { file_name(&asset.path) }.to_owned();
         let (directory, expanded, selected, kind) = (asset.directory, ui.ui().project_open.contains(&asset.path), matches!(&ui.ui().selected, Some(Selection::Asset(id)) if id == &asset.id), asset.kind.as_str());
         let (glyph, color) = if directory { (ic::FOLDER_OPEN, pk::IC_FOLDER) } else if kind == "scene" || kind == "prefab" { (ic::BOX, pk::TEXT) }
             else if kind == "script" { (ic::FILE_CODE_2, pk::IC_DB) } else if kind == "image" { (ic::IMAGE, pk::IC_IMAGE) } else { (ic::FILE, pk::TEXT) };
         let y = (offset + 2) as f32 * ROW;
         let indent = 8.0 + (depth as f32 * 12.0).min(width / 4.0);
-        if directory { ui.row(list, &format!("ExternalAssetToggle_{index}"), if expanded { "▾" } else { "▸" }, [indent, y, 20.0, ROW], false, pk::TEXT); }
-        ui.row(list, &format!("ExternalAsset_{index}"), shorten(&title, ((width - indent - 48.0) / 7.0).max(12.0) as usize),
+        if directory { ui.tree_toggle(list, &format!("ExternalAssetToggle_{index}"), expanded, [indent, y, 20.0, ROW]); }
+        let title = if searching { fit_tail(&title, width - indent - 58.0) } else { title };
+        ui.row(list, &format!("ExternalAsset_{index}"), title,
             [indent + 32.0, y, width - indent - 42.0, ROW], selected, pk::TEXT);
         let icon = crate::kit::icon(ui.tree, format!("ExternalAssetIcon_{index}"), glyph, 12.0, color);
         if let Some(node) = ui.tree.get_mut(icon) { node.style.absolute_pos = Some([indent + 21.0, y + 6.0]); node.style.hit_test_transparent = true; }
@@ -323,7 +362,7 @@ fn hierarchy(ui: &mut Ui<'_>, parent: UiNodeId, rect: Rect, heading: bool) {
         ui.label(panel, "ExternalHierarchyEmpty", "Select a scene in Project", [8.0, start_y, width - 16.0, ROW], pk::MUTED, 12.0);
         return;
     };
-    ui.copy(panel, "ExternalScenePath", "", &path, [5.0, start_y, width - 10.0, 28.0], false);
+    ui.copy_path(panel, "ExternalScenePath", "", &path, [5.0, start_y, width - 10.0, 28.0], false);
     let list_height = height - start_y - 29.0;
     let list = ui.panel(panel, "ExternalHierarchyList", [0.0, start_y + 29.0, width, list_height], pk::SIDE, true);
     let (total, start, count, rows) = {
@@ -345,8 +384,15 @@ fn hierarchy(ui: &mut Ui<'_>, parent: UiNodeId, rect: Rect, heading: bool) {
     for (offset, (index, depth, title, children, open, selected, active)) in rows.into_iter().enumerate() {
         let indent = 4.0 + (depth as f32 * 13.0).min(width * 0.4);
         let y = offset as f32 * ROW;
-        if children { ui.row(list, &format!("ExternalNodeToggle_{index}"), if open { "▾" } else { "▸" }, [indent, y, 20.0, ROW], false, pk::TEXT); }
-        ui.row(list, &format!("ExternalNode_{index}"), title, [indent + 20.0, y, width - indent - 28.0, ROW], selected, if active { pk::HI } else { pk::MUTED });
+        if children { ui.tree_toggle(list, &format!("ExternalNodeToggle_{index}"), open, [indent, y, 20.0, ROW]); }
+        let hidden = ui.ui().preview.suppressed.contains(&index);
+        let can_hide = active && ui.ui().frame().is_some() && width - indent > 72.0;
+        let trailing = if can_hide { 51.0 } else { 28.0 };
+        ui.row(list, &format!("ExternalNode_{index}"), title, [indent + 20.0, y, width - indent - trailing, ROW], selected, if active && !hidden { pk::HI } else { pk::MUTED });
+        if can_hide {
+            ui.icon_button(list, &format!("ExternalNodeVisibility_{index}"), if hidden { ic::EYE_OFF } else { ic::EYE },
+                [width - 31.0, y, 22.0, ROW], true, if hidden { "Show in preview" } else { "Hide in preview" });
+        }
     }
     if start + count < total { ui.row(list, "ExternalHierarchyMore", "More nodes…", [5.0, count as f32 * ROW, width - 13.0, ROW], false, pk::INFO); }
     ui.scroll_bar(list, "ExternalNodeScroll", width, list_height, total, start, count);
@@ -356,8 +402,18 @@ fn preview(ui: &mut Ui<'_>, parent: UiNodeId, rect: Rect) {
     let [_, _, width, height] = rect;
     let panel = ui.panel(parent, "ExternalPreview", rect, pk::CANVAS, true);
     let t = ui.ui().scene().map(|scene| scene.name.clone()).unwrap_or_else(|| "Preview".into());
-    let camera = ui.ui().preview.frame.as_ref().map(|frame| frame.camera.clone()).unwrap_or_default();
-    ui.label(panel, "ExternalSceneTitle", t, [8.0, 5.0, width - 170.0, 24.0], pk::HI, 13.0);
+    let mut camera = ui.ui().preview.frame.as_ref().map(|frame| frame.camera.clone()).unwrap_or_default();
+    if width > 465.0 && let Some(scene) = ui.ui().scene() {
+        let separator = if camera.is_empty() { "" } else { "  ·  " };
+        let scope = if scene.serialized.is_some() { "expanded nodes" } else { "nodes" };
+        camera.push_str(&format!("{separator}{} {scope}", scene.nodes.len()));
+    }
+    let filtered = !ui.ui().preview.hidden.is_empty();
+    let title_width = (width - if filtered { 255.0 } else { 170.0 }).max(0.0);
+    ui.label(panel, "ExternalSceneTitle", fit_tail(&t, title_width), [8.0, 5.0, title_width, 24.0], pk::HI, 13.0);
+    if filtered {
+        ui.button(panel, "ExternalShowAll", "Show all", [width - 220.0, 4.0, 80.0, 28.0], false);
+    }
     ui.button(panel, "ExternalFit", "Fit", [width - 135.0, 4.0, 54.0, 28.0], ui.ui().preview.zoom.is_none());
     ui.button(panel, "ExternalActualSize", "100%", [width - 76.0, 4.0, 66.0, 28.0], ui.ui().preview.zoom == Some(1.0));
     ui.label(panel, "ExternalCameraSummary", camera, [8.0, 32.0, width - 16.0, 24.0], pk::MUTED, 12.0);
@@ -379,7 +435,12 @@ fn preview(ui: &mut Ui<'_>, parent: UiNodeId, rect: Rect) {
         ui.label(view, "ExternalPreviewEmpty", message, [PAD, PAD, view_size[0] - 2.0 * PAD, 48.0], pk::MUTED, 12.0);
     }
     if status == Some("PARTIAL") {
-        ui.label(panel, "ExternalPreviewStatus", "Partial preview", [8.0, height - 35.0, width - 130.0, 28.0], pk::WARN, 12.0);
+        let message = if ui.ui().preview.receiver.is_some() {
+            "Updating preview…".into()
+        } else if filtered {
+            format!("Partial preview · {} hidden", ui.ui().preview.suppressed.len())
+        } else { "Partial preview".into() };
+        ui.label(panel, "ExternalPreviewStatus", message, [8.0, height - 35.0, width - 130.0, 28.0], pk::WARN, 12.0);
         ui.button(panel, "ExternalViewReport", "View Report", [width - 113.0, height - 35.0, 105.0, 28.0], false);
     }
     if status == Some("UNAVAILABLE") {
@@ -393,12 +454,31 @@ pub(super) fn fit_zoom(tree: &UiTree, ui: &State) -> Option<f32> {
     Some((viewport.width / pixels.width() as f32).min(viewport.height / pixels.height() as f32))
 }
 
-fn shorten(value: &str, count: usize) -> String {
-    if value.chars().count() <= count { return value.into(); }
-    let half = (count - 1) / 2;
-    let left: String = value.chars().take(half).collect();
-    let tail: Vec<_> = value.chars().rev().take(half).collect();
-    format!("{left}…{}", tail.into_iter().rev().collect::<String>())
+fn file_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or(path)
+}
+
+fn fit_tail(value: &str, width: f32) -> String {
+    let measure = |text: &str| crate::kit::measure(text, 12.0, FontKind::Sans);
+    if measure(value) <= width { return value.into(); }
+    if measure("…") > width { return String::new(); }
+    let chars: Vec<_> = value.char_indices().map(|(index, _)| index).collect();
+    let (mut low, mut high) = (0, chars.len());
+    while low < high {
+        let mid = (low + high).div_ceil(2);
+        let candidate = format!("…{}", &value[chars[chars.len() - mid]..]);
+        if measure(&candidate) <= width { low = mid; } else { high = mid - 1; }
+    }
+    if low == 0 { "…".into() } else { format!("…{}", &value[chars[chars.len() - low]..]) }
+}
+
+fn search_display(value: &str, preedit: &str, focused: bool, width: f32) -> (String, String) {
+    let measure = |text: &str| crate::kit::measure(text, 12.0, FontKind::Sans);
+    // The painter appends the IME composition and caret to an explicitly aligned input.
+    let width = (width - if focused { measure("|") } else { 0.0 }).max(0.0);
+    let preedit = fit_tail(preedit, width);
+    let query = fit_tail(value, (width - measure(&preedit)).max(0.0));
+    (query, preedit)
 }
 
 pub(super) fn references(ui: &State, cursor: usize) -> Option<crate::external_projects::Page<&crate::external_projects::cocos::Reference>> {
@@ -407,4 +487,29 @@ pub(super) fn references(ui: &State, cursor: usize) -> Option<crate::external_pr
         None => ui.selected_scene.as_ref()?,
     };
     Some(ui.session()?.list_references(id, cursor))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn search_display_keeps_the_path_tail_and_ime_composition() {
+        let measure = |text: &str| crate::kit::measure(text, 12.0, FontKind::Sans);
+        let file = "登录界面.prefab";
+        let path = format!("assets/resources/prefab/ui/game/{file}");
+        let composition = "测试";
+        let width = measure(&format!("…{file}")) + measure(composition) + measure("|") + 2.0;
+        let (query, preedit) = search_display(&path, composition, true, width);
+        assert!(query.starts_with('…') && query.ends_with(file));
+        assert_eq!(preedit, composition);
+        assert!(measure(&format!("{query}{preedit}|")) <= width);
+        assert_eq!(search_display("short.scene", "", false, 200.0), ("short.scene".to_owned(), String::new()));
+    }
+
+    #[test]
+    fn scene_names_show_the_file_without_its_parent_folders() {
+        assert_eq!(file_name("assets/scene/tower.scene"), "tower.scene");
+        assert_eq!(file_name(r"assets\scene\tower.scene"), "tower.scene");
+    }
 }

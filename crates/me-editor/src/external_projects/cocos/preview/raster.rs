@@ -16,7 +16,7 @@ pub(super) struct Sprite {
     pub(super) color: [u8; 4],
 }
 
-pub(super) fn render(camera: &PreviewCamera, sprites: &[Sprite], width: u32, height: u32) -> (RgbaImage, bool) {
+pub(super) fn render<'a>(camera: &PreviewCamera, sprites: impl IntoIterator<Item = &'a Sprite>, width: u32, height: u32) -> (RgbaImage, bool) {
     let mut frame = RgbaImage::from_pixel(width, height, Rgba(camera.clear));
     let view = Screen::new(camera, width, height);
     let mut budget = MAX_SAMPLES;

@@ -114,7 +114,15 @@ pub(super) fn details(ui: &mut Ui<'_>, parent: UiNodeId, rect: Rect, heading: bo
     for (row, detail) in rows.into_iter().enumerate() {
         let y = row as f32 * row_height;
         match detail {
-            DetailRow::Value { id, title, value } => ui.copy(list, &id, &title, &value, [0.0, y, width - 8.0, ROW], target.as_ref() == Some(&id)),
+            DetailRow::Value { id, title, value } => {
+                let rect = [0.0, y, width - 8.0, ROW];
+                let selected = target.as_ref() == Some(&id);
+                if matches!(id.as_str(), "ExternalAssetPath" | "ExternalSelectedScene" | "ExternalScriptPath" | "ExternalNodePath") {
+                    ui.copy_path(list, &id, &title, &value, rect, selected);
+                } else {
+                    ui.copy(list, &id, &title, &value, rect, selected);
+                }
+            }
             DetailRow::Component { index, title, selected } => { ui.row(list, &format!("ExternalComponent_{index}"), title, [0.0, y, width - 8.0, ROW], selected, pk::INFO); }
             DetailRow::Reference { index, property, value, target } => {
                 let resolved = value.starts_with("Resolved");

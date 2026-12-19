@@ -81,6 +81,8 @@ pub(crate) struct Prepared {
     path: String,
     camera: Option<PreviewCamera>,
     sprites: Arc<[Sprite]>,
+    /// One node owner per submitted layer, including glyph and skeleton quads.
+    owners: Arc<[usize]>,
     scene_diagnostic_count: usize,
 }
 
@@ -93,6 +95,10 @@ impl Prepared {
     }
 
     pub(crate) fn render(&self, width: u32, height: u32, dpr: f32) -> Result<Preview, PreviewSizeError> {
+        self.render_visible(width, height, dpr, &std::collections::BTreeSet::new())
+    }
+
+    pub(crate) fn render_visible(&self, width: u32, height: u32, dpr: f32, hidden: &std::collections::BTreeSet<usize>) -> Result<Preview, PreviewSizeError> {
         let [width, height] = frame_size(width, height, dpr)?;
         let mut frame = Preview {
             sprite_count: self.sprite_count, label_count: self.label_count, spine_layers: self.spine_layers,
@@ -100,7 +106,9 @@ impl Prepared {
             diagnostic_count: self.scene_diagnostic_count + self.issues.len(),
         };
         if let Some(camera) = &self.camera {
-            let (pixels, incomplete) = raster::render(camera, &self.sprites, width, height);
+            let layers = self.sprites.iter().zip(self.owners.iter())
+                .filter_map(|(sprite, owner)| (!hidden.contains(owner)).then_some(sprite));
+            let (pixels, incomplete) = raster::render(camera, layers, width, height);
             frame.pixels = Some(pixels);
             if incomplete {
                 frame.status = PreviewStatus::Partial;
@@ -125,7 +133,7 @@ fn frame_size(width: u32, height: u32, dpr: f32) -> Result<[u32; 2], PreviewSize
 pub(super) fn prepare(scene: &Scene, assets: &AssetIndex, source: &Source, textures: &mut TextureCache) -> Prepared {
     let mut prepared = Prepared {
         status: PreviewStatus::Unavailable, issues: Vec::new(), path: scene.path.clone(), camera: None,
-        sprite_count: 0, label_count: 0, spine_layers: 0, sprites: Arc::default(), scene_diagnostic_count: scene.issues.len(),
+        sprite_count: 0, label_count: 0, spine_layers: 0, sprites: Arc::default(), owners: Arc::default(), scene_diagnostic_count: scene.issues.len(),
     };
     if scene.components.iter().any(|component| component.raw_type == "cc.Sprite")
         && enabled_components(scene, "cc.Sprite").next().is_none() {
@@ -136,6 +144,7 @@ pub(super) fn prepare(scene: &Scene, assets: &AssetIndex, source: &Source, textu
     let mut labels = labels::Labels::default();
     let mut spines = spine::Spines::default();
     let mut sprites = Vec::new();
+    let mut owners = Vec::new();
     for node in &scene.nodes {
         if source.check_cancelled().is_err() { break; }
         if node.object_index != canvas_index && !node.parent.is_some_and(|parent| canvas_branch.contains(&parent)) { continue; }
@@ -222,6 +231,7 @@ pub(super) fn prepare(scene: &Scene, assets: &AssetIndex, source: &Source, textu
             sprites.push(Sprite { frame, world, min, max, mapping, color: color(raw, "_color", [255; 4]) });
             prepared.sprite_count += 1;
         }
+        owners.resize(sprites.len(), node.object_index);
     }
     if sprites.is_empty() {
         prepared.issues.push(issue(scene, "PREVIEW_BACKGROUND_ONLY", None, "cc.Sprite", "No supported visual component was submitted. Only the preview background is available", None));
@@ -229,6 +239,7 @@ pub(super) fn prepare(scene: &Scene, assets: &AssetIndex, source: &Source, textu
     prepared.status = if scene.issues.iter().all(|issue| issue.severity == "info") && prepared.issues.is_empty() { PreviewStatus::Ready } else { PreviewStatus::Partial };
     prepared.camera = Some(camera);
     prepared.sprites = sprites.into();
+    prepared.owners = owners.into();
     prepared
 }
 

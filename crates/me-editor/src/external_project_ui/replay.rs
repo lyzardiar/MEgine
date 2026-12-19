@@ -294,5 +294,39 @@ fn external_creator_gpu_project_switches_documents() {
         for pixel in inside.to_image().pixels() { colors.insert(pixel.0); if colors.len() > 16 { break; } }
         assert!(colors.len() > 16, "composited viewport is empty");
         result.save(evidence.join(format!("workspace-{index}.png"))).unwrap();
+        if let Ok(node_name) = std::env::var("ME_EXTERNAL_TEST_HIDE")
+            && let Some((row, object)) = view::node_rows(replay.ui()).iter().enumerate().find_map(|(row, (node, _))| {
+                (node.name == node_name).then_some((row, node.object_index))
+            })
+        {
+            let settle = |replay: &mut Replay| {
+                let start = Instant::now();
+                while replay.ui().preview.receiver.is_some() {
+                    let _ = poll_effect(&mut replay.state, None);
+                    assert!(start.elapsed() < Duration::from_secs(20));
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            };
+            replay.ui_mut().pages.nodes = row;
+            let before = replay.ui().session().unwrap().report().source_reads;
+            replay.click(&format!("ExternalNodeVisibility_{object}")).unwrap();
+            settle(&mut replay);
+            let (_, filtered) = replay.ui().frame().unwrap();
+            assert_ne!(filtered.as_raw(), frame.as_raw());
+            let filtered = Arc::clone(filtered);
+            let hidden_tree = replay.layout();
+            let paint = comp.collect_ui_paint(&hidden_tree);
+            comp.set_external_frame(Some(&filtered));
+            comp.render_frame(&[], Default::default(), false, &paint, &output.view, [1600, 900]);
+            let pixels = output.readback_rgba8(&gpu).unwrap();
+            image::RgbaImage::from_raw(1600, 900, pixels).unwrap()
+                .save(evidence.join(format!("workspace-{index}-filtered.png"))).unwrap();
+            println!("hide {node_name}, {} suppressed nodes", replay.ui().preview.suppressed.len());
+            replay.click("ExternalShowAll").unwrap();
+            settle(&mut replay);
+            assert_eq!(replay.ui().frame().unwrap().1.as_raw(), frame.as_raw());
+            assert_eq!(replay.ui().session().unwrap().report().source_reads, before);
+            assert!(replay.ui().preview.hidden.is_empty());
+        }
     }
 }

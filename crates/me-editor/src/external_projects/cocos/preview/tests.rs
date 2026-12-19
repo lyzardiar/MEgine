@@ -120,6 +120,12 @@ fn external_preview_frames_prefab_in_root_space() {
     assert_eq!(pixels.get_pixel(16, 16).0, [0; 4]);
     assert_eq!(pixels.get_pixel(96, 88).0, [224, 80, 48, 255]);
     assert_eq!(pixels.get_pixel(224, 152).0, [48, 208, 112, 255]);
+    let reads = source.reads();
+    let hidden = prepared.owners.iter().copied().collect();
+    let masked = prepared.render_visible(320, 240, 1.0, &hidden).unwrap().pixels.unwrap();
+    assert!(masked.pixels().all(|p| p.0[3] == 0));
+    assert_eq!(prepared.render(320, 240, 1.0).unwrap().pixels.unwrap(), pixels);
+    assert_eq!(source.reads(), reads);
 }
 
 #[test]

@@ -31,27 +31,27 @@ pub(super) fn attach(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
                 let name = probe.declaration.map_or("External project", |adapter| adapter.name);
                 format!("{} · {name} {version} · Read-only", probe.name)
             });
-            let path = ui.ui().pending.as_ref().map_or_else(String::new, |path| path.display().to_string());
+            let path = ui.ui().pending.as_deref().map_or_else(String::new, me_project::cache_paths::display);
             ui.label(panel, "ExternalProgress", if loading.is_some() { "Opening read-only preview…" } else { "Checking project…" }, [13.0, 43.0, width - 26.0, ROW], pk::HI, 13.0);
-            ui.copy(panel, "ExternalPendingPath", "Folder", &path, [6.0, 67.0, width - 12.0, ROW], false);
+            ui.copy_path(panel, "ExternalPendingPath", "Folder", &path, [6.0, 67.0, width - 12.0, ROW], false);
             if let Some(loading) = loading { ui.label(panel, "ExternalDetectedProject", loading, [13.0, 94.0, width - 26.0, ROW], pk::INFO, 12.0); }
             footer(ui, panel, width, h, &[(PREFERENCES, "Preferences…", 112.0), ("ExternalCancel", "Cancel", 80.0)]);
         }
         Dialog::Rejected => rejected(ui, panel, width, h),
         Dialog::Choice { root, matches, selected } => {
-            let root = root.display().to_string();
+            let root = me_project::cache_paths::display(root);
             let selected = *selected;
             let choices: Vec<_> = matches.iter().enumerate().take(8).map(|(i, (adapter, probe))| (i, format!("{} · Detected {}", adapter.name, version_text(probe.version.as_ref())))).collect();
             heading(ui, panel, width, "Choose an External Project Adapter");
-            ui.copy(panel, "ExternalChoicePath", "Folder", &root, [6.0, 43.0, width - 12.0, ROW], false);
+            ui.copy_path(panel, "ExternalChoicePath", "Folder", &root, [6.0, 43.0, width - 12.0, ROW], false);
             for (i, title) in choices { ui.row(panel, &format!("ExternalChoice_{i}"), title, [6.0, 74.0 + i as f32 * ROW, width - 12.0, ROW], selected == Some(i), pk::TEXT); }
             if selected.is_some() { footer(ui, panel, width, h, &[("ExternalContinue", "Continue", 95.0), ("ExternalCancel", "Cancel", 80.0)]); }
             else { footer(ui, panel, width, h, &[("ExternalCancel", "Cancel", 80.0)]); }
         }
         Dialog::ProbeReport => {
             heading(ui, panel, width, "Compatibility Report");
-            let path = ui.ui().blocked.as_ref().map_or_else(String::new, |(path, _)| path.display().to_string());
-            ui.copy(panel, "ExternalProbePath", "Folder", &path, [6.0, 38.0, width - 12.0, ROW], false);
+            let path = ui.ui().blocked.as_ref().map_or_else(String::new, |(path, _)| me_project::cache_paths::display(path));
+            ui.copy_path(panel, "ExternalProbePath", "Folder", &path, [6.0, 38.0, width - 12.0, ROW], false);
             report(ui, panel, [5.0, 66.0, width - 10.0, h - 111.0], true);
             footer(ui, panel, width, h, &[("ExternalCancel", "Back", 80.0)]);
         }
@@ -122,7 +122,7 @@ fn folder(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32, kind: Folde
 
 fn rejected(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32) {
     let Some((root, probe)) = ui.ui().blocked.as_ref() else { return; };
-    let path = root.display().to_string();
+    let path = me_project::cache_paths::display(root);
     let code = probe.issues.first().map_or(probe.status, |issue| issue.code);
     let status = match code {
         "NOT_RECOGNIZED" => "Project format not recognized",
@@ -137,7 +137,7 @@ fn rejected(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32) {
     let detail = probe.issues.first().map(describe_issue);
     heading(ui, panel, width, "Open External Project");
     ui.label(panel, "ExternalRejectedTitle", status, [13.0, 42.0, width - 26.0, ROW], pk::ERR, 14.0);
-    ui.copy(panel, "ExternalRejectedPath", "Folder", &path, [6.0, 68.0, width - 12.0, ROW], false);
+    ui.copy_path(panel, "ExternalRejectedPath", "Folder", &path, [6.0, 68.0, width - 12.0, ROW], false);
     ui.copy(panel, "ExternalRejectedCode", "Code", code, [6.0, 95.0, width - 12.0, ROW], false);
     if matches!(code, "VERSION_UNKNOWN" | "VERSION_UNSUPPORTED") {
         ui.copy(panel, "ExternalRejectedVersion", version_field, &version, [6.0, 122.0, width - 12.0, ROW], false);
