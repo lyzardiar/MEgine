@@ -3,6 +3,8 @@ use std::{path::Path, sync::atomic::AtomicBool};
 use super::mapping::Mapping;
 use super::*;
 
+mod selection;
+
 fn fixture() -> (Source, AssetIndex, Scene) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../fixtures/external-projects/Cocos385ReadOnlyDemo");
@@ -121,7 +123,11 @@ fn external_preview_frames_prefab_in_root_space() {
     assert_eq!(pixels.get_pixel(96, 88).0, [224, 80, 48, 255]);
     assert_eq!(pixels.get_pixel(224, 152).0, [48, 208, 112, 255]);
     let reads = source.reads();
+    let visible = BTreeSet::new();
+    assert_eq!(prepared.pick([320, 240], [96.0, 88.0], &visible), Some(prepared.owners[0]));
+    assert_eq!(prepared.pick([320, 240], [224.0, 152.0], &visible), Some(prepared.owners[1]));
     let hidden = prepared.owners.iter().copied().collect();
+    assert_eq!(prepared.pick([320, 240], [96.0, 88.0], &hidden), None);
     let masked = prepared.render_visible(320, 240, 1.0, &hidden).unwrap().pixels.unwrap();
     assert!(masked.pixels().all(|p| p.0[3] == 0));
     assert_eq!(prepared.render(320, 240, 1.0).unwrap().pixels.unwrap(), pixels);

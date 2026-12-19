@@ -373,30 +373,13 @@ impl State {
     fn select_linked_node(&mut self, indices: &[usize], form: &Form) -> Option<()> {
         let scene = self.scene().filter(|scene| scene.path == form.path)?;
         let mut node = scene.node(scene.root)?;
-        let mut ancestors = Vec::with_capacity(indices.len());
         for &ordinal in indices {
-            ancestors.push(node.id.clone());
             node = scene.node(*node.children.get(ordinal)?)?;
         }
         if form.value("name")? != node.name {
             return None;
         }
-        let index = node.object_index;
-        self.selected = Some(Selection::Node(node.id.clone()));
-        self.targeted_field = None;
-        self.references = false;
-        self.left_tab = super::LeftTab::Hierarchy;
-        self.content = Content::Details;
-        for ancestor in ancestors {
-            self.hierarchy_closed.remove(&ancestor);
-        }
-        self.pages.nodes = super::view::node_rows(self)
-            .iter()
-            .position(|(node, _)| node.object_index == index)?
-            .saturating_sub(3);
-        self.pages.details = 0;
-        self.focus(format!("ExternalNode_{index}"));
-        Some(())
+        self.reveal_node(node.object_index)
     }
     pub(super) fn reject_link_refresh(&mut self) {
         if let Some(link) = &mut self.link

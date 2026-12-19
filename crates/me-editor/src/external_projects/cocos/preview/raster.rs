@@ -4,6 +4,9 @@ use image::{Rgba, RgbaImage};
 use super::{PreviewCamera, textures::Frame};
 use super::mapping::Mapping;
 
+mod selection;
+pub(super) use selection::{Coverage, pick};
+
 pub(super) const MAX_SAMPLES: u64 = 64_000_000;
 
 #[derive(Debug)]
@@ -21,12 +24,18 @@ pub(super) fn render<'a>(camera: &PreviewCamera, sprites: impl IntoIterator<Item
     let view = Screen::new(camera, width, height);
     let mut budget = MAX_SAMPLES;
     for sprite in sprites {
-        if !draw(&mut frame, camera, &view, sprite, &mut budget) { return (frame, true); }
+        match project(camera, &view, sprite, &mut budget) {
+            Ok(Some(layer)) => layer.draw(&mut frame),
+            Ok(None) => {}
+            Err(()) => return (frame, true),
+        }
     }
     (frame, false)
 }
 
 struct Screen {
+    width: u32,
+    height: u32,
     min: Vec2,
     max: Vec2,
     center: Vec2,
@@ -43,12 +52,30 @@ impl Screen {
         let min = margin + fitted * Vec2::new(x, 1.0 - y - h);
         let max = min + fitted * Vec2::new(w, h);
         let scale = (max.y - min.y) * 0.5 / camera.half_height;
-        Self { min, max, center: (min + max) * 0.5, scale: Vec2::new(scale, -scale) }
+        Self { width, height, min, max, center: (min + max) * 0.5, scale: Vec2::new(scale, -scale) }
     }
 }
 
-fn draw(frame: &mut RgbaImage, camera: &PreviewCamera, view: &Screen, sprite: &Sprite, budget: &mut u64) -> bool {
-    if sprite.color[3] == 0 { return true; }
+struct Projection<'a> {
+    sprite: &'a Sprite,
+    camera: &'a PreviewCamera,
+    rect: [u32; 4],
+    bottom_left: Vec2,
+    x_axis: Vec2,
+    y_axis: Vec2,
+    determinant: f32,
+    depth: f32,
+    depth_x: f32,
+    depth_y: f32,
+    full_depth: bool,
+    nearest: bool,
+    tint: [f32; 4],
+}
+
+// All consumers account for the same raster rectangle before sampling.
+// An exhausted budget stops traversal, even if the next layer is smaller.
+fn project<'a>(camera: &'a PreviewCamera, view: &Screen, sprite: &'a Sprite, budget: &mut u64) -> Result<Option<Projection<'a>>, ()> {
+    if sprite.color[3] == 0 { return Ok(None); }
     let local_to_camera = camera.view * sprite.world;
     let bottom_left = local_to_camera.transform_point3(sprite.min.extend(0.0));
     let size = sprite.max - sprite.min;
@@ -59,39 +86,57 @@ fn draw(frame: &mut RgbaImage, camera: &PreviewCamera, view: &Screen, sprite: &S
     let depth_y = -y_axis.z;
     let min_depth = depth + depth_x.min(0.0) + depth_y.min(0.0);
     let max_depth = depth + depth_x.max(0.0) + depth_y.max(0.0);
-    if max_depth < camera.near || min_depth > camera.far { return true; }
+    if max_depth < camera.near || min_depth > camera.far { return Ok(None); }
 
     let bottom_left = view.center + bottom_left.truncate() * view.scale;
     let x_axis = x_axis.truncate() * view.scale;
     let y_axis = y_axis.truncate() * view.scale;
     let determinant = x_axis.perp_dot(y_axis);
-    if !determinant.is_finite() || determinant.abs() < f32::EPSILON { return true; }
+    if !determinant.is_finite() || determinant.abs() < f32::EPSILON { return Ok(None); }
     let min = (bottom_left + x_axis.min(Vec2::ZERO) + y_axis.min(Vec2::ZERO)).max(view.min);
     let max = (bottom_left + x_axis.max(Vec2::ZERO) + y_axis.max(Vec2::ZERO)).min(view.max);
     let [left, top] = (min - Vec2::splat(0.5)).ceil().max(Vec2::ZERO).to_array().map(|edge| edge as u32);
     let [right, bottom] = (max - Vec2::splat(0.5)).ceil().max(Vec2::ZERO).to_array().map(|edge| edge as u32);
-    let right = right.min(frame.width());
-    let bottom = bottom.min(frame.height());
-    if right <= left || bottom <= top { return true; }
+    let right = right.min(view.width);
+    let bottom = bottom.min(view.height);
+    if right <= left || bottom <= top { return Ok(None); }
     let samples = u64::from(right - left) * u64::from(bottom - top);
-    if samples > *budget { return false; }
+    if samples > *budget { return Err(()); }
     *budget -= samples;
 
     let full_depth = min_depth >= camera.near && max_depth <= camera.far;
     let nearest = sprite.frame.nearest[usize::from(x_axis.length() >= sprite.frame.crop[2] as f32 && y_axis.length() >= sprite.frame.crop[3] as f32)];
     let tint = sprite.color.map(|component| f32::from(component) / 255.0);
-    for row in top..bottom {
-        for column in left..right {
-            let point = Vec2::new(column as f32 + 0.5, row as f32 + 0.5) - bottom_left;
-            let u = point.perp_dot(y_axis) / determinant;
-            let v = x_axis.perp_dot(point) / determinant;
-            if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) { continue; }
-            if !full_depth && !(camera.near..=camera.far).contains(&(depth + u * depth_x + v * depth_y)) { continue; }
-            let Some((u, v)) = sprite.mapping.uv(u, v) else { continue; };
-            blend(frame.get_pixel_mut(column, row), sample(&sprite.frame, u, 1.0 - v, nearest), tint);
+    Ok(Some(Projection {
+        sprite, camera, rect: [left, top, right, bottom], bottom_left, x_axis, y_axis, determinant,
+        depth, depth_x, depth_y, full_depth, nearest, tint,
+    }))
+}
+
+impl Projection<'_> {
+    #[inline]
+    fn texel(&self, column: u32, row: u32) -> Option<[f32; 4]> {
+        let point = Vec2::new(column as f32 + 0.5, row as f32 + 0.5) - self.bottom_left;
+        let u = point.perp_dot(self.y_axis) / self.determinant;
+        let v = self.x_axis.perp_dot(point) / self.determinant;
+        if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) { return None; }
+        if !self.full_depth && !(self.camera.near..=self.camera.far).contains(&(self.depth + u * self.depth_x + v * self.depth_y)) {
+            return None;
+        }
+        let (u, v) = self.sprite.mapping.uv(u, v)?;
+        Some(sample(&self.sprite.frame, u, 1.0 - v, self.nearest))
+    }
+
+    fn draw(&self, frame: &mut RgbaImage) {
+        let [left, top, right, bottom] = self.rect;
+        for row in top..bottom {
+            for column in left..right {
+                if let Some(source) = self.texel(column, row) {
+                    blend(frame.get_pixel_mut(column, row), source, self.tint);
+                }
+            }
         }
     }
-    true
 }
 
 pub(super) fn sample(frame: &Frame, u: f32, v: f32, nearest: bool) -> [f32; 4] {

@@ -436,8 +436,16 @@ fn preview(ui: &mut Ui<'_>, parent: UiNodeId, rect: Rect) {
         let zoom = ui.ui().preview.zoom.unwrap_or_else(|| (view_size[0] / w).min(view_size[1] / h));
         let [draw_w, draw_h] = [w * zoom, h * zoom];
         let [dx, dy] = ui.ui().preview.pan;
+        let left = (view_size[0] - draw_w) * 0.5 + dx;
+        let top = (view_size[1] - draw_h) * 0.5 + dy;
         ui.node(view, "ExternalFrame", WidgetKind::ViewportSlot { view_id: VIEW_ID, title: String::new() },
-            [(view_size[0] - draw_w) * 0.5 + dx, (view_size[1] - draw_h) * 0.5 + dy, draw_w, draw_h], UiStyle::default());
+            [left, top, draw_w, draw_h], UiStyle::default());
+        if let Some([x, y, w, h]) = ui.ui().selection_bounds() {
+            ui.node(view, "ExternalSelectionOutline", WidgetKind::Panel,
+                [left + x * zoom - 3., top + y * zoom - 3., w * zoom + 6., h * zoom + 6.],
+                UiStyle { hit_test_transparent: true, fill_color: pk::CLEAR, border_color: pk::INFO,
+                    border_width: 1.5, corner_radius: 0., ..Default::default() });
+        }
     } else {
         let message = if ui.ui().scene().is_none() { reason.as_deref().unwrap_or("Select a scene or prefab in Project") }
             else if ui.ui().preview.receiver.is_some() { "Rendering preview…" } else { reason.as_deref().unwrap_or("No supported static camera or preview is available") };

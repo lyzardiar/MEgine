@@ -127,6 +127,46 @@ fn creator_link_inspects_edits_a_draft_and_syncs_the_native_selection() {
     assert!(matches!(&replay.ui().selected, Some(Selection::Node(selected)) if selected == &id));
     assert!(!replay.ui().hierarchy_closed.contains(&root_id));
     capture(&mut replay, "synced.png");
+    let outline = replay.ui().selection_bounds().expect("outlined Label");
+    let pixel = {
+        let ui = replay.ui();
+        let prepared = ui.scene().unwrap().preview.as_ref().unwrap();
+        let image = ui.frame().unwrap().1;
+        let dimensions = [image.width(), image.height()];
+        let [x, y, w, h] = outline.map(|v| v as u32);
+        (y..y + h)
+            .flat_map(|row| (x..x + w).map(move |col| [col as f32 + 0.5, row as f32 + 0.5]))
+            .find(|p| prepared.pick(dimensions, *p, &ui.preview.suppressed) == Some(object))
+            .expect("visible Label pixel")
+    };
+    assert!(crate::workspace::find_rect(&replay.layout(), "ExternalSelectionOutline").is_some());
+    replay.ui_mut().selected = None;
+    replay.ui_mut().preview.zoom = Some(0.8);
+    replay.ui_mut().preview.pan = [19., 36.];
+    let tree = replay.layout();
+    let frame = crate::workspace::find_rect(&tree, "ExternalFrame").unwrap();
+    let image = replay.ui().frame().unwrap().1;
+    let x = frame.x + pixel[0] * frame.width / image.width() as f32;
+    let y = frame.y + pixel[1] * frame.height / image.height() as f32;
+    replay
+        .controls
+        .handle_cursor_moved(x, y, Some(&tree), &mut replay.state, &mut replay.app);
+    for phase in [ElementState::Pressed, ElementState::Released] {
+        replay.controls.handle_mouse_button(
+            MouseButton::Left,
+            phase,
+            &tree,
+            &mut replay.state,
+            &mut replay.app,
+            None,
+        );
+    }
+    assert!(replay.ui().link_busy());
+    settle(&mut replay);
+    assert_eq!(text(&replay), initial);
+    assert!(matches!(&replay.ui().selected,Some(Selection::Node(selected)) if selected==&id));
+    capture(&mut replay, "picked.png");
+    replay.click("ExternalFit").unwrap();
     replay.size = [950., 690.];
     replay.click("LinkEditTab").unwrap();
     replay.click("LinkField_text").unwrap();

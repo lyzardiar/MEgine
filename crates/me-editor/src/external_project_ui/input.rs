@@ -468,7 +468,11 @@ pub(crate) fn motion(tree: Option<&UiTree>, point: [f32; 2], state: &mut EditorS
         state.hovered = crate::controls_ctx::hover_name(tree, point[0], point[1]);
     }
     let ui = &mut state.external_projects;
-    if let Some(drag) = &ui.drag {
+    if let Some(drag) = &mut ui.drag {
+        if drag.id == "ExternalLayoutClick" {
+            if within_click(point, drag.from) { return true; }
+            drag.id = "ExternalPreviewViewport";
+        }
         let delta = [point[0] - drag.from[0], point[1] - drag.from[1]];
         match drag.id {
             "ExternalSplitLeft" => ui.left_width = (drag.start[0] + delta[0]).max(200.0),
@@ -487,6 +491,32 @@ pub(crate) fn motion(tree: Option<&UiTree>, point: [f32; 2], state: &mut EditorS
     true
 }
 
+// Only a click selects. Panning, letterboxing and partially clipped layers
+// must not target a different node or discard a pending Inspector draft.
+fn pick_layout(tree: &UiTree, ui: &mut State, [x,y]: [f32;2]) -> Option<()> {
+    if ui.dialog.is_some() || ui.registry.busy() || ui.preview.receiver.is_some() { return None; }
+    let viewport = crate::workspace::find_rect(tree, "ExternalPreviewViewport")?;
+    let frame = crate::workspace::find_rect(tree, "ExternalFrame")?;
+    if !viewport.contains(x,y) || !frame.contains(x,y) || frame.width <= 0. || frame.height <= 0. {
+        return None;
+    }
+    let (_, pixels) = ui.frame()?;
+    let dimensions = [pixels.width(), pixels.height()];
+    let pixel = [
+        (x - frame.x) * dimensions[0] as f32 / frame.width,
+        (y - frame.y) * dimensions[1] as f32 / frame.height,
+    ];
+    let index = ui.scene()?.preview.as_ref()?.pick(dimensions, pixel, &ui.preview.suppressed)?;
+    if ui.link_navigation_blocked("ExternalNode_") { return None; }
+    ui.reveal_node(index)?;
+    if ui.link.is_some() { ui.link_command("LinkInspect"); }
+    Some(())
+}
+
+fn within_click(a: [f32;2], b: [f32;2]) -> bool {
+    (a[0]-b[0]).hypot(a[1]-b[1]) <= 3.
+}
+
 pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event: ElementState, state: &mut EditorState, app: &mut App) -> bool {
     if !state.external_projects.routed() {
         if button != MouseButton::Left || !event.is_pressed() || state.open_menu == OpenMenu::None { return false; }
@@ -494,13 +524,25 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
         return super::command(&name, state, app);
     }
     let ui = &mut state.external_projects;
-    if !event.is_pressed() { ui.drag = None; return true; }
+    if !event.is_pressed() {
+        if let Some(drag) = ui.drag.take()
+            && drag.id == "ExternalLayoutClick"
+            && button == MouseButton::Left
+            && within_click(point, drag.from)
+        {
+            let _ = pick_layout(tree, ui, point);
+        }
+        return true;
+    }
     let name = crate::controls_ctx::hover_name(tree, point[0], point[1]);
     let drag = match name.as_str() {
         "ExternalSplitLeft" => Some(("ExternalSplitLeft", [ui.left_width, 0.0])),
         "ExternalSplitRight" => Some(("ExternalSplitRight", [ui.right_width, 0.0])),
         "ExternalSplitVertical" => Some(("ExternalSplitVertical", [ui.top_ratio, tree.root().and_then(|root| tree.get(root)).map_or(1.0, |node| node.computed_rect.height.max(1.0))])),
-        "ExternalPreviewViewport" | "ExternalFrame" => Some(("ExternalPreviewViewport", ui.preview.pan)),
+        "ExternalPreviewViewport" | "ExternalFrame" => Some((
+            if button == MouseButton::Left { "ExternalLayoutClick" } else { "ExternalPreviewViewport" },
+            ui.preview.pan,
+        )),
         _ => None,
     };
     let modal = ui.dialog.is_some();

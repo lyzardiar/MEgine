@@ -111,6 +111,7 @@ struct Preview {
     receiver: Option<mpsc::Receiver<Frame>>,
     hidden: BTreeSet<usize>,
     suppressed: BTreeSet<usize>,
+    outline: Cell<Option<(u64, usize, Option<[f32; 4]>)>>,
     rerender: bool,
     frame: Option<Frame>,
     serial: u64,
@@ -543,6 +544,52 @@ impl State {
         self.session_report = self.session().map(Session::report);
         self.notice = None;
         if render { self.render_preview(); }
+    }
+
+    fn reveal_node(&mut self, index: usize) -> Option<()> {
+        let scene = self.scene()?;
+        let node = scene.node(index)?;
+        let mut ancestors = Vec::new();
+        let mut current = node;
+        while let Some(parent) = current.parent {
+            if ancestors.len() >= 512 { return None; }
+            current = scene.node(parent)?;
+            ancestors.push(current.id.clone());
+        }
+        self.selected = Some(Selection::Node(node.id.clone()));
+        self.targeted_field = None;
+        self.references = false;
+        self.left_tab = LeftTab::Hierarchy;
+        self.content = Content::Details;
+        for ancestor in ancestors {
+            self.hierarchy_closed.remove(&ancestor);
+        }
+        self.pages.nodes = view::node_rows(self).iter()
+            .position(|(node, _)| node.object_index == index)?.saturating_sub(3);
+        self.pages.details = 0;
+        self.focus(format!("ExternalNode_{index}"));
+        Some(())
+    }
+
+    fn selection_bounds(&self) -> Option<[f32; 4]> {
+        if self.preview.receiver.is_some() { return None; }
+        let scene = self.scene()?;
+        let index = match self.selected.as_ref()? {
+            Selection::Node(id) => scene.nodes.iter().find(|node| &node.id == id)?.object_index,
+            Selection::Component(id) => scene.components.iter().find(|comp| &comp.id == id)?.node_index,
+            Selection::Asset(_) => return None,
+        };
+        let (serial, pixels) = self.frame()?;
+        if let Some((frame, node, bounds)) = self.preview.outline.get()
+            && (serial, index) == (frame, node)
+        {
+            return bounds;
+        }
+        let bounds = scene.preview.as_ref()?.owner_bounds(
+            [pixels.width(), pixels.height()], index, &self.preview.suppressed,
+        );
+        self.preview.outline.set(Some((serial, index, bounds)));
+        bounds
     }
 
     fn toggle_visibility(&mut self, index: Option<usize>) {

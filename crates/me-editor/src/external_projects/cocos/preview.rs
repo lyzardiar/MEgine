@@ -6,7 +6,7 @@ mod textures;
 #[cfg(test)]
 mod tests;
 
-use std::{collections::HashSet, fmt, sync::Arc};
+use std::{collections::{BTreeSet, HashSet}, fmt, sync::{Arc, Mutex}};
 
 use glam::{Mat4, Vec2, Vec3, Vec4};
 use image::RgbaImage;
@@ -83,10 +83,34 @@ pub(crate) struct Prepared {
     sprites: Arc<[Sprite]>,
     /// One node owner per submitted layer, including glyph and skeleton quads.
     owners: Arc<[usize]>,
+    /// Lazy per-layer coverage for one pixel size, shared by immutable preview clones.
+    coverage: Arc<Mutex<raster::Coverage>>,
     scene_diagnostic_count: usize,
 }
 
 impl Prepared {
+    /// Hit-test a physical preview pixel, measured from the top left. The clear
+    /// color is never selectable. The last visible layer wins in draw order.
+    pub(crate) fn pick(&self, dimensions: [u32; 2], point: [f32; 2], hidden: &BTreeSet<usize>) -> Option<usize> {
+        frame_size(dimensions[0], dimensions[1], 1.0).ok()?;
+        raster::pick(self.camera.as_ref()?, self.visible_layers(hidden), dimensions, point)
+    }
+
+    /// Union of this node's nontransparent pixels as [left, top, width, height].
+    /// Includes portions behind other owners, so overlapped nodes can be outlined.
+    pub(crate) fn owner_bounds(&self, dimensions: [u32; 2], owner: usize, hidden: &BTreeSet<usize>) -> Option<[f32; 4]> {
+        if hidden.contains(&owner) { return None; }
+        frame_size(dimensions[0], dimensions[1], 1.0).ok()?;
+        let camera = self.camera.as_ref()?;
+        let mut coverage = self.coverage.lock().unwrap_or_else(|e| e.into_inner());
+        coverage.bounds(camera, self.visible_layers(hidden), dimensions, owner)
+    }
+
+    fn visible_layers<'a>(&'a self, hidden: &'a BTreeSet<usize>) -> impl Iterator<Item = (usize, usize, &'a Sprite)> {
+        self.sprites.iter().zip(self.owners.iter()).enumerate()
+            .filter_map(|(index, (sprite, &owner))| (!hidden.contains(&owner)).then_some((index, owner, sprite)))
+    }
+
     pub(crate) fn preview_dimensions(&self) -> [u32; 2] {
         let Some(camera) = &self.camera else { return [320, 240]; };
         let design = Vec2::from_array(camera.design_resolution);
@@ -106,8 +130,7 @@ impl Prepared {
             diagnostic_count: self.scene_diagnostic_count + self.issues.len(),
         };
         if let Some(camera) = &self.camera {
-            let layers = self.sprites.iter().zip(self.owners.iter())
-                .filter_map(|(sprite, owner)| (!hidden.contains(owner)).then_some(sprite));
+            let layers = self.visible_layers(hidden).map(|(_, _, sprite)| sprite);
             let (pixels, incomplete) = raster::render(camera, layers, width, height);
             frame.pixels = Some(pixels);
             if incomplete {
@@ -133,7 +156,8 @@ fn frame_size(width: u32, height: u32, dpr: f32) -> Result<[u32; 2], PreviewSize
 pub(super) fn prepare(scene: &Scene, assets: &AssetIndex, source: &Source, textures: &mut TextureCache) -> Prepared {
     let mut prepared = Prepared {
         status: PreviewStatus::Unavailable, issues: Vec::new(), path: scene.path.clone(), camera: None,
-        sprite_count: 0, label_count: 0, spine_layers: 0, sprites: Arc::default(), owners: Arc::default(), scene_diagnostic_count: scene.issues.len(),
+        sprite_count: 0, label_count: 0, spine_layers: 0, sprites: Arc::default(), owners: Arc::default(),
+        coverage: Arc::default(), scene_diagnostic_count: scene.issues.len(),
     };
     if scene.components.iter().any(|component| component.raw_type == "cc.Sprite")
         && enabled_components(scene, "cc.Sprite").next().is_none() {
