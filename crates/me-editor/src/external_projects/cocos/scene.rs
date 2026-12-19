@@ -227,7 +227,7 @@ impl Hierarchy<'_> {
         let script_path = self.assets.resolve(raw_type).filter(|asset| is_script_importer(&asset.importer)).map(|asset| asset.path.clone());
         let support = match raw_type {
             "cc.Canvas" | "cc.Camera" | "cc.UITransform" | "cc.Sprite" => "supported",
-            "cc.Widget" | "cc.Label" => "partial",
+            "cc.Widget" | "cc.Label" | "sp.Skeleton" => "partial",
             _ => "unsupported",
         };
         let display_name = script_path.as_deref().and_then(|path| path.rsplit('/').next()).and_then(|file| file.rsplit_once('.').map(|(name, _)| name)).unwrap_or(raw_type).to_owned();

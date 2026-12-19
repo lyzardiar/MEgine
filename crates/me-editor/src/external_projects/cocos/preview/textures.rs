@@ -99,7 +99,7 @@ impl TextureCache {
         Ok(Frame { image, crop, original_size, offset, nearest })
     }
 
-    fn image(&mut self, source: &Source, path: &str) -> Result<Arc<RgbaImage>, TextureError> {
+    pub(super) fn image(&mut self, source: &Source, path: &str) -> Result<Arc<RgbaImage>, TextureError> {
         if let Some(cached) = self.images.get(path) { return cached.clone(); }
         let image = self.load(source, path);
         self.images.insert(path.to_owned(), image.clone());

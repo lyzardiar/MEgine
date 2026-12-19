@@ -1,4 +1,5 @@
 mod labels;
+mod spine;
 mod raster;
 mod mapping;
 mod textures;
@@ -53,6 +54,7 @@ pub(crate) struct Preview {
     /// Submitted sprites, before camera clipping or the raster sample budget.
     pub(crate) sprite_count: usize,
     pub(crate) label_count: usize,
+    pub(crate) spine_layers: usize,
     pub(crate) pixels: Option<RgbaImage>,
     pub(crate) status: PreviewStatus,
     pub(crate) camera: Option<PreviewCamera>,
@@ -73,6 +75,7 @@ impl std::error::Error for PreviewSizeError {}
 pub(crate) struct Prepared {
     pub(crate) sprite_count: usize,
     pub(crate) label_count: usize,
+    pub(crate) spine_layers: usize,
     pub(crate) status: PreviewStatus,
     pub(crate) issues: Vec<Issue>,
     path: String,
@@ -92,7 +95,7 @@ impl Prepared {
     pub(crate) fn render(&self, width: u32, height: u32, dpr: f32) -> Result<Preview, PreviewSizeError> {
         let [width, height] = frame_size(width, height, dpr)?;
         let mut frame = Preview {
-            sprite_count: self.sprite_count, label_count: self.label_count,
+            sprite_count: self.sprite_count, label_count: self.label_count, spine_layers: self.spine_layers,
             pixels: None, status: self.status, camera: self.camera.clone(), issues: self.issues.clone(),
             diagnostic_count: self.scene_diagnostic_count + self.issues.len(),
         };
@@ -122,7 +125,7 @@ fn frame_size(width: u32, height: u32, dpr: f32) -> Result<[u32; 2], PreviewSize
 pub(super) fn prepare(scene: &Scene, assets: &AssetIndex, source: &Source, textures: &mut TextureCache) -> Prepared {
     let mut prepared = Prepared {
         status: PreviewStatus::Unavailable, issues: Vec::new(), path: scene.path.clone(), camera: None,
-        sprite_count: 0, label_count: 0, sprites: Arc::default(), scene_diagnostic_count: scene.issues.len(),
+        sprite_count: 0, label_count: 0, spine_layers: 0, sprites: Arc::default(), scene_diagnostic_count: scene.issues.len(),
     };
     if scene.components.iter().any(|component| component.raw_type == "cc.Sprite")
         && enabled_components(scene, "cc.Sprite").next().is_none() {
@@ -131,6 +134,7 @@ pub(super) fn prepare(scene: &Scene, assets: &AssetIndex, source: &Source, textu
     let Some((camera, canvas_index, canvas_delta, canvas_size)) = prepare_camera(scene, &mut prepared.issues) else { return prepared; };
     let mut canvas_branch = HashSet::new();
     let mut labels = labels::Labels::default();
+    let mut spines = spine::Spines::default();
     let mut sprites = Vec::new();
     for node in &scene.nodes {
         if source.check_cancelled().is_err() { break; }
@@ -147,6 +151,13 @@ pub(super) fn prepare(scene: &Scene, assets: &AssetIndex, source: &Source, textu
             let Some(component) = scene.component(*index) else { continue; };
             if !component.enabled { continue; }
             let raw = &scene.objects[*index];
+            if component.raw_type == "sp.Skeleton" {
+                let before = sprites.len();
+                let report = spines.prepare(raw, world, assets, source, textures, &mut sprites);
+                prepared.spine_layers += sprites.len() - before;
+                prepared.issues.push(issue(scene, report.code, Some(&component.id), "_skeletonData", &report.message, raw["_skeletonData"].get("__uuid__")));
+                continue;
+            }
             if component.raw_type == "cc.Label" {
                 let result = transform.ok_or("Label requires an enabled UITransform").and_then(|transform| {
                     let size = if node.object_index == canvas_index { canvas_size } else { ui_size(transform) };

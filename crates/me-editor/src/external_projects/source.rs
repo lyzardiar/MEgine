@@ -82,7 +82,7 @@ impl Scope {
     fn deferred(self, path: &str) -> bool {
         self != Self::General && path.starts_with("assets/") &&
             path.rsplit_once('.').is_some_and(|(_, ext)| {
-                ["png", "jpg", "jpeg", "webp", "prefab"].iter().any(|format| ext.eq_ignore_ascii_case(format))
+                ["png", "jpg", "jpeg", "webp", "prefab", "json", "atlas"].iter().any(|format| ext.eq_ignore_ascii_case(format))
             })
     }
 }
