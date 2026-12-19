@@ -59,7 +59,6 @@ pub(crate) fn image_mask_scene_fixture_probe_pick_and_ghost() {
     let (_project, mut app, mut state, mut compositor) = setup();
     let game_before = capture(&mut compositor, &mut app, &mut state, 2);
     assert!(state.game_input.pending_mask_checks.as_ref().unwrap().is_empty());
-    assert!(!state.console_logs.iter().any(|log| log.message.contains("reason=MissingMaskSprite")));
     let scene_before = capture(&mut compositor, &mut app, &mut state, 0);
     let frame = crate::rect_tool::viewport_frame(&mut app, VIEW, &state);
     let game_view = CanvasView::new(2, CanvasViewport::from_target(SIZE[0], SIZE[1], 1.0), None);
@@ -91,6 +90,10 @@ pub(crate) fn image_mask_scene_fixture_probe_pick_and_ghost() {
     assert_eq!(name(&app.world, hidden), "Mask_HideGraphic");
     let broken = crate::rect_tool::pick(&mut app, &state, [800.0, 528.0], VIEW).unwrap();
     assert_eq!(name(&app.world, broken), "Mask_MissingSlice");
+    let missing = state.console_logs.iter().filter(|log| log.message.contains("reason=MissingMaskSprite"))
+        .map(|log| log.message.as_str()).collect::<Vec<_>>();
+    assert!(!missing.is_empty());
+    assert!(missing.iter().all(|message| message.contains(&format!("entity={} ", broken.to_bits()))), "{missing:?}");
     state.select_entity(Some(hidden), &app);
     state.set_rect_tool(true);
     state.show_gizmos = true;
@@ -138,7 +141,7 @@ pub(crate) fn image_mask_scene_fixture_probe_pick_and_ghost() {
     state.selected = None;
     assert!(!attach(&mut tree, &mut app, &state));
     assert!(!tree.iter().any(|(_, node)| node.name.starts_with("scene_view::im_")));
-    state.selected = frame.nodes.iter().find(|node| app.world.get::<UiMask>(node.entity).is_some()).map(|node| node.entity);
+    state.selected = Some(hidden);
     assert!(attach(&mut tree, &mut app, &state));
     assert!(tree.iter().any(|(_, node)| node.name == "scene_view::im_local_quad"));
     state.tools.scene_mask_aperture_preview = true;
@@ -155,7 +158,8 @@ pub(crate) fn image_mask_scene_fixture_probe_pick_and_ghost() {
     state.refresh_canvas_reference(&mut app);
     state.log_canvas_diagnostics(&mut app);
     compositor.canvas.sync_mask_assets(&mut app, &mut state, &mut compositor.scene_renderer);
-    assert!(state.console_logs.iter().any(|log| log.message.contains("reason=MissingMaskSprite")));
+    assert!(state.console_logs.iter().any(|log| log.message.contains("reason=MissingMaskSprite")
+        && log.message.contains(&format!("entity={} ", target.to_bits()))));
     eprintln!("IM Scene fixture: five runtime winners, hidden/closed author pick and undo, {unchanged} visible pixels zero LSB, three ghost points, Game zero LSB");
 }
 

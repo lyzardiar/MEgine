@@ -541,6 +541,7 @@ impl CanvasPreview {
                     } else { runtime.append_primitives(world, resources.gpu, resources.atlas, resources.text, resolve, primitives); }
                 });
                 state.log_canvas_diagnostics(app);
+                state.finish_mask_checks(app);
             }
         }
         if let Some(restore) = restore_effect { restore.restore(&mut app.world); }
