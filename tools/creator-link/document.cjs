@@ -320,7 +320,11 @@ function createDocumentController(Editor) {
         const record = journal(doc);
         if (message === 'save-scene') {
             const saved = await scene(message);
-            check(saved === true, 'Creator rejected ' + message);
+            // CustomCreator 3.8.5 returns true for a prefab and the asset UUID
+            // for a scene, despite the public boolean type declaration. Never
+            // accept an arbitrary truthy result or a different document.
+            const sceneReceipt = /\.scene$/i.test(doc.path) && typeof saved === 'string' && saved === doc.uuid;
+            check(saved === true || sceneReceipt, 'Creator rejected ' + message);
             const after = match(doc, await live(true));
             check(!after.dirty, 'Creator still has unsaved edits');
             const next = new Map();

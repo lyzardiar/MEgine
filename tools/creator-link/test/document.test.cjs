@@ -230,6 +230,25 @@ test('save and history actions are confined to the active document in its edit m
     await assert.rejects(api.save(prefab), /unsaved/);
 });
 
+test('CustomCreator scene saves acknowledge only the current scene UUID or true and a clean state', async () => {
+    const { api, state, overrides } = fixture();
+    await api.open(scene);
+    overrides['save-scene'] = () => 'B';
+    state.dirty = true;
+    await assert.rejects(api.save(scene), /unsaved/);
+    state.dirty = false;
+    assert.deepEqual(await api.save(scene), {path: scene, uuid: 'B', dirty: false});
+    for (const wrong of ['A', '', 'true', false, null, undefined, {uuid:'B'}]) {
+        overrides['save-scene'] = () => wrong;
+        await assert.rejects(api.save(scene), /rejected/);
+    }
+    overrides['save-scene'] = () => true;
+    assert.equal((await api.save(scene)).dirty, false);
+    await api.open(prefab);
+    overrides['save-scene'] = () => 'A';
+    await assert.rejects(api.save(prefab), /rejected/);
+});
+
 test('inspect selects the indexed sibling, verifies identity and refuses ambiguous prefab roots', async () => {
     const { api, tree, effects } = fixture();
     const before = await api.inspect(prefab, locator);
