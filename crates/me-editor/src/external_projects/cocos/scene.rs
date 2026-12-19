@@ -70,6 +70,8 @@ pub(crate) struct Scene {
     pub issues: Vec<Issue>,
     pub design_resolution: Option<[f32; 2]>,
     pub preview: Option<Prepared>,
+    /// Raw hierarchy and references kept separately from the effective instance view.
+    pub serialized: Option<Box<Scene>>,
     node_slots: Vec<Option<usize>>,
     component_slots: Vec<Option<usize>>,
 }
@@ -94,6 +96,11 @@ impl Scene {
     pub(super) fn read(source: &Source, assets: &AssetIndex, asset: &Asset, design_resolution: Option<[f32; 2]>) -> Result<Self, Issue> {
         let bytes = source.file(&asset.path).map_err(|error| error.issue(&asset.path))?.ok_or_else(|| Issue::new("warning", "SCENE_MISSING", &asset.path))?;
         let objects = read_objects(&bytes, &asset.path)?;
+        Self::from_objects(source, asset, assets, objects, design_resolution)
+    }
+
+    pub(super) fn from_objects(source: &Source, asset: &Asset, assets: &AssetIndex, objects: Vec<Value>, design_resolution: Option<[f32; 2]>) -> Result<Self, Issue> {
+        source.check_cancelled().map_err(|error| error.issue(&asset.path))?;
         let prefab = asset.path.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("prefab"));
         let root = serialized_root(&objects, prefab).ok_or_else(|| {
             let mut issue = Issue::new("warning", if prefab { "INVALID_PREFAB_ROOT" } else { "INVALID_SCENE_ROOT" }, &asset.path);
@@ -103,7 +110,7 @@ impl Scene {
         let name = nonempty_str(&objects[root]["_name"]).unwrap_or_else(|| asset.path.rsplit('/').next().unwrap_or(&asset.path)).to_owned();
         let mut scene = Self {
             id: asset.id.clone(), path: asset.path.clone(), name, root, node_slots: vec![None; objects.len()], component_slots: vec![None; objects.len()],
-            objects, nodes: Vec::new(), components: Vec::new(), references: Vec::new(), issues: Vec::new(), design_resolution, preview: None,
+            objects, nodes: Vec::new(), components: Vec::new(), references: Vec::new(), issues: Vec::new(), design_resolution, preview: None, serialized: None,
         };
         let (ids, stable) = object_ids(&scene.id, &scene.objects);
         let mut hierarchy = Hierarchy { scene: &mut scene, assets, ids: &ids, stable: &stable, visiting: vec![false; ids.len()] };
@@ -283,7 +290,7 @@ impl<'de> Visitor<'de> for BoundedObjects<'_> {
     }
 }
 
-fn read_objects(bytes: &[u8], path: &str) -> Result<Vec<Value>, Issue> {
+pub(super) fn read_objects(bytes: &[u8], path: &str) -> Result<Vec<Value>, Issue> {
     let mut deserializer = serde_json::Deserializer::from_slice(bytes);
     let mut overflow = false;
     let objects = (&mut deserializer).deserialize_seq(BoundedObjects(&mut overflow)).and_then(|objects| deserializer.end().map(|()| objects));
@@ -292,7 +299,7 @@ fn read_objects(bytes: &[u8], path: &str) -> Result<Vec<Value>, Issue> {
     })
 }
 
-fn serialized_root(objects: &[Value], prefab: bool) -> Option<usize> {
+pub(super) fn serialized_root(objects: &[Value], prefab: bool) -> Option<usize> {
     if prefab {
         let asset = objects.first().filter(|value| object_type(value) == Some("cc.Prefab"))?;
         let root = local_index(asset.get("data")?)?;
@@ -303,7 +310,7 @@ fn serialized_root(objects: &[Value], prefab: bool) -> Option<usize> {
     objects.get(root).filter(|object| object_type(object) == Some("cc.Scene")).map(|_| root)
 }
 
-fn prefab_instance_root(objects: &[Value], index: usize) -> Option<(&Value, &Value)> {
+pub(super) fn prefab_instance_root(objects: &[Value], index: usize) -> Option<(&Value, &Value)> {
     let info = objects.get(local_index(&objects[index]["_prefab"])?)?;
     if object_type(info) != Some("cc.PrefabInfo") || local_index(&info["root"]) != Some(index) { return None; }
     let instance = objects.get(local_index(&info["instance"])?)?;

@@ -315,15 +315,28 @@ fn document(
             }
         }
     }
+    let source = scene.serialized.as_deref().unwrap_or(scene);
     if let Some(dir) = dir {
-        write_json(
-            &dir.join(format!("{prefix}.hierarchy.json")),
-            &json!({"path":scene.path,"root":scene.root,"nodes":scene.nodes,"components":scene.components}),
-        )?;
-        write_json(
-            &dir.join(format!("{prefix}.references.json")),
-            &scene.references,
-        )?;
+        // Keep the source table stable for comparison with Creator. A derived
+        // instance table uses its own object indices and reference owners.
+        let export = |name: &str, document: &Scene| -> Result<()> {
+            write_json(
+                &dir.join(format!("{name}.hierarchy.json")),
+                &json!({"path":document.path,"root":document.root,"nodes":document.nodes,"components":document.components}),
+            )?;
+            write_json(
+                &dir.join(format!("{name}.references.json")),
+                &document.references,
+            )
+        };
+        export(&prefix, source)?;
+        if scene.serialized.is_some() {
+            export(&format!("{prefix}.expanded"), scene)?;
+            write_json(
+                &dir.join(format!("{prefix}.source.issues.json")),
+                &source.issues,
+            )?;
+        }
         write_json(&dir.join(format!("{prefix}.issues.json")), &scene.issues)?;
     }
     let partial = preview_status != "READY"
@@ -333,10 +346,12 @@ fn document(
             .iter()
             .any(|i| matches!(i.severity, "warning" | "error"));
     Ok(
-        json!({"status": if partial { "Partial" } else { "Complete" }, "path":scene.path,"nodes":scene.nodes.len(),"components":scene.components.len(),
-        "componentTypes":counts(scene.components.iter().map(|c| c.raw_type.as_str())),
-        "scripts":scene.components.iter().filter(|c| c.script_path.is_some()).count(),"references":scene.references.len(),
-        "referenceStatus":counts(scene.references.iter().map(|r| r.status)),
+        json!({"status": if partial { "Partial" } else { "Complete" }, "path":source.path,"nodes":source.nodes.len(),"components":source.components.len(),
+        "componentTypes":counts(source.components.iter().map(|c| c.raw_type.as_str())),
+        "scripts":source.components.iter().filter(|c| c.script_path.is_some()).count(),"references":source.references.len(),
+        "referenceStatus":counts(source.references.iter().map(|r| r.status)),
+        "hasExpandedInstances":scene.serialized.is_some(),"previewNodes":scene.nodes.len(),"previewComponents":scene.components.len(),
+        "previewReferenceStatus":counts(scene.references.iter().map(|r| r.status)),
         "diagnosticCodes":counts(scene.issues.iter().map(|i| i.code)),
         "diagnosticSeverities":counts(scene.issues.iter().map(|i| i.severity)),
         "previewStatus":preview_status,"previewDiagnostics":preview_issues,"spriteCount":sprite_count,"labelCount":label_count,"spineLayers":spine_layers,"previewPng":png,"previewContent":content,

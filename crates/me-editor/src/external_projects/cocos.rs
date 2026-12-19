@@ -1,4 +1,5 @@
 mod assets;
+mod instances;
 mod preview;
 mod references;
 mod scene;
@@ -85,11 +86,9 @@ impl Adapter for Cocos {
         for asset in assets.entries().iter().filter(|asset| asset.kind == "scene") {
             source.check_cancelled().map_err(|error| error.issue(&asset.path))?;
             match Scene::read(source, &assets, asset, design) {
-                Ok(mut scene) => {
-                    let prepared = preview::prepare(&scene, &assets, source, &mut textures);
-                    scene.issues.extend(prepared.issues.iter().cloned());
+                Ok(scene) => {
+                    let scene = prepare_document(scene, source, &assets, &mut textures)?;
                     issues.extend(scene.issues.iter().cloned());
-                    scene.preview = Some(prepared);
                     scenes.push(scene);
                 }
                 Err(issue) => issues.push(issue),
@@ -105,9 +104,25 @@ pub(super) fn read_prefab(source: &Source, assets: &AssetIndex, path: &str) -> R
         .ok_or_else(|| Issue::new("error", "MISSING_ASSET", path))?;
     source.ensure_current().map_err(|error| error.issue(path))?;
     let design = design_resolution(source, &mut Vec::new());
-    let mut scene = Scene::read(source, assets, asset, design)?;
-    let prepared = preview::prepare(&scene, assets, source, &mut preview::TextureCache::default());
-    source.ensure_current().map_err(|error| error.issue(path))?;
+    let scene = Scene::read(source, assets, asset, design)?;
+    prepare_document(scene, source, assets, &mut preview::TextureCache::default())
+}
+
+fn prepare_document(mut scene: Scene, source: &Source, assets: &AssetIndex, textures: &mut preview::TextureCache) -> Result<Scene, Issue> {
+    match instances::expand(&scene, source, assets) {
+        Ok(Some(mut view)) => {
+            // Preserve serialized indices for export. The UI, references and image
+            // all refer to the same effective hierarchy, including overrides.
+            view.serialized = Some(Box::new(scene));
+            scene = view;
+        }
+        Ok(None) => {}
+        Err(issue) if matches!(issue.code, "SOURCE_CHANGED" | "CANCELLED") => return Err(issue),
+        Err(issue) => scene.issues.push(issue),
+    }
+    source.ensure_current().map_err(|error| error.issue(&scene.path))?;
+    let prepared = preview::prepare(&scene, assets, source, textures);
+    source.ensure_current().map_err(|error| error.issue(&scene.path))?;
     scene.issues.extend(prepared.issues.iter().cloned());
     scene.preview = Some(prepared);
     Ok(scene)
