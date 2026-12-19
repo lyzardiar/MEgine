@@ -17,10 +17,22 @@ Windows x64 Debug，NVIDIA Vulkan。下列批次均以普通 MEngine 编辑器�
 | E517–E519 `1b740eac08..694398d2fe` | Spine 采样及导入配方初测 35/36，补齐本地夹具后缺测项通过。实测发现超大图集与首帧预览问题，拆分页图和首帧后相关 9 项、10 项通过，8 份缩略图可用。见 `native-setup-retest-7.log`、`native-sheets-retest-7.log`、`native-pose-retest-7.log`、`smoke7c-thumbs.log`。 |
 | E520–E522 `5fd322d136..0648595a00` | 脚本实体引用、初始值及 Widget 定向 22 项通过。修正拉伸根尺寸为零导致的 Prefab 缩略图缺失后相关 34 项通过，4 对场景和 Prefab 共 8 份缩略图复测通过。见 `native-values-tests-8.log`、`native-viewport-retest-8.log`、`smoke8b-thumbs.log`。 |
 | E523–E525 `4683d9f25b..bec0ec0336` | 正交相机、Player 定位和遮罩日志复核。编辑器初跑 41 通过、1 失败，同范围重跑 42 通过，单独执行原忽略的 Windows 实包测试通过。UI 7 项、Player 4 项通过。为并发日志和样例目录分别隔离后，编辑器相关 12 项和 4 项通过，后 4 项又连续通过 8 轮。见 `mask-same-batch-9.log`、`native-windows-build-9.log`、`native-camera-retest-9.log`、`mask-stage-retest-9.log`、`mask-stress-stage-9/`。 |
+| E526–E528 `02f57736e4..10e3868044` | 组件和原事件匹配、跨场景路径、同名文档和按钮自定义数据，编辑器定向 28 项通过。见 `native-navigation-tests-10.log`。 |
+| E529–E532 `b5856b283f..89dfa009bd` | UI 实体引用、Play 场景名、按钮到脚本槽导航 33 项通过。实测发现图形在子节点上的宝箱点击为 0，补入透明点击区域后 35 项通过，重导后实测通过。见 `native-stage-tests-11.log`、`menu-events-11.log`、`native-hit-tests-11a.log`、`route11a.log`。 |
+| E533–E535 `efa97533f7..46356ce6db` | 单场景切换复用已验证的动画帧引用、贴图索引和此次预热的文件状态，渲染 4 项、场景 6 项通过。独立运行叠加场景回滚探针时，旧版和新版 Windows Debug Player 均出现栈溢出 `0xc00000fd`，将该无窗口探针移入 8 MiB 工作线程后复测返回 0。编辑器与 Player 的 A1–A5 均通过。见 `switch-tests-12.log`、`switch-hosts-12/summary.json`、`before-additive-sandbox-12/`、`after-additive-sandbox-12/`、`switch-reconcile-12.log`。 |
+| E536 `7e01354507` | 本地内置素材和来源核验、导入菜单及兼容回归共 33 项通过。真实 3.8.5 工程按配方重新导入用时 50 秒。所选 7 份文档的 8 处缺失引用已解析，现有 9,145 处非空引用、2,917 处显式空值。`tower` 的停用按钮生成九宫格图片，天空盒仅核对引用。439 条源诊断和 605 条转换限制按各自口径统计，不能按引用数推算运行兼容率。原工程 19,060 个文件、内置资源 918 个内容和修改时间保持不变。见 `native-builtin-13.log`、`route13.log`、`migration-metrics-13.json`、`E536-source-hash-check.json`。 |
 
 **真实工程验收（E499–E522）**　主编辑器经 File 菜单读取可信配方，索引 9,844 个条目，将 3 个场景及 4 个 Prefab 迁入独立新工程，首项作为启动场景。匹配页对应 126 个实体、23 个显式实体字段。分别保存第一个名字的实例覆盖与第二个名字的 Prefab 源改动，退出重开后回到原生 Inspector，Game 按 R 能复播。两次 Debug 重开运行约 311 秒及 302 秒，均主动关闭并返回 0。Build Player 后单独无参数运行 Windows 包 304 秒，两次翻牌和两处改名生效。喷火计时改用与 Animation2D 相同的固定步，工程与包在第 12、160、406、430 步的 375×667 PNG 逐字节一致。此轮未保留原相机，编辑器 Game 与独立窗口背景不同，见下方 E523 复测。见 `ed-import-gui/`、`ed-reopened/`、`ed-verified/`、`pl-verified/`、`verified-native-bundle.json`、`authored-cooked-final.json`。旧版切到 526 实体的主界面时首次重绘约 1.02 秒，一次窗口探测超时，下一次恢复。
 
 **相机及发布复测（E523–E525）**　保留纯色正交相机后，喷火场景的 Game、独立窗口与定步抓帧底色均为 RGB (54, 70, 64)，上述 4 个时点的工程和构建帧再次逐字节一致。用普通编辑器打开新工程并通过菜单构建，再从无关中文空目录无参数运行，确认两处修改和 R 键翻牌生效。单独启动喷火场景成功。3 个窗口主动关闭均返回 0，无缺失遮罩误报和对应 Windows 崩溃事件。启动初期窗口探测超时一次，下一次恢复。原工程 19,060 个文件与比对的引擎内置文件 918 个，内容与修改时间一致。见 `ed-delivery/`、`pl-delivery/`、`pl-fire-delivery/`、`authored-cooked-delivery.json`、`E525-source-hash-check.json`。上述均为原生局部验收，未验证完整登录、联网、战斗、其他平台或发布配置。
+
+**主页、匹配和喷火（E526–E532）**　编辑器重开后核对两处改名，Play 切换 3 个原生场景，再从按钮 Inspector 展开脚本并用 Build Player 构建。独立包从无关中文空目录无参数启动。两个进程分别运行 189 和 308 秒，主动关闭返回 0。窗口各有 4 次切场景探测超时（500 毫秒）并恢复。工程与二进制包均通过流程 45 个检查点及单独的奖励页 19 个检查点，含首章边界、前后翻章、三个宝箱、长按松开仅触发一次匹配。奖励帧及喷火 4 个固定步帧逐字节相同，匹配帧差异局限在随机提示文字。项目脚本另测 400 章双向遍历与 1,200 组奖励开关。窗口仅抽测，含第 1、2、5 章。见 `ed-stage-delivery/`、`pl-stage-delivery/`、`stage-action-data-11.log`、`buttons-cook-reward-11.json`、`training-diffs-11.json`、`authored-cooked-training-11.json` 和 `E532-source-hash-check.json`。
+
+**原生切场景（E533–E535）**　同机 Debug 主编辑器 Play，依次进主页、点击匹配、进喷火、返回匹配。按输入后 4.25 秒内更新耗时最高的帧统计重绘耗时。改动前一轮为 1907、2711、2003、2918 毫秒，改动后第一轮为 1923、2263、1393、1916 毫秒，第二轮为 1510、1994、1166、1941 毫秒。主菜单首次切换未见改善，仍有可感知停顿。两轮画面均通过，运行 302 秒内 5 次窗口探测超时后恢复，主动关闭返回 0，无对应 Windows 崩溃事件。见 `switch-timings-ed-switch-12.json`、`ed-switch-12/`、`application-switch-after-12.json`。
+
+**重新导入与独立交付（E536）**　比对独立导入结果后，仅更新本机 5 份文件并新增 12 份。原有 `.meta`、匹配场景和 Prefab 的两处改名保留。普通主编辑器重开、Play 和构建成功。独立包内 7 个二进制场景、5 个项目脚本、字体、动画和新增九宫格纹理均通过核对。工程与本次包的 45 个流程检查点、19 个奖励页检查点及喷火 4 组定步抓帧通过，本次比对的 6 张图逐字节相同。ZIP 解压后 2,296 个文件逐个校验，再从中文空目录无参数启动，进程 `PATH` 仅含 Windows 系统目录。编辑器、构建目录的 Player、解压后的 Player 分别运行 143、202、261 秒，窗口探测超时 3、2、2 次后恢复，均主动关闭返回 0，未查到对应 Windows 崩溃记录。见 `ed-final-13/`、`pl-final-13/`、`pl-extracted-13/`、`package-scan-13.json`、`verified-archive-13.json`、`buttons-cook-reward-13.json`、`authored-cooked-final-13.json`、`application-final-13.json`。未测跨机器、Release 和其他平台。
+
+**输入边界**　非活动 Windows 桌面上首轮连续翻章发出 9 次、触发 8 次。同版 winit 探针复现合成按下和松开间插入 `CursorLeft`，松开前重发同坐标位置后实窗 9 次均生效，显示第 10 章及对应奖励。另用解压版原生输入回放测试每次按住 6 帧、松开、拖出取消和奖励，89 个检查点通过。证据在 `trace-win-13.log`、`pl-extracted-13/mouse-batches.json`、`pl-extracted-13/nine-turns.json`、`held-13.ron`、`cook-held-13.log`。未测用户前台的实体鼠标。
 
 ## 2026-12-19 至 20 日　Creator 3.8.5 联动开发与游戏运行
 
