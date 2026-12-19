@@ -13,19 +13,24 @@ enum Kind {
     Active,
     Coordinate,
     Size,
+    Color,
     Text,
     FontSize,
 }
 
 impl Kind {
     fn optional(self) -> bool {
-        matches!(self, Self::Size | Self::Text | Self::FontSize)
+        matches!(self, Self::Size | Self::Color | Self::Text | Self::FontSize)
     }
 
     fn read(self, field: &str, value: &Value) -> Result<String, String> {
         match self {
             Self::Name | Self::Text => value.as_str().map(str::to_owned),
             Self::Active => value.as_bool().map(|value| value.to_string()),
+            Self::Color => value
+                .as_str()
+                .filter(|hex| hex.len() == 8 && hex.bytes().all(|b| b.is_ascii_hexdigit()))
+                .map(str::to_ascii_uppercase),
             Self::Coordinate | Self::Size | Self::FontSize => {
                 value.as_number().map(Number::to_string)
             }
@@ -33,7 +38,7 @@ impl Kind {
         .ok_or_else(|| format!("Invalid inspected value for {field}."))
     }
 
-    fn parse(self, field: &str, input: &str) -> Result<Value, String> {
+    fn parse(self, field: &str, input: &str, original: &str) -> Result<Value, String> {
         match self {
             Self::Name => {
                 if input.trim().is_empty() || input.contains(['/', '\r', '\n', '\0']) {
@@ -55,6 +60,18 @@ impl Kind {
                 "false" => Ok(json!(false)),
                 _ => Err("Active must be true or false.".into()),
             },
+            Self::Color => {
+                let hex = input.strip_prefix('#').unwrap_or(input);
+                if !matches!(hex.len(), 6 | 8) || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                    return Err("Color must contain six or eight hexadecimal digits, with an optional # prefix.".into());
+                }
+                let mut color = hex.to_ascii_uppercase();
+                if color.len() == 6 {
+                    // Inspection always supplies an eight-digit RRGGBBAA value.
+                    color.push_str(&original[6..]);
+                }
+                Ok(json!(color))
+            }
             Self::Coordinate | Self::Size | Self::FontSize => {
                 let value: f64 = input
                     .trim()
@@ -86,11 +103,17 @@ const FIELDS: &[(&str, &str, Option<&str>, Kind)] = &[
     ("pos_x", "position", Some("x"), Kind::Coordinate),
     ("pos_y", "position", Some("y"), Kind::Coordinate),
     ("pos_z", "position", Some("z"), Kind::Coordinate),
+    ("rot_x", "rotation", Some("x"), Kind::Coordinate),
+    ("rot_y", "rotation", Some("y"), Kind::Coordinate),
+    ("rot_z", "rotation", Some("z"), Kind::Coordinate),
     ("scale_x", "scale", Some("x"), Kind::Coordinate),
     ("scale_y", "scale", Some("y"), Kind::Coordinate),
     ("scale_z", "scale", Some("z"), Kind::Coordinate),
     ("width", "size", Some("width"), Kind::Size),
     ("height", "size", Some("height"), Kind::Size),
+    ("anchor_x", "anchor", Some("x"), Kind::Coordinate),
+    ("anchor_y", "anchor", Some("y"), Kind::Coordinate),
+    ("color", "color", None, Kind::Color),
     ("text", "text", None, Kind::Text),
     ("font_size", "fontSize", None, Kind::FontSize),
 ];
@@ -132,8 +155,8 @@ impl Form {
         for &(key, property, axis, kind) in FIELDS {
             let mut inspected = node.get(property).filter(|value| !value.is_null());
             if let Some(axis) = axis {
-                // A scene root can omit both transform vectors. If a vector is
-                // present, still require its position or scale components.
+                // Creator omits unsupported vector properties entirely. A
+                // present transform or anchor must have all its components.
                 let Some(vector) = inspected else {
                     continue;
                 };
@@ -173,6 +196,15 @@ impl Form {
             .map(|field| field.current.as_str())
     }
 
+    pub fn color_preview(&self) -> Option<u32> {
+        let field = self.fields.iter().find(|field| field.key == "color")?;
+        let rgba = field
+            .kind
+            .parse("color", &field.current, &field.original)
+            .ok()?;
+        u32::from_str_radix(rgba.as_str()?, 16).ok()
+    }
+
     pub fn set(&mut self, key: &str, value: String) {
         if let Some(field) = self.fields.iter_mut().find(|field| field.key == key) {
             field.current = value;
@@ -199,7 +231,7 @@ impl Form {
             .filter(|field| field.current != field.original)
         {
             let label = field.key.replace('_', " ");
-            let edited = field.kind.parse(&label, &field.current)?;
+            let edited = field.kind.parse(&label, &field.current, &field.original)?;
             if let Some(axis) = field.axis {
                 edits[field.property][axis] = edited;
             } else {
@@ -324,8 +356,11 @@ mod tests {
                 "name": "Title",
                 "active": true,
                 "position": {"x": 0.12345678901234567, "y": 2.5, "z": 3},
+                "rotation": {"x": 0.12345678901234567, "y": -10.1, "z": 42.5},
                 "scale": {"x": 1, "y": 1.1234567890123457, "z": 1},
                 "size": {"width": 320, "height": 128},
+                "anchor": {"x": 0.5, "y": 0.12345678901234567},
+                "color": "ABCDEF7F",
                 "text": "Hello\nworld",
                 "fontSize": 32
             }
@@ -388,9 +423,24 @@ mod tests {
         let node = inspection["node"].as_object_mut().unwrap();
         node.remove("size");
         node.remove("text");
+        node.remove("rotation");
+        node.remove("anchor");
+        node.remove("color");
         node.insert("fontSize".into(), Value::Null);
         let mut form = Form::from_inspection(&inspection).unwrap();
-        for key in ["width", "height", "text", "font_size", "unknown"] {
+        for key in [
+            "width",
+            "height",
+            "text",
+            "font_size",
+            "rot_x",
+            "rot_y",
+            "rot_z",
+            "anchor_x",
+            "anchor_y",
+            "color",
+            "unknown",
+        ] {
             assert_eq!(form.value(key), None);
             form.set(key, "5".into());
         }
@@ -403,7 +453,10 @@ mod tests {
         let mut inspection = inspection();
         inspection["node"] = json!({"uuid": "root", "name": "Scene", "active": true});
         let mut form = Form::from_inspection(&inspection).unwrap();
-        for key in ["pos_x", "pos_y", "pos_z", "scale_x", "scale_y", "scale_z"] {
+        for key in [
+            "pos_x", "pos_y", "pos_z", "rot_x", "rot_y", "rot_z", "scale_x", "scale_y", "scale_z",
+            "anchor_x", "anchor_y", "color",
+        ] {
             assert_eq!(form.value(key), None);
             form.set(key, "100".into());
         }
@@ -426,6 +479,15 @@ mod tests {
             ("pos_x", "inf"),
             ("pos_x", "-1e20"),
             ("scale_x", "1e20"),
+            ("rot_x", "inf"),
+            ("anchor_x", "NaN"),
+            ("color", ""),
+            ("color", "0xABCDEF"),
+            ("color", "##ABCDEF"),
+            ("color", "#ABCDEF0"),
+            ("color", "ABCZEF"),
+            ("color", "ABCDEF7F "),
+            ("color", "＃ＡＢＣＤＥＦ"),
             ("width", "-1"),
             ("font_size", "0"),
             ("text", "abc\0def"),
@@ -454,6 +516,76 @@ mod tests {
         let mut value = inspection();
         value["node"]["position"]["y"] = Value::Null;
         assert!(Form::from_inspection(&value).is_err());
+
+        let mut value = inspection();
+        value["node"]["rotation"]["z"] = Value::Null;
+        assert!(Form::from_inspection(&value).is_err());
+
+        let mut value = inspection();
+        value["node"]["anchor"].as_object_mut().unwrap().remove("y");
+        assert!(Form::from_inspection(&value).is_err());
+
+        let mut value = inspection();
+        value["node"]["color"] = json!("ABCDEF");
+        assert!(Form::from_inspection(&value).is_err());
+    }
+
+    #[test]
+    fn rotation_and_anchor_patch_only_edited_axes() {
+        let inspection = inspection();
+        let mut form = Form::from_inspection(&inspection).unwrap();
+        let rotation = inspection["node"]["rotation"]["x"].to_string();
+        let anchor = inspection["node"]["anchor"]["y"].to_string();
+        assert_eq!(form.value("rot_x"), Some(rotation.as_str()));
+        assert_eq!(form.value("anchor_y"), Some(anchor.as_str()));
+        form.set("rot_z", "-45.125".into());
+        form.set("anchor_x", "1.25".into());
+        assert_eq!(
+            form.patch().unwrap(),
+            json!({"rotation": {"z": -45.125}, "anchor": {"x": 1.25}})
+        );
+        assert_eq!(form.value("rot_x"), Some(rotation.as_str()));
+        assert_eq!(form.value("anchor_y"), Some(anchor.as_str()));
+        form.revert();
+        assert!(!form.dirty());
+    }
+
+    #[test]
+    fn color_patches_uppercase_and_preserves_original_alpha_for_rgb_input() {
+        let mut form = Form::from_inspection(&inspection()).unwrap();
+        assert_eq!(form.value("color"), Some("ABCDEF7F"));
+        for (input, expected) in [
+            ("#fF0000", "FF00007F"),
+            ("c0ffee", "C0FFEE7F"),
+            ("#fF000020", "FF000020"),
+            ("00aaff00", "00AAFF00"),
+            ("a1b2c3", "A1B2C37F"),
+        ] {
+            form.set("color", input.into());
+            assert_eq!(form.patch().unwrap(), json!({"color": expected}));
+            assert_eq!(form.color_preview(), u32::from_str_radix(expected, 16).ok());
+        }
+        form.revert();
+        assert_eq!(form.value("color"), Some("ABCDEF7F"));
+        assert!(!form.dirty());
+    }
+
+    #[test]
+    fn new_properties_support_selection_and_committed_input() {
+        let mut form = Form::from_inspection(&inspection()).unwrap();
+        let mut caret = Caret::default();
+        for (key, preedit) in [("rot_y", "-90"), ("anchor_y", "0.75"), ("color", "#ff00ff")] {
+            let mut value = form.value(key).unwrap().to_owned();
+            caret.reset(&value, true);
+            let (marked, at) = caret.marked_text(&value, preedit);
+            assert_eq!(&marked[..at], format!("[{preedit}]|"));
+            caret.insert(&mut value, preedit);
+            form.set(key, value);
+        }
+        assert_eq!(
+            form.patch().unwrap(),
+            json!({"rotation": {"y": -90.0}, "anchor": {"y": 0.75}, "color": "FF00FF7F"})
+        );
     }
 
     #[test]

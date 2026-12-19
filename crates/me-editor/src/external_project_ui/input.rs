@@ -256,6 +256,7 @@ fn locate_reference(ui: &mut State, index: usize, target: bool) {
 
 fn locate(ui: &mut State, path: &str, owner: Option<&str>, field: Option<&str>) -> bool {
     if ui.link_navigation_blocked("ExternalLocate") {return false;}
+    if (path.ends_with(".scene") || path.ends_with(".prefab")) && ui.block_link_switch(path) {return false;}
     if let Some(link)=&mut ui.link { link.form=None;link.editing=false; }
     let Some(session) = ui.session() else { return false; };
     let scene_id = if path.is_empty() { ui.selected_scene.as_deref() } else { session.data.scenes.iter().find(|scene| scene.path == path).map(|scene| scene.id.as_str()) };

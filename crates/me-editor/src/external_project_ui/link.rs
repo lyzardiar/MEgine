@@ -159,7 +159,7 @@ impl Link {
             Reply::Sync(document) => {
                 let path = self.set_document(&document)?;
                 if self.remote_dirty {
-                    return Err("Save in Creator before syncing the file.".into());
+                    return Err("Save with Ctrl+S before syncing the file.".into());
                 }
                 self.form = None;
                 self.editing = false;
@@ -201,6 +201,7 @@ impl State {
         if !scene.starts_with(root.join("assets")) || !scene.is_file() {
             return Err("Invalid Creator start scene.".into());
         }
+        self.right_width = self.right_width.max(368.);
         self.link = Some(Link {
             root,
             engine,
@@ -259,6 +260,20 @@ impl State {
         true
     }
 
+    pub(super) fn block_link_switch(&mut self, path: &str) -> bool {
+        if let Some(link) = &mut self.link
+            && link.remote_dirty
+            && link.open_path.as_deref().is_some_and(|open| open != path)
+        {
+            link.message(
+                true,
+                "Save with Ctrl+S before changing documents. Sync after saving in Creator.",
+            );
+            return true;
+        }
+        false
+    }
+
     pub(super) fn link_navigation_blocked(&mut self, name: &str) -> bool {
         if self.link.is_none() {
             return false;
@@ -272,6 +287,9 @@ impl State {
         );
         if leave {
             return self.block_link_exit();
+        }
+        if matches!(name, "ExternalRefresh" | "ExternalRetry") && self.block_link_switch("") {
+            return true;
         }
         let navigation = matches!(name, "ExternalRefresh" | "ExternalRetry" | "ExternalLocate")
             || [

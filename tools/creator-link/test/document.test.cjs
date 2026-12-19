@@ -80,6 +80,45 @@ function fixture() {
     return { state, calls, effects, overrides, node, tree, api: createDocumentController(editor) };
 }
 
+test('undo across the saved version blocks switching even if Creator reports clean', async () => {
+    const { api, node, state, overrides } = fixture();
+    const savedText = '改';
+    const before = await api.inspect(prefab, locator);
+    await api.apply(prefab, locator, {text:savedText}, before.precondition);
+    assert.equal((await api.save(prefab)).dirty, false);
+    overrides.undo = () => { node.__comps__[1].value.string.value = '旧'; state.dirty = false; };
+    assert.equal((await api.undo(prefab)).dirty, true);
+    assert.equal((await api.status()).dirty, true);
+    assert.equal((await api.sync()).dirty, true);
+    await assert.rejects(api.open(scene), /Save/);
+    overrides.redo = () => { node.__comps__[1].value.string.value = savedText; };
+    assert.equal((await api.redo(prefab)).dirty, false);
+    assert.equal((await api.undo(prefab)).dirty, true);
+    assert.equal((await api.save(prefab)).dirty, false);
+    assert.equal((await api.open(scene)).path, scene);
+});
+
+test('undoing an unsaved change can return to a known clean baseline', async () => {
+    const { api, node, state, overrides } = fixture();
+    const before = await api.inspect(prefab, locator);
+    await api.apply(prefab, locator, {active:false}, before.precondition);
+    overrides.undo = () => { node.active.value = true; state.dirty = false; };
+    assert.equal((await api.undo(prefab)).dirty, false);
+    assert.equal((await api.sync()).node.active,true);
+});
+
+test('unconfirmed history is protected until a successful native save', async () => {
+    const { api, overrides } = fixture();
+    overrides.undo = () => { throw Error('connection interrupted'); };
+    await assert.rejects(api.undo(prefab), /interrupted/);
+    assert.equal((await api.status()).dirty,true);
+    overrides['save-scene'] = () => false;
+    await assert.rejects(api.save(prefab), /rejected/);
+    assert.equal((await api.status()).dirty,true);
+    delete overrides['save-scene'];
+    assert.equal((await api.save(prefab)).dirty,false);
+});
+
 test('CustomCreator hides a canvas wrapper and returns void for a completed recording', async () => {
     const { api, overrides, tree } = fixture();
     overrides['query-node-tree'] = () => ({name:'should_hide_in_hierarchy', children:tree.children});
@@ -305,5 +344,99 @@ test('unknown dirty or loading states block switching, including unsaved untitle
     await assert.rejects(api.open(scene), /Save or discard/);
     state.dirty = undefined;
     await assert.rejects(api.open(scene), /dirty state/);
+    assert.deepEqual(effects(), []);
+});
+
+function withGraphics() {
+    const f = fixture();
+    const [transform, label] = f.node.__comps__;
+    f.node.rotation = dump({ x: 12, y: -30, z: dump(90), __type__: 'cc.Vec3' }, 'cc.Vec3');
+    transform.value.anchorPoint = dump({ x: 0.5, y: 0.7 }, 'cc.Vec2');
+    label.value.color = {
+        ...dump({ r: 0, g: 171, b: 255, a: dump(1), __type__: 'cc.Color' }, 'cc.Color'),
+        displayName: 'Color',
+    };
+    f.node.__comps__.unshift(dump({ uuid: dump('custom') }, 'CustomScript'));
+    return { ...f, transform, label };
+}
+
+test('Euler, anchor and Label RGBA edits share one undo and retain the latest Creator dump metadata', async () => {
+    const { api, effects, overrides, label } = withGraphics();
+    const synced = await api.sync();
+    const before = await api.inspect(prefab, locator);
+    assert.deepEqual(synced.node, before.node);
+    assert.equal(synced.precondition, before.precondition);
+    assert.deepEqual(before.node.rotation, { x: 12, y: -30, z: 90 });
+    assert.deepEqual(before.node.anchor, { x: 0.5, y: 0.7 });
+    assert.equal(before.node.color, '00ABFF01');
+    overrides['begin-recording'] = () => {
+        label.value.color.value.a.tooltip = 'Opacity';
+        return 'tx';
+    };
+    const after = await api.apply(prefab, locator, {
+        rotation: { z: -45.5 }, anchor: { x: 0.25 }, color: 'A72B0000',
+    }, synced.precondition);
+    assert.deepEqual(after.node.rotation, { x: 12, y: -30, z: -45.5 });
+    assert.deepEqual(after.node.anchor, { x: 0.25, y: 0.7 });
+    assert.equal(after.node.color, 'A72B0000');
+    assert.notEqual(after.precondition, before.precondition);
+    assert.deepEqual(effects().map(([op]) => op),
+        ['selection', 'begin-recording', 'set-property', 'set-property', 'set-property', 'end-recording']);
+    const writes = effects().filter(([op]) => op === 'set-property').map(([, arg]) => arg);
+    assert.ok(writes.every(arg => arg.record === false && arg.uuid === 'title'));
+    assert.deepEqual(writes.map(arg => arg.path), ['rotation', '__comps__.1.anchorPoint', '__comps__.2.color']);
+    assert.deepEqual(writes[0].dump.value, { x: 12, y: -30, z: dump(-45.5), __type__: 'cc.Vec3' });
+    assert.deepEqual(writes[2].dump, {
+        type: 'cc.Color', displayName: 'Color',
+        value: { r: 167, g: 43, b: 0, a: { ...dump(0), tooltip: 'Opacity' }, __type__: 'cc.Color' },
+    });
+});
+
+test('Sprite color supports plain byte channels and a no-op skips undo recording', async () => {
+    const { api, label, effects } = withGraphics();
+    label.type = 'cc.Sprite';
+    label.value = { uuid: dump('sprite'), color: dump({ r: 1, g: 2, b: 3, a: 0 }, 'cc.Color') };
+    const before = await api.sync();
+    assert.equal(before.node.color, '01020300');
+    assert.ok(!('text' in before.node));
+    await api.apply(prefab, locator, { color: '01020300' }, before.precondition);
+    assert.deepEqual(effects(), []);
+    const result = await api.apply(prefab, locator, { color: 'FF80C2FF' }, before.precondition);
+    assert.deepEqual(label.value.color.value, { r: 255, g: 128, b: 194, a: 255 });
+    assert.equal(result.node.color, 'FF80C2FF');
+});
+
+test('unusable types and ambiguous components disable only their own fields', async () => {
+    const { api, node, transform, label, effects } = withGraphics();
+    node.rotation.type = 'cc.Quat';
+    transform.value.anchorPoint.type = 'cc.Vec3';
+    label.value.color.value.a = 256;
+    const invalid = await api.sync();
+    for (const key of ['rotation', 'anchor', 'color']) assert.ok(!(key in invalid.node));
+    assert.equal(invalid.node.text, '旧');
+    label.value.color.value.a = 255;
+    transform.value.anchorPoint.type = 'cc.Vec2';
+    node.__comps__.push(dump({ uuid: dump('sprite') }, 'cc.Sprite'), structuredClone(transform));
+    const ambiguous = await api.sync();
+    for (const key of ['color', 'anchor', 'size']) assert.ok(!(key in ambiguous.node));
+    assert.equal(ambiguous.node.text, '旧');
+    await assert.rejects(api.apply(prefab, locator, { color: '12345678' }, ambiguous.precondition), /missing/);
+    assert.deepEqual(effects(), []);
+});
+
+test('invalid edits, stale colors and locked properties cannot start a transaction', async () => {
+    const { api, node, transform, label, effects } = withGraphics();
+    const before = await api.sync();
+    for (const bad of [{ rotation: { w: 0 } }, { rotation: { x: NaN } }, { anchor: { z: 0.3 } },
+        { color: '112233' }, { color: '#12345678' }, { color: 'aabbcc99' }, { color: 12345678 }]) {
+        await assert.rejects(api.apply(prefab, locator, { text: 'A', ...bad }, before.precondition));
+    }
+    label.value.color.value.b = 10;
+    await assert.rejects(api.apply(prefab, locator, { color: 'FF00FF00' }, before.precondition), /precondition/);
+    node.rotation.lock = { z: { message: 'Locked' } };
+    transform.value.anchorPoint.readonly = true;
+    label.value.color.value.a.readonly = true;
+    const locked = await api.sync();
+    for (const key of ['rotation', 'anchor', 'color']) assert.ok(!(key in locked.node));
     assert.deepEqual(effects(), []);
 });

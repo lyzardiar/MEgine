@@ -96,6 +96,33 @@ fn creator_link_inspects_edits_a_draft_and_syncs_the_native_selection() {
         image.save(evidence.join(filename)).unwrap();
     };
     capture(&mut replay, "inspector.png");
+    for (key, value) in [
+        ("rot_z", "15"),
+        ("anchor_y", "0.25"),
+        ("color", "#11223344"),
+    ] {
+        replay.click(&format!("LinkField_{key}")).unwrap();
+        replay.key(KeyCode::KeyA, ModifiersState::CONTROL);
+        crate::keyboard::handle_ime_commit(&mut replay.state, value);
+    }
+    let form = replay.ui().link.as_ref().unwrap().form.as_ref().unwrap();
+    assert_eq!(
+        form.patch().unwrap(),
+        serde_json::json!({
+            "rotation": {"z": 15.0}, "anchor": {"y": 0.25}, "color": "11223344"
+        })
+    );
+    assert_eq!(form.color_preview(), Some(0x11223344));
+    assert!(crate::workspace::find_rect(&replay.layout(), "LinkColor").is_some());
+    replay.click("LinkRevert").unwrap();
+    assert!(!replay.ui_mut().block_link_exit());
+    replay.ui_mut().link.as_mut().unwrap().remote_dirty = true;
+    let entry = replay.ui().link.as_ref().unwrap().entry.clone();
+    replay.ui_mut().open_scene_path(entry);
+    assert_eq!(replay.ui().scene().unwrap().path, document);
+    assert!(!replay.ui().link_busy());
+    assert!(replay.ui_mut().link_navigation_blocked("ExternalRefresh"));
+    replay.ui_mut().link.as_mut().unwrap().remote_dirty = false;
     replay.click("LinkField_text").unwrap();
     replay.key(KeyCode::KeyA, ModifiersState::CONTROL);
     crate::keyboard::handle_ime_commit(&mut replay.state, "正在联动编辑");

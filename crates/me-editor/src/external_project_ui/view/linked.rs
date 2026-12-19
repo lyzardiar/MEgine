@@ -243,6 +243,21 @@ fn field(ui: &mut Ui<'_>, panel: UiNodeId, key: &str, [x, y, w, h]: Rect) {
             visible.push(ch);
         }
         visible
+    } else if !matches!(key, "name" | "text" | "color")
+        && crate::kit::measure(value, 12., FontKind::Sans) > w - 10.
+        && let Ok(number) = value.parse::<f64>()
+        && number.is_finite()
+    {
+        // Compact only the display. Focusing or saving keeps the exact source value.
+        let compact = format!("{number:.3}");
+        let compact = compact.trim_end_matches('0').trim_end_matches('.');
+        if (number != 0. && number.abs() < 0.001)
+            || crate::kit::measure(compact, 12., FontKind::Sans) > w - 10.
+        {
+            format!("{number:.2e}")
+        } else {
+            compact.into()
+        }
     } else {
         flat(value)
     };
@@ -294,7 +309,7 @@ pub(super) fn inspector(ui: &mut Ui<'_>, list: UiNodeId, width: f32, height: f32
         return;
     };
     let has = |key| form.value(key).is_some();
-    let compact = height < 442.;
+    let compact = height < 462.;
     let row = if compact { 26. } else { 31. };
     let h = row - 4.;
     let label_w = if width < 285. { 64. } else { 72. };
@@ -340,10 +355,18 @@ pub(super) fn inspector(ui: &mut Ui<'_>, list: UiNodeId, width: f32, height: f32
     field(ui, list, "name", [PAD, y, w - 49., h]);
     field(ui, list, "active", [width - PAD - 45., y, 45., h]);
     y += row + 4.;
-    for (title, axis) in [("Position", "pos"), ("Scale", "scale"), ("Size", "size")] {
+    for (title, axis) in [
+        ("Position", "pos"),
+        ("Rotation", "rot"),
+        ("Scale", "scale"),
+        ("Size", "size"),
+        ("Anchor", "anchor"),
+    ] {
         let names: &[&str] = match axis {
             "pos" => &["pos_x", "pos_y", "pos_z"],
+            "rot" => &["rot_x", "rot_y", "rot_z"],
             "scale" => &["scale_x", "scale_y", "scale_z"],
+            "anchor" => &["anchor_x", "anchor_y"],
             _ => &["width", "height"],
         };
         if !has(names[0]) {
@@ -353,7 +376,7 @@ pub(super) fn inspector(ui: &mut Ui<'_>, list: UiNodeId, width: f32, height: f32
         let each = (input_w + 4.) / names.len() as f32;
         for (n, key) in names.iter().enumerate() {
             let x = PAD + label_w + n as f32 * each;
-            let axis = if names.len() == 2 {
+            let axis = if axis == "size" {
                 ["W", "H"][n]
             } else {
                 ["X", "Y", "Z"][n]
@@ -380,6 +403,34 @@ pub(super) fn inspector(ui: &mut Ui<'_>, list: UiNodeId, width: f32, height: f32
     if has("font_size") {
         label(ui, "Font Size", y);
         field(ui, list, "font_size", [PAD + label_w, y, input_w, h]);
+        y += row;
+    }
+    if has("color") {
+        label(ui, "RGBA", y);
+        field(ui, list, "color", [PAD + label_w, y, input_w - 42., h]);
+        let rect = [width - PAD - 38., y, 38., h];
+        if let Some(rgba) = form.color_preview() {
+            use crate::theme_ext::{hex, with_alpha};
+            let swatch = ui.panel(list, "LinkSwatch", rect, hex(0x8A8A8A), true);
+            for i in 0..4 {
+                ui.panel(
+                    swatch,
+                    &format!("LinkTile_{i}"),
+                    [i as f32 * 9.5, (i % 2) as f32 * h * 0.5, 9.5, h * 0.5],
+                    hex(0xDEDEDE),
+                    false,
+                );
+            }
+            ui.panel(
+                swatch,
+                "LinkColor",
+                [0., 0., 38., h],
+                with_alpha(hex(rgba >> 8), (rgba & 255) as f32 / 255.),
+                false,
+            );
+        } else {
+            ui.label(list, "LinkBadColor", "Hex?", rect, pk::WARN, 11.);
+        }
         y += row;
     }
     y += 5.;

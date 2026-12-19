@@ -292,6 +292,7 @@ impl State {
     }
 
     fn open_scene_path(&mut self, path: String) {
+        if self.block_link_switch(&path) {return;}
         if let Some(id) = self.session().and_then(|session| session.data.scenes.iter().find(|scene| scene.path == path)).map(|scene| scene.id.clone()) {
             self.open_scene(id);
         } else if path.ends_with(".prefab") {
