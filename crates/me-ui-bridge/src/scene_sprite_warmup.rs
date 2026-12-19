@@ -8,8 +8,10 @@ pub fn prepare(
     world: &mut World, project: &Path, renderer: &mut SceneRenderer, assets: &mut Option<Result<SpriteAssets, String>>,
 ) -> Result<(), String> {
     if !world.contains_resource::<SpritePartRuntime2D>() { SpritePartRuntime2D::prepare(world, project); }
-    let animations = AnimationAssets2D::load(world, project)?;
-    let mut sprites = animations.scene_sprite_references(world);
+    let mut sprites = match me_scene::scene_switch::take_checked_animation_sprites(world, project) {
+        Some(frames) => frames,
+        None => AnimationAssets2D::load(world, project)?.scene_sprite_references(world),
+    };
     let part_sprites = world.resource::<SpritePartRuntime2D>().sprite_references();
     sprites.extend(world.query::<&SpriteRenderer>().iter(world).map(|sprite| SpriteReference {
         guid: sprite.sprite_guid, path: sprite.sprite_path.clone(), slice_id: sprite.sprite_slice_id,

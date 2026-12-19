@@ -23,8 +23,11 @@ fn scene(project: &Path, name: &str, gravity: [f32; 2]) -> SceneAsset {
 
 fn advance(world: &mut World, request: SceneSwitchTarget, expected_count: usize, fail: bool, seen: &Cell<usize>) -> Option<SceneChangeKind> {
     assert!(world.resource_mut::<SceneSwitchQueue>().request(request));
-    apply_pending_with(world, |scratch, _, _, kind| {
+    apply_pending_with(world, |scratch, project, _, kind| {
         assert_eq!(target_entities(scratch).len(), expected_count, "{kind:?}");
+        assert!(take_checked_animation_sprites(scratch, &project.join("other")).is_none());
+        assert_eq!(take_checked_animation_sprites(scratch, project).is_some(), kind == SceneChangeKind::Single);
+        assert!(take_checked_animation_sprites(scratch, project).is_none());
         if fail { Err("injected presentation failure".into()) } else { Ok(()) }
     }, |_, kind, _, replacement| {
         assert_eq!(replacement.is_some(), kind == SceneChangeKind::Single);

@@ -7,6 +7,8 @@ use std::{collections::HashSet, path::Path};
 
 mod instances;
 mod resources;
+mod sprite_preflight;
+pub use sprite_preflight::take_checked_animation_sprites;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 pub use instances::{SceneInstance, target_entities};
@@ -77,17 +79,6 @@ pub fn read_target(project: &Path, relative: &Path) -> me_project::Result<SceneA
         crate::materialize_scene_variants(&mut scene, &mut registry).map_err(|error| corrupt(&error))?;
     }
     Ok(scene)
-}
-
-fn preflight_sprites(world: &mut World, project: &Path, mut references: std::collections::BTreeSet<me_render::sprite_assets::SpriteReference>) -> Result<(), String> {
-    use me_render::sprite_assets::{SpriteAssets, SpriteReference};
-    references.extend(world.query::<&me_render::SpriteRenderer>().iter(world)
-        .map(|sprite| SpriteReference { guid: sprite.sprite_guid, path: sprite.sprite_path.clone(), slice_id: sprite.sprite_slice_id })
-        .filter(|reference| !reference.is_empty()));
-    if references.is_empty() { return Ok(()); }
-    let mut assets = SpriteAssets::open(project)?;
-    for reference in &references { assets.validate_source(reference)?; }
-    Ok(())
 }
 
 pub fn preflight_particle_textures(world: &mut World, renderer: &mut me_render::SceneRenderer,
@@ -175,7 +166,7 @@ fn prepare_change(
     let animations = AnimationAssets2D::load(&mut scratch, &project).map_err(|error| corrupt(&error))?;
     if is_additive { animations.validate_packaged_motions().map_err(|error| corrupt(&error))?; }
     let sprite_references = animations.scene_sprite_references(&mut scratch);
-    preflight_sprites(&mut scratch, &project, sprite_references).map_err(|error| corrupt(&error))?;
+    sprite_preflight::validate(&mut scratch, &project, sprite_references, !is_additive).map_err(|error| corrupt(&error))?;
     crate::skinning_3d::preflight_skinning_3d(&mut scratch, &project, None).map_err(|error| corrupt(&error))?;
     let active = active_scene(&catalog, &target.path);
     let change = if is_additive {

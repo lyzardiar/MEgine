@@ -130,8 +130,13 @@ impl Presentation {
         let mut authored = world_sprites.clone();
         authored.extend(world.query::<&UiImage>().iter(world).map(|image| SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id }));
         authored.retain(|reference| !reference.is_empty());
-        let animations = AnimationAssets2D::load(world, project)?;
-        let animation_refs = animations.scene_sprite_references(world);
+        let (animation_refs, animations) = match me_scene::scene_switch::take_checked_animation_sprites(world, project) {
+            Some(frames) => (frames, None),
+            None => {
+                let animations = AnimationAssets2D::load(world, project)?;
+                (animations.scene_sprite_references(world), Some(animations))
+            }
+        };
         authored.extend(part_refs.iter().cloned());
         authored.extend(animation_refs.iter().cloned());
         let mut sprites = HashMap::<(Option<AssetGuid>, u32), HashMap<String, SpriteSample>>::new();
@@ -184,7 +189,9 @@ impl Presentation {
         me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::sync(world, renderer, assets, project, None);
         particles::preflight(world, renderer, assets, project)?;
         if let Some(Ok(assets)) = assets.as_mut() { sprite_normals::preflight(renderer, assets, normal_keys); }
-        if !world.contains_resource::<AnimationRuntime2D>() { AnimationRuntime2D::begin(world, animations); }
+        if let Some(animations) = animations && !world.contains_resource::<AnimationRuntime2D>() {
+            AnimationRuntime2D::begin(world, animations);
+        }
         Ok(sprites)
     }
 
