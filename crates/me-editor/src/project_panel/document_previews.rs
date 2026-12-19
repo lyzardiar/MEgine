@@ -185,7 +185,7 @@ struct Node {
     #[serde(default)]
     sprite_shape_2d: Option<IgnoredAny>,
     #[serde(default)]
-    prefab_link: Option<IgnoredAny>,
+    prefab_link: Option<me_scene::SerializedPrefabLink>,
     #[serde(default)]
     static_mesh_3d: Option<IgnoredAny>,
     #[serde(default)]
@@ -313,6 +313,26 @@ impl Document {
         while let Some((index, parent, depth)) = stack.pop() {
             if depth > MAX_DEPTH { return None; }
             let node = &self.entities[index];
+            // The thumbnail paints the serialized instance. Never follow a source
+            // hint, and never trust a member detached from its declared root.
+            if let Some(link) = &node.prefab_link {
+                let hint = &link.source.path;
+                if hint.is_empty() {
+                    link.source.guid?;
+                } else if !hint.starts_with("assets/") || hint.contains([':', '\\'])
+                    || hint.split('/').any(|part| matches!(part, "" | "." | ".."))
+                    || me_project::relative_path(Path::new(hint)).is_err()
+                {
+                    return None;
+                }
+                let root = *ids.get(&link.instance_root_id)?;
+                let origin = self.entities[root].prefab_link.as_ref()?;
+                if origin.instance_root_id != link.instance_root_id || origin.source != link.source { return None; }
+                if index != root {
+                    let mut ancestor: usize = parent?;
+                    while ancestor != root { ancestor = placed[ancestor].parent?; }
+                }
+            }
             let (matrix, enabled) = parent.map_or((Mat4::IDENTITY, true), |i: usize| (placed[i].world_from_local, placed[i].active));
             let matrix = matrix * node.transform()?;
             if !matrix.is_finite() { return None; }

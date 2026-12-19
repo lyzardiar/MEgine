@@ -455,10 +455,17 @@ fn complex_canvas_preview_keeps_authored_pixels_inside_alpha_and_rect_masks() {
         node(3, Some(1), "rect_transform:Some((size_delta:(48.0,48.0))),ui_image:Some((sprite_path:\"assets/mask.png\")),ui_mask:Some((show_mask_graphic:false,)),"),
         node(4, Some(3), "rect_transform:Some((size_delta:(64.0,32.0))),ui_rect_mask_2d:Some(()),"),
         node(5, Some(4), "rect_transform:Some((size_delta:(96.0,96.0))),ui_image:Some((color:(0.0,0.0,1.0,1.0))),"),
-        node(6, Some(1), "rect_transform:Some(()),ui_text:Some((text:\"Raster text is optional\")),prefab_link:Some(()),"),
+        node(6, Some(1), "rect_transform:Some(()),ui_text:Some((text:\"Raster text is optional\")),prefab_link:Some((source:(path:\"assets/ui.prefab.ron\"),instance_root_id:6,source_entity_id:4)),"),
     ]);
     let (picture, deps) = decode(root, &path, 128, || false);
     let pixels = picture.unwrap();
+    let text = fs::read_to_string(&path).unwrap();
+    for bad in [text.replace("assets/ui.prefab.ron", "assets/../bad.prefab.ron"),
+        text.replace("instance_root_id:6", "instance_root_id:999")] {
+        let bad_path = root.join("assets/Bad.mscene.ron");
+        fs::write(&bad_path, bad).unwrap();
+        assert!(decode(root, &bad_path, 128, || false).0.is_none());
+    }
     assert_eq!(pixels[(54, 64)], Rgba([0,0,255,255]));
     for point in [(75,64), (54,44), (30,64)] { assert_eq!(pixels[point], Rgba([255,0,0,255])); }
     assert!(!deps.changed(root));
@@ -493,6 +500,32 @@ fn complex_prefab_isolates_root_and_rejects_background_only_or_escaped_asset() {
     many.extend((3..=(MAX_CANVAS_NODES as u64 + 1)).map(|id| node(id, Some(1), "")));
     let path = write_scene(root, "TooManyCanvasNodes.prefab.ron", &many);
     assert!(decode(root, &path, 128, || false).0.is_none());
+}
+
+#[test]
+fn complex_canvas_sliced_filled_and_group_opacity_use_real_graphics() {
+    let project = stage();
+    let root = project.path();
+    let relative = "assets/sliced.png";
+    let path = root.join(relative);
+    RgbaImage::from_fn(6, 6, |x, y| if (2..4).contains(&x) && (2..4).contains(&y) {
+        Rgba([0,255,0,255])
+    } else { Rgba([255,0,0,255]) }).save(&path).unwrap();
+    let mut meta = AssetMeta::for_path(relative, ImporterKind::Sprite);
+    meta.sprite.border = [2.0; 4];
+    meta.sprite.filter_mode = me_asset::SpriteFilterMode::Nearest;
+    meta.write(&path).unwrap();
+    let path = write_scene(root, "SlicedAndFilled.mscene.ron", &[
+        node(1, None, "ui_canvas:Some((reference_resolution:(100.0,100.0))),"),
+        node(2, Some(1), "rect_transform:Some((size_delta:(64.0,32.0),anchored_position:(0.0,20.0))),ui_image:Some((draw_mode:Sliced,sprite_path:\"assets/sliced.png\")),"),
+        node(3, Some(1), "rect_transform:Some((size_delta:(32.0,16.0),anchored_position:(0.0,-20.0))),ui_canvas_group:Some((alpha:0.5)),ui_image:Some((draw_mode:Filled,fill:(method:Horizontal,origin:0,amount:0.5,clockwise:true),color:(0.0,0.0,1.0,1.0))),"),
+    ]);
+    let image = decode(root, &path, 100, || false).0.unwrap();
+    assert_eq!(image[(18,30)], Rgba([255,0,0,255]));
+    assert_eq!(image[(50,30)], Rgba([0,255,0,255]));
+    assert_eq!(image[(38,70)][2], 255);
+    assert!((127..=128).contains(&image[(38,70)][3]));
+    assert_eq!(image[(58,70)], Rgba([0; 4]));
 }
 
 #[test]
