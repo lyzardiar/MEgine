@@ -26,6 +26,8 @@ struct Manifest {
     text_waves: Vec<super::motion::TextWave>,
     #[serde(default)]
     image_sequences: Vec<super::sequence::ImageSequence>,
+    #[serde(default)]
+    generated_ui: Vec<super::generated_ui::GeneratedUi>,
 }
 
 #[derive(Deserialize)]
@@ -92,8 +94,15 @@ impl Ports {
                 return Err("Supply trusted native ports outside the source project".into());
             }
             let m: Manifest = serde_json::from_slice(&read(&path, 1024 * 1024)?).map_err(error)?;
-            if (m.bindings.is_empty() && m.text_waves.is_empty() && m.image_sequences.is_empty())
-                || m.bindings.len() + m.text_waves.len() + m.image_sequences.len() > 1024
+            if (m.bindings.is_empty()
+                && m.text_waves.is_empty()
+                && m.image_sequences.is_empty()
+                && m.generated_ui.is_empty())
+                || m.bindings.len()
+                    + m.text_waves.len()
+                    + m.image_sequences.len()
+                    + m.generated_ui.len()
+                    > 1024
                 || !selected.contains(&m.document)
                 || ports.documents.contains_key(&m.document)
             {
@@ -119,6 +128,77 @@ impl Ports {
             );
         }
         Ok(ports)
+    }
+    pub(super) fn install_script(
+        &mut self,
+        project: &Path,
+        folder: &Path,
+        record: &mut me_scene::EntityRecord,
+        path: &str,
+        guid_bytes: [u8; 16],
+    ) -> Result<(String, AssetGuid, u32), String> {
+        if !path.starts_with("scripts/")
+            || !path.ends_with(".js")
+            || path.contains('\\')
+            || path.split('/').any(|part| part == ".")
+        {
+            return Err(format!("Expected a native scripts/*.js path: {path}"));
+        }
+        let relative = me_project::relative_path(Path::new(path)).map_err(error)?;
+        let input = folder.join(&relative);
+        let code = read(&input, 4 * 1024 * 1024)?;
+        let sidecar = read(&AssetMeta::sidecar_path(&input), 64 * 1024)?;
+        let meta: AssetMeta = ron::de::from_bytes(&sidecar).map_err(error)?;
+        let guid = AssetGuid(guid_bytes);
+        if meta.guid != guid
+            || guid_bytes == [0; 16]
+            || meta.importer != ImporterKind::Script
+            || record.scripts.iter().any(|s| s.script_guid == Some(guid))
+        {
+            return Err(format!(
+                "Invalid or duplicate native script binding: {path}"
+            ));
+        }
+        // GUID lookups in Play and cooked builds use the asset mount.
+        // scripts/ at the project root is for conventional entry points.
+        let path = format!("assets/{path}");
+        let key = path.to_lowercase();
+        let id = (path.clone(), guid, <[u8; 32]>::from(Sha256::digest(&code)));
+        if let Some(previous) = self.assets.get(&key) {
+            if *previous != id {
+                return Err(format!("Conflicting native script {path}"));
+            }
+        } else {
+            if !self.guids.insert(guid) {
+                return Err(format!("Duplicate native script GUID {guid}"));
+            }
+            self.total += code.len();
+            if self.total > 64 * 1024 * 1024 {
+                return Err("Native port code exceeds 64 MiB".into());
+            }
+            let target = project.join(&path);
+            fs::create_dir_all(target.parent().ok_or("Invalid script path")?).map_err(error)?;
+            fs::File::create_new(&target)
+                .and_then(|mut f| f.write_all(&code))
+                .map_err(error)?;
+            meta.write(&target).map_err(error)?;
+            self.assets.insert(key, id);
+        }
+        let slot_id = record.scripts_next_slot_id.unwrap_or_default().max(
+            me_script::ScriptComponents::inferred_next_slot_id(&record.scripts),
+        );
+        if slot_id == u32::MAX {
+            return Err("Script slots exhausted".into());
+        }
+        record.scripts.push(ScriptSlot {
+            slot_id,
+            script_guid: Some(guid),
+            script_path: path.clone(),
+            ..Default::default()
+        });
+        // A contiguous sequence is implicit in the native scene format.
+        record.scripts_next_slot_id = None;
+        Ok((path, guid, slot_id))
     }
     pub(super) fn validate_index(&self, project: &Path) -> Result<(), String> {
         if self.assets.is_empty() {
@@ -178,68 +258,8 @@ impl Ports {
                 ("RectTransform", "cc.UITransform") if record.rect_transform.is_some() => {}
                 _ => return Err(field()),
             }
-            let path = &b.script;
-            if !path.starts_with("scripts/")
-                || !path.ends_with(".js")
-                || path.contains('\\')
-                || path.split('/').any(|part| part == ".")
-            {
-                return Err(format!("Expected a native scripts/*.js path: {path}"));
-            }
-            let relative = me_project::relative_path(Path::new(path)).map_err(error)?;
-            let input = folder.join(&relative);
-            let code = read(&input, 4 * 1024 * 1024)?;
-            let sidecar = read(&AssetMeta::sidecar_path(&input), 64 * 1024)?;
-            let meta: AssetMeta = ron::de::from_bytes(&sidecar).map_err(error)?;
-            let guid = AssetGuid(b.guid_bytes);
-            if meta.guid != guid
-                || b.guid_bytes == [0; 16]
-                || meta.importer != ImporterKind::Script
-                || record.scripts.iter().any(|s| s.script_guid == Some(guid))
-            {
-                return Err(format!(
-                    "Invalid or duplicate native script binding: {path}"
-                ));
-            }
-            // GUID lookups in Play and cooked builds use the asset mount.
-            // scripts/ at the project root is for conventional entry points.
-            let path = format!("assets/{path}");
-            let key = path.to_lowercase();
-            let id = (path.clone(), guid, <[u8; 32]>::from(Sha256::digest(&code)));
-            if let Some(previous) = self.assets.get(&key) {
-                if *previous != id {
-                    return Err(format!("Conflicting native script {path}"));
-                }
-            } else {
-                if !self.guids.insert(guid) {
-                    return Err(format!("Duplicate native script GUID {guid}"));
-                }
-                self.total += code.len();
-                if self.total > 64 * 1024 * 1024 {
-                    return Err("Native port code exceeds 64 MiB".into());
-                }
-                let target = project.join(&path);
-                fs::create_dir_all(target.parent().ok_or("Invalid script path")?).map_err(error)?;
-                fs::File::create_new(&target)
-                    .and_then(|mut f| f.write_all(&code))
-                    .map_err(error)?;
-                meta.write(&target).map_err(error)?;
-                self.assets.insert(key, id);
-            }
-            let slot_id = record.scripts_next_slot_id.unwrap_or_default().max(
-                me_script::ScriptComponents::inferred_next_slot_id(&record.scripts),
-            );
-            if slot_id == u32::MAX {
-                return Err("Script slots exhausted".into());
-            }
-            record.scripts.push(ScriptSlot {
-                slot_id,
-                script_guid: Some(guid),
-                script_path: path.clone(),
-                ..Default::default()
-            });
-            // A contiguous sequence is implicit in the native scene format.
-            record.scripts_next_slot_id = None;
+            let (path, guid, slot_id) =
+                self.install_script(project, &folder, record, &b.script, b.guid_bytes)?;
             report.push(json!({"ownerComponent":b.owner_component,"reference":b.reference,"sourceComponent":b.source_component,"nativeComponent":b.native_component,"entity":record.stable_id,"slot":slot_id,"script":path,"guid":guid.to_string()}));
         }
         for wave in &manifest.text_waves {
@@ -254,6 +274,13 @@ impl Ports {
                 sequence,
                 &mut self.sequence_bytes,
             )?);
+        }
+        let mut owners = HashSet::new();
+        for view in &manifest.generated_ui {
+            if !owners.insert(view.owner_component) {
+                return Err("Duplicate generated UI owner".to_owned());
+            }
+            report.extend(view.attach(self, project, &folder, src, scene)?);
         }
         Ok(report)
     }

@@ -252,6 +252,65 @@ fn native_baked_sequence_is_editable_and_preserves_prefab_animation_targets() {
 }
 
 #[test]
+fn native_generated_ui_checks_parent_order_and_reopens_with_local_script() {
+    use sha2::{Digest, Sha256};
+    let temp = StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = temp.path().join("Source");
+    let out = temp.path().join("Native");
+    fixture(&root);
+    let digest = Sha256::digest(fs::read(root.join("assets/Menu.prefab")).unwrap());
+    let script = "scripts/phase.js";
+    let meta = AssetMeta::for_path(script, ImporterKind::Script);
+    fs::create_dir(temp.path().join("scripts")).unwrap();
+    fs::write(
+        temp.path().join(script),
+        "export default {onEnable(ctx){ctx.setText('Ready')}}",
+    )
+    .unwrap();
+    meta.write(&temp.path().join(script)).unwrap();
+    let nodes = json!([
+        {"key":1,"name":"Guide","rect":{}},
+        {"key":2,"parent":1,"name":"Area","rect":{"size_delta":[110,2]},"fill":[1,0,0,1]},
+        {"key":3,"name":"Info","rect":{"anchored_position":[0,-610]},
+          "label":{"text":"启动","font_size":26},"script":{"path":script,"guidBytes":meta.guid.0}}
+    ]);
+    let manifest = temp.path().join("group.json");
+    let mut request = args(&root, &out, "assets/Menu.prefab");
+    request.extend(["--import-port".into(), manifest.clone().into_os_string()]);
+    let write = |children: Value| {
+        fs::write(
+            &manifest,
+            json!({"document":"assets/Menu.prefab","sourceSha256":format!("{digest:x}"),
+            "generatedUi":[{"ownerComponent":3,"prepend":true,"nodes":children}]})
+            .to_string(),
+        )
+        .unwrap();
+    };
+    for (key, val) in [
+        ("parent", json!(3)),
+        ("key", json!(1)),
+        ("fill", json!([1, 0, -1, 1])),
+    ] {
+        let mut bad = nodes.clone();
+        bad[1][key] = val;
+        write(bad);
+        assert!(import(&request).is_err());
+        assert!(!out.exists());
+    }
+    write(nodes);
+    import(&request).unwrap();
+    let scene = me_scene::load_scene_ron(&out.join("assets/scenes/Menu.mscene.ron")).unwrap();
+    let lookup = |name: &str| scene.entities.iter().find(|e| e.name == name).unwrap();
+    assert_eq!(lookup("Title").sibling_index, 2);
+    assert_eq!(lookup("Area").parent_id, Some(lookup("Guide").stable_id));
+    let info = lookup("Info");
+    assert_eq!(info.ui_text.as_ref().unwrap().text, "启动");
+    assert_eq!(info.scripts[0].script_guid, Some(meta.guid));
+    assert_eq!(info.scripts[0].script_path, "assets/scripts/phase.js");
+    assert!(info.prefab_link.is_some());
+}
+
+#[test]
 fn native_import_bad_second_document_publishes_no_partial_project() {
     let temp = StagingDir::new(&std::env::temp_dir()).unwrap();
     let root = temp.path().join("Source");

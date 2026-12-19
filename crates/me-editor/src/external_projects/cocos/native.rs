@@ -3,6 +3,7 @@ mod catalog;
 mod components;
 mod convert;
 mod fonts;
+mod generated_ui;
 mod motion;
 mod ports;
 mod prefab;
