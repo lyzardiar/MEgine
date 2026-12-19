@@ -1,5 +1,6 @@
 //! One-way conversion into native scenes, Prefabs and editable asset sidecars.
 mod behaviours;
+mod camera;
 mod catalog;
 mod components;
 mod convert;

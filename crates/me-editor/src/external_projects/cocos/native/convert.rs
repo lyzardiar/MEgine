@@ -134,6 +134,7 @@ impl Converter<'_> {
             records.push(host);
             report.count("UiCanvas");
         }
+        let camera = super::camera::select(src);
         let mut canvas_order = 0;
         for node in &src.nodes {
             let mut record = template.clone();
@@ -171,7 +172,7 @@ impl Converter<'_> {
                 report.count("RectTransform");
             }
             let attachments =
-                self.apply_components(src, node, &mut record, &mut report, &mut animated)?;
+                self.apply_components(src, node, &mut record, &mut report, &mut animated, &camera)?;
             report.nodes.push(json!({
                 "sourceNode":node.object_index, "sourceId":node.id, "entity":record.stable_id,
                 "name":node.name,"parent":record.parent_id,"components":node.components,
@@ -244,6 +245,7 @@ impl Converter<'_> {
         record: &mut EntityRecord,
         report: &mut Details,
         animated: &mut HashMap<usize, super::skeletons::Playback>,
+        camera: &super::camera::Selection,
     ) -> Result<Vec<(usize, usize, Attachment)>, String> {
         let mut images = Vec::new();
         let mut button_raw = None;
@@ -315,7 +317,14 @@ impl Converter<'_> {
                 "cc.Button"=>button_raw=Some((i,raw)),
                 "cc.Layout"=>report.note(node,i,"Preserved saved positions, dynamic layout rules need review"),
                 "cc.Widget" if widget_raw.is_none()=>widget_raw=Some((i,raw)),
-                "cc.Camera"=>report.note(node,i,"Native overlay does not require the original camera; camera effects not migrated"),
+                "cc.Camera" => match *camera {
+                    Ok((index, lens)) if index == i => {
+                        record.camera = Some(lens);
+                        report.count("Camera3D");
+                    }
+                    Ok(_) => report.note(node, i, "Camera is inactive in the source hierarchy"),
+                    Err(reason) => report.note(node, i, reason),
+                },
                 _ if component.script_path.is_some()=>report.note(node,i,"Script requires a native port; source code was not executed"),
                 _=>report.note(node,i,"No native component conversion"),
             }
