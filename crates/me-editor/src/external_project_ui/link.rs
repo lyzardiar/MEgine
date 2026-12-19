@@ -30,7 +30,7 @@ pub(super) struct Link {
     job: Option<Job>,
     pub(super) window: std::sync::Weak<winit::window::Window>,
     start: bool,
-    play_after_open: Option<String>,
+    startup: Option<Startup>,
     open_path: Option<String>,
     reload: Option<String>,
     pending_selection: Option<(Vec<usize>, Form)>,
@@ -65,21 +65,28 @@ fn game_window_respects_portrait_landscape_and_short_monitors() {
     );
 }
 
-// Consume the explicit CLI request once, even on failure. A reconnect or
+// Retain the original requested document throughout the initial connection and
+// layout import. CLI auto-play and explicit Play share a single request.
+struct Startup {
+    document: String,
+    play: bool,
+}
+
+// Consume the startup session once, even on failure. A reconnect or
 // switching to another document later must never start an old game request.
 fn take_startup_play(
-    pending: &mut Option<String>,
+    pending: &mut Option<Startup>,
     selected: Option<&str>,
     opened: Option<&str>,
     dirty: bool,
 ) -> Result<bool, &'static str> {
-    let Some(expected) = pending.take() else {
+    let Some(startup) = pending.take().filter(|startup| startup.play) else {
         return Ok(false);
     };
     if dirty {
         return Err("Save changes before running the game.");
     }
-    if selected != Some(expected.as_str()) || selected != opened {
+    if selected != Some(startup.document.as_str()) || selected != opened {
         return Err("Startup document changed. Press Play when ready.");
     }
     Ok(true)
@@ -88,6 +95,12 @@ fn take_startup_play(
 #[test]
 fn startup_play_is_explicit_and_never_retries_a_skipped_launch() {
     let doc = Some("assets/Test.prefab");
+    let mut idle = doc.map(|path| Startup {
+        document: path.into(),
+        play: false,
+    });
+    assert_eq!(take_startup_play(&mut idle, doc, doc, false), Ok(false));
+    assert!(idle.is_none());
     for (selected, opened, dirty, valid) in [
         (doc, doc, false, true),
         (doc, doc, true, false),
@@ -95,11 +108,65 @@ fn startup_play_is_explicit_and_never_retries_a_skipped_launch() {
         (None, doc, false, false),
         (None, None, false, false),
     ] {
-        let mut pending = doc.map(str::to_owned);
+        let mut pending = doc.map(|path| Startup {
+            document: path.into(),
+            play: true,
+        });
         let decision = take_startup_play(&mut pending, selected, opened, dirty);
         assert_eq!(decision == Ok(true), valid);
         assert_eq!(take_startup_play(&mut pending, doc, doc, false), Ok(false));
     }
+}
+
+#[test]
+fn startup_button_and_ctrl_p_share_one_request_and_cancel_during_indexing() {
+    use std::fs;
+    use winit::keyboard::KeyCode;
+
+    let sandbox = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = sandbox.path();
+    let path = "assets/Entry.scene";
+    fs::create_dir(root.join("assets")).unwrap();
+    fs::create_dir_all(root.join("extensions/mengine-link")).unwrap();
+    fs::write(root.join("extensions/mengine-link/main.js"), "").unwrap();
+    fs::write(root.join(path), "[]").unwrap();
+    let mut state = State::with_registry(super::Registry::memory());
+    let enable = |state: &mut State, play| {
+        state
+            .enable_creator_link(root.into(), root.into(), path.into(), play)
+            .unwrap();
+    };
+    state.registry.set_enabled("cocos.creator", true).unwrap();
+    state.registry.start_with(root.into(), "cocos.creator");
+    assert!(state.registry.busy());
+    for auto_play in [false, true] {
+        enable(&mut state, auto_play);
+        assert_eq!(state.link.as_ref().unwrap().play_queued(), auto_play);
+        assert!(state.link_key(Some(KeyCode::KeyP), true, false, false));
+        state.link_command("LinkPlay");
+        let link = state.link.as_mut().unwrap();
+        assert!(link.job.is_none());
+        assert_eq!(
+            take_startup_play(&mut link.startup, Some(path), Some(path), false),
+            Ok(true)
+        );
+        assert_eq!(
+            take_startup_play(&mut link.startup, Some(path), Some(path), false),
+            Ok(false)
+        );
+        // A later registry job cannot acquire an implicit restart.
+        state.link_command("LinkPlay");
+        assert!(!state.link.as_ref().unwrap().play_queued());
+        assert!(!state.link_busy());
+    }
+    enable(&mut state, true);
+    state.link_command("LinkCancel");
+    assert!(!state.link.as_ref().unwrap().play_queued());
+    state.link_command("LinkPlay");
+    assert!(state.link.as_ref().unwrap().play_queued());
+    state.reject_link_refresh();
+    state.link_command("LinkPlay");
+    assert!(state.link.as_ref().unwrap().startup.is_none());
 }
 
 fn node_indices(value: &Value) -> Option<Vec<usize>> {
@@ -226,6 +293,19 @@ fn saved_document_switch_and_inspect_reload_before_using_old_hierarchy() {
     settle(&mut state);
     assert_eq!(state.scene().unwrap().name, "Revised");
 
+    // Promote an existing document to linked editing with a different entry.
+    state
+        .enable_creator_link(root.to_owned(), root.to_owned(), a.into(), false)
+        .unwrap();
+    state.link_command("LinkPlay");
+    let link = state.link.as_mut().unwrap();
+    assert_eq!(link.entry, a);
+    assert_eq!(
+        take_startup_play(&mut link.startup, Some(b), Some(b), false),
+        Ok(true)
+    );
+    link.start = false;
+
     // A second save after opening must also block any RPC based on the old
     // hierarchy, even when the selected node has a reusable serialized index.
     let scene = state.scene().unwrap();
@@ -344,6 +424,12 @@ fn stable_creator_locator_and_restored_selection_validate_distinct_node_identity
 }
 
 impl Link {
+    pub(super) fn startup_play_available(&self) -> bool {
+        self.startup.is_some()
+    }
+    pub(super) fn play_queued(&self) -> bool {
+        self.startup.as_ref().is_some_and(|startup| startup.play)
+    }
     pub(super) fn game_running(&self) -> bool {
         self.player.running()
     }
@@ -355,7 +441,7 @@ impl Link {
     }
     fn message(&mut self, error: bool, s: impl Into<String>) {
         if error {
-            self.play_after_open = None;
+            self.startup = None;
         }
         self.status = s.into();
         self.error = error;
@@ -476,10 +562,14 @@ impl State {
         }
         self.right_width = self.right_width.max(368.);
         self.link = Some(Link {
-            play_after_open: play.then(|| {
-                self.startup_scene_path
+            startup: Some(Startup {
+                document: self
+                    .startup_scene_path
                     .clone()
-                    .unwrap_or_else(|| entry.clone())
+                    // The read-only view has already consumed its startup path.
+                    .or_else(|| self.scene().map(|scene| scene.path.clone()))
+                    .unwrap_or_else(|| entry.clone()),
+                play,
             }),
             root,
             engine,
@@ -731,11 +821,16 @@ impl State {
         self.reveal_node(node.object_index)
     }
     pub(super) fn reject_link_refresh(&mut self) {
-        if let Some(link) = &mut self.link
-            && link.reload.take().is_some()
-        {
-            link.pending_selection = None;
-            link.message(true, "Snapshot out of date. Refresh the project.");
+        if let Some(link) = &mut self.link {
+            if link.reload.take().is_some() {
+                link.pending_selection = None;
+                link.message(true, "Snapshot out of date. Refresh the project.");
+            } else if link.startup.take().is_some() {
+                link.message(
+                    true,
+                    "Startup layout unavailable. Open a document before playing.",
+                );
+            }
         }
     }
     pub(crate) fn check_creator_changes(&mut self) {
@@ -754,7 +849,7 @@ impl State {
     }
     fn play_when_ready(&mut self) {
         let Some(link) = &self.link else { return };
-        if link.play_after_open.is_none()
+        if link.startup.is_none()
             || !link.connected
             || link.job.is_some()
             || !self.active()
@@ -767,7 +862,7 @@ impl State {
         let link = self.link.as_mut().unwrap();
         let dirty = link.remote_dirty || link.dirty();
         match take_startup_play(
-            &mut link.play_after_open,
+            &mut link.startup,
             path.as_deref(),
             link.open_path.as_deref(),
             dirty,
@@ -925,12 +1020,14 @@ impl State {
             return;
         }
         if name == "LinkCancel" {
-            if let Some(link) = &mut self.link
-                && link.job.as_ref().is_some_and(|job| !job.changes_document)
-            {
+            let link = self.link.as_mut().unwrap();
+            if link.job.as_ref().is_some_and(|job| !job.changes_document) {
                 link.job = None;
-                link.play_after_open = None;
+                link.startup = None;
                 link.message(false, "Stopped waiting. Creator remains open.");
+            } else if link.play_queued() {
+                link.startup.as_mut().unwrap().play = false;
+                link.message(false, "Queued Play cancelled.");
             }
             return;
         }
@@ -941,6 +1038,12 @@ impl State {
             {
                 link.start(link.entry.clone(), Action::Stop(link.player.clone()));
             }
+            return;
+        }
+        if name == "LinkPlay"
+            && let Some(startup) = self.link.as_mut().and_then(|link| link.startup.as_mut())
+        {
+            startup.play = true;
             return;
         }
         if self.link_busy() || self.registry.busy() {
@@ -1014,7 +1117,6 @@ impl State {
                 }
             }
             "LinkPlay" | "LinkPlayCurrent" => {
-                link.play_after_open = None;
                 if name == "LinkPlay" {
                     path.clone_from(&link.entry);
                 } else if !path.ends_with(".scene") {
@@ -1091,6 +1193,9 @@ impl State {
             }
             _ => return,
         };
+        if !matches!(&action, Action::Connect { .. }) {
+            link.startup = None;
+        }
         link.start(path, action);
     }
 }

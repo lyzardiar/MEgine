@@ -46,7 +46,9 @@ pub(super) fn toolbar(
         12.,
     );
     let room = if compact { 155. } else { 262. };
-    let status = if busy {
+    let status = if link.play_queued() {
+        "Play queued · waiting for Creator and layout…".into()
+    } else if busy {
         state
             .registry
             .scan_status()
@@ -81,19 +83,30 @@ pub(super) fn toolbar(
     let running = link.game_running();
     let verb = if running { "Restart" } else { "Play" };
     let play_w = if compact { 65. } else { 148. };
-    let play = ui.button(
-        bar,
-        "LinkPlay",
-        if compact {
-            verb.to_string()
-        } else {
-            format!("{verb}   {entry}")
-        },
-        [x, y, play_w, 27.],
-        true,
-    );
-    if let Some(node) = ui.tree.get_mut(play) {
-        node.accessible_label = Some(format!("{verb} {} (Ctrl+P)", link.entry));
+    if link.startup_play_available() || !(state.link_busy() || busy) {
+        let play = ui.button(
+            bar,
+            "LinkPlay",
+            if compact {
+                verb.to_string()
+            } else {
+                format!("{verb}   {entry}")
+            },
+            [x, y, play_w, 27.],
+            true,
+        );
+        if let Some(node) = ui.tree.get_mut(play) {
+            node.accessible_label = Some(format!("{verb} {} (Ctrl+P)", link.entry));
+        }
+    } else {
+        ui.label(
+            bar,
+            "LinkPlayInactive",
+            verb,
+            [x + 8., y, play_w - 8., 27.],
+            pk::MUTED,
+            12.,
+        );
     }
     x += play_w + 6.;
     let stop_w = if compact { 39. } else { 57. };
@@ -116,7 +129,7 @@ pub(super) fn toolbar(
     x += stop_w + 6.;
     let (id, title) = if link.committing() {
         ("LinkWriting", "Writing…")
-    } else if state.link_busy() {
+    } else if state.link_busy() || link.play_queued() {
         ("LinkCancel", "Cancel wait")
     } else if link.connected {
         ("LinkOpen", "Open in Creator")
