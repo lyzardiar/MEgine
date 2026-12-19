@@ -274,6 +274,7 @@ fn document(
     let prefix = format!("document-{index:04}");
     let mut preview_status = "UNAVAILABLE";
     let mut sprite_count = 0;
+    let mut label_count = 0;
     let mut png = None;
     let mut content = if dir.is_none() {
         "notRequested"
@@ -284,9 +285,10 @@ fn document(
     if let Some(prepared) = &scene.preview {
         preview_status = prepared.status.label();
         sprite_count = prepared.sprite_count;
+        label_count = prepared.label_count;
         preview_issues = counts(prepared.issues.iter().map(|i| i.code));
         if let Some(dir) = dir
-            && sprite_count > 0
+            && sprite_count + label_count > 0
         {
             let [width, height] = prepared.preview_dimensions();
             let frame = match viewport {
@@ -297,6 +299,7 @@ fn document(
             if let Some(camera) = frame.camera {
                 preview_status = frame.status.label();
                 sprite_count = frame.sprite_count;
+                label_count = frame.label_count;
                 preview_issues = counts(frame.issues.iter().map(|i| i.code));
                 if let Some(pixels) = frame.pixels
                     && visible_content(&pixels, camera.clear)
@@ -333,7 +336,7 @@ fn document(
         "referenceStatus":counts(scene.references.iter().map(|r| r.status)),
         "diagnosticCodes":counts(scene.issues.iter().map(|i| i.code)),
         "diagnosticSeverities":counts(scene.issues.iter().map(|i| i.severity)),
-        "previewStatus":preview_status,"previewDiagnostics":preview_issues,"spriteCount":sprite_count,"previewPng":png,"previewContent":content,
+        "previewStatus":preview_status,"previewDiagnostics":preview_issues,"spriteCount":sprite_count,"labelCount":label_count,"previewPng":png,"previewContent":content,
         "exportPrefix":dir.map(|_| prefix)}),
     )
 }

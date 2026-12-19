@@ -2098,6 +2098,7 @@ dependencies = [
  "accesskit_winit",
  "blake3",
  "bytemuck",
+ "cosmic-text",
  "glam 0.33.12",
  "gltf",
  "image",

@@ -1,3 +1,4 @@
+mod labels;
 mod raster;
 mod mapping;
 mod textures;
@@ -51,6 +52,7 @@ pub(crate) struct PreviewCamera {
 pub(crate) struct Preview {
     /// Submitted sprites, before camera clipping or the raster sample budget.
     pub(crate) sprite_count: usize,
+    pub(crate) label_count: usize,
     pub(crate) pixels: Option<RgbaImage>,
     pub(crate) status: PreviewStatus,
     pub(crate) camera: Option<PreviewCamera>,
@@ -70,6 +72,7 @@ impl std::error::Error for PreviewSizeError {}
 #[derive(Clone, Debug)]
 pub(crate) struct Prepared {
     pub(crate) sprite_count: usize,
+    pub(crate) label_count: usize,
     pub(crate) status: PreviewStatus,
     pub(crate) issues: Vec<Issue>,
     path: String,
@@ -89,7 +92,7 @@ impl Prepared {
     pub(crate) fn render(&self, width: u32, height: u32, dpr: f32) -> Result<Preview, PreviewSizeError> {
         let [width, height] = frame_size(width, height, dpr)?;
         let mut frame = Preview {
-            sprite_count: self.sprite_count,
+            sprite_count: self.sprite_count, label_count: self.label_count,
             pixels: None, status: self.status, camera: self.camera.clone(), issues: self.issues.clone(),
             diagnostic_count: self.scene_diagnostic_count + self.issues.len(),
         };
@@ -119,7 +122,7 @@ fn frame_size(width: u32, height: u32, dpr: f32) -> Result<[u32; 2], PreviewSize
 pub(super) fn prepare(scene: &Scene, assets: &AssetIndex, source: &Source, textures: &mut TextureCache) -> Prepared {
     let mut prepared = Prepared {
         status: PreviewStatus::Unavailable, issues: Vec::new(), path: scene.path.clone(), camera: None,
-        sprite_count: 0, sprites: Arc::default(), scene_diagnostic_count: scene.issues.len(),
+        sprite_count: 0, label_count: 0, sprites: Arc::default(), scene_diagnostic_count: scene.issues.len(),
     };
     if scene.components.iter().any(|component| component.raw_type == "cc.Sprite")
         && enabled_components(scene, "cc.Sprite").next().is_none() {
@@ -127,8 +130,10 @@ pub(super) fn prepare(scene: &Scene, assets: &AssetIndex, source: &Source, textu
     }
     let Some((camera, canvas_index, canvas_delta, canvas_size)) = prepare_camera(scene, &mut prepared.issues) else { return prepared; };
     let mut canvas_branch = HashSet::new();
+    let mut labels = labels::Labels::default();
     let mut sprites = Vec::new();
     for node in &scene.nodes {
+        if source.check_cancelled().is_err() { break; }
         if node.object_index != canvas_index && !node.parent.is_some_and(|parent| canvas_branch.contains(&parent)) { continue; }
         canvas_branch.insert(node.object_index);
         if !node.active_in_hierarchy { continue; }
@@ -140,8 +145,35 @@ pub(super) fn prepare(scene: &Scene, assets: &AssetIndex, source: &Source, textu
         });
         for index in &node.components {
             let Some(component) = scene.component(*index) else { continue; };
-            if !component.enabled || component.raw_type != "cc.Sprite" { continue; }
+            if !component.enabled { continue; }
             let raw = &scene.objects[*index];
+            if component.raw_type == "cc.Label" {
+                let result = transform.ok_or("Label requires an enabled UITransform").and_then(|transform| {
+                    let size = if node.object_index == canvas_index { canvas_size } else { ui_size(transform) };
+                    labels.prepare(raw, size, anchor(transform), world)
+                });
+                match result {
+                    Ok(Some(label)) => {
+                        if prepared.label_count == 0 {
+                            prepared.issues.push(issue(scene, "LABEL_SYSTEM_FONT", Some(&component.id), "_fontFamily", "Static text uses the host's system fonts and saved layout rectangles", raw.get("_fontFamily")));
+                        }
+                        if label.missing || label.ignored_effects {
+                            let reason = match (label.missing, label.ignored_effects) {
+                                (true, true) => "Some glyphs and text effects could not be displayed",
+                                (true, _) => "Some glyphs are missing from the available fonts",
+                                _ => "Shadow, underline or character spacing was omitted",
+                            };
+                            prepared.issues.push(issue(scene, "LABEL_PARTIAL", Some(&component.id), "_string", reason, None));
+                        }
+                        prepared.label_count += 1;
+                        sprites.push(label.quad);
+                    }
+                    Ok(None) => {}
+                    Err(message) => prepared.issues.push(issue(scene, "LABEL_UNSUPPORTED", Some(&component.id), "_string", message, None)),
+                }
+                continue;
+            }
+            if component.raw_type != "cc.Sprite" { continue; }
             if let Some((property, reason)) = unsupported_sprite(raw) {
                 prepared.issues.push(issue(scene, "SPRITE_UNSUPPORTED", Some(&component.id), property, reason, raw.get(property)));
                 continue;
@@ -177,12 +209,12 @@ pub(super) fn prepare(scene: &Scene, assets: &AssetIndex, source: &Source, textu
             let (min, max) = frame.bounds(size, anchor(transform), trimmed);
             if !min.is_finite() || !max.is_finite() || !world.is_finite() { continue; }
             sprites.push(Sprite { frame, world, min, max, mapping, color: color(raw, "_color", [255; 4]) });
+            prepared.sprite_count += 1;
         }
     }
     if sprites.is_empty() {
-        prepared.issues.push(issue(scene, "PREVIEW_BACKGROUND_ONLY", None, "cc.Sprite", "No supported Sprite was submitted. Only the preview background is available", None));
+        prepared.issues.push(issue(scene, "PREVIEW_BACKGROUND_ONLY", None, "cc.Sprite", "No supported visual component was submitted. Only the preview background is available", None));
     }
-    prepared.sprite_count = sprites.len();
     prepared.status = if scene.issues.iter().all(|issue| issue.severity == "info") && prepared.issues.is_empty() { PreviewStatus::Ready } else { PreviewStatus::Partial };
     prepared.camera = Some(camera);
     prepared.sprites = sprites.into();
