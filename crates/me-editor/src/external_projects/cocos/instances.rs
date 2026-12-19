@@ -333,6 +333,15 @@ impl Builder<'_> {
     ) -> Result<(), Issue> {
         self.check()?;
         let path = match uuid.map(|id| self.assets.resolve_typed(id, Some("cc.Prefab"))) {
+            Some(ResolvedAsset::Found(asset)) if asset.importer == "gltf-scene" => {
+                // The UUID points to a generated model scene. It is a valid
+                // reference, but the container bytes are not a JSON prefab.
+                let mut issue =
+                    self.row_issue("MODEL_INSTANCE_PREVIEW_UNAVAILABLE", node, "_prefab.asset");
+                issue.message = Some("The model subasset is indexed. Its generated 3D objects are unavailable in this 2D preview.".into());
+                self.issues.push(issue);
+                return Ok(());
+            }
             Some(ResolvedAsset::Found(asset)) => asset.path.clone(),
             _ => {
                 self.warn("PREFAB_INSTANCE_UNRESOLVED", node, "_prefab.asset");

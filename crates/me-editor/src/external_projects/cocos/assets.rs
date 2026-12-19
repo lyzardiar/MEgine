@@ -171,8 +171,14 @@ fn import_type_matches(expected: &str, importer: &str) -> Option<bool> {
         "cc.TextureCube" => matches!(importer, "texture-cube" | "erp-texture-cube"),
         "cc.ImageAsset" => importer == "image",
         "cc.SceneAsset" => importer == "scene",
-        "cc.Prefab" => importer == "prefab",
-        "cc.Material" => importer == "material",
+        // Creator embeds generated prefab, material and mesh assets in
+        // model subMetas. The container itself is not one of these assets.
+        "cc.Prefab" => matches!(importer, "prefab" | "gltf-scene"),
+        "cc.Material" => matches!(importer, "material" | "gltf-material"),
+        "cc.Mesh" => importer == "gltf-mesh",
+        "cc.ParticleAsset" => importer == "particle",
+        "cc.TTFFont" => importer == "ttf-font",
+        "cc.BitmapFont" => importer == "bitmap-font",
         "cc.EffectAsset" => importer == "effect",
         "cc.AnimationClip" => importer == "animation-clip",
         "cc.AudioClip" => importer == "audio-clip",
@@ -183,6 +189,16 @@ fn import_type_matches(expected: &str, importer: &str) -> Option<bool> {
         "cc.Script" => is_script_importer(importer),
         _ => return None,
     })
+}
+
+#[cfg(test)]
+#[test]
+fn creator_importers_distinguish_fonts_and_particles_from_their_textures() {
+    for (expected, importer) in [("cc.ParticleAsset", "particle"), ("cc.BitmapFont", "bitmap-font"), ("cc.TTFFont", "ttf-font")] {
+        assert_eq!(import_type_matches(expected, importer), Some(true));
+        assert_eq!(import_type_matches(expected, "texture"), Some(false));
+    }
+    assert_eq!(import_type_matches("cc.UnknownAsset", "gltf-scene"), None);
 }
 
 pub(super) fn canonical_uuid(raw: &str) -> Option<String> {

@@ -119,6 +119,83 @@ fn fixture(
 }
 
 #[test]
+fn external_model_instances_keep_subasset_types_without_parsing_the_container_as_json() {
+    let project = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let dir = project.path().join("assets");
+    fs::create_dir(&dir).unwrap();
+    let model = format!("{LEAF}@scene");
+    fs::write(dir.join("Model.fbx"), b"binary FBX").unwrap();
+    fs::write(
+        dir.join("Model.fbx.meta"),
+        json!({
+            "uuid":LEAF, "importer":"fbx",
+            "subMetas":{
+                "scene":{"uuid":model,"importer":"gltf-scene"},
+                "mesh":{"uuid":format!("{LEAF}@mesh"),"importer":"gltf-mesh"},
+                "material":{"uuid":format!("{LEAF}@material"),"importer":"gltf-material"}
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let host = json!([
+        {"__type__":"cc.SceneAsset","scene":r(1)},
+        {"__type__":"cc.Scene","_children":[r(2)]},
+        {"__type__":"cc.Node","_parent":r(1),"_prefab":r(3)},
+        instance_info(2,"alias",&model,4),
+        {"__type__":"cc.PrefabInstance","fileId":"instance"}
+    ]);
+    fs::write(dir.join("Host.scene"), host.to_string()).unwrap();
+    let mut source = Source::new(project.path(), Arc::new(AtomicBool::new(false))).unwrap();
+    source.capture(|_| true).unwrap();
+    let assets = AssetIndex::build(&source, &mut Vec::new()).unwrap();
+    let asset = assets
+        .entries()
+        .iter()
+        .find(|a| a.path == "assets/Host.scene")
+        .unwrap();
+    let scene = Scene::read(&source, &assets, asset, None).unwrap();
+    let preview = expand(&scene, &source, &assets).unwrap().unwrap();
+    assert_eq!(
+        preview.node(2).unwrap().prefab_asset_path.as_deref(),
+        Some("assets/Model.fbx")
+    );
+    assert!(
+        preview
+            .issues
+            .iter()
+            .any(|i| i.code == "MODEL_INSTANCE_PREVIEW_UNAVAILABLE")
+    );
+    assert!(!preview.issues.iter().any(|i| matches!(
+        i.code,
+        "INVALID_SCENE"
+            | "INVALID_REFERENCE"
+            | "PREFAB_INSTANCE_UNRESOLVED"
+            | "PREFAB_INSTANCE_MISSING"
+    )));
+    use super::ResolvedAsset;
+    for (suffix, expected) in [
+        ("scene", "cc.Prefab"),
+        ("mesh", "cc.Mesh"),
+        ("material", "cc.Material"),
+    ] {
+        let token = format!("{LEAF}@{suffix}");
+        assert!(matches!(
+            assets.resolve_typed(&token, Some(expected)),
+            ResolvedAsset::Found(_)
+        ));
+        assert!(matches!(
+            assets.resolve_typed(&token, Some("cc.SpriteFrame")),
+            ResolvedAsset::Invalid
+        ));
+        assert!(matches!(
+            assets.resolve_typed(LEAF, Some(expected)),
+            ResolvedAsset::Invalid
+        ));
+    }
+}
+
+#[test]
 fn external_cocos_nested_instance_overrides_and_aliases_use_declaring_scope() {
     let (_project, source, assets, raw, _) = fixture(LEAF);
     let preview = expand(&raw, &source, &assets).unwrap().unwrap();
