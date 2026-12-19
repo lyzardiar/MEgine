@@ -70,6 +70,24 @@ test('play is explicit, preserves the inspected prefab and cannot run in check o
     assert.throws(() => f.plan('--install-only','--play'));
 });
 
+test('game storage is per-project, explicit, and independent of automatic play', t => {
+    const f = fixture(t);
+    assert.equal(f.plan().savedPlayerProject, '');
+    assert.equal(f.plan('--play').savedPlayerProject, '');
+    const saved = f.plan(prefab, '--keep-player-data');
+    assert.equal(saved.savedPlayerProject, f.project);
+    assert.deepEqual(saved.argsForEditor, f.plan(prefab).argsForEditor);
+    for (const flags of [['--play','--keep-player-data'],['--keep-player-data','--play']]) {
+        const auto = f.plan(prefab, ...flags);
+        assert.equal(auto.savedPlayerProject, f.project);
+        assert.deepEqual(auto.argsForEditor, f.plan(prefab, '--play').argsForEditor);
+    }
+    for (const incompatible of ['--install-only', '--check', '--keep-player-data']) {
+        assert.throws(() => f.plan(incompatible, '--keep-player-data'));
+        assert.throws(() => f.plan('--keep-player-data', incompatible));
+    }
+});
+
 test('installs only the expected extension files and accepts an identical manual deployment', t => {
     const f = fixture(t);
     fs.unlinkSync(path.join(f.repo, 'target/debug/me-editor.exe'));

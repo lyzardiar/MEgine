@@ -145,6 +145,7 @@ mod windows {
         project: &Path,
         url: &str,
         [width, height]: [u32; 2],
+        saved_project: Option<&Path>,
     ) -> Result<Command, String> {
         validate_url(url)?;
         let project = project_root(project)?;
@@ -152,16 +153,27 @@ mod windows {
             return Err("LOCALAPPDATA must be an absolute directory.".into());
         }
         let digest = Sha256::digest(project.as_os_str().as_encoded_bytes());
-        let profile = local_data
-            .join("MEngine/CreatorPlayers")
-            .join(format!("{digest:x}"));
+        // The launcher can opt one project into normal Web storage. The
+        // profile location is always derived locally, never supplied by it.
+        let keep = saved_project
+            .filter(|path| path.is_absolute())
+            .and_then(|path| native_path(path).ok())
+            .is_some_and(|path| path == project);
+        let mut profile = local_data.join("MEngine/CreatorPlayers");
+        if keep {
+            profile.push("Saved");
+        }
+        profile.push(format!("{digest:x}"));
         let mut profile_arg = OsString::from("--user-data-dir=");
         profile_arg.push(profile);
         let mut command = Command::new(edge);
+        command.arg(profile_arg);
+        if !keep {
+            command.arg("--inprivate");
+        }
         command
-            .arg(profile_arg)
             .args([
-                "--inprivate",
+                "--disable-background-mode",
                 "--no-first-run",
                 "--no-default-browser-check",
                 "--disable-sync",
@@ -204,7 +216,8 @@ mod windows {
         .map(|dir| dir.join("Microsoft/Edge/Application/msedge.exe"))
         .find(|exe| exe.is_file())
         .ok_or("Microsoft Edge was not found in the system or user installation directories.")?;
-        let mut command = player_command(&edge, &local_data, project, url, size)?;
+        let saved = env::var_os("MENGINE_CREATOR_SAVED_PROJECT").map(PathBuf::from);
+        let mut command = player_command(&edge, &local_data, project, url, size, saved.as_deref())?;
         command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -273,8 +286,15 @@ mod windows {
                 ["--project".as_ref(), root.as_os_str()]
             );
             let url = "http://localhost:8011/game?x=1&y=2";
-            let player =
-                player_command(Path::new("msedge.exe"), &temp, &project, url, [480, 850]).unwrap();
+            let player = player_command(
+                Path::new("msedge.exe"),
+                &temp,
+                &project,
+                url,
+                [480, 850],
+                None,
+            )
+            .unwrap();
             let args: Vec<_> = player.get_args().map(|a| a.to_string_lossy()).collect();
             assert!(args.iter().any(|a| a.as_ref() == format!("--app={url}")));
             assert!(args.iter().any(|a| a.as_ref() == "--window-size=480,850"));
@@ -292,6 +312,34 @@ mod windows {
                 temp.join("MEngine/CreatorPlayers").display()
             );
             assert!(args.iter().any(|a| a.starts_with(&prefix)));
+            assert!(args.iter().any(|a| a.as_ref() == "--inprivate"));
+            for saved in [Some(&project), Some(&installation), None] {
+                let launch = player_command(
+                    Path::new("msedge.exe"),
+                    &temp,
+                    &project,
+                    url,
+                    [480, 850],
+                    saved.map(PathBuf::as_path),
+                )
+                .unwrap();
+                let active: Vec<_> = launch.get_args().map(|a| a.to_string_lossy()).collect();
+                let keep = saved == Some(&project);
+                assert_eq!(active.iter().any(|a| a.as_ref() == "--inprivate"), !keep);
+                assert_eq!(active[0].starts_with(&format!("{prefix}Saved\\")), keep);
+                assert_eq!(active[0] == args[0], !keep);
+                assert!(
+                    active
+                        .iter()
+                        .any(|a| a.as_ref() == "--disable-background-mode")
+                );
+                assert!(active.iter().any(|a| a.as_ref() == "--disable-sync"));
+                assert!(
+                    active
+                        .iter()
+                        .any(|a| a.as_ref() == "--proxy-server=http://127.0.0.1:9")
+                );
+            }
             fs::write(&package, r#"{"name":"other","version":"3.8.5"}"#).unwrap();
             assert!(creator_command(&project, &installation).is_err());
             fs::write(

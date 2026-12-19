@@ -5,13 +5,17 @@ const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 
 const payload = ['main.js', 'package.json', 'server.cjs', 'document.cjs', 'play.cjs', 'script-changes.cjs', 'preview-record.cjs'];
-const usage = 'start-creator.bat "project" "Creator 3.8.5 installation" "assets/start.scene" ["assets/initial.prefab or .scene"] [--play | --install-only | --check]';
+const usage = 'start-creator.bat "project" "Creator 3.8.5 installation" "assets/start.scene" ["assets/initial.prefab or .scene"] [--play] [--keep-player-data] | --install-only | --check';
 
 function parse(args) {
     let mode = 'launch';
+    let keepPlayerData = false;
     const positional = [];
     for (const arg of args) {
-        if (arg.startsWith('--')) {
+        if (arg === '--keep-player-data') {
+            if (keepPlayerData) throw Error(usage);
+            keepPlayerData = true;
+        } else if (arg.startsWith('--')) {
             if (mode !== 'launch' || !['--play', '--install-only', '--check'].includes(arg)) throw Error(usage);
             mode = arg.slice(2);
         } else {
@@ -21,7 +25,8 @@ function parse(args) {
     }
     if (positional.length < 3 || positional.length > 4) throw Error(usage);
     const [project, engine, scene, initial = scene] = positional;
-    return { project, engine, scene, initial, play:mode === 'play', mode:mode === 'play' ? 'launch' : mode };
+    if (keepPlayerData && !['play', 'launch'].includes(mode)) throw Error(usage);
+    return { project, engine, scene, initial, keepPlayerData, play:mode === 'play', mode:mode === 'play' ? 'launch' : mode };
 }
 
 // Check each ancestor with lstat so a junction or dangling symlink cannot stand in for a missing path.
@@ -82,7 +87,8 @@ function prepare(args, repo = path.resolve(__dirname, '../..')) {
         inspect(source, 'file');
         return [name, fs.readFileSync(source)];
     }));
-    return { mode: options.mode, project, repo, editor, debugEditor, argsForEditor, files };
+    const savedPlayerProject = options.keepPlayerData ? project : '';
+    return { mode: options.mode, project, repo, editor, debugEditor, argsForEditor, files, savedPlayerProject };
 }
 
 function inspectExtension(extensions, target, files) {
@@ -148,7 +154,9 @@ async function run(args) {
     console.log('Creator link extension ' + state + ' in ' + plan.project);
     if (plan.mode !== 'launch') return;
     refreshEditor(plan);
-    const child = spawn(plan.editor, plan.argsForEditor, { cwd: plan.repo, detached: true, stdio: 'ignore' });
+    // Limit opt-in to this child and this project. No browser path is accepted.
+    const env = { ...process.env, MENGINE_CREATOR_SAVED_PROJECT: plan.savedPlayerProject };
+    const child = spawn(plan.editor, plan.argsForEditor, { cwd: plan.repo, detached: true, stdio: 'ignore', env });
     await new Promise((resolve, reject) => {
         child.once('error', reject);
         child.once('spawn', resolve);
