@@ -23,7 +23,7 @@ pub(crate) enum Action {
     New,
     New2d,
     OpenProjectScene(PathBuf),
-    EditPrefab(PathBuf),
+    EditPrefab(PathBuf, Option<me_base::AssetGuid>),
     ClosePrefab,
     Open(PathBuf),
     PhysicsSample,
@@ -217,8 +217,8 @@ fn proceed(action: Action, choices: LeaveChoices, state: &mut EditorState, app: 
         Action::New => state.reset_default_scene(app),
         Action::New2d => state.new_2d_scene(app),
         Action::OpenProjectScene(path) => crate::scene_document::open_recent::load(state, app, renderer, &path),
-        Action::EditPrefab(path) => {
-            if let Err(error) = crate::scene_document::prefab::open(state, app, &path, renderer) { state.log("ERR", error); }
+        Action::EditPrefab(path, guid) => {
+            if let Err(error) = crate::scene_document::prefab::open(state, app, &path, guid, renderer) { state.log("ERR", error); }
         }
         Action::ClosePrefab => {
             if let Err(error) = crate::scene_document::prefab::close(state, app, renderer) { state.log("ERR", error); }
@@ -394,7 +394,7 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
     let destination = match &pending.action {
         Action::New => "creating a new scene".into(),
         Action::New2d => "creating a new 2D scene".into(),
-        Action::EditPrefab(path) => format!("editing Prefab {}", path.file_name().unwrap_or_default().to_string_lossy()),
+        Action::EditPrefab(path, _) => format!("editing Prefab {}", path.file_name().unwrap_or_default().to_string_lossy()),
         Action::ClosePrefab => "returning to the scene".into(),
         Action::OpenProjectScene(path) | Action::Open(path) => format!("opening {}", path.file_name().unwrap_or_default().to_string_lossy()),
         Action::PhysicsSample => "opening the Physics 2D sample".into(),

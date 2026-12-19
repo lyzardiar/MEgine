@@ -170,6 +170,82 @@ fn changed_instances() -> Inspector {
 }
 
 #[test]
+fn prefab_navigation_inspector_and_breadcrumb_follow_scene_leave() {
+    let mut editor = Inspector::new();
+    let host = editor.state.active_scene_path.clone();
+    editor.select(101);
+    for width in [200.0, 360.0] {
+        let tree = editor.tree(width);
+        let open = rect(&tree, "OpenInstancePrefabBtn");
+        let select = rect(&tree, "PrefabSelectAssetBtn");
+        assert!(open.y >= select.y + select.height - 0.01 || open.x >= select.x + select.width - 0.01);
+        hit_row(&tree, &["OpenInstancePrefabBtn"]);
+    }
+    editor.field(101, "sprite.order_in_layer", &9);
+    let tree = editor.tree(360.0);
+    editor.click(&tree, "OpenInstancePrefabBtn", MouseButton::Left);
+    assert!(editor.state.prefab_document.is_none() && editor.state.pending_scene_leave.is_some());
+    crate::scene_leave::command("SceneLeaveCancel", &mut editor.state, &mut editor.app, None);
+    assert_eq!(editor.sprite(101).order_in_layer, 9);
+    let tree = editor.tree(200.0);
+    editor.click(&tree, "OpenInstancePrefabBtn", MouseButton::Left);
+    crate::scene_leave::command("SceneLeaveSave", &mut editor.state, &mut editor.app, None);
+    assert!(editor.state.prefab_document.is_some());
+    editor.state.scene_is_2d = true;
+    for width in [240.0, 560.0] {
+        let mut tree = UiTree::new();
+        let root = tree.spawn("ScenePanel", WidgetKind::Panel, UiStyle { width: Some(width), height: Some(72.0), ..Default::default() });
+        let bar = crate::viewport_tabs::build_vp_breadcrumb(&mut tree, &editor.state, width);
+        tree.add_child(root, bar);
+        tree.set_root(root);
+        tree.compute_layout(width, 72.0);
+        for id in ["BackToHostSceneBtn", "SceneLocalePreviewBtn", "Btn_SceneToggleMaskClip", crate::viewport_tabs::canvas_image_mask_gizmos::TOGGLE] {
+            let r = rect(&tree, id);
+            assert!(r.x >= 0.0 && r.x + r.width <= width + 0.01);
+            assert_eq!(hover_name(&tree, r.x + r.width * 0.5, r.y + r.height * 0.5), id);
+        }
+        if width == 560.0 {
+            editor.click(&tree, "BackToHostSceneBtn", MouseButton::Left);
+        }
+    }
+    assert!(editor.state.prefab_document.is_none());
+    assert_eq!(editor.state.active_scene_path, host);
+    assert_eq!(editor.sprite(101).order_in_layer, 9);
+}
+
+#[test]
+fn prefab_navigation_rechecks_instance_source_identity_after_leave_prompt() {
+    let mut editor = Inspector::new();
+    editor.select(101);
+    editor.field(101, "sprite.order_in_layer", &9);
+    let tree = editor.tree(360.0);
+    editor.click(&tree, "OpenInstancePrefabBtn", MouseButton::Left);
+    assert!(editor.state.pending_scene_leave.is_some());
+    let path = editor.project.asset(SOURCE);
+    let original = fs::read(&path).unwrap();
+    let mut replacement = me_asset::AssetMeta::for_path(SOURCE, me_asset::ImporterKind::Prefab);
+    replacement.guid = me_base::AssetGuid::from_hash(b"E515 same path replacement");
+    fs::write(me_asset::AssetMeta::sidecar_path(&path), ron::to_string(&replacement).unwrap()).unwrap();
+    crate::scene_leave::command("SceneLeaveDiscard", &mut editor.state, &mut editor.app, None);
+    assert!(editor.state.prefab_document.is_none());
+    assert_eq!(editor.sprite(101).order_in_layer, 9);
+    assert_eq!(fs::read(path).unwrap(), original);
+}
+
+#[test]
+fn prefab_navigation_keeps_nested_member_in_its_specialized_inspector() {
+    let scene = "scenes/TwoInstances.mscene.ron";
+    let project = Project::stage_fixture("assets/prefab-nested-instances", &[scene, "Prefabs/P.prefab.ron", "Prefabs/C.prefab.ron"]);
+    let mut editor = Inspector::open(project, scene);
+    for id in [100, 120] {
+        editor.select(id);
+        let tree = editor.tree(200.0);
+        assert!(find_rect(&tree, "OpenInstancePrefabBtn").is_none());
+        assert!(find_rect(&tree, "PrefabSelectAssetBtn").is_some());
+    }
+}
+
+#[test]
 fn prefab_ordinary_instance_revert_menu_preserves_existing_scope() {
     for width in [200.0, 360.0] {
         let mut inspector = changed_instances();
@@ -499,6 +575,7 @@ fn prefab_variant_inspector_sources_and_recovery() {
     inspector.select(201);
     let tree = inspector.tree(200.0);
     has_text(&tree, "PrefabOrigin_ui_image.color", "Variant");
+    assert!(find_rect(&tree, "OpenInstancePrefabBtn").is_none());
     has_text(&tree, "PrefabOrigin_tag", "Base");
     has_text(&tree, "PrefabOrigin_pending_ui_navigation.select_on_up", "Variant Pending");
     inspector.state.hovered = "PrefabOrigin_ui_image.color".into();

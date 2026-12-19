@@ -47,11 +47,12 @@ pub fn build_scene_pane(
         UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, fill_color: pk::EDITOR, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
     let crumb = build_vp_breadcrumb(tree, state, w);
+    let crumb_height = tree.get(crumb).unwrap().style.height.unwrap_or(CRUMB_H);
     tree.add_child(wrap, crumb);
     crate::script_debug_ui::build_paused_banner(tree, wrap, state, w);
     let brush_h = if tile_brush::visible(state) { tile_brush::HEIGHT } else { 0.0 };
     let tools_h = if scene_anim_stacked(state, w) { 120.0 } else if scene_tools_stacked(state, w) { 84.0 } else if w < SCENE_COMPACT_W || brush_h > 0.0 { 48.0 } else { 0.0 };
-    let available = (h - CRUMB_H - tools_h - brush_h - crate::script_debug_ui::paused_height(state, w)).max(1.0);
+    let available = (h - crumb_height - tools_h - brush_h - crate::script_debug_ui::paused_height(state, w)).max(1.0);
     let preview_h = crate::particle_preview::ui::reserved_height(state, w, available);
     let vp_h = (available - preview_h).max(1.0);
     let scene = app.world.resource::<ExtractedScene>();
@@ -108,7 +109,7 @@ pub fn build_scene_pane(
     tree.add_child(wrap, vp);
     crate::particle_preview::collision_overlay::draw(tree, vp, state, [w, vp_h]);
     crate::particle_preview::ui::build(tree, state, wrap, vp, w, vp_h, preview_h);
-    if brush_h > 0.0 { tile_brush::popup(tree, wrap, app, state, w, CRUMB_H + tools_h + brush_h); }
+    if brush_h > 0.0 { tile_brush::popup(tree, wrap, app, state, w, crumb_height + tools_h + brush_h); }
     wrap
 }
 
@@ -307,7 +308,26 @@ pub(crate) fn build_vp_breadcrumb(tree: &mut UiTree, state: &EditorState, width:
     } else {
         (width - 22.0).max(0.0)
     };
-    scene_path::build(tree, state, path, space);
+    if state.prefab_document.is_some() {
+        let back = kit::text_btn(tree, state, "BackToHostSceneBtn", Some(ic::ARROW_LEFT),
+            "Back to Scene", false, 22.0, true, false, pk::PREFAB_BLUE);
+        let occupied = tree.get(back).unwrap().style.width.unwrap() + 5.0;
+        if state.scene_is_2d && space < occupied {
+            let group = tree.spawn("PrefabBreadcrumbRows", WidgetKind::Panel, UiStyle {
+                direction: FlexDir::Column, height: Some(CRUMB_H * 2.0), flex_shrink: 0.0, ..Default::default()
+            });
+            let navigation = kit::row(tree, "PrefabNavigation", CRUMB_H, 5.0, [14.0, 8.0]);
+            tree.add_child(navigation, back);
+            scene_path::build(tree, state, navigation, (width - 22.0 - occupied).max(0.0));
+            tree.add_child(group, navigation);
+            tree.add_child(group, crumb);
+            return group;
+        }
+        tree.add_child(path, back);
+        scene_path::build(tree, state, path, (space - occupied).max(0.0));
+    } else {
+        scene_path::build(tree, state, path, space);
+    }
     crumb
 }
 

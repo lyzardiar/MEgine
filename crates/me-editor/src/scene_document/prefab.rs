@@ -74,6 +74,7 @@ pub(crate) fn open(
     state: &mut EditorState,
     app: &mut App,
     path: &Path,
+    expected_guid: Option<me_base::AssetGuid>,
     renderer: Option<&mut SceneRenderer>,
 ) -> Result<(), String> {
     crate::scene_leave::check_replacement(state, app)?;
@@ -81,9 +82,8 @@ pub(crate) fn open(
     let _pins = crate::asset_db::creation::pin_folder(state, parent).map_err(|e| e.to_string())?;
     let index = PrefabAssetIndex::scan(&state.project_root).map_err(|e| e.to_string())?;
     let asset = index
-        .resolve(None, &state.rel_path(path))
+        .resolve_strict(expected_guid, &state.rel_path(path))
         .map_err(|e| e.to_string())?
-        .source
         .clone();
     if asset.path != path {
         return Err("Prefab path changed. Select the source again.".into());
@@ -371,7 +371,7 @@ mod tests {
             .iter()
             .find(|record| record.name == "Caption")
             .unwrap();
-        open(&mut state, &mut app, &location.path, None).unwrap();
+        open(&mut state, &mut app, &location.path, None, None).unwrap();
         assert!(state.active_scene_path.is_none());
         assert!(
             app.world
@@ -432,7 +432,7 @@ mod tests {
     #[test]
     fn prefab_source_refuses_changed_revision_and_preserves_edit_world() {
         let (_folder, mut state, mut app, location) = editor();
-        open(&mut state, &mut app, &location.path, None).unwrap();
+        open(&mut state, &mut app, &location.path, None, None).unwrap();
         let (bytes, meta) = location.read_for_apply().unwrap();
         let newer = [
             b"// Another editor saved this\n".as_slice(),

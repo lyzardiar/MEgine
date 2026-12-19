@@ -60,6 +60,18 @@ fn has_nested_source(app: &App, node: &PrefabInstanceNode) -> bool {
     registered_source(app, node).is_some_and(|source| source.nested.is_some() || source.nested_issue.is_some())
 }
 
+pub(crate) fn editable_instance_source(state: &EditorState, app: &App, entity: Entity) -> Option<(PathBuf, me_base::AssetGuid)> {
+    let node = linked(app, entity)?;
+    let entry = registered_source(app, node)?;
+    if !revertible(state, node) || entry.template.is_none() || entry.variant.is_some()
+        || entry.variant_issue.is_some() || entry.nested.is_some() || entry.nested_issue.is_some() {
+        return None;
+    }
+    let guid = node.source_state.resolved_source()?.guid?;
+    if node.source.guid.is_some_and(|expected| expected != guid) { return None; }
+    Some((prefab_ops::source_path(state, node)?, guid))
+}
+
 fn source_record<'a>(app: &'a App, node: &PrefabInstanceNode) -> Option<&'a EntityRecord> {
     registered_source(app, node)?.template.as_ref()?.entities.iter().find(|record| record.stable_id == node.source_entity_id)
 }
@@ -228,6 +240,13 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
     let (select, icon, select_width) = if nested_parent { ("Select P", None, 53.0) }
         else if narrow { ("", Some(ic::LINK), 22.0) } else { ("Select", None, 48.0) };
     button(tree, state, source, "PrefabSelectAssetBtn", select, icon, [select_width, 20.0], prefab_ops::source_path(state, node).is_some(), false);
+    if editable_instance_source(state, app, entity).is_some() {
+        if compact {
+            wide_button(tree, state, banner, "OpenInstancePrefabBtn", "Open Prefab", width, pad, true);
+        } else {
+            button(tree, state, source, "OpenInstancePrefabBtn", "Open Prefab", None, [76.0, 20.0], true, false);
+        }
+    }
     if let Some(text) = upgraded { notice(tree, banner, "InspPrefabBanner::upgraded", &text, pk::MUTED, pad); }
     if !resolved(node) {
         let text = "Stored scene values · Revert & Apply disabled";

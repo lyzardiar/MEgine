@@ -399,10 +399,19 @@ fn run_command(
         // File & Project Asset actions
         "EditPrefabSourceBtn" => {
             if crate::scene_document::prefab::selected(state) && let Some(path) = state.selected_asset.clone() {
-                scene_leave::request(SceneAction::EditPrefab(path), state, app, renderer);
+                scene_leave::request(SceneAction::EditPrefab(path, None), state, app, renderer);
             }
         }
-        "ClosePrefabSourceBtn" => scene_leave::request(SceneAction::ClosePrefab, state, app, renderer),
+        "OpenInstancePrefabBtn" => {
+            if let Some(entity) = state.inspected_entity()
+                && state.prefab_ui.layout_owner.get() == Some(entity)
+                && let Some((path, guid)) = crate::inspector_panel::prefab::editable_instance_source(state, app, entity)
+            {
+                scene_leave::request(SceneAction::EditPrefab(path, Some(guid)), state, app, renderer);
+            }
+        }
+        "ClosePrefabSourceBtn" | "BackToHostSceneBtn" if state.prefab_document.is_some() =>
+            scene_leave::request(SceneAction::ClosePrefab, state, app, renderer),
         "OpenSceneBtn" | "OpenRecentBtn" => crate::scene_document::open_recent::show(state, app, name == "OpenRecentBtn"),
         "SaveSceneAsBtn" => crate::scene_document::save_as::open(state, app),
         "SaveSceneBtn" => { scene_leave::finish_scene_text(state, app); state.save_current_scene(app); }
