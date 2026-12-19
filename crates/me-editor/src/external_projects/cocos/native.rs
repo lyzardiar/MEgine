@@ -2,6 +2,7 @@
 mod catalog;
 mod components;
 mod convert;
+mod motion;
 mod ports;
 mod prefab;
 pub(super) mod sprites;

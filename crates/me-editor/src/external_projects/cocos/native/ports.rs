@@ -20,7 +20,10 @@ use std::{
 struct Manifest {
     document: String,
     source_sha256: String,
+    #[serde(default)]
     bindings: Vec<Binding>,
+    #[serde(default)]
+    text_waves: Vec<super::motion::TextWave>,
 }
 
 #[derive(Deserialize)]
@@ -82,8 +85,8 @@ impl Ports {
                 return Err("Supply trusted native ports outside the source project".into());
             }
             let m: Manifest = serde_json::from_slice(&read(&path, 1024 * 1024)?).map_err(error)?;
-            if m.bindings.is_empty()
-                || m.bindings.len() > 1024
+            if (m.bindings.is_empty() && m.text_waves.is_empty())
+                || m.bindings.len() + m.text_waves.len() > 1024
                 || !selected.contains(&m.document)
                 || ports.documents.contains_key(&m.document)
             {
@@ -231,6 +234,9 @@ impl Ports {
             // A contiguous sequence is implicit in the native scene format.
             record.scripts_next_slot_id = None;
             report.push(json!({"ownerComponent":b.owner_component,"reference":b.reference,"sourceComponent":b.source_component,"nativeComponent":b.native_component,"entity":record.stable_id,"slot":slot_id,"script":path,"guid":guid.to_string()}));
+        }
+        for wave in &manifest.text_waves {
+            report.push(super::motion::attach(project, src, scene, wave)?);
         }
         Ok(report)
     }
