@@ -33,6 +33,18 @@ test('save waits for reimport and secondary serialization before reporting succe
     await assert.rejects(commands(editor,documents)('save',{path:asset}), /document has changed/);
 });
 
+test('sync reads the active document and its selection only after import', async () => {
+    const active = {path:'assets/one.prefab', ready:true, dirty:false, indices:[1,4], node:{name:'Label'}};
+    let busy = true, queried = 0;
+    const editor = {Message:{request:async (_,method) => method === 'query-ready' || busy}};
+    const dispatch = commands(editor, {sync: async () => { queried++; return active; }});
+    await assert.rejects(dispatch('sync',{}), /still importing/);
+    assert.equal(queried,0);
+    busy = false;
+    assert.deepEqual(await dispatch('sync',{path:'assets/other.scene'}),active);
+    assert.equal(queried,1);
+});
+
 // Connect only to this test's ephemeral listener. Never read a user session descriptor.
 function exchange(descriptor, method, params = {}, overrides = {}) {
     const { port, protocol, token } = descriptor;

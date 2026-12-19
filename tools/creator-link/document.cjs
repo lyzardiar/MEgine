@@ -16,8 +16,7 @@ function documentPath(path) {
 }
 
 // Creator's hierarchy uses plain fields. Inspector dumps have { type, value } wrappers.
-function locate(tree, path, locator) {
-    check(object(locator), 'A node locator is required');
+function documentRoot(tree, path) {
     if (Array.isArray(tree)) {
         check(tree.length === 1, 'Ambiguous Creator hierarchy root');
         [tree] = tree;
@@ -32,7 +31,34 @@ function locate(tree, path, locator) {
         check(tree.children?.length === 1, 'Ambiguous prefab canvas');
         tree = tree.children[0];
     }
-    let target = tree;
+    return tree;
+}
+
+// Keep a parent link during traversal so only the selected path needs an index array.
+function findNode(root, uuid) {
+    const stack = [{ node: root }];
+    let found;
+    while (stack.length) {
+        const entry = stack.pop();
+        if (unwrap(entry.node?.uuid) === uuid) {
+            check(!found, 'Ambiguous node UUID');
+            found = entry;
+        }
+        const children = entry.node?.children || [];
+        for (let index = 0; index < children.length; index++) {
+            stack.push({ node: children[index], index, parent: entry });
+        }
+    }
+    if (!found) return null;
+    const indices = [];
+    for (let entry = found; entry.parent; entry = entry.parent) indices.push(entry.index);
+    check(indices.length <= 512, 'Node path exceeds the supported depth');
+    return { node: found.node, indices: indices.reverse() };
+}
+
+function locate(tree, path, locator) {
+    check(object(locator), 'A node locator is required');
+    let target = documentRoot(tree, path);
     if (locator.indices !== undefined) {
         check(Array.isArray(locator.indices) && locator.indices.length <= 512, 'Invalid node indices');
         for (const index of locator.indices) {
@@ -41,16 +67,7 @@ function locate(tree, path, locator) {
         }
     } else {
         check(typeof locator.uuid === 'string' && locator.uuid, 'Provide node indices or a live UUID');
-        const stack = [tree];
-        target = null;
-        while (stack.length) {
-            const child = stack.pop();
-            if (unwrap(child?.uuid) === locator.uuid) {
-                check(!target, 'Ambiguous node UUID');
-                target = child;
-            }
-            if (child?.children) for (const next of child.children) stack.push(next);
-        }
+        target = findNode(target, locator.uuid)?.node;
     }
     const uuid = unwrap(target?.uuid);
     check(typeof uuid === 'string' && uuid, 'Node missing from the current document');
@@ -242,6 +259,28 @@ function createDocumentController(Editor) {
         return current.result;
     }
 
+    function selectedNode() {
+        const ids = Editor.Selection.getSelected('node');
+        return Array.isArray(ids) && ids.length === 1 && typeof ids[0] === 'string' ? ids[0] : null;
+    }
+
+    async function sync() {
+        const doc = await status();
+        if (!doc.ready || doc.dirty || !doc.path) return doc;
+        const uuid = selectedNode();
+        if (!uuid) return doc;
+        const root = documentRoot(await scene('query-node-tree'), doc.path);
+        const found = findNode(root, uuid);
+        if (!found || selectedNode() !== uuid) return status();
+
+        // Native selection and document changes can happen between scene requests.
+        const raw = await scene('query-node', uuid);
+        const state = await guard(doc);
+        if (state.dirty || !raw || selectedNode() !== uuid) return state;
+        const { node, precondition } = snapshot(doc, uuid, raw, { name: unwrap(found.node.name) });
+        return { ...state, node, precondition, indices: found.indices };
+    }
+
     async function apply(path, locator, edits, precondition) {
         const doc = await resolve(path);
         const current = await read(doc, locator);
@@ -281,6 +320,7 @@ function createDocumentController(Editor) {
 
     return {
         status: serial(status),
+        sync: serial(sync),
         open: serial(open),
         inspect: serial(inspect),
         apply: serial(apply),

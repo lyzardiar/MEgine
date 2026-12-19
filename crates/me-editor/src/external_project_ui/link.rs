@@ -36,6 +36,30 @@ pub(super) struct Link {
     open_path: Option<String>,
     modified: Option<Stamp>,
     reload: Option<String>,
+    pending_selection: Option<(Vec<usize>, Form)>,
+}
+
+fn node_indices(value: &Value) -> Option<Vec<usize>> {
+    let parts = value.as_array().filter(|v| v.len() <= 512)?;
+    parts
+        .iter()
+        .map(|v| usize::try_from(v.as_u64()?).ok())
+        .collect()
+}
+
+#[test]
+fn node_indices_accept_root_and_reject_malformed_or_deep_selections() {
+    assert_eq!(node_indices(&json!([])), Some(vec![]));
+    assert_eq!(node_indices(&json!([1, 4])), Some(vec![1, 4]));
+    for invalid in [
+        json!(null),
+        json!([-1]),
+        json!(["2"]),
+        json!([1.2]),
+        json!(vec![0; 513]),
+    ] {
+        assert_eq!(node_indices(&invalid), None);
+    }
 }
 
 impl Link {
@@ -106,6 +130,14 @@ impl Link {
                     return Err("Save in Creator before syncing the file.".into());
                 }
                 self.form = None;
+                self.editing = false;
+                self.pending_selection = if document.get("node").is_some() {
+                    let indices =
+                        node_indices(&document["indices"]).ok_or("Invalid Creator node path.")?;
+                    Some((indices, Form::from_inspection(&document)?))
+                } else {
+                    None
+                };
                 self.message(false, "Syncing from Creator…");
                 return Ok(Some(path));
             }
@@ -154,6 +186,7 @@ impl State {
             open_path: None,
             modified: None,
             reload: None,
+            pending_selection: None,
         });
         Ok(())
     }
@@ -241,8 +274,18 @@ impl State {
     }
 
     fn reload_linked_document(&mut self, path: String) {
+        // A saved prefab may receive new serialized IDs. Keep the node path
+        // and updated form until the new tree can confirm its target.
+        let locator = self.link_locator();
         if let Some(link) = &mut self.link {
             link.reload = Some(path.clone());
+            if link.pending_selection.is_none()
+                && let Some(form) = link.form.take()
+                && form.path == path
+                && let Some(indices) = locator.and_then(|v| node_indices(&v["indices"]))
+            {
+                link.pending_selection = Some((indices, form));
+            }
         }
         if self.registry.start_linked_reload(&path).is_err() {
             self.registry.start_refresh(Some(path));
@@ -259,6 +302,7 @@ impl State {
             .map(|s| s.id.clone())
         else {
             if let Some(l) = &mut self.link {
+                l.pending_selection = None;
                 l.message(true, "Document no longer indexed. Use Refresh.");
             }
             return;
@@ -266,15 +310,61 @@ impl State {
         if self.selected_scene.as_ref() != Some(&id) {
             self.open_scene(id);
         }
-        if let Some(link) = &mut self.link {
-            link.modified = stamp(&link.root, &path);
-            link.message(false, "Saved file in sync");
+        let link = self.link.as_mut().unwrap();
+        link.modified = stamp(&link.root, &path);
+        link.message(false, "Saved file in sync");
+        if let Some((indices, form)) = link.pending_selection.take() {
+            if self.select_linked_node(&indices, &form).is_some() {
+                let link = self.link.as_mut().unwrap();
+                link.editing = true;
+                link.form = Some(form);
+                link.message(false, "Synced selected node");
+            } else {
+                self.selected = None;
+                let link = self.link.as_mut().unwrap();
+                link.editing = false;
+                link.form = None;
+                link.message(
+                    true,
+                    "File synced. Select the node again in the updated tree.",
+                );
+            }
         }
+    }
+
+    fn select_linked_node(&mut self, indices: &[usize], form: &Form) -> Option<()> {
+        let scene = self.scene().filter(|scene| scene.path == form.path)?;
+        let mut node = scene.node(scene.root)?;
+        let mut ancestors = Vec::with_capacity(indices.len());
+        for &ordinal in indices {
+            ancestors.push(node.id.clone());
+            node = scene.node(*node.children.get(ordinal)?)?;
+        }
+        if form.value("name")? != node.name {
+            return None;
+        }
+        let index = node.object_index;
+        self.selected = Some(Selection::Node(node.id.clone()));
+        self.targeted_field = None;
+        self.references = false;
+        self.left_tab = super::LeftTab::Hierarchy;
+        self.content = Content::Details;
+        for ancestor in ancestors {
+            self.hierarchy_closed.remove(&ancestor);
+        }
+        self.pages.nodes = super::view::node_rows(self)
+            .iter()
+            .position(|(node, _)| node.object_index == index)?
+            .saturating_sub(3);
+        self.pages.details = 0;
+        self.focus(format!("ExternalNode_{index}"));
+        Some(())
     }
     pub(super) fn reject_link_refresh(&mut self) {
         if let Some(link) = &mut self.link
             && link.reload.take().is_some()
         {
+            link.pending_selection = None;
             link.message(true, "Snapshot out of date. Refresh the project.");
         }
     }

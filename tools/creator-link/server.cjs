@@ -57,6 +57,12 @@ function commands(Editor, documents, play) {
                 const doc = ready ? await documents.status() : null;
                 return {assetsReady:ready, document:doc, player:play.getStatus()};
             }
+            case 'sync': {
+                if (!await ask('asset-db', 'query-ready') || await ask('asset-db', 'is-busy')) {
+                    throw new Error('Creator is still importing. Wait for AssetDB and Sync again.');
+                }
+                return documents.sync();
+            }
             case 'open': return documents.open(p.path);
             case 'inspect': return documents.inspect(p.path, p.node);
             case 'apply': return documents.apply(p.path, p.node, p.edits, p.precondition);

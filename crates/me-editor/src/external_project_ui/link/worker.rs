@@ -257,11 +257,11 @@ fn execute(
             ))
         }
         Action::Sync => {
-            let state = request("status", json!({}))?;
-            if state["assetsReady"] != true || state["document"]["ready"] != true {
+            let document = request("sync", json!({}))?;
+            if document["ready"] != true {
                 return Err("Creator is still importing or switching documents.".into());
             }
-            Ok(Reply::Sync(state["document"].clone()))
+            Ok(Reply::Sync(document))
         }
         Action::Play => {
             let game = command("play")?;

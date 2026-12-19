@@ -26,11 +26,17 @@ function fixture() {
             dump({ uuid: dump('label'), string: dump('旧'), fontSize: dump(12) }, 'cc.Label'),
         ],
     };
-    const state = { uuid: 'A', ready: true, mode: 'prefab', dirty: false };
+    const state = { uuid: 'A', ready: true, mode: 'prefab', dirty: false, selection: ['title'] };
     const calls = [];
     const overrides = {};
     const editor = {
-        Selection: { update: (...args) => calls.push(['selection', ...args]) },
+        Selection: {
+            update: (...args) => calls.push(['selection', ...args]),
+            getSelected(type) {
+                assert.equal(type, 'node');
+                return state.selection;
+            },
+        },
         Message: { async request(channel, message, ...args) {
             calls.push([message, ...args]);
             if (overrides[message]) return overrides[message](...args);
@@ -82,6 +88,69 @@ test('CustomCreator hides a canvas wrapper and returns void for a completed reco
     const after = await api.apply(prefab, locator, {text:'编辑器'}, before.precondition);
     assert.equal(after.node.text, '编辑器');
     assert.equal(after.dirty, true);
+});
+
+test('sync maps the selected sibling through the hidden prefab canvas without changing selection', async () => {
+    const { api, tree, effects, state, overrides } = fixture();
+    tree.children = [{ name: dump('should_hide_in_hierarchy'), uuid: 'canvas', children: tree.children }];
+    const synced = await api.sync();
+    assert.deepEqual(synced.indices, [1]);
+    assert.equal(synced.node.uuid, 'title');
+    assert.equal(synced.node.text, '旧');
+    assert.equal(synced.path, prefab);
+    assert.equal(synced.ready, true);
+    assert.deepEqual(effects(), []);
+
+    const inspected = await api.inspect(prefab, { indices: synced.indices });
+    assert.equal(synced.precondition, inspected.precondition);
+    assert.deepEqual(synced.node, inspected.node);
+    state.selection = ['canvas'];
+    assert.deepEqual(await api.sync(), await api.status());
+    state.selection = ['root'];
+    overrides['query-node'] = uuid => ({ uuid: dump(uuid), name: dump('Root') });
+    assert.deepEqual((await api.sync()).indices, []);
+    assert.deepEqual(effects(), [['selection', 'node', ['title']]]);
+});
+
+test('sync keeps scene indices relative to the scene and waits for queued document changes', async () => {
+    const { api, effects } = fixture();
+    const [, synced] = await Promise.all([api.open(scene), api.sync()]);
+    assert.deepEqual(synced.indices, [0, 1]);
+    assert.equal(synced.path, scene);
+    assert.equal(synced.uuid, 'B');
+    assert.deepEqual(effects(), [['open-asset', 'B']]);
+});
+
+test('sync does not read a hierarchy for dirty, unloaded, unmapped or non-single selections', async () => {
+    const { api, state, calls, effects } = fixture();
+    for (const changes of [{ selection: [] }, { selection: ['title', 'other'] },
+        { selection: ['title'], dirty: true }, { dirty: false, ready: false }, { ready: true, uuid: 'unknown' }]) {
+        Object.assign(state, changes);
+        assert.deepEqual(await api.sync(), await api.status());
+    }
+    assert.equal(calls.some(([name]) => ['query-node-tree', 'query-node'].includes(name)), false);
+    assert.deepEqual(effects(), []);
+});
+
+test('sync drops stale selections and refuses to pair an inspector with another document', async () => {
+    const { api, overrides, state, node, effects, tree } = fixture();
+    state.selection = ['removed'];
+    assert.deepEqual(await api.sync(), await api.status());
+    state.selection = ['title'];
+    overrides['query-node'] = () => null;
+    assert.deepEqual(await api.sync(), await api.status());
+    overrides['query-node'] = () => { state.selection = ['other']; return node; };
+    assert.deepEqual(await api.sync(), await api.status());
+    state.selection = ['title'];
+    overrides['query-node'] = () => { state.dirty = true; return node; };
+    assert.deepEqual(await api.sync(), await api.status());
+    state.dirty = false;
+    overrides['query-node'] = () => { state.uuid = 'B'; return node; };
+    await assert.rejects(api.sync(), /changed/);
+    state.uuid = 'A';
+    tree.children[0].children.push({ uuid: 'title' });
+    await assert.rejects(api.sync(), /Ambiguous/);
+    assert.deepEqual(effects(), []);
 });
 
 test('invalid paths are rejected before querying AssetDB', async () => {
