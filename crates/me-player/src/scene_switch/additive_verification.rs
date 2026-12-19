@@ -19,18 +19,28 @@ pub(crate) fn run_if_requested(args: &[OsString]) -> Option<VerificationResult> 
     let flag = args.iter().position(|arg| arg == "--verify-additive-scene")?;
     Some((|| {
         let output = Path::new(args.get(flag + 1).filter(|arg| !arg.to_string_lossy().starts_with("--")).ok_or("expected an output directory")?);
-        let (mut host, project) = verify_additive::prepare_host("player", output, || {
-            me_base::init_telemetry(false);
-            let project = if let Some(flag) = args.iter().position(|arg| arg == "--project") {
-                Project::open(Path::new(args.get(flag + 1).filter(|arg| !arg.to_string_lossy().starts_with("--")).ok_or("expected a verification project directory")?))?
-            } else {
-                verify_additive::prepare(output)?
-            };
-            let gpu = GpuDevice::new_headless(me_gpu::GpuDeviceConfig::default())?;
-            Ok((PlayerSession::start(&project.root, output, &gpu, SIZE)?, project))
-        })?;
-        verify_additive::run(&mut host, "player", &project, output)
+        // This headless probe keeps the live session and a full candidate world
+        // through rollback validation. Give it the same stack as the editor probe.
+        std::thread::scope(|scope| {
+            std::thread::Builder::new().name("player-additive-verification".into()).stack_size(8 * 1024 * 1024)
+                .spawn_scoped(scope, || run(args, output).map_err(|error| error.to_string()))?
+                .join().map_err(|_| "Player additive verification thread panicked")?.map_err(Into::into)
+        })
     })())
+}
+
+fn run(args: &[OsString], output: &Path) -> VerificationResult {
+    let (mut host, project) = verify_additive::prepare_host("player", output, || {
+        me_base::init_telemetry(false);
+        let project = if let Some(flag) = args.iter().position(|arg| arg == "--project") {
+            Project::open(Path::new(args.get(flag + 1).filter(|arg| !arg.to_string_lossy().starts_with("--")).ok_or("expected a verification project directory")?))?
+        } else {
+            verify_additive::prepare(output)?
+        };
+        let gpu = GpuDevice::new_headless(me_gpu::GpuDeviceConfig::default())?;
+        Ok((PlayerSession::start(&project.root, output, &gpu, SIZE)?, project))
+    })?;
+    verify_additive::run(&mut host, "player", &project, output)
 }
 
 struct PlayerSession {
