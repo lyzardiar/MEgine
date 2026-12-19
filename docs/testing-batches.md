@@ -2,6 +2,26 @@
 
 优先阅读[引擎交付结果](implemented-capabilities.md)。本页供复核测试范围、候选版本和未通过项使用。
 
+## 2026-12-20　Creator 资源迁入原生 MEngine
+
+Windows x64 Debug，NVIDIA Vulkan。下列批次均以普通 MEngine 编辑器和 Player 为目标，未启动 Creator、联动插件、预览服务或 Creator 构建工具。原始证据在 `tmp/docs-artifacts/E499/`。命令同名 `.log.cmd`。集成构建使用 `CARGO_PROFILE_DEV_DEBUG=0`、`CARGO_BUILD_JOBS=3` 和 `cargo build --locked --target-dir target -p me-editor -p me-player -p me-cli`。
+
+| 批次与提交 | 定向结果及复测 |
+| --- | --- |
+| E499–E501 `1cb9afb0ef..4f0146371a` | 只读索引、嵌套引用、原生 UI、元数据及新工程导入 9 项通过。见 `native-import-tests-1.log`。 |
+| E502–E504 `67fce6cd00..39d72d4f52` | 原生脚本挂载、附件和菜单初测 13/14。修正连续脚本槽位的隐式编号后相关 3 项通过，见 `native-ports-retest-2.log`。Play 索引范围随 E508 批修正。 |
+| E505–E507 `224a9a81c5..da759f25b7` | 原生呈现帧留证、Prefab 源编辑和竖屏窗口 7 项通过。见 `native-workspace-tests-3.log`。 |
+| E508–E510 `a4e33bc720..5feb067bd2` | 脚本 GUID、逐字动画、字体和 Player 呈现策略 14 项通过。Windows NVIDIA Vulkan 的 Player 从 AutoVsync 改为优先受支持的 Mailbox 后，句柄采样从旧版约 121 秒 18,384 个变为新版约 190 秒 662 个。见 `pl-smoke2/`、`pl-mailbox/`。这组数据不能确定此前编辑器闪退的原因。 |
+| E511–E513 `72797f964a..f153e353e2` | 序列帧、Canvas 诊断及文字自适应 18/19。按真实缺失切片修订诊断断言后相关 2 项通过，见 `native-frames-retest-5.log`。 |
+| E514–E516 `7b6233ba4d..689a03bb6f` | 动态 UI、Prefab 导航、场景和 Prefab 缩略图 39 项通过，UI 与按键另 8 项通过。见 `native-usability-tests-6.log`、`native-ui-and-key-tests-6.log`。 |
+| E517–E519 `1b740eac08..694398d2fe` | Spine 采样及导入配方初测 35/36，补齐本地夹具后缺测项通过。实测发现超大图集与首帧预览问题，拆分页图和首帧后相关 9 项、10 项通过，8 份缩略图可用。见 `native-setup-retest-7.log`、`native-sheets-retest-7.log`、`native-pose-retest-7.log`、`smoke7c-thumbs.log`。 |
+| E520–E522 `5fd322d136..0648595a00` | 脚本实体引用、初始值及 Widget 定向 22 项通过。修正拉伸根尺寸为零导致的 Prefab 缩略图缺失后相关 34 项通过，4 对场景和 Prefab 共 8 份缩略图复测通过。见 `native-values-tests-8.log`、`native-viewport-retest-8.log`、`smoke8b-thumbs.log`。 |
+| E523–E525 `4683d9f25b..bec0ec0336` | 正交相机、Player 定位和遮罩日志复核。编辑器初跑 41 通过、1 失败，同范围重跑 42 通过，单独执行原忽略的 Windows 实包测试通过。UI 7 项、Player 4 项通过。为并发日志和样例目录分别隔离后，编辑器相关 12 项和 4 项通过，后 4 项又连续通过 8 轮。见 `mask-same-batch-9.log`、`native-windows-build-9.log`、`native-camera-retest-9.log`、`mask-stage-retest-9.log`、`mask-stress-stage-9/`。 |
+
+**真实工程验收（E499–E522）**　主编辑器经 File 菜单读取可信配方，索引 9,844 个条目，将 3 个场景及 4 个 Prefab 迁入独立新工程，首项作为启动场景。匹配页对应 126 个实体、23 个显式实体字段。分别保存第一个名字的实例覆盖与第二个名字的 Prefab 源改动，退出重开后回到原生 Inspector，Game 按 R 能复播。两次 Debug 重开运行约 311 秒及 302 秒，均主动关闭并返回 0。Build Player 后单独无参数运行 Windows 包 304 秒，两次翻牌和两处改名生效。喷火计时改用与 Animation2D 相同的固定步，工程与包在第 12、160、406、430 步的 375×667 PNG 逐字节一致。此轮未保留原相机，编辑器 Game 与独立窗口背景不同，见下方 E523 复测。见 `ed-import-gui/`、`ed-reopened/`、`ed-verified/`、`pl-verified/`、`verified-native-bundle.json`、`authored-cooked-final.json`。旧版切到 526 实体的主界面时首次重绘约 1.02 秒，一次窗口探测超时，下一次恢复。
+
+**相机及发布复测（E523–E525）**　保留纯色正交相机后，喷火场景的 Game、独立窗口与定步抓帧底色均为 RGB (54, 70, 64)，上述 4 个时点的工程和构建帧再次逐字节一致。用普通编辑器打开新工程并通过菜单构建，再从无关中文空目录无参数运行，确认两处修改和 R 键翻牌生效。单独启动喷火场景成功。3 个窗口主动关闭均返回 0，无缺失遮罩误报和对应 Windows 崩溃事件。启动初期窗口探测超时一次，下一次恢复。原工程 19,060 个文件与比对的引擎内置文件 918 个，内容与修改时间一致。见 `ed-delivery/`、`pl-delivery/`、`pl-fire-delivery/`、`authored-cooked-delivery.json`、`E525-source-hash-check.json`。上述均为原生局部验收，未验证完整登录、联网、战斗、其他平台或发布配置。
+
 ## 2026-12-19 至 20 日　Creator 3.8.5 联动开发与游戏运行
 
 Windows x64、CustomCreator 3.8.5、Node.js 22.15、Edge 独立游戏窗口，使用独立客户端副本和私有 Windows 桌面。保留 Creator 工程格式。这里的原生编辑器为 MEngine Debug，游戏使用 Creator Web 运行时。定向测试使用 `CARGO_PROFILE_DEV_DEBUG=0` 和 `cargo test --locked -p me-editor --bin me-editor external_project`，桥接测试使用 `node --test --test-concurrency=2 tools/creator-link/test/*.test.cjs`。各轮数字是对应版本的通过数，不跨轮相加。除特别标出的首次失败及未执行项，下列验证退出码为 0。证据路径相对 `tmp/docs-artifacts/E471/`。
