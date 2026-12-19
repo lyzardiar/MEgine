@@ -63,6 +63,9 @@ fn node_indices_accept_root_and_reject_malformed_or_deep_selections() {
 }
 
 impl Link {
+    pub(super) fn committing(&self) -> bool {
+        self.job.as_ref().is_some_and(|job| job.changes_document)
+    }
     pub(super) fn dirty(&self) -> bool {
         self.form.as_ref().is_some_and(Form::dirty)
     }
@@ -213,7 +216,7 @@ impl State {
         let Some(link) = self.link.as_mut() else {
             return false;
         };
-        if link.job.as_ref().is_some_and(|job| job.changes_document) {
+        if link.committing() {
             link.message(true, "Wait for Creator to finish the edit.");
             return true;
         }

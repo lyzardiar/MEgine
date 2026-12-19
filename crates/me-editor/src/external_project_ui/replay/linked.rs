@@ -1,0 +1,138 @@
+use super::*;
+
+/// Optional, explicit integration smoke test. Uses an already running development
+/// copy with the project extension. Never applies a draft or saves an asset.
+#[test]
+#[ignore = "requires Creator Link, an isolated local project, a Label node and a GPU"]
+fn creator_link_inspects_edits_a_draft_and_syncs_the_native_selection() {
+    use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
+    let env_path = |key: &str| PathBuf::from(std::env::var_os(key).unwrap());
+    let root = env_path("ME_EXTERNAL_TEST_PROJECT");
+    let engine = env_path("ME_EXTERNAL_TEST_ENGINE");
+    let entry = std::env::var("ME_EXTERNAL_LINK_ENTRY").unwrap();
+    let document = std::env::var("ME_EXTERNAL_LINK_DOCUMENT").unwrap();
+    let indices = std::env::var("ME_EXTERNAL_LINK_INDICES").unwrap();
+    let mut state = EditorState::default();
+    open_cli(&mut state, &root, Some(&document), Some(&engine)).unwrap();
+    state
+        .external_projects
+        .enable_creator_link(root, engine, entry)
+        .unwrap();
+    let mut replay = Replay {
+        app: crate::build_editor_app(true),
+        state,
+        controls: EditorInputController::default(),
+        size: [1600., 900.],
+    };
+    let settle = |replay: &mut Replay| {
+        let start = Instant::now();
+        loop {
+            let _ = poll_effect(&mut replay.state, None);
+            let ui = replay.ui();
+            assert!(ui.blocked.is_none());
+            if !ui.registry.busy() && !ui.link_busy() && ui.preview.receiver.is_none() {
+                let link = ui.link.as_ref().unwrap();
+                assert!(!link.error, "{}", link.status);
+                assert!(link.connected && !link.remote_dirty);
+                break;
+            }
+            assert!(start.elapsed() < Duration::from_secs(240));
+            std::thread::sleep(Duration::from_millis(8));
+        }
+    };
+    settle(&mut replay);
+    let scene = replay.ui().scene().unwrap();
+    assert_eq!(scene.path, document);
+    let mut object = scene.root;
+    for step in indices.split(',') {
+        object = scene.node(object).unwrap().children[step.parse::<usize>().unwrap()];
+    }
+    let row = view::node_rows(replay.ui())
+        .iter()
+        .position(|(node, _)| node.object_index == object)
+        .unwrap();
+    replay.ui_mut().pages.nodes = row.saturating_sub(4);
+    replay.click(&format!("ExternalNode_{object}")).unwrap();
+    settle(&mut replay);
+    let text = |replay: &Replay| {
+        replay
+            .ui()
+            .link
+            .as_ref()
+            .unwrap()
+            .form
+            .as_ref()
+            .unwrap()
+            .value("text")
+            .unwrap()
+            .to_owned()
+    };
+    let initial = text(&replay);
+    let id = match &replay.ui().selected {
+        Some(Selection::Node(id)) => id.clone(),
+        _ => panic!("Expected a hierarchy selection"),
+    };
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let output = OffscreenCaptureTarget::new(&gpu, 1600, 900);
+    let mut renderer = crate::EditorCompositor::new(gpu.clone(), output.format);
+    let evidence =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/E471/linked-ui");
+    std::fs::create_dir_all(&evidence).unwrap();
+    let mut capture = |replay: &mut Replay, filename: &str| {
+        let tree = replay.layout();
+        let paint = renderer.collect_ui_paint(&tree);
+        let frame = replay.ui().frame().unwrap().1;
+        renderer.set_external_frame(Some(frame));
+        renderer.render_frame(
+            &[],
+            Default::default(),
+            false,
+            &paint,
+            &output.view,
+            [1600, 900],
+        );
+        let pixels = output.readback_rgba8(&gpu).unwrap();
+        let image = image::RgbaImage::from_raw(1600, 900, pixels).unwrap();
+        image.save(evidence.join(filename)).unwrap();
+    };
+    capture(&mut replay, "inspector.png");
+    replay.click("LinkField_text").unwrap();
+    replay.key(KeyCode::KeyA, ModifiersState::CONTROL);
+    crate::keyboard::handle_ime_commit(&mut replay.state, "正在联动编辑");
+    assert_eq!(text(&replay), "正在联动编辑");
+    assert!(replay.ui_mut().block_link_exit());
+    replay.click("ExternalClosePreview").unwrap();
+    assert!(replay.ui().active());
+    replay.click("ExternalRefresh").unwrap();
+    assert!(!replay.ui().registry.busy());
+    replay.click("LinkPlay").unwrap();
+    assert!(!replay.ui().link_busy());
+    capture(&mut replay, "unsaved.png");
+    replay.key(KeyCode::KeyZ, ModifiersState::CONTROL);
+    assert_eq!(text(&replay), initial);
+    assert!(!replay.ui_mut().block_link_exit());
+    replay.ui_mut().selected = None;
+    let root_id = replay
+        .ui()
+        .scene()
+        .unwrap()
+        .node(replay.ui().scene().unwrap().root)
+        .unwrap()
+        .id
+        .clone();
+    replay.ui_mut().hierarchy_closed.insert(root_id.clone());
+    replay.click("LinkSync").unwrap();
+    settle(&mut replay);
+    assert_eq!(text(&replay), initial);
+    assert!(matches!(&replay.ui().selected, Some(Selection::Node(selected)) if selected == &id));
+    assert!(!replay.ui().hierarchy_closed.contains(&root_id));
+    capture(&mut replay, "synced.png");
+    replay.size = [950., 690.];
+    replay.click("LinkEditTab").unwrap();
+    replay.click("LinkField_text").unwrap();
+    replay.key(KeyCode::KeyA, ModifiersState::CONTROL);
+    replay.key(KeyCode::Backspace, ModifiersState::empty());
+    assert!(text(&replay).is_empty());
+    replay.click("LinkRevert").unwrap();
+    assert_eq!(text(&replay), initial);
+}

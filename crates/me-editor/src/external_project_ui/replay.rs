@@ -1,5 +1,8 @@
 use super::*;
 use crate::controls::EditorInputController;
+
+#[cfg(test)]
+mod linked;
 use crate::keyboard::EditorKeyInput;
 use me_ui::UiTree;
 use std::time::{Duration, Instant};

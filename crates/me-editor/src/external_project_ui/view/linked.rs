@@ -94,15 +94,21 @@ pub(super) fn toolbar(
         node.accessible_label = Some(format!("Play {} (Ctrl+P)", link.entry));
     }
     x += play_w + 6.;
-    let (id, title) = if state.link_busy() {
-        ("LinkCancel", "Wait…")
+    let (id, title) = if link.committing() {
+        ("LinkWriting", "Writing…")
+    } else if state.link_busy() {
+        ("LinkCancel", "Cancel wait")
     } else if link.connected {
         ("LinkOpen", "Open in Creator")
     } else {
         ("LinkConnect", "Connect")
     };
     let w = if compact { 99. } else { 129. };
-    ui.button(bar, id, title, [x, y, w, 27.], false);
+    if link.committing() {
+        ui.label(bar, id, title, [x, y, w, 27.], pk::WARN, 12.);
+    } else {
+        ui.button(bar, id, title, [x, y, w, 27.], false);
+    }
     x += w + 6.;
     for (id, label, icon) in [
         ("LinkSave", "Save", ic::SAVE),
@@ -183,22 +189,36 @@ fn field(ui: &mut Ui<'_>, panel: UiNodeId, key: &str, [x, y, w, h]: Rect) {
     };
     let id = format!("LinkField_{key}");
     let focused = state.focus == id;
-    let text = if key == "active" {
+    let flat = |s: &str| s.replace("\r\n", "↵").replace(['\n', '\r'], "↵");
+    let display = if key == "active" {
         if value == "true" {
             "On".to_owned()
         } else {
             "Off".to_owned()
         }
     } else if focused {
-        link.caret.display(value, &state.ime_preedit)
+        let (marked, at) = link.caret.marked_text(value, &state.ime_preedit);
+        let (before, after) = marked.split_at(at);
+        // Scroll the active edge into view. Keep some trailing context when
+        // editing in the middle of a long string, including IME composition.
+        let available = (w - 13.).max(0.);
+        let trailing = if after.is_empty() {
+            0.
+        } else {
+            (available * 0.23).min(55.)
+        };
+        let mut visible = fit_tail(&flat(before), available - trailing);
+        let mut remaining = available - crate::kit::measure(&visible, 12., FontKind::Sans);
+        for ch in flat(after).chars() {
+            remaining -= crate::kit::measure(ch.encode_utf8(&mut [0; 4]), 12., FontKind::Sans);
+            if remaining < 0. {
+                break;
+            }
+            visible.push(ch);
+        }
+        visible
     } else {
-        value.to_owned()
-    };
-    let text = text.replace("\r\n", "↵").replace(['\n', '\r'], "↵");
-    let display = if focused {
-        fit_tail(&text, w - 10.)
-    } else {
-        text
+        flat(value)
     };
     let control = ui.button(
         panel,

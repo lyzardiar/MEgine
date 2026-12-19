@@ -263,23 +263,55 @@ impl Caret {
         &value[self.selection_bytes(value)]
     }
 
-    pub fn display(&self, value: &str, preedit: &str) -> String {
+    // Return the UTF-8 boundary following the active edge. A literal "|" or
+    // bracket in the text must not be confused with a cursor marker.
+    pub fn marked_text(&self, value: &str, preedit: &str) -> (String, usize) {
         let selection = self.selection_bytes(value);
         let prefix = &value[..selection.start];
         let suffix = &value[selection.end..];
         if !preedit.is_empty() {
-            format!("{prefix}[{preedit}]|{suffix}")
+            (
+                format!("{prefix}[{preedit}]|{suffix}"),
+                prefix.len() + preedit.len() + 3,
+            )
         } else if selection.is_empty() {
-            format!("{prefix}|{suffix}")
+            (format!("{prefix}|{suffix}"), prefix.len() + 1)
         } else {
-            format!("{prefix}[{}]{suffix}", &value[selection])
+            let active = if self.edit.caret() == self.edit.selection().start {
+                prefix.len() + 1
+            } else {
+                selection.end + 2
+            };
+            (format!("{prefix}[{}]{suffix}", &value[selection]), active)
         }
+    }
+
+    #[cfg(test)]
+    fn display(&self, value: &str, preedit: &str) -> String {
+        self.marked_text(value, preedit).0
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tracks_cursor_edge_with_unicode_punctuation_and_composition() {
+        let mut caret = Caret::default();
+        let mut value = String::from("长|文本[一]\r\n最后一行");
+        caret.reset(&value, false);
+        caret.key(&mut value, KeyCode::Home, false, false);
+        let (s, at) = caret.marked_text(&value, "");
+        assert_eq!(&s[..at], "|");
+        caret.key(&mut value, KeyCode::ArrowRight, false, false);
+        let (s, at) = caret.marked_text(&value, "输入");
+        assert_eq!(&s[..at], "长[输入]|");
+        caret.key(&mut value, KeyCode::ArrowLeft, true, false);
+        let (s, at) = caret.marked_text(&value, "");
+        assert_eq!(&s[..at], "[");
+        assert!(s[at..].starts_with("长]|文本"));
+    }
 
     fn inspection() -> Value {
         json!({
