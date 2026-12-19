@@ -4,6 +4,7 @@ use me_ui::{FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind, icons::l
 
 mod details;
 mod dialogs;
+mod linked;
 use details::{details, report};
 
 const ROW: f32 = 24.0;
@@ -129,7 +130,8 @@ pub(crate) fn workspace(app: &mut App, state: &EditorState, width: f32, height: 
     let body_h = (height - top).max(0.0);
     let left_w = ui.ui().left_width.clamp(200.0, (width - if width >= 1120.0 { 570.0 } else { 374.0 }).max(200.0));
     let wide = width >= 1120.0;
-    let right_w = if wide { ui.ui().right_width.clamp(200.0, (width - left_w - 360.0 - 2.0 * SPLIT).max(200.0)) } else { 0.0 };
+    let min_right = if ui.ui().link.is_some() { 268.0 } else { 200.0 };
+    let right_w = if wide { ui.ui().right_width.clamp(min_right, (width - left_w - 360.0 - 2.0 * SPLIT).max(min_right)) } else { 0.0 };
     let mid_x = left_w + SPLIT;
     let mid_w = (width - mid_x - right_w - if wide { SPLIT } else { 0.0 }).max(0.0);
     let left = ui.panel(root, "ExternalLeft", [0.0, top, left_w, body_h], pk::SIDE, true);
@@ -148,13 +150,15 @@ pub(crate) fn workspace(app: &mut App, state: &EditorState, width: f32, height: 
     ui.panel(root, "ExternalSplitLeft", [left_w, top, SPLIT, body_h], pk::LINE, false);
     let mid = ui.panel(root, "ExternalMiddle", [mid_x, top, mid_w, body_h], pk::CANVAS, true);
     let content = ui.ui().content;
-    let tabs = if wide { 2.0 } else { 4.0 };
+    let linked = ui.ui().link.is_some();
+    let tabs = if wide { 2.0 } else if linked { 5.0 } else { 4.0 };
     let tab_w = ((mid_w - 12.0) / tabs - 4.0).min(154.0);
-    ui.button(mid, "ExternalPreviewTab", "Preview", [4.0, 3.0, tab_w, 28.0], content == Content::Preview || wide && content == Content::Details);
-    ui.button(mid, "ExternalReportTab", "Compatibility Report", [8.0 + tab_w, 3.0, tab_w, 28.0], content == Content::Report);
+    ui.button(mid, "ExternalPreviewTab", if linked {"Layout"} else {"Preview"}, [4.0, 3.0, tab_w, 28.0], content == Content::Preview || wide && content == Content::Details);
+    ui.button(mid, "ExternalReportTab", if linked {"Compatibility"} else {"Compatibility Report"}, [8.0 + tab_w, 3.0, tab_w, 28.0], content == Content::Report);
     if !wide {
         let details_selected = content == Content::Details;
-        ui.button(mid, "ExternalDetailsTab", "Details", [12.0 + 2.0 * tab_w, 3.0, tab_w, 28.0], details_selected && !ui.ui().references);
+        ui.button(mid, "ExternalDetailsTab", "Details", [12.0 + 2.0 * tab_w, 3.0, tab_w, 28.0], details_selected && !ui.ui().references && !ui.ui().editing_link());
+        if linked { ui.button(mid,"LinkEditTab","Edit",[20.0+4.0*tab_w,3.0,tab_w,28.0],details_selected&&ui.ui().editing_link()); }
         ui.button(mid, "ExternalReferencesTab", "References", [16.0 + 3.0 * tab_w, 3.0, tab_w, 28.0], details_selected && ui.ui().references);
     }
     let region = [0.0, TITLE, mid_w, body_h - TITLE];
@@ -222,6 +226,10 @@ fn actions(ui: &mut Ui<'_>, root: UiNodeId, width: f32) {
     let issues = ui.ui().report_issues().len();
     let busy = ui.ui().registry.busy() && ui.ui().pending.is_none();
     let bar = ui.panel(root, "ExternalHeader", [0.0, TITLE, width, 65.0], pk::SIDE, true);
+    if ui.ui().link.is_some() {
+        linked::toolbar(ui,bar,width,&name,&root_text,stale,busy);
+        return;
+    }
     let lock = crate::kit::icon(ui.tree, "ExternalReadOnlyIcon", ic::LOCK, 14.0, pk::TEXT);
     if let Some(node) = ui.tree.get_mut(lock) { node.style.absolute_pos = Some([12.0, 8.0]); }
     ui.tree.add_child(bar, lock);

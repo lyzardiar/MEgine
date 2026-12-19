@@ -1,6 +1,7 @@
 //! PinK editor workflow for host-managed external project sessions.
 
 mod native;
+mod link;
 mod input;
 mod view;
 mod replay;
@@ -146,6 +147,7 @@ const PREFETCH: &str = "ExternalProjectPrefetch";
 const PREFETCH_FILE: &str = "project-thumbnail-prefetch.ron";
 
 pub(crate) struct State {
+    link: Option<link::Link>,
     thumbnail_prefetch: bool,
     registry: Registry,
     frame_failures: u8,
@@ -208,6 +210,7 @@ impl State {
             .and_then(|value| ron::from_str::<bool>(&value).ok())
             .unwrap_or(true);
         Self {
+            link: None,
             thumbnail_prefetch,
             registry, dialog: None, underlying: None, path: String::new(), select_path: false, ime_preedit: String::new(), error: None,
             notice: None, blocked: None, pending: None, retry_setting: None, effect: None, selected: None,
@@ -226,7 +229,7 @@ impl State {
     fn pending_redraw(&mut self, presented: bool) -> bool {
         // Retry a reconfigured surface, but never spin indefinitely while occluded.
         self.frame_failures = if presented { 0 } else { self.frame_failures.saturating_add(1) };
-        self.registry.busy() || self.preview.receiver.is_some() || self.effect.is_some()
+        self.registry.busy() || self.preview.receiver.is_some() || self.effect.is_some() || self.link_busy()
             || matches!(self.frame_failures, 1 | 2)
     }
     pub(crate) fn routed(&self) -> bool { self.active() || self.dialog.is_some() }
@@ -235,7 +238,7 @@ impl State {
     pub(crate) fn ime_field(&self) -> Option<&'static str> {
         if self.path_focused() { Some("ExternalPath") }
         else if self.search_focused() { Some("ExternalAssetSearch") }
-        else { None }
+        else { self.link_field() }
     }
     fn search_focused(&self) -> bool { self.active() && self.dialog.is_none() && self.focus == "ExternalAssetSearch" }
     fn path_focused(&self) -> bool { matches!(self.dialog, Some(Dialog::Folder(_))) && self.focus == "ExternalPath" }
@@ -284,6 +287,7 @@ impl State {
             self.render_preview();
         }
         self.content = Content::Preview;
+        self.link_scene_changed();
     }
 
     fn open_scene_path(&mut self, path: String) {
@@ -310,6 +314,7 @@ impl State {
 
     fn focus(&mut self, id: impl Into<String>) {
         self.focus = id.into();
+        self.reset_link_caret();
         self.focused_value = None;
         self.select_path = false;
         self.ime_preedit.clear();
@@ -402,6 +407,7 @@ impl State {
     }
 
     fn close(&mut self) {
+        self.link = None;
         self.registry.close();
         self.pending = None;
         self.startup_scene_path = None;
@@ -448,6 +454,7 @@ impl State {
             let settings = matches!(self.dialog, Some(Dialog::Settings | Dialog::Disable { .. }));
             match result {
                 JobResult::Opened => {
+                    self.check_link_root();
                     self.pending = None;
                     if settings { self.underlying = None; } else { self.dialog = None; }
                     self.clear_view();
@@ -472,8 +479,10 @@ impl State {
                             self.unavailable_scene(format!("Prefab not found in external project: {path}"));
                         }
                     }
+                    self.finish_link_refresh();
                 }
                 JobResult::Rejected(probe) => {
+                    self.reject_link_refresh();
                     let scene_path = self.startup_scene_path.take();
                     if let Some(root) = self.pending.take() {
                         self.blocked = Some((root, probe));
@@ -491,6 +500,7 @@ impl State {
                 }
             }
         }
+        self.poll_link();
         if let Some(receiver) = &self.preview.receiver {
             match receiver.try_recv() {
                 Ok(frame) => {

@@ -461,6 +461,9 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
             && !matches!(&event, WindowEvent::RedrawRequested | WindowEvent::Destroyed | WindowEvent::Occluded(true))
             && let Some(window) = &self.window
         {
+            if matches!(&event, WindowEvent::Focused(true)) && id == window.id() {
+                self.editor_state.external_projects.check_creator_changes();
+            }
             window.request_redraw();
         }
         self.dispatch_native_window(event_loop, id, event);
@@ -484,6 +487,10 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
 
 impl NativeEditorRunner {
     fn request_close(&mut self, event_loop: &ActiveEventLoop) {
+        if self.editor_state.external_projects.block_link_exit() {
+            if let Some(window) = &self.window { window.request_redraw(); }
+            return;
+        }
         self.controls.finish_gizmo_drag(&mut self.editor_state, &mut self.app, false);
         self.controls.finish_transform_scrub(&mut self.editor_state, &mut self.app, false);
         scene_leave::request(scene_leave::Action::Exit, &mut self.editor_state, &mut self.app, None);
@@ -798,7 +805,7 @@ fn main() {
 }
 
 fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
-    let external = if args.iter().any(|arg| arg == "--external-project") {
+    let external = if args.iter().any(|arg| arg == "--external-project" || arg == "--creator-link" || arg == "--creator-start-scene") {
         let invalid = |message: String| me_project::ProjectError::new("InvalidArgument", message);
         let options = external_projects::inspect::parse(args).map_err(invalid)?;
         if args.iter().any(|arg| matches!(arg.to_str(), Some("--project" | "--scene" | "--mscene" | "--hub-result"))) {
@@ -810,7 +817,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         let cwd = std::env::current_dir().and_then(std::fs::canonicalize).map_err(|error| invalid(error.to_string()))?;
         for path in std::iter::once(&options.root).chain(options.engine.iter()) {
             let source = std::fs::canonicalize(path).map_err(|error| invalid(error.to_string()))?;
-            if cwd.starts_with(&source) { return Err(invalid("Launch the editor from outside the read-only Creator project and installation.".into())); }
+            if cwd.starts_with(&source) { return Err(invalid("Launch the editor from outside the Creator project and installation.".into())); }
         }
         Some(options)
     } else { None };
@@ -819,6 +826,10 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
     if let Some(options) = external {
         external_project_ui::open_cli(&mut state, &options.root, options.scenes.first().map(String::as_str), options.engine.as_deref())
             .map_err(|message| me_project::ProjectError::new("ExternalProjectFailed", message))?;
+        if let (Some(entry), Some(engine)) = (options.creator_start_scene, options.engine) {
+            state.external_projects.enable_creator_link(options.root, engine, entry)
+                .map_err(|message| me_project::ProjectError::new("CreatorLinkFailed", message))?;
+        }
     }
     script_debug_ui::open_startup(&mut state, dap_port);
     if nographics { return project_startup::run_headless(state, startup_scene, reporter, screen_reader); }

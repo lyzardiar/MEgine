@@ -65,12 +65,22 @@ pub(super) fn details(ui: &mut Ui<'_>, parent: UiNodeId, rect: Rect, heading: bo
     let [_, _, width, height] = rect;
     let panel = ui.panel(parent, "ExternalDetails", rect, pk::SIDE, true);
     let reference_mode = ui.ui().references;
-    let offset = if heading {
+    let offset = if heading && ui.ui().link.is_some() {
+        let w=(width-16.0)/3.0;
+        ui.button(panel,"LinkEditTab","Edit",[4.0,3.0,w,28.0],ui.ui().editing_link());
+        ui.button(panel,"ExternalDetailMode","Details",[8.0+w,3.0,w,28.0],!reference_mode&&!ui.ui().editing_link());
+        ui.button(panel,"ExternalReferenceMode","References",[12.0+2.0*w,3.0,w,28.0],reference_mode);
+        TITLE
+    } else if heading {
         ui.button(panel, "ExternalDetailMode", "Details", [4.0, 3.0, width * 0.5 - 6.0, 28.0], !reference_mode);
         ui.button(panel, "ExternalReferenceMode", "References", [width * 0.5 + 2.0, 3.0, width * 0.5 - 6.0, 28.0], reference_mode);
         TITLE
     } else { 0.0 };
     let list = ui.panel(panel, "ExternalDetailsList", [0.0, offset, width, height - offset], pk::SIDE, true);
+    if ui.ui().editing_link() {
+        linked::inspector(ui,list,width,height-offset);
+        return;
+    }
     let row_height = if reference_mode { 3.0 * ROW } else { ROW };
     let page = ui.ui().pages.details;
     let target = ui.ui().targeted_field.as_ref().map(|field| format!("ExternalField_{field}"));

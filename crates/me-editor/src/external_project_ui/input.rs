@@ -6,6 +6,7 @@ use winit::keyboard::{KeyCode, ModifiersState};
 
 pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) {
     use Folder::*;
+    if state.external_projects.link_navigation_blocked(name) { return; }
     if matches!(name, "WinCloseBtn" | "ExternalExit") {
         state.window_action = Some(crate::state::WindowAction::Close);
         state.close_menus();
@@ -30,6 +31,9 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) {
         return;
     }
     if !name.is_empty() && name != "ExternalOverlay" { ui.focus(name); }
+    if name.starts_with("Link") { ui.link_command(name); return; }
+    if matches!(name,"ExternalDetailMode"|"ExternalDetailsTab"|"ExternalReferenceMode"|"ExternalReferencesTab")
+        && let Some(link)=&mut ui.link {link.editing=false;}
     match name {
         PREFERENCES => {
             ui.preferences();
@@ -112,7 +116,7 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) {
         }
         "ExternalClosePreview" => { ui.close(); focus_file(state); }
         "ExternalRefresh" => ui.refresh(),
-        "ExternalCancelRefresh" => { ui.registry.cancel(); ui.startup_scene_path = None; }
+        "ExternalCancelRefresh" => { ui.registry.cancel(); ui.startup_scene_path = None; ui.reject_link_refresh(); }
         "ExternalExport" => ui.start_export(),
         "ExternalProjectTab" => ui.left_tab = LeftTab::Project,
         "ExternalHierarchyTab" => ui.left_tab = LeftTab::Hierarchy,
@@ -176,6 +180,7 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) {
                 ui.selected = Some(Selection::Node(node.id.clone()));
                 ui.targeted_field = None;
                 ui.pages.details = 0;
+                if ui.link.is_some() {ui.link_command("LinkInspect");}
             }
         }
         name if index(name, "ExternalNodeToggle_").is_some() => toggle_node(ui, index(name, "ExternalNodeToggle_").unwrap(), None),
@@ -184,6 +189,7 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) {
                 ui.selected = Some(Selection::Component(component.id.clone()));
                 ui.targeted_field = None;
                 ui.pages.details = 0;
+                if let Some(link)=&mut ui.link { link.form=None;link.editing=false; }
             }
         }
         name if index(name, "ExternalIssue_").is_some() => ui.report_index = index(name, "ExternalIssue_"),
@@ -209,9 +215,11 @@ fn toggle_node(ui: &mut State, index: usize, open: Option<bool>) {
 }
 
 fn asset_click(ui: &mut State, index: usize, enter: bool) {
+    if ui.link_navigation_blocked("ExternalAsset_") {return;}
     let Some(asset) = ui.session().and_then(|session| session.data.assets.entries().get(index)) else { return; };
     let (id, folder, path, usable_scene) = (asset.id.clone(), asset.directory, asset.path.clone(), matches!(asset.kind.as_str(), "scene" | "prefab") || asset.path.ends_with(".prefab"));
     ui.selected = Some(Selection::Asset(id.clone()));
+    if let Some(link)=&mut ui.link {link.form=None;link.editing=false;}
     ui.targeted_field = None;
     ui.pages.details = 0;
     let now = std::time::Instant::now();
@@ -220,6 +228,7 @@ fn asset_click(ui: &mut State, index: usize, enter: bool) {
     if enter || double {
         if folder { toggle_asset(ui, index, None); }
         else if usable_scene { ui.open_scene_path(path); }
+        else if ui.link.is_some() && ui.link_script().is_some() {ui.link_command("LinkScript");}
     }
 }
 
@@ -246,6 +255,8 @@ fn locate_reference(ui: &mut State, index: usize, target: bool) {
 }
 
 fn locate(ui: &mut State, path: &str, owner: Option<&str>, field: Option<&str>) -> bool {
+    if ui.link_navigation_blocked("ExternalLocate") {return false;}
+    if let Some(link)=&mut ui.link { link.form=None;link.editing=false; }
     let Some(session) = ui.session() else { return false; };
     let scene_id = if path.is_empty() { ui.selected_scene.as_deref() } else { session.data.scenes.iter().find(|scene| scene.path == path).map(|scene| scene.id.as_str()) };
     let scene_id = scene_id.map(str::to_owned);
@@ -306,6 +317,7 @@ fn locate(ui: &mut State, path: &str, owner: Option<&str>, field: Option<&str>) 
 pub(crate) fn text(state: &mut EditorState, text: &str) -> bool {
     let ui = &mut state.external_projects;
     if !ui.routed() { return false; }
+    if ui.link_text(text) {return true;}
     if ui.path_focused() {
         if ui.select_path { ui.path.clear(); ui.select_path = false; }
         ui.path.extend(text.chars().filter(|ch| !ch.is_control()));
@@ -325,6 +337,7 @@ pub(crate) fn key(input: EditorKeyInput<'_>, modifiers: ModifiersState, state: &
     let ui = &mut state.external_projects;
     if !input.pressed { return true; }
     let ctrl = modifiers.control_key() || modifiers.super_key();
+    if !modifiers.alt_key() && state.open_menu == OpenMenu::None && ui.link_key(input.code,ctrl,modifiers.shift_key(),input.repeat) {return true;}
     let action = match input.code {
         Some(KeyCode::F4) if modifiers.alt_key() && !ctrl && !input.repeat => Some("WinCloseBtn".to_owned()),
         Some(KeyCode::Escape) if state.open_menu != OpenMenu::None => { state.close_menus(); focus_file(state); return true; }

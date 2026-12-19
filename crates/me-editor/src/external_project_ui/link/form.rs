@@ -1,0 +1,477 @@
+use me_ui::text_edit::{TextEdit, TextMove};
+use serde_json::{Number, Value, json};
+use std::ops::Range;
+use winit::keyboard::KeyCode;
+
+// Keep edited values in Creator's practical numeric range without rounding the
+// values returned by an inspection or resending untouched vector components.
+const MAX_MAGNITUDE: f64 = 1e12;
+
+#[derive(Clone, Copy)]
+enum Kind {
+    Name,
+    Active,
+    Coordinate,
+    Size,
+    Text,
+    FontSize,
+}
+
+impl Kind {
+    fn optional(self) -> bool {
+        matches!(self, Self::Size | Self::Text | Self::FontSize)
+    }
+
+    fn read(self, field: &str, value: &Value) -> Result<String, String> {
+        match self {
+            Self::Name | Self::Text => value.as_str().map(str::to_owned),
+            Self::Active => value.as_bool().map(|value| value.to_string()),
+            Self::Coordinate | Self::Size | Self::FontSize => {
+                value.as_number().map(Number::to_string)
+            }
+        }
+        .ok_or_else(|| format!("Invalid inspected value for {field}."))
+    }
+
+    fn parse(self, field: &str, input: &str) -> Result<Value, String> {
+        match self {
+            Self::Name => {
+                if input.trim().is_empty() || input.contains(['/', '\r', '\n', '\0']) {
+                    return Err(
+                        "Node name must be nonempty and contain no slash, line break, or NUL."
+                            .into(),
+                    );
+                }
+                Ok(json!(input))
+            }
+            Self::Text => {
+                if input.contains('\0') {
+                    return Err("Label text must not contain NUL.".into());
+                }
+                Ok(json!(input))
+            }
+            Self::Active => match input {
+                "true" => Ok(json!(true)),
+                "false" => Ok(json!(false)),
+                _ => Err("Active must be true or false.".into()),
+            },
+            Self::Coordinate | Self::Size | Self::FontSize => {
+                let value: f64 = input
+                    .trim()
+                    .parse()
+                    .map_err(|_| format!("{field} must be a number."))?;
+                if !value.is_finite() || value.abs() > MAX_MAGNITUDE {
+                    return Err(format!(
+                        "{field} must be finite with magnitude at most {MAX_MAGNITUDE}."
+                    ));
+                }
+                if matches!(self, Self::Size) && value < 0.0 {
+                    return Err(format!("{field} must be nonnegative."));
+                }
+                if matches!(self, Self::FontSize) && value <= 0.0 {
+                    return Err("Font size must be positive.".into());
+                }
+                Number::from_f64(value)
+                    .map(Value::Number)
+                    .ok_or_else(|| format!("{field} must be finite."))
+            }
+        }
+    }
+}
+
+// Form key, Creator property, optional component of a vector, and value kind.
+const FIELDS: &[(&str, &str, Option<&str>, Kind)] = &[
+    ("name", "name", None, Kind::Name),
+    ("active", "active", None, Kind::Active),
+    ("pos_x", "position", Some("x"), Kind::Coordinate),
+    ("pos_y", "position", Some("y"), Kind::Coordinate),
+    ("pos_z", "position", Some("z"), Kind::Coordinate),
+    ("scale_x", "scale", Some("x"), Kind::Coordinate),
+    ("scale_y", "scale", Some("y"), Kind::Coordinate),
+    ("scale_z", "scale", Some("z"), Kind::Coordinate),
+    ("width", "size", Some("width"), Kind::Size),
+    ("height", "size", Some("height"), Kind::Size),
+    ("text", "text", None, Kind::Text),
+    ("font_size", "fontSize", None, Kind::FontSize),
+];
+
+struct Field {
+    key: &'static str,
+    property: &'static str,
+    axis: Option<&'static str>,
+    kind: Kind,
+    original: String,
+    current: String,
+}
+
+pub(in crate::external_project_ui) struct Form {
+    pub path: String,
+    pub uuid: String,
+    pub precondition: String,
+    fields: Vec<Field>,
+}
+
+impl Form {
+    pub fn from_inspection(value: &Value) -> Result<Self, String> {
+        let required_string = |value: &Value, name: &str| {
+            value[name]
+                .as_str()
+                .filter(|s| !s.is_empty())
+                .map(str::to_owned)
+                .ok_or_else(|| format!("Missing or invalid Creator inspection {name}."))
+        };
+        let path = required_string(value, "path")?;
+        let precondition = required_string(value, "precondition")?;
+        let node = value
+            .get("node")
+            .filter(|node| node.is_object())
+            .ok_or("Missing Creator inspection node.")?;
+        let uuid = required_string(node, "uuid")?;
+
+        let mut fields = Vec::new();
+        for &(key, property, axis, kind) in FIELDS {
+            let mut inspected = node.get(property).filter(|value| !value.is_null());
+            if let Some(axis) = axis {
+                // A scene root can omit both transform vectors. If a vector is
+                // present, still require its position or scale components.
+                let Some(vector) = inspected else {
+                    continue;
+                };
+                if !vector.is_object() {
+                    return Err(format!("Invalid inspected value for {property}."));
+                }
+                inspected = vector.get(axis);
+            }
+            let Some(inspected) = inspected.filter(|value| !value.is_null()) else {
+                if kind.optional() {
+                    continue;
+                }
+                return Err(format!("Missing inspected value for {key}."));
+            };
+            let original = kind.read(key, inspected)?;
+            fields.push(Field {
+                key,
+                property,
+                axis,
+                kind,
+                current: original.clone(),
+                original,
+            });
+        }
+        Ok(Self {
+            path,
+            uuid,
+            precondition,
+            fields,
+        })
+    }
+
+    pub fn value(&self, key: &str) -> Option<&str> {
+        self.fields
+            .iter()
+            .find(|field| field.key == key)
+            .map(|field| field.current.as_str())
+    }
+
+    pub fn set(&mut self, key: &str, value: String) {
+        if let Some(field) = self.fields.iter_mut().find(|field| field.key == key) {
+            field.current = value;
+        }
+    }
+
+    pub fn dirty(&self) -> bool {
+        self.fields
+            .iter()
+            .any(|field| field.current != field.original)
+    }
+
+    pub fn revert(&mut self) {
+        for field in &mut self.fields {
+            field.current.clone_from(&field.original);
+        }
+    }
+
+    pub fn patch(&self) -> Result<Value, String> {
+        let mut edits = json!({});
+        for field in self
+            .fields
+            .iter()
+            .filter(|field| field.current != field.original)
+        {
+            let label = field.key.replace('_', " ");
+            let edited = field.kind.parse(&label, &field.current)?;
+            if let Some(axis) = field.axis {
+                edits[field.property][axis] = edited;
+            } else {
+                edits[field.property] = edited;
+            }
+        }
+        Ok(edits)
+    }
+}
+
+#[derive(Default)]
+pub(in crate::external_project_ui) struct Caret {
+    edit: TextEdit,
+}
+
+impl Caret {
+    pub fn reset(&mut self, value: &str, select_all: bool) {
+        self.edit = TextEdit::new(value.chars().count());
+        if select_all {
+            self.edit.select_all(value);
+        }
+    }
+
+    pub fn insert(&mut self, value: &mut String, text: &str) {
+        let selection = self.selection_bytes(value);
+        let next = value[..selection.start].chars().count() + text.chars().count();
+        // Creator owns field validation. Preserve pasted and committed label
+        // text verbatim, including line endings and an empty replacement.
+        value.replace_range(selection, text);
+        self.edit.move_to(value, next, false);
+    }
+
+    pub fn key(&mut self, value: &mut String, code: KeyCode, shift: bool, ctrl: bool) -> bool {
+        match code {
+            KeyCode::KeyA if ctrl => self.edit.select_all(value),
+            KeyCode::ArrowLeft => self.edit.move_caret(value, TextMove::Left, shift),
+            KeyCode::ArrowRight => self.edit.move_caret(value, TextMove::Right, shift),
+            KeyCode::Home => self.edit.move_to(value, 0, shift),
+            KeyCode::End => self.edit.move_to(value, value.chars().count(), shift),
+            KeyCode::Backspace | KeyCode::Delete => {
+                self.edit
+                    .delete(value, code == KeyCode::Backspace, Default::default());
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    fn selection_bytes(&self, value: &str) -> Range<usize> {
+        let selection = self.edit.selection();
+        let byte_at = |index| {
+            value
+                .char_indices()
+                .nth(index)
+                .map_or(value.len(), |(byte, _)| byte)
+        };
+        byte_at(selection.start)..byte_at(selection.end)
+    }
+
+    pub fn selected<'a>(&self, value: &'a str) -> &'a str {
+        &value[self.selection_bytes(value)]
+    }
+
+    pub fn display(&self, value: &str, preedit: &str) -> String {
+        let selection = self.selection_bytes(value);
+        let prefix = &value[..selection.start];
+        let suffix = &value[selection.end..];
+        if !preedit.is_empty() {
+            format!("{prefix}[{preedit}]|{suffix}")
+        } else if selection.is_empty() {
+            format!("{prefix}|{suffix}")
+        } else {
+            format!("{prefix}[{}]{suffix}", &value[selection])
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn inspection() -> Value {
+        json!({
+            "path": "assets/Scenes/Main.scene",
+            "uuid": "document-id",
+            "dirty": false,
+            "precondition": "inspection-id",
+            "node": {
+                "uuid": "node-id",
+                "name": "Title",
+                "active": true,
+                "position": {"x": 0.12345678901234567, "y": 2.5, "z": 3},
+                "scale": {"x": 1, "y": 1.1234567890123457, "z": 1},
+                "size": {"width": 320, "height": 128},
+                "text": "Hello\nworld",
+                "fontSize": 32
+            }
+        })
+    }
+
+    #[test]
+    fn reads_node_identity_and_preserves_unedited_numeric_precision() {
+        let inspection = inspection();
+        let form = Form::from_inspection(&inspection).unwrap();
+        assert_eq!(form.path, "assets/Scenes/Main.scene");
+        assert_eq!(form.uuid, "node-id");
+        assert_eq!(form.precondition, "inspection-id");
+        assert_eq!(form.value("name"), Some("Title"));
+        assert_eq!(form.value("active"), Some("true"));
+        assert_eq!(form.value("text"), Some("Hello\nworld"));
+        let expected = inspection["node"]["position"]["x"].to_string();
+        assert_eq!(form.value("pos_x"), Some(expected.as_str()));
+        let expected = inspection["node"]["scale"]["y"].to_string();
+        assert_eq!(form.value("scale_y"), Some(expected.as_str()));
+        assert!(!form.dirty());
+        assert_eq!(form.patch().unwrap(), json!({}));
+    }
+
+    #[test]
+    fn patches_only_edited_properties_and_axes_and_reverts() {
+        let mut form = Form::from_inspection(&inspection()).unwrap();
+        for (key, value) in [
+            ("name", "New Title"),
+            ("active", "false"),
+            ("pos_y", "-7.25"),
+            ("scale_z", "0"),
+            ("width", "640"),
+            ("height", "0"),
+            ("text", ""),
+            ("font_size", "18.5"),
+        ] {
+            form.set(key, value.into());
+        }
+        assert!(form.dirty());
+        assert_eq!(
+            form.patch().unwrap(),
+            json!({
+                "name": "New Title", "active": false,
+                "position": {"y": -7.25}, "scale": {"z": 0.0},
+                "size": {"width": 640.0, "height": 0.0}, "text": "", "fontSize": 18.5,
+            })
+        );
+        form.set("text", "多行\nLabel\r\n text".into());
+        assert_eq!(form.patch().unwrap()["text"], "多行\nLabel\r\n text");
+        form.revert();
+        assert_eq!(form.value("text"), Some("Hello\nworld"));
+        assert!(!form.dirty());
+        assert_eq!(form.patch().unwrap(), json!({}));
+    }
+
+    #[test]
+    fn omitted_optional_properties_cannot_be_edited() {
+        let mut inspection = inspection();
+        let node = inspection["node"].as_object_mut().unwrap();
+        node.remove("size");
+        node.remove("text");
+        node.insert("fontSize".into(), Value::Null);
+        let mut form = Form::from_inspection(&inspection).unwrap();
+        for key in ["width", "height", "text", "font_size", "unknown"] {
+            assert_eq!(form.value(key), None);
+            form.set(key, "5".into());
+        }
+        assert!(!form.dirty());
+        assert_eq!(form.patch().unwrap(), json!({}));
+    }
+
+    #[test]
+    fn scene_root_can_omit_both_transform_vectors() {
+        let mut inspection = inspection();
+        inspection["node"] = json!({"uuid": "root", "name": "Scene", "active": true});
+        let mut form = Form::from_inspection(&inspection).unwrap();
+        for key in ["pos_x", "pos_y", "pos_z", "scale_x", "scale_y", "scale_z"] {
+            assert_eq!(form.value(key), None);
+            form.set(key, "100".into());
+        }
+        assert!(!form.dirty());
+        form.set("name", "New Scene".into());
+        assert_eq!(form.patch().unwrap(), json!({"name": "New Scene"}));
+    }
+
+    #[test]
+    fn invalid_input_cannot_be_patched() {
+        let mut form = Form::from_inspection(&inspection()).unwrap();
+        for (key, value) in [
+            ("name", "  "),
+            ("name", "node/name"),
+            ("name", "node\r\nname"),
+            ("name", "node\0name"),
+            ("active", "1"),
+            ("pos_x", "not a number"),
+            ("pos_x", "NaN"),
+            ("pos_x", "inf"),
+            ("pos_x", "-1e20"),
+            ("scale_x", "1e20"),
+            ("width", "-1"),
+            ("font_size", "0"),
+            ("text", "abc\0def"),
+        ] {
+            form.set(key, value.into());
+            assert!(form.dirty());
+            assert!(form.patch().is_err(), "{key}: {value}");
+            form.revert();
+        }
+    }
+
+    #[test]
+    fn rejects_incomplete_or_malformed_inspections() {
+        let mut value = inspection();
+        value["precondition"] = Value::Null;
+        assert!(Form::from_inspection(&value).is_err());
+
+        let mut value = inspection();
+        value["node"]["active"] = json!("true");
+        assert!(Form::from_inspection(&value).is_err());
+
+        let mut value = inspection();
+        value["node"]["scale"].as_object_mut().unwrap().remove("z");
+        assert!(Form::from_inspection(&value).is_err());
+
+        let mut value = inspection();
+        value["node"]["position"]["y"] = Value::Null;
+        assert!(Form::from_inspection(&value).is_err());
+    }
+
+    #[test]
+    fn caret_navigates_and_replaces_a_chinese_selection() {
+        let mut caret = Caret::default();
+        let mut value = String::from("你好!🌲");
+        caret.reset(&value, false);
+        assert_eq!(caret.display(&value, ""), "你好!🌲|");
+        assert!(caret.key(&mut value, KeyCode::ArrowLeft, false, false));
+        assert_eq!(caret.display(&value, ""), "你好!|🌲");
+        assert!(caret.key(&mut value, KeyCode::ArrowLeft, true, false));
+        assert!(caret.key(&mut value, KeyCode::ArrowLeft, true, false));
+        assert_eq!(caret.selected(&value), "好!");
+        assert_eq!(caret.display(&value, ""), "你[好!]🌲");
+        assert_eq!(caret.display(&value, "世界"), "你[世界]|🌲");
+        assert_eq!(value, "你好!🌲");
+        caret.insert(&mut value, "世界");
+        assert_eq!(value, "你世界🌲");
+        assert_eq!(caret.display(&value, ""), "你世界|🌲");
+        assert!(caret.key(&mut value, KeyCode::Backspace, false, false));
+        assert_eq!(value, "你世🌲");
+        assert!(caret.key(&mut value, KeyCode::Delete, false, false));
+        assert_eq!(value, "你世");
+    }
+
+    #[test]
+    fn caret_handles_field_boundaries_selection_and_clipboard_replacement() {
+        let mut caret = Caret::default();
+        let mut value = String::from("首行\n尾行");
+        caret.reset(&value, true);
+        assert_eq!(caret.selected(&value), value);
+        assert!(caret.key(&mut value, KeyCode::ArrowLeft, false, false));
+        assert_eq!(caret.display(&value, ""), "|首行\n尾行");
+        assert!(caret.key(&mut value, KeyCode::End, true, false));
+        assert_eq!(caret.selected(&value), value);
+        assert!(caret.key(&mut value, KeyCode::ArrowRight, false, false));
+        assert_eq!(caret.display(&value, ""), "首行\n尾行|");
+        assert!(caret.key(&mut value, KeyCode::Home, false, false));
+        assert!(caret.key(&mut value, KeyCode::Backspace, false, false));
+        assert_eq!(value, "首行\n尾行");
+        assert!(caret.key(&mut value, KeyCode::KeyA, false, true));
+        assert_eq!(caret.selected(&value), value);
+        for code in [KeyCode::KeyC, KeyCode::KeyV, KeyCode::KeyX] {
+            assert!(!caret.key(&mut value, code, false, true));
+        }
+        caret.insert(&mut value, "");
+        assert_eq!(value, "");
+        let pasted = "字符\r\n\t".repeat(2000);
+        caret.insert(&mut value, &pasted);
+        assert_eq!(value, pasted);
+        assert_eq!(caret.selected(&value), "");
+    }
+}

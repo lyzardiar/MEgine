@@ -1,0 +1,385 @@
+use super::*;
+
+pub(super) fn toolbar(
+    ui: &mut Ui<'_>,
+    bar: UiNodeId,
+    width: f32,
+    name: &str,
+    root_text: &str,
+    stale: bool,
+    busy: bool,
+) {
+    let state = &ui.state.external_projects;
+    let link = state.link.as_ref().unwrap();
+    let compact = width < 1050.;
+    let label = if link.connected {
+        "Creator 3.8.5"
+    } else {
+        "Creator Link"
+    };
+    let title = format!("{}   ·   {label}", name);
+    let title_w = (width * 0.26).min(360.);
+    ui.label(
+        bar,
+        "ExternalTitle",
+        title,
+        [12., 4., title_w - 16., 24.],
+        pk::HI,
+        13.,
+    );
+    let badge = if link.dirty() {
+        "Draft"
+    } else if link.remote_dirty {
+        "Unsaved"
+    } else if link.connected {
+        "Linked"
+    } else {
+        "Offline"
+    };
+    let warning = link.dirty() || link.remote_dirty || !link.connected;
+    ui.label(
+        bar,
+        "LinkState",
+        badge,
+        [title_w, 4., 68., 24.],
+        if warning { pk::WARN } else { pk::INFO },
+        12.,
+    );
+    let room = if compact { 155. } else { 262. };
+    let status = if busy {
+        state
+            .registry
+            .scan_status()
+            .unwrap_or_else(|| "Syncing layout…".into())
+    } else if stale {
+        "Snapshot out of date · Refresh".to_owned()
+    } else if let Some(message) = &state.notice {
+        message.clone()
+    } else {
+        link.status.clone()
+    };
+    ui.copy_values_status(
+        bar,
+        &status,
+        [title_w + 70., 3., width - title_w - 74. - room, 25.],
+        link.error || stale,
+    );
+    ui.copy_path(
+        bar,
+        "ExternalRootPath",
+        "",
+        root_text,
+        [width - room, 3., room - 6., 25.],
+        false,
+    );
+    let mut x = 8.;
+    let y = 33.;
+    let entry = Path::new(&link.entry)
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy();
+    let play_w = if compact { 65. } else { 148. };
+    let play = ui.button(
+        bar,
+        "LinkPlay",
+        if compact {
+            "Play".to_string()
+        } else {
+            format!("Play   {entry}")
+        },
+        [x, y, play_w, 27.],
+        true,
+    );
+    if let Some(node) = ui.tree.get_mut(play) {
+        node.accessible_label = Some(format!("Play {} (Ctrl+P)", link.entry));
+    }
+    x += play_w + 6.;
+    let (id, title) = if state.link_busy() {
+        ("LinkCancel", "Wait…")
+    } else if link.connected {
+        ("LinkOpen", "Open in Creator")
+    } else {
+        ("LinkConnect", "Connect")
+    };
+    let w = if compact { 99. } else { 129. };
+    ui.button(bar, id, title, [x, y, w, 27.], false);
+    x += w + 6.;
+    for (id, label, icon) in [
+        ("LinkSave", "Save", ic::SAVE),
+        ("LinkUndo", "Undo", ic::UNDO_2),
+        ("LinkRedo", "Redo", ic::REDO_2),
+        ("LinkSync", "Sync", ic::REFRESH_CW),
+    ] {
+        let w = if compact { 31. } else { 61. };
+        if compact {
+            ui.icon_button(bar, id, icon, [x, y, w, 27.], false, label);
+        } else {
+            ui.button(
+                bar,
+                id,
+                label,
+                [x, y, w, 27.],
+                id == "LinkSave" && (link.dirty() || link.remote_dirty),
+            );
+        }
+        x += w + 4.;
+    }
+    let script = state.link_script();
+    let available = (width - x - 178.).max(0.);
+    if available > 54. {
+        let w = available.min(215.);
+        let title = script.map_or_else(
+            || "Edit Script".to_owned(),
+            |s| format!("Edit  {}", s.rsplit('/').next().unwrap_or(s)),
+        );
+        ui.button_style(
+            bar,
+            "LinkScript",
+            title,
+            [x + 3., y, w - 3., 27.],
+            false,
+            false,
+            if script.is_some() { pk::HI } else { pk::MUTED },
+        );
+    }
+    let (id, refresh) = if busy {
+        ("ExternalCancelRefresh", "Cancel")
+    } else {
+        ("ExternalRefresh", "Refresh")
+    };
+    let right = (width - 167.).max(x);
+    ui.button(bar, id, refresh, [right, y, 75., 27.], false);
+    ui.button(
+        bar,
+        "ExternalClosePreview",
+        "Close Link",
+        [right + 80., y, 79., 27.],
+        false,
+    );
+}
+
+impl Ui<'_> {
+    fn copy_values_status(&mut self, bar: UiNodeId, status: &str, rect: Rect, error: bool) {
+        self.ui()
+            .copy_values
+            .borrow_mut()
+            .insert("ExternalSnapshotStatus".into(), status.into());
+        self.row(
+            bar,
+            "ExternalSnapshotStatus",
+            status,
+            rect,
+            false,
+            if error { pk::WARN } else { pk::TEXT },
+        );
+    }
+}
+
+fn field(ui: &mut Ui<'_>, panel: UiNodeId, key: &str, [x, y, w, h]: Rect) {
+    let state = &ui.state.external_projects;
+    let link = state.link.as_ref().unwrap();
+    let Some(value) = link.form.as_ref().and_then(|f| f.value(key)) else {
+        return;
+    };
+    let id = format!("LinkField_{key}");
+    let focused = state.focus == id;
+    let text = if key == "active" {
+        if value == "true" {
+            "On".to_owned()
+        } else {
+            "Off".to_owned()
+        }
+    } else if focused {
+        link.caret.display(value, &state.ime_preedit)
+    } else {
+        value.to_owned()
+    };
+    let text = text.replace("\r\n", "↵").replace(['\n', '\r'], "↵");
+    let display = if focused {
+        fit_tail(&text, w - 10.)
+    } else {
+        text
+    };
+    let control = ui.button(
+        panel,
+        &id,
+        display,
+        [x, y, w, h],
+        key == "active" && value == "true",
+    );
+    if let Some(node) = ui.tree.get_mut(control) {
+        node.accessible_label = Some(format!("{key}  {value}"));
+        node.style.text_align_left = key != "active";
+        node.style.padding = if key == "active" { 0. } else { 5. };
+        if !focused && key != "active" {
+            node.style.border_width = 1.;
+            node.style.border_color = pk::LINE;
+        }
+    }
+}
+
+pub(super) fn inspector(ui: &mut Ui<'_>, list: UiNodeId, width: f32, height: f32) {
+    let state = &ui.state.external_projects;
+    let link = state.link.as_ref().unwrap();
+    let w = width - 2. * PAD;
+    let Some(form) = &link.form else {
+        let message = if state.link_busy() {
+            "Reading from Creator…"
+        } else if link.error {
+            &link.status
+        } else {
+            "Select a node in Hierarchy."
+        };
+        ui.label(
+            list,
+            "LinkEmpty",
+            message,
+            [PAD, 8., w, 28.],
+            if link.error { pk::WARN } else { pk::MUTED },
+            12.,
+        );
+        ui.button(
+            list,
+            "LinkInspect",
+            "Inspect Selection",
+            [PAD, 40., w, 27.],
+            false,
+        );
+        return;
+    };
+    let has = |key| form.value(key).is_some();
+    let compact = height < 442.;
+    let row = if compact { 26. } else { 31. };
+    let h = row - 4.;
+    let label_w = if width < 285. { 64. } else { 72. };
+    let input_w = w - label_w;
+    let label = |ui: &mut Ui<'_>, name: &str, y: f32| {
+        ui.label(
+            list,
+            &format!("LinkLabel_{name}"),
+            name,
+            [PAD, y, label_w, h],
+            pk::TEXT,
+            12.,
+        );
+    };
+    let mut y = 6.;
+    let state_label = if link.dirty() {
+        "Local draft"
+    } else if link.remote_dirty {
+        "Unsaved in Creator"
+    } else {
+        "Creator Inspector"
+    };
+    ui.label(
+        list,
+        "LinkInspectorTitle",
+        state_label,
+        [PAD, y, w - 65., h],
+        if link.dirty() || link.remote_dirty {
+            pk::WARN
+        } else {
+            pk::INFO
+        },
+        12.,
+    );
+    ui.button(
+        list,
+        "LinkInspect",
+        "Reload",
+        [width - PAD - 61., y, 61., h],
+        false,
+    );
+    y += row;
+    field(ui, list, "name", [PAD, y, w - 49., h]);
+    field(ui, list, "active", [width - PAD - 45., y, 45., h]);
+    y += row + 4.;
+    for (title, axis) in [("Position", "pos"), ("Scale", "scale"), ("Size", "size")] {
+        let names: &[&str] = match axis {
+            "pos" => &["pos_x", "pos_y", "pos_z"],
+            "scale" => &["scale_x", "scale_y", "scale_z"],
+            _ => &["width", "height"],
+        };
+        if !has(names[0]) {
+            continue;
+        }
+        label(ui, title, y);
+        let each = (input_w + 4.) / names.len() as f32;
+        for (n, key) in names.iter().enumerate() {
+            let x = PAD + label_w + n as f32 * each;
+            let axis = if names.len() == 2 {
+                ["W", "H"][n]
+            } else {
+                ["X", "Y", "Z"][n]
+            };
+            ui.label(
+                list,
+                &format!("LinkAxis_{key}"),
+                axis,
+                [x, y, 13., h],
+                pk::MUTED,
+                11.,
+            );
+            field(ui, list, key, [x + 13., y, each - 17., h]);
+        }
+        y += row;
+    }
+    if has("text") {
+        y += 4.;
+        ui.label(list, "LinkLabelText", "Label", [PAD, y, w, h], pk::HI, 12.);
+        y += row;
+        field(ui, list, "text", [PAD, y, w, h]);
+        y += row;
+    }
+    if has("font_size") {
+        label(ui, "Font Size", y);
+        field(ui, list, "font_size", [PAD + label_w, y, input_w, h]);
+        y += row;
+    }
+    y += 5.;
+    let each = (w - 8.) / 3.;
+    for (i, (id, title)) in [
+        ("LinkApply", "Apply"),
+        ("LinkRevert", "Revert"),
+        ("LinkSaveForm", "Save"),
+    ]
+    .iter()
+    .enumerate()
+    {
+        ui.button(
+            list,
+            id,
+            *title,
+            [PAD + i as f32 * (each + 4.), y, each, h],
+            *id == "LinkSaveForm" && (link.dirty() || link.remote_dirty),
+        );
+    }
+    y += row + 4.;
+    let message = if link.error {
+        &link.status
+    } else if link.dirty() {
+        "Apply updates Creator · Ctrl+S saves"
+    } else if link.remote_dirty {
+        "Save to update the layout"
+    } else {
+        "Ctrl+S  Save     Ctrl+P  Play"
+    };
+    ui.label(
+        list,
+        "LinkHint",
+        message,
+        [PAD, y, w, 24.],
+        if link.error { pk::WARN } else { pk::MUTED },
+        12.,
+    );
+    if height > y + 61. {
+        ui.copy_path(
+            list,
+            "LinkDocument",
+            "",
+            &form.path,
+            [0., y + 28., width - 5., 24.],
+            false,
+        );
+    }
+}

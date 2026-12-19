@@ -1,0 +1,515 @@
+//! Explicit opt-in only. Native Creator owns every write, undo record and script launch.
+mod fields;
+mod form;
+mod launch;
+mod transport;
+mod worker;
+
+use super::{Content, Selection, State};
+use form::{Caret, Form};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::TryRecvError;
+use std::time::SystemTime;
+use worker::{Action, Job, Reply};
+
+type Stamp = (SystemTime, u64);
+fn stamp(root: &Path, path: &str) -> Option<Stamp> {
+    let metadata = root.join(path).metadata().ok()?;
+    Some((metadata.modified().ok()?, metadata.len()))
+}
+
+pub(super) struct Link {
+    root: PathBuf,
+    engine: PathBuf,
+    pub(super) entry: String,
+    pub(super) status: String,
+    pub(super) error: bool,
+    pub(super) connected: bool,
+    pub(super) editing: bool,
+    pub(super) remote_dirty: bool,
+    pub(super) form: Option<Form>,
+    pub(super) caret: Caret,
+    job: Option<Job>,
+    start: bool,
+    open_path: Option<String>,
+    modified: Option<Stamp>,
+    reload: Option<String>,
+}
+
+impl Link {
+    pub(super) fn dirty(&self) -> bool {
+        self.form.as_ref().is_some_and(Form::dirty)
+    }
+    fn message(&mut self, error: bool, s: impl Into<String>) {
+        self.status = s.into();
+        self.error = error;
+    }
+    fn start(&mut self, path: String, action: Action) {
+        if self.job.is_some() {
+            return;
+        }
+        self.message(false, action.label());
+        match worker::spawn(self.root.clone(), path, action) {
+            Ok(job) => self.job = Some(job),
+            Err(e) => self.message(true, e),
+        }
+    }
+    fn set_document(&mut self, doc: &Value) -> Result<String, String> {
+        let path = doc["path"]
+            .as_str()
+            .filter(|p| {
+                p.starts_with("assets/")
+                    && (p.ends_with(".scene") || p.ends_with(".prefab"))
+                    && !p.contains(['\\', ':'])
+                    && p.split('/').all(|c| !matches!(c, "" | "." | ".."))
+            })
+            .ok_or("Open a saved scene or prefab in Creator.")?
+            .to_owned();
+        self.remote_dirty = doc["dirty"] == true;
+        if self.open_path.as_ref() != Some(&path) {
+            self.form = None;
+            self.modified = stamp(&self.root, &path);
+        }
+        self.open_path = Some(path.clone());
+        self.connected = true;
+        Ok(path)
+    }
+    fn accept(&mut self, reply: Reply) -> Result<Option<String>, String> {
+        match reply {
+            Reply::Document {
+                doc,
+                notice,
+                refresh,
+                applied,
+            } => {
+                let path = self.set_document(&doc)?;
+                let inspected = applied.as_ref().unwrap_or(&doc);
+                if inspected.get("node").is_some() {
+                    self.form = Some(Form::from_inspection(inspected)?);
+                    self.editing = true;
+                } else if !refresh {
+                    self.form = None;
+                }
+                if let Some(error) = doc["saveError"].as_str() {
+                    return Err(format!("Applied but not saved. {error}"));
+                }
+                self.message(false, notice);
+                if refresh {
+                    return Ok(Some(path));
+                }
+            }
+            Reply::Sync(document) => {
+                let path = self.set_document(&document)?;
+                if self.remote_dirty {
+                    return Err("Save in Creator before syncing the file.".into());
+                }
+                self.form = None;
+                self.message(false, "Syncing from Creator…");
+                return Ok(Some(path));
+            }
+            Reply::Player => self.message(false, "Game opened in Edge · close its window to stop"),
+            Reply::Script => self.message(false, "Script opened via Creator"),
+        }
+        Ok(None)
+    }
+}
+
+impl State {
+    pub(crate) fn enable_creator_link(
+        &mut self,
+        root: PathBuf,
+        engine: PathBuf,
+        entry: String,
+    ) -> Result<(), String> {
+        let root = root.canonicalize().map_err(|e| e.to_string())?;
+        let engine = engine.canonicalize().map_err(|e| e.to_string())?;
+        if !root.join("extensions/mengine-link/main.js").is_file() {
+            return Err(
+                "The MEngine Link project extension is missing. Use start-creator.bat.".into(),
+            );
+        }
+        let scene = root
+            .join(&entry)
+            .canonicalize()
+            .map_err(|e| format!("{entry}: {e}"))?;
+        if !scene.starts_with(root.join("assets")) || !scene.is_file() {
+            return Err("Invalid Creator start scene.".into());
+        }
+        self.link = Some(Link {
+            root,
+            engine,
+            entry,
+            status: "Indexing project…".into(),
+            error: false,
+            connected: false,
+            editing: false,
+            remote_dirty: false,
+            form: None,
+            caret: Caret::default(),
+            job: None,
+            start: true,
+            open_path: None,
+            modified: None,
+            reload: None,
+        });
+        Ok(())
+    }
+
+    pub(super) fn check_link_root(&mut self) {
+        if let Some(link) = &self.link
+            && self
+                .session()
+                .and_then(|s| s.root.canonicalize().ok())
+                .as_ref()
+                != Some(&link.root)
+        {
+            self.link = None;
+        }
+    }
+
+    pub(super) fn link_busy(&self) -> bool {
+        self.link.as_ref().is_some_and(|l| l.job.is_some())
+    }
+    pub(super) fn editing_link(&self) -> bool {
+        self.link.as_ref().is_some_and(|l| l.editing) && !self.references
+    }
+    pub(crate) fn block_link_exit(&mut self) -> bool {
+        let Some(link) = self.link.as_mut() else {
+            return false;
+        };
+        if link.job.as_ref().is_some_and(|job| job.changes_document) {
+            link.message(true, "Wait for Creator to finish the edit.");
+            return true;
+        }
+        if !link.dirty() {
+            return false;
+        }
+        link.editing = true;
+        link.message(true, "Save, Apply or Revert your changes first.");
+        self.references = false;
+        self.content = Content::Details;
+        true
+    }
+
+    pub(super) fn link_navigation_blocked(&mut self, name: &str) -> bool {
+        if self.link.is_none() {
+            return false;
+        }
+        let leave = matches!(
+            name,
+            super::OPEN_EXTERNAL
+                | super::OPEN_NATIVE
+                | "ExternalClosePreview"
+                | "ExternalDisableConfirm"
+        );
+        if leave {
+            return self.block_link_exit();
+        }
+        let navigation = matches!(name, "ExternalRefresh" | "ExternalRetry" | "ExternalLocate")
+            || [
+                "ExternalNode_",
+                "ExternalComponent_",
+                "ExternalScene_",
+                "ExternalAsset_",
+                "ExternalSource_",
+                "ExternalTarget_",
+            ]
+            .iter()
+            .any(|p| name.starts_with(p));
+        navigation && (self.block_link_exit() || self.link_busy() || self.registry.busy())
+    }
+
+    pub(super) fn link_scene_changed(&mut self) {
+        if self.link.is_none() {
+            return;
+        }
+        let Some(path) = self.scene().map(|scene| scene.path.clone()) else {
+            return;
+        };
+        let Some(link) = &mut self.link else { return };
+        if link.reload.is_some() || link.dirty() {
+            return;
+        }
+        link.form = None;
+        link.editing = false;
+        if link.connected && link.open_path.as_ref() != Some(&path) {
+            link.start(path, Action::Select { locator: None });
+        }
+    }
+
+    fn reload_linked_document(&mut self, path: String) {
+        if let Some(link) = &mut self.link {
+            link.reload = Some(path.clone());
+        }
+        if self.registry.start_linked_reload(&path).is_err() {
+            self.registry.start_refresh(Some(path));
+        }
+    }
+
+    pub(super) fn finish_link_refresh(&mut self) {
+        let Some(path) = self.link.as_mut().and_then(|link| link.reload.take()) else {
+            return;
+        };
+        let Some(id) = self
+            .session()
+            .and_then(|s| s.data.scenes.iter().find(|a| a.path == path))
+            .map(|s| s.id.clone())
+        else {
+            if let Some(l) = &mut self.link {
+                l.message(true, "Document no longer indexed. Use Refresh.");
+            }
+            return;
+        };
+        if self.selected_scene.as_ref() != Some(&id) {
+            self.open_scene(id);
+        }
+        if let Some(link) = &mut self.link {
+            link.modified = stamp(&link.root, &path);
+            link.message(false, "Saved file in sync");
+        }
+    }
+    pub(super) fn reject_link_refresh(&mut self) {
+        if let Some(link) = &mut self.link
+            && link.reload.take().is_some()
+        {
+            link.message(true, "Snapshot out of date. Refresh the project.");
+        }
+    }
+    pub(crate) fn check_creator_changes(&mut self) {
+        if self.registry.busy() || self.link_busy() || self.dialog.is_some() {
+            return;
+        }
+        let Some(link) = &self.link else { return };
+        let Some(path) = &link.open_path else { return };
+        if self.scene().is_none_or(|s| s.path != *path)
+            || link.dirty()
+            || link.modified == stamp(&link.root, path)
+        {
+            return;
+        }
+        self.link_command("LinkSync");
+    }
+    pub(super) fn poll_link(&mut self) {
+        let Some(link) = &self.link else { return };
+        if link.start && self.active() && !self.registry.busy() {
+            self.link_command("LinkConnect");
+            return;
+        }
+        let Some(job) = link.job.as_ref() else { return };
+        let result = match job.receiver.try_recv() {
+            Err(TryRecvError::Empty) => return,
+            Err(TryRecvError::Disconnected) => Err("Creator Link worker stopped.".into()),
+            Ok(reply) => reply,
+        };
+        let link = self.link.as_mut().unwrap();
+        link.job = None;
+        match result.and_then(|reply| link.accept(reply)) {
+            Ok(Some(path)) => self.reload_linked_document(path),
+            Ok(None) => {}
+            Err(message) => {
+                if message.contains("offline") || message.contains("expired") {
+                    link.connected = false;
+                }
+                link.message(true, message);
+            }
+        }
+    }
+
+    fn link_locator(&self) -> Option<Value> {
+        let scene = self.scene()?;
+        let mut node = match &self.selected {
+            Some(Selection::Node(id)) => scene.nodes.iter().find(|n| n.id == *id)?,
+            Some(Selection::Component(id)) => {
+                scene.node(scene.components.iter().find(|c| c.id == *id)?.node_index)?
+            }
+            _ => scene.node(scene.root)?,
+        };
+        let name = node.name.clone();
+        let mut indices = Vec::new();
+        while node.object_index != scene.root {
+            let parent = scene.node(node.parent?)?;
+            indices.push(
+                parent
+                    .children
+                    .iter()
+                    .position(|i| *i == node.object_index)?,
+            );
+            if indices.len() > 512 {
+                return None;
+            }
+            node = parent;
+        }
+        indices.reverse();
+        Some(json!({"indices":indices,"name":name}))
+    }
+
+    pub(super) fn link_script(&self) -> Option<&str> {
+        let path = match self.selected.as_ref()? {
+            Selection::Asset(id) => self
+                .session()?
+                .data
+                .assets
+                .entries()
+                .iter()
+                .find(|a| a.id == *id)?
+                .path
+                .as_str(),
+            Selection::Component(id) => self
+                .scene()?
+                .components
+                .iter()
+                .find(|c| c.id == *id)?
+                .script_path
+                .as_deref()?,
+            Selection::Node(id) => {
+                let scene = self.scene()?;
+                let mut scripts = scene
+                    .components
+                    .iter()
+                    .filter(|c| c.node_id == *id)
+                    .filter_map(|c| c.script_path.as_deref());
+                let script = scripts.next()?;
+                if scripts.next().is_some() {
+                    return None;
+                }
+                script
+            }
+        };
+        (path.ends_with(".js") || path.ends_with(".ts")).then_some(path)
+    }
+    pub(super) fn link_command(&mut self, name: &str) {
+        let name = if name == "LinkSaveForm" {
+            "LinkSave"
+        } else {
+            name
+        };
+        if self.link.is_none() || self.dialog.is_some() {
+            return;
+        }
+        if name == "LinkCancel" {
+            if let Some(link) = &mut self.link
+                && link.job.as_ref().is_some_and(|job| !job.changes_document)
+            {
+                link.job = None;
+                link.message(false, "Stopped waiting. Creator remains open.");
+            }
+            return;
+        }
+        if self.link_busy() || self.registry.busy() {
+            return;
+        }
+        if name.starts_with("LinkField_") {
+            self.select_link_field(name);
+            return;
+        }
+        if !matches!(
+            name,
+            "LinkApply" | "LinkSave" | "LinkRevert" | "LinkEditTab"
+        ) && self.block_link_exit()
+        {
+            return;
+        }
+        let mut path = self.scene().map(|s| s.path.clone()).unwrap_or_default();
+        let locator = matches!(name, "LinkInspect" | "LinkEditTab")
+            .then(|| self.link_locator())
+            .flatten();
+        let script = (name == "LinkScript")
+            .then(|| self.link_script().map(str::to_owned))
+            .flatten();
+        let link = self.link.as_mut().unwrap();
+        let action = match name {
+            "LinkConnect" => {
+                link.start = false;
+                if path.is_empty() {
+                    path.clone_from(&link.entry);
+                }
+                Action::Connect {
+                    engine: link.engine.clone(),
+                }
+            }
+            "LinkOpen" | "LinkInspect" | "LinkEditTab" => {
+                self.references = false;
+                self.pages.details = 0;
+                if name != "LinkOpen" {
+                    self.content = Content::Details;
+                    link.editing = true;
+                    if name == "LinkEditTab" && link.form.is_some() {
+                        return;
+                    }
+                    if locator.is_none() {
+                        link.message(true, "Select a node in the hierarchy.");
+                        return;
+                    }
+                }
+                link.form = None;
+                if path.is_empty() {
+                    link.message(true, "Open a scene or prefab first.");
+                    return;
+                }
+                Action::Select { locator }
+            }
+            "LinkPlay" => {
+                path.clone_from(&link.entry);
+                Action::Play
+            }
+            "LinkScript" => {
+                let Some(script) = script else {
+                    link.message(true, "Select a script or script component first.");
+                    return;
+                };
+                path = script;
+                Action::Script
+            }
+            "LinkSync" => Action::Sync,
+            "LinkRevert" => {
+                if let Some(form) = &mut link.form {
+                    form.revert();
+                }
+                link.message(false, "Draft reverted");
+                return;
+            }
+            "LinkUndo" | "LinkRedo" => {
+                let uuid = link
+                    .form
+                    .as_ref()
+                    .filter(|f| f.path == path)
+                    .map(|f| f.uuid.clone());
+                Action::History {
+                    method: if name == "LinkUndo" { "undo" } else { "redo" },
+                    uuid,
+                }
+            }
+            "LinkApply" | "LinkSave" => {
+                let changes = if let Some(form) = link.form.as_ref().filter(|f| f.dirty()) {
+                    if form.path != path {
+                        link.message(true, "The active document has changed.");
+                        return;
+                    }
+                    let edits = match form.patch() {
+                        Ok(v) => v,
+                        Err(e) => {
+                            link.message(true, e);
+                            return;
+                        }
+                    };
+                    Some(
+                        json!({"path":form.path,"node":{"uuid":form.uuid},"precondition":form.precondition,"edits":edits}),
+                    )
+                } else {
+                    None
+                };
+                if changes.is_none() && name == "LinkApply" {
+                    link.message(false, "No pending changes");
+                    return;
+                }
+                Action::Write {
+                    changes,
+                    save: name == "LinkSave",
+                }
+            }
+            _ => return,
+        };
+        link.start(path, action);
+    }
+}

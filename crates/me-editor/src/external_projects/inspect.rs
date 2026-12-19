@@ -21,6 +21,8 @@ pub(crate) struct Options {
     pub root: PathBuf,
     pub scenes: Vec<String>,
     pub engine: Option<PathBuf>,
+    pub creator_link: bool,
+    pub creator_start_scene: Option<String>,
     pub out: Option<PathBuf>,
     pub audit_prefabs: bool,
 }
@@ -40,6 +42,12 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Options> {
     let mut opts = Options::default();
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
+        if arg == "--creator-link" {
+            if std::mem::replace(&mut opts.creator_link, true) {
+                return Err("Duplicate --creator-link".into());
+            }
+            continue;
+        }
         if arg == "--external-audit-prefabs" {
             if std::mem::replace(&mut opts.audit_prefabs, true) {
                 return Err("Duplicate --external-audit-prefabs".into());
@@ -48,7 +56,7 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Options> {
         }
         let Some(
             flag @ ("--external-project" | "--external-out" | "--external-scene"
-            | "--creator-engine"),
+            | "--creator-engine" | "--creator-start-scene"),
         ) = arg.to_str()
         else {
             continue;
@@ -67,7 +75,7 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Options> {
             }
             "--external-out" if opts.out.is_none() => opts.out = Some(PathBuf::from(value)),
             "--creator-engine" if opts.engine.is_none() => opts.engine = Some(PathBuf::from(value)),
-            "--external-scene" => {
+            "--external-scene" | "--creator-start-scene" => {
                 let path = value
                     .to_str()
                     .ok_or("Document path must be UTF-8")?
@@ -82,13 +90,30 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Options> {
                         "Expected a project-relative .scene or .prefab under assets/: {path}"
                     ));
                 }
-                opts.scenes.push(path);
+                if flag == "--creator-start-scene" {
+                    if !path.ends_with(".scene") || opts.creator_start_scene.replace(path).is_some() {
+                        return Err("Specify one .scene for --creator-start-scene".into());
+                    }
+                } else {
+                    opts.scenes.push(path);
+                }
             }
             _ => return Err(format!("Duplicate {flag}")),
         }
     }
     if opts.root.as_os_str().is_empty() {
         return Err("Missing --external-project".into());
+    }
+    if opts.creator_start_scene.is_some() != opts.creator_link {
+        return Err("Use --creator-link and --creator-start-scene together.".into());
+    }
+    if opts.creator_link {
+        if opts.engine.is_none() || args.iter().any(|arg| arg == "--nographics" || arg == "-nographics") {
+            return Err("Creator Link requires the graphical editor and --creator-engine.".into());
+        }
+        if opts.scenes.is_empty() {
+            opts.scenes.extend(opts.creator_start_scene.iter().cloned());
+        }
     }
     Ok(opts)
 }
@@ -444,6 +469,24 @@ mod tests {
         .unwrap()
         .unwrap();
         assert_eq!(opts.engine.as_deref(), Some(Path::new("creator")));
+    }
+
+    #[test]
+    fn creator_link_needs_explicit_graphical_project_engine_and_entry() {
+        let mut args: Vec<OsString> = ["--creator-link","--creator-engine","engine","--external-project","project",
+            "--creator-start-scene","assets/Start.scene"].iter().map(OsString::from).collect();
+        let opts = super::parse(&args).unwrap();
+        assert!(opts.creator_link);
+        assert_eq!(opts.scenes, ["assets/Start.scene"]);
+        assert!(super::parse(&args[1..]).is_err());
+        assert!(super::parse(&args[..5]).is_err());
+        args.push("--nographics".into());
+        assert!(super::parse(&args).is_err());
+        args.pop();
+        args[6] = "assets/Scene.prefab".into();
+        assert!(super::parse(&args).is_err());
+        args[6] = "assets/../wrong.scene".into();
+        assert!(super::parse(&args).is_err());
     }
 
     #[test]
