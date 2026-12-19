@@ -13,7 +13,7 @@ pub(crate) use preview::Preview;
 pub(crate) use references::Reference;
 pub(crate) use scene::{Node, Scene};
 
-const VERSION: &str = "3.8.5";
+pub(super) const VERSION: &str = "3.8.5";
 const MANIFEST: &str = "package.json";
 const PROJECT_SETTINGS: &str = "settings/v2/packages/project.json";
 
@@ -24,13 +24,13 @@ impl Adapter for Cocos {
     fn declaration(&self) -> Declaration {
         Declaration {
             id: "cocos.creator", api_major: 1, name: "Cocos Creator", versions: &[VERSION],
-            markers: &["package.json:creator", "assets/"], capabilities: &["tree", "references", "hierarchy", "preview", "compatibilityReport"],
+            markers: &["package.json:creator", "assets/"], capabilities: &["tree", "references", "hierarchy", "preview", "compatibilityReport", "prefab"],
         }
     }
 
     fn retain_file(&self, path: &str) -> bool {
         path == PROJECT_SETTINGS || path.starts_with("assets/") && path.rsplit_once('.').is_some_and(|(_, extension)| {
-            matches!(extension.to_ascii_lowercase().as_str(), "meta" | "scene" | "png")
+            matches!(extension.to_ascii_lowercase().as_str(), "meta" | "scene")
         })
     }
 
@@ -96,8 +96,21 @@ impl Adapter for Cocos {
             }
         }
         source.check_cancelled().map_err(|error| error.issue(""))?;
-        Ok(Dataset { assets, scenes, issues })
+        Ok(Dataset { assets: std::sync::Arc::new(assets), scenes, issues })
     }
+}
+
+pub(super) fn read_prefab(source: &Source, assets: &AssetIndex, path: &str) -> Result<Scene, Issue> {
+    let asset = assets.entries().iter().find(|entry| entry.kind == "prefab" && entry.path == path)
+        .ok_or_else(|| Issue::new("error", "MISSING_ASSET", path))?;
+    source.ensure_current().map_err(|error| error.issue(path))?;
+    let design = design_resolution(source, &mut Vec::new());
+    let mut scene = Scene::read(source, assets, asset, design)?;
+    let prepared = preview::prepare(&scene, assets, source, &mut preview::TextureCache::default());
+    source.ensure_current().map_err(|error| error.issue(path))?;
+    scene.issues.extend(prepared.issues.iter().cloned());
+    scene.preview = Some(prepared);
+    Ok(scene)
 }
 
 fn rejected(status: &'static str, issue: Issue) -> Probe {

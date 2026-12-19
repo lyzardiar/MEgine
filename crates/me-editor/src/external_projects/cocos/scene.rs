@@ -7,8 +7,11 @@ use serde_json::{Value, json};
 
 use super::assets::is_script_importer;
 use super::preview::Prepared;
-use super::references::{ReferenceScanner, local_index};
+use super::references::{ReferenceScanner, ResolvedAsset, local_index};
 use super::{Asset, AssetIndex, Issue, Reference, Source};
+
+#[cfg(test)]
+mod tests;
 
 const MAX_OBJECTS: usize = 100_000;
 const MAX_DEPTH: usize = 256;
@@ -32,6 +35,10 @@ pub(crate) struct Node {
     pub active_in_hierarchy: bool,
     pub serialized_id: Option<String>,
     pub stable_id: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prefab_asset_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prefab_asset_path: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -87,9 +94,10 @@ impl Scene {
     pub(super) fn read(source: &Source, assets: &AssetIndex, asset: &Asset, design_resolution: Option<[f32; 2]>) -> Result<Self, Issue> {
         let bytes = source.file(&asset.path).map_err(|error| error.issue(&asset.path))?.ok_or_else(|| Issue::new("warning", "SCENE_MISSING", &asset.path))?;
         let objects = read_objects(&bytes, &asset.path)?;
-        let root = scene_root(&objects).ok_or_else(|| {
-            let mut issue = Issue::new("warning", "INVALID_SCENE_ROOT", &asset.path);
-            issue.property_path = Some("scene".into());
+        let prefab = asset.path.rsplit_once('.').is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("prefab"));
+        let root = serialized_root(&objects, prefab).ok_or_else(|| {
+            let mut issue = Issue::new("warning", if prefab { "INVALID_PREFAB_ROOT" } else { "INVALID_SCENE_ROOT" }, &asset.path);
+            issue.property_path = Some(if prefab { "data" } else { "scene" }.into());
             issue
         })?;
         let name = nonempty_str(&objects[root]["_name"]).unwrap_or_else(|| asset.path.rsplit('/').next().unwrap_or(&asset.path)).to_owned();
@@ -128,25 +136,38 @@ struct Hierarchy<'a> {
 impl Hierarchy<'_> {
     fn node(&mut self, index: usize, parent: Option<usize>, depth: usize, parent_world: Mat4, parent_active: bool) {
         let value = &self.scene.objects[index];
-        let position = axes(&value["_lpos"], [0.0; 3]);
-        let rotation = axes(&value["_lrot"], [0.0, 0.0, 0.0, 1.0]);
-        let scale = axes(&value["_lscale"], [1.0; 3]);
+        let instance = prefab_instance_root(&self.scene.objects, index);
+        let overrides = instance.map(|(info, instance)| root_overrides(&self.scene.objects, info, instance)).unwrap_or_default();
+        let field = |key: &str| overrides.get(key).copied().unwrap_or(&value[key]);
+        let position = axes(field("_lpos"), [0.0; 3]);
+        let rotation = axes(field("_lrot"), [0.0, 0.0, 0.0, 1.0]);
+        let scale = axes(field("_lscale"), [1.0; 3]);
         let orientation = Quat::from_array(rotation);
         let length_squared = orientation.length_squared();
         let orientation = if length_squared.is_finite() && length_squared > 0.0 { orientation.normalize() } else { Quat::IDENTITY };
         let world = parent_world * Mat4::from_scale_rotation_translation(Vec3::from_array(scale), orientation, Vec3::from_array(position));
-        let active = value["_active"].as_bool().unwrap_or(true);
+        let active = field("_active").as_bool().unwrap_or(true);
         let active_in_hierarchy = parent_active && active;
         let children = edge_targets(value, "_children");
         let components = edge_targets(value, "_components");
-        let name = nonempty_str(&value["_name"]).unwrap_or(if parent.is_none() { &self.scene.name } else { "Node" }).to_owned();
-        let layer = value["_layer"].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or_default();
+        let prefab_asset = instance.and_then(|(info, _)| {
+            let token = &info["asset"];
+            if token.get("__id__").is_some() || token.get("__expectedType__").is_some_and(|ty| ty != "cc.Prefab") { return None; }
+            match self.assets.resolve_typed(token["__uuid__"].as_str()?, Some("cc.Prefab")) {
+                ResolvedAsset::Found(candidate) => Some(candidate),
+                _ => None,
+            }
+        });
+        let prefab_name = prefab_asset.and_then(|candidate| std::path::Path::new(&candidate.path).file_stem()?.to_str());
+        let name = nonempty_str(field("_name")).or(prefab_name).unwrap_or(if parent.is_none() { &self.scene.name } else { "Node" }).to_owned();
+        let layer = field("_layer").as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or_default();
         let serialized_id = nonempty_str(&value["_id"]).map(str::to_owned);
         let slot = self.scene.nodes.len();
         self.scene.node_slots[index] = Some(slot);
         self.scene.nodes.push(Node {
             id: self.ids[index].clone(), name, object_index: index, parent, parent_id: parent.map(|index| self.ids[index].clone()), children: Vec::new(), components: Vec::new(), position, rotation, scale, world,
             layer, active, active_in_hierarchy, serialized_id, stable_id: self.stable[index],
+            prefab_asset_id: prefab_asset.map(|asset| asset.id.clone()), prefab_asset_path: prefab_asset.map(|asset| asset.path.clone()),
         });
         if !world.is_finite() { self.issue(index, "INVALID_TRANSFORM", "_lpos".into(), None); }
         if self.scene.objects[index].get("_children").is_some_and(|v| !v.is_array()) { self.issue(index, "INVALID_HIERARCHY_EDGE", "_children".into(), None); }
@@ -271,10 +292,39 @@ fn read_objects(bytes: &[u8], path: &str) -> Result<Vec<Value>, Issue> {
     })
 }
 
-fn scene_root(objects: &[Value]) -> Option<usize> {
+fn serialized_root(objects: &[Value], prefab: bool) -> Option<usize> {
+    if prefab {
+        let asset = objects.first().filter(|value| object_type(value) == Some("cc.Prefab"))?;
+        let root = local_index(asset.get("data")?)?;
+        return objects.get(root).filter(|object| object_type(object) == Some("cc.Node") && object["_parent"].is_null()).map(|_| root);
+    }
     let asset = objects.iter().find(|object| object_type(object) == Some("cc.SceneAsset"))?;
     let root = local_index(asset.get("scene")?)?;
     objects.get(root).filter(|object| object_type(object) == Some("cc.Scene")).map(|_| root)
+}
+
+fn prefab_instance_root(objects: &[Value], index: usize) -> Option<(&Value, &Value)> {
+    let info = objects.get(local_index(&objects[index]["_prefab"])?)?;
+    if object_type(info) != Some("cc.PrefabInfo") || local_index(&info["root"]) != Some(index) { return None; }
+    let instance = objects.get(local_index(&info["instance"])?)?;
+    (object_type(instance) == Some("cc.PrefabInstance")).then_some((info, instance))
+}
+
+fn root_overrides<'a>(objects: &'a [Value], info: &Value, instance: &Value) -> BTreeMap<&'a str, &'a Value> {
+    let mut overrides = BTreeMap::new();
+    let Some(file_id) = nonempty_str(&info["fileId"]) else { return overrides; };
+    for edge in instance["propertyOverrides"].as_array().into_iter().flatten() {
+        let Some(entry) = local_index(edge).and_then(|i| objects.get(i)) else { continue; };
+        if object_type(entry) != Some("CCPropertyOverrideInfo") { continue; }
+        let Some(target) = local_index(&entry["targetInfo"]).and_then(|i| objects.get(i)) else { continue; };
+        if object_type(target) != Some("cc.TargetInfo") { continue; }
+        let Some([id]) = target["localID"].as_array().map(Vec::as_slice) else { continue; };
+        let Some([key]) = entry["propertyPath"].as_array().map(Vec::as_slice) else { continue; };
+        if id == file_id {
+            if let (Some(key), Some(value)) = (key.as_str(), entry.get("value")) { overrides.insert(key, value); }
+        }
+    }
+    overrides
 }
 
 fn edge_targets(object: &Value, property: &str) -> Vec<Option<usize>> {

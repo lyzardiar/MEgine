@@ -54,12 +54,48 @@ struct Captured {
     fingerprint: String,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Scope {
+    General,
+    Creator,
+    Builtins,
+}
+
+impl Scope {
+    // A Creator checkout can share its root with unrelated servers, build outputs
+    // and signing material. Never descend into those directories for a fingerprint.
+    fn includes(self, dir: &str, name: &str) -> bool {
+        match self {
+            Self::General => true,
+            Self::Builtins => !dir.is_empty() || name == "assets",
+            Self::Creator => match dir {
+                "" => matches!(name, "package.json" | "assets" | "settings" | ".creator" | ".gitignore" | "tsconfig.json"),
+                ".creator" => name == "default-meta.json",
+                "settings" => name == "v2",
+                "settings/v2" => name == "packages",
+                "settings/v2/packages" => matches!(name, "engine.json" | "project.json"),
+                _ => dir == "assets" || dir.starts_with("assets/"),
+            },
+        }
+    }
+
+    fn deferred(self, path: &str) -> bool {
+        self != Self::General && path.starts_with("assets/") &&
+            path.rsplit_once('.').is_some_and(|(_, ext)| {
+                ["png", "jpg", "jpeg", "webp", "prefab"].iter().any(|format| ext.eq_ignore_ascii_case(format))
+            })
+    }
+}
+
 pub(super) struct Source {
     root: PathBuf,
     cancelled: Arc<AtomicBool>,
     reads: Cell<u64>,
     markers: &'static [&'static str],
-    captured: Option<Captured>,
+    captured: Option<Arc<Captured>>,
+    scope: Scope,
+    changed: Cell<bool>,
+    builtins: Option<Box<Source>>,
 }
 
 impl Source {
@@ -68,11 +104,56 @@ impl Source {
         check_chain(&root)?;
         let root = fs::canonicalize(root)?;
         if !fs::metadata(&root)?.is_dir() { return Err(ReadError::Io(io::ErrorKind::NotADirectory)); }
-        Ok(Self { root, cancelled, reads: Cell::new(0), markers: &[], captured: None })
+        Ok(Self { root, cancelled, reads: Cell::new(0), markers: &[], captured: None, scope: Scope::General, changed: Cell::new(false), builtins: None })
     }
 
     pub fn root(&self) -> &Path { &self.root }
-    pub fn reads(&self) -> u64 { self.reads.get() }
+    pub fn reads(&self) -> u64 { self.reads.get() + self.builtins.as_ref().map_or(0, |source| source.reads()) }
+
+    pub fn configure_creator(&mut self, installation: Option<&Path>) -> Result<(), ReadError> {
+        self.scope = Scope::Creator;
+        if let Some(installation) = installation {
+            let mut engine = Self::new(&installation.join("resources/resources/3d/engine"), Arc::clone(&self.cancelled))?;
+            engine.set_markers(&["package.json", "editor/assets/"]);
+            let manifest = engine.file("package.json")?.ok_or(ReadError::Io(io::ErrorKind::NotFound))?;
+            let manifest = serde_json::from_slice::<serde_json::Value>(&manifest).map_err(|_| ReadError::Io(io::ErrorKind::InvalidData))?;
+            if manifest["name"] != "cocos-creator" || manifest["version"] != super::cocos::VERSION || !engine.exists("editor/assets")? {
+                return Err(ReadError::Io(io::ErrorKind::InvalidData));
+            }
+            let mut builtin = Self::new(&engine.root.join("editor"), Arc::clone(&self.cancelled))?;
+            builtin.scope = Scope::Builtins;
+            self.reads.set(self.reads.get() + engine.reads());
+            self.builtins = Some(Box::new(builtin));
+        }
+        Ok(())
+    }
+
+    pub fn builtin_entries(&self) -> &[Entry] { self.builtins.as_ref().map_or(&[], |source| source.entries()) }
+
+    // A selected prefab shares the immutable index, but owns its own cancellation and I/O state.
+    pub fn fork(&self, cancelled: Arc<AtomicBool>) -> Self {
+        Self {
+            root: self.root.clone(), reads: Cell::new(0), changed: Cell::new(false),
+            markers: self.markers, captured: self.captured.clone(), scope: self.scope,
+            builtins: self.builtins.as_ref().map(|source| Box::new(source.fork(Arc::clone(&cancelled)))),
+            cancelled,
+        }
+    }
+
+    pub fn ensure_current(&self) -> Result<(), ReadError> {
+        self.check_cancelled()?;
+        if self.changed.get() { return Err(ReadError::Changed); }
+        if let Some(source) = &self.builtins { source.ensure_current()?; }
+        Ok(())
+    }
+
+    pub fn compact(&mut self) {
+        // Only settings are needed after indexing. Textures and prefabs always use the frozen digest.
+        if self.scope != Scope::General && let Some(snapshot) = self.captured.as_mut().and_then(Arc::get_mut) {
+            snapshot.files.retain(|path, value| value.is_err() || !path.starts_with("assets/"));
+        }
+        if let Some(source) = &mut self.builtins { source.compact(); }
+    }
     pub fn check_cancelled(&self) -> Result<(), ReadError> {
         if self.cancelled.load(Ordering::Relaxed) { Err(ReadError::Cancelled) } else { Ok(()) }
     }
@@ -108,8 +189,24 @@ impl Source {
     pub fn file(&self, path: &str) -> Result<Option<Vec<u8>>, ReadError> {
         self.check_cancelled()?;
         self.relative(path)?;
+        if let Some(builtin) = &self.builtins && let Some(relative) = path.strip_prefix("builtin/") {
+            return builtin.file(relative);
+        }
         if let Some(capture) = &self.captured {
-            return capture.files.get(path).cloned().unwrap_or(Ok(None));
+            if let Some(value) = capture.files.get(path) { return value.clone(); }
+            if !self.scope.deferred(path) { return Ok(None); }
+            let Ok(index) = capture.signature.binary_search_by(|(entry, _)| entry.path.as_str().cmp(path)) else { return Ok(None); };
+            let Some(expected) = &capture.signature[index].1 else { return Ok(None); };
+            // No unchecked live read. Even if a preview converts a read failure into
+            // a diagnostic, never publish a frame assembled from two generations.
+            return match self.read(path, true) {
+                Ok((digest, bytes)) if &digest == expected => Ok(bytes),
+                Err(ReadError::Cancelled) => Err(ReadError::Cancelled),
+                _ => {
+                    self.changed.set(true);
+                    Err(ReadError::Changed)
+                }
+            };
         }
         if !self.marker_files().any(|marker| marker == path) { return Err(ReadError::Boundary); }
         match self.read(path, true) {
@@ -120,14 +217,33 @@ impl Source {
     }
 
     pub fn capture(&mut self, retain: impl Fn(&str) -> bool) -> Result<(), ReadError> {
-        self.captured = Some(self.scan(Some(&retain))?);
+        self.capture_snapshot(&retain)
+    }
+
+    fn capture_snapshot(&mut self, retain: &dyn Fn(&str) -> bool) -> Result<(), ReadError> {
+        let mut capture = self.scan(Some(retain))?;
+        if self.scope == Scope::Builtins {
+            for entry in &mut capture.entries { entry.path.insert_str(0, "builtin/"); }
+        }
+        if let Some(builtin) = &mut self.builtins {
+            builtin.capture_snapshot(&|path| path.ends_with(".meta"))?;
+            let engine_digest = builtin.fingerprint().ok_or(ReadError::Changed)?;
+            capture.fingerprint = format!("{:x}", Sha256::digest(format!("project\n{}\nbuiltin\n{engine_digest}", capture.fingerprint)));
+            capture.issues.extend(builtin.issues().iter().cloned().map(|mut issue| {
+                issue.path.insert_str(0, "builtin/");
+                issue
+            }));
+        }
+        self.captured = Some(Arc::new(capture));
         Ok(())
     }
 
     pub fn validate(&self) -> Result<(), ReadError> {
+        self.ensure_current()?;
         let original = self.captured.as_ref().ok_or(ReadError::Changed)?;
         let current = self.scan(None)?;
         if current.signature != original.signature { return Err(ReadError::Changed); }
+        if let Some(builtin) = &self.builtins { builtin.validate()?; }
         Ok(())
     }
 
@@ -142,11 +258,16 @@ impl Source {
         self.check_cancelled()?;
         let full = self.relative(path)?;
         check_chain(&full)?;
-        let mut file = open_read(&full)?;
+        self.read_file(&full, retain)
+    }
+
+    fn read_file(&self, full: &Path, retain: bool) -> Result<(String, Option<Vec<u8>>), ReadError> {
+        self.check_cancelled()?;
+        let mut file = open_read(full)?;
         let before = file.metadata()?;
-        if !before.is_file() || is_link(&before) || !opened_at(&file, &full)? { return Err(ReadError::Boundary); }
+        if !before.is_file() || is_link(&before) || !opened_at(&file, full)? { return Err(ReadError::Boundary); }
         if before.len() > FILE_LIMIT { return Err(ReadError::Limit(FILE_LIMIT)); }
-        let mut bytes = retain.then(Vec::new);
+        let mut bytes = retain.then(|| Vec::with_capacity(before.len() as usize));
         let mut digest = Sha256::new();
         self.reads.set(self.reads.get() + 1);
         let mut total = 0;
@@ -161,7 +282,7 @@ impl Source {
             if let Some(bytes) = &mut bytes { bytes.extend_from_slice(&buffer[..count]); }
         }
         let after = file.metadata()?;
-        if total != before.len() || stamp(&before) != stamp(&after) || !opened_at(&file, &full)? { return Err(ReadError::Changed); }
+        if total != before.len() || stamp(&before) != stamp(&after) || !opened_at(&file, full)? { return Err(ReadError::Changed); }
         Ok((format!("{:x}", digest.finalize()), bytes))
     }
 
@@ -175,6 +296,15 @@ impl Source {
             self.check_cancelled()?;
             let full = if dir.is_empty() { self.root.clone() } else { self.relative(&dir)? };
             check_chain(&full).map_err(|_| ReadError::Changed)?;
+            // Hold all ordinary ancestors while visiting siblings. This keeps the
+            // containment guarantee without restatting every ancestor per asset.
+            #[cfg(windows)]
+            let pins = full.ancestors().collect::<Vec<_>>().into_iter().rev()
+                .map(me_project::pin_plain_directory).collect::<io::Result<Vec<_>>>();
+            #[cfg(windows)]
+            let pinned = pins.is_ok();
+            #[cfg(not(windows))]
+            let pinned = false;
             let mut children = Vec::new();
             for child in fs::read_dir(&full)? {
                 self.check_cancelled()?;
@@ -188,13 +318,13 @@ impl Source {
                     capture.issues.push(ReadError::Boundary.issue(&dir));
                     continue;
                 };
-                if skip(&name) { continue; }
-                children.push((name, child.path()));
+                if skip(&name) || !self.scope.includes(&dir, &name) { continue; }
+                children.push((name, child));
             }
             children.sort_unstable_by(|left, right| left.0.cmp(&right.0));
-            for (name, full_path) in children {
+            for (name, child) in children {
                 let path = if dir.is_empty() { name } else { format!("{dir}/{name}") };
-                let metadata = fs::symlink_metadata(full_path).map_err(|e| if e.kind() == io::ErrorKind::NotFound { ReadError::Changed } else { e.into() })?;
+                let metadata = child.metadata().map_err(|e| if e.kind() == io::ErrorKind::NotFound { ReadError::Changed } else { e.into() })?;
                 let entry = Entry { path: path.clone(), directory: metadata.is_dir() };
                 if is_link(&metadata) {
                     capture.issues.push(ReadError::Boundary.issue(&path));
@@ -224,7 +354,9 @@ impl Source {
                 }
                 let payload = retain.is_some_and(|include| include(&path) || self.marker_files().any(|marker| marker == path));
                 let fits = metadata.len() <= SNAPSHOT_LIMIT.saturating_sub(retained);
-                let hash = match self.read(&path, payload && fits) {
+                let read = if pinned { self.read_file(&self.relative(&path)?, payload && fits) }
+                    else { self.read(&path, payload && fits) };
+                let hash = match read {
                     Ok((digest, bytes)) => {
                         if let Some(bytes) = bytes {
                             retained += bytes.len() as u64;
@@ -310,8 +442,15 @@ fn open_read(path: &Path) -> io::Result<File> { File::open(path) }
 fn opened_at(file: &File, expected: &Path) -> io::Result<bool> {
     use std::os::windows::{ffi::OsStringExt, io::AsRawHandle};
     use windows_sys::Win32::Storage::FileSystem::GetFinalPathNameByHandleW;
-    let mut buffer = vec![0u16; 32_768];
-    let length = unsafe { GetFinalPathNameByHandleW(file.as_raw_handle(), buffer.as_mut_ptr(), buffer.len() as u32, 0) };
+    let mut short = [0u16; 512];
+    let mut long;
+    let mut buffer = &mut short[..];
+    let mut length = unsafe { GetFinalPathNameByHandleW(file.as_raw_handle(), buffer.as_mut_ptr(), buffer.len() as u32, 0) };
+    if length as usize >= buffer.len() && length <= 32_768 {
+        long = vec![0u16; length as usize];
+        buffer = &mut long;
+        length = unsafe { GetFinalPathNameByHandleW(file.as_raw_handle(), buffer.as_mut_ptr(), buffer.len() as u32, 0) };
+    }
     if length == 0 || length as usize >= buffer.len() { return Err(io::Error::last_os_error()); }
     let path = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..length as usize]));
     Ok(path == expected)

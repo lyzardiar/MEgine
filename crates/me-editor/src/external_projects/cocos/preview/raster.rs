@@ -2,11 +2,13 @@ use glam::{DVec2, Mat4, Vec2};
 use image::{Rgba, RgbaImage};
 
 use super::{PreviewCamera, textures::Frame};
+use super::mapping::Mapping;
 
 pub(super) const MAX_SAMPLES: u64 = 64_000_000;
 
 #[derive(Debug)]
 pub(super) struct Sprite {
+    pub(super) mapping: Mapping,
     pub(super) frame: Frame,
     pub(super) world: Mat4,
     pub(super) min: Vec2,
@@ -85,6 +87,7 @@ fn draw(frame: &mut RgbaImage, camera: &PreviewCamera, view: &Screen, sprite: &S
             let v = x_axis.perp_dot(point) / determinant;
             if !(0.0..1.0).contains(&u) || !(0.0..1.0).contains(&v) { continue; }
             if !full_depth && !(camera.near..=camera.far).contains(&(depth + u * depth_x + v * depth_y)) { continue; }
+            let Some((u, v)) = sprite.mapping.uv(u, v) else { continue; };
             blend(frame.get_pixel_mut(column, row), sample(&sprite.frame, u, 1.0 - v, nearest), tint);
         }
     }
@@ -140,7 +143,7 @@ fn external_preview_composites_cropped_sprites_in_scene_order_with_letterboxing(
     };
     let image = RgbaImage::from_fn(3, 1, |column, _| Rgba(if column == 1 { [255; 4] } else { [0; 4] }));
     let texture = Frame { image: Arc::new(image), crop: [1, 0, 1, 1], original_size: Vec2::ONE, offset: Vec2::ZERO, nearest: [false; 2] };
-    let sprite = |x, color| Sprite { frame: texture.clone(), world: Mat4::from_translation(Vec3::new(x, 0.0, 0.0)), min: -Vec2::ONE, max: Vec2::ONE, color };
+    let sprite = |x, color| Sprite { mapping: Mapping::Simple, frame: texture.clone(), world: Mat4::from_translation(Vec3::new(x, 0.0, 0.0)), min: -Vec2::ONE, max: Vec2::ONE, color };
     let (image, incomplete) = render(&camera, &[sprite(0.0, [255, 0, 0, 255]), sprite(1.0, [0, 0, 255, 128])], 4, 4);
     assert!(!incomplete);
     assert_eq!(image.get_pixel(2, 0).0, [0, 0, 0, 255]);

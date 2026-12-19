@@ -85,7 +85,7 @@ impl Report {
     }
 }
 
-pub(super) fn export(report: &Report, root: Option<&Path>, destination: &Path) -> Result<(), String> {
+pub(super) fn export(report: &Report, root: Option<&Path>, creator_engine: Option<&Path>, destination: &Path) -> Result<(), String> {
     let absolute = std::path::absolute(destination).map_err(|error| error.to_string())?;
     let parent = absolute.parent().ok_or("Choose a report file.")?;
     source::check_chain(parent).map_err(|_| "Choose an existing report folder without links.".to_owned())?;
@@ -93,6 +93,10 @@ pub(super) fn export(report: &Report, root: Option<&Path>, destination: &Path) -
     let root = root.and_then(|root| fs::canonicalize(root).ok()).or_else(|| root.map(Path::to_path_buf));
     if root.as_ref().is_some_and(|root| parent.starts_with(root)) {
         return Err("Choose a destination outside the source project.".into());
+    }
+    if let Some(engine) = creator_engine {
+        let engine = fs::canonicalize(engine).map_err(|error| error.to_string())?;
+        if parent.starts_with(&engine) { return Err("Choose a destination outside the Creator installation.".into()); }
     }
     let name = absolute.file_name().ok_or("Choose a report file.")?;
     if name.to_string_lossy().contains(':') { return Err("Choose an ordinary report file.".into()); }

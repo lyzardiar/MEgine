@@ -1,4 +1,4 @@
-use super::{Adapter, Dataset, Declaration, Issue, Probe, ReadError, Session, Source, cocos};
+use super::{Adapter, Dataset, Declaration, Issue, Probe, ReadError, Scene, Session, Source, cocos};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,7 +12,8 @@ pub(crate) enum JobResult {
 }
 
 enum Completion {
-    Ready { probe: Probe, fingerprint: String, data: Dataset, viewport: Option<(String, cocos::Preview)> },
+    Ready { probe: Probe, fingerprint: String, data: Dataset, viewport: Option<(String, cocos::Preview)>, source: Source, base_issues: usize },
+    Prefab { scene: Scene, reads: u64, viewport: Option<(String, cocos::Preview)> },
     Rejected(Probe),
     Choose(Vec<(Declaration, Probe)>),
 }
@@ -40,6 +41,7 @@ pub(crate) struct Registry {
     immediate: Option<JobResult>,
     loading: Option<Probe>,
     session: Option<Session>,
+    creator_engine: Option<PathBuf>,
 }
 
 impl Default for Registry {
@@ -59,7 +61,7 @@ impl Registry {
     pub(crate) fn with_settings(settings: Option<PathBuf>) -> Self {
         let enabled = settings.as_ref().and_then(|path| fs::read_to_string(path).ok())
             .and_then(|text| ron::from_str(&text).ok()).unwrap_or_default();
-        let mut registry = Self { adapters: BTreeMap::new(), settings, enabled, serial: 0, generation: 0, pending: None, immediate: None, loading: None, session: None };
+        let mut registry = Self { adapters: BTreeMap::new(), settings, enabled, serial: 0, generation: 0, pending: None, immediate: None, loading: None, session: None, creator_engine: None };
         registry.register(&cocos::COCOS).expect("valid built-in Cocos Creator adapter");
         registry
     }
@@ -69,6 +71,17 @@ impl Registry {
         if declaration.api_major != 1 { return Err("API_MAJOR_MISMATCH"); }
         if declaration.id.is_empty() || self.adapters.contains_key(declaration.id) { return Err("DUPLICATE_ADAPTER"); }
         self.adapters.insert(declaration.id, adapter);
+        Ok(())
+    }
+
+    pub fn set_creator_engine(&mut self, installation: &Path) -> Result<(), String> {
+        if self.busy() || self.session.is_some() { return Err("Choose the Creator installation before opening a project.".into()); }
+        let mut source = Source::new(installation, Arc::new(AtomicBool::new(false)))
+            .map_err(|_| "Expected an existing Creator installation without filesystem links.".to_owned())?;
+        let installation = source.root().to_owned();
+        source.configure_creator(Some(&installation))
+            .map_err(|_| format!("Expected a Cocos Creator {} installation with editor assets.", cocos::VERSION))?;
+        self.creator_engine = Some(installation);
         Ok(())
     }
 
@@ -117,8 +130,47 @@ impl Registry {
         if let Some(session) = &self.session {
             let root = session.root.clone();
             let id = session.probe.declaration.map(|item| item.id);
-            self.start(root, id, true, viewport_scene);
+            let selected = viewport_scene.map(|id| session.data.scenes.iter()
+                .find(|scene| scene.id == id && scene.path.ends_with(".prefab"))
+                .map_or(id, |scene| scene.path.clone()));
+            self.start(root, id, true, selected);
         }
+    }
+
+    pub fn start_prefab(&mut self, path: &str) -> Result<(), String> {
+        if self.busy() { return Err("An external project job is already running.".into()); }
+        let session = self.session.as_ref().ok_or("Open a Creator project first.")?;
+        if session.stale { return Err("Refresh the changed project before opening a prefab.".into()); }
+        if !path.ends_with(".prefab") || !session.data.assets.entries().iter().any(|asset| asset.kind == "prefab" && asset.path == path) {
+            return Err(format!("Prefab not found in the current index: {path}"));
+        }
+        let root = session.root.clone();
+        let assets = Arc::clone(&session.data.assets);
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let source = session.source.fork(Arc::clone(&cancelled));
+        self.serial += 1;
+        let request = self.serial;
+        let mut probe = session.probe.clone();
+        probe.request_id = request;
+        probe.stage = "Open";
+        let path = path.to_owned();
+        let (tx, rx) = mpsc::channel();
+        std::thread::Builder::new().name("external-prefab".into()).spawn(move || {
+            let _ = tx.send(Event::Progress(probe.clone()));
+            let result = cocos::read_prefab(&source, &assets, &path);
+            probe.source_reads += source.reads();
+            let completed = match source.ensure_current() {
+                Err(error) => reject(probe, error.issue(&path)),
+                Ok(()) => match result {
+                    Ok(scene) => Completion::Prefab { viewport: render_viewport(&scene), scene, reads: source.reads() },
+                    Err(issue) => reject(probe, issue),
+                }
+            };
+            let _ = tx.send(Event::Complete(completed));
+        }).map_err(|error| error.to_string())?;
+        self.immediate = None;
+        self.pending = Some(Pending { root, refresh: false, request, cancelled, rx });
+        Ok(())
     }
 
     pub fn cancel(&mut self) {
@@ -150,9 +202,10 @@ impl Registry {
         let cancelled = Arc::new(AtomicBool::new(false));
         let (tx, rx) = mpsc::channel();
         let worker_root = root.clone();
+        let creator_engine = self.creator_engine.clone();
         let worker_cancelled = Arc::clone(&cancelled);
         let result = std::thread::Builder::new().name("external-project".into()).spawn(move || {
-            let result = open(&worker_root, &adapters, request, worker_cancelled, refresh, viewport_scene.as_deref(), &tx);
+            let result = open(&worker_root, &adapters, request, worker_cancelled, refresh, viewport_scene.as_deref(), creator_engine.as_deref(), &tx);
             let _ = tx.send(Event::Complete(result));
         });
         if let Err(error) = result {
@@ -187,15 +240,30 @@ impl Registry {
         self.loading = None;
         Some(match complete {
             Completion::Rejected(probe) => {
-                if pending.refresh && let Some(session) = &mut self.session { session.stale = true; }
+                if (pending.refresh || (probe.status == "SOURCE_CHANGED" && self.session.as_ref().is_some_and(|s| probe.root.as_ref() == Some(&s.root))))
+                    && let Some(session) = &mut self.session { session.stale = true; }
                 JobResult::Rejected(probe)
             }
             Completion::Choose(matches) => JobResult::Choose { root: pending.root, matches },
-            Completion::Ready { probe, fingerprint, data, viewport } => {
+            Completion::Prefab { scene, reads, viewport } => {
+                let session = self.session.as_mut()?;
+                self.generation += 1;
+                session.generation = self.generation;
+                session.probe.source_reads += reads;
+                // Only the most recently opened prefab owns decoded preview resources.
+                session.data.scenes.retain(|scene| !scene.path.ends_with(".prefab"));
+                session.data.issues.truncate(session.base_issues);
+                session.data.issues.extend(scene.issues.iter().cloned());
+                if let Some((_, frame)) = &viewport { session.data.issues.extend(frame.issues.iter().cloned()); }
+                session.data.scenes.push(scene);
+                session.viewport = viewport;
+                JobResult::Refreshed
+            }
+            Completion::Ready { probe, fingerprint, data, viewport, source, base_issues } => {
                 self.generation += 1;
                 let id = if pending.refresh { self.session.as_ref()?.id } else { pending.request };
                 let root = probe.root.clone().unwrap_or(pending.root);
-                self.session = Some(Session { root, id, generation: self.generation, stale: false, fingerprint, probe, data, viewport });
+                self.session = Some(Session { root, id, generation: self.generation, stale: false, fingerprint, probe, data, viewport, source, base_issues });
                 if pending.refresh { JobResult::Refreshed } else { JobResult::Opened }
             }
         })
@@ -213,7 +281,7 @@ pub(crate) fn settings_dir() -> PathBuf {
 
 pub(crate) fn default_export_dir() -> PathBuf { settings_dir() }
 
-fn open(root: &Path, adapters: &[&'static dyn Adapter], request_id: u64, cancelled: Arc<AtomicBool>, refresh: bool, viewport_scene: Option<&str>, tx: &mpsc::Sender<Event>) -> Completion {
+fn open(root: &Path, adapters: &[&'static dyn Adapter], request_id: u64, cancelled: Arc<AtomicBool>, refresh: bool, viewport_scene: Option<&str>, creator_engine: Option<&Path>, tx: &mpsc::Sender<Event>) -> Completion {
     let mut source = match Source::new(root, cancelled) {
         Ok(source) => source,
         Err(error) => {
@@ -229,6 +297,7 @@ fn open(root: &Path, adapters: &[&'static dyn Adapter], request_id: u64, cancell
         source.set_markers(adapter.declaration().markers);
         let mut probe = adapter.probe(&source);
         probe.declaration = Some(adapter.declaration());
+        probe.creator_engine = creator_engine.map(Path::to_owned);
         probe.stage = "Probe";
         probe.root = Some(source.root().to_owned());
         probe.request_id = request_id;
@@ -246,6 +315,7 @@ fn open(root: &Path, adapters: &[&'static dyn Adapter], request_id: u64, cancell
     let capture = (|| {
         source.set_markers(adapter.declaration().markers);
         let live_markers = source.marker_files().map(|path| source.file(path).map(|bytes| (path, bytes))).collect::<Result<Vec<_>, _>>()?;
+        if adapter.declaration().id == "cocos.creator" { source.configure_creator(creator_engine)?; }
         source.capture(|path| adapter.retain_file(path))?;
         for (path, live) in live_markers {
             if source.file(path)? != live { return Err(ReadError::Changed); }
@@ -257,25 +327,38 @@ fn open(root: &Path, adapters: &[&'static dyn Adapter], request_id: u64, cancell
     probe.source_reads = source.reads();
     if let Err(error) = capture { return reject(probe, error.issue("")); }
     probe.source_fingerprint = source.fingerprint();
-    let data = adapter.open(&source, &probe).map(|mut data| {
-        let scene = if let Some(id) = viewport_scene { data.scenes.iter().find(|scene| scene.id == id) }
+    let data = adapter.open(&source, &probe).and_then(|mut data| {
+        data.issues.extend(source.issues().iter().cloned());
+        let base_issues = data.issues.len();
+        if let Some(path) = viewport_scene.filter(|path| path.ends_with(".prefab"))
+            && data.assets.entries().iter().any(|entry| entry.path == path && entry.kind == "prefab") {
+            let prefab = cocos::read_prefab(&source, &data.assets, path)?;
+            data.issues.extend(prefab.issues.iter().cloned());
+            data.scenes.push(prefab);
+        }
+        let scene = if let Some(id) = viewport_scene { data.scenes.iter().find(|scene| scene.id == id || scene.path == id) }
             else if !refresh && data.scenes.len() == 1 { data.scenes.first() } else { None };
-        let viewport = scene.and_then(|scene| {
-            scene.preview.as_ref()?.render(320, 240, 1.0).ok().map(|frame| (scene.id.clone(), frame))
-        });
+        let viewport = scene.and_then(render_viewport);
         if let Some((_, frame)) = &viewport { data.issues.extend(frame.issues.iter().cloned()); }
-        (data, viewport)
+        let base_issues = if scene.is_some_and(|scene| scene.path.ends_with(".prefab")) { base_issues } else { data.issues.len() };
+        Ok((data, viewport, base_issues))
     });
     let validation = source.validate();
     probe.source_reads = source.reads();
     if let Err(error) = validation { return reject(probe, error.issue("")); }
     match data {
-        Ok((mut data, viewport)) => {
-            data.issues.extend(source.issues().iter().cloned());
-            Completion::Ready { fingerprint: source.fingerprint().unwrap_or_default(), probe, data, viewport }
+        Ok((data, viewport, base_issues)) => {
+            source.compact();
+            Completion::Ready { fingerprint: source.fingerprint().unwrap_or_default(), probe, data, viewport, source, base_issues }
         }
         Err(issue) => reject(probe, issue),
     }
+}
+
+fn render_viewport(scene: &Scene) -> Option<(String, cocos::Preview)> {
+    let prepared = scene.preview.as_ref()?;
+    let [width, height] = prepared.preview_dimensions();
+    prepared.render(width, height, 1.0).ok().map(|frame| (scene.id.clone(), frame))
 }
 
 fn reject(mut probe: Probe, issue: Issue) -> Completion {

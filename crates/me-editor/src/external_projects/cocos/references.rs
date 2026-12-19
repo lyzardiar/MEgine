@@ -1,7 +1,7 @@
 use serde::Serialize;
 use serde_json::Value;
 
-use super::assets::AssetCandidate;
+use super::assets::{AssetCandidate, canonical_uuid};
 use super::{AssetIndex, Issue};
 
 #[derive(Debug, Serialize)]
@@ -85,24 +85,55 @@ pub(super) struct ReferenceScanner<'a> {
 
 impl ReferenceScanner<'_> {
     pub fn scan(&self, index: usize, references: &mut Vec<Reference>) {
-        if let Some(fields) = self.objects[index].as_object() {
-            for (key, value) in fields {
-                self.scan_field(&self.ids[index], &property_child("", key), value, references);
+        self.scan_object(&self.ids[index], "", &self.objects[index], references);
+    }
+
+    fn scan_object(&self, owner: &str, path: &str, object: &Value, references: &mut Vec<Reference>) {
+        let Some(fields) = object.as_object() else { return; };
+        for (key, child) in fields {
+            let property = property_child(path, key);
+            // Creator ClickEvent stores its script class ID directly as a string.
+            // Built-in class names and an empty (unassigned) ID aren't asset UUIDs.
+            if object["__type__"] == "cc.ClickEvent" && key == "_componentId" {
+                if let Some(id) = child.as_str().filter(|id| canonical_uuid(id).is_some()) {
+                    let mut reference = Reference::new(owner, &property, child.clone(), Some("cc.Script"));
+                    reference.set_asset(self.assets.resolve_typed(id, Some("cc.Script")));
+                    references.push(reference);
+                    continue;
+                }
             }
+            let field_type = match (object["__type__"].as_str(), key.as_str()) {
+                (Some("cc.PrefabInfo"), "asset") => Some("cc.Prefab"),
+                (Some("cc.SceneAsset"), "scene") => Some("cc.Scene"),
+                (Some("cc.Canvas"), "_cameraComponent") => Some("cc.Camera"),
+                (Some("cc.Prefab"), "data") | (Some("cc.ClickEvent"), "target") | (Some("cc.Node"), "_parent") => Some("cc.Node"),
+                _ => None,
+            };
+            self.scan_field(owner, &property, child, field_type, references);
         }
     }
 
-    fn scan_field(&self, owner: &str, path: &str, value: &Value, references: &mut Vec<Reference>) {
-        let expected = value.get("__expectedType__").and_then(Value::as_str).or_else(|| expected_property_type(path));
+    fn scan_field(&self, owner: &str, path: &str, value: &Value, field_type: Option<&str>, references: &mut Vec<Reference>) {
+        let declared = value.get("__expectedType__");
+        let expected = field_type.or_else(|| declared.and_then(Value::as_str)).or_else(|| expected_property_type(path));
+        let valid_type = declared.is_none_or(|tag| tag.as_str().is_some_and(|kind| field_type.is_none_or(|ty| ty == kind)));
         let reference = if let Some(token) = value.get("__uuid__") {
             let mut reference = Reference::new(owner, path, token.clone(), expected);
-            if !value.get("__expectedType__").is_some_and(|kind| !kind.is_string()) && value.get("__id__").is_none() {
+            if valid_type && value.get("__id__").is_none() {
                 reference.set_asset(token.as_str().map_or(ResolvedAsset::Invalid, |uuid| self.assets.resolve_typed(uuid, expected)));
             }
             Some(reference)
         } else if let Some(token) = value.get("__id__") {
             let mut reference = Reference::new(owner, path, token.clone(), expected);
-            if let Some(index) = local_index(value).filter(|index| self.objects.get(*index).is_some_and(Value::is_object)) {
+            if let Some(index) = local_index(value).filter(|index| valid_type && self.objects.get(*index).is_some_and(|object| {
+                if !object.is_object() { return false; }
+                let kind = object["__type__"].as_str();
+                match field_type.or_else(|| declared.and_then(Value::as_str)) {
+                    Some("cc.Node") => matches!(kind, Some("cc.Node" | "cc.Scene")),
+                    Some(ty @ ("cc.Scene" | "cc.Camera" | "cc.Prefab")) => kind == Some(ty),
+                    _ => true,
+                }
+            })) {
                 reference.status = "resolved";
                 reference.target_id = Some(self.ids[index].clone());
             }
@@ -116,15 +147,16 @@ impl ReferenceScanner<'_> {
         };
         if let Some(reference) = reference {
             references.push(reference);
-        } else if let Some(fields) = value.as_object() {
-            for (key, child) in fields { self.scan_field(owner, &property_child(path, key), child, references); }
+        } else if value.is_object() {
+            self.scan_object(owner, path, value, references);
         } else if let Some(values) = value.as_array() {
-            for (index, child) in values.iter().enumerate() { self.scan_field(owner, &format!("{path}[{index}]"), child, references); }
+            for (index, child) in values.iter().enumerate() { self.scan_field(owner, &format!("{path}[{index}]"), child, None, references); }
         }
     }
 }
 
 pub(super) fn local_index(value: &Value) -> Option<usize> {
+    if value.get("__uuid__").is_some() { return None; }
     value.get("__id__")?.as_u64().and_then(|index| usize::try_from(index).ok())
 }
 

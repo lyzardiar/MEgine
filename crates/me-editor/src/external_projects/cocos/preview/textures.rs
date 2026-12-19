@@ -28,9 +28,9 @@ impl TextureError {
 
     pub(super) fn message(self) -> &'static str {
         match self {
-            Self::Unsupported => "Preview supports independent PNG SpriteFrames without rotated or packed regions",
+            Self::Unsupported => "Preview supports independent PNG, JPEG or WebP SpriteFrames without rotated or packed regions",
             Self::InvalidFrame => "SpriteFrame crop or original size is invalid",
-            Self::InvalidImage => "SpriteFrame source PNG is unreadable",
+            Self::InvalidImage => "SpriteFrame source image is unreadable",
             Self::TooLarge => "Decoded texture exceeds 64 MiB per image or 128 MiB per generation",
         }
     }
@@ -68,8 +68,7 @@ pub(crate) struct TextureCache {
 impl TextureCache {
     pub(super) fn frame(&mut self, assets: &AssetIndex, source: &Source, asset: &AssetCandidate) -> Result<Frame, TextureError> {
         let metadata = &asset.meta["userData"];
-        let independent_png = asset.path.rsplit_once('.').is_some_and(|(_, extension)| extension.eq_ignore_ascii_case("png"));
-        if asset.importer != "sprite-frame" || !independent_png || flag(metadata, "rotated", false) || !flag(metadata, "isUuid", true)
+        if asset.importer != "sprite-frame" || flag(metadata, "rotated", false) || !flag(metadata, "isUuid", true)
             || metadata["atlasUuid"].as_str().is_some_and(|atlas| !atlas.is_empty()) || unsigned(metadata, "meshType", 0) != 0 {
             return Err(TextureError::Unsupported);
         }
@@ -108,9 +107,17 @@ impl TextureCache {
     }
 
     fn load(&mut self, source: &Source, path: &str) -> Result<Arc<RgbaImage>, TextureError> {
+        let format = match ImageFormat::from_path(path) {
+            Ok(format @ (ImageFormat::Png | ImageFormat::Jpeg | ImageFormat::WebP)) => format,
+            _ => return Err(TextureError::Unsupported),
+        };
         let bytes = source.file(path).map_err(|_| TextureError::InvalidImage)?.ok_or(TextureError::InvalidImage)?;
+        self.decode(&bytes, format)
+    }
+
+    fn decode(&mut self, bytes: &[u8], format: ImageFormat) -> Result<Arc<RgbaImage>, TextureError> {
         let reader = || {
-            let mut reader = ImageReader::with_format(Cursor::new(bytes.as_slice()), ImageFormat::Png);
+            let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
             let mut limits = Limits::default();
             limits.max_alloc = Some(MAX_DECODED_TEXTURE_BYTES * 2);
             reader.limits(limits);
@@ -132,4 +139,23 @@ fn image_error(error: image::ImageError) -> TextureError {
 fn crop_field(metadata: &serde_json::Value, key: &str, default: u32) -> Result<u32, TextureError> {
     let Some(value) = metadata.get(key) else { return Ok(default); };
     value.as_f64().filter(|value| *value >= 0.0 && *value <= f64::from(u32::MAX) && value.fract() == 0.0).map(|value| value as u32).ok_or(TextureError::InvalidFrame)
+}
+
+#[cfg(test)]
+#[test]
+fn external_preview_decodes_independent_images_with_shared_budget() {
+    let mut cache = TextureCache::default();
+    let image = image::DynamicImage::new_rgb8(3, 2);
+    for format in [ImageFormat::Png, ImageFormat::Jpeg, ImageFormat::WebP] {
+        let mut bytes = Cursor::new(Vec::new());
+        image.write_to(&mut bytes, format).unwrap();
+        let decoded = cache.decode(bytes.get_ref(), format).unwrap();
+        assert_eq!(decoded.dimensions(), (3, 2));
+        assert_eq!(decoded.get_pixel(0, 0)[3], 255);
+    }
+    assert_eq!(cache.decoded_bytes, 3 * 3 * 2 * 4);
+    let mut bytes = Cursor::new(Vec::new());
+    image.write_to(&mut bytes, ImageFormat::Png).unwrap();
+    cache.decoded_bytes = MAX_DECODED_GENERATION_BYTES;
+    assert!(matches!(cache.decode(bytes.get_ref(), ImageFormat::Png), Err(TextureError::TooLarge)));
 }

@@ -1,5 +1,8 @@
 mod raster;
+mod mapping;
 mod textures;
+#[cfg(test)]
+mod tests;
 
 use std::{collections::HashSet, fmt, sync::Arc};
 
@@ -46,6 +49,8 @@ pub(crate) struct PreviewCamera {
 
 #[derive(Debug)]
 pub(crate) struct Preview {
+    /// Submitted sprites, before camera clipping or the raster sample budget.
+    pub(crate) sprite_count: usize,
     pub(crate) pixels: Option<RgbaImage>,
     pub(crate) status: PreviewStatus,
     pub(crate) camera: Option<PreviewCamera>,
@@ -64,6 +69,7 @@ impl std::error::Error for PreviewSizeError {}
 
 #[derive(Clone, Debug)]
 pub(crate) struct Prepared {
+    pub(crate) sprite_count: usize,
     pub(crate) status: PreviewStatus,
     pub(crate) issues: Vec<Issue>,
     path: String,
@@ -73,10 +79,17 @@ pub(crate) struct Prepared {
 }
 
 impl Prepared {
+    pub(crate) fn preview_dimensions(&self) -> [u32; 2] {
+        let Some(camera) = &self.camera else { return [320, 240]; };
+        let design = Vec2::from_array(camera.design_resolution);
+        let scale = (1024.0 / design.max_element()).min(1.0);
+        (design * scale).to_array().map(|value| value.round().clamp(1.0, 1024.0) as u32)
+    }
 
     pub(crate) fn render(&self, width: u32, height: u32, dpr: f32) -> Result<Preview, PreviewSizeError> {
         let [width, height] = frame_size(width, height, dpr)?;
         let mut frame = Preview {
+            sprite_count: self.sprite_count,
             pixels: None, status: self.status, camera: self.camera.clone(), issues: self.issues.clone(),
             diagnostic_count: self.scene_diagnostic_count + self.issues.len(),
         };
@@ -106,8 +119,12 @@ fn frame_size(width: u32, height: u32, dpr: f32) -> Result<[u32; 2], PreviewSize
 pub(super) fn prepare(scene: &Scene, assets: &AssetIndex, source: &Source, textures: &mut TextureCache) -> Prepared {
     let mut prepared = Prepared {
         status: PreviewStatus::Unavailable, issues: Vec::new(), path: scene.path.clone(), camera: None,
-        sprites: Arc::default(), scene_diagnostic_count: scene.issues.len(),
+        sprite_count: 0, sprites: Arc::default(), scene_diagnostic_count: scene.issues.len(),
     };
+    if scene.components.iter().any(|component| component.raw_type == "cc.Sprite")
+        && enabled_components(scene, "cc.Sprite").next().is_none() {
+        prepared.issues.push(issue(scene, "SPRITES_INACTIVE", None, "cc.Sprite", "All Sprite components are disabled or on inactive nodes", None));
+    }
     let Some((camera, canvas_index, canvas_delta, canvas_size)) = prepare_camera(scene, &mut prepared.issues) else { return prepared; };
     let mut canvas_branch = HashSet::new();
     let mut sprites = Vec::new();
@@ -125,12 +142,15 @@ pub(super) fn prepare(scene: &Scene, assets: &AssetIndex, source: &Source, textu
             let Some(component) = scene.component(*index) else { continue; };
             if !component.enabled || component.raw_type != "cc.Sprite" { continue; }
             let raw = &scene.objects[*index];
-            let Some(token) = raw["_spriteFrame"]["__uuid__"].as_str() else { continue; };
-            let Some(candidate) = assets.resolve(token) else { continue; };
             if let Some((property, reason)) = unsupported_sprite(raw) {
                 prepared.issues.push(issue(scene, "SPRITE_UNSUPPORTED", Some(&component.id), property, reason, raw.get(property)));
                 continue;
             }
+            let Some(token) = raw["_spriteFrame"]["__uuid__"].as_str() else {
+                prepared.issues.push(issue(scene, "SPRITE_UNSUPPORTED", Some(&component.id), "_spriteFrame", "Sprite has no serialized SpriteFrame UUID", None));
+                continue;
+            };
+            let Some(candidate) = assets.resolve(token) else { continue; };
             let Some(transform) = transform else {
                 prepared.issues.push(issue(scene, "SPRITE_UNSUPPORTED", Some(&component.id), "node", "Sprite requires an enabled UITransform", raw.get("node")));
                 continue;
@@ -145,11 +165,24 @@ pub(super) fn prepare(scene: &Scene, assets: &AssetIndex, source: &Source, textu
             let canvas_override = (node.object_index == canvas_index).then_some(canvas_size);
             let size = canvas_override.unwrap_or_else(|| ui_size(transform));
             if !positive(size) { continue; }
-            let (min, max) = frame.bounds(size, anchor(transform), flag(raw, "_isTrimmedMode", true));
+            let mapping = match mapping::Mapping::new(raw, &candidate.meta["userData"], size, frame.size()) {
+                Ok(Some(mapping)) => mapping,
+                Ok(None) => continue,
+                Err((property, reason)) => {
+                    prepared.issues.push(issue(scene, "SPRITE_UNSUPPORTED", Some(&component.id), property, reason, raw.get(property)));
+                    continue;
+                }
+            };
+            let trimmed = unsigned(raw, "_type", 0) != 0 || flag(raw, "_isTrimmedMode", true);
+            let (min, max) = frame.bounds(size, anchor(transform), trimmed);
             if !min.is_finite() || !max.is_finite() || !world.is_finite() { continue; }
-            sprites.push(Sprite { frame, world, min, max, color: color(raw, "_color", [255; 4]) });
+            sprites.push(Sprite { frame, world, min, max, mapping, color: color(raw, "_color", [255; 4]) });
         }
     }
+    if sprites.is_empty() {
+        prepared.issues.push(issue(scene, "PREVIEW_BACKGROUND_ONLY", None, "cc.Sprite", "No supported Sprite was submitted. Only the preview background is available", None));
+    }
+    prepared.sprite_count = sprites.len();
     prepared.status = if scene.issues.iter().all(|issue| issue.severity == "info") && prepared.issues.is_empty() { PreviewStatus::Ready } else { PreviewStatus::Partial };
     prepared.camera = Some(camera);
     prepared.sprites = sprites.into();
@@ -158,7 +191,37 @@ pub(super) fn prepare(scene: &Scene, assets: &AssetIndex, source: &Source, textu
 
 type CameraSetup = (PreviewCamera, usize, Vec3, Vec2);
 
+fn prefab_camera(scene: &Scene, root: &Node, issues: &mut Vec<Issue>) -> Option<CameraSetup> {
+    let transform = root.components.iter().copied().find_map(|index| {
+        let component = scene.component(index)?;
+        (component.raw_type == "cc.UITransform" && component.enabled).then(|| &scene.objects[index])
+    });
+    let size = transform.map(ui_size).unwrap_or(Vec2::ZERO);
+    if !positive(size) || !root.world.is_finite() || root.world.determinant() == 0.0 {
+        issues.push(issue(scene, "PREVIEW_UNAVAILABLE", Some(&root.id), "cc.UITransform", "Prefab preview requires a valid root UI rectangle and invertible transform", None));
+        return None;
+    }
+    // Frame the serialized UI rectangle in prefab-local coordinates, independent of placement.
+    let center = (Vec2::splat(0.5) - transform.map(anchor).unwrap_or_default()) * size;
+    let position = center.extend(1000.0);
+    let view = Mat4::from_translation(-position) * root.world.inverse();
+    if !view.is_finite() {
+        issues.push(issue(scene, "PREVIEW_UNAVAILABLE", Some(&root.id), "node", "Prefab transform exceeds preview precision", None));
+        return None;
+    }
+    issues.push(issue(scene, "PREFAB_STATIC_PREVIEW", Some(&root.id), "cc.Prefab", "Editor camera frames the prefab root. Uses saved Sprite transforms without runtime layout, scripts or nested prefab expansion", None));
+    let camera = PreviewCamera {
+        object_id: "preview:prefab".into(), position: position.to_array(), half_height: size.y / 2.0,
+        design_resolution: size.to_array(), visibility: u32::MAX, clear: [0; 4],
+        viewport: [0.0, 0.0, 1.0, 1.0], near: 0.0, far: 2000.0, view,
+    };
+    Some((camera, root.object_index, Vec3::ZERO, size))
+}
+
 fn prepare_camera(scene: &Scene, issues: &mut Vec<Issue>) -> Option<CameraSetup> {
+    if scene.objects.get(scene.root).is_some_and(|root| root["__type__"] == "cc.Node") {
+        return prefab_camera(scene, scene.node(scene.root)?, issues);
+    }
     let mut canvases = enabled_components(scene, "cc.Canvas");
     let Some((canvas_node, canvas_index, canvas_id)) = canvases.next() else {
         issues.push(issue(scene, "PREVIEW_UNAVAILABLE", None, "cc.Canvas", "Scene has no active Canvas", None));
@@ -293,7 +356,12 @@ fn enabled_components<'a>(scene: &'a Scene, kind: &'a str) -> impl Iterator<Item
 }
 
 fn unsupported_sprite(raw: &Value) -> Option<(&'static str, &'static str)> {
-    if unsigned(raw, "_type", 0) != 0 { return Some(("_type", "Only simple Sprite mode is supported")); }
+    match unsigned(raw, "_type", 0) {
+        0 | 1 => {}
+        3 if unsigned(raw, "_fillType", 0) <= 1 => {}
+        3 => return Some(("_fillType", "Only horizontal and vertical fills are supported")),
+        _ => return Some(("_type", "Only simple, sliced and bar-filled Sprites are supported")),
+    }
     if !raw["_customMaterial"].is_null() { return Some(("_customMaterial", "Custom materials are skipped")); }
     if !raw["_atlas"].is_null() { return Some(("_atlas", "Sprite atlases are skipped")); }
     if flag(raw, "_useGrayscale", false) { return Some(("_useGrayscale", "Grayscale material mode is skipped")); }

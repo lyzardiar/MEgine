@@ -45,6 +45,7 @@ pub(crate) struct Probe {
     pub(super) stage: &'static str,
     pub(super) source_fingerprint: Option<String>,
     pub(super) source_reads: u64,
+    creator_engine: Option<PathBuf>,
 }
 
 impl Probe {
@@ -54,11 +55,11 @@ impl Probe {
         Report::new(self, self.stage, 0, 0, self.source_fingerprint.clone(), self.issues.clone())
     }
 
-    pub fn export_report(&self, path: &Path) -> Result<(), String> { report::export(&self.report(), self.root.as_deref(), path) }
+    pub fn export_report(&self, path: &Path) -> Result<(), String> { report::export(&self.report(), self.root.as_deref(), self.creator_engine.as_deref(), path) }
 }
 
 pub(crate) struct Dataset {
-    pub assets: AssetIndex,
+    pub assets: std::sync::Arc<AssetIndex>,
     pub scenes: Vec<Scene>,
     pub issues: Vec<Issue>,
 }
@@ -79,6 +80,8 @@ pub(crate) struct Session {
     viewport: Option<(String, cocos::Preview)>,
     probe: Probe,
     fingerprint: String,
+    source: Source,
+    base_issues: usize,
 }
 
 impl Session {
@@ -88,7 +91,7 @@ impl Session {
         Report::new(&self.probe, "Session", self.id, self.generation, Some(self.fingerprint.clone()), self.data.issues.clone())
     }
 
-    pub fn export_report(&self, path: &Path) -> Result<(), String> { report::export(&self.report(), Some(&self.root), path) }
+    pub fn export_report(&self, path: &Path) -> Result<(), String> { report::export(&self.report(), Some(&self.root), self.probe.creator_engine.as_deref(), path) }
 
     pub fn list_tree(&self, directory: &str, cursor: usize) -> Page<&Asset> {
         let assets = self.data.assets.entries();

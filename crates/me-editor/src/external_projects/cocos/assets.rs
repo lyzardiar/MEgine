@@ -76,6 +76,18 @@ impl AssetIndex {
             }
             index.entries.push(asset);
         }
+        // Built-ins participate in reference resolution, but aren't project assets.
+        // Only report problems from this optional catalog when a project actually
+        // refers to a missing, incompatible or ambiguous entry.
+        for entry in source.builtin_entries().iter().filter(|entry| !entry.directory && !entry.path.ends_with(".meta")) {
+            source.check_cancelled().map_err(|error| error.issue(&entry.path))?;
+            let meta_path = format!("{}.meta", entry.path);
+            if let Ok(Some(bytes)) = source.file(&meta_path) {
+                if let Ok(meta) = serde_json::from_slice::<Value>(&bytes) {
+                    index.collect(&entry.path, &meta_path, "", &meta, &mut Vec::new());
+                }
+            }
+        }
         for asset in &mut index.entries {
             if !asset.directory {
                 if let Some(uuid) = &asset.uuid {
@@ -111,14 +123,14 @@ impl AssetIndex {
         let mut grouped: BTreeMap<String, Vec<Reference>> = BTreeMap::new();
         for records in self.by_uuid.values() {
             for record in records {
+                let Some(owner) = owners.get(record.path.as_str()) else { continue; };
                 if records.len() > 1 {
                     let mut issue = Issue::new("warning", "DUPLICATE_ASSET_UUID", format!("{}.meta", record.path));
-                    issue.object_id = owners.get(record.path.as_str()).map(|owner| (*owner).into());
+                    issue.object_id = Some((*owner).into());
                     issue.property_path = Some(record.metadata_field.clone());
                     issue.raw_token = Some(Value::String(record.id.clone()));
                     issues.push(issue);
                 }
-                let Some(owner) = owners.get(record.path.as_str()) else { continue; };
                 for property in ["imageUuidOrDatabaseUri", "redirect", "atlasUuid"] {
                     let Some(raw) = record.meta.pointer(&format!("/userData/{property}")) else { continue; };
                     if raw.as_str() == Some("") { continue; }
@@ -142,6 +154,7 @@ fn fallback_kind(path: &str, directory: bool) -> &'static str {
     if directory { return "directory"; }
     match path.rsplit_once('.').map(|(_, extension)| extension.to_ascii_lowercase()).as_deref() {
         Some("scene") => "scene",
+        Some("prefab") => "prefab",
         Some("js" | "ts") => "script",
         Some("png" | "jpg" | "jpeg" | "webp") => "image",
         _ => "file",
@@ -155,6 +168,7 @@ fn import_type_matches(expected: &str, importer: &str) -> Option<bool> {
         "cc.Asset" => true,
         "cc.SpriteFrame" => importer == "sprite-frame",
         "cc.Texture2D" => importer == "texture",
+        "cc.TextureCube" => matches!(importer, "texture-cube" | "erp-texture-cube"),
         "cc.ImageAsset" => importer == "image",
         "cc.SceneAsset" => importer == "scene",
         "cc.Prefab" => importer == "prefab",
@@ -165,6 +179,8 @@ fn import_type_matches(expected: &str, importer: &str) -> Option<bool> {
         "cc.SpriteAtlas" => matches!(importer, "sprite-atlas" | "auto-atlas"),
         "cc.JsonAsset" => importer == "json",
         "cc.TextAsset" => importer == "text",
+        "sp.SkeletonData" => importer == "spine-data",
+        "cc.Script" => is_script_importer(importer),
         _ => return None,
     })
 }

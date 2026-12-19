@@ -123,3 +123,94 @@ fn external_source_never_follows_a_windows_junction() {
     assert_eq!(source.reads(), 0);
     assert!(!source.entries().iter().any(|entry| entry.path.starts_with("assets/linked")));
 }
+
+#[test]
+fn creator_snapshot_defers_large_payloads_and_isolates_branches() {
+    let sandbox = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = sandbox.path();
+    fs::create_dir(root.join("assets")).unwrap();
+    fs::create_dir(root.join("backend")).unwrap();
+    fs::write(root.join("backend/data.json"), b"not in the project").unwrap();
+    fs::write(root.join("assets/a.png"), b"original").unwrap();
+    fs::write(root.join("assets/a.png.meta"), b"{}").unwrap();
+    fs::write(root.join("assets/Login.prefab"), b"original").unwrap();
+    let mut original = source(root);
+    original.configure_creator(None).unwrap();
+    original.capture(|path| cocos::COCOS.retain_file(path)).unwrap();
+    assert_eq!(original.reads(), 3);
+    assert!(!original.exists("backend/data.json").unwrap());
+    fs::write(root.join("backend/data.json"), b"ignored").unwrap();
+    original.validate().unwrap();
+    let fork = original.fork(Arc::new(AtomicBool::new(false)));
+    assert!(fork.file("assets/unknown.png").unwrap().is_none());
+    assert_eq!(fork.file("assets/a.png.meta").unwrap().unwrap(), b"{}");
+    assert_eq!(fork.reads(), 0);
+    assert_eq!(fork.file("assets/a.png").unwrap().unwrap(), b"original");
+    assert_eq!(fork.reads(), 1);
+    fs::write(root.join("assets/Login.prefab"), b"modified").unwrap();
+    assert!(matches!(fork.file("assets/Login.prefab"), Err(ReadError::Changed)));
+    assert!(matches!(fork.ensure_current(), Err(ReadError::Changed)));
+    let cancelled = original.fork(Arc::new(AtomicBool::new(true)));
+    assert!(matches!(cancelled.file("assets/a.png"), Err(ReadError::Cancelled)));
+    assert!(matches!(original.validate(), Err(ReadError::Changed)));
+}
+
+#[test]
+fn creator_registry_switches_prefabs_without_rescanning_and_refreshes_the_active_document() {
+    let sandbox = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let project = sandbox.path().join("Game");
+    let engine = sandbox.path().join("Editor");
+    let engine_root = engine.join("resources/resources/3d/engine");
+    let builtin = engine_root.join("editor/assets");
+    fs::create_dir_all(&builtin).unwrap();
+    fs::create_dir_all(project.join("assets")).unwrap();
+    fs::write(project.join("package.json"), br#"{"name":"Example","creator":{"version":"3.8.5"}}"#).unwrap();
+    fs::write(engine_root.join("package.json"), br#"{"name":"cocos-creator","version":"3.8.6"}"#).unwrap();
+    fs::write(builtin.join("Default.png"), b"image").unwrap();
+    fs::write(builtin.join("Default.png.meta"), br#"{"uuid":"00000000-0000-4000-8000-000000000123","importer":"image"}"#).unwrap();
+    for name in ["A", "B"] {
+        let doc = serde_json::json!([{"__type__":"cc.Prefab","data":{"__id__":1}}, {"__type__":"cc.Node","_name":name,"_children":[],"_components":[]}]);
+        fs::write(project.join(format!("assets/{name}.prefab")), doc.to_string()).unwrap();
+    }
+    let mut registry = Registry::memory();
+    registry.set_enabled("cocos.creator", true).unwrap();
+    assert!(registry.set_creator_engine(&engine).is_err());
+    fs::write(engine_root.join("package.json"), br#"{"name":"cocos-creator","version":"3.8.5"}"#).unwrap();
+    registry.set_creator_engine(&engine).unwrap();
+    registry.start_with(project.clone(), "cocos.creator");
+    assert!(matches!(replay::wait(&mut registry), Ok(JobResult::Opened)));
+    let session = registry.session().unwrap();
+    let reads = session.probe.source_reads;
+    let id = session.id;
+    let generation = session.generation;
+    let assets = Arc::clone(&session.data.assets);
+    assert_eq!(assets.resolve("00000000-0000-4000-8000-000000000123").unwrap().path, "builtin/assets/Default.png");
+    assert!(assets.entries().iter().all(|entry| !entry.path.starts_with("builtin/")));
+    assert!(session.export_report(&engine.join("inside.json")).is_err());
+    assert!(!engine.join("inside.json").exists());
+    assert!(registry.start_prefab("../A.prefab").is_err());
+    for path in ["assets/A.prefab", "assets/B.prefab"] {
+        registry.start_prefab(path).unwrap();
+        assert!(matches!(replay::wait(&mut registry), Ok(JobResult::Refreshed)));
+        let session = registry.session().unwrap();
+        assert_eq!(session.id, id);
+        assert!(Arc::ptr_eq(&assets, &session.data.assets));
+        assert_eq!(session.data.scenes.len(), 1);
+        assert_eq!(session.data.scenes[0].path, path);
+    }
+    assert!(registry.checked_session(id, generation).is_err());
+    let session = registry.session().unwrap();
+    assert_eq!(session.probe.source_reads, reads + 2);
+    let selected = session.data.scenes[0].id.clone();
+    fs::write(project.join("assets/A.prefab"), b"[]").unwrap();
+    registry.start_prefab("assets/A.prefab").unwrap();
+    assert!(matches!(replay::wait(&mut registry), Ok(JobResult::Rejected(probe)) if probe.status == "SOURCE_CHANGED"));
+    assert!(registry.session().unwrap().stale);
+    assert_eq!(registry.session().unwrap().data.scenes[0].path, "assets/B.prefab");
+    registry.start_refresh(Some(selected));
+    assert!(matches!(replay::wait(&mut registry), Ok(JobResult::Refreshed)));
+    let session = registry.session().unwrap();
+    assert!(!session.stale);
+    assert!(!Arc::ptr_eq(&assets, &session.data.assets));
+    assert_eq!(session.data.scenes[0].path, "assets/B.prefab");
+}
