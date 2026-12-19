@@ -1,6 +1,9 @@
 //! Build ordinary scene records, without storing a renderer, external-project
 //! document handle, source file path or editor installation in the runtime.
-use super::super::{Node, Scene};
+use super::super::{
+    Node, Scene,
+    preview::native_spine::{self, Attachment},
+};
 use super::{catalog::Catalog, components::*, sprites::Sprites};
 use me_ecs::{LocalTransform, World};
 use me_scene::{
@@ -17,6 +20,14 @@ pub(super) const fn entity_id(index: usize) -> u64 {
     index as u64 + 2
 }
 const HOST_CANVAS: u64 = 1;
+
+// Source nodes use low IDs derived from their serialized object index. Keep
+// generated IDs deterministic per component and below JSON's exact integer limit.
+fn attachment_id(component: usize, slot: usize) -> Result<u64, String> {
+    let component = u32::try_from(component).map_err(|_| "Spine component index exceeds u32")?;
+    let slot = u16::try_from(slot).map_err(|_| "Spine attachment index exceeds u16")?;
+    Ok((1u64 << 48) | (u64::from(component) << 16) | u64::from(slot))
+}
 
 pub(super) fn blank_record() -> EntityRecord {
     // Let the engine create all defaults, including the optional fields added
@@ -98,7 +109,7 @@ impl Converter<'_> {
         let template = blank_record();
         let mut records = Vec::with_capacity(src.nodes.len() + 1);
         let mut parents = HashMap::new();
-        let sibling: HashMap<usize, u32> = src
+        let mut sibling: HashMap<usize, u32> = src
             .nodes
             .iter()
             .flat_map(|node| {
@@ -158,13 +169,57 @@ impl Converter<'_> {
                 parents.insert(node.object_index, record.rect_transform.unwrap().pivot);
                 report.count("RectTransform");
             }
-            self.apply_components(src, node, &mut record, &mut report)?;
+            let attachments = self.apply_components(src, node, &mut record, &mut report)?;
             report.nodes.push(json!({
                 "sourceNode":node.object_index, "sourceId":node.id, "entity":record.stable_id,
                 "name":node.name,"parent":record.parent_id,"components":node.components,
                 "sprite":record.ui_image.as_ref().map(|image| &image.sprite_path)
             }));
+            let pivot = record
+                .rect_transform
+                .map(|rect| rect.pivot)
+                .unwrap_or([0.5; 2]);
+            let owner = record.stable_id;
+            let layer = record.layer;
             records.push(record);
+            // A renderer on a Cocos node draws before its authored children.
+            // Give the generated slot images the initial sibling indices.
+            if !attachments.is_empty() {
+                let count =
+                    u32::try_from(attachments.len()).map_err(|_| "Too many Spine child images")?;
+                for child in &node.children {
+                    let index = sibling
+                        .get_mut(child)
+                        .ok_or("Missing authored child order")?;
+                    *index = index.checked_add(count).ok_or("Too many child images")?;
+                }
+            }
+            for (order, (component, slot, mut part)) in attachments.into_iter().enumerate() {
+                let mut child = template.clone();
+                child.stable_id = attachment_id(component, slot)?;
+                child.parent_id = Some(owner);
+                child.layer = layer;
+                child.sibling_index = order as u32;
+                child.name = part.name;
+                part.rect.anchor_min = pivot;
+                part.rect.anchor_max = pivot;
+                let [x, y] = part.rect.anchored_position;
+                child.translation = [x, y, 0.0];
+                child.rotation =
+                    glam::Quat::from_rotation_z(part.rect.rotation_degrees.to_radians()).to_array();
+                child.scale = part.scale;
+                child.rect_transform = Some(part.rect);
+                report.nodes.push(json!({
+                    "sourceNode":node.object_index, "sourceComponent":component,
+                    "attachment":child.name, "entity":child.stable_id, "parent":owner,
+                    "sprite":part.image.sprite_path, "sibling":child.sibling_index
+                }));
+                child.ui_image = Some(part.image);
+                records.push(child);
+                report.count("SpineAttachment");
+                report.count("RectTransform");
+                report.count("UiImage");
+            }
         }
         let scene = SceneAsset {
             schema_version: me_scene::SCENE_SCHEMA_VERSION,
@@ -183,7 +238,8 @@ impl Converter<'_> {
         node: &Node,
         record: &mut EntityRecord,
         report: &mut Details,
-    ) -> Result<(), String> {
+    ) -> Result<Vec<(usize, usize, Attachment)>, String> {
+        let mut images = Vec::new();
         let mut button_raw = None;
         let mut mask_raw = None;
         for &i in &node.components {
@@ -201,6 +257,17 @@ impl Converter<'_> {
             }
             match component.raw_type.as_str() {
                 "cc.UITransform"|"cc.Canvas"=>{},
+                "sp.Skeleton"=>{
+                    if record.rect_transform.is_none() {
+                        report.note(node, i, "Skeleton has no native Canvas RectTransform; setup attachments were omitted");
+                        continue;
+                    }
+                    let (parts, limitation) = native_spine::attachments(
+                        self.project, &self.catalog.source, &self.catalog.assets, raw,
+                    ).map_err(|error| format!("Failed to import Spine component {i} in {}: {error}", scene.path))?;
+                    report.note(node, i, limitation);
+                    images.extend(parts.into_iter().enumerate().map(|(slot, part)| (i, slot, part)));
+                }
                 "cc.Sprite" if record.ui_image.is_none()=>{
                     match self.sprites.import(self.project,&self.catalog.source,&self.catalog.assets,raw){
                         Ok(mut image)=>{
@@ -260,6 +327,6 @@ impl Converter<'_> {
                 report.note(node, i, "Button callbacks require a native handler");
             }
         }
-        Ok(())
+        Ok(images)
     }
 }

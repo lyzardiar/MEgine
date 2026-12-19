@@ -55,6 +55,7 @@ impl Report {
 
 struct Pose {
     layers: Vec<Sprite>,
+    names: Vec<String>,
     report: Report,
 }
 
@@ -67,6 +68,18 @@ impl Spines {
         source: &Source,
         textures: &mut TextureCache,
         sprites: &mut Vec<Sprite>,
+    ) -> Report {
+        self.prepare_named(raw, world, assets, source, textures, |_, sprite| sprites.push(sprite))
+    }
+
+    pub(super) fn prepare_named(
+        &mut self,
+        raw: &Value,
+        world: Mat4,
+        assets: &AssetIndex,
+        source: &Source,
+        textures: &mut TextureCache,
+        mut submit: impl FnMut(&str, Sprite),
     ) -> Report {
         let token = raw["_skeletonData"]["__uuid__"].as_str().unwrap_or_default();
         let Some(asset) = assets.resolve(token).filter(|a| a.importer == "spine-data") else {
@@ -99,12 +112,12 @@ impl Spines {
         }
         let tint = color(raw, "_color", [255; 4]);
         self.submitted += pose.layers.len();
-        for layer in &pose.layers {
+        for (name, layer) in pose.names.iter().zip(&pose.layers) {
             let world = world * layer.world;
             if !world.is_finite() {
                 continue;
             }
-            sprites.push(Sprite {
+            submit(name, Sprite {
                 mapping: Mapping::Simple,
                 frame: layer.frame.clone(),
                 world,
@@ -203,6 +216,7 @@ fn setup(
     }
     let mut names = HashSet::new();
     let mut layers = Vec::new();
+    let mut layer_names = Vec::new();
     let mut skipped = 0;
     let mut meshes = 0;
     for slot in slots {
@@ -225,6 +239,7 @@ fn setup(
             meshes += 1;
         }
         layers.push(layer);
+        layer_names.push(if key == name { name.to_owned() } else { format!("{name} ({key})") });
     }
     let count = layers.len();
     let baked = baker.baked;
@@ -240,7 +255,7 @@ fn setup(
             "{LIMITS} {count} layers, including {quads} meshes approximated as full quads and {baked} rasterized meshes. Skipped {skipped} attachments ({limited} over budget)."
         ),
     };
-    Ok(Pose { layers, report })
+    Ok(Pose { layers, names: layer_names, report })
 }
 
 fn layer(

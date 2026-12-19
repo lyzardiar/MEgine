@@ -1,5 +1,6 @@
 mod labels;
 mod spine;
+pub(super) mod native_spine;
 mod raster;
 mod drag;
 mod mapping;
