@@ -2,6 +2,7 @@
 mod fields;
 mod form;
 mod launch;
+mod player;
 mod transport;
 mod worker;
 
@@ -24,6 +25,7 @@ pub(super) struct Link {
     pub(super) remote_dirty: bool,
     pub(super) form: Option<Form>,
     pub(super) caret: Caret,
+    player: player::Player,
     job: Option<Job>,
     pub(super) window: std::sync::Weak<winit::window::Window>,
     start: bool,
@@ -341,6 +343,9 @@ fn stable_creator_locator_and_restored_selection_validate_distinct_node_identity
 }
 
 impl Link {
+    pub(super) fn game_running(&self) -> bool {
+        self.player.running()
+    }
     pub(super) fn committing(&self) -> bool {
         self.job.as_ref().is_some_and(|job| job.changes_document)
     }
@@ -436,9 +441,10 @@ impl Link {
                         format!("Updated scripts · {refreshed} · game opened in Edge"),
                     );
                 } else {
-                    self.message(false, "Game opened in Edge · close its window to stop");
+                    self.message(false, "Game opened in Edge · Ctrl+. to stop");
                 }
             }
+            Reply::Stopped => self.message(false, "Game stopped"),
             Reply::Script => self.message(false, "Script opened via Creator"),
         }
         Ok(None)
@@ -484,6 +490,7 @@ impl State {
             remote_dirty: false,
             form: None,
             caret: Caret::default(),
+            player: player::Player::default(),
             job: None,
             window: std::sync::Weak::new(),
             start: true,
@@ -926,6 +933,15 @@ impl State {
             }
             return;
         }
+        if name == "LinkStop" {
+            if let Some(link) = &mut self.link
+                && link.job.is_none()
+                && link.game_running()
+            {
+                link.start(link.entry.clone(), Action::Stop(link.player.clone()));
+            }
+            return;
+        }
         if self.link_busy() || self.registry.busy() {
             return;
         }
@@ -1014,6 +1030,7 @@ impl State {
                     });
                 Action::Play {
                     size: player_size(design, monitor),
+                    player: link.player.clone(),
                 }
             }
             "LinkScript" => {

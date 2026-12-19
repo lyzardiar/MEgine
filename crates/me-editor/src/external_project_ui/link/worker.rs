@@ -1,4 +1,4 @@
-use super::{launch, transport};
+use super::{launch, player::Player, transport};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
 use std::sync::{
@@ -27,7 +27,9 @@ pub(super) enum Action {
     Sync,
     Play {
         size: [u32; 2],
+        player: Player,
     },
+    Stop(Player),
     Script,
 }
 
@@ -42,6 +44,7 @@ impl Action {
             Self::History { .. } => "Redoing in Creator…",
             Self::Sync => "Reading Creator document…",
             Self::Play { .. } => "Checking scripts and starting game…",
+            Self::Stop(_) => "Stopping game…",
             Self::Script => "Opening script…",
         }
     }
@@ -63,6 +66,7 @@ pub(super) enum Reply {
         refreshed: u64,
         reconciled: bool,
     },
+    Stopped,
     Script,
 }
 
@@ -269,17 +273,28 @@ fn execute(
             }
             Ok(Reply::Sync(document))
         }
-        Action::Play { size } => {
+        Action::Play { size, player } => {
             let game = command("play")?;
             if cancelled.load(Ordering::Acquire) {
                 return Err("Cancelled.".into());
             }
             let url = game["url"].as_str().ok_or("Missing Creator game URL.")?;
-            launch::open_local_game(url, root, size)?;
+            if let Err(e) = player.play(url, root, size, cancelled) {
+                if !player.running() {
+                    let _ = request("stop", json!({}));
+                }
+                return Err(e);
+            }
             Ok(Reply::Player {
                 refreshed: game["scripts"]["refreshed"].as_u64().unwrap_or(0),
                 reconciled: game["scripts"]["reconciled"] == true,
             })
+        }
+        Action::Stop(player) => {
+            // This local close also works if the user has already closed Creator.
+            player.stop()?;
+            let _ = request("stop", json!({}));
+            Ok(Reply::Stopped)
         }
         Action::Script => {
             command("editScript")?;

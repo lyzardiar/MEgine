@@ -95,6 +95,7 @@ impl State {
                 KeyZ | KeyY => Some("LinkRedo"),
                 KeyP if shift => Some("LinkPlayCurrent"),
                 KeyP => Some("LinkPlay"),
+                Period if !shift => Some("LinkStop"),
                 _ => None,
             };
             if let Some(name) = command {

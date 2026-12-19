@@ -1,7 +1,7 @@
 use std::path::Path;
 
 #[cfg(windows)]
-pub(super) use self::windows::{open_local_game, start_creator};
+pub(super) use self::windows::{local_game_command, start_creator};
 
 #[cfg(not(windows))]
 pub(super) fn start_creator(_: &Path, _: &Path) -> Result<u32, String> {
@@ -9,7 +9,11 @@ pub(super) fn start_creator(_: &Path, _: &Path) -> Result<u32, String> {
 }
 
 #[cfg(not(windows))]
-pub(super) fn open_local_game(_: &str, _: &Path, _: [u32; 2]) -> Result<(), String> {
+pub(super) fn local_game_command(
+    _: &str,
+    _: &Path,
+    _: [u32; 2],
+) -> Result<std::process::Command, String> {
     Err("The local Edge game player requires Windows.".into())
 }
 
@@ -179,11 +183,11 @@ mod windows {
         Ok(command)
     }
 
-    pub(in super::super) fn open_local_game(
+    pub(in super::super) fn local_game_command(
         url: &str,
         project: &Path,
         size: [u32; 2],
-    ) -> Result<(), String> {
+    ) -> Result<Command, String> {
         let local_data = env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .ok_or("LOCALAPPDATA unavailable for the local Edge player.")?;
@@ -200,13 +204,12 @@ mod windows {
         .map(|dir| dir.join("Microsoft/Edge/Application/msedge.exe"))
         .find(|exe| exe.is_file())
         .ok_or("Microsoft Edge was not found in the system or user installation directories.")?;
-        player_command(&edge, &local_data, project, url, size)?
+        let mut command = player_command(&edge, &local_data, project, url, size)?;
+        command
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .map(|_| ())
-            .map_err(|e| format!("Could not start the local Edge player: {e}"))
+            .stderr(Stdio::null());
+        Ok(command)
     }
 
     #[cfg(test)]

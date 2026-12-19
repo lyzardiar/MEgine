@@ -78,22 +78,42 @@ pub(super) fn toolbar(
         .file_stem()
         .unwrap_or_default()
         .to_string_lossy();
+    let running = link.game_running();
+    let verb = if running { "Restart" } else { "Play" };
     let play_w = if compact { 65. } else { 148. };
     let play = ui.button(
         bar,
         "LinkPlay",
         if compact {
-            "Play".to_string()
+            verb.to_string()
         } else {
-            format!("Play   {entry}")
+            format!("{verb}   {entry}")
         },
         [x, y, play_w, 27.],
         true,
     );
     if let Some(node) = ui.tree.get_mut(play) {
-        node.accessible_label = Some(format!("Play {} (Ctrl+P)", link.entry));
+        node.accessible_label = Some(format!("{verb} {} (Ctrl+P)", link.entry));
     }
     x += play_w + 6.;
+    let stop_w = if compact { 39. } else { 57. };
+    let rect = [x, y, stop_w, 27.];
+    if running && !state.link_busy() {
+        let stop = ui.button_style(bar, "LinkStop", "Stop", rect, false, false, pk::HI);
+        if let Some(node) = ui.tree.get_mut(stop) {
+            node.accessible_label = Some("Stop game (Ctrl+.)".into());
+        }
+    } else {
+        ui.label(
+            bar,
+            "LinkStopInactive",
+            "Stop",
+            [x + (stop_w - 25.) * 0.5, y, 33., 27.],
+            pk::MUTED,
+            12.,
+        );
+    }
+    x += stop_w + 6.;
     let (id, title) = if link.committing() {
         ("LinkWriting", "Writing…")
     } else if state.link_busy() {
