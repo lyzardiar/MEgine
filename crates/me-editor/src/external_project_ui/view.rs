@@ -428,8 +428,7 @@ fn preview(ui: &mut Ui<'_>, parent: UiNodeId, rect: Rect) {
         let scope = if scene.serialized.is_some() { "expanded nodes" } else { "nodes" };
         camera.push_str(&format!("{separator}{} {scope}", scene.nodes.len()));
     }
-    let moving = ui.ui().preview.moving.as_ref();
-    if let Some(movement) = moving {
+    if let Some(movement) = &ui.ui().preview.moving {
         let [x, y] = movement.position();
         camera = format!("Move · X {x:.2}   Y {y:.2}   ·   Release to stage   ·   Esc to cancel");
     } else if ui.ui().preview.moved.is_some() {
@@ -461,7 +460,7 @@ fn preview(ui: &mut Ui<'_>, parent: UiNodeId, rect: Rect) {
         ui.node(view, "ExternalFrame", WidgetKind::ViewportSlot { view_id: VIEW_ID, title: String::new() },
             [left, top, draw_w, draw_h], UiStyle::default());
         if let Some([x, y, w, h]) = ui.ui().selection_bounds() {
-            let [mx,my] = moving.map_or([0.,0.], |movement| movement.offset);
+            let [mx,my] = ui.ui().preview.moving.as_ref().map_or([0.,0.], |movement| movement.offset);
             ui.node(view, "ExternalSelectionOutline", WidgetKind::Panel,
                 [left + x * zoom + mx - 3., top + y * zoom + my - 3., w * zoom + 6., h * zoom + 6.],
                 UiStyle { overlay: true, hit_test_transparent: true, fill_color: pk::CLEAR, border_color: pk::INFO,
