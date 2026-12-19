@@ -104,7 +104,21 @@ impl ClickEvent {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct Field {
     name: String,
-    target: Target,
+    target: EntityTarget,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum EntityTarget {
+    Source(Target),
+    Generated(Control),
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Control {
+    generated_by: usize,
+    key: u16,
 }
 
 #[derive(Deserialize)]
@@ -204,7 +218,12 @@ impl Behaviour {
             if !me_script::is_valid_script_field_name(name) || !names.insert(name) {
                 return Err(format!("Invalid or duplicate script field {name}"));
             }
-            let id = field.target.resolve(src, n)?;
+            let id = match &field.target {
+                EntityTarget::Source(target) => target.resolve(src, n)?,
+                EntityTarget::Generated(ui) => {
+                    super::generated_ui::control_id(ui.generated_by, ui.key)?
+                }
+            };
             if !scene.entities.iter().any(|e| e.stable_id == id) {
                 return Err(format!("Missing native entity for field {name}"));
             }

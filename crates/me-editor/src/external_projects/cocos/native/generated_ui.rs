@@ -37,6 +37,13 @@ struct Script {
     guid_bytes: [u8; 16],
 }
 
+// Reserved disjoint range for controls materialised at import. Use the
+// same address for the authored entity and every native script reference.
+pub(super) fn control_id(owner: usize, key: u16) -> Result<u64, String> {
+    let component = u32::try_from(owner).map_err(|_| "Invalid generated UI owner")?;
+    Ok((1u64 << 51) | (u64::from(component) << 16) | u64::from(key))
+}
+
 impl GeneratedUi {
     pub(super) fn attach(
         &self,
@@ -66,8 +73,6 @@ impl GeneratedUi {
             .find(|e| e.stable_id == parent && e.rect_transform.is_some())
             .ok_or_else(invalid)?;
         let layer = host.layer;
-        let prefix = (1u64 << 51)
-            | (u64::from(u32::try_from(self.owner_component).map_err(|_| invalid())?) << 16);
         let existing = scene
             .entities
             .iter_mut()
@@ -110,7 +115,7 @@ impl GeneratedUi {
             {
                 return Err(invalid());
             }
-            let id = prefix | u64::from(node.key);
+            let id = control_id(self.owner_component, node.key)?;
             let mut child = template.clone();
             child.name = node.name.clone();
             child.stable_id = id;

@@ -198,3 +198,53 @@ fn native_click_data_is_local_to_each_button_even_when_script_is_shared() {
         assert_eq!(field.value, me_script::ScriptFieldValue::Str(data.into()));
     }
 }
+
+#[test]
+fn native_generated_button_target_roundtrips_without_a_name_search() {
+    use me_script::{ScriptEntityRef, ScriptFieldValue};
+    let dir = StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = dir.path().join("Source");
+    let out = dir.path().join("Native");
+    let (doc, mut b) = menu(&root, dir.path());
+    let config = dir.path().join("port.json");
+    for (owner, key) in [(6, 2), (3, 99), (3, 2)] {
+        b["entityFields"][0]["target"] = json!({"generatedBy":owner,"key":key});
+        let request = prepare(&root, &out, &doc, json!([b]));
+        let mut manifest: Value = serde_json::from_slice(&fs::read(&config).unwrap()).unwrap();
+        // The source button and both generated labels have the same name.
+        manifest["generatedUi"] = json!([{"ownerComponent":3,"nodes":[
+            {"key":1,"name":"Title","rect":{},"label":{"text":"first"}},
+            {"key":2,"name":"Title","rect":{},"label":{"text":"second"}}]}]);
+        fs::write(&config, manifest.to_string()).unwrap();
+        let result = import(&request);
+        if owner != 3 || key != 2 {
+            assert!(
+                result
+                    .unwrap_err()
+                    .contains("Missing native entity for field title")
+            );
+            assert!(!out.exists());
+        } else {
+            result.unwrap();
+        }
+    }
+    let path = out.join("assets/scenes/Menu.mscene.ron");
+    let scene = me_scene::load_scene_ron(&path).unwrap();
+    let button = scene
+        .entities
+        .iter()
+        .find(|r| r.ui_button.is_some())
+        .unwrap();
+    let target = scene
+        .entities
+        .iter()
+        .find(|r| r.ui_text.as_ref().is_some_and(|t| t.text == "second"))
+        .unwrap();
+    assert_eq!(target.name, button.name);
+    assert_ne!(target.stable_id, button.stable_id);
+    assert!(target.prefab_link.is_some());
+    assert_eq!(
+        button.scripts[0].fields[0].value,
+        ScriptFieldValue::EntityRef(ScriptEntityRef::Entity(target.stable_id))
+    );
+}
