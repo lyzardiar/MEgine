@@ -164,7 +164,7 @@ fn wait(registry: &mut Registry, refresh: bool) -> Result<()> {
     }
 }
 
-fn output_path(root: &Path, dest: &Path) -> Result<PathBuf> {
+pub(super) fn output_path(root: &Path, dest: &Path) -> Result<PathBuf> {
     let dest = std::path::absolute(dest).map_err(err)?;
     let parent = dest.parent().ok_or("Missing output parent")?;
     source::check_chain(parent).map_err(|_| "Choose an existing output parent without links")?;
@@ -189,7 +189,7 @@ fn err(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
-fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
+pub(super) fn write_json(path: &Path, value: &impl Serialize) -> Result<()> {
     let mut writer = BufWriter::new(fs::File::create_new(path).map_err(err)?);
     serde_json::to_writer(&mut writer, value).map_err(err)?;
     writer

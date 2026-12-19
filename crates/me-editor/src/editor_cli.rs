@@ -16,7 +16,13 @@ use crate::{
 };
 
 pub(super) fn run() {
-    let args_os: Vec<_> = std::env::args_os().skip(1).collect();
+    let mut args_os: Vec<_> = std::env::args_os().skip(1).collect();
+    if args_os.iter().any(|arg| arg == "--import-cocos" || arg == "--import-document" || arg == "--import-to") {
+        args_os = external_projects::cocos::native::import(&args_os).unwrap_or_else(|error| {
+            eprintln!("Native Cocos import failed: {error}");
+            std::process::exit(1);
+        });
+    }
     if let Some(result) = game_input::touch::verify_if_requested(&args_os) {
         if let Err(error) = result { eprintln!("{error}"); std::process::exit(1); }
         return;
