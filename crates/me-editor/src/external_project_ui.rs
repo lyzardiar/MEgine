@@ -5,6 +5,7 @@ mod link;
 mod input;
 mod view;
 mod replay;
+mod read_only_link;
 
 #[cfg(test)]
 #[path = "external_project_ui/top_menu_pointer_probe.rs"]
@@ -39,6 +40,7 @@ enum Dialog {
     Rejected,
     Choice { root: PathBuf, matches: Vec<(Declaration, Probe)>, selected: Option<usize> },
     ProbeReport,
+    CreatorLink(Result<read_only_link::Plan, String>),
 }
 
 enum Effect { Browse(Folder), Copy(String), Paste, Native(PathBuf) }
@@ -165,6 +167,7 @@ pub(crate) struct State {
     effect: Option<Effect>,
     selected: Option<Selection>,
     selected_scene: Option<String>,
+    explicit_link_scene: Option<String>,
     startup_scene_path: Option<String>,
     project_scenes: bool,
     asset_query: String,
@@ -215,7 +218,7 @@ impl State {
             thumbnail_prefetch,
             registry, dialog: None, underlying: None, path: String::new(), select_path: false, ime_preedit: String::new(), error: None,
             notice: None, blocked: None, pending: None, retry_setting: None, effect: None, selected: None,
-            selected_scene: None, startup_scene_path: None, project_scenes: false, asset_query: String::new(), asset_tree: AssetTree::default(),
+            selected_scene: None, explicit_link_scene: None, startup_scene_path: None, project_scenes: false, asset_query: String::new(), asset_tree: AssetTree::default(),
             project_open: BTreeSet::from(["assets".into()]), hierarchy_closed: BTreeSet::new(),
             targeted_field: None, left_tab: LeftTab::Project, content: Content::Preview, references: false, pages: Pages::default(),
             project_scroll: Cell::new(ScrollWindow::default()), hierarchy_scroll: Cell::new(ScrollWindow::default()),
@@ -274,6 +277,7 @@ impl State {
 
     fn open_scene(&mut self, id: String) {
         self.notice = None;
+        self.explicit_link_scene = Some(id.clone());
         let asset_id = self.session().and_then(|session| {
             let scene = session.data.scenes.iter().find(|scene| scene.id == id)?;
             session.data.assets.entries().iter().find(|asset| asset.path == scene.path).map(|asset| asset.id.clone())
@@ -396,6 +400,7 @@ impl State {
     fn clear_view(&mut self) {
         self.selected = None;
         self.selected_scene = None;
+        self.explicit_link_scene = None;
         self.project_scenes = false;
         self.asset_query.clear();
         self.asset_tree = AssetTree::default();

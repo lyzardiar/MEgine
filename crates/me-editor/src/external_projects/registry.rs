@@ -113,6 +113,8 @@ impl Registry {
         Ok(())
     }
 
+    pub fn creator_engine(&self) -> Option<&Path> { self.creator_engine.as_deref() }
+
     pub fn list(&self) -> Vec<(Declaration, bool)> {
         self.adapters.values().map(|adapter| {
             let declaration = adapter.declaration();

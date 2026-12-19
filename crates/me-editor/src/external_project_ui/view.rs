@@ -225,6 +225,9 @@ fn actions(ui: &mut Ui<'_>, root: UiNodeId, width: f32) {
     let stale = session.stale;
     let issues = ui.ui().report_issues().len();
     let busy = ui.ui().registry.busy() && ui.ui().pending.is_none();
+    let offer_link = probe.declaration.is_some_and(|adapter| adapter.id == "cocos.creator");
+    let inline_link = offer_link && width >= 700.0;
+    let top_link = offer_link && !inline_link;
     let bar = ui.panel(root, "ExternalHeader", [0.0, TITLE, width, 65.0], pk::SIDE, true);
     if ui.ui().link.is_some() {
         linked::toolbar(ui,bar,width,&name,&root_text,stale,busy);
@@ -234,17 +237,24 @@ fn actions(ui: &mut Ui<'_>, root: UiNodeId, width: f32) {
     if let Some(node) = ui.tree.get_mut(lock) { node.style.absolute_pos = Some([12.0, 8.0]); }
     ui.tree.add_child(bar, lock);
     let has_notice = ui.ui().notice.is_some();
-    ui.label(bar, "ExternalTitle", format!("{name}   {adapter} {version}   Read-only"), [32.0, 5.0, width - if busy || stale || has_notice { 350.0 } else { 45.0 }, 24.0], pk::HI, 13.0);
+    let top_reserve = if top_link { 120.0 } else { 0.0 };
+    ui.label(bar, "ExternalTitle", format!("{name}   {adapter} {version}   Read-only"), [32.0, 5.0, (width - top_reserve - if busy || stale || has_notice { 350.0 } else { 45.0 }).max(0.0), 24.0], pk::HI, 13.0);
     let progress = ui.ui().registry.scan_status();
     let state_label = if busy && ui.ui().startup_scene_path.is_some() { "Opening prefab…" }
         else if busy { progress.as_deref().unwrap_or("Refreshing… · Showing previous snapshot") } else if stale { "Snapshot out of date" } else { "" };
     if !busy && let Some(notice) = ui.ui().notice.clone() {
-        ui.copy(bar, "ExternalSnapshotStatus", state_label, &notice, [width - 311.0, 4.0, 301.0, ROW], false);
+        ui.copy(bar, "ExternalSnapshotStatus", state_label, &notice, [width - 311.0 - top_reserve, 4.0, 301.0, ROW], false);
     } else {
-        ui.label(bar, "ExternalSnapshotStatus", state_label, [width - 306.0, 6.0, 296.0, 24.0], pk::MUTED, 12.0);
+        ui.label(bar, "ExternalSnapshotStatus", state_label, [width - 306.0 - top_reserve, 6.0, 296.0, 24.0], pk::MUTED, 12.0);
     }
     let action_x = width - 509.0;
-    ui.copy_path(bar, "ExternalRootPath", "Folder", &root_text, [8.0, 32.0, (action_x - 16.0).max(0.0), 28.0], false);
+    let root_end = if inline_link { action_x - 121.0 } else { action_x };
+    ui.copy_path(bar, "ExternalRootPath", "Folder", &root_text, [8.0, 32.0, (root_end - 16.0).max(0.0), 28.0], false);
+    if inline_link {
+        ui.button(bar, "ExternalCreatorLink", "Link & Edit…", [action_x - 120.0, 33.0, 114.0, 28.0], false);
+    } else if top_link {
+        ui.button(bar, "ExternalCreatorLink", "Link & Edit…", [width - 122.0, 3.0, 112.0, 24.0], false);
+    }
     let (refresh_id, refresh_text) = if busy { ("ExternalCancelRefresh", "Cancel Refresh") } else if stale { ("ExternalRefresh", "Retry") } else { ("ExternalRefresh", "Refresh") };
     ui.button(bar, refresh_id, refresh_text, [action_x, 33.0, 105.0, 28.0], false);
     ui.button(bar, "ExternalOpenReport", format!("Report ({issues})"), [action_x + 111.0, 33.0, 94.0, 28.0], ui.ui().content == Content::Report);

@@ -51,6 +51,8 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) {
             if let Some(Dialog::Folder(kind)) = ui.dialog { ui.effect = Some(Effect::Browse(kind)); }
         }
         "ExternalPath" => {}
+        "ExternalCreatorLink" => ui.show_read_only_link(),
+        "ExternalCreatorLinkConfirm" => ui.confirm_read_only_link(),
         "ExternalSubmit" => {
             let Some(Dialog::Folder(kind)) = ui.dialog else { return; };
             let entered = ui.path.trim();

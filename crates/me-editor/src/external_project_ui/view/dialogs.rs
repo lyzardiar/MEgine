@@ -8,6 +8,7 @@ pub(super) fn attach(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
         Dialog::Settings => 298.0, Dialog::Disable { .. } => 142.0, Dialog::Folder(_) => 184.0, Dialog::Pending => 174.0,
         Dialog::Rejected => 270.0, Dialog::Choice { matches, .. } => 154.0 + matches.len().min(8) as f32 * ROW,
         Dialog::ProbeReport => 560.0,
+        Dialog::CreatorLink(_) => 263.0,
     }.min((height - 32.0).max(0.0));
     let overlay = ui.node(root, "ExternalOverlay", WidgetKind::Panel, [0.0, 0.0, width, height], UiStyle {
         popup: true, fill_color: [0.12, 0.09, 0.13, 0.42], corner_radius: 0.0, ..Default::default()
@@ -56,6 +57,30 @@ pub(super) fn attach(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
             ui.copy_path(panel, "ExternalProbePath", "Folder", &path, [6.0, 38.0, width - 12.0, ROW], false);
             report(ui, panel, [5.0, 66.0, width - 10.0, h - 111.0], true);
             footer(ui, panel, width, h, &[("ExternalCancel", "Back", 80.0)]);
+        }
+        Dialog::CreatorLink(plan) => creator_link(ui, panel, width, h, plan),
+    }
+}
+
+fn creator_link(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32, plan: &Result<read_only_link::Plan, String>) {
+    heading(ui, panel, width, "Link & Edit in Creator");
+    match plan {
+        Ok(plan) => {
+            ui.copy_path(panel, "ExternalLinkProject", "Project", &me_project::cache_paths::display(&plan.root), [6.0, 40.0, width - 12.0, ROW], false);
+            ui.copy_path(panel, "ExternalLinkEngine", "Creator", &me_project::cache_paths::display(&plan.engine), [6.0, 64.0, width - 12.0, ROW], false);
+            ui.copy_path(panel, "ExternalLinkEntry", "Start scene", &plan.entry, [6.0, 88.0, width - 12.0, ROW], false);
+            ui.label(panel, "ExternalLinkWarning1", "Creator will open this project and may run its scripts and extensions.", [13.0, 123.0, width - 26.0, ROW], pk::WARN, 13.0);
+            ui.label(panel, "ExternalLinkWarning2", "Creator may create import metadata. Only continue if you trust this project.", [13.0, 147.0, width - 26.0, ROW], pk::WARN, 13.0);
+            error(ui, panel, width, 176.0);
+            footer(ui, panel, width, height, &[("ExternalCreatorLinkConfirm", "Trust & Link", 117.0), ("ExternalCancel", "Cancel", 80.0)]);
+        }
+        Err(reason) => {
+            ui.copy(panel, "ExternalLinkReason", "", reason, [6.0, 43.0, width - 12.0, ROW], false);
+            ui.label(panel, "ExternalLinkGuide1", "This preview is read-only. To start Creator Link you can use the trusted", [13.0, 82.0, width - 26.0, ROW], pk::TEXT, 13.0);
+            ui.label(panel, "ExternalLinkGuide2", "MEngine launcher from its repository, choosing your own .scene file:", [13.0, 106.0, width - 26.0, ROW], pk::TEXT, 13.0);
+            ui.copy(panel, "ExternalLinkCommand", "", "start-creator.bat \"<project>\" \"<Creator 3.8.5 installation>\" \"assets/start.scene\"", [6.0, 137.0, width - 12.0, ROW], false);
+            ui.label(panel, "ExternalLinkGuide3", "Only run it for projects you trust. It installs the extension and opens the project.", [13.0, 171.0, width - 26.0, ROW], pk::WARN, 12.0);
+            footer(ui, panel, width, height, &[("ExternalCancel", "Close", 80.0)]);
         }
     }
 }
