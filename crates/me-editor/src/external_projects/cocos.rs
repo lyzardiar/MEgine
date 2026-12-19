@@ -1,5 +1,6 @@
 mod assets;
 mod instances;
+pub(crate) mod native;
 mod preview;
 mod references;
 mod scene;

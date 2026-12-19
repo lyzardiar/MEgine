@@ -10,7 +10,7 @@ const MAX_DECODED_TEXTURE_BYTES: u64 = 64 * 1024 * 1024;
 const MAX_DECODED_GENERATION_BYTES: u64 = 128 * 1024 * 1024;
 
 #[derive(Debug, Clone, Copy)]
-pub(super) enum TextureError {
+pub(in crate::external_projects::cocos) enum TextureError {
     Unsupported,
     InvalidFrame,
     InvalidImage,
@@ -18,7 +18,7 @@ pub(super) enum TextureError {
 }
 
 impl TextureError {
-    pub(super) fn code(self) -> &'static str {
+    pub(in crate::external_projects::cocos) fn code(self) -> &'static str {
         match self {
             Self::Unsupported => "SPRITE_FRAME_UNSUPPORTED",
             Self::InvalidFrame | Self::InvalidImage => "INVALID_SPRITE_FRAME",
@@ -26,7 +26,7 @@ impl TextureError {
         }
     }
 
-    pub(super) fn message(self) -> &'static str {
+    pub(in crate::external_projects::cocos) fn message(self) -> &'static str {
         match self {
             Self::Unsupported => "Preview supports independent PNG, JPEG or WebP SpriteFrames without rotated or packed regions",
             Self::InvalidFrame => "SpriteFrame crop or original size is invalid",
@@ -37,18 +37,18 @@ impl TextureError {
 }
 
 #[derive(Clone, Debug)]
-pub(super) struct Frame {
-    pub(super) image: Arc<RgbaImage>,
-    pub(super) crop: [u32; 4],
-    pub(super) original_size: Vec2,
-    pub(super) offset: Vec2,
-    pub(super) nearest: [bool; 2],
+pub(in crate::external_projects::cocos) struct Frame {
+    pub(in crate::external_projects::cocos) image: Arc<RgbaImage>,
+    pub(in crate::external_projects::cocos) crop: [u32; 4],
+    pub(in crate::external_projects::cocos) original_size: Vec2,
+    pub(in crate::external_projects::cocos) offset: Vec2,
+    pub(in crate::external_projects::cocos) nearest: [bool; 2],
 }
 
 impl Frame {
-    pub(super) fn size(&self) -> Vec2 { Vec2::new(self.crop[2] as f32, self.crop[3] as f32) }
+    pub(in crate::external_projects::cocos) fn size(&self) -> Vec2 { Vec2::new(self.crop[2] as f32, self.crop[3] as f32) }
 
-    pub(super) fn bounds(&self, size: Vec2, anchor: Vec2, trimmed: bool) -> (Vec2, Vec2) {
+    pub(in crate::external_projects::cocos) fn bounds(&self, size: Vec2, anchor: Vec2, trimmed: bool) -> (Vec2, Vec2) {
         let min = -size * anchor;
         if trimmed { return (min, min + size); }
         let trimmed_size = self.size();
@@ -66,7 +66,7 @@ pub(crate) struct TextureCache {
 }
 
 impl TextureCache {
-    pub(super) fn frame(&mut self, assets: &AssetIndex, source: &Source, asset: &AssetCandidate) -> Result<Frame, TextureError> {
+    pub(in crate::external_projects::cocos) fn frame(&mut self, assets: &AssetIndex, source: &Source, asset: &AssetCandidate) -> Result<Frame, TextureError> {
         let metadata = &asset.meta["userData"];
         if asset.importer != "sprite-frame" || flag(metadata, "rotated", false) || !flag(metadata, "isUuid", true)
             || metadata["atlasUuid"].as_str().is_some_and(|atlas| !atlas.is_empty()) || unsigned(metadata, "meshType", 0) != 0 {
@@ -99,7 +99,7 @@ impl TextureCache {
         Ok(Frame { image, crop, original_size, offset, nearest })
     }
 
-    pub(super) fn image(&mut self, source: &Source, path: &str) -> Result<Arc<RgbaImage>, TextureError> {
+    pub(in crate::external_projects::cocos) fn image(&mut self, source: &Source, path: &str) -> Result<Arc<RgbaImage>, TextureError> {
         if let Some(cached) = self.images.get(path) { return cached.clone(); }
         let image = self.load(source, path);
         self.images.insert(path.to_owned(), image.clone());
@@ -123,7 +123,7 @@ impl TextureCache {
         Ok(size)
     }
 
-    pub(super) fn reserve_rgba(&mut self, width: u32, height: u32) -> Result<(), TextureError> {
+    pub(in crate::external_projects::cocos) fn reserve_rgba(&mut self, width: u32, height: u32) -> Result<(), TextureError> {
         self.decoded_bytes += self.rgba_size(width, height)?;
         Ok(())
     }

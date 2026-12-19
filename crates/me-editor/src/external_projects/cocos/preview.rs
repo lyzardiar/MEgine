@@ -3,7 +3,7 @@ mod spine;
 mod raster;
 mod drag;
 mod mapping;
-mod textures;
+pub(super) mod textures;
 #[cfg(test)]
 mod tests;
 
