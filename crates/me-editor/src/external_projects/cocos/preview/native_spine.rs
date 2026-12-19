@@ -14,6 +14,7 @@ mod sheets;
 
 pub(in crate::external_projects::cocos) struct BakedSlots {
     pub parts: Vec<Attachment>,
+    pub tracks: Vec<Vec<me_anim::SpriteFrameRef>>,
     pub frames: u32,
     pub duration: f32,
 }
@@ -30,11 +31,14 @@ pub(in crate::external_projects::cocos) fn bake_slots(
 ) -> Result<BakedSlots, String> {
     let samples = super::spine::animated::sample(source, assets, raw, animation, fps)?;
     let mut parts = Vec::with_capacity(samples.names.len());
+    let mut tracks = Vec::with_capacity(samples.names.len());
     let tint = super::color(raw, "_color", [255; 4]);
     for slot in 0..samples.names.len() {
         source.check_cancelled().map_err(|e| format!("{e:?}"))?;
-        let relative = format!("assets/spine/Motion_{}_{slot:03}.png", &key[..28]);
-        let mut part = sheets::bake(project, &samples, slot, &relative, remaining)?;
+        let relative = format!("assets/spine/Motion_{}_{slot:03}", &key[..28]);
+        let (mut part, frames) = sheets::bake(project, &samples, slot, &relative, remaining)
+            .map_err(|e| format!("Spine {animation}, slot {}: {e}", samples.names[slot]))?;
+        tracks.push(frames);
         part.image.color = std::array::from_fn(|c| {
             f32::from(samples.frames[0][slot].color[c]) * f32::from(tint[c]) / (255.0 * 255.0)
         });
@@ -43,6 +47,7 @@ pub(in crate::external_projects::cocos) fn bake_slots(
     Ok(BakedSlots {
         frames: samples.frames.len() as u32,
         duration: samples.duration,
+        tracks,
         parts,
     })
 }

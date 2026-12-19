@@ -1,9 +1,10 @@
-//! Bake a bone-only Spine loop into one independently editable multiple-sprite
-//! texture per slot. No composited character frames or runtime atlas parser.
+//! Bake a bone-only Spine loop into independently editable multiple-sprite
+//! sheets per slot. No composited character frames or runtime atlas parser.
 use super::super::spine::animated::Samples;
 use super::{Attachment, RectTransform, Sprite, UiImage, raster, write_texture};
 use glam::Vec2;
 use image::{Rgba, RgbaImage};
+use me_anim::SpriteFrameRef;
 use me_asset::{AssetMeta, ImporterKind, SpriteFilterMode, SpriteMode};
 use std::path::Path;
 
@@ -57,6 +58,13 @@ struct Grid {
     frame: [u32; 2],
 }
 impl Grid {
+    fn capacity(frame: [u32; 2]) -> Result<usize, String> {
+        if frame.iter().any(|&v| v == 0 || v > MAX_DIM - 2 * PAD) {
+            return Err(format!("Oversized or empty animation cell {frame:?}"));
+        }
+        let [cols, rows] = frame.map(|v| MAX_DIM / (v + PAD * 2));
+        Ok((cols * rows).min(360) as usize)
+    }
     fn new(frame: [u32; 2], count: u32) -> Result<Self, String> {
         if count == 0 || count > 360 || frame.iter().any(|&v| v == 0 || v > MAX_DIM - 2 * PAD) {
             return Err("Invalid native Spine atlas dimensions".into());
@@ -94,12 +102,14 @@ pub(super) fn bake(
     project: &Path,
     samples: &Samples,
     slot: usize,
-    relative: &str,
+    stem: &str,
     remaining: &mut u64,
-) -> Result<Attachment, String> {
+) -> Result<(Attachment, Vec<SpriteFrameRef>), String> {
     let mut lo = Vec2::splat(f32::INFINITY);
     let mut hi = Vec2::splat(f32::NEG_INFINITY);
-    let mut density = 1.0_f32;
+    // Source atlases may intentionally be at half resolution. Do not
+    // duplicate every texel four times by assuming one pixel per world unit.
+    let mut densities = Vec::with_capacity(samples.frames.len());
     let mut bases = Vec::with_capacity(samples.frames.len());
     for pose in &samples.frames {
         let sprite = &pose[slot];
@@ -108,67 +118,91 @@ pub(super) fn bake(
         lo = lo.min(min);
         hi = hi.max(max);
         let [_, _, w, h] = sprite.frame.crop;
-        density = density.max((w as f32 * h as f32 / basis.det.abs()).sqrt().min(4.0));
+        densities.push(
+            (w as f32 * h as f32 / basis.det.abs())
+                .sqrt()
+                .clamp(0.25, 4.0),
+        );
         bases.push(basis);
     }
     if !lo.is_finite() || !hi.is_finite() || hi.cmple(lo).any() {
         return Err("Invalid Spine animation bounds".into());
     }
+    densities.sort_unstable_by(f32::total_cmp);
+    let density = densities[densities.len() / 2];
     let origin = (lo * density).floor();
     let size = (hi * density).ceil() - origin;
-    let grid = Grid::new(size.as_uvec2().to_array(), samples.frames.len() as u32)?;
-    let [w, h] = grid.extent;
-    *remaining = remaining
-        .checked_sub(u64::from(w) * u64::from(h) * 4)
-        .ok_or("Decoded animation sheets exceed the native import budget")?;
-    let mut sheet = RgbaImage::new(w, h);
-    let mut meta = AssetMeta::for_path(relative, ImporterKind::Sprite);
-    meta.sprite.mode = SpriteMode::Multiple;
-    let nearest = samples.frames[0][slot].frame.nearest == [true; 2];
-    meta.sprite.filter_mode = if nearest {
-        SpriteFilterMode::Nearest
-    } else {
-        SpriteFilterMode::Linear
-    };
-    for (index, (frame, basis)) in samples.frames.iter().zip(&bases).enumerate() {
-        let region = grid.region(index as u32);
-        meta.sprite
-            .add_slice(format!("Pose {index:03}"), region)
-            .map_err(|e| e.to_string())?;
-        let sprite = &frame[slot];
-        let [left, top, width, height] = region;
-        for row in 0..height {
-            let y = (origin.y + (height - row) as f32 - 0.5) / density;
-            for column in 0..width {
-                let x = (origin.x + column as f32 + 0.5) / density;
-                if let Some([u, v]) = basis.uv(Vec2::new(x, y)) {
-                    let pixel =
-                        raster::sample(&sprite.frame, u, v, nearest).map(|t| t.round() as u8);
-                    sheet.put_pixel(left + column, top + row, Rgba(pixel));
+    let cell = size.as_uvec2().to_array();
+    let capacity = Grid::capacity(cell)?;
+    let mut refs = Vec::with_capacity(bases.len());
+    for (page, chunk) in bases.chunks(capacity).enumerate() {
+        let grid = Grid::new(cell, chunk.len() as u32)?;
+        let relative = format!("{stem}_{page:02}.png");
+        let [w, h] = grid.extent;
+        *remaining = remaining
+            .checked_sub(u64::from(w) * u64::from(h) * 4)
+            .ok_or("Decoded animation sheets exceed the native import budget")?;
+        let mut sheet = RgbaImage::new(w, h);
+        let mut meta = AssetMeta::for_path(&relative, ImporterKind::Sprite);
+        meta.sprite.mode = SpriteMode::Multiple;
+        let nearest = samples.frames[0][slot].frame.nearest == [true; 2];
+        meta.sprite.filter_mode = if nearest {
+            SpriteFilterMode::Nearest
+        } else {
+            SpriteFilterMode::Linear
+        };
+        for (local, basis) in chunk.iter().enumerate() {
+            let index = page * capacity + local;
+            let frame = &samples.frames[index];
+            let region = grid.region(local as u32);
+            let id = meta
+                .sprite
+                .add_slice(format!("Pose {index:03}"), region)
+                .map_err(|e| e.to_string())?;
+            refs.push(SpriteFrameRef {
+                sprite_guid: meta.guid,
+                sprite_path: relative.clone(),
+                sprite_slice_id: id,
+            });
+            let sprite = &frame[slot];
+            let [left, top, width, height] = region;
+            for row in 0..height {
+                let y = (origin.y + (height - row) as f32 - 0.5) / density;
+                for column in 0..width {
+                    let x = (origin.x + column as f32 + 0.5) / density;
+                    if let Some([u, v]) = basis.uv(Vec2::new(x, y)) {
+                        let pixel =
+                            raster::sample(&sprite.frame, u, v, nearest).map(|t| t.round() as u8);
+                        sheet.put_pixel(left + column, top + row, Rgba(pixel));
+                    }
                 }
             }
         }
+        meta.sprite
+            .validate(grid.extent)
+            .map_err(|e| e.to_string())?;
+        write_texture(project, &relative, &sheet, &meta)?;
     }
-    meta.sprite
-        .validate(grid.extent)
-        .map_err(|e| e.to_string())?;
-    write_texture(project, relative, &sheet, &meta)?;
-    Ok(Attachment {
-        name: samples.names[slot].clone(),
-        rect: RectTransform {
-            anchored_position: ((origin + size * 0.5) / density).to_array(),
-            size_delta: (size / density).to_array(),
-            ..Default::default()
+    let first = refs.first().ok_or("Empty animation sheet")?;
+    Ok((
+        Attachment {
+            name: samples.names[slot].clone(),
+            rect: RectTransform {
+                anchored_position: ((origin + size * 0.5) / density).to_array(),
+                size_delta: (size / density).to_array(),
+                ..Default::default()
+            },
+            scale: [1.0; 3],
+            image: UiImage {
+                sprite_guid: Some(first.sprite_guid),
+                sprite_path: first.sprite_path.clone(),
+                sprite_slice_id: first.sprite_slice_id,
+                raycast_target: false,
+                ..Default::default()
+            },
         },
-        scale: [1.0; 3],
-        image: UiImage {
-            sprite_guid: Some(meta.guid),
-            sprite_path: relative.to_owned(),
-            sprite_slice_id: 1,
-            raycast_target: false,
-            ..Default::default()
-        },
-    })
+        refs,
+    ))
 }
 
 #[cfg(test)]
@@ -186,6 +220,15 @@ mod tests {
             }
         }
         assert!(Grid::new([4095, 4095], 2).is_err());
+        let dims = [299, 319];
+        let n = Grid::capacity(dims).unwrap();
+        assert!(n < 170);
+        let mut pages = 0;
+        for chunk in (0..170).collect::<Vec<_>>().chunks(n) {
+            Grid::new(dims, chunk.len() as u32).unwrap();
+            pages += 1;
+        }
+        assert_eq!(pages, 2);
         assert!(Grid::new([64, 64], 0).is_err());
     }
     #[test]

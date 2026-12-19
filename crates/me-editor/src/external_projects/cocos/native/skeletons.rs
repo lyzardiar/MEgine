@@ -5,7 +5,7 @@ use super::super::{
     preview::native_spine::{self, Attachment},
 };
 use super::{catalog::Catalog, convert::attachment_id, motion::save_clip};
-use me_anim::{AnimationClip2D, Key2D, SpriteFrameRef, Track2D, TrackKind2D, WrapMode2D};
+use me_anim::{AnimationClip2D, Key2D, Track2D, TrackKind2D, WrapMode2D};
 use me_scene::{
     AnimationDriver2D, AnimationTarget2D, SerializedAnimationBinding2D, SerializedAnimationPlayer2D,
 };
@@ -79,17 +79,14 @@ impl SkeletonClip {
         )?;
         let mut tracks = Vec::new();
         let mut bindings = Vec::new();
-        for (index, part) in baked.parts.iter().enumerate() {
+        for (index, frames) in baked.tracks.into_iter().enumerate() {
             let slot = index as u32 + 1;
-            let sprite_guid = part.image.sprite_guid.ok_or_else(invalid)?;
-            let keys = (0..baked.frames)
-                .map(|tick| Key2D {
-                    tick,
-                    value: SpriteFrameRef {
-                        sprite_guid,
-                        sprite_path: part.image.sprite_path.clone(),
-                        sprite_slice_id: tick + 1,
-                    },
+            let keys = frames
+                .into_iter()
+                .enumerate()
+                .map(|(t, value)| Key2D {
+                    tick: t as u32,
+                    value,
                 })
                 .collect();
             tracks.push(Track2D {
