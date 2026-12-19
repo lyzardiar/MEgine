@@ -309,6 +309,8 @@ fn build_build_settings(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, m
     );
 
     let hint = state.player_build.hint();
+    let published = crate::player_build::published_player(state)
+        .map(|player| format!("Built Player: {}", me_project::cache_paths::display(player)));
     if let Some(hint) = hint {
         let feedback = tree.spawn("BuildFailure", WidgetKind::Panel, UiStyle {
             direction: FlexDir::Column, gap: 2.0, flex_shrink: 0.0, ..Default::default()
@@ -327,6 +329,22 @@ fn build_build_settings(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, m
             tree.add_child(feedback, label);
         }
         tree.add_child(pane, feedback);
+    }
+    if let Some(message) = &published {
+        let result = tree.spawn("BuildPublished", WidgetKind::Panel, UiStyle {
+            direction: FlexDir::Column, gap: 4.0, flex_shrink: 0.0, ..Default::default()
+        });
+        let summary = kit::text(tree, "BuildPublished::summary", message, 11.5, pk::HI, FontKind::SansSemibold, Some(mw - 32.0));
+        tree.add_child(result, summary);
+        let actions = kit::row(tree, "BuildPublished::actions", 24.0, 6.0, [0.0, 0.0]);
+        let reveal = kit::text_btn(tree, state, "BuildRevealPlayer", Some(ic::FOLDER_OPEN), "Show in Explorer", false, 24.0, true, false, pk::TEXT);
+        let copy = kit::text_btn(tree, state, "BuildCopyPlayerPath", None, "Copy Player Path", false, 24.0, true, false, pk::TEXT);
+        tree.get_mut(reveal).unwrap().accessible_label = Some("Show built Player in Explorer".into());
+        tree.get_mut(copy).unwrap().accessible_label = Some("Copy built Player path".into());
+        tree.add_child(actions, reveal);
+        tree.add_child(actions, copy);
+        tree.add_child(result, actions);
+        tree.add_child(pane, result);
     }
     crate::build_scenes::draw(tree, pane, state);
 
@@ -395,7 +413,10 @@ fn build_build_settings(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, m
     }
     tree.add_child(pane, output_row);
     let blocked = crate::player_build::blocked(state);
-    if let Some(status) = blocked.or_else(|| hint.is_none().then_some(state.player_build.status.as_str())) {
+    if let Some(status) = blocked.or_else(|| {
+        let status = state.player_build.status.as_str();
+        (hint.is_none() && published.as_deref() != Some(status)).then_some(status)
+    }) {
         let message = kit::text(tree, "Build::status", status, 11.5, pk::TEXT, FontKind::Sans, Some(mw - 36.0));
         tree.add_child(pane, message);
     }

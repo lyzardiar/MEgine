@@ -247,13 +247,15 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
             };
             crate::state::snap_step::set(state, step, true);
         }
-        "BuildTarget_Win" | "Target_Win64" => state.build_target = BuildTarget::WindowsX64,
-        "BuildTarget_Wasm" | "Target_WebWasm" => state.build_target = BuildTarget::WebWasm,
-        "BuildTarget_Android" | "Target_Android" => state.build_target = BuildTarget::AndroidApk,
+        "BuildTarget_Win" | "Target_Win64" => crate::player_build::select_target(state, BuildTarget::WindowsX64),
+        "BuildTarget_Wasm" | "Target_WebWasm" => crate::player_build::select_target(state, BuildTarget::WebWasm),
+        "BuildTarget_Android" | "Target_Android" => crate::player_build::select_target(state, BuildTarget::AndroidApk),
         "BuildDevToggle" if state.build_target.supports_profile() => state.build_dev = !state.build_dev,
         "BuildDevToggle" => {}
         "BuildOutputBrowse" => state.player_build.request_folder(),
         "BuildCopyLogPath" => crate::player_build::copy_log_path(state),
+        "BuildRevealPlayer" => crate::player_build::reveal_player(state),
+        "BuildCopyPlayerPath" => crate::player_build::copy_player_path(state),
         "RunBuildBtn" | "RunBuildExportBtn" => crate::player_build::start(state),
         _ => return false,
     }

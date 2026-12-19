@@ -13,6 +13,135 @@ fn scene(path: &str) -> ProjectSceneEntry {
     ProjectSceneEntry { path: path.into(), guid: AssetGuid::from_hash(path.as_bytes()), enabled: true }
 }
 
+fn finish_fixture(state: &mut EditorState, target: BuildTarget, result: Result<PathBuf, BuildFailure>) {
+    let (_notify, started) = mpsc::channel();
+    state.player_build.job = Some(Job {
+        project: state.project_root.clone(), target, started, clear_before: None,
+        worker: thread::spawn(move || result),
+    });
+    assert!(published_player(state).is_none());
+    while state.player_build.running() {
+        finish(state);
+        thread::yield_now();
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn published_player_actions_fit_and_use_exact_unicode_executable_path() {
+    use crate::{
+        asset_db::file_actions::FILE_MANAGER_COMMANDS,
+        controls::EditorInputController,
+        inspector_panel::script_console::TEST_CLIPBOARD_WRITE,
+        workspace::{build_editor_ui_tree, find_rect},
+    };
+    use std::ffi::OsStr;
+    use winit::event::{ElementState, MouseButton};
+
+    let tmp = staging();
+    let root = tmp.path().canonicalize().unwrap();
+    let project = root.join("Project");
+    let output = root.join("构建结果 & 带空格,玩家").join("Player");
+    fs::create_dir_all(project.join("assets")).unwrap();
+    fs::create_dir_all(&output).unwrap();
+    let player = output.join("me-player.exe");
+    fs::write(&player, b"fixture only").unwrap();
+    let mut state = EditorState::for_project(project.clone(), project.join("assets"));
+    let mut app = crate::build_editor_shell_app(true);
+    let theme = crate::theme_ext::build_ide_theme();
+    state.active_modal = ActiveModal::BuildSettings;
+    let selected = project.join("assets/source.png");
+    state.selected_asset = Some(selected.clone());
+
+    let initial = build_editor_ui_tree(&theme, &mut app, &state, 360.0, 400.0);
+    assert!(find_rect(&initial, "BuildRevealPlayer").is_none());
+    assert!(find_rect(&initial, "BuildCopyPlayerPath").is_none());
+    finish_fixture(&mut state, BuildTarget::WindowsX64, Ok(player.clone()));
+    assert_eq!(published_player(&state), Some(player.as_path()));
+
+    for width in [360.0, 800.0] {
+        let tree = build_editor_ui_tree(&theme, &mut app, &state, width, 400.0);
+        let dialog = find_rect(&tree, "ModalDialog").unwrap();
+        let summary = find_rect(&tree, "BuildPublished::summary").unwrap();
+        let reveal = find_rect(&tree, "BuildRevealPlayer").unwrap();
+        let copy = find_rect(&tree, "BuildCopyPlayerPath").unwrap();
+        assert!(summary.y + summary.height <= reveal.y);
+        assert!(reveal.x + reveal.width <= copy.x);
+        for rect in [summary, reveal, copy] {
+            assert!(rect.x >= dialog.x && rect.x + rect.width <= dialog.x + dialog.width);
+            assert!(rect.y >= dialog.y && rect.y + rect.height <= dialog.y + dialog.height);
+        }
+    }
+
+    let _ = FILE_MANAGER_COMMANDS.take();
+    TEST_CLIPBOARD_WRITE.set(Some(|_| true));
+    let mut input = EditorInputController::default();
+    for id in ["BuildRevealPlayer", "BuildCopyPlayerPath"] {
+        let tree = build_editor_ui_tree(&theme, &mut app, &state, 360.0, 400.0);
+        let rect = find_rect(&tree, id).unwrap();
+        input.handle_cursor_moved(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5, Some(&tree), &mut state, &mut app);
+        input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut state, &mut app, None);
+        input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut state, &mut app, None);
+    }
+    TEST_CLIPBOARD_WRITE.set(None);
+    let display = to_display_path(&player);
+    let requests = FILE_MANAGER_COMMANDS.take();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].get_program(), OsStr::new("explorer.exe"));
+    assert_eq!(requests[0].get_args().collect::<Vec<_>>(), [OsStr::new("/select,"), display.as_os_str()]);
+    assert_eq!(state.clipboard_text, display.to_string_lossy());
+    assert_eq!(state.selected_asset, Some(selected));
+    assert_eq!(fs::read(&player).unwrap(), b"fixture only");
+
+    fs::remove_file(&player).unwrap();
+    reveal_player(&mut state);
+    assert!(FILE_MANAGER_COMMANDS.take().is_empty());
+    assert!(published_player(&state).is_none());
+    assert!(state.player_build.status.contains("is missing"));
+}
+
+#[test]
+fn published_player_actions_discard_outdated_result_context() {
+    let tmp = staging();
+    let root = tmp.path().canonicalize().unwrap();
+    let mut state = EditorState::for_project(root.clone(), root.join("assets"));
+    state.active_modal = ActiveModal::BuildSettings;
+    let player = root.join("me-player.exe");
+    let mut app = crate::build_editor_shell_app(true);
+    let publish = |state: &mut EditorState| finish_fixture(state, BuildTarget::WindowsX64, Ok(player.clone()));
+
+    publish(&mut state);
+    assert_eq!(published_player(&state), Some(player.as_path()));
+    assert!(crate::tool_actions::handle_tool_command("BuildTarget_Win", &mut state, &mut app));
+    assert!(published_player(&state).is_some(), "reselecting the same target must preserve the result");
+    for id in ["BuildTarget_Wasm", "BuildTarget_Win"] {
+        assert!(crate::tool_actions::handle_tool_command(id, &mut state, &mut app));
+        assert!(published_player(&state).is_none());
+        assert!(!state.player_build.status.contains("Built Player:"));
+    }
+
+    // A Windows job may finish after the user selects a different platform.
+    select_target(&mut state, BuildTarget::AndroidApk);
+    publish(&mut state);
+    select_target(&mut state, BuildTarget::WindowsX64);
+    assert!(published_player(&state).is_none());
+
+    publish(&mut state);
+    finish_fixture(&mut state, BuildTarget::WindowsX64, Err("fixture failure".into()));
+    assert!(published_player(&state).is_none());
+    publish(&mut state);
+    state.scene_dirty = true;
+    start(&mut state);
+    assert!(published_player(&state).is_none() && !state.player_build.running());
+    state.scene_dirty = false;
+
+    publish(&mut state);
+    state.project_root = root.join("Other Project");
+    assert!(published_player(&state).is_none());
+    let replacement = EditorState::for_project(root.clone(), root.join("assets"));
+    assert!(published_player(&replacement).is_none());
+}
+
 #[test]
 fn command_preserves_paths_and_only_sets_a_supported_profile() {
     let root = Path::new("My Project");
@@ -161,7 +290,7 @@ fn active_job_survives_dismissal_and_blocks_duplicate_launch_or_exit_until_polle
     assert!(blocked(&state).unwrap().contains("Save the active scene"));
     let (release, wait) = mpsc::channel();
     let (_notify, started) = mpsc::channel();
-    state.player_build.job = Some(Job { started, clear_before: None, worker: thread::spawn(move || {
+    state.player_build.job = Some(Job { project: state.project_root.clone(), target: state.build_target, started, clear_before: None, worker: thread::spawn(move || {
         wait.recv().unwrap();
         Err("fixture failure".into())
     }) });
@@ -270,6 +399,7 @@ fn windows_build_button_runs_packaged_player() {
     let path = state.player_build.status.strip_prefix("Built Player: ")
         .unwrap_or_else(|| panic!("{}", state.player_build.status));
     let exe = Path::new(path);
+    assert_eq!(to_display_path(published_player(&state).unwrap()), exe);
     let root = exe.parent().unwrap();
     assert!(exe.is_file() && root.join("build-manifest.ron").is_file());
     assert!(!root.join("assets/scenes/Disabled.mscene.bin").exists());
@@ -414,7 +544,7 @@ fn console_auto_clear_build_requires_cli_start_and_preserves_new_diagnostics() {
             if launched { send.send(PathBuf::from("build.log")).unwrap(); }
             Err("build diagnostic".into())
         });
-        state.player_build.job = Some(Job { worker, started, clear_before: checkpoint });
+        state.player_build.job = Some(Job { worker, started, clear_before: checkpoint, project: state.project_root.clone(), target: state.build_target });
         state.log("WARN", "during preparation");
         while state.player_build.running() {
             finish(&mut state);

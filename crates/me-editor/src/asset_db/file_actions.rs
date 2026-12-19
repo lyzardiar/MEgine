@@ -66,6 +66,10 @@ fn file_manager_command(target: &Path) -> Command {
     }
 }
 
+pub(crate) fn reveal_in_file_manager(target: &Path) -> std::io::Result<()> {
+    launch_file_manager(file_manager_command(target))
+}
+
 #[cfg(not(test))]
 fn launch_file_manager(mut command: Command) -> std::io::Result<()> {
     let mut child = command.spawn()?;
@@ -108,7 +112,7 @@ impl EditorState {
             self.log("WARN", format!("Missing asset: {rel}"));
             return;
         }
-        match launch_file_manager(file_manager_command(target)) {
+        match reveal_in_file_manager(target) {
             Ok(()) => self.log("INFO", format!("Requested file manager for '{rel}'")),
             Err(error) => self.log("WARN", format!("Could not open file manager: {error}")),
         }

@@ -18,6 +18,13 @@ struct Job {
     worker: JoinHandle<Result<PathBuf, BuildFailure>>,
     started: mpsc::Receiver<PathBuf>,
     clear_before: Option<u64>,
+    project: PathBuf,
+    target: BuildTarget,
+}
+
+struct PublishedPlayer {
+    project: PathBuf,
+    path: PathBuf,
 }
 
 #[derive(Default)]
@@ -26,6 +33,7 @@ pub(crate) struct BuildState {
     output: Option<PathBuf>,
     browse_requested: bool,
     log_path: Option<PathBuf>,
+    published: Option<PublishedPlayer>,
     hint: Option<String>,
     pub(crate) status: String,
 }
@@ -106,6 +114,21 @@ pub(crate) fn blocked(state: &EditorState) -> Option<&str> {
     None
 }
 
+pub(crate) fn select_target(state: &mut EditorState, target: BuildTarget) {
+    if state.build_target != target {
+        state.build_target = target;
+        if state.player_build.published.take().is_some() {
+            state.player_build.status.clear();
+        }
+    }
+}
+
+pub(crate) fn published_player(state: &EditorState) -> Option<&Path> {
+    if state.player_build.running() || state.build_target != BuildTarget::WindowsX64 { return None; }
+    let published = state.player_build.published.as_ref()?;
+    (published.project == state.project_root).then_some(published.path.as_path())
+}
+
 fn report(state: &mut EditorState, level: &'static str, message: String) {
     state.log(level, message.clone());
     state.player_build.status = message;
@@ -113,6 +136,7 @@ fn report(state: &mut EditorState, level: &'static str, message: String) {
 }
 
 fn report_failure(state: &mut EditorState, error: BuildFailure) {
+    state.player_build.published = None;
     let status = format!("Player build failed: {}", error.message);
     let mut message = status.clone();
     if let Some(hint) = &error.hint {
@@ -141,6 +165,36 @@ pub(crate) fn copy_log_path(state: &mut EditorState) {
         state.log("INFO", "Copied Player build log path.");
     } else {
         state.log("WARN", "Could not copy the Player build log path. See the build log entry in Console.");
+    }
+}
+
+fn published_path_for_action(state: &mut EditorState) -> Option<PathBuf> {
+    if state.active_modal != ActiveModal::BuildSettings { return None; }
+    let path = published_player(state)?.to_owned();
+    if !path.is_file() {
+        state.player_build.published = None;
+        report(state, "WARN", format!("Built Player is missing: {}", to_display_path(&path).display()));
+        return None;
+    }
+    Some(path)
+}
+
+pub(crate) fn reveal_player(state: &mut EditorState) {
+    let Some(path) = published_path_for_action(state) else { return; };
+    match crate::asset_db::file_actions::reveal_in_file_manager(&path) {
+        Ok(()) => state.log("INFO", "Requested file manager for the built Player."),
+        Err(error) => state.log("WARN", format!("Could not open file manager: {error}")),
+    }
+}
+
+pub(crate) fn copy_player_path(state: &mut EditorState) {
+    let Some(path) = published_path_for_action(state) else { return; };
+    let text = to_display_path(&path).to_string_lossy().into_owned();
+    if crate::inspector_panel::script_console::copy_clipboard(&text) {
+        state.clipboard_text = text;
+        state.log("INFO", "Copied built Player path.");
+    } else {
+        state.log("WARN", "Could not copy the built Player path to the system clipboard.");
     }
 }
 
@@ -187,7 +241,19 @@ fn finish(state: &mut EditorState) {
     if !finished { return; }
     let job = state.player_build.job.take().expect("finished Player build");
     match job.worker.join() {
-        Ok(Ok(path)) => report(state, "INFO", format!("Built Player: {}", to_display_path(&path).display())),
+        Ok(Ok(path)) => {
+            let message = format!("Built Player: {}", to_display_path(&path).display());
+            if job.target == BuildTarget::WindowsX64 && (job.target != state.build_target || job.project != state.project_root) {
+                state.log("INFO", message);
+                state.player_build.status.clear();
+                state.player_build.hint = None;
+            } else {
+                if job.target == BuildTarget::WindowsX64 {
+                    state.player_build.published = Some(PublishedPlayer { project: job.project, path });
+                }
+                report(state, "INFO", message);
+            }
+        }
         Ok(Err(error)) => report_failure(state, error),
         Err(_) => report_failure(state, BuildFailure::with_hint("Build worker stopped unexpectedly.",
             "Check the build log if available, then reopen Build Settings and retry.")),
@@ -196,6 +262,7 @@ fn finish(state: &mut EditorState) {
 
 pub(crate) fn start(state: &mut EditorState) {
     if state.active_modal != ActiveModal::BuildSettings || state.player_build.running() { return; }
+    state.player_build.published = None;
     if let Some(reason) = blocked(state) {
         let reason = reason.to_owned();
         report(state, "WARN", reason);
@@ -209,12 +276,14 @@ pub(crate) fn start(state: &mut EditorState) {
     let (manifest, scenes) = state.build_scenes.saved_build_inputs();
     let request = Request { project: state.project_root.clone(), parent, manifest, scenes,
         target: state.build_target, development: state.build_dev };
+    let project = request.project.clone();
+    let target = request.target;
     let (sender, started) = mpsc::channel();
     let clear_before = state.console_clear_on_build.then(|| state.console_checkpoint());
     let label = format!("Preparing {} build from the saved scenes…", request.target.cli_name());
     match thread::Builder::new().name("player-build".into()).spawn(move || request.run(sender)) {
         Ok(worker) => {
-            state.player_build.job = Some(Job { worker, started, clear_before });
+            state.player_build.job = Some(Job { worker, started, clear_before, project, target });
             report(state, "INFO", label);
         }
         Err(error) => report(state, "ERROR", format!("Could not start Player build: {error}")),
