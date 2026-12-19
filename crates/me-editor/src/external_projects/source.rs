@@ -297,7 +297,7 @@ impl Source {
         let mut pending = vec![String::new()];
         let mut retained = 0u64;
         let mut tree_entries = 0usize;
-        let mut scanned = 0usize;
+        let mut entries_visited = 0usize;
         'scan: while let Some(dir) = pending.pop() {
             self.check_cancelled()?;
             let full = if dir.is_empty() { self.root.clone() } else { self.relative(&dir)? };
@@ -314,11 +314,11 @@ impl Source {
             let mut children = Vec::new();
             for child in fs::read_dir(&full)? {
                 self.check_cancelled()?;
-                if scanned == SCAN_LIMIT {
+                if entries_visited == SCAN_LIMIT {
                     capture.issues.push(ReadError::Limit(SCAN_LIMIT as u64).issue(&dir));
                     break 'scan;
                 }
-                scanned += 1;
+                entries_visited += 1;
                 let child = child?;
                 let Ok(name) = child.file_name().into_string() else {
                     capture.issues.push(ReadError::Boundary.issue(&dir));
