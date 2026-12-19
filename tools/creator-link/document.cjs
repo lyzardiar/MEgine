@@ -223,6 +223,14 @@ function createDocumentController(Editor) {
     // query-scene-json cannot resolve this: it returns the *underlying scene*.
     // Retain bounded fingerprints for this document's edited nodes instead.
     let history;
+    // A prefab fileId belongs to its template and may recur in an instance.
+    // Keep one clean IPC hierarchy to verify indexed requests across native edits.
+    let cleanPrefab;
+    function prefabView(doc) {
+        if (!/\.prefab$/i.test(doc.path)) return null;
+        if (cleanPrefab?.uuid !== doc.uuid) cleanPrefab = {uuid: doc.uuid, tree: null};
+        return cleanPrefab;
+    }
     function journal(doc) {
         if (history?.uuid !== doc.uuid) {
             history = {
@@ -269,6 +277,7 @@ function createDocumentController(Editor) {
     }
 
     function assetChanged(uuid) {
+        if (cleanPrefab?.uuid === uuid) cleanPrefab = undefined;
         const record = history;
         if (!record || uuid !== record.uuid || !/\.prefab$/i.test(record.path)) return;
         // An import could be a native save of the undone version. A later
@@ -319,6 +328,7 @@ function createDocumentController(Editor) {
         ]);
         check(typeof dirty === 'boolean', 'Unknown Creator dirty state');
         const uuid = object(current) ? unwrap(current.uuid) : current;
+        if (cleanPrefab && cleanPrefab.uuid !== uuid) cleanPrefab = undefined;
         check(uuid === null || typeof uuid === 'string', 'Unknown Creator document identity');
         const pendingHistory = !nativeOnly && !dirty && history?.uuid === uuid &&
             (history.needsSave || history.pending || await nativeChanges(history));
@@ -382,6 +392,7 @@ function createDocumentController(Editor) {
         const before = await guard(doc);
         const record = journal(doc);
         if (message === 'save-scene') {
+            cleanPrefab = undefined;
             // The native prefab panel emits an AssetDB change for both saves
             // and external imports. Only an acknowledged save establishes a
             // new baseline. Keep the guard if confirmation is interrupted.
@@ -414,10 +425,21 @@ function createDocumentController(Editor) {
         // Only stable IDs or a live UUID can identify the target in this case.
         const positional = locator?.indices && !locator.uuid && !locator._id && !locator.fileId;
         check(!positional || !before.dirty, 'Save and Sync before selecting this node by position');
-        const uuid = locate(await scene('query-node-tree'), doc.path, locator);
+        const view = prefabView(doc);
+        const tree = await scene('query-node-tree');
+        const uuid = locate(tree, doc.path, locator);
         const data = snapshot(doc, uuid, await scene('query-node', uuid), locator);
         const state = await guard(doc);
         check(!positional || !state.dirty, 'Save and Sync before selecting this node by position');
+        if (view) {
+            check(view === cleanPrefab || !locator.indices || locator.uuid, 'Prefab changed during inspection. Sync again');
+            if (!before.dirty && !state.dirty) {
+                view.tree = tree;
+            } else if (locator.indices && locator.fileId && !locator.uuid && !locator._id) {
+                check(view.tree && locate(view.tree, doc.path, locator) === uuid,
+                    'Save and Sync before selecting this prefab node by position');
+            }
+        }
         return { ...data, result: { ...state, ...data.identity, node: data.node, precondition: data.precondition } };
     }
 
@@ -437,15 +459,18 @@ function createDocumentController(Editor) {
         if (!doc.ready || doc.dirty || !doc.path) return doc;
         const uuid = selectedNode();
         if (!uuid) return doc;
-        const root = documentRoot(await scene('query-node-tree'), doc.path);
+        const view = prefabView(doc);
+        const tree = await scene('query-node-tree');
+        const root = documentRoot(tree, doc.path);
         const found = findNode(root, uuid);
         if (!found || selectedNode() !== uuid) return status();
 
         // Native selection and document changes can happen between scene requests.
         const raw = await scene('query-node', uuid);
         const state = await guard(doc);
-        if (state.dirty || !raw || selectedNode() !== uuid) return state;
+        if (state.dirty || !raw || selectedNode() !== uuid || (view && view !== cleanPrefab)) return state;
         const { node, precondition, identity } = snapshot(doc, uuid, raw, { name: unwrap(found.node.name) });
+        if (view) view.tree = tree;
         return { ...state, ...identity, node, precondition, indices: found.indices };
     }
 

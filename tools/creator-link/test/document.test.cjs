@@ -55,7 +55,7 @@ function fixture() {
                 case 'query-is-ready': return state.ready;
                 case 'query-scene-mode': return state.mode;
                 case 'query-dirty': return state.dirty;
-                case 'query-node-tree': return tree;
+                case 'query-node-tree': return structuredClone(tree);
                 case 'query-node':
                     assert.equal(arg, 'title');
                     return structuredClone(node);
@@ -114,6 +114,38 @@ test('selection and sync carry the prefab identity and reject stale or ambiguous
     await assert.rejects(api.inspect(prefab, locator), /fileId/);
     await assert.rejects(api.apply(prefab, {uuid:'title'}, {text:'must not write'}, current.precondition), /precondition/);
     assert.equal(node.__comps__[1].value.string.value, '旧');
+});
+
+test('a repeated prefab fileId cannot redirect inspection after an unsaved native reorder', async () => {
+    const {api, state, node, tree, overrides, effects} = fixture();
+    overrides['query-node'] = uuid => ({...structuredClone(node), uuid: dump(uuid)});
+    const first = await api.inspect(prefab, locator);
+    assert.equal(first.node.uuid, 'title');
+    tree.children[0].children.reverse();
+    state.dirty = true;
+    await assert.rejects(api.inspect(prefab, locator), /Save and Sync/);
+    assert.deepEqual(effects(), [['selection', 'node', ['title']]]);
+    assert.equal((await api.inspect(prefab, {uuid:'title'})).node.uuid, 'title');
+    state.dirty = false;
+    state.selection = ['other'];
+    const native = await api.sync();
+    assert.equal(native.node.uuid, 'other');
+    assert.deepEqual(native.indices, [1]);
+    state.dirty = true;
+    assert.equal((await api.inspect(prefab, locator)).node.uuid, 'other');
+});
+
+test('dirty fileId inspection requires a clean hierarchy from the same prefab revision', async () => {
+    const {api, state, broadcasts} = fixture();
+    state.dirty = true;
+    await assert.rejects(api.inspect(prefab, locator), /Save and Sync/);
+    state.dirty = false;
+    await api.sync();
+    state.dirty = true;
+    assert.equal((await api.inspect(prefab, locator)).node.uuid, 'title');
+    broadcasts.emit('asset-db:asset-change', 'A', assets[0]);
+    await assert.rejects(api.inspect(prefab, locator), /Save and Sync/);
+    assert.equal((await api.inspect(prefab, {uuid:'title'})).node.uuid, 'title');
 });
 
 test('native prefab undo invalidates the saved node while unchanged status polls reuse the result', async () => {
