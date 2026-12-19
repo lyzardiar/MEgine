@@ -428,6 +428,15 @@ fn preview(ui: &mut Ui<'_>, parent: UiNodeId, rect: Rect) {
         let scope = if scene.serialized.is_some() { "expanded nodes" } else { "nodes" };
         camera.push_str(&format!("{separator}{} {scope}", scene.nodes.len()));
     }
+    let moving = ui.ui().preview.moving.as_ref();
+    if let Some(movement) = moving {
+        let [x, y] = movement.position();
+        camera = format!("Move · X {x:.2}   Y {y:.2}   ·   Release to stage   ·   Esc to cancel");
+    } else if ui.ui().preview.moved.is_some() {
+        camera = "Position preview   ·   Ctrl+S saves the document".into();
+    } else if ui.ui().editing_link() && ui.ui().selection_bounds().is_some() && width >= 585. {
+        camera.push_str("   ·   Drag selected artwork to move   ·   Middle drag to pan");
+    }
     let filtered = !ui.ui().preview.hidden.is_empty();
     let title_width = (width - if filtered { 255.0 } else { 170.0 }).max(0.0);
     ui.label(panel, "ExternalSceneTitle", fit_tail(&t, title_width), [8.0, 5.0, title_width, 24.0], pk::HI, 13.0);
@@ -452,8 +461,9 @@ fn preview(ui: &mut Ui<'_>, parent: UiNodeId, rect: Rect) {
         ui.node(view, "ExternalFrame", WidgetKind::ViewportSlot { view_id: VIEW_ID, title: String::new() },
             [left, top, draw_w, draw_h], UiStyle::default());
         if let Some([x, y, w, h]) = ui.ui().selection_bounds() {
+            let [mx,my] = moving.map_or([0.,0.], |movement| movement.offset);
             ui.node(view, "ExternalSelectionOutline", WidgetKind::Panel,
-                [left + x * zoom - 3., top + y * zoom - 3., w * zoom + 6., h * zoom + 6.],
+                [left + x * zoom + mx - 3., top + y * zoom + my - 3., w * zoom + 6., h * zoom + 6.],
                 UiStyle { overlay: true, hit_test_transparent: true, fill_color: pk::CLEAR, border_color: pk::INFO,
                     border_width: 2.0, corner_radius: 0., ..Default::default() });
         }

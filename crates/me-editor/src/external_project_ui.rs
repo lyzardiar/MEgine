@@ -112,6 +112,8 @@ impl AssetTree {
 
 #[derive(Default)]
 struct Preview {
+    moving: Option<link::movement::Move>,
+    moved: Option<link::movement::Draft>,
     receiver: Option<mpsc::Receiver<Frame>>,
     hidden: BTreeSet<usize>,
     suppressed: BTreeSet<usize>,
@@ -234,6 +236,7 @@ impl State {
 
     pub(crate) fn release_pointer(&mut self) {
         self.drag = None;
+        self.preview.moving = None;
         if let Some(Dialog::CreatorColor(picker)) = &mut self.dialog { picker.release(); }
     }
 
@@ -534,6 +537,7 @@ impl State {
             }
         }
         self.poll_link();
+        self.reconcile_position_draft();
         if let Some(receiver) = &self.preview.receiver {
             match receiver.try_recv() {
                 Ok(frame) => {
@@ -610,7 +614,7 @@ impl State {
         {
             return bounds;
         }
-        let bounds = scene.preview.as_ref()?.owner_bounds(
+        let bounds = self.layout_prepared()?.owner_bounds(
             [pixels.width(), pixels.height()], index, &self.preview.suppressed,
         );
         self.preview.outline.set(Some((serial, index, bounds)));
@@ -650,6 +654,8 @@ impl State {
     }
 
     fn render_preview(&mut self) {
+        self.release_pointer();
+        self.preview.moved = None;
         self.preview.hidden.clear();
         self.preview.suppressed.clear();
         self.preview.rerender = false;
@@ -668,7 +674,7 @@ impl State {
             self.preview.rerender = true;
             return;
         }
-        let Some(prepared) = self.scene().and_then(|scene| scene.preview.clone()) else { return; };
+        let Some(prepared) = self.layout_prepared().cloned() else { return; };
         let hidden = self.preview.suppressed.clone();
         let (send, receive) = mpsc::channel();
         match std::thread::Builder::new().name("external-preview".into()).spawn(move || {

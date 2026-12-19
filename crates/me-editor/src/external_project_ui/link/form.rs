@@ -5,7 +5,7 @@ use winit::keyboard::KeyCode;
 
 // Keep edited values in Creator's practical numeric range without rounding the
 // values returned by an inspection or resending untouched vector components.
-const MAX_MAGNITUDE: f64 = 1e12;
+pub(super) const MAX_MAGNITUDE: f64 = 1e12;
 
 #[derive(Clone, Copy)]
 enum Kind {

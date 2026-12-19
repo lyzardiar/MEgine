@@ -9,7 +9,7 @@ pub(super) use selection::{Coverage, pick};
 
 pub(super) const MAX_SAMPLES: u64 = 64_000_000;
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct Sprite {
     pub(super) mapping: Mapping,
     pub(super) frame: Frame,
@@ -40,6 +40,10 @@ struct Screen {
     max: Vec2,
     center: Vec2,
     scale: Vec2,
+}
+
+pub(super) fn pixel_scale(camera: &PreviewCamera, [width, height]: [u32; 2]) -> Vec2 {
+    Screen::new(camera, width, height).scale
 }
 
 impl Screen {

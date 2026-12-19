@@ -49,6 +49,7 @@ fn stack(layers: Vec<(usize, Sprite)>) -> Prepared {
         owners: owners.into(),
         sprites: sprites.into(),
         coverage: Arc::default(),
+        branch: None,
     }
 }
 

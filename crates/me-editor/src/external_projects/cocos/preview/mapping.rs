@@ -1,6 +1,6 @@
 use super::{Value, Vec2, number, unsigned};
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) enum Mapping {
     Simple,
     Sliced {
@@ -14,7 +14,7 @@ pub(super) enum Mapping {
     },
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub(super) struct Axis {
     dst: [f32; 2],
     src: [f32; 2],

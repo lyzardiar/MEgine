@@ -2,6 +2,7 @@
 mod fields;
 mod form;
 mod launch;
+pub(super) mod movement;
 mod player;
 mod transport;
 mod worker;

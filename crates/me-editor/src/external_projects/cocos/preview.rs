@@ -1,6 +1,7 @@
 mod labels;
 mod spine;
 mod raster;
+mod drag;
 mod mapping;
 mod textures;
 #[cfg(test)]
@@ -80,6 +81,7 @@ pub(crate) struct Prepared {
     pub(crate) issues: Vec<Issue>,
     path: String,
     camera: Option<PreviewCamera>,
+    branch: Option<PreviewBranch>,
     sprites: Arc<[Sprite]>,
     /// One node owner per submitted layer, including glyph and skeleton quads.
     owners: Arc<[usize]>,
@@ -155,7 +157,7 @@ fn frame_size(width: u32, height: u32, dpr: f32) -> Result<[u32; 2], PreviewSize
 
 pub(super) fn prepare(scene: &Scene, assets: &AssetIndex, source: &Source, textures: &mut TextureCache) -> Prepared {
     let mut prepared = Prepared {
-        status: PreviewStatus::Unavailable, issues: Vec::new(), path: scene.path.clone(), camera: None,
+        status: PreviewStatus::Unavailable, issues: Vec::new(), path: scene.path.clone(), camera: None, branch: None,
         sprite_count: 0, label_count: 0, spine_layers: 0, sprites: Arc::default(), owners: Arc::default(),
         coverage: Arc::default(), scene_diagnostic_count: scene.issues.len(),
     };
@@ -163,7 +165,9 @@ pub(super) fn prepare(scene: &Scene, assets: &AssetIndex, source: &Source, textu
         && enabled_components(scene, "cc.Sprite").next().is_none() {
         prepared.issues.push(issue(scene, "SPRITES_INACTIVE", None, "cc.Sprite", "All Sprite components are disabled or on inactive nodes", None));
     }
-    let Some((camera, canvas_index, canvas_delta, canvas_size)) = prepare_camera(scene, &mut prepared.issues) else { return prepared; };
+    let Some((camera, branch, canvas_delta, canvas_size)) = prepare_camera(scene, &mut prepared.issues) else { return prepared; };
+    let canvas_index = branch.root;
+    prepared.branch = Some(branch);
     let mut canvas_branch = HashSet::new();
     let mut labels = labels::Labels::default();
     let mut spines = spine::Spines::default();
@@ -267,7 +271,13 @@ pub(super) fn prepare(scene: &Scene, assets: &AssetIndex, source: &Source, textu
     prepared
 }
 
-type CameraSetup = (PreviewCamera, usize, Vec3, Vec2);
+#[derive(Clone, Copy, Debug)]
+struct PreviewBranch {
+    root: usize,
+    camera_owner: Option<usize>,
+}
+
+type CameraSetup = (PreviewCamera, PreviewBranch, Vec3, Vec2);
 
 fn prefab_camera(scene: &Scene, root: &Node, issues: &mut Vec<Issue>) -> Option<CameraSetup> {
     let transform = root.components.iter().copied().find_map(|index| {
@@ -293,7 +303,7 @@ fn prefab_camera(scene: &Scene, root: &Node, issues: &mut Vec<Issue>) -> Option<
         design_resolution: size.to_array(), visibility: u32::MAX, clear: [0; 4],
         viewport: [0.0, 0.0, 1.0, 1.0], near: 0.0, far: 2000.0, view,
     };
-    Some((camera, root.object_index, Vec3::ZERO, size))
+    Some((camera, PreviewBranch { root: root.object_index, camera_owner: None }, Vec3::ZERO, size))
 }
 
 fn prepare_camera(scene: &Scene, issues: &mut Vec<Issue>) -> Option<CameraSetup> {
@@ -394,7 +404,7 @@ fn prepare_camera(scene: &Scene, issues: &mut Vec<Issue>) -> Option<CameraSetup>
         object_id: camera_id.to_owned(), position: camera_world.w_axis.truncate().to_array(), half_height, design_resolution: design.to_array(),
         visibility, clear: color(camera_value, "_color", [0, 0, 0, 255]), viewport, near, far, view,
     };
-    Some((camera, canvas_node.object_index, canvas_delta, canvas_size))
+    Some((camera, PreviewBranch { root: canvas_node.object_index, camera_owner: Some(camera_node.object_index) }, canvas_delta, canvas_size))
 }
 
 fn align_canvas(scene: &Scene, parent: usize, node: usize, transform: &Value, widget: &Value, design: Vec2) -> Option<(Vec2, Vec3)> {

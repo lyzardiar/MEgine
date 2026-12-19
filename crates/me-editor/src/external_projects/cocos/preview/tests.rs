@@ -4,6 +4,7 @@ use super::mapping::Mapping;
 use super::*;
 
 mod selection;
+mod drag;
 
 fn fixture() -> (Source, AssetIndex, Scene) {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))

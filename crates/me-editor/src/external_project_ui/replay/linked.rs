@@ -369,6 +369,89 @@ fn creator_link_inspects_edits_a_draft_and_syncs_the_native_selection() {
     assert_eq!(text(&replay), initial);
     assert!(matches!(&replay.ui().selected,Some(Selection::Node(selected)) if selected==&id));
     capture(&mut replay, "picked.png");
+    let original = replay.ui().frame().unwrap().1.clone();
+    for cancel in [true, false] {
+        let tree = replay.layout();
+        replay
+            .controls
+            .handle_cursor_moved(x, y, Some(&tree), &mut replay.state, &mut replay.app);
+        replay.controls.handle_mouse_button(
+            MouseButton::Left,
+            ElementState::Pressed,
+            &tree,
+            &mut replay.state,
+            &mut replay.app,
+            None,
+        );
+        replay.controls.handle_cursor_moved(
+            x + 80.,
+            y + 32.,
+            Some(&tree),
+            &mut replay.state,
+            &mut replay.app,
+        );
+        assert!(
+            replay.ui().preview.moving.is_some(),
+            "Selected artwork should move instead of panning"
+        );
+        assert!(!replay.ui().link.as_ref().unwrap().dirty());
+        if cancel {
+            replay.key(KeyCode::Escape, ModifiersState::empty());
+        }
+        replay.controls.handle_mouse_button(
+            MouseButton::Left,
+            ElementState::Released,
+            &tree,
+            &mut replay.state,
+            &mut replay.app,
+            None,
+        );
+        assert_eq!(replay.ui().preview.pan, [19., 36.]);
+        assert!(replay.ui().preview.moving.is_none());
+        assert!(!replay.ui().link_busy());
+        if cancel {
+            assert!(!replay.ui().link.as_ref().unwrap().dirty());
+            assert!(replay.ui().preview.moved.is_none());
+            continue;
+        }
+        assert!(replay.ui().preview.moved.is_some());
+        settle(&mut replay);
+        let patch = replay
+            .ui()
+            .link
+            .as_ref()
+            .unwrap()
+            .form
+            .as_ref()
+            .unwrap()
+            .patch()
+            .unwrap();
+        assert_eq!(patch.as_object().unwrap().len(), 1);
+        assert!(patch["position"]["x"].is_number() && patch["position"]["y"].is_number());
+        assert!(patch["position"].get("z").is_none());
+        let moved = replay
+            .ui()
+            .selection_bounds()
+            .expect("moved artwork bounds");
+        assert!(
+            (moved[0] - outline[0] - 100.).abs() <= 1. && (moved[1] - outline[1] - 40.).abs() <= 1.,
+            "displacement: {outline:?} -> {moved:?}"
+        );
+        let updated = replay.layout();
+        assert_eq!(
+            replay.ui().layout_hit(&updated, [x + 80., y + 32.]),
+            Some(object)
+        );
+        assert!(original.as_raw() != replay.ui().frame().unwrap().1.as_raw());
+        capture(&mut replay, "moved.png");
+        replay.click("LinkRevert").unwrap();
+        settle(&mut replay);
+        assert!(replay.ui().preview.moved.is_none());
+        assert!(
+            original.as_raw() == replay.ui().frame().unwrap().1.as_raw(),
+            "Revert did not restore the original pixels"
+        );
+    }
     replay.click("ExternalFit").unwrap();
     replay.size = [950., 690.];
     replay.click("LinkEditTab").unwrap();

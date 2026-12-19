@@ -354,7 +354,7 @@ fn locate(ui: &mut State, path: &str, owner: Option<&str>, field: Option<&str>) 
 pub(crate) fn text(state: &mut EditorState, text: &str) -> bool {
     let ui = &mut state.external_projects;
     if !ui.routed() { return false; }
-    if ui.link_text(text) {return true;}
+    if ui.preview.moving.is_some() || ui.link_text(text) {return true;}
     if ui.path_focused() {
         if ui.select_path { ui.path.clear(); ui.select_path = false; }
         ui.path.extend(text.chars().filter(|ch| !ch.is_control()));
@@ -373,6 +373,10 @@ pub(crate) fn key(input: EditorKeyInput<'_>, modifiers: ModifiersState, state: &
     if !state.external_projects.routed() { return false; }
     let ui = &mut state.external_projects;
     if !input.pressed { return true; }
+    if ui.preview.moving.is_some() {
+        if input.code == Some(KeyCode::Escape) { ui.release_pointer(); }
+        return true;
+    }
     let ctrl = modifiers.control_key() || modifiers.super_key();
     if !modifiers.alt_key() && state.open_menu == OpenMenu::None && ui.link_key(input.code,ctrl,modifiers.shift_key(),input.repeat) {return true;}
     let action = match input.code {
@@ -509,12 +513,18 @@ pub(crate) fn motion(tree: Option<&UiTree>, point: [f32; 2], state: &mut EditorS
         picker.motion(point);
         return true;
     }
-    if let Some(drag) = &mut ui.drag {
+    if let Some(drag) = &ui.drag {
+        let delta = [point[0] - drag.from[0], point[1] - drag.from[1]];
         if drag.id == "ExternalLayoutClick" {
             if within_click(point, drag.from) { return true; }
-            drag.id = "ExternalPreviewViewport";
+            ui.preview.moving = tree.and_then(|layout| ui.begin_move(layout, drag.from));
+            ui.drag.as_mut().unwrap().id = if ui.preview.moving.is_some() { "ExternalMoveNode" } else { "ExternalPreviewViewport" };
         }
-        let delta = [point[0] - drag.from[0], point[1] - drag.from[1]];
+        if let Some(movement) = &mut ui.preview.moving {
+            movement.offset = delta;
+            return true;
+        }
+        let drag = ui.drag.as_ref().unwrap();
         match drag.id {
             "ExternalSplitLeft" => ui.left_width = (drag.start[0] + delta[0]).max(200.0),
             "ExternalSplitRight" => ui.right_width = (drag.start[0] - delta[0]).max(200.0),
@@ -535,19 +545,7 @@ pub(crate) fn motion(tree: Option<&UiTree>, point: [f32; 2], state: &mut EditorS
 // Only a click selects. Panning, letterboxing and partially clipped layers
 // must not target a different node or discard a pending Inspector draft.
 fn pick_layout(tree: &UiTree, ui: &mut State, [x,y]: [f32;2]) -> Option<()> {
-    if ui.dialog.is_some() || ui.registry.busy() || ui.preview.receiver.is_some() { return None; }
-    let viewport = crate::workspace::find_rect(tree, "ExternalPreviewViewport")?;
-    let frame = crate::workspace::find_rect(tree, "ExternalFrame")?;
-    if !viewport.contains(x,y) || !frame.contains(x,y) || frame.width <= 0. || frame.height <= 0. {
-        return None;
-    }
-    let (_, pixels) = ui.frame()?;
-    let dimensions = [pixels.width(), pixels.height()];
-    let pixel = [
-        (x - frame.x) * dimensions[0] as f32 / frame.width,
-        (y - frame.y) * dimensions[1] as f32 / frame.height,
-    ];
-    let index = ui.scene()?.preview.as_ref()?.pick(dimensions, pixel, &ui.preview.suppressed)?;
+    let index = ui.layout_hit(tree, [x,y])?;
     if ui.link_navigation_blocked("ExternalNode_") { return None; }
     ui.reveal_node(index)?;
     if ui.link.is_some() { ui.link_command("LinkInspect"); }
@@ -573,6 +571,18 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
             return true;
         }
         if picker.press(tree, point) { return true; }
+    }
+    if ui.preview.moving.is_some() {
+        if button == MouseButton::Right && event.is_pressed() {
+            ui.release_pointer();
+        } else if button == MouseButton::Left && !event.is_pressed()
+            && let (Some(drag), Some(mut movement)) = (ui.drag.take(), ui.preview.moving.take())
+            && !within_click(point, drag.from)
+        {
+            movement.offset = [point[0] - drag.from[0], point[1] - drag.from[1]];
+            let _ = ui.stage_move(tree, point, movement);
+        }
+        return true;
     }
     if !event.is_pressed() {
         if let Some(drag) = ui.drag.take()
@@ -631,6 +641,7 @@ pub(crate) fn wheel(delta: MouseScrollDelta, tree: Option<&UiTree>, point: [f32;
     if !ui.routed() { return false; }
     let Some(tree) = tree else { return true; };
     let step = match delta { MouseScrollDelta::LineDelta(_, y) => y, MouseScrollDelta::PixelDelta(p) => p.y as f32 / 36.0 };
+    if ui.preview.moving.is_some() { return true; }
     if ui.dialog.is_some() {
         if step != 0.0 && matches!(ui.dialog, Some(Dialog::CreatorScenes { .. })) {
             ui.creator_scene_page(if step > 0.0 { -1 } else { 1 });
