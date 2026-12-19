@@ -128,6 +128,9 @@ pub(crate) fn open(
         });
     state.close_scene_audio(app);
     state.warn_scene_replacement(app);
+    let scaler = me_ui_bridge::first_active_overlay(&mut app.world)
+        .and_then(|root| app.world.get::<me_scene::CanvasScaler>(root).copied())
+        .unwrap_or_default();
     let ids = me_scene::restore_scene_snapshot(&mut app.world, &document);
     let root_entity = ids[&root];
     let preview = needs_canvas.then(|| {
@@ -137,6 +140,7 @@ pub(crate) fn open(
             .spawn((
                 SceneName("Prefab Preview Canvas".into()),
                 UiCanvas::default(),
+                scaler,
                 LocalTransform::default(),
             ))
             .id();
@@ -152,6 +156,9 @@ pub(crate) fn open(
     state.opened_scene_title = None;
     if needs_canvas || document.entities[0].ui_canvas.is_some() {
         state.frame_2d_scene();
+        if state.canvas_project {
+            state.frame_canvas_document(app);
+        }
     }
     state.sync_skinning_3d(app, renderer);
     state.focus_panel = crate::state::FocusPanel::Hierarchy;

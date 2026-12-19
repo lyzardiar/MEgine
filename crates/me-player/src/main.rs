@@ -288,6 +288,7 @@ struct PlayerWindowApp {
     no_gpu_timestamps: bool,
     width: u32,
     height: u32,
+    portrait_reference: Option<[u32; 2]>,
     canvas: Option<PlayerCanvas>,
     canvas_input: NativeCanvasInput,
     #[cfg(windows)]
@@ -319,10 +320,15 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
             }
             return;
         }
+        let mut size = [self.width, self.height];
+        if let Some(reference) = self.portrait_reference {
+            let monitor = event_loop.primary_monitor().map(|m| [m.size().width, m.size().height]);
+            size = portrait_window_size(reference, monitor);
+        }
         let attrs = Window::default_attributes()
             .with_title("MEngine v2 Player")
             .with_visible(!cfg!(windows))
-            .with_inner_size(winit::dpi::PhysicalSize::new(self.width, self.height));
+            .with_inner_size(winit::dpi::PhysicalSize::new(size[0], size[1]));
         let window = match event_loop.create_window(attrs) {
             Ok(window) => Arc::new(window),
             Err(err) => { self.error = Some(err.to_string()); event_loop.exit(); return; }
@@ -672,7 +678,7 @@ fn run() -> me_project::Result<()> {
     me_base::init_telemetry(false);
     let mut reporter = StartupReporter::new(options.hub_result.clone(), Role::Player, &options.project, options.scene.as_deref())?;
     let overrides_dir = executable_dir.as_deref().filter(|_| !local_project);
-    let PlayerStartup { mut app, project, scene, legacy, script_entry } = match prepare_player_startup(&options, &mut reporter, overrides_dir, options.is_headless()) {
+    let PlayerStartup { mut app, project, scene, legacy, script_entry, canvas_project } = match prepare_player_startup(&options, &mut reporter, overrides_dir, options.is_headless()) {
         Ok(prepared) => prepared,
         Err(err) => return publish_failure(&mut reporter, err),
     };
@@ -722,7 +728,15 @@ fn run() -> me_project::Result<()> {
         Ok(loop_) => loop_,
         Err(err) => return publish_failure(&mut reporter, ProjectError::new("GraphicsInitFailed", err.to_string())),
     };
+    let portrait_reference = if canvas_project && !options.explicit_viewport {
+        me_ui_bridge::first_active_overlay(&mut app.world)
+            .and_then(|root| app.world.get::<me_scene::CanvasScaler>(root))
+            .filter(|s| s.scale_mode != me_scene::CanvasScaleMode::ConstantPixelSize)
+            .map(|s| s.reference_resolution.map(|side| side.round() as u32))
+            .filter(|[w, h]| *w >= 64 && *h > *w && *h <= 16384)
+    } else { None };
     let mut runner = PlayerWindowApp {
+        portrait_reference,
         no_gpu_timestamps: options.no_gpu_timestamps,
         app, project, legacy_scene: legacy, script_entry, width: options.width, height: options.height, reporter,
         canvas: None, canvas_input: NativeCanvasInput::default(), window: None, gpu: None,
@@ -740,7 +754,25 @@ fn run() -> me_project::Result<()> {
     }
 }
 
+// Keep the title bar and taskbar accessible on laptop displays. An explicit
+// --width or --height always takes precedence, as do headless capture options.
+fn portrait_window_size([w, h]: [u32; 2], monitor: Option<[u32; 2]>) -> [u32; 2] {
+    let [mw, mh] = monitor.unwrap_or([1280, 900]);
+    let scale = 1.0f64.min(0.90 * f64::from(mw) / f64::from(w))
+        .min(0.86 * f64::from(mh) / f64::from(h));
+    [w, h].map(|side| (f64::from(side) * scale).round().max(1.0) as u32)
+}
+
+#[test]
+fn portrait_window_defaults_fit_the_monitor_and_keep_authored_ratio() {
+    assert_eq!(portrait_window_size([750, 1334], Some([1920, 1080])), [522, 929]);
+    assert_eq!(portrait_window_size([750, 1334], Some([3840, 2160])), [750, 1334]);
+    let options = Options::parse(["--width", "480"].into_iter().map(Into::into)).unwrap().unwrap();
+    assert!(options.explicit_viewport);
+}
+
 struct PlayerStartup {
+    canvas_project: bool,
     app: App,
     project: PathBuf,
     scene: Option<PathBuf>,
@@ -755,8 +787,10 @@ fn prepare_player_startup(options: &Options, reporter: &mut StartupReporter, ove
     }
     let manifest = std::fs::symlink_metadata(project.join(me_project::PROJECT_FILE));
     let cooked_report = options.cooked_physics_report_flag().or(options.cooked_animator_override_layer.then_some("--animator-override-layer-trace"));
+    let mut canvas_project = false;
     let (scene, script_entry, runtime) = if cooked_report.is_some() || reporter.requested() || !matches!(manifest, Err(err) if err.kind() == std::io::ErrorKind::NotFound) {
         let project = Project::open(&project)?;
+        canvas_project = project.manifest.template == Some(me_project::ProjectTemplate::Canvas2D);
         let built = me_project::RuntimeSceneCatalog::from_build(&project)?;
         let bundled = if options.scene.is_none() { built.as_ref().map(|catalog| catalog.startup().map(|entry| Path::new(entry.load_path()))).transpose()? } else { None };
         let selected = options.scene.as_deref().or(bundled);
@@ -800,7 +834,7 @@ fn prepare_player_startup(options: &Options, reporter: &mut StartupReporter, ove
         me_scene::scene_switch::begin(&mut app.world, catalog, &path, scripts, 0);
     }
     let legacy = scene.as_deref().filter(|path| legacy_scene::is_legacy(path)).map(|path| project.join(path));
-    Ok(PlayerStartup { app, project, scene, legacy, script_entry })
+    Ok(PlayerStartup { app, project, scene, legacy, script_entry, canvas_project })
 }
 
 fn end_player_session(app: &mut App) {

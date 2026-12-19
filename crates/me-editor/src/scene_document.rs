@@ -218,6 +218,8 @@ impl EditorState {
         if let Some(record) = scene.entities.iter().find(|record| record.camera.as_ref().is_some_and(|camera| camera.projection == me_render::CameraProjection::Orthographic)) {
             self.frame_2d_scene();
             self.select_by_name(app, &record.name);
+        } else if self.canvas_project && !scene.entities.iter().any(|record| record.camera.is_some()) {
+            self.frame_canvas_document(app);
         }
         if let Some(dir) = path.parent().filter(|dir| dir.starts_with(&self.assets_root)) {
             self.open_folder(dir.to_owned());

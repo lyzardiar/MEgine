@@ -87,6 +87,7 @@ Clicks and script pointer events use top-left physical pixels.";
 pub struct Options {
     pub project: PathBuf,
     pub explicit_project: bool,
+    pub explicit_viewport: bool,
     pub input_overrides: Option<PathBuf>,
     pub scene: Option<PathBuf>,
     pub width: u32,
@@ -162,6 +163,7 @@ impl Options {
         let mut options = Self {
             project: PathBuf::from("."),
             explicit_project: false,
+            explicit_viewport: false,
             input_overrides: None,
             scene: None,
             width: 1280,
@@ -710,6 +712,7 @@ impl Options {
                 return Err("--animator-step-events numbers --frames only and conflicts with Canvas replay".into());
             }
         }
+        options.explicit_viewport = explicit_viewport;
         Ok(Some(options))
     }
 

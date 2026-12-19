@@ -12,6 +12,25 @@ use std::path::Path;
 pub(crate) mod scrollbar;
 pub(crate) mod standard_controls;
 
+#[test]
+fn portrait_canvas_frames_the_design_without_overwriting_an_explicit_game_size() {
+    use crate::state::GameAspect;
+    let temp = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let mut state = EditorState::for_project(temp.path().into(), temp.path().join("assets"));
+    let mut app = crate::build_editor_app(true);
+    app.world.spawn((UiCanvas::default(), LocalTransform::default(), me_scene::CanvasScaler {
+        scale_mode: me_scene::CanvasScaleMode::Expand,
+        reference_resolution: [750., 1334.], ..Default::default()
+    }));
+    state.frame_canvas_document(&mut app);
+    assert!(state.scene_is_2d && state.rect_tool);
+    assert_eq!(state.game_aspect, GameAspect::Fixed([750, 1334]));
+    assert!(state.cam_distance > 16. && state.cam_distance < 23.);
+    state.game_aspect = GameAspect::Fixed([800, 600]);
+    state.frame_canvas_document(&mut app);
+    assert_eq!(state.game_aspect, GameAspect::Fixed([800, 600]));
+}
+
 pub(crate) const SORTING_LAYERS: [&str; 5] = ["Background", "Default", "Gameplay", "Foreground", "Overlay2D"];
 
 pub(crate) fn orthographic_camera() -> Camera3D {
@@ -108,6 +127,25 @@ impl EditorState {
         self.scene_is_iso = false;
         self.cam_target = Vec3::ZERO;
         self.cam_distance = 16.0;
+    }
+
+    // Canvas-only documents do not need a synthetic scene camera. Frame the
+    // overlay plane using the same units as me_ui_bridge::overlay_plane.
+    pub(crate) fn frame_canvas_document(&mut self, app: &mut App) {
+        use crate::state::GameAspect;
+        let Some(root) = me_ui_bridge::first_active_overlay(&mut app.world) else { return; };
+        self.frame_2d_scene();
+        let Some(scaler) = app.world.get::<me_scene::CanvasScaler>(root) else { return; };
+        if scaler.scale_mode == me_scene::CanvasScaleMode::ConstantPixelSize { return; }
+        let design = scaler.reference_resolution.map(|side| side.round() as u32);
+        if crate::game_input::resolution::validate(design, crate::game_input::game_viewport_metrics(&app.world).texture_limit).is_err() { return; }
+        if self.game_aspect == GameAspect::Free && self.last_valid_game_slot.is_none() && design[1] > design[0] {
+            self.game_aspect = GameAspect::Fixed(design);
+            crate::game_input::resolution::sync(&mut app.world, self.game_aspect);
+        }
+        let viewport = self.canvas_reference(&mut app.world).window_slot;
+        let half = Vec3::new(viewport.width * 0.005, viewport.height * 0.005, 0.);
+        self.frame_world_points(&[-half, half], 1.25, 1.6);
     }
 
     pub(crate) fn new_2d_scene(&mut self, app: &mut App) {
