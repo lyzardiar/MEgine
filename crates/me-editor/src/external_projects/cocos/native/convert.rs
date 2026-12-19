@@ -48,7 +48,16 @@ pub(super) struct Details {
     pub nodes: Vec<Value>,
     pub limitations: Vec<Value>,
 }
+const BUTTON_HANDLER_NOTE: &str = "Button callbacks require a native handler";
+
 impl Details {
+    pub(super) fn bind_button(&mut self, component: usize) {
+        self.count("ButtonClickPort");
+        self.limitations.retain(|item| {
+            item["component"] != component || item["reason"] != BUTTON_HANDLER_NOTE
+        });
+    }
+
     fn count(&mut self, name: &'static str) {
         *self.converted.entry(name).or_default() += 1;
     }
@@ -361,7 +370,7 @@ impl Converter<'_> {
                     .as_array()
                     .is_some_and(|events| !events.is_empty())
             {
-                report.note(node, i, "Button callbacks require a native handler");
+                report.note(node, i, BUTTON_HANDLER_NOTE);
             }
         }
         Ok(images)

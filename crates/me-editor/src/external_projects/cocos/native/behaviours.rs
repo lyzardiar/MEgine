@@ -16,6 +16,74 @@ pub(super) struct Behaviour {
     guid_bytes: [u8; 16],
     #[serde(default)]
     entity_fields: Vec<Field>,
+    #[serde(default)]
+    click_event: Option<ClickEvent>,
+}
+
+/// A single serialized ClickEvent can be replaced with onCanvasClick on its
+/// actual button. The original receiver remains the anchor for entity fields.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct ClickEvent {
+    button_component: usize,
+    source_node: usize,
+    handler: String,
+}
+
+impl ClickEvent {
+    fn resolve(&self, src: &Scene, receiver: usize) -> Result<(usize, usize), String> {
+        use crate::external_projects::cocos::references::local_index;
+        let fail = || {
+            format!(
+                "Invalid or ambiguous click port {} -> {}.{} in {}",
+                self.button_component, receiver, self.handler, src.path
+            )
+        };
+        let button = src
+            .component(self.button_component)
+            .filter(|b| b.enabled && b.raw_type == "cc.Button" && b.node_index == self.source_node)
+            .ok_or_else(fail)?;
+        let owner = src
+            .component(receiver)
+            .filter(|c| c.enabled)
+            .ok_or_else(fail)?;
+        // Creator resolves the handler by component type on the target node.
+        // Refuse duplicate types rather than picking one by array position.
+        for c in [button, owner] {
+            let node = src.node(c.node_index).ok_or_else(fail)?;
+            if node
+                .components
+                .iter()
+                .filter_map(|&i| src.component(i))
+                .filter(|other| other.raw_type == c.raw_type)
+                .count()
+                != 1
+            {
+                return Err(fail());
+            }
+        }
+        let raw = &src.objects[self.button_component];
+        let events = match (raw.get("clickEvents"), raw.get("_clickEvents")) {
+            (Some(list), None) | (None, Some(list)) => list.as_array().ok_or_else(fail)?,
+            _ => return Err(fail()),
+        };
+        let [reference] = events.as_slice() else {
+            return Err(fail());
+        };
+        let id = local_index(reference).ok_or_else(fail)?;
+        let event = src.objects.get(id).ok_or_else(fail)?;
+        if event["__type__"] != "cc.ClickEvent"
+            || local_index(&event["target"]) != Some(owner.node_index)
+            || event["_componentId"].as_str() != Some(owner.raw_type.as_str())
+            || event["handler"].as_str() != Some(self.handler.as_str())
+            || self.handler.trim().is_empty()
+            || self.handler.len() > 256
+            || event.get("customEventData").is_some_and(|data| data != "")
+        {
+            return Err(fail());
+        }
+        Ok((button.node_index, id))
+    }
 }
 
 #[derive(Deserialize)]
@@ -89,6 +157,8 @@ impl Behaviour {
         folder: &Path,
         src: &Scene,
         scene: &mut me_scene::SceneAsset,
+        details: &mut super::convert::Details,
+        buttons: &mut HashSet<usize>,
     ) -> Result<Value, String> {
         let n = self.owner_component;
         let owner = src
@@ -116,11 +186,29 @@ impl Behaviour {
             });
             references.insert(name.clone(), json!(id));
         }
+        let mut click = None;
+        let host = if let Some(event) = &self.click_event {
+            let (node, id) = event.resolve(src, n)?;
+            if !buttons.insert(event.button_component) {
+                return Err(format!("Duplicate button port {}", event.button_component));
+            }
+            click = Some(
+                json!({"buttonComponent":event.button_component, "sourceNode":node,
+                "event":id, "handler":event.handler, "nativeHook":"onCanvasClick"}),
+            );
+            details.bind_button(event.button_component);
+            node
+        } else {
+            owner.node_index
+        };
         let record = scene
             .entities
             .iter_mut()
-            .find(|e| e.stable_id == entity_id(owner.node_index))
+            .find(|e| e.stable_id == entity_id(host))
             .ok_or("Missing native behaviour host")?;
+        if click.is_some() && record.ui_button.is_none() {
+            return Err("Missing native button for click port".into());
+        }
         let (path, guid, slot) =
             ports.install_script(project, folder, record, &self.script, self.guid_bytes)?;
         record
@@ -129,8 +217,11 @@ impl Behaviour {
             .find(|s| s.slot_id == slot)
             .ok_or("Missing installed script slot")?
             .fields = fields;
-        Ok(
-            json!({"type":"behaviour","ownerComponent":n,"entity":record.stable_id,"script":path,"guid":guid.to_string(),"slot":slot,"entityFields":references}),
-        )
+        let mut result = json!({"type":"behaviour","ownerComponent":n,"entity":record.stable_id,
+            "script":path,"guid":guid.to_string(),"slot":slot,"entityFields":references});
+        if let Some(click) = click {
+            result["clickEvent"] = click;
+        }
+        Ok(result)
     }
 }

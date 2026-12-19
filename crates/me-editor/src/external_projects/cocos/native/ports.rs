@@ -310,8 +310,17 @@ impl Ports {
                 self.install_script(project, &folder, record, &b.script, b.guid_bytes)?;
             report.push(json!({"ownerComponent":b.owner_component,"reference":b.reference,"sourceComponent":b.source_component,"nativeComponent":b.native_component,"entity":record.stable_id,"slot":slot_id,"script":path,"guid":guid.to_string()}));
         }
+        let mut buttons = HashSet::new();
         for behaviour in &manifest.behaviours {
-            report.push(behaviour.attach(self, project, &folder, src, scene)?);
+            report.push(behaviour.attach(
+                self,
+                project,
+                &folder,
+                src,
+                scene,
+                details,
+                &mut buttons,
+            )?);
         }
         for wave in &manifest.text_waves {
             report.push(super::motion::attach(project, src, scene, wave)?);
