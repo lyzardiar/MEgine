@@ -130,6 +130,32 @@ pub(super) fn toolbar(
         }
         x += w + 4.;
     }
+    if let Some(scene) = state
+        .scene()
+        .filter(|s| s.path.ends_with(".scene") && s.path != link.entry)
+    {
+        let room = width - x - 178.;
+        if room >= 64. {
+            let width = room.min(if compact { 90. } else { 172. });
+            let title = if compact {
+                "Play Scene".into()
+            } else {
+                format!("Play  {}", scene.name)
+            };
+            let button = ui.button(
+                bar,
+                "LinkPlayCurrent",
+                title,
+                [x + 2., y, width - 2., 27.],
+                false,
+            );
+            if let Some(node) = ui.tree.get_mut(button) {
+                node.accessible_label =
+                    Some(format!("Play current scene {} (Ctrl+Shift+P)", scene.path));
+            }
+            x += width + 4.;
+        }
+    }
     let script = state.link_script();
     let available = (width - x - 178.).max(0.);
     if available > 54. {

@@ -87,6 +87,7 @@ impl State {
                 KeyZ if self.link.as_ref().is_some_and(|l| l.dirty()) => Some("LinkRevert"),
                 KeyZ if !shift => Some("LinkUndo"),
                 KeyZ | KeyY => Some("LinkRedo"),
+                KeyP if shift => Some("LinkPlayCurrent"),
                 KeyP => Some("LinkPlay"),
                 _ => None,
             };

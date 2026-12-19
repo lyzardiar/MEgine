@@ -39,6 +39,35 @@ pub(super) struct Link {
     pending_selection: Option<(Vec<usize>, Form)>,
 }
 
+// Chromium window sizes use logical pixels. Reserve space for the OS frame,
+// taskbar and Creator debug tools so portrait games fit without a resize.
+fn player_size(design: Option<[f32; 2]>, monitor: Option<[f32; 2]>) -> [u32; 2] {
+    let [w, h] = design
+        .filter(|d| d.iter().all(|v| v.is_finite() && *v > 0.))
+        .unwrap_or([960., 540.]);
+    let [mw, mh] = monitor.unwrap_or([1366., 768.]);
+    let available_w = (mw - 72.).clamp(280., 1840.);
+    let available_h = (mh - 174.).clamp(220., 1334.);
+    let scale = (available_w / w).min(available_h / h).min(1.);
+    [
+        (w * scale).clamp(280., available_w).round() as u32 + 16,
+        (h * scale).clamp(220., available_h).round() as u32 + 89,
+    ]
+}
+
+#[test]
+fn game_window_respects_portrait_landscape_and_short_monitors() {
+    let [w, h] = player_size(Some([750., 1334.]), Some([1600., 900.]));
+    assert!(w < h && h <= 840);
+    assert!(((w - 16) as f32 / (h - 89) as f32 - 750. / 1334.).abs() < 0.002);
+    let [w, h] = player_size(Some([1920., 1080.]), Some([1280., 720.]));
+    assert!(w > h && w < 1280 && h < 720);
+    assert_eq!(
+        player_size(Some([f32::NAN, 0.]), None),
+        player_size(None, None)
+    );
+}
+
 fn node_indices(value: &Value) -> Option<Vec<usize>> {
     let parts = value.as_array().filter(|v| v.len() <= 512)?;
     parts
@@ -272,7 +301,13 @@ impl State {
         link.form = None;
         link.editing = false;
         if link.connected && link.open_path.as_ref() != Some(&path) {
-            link.start(path, Action::Select { locator: None });
+            link.start(
+                path,
+                Action::Select {
+                    locator: None,
+                    focus: false,
+                },
+            );
         }
     }
 
@@ -531,9 +566,15 @@ impl State {
             return;
         }
         let mut path = self.scene().map(|s| s.path.clone()).unwrap_or_default();
-        let locator = matches!(name, "LinkInspect" | "LinkEditTab")
-            .then(|| self.link_locator())
-            .flatten();
+        let locator = (matches!(name, "LinkInspect" | "LinkEditTab")
+            || name == "LinkOpen"
+                && matches!(
+                    self.selected,
+                    Some(Selection::Node(_) | Selection::Component(_))
+                ))
+        .then(|| self.link_locator())
+        .flatten();
+        let design = self.scene().and_then(|scene| scene.design_resolution);
         let script = (name == "LinkScript")
             .then(|| self.link_script().map(str::to_owned))
             .flatten();
@@ -567,11 +608,29 @@ impl State {
                     link.message(true, "Open a scene or prefab first.");
                     return;
                 }
-                Action::Select { locator }
+                Action::Select {
+                    locator,
+                    focus: name == "LinkOpen",
+                }
             }
-            "LinkPlay" => {
-                path.clone_from(&link.entry);
-                Action::Play
+            "LinkPlay" | "LinkPlayCurrent" => {
+                if name == "LinkPlay" {
+                    path.clone_from(&link.entry);
+                } else if !path.ends_with(".scene") {
+                    link.message(true, "Open a scene to run it, or use Play to run the game.");
+                    return;
+                }
+                let monitor = link
+                    .window
+                    .upgrade()
+                    .and_then(|window| window.current_monitor())
+                    .map(|monitor| {
+                        let size = monitor.size().to_logical::<f32>(monitor.scale_factor());
+                        [size.width, size.height]
+                    });
+                Action::Play {
+                    size: player_size(design, monitor),
+                }
             }
             "LinkScript" => {
                 let Some(script) = script else {

@@ -9,7 +9,7 @@ pub(super) fn start_creator(_: &Path, _: &Path) -> Result<u32, String> {
 }
 
 #[cfg(not(windows))]
-pub(super) fn open_local_game(_: &str, _: &Path) -> Result<(), String> {
+pub(super) fn open_local_game(_: &str, _: &Path, _: [u32; 2]) -> Result<(), String> {
     Err("The local Edge game player requires Windows.".into())
 }
 
@@ -140,6 +140,7 @@ mod windows {
         local_data: &Path,
         project: &Path,
         url: &str,
+        [width, height]: [u32; 2],
     ) -> Result<Command, String> {
         validate_url(url)?;
         let project = project_root(project)?;
@@ -173,11 +174,16 @@ mod windows {
                 "--proxy-server=http://127.0.0.1:9",
                 "--proxy-bypass-list=<-loopback>;localhost;127.0.0.0/8;[::1]",
             ])
+            .arg(format!("--window-size={width},{height}"))
             .arg(format!("--app={url}"));
         Ok(command)
     }
 
-    pub(in super::super) fn open_local_game(url: &str, project: &Path) -> Result<(), String> {
+    pub(in super::super) fn open_local_game(
+        url: &str,
+        project: &Path,
+        size: [u32; 2],
+    ) -> Result<(), String> {
         let local_data = env::var_os("LOCALAPPDATA")
             .map(PathBuf::from)
             .ok_or("LOCALAPPDATA unavailable for the local Edge player.")?;
@@ -194,7 +200,7 @@ mod windows {
         .map(|dir| dir.join("Microsoft/Edge/Application/msedge.exe"))
         .find(|exe| exe.is_file())
         .ok_or("Microsoft Edge was not found in the system or user installation directories.")?;
-        player_command(&edge, &local_data, project, url)?
+        player_command(&edge, &local_data, project, url, size)?
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -264,9 +270,11 @@ mod windows {
                 ["--project".as_ref(), root.as_os_str()]
             );
             let url = "http://localhost:8011/game?x=1&y=2";
-            let player = player_command(Path::new("msedge.exe"), &temp, &project, url).unwrap();
+            let player =
+                player_command(Path::new("msedge.exe"), &temp, &project, url, [480, 850]).unwrap();
             let args: Vec<_> = player.get_args().map(|a| a.to_string_lossy()).collect();
             assert!(args.iter().any(|a| a.as_ref() == format!("--app={url}")));
+            assert!(args.iter().any(|a| a.as_ref() == "--window-size=480,850"));
             assert!(
                 args.iter()
                     .any(|a| a.as_ref() == "--proxy-server=http://127.0.0.1:9")

@@ -63,7 +63,15 @@ function commands(Editor, documents, play) {
                 }
                 return documents.sync();
             }
-            case 'open': return documents.open(p.path);
+            case 'open': {
+                const opened = await documents.open(p.path);
+                // Only an explicit "Open in Creator" may activate its panel.
+                // Keep typing and hierarchy selection in the host uninterrupted.
+                if (p.focus === true && !await Editor.Panel.focus('scene')) {
+                    throw new Error('Document open. Activate the Scene panel in Creator.');
+                }
+                return opened;
+            }
             case 'inspect': return documents.inspect(p.path, p.node);
             case 'apply': return documents.apply(p.path, p.node, p.edits, p.precondition);
             case 'save': return savedDocument(Editor, documents, p.path);

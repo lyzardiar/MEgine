@@ -33,6 +33,21 @@ test('save waits for reimport and secondary serialization before reporting succe
     await assert.rejects(commands(editor,documents)('save',{path:asset}), /document has changed/);
 });
 
+test('focuses the native panel only on explicit open after a successful document switch', async () => {
+    const opened = {path:'assets/Panel.prefab', uuid:'a', dirty:false};
+    const calls = [];
+    const editor = {Panel:{focus:async panel => { calls.push(panel); return true; }}};
+    const dispatch = commands(editor,{open:async file => {
+        if (file !== opened.path) throw Error('dirty');
+        return opened;
+    }});
+    assert.deepEqual(await dispatch('open',{path:opened.path}),opened);
+    await assert.rejects(dispatch('open',{path:'assets/Other.scene',focus:true}),/dirty/);
+    assert.deepEqual(calls,[]);
+    assert.deepEqual(await dispatch('open',{path:opened.path,focus:true}),opened);
+    assert.deepEqual(calls,['scene']);
+});
+
 test('sync reads the active document and its selection only after import', async () => {
     const active = {path:'assets/one.prefab', ready:true, dirty:false, indices:[1,4], node:{name:'Label'}};
     let busy = true, queried = 0;

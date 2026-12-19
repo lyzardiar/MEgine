@@ -14,6 +14,7 @@ pub(super) enum Action {
     },
     Select {
         locator: Option<Value>,
+        focus: bool,
     },
     Write {
         changes: Option<Value>,
@@ -24,7 +25,9 @@ pub(super) enum Action {
         uuid: Option<String>,
     },
     Sync,
-    Play,
+    Play {
+        size: [u32; 2],
+    },
     Script,
 }
 
@@ -38,7 +41,7 @@ impl Action {
             Self::History { method: "undo", .. } => "Undoing in Creator…",
             Self::History { .. } => "Redoing in Creator…",
             Self::Sync => "Reading Creator document…",
-            Self::Play => "Preparing game…",
+            Self::Play { .. } => "Preparing game…",
             Self::Script => "Opening script…",
         }
     }
@@ -204,8 +207,8 @@ fn execute(
             }
             Ok(doc(command("open")?, "Connected", false))
         }
-        Action::Select { locator } => {
-            let opened = command("open")?;
+        Action::Select { locator, focus } => {
+            let opened = request("open", json!({"path":path,"focus":focus}))?;
             if let Some(node) = locator {
                 if cancelled.load(Ordering::Acquire) {
                     return Err("Cancelled.".into());
@@ -263,13 +266,13 @@ fn execute(
             }
             Ok(Reply::Sync(document))
         }
-        Action::Play => {
+        Action::Play { size } => {
             let game = command("play")?;
             if cancelled.load(Ordering::Acquire) {
                 return Err("Cancelled.".into());
             }
             let url = game["url"].as_str().ok_or("Missing Creator game URL.")?;
-            launch::open_local_game(url, root)?;
+            launch::open_local_game(url, root, size)?;
             Ok(Reply::Player)
         }
         Action::Script => {
