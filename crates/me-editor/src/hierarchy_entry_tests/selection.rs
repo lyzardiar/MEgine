@@ -270,3 +270,89 @@ fn hierarchy_scene_root_tracks_dirty_name_count_and_clears_selection_without_edi
     let child_record = saved.entities.iter().find(|record| record.name == child_name).unwrap();
     assert_eq!(child_record.parent_id, Some(parent_record.stable_id));
 }
+
+#[test]
+fn play_scene_titles_follow_committed_runtime_scene_and_restore_edit_document() {
+    use me_asset::{AssetMeta, ImporterKind};
+    use me_project::{ProjectManifest, ProjectSceneEntry};
+    use me_script::SceneSwitchQueue;
+
+    fn assert_titles(tree: &UiTree, root: &str, title: &str, runtime: Option<&str>) {
+        for (id, expected) in [("HierSceneRoot::lbl", Some(root)), ("TitleDragArea", Some(title)), ("PlayRuntimeSceneBar", runtime)] {
+            let text = tree.iter().find_map(|(_, node)| match &node.kind {
+                WidgetKind::Label { text, .. } if node.name == id => Some(text.as_str()),
+                _ => None,
+            });
+            assert_eq!(text, expected, "{id}");
+        }
+    }
+
+    let mut editor = Editor::new();
+    let root = editor.state.project_root.clone();
+    let mut entries = Vec::new();
+    for name in ["PairPage", "NewMainpage", "FireBreathTest"] {
+        let relative = format!("assets/scenes/{name}.mscene.ron");
+        let mut scene = crate::canvas_ops::new_2d_template();
+        scene.name = name.into();
+        scene.entities[0].name = format!("{name} Camera");
+        crate::scene_document::save_scene_document(&root.join(&relative), &relative, &scene).unwrap();
+        entries.push(ProjectSceneEntry { guid: AssetMeta::for_path(&relative, ImporterKind::Scene).guid, path: relative, enabled: true });
+    }
+    let edit_path = root.join(&entries[0].path);
+    let saved = fs::read(&edit_path).unwrap();
+    let sidecar = AssetMeta::sidecar_path(&edit_path);
+    let saved_meta = fs::read(&sidecar).unwrap();
+    let script = "scripts/runtime_titles.js";
+    fs::create_dir_all(root.join("scripts")).unwrap();
+    fs::write(root.join(script), r#"
+globalThis.toMain = () => me.scene.load("NewMainpage");
+globalThis.toFire = () => me.scene.load("FireBreathTest");
+globalThis.toMissing = () => me.scene.load("MissingScene");
+"#).unwrap();
+    me_project::atomic_ron(&root.join(me_project::PROJECT_FILE), &ProjectManifest {
+        schema_version: me_project::SCHEMA_VERSION, name: "Runtime titles".into(), engine_version: me_project::ENGINE_VERSION.into(),
+        engine_build: None, template: None, startup_scene: entries[0].path.clone(), script_entry: script.into(), scenes: Some(entries),
+    }, true).unwrap();
+
+    editor.state.open_scene_document(&edit_path, &mut editor.app).unwrap();
+    editor.state.spawn_gameobject("empty", None, &mut editor.app);
+    let authored = me_scene::capture_scene_document(&mut editor.app.world, "Author");
+    let edit_name = editor.state.active_scene_name.clone();
+    let history = editor.history();
+    assert!(editor.state.scene_dirty && history > 0);
+    assert_titles(&editor.tree(), "PairPage*", "PairPage* — MEngine", None);
+    editor.state.enter_play_mode(&mut editor.app);
+    assert!(editor.state.is_playing);
+    assert_titles(&editor.tree(), "PairPage · Play", "PairPage · Play — MEngine", Some("PairPage"));
+
+    for (from, to, callback) in [("PairPage", "NewMainpage", "toMain"), ("NewMainpage", "FireBreathTest", "toFire")] {
+        let entity = editor.named(&format!("{from} Camera")).unwrap();
+        me_script::call_canvas_global_callback(&mut editor.app.world, entity, callback, 1).unwrap();
+        assert!(editor.app.world.resource::<SceneSwitchQueue>().pending().is_some());
+        assert_titles(&editor.tree(), &format!("{from} · Play"), &format!("{from} · Play — MEngine"), Some(from));
+        assert_eq!(crate::play_scene_switch::advance_with(&mut editor.app.world, |_, _| Ok(())), Some(me_scene::scene_switch::SceneChangeKind::Single));
+        editor.state.reconcile_entity_selection(&editor.app);
+        assert!(editor.named(&format!("{to} Camera")).is_some());
+        assert_titles(&editor.tree(), &format!("{to} · Play"), &format!("{to} · Play — MEngine"), Some(to));
+        assert_eq!(editor.state.active_scene_name, edit_name);
+        assert_eq!(editor.state.active_scene_path.as_deref(), Some(edit_path.as_path()));
+        assert!(editor.state.scene_dirty);
+    }
+
+    let entity = editor.named("FireBreathTest Camera").unwrap();
+    me_script::call_canvas_global_callback(&mut editor.app.world, entity, "toMissing", 1).unwrap();
+    assert_eq!(crate::play_scene_switch::advance_with(&mut editor.app.world, |_, _| Ok(())), None);
+    assert!(editor.app.world.resource::<SceneSwitchQueue>().last_error.is_some());
+    assert_titles(&editor.tree(), "FireBreathTest · Play", "FireBreathTest · Play — MEngine", Some("FireBreathTest"));
+
+    editor.state.exit_play_mode(&mut editor.app);
+    assert_titles(&editor.tree(), "PairPage*", "PairPage* — MEngine", None);
+    assert!(!editor.state.is_playing && editor.state.scene_dirty);
+    assert!(!editor.app.world.contains_resource::<SceneSwitchQueue>());
+    assert_eq!(editor.state.active_scene_name, edit_name);
+    assert_eq!(editor.state.active_scene_path.as_deref(), Some(edit_path.as_path()));
+    assert_eq!(editor.history(), history);
+    assert_eq!(me_scene::capture_scene_document(&mut editor.app.world, "Author"), authored);
+    assert_eq!(fs::read(&edit_path).unwrap(), saved);
+    assert_eq!(fs::read(&sidecar).unwrap(), saved_meta);
+}

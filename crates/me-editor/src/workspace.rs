@@ -102,7 +102,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
         },
     );
 
-    let title = build_title_bar(&mut tree, state, width);
+    let title = build_title_bar(&mut tree, app, state, width);
     tree.add_child(root, title);
 
     let body_h = (height - TITLE_H - STATUS_H).max(200.0);
@@ -302,7 +302,14 @@ pub fn h_splitter(tree: &mut UiTree, id: &str, fill: [f32; 4]) -> UiNodeId {
     s
 }
 
-fn build_title_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId {
+/// The presented runtime scene is independent of the document restored on Stop.
+pub(crate) fn runtime_scene_name<'a>(app: &'a App, state: &EditorState) -> Option<&'a str> {
+    if !state.is_playing { return None; }
+    app.world.get_resource::<me_script::SceneSwitchQueue>()
+        .map(|queue| queue.current.name.as_str()).filter(|name| !name.is_empty())
+}
+
+fn build_title_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -> UiNodeId {
     let bg = if state.is_playing { pk::TITLE_PLAY } else { pk::TITLE };
     let bar = tree.spawn(
         "TitleBar",
@@ -396,9 +403,13 @@ fn build_title_bar(tree: &mut UiTree, state: &EditorState, w: f32) -> UiNodeId {
             },
         );
         if title_w > 0.0 {
+            let text = runtime_scene_name(app, state).map_or_else(
+                || format!("{scene}{dirty} — MEngine"),
+                |runtime| format!("{runtime} · Play — MEngine"),
+            );
             let title = tree.spawn(
             "TitleDragArea",
-            WidgetKind::Label { text: format!("{scene}{dirty} — MEngine"), font_size: 12.0 },
+            WidgetKind::Label { text, font_size: 12.0 },
             UiStyle {
                 width: Some(title_w),
                 height: Some(26.0),
@@ -618,8 +629,8 @@ fn build_status_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -
         }
     }
 
-    if state.is_playing && w >= 800.0 && let Some(queue) = app.world.get_resource::<me_script::SceneSwitchQueue>() && !queue.current.name.is_empty() {
-        let scene = kit::text(tree, "PlayRuntimeSceneBar", &queue.current.name, 11.0, pk::HI, FontKind::Sans, Some(128.0));
+    if w >= 800.0 && let Some(name) = runtime_scene_name(app, state) {
+        let scene = kit::text(tree, "PlayRuntimeSceneBar", name, 11.0, pk::HI, FontKind::Sans, Some(128.0));
         tree.add_child(bar, scene);
     }
     let debug = crate::script_debug_ui::build_status_pill(tree, state, w);

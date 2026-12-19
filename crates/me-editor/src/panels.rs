@@ -221,7 +221,10 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
     }
     let focused_panel = state.focus_panel == FocusPanel::Hierarchy;
     let dirty = if state.scene_dirty { "*" } else { "" };
-    let scene_label = format!("{}{dirty}", state.active_scene_name.trim_end_matches(".ron").trim_end_matches(".mscene"));
+    let scene_label = crate::workspace::runtime_scene_name(app, state).map_or_else(
+        || format!("{}{dirty}", state.active_scene_name.trim_end_matches(".ron").trim_end_matches(".mscene")),
+        |runtime| format!("{runtime} · Play"),
+    );
     let count_badge = if state.multi_selected() {
         format!("{} selected", state.selected_entities().len())
     } else { entities.len().to_string() };
