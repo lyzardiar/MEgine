@@ -75,8 +75,15 @@ function previewRecord(root) {
             }
             throw error;
         }
-        for (const {name} of expected) {
-            if (!modules.has(key(name))) throw missing(name);
+        for (const {name,uuid,mtime} of expected) {
+            const stamp = modules.get(key(name));
+            if (!stamp) throw missing(name);
+            if ((uuid !== undefined && stamp.uuid !== uuid) ||
+                (mtime !== undefined && stamp.mtime !== mtime)) {
+                const error = new Error('Creator is still serving an older version of ' + name + '. Retry after compilation.');
+                error.code = 'STALE_PREVIEW';
+                throw error;
+            }
         }
     };
 }

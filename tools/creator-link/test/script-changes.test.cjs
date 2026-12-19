@@ -30,7 +30,7 @@ function compiler(t, refresh, tick, verify) {
     const bus = new EventEmitter();
     const calls = [];
     let clock = 0;
-    queue.validate = async () => true;
+    queue.validate = async () => ({mtime:1300.25});
     const message = {
         addBroadcastListener: bus.on.bind(bus),
         removeBroadcastListener: bus.off.bind(bus),
@@ -179,8 +179,8 @@ test('rejects linked directories and accepts missing scripts only for reconcilia
     fs.writeFileSync(path.join(assets,'A.ts'), 'const a = 1;');
     fs.mkdirSync(path.join(assets,'dir.ts'));
     fs.symlinkSync(outside,link,process.platform==='win32'?'junction':'dir');
-    assert.equal(await queue.validate('db://assets/A.ts'), true);
-    assert.equal(await queue.validate('db://assets/gone.ts'), false);
+    assert.deepEqual(await queue.validate('db://assets/A.ts'), {mtime:fs.statSync(path.join(assets,'A.ts')).mtimeMs});
+    assert.equal(await queue.validate('db://assets/gone.ts'), null);
     await assert.rejects(queue.validate('db://assets/dir.ts'), /Expected a script file/);
     await assert.rejects(queue.validate('db://assets/link/B.ts'), /Linked/);
     await assert.rejects(queue.validate('db://assets/../other/B.ts'), /Invalid/);
@@ -201,9 +201,63 @@ test('Play checks a cold build, keeps a rejected edit pending, and accepts its r
     f.event('change','Game.ts');
     await assert.rejects(f.sync.flush(() => {}, true), /Game\.ts/);
     assert.equal(f.queue.snapshot().urls.length, 1);
-    assert.deepEqual(checks[1], [{name:'assets/Game.ts',uuid:'asset'}]);
+    assert.deepEqual(checks[1], [{name:'assets/Game.ts',uuid:'asset',mtime:1300.25}]);
     broken = false;
     f.event('change','Game.ts');
     assert.equal((await f.sync.flush(() => {}, true)).refreshed,1);
+    assert.equal(f.queue.snapshot().urls.length,0);
+});
+
+test('renaming just the enclosing directory refreshes the project once', async t => {
+    const f = compiler(t, () => null);
+    f.event('rename','Art/a.png');
+    f.event('rename','Art/a.png.meta');
+    f.event('rename','UI/Panel.prefab');
+    await f.sync.flush(() => {});
+    assert.deepEqual(f.calls, []);
+    f.event('rename','game/battle.old');
+    f.event('rename','game/battle');
+    assert.equal((await f.sync.flush(() => {})).reconciled,true);
+    assert.equal(f.calls.filter(([method]) => method === 'refresh').length,1);
+    assert.equal(f.queue.snapshot().full,false);
+});
+
+test('a late compile broadcast and an older preview record both block acknowledgement', async t => {
+    let verified = 0;
+    const f = compiler(t, () => null, (bus, clock) => {
+        if (clock === 60) {
+            bus.emit('asset-db:asset-change','asset',{url:'db://assets/A.ts'});
+            bus.emit('programming:compile-start','project');
+        }
+        if (clock === 180) bus.emit('programming:pack-build-end','preview');
+        if (clock === 240) bus.emit('programming:compiled','project');
+    }, async expected => {
+        if (!expected.length) return;
+        assert.ok(f.now() >= 240);
+        if (!verified++) throw Object.assign(new Error('Still packing'), {code:'STALE_PREVIEW'});
+    });
+    f.event('change','A.ts');
+    await f.sync.flush(() => {}, true);
+    assert.equal(f.now(),300);
+    assert.equal(verified,2);
+    assert.equal(f.calls.filter(([name]) => name === 'refresh-asset').length,1);
+    assert.equal(f.queue.snapshot().urls.length,0);
+});
+
+test('a stale receipt never clears pending edits, and a second write during verification is reimported', async t => {
+    let state = 0;
+    const f = compiler(t, () => null, null, async expected => {
+        if (!expected.length) return;
+        if (state === 1) {
+            f.event('change','A.ts');
+            state = 2;
+        } else if (state === 2) return;
+        throw Object.assign(new Error('Old A.ts'), {code:'STALE_PREVIEW'});
+    });
+    f.event('change','A.ts');
+    await assert.rejects(f.sync.flush(() => {}), /Old A\.ts/);
+    assert.equal(f.queue.snapshot().urls.length, 1);
+    state = 1;
+    assert.equal((await f.sync.flush(() => {})).refreshed,2);
     assert.equal(f.queue.snapshot().urls.length,0);
 });

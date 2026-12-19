@@ -68,3 +68,12 @@ test('rejects a linked packer cache and an oversized record before parsing', asy
     fs.truncateSync(record, 64 * 1024 * 1024 + 1);
     await assert.rejects(verify([]), /oversized/);
 });
+
+test('the compiled version must have both the expected script identity and the precise mtime', async t => {
+    const {verify,publish,module,name} = fixture(t);
+    publish(module);
+    const expected = {name,uuid:'uuid-1',mtime:1300.25};
+    await verify([expected]);
+    await assert.rejects(verify([{...expected,mtime:1300.26}]), {code:'STALE_PREVIEW'});
+    await assert.rejects(verify([{...expected,uuid:'uuid-2'}]), {code:'STALE_PREVIEW'});
+});

@@ -27,11 +27,20 @@ function watchScripts(project, watch = fs.watch, limit = 256) {
         overflow = ++serial;
     }
 
-    function event(_kind, name) {
+    function event(kind, name) {
         if (closed) return;
         if (!name || typeof name !== 'string') return invalidate();
         const url = scriptUrl(name);
-        if (!url) return;
+        if (!url) {
+            // Windows may only send the folder name when a script directory
+            // moves. Ignore normal asset and atomic-save noise, then let
+            // AssetDB reconcile unknown renames instead of guessing children.
+            if (kind === 'rename' &&
+                !/\.(?:meta|tmp|bak|swp|scene|prefab|json|atlas|png|jpe?g|webp|mp3|wav|ogg|anim|mtl|fnt|ttf)$/i.test(name)) {
+                invalidate();
+            }
+            return;
+        }
         if (overflow || (!paths.has(url) && paths.size >= limit)) return invalidate();
         paths.set(url, ++serial);
     }
@@ -80,13 +89,14 @@ function watchScripts(project, watch = fs.watch, limit = 256) {
                     if (error.code === 'ENOENT') return null;
                     throw error;
                 });
-                if (!info) return false;
+                if (!info) return null;
                 if (info.isSymbolicLink()) throw new Error('Linked script path not supported: ' + url);
                 if (file === target ? !info.isFile() : !info.isDirectory()) {
                     throw new Error('Expected a script file under assets: ' + url);
                 }
+                if (file === target) return {mtime:info.mtimeMs};
             }
-            return true;
+            return null;
         },
         close() {
             if (closed) return;
@@ -155,17 +165,17 @@ function scriptSync(Editor, root, {
             if (closed) throw new Error('Creator Link closed.');
             if (now() >= deadline) throw new Error('Scripts are not ready. Check the Creator console and retry.');
         };
-        async function settle(after) {
+        async function settle(after, earliest = 0) {
             for (;;) {
                 check();
-                if (!compiling && (!after || !requirePreview) &&
+                if (now() >= earliest && !compiling && (!after || !requirePreview) &&
                     await ask('query-ready') && !await ask('is-busy') &&
                     !compiling && (!after || !requirePreview)) return;
                 await pause(60);
             }
         }
         let refreshed = 0, reconciled = false;
-        for (;;) {
+        batches: for (;;) {
             check();
             const batch = changes.snapshot();
             if (!batch.full && !batch.urls.length && !compiling && !requirePreview) {
@@ -180,8 +190,11 @@ function scriptSync(Editor, root, {
             // Deleted paths, directory changes and watcher overflow must be
             // reconciled by Creator. Do not manufacture or delete sidecars.
             let full = batch.full || batch.urls.length > 12;
+            const files = new Map();
             for (const url of batch.urls) {
-                if (!await changes.validate(url)) full = true;
+                const file = await changes.validate(url);
+                if (file) files.set(url, file);
+                else full = true;
             }
             observing = true;
             try {
@@ -198,10 +211,11 @@ function scriptSync(Editor, root, {
                         refreshed++;
                     }
                 }
-                await settle(true);
+                // The refresh reply can precede the first compiler broadcast.
+                // A short quiet period only applies to explicit script changes.
+                await settle(true, now() + (full || batch.urls.length ? 120 : 0));
                 const expected = [];
-                for (const url of batch.urls) {
-                    if (full && !await changes.validate(url)) continue;
+                for (const [url, file] of files) {
                     const asset = await ask('query-asset-info', url);
                     if (!asset?.uuid || asset.url !== url || asset.invalid || asset.imported === false) {
                         throw new Error('Check the updated script in Creator: ' + url);
@@ -209,11 +223,25 @@ function scriptSync(Editor, root, {
                     if (!verify || /\.d\.ts$/i.test(url)) continue;
                     // JS plugins are loaded separately from the module graph.
                     if (/\.js$/i.test(url) && (await ask('query-asset-meta', asset.uuid))?.userData?.isPlugin) continue;
-                    expected.push({name:url.slice('db://'.length), uuid:asset.uuid});
+                    expected.push({name:url.slice('db://'.length), uuid:asset.uuid, mtime:file.mtime});
                 }
-                if (verify) await verify(expected);
+                if (verify) {
+                    const until = Math.min(deadline - 60, now() + 2400);
+                    for (;;) {
+                        try {
+                            await verify(expected);
+                            break;
+                        } catch (error) {
+                            if (changes.snapshot().serial !== batch.serial) continue batches;
+                            if (error.code !== 'STALE_PREVIEW' || now() >= until) throw error;
+                            await pause(60);
+                            await settle(true);
+                        }
+                    }
+                }
                 await canRefresh();
                 check();
+                if (compiling || requirePreview) continue;
                 changes.confirm(batch);
             } finally {
                 observing = false;
