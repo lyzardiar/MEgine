@@ -301,6 +301,27 @@ pub fn fmt_num(v: f32) -> String {
     if s == "-0" { "0".into() } else { s.into() }
 }
 
+// Size for both ends of the range so a drag never changes the hit track.
+fn slider_readout(value: f32, min: f32, max: f32) -> (String, f32) {
+    let text = format!("{value:.2}");
+    let mut width = 48.0_f32;
+    for end in [min.min(value), max.max(value)] {
+        if end <= -10.0 || end >= 100.0 {
+            width = width.max(kit::measure(&format!("{end:.2}"), 12.0, FontKind::Sans) + 14.0);
+        }
+    }
+    (text, width.min(96.0))
+}
+
+#[test]
+fn camera_far_slider_shows_the_full_value_without_shifting_the_track() {
+    let (text, width) = slider_readout(2000.0, 20.0, 2000.0);
+    assert_eq!(text, "2000.00");
+    assert!(width >= kit::measure(&text, 12.0, FontKind::Sans) + 12.0);
+    assert_eq!(width, slider_readout(20.0, 20.0, 2000.0).1);
+    assert_eq!(slider_readout(0.5, 0.0, 1.0).1, 48.0);
+}
+
 pub fn slider_row(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, value: f32, min: f32, max: f32) {
     let r = prop_row(tree, parent, &format!("{id}_Row"), label);
     let t = ((value - min) / (max - min).max(1e-4)).clamp(0.0, 1.0);
@@ -316,11 +337,12 @@ pub fn slider_row(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, va
     );
     tree.add_child(hit, track);
     tree.add_child(r, hit);
+    let (text, width) = slider_readout(value, min, max);
     let num = tree.spawn(
         format!("{id}_Val"),
-        WidgetKind::Label { text: format!("{value:.2}"), font_size: 12.0 },
+        WidgetKind::Label { text, font_size: 12.0 },
         UiStyle {
-            width: Some(48.0),
+            width: Some(width),
             height: Some(FIELD_H),
             corner_radius: 4.0,
             border_width: 1.0,

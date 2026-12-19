@@ -129,19 +129,21 @@ mod tests {
         .unwrap();
         let mut data = json!([
             {"__type__":"cc.SceneAsset","_name":"Stage","scene":{"__id__":1}},
-            {"__type__":"cc.Scene","_name":"Stage","_children":[{"__id__":2}]},
-            {"__type__":"cc.Node","_name":"Lens","_parent":{"__id__":1},"_lpos":{"z":1000},"_components":[{"__id__":3}]},
-            source_camera()
+            {"__type__":"cc.Scene","_name":"Stage","_children":[{"__id__":4}]},
+            {"__type__":"cc.Node","_name":"Lens","_parent":{"__id__":4},"_lpos":{"z":1000},"_components":[{"__id__":3}]},
+            source_camera(),
+            {"__type__":"cc.Node","_name":"Canvas","_parent":{"__id__":1},"_children":[{"__id__":2}],"_components":[{"__id__":5}]},
+            {"__type__":"cc.Canvas","node":{"__id__":4},"_cameraComponent":{"__id__":3}}
         ]);
         for (multiple, dest) in [(false, "Single"), (true, "Stack")] {
             if multiple {
                 data[1]["_children"]
                     .as_array_mut()
                     .unwrap()
-                    .push(json!({"__id__":4}));
-                data.as_array_mut().unwrap().push(json!({"__type__":"cc.Node","_name":"Other","_parent":{"__id__":1},"_components":[{"__id__":5}]}));
+                    .push(json!({"__id__":6}));
+                data.as_array_mut().unwrap().push(json!({"__type__":"cc.Node","_name":"Other","_parent":{"__id__":1},"_components":[{"__id__":7}]}));
                 data.as_array_mut().unwrap().push(source_camera());
-                data[5]["node"]["__id__"] = json!(4);
+                data[7]["node"]["__id__"] = json!(6);
             }
             fs::write(root.join("assets/Stage.scene"), data.to_string()).unwrap();
             let out = temp.path().join(dest);
@@ -178,6 +180,8 @@ mod tests {
                 .find(|e| e.name == "Lens")
                 .unwrap();
             assert_eq!(lens.translation[2], 1000.);
+            assert_eq!(lens.parent_id, Some(super::super::convert::entity_id(4)));
+            assert!(lens.rect_transform.is_none());
             let camera = lens.camera.as_mut().unwrap();
             assert_eq!(*camera, orthographic(&source_camera()).unwrap());
             assert_eq!(camera.clear_color, [54. / 255., 70. / 255., 64. / 255., 1.]);

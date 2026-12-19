@@ -154,9 +154,13 @@ impl Converter<'_> {
             }
             let parent_pivot = node.parent.and_then(|p| parents.get(&p).copied());
             let is_canvas = component(src, node, "cc.Canvas").is_some();
+            // Creator commonly parents a camera directly under Canvas. A pure
+            // camera leaf has no UI box. Keep its ordinary XYZ transform.
+            let lens_only = matches!(camera, Ok((index, _)) if node.components == [index])
+                && node.children.is_empty();
             if is_canvas
                 || synthesize_canvas
-                || parent_pivot.is_some()
+                || (parent_pivot.is_some() && !lens_only)
                 || component(src, node, "cc.UITransform").is_some()
             {
                 record.layer = 5;
