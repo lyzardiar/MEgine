@@ -25,6 +25,8 @@ struct Manifest {
     #[serde(default)]
     behaviours: Vec<super::behaviours::Behaviour>,
     #[serde(default)]
+    node_defaults: Vec<super::defaults::InitialValue>,
+    #[serde(default)]
     text_waves: Vec<super::motion::TextWave>,
     #[serde(default)]
     image_sequences: Vec<super::sequence::ImageSequence>,
@@ -101,12 +103,14 @@ impl Ports {
             let m: Manifest = serde_json::from_slice(&read(&path, 1024 * 1024)?).map_err(error)?;
             if (m.bindings.is_empty()
                 && m.behaviours.is_empty()
+                && m.node_defaults.is_empty()
                 && m.text_waves.is_empty()
                 && m.image_sequences.is_empty()
                 && m.generated_ui.is_empty()
                 && m.skeleton_clips.is_empty())
                 || m.bindings.len()
                     + m.behaviours.len()
+                    + m.node_defaults.len()
                     + m.text_waves.len()
                     + m.image_sequences.len()
                     + m.generated_ui.len()
@@ -249,14 +253,25 @@ impl Ports {
     }
     pub(super) fn attach(
         &mut self,
-        project: &Path,
+        converter: &mut super::convert::Converter<'_>,
         src: &Scene,
         scene: &mut me_scene::SceneAsset,
+        details: &mut super::convert::Details,
     ) -> Result<Vec<Value>, String> {
         let Some((folder, manifest)) = self.documents.remove(&src.path) else {
             return Ok(Vec::new());
         };
         let mut report = Vec::new();
+        if !manifest.node_defaults.is_empty() {
+            report.push(super::defaults::apply(
+                &manifest.node_defaults,
+                converter,
+                src,
+                scene,
+                details,
+            )?);
+        }
+        let project = converter.project;
         let mut fields = HashSet::new();
         for b in manifest.bindings {
             let field = || {

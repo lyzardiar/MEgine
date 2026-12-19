@@ -115,6 +115,60 @@ fn native_import_is_independent_editable_and_exclusive() {
 }
 
 #[test]
+fn native_initial_values_target_real_components_and_are_only_applied_once() {
+    use sha2::{Digest, Sha256};
+    let temp = StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = temp.path().join("Source");
+    let out = temp.path().join("Native");
+    fixture(&root);
+    let file = root.join("assets/Menu.prefab");
+    let mut doc: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    doc[3]["title"] = json!({"__id__":5});
+    fs::write(&file, doc.to_string()).unwrap();
+    let binding = |value: Value| json!({"ownerComponent":3,"target":{"reference":"title","sourceNode":2},"value":value});
+    let mut m = json!({"document":"assets/Menu.prefab","sourceSha256":format!("{:x}",Sha256::digest(fs::read(&file).unwrap()))});
+    let manifest = temp.path().join("initial.json");
+    let mut request = args(&root, &out, "assets/Menu.prefab");
+    request.extend(["--import-port".into(), manifest.clone().into_os_string()]);
+    for bad in [
+        vec![binding(json!({"spriteFrame":"missing"}))],
+        vec![
+            binding(json!({"active":true})),
+            binding(json!({"active":false})),
+        ],
+    ] {
+        m["nodeDefaults"] = json!(bad);
+        fs::write(&manifest, m.to_string()).unwrap();
+        assert!(import(&request).is_err());
+        assert!(!out.exists());
+    }
+    m["nodeDefaults"] = json!([
+        binding(json!({"text":"队长"})),
+        binding(json!({"active":true}))
+    ]);
+    fs::write(&manifest, m.to_string()).unwrap();
+    import(&request).unwrap();
+    let path = out.join("assets/scenes/Menu.mscene.ron");
+    let mut scene = me_scene::load_scene_ron(&path).unwrap();
+    let label = scene
+        .entities
+        .iter_mut()
+        .find(|e| e.ui_text.is_some())
+        .unwrap();
+    assert!(label.active);
+    assert_eq!(label.ui_text.as_ref().unwrap().text, "队长");
+    label.ui_text.as_mut().unwrap().text = "Edited".to_owned();
+    me_scene::save_scene_ron(&path, &scene).unwrap();
+    assert!(
+        me_scene::load_scene_ron(&path)
+            .unwrap()
+            .entities
+            .iter()
+            .any(|e| e.ui_text.as_ref().is_some_and(|t| t.text == "Edited"))
+    );
+}
+
+#[test]
 fn native_behaviour_follows_source_edges_and_persists_entity_fields() {
     use me_script::{ScriptEntityRef, ScriptFieldValue};
     use sha2::{Digest, Sha256};

@@ -25,7 +25,7 @@ struct Field {
     target: Target,
 }
 
-/// Follow a serialized component's Node field through the real child list.
+/// Follow a Node or component field through its owning Node's real child list.
 /// sourceNode is an assertion, never an unchecked alternative way to select.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -59,7 +59,13 @@ impl Target {
             .and_then(Value::as_u64)
             .and_then(|n| usize::try_from(n).ok())
             .ok_or_else(fail)?;
-        let mut node = src.node(root).ok_or_else(fail)?;
+        let mut node = src
+            .node(root)
+            .or_else(|| {
+                src.component(root)
+                    .and_then(|component| src.node(component.node_index))
+            })
+            .ok_or_else(fail)?;
         for &index in &self.children {
             node = node
                 .children

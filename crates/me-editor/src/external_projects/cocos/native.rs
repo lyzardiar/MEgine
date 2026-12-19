@@ -3,6 +3,7 @@ mod behaviours;
 mod catalog;
 mod components;
 mod convert;
+mod defaults;
 mod fonts;
 mod generated_ui;
 mod motion;
@@ -201,8 +202,8 @@ fn publish(options: Options) -> Result<PathBuf, String> {
             }
         }
         let (animations, mut native_ports) = ports.bake_skeletons(project, &catalog, &src)?;
-        let (mut scene, details) = converter.scene(&src, &name, animations)?;
-        native_ports.extend(ports.attach(project, &src, &mut scene)?);
+        let (mut scene, mut details) = converter.scene(&src, &name, animations)?;
+        native_ports.extend(ports.attach(&mut converter, &src, &mut scene, &mut details)?);
         let prefab_path = if path.to_ascii_lowercase().ends_with(".prefab") {
             let relative = format!("assets/prefabs/{name}.prefab.ron");
             scene = prefab::with_prefab(project, &relative, &scene, entity_id(src.root))?;
