@@ -24,6 +24,8 @@ struct Manifest {
     bindings: Vec<Binding>,
     #[serde(default)]
     text_waves: Vec<super::motion::TextWave>,
+    #[serde(default)]
+    image_sequences: Vec<super::sequence::ImageSequence>,
 }
 
 #[derive(Deserialize)]
@@ -46,6 +48,7 @@ pub(super) struct Ports {
     assets: HashMap<String, (String, AssetGuid, [u8; 32])>,
     guids: HashSet<AssetGuid>,
     total: usize,
+    sequence_bytes: u64,
 }
 
 fn check(path: &Path) -> Result<(), String> {
@@ -56,7 +59,7 @@ fn check(path: &Path) -> Result<(), String> {
     }
     Ok(())
 }
-fn read(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
+pub(super) fn read_bytes(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     check(path)?;
     let mut bytes = Vec::new();
     fs::File::open(path)
@@ -67,6 +70,10 @@ fn read(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     if bytes.is_empty() || bytes.len() > limit {
         return Err(format!("Invalid port file size: {}", path.display()));
     }
+    Ok(bytes)
+}
+fn read(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
+    let bytes = read_bytes(path, limit)?;
     std::str::from_utf8(&bytes).map_err(error)?;
     Ok(bytes)
 }
@@ -85,8 +92,8 @@ impl Ports {
                 return Err("Supply trusted native ports outside the source project".into());
             }
             let m: Manifest = serde_json::from_slice(&read(&path, 1024 * 1024)?).map_err(error)?;
-            if (m.bindings.is_empty() && m.text_waves.is_empty())
-                || m.bindings.len() + m.text_waves.len() > 1024
+            if (m.bindings.is_empty() && m.text_waves.is_empty() && m.image_sequences.is_empty())
+                || m.bindings.len() + m.text_waves.len() + m.image_sequences.len() > 1024
                 || !selected.contains(&m.document)
                 || ports.documents.contains_key(&m.document)
             {
@@ -237,6 +244,16 @@ impl Ports {
         }
         for wave in &manifest.text_waves {
             report.push(super::motion::attach(project, src, scene, wave)?);
+        }
+        for sequence in &manifest.image_sequences {
+            report.push(super::sequence::attach(
+                project,
+                &folder,
+                src,
+                scene,
+                sequence,
+                &mut self.sequence_bytes,
+            )?);
         }
         Ok(report)
     }

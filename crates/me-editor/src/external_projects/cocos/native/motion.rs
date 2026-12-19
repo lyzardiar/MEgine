@@ -172,13 +172,7 @@ pub(super) fn attach(
         "assets/animations/TextWave_{}.anim2d.ron",
         hash.finalize().to_hex()
     );
-    let meta = AssetMeta::for_path(&relative, ImporterKind::Animation2DClip);
-    let path = project.join(&relative);
-    fs::create_dir_all(project.join("assets/animations")).map_err(super::error)?;
-    fs::File::create_new(&path)
-        .and_then(|mut f| f.write_all(content.as_bytes()))
-        .map_err(super::error)?;
-    meta.write(&path).map_err(super::error)?;
+    let reference = save_clip(project, &content, &relative)?;
 
     for (glyph_index, offset) in children {
         scene.entities[glyph_index].parent_id = Some(offset.stable_id);
@@ -186,10 +180,7 @@ pub(super) fn attach(
         scene.entities.push(offset);
     }
     scene.entities[root_index].animation_player_2d = Some(SerializedAnimationPlayer2D {
-        driver: AnimationDriver2D::Timeline(ClipRef {
-            guid: meta.guid,
-            path: relative.clone(),
-        }),
+        driver: AnimationDriver2D::Timeline(reference),
         bindings,
         ..Default::default()
     });
@@ -197,6 +188,20 @@ pub(super) fn attach(
         json!({"type":"textWave","ownerComponent":owner.object_index,"reference":motion.reference,
         "sourceNode":root.object_index,"entity":root_id,"clip":relative,"glyphs":glyphs}),
     )
+}
+
+pub(super) fn save_clip(project: &Path, content: &str, relative: &str) -> Result<ClipRef, String> {
+    let meta = AssetMeta::for_path(relative, ImporterKind::Animation2DClip);
+    let path = project.join(relative);
+    fs::create_dir_all(project.join("assets/animations")).map_err(super::error)?;
+    fs::File::create_new(&path)
+        .and_then(|mut f| f.write_all(content.as_bytes()))
+        .map_err(super::error)?;
+    meta.write(&path).map_err(super::error)?;
+    Ok(ClipRef {
+        guid: meta.guid,
+        path: relative.to_owned(),
+    })
 }
 
 #[cfg(test)]

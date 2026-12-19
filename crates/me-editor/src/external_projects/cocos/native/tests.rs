@@ -183,6 +183,75 @@ fn native_ports_require_explicit_matching_references_and_survive_prefab_save() {
 }
 
 #[test]
+fn native_baked_sequence_is_editable_and_preserves_prefab_animation_targets() {
+    use sha2::{Digest, Sha256};
+    let temp = StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = temp.path().join("Source");
+    let out = temp.path().join("Native");
+    fixture(&root);
+    let digest = Sha256::digest(fs::read(root.join("assets/Menu.prefab")).unwrap());
+    let bundle = temp.path().join("sequence.json");
+    let path = temp.path().join("timing.json");
+    fs::write(&bundle,json!({"document":"assets/Menu.prefab","sourceSha256":format!("{digest:x}"),
+        "imageSequences":[{"ownerComponent":3,"name":"Effect","timing":"timing.json","posterFrame":2}]
+    }).to_string()).unwrap();
+    let mut request = args(&root, &out, "assets/Menu.prefab");
+    request.extend(["--import-port".into(), bundle.into_os_string()]);
+    for (i, alpha) in [0, 0, 255, 0].into_iter().enumerate() {
+        image::RgbaImage::from_pixel(2, 3, image::Rgba([255, 0, 0, alpha]))
+            .save(temp.path().join(format!("{i}.png")))
+            .unwrap();
+    }
+    let times = json!({"schemaVersion":1,"width":2,"height":3,"fps":4,"durationSeconds":1.,"loop":true,
+       "logicalSize":[23,34],"pivot":[0.5,1],"alphaMode":"straight","interpolation":"step",
+       "keys":(0..4).map(|i|json!({"frame":i,"timeSeconds":f64::from(i)*0.25,"path":format!("{i}.png")})).collect::<Vec<_>>()});
+    for (key, val) in [
+        ("path", json!("../2.png")),
+        ("timeSeconds", json!(0.6)),
+        ("frame", json!(1)),
+    ] {
+        let mut bad = times.clone();
+        bad["keys"][2][key] = val;
+        fs::write(&path, bad.to_string()).unwrap();
+        assert!(import(&request).is_err(), "{key}");
+        assert!(!out.exists());
+    }
+    fs::write(&path, times.to_string()).unwrap();
+    import(&request).unwrap();
+    let scene = me_scene::load_scene_ron(&out.join("assets/scenes/Menu.mscene.ron")).unwrap();
+    let effect = scene.entities.iter().find(|e| e.name == "Effect").unwrap();
+    let rect = effect.rect_transform.unwrap();
+    assert_eq!(rect.anchor_min, [0.1, 0.4]);
+    assert_eq!(rect.size_delta, [23.0, 34.0]);
+    assert!(effect.prefab_link.is_some());
+    let player = effect.animation_player_2d.as_ref().unwrap();
+    assert_eq!(
+        player.bindings[0].target,
+        me_scene::AnimationTarget2D::Entity(effect.stable_id)
+    );
+    let me_scene::AnimationDriver2D::Timeline(clip) = &player.driver else {
+        panic!("Missing clip")
+    };
+    let text = fs::read_to_string(out.join(&clip.path)).unwrap();
+    let (clip, errors) = me_anim::AnimationClip2D::from_ron(&text).unwrap();
+    assert!(errors.is_empty());
+    let me_anim::TrackKind2D::ImageFrame { keys } = &clip.tracks[0].kind else {
+        panic!("Missing frames")
+    };
+    assert_eq!(keys.iter().map(|e| e.tick).collect::<Vec<_>>(), [0, 2, 3]);
+    assert_eq!(keys[0].value, keys[2].value);
+    assert_ne!(keys[0].value, keys[1].value);
+    assert_eq!(
+        Some(keys[1].value.sprite_guid),
+        effect.ui_image.as_ref().unwrap().sprite_guid
+    );
+    for key in keys {
+        let png = out.join(&key.value.sprite_path);
+        assert!(png.is_file() && AssetMeta::sidecar_path(&png).is_file());
+    }
+}
+
+#[test]
 fn native_import_bad_second_document_publishes_no_partial_project() {
     let temp = StagingDir::new(&std::env::temp_dir()).unwrap();
     let root = temp.path().join("Source");

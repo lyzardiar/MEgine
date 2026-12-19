@@ -6,6 +6,7 @@ mod fonts;
 mod motion;
 mod ports;
 mod prefab;
+mod sequence;
 pub(super) mod sprites;
 #[cfg(test)]
 mod tests;
