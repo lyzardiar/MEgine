@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use super::{Adapter, Dataset, Declaration, Issue, Probe, Source};
 pub(crate) use assets::{Asset, AssetIndex};
+pub(super) use assets::canonical_uuid;
 pub(crate) use preview::Preview;
 pub(crate) use references::Reference;
 pub(crate) use scene::{Node, Scene};

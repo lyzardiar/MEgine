@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -29,6 +29,7 @@ pub(crate) struct AssetCandidate {
 pub(crate) struct AssetIndex {
     entries: Vec<Asset>,
     by_uuid: BTreeMap<String, Vec<AssetCandidate>>,
+    unpaired_meta: BTreeMap<String, Vec<String>>,
     references: BTreeMap<String, Vec<Reference>>,
 }
 
@@ -36,6 +37,10 @@ impl AssetIndex {
     pub fn entries(&self) -> &[Asset] { &self.entries }
 
     pub fn references(&self, owner_id: &str) -> &[Reference] { self.references.get(owner_id).map(Vec::as_slice).unwrap_or_default() }
+
+    pub(in crate::external_projects) fn unpaired_meta(&self, uuid: &str) -> &[String] {
+        self.unpaired_meta.get(uuid).map_or(&[], Vec::as_slice)
+    }
 
     pub(crate) fn resolve(&self, raw: &str) -> Option<&AssetCandidate> {
         match self.resolve_typed(raw, None) { ResolvedAsset::Found(candidate) => Some(candidate), _ => None }
@@ -75,6 +80,20 @@ impl AssetIndex {
                 Err(error) => issues.push(error.issue(&meta_path)),
             }
             index.entries.push(asset);
+        }
+        // A sidecar without an indexed source is a diagnostic hint only. Never
+        // let its ID resolve a reference or shadow an actual project asset.
+        let indexed: BTreeSet<_> = index.entries.iter().map(|a| a.path.as_str()).collect();
+        for entry in source.entries().iter().filter(|entry| !entry.directory) {
+            let Some(path) = entry.path.strip_suffix(".meta") else { continue; };
+            if indexed.contains(path) { continue; }
+            source.check_cancelled().map_err(|error| error.issue(&entry.path))?;
+            if let Ok(Some(bytes)) = source.file(&entry.path)
+                && let Ok(meta) = serde_json::from_slice::<Value>(&bytes)
+                && let Some(uuid) = meta["uuid"].as_str().and_then(canonical_uuid)
+            {
+                index.unpaired_meta.entry(uuid).or_default().push(entry.path.clone());
+            }
         }
         // Built-ins participate in reference resolution, but aren't project assets.
         // Only report problems from this optional catalog when a project actually
@@ -201,7 +220,7 @@ fn creator_importers_distinguish_fonts_and_particles_from_their_textures() {
     assert_eq!(import_type_matches("cc.UnknownAsset", "gltf-scene"), None);
 }
 
-pub(super) fn canonical_uuid(raw: &str) -> Option<String> {
+pub(in crate::external_projects) fn canonical_uuid(raw: &str) -> Option<String> {
     let (id, sub) = raw.split_once('@').map_or((raw, None), |(id, sub)| (id, Some(sub)));
     let mut hex = [0; 32];
     let digits = b"0123456789abcdef";
