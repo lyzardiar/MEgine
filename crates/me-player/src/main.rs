@@ -280,6 +280,28 @@ fn spawn_demo(app: &mut App) {
     ));
 }
 
+fn native_present_mode(backend: wgpu::Backend, vendor: u32, available: &[wgpu::PresentMode]) -> wgpu::PresentMode {
+    // On Windows/NVIDIA Vulkan the auto-vsync path can retain OS handles
+    // after each presentation. Prefer the editor's tear-free mailbox path
+    // on affected adapters when it is actually supported by the surface.
+    if cfg!(windows) && backend == wgpu::Backend::Vulkan && vendor == 0x10de
+        && available.contains(&wgpu::PresentMode::Mailbox) {
+        wgpu::PresentMode::Mailbox
+    } else {
+        wgpu::PresentMode::AutoVsync
+    }
+}
+
+#[test]
+fn player_present_requires_supported_windows_nvidia_mailbox() {
+    use wgpu::{Backend, PresentMode::*};
+    assert_eq!(native_present_mode(Backend::Vulkan, 0x10de, &[Fifo]), AutoVsync);
+    assert_eq!(native_present_mode(Backend::Dx12, 0x10de, &[Mailbox]), AutoVsync);
+    assert_eq!(native_present_mode(Backend::Vulkan, 0x1002, &[Mailbox]), AutoVsync);
+    assert_eq!(native_present_mode(Backend::Vulkan, 0x10de, &[Fifo, Mailbox]),
+        if cfg!(windows) { Mailbox } else { AutoVsync });
+}
+
 struct PlayerWindowApp {
     app: App,
     project: PathBuf,
@@ -364,7 +386,9 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
             .get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1))
             .expect("surface supported by adapter");
         config.format = format;
-        config.present_mode = wgpu::PresentMode::AutoVsync;
+        let adapter = gpu.adapter.get_info();
+        config.present_mode = native_present_mode(adapter.backend, adapter.vendor, &caps.present_modes);
+        tracing::info!(mode = ?config.present_mode, "Player surface presentation");
         self.window_capture = me_gpu::NativeWindowCapture::configure(&caps, &mut config);
         surface.configure(&gpu.device, &config);
         let presentation = match Presentation::with_canvas_fonts(&mut self.app, Arc::clone(&gpu), format, &self.project, self.legacy_scene.as_deref(), Some(text)) {
