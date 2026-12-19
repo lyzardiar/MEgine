@@ -11,6 +11,10 @@ use winit::keyboard::KeyCode;
 
 impl EditorInputController {
     pub(crate) fn route_key(&mut self, input: EditorKeyInput<'_>, state: &mut EditorState, app: &mut App, mut renderer: Option<&mut SceneRenderer>) {
+        if input.pressed && input.code == Some(KeyCode::Escape) && self.cancel_dock_tab(state) {
+            self.editor_shortcut_keys.insert(KeyCode::Escape);
+            return;
+        }
         self.cancel_stale_canvas_picker(state, app);
         if let Some(code) = input.code {
             if !input.pressed {

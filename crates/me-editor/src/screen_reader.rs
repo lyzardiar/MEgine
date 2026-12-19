@@ -1,6 +1,7 @@
 //! Editor Game accessibility host. The shell and Game share one window tree.
 
 mod shell;
+mod host;
 #[cfg(windows)]
 pub(crate) mod windows;
 pub(crate) use shell::game_node;
@@ -31,9 +32,10 @@ struct Presentation {
     viewport: Option<CanvasViewport>,
 }
 
-fn presentation(state: &EditorState, canvas: &CanvasRuntime, world: &me_ecs::World, tree: Option<&UiTree>, foreground: bool) -> Presentation {
+fn presentation(state: &EditorState, canvas: &CanvasRuntime, world: &me_ecs::World, tree: Option<&UiTree>, foreground: bool, scope: Option<&host::Scope>) -> Presentation {
     use CanvasA11yHostState as Mode;
-    let viewport = tree.and_then(|tree| game_anchor(state, canvas, world, tree))
+    let viewport = tree.and_then(|tree| game_anchor(state, canvas, world, tree)
+        .filter(|&anchor| scope.is_none_or(|scope| scope.contains(tree, anchor))))
         .and_then(|_| canvas.frame().view().map(|view| view.viewport));
     let mode = if viewport.is_none() { Mode::Withdrawn }
         else if state.active_modal != ActiveModal::None || !state.game_live() { Mode::FROZEN }
@@ -63,14 +65,32 @@ pub(crate) struct EditorScreenReader {
     epoch: u64,
     shell: Option<TreeUpdate>,
     tree: Option<TreeUpdate>,
+    host: host::Host,
+    scope: Option<host::Scope>,
 }
 
 impl EditorScreenReader {
     pub(crate) fn invalidate(&mut self) { self.epoch += 1; }
 
     #[cfg(windows)]
+    fn set_host(&mut self, host: host::Host) {
+        if self.host != host {
+            self.host = host;
+            self.shell = None;
+            self.tree = None;
+            self.scope = None;
+            self.invalidate();
+        }
+    }
+
+    fn scope(&self, state: &EditorState, tree: &UiTree) -> Option<host::Scope> {
+        host::Scope::for_tree(tree, state.native_docks.regions(), self.host)
+    }
+
+    #[cfg(windows)]
     pub(crate) fn host_changed(&self, state: &EditorState, app: &App, tree: Option<&UiTree>, foreground: bool) -> bool {
-        app.world.get_resource::<CanvasRuntime>().is_some_and(|runtime| self.presentation != presentation(state, runtime, &app.world, tree, foreground))
+        let scope = tree.and_then(|tree| self.scope(state, tree));
+        app.world.get_resource::<CanvasRuntime>().is_some_and(|runtime| self.presentation != presentation(state, runtime, &app.world, tree, foreground, scope.as_ref()))
     }
 
     fn sync(&mut self, runtime: &CanvasRuntime, world: &me_ecs::World, next: Presentation) -> &CanvasA11ySnapshot {
@@ -84,10 +104,13 @@ impl EditorScreenReader {
     }
 
     pub(crate) fn refresh(&mut self, state: &EditorState, app: &App, tree: Option<&UiTree>, foreground: bool) {
-        if let Some(tree) = tree { self.shell = Some(shell::shell_update(tree, state)); }
+        if let Some(tree) = tree {
+            self.shell = Some(shell::shell_update(tree, state));
+            self.scope = self.scope(state, tree);
+        }
         let mut composed = self.shell.clone();
         if let Some(runtime) = app.world.get_resource::<CanvasRuntime>() {
-            let next = presentation(state, runtime, &app.world, tree, foreground);
+            let next = presentation(state, runtime, &app.world, tree, foreground, self.scope.as_ref());
             let anchor = tree.and_then(|tree| game_anchor(state, runtime, &app.world, tree));
             let snapshot = self.sync(runtime, &app.world, next);
             if let (Some(update), Some(anchor), Some(viewport)) = (&mut composed, anchor, next.viewport) {
@@ -100,6 +123,7 @@ impl EditorScreenReader {
                 snapshot.attach_to(update, anchor);
             }
         }
+        if let (Some(update), Some(scope)) = (&mut composed, &self.scope) { scope.apply(update); }
         self.tree = composed;
     }
 
@@ -107,7 +131,8 @@ impl EditorScreenReader {
         foreground: bool, output: &CanvasNavOutput, replay: &mut me_ui_bridge::canvas_replay::CanvasA11yReplay,
         events: Vec<me_ui_bridge::canvas_replay::CanvasA11yReplayEvent>,
     ) {
-        let next = after_input(presentation(state, runtime, world, Some(tree), foreground), output);
+        let scope = self.scope(state, tree);
+        let next = after_input(presentation(state, runtime, world, Some(tree), foreground, scope.as_ref()), output);
         self.sync(runtime, world, next);
         replay.apply(&mut self.canvas, runtime, world, next.mode, events);
     }
@@ -125,7 +150,8 @@ impl EditorScreenReader {
     pub(crate) fn dispatch(&mut self, state: &EditorState, runtime: &mut CanvasRuntime, world: &mut me_ecs::World, tree: Option<&UiTree>,
         foreground: bool, output: &CanvasNavOutput, queued: Queued,
     ) -> CanvasA11yDispatch {
-        let next = after_input(presentation(state, runtime, world, tree, foreground), output);
+        let scope = tree.and_then(|tree| self.scope(state, tree));
+        let next = after_input(presentation(state, runtime, world, tree, foreground, scope.as_ref()), output);
         self.sync(runtime, world, next);
         if next.mode != CanvasA11yHostState::OPERABLE { return CanvasA11yDispatch::Blocked; }
         if queued.epoch != self.epoch { return CanvasA11yDispatch::Stale; }

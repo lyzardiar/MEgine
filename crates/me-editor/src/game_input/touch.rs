@@ -7,7 +7,7 @@ use winit::{event::{ElementState, MouseButton, Touch, TouchPhase}, event_loop::A
 
 impl NativeEditorRunner {
     pub(crate) fn handle_touch(&mut self, event_loop: &ActiveEventLoop, touch: Touch) {
-        let Some(window) = &self.window else { return; };
+        let Some(window) = self.docks.window(self.docks.source).or(self.window.as_deref()) else { return; };
         let Some(tree) = &self.last_tree else {
             if self.editor_state.game_input.captured { self.sync_game_layout([0; 2]); }
             return;

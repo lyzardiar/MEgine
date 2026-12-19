@@ -169,6 +169,7 @@ pub struct UiTree {
     #[cfg(test)]
     solver_style_updates: usize,
     root: Option<UiNodeId>,
+    surface_roots: Vec<UiNodeId>,
     pub scale_factor: f32,
 }
 
@@ -206,6 +207,7 @@ impl UiTree {
             #[cfg(test)]
             solver_style_updates: 0,
             root: None,
+            surface_roots: Vec::new(),
             scale_factor: 1.0,
         }
     }
@@ -444,6 +446,12 @@ impl UiTree {
         }
     }
 
+    /// Register a separate native client area laid out outside the primary root.
+    /// Its contents use ordinary base-layer hit testing below overlays and popups.
+    pub fn register_surface_root(&mut self, id: UiNodeId) {
+        self.surface_roots.push(id);
+    }
+
     /// Depth-first hit test prioritizing `popup` > `overlay` > base panels.
     pub fn hit_test(&self, px: f32, py: f32) -> Option<UiNodeId> {
         let root = self.root?;
@@ -452,6 +460,11 @@ impl UiTree {
         }
         if let Some(hit) = self.hit_test_layer(root, px, py, 0, 1) {
             return Some(hit);
+        }
+        for &surface in self.surface_roots.iter().rev() {
+            if let Some(hit) = self.hit_test_layer(surface, px, py, 0, 0) {
+                return Some(hit);
+            }
         }
         self.hit_test_layer(root, px, py, 0, 0)
     }

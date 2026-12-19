@@ -26,9 +26,17 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
-        // Pair a suppressed press with its release even if the divider drag has ended.
-        let ignored = self.ignored_project_split_buttons.remove(&button);
+        // Pair suppressed presses and cancelled drags with their releases.
+        let ignored = self.ignored_button_releases.remove(&button);
         if ignored && !btn_state.is_pressed() { return; }
+        if self.dock_tab_captured() {
+            if button == MouseButton::Left && !btn_state.is_pressed() {
+                self.release_dock_tab(state);
+            } else if button != MouseButton::Left && btn_state.is_pressed() {
+                self.ignored_button_releases.insert(button);
+            }
+            return;
+        }
         if let Some(ActiveDrag::HierarchyScroll(drag)) = self.active_drag {
             if button == MouseButton::Left && !btn_state.is_pressed() {
                 self.active_drag = None;
@@ -124,7 +132,7 @@ impl EditorInputController {
             if button == MouseButton::Left && !btn_state.is_pressed() {
                 crate::project_panel::split::finish(state, self.cursor_px[0]);
             } else if button != MouseButton::Left && btn_state.is_pressed() {
-                self.ignored_project_split_buttons.insert(button);
+                self.ignored_button_releases.insert(button);
                 if button == MouseButton::Right { self.cancel_project_split(state); }
             }
             return;
@@ -296,27 +304,6 @@ impl EditorInputController {
                     state.context_pos = self.cursor_px;
                     state.submenu_id = None;
                     state.open_menu = OpenMenu::AnimatorContext;
-                    return;
-                }
-                Some(ActiveDrag::DockTab { active: true, .. }) => {
-                    if let Some(preview) = state.dock_drag.take() {
-                        if let Some((dst_path, _, zone)) = preview.target {
-                            if state.dock.dock_drop(&preview.src_path, preview.src_idx, &dst_path, zone) {
-                                state.layout = crate::state::EditorLayout::Custom;
-                                state.log("INFO", format!("Docked '{}' -> {zone:?}", preview.label));
-                            }
-                        } else if preview.float_drop {
-                            let pos = [self.cursor_px[0].max(24.0), self.cursor_px[1].max(48.0)];
-                            if state.dock.float_existing_tab(&preview.src_path, preview.src_idx, pos, [460.0, 320.0]).is_some() {
-                                state.layout = crate::state::EditorLayout::Custom;
-                                state.log("INFO", format!("Detached '{}' to Floating Window", preview.label));
-                            }
-                        }
-                    }
-                    return;
-                }
-                Some(ActiveDrag::DockTab { .. }) => {
-                    state.dock_drag = None;
                     return;
                 }
                 Some(ActiveDrag::HierReparent { entity, stable_id, active: true, camera_canvas, script_drop_owner, .. }) => {
@@ -658,7 +645,7 @@ impl EditorInputController {
         if name == crate::project_panel::split::ID
             && (self.active_drag.is_some() || state.sprite_normal_preview.drag.is_some())
         {
-            self.ignored_project_split_buttons.insert(button);
+            self.ignored_button_releases.insert(button);
             return;
         }
         let dbl = state.register_click(&name);
@@ -685,6 +672,13 @@ impl EditorInputController {
         // Dock Tab click / double-click Maximize / drag start
         if let Some((path, idx)) = parse_dock_tab_id(&name, "DockTab_") {
             state.close_menus();
+            // A maximized header is synthetic r/0, not the tab at that model address.
+            if path == "r" && idx == 0 && let Some(tab) = state.dock.maximized.as_ref() {
+                let id = tab.id.clone();
+                sync_focus_panel_from_tab(state, &id);
+                if dbl { state.dock.maximized = None; }
+                return;
+            }
             if crate::sprite_authoring_ui::leave::request_switch(state, &path, idx) { return; }
             state.dock.activate_tab(&path, idx);
             if let Some(tab) = state.dock.get_tab(&path, idx) {
@@ -696,7 +690,7 @@ impl EditorInputController {
                 self.active_drag = Some(ActiveDrag::DockTab {
                     src_path: path,
                     src_idx: idx,
-                    label: tab.title,
+                    tab_id: tab.id,
                     start_pos: self.cursor_px,
                     active: false,
                 });

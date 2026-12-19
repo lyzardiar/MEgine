@@ -1,0 +1,91 @@
+//! Desktop dock windows share one editor, one frame clock and one retained set of resources.
+//! UI coordinates are packed into disjoint horizontal lanes. OS coordinates stay signed,
+//! so a window to the left of the primary monitor is never mistaken for the main dock.
+mod events;
+mod hosts;
+
+pub(crate) use hosts::{Hosts, acquire_frame, surface_limit, surface_size};
+use me_ui::UiRect;
+
+const LANE_WIDTH: f32 = 32768.0;
+const MIN_SIZE: [u32; 2] = [260, 180];
+
+#[derive(Default)]
+pub(crate) struct Layout {
+    pub(crate) enabled: bool,
+    regions: Vec<(u64, UiRect)>,
+    popup_owner: Option<u64>,
+    /// Physical cursor in main-client coordinates, including positions outside every client.
+    cursor: Option<[f32; 2]>,
+}
+
+impl Layout {
+    pub(crate) fn enabled(&self) -> bool {
+        self.enabled
+    }
+
+    pub(crate) fn regions(&self) -> &[(u64, UiRect)] {
+        &self.regions
+    }
+
+    pub(crate) fn region(&self, wid: u64) -> Option<UiRect> {
+        self.regions
+            .iter()
+            .find_map(|(id, rect)| (*id == wid).then_some(*rect))
+    }
+
+    pub(crate) fn popup_rect(&self) -> Option<UiRect> {
+        self.region(self.popup_owner?)
+    }
+
+    pub(crate) fn detach_position(&self, fallback: [f32; 2]) -> [f32; 2] {
+        let [x, y] = self.cursor.unwrap_or(fallback);
+        [x - 36.0, y - 12.0]
+    }
+
+    #[cfg(test)]
+    pub(crate) fn test_region(&mut self, wid: u64, rect: UiRect) {
+        self.enabled = true;
+        self.regions.push((wid, rect));
+        self.popup_owner = Some(wid);
+    }
+}
+
+/// Preserve a usable title bar on any connected monitor (including negative origins).
+/// Fall back near the main window when restoring a layout from a disconnected display.
+fn reachable_position(
+    pos: [f32; 2],
+    size: [u32; 2],
+    monitors: &[UiRect],
+    main: [f32; 2],
+) -> [i32; 2] {
+    let [x, y] = pos;
+    let usable = |r: &UiRect| {
+        y >= r.y
+            && y + 24.0 <= r.y + r.height
+            && x + size[0] as f32 >= r.x + 72.0
+            && x <= r.x + r.width - 72.0
+    };
+    if x.is_finite() && y.is_finite() && (monitors.is_empty() || monitors.iter().any(usable)) {
+        return [x.round() as i32, y.round() as i32];
+    }
+    let mut result = [main[0] + 36.0, main[1] + 60.0];
+    if let Some(r) = monitors
+        .iter()
+        .find(|r| r.contains(main[0], main[1]))
+        .or(monitors.first())
+    {
+        result[0] = x.clamp(r.x, (r.x + r.width - size[0] as f32).max(r.x));
+        result[1] = y.clamp(r.y, (r.y + r.height - 52.0).max(r.y));
+        if !x.is_finite() {
+            result[0] = r.x + 36.0;
+        }
+        if !y.is_finite() {
+            result[1] = r.y + 60.0;
+        }
+    }
+    result.map(|v| v.round() as i32)
+}
+
+#[cfg(test)]
+mod tests;

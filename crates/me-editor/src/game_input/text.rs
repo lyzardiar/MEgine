@@ -26,6 +26,7 @@ type Preedit = (String, Option<(usize, usize)>);
 
 #[derive(Default)]
 pub(super) struct GameTextInput {
+    native_window: Option<winit::window::WindowId>,
     window_focused: Option<bool>,
     owner: Option<TextOwner>,
     ime: ImeSession<TextOwner>,
@@ -209,7 +210,10 @@ impl EditorState {
 
     pub(crate) fn sync_game_text_window(&mut self, window: &Window, app: &App, cursor: [f32; 2], request: CanvasImeRequest, editor_anchor: Option<[f32; 4]>) {
         let (previous, owner) = self.sync_text_owner(app, request);
-        let changed = previous != owner;
+        let input = &mut self.game_input.text;
+        let switched = input.native_window.replace(window.id()) != Some(window.id());
+        if switched { input.caret = None; }
+        let changed = previous != owner || switched;
         if changed {
             if previous.is_some() { window.set_ime_allowed(false); }
             if owner.is_some() { window.set_ime_allowed(true); }

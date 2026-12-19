@@ -9,6 +9,7 @@ use me_render::{CanvasDraw, ExtractedScene, Frame2dStats, GizmoMode, LodReferenc
 use me_render::frame_debugger::{FrameCaptureInput, FrameDebugCaptureInput, FrameDebugOverlay, FrameDebugTarget};
 use me_ui::{PaintOutput, UiRect, ViewportSlotRect};
 
+#[derive(Clone)]
 pub(super) struct DebugBlit<'a> {
     pub(super) target: u32,
     pub(super) view: &'a wgpu::TextureView,
@@ -35,6 +36,20 @@ impl DebugBlitters {
 }
 
 impl DebugBlit<'_> {
+    pub(super) fn for_host(&self, host: UiRect) -> Self {
+        let mut local = self.clone();
+        local.panel_clip = self.panel_clip.map(|r| super::dock_outputs::shifted(r, host));
+        if let Some((rects, _)) = &mut local.marker {
+            for marker in rects {
+                marker.bounds[0] -= host.x;
+                marker.bounds[1] -= host.y;
+                marker.clip_rect[0] -= host.x;
+                marker.clip_rect[1] -= host.y;
+            }
+        }
+        local
+    }
+
     pub(super) fn target_rect(&self, slot: UiRect) -> [f32; 4] { image_rect(slot, self.size, false, [0.0; 2]) }
 
     pub(super) fn blit(&self, blitters: &DebugBlitters, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, slot: &ViewportSlotRect,
@@ -147,20 +162,23 @@ impl EditorCompositor {
         let hud = state.selected.map(|group| LodHudContext { group, read_only: state.is_playing || state.is_paused });
         overlay.show_gizmos &= !self.canvas.tile_brush_active;
         if self.canvas.tile_brush_active { overlay.gizmo_origin = None; }
-        let capture = self.update_debugger(scenes, overlay.clone(), state, paint, swapchain_size, lod, hud);
+        let workspace_size = self.virtual_extent(swapchain_size);
+        let visible = self.diagnostic_slots(paint, swapchain_size);
+        let diagnostic_paint = visible.as_ref().unwrap_or(paint);
+        let capture = self.update_debugger(scenes, overlay.clone(), state, diagnostic_paint, workspace_size, lod, hud);
         state.publish_lod_views(lod);
         let replay = state.tools.frame_dbg.preview.as_ref().map(|_| state.tools.frame_dbg.target.id());
         let gpu = std::sync::Arc::clone(&self.gpu);
-        let profile = crate::gpu_profiler_host::prepare(state, self.gpu_generation, scenes, paint, swapchain_size, capture, replay);
+        let profile = crate::gpu_profiler_host::prepare(state, self.gpu_generation, scenes, diagnostic_paint, workspace_size, capture, replay);
         let timing = crate::gpu_profiler_host::begin(&mut state.tools.live_gpu_profiler, &gpu, self.gpu_generation, profile);
         let fd = &mut state.tools.frame_dbg;
-        let panel_clip = paint.viewport_clips.iter().find(|(id, _)| *id == PREVIEW_VIEW_ID).map(|&(_, rect)| rect);
-        let panel_slot = paint.viewports.iter().find(|slot| slot.view_id == PREVIEW_VIEW_ID);
+        let panel_clip = diagnostic_paint.viewport_clips.iter().find(|(id, _)| *id == PREVIEW_VIEW_ID).map(|&(_, rect)| rect);
+        let panel_slot = diagnostic_paint.viewports.iter().find(|slot| slot.view_id == PREVIEW_VIEW_ID);
         if panel_slot.is_none() && fd.pixel_history.presented.is_some() { fd.pixel_history.cancel_pick(); }
         fd.pixel_history.presented = fd.pixel_readiness().ok().and_then(|(capture_id, target)| {
             let slot = panel_slot?;
             let image = image_rect(slot.rect, target.size, fd.zoom_pixel, fd.pan);
-            let clip = scissor(panel_clip.unwrap_or(slot.rect), swapchain_size)?.map(|v| v as f32);
+            let clip = scissor(panel_clip.unwrap_or(slot.rect), workspace_size)?.map(|v| v as f32);
             let geometry = PixelPickGeometry::new(image, clip, target.size)?;
             Some(PresentedPixelPreview { capture_id, step: fd.selected, target_id: target.id, geometry })
         });

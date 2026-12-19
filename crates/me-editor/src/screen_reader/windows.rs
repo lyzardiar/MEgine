@@ -10,7 +10,7 @@ use std::{collections::VecDeque, sync::Arc};
 use winit::{event::WindowEvent, event_loop::{ActiveEventLoop, EventLoopProxy}, window::{Window, WindowId}};
 
 use crate::{EditorState, EditorUserEvent};
-use super::{EditorScreenReader, Queued};
+use super::{EditorScreenReader, Queued, host::Host};
 
 pub(crate) enum Event {
     Lifecycle(WindowId),
@@ -87,7 +87,14 @@ impl WindowScreenReader {
         let ingress = Arc::new(Mutex::new(Ingress::default()));
         let callbacks = Callbacks { window: window.id(), ingress: Arc::clone(&ingress), proxy };
         let adapter = Adapter::with_direct_handlers(event_loop, window, callbacks.clone(), callbacks.clone(), callbacks);
-        Self { adapter, ingress, reader: EditorScreenReader::default(), pending: VecDeque::new(), last_tree: None, occluded: false }
+        let mut reader = EditorScreenReader::default();
+        reader.set_host(Host::Main);
+        Self { adapter, ingress, reader, pending: VecDeque::new(), last_tree: None, occluded: false }
+    }
+
+    pub(crate) fn set_native_dock(&mut self, wid: u64) {
+        self.reader.set_host(Host::Native(wid));
+        self.lifecycle();
     }
 
     fn foreground(&self, window: &Window) -> bool {

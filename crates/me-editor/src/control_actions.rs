@@ -713,7 +713,12 @@ fn route_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
         return true;
     }
     if let Some(wid) = name.strip_prefix("FloatRedock_").and_then(|s| s.parse::<u64>().ok()) {
-        state.dock.redock_window(wid);
+        let moved = if state.native_docks.enabled() {
+            state.dock.redock_native_window(wid)
+        } else {
+            state.dock.redock_window(wid)
+        };
+        if moved { state.layout = crate::state::EditorLayout::Custom; }
         return true;
     }
     if let Some(panel_id) = name.strip_prefix("DockAdd_") {
@@ -752,8 +757,10 @@ fn route_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
             true
         }
         "DockCtx_Float" => {
-            if let Some((path, idx)) = state.context_dock_target.clone() {
-                let _ = state.dock.float_existing_tab(&path, idx, [360.0, 140.0], [480.0, 340.0]);
+            if let Some((path, idx)) = state.context_dock_target.clone()
+                && state.dock.float_existing_tab(&path, idx, [360.0, 140.0], [480.0, 340.0]).is_some()
+            {
+                state.layout = crate::state::EditorLayout::Custom;
             }
             true
         }

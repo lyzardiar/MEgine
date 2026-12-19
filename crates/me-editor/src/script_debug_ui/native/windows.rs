@@ -143,7 +143,10 @@ pub(super) fn run<T>(frame: &mut NativePauseFrame<'_>, editor: &mut EditorState,
             if unsafe { GetCursorPos(&mut cursor) != 0 && ScreenToClient(hwnd, &mut cursor) != 0 } { input.cursor = [cursor.x as f32, cursor.y as f32]; }
         }
         let size = window.inner_size();
-        let size = [size.width, size.height];
+        let size = if size.width == 0 || size.height == 0 { [0; 2] } else {
+            let size = crate::native_dock::surface_size(frame.gpu, size);
+            [size.width, size.height]
+        };
         redraw |= entered || size != [frame.config.width, frame.config.height];
         let action = keep_alive_with(editor, site, |state| {
             let shell = shell.get_or_insert_with(|| FrozenShell::new(state));

@@ -20,6 +20,7 @@ use crate::tool_state::frame_debugger_actions::{Capture, PREVIEW_VIEW_ID};
 #[path = "frame_debugger_view.rs"]
 mod frame_debugger_view;
 mod project_maps;
+mod dock_outputs;
 mod inspector_preview;
 #[path = "frame_debugger_capture.rs"]
 mod frame_debugger_capture;
@@ -59,6 +60,8 @@ pub(crate) struct GameParticleCameraStats3D {
 pub struct EditorCompositor {
     gpu: Arc<GpuDevice>,
     gpu_generation: u64,
+    dock_outputs: Vec<(me_ui::UiRect, wgpu::TextureView)>,
+    skip_primary: bool,
     pub output_format: wgpu::TextureFormat,
     pub scene_renderer: SceneRenderer,
     pub overlay_renderer: EditorOverlayRenderer,
@@ -119,6 +122,8 @@ impl EditorCompositor {
         let text_engine = TextEngine::new();
         Self {
             gpu,
+            dock_outputs: Vec::new(),
+            skip_primary: false,
             gpu_generation: NEXT_GENERATION.fetch_add(1, Ordering::Relaxed),
             output_format,
             scene_renderer,
@@ -613,12 +618,41 @@ impl EditorCompositor {
             if thumbnails::slot(slot.view_id) || crate::surface_preview::slot(slot.view_id) { continue; }
             if slot.view_id != PREVIEW_VIEW_ID && !crate::color_picker::gpu::slot(slot.view_id) && debug.as_ref().is_none_or(|debug| debug.target != slot.view_id) { self.ensure_blitter(slot.view_id); }
         }
+        let outputs = std::mem::take(&mut self.dock_outputs);
+        let primary = (!std::mem::take(&mut self.skip_primary)).then_some(swapchain_view);
+        if primary.is_none() && outputs.is_empty() { return game_stats; }
+        let hosts = dock_outputs::hosts(primary.map(|_| swapchain_size), &outputs);
+        // A skipped primary can supply a placeholder view. Use the first actual
+        // output for thumbnail capture-mode detection as well as UI submission.
+        let first_view = primary.unwrap_or_else(|| &outputs[0].1);
         crate::profiler_cpu::measure(crate::profiler_cpu::Scope::ThumbnailPrepare, || {
             #[cfg(test)]
             let _probe = project_probe::render_scope(project_probe::RenderStep::Thumbnails);
-            self.project_thumbnails.prepare(&self.gpu, self.output_format, paint, swapchain_view, swapchain_size);
+            if hosts.is_empty() {
+                self.project_thumbnails.prepare(&self.gpu, self.output_format, paint, swapchain_view, swapchain_size);
+            } else {
+                self.project_thumbnails.prepare_hosts(&self.gpu, self.output_format, paint, first_view, &hosts);
+            }
         });
 
+        if hosts.is_empty() {
+            self.composite_output(scenes, paint, swapchain_view, swapchain_size, debug.as_ref(), lod_plans, lod_hud, game_stats.is_some(), pixel_game, 0, None);
+        } else {
+            let views = primary.into_iter().chain(outputs.iter().map(|(_, view)| view));
+            for (index, (host, view)) in hosts.into_iter().zip(views).enumerate() {
+                let local = dock_outputs::local_paint(paint, host);
+                let debug = debug.as_ref().map(|debug| debug.for_host(host));
+                self.composite_output(scenes, &local, view, [host.width as u32, host.height as u32], debug.as_ref(),
+                    lod_plans, lod_hud, game_stats.is_some(), pixel_game, index, Some(host));
+            }
+        }
+        game_stats
+    }
+
+    fn composite_output(&mut self, scenes: &[(u32, &ExtractedScene, u32, u32)], paint: &PaintOutput,
+        swapchain_view: &wgpu::TextureView, swapchain_size: [u32; 2], debug: Option<&DebugBlit<'_>>, lod_plans: &LodViewportPlans,
+        lod_hud: Option<LodHudContext>, game_available: bool, pixel_game: bool, output_index: usize, host: Option<me_ui::UiRect>) {
+        use crate::inspector_canvas_sprite_swap::{BUTTON_VIEW_ID, TOGGLE_VIEW_ID};
         #[cfg(test)]
         let ui_probe = project_probe::render_scope(project_probe::RenderStep::UiEncode);
         let mut enc = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
@@ -670,7 +704,7 @@ impl EditorCompositor {
                 if !paint.floating_viewports.contains(&slot.view_id) { debug.blit(blitters, &self.gpu, &mut enc, slot, swapchain_view, swapchain_size); }
                 continue;
             }
-            if slot.view_id == PREVIEW_VIEW_ID || (slot.view_id == 2 && game_stats.is_none())
+            if slot.view_id == PREVIEW_VIEW_ID || (slot.view_id == 2 && !game_available)
                 || (slot.view_id == 1 && !scenes.iter().any(|s| s.0 == 1))
                 || scenes.iter().any(|&(id, _, w, h)| id == slot.view_id && (w == 0 || h == 0)) { continue; }
             let dst = if slot.view_id == 2 {
@@ -713,7 +747,7 @@ impl EditorCompositor {
                 }
             }
         }
-        self.project_thumbnails.draw(&mut enc, swapchain_view, thumbnails::Layer::Base);
+        self.project_thumbnails.draw_host(&mut enc, swapchain_view, output_index, thumbnails::Layer::Base);
         self.surface_preview.draw(&self.gpu, &mut enc, paint, swapchain_view, swapchain_size, false);
         let mut lod_paint = None;
         for slot in &paint.viewports {
@@ -748,7 +782,7 @@ impl EditorCompositor {
             |(rects, text)| (rects.as_slice(), text.as_slice()));
         if !rects.is_empty() { self.overlay_ui_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, rects, None); }
         if !text.is_empty() { self.overlay_text_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, &self.glyph_atlas, text); }
-        self.project_thumbnails.draw(&mut enc, swapchain_view, thumbnails::Layer::Floating);
+        self.project_thumbnails.draw_host(&mut enc, swapchain_view, output_index, thumbnails::Layer::Floating);
         self.surface_preview.draw(&self.gpu, &mut enc, paint, swapchain_view, swapchain_size, true);
         if let Some(debug) = &debug && let Some(blitters) = &self.frame_debug_blitters {
             for slot in paint.viewports.iter().filter(|slot| (slot.view_id == PREVIEW_VIEW_ID || slot.view_id == debug.target && debug.lod_hud.is_none())
@@ -762,11 +796,20 @@ impl EditorCompositor {
             blitter.blit(&self.gpu, &mut enc, &rt.view, swapchain_view, BlitParams { dst_size: swapchain_size,
                 rect_px: [slot.rect.x.round(), slot.rect.y.round(), rt.width as f32, rt.height as f32], corner_radius: 0.0 });
         }
-        if let Some(preview) = &self.font_specimen { preview.draw(&self.gpu, &mut enc, swapchain_view, swapchain_size); }
+        if let Some(preview) = &mut self.font_specimen {
+            if let Some(host) = host {
+                let local = dock_outputs::local_text(&preview.quads, host);
+                let original = std::mem::replace(&mut preview.quads, local);
+                preview.draw(&self.gpu, &mut enc, swapchain_view, swapchain_size);
+                preview.quads = original;
+            } else {
+                preview.draw(&self.gpu, &mut enc, swapchain_view, swapchain_size);
+            }
+        }
         if !paint.popup_sdf_rects.is_empty() {
             self.popup_ui_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, &paint.popup_sdf_rects, None);
         }
-        self.project_thumbnails.draw(&mut enc, swapchain_view, thumbnails::Layer::Popup);
+        self.project_thumbnails.draw_host(&mut enc, swapchain_view, output_index, thumbnails::Layer::Popup);
         for slot in paint.viewports.iter().filter(|slot| crate::inspector_2d::sprite_browser::slot(slot.view_id)) {
             let Some(rt) = self.viewports.iter().find(|target| target.view_id == slot.view_id) else { continue };
             let Some((_, blitter)) = self.blitters.iter().find(|(id, _)| *id == slot.view_id) else { continue };
@@ -783,6 +826,5 @@ impl EditorCompositor {
         #[cfg(test)]
         let _probe = project_probe::render_scope(project_probe::RenderStep::UiSubmit);
         me_gpu::submit_render_commands(&self.gpu.queue, Some(commands));
-        game_stats
     }
 }

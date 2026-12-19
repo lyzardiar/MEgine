@@ -66,8 +66,11 @@ fn has_finite_geometry(dock: &DockWorkspace) -> bool {
             DockNode::Split { ratio, first, second, .. } => ratio.is_finite() && node_valid(first) && node_valid(second),
         }
     }
+    // Duplicate IDs would acquire the same native swapchain twice in one frame.
+    let mut ids = std::collections::HashSet::new();
     node_valid(&dock.main) && dock.floating.iter().all(|window| {
-        window.position.into_iter().all(f32::is_finite) && window.size.into_iter().all(|side| side.is_finite() && side > 0.0)
+        ids.insert(window.window_id) && window.position.into_iter().all(f32::is_finite)
+            && window.size.into_iter().all(|side| side.is_finite() && side > 0.0)
             && node_valid(&window.root)
     })
 }

@@ -49,7 +49,7 @@ pub struct EditorInputController {
     pub space_held: bool,
     pub(crate) editor_shortcut_keys: HashSet<KeyCode>,
     pub(crate) active_drag: Option<ActiveDrag>,
-    ignored_project_split_buttons: HashSet<MouseButton>,
+    ignored_button_releases: HashSet<MouseButton>,
     pub(crate) editor_touch: bool,
     game_transport_left_held: bool,
     tile_brush_left_held: bool,
@@ -67,7 +67,7 @@ impl Default for EditorInputController {
             space_held: false,
             editor_shortcut_keys: HashSet::new(),
             active_drag: None,
-            ignored_project_split_buttons: HashSet::new(),
+            ignored_button_releases: HashSet::new(),
             editor_touch: false,
             game_transport_left_held: false,
             tile_brush_left_held: false,
@@ -84,6 +84,83 @@ fn scene_rmb_dragged(start: [f32; 2], at: [f32; 2]) -> bool {
 }
 
 impl EditorInputController {
+    pub(crate) fn dock_tab_captured(&self) -> bool {
+        matches!(self.active_drag, Some(ActiveDrag::DockTab { .. }))
+    }
+
+    pub(crate) fn cancel_dock_tab(&mut self, state: &mut EditorState) -> bool {
+        if !self.dock_tab_captured() { return false; }
+        self.active_drag = None;
+        state.last_click = None;
+        state.dock_drag = None;
+        self.ignored_button_releases.insert(MouseButton::Left);
+        true
+    }
+
+    fn update_dock_tab(&mut self, state: &mut EditorState) {
+        let Some(ActiveDrag::DockTab { src_path, src_idx, tab_id, start_pos, active }) = &mut self.active_drag else { return };
+        let [x, y] = self.cursor_px;
+        let Some(tab) = state.dock.get_tab(src_path, *src_idx).filter(|tab| tab.id == *tab_id) else {
+            self.cancel_dock_tab(state);
+            return;
+        };
+        if state.dock.maximized.is_some() || crate::modal_windows::blocks_workspace(state) || !x.is_finite() || !y.is_finite() {
+            self.cancel_dock_tab(state);
+            return;
+        }
+        *active |= (x - start_pos[0]).hypot(y - start_pos[1]) > 6.5;
+        if !*active {
+            state.dock_drag = None;
+            return;
+        }
+        state.last_click = None;
+        let (target, float_drop) = compute_dock_drop(state, x, y);
+        state.dock_drag = Some(DockDragPreview {
+            src_path: src_path.clone(),
+            src_idx: *src_idx,
+            label: tab.title,
+            cursor: [x, y],
+            target,
+            float_drop,
+        });
+    }
+
+    fn release_dock_tab(&mut self, state: &mut EditorState) {
+        // Layout and cursor may have changed since the last captured motion event.
+        self.update_dock_tab(state);
+        self.ignored_button_releases.remove(&MouseButton::Left);
+        self.active_drag = None;
+        let Some(preview) = state.dock_drag.take() else { return };
+        let path = &preview.src_path;
+        if let Some((dst_path, _, zone)) = preview.target {
+            if state.dock.dock_drop(path, preview.src_idx, &dst_path, zone) {
+                state.layout = crate::state::EditorLayout::Custom;
+                state.log("INFO", format!("Docked '{}' -> {zone:?}", preview.label));
+            }
+        } else if preview.float_drop {
+            let pos = if state.native_docks.enabled() {
+                state.native_docks.detach_position(self.cursor_px)
+            } else {
+                [self.cursor_px[0].max(24.0), self.cursor_px[1].max(48.0)]
+            };
+            // Moving the last tab on the desktop must retain the OS window and its size.
+            if state.native_docks.enabled()
+                && let Some(wid) = path.strip_prefix('f').and_then(|s| s.strip_suffix("_r")).and_then(|s| s.parse::<u64>().ok())
+                && let Some(window) = state.dock.floating.iter_mut().find(|w| w.window_id == wid)
+                && matches!(&window.root, me_ui::DockNode::Tabs { tabs, .. } if tabs.len() == 1)
+            {
+                window.position = pos;
+                window.desktop_position = None;
+                state.layout = crate::state::EditorLayout::Custom;
+                return;
+            }
+            if state.dock.float_existing_tab(path, preview.src_idx, pos, [460.0, 320.0]).is_some() {
+                state.layout = crate::state::EditorLayout::Custom;
+                state.log("INFO", format!("Detached '{}' to Floating Window", preview.label));
+            }
+        }
+    }
+
     pub(crate) fn cancel_stale_canvas_picker(&mut self, state: &mut EditorState, app: &mut App) -> bool {
         let cancelled = crate::color_picker::cancel_stale_canvas_picker(app, state);
         if cancelled && matches!(&self.active_drag, Some(ActiveDrag::Slider { id, .. }) if id.starts_with("Slider_Color")) {
@@ -95,6 +172,10 @@ impl EditorInputController {
     pub fn handle_cursor_moved(&mut self, x: f32, y: f32, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
+        if self.dock_tab_captured() {
+            self.update_dock_tab(state);
+            return;
+        }
         self.cancel_stale_canvas_picker(state, app);
         if let Some(ActiveDrag::HierarchyScroll(drag)) = self.active_drag {
             if crate::modal_windows::blocks_workspace(state) || !drag.motion(tree, state, y) {
@@ -233,29 +314,7 @@ impl EditorInputController {
                     crate::hierarchy_reparent::track(t, state, app, entity, [x, y]);
                 }
             }
-            ActiveDrag::DockTab { src_path, src_idx, label, start_pos, mut active } => {
-                if !active && (x - start_pos[0]).hypot(y - start_pos[1]) > 6.5 {
-                    active = true;
-                    self.active_drag = Some(ActiveDrag::DockTab {
-                        src_path: src_path.clone(),
-                        src_idx,
-                        label: label.clone(),
-                        start_pos,
-                        active,
-                    });
-                }
-                if active {
-                    let (target, float_drop) = compute_dock_drop(state, x, y);
-                    state.dock_drag = Some(DockDragPreview {
-                        src_path,
-                        src_idx,
-                        label,
-                        cursor: [x, y],
-                        target,
-                        float_drop,
-                    });
-                }
-            }
+            ActiveDrag::DockTab { .. } => self.update_dock_tab(state),
             ActiveDrag::DockSplitter { path, axis, parent_rect } => {
                 let r = match axis {
                     SplitAxis::Horizontal => (x - parent_rect.x) / parent_rect.width.max(1.0),
@@ -337,9 +396,88 @@ impl EditorInputController {
     }
     pub(crate) fn cancel_project_split(&mut self, state: &mut EditorState) {
         if state.project_split.dragging() {
-            self.ignored_project_split_buttons.insert(MouseButton::Left);
+            self.ignored_button_releases.insert(MouseButton::Left);
             state.last_click = None;
             state.project_split.cancel();
+        }
+    }
+}
+
+#[cfg(test)]
+mod dock_capture_tests {
+    use super::*;
+    use me_ui::{DockNode, DockTab};
+
+    fn begin() -> (EditorInputController, EditorState) {
+        let mut state = EditorState::default();
+        state.dock.main = DockNode::Tabs {
+            tabs: vec![DockTab::new("scene_view", "Scene", false), DockTab::new("project", "Project", true)],
+            active: 1,
+        };
+        state.dock.floating.clear();
+        state.dock.maximized = None;
+        let controls = EditorInputController {
+            active_drag: Some(ActiveDrag::DockTab {
+                src_path: "r".into(), src_idx: 1, tab_id: "project".into(), start_pos: [50.0, 10.0], active: false,
+            }),
+            cursor_px: [50.0, 10.0],
+            ..Default::default()
+        };
+        (controls, state)
+    }
+
+    #[test]
+    fn cursor_leave_keeps_capture_and_release_rechecks_the_final_position() {
+        let (mut controls, mut state) = begin();
+        let mut app = crate::build_editor_app(true);
+        let tree = UiTree::new();
+        state.dock_leaf_rects.borrow_mut().push(("r".into(), UiRect { x: 0.0, y: 0.0, width: 400.0, height: 300.0 }));
+        controls.handle_cursor_moved(200.0, 160.0, Some(&tree), &mut state, &mut app);
+        assert!(state.dock_drag.as_ref().unwrap().target.is_some());
+        controls.handle_window_cursor_left(&mut state, &mut app);
+        assert!(controls.dock_tab_captured());
+        controls.cursor_px = [-130.0, -40.0];
+        controls.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut state, &mut app, None);
+        assert!(!controls.dock_tab_captured() && state.dock_drag.is_none());
+        assert_eq!(state.dock.floating.len(), 1);
+        assert_eq!(state.dock.floating[0].position, [24.0, 48.0]); // In-editor fallback.
+    }
+
+    #[test]
+    fn stale_or_maximized_source_cannot_detach_a_different_tab() {
+        for maximize in [false, true] {
+            let (mut controls, mut state) = begin();
+            controls.cursor_px = [-120.0, 90.0];
+            controls.update_dock_tab(&mut state);
+            assert!(state.dock_drag.is_some());
+            if maximize {
+                state.dock.maximized = state.dock.get_tab("r", 0);
+            } else if let DockNode::Tabs { tabs, .. } = &mut state.dock.main {
+                tabs.swap(0, 1);
+            }
+            controls.release_dock_tab(&mut state);
+            assert_eq!(state.dock.total_main_tabs(), 2);
+            assert!(state.dock.floating.is_empty() && state.dock_drag.is_none() && !controls.dock_tab_captured());
+        }
+    }
+
+    #[test]
+    fn escape_and_focus_loss_cancel_before_mouse_release() {
+        let mut app = crate::build_editor_app(true);
+        for escape in [true, false] {
+            let (mut controls, mut state) = begin();
+            controls.handle_cursor_moved(-110.0, 300.0, None, &mut state, &mut app);
+            assert_eq!(state.dock_drag.as_ref().unwrap().cursor, [-110.0, 300.0]);
+            if escape {
+                let key = crate::keyboard::EditorKeyInput { code: Some(KeyCode::Escape), pressed: true, repeat: false, text: None };
+                controls.route_key(key, &mut state, &mut app, None);
+            } else {
+                controls.handle_window_focus_lost(&mut state, &mut app);
+            }
+            assert!(state.dock_drag.is_none() && !controls.dock_tab_captured());
+            controls.handle_mouse_button(MouseButton::Left, ElementState::Released, &UiTree::new(), &mut state, &mut app, None);
+            assert_eq!(state.dock.total_main_tabs(), 2);
+            assert!(state.dock.floating.is_empty());
         }
     }
 }

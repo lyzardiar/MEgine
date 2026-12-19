@@ -1,0 +1,458 @@
+use super::hosts::origin;
+use crate::{
+    NativeEditorRunner,
+    controls::ActiveDrag,
+    state::{EditorState, OpenMenu},
+};
+use me_ui::UiRect;
+use winit::{
+    dpi::PhysicalPosition,
+    event::{ElementState, TouchPhase, WindowEvent},
+    event_loop::ActiveEventLoop,
+    window::{Window, WindowId},
+};
+
+fn in_client(screen: [f32; 2], base: [f32; 2], region: UiRect) -> Option<[f32; 2]> {
+    let local = [screen[0] - base[0], screen[1] - base[1]];
+    (local[0] >= 0.0 && local[1] >= 0.0 && local[0] < region.width && local[1] < region.height)
+        .then_some([region.x + local[0], region.y + local[1]])
+}
+
+fn dock_hit(
+    screen: [f32; 2],
+    front: Option<WindowId>,
+    clients: impl Iterator<Item = (WindowId, [f32; 2], UiRect)>,
+) -> Option<[f32; 2]> {
+    clients
+        .filter(|(id, _, _)| front.is_none_or(|top| top == *id))
+        .find_map(|(_, base, rect)| in_client(screen, base, rect))
+}
+
+// Let existing menu, draft and modal handlers decide whether the pointer press
+// actually opened a replacement. Never dismiss a draft just to move a popup.
+struct PreviousPopup {
+    menu: OpenMenu,
+    position: [f32; 2],
+    anchor: String,
+}
+
+impl PreviousPopup {
+    fn capture(state: &EditorState, source: Option<u64>) -> Option<Self> {
+        (state.native_docks.popup_owner != source && !crate::modal_windows::blocks_workspace(state))
+            .then(|| Self {
+                menu: state.open_menu,
+                position: state.context_pos,
+                anchor: state.context_anchor_id.clone(),
+            })
+    }
+
+    fn update(self, state: &mut EditorState, source: Option<u64>) {
+        if crate::modal_windows::blocks_workspace(state) {
+            return;
+        }
+        if state.open_menu == OpenMenu::None
+            || state.open_menu != self.menu
+            || state.context_pos != self.position
+            || state.context_anchor_id != self.anchor
+        {
+            state.native_docks.popup_owner = source;
+            state.menu_navigation.reset();
+        }
+    }
+}
+
+#[cfg(windows)]
+fn front_window([x, y]: [f32; 2]) -> Option<WindowId> {
+    use windows_sys::Win32::{
+        Foundation::POINT,
+        UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, WindowFromPoint},
+    };
+    let point = POINT {
+        x: x.round() as i32,
+        y: y.round() as i32,
+    };
+    // Capture sends movement to the source even when another HWND covers it.
+    let hwnd = unsafe { WindowFromPoint(point) };
+    if hwnd.is_null() {
+        return None;
+    }
+    let root = unsafe { GetAncestor(hwnd, GA_ROOT) };
+    // winit's Windows WindowId is the top-level HWND.
+    Some(WindowId::from(
+        (if root.is_null() { hwnd } else { root }) as u64,
+    ))
+}
+
+fn client_cursor(window: &Window) -> Option<PhysicalPosition<f64>> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::{
+            Foundation::POINT, Graphics::Gdi::ScreenToClient, UI::WindowsAndMessaging::GetCursorPos,
+        };
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let RawWindowHandle::Win32(handle) = window.window_handle().ok()?.as_raw() else {
+            return None;
+        };
+        let mut p = POINT::default();
+        if unsafe {
+            GetCursorPos(&mut p) != 0 && ScreenToClient(handle.hwnd.get() as _, &mut p) != 0
+        } {
+            return Some(PhysicalPosition::new(p.x as f64, p.y as f64));
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = window;
+    None
+}
+
+impl NativeEditorRunner {
+    pub(crate) fn source_window(&self) -> Option<&Window> {
+        self.docks
+            .window(self.docks.source)
+            .or(self.window.as_deref())
+    }
+
+    /// Extrapolated coordinates from a captured drag are relative to its source HWND,
+    /// even after the pointer crosses into a different editor window.
+    fn map_cursor(&mut self, position: PhysicalPosition<f64>) -> PhysicalPosition<f64> {
+        let source = self.docks.source;
+        let Some(main) = &self.window else {
+            return position;
+        };
+        let layout = &mut self.editor_state.native_docks;
+        let client = [position.x as f32, position.y as f32];
+        if source.is_none() && self.docks.windows.is_empty() {
+            layout.cursor = Some(client);
+            return position;
+        }
+        let main_origin = origin(main);
+        let base = self.docks.window(source).map_or(main_origin, origin);
+        let screen = [base[0] + client[0], base[1] + client[1]];
+        let relative = [screen[0] - main_origin[0], screen[1] - main_origin[1]];
+        layout.cursor = Some(relative);
+        let to_position = |p: [f32; 2]| PhysicalPosition::new(p[0] as f64, p[1] as f64);
+        let crosses = matches!(
+            self.controls.active_drag,
+            Some(
+                ActiveDrag::DockTab { .. }
+                    | ActiveDrag::AudioAsset { .. }
+                    | ActiveDrag::SpriteAsset { .. }
+                    | ActiveDrag::HierReparent { .. }
+            )
+        ) || self.editor_state.prefab_drag.is_some();
+        let source_rect = source.and_then(|wid| layout.region(wid));
+        if !crosses {
+            return source_rect.map_or(position, |rect| {
+                to_position([rect.x + client[0], rect.y + client[1]])
+            });
+        }
+        #[cfg(windows)]
+        let front = front_window(screen);
+        #[cfg(not(windows))]
+        let front: Option<WindowId> = None;
+        if front == Some(main.id()) {
+            return to_position(relative);
+        }
+        if front.is_none()
+            && let Some(hit) = source_rect.and_then(|rect| in_client(screen, base, rect))
+        {
+            return to_position(hit);
+        }
+        let clients = layout.regions().iter().rev().filter_map(|&(wid, rect)| {
+            let host = self.docks.windows.get(&wid)?;
+            Some((host.window.id(), origin(&host.window), rect))
+        });
+        if let Some(hit) = dock_hit(screen, front, clients) {
+            return to_position(hit);
+        }
+        // A title bar or another application may cover the main dock. Keep
+        // layout.cursor signed for placement, but never drop on the obscured UI.
+        if front.is_some() {
+            return to_position([-1.0, -1.0]);
+        }
+        to_position(relative)
+    }
+
+    pub(crate) fn dispatch_native_window(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        id: WindowId,
+        mut event: WindowEvent,
+    ) {
+        let Some(main) = self.window.as_ref().cloned() else {
+            return;
+        };
+        let source = if main.id() == id {
+            #[cfg(windows)]
+            if let Some(reader) = &mut self.screen_reader {
+                reader.process_event(&main, &event);
+            }
+            if matches!(event, WindowEvent::RedrawRequested) {
+                self.reconcile_docks(event_loop);
+                crate::asset_db::creation::os_drop::poll(&mut self.editor_state, &mut self.app);
+            }
+            None
+        } else {
+            let Some(wid) = self.docks.by_id(id) else {
+                return;
+            }; // late WM_DESTROY
+            #[cfg(windows)]
+            if let Some(host) = self.docks.windows.get_mut(&wid) {
+                host.reader.process_event(&host.window, &event);
+            }
+            match event {
+                WindowEvent::CloseRequested | WindowEvent::Destroyed => {
+                    if matches!(event, WindowEvent::CloseRequested)
+                        && crate::modal_windows::blocks_workspace(&self.editor_state)
+                    {
+                        main.focus_window();
+                        return;
+                    }
+                    if self.docks.focused == Some(wid) && self.controls.active_drag.is_some() {
+                        self.handle_focus_lost();
+                    }
+                    if self.editor_state.dock.redock_native_window(wid) {
+                        self.editor_state.layout = crate::state::EditorLayout::Custom;
+                    }
+                    self.docks.windows.remove(&wid);
+                    if self.docks.focused == Some(wid) {
+                        self.docks.focused = None;
+                    }
+                    if self.editor_state.native_docks.popup_owner == Some(wid) {
+                        self.editor_state.native_docks.popup_owner = None;
+                        if !crate::modal_windows::blocks_workspace(&self.editor_state) {
+                            self.editor_state.close_menus();
+                        }
+                    }
+                    main.request_redraw();
+                    return;
+                }
+                WindowEvent::Resized(_)
+                | WindowEvent::ScaleFactorChanged { .. }
+                | WindowEvent::Moved(_)
+                | WindowEvent::RedrawRequested
+                | WindowEvent::Occluded(_) => {
+                    if !matches!(event, WindowEvent::RedrawRequested)
+                        && let Some(host) = self.docks.windows.get_mut(&wid)
+                    {
+                        host.cursor = None;
+                    }
+                    // Only the primary redraw advances the world and acquires the surfaces.
+                    main.request_redraw();
+                    return;
+                }
+                WindowEvent::Focused(false) => (),
+                _ if self.editor_state.native_docks.region(wid).is_none() => return,
+                _ => (),
+            }
+            Some(wid)
+        };
+        // A queued loss for the old window must not cancel the new owner's gesture.
+        if matches!(event, WindowEvent::Focused(false)) && self.docks.focused != source {
+            return;
+        }
+        let pointer = if matches!(
+            event,
+            WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. }
+        ) {
+            let cached = match source {
+                Some(wid) => self.docks.windows.get(&wid).and_then(|h| h.cursor),
+                None => self.docks.primary_cursor,
+            };
+            let Some(position) =
+                cached.or_else(|| client_cursor(self.docks.window(source).unwrap_or(&main)))
+            else {
+                return;
+            };
+            Some(position)
+        } else {
+            None
+        };
+        self.docks.source = source;
+        #[cfg(windows)]
+        if let WindowEvent::DroppedFile(path) = &event {
+            crate::asset_db::creation::os_drop::dropped(self, path.clone());
+            self.docks.source = None;
+            return;
+        }
+        let mut previous = None;
+        match &mut event {
+            WindowEvent::Focused(true) => self.docks.focused = source,
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                ..
+            } => previous = PreviousPopup::capture(&self.editor_state, source),
+            WindowEvent::KeyboardInput { .. } => {
+                if self.editor_state.open_menu == OpenMenu::None {
+                    self.editor_state.native_docks.popup_owner = source;
+                }
+            }
+            WindowEvent::Touch(touch) => {
+                if touch.phase == TouchPhase::Started {
+                    previous = PreviousPopup::capture(&self.editor_state, source);
+                }
+                touch.location = self.map_cursor(touch.location);
+            }
+            WindowEvent::CursorLeft { .. } if self.controls.active_drag.is_none() => {
+                if let Some(host) = source.and_then(|wid| self.docks.windows.get_mut(&wid)) {
+                    host.cursor = None;
+                } else {
+                    self.docks.primary_cursor = None;
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                if let Some(host) = source.and_then(|wid| self.docks.windows.get_mut(&wid)) {
+                    host.cursor = Some(*position);
+                } else {
+                    self.docks.primary_cursor = Some(*position);
+                }
+                *position = self.map_cursor(*position);
+            }
+            _ => (),
+        }
+        // Wheel/button messages don't include a cursor, and the last move may be on another HWND.
+        if let Some(p) = pointer {
+            let mapped = self.map_cursor(p);
+            self.cursor_phys = (mapped.x, mapped.y);
+            self.controls.cursor_px = [mapped.x as f32, mapped.y as f32];
+        }
+        crate::script_debug_ui::route_window_event(self, event_loop, event);
+        if let Some(previous) = previous {
+            previous.update(&mut self.editor_state, source);
+        }
+        self.docks.source = None;
+        #[cfg(windows)]
+        if let Some(host) = source.and_then(|wid| self.docks.windows.get_mut(&wid)) {
+            host.reader.refresh_gate(
+                &host.window,
+                &self.editor_state,
+                &self.app,
+                self.last_tree.as_ref(),
+            );
+        } else if let Some(reader) = &mut self.screen_reader {
+            reader.refresh_gate(
+                &main,
+                &self.editor_state,
+                &self.app,
+                self.last_tree.as_ref(),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn cross_window_coordinates_support_negative_monitors_and_exact_edges() {
+    let bounds = UiRect {
+        x: 32768.0,
+        y: 0.0,
+        width: 480.0,
+        height: 320.0,
+    };
+    assert_eq!(
+        in_client([-720.0, -360.0], [-800.0, -400.0], bounds),
+        Some([32848.0, 40.0])
+    );
+    assert_eq!(in_client([-320.0, -360.0], [-800.0, -400.0], bounds), None);
+    assert_eq!(
+        in_client([-800.0, -400.0], [-800.0, -400.0], bounds),
+        Some([32768.0, 0.0])
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::controls::EditorInputController;
+    use me_ui::UiTree;
+
+    fn region(lane: u32) -> UiRect {
+        UiRect {
+            x: lane as f32 * 32768.0,
+            y: 0.,
+            width: 480.,
+            height: 320.,
+        }
+    }
+
+    #[test]
+    fn overlapping_targets_follow_the_visible_window_not_creation_order() {
+        let lower = WindowId::from(2_u64);
+        let upper = WindowId::from(1_u64);
+        let clients = [
+            (lower, [60., 40.], region(2)),
+            (upper, [50., 30.], region(1)),
+        ];
+        let point = [80., 80.];
+        assert_eq!(
+            dock_hit(point, Some(upper), clients.into_iter()),
+            Some([32798., 50.])
+        );
+        assert_eq!(
+            dock_hit(point, Some(WindowId::from(3_u64)), clients.into_iter()),
+            None
+        );
+    }
+
+    #[test]
+    fn right_click_retargets_same_menu_without_dismissing_a_protected_popup() {
+        let mut state = EditorState::default();
+        let mut app = crate::build_editor_app(true);
+        state.native_docks.test_region(2, region(2));
+        state.native_docks.test_region(1, region(1));
+        state.open_menu = OpenMenu::DockTabContext;
+        state.context_pos = [region(1).x + 30., 16.];
+        PreviousPopup::capture(&state, Some(2))
+            .unwrap()
+            .update(&mut state, Some(2));
+        assert_eq!(state.native_docks.popup_rect(), Some(region(1)));
+        let before = PreviousPopup::capture(&state, Some(2)).unwrap();
+        crate::controls_ctx::dispatch_right_click(
+            [region(2).x + 30., 16.],
+            "DockTab_f2_r_0",
+            &UiTree::new(),
+            &mut state,
+            &mut app,
+        );
+        before.update(&mut state, Some(2));
+        assert_eq!(state.open_menu, OpenMenu::DockTabContext);
+        assert_eq!(state.native_docks.popup_rect(), Some(region(2)));
+        state.active_modal = crate::state::ActiveModal::SceneSaveAs;
+        assert!(PreviousPopup::capture(&state, Some(1)).is_none());
+    }
+
+    #[test]
+    fn asset_capture_survives_client_exit_but_real_blur_clears_assets_and_sliders() {
+        let mut state = EditorState::default();
+        state.native_docks.test_region(1, region(1));
+        let mut app = crate::build_editor_app(true);
+        let mut controls = EditorInputController::default();
+        for drag in [
+            ActiveDrag::SpriteAsset {
+                source: None,
+                path: "x.png".into(),
+                key: None,
+                folder: false,
+                deferred_click: None,
+                start: [50., 30.],
+                moved: true,
+            },
+            ActiveDrag::AudioAsset {
+                source: None,
+                path: "x.wav".into(),
+                start: [50., 30.],
+                double: false,
+            },
+            ActiveDrag::Slider {
+                id: "Slider_SpotIntensity".into(),
+                rect: region(1),
+            },
+        ] {
+            controls.active_drag = Some(drag);
+            controls.handle_window_cursor_left(&mut state, &mut app);
+            assert!(controls.active_drag.is_some());
+            controls.handle_window_focus_lost(&mut state, &mut app);
+            assert!(controls.active_drag.is_none());
+        }
+    }
+}

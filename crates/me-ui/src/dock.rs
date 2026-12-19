@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
 mod floating_tests;
+mod origin;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum SplitAxis {
@@ -59,8 +60,14 @@ pub struct FloatingDockWindow {
     pub window_id: u64,
     pub title: String,
     pub position: [f32; 2],
+    /// Native outer-frame origin on the virtual desktop. Older and embedded
+    /// workspaces only have the primary-client relative position above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub desktop_position: Option<[i32; 2]>,
     pub size: [f32; 2],
     pub root: DockNode,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    origins: Vec<origin::FloatingTabOrigin>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -210,8 +217,10 @@ impl DockWorkspace {
             window_id: wid,
             title: tab.title.clone(),
             position: pos,
+            desktop_position: None,
             size,
             root: DockNode::Tabs { tabs: vec![tab], active: 0 },
+            origins: Vec::new(),
         });
         WindowId(wid)
     }
@@ -224,10 +233,13 @@ impl DockWorkspace {
         size: [f32; 2],
     ) -> Option<WindowId> {
         if !self.can_detach_tab(src_path, src_idx) { return None; }
+        let origin = self.floating_origin(src_path, src_idx);
         let tab = self.extract_tab(src_path, src_idx)?;
         self.maximized = None;
         self.normalize_all();
-        Some(self.detach_to_floating(tab, pos, size))
+        let wid = self.detach_to_floating(tab, pos, size);
+        self.remember_floating_origin(wid.0, origin);
+        Some(wid)
     }
 
     /// Reattach the entire window as a docked group. Keep any inner splits,
@@ -294,6 +306,8 @@ impl DockWorkspace {
             }
         }
 
+        let floating_destination = origin::floating_window_id(dst_path);
+        let return_origin = floating_destination.and_then(|_| self.floating_origin(src_path, src_idx));
         let Some(tab) = self.extract_tab(src_path, src_idx) else {
             return false;
         };
@@ -345,6 +359,9 @@ impl DockWorkspace {
             append_first_leaf(&mut self.main, tab);
             true
         };
+        if ok && let Some(wid) = floating_destination {
+            self.remember_floating_origin(wid, return_origin);
+        }
         self.normalize_all();
         ok
     }
@@ -380,6 +397,7 @@ impl DockWorkspace {
                 {
                     fl.title = t.title.clone();
                 }
+                fl.origins.retain(|origin| has_tab(&clean, &origin.tab_id));
                 fl.root = clean;
                 valid_floating.push(fl);
             }

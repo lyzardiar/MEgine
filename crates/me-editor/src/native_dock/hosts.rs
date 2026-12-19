@@ -1,0 +1,411 @@
+use super::{LANE_WIDTH, MIN_SIZE, reachable_position};
+use crate::{EditorState, NativeEditorRunner};
+use me_gpu::{GpuDevice, wgpu};
+use me_ui::{FloatingDockWindow, UiRect};
+use std::{collections::BTreeMap, sync::Arc};
+use winit::{
+    dpi::{PhysicalPosition, PhysicalSize},
+    event_loop::ActiveEventLoop,
+    window::{Window, WindowId},
+};
+
+#[derive(Default)]
+pub(crate) struct Hosts {
+    pub(crate) windows: BTreeMap<u64, Host>,
+    pub(crate) focused: Option<u64>,
+    pub(crate) source: Option<u64>,
+    pub(super) primary_cursor: Option<PhysicalPosition<f64>>,
+}
+
+pub(crate) struct Host {
+    // Disconnect accessibility before destroying the HWND and release its swapchain first.
+    #[cfg(windows)]
+    pub(crate) reader: crate::screen_reader::windows::WindowScreenReader,
+    surface: wgpu::Surface<'static>,
+    pub(crate) window: Arc<Window>,
+    config: wgpu::SurfaceConfiguration,
+    lane: u32,
+    title: String,
+    last_position: [f32; 2],
+    last_desktop: Option<[i32; 2]>,
+    last_size: [f32; 2],
+    hidden: bool,
+    pub(super) cursor: Option<PhysicalPosition<f64>>,
+}
+
+pub(super) fn origin(window: &Window) -> [f32; 2] {
+    let p = window.inner_position().unwrap_or_default();
+    [p.x as f32, p.y as f32]
+}
+
+fn placement(
+    event_loop: &ActiveEventLoop,
+    main: [f32; 2],
+    model: &FloatingDockWindow,
+    size: [u32; 2],
+) -> PhysicalPosition<i32> {
+    let monitors: Vec<_> = event_loop
+        .available_monitors()
+        .map(|m| UiRect {
+            x: m.position().x as f32,
+            y: m.position().y as f32,
+            width: m.size().width as f32,
+            height: m.size().height as f32,
+        })
+        .collect();
+    let [x, y] = reachable_position(
+        model
+            .desktop_position
+            .map(|p| p.map(|v| v as f32))
+            .unwrap_or([main[0] + model.position[0], main[1] + model.position[1]]),
+        size,
+        &monitors,
+        main,
+    );
+    PhysicalPosition::new(x, y)
+}
+
+pub(crate) fn surface_limit(gpu: &GpuDevice) -> u32 {
+    gpu.device
+        .limits()
+        .max_texture_dimension_2d
+        .min(LANE_WIDTH as u32 - 1)
+}
+
+/// The OS may deliver a transient oversized or minimized client before applying
+/// window constraints. Never pass a zero or oversized dimension to wgpu.
+pub(crate) fn surface_size(gpu: &GpuDevice, size: PhysicalSize<u32>) -> PhysicalSize<u32> {
+    let max = surface_limit(gpu);
+    PhysicalSize::new(size.width.clamp(1, max), size.height.clamp(1, max))
+}
+
+pub(crate) fn acquire_frame(
+    gpu: &GpuDevice,
+    window: &Arc<Window>,
+    surface: &mut wgpu::Surface<'static>,
+    config: &wgpu::SurfaceConfiguration,
+) -> Option<wgpu::SurfaceTexture> {
+    use wgpu::CurrentSurfaceTexture::*;
+    match surface.get_current_texture() {
+        Success(frame) | Suboptimal(frame) => Some(frame),
+        Outdated => {
+            surface.configure(&gpu.device, config);
+            None
+        }
+        Lost => {
+            let replacement = gpu.create_surface(Arc::clone(window)).ok()?;
+            if replacement
+                .get_capabilities(&gpu.adapter)
+                .formats
+                .contains(&config.format)
+            {
+                *surface = replacement;
+                surface.configure(&gpu.device, config);
+            }
+            None
+        }
+        Timeout | Occluded | Validation => None,
+    }
+}
+
+fn client_size(model: &FloatingDockWindow, gpu: &GpuDevice) -> [u32; 2] {
+    let max = surface_limit(gpu);
+    std::array::from_fn(|i| (model.size[i].round() as u32).clamp(MIN_SIZE[i], max))
+}
+
+impl Host {
+    fn create(
+        event_loop: &ActiveEventLoop,
+        gpu: &GpuDevice,
+        cfg: &wgpu::SurfaceConfiguration,
+        model: &FloatingDockWindow,
+        main: [f32; 2],
+        lane: u32,
+        #[cfg(windows)] proxy: winit::event_loop::EventLoopProxy<crate::EditorUserEvent>,
+    ) -> Result<Self, String> {
+        let size = client_size(model, gpu);
+        let attributes = Window::default_attributes()
+            .with_title(format!("{} — MEngine", model.title))
+            .with_visible(false)
+            .with_resizable(true)
+            .with_inner_size(PhysicalSize::new(size[0], size[1]))
+            .with_min_inner_size(PhysicalSize::new(MIN_SIZE[0], MIN_SIZE[1]))
+            .with_max_inner_size(PhysicalSize::new(surface_limit(gpu), surface_limit(gpu)))
+            .with_position(placement(event_loop, main, model, size));
+        let window = Arc::new(
+            event_loop
+                .create_window(attributes)
+                .map_err(|e| e.to_string())?,
+        );
+        #[cfg(windows)]
+        let reader = {
+            let mut reader =
+                crate::screen_reader::windows::WindowScreenReader::new(event_loop, &window, proxy);
+            reader.set_native_dock(model.window_id);
+            reader
+        };
+        let surface = gpu
+            .create_surface(Arc::clone(&window))
+            .map_err(|e| e.to_string())?;
+        let caps = surface.get_capabilities(&gpu.adapter);
+        if !caps.formats.contains(&cfg.format) {
+            return Err("incompatible native surface format".into());
+        }
+        let physical = surface_size(gpu, window.inner_size());
+        let mut config = surface
+            .get_default_config(&gpu.adapter, physical.width.max(1), physical.height.max(1))
+            .ok_or("native surface has no supported presentation mode")?;
+        config.format = cfg.format;
+        config.present_mode = if caps.present_modes.contains(&cfg.present_mode) {
+            cfg.present_mode
+        } else {
+            wgpu::PresentMode::AutoNoVsync
+        };
+        surface.configure(&gpu.device, &config);
+        Ok(Self {
+            #[cfg(windows)]
+            reader,
+            window,
+            surface,
+            config,
+            lane,
+            hidden: true,
+            title: model.title.clone(),
+            last_position: model.position,
+            last_desktop: model.desktop_position,
+            last_size: model.size,
+            cursor: None,
+        })
+    }
+
+    fn show(&mut self, show: bool) {
+        if self.hidden == show {
+            self.hidden = !show;
+            self.window.set_visible(show);
+        }
+    }
+
+    fn sync(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        gpu: &GpuDevice,
+        model: &mut FloatingDockWindow,
+        main: [f32; 2],
+    ) -> Option<UiRect> {
+        if model.title != self.title {
+            self.window.set_title(&format!("{} — MEngine", model.title));
+            self.title.clone_from(&model.title);
+        }
+        // A model edit comes from a tab drag or loading a workspace. An OS move/resize
+        // instead updates the model. Do not drag the tool along when the main window moves.
+        if model.position != self.last_position || model.desktop_position != self.last_desktop {
+            if self.window.is_maximized() {
+                self.window.set_maximized(false);
+            }
+            self.window.set_outer_position(placement(
+                event_loop,
+                main,
+                model,
+                client_size(model, gpu),
+            ));
+        }
+        if model.size != self.last_size {
+            let [w, h] = client_size(model, gpu);
+            let _ = self.window.request_inner_size(PhysicalSize::new(w, h));
+        }
+        self.show(true);
+        let size = self.window.inner_size();
+        if self.window.is_minimized() == Some(true) || size.width == 0 || size.height == 0 {
+            return None;
+        }
+        let size = surface_size(gpu, size);
+        if !self.window.is_maximized() {
+            if let Ok(p) = self.window.outer_position() {
+                model.position = [p.x as f32 - main[0], p.y as f32 - main[1]];
+                model.desktop_position = Some([p.x, p.y]);
+            }
+            model.size = [size.width as f32, size.height as f32];
+        }
+        self.last_position = model.position;
+        self.last_desktop = model.desktop_position;
+        self.last_size = model.size;
+        if self.config.width != size.width || self.config.height != size.height {
+            self.config.width = size.width;
+            self.config.height = size.height;
+            self.surface.configure(&gpu.device, &self.config);
+        }
+        Some(UiRect {
+            x: self.lane as f32 * LANE_WIDTH,
+            y: 0.0,
+            width: size.width as f32,
+            height: size.height as f32,
+        })
+    }
+}
+
+impl Hosts {
+    pub(crate) fn by_id(&self, id: WindowId) -> Option<u64> {
+        self.windows
+            .iter()
+            .find_map(|(&wid, host)| (host.window.id() == id).then_some(wid))
+    }
+
+    pub(crate) fn window(&self, wid: Option<u64>) -> Option<&Window> {
+        self.windows.get(&wid?).map(|h| h.window.as_ref())
+    }
+
+    pub(crate) fn acquire(
+        &mut self,
+        gpu: &GpuDevice,
+        state: &EditorState,
+    ) -> (Vec<(UiRect, wgpu::TextureView)>, Vec<wgpu::SurfaceTexture>) {
+        let mut outputs = Vec::new();
+        let mut frames = Vec::new();
+        for &(wid, rect) in state.native_docks.regions() {
+            let Some(host) = self.windows.get_mut(&wid) else {
+                continue;
+            };
+            let Some(frame) = acquire_frame(gpu, &host.window, &mut host.surface, &host.config)
+            else {
+                continue;
+            };
+            outputs.push((rect, frame.texture.create_view(&Default::default())));
+            frames.push(frame);
+        }
+        (outputs, frames)
+    }
+}
+
+impl NativeEditorRunner {
+    pub(crate) fn sync_game_host_dpi(&mut self) {
+        let state = &self.editor_state;
+        let game_host = if state
+            .dock
+            .maximized
+            .as_ref()
+            .is_some_and(|tab| tab.id == "game_view")
+        {
+            None
+        } else {
+            state
+                .dock
+                .floating
+                .iter()
+                .find(|model| {
+                    state.native_docks.region(model.window_id).is_some()
+                        && crate::dock_host::shows_viewport(&model.root, "game_view")
+                })
+                .map(|model| model.window_id)
+        };
+        if let Some(window) = self.docks.window(game_host).or(self.window.as_deref())
+            && let Some(mut metrics) = self
+                .app
+                .world
+                .get_resource_mut::<crate::game_input::GameViewportMetrics>()
+        {
+            let dpi = window.scale_factor() as f32;
+            if dpi != metrics.dpi_scale {
+                metrics.dpi_scale = dpi;
+            }
+        }
+    }
+
+    pub(crate) fn reconcile_docks(&mut self, event_loop: &ActiveEventLoop) {
+        let state = &mut self.editor_state;
+        if !state.native_docks.enabled() {
+            return;
+        }
+        let hosts = &mut self.docks;
+        state.native_docks.regions.clear();
+        if state.dock.floating.is_empty() && hosts.windows.is_empty() {
+            return;
+        }
+        let (Some(main), Some(gpu), Some(cfg)) = (&self.window, &self.gpu, &self.config) else {
+            return;
+        };
+        hosts
+            .windows
+            .retain(|wid, _| state.dock.floating.iter().any(|m| m.window_id == *wid));
+        if hosts
+            .focused
+            .is_some_and(|wid| !hosts.windows.contains_key(&wid))
+        {
+            hosts.focused = None;
+        }
+        if state
+            .native_docks
+            .popup_owner
+            .is_some_and(|wid| !hosts.windows.contains_key(&wid))
+        {
+            state.native_docks.popup_owner = None;
+            state.open_menu = crate::state::OpenMenu::None;
+        }
+        if main.is_minimized() == Some(true) || state.external_projects.routed() {
+            for host in hosts.windows.values_mut() {
+                host.show(false);
+            }
+            return;
+        }
+        let main_pos = origin(main);
+        let maximized = state
+            .dock
+            .maximized
+            .as_ref()
+            .and_then(|tab| state.dock.tab_location(&tab.id))
+            .and_then(|(path, _)| {
+                path.strip_prefix('f')?
+                    .split_once('_')?
+                    .0
+                    .parse::<u64>()
+                    .ok()
+            });
+        let mut failures = Vec::new();
+        for model in &mut state.dock.floating {
+            let wid = model.window_id;
+            if maximized == Some(wid) {
+                if let Some(host) = hosts.windows.get_mut(&wid) {
+                    host.show(false);
+                }
+                continue;
+            }
+            if !hosts.windows.contains_key(&wid) {
+                let lane = (1..)
+                    .find(|&lane| hosts.windows.values().all(|host| host.lane != lane))
+                    .unwrap();
+                let created = Host::create(
+                    event_loop,
+                    gpu,
+                    cfg,
+                    model,
+                    main_pos,
+                    lane,
+                    #[cfg(windows)]
+                    self.event_proxy.clone(),
+                );
+                match created {
+                    Ok(host) => {
+                        hosts.windows.insert(wid, host);
+                    }
+                    Err(e) => {
+                        failures.push((wid, e));
+                        continue;
+                    }
+                }
+            }
+            if let Some(rect) = hosts
+                .windows
+                .get_mut(&wid)
+                .and_then(|host| host.sync(event_loop, gpu, model, main_pos))
+            {
+                state.native_docks.regions.push((wid, rect));
+            }
+        }
+        for (wid, reason) in failures {
+            state.dock.redock_native_window(wid);
+            state.log(
+                "ERR",
+                format!("Could not open dock window {wid}, returned panels to workspace: {reason}"),
+            );
+        }
+    }
+}

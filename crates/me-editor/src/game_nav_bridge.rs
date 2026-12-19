@@ -11,7 +11,7 @@ use me_app::App;
 use me_platform::{GamepadButton, GamepadId, GamepadState, InputState, KeyCode, Modifiers, MouseButton};
 use me_ui_bridge::canvas_replay::{CanvasEvent, KeyPhase};
 use me_ui_bridge::input_actions::CanvasActionFeedback;
-use me_ui_bridge::{CanvasCancelSource, CanvasImeRequest, CanvasNavConsumption, CanvasNavInput, CanvasNavOutput, CanvasRuntime};
+use me_ui_bridge::{CanvasCancelSource, CanvasNavConsumption, CanvasNavInput, CanvasNavOutput, CanvasRuntime};
 use winit::keyboard::KeyCode as NativeKey;
 use winit::window::Window;
 
@@ -174,11 +174,11 @@ impl EditorState {
 
     pub(crate) fn flush_game_input(&mut self, app: &mut App) { self.flush_game_input_frame(app, 0.0, &[], None); }
 
-    pub(crate) fn flush_game_input_frame(&mut self, app: &mut App, dt: f32, pads: &[(GamepadId, GamepadState)], window: Option<(&Window, [f32; 2])>) {
+    pub(crate) fn flush_game_input_frame(&mut self, app: &mut App, dt: f32, pads: &[(GamepadId, GamepadState)], window: Option<&Window>) {
         self.flush_game_input_frame_with(app, dt, pads, window, |_, _, _, _| {});
     }
 
-    pub(crate) fn flush_game_input_frame_with(&mut self, app: &mut App, dt: f32, pads: &[(GamepadId, GamepadState)], window: Option<(&Window, [f32; 2])>,
+    pub(crate) fn flush_game_input_frame_with(&mut self, app: &mut App, dt: f32, pads: &[(GamepadId, GamepadState)], window: Option<&Window>,
         dispatch: impl FnOnce(&Self, &mut CanvasRuntime, &mut me_ecs::World, &CanvasNavOutput),
     ) {
         self.game_input.gamepads.clear();
@@ -197,11 +197,10 @@ impl EditorState {
         self.game_input.actions.finish();
     }
 
-    pub(crate) fn publish_game_input(&mut self, app: &mut App, dt: f32, captured: bool, window: Option<(&Window, [f32; 2])>,
+    pub(crate) fn publish_game_input(&mut self, app: &mut App, dt: f32, captured: bool, window: Option<&Window>,
         dispatch: impl FnOnce(&Self, &mut CanvasRuntime, &mut me_ecs::World, &CanvasNavOutput),
     ) {
         let mut snapshot = GameInputState::default();
-        let mut ime_request = CanvasImeRequest::default();
         if captured {
             if app.world.get_resource::<crate::game_input::GameScreenPlan>().is_some_and(|plan| plan.0.is_some())
                 || me_ui_bridge::CanvasScreenPresentation::is_configured(&mut app.world)
@@ -216,7 +215,7 @@ impl EditorState {
                 && app.world.resource::<CanvasRuntime>().nav_ime_request(&app.world).allowed
                 && !app.world.resource::<CanvasRuntime>().input_is_composing()
             {
-                input.clipboard = window.and_then(|(window, _)| me_platform::clipboard::read(window));
+                input.clipboard = window.and_then(me_platform::clipboard::read);
             }
             let editing = self.game_editing(app);
             let escape = input.keys_just_pressed.contains(&KeyCode::Escape);
@@ -239,7 +238,7 @@ impl EditorState {
             self.game_input.actions.finish_keys(&mut app.world, &feedback);
             self.log_canvas_diagnostics(app);
             for click in output.clicks.iter().copied() { self.log_canvas_click(app, click); }
-            if let (Some((window, _)), Some(text)) = (window, output.clipboard) { me_platform::clipboard::write(window, &text); }
+            if let (Some(window), Some(text)) = (window, output.clipboard) { me_platform::clipboard::write(window, &text); }
             for diagnostic in output.diagnostics {
                 let name = entity_name(app, diagnostic.entity);
                 if let Some(direction) = diagnostic.direction {
@@ -256,7 +255,6 @@ impl EditorState {
                 self.flush_game_pointer(app);
             }
             if self.game_capture_owned() && !output.consumption.blocked {
-                ime_request = app.world.resource::<CanvasRuntime>().nav_ime_request(&app.world);
                 snapshot = self.game_input.filtered_snapshot(&output.consumption);
             }
         } else {
@@ -270,7 +268,7 @@ impl EditorState {
         let mut published = app.world.resource_mut::<GameInputState>();
         published.0 = snapshot.0;
         published.1 = snapshot.1;
-        if let Some((window, cursor)) = window { self.sync_game_text_window(window, app, cursor, ime_request, None); }
+        // The runner publishes the IME caret once, in the focused client's physical coordinates.
         self.game_input.finish_input_frame();
     }
 }

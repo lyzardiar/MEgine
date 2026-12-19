@@ -106,6 +106,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        self.cancel_dock_tab(state);
         crate::inspector_2d::text_edit::finish(state, app);
         crate::physics_material_2d::asset::cancel(state, app);
         crate::state::snap_step::cancel(state);
@@ -123,7 +124,7 @@ impl EditorInputController {
             crate::keyboard::finish_text_focus(state, app);
         }
         self.cancel_camera_fly();
-        if self.ignored_project_split_buttons.contains(&MouseButton::Left)
+        if self.ignored_button_releases.contains(&MouseButton::Left)
             && matches!(self.active_drag, Some(ActiveDrag::Pan { .. } | ActiveDrag::SceneAltZoom | ActiveDrag::AnimRmb { .. }))
         {
             self.active_drag = None;
@@ -212,6 +213,13 @@ impl EditorInputController {
             crate::color_picker::finish_input_color_drag(app, state, true);
             self.active_drag = None;
         }
+        // A lost mouse capture need not produce a matching release. Finish tool-specific
+        // rollback above, then discard residual drags before another window can move them.
+        if let Some(ActiveDrag::LocalizationParam(drag)) = self.active_drag.take() {
+            drag.finish(state, app, None);
+        }
+        self.modifiers = Default::default();
+        self.editor_shortcut_keys.clear();
         state.game_window_focus(app, false);
     }
 
@@ -236,7 +244,8 @@ impl EditorInputController {
             self.active_drag = None;
         }
         self.tile_brush_pointer_left(state);
-        self.cancel_sprite_asset_drag(state);
+        // A native mouse capture continues to send moves outside its source client.
+        if state.native_docks.regions().is_empty() { self.cancel_sprite_asset_drag(state); }
         state.hovered.clear();
         state.canvas_nav.cursor = None;
         state.canvas_nav.drop_slot = None;

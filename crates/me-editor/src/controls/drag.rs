@@ -75,7 +75,7 @@ pub(crate) enum ActiveDrag {
         script_drop_owner: Option<Entity>,
         deferred_script_click: Option<bool>,
     },
-    DockTab { src_path: String, src_idx: usize, label: String, start_pos: [f32; 2], active: bool },
+    DockTab { src_path: String, src_idx: usize, tab_id: String, start_pos: [f32; 2], active: bool },
     DockSplitter { path: String, axis: SplitAxis, parent_rect: UiRect },
     FloatMove { wid: u64, offset: [f32; 2] },
     FloatResize { wid: u64, start_pos: [f32; 2], start_size: [f32; 2] },

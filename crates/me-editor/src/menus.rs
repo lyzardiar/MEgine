@@ -44,6 +44,23 @@ pub fn attach_active_popover(
     win_w: f32,
     win_h: f32,
 ) {
+    if let Some(host) = state.native_docks.popup_rect() {
+        crate::menu_engine::native::attach(tree, root, host, |tree| {
+            attach_local_popover(tree, root, app, state, host.width, host.height);
+        });
+    } else {
+        attach_local_popover(tree, root, app, state, win_w, win_h);
+    }
+}
+
+fn attach_local_popover(
+    tree: &mut UiTree,
+    root: UiNodeId,
+    app: &mut App,
+    state: &EditorState,
+    win_w: f32,
+    win_h: f32,
+) {
     if crate::physics_2d::material::picker::is_open(state) { return crate::physics_2d::material::picker::attach(tree, root, state, [win_w, win_h]); }
     if crate::render_texture_actions::is_open(state) { return crate::render_texture_actions::attach(tree, root, state, [win_w, win_h]); }
     if crate::localization_ui::attach_picker(tree, root, state, app, [win_w, win_h]) { return; }

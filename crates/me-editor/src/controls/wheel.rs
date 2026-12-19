@@ -10,7 +10,7 @@ use winit::event::MouseScrollDelta;
 impl EditorInputController {
     pub fn handle_wheel(&mut self, delta: MouseScrollDelta, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
         // A minimized window drops its last tree. There is no surface to scroll.
-        if tree.is_none() { return; }
+        if tree.is_none() || self.dock_tab_captured() { return; }
         crate::project_panel::marquee::cancel(state);
         if crate::modal_windows::blocks_workspace(state) { return; }
         if state.project_split.dragging() || matches!(self.active_drag, Some(ActiveDrag::HierarchyScroll(_))) { return; }
@@ -39,6 +39,7 @@ impl EditorInputController {
         }
         if tree.is_some_and(|tree| self.wheel_frame_debugger_graph(tree, delta, state)) { return; }
         let scroll = match delta { MouseScrollDelta::LineDelta(_, y) => y, MouseScrollDelta::PixelDelta(p) => p.y as f32 / 36.0 };
+        if tree.is_some_and(|tree| crate::menu_engine::native::wheel(tree, state, self.cursor_px, scroll)) { return; }
         if crate::inspector_2d::sprite_browser::wheel(state, scroll) { return; }
         if crate::color_picker::wheel::active(state) { return; }
         if tree.is_some_and(|tree| crate::inspector_skin2d::swap::wheel(state, app, tree, self.cursor_px, scroll)) { return; }

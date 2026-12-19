@@ -176,6 +176,7 @@ mod lighting_2d_panel;
 mod lighting_2d_tests;
 mod menu_engine;
 mod menus;
+mod native_dock;
 mod mesh_inspector;
 mod modal_windows;
 mod build_scenes;
@@ -315,6 +316,7 @@ enum EditorUserEvent {
 }
 
 struct NativeEditorRunner {
+    docks: native_dock::Hosts,
     #[cfg(windows)]
     screen_reader: Option<screen_reader::windows::WindowScreenReader>,
     #[cfg(windows)]
@@ -346,6 +348,7 @@ impl NativeEditorRunner {
         event_loop.exit();
     }
     fn resize_direction(&self) -> Option<ResizeDirection> {
+        if self.docks.source.is_some() || self.controls.dock_tab_captured() { return None; }
         let w = self.window.as_ref()?;
         if w.is_maximized() {
             return None;
@@ -406,6 +409,9 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
             Ok(resources) => resources,
             Err(err) => return self.fail_startup(event_loop, me_project::ProjectError::new("GraphicsInitFailed", err.to_string())),
         };
+        let side = native_dock::surface_limit(&gpu);
+        window.set_max_inner_size(Some(winit::dpi::PhysicalSize::new(side, side)));
+        let size = native_dock::surface_size(&gpu, size);
         self.app.world.insert_resource(game_input::GameViewportMetrics {
             texture_limit: gpu.device.limits().max_texture_dimension_2d, dpi_scale: window.scale_factor() as f32,
         });
@@ -439,6 +445,7 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         self.editor_state.mesh_registry_snapshot = compositor.scene_renderer.all_meshes().to_vec();
         self.editor_state.apply_camera_to_world(&mut self.app);
         self.last_frame_instant = Instant::now();
+        self.editor_state.native_docks.enabled = cfg!(any(windows, target_os = "macos", target_os = "linux"));
         self.window = Some(window);
         self.gpu = Some(gpu);
         self.surface = Some(surface);
@@ -448,33 +455,20 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
     fn suspended(&mut self, event_loop: &ActiveEventLoop) { self.handle_window_event(event_loop, WindowEvent::Focused(false)); }
     fn exiting(&mut self, _: &ActiveEventLoop) { if self.editor_state.game_input.captured { self.editor_state.game_window_focus(&mut self.app, false); } }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
-        if self.window.as_ref().is_some_and(|window| window.id() == id) {
-            #[cfg(windows)]
-            if let WindowEvent::DroppedFile(path) = &event {
-                crate::asset_db::creation::os_drop::dropped(self, path.clone());
-                return;
-            }
-            if matches!(&event, WindowEvent::RedrawRequested) {
-                crate::asset_db::creation::os_drop::poll(&mut self.editor_state, &mut self.app);
-            }
-        }
-        #[cfg(windows)]
-        if let (Some(reader), Some(window)) = (&mut self.screen_reader, &self.window) { reader.process_event(window, &event); }
-        script_debug_ui::route_window_event(self, event_loop, event);
-        #[cfg(windows)]
-        if let (Some(reader), Some(window)) = (&mut self.screen_reader, &self.window) {
-            reader.refresh_gate(window, &self.editor_state, &self.app, self.last_tree.as_ref());
-        }
+        self.dispatch_native_window(event_loop, id, event);
     }
     #[cfg(windows)]
     fn user_event(&mut self, _: &ActiveEventLoop, event: EditorUserEvent) {
         use screen_reader::windows::Event;
         let EditorUserEvent::ScreenReader(event) = event;
-        let (Some(reader), Some(window)) = (&mut self.screen_reader, &self.window) else { return; };
+        let Some(window) = &self.window else { return; };
+        let id = match &event { Event::Lifecycle(id) | Event::Request(id, ..) => *id };
+        let Some(reader) = (if id == window.id() { self.screen_reader.as_mut() } else {
+            self.docks.by_id(id).and_then(|wid| self.docks.windows.get_mut(&wid)).map(|h| &mut h.reader)
+        }) else { return };
         match event {
-            Event::Lifecycle(id) if window.id() == id => reader.lifecycle(),
-            Event::Request(id, activation, request) if window.id() == id => reader.queue(activation, request),
-            _ => return,
+            Event::Lifecycle(_) => reader.lifecycle(),
+            Event::Request(_, activation, request) => reader.queue(activation, request),
         }
         window.request_redraw();
     }
@@ -508,17 +502,16 @@ impl NativeEditorRunner {
                     && new_size.width > 0
                     && new_size.height > 0
                 {
-                    cfg.width = new_size.width;
-                    cfg.height = new_size.height;
+                    let size = native_dock::surface_size(gpu, new_size);
+                    cfg.width = size.width;
+                    cfg.height = size.height;
                     surface.configure(&gpu.device, cfg);
                     if let Some(window) = &self.window { window.request_redraw(); }
                 }
                 self.sync_game_layout([new_size.width, new_size.height]);
             }
-            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                if let Some(mut metrics) = self.app.world.get_resource_mut::<game_input::GameViewportMetrics>() {
-                    metrics.dpi_scale = scale_factor as f32;
-                }
+            WindowEvent::ScaleFactorChanged { .. } => {
+                self.sync_game_host_dpi();
                 if let Some(size) = self.window.as_ref().map(|window| window.inner_size()) {
                     self.sync_game_layout([size.width, size.height]);
                 }
@@ -568,7 +561,7 @@ impl NativeEditorRunner {
                     &mut self.app,
                 );
                 self.editor_state.flush_game_pointer(&mut self.app);
-                if let Some(w) = &self.window { w.set_cursor(if self.editor_state.hier_drop_invalid { CursorIcon::NotAllowed } else { self.editor_state.game_cursor_icon(&self.app).unwrap_or(icon) }); }
+                if let Some(w) = self.source_window() { w.set_cursor(if self.editor_state.hier_drop_invalid { CursorIcon::NotAllowed } else { self.editor_state.game_cursor_icon(&self.app).unwrap_or(icon) }); }
                 if let Some(tree) = &self.last_tree {
                     self.editor_state.hovered = hover_name(tree, position.x as f32, position.y as f32);
                 }
@@ -602,7 +595,9 @@ impl NativeEditorRunner {
                     return;
                 }
                 if let Some(tree) = &self.last_tree {
-                    self.editor_state.track_uncaptured_game_mouse(&mut self.app, tree, self.controls.cursor_px, button, state.is_pressed());
+                    if !self.controls.dock_tab_captured() {
+                        self.editor_state.track_uncaptured_game_mouse(&mut self.app, tree, self.controls.cursor_px, button, state.is_pressed());
+                    }
                     let renderer = self.compositor.as_mut().map(|c| &mut c.scene_renderer);
                     self.controls.handle_mouse_button(button, state, tree, &mut self.editor_state, &mut self.app, renderer);
                 }
@@ -615,6 +610,7 @@ impl NativeEditorRunner {
                 if external_project_ui::render_window(self) { return; }
                 self.editor_state.poll_asset_refresh(&mut self.app);
                 frame_timing = slow_frame::Timing::start(self.last_traced_redraw_end.take());
+                self.sync_game_host_dpi();
                 let gamepads = self.gamepads.poll();
                 if self.window.as_ref().is_some_and(|window| {
                     let size = window.inner_size();
@@ -634,7 +630,7 @@ impl NativeEditorRunner {
                 self.last_frame_instant = now;
                 let dt_sec = (frame_dt_ms * 0.001).clamp(0.001, 0.05);
 
-                if let (Some(gpu), Some(surface), Some(cfg), Some(comp)) = (&self.gpu, &self.surface, &mut self.config, &mut self.compositor) {
+                if let (Some(gpu), Some(surface), Some(cfg), Some(comp)) = (&self.gpu, &mut self.surface, &mut self.config, &mut self.compositor) {
                     use tool_state::{CpuStage, CpuStageTimer, ProfilerCounters, ProfilerFrameSample};
                     use profiler_cpu::{Scope, measure};
 
@@ -648,9 +644,11 @@ impl NativeEditorRunner {
                     }
                     font_watcher::frame_start(&mut self.editor_state, &mut self.app, comp, now);
                     self.controls.apply_camera_fly(&mut self.editor_state, &mut self.app, dt_sec);
-                    let window = self.window.as_deref().map(|window| (window, [self.cursor_phys.0 as f32, self.cursor_phys.1 as f32]));
+                    let focused = self.docks.focused.and_then(|wid| self.docks.windows.get(&wid)).map(|host| Arc::clone(&host.window));
+                    let window = focused.as_deref().or(self.window.as_deref());
                     #[cfg(windows)]
-                    if self.screen_reader.as_ref().is_some_and(screen_reader::windows::WindowScreenReader::has_pending) {
+                    if self.screen_reader.as_ref().is_some_and(screen_reader::windows::WindowScreenReader::has_pending)
+                        || self.docks.windows.values().any(|host| host.reader.has_pending()) {
                         self.editor_state.sync_game_lifecycle(&mut self.app);
                         comp.canvas.sync_mask_assets(&mut self.app, &mut self.editor_state, &mut comp.scene_renderer);
                         self.editor_state.refresh_canvas_reference(&mut self.app);
@@ -660,6 +658,9 @@ impl NativeEditorRunner {
                         self.editor_state.flush_game_input_frame_with(&mut self.app, frame_dt_ms * 0.001, gamepads, window, |state, canvas, world, output| {
                             if let (Some(reader), Some(window)) = (&mut self.screen_reader, &self.window) {
                                 reader.drain(window, state, canvas, world, self.last_tree.as_ref(), output);
+                            }
+                            for host in self.docks.windows.values_mut() {
+                                host.reader.drain(&host.window, state, canvas, world, self.last_tree.as_ref(), output);
                             }
                         });
                         #[cfg(not(windows))]
@@ -724,6 +725,10 @@ impl NativeEditorRunner {
                     if let (Some(reader), Some(window)) = (&mut self.screen_reader, &self.window) {
                         reader.publish(window, &self.editor_state, &self.app, Some(&tree));
                     }
+                    #[cfg(windows)]
+                    for host in self.docks.windows.values_mut() {
+                        host.reader.publish(&host.window, &self.editor_state, &self.app, Some(&tree));
+                    }
                     let ov = overlay_cfg(&self.app, &self.editor_state);
 
                     if let Some(timing) = &mut frame_timing {
@@ -731,18 +736,24 @@ impl NativeEditorRunner {
                         timing.acquire_started = Some(Instant::now());
                     }
                     if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::PrepareViews, Instant::now()); }
-                    let surface_frame = surface.get_current_texture();
+                    let primary = self.window.as_ref().and_then(|window| native_dock::acquire_frame(gpu, window, surface, cfg));
+                    let (outputs, dock_frames) = self.docks.acquire(gpu, &self.editor_state);
                     if let Some(timing) = &mut frame_timing { timing.acquire_finished = Some(Instant::now()); }
-                    if let wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame) = surface_frame {
+                    // An occluded or recovering primary swapchain must not pause visible tool windows.
+                    let target = primary.as_ref().map(|frame| frame.texture.create_view(&Default::default()))
+                        .or_else(|| outputs.first().map(|(_, view)| view.clone()));
+                    if let Some(view) = target {
                         if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::Acquire, Instant::now()); }
-                        let view = frame.texture.create_view(&Default::default());
+                        comp.set_dock_outputs(outputs);
+                        if primary.is_none() { comp.skip_primary_output(); }
                         let stats = comp.render_live_frame_with_view_plans(&self.app, &views, ov, &mut self.editor_state, &paint, &view, [cfg.width, cfg.height], &lod);
                         self.app.world.insert_resource(comp.game_frame_stats(stats));
                         let submit_end = Instant::now();
                         let cpu_ms = submit_end.duration_since(cpu_t0).as_secs_f32() * 1000.0;
                         if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::EncodeSubmit, submit_end); }
                         if let Some(timing) = &mut frame_timing { timing.present_started = Some(Instant::now()); }
-                        gpu.queue.present(frame);
+                        if let Some(frame) = primary { gpu.queue.present(frame); }
+                        for dock_frame in dock_frames { gpu.queue.present(dock_frame); }
                         if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::Present, Instant::now()); }
                         if let Some(timing) = &mut frame_timing { timing.present_finished = Some(Instant::now()); }
                         if let Err(err) = self.startup_reporter.ready() {
@@ -795,6 +806,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
     if let Err(error) = state.mixer.sync(&mut app) { state.log("WARN", error); }
     state.sync_game_layout(&mut app);
     let mut runner = NativeEditorRunner {
+        docks: Default::default(),
         #[cfg(windows)]
         screen_reader: None,
         #[cfg(windows)]

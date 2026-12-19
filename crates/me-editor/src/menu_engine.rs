@@ -2,6 +2,7 @@
 //! and automatic left/right/up/down viewport edge flipping).
 
 pub(crate) mod navigation;
+pub(crate) mod native;
 
 use crate::kit::{fixed, hline, icon, measure, text, text_grow};
 use crate::state::EditorState;
@@ -102,6 +103,14 @@ pub fn menu_popover(
     entries: Vec<MenuEntry>,
     search_focus: Option<&str>,
 ) {
+    // Computed anchors are already client-local during native menu construction.
+    // Context clicks and saved popup positions still use workspace coordinates.
+    let mut anchor = anchor;
+    let host = state.native_docks.popup_rect();
+    if let Some(host) = host && anchor[0] >= host.x {
+        anchor[0] -= host.x;
+        anchor[1] -= host.y;
+    }
     let (w, h) = measure_menu_box(&entries);
     let search = state.open_menu == crate::state::OpenMenu::AddComponent;
     let h = if search { h + crate::component_search::HEIGHT } else { h };
@@ -117,13 +126,14 @@ pub fn menu_popover(
     } else if let Some(body) = body {
         w.min((body.width - 8.0).max(1.0))
     } else if crate::inspector_raw_image::texture_picker::active(state) || crate::rule_tile_variant::picker_open(state) || crate::inspector_anim2d::blend::picker_open(state) || crate::inspector_event_trigger::picker_open(state) { w.min((win[0] - 12.0).max(1.0)) } else { w };
+    let w = if host.is_some() { w.min((win[0] - 8.0).max(1.0)) } else { w };
     let x = if let Some(body) = body { anchor[0].clamp(body.x + 4.0, (body.x + body.width - w - 4.0).max(body.x + 4.0)) }
         else { anchor[0].min((win[0] - w - 6.0).max(4.0)).max(4.0) };
     let h = if let Some(body) = body {
         let visible = h.min((body.height - 8.0).max(1.0));
         state.particle_inspector.ring_menu_scroll_max.set(h - visible);
         visible
-    } else { h };
+    } else if host.is_some() { h.min((win[1] - 8.0).max(1.0)) } else { h };
     let below = anchor[1] + anchor[3] + 2.0;
     let y = if let Some(body) = body {
         let upper = (body.y + body.height - h - 4.0).max(body.y + 4.0);
@@ -150,6 +160,7 @@ pub fn menu_popover(
     let mut depth = 1;
     while let Some((row_y, children)) = next {
         let (width, height) = measure_menu_box(children);
+        let height = if host.is_some() { height.min((win[1] - 8.0).max(1.0)) } else { height };
         let width = width.min((win[0] - 8.0).max(1.0));
         let left = parent_x - width + 2.0;
         let right = parent_x + parent_w - 2.0;
@@ -335,6 +346,10 @@ fn spawn_menu_card<'a>(
                 cur_y += 25.0;
             }
         }
+    }
+    if state.native_docks.popup_rect().is_some() && ring_scroll.is_none() {
+        let offset = native::fit_rows(tree, state, menu, depth, w, h, cur_y - y + 4.0);
+        if let Some((row_y, _)) = &mut open_sub { *row_y -= offset; }
     }
     (menu, open_sub)
 }

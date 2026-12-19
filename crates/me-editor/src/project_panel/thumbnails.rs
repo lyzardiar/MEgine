@@ -248,6 +248,19 @@ impl Renderer {
         &mut self, gpu: &GpuDevice, format: wgpu::TextureFormat, paint: &PaintOutput,
         target: &wgpu::TextureView, size: [u32; 2],
     ) {
+        self.prepare_atlas(gpu, format, paint, target, size, &[]);
+    }
+
+    pub(crate) fn prepare_hosts(&mut self, gpu: &GpuDevice, format: wgpu::TextureFormat, paint: &PaintOutput,
+        target: &wgpu::TextureView, hosts: &[me_ui::UiRect]) {
+        let size = hosts.iter().fold([0u32; 2], |[w, h], r| {
+            [w.max((r.x + r.width).ceil() as u32), h.max((r.y + r.height).ceil() as u32)]
+        });
+        self.prepare_atlas(gpu, format, paint, target, size, hosts);
+    }
+
+    fn prepare_atlas(&mut self, gpu: &GpuDevice, format: wgpu::TextureFormat, paint: &PaintOutput,
+        target: &wgpu::TextureView, size: [u32; 2], hosts: &[me_ui::UiRect]) {
         let clips: HashMap<_, _> = paint.viewport_clips.iter().copied().collect();
         let floating: HashSet<_> = paint.floating_viewports.iter().copied().collect();
         let mut cells = Vec::with_capacity(self.paths.len());
@@ -267,10 +280,10 @@ impl Renderer {
             let before = slots.len();
             if layer == Layer::Floating && !covers.is_empty() {
                 for &piece in fragments.uncovered(scissor, covers, size) {
-                    slots.push(atlas::Cell { source, inspector, rect: v.rect, scissor: piece, layer });
+                    slots.extend(atlas::Cell::for_host(source, inspector, v.rect, piece, layer, hosts));
                 }
             } else {
-                slots.push(atlas::Cell { source, inspector, rect: v.rect, scissor, layer });
+                slots.extend(atlas::Cell::for_host(source, inspector, v.rect, scissor, layer, hosts));
             }
             project_visible |= project_slot(v.view_id) && slots.len() > before;
         }
@@ -327,9 +340,14 @@ impl Renderer {
         self.atlas.as_mut().unwrap().update(gpu, size, &cells, &self.cache, capture);
     }
 
+    #[cfg(test)]
     pub(crate) fn draw(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, layer: Layer) {
-        if let Some(atlas) = &self.atlas { atlas.draw(encoder, target, layer); }
-        if let Some(atlas) = &self.detail.atlas { atlas.draw(encoder, target, layer); }
+        self.draw_host(encoder, target, 0, layer);
+    }
+
+    pub(crate) fn draw_host(&self, encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, host: usize, layer: Layer) {
+        if let Some(atlas) = &self.atlas { atlas.draw(encoder, target, host, layer); }
+        if let Some(atlas) = &self.detail.atlas { atlas.draw(encoder, target, host, layer); }
     }
 }
 

@@ -45,6 +45,32 @@ fn layout_menu(state: &EditorState, app: &mut App) -> UiTree {
 fn audio_muted(app: &App) -> bool { app.world.get_non_send::<AudioEngine>().unwrap().editor_mute() }
 
 #[test]
+fn detached_layout_keeps_desktop_origin_and_redocks_after_reload() {
+    let project = tempdir().unwrap();
+    let mut state = editor(project.path());
+    let mut app = crate::build_editor_app(true);
+    let (path, index) = state.dock.tab_location("project").unwrap();
+    let wid = state.dock.float_existing_tab(&path, index, [-400., 100.], [400., 260.]).unwrap().0;
+    state.dock.floating[0].desktop_position = Some([-1460, 225]);
+    state.save_custom_layout();
+    let mut reopened = editor(project.path());
+    assert_eq!(reopened.dock.floating[0].desktop_position, Some([-1460, 225]));
+    assert_eq!(reopened.dock.floating[0].size, [400., 260.]);
+    let mut duplicate = reopened.dock.clone();
+    duplicate.floating.push(duplicate.floating[0].clone());
+    assert!(!has_finite_geometry(&duplicate));
+
+    reopened.native_docks.test_region(wid, UiRect { x: 32768., y: 0., width: 400., height: 260. });
+    reopened.context_dock_target = reopened.dock.tab_location("project");
+    let id = format!("FloatRedock_{wid}");
+    let entries = crate::context_menus::build_dock_tab_context_menu(&reopened);
+    assert!(entries.iter().any(|item| matches!(item, crate::menu_engine::MenuEntry::Item { id: action, enabled: true, .. } if action == &id)));
+    run_command(&id, &mut reopened, &mut app);
+    assert!(reopened.dock.floating.is_empty());
+    assert_eq!(reopened.dock.tab_location("project"), Some((path, index)));
+}
+
+#[test]
 fn custom_layout_game_preview_roundtrip_menu_updates_render_and_audio() {
     let project = tempdir().unwrap();
     let other = tempdir().unwrap();

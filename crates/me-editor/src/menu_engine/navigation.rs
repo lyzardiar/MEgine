@@ -9,6 +9,7 @@ use winit::keyboard::KeyCode;
 #[derive(Default)]
 pub(crate) struct Navigation {
     descendants: Vec<String>,
+    pub(super) scroll: RefCell<Vec<super::native::Scroll>>,
     rendered: RefCell<Option<(OpenMenu, Vec<MenuEntry>)>>,
     component_owner: std::cell::Cell<Option<me_ecs::Entity>>,
     pub(crate) focus: Option<String>,
@@ -17,6 +18,7 @@ pub(crate) struct Navigation {
 impl Navigation {
     pub(crate) fn reset(&mut self) {
         self.descendants.clear();
+        self.scroll.get_mut().clear();
         self.focus = None;
         self.rendered.get_mut().take();
         self.component_owner.set(None);
@@ -78,6 +80,7 @@ pub(super) fn branch(state: &EditorState, depth: usize) -> Option<&str> {
 
 pub(crate) fn truncate(state: &mut EditorState, depth: usize) {
     if depth == 0 { state.submenu_id = None; }
+    state.menu_navigation.scroll.get_mut().truncate(depth + 1);
     state.menu_navigation.descendants.truncate(depth.saturating_sub(1));
 }
 

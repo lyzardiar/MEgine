@@ -70,12 +70,13 @@ pub(crate) fn dropped(runner: &mut crate::NativeEditorRunner, source: PathBuf) {
     use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let state = &mut runner.editor_state;
     if let Err(error) = editable(state) { state.log("WARN", error); return; }
-    let point = runner.window.as_ref().and_then(|window| {
+    let offset = runner.docks.source.and_then(|wid| state.native_docks.region(wid)).unwrap_or_default();
+    let point = runner.docks.window(runner.docks.source).or(runner.window.as_deref()).and_then(|window| {
         let RawWindowHandle::Win32(handle) = window.window_handle().ok()?.as_raw() else { return None };
         let mut p = POINT::default();
         // OLE does not deliver winit CursorMoved while Explorer owns the drag.
         let ok = unsafe { GetCursorPos(&mut p) != 0 && ScreenToClient(handle.hwnd.get() as _, &mut p) != 0 };
-        ok.then_some([p.x as f32, p.y as f32])
+        ok.then_some([offset.x + p.x as f32, offset.y + p.y as f32])
     });
     let Some(destination) = point.and_then(|p| folder(runner.last_tree.as_ref()?, p, state)) else {
         state.log("WARN", "Drop files on a Project folder or its asset grid.");

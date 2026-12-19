@@ -316,7 +316,7 @@ pub fn build_dock_tab_context_menu(state: &EditorState) -> Vec<MenuEntry> {
         item("DockAdd_animator", Some(ic::GIT_BRANCH), "Animator", ""),
         item("DockAdd_copilot", Some(ic::SPARKLES), "AI Chat", ""),
     ];
-    vec![
+    let mut entries = vec![
         item_ex("DockCtx_Maximize", Some(ic::MAXIMIZE_2), "Maximize Tab", "Shift+Space", true, state.dock.maximized.is_some()),
         item_ex("DockCtx_Float", Some(ic::APP_WINDOW), "Float Window", "", can_float, false),
         item_ex("DockCtx_Close", Some(ic::X), "Close Tab", "Ctrl+W", can_close, false),
@@ -329,7 +329,20 @@ pub fn build_dock_tab_context_menu(state: &EditorState) -> Vec<MenuEntry> {
         item("LoadCustomLayoutBtn", Some(ic::FOLDER_OPEN), "Load Saved Layout", ""),
         item("SaveCustomLayoutBtn", Some(ic::SAVE), "Save Layout...", ""),
         item("Layout_Default", Some(ic::ROTATE_CCW), "Reset Factory Layout", ""),
-    ]
+    ];
+    if state.native_docks.enabled()
+        && let Some((path, index)) = target
+        && state.dock.get_tab(path, *index).is_some()
+        && let Some(wid) = path.strip_prefix('f').and_then(|p| p.split_once('_')?.0.parse::<u64>().ok())
+    {
+        let redock = item(format!("FloatRedock_{wid}"), Some(ic::APP_WINDOW), "Dock Window to Main", "");
+        if path == &format!("f{wid}_r") && matches!(state.dock.node_ref(path), Some(me_ui::DockNode::Tabs { tabs, .. }) if tabs.len() == 1) {
+            entries[1] = redock;
+        } else {
+            entries.insert(2, redock);
+        }
+    }
+    entries
 }
 
 pub fn build_console_context_menu(state: &EditorState) -> Vec<MenuEntry> {

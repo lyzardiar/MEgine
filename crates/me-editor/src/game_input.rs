@@ -645,9 +645,12 @@ impl EditorState {
 
 impl crate::NativeEditorRunner {
     pub(crate) fn sync_game_text_window(&mut self) {
-        if let Some(window) = &self.window {
-            let request = self.app.world.resource::<CanvasRuntime>().nav_ime_request(&self.app.world);
-            let cursor = [self.cursor_phys.0 as f32, self.cursor_phys.1 as f32];
+        if let Some(window) = self.docks.window(self.docks.focused).or(self.window.as_deref()) {
+            let origin = self.docks.focused.and_then(|wid| self.editor_state.native_docks.region(wid)).unwrap_or_default();
+            let local = |[x, y, w, h]: [f32; 4]| [x - origin.x, y - origin.y, w, h];
+            let mut request = self.app.world.resource::<CanvasRuntime>().nav_ime_request(&self.app.world);
+            request.cursor_area_px = request.cursor_area_px.map(local);
+            let cursor = [self.cursor_phys.0 as f32 - origin.x, self.cursor_phys.1 as f32 - origin.y];
             let editor_anchor = self.last_tree.as_ref().and_then(|tree| {
                 if self.editor_state.active_modal == crate::state::ActiveModal::SceneOpen {
                     return crate::workspace::find_rect(tree, "SceneOpenSearch").map(|r| [r.x, r.y, r.width, r.height]);
@@ -681,7 +684,7 @@ impl crate::NativeEditorRunner {
                 }
                 crate::rule_tile_ui::ime_anchor(tree, &self.editor_state)
             });
-            self.editor_state.sync_game_text_window(window, &self.app, cursor, request, editor_anchor);
+            self.editor_state.sync_game_text_window(window, &self.app, cursor, request, editor_anchor.map(local));
         }
     }
 }

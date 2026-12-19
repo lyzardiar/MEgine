@@ -468,6 +468,17 @@ pub fn build_panel_content(
     }
 }
 
+pub(crate) fn shows_viewport(node: &DockNode, id: &str) -> bool {
+    match node {
+        DockNode::Tabs { tabs, active } => {
+            tabs.get((*active).min(tabs.len().saturating_sub(1))).is_some_and(|tab| tab.id == id)
+        }
+        DockNode::Split { first, second, .. } => {
+            shows_viewport(first, id) || shows_viewport(second, id)
+        }
+    }
+}
+
 /// Render detached floating Unity Dock windows (`FloatingDockWindow`).
 pub fn attach_floating_windows(
     tree: &mut UiTree,
@@ -477,24 +488,35 @@ pub fn attach_floating_windows(
     win_w: f32,
     win_h: f32,
 ) {
-    fn shows_viewport(node: &DockNode, id: &str) -> bool {
-        match node {
-            DockNode::Tabs { tabs, active } => {
-                tabs.get((*active).min(tabs.len().saturating_sub(1))).is_some_and(|tab| tab.id == id)
-            }
-            DockNode::Split { first, second, .. } => {
-                shows_viewport(first, id) || shows_viewport(second, id)
-            }
-        }
-    }
-
     let maximized_viewport = state.dock.maximized.as_ref().map(|tab| tab.id.as_str())
         .filter(|id| matches!(*id, "scene_view" | "game_view"));
     for fl in &state.dock.floating {
         // The main dock already presents this viewport while maximized.
         // Hide its original floating window so it cannot overlap the maximized controls.
         if maximized_viewport.is_some_and(|id| shows_viewport(&fl.root, id)) { continue; }
-        build_one_floating(tree, root, app, state, fl, win_w, win_h);
+        if state.native_docks.enabled() {
+            let wid = fl.window_id;
+            let Some(rect) = state.native_docks.region(wid) else { continue };
+            let card = tree.spawn(
+                format!("FloatWin_{wid}"),
+                WidgetKind::Panel,
+                UiStyle {
+                    direction: me_ui::FlexDir::Column,
+                    width: Some(rect.width),
+                    height: Some(rect.height),
+                    absolute_pos: Some([rect.x, rect.y]),
+                    fill_color: pk::SIDE,
+                    clip_children: true,
+                    ..Default::default()
+                },
+            );
+            let body = build_dock_node(tree, app, state, &fl.root, &format!("f{wid}_r"), rect);
+            tree.add_child(card, body);
+            tree.add_child(root, card);
+            tree.register_surface_root(card);
+        } else {
+            build_one_floating(tree, root, app, state, fl, win_w, win_h);
+        }
     }
 }
 
