@@ -153,6 +153,11 @@ impl State {
     pub(super) fn show_read_only_link(&mut self) {
         if self.dialog.is_none() && self.link.is_none() {
             let plan = self.read_only_link_plan();
+            if let Err(reason) = &plan {
+                tracing::warn!(target: "me_editor::creator_link", %reason, "Cannot start Creator Link from preview");
+            } else {
+                tracing::debug!(target: "me_editor::creator_link", "Awaiting confirmation to open Creator");
+            }
             self.show(Dialog::CreatorLink(plan), "ExternalCancel");
         }
     }
@@ -166,7 +171,11 @@ impl State {
         match self.read_only_link_plan() {
             Ok(plan) if plan == *confirmed => {
                 match self.enable_creator_link(plan.root, plan.engine, plan.entry, false) {
-                    Ok(()) => { self.dialog = None; self.focus("LinkConnect"); }
+                    Ok(()) => {
+                        tracing::info!(target: "me_editor::creator_link", "Creator Link confirmed in preview");
+                        self.dialog = None;
+                        self.focus("LinkConnect");
+                    }
                     Err(error) => self.error = Some(error),
                 }
             }

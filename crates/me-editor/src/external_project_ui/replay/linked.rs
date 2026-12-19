@@ -1,5 +1,76 @@
 use super::*;
 
+// Exercise the popup hit targets on the same tree that the user sees. Stop
+// before the next poll so this test cannot run any scripts in the project.
+#[test]
+#[ignore = "requires a project with the matching Creator Link extension, a start scene and a GPU"]
+fn creator_link_confirmation_requires_a_second_click_and_an_explicit_scene() {
+    use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
+    let root = PathBuf::from(std::env::var_os("ME_EXTERNAL_TEST_PROJECT").unwrap());
+    let engine = PathBuf::from(std::env::var_os("ME_EXTERNAL_TEST_ENGINE").unwrap());
+    let entry = std::env::var("ME_EXTERNAL_LINK_ENTRY").unwrap();
+    let mut state = EditorState::default();
+    open_cli(&mut state, &root, Some(&entry), Some(&engine)).unwrap();
+    let mut replay = Replay {
+        app: crate::build_editor_app(true),
+        state,
+        controls: EditorInputController::default(),
+        size: [1600., 900.],
+    };
+    let start = Instant::now();
+    while replay.ui().registry.busy() || replay.ui().preview.receiver.is_some() {
+        let _ = poll_effect(&mut replay.state, None);
+        assert!(start.elapsed() < Duration::from_secs(240));
+        std::thread::sleep(Duration::from_millis(8));
+    }
+    assert_eq!(replay.ui().scene().unwrap().path, entry);
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let output = OffscreenCaptureTarget::new(&gpu, 1600, 900);
+    let mut renderer = crate::EditorCompositor::new(gpu.clone(), output.format);
+    for pass in 0..2 {
+        replay.click("ExternalCreatorLink").unwrap();
+        let ui = replay.ui();
+        assert!(ui.link.is_none());
+        assert_eq!(ui.focus, "ExternalCancel");
+        if let Some(Dialog::CreatorLink(Err(message))) = &ui.dialog {
+            panic!("Could not enter Creator Link: {message}");
+        }
+        let tree = replay.layout();
+        let button = crate::workspace::find_rect(&tree, "ExternalCreatorLinkConfirm").unwrap();
+        println!(
+            "Confirmation button: {} x {} at {}, {}",
+            button.width, button.height, button.x, button.y
+        );
+        if pass == 0 {
+            let paint = renderer.collect_ui_paint(&tree);
+            renderer.set_external_frame(replay.ui().frame().map(|(_, frame)| frame));
+            renderer.render_frame(
+                &[],
+                Default::default(),
+                false,
+                &paint,
+                &output.view,
+                [1600, 900],
+            );
+            let pixels = output.readback_rgba8(&gpu).unwrap();
+            let evidence = Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tmp/docs-artifacts/E471/confirm-ui");
+            std::fs::create_dir_all(&evidence).unwrap();
+            image::RgbaImage::from_raw(1600, 900, pixels)
+                .unwrap()
+                .save(evidence.join("confirmation.png"))
+                .unwrap();
+            replay.click("ExternalCancel").unwrap();
+            assert!(replay.ui().dialog.is_none() && replay.ui().link.is_none());
+        } else {
+            replay.click("ExternalCreatorLinkConfirm").unwrap();
+            assert!(replay.ui().dialog.is_none());
+            assert_eq!(replay.ui().link.as_ref().unwrap().entry, entry);
+            assert!(!replay.ui().link_busy());
+        }
+    }
+}
+
 /// Optional, explicit integration smoke test. Uses an already running development
 /// copy with the project extension. Never applies a draft or saves an asset.
 #[test]

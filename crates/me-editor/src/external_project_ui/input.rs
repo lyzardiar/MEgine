@@ -538,6 +538,7 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
         return true;
     }
     let name = crate::controls_ctx::hover_name(tree, point[0], point[1]);
+    tracing::trace!(target: "me_editor::external_project", control = %name, ?point, modal = ui.dialog.is_some(), "Project pointer press");
     let drag = match name.as_str() {
         "ExternalSplitLeft" => Some(("ExternalSplitLeft", [ui.left_width, 0.0])),
         "ExternalSplitRight" => Some(("ExternalSplitRight", [ui.right_width, 0.0])),
