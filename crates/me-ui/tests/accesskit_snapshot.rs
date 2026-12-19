@@ -1,5 +1,5 @@
 use accesskit::NodeId;
-use accesskit_consumer::Tree;
+use accesskit_consumer::{NodeRef, Tree, TreeChangeHandler};
 use me_ui::{UiNodeId, UiPainter, UiStyle, UiTree, WidgetKind};
 
 fn panel(tree: &mut UiTree, name: &str) -> UiNodeId {
@@ -64,4 +64,46 @@ fn unmounted_tree_has_a_valid_fallback_root() {
     assert_eq!(update.nodes[0].0, update.focus);
     assert_ne!(update.focus, NodeId(pending.to_raw_u64()));
     Tree::new(update, true);
+}
+
+#[test]
+fn rebuilding_the_hierarchy_can_reuse_a_visible_slot_for_an_unmounted_strip() {
+    #[derive(Default)]
+    struct Changes {
+        added: usize,
+        removed: usize,
+    }
+    impl TreeChangeHandler for Changes {
+        fn node_added(&mut self, _: &NodeRef) {
+            self.added += 1;
+        }
+        fn node_removed(&mut self, _: &NodeRef) {
+            self.removed += 1;
+        }
+        fn node_updated(&mut self, _: &NodeRef, _: &NodeRef) {}
+        fn focus_moved(&mut self, _: Option<&NodeRef>, _: Option<&NodeRef>) {}
+    }
+
+    // Every editor redraw creates a fresh pool. Expanding a branch can reuse a
+    // previously published ID for an empty strip without mounting that strip.
+    let mut folded = UiTree::new();
+    let root = panel(&mut folded, "Hierarchy");
+    let previous = panel(&mut folded, "OtherDock");
+    folded.set_root(root);
+    folded.add_child(root, previous);
+    let first = UiPainter::build_accesskit_update(&folded, None);
+    let mut consumer = Tree::new(first.clone(), true);
+
+    let mut expanded = UiTree::new();
+    let root = panel(&mut expanded, "Hierarchy");
+    let strip = panel(&mut expanded, "EntityRow::statuses");
+    assert_eq!(previous, strip);
+    let row = panel(&mut expanded, "EntityRow");
+    expanded.set_root(root);
+    expanded.add_child(root, row);
+    let second = UiPainter::build_accesskit_update(&expanded, Some(row));
+    let mut changes = Changes::default();
+    consumer.update_and_process_changes(second, &mut changes);
+    consumer.update_and_process_changes(first, &mut changes);
+    assert_eq!((changes.removed, changes.added), (2, 2));
 }
