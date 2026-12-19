@@ -73,7 +73,7 @@ function commands(Editor, documents, play, scripts) {
             if (!current.ready || current.uuid !== doc.uuid || current.path !== doc.path) {
                 throw new Error('Creator changed documents during script refresh. Sync again.');
             }
-            if (current.dirty) throw new Error('Save the active document before refreshing scripts.');
+            if (current.dirty) throw new Error('Save the active document in MEngine with Ctrl+S before refreshing scripts.');
         });
     }
     return async (method, p) => {
@@ -110,7 +110,7 @@ function commands(Editor, documents, play, scripts) {
             case 'play': {
                 const doc = await documents.status();
                 if (!doc.ready) throw new Error('Wait for Creator to finish loading the document.');
-                if (doc.dirty) throw new Error('Save the active document with Ctrl+S before running.');
+                if (doc.dirty) throw new Error('Save the active document in MEngine with Ctrl+S before running.');
                 const update = scripts && await refreshScripts(doc);
                 const game = await play.play(p.path);
                 if (update?.refreshed || update?.reconciled) return {...game, scripts: update};
@@ -175,10 +175,15 @@ async function start(Editor, home) {
         });
     });
     server.maxConnections = 8;
-    await new Promise((resolve,reject)=>{
-        server.once('error',reject);
-        server.listen(0,'127.0.0.1',()=>{server.off('error',reject);resolve();});
-    });
+    try {
+        await new Promise((resolve,reject)=>{
+            server.once('error',reject);
+            server.listen(0,'127.0.0.1',()=>{server.off('error',reject);resolve();});
+        });
+    } catch (error) {
+        documents.close();
+        throw error;
+    }
     const descriptor = {protocol:1, version:Editor.App.version,root,pid:process.pid,port:server.address().port,token:token.toString('hex')};
     const staging = file + '.' + process.pid + '.' + crypto.randomUUID();
     try {
@@ -190,6 +195,7 @@ async function start(Editor, home) {
     } catch(error) {
         server.close();
         scripts?.close();
+        documents.close();
         try { fs.unlinkSync(staging); } catch {}
         throw error;
     }
@@ -197,6 +203,7 @@ async function start(Editor, home) {
         closing = true;
         server.close();
         scripts.close();
+        documents.close();
         try {
             if (JSON.parse(fs.readFileSync(file,'utf8')).token === descriptor.token) fs.unlinkSync(file);
         } catch {}

@@ -224,7 +224,10 @@ function createDocumentController(Editor) {
     let history;
     function journal(doc) {
         if (history?.uuid !== doc.uuid) {
-            history = {uuid: doc.uuid, saved: new Map(), unknown: false, pending: false};
+            history = {
+                uuid: doc.uuid, path: doc.path, saved: new Map(), unknown: false, pending: false,
+                changed: new Set(), mismatches: new Set(), revision: 0, savedRevision: 0, needsSave: false,
+            };
         }
         return history;
     }
@@ -252,6 +255,61 @@ function createDocumentController(Editor) {
         return true;
     }
 
+    function nodeChanged(uuid) {
+        const record = history;
+        if (!record || !/\.prefab$/i.test(record.path) || !record.saved.size) return;
+        if (typeof uuid === 'string') {
+            if (!record.saved.has(uuid)) return;
+            record.changed.add(uuid);
+        } else {
+            for (const key of record.saved.keys()) record.changed.add(key);
+        }
+        record.revision++;
+    }
+
+    function assetChanged(uuid) {
+        const record = history;
+        if (!record || uuid !== record.uuid || !/\.prefab$/i.test(record.path)) return;
+        // An import could be a native save of the undone version. A later
+        // Redo matching the *old* baseline would then incorrectly look clean.
+        if (record.revision !== record.savedRevision) record.needsSave = true;
+    }
+
+    // Creator's native prefab Undo may leave query-dirty false. Re-read
+    // invalidated live UUIDs once, retaining the result between status polls.
+    async function nativeChanges(record) {
+        if (record.changed.size) {
+            const revision = record.revision;
+            const keys = [...record.changed];
+            const values = await Promise.all(keys.map(key => fingerprint(record, key)));
+            if (revision !== record.revision) return true;
+            keys.forEach((key, i) => {
+                if (values[i] && values[i] === record.saved.get(key)) record.mismatches.delete(key);
+                else record.mismatches.add(key);
+                record.changed.delete(key);
+            });
+        }
+        return record.mismatches.size > 0;
+    }
+
+    async function captureSaved(doc, record) {
+        const revision = record.revision;
+        const next = new Map(await Promise.all([...record.saved.keys()].map(async key =>
+            [key, await fingerprint(doc, key)])));
+        const checked = match(doc, await live(true));
+        check(!checked.dirty && revision === record.revision, 'Creator changed the document while confirming its save');
+        record.saved = next;
+        record.pending = false;
+        record.needsSave = false;
+        record.changed.clear();
+        record.mismatches.clear();
+        record.savedRevision = revision;
+        return checked;
+    }
+
+    Editor.Message.addBroadcastListener?.('scene:change-node', nodeChanged);
+    Editor.Message.addBroadcastListener?.('asset-db:asset-change', assetChanged);
+
     async function live(nativeOnly = false) {
         const ready = await scene('query-is-ready');
         if (!ready) return { uuid: null, ready: false, dirty: false };
@@ -261,7 +319,8 @@ function createDocumentController(Editor) {
         check(typeof dirty === 'boolean', 'Unknown Creator dirty state');
         const uuid = object(current) ? unwrap(current.uuid) : current;
         check(uuid === null || typeof uuid === 'string', 'Unknown Creator document identity');
-        const pendingHistory = !nativeOnly && history?.uuid === uuid && history.pending;
+        const pendingHistory = !nativeOnly && !dirty && history?.uuid === uuid &&
+            (history.needsSave || history.pending || await nativeChanges(history));
         return { ready: true, dirty: dirty || Boolean(pendingHistory), uuid: uuid || null, mode };
     }
 
@@ -288,6 +347,9 @@ function createDocumentController(Editor) {
         const state = await live();
         check(state.ready, 'Creator is not ready');
         if (state.uuid === doc.uuid) return match(doc, state);
+        if (state.dirty && history?.uuid === state.uuid && (history.needsSave || history.pending || history.mismatches.size)) {
+            throw new Error('Save the current document with Ctrl+S in MEngine to confirm the version before switching');
+        }
         check(!state.dirty, 'Save or discard the current document in Creator before switching');
         check(['', 'general', 'prefab'].includes(state.mode), 'Leave animation or preview mode before switching');
         const sent = await request('asset-db', 'open-asset', doc.uuid);
@@ -319,6 +381,10 @@ function createDocumentController(Editor) {
         const before = await guard(doc);
         const record = journal(doc);
         if (message === 'save-scene') {
+            // The native prefab panel emits an AssetDB change for both saves
+            // and external imports. Only an acknowledged save establishes a
+            // new baseline. Keep the guard if confirmation is interrupted.
+            if (record.saved.size && /\.prefab$/i.test(doc.path)) record.needsSave = true;
             const saved = await scene(message);
             // CustomCreator 3.8.5 returns true for a prefab and the asset UUID
             // for a scene, despite the public boolean type declaration. Never
@@ -327,13 +393,7 @@ function createDocumentController(Editor) {
             check(saved === true || sceneReceipt, 'Creator rejected ' + message);
             const after = match(doc, await live(true));
             check(!after.dirty, 'Creator still has unsaved edits');
-            const next = new Map();
-            for (const uuid of record.saved.keys()) next.set(uuid, await fingerprint(doc, uuid));
-            const checked = match(doc, await live(true));
-            check(!checked.dirty, 'Creator still has unsaved edits');
-            record.saved = next;
-            record.pending = false;
-            return checked;
+            return captureSaved(doc, record);
         }
         // Mark before sending. A timeout does not imply that no edit ran.
         record.pending = true;
@@ -424,6 +484,10 @@ function createDocumentController(Editor) {
     }
 
     return {
+        close() {
+            Editor.Message.removeBroadcastListener?.('scene:change-node', nodeChanged);
+            Editor.Message.removeBroadcastListener?.('asset-db:asset-change', assetChanged);
+        },
         status: serial(status),
         sync: serial(sync),
         open: serial(open),

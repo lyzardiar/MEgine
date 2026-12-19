@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
 const { createDocumentController } = require('../document.cjs');
 
 const prefab = 'assets/UI/标题.prefab';
@@ -29,6 +30,7 @@ function fixture() {
     const state = { uuid: 'A', ready: true, mode: 'prefab', dirty: false, selection: ['title'] };
     const calls = [];
     const overrides = {};
+    const broadcasts = new EventEmitter();
     const editor = {
         Selection: {
             update: (...args) => calls.push(['selection', ...args]),
@@ -76,8 +78,10 @@ function fixture() {
             }
         } },
     };
+    editor.Message.addBroadcastListener = broadcasts.on.bind(broadcasts);
+    editor.Message.removeBroadcastListener = broadcasts.off.bind(broadcasts);
     const effects = () => calls.filter(([message]) => !message.startsWith('query-'));
-    return { state, calls, effects, overrides, node, tree, api: createDocumentController(editor) };
+    return { state, calls, effects, overrides, node, tree, broadcasts, api: createDocumentController(editor) };
 }
 
 test('undo across the saved version blocks switching even if Creator reports clean', async () => {
@@ -96,6 +100,54 @@ test('undo across the saved version blocks switching even if Creator reports cle
     assert.equal((await api.undo(prefab)).dirty, true);
     assert.equal((await api.save(prefab)).dirty, false);
     assert.equal((await api.open(scene)).path, scene);
+});
+
+test('native prefab undo invalidates the saved node while unchanged status polls reuse the result', async () => {
+    const { api, calls, node, broadcasts } = fixture();
+    const before = await api.inspect(prefab, locator);
+    await api.apply(prefab, locator, {text: '已保存'}, before.precondition);
+    await api.save(prefab);
+    node.__comps__[1].value.string.value = '旧';
+    broadcasts.emit('scene:change-node', 'title');
+    assert.equal((await api.status()).dirty, true);
+    assert.equal((await api.sync()).dirty, true);
+    await assert.rejects(api.open(scene), /Save/);
+
+    // The fixture has a second sibling named Title. Its change cannot clear this guard.
+    broadcasts.emit('scene:change-node', 'other');
+    assert.equal((await api.status()).dirty, true);
+    node.__comps__[1].value.string.value = '已保存';
+    broadcasts.emit('scene:change-node', 'title');
+    assert.equal((await api.status()).dirty, false);
+    const reads = calls.filter(([name]) => name === 'query-node').length;
+    await api.status();
+    await api.status();
+    assert.equal(calls.filter(([name]) => name === 'query-node').length, reads);
+});
+
+test('an explicit save establishes the new prefab baseline after native undo', async () => {
+    const { api, node, broadcasts } = fixture();
+    const before = await api.inspect(prefab, locator);
+    await api.apply(prefab, locator, {text: '已保存'}, before.precondition);
+    await api.save(prefab);
+    node.__comps__[1].value.string.value = '旧';
+    broadcasts.emit('scene:change-node', 'title');
+    assert.equal((await api.status()).dirty, true);
+    broadcasts.emit('asset-db:asset-change', 'A', assets[0]);
+    // Native Save followed by Redo can restore the old live baseline,
+    // but the asset on disk may now contain the undone version.
+    node.__comps__[1].value.string.value = '已保存';
+    broadcasts.emit('scene:change-node', 'title');
+    assert.equal((await api.status()).dirty, true);
+    node.__comps__[1].value.string.value = '旧';
+    broadcasts.emit('scene:change-node', 'title');
+    await api.save(prefab);
+    assert.equal((await api.status()).dirty, false);
+    node.__comps__[1].value.string.value = '已保存';
+    broadcasts.emit('scene:change-node', 'title');
+    assert.equal((await api.status()).dirty, true);
+    api.close();
+    assert.deepEqual(broadcasts.eventNames(), []);
 });
 
 test('undoing an unsaved change can return to a known clean baseline', async () => {

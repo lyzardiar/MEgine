@@ -1,6 +1,7 @@
 'use strict';
 
 const { test } = require('node:test');
+const { EventEmitter } = require('node:events');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const net = require('node:net');
@@ -94,23 +95,28 @@ async function fixture(t, handlers = {}) {
     fs.mkdirSync(path.join(project, 'assets'), {recursive:true});
     const file = descriptorPath(project, home);
     const calls = [];
+    const notifications = new EventEmitter();
     const editor = {
         App: { version: '3.8.5' },
         Project: { path: project },
-        Message: { addBroadcastListener() {}, removeBroadcastListener() {}, async request(pkg, name, ...args) {
-            calls.push([pkg, name, ...args]);
-            if (handlers[name]) return handlers[name](...args);
-            switch (pkg + '/' + name) {
-                case 'asset-db/query-ready': return true;
-                case 'asset-db/is-busy': return false;
-                case 'scene/query-is-ready': return true;
-                case 'scene/query-current-scene': return 'scene-id';
-                case 'scene/query-dirty': return false;
-                case 'scene/query-scene-mode': return 'general';
-                case 'asset-db/query-asset-info': return { uuid: 'scene-id', url: 'db://assets/示例.scene' };
-                default: throw new Error('Unexpected Creator call: ' + pkg + '/' + name);
-            }
-        } },
+        Message: {
+            addBroadcastListener: notifications.on.bind(notifications),
+            removeBroadcastListener: notifications.off.bind(notifications),
+            async request(pkg, name, ...args) {
+                calls.push([pkg, name, ...args]);
+                if (handlers[name]) return handlers[name](...args);
+                switch (pkg + '/' + name) {
+                    case 'asset-db/query-ready': return true;
+                    case 'asset-db/is-busy': return false;
+                    case 'scene/query-is-ready': return true;
+                    case 'scene/query-current-scene': return 'scene-id';
+                    case 'scene/query-dirty': return false;
+                    case 'scene/query-scene-mode': return 'general';
+                    case 'asset-db/query-asset-info': return { uuid: 'scene-id', url: 'db://assets/示例.scene' };
+                    default: throw new Error('Unexpected Creator call: ' + pkg + '/' + name);
+                }
+            },
+        },
     };
     let session;
     async function close() {
@@ -119,6 +125,7 @@ async function fixture(t, handlers = {}) {
     }
     t.after(async () => {
         await close();
+        assert.deepEqual(notifications.eventNames(), [], 'all project listeners must be released');
         assert.equal(path.dirname(path.resolve(dir)), evidence);
         fs.rmSync(dir, { recursive: true, force: true });
     });
