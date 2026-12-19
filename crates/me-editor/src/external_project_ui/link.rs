@@ -294,6 +294,31 @@ impl State {
     }
     pub(super) fn poll_link(&mut self) {
         let Some(link) = &self.link else { return };
+        // A trusted CLI link can start Creator while the read-only index is
+        // built. Let the very first import finish the index first, since it
+        // may create metadata. Ordinary project browsing never starts Creator.
+        if link.start
+            && !self.active()
+            && self.pending.is_some()
+            && link.root.join("library").is_dir()
+            && let Some(path) = self.startup_scene_path.clone()
+            && self
+                .pending
+                .as_deref()
+                .and_then(|p| p.canonicalize().ok())
+                .as_ref()
+                == Some(&link.root)
+        {
+            let link = self.link.as_mut().unwrap();
+            link.start = false;
+            link.start(
+                path,
+                Action::Connect {
+                    engine: link.engine.clone(),
+                },
+            );
+            return;
+        }
         if link.start && self.active() && !self.registry.busy() {
             self.link_command("LinkConnect");
             return;

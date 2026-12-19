@@ -85,7 +85,17 @@ pub(super) fn spawn(
     std::thread::Builder::new()
         .name("creator-link".into())
         .spawn(move || {
+            let started = Instant::now();
+            let label = action.label();
+            tracing::info!(target: "me_editor::creator_link", operation = label, "Creator Link started");
             let result = execute(&root, &path, action, &cancelled);
+            tracing::info!(
+                target: "me_editor::creator_link",
+                operation = label,
+                elapsed_ms = started.elapsed().as_millis() as u64,
+                success = result.is_ok(),
+                "Creator Link completed"
+            );
             if tx.send(result).is_ok()
                 && let Some(window) = window.upgrade()
             {
@@ -106,29 +116,68 @@ fn connect(root: &Path, engine: &Path, cancelled: &AtomicBool) -> Result<(), Str
     }
     let deadline = Instant::now() + Duration::from_secs(900);
     let mut first = true;
+    let mut stable: Option<(Value, Instant)> = None;
+    let mut launching = false;
     loop {
         if cancelled.load(Ordering::Acquire) {
             return Err("Cancelled.".into());
         }
-        match transport::request(root, "status", json!({})) {
-            Ok(status) => {
-                if status["assetsReady"] == true && status["document"]["ready"] == true {
-                    return Ok(());
-                }
+        let now = Instant::now();
+        let ready = match transport::request(root, "status", json!({})) {
+            Ok(status) if status["assetsReady"] == true && status["document"]["ready"] == true => {
+                Some(status["document"]["uuid"].clone())
+            }
+            Ok(_) => {
+                launching = true;
+                None
             }
             Err(error) if error.contains("offline") => {
                 if first {
                     launch::start_creator(root, engine)?;
+                    launching = true;
+                }
+                None
+            }
+            // During startup AssetDB reports ready before the scene worker has
+            // restored its last tab. Only retry read-only status probes here.
+            Err(error)
+                if error.contains("busy")
+                    || error.contains("timed out")
+                    || error.contains("response unavailable")
+                    || launching
+                        && (error.contains("dirty state")
+                            || error.contains("document identity")
+                            || error.contains("not ready")) =>
+            {
+                launching = true;
+                None
+            }
+            Err(error) => return Err(error),
+        };
+        match ready {
+            Some(_) if !launching => return Ok(()),
+            Some(uuid) => {
+                let interval = if uuid.is_null() {
+                    Duration::from_secs(7)
+                } else {
+                    Duration::from_millis(1800)
+                };
+                match &stable {
+                    Some((id, since)) if id == &uuid => {
+                        if since.elapsed() >= interval {
+                            return Ok(());
+                        }
+                    }
+                    _ => stable = Some((uuid, now)),
                 }
             }
-            Err(error) if error.contains("busy") || error.contains("timed out") => {}
-            Err(error) => return Err(error),
+            None => stable = None,
         }
         first = false;
         if Instant::now() >= deadline {
             return Err("Check the project and extension in Creator, then reconnect.".into());
         }
-        std::thread::sleep(Duration::from_millis(650));
+        std::thread::sleep(Duration::from_millis(500));
     }
 }
 

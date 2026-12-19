@@ -163,6 +163,9 @@ mod windows {
                 "--disable-extensions",
                 "--disable-background-networking",
                 "--disable-component-update",
+                // Creator waits for a visible frame to start. On a secondary
+                // desktop an occluded app can otherwise stall on a gray canvas.
+                "--disable-features=CalculateNativeWinOcclusion",
                 "--disable-quic",
                 "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
                 // Keep test play on loopback. Avoid a DNS override, which also
@@ -269,6 +272,10 @@ mod windows {
                     .any(|a| a.as_ref() == "--proxy-server=http://127.0.0.1:9")
             );
             assert!(!args.iter().any(|a| a.starts_with("--host-resolver-rules")));
+            assert!(
+                args.iter()
+                    .any(|a| a.as_ref() == "--disable-features=CalculateNativeWinOcclusion")
+            );
             let prefix = format!(
                 "--user-data-dir={}\\",
                 temp.join("MEngine/CreatorPlayers").display()

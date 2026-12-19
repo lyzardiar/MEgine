@@ -370,6 +370,7 @@ impl State {
             self.startup_scene_path = None;
             self.blocked = None;
             self.underlying = None;
+            if !self.active() { self.link = None; }
             if had_session && !self.active() { self.clear_view(); }
         }
         self.show(Dialog::Settings, "ExternalAdapter_0");
@@ -421,7 +422,12 @@ impl State {
 
     fn cancel_dialog(&mut self) {
         match self.dialog.take() {
-            Some(Dialog::Pending | Dialog::Choice { .. }) => { self.registry.cancel(); self.pending = None; self.startup_scene_path = None; }
+            Some(Dialog::Pending | Dialog::Choice { .. }) => {
+                self.registry.cancel();
+                self.pending = None;
+                self.startup_scene_path = None;
+                if !self.active() { self.link = None; }
+            }
             Some(Dialog::Disable { .. }) => {
                 self.show(Dialog::Settings, "ExternalAdapter_0");
                 return;
@@ -485,6 +491,7 @@ impl State {
                     self.reject_link_refresh();
                     let scene_path = self.startup_scene_path.take();
                     if let Some(root) = self.pending.take() {
+                        if !self.active() { self.link = None; }
                         self.blocked = Some((root, probe));
                         if settings { self.underlying = Some(Dialog::Rejected); } else { self.show(Dialog::Rejected, "ExternalChooseAgain"); }
                     } else {
