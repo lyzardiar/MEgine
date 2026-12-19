@@ -8,6 +8,9 @@
 - `cargo test --locked -p me-ui -p me-editor --test accesskit_snapshot` 4 项通过。编辑器导航、侧栏、过滤及读屏测试 14 项通过。对照 `tree-check.json`、`delayed-before/` 与 `delayed-after/`，两帧全部 391 和 428 个节点可达，16 次原生操作按原时间回放成功，修复版 403 秒主动关闭、退出 0。默认场景 `fixed-idle/` 运行 785 秒后主动关闭、退出 0。
 - `integrated-hierarchy/scroll.csv` 记录实际 Windows UI Automation 范围。含场景根在内的 161 行从第 1–35 行拖至 127–161 行，轨道上翻至 92–126 行，滚轮返回 89–123 行。折叠时滚动条消失，展开后恢复。另测 12 轮折叠和展开。未覆盖用户最初未知的打开路径和操作组合，也未执行全库回归。
 
+- `E458` 对应 `542f230bd4`。同一集成版本通过 60 项编辑器定向测试、7 项停靠模型测试、14 项层级与读屏联动测试和 4 项 AccessKit 快照测试，均退出 0。读屏专用 `sr05_editor_pointer_release` 缺少指定的固定场景、脚本及回放目录，按原测试标记跳过。Windows 构建使用 `CARGO_PROFILE_DEV_DEBUG=0 cargo build --locked -p me-editor`。测试命令、结果见上述证据目录的 `dock-verified-*.status`、`dock-linked-*.status` 和同名日志。设置 `ME_CAPTURE_DOCK_TEST=1` 的 GPU 用例另在 `tmp/docs-artifacts/E458/` 留存三个独立输出。
+- 原生 Windows 隔离桌面运行真实 Vulkan 窗口。`dock-live-1/` 运行 452 秒，验证两浮窗、最小化恢复、跨窗合组、关闭归位及 12 次重复拆出。`dock-live-2/` 读旧布局并保存新格式。`dock-live-restore/restoration.json` 记录主窗更换位置后 Scene、Game 客户区原点及尺寸一致。上述三个进程正常关闭，退出 0。`dock-live-verified/` 复测相邻两次右键，Windows UI Automation 在目标 Game 窗口读到菜单，归位后保留 Scene 窗口。长层级独立窗口能滚至底部再拖回主窗。最终实例运行 182 秒，正常关闭，退出 0。四次原生验证的标准错误流均为空，Windows 应用及系统日志筛选未发现新增的匹配记录。未覆盖真实多屏混合缩放、外部输入法候选框、多窗口断点暂停及其他平台。
+
 ## 2026-12-13　原生编辑器交互审查
 
 本轮 `E01` 至 `E455` 的代码和记录从 `84daf4d360` 至 `5190355765`（含首尾）。下文的本地文件均以 `tmp/docs-artifacts/editor-wave2/` 为基准，另有指定的除外。`verification.html` 汇总 1,604 条审查记录，其中 904 条为菜单命令和修订操作。记录按入口归类，存在交叉，未逐个点击所有命令。`references.html` 并列显示最初的五张截图与当前画面，另列九项问题的测试和边界。`preview.html` 收录 41 个画面，`native.html` 收录 133 个原生回放入口，406 次执行含前置步骤和重试。`checks.html` 核对 329 项重点操作，326 项有直接断言，3 项仅部分覆盖，涉及多轨编排、动态避让与障碍雕刻、跨平台断点重连。
