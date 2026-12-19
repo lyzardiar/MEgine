@@ -94,7 +94,7 @@ fn draw(frame: &mut RgbaImage, camera: &PreviewCamera, view: &Screen, sprite: &S
     true
 }
 
-fn sample(frame: &Frame, u: f32, v: f32, nearest: bool) -> [f32; 4] {
+pub(super) fn sample(frame: &Frame, u: f32, v: f32, nearest: bool) -> [f32; 4] {
     let [left, top, width, height] = frame.crop;
     let x = u * width as f32;
     let y = v * height as f32;

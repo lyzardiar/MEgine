@@ -21,13 +21,14 @@ const MAX_SPRITES: usize = 8192;
 const MAX_DATA_BYTES: usize = 1024 * 1024;
 const MAX_TOTAL_BYTES: usize = 16 * MAX_DATA_BYTES;
 const LIMITS: &str =
-    "Static Spine 3.8 setup pose only. No timelines, constraints, clipping, mesh deformation or custom blending.";
+    "Static Spine 3.8 setup pose only. No timelines, constraints, clipping, animated deformation or custom blending.";
 
 #[derive(Default)]
 pub(super) struct Spines {
     poses: HashMap<(String, String), Result<Pose, Report>>,
     bytes: usize,
     submitted: usize,
+    mesh_budget: mesh::Budget,
 }
 
 #[derive(Clone, Debug)]
@@ -88,7 +89,7 @@ impl Spines {
         let pose = self
             .poses
             .entry(key)
-            .or_insert_with(|| load(stem, skin, source, textures, &mut self.bytes));
+            .or_insert_with(|| load(stem, skin, source, textures, &mut self.bytes, &mut self.mesh_budget));
         let pose = match pose {
             Ok(pose) => pose,
             Err(error) => return error.clone(),
@@ -122,6 +123,7 @@ fn load(
     source: &Source,
     textures: &mut TextureCache,
     total: &mut usize,
+    budget: &mut mesh::Budget,
 ) -> Result<Pose, Report> {
     let mut read = |ext: &str| {
         if *total >= MAX_TOTAL_BYTES {
@@ -161,10 +163,16 @@ fn load(
     if image.dimensions() != atlas.size {
         return Err(Report::unsupported("Atlas page dimensions disagree with the PNG."));
     }
-    setup(&data, skin, &atlas, &image)
+    setup(&data, skin, &atlas, &image, &mut mesh::Baker::new(textures, budget))
 }
 
-fn setup(data: &Value, skin: &str, atlas: &atlas::Atlas<'_>, image: &Arc<RgbaImage>) -> Result<Pose, Report> {
+fn setup(
+    data: &Value,
+    skin: &str,
+    atlas: &atlas::Atlas<'_>,
+    image: &Arc<RgbaImage>,
+    baker: &mut mesh::Baker<'_>,
+) -> Result<Pose, Report> {
     let malformed = || Report::unsupported("Invalid bones, slots or skin.");
     let bones = data["bones"].as_array().ok_or_else(malformed)?;
     let slots = data["slots"].as_array().ok_or_else(malformed)?;
@@ -209,7 +217,7 @@ fn setup(data: &Value, skin: &str, atlas: &atlas::Atlas<'_>, image: &Arc<RgbaIma
         let Some(bone) = slot["bone"].as_str().and_then(|b| by_name.get(b)) else {
             return Err(malformed());
         };
-        let Some(layer) = layer(slot, attachment, key, *bone, &transforms, atlas, image) else {
+        let Some(layer) = layer(slot, attachment, key, *bone, &transforms, (atlas, image), baker) else {
             skipped += 1;
             continue;
         };
@@ -219,10 +227,17 @@ fn setup(data: &Value, skin: &str, atlas: &atlas::Atlas<'_>, image: &Arc<RgbaIma
         layers.push(layer);
     }
     let count = layers.len();
+    let baked = baker.baked;
+    let quads = meshes - baked;
+    let limited = baker.limited;
     let report = Report {
-        code: "SPINE_STATIC_PREVIEW",
+        code: if limited > 0 {
+            "LIMIT_EXCEEDED"
+        } else {
+            "SPINE_STATIC_PREVIEW"
+        },
         message: format!(
-            "{LIMITS} {count} layers, including {meshes} meshes approximated as full quads. Skipped {skipped} unsupported or invalid attachments."
+            "{LIMITS} {count} layers, including {quads} meshes approximated as full quads and {baked} rasterized meshes. Skipped {skipped} attachments ({limited} over budget)."
         ),
     };
     Ok(Pose { layers, report })
@@ -234,10 +249,12 @@ fn layer(
     key: &str,
     bone: Mat4,
     bones: &[Mat4],
-    atlas: &atlas::Atlas<'_>,
-    image: &Arc<RgbaImage>,
+    (atlas, image): (&atlas::Atlas<'_>, &Arc<RgbaImage>),
+    baker: &mut mesh::Baker<'_>,
 ) -> Option<Sprite> {
-    if slot["blend"].as_str().is_some_and(|b| b != "normal") || !slot["dark"].is_null() {
+    // Black contributes zero to the second tint term, so ordinary tinting is exact.
+    let dark_tint = !slot["dark"].is_null() && slot["dark"] != "000000";
+    if slot["blend"].as_str().is_some_and(|b| b != "normal") || dark_tint {
         return None;
     }
     let path = attachment["path"]
@@ -245,21 +262,6 @@ fn layer(
         .or_else(|| attachment["name"].as_str())
         .unwrap_or(key);
     let region = atlas.regions.get(path)?;
-    let transform = match attachment["type"].as_str().unwrap_or("region") {
-        "region" => {
-            let size = Vec2::new(number(attachment, "width", 0.0), number(attachment, "height", 0.0));
-            if !positive(size) {
-                return None;
-            }
-            bone * local(attachment) * affine(Vec2::X * size.x, Vec2::Y * size.y, -size * 0.5)
-        }
-        "mesh" => mesh::setup_quad(attachment, bone, bones)?,
-        _ => return None,
-    };
-    let world = transform * region.to_original;
-    if !world.is_finite() {
-        return None;
-    }
     let [_, _, w, h] = region.crop;
     let frame = Frame {
         image: Arc::clone(image),
@@ -269,6 +271,27 @@ fn layer(
         offset: Vec2::ZERO,
     };
     let color = multiply(tint(slot)?, tint(attachment)?);
+    let transform = match attachment["type"].as_str().unwrap_or("region") {
+        "region" => {
+            let size = Vec2::new(number(attachment, "width", 0.0), number(attachment, "height", 0.0));
+            if !positive(size) {
+                return None;
+            }
+            bone * local(attachment) * affine(Vec2::X * size.x, Vec2::Y * size.y, -size * 0.5)
+        }
+        "mesh" => {
+            let vertices = mesh::points(attachment, bone, bones)?;
+            let Some(quad) = mesh::setup_quad(&vertices) else {
+                return baker.rasterize(&vertices, &attachment["triangles"], region.to_original, &frame, color);
+            };
+            quad
+        }
+        _ => return None,
+    };
+    let world = transform * region.to_original;
+    if !world.is_finite() {
+        return None;
+    }
     Some(Sprite {
         frame,
         world,
@@ -288,17 +311,34 @@ fn inherited(parent: Mat4, bone: &Value) -> Option<Mat4> {
             world.x_axis = local.x_axis;
             world.y_axis = local.y_axis;
         }
-        "noScale" if parent.x_axis == Vec4::X && parent.y_axis == Vec4::Y => {}
+        "noScale" => {
+            // Keep the fully transformed origin. Measure the bone direction
+            // through the parent before removing stretch, preserving reflection.
+            let px = parent.x_axis.truncate().truncate();
+            let py = parent.y_axis.truncate().truncate();
+            let orientation = px.perp_dot(py);
+            if !orientation.is_finite() || orientation == 0.0 {
+                return None;
+            }
+            let direction = Vec2::from_angle(number(bone, "rotation", 0.0).to_radians());
+            let x = (px * direction.x + py * direction.y).try_normalize()?;
+            let y = x.perp() * orientation.signum();
+            let origin = world.w_axis.truncate().truncate();
+            world = affine(x, y, origin) * local_at(bone, 0.0, Vec2::ZERO);
+        }
         _ => return None,
     }
     Some(world)
 }
 
 fn local(value: &Value) -> Mat4 {
-    let angle = number(value, "rotation", 0.0);
+    let origin = Vec2::new(number(value, "x", 0.0), number(value, "y", 0.0));
+    local_at(value, number(value, "rotation", 0.0), origin)
+}
+
+fn local_at(value: &Value, angle: f32, origin: Vec2) -> Mat4 {
     let x = Vec2::from_angle((angle + number(value, "shearX", 0.0)).to_radians());
     let y = Vec2::from_angle((angle + number(value, "shearY", 0.0)).to_radians()).perp();
-    let origin = Vec2::new(number(value, "x", 0.0), number(value, "y", 0.0));
     affine(
         x * number(value, "scaleX", 1.0),
         y * number(value, "scaleY", 1.0),

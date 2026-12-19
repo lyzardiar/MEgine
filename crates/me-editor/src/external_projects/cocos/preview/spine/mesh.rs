@@ -1,11 +1,11 @@
+mod bake;
+pub(super) use bake::{Baker, Budget};
+
 use glam::Mat2;
 
 use super::{Mat4, Value, Vec2, affine};
 
-// Some attachments are exported as meshes solely to animate them later.
-// Only approximate these by the whole trimmed region if all setup vertices
-// agree on a single UV-to-position transform. This does not mask the hull.
-pub(super) fn setup_quad(attachment: &Value, bone: Mat4, bones: &[Mat4]) -> Option<Mat4> {
+pub(super) fn points(attachment: &Value, bone: Mat4, bones: &[Mat4]) -> Option<Vec<(Vec2, Vec2)>> {
     let uvs = attachment["uvs"].as_array()?;
     let vertices = attachment["vertices"].as_array()?;
     if !(6..=2048).contains(&uvs.len()) || uvs.len() % 2 != 0 {
@@ -49,9 +49,14 @@ pub(super) fn setup_quad(attachment: &Value, bone: Mat4, bones: &[Mat4]) -> Opti
     if values.next().is_some() {
         return None;
     }
+    Some(points)
+}
 
+// Keep the original atlas for meshes whose setup vertices agree on a
+// single UV-to-position transform. This faster path does not mask the hull.
+pub(super) fn setup_quad(points: &[(Vec2, Vec2)]) -> Option<Mat4> {
     // Pick a wide UV triangle in two linear scans to limit rounding error.
-    let (a, p) = points[0];
+    let &(a, p) = points.first()?;
     let farthest = |score: &dyn Fn(Vec2) -> f32| {
         points
             .iter()

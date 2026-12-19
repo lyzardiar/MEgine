@@ -115,6 +115,19 @@ impl TextureCache {
         self.decode(&bytes, format)
     }
 
+    fn rgba_size(&self, width: u32, height: u32) -> Result<u64, TextureError> {
+        let size = u64::from(width).checked_mul(u64::from(height)).and_then(|pixels| pixels.checked_mul(4)).ok_or(TextureError::TooLarge)?;
+        if size == 0 || size > MAX_DECODED_TEXTURE_BYTES || size > MAX_DECODED_GENERATION_BYTES.saturating_sub(self.decoded_bytes) {
+            return Err(TextureError::TooLarge);
+        }
+        Ok(size)
+    }
+
+    pub(super) fn reserve_rgba(&mut self, width: u32, height: u32) -> Result<(), TextureError> {
+        self.decoded_bytes += self.rgba_size(width, height)?;
+        Ok(())
+    }
+
     fn decode(&mut self, bytes: &[u8], format: ImageFormat) -> Result<Arc<RgbaImage>, TextureError> {
         let reader = || {
             let mut reader = ImageReader::with_format(Cursor::new(bytes), format);
@@ -124,8 +137,7 @@ impl TextureCache {
             reader
         };
         let (width, height) = reader().into_dimensions().map_err(image_error)?;
-        let size = u64::from(width).checked_mul(u64::from(height)).and_then(|pixels| pixels.checked_mul(4)).ok_or(TextureError::TooLarge)?;
-        if size > MAX_DECODED_TEXTURE_BYTES || self.decoded_bytes + size > MAX_DECODED_GENERATION_BYTES { return Err(TextureError::TooLarge); }
+        let size = self.rgba_size(width, height)?;
         let image = reader().decode().map_err(image_error)?;
         self.decoded_bytes += size;
         Ok(Arc::new(image.into_rgba8()))
