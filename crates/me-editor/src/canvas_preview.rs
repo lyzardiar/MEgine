@@ -266,7 +266,8 @@ impl CanvasPreview {
         let mut prepared = None;
         let changed = crate::play_scene_switch::advance_with(&mut app.world, |scratch, project| {
             // The scratch world contains every scene that will remain resident after commit.
-            prepared = Some(renderer.stage_sprite_scene(project, self.assets.as_ref().and_then(|assets| assets.as_ref().ok()), |renderer, assets| {
+            let checked = me_scene::scene_switch::take_checked_sprite_assets(scratch, project);
+            prepared = Some(renderer.stage_sprite_scene_with_assets(project, self.assets.as_ref().and_then(|assets| assets.as_ref().ok()), checked, |renderer, assets| {
                 me_ui_bridge::scene_sprite_warmup::prepare(scratch, project, renderer, assets)?;
                 check_staged()
             })?);

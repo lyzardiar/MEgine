@@ -21,6 +21,15 @@ impl SceneRenderer {
         &mut self, project: &Path, current_assets: Option<&SpriteAssets>,
         prepare: impl FnOnce(&mut SceneRenderer, &mut Option<Result<SpriteAssets, String>>) -> Result<(), String>,
     ) -> Result<StagedSpriteScene, String> {
+        self.stage_sprite_scene_with_assets(project, current_assets, None, prepare)
+    }
+
+    /// Reuse the freshly validated CPU resolver from the same scene load.
+    /// The active texture slots remain isolated until all GPU checks pass.
+    pub fn stage_sprite_scene_with_assets(
+        &mut self, project: &Path, current_assets: Option<&SpriteAssets>, checked: Option<SpriteAssets>,
+        prepare: impl FnOnce(&mut SceneRenderer, &mut Option<Result<SpriteAssets, String>>) -> Result<(), String>,
+    ) -> Result<StagedSpriteScene, String> {
         let mut staged = Frame2d::default();
         staged.textures = self.frame_2d.textures.as_ref().map(me_gpu::BindlessTextureTable::fork);
         staged.sprite_binding_generation = self.frame_2d.sprite_binding_generation;
@@ -28,7 +37,9 @@ impl SceneRenderer {
         staged.retired_sprite_slots = self.frame_2d.retired_sprite_slots.clone();
         staged.scene_sprite_warmup = Some(Warmup::default());
         let active = std::mem::replace(&mut self.frame_2d, staged);
-        let mut assets = Some(SpriteAssets::open(project).map(|mut assets| {
+        let sources = checked.filter(|sources| sources.project == project)
+            .map_or_else(|| SpriteAssets::open(project), Ok);
+        let mut assets = Some(sources.map(|mut assets| {
             if let Some(current) = current_assets.filter(|current| current.project == project) { assets.seed_resident(current); }
             assets
         }));
@@ -79,12 +90,14 @@ impl SceneRenderer {
 
 impl SpriteAssets {
     fn seed_resident(&mut self, current: &Self) {
+        let sizes = std::mem::take(&mut self.resident.source_sizes);
         self.resident = current.resident.clone();
         self.resident.pages.retain(|&(guid, page), cached| {
             self.atlas.is_current(guid) && self.atlas.manifest(guid).and_then(|manifest| self.atlas.page_path(manifest, page)) == cached.path
                 && cached.path.as_deref().and_then(file_stamp) == cached.modified && cached.image.is_ok()
         });
-        self.resident.source_sizes.clear();
+        // Dimensions validated in this new transaction carry fresh file stamps.
+        self.resident.source_sizes = sizes;
     }
 
     fn retain_resident(&mut self, used: &HashSet<u16>) {

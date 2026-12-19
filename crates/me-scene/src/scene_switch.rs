@@ -8,7 +8,7 @@ use std::{collections::HashSet, path::Path};
 mod instances;
 mod resources;
 mod sprite_preflight;
-pub use sprite_preflight::take_checked_animation_sprites;
+pub use sprite_preflight::{take_checked_animation_sprites, take_checked_sprite_assets};
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests;
 pub use instances::{SceneInstance, target_entities};

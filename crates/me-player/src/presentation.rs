@@ -238,7 +238,8 @@ impl Presentation {
         let mut mesh_textures = self.mesh_textures.clone();
         mesh_textures.stage(scratch, &mut self.renderer, project)?;
         let mut sprites = None;
-        let textures = self.renderer.stage_sprite_scene(project, self.assets.as_ref().and_then(|assets| assets.as_ref().ok()), |renderer, assets| {
+        let checked = me_scene::scene_switch::take_checked_sprite_assets(scratch, project);
+        let textures = self.renderer.stage_sprite_scene_with_assets(project, self.assets.as_ref().and_then(|assets| assets.as_ref().ok()), checked, |renderer, assets| {
             sprites = Some(Self::load_scene_2d_assets(scratch, renderer, assets, project, false)?);
             me_ui_bridge::scene_sprite_warmup::prepare_world_masks(scratch, renderer, assets);
             Ok(())
