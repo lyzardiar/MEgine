@@ -18,7 +18,7 @@ fn menu(root: &Path, base: &Path) -> (Value, Value) {
     let name = "scripts/control.js";
     let script = base.join(name);
     fs::create_dir_all(script.parent().unwrap()).unwrap();
-    fs::write(&script, "export default {fields:{title:{type:'entity'}}, onCanvasClick(ctx){ctx.setText(this.title,'OK');}}").unwrap();
+    fs::write(&script, "export default {fields:{title:{type:'entity'},go:{type:'string',default:''}}, onCanvasClick(ctx){if(this.go)ctx.scene.load(this.go);else ctx.setText(this.title,'OK');}}").unwrap();
     let meta = AssetMeta::for_path(name, ImporterKind::Script);
     meta.write(&script).unwrap();
     let behaviour = json!({"ownerComponent":6,"script":name,"guidBytes":meta.guid.0,
@@ -104,4 +104,56 @@ fn native_button_click_port_attaches_to_button_and_keeps_receiver_fields() {
             .filter(|e| e.ui_button.is_none())
             .all(|e| e.scripts.is_empty())
     );
+}
+
+#[test]
+fn native_scene_fields_point_to_the_published_document_even_with_duplicate_stems() {
+    let dir = StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = dir.path().join("Source");
+    let out = dir.path().join("Native");
+    let (doc, mut b) = menu(&root, dir.path());
+    let destination = "assets/sub/Menu.prefab";
+    fs::create_dir(root.join("assets/sub")).unwrap();
+    fs::write(root.join(destination), doc.to_string()).unwrap();
+    fs::write(
+        root.join(format!("{destination}.meta")),
+        json!({"importer":"prefab","uuid":"7d8d19f1-41bb-41e4-bbf4-c5b729abacaa"}).to_string(),
+    )
+    .unwrap();
+
+    b["sceneFields"] = json!([{"name":"go","document":destination}]);
+    let mut req = prepare(&root, &out, &doc, json!([b]));
+    let err = import(&req).unwrap_err();
+    assert!(err.contains("outside this import"), "{err}");
+    assert!(!out.exists());
+
+    let mut clash = b.clone();
+    clash["sceneFields"][0]["name"] = json!("title");
+    let mut bad = prepare(&root, &out, &doc, json!([clash]));
+    bad.extend(["--import-document".into(), destination.into()]);
+    let err = import(&bad).unwrap_err();
+    assert!(err.contains("duplicate script field title"), "{err}");
+    assert!(!out.exists());
+
+    req = prepare(&root, &out, &doc, json!([b]));
+    req.extend(["--import-document".into(), destination.into()]);
+    import(&req).unwrap();
+    let report: Value =
+        serde_json::from_slice(&fs::read(out.join("Migration/cocos-import.json")).unwrap())
+            .unwrap();
+    let target = report["documents"][1]["scene"].as_str().unwrap();
+    assert!(out.join(target).is_file());
+    assert_ne!(target, "assets/scenes/Menu.mscene.ron");
+    let scene = me_scene::load_scene_ron(&out.join("assets/scenes/Menu.mscene.ron")).unwrap();
+    let button = scene
+        .entities
+        .iter()
+        .find(|e| e.ui_button.is_some())
+        .unwrap();
+    let field = &button.scripts[0].fields[1];
+    assert_eq!(field.name, "go");
+    assert_eq!(field.value, me_script::ScriptFieldValue::Str(target.into()));
+    let map: Value =
+        serde_json::from_slice(&fs::read(out.join("Migration/Menu.json")).unwrap()).unwrap();
+    assert_eq!(map["nativePorts"][0]["sceneFields"]["go"]["path"], target);
 }

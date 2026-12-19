@@ -14,9 +14,9 @@ mod recipe;
 mod sequence;
 mod skeletons;
 pub(super) mod sprites;
-mod widgets;
 #[cfg(test)]
 mod tests;
+mod widgets;
 
 use crate::external_projects::inspect::{output_path, write_json};
 use catalog::Catalog;
@@ -187,7 +187,6 @@ fn publish(options: Options) -> Result<PathBuf, String> {
         .transpose()?;
     let mut scenes = Vec::new();
     let mut summaries = Vec::new();
-    let mut names = HashSet::new();
     let mut converter = Converter {
         project,
         catalog: &catalog,
@@ -195,14 +194,7 @@ fn publish(options: Options) -> Result<PathBuf, String> {
     };
     for path in documents {
         let src = catalog.read(&path)?;
-        let mut name = stem(&path);
-        if !names.insert(name.to_lowercase()) {
-            let hash = blake3::hash(path.as_bytes()).to_hex();
-            name = format!("{name}_{}", &hash[..12]);
-            if !names.insert(name.to_lowercase()) {
-                return Err(format!("Duplicate output name for {path}"));
-            }
-        }
+        let name = ports.output_name(&path)?.to_owned();
         let (animations, mut native_ports) = ports.bake_skeletons(project, &catalog, &src)?;
         let (mut scene, mut details) = converter.scene(&src, &name, animations)?;
         native_ports.extend(ports.attach(&mut converter, &src, &mut scene, &mut details)?);
@@ -213,7 +205,7 @@ fn publish(options: Options) -> Result<PathBuf, String> {
         } else {
             None
         };
-        let relative = format!("assets/scenes/{name}.mscene.ron");
+        let relative = ports.scene_path(&path)?;
         let saved = project.join(&relative);
         me_scene::save_scene_ron(&saved, &scene).map_err(error)?;
         let reloaded = me_scene::load_scene_ron(&saved).map_err(error)?;

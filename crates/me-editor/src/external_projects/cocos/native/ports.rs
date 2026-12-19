@@ -50,6 +50,7 @@ struct Binding {
 
 #[derive(Default)]
 pub(super) struct Ports {
+    output_names: HashMap<String, String>,
     documents: HashMap<String, (PathBuf, Manifest)>,
     // Disallow aliases even on case-insensitive filesystems and re-check content
     // on reuse, so two port bundles cannot silently substitute one another.
@@ -87,12 +88,40 @@ fn read(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 impl Ports {
+    pub(super) fn output_name(&self, document: &str) -> Result<&str, String> {
+        self.output_names
+            .get(document)
+            .map(String::as_str)
+            .ok_or_else(|| format!("Scene target is outside this import: {document}"))
+    }
+
+    pub(super) fn scene_path(&self, document: &str) -> Result<String, String> {
+        Ok(format!(
+            "assets/scenes/{}.mscene.ron",
+            self.output_name(document)?
+        ))
+    }
+
     pub(super) fn load(
         paths: &[PathBuf],
         catalog: &Catalog,
         selected: &[String],
     ) -> Result<Self, String> {
         let mut ports = Self::default();
+        // Resolve scene destinations up front. Script fields can point forward,
+        // including to Prefabs with the same filename in different folders.
+        let mut names = HashSet::new();
+        for path in selected {
+            let mut name = super::stem(path);
+            if !names.insert(name.to_lowercase()) {
+                let hash = blake3::hash(path.as_bytes()).to_hex();
+                name = format!("{name}_{}", &hash[..12]);
+                if !names.insert(name.to_lowercase()) {
+                    return Err(format!("Duplicate output name for {path}"));
+                }
+            }
+            ports.output_names.insert(path.clone(), name);
+        }
         for path in paths {
             let path = std::path::absolute(path).map_err(error)?;
             check(&path)?;

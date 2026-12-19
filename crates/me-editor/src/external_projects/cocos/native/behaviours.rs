@@ -17,6 +17,8 @@ pub(super) struct Behaviour {
     #[serde(default)]
     entity_fields: Vec<Field>,
     #[serde(default)]
+    scene_fields: Vec<SceneField>,
+    #[serde(default)]
     click_event: Option<ClickEvent>,
 }
 
@@ -93,6 +95,13 @@ struct Field {
     target: Target,
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SceneField {
+    name: String,
+    document: String,
+}
+
 /// Follow a Node or component field through its owning Node's real child list.
 /// sourceNode is an assertion, never an unchecked alternative way to select.
 #[derive(Deserialize)]
@@ -165,10 +174,11 @@ impl Behaviour {
             .component(n)
             .filter(|c| c.enabled)
             .ok_or_else(|| format!("Invalid native behaviour owner {n}"))?;
-        if self.entity_fields.len() > 256 {
-            return Err("Too many native entity fields".into());
+        let field_count = self.entity_fields.len() + self.scene_fields.len();
+        if field_count > 256 {
+            return Err("Too many native script fields".into());
         }
-        let mut fields = Vec::with_capacity(self.entity_fields.len());
+        let mut fields = Vec::with_capacity(field_count);
         let mut names = HashSet::new();
         let mut references = serde_json::Map::new();
         for field in &self.entity_fields {
@@ -185,6 +195,19 @@ impl Behaviour {
                 value: ScriptFieldValue::EntityRef(ScriptEntityRef::Entity(id)),
             });
             references.insert(name.clone(), json!(id));
+        }
+        let mut destinations = serde_json::Map::new();
+        for field in &self.scene_fields {
+            let name = &field.name;
+            if !me_script::is_valid_script_field_name(name) || !names.insert(name) {
+                return Err(format!("Invalid or duplicate script field {name}"));
+            }
+            let path = ports.scene_path(&field.document)?;
+            destinations.insert(name.clone(), json!({"document":field.document,"path":path}));
+            fields.push(ScriptFieldEntry {
+                name: name.clone(),
+                value: ScriptFieldValue::Str(path),
+            });
         }
         let mut click = None;
         let host = if let Some(event) = &self.click_event {
@@ -219,6 +242,9 @@ impl Behaviour {
             .fields = fields;
         let mut result = json!({"type":"behaviour","ownerComponent":n,"entity":record.stable_id,
             "script":path,"guid":guid.to_string(),"slot":slot,"entityFields":references});
+        if !destinations.is_empty() {
+            result["sceneFields"] = Value::Object(destinations);
+        }
         if let Some(click) = click {
             result["clickEvent"] = click;
         }
