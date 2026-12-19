@@ -18,7 +18,7 @@ fn menu(root: &Path, base: &Path) -> (Value, Value) {
     let name = "scripts/control.js";
     let script = base.join(name);
     fs::create_dir_all(script.parent().unwrap()).unwrap();
-    fs::write(&script, "export default {fields:{title:{type:'entity'},go:{type:'string',default:''}}, onCanvasClick(ctx){if(this.go)ctx.scene.load(this.go);else ctx.setText(this.title,'OK');}}").unwrap();
+    fs::write(&script, "export default {fields:{title:{type:'entity'},go:{type:'string',default:''},box:{type:'string',default:''}}, onCanvasClick(ctx){if(this.go)ctx.scene.load(this.go);else ctx.setText(this.title,'OK');}}").unwrap();
     let meta = AssetMeta::for_path(name, ImporterKind::Script);
     meta.write(&script).unwrap();
     let behaviour = json!({"ownerComponent":6,"script":name,"guidBytes":meta.guid.0,
@@ -156,4 +156,45 @@ fn native_scene_fields_point_to_the_published_document_even_with_duplicate_stems
     let map: Value =
         serde_json::from_slice(&fs::read(out.join("Migration/Menu.json")).unwrap()).unwrap();
     assert_eq!(map["nativePorts"][0]["sceneFields"]["go"]["path"], target);
+}
+
+#[test]
+fn native_click_data_is_local_to_each_button_even_when_script_is_shared() {
+    let dir = StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = dir.path().join("Source");
+    let out = dir.path().join("Native");
+    let (mut doc, mut first) = menu(&root, dir.path());
+    // Add a second button using the same receiver and script.
+    doc[1]["_children"] = json!([{"__id__":2},{"__id__":9}]);
+    doc[8]["customEventData"] = json!("0");
+    doc.as_array_mut().unwrap().extend([
+        json!({"__type__":"cc.Node","_name":"Chest","_parent":{"__id__":1},"_components":[{"__id__":10},{"__id__":11}]}),
+        json!({"__type__":"cc.UITransform","node":{"__id__":9},"_contentSize":{"width":64,"height":64}}),
+        json!({"__type__":"cc.Button","node":{"__id__":9},"_clickEvents":[{"__id__":12}]}),
+        json!({"__type__":"cc.ClickEvent","target":{"__id__":1},"_componentId":"SampleMenu","handler":"Start","customEventData":"02号"}),
+    ]);
+    first["clickEvent"]["dataField"] = json!("title");
+    let bad = prepare(&root, &out, &doc, json!([first]));
+    assert!(
+        import(&bad)
+            .unwrap_err()
+            .contains("duplicate script field title")
+    );
+    assert!(!out.exists());
+    first["clickEvent"]["dataField"] = json!("box");
+    let mut second = first.clone();
+    second["clickEvent"]["sourceNode"] = json!(9);
+    second["clickEvent"]["buttonComponent"] = json!(11);
+    let request = prepare(&root, &out, &doc, json!([first, second]));
+    import(&request).unwrap();
+    let scene = me_scene::load_scene_ron(&out.join("assets/scenes/Menu.mscene.ron")).unwrap();
+    for (name, data) in [("Title", "0"), ("Chest", "02号")] {
+        let e = scene.entities.iter().find(|e| e.name == name).unwrap();
+        let field = e.scripts[0]
+            .fields
+            .iter()
+            .find(|f| f.name == "box")
+            .unwrap();
+        assert_eq!(field.value, me_script::ScriptFieldValue::Str(data.into()));
+    }
 }

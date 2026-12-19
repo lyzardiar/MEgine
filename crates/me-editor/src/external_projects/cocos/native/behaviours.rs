@@ -30,10 +30,16 @@ struct ClickEvent {
     button_component: usize,
     source_node: usize,
     handler: String,
+    #[serde(default)]
+    data_field: Option<String>,
 }
 
 impl ClickEvent {
-    fn resolve(&self, src: &Scene, receiver: usize) -> Result<(usize, usize), String> {
+    fn resolve<'a>(
+        &self,
+        src: &'a Scene,
+        receiver: usize,
+    ) -> Result<(usize, usize, &'a str), String> {
         use crate::external_projects::cocos::references::local_index;
         let fail = || {
             format!(
@@ -74,17 +80,23 @@ impl ClickEvent {
         };
         let id = local_index(reference).ok_or_else(fail)?;
         let event = src.objects.get(id).ok_or_else(fail)?;
+        let data = match event.get("customEventData") {
+            None => "",
+            Some(value) => value.as_str().ok_or_else(fail)?,
+        };
         if event["__type__"] != "cc.ClickEvent"
             || local_index(&event["target"]) != Some(owner.node_index)
             || event["_componentId"].as_str() != Some(owner.raw_type.as_str())
             || event["handler"].as_str() != Some(self.handler.as_str())
             || self.handler.trim().is_empty()
             || self.handler.len() > 256
-            || event.get("customEventData").is_some_and(|data| data != "")
+            || (self.data_field.is_none() && !data.is_empty())
+            || data.len() > 64 * 1024
+            || data.contains('\0')
         {
             return Err(fail());
         }
-        Ok((button.node_index, id))
+        Ok((button.node_index, id, data))
     }
 }
 
@@ -174,7 +186,13 @@ impl Behaviour {
             .component(n)
             .filter(|c| c.enabled)
             .ok_or_else(|| format!("Invalid native behaviour owner {n}"))?;
-        let field_count = self.entity_fields.len() + self.scene_fields.len();
+        let field_count = self.entity_fields.len()
+            + self.scene_fields.len()
+            + usize::from(
+                self.click_event
+                    .as_ref()
+                    .is_some_and(|e| e.data_field.is_some()),
+            );
         if field_count > 256 {
             return Err("Too many native script fields".into());
         }
@@ -211,13 +229,24 @@ impl Behaviour {
         }
         let mut click = None;
         let host = if let Some(event) = &self.click_event {
-            let (node, id) = event.resolve(src, n)?;
+            let (node, id, data) = event.resolve(src, n)?;
+            if let Some(name) = &event.data_field {
+                if !me_script::is_valid_script_field_name(name) || !names.insert(name) {
+                    return Err(format!("Invalid or duplicate script field {name}"));
+                }
+                // The value belongs to the button instance, not to the receiver
+                // type or script asset shared by other buttons.
+                fields.push(ScriptFieldEntry {
+                    name: name.clone(),
+                    value: ScriptFieldValue::Str(data.to_owned()),
+                });
+            }
             if !buttons.insert(event.button_component) {
                 return Err(format!("Duplicate button port {}", event.button_component));
             }
             click = Some(
                 json!({"buttonComponent":event.button_component, "sourceNode":node,
-                "event":id, "handler":event.handler, "nativeHook":"onCanvasClick"}),
+                "event":id, "handler":event.handler, "nativeHook":"onCanvasClick", "dataField":event.data_field}),
             );
             details.bind_button(event.button_component);
             node

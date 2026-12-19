@@ -53,9 +53,8 @@ const BUTTON_HANDLER_NOTE: &str = "Button callbacks require a native handler";
 impl Details {
     pub(super) fn bind_button(&mut self, component: usize) {
         self.count("ButtonClickPort");
-        self.limitations.retain(|item| {
-            item["component"] != component || item["reason"] != BUTTON_HANDLER_NOTE
-        });
+        self.limitations
+            .retain(|item| item["component"] != component || item["reason"] != BUTTON_HANDLER_NOTE);
     }
 
     fn count(&mut self, name: &'static str) {
