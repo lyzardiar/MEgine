@@ -110,6 +110,20 @@ impl Ports {
         }
         Ok(ports)
     }
+    pub(super) fn validate_index(&self, project: &Path) -> Result<(), String> {
+        if self.assets.is_empty() {
+            return Ok(());
+        }
+        let index = me_asset::ScriptAssetIndex::scan(project).map_err(error)?;
+        for (path, guid, _) in self.assets.values() {
+            if index.path_of(*guid) != Some(path.as_str()) {
+                return Err(format!(
+                    "Native script does not resolve in the project asset index: {path}"
+                ));
+            }
+        }
+        Ok(())
+    }
     pub(super) fn attach(
         &mut self,
         project: &Path,
@@ -177,6 +191,9 @@ impl Ports {
                     "Invalid or duplicate native script binding: {path}"
                 ));
             }
+            // GUID lookups in Play and cooked builds use the asset mount.
+            // scripts/ at the project root is for conventional entry points.
+            let path = format!("assets/{path}");
             let key = path.to_lowercase();
             let id = (path.clone(), guid, <[u8; 32]>::from(Sha256::digest(&code)));
             if let Some(previous) = self.assets.get(&key) {
@@ -191,7 +208,7 @@ impl Ports {
                 if self.total > 64 * 1024 * 1024 {
                     return Err("Native port code exceeds 64 MiB".into());
                 }
-                let target = project.join(&relative);
+                let target = project.join(&path);
                 fs::create_dir_all(target.parent().ok_or("Invalid script path")?).map_err(error)?;
                 fs::File::create_new(&target)
                     .and_then(|mut f| f.write_all(&code))

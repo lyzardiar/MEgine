@@ -206,6 +206,7 @@ fn publish(options: Options) -> Result<PathBuf, String> {
     };
     me_project::atomic_ron(&project.join(me_project::PROJECT_FILE), &manifest, false)
         .map_err(error)?;
+    ports.validate_index(project)?;
     Project::open(project)
         .and_then(|p| p.scene_list())
         .map_err(error)?;

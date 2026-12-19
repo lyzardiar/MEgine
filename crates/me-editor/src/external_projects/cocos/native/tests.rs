@@ -165,6 +165,9 @@ fn native_ports_require_explicit_matching_references_and_survive_prefab_save() {
     assert_eq!(restored.slots.len(), 1);
     assert_eq!(restored.slots[0].slot_id, 1);
     assert_eq!(title.scripts[0].script_guid, Some(meta.guid));
+    let path = "assets/scripts/ui.js";
+    let index = me_asset::ScriptAssetIndex::scan(&out).unwrap();
+    assert_eq!(index.path_of(meta.guid), Some(path));
     assert_eq!(title.scripts[0].script_path, path);
     assert_eq!(fs::read_to_string(out.join(path)).unwrap(), code);
     assert_eq!(
