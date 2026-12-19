@@ -9,6 +9,7 @@ use crate::text::{FontKind, TextAlign, TextEngine, TextRun};
 use crate::tree::{UiNodeId, UiRect, UiTree, WidgetKind};
 use accesskit::{Node, NodeId as AkNodeId, Rect as AkRect, Role, TreeId, TreeInfo, TreeUpdate};
 use me_gpu::{GlyphAtlas, GpuDevice, SdfRectInstance, TextQuadInstance};
+use std::collections::{HashSet, VecDeque};
 
 #[derive(Clone, Copy, Debug)]
 pub struct ViewportSlotRect {
@@ -234,13 +235,26 @@ impl UiPainter {
     }
 
     pub fn build_accesskit_update(tree: &UiTree, focus: Option<UiNodeId>) -> TreeUpdate {
-        let mut ak_nodes = Vec::with_capacity(tree.len());
-        let root_ak = tree
-            .root()
-            .map(|id| AkNodeId(id.to_raw_u64()))
-            .unwrap_or(AkNodeId(1));
+        let Some(root) = tree.root().filter(|&id| tree.get(id).is_some()) else {
+            // AccessKit requires the initial update to contain its root and focus.
+            let root = AkNodeId(1);
+            return TreeUpdate {
+                nodes: vec![(root, Node::new(Role::GenericContainer))],
+                tree: Some(TreeInfo::new(root)),
+                tree_id: TreeId::ROOT,
+                focus: root,
+            };
+        };
 
-        for (id, node) in tree.iter() {
+        // The slot pool also owns unmounted widgets and detached subtrees (e.g.
+        // overflowing Hierarchy badges). Publish only edges reachable from the
+        // layout root, preserving sibling order and a single parent per node.
+        let mut ak_nodes = Vec::with_capacity(tree.len());
+        let mut reachable = HashSet::with_capacity(tree.len());
+        reachable.insert(root);
+        let mut pending = VecDeque::from([root]);
+        while let Some(id) = pending.pop_front() {
+            let node = tree.get(id).expect("queued a valid UI node");
             let role = match &node.kind {
                 WidgetKind::Panel => Role::GenericContainer,
                 WidgetKind::Label { .. } => Role::Label,
@@ -259,22 +273,21 @@ impl UiPainter {
                 (node.computed_rect.x + node.computed_rect.width) as f64,
                 (node.computed_rect.y + node.computed_rect.height) as f64,
             ));
-            let child_ids: Vec<AkNodeId> = node
-                .children
-                .iter()
-                .map(|c| AkNodeId(c.to_raw_u64()))
-                .collect();
-            if !child_ids.is_empty() {
-                ak.set_children(child_ids);
+            for &child in &node.children {
+                if tree.get(child).is_some() && reachable.insert(child) {
+                    ak.push_child(AkNodeId(child.to_raw_u64()));
+                    pending.push_back(child);
+                }
             }
             ak_nodes.push((AkNodeId(id.to_raw_u64()), ak));
         }
 
+        let focus = focus.filter(|id| reachable.contains(id)).unwrap_or(root);
         TreeUpdate {
             nodes: ak_nodes,
-            tree: Some(TreeInfo::new(root_ak)),
+            tree: Some(TreeInfo::new(AkNodeId(root.to_raw_u64()))),
             tree_id: TreeId::ROOT,
-            focus: focus.map(|f| AkNodeId(f.to_raw_u64())).unwrap_or(root_ak),
+            focus: AkNodeId(focus.to_raw_u64()),
         }
     }
 }

@@ -19,6 +19,9 @@ serde.workspace = true
 rkyv.workspace = true
 tracing.workspace = true
 
+[dev-dependencies]
+accesskit_consumer = "0.39.2"
+
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
 cosmic-text.workspace = true
 
