@@ -130,6 +130,7 @@ struct Field {
 pub(in crate::external_project_ui) struct Form {
     pub path: String,
     pub uuid: String,
+    pub file_id: Option<String>,
     pub precondition: String,
     fields: Vec<Field>,
 }
@@ -150,6 +151,10 @@ impl Form {
             .filter(|node| node.is_object())
             .ok_or("Missing Creator inspection node.")?;
         let uuid = required_string(node, "uuid")?;
+        let file_id = value["fileId"]
+            .as_str()
+            .filter(|id| !id.is_empty())
+            .map(str::to_owned);
 
         let mut fields = Vec::new();
         for &(key, property, axis, kind) in FIELDS {
@@ -184,6 +189,7 @@ impl Form {
         Ok(Self {
             path,
             uuid,
+            file_id,
             precondition,
             fields,
         })
@@ -373,6 +379,7 @@ mod tests {
         let form = Form::from_inspection(&inspection).unwrap();
         assert_eq!(form.path, "assets/Scenes/Main.scene");
         assert_eq!(form.uuid, "node-id");
+        assert_eq!(form.file_id, None);
         assert_eq!(form.precondition, "inspection-id");
         assert_eq!(form.value("name"), Some("Title"));
         assert_eq!(form.value("active"), Some("true"));
@@ -383,6 +390,12 @@ mod tests {
         assert_eq!(form.value("scale_y"), Some(expected.as_str()));
         assert!(!form.dirty());
         assert_eq!(form.patch().unwrap(), json!({}));
+        let mut prefab = inspection;
+        prefab["fileId"] = json!("prefab-file-id");
+        assert_eq!(
+            Form::from_inspection(&prefab).unwrap().file_id.as_deref(),
+            Some("prefab-file-id")
+        );
     }
 
     #[test]

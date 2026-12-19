@@ -6,6 +6,7 @@ mod transport;
 mod worker;
 
 use super::{Content, Selection, State};
+use crate::external_projects::cocos::{Node, Scene};
 use form::{Caret, Form};
 use serde_json::{Value, json};
 use std::path::PathBuf;
@@ -106,6 +107,49 @@ fn node_indices(value: &Value) -> Option<Vec<usize>> {
         .collect()
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum NodeIdentity<'a> {
+    SerializedId(&'a str),
+    PrefabFileId(&'a str),
+}
+
+fn prefab_file_id(scene: &Scene, index: usize) -> Option<&str> {
+    let node = scene.objects.get(index)?;
+    let info_index = usize::try_from(node["_prefab"]["__id__"].as_u64()?).ok()?;
+    let info = scene.objects.get(info_index)?;
+    if info["__type__"] != "cc.PrefabInfo" || info["instance"].get("__id__").is_some() {
+        return None;
+    }
+    info["fileId"].as_str().filter(|id| !id.is_empty())
+}
+
+fn node_identity<'a>(scene: &'a Scene, node: &Node) -> Option<NodeIdentity<'a>> {
+    // The effective hierarchy may contain expanded prefab objects whose IDs
+    // belong to a template rather than this native document. Only validate
+    // identities which still originate from the serialized hierarchy.
+    let serialized = scene.serialized.as_deref().unwrap_or(scene);
+    let raw = serialized.node(node.object_index)?;
+    if scene.path.ends_with(".scene") {
+        if raw.stable_id && node.stable_id && raw.serialized_id == node.serialized_id {
+            return Some(NodeIdentity::SerializedId(raw.serialized_id.as_deref()?));
+        }
+    } else if scene.path.ends_with(".prefab") {
+        let file_id = prefab_file_id(serialized, raw.object_index)?;
+        if prefab_file_id(scene, node.object_index) == Some(file_id)
+            && scene
+                .nodes
+                .iter()
+                .filter(|node| prefab_file_id(scene, node.object_index) == Some(file_id))
+                .take(2)
+                .count()
+                == 1
+        {
+            return Some(NodeIdentity::PrefabFileId(file_id));
+        }
+    }
+    None
+}
+
 #[test]
 fn node_indices_accept_root_and_reject_malformed_or_deep_selections() {
     assert_eq!(node_indices(&json!([])), Some(vec![]));
@@ -191,6 +235,109 @@ fn saved_document_switch_and_inspect_reload_before_using_old_hierarchy() {
     settle(&mut state);
     assert_eq!(state.scene().unwrap().name, "Edited");
     assert!(state.registry.linked_document_matches(b));
+}
+
+#[test]
+fn stable_creator_locator_and_restored_selection_validate_distinct_node_identity() {
+    use std::{
+        fs,
+        time::{Duration, Instant},
+    };
+
+    let sandbox = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = sandbox.path();
+    fs::create_dir(root.join("assets")).unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"Example","creator":{"version":"3.8.5"}}"#,
+    )
+    .unwrap();
+    let scene = "assets/Scene.scene";
+    let prefab = "assets/Panel.prefab";
+    fs::write(
+        root.join(scene),
+        json!([
+            {"__type__":"cc.SceneAsset","scene":{"__id__":1}},
+            {"__type__":"cc.Scene","_name":"Scene","_children":[{"__id__":2},{"__id__":3}]},
+            {"__type__":"cc.Node","_name":"Label","_id":"label-a","_parent":{"__id__":1}},
+            {"__type__":"cc.Node","_name":"Label","_id":"label-b","_parent":{"__id__":1}}
+        ])
+        .to_string(),
+    )
+    .unwrap();
+    fs::write(root.join(prefab), json!([
+        {"__type__":"cc.Prefab","data":{"__id__":1}},
+        {"__type__":"cc.Node","_name":"Panel","_children":[{"__id__":2},{"__id__":3},{"__id__":4}]},
+        {"__type__":"cc.Node","_name":"Label","_parent":{"__id__":1},"_prefab":{"__id__":5}},
+        {"__type__":"cc.Node","_name":"Label","_parent":{"__id__":1},"_prefab":{"__id__":6}},
+        {"__type__":"cc.Node","_name":"Label","_parent":{"__id__":1},"_prefab":{"__id__":7}},
+        {"__type__":"cc.PrefabInfo","root":{"__id__":1},"fileId":"unique"},
+        {"__type__":"cc.PrefabInfo","root":{"__id__":1},"fileId":"duplicate"},
+        {"__type__":"cc.PrefabInfo","root":{"__id__":1},"fileId":"duplicate"}
+    ]).to_string()).unwrap();
+    let mut state = State::with_registry(super::Registry::memory());
+    state.registry.set_enabled("cocos.creator", true).unwrap();
+    state.registry.start_with(root.to_owned(), "cocos.creator");
+    let settle = |state: &mut State| {
+        let start = Instant::now();
+        while state.registry.busy() {
+            state.poll();
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    let form = |path: &str, uuid: &str, file_id: Option<&str>| {
+        Form::from_inspection(&json!({
+            "path":path,"fileId":file_id,"precondition":"hash",
+            "node":{"uuid":uuid,"name":"Label","active":true}
+        }))
+        .unwrap()
+    };
+    settle(&mut state);
+    state.open_scene_path(scene.into());
+    assert!(state.reveal_node(2).is_some());
+    assert_eq!(
+        state.link_locator().unwrap(),
+        json!({"indices":[0],"name":"Label","_id":"label-a"})
+    );
+    assert!(
+        state
+            .select_linked_node(&[0], &form(scene, "label-b", None))
+            .is_none()
+    );
+    assert!(
+        state
+            .select_linked_node(&[0], &form(scene, "label-a", None))
+            .is_some()
+    );
+
+    state.open_scene_path(prefab.into());
+    settle(&mut state);
+    assert!(state.reveal_node(2).is_some());
+    assert_eq!(
+        state.link_locator().unwrap(),
+        json!({"indices":[0],"name":"Label","fileId":"unique"})
+    );
+    assert!(
+        state
+            .select_linked_node(&[0], &form(prefab, "live-id", Some("duplicate")))
+            .is_none()
+    );
+    assert!(
+        state
+            .select_linked_node(&[0], &form(prefab, "live-id", Some("unique")))
+            .is_some()
+    );
+    assert!(state.reveal_node(3).is_some());
+    assert_eq!(
+        state.link_locator().unwrap(),
+        json!({"indices":[1],"name":"Label"})
+    );
+    assert!(
+        state
+            .select_linked_node(&[1], &form(prefab, "live-id", Some("duplicate")))
+            .is_none()
+    );
 }
 
 impl Link {
@@ -565,7 +712,12 @@ impl State {
         for &ordinal in indices {
             node = scene.node(*node.children.get(ordinal)?)?;
         }
-        if form.value("name")? != node.name {
+        let identity_matches = match node_identity(scene, node) {
+            Some(NodeIdentity::SerializedId(id)) => form.uuid == id,
+            Some(NodeIdentity::PrefabFileId(id)) => form.file_id.as_deref() == Some(id),
+            None => false,
+        };
+        if !identity_matches || form.value("name")? != node.name {
             return None;
         }
         self.reveal_node(node.object_index)
@@ -695,6 +847,7 @@ impl State {
             }
             _ => scene.node(scene.root)?,
         };
+        let identity = node_identity(scene, node);
         let name = node.name.clone();
         let mut indices = Vec::new();
         while node.object_index != scene.root {
@@ -711,7 +864,13 @@ impl State {
             node = parent;
         }
         indices.reverse();
-        Some(json!({"indices":indices,"name":name}))
+        let mut locator = json!({"indices":indices,"name":name});
+        match identity {
+            Some(NodeIdentity::SerializedId(id)) => locator["_id"] = json!(id),
+            Some(NodeIdentity::PrefabFileId(id)) => locator["fileId"] = json!(id),
+            None => {}
+        }
+        Some(locator)
     }
 
     pub(super) fn link_script(&self) -> Option<&str> {

@@ -108,9 +108,9 @@ function snapshot(doc, uuid, raw, locator) {
     const name = unwrap(raw.name);
     check(typeof name === 'string' && (locator.name === undefined || locator.name === name), 'Node name changed');
     if (locator._id !== undefined) check(locator._id && locator._id === uuid, 'Serialized node ID mismatch');
+    const fileId = unwrap(unwrap(raw.__prefab__)?.fileId);
     if (locator.fileId !== undefined) {
-        const prefab = unwrap(raw.__prefab__);
-        check(locator.fileId && locator.fileId === unwrap(prefab?.fileId), 'Prefab fileId missing or changed');
+        check(locator.fileId && locator.fileId === fileId, 'Prefab fileId missing or changed');
     }
 
     const node = { uuid };
@@ -152,9 +152,10 @@ function snapshot(doc, uuid, raw, locator) {
         if (renderers.length === 1 && comp === renderers[0]) add('color', prefix + 'color', comp.value?.color, comp);
     }
     const locked = !!unwrap(raw.locked);
-    const state = [doc.uuid, doc.path, node, identities, locked, unwrap(raw.parent?.uuid)];
+    const identity = typeof fileId === 'string' && fileId ? { fileId } : {};
+    const state = [doc.uuid, doc.path, node, identities, locked, unwrap(raw.parent?.uuid), identity];
     const precondition = createHash('sha256').update(JSON.stringify(state)).digest('hex');
-    return { node, fields, locked, precondition };
+    return { node, fields, locked, precondition, identity };
 }
 
 function prepare(current, edits) {
@@ -408,11 +409,16 @@ function createDocumentController(Editor) {
     }
 
     async function read(doc, locator) {
-        await guard(doc);
+        const before = await guard(doc);
+        // A dirty native hierarchy can have reordered siblings with the same name.
+        // Only stable IDs or a live UUID can identify the target in this case.
+        const positional = locator?.indices && !locator.uuid && !locator._id && !locator.fileId;
+        check(!positional || !before.dirty, 'Save and Sync before selecting this node by position');
         const uuid = locate(await scene('query-node-tree'), doc.path, locator);
         const data = snapshot(doc, uuid, await scene('query-node', uuid), locator);
         const state = await guard(doc);
-        return { ...data, result: { ...state, node: data.node, precondition: data.precondition } };
+        check(!positional || !state.dirty, 'Save and Sync before selecting this node by position');
+        return { ...data, result: { ...state, ...data.identity, node: data.node, precondition: data.precondition } };
     }
 
     async function inspect(path, locator) {
@@ -439,8 +445,8 @@ function createDocumentController(Editor) {
         const raw = await scene('query-node', uuid);
         const state = await guard(doc);
         if (state.dirty || !raw || selectedNode() !== uuid) return state;
-        const { node, precondition } = snapshot(doc, uuid, raw, { name: unwrap(found.node.name) });
-        return { ...state, node, precondition, indices: found.indices };
+        const { node, precondition, identity } = snapshot(doc, uuid, raw, { name: unwrap(found.node.name) });
+        return { ...state, ...identity, node, precondition, indices: found.indices };
     }
 
     async function apply(path, locator, edits, precondition) {

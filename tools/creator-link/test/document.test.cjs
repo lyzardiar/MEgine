@@ -102,6 +102,20 @@ test('undo across the saved version blocks switching even if Creator reports cle
     assert.equal((await api.open(scene)).path, scene);
 });
 
+test('selection and sync carry the prefab identity and reject stale or ambiguous paths', async () => {
+    const {api, state, node} = fixture();
+    const current = await api.inspect(prefab, locator);
+    assert.equal(current.fileId, 'local-id');
+    assert.equal((await api.sync()).fileId, current.fileId);
+    state.dirty = true;
+    await assert.rejects(api.inspect(prefab, {indices:[1], name:'Title'}), /Save and Sync/);
+    assert.equal((await api.inspect(prefab, locator)).node.uuid, 'title');
+    node.__prefab__.fileId = 'sibling';
+    await assert.rejects(api.inspect(prefab, locator), /fileId/);
+    await assert.rejects(api.apply(prefab, {uuid:'title'}, {text:'must not write'}, current.precondition), /precondition/);
+    assert.equal(node.__comps__[1].value.string.value, '旧');
+});
+
 test('native prefab undo invalidates the saved node while unchanged status polls reuse the result', async () => {
     const { api, calls, node, broadcasts } = fixture();
     const before = await api.inspect(prefab, locator);
