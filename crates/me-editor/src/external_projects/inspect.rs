@@ -22,6 +22,7 @@ pub(crate) struct Options {
     pub scenes: Vec<String>,
     pub engine: Option<PathBuf>,
     pub creator_link: bool,
+    pub creator_play: bool,
     pub creator_start_scene: Option<String>,
     pub out: Option<PathBuf>,
     pub audit_prefabs: bool,
@@ -42,6 +43,12 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Options> {
     let mut opts = Options::default();
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
+        if arg == "--creator-play" {
+            if std::mem::replace(&mut opts.creator_play, true) {
+                return Err("Duplicate --creator-play".into());
+            }
+            continue;
+        }
         if arg == "--creator-link" {
             if std::mem::replace(&mut opts.creator_link, true) {
                 return Err("Duplicate --creator-link".into());
@@ -106,6 +113,9 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Options> {
     }
     if opts.creator_start_scene.is_some() != opts.creator_link {
         return Err("Use --creator-link and --creator-start-scene together.".into());
+    }
+    if opts.creator_play && !opts.creator_link {
+        return Err("--creator-play requires an explicit Creator Link session.".into());
     }
     if opts.creator_link {
         if opts.engine.is_none() || args.iter().any(|arg| arg == "--nographics" || arg == "-nographics") {
@@ -477,6 +487,15 @@ mod tests {
             "--creator-start-scene","assets/Start.scene"].iter().map(OsString::from).collect();
         let opts = super::parse(&args).unwrap();
         assert!(opts.creator_link);
+        assert!(!opts.creator_play);
+        args.push("--creator-play".into());
+        assert!(super::parse(&args).unwrap().creator_play);
+        assert!(super::parse(&args[2..]).is_err());
+        args.push("--creator-play".into());
+        assert!(super::parse(&args).is_err());
+        args.pop();
+        args.pop();
+        assert!(super::parse(&["--external-project".into(), "project".into(), "--creator-play".into()]).is_err());
         assert_eq!(opts.scenes, ["assets/Start.scene"]);
         assert!(super::parse(&args[1..]).is_err());
         assert!(super::parse(&args[..5]).is_err());

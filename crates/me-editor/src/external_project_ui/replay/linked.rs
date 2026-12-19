@@ -16,7 +16,7 @@ fn creator_link_inspects_edits_a_draft_and_syncs_the_native_selection() {
     open_cli(&mut state, &root, Some(&document), Some(&engine)).unwrap();
     state
         .external_projects
-        .enable_creator_link(root, engine, entry)
+        .enable_creator_link(root, engine, entry, false)
         .unwrap();
     let mut replay = Replay {
         app: crate::build_editor_app(true),

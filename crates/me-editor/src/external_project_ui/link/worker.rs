@@ -41,7 +41,7 @@ impl Action {
             Self::History { method: "undo", .. } => "Undoing in Creator…",
             Self::History { .. } => "Redoing in Creator…",
             Self::Sync => "Reading Creator document…",
-            Self::Play { .. } => "Preparing game…",
+            Self::Play { .. } => "Checking scripts and starting game…",
             Self::Script => "Opening script…",
         }
     }
@@ -59,7 +59,10 @@ pub(super) enum Reply {
         applied: Option<Value>,
     },
     Sync(Value),
-    Player,
+    Player {
+        refreshed: u64,
+        reconciled: bool,
+    },
     Script,
 }
 
@@ -273,7 +276,10 @@ fn execute(
             }
             let url = game["url"].as_str().ok_or("Missing Creator game URL.")?;
             launch::open_local_game(url, root, size)?;
-            Ok(Reply::Player)
+            Ok(Reply::Player {
+                refreshed: game["scripts"]["refreshed"].as_u64().unwrap_or(0),
+                reconciled: game["scripts"]["reconciled"] == true,
+            })
         }
         Action::Script => {
             command("editScript")?;

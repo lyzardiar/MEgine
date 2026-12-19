@@ -33,6 +33,7 @@ pub(super) struct Link {
     job: Option<Job>,
     pub(super) window: std::sync::Weak<winit::window::Window>,
     start: bool,
+    play_after_open: Option<String>,
     open_path: Option<String>,
     modified: Option<Stamp>,
     reload: Option<String>,
@@ -68,6 +69,43 @@ fn game_window_respects_portrait_landscape_and_short_monitors() {
     );
 }
 
+// Consume the explicit CLI request once, even on failure. A reconnect or
+// switching to another document later must never start an old game request.
+fn take_startup_play(
+    pending: &mut Option<String>,
+    selected: Option<&str>,
+    opened: Option<&str>,
+    dirty: bool,
+) -> Result<bool, &'static str> {
+    let Some(expected) = pending.take() else {
+        return Ok(false);
+    };
+    if dirty {
+        return Err("Save changes before running the game.");
+    }
+    if selected != Some(expected.as_str()) || selected != opened {
+        return Err("Startup document changed. Press Play when ready.");
+    }
+    Ok(true)
+}
+
+#[test]
+fn startup_play_is_explicit_and_never_retries_a_skipped_launch() {
+    let doc = Some("assets/Test.prefab");
+    for (selected, opened, dirty, valid) in [
+        (doc, doc, false, true),
+        (doc, doc, true, false),
+        (doc, Some("assets/Other.scene"), false, false),
+        (None, doc, false, false),
+        (None, None, false, false),
+    ] {
+        let mut pending = doc.map(str::to_owned);
+        let decision = take_startup_play(&mut pending, selected, opened, dirty);
+        assert_eq!(decision == Ok(true), valid);
+        assert_eq!(take_startup_play(&mut pending, doc, doc, false), Ok(false));
+    }
+}
+
 fn node_indices(value: &Value) -> Option<Vec<usize>> {
     let parts = value.as_array().filter(|v| v.len() <= 512)?;
     parts
@@ -99,6 +137,9 @@ impl Link {
         self.form.as_ref().is_some_and(Form::dirty)
     }
     fn message(&mut self, error: bool, s: impl Into<String>) {
+        if error {
+            self.play_after_open = None;
+        }
         self.status = s.into();
         self.error = error;
     }
@@ -173,7 +214,21 @@ impl Link {
                 self.message(false, "Syncing from Creator…");
                 return Ok(Some(path));
             }
-            Reply::Player => self.message(false, "Game opened in Edge · close its window to stop"),
+            Reply::Player {
+                refreshed,
+                reconciled,
+            } => {
+                if reconciled {
+                    self.message(false, "Assets refreshed · game opened in Edge");
+                } else if refreshed > 0 {
+                    self.message(
+                        false,
+                        format!("Updated scripts · {refreshed} · game opened in Edge"),
+                    );
+                } else {
+                    self.message(false, "Game opened in Edge · close its window to stop");
+                }
+            }
             Reply::Script => self.message(false, "Script opened via Creator"),
         }
         Ok(None)
@@ -186,6 +241,7 @@ impl State {
         root: PathBuf,
         engine: PathBuf,
         entry: String,
+        play: bool,
     ) -> Result<(), String> {
         let root = root.canonicalize().map_err(|e| e.to_string())?;
         let engine = engine.canonicalize().map_err(|e| e.to_string())?;
@@ -203,6 +259,11 @@ impl State {
         }
         self.right_width = self.right_width.max(368.);
         self.link = Some(Link {
+            play_after_open: play.then(|| {
+                self.startup_scene_path
+                    .clone()
+                    .unwrap_or_else(|| entry.clone())
+            }),
             root,
             engine,
             entry,
@@ -421,6 +482,32 @@ impl State {
         }
         self.link_command("LinkSync");
     }
+    fn play_when_ready(&mut self) {
+        let Some(link) = &self.link else { return };
+        if link.play_after_open.is_none()
+            || !link.connected
+            || link.job.is_some()
+            || !self.active()
+            || self.registry.busy()
+            || self.dialog.is_some()
+        {
+            return;
+        }
+        let path = self.scene().map(|s| s.path.clone());
+        let link = self.link.as_mut().unwrap();
+        let dirty = link.remote_dirty || link.dirty();
+        match take_startup_play(
+            &mut link.play_after_open,
+            path.as_deref(),
+            link.open_path.as_deref(),
+            dirty,
+        ) {
+            Ok(true) => self.link_command("LinkPlay"),
+            Ok(false) => {}
+            Err(error) => link.message(true, error),
+        }
+    }
+
     pub(super) fn poll_link(&mut self) {
         let Some(link) = &self.link else { return };
         // A trusted CLI link can start Creator while the read-only index is
@@ -452,7 +539,10 @@ impl State {
             self.link_command("LinkConnect");
             return;
         }
-        let Some(job) = link.job.as_ref() else { return };
+        let Some(job) = link.job.as_ref() else {
+            self.play_when_ready();
+            return;
+        };
         let result = match job.receiver.try_recv() {
             Err(TryRecvError::Empty) => return,
             Err(TryRecvError::Disconnected) => Err("Creator Link worker stopped.".into()),
@@ -462,7 +552,7 @@ impl State {
         link.job = None;
         match result.and_then(|reply| link.accept(reply)) {
             Ok(Some(path)) => self.reload_linked_document(path),
-            Ok(None) => {}
+            Ok(None) => self.play_when_ready(),
             Err(message) => {
                 if message.contains("offline") || message.contains("expired") {
                     link.connected = false;
@@ -548,6 +638,7 @@ impl State {
                 && link.job.as_ref().is_some_and(|job| !job.changes_document)
             {
                 link.job = None;
+                link.play_after_open = None;
                 link.message(false, "Stopped waiting. Creator remains open.");
             }
             return;
@@ -615,6 +706,7 @@ impl State {
                 }
             }
             "LinkPlay" | "LinkPlayCurrent" => {
+                link.play_after_open = None;
                 if name == "LinkPlay" {
                     path.clone_from(&link.entry);
                 } else if !path.ends_with(".scene") {

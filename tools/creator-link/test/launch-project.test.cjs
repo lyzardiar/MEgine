@@ -59,6 +59,17 @@ test('check is read-only, validates the native inputs and builds individual edit
     assert.throws(() => f.plan(), /cocos-creator 3.8.5/);
 });
 
+test('play is explicit, preserves the inspected prefab and cannot run in check or install mode', t => {
+    const f = fixture(t);
+    const plan = f.plan(prefab, '--play');
+    assert.equal(plan.mode, 'launch');
+    assert.deepEqual(plan.argsForEditor, ['--creator-play', ...f.plan(prefab).argsForEditor]);
+    assert.equal(plan.argsForEditor.at(-1), prefab);
+    assert.throws(() => f.plan('--play','--play'));
+    assert.throws(() => f.plan('--play','--check'));
+    assert.throws(() => f.plan('--install-only','--play'));
+});
+
 test('installs only the expected extension files and accepts an identical manual deployment', t => {
     const f = fixture(t);
     fs.unlinkSync(path.join(f.repo, 'target/debug/me-editor.exe'));

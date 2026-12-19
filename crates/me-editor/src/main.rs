@@ -805,7 +805,7 @@ fn main() {
 }
 
 fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
-    let external = if args.iter().any(|arg| arg == "--external-project" || arg == "--creator-link" || arg == "--creator-start-scene") {
+    let external = if args.iter().any(|arg| arg == "--external-project" || arg == "--creator-link" || arg == "--creator-start-scene" || arg == "--creator-play") {
         let invalid = |message: String| me_project::ProjectError::new("InvalidArgument", message);
         let options = external_projects::inspect::parse(args).map_err(invalid)?;
         if args.iter().any(|arg| matches!(arg.to_str(), Some("--project" | "--scene" | "--mscene" | "--hub-result"))) {
@@ -827,7 +827,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         external_project_ui::open_cli(&mut state, &options.root, options.scenes.first().map(String::as_str), options.engine.as_deref())
             .map_err(|message| me_project::ProjectError::new("ExternalProjectFailed", message))?;
         if let (Some(entry), Some(engine)) = (options.creator_start_scene, options.engine) {
-            state.external_projects.enable_creator_link(options.root, engine, entry)
+            state.external_projects.enable_creator_link(options.root, engine, entry, options.creator_play)
                 .map_err(|message| me_project::ProjectError::new("CreatorLinkFailed", message))?;
         }
     }
