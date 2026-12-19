@@ -1,8 +1,8 @@
 //! Map authored values to components shared by the editor, scene serializer and Player.
 use super::super::{Node, Scene};
 use me_scene::{
-    EntityRecord, RectMask2D, RectTransform, UiButton, UiMask, UiOutline, UiShadow, UiText,
-    UiTextAlignH, UiTextAlignV, UiTextAutoSize, UiTextOverflow,
+    ContentFitMode, ContentSizeFitter, EntityRecord, RectMask2D, RectTransform, UiButton, UiMask,
+    UiOutline, UiShadow, UiText, UiTextAlignH, UiTextAlignV, UiTextAutoSize, UiTextOverflow,
 };
 use serde_json::Value;
 
@@ -74,6 +74,20 @@ pub(super) fn label(record: &mut EntityRecord, raw: &Value, rich: bool) {
         },
         ..Default::default()
     });
+    // NONE and RESIZE_HEIGHT store the size computed for the last string.
+    // Keep sizing live after a text edit or a script update. The RectTransform
+    // pivot anchors the new box even for a left-aligned label with a centred pivot.
+    if !rich && matches!(raw["_overflow"].as_u64(), Some(0 | 3)) {
+        record.content_size_fitter = Some(ContentSizeFitter {
+            horizontal_fit: if overflow == 0 {
+                ContentFitMode::PreferredSize
+            } else {
+                ContentFitMode::Unconstrained
+            },
+            vertical_fit: ContentFitMode::PreferredSize,
+            ..Default::default()
+        });
+    }
     if overflow == 1 {
         record.ui_text_overflow = Some(UiTextOverflow::Clip);
     }
@@ -94,6 +108,34 @@ pub(super) fn label(record: &mut EntityRecord, raw: &Value, rich: bool) {
         if shadow.is_valid() {
             record.ui_shadow = Some(shadow);
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn native_label_live_size_respects_wrap_mode_and_preserves_alignment() {
+    use ContentFitMode::{PreferredSize as Fit, Unconstrained as Free};
+    for (mode, rich, expected) in [
+        (0, false, Some([Fit, Fit])),
+        (3, false, Some([Free, Fit])),
+        (0, true, None),
+        (1, false, None),
+        (2, false, None),
+    ] {
+        let mut record = super::convert::blank_record();
+        record.rect_transform = Some(RectTransform::default());
+        label(
+            &mut record,
+            &serde_json::json!({"_overflow":mode,"_string":"队长","_horizontalAlign":0}),
+            rich,
+        );
+        assert_eq!(
+            record.content_size_fitter.map(ContentSizeFitter::modes),
+            expected
+        );
+        let text = record.ui_text.unwrap();
+        assert_eq!(text.h_align, UiTextAlignH::Left);
+        assert_eq!(text.wrap, rich || mode != 0);
     }
 }
 

@@ -286,6 +286,7 @@ impl Converter<'_> {
                     let rich=component.raw_type=="cc.RichText";
                     label(record,raw,rich);
                     report.count("UiText");
+                    if record.content_size_fitter.is_some() { report.count("ContentSizeFitter"); }
                     if rich || !raw["_font"].is_null() || raw["_isBold"]==true || raw["_isItalic"]==true {
                         report.note(node,i,"Native text metrics, markup and font substitution may differ");
                     }
