@@ -17,8 +17,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
     collections::HashMap,
-    fs,
-    io::{Cursor, Write},
+    io::Cursor,
     path::{Path, PathBuf},
 };
 
