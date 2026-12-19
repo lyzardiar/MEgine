@@ -152,7 +152,7 @@ fn external_cocos_nested_instance_overrides_and_aliases_use_declaring_scope() {
         preview
             .issues
             .iter()
-            .filter(|i| i.code == "PREFAB_TARGET_OVERRIDE_UNRESOLVED")
+            .filter(|i| i.code == "PREFAB_TARGET_OVERRIDE_SKIPPED")
             .count(),
         1
     );
@@ -194,4 +194,56 @@ fn external_cocos_nested_instance_object_budget_includes_every_copy() {
         Some("prefabExpandedObjects")
     );
     assert_eq!(raw.nodes.len(), 3);
+}
+
+#[test]
+fn external_cocos_nested_instance_cross_overrides_follow_creator_document_root() {
+    let (_project, source, assets, mut raw, _) = fixture(LEAF);
+    // 16: non-instance source with sourceInfo keeps its direct object.
+    // 17: child PrefabInfo has no load hook. All endpoints WOULD resolve.
+    // 18: ordinary target with targetInfo cannot resolve; its node is not an instance.
+    // 19: missing localID in a genuine expanded source instance.
+    raw.objects.extend([
+        json!({"__type__":"cc.TargetOverrideInfo","source":r(12),"sourceInfo":r(14),
+            "target":r(2),"targetInfo":r(14),"propertyPath":["directFallback"]}),
+        json!({"__type__":"cc.TargetOverrideInfo","source":r(12),
+            "target":r(2),"targetInfo":r(14),"propertyPath":["inactiveBinding"]}),
+        json!({"__type__":"cc.TargetOverrideInfo","source":r(12),"sourceInfo":r(14),
+            "target":r(1),"targetInfo":r(14),"propertyPath":["ordinaryTarget"]}),
+        json!({"__type__":"cc.TargetOverrideInfo","source":r(2),"sourceInfo":r(20),
+            "target":r(2),"targetInfo":r(14),"propertyPath":["staleId"]}),
+        target(&["missing"]),
+    ]);
+    raw.objects[11]["targetOverrides"] = json!([r(16), r(18), r(19)]);
+    raw.objects[3]["targetOverrides"] = json!([r(17)]);
+    let preview = expand(&raw, &source, &assets).unwrap().unwrap();
+    let first = preview.node(2).unwrap().children[0];
+    assert_eq!(preview.objects[12]["directFallback"], r(first));
+    assert!(preview.objects[12].get("inactiveBinding").is_none());
+    assert!(preview.objects[12].get("ordinaryTarget").is_none());
+    let cause = |row: usize| {
+        preview
+            .issues
+            .iter()
+            .find(|i| {
+                i.raw_token
+                    .as_ref()
+                    .is_some_and(|t| t["previewObjectIndex"].as_u64() == Some(row as u64))
+            })
+            .unwrap()
+    };
+    assert_eq!(cause(17).code, "PREFAB_TARGET_OVERRIDE_SKIPPED");
+    assert!(cause(17).message.as_deref().unwrap().contains("non-root"));
+    assert!(
+        cause(18)
+            .message
+            .as_deref()
+            .unwrap()
+            .contains("not a prefab instance")
+    );
+    assert_eq!(cause(19).code, "PREFAB_TARGET_OVERRIDE_UNRESOLVED");
+    assert_eq!(
+        cause(19).raw_token.as_ref().unwrap()["sourceInfo"],
+        json!(["missing"])
+    );
 }

@@ -54,7 +54,11 @@ impl Builder<'_> {
         }
     }
 
-    fn apply_instance(&mut self, scope: usize, instance: usize) -> Result<(), super::Issue> {
+    pub(super) fn apply_instance(
+        &mut self,
+        scope: usize,
+        instance: usize,
+    ) -> Result<(), super::Issue> {
         for field in [
             "mountedChildren",
             "removedComponents",
@@ -165,31 +169,105 @@ impl Builder<'_> {
         Ok(self.set_property(target, &path, value))
     }
 
-    fn cross_override(&mut self, row: usize) {
-        let record = &self.objects[row];
-        let endpoints = (|| {
-            if record["__type__"] != "cc.TargetOverrideInfo" {
-                return None;
+    pub(super) fn inactive_cross(&mut self, row: usize) {
+        self.cross_diagnostic(row, CrossFailure::Skipped("The override belongs to a non-root PrefabInfo. Creator applies this list only on the declaring scene or prefab root."));
+    }
+
+    pub(super) fn cross_override(&mut self, row: usize) {
+        match self.cross_endpoints(row) {
+            Ok((source, target, path)) => {
+                if !self.set_property(source, &path, json!({"__id__":target})) {
+                    self.cross_diagnostic(
+                        row,
+                        CrossFailure::Unresolved(
+                            "The property owner or array element could not be resolved.",
+                        ),
+                    );
+                }
             }
-            let source = self.ref_index(&record["source"])?;
-            let source = if record["sourceInfo"].is_null() {
-                source
-            } else {
-                self.resolve_target(source, &record["sourceInfo"])?
-            };
-            let scope = self.ref_index(&record["target"])?;
-            Some((
-                source,
-                self.resolve_target(scope, &record["targetInfo"])?,
-                property_path(record)?,
-            ))
-        })();
-        if let Some((source, target, path)) = endpoints {
-            if self.set_property(source, &path, json!({"__id__":target})) {
-                return;
+            Err(reason) => self.cross_diagnostic(row, reason),
+        }
+    }
+
+    fn cross_endpoints(&self, row: usize) -> Result<(usize, usize, Vec<String>), CrossFailure> {
+        use CrossFailure::{Skipped, Unresolved};
+        let record = &self.objects[row];
+        if record["__type__"] != "cc.TargetOverrideInfo" {
+            return Err(Unresolved("The list entry is not a TargetOverrideInfo."));
+        }
+        if record["source"].is_null() {
+            return Err(Skipped("The serialized source is null."));
+        }
+        let mut source = self
+            .ref_index(&record["source"])
+            .ok_or(Unresolved("The source object index is invalid."))?;
+        if !record["sourceInfo"].is_null() && self.maps.contains_key(&source) {
+            source = self
+                .resolve_target(source, &record["sourceInfo"])
+                .ok_or(Unresolved(
+                    "The source localID has no unique object in the source instance target map.",
+                ))?;
+        } else if !record["sourceInfo"].is_null()
+            && super::prefab_instance_root(&self.objects, source).is_some()
+        {
+            return Err(Unresolved("The source prefab instance was not expanded."));
+        }
+        // Creator retains the directly serialized source when it is an ordinary
+        // node or component, even when the record also supplies sourceInfo.
+        if record["targetInfo"].is_null() {
+            return Err(Skipped("The serialized targetInfo is null."));
+        }
+        let scope = self
+            .ref_index(&record["target"])
+            .ok_or(Unresolved("The target object index is invalid."))?;
+        if !self.maps.contains_key(&scope) {
+            if super::prefab_instance_root(&self.objects, scope).is_some() {
+                return Err(Unresolved("The target prefab instance was not expanded."));
+            }
+            return Err(Skipped(
+                "The target is not a prefab instance and has no instance target map.",
+            ));
+        }
+        let target = self
+            .resolve_target(scope, &record["targetInfo"])
+            .ok_or(Unresolved(
+                "The target localID has no unique object in the target instance map.",
+            ))?;
+        let path = property_path(record).ok_or(Unresolved(
+            "The property path is empty, malformed or unsupported.",
+        ))?;
+        Ok((source, target, path))
+    }
+
+    fn cross_diagnostic(&mut self, row: usize, reason: CrossFailure) {
+        let (code, severity, message) = match reason {
+            CrossFailure::Skipped(message) => ("PREFAB_TARGET_OVERRIDE_SKIPPED", "info", message),
+            CrossFailure::Unresolved(message) => {
+                ("PREFAB_TARGET_OVERRIDE_UNRESOLVED", "warning", message)
+            }
+        };
+        let mut issue = self.row_issue(code, row, "targetOverrides");
+        issue.severity = severity;
+        issue.message = Some(message.into());
+        if let Some(details) = issue.raw_token.as_mut() {
+            for side in ["source", "target"] {
+                if let Some(index) = self.ref_index(&self.objects[row][side]) {
+                    details[side] = json!(index);
+                }
+            }
+            for info in ["sourceInfo", "targetInfo"] {
+                if let Some(index) = self.ref_index(&self.objects[row][info]) {
+                    let keys = &self.objects[index]["localID"];
+                    if keys.as_array().is_some_and(|a| {
+                        a.len() <= 16
+                            && a.iter().all(|v| v.as_str().is_some_and(|k| k.len() <= 128))
+                    }) {
+                        details[info] = keys.clone();
+                    }
+                }
             }
         }
-        self.warn("PREFAB_TARGET_OVERRIDE_UNRESOLVED", row, "targetOverrides");
+        self.issues.push(issue);
     }
 
     fn set_property(&mut self, mut root: usize, path: &[String], value: Value) -> bool {
@@ -252,6 +330,11 @@ impl Builder<'_> {
             _ => false,
         }
     }
+}
+
+enum CrossFailure {
+    Skipped(&'static str),
+    Unresolved(&'static str),
 }
 
 fn child<'a>(value: &'a Value, key: &str) -> Option<&'a Value> {

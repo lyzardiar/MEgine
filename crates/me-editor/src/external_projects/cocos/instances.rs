@@ -176,6 +176,11 @@ impl Builder<'_> {
     }
 
     fn warn(&mut self, code: &'static str, index: usize, field: &str) {
+        let issue = self.row_issue(code, index, field);
+        self.issues.push(issue);
+    }
+
+    fn row_issue(&self, code: &'static str, index: usize, field: &str) -> Issue {
         let mut issue = Issue::new("warning", code, self.path());
         issue.property_path = Some(field.into());
         let mut details = json!({"previewObjectIndex":index});
@@ -194,7 +199,7 @@ impl Builder<'_> {
             }
         }
         issue.raw_token = Some(details);
-        self.issues.push(issue);
+        issue
     }
 
     fn ref_index(&self, value: &Value) -> Option<usize> {
@@ -241,7 +246,17 @@ impl Builder<'_> {
                 continue;
             }
             if let Some(info_index) = self.ref_index(&node["_prefab"]) {
-                cross.extend(self.edges(info_index, "targetOverrides")?);
+                let rows = self.edges(info_index, "targetOverrides")?;
+                if index == root {
+                    cross.extend(rows);
+                } else {
+                    // Prefab.onLoaded and Scene._load invoke applyTargetOverrides
+                    // only on the declaring document root. A nested asset's OWN
+                    // root is handled separately when that asset is expanded.
+                    for row in rows {
+                        self.inactive_cross(row);
+                    }
+                }
                 if let Some((info, instance)) = prefab_instance_root(&self.objects, index) {
                     let asset = &info["asset"];
                     let uuid = asset["__uuid__"]
