@@ -796,8 +796,8 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         if args.iter().any(|arg| matches!(arg.to_str(), Some("--project" | "--scene" | "--mscene" | "--hub-result"))) {
             return Err(invalid("Open a native project or an external project in separate sessions.".into()));
         }
-        if options.out.is_some() || options.scenes.len() > 1 {
-            return Err(invalid("Use --nographics for --external-out or multiple --external-scene arguments.".into()));
+        if options.out.is_some() || options.audit_prefabs || options.scenes.len() > 1 {
+            return Err(invalid("Use --nographics for --external-audit-prefabs, --external-out or multiple --external-scene arguments.".into()));
         }
         let cwd = std::env::current_dir().and_then(std::fs::canonicalize).map_err(|error| invalid(error.to_string()))?;
         for path in std::iter::once(&options.root).chain(options.engine.iter()) {

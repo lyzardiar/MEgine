@@ -1,3 +1,5 @@
+mod prefab_audit;
+
 use super::{JobResult, Registry, Scene, source};
 use serde::Serialize;
 use serde_json::{Value, json};
@@ -20,6 +22,7 @@ pub(crate) struct Options {
     pub scenes: Vec<String>,
     pub engine: Option<PathBuf>,
     pub out: Option<PathBuf>,
+    pub audit_prefabs: bool,
 }
 
 fn options(args: &[OsString]) -> Result<Option<Options>> {
@@ -37,6 +40,12 @@ pub(crate) fn parse(args: &[OsString]) -> Result<Options> {
     let mut opts = Options::default();
     let mut iter = args.iter();
     while let Some(arg) = iter.next() {
+        if arg == "--external-audit-prefabs" {
+            if std::mem::replace(&mut opts.audit_prefabs, true) {
+                return Err("Duplicate --external-audit-prefabs".into());
+            }
+            continue;
+        }
         let Some(
             flag @ ("--external-project" | "--external-out" | "--external-scene"
             | "--creator-engine"),
@@ -236,11 +245,19 @@ fn inspect(opts: Options) -> Result<Value> {
             json!(session.probe().source_reads.saturating_sub(before_reads));
         documents.push(doc);
     }
-    let partial =
-        report.status == "Partial" || documents.iter().any(|doc| doc["status"] == "Partial");
-    let summary = json!({"schemaVersion":1,"status":if partial { "Partial" } else { report.status },"adapter":ADAPTER,"openMs":open_ms,"version":report.version,
+    let audit = opts
+        .audit_prefabs
+        .then(|| prefab_audit::run(registry.session().ok_or("Missing external session")?, dir))
+        .transpose()?;
+    let partial = audit.as_ref().is_some_and(|a| a["status"] == "Partial")
+        || report.status == "Partial"
+        || documents.iter().any(|doc| doc["status"] == "Partial");
+    let mut summary = json!({"schemaVersion":1,"status":if partial { "Partial" } else { report.status },"adapter":ADAPTER,"openMs":open_ms,"version":report.version,
         "openStatus":report.status,"sourceReads":report.source_reads,"assets":asset_count,"indexedScenes":scene_count,
         "diagnostics":report.counts,"diagnosticCodes":counts(report.issues.iter().map(|i| i.code)), "documents":documents});
+    if let Some(audit) = audit {
+        summary["prefabAudit"] = audit;
+    }
     if let (Some(stage), Some(target)) = (stage, target) {
         write_json(&stage.path().join("summary.json"), &summary)?;
         stage.publish(&target).map_err(err)?;
@@ -401,10 +418,22 @@ mod tests {
             "assets/a.scene",
             "--external-scene",
             "assets/b.prefab",
+            "--external-audit-prefabs",
         ])
         .unwrap()
         .unwrap();
         assert_eq!(opts.scenes.len(), 2);
+        assert!(opts.audit_prefabs);
+        assert!(
+            parse(&[
+                "--nographics",
+                "--external-project",
+                "p",
+                "--external-audit-prefabs",
+                "--external-audit-prefabs"
+            ])
+            .is_err()
+        );
         let opts = parse(&[
             "-nographics",
             "--external-project",

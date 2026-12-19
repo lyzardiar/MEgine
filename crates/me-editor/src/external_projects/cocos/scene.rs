@@ -93,7 +93,7 @@ impl Scene {
         Some(names.join("/"))
     }
 
-    pub(super) fn read(source: &Source, assets: &AssetIndex, asset: &Asset, design_resolution: Option<[f32; 2]>) -> Result<Self, Issue> {
+    pub(in crate::external_projects) fn read(source: &Source, assets: &AssetIndex, asset: &Asset, design_resolution: Option<[f32; 2]>) -> Result<Self, Issue> {
         let bytes = source.file(&asset.path).map_err(|error| error.issue(&asset.path))?.ok_or_else(|| Issue::new("warning", "SCENE_MISSING", &asset.path))?;
         let objects = read_objects(&bytes, &asset.path)?;
         Self::from_objects(source, asset, assets, objects, design_resolution)
