@@ -41,6 +41,7 @@ impl SceneRenderer {
             .map_or_else(|| SpriteAssets::open(project), Ok);
         let mut assets = Some(sources.map(|mut assets| {
             if let Some(current) = current_assets.filter(|current| current.project == project) { assets.seed_resident(current); }
+            assets.resident.staged_stamps = Some(Default::default());
             assets
         }));
         let gpu = self.gpu.clone();
@@ -48,6 +49,7 @@ impl SceneRenderer {
         let internal = gpu.device.push_error_scope(wgpu::ErrorFilter::Internal);
         let validation = gpu.device.push_error_scope(wgpu::ErrorFilter::Validation);
         let result = prepare(self, &mut assets);
+        if let Some(Ok(assets)) = &mut assets { assets.resident.staged_stamps = None; }
         let mut frame = std::mem::replace(&mut self.frame_2d, active);
         let warmup = frame.scene_sprite_warmup.take().expect("staged sprite resources");
         let submitted = frame.sprite_binding_generation != self.frame_2d.sprite_binding_generation;

@@ -20,6 +20,29 @@ impl Drop for Project {
     fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
 }
 
+#[test]
+fn staging_observes_each_texture_once_then_resumes_live_checks() {
+    let project = Project::new();
+    let base = project.0.join("assets");
+    let a = base.join("a.png");
+    let b = base.join("b.png");
+    let meta = me_asset::AssetMeta::sidecar_path(&a);
+    fs::write(&a, b"a").unwrap();
+    fs::write(&b, b"bb").unwrap();
+    let mut resident = ResidentTextures { staged_stamps: Some(HashMap::new()), ..Default::default() };
+    let first = resident.texture_stamp(&a);
+    assert!(first.0.is_some() && first.1.is_none());
+    fs::write(&a, b"longer").unwrap();
+    fs::write(&meta, b"edited").unwrap();
+    assert_ne!(resident.texture_stamp(&b).0, first.0);
+    assert_eq!(resident.dimension_stamp(&a), first.0);
+    assert_eq!(resident.texture_stamp(&a), first);
+    assert_eq!(resident.staged_stamps.as_ref().unwrap().len(), 2);
+    resident.staged_stamps = None;
+    assert_ne!(resident.dimension_stamp(&a), first.0);
+    assert!(resident.texture_stamp(&a).1.is_some());
+}
+
 fn slice_alpha(loaded: &LoadedSpriteAlpha) -> Vec<u8> {
     let texture = loaded.sprite.texture;
     let [x, y, w, h] = texture.rect_px.map(|v| v as usize);

@@ -104,8 +104,11 @@ pub struct SpriteAtlasBinding {
 
 pub mod scene_warmup;
 
+type TextureStamp = (Option<FileStamp>, Option<FileStamp>);
+
 #[derive(Clone, Default)]
 struct ResidentTextures {
+    staged_stamps: Option<HashMap<PathBuf, TextureStamp>>,
     source_slots: HashMap<AssetGuid, u16>,
     page_slots: HashMap<(AssetGuid, u32), u16>,
     source_sizes: HashMap<AssetGuid, (Option<FileStamp>, [u32; 2])>,
@@ -300,7 +303,7 @@ impl SpriteAssets {
             self.watched_sources.entry(source.path.clone()).or_insert_with_key(|path| sprite_source_stamp(path));
         }
         let key = SpriteKey { guid: source.meta.guid, slice_id: reference.slice_id };
-        let stamp = file_stamp(&source.path);
+        let stamp = self.resident.dimension_stamp(&source.path);
         let size = if let Some(&(_, size)) = self.resident.source_sizes.get(&key.guid).filter(|&&(cached, _)| cached == stamp) { size } else {
             let size = source.dimensions().map_err(|err| SpriteSourceAlphaError::UnreadableAlpha(format!("Sprite {}: {err}", source.relative)))?;
             self.resident.source_sizes.insert(key.guid, (stamp, size));
@@ -482,9 +485,23 @@ fn refresh_mask_binding(renderer: &mut SceneRenderer, reference: &SpriteReferenc
 }
 
 impl ResidentTextures {
+    // Validation/upload can resolve thousands of slices on a few textures.
+    // Use one source/sidecar observation per path only while staging a scene.
+    fn texture_stamp(&mut self, path: &Path) -> TextureStamp {
+        let Some(stamps) = self.staged_stamps.as_mut() else { return sprite_source_stamp(path); };
+        if let Some(stamp) = stamps.get(path) { return *stamp; }
+        let stamp = sprite_source_stamp(path);
+        stamps.insert(path.to_owned(), stamp);
+        stamp
+    }
+
+    fn dimension_stamp(&mut self, path: &Path) -> Option<FileStamp> {
+        if self.staged_stamps.is_some() { self.texture_stamp(path).0 } else { file_stamp(path) }
+    }
+
     fn load_source(&mut self, project: &Path, cache: &mut Option<CookCache>, source: &SpriteAssetSource, renderer: &mut SceneRenderer, linear_size: Option<[u32; 2]>) -> Result<AtlasPageTexture, String> {
         let guid = source.meta.guid;
-        let stamp = sprite_source_stamp(&source.path);
+        let stamp = self.texture_stamp(&source.path);
         let srgb = source.meta.sprite.srgb;
         if let Some(resident) = self.sources.get(&guid)
             && resident.path == source.path && resident.stamp == stamp && resident.srgb == srgb
@@ -516,7 +533,7 @@ impl ResidentTextures {
     }
 }
 
-fn sprite_source_stamp(path: &Path) -> (Option<FileStamp>, Option<FileStamp>) {
+fn sprite_source_stamp(path: &Path) -> TextureStamp {
     (file_stamp(path), file_stamp(&me_asset::AssetMeta::sidecar_path(path)))
 }
 
