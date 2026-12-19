@@ -87,6 +87,11 @@ impl tracing::Subscriber for MaskWarnings {
 #[test]
 fn native_game_reference_mask_warnings_confirm_once_after_publication() {
     let (project, mut app, mut state, mut compositor) = setup();
+    // Keep separate live dispatchers for both hosts. With just one, a
+    // concurrent test can register the shared callsite against its own
+    // thread's empty default and cache "never" for the capturing thread.
+    let immediate_warnings = MaskWarnings::default();
+    let immediate_trace = tracing::dispatcher::Dispatch::new(immediate_warnings.clone());
     let warnings = MaskWarnings::default();
     let _trace = tracing::subscriber::set_default(warnings.clone());
     app.world.remove_resource::<me_ui_bridge::CanvasMaskAssets>();
@@ -128,15 +133,19 @@ fn native_game_reference_mask_warnings_confirm_once_after_publication() {
 
     // A separate Runtime keeps default immediate WARN semantics even in this World.
     let mut immediate = CanvasRuntime::default();
-    immediate.layout_frame(&mut app.world, CanvasView::new(2, CanvasViewport::from_target(SIZE[0], SIZE[1], 1.0), None));
-    assert_eq!(read_warnings(), [expected, expected, expected]);
+    tracing::dispatcher::with_default(&immediate_trace, || {
+        immediate.layout_frame(&mut app.world, CanvasView::new(2, CanvasViewport::from_target(SIZE[0], SIZE[1], 1.0), None));
+    });
+    assert_eq!(*immediate_warnings.0.lock().unwrap(), [expected]);
+    assert_eq!(read_warnings(), [expected, expected]);
 
     state.open_scene_document(&project.0.join(PACK).join("scenes/Main.mscene.ron"), &mut app).unwrap();
     app.world.remove_resource::<me_ui_bridge::CanvasMaskAssets>();
     state.refresh_canvas_reference(&mut app);
-    assert_eq!(read_warnings().len(), 3, "replaced runtime emitted provisional warnings");
+    assert_eq!(read_warnings(), [expected, expected], "replaced runtime emitted provisional warnings");
     compositor.canvas.sync_mask_assets(&mut app, &mut state, &mut compositor.scene_renderer);
-    assert_eq!(read_warnings().len(), 4, "replaced runtime lost confirmed warning");
+    assert_eq!(read_warnings().len(), 3, "replaced runtime lost confirmed warning");
+    assert_eq!(*immediate_warnings.0.lock().unwrap(), [expected]);
 }
 
 #[cfg_attr(test, test)]
