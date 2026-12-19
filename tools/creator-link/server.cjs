@@ -137,15 +137,43 @@ function commands(Editor, documents, play, scripts) {
     };
 }
 
-async function start(Editor, home) {
+// Losing an IPC response must not lock out every later session request.
+// A timed out query cannot change the document. A write has an unknown
+// outcome, so keep its exclusive slot until Creator actually answers.
+function boundedQueries(Editor, timeoutMs) {
+    const messages = Editor.Message;
+    const request = async (channel, method, ...args) => {
+        const result = messages.request(channel, method, ...args);
+        if (!method.startsWith('query-') && method !== 'is-busy') return result;
+        let timer;
+        try {
+            const expiry = new Promise((_, reject) => {
+                timer = setTimeout(() => reject(new Error(
+                    'Creator query timed out: ' + channel + '/' + method + '. Wait for Creator and retry.'
+                )), timeoutMs);
+            });
+            return await Promise.race([result, expiry]);
+        } finally {
+            clearTimeout(timer);
+        }
+    };
+    return Object.create(Editor, {Message:{value:{
+        request,
+        addBroadcastListener: (...args) => messages.addBroadcastListener(...args),
+        removeBroadcastListener: (...args) => messages.removeBroadcastListener(...args),
+    }}});
+}
+
+async function start(Editor, home, {readTimeoutMs = 7500} = {}) {
     if (Editor.App.version !== '3.8.5') throw new Error('MEngine Link requires Creator 3.8.5.');
     const root = fs.realpathSync.native(Editor.Project.path);
     const file = descriptorPath(root, home);
     const token = crypto.randomBytes(32);
+    Editor = boundedQueries(Editor, readTimeoutMs);
     const documents = createDocumentController(Editor);
     const player = createPlayController(Editor);
     let dispatch, scripts;
-    let closing = false, operation;
+    let closing = false, operation, waitingForStatus = false;
     const server = net.createServer(socket => {
         socket.setTimeout(10000, () => socket.destroy());
         socket.on('error', () => socket.destroy());
@@ -154,6 +182,33 @@ async function start(Editor, home) {
             if (socket.destroyed) return;
             const encoded = JSON.stringify(value);
             socket.end((Buffer.byteLength(encoded) > LIMIT ? '{"ok":false,"error":"Response too large."}' : encoded) + '\n');
+        };
+        const busy = () => respond({ok:false, error:'Creator Link is busy. Wait for the previous operation.'});
+        const run = msg => {
+            if (closing || socket.destroyed) return busy();
+            // A second status observer can be checking startup at exactly
+            // the instant the host asks to open its document or run it.
+            if (operation?.method === 'status') {
+                if (msg.method === 'status' && msg.params && typeof msg.params === 'object' && !Array.isArray(msg.params)) {
+                    operation.done.then(respond);
+                    return;
+                }
+                if (!waitingForStatus && (msg.method === 'open' || msg.method === 'play')) {
+                    waitingForStatus = true;
+                    operation.done.then(() => {
+                        waitingForStatus = false;
+                        if (!socket.destroyed) run(msg);
+                    });
+                    return;
+                }
+            }
+            if (operation) return busy();
+            const done = dispatch(msg.method, msg.params)
+                .then(result => ({ok:true, result}),
+                    error => ({ok:false,error:String(error?.message || 'Creator operation failed.').slice(0,1024)}))
+                .finally(() => { operation = undefined; });
+            operation = {method:msg.method,done};
+            done.then(respond);
         };
         socket.on('data', chunk => {
             if (accepted) return;
@@ -169,10 +224,7 @@ async function start(Editor, home) {
             try { msg = JSON.parse(input); } catch { return socket.destroy(); }
             if (msg?.protocol !== 1 || typeof msg.token !== 'string' || !/^[\da-f]{64}$/i.test(msg.token) ||
                 !crypto.timingSafeEqual(token, Buffer.from(msg.token, 'hex'))) return socket.destroy();
-            if (closing || operation) return respond({ok:false, error:'Creator Link is busy. Wait for the previous operation.'});
-            operation = dispatch(msg.method, msg.params).then(result=>respond({ok:true, result}),
-                error=>respond({ok:false,error:String(error?.message || 'Creator operation failed.').slice(0,1024)}))
-                .finally(()=> {operation = undefined;});
+            run(msg);
         });
     });
     server.maxConnections = 8;
@@ -208,7 +260,7 @@ async function start(Editor, home) {
         try {
             if (JSON.parse(fs.readFileSync(file,'utf8')).token === descriptor.token) fs.unlinkSync(file);
         } catch {}
-        if (operation) await operation;
+        if (operation) await operation.done;
         await player.stop();
     }};
 }

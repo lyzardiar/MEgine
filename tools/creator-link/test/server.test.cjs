@@ -87,7 +87,7 @@ function exchange(descriptor, method, params = {}, overrides = {}) {
     });
 }
 
-async function fixture(t, handlers = {}) {
+async function fixture(t, handlers = {}, options) {
     fs.mkdirSync(evidence, { recursive: true });
     const dir = fs.mkdtempSync(path.join(evidence, 'session-'));
     const home = path.join(dir, 'home');
@@ -112,7 +112,7 @@ async function fixture(t, handlers = {}) {
                     case 'scene/query-current-scene': return 'scene-id';
                     case 'scene/query-dirty': return false;
                     case 'scene/query-scene-mode': return 'general';
-                    case 'asset-db/query-asset-info': return { uuid: 'scene-id', url: 'db://assets/示例.scene' };
+                    case 'asset-db/query-asset-info': return { uuid: 'scene-id', type: 'cc.SceneAsset', url: 'db://assets/示例.scene' };
                     default: throw new Error('Unexpected Creator call: ' + pkg + '/' + name);
                 }
             },
@@ -129,7 +129,7 @@ async function fixture(t, handlers = {}) {
         assert.equal(path.dirname(path.resolve(dir)), evidence);
         fs.rmSync(dir, { recursive: true, force: true });
     });
-    session = await start(editor, home);
+    session = await start(editor, home, options);
     const descriptor = JSON.parse(fs.readFileSync(file, 'utf8'));
     const send = (...args) => exchange(descriptor, ...args);
     return { descriptor, file, project, home, editor, calls, send, close };
@@ -266,4 +266,69 @@ test('script validation rejects invalid paths before lookup and refuses non-scri
     assert.deepEqual(calls, []);
     assert.equal((await send('editScript', { path: 'assets/noscript.js' })).ok, false);
     assert.deepEqual(calls, [['asset-db', 'query-asset-info', 'db://assets/noscript.js']]);
+});
+
+test('startup observers share a status and one open can wait behind it without concurrent scene commands', async t => {
+    let enter, release;
+    const entered = new Promise(resolve => { enter = resolve; });
+    const gate = new Promise(resolve => { release = resolve; });
+    const {send,calls} = await fixture(t,{
+        'query-ready': async () => { enter(); await gate; return true; },
+    });
+    const first = send('status');
+    await entered;
+    const observer = send('status');
+    const open = send('open',{path:'assets/示例.scene'});
+    try {
+        // On loopback this later request also ensures that the two prior
+        // connections reach the server before the status barrier is released.
+        assert.match((await send('save',{path:'assets/示例.scene'})).error,/busy/);
+        assert.deepEqual(calls, [['asset-db','query-ready']]);
+    } finally {
+        release();
+    }
+    assert.deepEqual(await observer, await first);
+    const result = await open;
+    assert.equal(result.ok,true,result.error);
+    assert.equal(result.result.path,'assets/示例.scene');
+    assert.equal(calls.filter(([,name]) => name === 'query-ready').length,1);
+    assert.equal(calls.some(([,name]) => name === 'save-scene'),false);
+});
+
+test('a hung status query releases the slot and a late response cannot overwrite a subsequent request', async t => {
+    let finish;
+    const gate = new Promise(resolve => { finish = resolve; });
+    let first = true;
+    const {send} = await fixture(t,{
+        'query-ready': () => {
+            if (!first) return false;
+            first = false;
+            return gate;
+        },
+    },{readTimeoutMs:35});
+    const stalled = await send('status');
+    assert.match(stalled.error,/timed out: asset-db\/query-ready/);
+    assert.equal((await send('status')).result.assetsReady,false);
+    finish(true);
+    assert.equal((await send('stop')).ok,true);
+});
+
+test('an unconfirmed write keeps its slot beyond the query timeout and is never replayed', async t => {
+    let enter, release;
+    const entered = new Promise(resolve => { enter = resolve; });
+    const gate = new Promise(resolve => { release = resolve; });
+    const {send,calls} = await fixture(t,{
+        'query-asset-info': () => ({uuid:'code',url:'db://assets/My.ts',importer:'typescript'}),
+        'open-asset': async () => { enter(); await gate; return true; },
+    }, {readTimeoutMs:25});
+    const first = send('editScript',{path:'assets/My.ts'});
+    await entered;
+    try {
+        await new Promise(resolve => setTimeout(resolve,55));
+        assert.match((await send('editScript',{path:'assets/My.ts'})).error,/busy/);
+    } finally {
+        release();
+    }
+    assert.equal((await first).ok,true);
+    assert.equal(calls.filter(([,name]) => name === 'open-asset').length,1);
 });
