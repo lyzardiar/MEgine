@@ -344,3 +344,50 @@ fn creator_linked_reload_rechecks_document_and_implicit_dependencies_before_publ
         assert_eq!((issue.code, issue.path.as_str()), ("SOURCE_CHANGED", path));
     }
 }
+
+#[test]
+#[ignore = "requires ME_EXTERNAL_TEST_PROJECT, ME_EXTERNAL_TEST_ENGINE and ME_EXTERNAL_TEST_DOCUMENTS"]
+fn creator_linked_reload_readonly_project() {
+    let root = std::path::PathBuf::from(std::env::var_os("ME_EXTERNAL_TEST_PROJECT").unwrap());
+    let engine = std::path::PathBuf::from(std::env::var_os("ME_EXTERNAL_TEST_ENGINE").unwrap());
+    let documents = std::env::var("ME_EXTERNAL_TEST_DOCUMENTS").unwrap();
+    let path = documents.split(';').next().unwrap().trim();
+    let mut registry = Registry::memory();
+    registry.set_enabled("cocos.creator", true).unwrap();
+    registry.set_creator_engine(&engine).unwrap();
+    let wait = |registry: &mut Registry| {
+        let start = std::time::Instant::now();
+        loop {
+            match registry.poll() {
+                Some(JobResult::Rejected(probe)) => panic!("{} after {:?}: {:?}", probe.status, start.elapsed(), probe.issues),
+                Some(result) => return result,
+                None => {
+                    assert!(start.elapsed().as_secs() < 180, "timeout {:?}", registry.scan_status());
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+            }
+        }
+    };
+    registry.start_with(root, "cocos.creator");
+    assert!(matches!(wait(&mut registry), JobResult::Opened));
+    if path.ends_with(".prefab") {
+        registry.start_prefab(path).unwrap();
+        assert!(matches!(wait(&mut registry), JobResult::Refreshed));
+    }
+    for _ in 0..2 {
+        let session = registry.session().unwrap();
+        let (id, generation, reads) = (session.id, session.generation, session.probe.source_reads);
+        let fingerprint = session.fingerprint.clone();
+        let assets = Arc::clone(&session.data.assets);
+        let start = std::time::Instant::now();
+        registry.start_linked_reload(path).unwrap();
+        assert!(matches!(wait(&mut registry), JobResult::Refreshed));
+        let session = registry.checked_session(id, generation + 1).unwrap();
+        eprintln!("Reloaded {path} in {:?}, {} reads, {} indexed assets", start.elapsed(), session.probe.source_reads - reads, assets.entries().len());
+        assert!(!session.stale);
+        assert!(Arc::ptr_eq(&session.data.assets, &assets));
+        assert_eq!(session.fingerprint, fingerprint);
+        let scene = session.data.scenes.iter().find(|scene| scene.path == path).unwrap();
+        assert_eq!(session.viewport.as_ref().unwrap().0, scene.id);
+    }
+}

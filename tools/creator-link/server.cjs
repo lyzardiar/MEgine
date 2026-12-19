@@ -16,6 +16,37 @@ function descriptorPath(root, home = os.homedir()) {
     return path.join(home, '.mengine', 'creator-link', id + '.json');
 }
 
+// A Creator save can be followed by a second serialization during AssetDB
+// import. Publishing the first write would invalidate the host snapshot.
+async function savedDocument(Editor, documents, name) {
+    const saved = await documents.save(name);
+    const file = path.join(Editor.Project.path, saved.path);
+    let previous;
+    let quietSince = 0;
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+        const busy = await Editor.Message.request('asset-db', 'is-busy');
+        let current;
+        if (!busy) {
+            try {
+                const stat = await fs.promises.stat(file, {bigint:true});
+                current = [stat.size, stat.mtimeNs, stat.ino].join('/');
+            } catch (error) {
+                if (!['ENOENT','EBUSY','EACCES'].includes(error.code)) throw error;
+            }
+        }
+        if (!current || current !== previous) quietSince = Date.now();
+        if (current && Date.now() - quietSince >= 180) {
+            const same = await documents.status();
+            if (same.ready && same.uuid === saved.uuid && same.path === saved.path && !same.dirty) return saved;
+            throw new Error('File saved. The Creator document has changed since. Sync it again.');
+        }
+        previous = current;
+        await new Promise(resolve => setTimeout(resolve, 50));
+    }
+    throw new Error('File saved. Wait for Creator import to finish, then Sync.');
+}
+
 function commands(Editor, documents, play) {
     const ask = (pkg, name, ...args) => Editor.Message.request(pkg, name, ...args);
     return async (method, p) => {
@@ -29,7 +60,7 @@ function commands(Editor, documents, play) {
             case 'open': return documents.open(p.path);
             case 'inspect': return documents.inspect(p.path, p.node);
             case 'apply': return documents.apply(p.path, p.node, p.edits, p.precondition);
-            case 'save': return documents.save(p.path);
+            case 'save': return savedDocument(Editor, documents, p.path);
             case 'undo': return documents.undo(p.path);
             case 'redo': return documents.redo(p.path);
             case 'play': {

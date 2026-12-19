@@ -5,9 +5,33 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const net = require('node:net');
 const path = require('node:path');
-const { start, descriptorPath } = require('../server.cjs');
+const { start, descriptorPath, commands } = require('../server.cjs');
 
 const evidence = path.resolve(__dirname, '../../../tmp/docs-artifacts/E471/server');
+
+test('save waits for reimport and secondary serialization before reporting success', async t => {
+    fs.mkdirSync(evidence, {recursive:true});
+    const project = fs.mkdtempSync(path.join(evidence, 'settle-'));
+    const asset = 'UI.prefab';
+    const file = path.join(project, asset);
+    const saved = {path:asset, uuid:'A', dirty:false};
+    let polls = 0;
+    const editor = {Project:{path:project}, Message:{request: async () => {
+        polls++;
+        if (polls === 3) fs.writeFileSync(file, 'serialized again');
+        return polls === 2;
+    }}};
+    const documents = {
+        async save() { fs.writeFileSync(file, 'first'); return saved; },
+        async status() { return {...saved, ready:true}; },
+    };
+    t.after(() => { fs.unlinkSync(file); fs.rmdirSync(project); });
+    assert.deepEqual(await commands(editor,documents)('save',{path:asset}),saved);
+    assert.ok(polls >= 6);
+    assert.equal(fs.readFileSync(file,'utf8'),'serialized again');
+    documents.status = async () => ({...saved, ready:true, dirty:true});
+    await assert.rejects(commands(editor,documents)('save',{path:asset}), /document has changed/);
+});
 
 // Connect only to this test's ephemeral listener. Never read a user session descriptor.
 function exchange(descriptor, method, params = {}, overrides = {}) {
