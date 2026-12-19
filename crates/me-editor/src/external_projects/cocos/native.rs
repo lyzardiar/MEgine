@@ -2,6 +2,7 @@
 mod catalog;
 mod components;
 mod convert;
+mod fonts;
 mod motion;
 mod ports;
 mod prefab;
@@ -27,15 +28,17 @@ struct Options {
     destination: PathBuf,
     documents: Vec<String>,
     ports: Vec<PathBuf>,
+    font: Option<String>,
     headless: bool,
 }
-const USAGE: &str = "--import-cocos <source> --import-to <new project> [--import-document assets/path.scene|.prefab]... [--import-port <trusted-native-bindings.json>]... [--nographics]";
+const USAGE: &str = "--import-cocos <source> --import-to <new project> [--import-document assets/path.scene|.prefab]... [--import-port <trusted-native-bindings.json>]... [--import-font assets/path.ttf|.otf] [--nographics]";
 
 fn parse(args: &[OsString]) -> Result<Options, String> {
     let (mut root, mut destination) = (None, None);
     let mut documents = Vec::new();
     let mut seen = HashSet::new();
     let mut ports = Vec::new();
+    let mut font = None;
     let mut headless = false;
     let mut args = args.iter();
     while let Some(flag) = args.next() {
@@ -51,6 +54,9 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
             Some("--import-cocos") if root.is_none() => root = Some(PathBuf::from(value)),
             Some("--import-to") if destination.is_none() => {
                 destination = Some(PathBuf::from(value))
+            }
+            Some("--import-font") if font.is_none() => {
+                font = Some(value.to_str().ok_or(USAGE)?.replace('\\', "/"))
             }
             Some("--import-port") => ports.push(PathBuf::from(value)),
             Some("--import-document") => {
@@ -80,6 +86,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
         destination: destination.ok_or(USAGE)?,
         documents,
         ports,
+        font,
         headless,
     })
 }
@@ -137,6 +144,11 @@ fn publish(options: Options) -> Result<PathBuf, String> {
     for dir in ["assets/scenes", "assets/prefabs", "Migration"] {
         fs::create_dir_all(project.join(dir)).map_err(error)?;
     }
+    let font = options
+        .font
+        .as_deref()
+        .map(|path| fonts::import(project, &catalog, path))
+        .transpose()?;
     let mut scenes = Vec::new();
     let mut summaries = Vec::new();
     let mut names = HashSet::new();
@@ -216,6 +228,7 @@ fn publish(options: Options) -> Result<PathBuf, String> {
         &json!({
             "schema":1,"sourceVersion":super::VERSION, "sourceFingerprint":catalog.source.fingerprint(),
             "indexed":catalog.assets.entries().len(), "indexIssues":catalog.issues, "documents":summaries,
+            "importedFont":font.as_ref().map(|f|json!({"source":options.font,"path":f.path,"guid":f.guid.map(|g|g.to_string())})),
             "notes":["Entry 0 is the native startup scene.","Nested Prefab occurrences are expanded with supported overrides.",
             "Scripts require native ports. Check each document map for source bindings and limitations."]
         }),
