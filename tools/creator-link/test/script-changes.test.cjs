@@ -25,7 +25,7 @@ function fake(project = 'Client', limit) {
     return {queue, handles, event: handles[0].notify};
 }
 
-function compiler(t, refresh, tick) {
+function compiler(t, refresh, tick, verify) {
     const {queue, event} = fake();
     const bus = new EventEmitter();
     const calls = [];
@@ -45,7 +45,7 @@ function compiler(t, refresh, tick) {
         },
     };
     const sync = scriptSync({Message:message}, 'fake', {
-        changes:queue, now:() => clock, timeout:500,
+        changes:queue, now:() => clock, timeout:500, verify,
         pause:async ms => {clock += ms; tick?.(bus,clock);},
     });
     t.after(() => {
@@ -186,4 +186,24 @@ test('rejects linked directories and accepts missing scripts only for reconcilia
     await assert.rejects(queue.validate('db://assets/../other/B.ts'), /Invalid/);
     await assert.rejects(queue.validate('file://root/B.ts'), /Invalid/);
     queue.close();
+});
+
+test('Play checks a cold build, keeps a rejected edit pending, and accepts its replacement', async t => {
+    const checks = [];
+    let broken = true;
+    const f = compiler(t, () => null, null, async expected => {
+        checks.push(expected);
+        if (broken) throw new Error('Creator did not compile assets/Game.ts');
+    });
+    await f.sync.flush(() => {});
+    assert.deepEqual(checks,[]);
+    await assert.rejects(f.sync.flush(() => {}, true), /Game\.ts/);
+    f.event('change','Game.ts');
+    await assert.rejects(f.sync.flush(() => {}, true), /Game\.ts/);
+    assert.equal(f.queue.snapshot().urls.length, 1);
+    assert.deepEqual(checks[1], [{name:'assets/Game.ts',uuid:'asset'}]);
+    broken = false;
+    f.event('change','Game.ts');
+    assert.equal((await f.sync.flush(() => {}, true)).refreshed,1);
+    assert.equal(f.queue.snapshot().urls.length,0);
 });

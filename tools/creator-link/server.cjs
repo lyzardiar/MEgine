@@ -8,6 +8,7 @@ const os = require('node:os');
 const {createDocumentController} = require('./document.cjs');
 const {createPlayController} = require('./play.cjs');
 const {scriptSync} = require('./script-changes.cjs');
+const {previewRecord} = require('./preview-record.cjs');
 const LIMIT = 2 * 1024 * 1024;
 
 function descriptorPath(root, home = os.homedir()) {
@@ -67,14 +68,14 @@ async function focusScene(Editor) {
 
 function commands(Editor, documents, play, scripts) {
     const ask = (pkg, name, ...args) => Editor.Message.request(pkg, name, ...args);
-    async function refreshScripts(doc) {
+    async function refreshScripts(doc, playing = false) {
         return scripts.flush(async () => {
             const current = await documents.status();
             if (!current.ready || current.uuid !== doc.uuid || current.path !== doc.path) {
                 throw new Error('Creator changed documents during script refresh. Sync again.');
             }
             if (current.dirty) throw new Error('Save the active document in MEngine with Ctrl+S before refreshing scripts.');
-        });
+        }, playing);
     }
     return async (method, p) => {
         if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Error('Expected an object.');
@@ -111,7 +112,7 @@ function commands(Editor, documents, play, scripts) {
                 const doc = await documents.status();
                 if (!doc.ready) throw new Error('Wait for Creator to finish loading the document.');
                 if (doc.dirty) throw new Error('Save the active document in MEngine with Ctrl+S before running.');
-                const update = scripts && await refreshScripts(doc);
+                const update = scripts && await refreshScripts(doc, true);
                 const game = await play.play(p.path);
                 if (update?.refreshed || update?.reconciled) return {...game, scripts: update};
                 return game;
@@ -187,7 +188,7 @@ async function start(Editor, home) {
     const descriptor = {protocol:1, version:Editor.App.version,root,pid:process.pid,port:server.address().port,token:token.toString('hex')};
     const staging = file + '.' + process.pid + '.' + crypto.randomUUID();
     try {
-        scripts = scriptSync(Editor, root);
+        scripts = scriptSync(Editor, root, {verify: previewRecord(root)});
         dispatch = commands(Editor, documents, player, scripts);
         fs.mkdirSync(path.dirname(file), {recursive:true,mode:0o700});
         fs.writeFileSync(staging, JSON.stringify(descriptor), {flag:'wx',mode:0o600});

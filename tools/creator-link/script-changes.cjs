@@ -104,6 +104,7 @@ function scriptSync(Editor, root, {
     now = Date.now,
     pause = ms => new Promise(resolve => setTimeout(resolve, ms)),
     timeout = 20000,
+    verify,
 } = {}) {
     const messages = Editor.Message;
     const ask = (name, ...args) => messages.request('asset-db', name, ...args);
@@ -148,7 +149,7 @@ function scriptSync(Editor, root, {
         throw error;
     }
 
-    async function flush(canRefresh) {
+    async function flush(canRefresh, playing = false) {
         const deadline = now() + timeout;
         const check = () => {
             if (closed) throw new Error('Creator Link closed.');
@@ -168,6 +169,10 @@ function scriptSync(Editor, root, {
             check();
             const batch = changes.snapshot();
             if (!batch.full && !batch.urls.length && !compiling && !requirePreview) {
+                if (playing && verify) {
+                    await verify([]);
+                    if (compiling || requirePreview || changes.snapshot().serial !== batch.serial) continue;
+                }
                 return {refreshed, reconciled};
             }
             await settle(false);
@@ -194,14 +199,19 @@ function scriptSync(Editor, root, {
                     }
                 }
                 await settle(true);
-                if (!full) {
-                    for (const url of batch.urls) {
-                        const asset = await ask('query-asset-info', url);
-                        if (!asset?.uuid || asset.url !== url || asset.invalid || asset.imported === false) {
-                            throw new Error('Check the updated script in Creator: ' + url);
-                        }
+                const expected = [];
+                for (const url of batch.urls) {
+                    if (full && !await changes.validate(url)) continue;
+                    const asset = await ask('query-asset-info', url);
+                    if (!asset?.uuid || asset.url !== url || asset.invalid || asset.imported === false) {
+                        throw new Error('Check the updated script in Creator: ' + url);
                     }
+                    if (!verify || /\.d\.ts$/i.test(url)) continue;
+                    // JS plugins are loaded separately from the module graph.
+                    if (/\.js$/i.test(url) && (await ask('query-asset-meta', asset.uuid))?.userData?.isPlugin) continue;
+                    expected.push({name:url.slice('db://'.length), uuid:asset.uuid});
                 }
+                if (verify) await verify(expected);
                 await canRefresh();
                 check();
                 changes.confirm(batch);

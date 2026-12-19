@@ -9,7 +9,7 @@ const { prepare, extension } = require('../launch-project.cjs');
 
 const evidence = path.resolve(__dirname, '../../../tmp/docs-artifacts/E471/launcher');
 const source = path.resolve(__dirname, '..');
-const payload = ['main.js', 'package.json', 'server.cjs', 'document.cjs', 'play.cjs', 'script-changes.cjs'];
+const payload = ['main.js', 'package.json', 'server.cjs', 'document.cjs', 'play.cjs', 'script-changes.cjs', 'preview-record.cjs'];
 const scene = 'assets/游戏/Start.scene';
 const prefab = 'assets/游戏/Hero.prefab';
 
