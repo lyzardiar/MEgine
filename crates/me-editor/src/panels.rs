@@ -24,6 +24,7 @@ mod row_status;
 #[cfg(test)]
 mod sidebar_layout_tests;
 pub(crate) mod hierarchy_order;
+pub(crate) mod hierarchy_scroll;
 pub(crate) mod hierarchy_search;
 #[cfg(test)]
 mod hierarchy_search_tests;
@@ -132,10 +133,13 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
     let raw_filter = state.hierarchy_search.trim();
     let entities = hierarchy_search::entities(app, state);
     let flat = hierarchy_order::rows(&app.world, state, &entities);
+    let body_h = (h - hdr_h - TOOLBAR_H - refs_h).max(0.0);
+    let viewport = hierarchy_scroll::Viewport::new(state, &flat, w, body_h);
     let groups = GroupRows::collect(app, state, entities.iter().copied());
-    let layout = RowLayout::new(w);
+    let layout = RowLayout::new(viewport.row_width);
     let row_templates = crate::inspector_virtual_list::templates(&app.world);
-    for &e in &entities {
+    // Badge and icon lookups scale with the rendered rows, including one overscan row.
+    for e in flat.iter().skip(viewport.start).take(viewport.visible).filter_map(|row| row.entity) {
         let name = hierarchy_search::entity_name(&app.world, e);
         let active = EditorState::is_entity_active(app, e);
         let cam = app.world.get::<Camera3D>(e);
@@ -199,7 +203,7 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         } else if cam.is_some_and(|cam| cam.projection == me_render::CameraProjection::Orthographic) { Some(("2D".into(), pk::DIM)) }
         else { None });
         let lighting_badges = crate::lighting_2d_panel::hierarchy_badges(app, state, e, active);
-        let group_badge = app.world.get::<me_scene::CanvasGroup>(e).map(|group| crate::inspector_canvas_group::hierarchy_badge(*group, w < 220.0));
+        let group_badge = app.world.get::<me_scene::CanvasGroup>(e).map(|group| crate::inspector_canvas_group::hierarchy_badge(*group, layout.width < 220.0));
         let row_template = row_templates.contains(&e);
         nodes.insert(e, HierNode { name, icon, color, active, prefab: crate::inspector_panel::prefab::hierarchy_mark(app, e), image_mask: app.world.get::<me_scene::UiMask>(e).is_some(), badge, lighting_badges, camera_follow_badge: crate::inspector_camera_follow_2d::has_badge(app, e), group_badge, row_template, font_issue: crate::inspector_font_ui::hierarchy_issue(app, e), controls: crate::inspector_canvas_controls::badges(&app.world, e).into_iter().chain(crate::inspector_standard_controls::badges(&app.world, e)).chain(crate::inspector_drag_drop::badges(&app.world, e)).chain(crate::inspector_2d::inspector_sprite_shape_2d::sprites::badge(app, state, e)).collect() });
     }
@@ -211,35 +215,18 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         order.extend(flat.iter().filter_map(|row| row.entity));
     }
 
-    let body_h = (h - hdr_h - TOOLBAR_H - refs_h).max(0.0);
     let body = kit::grow_col(tree, "HierarchyBody", pk::CLEAR);
     if let Some(color) = crate::state::audio::overlay::drop_color(state, "HierarchyBody") {
         tree.set_style(body, UiStyle { border_width: 1.0, border_color: color, ..tree.get(body).unwrap().style });
-    }
-    let visible = (body_h / ROW_H).ceil() as usize + 1;
-    let page_rows = ((body_h / ROW_H).floor() as usize).max(1);
-    let max_start = flat.len().saturating_sub(page_rows);
-    let max_scroll = max_start as f32 * ROW_H;
-    set_scroll_max(state, 0, max_scroll);
-    let scroll = state.script_ui.hierarchy_scroll.get().unwrap_or(state.hier_scroll);
-    let bounded_scroll = scroll.clamp(0.0, max_scroll);
-    if scroll != bounded_scroll {
-        state.script_ui.hierarchy_scroll.set(Some(bounded_scroll));
-    }
-    let mut start = ((bounded_scroll / ROW_H).floor() as usize).min(max_start);
-    if let Some(index) = state.script_ui.reveal_hierarchy.take().and_then(|entity| flat.iter().position(|row| row.entity == Some(entity))) {
-        // Moving the selection must not jump a visible row to the top on every click.
-        start = start.clamp((index + 1).saturating_sub(page_rows), index);
-        state.script_ui.hierarchy_scroll.set(Some(start as f32 * ROW_H));
     }
     let focused_panel = state.focus_panel == FocusPanel::Hierarchy;
     let dirty = if state.scene_dirty { "*" } else { "" };
     let scene_label = format!("{}{dirty}", state.active_scene_name.trim_end_matches(".ron").trim_end_matches(".mscene"));
     let count_badge = if state.multi_selected() {
         format!("{} selected", state.selected_entities().len())
-    } else { nodes.len().to_string() };
+    } else { entities.len().to_string() };
 
-    for (index, entry) in flat.iter().enumerate().skip(start).take(visible) {
+    for (index, entry) in flat.iter().enumerate().skip(viewport.start).take(viewport.visible) {
         let row = match entry.entity {
             None => kit::tree_row(
                 tree,
@@ -267,14 +254,14 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         };
         tree.add_child(body, row);
     }
-    if nodes.is_empty() && raw_filter.is_empty() {
+    if entities.is_empty() && raw_filter.is_empty() {
         let empty = build_empty_hierarchy(tree, state, w);
         tree.add_child(body, empty);
-    } else if nodes.is_empty() {
+    } else if entities.is_empty() {
         let empty = kit::text(tree, "HierarchyNoResults", "No matches", 12.0, pk::MUTED, FontKind::Sans, Some(w));
         tree.add_child(body, empty);
     }
-    tree.add_child(sec, body);
+    viewport.attach(tree, state, sec, body);
     sec
 }
 

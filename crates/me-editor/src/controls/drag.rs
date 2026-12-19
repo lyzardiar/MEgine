@@ -86,6 +86,7 @@ pub(crate) enum ActiveDrag {
     FrameDebugPick { rect: UiRect, start: [f32; 2], dragged: bool, can_confirm: bool },
     FrameDebugSplit { left: bool, start_x: f32, start_width: f32 },
     LeftSplitV { origin_y: f32, available: f32 },
+    HierarchyScroll(crate::panels::hierarchy_scroll::Drag),
     Timeline2d(crate::timeline_2d_actions::PointerDrag),
     BoneRotate(Box<crate::scene_skin2d_overlay::Drag>),
     TimelineKey { track: u8, idx: usize, lane_x: f32, lane_w: f32 },

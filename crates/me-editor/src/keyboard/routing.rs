@@ -117,6 +117,13 @@ impl EditorInputController {
             return;
         }
         let EditorKeyInput { code, pressed, repeat, text } = input;
+        if pressed && let Some(crate::controls::ActiveDrag::HierarchyScroll(drag)) = self.active_drag {
+            if code == Some(KeyCode::Escape) {
+                drag.cancel(state);
+                self.active_drag = None;
+            }
+            return;
+        }
         if pressed && state.project_split.dragging() {
             if code == Some(KeyCode::Escape) { self.cancel_project_split(state); }
             return;

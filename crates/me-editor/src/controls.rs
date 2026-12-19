@@ -96,6 +96,12 @@ impl EditorInputController {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
         self.cancel_stale_canvas_picker(state, app);
+        if let Some(ActiveDrag::HierarchyScroll(drag)) = self.active_drag {
+            if crate::modal_windows::blocks_workspace(state) || !drag.motion(tree, state, y) {
+                self.active_drag = None;
+            }
+            return;
+        }
         if crate::modal_windows::blocks_workspace(state) {
             state.asset_preview.release();
             crate::project_panel::marquee::cancel(state);
@@ -190,7 +196,7 @@ impl EditorInputController {
                 state.preview_yaw += dx * 0.012;
                 state.preview_pitch = (state.preview_pitch + dy * 0.012).clamp(-1.35, 1.35);
             }
-            ActiveDrag::Gizmo(_) | ActiveDrag::ScrubTransform(_) => return, // Already handled above.
+            ActiveDrag::Gizmo(_) | ActiveDrag::ScrubTransform(_) | ActiveDrag::HierarchyScroll(_) => return, // Already handled above.
             ActiveDrag::Mask(drag) => crate::canvas_clip_gizmos::update(&drag, [x, y], app),
             ActiveDrag::OneWay(drag) => drag.update(x, state, app),
             ActiveDrag::CanvasField(drag) => drag.update_from_pointer(x, self.modifiers.shift_key(), state, app),

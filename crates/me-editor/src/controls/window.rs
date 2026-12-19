@@ -129,6 +129,7 @@ impl EditorInputController {
             self.active_drag = None;
         }
         self.cancel_project_split(state);
+        if matches!(self.active_drag, Some(ActiveDrag::HierarchyScroll(_))) { self.active_drag = None; }
         state.asset_preview.release();
         crate::color_picker::wheel::blur(state, app);
         if crate::preview_lighting::finish(state, app, crate::preview_lighting::Gesture::Slider, false) {

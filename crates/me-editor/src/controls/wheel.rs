@@ -13,7 +13,7 @@ impl EditorInputController {
         if tree.is_none() { return; }
         crate::project_panel::marquee::cancel(state);
         if crate::modal_windows::blocks_workspace(state) { return; }
-        if state.project_split.dragging() { return; }
+        if state.project_split.dragging() || matches!(self.active_drag, Some(ActiveDrag::HierarchyScroll(_))) { return; }
         if crate::external_project_ui::wheel(delta, tree, self.cursor_px, state) { return; }
         if state.ik2d_drag.is_some() || crate::physics_2d::joints_gizmo::active(state) || crate::state::audio::overlay::gizmos::captured(state) { return; }
         if state.script_debug.paused.is_some() {

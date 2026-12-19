@@ -179,3 +179,103 @@ fn hierarchy_navigation_scrolls_to_keyboard_selection_and_keeps_fold_clamp() {
     assert_row_on_screen(&tree, last);
     assert_eq!(editor.history(), 0);
 }
+
+fn scrollbar_press(editor: &mut Editor, tree: &UiTree) -> [f32; 2] {
+    let thumb = find_rect(tree, crate::panels::hierarchy_scroll::THUMB).unwrap();
+    let point = [thumb.x + thumb.width * 0.5, thumb.y + thumb.height * 0.25];
+    assert_eq!(hover_name(tree, point[0], point[1]), crate::panels::hierarchy_scroll::THUMB);
+    editor.input.cursor_px = point;
+    editor.input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, tree, &mut editor.state, &mut editor.app, None);
+    assert!(matches!(editor.input.active_drag, Some(crate::controls::ActiveDrag::HierarchyScroll(_))));
+    point
+}
+
+#[test]
+fn hierarchy_scrollbar_pages_wheels_and_drags_to_both_ends_without_selecting() {
+    use crate::panels::hierarchy_scroll::{THUMB, TRACK};
+    let mut editor = Editor::new();
+    let entities: Vec<_> = (0..160).map(|index| editor.node(&format!("Entry {index}"), None, index)).collect();
+    editor.select(Some(entities[0]));
+    let tree = pane(&mut editor, 6);
+    let track = find_rect(&tree, TRACK).unwrap();
+    let thumb = find_rect(&tree, THUMB).unwrap();
+    let body = find_rect(&tree, "HierarchyBody").unwrap();
+    assert_eq!(track.height, 6.0 * ROW_H);
+    assert!(body.x + body.width <= track.x + 0.1);
+    assert!(thumb.height >= 24.0 && thumb.y == track.y);
+    assert_order(&editor, &entities);
+    assert!(tree.iter().filter(|(_, n)| n.name.starts_with("EntityRow_") && !n.name.contains("::")).count() <= 7);
+
+    let x = center(track)[0];
+    editor.mouse(&tree, [x, track.y + track.height - 2.0], MouseButton::Left);
+    let tree = pane(&mut editor, 6);
+    assert_row_on_screen(&tree, entities[5]);
+    assert_eq!(editor.state.hier_scroll, 6.0 * ROW_H);
+    assert!(find_rect(&tree, THUMB).unwrap().y > track.y);
+    editor.input.handle_wheel(MouseScrollDelta::LineDelta(0.0, 1.0), Some(&tree), &mut editor.state, &mut editor.app);
+    assert_eq!(editor.state.hier_scroll, 3.0 * ROW_H);
+    let tree = pane(&mut editor, 6);
+    scrollbar_press(&mut editor, &tree);
+    let end = track.y + track.height + 50.0;
+    editor.input.handle_cursor_moved(x + 500.0, end, Some(&tree), &mut editor.state, &mut editor.app);
+    editor.input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut editor.state, &mut editor.app, None);
+    assert!(editor.input.active_drag.is_none());
+    assert_eq!(editor.state.hier_scroll, editor.state.scroll_max.get()[0]);
+    let tree = pane(&mut editor, 6);
+    assert_row_on_screen(&tree, *entities.last().unwrap());
+    let bottom = find_rect(&tree, THUMB).unwrap();
+    assert!((bottom.y + bottom.height - track.y - track.height).abs() < 0.1);
+    editor.mouse(&tree, [x, track.y + 3.0], MouseButton::Left);
+    assert_eq!(editor.state.hier_scroll, editor.state.scroll_max.get()[0] - 6.0 * ROW_H);
+    let tree = pane(&mut editor, 6);
+    scrollbar_press(&mut editor, &tree);
+    editor.input.cursor_px = [x, track.y - 50.0];
+    editor.input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut editor.state, &mut editor.app, None);
+    assert_eq!(editor.state.hier_scroll, 0.0);
+    assert!(has(&pane(&mut editor, 6), "HierSceneRoot"));
+    assert_eq!(editor.selected(), entities[0]);
+    assert_eq!(editor.history(), 0);
+    assert!(!editor.state.scene_dirty);
+}
+
+#[test]
+fn hierarchy_scrollbar_follows_reveal_resize_filter_and_cancels_capture() {
+    use crate::panels::hierarchy_scroll::{THUMB, TRACK};
+    let mut editor = Editor::new();
+    let entities: Vec<_> = (0..35).map(|index| editor.node(&format!("Item {index:02}"), None, index)).collect();
+    editor.state.script_ui.reveal_hierarchy.set(Some(entities[34]));
+    let tree = pane(&mut editor, 5);
+    assert_row_on_screen(&tree, entities[34]);
+    let track = find_rect(&tree, TRACK).unwrap();
+    let thumb = find_rect(&tree, THUMB).unwrap();
+    assert_eq!(thumb.y + thumb.height, track.y + track.height);
+    let initial = editor.state.scroll_max.get()[0];
+    let [x, _] = scrollbar_press(&mut editor, &tree);
+    editor.input.handle_cursor_moved(x, track.y - 10.0, Some(&tree), &mut editor.state, &mut editor.app);
+    assert_eq!(editor.state.hier_scroll, 0.0);
+    editor.key(KeyCode::Escape, Mods::empty());
+    assert_eq!(editor.state.hier_scroll, initial);
+    assert!(editor.input.active_drag.is_none());
+
+    let tree = pane(&mut editor, 15);
+    assert_row_on_screen(&tree, entities[34]);
+    assert!(find_rect(&tree, THUMB).unwrap().height > thumb.height);
+    scrollbar_press(&mut editor, &tree);
+    editor.input.handle_window_focus_lost(&mut editor.state, &mut editor.app);
+    assert!(editor.input.active_drag.is_none());
+    scrollbar_press(&mut editor, &tree);
+    editor.state.hierarchy_search = "Item 34".into();
+    let filtered = pane(&mut editor, 5);
+    assert!(!has(&filtered, TRACK));
+    assert!(!has(&filtered, THUMB));
+    assert_eq!(editor.state.scroll_max.get()[0], 0.0);
+    assert_row_on_screen(&filtered, entities[34]);
+    editor.input.handle_cursor_moved(x, 150.0, Some(&filtered), &mut editor.state, &mut editor.app);
+    assert!(editor.input.active_drag.is_none());
+    editor.state.hierarchy_search.clear();
+    let exact = pane(&mut editor, 36);
+    assert!(!has(&exact, TRACK));
+    assert!(has(&exact, "HierSceneRoot"));
+    assert_row_on_screen(&exact, entities[34]);
+    assert!(has(&pane(&mut editor, 35), TRACK));
+}

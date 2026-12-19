@@ -6,6 +6,7 @@ use super::{
 };
 use crate::control_actions::{apply_slider_value, handle_unity_command, parse_dock_tab_id, route_dynamic_click};
 use crate::controls_ctx::{dispatch_right_click, find_named_rect, hover_name, sync_focus_panel_from_tab};
+use crate::panels::hierarchy_scroll;
 use crate::gizmo_drag::scene_ray;
 use crate::inspector_actions::material;
 use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
@@ -28,6 +29,15 @@ impl EditorInputController {
         // Pair a suppressed press with its release even if the divider drag has ended.
         let ignored = self.ignored_project_split_buttons.remove(&button);
         if ignored && !btn_state.is_pressed() { return; }
+        if let Some(ActiveDrag::HierarchyScroll(drag)) = self.active_drag {
+            if button == MouseButton::Left && !btn_state.is_pressed() {
+                self.active_drag = None;
+                if !crate::modal_windows::blocks_workspace(state) {
+                    drag.motion(Some(tree), state, self.cursor_px[1]);
+                }
+            }
+            return;
+        }
         if self.cancel_stale_canvas_picker(state, app)
             && find_named_rect(tree, "ColorPickerPopover").is_some_and(|rect| rect.contains(self.cursor_px[0], self.cursor_px[1]))
         {
@@ -501,6 +511,15 @@ impl EditorInputController {
                 start_pos: self.cursor_px,
                 panning: button == MouseButton::Middle,
             });
+            return;
+        }
+        if matches!(name.as_str(), hierarchy_scroll::TRACK | hierarchy_scroll::THUMB) {
+            if button == MouseButton::Left && self.active_drag.is_none() {
+                crate::controls_ctx::finish_text_focus_on_press(&name, state, app);
+                state.close_menus();
+                state.focus_panel = FocusPanel::Hierarchy;
+                self.active_drag = hierarchy_scroll::press(tree, state, self.cursor_px[1]).map(ActiveDrag::HierarchyScroll);
+            }
             return;
         }
         if button == MouseButton::Right {

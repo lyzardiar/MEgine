@@ -21,6 +21,19 @@ pub(super) fn shell_update(tree: &UiTree, state: &EditorState) -> TreeUpdate {
         })
         .or_else(|| panel_focus(tree, state.focus_panel));
     let mut update = UiPainter::build_accesskit_update(tree, focus);
+    if let Some((id, _)) = tree.iter().find(|(_, n)| n.name == crate::panels::hierarchy_scroll::TRACK)
+        && let Some((_, node)) = update.nodes.iter_mut().find(|(key, _)| key.0 == id.to_raw_u64())
+    {
+        let row = f64::from(crate::kit::ROW_H);
+        let scroll = state.script_ui.hierarchy_scroll.get().unwrap_or(state.hier_scroll);
+        node.set_role(accesskit::Role::ScrollBar);
+        node.set_orientation(accesskit::Orientation::Vertical);
+        node.set_min_numeric_value(0.0);
+        node.set_max_numeric_value(f64::from(state.scroll_max.get()[0]) / row);
+        node.set_numeric_value((f64::from(scroll) / row).floor());
+        node.set_numeric_value_step(1.0);
+        node.set_read_only();
+    }
     let scrollbar_check = tree.iter().find(|(_, node)| node.name == crate::inspector_standard_controls::scrollbar::CHECK);
     if let Some((id, checkbox)) = scrollbar_check && let Some((_, node)) = update.nodes.iter_mut().find(|(node_id, _)| node_id.0 == id.to_raw_u64()) {
         node.set_role(accesskit::Role::CheckBox);
