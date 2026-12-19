@@ -202,9 +202,15 @@ impl EditorCompositor {
             }));
     }
 
-    fn prepare_color_wheel(&mut self, app: &me_app::App, state: &crate::state::EditorState, paint: &PaintOutput) {
+    pub(crate) fn prepare_color_wheel(&mut self, app: &me_app::App, state: &crate::state::EditorState, paint: &PaintOutput) {
         if paint.viewports.iter().any(|s| crate::color_picker::gpu::slot(s.view_id)) {
             let wheel = self.color_wheel.get_or_insert_with(|| crate::color_picker::gpu::Painter::new(&self.gpu, self.output_format));
+            if let Some((color, hsv)) = state.external_projects.color_wheel() {
+                wheel.color = color;
+                wheel.hsv = hsv;
+                wheel.hsv_tracks = false;
+                return;
+            }
             wheel.color = crate::color_picker::current_color(app, state);
             wheel.hsv = state.color_wheel.hsv(wheel.color);
             wheel.hsv_tracks = state.color_wheel.hsv_tracks();

@@ -41,6 +41,7 @@ enum Dialog {
     Choice { root: PathBuf, matches: Vec<(Declaration, Probe)>, selected: Option<usize> },
     ProbeReport,
     CreatorScenes { page: usize },
+    CreatorColor(view::color::Picker),
     CreatorLink(Result<read_only_link::Plan, String>),
 }
 
@@ -230,6 +231,16 @@ impl State {
     }
 
     pub(crate) fn active(&self) -> bool { self.registry.session().is_some() }
+
+    pub(crate) fn release_pointer(&mut self) {
+        self.drag = None;
+        if let Some(Dialog::CreatorColor(picker)) = &mut self.dialog { picker.release(); }
+    }
+
+    pub(crate) fn color_wheel(&self) -> Option<([f32; 4], [f32; 3])> {
+        let Some(Dialog::CreatorColor(picker)) = &self.dialog else { return None; };
+        Some((picker.color, picker.hsv))
+    }
 
     fn pending_redraw(&mut self, presented: bool) -> bool {
         // Retry a reconfigured surface, but never spin indefinitely while occluded.
@@ -862,6 +873,7 @@ pub(crate) fn render_window(runner: &mut crate::NativeEditorRunner) -> bool {
             && let Some(tree) = workspace(&mut runner.app, &runner.editor_state, config.width as f32, config.height as f32)
         {
             let paint = compositor.collect_ui_paint(&tree);
+            compositor.prepare_color_wheel(&runner.app, &runner.editor_state, &paint);
             compositor.set_external_frame(runner.editor_state.external_projects.frame().map(|(_, pixels)| pixels));
             let presented = if let Some(frame) = crate::native_dock::acquire_frame(gpu, window, surface, config) {
                 let target = frame.texture.create_view(&Default::default());

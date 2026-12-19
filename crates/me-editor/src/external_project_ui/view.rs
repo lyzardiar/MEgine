@@ -4,6 +4,7 @@ use me_ui::{FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind, icons::l
 
 mod details;
 mod dialogs;
+pub(super) mod color;
 mod linked;
 use details::{details, report};
 

@@ -6,6 +6,35 @@ use winit::keyboard::{KeyCode, ModifiersState};
 
 pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) {
     use Folder::*;
+    let ui = &mut state.external_projects;
+    if let Some(Dialog::CreatorColor(picker)) = &ui.dialog {
+        match name {
+            "ExternalColorConfirm" => {
+                let color = picker.hex();
+                if let Some(form) = ui.link.as_mut().and_then(|link| link.form.as_mut())
+                    && let Some(original) = form.color_preview()
+                    && format!("{original:08X}") != color
+                {
+                    form.set("color", color);
+                }
+            }
+            "ExternalCancel" => {}
+            _ => return,
+        }
+        ui.dialog = None;
+        ui.focus("LinkPickColor");
+        return;
+    }
+    if name == "LinkPickColor" {
+        if ui.dialog.is_none() && ui.editing_link() && !ui.link_busy() && !ui.registry.busy()
+            && let Some(rgba) = ui.link.as_ref().and_then(|link| link.form.as_ref())
+                .and_then(|form| form.color_preview())
+        {
+            ui.release_pointer();
+            ui.show(Dialog::CreatorColor(view::color::Picker::new(rgba)), "ExternalCancel");
+        }
+        return;
+    }
     if state.external_projects.link_navigation_blocked(name) { return; }
     if matches!(name, "WinCloseBtn" | "ExternalExit") {
         state.window_action = Some(crate::state::WindowAction::Close);
@@ -476,6 +505,10 @@ pub(crate) fn motion(tree: Option<&UiTree>, point: [f32; 2], state: &mut EditorS
         state.hovered = crate::controls_ctx::hover_name(tree, point[0], point[1]);
     }
     let ui = &mut state.external_projects;
+    if let Some(Dialog::CreatorColor(picker)) = &mut ui.dialog {
+        picker.motion(point);
+        return true;
+    }
     if let Some(drag) = &mut ui.drag {
         if drag.id == "ExternalLayoutClick" {
             if within_click(point, drag.from) { return true; }
@@ -532,6 +565,15 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
         return super::command(&name, state, app);
     }
     let ui = &mut state.external_projects;
+    if let Some(Dialog::CreatorColor(picker)) = &mut ui.dialog {
+        if button != MouseButton::Left { return true; }
+        if !event.is_pressed() {
+            picker.motion(point);
+            picker.release();
+            return true;
+        }
+        if picker.press(tree, point) { return true; }
+    }
     if !event.is_pressed() {
         if let Some(drag) = ui.drag.take()
             && drag.id == "ExternalLayoutClick"

@@ -448,6 +448,15 @@ pub(super) fn inspector(ui: &mut Ui<'_>, list: UiNodeId, width: f32, height: f32
                 with_alpha(hex(rgba >> 8), (rgba & 255) as f32 / 255.),
                 false,
             );
+            let pick = ui.button(list, "LinkPickColor", "", rect, false);
+            if let Some(node) = ui.tree.get_mut(pick) {
+                node.accessible_label = Some("Choose RGBA color".into());
+                node.style.fill_color = pk::CLEAR;
+                node.style.border_width = 1.;
+                if ui.state.hovered == "LinkPickColor" {
+                    node.style.border_color = pk::HI;
+                }
+            }
         } else {
             ui.label(list, "LinkBadColor", "Hex?", rect, pk::WARN, 11.);
         }

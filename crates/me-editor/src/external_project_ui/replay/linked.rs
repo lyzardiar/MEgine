@@ -180,6 +180,7 @@ fn creator_link_inspects_edits_a_draft_and_syncs_the_native_selection() {
     let mut capture = |replay: &mut Replay, filename: &str| {
         let tree = replay.layout();
         let paint = renderer.collect_ui_paint(&tree);
+        renderer.prepare_color_wheel(&replay.app, &replay.state, &paint);
         let frame = replay.ui().frame().unwrap().1;
         renderer.set_external_frame(Some(frame));
         renderer.render_frame(
@@ -193,6 +194,24 @@ fn creator_link_inspects_edits_a_draft_and_syncs_the_native_selection() {
         let pixels = output.readback_rgba8(&gpu).unwrap();
         let image = image::RgbaImage::from_raw(1600, 900, pixels).unwrap();
         image.save(evidence.join(filename)).unwrap();
+        if filename == "color.png" {
+            let disc = crate::workspace::find_rect(&tree, "LinkColorWheel").unwrap();
+            let mut primaries = [0usize; 3];
+            for y in disc.y.ceil() as u32..(disc.y + disc.height).floor() as u32 {
+                for x in disc.x.ceil() as u32..(disc.x + disc.width).floor() as u32 {
+                    let pixel = image.get_pixel(x, y).0;
+                    for i in 0..3 {
+                        if pixel[i] > 215 && pixel[(i + 1) % 3] < 82 && pixel[(i + 2) % 3] < 82 {
+                            primaries[i] += 1;
+                        }
+                    }
+                }
+            }
+            assert!(
+                primaries.iter().all(|&count| count > 80),
+                "Missing hue ring pixels {primaries:?}"
+            );
+        }
         // A correctly positioned panel can still be hidden by the later viewport blit.
         // Check the actual blue pixels along the selected Label's top edge.
         if filename == "synced.png" || filename == "picked.png" {
@@ -235,6 +254,42 @@ fn creator_link_inspects_edits_a_draft_and_syncs_the_native_selection() {
     );
     assert_eq!(form.color_preview(), Some(0x11223344));
     assert!(crate::workspace::find_rect(&replay.layout(), "LinkColor").is_some());
+    let color = |replay: &Replay| {
+        replay
+            .ui()
+            .link
+            .as_ref()
+            .unwrap()
+            .form
+            .as_ref()
+            .unwrap()
+            .color_preview()
+    };
+    replay.click("LinkPickColor").unwrap();
+    assert_eq!(replay.ui().focus, "ExternalCancel");
+    replay.click("LinkColorWheel").unwrap();
+    capture(&mut replay, "color.png");
+    assert_eq!(color(&replay), Some(0x11223344));
+    replay.key(KeyCode::Escape, ModifiersState::empty());
+    assert!(replay.ui().dialog.is_none());
+    assert_eq!(color(&replay), Some(0x11223344));
+    replay.click("LinkPickColor").unwrap();
+    replay.click("LinkColorA").unwrap();
+    replay.click("ExternalColorConfirm").unwrap();
+    assert_eq!(color(&replay), Some(0x11223380));
+    assert_eq!(
+        replay
+            .ui()
+            .link
+            .as_ref()
+            .unwrap()
+            .form
+            .as_ref()
+            .unwrap()
+            .patch()
+            .unwrap(),
+        serde_json::json!({"rotation":{"z":15.0},"anchor":{"y":0.25},"color":"11223380"})
+    );
     replay.click("LinkRevert").unwrap();
     assert!(!replay.ui_mut().block_link_exit());
     replay.ui_mut().link.as_mut().unwrap().remote_dirty = true;

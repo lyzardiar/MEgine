@@ -49,7 +49,7 @@ pub(super) fn hex(color: [f32; 4]) -> String {
     format!("{r:02X}{g:02X}{b:02X}{a:02X}")
 }
 
-pub(super) fn rgb([h, s, v]: [f32; 3], alpha: f32) -> [f32; 4] {
+pub(crate) fn rgb([h, s, v]: [f32; 3], alpha: f32) -> [f32; 4] {
     let ramp = |offset: f32| v * (1.0 - s * (2.0 - ((h * 6.0 + offset).rem_euclid(6.0) - 3.0).abs()).clamp(0.0, 1.0));
     [ramp(0.0), ramp(4.0), ramp(2.0), alpha]
 }

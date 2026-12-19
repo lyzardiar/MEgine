@@ -10,7 +10,8 @@ use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
 mod numeric;
 mod palette;
-use numeric::{Draft, Mode, rgb};
+use numeric::{Draft, Mode};
+pub(crate) use numeric::rgb;
 use palette::{PAGE_SIZE, Palette};
 
 const OWNED_HEADER: &str = "ColorPicker::owned_header:";
@@ -59,14 +60,18 @@ impl Wheel {
 
     pub(crate) fn hsv_tracks(&self) -> bool { self.mode == Mode::Hsv }
 
-    pub(crate) fn hsv(&self, [r,g,b,_]: [f32; 4]) -> [f32; 3] {
+    pub(crate) fn hsv(&self, color: [f32; 4]) -> [f32; 3] {
+        Self::rgb_to_hsv(color, [self.hue, self.saturation, 0.0])
+    }
+
+    pub(crate) fn rgb_to_hsv([r,g,b,_]: [f32; 4], [hue,saturation,_]: [f32; 3]) -> [f32; 3] {
         let v = r.max(g).max(b);
         let d = v - r.min(g).min(b);
-        let h = if d <= 1e-6 { self.hue } else {
+        let h = if d <= 1e-6 { hue } else {
             let sector = if v == r { (g - b) / d } else if v == g { 2.0 + (b - r) / d } else { 4.0 + (r - g) / d };
             (sector / 6.0).rem_euclid(1.0)
         };
-        [h, if v <= 1e-6 { self.saturation } else { d / v }, v]
+        [h, if v <= 1e-6 { saturation } else { d / v }, v]
     }
 }
 

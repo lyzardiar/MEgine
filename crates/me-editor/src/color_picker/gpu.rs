@@ -2,7 +2,7 @@
 use me_gpu::{GpuDevice, wgpu};
 use me_ui::PaintOutput;
 
-pub(super) const WHEEL: u32 = 0x0ffe_0000;
+pub(crate) const WHEEL: u32 = 0x0ffe_0000;
 pub(crate) fn slot(id: u32) -> bool { (WHEEL..WHEEL + 5).contains(&id) }
 
 pub(crate) struct Painter {

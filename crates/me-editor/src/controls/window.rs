@@ -15,6 +15,7 @@ impl crate::NativeEditorRunner {
     pub(crate) fn handle_focus_lost(&mut self) {
         crate::script_hot_reload::focus_changed(&mut self.editor_state);
         self.editor_touch = None;
+        self.editor_state.external_projects.release_pointer();
         self.controls.cancel_canvas_drag(&mut self.editor_state, &mut self.app);
         if self.editor_state.numeric_field.as_deref().is_some_and(crate::inspector_canvas_group_actions::is_alpha_field) {
             crate::keyboard::finish_text_focus(&mut self.editor_state, &mut self.app);

@@ -3,12 +3,17 @@ use super::*;
 pub(super) fn attach(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
     let state = ui.state;
     let Some(dialog) = state.external_projects.dialog.as_ref() else { return; };
-    let width_modal = if matches!(dialog, Dialog::ProbeReport) { 780.0_f32 } else { 622.0_f32 }.min((width - 32.0).max(0.0));
+    let width_modal = match dialog {
+        Dialog::ProbeReport => 780.0_f32,
+        Dialog::CreatorColor(_) => 520.0,
+        _ => 622.0,
+    }.min((width - 32.0).max(0.0));
     let height_modal = match dialog {
         Dialog::Settings => 298.0, Dialog::Disable { .. } => 142.0, Dialog::Folder(_) => 184.0, Dialog::Pending => 174.0,
         Dialog::Rejected => 270.0, Dialog::Choice { matches, .. } => 154.0 + matches.len().min(8) as f32 * ROW,
         Dialog::ProbeReport => 560.0,
         Dialog::CreatorScenes { .. } => 306.0,
+        Dialog::CreatorColor(_) => 352.0,
         Dialog::CreatorLink(Ok(plan)) if plan.entry != plan.document => 287.0,
         Dialog::CreatorLink(_) => 263.0,
     }.min((height - 32.0).max(0.0));
@@ -61,6 +66,11 @@ pub(super) fn attach(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
             footer(ui, panel, width, h, &[("ExternalCancel", "Back", 80.0)]);
         }
         Dialog::CreatorScenes { page } => creator_scenes(ui, panel, width, h, *page),
+        Dialog::CreatorColor(picker) => {
+            heading(ui, panel, width, "Choose color");
+            super::color::attach(ui, panel, width, h, picker);
+            footer(ui, panel, width, h, &[("ExternalColorConfirm", "Use color", 94.), ("ExternalCancel", "Cancel", 80.)]);
+        }
         Dialog::CreatorLink(plan) => creator_link(ui, panel, width, h, plan),
     }
 }
