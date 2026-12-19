@@ -191,6 +191,29 @@ fn connect(root: &Path, engine: &Path, cancelled: &AtomicBool) -> Result<(), Str
     }
 }
 
+// A status probe can briefly own Creator's single request slot while a
+// game closes. Retry only a definite rejection, never an ambiguous timeout.
+fn notify_stopped(
+    mut request: impl FnMut() -> Result<Value, String>,
+    cancelled: &AtomicBool,
+) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_secs(4);
+    let busy = "Creator Link is busy.";
+    loop {
+        if cancelled.load(Ordering::Acquire) {
+            return Err("Cancelled.".into());
+        }
+        match request() {
+            Ok(reply) if reply["state"] == "idle" => return Ok(()),
+            Ok(_) => return Err("Window closed. Creator did not confirm Stop.".into()),
+            Err(e) if e.starts_with(busy) && Instant::now() < deadline => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err(e) => return Err(format!("Window closed. Could not confirm Stop: {e}")),
+        }
+    }
+}
+
 fn execute(
     root: &Path,
     path: &str,
@@ -293,12 +316,60 @@ fn execute(
         Action::Stop(player) => {
             // This local close also works if the user has already closed Creator.
             player.stop()?;
-            let _ = request("stop", json!({}));
+            notify_stopped(|| request("stop", json!({})), cancelled)?;
             Ok(Reply::Stopped)
         }
         Action::Script => {
             command("editScript")?;
             Ok(Reply::Script)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_status_probe_cannot_swallow_the_stop_notification() {
+        let cancelled = AtomicBool::new(false);
+        let mut attempts = 0;
+        notify_stopped(
+            || {
+                attempts += 1;
+                if attempts == 1 {
+                    Err("Creator Link is busy. Wait for the previous operation.".into())
+                } else {
+                    Ok(json!({"state":"idle"}))
+                }
+            },
+            &cancelled,
+        )
+        .unwrap();
+        assert_eq!(attempts, 2);
+    }
+
+    #[test]
+    fn stop_distinguishes_cancellation_ambiguous_delivery_and_unexpected_status() {
+        let cancelled = AtomicBool::new(false);
+        for reply in [
+            Err("Creator Link timed out.".to_string()),
+            Err("Creator Link is offline.".to_string()),
+            Ok(json!({"state":"ready"})),
+        ] {
+            let mut calls = 0;
+            let error = notify_stopped(
+                || {
+                    calls += 1;
+                    reply.clone()
+                },
+                &cancelled,
+            )
+            .unwrap_err();
+            assert!(error.contains("Window closed"));
+            assert_eq!(calls, 1);
+        }
+        cancelled.store(true, Ordering::Release);
+        assert!(notify_stopped(|| panic!("must not send"), &cancelled).is_err());
     }
 }

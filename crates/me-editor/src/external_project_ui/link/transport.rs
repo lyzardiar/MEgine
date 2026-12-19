@@ -113,7 +113,11 @@ fn exchange(endpoint: &Descriptor, method: &str, params: Value) -> Result<Value,
     stream
         .write_all(&body)
         .map_err(|_| "Creator Link connection failed while sending the request.")?;
-    let timeout = if method == "status" { 3 } else { 60 };
+    let timeout = if matches!(method, "status" | "stop") {
+        3
+    } else {
+        60
+    };
     let deadline = Instant::now() + Duration::from_secs(timeout);
     let mut line = Vec::new();
     let mut chunk = [0; 8192];

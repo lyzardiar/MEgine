@@ -905,6 +905,10 @@ impl State {
             return;
         }
         let Some(job) = link.job.as_ref() else {
+            if link.connected && link.player.closed_by_user() {
+                self.link_command("LinkStop");
+                return;
+            }
             self.play_when_ready();
             return;
         };
@@ -1034,7 +1038,7 @@ impl State {
         if name == "LinkStop" {
             if let Some(link) = &mut self.link
                 && link.job.is_none()
-                && link.game_running()
+                && (link.game_running() || link.player.closed_by_user())
             {
                 link.start(link.entry.clone(), Action::Stop(link.player.clone()));
             }

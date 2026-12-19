@@ -18,6 +18,16 @@ impl Player {
         false
     }
 
+    // A manual close needs one notification too. A retired window stays in
+    // the slot only to guard profile reuse and cannot trigger a second Stop.
+    pub(super) fn closed_by_user(&self) -> bool {
+        #[cfg(windows)]
+        if let Some(slot) = self.live.try_lock() {
+            return slot.as_ref().is_some_and(windows::Target::closed_by_user);
+        }
+        false
+    }
+
     pub(super) fn play(
         &self,
         url: &str,
@@ -33,8 +43,9 @@ impl Player {
         {
             // Keep the existing game if validation of the new scene fails.
             let mut slot = self.live.lock();
-            if let Some(old) = slot.as_ref() {
-                old.stop()?;
+            if let Some(old) = slot.as_mut() {
+                old.close_window()?;
+                old.wait_for_profile()?;
                 *slot = None;
             }
             if cancelled.load(Ordering::Acquire) {
@@ -54,9 +65,10 @@ impl Player {
         #[cfg(windows)]
         {
             let mut slot = self.live.lock();
-            if let Some(target) = slot.as_ref() {
-                target.stop()?;
-                *slot = None;
+            if let Some(target) = slot.as_mut() {
+                // The game is stopped when the owned window is gone. Keep the
+                // process handle for profile handoff on the next Play.
+                target.close_window()?;
             }
         }
         Ok(())
@@ -217,11 +229,18 @@ mod windows {
         }
 
         pub(super) fn open(&self) -> bool {
+            if self.window == 0 {
+                return false;
+            }
             let hwnd = self.window as HWND;
             // SAFETY: the process handle is live for at least this call.
             (unsafe { WaitForSingleObject(self.process.as_raw_handle(), 0) == WAIT_TIMEOUT })
                 && window_pid(hwnd) == self.pid
                 && widget(hwnd)
+        }
+
+        pub(super) fn closed_by_user(&self) -> bool {
+            self.window != 0 && !self.open()
         }
 
         fn request_close(&self) -> bool {
@@ -232,20 +251,57 @@ mod windows {
             unsafe { PostMessageW(self.window as HWND, WM_CLOSE, 0, 0) != 0 }
         }
 
-        pub(super) fn stop(&self) -> Result<(), String> {
-            if !self.request_close() {
+        pub(super) fn close_window(&mut self) -> Result<(), String> {
+            if !self.request_close() && self.open() {
                 return Err(
                     "Edge declined the close request. Close the game window manually.".into(),
                 );
             }
-            // The profile stays locked briefly after the last window disappears.
-            if unsafe { WaitForSingleObject(self.process.as_raw_handle(), 5000) } != WAIT_OBJECT_0 {
+            let deadline = Instant::now() + Duration::from_secs(6);
+            while self.open() {
+                if Instant::now() >= deadline {
+                    return Err("Game is still open. Check Edge before trying again.".into());
+                }
+                std::thread::sleep(Duration::from_millis(40));
+            }
+            // Never send another close request to a potentially recycled HWND.
+            self.window = 0;
+            Ok(())
+        }
+
+        pub(super) fn wait_for_profile(&self) -> Result<(), String> {
+            // Chromium releases the per-project profile after its window has
+            // closed. This wait belongs to the next launch, not the Stop RPC.
+            // SAFETY: the OwnedHandle stays live through the wait.
+            if unsafe { WaitForSingleObject(self.process.as_raw_handle(), 12_000) } != WAIT_OBJECT_0
+            {
                 return Err(
                     "The game player is still closing. Check Edge before running again.".into(),
                 );
             }
             Ok(())
         }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn closing_an_absent_window_never_waits_for_the_process() {
+        // Use an actual live process that will not exit during this test.
+        // SAFETY: Opening our own process grants only synchronization rights.
+        let raw = unsafe { OpenProcess(PROCESS_SYNCHRONIZE, 0, std::process::id()) };
+        assert!(!raw.is_null());
+        let mut target = Target {
+            // An invalid, previously assigned window handle.
+            window: usize::MAX,
+            pid: std::process::id(),
+            // SAFETY: this non-null OpenProcess result is owned exactly once.
+            process: unsafe { OwnedHandle::from_raw_handle(raw) },
+        };
+        assert!(target.closed_by_user());
+        target.close_window().unwrap();
+        assert!(!target.open());
+        assert!(!target.closed_by_user());
+        assert_eq!(unsafe { WaitForSingleObject(raw, 0) }, WAIT_TIMEOUT);
     }
 
     impl Drop for Target {
