@@ -199,14 +199,20 @@ impl Ports {
                 meta.write(&target).map_err(error)?;
                 self.assets.insert(key, id);
             }
-            let slot_id = record.scripts_next_slot_id.unwrap_or(1);
+            let slot_id = record.scripts_next_slot_id.unwrap_or_default().max(
+                me_script::ScriptComponents::inferred_next_slot_id(&record.scripts),
+            );
+            if slot_id == u32::MAX {
+                return Err("Script slots exhausted".into());
+            }
             record.scripts.push(ScriptSlot {
                 slot_id,
                 script_guid: Some(guid),
                 script_path: path.clone(),
                 ..Default::default()
             });
-            record.scripts_next_slot_id = Some(slot_id + 1);
+            // A contiguous sequence is implicit in the native scene format.
+            record.scripts_next_slot_id = None;
             report.push(json!({"ownerComponent":b.owner_component,"reference":b.reference,"sourceComponent":b.source_component,"nativeComponent":b.native_component,"entity":record.stable_id,"slot":slot_id,"script":path,"guid":guid.to_string()}));
         }
         Ok(report)

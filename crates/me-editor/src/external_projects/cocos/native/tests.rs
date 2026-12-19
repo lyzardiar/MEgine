@@ -157,7 +157,13 @@ fn native_ports_require_explicit_matching_references_and_survive_prefab_save() {
     let scene = me_scene::load_scene_ron(&out.join("assets/scenes/Menu.mscene.ron")).unwrap();
     let title = scene.entities.iter().find(|e| e.name == "Title").unwrap();
     assert!(title.prefab_link.is_some());
-    assert_eq!(title.scripts_next_slot_id, Some(2));
+    let restored = me_script::ScriptComponents::from_slots(
+        title.scripts.clone(),
+        title.scripts_next_slot_id.unwrap_or_default(),
+    );
+    assert_eq!(restored.next_slot_id, 2);
+    assert_eq!(restored.slots.len(), 1);
+    assert_eq!(restored.slots[0].slot_id, 1);
     assert_eq!(title.scripts[0].script_guid, Some(meta.guid));
     assert_eq!(title.scripts[0].script_path, path);
     assert_eq!(fs::read_to_string(out.join(path)).unwrap(), code);
