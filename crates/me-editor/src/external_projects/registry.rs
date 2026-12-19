@@ -174,6 +174,13 @@ impl Registry {
         self.start_document(path, true)
     }
 
+    pub fn linked_document_matches(&self, path: &str) -> bool {
+        self.session.as_ref().is_some_and(|session| !session.stale
+            && session.data.assets.entries().iter().any(|asset| !asset.directory && asset.path == path
+                && matches!(asset.kind.as_str(), "scene" | "prefab"))
+            && session.source.linked_document_matches(path))
+    }
+
     fn start_document(&mut self, path: &str, linked: bool) -> Result<(), String> {
         if self.busy() { return Err("An external project job is already running.".into()); }
         let session = self.session.as_ref().ok_or("Open a Creator project first.")?;

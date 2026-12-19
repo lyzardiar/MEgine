@@ -169,6 +169,17 @@ impl Source {
         Ok(())
     }
 
+    // Compare the selected document and its sidecar with the published index.
+    // Unlike file(), this also checks eagerly captured scene bytes against disk.
+    pub fn linked_document_matches(&self, path: &str) -> bool {
+        self.scope == Scope::Creator
+            && path.starts_with("assets/")
+            && (path.ends_with(".scene") || path.ends_with(".prefab"))
+            && self.ensure_current().is_ok()
+            && self.verify_linked_path(path).is_ok()
+            && self.verify_linked_path(&format!("{path}.meta")).is_ok()
+    }
+
     // Only the explicitly selected, previously readable document may change.
     // Keep the replacement private to the worker until the preview is complete.
     pub fn begin_linked_reload(&mut self, path: &str) -> Result<(), ReadError> {

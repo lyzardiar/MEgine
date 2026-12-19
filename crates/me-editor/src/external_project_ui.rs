@@ -296,6 +296,13 @@ impl State {
         if let Some(id) = self.session().and_then(|session| session.data.scenes.iter().find(|scene| scene.path == path)).map(|scene| scene.id.clone()) {
             self.open_scene(id);
         } else if path.ends_with(".prefab") {
+            if self.link.is_some() && !self.registry.linked_document_matches(&path) {
+                if self.registry.start_linked_reload(&path).is_err() {
+                    self.registry.start_refresh(Some(path.clone()));
+                }
+                self.startup_scene_path = Some(path);
+                return;
+            }
             match self.registry.start_prefab(&path) {
                 Ok(()) => self.startup_scene_path = Some(path),
                 Err(error) => self.unavailable_scene(error),

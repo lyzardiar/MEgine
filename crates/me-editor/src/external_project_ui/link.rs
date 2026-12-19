@@ -8,16 +8,9 @@ mod worker;
 use super::{Content, Selection, State};
 use form::{Caret, Form};
 use serde_json::{Value, json};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::mpsc::TryRecvError;
-use std::time::SystemTime;
 use worker::{Action, Job, Reply};
-
-type Stamp = (SystemTime, u64);
-fn stamp(root: &Path, path: &str) -> Option<Stamp> {
-    let metadata = root.join(path).metadata().ok()?;
-    Some((metadata.modified().ok()?, metadata.len()))
-}
 
 pub(super) struct Link {
     root: PathBuf,
@@ -35,7 +28,6 @@ pub(super) struct Link {
     start: bool,
     play_after_open: Option<String>,
     open_path: Option<String>,
-    modified: Option<Stamp>,
     reload: Option<String>,
     pending_selection: Option<(Vec<usize>, Form)>,
 }
@@ -129,6 +121,78 @@ fn node_indices_accept_root_and_reject_malformed_or_deep_selections() {
     }
 }
 
+#[test]
+fn saved_document_switch_and_inspect_reload_before_using_old_hierarchy() {
+    use std::{
+        fs,
+        time::{Duration, Instant},
+    };
+
+    let sandbox = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = sandbox.path();
+    fs::create_dir(root.join("assets")).unwrap();
+    fs::create_dir_all(root.join("extensions/mengine-link")).unwrap();
+    fs::write(root.join("extensions/mengine-link/main.js"), "").unwrap();
+    fs::write(
+        root.join("package.json"),
+        r#"{"name":"Example","creator":{"version":"3.8.5"}}"#,
+    )
+    .unwrap();
+    let a = "assets/A.scene";
+    let b = "assets/B.scene";
+    let save = |path: &str, name: &str| {
+        fs::write(
+            root.join(path),
+            json!([
+                {"__type__":"cc.SceneAsset","scene":{"__id__":1}},
+                {"__type__":"cc.Scene","_name":name}
+            ])
+            .to_string(),
+        )
+        .unwrap();
+    };
+    save(a, "First");
+    save(b, "Original");
+
+    let mut state = State::with_registry(super::Registry::memory());
+    state.registry.set_enabled("cocos.creator", true).unwrap();
+    state.registry.start_with(root.to_owned(), "cocos.creator");
+    let settle = |state: &mut State| {
+        let start = Instant::now();
+        while state.registry.busy() {
+            state.poll();
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    };
+    settle(&mut state);
+    state
+        .enable_creator_link(root.to_owned(), root.to_owned(), a.into(), false)
+        .unwrap();
+    state.link.as_mut().unwrap().start = false; // Exercise only the local snapshot.
+    state.open_scene_path(a.into());
+
+    save(b, "Revised");
+    state.open_scene_path(b.into());
+    assert!(state.registry.busy());
+    assert!(!state.link_busy());
+    settle(&mut state);
+    assert_eq!(state.scene().unwrap().name, "Revised");
+
+    // A second save after opening must also block any RPC based on the old
+    // hierarchy, even when the selected node has a reusable serialized index.
+    let scene = state.scene().unwrap();
+    state.selected = Some(Selection::Node(scene.node(scene.root).unwrap().id.clone()));
+    save(b, "Edited");
+    state.link_command("LinkInspect");
+    assert!(state.registry.busy());
+    assert!(!state.link_busy());
+    assert!(state.selected.is_none());
+    settle(&mut state);
+    assert_eq!(state.scene().unwrap().name, "Edited");
+    assert!(state.registry.linked_document_matches(b));
+}
+
 impl Link {
     pub(super) fn committing(&self) -> bool {
         self.job.as_ref().is_some_and(|job| job.changes_document)
@@ -167,7 +231,6 @@ impl Link {
         self.remote_dirty = doc["dirty"] == true;
         if self.open_path.as_ref() != Some(&path) {
             self.form = None;
-            self.modified = stamp(&self.root, &path);
         }
         self.open_path = Some(path.clone());
         self.connected = true;
@@ -278,7 +341,6 @@ impl State {
             window: std::sync::Weak::new(),
             start: true,
             open_path: None,
-            modified: None,
             reload: None,
             pending_selection: None,
         });
@@ -373,10 +435,14 @@ impl State {
         let Some(path) = self.scene().map(|scene| scene.path.clone()) else {
             return;
         };
-        let Some(link) = &mut self.link else { return };
-        if link.reload.is_some() || link.dirty() {
+        let Some(link) = &self.link else { return };
+        if link.reload.is_some() || link.dirty() || self.link_busy() || self.registry.busy() {
             return;
         }
+        if !self.ensure_linked_snapshot(&path) {
+            return;
+        }
+        let link = self.link.as_mut().unwrap();
         link.form = None;
         link.editing = false;
         if link.connected && link.open_path.as_ref() != Some(&path) {
@@ -388,6 +454,41 @@ impl State {
                 },
             );
         }
+    }
+
+    // A newly opened Creator document may have been saved after our index was
+    // built. Never inspect a locator derived from that previous hierarchy.
+    // A dirty draft remains available for copying/reverting if disk changed.
+    fn ensure_linked_snapshot(&mut self, path: &str) -> bool {
+        if self.registry.linked_document_matches(path) {
+            return true;
+        }
+        let Some(link) = &mut self.link else {
+            return false;
+        };
+        if link.dirty() {
+            link.message(
+                true,
+                "The saved file changed. Revert the draft and Sync before editing.",
+            );
+            return false;
+        }
+        link.form = None;
+        link.editing = false;
+        link.pending_selection = None;
+        if matches!(
+            self.selected,
+            Some(Selection::Node(_) | Selection::Component(_))
+        ) {
+            self.selected = None;
+            self.targeted_field = None;
+        }
+        link.message(
+            false,
+            "File changed. Select the node again after the layout refreshes.",
+        );
+        self.reload_linked_document(path.to_owned());
+        false
     }
 
     fn reload_linked_document(&mut self, path: String) {
@@ -410,7 +511,7 @@ impl State {
     }
 
     pub(super) fn finish_link_refresh(&mut self) {
-        let Some(path) = self.link.as_mut().and_then(|link| link.reload.take()) else {
+        let Some(path) = self.link.as_ref().and_then(|link| link.reload.clone()) else {
             return;
         };
         let Some(id) = self
@@ -419,6 +520,7 @@ impl State {
             .map(|s| s.id.clone())
         else {
             if let Some(l) = &mut self.link {
+                l.reload = None;
                 l.pending_selection = None;
                 l.message(true, "Document no longer indexed. Use Refresh.");
             }
@@ -428,7 +530,7 @@ impl State {
             self.open_scene(id);
         }
         let link = self.link.as_mut().unwrap();
-        link.modified = stamp(&link.root, &path);
+        link.reload = None;
         link.message(false, "Saved file in sync");
         if let Some((indices, form)) = link.pending_selection.take() {
             if self.select_linked_node(&indices, &form).is_some() {
@@ -446,6 +548,14 @@ impl State {
                     "File synced. Select the node again in the updated tree.",
                 );
             }
+        } else if link.connected && link.open_path.as_ref() != Some(&path) {
+            link.start(
+                path,
+                Action::Select {
+                    locator: None,
+                    focus: false,
+                },
+            );
         }
     }
 
@@ -476,7 +586,7 @@ impl State {
         let Some(path) = &link.open_path else { return };
         if self.scene().is_none_or(|s| s.path != *path)
             || link.dirty()
-            || link.modified == stamp(&link.root, path)
+            || self.registry.linked_document_matches(path)
         {
             return;
         }
@@ -550,9 +660,23 @@ impl State {
         };
         let link = self.link.as_mut().unwrap();
         link.job = None;
+        let was_connected = link.connected;
         match result.and_then(|reply| link.accept(reply)) {
             Ok(Some(path)) => self.reload_linked_document(path),
-            Ok(None) => self.play_when_ready(),
+            Ok(None) => {
+                // Connection and indexing can finish in either order. If the
+                // index published first, opening the initial native document
+                // did not run the usual scene-switch check.
+                if !was_connected
+                    && self.link.as_ref().is_some_and(|link| link.connected)
+                    && !self.registry.busy()
+                    && let Some(path) = self.scene().map(|scene| scene.path.clone())
+                    && !self.ensure_linked_snapshot(&path)
+                {
+                    return;
+                }
+                self.play_when_ready();
+            }
             Err(message) => {
                 if message.contains("offline") || message.contains("expired") {
                     link.connected = false;
@@ -658,6 +782,14 @@ impl State {
             return;
         }
         let mut path = self.scene().map(|s| s.path.clone()).unwrap_or_default();
+        let dirty = self.link.as_ref().is_some_and(Link::dirty);
+        let inspect = matches!(name, "LinkInspect" | "LinkOpen") || name == "LinkEditTab" && !dirty;
+        if !path.is_empty()
+            && (inspect || dirty && matches!(name, "LinkApply" | "LinkSave"))
+            && !self.ensure_linked_snapshot(&path)
+        {
+            return;
+        }
         let locator = (matches!(name, "LinkInspect" | "LinkEditTab")
             || name == "LinkOpen"
                 && matches!(

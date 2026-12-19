@@ -263,7 +263,11 @@ fn creator_linked_reload_updates_document_references_and_fingerprint_without_res
     let fingerprint = session.fingerprint.clone();
     let assets = Arc::clone(&session.data.assets);
     let old_source = session.source.fork(Arc::new(AtomicBool::new(false)));
+    assert!(registry.linked_document_matches(LINKED_PREFAB));
+    assert!(registry.linked_document_matches(LINKED_SCENE));
     save_linked_prefab(root);
+    assert!(!registry.linked_document_matches(LINKED_PREFAB));
+    assert!(registry.linked_document_matches(LINKED_SCENE));
     registry.start_linked_reload(LINKED_PREFAB).unwrap();
     assert!(registry.start_linked_reload(LINKED_SCENE).is_err());
     registry.cancel();
@@ -284,16 +288,19 @@ fn creator_linked_reload_updates_document_references_and_fingerprint_without_res
     assert_eq!(saved.objects[1]["script"]["__uuid__"], LINKED_SCRIPT);
     assert!(session.list_references(&saved.id, 0).items.iter().any(|r| r.target_path.as_deref() == Some("assets/Script.ts")));
     assert_eq!(session.viewport.as_ref().unwrap().0, saved.id);
+    assert!(registry.linked_document_matches(LINKED_PREFAB));
     assert!(session.data.issues.iter().any(|issue| issue.path == LINKED_SCENE && issue.code == "INVALID_REFERENCE"));
     registry.start_prefab(LINKED_PREFAB).unwrap();
     assert!(matches!(replay::wait(&mut registry), Ok(JobResult::Refreshed)));
 
     fs::write(root.join(LINKED_SCENE), br#"[{"__type__":"cc.SceneAsset","scene":{"__id__":1}},{"__type__":"cc.Scene","_name":"New"}]"#).unwrap();
+    assert!(!registry.linked_document_matches(LINKED_SCENE));
     registry.start_linked_reload(LINKED_SCENE).unwrap();
     assert!(matches!(replay::wait(&mut registry), Ok(JobResult::Refreshed)));
     let session = registry.session().unwrap();
     assert_eq!(session.data.scenes[0].name, "New");
     assert_eq!(session.viewport.as_ref().unwrap().0, session.data.scenes[0].id);
+    assert!(registry.linked_document_matches(LINKED_SCENE));
     assert!(!session.data.issues.iter().any(|issue| issue.path == LINKED_SCENE && issue.code == "INVALID_REFERENCE"));
     let incremental = session.fingerprint.clone();
     registry.start_refresh(Some(LINKED_SCENE.into()));
