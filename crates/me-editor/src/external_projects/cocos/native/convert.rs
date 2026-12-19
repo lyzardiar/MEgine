@@ -19,7 +19,7 @@ use std::{
 pub(super) const fn entity_id(index: usize) -> u64 {
     index as u64 + 2
 }
-const HOST_CANVAS: u64 = 1;
+pub(super) const HOST_CANVAS: u64 = 1;
 
 // Source nodes use low IDs derived from their serialized object index. Keep
 // generated IDs deterministic per component and below JSON's exact integer limit.
@@ -248,6 +248,7 @@ impl Converter<'_> {
         let mut images = Vec::new();
         let mut button_raw = None;
         let mut mask_raw = None;
+        let mut widget_raw = None;
         for &i in &node.components {
             let component = scene
                 .component(i)
@@ -312,10 +313,17 @@ impl Converter<'_> {
                 }
                 "cc.Mask"=>mask_raw=Some((i,raw)),
                 "cc.Button"=>button_raw=Some((i,raw)),
-                "cc.Layout"|"cc.Widget"=>report.note(node,i,"Preserved saved positions, dynamic layout rules need review"),
+                "cc.Layout"=>report.note(node,i,"Preserved saved positions, dynamic layout rules need review"),
+                "cc.Widget" if widget_raw.is_none()=>widget_raw=Some((i,raw)),
                 "cc.Camera"=>report.note(node,i,"Native overlay does not require the original camera; camera effects not migrated"),
                 _ if component.script_path.is_some()=>report.note(node,i,"Script requires a native port; source code was not executed"),
                 _=>report.note(node,i,"No native component conversion"),
+            }
+        }
+        if let Some((i, raw)) = widget_raw {
+            match super::widgets::apply(scene, node, raw, record, report.resolution) {
+                Ok(kind) => report.count(kind),
+                Err(reason) => report.note(node, i, reason),
             }
         }
         // Some documents serialize the mask before its sprite. Resolve after

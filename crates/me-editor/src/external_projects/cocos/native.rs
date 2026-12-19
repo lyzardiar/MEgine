@@ -13,6 +13,7 @@ mod recipe;
 mod sequence;
 mod skeletons;
 pub(super) mod sprites;
+mod widgets;
 #[cfg(test)]
 mod tests;
 
