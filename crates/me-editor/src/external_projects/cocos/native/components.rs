@@ -169,6 +169,14 @@ pub(super) fn button(record: &mut EntityRecord, raw: &Value) {
         b.pressed_color = color(&raw["_pressedColor"]);
         b.disabled_color = color(&raw["_disabledColor"]);
     }
+    // Creator buttons can target graphics on their children. Canvas hit testing
+    // needs a graphic on the owner even if those children are animated or hidden.
+    if record.ui_image.is_none() && record.ui_text.is_none() {
+        record.ui_image = Some(me_scene::UiImage {
+            color: [1.0, 1.0, 1.0, 0.0],
+            ..Default::default()
+        });
+    }
     if let Some(image) = &mut record.ui_image {
         image.raycast_target = true;
     }
@@ -182,6 +190,37 @@ pub(super) fn button(record: &mut EntityRecord, raw: &Value) {
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn button_with_art_on_children_gets_an_invisible_hit_area() {
+        let mut record = super::super::convert::blank_record();
+        button(&mut record, &json!({"_interactable":false}));
+        let hit = record.ui_image.as_ref().unwrap();
+        assert!(hit.raycast_target && hit.alpha_hit_threshold.is_none());
+        assert_eq!(hit.color[3], 0.);
+        assert!(hit.sprite_path.is_empty() && hit.sprite_guid.is_none());
+        assert!(!record.ui_button.as_ref().unwrap().interactable);
+    }
+
+    #[test]
+    fn button_keeps_authored_graphics_and_text_only_buttons() {
+        let mut record = super::super::convert::blank_record();
+        label(&mut record, &json!({"_string":"下一章"}), false);
+        button(&mut record, &json!({}));
+        assert!(record.ui_image.is_none());
+        assert!(record.ui_text.as_ref().unwrap().raycast_target);
+        let mut record = super::super::convert::blank_record();
+        let tint = [0.1, 0.2, 0.3, 0.6];
+        record.ui_image = Some(me_scene::UiImage {
+            color: tint,
+            raycast_target: false,
+            ..Default::default()
+        });
+        button(&mut record, &json!({}));
+        let image = record.ui_image.as_ref().unwrap();
+        assert!(image.raycast_target);
+        assert_eq!(image.color, tint);
+    }
+
     #[test]
     fn native_label_and_mask_have_editable_components() {
         let mut record = super::super::convert::blank_record();
