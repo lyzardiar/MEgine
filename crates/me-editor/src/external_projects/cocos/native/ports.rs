@@ -1,0 +1,214 @@
+//! Explicit, authored MEngine behaviours. Importing a Creator project on its
+//! own never loads source code, installs an extension or executes game scripts.
+use super::{catalog::Catalog, convert::entity_id, error};
+use crate::external_projects::{cocos::Scene, source::check_chain};
+use me_asset::{AssetMeta, ImporterKind};
+use me_base::AssetGuid;
+use me_script::ScriptSlot;
+use serde::Deserialize;
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+};
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Manifest {
+    document: String,
+    source_sha256: String,
+    bindings: Vec<Binding>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Binding {
+    owner_component: usize,
+    reference: String,
+    source_component: usize,
+    source_node: usize,
+    native_component: String,
+    script: String,
+    guid_bytes: [u8; 16],
+}
+
+#[derive(Default)]
+pub(super) struct Ports {
+    documents: HashMap<String, (PathBuf, Manifest)>,
+    // Disallow aliases even on case-insensitive filesystems and re-check content
+    // on reuse, so two port bundles cannot silently substitute one another.
+    assets: HashMap<String, (String, AssetGuid, [u8; 32])>,
+    guids: HashSet<AssetGuid>,
+    total: usize,
+}
+
+fn check(path: &Path) -> Result<(), String> {
+    check_chain(path)
+        .map_err(|err| format!("Invalid native port file {}: {err:?}", path.display()))?;
+    if !path.is_file() {
+        return Err(format!("Expected a port file: {}", path.display()));
+    }
+    Ok(())
+}
+fn read(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
+    check(path)?;
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .map_err(error)?
+        .take((limit + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(error)?;
+    if bytes.is_empty() || bytes.len() > limit {
+        return Err(format!("Invalid port file size: {}", path.display()));
+    }
+    std::str::from_utf8(&bytes).map_err(error)?;
+    Ok(bytes)
+}
+impl Ports {
+    pub(super) fn load(
+        paths: &[PathBuf],
+        catalog: &Catalog,
+        selected: &[String],
+    ) -> Result<Self, String> {
+        let mut ports = Self::default();
+        for path in paths {
+            let path = std::path::absolute(path).map_err(error)?;
+            check(&path)?;
+            let path = path.canonicalize().map_err(error)?;
+            if path.starts_with(catalog.source.root()) {
+                return Err("Supply trusted native ports outside the source project".into());
+            }
+            let m: Manifest = serde_json::from_slice(&read(&path, 1024 * 1024)?).map_err(error)?;
+            if m.bindings.is_empty()
+                || m.bindings.len() > 1024
+                || !selected.contains(&m.document)
+                || ports.documents.contains_key(&m.document)
+            {
+                return Err(format!(
+                    "Missing, duplicate or unselected native port document: {}",
+                    m.document
+                ));
+            }
+            let bytes = catalog
+                .source
+                .file(&m.document)
+                .map_err(|err| format!("Cannot verify native port source: {err:?}"))?
+                .ok_or("Native port source missing")?;
+            if format!("{:x}", Sha256::digest(&bytes)) != m.source_sha256 {
+                return Err(format!(
+                    "Native port authored for a different revision of {}",
+                    m.document
+                ));
+            }
+            ports.documents.insert(
+                m.document.clone(),
+                (path.parent().ok_or("Missing port folder")?.to_owned(), m),
+            );
+        }
+        Ok(ports)
+    }
+    pub(super) fn attach(
+        &mut self,
+        project: &Path,
+        src: &Scene,
+        scene: &mut me_scene::SceneAsset,
+    ) -> Result<Vec<Value>, String> {
+        let Some((folder, manifest)) = self.documents.remove(&src.path) else {
+            return Ok(Vec::new());
+        };
+        let mut report = Vec::new();
+        let mut fields = HashSet::new();
+        for b in manifest.bindings {
+            let field = || {
+                format!(
+                    "Invalid native binding {}.{} in {}",
+                    b.owner_component, b.reference, src.path
+                )
+            };
+            let owner = src.component(b.owner_component).ok_or_else(field)?;
+            let component = src.component(b.source_component).ok_or_else(field)?;
+            if b.reference.is_empty()
+                || !fields.insert((b.owner_component, b.reference.clone()))
+                || !owner.enabled
+                || !component.enabled
+                || component.node_index != b.source_node
+                || src.objects[b.owner_component]
+                    .get(&b.reference)
+                    .and_then(|v| v["__id__"].as_u64())
+                    != Some(b.source_component as u64)
+            {
+                return Err(field());
+            }
+            let record = scene
+                .entities
+                .iter_mut()
+                .find(|e| e.stable_id == entity_id(b.source_node))
+                .ok_or_else(field)?;
+            match (b.native_component.as_str(), component.raw_type.as_str()) {
+                ("UiText", "cc.Label" | "cc.RichText") if record.ui_text.is_some() => {}
+                ("UiImage", "cc.Sprite") if record.ui_image.is_some() => {}
+                ("UiButton", "cc.Button") if record.ui_button.is_some() => {}
+                ("RectTransform", "cc.UITransform") if record.rect_transform.is_some() => {}
+                _ => return Err(field()),
+            }
+            let path = &b.script;
+            if !path.starts_with("scripts/")
+                || !path.ends_with(".js")
+                || path.contains('\\')
+                || path.split('/').any(|part| part == ".")
+            {
+                return Err(format!("Expected a native scripts/*.js path: {path}"));
+            }
+            let relative = me_project::relative_path(Path::new(path)).map_err(error)?;
+            let input = folder.join(&relative);
+            let code = read(&input, 4 * 1024 * 1024)?;
+            let sidecar = read(&AssetMeta::sidecar_path(&input), 64 * 1024)?;
+            let meta: AssetMeta = ron::de::from_bytes(&sidecar).map_err(error)?;
+            let guid = AssetGuid(b.guid_bytes);
+            if meta.guid != guid
+                || b.guid_bytes == [0; 16]
+                || meta.importer != ImporterKind::Script
+                || record.scripts.iter().any(|s| s.script_guid == Some(guid))
+            {
+                return Err(format!(
+                    "Invalid or duplicate native script binding: {path}"
+                ));
+            }
+            let key = path.to_lowercase();
+            let id = (path.clone(), guid, <[u8; 32]>::from(Sha256::digest(&code)));
+            if let Some(previous) = self.assets.get(&key) {
+                if *previous != id {
+                    return Err(format!("Conflicting native script {path}"));
+                }
+            } else {
+                if !self.guids.insert(guid) {
+                    return Err(format!("Duplicate native script GUID {guid}"));
+                }
+                self.total += code.len();
+                if self.total > 64 * 1024 * 1024 {
+                    return Err("Native port code exceeds 64 MiB".into());
+                }
+                let target = project.join(&relative);
+                fs::create_dir_all(target.parent().ok_or("Invalid script path")?).map_err(error)?;
+                fs::File::create_new(&target)
+                    .and_then(|mut f| f.write_all(&code))
+                    .map_err(error)?;
+                meta.write(&target).map_err(error)?;
+                self.assets.insert(key, id);
+            }
+            let slot_id = record.scripts_next_slot_id.unwrap_or(1);
+            record.scripts.push(ScriptSlot {
+                slot_id,
+                script_guid: Some(guid),
+                script_path: path.clone(),
+                ..Default::default()
+            });
+            record.scripts_next_slot_id = Some(slot_id + 1);
+            report.push(json!({"ownerComponent":b.owner_component,"reference":b.reference,"sourceComponent":b.source_component,"nativeComponent":b.native_component,"entity":record.stable_id,"slot":slot_id,"script":path,"guid":guid.to_string()}));
+        }
+        Ok(report)
+    }
+}

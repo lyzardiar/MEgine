@@ -114,6 +114,66 @@ fn native_import_is_independent_editable_and_exclusive() {
     );
 }
 #[test]
+fn native_ports_require_explicit_matching_references_and_survive_prefab_save() {
+    use sha2::{Digest, Sha256};
+    let temp = StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = temp.path().join("Source");
+    let out = temp.path().join("Native");
+    fixture(&root);
+    let file = root.join("assets/Menu.prefab");
+    let mut v: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    v[3]["title"] = json!({"__id__":5});
+    fs::write(&file, v.to_string()).unwrap();
+    let code = "export default {onEnable(ctx){ctx.setText('ready')}}";
+    let path = "scripts/ui.js";
+    let script = temp.path().join(path);
+    fs::create_dir(script.parent().unwrap()).unwrap();
+    fs::write(&script, code).unwrap();
+    let meta = AssetMeta::for_path(path, ImporterKind::Script);
+    meta.write(&script).unwrap();
+    let mut m = json!({
+        "document":"assets/Menu.prefab",
+        "sourceSha256":format!("{:x}",Sha256::digest(fs::read(&file).unwrap())),
+        "bindings":[{"ownerComponent":3,"reference":"title","sourceComponent":5,"sourceNode":2,
+         "nativeComponent":"UiText","script":path,"guidBytes":meta.guid.0}]
+    });
+    let manifest = temp.path().join("bindings.json");
+    let mut request = args(&root, &out, "assets/Menu.prefab");
+    request.extend(["--import-port".into(), manifest.clone().into_os_string()]);
+    for (key, value) in [
+        ("sourceNode", json!(1)),
+        ("script", json!("scripts/../scripts/ui.js")),
+        ("reference", json!("other")),
+        ("guidBytes", json!(vec![0u8; 16])),
+    ] {
+        let mut bad = m.clone();
+        bad["bindings"][0][key] = value;
+        fs::write(&manifest, bad.to_string()).unwrap();
+        assert!(import(&request).is_err(), "{key}");
+        assert!(!out.exists());
+    }
+    fs::write(&manifest, m.to_string()).unwrap();
+    import(&request).unwrap();
+    let scene = me_scene::load_scene_ron(&out.join("assets/scenes/Menu.mscene.ron")).unwrap();
+    let title = scene.entities.iter().find(|e| e.name == "Title").unwrap();
+    assert!(title.prefab_link.is_some());
+    assert_eq!(title.scripts_next_slot_id, Some(2));
+    assert_eq!(title.scripts[0].script_guid, Some(meta.guid));
+    assert_eq!(title.scripts[0].script_path, path);
+    assert_eq!(fs::read_to_string(out.join(path)).unwrap(), code);
+    assert_eq!(
+        AssetMeta::read(&out.join(path), path, ImporterKind::Script)
+            .unwrap()
+            .guid,
+        meta.guid
+    );
+    m["sourceSha256"] = json!("stale");
+    fs::write(&manifest, m.to_string()).unwrap();
+    request[3] = temp.path().join("stale").into_os_string();
+    assert!(import(&request).unwrap_err().contains("different revision"));
+}
+
+#[test]
 fn native_import_bad_second_document_publishes_no_partial_project() {
     let temp = StagingDir::new(&std::env::temp_dir()).unwrap();
     let root = temp.path().join("Source");

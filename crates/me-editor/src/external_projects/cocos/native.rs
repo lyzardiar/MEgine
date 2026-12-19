@@ -2,6 +2,7 @@
 mod catalog;
 mod components;
 mod convert;
+mod ports;
 mod prefab;
 pub(super) mod sprites;
 #[cfg(test)]
@@ -24,14 +25,16 @@ struct Options {
     root: PathBuf,
     destination: PathBuf,
     documents: Vec<String>,
+    ports: Vec<PathBuf>,
     headless: bool,
 }
-const USAGE: &str = "--import-cocos <source> --import-to <new project> [--import-document assets/path.scene|.prefab]... [--nographics]";
+const USAGE: &str = "--import-cocos <source> --import-to <new project> [--import-document assets/path.scene|.prefab]... [--import-port <trusted-native-bindings.json>]... [--nographics]";
 
 fn parse(args: &[OsString]) -> Result<Options, String> {
     let (mut root, mut destination) = (None, None);
     let mut documents = Vec::new();
     let mut seen = HashSet::new();
+    let mut ports = Vec::new();
     let mut headless = false;
     let mut args = args.iter();
     while let Some(flag) = args.next() {
@@ -48,6 +51,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
             Some("--import-to") if destination.is_none() => {
                 destination = Some(PathBuf::from(value))
             }
+            Some("--import-port") => ports.push(PathBuf::from(value)),
             Some("--import-document") => {
                 let path = value.to_str().ok_or(USAGE)?.replace('\\', "/");
                 let lower = path.to_ascii_lowercase();
@@ -74,6 +78,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
         root: root.ok_or(USAGE)?,
         destination: destination.ok_or(USAGE)?,
         documents,
+        ports,
         headless,
     })
 }
@@ -125,6 +130,7 @@ fn publish(options: Options) -> Result<PathBuf, String> {
     if documents.is_empty() {
         return Err("No scenes found. Select a .prefab with --import-document.".into());
     }
+    let mut ports = ports::Ports::load(&options.ports, &catalog, &documents)?;
     let stage = StagingDir::new(parent).map_err(error)?;
     let project = stage.path();
     for dir in ["assets/scenes", "assets/prefabs", "Migration"] {
@@ -149,6 +155,7 @@ fn publish(options: Options) -> Result<PathBuf, String> {
             }
         }
         let (mut scene, details) = converter.scene(&src, &name)?;
+        let native_ports = ports.attach(project, &src, &mut scene)?;
         let prefab_path = if path.to_ascii_lowercase().ends_with(".prefab") {
             let relative = format!("assets/prefabs/{name}.prefab.ron");
             scene = prefab::with_prefab(project, &relative, &scene, entity_id(src.root))?;
@@ -168,14 +175,14 @@ fn publish(options: Options) -> Result<PathBuf, String> {
         let map_path = format!("Migration/{name}.json");
         let data = json!({
             "source":path, "nativeScene":relative,"nativePrefab":prefab_path,
-            "document":src.id,"nativeSceneGuid":meta.guid.to_string(),"conversion":details,
+            "document":src.id,"nativeSceneGuid":meta.guid.to_string(),"conversion":details,"nativePorts":native_ports,
             "components":src.components,"references":src.references,"diagnostics":src.issues,
             "sourceInstances":src.serialized.as_ref().map(|original|original.nodes.iter()
                 .filter(|n|n.prefab_asset_path.is_some()).map(|n|json!({"sourceNode":n.object_index,"asset":n.prefab_asset_path,"assetId":n.prefab_asset_id})).collect::<Vec<_>>())
         });
         write_json(&project.join(&map_path), &data)?;
         summaries.push(json!({"source":path,"scene":relative,"prefab":prefab_path,"map":map_path,"nodes":src.nodes.len(),
-            "entities":scene.entities.len(),"components":details.converted,"limitations":details.limitations.len()}));
+            "entities":scene.entities.len(),"nativePorts":native_ports.len(),"components":details.converted,"limitations":details.limitations.len()}));
         scenes.push(ProjectSceneEntry {
             guid: meta.guid,
             path: relative,
