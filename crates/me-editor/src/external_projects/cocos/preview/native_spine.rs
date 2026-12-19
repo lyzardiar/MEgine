@@ -1,4 +1,5 @@
 //! Convert setup-pose slots into independent native Canvas images in draw order.
+pub(in crate::external_projects::cocos) mod curves;
 use super::{AssetIndex, Sprite, TextureCache, raster, spine::Spines};
 use crate::external_projects::{Source, cocos::native::sprites::write_texture};
 use glam::Mat4;
