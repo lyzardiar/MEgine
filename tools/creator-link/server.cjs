@@ -47,6 +47,23 @@ async function savedDocument(Editor, documents, name) {
     throw new Error('File saved. Wait for Creator import to finish, then Sync.');
 }
 
+async function focusScene(Editor) {
+    // 3.8.5 can return false for an already focused Scene tab. Activating
+    // the tab and raising its top-level window are two separate operations.
+    if (!await Editor.Panel.focus('scene') && !await Editor.Panel.has('scene')) {
+        throw new Error('Document open. Activate the Scene panel in Creator.');
+    }
+    if (!process.versions.electron) return;
+    const {BrowserWindow} = require('electron');
+    const windows = BrowserWindow.getAllWindows().filter(w => !w.isDestroyed() &&
+        w.getTitle().endsWith(' - Cocos Creator 3.8.5') && (w.isVisible() || w.isMinimized()));
+    if (windows.length === 1) {
+        const [window] = windows;
+        if (window.isMinimized()) window.restore();
+        window.focus();
+    }
+}
+
 function commands(Editor, documents, play) {
     const ask = (pkg, name, ...args) => Editor.Message.request(pkg, name, ...args);
     return async (method, p) => {
@@ -67,9 +84,7 @@ function commands(Editor, documents, play) {
                 const opened = await documents.open(p.path);
                 // Only an explicit "Open in Creator" may activate its panel.
                 // Keep typing and hierarchy selection in the host uninterrupted.
-                if (p.focus === true && !await Editor.Panel.focus('scene')) {
-                    throw new Error('Document open. Activate the Scene panel in Creator.');
-                }
+                if (p.focus === true) await focusScene(Editor);
                 return opened;
             }
             case 'inspect': return documents.inspect(p.path, p.node);

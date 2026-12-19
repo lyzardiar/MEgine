@@ -46,6 +46,11 @@ test('focuses the native panel only on explicit open after a successful document
     assert.deepEqual(calls,[]);
     assert.deepEqual(await dispatch('open',{path:opened.path,focus:true}),opened);
     assert.deepEqual(calls,['scene']);
+    editor.Panel.focus = async () => false;
+    editor.Panel.has = async () => true;
+    assert.deepEqual(await dispatch('open',{path:opened.path,focus:true}),opened);
+    editor.Panel.has = async () => false;
+    await assert.rejects(dispatch('open',{path:opened.path,focus:true}), /Activate/);
 });
 
 test('sync reads the active document and its selection only after import', async () => {
