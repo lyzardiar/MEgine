@@ -4,9 +4,11 @@ use image::{Pixel, Rgba, RgbaImage};
 use me_ecs::WorldTransform;
 use me_render::{Camera3D, CameraClearFlags, CameraProjection, ExtractedCamera};
 use me_ui::rect_layout::CanvasRect;
+use std::rc::Rc;
 
 const MAX_FRAGMENT_WORK: usize = 3_000_000;
 
+#[derive(Clone)]
 pub(super) struct Draw {
     pose: Mat4,
     rect: CanvasRect,
@@ -14,6 +16,72 @@ pub(super) struct Draw {
     tint: [f32; 4],
     flip: [bool; 2],
     key: (u8, i32, i32, i32, usize),
+    sampling: Sampling,
+    pub(super) clips: Vec<Clip>,
+}
+
+#[derive(Clone, Copy)]
+enum Sampling {
+    Simple,
+    Sliced { x: Axis, y: Axis },
+    Filled(me_base::ImageFillGeometry),
+}
+
+#[derive(Clone, Copy)]
+struct Axis { src: [f32; 2], dst: [f32; 2] }
+
+impl Axis {
+    fn new(target: f32, source: f32, low: f32, high: f32, units: f32) -> Option<Self> {
+        let borders = low + high;
+        if ![target, source, low, high, units].into_iter().all(f32::is_finite)
+            || target <= 0.0 || source <= 0.0 || units <= 0.0 || low < 0.0 || high < 0.0 || borders > source { return None; }
+        let dst = if borders * units > target { [low / borders; 2] }
+            else { [low * units / target, 1.0 - high * units / target] };
+        Some(Self { src: [low / source, 1.0 - high / source], dst })
+    }
+    fn map(self, t: f32) -> f32 {
+        let [a, b] = self.dst;
+        let [u, v] = self.src;
+        if t < a { t / a * u }
+        else if t < b { u + (t - a) / (b - a) * (v - u) }
+        else if b < 1.0 { v + (t - b) / (1.0 - b) * (1.0 - v) }
+        else { 1.0 }
+    }
+}
+
+/// Bound the actual Canvas rectangle, optionally sampling its authored mask alpha.
+#[derive(Clone)]
+pub(super) struct Clip {
+    origin: Vec2,
+    inverse: Mat2,
+    mask: Option<(Rc<Draw>, f32)>,
+}
+
+impl Clip {
+    pub(super) fn rect(rect: CanvasRect, pose: Mat4) -> Option<Self> {
+        let quad = Draw::new(rect, pose, None, [1.0; 4], [false; 2], (2, 0, 0, 0, 0))?.quad(Mat4::IDENTITY);
+        let axes = Mat2::from_cols(quad.x.truncate(), quad.y.truncate());
+        let det = axes.determinant();
+        if !quad.origin.is_finite() || !det.is_finite() || det.abs() < 1e-8 { return None; }
+        Some(Self { origin: quad.origin.truncate(), inverse: axes.inverse(), mask: None })
+    }
+
+    pub(super) fn mask(mut draw: Draw, cutoff: f32) -> Option<Self> {
+        if !cutoff.is_finite() { return None; }
+        let mut clip = Self::rect(draw.rect, draw.pose)?;
+        draw.tint = [1.0; 4];
+        clip.mask = Some((Rc::new(draw), cutoff.clamp(0.0, 1.0)));
+        Some(clip)
+    }
+
+    fn contains(&self, point: Vec2) -> bool {
+        let uv = self.inverse * (point - self.origin);
+        (0.0..1.0).contains(&uv.x) && (0.0..1.0).contains(&uv.y)
+            && self.mask.as_ref().is_none_or(|(draw, cutoff)| {
+                let alpha = draw.pixel(uv)[3] as f32 / 255.0;
+                alpha > 0.0 && alpha >= *cutoff
+            })
+    }
 }
 
 impl Draw {
@@ -22,7 +90,25 @@ impl Draw {
     {
         if !pose.is_finite() || !rect.size().is_finite() || rect.size().min_element() < 0.0
             || tint.iter().any(|value| !value.is_finite()) { return None; }
-        Some(Self { pose, rect, texture, tint: tint.map(|v| v.clamp(0.0, 1.0)), flip, key })
+        Some(Self { pose, rect, texture, tint: tint.map(|v| v.clamp(0.0, 1.0)), flip, key, sampling: Sampling::Simple, clips: Vec::new() })
+    }
+
+    pub(super) fn canvas_sampling(mut self, image: &me_scene::UiImage) -> Option<Self> {
+        use me_base::SpriteDrawMode;
+        self.sampling = match image.draw_mode {
+            SpriteDrawMode::Simple => Sampling::Simple,
+            SpriteDrawMode::Filled => Sampling::Filled(image.fill.build_geometry()),
+            SpriteDrawMode::Sliced => {
+                let Some(texture) = &self.texture else { return Some(self); };
+                let [_, _, w, h] = texture.region.rect_px;
+                let [left, bottom, right, top] = texture.region.border;
+                let size = self.rect.size();
+                let units = (100.0 / texture.region.pixels_per_unit.max(1.0)) / image.effective_pixels_per_unit_multiplier();
+                Sampling::Sliced { x: Axis::new(size.x, w as f32, left, right, units)?, y: Axis::new(size.y, h as f32, bottom, top, units)? }
+            }
+            SpriteDrawMode::Tiled => return None,
+        };
+        Some(self)
     }
 
     fn in_screen(&self) -> bool { self.key.0 == 2 }
@@ -38,7 +124,29 @@ impl Draw {
         }
     }
 
-    fn pixel(&self, uv: Vec2) -> Rgba<u8> {
+    fn pixel(&self, mut uv: Vec2) -> Rgba<u8> {
+        use me_base::ImageFillGeometry;
+        match self.sampling {
+            Sampling::Simple | Sampling::Filled(ImageFillGeometry::Full) => {}
+            Sampling::Sliced { x, y } => { uv = Vec2::new(x.map(uv.x), y.map(uv.y)); }
+            Sampling::Filled(ImageFillGeometry::Empty) => return Rgba([0; 4]),
+            Sampling::Filled(ImageFillGeometry::Bar([l, t, r, b])) => {
+                if !(l..r).contains(&uv.x) || !(t..b).contains(&(1.0 - uv.y)) { return Rgba([0; 4]); }
+            }
+            Sampling::Filled(ImageFillGeometry::Radial(polygons)) => {
+                let point = Vec2::new(uv.x, 1.0 - uv.y);
+                if !polygons.iter().any(|polygon| {
+                    let points = polygon.as_slice();
+                    let mut sign = 0.0f32;
+                    points.iter().zip(points.iter().cycle().skip(1)).all(|(&a, &b)| {
+                        let cross = (b - a).perp_dot(point - a);
+                        if cross.abs() <= 1e-6 { return true; }
+                        if sign == 0.0 { sign = cross.signum(); }
+                        cross.signum() == sign
+                    })
+                }) { return Rgba([0; 4]); }
+            }
+        }
         let mut sample = self.texture.as_ref().map_or([255.0; 4], |texture| {
             let u = if self.flip[0] { 1.0 - uv.x } else { uv.x };
             let v = if self.flip[1] { uv.y } else { 1.0 - uv.y };
@@ -73,6 +181,7 @@ pub(super) struct Picture {
     pub draws: Vec<Draw>,
     viewport: Vec2,
     camera: Option<Camera>,
+    pub(super) require_foreground: bool,
 }
 
 struct Camera {
@@ -103,7 +212,7 @@ impl Picture {
             let clear = Rgba(camera.clear_color.map(|v| (255.0 * v.clamp(0.0, 1.0)).round() as u8));
             Some(Camera { view: extracted.view, near, far, half, clear })
         } else { None };
-        Some(Self { draws: Vec::new(), viewport, camera })
+        Some(Self { draws: Vec::new(), viewport, camera, require_foreground: false })
     }
 }
 
@@ -148,6 +257,7 @@ pub(super) fn rasterize(mut picture: Picture, edge: u32, cancelled: &impl Fn() -
     let mut output = RgbaImage::from_pixel(pixels.x as u32, pixels.y as u32, clear);
     let mut remaining = MAX_FRAGMENT_WORK;
     let mut painted = false;
+    let mut foreground = picture.require_foreground.then(|| vec![0u8; pixels.x as usize * pixels.y as usize]);
     for draw in picture.draws {
         if cancelled() { return None; }
         let (plane, start, span, clip) = if draw.in_screen() { (Mat4::IDENTITY, Vec2::ZERO, picture.viewport, None) }
@@ -166,22 +276,33 @@ pub(super) fn rasterize(mut picture: Picture, edge: u32, cancelled: &impl Fn() -
         let min = min.floor().clamp(Vec2::ZERO, pixels);
         let max = max.ceil().clamp(Vec2::ZERO, pixels);
         let (left, right, bottom, top) = (min.x as u32, max.x as u32, min.y as u32, max.y as u32);
-        remaining = remaining.checked_sub(((right - left) * (top - bottom)) as usize)?;
+        let area = ((right - left) * (top - bottom)) as usize;
+        remaining = remaining.checked_sub(area.checked_mul(1 + draw.clips.len())?)?;
+        let is_foreground = (area as f32) < pixels.x * pixels.y * 0.85;
         for y in bottom..top {
             if cancelled() { return None; }
             for x in left..right {
                 let uv = inv * (Vec2::new(x as f32 + 0.5, y as f32 + 0.5) - origin);
                 if !(0.0..1.0).contains(&uv.x) || !(0.0..1.0).contains(&uv.y) { continue; }
+                let point = start + Vec2::new(x as f32 + 0.5, y as f32 + 0.5) / pixels * span;
+                if !draw.clips.iter().all(|clip| clip.contains(point)) { continue; }
                 if let Some([near, far]) = clip {
                     let distance = -(quad.origin.z + quad.x.z * uv.x + quad.y.z * uv.y);
                     if !(near..=far).contains(&distance) { continue; }
                 }
                 let color = draw.pixel(uv);
                 if color[3] == 0 { continue; }
+                if let Some(coverage) = &mut foreground {
+                    let value = &mut coverage[(y * pixels.x as u32 + x) as usize];
+                    let alpha = u16::from(color[3]);
+                    let behind = u16::from(*value) * (255 - alpha) / 255;
+                    *value = (behind + if is_foreground { alpha } else { 0 }) as u8;
+                }
                 output[(x, pixels.y as u32 - 1 - y)].blend(&color);
                 painted = true;
             }
         }
     }
+    if foreground.is_some_and(|coverage| coverage.iter().filter(|&&value| value >= 32).take(2).count() < 2) { return None; }
     painted.then_some(output)
 }

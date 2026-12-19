@@ -1,6 +1,7 @@
 //! Static authoring thumbnails from bounded Scene, Prefab or 2D clip documents;
 //! construct no ECS world and run no project code.
 mod assets;
+mod canvas_fallback;
 pub(super) mod clip;
 mod mesh;
 mod render;
@@ -22,6 +23,8 @@ use std::{collections::HashMap, path::Path};
 
 const MAX_DOCUMENT_BYTES: u64 = 512 * 1024;
 const MAX_NODES: usize = 384;
+const MAX_CANVAS_DOCUMENT_BYTES: u64 = 1024 * 1024;
+const MAX_CANVAS_NODES: usize = 768;
 const MAX_DEPTH: usize = 24;
 const MAX_EDGE: u32 = super::thumbnails::DETAIL_EDGE;
 
@@ -82,7 +85,8 @@ pub(super) fn decode_indexed(
         }
         let prefab = format == Format::PrefabRon;
         let file = assets.document(path)?;
-        let bytes = assets::read_file(&file, MAX_DOCUMENT_BYTES)?;
+        let limit = if format == Format::SceneBinary { MAX_DOCUMENT_BYTES } else { MAX_CANVAS_DOCUMENT_BYTES };
+        let bytes = assets::read_file(&file, limit)?;
         let source = if format == Format::SceneBinary {
             let records = me_scene::format::read_binary_scene_preview(&bytes, MAX_NODES, &cancelled).ok()?;
             Document {
@@ -93,8 +97,18 @@ pub(super) fn decode_indexed(
             let text = std::str::from_utf8(&bytes).ok()?.trim_start_matches('\u{feff}');
             ron::Options::default().with_recursion_limit(24).from_str(text).ok()?
         };
-        let (placed, order) = source.placements()?;
         let edge = edge.min(MAX_EDGE);
+        let fallback = format != Format::SceneBinary && source.canvas_fallback_candidate(prefab)
+            && (bytes.len() as u64 > MAX_DOCUMENT_BYTES || source.entities.len() > MAX_NODES
+                || source.entities.iter().any(Node::needs_canvas_fallback)
+                || source.entities.iter().filter(|node| node.ui_image.is_some()).count() > assets::MAX_IMAGES);
+        if !fallback && bytes.len() as u64 > MAX_DOCUMENT_BYTES { return None; }
+        let (placed, order) = source.placements(if fallback { MAX_CANVAS_NODES } else { MAX_NODES })?;
+        if fallback {
+            assets.enable_canvas_fallback(&cancelled);
+            let picture = source.canvas_fallback(prefab, &mut assets, &placed, &order, &cancelled)?;
+            return render::rasterize(picture, edge, &cancelled);
+        }
         if order.iter().copied().any(|index| placed[index].active && source.entities[index].visible_mesh().is_some()) {
             return mesh::render(&source, &placed, &order, prefab, edge, &mut assets, &cancelled);
         }
@@ -147,9 +161,9 @@ struct Node {
     #[serde(default)]
     ui_text: Option<IgnoredAny>,
     #[serde(default)]
-    ui_mask: Option<IgnoredAny>,
+    ui_mask: Option<me_scene::UiMask>,
     #[serde(default)]
-    ui_rect_mask_2d: Option<IgnoredAny>,
+    ui_rect_mask_2d: Option<me_scene::RectMask2D>,
     #[serde(default)]
     ui_scroll_rect: Option<IgnoredAny>,
     #[serde(default)]
@@ -159,7 +173,7 @@ struct Node {
     #[serde(default)]
     aspect_ratio_fitter: Option<IgnoredAny>,
     #[serde(default)]
-    ui_canvas_group: Option<IgnoredAny>,
+    ui_canvas_group: Option<me_scene::CanvasGroup>,
     #[serde(default)]
     sprite_skin_2d: Option<IgnoredAny>,
     #[serde(default)]
@@ -282,9 +296,9 @@ impl Node {
 }
 
 impl Document {
-    fn placements(&self) -> Option<(Vec<Placement>, Vec<usize>)> {
+    fn placements(&self, max_nodes: usize) -> Option<(Vec<Placement>, Vec<usize>)> {
         let count = self.entities.len();
-        if !(1..=me_scene::SCENE_SCHEMA_VERSION).contains(&self.schema_version) || count == 0 || count > MAX_NODES { return None; }
+        if !(1..=me_scene::SCENE_SCHEMA_VERSION).contains(&self.schema_version) || count == 0 || count > max_nodes { return None; }
         let ids: HashMap<_, _> = self.entities.iter().enumerate().map(|(index, node)| (node.stable_id, index)).collect();
         if ids.len() != count { return None; }
         let mut children = vec![Vec::new(); count + 1];

@@ -442,3 +442,72 @@ fn document_binary_preview_preserves_unsupported_component_fallback() {
     assert!(decode(root, &ron, 64, || false).0.is_none());
     assert!(decode(root, &bin, 64, || false).0.is_none());
 }
+
+#[test]
+fn complex_canvas_preview_keeps_authored_pixels_inside_alpha_and_rect_masks() {
+    let project = stage();
+    let root = project.path();
+    let mask = root.join("assets/mask.png");
+    RgbaImage::from_fn(8, 8, |x, _| if x < 4 { Rgba([255; 4]) } else { Rgba([0; 4]) }).save(&mask).unwrap();
+    let path = write_scene(root, "ComplexCanvas.mscene.ron", &[
+        node(1, None, "ui_canvas:Some((reference_resolution:(128.0,128.0))),"),
+        node(2, Some(1), "rect_transform:Some((size_delta:(128.0,128.0))),ui_image:Some((color:(1.0,0.0,0.0,1.0))),"),
+        node(3, Some(1), "rect_transform:Some((size_delta:(48.0,48.0))),ui_image:Some((sprite_path:\"assets/mask.png\")),ui_mask:Some((show_mask_graphic:false,)),"),
+        node(4, Some(3), "rect_transform:Some((size_delta:(64.0,32.0))),ui_rect_mask_2d:Some(()),"),
+        node(5, Some(4), "rect_transform:Some((size_delta:(96.0,96.0))),ui_image:Some((color:(0.0,0.0,1.0,1.0))),"),
+        node(6, Some(1), "rect_transform:Some(()),ui_text:Some((text:\"Raster text is optional\")),prefab_link:Some(()),"),
+    ]);
+    let (picture, deps) = decode(root, &path, 128, || false);
+    let pixels = picture.unwrap();
+    assert_eq!(pixels[(54, 64)], Rgba([0,0,255,255]));
+    for point in [(75,64), (54,44), (30,64)] { assert_eq!(pixels[point], Rgba([255,0,0,255])); }
+    assert!(!deps.changed(root));
+    fs::remove_file(&mask).unwrap();
+    assert!(deps.changed(root));
+    assert!(decode(root, &path, 128, || false).0.is_none());
+}
+
+#[test]
+fn complex_prefab_isolates_root_and_rejects_background_only_or_escaped_asset() {
+    let stage = stage();
+    let root = stage.path();
+    let base = [
+        node(1, None, "rect_transform:Some((size_delta:(128.0,64.0))),ui_image:Some((color:(1.0,0.0,0.0,1.0))),"),
+        node(2, Some(1), "rect_transform:Some(()),ui_text:Some((text:\"Title\")),"),
+    ];
+    let visible = node(3, Some(1), "rect_transform:Some((size_delta:(32.0,32.0))),ui_image:Some((color:(0.0,1.0,0.0,1.0))),");
+    let mut nodes = base.to_vec();
+    nodes.push(visible);
+    let path = write_scene(root, "Complex.prefab.ron", &nodes);
+    let image = decode(root, &path, 128, || false).0.unwrap();
+    assert_eq!(image.dimensions(), (128,64));
+    assert_eq!(image[(64,32)], Rgba([0,255,0,255]));
+
+    nodes.push(node(4, Some(1), "rect_transform:Some((size_delta:(12.0,12.0))),ui_image:Some((sprite_path:\"../outside.png\")),"));
+    let path = write_scene(root, "EscapedCanvas.prefab.ron", &nodes);
+    assert!(decode(root, &path, 128, || false).0.is_none());
+
+    let path = write_scene(root, "BackgroundOnly.prefab.ron", &base);
+    assert!(decode(root, &path, 128, || false).0.is_none());
+    let mut many = base.to_vec();
+    many.extend((3..=(MAX_CANVAS_NODES as u64 + 1)).map(|id| node(id, Some(1), "")));
+    let path = write_scene(root, "TooManyCanvasNodes.prefab.ron", &many);
+    assert!(decode(root, &path, 128, || false).0.is_none());
+}
+
+#[test]
+fn complex_canvas_native_fixture_when_requested() {
+    let Some(root) = std::env::var_os("MENGINE_CANVAS_THUMBNAILS_FIXTURE").map(std::path::PathBuf::from) else { return; };
+    let state = crate::state::EditorState::for_project(root.clone(), root.join("assets"));
+    for file in ["PairPage", "LoginPage", "LoadingPage", "NewMainpage"] {
+        for relative in [format!("assets/prefabs/{file}.prefab.ron"), format!("assets/scenes/{file}.mscene.ron")] {
+            let path = root.join(&relative);
+            let (picture, deps) = decode_indexed(&root, &path, 128, Some(&state.asset_refresh.preview_paths), || false);
+            let picture = picture.unwrap_or_else(|| panic!("No recognizable native thumbnail: {relative}"));
+            assert!(!deps.changed(&root));
+            let colors: std::collections::HashSet<_> = picture.pixels().filter(|pixel| pixel[3] != 0).map(|pixel| pixel.0).collect();
+            assert!(colors.len() > 2, "Thumbnail contains no recognizable art: {relative}");
+            println!("{relative}: {}x{}, {} colors", picture.width(), picture.height(), colors.len());
+        }
+    }
+}

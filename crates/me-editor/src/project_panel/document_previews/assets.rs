@@ -7,7 +7,9 @@ use std::{collections::HashMap, fs, io::{Cursor, Read}, path::{Path, PathBuf}, r
 const MAX_IMAGE_BYTES: u64 = 4 * 1024 * 1024;
 const MAX_META_BYTES: u64 = 96 * 1024;
 const MAX_PIXELS: usize = 6 * 1024 * 1024;
-const MAX_IMAGES: usize = 24;
+pub(super) const MAX_IMAGES: usize = 24;
+const MAX_CANVAS_IMAGES: usize = 256;
+const MAX_CANVAS_ENCODED_BYTES: u64 = 24 * 1024 * 1024;
 
 #[derive(Default)]
 pub(in crate::project_panel) struct Dependencies {
@@ -106,6 +108,7 @@ fn read_bounded(path: &Path, limit: u64, cancelled: Option<&dyn Fn() -> bool>) -
     (contents.len() as u64 <= limit).then_some(contents)
 }
 
+#[derive(Clone)]
 pub(super) struct Texture {
     pub pixels: Rc<RgbaImage>,
     pub region: SpriteRegion,
@@ -162,6 +165,8 @@ pub(in crate::project_panel) struct Assets<'a> {
     deps: &'a mut Dependencies,
     images: HashMap<PathBuf, ImageSource>,
     pixels_left: usize,
+    image_limit: usize,
+    encoded_left: u64,
 }
 
 impl<'a> Assets<'a> {
@@ -169,7 +174,14 @@ impl<'a> Assets<'a> {
         let project = project.canonicalize().ok()?;
         let mount = me_project::asset_mount(&project);
         if !mount.is_dir() { return None; }
-        Some(Self { paths: None, cancelled: None, project, mount, deps, images: HashMap::new(), pixels_left: MAX_PIXELS })
+        Some(Self { paths: None, cancelled: None, project, mount, deps, images: HashMap::new(), pixels_left: MAX_PIXELS,
+            image_limit: MAX_IMAGES, encoded_left: u64::MAX })
+    }
+
+    pub(super) fn enable_canvas_fallback(&mut self, cancelled: &'a dyn Fn() -> bool) {
+        self.image_limit = MAX_CANVAS_IMAGES;
+        self.encoded_left = MAX_CANVAS_ENCODED_BYTES;
+        self.cancelled = Some(cancelled);
     }
 
     pub(in crate::project_panel) fn document(&mut self, path: &Path) -> Option<PathBuf> {
@@ -220,7 +232,7 @@ impl<'a> Assets<'a> {
             _ => me_project::relative_path(Path::new(path)).ok()?,
         };
         if !self.images.contains_key(&relative) {
-            if self.images.len() == MAX_IMAGES { return None; }
+            if self.images.len() == self.image_limit { return None; }
             let child = self.load(relative.clone(), ImageKind::Regular)?;
             self.images.insert(relative.clone(), child);
         }
@@ -292,7 +304,8 @@ impl<'a> Assets<'a> {
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound) { return None; }
             (None, SpriteImportSettings::default())
         };
-        let bytes = read_bounded(&source, MAX_IMAGE_BYTES, self.cancelled)?;
+        let bytes = read_bounded(&source, MAX_IMAGE_BYTES.min(self.encoded_left), self.cancelled)?;
+        self.encoded_left = self.encoded_left.checked_sub(bytes.len() as u64)?;
         if self.cancelled.is_some_and(|stop| stop()) { return None; }
         let reader = || ImageReader::with_format(Cursor::new(bytes.as_slice()), format);
         let (w, h) = reader().into_dimensions().ok()?;
