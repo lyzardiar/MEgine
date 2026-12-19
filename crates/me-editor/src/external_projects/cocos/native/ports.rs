@@ -23,6 +23,8 @@ struct Manifest {
     #[serde(default)]
     bindings: Vec<Binding>,
     #[serde(default)]
+    behaviours: Vec<super::behaviours::Behaviour>,
+    #[serde(default)]
     text_waves: Vec<super::motion::TextWave>,
     #[serde(default)]
     image_sequences: Vec<super::sequence::ImageSequence>,
@@ -98,11 +100,13 @@ impl Ports {
             }
             let m: Manifest = serde_json::from_slice(&read(&path, 1024 * 1024)?).map_err(error)?;
             if (m.bindings.is_empty()
+                && m.behaviours.is_empty()
                 && m.text_waves.is_empty()
                 && m.image_sequences.is_empty()
                 && m.generated_ui.is_empty()
                 && m.skeleton_clips.is_empty())
                 || m.bindings.len()
+                    + m.behaviours.len()
                     + m.text_waves.len()
                     + m.image_sequences.len()
                     + m.generated_ui.len()
@@ -290,6 +294,9 @@ impl Ports {
             let (path, guid, slot_id) =
                 self.install_script(project, &folder, record, &b.script, b.guid_bytes)?;
             report.push(json!({"ownerComponent":b.owner_component,"reference":b.reference,"sourceComponent":b.source_component,"nativeComponent":b.native_component,"entity":record.stable_id,"slot":slot_id,"script":path,"guid":guid.to_string()}));
+        }
+        for behaviour in &manifest.behaviours {
+            report.push(behaviour.attach(self, project, &folder, src, scene)?);
         }
         for wave in &manifest.text_waves {
             report.push(super::motion::attach(project, src, scene, wave)?);

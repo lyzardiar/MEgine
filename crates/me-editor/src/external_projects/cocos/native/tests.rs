@@ -113,6 +113,59 @@ fn native_import_is_independent_editable_and_exclusive() {
             .any(|e| e.ui_text.as_ref().is_some_and(|t| t.text == "Edited"))
     );
 }
+
+#[test]
+fn native_behaviour_follows_source_edges_and_persists_entity_fields() {
+    use me_script::{ScriptEntityRef, ScriptFieldValue};
+    use sha2::{Digest, Sha256};
+    let temp = StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = temp.path().join("Source");
+    let out = temp.path().join("Native");
+    fixture(&root);
+    let file = root.join("assets/Menu.prefab");
+    let mut doc: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    doc[3]["panel"] = json!({"__id__":1});
+    fs::write(&file, doc.to_string()).unwrap();
+    let path = "scripts/control.js";
+    let script = temp.path().join(path);
+    fs::create_dir(script.parent().unwrap()).unwrap();
+    fs::write(&script, "export default {fields:{title:{type:'entity'}}}").unwrap();
+    let meta = AssetMeta::for_path(path, ImporterKind::Script);
+    meta.write(&script).unwrap();
+    let field =
+        json!({"name":"title","target":{"reference":"panel","children":[0],"sourceNode":2}});
+    let m = json!({"document":"assets/Menu.prefab","sourceSha256":format!("{:x}",Sha256::digest(fs::read(&file).unwrap())),
+        "behaviours":[{"ownerComponent":3,"script":path,"guidBytes":meta.guid.0,"entityFields":[field]}]});
+    let manifest = temp.path().join("native.json");
+    let mut request = args(&root, &out, "assets/Menu.prefab");
+    request.extend(["--import-port".into(), manifest.clone().into_os_string()]);
+    for bad in [
+        json!([field, field]),
+        json!([{"name":"title","target":{"reference":"panel","children":[0],"sourceNode":1}}]),
+        json!([{"name":"title","target":{"reference":"panel","children":[1],"sourceNode":2}}]),
+    ] {
+        let mut invalid = m.clone();
+        invalid["behaviours"][0]["entityFields"] = bad;
+        fs::write(&manifest, invalid.to_string()).unwrap();
+        assert!(import(&request).is_err());
+        assert!(!out.exists());
+    }
+    fs::write(&manifest, m.to_string()).unwrap();
+    import(&request).unwrap();
+    let scene = me_scene::load_scene_ron(&out.join("assets/scenes/Menu.mscene.ron")).unwrap();
+    let control = scene
+        .entities
+        .iter()
+        .find(|e| !e.scripts.is_empty())
+        .unwrap();
+    let title = scene.entities.iter().find(|e| e.ui_text.is_some()).unwrap();
+    assert_eq!(control.scripts[0].fields[0].name, "title");
+    assert_eq!(
+        control.scripts[0].fields[0].value,
+        ScriptFieldValue::EntityRef(ScriptEntityRef::Entity(title.stable_id))
+    );
+}
+
 #[test]
 fn native_ports_require_explicit_matching_references_and_survive_prefab_save() {
     use sha2::{Digest, Sha256};
