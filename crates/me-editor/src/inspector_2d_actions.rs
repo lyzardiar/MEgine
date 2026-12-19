@@ -213,6 +213,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         return state.selected.is_some_and(|entity| if name == aspect::ADD { aspect::handle(name, state, app, entity) } else { groups::handle(name, state, app, entity) });
     }
     let Some(entity) = state.inspected_entity() else { return false };
+    if crate::inspector_2d::button_scripts::reveal(name, state, app, entity) { return true; }
     if rect_scale::command(name, state, app, entity) { return true; }
     if crate::canvas_binding_ui::tab_control(name)
         && !matches!(name, "CanvasPingCameraBtn" | "CanvasPingFirstSelectedBtn") && object_locked(state, &app.world, entity) {

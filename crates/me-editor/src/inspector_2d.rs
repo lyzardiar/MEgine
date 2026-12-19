@@ -21,6 +21,7 @@ pub(crate) mod text_edit;
 pub(crate) mod text_overflow;
 pub(crate) mod text_style;
 pub(crate) mod adaptive;
+pub(crate) mod button_scripts;
 pub(crate) mod canvas_form;
 pub(crate) mod canvas_renderer;
 pub(crate) mod raycast_padding;
@@ -225,7 +226,9 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             ] { swatch(tree, state, body, id, name, rgba); }
         }
         let name = crate::inspector_2d_actions::binding_name(&button.on_click);
-        picker(tree, state, body, "UiBtnActionPickBtn", "On Click ()", name);
+        let scripts = world.get::<me_script::ScriptComponents>(entity).filter(|scripts| !scripts.slots.is_empty());
+        let action_label = if scripts.is_some() { "Built-in Action" } else { "On Click ()" };
+        picker(tree, state, body, "UiBtnActionPickBtn", action_label, name);
         match &button.on_click {
             ButtonClickBinding::SetText { target_name, template } => {
                 field(tree, state, body, "ActionTarget", "Target Entity", target_name, 24.0);
@@ -245,6 +248,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             ButtonClickBinding::ScriptCallback { fn_name } => { field(tree, state, body, "ActionScript", "JS Function", fn_name, 24.0); }
             ButtonClickBinding::None => {}
         }
+        if let Some(scripts) = scripts { button_scripts::build(tree, state, body, entity, scripts); }
         if world.get::<me_scene::UiInputField>(entity).is_none() { crate::canvas_nav_ui::implicit(tree, state, body, world, entity); }
     }
     crate::inspector_font_ui::build_sources(tree, app, state, parent, entity);
