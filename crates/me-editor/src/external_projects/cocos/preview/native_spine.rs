@@ -10,6 +10,43 @@ use me_scene::{RectTransform, UiImage};
 use serde_json::Value;
 use std::path::Path;
 
+mod sheets;
+
+pub(in crate::external_projects::cocos) struct BakedSlots {
+    pub parts: Vec<Attachment>,
+    pub frames: u32,
+    pub duration: f32,
+}
+
+pub(in crate::external_projects::cocos) fn bake_slots(
+    project: &Path,
+    source: &Source,
+    assets: &AssetIndex,
+    raw: &Value,
+    animation: &str,
+    fps: u32,
+    key: &str,
+    remaining: &mut u64,
+) -> Result<BakedSlots, String> {
+    let samples = super::spine::animated::sample(source, assets, raw, animation, fps)?;
+    let mut parts = Vec::with_capacity(samples.names.len());
+    let tint = super::color(raw, "_color", [255; 4]);
+    for slot in 0..samples.names.len() {
+        source.check_cancelled().map_err(|e| format!("{e:?}"))?;
+        let relative = format!("assets/spine/Motion_{}_{slot:03}.png", &key[..28]);
+        let mut part = sheets::bake(project, &samples, slot, &relative, remaining)?;
+        part.image.color = std::array::from_fn(|c| {
+            f32::from(samples.frames[0][slot].color[c]) * f32::from(tint[c]) / (255.0 * 255.0)
+        });
+        parts.push(part);
+    }
+    Ok(BakedSlots {
+        frames: samples.frames.len() as u32,
+        duration: samples.duration,
+        parts,
+    })
+}
+
 pub(in crate::external_projects::cocos) struct Attachment {
     pub(in crate::external_projects::cocos) name: String,
     pub(in crate::external_projects::cocos) rect: RectTransform,

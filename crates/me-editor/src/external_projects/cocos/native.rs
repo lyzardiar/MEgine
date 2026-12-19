@@ -8,6 +8,7 @@ mod motion;
 mod ports;
 mod prefab;
 mod sequence;
+mod skeletons;
 pub(super) mod sprites;
 #[cfg(test)]
 mod tests;
@@ -169,8 +170,9 @@ fn publish(options: Options) -> Result<PathBuf, String> {
                 return Err(format!("Duplicate output name for {path}"));
             }
         }
-        let (mut scene, details) = converter.scene(&src, &name)?;
-        let native_ports = ports.attach(project, &src, &mut scene)?;
+        let (animations, mut native_ports) = ports.bake_skeletons(project, &catalog, &src)?;
+        let (mut scene, details) = converter.scene(&src, &name, animations)?;
+        native_ports.extend(ports.attach(project, &src, &mut scene)?);
         let prefab_path = if path.to_ascii_lowercase().ends_with(".prefab") {
             let relative = format!("assets/prefabs/{name}.prefab.ron");
             scene = prefab::with_prefab(project, &relative, &scene, entity_id(src.root))?;

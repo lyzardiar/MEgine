@@ -28,6 +28,8 @@ struct Manifest {
     image_sequences: Vec<super::sequence::ImageSequence>,
     #[serde(default)]
     generated_ui: Vec<super::generated_ui::GeneratedUi>,
+    #[serde(default)]
+    skeleton_clips: Vec<super::skeletons::SkeletonClip>,
 }
 
 #[derive(Deserialize)]
@@ -51,6 +53,7 @@ pub(super) struct Ports {
     guids: HashSet<AssetGuid>,
     total: usize,
     sequence_bytes: u64,
+    sheet_bytes: u64,
 }
 
 fn check(path: &Path) -> Result<(), String> {
@@ -97,11 +100,13 @@ impl Ports {
             if (m.bindings.is_empty()
                 && m.text_waves.is_empty()
                 && m.image_sequences.is_empty()
-                && m.generated_ui.is_empty())
+                && m.generated_ui.is_empty()
+                && m.skeleton_clips.is_empty())
                 || m.bindings.len()
                     + m.text_waves.len()
                     + m.image_sequences.len()
                     + m.generated_ui.len()
+                    + m.skeleton_clips.len()
                     > 1024
                 || !selected.contains(&m.document)
                 || ports.documents.contains_key(&m.document)
@@ -129,6 +134,30 @@ impl Ports {
         }
         Ok(ports)
     }
+    pub(super) fn bake_skeletons(
+        &mut self,
+        project: &Path,
+        catalog: &Catalog,
+        src: &Scene,
+    ) -> Result<(HashMap<usize, super::skeletons::Playback>, Vec<Value>), String> {
+        let mut clips = HashMap::new();
+        let mut report = Vec::new();
+        if let Some((_, manifest)) = self.documents.get(&src.path) {
+            let limit = 512 * 1024 * 1024;
+            let mut left = limit - self.sheet_bytes;
+            for request in &manifest.skeleton_clips {
+                if clips.contains_key(&request.owner_component) {
+                    return Err("Duplicate Spine loop port".into());
+                }
+                let (playback, item) = request.bake(project, catalog, src, &mut left)?;
+                clips.insert(request.owner_component, playback);
+                report.push(item);
+            }
+            self.sheet_bytes = limit - left;
+        }
+        Ok((clips, report))
+    }
+
     pub(super) fn install_script(
         &mut self,
         project: &Path,

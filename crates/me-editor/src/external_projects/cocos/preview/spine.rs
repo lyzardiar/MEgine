@@ -2,6 +2,7 @@
 //! sibling paths. No animation, runtime integration or project code is loaded.
 mod atlas;
 mod mesh;
+pub(super) mod animated;
 #[cfg(test)]
 mod tests;
 
@@ -138,6 +139,20 @@ fn load(
     total: &mut usize,
     budget: &mut mesh::Budget,
 ) -> Result<Pose, Report> {
+    with_input(stem, source, textures, total, |data, atlas, image, textures| {
+        setup(&data, skin, atlas, image, &mut mesh::Baker::new(textures, budget))
+    })
+}
+
+// Resolve and bound the same single atlas page for both the initial pose and
+// opt-in native bone clips. Never follow paths provided by the atlas itself.
+fn with_input<T>(
+    stem: &str,
+    source: &Source,
+    textures: &mut TextureCache,
+    total: &mut usize,
+    visit: impl FnOnce(Value, &atlas::Atlas<'_>, &Arc<RgbaImage>, &mut TextureCache) -> Result<T, Report>,
+) -> Result<T, Report> {
     let mut read = |ext: &str| {
         if *total >= MAX_TOTAL_BYTES {
             return Err(Report::limit());
@@ -176,7 +191,7 @@ fn load(
     if image.dimensions() != atlas.size {
         return Err(Report::unsupported("Atlas page dimensions disagree with the PNG."));
     }
-    setup(&data, skin, &atlas, &image, &mut mesh::Baker::new(textures, budget))
+    visit(data, &atlas, &image, textures)
 }
 
 fn setup(

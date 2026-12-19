@@ -23,7 +23,7 @@ const HOST_CANVAS: u64 = 1;
 
 // Source nodes use low IDs derived from their serialized object index. Keep
 // generated IDs deterministic per component and below JSON's exact integer limit.
-fn attachment_id(component: usize, slot: usize) -> Result<u64, String> {
+pub(super) fn attachment_id(component: usize, slot: usize) -> Result<u64, String> {
     let component = u32::try_from(component).map_err(|_| "Spine component index exceeds u32")?;
     let slot = u16::try_from(slot).map_err(|_| "Spine attachment index exceeds u16")?;
     Ok((1u64 << 48) | (u64::from(component) << 16) | u64::from(slot))
@@ -83,6 +83,7 @@ impl Converter<'_> {
         &mut self,
         src: &Scene,
         name: &str,
+        mut animated: HashMap<usize, super::skeletons::Playback>,
     ) -> Result<(SceneAsset, Details), String> {
         let is_prefab = src.path.to_ascii_lowercase().ends_with(".prefab");
         let root = src.node(src.root).ok_or("Missing scene root")?;
@@ -169,7 +170,8 @@ impl Converter<'_> {
                 parents.insert(node.object_index, record.rect_transform.unwrap().pivot);
                 report.count("RectTransform");
             }
-            let attachments = self.apply_components(src, node, &mut record, &mut report)?;
+            let attachments =
+                self.apply_components(src, node, &mut record, &mut report, &mut animated)?;
             report.nodes.push(json!({
                 "sourceNode":node.object_index, "sourceId":node.id, "entity":record.stable_id,
                 "name":node.name,"parent":record.parent_id,"components":node.components,
@@ -221,6 +223,9 @@ impl Converter<'_> {
                 report.count("UiImage");
             }
         }
+        if !animated.is_empty() {
+            return Err("Animated skeleton is not in a reachable Canvas".into());
+        }
         let scene = SceneAsset {
             schema_version: me_scene::SCENE_SCHEMA_VERSION,
             name: name.into(),
@@ -238,6 +243,7 @@ impl Converter<'_> {
         node: &Node,
         record: &mut EntityRecord,
         report: &mut Details,
+        animated: &mut HashMap<usize, super::skeletons::Playback>,
     ) -> Result<Vec<(usize, usize, Attachment)>, String> {
         let mut images = Vec::new();
         let mut button_raw = None;
@@ -260,6 +266,15 @@ impl Converter<'_> {
                 "sp.Skeleton"=>{
                     if record.rect_transform.is_none() {
                         report.note(node, i, "Skeleton has no native Canvas RectTransform; setup attachments were omitted");
+                        continue;
+                    }
+                    if let Some(clip)=animated.remove(&i) {
+                        if record.animation_player_2d.replace(clip.player).is_some(){
+                            return Err(format!("Multiple native animations on {}", node.name));
+                        }
+                        report.count("AnimationPlayer2D");
+                        report.note(node,i,"Default bone animation sampled as native per-slot ImageFrame tracks. Runtime bone editing and changing skins require a separate port.");
+                        images.extend(clip.parts.into_iter().enumerate().map(|(slot,part)|(i,slot,part)));
                         continue;
                     }
                     let (parts, limitation) = native_spine::attachments(
