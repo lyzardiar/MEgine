@@ -136,11 +136,16 @@ fn creator_snapshot_defers_large_payloads_and_isolates_branches() {
     fs::write(root.join("assets/Login.prefab"), b"original").unwrap();
     let mut original = source(root);
     original.configure_creator(None).unwrap();
-    original.capture(|path| cocos::COCOS.retain_file(path)).unwrap();
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let indexed = AtomicUsize::default();
+    original.capture_snapshot(&|path| cocos::COCOS.retain_file(path), &indexed).unwrap();
+    assert_eq!(indexed.load(Ordering::Relaxed), 3);
     assert_eq!(original.reads(), 3);
     assert!(!original.exists("backend/data.json").unwrap());
     fs::write(root.join("backend/data.json"), b"ignored").unwrap();
-    original.validate().unwrap();
+    let verified = AtomicUsize::default();
+    original.validate_snapshot(&verified).unwrap();
+    assert_eq!(verified.load(Ordering::Relaxed), indexed.load(Ordering::Relaxed));
     let fork = original.fork(Arc::new(AtomicBool::new(false)));
     assert!(fork.file("assets/unknown.png").unwrap().is_none());
     assert_eq!(fork.file("assets/a.png.meta").unwrap().unwrap(), b"{}");

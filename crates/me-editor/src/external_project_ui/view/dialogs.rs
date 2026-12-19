@@ -32,7 +32,9 @@ pub(super) fn attach(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
                 format!("{} · {name} {version} · Read-only", probe.name)
             });
             let path = ui.ui().pending.as_deref().map_or_else(String::new, me_project::cache_paths::display);
-            ui.label(panel, "ExternalProgress", if loading.is_some() { "Opening read-only preview…" } else { "Checking project…" }, [13.0, 43.0, width - 26.0, ROW], pk::HI, 13.0);
+            let progress = ui.ui().registry.scan_status();
+            let message = progress.as_deref().unwrap_or(if loading.is_some() { "Opening read-only preview…" } else { "Checking project…" });
+            ui.label(panel, "ExternalProgress", message, [13.0, 43.0, width - 26.0, ROW], pk::HI, 13.0);
             ui.copy_path(panel, "ExternalPendingPath", "Folder", &path, [6.0, 67.0, width - 12.0, ROW], false);
             if let Some(loading) = loading { ui.label(panel, "ExternalDetectedProject", loading, [13.0, 94.0, width - 26.0, ROW], pk::INFO, 12.0); }
             footer(ui, panel, width, h, &[(PREFERENCES, "Preferences…", 112.0), ("ExternalCancel", "Cancel", 80.0)]);

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
-use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
+use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}};
 
 const FILE_LIMIT: u64 = 64 * 1024 * 1024;
 const TREE_LIMIT: usize = 50_000;
@@ -216,17 +216,18 @@ impl Source {
         }
     }
 
+    #[cfg(test)]
     pub fn capture(&mut self, retain: impl Fn(&str) -> bool) -> Result<(), ReadError> {
-        self.capture_snapshot(&retain)
+        self.capture_snapshot(&retain, &AtomicUsize::default())
     }
 
-    fn capture_snapshot(&mut self, retain: &dyn Fn(&str) -> bool) -> Result<(), ReadError> {
-        let mut capture = self.scan(Some(retain))?;
+    pub fn capture_snapshot(&mut self, retain: &dyn Fn(&str) -> bool, scanned: &AtomicUsize) -> Result<(), ReadError> {
+        let mut capture = self.scan(Some(retain), scanned)?;
         if self.scope == Scope::Builtins {
             for entry in &mut capture.entries { entry.path.insert_str(0, "builtin/"); }
         }
         if let Some(builtin) = &mut self.builtins {
-            builtin.capture_snapshot(&|path| path.ends_with(".meta"))?;
+            builtin.capture_snapshot(&|path| path.ends_with(".meta"), scanned)?;
             let engine_digest = builtin.fingerprint().ok_or(ReadError::Changed)?;
             capture.fingerprint = format!("{:x}", Sha256::digest(format!("project\n{}\nbuiltin\n{engine_digest}", capture.fingerprint)));
             capture.issues.extend(builtin.issues().iter().cloned().map(|mut issue| {
@@ -238,12 +239,17 @@ impl Source {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn validate(&self) -> Result<(), ReadError> {
+        self.validate_snapshot(&AtomicUsize::default())
+    }
+
+    pub fn validate_snapshot(&self, scanned: &AtomicUsize) -> Result<(), ReadError> {
         self.ensure_current()?;
         let original = self.captured.as_ref().ok_or(ReadError::Changed)?;
-        let current = self.scan(None)?;
+        let current = self.scan(None, scanned)?;
         if current.signature != original.signature { return Err(ReadError::Changed); }
-        if let Some(builtin) = &self.builtins { builtin.validate()?; }
+        if let Some(builtin) = &self.builtins { builtin.validate_snapshot(scanned)?; }
         Ok(())
     }
 
@@ -286,7 +292,7 @@ impl Source {
         Ok((format!("{:x}", digest.finalize()), bytes))
     }
 
-    fn scan(&self, retain: Option<&dyn Fn(&str) -> bool>) -> Result<Captured, ReadError> {
+    fn scan(&self, retain: Option<&dyn Fn(&str) -> bool>, scanned: &AtomicUsize) -> Result<Captured, ReadError> {
         let mut capture = Captured { entries: Vec::new(), files: BTreeMap::new(), signature: Vec::new(), issues: Vec::new(), fingerprint: String::new() };
         let mut pending = vec![String::new()];
         let mut retained = 0u64;
@@ -378,6 +384,7 @@ impl Source {
                     }
                 };
                 capture.signature.push((entry, hash));
+                scanned.fetch_add(1, Ordering::Relaxed);
             }
         }
         capture.signature.sort_unstable_by(|left, right| left.0.path.cmp(&right.0.path));

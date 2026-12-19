@@ -227,8 +227,9 @@ fn actions(ui: &mut Ui<'_>, root: UiNodeId, width: f32) {
     ui.tree.add_child(bar, lock);
     let has_notice = ui.ui().notice.is_some();
     ui.label(bar, "ExternalTitle", format!("{name}   {adapter} {version}   Read-only"), [32.0, 5.0, width - if busy || stale || has_notice { 350.0 } else { 45.0 }, 24.0], pk::HI, 13.0);
+    let progress = ui.ui().registry.scan_status();
     let state_label = if busy && ui.ui().startup_scene_path.is_some() { "Opening prefab…" }
-        else if busy { "Refreshing… · Showing previous snapshot" } else if stale { "Snapshot out of date" } else { "" };
+        else if busy { progress.as_deref().unwrap_or("Refreshing… · Showing previous snapshot") } else if stale { "Snapshot out of date" } else { "" };
     if !busy && let Some(notice) = ui.ui().notice.clone() {
         ui.copy(bar, "ExternalSnapshotStatus", state_label, &notice, [width - 311.0, 4.0, 301.0, ROW], false);
     } else {

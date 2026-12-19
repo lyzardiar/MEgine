@@ -264,9 +264,19 @@ fn external_creator_gpu_project_switches_documents() {
             replay.click(&target).unwrap();
             replay.click(&target).unwrap();
         }
+        let mut last_phase = String::new();
         loop {
             let _ = poll_effect(&mut replay.state, None);
             assert!(replay.ui().blocked.is_none(), "opening the Creator project was rejected");
+            if let Some(message) = replay.ui().registry.scan_status() {
+                let phase = message.split('·').next().unwrap_or_default().trim();
+                if phase != last_phase {
+                    let tree = replay.layout();
+                    assert!(crate::workspace::find_rect(&tree, "ExternalProgress").is_some());
+                    println!("progress: {message}");
+                    last_phase = phase.to_owned();
+                }
+            }
             if !replay.ui().registry.busy() && replay.ui().preview.receiver.is_none() { break; }
             assert!(start.elapsed() < Duration::from_secs(300));
             std::thread::sleep(Duration::from_millis(5));

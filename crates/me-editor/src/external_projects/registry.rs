@@ -2,7 +2,7 @@ use super::{Adapter, Dataset, Declaration, Issue, Probe, ReadError, Scene, Sessi
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc};
+use std::sync::{Arc, atomic::{AtomicBool, AtomicUsize, Ordering}, mpsc};
 
 pub(crate) enum JobResult {
     Opened,
@@ -23,11 +23,39 @@ enum Event {
     Complete(Completion),
 }
 
+/// A single worker updates these counters. The UI samples them without
+/// copying the probe or queueing one event per file.
+#[derive(Default)]
+struct ScanProgress {
+    indexed: AtomicUsize,
+    index_complete: AtomicBool,
+    verified: AtomicUsize,
+}
+
+impl ScanProgress {
+    fn label(&self) -> Option<String> {
+        let complete = self.index_complete.load(Ordering::Acquire);
+        let indexed = self.indexed.load(Ordering::Relaxed);
+        let verified = self.verified.load(Ordering::Relaxed);
+        if !complete {
+            return (indexed != 0).then(|| format!("Indexing · {indexed} files"));
+        }
+        if verified == 0 {
+            Some(format!("Reading metadata and scenes · {indexed} files"))
+        } else if verified <= indexed {
+            Some(format!("Verifying · {verified} / {indexed} files"))
+        } else {
+            Some(format!("Verifying · {verified} files"))
+        }
+    }
+}
+
 struct Pending {
     root: PathBuf,
     refresh: bool,
     request: u64,
     cancelled: Arc<AtomicBool>,
+    progress: Option<Arc<ScanProgress>>,
     rx: mpsc::Receiver<Event>,
 }
 
@@ -112,6 +140,7 @@ impl Registry {
         Ok(())
     }
 
+    pub fn scan_status(&self) -> Option<String> { self.pending.as_ref()?.progress.as_ref()?.label() }
     pub fn session(&self) -> Option<&Session> { self.session.as_ref() }
     pub fn busy(&self) -> bool { self.pending.is_some() }
     pub fn loading(&self) -> Option<&Probe> { self.loading.as_ref() }
@@ -169,7 +198,7 @@ impl Registry {
             let _ = tx.send(Event::Complete(completed));
         }).map_err(|error| error.to_string())?;
         self.immediate = None;
-        self.pending = Some(Pending { root, refresh: false, request, cancelled, rx });
+        self.pending = Some(Pending { root, refresh: false, request, cancelled, progress: None, rx });
         Ok(())
     }
 
@@ -204,8 +233,10 @@ impl Registry {
         let worker_root = root.clone();
         let creator_engine = self.creator_engine.clone();
         let worker_cancelled = Arc::clone(&cancelled);
+        let progress = Arc::new(ScanProgress::default());
+        let worker_progress = Arc::clone(&progress);
         let result = std::thread::Builder::new().name("external-project".into()).spawn(move || {
-            let result = open(&worker_root, &adapters, request, worker_cancelled, refresh, viewport_scene.as_deref(), creator_engine.as_deref(), &tx);
+            let result = open(&worker_root, &adapters, request, worker_cancelled, refresh, viewport_scene.as_deref(), creator_engine.as_deref(), &worker_progress, &tx);
             let _ = tx.send(Event::Complete(result));
         });
         if let Err(error) = result {
@@ -216,7 +247,7 @@ impl Registry {
             self.immediate = Some(JobResult::Rejected(probe));
             return;
         }
-        self.pending = Some(Pending { root, refresh, request, cancelled, rx });
+        self.pending = Some(Pending { root, refresh, request, cancelled, progress: Some(progress), rx });
     }
 
     pub fn poll(&mut self) -> Option<JobResult> {
@@ -281,7 +312,7 @@ pub(crate) fn settings_dir() -> PathBuf {
 
 pub(crate) fn default_export_dir() -> PathBuf { settings_dir() }
 
-fn open(root: &Path, adapters: &[&'static dyn Adapter], request_id: u64, cancelled: Arc<AtomicBool>, refresh: bool, viewport_scene: Option<&str>, creator_engine: Option<&Path>, tx: &mpsc::Sender<Event>) -> Completion {
+fn open(root: &Path, adapters: &[&'static dyn Adapter], request_id: u64, cancelled: Arc<AtomicBool>, refresh: bool, viewport_scene: Option<&str>, creator_engine: Option<&Path>, progress: &ScanProgress, tx: &mpsc::Sender<Event>) -> Completion {
     let mut source = match Source::new(root, cancelled) {
         Ok(source) => source,
         Err(error) => {
@@ -316,7 +347,8 @@ fn open(root: &Path, adapters: &[&'static dyn Adapter], request_id: u64, cancell
         source.set_markers(adapter.declaration().markers);
         let live_markers = source.marker_files().map(|path| source.file(path).map(|bytes| (path, bytes))).collect::<Result<Vec<_>, _>>()?;
         if adapter.declaration().id == "cocos.creator" { source.configure_creator(creator_engine)?; }
-        source.capture(|path| adapter.retain_file(path))?;
+        source.capture_snapshot(&|path| adapter.retain_file(path), &progress.indexed)?;
+        progress.index_complete.store(true, Ordering::Release);
         for (path, live) in live_markers {
             if source.file(path)? != live { return Err(ReadError::Changed); }
         }
@@ -343,7 +375,7 @@ fn open(root: &Path, adapters: &[&'static dyn Adapter], request_id: u64, cancell
         let base_issues = if scene.is_some_and(|scene| scene.path.ends_with(".prefab")) { base_issues } else { data.issues.len() };
         Ok((data, viewport, base_issues))
     });
-    let validation = source.validate();
+    let validation = source.validate_snapshot(&progress.verified);
     probe.source_reads = source.reads();
     if let Err(error) = validation { return reject(probe, error.issue("")); }
     match data {
