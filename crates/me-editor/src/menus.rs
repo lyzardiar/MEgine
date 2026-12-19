@@ -156,9 +156,10 @@ fn attach_local_popover(
                 item("New2DSceneBtn", Some(ic::FILE), "New 2D Scene", "Ctrl+Alt+N"),
                 item_ex("OpenSceneBtn", Some(ic::FOLDER_OPEN), "Open Scene…", "Ctrl+O", crate::scene_document::open_recent::available(state), false),
                 item_ex("OpenRecentBtn", None, "Open Recent…", "", crate::scene_document::open_recent::available(state), false),
-                item("SaveSceneBtn", Some(ic::SAVE), "Save Scene", "Ctrl+S"),
+                item("SaveSceneBtn", Some(ic::SAVE), if state.prefab_document.is_some() { "Save Prefab Source" } else { "Save Scene" }, "Ctrl+S"),
                 item_ex("SaveSceneAsBtn", Some(ic::SAVE), "Save Scene As…", "Ctrl+Shift+S", crate::scene_document::save_as::available(state), false),
-                item_ex("ReloadSceneBtn", None, "Reload Scene", "", state.active_scene_path.is_some(), false),
+                if state.prefab_document.is_some() { item("ClosePrefabSourceBtn", None, "Return to Scene", "") }
+                else { item_ex("ReloadSceneBtn", None, "Reload Scene", "", state.active_scene_path.is_some(), false) },
                 open_project(state),
                 item_ex(creator_import::ACTION, Some(ic::PACKAGE), "Import Creator Scene / Prefab…", "", creator_import::available(state), false),
                 submenu(

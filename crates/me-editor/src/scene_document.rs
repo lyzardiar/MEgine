@@ -1,6 +1,7 @@
 //! Editor scene paths and the shared RON snapshot open/save workflow.
 
 pub(crate) mod open_recent;
+pub(crate) mod prefab;
 pub(crate) mod save_as;
 pub(crate) mod savepoint;
 #[cfg(test)]
@@ -260,6 +261,7 @@ impl EditorState {
     }
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        self.prefab_document = None;
         crate::preview_lighting::reset_scene_environment(self, app);
         self.audio.draft = None;
         self.audio.deferred = None;
@@ -420,6 +422,9 @@ impl EditorState {
 
     // Save As publishes a fresh asset. Only an in-place save may depend on the old file.
     fn try_save_scene_to(&mut self, app: &mut App, save_as: Option<PathBuf>) -> bool {
+        if self.prefab_document.is_some() {
+            return save_as.is_none() && prefab::save(self, app);
+        }
         let creating = save_as.is_some();
         let tracked = self.scene_disk_revision.as_ref().filter(|(path, _)| !creating && self.active_scene_path.as_ref() == Some(path));
         let tracked_meta = self.scene_meta_identity.as_ref().filter(|(path, _)| !creating && self.active_scene_path.as_ref() == Some(path));

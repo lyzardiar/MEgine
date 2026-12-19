@@ -39,6 +39,10 @@ impl EditorState {
         if self.is_playing || self.scene_save_conflict.is_some() {
             return;
         }
+        if let Some(document) = &self.prefab_document {
+            self.scene_dirty = !document.at_savepoint(&mut app.world);
+            return;
+        }
         let Some(point) = &self.scene_savepoint else {
             return;
         };

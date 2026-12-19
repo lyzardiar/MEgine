@@ -397,6 +397,12 @@ fn run_command(
         "LoadCustomLayoutBtn" => state.restore_custom_layout(app),
 
         // File & Project Asset actions
+        "EditPrefabSourceBtn" => {
+            if crate::scene_document::prefab::selected(state) && let Some(path) = state.selected_asset.clone() {
+                scene_leave::request(SceneAction::EditPrefab(path), state, app, renderer);
+            }
+        }
+        "ClosePrefabSourceBtn" => scene_leave::request(SceneAction::ClosePrefab, state, app, renderer),
         "OpenSceneBtn" | "OpenRecentBtn" => crate::scene_document::open_recent::show(state, app, name == "OpenRecentBtn"),
         "SaveSceneAsBtn" => crate::scene_document::save_as::open(state, app),
         "SaveSceneBtn" => { scene_leave::finish_scene_text(state, app); state.save_current_scene(app); }

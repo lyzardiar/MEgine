@@ -1,0 +1,440 @@
+//! Edit a native Prefab source using the regular scene world and Inspector.
+use crate::state::EditorState;
+use me_app::App;
+use me_asset::{PrefabAssetIndex, PrefabAssetLocation};
+use me_ecs::{LocalTransform, ParentEntity};
+use me_render::SceneRenderer;
+use me_scene::{
+    PrefabAsset, SceneAsset, SceneName, UiCanvas, capture_scene_document, upgrade_prefab,
+};
+use std::path::{Path, PathBuf};
+
+pub(crate) struct Document {
+    asset: PrefabAssetLocation,
+    revision: (Vec<u8>, Vec<u8>),
+    root: u64,
+    preview: Option<u64>,
+    name: String,
+    host: Host,
+    saved: Option<blake3::Hash>,
+}
+
+enum Host {
+    File(PathBuf),
+    Untitled {
+        scene: SceneAsset,
+        is_2d: bool,
+        dirty: bool,
+    },
+}
+
+impl Document {
+    pub(super) fn at_savepoint(&self, world: &mut me_ecs::World) -> bool {
+        self.saved.is_some()
+            && me_scene::format::live_document_fingerprint(world, "") == self.saved
+            && self
+                .asset
+                .read_revision()
+                .is_ok_and(|revision| revision == self.revision)
+    }
+}
+
+pub(crate) fn selected(state: &EditorState) -> bool {
+    !state.is_playing
+        && state.project_sprite_slice == 0
+        && state
+            .selected_asset
+            .as_deref()
+            .is_some_and(crate::asset_db::is_prefab_asset)
+}
+
+fn scene(prefab: PrefabAsset) -> SceneAsset {
+    SceneAsset {
+        schema_version: prefab.schema_version,
+        name: prefab.name,
+        entities: prefab.entities,
+        physics_2d: Default::default(),
+        physics_3d: Default::default(),
+        audio_startup_snapshot: None,
+    }
+}
+
+fn check_plain(source: &PrefabAsset) -> Result<(), String> {
+    if source
+        .entities
+        .iter()
+        .any(|record| record.prefab_link.is_some())
+    {
+        return Err("Use the Prefab Overrides Inspector to edit a nested Prefab source.".into());
+    }
+    Ok(())
+}
+
+pub(crate) fn open(
+    state: &mut EditorState,
+    app: &mut App,
+    path: &Path,
+    renderer: Option<&mut SceneRenderer>,
+) -> Result<(), String> {
+    crate::scene_leave::check_replacement(state, app)?;
+    let parent = path.parent().ok_or("Expected a project Prefab")?;
+    let _pins = crate::asset_db::creation::pin_folder(state, parent).map_err(|e| e.to_string())?;
+    let index = PrefabAssetIndex::scan(&state.project_root).map_err(|e| e.to_string())?;
+    let asset = index
+        .resolve(None, &state.rel_path(path))
+        .map_err(|e| e.to_string())?
+        .source
+        .clone();
+    if asset.path != path {
+        return Err("Prefab path changed. Select the source again.".into());
+    }
+    let revision = asset.read_for_apply().map_err(|e| e.to_string())?;
+    let text = std::str::from_utf8(&revision.0)
+        .map_err(|e| e.to_string())?
+        .trim_start_matches('\u{feff}');
+    let authored: PrefabAsset = ron::from_str(text).map_err(|e| {
+        if me_scene::prefab_variant::PrefabVariantDocument::from_ron(text).is_ok() {
+            "Use the Variant Inspector to edit a Prefab Variant.".into()
+        } else {
+            format!("Invalid Prefab: {e}")
+        }
+    })?;
+    check_plain(&authored)?;
+    let document = scene(upgrade_prefab(authored).map_err(|e| e.to_string())?);
+    me_scene::format::validate_scene_for_restore(&document).map_err(|e| e.to_string())?;
+    let root = document.entities[0].stable_id;
+    let needs_canvas = document.entities[0].ui_canvas.is_none()
+        && document
+            .entities
+            .iter()
+            .any(|record| record.rect_transform.is_some());
+    if state.is_playing {
+        state.exit_play_mode(app);
+    }
+    let host = state
+        .prefab_document
+        .take()
+        .map(|old| old.host)
+        .unwrap_or_else(|| {
+            if let Some(path) = state.active_scene_path.clone() {
+                Host::File(path)
+            } else {
+                Host::Untitled {
+                    scene: capture_scene_document(&mut app.world, state.active_scene_name.clone()),
+                    is_2d: state.scene_is_2d,
+                    dirty: state.scene_dirty,
+                }
+            }
+        });
+    state.close_scene_audio(app);
+    state.warn_scene_replacement(app);
+    let ids = me_scene::restore_scene_snapshot(&mut app.world, &document);
+    let root_entity = ids[&root];
+    let preview = needs_canvas.then(|| {
+        // Allocate through the document allocator so the host cannot satisfy a missing binding.
+        let canvas = app
+            .world
+            .spawn((
+                SceneName("Prefab Preview Canvas".into()),
+                UiCanvas::default(),
+                LocalTransform::default(),
+            ))
+            .id();
+        let id = me_scene::ensure_relative_joint_target_id(&mut app.world, canvas);
+        app.world
+            .entity_mut(root_entity)
+            .insert(ParentEntity(canvas));
+        id
+    });
+    state.reset_scene_editor_state(app);
+    state.active_scene_name = format!("Prefab · {}", asset.relative);
+    state.active_scene_path = None;
+    state.opened_scene_title = None;
+    if needs_canvas || document.entities[0].ui_canvas.is_some() {
+        state.frame_2d_scene();
+    }
+    state.sync_skinning_3d(app, renderer);
+    state.focus_panel = crate::state::FocusPanel::Hierarchy;
+    state.select_entity(Some(root_entity), app);
+    app.tick_edit_only();
+    let saved = me_scene::format::document_fingerprint(&capture_scene_document(&mut app.world, ""));
+    state.prefab_document = Some(Document {
+        asset,
+        revision,
+        root,
+        preview,
+        name: document.name,
+        host,
+        saved,
+    });
+    state.log(
+        "INFO",
+        format!("Editing Prefab source: {}", state.rel_path(path)),
+    );
+    Ok(())
+}
+
+fn publish(state: &mut EditorState, app: &mut App) -> Result<(), String> {
+    if state.is_playing {
+        return Err("Stop Play Mode before saving the Prefab source.".into());
+    }
+    let path = &state
+        .prefab_document
+        .as_ref()
+        .ok_or("No open Prefab")?
+        .asset
+        .path;
+    let _pins =
+        crate::asset_db::creation::pin_folder(state, path.parent().ok_or("Missing Prefab folder")?)
+            .map_err(|e| e.to_string())?;
+    let doc = state.prefab_document.as_mut().unwrap();
+    if doc.asset.read_for_apply().map_err(|e| e.to_string())? != doc.revision {
+        return Err(
+            "Prefab source or sidecar changed on disk. Reopen the source before saving.".into(),
+        );
+    }
+    let snapshot = capture_scene_document(&mut app.world, "");
+    let fingerprint = me_scene::format::document_fingerprint(&snapshot);
+    if fingerprint.is_none() || fingerprint != doc.saved {
+        let mut entities = snapshot.entities;
+        if let Some(canvas) = doc.preview {
+            entities.retain(|record| record.stable_id != canvas);
+        }
+        let root = entities
+            .iter_mut()
+            .find(|record| record.stable_id == doc.root)
+            .ok_or("The original Prefab root is missing. Undo the root deletion before saving.")?;
+        if root.parent_id == doc.preview {
+            root.parent_id = None;
+        }
+        if root.parent_id.is_some() {
+            return Err(
+                "The original Prefab root must remain at the top of the source hierarchy.".into(),
+            );
+        }
+        let asset = PrefabAsset {
+            schema_version: snapshot.schema_version,
+            name: doc.name.clone(),
+            entities,
+        };
+        check_plain(&asset)?;
+        let validated = upgrade_prefab(asset).map_err(|e| e.to_string())?;
+        let text = ron::ser::to_string_pretty(&validated, ron::ser::PrettyConfig::default())
+            .map_err(|e| e.to_string())?;
+        doc.asset
+            .replace_for_apply(&doc.revision, text.as_bytes())
+            .map_err(|e| e.to_string())?;
+        doc.revision.0 = text.into_bytes();
+        doc.saved = fingerprint;
+    }
+    state.scene_dirty = false;
+    state.refresh_assets();
+    Ok(())
+}
+
+pub(crate) fn save(state: &mut EditorState, app: &mut App) -> bool {
+    match publish(state, app) {
+        Ok(()) => {
+            state.log(
+                "INFO",
+                format!(
+                    "Saved Prefab source: {}",
+                    state.prefab_document.as_ref().unwrap().asset.relative
+                ),
+            );
+            true
+        }
+        Err(error) => {
+            state.log("ERR", format!("Save Prefab failed: {error}"));
+            false
+        }
+    }
+}
+
+pub(crate) fn close(
+    state: &mut EditorState,
+    app: &mut App,
+    renderer: Option<&mut SceneRenderer>,
+) -> Result<(), String> {
+    crate::scene_leave::check_replacement(state, app)?;
+    let Some(doc) = &state.prefab_document else {
+        return Ok(());
+    };
+    match &doc.host {
+        Host::File(path) => {
+            let path = path.clone();
+            state.try_load_mscene_path_into_viewport(&path, app, renderer)?;
+        }
+        Host::Untitled {
+            scene,
+            is_2d,
+            dirty,
+        } => {
+            let (scene, is_2d, dirty) = (scene.clone(), *is_2d, *dirty);
+            if state.is_playing {
+                state.exit_play_mode(app);
+            }
+            state.close_scene_audio(app);
+            me_scene::format::try_restore_scene_snapshot(&mut app.world, &scene)
+                .map_err(|e| e.to_string())?;
+            state.reset_scene_editor_state(app);
+            state.active_scene_name = scene.name;
+            state.active_scene_path = None;
+            state.scene_dirty = dirty;
+            if is_2d {
+                state.frame_2d_scene();
+            }
+            state.reload_prefab_sources(app);
+            state.sync_skinning_3d(app, renderer);
+            app.tick_edit_only();
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use me_scene::{CanvasComponentEdit, SceneOp, TransactionBatch, UiText};
+    use me_script::{ScriptComponents, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
+    use std::fs;
+
+    fn editor() -> (
+        me_project::StagingDir,
+        EditorState,
+        App,
+        PrefabAssetLocation,
+    ) {
+        let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let root = stage.path().canonicalize().unwrap();
+        let mut scripts = ScriptComponents::default();
+        scripts
+            .add_slot(ScriptSlot {
+                script_path: "assets/Scripts/Label.ts".into(),
+                execution_priority: -3,
+                fields: vec![ScriptFieldEntry {
+                    name: "speed".into(),
+                    value: ScriptFieldValue::F32(1.5),
+                }],
+                ..Default::default()
+            })
+            .unwrap();
+        let mut source = me_ecs::World::new();
+        let panel = source
+            .spawn((
+                SceneName("Panel".into()),
+                me_scene::RectTransform::default(),
+            ))
+            .id();
+        source.spawn((
+            SceneName("Caption".into()),
+            ParentEntity(panel),
+            UiText {
+                text: "Original".into(),
+                ..Default::default()
+            },
+            scripts,
+        ));
+        let original = capture_scene_document(&mut source, "Panel");
+        let prefab = PrefabAsset {
+            name: original.name,
+            schema_version: original.schema_version,
+            entities: original.entities,
+        };
+        let text = ron::to_string(&prefab).unwrap();
+        let location =
+            me_asset::create_prefab_asset(&root, "assets/Panel.prefab.ron", text.as_bytes())
+                .unwrap();
+        let mut state = EditorState::for_project(root.clone(), root.join("assets"));
+        let mut app = crate::build_editor_app(true);
+        state.new_2d_scene(&mut app);
+        assert!(state.try_save_current_scene(&mut app));
+        (stage, state, app, location)
+    }
+
+    #[test]
+    fn prefab_source_edit_saves_back_with_script_ids_and_returns_to_host() {
+        let (_folder, mut state, mut app, location) = editor();
+        let host = state.active_scene_path.clone().unwrap();
+        let host_bytes = fs::read(&host).unwrap();
+        let before = location.read_for_apply().unwrap();
+        let authored: PrefabAsset = ron::de::from_bytes(&before.0).unwrap();
+        let caption = authored
+            .entities
+            .iter()
+            .find(|record| record.name == "Caption")
+            .unwrap();
+        open(&mut state, &mut app, &location.path, None).unwrap();
+        assert!(state.active_scene_path.is_none());
+        assert!(
+            app.world
+                .query::<&UiCanvas>()
+                .iter(&app.world)
+                .next()
+                .is_some()
+        );
+        assert!(state.try_save_current_scene(&mut app));
+        assert_eq!(location.read_for_apply().unwrap(), before);
+        let (entity, mut value) = app
+            .world
+            .query::<(me_ecs::Entity, &UiText)>()
+            .iter(&app.world)
+            .map(|(entity, text)| (entity, text.clone()))
+            .next()
+            .unwrap();
+        value.text = "Changed".into();
+        state
+            .commit_tx(
+                &mut app,
+                TransactionBatch {
+                    label: "Edit source text".into(),
+                    ops: vec![SceneOp::SetCanvasComponent {
+                        entity_bits: entity.to_bits(),
+                        component: Box::new(CanvasComponentEdit::Text(Some(value))),
+                    }],
+                },
+            )
+            .unwrap();
+        assert!(state.scene_dirty);
+        assert!(!super::super::save_as::available(&state));
+        assert!(state.try_save_current_scene(&mut app));
+        let after = location.read_for_apply().unwrap();
+        assert_eq!(before.1, after.1);
+        let saved: PrefabAsset = ron::de::from_bytes(&after.0).unwrap();
+        assert_eq!(saved.entities.len(), 2);
+        assert!(
+            saved
+                .entities
+                .iter()
+                .all(|record| record.ui_canvas.is_none() && record.prefab_link.is_none())
+        );
+        let edited = saved
+            .entities
+            .iter()
+            .find(|record| record.stable_id == caption.stable_id)
+            .unwrap();
+        assert_eq!(edited.ui_text.as_ref().unwrap().text, "Changed");
+        assert_eq!(edited.scripts, caption.scripts);
+        assert_eq!(edited.parent_id, caption.parent_id);
+        close(&mut state, &mut app, None).unwrap();
+        assert_eq!(state.active_scene_path, Some(host.clone()));
+        assert_eq!(fs::read(host).unwrap(), host_bytes);
+        assert!(state.prefab_document.is_none());
+    }
+
+    #[test]
+    fn prefab_source_refuses_changed_revision_and_preserves_edit_world() {
+        let (_folder, mut state, mut app, location) = editor();
+        open(&mut state, &mut app, &location.path, None).unwrap();
+        let (bytes, meta) = location.read_for_apply().unwrap();
+        let newer = [
+            b"// Another editor saved this\n".as_slice(),
+            bytes.as_slice(),
+        ]
+        .concat();
+        fs::write(&location.path, &newer).unwrap();
+        assert!(!state.try_save_current_scene(&mut app));
+        assert!(state.prefab_document.is_some());
+        assert_eq!(location.read_for_apply().unwrap(), (newer, meta));
+    }
+}
