@@ -8,6 +8,8 @@ pub(super) fn attach(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
         Dialog::Settings => 298.0, Dialog::Disable { .. } => 142.0, Dialog::Folder(_) => 184.0, Dialog::Pending => 174.0,
         Dialog::Rejected => 270.0, Dialog::Choice { matches, .. } => 154.0 + matches.len().min(8) as f32 * ROW,
         Dialog::ProbeReport => 560.0,
+        Dialog::CreatorScenes { .. } => 306.0,
+        Dialog::CreatorLink(Ok(plan)) if plan.entry != plan.document => 287.0,
         Dialog::CreatorLink(_) => 263.0,
     }.min((height - 32.0).max(0.0));
     let overlay = ui.node(root, "ExternalOverlay", WidgetKind::Panel, [0.0, 0.0, width, height], UiStyle {
@@ -58,8 +60,36 @@ pub(super) fn attach(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
             report(ui, panel, [5.0, 66.0, width - 10.0, h - 111.0], true);
             footer(ui, panel, width, h, &[("ExternalCancel", "Back", 80.0)]);
         }
+        Dialog::CreatorScenes { page } => creator_scenes(ui, panel, width, h, *page),
         Dialog::CreatorLink(plan) => creator_link(ui, panel, width, h, plan),
     }
+}
+
+fn creator_scenes(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32, page: usize) {
+    use read_only_link::PAGE_SIZE;
+    heading(ui, panel, width, "Choose the game's start scene");
+    let project = &ui.state.external_projects;
+    let document = project.scene().map_or("", |doc| doc.path.as_str());
+    ui.copy_path(panel, "ExternalLinkDocument", "Keep editing", document, [6., 38., width - 12., ROW], false);
+    ui.label(panel, "ExternalEntryHint", "Play starts this scene. You can review or cancel before opening Creator.",
+        [13., 63., width - 26., ROW], pk::TEXT, 12.);
+    let pages = project.start_scenes().count().div_ceil(PAGE_SIZE);
+    let row_height = ((height - 139.) / PAGE_SIZE as f32).clamp(16., 27.);
+    for (row, (i, path)) in project.start_scenes().skip(page * PAGE_SIZE).take(PAGE_SIZE).enumerate() {
+        ui.row(panel, &format!("ExternalCreatorEntry_{i}"), path,
+            [8., 90. + row as f32 * row_height, width - 16., row_height - 1.], false, pk::HI);
+    }
+    if pages > 1 {
+        let y = height - 40.;
+        if page > 0 {
+            ui.button(panel, "ExternalCreatorPrev", "Previous", [12., y, 78., 28.], false);
+        }
+        ui.label(panel, "ExternalLinkPage", format!("{} / {pages}", page + 1), [96., y, 70., 28.], pk::MUTED, 12.);
+        if page + 1 < pages {
+            ui.button(panel, "ExternalCreatorNext", "Next", [167., y, 66., 28.], false);
+        }
+    }
+    footer(ui, panel, width, height, &[("ExternalCancel", "Cancel", 80.)]);
 }
 
 fn creator_link(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32, plan: &Result<read_only_link::Plan, String>) {
@@ -69,9 +99,13 @@ fn creator_link(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32, plan:
             ui.copy_path(panel, "ExternalLinkProject", "Project", &me_project::cache_paths::display(&plan.root), [6.0, 40.0, width - 12.0, ROW], false);
             ui.copy_path(panel, "ExternalLinkEngine", "Creator", &me_project::cache_paths::display(&plan.engine), [6.0, 64.0, width - 12.0, ROW], false);
             ui.copy_path(panel, "ExternalLinkEntry", "Start scene", &plan.entry, [6.0, 88.0, width - 12.0, ROW], false);
-            ui.label(panel, "ExternalLinkWarning1", "Creator will open this project and may run its scripts and extensions.", [13.0, 123.0, width - 26.0, ROW], pk::WARN, 13.0);
-            ui.label(panel, "ExternalLinkWarning2", "Creator may create import metadata. Only continue if you trust this project.", [13.0, 147.0, width - 26.0, ROW], pk::WARN, 13.0);
-            error(ui, panel, width, 176.0);
+            let dy = if plan.entry != plan.document {
+                ui.copy_path(panel, "ExternalLinkDocument", "Edit", &plan.document, [6., 112., width - 12., ROW], false);
+                24.
+            } else { 0. };
+            ui.label(panel, "ExternalLinkWarning1", "Creator will open this project and may run its scripts and extensions.", [13.0, 123.0 + dy, width - 26.0, ROW], pk::WARN, 13.0);
+            ui.label(panel, "ExternalLinkWarning2", "Creator may create import metadata. Only continue if you trust this project.", [13.0, 147.0 + dy, width - 26.0, ROW], pk::WARN, 13.0);
+            error(ui, panel, width, 176.0 + dy);
             footer(ui, panel, width, height, &[("ExternalCreatorLinkConfirm", "Trust & Link", 117.0), ("ExternalCancel", "Cancel", 80.0)]);
         }
         Err(reason) => {

@@ -1,15 +1,18 @@
-use super::{Dialog, State};
+use super::{Dialog, State, view};
 use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
 };
 
+pub(super) const PAGE_SIZE: usize = 6;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Plan {
     pub root: PathBuf,
     pub engine: PathBuf,
     pub entry: String,
+    pub document: String,
     session: (u64, u64),
 }
 
@@ -100,7 +103,7 @@ fn extension_matches_release(root: &Path) -> bool {
 }
 
 impl State {
-    pub(super) fn read_only_link_plan(&self) -> Result<Plan, String> {
+    fn read_only_link_plan(&self, entry: Option<&str>) -> Result<Plan, String> {
         if !cfg!(windows) {
             return Err("Creator Link is available on Windows.".into());
         }
@@ -115,15 +118,25 @@ impl State {
         {
             return Err("Open a Cocos Creator 3.8.5 project first.".into());
         }
-        let scene = self
+        let document = self
             .scene()
-            .filter(|scene| {
-                Some(&scene.id) == self.explicit_link_scene.as_ref()
-                    && scene.path.ends_with(".scene")
-            })
-            .ok_or("Open the scene you want to run (double-click a .scene in Project).")?;
-        if session.stale || !self.registry.linked_document_matches(&scene.path) {
-            return Err("The saved scene changed. Refresh the project before linking.".into());
+            .filter(|doc| Some(&doc.id) == self.explicit_link_scene.as_ref())
+            .ok_or("Choose a scene or prefab in Project first.")?;
+        let entry = match entry {
+            None if document.path.ends_with(".scene") => document.path.as_str(),
+            Some(path) if document.path == path || document.path.ends_with(".prefab") => path,
+            _ => return Err("Choose the scene you want to run.".into()),
+        };
+        if !self.start_scenes().any(|(_, path)| path == entry) {
+            return Err("The selected start scene is unavailable. Refresh the project.".into());
+        }
+        if session.stale
+            || !self.registry.linked_document_matches(entry)
+            || (document.path != entry && !self.registry.linked_document_matches(&document.path))
+        {
+            return Err(
+                "The saved document or start scene changed. Refresh before linking.".into(),
+            );
         }
         let engine = self
             .registry
@@ -145,14 +158,26 @@ impl State {
         Ok(Plan {
             root: session.root.clone(),
             engine: engine.to_owned(),
-            entry: scene.path.clone(),
+            entry: entry.to_owned(),
+            document: document.path.clone(),
             session: (session.id, session.generation),
         })
     }
 
     pub(super) fn show_read_only_link(&mut self) {
         if self.dialog.is_none() && self.link.is_none() {
-            let plan = self.read_only_link_plan();
+            if self
+                .scene()
+                .is_some_and(|doc| doc.path.ends_with(".prefab"))
+                && self.explicit_link_scene == self.selected_scene
+                && self.start_scenes().next().is_some()
+            {
+                // Keep the selected prefab and its hierarchy while choosing a
+                // different document as the game's entry point.
+                self.show(Dialog::CreatorScenes { page: 0 }, "ExternalCancel");
+                return;
+            }
+            let plan = self.read_only_link_plan(None);
             if let Err(reason) = &plan {
                 tracing::warn!(target: "me_editor::creator_link", %reason, "Cannot start Creator Link from preview");
             } else {
@@ -162,13 +187,46 @@ impl State {
         }
     }
 
+    pub(super) fn creator_scene_page(&mut self, step: isize) {
+        let Some(Dialog::CreatorScenes { page }) = self.dialog else {
+            return;
+        };
+        let last = self.start_scenes().count().saturating_sub(1) / PAGE_SIZE;
+        let next = page.saturating_add_signed(step).min(last);
+        if page != next {
+            self.show(Dialog::CreatorScenes { page: next }, "ExternalCancel");
+        }
+    }
+
+    pub(super) fn start_scenes(&self) -> impl Iterator<Item = (usize, &str)> {
+        view::scene_rows(self)
+            .filter(|(_, s)| s.path.ends_with(".scene"))
+            .map(|(i, s)| (i, s.path.as_str()))
+    }
+
+    pub(super) fn choose_creator_scene(&mut self, index: usize) {
+        let Some(Dialog::CreatorScenes { page }) = self.dialog else {
+            return;
+        };
+        let Some(plan) = self
+            .start_scenes()
+            .skip(page * PAGE_SIZE)
+            .take(PAGE_SIZE)
+            .find(|(i, _)| *i == index)
+            .map(|(_, path)| self.read_only_link_plan(Some(path)))
+        else {
+            return;
+        };
+        self.show(Dialog::CreatorLink(plan), "ExternalCancel");
+    }
+
     pub(super) fn confirm_read_only_link(&mut self) {
         let Some(Dialog::CreatorLink(Ok(confirmed))) = &self.dialog else {
             return;
         };
         // Revalidate on the explicit confirmation, including the same project,
         // scene and session generation displayed in the prompt.
-        match self.read_only_link_plan() {
+        match self.read_only_link_plan(Some(&confirmed.entry)) {
             Ok(plan) if plan == *confirmed => {
                 match self.enable_creator_link(plan.root, plan.engine, plan.entry, false) {
                     Ok(()) => {
@@ -203,6 +261,8 @@ mod tests {
         .unwrap();
         let scene = "assets/Start.scene";
         fs::write(root.join(scene), r#"[{"__type__":"cc.SceneAsset","scene":{"__id__":1}},{"__type__":"cc.Scene","_name":"Start"}]"#).unwrap();
+        let prefab = "assets/Panel.prefab";
+        fs::write(root.join(prefab), r#"[{"__type__":"cc.Prefab","data":{"__id__":1}},{"__type__":"cc.Node","_name":"Panel"}]"#).unwrap();
         let engine = sandbox.path().join("engine");
         let engine_root = engine.join("resources/resources/3d/engine");
         fs::create_dir_all(engine_root.join("editor/assets")).unwrap();
@@ -242,7 +302,7 @@ mod tests {
         assert_eq!(state.focus, "ExternalCancel");
         state.cancel_dialog();
         state.open_scene_path(scene.into());
-        assert!(state.read_only_link_plan().is_ok());
+        assert!(state.read_only_link_plan(None).is_ok());
 
         state.show_read_only_link();
         assert!(matches!(state.dialog, Some(Dialog::CreatorLink(Ok(_)))));
@@ -258,13 +318,41 @@ mod tests {
         assert!(matches!(state.dialog, Some(Dialog::CreatorLink(Err(_)))));
         fs::remove_file(extension.join("unexpected.js")).unwrap();
         fs::write(extension.join(PAYLOAD[0].0), b"different").unwrap();
-        assert!(state.read_only_link_plan().is_err());
+        assert!(state.read_only_link_plan(None).is_err());
         fs::write(extension.join(PAYLOAD[0].0), PAYLOAD[0].1).unwrap();
 
         state.cancel_dialog();
+        state.open_scene_path(prefab.into());
+        while state.registry.busy() {
+            state.poll();
+            assert!(Instant::now() < deadline);
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(state.scene().unwrap().path, prefab);
+        assert!(state.read_only_link_plan(None).is_err());
+        assert!(state.read_only_link_plan(Some(prefab)).is_err());
         state.show_read_only_link();
+        assert!(matches!(
+            state.dialog,
+            Some(Dialog::CreatorScenes { page: 0 })
+        ));
+        state.choose_creator_scene(usize::MAX);
         state.confirm_read_only_link();
-        assert!(state.link.is_some());
+        assert!(state.link.is_none());
+        let index = state.start_scenes().next().unwrap().0;
+        state.choose_creator_scene(index);
+        assert_eq!(state.focus, "ExternalCancel");
+        assert!(
+            matches!(&state.dialog, Some(Dialog::CreatorLink(Ok(plan))) if plan.entry == scene && plan.document == prefab)
+        );
+        assert!(state.link.is_none());
+        state.cancel_dialog();
+        assert_eq!(state.scene().unwrap().path, prefab);
+        state.show_read_only_link();
+        state.choose_creator_scene(index);
+        state.confirm_read_only_link();
+        assert_eq!(state.scene().unwrap().path, prefab);
+        assert_eq!(state.link.as_ref().unwrap().entry, scene);
         assert!(!state.link_busy());
         assert!(state.dialog.is_none());
     }

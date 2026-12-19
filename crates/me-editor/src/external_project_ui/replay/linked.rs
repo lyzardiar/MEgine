@@ -10,7 +10,8 @@ fn creator_link_confirmation_requires_a_second_click_and_an_explicit_scene() {
     let engine = PathBuf::from(std::env::var_os("ME_EXTERNAL_TEST_ENGINE").unwrap());
     let entry = std::env::var("ME_EXTERNAL_LINK_ENTRY").unwrap();
     let mut state = EditorState::default();
-    open_cli(&mut state, &root, Some(&entry), Some(&engine)).unwrap();
+    let document = std::env::var("ME_EXTERNAL_LINK_DOCUMENT").unwrap_or_else(|_| entry.clone());
+    open_cli(&mut state, &root, Some(&document), Some(&engine)).unwrap();
     let mut replay = Replay {
         app: crate::build_editor_app(true),
         state,
@@ -23,12 +24,34 @@ fn creator_link_confirmation_requires_a_second_click_and_an_explicit_scene() {
         assert!(start.elapsed() < Duration::from_secs(240));
         std::thread::sleep(Duration::from_millis(8));
     }
-    assert_eq!(replay.ui().scene().unwrap().path, entry);
+    assert_eq!(replay.ui().scene().unwrap().path, document);
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
     let output = OffscreenCaptureTarget::new(&gpu, 1600, 900);
     let mut renderer = crate::EditorCompositor::new(gpu.clone(), output.format);
     for pass in 0..2 {
         replay.click("ExternalCreatorLink").unwrap();
+        if document != entry {
+            assert!(matches!(
+                replay.ui().dialog,
+                Some(Dialog::CreatorScenes { .. })
+            ));
+            assert_eq!(replay.ui().focus, "ExternalCancel");
+            let (index, page) = replay
+                .ui()
+                .start_scenes()
+                .enumerate()
+                .find_map(|(row, (i, path))| {
+                    (path == entry).then_some((i, row / read_only_link::PAGE_SIZE))
+                })
+                .unwrap();
+            for _ in 0..page {
+                replay.click("ExternalCreatorNext").unwrap();
+            }
+            replay
+                .click(&format!("ExternalCreatorEntry_{index}"))
+                .unwrap();
+            assert_eq!(replay.ui().scene().unwrap().path, document);
+        }
         let ui = replay.ui();
         assert!(ui.link.is_none());
         assert_eq!(ui.focus, "ExternalCancel");
@@ -58,7 +81,11 @@ fn creator_link_confirmation_requires_a_second_click_and_an_explicit_scene() {
             std::fs::create_dir_all(&evidence).unwrap();
             image::RgbaImage::from_raw(1600, 900, pixels)
                 .unwrap()
-                .save(evidence.join("confirmation.png"))
+                .save(evidence.join(if document == entry {
+                    "confirmation.png"
+                } else {
+                    "confirmation-prefab.png"
+                }))
                 .unwrap();
             replay.click("ExternalCancel").unwrap();
             assert!(replay.ui().dialog.is_none() && replay.ui().link.is_none());
@@ -66,6 +93,7 @@ fn creator_link_confirmation_requires_a_second_click_and_an_explicit_scene() {
             replay.click("ExternalCreatorLinkConfirm").unwrap();
             assert!(replay.ui().dialog.is_none());
             assert_eq!(replay.ui().link.as_ref().unwrap().entry, entry);
+            assert_eq!(replay.ui().scene().unwrap().path, document);
             assert!(!replay.ui().link_busy());
         }
     }

@@ -53,6 +53,11 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) {
         "ExternalPath" => {}
         "ExternalCreatorLink" => ui.show_read_only_link(),
         "ExternalCreatorLinkConfirm" => ui.confirm_read_only_link(),
+        "ExternalCreatorPrev" => ui.creator_scene_page(-1),
+        "ExternalCreatorNext" => ui.creator_scene_page(1),
+        name if index(name, "ExternalCreatorEntry_").is_some() => {
+            ui.choose_creator_scene(index(name, "ExternalCreatorEntry_").unwrap());
+        }
         "ExternalSubmit" => {
             let Some(Dialog::Folder(kind)) = ui.dialog else { return; };
             let entered = ui.path.trim();
@@ -584,6 +589,12 @@ pub(crate) fn wheel(delta: MouseScrollDelta, tree: Option<&UiTree>, point: [f32;
     if !ui.routed() { return false; }
     let Some(tree) = tree else { return true; };
     let step = match delta { MouseScrollDelta::LineDelta(_, y) => y, MouseScrollDelta::PixelDelta(p) => p.y as f32 / 36.0 };
+    if ui.dialog.is_some() {
+        if step != 0.0 && matches!(ui.dialog, Some(Dialog::CreatorScenes { .. })) {
+            ui.creator_scene_page(if step > 0.0 { -1 } else { 1 });
+        }
+        return true;
+    }
     let [x, y] = point;
     let group = crate::controls_ctx::region_at(tree, x, y, &["ExternalProjectList", "ExternalHierarchyList", "ExternalDetailsList", "ExternalReportList", "ExternalPreviewViewport"]);
     let rows = -(step.round() as isize).clamp(-12, 12) * 3;

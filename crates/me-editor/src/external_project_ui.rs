@@ -40,6 +40,7 @@ enum Dialog {
     Rejected,
     Choice { root: PathBuf, matches: Vec<(Declaration, Probe)>, selected: Option<usize> },
     ProbeReport,
+    CreatorScenes { page: usize },
     CreatorLink(Result<read_only_link::Plan, String>),
 }
 
