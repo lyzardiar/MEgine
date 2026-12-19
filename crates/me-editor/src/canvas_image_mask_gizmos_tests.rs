@@ -11,25 +11,21 @@ const SIZE: [u32; 2] = [1280, 720];
 const VIEW: UiRect = UiRect { x: 0.0, y: 0.0, width: SIZE[0] as f32, height: SIZE[1] as f32 };
 const PACK: &str = "assets/canvas-image-mask";
 
-struct Project(PathBuf);
-
-impl Drop for Project {
-    fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
-}
-
-fn setup() -> (Project, App, EditorState, EditorCompositor) {
+fn setup() -> (me_project::StagingDir, App, EditorState, EditorCompositor) {
     let root = std::env::current_dir().ok().filter(|root| root.join(PACK).is_dir())
         .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let project = Project(root.join("tmp/docs-artifacts/canvas-image-mask").join(format!("scene-probe-{}-{stamp}", std::process::id())));
-    crate::headless_canvas::copy_fixture(&root.join(PACK), &project.0.join(PACK)).unwrap();
+    // Parallel probes can observe the same Windows clock tick in one process.
+    let probes = root.join("tmp/docs-artifacts/canvas-image-mask");
+    std::fs::create_dir_all(&probes).unwrap();
+    let project = me_project::StagingDir::new(&probes).unwrap();
+    crate::headless_canvas::copy_fixture(&root.join(PACK), &project.path().join(PACK)).unwrap();
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
     let compositor = EditorCompositor::new(gpu.clone(), wgpu::TextureFormat::Rgba8UnormSrgb);
     let mut app = crate::build_editor_app(true);
     app.insert_resource(crate::game_input::GameViewportMetrics { texture_limit: gpu.device.limits().max_texture_dimension_2d, dpi_scale: 1.0 });
-    let mut state = EditorState::for_project(project.0.clone(), project.0.join("assets"));
+    let mut state = EditorState::for_project(project.path().to_path_buf(), project.path().join("assets"));
     state.set_mask_checks(&mut app, true);
-    state.open_scene_document(&project.0.join(PACK).join("scenes/Main.mscene.ron"), &mut app).unwrap();
+    state.open_scene_document(&project.path().join(PACK).join("scenes/Main.mscene.ron"), &mut app).unwrap();
     app.world.resource_mut::<RenderPipelineAsset>().render_scale = 1.0;
     state.scene_is_2d = true;
     state.show_grid = false;
@@ -139,7 +135,7 @@ fn native_game_reference_mask_warnings_confirm_once_after_publication() {
     assert_eq!(*immediate_warnings.0.lock().unwrap(), [expected]);
     assert_eq!(read_warnings(), [expected, expected]);
 
-    state.open_scene_document(&project.0.join(PACK).join("scenes/Main.mscene.ron"), &mut app).unwrap();
+    state.open_scene_document(&project.path().join(PACK).join("scenes/Main.mscene.ron"), &mut app).unwrap();
     app.world.remove_resource::<me_ui_bridge::CanvasMaskAssets>();
     state.refresh_canvas_reference(&mut app);
     assert_eq!(read_warnings(), [expected, expected], "replaced runtime emitted provisional warnings");
