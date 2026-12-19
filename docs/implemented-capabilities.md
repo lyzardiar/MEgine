@@ -2,7 +2,7 @@
 
 ## 交付结果
 
-截至 2026-12-19，表中结果按实际验证的平台和候选版本记录。日常查看已有 Windows 编辑器可运行 [start-fast.bat](../start-fast.bat)，修改过源码后运行 [start-dev.bat](../start-dev.bat)。[批次台账](testing-batches.md) 保留验证范围、提交和本地证据入口。
+截至 2026-12-20，表中结果按实际验证的平台和候选版本记录。日常查看已有 Windows 编辑器可运行 [start-fast.bat](../start-fast.bat)，修改过源码后运行 [start-dev.bat](../start-dev.bat)。[批次台账](testing-batches.md) 保留验证范围、提交和本地证据入口。
 
 ### 启动与 Project
 
@@ -26,6 +26,10 @@
 | TGA 精灵和图集 | 从 Project 预览延伸到拖入、导入、切片选择和图集打包。保留像素透明度与派生法线。已按纹理导入的文件切换为 Sprite 并 Apply 后进入选择器，GUID 保持不变。 | 文件签名优先，无可识别签名时仅按 .tga 尝试。Windows、Web 和 Android 核对构建输入与包内条目，Web 绑定为测试替身，未用于判定设备表现。3D 网格贴图仍受独立格式限制。 |
 | 导入与重载 | 音频和 glTF 使用专用导入入口，其他类型按实际能力标为刷新索引。精灵导入选项可整组撤销。模型导入失败时保留原网格与播放位置。相同蒙皮几何重导 32 次未增加网格，调整权重后能替换。场景贴图后台比对内容，未变的保留原 GPU 槽。 | 模型重导在播放、暂停时禁用。旧几何保留至清场。glTF 外部缓冲仅限本地相对依赖，合计 16 MiB，拒绝父路径及重定向。未测普通文件符号链接。 |
 | Creator 大工程只读检查 | Windows 编辑器可用 `start-fast.bat --external-project "<工程>" --creator-engine "<Creator 安装目录>" --external-scene "assets/相对路径.prefab"` 打开 Creator 3.8.5 工程。支持按路径搜索、双击场景和预制体、目录与层级滚动。首次打开和刷新显示扫描和复核进度，切换预制体复用项目索引。点击层级的眼睛临时隐藏分支，使用 `Show all` 恢复。静止画面等待窗口事件，刷新和重绘期间继续更新。无窗口检查可增加 `--nographics --external-out "<源目录外的全新子目录>"`，并重复传入 `--external-scene`。追加 `--external-audit-prefabs` 逐份检查保存的预制体，输出 `prefab-audit.json`，该步骤不展开实例或绘图。只分析项目资产、配置和显式指定引擎的内置资产，复用索引并按需核验贴图。 | 校验 9,844 个项目条目、3 个场景和 6 个预制体样本，另检查全部 1,063 个预制体的序列化结构。报告区分源文件、展开层级、引用和静态画面。仅读取保存时的数据，不运行 TypeScript、服务端或生成可玩的原生工程。 |
+| Creator 联动开发 | 保留 Creator 3.8.5 工程格式、UUID、`.scene`、`.prefab` 和脚本。在 Windows 运行 [`start-creator.bat`](../start-creator.bat)，示例为 `start-creator.bat "<工程>" "<Creator 安装目录>" "assets/start.scene" ["assets/Panel.prefab"]`，可将编辑文档与游戏启动场景分开。首次启动会在所选工程安装 `extensions/mengine-link` 并启动两个编辑器。末尾可选 `--check` 只检查、`--install-only` 只安装或 `--play` 自动运行。从只读视图切换时，需在启动时指定 Creator 安装目录，工程中需已有匹配版本的扩展。点击 `Link & Edit…` 后可为预制体另选启动场景，核对工程、安装目录及两个文档后确认。 | Windows、Node.js 22+、现有 MEngine Debug 编辑器及完整的 Creator 3.8.5 安装。只应在信任的工程使用，Creator 会执行脚本并导入资产。无法识别或改过的同名扩展拒绝覆盖。建议先在副本验证。 |
+| Creator 节点编辑与同步 | 在层级或布局中点选可见节点，Edit 面板支持名称、启用、位置、旋转、缩放、UI 尺寸和锚点，以及可识别的 Label 文本、字号、Label 或 Sprite 的 RGBA。点击色块可用色环和透明度滑条，确认后进入本地草稿。`Apply` 更新 Creator 文档，`Revert` 丢弃本地草稿，`Ctrl+S` 通过 Creator 保存。Undo 和 Redo 使用 Creator 的历史。Sync 读回 Creator 当前文档与选中节点。保存后复核文件并局部重载。 | 布局图以已保存的静态内容为基础。`Partial preview` 表示静态图未完整绘制，联动状态请看顶部的 `Linked`，实际效果用 Play 验证。切换文档和运行前需处理草稿或未保存状态。检测到旧文件、原生撤销或无法确认节点身份时需重新保存、同步或选取。完整组件编辑、动画、层级结构修改及复杂布局请用 `Open in Creator`。 |
+| Creator 布局拖动 | 左键拖动已选节点的可见图像，松开后预览整个子树的新位置，Inspector 同步本地 XY 草稿，保留 Z 轴。拖动中按 Esc 取消，中键拖动画布。 | 需能确认已保存节点的身份、父级坐标变换及预览对应关系。由启用的 Widget 或父级 Layout 定位的节点、画布根和无法可靠换算的位置不支持直接拖动。 |
+| Creator 运行与脚本 | 初次打开时可用 `Play when ready` 或 `Ctrl+P` 排队，`Cancel Play` 只取消排队。`Ctrl+P` 运行指定启动场景，`Ctrl+Shift+P` 运行当前场景，`Restart` 重开，`Ctrl+.` 停止。游戏在独立的 Edge 窗口里运行 Creator 的本地 Web 版本。默认使用 InPrivate。启动时可加 `--keep-player-data` 保存该工程的游戏浏览器数据，可与 `--play` 同用。选择脚本或可定位的脚本组件可用 `Edit Script`。修改 JS 或 TS 后使用 Sync 或再次运行，等待 Creator 刷新资产、复核脚本编译清单。 | 已在 CustomCreator 3.8.5 验证，运行及编译由 Creator 负责。Stop 仅请求关闭可确认属于当前会话的游戏窗口。保留模式使用 `%LOCALAPPDATA%\MEngine\CreatorPlayers\Saved` 下的工程专用目录。游戏能否自动恢复取决于其本地存储逻辑和预览站点地址。业务后端须另行提供。未覆盖原生平台构建、生产服务、所有脚本语义错误和第三方 SDK。 |
 | Creator 引用核对 | 识别精确匹配的 FBX 网格、材质和预制体子资源，以及粒子、TTF 和位图字体。全量检查另输出 `unresolved-references.jsonl`，逐项列出文档、字段、对象、UUID 和可用的位置线索。缺失脚本类声明单独统计，孤立元数据仅作提示。 | 实测 39 份预制体含 1,293 条未解析字段，另有 2 处脚本类未定位，合计涉及 40 份。未解析表示当前输入中找不到对应资产，不能直接判断为工程损坏。模型容器只定位引用，未生成三维场景。 |
 | Creator 静态画面 | 展开嵌套预制体、应用支持的实例覆盖并保留原始对象表。支持按层序绘制系统字体标签、单页 Spine 3.8 JSON 图集的初始姿势、区域和加权网格。主界面实例从 176 个节点展开为 341 个，加载页可见 3 个标签和 247 层骨骼图像。 | 字体替代、网格、透明度和姿势按静态近似处理。未执行动态布局、动画或脚本。9 份样本中 5 份能导出可见画面，另 4 份保留层级和不可预览原因。跨实例目标过期或不适用时保留诊断。 |
 

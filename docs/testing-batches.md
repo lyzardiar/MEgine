@@ -2,6 +2,25 @@
 
 优先阅读[引擎交付结果](implemented-capabilities.md)。本页供复核测试范围、候选版本和未通过项使用。
 
+## 2026-12-19 至 20 日　Creator 3.8.5 联动开发与游戏运行
+
+Windows x64、CustomCreator 3.8.5、Node.js 22.15、Edge 独立游戏窗口，使用独立客户端副本和私有 Windows 桌面。保留 Creator 工程格式。这里的原生编辑器为 MEngine Debug，游戏使用 Creator Web 运行时。定向测试使用 `CARGO_PROFILE_DEV_DEBUG=0` 和 `cargo test --locked -p me-editor --bin me-editor external_project`，桥接测试使用 `node --test --test-concurrency=2 tools/creator-link/test/*.test.cjs`。各轮数字是对应版本的通过数，不跨轮相加。除特别标出的首次失败及未执行项，下列验证退出码为 0。证据路径相对 `tmp/docs-artifacts/E471/`。
+
+- `E471–E473` 从 `e4bd9f102f` 至 `717c1f5d2d`。定向 101 项，另测只读 GPU 入口。实机联动、撤销、保存和二次序列化后再载入。见 `link-unit-1.log`、`native-link-2/`，原生进程运行 831 秒后正常退出。
+- `E474–E476` 从 `4bafc8d3f8` 至 `559690f0d3`。定向 103 项，联动与局部重载专项 2 项。9,844 个索引条目，重载 97 节点预制体两次，每次读取 57 个源文件，约 638 和 600 毫秒。实际输入、保存及还原中文标签，见 `linked-integration-1.log` 和 `native-link-3/`。
+- `E477–E479` 从 `29a7c074c9` 至 `6b4c258ef5`。定向 110 项，桥接 46 项。选中可见像素，核对缩放、平移后的选框与联动属性。原生旋转、锚点、Label 和 Sprite 颜色可撤销。测试场景位置改动 150 单位后，运行画面实测移动约 149.5 像素。见 `linked-integration-3.log`、`native-link-4/fire-displacement.json`、`real-fields-2.jsonl`。后台连续按键的首轮输入不完整，复测见 `native-link-6/`。
+- `E480–E482` 从 `1df98e5b18` 至 `80495bbf33`。定向 111 项，桥接 54 项。改动 TypeScript 后同步、运行、恢复，火焰的颜色在同一编辑器进程中随脚本变化。两条运行入口各开一个窗口。见 `native-link-7/`、`auto-fire-1/` 和 `auto-tower-1/`。
+- `E483` 为本机业务联调，未提交服务端、数据或账号。仅回环监听，独立的 PostgreSQL 数据目录和临时缓存。新手引导、拖动合成、技能选择、暂停、首战胜利及重启后读取存档均已实际操作。见 `local-tower-2/`、`manager-tower-1/restart-lobby.png`、`manager-tower-2/` 和 `../E483/`。首轮并发查询时需补点运行，后续批次验证自动运行。没有验证外部 SDK、支付或生产服务。
+- `E484–E486` 从 `4c840e938c` 至 `2070e7281a`。定向 113 项，桥接 57 项，联动专项 1 项。复现 Creator 原生撤销预制体后仍报告干净。修复后即使原生状态为干净，也会挡住未经确认的切换和运行，保存后可恢复。见 `native-prefab-fence-2.jsonl` 和 `linked-integration-5.log`。
+- `E487–E489` 从 `b9d749d26c` 至 `49d25abe9c`。桥接 68 项，联动专项 1 项。副本里故意引入脚本语法错误，编译清单从 934 条变成 933 条，1.364 秒内报告未编译，未拉起新游戏。还原原字节后 2.299 秒恢复运行。并发观察时存在启动期查询超时，仍自动打开一个正确的游戏窗口。见 `manager-tower-3/record-check.log` 和 `manager-tower-3/auto.jsonl`。
+- `E490–E492` 从 `18d0eb2c3e` 至 `9a08330c26`。定向 115 项，桥接 70 项。另测只读切换与重载 2 项、真实联动及信任弹窗各 1 项。对有重复 fileId 的同名节点用夹具重现未保存重排后的误选，修复后拒绝旧索引。未在原生窗口重排同名嵌套实例。后台合成点击首次未命中，增加事件跟踪和移动轨迹后复测。取消保持只读，确认后启动 Creator，运行当前测试场景与入口场景均成功。重开先关闭旧进程再出现新窗口，停止后回到 idle。证据见 `read-only-7/check.log`、`linked-integration-7.log`、`link-confirm-1.log`、`manager-tower-4/`、`readonly-editor-2/player-checks.jsonl` 及 `readonly-editor-2/stdout.log`。
+- `E493–E495` 从 `0e1f2d2438` 至 `dfd9b0078d`。首次编译出现 E0502，缩短界面借用后通过。定向 120 项、颜色和停靠 12 项，另测只读切换与局部重载 2 项、两种联动确认和联动编辑共 3 项。9,844 个条目下预制体局部重载两次各读取 57 个文件，约 567 和 587 毫秒。原生窗口从只读预制体指定主场景，确认后 37.2 秒完成连接和导入。在布局拖动同一标签、调透明度，保存前磁盘不变。保存后坐标从 (0, 312.227) 变为 (123.732, 248.323)，透明度从 255 变为 116。一次 Undo 再保存，两处恢复。Creator 对 5 条 PrefabInfo 空值的序列化有差异，退出后逐项比对并恢复测试副本原始字节。见 `link-unit-9.log`、`palette-dock-8.log`、`read-only-8/check.log`、`link-confirm-2.log`、`link-confirm-3.log`、`linked-integration-8.log`、`linked-ui-before-9/` 和 `readonly-prefab-1/`。原生进程主动关闭，运行约 322 秒。
+- 在 `dfd9b0078d` 冷启动编辑预制体，首轮后台点击 32 秒内未出现窗口，重试后主场景进入第 1 章大厅，预制体仍为当前文档。重新运行只有一个窗口。紧接着停止，窗口关闭后仍返回 ready。该轮未保留编辑器内部事件，不能确认首次点击或停止失败的唯一原因。见 `manager-pair-1/player-checks.jsonl`、`manager-pair-1/pair-lobby-3.png` 和 `manager-pair-1/after-stop-status.json`，下批覆盖启动等待与停止确认。
+- `E496–E498` 从 `2c258188bd` 至 `92e4ffc385`。定向通过 124 项，默认忽略 4 项外部环境用例。桥接通过 71 项，另测预制体确认和联动编辑各 1 项。实际重开、停止、重新运行及手动关游戏后回到编辑器，停止后约 2.5 秒及手动关闭后约 3.6 秒观察到 idle。重开能预填手输的本机测试号。首轮向尚未就绪的工具栏发点击，125 秒未出现游戏窗口。另用相同版本的技能场景及输入跟踪确认，首次扫描遮罩期间点击落在遮罩上，扫描后连接期间连续三次点击 Play 仅发起一次运行。见 `link-unit-10.log`、`creator-unit-10.log`、`link-confirm-4.log`、`linked-integration-9.log`、`manager-pair-2/`、`link-start-trace-1/early.json` 和 `link-start-trace-1/early-fired.png`。
+- `E496` 补充 `8d91659d32`。将排队操作放进首次扫描对话框。联动模块定向测试 27 项，Debug 构建、只读信任确认 GPU 回放及联动编辑 GPU 回放均通过。只读模式下 Ctrl+P 不会自动启用联动。启动期间连续点击两次排队，取消后再次排队，最终只打开一个技能场景游戏窗口，仍在编辑原预制体。停止后约 2.4 秒回到 idle。见 `link-unit-11.log`、`link-debug-13.log`、`link-confirm-5.log`、`linked-integration-10.log`、`linked-ui/` 和 `link-start-trace-2/queue-verification.json`。
+- 同一版本在所有进程退出后两次冷启动，均只开一个游戏窗口，自动带出本机测试账号和区服。关闭公告后直接进入第 1 章大厅，保留 225 金币和 60 体力。第二次在副本补齐原有构建配置与启动图后，资源包回退警告消失。停止后约 2.6 秒回到 idle，往返切换预制体和主场景通过。原生进程分别运行 370、171 秒后正常关闭。仍有游戏原脚本的 4 条重复音效枚举及 1 条颜色属性声明错误，另见 Creator 扩展列表查询 HTTP 502。见 `manager-tower-5/` 和 `manager-tower-6/` 下的 `player-checks.jsonl`、`exit.json`、游戏及控制台截图。
+- 收尾检查见 `linked-final-check.txt`、`linked-final-copy.json` 和 `linked-final-events/`。原工程和引擎抽取范围合计 19,978 项的哈希及修改时间与基线一致。原服务端核对 418 个文件。副本 assets 下的 19,054 个文件与原始字节一致，含 9,887 个 .meta 和 898 个 .ts。关闭后未发现本次测试的编辑器或本机业务服务进程。未执行全库回归、原生平台打包、生产环境联调或全部关卡和组件回放。
+
 ## 2026-12-19　Creator 3.8.5 只读导入与大工程预览
 
 - `E459` 至 `E461` 从 `ee44a3c549` 至 `cef0444203`。Windows Debug 使用 `CARGO_PROFILE_DEV_DEBUG=0`、2 个编译任务。主证据在 `tmp/docs-artifacts/E459/`。适配器及外部窗口定向测试 30 项通过，另行调用 GPU 专项 1 项通过。增加纯色输出检查后复测 3 项 CLI 测试。固定样本 `--nographics --verify-external-project-adapters` 通过，保留已知完整与缺失版本指纹。以上退出码均为 0。
