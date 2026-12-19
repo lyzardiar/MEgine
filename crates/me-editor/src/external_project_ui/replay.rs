@@ -42,6 +42,18 @@ pub(crate) fn verify(fixture: &Path, native_root: &Path) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(5));
     }
     require(replay.ui().frame().is_some_and(|(_, frame)| frame.dimensions() == (320, 240)), "incorrect UI preview size")?;
+    let (asset_index, query) = replay.ui().session().and_then(|session| session.data.assets.entries().iter().enumerate()
+        .find(|(_, asset)| asset.kind == "scene").map(|(index, asset)| (index, asset.path.to_uppercase())))
+        .ok_or("fixture has no scene asset to search")?;
+    replay.click("ExternalAssetSearch")?;
+    require(replay.ui().ime_field() == Some("ExternalAssetSearch"), "asset search did not own IME focus")?;
+    crate::keyboard::handle_ime_commit(&mut replay.state, &query);
+    let name = format!("ExternalAsset_{asset_index}");
+    require(crate::workspace::find_rect(&replay.layout(), &name).is_some(), "asset path search did not find scene")?;
+    replay.click(&name)?;
+    require(replay.ui().ime_field().is_none(), "asset search retained IME after selecting a result")?;
+    replay.click("ExternalClearAssetSearch")?;
+    require(replay.ui().asset_query.is_empty(), "clearing asset search did not restore the tree")?;
     for size in [[1600.0, 900.0], [1024.0, 720.0], [880.0, 640.0]] {
         replay.size = size;
         let tree = replay.layout();
@@ -216,4 +228,71 @@ fn scene_leave_native_picker_waits_for_save_cancel_or_explicit_discard() -> Resu
     assert!(me_project::same_directory(&next.state.project_root, &destination));
     assert_eq!(next.state.active_scene_path, Some(destination.join(file)));
     Ok(())
+}
+
+/// Optional integration check for a local project. Exercise the same asynchronous
+/// registry, editor input, GPU image upload and viewport clipping as the native UI.
+#[test]
+#[ignore = "requires ME_EXTERNAL_TEST_PROJECT, ME_EXTERNAL_TEST_DOCUMENTS and a GPU"]
+fn external_creator_gpu_project_switches_documents() {
+    use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
+    let root = PathBuf::from(std::env::var_os("ME_EXTERNAL_TEST_PROJECT").unwrap());
+    let engine = std::env::var_os("ME_EXTERNAL_TEST_ENGINE").map(PathBuf::from);
+    let documents = std::env::var("ME_EXTERNAL_TEST_DOCUMENTS").unwrap();
+    let paths = documents.split(';').collect::<Vec<_>>();
+    assert!(paths.len() >= 2);
+    let mut state = EditorState::default();
+    open_cli(&mut state, &root, Some(paths[0]), engine.as_deref()).unwrap();
+    let mut replay = Replay {
+        app: crate::build_editor_app(true), state, controls: EditorInputController::default(), size: [1600.0, 900.0],
+    };
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let output = OffscreenCaptureTarget::new(&gpu, 1600, 900);
+    let mut comp = crate::EditorCompositor::new(gpu.clone(), output.format);
+    let evidence = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/E459/ui");
+    std::fs::create_dir_all(&evidence).unwrap();
+    let mut asset_index = None;
+    for (index, path) in paths.into_iter().enumerate() {
+        let start = Instant::now();
+        if index != 0 {
+            if replay.ui().project_scenes { replay.click("ExternalAssetsMode").unwrap(); }
+            replay.click("ExternalAssetSearch").unwrap();
+            replay.key(KeyCode::KeyA, ModifiersState::CONTROL);
+            crate::keyboard::handle_ime_commit(&mut replay.state, path);
+            let row = replay.ui().session().unwrap().data.assets.entries().iter().position(|item| item.path == path).unwrap();
+            let target = format!("ExternalAsset_{row}");
+            replay.click(&target).unwrap();
+            replay.click(&target).unwrap();
+        }
+        loop {
+            let _ = poll_effect(&mut replay.state, None);
+            assert!(replay.ui().blocked.is_none(), "opening the Creator project was rejected");
+            if !replay.ui().registry.busy() && replay.ui().preview.receiver.is_none() { break; }
+            assert!(start.elapsed() < Duration::from_secs(300));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let ui = replay.ui();
+        let scene = ui.scene().expect("Expected a selected scene or prefab");
+        assert_eq!(scene.path, path);
+        let assets = &ui.session().unwrap().data.assets;
+        if let Some(previous) = &asset_index { assert!(Arc::ptr_eq(previous, assets)); }
+        asset_index = Some(Arc::clone(assets));
+        let (_, frame) = ui.frame().expect("expected visible preview");
+        assert!(frame.pixels().any(|pixel| pixel != frame.get_pixel(0, 0)));
+        let frame = Arc::clone(frame);
+        println!("open {path} = {:?}, {} nodes, {:?} preview", start.elapsed(), scene.nodes.len(), frame.dimensions());
+        let tree = replay.layout();
+        let viewport = crate::workspace::find_rect(&tree, "ExternalFrame").unwrap();
+        assert!(viewport.width > 100. && viewport.height > 100.);
+        let paint = comp.collect_ui_paint(&tree);
+        comp.set_external_frame(Some(&frame));
+        comp.render_frame(&[], Default::default(), false, &paint, &output.view, [1600, 900]);
+        let pixels = output.readback_rgba8(&gpu).unwrap();
+        let result = image::RgbaImage::from_raw(1600, 900, pixels).unwrap();
+        let inside = image::imageops::crop_imm(&result, viewport.x as u32, viewport.y as u32, viewport.width as u32, viewport.height as u32);
+        let mut colors = std::collections::BTreeSet::new();
+        for pixel in inside.to_image().pixels() { colors.insert(pixel.0); if colors.len() > 16 { break; } }
+        assert!(colors.len() > 16, "composited viewport is empty");
+        result.save(evidence.join(format!("workspace-{index}.png"))).unwrap();
+    }
 }

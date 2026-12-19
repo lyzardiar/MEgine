@@ -12,8 +12,8 @@ mod top_menu_pointer_probe;
 use crate::external_projects::{Declaration, Issue, JobResult, Probe, Registry, Report, Session};
 use crate::state::{EditorState, OpenMenu};
 use me_app::App;
-use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
 use winit::window::Window;
@@ -52,7 +52,58 @@ enum Content { Preview, Report, Details }
 enum Selection { Asset(String), Node(String), Component(String) }
 
 #[derive(Default)]
-struct Pages { assets: usize, nodes: usize, details: usize, report: usize }
+struct Pages { assets: usize, scenes: usize, nodes: usize, details: usize, report: usize }
+
+#[derive(Clone, Copy, Default)]
+struct ScrollWindow { total: usize, start: usize, count: usize }
+
+impl ScrollWindow {
+    fn max_start(self) -> usize { self.total.saturating_sub(self.count) }
+    fn step(self, rows: isize) -> usize { self.start.saturating_add_signed(rows).min(self.max_start()) }
+}
+
+#[derive(Default)]
+struct AssetTree {
+    folders: BTreeMap<String, Vec<usize>>,
+    rows: Vec<(usize, usize)>,
+    search_rows: Vec<(usize, usize)>,
+}
+
+impl AssetTree {
+    fn new(assets: &[crate::external_projects::cocos::Asset]) -> Self {
+        let mut tree = Self::default();
+        for (index, asset) in assets.iter().enumerate() {
+            if let Some((parent, _)) = asset.path.rsplit_once('/') {
+                tree.folders.entry(parent.into()).or_default().push(index);
+            }
+        }
+        for indices in tree.folders.values_mut() {
+            indices.sort_unstable_by(|&left, &right| assets[right].directory.cmp(&assets[left].directory)
+                .then(assets[left].path.cmp(&assets[right].path)));
+        }
+        tree
+    }
+
+    fn update_rows(&mut self, assets: &[crate::external_projects::cocos::Asset], open: &BTreeSet<String>) {
+        self.rows.clear();
+        if !open.contains("assets") { return; }
+        let mut next = self.folders.get("assets").into_iter().flatten().rev().map(|&index| (index, 0)).collect::<Vec<_>>();
+        while let Some((index, depth)) = next.pop() {
+            self.rows.push((index, depth));
+            if open.contains(&assets[index].path) {
+                next.extend(self.folders.get(&assets[index].path).into_iter().flatten().rev().map(|&index| (index, depth + 1)));
+            }
+        }
+    }
+
+    fn search(&mut self, assets: &[crate::external_projects::cocos::Asset], query: &str) {
+        self.search_rows.clear();
+        if query.is_empty() { return; }
+        let query = query.to_lowercase();
+        self.search_rows.extend(assets.iter().enumerate().filter(|(_, asset)| !asset.directory && asset.path.to_lowercase().contains(&query))
+            .map(|(index, _)| (index, 0)));
+    }
+}
 
 #[derive(Default)]
 struct Preview {
@@ -107,6 +158,10 @@ pub(crate) struct State {
     effect: Option<Effect>,
     selected: Option<Selection>,
     selected_scene: Option<String>,
+    startup_scene_path: Option<String>,
+    project_scenes: bool,
+    asset_query: String,
+    asset_tree: AssetTree,
     project_open: BTreeSet<String>,
     hierarchy_closed: BTreeSet<String>,
     targeted_field: Option<String>,
@@ -114,6 +169,8 @@ pub(crate) struct State {
     content: Content,
     references: bool,
     pages: Pages,
+    project_scroll: Cell<ScrollWindow>,
+    hierarchy_scroll: Cell<ScrollWindow>,
     report_filter: &'static str,
     report_index: Option<usize>,
     session_report: Option<Report>,
@@ -150,8 +207,10 @@ impl State {
             thumbnail_prefetch,
             registry, dialog: None, underlying: None, path: String::new(), select_path: false, ime_preedit: String::new(), error: None,
             notice: None, blocked: None, pending: None, retry_setting: None, effect: None, selected: None,
-            selected_scene: None, project_open: BTreeSet::from(["assets".into()]), hierarchy_closed: BTreeSet::new(),
+            selected_scene: None, startup_scene_path: None, project_scenes: false, asset_query: String::new(), asset_tree: AssetTree::default(),
+            project_open: BTreeSet::from(["assets".into()]), hierarchy_closed: BTreeSet::new(),
             targeted_field: None, left_tab: LeftTab::Project, content: Content::Preview, references: false, pages: Pages::default(),
+            project_scroll: Cell::new(ScrollWindow::default()), hierarchy_scroll: Cell::new(ScrollWindow::default()),
             report_filter: "all", report_index: None, session_report: None, preview: Preview::default(), focus: String::new(),
             focus_order: RefCell::new(Vec::new()), copy_values: RefCell::new(Default::default()), focused_value: None, last_asset_click: None, left_width: 240.0,
             right_width: 300.0, top_ratio: 0.5, drag: None,
@@ -161,12 +220,81 @@ impl State {
     pub(crate) fn active(&self) -> bool { self.registry.session().is_some() }
     pub(crate) fn routed(&self) -> bool { self.active() || self.dialog.is_some() }
     pub(crate) fn enabled(&self) -> bool { self.registry.list().iter().any(|(_, enabled)| *enabled) }
-    pub(crate) fn ime_active(&self) -> bool { matches!(self.dialog, Some(Dialog::Folder(_))) && self.focus == "ExternalPath" }
+    pub(crate) fn ime_active(&self) -> bool { self.ime_field().is_some() }
+    pub(crate) fn ime_field(&self) -> Option<&'static str> {
+        if self.path_focused() { Some("ExternalPath") }
+        else if self.search_focused() { Some("ExternalAssetSearch") }
+        else { None }
+    }
+    fn search_focused(&self) -> bool { self.active() && self.dialog.is_none() && self.focus == "ExternalAssetSearch" }
+    fn path_focused(&self) -> bool { matches!(self.dialog, Some(Dialog::Folder(_))) && self.focus == "ExternalPath" }
     pub(crate) fn set_preedit(&mut self, text: String) { self.ime_preedit = text; }
     fn session(&self) -> Option<&Session> { self.registry.session() }
     fn scene(&self) -> Option<&crate::external_projects::cocos::Scene> {
         let id = self.selected_scene.as_ref()?;
         self.session()?.data.scenes.iter().find(|scene| &scene.id == id)
+    }
+
+    fn rebuild_asset_tree(&mut self) {
+        if let Some(session) = self.registry.session() {
+            let assets = session.data.assets.entries();
+            self.asset_tree = AssetTree::new(assets);
+            self.asset_tree.update_rows(assets, &self.project_open);
+            self.asset_tree.search(assets, &self.asset_query);
+        }
+    }
+
+    fn search_assets(&mut self) {
+        if let Some(session) = self.registry.session() {
+            self.asset_tree.search(session.data.assets.entries(), &self.asset_query);
+            self.pages.assets = 0;
+        }
+    }
+
+    fn update_asset_rows(&mut self) {
+        if let Some(session) = self.registry.session() {
+            self.asset_tree.update_rows(session.data.assets.entries(), &self.project_open);
+        }
+    }
+
+    fn open_scene(&mut self, id: String) {
+        self.notice = None;
+        let asset_id = self.session().and_then(|session| {
+            let scene = session.data.scenes.iter().find(|scene| scene.id == id)?;
+            session.data.assets.entries().iter().find(|asset| asset.path == scene.path).map(|asset| asset.id.clone())
+        });
+        self.selected = asset_id.map(Selection::Asset);
+        self.targeted_field = None;
+        self.pages.details = 0;
+        if self.selected_scene.as_ref() != Some(&id) {
+            self.selected_scene = Some(id);
+            self.hierarchy_closed.clear();
+            self.pages.nodes = 0;
+            self.render_preview();
+        }
+        self.content = Content::Preview;
+    }
+
+    fn open_scene_path(&mut self, path: String) {
+        if let Some(id) = self.session().and_then(|session| session.data.scenes.iter().find(|scene| scene.path == path)).map(|scene| scene.id.clone()) {
+            self.open_scene(id);
+        } else if path.ends_with(".prefab") {
+            match self.registry.start_prefab(&path) {
+                Ok(()) => self.startup_scene_path = Some(path),
+                Err(error) => self.unavailable_scene(error),
+            }
+        } else {
+            self.unavailable_scene(format!("Scene not found in external project: {path}"));
+        }
+    }
+
+    fn unavailable_scene(&mut self, message: String) {
+        eprintln!("{message}");
+        self.notice = Some(message.clone());
+        if self.scene().is_none() {
+            self.preview.receiver = None;
+            self.preview.frame = Some(Frame::unavailable(message));
+        }
     }
 
     fn focus(&mut self, id: impl Into<String>) {
@@ -223,6 +351,7 @@ impl State {
         self.retry_setting = None;
         if !enabled {
             self.pending = None;
+            self.startup_scene_path = None;
             self.blocked = None;
             self.underlying = None;
             if had_session && !self.active() { self.clear_view(); }
@@ -231,6 +360,7 @@ impl State {
     }
 
     fn start_open(&mut self, root: PathBuf) {
+        self.startup_scene_path = None;
         self.registry.start_open(root.clone());
         self.pending = Some(root);
         self.blocked = None;
@@ -240,6 +370,9 @@ impl State {
     fn clear_view(&mut self) {
         self.selected = None;
         self.selected_scene = None;
+        self.project_scenes = false;
+        self.asset_query.clear();
+        self.asset_tree = AssetTree::default();
         self.project_open = BTreeSet::from(["assets".into()]);
         self.hierarchy_closed.clear();
         self.targeted_field = None;
@@ -247,6 +380,8 @@ impl State {
         self.content = Content::Preview;
         self.references = false;
         self.pages = Pages::default();
+        self.project_scroll.set(ScrollWindow::default());
+        self.hierarchy_scroll.set(ScrollWindow::default());
         self.report_index = None;
         self.report_filter = "all";
         self.session_report = None;
@@ -258,6 +393,7 @@ impl State {
     fn close(&mut self) {
         self.registry.close();
         self.pending = None;
+        self.startup_scene_path = None;
         self.blocked = None;
         self.dialog = None;
         self.underlying = None;
@@ -268,7 +404,7 @@ impl State {
 
     fn cancel_dialog(&mut self) {
         match self.dialog.take() {
-            Some(Dialog::Pending | Dialog::Choice { .. }) => { self.registry.cancel(); self.pending = None; }
+            Some(Dialog::Pending | Dialog::Choice { .. }) => { self.registry.cancel(); self.pending = None; self.startup_scene_path = None; }
             Some(Dialog::Disable { .. }) => {
                 self.show(Dialog::Settings, "ExternalAdapter_0");
                 return;
@@ -304,20 +440,38 @@ impl State {
                     self.pending = None;
                     if settings { self.underlying = None; } else { self.dialog = None; }
                     self.clear_view();
+                    self.rebuild_asset_tree();
                     self.session_report = self.session().map(Session::report);
-                    if let Some(scene) = self.session().and_then(|session| (session.data.scenes.len() == 1).then(|| &session.data.scenes[0])) {
+                    if let Some(path) = self.startup_scene_path.take() {
+                        self.open_scene_path(path);
+                        self.project_scenes = self.session().is_some_and(|session| session.data.scenes.len() > 1);
+                    } else if let Some(scene) = self.session().and_then(|session| (session.data.scenes.len() == 1).then(|| &session.data.scenes[0])) {
                         self.selected_scene = Some(scene.id.clone());
                         self.render_preview();
                     }
-                    if !settings { self.focus(if self.session().is_some_and(|session| session.data.assets.entries().is_empty()) { "ExternalProjectTitle" } else { "ExternalAssetRoot" }); }
+                    if !settings { self.focus(if self.project_scenes { "ExternalAssetsMode" } else if self.session().is_some_and(|session| session.data.assets.entries().is_empty()) { "ExternalProjectTitle" } else { "ExternalAssetRoot" }); }
                 }
-                JobResult::Refreshed => self.sync_refresh(),
+                JobResult::Refreshed => {
+                    let path = self.startup_scene_path.take();
+                    self.sync_refresh(path.is_none());
+                    if let Some(path) = path {
+                        if let Some(id) = self.session().and_then(|session| session.data.scenes.iter().find(|scene| scene.path == path)).map(|scene| scene.id.clone()) {
+                            self.open_scene(id);
+                        } else {
+                            self.unavailable_scene(format!("Prefab not found in external project: {path}"));
+                        }
+                    }
+                }
                 JobResult::Rejected(probe) => {
+                    let scene_path = self.startup_scene_path.take();
                     if let Some(root) = self.pending.take() {
                         self.blocked = Some((root, probe));
                         if settings { self.underlying = Some(Dialog::Rejected); } else { self.show(Dialog::Rejected, "ExternalChooseAgain"); }
                     } else {
-                        self.notice = Some(probe.issues.first().map_or_else(|| probe.status.into(), describe_issue));
+                        let reason = probe.issues.first().map_or_else(|| probe.status.into(), describe_issue);
+                        if let Some(path) = scene_path {
+                            self.unavailable_scene(format!("Could not open prefab {path}: {reason}"));
+                        } else { self.notice = Some(reason); }
                     }
                 }
                 JobResult::Choose { root, matches } => {
@@ -342,7 +496,9 @@ impl State {
         }
     }
 
-    fn sync_refresh(&mut self) {
+    fn sync_refresh(&mut self, render: bool) {
+        // A prefab switch uses the same indexed assets. Only a full refresh replaces them.
+        if render { self.rebuild_asset_tree(); }
         if self.scene().is_none() { self.selected_scene = None; }
         let keep_selection = match &self.selected {
             None => true,
@@ -354,7 +510,7 @@ impl State {
         self.report_index = None;
         self.session_report = self.session().map(Session::report);
         self.notice = None;
-        self.render_preview();
+        if render { self.render_preview(); }
     }
 
     fn render_preview(&mut self) {
@@ -368,7 +524,8 @@ impl State {
         let Some(prepared) = self.scene().and_then(|scene| scene.preview.clone()) else { return; };
         let (send, receive) = mpsc::channel();
         match std::thread::Builder::new().name("external-preview".into()).spawn(move || {
-            let frame = prepared.render(320, 240, 1.0).map_or_else(|error| Frame::unavailable(error.to_string()), Frame::decoded);
+            let [width, height] = prepared.preview_dimensions();
+            let frame = prepared.render(width, height, 1.0).map_or_else(|error| Frame::unavailable(error.to_string()), Frame::decoded);
             let _ = send.send(frame);
         }) {
             Ok(_) => self.preview.receiver = Some(receive),
@@ -403,6 +560,45 @@ fn describe_issue(issue: &Issue) -> String {
     format!("{} · {}{}{}", issue.code, issue.path, issue.property_path.as_ref().map_or_else(String::new, |field| format!(" · {field}")), token)
 }
 
+#[cfg(test)]
+mod large_project_tests {
+    use super::*;
+    use crate::external_projects::cocos::Asset;
+
+    fn asset(path: &str, directory: bool) -> Asset {
+        Asset { id: path.into(), path: path.into(), kind: "".into(), directory, uuid: None }
+    }
+
+    #[test]
+    fn project_tree_resorts_once_and_updates_expansion_and_search() {
+        let assets = [asset("assets/Zebra.scene", false), asset("assets/Levels/intro.prefab", false),
+            asset("assets/Levels", true), asset("assets/Alpha.scene", false)];
+        let mut tree = AssetTree::new(&assets);
+        let mut open = BTreeSet::from(["assets".into()]);
+        tree.update_rows(&assets, &open);
+        assert_eq!(tree.rows, [(2, 0), (3, 0), (0, 0)]);
+        open.insert("assets/Levels".into());
+        tree.update_rows(&assets, &open);
+        assert_eq!(tree.rows, [(2, 0), (1, 1), (3, 0), (0, 0)]);
+        tree.search(&assets, "INTRO.PREFAB");
+        assert_eq!(tree.search_rows, [(1, 0)]);
+        open.clear();
+        tree.update_rows(&assets, &open);
+        assert!(tree.rows.is_empty());
+        assert_eq!(tree.search_rows, [(1, 0)]);
+    }
+
+    #[test]
+    fn project_scroll_clamps_and_immediately_reverses() {
+        let window = ScrollWindow { total: 9800, start: 9780, count: 20 };
+        assert_eq!(window.step(36), 9780);
+        assert_eq!(window.step(-3), 9777);
+        assert_eq!(window.step(-9800), 0);
+        let small = ScrollWindow { total: 3, start: 0, count: 12 };
+        assert_eq!(small.step(36), 0);
+    }
+}
+
 fn focus_file(state: &mut EditorState) {
     state.external_projects.focus("Menu_File");
     state.hovered = "Menu_File".into();
@@ -420,6 +616,18 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     true
 }
 
+pub(crate) fn open_cli(state: &mut EditorState, root: &Path, scene_path: Option<&str>, engine: Option<&Path>) -> Result<(), String> {
+    let root = std::path::absolute(root).map_err(|error| error.to_string())?;
+    let mut registry = Registry::memory();
+    registry.set_enabled("cocos.creator", true)?;
+    if let Some(engine) = engine { registry.set_creator_engine(engine)?; }
+    let mut ui = State::with_registry(registry);
+    ui.start_open(root);
+    ui.startup_scene_path = scene_path.map(|path| path.replace('\\', "/"));
+    state.external_projects = ui;
+    Ok(())
+}
+
 pub(crate) fn browse_build_parent(window: &Window) -> Result<Option<PathBuf>, String> {
     native::browse(window, Folder::Native)
 }
@@ -433,7 +641,10 @@ fn poll_effect(state: &mut EditorState, window: Option<&Window>) -> Option<nativ
         Effect::Browse(kind) => {
             if let Some(window) = window {
                 match native::browse(window, kind) {
-                    Ok(Some(path)) => { state.external_projects.path = path.to_string_lossy().into_owned(); }
+                    Ok(Some(path)) => {
+                        state.external_projects.path = path.to_string_lossy().into_owned();
+                        state.external_projects.focus("ExternalPath");
+                    }
                     Ok(None) => {}
                     Err(error) => state.external_projects.error = Some(error),
                 }

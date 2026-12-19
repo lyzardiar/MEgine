@@ -662,7 +662,7 @@ impl crate::NativeEditorRunner {
                     return crate::workspace::find_rect(tree, "AddCompSearchInput::caret").or_else(|| crate::workspace::find_rect(tree, crate::component_search::INPUT)).map(|rect| [rect.x, rect.y, rect.width, rect.height]);
                 }
                 if self.editor_state.external_projects.routed() {
-                    return crate::workspace::find_rect(tree, "ExternalPath").map(|r| [r.x, r.y, r.width, r.height]);
+                    return self.editor_state.external_projects.ime_field().and_then(|field| crate::workspace::find_rect(tree, field)).map(|r| [r.x, r.y, r.width, r.height]);
                 }
                 if crate::inspector_2d::sprite_browser::search_owner(&self.editor_state).is_some() {
                     return crate::workspace::find_rect(tree, "SpriteBrowserSearch::caret").map(|r| [r.x, r.y, r.width, r.height]);

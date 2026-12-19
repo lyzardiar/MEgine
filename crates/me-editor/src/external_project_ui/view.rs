@@ -1,7 +1,6 @@
 use super::*;
 use crate::theme_ext::pk;
 use me_ui::{UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
-use std::collections::BTreeMap;
 
 mod details;
 mod dialogs;
@@ -195,9 +194,11 @@ fn actions(ui: &mut Ui<'_>, root: UiNodeId, width: f32) {
     let lock = crate::kit::icon(ui.tree, "ExternalReadOnlyIcon", ic::LOCK, 14.0, pk::TEXT);
     if let Some(node) = ui.tree.get_mut(lock) { node.style.absolute_pos = Some([12.0, 8.0]); }
     ui.tree.add_child(bar, lock);
-    ui.label(bar, "ExternalTitle", format!("{name}   {adapter} {version}   Read-only"), [32.0, 5.0, width - if busy || stale { 350.0 } else { 45.0 }, 24.0], pk::HI, 13.0);
-    let state_label = if busy { "Refreshing… · Showing previous snapshot" } else if stale { "Snapshot out of date" } else { "" };
-    if stale && let Some(notice) = ui.ui().notice.clone() {
+    let has_notice = ui.ui().notice.is_some();
+    ui.label(bar, "ExternalTitle", format!("{name}   {adapter} {version}   Read-only"), [32.0, 5.0, width - if busy || stale || has_notice { 350.0 } else { 45.0 }, 24.0], pk::HI, 13.0);
+    let state_label = if busy && ui.ui().startup_scene_path.is_some() { "Opening prefab…" }
+        else if busy { "Refreshing… · Showing previous snapshot" } else if stale { "Snapshot out of date" } else { "" };
+    if !busy && let Some(notice) = ui.ui().notice.clone() {
         ui.copy(bar, "ExternalSnapshotStatus", state_label, &notice, [width - 311.0, 4.0, 301.0, ROW], false);
     } else {
         ui.label(bar, "ExternalSnapshotStatus", state_label, [width - 306.0, 6.0, 296.0, 24.0], pk::MUTED, 12.0);
@@ -219,26 +220,8 @@ pub(super) fn version_text(value: Option<&serde_json::Value>) -> String {
     }
 }
 
-pub(super) fn asset_rows(state: &State) -> Vec<(usize, usize)> {
-    let Some(session) = state.session() else { return Vec::new(); };
-    if !state.project_open.contains("assets") { return Vec::new(); }
-    let assets = session.data.assets.entries();
-    let mut folders: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
-    for (index, asset) in assets.iter().enumerate() {
-        if let Some((parent, _)) = asset.path.rsplit_once('/') { folders.entry(parent).or_default().push(index); }
-    }
-    for indices in folders.values_mut() {
-        indices.sort_unstable_by(|&left, &right| assets[right].directory.cmp(&assets[left].directory).then(assets[left].path.cmp(&assets[right].path)));
-    }
-    let mut next = folders.get("assets").into_iter().flatten().rev().map(|&index| (index, 0)).collect::<Vec<_>>();
-    let mut rows = Vec::new();
-    while let Some((index, depth)) = next.pop() {
-        rows.push((index, depth));
-        if state.project_open.contains(&assets[index].path) {
-            next.extend(folders.get(assets[index].path.as_str()).into_iter().flatten().rev().map(|&index| (index, depth + 1)));
-        }
-    }
-    rows
+pub(super) fn asset_rows(state: &State) -> &[(usize, usize)] {
+    if state.asset_query.is_empty() { &state.asset_tree.rows } else { &state.asset_tree.search_rows }
 }
 
 pub(super) fn node_rows(state: &State) -> Vec<(&crate::external_projects::cocos::Node, usize)> {
@@ -265,20 +248,55 @@ fn project(ui: &mut Ui<'_>, parent: UiNodeId, rect: Rect, heading: bool) {
         ui.row(panel, "ExternalProjectTitle", "Project", [0.0, 0.0, width, TITLE], false, pk::HI); TITLE
     } else { 0.0 };
     let list = ui.panel(panel, "ExternalProjectList", [0.0, offset, width, height - offset], pk::SIDE, true);
-    let opened = ui.ui().project_open.contains("assets");
-    ui.row(list, "ExternalAssetRoot", if opened { "▾  assets/" } else { "▸  assets/" }, [0.0, 0.0, width - 7.0, ROW], false, pk::IC_FOLDER);
-    let rows = asset_rows(ui.ui());
-    if rows.is_empty() && opened {
-        ui.label(list, "ExternalProjectEmpty", "No files in this folder", [13.0, ROW, width - 19.0, ROW], pk::MUTED, 12.0);
+    let scene_count = ui.ui().session().unwrap().data.scenes.len();
+    if ui.ui().project_scenes {
+        ui.button(list, "ExternalAssetsMode", "Assets", [5.0, 0.0, 68.0, ROW], false);
+        ui.label(list, "ExternalScenesHeading", format!("Scenes ({scene_count})"), [82.0, 0.0, width - 94.0, ROW], pk::HI, 12.0);
+        let (start, count) = visible(scene_count, ui.ui().pages.scenes, height - offset, ROW * 2.0, ROW);
+        ui.ui().project_scroll.set(ScrollWindow { total: scene_count, start, count });
+        for (row, index) in (start..(start + count).min(scene_count)).enumerate() {
+            let scene = &ui.ui().session().unwrap().data.scenes[index];
+            let selected = ui.ui().selected_scene.as_ref() == Some(&scene.id);
+            let title = shorten(&scene.path, ((width - 20.0) / 7.0).max(12.0) as usize);
+            ui.row(list, &format!("ExternalScene_{index}"), title, [5.0, (row + 1) as f32 * ROW, width - 13.0, ROW], selected, pk::TEXT);
+        }
+        if start + count < scene_count && count > 0 {
+            ui.row(list, "ExternalAssetMore", "More scenes…", [5.0, (count + 1) as f32 * ROW, width - 13.0, ROW], false, pk::INFO);
+        }
+        ui.scroll_bar(list, "ExternalAssetScroll", width, height - offset, scene_count, start, count);
+        return;
     }
-    let (start, count) = visible(rows.len(), ui.ui().pages.assets, height - offset, ROW * 2.0, ROW);
-    for (offset, (index, depth)) in rows.iter().copied().skip(start).take(count).enumerate() {
+    let opened = ui.ui().project_open.contains("assets");
+    let scene_width = if scene_count > 1 { 94.0 } else { 0.0 };
+    ui.row(list, "ExternalAssetRoot", if opened { "▾  assets/" } else { "▸  assets/" }, [0.0, 0.0, width - 7.0 - scene_width, ROW], false, pk::IC_FOLDER);
+    if scene_count > 1 {
+        ui.button(list, "ExternalScenesMode", format!("Scenes ({scene_count})"), [width - 7.0 - scene_width, 0.0, scene_width, ROW], false);
+    }
+    let searching = !ui.ui().asset_query.is_empty();
+    let search_focused = ui.ui().search_focused();
+    let query = ui.ui().asset_query.clone();
+    let ime_preedit = if search_focused { ui.ui().ime_preedit.clone() } else { String::new() };
+    ui.ui().focus_order.borrow_mut().push("ExternalAssetSearch".into());
+    ui.node(list, "ExternalAssetSearch", WidgetKind::TextInput { value: query, placeholder: "Search assets by path".into(), focused: search_focused, ime_preedit },
+        [5.0, ROW, width - 44.0, ROW], UiStyle { fill_color: pk::INPUT, text_color: pk::TEXT, border_width: 1.0,
+            border_color: if search_focused { pk::SEL_BORDER } else { pk::LINE }, padding: 4.0, font_size: 12.0, ..Default::default() });
+    if searching { ui.button(list, "ExternalClearAssetSearch", "×", [width - 37.0, ROW, 29.0, ROW], false); }
+    let (total, start, count, rows) = {
+        let rows = asset_rows(ui.ui());
+        let (start, count) = visible(rows.len(), ui.ui().pages.assets, height - offset, ROW * 3.0, ROW);
+        (rows.len(), start, count, rows.iter().copied().skip(start).take(count).collect::<Vec<_>>())
+    };
+    if total == 0 && (opened || searching) {
+        ui.label(list, "ExternalProjectEmpty", if searching { "No matching assets" } else { "No files in this folder" }, [13.0, ROW * 2.0, width - 19.0, ROW], pk::MUTED, 12.0);
+    }
+    ui.ui().project_scroll.set(ScrollWindow { total, start, count });
+    for (offset, (index, depth)) in rows.into_iter().enumerate() {
         let asset = &ui.ui().session().unwrap().data.assets.entries()[index];
-        let title = asset.path.rsplit('/').next().unwrap_or(&asset.path).to_owned();
-        let (directory, expanded, selected, kind) = (asset.directory, ui.ui().project_open.contains(&asset.path), ui.ui().selected.as_ref() == Some(&Selection::Asset(asset.id.clone())), asset.kind.as_str());
-        let (glyph, color) = if directory { (ic::FOLDER_OPEN, pk::IC_FOLDER) } else if kind == "scene" { (ic::BOX, pk::TEXT) }
+        let title = if searching { &asset.path } else { asset.path.rsplit('/').next().unwrap_or(&asset.path) }.to_owned();
+        let (directory, expanded, selected, kind) = (asset.directory, ui.ui().project_open.contains(&asset.path), matches!(&ui.ui().selected, Some(Selection::Asset(id)) if id == &asset.id), asset.kind.as_str());
+        let (glyph, color) = if directory { (ic::FOLDER_OPEN, pk::IC_FOLDER) } else if kind == "scene" || kind == "prefab" { (ic::BOX, pk::TEXT) }
             else if kind == "script" { (ic::FILE_CODE_2, pk::IC_DB) } else if kind == "image" { (ic::IMAGE, pk::IC_IMAGE) } else { (ic::FILE, pk::TEXT) };
-        let y = (offset + 1) as f32 * ROW;
+        let y = (offset + 2) as f32 * ROW;
         let indent = 8.0 + (depth as f32 * 12.0).min(width / 4.0);
         if directory { ui.row(list, &format!("ExternalAssetToggle_{index}"), if expanded { "▾" } else { "▸" }, [indent, y, 20.0, ROW], false, pk::TEXT); }
         ui.row(list, &format!("ExternalAsset_{index}"), shorten(&title, ((width - indent - 48.0) / 7.0).max(12.0) as usize),
@@ -287,10 +305,10 @@ fn project(ui: &mut Ui<'_>, parent: UiNodeId, rect: Rect, heading: bool) {
         if let Some(node) = ui.tree.get_mut(icon) { node.style.absolute_pos = Some([indent + 21.0, y + 6.0]); node.style.hit_test_transparent = true; }
         ui.tree.add_child(list, icon);
     }
-    if start + count < rows.len() && count > 0 {
-        ui.row(list, "ExternalAssetMore", "More assets…", [5.0, (count + 1) as f32 * ROW, width - 13.0, ROW], false, pk::INFO);
+    if start + count < total && count > 0 {
+        ui.row(list, "ExternalAssetMore", "More assets…", [5.0, (count + 2) as f32 * ROW, width - 13.0, ROW], false, pk::INFO);
     }
-    ui.scroll_bar(list, "ExternalAssetScroll", width, height - offset, rows.len(), start, count);
+    ui.scroll_bar(list, "ExternalAssetScroll", width, height - offset, total, start, count);
 }
 
 fn hierarchy(ui: &mut Ui<'_>, parent: UiNodeId, rect: Rect, heading: bool) {
@@ -301,6 +319,7 @@ fn hierarchy(ui: &mut Ui<'_>, parent: UiNodeId, rect: Rect, heading: bool) {
         TITLE
     } else { 0.0 };
     let Some(path) = ui.ui().scene().map(|scene| scene.path.clone()) else {
+        ui.ui().hierarchy_scroll.set(ScrollWindow::default());
         ui.label(panel, "ExternalHierarchyEmpty", "Select a scene in Project", [8.0, start_y, width - 16.0, ROW], pk::MUTED, 12.0);
         return;
     };
@@ -309,15 +328,19 @@ fn hierarchy(ui: &mut Ui<'_>, parent: UiNodeId, rect: Rect, heading: bool) {
     let list = ui.panel(panel, "ExternalHierarchyList", [0.0, start_y + 29.0, width, list_height], pk::SIDE, true);
     let (total, start, count, rows) = {
         let rows = node_rows(ui.ui());
+        let component_node = match &ui.ui().selected {
+            Some(Selection::Component(id)) => ui.ui().scene().and_then(|scene| scene.components.iter().find(|component| &component.id == id)).map(|component| component.node_index),
+            _ => None,
+        };
         let (start, count) = visible(rows.len(), ui.ui().pages.nodes, list_height, ROW, ROW);
         let visible = rows.iter().skip(start).take(count).map(|(node, depth)| {
             let active = if !node.active { " · Inactive" } else if !node.active_in_hierarchy { " · Parent inactive" } else { "" };
             (node.object_index, *depth, format!("{}{active}", node.name), !node.children.is_empty(), !ui.ui().hierarchy_closed.contains(&node.id),
-                ui.ui().selected.as_ref() == Some(&Selection::Node(node.id.clone())) || ui.ui().scene().is_some_and(|scene| scene.components.iter()
-                    .any(|component| component.node_index == node.object_index && ui.ui().selected.as_ref() == Some(&Selection::Component(component.id.clone())))), active.is_empty())
+                matches!(&ui.ui().selected, Some(Selection::Node(id)) if id == &node.id) || component_node == Some(node.object_index), active.is_empty())
         }).collect::<Vec<_>>();
         (rows.len(), start, count, visible)
     };
+    ui.ui().hierarchy_scroll.set(ScrollWindow { total, start, count });
     if total == 0 { ui.label(list, "ExternalSceneEmpty", "No scene nodes", [8.0, 0.0, width - 16.0, ROW], pk::MUTED, 12.0); }
     for (offset, (index, depth, title, children, open, selected, active)) in rows.into_iter().enumerate() {
         let indent = 4.0 + (depth as f32 * 13.0).min(width * 0.4);
@@ -351,7 +374,7 @@ fn preview(ui: &mut Ui<'_>, parent: UiNodeId, rect: Rect) {
         ui.node(view, "ExternalFrame", WidgetKind::ViewportSlot { view_id: VIEW_ID, title: String::new() },
             [(view_size[0] - draw_w) * 0.5 + dx, (view_size[1] - draw_h) * 0.5 + dy, draw_w, draw_h], UiStyle::default());
     } else {
-        let message = if ui.ui().scene().is_none() { "Select a scene in Project" }
+        let message = if ui.ui().scene().is_none() { reason.as_deref().unwrap_or("Select a scene or prefab in Project") }
             else if ui.ui().preview.receiver.is_some() { "Rendering preview…" } else { reason.as_deref().unwrap_or("No supported static camera or preview is available") };
         ui.label(view, "ExternalPreviewEmpty", message, [PAD, PAD, view_size[0] - 2.0 * PAD, 48.0], pk::MUTED, 12.0);
     }

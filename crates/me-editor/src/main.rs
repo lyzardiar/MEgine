@@ -790,8 +790,28 @@ fn main() {
 }
 
 fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
+    let external = if args.iter().any(|arg| arg == "--external-project") {
+        let invalid = |message: String| me_project::ProjectError::new("InvalidArgument", message);
+        let options = external_projects::inspect::parse(args).map_err(invalid)?;
+        if args.iter().any(|arg| matches!(arg.to_str(), Some("--project" | "--scene" | "--mscene" | "--hub-result"))) {
+            return Err(invalid("Open a native project or an external project in separate sessions.".into()));
+        }
+        if options.out.is_some() || options.scenes.len() > 1 {
+            return Err(invalid("Use --nographics for --external-out or multiple --external-scene arguments.".into()));
+        }
+        let cwd = std::env::current_dir().and_then(std::fs::canonicalize).map_err(|error| invalid(error.to_string()))?;
+        for path in std::iter::once(&options.root).chain(options.engine.iter()) {
+            let source = std::fs::canonicalize(path).map_err(|error| invalid(error.to_string()))?;
+            if cwd.starts_with(&source) { return Err(invalid("Launch the editor from outside the read-only Creator project and installation.".into())); }
+        }
+        Some(options)
+    } else { None };
     let project_startup::Startup { project, scene: startup_scene, mut reporter, nographics, dap_port, screen_reader, disable_timestamp_query } = project_startup::Startup::parse(args)?;
     let mut state = project.map_or_else(EditorState::default, |project| EditorState::for_project(project.root, project.assets));
+    if let Some(options) = external {
+        external_project_ui::open_cli(&mut state, &options.root, options.scenes.first().map(String::as_str), options.engine.as_deref())
+            .map_err(|message| me_project::ProjectError::new("ExternalProjectFailed", message))?;
+    }
     script_debug_ui::open_startup(&mut state, dap_port);
     if nographics { return project_startup::run_headless(state, startup_scene, reporter, screen_reader); }
     let event_loop = me_platform::input::build_touch_event_loop::<EditorUserEvent>().map_err(|err| {

@@ -49,7 +49,8 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) {
         "ExternalPath" => {}
         "ExternalSubmit" => {
             let Some(Dialog::Folder(kind)) = ui.dialog else { return; };
-            let path = PathBuf::from(ui.path.trim());
+            let entered = ui.path.trim();
+            let path = PathBuf::from(entered.strip_prefix('"').and_then(|value| value.strip_suffix('"')).unwrap_or(entered));
             if !path.is_absolute() {
                 ui.error = Some("Enter an absolute path.".into());
                 ui.focus("ExternalPath");
@@ -111,7 +112,7 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) {
         }
         "ExternalClosePreview" => { ui.close(); focus_file(state); }
         "ExternalRefresh" => ui.refresh(),
-        "ExternalCancelRefresh" => ui.registry.cancel(),
+        "ExternalCancelRefresh" => { ui.registry.cancel(); ui.startup_scene_path = None; }
         "ExternalExport" => ui.start_export(),
         "ExternalProjectTab" => ui.left_tab = LeftTab::Project,
         "ExternalHierarchyTab" => ui.left_tab = LeftTab::Hierarchy,
@@ -125,10 +126,20 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) {
         "ExternalActualSize" => { ui.preview.zoom = Some(1.0); ui.preview.pan = [0.0, 0.0]; }
         "ExternalAssetRoot" => {
             if !ui.project_open.remove("assets") { ui.project_open.insert("assets".into()); }
+            ui.update_asset_rows();
             ui.pages.assets = 0;
         }
-        "ExternalAssetMore" => ui.pages.assets += 1,
-        "ExternalHierarchyMore" => ui.pages.nodes += 1,
+        "ExternalScenesMode" => { ui.project_scenes = true; ui.pages.scenes = 0; }
+        "ExternalAssetsMode" => ui.project_scenes = false,
+        "ExternalClearAssetSearch" => { ui.asset_query.clear(); ui.search_assets(); ui.focus("ExternalAssetSearch"); }
+        "ExternalAssetMore" => {
+            let window = ui.project_scroll.get();
+            set_project_page(ui, window.step(window.count.max(1) as isize));
+        }
+        "ExternalHierarchyMore" => {
+            let window = ui.hierarchy_scroll.get();
+            ui.pages.nodes = window.step(window.count.max(1) as isize);
+        }
         "ExternalDetailsMore" => ui.pages.details += 1,
         "ExternalReportMore" => ui.pages.report += 1,
         "ExternalLocate" => {
@@ -152,6 +163,11 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) {
             if let Some(Dialog::Choice { selected, .. }) = &mut ui.dialog { *selected = index(name, "ExternalChoice_"); }
         }
         name if index(name, "ExternalAsset_").is_some() => asset_click(ui, index(name, "ExternalAsset_").unwrap(), false),
+        name if index(name, "ExternalScene_").is_some() => {
+            if let Some(path) = ui.session().and_then(|session| session.data.scenes.get(index(name, "ExternalScene_").unwrap())).map(|scene| scene.path.clone()) {
+                ui.open_scene_path(path);
+            }
+        }
         name if index(name, "ExternalAssetToggle_").is_some() => toggle_asset(ui, index(name, "ExternalAssetToggle_").unwrap(), None),
         name if index(name, "ExternalNode_").is_some() => {
             if let Some(node) = ui.scene().and_then(|scene| scene.node(index(name, "ExternalNode_").unwrap())) {
@@ -181,6 +197,7 @@ fn toggle_asset(ui: &mut State, index: usize, open: Option<bool>) {
     let Some(asset) = ui.session().and_then(|session| session.data.assets.entries().get(index)).filter(|asset| asset.directory) else { return; };
     let path = asset.path.clone();
     if open.unwrap_or(!ui.project_open.contains(&path)) { ui.project_open.insert(path); } else { ui.project_open.remove(&path); }
+    ui.update_asset_rows();
 }
 
 fn toggle_node(ui: &mut State, index: usize, open: Option<bool>) {
@@ -191,7 +208,7 @@ fn toggle_node(ui: &mut State, index: usize, open: Option<bool>) {
 
 fn asset_click(ui: &mut State, index: usize, enter: bool) {
     let Some(asset) = ui.session().and_then(|session| session.data.assets.entries().get(index)) else { return; };
-    let (id, folder, usable_scene) = (asset.id.clone(), asset.directory, asset.kind == "scene");
+    let (id, folder, path, usable_scene) = (asset.id.clone(), asset.directory, asset.path.clone(), matches!(asset.kind.as_str(), "scene" | "prefab") || asset.path.ends_with(".prefab"));
     ui.selected = Some(Selection::Asset(id.clone()));
     ui.targeted_field = None;
     ui.pages.details = 0;
@@ -200,15 +217,7 @@ fn asset_click(ui: &mut State, index: usize, enter: bool) {
     ui.last_asset_click = Some((index, now));
     if enter || double {
         if folder { toggle_asset(ui, index, None); }
-        else if usable_scene && ui.session().is_some_and(|session| session.data.scenes.iter().any(|scene| scene.id == id)) {
-            if ui.selected_scene.as_ref() != Some(&id) {
-                ui.selected_scene = Some(id);
-                ui.hierarchy_closed.clear();
-                ui.pages.nodes = 0;
-                ui.render_preview();
-            }
-            ui.content = Content::Preview;
-        }
+        else if usable_scene { ui.open_scene_path(path); }
     }
 }
 
@@ -277,10 +286,14 @@ fn locate(ui: &mut State, path: &str, owner: Option<&str>, field: Option<&str>) 
         ui.selected = Some(Selection::Asset(asset.id.clone()));
         ui.targeted_field = field.map(str::to_owned);
         ui.left_tab = LeftTab::Project;
+        ui.project_scenes = false;
+        ui.asset_query.clear();
+        ui.search_assets();
         ui.content = Content::Details;
         ui.references = false;
         ui.pages.details = 0;
         ui.project_open.extend(ancestors);
+        ui.update_asset_rows();
         ui.pages.assets = view::asset_rows(ui).iter().position(|(row, _)| *row == index).unwrap_or_default();
         ui.focus(format!("ExternalAsset_{index}"));
         return true;
@@ -291,11 +304,16 @@ fn locate(ui: &mut State, path: &str, owner: Option<&str>, field: Option<&str>) 
 pub(crate) fn text(state: &mut EditorState, text: &str) -> bool {
     let ui = &mut state.external_projects;
     if !ui.routed() { return false; }
-    if matches!(ui.dialog, Some(Dialog::Folder(_))) && ui.focus == "ExternalPath" {
+    if ui.path_focused() {
         if ui.select_path { ui.path.clear(); ui.select_path = false; }
         ui.path.extend(text.chars().filter(|ch| !ch.is_control()));
         ui.ime_preedit.clear();
         ui.error = None;
+    } else if ui.search_focused() {
+        if ui.select_path { ui.asset_query.clear(); ui.select_path = false; }
+        ui.asset_query.extend(text.chars().filter(|ch| !ch.is_control()));
+        ui.ime_preedit.clear();
+        ui.search_assets();
     }
     true
 }
@@ -309,6 +327,7 @@ pub(crate) fn key(input: EditorKeyInput<'_>, modifiers: ModifiersState, state: &
         Some(KeyCode::F4) if modifiers.alt_key() && !ctrl && !input.repeat => Some("WinCloseBtn".to_owned()),
         Some(KeyCode::Escape) if state.open_menu != OpenMenu::None => { state.close_menus(); focus_file(state); return true; }
         Some(KeyCode::Escape) if ui.dialog.is_some() => Some("ExternalCancel".to_owned()),
+        Some(KeyCode::Escape) if ui.search_focused() => Some("ExternalClearAssetSearch".to_owned()),
         Some(KeyCode::Escape) if ui.content != Content::Preview => Some("ExternalPreviewTab".to_owned()),
         Some(KeyCode::Tab) => {
             let next = {
@@ -326,7 +345,9 @@ pub(crate) fn key(input: EditorKeyInput<'_>, modifiers: ModifiersState, state: &
         }
         Some(KeyCode::ArrowUp | KeyCode::ArrowDown) => {
             let step = if input.code == Some(KeyCode::ArrowUp) { -1 } else { 1 };
-            move_tree(ui, step);
+            if ui.search_focused() && step > 0 {
+                if let Some((index, _)) = view::asset_rows(ui).first() { ui.focus(format!("ExternalAsset_{index}")); }
+            } else { move_tree(ui, step); }
             None
         }
         Some(KeyCode::ArrowLeft | KeyCode::ArrowRight) => {
@@ -335,6 +356,8 @@ pub(crate) fn key(input: EditorKeyInput<'_>, modifiers: ModifiersState, state: &
             if let Some(index) = index(&ui.focus, "ExternalNode_") { toggle_node(ui, index, Some(open)); }
             if ui.focus == "ExternalAssetRoot" {
                 if open { ui.project_open.insert("assets".into()); } else { ui.project_open.remove("assets"); }
+                ui.update_asset_rows();
+                ui.pages.assets = 0;
             }
             None
         }
@@ -342,19 +365,30 @@ pub(crate) fn key(input: EditorKeyInput<'_>, modifiers: ModifiersState, state: &
             if let Some(index) = index(&ui.focus, "ExternalAsset_") { asset_click(ui, index, true); None }
             else if let Some(index) = index(&ui.focus, "ExternalIssue_") { ui.report_index = Some(index); locate_issue(ui, index); None }
             else if ui.focus == "ExternalPath" { Some("ExternalSubmit".to_owned()) }
+            else if ui.search_focused() {
+                if let Some((index, _)) = view::asset_rows(ui).first() { ui.focus(format!("ExternalAsset_{index}")); }
+                None
+            }
             else { Some(ui.focus.clone()) }
         }
         Some(KeyCode::KeyC) if ctrl => {
-            let value = if ui.focus == "ExternalPath" && ui.select_path { Some(ui.path.clone()) }
+            let value = if ui.path_focused() && ui.select_path { Some(ui.path.clone()) }
+                else if ui.search_focused() && ui.select_path { Some(ui.asset_query.clone()) }
                 else { ui.focused_value.clone().or_else(|| ui.copy_values.borrow().get(&ui.focus).cloned()) };
             if let Some(value) = value { ui.effect = Some(Effect::Copy(value)); }
             None
         }
-        Some(KeyCode::KeyA) if ctrl && ui.focus == "ExternalPath" => { ui.select_path = true; None }
-        Some(KeyCode::KeyV) if ctrl && ui.focus == "ExternalPath" => { ui.effect = Some(Effect::Paste); None }
-        Some(KeyCode::Backspace | KeyCode::Delete) if ui.focus == "ExternalPath" => {
+        Some(KeyCode::KeyA) if ctrl && ui.ime_active() => { ui.select_path = true; None }
+        Some(KeyCode::KeyV) if ctrl && ui.ime_active() => { ui.effect = Some(Effect::Paste); None }
+        Some(KeyCode::Backspace | KeyCode::Delete) if ui.path_focused() => {
             if ui.select_path { ui.path.clear(); ui.select_path = false; }
             else if input.code == Some(KeyCode::Backspace) { ui.path.pop(); }
+            None
+        }
+        Some(KeyCode::Backspace | KeyCode::Delete) if ui.search_focused() => {
+            if ui.select_path { ui.asset_query.clear(); ui.select_path = false; }
+            else if input.code == Some(KeyCode::Backspace) { ui.asset_query.pop(); }
+            ui.search_assets();
             None
         }
         _ => {
@@ -372,7 +406,7 @@ fn move_tree(ui: &mut State, step: isize) {
     let nodes = focus.starts_with("ExternalNode_");
     if !assets && !nodes { return; }
     let prefix = if assets { "ExternalAsset_" } else { "ExternalNode_" };
-    let rows = if assets { view::asset_rows(ui).into_iter().map(|(index, _)| index).collect::<Vec<_>>() }
+    let rows = if assets { view::asset_rows(ui).iter().map(|&(index, _)| index).collect::<Vec<_>>() }
         else { view::node_rows(ui).into_iter().map(|(node, _)| node.object_index).collect() };
     if rows.is_empty() { return; }
     let index = index(focus, prefix).and_then(|index| rows.iter().position(|row| *row == index));
@@ -384,6 +418,32 @@ fn move_tree(ui: &mut State, step: isize) {
     let index = index.map_or(0, |index| index.saturating_add_signed(step).min(rows.len() - 1));
     if assets { ui.pages.assets = index; } else { ui.pages.nodes = index; }
     ui.focus(format!("{prefix}{}", rows[index]));
+}
+
+fn set_project_page(ui: &mut State, start: usize) {
+    if ui.project_scenes { ui.pages.scenes = start; } else { ui.pages.assets = start; }
+}
+
+fn start_tree_scroll(ui: &mut State, tree: &UiTree, point: [f32; 2]) -> bool {
+    let group = crate::controls_ctx::region_at(tree, point[0], point[1], &["ExternalAssetScroll::track", "ExternalNodeScroll::track"]);
+    let Some(group) = group else { return false; };
+    let (id, window) = if group == "ExternalAssetScroll::track" {
+        ("ExternalAssetScroll", ui.project_scroll.get())
+    } else {
+        ("ExternalNodeScroll", ui.hierarchy_scroll.get())
+    };
+    let Some(track) = crate::workspace::find_rect(tree, &group) else { return false; };
+    let Some(thumb) = crate::workspace::find_rect(tree, &format!("{id}::thumb")) else { return false; };
+    let travel = track.height - thumb.height;
+    if travel <= 0.0 || window.max_start() == 0 { return false; }
+    let start = if thumb.contains(point[0], point[1]) {
+        window.start
+    } else {
+        (((point[1] - track.y - thumb.height * 0.5) / travel).clamp(0.0, 1.0) * window.max_start() as f32).round() as usize
+    };
+    if id == "ExternalAssetScroll" { set_project_page(ui, start); } else { ui.pages.nodes = start; }
+    ui.drag = Some(Drag { id, from: point, start: [start as f32, travel] });
+    true
 }
 
 pub(crate) fn motion(tree: Option<&UiTree>, point: [f32; 2], state: &mut EditorState) -> bool {
@@ -399,6 +459,13 @@ pub(crate) fn motion(tree: Option<&UiTree>, point: [f32; 2], state: &mut EditorS
             "ExternalSplitLeft" => ui.left_width = (drag.start[0] + delta[0]).max(200.0),
             "ExternalSplitRight" => ui.right_width = (drag.start[0] - delta[0]).max(200.0),
             "ExternalSplitVertical" => ui.top_ratio = (drag.start[0] + delta[1] / drag.start[1]).clamp(0.2, 0.8),
+            "ExternalAssetScroll" | "ExternalNodeScroll" => {
+                let project = drag.id == "ExternalAssetScroll";
+                let window = if project { ui.project_scroll.get() } else { ui.hierarchy_scroll.get() };
+                let max = window.max_start();
+                let start = (drag.start[0] + delta[1] / drag.start[1] * max as f32).round().clamp(0.0, max as f32) as usize;
+                if project { set_project_page(ui, start); } else { ui.pages.nodes = start; }
+            }
             _ => ui.preview.pan = [drag.start[0] + delta[0], drag.start[1] + delta[1]],
         }
     }
@@ -422,6 +489,7 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
         _ => None,
     };
     let modal = ui.dialog.is_some();
+    if !modal && button == MouseButton::Left && start_tree_scroll(ui, tree, point) { return true; }
     if !modal && matches!(button, MouseButton::Left | MouseButton::Middle) && let Some((id, start)) = drag {
         ui.drag = Some(Drag { id, from: point, start });
         return true;
@@ -460,8 +528,15 @@ pub(crate) fn wheel(delta: MouseScrollDelta, tree: Option<&UiTree>, point: [f32;
     let rows = -(step.round() as isize).clamp(-12, 12) * 3;
     let apply = |offset: &mut usize| *offset = offset.saturating_add_signed(rows);
     match group.as_deref() {
-        Some("ExternalProjectList") => apply(&mut ui.pages.assets),
-        Some("ExternalHierarchyList") => apply(&mut ui.pages.nodes),
+        Some("ExternalProjectList") => {
+            let window = ui.project_scroll.get();
+            let page = if ui.project_scenes { ui.pages.scenes } else { ui.pages.assets };
+            set_project_page(ui, page.min(window.max_start()).saturating_add_signed(rows).min(window.max_start()));
+        }
+        Some("ExternalHierarchyList") => {
+            let max = ui.hierarchy_scroll.get().max_start();
+            ui.pages.nodes = ui.pages.nodes.min(max).saturating_add_signed(rows).min(max);
+        }
         Some("ExternalDetailsList") if rows < 0 || crate::workspace::find_rect(tree, "ExternalDetailsMore").is_some() => apply(&mut ui.pages.details),
         Some("ExternalReportList") => apply(&mut ui.pages.report),
         Some("ExternalPreviewViewport") if step != 0.0 => {
