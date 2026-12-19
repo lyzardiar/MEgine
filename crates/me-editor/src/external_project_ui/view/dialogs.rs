@@ -9,6 +9,7 @@ pub(super) fn attach(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
         _ => 622.0,
     }.min((width - 32.0).max(0.0));
     let height_modal = match dialog {
+        Dialog::Pending if ui.ui().opening_creator() => 230.0,
         Dialog::Settings => 298.0, Dialog::Disable { .. } => 142.0, Dialog::Folder(_) => 184.0, Dialog::Pending => 174.0,
         Dialog::Rejected => 270.0, Dialog::Choice { matches, .. } => 154.0 + matches.len().min(8) as f32 * ROW,
         Dialog::ProbeReport => 560.0,
@@ -32,6 +33,7 @@ pub(super) fn attach(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
             footer(ui, panel, width, h, &[("ExternalDisableConfirm", "Disable & Close", 136.0), ("ExternalCancel", "Cancel", 80.0)]);
         }
         Dialog::Folder(kind) => folder(ui, panel, width, h, *kind),
+        Dialog::Pending if ui.ui().opening_creator() => linked_opening(ui, panel, width, h),
         Dialog::Pending => {
             heading(ui, panel, width, "Open External Project");
             let loading = ui.ui().registry.loading().map(|probe| {
@@ -127,6 +129,38 @@ fn creator_link(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32, plan:
             footer(ui, panel, width, height, &[("ExternalCancel", "Close", 80.0)]);
         }
     }
+}
+
+fn linked_opening(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, h: f32) {
+    let Some(link) = ui.ui().link.as_ref() else { return; };
+    let entry = link.entry.clone();
+    let document = link.startup_document().unwrap_or(&entry).to_owned();
+    let queued = link.play_queued();
+    let show_play = link.startup_play_available();
+    let progress = ui.ui().registry.scan_status().unwrap_or_else(|| link.status.clone());
+    let path = ui.ui().pending.as_deref().map_or_else(String::new, me_project::cache_paths::display);
+
+    heading(ui, panel, width, "Open in Creator Link");
+    ui.label(panel, "ExternalProgress", progress, [13., 43., width - 26., ROW], pk::HI, 13.);
+    ui.copy_path(panel, "ExternalPendingPath", "Project", &path, [6., 70., width - 12., ROW], false);
+    ui.copy_path(panel, "ExternalPendingEdit", "Edit", &document, [6., 95., width - 12., ROW], false);
+    ui.copy_path(panel, "ExternalPendingEntry", "Start scene", &entry, [6., 120., width - 12., ROW], false);
+    if show_play {
+        let hint = if queued { "Play queued · the game will start after import." }
+            else { "Ctrl+P to start the game when the project is ready." };
+        ui.label(panel, "ExternalPendingStatus", hint, [13., 151., width - 26., ROW], pk::INFO, 12.);
+    }
+
+    let mut actions = Vec::with_capacity(4);
+    if width >= 504. || !show_play { actions.push((PREFERENCES, "Preferences…", 112.)); }
+    // The queue button must not turn into a Cancel button under a double-click.
+    if queued { actions.push(("LinkCancelQueuedPlay", "Cancel Play", 94.)); }
+    if show_play {
+        let label = if queued { "Play queued" } else { "Play when ready" };
+        actions.push(("LinkQueuePlay", label, 135.));
+    }
+    actions.push(("ExternalCancel", "Cancel open", 106.));
+    footer(ui, panel, width, h, &actions);
 }
 
 fn heading(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, title: &str) {

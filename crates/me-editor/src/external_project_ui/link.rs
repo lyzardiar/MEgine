@@ -159,6 +159,20 @@ fn startup_button_and_ctrl_p_share_one_request_and_cancel_during_indexing() {
         assert!(!state.link.as_ref().unwrap().play_queued());
         assert!(!state.link_busy());
     }
+    enable(&mut state, false);
+    state.pending = Some(root.into());
+    state.show(super::Dialog::Pending, "ExternalCancel");
+    assert!(state.opening_creator());
+    assert!(state.link_key(Some(KeyCode::KeyP), true, false, false));
+    assert!(state.link.as_ref().unwrap().play_queued());
+    state.link_command("LinkCancelQueuedPlay");
+    assert!(!state.link.as_ref().unwrap().play_queued());
+    state.link_command("LinkQueuePlay");
+    assert!(state.link.as_ref().unwrap().play_queued());
+    state.cancel_dialog();
+    assert!(state.link.is_none());
+    assert!(!state.opening_creator());
+
     enable(&mut state, true);
     state.link_command("LinkCancel");
     assert!(!state.link.as_ref().unwrap().play_queued());
@@ -424,6 +438,9 @@ fn stable_creator_locator_and_restored_selection_validate_distinct_node_identity
 }
 
 impl Link {
+    pub(super) fn startup_document(&self) -> Option<&str> {
+        self.startup.as_ref().map(|value| value.document.as_str())
+    }
     pub(super) fn startup_play_available(&self) -> bool {
         self.startup.is_some()
     }
@@ -602,6 +619,13 @@ impl State {
         {
             self.link = None;
         }
+    }
+
+    pub(super) fn opening_creator(&self) -> bool {
+        !self.active()
+            && self.pending.is_some()
+            && matches!(self.dialog, Some(super::Dialog::Pending))
+            && self.link.is_some()
     }
 
     pub(super) fn link_busy(&self) -> bool {
@@ -1020,6 +1044,16 @@ impl State {
         } else {
             name
         };
+        // Only a previously authorized link may change the startup request.
+        // Neither button executes the game directly or cancels the import.
+        if matches!(name, "LinkQueuePlay" | "LinkCancelQueuedPlay") {
+            if (self.opening_creator() || self.dialog.is_none() && name == "LinkCancelQueuedPlay")
+                && let Some(startup) = self.link.as_mut().and_then(|link| link.startup.as_mut())
+            {
+                startup.play = name == "LinkQueuePlay";
+            }
+            return;
+        }
         if self.link.is_none() || self.dialog.is_some() {
             return;
         }

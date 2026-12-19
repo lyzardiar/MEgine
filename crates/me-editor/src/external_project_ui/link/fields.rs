@@ -83,6 +83,12 @@ impl State {
         repeat: bool,
     ) -> bool {
         use KeyCode::*;
+        if ctrl && !shift && code == Some(KeyP) && self.opening_creator() {
+            if !repeat {
+                self.link_command("LinkQueuePlay");
+            }
+            return true;
+        }
         if self.link.is_none() || self.dialog.is_some() {
             return false;
         }

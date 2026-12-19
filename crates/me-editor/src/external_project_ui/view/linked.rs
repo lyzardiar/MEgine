@@ -129,7 +129,9 @@ pub(super) fn toolbar(
     x += stop_w + 6.;
     let (id, title) = if link.committing() {
         ("LinkWriting", "Writing…")
-    } else if state.link_busy() || link.play_queued() {
+    } else if link.play_queued() {
+        ("LinkCancelQueuedPlay", "Cancel Play")
+    } else if state.link_busy() {
         ("LinkCancel", "Cancel wait")
     } else if link.connected {
         ("LinkOpen", "Open in Creator")

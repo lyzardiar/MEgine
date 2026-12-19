@@ -18,6 +18,10 @@ fn creator_link_confirmation_requires_a_second_click_and_an_explicit_scene() {
         controls: EditorInputController::default(),
         size: [1600., 900.],
     };
+    assert!(!replay.ui().opening_creator());
+    assert!(crate::workspace::find_rect(&replay.layout(), "LinkQueuePlay").is_none());
+    replay.key(KeyCode::KeyP, ModifiersState::CONTROL);
+    assert!(replay.ui().link.is_none());
     let start = Instant::now();
     while replay.ui().registry.busy() || replay.ui().preview.receiver.is_some() {
         let _ = poll_effect(&mut replay.state, None);
@@ -123,6 +127,23 @@ fn creator_link_inspects_edits_a_draft_and_syncs_the_native_selection() {
         controls: EditorInputController::default(),
         size: [1600., 900.],
     };
+    // No poll can dispatch a queued launch before the cancellation below.
+    assert!(replay.ui().opening_creator());
+    let queued = |replay: &Replay| replay.ui().link.as_ref().unwrap().play_queued();
+    let opening = replay.layout();
+    assert!(crate::workspace::find_rect(&opening, "ExternalPendingEdit").is_some());
+    assert!(crate::workspace::find_rect(&opening, "ExternalPendingEntry").is_some());
+    replay.click("LinkQueuePlay").unwrap();
+    replay.click("LinkQueuePlay").unwrap();
+    assert!(queued(&replay));
+    let pending = replay.layout();
+    replay.click("LinkCancelQueuedPlay").unwrap();
+    assert!(!queued(&replay));
+    replay.key(KeyCode::KeyP, ModifiersState::CONTROL);
+    assert!(queued(&replay));
+    replay.click("LinkCancelQueuedPlay").unwrap();
+    assert!(!queued(&replay));
+    assert!(replay.ui().opening_creator());
     let settle = |replay: &mut Replay| {
         let start = Instant::now();
         loop {
@@ -177,6 +198,22 @@ fn creator_link_inspects_edits_a_draft_and_syncs_the_native_selection() {
     let evidence =
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/E471/linked-ui");
     std::fs::create_dir_all(&evidence).unwrap();
+    for (tree, filename) in [(opening, "opening.png"), (pending, "queued.png")] {
+        let paint = renderer.collect_ui_paint(&tree);
+        renderer.render_frame(
+            &[],
+            Default::default(),
+            false,
+            &paint,
+            &output.view,
+            [1600, 900],
+        );
+        let pixels = output.readback_rgba8(&gpu).unwrap();
+        image::RgbaImage::from_raw(1600, 900, pixels)
+            .unwrap()
+            .save(evidence.join(filename))
+            .unwrap();
+    }
     let mut capture = |replay: &mut Replay, filename: &str| {
         let tree = replay.layout();
         let paint = renderer.collect_ui_paint(&tree);
