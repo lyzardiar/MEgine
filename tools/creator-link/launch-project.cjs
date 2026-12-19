@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { spawn, spawnSync } = require('node:child_process');
 
-const payload = ['main.js', 'package.json', 'server.cjs', 'document.cjs', 'play.cjs'];
+const payload = ['main.js', 'package.json', 'server.cjs', 'document.cjs', 'play.cjs', 'script-changes.cjs'];
 const usage = 'start-creator.bat "project" "Creator 3.8.5 installation" "assets/start.scene" ["assets/initial.prefab or .scene"] [--install-only | --check]';
 
 function parse(args) {

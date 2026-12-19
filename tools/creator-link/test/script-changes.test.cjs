@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const {EventEmitter} = require('node:events');
-const {watchScripts, scriptUrl} = require('../script-changes.cjs');
+const {watchScripts, scriptUrl, scriptSync} = require('../script-changes.cjs');
 
 const evidence = path.resolve(__dirname, '../../../tmp/docs-artifacts/E471/script-changes');
 
@@ -24,6 +24,90 @@ function fake(project = 'Client', limit) {
     }, limit);
     return {queue, handles, event: handles[0].notify};
 }
+
+function compiler(t, refresh, tick) {
+    const {queue, event} = fake();
+    const bus = new EventEmitter();
+    const calls = [];
+    let clock = 0;
+    queue.validate = async () => true;
+    const message = {
+        addBroadcastListener: bus.on.bind(bus),
+        removeBroadcastListener: bus.off.bind(bus),
+        async request(pkg, method, url) {
+            assert.equal(pkg, 'asset-db');
+            calls.push([method,url]);
+            if (method === 'query-ready') return true;
+            if (method === 'is-busy') return false;
+            if (method === 'query-asset-info') return {uuid:'asset',url};
+            if (method === 'refresh' || method === 'refresh-asset') return refresh(bus, url, event);
+            assert.fail(method);
+        },
+    };
+    const sync = scriptSync({Message:message}, 'fake', {
+        changes:queue, now:() => clock, timeout:500,
+        pause:async ms => {clock += ms; tick?.(bus,clock);},
+    });
+    t.after(() => {
+        sync.close();
+        assert.deepEqual(bus.eventNames(), []);
+    });
+    return {event, calls, sync, bus, queue, now:() => clock};
+}
+
+test('refresh waits for the preview build and the project completion event, not just the editor', async t => {
+    const f = compiler(t, (bus,url) => {
+        bus.emit('asset-db:asset-change','asset',{url});
+        bus.emit('programming:compile-start','project');
+        bus.emit('programming:pack-build-end','editor');
+        return null;
+    }, (bus,clock) => {
+        if (clock === 60) bus.emit('programming:pack-build-end','preview');
+        if (clock === 120) bus.emit('programming:compiled','project');
+    });
+    const checks = [];
+    await f.sync.flush(() => assert.fail('Nothing to import'));
+    assert.deepEqual(f.calls, []);
+    f.event('change','a.ts');
+    assert.deepEqual(await f.sync.flush(() => checks.push(f.now())), {refreshed:1,reconciled:false});
+    assert.deepEqual(checks,[0,120]);
+    assert.deepEqual(f.queue.snapshot().urls, []);
+});
+
+test('a missing preview keeps the work pending and a later event allows retry', async t => {
+    let first = true;
+    const f = compiler(t, (bus,url) => {
+        if (first) bus.emit('asset-db:asset-change','asset',{url});
+        first = false;
+        return null;
+    });
+    f.event('change','bug.ts');
+    await assert.rejects(f.sync.flush(() => {}), /not ready/);
+    assert.equal(f.queue.snapshot().urls.length, 1);
+    f.bus.emit('programming:pack-build-end','preview');
+    await f.sync.flush(() => {});
+    assert.deepEqual(f.queue.snapshot().urls, []);
+});
+
+test('import rejection or an edit during import keeps changed scripts pending', async t => {
+    let n = 0;
+    const f = compiler(t, (_bus,_url,edit) => {
+        if (++n === 1) return false;
+        if (n === 2) edit('change','b.ts');
+        return null;
+    });
+    f.event('change','a.ts');
+    await assert.rejects(f.sync.flush(() => {}), /could not refresh/);
+    let guards = 0;
+    await assert.rejects(f.sync.flush(() => {
+        if (++guards === 2) throw new Error('New unsaved edit');
+    }), /unsaved/);
+    assert.equal(f.queue.snapshot().urls.length, 2);
+    assert.equal((await f.sync.flush(() => {})).refreshed, 2);
+    f.event('rename', null);
+    assert.equal((await f.sync.flush(() => {})).reconciled, true);
+    assert.equal(f.calls.filter(([name]) => name === 'refresh').length, 1);
+});
 
 test('script notifications keep Unicode and normalize Windows paths without allowing traversal', () => {
     assert.equal(scriptUrl('脚本\\场景 A\\Hero.ts'), 'db://assets/脚本/场景 A/Hero.ts');

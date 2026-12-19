@@ -97,4 +97,120 @@ function watchScripts(project, watch = fs.watch, limit = 256) {
     };
 }
 
-module.exports = {watchScripts, scriptUrl};
+// In 3.8.5 refresh-asset may resolve with null well before the preview
+// JavaScript has been emitted. AssetDB alone cannot establish play readiness.
+function scriptSync(Editor, root, {
+    changes = watchScripts(root),
+    now = Date.now,
+    pause = ms => new Promise(resolve => setTimeout(resolve, ms)),
+    timeout = 20000,
+} = {}) {
+    const messages = Editor.Message;
+    const ask = (name, ...args) => messages.request('asset-db', name, ...args);
+    let compiling = false;
+    let requirePreview = false;
+    let observing = false;
+    let closed = false;
+    function notice(_uuid, asset) {
+        if (observing && asset?.url?.startsWith('db://assets/') &&
+            /\.(ts|js)$/i.test(asset.url) && !/\.d\.ts$/i.test(asset.url)) {
+            requirePreview = true;
+        }
+    }
+    const listeners = {
+        'asset-db:asset-change': notice,
+        'asset-db:asset-add': notice,
+        'asset-db:asset-delete': notice,
+        'programming:compile-start'(scope) {
+            if (scope === 'project') compiling = true;
+        },
+        'programming:pack-build-end'(target) {
+            if (target === 'preview') requirePreview = false;
+        },
+        'programming:compiled'(scope) {
+            if (scope === 'project') compiling = false;
+        },
+    };
+    const registered = [];
+    function close() {
+        if (closed) return;
+        closed = true;
+        changes.close();
+        for (const [topic, handler] of registered) messages.removeBroadcastListener(topic, handler);
+    }
+    try {
+        for (const [topic, handler] of Object.entries(listeners)) {
+            messages.addBroadcastListener(topic, handler);
+            registered.push([topic, handler]);
+        }
+    } catch (error) {
+        close();
+        throw error;
+    }
+
+    async function flush(canRefresh) {
+        const deadline = now() + timeout;
+        const check = () => {
+            if (closed) throw new Error('Creator Link closed.');
+            if (now() >= deadline) throw new Error('Scripts are not ready. Check the Creator console and retry.');
+        };
+        async function settle(after) {
+            for (;;) {
+                check();
+                if (!compiling && (!after || !requirePreview) &&
+                    await ask('query-ready') && !await ask('is-busy') &&
+                    !compiling && (!after || !requirePreview)) return;
+                await pause(60);
+            }
+        }
+        let refreshed = 0, reconciled = false;
+        for (;;) {
+            check();
+            const batch = changes.snapshot();
+            if (!batch.full && !batch.urls.length && !compiling && !requirePreview) {
+                return {refreshed, reconciled};
+            }
+            await settle(false);
+            await canRefresh();
+            // Deleted paths, directory changes and watcher overflow must be
+            // reconciled by Creator. Do not manufacture or delete sidecars.
+            let full = batch.full || batch.urls.length > 12;
+            for (const url of batch.urls) {
+                if (!await changes.validate(url)) full = true;
+            }
+            observing = true;
+            try {
+                if (full) {
+                    check();
+                    await ask('refresh');
+                    reconciled = true;
+                } else {
+                    for (const url of batch.urls) {
+                        check();
+                        if (await ask('refresh-asset', url) === false) {
+                            throw new Error('Creator could not refresh ' + url);
+                        }
+                        refreshed++;
+                    }
+                }
+                await settle(true);
+                if (!full) {
+                    for (const url of batch.urls) {
+                        const asset = await ask('query-asset-info', url);
+                        if (!asset?.uuid || asset.url !== url || asset.invalid || asset.imported === false) {
+                            throw new Error('Check the updated script in Creator: ' + url);
+                        }
+                    }
+                }
+                await canRefresh();
+                check();
+                changes.confirm(batch);
+            } finally {
+                observing = false;
+            }
+        }
+    }
+    return {flush, close};
+}
+
+module.exports = {watchScripts, scriptUrl, scriptSync};

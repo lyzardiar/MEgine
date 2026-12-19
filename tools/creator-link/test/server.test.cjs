@@ -91,13 +91,13 @@ async function fixture(t, handlers = {}) {
     const dir = fs.mkdtempSync(path.join(evidence, 'session-'));
     const home = path.join(dir, 'home');
     const project = path.join(dir, '示例 Project');
-    fs.mkdirSync(project);
+    fs.mkdirSync(path.join(project, 'assets'), {recursive:true});
     const file = descriptorPath(project, home);
     const calls = [];
     const editor = {
         App: { version: '3.8.5' },
         Project: { path: project },
-        Message: { async request(pkg, name, ...args) {
+        Message: { addBroadcastListener() {}, removeBroadcastListener() {}, async request(pkg, name, ...args) {
             calls.push([pkg, name, ...args]);
             if (handlers[name]) return handlers[name](...args);
             switch (pkg + '/' + name) {

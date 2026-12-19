@@ -9,7 +9,7 @@ const { prepare, extension } = require('../launch-project.cjs');
 
 const evidence = path.resolve(__dirname, '../../../tmp/docs-artifacts/E471/launcher');
 const source = path.resolve(__dirname, '..');
-const payload = ['main.js', 'package.json', 'server.cjs', 'document.cjs', 'play.cjs'];
+const payload = ['main.js', 'package.json', 'server.cjs', 'document.cjs', 'play.cjs', 'script-changes.cjs'];
 const scene = 'assets/游戏/Start.scene';
 const prefab = 'assets/游戏/Hero.prefab';
 
@@ -59,7 +59,7 @@ test('check is read-only, validates the native inputs and builds individual edit
     assert.throws(() => f.plan(), /cocos-creator 3.8.5/);
 });
 
-test('installs exactly five official files, also accepts an identical manual deployment', t => {
+test('installs only the expected extension files and accepts an identical manual deployment', t => {
     const f = fixture(t);
     fs.unlinkSync(path.join(f.repo, 'target/debug/me-editor.exe'));
     assert.throws(() => f.plan(), /me-editor\.exe/);

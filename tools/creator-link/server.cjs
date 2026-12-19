@@ -7,6 +7,7 @@ const path = require('node:path');
 const os = require('node:os');
 const {createDocumentController} = require('./document.cjs');
 const {createPlayController} = require('./play.cjs');
+const {scriptSync} = require('./script-changes.cjs');
 const LIMIT = 2 * 1024 * 1024;
 
 function descriptorPath(root, home = os.homedir()) {
@@ -64,8 +65,17 @@ async function focusScene(Editor) {
     }
 }
 
-function commands(Editor, documents, play) {
+function commands(Editor, documents, play, scripts) {
     const ask = (pkg, name, ...args) => Editor.Message.request(pkg, name, ...args);
+    async function refreshScripts(doc) {
+        return scripts.flush(async () => {
+            const current = await documents.status();
+            if (!current.ready || current.uuid !== doc.uuid || current.path !== doc.path) {
+                throw new Error('Creator changed documents during script refresh. Sync again.');
+            }
+            if (current.dirty) throw new Error('Save the active document before refreshing scripts.');
+        });
+    }
     return async (method, p) => {
         if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Error('Expected an object.');
         switch (method) {
@@ -77,6 +87,11 @@ function commands(Editor, documents, play) {
             case 'sync': {
                 if (!await ask('asset-db', 'query-ready') || await ask('asset-db', 'is-busy')) {
                     throw new Error('Creator is still importing. Wait for AssetDB and Sync again.');
+                }
+                if (scripts) {
+                    const doc = await documents.status();
+                    if (!doc.ready || doc.dirty) return doc;
+                    await refreshScripts(doc);
                 }
                 return documents.sync();
             }
@@ -95,8 +110,11 @@ function commands(Editor, documents, play) {
             case 'play': {
                 const doc = await documents.status();
                 if (!doc.ready) throw new Error('Wait for Creator to finish loading the document.');
-                if (doc.dirty) throw new Error('Save the active document in Creator before running.');
-                return play.play(p.path);
+                if (doc.dirty) throw new Error('Save the active document with Ctrl+S before running.');
+                const update = scripts && await refreshScripts(doc);
+                const game = await play.play(p.path);
+                if (update?.refreshed || update?.reconciled) return {...game, scripts: update};
+                return game;
             }
             case 'stop': return play.stop();
             case 'editScript': {
@@ -125,7 +143,7 @@ async function start(Editor, home) {
     const token = crypto.randomBytes(32);
     const documents = createDocumentController(Editor);
     const player = createPlayController(Editor);
-    const dispatch = commands(Editor, documents, player);
+    let dispatch, scripts;
     let closing = false, operation;
     const server = net.createServer(socket => {
         socket.setTimeout(10000, () => socket.destroy());
@@ -164,17 +182,21 @@ async function start(Editor, home) {
     const descriptor = {protocol:1, version:Editor.App.version,root,pid:process.pid,port:server.address().port,token:token.toString('hex')};
     const staging = file + '.' + process.pid + '.' + crypto.randomUUID();
     try {
+        scripts = scriptSync(Editor, root);
+        dispatch = commands(Editor, documents, player, scripts);
         fs.mkdirSync(path.dirname(file), {recursive:true,mode:0o700});
         fs.writeFileSync(staging, JSON.stringify(descriptor), {flag:'wx',mode:0o600});
         fs.renameSync(staging,file);
     } catch(error) {
         server.close();
+        scripts?.close();
         try { fs.unlinkSync(staging); } catch {}
         throw error;
     }
     return {async close() {
         closing = true;
         server.close();
+        scripts.close();
         try {
             if (JSON.parse(fs.readFileSync(file,'utf8')).token === descriptor.token) fs.unlinkSync(file);
         } catch {}
