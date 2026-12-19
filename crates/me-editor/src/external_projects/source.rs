@@ -1,7 +1,7 @@
 use super::Issue;
 use sha2::{Digest, Sha256};
-use std::cell::Cell;
-use std::collections::BTreeMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
@@ -46,12 +46,33 @@ impl From<io::Error> for ReadError {
     fn from(error: io::Error) -> Self { Self::Io(error.kind()) }
 }
 
+#[derive(Clone)]
 struct Captured {
     entries: Vec<Entry>,
     files: BTreeMap<String, Result<Option<Vec<u8>>, ReadError>>,
     signature: Vec<(Entry, Option<String>)>,
     issues: Vec<Issue>,
     fingerprint: String,
+}
+
+impl Captured {
+    fn update_fingerprint(&mut self, builtin: Option<&Source>) -> Result<(), ReadError> {
+        let mut digest = Sha256::new();
+        for (entry, hash) in &self.signature {
+            if let Some(hash) = hash {
+                digest.update(hash.as_bytes());
+                digest.update(b"  ");
+                digest.update(entry.path.as_bytes());
+                digest.update(b"\n");
+            }
+        }
+        self.fingerprint = format!("{:x}", digest.finalize());
+        if let Some(builtin) = builtin {
+            let engine_digest = builtin.fingerprint().ok_or(ReadError::Changed)?;
+            self.fingerprint = format!("{:x}", Sha256::digest(format!("project\n{}\nbuiltin\n{engine_digest}", self.fingerprint)));
+        }
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -96,6 +117,7 @@ pub(super) struct Source {
     scope: Scope,
     changed: Cell<bool>,
     builtins: Option<Box<Source>>,
+    linked_reads: Option<RefCell<BTreeSet<String>>>,
 }
 
 impl Source {
@@ -104,7 +126,7 @@ impl Source {
         check_chain(&root)?;
         let root = fs::canonicalize(root)?;
         if !fs::metadata(&root)?.is_dir() { return Err(ReadError::Io(io::ErrorKind::NotADirectory)); }
-        Ok(Self { root, cancelled, reads: Cell::new(0), markers: &[], captured: None, scope: Scope::General, changed: Cell::new(false), builtins: None })
+        Ok(Self { root, cancelled, reads: Cell::new(0), markers: &[], captured: None, scope: Scope::General, changed: Cell::new(false), builtins: None, linked_reads: None })
     }
 
     pub fn root(&self) -> &Path { &self.root }
@@ -136,7 +158,7 @@ impl Source {
             root: self.root.clone(), reads: Cell::new(0), changed: Cell::new(false),
             markers: self.markers, captured: self.captured.clone(), scope: self.scope,
             builtins: self.builtins.as_ref().map(|source| Box::new(source.fork(Arc::clone(&cancelled)))),
-            cancelled,
+            cancelled, linked_reads: None,
         }
     }
 
@@ -145,6 +167,70 @@ impl Source {
         if self.changed.get() { return Err(ReadError::Changed); }
         if let Some(source) = &self.builtins { source.ensure_current()?; }
         Ok(())
+    }
+
+    // Only the explicitly selected, previously readable document may change.
+    // Keep the replacement private to the worker until the preview is complete.
+    pub fn begin_linked_reload(&mut self, path: &str) -> Result<(), ReadError> {
+        self.ensure_current()?;
+        if self.scope != Scope::Creator || !path.starts_with("assets/") || !path.ends_with(".prefab") && !path.ends_with(".scene") {
+            return Err(ReadError::Boundary);
+        }
+        let capture = self.captured.as_ref().ok_or(ReadError::Changed)?;
+        let index = capture.signature.binary_search_by(|(entry, _)| entry.path.as_str().cmp(path)).map_err(|_| ReadError::Boundary)?;
+        if capture.signature[index].1.is_none() || matches!(capture.files.get(path), Some(Err(_))) {
+            return Err(ReadError::Changed);
+        }
+        let (digest, bytes) = self.read(path, true)?;
+        let capture = Arc::make_mut(self.captured.as_mut().ok_or(ReadError::Changed)?);
+        capture.signature[index].1 = Some(digest);
+        capture.files.insert(path.to_owned(), Ok(bytes));
+        capture.update_fingerprint(self.builtins.as_deref())?;
+        self.linked_reads = Some(RefCell::new(self.marker_files().map(str::to_owned).collect()));
+        Ok(())
+    }
+
+    // Include implicit reads (e.g. Spine atlas siblings) and references that
+    // only used the immutable UUID index. Neither is covered by the other.
+    pub fn finish_linked_reload<'a>(&mut self, document: &str, dependencies: impl Iterator<Item = &'a str>) -> Result<(), Issue> {
+        self.ensure_current().map_err(|error| error.issue(document))?;
+        let mut paths = self.linked_reads.take().ok_or_else(|| ReadError::Changed.issue(document))?.into_inner();
+        paths.extend(dependencies.map(str::to_owned));
+        paths.remove(document);
+        for path in paths {
+            if path.starts_with("assets/") || path.starts_with("builtin/assets/") {
+                let meta = format!("{path}.meta");
+                self.verify_linked_path(&meta).map_err(|error| error.issue(&meta))?;
+            }
+            self.verify_linked_path(&path).map_err(|error| error.issue(&path))?;
+        }
+        let meta = format!("{document}.meta");
+        self.verify_linked_path(&meta).map_err(|error| error.issue(&meta))?;
+        self.verify_linked_path(document).map_err(|error| error.issue(document))?;
+        self.compact();
+        Ok(())
+    }
+
+    fn verify_linked_path(&self, path: &str) -> Result<(), ReadError> {
+        self.check_cancelled()?;
+        if let Some(relative) = path.strip_prefix("builtin/") {
+            return self.builtins.as_ref().ok_or(ReadError::Changed)?.verify_linked_path(relative);
+        }
+        let capture = self.captured.as_ref().ok_or(ReadError::Changed)?;
+        let Ok(index) = capture.signature.binary_search_by(|(entry, _)| entry.path.as_str().cmp(path)) else {
+            // Never open a newly introduced sidecar or an unindexed sibling.
+            return match check_chain(&self.relative(path)?) {
+                Err(ReadError::Io(io::ErrorKind::NotFound)) => Ok(()),
+                Err(ReadError::Boundary) => Err(ReadError::Boundary),
+                _ => Err(ReadError::Changed),
+            };
+        };
+        let expected = capture.signature[index].1.as_ref().ok_or(ReadError::Changed)?;
+        match self.read(path, false) {
+            Ok((digest, _)) if &digest == expected => Ok(()),
+            Err(error @ (ReadError::Cancelled | ReadError::Boundary)) => Err(error),
+            _ => Err(ReadError::Changed),
+        }
     }
 
     pub fn compact(&mut self) {
@@ -189,6 +275,7 @@ impl Source {
     pub fn file(&self, path: &str) -> Result<Option<Vec<u8>>, ReadError> {
         self.check_cancelled()?;
         self.relative(path)?;
+        if let Some(paths) = &self.linked_reads { paths.borrow_mut().insert(path.to_owned()); }
         if let Some(builtin) = &self.builtins && let Some(relative) = path.strip_prefix("builtin/") {
             return builtin.file(relative);
         }
@@ -228,13 +315,12 @@ impl Source {
         }
         if let Some(builtin) = &mut self.builtins {
             builtin.capture_snapshot(&|path| path.ends_with(".meta"), scanned)?;
-            let engine_digest = builtin.fingerprint().ok_or(ReadError::Changed)?;
-            capture.fingerprint = format!("{:x}", Sha256::digest(format!("project\n{}\nbuiltin\n{engine_digest}", capture.fingerprint)));
             capture.issues.extend(builtin.issues().iter().cloned().map(|mut issue| {
                 issue.path.insert_str(0, "builtin/");
                 issue
             }));
         }
+        capture.update_fingerprint(self.builtins.as_deref())?;
         self.captured = Some(Arc::new(capture));
         Ok(())
     }
@@ -388,11 +474,6 @@ impl Source {
             }
         }
         capture.signature.sort_unstable_by(|left, right| left.0.path.cmp(&right.0.path));
-        let mut digest = Sha256::new();
-        for (entry, hash) in &capture.signature {
-            if let Some(hash) = hash { digest.update(format!("{hash}  {}\n", entry.path)); }
-        }
-        capture.fingerprint = format!("{:x}", digest.finalize());
         Ok(capture)
     }
 }

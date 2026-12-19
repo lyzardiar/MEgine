@@ -13,7 +13,7 @@ pub(crate) enum JobResult {
 
 enum Completion {
     Ready { probe: Probe, fingerprint: String, data: Dataset, viewport: Option<(String, cocos::Preview)>, source: Source, base_issues: usize },
-    Prefab { scene: Scene, reads: u64, viewport: Option<(String, cocos::Preview)> },
+    Document { scene: Scene, reads: u64, viewport: Option<(String, cocos::Preview)>, linked_source: Option<Source> },
     Rejected(Probe),
     Choose(Vec<(Declaration, Probe)>),
 }
@@ -167,38 +167,70 @@ impl Registry {
     }
 
     pub fn start_prefab(&mut self, path: &str) -> Result<(), String> {
+        self.start_document(path, false)
+    }
+
+    pub fn start_linked_reload(&mut self, path: &str) -> Result<(), String> {
+        self.start_document(path, true)
+    }
+
+    fn start_document(&mut self, path: &str, linked: bool) -> Result<(), String> {
         if self.busy() { return Err("An external project job is already running.".into()); }
         let session = self.session.as_ref().ok_or("Open a Creator project first.")?;
-        if session.stale { return Err("Refresh the changed project before opening a prefab.".into()); }
-        if !path.ends_with(".prefab") || !session.data.assets.entries().iter().any(|asset| asset.kind == "prefab" && asset.path == path) {
+        if session.stale { return Err("Refresh the changed project before opening a document.".into()); }
+        if linked {
+            if session.probe.declaration.is_none_or(|adapter| adapter.id != "cocos.creator") {
+                return Err("Open a Creator project first.".into());
+            }
+            let indexed = path.starts_with("assets/") && session.data.assets.entries().iter().any(|asset| {
+                !asset.directory && asset.path == path && (asset.kind == "prefab" && path.ends_with(".prefab")
+                    || asset.kind == "scene" && path.ends_with(".scene"))
+            });
+            if !indexed { return Err(format!("Creator document not found in the current index: {path}")); }
+            session.source.ensure_current().map_err(|_| "The source changed. Refresh the project first.")?;
+            // A scene may already contain an expanded copy of this prefab.
+            // Replacing the prefab alone would leave a stale instance in memory.
+            if path.ends_with(".prefab") && session.data.scenes.iter().any(|scene| {
+                scene.path.ends_with(".scene") && std::iter::once(scene).chain(scene.serialized.as_deref())
+                    .any(|view| view.references.iter().any(|reference| reference.target_path.as_deref() == Some(path)))
+            }) {
+                return Err("A loaded scene references this prefab. Refresh the full project.".into());
+            }
+        } else if !path.ends_with(".prefab") || !session.data.assets.entries().iter().any(|asset| asset.kind == "prefab" && asset.path == path) {
             return Err(format!("Prefab not found in the current index: {path}"));
         }
         let root = session.root.clone();
         let assets = Arc::clone(&session.data.assets);
         let cancelled = Arc::new(AtomicBool::new(false));
-        let source = session.source.fork(Arc::clone(&cancelled));
+        let mut source = session.source.fork(Arc::clone(&cancelled));
         self.serial += 1;
         let request = self.serial;
         let mut probe = session.probe.clone();
         probe.request_id = request;
-        probe.stage = "Open";
+        probe.stage = if linked { "Refresh" } else { "Open" };
         let path = path.to_owned();
         let (tx, rx) = mpsc::channel();
-        std::thread::Builder::new().name("external-prefab".into()).spawn(move || {
+        std::thread::Builder::new().name("external-document".into()).spawn(move || {
             let _ = tx.send(Event::Progress(probe.clone()));
-            let result = cocos::read_prefab(&source, &assets, &path);
+            let result = (|| {
+                if linked { source.begin_linked_reload(&path).map_err(|error| error.issue(&path))?; }
+                let scene = cocos::read_document(&source, &assets, &path)?;
+                let viewport = render_viewport(&scene);
+                if linked { source.finish_linked_reload(&path, cocos::linked_dependencies(&scene))?; }
+                Ok((scene, viewport))
+            })();
             probe.source_reads += source.reads();
             let completed = match source.ensure_current() {
                 Err(error) => reject(probe, error.issue(&path)),
                 Ok(()) => match result {
-                    Ok(scene) => Completion::Prefab { viewport: render_viewport(&scene), scene, reads: source.reads() },
+                    Ok((scene, viewport)) => Completion::Document { viewport, scene, reads: source.reads(), linked_source: linked.then_some(source) },
                     Err(issue) => reject(probe, issue),
                 }
             };
             let _ = tx.send(Event::Complete(completed));
         }).map_err(|error| error.to_string())?;
         self.immediate = None;
-        self.pending = Some(Pending { root, refresh: false, request, cancelled, progress: None, rx });
+        self.pending = Some(Pending { root, refresh: linked, request, cancelled, progress: None, rx });
         Ok(())
     }
 
@@ -276,17 +308,39 @@ impl Registry {
                 JobResult::Rejected(probe)
             }
             Completion::Choose(matches) => JobResult::Choose { root: pending.root, matches },
-            Completion::Prefab { scene, reads, viewport } => {
+            Completion::Document { scene, reads, viewport, linked_source } => {
                 let session = self.session.as_mut()?;
                 self.generation += 1;
                 session.generation = self.generation;
                 session.probe.source_reads += reads;
+                if let Some(source) = linked_source {
+                    session.probe.request_id = pending.request;
+                    session.probe.stage = "Refresh";
+                    session.probe.source_fingerprint = source.fingerprint();
+                    session.fingerprint = session.probe.source_fingerprint.clone().unwrap_or_default();
+                    session.source = source;
+                }
                 // Only the most recently opened prefab owns decoded preview resources.
                 session.data.scenes.retain(|scene| !scene.path.ends_with(".prefab"));
                 session.data.issues.truncate(session.base_issues);
+                let is_scene = scene.path.ends_with(".scene");
+                if is_scene {
+                    if let Some(previous) = session.data.scenes.iter().find(|old| old.path == scene.path) {
+                        // Some nested-instance diagnostics name the dependency,
+                        // not the scene. Remove only this scene's occurrences.
+                        let mut old = previous.issues.iter().peekable();
+                        session.data.issues.retain(|issue| old.next_if_eq(&issue).is_none());
+                    }
+                    session.data.issues.retain(|issue| issue.path != scene.path);
+                }
                 session.data.issues.extend(scene.issues.iter().cloned());
                 if let Some((_, frame)) = &viewport { session.data.issues.extend(frame.issues.iter().cloned()); }
-                session.data.scenes.push(scene);
+                if is_scene { session.base_issues = session.data.issues.len(); }
+                if let Some(previous) = session.data.scenes.iter_mut().find(|old| old.path == scene.path) {
+                    *previous = scene;
+                } else {
+                    session.data.scenes.push(scene);
+                }
                 session.viewport = viewport;
                 JobResult::Refreshed
             }
@@ -364,7 +418,7 @@ fn open(root: &Path, adapters: &[&'static dyn Adapter], request_id: u64, cancell
         let base_issues = data.issues.len();
         if let Some(path) = viewport_scene.filter(|path| path.ends_with(".prefab"))
             && data.assets.entries().iter().any(|entry| entry.path == path && entry.kind == "prefab") {
-            let prefab = cocos::read_prefab(&source, &data.assets, path)?;
+            let prefab = cocos::read_document(&source, &data.assets, path)?;
             data.issues.extend(prefab.issues.iter().cloned());
             data.scenes.push(prefab);
         }

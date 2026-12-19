@@ -219,3 +219,128 @@ fn creator_registry_switches_prefabs_without_rescanning_and_refreshes_the_active
     assert!(!Arc::ptr_eq(&assets, &session.data.assets));
     assert_eq!(session.data.scenes[0].path, "assets/B.prefab");
 }
+
+const LINKED_PREFAB: &str = "assets/Panel.prefab";
+const LINKED_SCENE: &str = "assets/Main.scene";
+const LINKED_SCRIPT: &str = "00000000-0000-4000-8000-000000000751";
+
+fn linked_project(root: &Path) -> Registry {
+    fs::create_dir(root.join("assets")).unwrap();
+    fs::write(root.join("package.json"), br#"{"name":"Example","creator":{"version":"3.8.5"}}"#).unwrap();
+    fs::write(root.join(LINKED_PREFAB), br#"[{"__type__":"cc.Prefab","data":{"__id__":1}},{"__type__":"cc.Node","_name":"Original"}]"#).unwrap();
+    fs::write(root.join("assets/Panel.prefab.meta"), br#"{"importer":"prefab","uuid":"00000000-0000-4000-8000-000000000752"}"#).unwrap();
+    fs::write(root.join(LINKED_SCENE), br#"[{"__type__":"cc.SceneAsset","scene":{"__id__":1}},{"__type__":"cc.Scene","_name":"Main","bad":{"__id__":99}}]"#).unwrap();
+    fs::write(root.join("assets/Script.ts"), b"original").unwrap();
+    fs::write(root.join("assets/Script.ts.meta"), serde_json::json!({"importer":"typescript","uuid":LINKED_SCRIPT}).to_string()).unwrap();
+    for i in 0..16 { fs::write(root.join(format!("assets/unrelated-{i}.png")), b"image").unwrap(); }
+    let mut registry = Registry::memory();
+    registry.set_enabled("cocos.creator", true).unwrap();
+    registry.start_with(root.to_owned(), "cocos.creator");
+    assert!(matches!(replay::wait(&mut registry), Ok(JobResult::Opened)));
+    registry.start_prefab(LINKED_PREFAB).unwrap();
+    assert!(matches!(replay::wait(&mut registry), Ok(JobResult::Refreshed)));
+    registry
+}
+
+fn save_linked_prefab(root: &Path) {
+    let prefab = serde_json::json!([
+        {"__type__":"cc.Prefab","data":{"__id__":1}},
+        {"__type__":"cc.Node","_name":"Saved","script":{"__uuid__":LINKED_SCRIPT}}
+    ]);
+    fs::write(root.join(LINKED_PREFAB), prefab.to_string()).unwrap();
+}
+
+#[test]
+fn creator_linked_reload_updates_document_references_and_fingerprint_without_rescanning() {
+    let sandbox = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = sandbox.path();
+    let mut registry = linked_project(root);
+    for path in ["../Panel.prefab", "assets/../assets/Panel.prefab", "assets/Script.ts", "assets/Missing.scene", "assets/Panel.prefab.meta"] {
+        assert!(registry.start_linked_reload(path).is_err());
+    }
+    let session = registry.session().unwrap();
+    let (id, generation, reads) = (session.id, session.generation, session.probe.source_reads);
+    let fingerprint = session.fingerprint.clone();
+    let assets = Arc::clone(&session.data.assets);
+    let old_source = session.source.fork(Arc::new(AtomicBool::new(false)));
+    save_linked_prefab(root);
+    registry.start_linked_reload(LINKED_PREFAB).unwrap();
+    assert!(registry.start_linked_reload(LINKED_SCENE).is_err());
+    registry.cancel();
+    assert!(registry.poll().is_none());
+    assert_eq!(registry.checked_session(id, generation).unwrap().fingerprint, fingerprint);
+    registry.start_linked_reload(LINKED_PREFAB).unwrap();
+    assert!(matches!(replay::wait(&mut registry), Ok(JobResult::Refreshed)));
+    assert!(matches!(old_source.file(LINKED_PREFAB), Err(ReadError::Changed)));
+    let session = registry.checked_session(id, generation + 1).unwrap();
+    assert!(Arc::ptr_eq(&session.data.assets, &assets));
+    assert!(session.probe.source_reads - reads < 10);
+    assert_ne!(session.fingerprint, fingerprint);
+    assert_eq!(session.probe.source_fingerprint.as_ref(), Some(&session.fingerprint));
+    assert_eq!(session.data.scenes.len(), 2);
+    assert_eq!(session.data.scenes[0].name, "Main");
+    let saved = &session.data.scenes[1];
+    assert_eq!(saved.name, "Saved");
+    assert_eq!(saved.objects[1]["script"]["__uuid__"], LINKED_SCRIPT);
+    assert!(session.list_references(&saved.id, 0).items.iter().any(|r| r.target_path.as_deref() == Some("assets/Script.ts")));
+    assert_eq!(session.viewport.as_ref().unwrap().0, saved.id);
+    assert!(session.data.issues.iter().any(|issue| issue.path == LINKED_SCENE && issue.code == "INVALID_REFERENCE"));
+    registry.start_prefab(LINKED_PREFAB).unwrap();
+    assert!(matches!(replay::wait(&mut registry), Ok(JobResult::Refreshed)));
+
+    fs::write(root.join(LINKED_SCENE), br#"[{"__type__":"cc.SceneAsset","scene":{"__id__":1}},{"__type__":"cc.Scene","_name":"New"}]"#).unwrap();
+    registry.start_linked_reload(LINKED_SCENE).unwrap();
+    assert!(matches!(replay::wait(&mut registry), Ok(JobResult::Refreshed)));
+    let session = registry.session().unwrap();
+    assert_eq!(session.data.scenes[0].name, "New");
+    assert_eq!(session.viewport.as_ref().unwrap().0, session.data.scenes[0].id);
+    assert!(!session.data.issues.iter().any(|issue| issue.path == LINKED_SCENE && issue.code == "INVALID_REFERENCE"));
+    let incremental = session.fingerprint.clone();
+    registry.start_refresh(Some(LINKED_SCENE.into()));
+    assert!(matches!(replay::wait(&mut registry), Ok(JobResult::Refreshed)));
+    assert_eq!(registry.session().unwrap().fingerprint, incremental);
+}
+
+#[test]
+fn creator_linked_reload_rejects_changed_sidecars_and_dependencies_and_keeps_previous_frame() {
+    for path in ["assets/Panel.prefab.meta", "assets/Script.ts", "assets/Script.ts.meta", "package.json", LINKED_PREFAB] {
+        let sandbox = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let root = sandbox.path();
+        let mut registry = linked_project(root);
+        let session = registry.session().unwrap();
+        let (id, generation) = (session.id, session.generation);
+        let fingerprint = session.fingerprint.clone();
+        save_linked_prefab(root);
+        fs::write(root.join(path), b"changed").unwrap();
+        registry.start_linked_reload(LINKED_PREFAB).unwrap();
+        let JobResult::Rejected(probe) = replay::wait(&mut registry).unwrap() else { panic!("accepted changed {path}") };
+        assert_eq!(probe.status, if path == LINKED_PREFAB { "INVALID_SCENE" } else { "SOURCE_CHANGED" });
+        assert_eq!(probe.issues.last().unwrap().path, path);
+        let session = registry.checked_session(id, generation).unwrap();
+        assert!(session.stale);
+        assert_eq!(session.fingerprint, fingerprint);
+        assert_eq!(session.data.scenes[1].name, "Original");
+        assert_eq!(session.viewport.as_ref().unwrap().0, session.data.scenes[1].id);
+        assert!(registry.start_linked_reload(LINKED_PREFAB).is_err());
+    }
+}
+
+#[test]
+fn creator_linked_reload_rechecks_document_and_implicit_dependencies_before_publication() {
+    let sandbox = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = sandbox.path();
+    let registry = linked_project(root);
+    let session = registry.session().unwrap();
+    let image = "assets/unrelated-0.png";
+    for path in [LINKED_PREFAB, image, "assets/unrelated-0.png.meta"] {
+        save_linked_prefab(root);
+        fs::write(root.join(image), b"image").unwrap();
+        let mut worker = session.source.fork(Arc::new(AtomicBool::new(false)));
+        worker.begin_linked_reload(LINKED_PREFAB).unwrap();
+        let scene = cocos::read_document(&worker, &session.data.assets, LINKED_PREFAB).unwrap();
+        assert_eq!(worker.file(image).unwrap().unwrap(), b"image");
+        fs::write(root.join(path), b"unexpected second write").unwrap();
+        let issue = worker.finish_linked_reload(LINKED_PREFAB, cocos::linked_dependencies(&scene)).unwrap_err();
+        assert_eq!((issue.code, issue.path.as_str()), ("SOURCE_CHANGED", path));
+    }
+}

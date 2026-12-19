@@ -100,13 +100,22 @@ impl Adapter for Cocos {
     }
 }
 
-pub(super) fn read_prefab(source: &Source, assets: &AssetIndex, path: &str) -> Result<Scene, Issue> {
-    let asset = assets.entries().iter().find(|entry| entry.kind == "prefab" && entry.path == path)
+pub(super) fn read_document(source: &Source, assets: &AssetIndex, path: &str) -> Result<Scene, Issue> {
+    let asset = assets.entries().iter().find(|entry| matches!(entry.kind.as_str(), "prefab" | "scene") && entry.path == path)
         .ok_or_else(|| Issue::new("error", "MISSING_ASSET", path))?;
     source.ensure_current().map_err(|error| error.issue(path))?;
     let design = design_resolution(source, &mut Vec::new());
     let scene = Scene::read(source, assets, asset, design)?;
     prepare_document(scene, source, assets, &mut preview::TextureCache::default())
+}
+
+pub(super) fn linked_dependencies(scene: &Scene) -> impl Iterator<Item = &str> {
+    std::iter::once(scene).chain(scene.serialized.as_deref()).flat_map(|view| {
+        let scripts = view.components.iter().filter_map(|component| component.script_path.as_deref());
+        scripts.chain(view.references.iter().flat_map(|reference| {
+            reference.target_path.as_deref().into_iter().chain(reference.candidates.iter().map(|item| item.path.as_str()))
+        }))
+    })
 }
 
 fn prepare_document(mut scene: Scene, source: &Source, assets: &AssetIndex, textures: &mut preview::TextureCache) -> Result<Scene, Issue> {
