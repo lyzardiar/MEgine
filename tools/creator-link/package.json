@@ -1,0 +1,12 @@
+{
+  "name": "mengine-link",
+  "version": "1.0.0",
+  "package_version": 2,
+  "editor": "=3.8.5",
+  "description": "Link this Creator project to MEngine for editing, saving and running the game.",
+  "main": "./main.js",
+  "author": "MEngine",
+  "scripts": {
+    "test": "node --test test/*.test.cjs"
+  }
+}
