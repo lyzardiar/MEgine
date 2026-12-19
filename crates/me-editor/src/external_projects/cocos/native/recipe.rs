@@ -10,6 +10,7 @@ pub(super) struct Recipe {
     schema_version: u32,
     pub documents: Vec<String>,
     pub font: Option<String>,
+    pub builtin_assets: Option<PathBuf>,
     #[serde(default)]
     pub ports: Vec<PathBuf>,
 }
@@ -38,6 +39,28 @@ pub(super) fn load(path: &Path, source: &Path) -> Result<Recipe, String> {
     {
         return Err("Unsupported, empty or oversized native import recipe".into());
     }
+    if let Some(dir) = &mut recipe.builtin_assets {
+        let name = dir.to_str().ok_or("Invalid built-in assets folder")?;
+        if name.is_empty()
+            || !name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+        {
+            return Err("Use a direct child folder of the recipe for built-in assets".into());
+        }
+        let root = folder.join(name);
+        let assets = root.join("assets");
+        crate::external_projects::source::check_chain(&assets)
+            .map_err(|_| "Expected a local built-in assets folder without links")?;
+        *dir = root.canonicalize().map_err(error)?;
+        if !assets.is_dir()
+            || dir.parent() != Some(folder)
+            || dir.starts_with(&outside)
+            || outside.starts_with(&*dir)
+        {
+            return Err("Keep built-in assets separate from the original project".into());
+        }
+    }
     for input in &mut recipe.ports {
         let name = input.to_str().ok_or("Invalid port path")?;
         if !name.ends_with(".json")
@@ -60,6 +83,60 @@ mod tests {
     use serde_json::json;
     use std::{ffi::OsString, fs};
     #[test]
+    fn portable_builtins_are_opt_in_and_checked_before_publication() {
+        use super::super::Catalog;
+        let area = StagingDir::new(&std::env::temp_dir()).unwrap();
+        let workspace = area.path();
+        let root = workspace.join("Game");
+        super::super::tests::fixture(&root);
+        let assets = workspace.join("Builtin_1/assets");
+        fs::create_dir_all(&assets).unwrap();
+        let uuid = "00000000-0000-4000-8000-000000000123";
+        let png = assets.join("Default.png");
+        image::RgbaImage::new(4, 4).save(&png).unwrap();
+        let metadata = json!({"uuid":uuid,"importer":"image"}).to_string();
+        fs::write(assets.join("Default.png.meta"), &metadata).unwrap();
+        let recipe = workspace.join("menu.meimport.json");
+        fs::write(
+            &recipe,
+            json!({"schemaVersion":1,"documents":["assets/Menu.prefab"],
+            "builtinAssets":"Builtin_1"})
+            .to_string(),
+        )
+        .unwrap();
+        let args: Vec<OsString> = vec![
+            "--import-cocos".into(),
+            root.clone().into_os_string(),
+            "--import-to".into(),
+            assets.join("Nested").into_os_string(),
+            "--import-recipe".into(),
+            recipe.into_os_string(),
+            "--nographics".into(),
+        ];
+        let options = parse(&args).unwrap();
+        assert!(import(&args).unwrap_err().contains("outside the built-in"));
+        assert!(!assets.join("Nested").exists());
+        let plain = Catalog::open(&root, None).unwrap();
+        let mounted = Catalog::open(&root, options.builtin_assets.as_deref()).unwrap();
+        assert!(plain.assets.resolve(uuid).is_none());
+        assert_eq!(plain.assets.entries().len(), mounted.assets.entries().len());
+        assert_ne!(plain.source.fingerprint(), mounted.source.fingerprint());
+        let asset = mounted.assets.resolve(uuid).unwrap();
+        assert_eq!(asset.path, "builtin/assets/Default.png");
+        assert_eq!(
+            mounted.source.file(&asset.path).unwrap().unwrap(),
+            fs::read(&png).unwrap()
+        );
+        mounted.validate().unwrap();
+        image::RgbaImage::new(5, 5).save(&png).unwrap();
+        assert!(mounted.validate().is_err());
+        fs::copy(&png, root.join("assets/Other.png")).unwrap();
+        fs::write(root.join("assets/Other.png.meta"), metadata).unwrap();
+        let collision = Catalog::open(&root, options.builtin_assets.as_deref()).unwrap();
+        assert!(collision.assets.resolve(uuid).is_none());
+    }
+
+    #[test]
     fn native_recipe_reuses_document_guards_and_cannot_redirect_an_existing_project() {
         let area = StagingDir::new(&std::env::temp_dir()).unwrap();
         let workspace = area.path();
@@ -79,6 +156,13 @@ mod tests {
         let valid = json!({"schemaVersion":1,"documents":["assets/Menu.prefab"]});
         for (field, value) in [
             ("ports", json!(["../port.json"])),
+            ("builtinAssets", json!("../Game")),
+            ("builtinAssets", json!("Game")),
+            ("builtinAssets", json!("")),
+            ("builtinAssets", json!(".")),
+            ("builtinAssets", json!("C:/Other")),
+            ("builtinAssets", json!("Builtins/assets")),
+            ("builtinAssets", json!("Missing")),
             ("documents", json!(["assets/../a.scene"])),
             (
                 "documents",

@@ -142,11 +142,21 @@ impl Source {
             if manifest["name"] != "cocos-creator" || manifest["version"] != super::cocos::VERSION || !engine.exists("editor/assets")? {
                 return Err(ReadError::Io(io::ErrorKind::InvalidData));
             }
-            let mut builtin = Self::new(&engine.root.join("editor"), Arc::clone(&self.cancelled))?;
-            builtin.scope = Scope::Builtins;
+            self.mount_builtins(&engine.root.join("editor"))?;
             self.reads.set(self.reads.get() + engine.reads());
-            self.builtins = Some(Box::new(builtin));
         }
+        Ok(())
+    }
+
+    /// Mount only the assets subtree. Native recipes can supply a portable subset
+    /// without probing an installation or adding documents to the source project.
+    pub(super) fn mount_builtins(&mut self, root: &Path) -> Result<(), ReadError> {
+        if self.scope != Scope::Creator || self.captured.is_some() || self.builtins.is_some() {
+            return Err(ReadError::Boundary);
+        }
+        let mut builtin = Self::new(root, Arc::clone(&self.cancelled))?;
+        builtin.scope = Scope::Builtins;
+        self.builtins = Some(Box::new(builtin));
         Ok(())
     }
 

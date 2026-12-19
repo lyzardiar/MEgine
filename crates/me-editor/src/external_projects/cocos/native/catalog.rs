@@ -28,13 +28,18 @@ fn describe(issue: Issue) -> String {
 }
 
 impl Catalog {
-    pub(super) fn open(root: &Path) -> Result<Self, String> {
+    pub(super) fn open(root: &Path, builtin_assets: Option<&Path>) -> Result<Self, String> {
         let mut source = Source::new(root, Arc::new(AtomicBool::new(false)))
             .map_err(|error| describe(error.issue("project root")))?;
         source.set_markers(COCOS.declaration().markers);
         source
             .configure_creator(None)
             .map_err(|e| describe(e.issue("assets/")))?;
+        if let Some(dir) = builtin_assets {
+            source
+                .mount_builtins(dir)
+                .map_err(|e| describe(e.issue("builtin/assets/")))?;
+        }
         source
             .capture_snapshot(&|path| COCOS.retain_file(path), &AtomicUsize::default())
             .map_err(|e| describe(e.issue("source index")))?;

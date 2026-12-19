@@ -37,6 +37,7 @@ struct Options {
     documents: Vec<String>,
     ports: Vec<PathBuf>,
     font: Option<String>,
+    builtin_assets: Option<PathBuf>,
     headless: bool,
 }
 const USAGE: &str = "--import-cocos <source> --import-to <new project> [--import-recipe <trusted.meimport.json> | --import-document assets/path.scene|.prefab ...] [--import-port <trusted-native-bindings.json>]... [--import-font assets/path.ttf|.otf] [--nographics]";
@@ -103,6 +104,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
         }
     }
     let root = root.ok_or(USAGE)?;
+    let mut builtin_assets = None;
     if let Some(path) = recipe_path {
         if !documents.is_empty() || !ports.is_empty() || font.is_some() {
             return Err(
@@ -116,6 +118,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
         }
         ports = recipe.ports;
         font = recipe.font;
+        builtin_assets = recipe.builtin_assets;
     }
     Ok(Options {
         root,
@@ -123,6 +126,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
         documents,
         ports,
         font,
+        builtin_assets,
         headless,
     })
 }
@@ -159,7 +163,14 @@ fn publish(options: Options) -> Result<PathBuf, String> {
     // target: it may contain authored edits even if the source id still matches.
     let target = output_path(&options.root, &options.destination)?;
     let parent = target.parent().ok_or("Missing output parent")?;
-    let catalog = Catalog::open(&options.root)?;
+    if options
+        .builtin_assets
+        .as_ref()
+        .is_some_and(|dir| target.starts_with(dir))
+    {
+        return Err("Output must be outside the built-in assets folder".into());
+    }
+    let catalog = Catalog::open(&options.root, options.builtin_assets.as_deref())?;
     let mut documents = options.documents;
     if documents.is_empty() {
         documents.extend(
