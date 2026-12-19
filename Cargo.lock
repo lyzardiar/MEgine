@@ -2143,6 +2143,7 @@ dependencies = [
  "bytemuck",
  "etagere",
  "futures-channel",
+ "image",
  "me-asset",
  "me-base",
  "me-jobs",

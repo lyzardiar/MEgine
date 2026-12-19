@@ -298,6 +298,7 @@ struct PlayerWindowApp {
     gpu: Option<Arc<GpuDevice>>,
     surface: Option<wgpu::Surface<'static>>,
     surface_config: Option<wgpu::SurfaceConfiguration>,
+    window_capture: Option<me_gpu::NativeWindowCapture>,
     presentation: Option<Presentation>,
     last_frame: Option<Instant>,
     error: Option<String>,
@@ -358,6 +359,7 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
             .expect("surface supported by adapter");
         config.format = format;
         config.present_mode = wgpu::PresentMode::AutoVsync;
+        self.window_capture = me_gpu::NativeWindowCapture::configure(&caps, &mut config);
         surface.configure(&gpu.device, &config);
         let presentation = match Presentation::with_canvas_fonts(&mut self.app, Arc::clone(&gpu), format, &self.project, self.legacy_scene.as_deref(), Some(text)) {
             Ok(presentation) => presentation,
@@ -416,6 +418,9 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let Some(window) = self.window.as_ref().filter(|window| window.id() == id) else { return; };
+        if let Some(capture) = &mut self.window_capture && capture.request_from_event(&event) {
+            window.request_redraw();
+        }
         #[cfg(windows)]
         if let Some(reader) = &mut self.screen_reader { reader.process_event(window, &event); }
         match event {
@@ -486,6 +491,7 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
                             event_loop.exit();
                             return;
                         }
+                        if let Some(capture) = &mut self.window_capture { capture.capture_if_requested(gpu, &frame.texture); }
                         gpu.queue.present(frame);
                         if let Err(err) = self.reporter.ready() {
                             self.error = Some(err.to_string());
@@ -724,7 +730,7 @@ fn run() -> me_project::Result<()> {
         screen_reader: None,
         #[cfg(windows)]
         event_proxy: event_loop.create_proxy(),
-        surface: None, surface_config: None, presentation: None, last_frame: None, error: None,
+        surface: None, surface_config: None, window_capture: None, presentation: None, last_frame: None, error: None,
     };
     let result = event_loop.run_app(&mut runner).map_err(|err| err.to_string());
     end_player_session(&mut runner.app);

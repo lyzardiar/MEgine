@@ -337,6 +337,7 @@ struct NativeEditorRunner {
     gpu: Option<Arc<GpuDevice>>,
     surface: Option<wgpu::Surface<'static>>,
     config: Option<wgpu::SurfaceConfiguration>,
+    window_capture: Option<me_gpu::NativeWindowCapture>,
     compositor: Option<EditorCompositor>,
     startup_reporter: me_project::StartupReporter,
 }
@@ -428,6 +429,7 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         let mut config = surface.get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1)).expect("surface config");
         config.format = format;
         config.present_mode = present_mode;
+        self.window_capture = me_gpu::NativeWindowCapture::configure(&caps, &mut config);
         surface.configure(&gpu.device, &config);
         let mut compositor = EditorCompositor::new(Arc::clone(&gpu), format);
         scene_document::open_recent::enable_history(&mut self.editor_state);
@@ -455,6 +457,11 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
     fn suspended(&mut self, event_loop: &ActiveEventLoop) { self.handle_window_event(event_loop, WindowEvent::Focused(false)); }
     fn exiting(&mut self, _: &ActiveEventLoop) { if self.editor_state.game_input.captured { self.editor_state.game_window_focus(&mut self.app, false); } }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if let (Some(capture), Some(window)) = (&mut self.window_capture, &self.window)
+            && id == window.id() && capture.request_from_event(&event)
+        {
+            window.request_redraw();
+        }
         // External documents are static between events. Schedule the redraw
         // before dispatch because a click may close the preview itself.
         if self.editor_state.external_projects.active()
@@ -768,7 +775,10 @@ impl NativeEditorRunner {
                         let cpu_ms = submit_end.duration_since(cpu_t0).as_secs_f32() * 1000.0;
                         if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::EncodeSubmit, submit_end); }
                         if let Some(timing) = &mut frame_timing { timing.present_started = Some(Instant::now()); }
-                        if let Some(frame) = primary { gpu.queue.present(frame); }
+                        if let Some(frame) = primary {
+                            if let Some(capture) = &mut self.window_capture { capture.capture_if_requested(gpu, &frame.texture); }
+                            gpu.queue.present(frame);
+                        }
                         for dock_frame in dock_frames { gpu.queue.present(dock_frame); }
                         if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::Present, Instant::now()); }
                         if let Some(timing) = &mut frame_timing { timing.present_finished = Some(Instant::now()); }
@@ -868,6 +878,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         gpu: None,
         surface: None,
         config: None,
+        window_capture: None,
         compositor: None,
     };
     event_loop.run_app(&mut runner).map_err(|err| me_project::ProjectError::new("GraphicsInitFailed", err.to_string()))?;

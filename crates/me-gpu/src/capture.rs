@@ -3,6 +3,11 @@
 use crate::{GpuDevice, GpuError, wgpu};
 use futures_channel::oneshot;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod native_window;
+#[cfg(not(target_arch = "wasm32"))]
+pub use native_window::NativeWindowCapture;
+
 /// A separate RGBA8 sRGB render target for capture and regression checks.
 pub struct OffscreenCaptureTarget {
     pub width: u32,
@@ -61,28 +66,36 @@ impl OffscreenCaptureTarget {
     }
 
     fn copy_and_map(&self, gpu: &GpuDevice) -> (wgpu::Buffer, oneshot::Receiver<Result<(), wgpu::BufferAsyncError>>) {
-        let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("me-gpu-capture-readback"), size: u64::from(self.padded_bytes_per_row) * u64::from(self.height),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false,
-        });
-        let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("me-gpu-capture-copy") });
-        encoder.copy_texture_to_buffer(self.texture.as_image_copy(), wgpu::TexelCopyBufferInfo {
-            buffer: &buffer,
-            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(self.padded_bytes_per_row), rows_per_image: Some(self.height) },
-        }, extent(self.width, self.height));
-        gpu.queue.submit([encoder.finish()]);
-        let (send, complete) = oneshot::channel();
-        buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| { let _ = send.send(result); });
-        (buffer, complete)
+        copy_texture_and_map(gpu, &self.texture, self.width, self.height, self.padded_bytes_per_row)
     }
 
     fn unpack(&self, buffer: &wgpu::Buffer) -> Result<Vec<u8>, GpuError> {
-        let mapped = buffer.slice(..).get_mapped_range().map_err(readback_error)?;
-        let rgba = tight_rgba8(&mapped, self.width as usize * 4, self.padded_bytes_per_row as usize);
-        drop(mapped);
-        buffer.unmap();
-        Ok(rgba)
+        unpack_texture(buffer, self.width, self.padded_bytes_per_row)
     }
+}
+
+fn copy_texture_and_map(gpu: &GpuDevice, texture: &wgpu::Texture, width: u32, height: u32, padded_bytes_per_row: u32) -> (wgpu::Buffer, oneshot::Receiver<Result<(), wgpu::BufferAsyncError>>) {
+    let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("me-gpu-capture-readback"), size: u64::from(padded_bytes_per_row) * u64::from(height),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false,
+    });
+    let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("me-gpu-capture-copy") });
+    encoder.copy_texture_to_buffer(texture.as_image_copy(), wgpu::TexelCopyBufferInfo {
+        buffer: &buffer,
+        layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded_bytes_per_row), rows_per_image: Some(height) },
+    }, extent(width, height));
+    gpu.queue.submit([encoder.finish()]);
+    let (send, complete) = oneshot::channel();
+    buffer.slice(..).map_async(wgpu::MapMode::Read, move |result| { let _ = send.send(result); });
+    (buffer, complete)
+}
+
+fn unpack_texture(buffer: &wgpu::Buffer, width: u32, padded_bytes_per_row: u32) -> Result<Vec<u8>, GpuError> {
+    let mapped = buffer.slice(..).get_mapped_range().map_err(readback_error)?;
+    let rgba = tight_rgba8(&mapped, width as usize * 4, padded_bytes_per_row as usize);
+    drop(mapped);
+    buffer.unmap();
+    Ok(rgba)
 }
 
 fn extent(width: u32, height: u32) -> wgpu::Extent3d { wgpu::Extent3d { width, height, depth_or_array_layers: 1 } }
