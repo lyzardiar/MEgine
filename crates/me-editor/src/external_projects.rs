@@ -1,4 +1,5 @@
 pub(crate) mod cocos;
+pub(crate) mod inspect;
 mod replay;
 mod registry;
 mod report;
@@ -15,7 +16,9 @@ pub(crate) use registry::{JobResult, Registry, default_export_dir};
 #[cfg(not(test))]
 pub(crate) use registry::settings_dir as user_settings_dir;
 pub(crate) use report::{Issue, Report};
-pub(crate) use replay::run_if_requested;
+pub(crate) fn run_if_requested(args: &[std::ffi::OsString]) -> bool {
+    inspect::run_if_requested(args) || replay::run_if_requested(args)
+}
 use source::{ReadError, Source};
 
 const SCHEMA_VERSION: u32 = 1;
