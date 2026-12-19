@@ -621,6 +621,7 @@ impl NativeEditorRunner {
             }
             WindowEvent::RedrawRequested => {
                 player_build::poll(&mut self.editor_state, self.window.as_deref());
+                menus::creator_import::poll(&mut self.editor_state);
                 external_project_ui::poll_window(self);
                 if external_project_ui::render_window(self) { return; }
                 self.editor_state.poll_asset_refresh(&mut self.app);

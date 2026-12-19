@@ -1,6 +1,8 @@
 //! Unity-aligned top menu bar popovers (with real cascading `Submenu`s), field pickers,
 //! and delegation to `context_menus` for all 6 right-click / kebab menus.
 
+pub(crate) mod creator_import;
+
 use crate::color_picker::attach_color_picker;
 use crate::context_menus::{
     build_component_context_menu, build_console_context_menu, build_dock_tab_context_menu,
@@ -158,6 +160,7 @@ fn attach_local_popover(
                 item_ex("SaveSceneAsBtn", Some(ic::SAVE), "Save Scene As…", "Ctrl+Shift+S", crate::scene_document::save_as::available(state), false),
                 item_ex("ReloadSceneBtn", None, "Reload Scene", "", state.active_scene_path.is_some(), false),
                 open_project(state),
+                item_ex(creator_import::ACTION, Some(ic::PACKAGE), "Import Creator Scene / Prefab…", "", creator_import::available(state), false),
                 submenu(
                     "file-samples",
                     Some(ic::SPARKLES),

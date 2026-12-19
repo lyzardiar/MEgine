@@ -224,6 +224,10 @@ fn run_command(
     if crate::inspector_lod_group::command(name, state, app) { return true; }
     if crate::viewport_tabs::scene_path::command(name, state, app) { return true; }
     if crate::viewport_scene::gizmo_types::toggle(state, name) { return true; }
+    if name == crate::menus::creator_import::ACTION {
+        crate::menus::creator_import::start(state);
+        return true;
+    }
     if crate::external_project_ui::command(name, state, app) { return true; }
     if crate::inspector_image_fill::gradient::command(name, state, app) { return true; }
     if crate::render_texture_actions::command(name, state, app) { return true; }
