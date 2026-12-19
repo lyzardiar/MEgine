@@ -148,6 +148,7 @@ const PREFETCH_FILE: &str = "project-thumbnail-prefetch.ron";
 pub(crate) struct State {
     thumbnail_prefetch: bool,
     registry: Registry,
+    frame_failures: u8,
     dialog: Option<Dialog>,
     underlying: Option<Dialog>,
     path: String,
@@ -216,11 +217,18 @@ impl State {
             project_scroll: Cell::new(ScrollWindow::default()), hierarchy_scroll: Cell::new(ScrollWindow::default()),
             report_filter: "all", report_index: None, session_report: None, preview: Preview::default(), focus: String::new(),
             focus_order: RefCell::new(Vec::new()), copy_values: RefCell::new(Default::default()), focused_value: None, last_asset_click: None, left_width: 240.0,
-            right_width: 300.0, top_ratio: 0.5, drag: None,
+            right_width: 300.0, top_ratio: 0.5, drag: None, frame_failures: 0,
         }
     }
 
     pub(crate) fn active(&self) -> bool { self.registry.session().is_some() }
+
+    fn pending_redraw(&mut self, presented: bool) -> bool {
+        // Retry a reconfigured surface, but never spin indefinitely while occluded.
+        self.frame_failures = if presented { 0 } else { self.frame_failures.saturating_add(1) };
+        self.registry.busy() || self.preview.receiver.is_some() || self.effect.is_some()
+            || matches!(self.frame_failures, 1 | 2)
+    }
     pub(crate) fn routed(&self) -> bool { self.active() || self.dialog.is_some() }
     pub(crate) fn enabled(&self) -> bool { self.registry.list().iter().any(|(_, enabled)| *enabled) }
     pub(crate) fn ime_active(&self) -> bool { self.ime_field().is_some() }
@@ -621,6 +629,24 @@ mod large_project_tests {
     }
 
     #[test]
+    fn idle_preview_waits_for_input_but_keeps_pending_work_and_surface_retries_alive() {
+        let mut ui = State::with_registry(Registry::memory());
+        assert!(!ui.pending_redraw(true));
+        assert!(ui.pending_redraw(false));
+        assert!(ui.pending_redraw(false));
+        assert!(!ui.pending_redraw(false));
+        let (_tx, rx) = mpsc::channel();
+        ui.preview.receiver = Some(rx);
+        assert!(ui.pending_redraw(true));
+        ui.preview.receiver = None;
+        ui.effect = Some(Effect::Paste);
+        assert!(ui.pending_redraw(true));
+        ui.effect = None;
+        assert!(!ui.pending_redraw(true));
+        assert!(ui.pending_redraw(false));
+    }
+
+    #[test]
     fn project_tree_resorts_once_and_updates_expansion_and_search() {
         let assets = [asset("assets/Zebra.scene", false), asset("assets/Levels/intro.prefab", false),
             asset("assets/Levels", true), asset("assets/Alpha.scene", false)];
@@ -746,7 +772,7 @@ pub(crate) fn render_window(runner: &mut crate::NativeEditorRunner) -> bool {
         return false;
     }
     if let (Some(window), Some(gpu), Some(surface), Some(config), Some(compositor)) =
-        (&runner.window, &runner.gpu, &runner.surface, &runner.config, &mut runner.compositor)
+        (&runner.window, &runner.gpu, &mut runner.surface, &runner.config, &mut runner.compositor)
     {
         let size = window.inner_size();
         if size.width != 0 && size.height != 0 && !window.is_minimized().unwrap_or(false)
@@ -754,13 +780,16 @@ pub(crate) fn render_window(runner: &mut crate::NativeEditorRunner) -> bool {
         {
             let paint = compositor.collect_ui_paint(&tree);
             compositor.set_external_frame(runner.editor_state.external_projects.frame().map(|(_, pixels)| pixels));
-            if let crate::wgpu::CurrentSurfaceTexture::Success(frame) | crate::wgpu::CurrentSurfaceTexture::Suboptimal(frame) = surface.get_current_texture() {
+            let presented = if let Some(frame) = crate::native_dock::acquire_frame(gpu, window, surface, config) {
                 let target = frame.texture.create_view(&Default::default());
                 compositor.render_frame(&[], Default::default(), false, &paint, &target, [config.width, config.height]);
                 gpu.queue.present(frame);
-            }
+                true
+            } else { false };
             runner.last_tree = Some(tree);
-            window.request_redraw();
+            if runner.editor_state.external_projects.pending_redraw(presented) || runner.editor_state.player_build.running() {
+                window.request_redraw();
+            }
         }
     }
     runner.last_frame_instant = std::time::Instant::now();

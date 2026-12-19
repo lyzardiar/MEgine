@@ -455,6 +455,14 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
     fn suspended(&mut self, event_loop: &ActiveEventLoop) { self.handle_window_event(event_loop, WindowEvent::Focused(false)); }
     fn exiting(&mut self, _: &ActiveEventLoop) { if self.editor_state.game_input.captured { self.editor_state.game_window_focus(&mut self.app, false); } }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        // External documents are static between events. Schedule the redraw
+        // before dispatch because a click may close the preview itself.
+        if self.editor_state.external_projects.active()
+            && !matches!(&event, WindowEvent::RedrawRequested | WindowEvent::Destroyed | WindowEvent::Occluded(true))
+            && let Some(window) = &self.window
+        {
+            window.request_redraw();
+        }
         self.dispatch_native_window(event_loop, id, event);
     }
     #[cfg(windows)]
