@@ -161,7 +161,7 @@ fn attach_local_popover(
                 if state.prefab_document.is_some() { item("ClosePrefabSourceBtn", None, "Return to Scene", "") }
                 else { item_ex("ReloadSceneBtn", None, "Reload Scene", "", state.active_scene_path.is_some(), false) },
                 open_project(state),
-                item_ex(creator_import::ACTION, Some(ic::PACKAGE), "Import Creator Scene / Prefab…", "", creator_import::available(state), false),
+                item_ex(creator_import::ACTION, Some(ic::PACKAGE), "Import Creator Project / Assets…", "", creator_import::available(state), false),
                 submenu(
                     "file-samples",
                     Some(ic::SPARKLES),

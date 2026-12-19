@@ -7,6 +7,7 @@ mod generated_ui;
 mod motion;
 mod ports;
 mod prefab;
+mod recipe;
 mod sequence;
 mod skeletons;
 pub(super) mod sprites;
@@ -34,7 +35,31 @@ struct Options {
     font: Option<String>,
     headless: bool,
 }
-const USAGE: &str = "--import-cocos <source> --import-to <new project> [--import-document assets/path.scene|.prefab]... [--import-port <trusted-native-bindings.json>]... [--import-font assets/path.ttf|.otf] [--nographics]";
+const USAGE: &str = "--import-cocos <source> --import-to <new project> [--import-recipe <trusted.meimport.json> | --import-document assets/path.scene|.prefab ...] [--import-port <trusted-native-bindings.json>]... [--import-font assets/path.ttf|.otf] [--nographics]";
+
+fn push_document(
+    path: String,
+    documents: &mut Vec<String>,
+    seen: &mut HashSet<String>,
+) -> Result<(), String> {
+    let lower = path.to_ascii_lowercase();
+    if !path.starts_with("assets/")
+        || ![".scene", ".prefab"]
+            .iter()
+            .any(|suffix| lower.ends_with(suffix))
+        || path.split('/').any(|part| part == ".")
+        || me_project::relative_path(Path::new(&path)).is_err()
+    {
+        return Err(format!(
+            "Expected a safe, project-relative scene or Prefab: {path}"
+        ));
+    }
+    if !seen.insert(path.clone()) {
+        return Err(format!("Duplicate import document: {path}"));
+    }
+    documents.push(path);
+    Ok(())
+}
 
 fn parse(args: &[OsString]) -> Result<Options, String> {
     let (mut root, mut destination) = (None, None);
@@ -42,6 +67,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
     let mut seen = HashSet::new();
     let mut ports = Vec::new();
     let mut font = None;
+    let mut recipe_path = None;
     let mut headless = false;
     let mut args = args.iter();
     while let Some(flag) = args.next() {
@@ -61,31 +87,34 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
             Some("--import-font") if font.is_none() => {
                 font = Some(value.to_str().ok_or(USAGE)?.replace('\\', "/"))
             }
+            Some("--import-recipe") if recipe_path.is_none() => {
+                recipe_path = Some(PathBuf::from(value))
+            }
             Some("--import-port") => ports.push(PathBuf::from(value)),
             Some("--import-document") => {
                 let path = value.to_str().ok_or(USAGE)?.replace('\\', "/");
-                let lower = path.to_ascii_lowercase();
-                if !path.starts_with("assets/")
-                    || ![".scene", ".prefab"]
-                        .iter()
-                        .any(|suffix| lower.ends_with(suffix))
-                    || path.split('/').any(|part| part == ".")
-                    || me_project::relative_path(Path::new(&path)).is_err()
-                {
-                    return Err(format!(
-                        "Expected a safe, project-relative scene or Prefab: {path}"
-                    ));
-                }
-                if !seen.insert(path.clone()) {
-                    return Err(format!("Duplicate import document: {path}"));
-                }
-                documents.push(path);
+                push_document(path, &mut documents, &mut seen)?;
             }
             _ => return Err(USAGE.to_string()),
         }
     }
+    let root = root.ok_or(USAGE)?;
+    if let Some(path) = recipe_path {
+        if !documents.is_empty() || !ports.is_empty() || font.is_some() {
+            return Err(
+                "An import recipe cannot be combined with ad hoc documents, scripts or fonts"
+                    .into(),
+            );
+        }
+        let recipe = recipe::load(&path, &root)?;
+        for item in recipe.documents {
+            push_document(item, &mut documents, &mut seen)?;
+        }
+        ports = recipe.ports;
+        font = recipe.font;
+    }
     Ok(Options {
-        root: root.ok_or(USAGE)?,
+        root,
         destination: destination.ok_or(USAGE)?,
         documents,
         ports,

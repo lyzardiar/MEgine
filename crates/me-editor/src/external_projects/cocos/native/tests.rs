@@ -37,7 +37,7 @@ fn native_import_rejects_ambiguous_unsafe_and_linked_requests() {
     assert!(parse(&v).is_err());
 }
 
-fn fixture(root: &Path) {
+pub(super) fn fixture(root: &Path) {
     fs::create_dir_all(root.join("assets")).unwrap();
     fs::write(
         root.join("package.json"),

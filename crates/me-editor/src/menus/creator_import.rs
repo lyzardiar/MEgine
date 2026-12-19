@@ -135,23 +135,56 @@ fn destination(source: &Path, selected_parent: &Path) -> Result<PathBuf, String>
     Err("No free project directory name.".into())
 }
 
+#[derive(Clone, Copy)]
+enum Pick {
+    Selection,
+    Source,
+    Destination,
+}
+
+fn is_recipe(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|s| s.to_str())
+        .is_some_and(|name| name.to_ascii_lowercase().ends_with(".meimport.json"))
+}
+
 fn choose_and_import(events: &Sender<Event>) -> Result<Option<PathBuf>, String> {
-    let Some(selected) = browse(false)? else {
+    let Some(selected) = browse(Pick::Selection)? else {
         return Ok(None);
     };
-    let (root, document) = source_document(&selected)?;
-    let Some(parent) = browse(true)? else {
+    let mut command = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+    let root = if is_recipe(&selected) {
+        let Some(folder) = browse(Pick::Source)? else {
+            return Ok(None);
+        };
+        command.arg("--import-recipe").arg(&selected);
+        folder.canonicalize().map_err(|e| e.to_string())?
+    } else if selected
+        .file_name()
+        .is_some_and(|v| v.eq_ignore_ascii_case("package.json"))
+    {
+        selected
+            .parent()
+            .ok_or("Select the project's package.json")?
+            .canonicalize()
+            .map_err(|e| e.to_string())?
+    } else {
+        let (root, document) = source_document(&selected)?;
+        command.arg("--import-document").arg(document);
+        root
+    };
+    if !root.join("package.json").is_file() || !root.join("assets").is_dir() {
+        return Err("Choose a Creator project containing package.json and assets/.".into());
+    }
+    let Some(parent) = browse(Pick::Destination)? else {
         return Ok(None);
     };
     let output = destination(&root, &parent)?;
-    let mut command = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
     command
         .arg("--import-cocos")
         .arg(root)
         .arg("--import-to")
-        .arg(&output)
-        .arg("--import-document")
-        .arg(document);
+        .arg(&output);
     #[cfg(windows)]
     let mut diagnostics = {
         use std::os::windows::process::CommandExt;
@@ -236,12 +269,12 @@ fn diagnostic_tail(file: &mut std::fs::File) -> io::Result<String> {
 }
 
 #[cfg(not(windows))]
-fn browse(_: bool) -> Result<Option<PathBuf>, String> {
+fn browse(_: Pick) -> Result<Option<PathBuf>, String> {
     Err("The Creator document picker requires Windows.".into())
 }
 
 #[cfg(windows)]
-fn browse(folder: bool) -> Result<Option<PathBuf>, String> {
+fn browse(pick: Pick) -> Result<Option<PathBuf>, String> {
     use std::os::windows::ffi::OsStringExt;
     use windows::Win32::System::Com::{
         CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx,
@@ -267,6 +300,7 @@ fn browse(folder: bool) -> Result<Option<PathBuf>, String> {
         let _apartment = Apartment;
         let dialog: IFileOpenDialog =
             CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).map_err(error)?;
+        let folder = !matches!(pick, Pick::Selection);
         let flags = if folder {
             FOS_PICKFOLDERS
         } else {
@@ -277,17 +311,25 @@ fn browse(folder: bool) -> Result<Option<PathBuf>, String> {
             .map_err(error)?;
         if folder {
             dialog
-                .SetTitle(w!("Choose a parent folder for the new MEngine project"))
+                .SetTitle(if matches!(pick,Pick::Source) {w!("Trusted recipe with native scripts — choose the source Creator project folder")} else {w!("Choose a parent folder for the new MEngine project")})
                 .map_err(error)?;
         } else {
             dialog
-                .SetTitle(w!("Import Creator Scene / Prefab"))
+                .SetTitle(w!(
+                    "Import Creator project, scene, Prefab or trusted MEngine recipe"
+                ))
                 .map_err(error)?;
             dialog
-                .SetFileTypes(&[COMDLG_FILTERSPEC {
-                    pszName: w!("Creator scenes and prefabs"),
-                    pszSpec: w!("*.scene;*.prefab"),
-                }])
+                .SetFileTypes(&[
+                    COMDLG_FILTERSPEC {
+                        pszName: w!("Creator assets, package.json or trusted recipe"),
+                        pszSpec: w!("*.scene;*.prefab;package.json;*.meimport.json"),
+                    },
+                    COMDLG_FILTERSPEC {
+                        pszName: w!("Trusted MEngine import recipe (may include scripts)"),
+                        pszSpec: w!("*.meimport.json"),
+                    },
+                ])
                 .map_err(error)?;
         }
         if let Err(e) = dialog.Show(None) {
@@ -345,6 +387,8 @@ mod tests {
         fs::write(&outside, "[]").unwrap();
         assert!(source_document(&outside).is_err());
         assert!(source_document(&project.join("package.json")).is_err());
+        assert!(is_recipe(&base.join("塔防.MEIMPORT.JSON")));
+        assert!(!is_recipe(&project.join("package.json")));
         assert!(destination(&source, &documents).is_err());
         let first = destination(&source, &base).unwrap();
         assert_eq!(first.file_name().unwrap(), "示例 Game-Native");
