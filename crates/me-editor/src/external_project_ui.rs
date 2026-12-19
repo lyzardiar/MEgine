@@ -229,7 +229,7 @@ impl State {
     fn pending_redraw(&mut self, presented: bool) -> bool {
         // Retry a reconfigured surface, but never spin indefinitely while occluded.
         self.frame_failures = if presented { 0 } else { self.frame_failures.saturating_add(1) };
-        self.registry.busy() || self.preview.receiver.is_some() || self.effect.is_some() || self.link_busy()
+        self.registry.busy() || self.preview.receiver.is_some() || self.effect.is_some()
             || matches!(self.frame_failures, 1 | 2)
     }
     pub(crate) fn routed(&self) -> bool { self.active() || self.dialog.is_some() }
@@ -748,6 +748,11 @@ fn poll_effect(state: &mut EditorState, window: Option<&Window>) -> Option<nativ
 }
 
 pub(crate) fn poll_window(runner: &mut crate::NativeEditorRunner) {
+    // Creator may take minutes to import a large project. Its worker wakes
+    // the event loop on completion, with no continuous drawing while idle.
+    if let (Some(link),Some(window)) = (&mut runner.editor_state.external_projects.link,&runner.window) {
+        link.window = Arc::downgrade(window);
+    }
     let Some(mut next) = poll_effect(&mut runner.editor_state, runner.window.as_deref()) else { return; };
     crate::scene_document::open_recent::enable_history(&mut next.state);
     next.state.gpu_label = runner.editor_state.gpu_label.clone();

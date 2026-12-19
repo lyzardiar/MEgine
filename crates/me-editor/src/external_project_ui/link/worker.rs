@@ -72,7 +72,12 @@ impl Drop for Job {
     }
 }
 
-pub(super) fn spawn(root: PathBuf, path: String, action: Action) -> Result<Job, String> {
+pub(super) fn spawn(
+    root: PathBuf,
+    path: String,
+    action: Action,
+    window: std::sync::Weak<winit::window::Window>,
+) -> Result<Job, String> {
     let changes_document = action.changes_document();
     let (tx, receiver) = mpsc::channel();
     let cancel = Arc::new(AtomicBool::new(false));
@@ -81,7 +86,11 @@ pub(super) fn spawn(root: PathBuf, path: String, action: Action) -> Result<Job, 
         .name("creator-link".into())
         .spawn(move || {
             let result = execute(&root, &path, action, &cancelled);
-            let _ = tx.send(result);
+            if tx.send(result).is_ok()
+                && let Some(window) = window.upgrade()
+            {
+                window.request_redraw();
+            }
         })
         .map_err(|e| e.to_string())?;
     Ok(Job {

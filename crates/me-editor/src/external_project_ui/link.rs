@@ -31,6 +31,7 @@ pub(super) struct Link {
     pub(super) form: Option<Form>,
     pub(super) caret: Caret,
     job: Option<Job>,
+    pub(super) window: std::sync::Weak<winit::window::Window>,
     start: bool,
     open_path: Option<String>,
     modified: Option<Stamp>,
@@ -50,7 +51,7 @@ impl Link {
             return;
         }
         self.message(false, action.label());
-        match worker::spawn(self.root.clone(), path, action) {
+        match worker::spawn(self.root.clone(), path, action, self.window.clone()) {
             Ok(job) => self.job = Some(job),
             Err(e) => self.message(true, e),
         }
@@ -148,6 +149,7 @@ impl State {
             form: None,
             caret: Caret::default(),
             job: None,
+            window: std::sync::Weak::new(),
             start: true,
             open_path: None,
             modified: None,

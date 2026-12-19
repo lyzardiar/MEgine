@@ -165,8 +165,9 @@ mod windows {
                 "--disable-component-update",
                 "--disable-quic",
                 "--force-webrtc-ip-handling-policy=disable_non_proxied_udp",
-                "--proxy-server=http://player-proxy.invalid:9",
-                "--host-resolver-rules=MAP player-proxy.invalid ~NOTFOUND",
+                // Keep test play on loopback. Avoid a DNS override, which also
+                // causes Edge to display an unsupported-flags banner.
+                "--proxy-server=http://127.0.0.1:9",
                 "--proxy-bypass-list=<-loopback>;localhost;127.0.0.0/8;[::1]",
             ])
             .arg(format!("--app={url}"));
@@ -263,6 +264,11 @@ mod windows {
             let player = player_command(Path::new("msedge.exe"), &temp, &project, url).unwrap();
             let args: Vec<_> = player.get_args().map(|a| a.to_string_lossy()).collect();
             assert!(args.iter().any(|a| a.as_ref() == format!("--app={url}")));
+            assert!(
+                args.iter()
+                    .any(|a| a.as_ref() == "--proxy-server=http://127.0.0.1:9")
+            );
+            assert!(!args.iter().any(|a| a.starts_with("--host-resolver-rules")));
             let prefix = format!(
                 "--user-data-dir={}\\",
                 temp.join("MEngine/CreatorPlayers").display()
