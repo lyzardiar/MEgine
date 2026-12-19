@@ -320,6 +320,7 @@ impl CanvasPreview {
         CanvasInlineSpriteAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root, Some(self.sprite_assets_epoch));
         me_ui_bridge::CanvasRawImageAssets::sync(&mut app.world, renderer, &state.project_root);
         CanvasMaskAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root);
+        state.finish_mask_checks(app);
         me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::sync(&mut app.world, renderer, &mut self.assets, &state.project_root, Some(self.sprite_assets_epoch));
     }
 

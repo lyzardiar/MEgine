@@ -191,6 +191,11 @@ fn game_no_screen_camera_keeps_overlay_clickable_until_screen_output_returns() {
     let slot = find_rect(&overlay, "game_view").unwrap();
     assert!(banner.height > 0.0 && banner.y + banner.height <= slot.y + 0.5);
     assert!(slot.height < full.height);
+    state.canvas_project = true;
+    let native = pane(&mut app, &state);
+    assert!(find_rect(&native, "GameNoCameraWarning").is_none());
+    assert_eq!(find_rect(&native, "game_view").unwrap().height, full.height);
+    state.canvas_project = false;
     assert!(crate::game_input::sync_game_view(&mut app, &state, slot).0.unwrap().0.active_camera.is_none());
     state.sync_game_slot(&mut app, slot);
     let frame = app.world.resource::<CanvasRuntime>().frame();

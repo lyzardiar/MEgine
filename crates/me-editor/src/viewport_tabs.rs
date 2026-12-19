@@ -129,7 +129,10 @@ pub fn build_game_pane(
     let has_overlay = !has_camera && app.world.query::<(me_ecs::Entity, &UiCanvas)>().iter(&app.world)
         .any(|(entity, canvas)| canvas.render_mode == CanvasRenderMode::ScreenSpaceOverlay && EditorState::is_entity_active(app, entity));
     let content_h = (h - GAME_BAR_H - 1.0 - crate::script_debug_ui::paused_height(state, w)).max(0.0);
-    let area_h = if has_overlay { (content_h - GAME_OVERLAY_NO_CAM_H).max(0.0) } else { content_h };
+    // An Overlay is a complete presentation for a Canvas2D project.
+    // Keep the missing-camera guidance for ordinary 3D scenes.
+    let camera_warning = has_overlay && !state.canvas_project;
+    let area_h = if camera_warning { (content_h - GAME_OVERLAY_NO_CAM_H).max(0.0) } else { content_h };
     let stage = tree.spawn(
         "GameViewportStage",
         WidgetKind::Panel,
@@ -152,7 +155,10 @@ pub fn build_game_pane(
     } else { size };
     let slot = me_ui::UiRect { width: gw, height: gh, ..Default::default() };
     let display = crate::game_input::physical_game_slot(slot).map_or([0; 2], |slot| [slot.width as u32, slot.height as u32]);
-    let pixel = game_pixel_status_for_slot(&app.world, slot);
+    let pixel = match game_pixel_status_for_slot(&app.world, slot) {
+        GamePixelStatus::NoCamera if has_overlay && state.canvas_project => GamePixelStatus::Disabled,
+        status => status,
+    };
     let hidden = canvas_warnings::present_badge(app, state);
     let lit = app.world.resource::<ExtractedScene>().lighting_2d.active_lights() > 0;
     let bar = build_game_toolbar(tree, state, pixel, w, hidden, lit);
@@ -160,7 +166,7 @@ pub fn build_game_pane(
     let l = kit::hline(tree, "GameBar::line");
     tree.add_child(wrap, l);
     crate::script_debug_ui::build_paused_banner(tree, wrap, state, w);
-    if has_overlay {
+    if camera_warning {
         let warning = build_overlay_camera_warning(tree, state, w);
         tree.add_child(wrap, warning);
     }

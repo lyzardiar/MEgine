@@ -131,13 +131,16 @@ fn issue_text(world: &World, entity: Entity, issue: Option<CanvasIssue>) -> Stri
 pub(crate) fn attach(tree: &mut UiTree, app: &mut App, state: &EditorState) -> bool {
     let aperture = state.tools.scene_mask_aperture_preview;
     if !state.scene_is_2d || state.tools.frame_dbg.frozen(0) || (!aperture && !state.show_gizmos) { return false; }
-    if !aperture && app.world.query::<&UiMask>().iter(&app.world).next().is_none() { return false; }
+    // Debug cards for every mask obscure ordinary authored text in dense Canvas
+    // hierarchies. Inspect the selection, or explicitly opt into all apertures.
+    if !aperture && state.selected.and_then(|e| app.world.get::<UiMask>(e)).is_none() { return false; }
     let Some((parent, bounds)) = tree.iter().find_map(|(id, n)| matches!(n.kind, WidgetKind::ViewportSlot { view_id: 0, .. }).then_some((id, n.computed_rect))) else { return false; };
     let viewport = UiRect { x: 0.0, y: 0.0, ..bounds };
     let frame = crate::rect_tool::viewport_frame(app, viewport, state);
     let world = &app.world;
     let sampler = frame.image_mask_sampler();
     let masks: Vec<_> = frame.nodes.iter().filter_map(|node| {
+        if !aperture && state.selected != Some(node.entity) { return None; }
         let mask = world.get::<UiMask>(node.entity)?;
         (!state.hidden_entities.contains(&node.entity.to_bits())).then_some((node, mask))
     }).collect();

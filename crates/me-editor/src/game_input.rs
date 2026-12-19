@@ -148,6 +148,9 @@ enum MousePositionState {
 
 #[derive(Default)]
 pub(crate) struct GameInput {
+    // Only the windowed editor has a compositor that will publish mask assets
+    // after scene edits. Headless tools continue to report issues immediately.
+    pub(crate) pending_mask_checks: Option<Vec<me_ui_bridge::CanvasDiagnostic>>,
     pub captured: bool,
     pub(crate) actions: crate::game_actions::GameActions,
     pub platform: InputState,
@@ -427,7 +430,15 @@ impl EditorState {
         let controls = runtime.take_control_diagnostics();
         let content_fit = runtime.take_content_fit_diagnostics();
         self.log_canvas_standard_controls(&mut runtime);
-        for issue in diagnostics { self.log_canvas_diagnostic(issue); }
+        for issue in diagnostics {
+            if issue.reason == me_ui_bridge::CanvasIssue::MissingMaskSprite
+                && let Some(pending) = &mut self.game_input.pending_mask_checks
+            {
+                if !pending.contains(&issue) { pending.push(issue); }
+            } else {
+                self.log_canvas_diagnostic(issue);
+            }
+        }
         me_ui_bridge::canvas_alpha_hit_replay::AlphaDiagnostics::record(&mut app.world, &controls);
         for issue in controls {
             self.log("WARN", format!("Canvas view={} entity={} control={:?}", issue.view_id, issue.entity.to_bits(), issue.issue));
@@ -439,6 +450,21 @@ impl EditorState {
             me_ui_bridge::canvas_a11y::replay::scrollbar::ScrollbarReplayTrace::record(&mut app.world, &event, true);
             if let Some(cancel) = &event.link_cancel { self.log("INFO", me_ui_bridge::canvas_replay_trace::CanvasTrace::link_cancel_line(&app.world, cancel)); }
             else { self.log("INFO", format!("Canvas pointer canceled in Game: {:?}", event.cancel_reason)); }
+        }
+    }
+
+    /// The first layout can run before sprite publication. Flush after sync
+    /// because the runtime deduplicates issues and may never emit them again.
+    pub(crate) fn finish_mask_checks(&mut self, app: &App) {
+        let Some(queue) = &mut self.game_input.pending_mask_checks else { return };
+        if queue.is_empty() { return; }
+        let sprites = app.world.get_resource::<me_ui_bridge::CanvasMaskAssets>();
+        for issue in std::mem::take(queue) {
+            if !app.world.get::<me_scene::UiMask>(issue.entity).is_some_and(|mask| mask.enabled) { continue; }
+            let Some(image) = app.world.get::<me_scene::UiImage>(issue.entity) else { continue };
+            if sprites.and_then(|s| s.sprite(image.sprite_guid, &image.sprite_path, image.sprite_slice_id)).is_none() {
+                self.log_canvas_diagnostic(issue);
+            }
         }
     }
 

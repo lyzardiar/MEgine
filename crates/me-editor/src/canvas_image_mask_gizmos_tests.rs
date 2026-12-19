@@ -28,6 +28,7 @@ fn setup() -> (Project, App, EditorState, EditorCompositor) {
     let mut app = crate::build_editor_app(true);
     app.insert_resource(crate::game_input::GameViewportMetrics { texture_limit: gpu.device.limits().max_texture_dimension_2d, dpi_scale: 1.0 });
     let mut state = EditorState::for_project(project.0.clone(), project.0.join("assets"));
+    state.game_input.pending_mask_checks = Some(Vec::new());
     state.open_scene_document(&project.0.join(PACK).join("scenes/Main.mscene.ron"), &mut app).unwrap();
     app.world.resource_mut::<RenderPipelineAsset>().render_scale = 1.0;
     state.scene_is_2d = true;
@@ -57,6 +58,8 @@ pub(crate) fn image_mask_scene_fixture_probe_pick_and_ghost() {
     use me_platform::MouseButton::Left;
     let (_project, mut app, mut state, mut compositor) = setup();
     let game_before = capture(&mut compositor, &mut app, &mut state, 2);
+    assert!(state.game_input.pending_mask_checks.as_ref().unwrap().is_empty());
+    assert!(!state.console_logs.iter().any(|log| log.message.contains("reason=MissingMaskSprite")));
     let scene_before = capture(&mut compositor, &mut app, &mut state, 0);
     let frame = crate::rect_tool::viewport_frame(&mut app, VIEW, &state);
     let game_view = CanvasView::new(2, CanvasViewport::from_target(SIZE[0], SIZE[1], 1.0), None);
@@ -130,11 +133,29 @@ pub(crate) fn image_mask_scene_fixture_probe_pick_and_ghost() {
     tree.compute_layout(640.0, 480.0);
     state.hovered = "scene_view".into();
     state.camera_follow_gizmo.cursor = [88.0, 88.0];
+    state.tools.scene_mask_aperture_preview = false;
+    state.show_gizmos = true;
+    state.selected = None;
+    assert!(!attach(&mut tree, &mut app, &state));
+    assert!(!tree.iter().any(|(_, node)| node.name.starts_with("scene_view::im_")));
+    state.selected = frame.nodes.iter().find(|node| app.world.get::<UiMask>(node.entity).is_some()).map(|node| node.entity);
+    assert!(attach(&mut tree, &mut app, &state));
+    assert!(tree.iter().any(|(_, node)| node.name == "scene_view::im_local_quad"));
+    state.tools.scene_mask_aperture_preview = true;
     assert!(attach(&mut tree, &mut app, &state));
     for id in ["im_local_quad", "im_pass", "im_hole_hatch", "im_threshold", "im_probe_cross", "im_ray_probe::Verdict", "im_ray_probe::Detail", "im_aperture_legend"] {
         assert!(tree.iter().any(|(_, node)| node.name == format!("scene_view::{id}")), "{id}");
     }
     assert!(tree.iter().filter(|(_, node)| node.name.starts_with("scene_view::im_")).all(|(_, node)| node.style.corner_radius == 0.0));
+    // A genuinely missing sprite must still be reported after publication.
+    let target = state.selected.unwrap();
+    let mut image = app.world.get_mut::<UiImage>(target).unwrap();
+    image.sprite_path = "assets/does-not-exist.png".to_owned();
+    image.sprite_guid = None;
+    state.refresh_canvas_reference(&mut app);
+    state.log_canvas_diagnostics(&mut app);
+    compositor.canvas.sync_mask_assets(&mut app, &mut state, &mut compositor.scene_renderer);
+    assert!(state.console_logs.iter().any(|log| log.message.contains("reason=MissingMaskSprite")));
     eprintln!("IM Scene fixture: five runtime winners, hidden/closed author pick and undo, {unchanged} visible pixels zero LSB, three ghost points, Game zero LSB");
 }
 
