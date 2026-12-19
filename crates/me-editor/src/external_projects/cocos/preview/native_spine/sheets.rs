@@ -96,6 +96,21 @@ impl Grid {
     }
 }
 
+// The first pose is also referenced by the editable UiImage. Keep that
+// pose on a small page so the authoring view and bounded Project thumbnails
+// never need to decode every frame of a long loop. Playback uses the same
+// first slice, with no duplicated pixels or separate preview-only asset.
+fn pages(count: usize, capacity: usize) -> impl Iterator<Item = std::ops::Range<usize>> {
+    let head = count.min(1);
+    std::iter::once(0..head)
+        .filter(|range| !range.is_empty())
+        .chain(
+            (head..count)
+                .step_by(capacity)
+                .map(move |i| i..(i + capacity).min(count)),
+        )
+}
+
 // Rasterize in skeleton space, including rotation, signed scale, and shear.
 // A fixed envelope keeps every frame on the same authored RectTransform.
 pub(super) fn bake(
@@ -135,7 +150,8 @@ pub(super) fn bake(
     let cell = size.as_uvec2().to_array();
     let capacity = Grid::capacity(cell)?;
     let mut refs = Vec::with_capacity(bases.len());
-    for (page, chunk) in bases.chunks(capacity).enumerate() {
+    for (page, range) in pages(bases.len(), capacity).enumerate() {
+        let chunk = &bases[range.clone()];
         let grid = Grid::new(cell, chunk.len() as u32)?;
         let relative = format!("{stem}_{page:02}.png");
         let [w, h] = grid.extent;
@@ -152,7 +168,7 @@ pub(super) fn bake(
             SpriteFilterMode::Linear
         };
         for (local, basis) in chunk.iter().enumerate() {
-            let index = page * capacity + local;
+            let index = range.start + local;
             let frame = &samples.frames[index];
             let region = grid.region(local as u32);
             let id = meta
@@ -208,6 +224,16 @@ pub(super) fn bake(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn native_spine_first_frame_is_shared_with_the_document_and_ticks_are_contiguous() {
+        for (count, capacity) in [(1, 1), (20, 360), (170, 144), (360, 1), (289, 144)] {
+            let ranges = pages(count, capacity).collect::<Vec<_>>();
+            assert_eq!(ranges[0], 0..1);
+            assert!(ranges.iter().all(|r| !r.is_empty() && r.len() <= capacity));
+            assert!(ranges.into_iter().flatten().eq(0..count));
+        }
+        assert_eq!(pages(0, 1).count(), 0);
+    }
     #[test]
     fn native_spine_grid_is_bounded_and_keeps_gutters() {
         for count in [20, 170, 360] {
