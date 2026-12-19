@@ -64,6 +64,25 @@ impl Fixture {
 }
 
 #[test]
+fn mask_publication_validation_rejects_resident_invalid_alpha_and_recovers() {
+    let mut f = Fixture::new();
+    let sprite = CanvasSprite { texture_size: [3, 1], rect_px: [0, 0, 3, 1], ..Default::default() };
+    let child = f.world.spawn((ParentEntity(f.host), rect(0.0, 0.0, 90.0, 60.0), UiImage::default())).id();
+    f.world.resource_mut::<CanvasMaskAssets>().insert_probe("bad", sprite, &[255, 255]);
+    f.world.get_mut::<UiImage>(f.host).unwrap().sprite_path = "bad".into();
+    assert!(f.world.resource::<CanvasMaskAssets>().sprite(None, "bad", 0).is_some());
+    assert!(!CanvasMaskAssets::valid_mask_source(&f.world, f.world.get::<UiImage>(f.host).unwrap()));
+    f.layout();
+    assert_eq!(f.runtime.take_diagnostics()[0].reason, CanvasIssue::MissingMaskSprite);
+    assert_eq!(f.winner(SOLID), f.under);
+    f.world.resource_mut::<CanvasMaskAssets>().insert_probe("bad", sprite, &[255; 3]);
+    assert!(CanvasMaskAssets::valid_mask_source(&f.world, f.world.get::<UiImage>(f.host).unwrap()));
+    f.layout();
+    assert_eq!(f.winner(SOLID), child);
+    assert!(f.runtime.take_diagnostics().is_empty());
+}
+
+#[test]
 fn canvas_sprite_swap_preserves_mask_source_and_replaces_visible_graphic() {
     use me_scene::{CanvasSpriteRef, CanvasSpriteSlots, SelectableTransition};
     let mut f = Fixture::new();

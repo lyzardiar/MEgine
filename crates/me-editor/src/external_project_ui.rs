@@ -843,6 +843,7 @@ pub(crate) fn poll_window(runner: &mut crate::NativeEditorRunner) {
     next.state.gpu_label = runner.editor_state.gpu_label.clone();
     if let (Some(gpu), Some(config)) = (&runner.gpu, &runner.config) {
         let mut compositor = crate::compositor::EditorCompositor::new(Arc::clone(gpu), config.format);
+        next.state.set_mask_checks(&mut next.app, true);
         if let Some(path) = next.scene && let Err(error) = next.state.try_load_mscene_path_into_viewport(&path, &mut next.app, Some(&mut compositor.scene_renderer)) {
             native::reject_open(&mut runner.editor_state, &next.state.project_root, error);
             return;

@@ -28,7 +28,7 @@ fn setup() -> (Project, App, EditorState, EditorCompositor) {
     let mut app = crate::build_editor_app(true);
     app.insert_resource(crate::game_input::GameViewportMetrics { texture_limit: gpu.device.limits().max_texture_dimension_2d, dpi_scale: 1.0 });
     let mut state = EditorState::for_project(project.0.clone(), project.0.join("assets"));
-    state.game_input.pending_mask_checks = Some(Vec::new());
+    state.set_mask_checks(&mut app, true);
     state.open_scene_document(&project.0.join(PACK).join("scenes/Main.mscene.ron"), &mut app).unwrap();
     app.world.resource_mut::<RenderPipelineAsset>().render_scale = 1.0;
     state.scene_is_2d = true;
@@ -51,6 +51,92 @@ fn capture(compositor: &mut EditorCompositor, app: &mut App, state: &mut EditorS
 fn pixel(data: &[u8], [x, y]: [u32; 2]) -> [u8; 4] {
     let offset = ((y * SIZE[0] + x) * 4) as usize;
     data[offset..offset + 4].try_into().unwrap()
+}
+
+#[cfg(test)]
+#[derive(Clone, Default)]
+struct MaskWarnings(std::sync::Arc<std::sync::Mutex<Vec<(u64, u64)>>>);
+
+#[cfg(test)]
+impl tracing::Subscriber for MaskWarnings {
+    fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+        *metadata.level() == tracing::Level::WARN && metadata.target() == "me_ui_bridge::canvas_input"
+    }
+    fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id { tracing::span::Id::from_u64(1) }
+    fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+    fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+    fn enter(&self, _: &tracing::span::Id) {}
+    fn exit(&self, _: &tracing::span::Id) {}
+    fn event(&self, event: &tracing::Event<'_>) {
+        #[derive(Default)]
+        struct Fields { missing: bool, view: Option<u64>, entity: Option<u64> }
+        impl tracing::field::Visit for Fields {
+            fn record_u64(&mut self, field: &tracing::field::Field, value: u64) {
+                match field.name() { "view_id" => self.view = Some(value), "node_id" => self.entity = Some(value), _ => {} }
+            }
+            fn record_debug(&mut self, field: &tracing::field::Field, value: &dyn std::fmt::Debug) {
+                if field.name() == "reason" { self.missing = format!("{value:?}") == "MissingMaskSprite"; }
+            }
+        }
+        let mut fields = Fields::default();
+        event.record(&mut fields);
+        if fields.missing && let Some(pair) = fields.view.zip(fields.entity) { self.0.lock().unwrap().push(pair); }
+    }
+}
+
+#[test]
+fn native_game_reference_mask_warnings_confirm_once_after_publication() {
+    let (project, mut app, mut state, mut compositor) = setup();
+    let warnings = MaskWarnings::default();
+    let _trace = tracing::subscriber::set_default(warnings.clone());
+    app.world.remove_resource::<me_ui_bridge::CanvasMaskAssets>();
+    let entities: Vec<_> = app.world.query::<(me_ecs::Entity, &me_scene::SceneName)>().iter(&app.world)
+        .filter_map(|(entity, name)| matches!(name.0.as_str(), "Mask_MissingSlice" | "Mask_HideGraphic").then_some((name.0.clone(), entity))).collect();
+    let missing = entities.iter().find(|(name, _)| name == "Mask_MissingSlice").unwrap().1;
+    let good = entities.iter().find(|(name, _)| name == "Mask_HideGraphic").unwrap().1;
+    let original = app.world.get::<UiImage>(missing).unwrap().clone();
+    let repaired = app.world.get::<UiImage>(good).unwrap().clone();
+    let expected = (2, missing.to_bits());
+    let read_warnings = || warnings.0.lock().unwrap().clone();
+
+    state.refresh_canvas_reference(&mut app);
+    state.log_canvas_diagnostics(&mut app);
+    assert!(state.game_input.pending_mask_checks.as_ref().unwrap().len() > 1);
+    assert!(read_warnings().is_empty());
+    let pending = state.game_input.pending_mask_checks.as_ref().unwrap().len();
+    let mut isolated = crate::build_editor_app(true);
+    state.finish_mask_checks(&mut isolated);
+    assert_eq!(state.game_input.pending_mask_checks.as_ref().unwrap().len(), pending);
+    assert!(read_warnings().is_empty());
+    compositor.canvas.sync_mask_assets(&mut app, &mut state, &mut compositor.scene_renderer);
+    assert_eq!(read_warnings(), [expected]);
+    assert!(state.game_input.pending_mask_checks.as_ref().unwrap().is_empty());
+    assert_eq!(state.console_logs.iter().filter(|entry| entry.message.contains("reason=MissingMaskSprite")).count(), 1);
+
+    state.refresh_canvas_reference(&mut app);
+    // This time no normal drain: publication must still consume deferred issues.
+    compositor.canvas.sync_mask_assets(&mut app, &mut state, &mut compositor.scene_renderer);
+    assert_eq!(read_warnings(), [expected]);
+    *app.world.get_mut::<UiImage>(missing).unwrap() = repaired;
+    state.refresh_canvas_reference(&mut app);
+    compositor.canvas.sync_mask_assets(&mut app, &mut state, &mut compositor.scene_renderer);
+    assert_eq!(read_warnings(), [expected]);
+    *app.world.get_mut::<UiImage>(missing).unwrap() = original;
+    state.refresh_canvas_reference(&mut app);
+    compositor.canvas.sync_mask_assets(&mut app, &mut state, &mut compositor.scene_renderer);
+    assert_eq!(read_warnings(), [expected, expected]);
+
+    // A separate Runtime keeps default immediate WARN semantics even in this World.
+    let mut immediate = CanvasRuntime::default();
+    immediate.layout_frame(&mut app.world, CanvasView::new(2, CanvasViewport::from_target(SIZE[0], SIZE[1], 1.0), None));
+    assert_eq!(read_warnings(), [expected, expected, expected]);
+
+    state.open_scene_document(&project.0.join(PACK).join("scenes/Main.mscene.ron"), &mut app).unwrap();
+    app.world.remove_resource::<me_ui_bridge::CanvasMaskAssets>();
+    state.refresh_canvas_reference(&mut app);
+    assert_eq!(read_warnings().len(), 3, "replaced runtime emitted provisional warnings");
+    compositor.canvas.sync_mask_assets(&mut app, &mut state, &mut compositor.scene_renderer);
+    assert_eq!(read_warnings().len(), 4, "replaced runtime lost confirmed warning");
 }
 
 #[cfg_attr(test, test)]

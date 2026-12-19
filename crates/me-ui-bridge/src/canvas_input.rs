@@ -191,6 +191,7 @@ pub struct CanvasRuntime {
     cancels: Vec<CanvasPointerEvent>,
     new_diagnostics: Vec<CanvasDiagnostic>,
     previous_diagnostics: Vec<CanvasDiagnostic>,
+    deferred_mask_warning_view: Option<u64>,
     previous_layout_diagnostics: HashSet<LayoutDiagnostic>,
     new_control_diagnostics: Vec<CanvasControlDiagnostic>,
     previous_control_diagnostics: HashMap<u64, Vec<CanvasControlDiagnostic>>,
@@ -248,6 +249,43 @@ impl CanvasRuntime {
     }
 
     pub fn frame(&self) -> &CanvasFrame { &self.frame }
+
+    /// A host may build one reference view before its Sprite/Alpha publication.
+    /// The frame continues to report and fail closed on missing masks, but the
+    /// host must confirm these warnings after synchronizing assets.
+    pub fn defer_mask_warnings_for_view(&mut self, view_id: Option<u64>) {
+        self.deferred_mask_warning_view = view_id;
+    }
+
+    pub fn mask_warnings_deferred_for_view(&self, view_id: u64) -> bool {
+        self.deferred_mask_warning_view == Some(view_id)
+    }
+
+    pub fn mask_warning_deferred(&self, issue: &CanvasDiagnostic) -> bool {
+        self.mask_warnings_deferred_for_view(issue.view_id) && issue.reason == CanvasIssue::MissingMaskSprite
+    }
+
+    /// Drain only the warnings that need publication. Other newly observed
+    /// diagnostics and pointer events keep their normal delivery boundaries.
+    pub fn take_deferred_mask_diagnostics(&mut self) -> Vec<CanvasDiagnostic> {
+        let view = self.deferred_mask_warning_view;
+        let mut deferred = Vec::new();
+        self.new_diagnostics.retain(|issue| {
+            if view == Some(issue.view_id) && issue.reason == CanvasIssue::MissingMaskSprite {
+                deferred.push(issue.clone());
+                false
+            } else { true }
+        });
+        deferred
+    }
+
+    /// A provisional failure that cleared during publication must not suppress
+    /// a later real failure, even if the view was not laid out again this frame.
+    pub fn clear_deferred_mask_warning(&mut self, issue: &CanvasDiagnostic) {
+        if self.mask_warning_deferred(issue) {
+            self.previous_diagnostics.retain(|previous| !previous.same_occurrence(issue));
+        }
+    }
 
     /// Withdraw the old script view before routing input or ticking a resized surface.
     pub fn prepare_script_viewport(&mut self, world: &mut World, viewport: CanvasViewport) {
@@ -501,14 +539,10 @@ impl CanvasRuntime {
             self.record_aspect_fit_diagnostics(world, view_id);
         }
         for now in &self.frame.diagnostics {
-            if self.previous_diagnostics.iter().any(|old| {
-                old.view_id == now.view_id && old.canvas == now.canvas && old.entity == now.entity
-                    && old.mode == now.mode && old.reason == now.reason && old.binding == now.binding
-            }) {
+            if self.previous_diagnostics.iter().any(|old| old.same_occurrence(now)) {
                 continue;
             }
-            tracing::warn!(view_id = now.view_id, canvas_id = now.canvas.to_bits(), node_id = now.entity.to_bits(),
-                canvas = %now.name, mode = ?now.mode, binding_id = ?now.binding_id(), reason = ?now.reason, "Canvas layout failed");
+            if !self.mask_warning_deferred(now) { now.trace_warning(); }
             self.new_diagnostics.push(now.clone());
         }
         self.previous_diagnostics.clone_from(&self.frame.diagnostics);

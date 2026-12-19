@@ -173,10 +173,24 @@ impl CanvasMaskAssets {
     pub fn sprite(&self, guid: Option<me_base::AssetGuid>, path: &str, slice_id: u32) -> Option<CanvasSprite> {
         self.sprites.get(&SpriteReference { guid, path: path.into(), slice_id }).map(|data| data.sprite)
     }
+
+    /// Apply the same source and Alpha validation used by stencil geometry.
+    /// This also rejects a binding with resident but unreadable Alpha data.
+    pub fn valid_mask_source(world: &World, image: &UiImage) -> bool {
+        mask_source(world, &reference(image)).is_some()
+    }
 }
 
 fn reference(image: &UiImage) -> SpriteReference {
     SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id }
+}
+
+fn mask_source<'a>(world: &'a World, key: &SpriteReference) -> Option<(&'a MaskSprite, CpuMaskSampler)> {
+    if key.guid.is_none() && key.path.is_empty() { return None; }
+    let data = world.get_resource::<CanvasMaskAssets>()?.sprites.get(key)?;
+    let sprite = data.sprite;
+    let sampler = CpuMaskSampler::new(Arc::clone(&data.alpha), sprite.texture_size, sprite.rect_px, sprite.filter)?;
+    Some((data, sampler))
 }
 
 #[derive(Default)]
@@ -309,10 +323,8 @@ impl CanvasFrame {
         let inverse = node.local_from_plane.filter(|_| node.local_rect.size().cmpgt(Vec2::ZERO).all()).ok_or(CanvasIssue::InvalidMaskGeometry)?;
         let image = image.ok_or(CanvasIssue::MissingMaskImage)?;
         let key = reference(image);
-        if key.guid.is_none() && key.path.is_empty() { return Err(CanvasIssue::MissingMaskSprite); }
-        let data = world.get_resource::<CanvasMaskAssets>().and_then(|assets| assets.sprites.get(&key)).ok_or(CanvasIssue::MissingMaskSprite)?;
+        let (data, sampler) = mask_source(world, &key).ok_or(CanvasIssue::MissingMaskSprite)?;
         let sprite = data.sprite;
-        let sampler = CpuMaskSampler::new(Arc::clone(&data.alpha), sprite.texture_size, sprite.rect_px, sprite.filter).ok_or(CanvasIssue::MissingMaskSprite)?;
         let geometry = if matches!(image.draw_mode, SpriteDrawMode::Sliced | SpriteDrawMode::Tiled) {
             let geometry = self.sliced_or_tiled_image_geometry(node, image, sprite);
             // An authored hollow frame may have no drawable border (or none after snapping).

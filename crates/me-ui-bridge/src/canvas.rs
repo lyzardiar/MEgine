@@ -117,6 +117,19 @@ impl CanvasDiagnostic {
             RuntimeCanvasCameraBinding::Entity { stable_id, .. } | RuntimeCanvasCameraBinding::Missing(stable_id) => Some(stable_id),
         }
     }
+
+    pub fn same_occurrence(&self, other: &Self) -> bool {
+        self.view_id == other.view_id && self.canvas == other.canvas && self.entity == other.entity
+            && self.mode == other.mode && self.reason == other.reason && self.binding == other.binding
+    }
+
+    /// Emit a confirmed layout diagnostic. Hosts that publish resources after
+    /// reference layout may call this once that publication has completed.
+    pub fn trace_warning(&self) {
+        tracing::warn!(target: "me_ui_bridge::canvas_input", view_id = self.view_id,
+            canvas_id = self.canvas.to_bits(), node_id = self.entity.to_bits(), canvas = %self.name,
+            mode = ?self.mode, binding_id = ?self.binding_id(), reason = ?self.reason, "Canvas layout failed");
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

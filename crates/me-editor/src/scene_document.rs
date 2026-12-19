@@ -316,6 +316,8 @@ impl EditorState {
         app.world.insert_resource(TransactionLog::default());
         self.release_game_input();
         app.world.insert_resource(me_ui_bridge::CanvasRuntime::default());
+        let defer_mask_warnings = self.game_input.pending_mask_checks.is_some();
+        self.set_mask_checks(app, defer_mask_warnings);
         self.game_canvas_warnings = Default::default();
         self.scene_dirty = false;
         self.scene_is_2d = false;

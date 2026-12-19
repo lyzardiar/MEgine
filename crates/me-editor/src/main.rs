@@ -432,7 +432,7 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         self.window_capture = me_gpu::NativeWindowCapture::configure(&caps, &mut config);
         surface.configure(&gpu.device, &config);
         let mut compositor = EditorCompositor::new(Arc::clone(&gpu), format);
-        self.editor_state.game_input.pending_mask_checks = Some(Vec::new());
+        self.editor_state.set_mask_checks(&mut self.app, true);
         scene_document::open_recent::enable_history(&mut self.editor_state);
         if let Some(path) = self.startup_scene.take() {
             if let Err(err) = self.editor_state.try_load_mscene_path_into_viewport(&path, &mut self.app, Some(&mut compositor.scene_renderer)) {

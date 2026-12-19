@@ -423,6 +423,13 @@ impl EditorState {
         }
     }
 
+    /// Associate the windowed host's publication boundary with its shared Game
+    /// reference runtime. Reapply after a scene/world replaces that runtime.
+    pub(crate) fn set_mask_checks(&mut self, app: &mut App, enabled: bool) {
+        self.game_input.pending_mask_checks = enabled.then(Vec::new);
+        app.world.resource_mut::<CanvasRuntime>().defer_mask_warnings_for_view(enabled.then_some(2));
+    }
+
     pub(crate) fn log_canvas_diagnostics(&mut self, app: &mut App) {
         let mut runtime = app.world.resource_mut::<CanvasRuntime>();
         let diagnostics = runtime.take_diagnostics();
@@ -431,11 +438,13 @@ impl EditorState {
         let content_fit = runtime.take_content_fit_diagnostics();
         self.log_canvas_standard_controls(&mut runtime);
         for issue in diagnostics {
-            if issue.reason == me_ui_bridge::CanvasIssue::MissingMaskSprite
+            let deferred = runtime.mask_warning_deferred(&issue);
+            if deferred
                 && let Some(pending) = &mut self.game_input.pending_mask_checks
             {
-                if !pending.contains(&issue) { pending.push(issue); }
+                if !pending.iter().any(|prior| prior.same_occurrence(&issue)) { pending.push(issue); }
             } else {
+                if deferred { issue.trace_warning(); }
                 self.log_canvas_diagnostic(issue);
             }
         }
@@ -455,15 +464,27 @@ impl EditorState {
 
     /// The first layout can run before sprite publication. Flush after sync
     /// because the runtime deduplicates issues and may never emit them again.
-    pub(crate) fn finish_mask_checks(&mut self, app: &App) {
+    pub(crate) fn finish_mask_checks(&mut self, app: &mut App) {
+        // An isolated animation preview can publish its own assets through the
+        // compositor. It cannot resolve diagnostics belonging to the editor world.
+        if !app.world.get_resource::<CanvasRuntime>().is_some_and(|runtime| runtime.mask_warnings_deferred_for_view(2)) { return; }
         let Some(queue) = &mut self.game_input.pending_mask_checks else { return };
-        if queue.is_empty() { return; }
-        let sprites = app.world.get_resource::<me_ui_bridge::CanvasMaskAssets>();
-        for issue in std::mem::take(queue) {
-            if !app.world.get::<me_scene::UiMask>(issue.entity).is_some_and(|mask| mask.enabled) { continue; }
-            let Some(image) = app.world.get::<me_scene::UiImage>(issue.entity) else { continue };
-            if sprites.and_then(|s| s.sprite(image.sprite_guid, &image.sprite_path, image.sprite_slice_id)).is_none() {
+        let mut pending = std::mem::take(queue);
+        // Font/scene/input changes can rebuild the shared layout immediately
+        // before publication, without passing through the usual log drain.
+        for issue in app.world.resource_mut::<CanvasRuntime>().take_deferred_mask_diagnostics() {
+            if !pending.iter().any(|prior| prior.same_occurrence(&issue)) { pending.push(issue); }
+        }
+        for issue in pending {
+            let missing = app.world.get::<me_scene::UiMask>(issue.entity).is_some_and(|mask| mask.enabled)
+                && app.world.get::<me_scene::UiImage>(issue.entity).is_some_and(|image| {
+                    !me_ui_bridge::CanvasMaskAssets::valid_mask_source(&app.world, image)
+                });
+            if missing {
+                issue.trace_warning();
                 self.log_canvas_diagnostic(issue);
+            } else {
+                app.world.resource_mut::<CanvasRuntime>().clear_deferred_mask_warning(&issue);
             }
         }
     }
