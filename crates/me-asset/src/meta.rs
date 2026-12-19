@@ -266,6 +266,10 @@ pub struct AssetMeta {
     pub audio: AudioImportSettings,
     #[serde(default, skip_serializing_if = "crate::FontImportSettings::is_default")]
     pub font: crate::FontImportSettings,
+    /// Design viewport for a standalone UI Prefab. Runtime instances always
+    /// use their actual parent. Legacy sidecars omit the hint.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefab_canvas: Option<[u32; 2]>,
 }
 
 impl AssetMeta {
@@ -283,7 +287,14 @@ impl AssetMeta {
             sprite: SpriteImportSettings::default(),
             audio: AudioImportSettings::default(),
             font: crate::FontImportSettings::default(),
+            prefab_canvas: None,
         }
+    }
+
+    pub fn prefab_reference_resolution(&self) -> Option<[f32; 2]> {
+        let size = self.prefab_canvas?;
+        (self.importer == ImporterKind::Prefab && size.iter().all(|side| (1..=16384).contains(side)))
+            .then(|| size.map(|v| v as f32))
     }
 
     pub fn sprite_settings(&self) -> Option<SpriteImportSettings> {

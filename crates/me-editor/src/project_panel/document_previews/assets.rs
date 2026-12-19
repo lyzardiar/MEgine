@@ -190,6 +190,14 @@ impl<'a> Assets<'a> {
         self.deps.watch(&self.project, &self.mount, relative, false)
     }
 
+    pub(super) fn prefab_canvas(&mut self, file: &Path) -> Option<[f32; 2]> {
+        let relative = AssetMeta::sidecar_path(file).strip_prefix(&self.project).ok()?.to_owned();
+        let path = self.deps.watch(&self.project, &self.mount, relative, true)?;
+        let bytes = read_bounded(&path, MAX_META_BYTES, self.cancelled)?;
+        let meta: AssetMeta = ron::Options::default().with_recursion_limit(16).from_bytes(&bytes).ok()?;
+        meta.prefab_reference_resolution()
+    }
+
     pub(super) fn atlas_path(&self, relative: &Path) -> Option<PathBuf> {
         if relative.as_os_str().len() > 1024 { return None; }
         let relative = me_project::relative_path(relative).ok()?;

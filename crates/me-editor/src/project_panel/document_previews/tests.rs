@@ -503,6 +503,32 @@ fn complex_prefab_isolates_root_and_rejects_background_only_or_escaped_asset() {
 }
 
 #[test]
+fn complex_canvas_stretched_prefab_uses_its_authoring_viewport_and_watches_the_sidecar() {
+    let stage = stage();
+    let root = stage.path();
+    let path = write_scene(root,"Stretched.prefab.ron",&[
+        node(1,None,"rect_transform:Some((anchor_min:(0.0,0.0),anchor_max:(1.0,1.0),size_delta:(0.0,0.0))),"),
+        node(2,Some(1),"rect_transform:Some((size_delta:(32.0,32.0))),ui_image:Some((color:(0.0,1.0,0.0,1.0))),"),
+        node(3,Some(1),"rect_transform:Some(()),ui_text:Some((text:\"Label\")),"),
+    ]);
+    let (missing, deps) = decode(root,&path,128,||false);
+    assert!(missing.is_none());
+    let mut meta = AssetMeta::for_path("assets/Stretched.prefab.ron",ImporterKind::Prefab);
+    meta.prefab_canvas = Some([128,256]);
+    meta.write(&path).unwrap();
+    assert!(deps.changed(root));
+    let (image,deps) = decode(root,&path,128,||false);
+    let image = image.unwrap();
+    assert_eq!(image.dimensions(),(64,128));
+    assert_eq!(image[(32,64)],Rgba([0,255,0,255]));
+    assert!(!deps.changed(root));
+    meta.prefab_canvas = Some([u32::MAX,0]);
+    meta.write(&path).unwrap();
+    assert!(deps.changed(root));
+    assert!(decode(root,&path,128,||false).0.is_none());
+}
+
+#[test]
 fn complex_canvas_sliced_filled_and_group_opacity_use_real_graphics() {
     let project = stage();
     let root = project.path();

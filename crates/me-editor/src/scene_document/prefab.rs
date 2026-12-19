@@ -128,8 +128,18 @@ pub(crate) fn open(
         });
     state.close_scene_audio(app);
     state.warn_scene_replacement(app);
-    let scaler = me_ui_bridge::first_active_overlay(&mut app.world)
-        .and_then(|root| app.world.get::<me_scene::CanvasScaler>(root).copied())
+    let scaler = ron::Options::default()
+        .with_recursion_limit(16)
+        .from_bytes::<me_asset::AssetMeta>(&revision.1)
+        .ok()
+        .and_then(|meta| meta.prefab_reference_resolution())
+        .map(|reference_resolution| me_scene::CanvasScaler {
+            scale_mode: me_scene::CanvasScaleMode::Expand,
+            reference_resolution,
+            ..Default::default()
+        })
+        .or_else(|| me_ui_bridge::first_active_overlay(&mut app.world)
+            .and_then(|root| app.world.get::<me_scene::CanvasScaler>(root).copied()))
         .unwrap_or_default();
     let ids = me_scene::restore_scene_snapshot(&mut app.world, &document);
     let root_entity = ids[&root];

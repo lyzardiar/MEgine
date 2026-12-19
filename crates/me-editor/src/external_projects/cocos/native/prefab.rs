@@ -83,6 +83,19 @@ pub(super) fn with_prefab(
         .map_err(|error| error.to_string())?;
     let asset = me_asset::create_prefab_asset(project, relative, text.as_bytes())
         .map_err(|error| error.to_string())?;
+    // The host is not part of the Prefab. Record its design viewport as
+    // authoring metadata so opening this asset from any scene preserves its
+    // intended geometry even for a fully stretched (zero sizeDelta) root.
+    if root.ui_canvas.is_none()
+        && root.rect_transform.is_some()
+        && let Some(parent) = root.parent_id.and_then(|id| positions.get(&id))
+        && let Some(canvas) = scene.entities[*parent].ui_canvas
+    {
+        let mut meta = me_asset::AssetMeta::read(&asset.path, &asset.relative, me_asset::ImporterKind::Prefab)
+            .map_err(|error| error.to_string())?;
+        meta.prefab_canvas = Some(canvas.reference_resolution.map(|v| v.round() as u32));
+        meta.write(&asset.path).map_err(|error| error.to_string())?;
+    }
     let source = PrefabSourceRef::from(&asset);
     for record in &prefab.entities {
         host.entities[positions[&record.stable_id]]

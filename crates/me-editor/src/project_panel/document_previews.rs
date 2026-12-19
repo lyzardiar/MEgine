@@ -98,15 +98,18 @@ pub(super) fn decode_indexed(
             ron::Options::default().with_recursion_limit(24).from_str(text).ok()?
         };
         let edge = edge.min(MAX_EDGE);
+        let host = if prefab && source.entities.iter().any(|node| node.parent_id.is_none() && node.ui_canvas.is_none() && node.rect_transform.is_some()) {
+            assets.prefab_canvas(&file)
+        } else { None };
         let fallback = format != Format::SceneBinary && source.canvas_fallback_candidate(prefab)
-            && (bytes.len() as u64 > MAX_DOCUMENT_BYTES || source.entities.len() > MAX_NODES
+            && (host.is_some() || bytes.len() as u64 > MAX_DOCUMENT_BYTES || source.entities.len() > MAX_NODES
                 || source.entities.iter().any(Node::needs_canvas_fallback)
                 || source.entities.iter().filter(|node| node.ui_image.is_some()).count() > assets::MAX_IMAGES);
         if !fallback && bytes.len() as u64 > MAX_DOCUMENT_BYTES { return None; }
         let (placed, order) = source.placements(if fallback { MAX_CANVAS_NODES } else { MAX_NODES })?;
         if fallback {
             assets.enable_canvas_fallback(&cancelled);
-            let picture = source.canvas_fallback(prefab, &mut assets, &placed, &order, &cancelled)?;
+            let picture = source.canvas_fallback(prefab, host, &mut assets, &placed, &order, &cancelled)?;
             return render::rasterize(picture, edge, &cancelled);
         }
         if order.iter().copied().any(|index| placed[index].active && source.entities[index].visible_mesh().is_some()) {

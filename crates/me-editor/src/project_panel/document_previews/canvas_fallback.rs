@@ -53,6 +53,7 @@ impl Document {
     pub(super) fn canvas_fallback(
         &self,
         prefab: bool,
+        host: Option<[f32; 2]>,
         assets: &mut Assets<'_>,
         placed: &[Placement],
         order: &[usize],
@@ -86,7 +87,7 @@ impl Document {
             }
             canvas.reference_resolution
         } else {
-            root_node.rect_transform?.size_delta
+            host.unwrap_or(root_node.rect_transform?.size_delta)
         };
         if reference
             .into_iter()
@@ -149,7 +150,7 @@ impl Document {
                 {
                     return None;
                 }
-                if index != root {
+                if index != root || (authored.is_none() && host.is_some()) {
                     branch.canvas = branch
                         .canvas
                         .child(rect, Vec2::new(node.scale[0], node.scale[1]))?;
