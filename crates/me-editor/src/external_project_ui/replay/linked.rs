@@ -94,6 +94,28 @@ fn creator_link_inspects_edits_a_draft_and_syncs_the_native_selection() {
         let pixels = output.readback_rgba8(&gpu).unwrap();
         let image = image::RgbaImage::from_raw(1600, 900, pixels).unwrap();
         image.save(evidence.join(filename)).unwrap();
+        // A correctly positioned panel can still be hidden by the later viewport blit.
+        // Check the actual blue pixels along the selected Label's top edge.
+        if filename == "synced.png" || filename == "picked.png" {
+            let rect = crate::workspace::find_rect(&tree, "ExternalSelectionOutline").unwrap();
+            let x0 = (rect.x + 2.).ceil() as u32;
+            let x1 = (rect.x + rect.width - 2.).floor() as u32;
+            let y0 = rect.y.floor() as u32;
+            assert!(x1 > x0 && x1 <= image.width() && y0 + 3 <= image.height());
+            let painted = (x0..x1)
+                .filter(|&x| {
+                    (y0..y0 + 3).any(|y| {
+                        let [r, g, b, _] = image.get_pixel(x, y).0;
+                        b > 180 && b.saturating_sub(r) >= 50 && g.saturating_sub(r) >= 20
+                    })
+                })
+                .count();
+            assert!(
+                painted * 4 >= (x1 - x0) as usize * 3,
+                "Selection covered by viewport in {filename}, {painted} blue pixels for {} columns",
+                x1 - x0
+            );
+        }
     };
     capture(&mut replay, "inspector.png");
     for (key, value) in [

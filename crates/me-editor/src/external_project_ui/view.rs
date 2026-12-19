@@ -443,8 +443,8 @@ fn preview(ui: &mut Ui<'_>, parent: UiNodeId, rect: Rect) {
         if let Some([x, y, w, h]) = ui.ui().selection_bounds() {
             ui.node(view, "ExternalSelectionOutline", WidgetKind::Panel,
                 [left + x * zoom - 3., top + y * zoom - 3., w * zoom + 6., h * zoom + 6.],
-                UiStyle { hit_test_transparent: true, fill_color: pk::CLEAR, border_color: pk::INFO,
-                    border_width: 1.5, corner_radius: 0., ..Default::default() });
+                UiStyle { overlay: true, hit_test_transparent: true, fill_color: pk::CLEAR, border_color: pk::INFO,
+                    border_width: 2.0, corner_radius: 0., ..Default::default() });
         }
     } else {
         let message = if ui.ui().scene().is_none() { reason.as_deref().unwrap_or("Select a scene or prefab in Project") }
