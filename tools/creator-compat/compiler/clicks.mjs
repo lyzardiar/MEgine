@@ -53,3 +53,51 @@ export function validateHandlers(ts, source, className, handlers) {
     }
   }
 }
+
+// An overlay may replace obsolete authored clickEvents in onLoad. Only bind
+// the button itself. Neither the old method nor the old receiver is trusted.
+export function runtimeButtonNodes(objects, owner, ids) {
+  if (!Array.isArray(ids) || !ids.length || ids.length > 256 || new Set(ids).size !== ids.length) {
+    throw new Error('Invalid or duplicate runtime button list');
+  }
+  const root = objects[owner].node.__id__;
+  const visited = new Set();
+  const links = new Map();
+  const childOf = new Map();
+  const add = (map, parent, refs) => {
+    if (!Array.isArray(refs)) return;
+    for (const ref of refs) {
+      const id = ref?.__id__;
+      if (Number.isSafeInteger(id) && id >= 0) map.set(id, map.has(id) || ref.__uuid__ !== undefined ? null : parent);
+    }
+  };
+  objects.forEach((node, index) => {
+    if (node?.__type__ !== 'cc.Node') return;
+    add(links, index, node._components);
+    add(childOf, index, node._children);
+  });
+  return ids.map(id => {
+    const button = objects[id];
+    const node = button?.node?.__id__;
+    if (!Number.isSafeInteger(id) || id < 0 || button?.__type__ !== 'cc.Button' ||
+        button._enabled === false || !Number.isSafeInteger(node) || node < 0 ||
+        button.node.__uuid__ !== undefined || links.get(id) !== node ||
+        objects[node]?.__type__ !== 'cc.Node' || visited.has(node) ||
+        objects[node]._components.some(ref => ref?.__id__ !== id && objects[ref?.__id__]?.__type__ === 'cc.Button')) {
+      throw new Error('Invalid or ambiguous runtime button ' + id);
+    }
+    visited.add(node);
+    const seen = new Set();
+    for (let child = node; child !== root;) {
+      const ref = objects[child]?._parent;
+      const parent = ref?.__id__;
+      if (seen.has(child) || !Number.isSafeInteger(parent) || parent < 0 || ref.__uuid__ !== undefined ||
+          childOf.get(child) !== parent || objects[parent]?.__type__ !== 'cc.Node') {
+        throw new Error('Runtime button outside receiver subtree ' + id);
+      }
+      seen.add(child);
+      child = parent;
+    }
+    return node;
+  });
+}

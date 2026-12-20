@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import ts from 'typescript';
-import { prepareComponent } from '../compiler/project.mjs';
+import { prepareComponent, prepareRuntimeButtons } from '../compiler/project.mjs';
 
 const uuid = '63306f21-f3b0-475f-8c73-b3ed2ee7324c';
 const ref = __id__ => ({ __id__ });
@@ -199,6 +199,7 @@ test('mounted buttons verify receiver metadata, links, deferred fields and publi
   }
 });
 
+const dialogUuid = '01aac300-2222-4444-8888-0fdfecaf0000';
 function dynamicFixture(t, handlers = ['accept', 'cancel'], listeners = []) {
   const dir = mkdtempSync(path.join(tmpdir(), 'me-rebound-'));
   t.after(() => rmSync(dir, { force:true, recursive:true }));
@@ -232,10 +233,12 @@ function dynamicFixture(t, handlers = ['accept', 'cancel'], listeners = []) {
     "  private hidden() {}",
     "}",
   ].join('\n'));
-  return prepareComponent(ts, dir, {
+  writeFileSync(path.join(dir, 'Window.ts.meta'), JSON.stringify({ uuid: dialogUuid }));
+  const prepared = prepareComponent(ts, dir, {
     source: 'Page.ts', className:'Page', script:'scripts/Page.js', entry:'Page.ts',
     dynamicHandlers:[{ source:'Window.ts', className:'Dialog', handlers }],
   }, source);
+  return { ...prepared, dir };
 }
 
 test('runtime Button clicks use current EventHandlers, optional custom data and the live owner context', async t => {
@@ -321,4 +324,41 @@ test('native clicks emit after callbacks so the component can debounce and resto
   click();
   api.onUpdate.call(page, ctx, .01);
   assert.deepEqual(log.slice(3), ['[Page] cancel empty', '[Page] node node6 cancel']);
+});
+
+test('overlay relays attach only to validated Buttons in the declared component subtree', t => {
+  const prepared = dynamicFixture(t);
+  const root = { __type__: 'cc.Node', _children: [ref(2)], _components: [ref(1)] };
+  const objects = [
+    root, { __type__: dialogUuid, node: ref(0) },
+    { __type__: 'cc.Node', _parent: ref(0), _children: [ref(4)], _components: [ref(3)] },
+    { __type__: 'cc.Button', node: ref(2), clickEvents: [ref(6)] },
+    { __type__: 'cc.Node', _parent: ref(2), _components: [ref(5)] },
+    { __type__: 'cc.Button', node: ref(4) },
+    { __type__: 'cc.ClickEvent', target: ref(99), handler: 'oldPage' },
+  ];
+  const prepare = (overrides = {}) => prepareRuntimeButtons(ts, prepared.dir, prepared, objects,
+    { className: 'Dialog', buttonComponents: [5, 3], ...overrides });
+  const relays = prepare();
+  assert.deepEqual(relays.map(r => r.ownerComponent), [5,3]);
+  assert.deepEqual(relays[0].entityFields, [{name:'creatorButton',target:{reference:'node',sourceNode:4}}]);
+  assert.ok(relays.every(r => !r.clickEvent && r.guidBytes === prepared.behaviour.guidBytes && r.script === 'scripts/Page.js'));
+  assert.throws(() => prepare({ className:'Unknown' }), /Undeclared/);
+  assert.throws(() => prepare({ ownerComponent:3 }), /mismatched owner/);
+  assert.throws(() => prepare({ buttonComponents:[3,3] }), /duplicate/);
+  assert.throws(() => prepare({ buttonComponents:[6] }), /ambiguous/);
+  objects[1]._enabled = false;
+  assert.throws(() => prepare(), /Disabled runtime/);
+  objects[1]._enabled = true;
+  objects[3]._enabled = false;
+  assert.throws(() => prepare(), /ambiguous/);
+  objects[3]._enabled = true;
+  root._components.push(ref(5));
+  assert.throws(() => prepare(), /ambiguous/);
+  root._components.pop();
+  root._children = [];
+  assert.throws(() => prepare(), /outside receiver/);
+  objects[2]._parent = ref(4);
+  objects[4]._children = [ref(2)];
+  assert.throws(() => prepare(), /outside receiver/);
 });

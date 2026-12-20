@@ -4,7 +4,7 @@ import path from 'node:path';
 import { bundle, checkGenerated, sha256, validateResourceRoots } from './bundle.mjs';
 import { retireMap } from './sidecars.mjs';
 import { cache, snapshot } from './cache.mjs';
-import { scanClicks, validateHandlers } from './clicks.mjs';
+import { runtimeButtonNodes, scanClicks, validateHandlers } from './clicks.mjs';
 import { scanBindings, scanFields } from './bindings.mjs';
 
 const MiB = 1024 * 1024;
@@ -102,6 +102,27 @@ export function prepareComponent(ts, folder, options, objects) {
   }));
   relays.push(...mountedRelays);
   return { settings, behaviour, relays, sidecar, ...compiled };
+}
+
+// Called after prepareComponent for each additional Prefab using the same
+// compiled root. The overlay's own script UUID anchors the allowed subtree.
+export function prepareRuntimeButtons(ts, folder, prepared, objects, { className, ownerComponent, buttonComponents }) {
+  const root = rootPath(folder);
+  const target = prepared.settings.dynamicHandlers?.find(entry => entry.className === className);
+  if (!target) throw new Error('Undeclared runtime button receiver ' + className);
+  const { source, deferred } = target;
+  const { uuid } = json(read(root, source + '.meta', 65536));
+  const scan = scanBindings(ts, {
+    source: read(root, source, 4 * MiB), uuid, objects, className, ownerComponent, deferred,
+  });
+  if (objects[scan.ownerComponent]._enabled === false) throw new Error('Disabled runtime button receiver');
+  if (scan.bindings.length) throw new Error('Unbound runtime button properties in ' + source);
+  const nodes = runtimeButtonNodes(objects, scan.ownerComponent, buttonComponents);
+  const { script, guidBytes } = prepared.behaviour;
+  return nodes.map((sourceNode, index) => ({
+    ownerComponent: buttonComponents[index], script, guidBytes,
+    entityFields: [{ name: 'creatorButton', target: { reference: 'node', sourceNode } }],
+  }));
 }
 
 function compileComponent(ts, root, settings, resources) {
