@@ -126,7 +126,7 @@ pub(super) fn sample(
         .ok_or_else(|| Report::unsupported("Missing Spine animation"))?
         .remove("slots")
         .unwrap_or(Value::Null);
-    let clip = BoneClip::parse(&data, animation).map_err(fail)?;
+    let clip = Clip::parse(&mut data, animation).map_err(fail)?;
     let slots = data["slots"]
         .as_array_mut()
         .ok_or_else(|| Report::unsupported("Invalid Spine slots"))?;
@@ -157,7 +157,7 @@ pub(super) fn sample(
     let duration = tracks
         .iter()
         .map(SlotTrack::end)
-        .fold(clip.duration(), f32::max);
+        .fold(clip.local.duration(), f32::max);
     let ticks = (duration * fps as f32).round() as usize;
     if !(1..=360).contains(&ticks) || names.len() * (ticks + 1) > 8192 {
         return Err(Report::limit());

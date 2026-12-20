@@ -2,7 +2,35 @@
 //! geometry, inheritance, skin, atlas packing and weighted mesh implementation.
 use super::super::native_spine::curves::BoneClip;
 use super::*;
+mod ik;
 mod once;
+
+// Each sampling mode consumes its own supported channels. The lower-level
+// bone sampler still rejects every unconsumed constraint and timeline.
+struct Clip {
+    local: BoneClip,
+    ik: Option<ik::Rig>,
+}
+
+impl Clip {
+    fn parse(data: &mut Value, animation: &str) -> Result<Self, String> {
+        let ik = ik::Rig::extract(data)?;
+        let local = BoneClip::parse(data, animation)?;
+        Ok(Self { local, ik })
+    }
+
+    fn sample(&self, bones: &mut [Value], time: f32, looping: bool) -> Result<(), String> {
+        if let Some(rig) = &self.ik {
+            rig.reset(bones);
+        }
+        self.local.sample(bones, time, looping)?;
+        if let Some(rig) = &self.ik {
+            rig.solve(bones)?;
+        }
+        Ok(())
+    }
+}
+
 pub(in crate::external_projects::cocos::preview) struct Samples {
     pub names: Vec<String>,
     pub frames: Vec<Vec<Sprite>>,
@@ -49,8 +77,8 @@ pub(in crate::external_projects::cocos::preview) fn sample_mode(
             if once {
                 return once::sample(source, data, skin, atlas, image, textures, animation, fps);
             }
-            let clip = BoneClip::parse(&data, animation).map_err(|e| Report::unsupported(&e))?;
-            let duration = clip.duration();
+            let clip = Clip::parse(&mut data, animation).map_err(|e| Report::unsupported(&e))?;
+            let duration = clip.local.duration();
             let count = (duration * fps as f32).round() as usize;
             if !(2..=360).contains(&count)
                 || !(1..=60).contains(&fps)
