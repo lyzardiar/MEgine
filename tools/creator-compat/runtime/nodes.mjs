@@ -143,6 +143,54 @@ export function createNodes(host, clock) {
         unschedule(fn) { clock.unschedule(this, fn); }
         unscheduleAllCallbacks() { clock.unscheduleAll(this); }
     }
+    // Each clip is backed by a checked entity binding. The host is borrowed
+    // on each call, even for clips cached by the game's sound pool.
+    const audioEntities = new WeakMap();
+    class AudioClip {
+        getDuration() {
+            const target = audioEntities.get(this);
+            if (!target || disposed) return 0;
+            return host().audio?.getClipDuration2D?.(target) ?? 0;
+        }
+        get duration() { return this.getDuration(); }
+    }
+    function audioClip(entity, path) {
+        const clip = new AudioClip();
+        audioEntities.set(clip, entity);
+        clip.name = path.slice(path.lastIndexOf('/') + 1);
+        return Object.freeze(clip);
+    }
+    class AudioSource extends Component {
+        // Match me_audio::VOICE_LIMIT. The native mixer decides whether to
+        // steal or reject an excess voice across all scripts in the session.
+        static get maxAudioChannel() { return 32; }
+        constructor() {
+            super();
+            this.clip = null;
+            this.loop = false;
+            this.volume = 1;
+        }
+        playOneShot(clip, volumeScale = 1) {
+            if (!this.isValid) throw new Error('Invalid AudioSource');
+            const target = audioEntities.get(clip);
+            if (!target) throw new TypeError('Expected an imported AudioClip');
+            if (!Number.isFinite(volumeScale) || volumeScale < 0 || volumeScale > 1) {
+                throw new RangeError('Expected one-shot volume in [0, 1]');
+            }
+            if (!host().audio?.playOneShot2D?.(target, volumeScale)) {
+                throw new Error('Unavailable 2D AudioSource for ' + clip.name);
+            }
+        }
+        destroy() {
+            const list = this.node?._components;
+            const i = list?.indexOf(this) ?? -1;
+            if (i === -1) return false;
+            clock.unscheduleAll(this);
+            list.splice(i, 1);
+            this.clip = null;
+            return true;
+        }
+    }
     class Label extends Component {
         get color() { return readColor(this.node, 'textColor'); }
         set color(value) { writeColor(this.node, 'textColor', 'setTextColor', value); }
@@ -319,7 +367,7 @@ export function createNodes(host, clock) {
             if (fixedRect(node) != null) yield nativeComponent(node, UITransform);
         }
     }
-    const nativeTypes = new Map([['Label', Label], ['RichText', RichText], ['Sprite', Sprite], ['UIOpacity', UIOpacity], ['UITransform', UITransform], ['Component', Component]]);
+    const nativeTypes = new Map([['AudioSource', AudioSource], ['Label', Label], ['RichText', RichText], ['Sprite', Sprite], ['UIOpacity', UIOpacity], ['UITransform', UITransform], ['Component', Component]]);
     function nativeComponent(node, klass) {
         let instance = node._nativeComponents.get(klass);
         if (!instance) {
@@ -453,6 +501,9 @@ export function createNodes(host, clock) {
         }
         getComponent(type) { return components(this, type).next().value ?? null; }
         addComponent(type) {
+            if (type === AudioSource || type === 'AudioSource' || type === 'cc.AudioSource') {
+                return bindComponent(this, new AudioSource());
+            }
             const Skeleton = nativeTypes.get('sp.Skeleton');
             if (Skeleton && (type === Skeleton || type === 'sp.Skeleton')) {
                 if (this.getComponent(Skeleton)) throw new Error('Duplicate sp.Skeleton on ' + this.name);
@@ -611,10 +662,10 @@ export function createNodes(host, clock) {
     }
     return {
         cc: { view, EventTarget, Quat, quat: (...args) => new Quat(...args), Vec2, Vec3, v2: (...args) => new Vec2(...args), v3: (...args) => new Vec3(...args),
-            Component, Label, RichText, Sprite, SpriteFrame, Node, UIOpacity, UITransform, isValid,
+            Component, Label, RichText, Sprite, SpriteFrame, Node, UIOpacity, UITransform, AudioClip, AudioSource, isValid,
             Size, Rect, size: (...args) => new Size(...args), rect: (...args) => new Rect(...args),
             Color, color: (...args) => new Color(...args), clamp, Enum },
         registerSkeleton(type) { nativeTypes.set('sp.Skeleton', type); },
-        nodeFor, bindComponent, beginFrame, dispose,
+        nodeFor, bindComponent, audioClip, beginFrame, dispose,
     };
 }

@@ -153,9 +153,21 @@ function metadata(settings, graph, resources) {
   }
   const sceneBindings = [...new Set([...scenes, ...Object.values(shortcuts)])];
   if (sceneBindings.length + names.size > 256) throw new Error('Too many script fields');
+  const audioClips = settings.audioClips ?? {};
+  if (typeof audioClips !== 'object' || Array.isArray(audioClips) || Object.keys(audioClips).length > 256) {
+    throw new Error('Invalid AudioClip binding table');
+  }
+  const sprites = spriteResources(resources, settings.resourceRoots);
+  const targets = new Set(allBindings.filter(b => b.type === 'Node').map(b => b.name));
+  for (const [path, target] of Object.entries(audioClips)) {
+    if (!safeResourcePath(path) || !targets.has(target) || Object.hasOwn(sprites.resources, path) ||
+        Object.hasOwn(sprites.atlases, path) || Object.hasOwn(sprites.skeletons, path)) {
+      throw new Error('Invalid or ambiguous AudioClip binding ' + path);
+    }
+  }
   const deps = Object.fromEntries(Object.entries(graph.modules).map(([id, { deps }]) => [id, deps]));
   return { entry: graph.entry, className, bindings: allBindings, handlers, mountedHandlers, dynamicHandlers, shortcuts, sceneBindings, clips, deps,
-    ...spriteResources(resources, settings.resourceRoots) };
+    audioClips, ...sprites };
 }
 
 export function sha256(bytes) {

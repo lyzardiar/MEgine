@@ -200,11 +200,22 @@ export function createBehaviour(spec, makeModules) {
       addRef() { this.refCount++; return this; }
       decRef() { if (this.refCount > 0) this.refCount--; return this; }
     }
+    const audioClips = new Map();
     cc.resources = {
       load(path, type, done) {
-        if (done == null) { done = type; type = cc.SpriteFrame; }
+        const audioBinding = Object.hasOwn(spec.audioClips ?? {}, path) && spec.audioClips[path];
+        if (done == null) { done = type; type = audioBinding ? cc.AudioClip : cc.SpriteFrame; }
         if (typeof done !== 'function') throw new TypeError('resources.load needs a callback');
         clock.setTimeout(() => {
+          if (type === cc.AudioClip) {
+            if (audioBinding && !audioClips.has(path)) {
+              audioClips.set(path, nodes.audioClip(receiver[audioBinding], path));
+            }
+            const clip = audioClips.get(path);
+            if (!clip || !(clip.getDuration() > 0)) done(new Error('No imported AudioClip for ' + path), null);
+            else done(null, clip);
+            return;
+          }
           if (type === SkeletonData) {
             if (!spec.skeletons || !Object.hasOwn(spec.skeletons, path)) {
               done(new Error('No imported sp.SkeletonData for ' + path), null);
