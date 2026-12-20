@@ -1,6 +1,6 @@
 //! A repeatable native import selection. The user selects both the source
 //! project and the new output root separately. A recipe cannot redirect either.
-use super::{error, ports};
+use super::{error, ports, resources};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -13,6 +13,8 @@ pub(super) struct Recipe {
     pub builtin_assets: Option<PathBuf>,
     #[serde(default)]
     pub ports: Vec<PathBuf>,
+    #[serde(default)]
+    pub script_sprites: Vec<resources::ScriptSprite>,
 }
 
 pub(super) fn load(path: &Path, source: &Path) -> Result<Recipe, String> {
@@ -39,6 +41,7 @@ pub(super) fn load(path: &Path, source: &Path) -> Result<Recipe, String> {
     {
         return Err("Unsupported, empty or oversized native import recipe".into());
     }
+    resources::validate(&recipe.script_sprites)?;
     if let Some(dir) = &mut recipe.builtin_assets {
         let name = dir.to_str().ok_or("Invalid built-in assets folder")?;
         if name.is_empty()
@@ -182,6 +185,8 @@ mod tests {
         assert!(super::load(&root.join("ports.meimport.json"), &root).is_err());
         import(&args).unwrap();
         assert!(out.join("assets/prefabs/Menu.prefab.ron").exists());
+        assert!(!out.join("ProjectSettings/ScriptSprites.json").exists());
+        assert!(!out.join("Migration/script-resources.json").exists());
         assert!(import(&args).is_err());
         args.extend(["--import-document".into(), "assets/X.scene".into()]);
         assert!(parse(&args).is_err());

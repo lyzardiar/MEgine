@@ -11,6 +11,7 @@ mod motion;
 mod ports;
 mod prefab;
 mod recipe;
+mod resources;
 mod sequence;
 mod skeletons;
 pub(super) mod sprites;
@@ -38,6 +39,7 @@ struct Options {
     ports: Vec<PathBuf>,
     font: Option<String>,
     builtin_assets: Option<PathBuf>,
+    script_sprites: Vec<resources::ScriptSprite>,
     headless: bool,
 }
 const USAGE: &str = "--import-cocos <source> --import-to <new project> [--import-recipe <trusted.meimport.json> | --import-document assets/path.scene|.prefab ...] [--import-port <trusted-native-bindings.json>]... [--import-font assets/path.ttf|.otf] [--nographics]";
@@ -105,6 +107,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
     }
     let root = root.ok_or(USAGE)?;
     let mut builtin_assets = None;
+    let mut script_sprites = Vec::new();
     if let Some(path) = recipe_path {
         if !documents.is_empty() || !ports.is_empty() || font.is_some() {
             return Err(
@@ -119,6 +122,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
         ports = recipe.ports;
         font = recipe.font;
         builtin_assets = recipe.builtin_assets;
+        script_sprites = recipe.script_sprites;
     }
     Ok(Options {
         root,
@@ -127,6 +131,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
         ports,
         font,
         builtin_assets,
+        script_sprites,
         headless,
     })
 }
@@ -242,6 +247,7 @@ fn publish(options: Options) -> Result<PathBuf, String> {
             enabled: true,
         });
     }
+    resources::import(&mut converter, &options.script_sprites)?;
     let manifest = ProjectManifest {
         schema_version: me_project::SCHEMA_VERSION,
         name: stem(
