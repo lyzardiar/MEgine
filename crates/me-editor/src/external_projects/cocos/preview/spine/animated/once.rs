@@ -135,6 +135,11 @@ pub(super) fn sample(
     } else {
         None
     };
+    let deform = if matches!(mode, Mode::ScriptComposite { first_only: false, .. }) {
+        Some(portrait_deform::Track::extract(&mut data, skin, animation).map_err(fail)?)
+    } else {
+        None
+    };
     let groups = data["animations"][animation]
         .as_object_mut()
         .ok_or_else(|| Report::unsupported("Missing Spine animation"))?;
@@ -181,7 +186,8 @@ pub(super) fn sample(
     let duration = tracks
         .iter()
         .map(SlotTrack::end)
-        .fold(clip.local.duration().max(order.end()), f32::max);
+        .fold(clip.local.duration().max(order.end()), f32::max)
+        .max(deform.as_ref().map_or(0.0, portrait_deform::Track::end));
     // A portrait needs exactly the pose at t=0. Avoid rasterizing the
     // rest of a loop or charging those unused poses against the frame cap.
     let ticks = if portrait {
@@ -206,6 +212,9 @@ pub(super) fn sample(
         let slots = data["slots"].as_array_mut().unwrap();
         for (track, slot) in tracks.iter().zip(slots.iter_mut()) {
             track.apply(slot, t);
+        }
+        if let Some(track) = &deform {
+            track.apply(&mut data, t).map_err(fail)?;
         }
         if let Some(constraints) = constraints.as_ref() {
             constraints.solve(&mut data, skin).map_err(fail)?;

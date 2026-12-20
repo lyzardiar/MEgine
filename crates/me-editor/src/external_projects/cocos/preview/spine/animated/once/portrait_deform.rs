@@ -1,4 +1,7 @@
-//! Bake only the initial deform key into the setup geometry of a one-frame portrait.
+//! Resolve deform attachments for one-frame portraits and sampled composites.
+#[path = "deform_track.rs"]
+mod deform_track;
+pub(super) use deform_track::Track;
 use serde_json::{Map, Value};
 
 const MAX_WORK: usize = 131_072;
@@ -143,7 +146,19 @@ fn changes(
         .collect()
 }
 
-pub(super) fn apply(data: &mut Value, skin: &str, animation: &str) -> Result<(), String> {
+struct Target<'a> {
+    owner: usize,
+    slot: &'a str,
+    name: &'a str,
+    geometry: &'a Value,
+}
+
+fn visit(
+    data: &Value,
+    skin: &str,
+    animation: &str,
+    mut read: impl FnMut(Target<'_>, &Value, usize, &mut usize) -> Result<(), String>,
+) -> Result<(), String> {
     let groups = data["animations"][animation]
         .as_object()
         .ok_or("Missing Spine animation")?;
@@ -159,7 +174,6 @@ pub(super) fn apply(data: &mut Value, skin: &str, animation: &str) -> Result<(),
     let selected_attachments = &skins[selected]["attachments"];
     let bones = data["bones"].as_array().map_or(0, Vec::len);
     let mut remaining = MAX_WORK;
-    let mut edits = Vec::new();
     // A selected skin can fall back to default on a per-attachment basis.
     for (name, slots) in object(deform)? {
         charge(&mut remaining, 1)?;
@@ -177,16 +191,40 @@ pub(super) fn apply(data: &mut Value, skin: &str, animation: &str) -> Result<(),
                 let target = skins[owner]["attachments"][slot]
                     .get(name)
                     .ok_or("Missing Spine deform attachment")?;
-                if let Some(key) = initial_key(frames, &mut remaining)? {
-                    let patch = changes(target, key, bones, &mut remaining)
-                        .map_err(|e| format!("{slot}/{name}: {e}"))?;
-                    if !patch.is_empty() {
-                        edits.push((owner, slot.clone(), name.clone(), patch));
-                    }
-                }
+                read(
+                    Target {
+                        owner,
+                        slot,
+                        name,
+                        geometry: target,
+                    },
+                    frames,
+                    bones,
+                    &mut remaining,
+                )
+                .map_err(|e| format!("{slot}/{name}: {e}"))?;
             }
         }
     }
+    Ok(())
+}
+
+pub(super) fn apply(data: &mut Value, skin: &str, animation: &str) -> Result<(), String> {
+    let mut edits = Vec::new();
+    visit(data, skin, animation, |target, frames, bones, remaining| {
+        if let Some(key) = initial_key(frames, remaining)? {
+            let patch = changes(target.geometry, key, bones, remaining)?;
+            if !patch.is_empty() {
+                edits.push((
+                    target.owner,
+                    target.slot.to_owned(),
+                    target.name.to_owned(),
+                    patch,
+                ));
+            }
+        }
+        Ok(())
+    })?;
     for (owner, slot, attachment, patch) in edits {
         let vertices = &mut data["skins"][owner]["attachments"][slot][attachment]["vertices"];
         for (idx, value) in patch {
