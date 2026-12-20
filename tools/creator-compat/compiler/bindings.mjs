@@ -24,7 +24,35 @@ function scriptIdentity(uuid) {
   return { ids, guidBytes: [...Buffer.from(hex, 'hex')] };
 }
 
-export function scanFields(ts, source, className) {
+function reserved(name) {
+  return Object.hasOwn(Object.prototype, name) || ['prototype', 'node', '__id__', '__type__'].includes(name);
+}
+
+function typeName(text) {
+  const name = text.replace(/^cc\./, '');
+  return types.has(name) || name === 'Prefab' ? name : text;
+}
+
+function deferredFields(ts, deferred) {
+  if (!deferred || typeof deferred !== 'object' || Array.isArray(deferred) ||
+      ![Object.prototype, null].includes(Object.getPrototypeOf(deferred))) {
+    throw new Error('Expected deferred to be a record of property names and types');
+  }
+  const identifier = name => typeof name === 'string' && ts.isIdentifierText(name, ts.ScriptTarget.Latest) &&
+    !reserved(name);
+  const result = new Map();
+  for (const name of Reflect.ownKeys(deferred)) {
+    const { value, enumerable } = Object.getOwnPropertyDescriptor(deferred, name);
+    if (!enumerable || !identifier(name) || typeof value !== 'string' || !value.split('.').every(identifier)) {
+      throw new Error('Invalid deferred property or type for ' + String(name));
+    }
+    result.set(name, typeName(value));
+  }
+  return result;
+}
+
+export function scanFields(ts, source, className, deferred = {}) {
+  const pending = deferredFields(ts, deferred);
   const file = ts.createSourceFile('component.ts', source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
   function fail(node, message) {
     const pos = file.getLineAndCharacterOfPosition(node.getStart(file));
@@ -69,8 +97,10 @@ export function scanFields(ts, source, className) {
         !(ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword));
       if (members.length === 1) return entityType(members[0]);
     }
-    const name = expr.getText(file).replace(/^cc\./, '');
-    if (!types.has(name)) fail(expr, 'Unsupported property type ' + name);
+    const name = typeName(expr.getText(file));
+    if (!ts.isTypeReferenceNode(expr) && !ts.isIdentifier(expr) && !ts.isPropertyAccessExpression(expr)) {
+      fail(expr, 'Unsupported property type ' + name);
+    }
     return name;
   }
 
@@ -78,6 +108,7 @@ export function scanFields(ts, source, className) {
   for (const member of matches[0].members) {
     const args = decorators(member, 'property');
     if (!args) {
+      if (pending.has(member.name?.text)) fail(member, 'Deferred field requires @property ' + member.name.text);
       if (ts.isPropertyDeclaration(member) && ts.getDecorators(member)?.length) {
         fail(member, 'Unsupported field decorator, expected @property');
       }
@@ -89,8 +120,7 @@ export function scanFields(ts, source, className) {
       fail(member, 'Expected an instance field for @property');
     }
     const name = member.name.text;
-    if (!name || fields.has(name) || Object.hasOwn(Object.prototype, name) ||
-        ['prototype', 'node', '__id__', '__type__'].includes(name)) {
+    if (!name || fields.has(name) || reserved(name)) {
       fail(member, 'Duplicate or reserved property ' + name);
     }
     if (args.length > 1) fail(member, 'Unexpected @property arguments for ' + name);
@@ -111,17 +141,26 @@ export function scanFields(ts, source, className) {
     const declared = member.type && entityType(member.type);
     const type = explicit ? entityType(explicit) : declared;
     if (!type || (declared && declared !== type)) fail(member, 'Missing or conflicting type for ' + name);
+    if (pending.has(name)) {
+      if (pending.get(name) !== type) {
+        fail(member, 'Deferred property ' + name + ' expected ' + pending.get(name) + ', found ' + type);
+      }
+    } else if (!types.has(type)) fail(member, 'Unsupported property type ' + type + ' for ' + name);
     fields.set(name, type);
+  }
+  // Keep the complete set until duplicate declarations have been checked.
+  for (const name of pending.keys()) {
+    if (!fields.delete(name)) throw new Error(className + ' has no @property for deferred field ' + name);
   }
   return fields;
 }
 
-export function scanBindings(ts, { source, uuid, objects, className, ownerComponent }) {
+export function scanBindings(ts, { source, uuid, objects, className, ownerComponent, deferred = {} }) {
   if (!Array.isArray(objects) || !className || typeof className !== 'string') {
     throw new Error('Expected prefab objects and a className');
   }
   const { ids, guidBytes } = scriptIdentity(uuid);
-  const fields = scanFields(ts, source, className);
+  const fields = scanFields(ts, source, className, deferred);
   const owners = [];
   const links = new Map();
   objects.forEach((obj, index) => {

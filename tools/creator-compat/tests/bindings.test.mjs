@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import ts from 'typescript';
-import { scanBindings } from '../compiler/bindings.mjs';
+import { scanBindings, scanFields } from '../compiler/bindings.mjs';
 
 const uuid = '7fb4411d-3f01-4872-960c-1ddb86c34f4c';
 const ref = id => ({ __id__: id });
@@ -89,6 +89,65 @@ test('rejects null, dangling, mismatched and asset references', () => {
   const input = fixture();
   input.objects[2].root = ref(4);
   assert.throws(() => scanBindings(ts, input), /Example.root.*cc.Node/);
+});
+
+test('defers only named decorated fields and validates every remaining prefab reference', () => {
+  const input = fixture();
+  input.source = `@ccclass class Example {
+    @property({type: StageBufferList}) StageBuffers: StageBufferList = null;
+    @property(HeroListComponent) HeroList!: HeroListComponent;
+    @property(Prefab) reward: Prefab | null;
+    @property(cc.Label) StageTitle: Label;
+    @property newSign: Node;
+    @property(Node) root: Node;
+    @property(Label) title: Label;
+  }`;
+  input.objects[2].newSign = null;
+  input.objects[2].StageTitle = null;
+  input.objects[2].reward = { __uuid__: uuid };
+  const deferred = Object.freeze({
+    StageBuffers: 'StageBufferList', HeroList: 'HeroListComponent', reward: 'Prefab',
+    StageTitle: 'Label', newSign: 'Node',
+  });
+  assert.throws(() => scanBindings(ts, input), /Unsupported property type StageBufferList/);
+  assert.deepEqual([...scanFields(ts, input.source, input.className, deferred)], [['root', 'Node'], ['title', 'Label']]);
+  assert.deepEqual(scanBindings(ts, { ...input, deferred }).bindings, [
+    { name: 'root', type: 'Node', sourceNode: 3 },
+    { name: 'title', type: 'Label', sourceNode: 3 },
+  ]);
+  for (const name of Object.keys(deferred)) {
+    const partial = { ...deferred };
+    delete partial[name];
+    assert.throws(() => scanBindings(ts, { ...input, deferred: partial }), new RegExp(name));
+  }
+  input.objects[2].title = ref(3);
+  assert.throws(() => scanBindings(ts, { ...input, deferred }), /title.*cc.Label/);
+});
+
+test('deferred fields must remain unique decorated instance fields of their declared type', () => {
+  const deferred = { icon: 'Sprite' };
+  const scan = field => scanFields(ts, '@ccclass class Example { ' + field + ' }', 'Example', deferred);
+  assert.deepEqual([...scan('@property(Sprite) icon: Sprite;')], []);
+  for (const field of ['', 'icon: Sprite;', '@property(Sprite) image: Sprite;',
+    '@property(Sprite) icon: Label;', '@property(Label) icon: Label;',
+    '@property(Sprite) icon; @property(Sprite) icon;', '@property(Sprite) icon; icon: Label;', '@property icon;',
+    '@property(Sprite) static icon;', '@property([Sprite]) icon: Sprite[];',
+    '@property(Sprite) @property(Sprite) icon;']) {
+    assert.throws(() => scan(field), /icon|@property|property type/, field);
+  }
+  assert.throws(() => scanFields(ts, '@ccclass class Example { @property(cc.HeroList) icon; }',
+    'Example', { icon: 'HeroList' }), /expected HeroList, found cc.HeroList/);
+});
+
+test('rejects invalid deferred records, names and nonliteral type declarations', () => {
+  const input = fixture();
+  for (const deferred of [null, false, [], 'root', new Map(), Object.create({ root: 'Node' }),
+    { [Symbol('root')]: 'Node' }, { get root() { throw new Error('getter executed'); } },
+    { '': 'Node' }, { 'bad-name': 'Node' }, { constructor: 'Node' }, { ['__proto__']: 'Node' },
+    { root: '' }, { root: null }, { root: 1 }, { root: ['Node'] }, { root: ' Node' },
+    { root: 'Node[]' }, { root: 'Node()' }, { root: 'cc..Node' }, { root: 'prototype' }]) {
+    assert.throws(() => scanBindings(ts, { ...input, deferred }), /deferred/);
+  }
 });
 
 test('validates script and field component backlinks including duplicate links and types', () => {

@@ -31,11 +31,22 @@ function checkGlobals(ts, globals) {
 }
 
 function metadata(settings, graph, resources) {
-  const { className, bindings, shortcuts = {}, clips = {} } = settings;
+  const { className, bindings, shortcuts = {}, clips = {}, controls = [], deferred = {} } = settings;
   if (!className || typeof className !== 'string' || className.length > 256) throw new Error('Invalid className');
   if (!Array.isArray(bindings) || bindings.length > 256) throw new Error('Invalid component bindings');
-  const names = new Set();
-  for (const { name, type } of bindings) {
+  if (!Array.isArray(controls) || bindings.length + controls.length > 256) throw new Error('Invalid controls');
+  // Supplement the original fields only with native generated controls which
+  // the importer resolves by the creator component and local control ID.
+  for (const { type, target } of controls) {
+    if (!['Node', 'Sprite', 'Label', 'RichText', 'UIOpacity'].includes(type) ||
+        !Number.isSafeInteger(target?.generatedBy) || target.generatedBy < 0 ||
+        !Number.isInteger(target.key) || target.key < 0 || target.key > 65535) {
+      throw new Error('Invalid generated control target');
+    }
+  }
+  const allBindings = [...bindings, ...controls.map(({ name, type }) => ({ name, type }))];
+  const names = new Set(Object.keys(deferred));
+  for (const { name, type } of allBindings) {
     field(name);
     if (names.has(name)) throw new Error('Duplicate binding ' + name);
     names.add(name);
@@ -62,7 +73,7 @@ function metadata(settings, graph, resources) {
         !Number.isSafeInteger(ref.spriteSliceId ?? 0)) throw new Error('Invalid SpriteFrame ' + key);
   }
   const deps = Object.fromEntries(Object.entries(graph.modules).map(([id, { deps }]) => [id, deps]));
-  return { entry: graph.entry, className, bindings, shortcuts, clips, resources, deps };
+  return { entry: graph.entry, className, bindings: allBindings, shortcuts, clips, resources, deps };
 }
 
 export function sha256(bytes) {

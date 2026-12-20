@@ -47,21 +47,26 @@ export function prepareComponent(ts, folder, options, objects) {
   scriptPath(script);
   if (!source.endsWith('.ts')) throw new Error('Expected a component .ts source');
   const { uuid } = json(read(root, source + '.meta', 65536));
-  const scan = scanBindings(ts, { source: read(root, source, 4 * MiB), uuid, objects, className, ownerComponent });
+  const scan = scanBindings(ts, {
+    source: read(root, source, 4 * MiB), uuid, objects, className, ownerComponent, deferred: runtime.deferred,
+  });
   const settings = { ...runtime, script, className, source, bindings: scan.bindings };
   const compiled = compileComponent(ts, root, settings, {});
   const sidecar = '(\n    schema_version: 2,\n    guid: ((' + scan.guidBytes.join(', ') +
     ')),\n    importer: Script,\n)\n';
   const behaviour = {
     ownerComponent: scan.ownerComponent, script, guidBytes: scan.guidBytes, sceneFields,
-    entityFields: scan.bindings.map(({ name, sourceNode }) => ({ name, target: { reference: name, sourceNode } })),
+    entityFields: [
+      ...scan.bindings.map(({ name, sourceNode }) => ({ name, target: { reference: name, sourceNode } })),
+      ...(runtime.controls ?? []).map(({ name, target }) => ({ name, target })),
+    ],
   };
   return { settings, behaviour, sidecar, ...compiled };
 }
 
 function compileComponent(ts, root, settings, resources) {
   const { bindings, source, className } = settings;
-  const fields = scanFields(ts, read(root, source, 4 * MiB), className);
+  const fields = scanFields(ts, read(root, source, 4 * MiB), className, settings.deferred);
   if (fields.size !== bindings.length || bindings.some(({ name, type }) => fields.get(name) !== type)) {
     throw new Error('Serialized properties changed in ' + source + '. Rebind the component before building.');
   }

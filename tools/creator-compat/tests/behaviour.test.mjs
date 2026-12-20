@@ -245,3 +245,21 @@ test('a saved change during compilation cancels publication', t => {
   assert.equal(compileProject(ts, f.project).changed, 1);
   assert.match(f.read(), /'newer'/);
 });
+
+test('explicitly deferred properties and supplemental controls revalidate before Play', t => {
+  const f = fixture(t);
+  const extended = source.replace('  onLoad()', '  @property(Prefab) reward: Prefab = null;\n  onLoad()');
+  f.write('CreatorScripts/Greeting.ts', extended);
+  const control = { name: 'detail', type: 'Label', target: { generatedBy: 1, key: 2 } };
+  const configured = { ...options, deferred: { reward: 'Prefab' }, controls: [control] };
+  const result = prepareComponent(ts, f.root, configured, prefab);
+  assert.deepEqual(result.behaviour.entityFields.at(-1), { name: 'detail', target: control.target });
+  f.write('ProjectSettings/CreatorScripts.json', { schemaVersion: 1, components: [result.settings] });
+  compileProject(ts, f.project);
+  for (const [key, value] of [['name','reward'], ['name','title'], ['target',{ key: -1 }]]) {
+    assert.throws(() => prepareComponent(ts, f.root, { ...configured, controls: [{ ...control, [key]: value }] }, prefab),
+      /Duplicate binding|Invalid generated/);
+  }
+  f.write('CreatorScripts/Greeting.ts', source);
+  assert.throws(() => compileProject(ts, f.project), /deferred field reward/);
+});
