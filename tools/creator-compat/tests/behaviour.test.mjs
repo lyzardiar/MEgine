@@ -951,7 +951,10 @@ test('read-only project audit locates calls omitted by each component without ev
     '  end() {}',
     '}',
   ].join('\n'));
-  f.write('CreatorScripts/main.ts', 'export { Helper } from "./helper";');
+  f.write('CreatorScripts/main.ts', [
+    'import { Helper } from "./helper";',
+    'export const run = () => new Helper().end();',
+  ].join('\n'));
   const projection = { className: 'Helper', mode: 'namedClass', members: ['go'] };
   const component = readSettings.components[0];
   component.projections = { 'helper.ts': projection };
@@ -962,6 +965,10 @@ test('read-only project audit locates calls omitted by each component without ev
   const result = auditProject(ts, f.project);
   assert.equal(result.modules, 2);
   assert.equal(result.omittedCalls, 1);
+  assert.equal(result.omittedInstances, 1);
+  assert.deepEqual(result.entries[0].instances, [
+    { location: 'main.ts:2:39', file: 'helper.ts', className: 'Helper', method: 'end' },
+  ]);
   assert.deepEqual(result.entries[0].classes[0], {
     file: 'helper.ts', className: 'Helper', requested: 1, members: ['go'], added: [],
     omittedCalls: [{ caller: 'go', method: 'engage', line: 3, column: 15 }],
@@ -971,6 +978,7 @@ test('read-only project audit locates calls omitted by each component without ev
   f.write('ProjectSettings/CreatorScripts.json', readSettings);
   const complete = auditProject(ts, f.project);
   assert.equal(complete.omittedCalls, 0);
+  assert.equal(complete.omittedInstances, 0);
   assert.deepEqual(complete.entries[0].classes[0].added, ['engage', 'end']);
   component.entry = '../outside.ts';
   f.write('ProjectSettings/CreatorScripts.json', readSettings);
