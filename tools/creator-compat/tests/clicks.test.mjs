@@ -198,3 +198,94 @@ test('mounted buttons verify receiver metadata, links, deferred fields and publi
     assert.throws(() => prepare(), /button method/);
   }
 });
+
+function dynamicFixture(t, handlers = ['accept', 'cancel']) {
+  const dir = mkdtempSync(path.join(tmpdir(), 'me-rebound-'));
+  t.after(() => rmSync(dir, { force:true, recursive:true }));
+  writeFileSync(path.join(dir, 'Page.ts.meta'), JSON.stringify({ uuid }));
+  writeFileSync(path.join(dir, 'Page.ts'), [
+    "import { Component, Button, _decorator } from 'cc';",
+    "import { Window } from './Window';",
+    "@_decorator.ccclass('Page') export class Page extends Component {}",
+    "export function setup(page, bridge) {",
+    "  const [panel, button] = page.node.children;",
+    "  bridge.mount(button, Button);",
+    "  bridge.mount(panel, Window, { button });",
+    "}",
+  ].join('\n'));
+  writeFileSync(path.join(dir, 'Window.ts'), [
+    "import { Component, Button, EventHandler, _decorator } from 'cc';",
+    "@_decorator.ccclass('Dialog') export class Window extends Component {",
+    "  onLoad() {",
+    "    const ev = new EventHandler();",
+    "    ev.component='Dialog'; ev.target=this.node; ev.handler='accept'; ev.customEventData='7';",
+    "    this.button.getComponent(Button).clickEvents=[ev];",
+    "  }",
+    "  accept(button, value) {",
+    "    console.log('accept',button.node.name,value);",
+    "    const ev = new Component.EventHandler();",
+    "    ev.component='Dialog'; ev.target=this.node; ev.handler='cancel';",
+    "    button.clickEvents=[ev];",
+    "  }",
+    "  cancel(button, value='empty') { console.log('cancel',value); button.interactable=false; }",
+    "  private hidden() {}",
+    "}",
+  ].join('\n'));
+  return prepareComponent(ts, dir, {
+    source: 'Page.ts', className:'Page', script:'scripts/Page.js', entry:'Page.ts',
+    dynamicHandlers:[{ source:'Window.ts', className:'Dialog', handlers }],
+  }, source);
+}
+
+test('runtime Button clicks use current EventHandlers, optional custom data and the live owner context', async t => {
+  const { output } = dynamicFixture(t);
+  const api = (await import('data:text/javascript;base64,' + Buffer.from(output).toString('base64'))).default;
+  const id = lo => ({lo,hi:0});
+  const log = [];
+  let hidden = false;
+  const install = (lo, fields = {}) => {
+    const ctx = { entity:id(lo), log:{ info:s => log.push([lo, s]) },
+      getNodeInfo:e => ({ name:'node'+e.lo, active: !hidden || e.lo !== 5, children:e.lo === 4 ? [id(5),id(6)] : [] }) };
+    const call = (hook, arg) => api[hook].call(fields, ctx, arg);
+    for (const hook of ['onAwake','onEnable','onStart']) call(hook);
+    return call;
+  };
+  const tick = install(4);
+  const click = install(6, { creatorButton:id(6) });
+  const wrong = install(9, { creatorButton:id(6) });
+  assert.throws(() => wrong('onCanvasClick', 1), /Invalid native button/);
+  hidden = true;
+  click('onCanvasClick', 1);
+  tick('onUpdate', .1);
+  hidden = false;
+  click('onCanvasClick', 1);
+  assert.equal(log.length, 0);
+  tick('onUpdate', .1);
+  click('onCanvasClick', 1);
+  tick('onUpdate', .1);
+  click('onCanvasClick', 1);
+  tick('onUpdate', .1);
+  assert.deepEqual(log, [[4, '[Page] accept node6 7'], [4, '[Page] cancel empty']]);
+  tick('onDestroy');
+  const restored = install(4);
+  click('onCanvasClick', 1);
+  restored('onUpdate', .1);
+  assert.deepEqual(log.at(-1), [4, '[Page] accept node6 7']);
+});
+
+test('dynamic Button declarations only grant explicitly selected public methods', async t => {
+  for (const name of ['onLoad','constructor','hidden','removed']) {
+    assert.throws(() => dynamicFixture(t, [name]), /button method/);
+  }
+  const { output } = dynamicFixture(t, ['cancel']);
+  const api = (await import('data:text/javascript;base64,' + Buffer.from(output).toString('base64'))).default;
+  const id = lo => ({lo,hi:0}), page = {}, relay = { creatorButton:id(6) };
+  const ctx = { entity:id(4), getNodeInfo:e=>({ active:true, children:e.lo===4?[id(5),id(6)]:[] }) };
+  const button = { entity:id(6) };
+  for (const hook of ['onAwake','onEnable','onStart']) {
+    api[hook].call(page, ctx);
+    api[hook].call(relay, button);
+  }
+  api.onCanvasClick.call(relay, button, 1);
+  assert.throws(() => api.onUpdate.call(page, ctx, .1), /Unbound runtime button method Dialog.accept/);
+});

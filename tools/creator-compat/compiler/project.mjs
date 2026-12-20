@@ -112,8 +112,12 @@ function compileComponent(ts, root, settings, resources) {
   if (fields.size !== bindings.length || bindings.some(({ name, type }) => fields.get(name) !== type)) {
     throw new Error('Serialized properties changed in ' + source + '. Rebind the component before building.');
   }
-  const delegates = settings.mountedHandlers ?? [];
-  if (!Array.isArray(delegates) || delegates.length > 64) throw new Error('Invalid mounted handlers');
+  const mounted = settings.mountedHandlers ?? [];
+  const dynamic = settings.dynamicHandlers ?? [];
+  if (!Array.isArray(mounted) || !Array.isArray(dynamic) || mounted.length + dynamic.length > 64) {
+    throw new Error('Invalid mounted handlers');
+  }
+  const delegates = [...mounted, ...dynamic];
   const owners = new Set([className]);
   let count = (settings.handlers ?? []).length;
   for (const child of delegates) {

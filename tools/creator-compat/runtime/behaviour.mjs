@@ -18,6 +18,8 @@ export function createBehaviour(spec, makeModules) {
   const receivers = new Map();
   const direct = spec.handlers ?? [];
   const mountedHandlers = spec.mountedHandlers ?? [];
+  const dynamicHandlers = spec.dynamicHandlers ?? [];
+  if (dynamicHandlers.length) fields.creatorButton = { type: 'entity' };
   const handlers = new Set([...direct, ...mountedHandlers.flatMap(child => child.handlers)]);
   if (handlers.size) {
     fields.creatorReceiver = { type: 'entity' };
@@ -31,9 +33,14 @@ export function createBehaviour(spec, makeModules) {
   function relay(receiver) {
     return (ctx, event, count) => {
       if (event !== 'click') return;
-      const method = receiver.creatorHandler;
-      if (!handlers.has(method)) throw new Error('Unbound button handler ' + method);
-      const route = receivers.get(key(receiver.creatorReceiver) + ':' + method);
+      const runtime = dynamicHandlers.length && receiver.creatorButton;
+      const method = runtime ? null : receiver.creatorHandler;
+      if (runtime) {
+        if (!key(ctx.entity) || key(ctx.entity) !== key(runtime) || receiver.creatorHandler) {
+          throw new Error('Invalid native button receiver');
+        }
+      } else if (!handlers.has(method)) throw new Error('Unbound button handler ' + method);
+      const route = receivers.get(runtime ? key(runtime) + ':@' : key(receiver.creatorReceiver) + ':' + method);
       if (!route?.endpoint.active) return;
       const { endpoint, instance } = route;
       if (endpoint.pending.length >= 128) throw new Error('Too many pending clicks on ' + spec.className);
@@ -62,6 +69,12 @@ export function createBehaviour(spec, makeModules) {
       }
     }
     function registerMounted(instance) {
+      if (instance instanceof Button && dynamicHandlers.length) {
+        const address = key(instance.node.entity) + ':@';
+        if (receivers.has(address)) throw new Error('Ambiguous native button');
+        addresses.push(address);
+        receivers.set(address, { endpoint, instance });
+      }
       for (const { className, handlers } of mountedHandlers) {
         if (classes.get(className) === instance.constructor) register(instance, handlers);
       }
@@ -83,7 +96,44 @@ export function createBehaviour(spec, makeModules) {
     const motions = createTweens();
     const cc = nodes.cc;
     const classes = new Map();
-    const disallowMultiple = new WeakSet();
+    // Rebound buttons send clicks to the graph that mounted this native node.
+    // Only public callbacks selected from the TypeScript source are callable.
+    const dynamic = new Map(dynamicHandlers.map(row => [row.className, new Set(row.handlers)]));
+    class EventHandler {
+      constructor() {
+        this.target = null;
+        this.component = this.handler = this.customEventData = '';
+      }
+      emit(args) {
+        if (!dynamic.get(this.component)?.has(this.handler)) {
+          throw new Error('Unbound runtime button method ' + this.component + '.' + this.handler);
+        }
+        const klass = classes.get(this.component);
+        if (!(this.target instanceof cc.Node) || !this.target.isValid || !this.target.activeInHierarchy) return;
+        const owner = klass && this.target.getComponent(klass);
+        if (!owner?.isValid || owner.enabled === false) return;
+        const params = this.customEventData == null || this.customEventData === ''
+          ? args : [...args, this.customEventData];
+        owner[this.handler](...params);
+      }
+      static emitEvents(events, ...args) {
+        if (!Array.isArray(events) || events.length > 128) throw new Error('Invalid runtime button event list');
+        for (const event of events.slice()) {
+          if (!(event instanceof EventHandler)) throw new TypeError('Expected a cc.EventHandler');
+          event.emit(args);
+        }
+      }
+    }
+    class Button extends cc.Component {
+      constructor() {
+        super();
+        this.enabled = this.interactable = true;
+        this.clickEvents = [];
+      }
+    }
+    cc.Button = Button;
+    cc.EventHandler = cc.Component.EventHandler = EventHandler;
+    const disallowMultiple = new WeakSet([Button]);
     const mounted = [];
     const frames = new Map();
     const console = {};
@@ -98,7 +148,7 @@ export function createBehaviour(spec, makeModules) {
         function register(ctor) {
           const className = typeof name === 'string' && name ? name : ctor.name;
           if (classes.has(className) && classes.get(className) !== ctor &&
-              mountedHandlers.some(child => child.className === className)) {
+              (dynamic.has(className) || mountedHandlers.some(child => child.className === className))) {
             throw new Error('Ambiguous mounted class ' + className);
           }
           classes.set(className, ctor);
@@ -439,7 +489,7 @@ export function createBehaviour(spec, makeModules) {
       component.onLoad?.();
       try {
         if (direct.length) register(component, direct);
-        for (const { className } of mountedHandlers) {
+        for (const { className } of [...mountedHandlers, ...dynamicHandlers]) {
           if (!mounted.some(child => child.constructor === classes.get(className))) {
             throw new Error('Missing mounted button receiver ' + className + ' during setup');
           }
@@ -485,6 +535,10 @@ export function createBehaviour(spec, makeModules) {
                   if (!host().getNodeInfo(source)) continue;
                   if (instance !== component && (!instance.isValid || instance.enabled === false ||
                       !instance.node.activeInHierarchy)) continue;
+                  if (method === null) {
+                    if (instance.interactable) EventHandler.emitEvents(instance.clickEvents, instance);
+                    continue;
+                  }
                   const target = nodes.nodeFor(source);
                   instance[method]({ target, currentTarget: target, type: 'click', count }, data);
                 }
@@ -536,7 +590,8 @@ export function createBehaviour(spec, makeModules) {
   return {
     fields,
     onAwake(ctx) {
-      const invoke = handlers.size && this.creatorHandler ? relay(this) : createInstance(this);
+      const isRelay = (handlers.size && this.creatorHandler) || (dynamicHandlers.length && this.creatorButton);
+      const invoke = isRelay ? relay(this) : createInstance(this);
       states.set(this, invoke);
       invoke(ctx, 'awake');
     },
