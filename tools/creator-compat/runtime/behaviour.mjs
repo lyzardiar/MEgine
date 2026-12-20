@@ -201,44 +201,61 @@ export function createBehaviour(spec, makeModules) {
       decRef() { if (this.refCount > 0) this.refCount--; return this; }
     }
     const audioClips = new Map();
+    function resourceType(path) {
+      if (Object.hasOwn(spec.audioClips ?? {}, path)) return cc.AudioClip;
+      if (Object.hasOwn(spec.skeletons ?? {}, path)) return SkeletonData;
+      if (Object.hasOwn(spec.atlases ?? {}, path)) return cc.SpriteAtlas;
+      return cc.SpriteFrame;
+    }
+    function resource(path, type, load) {
+      if (type === cc.AudioClip) {
+        const binding = Object.hasOwn(spec.audioClips ?? {}, path) && spec.audioClips[path];
+        if (load && binding && !audioClips.has(path)) {
+          audioClips.set(path, nodes.audioClip(receiver[binding], path));
+        }
+        const clip = audioClips.get(path);
+        return clip && clip.getDuration() > 0 ? clip : null;
+      }
+      if (type === SkeletonData) {
+        if (load && Object.hasOwn(spec.skeletons ?? {}, path) && !skeletons.has(path)) {
+          skeletons.set(path, new SkeletonData(path));
+        }
+        return skeletons.get(path) ?? null;
+      }
+      if (type === cc.SpriteAtlas) {
+        if (load && Object.hasOwn(spec.atlases ?? {}, path) && !atlases.has(path)) {
+          atlases.set(path, new cc.SpriteAtlas(path));
+        }
+        return atlases.get(path) ?? null;
+      }
+      if (type !== cc.SpriteFrame || !Object.hasOwn(spec.resources ?? {}, path)) return null;
+      return load ? frameAt(path) : frames.get(path) ?? null;
+    }
     cc.resources = {
-      load(path, type, done) {
-        const audioBinding = Object.hasOwn(spec.audioClips ?? {}, path) && spec.audioClips[path];
-        if (done == null) { done = type; type = audioBinding ? cc.AudioClip : cc.SpriteFrame; }
+      get(path, type) {
+        return typeof path === 'string' ? resource(path, type ?? resourceType(path), false) : null;
+      },
+      load(paths, type, done) {
+        if (done == null) { done = type; type = null; }
         if (typeof done !== 'function') throw new TypeError('resources.load needs a callback');
+        // Snapshot requests before yielding. One batch uses one clock entry
+        // and one callback, even when multiple paths name the same frame.
+        const batch = Array.isArray(paths);
+        const requested = batch ? paths.slice() : [paths];
         clock.setTimeout(() => {
-          if (type === cc.AudioClip) {
-            if (audioBinding && !audioClips.has(path)) {
-              audioClips.set(path, nodes.audioClip(receiver[audioBinding], path));
+          const loaded = [];
+          for (const path of requested) {
+            if (typeof path !== 'string') return done(new TypeError('Expected a resource path'), null);
+            const kind = type ?? resourceType(path);
+            const asset = resource(path, kind, true);
+            if (!asset) {
+              const label = kind === SkeletonData ? 'sp.SkeletonData' : kind === cc.AudioClip ? 'AudioClip'
+                : kind === cc.SpriteAtlas ? 'SpriteAtlas' : 'SpriteFrame';
+              return done(new Error('No imported ' + label + ' for ' + path), null);
             }
-            const clip = audioClips.get(path);
-            if (!clip || !(clip.getDuration() > 0)) done(new Error('No imported AudioClip for ' + path), null);
-            else done(null, clip);
-            return;
+            loaded.push(asset);
           }
-          if (type === SkeletonData) {
-            if (!spec.skeletons || !Object.hasOwn(spec.skeletons, path)) {
-              done(new Error('No imported sp.SkeletonData for ' + path), null);
-              return;
-            }
-            if (!skeletons.has(path)) skeletons.set(path, new SkeletonData(path));
-            done(null, skeletons.get(path));
-            return;
-          }
-          if (type === cc.SpriteAtlas) {
-            if (!Object.hasOwn(spec.atlases, path)) {
-              done(new Error('No imported SpriteAtlas for ' + path), null);
-              return;
-            }
-            if (!atlases.has(path)) atlases.set(path, new cc.SpriteAtlas(path));
-            done(null, atlases.get(path));
-            return;
-          }
-          if (type !== cc.SpriteFrame || !Object.hasOwn(spec.resources, path)) {
-            done(new Error('No imported SpriteFrame for ' + path), null);
-            return;
-          }
-          done(null, frameAt(path));
+          done(null, batch ? loaded : loaded[0]);
         }, 0);
       },
     };

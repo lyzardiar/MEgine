@@ -370,6 +370,57 @@ test('missing resource maps and partial roots stop cached Play before replacing 
   assert.equal(run().reused, 1);
 });
 
+test('resources.load snapshots batches, preserves order and caches by asset type', async t => {
+  const f = fixture(t);
+  f.write('CreatorScripts/main.ts', `
+    import { resources, SpriteAtlas, SpriteFrame } from 'cc';
+    export {Greeting} from './Greeting';
+    export const globals = {Message:'ok'};
+    export function launch(c) {
+      const key = 'a/spriteFrame';
+      if (resources.get(key) !== null) throw Error('eager load');
+      const paths = [key, 'a', key];
+      resources.load(paths, (err, values) => {
+        if (err) throw err;
+        const [first, atlas, last] = values;
+        if (values.length !== 3 || first !== last || !(first instanceof SpriteFrame) ||
+            !(atlas instanceof SpriteAtlas) || resources.get(key) !== first ||
+            resources.get(key, SpriteAtlas) !== null || resources.get('a') !== atlas ||
+            resources.get('a/icon', SpriteFrame) !== atlas.getSpriteFrame('icon')) throw Error('bad batch');
+        c.title.string = 'mixed';
+      });
+      paths.length = 0;
+      resources.load([key, key], SpriteFrame, (err, values) => {
+        if (err || values.length !== 2 || values.some(v => v !== resources.get(key))) throw Error('typed batch');
+        c.title.string = 'typed';
+      });
+      resources.load([], (err, values) => {
+        if (err || !Array.isArray(values) || values.length) throw Error('bad empty batch');
+        c.title.string = 'empty';
+      });
+      for (const bad of ['missing', 42]) {
+        resources.load([key, bad, 'a'], SpriteFrame, (err, values) => {
+          if (!err || values !== null) throw Error('partial result');
+          c.title.string = err.message;
+        });
+      }
+      c.title.string = 'requested';
+    }`);
+  f.write('Migration/script-resources.json', {
+    'a/spriteFrame': ref, 'a/icon': { ...ref, atlas: true, atlasRoot: 'a' },
+  });
+  compileProject(ts, f.project);
+  const api = await evaluate(f.read());
+  const a = instance();
+  for (const hook of ['onAwake','onEnable','onStart']) api[hook].call(a.receiver, a.context());
+  assert.equal(a.calls.at(-1), 'requested');
+  const start = a.calls.length;
+  for (let tick = 0; tick < 2; ++tick) api.onUpdate.call(a.receiver, a.context(), 0.125);
+  assert.deepEqual(a.calls.slice(start), [
+    'mixed', 'typed', 'empty', 'No imported SpriteFrame for missing', 'Expected a resource path',
+  ]);
+});
+
 test('atlas frame loading preserves identity, path boundaries and strict native references', async t => {
   const f = fixture(t);
   f.write('CreatorScripts/main.ts', `
