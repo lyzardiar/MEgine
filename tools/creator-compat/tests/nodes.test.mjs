@@ -185,3 +185,23 @@ test('Cloud worldPosition follows translated and scaled UI ancestors with staged
     next();
     assert.throws(() => child.worldPosition, /Cycle/);
 });
+
+test('async sprite callbacks can check node and component lifetime independently of active state', () => {
+    const { cc, root, infos, beginFrame, bindComponent, dispose } = fixture();
+    const mask = root.getChildByName('mask');
+    const sprite = mask.getComponent(cc.Sprite);
+    const component = bindComponent(mask, new cc.Component());
+    assert.equal(mask.active, false);
+    assert.ok(mask.isValid && sprite.isValid && cc.isValid(component));
+    assert.equal(cc.isValid(null), false);
+    infos[1].hasImage = false;
+    beginFrame();
+    assert.equal(cc.isValid(sprite), false);
+    assert.ok(mask.isValid && component.isValid);
+    infos[1] = null;
+    beginFrame();
+    assert.equal(mask.isValid, false);
+    assert.equal(component.isValid, false);
+    dispose();
+    assert.equal(cc.isValid(root), false);
+});

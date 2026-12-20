@@ -68,6 +68,13 @@ export function createNodes(host, clock) {
 
     class Component {
         constructor() { this.node = null; }
+        get isValid() {
+            if (!this.node?.isValid) return false;
+            if (this instanceof Sprite) return Boolean(info(this.node).hasImage);
+            if (this instanceof Label) return Boolean(info(this.node).hasText);
+            if (this instanceof UIOpacity) return groupAlpha(this.node) != null;
+            return this.node._components.includes(this);
+        }
         getComponent(type) { return this.node.getComponent(type); }
         getComponents(type) { return this.node.getComponents(type); }
         getComponentInChildren(type) { return this.node.getComponentInChildren(type); }
@@ -207,6 +214,7 @@ export function createNodes(host, clock) {
             this._components = [];
             this._nativeComponents = new Map();
         }
+        get isValid() { return !disposed && Boolean(info(this)); }
         get name() { return info(this)?.name ?? ''; }
         get parent() { return nodeFor(info(this)?.parent); }
         get children() { return (info(this)?.children ?? []).map(nodeFor); }
@@ -304,6 +312,10 @@ export function createNodes(host, clock) {
         if (!node) nodes.set(key, node = new Node(entity));
         return node;
     }
+    function isValid(value) {
+        if (value instanceof Component || value instanceof Node) return value.isValid;
+        return value != null;
+    }
     function beginFrame() { snapshots.clear(); }
     function dispose() {
         for (const node of nodes.values()) {
@@ -317,7 +329,7 @@ export function createNodes(host, clock) {
     }
     return {
         cc: { Vec2, Vec3, v2: (...args) => new Vec2(...args), v3: (...args) => new Vec3(...args),
-            Component, Label, RichText, Sprite, SpriteFrame, Node, UIOpacity,
+            Component, Label, RichText, Sprite, SpriteFrame, Node, UIOpacity, isValid,
             Color, color: (...args) => new Color(...args), clamp, Enum },
         nodeFor, bindComponent, beginFrame, dispose,
     };
