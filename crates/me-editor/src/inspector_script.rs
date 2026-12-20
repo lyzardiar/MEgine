@@ -8,6 +8,9 @@ use me_script::{ScriptComponents, ScriptEntityRef, ScriptError, ScriptFault, Scr
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
 use std::path::Path;
 
+#[path = "inspector_script/creator_source.rs"]
+pub(crate) mod creator_source;
+
 const FAULT: [f32; 4] = hex(0x2E1A1E);
 const DRIFT: [f32; 4] = hex(0x282014);
 const ROW_PAD: f32 = 8.0;
@@ -53,12 +56,14 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
     let drift = schema.map_or(0, |schema| slot.fields.iter().filter(|saved| !schema.fields.iter().any(|field| field.name == saved.name && field.field_type == ScriptFieldType::of(&saved.value))).count());
     let resolved = schema.map(|schema| schema.module_specifier.as_str()).unwrap_or(&slot.script_path);
     let resolved = if let Some(ScriptError::Fault(fault)) = compile { fault.script_path.as_str() } else { resolved };
+    let creator = creator_source::lookup(state, resolved);
     let file = Path::new(resolved).file_name().and_then(|name| name.to_str()).unwrap_or("Script");
     let name = Path::new(file).file_stem().and_then(|name| name.to_str()).unwrap_or(file);
     let compact = width < 240.0;
     let title = if missing { format!("Missing ({file})") }
         else if let Some(ScriptError::Fault(fault)) = compile && file.to_ascii_lowercase().ends_with(".ts") { fault.location.as_ref().map_or("TS Compile Error".into(), |at| format!("TS Compile Error (:{})", at.line)) }
         else if compile.is_some() { "Compile Error".into() } else if !assigned { "Script (Unassigned)".into() }
+        else if creator.is_some() { format!("{name} (TypeScript)") }
         else if compact { name.to_owned() } else { format!("{name} (Script)") };
     let status = if fault.is_some() { format!("FAULTED · #{id}") }
         else if runtime.is_some_and(|s| s.currently_enabled) {
@@ -108,13 +113,19 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
     tree.add_child(parent, body);
     if let Some(receipt) = reload { reload_card(tree, app, state, body, width, id, receipt); }
     let narrow = width < 260.0;
-    let row = property(tree, body, &format!("ScriptAsset_{id}"), "Script", "asset", narrow, false, 24.0);
+    let row = property(tree, body, &format!("ScriptAsset_{id}"), if creator.is_some() { "Generated JS" } else { "Script" }, "asset", narrow, false, 24.0);
     let asset_id = format!("ScriptAssetPick_{id}");
     let hint = if assigned { file } else { "None (Script Asset) · Pick or drop .js" };
     picker(tree, state, row, &asset_id, hint, missing, structure_editable, Some(ic::FILE_CODE_2));
     let has_file = assigned && !missing && assets::safe_asset(state, resolved).is_some();
-    button(tree, state, row, &format!("ScriptLocate_{id}"), if narrow { "" } else { "Locate" }, Some(ic::SEARCH), narrow.then_some(22.0), has_file);
-    button(tree, state, row, &format!("ScriptOpen_{id}"), if narrow { "" } else if file.to_ascii_lowercase().ends_with(".ts") { "VS Code" } else { "Open" }, Some(ic::LINK), narrow.then_some(22.0), has_file);
+    if let Some(source) = &creator {
+        button(tree, state, row, &format!("ScriptLocate_{id}"), "Preview JS", None, None, has_file);
+        source_controls(tree, state, body, source, &format!("ScriptEditTs_{}_{id}", entity.to_bits()),
+            &format!("ScriptCopyTs_{}_{id}", entity.to_bits()), width);
+    } else {
+        button(tree, state, row, &format!("ScriptLocate_{id}"), if narrow { "" } else { "Locate" }, Some(ic::SEARCH), narrow.then_some(22.0), has_file);
+        button(tree, state, row, &format!("ScriptOpen_{id}"), if narrow { "" } else if file.to_ascii_lowercase().ends_with(".ts") { "VS Code" } else { "Open" }, Some(ic::LINK), narrow.then_some(22.0), has_file);
+    }
     let priority = DraftTarget::ExecutionPriority(entity, id);
     let row = property(tree, body, &format!("ScriptPriority_{id}"), "Execution Priority", "i32", narrow, false, 24.0);
     input_box(tree, state, row, priority, &slot.execution_priority.to_string(), None, false, structure_editable);
@@ -340,8 +351,11 @@ fn diagnostic(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, width: f
     button(tree, state, card, &format!("ScriptJumpConsole_{id}"), "Jump to Console", None, None, true);
     if !runtime {
         if let Some(loc) = &fault.location {
-            let label = if width < 260.0 { format!("VS Code :{}:{}", loc.line, loc.col) } else { format!("Open in VS Code :{}:{}", loc.line, loc.col) };
-            button(tree, state, card, &format!("ScriptOpenIde_{id}"), &label, Some(ic::FILE_CODE_2), None, true);
+            let path = state.rel_path(Path::new(&loc.script_path));
+            let source = creator_source::lookup(state, &path);
+            let label = if source.is_some() { "Edit TypeScript".to_owned() }
+                else if width < 260.0 { format!("VS Code :{}:{}", loc.line, loc.col) } else { format!("Open in VS Code :{}:{}", loc.line, loc.col) };
+            button(tree, state, card, &format!("ScriptOpenIde_{id}"), &label, Some(ic::FILE_CODE_2), None, source.is_none_or(|source| source.available()));
         }
         button(tree, state, card, &format!("ScriptReload_{id}"), "Reload Schema", None, None, true);
     }
@@ -428,14 +442,37 @@ fn wrap_line(line: &str, width: f32) -> Vec<String> {
     lines
 }
 
+fn source_controls(tree: &mut UiTree, state: &EditorState, body: UiNodeId, source: &creator_source::Source, edit: &str, copy: &str, width: f32) {
+    use creator_source::Source;
+    let (message, color) = match source {
+        Source::Ready(path) => (path.clone(), pk::TEXT),
+        Source::Missing(path) => (format!("Missing or linked TypeScript source: {path}"), pk::WARN),
+        Source::Invalid(issue) => (issue.to_string(), pk::WARN),
+    };
+    wrapped(tree, body, &format!("{edit}::path"), &message, color, width - 2.0 * ROW_PAD);
+    if !source.available() { return; }
+    let parent = if width < 270.0 { body } else {
+        let row = kit::row(tree, format!("{edit}::actions"), 24.0, 4.0, [0.0; 2]);
+        tree.add_child(body, row);
+        row
+    };
+    button(tree, state, parent, edit, "Edit TypeScript", Some(ic::FILE_CODE_2), None, true);
+    button(tree, state, parent, copy, "Copy Source Path", None, None, true);
+}
+
 pub(crate) fn asset_summary(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, path: &Path, width: f32) {
     let card = column(tree, "ScriptSchemaCard", 3.0, ROW_PAD);
     tree.add_child(parent, card);
     let narrow = (width < 260.0).then_some((width - 2.0 * ROW_PAD).max(22.0));
-    button(tree, state, card, "AssetOpenScriptExternalBtn", "Open in VS Code", Some(ic::FILE_CODE_2), narrow, true);
+    let path = state.rel_path(path);
+    if let Some(source) = creator_source::lookup(state, &path) {
+        wrapped(tree, card, "CreatorGeneratedAsset", "Generated JavaScript · Read-only preview", pk::MUTED, width - 16.0);
+        source_controls(tree, state, card, &source, "AssetEditTypeScript", "AssetCopyTypeScript", width);
+    } else {
+        button(tree, state, card, "AssetOpenScriptExternalBtn", "Open in VS Code", Some(ic::FILE_CODE_2), narrow, true);
+    }
     button(tree, state, card, "DbgRebuildCacheBtn", if narrow.is_some() { "Rebuild Cache" } else { "Rebuild Script Cache" }, Some(ic::REFRESH_CW), narrow, !state.is_playing);
     button(tree, state, card, "AssetReloadSchemaBtn", "Reload Schema", Some(ic::ROTATE_CCW), narrow, true);
-    let path = state.rel_path(path);
     match state.script_ui.read_schema(&state.project_root, None, &path, None, !state.is_playing).result {
         Ok(schema) => {
             if schema.fields.is_empty() { wrapped(tree, card, "ScriptSchemaCard::fields", "No exported fields", pk::MUTED, width - 16.0); }

@@ -105,15 +105,18 @@ pub(crate) fn attach_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorStat
         let Some(slot) = actions::slot(app, entity, id) else { return };
         let slots = &app.world.get::<me_script::ScriptComponents>(entity).unwrap().slots;
         let index = slots.iter().position(|slot| slot.slot_id == id).unwrap_or(0);
-        let file = assets::slot_path(state, slot).is_some();
+        let path = assets::slot_path(state, slot);
+        let source = super::script::creator_source::lookup(state, path.as_deref().unwrap_or(&slot.script_path));
+        let file = path.is_some();
         let edit = crate::inspector_actions::components::edit_lock(state, entity).is_empty() && actions::scene_owner(app, entity);
         let copied = state.script_ui.copied.is_some() && edit;
         let entries = [
             ("Reset", "Reset Fields to Script Defaults", actions::schema(state, slot).is_some() && edit),
             ("MoveUp", "Move Up (Alt+Up)", index > 0 && edit),
             ("MoveDown", "Move Down (Alt+Down)", index + 1 < slots.len() && edit),
-            ("Locate", "Locate Script in Project", file),
-            ("OpenExt", "Open Script in External Editor", file),
+            ("Locate", if source.is_some() { "Preview Generated JavaScript" } else { "Locate Script in Project" }, file),
+            if let Some(source) = &source { ("EditTs", "Edit TypeScript Source", source.available()) }
+                else { ("OpenExt", "Open Script in External Editor", file) },
             ("Copy", "Copy Script Slot", true),
             ("PasteValues", "Paste Field Values", copied),
             ("PasteNew", "Paste as New Slot", copied),
@@ -235,7 +238,7 @@ pub(crate) fn press(state: &mut EditorState, app: &mut App, id: &str, cursor: [f
     if let Some(action) = id.strip_prefix("ScriptCtx_") {
         if state.open_menu != OpenMenu::ScriptSlotMenu { return true; }
         if let Some((entity, slot)) = state.script_ui.context.filter(|(owner, _)| Some(*owner) == state.inspected_entity())
-            && (matches!(action, "Copy" | "Locate" | "OpenExt") || crate::inspector_actions::components::edit_lock(state, entity).is_empty())
+            && (matches!(action, "Copy" | "Locate" | "OpenExt" | "EditTs") || crate::inspector_actions::components::edit_lock(state, entity).is_empty())
             && !assets::asset_command(state, app, id) {
             actions::slot_action(state, app, entity, slot, action);
         }
@@ -262,6 +265,12 @@ fn activate(state: &mut EditorState, app: &mut App, entity: Entity, id: &str) {
     }
     if let Some((prefix, slot)) = id.rsplit_once('_').and_then(|(prefix, slot)| Some((prefix, slot.parse::<u32>().ok()?))) {
         let key = (entity, slot);
+        if let Some((action @ ("ScriptEditTs" | "ScriptCopyTs"), owner)) = prefix.split_once('_') {
+            if owner.parse::<u64>() == Ok(entity.to_bits()) && let Some(slot) = actions::slot(app, entity, slot) {
+                assets::creator_slot_action(state, slot, action == "ScriptCopyTs");
+            }
+            return;
+        }
         match prefix {
             "Fold_Script" => { if !state.script_ui.folded_slots.remove(&key) { state.script_ui.folded_slots.insert(key); } return; }
             "Fold_ScriptOrphans" => {
@@ -277,13 +286,13 @@ fn activate(state: &mut EditorState, app: &mut App, entity: Entity, id: &str) {
             "ScriptMenu" => { state.script_ui.context = Some(key); state.context_comp = Some(crate::state::CompKind::ScriptSlot(slot)); state.open_menu = OpenMenu::ScriptSlotMenu; return; }
             "ScriptOrphanPrune" => { actions::prune(state, app, entity, slot, None); return; }
             "ScriptJumpConsole" => { script_console::jump_to_console(state, app, entity, slot); return; }
-            "ScriptReloadSource" => { open_reload_source(state, entity, slot, crate::script_debug_ui::open_source); return; }
+            "ScriptReloadSource" => { open_reload_source(state, entity, slot, assets::open_diagnostic); return; }
             "ScriptOpenIde" => {
                 let location = actions::slot(app, entity, slot).and_then(|slot| match state.script_ui.schema(&state.project_root, slot.script_guid, &slot.script_path, None).result.err()? {
                     me_script::ScriptError::Fault(fault) => fault.location,
                     _ => None,
                 });
-                if let Some(location) = location { crate::script_debug_ui::open_source(state, &location); }
+                if let Some(location) = location { assets::open_diagnostic(state, &location); }
                 return;
             }
             _ => {}
@@ -346,7 +355,9 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, ctrl: b
     let Some(entity) = state.inspected_entity() else { return false };
     if code == KeyCode::Tab && !alt && state.open_menu == OpenMenu::None { return tab_focus(state, shift); }
     let Some(target) = state.script_ui.keyboard.clone() else { return false };
-    let slot = target.split('_').skip(1).find_map(|part| part.parse::<u32>().ok());
+    let slot = if target.starts_with("ScriptEditTs_") || target.starts_with("ScriptCopyTs_") {
+        target.rsplit('_').next().and_then(|part| part.parse::<u32>().ok())
+    } else { target.split('_').skip(1).find_map(|part| part.parse::<u32>().ok()) };
     if alt && matches!(code, KeyCode::ArrowUp | KeyCode::ArrowDown) && let Some(slot) = slot {
         actions::move_slot(state, app, entity, slot, if code == KeyCode::ArrowUp { -1 } else { 1 });
         return true;

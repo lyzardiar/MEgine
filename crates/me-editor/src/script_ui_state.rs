@@ -52,6 +52,7 @@ pub(crate) struct Popup {
 
 #[derive(Default)]
 pub(crate) struct ScriptUiState {
+    pub(super) creator_sources: RefCell<super::script::creator_source::Cache>,
     schema: RefCell<SchemaState>,
     event_methods: RefCell<Option<(std::path::PathBuf, me_script::RawJsSourceLoader)>>,
     pub event_binding_slot: Option<u32>,
@@ -92,7 +93,7 @@ pub(crate) struct SchemaRead {
 }
 
 impl ScriptUiState {
-    pub fn invalidate_assets(&mut self) { self.schema.get_mut().cache = None; self.schema.get_mut().loader = None; *self.event_methods.get_mut() = None; }
+    pub fn invalidate_assets(&mut self) { self.schema.get_mut().cache = None; self.schema.get_mut().loader = None; *self.event_methods.get_mut() = None; *self.creator_sources.get_mut() = Default::default(); }
 
     pub fn event_methods(&self, root: &Path, guid: Option<AssetGuid>, path: &str) -> Result<Arc<[String]>, ScriptError> {
         self.with_event_source(root, |loader| loader.event_methods(guid, path))

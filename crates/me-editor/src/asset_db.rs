@@ -475,6 +475,10 @@ impl EditorState {
                 self.log("INFO", format!("Opened texture '{name}' in Inspector"));
             }
         } else if file_actions::is_text(path) {
+            if ext == "js" {
+                let relative = self.rel_path(path);
+                if crate::inspector_panel::script::creator_source::act(self, &relative, false) { return; }
+            }
             file_actions::edit(self, path, crate::script_debug_ui::edit_text_file);
         } else {
             self.open_dock_panel("inspector", "Inspector", &["lighting"]);

@@ -279,15 +279,32 @@ pub(crate) fn slot_path(state: &EditorState, slot: &ScriptSlot) -> Option<String
     }
 }
 
+pub(crate) fn creator_slot_action(state: &mut EditorState, slot: &ScriptSlot, copy: bool) {
+    let path = slot_path(state, slot).unwrap_or_else(|| slot.script_path.clone());
+    if !super::script::creator_source::act(state, &path, copy) {
+        state.status_message = "TypeScript source mapping is no longer available.".into();
+    }
+}
+
+pub(crate) fn open_diagnostic(state: &mut EditorState, loc: &me_script::SourceLocation) {
+    let path = state.rel_path(Path::new(&loc.script_path));
+    if !super::script::creator_source::act(state, &path, false) { crate::script_debug_ui::open_source(state, loc); }
+}
+
 pub(crate) fn asset_command(state: &mut EditorState, app: &mut App, id: &str) -> bool {
     match id {
-        "AssetOpenScriptExternalBtn" | "AssetReloadSchemaBtn" => {
+        "AssetEditTypeScript" | "AssetCopyTypeScript" | "AssetOpenScriptExternalBtn" | "AssetReloadSchemaBtn" => {
             let Some(path) = state.selected_asset.as_ref().filter(|p| is_script(p)).map(|p| state.rel_path(p)) else { return true };
-            if id == "AssetOpenScriptExternalBtn" {
+            if matches!(id, "AssetEditTypeScript" | "AssetCopyTypeScript") {
+                if !super::script::creator_source::act(state, &path, id == "AssetCopyTypeScript") {
+                    state.status_message = "TypeScript source mapping is no longer available.".into();
+                }
+            } else if id == "AssetOpenScriptExternalBtn" {
+                if super::script::creator_source::act(state, &path, false) { return true; }
                 let fault = state.script_ui.schema(&state.project_root, None, &path, None).result.err();
                 let location = match fault { Some(me_script::ScriptError::Fault(fault)) => fault.location, _ => None }
                     .unwrap_or(me_script::SourceLocation { script_path: path, line: 1, col: 1 });
-                crate::script_debug_ui::open_source(state, &location);
+                open_diagnostic(state, &location);
             }
             else { state.script_ui.invalidate_assets(); let _ = state.script_ui.schema(&state.project_root, None, &path, None); }
         }
@@ -296,12 +313,15 @@ pub(crate) fn asset_command(state: &mut EditorState, app: &mut App, id: &str) ->
                 if !state.is_playing { open_picker(state, app, Picker::Add, "ScriptAddMenu", entity, 0, None); }
             }
         }
-        "ScriptCtx_Locate" | "ScriptCtx_OpenExt" => {
+        "ScriptCtx_Locate" | "ScriptCtx_OpenExt" | "ScriptCtx_EditTs" => {
             if let Some((entity, id_slot)) = state.script_ui.context
                 && let Some(slot) = app.world.get::<ScriptComponents>(entity).and_then(|scripts| scripts.slots.iter().find(|slot| slot.slot_id == id_slot))
-                && let Some(path) = slot_path(state, slot)
             {
-                if id == "ScriptCtx_Locate" { locate(state, &path); } else { open_external(state, &path); }
+                if id == "ScriptCtx_EditTs" { creator_slot_action(state, slot, false); }
+                else if let Some(path) = slot_path(state, slot) {
+                    if id == "ScriptCtx_Locate" { locate(state, &path); }
+                    else if !super::script::creator_source::act(state, &path, false) { open_external(state, &path); }
+                }
             }
         }
         _ => return false,
