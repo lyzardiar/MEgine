@@ -78,8 +78,12 @@ impl QuickJsVm {
     }
 
     pub(crate) fn budget<T>(&self, path: &str, call: impl FnOnce() -> Result<T, ScriptFault>) -> Result<T, ScriptFault> {
+        self.with_budget(path, crate::debug_watchdog::CALL_BUDGET, call)
+    }
+
+    pub(crate) fn with_budget<T>(&self, path: &str, limit: std::time::Duration, call: impl FnOnce() -> Result<T, ScriptFault>) -> Result<T, ScriptFault> {
         if let Some(debug) = &self.script.debug { debug.poll(); }
-        let result = self.watchdog.run(&self.runtime, path, call);
+        let result = self.watchdog.run(&self.runtime, path, limit, call);
         if let Some(debug) = &self.script.debug { debug.finish_call(); }
         if result.is_ok() && self.script.is_reload_candidate() && self.runtime.is_job_pending() {
             return Err(ScriptFault::new(ScriptFaultKind::ModuleEval, path, "hot reload requires synchronous execution and an empty job queue"));

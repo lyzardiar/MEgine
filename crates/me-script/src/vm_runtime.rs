@@ -21,6 +21,7 @@ pub(crate) struct Behavior {
     template: Persistent<Object<'static>>,
     hooks: [Option<Persistent<Function<'static>>>; Hook::ALL.len()],
     pub schema: ScriptSchema,
+    awake_budget: std::time::Duration,
 }
 
 impl Behavior {
@@ -104,7 +105,8 @@ impl QuickJsVm {
         let path = &source.module_specifier;
         validate_project_path(path)?;
         let source = self.script.sources.borrow_mut().entry(path.clone()).or_insert_with(|| Rc::new(source.clone())).clone();
-        self.budget(path, || self.context.with(|ctx| {
+        let awake_budget = crate::debug_watchdog::startup_budget(&source);
+        self.with_budget(path, awake_budget, || self.context.with(|ctx| {
             let exported = export_default(&ctx, path)?;
             let result = || {
                 let schema = schema::extract(&ctx, &exported, &source)?;
@@ -116,7 +118,7 @@ impl QuickJsVm {
                         hooks[hook as usize] = Some(Persistent::save(&ctx, function));
                     }
                 }
-                Ok(Behavior { template: Persistent::save(&ctx, exported), hooks, schema })
+                Ok(Behavior { template: Persistent::save(&ctx, exported), hooks, schema, awake_budget })
             };
             result().map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::ModuleEval))
         }))
@@ -128,7 +130,7 @@ impl QuickJsVm {
         let path = &source.module_specifier;
         validate_project_path(path)?;
         sandbox.script.sources.borrow_mut().insert(path.clone(), Rc::new(source.clone()));
-        let result = sandbox.budget(path, || sandbox.context.with(|ctx| {
+        let result = sandbox.with_budget(path, crate::debug_watchdog::startup_budget(&source), || sandbox.context.with(|ctx| {
             let exported = export_default(&ctx, path)?;
             schema::extract(&ctx, &exported, &source).map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::ModuleEval))
         }));
@@ -167,7 +169,12 @@ impl QuickJsVm {
     pub(crate) fn call_behavior(&self, instance: &Instance, behavior: &Behavior, callback: SlotCallback) -> Result<bool, ScriptFault> {
         let path = &behavior.schema.module_specifier;
         if let Some(debug) = &self.script.debug { debug.entity.set(Some(callback.entity)); }
-        let result = self.budget(path, || self.context.with(|ctx| {
+        let limit = if matches!(callback.args.hook(), Some(Hook::Awake)) {
+            behavior.awake_budget
+        } else {
+            crate::debug_watchdog::CALL_BUDGET
+        };
+        let result = self.with_budget(path, limit, || self.context.with(|ctx| {
             let result = || {
                 let instance = instance.clone().restore(&ctx)?;
                 let bridge = self.script.bridge.as_ref().unwrap().clone().restore(&ctx)?;
