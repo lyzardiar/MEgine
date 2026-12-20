@@ -227,11 +227,22 @@ export function createBehaviour(spec, makeModules) {
     function resource(path, type, load) {
       if (type === cc.AudioClip) {
         const binding = Object.hasOwn(spec.audioClips ?? {}, path) && spec.audioClips[path];
-        if (load && binding && !audioClips.has(path)) {
-          audioClips.set(path, nodes.audioClip(receiver[binding], path));
+        const target = binding && receiver[binding];
+        let current = audioClips.get(path);
+        // Failed loads have no cache entry. A later request may bind a new
+        // scene entity, or the mixer may have mounted the clip in the meantime.
+        if (current && (!target || target.lo !== current.lo || target.hi !== current.hi)) {
+          audioClips.delete(path);
+          current = null;
         }
-        const clip = audioClips.get(path);
-        return clip && clip.getDuration() > 0 ? clip : null;
+        if (!target || (!current && !load)) return null;
+        const clip = current?.clip ?? nodes.audioClip(target, path);
+        if (!(clip.getDuration() > 0)) {
+          audioClips.delete(path);
+          return null;
+        }
+        if (!current) audioClips.set(path, { clip, lo: target.lo, hi: target.hi });
+        return clip;
       }
       if (type === SkeletonData) {
         if (load && Object.hasOwn(spec.skeletons ?? {}, path) && !skeletons.has(path)) {
@@ -266,6 +277,10 @@ export function createBehaviour(spec, makeModules) {
             const kind = type ?? resourceType(path);
             const asset = resource(path, kind, true);
             if (!asset) {
+              if (kind === cc.AudioClip && Object.hasOwn(spec.audioClips ?? {}, path)) {
+                return done(new Error('Unavailable native AudioClip for ' + path +
+                  ' (AudioSource field ' + spec.audioClips[path] + ')'), null);
+              }
               const label = kind === SkeletonData ? 'sp.SkeletonData' : kind === cc.AudioClip ? 'AudioClip'
                 : kind === cc.SpriteAtlas ? 'SpriteAtlas' : 'SpriteFrame';
               return done(new Error('No imported ' + label + ' for ' + path), null);
