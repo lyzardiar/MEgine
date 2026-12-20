@@ -118,6 +118,16 @@ fn script_spine_clips_compose_slot_order_motion_and_terminal_frames_without_a_sk
     RgbaImage::from_fn(2, 1, |x, _| if x == 0 { red } else { green })
         .save(dir.join("figure.png"))
         .unwrap();
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(fs::read(root.join("assets/Menu.prefab")).unwrap());
+    let author = |frame: Value| {
+        let spec = json!({
+            "document":"assets/Menu.prefab",
+            "sourceSha256":format!("{digest:x}"),
+            "generatedUi":[{"ownerComponent":3,"nodes":[frame]}]
+        });
+        fs::write(temp.path().join("ui.json"), spec.to_string()).unwrap();
+    };
     let args: Vec<OsString> = vec![
         "--import-cocos".into(),
         root.into_os_string(),
@@ -128,10 +138,26 @@ fn script_spine_clips_compose_slot_order_motion_and_terminal_frames_without_a_sk
     ];
     let run = |clips: Value| {
         let spec =
-            json!({"schemaVersion":1,"documents":["assets/Menu.prefab"],"scriptSpineClips":clips});
+            json!({"schemaVersion":1,"documents":["assets/Menu.prefab"],"scriptSpineClips":clips,"ports":["ui.json"]});
         fs::write(&recipe, spec.to_string()).unwrap();
         native::import(&args)
     };
+    let control = json!({
+        "key":1,"name":"PreviewActor","rect":{},
+        "spriteResource":"actors/figure/Move/001"
+    });
+    let mut invalid = control.clone();
+    invalid["spriteResource"] = json!("actors/figure/Move/999");
+    author(invalid.clone());
+    let error = run(json!([selection("Move")])).unwrap_err();
+    assert!(error.contains("PreviewActor") && error.contains("Move/999"), "{error}");
+    assert!(!out.exists());
+    invalid["spriteFrame"] = json!({"uuid":"missing"});
+    author(invalid);
+    let error = run(json!([selection("Move")])).unwrap_err();
+    assert!(error.contains("only one"), "{error}");
+    assert!(!out.exists());
+    author(control);
     let mut wrong = selection("Move");
     wrong["path"] = json!("other/figure/Move");
     for bad in [wrong, selection("Invalid"), selection("Bad")] {
@@ -147,6 +173,14 @@ fn script_spine_clips_compose_slot_order_motion_and_terminal_frames_without_a_sk
     let read =
         |file: &str| serde_json::from_slice::<Value>(&fs::read(out.join(file)).unwrap()).unwrap();
     let map = read(me_project::creator_scripts::RESOURCE_MAP_PATH);
+    let scene = me_scene::load_scene_ron(&out.join("assets/scenes/Menu.mscene.ron")).unwrap();
+    let entity = scene.entities.iter().find(|e| e.name == "PreviewActor").unwrap();
+    let image = entity.ui_image.as_ref().unwrap();
+    let frame = &map["actors/figure/Move/001"];
+    assert_eq!(frame["spriteGuid"], image.sprite_guid.unwrap().to_string());
+    assert_eq!(frame["spritePath"], image.sprite_path);
+    assert_eq!(frame["spriteSliceId"], image.sprite_slice_id);
+    assert!(!image.raycast_target);
     let settings = read("ProjectSettings/ScriptSprites.json");
     let refs = settings["sprites"].as_array().unwrap();
     assert_eq!(map.as_object().unwrap().len(), 8);

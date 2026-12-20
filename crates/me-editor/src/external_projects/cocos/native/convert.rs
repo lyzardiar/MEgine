@@ -84,6 +84,7 @@ pub(super) struct Converter<'a> {
     pub project: &'a Path,
     pub catalog: &'a Catalog,
     pub sprites: Sprites,
+    pub script_images: BTreeMap<String, me_script::ScriptImageSprite>,
 }
 
 impl Converter<'_> {

@@ -228,7 +228,14 @@ fn publish(options: Options) -> Result<PathBuf, String> {
         project,
         catalog: &catalog,
         sprites: Default::default(),
+        script_images: Default::default(),
     };
+    // Authoring nodes can use the same initial atlas slice as the running script.
+    resources::import(
+        &mut converter,
+        &options.script_sprites,
+        &options.script_spine_clips,
+    )?;
     for path in documents {
         let src = catalog.read(&path)?;
         let name = ports.output_name(&path)?.to_owned();
@@ -274,11 +281,6 @@ fn publish(options: Options) -> Result<PathBuf, String> {
             summary["entities"] = json!(count);
         }
     }
-    resources::import(
-        &mut converter,
-        &options.script_sprites,
-        &options.script_spine_clips,
-    )?;
     let manifest = ProjectManifest {
         schema_version: me_project::SCHEMA_VERSION,
         name: stem(

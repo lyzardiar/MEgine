@@ -215,6 +215,10 @@ pub(super) fn import(
             "schemaVersion":1,"sprites":by_path.values().collect::<Vec<_>>()
         }),
     )?;
+    for (name, value) in &by_path {
+        let sprite = me_script::ScriptImageSprite::deserialize(value).map_err(error)?;
+        converter.script_images.insert(name.clone(), sprite);
+    }
     // Only the compatibility compiler needs atlas and sampling metadata. Native packaging
     // consumes plain ScriptImageSprite values, with no Creator-only fields.
     for key in atlas_keys {

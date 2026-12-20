@@ -478,12 +478,12 @@ fn native_generated_ui_button_roundtrips_and_dispatches_its_scene_field() {
         (
             "fill",
             Value::Null,
-            "requires fill or spriteFrame and a script",
+            "requires fill, spriteFrame or spriteResource and a script",
         ),
         (
             "script",
             Value::Null,
-            "requires fill or spriteFrame and a script",
+            "requires fill, spriteFrame or spriteResource and a script",
         ),
         ("active", json!("false"), "boolean"),
         ("button", json!(1), "boolean"),

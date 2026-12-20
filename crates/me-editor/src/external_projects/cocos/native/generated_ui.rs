@@ -30,6 +30,8 @@ struct Node {
     fill: Option<[f32; 4]>,
     // Decode this member at its node so invalid authored references identify the control.
     sprite_frame: Option<Value>,
+    // Exact scriptSprites key or sampled scriptSpineClips frame. No path lookup.
+    sprite_resource: Option<String>,
     label: Option<UiText>,
     #[serde(default)]
     button: bool,
@@ -77,12 +79,15 @@ impl Node {
                 self.name, self.key
             )
         };
-        let graphic = self.sprite_frame.is_some() || self.fill.is_some();
+        if self.sprite_frame.is_some() && self.sprite_resource.is_some() {
+            return Err(fail("choose only one of spriteResource and spriteFrame"));
+        }
+        let graphic = self.sprite_frame.is_some() || self.sprite_resource.is_some() || self.fill.is_some();
         if self.button && (!graphic || self.script.is_none()) {
-            return Err(fail("a button requires fill or spriteFrame and a script"));
+            return Err(fail("a button requires fill, spriteFrame or spriteResource and a script"));
         }
         if graphic && self.label.is_some() {
-            return Err(fail("a label cannot share a node with fill or spriteFrame"));
+            return Err(fail("a label cannot share a node with fill, spriteFrame or spriteResource"));
         }
         let color = self.fill.unwrap_or([1.0; 4]);
         if color.iter().any(|v| !(0.0..=1.0).contains(v)) {
@@ -91,7 +96,27 @@ impl Node {
         if !graphic {
             return Ok(None);
         }
-        let image = if let Some(value) = &self.sprite_frame {
+        let image = if let Some(name) = &self.sprite_resource {
+            let sprite = converter.script_images.get(name).ok_or_else(|| {
+                fail(&format!(
+                    "unresolved spriteResource {:?}",
+                    name.chars().take(256).collect::<String>()
+                ))
+            })?;
+            let key = sprite.key().map_err(fail)?;
+            entry["spriteResource"] = json!({
+                "key": name,
+                "spriteGuid": sprite.sprite_guid,
+                "spritePath": sprite.sprite_path,
+                "spriteSliceId": key.slice_id
+            });
+            UiImage {
+                sprite_guid: Some(key.guid),
+                sprite_path: sprite.sprite_path.clone(),
+                sprite_slice_id: key.slice_id,
+                ..Default::default()
+            }
+        } else if let Some(value) = &self.sprite_frame {
             let frame =
                 SpriteFrame::deserialize(value).map_err(|error| fail(&error.to_string()))?;
             if frame.uuid.is_empty()
