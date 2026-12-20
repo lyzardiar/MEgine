@@ -1,5 +1,6 @@
 //! Explicit, GUID-checked 2D audio sources for code-created UI and effects.
 mod mp3;
+mod wav;
 
 use super::{convert::Converter, error};
 use crate::external_projects::cocos::assets::canonical_uuid;
@@ -67,7 +68,7 @@ impl Clips {
             if !matches!(ext.as_str(), "wav" | "ogg" | "mp3") {
                 return Err(format!("Unsupported audioClip type: {}", src.path));
             }
-            let data = converter
+            let mut data = converter
                 .catalog
                 .source
                 .file(&src.path)
@@ -80,6 +81,9 @@ impl Clips {
                     mp3::decode(data).map_err(|e| format!("{}: {e}", src.path))?,
                 )
             } else {
+                if ext == "wav" {
+                    wav::pad_final_data(&mut data);
+                }
                 (ext.as_str(), data)
             };
             self.bytes += bytes.len();
