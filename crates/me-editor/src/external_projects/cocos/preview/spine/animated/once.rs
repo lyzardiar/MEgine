@@ -155,7 +155,16 @@ pub(super) fn sample(
         None
     };
     let timelines = groups.remove("slots").unwrap_or(Value::Null);
-    let clip = Clip::parse(&mut data, animation).map_err(fail)?;
+    let clip = if matches!(mode, Mode::ScriptComposite { .. })
+        && (!timelines.is_null() || order_keys.is_some() || portrait
+            || deform.as_ref().is_some_and(|track| track.end() > 0.0))
+    {
+        let ik = ik::Rig::extract(&mut data).map_err(fail)?;
+        let local = BoneClip::parse_layers(&data, animation, true).map_err(fail)?;
+        Clip { local, ik }
+    } else {
+        Clip::parse(&mut data, animation).map_err(fail)?
+    };
     let slots = data["slots"]
         .as_array_mut()
         .ok_or_else(|| Report::unsupported("Invalid Spine slots"))?;

@@ -92,7 +92,11 @@ fn script_spine_clips_compose_slot_order_motion_and_terminal_frames_without_a_sk
             "body":{"body":{"width":2,"height":2}},
             "hat":{"hat":{"width":2,"height":2,"y":1}}
         }}],
-        "animations":{"Move":animation,"Once":animation,"Invalid":{"events":[{"name":"trigger"}]}}
+        "animations":{
+            "Move":animation,"Once":animation,"Invalid":{"events":[{"name":"trigger"}]},
+            "Flip":{"slots":{"hat":{"attachment":[{"time":0.5},{"time":1,"name":"hat"}]}}},
+            "Bad":{"bones":false,"slots":{"hat":{"attachment":[{"time":1}]}}}
+        }
     });
     fs::write(dir.join("figure.json"), skeleton.to_string()).unwrap();
     fs::write(
@@ -130,7 +134,7 @@ fn script_spine_clips_compose_slot_order_motion_and_terminal_frames_without_a_sk
     };
     let mut wrong = selection("Move");
     wrong["path"] = json!("other/figure/Move");
-    for bad in [wrong, selection("Invalid")] {
+    for bad in [wrong, selection("Invalid"), selection("Bad")] {
         assert!(run(json!([bad])).is_err());
         assert!(!out.exists());
     }
@@ -139,14 +143,14 @@ fn script_spine_clips_compose_slot_order_motion_and_terminal_frames_without_a_sk
     let mut portrait = selection("Move");
     portrait["poseOnly"] = json!(true);
     portrait["alias"] = json!("icons/figure");
-    run(json!([selection("Move"), once, portrait])).unwrap();
+    run(json!([selection("Move"), once, portrait, selection("Flip")])).unwrap();
     let read =
         |file: &str| serde_json::from_slice::<Value>(&fs::read(out.join(file)).unwrap()).unwrap();
     let map = read(me_project::creator_scripts::RESOURCE_MAP_PATH);
     let settings = read("ProjectSettings/ScriptSprites.json");
     let refs = settings["sprites"].as_array().unwrap();
-    assert_eq!(map.as_object().unwrap().len(), 6);
-    assert_eq!(refs.len(), 6);
+    assert_eq!(map.as_object().unwrap().len(), 8);
+    assert_eq!(refs.len(), 8);
     let portrait = &map["icons/figure/spriteFrame"];
     assert!(refs.contains(portrait));
     assert!(portrait.get("atlas").is_none() && portrait.get("spine").is_none());
@@ -158,7 +162,7 @@ fn script_spine_clips_compose_slot_order_motion_and_terminal_frames_without_a_sk
     for (path, record) in map.as_object().unwrap() {
         if path == "icons/figure/spriteFrame" { continue; }
         assert_eq!(record["spine"]["fps"], 2);
-        assert_eq!(record["spine"]["loop"], path.contains("/Move/"));
+        assert_eq!(record["spine"]["loop"], !path.contains("/Once/"));
         assert_eq!(record["spine"]["duration"].as_f64(), Some(1.0));
     }
     assert!(map.get("actors/figure/Move/002").is_none());
@@ -194,6 +198,10 @@ fn script_spine_clips_compose_slot_order_motion_and_terminal_frames_without_a_sk
     let middle = load("Move/001");
     assert_eq!(middle.get_pixel(4, 2), &Rgba([0; 4]));
     assert_eq!(middle.get_pixel(6, 2), &red);
+    assert_eq!(first, load("Flip/000"));
+    let flipped = load("Flip/001");
+    assert_eq!(flipped.get_pixel(4, 2), &Rgba([0; 4]));
+    assert_eq!(flipped.get_pixel(4, 5), &red);
     assert_eq!(first, load("Once/000"));
     assert_eq!(middle, load("Once/001"));
     assert_eq!(load("Once/002").get_pixel(11, 2), &red);

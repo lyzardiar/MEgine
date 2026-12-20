@@ -194,6 +194,16 @@ impl BoneClip {
         setup: &Value,
         animation: &str,
     ) -> Result<Self, String> {
+        Self::parse_layers(setup, animation, false)
+    }
+
+    // A frame-by-frame attachment sequence can have a stationary skeleton.
+    // The calling sampler still validates the independent slot timelines.
+    pub(in crate::external_projects::cocos::preview) fn parse_layers(
+        setup: &Value,
+        animation: &str,
+        allow_stationary: bool,
+    ) -> Result<Self, String> {
         if !setup["skeleton"]["spine"]
             .as_str()
             .is_some_and(|v| v.starts_with("3.8."))
@@ -223,6 +233,11 @@ impl BoneClip {
             if by_name.insert(name, index).is_some() {
                 return Err(format!("Duplicate Spine bone: {name}"));
             }
+        }
+        if allow_stationary && !bones.is_empty()
+            && clip.get("bones").is_none_or(|v| v.as_object().is_some_and(|m| m.is_empty()))
+        {
+            return Ok(Self { tracks: Vec::new(), bone_count: bones.len(), duration: 0.0 });
         }
         let animated = clip
             .get("bones")
