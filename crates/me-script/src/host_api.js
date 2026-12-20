@@ -220,6 +220,8 @@
             },
             getAnchoredPosition: frozenRead("getAnchoredPosition"),
             setAnchoredPosition: write("setAnchoredPosition"),
+            getFixedRect: frozenRead("getFixedRect"),
+            setFixedRect: write("setFixedRect"),
             getRectRotation: read("getRectRotation"),
             setRectRotation: write("setRectRotation"),
             raycastCanvasAll(screenPoint) {

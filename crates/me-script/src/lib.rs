@@ -92,7 +92,7 @@ pub use debug_rewrite::{DebugFunction, DebugModule, DebugRewrite, StatementSite,
 pub use diagnostics::{ScriptFault, ScriptFaultKind, ScriptLog, ScriptLogLevel, ScriptLogOrigin, SourceLocation, StackFrameMapper};
 #[cfg(not(target_arch = "wasm32"))]
 pub use diagnostics::{DebugResumeAction, JsStackInspector, ScriptDebugHook};
-pub use host_api::{NoScriptHostAdapter, ScriptHostAdapter, ScriptOneWaySupport2D, ScriptSnapshotAccess};
+pub use host_api::{NoScriptHostAdapter, ScriptFixedRect, ScriptHostAdapter, ScriptOneWaySupport2D, ScriptSnapshotAccess};
 pub use camera_follow::ScriptCameraFollowCommand;
 pub use image_fill::{ScriptImageFillPatch, ScriptImageFillState};
 pub use image_sprite::ScriptImageSprite;

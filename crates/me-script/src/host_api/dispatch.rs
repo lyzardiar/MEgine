@@ -284,6 +284,8 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     let pending = overlay.zip(target);
     match op {
         "isActive" => state.is_some_and(|entry| entry.active).into_js(ctx),
+        "getFixedRect" => state.and_then(|entry| entry.fixed_rect)
+            .map_or_else(|| Ok(Value::new_null(ctx.clone())), |rect| array(ctx, rect.components()).map(Array::into_value)),
         "getRectRotation" => or_null(ctx, state.and_then(|entry| entry.rect_rotation)),
         "getAnchoredPosition" => state.and_then(|entry| entry.anchored_position)
             .map_or_else(|| Ok(Value::new_null(ctx.clone())), |position| array(ctx, position).map(Array::into_value)),
@@ -446,6 +448,14 @@ fn parse_write<'js>(ctx: &Ctx<'js>, op: &str, target: Option<Entity>, value: Val
         }
         "setPosition" => StagedOp::Position(target, finite_vector(ctx, value, "non-finite transform")?),
         "setAnchoredPosition" => StagedOp::AnchoredPosition(target, finite_vector(ctx, value, "non-finite anchored position")?),
+        "setFixedRect" => {
+            if snapshot.entities.get(&target).and_then(|entry| entry.fixed_rect).is_none() { return Ok(None); }
+            let values = Array::from_js(ctx, value)?;
+            if values.len() != 4 { return Err(Exception::throw_range(ctx, "expected [width, height, pivotX, pivotY]")); }
+            let rect = crate::ScriptFixedRect::new([values.get(0)?, values.get(1)?, values.get(2)?, values.get(3)?])
+                .ok_or_else(|| Exception::throw_range(ctx, "fixed RectTransform size or pivot out of range"))?;
+            StagedOp::FixedRect(target, rect)
+        }
         "setRectRotation" => {
             let degrees = f32::from_js(ctx, value)?;
             if !degrees.is_finite() { return Err(Exception::throw_range(ctx, "non-finite RectTransform rotation")); }

@@ -10,7 +10,7 @@ use me_ecs::{DetectChangesMut, Entity, ParentEntity, World};
 use me_physics::{OneWayPlatform2D, FixedJoint2D, HingeJoint2D, JointKind2D, PhysicsEventKind, PhysicsEvents2D, PhysicsWorld2D, RigidBody2D, RuntimeBodyBinding, effective_joint_gizmo_2d};
 use me_render::{Light2D, Light2DKind, SpriteRenderer};
 use me_script::localization_api::{BindingWrite, Param};
-use me_script::{CanvasControlCommand, CanvasControlValue, CanvasValueChange, ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptHostAdapter, ScriptImageFillPatch, ScriptImageFillState, ScriptOneWaySupport2D, ScriptRuntimeCommand};
+use me_script::{ScriptFixedRect, CanvasControlCommand, CanvasControlValue, CanvasValueChange, ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptHostAdapter, ScriptImageFillPatch, ScriptImageFillState, ScriptOneWaySupport2D, ScriptRuntimeCommand};
 #[cfg(not(target_arch = "wasm32"))]
 use me_script::{ScriptAudioCommand, ScriptAudioCurve, ScriptAudioGroup};
 
@@ -81,6 +81,38 @@ mod tests {
         let tint = [0.25, 0.5, 0.75, 0.0];
         host.apply_runtime_command(&mut world, node, ScriptRuntimeCommand::ImageColor(tint));
         assert_eq!(host.get_image_color(&world, node), Some(tint));
+    }
+
+    #[test]
+    fn fixed_rect_preserves_anchored_position_and_skips_stretched_axes() {
+        let mut world = World::new();
+        let host = SceneScriptHost;
+        let node = world.spawn(LocalTransform::IDENTITY).id();
+        let value = ScriptFixedRect::new([0.0, 240.0, 1.0, 0.0]).unwrap();
+        assert_eq!(host.get_fixed_rect(&world, node), None);
+        assert!(!host.set_fixed_rect(&mut world, node, value));
+
+        let rect = crate::RectTransform {
+            anchor_min: [0.25, 1.0], anchor_max: [0.25, 1.0],
+            anchored_position: [-12.0, 35.0], rotation_degrees: 40.0, ..Default::default()
+        };
+        world.entity_mut(node).insert(rect);
+        assert_eq!(host.get_fixed_rect(&world, node).unwrap().components(), [100.0, 100.0, 0.5, 0.5]);
+        assert!(host.set_fixed_rect(&mut world, node, value));
+        assert!(!host.set_fixed_rect(&mut world, node, value));
+        assert_eq!(host.get_fixed_rect(&world, node), Some(value));
+        assert_eq!(*world.get::<crate::RectTransform>(node).unwrap(), crate::RectTransform {
+            size_delta: [0.0, 240.0], pivot: [1.0, 0.0], ..rect
+        });
+        assert_eq!(*world.get::<LocalTransform>(node).unwrap(), LocalTransform::IDENTITY);
+
+        for anchor_max in [[1.0, 1.0], [0.25, 0.5]] {
+            let stretched = crate::RectTransform { anchor_max, ..rect };
+            world.entity_mut(node).insert(stretched);
+            assert_eq!(host.get_fixed_rect(&world, node), None);
+            assert!(!host.set_fixed_rect(&mut world, node, value));
+            assert_eq!(*world.get::<crate::RectTransform>(node).unwrap(), stretched);
+        }
     }
 
     #[test]
@@ -388,6 +420,25 @@ impl ScriptHostAdapter for SceneScriptHost {
 
     fn get_anchored_position(&self, world: &World, entity: Entity) -> Option<[f32; 2]> {
         Some(world.get::<crate::RectTransform>(entity)?.anchored_position)
+    }
+
+    fn get_fixed_rect(&self, world: &World, entity: Entity) -> Option<ScriptFixedRect> {
+        let rect = world.get::<crate::RectTransform>(entity)?;
+        if rect.anchor_min != rect.anchor_max { return None; }
+        let [width, height] = rect.size_delta;
+        let [x, y] = rect.pivot;
+        ScriptFixedRect::new([width, height, x, y].map(f64::from))
+    }
+
+    fn set_fixed_rect(&self, world: &mut World, entity: Entity, value: ScriptFixedRect) -> bool {
+        let Some(mut rect) = world.get_mut::<crate::RectTransform>(entity) else { return false; };
+        let [width, height, x, y] = value.components();
+        if rect.anchor_min != rect.anchor_max || (rect.size_delta == [width, height] && rect.pivot == [x, y]) {
+            return false;
+        }
+        rect.size_delta = [width, height];
+        rect.pivot = [x, y];
+        true
     }
 
     fn get_rect_rotation(&self, world: &World, entity: Entity) -> Option<f32> {

@@ -54,6 +54,7 @@ pub(crate) struct EntitySnapshot {
     pub(super) parent: Option<Entity>,
     pub(super) active_self: bool,
     pub(super) anchored_position: Option<[f32; 2]>,
+    pub(super) fixed_rect: Option<crate::ScriptFixedRect>,
     pub(super) rect_rotation: Option<f32>,
     pub(crate) nav_agent: Option<crate::ScriptAgentStatus3D>,
     pub(super) stable_id: Option<u64>,
@@ -163,6 +164,7 @@ impl Snapshot {
             snapshot.entities.insert(entity, EntitySnapshot {
                 name, parent, active_self: active.is_none_or(|flag| flag.0),
                 anchored_position: if fields.rect { adapter.get_anchored_position(world, entity) } else { None },
+                fixed_rect: if fields.rect { adapter.get_fixed_rect(world, entity) } else { None },
                 rect_rotation: if fields.rect { adapter.get_rect_rotation(world, entity) } else { None },
                 nav_agent: if fields.navigation { adapter.navigation_agent(world, entity) } else { None },
                 stable_id: adapter.entity_stable_id(world, entity),
@@ -214,6 +216,7 @@ pub(crate) enum StagedOp {
     ImageFill(Entity, ScriptImageFillPatch),
     Position(Entity, [f32; 3]),
     AnchoredPosition(Entity, [f32; 2]),
+    FixedRect(Entity, crate::ScriptFixedRect),
     RectRotation(Entity, f32),
     Transform(Entity, LocalTransform),
     Text(Entity, String),
@@ -238,7 +241,7 @@ impl StagedOp {
             #[cfg(not(target_arch = "wasm32"))]
             Self::VirtualList(entity, _) => Some(*entity),
             Self::ScrollRect(binding, _) => Some(binding.owner),
-            Self::AnchoredPosition(entity, _) | Self::RectRotation(entity, _) => Some(*entity),
+            Self::AnchoredPosition(entity, _) | Self::FixedRect(entity, _) | Self::RectRotation(entity, _) => Some(*entity),
             Self::LocalizedText(entity, _) | Self::SortingGroup(entity, _) | Self::CanvasGroup(entity, _) | Self::CanvasDrag(entity, _) | Self::ImageFill(entity, _) | Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
             | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _)
             | Self::EmitParticles2D(entity, ..) => Some(*entity),
@@ -290,6 +293,12 @@ impl StagedOp {
                 if adapter.set_anchored_position(world, entity, position) {
                     if let Some(changed) = layout_changed { *changed = true; }
                     if let Some(snapshot) = snapshot { snapshot.anchored_position = Some(position); }
+                }
+            }
+            Self::FixedRect(entity, value) => {
+                if adapter.set_fixed_rect(world, entity, value) {
+                    if let Some(changed) = layout_changed { *changed = true; }
+                    if let Some(snapshot) = snapshot { snapshot.fixed_rect = Some(value); }
                 }
             }
             Self::RectRotation(entity, degrees) => {

@@ -6,6 +6,8 @@ use me_ecs::{SiblingIndex, SiblingOrdinal};
 struct ImageRect([f32; 2]);
 #[derive(Component)]
 struct RectAngle(f32);
+#[derive(Component)]
+struct FixedRect(ScriptFixedRect);
 
 struct NodeAdapter;
 
@@ -45,6 +47,17 @@ impl ScriptHostAdapter for NodeAdapter {
 
     fn get_anchored_position(&self, world: &World, entity: Entity) -> Option<[f32; 2]> {
         Some(world.get::<ImageRect>(entity)?.0)
+    }
+
+    fn get_fixed_rect(&self, world: &World, entity: Entity) -> Option<ScriptFixedRect> {
+        Some(world.get::<FixedRect>(entity)?.0)
+    }
+
+    fn set_fixed_rect(&self, world: &mut World, entity: Entity, value: ScriptFixedRect) -> bool {
+        let Some(mut rect) = world.get_mut::<FixedRect>(entity) else { return false; };
+        if rect.0 == value { return false; }
+        rect.0 = value;
+        true
     }
 
     fn get_rect_rotation(&self, world: &World, entity: Entity) -> Option<f32> {
@@ -186,6 +199,48 @@ fn node_info_text_color_refreshes_after_commit_and_retains_color_on_rollback() {
     let errors = trace(&mut app.world);
     assert!(errors.iter().any(|message| message.contains("invalid host write in setTextColor")), "{errors:?}");
     assert_eq!(app.world.get::<TestScene>(root).unwrap().color, [1.0, 0.5, 0.25, 0.0]);
+}
+
+#[test]
+fn fixed_rect_commits_between_slots_and_rolls_back_invalid_writes() {
+    let project = Project::new();
+    project.write("assets/writer.js", r#"
+        export default {
+            onUpdate(ctx) {
+                const absent = ctx.getNodeInfo().children[0];
+                const before = ctx.getFixedRect();
+                if (before.join() !== "80,40,0.5,0.5" || !Object.isFrozen(before)) throw Error("authored rect");
+                if (ctx.getFixedRect(absent) !== null) throw Error("unexpected child rect");
+                ctx.setFixedRect(absent, [1, 1, 0, 0]);
+                ctx.setFixedRect(ctx.entity, [120, 60, 1, 0]);
+                if (ctx.getFixedRect().join() !== before.join()) throw Error("uncommitted rect");
+            },
+            onCanvasClick(ctx) {
+                ctx.setFixedRect([0, 0, 0.25, 0.75]);
+                try { ctx.setFixedRect([1, 1, 0, 1 + Number.EPSILON]); } catch (_) {}
+            }
+        };
+    "#);
+    project.write("assets/reader.js", r#"
+        export default {
+            onUpdate(ctx) {
+                if (ctx.getFixedRect(ctx.entity).join() !== "120,60,1,0") throw Error("stale rect");
+                ctx.log.info("committed");
+            }
+        };
+    "#);
+    let mut app = app();
+    let slots = vec![slot(1, "assets/writer.js"), slot(2, "assets/reader.js")];
+    let root = app.world.spawn((FixedRect(ScriptFixedRect::new([80.0, 40.0, 0.5, 0.5]).unwrap()),
+        LocalTransform::IDENTITY, ScriptComponents::from_slots(slots, 3))).id();
+    app.world.spawn(ParentEntity(root));
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None).with_adapter(NodeAdapter)).unwrap();
+    app.tick(0.0);
+    assert_eq!(trace(&mut app.world), ["committed"]);
+    dispatch_canvas_click(&mut app.world, root, 1, None).unwrap();
+    let errors = trace(&mut app.world);
+    assert!(errors.iter().any(|message| message.contains("invalid host write in setFixedRect")), "{errors:?}");
+    assert_eq!(app.world.get::<FixedRect>(root).unwrap().0.components(), [120.0, 60.0, 1.0, 0.0]);
 }
 
 #[test]

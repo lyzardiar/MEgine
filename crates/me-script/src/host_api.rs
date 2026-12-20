@@ -58,6 +58,23 @@ mod audio_mixer;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use bridge::context_object;
 
+/// Validated size and pivot for a point-anchored Canvas RectTransform.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScriptFixedRect([f32; 4]);
+
+impl ScriptFixedRect {
+    pub fn new(values: [f64; 4]) -> Option<Self> {
+        let [width, height, pivot_x, pivot_y] = values;
+        let dimension = 0.0..=1_000_000.0;
+        let pivot = 0.0..=1.0;
+        (dimension.contains(&width) && dimension.contains(&height)
+            && pivot.contains(&pivot_x) && pivot.contains(&pivot_y))
+            .then(|| Self(values.map(|value| value as f32)))
+    }
+
+    pub fn components(self) -> [f32; 4] { self.0 }
+}
+
 /// Implemented by the scene/render integration. Reads must be side-effect free.
 /// Setters are infallible and ignore a missing component.
 /// Callers validate all operations before setters run.
@@ -90,6 +107,8 @@ pub trait ScriptHostAdapter {
     fn get_anchored_position(&self, _world: &World, _entity: Entity) -> Option<[f32; 2]> { None }
     /// Update an existing RectTransform and return whether its anchored position changed.
     fn set_anchored_position(&self, _world: &mut World, _entity: Entity, _position: [f32; 2]) -> bool { false }
+    fn get_fixed_rect(&self, _world: &World, _entity: Entity) -> Option<ScriptFixedRect> { None }
+    fn set_fixed_rect(&self, _world: &mut World, _entity: Entity, _value: ScriptFixedRect) -> bool { false }
     fn get_rect_rotation(&self, _world: &World, _entity: Entity) -> Option<f32> { None }
     fn set_rect_rotation(&self, _world: &mut World, _entity: Entity, _degrees: f32) -> bool { false }
     fn entity_stable_id(&self, _world: &World, _entity: Entity) -> Option<u64> { None }

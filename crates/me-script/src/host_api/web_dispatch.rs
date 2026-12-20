@@ -263,6 +263,7 @@ fn read(op: &str, state: Option<&EntitySnapshot>) -> JsResult<JsValue> {
     Ok(match op {
         "isActive" => state.is_some_and(|entry| entry.active).into(),
         "getAnchoredPosition" => or_null(state.and_then(|entry| entry.anchored_position).map(array)),
+        "getFixedRect" => or_null(state.and_then(|entry| entry.fixed_rect).map(|rect| array(rect.components()))),
         "getRectRotation" => or_null(state.and_then(|entry| entry.rect_rotation)),
         "getTransform" => match state.and_then(|entry| entry.transform) {
             Some(transform) => {
@@ -359,6 +360,16 @@ fn write(op: &str, target: Option<Entity>, value: &JsValue, notify: &JsValue, sn
             Some(match op {
                 "setPosition" => StagedOp::Position(target, vector(value)?),
                 "setAnchoredPosition" => StagedOp::AnchoredPosition(target, vector(value)?),
+                "setFixedRect" => {
+                    if snapshot.entities.get(&target).and_then(|entry| entry.fixed_rect).is_none() { return Ok(None); }
+                    if !Array::is_array(value) || number(&get(value, "length")?)? != 4.0 {
+                        return Err(range_error("expected [width, height, pivotX, pivotY]"));
+                    }
+                    let component = |key| number(&get(value, key)?);
+                    let rect = crate::ScriptFixedRect::new([component("0")?, component("1")?, component("2")?, component("3")?])
+                        .ok_or_else(|| range_error("fixed RectTransform size or pivot out of range"))?;
+                    StagedOp::FixedRect(target, rect)
+                }
                 "setRectRotation" => {
                     let degrees = number(value)? as f32;
                     if !degrees.is_finite() { return Err(range_error("non-finite RectTransform rotation")); }

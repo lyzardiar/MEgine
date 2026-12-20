@@ -3,6 +3,7 @@ export type ScriptCameraFollowBounds =
   | readonly [number, number, number, number];
 
 export type ScriptVec2 = [number, number];
+export type ScriptFixedRect = readonly [width: number, height: number, pivotX: number, pivotY: number];
 export type ScriptVec3 = [number, number, number];
 export type ScriptNavPathStatus3D = "Complete" | "Partial" | "Unreachable" | "InvalidStart" | "InvalidTarget" | "NavMeshUnavailable";
 export type ScriptAgentState3D = "Stopped" | "Moving" | "Arrived";
@@ -493,6 +494,11 @@ export interface ScriptHostApi {
   getAnchoredPosition(target?: EntityId | null): Readonly<ScriptVec2> | null;
   setAnchoredPosition(target: EntityId | null, position: Readonly<ScriptVec2>): void;
   setAnchoredPosition(position: Readonly<ScriptVec2>): void;
+  /** Committed size and pivot of a fixed-anchor RectTransform, or null if unsupported. */
+  getFixedRect(target?: EntityId | null): ScriptFixedRect | null;
+  /** Commit dimensions in [0, 1000000] and normalized pivot coordinates together on callback success. */
+  setFixedRect(target: EntityId | null, rect: ScriptFixedRect): void;
+  setFixedRect(rect: ScriptFixedRect): void;
   /** Committed local Canvas RectTransform rotation in degrees, or null without a RectTransform. */
   getRectRotation(target?: EntityId | null): number | null;
   setRectRotation(target: EntityId | null, degrees: number): void;
