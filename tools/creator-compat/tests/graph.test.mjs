@@ -20,6 +20,28 @@ function project(t, files) {
   return { root, entry: 'assets/main.ts' };
 }
 
+test('redirect audit follows chained and bare aliases, excluding erased and unreachable imports', t => {
+  const p = project(t, {
+    'assets/main.ts': [
+      'import type { Only } from "./typeOnly";',
+      'import { run } from "./dep";',
+      'import data from "game-json";',
+      'export const go = (unused: Only) => run(data);',
+    ].join('\n'),
+    'bridge/run.ts': 'export function run(v) { return v; }',
+    'bridge/data.json': '42',
+  });
+  const redirects = {
+    'assets/dep.ts': 'redirect.ts', 'redirect.ts': 'bridge/run.ts',
+    'game-json': 'bridge/data.json', 'assets/typeOnly.ts': 'absent.ts', 'unread.ts': 'bridge/run.ts',
+  };
+  const rows = [];
+  const graph = compileGraph(ts, { ...p, redirects, inspectRedirect: row => rows.push(row) });
+  assert.deepEqual(graph, compileGraph(ts, { ...p, redirects }));
+  assert.deepEqual(rows, Object.entries(redirects).map(([from, to], i) => ({ from, to, applied: i < 3 })));
+  assert.deepEqual(graph.files, ['assets/main.ts', 'bridge/run.ts', 'bridge/data.json']);
+});
+
 test('audit locates omitted initializers and accessors without selecting or executing them', t => {
   const p = project(t, {
     'assets/main.ts': [

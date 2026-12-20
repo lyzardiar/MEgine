@@ -146,7 +146,7 @@ function dependencies(ts, id, code, resolve, projections, reads) {
 
 export function compileGraph(ts, {
   root, entry, redirects = {}, projections = {}, strictProjectionImports = false, externals = ['cc', 'cc/env'],
-  maxModules = 4096, maxBytes = 64 * 1024 * 1024, sourceMap = false, inspectProjection, inspectImport, inspectInstance, inspectState, inspectLocal,
+  maxModules = 4096, maxBytes = 64 * 1024 * 1024, sourceMap = false, inspectProjection, inspectImport, inspectInstance, inspectState, inspectLocal, inspectRedirect,
 }) {
   for (const [name, limit] of Object.entries({ maxModules, maxBytes })) {
     if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Invalid ' + name);
@@ -162,6 +162,7 @@ export function compileGraph(ts, {
   }
   const lookup = projectFiles(root);
   const aliases = new Map();
+  const applied = inspectRedirect ? new Set() : null;
   for (const [key, target] of Object.entries(redirects)) {
     aliases.set(projectId(key), projectId(target));
   }
@@ -179,13 +180,20 @@ export function compileGraph(ts, {
   } : inspectProjection;
   let total = 0;
 
+  // Type checking can resolve imports that were removed from the emitted
+  // program. Only count aliases followed by actual dependency discovery.
+  function redirectTarget(key, discover) {
+    if (discover) applied?.add(key);
+    return aliases.get(key);
+  }
+
   function enqueue(id, discover = true) {
     const visited = new Set();
     redirect: while (!visited.has(id)) {
       visited.add(id);
       for (const candidate of candidates(id)) {
         if (aliases.has(candidate)) {
-          id = aliases.get(candidate);
+          id = redirectTarget(candidate, discover);
           continue redirect;
         }
         if (queue.has(candidate)) return candidate;
@@ -193,7 +201,7 @@ export function compileGraph(ts, {
         const source = lookup(candidate);
         if (!source) continue;
         if (aliases.has(source.id)) {
-          id = aliases.get(source.id);
+          id = redirectTarget(source.id, discover);
           continue redirect;
         }
         if (!queue.has(source.id)) {
@@ -216,7 +224,7 @@ export function compileGraph(ts, {
     if (spec.startsWith('assets/')) return enqueue(projectId(spec), discover);
     if (spec.startsWith('./') || spec.startsWith('../')) return enqueue(projectId(spec, from), discover);
     checkName(spec);
-    if (aliases.has(spec)) return enqueue(aliases.get(spec), discover);
+    if (aliases.has(spec)) return enqueue(redirectTarget(spec, discover), discover);
     if (external.has(spec)) return spec;
     throw new Error('Unsupported bare module ' + spec);
   }
@@ -261,6 +269,9 @@ export function compileGraph(ts, {
     inspectMemberUses(ts, originals, (spec, from) => {
       try { return resolve(spec, from, false); } catch { return undefined; }
     }, selections, inspectInstance, inspectState, inspectLocal);
+  }
+  if (inspectRedirect) {
+    for (const [from, to] of aliases) inspectRedirect({ from, to, applied: applied.has(from) });
   }
   return { entry: main, modules, files: [...queue.keys()] };
 }
