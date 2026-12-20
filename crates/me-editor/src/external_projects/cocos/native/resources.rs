@@ -19,6 +19,8 @@ const SUFFIX: &str = "/spriteFrame";
 pub(super) struct ScriptSprite {
     path: String,
     uuid: String,
+    /// Optional exact image in a custom bundle. Never derived from an alias.
+    source: Option<String>,
     #[serde(default)]
     atlas: bool,
     #[serde(default)]
@@ -34,6 +36,7 @@ pub(super) fn validate(entries: &[ScriptSprite]) -> Result<(), String> {
     }
     let mut paths = HashSet::new();
     let mut uuids = HashSet::new();
+    let mut sources = HashSet::new();
     for entry in entries {
         let path = &entry.path;
         if path.len() > 512
@@ -45,6 +48,16 @@ pub(super) fn validate(entries: &[ScriptSprite]) -> Result<(), String> {
             || me_project::relative_path(Path::new(path)).is_err()
         {
             return Err(format!("Invalid scriptSprites resource path: {path}"));
+        }
+        if let Some(source) = entry.source.as_deref() {
+            if entry.atlas || !source.starts_with("assets/") || source.len() > 1024
+                || source.contains(['\\', ':']) || source.chars().any(char::is_control)
+                || source.split('/').any(|part| matches!(part, "." | ".." | ""))
+                || me_project::relative_path(Path::new(source)).is_err()
+                || !sources.insert(source.to_lowercase())
+            {
+                return Err(format!("Invalid or duplicate scriptSprites image source: {source}"));
+            }
         }
         let uuid = (entry.uuid.len() <= 100)
             .then(|| canonical_uuid(&entry.uuid))
@@ -78,10 +91,14 @@ fn atlas_bytes(data: &Value, original: bool) -> Result<u64, String> {
 // A plist frame name may itself include '/'. Resolve the atlas boundary
 // from the asset index and verify the full key, including case and UUID.
 fn check_bindings(catalog: &Catalog, entries: &[ScriptSprite]) -> Result<HashMap<String, String>, String> {
-    let requested = entries.iter().map(|entry| (entry.path.to_lowercase(), entry))
+    let requested = entries.iter().filter(|entry| entry.source.is_none())
+        .map(|entry| (entry.path.to_lowercase(), entry))
         .collect::<BTreeMap<_, _>>();
     let mut nested = HashMap::new();
-    if requested.is_empty() { return Ok(nested); }
+    if entries.is_empty() { return Ok(nested); }
+    let explicit: HashMap<_, _> = entries.iter().filter_map(|entry| {
+        entry.source.as_deref().map(|path| (path, entry))
+    }).collect();
     let mut found = HashSet::new();
     let mut remaining = MAX_ATLAS_OUTPUT_BYTES;
     for asset in catalog
@@ -90,8 +107,11 @@ fn check_bindings(catalog: &Catalog, entries: &[ScriptSprite]) -> Result<HashMap
         .iter()
         .filter(|a| !a.directory && matches!(a.kind.as_str(), "image" | "sprite-atlas"))
     {
-        let Some(relative) = asset.path.strip_prefix("assets/resources/") else {
-            continue;
+        let supplied = explicit.get(asset.path.as_str()).copied();
+        let relative = match (asset.path.strip_prefix("assets/resources/"), supplied) {
+            (Some(path), _) => path,
+            (None, Some(_)) if asset.kind == "image" => asset.path.as_str(),
+            _ => continue,
         };
         let Some((stem, extension)) = relative.rsplit_once('.') else {
             continue;
@@ -105,7 +125,7 @@ fn check_bindings(catalog: &Catalog, entries: &[ScriptSprite]) -> Result<HashMap
             if !requested.range(prefix.clone()..).next().is_some_and(|(key, _)| key.starts_with(&prefix)) {
                 continue;
             }
-        } else if !requested.contains_key(&format!("{prefix}spriteframe")) {
+        } else if supplied.is_none() && !requested.contains_key(&format!("{prefix}spriteframe")) {
             continue;
         }
         let meta_path = format!("{}.meta", asset.path);
@@ -129,9 +149,9 @@ fn check_bindings(catalog: &Catalog, entries: &[ScriptSprite]) -> Result<HashMap
             ];
             let mut matched = None;
             for name in names.into_iter().flatten().filter(|name| !name.is_empty()) {
-                let Some(entry) = requested.get(&format!("{prefix}{}", name.to_lowercase())) else {
-                    continue;
-                };
+                let Some(entry) = supplied.or_else(|| {
+                    requested.get(&format!("{prefix}{}", name.to_lowercase())).copied()
+                }) else { continue };
                 // Both labels can refer to the same subframe.
                 if matched == Some(entry.path.as_str()) {
                     continue;
@@ -141,10 +161,9 @@ fn check_bindings(catalog: &Catalog, entries: &[ScriptSprite]) -> Result<HashMap
                     format!("Missing or ambiguous SpriteFrame UUID for {}", entry.path)
                 })?;
                 if entry.atlas != atlas
-                    || !names
-                        .into_iter()
-                        .flatten()
-                        .any(|n| entry.path == format!("{stem}/{n}"))
+                    || (supplied.is_none() && !names.into_iter().flatten()
+                        .any(|n| entry.path == format!("{stem}/{n}")))
+                    || (supplied.is_some() && !catalog.assets.unpaired_meta(&resolved.id).is_empty())
                     || resolved.path != asset.path
                     || resolved.metadata_field != format!("subMetas.{id}.uuid")
                     || frame["uuid"].as_str().and_then(canonical_uuid).as_ref()
@@ -253,6 +272,7 @@ mod tests {
     fn entry(path: &str) -> ScriptSprite {
         ScriptSprite {
             path: path.into(),
+            source: None,
             uuid: format!("{UUID}@f9941"),
             atlas: false,
             preserve_original: false,
@@ -290,9 +310,63 @@ mod tests {
     }
 
     #[test]
+    fn custom_bundle_images_require_exact_paths_and_unique_sprite_frame_uuids() {
+        let source = "assets/ui/frame.png";
+        let entry_for = |path: &str| ScriptSprite {
+            source: Some(path.into()),
+            ..entry(KEY)
+        };
+        for bad in ["../ui/a.png", "assets//a.png", "assets/../a.png", "assets/c:/a.png", "/a.png"] {
+            assert!(validate(&[entry_for(bad)]).is_err(), "{bad}");
+        }
+        assert!(validate(&[ScriptSprite { atlas: true, ..entry_for(source) }]).is_err());
+        assert!(validate(&[entry_for(source), ScriptSprite {
+            path: "second/spriteFrame".into(),
+            uuid: format!("{UUID}@other"),
+            ..entry_for("assets/UI/frame.png")
+        }]).is_err());
+
+        let temp = StagingDir::new(&std::env::temp_dir()).unwrap();
+        let root = temp.path().join("Source");
+        let out = temp.path().join("Native");
+        let recipe = temp.path().join("selection.meimport.json");
+        super::super::tests::fixture(&root);
+        fs::create_dir_all(root.join("assets/ui")).unwrap();
+        let uuid = format!("{UUID}@f9941");
+        let meta = json!({"importer":"image","uuid":UUID,"subMetas":{
+            "f9941":{"importer":"sprite-frame","name":"spriteFrame","uuid":uuid,
+                "userData":{"width":3,"height":2,"rawWidth":3,"rawHeight":2}}
+        }});
+        fs::write(root.join(format!("{source}.meta")), meta.to_string()).unwrap();
+        image::RgbaImage::new(3, 2).save(root.join(source)).unwrap();
+        let args: Vec<OsString> = vec![
+            "--import-cocos".into(), root.into_os_string(),
+            "--import-to".into(), out.clone().into_os_string(),
+            "--import-recipe".into(), recipe.clone().into_os_string(),
+        ];
+        let load = |path: Option<&str>, guid: &str| {
+            fs::write(&recipe, json!({
+                "schemaVersion":1, "documents":["assets/Menu.prefab"],
+                "scriptSprites":[{"path":KEY,"uuid":guid,"source":path}]
+            }).to_string()).unwrap();
+            super::super::import(&args)
+        };
+        assert!(load(None, &uuid).is_err());
+        assert!(load(Some("assets/ui/other.png"), &uuid).is_err());
+        assert!(load(Some(source), &format!("{UUID}@other")).is_err());
+        assert!(!out.exists());
+        load(Some(source), &uuid).unwrap();
+        let bytes = fs::read(out.join(me_project::creator_scripts::RESOURCE_MAP_PATH)).unwrap();
+        let map: Value = serde_json::from_slice(&bytes).unwrap();
+        let image = out.join(map[KEY]["spritePath"].as_str().unwrap());
+        assert_eq!(image::image_dimensions(image).unwrap(), (3, 2));
+    }
+
+    #[test]
     fn script_sprites_bound_atlas_selection_separately_and_reject_collisions() {
         let atlas = |i| ScriptSprite {
             path: format!("picture/hero/run{i}"),
+            source: None,
             uuid: format!("{UUID}@a{i}"),
             atlas: true,
             preserve_original: true,

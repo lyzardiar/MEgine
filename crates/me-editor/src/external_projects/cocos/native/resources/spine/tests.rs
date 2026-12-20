@@ -68,6 +68,7 @@ fn script_spine_clips_validate_canvas_selection_and_page_limits() {
     let clips: Vec<ScriptSpineClip> = serde_json::from_value(json!([good])).unwrap();
     let taken = ScriptSprite {
         path: "actors/figure/move/000".into(),
+        source: None,
         uuid: format!("{UUID}@some"),
         atlas: true,
         preserve_original: false,
