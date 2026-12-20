@@ -302,3 +302,50 @@ fn scene_switch_sdk_matches_runtime_shapes() {
         assert!(sdk.contains(declaration), "missing declaration: {declaration}");
     }
 }
+
+#[test]
+fn local_storage_commits_with_session_writes_and_rolls_back_failed_callbacks() {
+    let project = Project::new();
+    project.write("assets/writer.js", r#"
+        export default {
+            onCanvasClick(ctx) {
+                if (!ctx.getPlatform() || ctx.storage.keys().length ||
+                    !ctx.scene.setSessionValue("key", "session") ||
+                    !ctx.storage.setItem("key", "local") || !ME.storage.setItem("../章节", "一") ||
+                    !ctx.storage.setItem("", "") || me.storage.getItem("../章节") !== "一" ||
+                    ctx.storage.getItem("") !== "" || !ctx.storage.setItem("", null) ||
+                    ctx.storage.getItem("") !== null || ctx.storage.setItem("key", 4) ||
+                    ctx.storage.setItem({}, "4") || ctx.storage.setItem("key", undefined) ||
+                    ctx.storage.setItem("key", "x".repeat(262144)) ||
+                    ctx.storage.getItem("key") !== "local" || ctx.scene.getSessionValue("key") !== "session" ||
+                    !Object.isFrozen(ctx.storage.keys()) || ctx.storage.keys().length !== 2)
+                    throw Error("failed local storage transaction");
+            }
+        };
+    "#);
+    project.write("assets/fail.js", r#"
+        export default { onCanvasClick(ctx) {
+            if (ctx.storage.getItem("key") !== "local" || !ctx.storage.clear() ||
+                ctx.storage.keys().length || !ctx.storage.setItem("key", "bad") ||
+                !ctx.scene.setSessionValue("key", "bad")) throw Error("failed staging");
+            throw Error("cancel local write");
+        } };
+    "#);
+    let mut app = app();
+    let writer = add_actor(&mut app.world, "assets/writer.js");
+    let fail = add_actor(&mut app.world, "assets/fail.js");
+    app.world.insert_resource(SceneSwitchQueue::new(active("Main", Some(0))));
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None)).unwrap();
+    call_canvas_entity_click(&mut app.world, writer, 1);
+    let entries = logs(&mut app.world);
+    assert!(entries.is_empty(), "{entries:?}");
+    let saved = app.world.resource::<SceneSwitchQueue>().session_values.clone();
+    assert_eq!(saved.local.get("key"), Some("local"));
+    assert_eq!(saved.local.get("../章节"), Some("一"));
+    assert_eq!(saved.get("key"), Some("session"));
+    call_canvas_entity_click(&mut app.world, fail, 1);
+    let entries = logs(&mut app.world);
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert!(entries[0].message.contains("cancel local write"), "{entries:?}");
+    assert!(saved.same_snapshot(&app.world.resource::<SceneSwitchQueue>().session_values));
+}

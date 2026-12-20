@@ -432,22 +432,46 @@ impl Invocation {
     pub fn invalid(&self) -> Option<&str> { self.invalid.as_deref() }
     pub fn operation_count(&self) -> usize { self.ops.len() }
 
-    pub(super) fn scene_value(&self, key: &str) -> Option<&str> {
+    fn scene_values(&self) -> Option<&SceneSessionValues> {
         if let Some(StagedOp::SceneSession(values)) = self.staged_session.and_then(|index| self.ops.get(index)) {
-            return values.get(key);
+            return Some(values);
         }
-        self.snapshot.session_values.as_ref()?.get(key)
+        self.snapshot.session_values.as_ref()
+    }
+
+    pub(super) fn scene_value(&self, key: &str) -> Option<&str> {
+        self.scene_values()?.get(key)
     }
 
     pub(super) fn set_scene_value(&mut self, key: &str, value: Option<&str>) -> bool {
+        self.edit_scene_values(|values| values.set(key, value))
+    }
+
+    pub(super) fn local_value(&self, key: &str) -> Option<&str> {
+        self.scene_values()?.local.get(key)
+    }
+
+    pub(super) fn local_keys(&self) -> Vec<String> {
+        self.scene_values().map(|values| values.local.keys()).unwrap_or_default()
+    }
+
+    pub(super) fn set_local_value(&mut self, key: &str, value: Option<&str>) -> bool {
+        self.edit_scene_values(|values| values.local.set(key, value))
+    }
+
+    pub(super) fn clear_local_values(&mut self) -> bool {
+        self.edit_scene_values(|values| { values.local.clear(); true })
+    }
+
+    fn edit_scene_values(&mut self, change: impl FnOnce(&mut SceneSessionValues) -> bool) -> bool {
         if self.snapshot.scene_tearing_down { return false; }
         #[cfg(not(target_arch = "wasm32"))]
         if self.reload.is_some() { return false; }
         if let Some(StagedOp::SceneSession(values)) = self.staged_session.and_then(|index| self.ops.get_mut(index)) {
-            return values.set(key, value);
+            return change(values);
         }
         let Some(mut values) = self.snapshot.session_values.clone() else { return false; };
-        if !values.set(key, value) { return false; }
+        if !change(&mut values) { return false; }
         self.staged_session = Some(self.ops.len());
         self.ops.push(StagedOp::SceneSession(values));
         true

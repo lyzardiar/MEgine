@@ -391,6 +391,7 @@ mod tests {
         assert!(dts.contains("export interface EntityId"));
     }
 }
+mod local_storage;
 mod scene_switch;
 pub use scene_switch::{ActiveRuntimeScene, SceneSwitchQueue, SceneSwitchTarget};
 mod render_texture;

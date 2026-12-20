@@ -187,6 +187,13 @@
                     return false;
                 },
             }) } : {}),
+            storage: freeze({
+                getItem: key => call(token, "scene.storageGet", key),
+                setItem: (key, value) => call(token, "scene.storageSet", key, value),
+                keys: () => freeze(call(token, "scene.storageKeys")),
+                clear: () => call(token, "scene.storageClear"),
+            }),
+            getPlatform: () => call(token, "scene.platform"),
             scene: freeze({
                 getSessionValue: key => call(token, "scene.getSessionValue", key),
                 setSessionValue: (key, value) => call(token, "scene.setSessionValue", key, value),

@@ -3,18 +3,21 @@ use me_ecs::Resource;
 use me_project::ProjectError;
 use std::{collections::BTreeMap, sync::Arc};
 
-/// One shared map for the lifetime of a Play/Player session. Callback snapshots
-/// share the allocation and only a successful write needs its own small map.
+/// Session and local values participate in the same callback transaction.
+/// The two independent maps have separate lifetimes and quotas.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub(crate) struct SceneSessionValues(Arc<BTreeMap<String, Arc<str>>>);
+pub(crate) struct SceneSessionValues {
+    session: Arc<BTreeMap<String, Arc<str>>>,
+    pub(crate) local: crate::local_storage::LocalValues,
+}
 
 impl SceneSessionValues {
     pub(crate) fn get(&self, key: &str) -> Option<&str> {
-        self.0.get(key).map(AsRef::as_ref)
+        self.session.get(key).map(AsRef::as_ref)
     }
 
     pub(crate) fn same_snapshot(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.0, &other.0)
+        Arc::ptr_eq(&self.session, &other.session) && self.local.same_snapshot(&other.local)
     }
 
     pub(crate) fn set(&mut self, key: &str, value: Option<&str>) -> bool {
@@ -22,12 +25,12 @@ impl SceneSessionValues {
             return false;
         }
         if let Some(value) = value {
-            if value.len() > 4096 || (self.0.len() >= 32 && !self.0.contains_key(key)) { return false; }
+            if value.len() > 4096 || (self.session.len() >= 32 && !self.session.contains_key(key)) { return false; }
             if self.get(key) != Some(value) {
-                Arc::make_mut(&mut self.0).insert(key.to_owned(), Arc::from(value));
+                Arc::make_mut(&mut self.session).insert(key.to_owned(), Arc::from(value));
             }
-        } else if self.0.contains_key(key) {
-            Arc::make_mut(&mut self.0).remove(key);
+        } else if self.session.contains_key(key) {
+            Arc::make_mut(&mut self.session).remove(key);
         }
         true
     }

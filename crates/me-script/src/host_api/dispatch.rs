@@ -324,23 +324,35 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
 pub(super) fn is_write(op: &str, value_supplied: bool) -> bool {
     if let Some(op) = op.strip_prefix("audio.") { return op.starts_with("set") || op == "transitionToSnapshot"; }
     if op.starts_with("localization.") { return op == "localization.setLocale"; }
-    value_supplied || op.starts_with("uiText.") || op.starts_with("set") || matches!(op, "emitParticles2D" | "snapCameraFollow" | "replayAnimation" | "replayAnimationTracked" | "consumeCanvasInput" | "scene.load" | "scene.loadByIndex" | "scene.setSessionValue")
+    value_supplied || op.starts_with("uiText.") || op.starts_with("set") || matches!(op, "emitParticles2D" | "snapCameraFollow" | "replayAnimation" | "replayAnimationTracked" | "consumeCanvasInput" | "scene.load" | "scene.loadByIndex" | "scene.setSessionValue" | "scene.storageSet" | "scene.storageClear")
 }
 
 fn scene_api<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, op: &str, value: Value<'js>, session_value: Option<Value<'js>>, snapshot: &Snapshot) -> rquickjs::Result<Value<'js>> {
     use crate::SceneSwitchTarget;
     match op {
-        "scene.getSessionValue" => {
+        "scene.platform" => std::env::consts::OS.into_js(ctx),
+        "scene.storageKeys" => current.borrow().as_ref().unwrap().local_keys().into_js(ctx),
+        "scene.storageClear" => current.borrow_mut().as_mut().unwrap().clear_local_values().into_js(ctx),
+        "scene.getSessionValue" | "scene.storageGet" => {
             let key = value.as_string().and_then(|key| key.to_string().ok());
             let active = current.borrow();
-            or_null(ctx, key.as_deref().and_then(|key| active.as_ref()?.scene_value(key)))
+            or_null(ctx, key.as_deref().and_then(|key| {
+                let invocation = active.as_ref()?;
+                if op == "scene.storageGet" { invocation.local_value(key) } else { invocation.scene_value(key) }
+            }))
         }
-        "scene.setSessionValue" => {
+        "scene.setSessionValue" | "scene.storageSet" => {
             let Some(key) = value.as_string().and_then(|key| key.to_string().ok()) else { return false.into_js(ctx); };
             let Some(value) = session_value else { return false.into_js(ctx); };
             let text = value.as_string().and_then(|text| text.to_string().ok());
             if !value.is_null() && text.is_none() { return false.into_js(ctx); }
-            current.borrow_mut().as_mut().unwrap().set_scene_value(&key, text.as_deref()).into_js(ctx)
+            let mut active = current.borrow_mut();
+            let invocation = active.as_mut().unwrap();
+            if op == "scene.storageSet" {
+                invocation.set_local_value(&key, text.as_deref()).into_js(ctx)
+            } else {
+                invocation.set_scene_value(&key, text.as_deref()).into_js(ctx)
+            }
         }
         "scene.current" | "scene.additive" => {
             let scene = if op == "scene.current" { &snapshot.scene } else { &snapshot.additive_scene };

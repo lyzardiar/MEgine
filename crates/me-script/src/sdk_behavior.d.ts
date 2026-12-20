@@ -369,6 +369,16 @@ export interface ScriptHostApi {
   /** Action mapping for the QuickJS runtime. */
   readonly input: ScriptActionInput;
   readonly audio: ScriptAudioApi;
+  /** Project-local data. Changes are staged until the callback succeeds. */
+  readonly storage: {
+    getItem(key: string): string | null;
+    /** Delete with null. Up to 512 entries, 512 bytes per key and 256 KiB total UTF-8 data. */
+    setItem(key: string, value: string | null): boolean;
+    keys(): readonly string[];
+    clear(): boolean;
+  };
+  /** The native OS, or "web" for the browser player. */
+  getPlatform(): string;
   readonly scene: {
     /** Read a string shared by scenes during this Play or Player session. */
     getSessionValue(key: string): string | null;

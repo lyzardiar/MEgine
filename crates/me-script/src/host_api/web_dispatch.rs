@@ -230,12 +230,24 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
 fn scene_api(op: &str, value: &JsValue, session_value: &JsValue, snapshot: &Snapshot, invocation: &mut super::staging::Invocation) -> JsResult<JsValue> {
     use crate::SceneSwitchTarget;
     match op {
+        "scene.platform" => Ok("web".into()),
+        "scene.storageKeys" => {
+            let keys = Array::new();
+            for key in invocation.local_keys() { keys.push(&JsValue::from_str(&key)); }
+            Ok(keys.into())
+        }
+        "scene.storageClear" => Ok(invocation.clear_local_values().into()),
+        "scene.storageGet" => Ok(or_null(value.as_string().as_deref().and_then(|key| invocation.local_value(key)))),
         "scene.getSessionValue" => Ok(or_null(value.as_string().as_deref().and_then(|key| invocation.scene_value(key)))),
-        "scene.setSessionValue" => {
+        "scene.setSessionValue" | "scene.storageSet" => {
             let Some(key) = value.as_string() else { return Ok(false.into()); };
             let text = session_value.as_string();
             if !session_value.is_null() && text.is_none() { return Ok(false.into()); }
-            Ok(invocation.set_scene_value(&key, text.as_deref()).into())
+            if op == "scene.storageSet" {
+                Ok(invocation.set_local_value(&key, text.as_deref()).into())
+            } else {
+                Ok(invocation.set_scene_value(&key, text.as_deref()).into())
+            }
         }
         "scene.current" | "scene.additive" => {
             let scene = if op == "scene.current" { &snapshot.scene } else { &snapshot.additive_scene };
