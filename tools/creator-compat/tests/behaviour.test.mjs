@@ -1,0 +1,161 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { tmpdir } from 'node:os';
+import ts from 'typescript';
+import { bundle } from '../compiler/bundle.mjs';
+import { compileProject, prepareComponent } from '../compiler/project.mjs';
+
+const uuid = '1435c4ec-1896-4399-8cf1-49b75c26ea54';
+const source = `import { _decorator, Component, Label, Sprite, SpriteFrame, resources, tween, sp } from 'cc';
+import {record} from './log';
+const { ccclass, property } = _decorator;
+@ccclass('Greeting')
+export class Greeting extends Component {
+  @property(Label) title: Label = null;
+  @property(Sprite) icon: Sprite = null;
+  @property({ type: sp.Skeleton }) fx: sp.Skeleton = null;
+  onLoad() { this.title.string = 'ready'; }
+  onEnable() { record('enabled'); }
+  start() { record('started'); }
+  async show() {
+    this.title.string = Message;
+    this.scheduleOnce(() => this.title.string += '!', 0.1);
+    await Promise.all([
+      new Promise(done => tween(this.node).delay(0.2).call(done).start()),
+      new Promise((done, fail) => resources.load("a/spriteFrame", SpriteFrame, (err, frame) => {
+        if (err) fail(err);
+        else { this.icon.spriteFrame = frame; done(null); }
+      }))
+    ]);
+    this.fx.setAnimation(0, 'Go', false);
+    this.fx.setCompleteListener(entry => {
+      record(entry.animation.name);
+      this.fx.clearAnimation();
+    });
+  }
+  onDisable() { record('disabled'); }
+  onDestroy() { record('destroyed'); }
+}`;
+const prefab = [
+  { __type__: 'cc.Node', _components: [1,2,3,4].map(__id__ => ({__id__})) },
+  { __type__: uuid, node: {__id__:0}, title:{__id__:2}, icon:{__id__:3}, fx:{__id__:4} },
+  ...['cc.Label','cc.Sprite','sp.Skeleton'].map(__type__ => ({__type__, node:{__id__:0}})),
+];
+const ref = { spriteGuid: uuid, spritePath: 'assets/a.png', spriteSliceId: 0 };
+const options = {
+  source: 'Greeting.ts', className: 'Greeting', script: 'scripts/demo/Greeting.js',
+  entry: 'main.ts', globals: ['Message'], shortcuts: { M: 'menu' },
+  clips: { fx: { animation: 'Go', loop: false, seconds: 0.2 } },
+};
+function fixture(t) {
+  const project = mkdtempSync(path.join(tmpdir(), 'me-兼容-'));
+  t.after(() => rmSync(project, { recursive: true, force: true }));
+  const root = path.join(project, 'CreatorScripts');
+  const write = (name, value) => {
+    const file = path.join(project, name);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value));
+  };
+  write('CreatorScripts/Greeting.ts', source);
+  write('CreatorScripts/Greeting.ts.meta', { uuid });
+  write('CreatorScripts/main.ts', "export {Greeting} from './Greeting'; export const globals = {Message:'你好'};" +
+    'export function launch(component) {return component.show()}');
+  write('CreatorScripts/log.ts', 'let count=0; export function record(v){ console.log(++count, v); }');
+  const result = prepareComponent(ts, root, options, prefab);
+  write('ProjectSettings/CreatorScripts.json', { schemaVersion: 1, components: [result.settings] });
+  write('Migration/script-resources.json', { 'a/spriteFrame': ref });
+  const output = 'assets/' + options.script;
+  write(output, result.output);
+  write(output + '.meta', result.sidecar);
+  const read = () => readFileSync(path.join(project, output), 'utf8');
+  return { project, root, write, read, ...result, output };
+}
+
+async function evaluate(raw) {
+  // Only synthetic test modules are executed by Node. The compiler never does this.
+  return (await import('data:text/javascript;base64,' + Buffer.from(raw).toString('base64'))).default;
+}
+function instance() {
+  const entity = { lo: 2, hi: 8 };
+  const receiver = { title: entity, fx: entity, icon: entity, menu: 'Menu' };
+  const calls = [];
+  let current, text = '';
+  function context(keysPressed = []) {
+    const guard = fn => (...args) => { assert.equal(current, ctx); return fn(...args); };
+    const ctx = {
+      entity, log: { info: guard(msg => calls.push(msg)) },
+      getInput: guard(() => ({ keysPressed })), scene: { load: guard(path => calls.push(path)) },
+      getNodeInfo: guard(() => ({ hasImage:true, hasText:true, children:[] })),
+      getText: guard(() => text), setText: guard((_, v) => { text = v; calls.push(v); }),
+      setImageSprite: guard((_, v) => calls.push(v.spritePath)),
+      setAnimationPaused: guard((_, paused) => calls.push(paused)),
+      replayAnimation: guard(() => calls.push('play')),
+    };
+    current = ctx;
+    return ctx;
+  }
+  return { receiver, context, calls };
+}
+
+test('native fields, callbacks and Promise continuations stay per instance and use current frame', async t => {
+  const f = fixture(t);
+  assert.deepEqual(f.behaviour.entityFields[2], { name:'fx', target: {reference:'fx', sourceNode:0} });
+  assert.equal(compileProject(ts, f.project).changed, 1);
+  const api = await evaluate(f.read());
+  assert.deepEqual(Object.keys(api.fields), ['title', 'icon', 'fx', 'menu']);
+  const a = instance(), b = instance();
+  for (const { receiver, context } of [a, b]) {
+    for (const hook of ['onAwake', 'onEnable', 'onStart']) assert.equal(api[hook].call(receiver, context()), undefined);
+  }
+  for (let i = 0; i < 12; ++i) api.onUpdate.call(a.receiver, a.context(), 0.05);
+  api.onUpdate.call(a.receiver, a.context(['M']), 0.1);
+  for (const hook of ['onDisable','onDestroy']) api[hook].call(a.receiver, a.context());
+  const initial = ['ready', '[Greeting] 1 enabled', '[Greeting] 2 started', '你好'];
+  assert.deepEqual(a.calls, [...initial, 'assets/a.png', '你好!', false, 'play', '[Greeting] 3 Go', true,
+    'Menu', '[Greeting] 4 disabled','[Greeting] 5 destroyed']);
+  assert.deepEqual(b.calls, initial);
+  api.onDestroy.call(b.receiver, b.context());
+});
+
+test('a component cannot silently continue with missing references or missing SpriteFrames', async t => {
+  const f = fixture(t);
+  const api = await evaluate(f.read());
+  const a = instance();
+  assert.throws(() => api.onAwake.call({...a.receiver,title:null}, a.context()), /Missing Label/);
+  for (const hook of ['onAwake','onEnable','onStart']) api[hook].call(a.receiver, a.context());
+  assert.throws(() => api.onUpdate.call(a.receiver, a.context(), 0.25), /No imported SpriteFrame/);
+});
+
+test('edit recompiles once, preserves sidecar and refuses stale or hand-edited targets', t => {
+  const f = fixture(t);
+  compileProject(ts, f.project);
+  const old = f.read();
+  assert.equal(compileProject(ts, f.project).changed, 0);
+  f.write('CreatorScripts/Greeting.ts', source.replace("'ready'", "'edited'"));
+  assert.equal(compileProject(ts, f.project).changed, 1);
+  assert.notEqual(old, f.read());
+  const generated = f.read();
+  assert.equal(readFileSync(path.join(f.project, f.output + '.meta'), 'utf8'), f.sidecar);
+  f.write('CreatorScripts/Greeting.ts', source.replace('title: Label','changed: Label'));
+  assert.throws(() => compileProject(ts, f.project), /Rebind the component/);
+  assert.equal(f.read(), generated);
+  f.write('CreatorScripts/Greeting.ts', source + '\nfunction broken() {');
+  assert.throws(() => compileProject(ts, f.project), /Greeting/);
+  assert.equal(f.read(), generated);
+  f.write(f.output, generated + '// custom');
+  assert.throws(() => compileProject(ts, f.project), /Refusing to replace/);
+  assert.equal(f.read(), generated + '// custom');
+});
+
+test('compiler rejects project traversal, invalid globals and colliding fields', t => {
+  const f = fixture(t);
+  const plan = { ...f.settings, script: 'scripts/../outside.js' };
+  f.write('ProjectSettings/CreatorScripts.json', {schemaVersion:1,components:[plan]});
+  assert.throws(() => compileProject(ts, f.project), /Expected scripts/);
+  for (const key of ['Promise','x = eval(1)','let','scope','require','constructor','Object']) {
+    assert.throws(() => bundle(ts, f.root, {...f.settings,globals:[key]}));
+  }
+  assert.throws(() => bundle(ts, f.root, {...f.settings,shortcuts:{ E: 'title' }}), /shortcut/);
+});
