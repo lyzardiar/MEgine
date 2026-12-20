@@ -9,6 +9,7 @@ mod defaults;
 mod fonts;
 mod generated_ui;
 mod motion;
+mod overlays;
 mod ports;
 mod prefab;
 mod recipe;
@@ -42,6 +43,7 @@ struct Options {
     builtin_assets: Option<PathBuf>,
     creator_scripts: Option<PathBuf>,
     script_sprites: Vec<resources::ScriptSprite>,
+    overlays: Vec<overlays::Overlay>,
     headless: bool,
 }
 const USAGE: &str = "--import-cocos <source> --import-to <new project> [--import-recipe <trusted.meimport.json> | --import-document assets/path.scene|.prefab ...] [--import-port <trusted-native-bindings.json>]... [--import-font assets/path.ttf|.otf] [--nographics]";
@@ -111,6 +113,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
     let mut builtin_assets = None;
     let mut creator_scripts = None;
     let mut script_sprites = Vec::new();
+    let mut overlays = Vec::new();
     if let Some(path) = recipe_path {
         if !documents.is_empty() || !ports.is_empty() || font.is_some() {
             return Err(
@@ -127,6 +130,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
         builtin_assets = recipe.builtin_assets;
         creator_scripts = recipe.creator_scripts;
         script_sprites = recipe.script_sprites;
+        overlays = recipe.overlays;
     }
     Ok(Options {
         root,
@@ -137,6 +141,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
         builtin_assets,
         creator_scripts,
         script_sprites,
+        overlays,
         headless,
     })
 }
@@ -258,6 +263,12 @@ fn publish(options: Options) -> Result<PathBuf, String> {
             path: relative,
             enabled: true,
         });
+    }
+    let counts = overlays::apply(project, &options.overlays, &ports)?;
+    for summary in &mut summaries {
+        if let Some(count) = summary["source"].as_str().and_then(|path| counts.get(path)) {
+            summary["entities"] = json!(count);
+        }
     }
     resources::import(&mut converter, &options.script_sprites)?;
     let manifest = ProjectManifest {

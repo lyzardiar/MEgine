@@ -1,6 +1,6 @@
 //! A repeatable native import selection. The user selects both the source
 //! project and the new output root separately. A recipe cannot redirect either.
-use super::{error, ports, resources};
+use super::{error, overlays, ports, resources};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
 
@@ -16,6 +16,8 @@ pub(super) struct Recipe {
     pub ports: Vec<PathBuf>,
     #[serde(default)]
     pub script_sprites: Vec<resources::ScriptSprite>,
+    #[serde(default)]
+    pub overlays: Vec<overlays::Overlay>,
 }
 
 pub(super) fn load(path: &Path, source: &Path) -> Result<Recipe, String> {
@@ -43,6 +45,7 @@ pub(super) fn load(path: &Path, source: &Path) -> Result<Recipe, String> {
         return Err("Unsupported, empty or oversized native import recipe".into());
     }
     resources::validate(&recipe.script_sprites)?;
+    overlays::validate(&recipe.overlays, &recipe.documents)?;
     for (selection, label) in [
         (&mut recipe.builtin_assets, "built-in assets"),
         (&mut recipe.creator_scripts, "Creator scripts"),
