@@ -93,6 +93,18 @@ impl SourceMapV3 {
     }
 
     pub fn from_json(input: &str) -> Result<Self, SourceMapError> {
+        Self::decode(input, false)
+    }
+
+    /// TypeScript may emit several original positions at the same generated
+    /// column (notably at emitted decorator boundaries). This diagnostic lookup
+    /// chooses the last mapping at the boundary. Each original delta must still
+    /// be decoded relative to the preceding entry, including the overwritten one.
+    pub(crate) fn from_creator_json(input: &str) -> Result<Self, SourceMapError> {
+        Self::decode(input, true)
+    }
+
+    fn decode(input: &str, allow_coincident: bool) -> Result<Self, SourceMapError> {
         let (file, source, mappings, names) = json::map_fields(input)?;
         let line_count = mappings.bytes().filter(|&ch| ch == b';').count() + 1;
         let (mut original_line, mut original_col, mut name_index) = (0, 0, 0);
@@ -104,7 +116,8 @@ impl SourceMapV3 {
                 for encoded in row.split(',') {
                     let mut encoded = encoded.bytes();
                     let next = add_delta(generated, read_vlq(&mut encoded)?)?;
-                    if !segments.is_empty() && next <= generated { return Err(SourceMapError("unordered generated columns")); }
+                    let coincident = !segments.is_empty() && next == generated;
+                    if next < generated || (coincident && !allow_coincident) { return Err(SourceMapError("unordered generated columns")); }
                     generated = next;
                     let original = if encoded.len() == 0 {
                         None
@@ -118,6 +131,7 @@ impl SourceMapV3 {
                         }
                         Some((original_line, original_col))
                     };
+                    if coincident { segments.pop(); }
                     segments.push(Segment { generated, original });
                 }
             }

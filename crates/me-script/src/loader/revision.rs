@@ -90,7 +90,7 @@ pub struct ScriptSourceSnapshot {
     active: ScriptDependencyGraph,
     faults: BTreeMap<ScriptReloadEntry, ScriptFault>,
     modules: BTreeMap<String, LoadedScriptModule>,
-    creator_maps: BTreeMap<String, super::creator_map::CreatorMap>,
+    creator_maps: BTreeMap<String, Arc<super::creator_map::CreatorMap>>,
     dynamic_faults: BTreeMap<String, ScriptFault>,
 }
 
@@ -192,7 +192,7 @@ impl ScriptSourceSnapshot {
         }
         let creator_maps = modules.iter().filter(|(_, module)| module.is_creator_bundle()).filter_map(|(path, _)| {
             let (_, bytes) = inputs.files.get(path)?.bytes(path).ok()?;
-            Some((path.clone(), super::creator_map::CreatorMap::load(root, bytes)?))
+            Some((path.clone(), super::creator_map::CreatorMap::load(root, bytes, None)?))
         }).collect();
         Ok(Self { root: root.into(), components: components.clone(), global: global.cloned(), inputs, graph, active: active.clone(), faults, modules, creator_maps, dynamic_faults })
     }

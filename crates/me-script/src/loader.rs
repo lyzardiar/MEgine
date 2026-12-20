@@ -77,7 +77,7 @@ pub struct RawJsSourceLoader {
     root: PathBuf,
     indexed: ScriptAssetIndex,
     event_methods: std::sync::Mutex<event_methods::Cache>,
-    creator_maps: std::sync::RwLock<HashMap<String, creator_map::CreatorMap>>,
+    creator_maps: std::sync::RwLock<HashMap<String, Arc<creator_map::CreatorMap>>>,
 }
 
 #[path = "loader/event_methods.rs"]
@@ -113,7 +113,8 @@ impl RawJsSourceLoader {
     }
 
     fn remember_creator_map(&self, module: &str, contents: &str) {
-        let map = creator_map::CreatorMap::load(&self.root, contents);
+        let previous = self.creator_maps.read().unwrap().get(module).cloned();
+        let map = creator_map::CreatorMap::load(&self.root, contents, previous.as_ref());
         let mut maps = self.creator_maps.write().unwrap();
         if let Some(map) = map { maps.insert(module.into(), map); } else { maps.remove(module); }
     }

@@ -8,6 +8,7 @@ use std::{
     fs,
     io::Read,
     path::{Path, PathBuf},
+    sync::Arc,
 };
 
 const MAX_MAP_BYTES: u64 = 8 * 1024 * 1024;
@@ -37,14 +38,22 @@ struct Section {
 }
 
 #[derive(Debug)]
-pub(super) struct CreatorMap(Vec<Section>);
+pub(super) struct CreatorMap {
+    sections: Vec<Section>,
+    bundle_digest: String,
+    sidecar_digest: blake3::Hash,
+}
 
 pub(super) fn generated(js: &str) -> bool {
     js.trim_start_matches('\u{feff}').starts_with(HEADER)
 }
 
 impl CreatorMap {
-    pub(super) fn load(root: &Path, bytes: &str) -> Option<Self> {
+    pub(super) fn load(
+        root: &Path,
+        bytes: &str,
+        previous: Option<&Arc<Self>>,
+    ) -> Option<Arc<Self>> {
         if !generated(bytes) {
             return None;
         }
@@ -62,6 +71,17 @@ impl CreatorMap {
             .ok()?;
         if encoded.len() as u64 > MAX_MAP_BYTES {
             return None;
+        }
+        let sidecar_digest = blake3::hash(&encoded);
+        if let Some(previous) =
+            previous.filter(|p| p.bundle_digest == digest && p.sidecar_digest == sidecar_digest)
+        {
+            // Recheck the navigable source paths even when the small sidecar is
+            // unchanged. An editor can replace them with links between loads.
+            for section in &previous.sections {
+                local_path(root, section.data.map.source(), true)?;
+            }
+            return Some(Arc::clone(previous));
         }
         let mut manifest: Manifest = serde_json::from_slice(&encoded).ok()?;
         if manifest.version != 1 || manifest.sha256 != digest {
@@ -108,7 +128,7 @@ impl CreatorMap {
             if separators - last_empty > (module.last_line - module.first_line) as usize {
                 return None;
             }
-            let map = SourceMapV3::from_json(&module.map.to_string()).ok()?;
+            let map = SourceMapV3::from_creator_json(&module.map.to_string()).ok()?;
             if map.source() != module.source {
                 return None;
             }
@@ -118,12 +138,16 @@ impl CreatorMap {
                 data: CachedMap::new(map, &js[first_byte..offset]),
             });
         }
-        Some(Self(sections))
+        Some(Arc::new(Self {
+            sections,
+            bundle_digest: digest,
+            sidecar_digest,
+        }))
     }
 
     pub(super) fn location(&self, line: u32, byte_col: u32) -> Option<SourceLocation> {
-        let index = self.0.partition_point(|s| s.last < line);
-        let section = self.0.get(index)?;
+        let index = self.sections.partition_point(|s| s.last < line);
+        let section = self.sections.get(index)?;
         let local = line.checked_sub(section.first)? + 1;
         let column = section.data.utf16_column(local, byte_col);
         let map = &section.data.map;
@@ -169,4 +193,76 @@ fn local_path(root: &Path, relative: &str, allow_missing: bool) -> Option<PathBu
         }
     }
     full.canonicalize().ok()?.starts_with(root).then_some(full)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{RawJsSourceLoader, ScriptSourceLoader};
+
+    #[test]
+    fn creator_map_coincident_columns_advance_vlq_state_before_replacing_the_segment() {
+        let map = r#"{"version":3,"sources":["CreatorScripts/Test.ts"],"names":[],"mappings":"AAAA,AAEI,CAAC"}"#;
+        assert!(SourceMapV3::from_json(map).is_err());
+        let decoded = SourceMapV3::from_creator_json(map).unwrap();
+        assert_eq!(decoded.original_position(1, 1), Some((3, 5)));
+        assert_eq!(decoded.original_position(1, 2), Some((3, 6)));
+        // A backwards generated column is still malformed.
+        assert!(
+            SourceMapV3::from_creator_json(&map.replace("AAAA,AAEI,CAAC", "CAAA,DAAA")).is_err()
+        );
+    }
+
+    #[test]
+    fn creator_map_shared_decode_is_invalidated_by_a_same_size_cache_edit() {
+        let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let root = stage.path().canonicalize().unwrap();
+        let js = format!("{HEADER}{}\nabcdef", "0".repeat(64));
+        let digest = format!("{:x}", Sha256::digest(js.as_bytes()));
+        let dir = root.join("Library/CreatorSourceMaps");
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join(format!("{digest}.json"));
+        let label = "CreatorScripts/asset.ts";
+        let manifest = serde_json::json!({"version":1, "sha256":digest, "modules":[
+            {"firstLine":2, "lastLine":2,"source":label,
+             "map":{"version":3,"sources":[label],"names":[],"mappings":"AAAA,AAEI,CAAC"}}]});
+        let encoded = manifest.to_string();
+        fs::write(&file, &encoded).unwrap();
+        let first = CreatorMap::load(&root, &js, None).unwrap();
+        let another = CreatorMap::load(&root, &js, Some(&first)).unwrap();
+        assert!(Arc::ptr_eq(&first, &another));
+        assert_eq!(another.location(2, 2).unwrap().line, 3);
+        fs::write(&file, encoded.replace("CAAC", "CAA!")).unwrap();
+        assert!(CreatorMap::load(&root, &js, Some(&first)).is_none());
+    }
+
+    /// An operator-supplied, project-relative bundle and position, with no user
+    /// source or project-specific expected values checked into the repository.
+    #[test]
+    #[ignore = "set MENGINE_CREATOR_MAP_PROBE to a local JSON probe descriptor"]
+    fn creator_map_local_project_probe() {
+        #[derive(Deserialize)]
+        struct Probe {
+            root: PathBuf,
+            bundle: String,
+            line: u32,
+            column: u32,
+            source: String,
+            source_line: u32,
+            source_column: u32,
+        }
+        let path = std::env::var_os("MENGINE_CREATOR_MAP_PROBE").unwrap();
+        let p: Probe = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        let loader = RawJsSourceLoader::new(&p.root).unwrap();
+        loader.load(None, &p.bundle).unwrap();
+        let loc = loader.map_frame(&p.bundle, p.line, p.column);
+        println!(
+            "{}:{}:{} -> {}:{}:{}",
+            p.bundle, p.line, p.column, loc.script_path, loc.line, loc.col
+        );
+        assert_eq!(
+            (loc.script_path, loc.line, loc.col),
+            (p.source, p.source_line, p.source_column)
+        );
+    }
 }
