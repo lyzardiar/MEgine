@@ -412,11 +412,197 @@ fn native_generated_ui_checks_parent_order_and_reopens_with_local_script() {
     let lookup = |name: &str| scene.entities.iter().find(|e| e.name == name).unwrap();
     assert_eq!(lookup("Title").sibling_index, 2);
     assert_eq!(lookup("Area").parent_id, Some(lookup("Guide").stable_id));
+    let area = lookup("Area");
+    assert!(area.active && area.ui_button.is_none());
+    assert!(!area.ui_image.as_ref().unwrap().raycast_target);
     let info = lookup("Info");
     assert_eq!(info.ui_text.as_ref().unwrap().text, "启动");
     assert_eq!(info.scripts[0].script_guid, Some(meta.guid));
     assert_eq!(info.scripts[0].script_path, "assets/scripts/phase.js");
+    assert!(info.active && info.scripts[0].fields.is_empty());
     assert!(info.prefab_link.is_some());
+}
+
+#[test]
+fn native_generated_ui_button_roundtrips_and_dispatches_its_scene_field() {
+    use me_script::{
+        ActiveRuntimeScene, SceneSwitchQueue, SceneSwitchTarget, ScriptSessionOptions,
+    };
+    use sha2::{Digest, Sha256};
+
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/E567");
+    fs::create_dir_all(&base).unwrap();
+    let temp = StagingDir::new(&base.canonicalize().unwrap()).unwrap();
+    let root = temp.path().join("Source");
+    let out = temp.path().join("Native");
+    fixture(&root);
+    let menu = "assets/Menu.prefab";
+    let target = "assets/sub/Menu.prefab";
+    let data = fs::read(root.join(menu)).unwrap();
+    let digest = Sha256::digest(&data);
+    fs::create_dir(root.join("assets/sub")).unwrap();
+    fs::write(root.join(target), data).unwrap();
+    fs::write(
+        root.join(format!("{target}.meta")),
+        json!({"importer":"prefab","uuid":"7d8d19f1-41bb-41e4-bbf4-c5b729abacaa"}).to_string(),
+    )
+    .unwrap();
+    let script = "scripts/open.js";
+    let asset = temp.path().join(script);
+    fs::create_dir(asset.parent().unwrap()).unwrap();
+    fs::write(&asset, "export default {fields:{destination:{type:'string',default:''}},onCanvasClick(ctx){ctx.scene.load(this.destination)}}").unwrap();
+    let meta = AssetMeta::for_path(script, ImporterKind::Script);
+    meta.write(&asset).unwrap();
+    let manifest = temp.path().join("ui.json");
+    let mut request = args(&root, &out, menu);
+    request.extend([
+        "--import-document".into(),
+        target.into(),
+        "--import-port".into(),
+        manifest.clone().into_os_string(),
+    ]);
+    let button = json!({"key":1,"name":"Continue","rect":{"size_delta":[140,44]},
+        "fill":[0.1,0.4,0.7,1],"button":true,
+        "script":{"path":script,"guidBytes":meta.guid.0,"sceneFields":[{"name":"destination","document":target}]}});
+    let write = |nodes: Value| {
+        fs::write(
+            &manifest,
+            json!({"document":menu,"sourceSha256":format!("{digest:x}"),
+        "generatedUi":[{"ownerComponent":3,"nodes":nodes}]})
+            .to_string(),
+        )
+        .unwrap()
+    };
+
+    for (key, value, error) in [
+        ("fill", Value::Null, "requires both fill and script"),
+        ("script", Value::Null, "requires both fill and script"),
+        ("active", json!("false"), "boolean"),
+        ("button", json!(1), "boolean"),
+    ] {
+        let mut invalid = button.clone();
+        invalid[key] = value;
+        write(json!([invalid]));
+        let message = import(&request).unwrap_err();
+        assert!(message.contains(error), "{message}");
+        assert!(!out.exists());
+    }
+    for (fields, error) in [
+        (
+            json!([{"name":"destination","document":target},{"name":"destination","document":menu}]),
+            "duplicate script field",
+        ),
+        (
+            json!([{"name":"bad name","document":target}]),
+            "Invalid or duplicate script field",
+        ),
+        (
+            json!([{"name":"destination","document":"assets/Missing.prefab"}]),
+            "outside this import",
+        ),
+        (
+            Value::Array(
+                (0..257)
+                    .map(|i| json!({"name":format!("field{i}"),"document":target}))
+                    .collect(),
+            ),
+            "Too many native script fields",
+        ),
+    ] {
+        let mut invalid = button.clone();
+        invalid["script"]["sceneFields"] = fields;
+        write(json!([invalid]));
+        let message = import(&request).unwrap_err();
+        assert!(message.contains(error), "{message}");
+        assert!(!out.exists());
+    }
+
+    let mut hidden = button.clone();
+    hidden["key"] = json!(2);
+    hidden["name"] = json!("Back");
+    hidden["active"] = json!(false);
+    hidden["script"]["sceneFields"][0]["document"] = json!(menu);
+    write(json!([button, hidden]));
+    import(&request).unwrap();
+    let report: Value =
+        serde_json::from_slice(&fs::read(out.join("Migration/cocos-import.json")).unwrap())
+            .unwrap();
+    let first = report["documents"][0]["scene"].as_str().unwrap();
+    let second = report["documents"][1]["scene"].as_str().unwrap();
+    assert_ne!(first, second);
+    assert!(out.join(second).is_file());
+    let scene = me_scene::load_scene_ron(&out.join(first)).unwrap();
+    let ports: Value =
+        serde_json::from_slice(&fs::read(out.join("Migration/Menu.json")).unwrap()).unwrap();
+    let ports = ports["nativePorts"].as_array().unwrap();
+    let group = ports.iter().find(|p| p["type"] == "generatedUi").unwrap();
+    for (key, name, active, document, path) in [
+        (1, "Continue", true, target, second),
+        (2, "Back", false, menu, first),
+    ] {
+        let e = scene.entities.iter().find(|e| e.name == name).unwrap();
+        assert_eq!(e.active, active);
+        assert!(
+            e.ui_button.as_ref().unwrap().interactable
+                && e.ui_image.as_ref().unwrap().raycast_target
+        );
+        assert!(e.prefab_link.is_some());
+        let slot = &e.scripts[0];
+        assert_eq!(slot.script_guid, Some(meta.guid));
+        assert_eq!(slot.fields[0].name, "destination");
+        assert_eq!(
+            slot.fields[0].value,
+            me_script::ScriptFieldValue::Str(path.into())
+        );
+        let script = ports
+            .iter()
+            .find(|p| p["type"] == "uiScript" && p["entity"] == e.stable_id)
+            .unwrap();
+        assert_eq!(script["slot"], slot.slot_id);
+        assert_eq!(
+            script["sceneFields"]["destination"],
+            json!({"document":document,"path":path})
+        );
+        let node = group["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["key"] == key)
+            .unwrap();
+        assert_eq!(node["button"], true);
+        assert_eq!(
+            node.get("active").and_then(Value::as_bool).unwrap_or(true),
+            active
+        );
+    }
+
+    let mut app = crate::build_editor_shell_app(true);
+    let entities = me_scene::restore_scene_snapshot(&mut app.world, &scene);
+    app.world
+        .insert_resource(SceneSwitchQueue::new(ActiveRuntimeScene {
+            name: "Menu".into(),
+            path: first.into(),
+            build_index: Some(0),
+            enabled_count: 2,
+        }));
+    me_script::begin_play_session(
+        &mut app.world,
+        ScriptSessionOptions::editor(&out, None).with_adapter(me_scene::SceneScriptHost),
+    )
+    .unwrap();
+    let hidden = scene.entities.iter().find(|e| e.name == "Back").unwrap();
+    me_script::dispatch_canvas_click(&mut app.world, entities[&hidden.stable_id], 1, None).unwrap();
+    assert!(app.world.resource::<SceneSwitchQueue>().pending().is_none());
+    let owner = scene
+        .entities
+        .iter()
+        .find(|e| e.name == "Continue")
+        .unwrap();
+    me_script::dispatch_canvas_click(&mut app.world, entities[&owner.stable_id], 1, None).unwrap();
+    assert_eq!(
+        app.world.resource_mut::<SceneSwitchQueue>().take_request(),
+        Some(SceneSwitchTarget::PathOrName(second.into()))
+    );
 }
 
 #[test]
