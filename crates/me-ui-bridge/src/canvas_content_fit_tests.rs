@@ -399,3 +399,29 @@ fn canvas_layout_properties_grid_has_no_flexible_weight_even_with_an_override() 
     assert_eq!(x.final_size, 20.0);
     assert_eq!(x.flexible_weight, None);
 }
+
+#[test]
+fn self_fitted_label_measures_its_text_even_with_decorative_children() {
+    let mut world = World::new();
+    let root = canvas(&mut world);
+    let label = world.spawn((
+        ParentEntity(root), top_left([152.0, 54.4]),
+        fit(ContentFitMode::PreferredSize, ContentFitMode::PreferredSize),
+        UiText { text: "Chapter guide".into(), font_size: 28.0, wrap: false, ..Default::default() },
+    )).id();
+    let mut runtime = CanvasRuntime::default();
+    let mut text = TextEngine::new();
+    let before = runtime.layout_frame_with_text(&mut world, viewport(640), &mut text);
+    let intrinsic = before.text_intrinsic(label).unwrap();
+    let size = [0, 1].map(|axis| before.layout_axis(label, axis).unwrap().final_size);
+    assert!(size[0] > 40.0 && size[1] > 4.0);
+    for index in 0..2 {
+        world.spawn((ParentEntity(label), SiblingIndex(index), top_left([40.0, 4.0]), UiImage::default()));
+    }
+    let decorated = runtime.layout_frame_with_text(&mut world, viewport(640), &mut text);
+    assert_eq!(decorated.text_intrinsic(label), Some(intrinsic));
+    assert_eq!([0, 1].map(|axis| decorated.layout_axis(label, axis).unwrap().final_size), size);
+    world.get_mut::<UiText>(label).unwrap().text = "More about this chapter".into();
+    let updated = runtime.layout_frame_with_text(&mut world, viewport(640), &mut text);
+    assert!(updated.layout_axis(label, 0).unwrap().final_size > size[0]);
+}

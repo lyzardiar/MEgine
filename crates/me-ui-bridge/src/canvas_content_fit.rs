@@ -200,7 +200,10 @@ impl CanvasAutoLayout {
         fonts: &CanvasFrameFonts, text_inputs: &LayoutTextInputs, preview: bool,
     ) -> Result<[f32; 2], ()> {
         let node = &nodes[index];
-        if let Some(label) = world.get::<UiText>(node.entity).filter(|_| node.children.is_empty()) {
+        // Decorative child images must not replace the label's own text
+        // measurement. An explicit layout group still measures its children.
+        let fits_label = node.group.is_none() && node.source.contains(&CanvasLayoutAxisSource::SelfFitter);
+        if let Some(label) = world.get::<UiText>(node.entity).filter(|_| node.children.is_empty() || fits_label) {
             let intrinsic = self.text.entry(node.entity).or_default();
             let (display, layout, edit) = text_inputs.overrides.get(&node.entity).map_or_else(|| (text_inputs.displays.get(&node.entity).map_or("", |text| text.as_ref()), canvas_text_layout(label, false), false), |value| value.parts());
             let width = (axis == 1 && layout.wrap).then(|| node.local.size().x.max(1.0));
