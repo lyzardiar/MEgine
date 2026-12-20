@@ -119,6 +119,7 @@ pub(super) fn bake(
     slot: usize,
     stem: &str,
     remaining: &mut u64,
+    bake_tint: bool,
 ) -> Result<(Attachment, Vec<SpriteFrameRef>), String> {
     let mut lo = Vec2::splat(f32::INFINITY);
     let mut hi = Vec2::splat(f32::NEG_INFINITY);
@@ -126,18 +127,33 @@ pub(super) fn bake(
     // duplicate every texel four times by assuming one pixel per world unit.
     let mut densities = Vec::with_capacity(samples.frames.len());
     let mut bases = Vec::with_capacity(samples.frames.len());
-    for pose in &samples.frames {
+    let mut source_indices = Vec::new();
+    let mut frame_indices = Vec::new();
+    let mut blank = None;
+    for (frame, pose) in samples.frames.iter().enumerate() {
         let sprite = &pose[slot];
+        let hidden = bake_tint && sprite.color[3] == 0;
+        if hidden && let Some(index) = blank {
+            frame_indices.push(index);
+            continue;
+        }
+        if hidden {
+            blank = Some(bases.len());
+        }
+        frame_indices.push(bases.len());
+        source_indices.push(frame);
         let basis = Basis::new(sprite)?;
         let [min, max] = basis.bounds();
         lo = lo.min(min);
         hi = hi.max(max);
         let [_, _, w, h] = sprite.frame.crop;
-        densities.push(
-            (w as f32 * h as f32 / basis.det.abs())
-                .sqrt()
-                .clamp(0.25, 4.0),
-        );
+        if !hidden {
+            densities.push(
+                (w as f32 * h as f32 / basis.det.abs())
+                    .sqrt()
+                    .clamp(0.25, 4.0),
+            );
+        }
         bases.push(basis);
     }
     if !lo.is_finite() || !hi.is_finite() || hi.cmple(lo).any() {
@@ -168,7 +184,7 @@ pub(super) fn bake(
             SpriteFilterMode::Linear
         };
         for (local, basis) in chunk.iter().enumerate() {
-            let index = range.start + local;
+            let index = source_indices[range.start + local];
             let frame = &samples.frames[index];
             let region = grid.region(local as u32);
             let id = meta
@@ -181,14 +197,24 @@ pub(super) fn bake(
                 sprite_slice_id: id,
             });
             let sprite = &frame[slot];
+            if bake_tint && sprite.color[3] == 0 {
+                continue;
+            }
             let [left, top, width, height] = region;
             for row in 0..height {
                 let y = (origin.y + (height - row) as f32 - 0.5) / density;
                 for column in 0..width {
                     let x = (origin.x + column as f32 + 0.5) / density;
                     if let Some([u, v]) = basis.uv(Vec2::new(x, y)) {
-                        let pixel =
-                            raster::sample(&sprite.frame, u, v, nearest).map(|t| t.round() as u8);
+                        let sampled = raster::sample(&sprite.frame, u, v, nearest);
+                        let pixel = std::array::from_fn(|c| {
+                            let factor = if bake_tint {
+                                f32::from(sprite.color[c]) / 255.
+                            } else {
+                                1.
+                            };
+                            (sampled[c] * factor).round() as u8
+                        });
                         sheet.put_pixel(left + column, top + row, Rgba(pixel));
                     }
                 }
@@ -199,6 +225,7 @@ pub(super) fn bake(
             .map_err(|e| e.to_string())?;
         write_texture(project, &relative, &sheet, &meta)?;
     }
+    let refs: Vec<_> = frame_indices.into_iter().map(|i| refs[i].clone()).collect();
     let first = refs.first().ok_or("Empty animation sheet")?;
     Ok((
         Attachment {

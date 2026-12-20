@@ -2,6 +2,7 @@
 //! geometry, inheritance, skin, atlas packing and weighted mesh implementation.
 use super::super::native_spine::curves::BoneClip;
 use super::*;
+mod once;
 pub(in crate::external_projects::cocos::preview) struct Samples {
     pub names: Vec<String>,
     pub frames: Vec<Vec<Sprite>>,
@@ -14,6 +15,16 @@ pub(in crate::external_projects::cocos::preview) fn sample(
     raw: &Value,
     animation: &str,
     fps: u32,
+) -> Result<Samples, String> {
+    sample_mode(source, assets, raw, animation, fps, false)
+}
+pub(in crate::external_projects::cocos::preview) fn sample_mode(
+    source: &Source,
+    assets: &AssetIndex,
+    raw: &Value,
+    animation: &str,
+    fps: u32,
+    once: bool,
 ) -> Result<Samples, String> {
     let token = raw["_skeletonData"]["__uuid__"]
         .as_str()
@@ -35,6 +46,9 @@ pub(in crate::external_projects::cocos::preview) fn sample(
         &mut TextureCache::default(),
         &mut total,
         |mut data, atlas, image, textures| {
+            if once {
+                return once::sample(source, data, skin, atlas, image, textures, animation, fps);
+            }
             let clip = BoneClip::parse(&data, animation).map_err(|e| Report::unsupported(&e))?;
             let duration = clip.duration();
             let count = (duration * fps as f32).round() as usize;

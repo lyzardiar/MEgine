@@ -30,22 +30,58 @@ pub(in crate::external_projects::cocos) fn bake_slots(
     remaining: &mut u64,
 ) -> Result<BakedSlots, String> {
     let samples = super::spine::animated::sample(source, assets, raw, animation, fps)?;
+    write_samples(
+        project, source, raw, animation, key, remaining, samples, false,
+    )
+}
+
+pub(in crate::external_projects::cocos) fn bake_once_slots(
+    project: &Path,
+    source: &Source,
+    assets: &AssetIndex,
+    raw: &Value,
+    animation: &str,
+    fps: u32,
+    key: &str,
+    remaining: &mut u64,
+) -> Result<BakedSlots, String> {
+    let samples = super::spine::animated::sample_mode(source, assets, raw, animation, fps, true)?;
+    write_samples(
+        project, source, raw, animation, key, remaining, samples, true,
+    )
+}
+
+fn write_samples(
+    project: &Path,
+    source: &Source,
+    raw: &Value,
+    animation: &str,
+    key: &str,
+    remaining: &mut u64,
+    samples: super::spine::animated::Samples,
+    once: bool,
+) -> Result<BakedSlots, String> {
     let mut parts = Vec::with_capacity(samples.names.len());
     let mut tracks = Vec::with_capacity(samples.names.len());
     let tint = super::color(raw, "_color", [255; 4]);
     for slot in 0..samples.names.len() {
         source.check_cancelled().map_err(|e| format!("{e:?}"))?;
         let relative = format!("assets/spine/Motion_{}_{slot:03}", &key[..28]);
-        let (mut part, frames) = sheets::bake(project, &samples, slot, &relative, remaining)
+        let (mut part, frames) = sheets::bake(project, &samples, slot, &relative, remaining, once)
             .map_err(|e| format!("Spine {animation}, slot {}: {e}", samples.names[slot]))?;
         tracks.push(frames);
         part.image.color = std::array::from_fn(|c| {
-            f32::from(samples.frames[0][slot].color[c]) * f32::from(tint[c]) / (255.0 * 255.0)
+            let slot_tint = if once {
+                255
+            } else {
+                samples.frames[0][slot].color[c]
+            };
+            f32::from(slot_tint) * f32::from(tint[c]) / (255.0 * 255.0)
         });
         parts.push(part);
     }
     Ok(BakedSlots {
-        frames: samples.frames.len() as u32,
+        frames: samples.frames.len() as u32 - u32::from(once),
         duration: samples.duration,
         tracks,
         parts,
@@ -269,7 +305,30 @@ mod tests {
                 .resolve(raw["_skeletonData"]["__uuid__"].as_str().unwrap())
                 .unwrap();
             match indexed.path.as_str() {
-                "assets/A2.json" => assert!(parts.is_empty()),
+                "assets/A2.json" => {
+                    assert!(parts.is_empty());
+                    let mut remaining = 512 * 1024 * 1024;
+                    let playback = bake_once_slots(
+                        destination.path(),
+                        &source,
+                        &assets,
+                        raw,
+                        "effect1",
+                        30,
+                        "test-effect1-0000000000000000000000",
+                        &mut remaining,
+                    )
+                    .unwrap();
+                    assert_eq!(playback.frames, 30);
+                    assert_eq!(playback.duration, 1.);
+                    assert_eq!(playback.parts.len(), 10);
+                    assert_eq!(playback.parts[0].name, "images/3");
+                    for track in playback.tracks {
+                        assert_eq!(track.len(), 31);
+                        assert_eq!(track.first(), track.last());
+                        assert!(track.iter().any(|frame| frame != &track[0]));
+                    }
+                }
                 "assets/D_02.json" => {
                     assert_eq!(parts.len(), 20);
                     assert_eq!(parts.first().unwrap().name, "滑板");

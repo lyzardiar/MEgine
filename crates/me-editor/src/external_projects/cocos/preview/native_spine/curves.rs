@@ -50,7 +50,7 @@ struct Key {
     curve: Curve,
 }
 
-enum Curve {
+pub(in crate::external_projects::cocos::preview) enum Curve {
     Linear,
     Stepped,
     Bezier([f32; 4]),
@@ -68,7 +68,7 @@ fn number(v: &Value, field: &str, fallback: f32) -> Result<f32, String> {
 }
 
 impl Curve {
-    fn parse(v: &Value) -> Result<Self, String> {
+    pub(in crate::external_projects::cocos::preview) fn parse(v: &Value) -> Result<Self, String> {
         match v.get("curve") {
             None => Ok(Self::Linear),
             Some(Value::String(kind)) if kind == "linear" => Ok(Self::Linear),
@@ -89,7 +89,7 @@ impl Curve {
         }
     }
 
-    fn percent(&self, t: f32) -> f32 {
+    pub(in crate::external_projects::cocos::preview) fn percent(&self, t: f32) -> f32 {
         match *self {
             Self::Linear => t,
             Self::Stepped => 0.0,

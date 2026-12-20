@@ -1,4 +1,4 @@
-//! Opt-in native playback of default, looping Spine attachments. The original
+//! Opt-in native playback of authored loops and script-triggered Spine clips. The original
 //! component index and skeleton UUID must both resolve before creating assets.
 use super::super::{
     Scene,
@@ -20,6 +20,8 @@ pub(super) struct SkeletonClip {
     skeleton_uuid: String,
     animation: String,
     fps: u32,
+    #[serde(default)]
+    script_triggered: bool,
 }
 pub(super) struct Playback {
     pub parts: Vec<Attachment>,
@@ -37,7 +39,7 @@ impl SkeletonClip {
         let i = self.owner_component;
         let invalid = || {
             format!(
-                "Expected enabled looping Spine attachment {i} / {} in {}",
+                "Expected compatible enabled Spine attachment {i} / {} in {}",
                 self.animation, src.path
             )
         };
@@ -49,9 +51,12 @@ impl SkeletonClip {
         if self.animation.trim().is_empty()
             || self.animation.len() > 256
             || !(1..=60).contains(&self.fps)
-            || raw["defaultAnimation"] != self.animation
+            || if self.script_triggered {
+                raw["defaultAnimation"].as_str() != Some("") || raw["loop"] != false
+            } else {
+                raw["defaultAnimation"] != self.animation || raw["loop"] != true
+            }
             || raw["_skeletonData"]["__uuid__"] != self.skeleton_uuid
-            || raw["loop"] != true
             || !raw["_customMaterial"].is_null()
             || raw["_srcBlendFactor"].as_u64().unwrap_or(2) != 2
             || raw["_dstBlendFactor"].as_u64().unwrap_or(4) != 4
@@ -67,7 +72,12 @@ impl SkeletonClip {
         key.update(&(i as u64).to_le_bytes());
         key.update(self.skeleton_uuid.as_bytes());
         let hash = key.finalize().to_hex();
-        let baked = native_spine::bake_slots(
+        let bake = if self.script_triggered {
+            native_spine::bake_once_slots
+        } else {
+            native_spine::bake_slots
+        };
+        let baked = bake(
             project,
             &catalog.source,
             &catalog.assets,
@@ -103,7 +113,11 @@ impl SkeletonClip {
             name: self.animation.clone(),
             ticks_per_second: self.fps,
             duration_ticks: baked.frames,
-            wrap_mode: WrapMode2D::Loop,
+            wrap_mode: if self.script_triggered {
+                WrapMode2D::Once
+            } else {
+                WrapMode2D::Loop
+            },
             tracks,
             ..Default::default()
         };
@@ -112,9 +126,15 @@ impl SkeletonClip {
             driver: AnimationDriver2D::Timeline(reference),
             bindings,
             speed,
+            play_on_awake: !self.script_triggered,
             ..Default::default()
         };
-        let result = json!({"type":"spineLoop","ownerComponent":i,"sourceNode":owner.node_index,"skeletonUuid":self.skeleton_uuid,
+        let kind = if self.script_triggered {
+            "spineOnce"
+        } else {
+            "spineLoop"
+        };
+        let result = json!({"type":kind,"ownerComponent":i,"sourceNode":owner.node_index,"skeletonUuid":self.skeleton_uuid,
             "animation":self.animation,"frames":baked.frames,"sourceDuration":baked.duration,"fps":self.fps,
             "slotCount":baked.parts.len(),"clip":relative});
         Ok((
