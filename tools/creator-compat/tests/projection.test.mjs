@@ -120,7 +120,8 @@ test('retains selected declarations, concrete inheritance and accessors at sourc
     'import Base from "./base";',
     'export enum Kind { A = 3 }',
     'const multiplier = 2;',
-    'function factor(x: number) { return x * multiplier; }',
+    'export let scale = 1;',
+    'function factor(x: number) { return x * multiplier * scale; }',
     'const dropped = sideEffect();',
     'abstract class Example extends Base implements A {',
     '  constructor(value: number) { super(factor(value)); }',
@@ -131,9 +132,9 @@ test('retains selected declarations, concrete inheritance and accessors at sourc
     '}',
   ].join('\n');
   const projected = project(source, { members: ['run', 'code', 'constructor'], heritage: true,
-    declarations: ['factor', 'Kind', 'multiplier'] });
+    declarations: ['factor', 'Kind', 'multiplier', 'scale'] });
   assert.doesNotMatch(projected, /omitted|implements|sideEffect/);
-  for (const name of ['super(factor', 'enum Kind', 'const multiplier', 'get code', 'set code', 'extends Base']) {
+  for (const name of ['super(factor', 'enum Kind', 'const multiplier', 'export let scale', 'get code', 'set code', 'extends Base']) {
     assert.equal(projected.indexOf(name), source.indexOf(name));
   }
   const { code } = transpile(projected);
@@ -150,7 +151,7 @@ test('retains selected declarations, concrete inheritance and accessors at sourc
 test('fails on incomplete or ambiguous constructor, accessor and top-level selections', () => {
   const cls = 'class Example { run() {} }';
   for (const extra of [
-    'const k = 1, unrelated = start();', 'let k = 1;', 'export default function k() {}',
+    'const k = 1, unrelated = start();', 'let k:number;', 'var k = 1;', 'export default function k() {}',
     'import {k} from "./dep";', 'declare const k:number;', 'const k=1;const k=2;', 'const other=42;',
   ]) {
     assert.throws(() => project(extra + cls, { declarations: ['k'] }), /Example\.ts:/);

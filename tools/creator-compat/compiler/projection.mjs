@@ -49,12 +49,12 @@ export function projectClass(ts, id, source, selection) {
       const names = variable ? variable.declarations.map(d => d.name.text) : [statement.name?.text];
       const name = names.find(n => helpers.has(n));
       if (name) {
-        const supported = (variable && (variable.flags & ts.NodeFlags.Const) &&
+        const supported = (variable && (variable.flags & (ts.NodeFlags.Const | ts.NodeFlags.Let)) &&
             names.length === 1 && variable.declarations[0].initializer) ||
           (ts.isFunctionDeclaration(statement) && statement.body) || ts.isEnumDeclaration(statement);
         if (!supported || statement.modifiers?.some(m => m.kind === ts.SyntaxKind.DefaultKeyword ||
             m.kind === ts.SyntaxKind.DeclareKeyword)) {
-          at(statement.getStart(file), 'Expected one concrete function, const or enum for ' + name);
+          at(statement.getStart(file), 'Expected one initialized let, const, concrete function or enum for ' + name);
         }
         if (included.has(name)) at(statement.getStart(file), 'Duplicate top-level declaration ' + name);
         included.add(name);
