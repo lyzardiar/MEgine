@@ -3,6 +3,8 @@ use super::{Value, Vec2, number, unsigned};
 #[derive(Debug, Clone)]
 pub(super) enum Mapping {
     Simple,
+    // Polygon coordinates live in this layer's unrotated local UV space.
+    Clipped(Vec<Vec2>),
     Sliced {
         x: Axis,
         y: Axis,
@@ -103,6 +105,21 @@ impl Mapping {
     pub(super) fn uv(&self, u: f32, v: f32) -> Option<(f32, f32)> {
         match *self {
             Self::Simple => Some((u, v)),
+            Self::Clipped(ref polygon) => {
+                // Half-open crossing test counts a shared endpoint once.
+                // Evaluate intersections in double precision for thin layers.
+                let mut a = *polygon.last()?;
+                let mut inside = false;
+                for &b in polygon {
+                    if (a.y > v) != (b.y > v) {
+                        let t = (f64::from(v) - f64::from(a.y)) / (f64::from(b.y) - f64::from(a.y));
+                        let x = f64::from(a.x) + t * (f64::from(b.x) - f64::from(a.x));
+                        inside ^= f64::from(u) < x;
+                    }
+                    a = b;
+                }
+                inside.then_some((u, v))
+            }
             Self::Sliced { ref x, ref y } => Some((x.map(u), y.map(v))),
             Self::Bar {
                 vertical,

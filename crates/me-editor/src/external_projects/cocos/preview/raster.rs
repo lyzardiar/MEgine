@@ -105,6 +105,10 @@ fn project<'a>(camera: &'a PreviewCamera, view: &Screen, sprite: &'a Sprite, bud
     let bottom = bottom.min(view.height);
     if right <= left || bottom <= top { return Ok(None); }
     let samples = u64::from(right - left) * u64::from(bottom - top);
+    let samples = match &sprite.mapping {
+        Mapping::Clipped(polygon) => samples.saturating_mul(1 + polygon.len() as u64),
+        _ => samples,
+    };
     if samples > *budget { return Err(()); }
     *budget -= samples;
 

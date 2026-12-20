@@ -194,23 +194,8 @@ fn with_input<T>(
     visit(data, &atlas, &image, textures)
 }
 
-fn setup(
-    data: &Value,
-    skin: &str,
-    atlas: &atlas::Atlas<'_>,
-    image: &Arc<RgbaImage>,
-    baker: &mut mesh::Baker<'_>,
-) -> Result<Pose, Report> {
+fn bone_transforms(bones: &[Value]) -> Result<(HashMap<&str, Mat4>, Vec<Mat4>), Report> {
     let malformed = || Report::unsupported("Invalid bones, slots or skin.");
-    let bones = data["bones"].as_array().ok_or_else(malformed)?;
-    let slots = data["slots"].as_array().ok_or_else(malformed)?;
-    let skins = data["skins"].as_array().ok_or_else(malformed)?;
-    if bones.len() > 2048 || slots.len() > 2048 || skins.len() > 256 {
-        return Err(Report::limit());
-    }
-    let find = |name: &str| skins.iter().find(|s| s["name"] == name).map(|s| &s["attachments"]);
-    let selected = find(skin).ok_or_else(|| Report::unsupported("Selected skin not found."))?;
-    let fallback = find("default").unwrap_or(&Value::Null);
     let mut by_name = HashMap::new();
     let mut transforms = Vec::with_capacity(bones.len());
     // Spine exports parents before their children. Reject forward references
@@ -229,6 +214,27 @@ fn setup(
         }
         transforms.push(matrix);
     }
+    Ok((by_name, transforms))
+}
+
+fn setup(
+    data: &Value,
+    skin: &str,
+    atlas: &atlas::Atlas<'_>,
+    image: &Arc<RgbaImage>,
+    baker: &mut mesh::Baker<'_>,
+) -> Result<Pose, Report> {
+    let malformed = || Report::unsupported("Invalid bones, slots or skin.");
+    let bones = data["bones"].as_array().ok_or_else(malformed)?;
+    let slots = data["slots"].as_array().ok_or_else(malformed)?;
+    let skins = data["skins"].as_array().ok_or_else(malformed)?;
+    if bones.len() > 2048 || slots.len() > 2048 || skins.len() > 256 {
+        return Err(Report::limit());
+    }
+    let find = |name: &str| skins.iter().find(|s| s["name"] == name).map(|s| &s["attachments"]);
+    let selected = find(skin).ok_or_else(|| Report::unsupported("Selected skin not found."))?;
+    let fallback = find("default").unwrap_or(&Value::Null);
+    let (by_name, transforms) = bone_transforms(bones)?;
     let mut names = HashSet::new();
     let mut layers = Vec::new();
     let mut layer_names = Vec::new();

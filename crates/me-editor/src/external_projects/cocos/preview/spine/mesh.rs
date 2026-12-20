@@ -7,15 +7,24 @@ use super::{Mat4, Value, Vec2, affine};
 
 pub(super) fn points(attachment: &Value, bone: Mat4, bones: &[Mat4]) -> Option<Vec<(Vec2, Vec2)>> {
     let uvs = attachment["uvs"].as_array()?;
-    let vertices = attachment["vertices"].as_array()?;
     if !(6..=2048).contains(&uvs.len()) || uvs.len() % 2 != 0 {
         return None;
     }
-    let weighted = vertices.len() != uvs.len();
-    let mut values = vertices.iter();
-    let mut points = Vec::with_capacity(uvs.len() / 2);
-    for pair in uvs.chunks_exact(2) {
+    let transformed = positions(attachment, bone, bones, uvs.len() / 2)?;
+    uvs.chunks_exact(2).zip(transformed).map(|(pair, position)| {
         let uv = Vec2::new(scalar(&pair[0])?, 1.0 - scalar(&pair[1])?);
+        Some((uv, position))
+    }).collect()
+}
+
+// Clipping polygons and meshes share the same weighted Spine vertex stream.
+pub(super) fn positions(attachment: &Value, bone: Mat4, bones: &[Mat4], count: usize) -> Option<Vec<Vec2>> {
+    let vertices = attachment["vertices"].as_array()?;
+    if !(3..=1024).contains(&count) { return None; }
+    let weighted = vertices.len() != count * 2;
+    let mut values = vertices.iter();
+    let mut points = Vec::with_capacity(count);
+    for _ in 0..count {
         let position = if weighted {
             let count = values.next()?.as_u64()?;
             if !(1..=32).contains(&count) {
@@ -44,7 +53,7 @@ pub(super) fn points(attachment: &Value, bone: Mat4, bones: &[Mat4]) -> Option<V
         if !position.is_finite() {
             return None;
         }
-        points.push((uv, position));
+        points.push(position);
     }
     if values.next().is_some() {
         return None;

@@ -1,6 +1,7 @@
 use super::*;
 mod draw_order;
 mod attachments;
+mod masks;
 mod portrait;
 mod portrait_deform;
 mod portrait_path;
@@ -219,9 +220,12 @@ pub(super) fn sample(
         if let Some(constraints) = constraints.as_ref() {
             constraints.solve(&mut data, skin).map_err(fail)?;
         }
-        if matches!(mode, Mode::ScriptComposite { .. }) {
+        let masks = if matches!(mode, Mode::ScriptComposite { .. }) {
             attachments::prepare(&mut data, skin).map_err(fail)?;
-        }
+            Some(masks::Masks::extract(&mut data, skin, order.at(t)).map_err(fail)?)
+        } else {
+            None
+        };
         let slots = data["slots"].as_array().unwrap();
         let visible: Vec<_> = slots
             .iter()
@@ -242,7 +246,7 @@ pub(super) fn sample(
             )));
         }
         let mut row = vec![None; names.len()];
-        for (i, sprite) in visible.into_iter().zip(pose.layers) {
+        for (i, mut sprite) in visible.into_iter().zip(pose.layers) {
             let [_, _, w, h] = sprite.frame.crop;
             budget = budget
                 .checked_sub(u64::from(w) * u64::from(h))
@@ -251,6 +255,9 @@ pub(super) fn sample(
             let y = sprite.world.y_axis.truncate().truncate();
             if x.perp_dot(y).abs() < 1e-7 || sprite.color[3] == 0 {
                 continue;
+            }
+            if let Some(masks) = &masks {
+                masks.apply(i, &mut sprite).map_err(fail)?;
             }
             templates[i].get_or_insert_with(|| sprite.clone());
             row[i] = Some(sprite);
