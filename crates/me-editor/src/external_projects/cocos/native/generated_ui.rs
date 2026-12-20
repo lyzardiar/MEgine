@@ -2,7 +2,7 @@
 //! records, so hierarchy, script inspection and native builds need no adapter.
 use super::super::Scene;
 use super::{
-    convert::{blank_record, entity_id},
+    convert::{Converter, blank_record, entity_id},
     ports::Ports,
 };
 use me_scene::{EntityRecord, RectTransform, SceneAsset, UiButton, UiImage, UiText};
@@ -28,6 +28,8 @@ struct Node {
     name: String,
     rect: RectTransform,
     fill: Option<[f32; 4]>,
+    // Decode this member at its node so invalid authored references identify the control.
+    sprite_frame: Option<Value>,
     label: Option<UiText>,
     #[serde(default)]
     button: bool,
@@ -38,6 +40,102 @@ struct Node {
 
 fn default_active() -> bool {
     true
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct SpriteFrame<'a> {
+    uuid: &'a str,
+    #[serde(default)]
+    preserve_original: bool,
+}
+
+impl Node {
+    fn image(
+        &self,
+        converter: &mut Converter<'_>,
+        document: &str,
+        entry: &mut Value,
+    ) -> Result<Option<UiImage>, String> {
+        let fail = |reason: &str| {
+            let resource = self
+                .sprite_frame
+                .as_ref()
+                .map(|value| {
+                    let token = value
+                        .get("uuid")
+                        .and_then(Value::as_str)
+                        .unwrap_or("<missing UUID>");
+                    format!(
+                        " SpriteFrame {:?}",
+                        token.chars().take(256).collect::<String>()
+                    )
+                })
+                .unwrap_or_default();
+            format!(
+                "Generated UI node '{}' (key {}) in {document}{resource}: {reason}",
+                self.name, self.key
+            )
+        };
+        let graphic = self.sprite_frame.is_some() || self.fill.is_some();
+        if self.button && (!graphic || self.script.is_none()) {
+            return Err(fail("a button requires fill or spriteFrame and a script"));
+        }
+        if graphic && self.label.is_some() {
+            return Err(fail("a label cannot share a node with fill or spriteFrame"));
+        }
+        let color = self.fill.unwrap_or([1.0; 4]);
+        if color.iter().any(|v| !(0.0..=1.0).contains(v)) {
+            return Err(fail("fill channels must be between 0 and 1"));
+        }
+        if !graphic {
+            return Ok(None);
+        }
+        let image = if let Some(value) = &self.sprite_frame {
+            let frame =
+                SpriteFrame::deserialize(value).map_err(|error| fail(&error.to_string()))?;
+            if frame.uuid.is_empty()
+                || frame.uuid.len() > 256
+                || frame
+                    .uuid
+                    .chars()
+                    .any(|c| c.is_whitespace() || c.is_control())
+            {
+                return Err(fail("expected a SpriteFrame UUID"));
+            }
+            let sprite = json!({
+                "_spriteFrame": {"__uuid__": frame.uuid},
+                "_isTrimmedMode": !frame.preserve_original
+            });
+            let image = converter
+                .sprites
+                .import(
+                    converter.project,
+                    &converter.catalog.source,
+                    &converter.catalog.assets,
+                    &sprite,
+                )
+                .map_err(|reason| fail(&reason))?;
+            let guid = image
+                .sprite_guid
+                .ok_or_else(|| fail("imported SpriteFrame has no GUID"))?;
+            entry["spriteFrame"] = json!({
+                "uuid": frame.uuid,
+                "preserveOriginal": frame.preserve_original,
+                "spriteGuid": guid.to_string(),
+                "spritePath": image.sprite_path,
+                "spriteSliceId": image.sprite_slice_id
+            });
+            image
+        } else {
+            UiImage::default()
+        };
+        Ok(Some(UiImage {
+            color,
+            raycast_target: self.button,
+            ..image
+        }))
+    }
 }
 
 #[derive(Deserialize)]
@@ -114,7 +212,7 @@ impl GeneratedUi {
     pub(super) fn attach(
         &self,
         ports: &mut Ports,
-        project: &Path,
+        converter: &mut Converter<'_>,
         folder: &Path,
         src: &Scene,
         scene: &mut SceneAsset,
@@ -165,19 +263,9 @@ impl GeneratedUi {
         let template = blank_record();
         let mut created = Vec::new();
         for node in &self.nodes {
-            if node.button && (node.fill.is_none() || node.script.is_none()) {
-                return Err(format!(
-                    "Generated button {} requires both fill and script in {}",
-                    node.key, src.path
-                ));
-            }
             if node.name.trim().is_empty()
                 || node.name.len() > 256
                 || node.name.chars().any(char::is_control)
-                || node.fill.is_some() && node.label.is_some()
-                || node
-                    .fill
-                    .is_some_and(|rgba| rgba.iter().any(|v| !(0.0..=1.0).contains(v)))
                 || node.label.as_ref().is_some_and(|label| {
                     label.font.is_some()
                         || !label.fallback_fonts.is_empty()
@@ -204,23 +292,19 @@ impl GeneratedUi {
             let [x, y] = node.rect.anchored_position;
             child.translation = [x, y, 0.0];
             child.rect_transform = Some(node.rect);
-            child.ui_image = node.fill.map(|color| UiImage {
-                color,
-                raycast_target: node.button,
-                ..Default::default()
-            });
+            let mut entry = json!({"key":node.key,"name":node.name,"entity":id});
+            child.ui_image = node.image(converter, &src.path, &mut entry)?;
             child.ui_text = node.label.clone();
             child.ui_button = node.button.then(UiButton::default);
             if let Some(script) = &node.script {
                 report.push(script.attach(
                     ports,
-                    project,
+                    converter.project,
                     folder,
                     &mut child,
                     owner.object_index,
                 )?);
             }
-            let mut entry = json!({"key":node.key,"name":node.name,"entity":id});
             if node.button {
                 entry["button"] = json!(true);
             }

@@ -475,8 +475,16 @@ fn native_generated_ui_button_roundtrips_and_dispatches_its_scene_field() {
     };
 
     for (key, value, error) in [
-        ("fill", Value::Null, "requires both fill and script"),
-        ("script", Value::Null, "requires both fill and script"),
+        (
+            "fill",
+            Value::Null,
+            "requires fill or spriteFrame and a script",
+        ),
+        (
+            "script",
+            Value::Null,
+            "requires fill or spriteFrame and a script",
+        ),
         ("active", json!("false"), "boolean"),
         ("button", json!(1), "boolean"),
     ] {
@@ -603,6 +611,162 @@ fn native_generated_ui_button_roundtrips_and_dispatches_its_scene_field() {
         app.world.resource_mut::<SceneSwitchQueue>().take_request(),
         Some(SceneSwitchTarget::PathOrName(second.into()))
     );
+}
+
+#[test]
+fn native_generated_ui_sprite_frames_reopen_with_native_pixels_guids_and_buttons() {
+    use sha2::{Digest, Sha256};
+
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/E570");
+    fs::create_dir_all(&base).unwrap();
+    let temp = StagingDir::new(&base.canonicalize().unwrap()).unwrap();
+    let root = temp.path().join("Source");
+    let out = temp.path().join("Native");
+    fixture(&root);
+    let owner = "00000000-0000-4000-8000-000000000123";
+    let uuid = format!("{owner}@f9941");
+    let pixel = image::Rgba([42u8, 128, 175, 255]);
+    image::RgbaImage::from_pixel(4, 3, pixel)
+        .save(root.join("assets/hero.png"))
+        .unwrap();
+    fs::write(
+        root.join("assets/hero.png.meta"),
+        json!({"importer":"image","uuid":owner,
+        "subMetas":{"f9941":{"importer":"sprite-frame","name":"spriteFrame","uuid":uuid,
+            "userData":{"trimX":1,"width":2,"height":3,"rawWidth":4,"rawHeight":3}}}})
+        .to_string(),
+    )
+    .unwrap();
+
+    let menu = "assets/Menu.prefab";
+    let mut doc: Value = serde_json::from_slice(&fs::read(root.join(menu)).unwrap()).unwrap();
+    doc[1]["_components"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"__id__":6}));
+    doc.as_array_mut()
+        .unwrap()
+        .push(json!({"__type__":"cc.Sprite","node":{"__id__":1},
+        "_type":0,"_spriteFrame":{"__uuid__":uuid}}));
+    let data = serde_json::to_vec(&doc).unwrap();
+    let digest = Sha256::digest(&data);
+    fs::write(root.join(menu), data).unwrap();
+    let script = "scripts/battle.js";
+    let asset = temp.path().join(script);
+    fs::create_dir(asset.parent().unwrap()).unwrap();
+    fs::write(&asset, "export default {onCanvasClick(ctx){}}").unwrap();
+    let script_meta = AssetMeta::for_path(script, ImporterKind::Script);
+    script_meta.write(&asset).unwrap();
+
+    let manifest = temp.path().join("ui.json");
+    let mut request = args(&root, &out, menu);
+    request.extend(["--import-port".into(), manifest.clone().into_os_string()]);
+    let write = |nodes: Value| {
+        fs::write(
+            &manifest,
+            json!({"document":menu,"sourceSha256":format!("{digest:x}"),
+            "generatedUi":[{"ownerComponent":3,"nodes":nodes}]})
+            .to_string(),
+        )
+        .unwrap()
+    };
+    let battle = json!({"key":1,"name":"Battle","rect":{},"fill":[0.25,0.5,1,0.75],
+        "spriteFrame":{"uuid":uuid}});
+    for (field, value, token, reason) in [
+        (
+            "spriteFrame",
+            json!({"uuid":"unresolved"}),
+            "unresolved",
+            "invalid SpriteFrame",
+        ),
+        (
+            "spriteFrame",
+            json!({"uuid":uuid,"preserveOriginal":"yes"}),
+            uuid.as_str(),
+            "boolean",
+        ),
+        ("spriteFrame", json!({}), "<missing UUID>", "missing field"),
+        (
+            "label",
+            json!({"text":"overlap"}),
+            uuid.as_str(),
+            "cannot share",
+        ),
+        ("fill", json!([0, 0, 2, 1]), uuid.as_str(), "channels"),
+        ("button", json!(true), uuid.as_str(), "script"),
+    ] {
+        let mut invalid = battle.clone();
+        invalid[field] = value;
+        write(json!([invalid]));
+        let error = import(&request).unwrap_err();
+        for context in [menu, "Battle", "key 1", token, reason] {
+            assert!(error.contains(context), "missing {context:?} in {error}");
+        }
+        assert!(!out.exists());
+    }
+
+    let gate = json!({"key":2,"name":"Gate","rect":{},"button":true,
+        "script":{"path":script,"guidBytes":script_meta.guid.0},
+        "spriteFrame":{"uuid":uuid,"preserveOriginal":true}});
+    write(json!([battle, gate]));
+    import(&request).unwrap();
+    fs::rename(&root, temp.path().join("disconnected-source")).unwrap();
+    let scene = me_scene::load_scene_ron(&out.join("assets/scenes/Menu.mscene.ron")).unwrap();
+    let source: me_scene::PrefabAsset =
+        ron::from_str(&fs::read_to_string(out.join("assets/prefabs/Menu.prefab.ron")).unwrap())
+            .unwrap();
+    let find = |name: &str| scene.entities.iter().find(|e| e.name == name).unwrap();
+    let cropped = find("Battle").ui_image.as_ref().unwrap();
+    let original = find("Gate").ui_image.as_ref().unwrap();
+    let ordinary = find("Menu").ui_image.as_ref().unwrap();
+    assert_eq!(ordinary.sprite_guid, cropped.sprite_guid);
+    assert_eq!(ordinary.sprite_path, cropped.sprite_path);
+    assert_ne!(cropped.sprite_guid, original.sprite_guid);
+    assert_ne!(cropped.sprite_path, original.sprite_path);
+    assert_eq!(cropped.color, [0.25, 0.5, 1.0, 0.75]);
+    assert!(!cropped.raycast_target && find("Battle").ui_button.is_none());
+    assert_eq!(original.color, [1.0; 4]);
+    assert!(original.raycast_target && find("Gate").ui_button.as_ref().unwrap().interactable);
+    assert_eq!(find("Gate").scripts[0].script_guid, Some(script_meta.guid));
+
+    let report: Value =
+        serde_json::from_slice(&fs::read(out.join("Migration/Menu.json")).unwrap()).unwrap();
+    let group = report["nativePorts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["type"] == "generatedUi")
+        .unwrap();
+    for (name, preserve_original, image, width) in
+        [("Battle", false, cropped, 2), ("Gate", true, original, 4)]
+    {
+        let host = find(name);
+        assert!(host.prefab_link.is_some());
+        let template = source.entities.iter().find(|e| e.name == name).unwrap();
+        assert_eq!(template.ui_image, host.ui_image);
+        assert_eq!(template.ui_button, host.ui_button);
+        let native = out.join(&image.sprite_path);
+        let meta = AssetMeta::read(&native, &image.sprite_path, ImporterKind::Sprite).unwrap();
+        assert_eq!(image.sprite_guid, Some(meta.guid));
+        let pixels = image::open(native).unwrap().to_rgba8();
+        assert_eq!(pixels.dimensions(), (width, 3));
+        assert_eq!(*pixels.get_pixel(1, 1), pixel);
+        if preserve_original {
+            assert_eq!(pixels.get_pixel(0, 1)[3], 0);
+            assert_eq!(pixels.get_pixel(3, 1)[3], 0);
+        }
+        let node = group["nodes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|n| n["name"] == name)
+            .unwrap();
+        assert_eq!(
+            node["spriteFrame"],
+            json!({"uuid":uuid,"preserveOriginal":preserve_original,
+            "spritePath":image.sprite_path,"spriteGuid":meta.guid.to_string(),"spriteSliceId":image.sprite_slice_id})
+        );
+    }
 }
 
 #[test]

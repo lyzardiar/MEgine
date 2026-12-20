@@ -357,7 +357,7 @@ impl Ports {
             if !owners.insert(view.owner_component) {
                 return Err("Duplicate generated UI owner".to_owned());
             }
-            report.extend(view.attach(self, project, &folder, src, scene)?);
+            report.extend(view.attach(self, converter, &folder, src, scene)?);
         }
         // Resolve behaviour fields only once the entire native hierarchy
         // exists, including controls created by the ported onLoad.
