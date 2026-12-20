@@ -3,6 +3,7 @@
 mod inline_sprites;
 mod motions;
 mod particles;
+mod script_sprites;
 mod shared_sprite_parts;
 mod sprite_masks;
 
@@ -37,6 +38,7 @@ impl AuthoredSprites {
         let mut authored = Self::default();
         let mut shared_parts = shared_sprite_parts::SharedParts::default();
         let web = matches!(mode, Collection::Web);
+        if !web { script_sprites::collect(project, sprites, &mut authored)?; }
         let mut world = World::new();
         let mut drivers = Vec::new();
         for (path, scene) in scenes {
