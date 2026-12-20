@@ -59,6 +59,7 @@ pub(crate) struct EntitySnapshot {
     pub(super) canvas_group: Option<CanvasGroupState>,
     pub(super) image_fill: Option<ScriptImageFillState>,
     image_color: Option<[f32; 4]>,
+    animation: Option<crate::ScriptAnimationRun>,
     pub(super) active: bool,
     pub(super) transform: Option<LocalTransform>,
     pub(super) text: Option<String>,
@@ -87,6 +88,7 @@ pub(super) struct NodeInfo<'a> {
     pub has_text: bool,
     pub has_image: bool,
     pub image_color: Option<[f32; 4]>,
+    pub animation: Option<crate::ScriptAnimationRun>,
 }
 
 impl Snapshot {
@@ -100,6 +102,7 @@ impl Snapshot {
             has_text: state.text.is_some(),
             has_image: state.image_fill.is_some(),
             image_color: state.image_color,
+            animation: state.animation.filter(|_| state.active),
         })
     }
 
@@ -143,6 +146,7 @@ impl Snapshot {
                 canvas_group: adapter.get_canvas_group(world, entity),
                 image_fill,
                 image_color: image_fill.and_then(|_| adapter.get_image_color(world, entity)),
+                animation: adapter.get_animation_run(world, entity),
                 active: hierarchy.is_active(entity),
                 transform: transform.copied(),
                 text: adapter.get_text(world, entity).map(str::to_owned),
@@ -311,6 +315,7 @@ impl StagedOp {
                     let refresh_fixed = matches!(command, FixedJointEnabled(_) | FixedJointConnectedBody(_));
                     let refresh_mask = matches!(command, CollisionMask3D(_));
                     let refresh_image_color = matches!(command, ImageColor(_));
+                    let refresh_animation = matches!(command, ReplayAnimation | ReplayAnimationTracked(_));
                     let refresh_hinge = matches!(command, HingeJointEnabled(_) | HingeJointLimits { .. } | HingeJointMotor { .. });
                     // The adapter has no change query for these commands. Refresh conservatively.
                     if let Some(changed) = layout_changed {
@@ -320,6 +325,7 @@ impl StagedOp {
                     if let Some(snapshot) = snapshot {
                         if refresh_mask { snapshot.collision_mask_3d = adapter.get_collision_mask_3d(world, entity); }
                         if refresh_image_color { snapshot.image_color = adapter.get_image_color(world, entity); }
+                        if refresh_animation { snapshot.animation = adapter.get_animation_run(world, entity); }
                         if refresh_motion { snapshot.body_motion = adapter.get_body_motion_2d(world, entity); }
                         if refresh_fixed { snapshot.fixed_joint = adapter.get_fixed_joint_2d(world, entity).map(Box::new); }
                         if refresh_hinge { snapshot.hinge_joint = adapter.get_hinge_joint_2d(world, entity).map(Box::new); }

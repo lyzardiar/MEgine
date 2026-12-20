@@ -80,6 +80,20 @@ impl ScriptHingeJoint2D {
     }
 }
 
+/// Opaque per-process replay ticket. Only its decimal string crosses the JS boundary.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScriptAnimationRun {
+    pub run: u64,
+    pub finished: bool,
+}
+
+pub(crate) fn next_animation_run() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(1);
+    NEXT.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+        .expect("animation replay ticket space exhausted")
+}
+
 pub enum ScriptRuntimeCommand {
     SetAgentDestination3D { goal: [f32; 3], options: me_nav::NavQueryOptions3D },
     StopAgent3D,
@@ -101,6 +115,7 @@ pub enum ScriptRuntimeCommand {
     AnimatorOverrideWeight(f64),
     AnimationPaused(bool),
     ReplayAnimation,
+    ReplayAnimationTracked(u64),
     LightIntensity2D(f32),
     LightOuterRadius2D(f32),
     LightShadows2D(bool),

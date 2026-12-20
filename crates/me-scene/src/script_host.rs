@@ -226,6 +226,10 @@ mod tests {
 }
 
 impl ScriptHostAdapter for SceneScriptHost {
+    fn get_animation_run(&self, world: &World, entity: Entity) -> Option<me_script::ScriptAnimationRun> {
+        let player = world.get::<crate::AnimationPlayer2D>(entity)?;
+        world.get_resource::<AnimationRuntime2D>()?.tracked_run(entity, player)
+    }
     fn get_collider_ref_2d(&self, world: &World, entity: Entity) -> Option<String> {
         Some(world.get_resource::<PhysicsWorld2D>()?.get_collider_ref_2d(world, entity)?.to_token())
     }
@@ -739,6 +743,7 @@ impl ScriptHostAdapter for SceneScriptHost {
                 if let Some(mut runtime) = world.get_resource_mut::<AnimationRuntime2D>() { runtime.resume_player(entity); }
             }
             ReplayAnimation => AnimationRuntime2D::restart_player(world, entity),
+            ReplayAnimationTracked(run) => AnimationRuntime2D::restart_tracked_once(world, entity, run),
             LightIntensity2D(intensity) => {
                 if let Some(mut light) = world.get_mut::<Light2D>(entity) { light.intensity = intensity; }
             }

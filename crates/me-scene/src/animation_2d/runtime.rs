@@ -150,10 +150,23 @@ impl AnimationRuntime2D {
 
     /// Re-arm the playhead without publishing a pose or dispatching inside a script callback.
     pub fn restart_player(world: &mut World, entity: Entity) {
+        Self::restart(world, entity, None);
+    }
+
+    pub(crate) fn restart_tracked_once(world: &mut World, entity: Entity, run: u64) {
+        Self::restart(world, entity, Some(run));
+    }
+
+    fn restart(world: &mut World, entity: Entity, run: Option<u64>) {
         if !world.contains_resource::<Self>() { return; }
         world.resource_scope(|world, mut runtime: Mut<Self>| {
             if let Some(player) = world.get::<AnimationPlayer2D>(entity) {
                 let mut state = PlayerState::new(player, &runtime.assets, runtime.fixed_dt, entity);
+                if let Some(run) = run {
+                    let super::AnimationDriver2D::Timeline(reference) = &player.driver else { return; };
+                    if !runtime.assets.clip(reference).is_ok_and(|clip| clip.wrap_mode == me_anim::anim2d::WrapMode2D::Once) { return; }
+                    state.tracked_run = Some(me_script::ScriptAnimationRun { run, finished: false });
+                }
                 state.mode = Playback::Playing;
                 if state.is_layered() {
                     runtime.pending_restarts.insert(entity, state);
@@ -207,6 +220,11 @@ impl AnimationRuntime2D {
     }
 
     pub fn frame(&self, entity: Entity) -> Option<&AnimationFrame2D> { self.players.get(&entity)?.frame.as_ref() }
+
+    pub(crate) fn tracked_run(&self, entity: Entity, player: &AnimationPlayer2D) -> Option<me_script::ScriptAnimationRun> {
+        let state = self.players.get(&entity)?;
+        (player.enabled && state.driver == player.driver).then_some(state.tracked_run).flatten()
+    }
 
     /// The last fixed-step animator readout, retained across rendering and Pause.
     pub fn animator_fixed_frame(&self, entity: Entity) -> Option<&AnimatorFixedFrame2D> {
@@ -298,6 +316,7 @@ impl AnimationRuntime2D {
                     }
                     Err((guid, detail)) => {
                         state.frame = None;
+                        state.tracked_run = None;
                         pose.motion_missing(owner, guid, detail);
                     }
                 }

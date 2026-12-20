@@ -182,13 +182,17 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
                 return Ok(JsValue::NULL);
             };
             let children = info.children.iter().copied().map(entity_value).collect::<Array>();
+            let animation = info.animation.map(|run| object([
+                ("run", run.run.to_string().into()), ("finished", run.finished.into()),
+            ])).transpose()?;
             return object([
                 ("name", info.name.into()), ("parent", optional_entity(info.parent)), ("children", children.into()),
                 ("active", info.active.into()), ("hasText", info.has_text.into()), ("hasImage", info.has_image.into()),
                 ("imageColor", or_null(info.image_color.map(array))),
+                ("animation", or_null(animation)),
             ]);
         }
-        let writing = op.starts_with("set") || matches!(op.as_str(), "snapCameraFollow" | "consumeCanvasInput");
+        let writing = op.starts_with("set") || matches!(op.as_str(), "replayAnimation" | "replayAnimationTracked" | "snapCameraFollow" | "consumeCanvasInput");
         let scoped = crate::drag_drop::is_write(&op) || matches!(op.as_str(), "getDragSource" | "getDropZone") || op.contains("CanvasGroup") || op.contains("ImageFill") || op.contains("CameraFollow") || matches!(op.as_str(), "setSliderValue" | "setToggleOn" | "setDropdownValue" | "setDropdownOptions");
         let parsed = if scoped && token == 0 && target.is_undefined() {
             Err(type_error("ME API requires an explicit entity target"))
@@ -203,7 +207,11 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
         if !writing {
             return read(&op, parsed?.and_then(|entity| snapshot.entities.get(&entity)));
         }
-        let result = parsed.and_then(|target| write(&op, target, &value, &notify, &snapshot));
+        let run = (op == "replayAnimationTracked").then(crate::runtime_api::next_animation_run);
+        let result = if let Some(run) = run {
+            parsed.map(|target| target.filter(|e| snapshot.entities.contains_key(e))
+                .map(|e| StagedOp::Runtime(e, crate::ScriptRuntimeCommand::ReplayAnimationTracked(run))))
+        } else { parsed.and_then(|target| write(&op, target, &value, &notify, &snapshot)) };
         let mut active = current.borrow_mut();
         let invocation = active.as_mut().expect("active script invocation");
         match result {
@@ -214,7 +222,7 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
                 return Err(error);
             }
         }
-        Ok(JsValue::UNDEFINED)
+        Ok(run.map_or(JsValue::UNDEFINED, |run| run.to_string().into()))
     }) as Box<HostCall>)
 }
 

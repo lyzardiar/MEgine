@@ -161,6 +161,13 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
         value.set("hasImage", info.has_image)?;
         let color = info.image_color.map(|rgba| array(ctx, rgba)).transpose()?;
         value.set("imageColor", or_null(ctx, color)?)?;
+        let animation = if let Some(run) = info.animation {
+            let state = Object::new(ctx.clone())?;
+            state.set("run", run.run.to_string())?;
+            state.set("finished", run.finished)?;
+            Some(state)
+        } else { None };
+        value.set("animation", or_null(ctx, animation)?)?;
         return Ok(value.into_value());
     }
     let level = match op {
@@ -210,7 +217,11 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     let camera_field = CameraFollowApi::setter(op);
     if is_write(op, b.is_some()) {
         let value = b.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
-        let parsed = if crate::drag_drop::is_write(op) {
+        let run = (op == "replayAnimationTracked").then(crate::runtime_api::next_animation_run);
+        let parsed = if let Some(run) = run {
+            parse_target(ctx, a, entity).map(|target| target.filter(|entity| snapshot.entities.contains_key(entity))
+                .map(|entity| StagedOp::Runtime(entity, ScriptRuntimeCommand::ReplayAnimationTracked(run))))
+        } else if crate::drag_drop::is_write(op) {
             canvas_target(ctx, a, entity, token == 0, true, "Canvas drag and drop")
                 .and_then(|target| drag_drop::write(ctx, op, target, value, notify, &snapshot))
         } else if let Some(field) = SortingGroupField::setter(op) {
@@ -264,7 +275,7 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
                 return Err(error);
             }
         }
-        return Ok(Value::new_undefined(ctx.clone()));
+        return match run { Some(run) => run.to_string().into_js(ctx), None => Ok(Value::new_undefined(ctx.clone())) };
     }
     let target = parse_target(ctx, a, entity)?;
     let state = target.and_then(|entity| snapshot.entities.get(&entity));
@@ -308,7 +319,7 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
 pub(super) fn is_write(op: &str, value_supplied: bool) -> bool {
     if let Some(op) = op.strip_prefix("audio.") { return op.starts_with("set") || op == "transitionToSnapshot"; }
     if op.starts_with("localization.") { return op == "localization.setLocale"; }
-    value_supplied || op.starts_with("uiText.") || op.starts_with("set") || matches!(op, "emitParticles2D" | "snapCameraFollow" | "replayAnimation" | "consumeCanvasInput" | "scene.load" | "scene.loadByIndex")
+    value_supplied || op.starts_with("uiText.") || op.starts_with("set") || matches!(op, "emitParticles2D" | "snapCameraFollow" | "replayAnimation" | "replayAnimationTracked" | "consumeCanvasInput" | "scene.load" | "scene.loadByIndex")
 }
 
 fn scene_api<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, op: &str, value: Value<'js>, snapshot: &Snapshot) -> rquickjs::Result<Value<'js>> {

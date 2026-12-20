@@ -63,6 +63,22 @@ export function createBehaviour(spec, makeModules) {
         }, 0);
       },
     };
+    // Once clips finish when the native Timeline samples its last pose.
+    // Keep a ticket for the specific replay, even across a long frame or pause.
+    const tracks = new Map();
+    function completedTracks() {
+      for (const [skeleton, { entry, ticket }] of [...tracks]) {
+        if (skeleton.track !== entry) continue;
+        const run = host().getNodeInfo(skeleton.node.entity)?.animation;
+        if (run?.run !== ticket) {
+          // An external stop, a different driver or another replay superseded it.
+          tracks.delete(skeleton);
+        } else if (run.finished) {
+          tracks.delete(skeleton);
+          skeleton.listener?.(entry);
+        }
+      }
+    }
     class Skeleton extends cc.Component {
       constructor() { super(); this.listener = null; this.track = null; }
       setAnimation(trackIndex, name, loop) {
@@ -72,17 +88,24 @@ export function createBehaviour(spec, makeModules) {
         }
         this.unscheduleAllCallbacks();
         const entry = this.track = { trackIndex, animation: { name }, loop };
-        host().setAnimationPaused(this.node.entity, false);
-        host().replayAnimation(this.node.entity);
-        this.schedule(() => {
-          if (entry === this.track && this.listener) this.listener(entry);
-        }, clip.seconds, loop ? Infinity : 0);
+        tracks.delete(this);
+        if (loop) {
+          host().replayAnimation(this.node.entity);
+          this.schedule(() => {
+            if (entry === this.track) this.listener?.(entry);
+          }, clip.seconds);
+        } else {
+          const ticket = host().replayAnimationTracked(this.node.entity);
+          if (!ticket) throw new Error('Failed to start native animation ' + name);
+          tracks.set(this, { entry, ticket });
+        }
         return entry;
       }
       setCompleteListener(listener) { this.listener = listener; }
       clearAnimation() {
         this.unscheduleAllCallbacks();
         this.track = null;
+        tracks.delete(this);
         host().setAnimationPaused(this.node.entity, true);
       }
     }
@@ -182,6 +205,7 @@ export function createBehaviour(spec, makeModules) {
                   }
                 }
               }
+              completedTracks();
               clock.tick(arg);
               entry.frame?.(component, arg, host);
               component.update?.(arg);
@@ -212,6 +236,7 @@ export function createBehaviour(spec, makeModules) {
           clock.dispose();
           cache.clear();
           frames.clear();
+          tracks.clear();
         }
       }
     }

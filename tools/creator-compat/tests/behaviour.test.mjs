@@ -82,21 +82,22 @@ function instance() {
   const receiver = { title: entity, fx: entity, icon: entity, menu: 'Menu' };
   const calls = [];
   let current, text = '';
+  const animation = { run: null, finished: false };
   function context(keysPressed = []) {
     const guard = fn => (...args) => { assert.equal(current, ctx); return fn(...args); };
     const ctx = {
       entity, log: { info: guard(msg => calls.push(msg)) },
       getInput: guard(() => ({ keysPressed })), scene: { load: guard(path => calls.push(path)) },
-      getNodeInfo: guard(() => ({ hasImage:true, hasText:true, children:[] })),
+      getNodeInfo: guard(() => ({ hasImage:true, hasText:true, children:[], animation })),
       getText: guard(() => text), setText: guard((_, v) => { text = v; calls.push(v); }),
       setImageSprite: guard((_, v) => calls.push(v.spritePath)),
       setAnimationPaused: guard((_, paused) => calls.push(paused)),
-      replayAnimation: guard(() => calls.push('play')),
+      replayAnimationTracked: guard(() => { animation.run = '42'; calls.push('play'); return animation.run; }),
     };
     current = ctx;
     return ctx;
   }
-  return { receiver, context, calls };
+  return { receiver, context, calls, animation };
 }
 
 test('native fields, callbacks and Promise continuations stay per instance and use current frame', async t => {
@@ -110,12 +111,23 @@ test('native fields, callbacks and Promise continuations stay per instance and u
     for (const hook of ['onAwake', 'onEnable', 'onStart']) assert.equal(api[hook].call(receiver, context()), undefined);
   }
   for (let i = 0; i < 12; ++i) api.onUpdate.call(a.receiver, a.context(), 0.05);
+  // 0.6 s exceeds the authored clip length. A paused native playhead still owns its ticket.
+  assert.equal(a.calls.at(-1), 'play');
+  a.animation.finished = true;
+  api.onUpdate.call(a.receiver, a.context(), 0.05);
+  api.onUpdate.call(a.receiver, a.context(), 0.05);
   api.onUpdate.call(a.receiver, a.context(['M']), 0.1);
   for (const hook of ['onDisable','onDestroy']) api[hook].call(a.receiver, a.context());
   const initial = ['ready', '[Greeting] 1 enabled', '[Greeting] 2 started', '你好'];
-  assert.deepEqual(a.calls, [...initial, 'assets/a.png', '你好!', false, 'play', '[Greeting] 3 Go', true,
+  assert.deepEqual(a.calls, [...initial, 'assets/a.png', '你好!', 'play', '[Greeting] 3 Go', true,
     'Menu', '[Greeting] 4 disabled','[Greeting] 5 destroyed']);
   assert.deepEqual(b.calls, initial);
+  api.onUpdate.call(b.receiver, b.context(), 0.25);
+  assert.equal(b.calls.at(-1), 'play');
+  b.animation.run = 'superseded';
+  b.animation.finished = true;
+  api.onUpdate.call(b.receiver, b.context(), 1);
+  assert.equal(b.calls.at(-1), 'play');
   api.onDestroy.call(b.receiver, b.context());
 });
 

@@ -27,6 +27,21 @@ export default {
     deactivate(_, event, ctx) { ctx.setActive(ctx.findEntityByName("Receiver"), false); },
     pause(_, event, ctx) { ctx.setAnimationPaused(true); },
     replay(_, event, ctx) { ctx.replayAnimation(); },
+    tracked(_, event, ctx) {
+        const target = event.playerEntityId;
+        const ticket = ctx.replayAnimationTracked(target);
+        if (typeof ticket !== "string" || ctx.getNodeInfo(target).animation?.run === ticket) throw Error("uncommitted replay");
+        ctx.setText(ticket);
+    },
+    inspectTracked(_, event, ctx) {
+        const state = ctx.getNodeInfo(event.playerEntityId).animation;
+        if (state && !Object.isFrozen(state)) throw Error("mutable run snapshot");
+        ctx.setText(state ? state.run + "/" + state.finished : "none");
+    },
+    rejectTracked(_, event, ctx) {
+        ctx.replayAnimationTracked(event.playerEntityId);
+        throw Error("reject this replay");
+    },
     shared(label, _, ctx) {
         const target = ctx.findEntityByName("Receiver");
         ctx.setText(target, ctx.getText(target) + "|" + label);
@@ -65,6 +80,56 @@ fn start(project: &Project, app: &mut App) {
 
 fn text(app: &App, entity: Entity) -> &str { &app.world.get::<UiText>(entity).unwrap().text }
 fn summary(app: &App) -> AnimationEventSummary2D { app.world.resource::<AnimationRuntime2D>().event_summary() }
+
+#[test]
+fn tracked_once_replay_matches_only_its_committed_run_and_holds_the_terminal_sample() {
+    let project = Project::new();
+    let reference = motion(&project, "Tracked", WrapMode2D::Once, 0., 1., vec![]);
+    let mut app = App::new();
+    app.add_plugin(ScriptPlugin).add_plugin(AnimationPlugin2D);
+    let player = owner(&mut app, 741, "Tracked");
+    set_driver(&mut app.world, player, player, AnimationDriver2D::Timeline(reference));
+    host(&project, &mut app, false);
+    start(&project, &mut app);
+    let call = |app: &mut App, function| {
+        me_script::call_animation_event(&mut app.world, player, function, &me_script::ScriptAnimationEventParam::None,
+            me_script::ScriptAnimationEventContext { player, clip_name: "Tracked", state_name: None, tick: 0, slot: 0 })
+    };
+    call(&mut app, "tracked");
+    let a = text(&app, player).to_owned();
+    call(&mut app, "tracked");
+    let b = text(&app, player).to_owned();
+    assert_ne!(a, b);
+    app.world.resource_mut::<AnimationRuntime2D>().pause_player(player);
+    for _ in 0..6 { app.tick_fixed_once(); }
+    call(&mut app, "inspectTracked");
+    assert_eq!(text(&app, player), format!("{b}/false"));
+    app.world.resource_mut::<AnimationRuntime2D>().resume_player(player);
+    for _ in 0..3 { app.tick_fixed_once(); }
+    call(&mut app, "inspectTracked");
+    assert_eq!(text(&app, player), format!("{b}/false"));
+    app.tick_fixed_once();
+    assert_eq!(app.world.get::<UiImage>(player).unwrap().fill.amount, 1.);
+    for _ in 0..6 { app.tick_fixed_once(); }
+    call(&mut app, "inspectTracked");
+    assert_eq!(text(&app, player), format!("{b}/true"));
+
+    AnimationRuntime2D::restart_player(&mut app.world, player);
+    call(&mut app, "inspectTracked");
+    assert_eq!(text(&app, player), "none");
+    call(&mut app, "tracked");
+    AnimationRuntime2D::stop_player(&mut app.world, player);
+    call(&mut app, "inspectTracked");
+    assert_eq!(text(&app, player), "none");
+    call(&mut app, "tracked");
+    let c = text(&app, player).to_owned();
+    let result = call(&mut app, "rejectTracked");
+    assert!(result.slots.iter().any(|slot| matches!(slot.outcome, me_script::ScriptAnimationEventSlotOutcome::RolledBack { .. })));
+    let run = app.world.resource::<AnimationRuntime2D>().tracked_run(player, app.world.get::<AnimationPlayer2D>(player).unwrap()).unwrap();
+    assert_eq!(run.run.to_string(), c);
+    app.world.get_mut::<AnimationPlayer2D>(player).unwrap().driver = AnimationDriver2D::Unassigned;
+    assert!(app.world.resource::<AnimationRuntime2D>().tracked_run(player, app.world.get::<AnimationPlayer2D>(player).unwrap()).is_none());
+}
 
 #[test]
 fn clip_event_f0_is_once_per_editor_and_player_script_session_and_reads_published_pose() {

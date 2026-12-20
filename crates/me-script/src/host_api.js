@@ -210,6 +210,7 @@
                 if (node === null) return null;
                 if (node.parent !== null) freeze(node.parent);
                 if (node.imageColor !== null) freeze(node.imageColor);
+                if (node.animation != null) freeze(node.animation);
                 for (let i = 0; i < node.children.length; i++) freeze(node.children[i]);
                 freeze(node.children);
                 return freeze(node);
@@ -394,6 +395,7 @@
             setAnimatorOverrideWeight: write("setAnimatorOverrideWeight"),
             setAnimationPaused: write("setAnimationPaused"),
             replayAnimation: (target = entity) => call(token, "replayAnimation", target, true),
+            replayAnimationTracked: (target = entity) => call(token, "replayAnimationTracked", target, true),
             setLightIntensity2D: write("setLightIntensity2D"),
             setLightOuterRadius2D: write("setLightOuterRadius2D"),
             setLightShadows2D: write("setLightShadows2D"),

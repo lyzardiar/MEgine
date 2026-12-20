@@ -65,6 +65,7 @@ pub(super) struct PlayerState {
     pub driver: AnimationDriver2D,
     pub mode: Playback,
     pub frame: Option<AnimationFrame2D>,
+    pub tracked_run: Option<me_script::ScriptAnimationRun>,
     clock: Clock,
     cursor: ClipEventCursor2D,
     blend: BlendPose,
@@ -90,7 +91,7 @@ impl PlayerState {
             AnimationDriver2D::Unassigned => Clock::Unavailable,
         };
         let mode = if player.play_on_awake { Playback::Playing } else { Playback::Stopped };
-        Self { driver: player.driver.clone(), clock, mode, frame: None, cursor: ClipEventCursor2D::default(), blend: BlendPose::default(), last_pose: AnimationPose2D::default(),
+        Self { driver: player.driver.clone(), clock, mode, frame: None, tracked_run: None, cursor: ClipEventCursor2D::default(), blend: BlendPose::default(), last_pose: AnimationPose2D::default(),
             overlay, layer_faults, step_requested: false }
     }
 
@@ -123,6 +124,9 @@ impl PlayerState {
                 if advance { clock.advance(f64::from(speed)); }
                 let timing = clip.timing();
                 let tick = timing.playback_tick(clock.seconds());
+                if let Some(run) = &mut self.tracked_run {
+                    run.finished |= tick == f64::from(timing.duration_ticks);
+                }
                 if let Some(mut sweep) = sweep {
                     sweep.set_layer(AnimationEventLayer2D::Timeline, false);
                     sweep.head(&mut self.cursor, reference.guid, clip, None);
@@ -196,6 +200,7 @@ impl PlayerState {
 
     pub fn stop(&mut self) {
         self.mode = Playback::Stopped;
+        self.tracked_run = None;
         if self.is_layered() {
             self.overlay = None;
             self.clock = Clock::Unavailable;

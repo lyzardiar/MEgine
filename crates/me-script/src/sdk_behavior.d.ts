@@ -326,6 +326,8 @@ export type ScriptNodeInfo = Readonly<{
   hasImage: boolean;
   /** Committed local UiImage tint in normalized RGBA, before inherited opacity. */
   imageColor: Readonly<ScriptRgba> | null;
+  /** Committed tracked Once playback. A stopped, replaced or unavailable run has no matching ticket. */
+  animation: Readonly<{ run: string; finished: boolean }> | null;
 }>;
 export type CanvasLayoutRect = readonly [minX: number, minY: number, width: number, height: number];
 export type CanvasLayoutRects = Readonly<{ local: CanvasLayoutRect; parent: CanvasLayoutRect }>;
@@ -461,6 +463,8 @@ export interface ScriptHostApi {
   setAnimationPaused(target: EntityId | null, paused: boolean): void;
   /** Restart the target's current animation driver when this callback commits. */
   replayAnimation(target?: EntityId | null): void;
+  /** Reserve a ticket for replay of a native Once clip. It becomes observable on a successful callback commit. */
+  replayAnimationTracked(target?: EntityId | null): string;
   setLightIntensity2D(target: EntityId | null, intensity: number): void;
   setLightOuterRadius2D(target: EntityId | null, radius: number): void;
   setLightShadows2D(target: EntityId | null, enabled: boolean): void;
