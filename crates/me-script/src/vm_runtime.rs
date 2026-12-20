@@ -169,10 +169,12 @@ impl QuickJsVm {
     pub(crate) fn call_behavior(&self, instance: &Instance, behavior: &Behavior, callback: SlotCallback) -> Result<bool, ScriptFault> {
         let path = &behavior.schema.module_specifier;
         if let Some(debug) = &self.script.debug { debug.entity.set(Some(callback.entity)); }
-        let limit = if matches!(callback.args.hook(), Some(Hook::Awake)) {
-            behavior.awake_budget
-        } else {
-            crate::debug_watchdog::CALL_BUDGET
+        use crate::debug_watchdog::{Budget, CALL_BUDGET};
+        let limit = match callback.args.hook() {
+            Some(Hook::Awake) => Budget::Elapsed(behavior.awake_budget),
+            // Only large generated modules have a cold allowance above CALL_BUDGET.
+            Some(Hook::Update) if behavior.awake_budget > CALL_BUDGET => Budget::LargeBundleUpdate,
+            _ => Budget::Elapsed(CALL_BUDGET),
         };
         let result = self.with_budget(path, limit, || self.context.with(|ctx| {
             let result = || {

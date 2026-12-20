@@ -1,3 +1,7 @@
+mod deadline;
+pub(crate) use deadline::Budget;
+use deadline::Deadline;
+
 use crate::{ScriptFault, ScriptFaultKind};
 use rquickjs::Runtime;
 use std::{cell::{Cell, RefCell}, rc::Rc, time::{Duration, Instant}};
@@ -26,7 +30,7 @@ fn startup_allowance_is_bounded_and_small_modules_keep_the_frame_budget() {
 
 #[derive(Default)]
 struct State {
-    outer: Cell<Option<Instant>>,
+    outer: Cell<Option<Deadline>>,
     eval: Cell<Option<Instant>>,
     stopped: Cell<bool>,
     paused: Cell<bool>,
@@ -44,7 +48,7 @@ impl Watchdog {
             if let Some(deadline) = clock.eval.get() { return Instant::now() >= deadline; }
             if clock.paused.get() { return false; }
             if let Some(poll) = clock.poll.borrow().as_ref() { poll(); }
-            clock.stopped.get() || clock.outer.get().is_some_and(expired)
+            clock.stopped.get() || clock.outer.get().is_some_and(Deadline::expired)
         })));
         Self(state)
     }
@@ -57,7 +61,8 @@ impl Watchdog {
 
     pub fn paused<T>(&self, call: impl FnOnce() -> T) -> T {
         let prior = self.0.paused.replace(true);
-        let _guard = Pause { state: &self.0, entered: Instant::now(), prior };
+        let cpu = self.0.outer.get().and_then(Deadline::pause_cpu);
+        let _guard = Pause { state: &self.0, entered: Instant::now(), cpu, prior };
         call()
     }
 
@@ -70,12 +75,13 @@ impl Watchdog {
         Ok(result)
     }
 
-    pub fn run<T>(&self, runtime: &Runtime, path: &str, limit: Duration, call: impl FnOnce() -> Result<T, ScriptFault>) -> Result<T, ScriptFault> {
+    pub fn run<T>(&self, runtime: &Runtime, path: &str, budget: Budget, call: impl FnOnce() -> Result<T, ScriptFault>) -> Result<T, ScriptFault> {
         if self.stopped() { return Err(stop_fault(path)); }
-        let interval = self.0.outer.replace(Some(Instant::now() + limit));
+        let limit = budget.limit();
+        let interval = self.0.outer.replace(Some(budget.start()));
         let guard = Restore(&self.0.outer, interval);
         let result = call();
-        let timed_out = self.0.outer.get().is_some_and(expired);
+        let timed_out = self.0.outer.get().is_some_and(|deadline| deadline.finish(path));
         drop(guard);
         if self.stopped() { return Err(stop_fault(path)); }
         if matches!(&result, Err(fault) if fault.kind == ScriptFaultKind::OutOfMemory) {
@@ -100,20 +106,23 @@ fn stop_fault(path: &str) -> ScriptFault {
     ScriptFault::new(ScriptFaultKind::DebuggerStopped, path, "Script execution stopped by debugger")
 }
 
-struct Restore<'a>(&'a Cell<Option<Instant>>, Option<Instant>);
-impl Drop for Restore<'_> {
+struct Restore<'a, T: Copy>(&'a Cell<Option<T>>, Option<T>);
+impl<T: Copy> Drop for Restore<'_, T> {
     fn drop(&mut self) { self.0.set(self.1); }
 }
 
 struct Pause<'a> {
     state: &'a State,
     entered: Instant,
+    cpu: Option<Duration>,
     prior: bool,
 }
 
 impl Drop for Pause<'_> {
     fn drop(&mut self) {
-        if !self.prior { self.state.outer.set(self.state.outer.get().map(|deadline| deadline + self.entered.elapsed())); }
+        if !self.prior {
+            self.state.outer.set(self.state.outer.get().map(|deadline| deadline.resume(self.entered.elapsed(), self.cpu)));
+        }
         self.state.paused.set(self.prior);
     }
 }
