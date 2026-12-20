@@ -16,6 +16,14 @@ pub(super) struct Overlay {
     scene: String,
     prefab: String,
     active: bool,
+    pool: Option<Pool>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Pool {
+    name: String,
+    capacity: u32,
 }
 
 pub(super) fn validate(overlays: &[Overlay], documents: &[String]) -> Result<(), String> {
@@ -24,6 +32,18 @@ pub(super) fn validate(overlays: &[Overlay], documents: &[String]) -> Result<(),
     }
     let mut seen = HashSet::new();
     for overlay in overlays {
+        if let Some(pool) = &overlay.pool
+            && (overlay.active
+                || !(1..=256).contains(&pool.capacity)
+                || pool.name.trim().is_empty()
+                || pool.name.len() > 256
+                || pool
+                    .name
+                    .chars()
+                    .any(|c| c.is_control() || matches!(c, '/' | '\\')))
+        {
+            return Err("An overlay pool requires an inactive Prefab, a single node name and capacity 1..256".into());
+        }
         if !documents.contains(&overlay.scene)
             || !documents.contains(&overlay.prefab)
             || !overlay.prefab.to_ascii_lowercase().ends_with(".prefab")
@@ -65,7 +85,13 @@ pub(super) fn apply(
                 guid: Some(meta.guid),
                 path: relative,
             };
-            append(&mut scene, prefab, source, overlay.active)?;
+            append(
+                &mut scene,
+                prefab,
+                source,
+                overlay.active,
+                overlay.pool.as_ref(),
+            )?;
         }
         me_scene::save_scene_ron(&path, &scene).map_err(error)?;
         if me_scene::load_scene_ron(&path).map_err(error)? != scene {
@@ -83,6 +109,7 @@ fn append(
     prefab: PrefabAsset,
     source: PrefabSourceRef,
     active: bool,
+    pool: Option<&Pool>,
 ) -> Result<(), String> {
     if !scene.entities.iter().any(|e| {
         e.stable_id == HOST_CANVAS
@@ -97,17 +124,15 @@ fn append(
     }
     let prefab = me_scene::upgrade_prefab(prefab).map_err(error)?;
     let root = &prefab.entities[0];
+    let name = pool.map_or(root.name.as_str(), |pool| pool.name.as_str());
     let mut next_slot = 0;
     for child in scene
         .entities
         .iter()
         .filter(|e| e.parent_id == Some(HOST_CANVAS))
     {
-        if child.name == root.name {
-            return Err(format!(
-                "Ambiguous overlay name under host Canvas: {}",
-                root.name
-            ));
+        if child.name == name {
+            return Err(format!("Ambiguous overlay name under host Canvas: {name}"));
         }
         next_slot = next_slot.max(
             child
@@ -116,72 +141,111 @@ fn append(
                 .ok_or("Host sibling index exhausted")?,
         );
     }
-    if scene.entities.len().saturating_add(prefab.entities.len()) > 100_000 {
+    let count = pool.map_or(1, |pool| pool.capacity);
+    let added = prefab
+        .entities
+        .len()
+        .saturating_mul(count as usize)
+        .saturating_add(usize::from(pool.is_some()));
+    if scene.entities.len().saturating_add(added) > 100_000 {
         return Err("Overlay composition exceeds 100000 records".into());
     }
+    let parent = if pool.is_some() {
+        let mut container = super::convert::blank_record();
+        let canvas = scene
+            .entities
+            .iter()
+            .find(|e| e.stable_id == HOST_CANVAS)
+            .unwrap();
+        container.rect_transform = canvas.rect_transform.clone();
+        container.layer = canvas.layer;
+        container.parent_id = Some(HOST_CANVAS);
+        container.name = name.to_owned();
+        container.sibling_index = next_slot;
+        let id = scene
+            .entities
+            .iter()
+            .map(|e| e.stable_id)
+            .max()
+            .unwrap()
+            .checked_add(1)
+            .ok_or("Overlay pool ID exhausted")?;
+        container.stable_id = id;
+        scene.entities.push(container);
+        next_slot = 0;
+        id
+    } else {
+        HOST_CANVAS
+    };
     // Use the same allocator and link identities as dragging a Prefab into the Editor.
     // Project those identities onto serialized records so unrelated host components and
     // sparse authored fields never pass through an ECS capture/save round trip.
     let mut world = World::new();
     me_scene::format::try_restore_scene_snapshot(&mut world, scene).map_err(error)?;
-    let spawned =
-        me_scene::instantiate_linked_prefab(&mut world, &prefab, source, me_base::Vec3::ZERO)
-            .map_err(error)?;
-    let mut ids = HashMap::new();
-    let mut links = HashMap::new();
     let mut occupied: HashSet<_> = scene.entities.iter().map(|r| r.stable_id).collect();
-    for entity in spawned {
-        let link = world
-            .get::<PrefabInstanceNode>(entity)
-            .ok_or("Overlay instance lost its Prefab link")?
-            .serialized_link();
-        let id = me_scene::scene_record_id(&world, entity)
-            .ok_or("Overlay instance lost its document ID")?;
-        if !occupied.insert(id) || ids.insert(link.source_entity_id, id).is_some() {
-            return Err("Duplicate overlay instance identity".into());
-        }
-        links.insert(link.source_entity_id, link);
-    }
-    let root_id = root.stable_id;
-    for template in &prefab.entities {
-        let mut record = template.clone();
-        record.stable_id = *ids
-            .get(&template.stable_id)
-            .ok_or("Missing overlay instance identity")?;
-        me_scene::prefab_instance::remap_prefab_record_references(&mut record, &ids);
-        let mut link = links
-            .remove(&template.stable_id)
-            .ok_or("Missing overlay source link")?;
-        if link.instance_root_id != ids[&root_id] {
-            return Err("Invalid overlay root link".into());
-        }
-        if template.stable_id == root_id {
-            record.parent_id = Some(HOST_CANVAS);
-            record.sibling_index = next_slot;
-            record.active = active;
-            if active != template.active {
-                link.overridden_fields.insert("active".into());
+    for offset in 0..count {
+        let spawned = me_scene::instantiate_linked_prefab(
+            &mut world,
+            &prefab,
+            source.clone(),
+            me_base::Vec3::ZERO,
+        )
+        .map_err(error)?;
+        let mut ids = HashMap::new();
+        let mut links = HashMap::new();
+        for entity in spawned {
+            let link = world
+                .get::<PrefabInstanceNode>(entity)
+                .ok_or("Overlay instance lost its Prefab link")?
+                .serialized_link();
+            let id = me_scene::scene_record_id(&world, entity)
+                .ok_or("Overlay instance lost its document ID")?;
+            if !occupied.insert(id) || ids.insert(link.source_entity_id, id).is_some() {
+                return Err("Duplicate overlay instance identity".into());
             }
+            links.insert(link.source_entity_id, link);
         }
-        record.prefab_link = Some(link);
-        record.prefab_audio_tracked = true;
-        let differences =
-            me_scene::prefab_diff::diff_prefab_instance(&record, Some(template), &ids)
-                .map_err(error)?;
-        for difference in differences {
-            if template.stable_id != root_id
-                || !matches!(
-                    difference.field.as_str(),
-                    "parent_id" | "sibling_index" | "active"
-                )
-            {
-                return Err(format!(
-                    "Unexpected overlay difference on {}: {}",
-                    template.name, difference.field
-                ));
+        let root_id = root.stable_id;
+        for template in &prefab.entities {
+            let mut record = template.clone();
+            record.stable_id = *ids
+                .get(&template.stable_id)
+                .ok_or("Missing overlay instance identity")?;
+            me_scene::prefab_instance::remap_prefab_record_references(&mut record, &ids);
+            let mut link = links
+                .remove(&template.stable_id)
+                .ok_or("Missing overlay source link")?;
+            if link.instance_root_id != ids[&root_id] {
+                return Err("Invalid overlay root link".into());
             }
+            if template.stable_id == root_id {
+                record.parent_id = Some(parent);
+                record.sibling_index = next_slot + offset;
+                record.active = active;
+                if active != template.active {
+                    link.overridden_fields.insert("active".into());
+                }
+            }
+            record.prefab_link = Some(link);
+            record.prefab_audio_tracked = true;
+            let differences =
+                me_scene::prefab_diff::diff_prefab_instance(&record, Some(template), &ids)
+                    .map_err(error)?;
+            for difference in differences {
+                if template.stable_id != root_id
+                    || !matches!(
+                        difference.field.as_str(),
+                        "parent_id" | "sibling_index" | "active"
+                    )
+                {
+                    return Err(format!(
+                        "Unexpected overlay difference on {}: {}",
+                        template.name, difference.field
+                    ));
+                }
+            }
+            scene.entities.push(record);
         }
-        scene.entities.push(record);
     }
     Ok(())
 }
@@ -224,6 +288,10 @@ mod tests {
             json!({"schemaVersion":1,"documents":[host,overlay],"overlays":[choice]});
         for invalid in [
             json!([choice, choice]),
+            json!([{"scene":host,"prefab":overlay,"active":true,"pool":{"name":"FX","capacity":1}}]),
+            json!([{"scene":host,"prefab":overlay,"active":false,"pool":{"name":"FX","capacity":0}}]),
+            json!([{"scene":host,"prefab":overlay,"active":false,"pool":{"name":"FX","capacity":257}}]),
+            json!([{"scene":host,"prefab":overlay,"active":false,"pool":{"name":"FX/child","capacity":2}}]),
             json!([{"scene":host,"prefab":host,"active":false}]),
             json!([{"scene":host,"prefab":"assets/NotSelected.prefab","active":false}]),
         ] {
@@ -266,6 +334,69 @@ mod tests {
 
         let source = link.source.clone();
         let cloud_id = cloud.stable_id;
+        let pool = Pool {
+            name: "Effects".into(),
+            capacity: 4,
+        };
+        let mut pooled = scene.clone();
+        append(
+            &mut pooled,
+            template.clone(),
+            source.clone(),
+            false,
+            Some(&pool),
+        )
+        .unwrap();
+        assert!(
+            append(
+                &mut pooled,
+                template.clone(),
+                source.clone(),
+                false,
+                Some(&pool)
+            )
+            .is_err()
+        );
+        let pooled_path = out.join("assets/scenes/Pooled.mscene.ron");
+        me_scene::save_scene_ron(&pooled_path, &pooled).unwrap();
+        let mut reopened = me_scene::load_scene_ron(&pooled_path).unwrap();
+        let report =
+            me_scene::prefab_diff::reconcile_scene_prefabs(&mut reopened, &mut registry).unwrap();
+        assert_eq!(report.resolved_instances, 6);
+        let effects = reopened
+            .entities
+            .iter()
+            .find(|r| r.name == "Effects")
+            .unwrap();
+        assert!(effects.active && effects.prefab_link.is_none());
+        assert_eq!(effects.parent_id, Some(HOST_CANVAS));
+        let mut roots = HashSet::new();
+        let mut slots = HashSet::new();
+        for instance in reopened
+            .entities
+            .iter()
+            .filter(|r| r.parent_id == Some(effects.stable_id))
+        {
+            assert_eq!(instance.name, "Cloud");
+            assert!(!instance.active);
+            assert!(roots.insert(instance.stable_id) && slots.insert(instance.sibling_index));
+            let link = instance.prefab_link.as_ref().unwrap();
+            assert_eq!(link.source, source);
+            assert_eq!(link.instance_root_id, instance.stable_id);
+            assert!(link.overridden_fields.contains("active"));
+            let title = reopened
+                .entities
+                .iter()
+                .find(|r| r.name == "Title" && r.parent_id == Some(instance.stable_id))
+                .unwrap();
+            assert_eq!(
+                title.prefab_link.as_ref().unwrap().instance_root_id,
+                instance.stable_id
+            );
+        }
+        assert_eq!(roots.len(), 4);
+        assert_eq!(slots, HashSet::from([0, 1, 2, 3]));
+
         let edited = scene
             .entities
             .iter_mut()
@@ -300,7 +431,7 @@ mod tests {
             ..Default::default()
         });
         let start = scene.entities.len();
-        append(&mut scene, animated, source, false).unwrap();
+        append(&mut scene, animated, source, false, None).unwrap();
         let instance = &scene.entities[start..];
         let target = &instance[0].animation_player_2d.as_ref().unwrap().bindings[0].target;
         assert_eq!(target, &AnimationTarget2D::Entity(instance[1].stable_id));
