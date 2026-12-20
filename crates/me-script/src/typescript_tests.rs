@@ -305,6 +305,34 @@ fn creator_map_maps_cjs_runtime_locations_and_preserves_script_identity() {
 }
 
 #[test]
+fn creator_map_packaged_fault_retains_js_location_and_can_be_mapped_offline() {
+    let project = Project::new();
+    let (js, sidecar, _) = creator_map_fixture(&project);
+    let path = "assets/bundle.js";
+    let map = std::fs::read(project.root().join(&sidecar)).unwrap();
+    std::fs::remove_file(project.root().join(&sidecar)).unwrap();
+    let mut app = app();
+    app.world.spawn(ScriptComponents::from_slots(vec![slot(1, path)], 2));
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None)).unwrap();
+    app.tick(0.125);
+    let faults = logs(&mut app.world);
+    assert_eq!(faults.len(), 1);
+    let fault = &faults[0];
+    let loc = fault.origin.source_location.as_ref().unwrap();
+    assert_eq!((&*loc.script_path, loc.line), (path, 3));
+    assert!(fault.formatted_message().contains("assets/bundle.js:3:"), "{fault:?}");
+    let resolve = |text: &str, line| crate::RawJsSourceLoader::creator_source_position(project.root(), text, line, loc.col);
+    assert!(resolve(&js, 3).is_none());
+    project.write(&sidecar, &String::from_utf8(map).unwrap());
+    let target = resolve(&js, 3).unwrap();
+    assert_eq!((&*target.script_path, target.line), ("CreatorScripts/first.ts", 11));
+    assert!(resolve(&js, 0).is_none());
+    assert!(resolve(&js, 4).is_none());
+    assert!(resolve(&format!("{js} "), 3).is_none());
+    assert!(resolve("export default {}", 3).is_none());
+}
+
+#[test]
 fn creator_map_rejects_corrupt_or_unconfined_cache_and_evicts_old_mapping() {
     let project = Project::new();
     let (js, relative, valid) = creator_map_fixture(&project);

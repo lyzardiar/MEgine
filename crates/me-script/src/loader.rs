@@ -84,6 +84,15 @@ pub struct RawJsSourceLoader {
 mod event_methods;
 
 impl RawJsSourceLoader {
+    /// Resolve a packaged QuickJS position against the matching developer bundle.
+    /// The caller supplies the exact script text. Never evaluate JS or scan the
+    /// project just to navigate a log entry. QuickJS columns are one-based bytes.
+    pub fn creator_source_position(project: &Path, js: &str, line: u32, col: u32) -> Option<SourceLocation> {
+        if line == 0 || !creator_map::generated(js) { return None; }
+        let root = project.canonicalize().ok()?;
+        creator_map::CreatorMap::load(&root, js, None)?.location(line, col)
+    }
+
     pub fn new(project_root: &Path) -> Result<Self, ScriptError> {
         let root = project_root.canonicalize().map_err(|error| io_fault(&project_root.to_string_lossy(), error))?;
         if !root.is_dir() {

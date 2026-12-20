@@ -141,7 +141,9 @@ impl ScriptLog {
             None => format!("[Script {path}] {}", self.message),
         };
         if self.fault_kind.is_some() && let Some(loc) = &self.origin.source_location
-            && loc.line > 0 && loc.script_path.starts_with("CreatorScripts/") {
+            && loc.line > 0
+            && (loc.script_path.starts_with("CreatorScripts/") || loc.script_path.starts_with("assets/"))
+            && !loc.script_path.chars().any(char::is_control) {
             use std::fmt::Write;
             let _ = write!(message, " ({}:{}", loc.script_path, loc.line);
             if loc.col > 0 { let _ = write!(message, ":{}", loc.col); }
