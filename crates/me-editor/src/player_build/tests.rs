@@ -549,6 +549,8 @@ fn creator_compiler_snapshot_tracks_source_files_outside_asset_mount() {
     fs::write(root.join(me_project::creator_scripts::SETTINGS_PATH), b"{}").unwrap();
     let source = root.join(me_project::creator_scripts::SOURCE_DIR).join("Behavior.ts");
     fs::write(&source, b"source A").unwrap();
+    let legacy = root.join(me_project::creator_scripts::LEGACY_RESOURCE_MAP_PATH);
+    fs::write(&legacy, b"old").unwrap();
     let resource_map = root.join(me_project::creator_scripts::RESOURCE_MAP_PATH);
     fs::write(&resource_map, b"map A").unwrap();
     let snapshot = inputs::Snapshot::capture(&root, tmp.path(), b"manifest", &[row]).unwrap();
@@ -556,8 +558,11 @@ fn creator_compiler_snapshot_tracks_source_files_outside_asset_mount() {
     assert!(snapshot.verify(&root).unwrap_err().replace('\\', "/").contains("CreatorScripts/Behavior.ts"));
     fs::write(&source, b"source A").unwrap();
     fs::write(&resource_map, b"map B").unwrap();
-    assert!(snapshot.verify(&root).unwrap_err().replace('\\', "/").contains("Migration/script-resources.json"));
+    assert!(snapshot.verify(&root).unwrap_err().replace('\\', "/").contains(me_project::creator_scripts::RESOURCE_MAP_PATH));
     fs::write(&resource_map, b"map A").unwrap();
+    fs::write(&legacy, b"new").unwrap();
+    assert!(snapshot.verify(&root).unwrap_err().replace('\\', "/").contains(me_project::creator_scripts::LEGACY_RESOURCE_MAP_PATH));
+    fs::write(&legacy, b"old").unwrap();
     snapshot.verify(&root).unwrap();
 }
 

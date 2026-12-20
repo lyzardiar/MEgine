@@ -131,7 +131,7 @@ fn script_spine_clips_compose_slot_order_motion_and_terminal_frames_without_a_sk
     run(json!([selection("Move"), once])).unwrap();
     let read =
         |file: &str| serde_json::from_slice::<Value>(&fs::read(out.join(file)).unwrap()).unwrap();
-    let map = read("Migration/script-resources.json");
+    let map = read(me_project::creator_scripts::RESOURCE_MAP_PATH);
     let settings = read("ProjectSettings/ScriptSprites.json");
     let refs = settings["sprites"].as_array().unwrap();
     assert_eq!(map.as_object().unwrap().len(), 5);

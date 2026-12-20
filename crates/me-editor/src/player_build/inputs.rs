@@ -106,7 +106,8 @@ fn capture_dependencies(root: &Path) -> Result<BTreeMap<PathBuf, blake3::Hash>, 
     }
     if root.join(me_project::creator_scripts::SETTINGS_PATH).is_file() {
         collect_tree(root, &root.join(me_project::creator_scripts::SOURCE_DIR), false, &mut paths)?;
-        let resource_map = Path::new(me_project::creator_scripts::RESOURCE_MAP_PATH);
+        // The current resource table is already in the ProjectSettings tree above.
+        let resource_map = Path::new(me_project::creator_scripts::LEGACY_RESOURCE_MAP_PATH);
         match fs::symlink_metadata(root.join(resource_map)) {
             Ok(meta) if meta.is_file() && !me_project::cache_paths::is_reparse_or_symlink(&meta) => { paths.insert(resource_map.to_owned()); }
             Ok(_) => return Err(format!("Expected a regular Creator resource map at {}", resource_map.display())),

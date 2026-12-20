@@ -4,7 +4,9 @@ use std::{env, ffi::OsStr, fs, io::ErrorKind, path::{Path, PathBuf}, process::{C
 
 pub const SETTINGS_PATH: &str = "ProjectSettings/CreatorScripts.json";
 pub const SOURCE_DIR: &str = "CreatorScripts";
-pub const RESOURCE_MAP_PATH: &str = "Migration/script-resources.json";
+pub const RESOURCE_MAP_PATH: &str = "ProjectSettings/CreatorResources.json";
+/// Imported projects created before the resource map became an authoring setting.
+pub const LEGACY_RESOURCE_MAP_PATH: &str = "Migration/script-resources.json";
 const CLI_PATH: &str = "tools/creator-compat/cli.mjs";
 
 /// An absent configuration is the ordinary native workflow, with no Node dependency.

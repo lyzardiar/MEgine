@@ -208,7 +208,8 @@ mod tests {
         import(&args).unwrap();
         assert!(out.join("assets/prefabs/Menu.prefab.ron").exists());
         assert!(!out.join("ProjectSettings/ScriptSprites.json").exists());
-        assert!(!out.join("Migration/script-resources.json").exists());
+        assert!(!out.join(me_project::creator_scripts::RESOURCE_MAP_PATH).exists());
+        assert!(!out.join(me_project::creator_scripts::LEGACY_RESOURCE_MAP_PATH).exists());
         assert!(import(&args).is_err());
         args.extend(["--import-document".into(), "assets/X.scene".into()]);
         assert!(parse(&args).is_err());

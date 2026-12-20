@@ -234,7 +234,7 @@ pub(super) fn import(
         }
     }
     write_json(
-        &converter.project.join("Migration/script-resources.json"),
+        &converter.project.join(me_project::creator_scripts::RESOURCE_MAP_PATH),
         &by_path,
     )
 }
@@ -418,7 +418,7 @@ mod tests {
         let read = |file: &str| {
             serde_json::from_slice::<Value>(&fs::read(out.join(file)).unwrap()).unwrap()
         };
-        let map = read("Migration/script-resources.json");
+        let map = read(me_project::creator_scripts::RESOURCE_MAP_PATH);
         let settings = read("ProjectSettings/ScriptSprites.json");
         let refs = settings["sprites"].as_array().unwrap();
         assert_eq!(refs.len(), 3);
@@ -501,7 +501,7 @@ mod tests {
         super::super::import(&args).unwrap();
         let read_json =
             |file| serde_json::from_slice::<Value>(&fs::read(out.join(file)).unwrap()).unwrap();
-        let map = read_json("Migration/script-resources.json");
+        let map = read_json(me_project::creator_scripts::RESOURCE_MAP_PATH);
         let settings = read_json("ProjectSettings/ScriptSprites.json");
         assert_eq!(settings, json!({"schemaVersion":1,"sprites":[map[KEY]]}));
         let scene = me_scene::load_scene_ron(&out.join("assets/scenes/Menu.mscene.ron")).unwrap();

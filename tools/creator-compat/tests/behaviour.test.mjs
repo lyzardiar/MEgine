@@ -264,6 +264,24 @@ test('explicitly deferred properties and supplemental controls revalidate before
   assert.throws(() => compileProject(ts, f.project), /deferred field reward/);
 });
 
+test('project settings own resource bindings without the legacy migration folder', t => {
+  const f = fixture(t);
+  f.write('ProjectSettings/CreatorScripts.json', { schemaVersion: 1,
+    components: [{ ...f.settings, resourceRoots: ['a'] }] });
+  compileProject(ts, f.project);
+  const old = f.read();
+  f.write('ProjectSettings/CreatorResources.json', { 'a/spriteFrame': { ...ref, spritePath: 'assets/new.png' } });
+  assert.equal(compileProject(ts, f.project).changed, 1);
+  assert.match(f.read(), /assets\/new\.png/);
+  assert.notEqual(f.read(), old);
+  f.write('ProjectSettings/CreatorResources.json', {});
+  assert.throws(() => compileProject(ts, f.project), /Missing resource root.*CreatorResources/);
+  rmSync(path.join(f.project, 'Migration/script-resources.json'));
+  f.write('ProjectSettings/CreatorResources.json', { 'a/spriteFrame': ref });
+  compileProject(ts, f.project);
+  assert.equal(f.read(), old);
+});
+
 test('missing resource maps and partial roots stop cached Play before replacing scripts', t => {
   const f = fixture(t);
   f.write('ProjectSettings/CreatorScripts.json', { schemaVersion: 1,

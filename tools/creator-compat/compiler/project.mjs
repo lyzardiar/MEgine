@@ -9,7 +9,8 @@ import { scanBindings, scanFields } from './bindings.mjs';
 
 const MiB = 1024 * 1024;
 const settingsFile = 'ProjectSettings/CreatorScripts.json';
-const resourcesFile = 'Migration/script-resources.json';
+const resourcesFile = 'ProjectSettings/CreatorResources.json';
+const legacyResourcesFile = 'Migration/script-resources.json';
 
 function rootPath(folder) {
   if (!lstatSync(folder).isDirectory()) throw new Error('Expected local directory ' + folder);
@@ -88,7 +89,8 @@ function compileComponent(ts, root, settings, resources) {
 
 function configuration(project) {
   const settings = read(project, settingsFile, MiB);
-  const table = regular(project, resourcesFile, 4 * MiB, true);
+  const table = regular(project, resourcesFile, 4 * MiB, true) ??
+    regular(project, legacyResourcesFile, 4 * MiB, true);
   const rows = table ? readFileSync(table, 'utf8') : '{}';
   return { id: sha256(JSON.stringify([settings, rows])), settings: json(settings), resources: json(rows) };
 }
@@ -112,7 +114,7 @@ function requireResourceRoots(components, resources) {
   }
   const [[root, owner]] = missing;
   throw new Error('Missing resource root "' + root + '" for ' + owner +
-    '. Restore ' + resourcesFile + ' from the matching project or reimport the referenced assets.');
+    '. Restore ' + resourcesFile + ' (legacy: ' + legacyResourcesFile + ') from the matching project or reimport the referenced assets.');
 }
 
 export function compileProject(compiler, folder) {
