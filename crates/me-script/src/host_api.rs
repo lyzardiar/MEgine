@@ -103,6 +103,8 @@ pub trait ScriptHostAdapter {
 
     fn get_canvas_group(&self, _world: &World, _entity: Entity) -> Option<CanvasGroupState> { None }
     fn get_image_fill(&self, _world: &World, _entity: Entity) -> Option<ScriptImageFillState> { None }
+    /// Local UiText tint before inherited opacity or rich-text styles, in normalized RGBA.
+    fn get_text_color(&self, _world: &World, _entity: Entity) -> Option<[f32; 4]> { None }
     /// Local UiImage tint in normalized RGBA, before any inherited CanvasGroup opacity.
     fn get_image_color(&self, _world: &World, _entity: Entity) -> Option<[f32; 4]> { None }
     fn get_animation_run(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptAnimationRun> { None }

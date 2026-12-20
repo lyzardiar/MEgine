@@ -18,7 +18,7 @@ function fixture() {
         getAnchoredPosition: e => e.lo === 0 ? [30, 31] : null,
         getText: () => 'authored',
         getCanvasGroupAlpha: e => infos[e.lo]?.groupAlpha ?? null,
-        ...Object.fromEntries(['setTransform', 'setAnchoredPosition', 'setText', 'setImageSprite', 'setActive', 'setCanvasGroupAlpha', 'setImageColor']
+        ...Object.fromEntries(['setTransform', 'setAnchoredPosition', 'setText', 'setImageSprite', 'setActive', 'setCanvasGroupAlpha', 'setImageColor', 'setTextColor']
             .map(op => [op, (e, value) => calls.push([tag, op, e.lo, value])])),
     });
     let current = makeHost(1);
@@ -157,6 +157,26 @@ test('BlackFG reads imported image alpha and writes normalized RGBA', () => {
     assert.equal(modes.Second, 1);
     assert.equal(modes[5], 'Fifth');
     assert.equal(cc.clamp(101, 0, 99), 99);
+});
+
+test('countdown Label and RichText share native text tint without changing the image', () => {
+    const { root, cc, infos, calls, next } = fixture();
+    const node = root.getChildByPath('mask/head');
+    infos[3].textColor = [1, 0.25, 0.5, 0.75];
+    infos[3].imageColor = [0, 0, 0, 1];
+    const label = node.getComponent(cc.Label), rich = node.getComponent(cc.RichText);
+    assert.deepEqual(label.color, cc.color(255, 64, 128, 191));
+    label.color = cc.Color.WHITE;
+    assert.deepEqual(calls.at(-1), [1, 'setTextColor', 3, [1, 1, 1, 1]]);
+    assert.deepEqual(rich.color, cc.Color.WHITE);
+    rich.color = cc.color(0, 500, -20, 0);
+    assert.deepEqual(calls.at(-1), [1, 'setTextColor', 3, [0, 1, 0, 0]]);
+    assert.deepEqual(label.color, cc.color(0, 255, 0, 0));
+    assert.deepEqual(node.getComponent(cc.Sprite).color, cc.Color.BLACK);
+    infos[3].textColor = [0, 0, 0, 1];
+    next();
+    assert.deepEqual(label.color, cc.Color.BLACK);
+    assert.throws(() => { label.color = cc.color(NaN, 0, 0); }, /finite/);
 });
 
 test('Cloud worldPosition follows translated and scaled UI ancestors with staged writes', () => {

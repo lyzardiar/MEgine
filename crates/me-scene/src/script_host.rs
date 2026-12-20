@@ -55,6 +55,21 @@ mod tests {
     use me_script::{CanvasGroupState, CanvasGroupWrite};
 
     #[test]
+    fn scene_node_api_text_color_reads_ui_text_independently_of_ui_image() {
+        let mut world = World::new();
+        let host = SceneScriptHost;
+        let node = world.spawn(UiImage::default()).id();
+        assert_eq!(host.get_text_color(&world, node), None);
+        world.entity_mut(node).insert(UiText { color: [0.25, 0.5, 0.75, 0.375], ..Default::default() });
+        assert_eq!(host.get_text_color(&world, node), Some([0.25, 0.5, 0.75, 0.375]));
+        let tint = [0.1, 0.2, 0.3, 0.0];
+        host.apply_runtime_command(&mut world, node, ScriptRuntimeCommand::TextColor(tint));
+        assert_eq!(world.get::<UiText>(node).unwrap().color, tint);
+        assert_eq!(host.get_text_color(&world, node), Some(tint));
+        assert_eq!(world.get::<UiImage>(node).unwrap().color, UiImage::default().color);
+    }
+
+    #[test]
     fn scene_node_api_image_color_reads_local_tint_and_preserves_zero_alpha() {
         let mut world = World::new();
         let host = SceneScriptHost;
@@ -424,6 +439,10 @@ impl ScriptHostAdapter for SceneScriptHost {
 
     fn get_image_color(&self, world: &World, entity: Entity) -> Option<[f32; 4]> {
         Some(crate::normalize_state_color(world.get::<UiImage>(entity)?.color, [1.0; 4]))
+    }
+
+    fn get_text_color(&self, world: &World, entity: Entity) -> Option<[f32; 4]> {
+        Some(crate::normalize_state_color(world.get::<UiText>(entity)?.color, [1.0; 4]))
     }
 
     fn get_image_fill(&self, world: &World, entity: Entity) -> Option<ScriptImageFillState> {

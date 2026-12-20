@@ -189,6 +189,7 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
                 ("name", info.name.into()), ("parent", optional_entity(info.parent)), ("children", children.into()),
                 ("active", info.active.into()), ("hasText", info.has_text.into()), ("hasImage", info.has_image.into()),
                 ("imageColor", or_null(info.image_color.map(array))),
+                ("textColor", or_null(info.text_color.map(array))),
                 ("animation", or_null(animation)),
             ]);
         }

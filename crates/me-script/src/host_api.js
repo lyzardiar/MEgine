@@ -212,6 +212,7 @@
                 if (node === null) return null;
                 if (node.parent !== null) freeze(node.parent);
                 if (node.imageColor !== null) freeze(node.imageColor);
+                if (node.textColor !== null) freeze(node.textColor);
                 if (node.animation != null) freeze(node.animation);
                 for (let i = 0; i < node.children.length; i++) freeze(node.children[i]);
                 freeze(node.children);

@@ -326,6 +326,8 @@ export type ScriptNodeInfo = Readonly<{
   hasImage: boolean;
   /** Committed local UiImage tint in normalized RGBA, before inherited opacity. */
   imageColor: Readonly<ScriptRgba> | null;
+  /** Committed local UiText tint in normalized RGBA, before inherited opacity and rich-text styling. */
+  textColor: Readonly<ScriptRgba> | null;
   /** Committed tracked Once playback. A stopped, replaced or unavailable run has no matching ticket. */
   animation: Readonly<{ run: string; finished: boolean }> | null;
 }>;

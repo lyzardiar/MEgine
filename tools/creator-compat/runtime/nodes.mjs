@@ -62,6 +62,22 @@ export function createNodes(host, clock) {
         }
         clone() { return new Color(this); }
     }
+    Color.WHITE = Object.freeze(new Color(255, 255, 255));
+    Color.BLACK = Object.freeze(new Color(0, 0, 0));
+    function readColor(node, key) {
+        const rgba = frame(node)[key] ?? info(node)?.[key];
+        if (!rgba) throw new Error('Missing native ' + key + ' for ' + node.uuid);
+        return new Color(...rgba.map(v => Math.round(clamp(v, 0, 1) * 255)));
+    }
+    function writeColor(node, key, method, value) {
+        const rgba = [value.r, value.g, value.b, value.a].map(v => {
+            if (!Number.isFinite(v)) throw new RangeError(key + ' channels must be finite');
+            return Math.round(clamp(v, 0, 255)) / 255;
+        });
+        const data = frame(node);
+        host()[method](node.entity, rgba);
+        data[key] = rgba;
+    }
     function frame(node) {
         if (disposed) throw new Error('Creator nodes have been disposed');
         let data = snapshots.get(node);
@@ -106,6 +122,8 @@ export function createNodes(host, clock) {
         unscheduleAllCallbacks() { clock.unscheduleAll(this); }
     }
     class Label extends Component {
+        get color() { return readColor(this.node, 'textColor'); }
+        set color(value) { writeColor(this.node, 'textColor', 'setTextColor', value); }
         get string() { return read(this.node, 'text', 'getText') ?? ''; }
         set string(value) {
             const text = String(value ?? '');
@@ -133,20 +151,8 @@ export function createNodes(host, clock) {
     }
     class Sprite extends Component {
         constructor() { super(); this._spriteFrame = null; }
-        get color() {
-            const rgba = frame(this.node).imageColor ?? info(this.node)?.imageColor;
-            if (!rgba) throw new Error('Missing native imageColor for ' + this.node.uuid);
-            return new Color(...rgba.map(v => Math.round(clamp(v, 0, 1) * 255)));
-        }
-        set color(value) {
-            const rgba = [value.r, value.g, value.b, value.a].map(v => {
-                if (!Number.isFinite(v)) throw new RangeError('Sprite.color channels must be finite');
-                return Math.round(clamp(v, 0, 255)) / 255;
-            });
-            const data = frame(this.node);
-            host().setImageColor(this.node.entity, rgba);
-            data.imageColor = rgba;
-        }
+        get color() { return readColor(this.node, 'imageColor'); }
+        set color(value) { writeColor(this.node, 'imageColor', 'setImageColor', value); }
         get spriteFrame() { return this._spriteFrame; }
         set spriteFrame(frameAsset) {
             frame(this.node);

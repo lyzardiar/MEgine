@@ -61,6 +61,7 @@ pub(crate) struct EntitySnapshot {
     pub(super) canvas_group: Option<CanvasGroupState>,
     pub(super) image_fill: Option<ScriptImageFillState>,
     image_color: Option<[f32; 4]>,
+    text_color: Option<[f32; 4]>,
     animation: Option<crate::ScriptAnimationRun>,
     pub(super) active: bool,
     pub(super) transform: Option<LocalTransform>,
@@ -90,6 +91,7 @@ pub(super) struct NodeInfo<'a> {
     pub has_text: bool,
     pub has_image: bool,
     pub image_color: Option<[f32; 4]>,
+    pub text_color: Option<[f32; 4]>,
     pub animation: Option<crate::ScriptAnimationRun>,
 }
 
@@ -104,6 +106,7 @@ impl Snapshot {
             has_text: state.text.is_some(),
             has_image: state.image_fill.is_some(),
             image_color: state.image_color,
+            text_color: state.text_color,
             animation: state.animation.filter(|_| state.active),
         })
     }
@@ -138,6 +141,7 @@ impl Snapshot {
             let parent = parent.map(|parent| parent.0);
             if let Some(parent) = parent { snapshot.children.entry(parent).or_default().push(entity); }
             let image_fill = adapter.get_image_fill(world, entity);
+            let text = adapter.get_text(world, entity);
             snapshot.entities.insert(entity, EntitySnapshot {
                 name, parent, active_self: active.is_none_or(|flag| flag.0),
                 anchored_position: adapter.get_anchored_position(world, entity),
@@ -152,7 +156,8 @@ impl Snapshot {
                 animation: adapter.get_animation_run(world, entity),
                 active: hierarchy.is_active(entity),
                 transform: transform.copied(),
-                text: adapter.get_text(world, entity).map(str::to_owned),
+                text: text.map(str::to_owned),
+                text_color: text.and_then(|_| adapter.get_text_color(world, entity)),
                 localizable: adapter.supports_localization(world, entity),
                 sprite_order: adapter.get_sprite_order(world, entity),
                 sprite_color: adapter.get_sprite_color(world, entity),
@@ -320,6 +325,7 @@ impl StagedOp {
                     let refresh_fixed = matches!(command, FixedJointEnabled(_) | FixedJointConnectedBody(_));
                     let refresh_mask = matches!(command, CollisionMask3D(_));
                     let refresh_image_color = matches!(command, ImageColor(_));
+                    let refresh_text_color = matches!(command, TextColor(_));
                     let refresh_animation = matches!(command, ReplayAnimation | ReplayAnimationTracked(_));
                     let refresh_hinge = matches!(command, HingeJointEnabled(_) | HingeJointLimits { .. } | HingeJointMotor { .. });
                     // The adapter has no change query for these commands. Refresh conservatively.
@@ -330,6 +336,7 @@ impl StagedOp {
                     if let Some(snapshot) = snapshot {
                         if refresh_mask { snapshot.collision_mask_3d = adapter.get_collision_mask_3d(world, entity); }
                         if refresh_image_color { snapshot.image_color = adapter.get_image_color(world, entity); }
+                        if refresh_text_color { snapshot.text_color = adapter.get_text_color(world, entity); }
                         if refresh_animation { snapshot.animation = adapter.get_animation_run(world, entity); }
                         if refresh_motion { snapshot.body_motion = adapter.get_body_motion_2d(world, entity); }
                         if refresh_fixed { snapshot.fixed_joint = adapter.get_fixed_joint_2d(world, entity).map(Box::new); }

@@ -161,6 +161,8 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
         value.set("hasImage", info.has_image)?;
         let color = info.image_color.map(|rgba| array(ctx, rgba)).transpose()?;
         value.set("imageColor", or_null(ctx, color)?)?;
+        let color = info.text_color.map(|rgba| array(ctx, rgba)).transpose()?;
+        value.set("textColor", or_null(ctx, color)?)?;
         let animation = if let Some(run) = info.animation {
             let state = Object::new(ctx.clone())?;
             state.set("run", run.run.to_string())?;

@@ -27,13 +27,18 @@ impl ScriptHostAdapter for NodeAdapter {
         Some(world.get::<TestScene>(entity)?.color)
     }
 
+    fn get_text_color(&self, world: &World, entity: Entity) -> Option<[f32; 4]> {
+        self.get_text(world, entity)?;
+        Some(world.get::<TestScene>(entity)?.color)
+    }
+
     fn apply_runtime_command(&self, world: &mut World, entity: Entity, command: ScriptRuntimeCommand) {
-        if let ScriptRuntimeCommand::ImageColor(color) = command
-            && world.get::<ImageRect>(entity).is_some()
-            && let Some(mut scene) = world.get_mut::<TestScene>(entity)
-        {
-            scene.color = color;
-        }
+        let color = match command {
+            ScriptRuntimeCommand::ImageColor(color) if world.get::<ImageRect>(entity).is_some() => color,
+            ScriptRuntimeCommand::TextColor(color) if self.get_text(world, entity).is_some() => color,
+            _ => return,
+        };
+        if let Some(mut scene) = world.get_mut::<TestScene>(entity) { scene.color = color; }
     }
 
     fn get_anchored_position(&self, world: &World, entity: Entity) -> Option<[f32; 2]> {
@@ -127,6 +132,47 @@ fn node_info_image_color_is_frozen_and_refreshes_after_script_overrides() {
     app.tick(0.0);
     assert_eq!(trace(&mut app.world), ["transparent"]);
     assert_eq!(app.world.get::<TestScene>(root).unwrap().color, [0.25, 0.5, 0.75, 0.0]);
+}
+
+#[test]
+fn node_info_text_color_refreshes_after_commit_and_retains_color_on_rollback() {
+    let project = Project::new();
+    project.write("assets/tint.js", r#"
+        export default {
+            onUpdate(ctx) {
+                const node = ctx.getNodeInfo();
+                if (!node.hasText || !Object.isFrozen(node.textColor) ||
+                    node.textColor.join() !== "0.25,0.5,0.75,0.375") throw Error("authored text tint");
+                if (ctx.getNodeInfo(node.children[0]).textColor !== null) throw Error("image has text tint");
+                ctx.setTextColor(ctx.entity, [1, 0.5, 0.25, 0]);
+                if (ctx.getNodeInfo().textColor[3] !== 0.375) throw Error("uncommitted text tint");
+            },
+            onCanvasClick(ctx) {
+                ctx.setTextColor(ctx.entity, [1, 1, 1, 1]);
+                try { ctx.setTextColor(ctx.entity, [0, Infinity, 0, 1]); } catch (_) {}
+            }
+        };
+    "#);
+    project.write("assets/observe.js", r#"
+        export default {
+            onUpdate(ctx) {
+                if (ctx.getNodeInfo().textColor.join() !== "1,0.5,0.25,0") throw Error("stale text tint");
+                ctx.log.info("committed");
+            }
+        };
+    "#);
+    let mut app = app();
+    let slots = vec![slot(1, "assets/tint.js"), slot(2, "assets/observe.js")];
+    let scene = TestScene { color: [0.25, 0.5, 0.75, 0.375], ..TestScene::new("countdown", 1) };
+    let root = app.world.spawn((scene, ScriptComponents::from_slots(slots, 3))).id();
+    app.world.spawn((ImageRect([0.0; 2]), ParentEntity(root)));
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None).with_adapter(NodeAdapter)).unwrap();
+    app.tick(0.0);
+    assert_eq!(trace(&mut app.world), ["committed"]);
+    dispatch_canvas_click(&mut app.world, root, 1, None).unwrap();
+    let errors = trace(&mut app.world);
+    assert!(errors.iter().any(|message| message.contains("invalid host write in setTextColor")), "{errors:?}");
+    assert_eq!(app.world.get::<TestScene>(root).unwrap().color, [1.0, 0.5, 0.25, 0.0]);
 }
 
 #[test]
