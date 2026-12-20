@@ -102,6 +102,10 @@ pub trait ScriptHostAdapter {
     fn audio_source_group(&self, _world: &World, _entity: Entity) -> Option<Option<AssetGuid>> { None }
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_audio_command(&self, _world: &mut World, _command: ScriptAudioCommand) {}
+    #[cfg(not(target_arch = "wasm32"))]
+    fn audio_voice_state(&self, _world: &World, _voice: &crate::ScriptVoice) -> crate::ScriptVoiceState {
+        crate::ScriptVoiceState::Stopped
+    }
     /// Validate the active 2D source before staging an independent voice.
     #[cfg(not(target_arch = "wasm32"))]
     fn audio_clip_duration_2d(&self, _world: &World, _entity: Entity) -> Option<f64> { None }

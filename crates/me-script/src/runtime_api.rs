@@ -314,6 +314,36 @@ pub struct ScriptAudioGroup {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScriptAudioCurve { Linear, SmoothStep, EqualPower }
 
+/// The namespace is owned by exactly one script VM. A slot number supplied
+/// by JavaScript cannot address an identically numbered slot in another VM.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug)]
+pub struct ScriptVoice {
+    pub owner: std::sync::Weak<()>,
+    pub slot: u32,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl PartialEq for ScriptVoice {
+    fn eq(&self, other: &Self) -> bool {
+        self.slot == other.slot && self.owner.ptr_eq(&other.owner)
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum ScriptVoiceState { #[default] Stopped, Playing, Paused }
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ScriptVoiceAction {
+    Play(Entity, f32, bool),
+    Update(f32, bool),
+    Pause,
+    Resume,
+    Stop,
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[derive(Clone, Debug, PartialEq)]
 pub enum ScriptAudioCommand {
@@ -322,4 +352,5 @@ pub enum ScriptAudioCommand {
     Transition(me_base::AssetGuid, f64, ScriptAudioCurve),
     SetSourceGroup(Entity, Option<ScriptAudioGroup>),
     PlayOneShot2D(Entity, f32),
+    Voice2D(ScriptVoice, ScriptVoiceAction),
 }

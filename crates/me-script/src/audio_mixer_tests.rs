@@ -47,7 +47,7 @@ impl ScriptHostAdapter for Adapter {
             ScriptAudioCommand::SetVolume(_, volume, _) => mixer.volume = volume,
             ScriptAudioCommand::SetMute(_, muted, _) => mixer.muted = muted,
             ScriptAudioCommand::Transition(id, duration, _) => { mixer.snapshot = id; mixer.transitioning = duration > 0.0; }
-            ScriptAudioCommand::SetSourceGroup(..) | ScriptAudioCommand::PlayOneShot2D(..) => {}
+            ScriptAudioCommand::SetSourceGroup(..) | ScriptAudioCommand::PlayOneShot2D(..) | ScriptAudioCommand::Voice2D(..) => {}
         }
         mixer.commands.push(command);
     }
@@ -132,6 +132,45 @@ fn audio_api_global_and_entity_commands_validate_and_commit_in_order() {
 }
 
 #[test]
+fn audio_api_validates_local_slots_and_reads_staged_voice_state() {
+    let project = Project::new();
+    project.write("assets/voice.js", r#"
+        export default {
+            onCanvasClick(ctx) {
+                const a = ctx.audio, peer = ME.findEntityByName("peer");
+                function check(value) { if (!value) throw Error("bad controlled voice"); }
+                for (const id of [0, -1, NaN, 2.5, 4294967296, "1", true, null]) {
+                    check(!a.playVoice2D(peer, id) && a.getVoiceState2D(id) === null && !a.stopVoice2D(id));
+                }
+                check(!a.playVoice2D(peer, 2, 1.1) && !a.playVoice2D(peer, 2, 0.5, 1));
+                check(!a.playVoice2D(null, 2) && !a.updateVoice2D(2, -1, true));
+                check(!a.updateVoice2D(2, 0.5, 0) && a.getVoiceState2D(2) === "stopped");
+                check(a.playVoice2D(peer, 2, 0.25, true) && ME.audio.getVoiceState2D(2) === "playing");
+                check(a.getVoiceState2D(3) === "stopped");
+                check(a.pauseVoice2D(2) && a.getVoiceState2D(2) === "paused");
+                check(a.updateVoice2D(2, 0.5, false) && a.getVoiceState2D(2) === "paused");
+                check(a.resumeVoice2D(2) && a.getVoiceState2D(2) === "playing");
+                check(a.stopVoice2D(2) && a.getVoiceState2D(2) === "stopped");
+            }
+        };
+    "#);
+    let mut app = app();
+    let actor = app.world.spawn((TestScene::new("actor", 1), ScriptComponents::from_slots(vec![slot(1, "assets/voice.js")], 2))).id();
+    let peer = app.world.spawn((TestScene::new("peer", 2), Source(None))).id();
+    start(&mut app.world, &project, None);
+    dispatch_canvas_click(&mut app.world, actor, 1, None).unwrap();
+    let commands = &app.world.resource::<Mixer>().commands;
+    assert_eq!(commands.len(), 5);
+    use crate::ScriptVoiceAction::*;
+    for (command, expected) in commands.iter().zip([Play(peer, 0.25, true), Pause, Update(0.5, false), Resume, Stop]) {
+        let ScriptAudioCommand::Voice2D(key, action) = command else { panic!("missing controlled voice"); };
+        assert_eq!(key.slot, 2);
+        assert_eq!(*action, expected);
+        assert_ne!(key.owner.strong_count(), 0);
+    }
+}
+
+#[test]
 fn audio_api_exception_rolls_back_mixer_and_sources_then_next_call_commits() {
     let project = Project::new();
     project.write("assets/main.js", r#"
@@ -140,6 +179,7 @@ fn audio_api_exception_rolls_back_mixer_and_sources_then_next_call_commits() {
                 || !ME.audio.transitionToSnapshot('Combat', 1, 'equalpower') || !ME.audio.setSourceOutputGroup('Music')) throw Error('audio not staged');
             ME.setText(ME.findEntityByName('actor'), 'must roll back');
             if (!ME.audio.playOneShot2D()) throw Error('sound not staged');
+            if (!ME.audio.playVoice2D(ME.findEntityByName('actor'), 7, 0.7, true)) throw Error('loop not staged');
             throw Error('audio rollback marker');
         };
         globalThis.recoverAudio = () => {

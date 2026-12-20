@@ -322,7 +322,9 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
 }
 
 pub(super) fn is_write(op: &str, value_supplied: bool) -> bool {
-    if let Some(op) = op.strip_prefix("audio.") { return op.starts_with("set") || matches!(op, "transitionToSnapshot" | "playOneShot2D"); }
+    if let Some(op) = op.strip_prefix("audio.") {
+        return !op.starts_with("get") && !op.starts_with("is");
+    }
     if op.starts_with("localization.") { return op == "localization.setLocale"; }
     value_supplied || op.starts_with("uiText.") || op.starts_with("set") || matches!(op, "emitParticles2D" | "snapCameraFollow" | "replayAnimation" | "replayAnimationTracked" | "consumeCanvasInput" | "scene.load" | "scene.loadByIndex" | "scene.setSessionValue" | "scene.storageSet" | "scene.storageClear")
 }
@@ -539,6 +541,15 @@ fn transform_object<'js>(ctx: &Ctx<'js>, transform: LocalTransform) -> rquickjs:
     object.set("rotation", array(ctx, transform.rotation)?)?;
     object.set("scale", array(ctx, transform.scale)?)?;
     Ok(object)
+}
+
+#[cfg(test)]
+#[test]
+fn controlled_2d_debugger_allows_queries_but_never_mutates_playback() {
+    assert!(!is_write("audio.getVoiceState2D", true));
+    for op in ["playVoice2D", "loopVoice2D", "updateVoice2D", "pauseVoice2D", "resumeVoice2D", "stopVoice2D"] {
+        assert!(is_write(&format!("audio.{op}"), false), "{op}");
+    }
 }
 
 #[cfg(test)]

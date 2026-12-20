@@ -251,6 +251,15 @@ export interface ScriptAudioApi {
   /** Queue an independent 2D voice on a non-spatial AudioSource. Scale is 0..1.
    * Omit the target for this entity. True means staged, subject to callback success and voice limits. */
   playOneShot2D(target?: EntityId | null, volumeScale?: number): boolean;
+  /** Independent 2D playback slots (1..4294967295) are local to this script VM.
+   * Plays restart the slot. Commands commit only if the callback succeeds.
+   * A true result indicates acceptance, subject to native voice limits. */
+  playVoice2D(target: EntityId, slot: number, volume?: number, loop?: boolean): boolean;
+  updateVoice2D(slot: number, volume: number, loop: boolean): boolean;
+  pauseVoice2D(slot: number): boolean;
+  resumeVoice2D(slot: number): boolean;
+  stopVoice2D(slot: number): boolean;
+  getVoiceState2D(slot: number): "playing" | "paused" | "stopped" | null;
   /** A null group clears the explicit route. The one-argument form targets the callback entity. */
   setSourceOutputGroup(group: string | null): boolean;
   setSourceOutputGroup(target: EntityId | null, group: string | null): boolean;

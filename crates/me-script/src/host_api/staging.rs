@@ -426,6 +426,8 @@ impl StagedOp {
 mod sibling_order_tests;
 
 pub(crate) struct Invocation {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) audio_owner: std::sync::Weak<()>,
     staged_session: Option<usize>,
     pub(super) staged_particle_emits: usize,
     pub(crate) token: u32,
@@ -631,6 +633,8 @@ fn validate_transform(values: impl IntoIterator<Item = f32>) -> Result<(), crate
 
 #[derive(Default)]
 pub(crate) struct HostBridge {
+    #[cfg(not(target_arch = "wasm32"))]
+    audio_owner: std::sync::Arc<()>,
     pub(super) current: Rc<RefCell<Option<Invocation>>>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) read_only: Rc<Cell<bool>>,
@@ -688,6 +692,8 @@ impl HostBridge {
         let token = self.next_token.checked_add(1).expect("script bridge token exhausted");
         self.next_token = token;
         let invocation = Invocation {
+            #[cfg(not(target_arch = "wasm32"))]
+            audio_owner: std::sync::Arc::downgrade(&self.audio_owner),
             staged_session: None,
             token, entity, canvas_coordinates: snapshot.canvas_coordinates.clone(), snapshot, ops: Vec::new(), invalid: None, logs: Vec::new(), staged_particle_emits: 0,
             #[cfg(not(target_arch = "wasm32"))]

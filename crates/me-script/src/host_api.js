@@ -182,6 +182,13 @@
                 transitionToSnapshot: (snapshot, durationSeconds, curve) => call(token, "audio.transitionToSnapshot", snapshot, durationSeconds, curve),
                 getClipDuration2D: (target) => call(token, "audio.getClipDuration2D", target),
                 playOneShot2D: (target, volumeScale) => call(token, "audio.playOneShot2D", target, volumeScale),
+                playVoice2D: (target, slot, volume = 1, loop = false) => typeof loop === "boolean" &&
+                    call(token, loop ? "audio.loopVoice2D" : "audio.playVoice2D", target, slot, volume),
+                updateVoice2D: (slot, volume, loop) => call(token, "audio.updateVoice2D", slot, volume, loop),
+                pauseVoice2D: (slot) => call(token, "audio.pauseVoice2D", slot),
+                resumeVoice2D: (slot) => call(token, "audio.resumeVoice2D", slot),
+                stopVoice2D: (slot) => call(token, "audio.stopVoice2D", slot),
+                getVoiceState2D: (slot) => call(token, "audio.getVoiceState2D", slot),
                 getSourceOutputGroup: (target) => call(token, "audio.getSourceOutputGroup", target),
                 setSourceOutputGroup(...args) {
                     if (args.length === 1) return call(token, "audio.setSourceOutputGroup", undefined, args[0]);

@@ -111,7 +111,7 @@ mod navigation_api;
 pub use navigation_api::ScriptAgentStatus3D;
 pub use runtime_api::{ScriptAnimationRun, ScriptBodyMassProperties2D, ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptInputSample, ScriptRuntimeCommand};
 #[cfg(not(target_arch = "wasm32"))]
-pub use runtime_api::{ScriptAudioCommand, ScriptAudioCurve, ScriptAudioGroup};
+pub use runtime_api::{ScriptAudioCommand, ScriptAudioCurve, ScriptAudioGroup, ScriptVoice, ScriptVoiceAction, ScriptVoiceState};
 mod joints_3d_host;
 pub use joints_3d_host::{ScriptFixedJoint3D, ScriptHingeJoint3D, ScriptJoint3DCommand, ScriptJoint3DState};
 pub use schema::{ScriptFieldSchema, ScriptFieldStatus, ScriptFieldType, ScriptSchema, is_valid_script_field_name};

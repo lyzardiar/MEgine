@@ -13,8 +13,17 @@ pub const VOICE_LIMIT: usize = 32;
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Owner { Detached, Entity(Entity), Preview }
 
+// A script VM owns its source slots. Only weak references leave the VM, so a
+// looping voice cannot retain a deleted component or survive a VM replacement.
+struct VoiceControl {
+    owner: std::sync::Weak<()>,
+    slot: u32,
+    source_gain: f32,
+}
+
 pub(crate) struct Voice {
     owner: Owner,
+    control: Option<VoiceControl>,
     clip: Clip,
     params: VoiceParams,
     shared: Arc<Shared>,
@@ -167,6 +176,40 @@ impl AudioEngine {
         self.play(Owner::Detached, clip, params, source.output_group.clone())
     }
 
+    /// Look up an independently controlled 2D source. At most VOICE_LIMIT
+    /// entries are inspected. Finished or stolen voices need no separate map.
+    pub fn controlled_voice(&self, owner: &std::sync::Weak<()>, slot: u32) -> Option<(VoiceId, PlaybackState)> {
+        self.voices.iter().find_map(|(&id, voice)| {
+            let control = voice.control.as_ref()?;
+            (control.slot == slot && control.owner.ptr_eq(owner) && owner.strong_count() != 0)
+                .then(|| (id, voice.shared.state()))
+        })
+    }
+
+    pub fn play_controlled_2d(&mut self, owner: &std::sync::Weak<()>, slot: u32, source: &AudioSource,
+                              volume: f32, looping: bool) -> Result<(), AudioError> {
+        if owner.strong_count() == 0 { return Ok(()); }
+        let clip = self.resolve(&source.clip, &source.clip_id)?;
+        if let Some((id, _)) = self.controlled_voice(owner, slot) { self.stop_voice(id); }
+        let source_gain = crate::sanitize_gain(source.volume);
+        let gain = source_gain * volume.clamp(0.0, 1.0);
+        let params = VoiceParams {
+            looping, loop_region: None, ..VoiceParams::from_source(source, gain, 0.0)
+        };
+        let id = self.play(Owner::Detached, clip, params, source.output_group.clone())?;
+        self.voices.get_mut(&id).expect("just played").control = Some(VoiceControl {
+            owner: owner.clone(), slot, source_gain,
+        });
+        Ok(())
+    }
+
+    pub fn update_controlled_2d(&mut self, id: VoiceId, volume: f32, looping: bool) -> Result<(), AudioError> {
+        let Some(voice) = self.voices.get(&id) else { return Ok(()); };
+        let Some(control) = voice.control.as_ref() else { return Ok(()); };
+        let volume = control.source_gain * volume.clamp(0.0, 1.0);
+        self.update_voice(id, VoiceParams { volume, looping, ..voice.params })
+    }
+
     pub fn play_entity_voice(&mut self, entity: Entity, source: &AudioSource, gain: f32, pan: f32) -> Result<VoiceId, AudioError> {
         self.stop_entity_voice(entity);
         let clip = self.resolve(&source.clip, &source.clip_id)?;
@@ -243,7 +286,7 @@ impl AudioEngine {
             if let Some(stream) = stream { self.streams.close(stream); }
             return Err(error);
         }
-        Ok(Voice { owner, clip, params, shared, stream, route, paused_by_editor_session: false })
+        Ok(Voice { owner, control: None, clip, params, shared, stream, route, paused_by_editor_session: false })
     }
 
     pub fn pause_voice(&mut self, id: VoiceId) {
@@ -364,6 +407,7 @@ impl AudioEngine {
         if crossfade && state == PlaybackState::Playing { restart.crossfade = Some(unpack(old.shared.last.load(Acquire))); }
         match self.start_voice(old.owner, old.clip, params, old.route.binding, restart) {
             Ok(mut voice) => {
+                voice.control = old.control;
                 voice.set_session_suspended(old.paused_by_editor_session);
                 match voice.owner {
                     Owner::Entity(entity) => { self.entities.insert(entity, id); }
@@ -415,7 +459,10 @@ impl AudioEngine {
     }
 
     pub(crate) fn reap_finished(&mut self) {
-        let ids: Vec<_> = self.voices.iter().filter(|(_, voice)| voice.shared.state() == PlaybackState::Stopped).map(|(id, _)| *id).collect();
+        let ids: Vec<_> = self.voices.iter().filter(|(_, voice)| {
+            voice.shared.state() == PlaybackState::Stopped ||
+                voice.control.as_ref().is_some_and(|control| control.owner.strong_count() == 0)
+        }).map(|(id, _)| *id).collect();
         for id in ids { self.remove_voice(id, false, true); }
     }
 

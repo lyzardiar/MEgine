@@ -112,6 +112,51 @@ fn one_shot_2d_respects_source_gain_bus_and_overlaps_without_looping() {
 }
 
 #[test]
+fn controlled_2d_preserves_independent_slots_loop_gain_and_vm_lifetime() {
+    let mut engine = AudioEngine::new_headless();
+    let source = AudioSource {
+        spatial: false, volume: 0.5, clip: AudioClipRef::BuiltIn("beep".into()), ..Default::default()
+    };
+    let vm = std::sync::Arc::new(());
+    let a = std::sync::Arc::downgrade(&vm);
+    let other = std::sync::Arc::new(());
+    let b = std::sync::Arc::downgrade(&other);
+    engine.play_controlled_2d(&a, 1, &source, 1.0, true).unwrap();
+    let (id, state) = engine.controlled_voice(&a, 1).unwrap();
+    assert_eq!(state, PlaybackState::Playing);
+    assert!(engine.controlled_voice(&b, 1).is_none());
+    assert!(engine.controlled_voice(&a, 2).is_none());
+    engine.advance_mock(1.0);
+    assert!(engine.voice_telemetry(id).unwrap().loop_count > 0);
+    let base = peak(&render(&mut engine, 1200));
+    assert!((base - 0.125).abs() < 0.001, "{base}");
+    engine.update_controlled_2d(id, 0.25, true).unwrap();
+    render(&mut engine, 1200);
+    let lower = peak(&render(&mut engine, 1200));
+    assert!((lower - base * 0.25).abs() < 0.001, "{lower}");
+    engine.pause_voice(id);
+    render(&mut engine, 1200);
+    assert!(peak(&render(&mut engine, 1200)) < 0.00001);
+    engine.resume_voice(id);
+    assert!(peak(&render(&mut engine, 1200)) > 0.01);
+    engine.update_controlled_2d(id, 1.0, false).unwrap();
+    assert_eq!(engine.controlled_voice(&a, 1), Some((id, PlaybackState::Playing)));
+    engine.advance_mock(1.0);
+    assert!(engine.controlled_voice(&a, 1).is_none());
+    for owner in [&a, &b, &b] {
+        engine.play_controlled_2d(owner, 1, &source, 0.5, true).unwrap();
+    }
+    engine.play_controlled_2d(&a, 2, &source, 0.5, true).unwrap();
+    assert_eq!(engine.active_voice_count(), 3);
+    drop(vm);
+    engine.reap_finished();
+    assert_eq!(engine.active_voice_count(), 1);
+    assert!(engine.controlled_voice(&b, 1).is_some());
+    engine.stop_all_scene_voices();
+    assert_eq!(engine.active_voice_count(), 0);
+}
+
+#[test]
 fn four_buses_game_mute_and_preview_measure_renderer_samples() {
     let mut engine = AudioEngine::new_headless();
     let clip = AudioClipRef::BuiltIn("beep".into());

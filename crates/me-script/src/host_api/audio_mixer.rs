@@ -1,5 +1,5 @@
 use super::{Invocation, StagedOp, dispatch::{canvas_target, valid_invocation}};
-use crate::{ScriptAudioCommand, ScriptAudioCurve, physics_3d::RaycastScope};
+use crate::{ScriptAudioCommand, ScriptAudioCurve, ScriptVoice, ScriptVoiceAction as Action, ScriptVoiceState as State, physics_3d::RaycastScope};
 use rquickjs::{Ctx, Exception, IntoJs, Value};
 use std::cell::RefCell;
 
@@ -12,6 +12,12 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     let resolve_group = |value: &Value<'js>| Ok::<_, rquickjs::Error>(key(value)?.and_then(|key| scope.read(|world, adapter| adapter.resolve_audio_group(world, &key)).flatten()));
     let target = |value| canvas_target(ctx, value, owner, false, false, "AudioSource");
     let source_group = |entity| scope.read(|world, adapter| adapter.audio_source_group(world, entity)).flatten();
+
+    let voice_key = |value: &Value<'js>| {
+        let slot = value.as_number().filter(|n| n.fract() == 0.0 && (1.0..=u32::MAX as f64).contains(n))?;
+        Some(ScriptVoice { owner: current.borrow().as_ref()?.audio_owner.clone(), slot: slot as u32 })
+    };
+    let gain = |value: &Value<'js>| value.as_number().filter(|n| (0.0..=1.0).contains(n)).map(|n| n as f32);
 
     let command = match op {
         "getGroupVolume" | "isGroupMuted" => {
@@ -43,6 +49,49 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
                 return false.into_js(ctx);
             }
             ScriptAudioCommand::PlayOneShot2D(entity, gain as f32)
+        }
+        "playVoice2D" | "loopVoice2D" => {
+            let (Some(entity), Some(key), Some(volume)) = (target(a)?, voice_key(&b), gain(&c))
+                else { return false.into_js(ctx); };
+            if scope.read(|world, adapter| adapter.audio_clip_duration_2d(world, entity)).flatten().is_none() {
+                return false.into_js(ctx);
+            }
+            ScriptAudioCommand::Voice2D(key, Action::Play(entity, volume, op == "loopVoice2D"))
+        }
+        "updateVoice2D" | "pauseVoice2D" | "resumeVoice2D" | "stopVoice2D" => {
+            let Some(key) = voice_key(&a) else { return false.into_js(ctx); };
+            let action = match op {
+                "pauseVoice2D" => Action::Pause,
+                "resumeVoice2D" => Action::Resume,
+                "stopVoice2D" => Action::Stop,
+                _ => {
+                    let (Some(volume), Some(looping)) = (gain(&b), c.as_bool()) else { return false.into_js(ctx); };
+                    Action::Update(volume, looping)
+                }
+            };
+            ScriptAudioCommand::Voice2D(key, action)
+        }
+        "getVoiceState2D" => {
+            let Some(key) = voice_key(&a) else { return Ok(nullable()); };
+            let mut state = scope.read(|world, adapter| adapter.audio_voice_state(world, &key)).unwrap_or_default();
+            // Calls in the current callback commit together. Expose their
+            // state in order without actually touching the mixer until commit.
+            if let Some(invocation) = current.borrow().as_ref() {
+                for op in &invocation.ops {
+                    if let StagedOp::Audio(ScriptAudioCommand::Voice2D(other, action)) = op && *other == key {
+                        state = match action {
+                            Action::Play(..) => State::Playing,
+                            Action::Pause if state == State::Playing => State::Paused,
+                            Action::Resume if state == State::Paused => State::Playing,
+                            Action::Stop => State::Stopped,
+                            _ => state,
+                        };
+                    }
+                }
+            }
+            return (match state {
+                State::Playing => "playing", State::Paused => "paused", State::Stopped => "stopped"
+            }).into_js(ctx);
         }
         "setSourceOutputGroup" => {
             let Some(entity) = target(a)?.filter(|entity| source_group(*entity).is_some()) else { return false.into_js(ctx); };
