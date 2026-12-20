@@ -2,6 +2,7 @@ use super::*;
 mod draw_order;
 mod portrait;
 mod portrait_deform;
+mod portrait_path;
 mod portrait_transform;
 use crate::external_projects::cocos::preview::native_spine::curves::Curve;
 
@@ -206,7 +207,7 @@ pub(super) fn sample(
             track.apply(slot, t);
         }
         if let Some(constraints) = constraints.as_ref() {
-            constraints.solve(&mut data).map_err(fail)?;
+            constraints.solve(&mut data, skin).map_err(fail)?;
         }
         let slots = data["slots"].as_array().unwrap();
         let visible: Vec<_> = slots

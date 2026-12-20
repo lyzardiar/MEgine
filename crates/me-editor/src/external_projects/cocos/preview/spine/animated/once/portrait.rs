@@ -1,6 +1,6 @@
 //! Ordered constraints for a single render at the beginning of a Spine 3.8 clip.
 //! The regular multi-frame sampler continues to reject unsupported timelines.
-use super::{ik, portrait_transform};
+use super::{ik, portrait_path, portrait_transform};
 use serde_json::Value;
 use std::collections::HashSet;
 
@@ -53,7 +53,7 @@ impl Constraints {
             _ => return Err("Invalid or too many portrait IK tracks".into()),
         };
         let mut entries = Vec::new();
-        for group in ["ik", "transform"] {
+        for group in ["ik", "transform", "path"] {
             let mut names = HashSet::new();
             let items = data.get_mut(group).map(Value::take);
             let constraints = match items {
@@ -98,7 +98,7 @@ impl Constraints {
         Ok(Self(entries))
     }
 
-    pub(super) fn solve(&self, data: &mut Value) -> Result<(), String> {
+    pub(super) fn solve(&self, data: &mut Value, skin: &str) -> Result<(), String> {
         for (_, group, item) in &self.0 {
             match *group {
                 "ik" => {
@@ -115,7 +115,40 @@ impl Constraints {
                     )?;
                 }
                 "transform" => portrait_transform::apply(data, item)?,
+                "path" => portrait_path::apply(data, skin, item)?,
                 _ => unreachable!(),
+            }
+        }
+        // A path attachment supplies geometry to constraints. It has no
+        // texture of its own, so hide it only once every solver has run.
+        if self.0.iter().any(|(_, group, _)| *group == "path") {
+            let skins = data["skins"].as_array().ok_or("Missing path skins")?;
+            let find = |name: &str| {
+                skins
+                    .iter()
+                    .find(|s| s["name"] == name)
+                    .map(|s| &s["attachments"])
+            };
+            let selected = find(skin).ok_or("Missing path skin")?;
+            let default = find("default").unwrap_or(&Value::Null);
+            let mut hide = Vec::new();
+            for (i, slot) in data["slots"]
+                .as_array()
+                .ok_or("Missing path slots")?
+                .iter()
+                .enumerate()
+            {
+                if let (Some(name), Some(key)) =
+                    (slot["name"].as_str(), slot["attachment"].as_str())
+                {
+                    let attachment = selected[name].get(key).unwrap_or(&default[name][key]);
+                    if attachment["type"] == "path" {
+                        hide.push(i);
+                    }
+                }
+            }
+            for index in hide {
+                data["slots"][index]["attachment"] = Value::Null;
             }
         }
         Ok(())
@@ -140,7 +173,7 @@ mod tests {
         assert!(Constraints::extract(&mut bad, "go").is_err());
         let constraints = Constraints::extract(&mut data, "go").unwrap();
         assert_eq!(constraints.0[0].1, "transform");
-        constraints.solve(&mut data).unwrap();
+        constraints.solve(&mut data, "default").unwrap();
         assert!(data["bones"][1]["rotation"].is_null());
         assert!(data["animations"]["go"].get("ik").is_none());
     }
