@@ -20,6 +20,48 @@ function project(t, files) {
   return { root, entry: 'assets/main.ts' };
 }
 
+test('instance audit follows a typed receiver through an erased import and ignores masked code', t => {
+  const p = project(t, {
+    'assets/main.ts': [
+      'import { Unit } from "./unit";',
+      'import { Rules } from "./rules";',
+      'export const current = new Unit();',
+      'Rules.attach();',
+    ].join('\n'),
+    'assets/unit.ts': 'export class Unit { score(){return 5;} kept(){} missing(){} }',
+    'assets/rules.ts': [
+      'import type { Unit as Hero } from "db://assets/unit";',
+      'import type { Unread } from "./unread";',
+      'type Owner = { unit?: Hero };',
+      'export class Rules {',
+      '  static attach() {',
+      '    const effects = new Map<number, (list:Owner[])=>number>();',
+      '    effects.set(1, list => {',
+      '      const src = list[0].unit;',
+      '      if (!src) return 0;',
+      '      src.kept();',
+      '      ({score(){}}).score();',
+      '      return src.score() + src["score"]();',
+      '    });',
+      '  }',
+      '  static omitted(unit: Hero) { unit.missing(); }',
+      '}',
+    ].join('\n'),
+    'assets/unread.ts': '!!! invalid TypeScript',
+  });
+  const projections = {
+    'assets/unit.ts': { mode: 'namedClass', className: 'Unit', members: ['kept'] },
+    'assets/rules.ts': { mode: 'namedClass', className: 'Rules', members: ['attach'] },
+  };
+  const report = [];
+  const options = { ...p, projections, maxModules: 3 };
+  const graph = compileGraph(ts, { ...options, inspectInstance: item => report.push(item) });
+  assert.deepEqual(graph, compileGraph(ts, options));
+  assert.deepEqual(report, [18, 32].map(column => ({
+    location: 'assets/rules.ts:12:' + column, file: 'assets/unit.ts', className: 'Unit', method: 'score',
+  })));
+});
+
 test('audit identifies direct calls to omitted imported methods with the original location', t => {
   const p = project(t, {
     'assets/main.ts': [

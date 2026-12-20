@@ -1,6 +1,7 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { projectedReads, checkProjectedReads, inspectProjectedCalls } from './projected-imports.mjs';
+import { inspectInstanceCalls } from './instance-calls.mjs';
 import { projectClass } from './projection.mjs';
 import { declarations } from './navigation.mjs';
 import { createHash } from 'node:crypto';
@@ -145,7 +146,7 @@ function dependencies(ts, id, code, resolve, projections, reads) {
 
 export function compileGraph(ts, {
   root, entry, redirects = {}, projections = {}, strictProjectionImports = false, externals = ['cc', 'cc/env'],
-  maxModules = 4096, maxBytes = 64 * 1024 * 1024, sourceMap = false, inspectProjection, inspectImport,
+  maxModules = 4096, maxBytes = 64 * 1024 * 1024, sourceMap = false, inspectProjection, inspectImport, inspectInstance,
 }) {
   for (const [name, limit] of Object.entries({ maxModules, maxBytes })) {
     if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Invalid ' + name);
@@ -169,13 +170,16 @@ export function compileGraph(ts, {
   const modules = {};
   const reads = strictProjectionImports || inspectImport ? [] : null, published = new Map();
   const classes = new Map();
-  const inspect = inspectImport ? (item, surface) => {
-    classes.set(item.file, surface);
+  const originals = inspectInstance ? new Map() : null;
+  const selections = new Map();
+  const inspect = inspectImport || inspectInstance ? (item, surface) => {
+    if (inspectImport) classes.set(item.file, surface);
+    if (inspectInstance) selections.set(item.file, item);
     inspectProjection?.(item);
   } : inspectProjection;
   let total = 0;
 
-  function enqueue(id) {
+  function enqueue(id, discover = true) {
     const visited = new Set();
     redirect: while (!visited.has(id)) {
       visited.add(id);
@@ -185,6 +189,7 @@ export function compileGraph(ts, {
           continue redirect;
         }
         if (queue.has(candidate)) return candidate;
+        if (!discover) continue;
         const source = lookup(candidate);
         if (!source) continue;
         if (aliases.has(source.id)) {
@@ -204,14 +209,14 @@ export function compileGraph(ts, {
     throw new Error('Circular redirect for ' + id);
   }
 
-  function resolve(spec, from) {
+  function resolve(spec, from, discover = true) {
     if (spec === '.' || spec === '..') spec += '/';
     if (spec.endsWith('/')) spec += 'index';
-    if (spec.startsWith('db://assets/')) return enqueue(projectId(spec.slice(5)));
-    if (spec.startsWith('assets/')) return enqueue(projectId(spec));
-    if (spec.startsWith('./') || spec.startsWith('../')) return enqueue(projectId(spec, from));
+    if (spec.startsWith('db://assets/')) return enqueue(projectId(spec.slice(5)), discover);
+    if (spec.startsWith('assets/')) return enqueue(projectId(spec), discover);
+    if (spec.startsWith('./') || spec.startsWith('../')) return enqueue(projectId(spec, from), discover);
     checkName(spec);
-    if (aliases.has(spec)) return enqueue(aliases.get(spec));
+    if (aliases.has(spec)) return enqueue(aliases.get(spec), discover);
     if (external.has(spec)) return spec;
     throw new Error('Unsupported bare module ' + spec);
   }
@@ -230,6 +235,7 @@ export function compileGraph(ts, {
         published.set(id, exports);
         input = projectClass(ts, id, source, selected.get(id), exports, inspect);
       }
+      if (originals && id.endsWith('.ts')) originals.set(id, { source, input });
       const emitted = transpile(ts, id, input, sourceMap && id.endsWith('.ts'));
       if (emitted.map) {
         emitted.sourceHash = createHash('sha256').update(source).digest('hex');
@@ -245,5 +251,12 @@ export function compileGraph(ts, {
   if (selected.size) throw new Error('Unreachable projection ' + [...selected.keys()].join(', '));
   if (strictProjectionImports) checkProjectedReads(reads, published, modules);
   if (inspectImport) inspectProjectedCalls(reads, classes, modules, inspectImport);
+  if (originals) {
+    // Type-only or erased dependencies outside the admitted graph are unknown.
+    // Never discover additional files for type checking.
+    inspectInstanceCalls(ts, originals, (spec, from) => {
+      try { return resolve(spec, from, false); } catch { return undefined; }
+    }, selections, inspectInstance);
+  }
   return { entry: main, modules, files: [...queue.keys()] };
 }
