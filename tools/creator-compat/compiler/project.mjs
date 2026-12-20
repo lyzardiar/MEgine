@@ -220,10 +220,44 @@ function checkedComponents(settings) {
   return components;
 }
 
+// The original project is an explicit, read-only input to the audit. A path
+// under assets/ alone is not proof that a migrated script is unchanged.
+function compareSources(root, original, sources) {
+  const stats = { compared: 0, same: 0, changed: 0, missing: 0, metaSame: 0, pairsSame: 0,
+    whole: 0, projectedOnly: 0, outsideAssets: 0 };
+  function status(name, max) {
+    const local = regular(root, name, max, true);
+    const upstream = regular(original, name, max, true);
+    if (!upstream) return local ? 'missing-original' : 'missing-both';
+    if (!local) return 'missing-local';
+    return readFileSync(local).equals(readFileSync(upstream)) ? 'same' : 'changed';
+  }
+  for (const row of sources) {
+    if (!row.file.endsWith('.ts')) continue;
+    if (!row.file.startsWith('assets/')) {
+      ++stats.outsideAssets;
+      continue;
+    }
+    ++stats.compared;
+    const script = status(row.file, 8 * MiB);
+    const meta = status(row.file + '.meta', MiB);
+    row.comparison = { script, meta };
+    if (meta === 'same') ++stats.metaSame;
+    if (script === 'same') {
+      ++stats.same;
+      if (meta === 'same') ++stats.pairsSame;
+      if (row.whole.length) ++stats.whole;
+      else ++stats.projectedOnly;
+    } else if (script === 'changed') ++stats.changed;
+    else ++stats.missing;
+  }
+  return stats;
+}
+
 // Inspect the modules reachable from the configured roots without executing
 // game code or touching generated scripts, caches, source maps or assets.
 // A host may supply omitted methods, so these findings are advisory.
-export function auditProject(ts, folder) {
+export function auditProject(ts, folder, { source } = {}) {
   const project = rootPath(folder);
   const root = rootPath(path.join(project, 'CreatorScripts'));
   const components = checkedComponents(json(read(project, settingsFile, MiB)));
@@ -254,7 +288,9 @@ export function auditProject(ts, folder) {
     return { className, entry, modules: graph.files.length, classes, imports, instances, state, locals, redirects: mappings };
   });
   const sources = [...files.keys()].sort().map(file => files.get(file));
-  return { entries, sources, modules: files.size, omittedCalls, omittedImports, omittedInstances, omittedState, omittedLocals };
+  const report = { entries, sources, modules: files.size, omittedCalls, omittedImports, omittedInstances, omittedState, omittedLocals };
+  if (source !== undefined) report.comparison = compareSources(root, rootPath(source), sources);
+  return report;
 }
 
 export function compileProject(compiler, folder) {

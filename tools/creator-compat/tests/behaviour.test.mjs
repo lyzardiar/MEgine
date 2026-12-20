@@ -940,6 +940,42 @@ test('dynamic Spine validates destinations, detaches destroyed components and re
   s.invoke('onDestroy');
 });
 
+test('source comparison checks actual TypeScript and sidecar bytes only for reachable asset modules', t => {
+  const f = fixture(t);
+  const source = path.join(f.project, 'Original');
+  const text = 'export class Helper { run() {} }';
+  f.write('CreatorScripts/main.ts', 'import "./assets/a"; import "./assets/b"; import "./assets/c"; import "./assets/d";');
+  for (const name of ['a', 'b', 'c', 'd']) {
+    f.write('CreatorScripts/assets/' + name + '.ts', text);
+    if (name !== 'd') f.write('Original/assets/' + name + '.ts', name === 'b' ? '\uFEFF' + text : text);
+  }
+  for (const prefix of ['CreatorScripts', 'Original']) f.write(prefix + '/assets/a.ts.meta', { uuid });
+  f.write('Original/assets/b.ts.meta', { uuid });
+  f.write('ProjectSettings/CreatorScripts.json', { schemaVersion: 1, components: [
+    { className: 'Root', entry: 'main.ts', projections: {
+      'assets/a.ts': { className: 'Helper', mode: 'namedClass', members: ['run'] },
+    } },
+  ] });
+  const plain = auditProject(ts, f.project);
+  assert.equal(plain.comparison, undefined);
+  const result = auditProject(ts, f.project, { source });
+  assert.deepEqual(result.comparison, {
+    compared: 4, same: 2, changed: 1, missing: 1, metaSame: 1, pairsSame: 1,
+    whole: 1, projectedOnly: 1, outsideAssets: 1,
+  });
+  assert.deepEqual(result.sources.map(({ comparison }) => comparison), [
+    { script: 'same', meta: 'same' },
+    { script: 'changed', meta: 'missing-local' },
+    { script: 'same', meta: 'missing-both' },
+    { script: 'missing-original', meta: 'missing-both' },
+    undefined,
+  ]);
+  assert.deepEqual(readdirSync(path.join(source, 'assets')).sort(), ['a.ts', 'a.ts.meta', 'b.ts', 'b.ts.meta', 'c.ts']);
+  f.write('Original/assets/d.ts', text);
+  mkdirSync(path.join(source, 'assets/d.ts.meta'));
+  assert.throws(() => auditProject(ts, f.project, { source }), /invalid input/);
+});
+
 test('project audit groups mixed selections by file and reports unused redirects per entry', t => {
   const f = fixture(t);
   f.write('CreatorScripts/shared.ts', 'export class Helper { run() {} }');
