@@ -8,6 +8,36 @@ const id = 'assets/script/app/Example.ts';
 const selection = { className: 'Example', members: ['run'], mode: 'namedClass' };
 const project = (source, overrides) => projectClass(ts, id, source, { ...selection, ...overrides });
 
+test('an explicit host step leaves transitive game logic intact and the omitted call auditable', () => {
+  const source = `class Example {
+    run() { this.prepare(); }
+    prepare() { this.send('ok'); }
+    send(value) { this.remote(value); }
+    remote(value) { throw Error('not configured'); }
+  }`;
+  const options = { ...selection, followThisCalls: true, hostMethods: ['send'] };
+  let report;
+  const text = projectClass(ts, id, source, options, undefined, r => { report = r; });
+  assert.match(text, /prepare\(\) \{ this\.send/);
+  assert.doesNotMatch(text, /send\(value|remote/);
+  assert.deepEqual(report.added, ['prepare']);
+  assert.deepEqual(report.omittedCalls, [
+    { caller: 'prepare', method: 'send', line: 3, column: 22, hostProvided: true },
+  ]);
+  assert.match(project(source, { followThisCalls: true }), /remote\(value\)/);
+});
+
+test('host steps reject conflicts, typos and invalid call sites', () => {
+  const code = 'class Example { run() { this.send(); } send() {} other() {} }';
+  for (const hostMethods of ['send', ['send', 'send'], ['run'], ['constructor'], ['__proto__']]) {
+    assert.throws(() => project(code, { followThisCalls: true, hostMethods }), /hostMethods/);
+  }
+  assert.throws(() => project(code, { hostMethods: ['send'] }), /followThisCalls/);
+  for (const name of ['other', 'missing']) {
+    assert.throws(() => project(code, { followThisCalls: true, hostMethods: [name] }), /no selected direct call/);
+  }
+});
+
 test('projected fields keep defaults and source positions without evaluating Creator metadata', () => {
   const source = [
     'import { _decorator as deco, Node } from "cc";',

@@ -61,6 +61,16 @@ export function projectClass(ts, id, source, selection, published, inspect) {
     wanted.add(name);
   }
 
+  // A host may implement the final I/O step while the original class keeps
+  // request construction, validation and response dispatch. Do not let such
+  // declarations silently suppress typos or explicitly requested members.
+  const { hostMethods = [] } = selection;
+  if (!Array.isArray(hostMethods) || (hostMethods.length && !followThisCalls) ||
+      hostMethods.some(name => !safeMember(name) || name === 'constructor' || wanted.has(name)) ||
+      new Set(hostMethods).size !== hostMethods.length) {
+    invalid('Expected unique hostMethods outside members with followThisCalls enabled');
+  }
+  const hosted = new Set(hostMethods);
   const file = ts.createSourceFile(id, source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
   function at(offset, message) {
     const { line, character } = file.getLineAndCharacterOfPosition(offset);
@@ -215,14 +225,21 @@ export function projectClass(ts, id, source, selection, published, inspect) {
   keep(declaration.name);
   const isStatic = node => !!node.modifiers?.some(mod => mod.kind === ts.SyntaxKind.StaticKeyword);
   if (followThisCalls || inspect) {
-    const calls = localCalls(ts, file, declaration, wanted, followThisCalls);
+    const calls = localCalls(ts, file, declaration, wanted, followThisCalls, hosted);
+    if (hosted.size) {
+      const called = new Set(calls.map(call => call.method));
+      for (const name of hosted) {
+        if (!called.has(name)) invalid('Host method has no selected direct call: ' + name);
+      }
+    }
     for (const name of wanted) {
       if (!safeMember(name)) invalid('Invalid referenced member ' + name);
     }
     inspect?.({
       file: id, className, requested: members.length, members: [...wanted],
       added: [...wanted].slice(members.length),
-      omittedCalls: calls.filter(call => !wanted.has(call.method)),
+      omittedCalls: calls.filter(call => !wanted.has(call.method)).map(call =>
+        hosted.has(call.method) ? { ...call, hostProvided: true } : call),
     }, {
       name: mode === 'namedClass' ? className : 'default',
       // A class exposes static methods. A singleton exposes instance methods.

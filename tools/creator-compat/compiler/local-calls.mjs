@@ -1,6 +1,6 @@
 // Follow only calls whose receiver is lexically this. An arrow retains
 // that receiver. Nested functions, object methods and classes do not.
-export function localCalls(ts, file, declaration, wanted, follow) {
+export function localCalls(ts, file, declaration, wanted, follow, hostMethods) {
   const methods = new Map();
   const members = new Map();
   const isStatic = node => node.modifiers?.some(m => m.kind === ts.SyntaxKind.StaticKeyword) ?? false;
@@ -36,7 +36,7 @@ export function localCalls(ts, file, declaration, wanted, follow) {
               methods.get(key.text) === isStatic(member)) {
             const pos = file.getLineAndCharacterOfPosition(key.getStart(file));
             calls.push({ caller, method: key.text, line: pos.line + 1, column: pos.character + 1 });
-            if (follow) wanted.add(key.text);
+            if (follow && !hostMethods?.has(key.text)) wanted.add(key.text);
           }
         }
         ts.forEachChild(node, visit);
