@@ -6,13 +6,21 @@ export function projectClass(ts, id, source, selection) {
   const identifier = name => typeof name === 'string' && ts.isIdentifierText(name, ts.ScriptTarget.Latest);
   const binding = name => identifier(name) && ts.stringToToken(name) === undefined &&
     !['arguments', 'eval', 'exports', 'module', 'require'].includes(name);
-  if (!binding(className)) invalid('Invalid projection className');
-  if (!['namedClass', 'defaultClass', 'defaultInstance'].includes(mode)) invalid('Invalid projection mode');
+  const valuesOnly = mode === 'declarations';
+  if (valuesOnly) {
+    if (Object.keys(selection).some(name => name !== 'mode' && name !== 'declarations')) {
+      invalid('A declaration projection accepts only mode and declarations');
+    }
+    if (!Array.isArray(declarations) || !declarations.length) invalid('Expected a nonempty declarations list');
+  } else {
+    if (!binding(className)) invalid('Invalid projection className');
+    if (!['namedClass', 'defaultClass', 'defaultInstance'].includes(mode)) invalid('Invalid projection mode');
+    if (!Array.isArray(members) || !members.length) invalid('Expected a nonempty members list');
+  }
   if (instanceName !== undefined &&
       (mode !== 'defaultInstance' || !binding(instanceName) || instanceName === className)) {
     invalid('Invalid projection instanceName');
   }
-  if (!Array.isArray(members) || !members.length) invalid('Expected a nonempty members list');
   if (typeof heritage !== 'boolean') invalid('Invalid projection heritage');
   if (!Array.isArray(declarations) || declarations.some(name => !binding(name) ||
       name === className || name === instanceName) || new Set(declarations).size !== declarations.length) {
@@ -21,7 +29,7 @@ export function projectClass(ts, id, source, selection) {
   const helpers = new Set(declarations);
   const included = new Set();
   const wanted = new Set();
-  for (const name of members) {
+  for (const name of members ?? []) {
     if (!identifier(name) || ['prototype', '__proto__'].includes(name)) {
       invalid('Invalid projection member name');
     }
@@ -40,6 +48,7 @@ export function projectClass(ts, id, source, selection) {
   const ranges = [];
   const keep = node => ranges.push([node.getStart(file), node.end]);
   const classes = [];
+  let exportedValue = false;
   for (const statement of file.statements) {
     if (ts.isClassDeclaration(statement) && statement.name?.text === className) classes.push(statement);
     // Only explicitly selected, standalone value declarations. In particular,
@@ -57,6 +66,7 @@ export function projectClass(ts, id, source, selection) {
           at(statement.getStart(file), 'Expected one initialized let, const, concrete function or enum for ' + name);
         }
         if (included.has(name)) at(statement.getStart(file), 'Duplicate top-level declaration ' + name);
+        if (statement.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) exportedValue = true;
         included.add(name);
         keep(statement);
       }
@@ -76,6 +86,10 @@ export function projectClass(ts, id, source, selection) {
   }
   for (const name of helpers) {
     if (!included.has(name)) invalid('Missing top-level declaration ' + name);
+  }
+  if (valuesOnly) {
+    if (!exportedValue) invalid('Select at least one directly exported value declaration');
+    return retain(source, ranges).join('');
   }
   if (classes.length !== 1) invalid('Expected exactly one top-level class ' + className);
   const declaration = classes[0];
@@ -134,6 +148,16 @@ export function projectClass(ts, id, source, selection) {
     if (!found.has(name)) invalid('Missing projection member ' + className + '.' + name);
   }
 
+  const parts = retain(source, ranges);
+  if (mode === 'namedClass') parts.push('export { ' + className + ' };\n');
+  else if (mode === 'defaultClass') parts.push('export default ' + className + ';\n');
+  else if (instanceName) {
+    parts.push('const ' + instanceName + ' = new ' + className + '();\nexport default ' + instanceName + ';\n');
+  } else parts.push('export default new ' + className + '();\n');
+  return parts.join('');
+}
+
+function retain(source, ranges) {
   // Intentionally replace each UTF-16 code unit, including both halves of
   // surrogate pairs. Keep BOM and all ECMAScript line terminators intact.
   const mask = text => text.replace(/[^\uFEFF\r\n\u2028\u2029]/g, ' ');
@@ -144,10 +168,5 @@ export function projectClass(ts, id, source, selection) {
     cursor = end;
   }
   parts.push(mask(source.slice(cursor)), '\n');
-  if (mode === 'namedClass') parts.push('export { ' + className + ' };\n');
-  else if (mode === 'defaultClass') parts.push('export default ' + className + ';\n');
-  else if (instanceName) {
-    parts.push('const ' + instanceName + ' = new ' + className + '();\nexport default ' + instanceName + ';\n');
-  } else parts.push('export default new ' + className + '();\n');
-  return parts.join('');
+  return parts;
 }

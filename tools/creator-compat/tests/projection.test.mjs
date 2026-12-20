@@ -166,3 +166,43 @@ test('fails on incomplete or ambiguous constructor, accessor and top-level selec
   assert.throws(() => project('class Example { get run(){return 1} static set run(a:number){} }'), /Duplicate/);
   assert.throws(() => project('class Example { get run(){return 1} set run(a:number){} run(){} }'), /Duplicate/);
 });
+
+test('declarations alone retain original enums, shared state and function locations without starting an SDK', () => {
+  const source = [
+    'import "boot";',
+    'import { install } from "./sdk";',
+    'install();',
+    'const scale = 3;',
+    'export enum Mode { Before = 7, After }',
+    'export const records = new Map<number, number>();',
+    'export function remember(id: number) { records.set(id, Mode.After * scale); }',
+    'export class Page { static boot = install(); }',
+  ].join('\r\n');
+  const projected = projectClass(ts, id, source, {
+    mode: 'declarations', declarations: ['scale', 'Mode', 'records', 'remember'],
+  });
+  assert.equal(projected.indexOf('function remember'), source.indexOf('function remember'));
+  const { code, map } = transpile(projected);
+  assert.doesNotMatch(code, /sdk|install|boot|Page|require\s*\(/);
+  const exports = {};
+  Function('exports', code)(exports);
+  assert.equal(exports.Mode.After, 8);
+  exports.remember(4);
+  assert.equal(exports.records.get(4), 24);
+  const line = code.split('\n').findIndex(line => line.includes('records.set'));
+  assert.equal(map.findEntry(line, code.split('\n')[line].indexOf('records.set')).originalLine, 6);
+});
+
+test('declaration selection rejects ambiguous, missing and non-executable exports', () => {
+  const select = (source, options = {}) => projectClass(ts, id, source, {
+    mode: 'declarations', declarations: ['Key'], ...options,
+  });
+  assert.throws(() => select('export enum Key {}', { members: ['run'] }), /only mode/);
+  assert.throws(() => select('export enum Key {}', { declarations: [] }), /nonempty/);
+  assert.throws(() => select('export enum Key {}', { declarations: ['Key', 'Key'] }), /unique/);
+  assert.throws(() => select('export const Key = 1, Boot = start();'), /one initialized/);
+  assert.throws(() => select('export declare enum Key {}'), /one initialized/);
+  assert.throws(() => select('export class Key {}'), /one initialized/);
+  assert.throws(() => select('const Key = 4; export { Key };'), /directly exported/);
+  assert.throws(() => select('export const Other = 3;'), /Missing/);
+});
