@@ -20,6 +20,49 @@ function project(t, files) {
   return { root, entry: 'assets/main.ts' };
 }
 
+test('a static use of an excluded named export or table entry fails at its importing TS line', t => {
+  const p = project(t, {
+    'assets/main.ts': [
+      'import { Sound as S, Source, Unused } from "./fixture";',
+      'const hidden = (): Unused => undefined;',
+      'export function later() {',
+      '  return new Source().play(S["rare"]);',
+      '}',
+    ].join('\n'),
+    'assets/sound.ts': [
+      'export class Source { play(path: string) { return path; } }',
+      'const paths = { normal: "a", rare: "b" }; export { paths as Sound };',
+      'export interface Unused {}',
+    ].join('\n'),
+  });
+  const config = { className: 'Source', members: ['play'], mode: 'namedClass' };
+  const graph = () => compileGraph(ts, { ...p, strictProjectionImports: true, projections: { 'assets/sound.ts': config },
+    redirects: { 'assets/fixture.ts': 'assets/sound.ts' }, sourceMap: true });
+  assert.throws(graph, /assets\/main\.ts:4:\d+ reads missing export Sound .*assets\/sound\.ts/);
+  config.declarations = ['paths'];
+  config.objectKeys = { paths: ['normal'] };
+  assert.throws(graph, /assets\/main\.ts:4:\d+ reads excluded key Sound\.rare/);
+  config.objectKeys.paths.push('rare');
+  assert.equal(graph().files.length, 2);
+});
+
+test('projection preflight leaves dynamic access, unused names and shadowed locals alone', t => {
+  const p = project(t, {
+    'assets/main.ts': [
+      'import * as Lib from "./data";',
+      'export function lookup(k: string) { return Lib.paths[k]; }',
+      'export function local(Lib: any) { return Lib.absent; }',
+    ].join('\n'),
+    'assets/data.ts': 'export const paths = { a: "x", b: "y" };',
+  });
+  const projections = { 'assets/data.ts': { mode: 'declarations', declarations: ['paths'], objectKeys: { paths: ['a'] } } };
+  assert.equal(compileGraph(ts, { ...p, projections, strictProjectionImports: true }).files.length, 2);
+  writeFileSync(path.join(p.root, 'assets/main.ts'), 'import * as Lib from "./data"; export const b = Lib.paths.b;');
+  assert.throws(() => compileGraph(ts, { ...p, projections, strictProjectionImports: true }), /emitted JS.*excluded key paths\.b/);
+  assert.throws(() => compileGraph(ts, { ...p, projections, strictProjectionImports: 'false' }), /boolean/);
+  assert.equal(compileGraph(ts, { ...p, projections }).files.length, 2);
+});
+
 test('emits intact decorated classes, elides type imports and never runs the module', t => {
   const source = `
     import { _decorator, Component } from "cc";

@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
+import { projectedReads, checkProjectedReads } from './projected-imports.mjs';
 import { projectClass } from './projection.mjs';
 import { declarations } from './navigation.mjs';
 import { createHash } from 'node:crypto';
@@ -115,7 +116,7 @@ function location(file, offset) {
 
 // Only emitted imports can load modules. This excludes type-only imports and
 // avoids mistaking strings, comments or unrelated object methods for require().
-function dependencies(ts, id, code, resolve) {
+function dependencies(ts, id, code, resolve, projections, reads) {
   const deps = {};
   const file = ts.createSourceFile(id, code, ts.ScriptTarget.ES2016, false, ts.ScriptKind.JS);
   function visit(node, parent) {
@@ -138,11 +139,12 @@ function dependencies(ts, id, code, resolve) {
     ts.forEachChild(node, child => visit(child, node));
   }
   visit(file);
+  if (reads) projectedReads(ts, file, deps, projections, reads);
   return deps;
 }
 
 export function compileGraph(ts, {
-  root, entry, redirects = {}, projections = {}, externals = ['cc', 'cc/env'],
+  root, entry, redirects = {}, projections = {}, strictProjectionImports = false, externals = ['cc', 'cc/env'],
   maxModules = 4096, maxBytes = 64 * 1024 * 1024, sourceMap = false,
 }) {
   for (const [name, limit] of Object.entries({ maxModules, maxBytes })) {
@@ -151,6 +153,7 @@ export function compileGraph(ts, {
   if (!projections || typeof projections !== 'object' || Array.isArray(projections)) {
     throw new Error('Expected a map of TypeScript class projections');
   }
+  if (typeof strictProjectionImports !== 'boolean') throw new Error('Expected boolean strictProjectionImports');
   const selected = new Map();
   for (const [file, selection] of Object.entries(projections)) {
     if (projectId(file) !== file || !file.endsWith('.ts')) throw new Error('Invalid projection path ' + file);
@@ -164,6 +167,7 @@ export function compileGraph(ts, {
   const external = new Set(externals.map(name => projectId(name)));
   const queue = new Map();
   const modules = {};
+  const reads = strictProjectionImports ? [] : null, published = new Map();
   let total = 0;
 
   function enqueue(id) {
@@ -215,19 +219,25 @@ export function compileGraph(ts, {
       const source = readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
       // Read the current original file on each miss. Projected methods keep
       // their authored coordinates and imports still resolve from this ID.
-      const input = selected.has(id) ? projectClass(ts, id, source, selected.get(id)) : source;
+      let input = source;
+      if (selected.has(id)) {
+        const exports = new Map();
+        published.set(id, exports);
+        input = projectClass(ts, id, source, selected.get(id), exports);
+      }
       const emitted = transpile(ts, id, input, sourceMap && id.endsWith('.ts'));
       if (emitted.map) {
         emitted.sourceHash = createHash('sha256').update(source).digest('hex');
         emitted.partial = selected.has(id);
       }
       selected.delete(id);
-      const deps = id.endsWith('.json') ? {} : dependencies(ts, id, emitted.code, resolve);
+      const deps = id.endsWith('.json') ? {} : dependencies(ts, id, emitted.code, resolve, projections, reads);
       modules[id] = { ...emitted, deps };
     } catch (error) {
       throw new Error('Compiling ' + id + '\n' + error.message, { cause: error });
     }
   }
   if (selected.size) throw new Error('Unreachable projection ' + [...selected.keys()].join(', '));
+  if (reads) checkProjectedReads(reads, published, modules);
   return { entry: main, modules, files: [...queue.keys()] };
 }

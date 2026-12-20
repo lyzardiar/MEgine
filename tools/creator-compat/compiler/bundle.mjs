@@ -178,9 +178,12 @@ export function sha256(bytes) {
 // ES2016 lowers async/await into generators using the per-instance Promise.
 // The generated behaviour has no JS module, fs, Node, or Creator runtime imports.
 export function bundle(ts, root, settings, resources = {}) {
-  const { entry, redirects, projections, globals = [] } = settings;
+  const { entry, redirects, projections, strictProjectionImports, globals = [] } = settings;
   checkGlobals(ts, globals);
-  const graph = compileGraph(ts, { root, entry, redirects, projections, sourceMap: true, maxModules: 1024, maxBytes: 8 * 1024 * 1024 });
+  const graph = compileGraph(ts, {
+    root, entry, redirects, projections, strictProjectionImports,
+    sourceMap: true, maxModules: 1024, maxBytes: 8 * 1024 * 1024,
+  });
   const spec = metadata(settings, graph, resources);
   const chunks = [];
   const modules = [];

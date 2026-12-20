@@ -1,6 +1,6 @@
 // Preserve the source offsets consumed by TypeScript's source-map writer.
 // The returned text goes through the normal compiler, never through eval.
-export function projectClass(ts, id, source, selection) {
+export function projectClass(ts, id, source, selection, published) {
   function invalid(message) { throw new Error(id + ': ' + message); }
   const { className, members, mode, instanceName, heritage = false, declarations = [], objectKeys } = selection ?? {};
   const identifier = name => typeof name === 'string' && ts.isIdentifierText(name, ts.ScriptTarget.Latest);
@@ -41,6 +41,7 @@ export function projectClass(ts, id, source, selection) {
       tables.set(name, new Set(keys));
     }
   }
+  const omitted = new Map();
   const included = new Set();
   const wanted = new Set();
   for (const name of members ?? []) {
@@ -69,6 +70,8 @@ export function projectClass(ts, id, source, selection) {
     }
     const keys = tables.get(name);
     const seen = new Set();
+    const skipped = new Set();
+    omitted.set(name, skipped);
     const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, source);
     ranges.push([statement.getStart(file), initializer.getStart(file) + 1]);
     for (const property of initializer.properties) {
@@ -81,7 +84,10 @@ export function projectClass(ts, id, source, selection) {
         at(property.getStart(file), 'Invalid or duplicate object key in ' + name + ': ' + key);
       }
       seen.add(key);
-      if (!keys.has(key)) continue;
+      if (!keys.has(key)) {
+        skipped.add(key);
+        continue;
+      }
       scanner.setTextPos(property.end);
       const comma = scanner.scan() === ts.SyntaxKind.CommaToken;
       ranges.push([property.getStart(file), comma ? scanner.getTextPos() : property.end]);
@@ -92,13 +98,13 @@ export function projectClass(ts, id, source, selection) {
     ranges.push([initializer.end - 1, statement.end]);
   }
   const classes = [];
-  const exported = new Set();
-  function addExport(node, name) {
+  const exported = new Map();
+  function addExport(node, name, local = name) {
     if (!identifier(name) || ['__esModule', '__proto__', 'default'].includes(name) ||
         (mode === 'namedClass' && name === className) || exported.has(name)) {
       at(node.getStart(file), 'Invalid or duplicate projected export ' + name);
     }
-    exported.add(name);
+    exported.set(name, local);
   }
   // A helper can be published separately at the bottom of a source file.
   // Keep only its own local specifier. In particular, a re-export with the
@@ -111,7 +117,7 @@ export function projectClass(ts, id, source, selection) {
     ranges.push([statement.getStart(file), clause.getStart(file) + 1]);
     const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, source);
     for (const spec of kept) {
-      addExport(spec, spec.name.text);
+      addExport(spec, spec.name.text, (spec.propertyName ?? spec.name).text);
       scanner.setTextPos(spec.end);
       const comma = scanner.scan() === ts.SyntaxKind.CommaToken;
       ranges.push([spec.getStart(file), comma ? scanner.getTextPos() : spec.end]);
@@ -158,6 +164,7 @@ export function projectClass(ts, id, source, selection) {
   for (const name of helpers) {
     if (!included.has(name)) invalid('Missing top-level declaration ' + name);
   }
+  for (const [name, local] of exported) published?.set(name, omitted.get(local));
   if (valuesOnly) {
     if (!exported.size) invalid('Select at least one exported value declaration');
     return retain(source, ranges).join('');
@@ -219,6 +226,7 @@ export function projectClass(ts, id, source, selection) {
     if (!found.has(name)) invalid('Missing projection member ' + className + '.' + name);
   }
 
+  published?.set(mode === 'namedClass' ? className : 'default', undefined);
   const parts = retain(source, ranges);
   if (mode === 'namedClass') parts.push('export { ' + className + ' };\n');
   else if (mode === 'defaultClass') parts.push('export default ' + className + ';\n');
