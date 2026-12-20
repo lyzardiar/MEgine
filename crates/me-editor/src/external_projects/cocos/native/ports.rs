@@ -57,6 +57,7 @@ pub(super) struct Ports {
     assets: HashMap<String, (String, AssetGuid, [u8; 32])>,
     guids: HashSet<AssetGuid>,
     total: usize,
+    pub(super) audio: super::audio::Clips,
     sequence_bytes: u64,
     sheet_bytes: u64,
 }
@@ -267,6 +268,7 @@ impl Ports {
         Ok((path, guid, slot_id))
     }
     pub(super) fn validate_index(&self, project: &Path) -> Result<(), String> {
+        self.audio.validate_index(project)?;
         if self.assets.is_empty() {
             return Ok(());
         }

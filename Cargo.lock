@@ -2129,6 +2129,8 @@ dependencies = [
  "serde_json",
  "sha2",
  "swash",
+ "symphonia-bundle-mp3",
+ "symphonia-core",
  "tracing",
  "unicode-segmentation",
  "windows",
@@ -4183,6 +4185,17 @@ dependencies = [
  "symphonia-format-ogg",
  "symphonia-format-riff",
  "symphonia-metadata",
+]
+
+[[package]]
+name = "symphonia-bundle-mp3"
+version = "0.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "350f1f2f2e19ad4dd315db94304d1eb361b29af070681f94e51b8fdaad769546"
+dependencies = [
+ "lazy_static",
+ "log",
+ "symphonia-core",
 ]
 
 [[package]]

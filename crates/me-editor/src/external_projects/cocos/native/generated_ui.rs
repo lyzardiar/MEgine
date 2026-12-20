@@ -32,6 +32,7 @@ struct Node {
     sprite_frame: Option<Value>,
     // Exact scriptSprites key or sampled scriptSpineClips frame. No path lookup.
     sprite_resource: Option<String>,
+    audio_clip: Option<super::audio::Clip>,
     label: Option<UiText>,
     #[serde(default)]
     button: bool,
@@ -321,6 +322,9 @@ impl GeneratedUi {
             child.ui_image = node.image(converter, &src.path, &mut entry)?;
             child.ui_text = node.label.clone();
             child.ui_button = node.button.then(UiButton::default);
+            if let Some(clip) = &node.audio_clip {
+                child.audio_source = Some(ports.audio.attach(clip, converter, &mut entry)?);
+            }
             if let Some(script) = &node.script {
                 report.push(script.attach(
                     ports,

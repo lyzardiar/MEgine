@@ -35,6 +35,9 @@ me-scene.workspace = true
 me-agent.workspace = true
 me-physics.workspace = true
 me-audio.workspace = true
+# Short Creator effects are converted to native PCM once during import.
+symphonia-core = "0.6.0"
+symphonia-bundle-mp3 = { version = "0.6.0", default-features = false, features = ["mp3"] }
 me-anim.workspace = true
 me-script.workspace = true
 me-script-dap.workspace = true
