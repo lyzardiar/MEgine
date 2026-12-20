@@ -275,6 +275,40 @@ pub fn run_canvas_script_layout_flush() -> String {
     canvas_script_layout_flush::run(ComponentReplay::new, |_| {})
 }
 
+// A passive Canvas may host scripts on descendants without claiming input.
+// The first callback can precede the first layout of the Game view.
+#[cfg(not(target_arch = "wasm32"))]
+fn replay_passive_canvas_size() {
+    let mut runtime = CanvasRuntime::default();
+    let mut world = World::new();
+    let scaler = CanvasScaler { scale_mode: CanvasScaleMode::ConstantPixelSize, scale_factor: 2.0, ..Default::default() };
+    let canvas = world.spawn((UiCanvas::default(), SceneName("passive".into()), scaler,
+        rect([0.; 2], [360., 640.], [0.5; 2], 0.))).id();
+    let slots = ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 1, script_path: PATH.into(), ..Default::default() }], 2);
+    let runner = world.spawn((LocalTransform::default(), slots, ParentEntity(canvas),
+        rect([0.; 2], [37., 54.], [0.5; 2], 0.))).id();
+    let behavior = r#"{
+        onCanvasClick(ctx, phase) {
+            const size = ctx.getCanvasSize(ctx.findEntityByName("passive"));
+            const [w, h] = [[360, 640], [400, 300], [500, 300]][phase];
+            if (!size || size[0] !== w || size[1] !== h || ctx.getCanvasSize(ctx.entity) !== null) {
+                throw new Error("Unexpected passive Canvas size " + JSON.stringify(size));
+            }
+            ctx.setPosition(ctx.entity, [phase + 1, 0, 0]);
+        }
+    }"#;
+    begin_replay(&mut world, ReplaySource { path: PATH, behavior });
+    replay_phase(&mut world, runner, 0);
+    for (phase, width) in [(1, 800), (2, 1000)] {
+        let view = CanvasView::new(1, CanvasViewport::from_target(width, 600, 1.0), None);
+        runtime.prepare_script_view(&mut world, view, None);
+        runtime.layout_frame(&mut world, view);
+        replay_phase(&mut world, runner, phase);
+        assert!(world.get::<me_script::ScriptCanvasState>(canvas).is_none());
+    }
+    me_script::end_play_session(&mut world);
+}
+
 fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -288,6 +322,8 @@ fn main() {
             println!("{}", canvas_script_scroll_position::run_canvas_script_scroll_position());
             return;
         }
+        replay_passive_canvas_size();
+        println!("QuickJS passive Canvas: startup and resize passed");
         run_canvas_script_coordinates();
         println!("QuickJS CSC-01..15: 45 callback phases passed");
         println!("{}", run_canvas_script_layout_flush());

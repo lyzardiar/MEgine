@@ -147,9 +147,10 @@ impl Snapshot {
         for (row, order, parent, active, transform, index, ordinal, canvas) in &query {
             let entity = row.id();
             let fields = access[row.archetype().id().index()];
+            let is_canvas = fields.canvas && adapter.is_canvas(world, entity);
             keys.insert(entity, hierarchy::Order {
                 key: sibling_sort_key(entity, index, ordinal),
-                canvas: fields.canvas && adapter.is_canvas(world, entity),
+                canvas: is_canvas,
             });
             let key = (order.map_or(u32::MAX, |order| order.0), entity.to_bits());
             let name = adapter.entity_name(world, entity).map(|name| {
@@ -161,10 +162,24 @@ impl Snapshot {
             if let Some(parent) = parent { snapshot.children.entry(parent).or_default().push(entity); }
             let image_fill = if fields.image { adapter.get_image_fill(world, entity) } else { None };
             let text = if fields.text { adapter.get_text(world, entity) } else { None };
+            let fixed_rect = if fields.rect { adapter.get_fixed_rect(world, entity) } else { None };
+            // Input registration is optional. Read geometry published by the Game view
+            // for passive roots as well, without giving them a navigation policy.
+            // A fixed design rect provides initial dimensions before the first layout.
+            let canvas_size = if is_canvas {
+                snapshot.canvas_coordinates.as_ref()
+                    .and_then(|layout| layout.rect(entity))
+                    .map(|rect| [rect.local[2], rect.local[3]])
+                    .or_else(|| canvas.and_then(|state| state.logical_size))
+                    .or_else(|| fixed_rect.and_then(|rect| {
+                        let [w, h, _, _] = rect.components();
+                        (w > 0.0 && h > 0.0).then_some([w, h])
+                    }))
+            } else { None };
             snapshot.entities.insert(entity, EntitySnapshot {
                 name, parent, active_self: active.is_none_or(|flag| flag.0),
                 anchored_position: if fields.rect { adapter.get_anchored_position(world, entity) } else { None },
-                fixed_rect: if fields.rect { adapter.get_fixed_rect(world, entity) } else { None },
+                fixed_rect,
                 rect_rotation: if fields.rect { adapter.get_rect_rotation(world, entity) } else { None },
                 nav_agent: if fields.navigation { adapter.navigation_agent(world, entity) } else { None },
                 stable_id: adapter.entity_stable_id(world, entity),
@@ -193,7 +208,7 @@ impl Snapshot {
                 hinge_joint: (if fields.hinge_joint { adapter.get_hinge_joint_2d(world, entity) } else { None }).map(Box::new),
                 fixed_joint_3d: (if fields.fixed_joint_3d { adapter.get_fixed_joint_3d(world, entity) } else { None }).map(Box::new),
                 hinge_joint_3d: (if fields.hinge_joint_3d { adapter.get_hinge_joint_3d(world, entity) } else { None }).map(Box::new),
-                canvas_size: canvas.and_then(|canvas| canvas.logical_size),
+                canvas_size,
             });
         }
         snapshot.names = ordered_names.into_values().map(|((_, entity), name)| (name, entity)).collect();

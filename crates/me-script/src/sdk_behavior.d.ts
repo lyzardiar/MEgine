@@ -467,6 +467,8 @@ export interface ScriptHostApi {
   setHingeJointLimits(limits: ScriptHingeJointLimits2D): void;
   setHingeJointMotor(target: EntityId | null, motor: ScriptHingeJointMotor2D): void;
   setHingeJointMotor(motor: ScriptHingeJointMotor2D): void;
+  /** Logical dimensions of a Canvas root in the Game view, including roots with input disabled.
+   * Before layout, a fixed Canvas may report its positive design size. Returns null for ordinary nodes. */
   getCanvasSize(target?: EntityId | null): ScriptVec2 | null;
   isGrounded2D(target?: EntityId | null): boolean;
   setBodyVelocity2D(target: EntityId | null, velocity: ScriptVec2): void;
