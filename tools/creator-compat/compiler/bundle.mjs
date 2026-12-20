@@ -4,11 +4,12 @@ import { compileGraph } from './graph.mjs';
 import { createClock } from '../runtime/clock.mjs';
 import { createNodes } from '../runtime/nodes.mjs';
 import { createTweens } from '../runtime/tween.mjs';
+import { createSystem } from '../runtime/system.mjs';
 import { createBehaviour } from '../runtime/behaviour.mjs';
 
 const engineHooks = new Set(['fields', 'reloadState', 'onAwake', 'onEnable', 'onStart', 'onUpdate',
   'onDisable', 'onDestroy', 'onCanvasClick', 'prototype', 'constructor', '__proto__', 'node']);
-const builtins = ['Promise', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'console', 'performance'];
+const builtins = ['Promise', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'console', 'performance', 'localStorage', 'globalThis'];
 const spelling = /^[a-zA-Z_$][a-zA-Z_$0-9]{0,63}$/;
 
 function field(name) {
@@ -171,7 +172,7 @@ export function bundle(ts, root, settings, resources = {}) {
     nextLine += text.match(/[\n\r\u2028\u2029]/g).length;
   }
   append([
-    ...[createClock, createNodes, createTweens, createBehaviour].map(fn => fn.toString()),
+    ...[createClock, createNodes, createTweens, createSystem, createBehaviour].map(fn => fn.toString()),
     'function makeModules(scope) {',
     '  const { ' + builtins.join(', ') + ' } = scope;',
     ...globals.map(name => '  let ' + name + ';'),

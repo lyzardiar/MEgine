@@ -101,6 +101,57 @@ function instance() {
   return { receiver, context, calls, animation };
 }
 
+test('Creator storage globals borrow each callback and match the native platform', async t => {
+  const f = fixture(t);
+  f.write('CreatorScripts/main.ts', `
+    import { sys } from 'cc';
+    import { NATIVE, WEB } from 'cc/env';
+    export { Greeting } from './Greeting';
+    export const globals = { Message: 'ok' };
+    const saved = sys.localStorage;
+    export function launch(component) {
+      if (sys.platform !== sys.Platform.WIN32 || sys.os !== sys.OS.WINDOWS || !sys.isNative ||
+          sys.isMobile || WEB || !NATIVE || saved !== localStorage || globalThis.localStorage !== saved ||
+          globalThis.globalThis !== globalThis) throw Error('host not connected');
+      saved.setItem('speed', 20);
+      saved.setItem('__proto__', null);
+      component.scheduleOnce(() => {
+        if (localStorage.length !== 2 || saved.key(0) !== 'speed' || saved.key(2) !== null ||
+            saved.getItem('__proto__') !== 'null') throw Error('bad storage');
+        component.title.string = saved.getItem('speed');
+        localStorage.removeItem('speed');
+        if (saved.getItem('speed') !== null) throw Error('not removed');
+        try { saved.setItem('denied', 4); } catch (e) {
+          if (e.name !== 'QuotaExceededError') throw e;
+          saved.clear();
+        }
+      }, 0.1);
+    }`);
+  compileProject(ts, f.project);
+  const api = await evaluate(f.read());
+  const a = instance(), values = new Map();
+  let generation = 0;
+  function ctx() {
+    const id = ++generation;
+    const guard = fn => (...args) => { assert.equal(id, generation); return fn(...args); };
+    return Object.assign(a.context(), { getPlatform: guard(() => 'windows'), storage: {
+      getItem: guard(k => values.get(k) ?? null),
+      setItem: guard((k,v) => {
+        if (k === 'denied') return false;
+        if (v === null) values.delete(k); else values.set(k, v);
+        return true;
+      }),
+      keys: guard(() => [...values.keys()]), clear: guard(() => { values.clear(); return true; }),
+    } });
+  }
+  for (const hook of ['onAwake', 'onEnable', 'onStart']) api[hook].call(a.receiver, ctx());
+  assert.equal(values.get('speed'), '20');
+  api.onUpdate.call(a.receiver, ctx(), 0.15);
+  assert.equal(a.calls.at(-1), '20');
+  assert.equal(values.size, 0);
+  api.onDestroy.call(a.receiver, ctx());
+});
+
 test('native fields, callbacks and Promise continuations stay per instance and use current frame', async t => {
   const f = fixture(t);
   assert.deepEqual(f.behaviour.entityFields[2], { name:'fx', target: {reference:'fx', sourceNode:0} });

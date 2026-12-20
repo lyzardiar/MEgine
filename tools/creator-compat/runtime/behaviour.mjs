@@ -1,8 +1,9 @@
 import { createClock } from './clock.mjs';
 import { createNodes } from './nodes.mjs';
 import { createTweens } from './tween.mjs';
+import { createSystem } from './system.mjs';
 
-// The compiler embeds this function and its three dependencies unchanged.
+// The compiler embeds this function and its dependencies unchanged.
 // Only enter project modules during a lifecycle callback, never during schema
 // extraction. Each component has its own module cache and owns its async work.
 export function createBehaviour(spec, makeModules) {
@@ -286,9 +287,12 @@ export function createBehaviour(spec, makeModules) {
     }
     nodes.registerSkeleton(Skeleton);
     cc.sp = { Skeleton, SkeletonData };
-    const modules = makeModules({ ...clock, console });
+    const system = createSystem(host, clock, console);
+    cc.sys = system.sys;
+    const modules = makeModules({ ...clock, console, localStorage: system.localStorage, globalThis: system.globalThis });
     const cache = new Map([['cc', { exports: cc }], ['cc/env', {
-      exports: { EDITOR: false, PREVIEW: false, NATIVE: true, WEB: false, DEV: false, DEBUG: false },
+      exports: { EDITOR: false, PREVIEW: false, get NATIVE() { return cc.sys.isNative; },
+        get WEB() { return cc.sys.isBrowser; }, DEV: false, DEBUG: false },
     }]]);
     function load(id) {
       if (cache.has(id)) return cache.get(id).exports;
