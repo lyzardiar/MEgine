@@ -127,7 +127,9 @@ export function createBehaviour(spec, makeModules) {
         });
       } catch (error) {
         cache.delete(id);
-        throw new Error('Loading ' + id + ' failed: ' + (error.stack || error));
+        // Preserve QuickJS frames from the original module for TS source lookup.
+        if (error?.stack) throw error;
+        throw new Error('Loading ' + id + ' failed: ' + String(error));
       }
       return module.exports;
     }

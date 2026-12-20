@@ -2,6 +2,7 @@ import { lstatSync, readFileSync, realpathSync, renameSync, writeFileSync, unlin
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { bundle, checkGenerated } from './bundle.mjs';
+import { publishSidecar } from './sidecars.mjs';
 import { scanBindings, scanFields } from './bindings.mjs';
 
 const MiB = 1024 * 1024;
@@ -80,6 +81,7 @@ export function compileProject(ts, folder) {
   const seen = new Set();
   let modules = 0;
   const changes = [];
+  const maps = new Map();
   // Build everything before touching a generated file. Each publication is
   // atomic and guarded against concurrent modifications and hand-edited JS.
   for (const settings of components) {
@@ -89,7 +91,8 @@ export function compileProject(ts, folder) {
     const dest = regular(project, filename, 4 * MiB);
     const previous = readFileSync(dest, 'utf8');
     checkGenerated(previous, filename);
-    const { output, files } = compileComponent(ts, root, settings, resources);
+    const { output, files, sourceMap } = compileComponent(ts, root, settings, resources);
+    maps.set(sourceMap.sha256, JSON.stringify(sourceMap));
     modules += files.length;
     if (previous !== output) changes.push({ dest, filename, previous, output });
   }
@@ -111,5 +114,6 @@ export function compileProject(ts, folder) {
       try { unlinkSync(file); } catch (error) { if (error.code !== 'ENOENT') throw error; }
     }
   }
+  for (const [id, text] of maps) publishSidecar(project, id, text);
   return { modules, components: components.length, changed: changes.length };
 }

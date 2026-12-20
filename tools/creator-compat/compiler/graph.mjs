@@ -64,11 +64,11 @@ function projectFiles(root) {
   };
 }
 
-function transpile(ts, id, source) {
+function transpile(ts, id, source, sourceMap) {
   if (id.endsWith('.json')) {
     JSON.parse(source);
     // Parsing at runtime preserves JSON keys such as "__proto__" as data properties.
-    return 'module.exports = JSON.parse(' + JSON.stringify(source) + ');\n';
+    return { code: 'module.exports = JSON.parse(' + JSON.stringify(source) + ');\n' };
   }
   const result = ts.transpileModule(source, {
     fileName: id,
@@ -80,6 +80,8 @@ function transpile(ts, id, source) {
       useDefineForClassFields: false,
       esModuleInterop: true,
       allowJs: true,
+      sourceMap,
+      inlineSources: false,
       newLine: ts.NewLineKind.LineFeed,
     },
   });
@@ -90,7 +92,12 @@ function transpile(ts, id, source) {
       return position + ' TS' + d.code + ' ' + ts.flattenDiagnosticMessageText(d.messageText, '\n');
     }).join('\n'));
   }
-  return result.outputText;
+  if (!sourceMap) return { code: result.outputText };
+  // A factory is part of a larger file. Its standalone URL would point at the
+  // wrong location. Keep only relative source IDs and the v3 mapping data.
+  const code = result.outputText.replace(/\/\/# sourceMappingURL=[^\r\n]*\n?$/, '');
+  const { names, mappings } = JSON.parse(result.sourceMapText);
+  return { code, map: { version: 3, sources: ['CreatorScripts/' + id], names, mappings } };
 }
 
 function location(file, offset) {
@@ -128,7 +135,7 @@ function dependencies(ts, id, code, resolve) {
 
 export function compileGraph(ts, {
   root, entry, redirects = {}, externals = ['cc', 'cc/env'],
-  maxModules = 4096, maxBytes = 64 * 1024 * 1024,
+  maxModules = 4096, maxBytes = 64 * 1024 * 1024, sourceMap = false,
 }) {
   for (const [name, limit] of Object.entries({ maxModules, maxBytes })) {
     if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Invalid ' + name);
@@ -190,8 +197,9 @@ export function compileGraph(ts, {
   for (const [id, file] of queue) {
     try {
       const source = readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
-      const code = transpile(ts, id, source);
-      modules[id] = { code, deps: id.endsWith('.json') ? {} : dependencies(ts, id, code, resolve) };
+      const emitted = transpile(ts, id, source, sourceMap && id.endsWith('.ts'));
+      const deps = id.endsWith('.json') ? {} : dependencies(ts, id, emitted.code, resolve);
+      modules[id] = { ...emitted, deps };
     } catch (error) {
       throw new Error('Compiling ' + id + '\n' + error.message, { cause: error });
     }
