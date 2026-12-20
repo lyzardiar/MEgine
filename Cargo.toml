@@ -116,6 +116,12 @@ opt-level = 2
 opt-level = 2
 [profile.dev.package.me-gpu]
 opt-level = 2
+# Keep the JS interpreter and its value conversions fast in native Play.
+# Application Rust code, debug checks and script watchdog limits stay unchanged.
+[profile.dev.package.rquickjs-sys]
+opt-level = 2
+[profile.dev.package.rquickjs-core]
+opt-level = 2
 # Optimize hot UI layout and painting without optimizing the whole editor.
 [profile.dev.package.me-ui]
 opt-level = 1
