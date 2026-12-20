@@ -16,9 +16,10 @@ function fixture() {
         getNodeInfo: e => { calls.push([tag, 'info', e.lo]); return infos[e.lo] ?? null; },
         getTransform: () => trs,
         getAnchoredPosition: e => e.lo === 0 ? [30, 31] : null,
+        getRectRotation: e => e.lo === 0 ? infos[0].rectRotation ?? 0 : null,
         getText: () => 'authored',
         getCanvasGroupAlpha: e => infos[e.lo]?.groupAlpha ?? null,
-        ...Object.fromEntries(['setTransform', 'setAnchoredPosition', 'setText', 'setImageSprite', 'setActive', 'setCanvasGroupAlpha', 'setImageColor', 'setTextColor']
+        ...Object.fromEntries(['setTransform', 'setAnchoredPosition', 'setRectRotation', 'setText', 'setImageSprite', 'setActive', 'setCanvasGroupAlpha', 'setImageColor', 'setTextColor']
             .map(op => [op, (e, value) => calls.push([tag, op, e.lo, value])])),
     });
     let current = makeHost(1);
@@ -74,6 +75,26 @@ test('UI anchor and local transform preserve each other across staged writes', (
     child.position = cc.v3(-4, 2, 8);
     assert.deepEqual(child.position, cc.v3(-4, 2, 8));
     assert.deepEqual(calls.at(-1), [2, 'setTransform', 1, { ...trs, position: [-4, 2, 8] }]);
+});
+
+test('Node.angle reads and writes Canvas degrees independently of local transform and anchor', () => {
+    const { root, cc, infos, calls, trs, next } = fixture();
+    infos[0].rectRotation = 25;
+    trs.rotation = [0, 0, 0, 1];
+    assert.equal(root.angle, 25);
+    root.angle = -450;
+    assert.equal(root.angle, -450);
+    assert.deepEqual(calls, [[1, 'setRectRotation', 0, -450]]);
+    assert.deepEqual(root.position, cc.v3(30, 31, 12));
+    const child = root.children[0];
+    assert.throws(() => child.worldPosition, /rotated UI ancestors/);
+    assert.throws(() => { root.angle = Infinity; }, /finite/);
+    assert.throws(() => { child.angle = 90; }, /RectTransform/);
+    assert.throws(() => child.angle, /RectTransform/);
+    infos[0].rectRotation = 0;
+    next();
+    assert.equal(root.angle, 0);
+    assert.deepEqual(child.worldPosition, cc.v3(70, 86, 84));
 });
 
 test('text, markup and sprite frame write through current host', () => {

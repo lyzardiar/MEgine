@@ -96,6 +96,7 @@ export function createNodes(host, clock) {
         return trs;
     }
     function anchor(node) { return read(node, 'anchor', 'getAnchoredPosition'); }
+    function rectRotation(node) { return read(node, 'rectRotation', 'getRectRotation'); }
     function writeTransform(node, trs) {
         host().setTransform(node.entity, trs);
         frame(node).transform = trs;
@@ -221,7 +222,8 @@ export function createNodes(host, clock) {
             if (seen.has(parent)) throw new Error('Cycle in worldPosition parent chain');
             seen.add(parent);
             const [x, y, z, w] = transform(parent).rotation;
-            if (Math.abs(x) + Math.abs(y) + Math.abs(z) > 1e-6 || Math.abs(Math.abs(w) - 1) > 1e-6) {
+            const rectAngle = typeof host().getRectRotation === 'function' ? rectRotation(parent) : 0;
+            if (Math.abs(rectAngle % 360) > 1e-6 || Math.abs(x) + Math.abs(y) + Math.abs(z) > 1e-6 || Math.abs(Math.abs(w) - 1) > 1e-6) {
                 throw new Error('worldPosition does not support rotated UI ancestors: ' + parent.name);
             }
             const p = parent.position, s = parent.scale;
@@ -289,6 +291,19 @@ export function createNodes(host, clock) {
         get position() {
             const pos = transform(this).position, xy = anchor(this) ?? pos;
             return new Vec3(xy[0], xy[1], pos[2]);
+        }
+        get angle() {
+            const degrees = rectRotation(this);
+            if (degrees == null) throw new Error('Node.angle requires a Canvas RectTransform on ' + this.name);
+            return degrees;
+        }
+        set angle(degrees) {
+            if (!Number.isFinite(degrees) || !Number.isFinite(Math.fround(degrees))) {
+                throw new RangeError('Node.angle must be a finite RectTransform angle');
+            }
+            if (rectRotation(this) == null) throw new Error('Node.angle requires a Canvas RectTransform on ' + this.name);
+            host().setRectRotation(this.entity, degrees);
+            frame(this).rectRotation = Math.fround(degrees);
         }
         set position(value) { this.setPosition(value); }
         get worldPosition() { return this.getWorldPosition(); }

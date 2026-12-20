@@ -53,6 +53,7 @@ pub(crate) struct EntitySnapshot {
     pub(super) parent: Option<Entity>,
     pub(super) active_self: bool,
     pub(super) anchored_position: Option<[f32; 2]>,
+    pub(super) rect_rotation: Option<f32>,
     pub(crate) nav_agent: Option<crate::ScriptAgentStatus3D>,
     pub(super) stable_id: Option<u64>,
     pub(super) drag_source: Option<crate::ScriptDragSourceState>,
@@ -145,6 +146,7 @@ impl Snapshot {
             snapshot.entities.insert(entity, EntitySnapshot {
                 name, parent, active_self: active.is_none_or(|flag| flag.0),
                 anchored_position: adapter.get_anchored_position(world, entity),
+                rect_rotation: adapter.get_rect_rotation(world, entity),
                 nav_agent: adapter.navigation_agent(world, entity),
                 stable_id: adapter.entity_stable_id(world, entity),
                 drag_source: adapter.get_drag_source(world, entity),
@@ -195,6 +197,7 @@ pub(crate) enum StagedOp {
     ImageFill(Entity, ScriptImageFillPatch),
     Position(Entity, [f32; 3]),
     AnchoredPosition(Entity, [f32; 2]),
+    RectRotation(Entity, f32),
     Transform(Entity, LocalTransform),
     Text(Entity, String),
     SpriteOrder(Entity, i32),
@@ -218,7 +221,7 @@ impl StagedOp {
             #[cfg(not(target_arch = "wasm32"))]
             Self::VirtualList(entity, _) => Some(*entity),
             Self::ScrollRect(binding, _) => Some(binding.owner),
-            Self::AnchoredPosition(entity, _) => Some(*entity),
+            Self::AnchoredPosition(entity, _) | Self::RectRotation(entity, _) => Some(*entity),
             Self::LocalizedText(entity, _) | Self::SortingGroup(entity, _) | Self::CanvasGroup(entity, _) | Self::CanvasDrag(entity, _) | Self::ImageFill(entity, _) | Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
             | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _)
             | Self::EmitParticles2D(entity, ..) => Some(*entity),
@@ -270,6 +273,12 @@ impl StagedOp {
                 if adapter.set_anchored_position(world, entity, position) {
                     if let Some(changed) = layout_changed { *changed = true; }
                     if let Some(snapshot) = snapshot { snapshot.anchored_position = Some(position); }
+                }
+            }
+            Self::RectRotation(entity, degrees) => {
+                if adapter.set_rect_rotation(world, entity, degrees) {
+                    if let Some(changed) = layout_changed { *changed = true; }
+                    if let Some(snapshot) = snapshot { snapshot.rect_rotation = Some(degrees); }
                 }
             }
             Self::Position(entity, position) => {

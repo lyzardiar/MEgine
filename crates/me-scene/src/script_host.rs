@@ -83,6 +83,22 @@ mod tests {
     }
 
     #[test]
+    fn scene_node_api_rect_rotation_changes_only_canvas_angle() {
+        let mut world = World::new();
+        let host = SceneScriptHost;
+        let node = world.spawn(LocalTransform::IDENTITY).id();
+        assert_eq!(host.get_rect_rotation(&world, node), None);
+        assert!(!host.set_rect_rotation(&mut world, node, 45.0));
+        let rect = crate::RectTransform { anchored_position: [-12.0, 7.0], rotation_degrees: 15.0, ..Default::default() };
+        world.entity_mut(node).insert(rect);
+        assert_eq!(host.get_rect_rotation(&world, node), Some(15.0));
+        assert!(host.set_rect_rotation(&mut world, node, -450.0));
+        assert!(!host.set_rect_rotation(&mut world, node, -450.0));
+        assert_eq!(*world.get::<crate::RectTransform>(node).unwrap(), crate::RectTransform { rotation_degrees: -450.0, ..rect });
+        assert_eq!(*world.get::<LocalTransform>(node).unwrap(), LocalTransform::IDENTITY);
+    }
+
+    #[test]
     fn scene_node_api_anchored_position_changes_only_rect_offset() {
         let mut world = World::new();
         let host = SceneScriptHost;
@@ -367,6 +383,17 @@ impl ScriptHostAdapter for SceneScriptHost {
 
     fn get_anchored_position(&self, world: &World, entity: Entity) -> Option<[f32; 2]> {
         Some(world.get::<crate::RectTransform>(entity)?.anchored_position)
+    }
+
+    fn get_rect_rotation(&self, world: &World, entity: Entity) -> Option<f32> {
+        Some(world.get::<crate::RectTransform>(entity)?.rotation_degrees)
+    }
+
+    fn set_rect_rotation(&self, world: &mut World, entity: Entity, degrees: f32) -> bool {
+        let Some(mut rect) = world.get_mut::<crate::RectTransform>(entity) else { return false; };
+        if !degrees.is_finite() || rect.rotation_degrees == degrees { return false; }
+        rect.rotation_degrees = degrees;
+        true
     }
 
     fn set_anchored_position(&self, world: &mut World, entity: Entity, position: [f32; 2]) -> bool {

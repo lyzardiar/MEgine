@@ -4,6 +4,8 @@ use me_ecs::{SiblingIndex, SiblingOrdinal};
 
 #[derive(Component)]
 struct ImageRect([f32; 2]);
+#[derive(Component)]
+struct RectAngle(f32);
 
 struct NodeAdapter;
 
@@ -43,6 +45,17 @@ impl ScriptHostAdapter for NodeAdapter {
 
     fn get_anchored_position(&self, world: &World, entity: Entity) -> Option<[f32; 2]> {
         Some(world.get::<ImageRect>(entity)?.0)
+    }
+
+    fn get_rect_rotation(&self, world: &World, entity: Entity) -> Option<f32> {
+        Some(world.get::<RectAngle>(entity)?.0)
+    }
+
+    fn set_rect_rotation(&self, world: &mut World, entity: Entity, degrees: f32) -> bool {
+        let Some(mut angle) = world.get_mut::<RectAngle>(entity) else { return false; };
+        if angle.0 == degrees { return false; }
+        angle.0 = degrees;
+        true
     }
 
     fn set_anchored_position(&self, world: &mut World, entity: Entity, position: [f32; 2]) -> bool {
@@ -173,6 +186,46 @@ fn node_info_text_color_refreshes_after_commit_and_retains_color_on_rollback() {
     let errors = trace(&mut app.world);
     assert!(errors.iter().any(|message| message.contains("invalid host write in setTextColor")), "{errors:?}");
     assert_eq!(app.world.get::<TestScene>(root).unwrap().color, [1.0, 0.5, 0.25, 0.0]);
+}
+
+#[test]
+fn rect_rotation_commits_between_slots_and_rolls_back_invalid_writes() {
+    let project = Project::new();
+    project.write("assets/writer.js", r#"
+        export default {
+            onUpdate(ctx) {
+                const absent = ctx.getNodeInfo().children[0];
+                if (ctx.getRectRotation() !== 15 || ctx.getRectRotation(absent) !== null) throw Error("authored rotation");
+                ctx.setRectRotation(absent, 90);
+                ctx.setRectRotation(ctx.entity, -450);
+                if (ctx.getRectRotation() !== 15) throw Error("uncommitted rotation");
+            },
+            onCanvasClick(ctx) {
+                ctx.setRectRotation(180);
+                try { ctx.setRectRotation(1e300); } catch (_) {}
+            }
+        };
+    "#);
+    project.write("assets/reader.js", r#"
+        export default {
+            onUpdate(ctx) {
+                if (ctx.getRectRotation(ctx.entity) !== -450) throw Error("stale rotation");
+                ctx.log.info("committed");
+            }
+        };
+    "#);
+    let mut app = app();
+    let slots = vec![slot(1, "assets/writer.js"), slot(2, "assets/reader.js")];
+    let root = app.world.spawn((RectAngle(15.0), LocalTransform::IDENTITY, ScriptComponents::from_slots(slots, 3))).id();
+    app.world.spawn(ParentEntity(root));
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None).with_adapter(NodeAdapter)).unwrap();
+    app.tick(0.0);
+    assert_eq!(trace(&mut app.world), ["committed"]);
+    dispatch_canvas_click(&mut app.world, root, 1, None).unwrap();
+    let errors = trace(&mut app.world);
+    assert!(errors.iter().any(|message| message.contains("invalid host write in setRectRotation")), "{errors:?}");
+    assert_eq!(app.world.get::<RectAngle>(root).unwrap().0, -450.0);
+    assert_eq!(*app.world.get::<LocalTransform>(root).unwrap(), LocalTransform::IDENTITY);
 }
 
 #[test]

@@ -220,6 +220,8 @@
             },
             getAnchoredPosition: frozenRead("getAnchoredPosition"),
             setAnchoredPosition: write("setAnchoredPosition"),
+            getRectRotation: read("getRectRotation"),
+            setRectRotation: write("setRectRotation"),
             raycastCanvasAll(screenPoint) {
                 const hits = call(token, "raycastCanvasAll", coordinatePair(screenPoint));
                 for (let i = 0; i < hits.length; i++) {

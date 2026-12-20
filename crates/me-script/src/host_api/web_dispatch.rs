@@ -263,6 +263,7 @@ fn read(op: &str, state: Option<&EntitySnapshot>) -> JsResult<JsValue> {
     Ok(match op {
         "isActive" => state.is_some_and(|entry| entry.active).into(),
         "getAnchoredPosition" => or_null(state.and_then(|entry| entry.anchored_position).map(array)),
+        "getRectRotation" => or_null(state.and_then(|entry| entry.rect_rotation)),
         "getTransform" => match state.and_then(|entry| entry.transform) {
             Some(transform) => {
                 let position = array(transform.translation);
@@ -358,6 +359,11 @@ fn write(op: &str, target: Option<Entity>, value: &JsValue, notify: &JsValue, sn
             Some(match op {
                 "setPosition" => StagedOp::Position(target, vector(value)?),
                 "setAnchoredPosition" => StagedOp::AnchoredPosition(target, vector(value)?),
+                "setRectRotation" => {
+                    let degrees = number(value)? as f32;
+                    if !degrees.is_finite() { return Err(range_error("non-finite RectTransform rotation")); }
+                    StagedOp::RectRotation(target, degrees)
+                }
                 "setTransform" => {
                     let position = get(value, "position")?;
                     let position = if position.is_undefined() { get(value, "translation")? } else { position };

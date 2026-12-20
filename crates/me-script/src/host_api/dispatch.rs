@@ -284,6 +284,7 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     let pending = overlay.zip(target);
     match op {
         "isActive" => state.is_some_and(|entry| entry.active).into_js(ctx),
+        "getRectRotation" => or_null(ctx, state.and_then(|entry| entry.rect_rotation)),
         "getAnchoredPosition" => state.and_then(|entry| entry.anchored_position)
             .map_or_else(|| Ok(Value::new_null(ctx.clone())), |position| array(ctx, position).map(Array::into_value)),
         "getTransform" => match pending.and_then(|(overlay, entity)| overlay.borrow().get(entity)?.transform).or_else(|| state.and_then(|entry| entry.transform)) {
@@ -445,6 +446,11 @@ fn parse_write<'js>(ctx: &Ctx<'js>, op: &str, target: Option<Entity>, value: Val
         }
         "setPosition" => StagedOp::Position(target, finite_vector(ctx, value, "non-finite transform")?),
         "setAnchoredPosition" => StagedOp::AnchoredPosition(target, finite_vector(ctx, value, "non-finite anchored position")?),
+        "setRectRotation" => {
+            let degrees = f32::from_js(ctx, value)?;
+            if !degrees.is_finite() { return Err(Exception::throw_range(ctx, "non-finite RectTransform rotation")); }
+            StagedOp::RectRotation(target, degrees)
+        }
         "setTransform" => {
             let trs = Object::from_js(ctx, value)?;
             let position: Value = trs.get("position")?;

@@ -493,6 +493,10 @@ export interface ScriptHostApi {
   getAnchoredPosition(target?: EntityId | null): Readonly<ScriptVec2> | null;
   setAnchoredPosition(target: EntityId | null, position: Readonly<ScriptVec2>): void;
   setAnchoredPosition(position: Readonly<ScriptVec2>): void;
+  /** Committed local Canvas RectTransform rotation in degrees, or null without a RectTransform. */
+  getRectRotation(target?: EntityId | null): number | null;
+  setRectRotation(target: EntityId | null, degrees: number): void;
+  setRectRotation(degrees: number): void;
   getTransform(target?: EntityId | null): ScriptTransform | null;
   getText(target?: EntityId | null): string | null;
   getSpriteOrder(target?: EntityId | null): number | null;
