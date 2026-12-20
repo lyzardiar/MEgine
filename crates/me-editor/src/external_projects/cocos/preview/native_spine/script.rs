@@ -15,6 +15,7 @@ impl Poses {
         animation: &str,
         fps: u32,
         looping: bool,
+        pixels_per_unit: f32,
     ) -> Result<Self, String> {
         // The once sampler also evaluates slot color and attachment timelines.
         // Its terminal pose belongs to one-shots, never to the next loop.
@@ -24,7 +25,7 @@ impl Poses {
             raw,
             animation,
             fps,
-            animated::Mode::ScriptComposite,
+            animated::Mode::ScriptComposite { pixels_per_unit },
         )?;
         if looping {
             poses.frames.pop();

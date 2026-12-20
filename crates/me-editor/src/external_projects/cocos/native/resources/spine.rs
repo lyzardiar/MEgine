@@ -147,6 +147,7 @@ pub(super) fn import(
             &clip.animation,
             clip.fps,
             clip.looping,
+            clip.pixels_per_unit,
         )?;
         frames_left = frames_left
             .checked_sub(poses.len())

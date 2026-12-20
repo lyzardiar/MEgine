@@ -37,11 +37,11 @@ pub(in crate::external_projects::cocos::preview) struct Samples {
     pub duration: f32,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq)]
 pub(in crate::external_projects::cocos::preview) enum Mode {
     LoopSlots,
     OnceSlots,
-    ScriptComposite,
+    ScriptComposite { pixels_per_unit: f32 },
 }
 
 pub(in crate::external_projects::cocos::preview) fn sample(

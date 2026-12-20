@@ -126,7 +126,7 @@ pub(super) fn sample(
     let groups = data["animations"][animation]
         .as_object_mut()
         .ok_or_else(|| Report::unsupported("Missing Spine animation"))?;
-    let order_keys = if mode == Mode::ScriptComposite {
+    let order_keys = if matches!(mode, Mode::ScriptComposite { .. }) {
         match (groups.remove("drawOrder"), groups.remove("draworder")) {
             (Some(_), Some(_)) => {
                 return Err(Report::unsupported("Duplicate Spine draw order timeline"));
@@ -195,17 +195,16 @@ pub(super) fn sample(
             .map(|(i, _)| i)
             .collect();
         let mut work = mesh::Budget::default();
-        let pose = setup(
-            &data,
-            skin,
-            atlas,
-            image,
-            &mut mesh::Baker::new(textures, &mut work),
-        )?;
+        let mut baker = mesh::Baker::new(textures, &mut work);
+        if let Mode::ScriptComposite { pixels_per_unit } = mode {
+            baker = baker.for_output(pixels_per_unit);
+        }
+        let pose = setup(&data, skin, atlas, image, &mut baker)?;
         if pose.layers.len() != visible.len() || pose.report.code != "SPINE_STATIC_PREVIEW" {
-            return Err(Report::unsupported(
-                "Unresolved or unsupported animated Spine slot",
-            ));
+            return Err(Report::unsupported(&format!(
+                "Unresolved animated Spine slot in {animation}, frame {tick}: {}",
+                pose.report.message
+            )));
         }
         let mut row = vec![None; names.len()];
         for (i, sprite) in visible.into_iter().zip(pose.layers) {

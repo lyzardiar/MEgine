@@ -24,6 +24,7 @@ pub(in super::super) struct Budget {
 pub(in super::super) struct Baker<'a> {
     textures: &'a mut TextureCache,
     budget: &'a mut Budget,
+    density: f32,
     pub(in super::super) baked: usize,
     pub(in super::super) limited: usize,
 }
@@ -33,9 +34,17 @@ impl<'a> Baker<'a> {
         Self {
             textures,
             budget,
+            density: 1.0,
             baked: 0,
             limited: 0,
         }
+    }
+
+    /// Script sheets sample an intermediate image. Keep two intermediate
+    /// samples per output pixel while preserving the skeleton-space bounds.
+    pub(in super::super) fn for_output(mut self, pixels_per_unit: f32) -> Self {
+        self.density = (pixels_per_unit * 2.0).clamp(0.25, 1.0);
+        self
     }
 
     pub(in super::super) fn rasterize(
@@ -69,8 +78,10 @@ impl<'a> Baker<'a> {
             self.limited += 1;
             return None;
         }
-        let width = extent.x as u32;
-        let height = extent.y as u32;
+        let raster_size = (extent * self.density).ceil();
+        let scale = raster_size / extent;
+        let width = raster_size.x as u32;
+        let height = raster_size.y as u32;
         let pixels = u64::from(width) * u64::from(height);
         if self.budget.pixels + pixels > MAX_PIXELS {
             self.limited += 1;
@@ -86,7 +97,7 @@ impl<'a> Baker<'a> {
             if !uv.is_finite() {
                 return None;
             }
-            let pos = ((pos - min) * SUBPIXEL as f32).round().as_ivec2();
+            let pos = (((pos - min) * scale).min(raster_size) * SUBPIXEL as f32).round().as_ivec2();
             vertices.push(Vertex { pos, uv });
         }
         let vertex = |index: &Value| vertices.get(usize::try_from(index.as_u64()?).ok()?).copied();
@@ -135,7 +146,7 @@ impl<'a> Baker<'a> {
         let frame = Frame {
             image: Arc::new(image),
             crop: [0, 0, width, height],
-            original_size: extent,
+            original_size: raster_size,
             offset: Vec2::ZERO,
             nearest: source.nearest,
         };
@@ -239,5 +250,32 @@ impl Triangle {
                 );
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn external_preview_spine_mesh_density_preserves_world_bounds_and_coverage() {
+    let source = Frame {
+        image: Arc::new(RgbaImage::from_pixel(2, 2, Rgba([9, 44, 97, 255]))),
+        crop: [0, 0, 2, 2],
+        original_size: Vec2::splat(2.),
+        offset: Vec2::ZERO,
+        nearest: [true; 2],
+    };
+    let origin = Vec2::new(-77., 55.);
+    let extent = Vec2::new(123., 93.);
+    let points = [Vec2::ZERO, Vec2::X, Vec2::Y, Vec2::ONE].map(|v| (v, origin + v * extent));
+    let indices = serde_json::json!([0, 1, 2, 1, 2, 3]);
+    for (density, size) in [(0.19, [47, 36]), (1.0, [123, 93]), (0.01, [31, 24])] {
+        let mut textures = TextureCache::default();
+        let mut budget = Budget::default();
+        let sprite = Baker::new(&mut textures, &mut budget).for_output(density)
+            .rasterize(&points, &indices, Mat4::IDENTITY, &source, [255; 4]).unwrap();
+        assert_eq!(sprite.min, origin);
+        assert_eq!(sprite.max, origin + extent);
+        assert_eq!(sprite.frame.crop, [0, 0, size[0], size[1]]);
+        assert_eq!(budget.pixels, (size[0] * size[1]) as u64);
+        assert!(sprite.frame.image.pixels().all(|c| *c == Rgba([9, 44, 97, 255])));
     }
 }
