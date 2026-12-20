@@ -1,3 +1,4 @@
+mod audio;
 mod button_click;
 
 use super::*;
