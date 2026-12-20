@@ -55,6 +55,25 @@ fn plain(root: &Path, relative: &str) -> io::Result<(PathBuf, fs::Metadata)> {
     Err(invalid())
 }
 
+/// A mapped stack frame can point into an imported dependency as well as the
+/// component entry. Validate the project-relative source itself, without reading
+/// its contents or requiring a separate component mapping for every dependency.
+pub(crate) fn mapped_typescript(project: &Path, relative: &str) -> Option<PathBuf> {
+    const MAX_SOURCE_BYTES: u64 = 4 * 1024 * 1024;
+    let (folder, source) = relative.split_once('/')?;
+    if folder != SOURCE_DIR || !project.is_absolute() || source.len() > 4096 || source.contains(['*', '?', '"', '<', '>', '|'])
+        || !source.ends_with(".ts")
+        || source.to_ascii_lowercase().ends_with(".d.ts") { return None; }
+    let (path, meta) = plain(project, relative).ok()?;
+    if meta.len() > MAX_SOURCE_BYTES { return None; }
+    let canonical_root = project.canonicalize().ok()?;
+    let canonical = path.canonicalize().ok()?;
+    if !me_project::same_absolute_path(project, &canonical_root)
+        || !me_project::same_absolute_path(&canonical_root.join(relative), &canonical) { return None; }
+    let file = me_project::open_plain_file(&canonical, false, false).ok()?;
+    (file.metadata().ok()?.len() <= MAX_SOURCE_BYTES && single_link(&file)).then_some(canonical)
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Settings { schema_version: u32, components: Vec<Component> }

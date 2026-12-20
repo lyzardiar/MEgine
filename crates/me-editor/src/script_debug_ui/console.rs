@@ -28,6 +28,11 @@ fn frames(origin: &ScriptLogOrigin) -> Vec<Frame> {
     frames
 }
 
+fn primary_source(origin: &ScriptLogOrigin) -> Option<SourceLocation> {
+    origin.source_location.as_ref().filter(|source| source.line > 0 && navigation::creator_location(&source.script_path)).cloned()
+        .or_else(|| frames(origin).into_iter().next().map(|frame| frame.source))
+}
+
 pub(crate) fn detail_actions(tree: &mut UiTree, app: &App, state: &EditorState, row: UiNodeId, entry: &ConsoleEntry, width: f32) {
     let Some(origin) = &entry.origin else {
         let compact = width < 280.0;
@@ -37,14 +42,14 @@ pub(crate) fn detail_actions(tree: &mut UiTree, app: &App, state: &EditorState, 
         tree.add_child(row, button);
         return;
     };
-    let top = frames(origin).into_iter().next();
+    let top = primary_source(origin);
     let compact = width < 640.0;
     let narrow = width < 440.0;
-    let ide = top.as_ref().map_or_else(|| "IDE".into(), |frame| if compact { format!("IDE :{}", frame.source.line) }
-        else if frame.source.col == 0 { format!("VS Code :{}:?", frame.source.line) }
-        else { format!("VS Code :{}:{}", frame.source.line, frame.source.col) });
+    let ide = top.as_ref().map_or_else(|| "IDE".into(), |source| if compact { format!("IDE :{}", source.line) }
+        else if source.col == 0 { format!("VS Code :{}:?", source.line) }
+        else { format!("VS Code :{}:{}", source.line, source.col) });
     let paused = state.script_debug.paused.is_some();
-    let target_exists = top.as_ref().is_some_and(|frame| navigation::source_file(state, &frame.source.script_path).is_some());
+    let target_exists = top.as_ref().is_some_and(|source| navigation::navigable_source(state, &source.script_path).is_some());
     let actions = [
         ("ConsoleOpenIdeBtn", ic::FILE_CODE_2, ide.as_str(), target_exists),
         ("ConsoleSelectOriginBtn", ic::CROSSHAIR, if compact { "Entity" } else { "Select Entity" }, !paused && script_console::can_select(app, entry)),
@@ -80,7 +85,7 @@ pub(crate) fn build_stack_rows(tree: &mut UiTree, state: &EditorState, parent: U
     for (index, frame) in frames.iter().enumerate().skip(skip).take(count) {
         let id = format!("ConsoleStackRow_{index}");
         let source = &frame.source;
-        let exists = navigation::source_file(state, &source.script_path);
+        let exists = navigation::navigable_source(state, &source.script_path);
         let path = exists.as_ref().map_or(source.script_path.as_str(), |(_, path)| path.as_str());
         let (loc, tint) = if source.col == 0 && path.to_ascii_lowercase().ends_with(".ts") { (format!("{path}:{} (col ?)  [SourceMap fallback]", source.line), pk::WARN) }
             else if source.col == 0 { (format!("{path}:{} (col ?)", source.line), pk::IC_CANVAS) }
@@ -107,15 +112,19 @@ pub(crate) fn jump_command(state: &mut EditorState, id: &str, alt_double: bool) 
 }
 
 pub(crate) fn jump_command_with(state: &mut EditorState, id: &str, alt_double: bool, open: impl FnOnce(&mut EditorState, &SourceLocation)) -> bool {
-    let index = if id == "ConsoleOpenIdeBtn" || alt_double && id.starts_with("ConsoleRow_") { 0 }
-        else if let Some(index) = id.strip_prefix("ConsoleStackRow_").and_then(|s| s.parse().ok()) { index }
+    let index = if id == "ConsoleOpenIdeBtn" || alt_double && id.starts_with("ConsoleRow_") { None }
+        else if let Some(index) = id.strip_prefix("ConsoleStackRow_").and_then(|s| s.parse().ok()) { Some(index) }
         else { return false };
     let entry = if alt_double && let Some(row) = id.strip_prefix("ConsoleRow_").and_then(|s| s.parse().ok()) {
         if !console_panel::select_row(state, row) { return true; }
         state.console_selected.and_then(|i| state.console_logs.get(i))
     } else { console_panel::detail_entry(state) };
-    if let Some(frame) = entry.and_then(|entry| entry.origin.as_ref()).and_then(|origin| frames(origin).into_iter().nth(index)) {
-        open(state, &frame.source);
+    if let Some(origin) = entry.and_then(|entry| entry.origin.as_ref()) {
+        let source = match index {
+            Some(index) => frames(origin).into_iter().nth(index).map(|frame| frame.source),
+            None => primary_source(origin),
+        };
+        if let Some(source) = source { open(state, &source); }
     }
     true
 }

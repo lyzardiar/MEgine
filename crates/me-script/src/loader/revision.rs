@@ -90,6 +90,7 @@ pub struct ScriptSourceSnapshot {
     active: ScriptDependencyGraph,
     faults: BTreeMap<ScriptReloadEntry, ScriptFault>,
     modules: BTreeMap<String, LoadedScriptModule>,
+    creator_maps: BTreeMap<String, super::creator_map::CreatorMap>,
     dynamic_faults: BTreeMap<String, ScriptFault>,
 }
 
@@ -189,7 +190,11 @@ impl ScriptSourceSnapshot {
                 faults.entry(entry.clone()).or_insert_with(|| fault.clone());
             }
         }
-        Ok(Self { root: root.into(), components: components.clone(), global: global.cloned(), inputs, graph, active: active.clone(), faults, modules, dynamic_faults })
+        let creator_maps = modules.iter().filter(|(_, module)| module.is_creator_bundle()).filter_map(|(path, _)| {
+            let (_, bytes) = inputs.files.get(path)?.bytes(path).ok()?;
+            Some((path.clone(), super::creator_map::CreatorMap::load(root, bytes)?))
+        }).collect();
+        Ok(Self { root: root.into(), components: components.clone(), global: global.cloned(), inputs, graph, active: active.clone(), faults, modules, creator_maps, dynamic_faults })
     }
 
     fn reread(&self) -> RevisionInputs {
@@ -224,6 +229,7 @@ impl ScriptSourceLoader for ScriptSourceSnapshot {
     }
 
     fn map_frame(&self, module: &str, line: u32, col: u32) -> SourceLocation {
+        if let Some(location) = self.creator_maps.get(module).and_then(|map| map.location(line, col)) { return location; }
         self.modules.get(module).map_or_else(|| super::map_location(module, line, col, None), |source| source.map_quickjs_location(line, col))
     }
 }

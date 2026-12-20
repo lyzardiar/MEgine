@@ -26,10 +26,13 @@ pub(crate) struct PreparedReloadSlot {
     pub(crate) fields: Vec<ResolvedField>,
 }
 
-struct LoadedStackMapper(ModuleSources);
+struct LoadedStackMapper(ModuleSources, Option<Arc<dyn ScriptSourceLoader>>);
 
 impl StackFrameMapper for LoadedStackMapper {
     fn map_location(&self, path: &str, line: u32, col: u32) -> SourceLocation {
+        if let Some(loader) = &self.1 && self.0.borrow().get(path).is_some_and(|source| source.is_creator_bundle()) {
+            return loader.map_frame(path, line, col);
+        }
         self.0.borrow().get(path).map_or_else(|| SourceLocation { script_path: path.into(), line, col }, |source| source.map_quickjs_location(line, col))
     }
 
@@ -52,7 +55,7 @@ impl QuickJsVm {
         let mut candidate = Self::configured(memory_limit)?;
         candidate.script.reload_source = Some(frozen.clone());
         if let Some(debug) = &live.script.debug {
-            let mapper = Rc::new(LoadedStackMapper(candidate.script.sources.clone()));
+            let mapper = Rc::new(LoadedStackMapper(candidate.script.sources.clone(), Some(frozen.clone())));
             candidate.script.debug = Some(candidate.context.with(|ctx| {
                 DebugRuntime::stage(&ctx, debug, mapper, candidate.watchdog.clone(), candidate.script.host.read_only_flag())
                     .map_err(|error| js_fault(&ctx, error, "mengine:reload", ScriptFaultKind::ModuleEval))
@@ -63,7 +66,7 @@ impl QuickJsVm {
     }
 
     pub(crate) fn reload_stack_mapper(&self) -> Rc<dyn StackFrameMapper> {
-        let mapper = Rc::new(LoadedStackMapper(self.script.sources.clone()));
+        let mapper = Rc::new(LoadedStackMapper(self.script.sources.clone(), self.script.reload_source.clone()));
         match &self.script.debug {
             Some(debug) => Rc::new(InstrumentedStackMapper::new(debug, mapper)),
             None => mapper,

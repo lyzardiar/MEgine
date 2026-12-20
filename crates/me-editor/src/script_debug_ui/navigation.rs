@@ -15,6 +15,33 @@ pub(crate) fn source_file(state: &EditorState, path: &str) -> Option<(PathBuf, S
     Some((display_path(filename), relative))
 }
 
+pub(super) fn creator_location(path: &str) -> bool {
+    path.split_once('/').is_some_and(|(folder, _)| folder == me_project::creator_scripts::SOURCE_DIR)
+}
+
+fn creator_folder(relative: &str) -> bool {
+    relative.split(['/', '\\']).find(|part| !part.is_empty() && *part != ".").is_some_and(|dir| {
+        let source_dir = me_project::creator_scripts::SOURCE_DIR;
+        if cfg!(windows) { dir.eq_ignore_ascii_case(source_dir) } else { dir == source_dir }
+    })
+}
+
+pub(super) fn navigable_source(state: &EditorState, path: &str) -> Option<(PathBuf, String)> {
+    if creator_location(path) {
+        let file = crate::inspector_panel::script::creator_source::mapped_typescript(&state.project_root, path)?;
+        return Some((display_path(file), path.to_owned()));
+    }
+    // Legacy projects can mount the whole project as assets. An alias or absolute
+    // spelling must not bypass the checks on mapped Creator sources there.
+    if Path::new(path).is_absolute() {
+        let local = display_path(PathBuf::from(path));
+        if let Ok(suffix) = local.strip_prefix(display_path(state.project_root.clone()))
+            && suffix.to_str().is_some_and(creator_folder) { return None; }
+    } else if creator_folder(path) { return None; }
+    let (file, relative) = source_file(state, path)?;
+    (!creator_folder(&relative)).then_some((file, relative))
+}
+
 #[cfg(windows)]
 fn display_path(path: PathBuf) -> PathBuf {
     let Some(path_text) = path.to_str() else { return path };
@@ -48,8 +75,10 @@ pub(crate) fn open_source_with(
     state: &mut EditorState, location: &SourceLocation, code: impl FnOnce(&[&std::ffi::OsStr]) -> io::Result<()>,
     fallback: impl FnOnce(&Path) -> bool, copy: impl FnOnce(&str) -> bool,
 ) {
-    let Some((path, relative)) = source_file(state, &location.script_path) else {
-        state.status_message = format!("Source file missing or outside project assets ({})", location.script_path);
+    let Some((path, relative)) = navigable_source(state, &location.script_path) else {
+        state.status_message = if creator_location(&location.script_path) {
+            format!("TypeScript source unavailable ({})", location.script_path)
+        } else { format!("Source file missing or outside project assets ({})", location.script_path) };
         return;
     };
     let line = location.line.max(1);
@@ -114,3 +143,7 @@ fn open_associated(path: &Path) -> bool {
     let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
     Command::new(opener).arg(path).spawn().map(reap).is_ok()
 }
+
+#[cfg(test)]
+#[path = "creator_navigation_tests.rs"]
+mod creator_tests;

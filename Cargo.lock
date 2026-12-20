@@ -2378,6 +2378,8 @@ dependencies = [
  "rquickjs-sys",
  "scoped-tls-hkt",
  "serde",
+ "serde_json",
+ "sha2",
  "thiserror 2.0.21",
  "tracing",
  "tree-sitter",

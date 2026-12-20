@@ -33,6 +33,9 @@ impl CachedTsTranspileLoader {
         let (path, module_specifier) = self.raw.resolve(guid, rel_path)?;
         let contents = read_source(&path, &module_specifier)?;
         let (loaded, map) = compile_source(&module_specifier, &contents, Some(&self.raw.root), rebuild)?;
+        if !super::is_ts(&path) {
+            self.raw.remember_creator_map(&module_specifier, &contents);
+        }
         if let Some(map) = map {
             let entry = CachedMap::new(map, &loaded.executable_js);
             self.maps.write().unwrap().insert(module_specifier, entry);
@@ -93,20 +96,22 @@ impl ScriptSourceLoader for CachedTsTranspileLoader {
 
 impl StackFrameMapper for CachedTsTranspileLoader {
     fn map_location(&self, module: &str, line: u32, col: u32) -> SourceLocation {
+        if !super::is_ts(Path::new(module)) { return self.raw.map_frame(module, line, col); }
         let maps = self.maps.read().unwrap();
         let Some(entry) = maps.get(module) else { return super::map_location(module, line, col, None) };
         super::map_location(module, line, entry.utf16_column(line, col), Some(&entry.map))
     }
 }
 
-struct CachedMap {
-    map: Arc<SourceMapV3>,
+#[derive(Debug)]
+pub(super) struct CachedMap {
+    pub(super) map: Arc<SourceMapV3>,
     // Only lines with multibyte characters need native column conversion.
     byte_columns: HashMap<u32, Vec<(u32, u32)>>,
 }
 
 impl CachedMap {
-    fn new(map: SourceMapV3, js: &str) -> Self {
+    pub(super) fn new(map: SourceMapV3, js: &str) -> Self {
         let mut byte_columns = HashMap::new();
         if !js.is_ascii() {
             for (line, (text, _)) in ts_strip::source_lines(js).enumerate().filter(|(_, (text, _))| !text.is_ascii()) {
@@ -121,7 +126,7 @@ impl CachedMap {
         Self { map: Arc::new(map), byte_columns }
     }
 
-    fn utf16_column(&self, line: u32, byte_col: u32) -> u32 {
+    pub(super) fn utf16_column(&self, line: u32, byte_col: u32) -> u32 {
         let Some(offsets) = self.byte_columns.get(&line) else { return byte_col };
         let end = offsets.partition_point(|&(end, _)| end < byte_col);
         let excess = end.checked_sub(1).map_or(0, |index| offsets[index].1);

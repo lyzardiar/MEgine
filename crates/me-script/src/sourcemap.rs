@@ -39,6 +39,10 @@ impl SourceMapV3 {
 
     pub fn source(&self) -> &str { &self.source }
 
+    pub(crate) fn original_line(&self, line: u32) -> Option<u32> {
+        self.lines.get(line.checked_sub(1)? as usize)?.iter().find_map(|s| s.original)?.0.checked_add(1)
+    }
+
     pub fn original_position(&self, line: u32, col: u32) -> Option<(u32, u32)> {
         let row = self.lines.get(line.checked_sub(1)? as usize)?;
         let col = col.checked_sub(1)?;

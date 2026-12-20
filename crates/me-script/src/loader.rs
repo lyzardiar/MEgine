@@ -1,4 +1,5 @@
 mod cache;
+mod creator_map;
 pub mod revision;
 mod vfs;
 
@@ -20,6 +21,7 @@ pub struct LoadedScriptModule {
 }
 
 impl LoadedScriptModule {
+    pub(crate) fn is_creator_bundle(&self) -> bool { creator_map::generated(&self.executable_js) }
     pub fn source_map(&self) -> Result<Option<SourceMapV3>, SourceMapError> {
         self.source_map_v3.as_deref().map(SourceMapV3::from_json).transpose()
     }
@@ -75,6 +77,7 @@ pub struct RawJsSourceLoader {
     root: PathBuf,
     indexed: ScriptAssetIndex,
     event_methods: std::sync::Mutex<event_methods::Cache>,
+    creator_maps: std::sync::RwLock<HashMap<String, creator_map::CreatorMap>>,
 }
 
 #[path = "loader/event_methods.rs"]
@@ -88,7 +91,7 @@ impl RawJsSourceLoader {
         }
         let indexed = ScriptAssetIndex::scan(&root)
             .map_err(|error| missing(&project_root.to_string_lossy(), format!("cannot index project scripts: {error}")))?;
-        Ok(Self { root, indexed, event_methods: Default::default() })
+        Ok(Self { root, indexed, event_methods: Default::default(), creator_maps: Default::default() })
     }
 
     fn resolve(&self, guid: Option<AssetGuid>, hint: &str) -> Result<(PathBuf, String), ScriptError> {
@@ -108,6 +111,12 @@ impl RawJsSourceLoader {
         if !resolved.is_file() { return Err(missing(&relative, "script is not a file").into()); }
         Ok((resolved, canonical))
     }
+
+    fn remember_creator_map(&self, module: &str, contents: &str) {
+        let map = creator_map::CreatorMap::load(&self.root, contents);
+        let mut maps = self.creator_maps.write().unwrap();
+        if let Some(map) = map { maps.insert(module.into(), map); } else { maps.remove(module); }
+    }
 }
 
 impl ScriptSourceLoader for RawJsSourceLoader {
@@ -117,9 +126,15 @@ impl ScriptSourceLoader for RawJsSourceLoader {
             return Err(ScriptFault::new(ScriptFaultKind::TypeScriptTranspilerUnavailable, &module_specifier, "TypeScript transpiler unavailable").into());
         }
         let contents = read_source(&path, &module_specifier)?;
+        self.remember_creator_map(&module_specifier, &contents);
         let content_blake3 = *blake3::hash(contents.as_bytes()).as_bytes();
         let executable_js = contents.trim_start_matches('\u{feff}').to_owned();
         Ok(LoadedScriptModule { module_specifier, executable_js, source_map_v3: None, content_blake3 })
+    }
+
+    fn map_frame(&self, module: &str, line: u32, col: u32) -> SourceLocation {
+        self.creator_maps.read().unwrap().get(module).and_then(|map| map.location(line, col))
+            .unwrap_or_else(|| map_location(module, line, col, None))
     }
 
     fn preflight(&self, guid: Option<AssetGuid>, rel_path: &str) -> Result<(), ScriptError> {
