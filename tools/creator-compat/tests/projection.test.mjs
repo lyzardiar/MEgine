@@ -94,7 +94,7 @@ test('rejects ambiguous or unimplementable selections and reports syntax errors 
     'class Other { run() {} }', 'class Example {}', 'class Example {} class Example {}',
     'abstract class Example { abstract run(): void; }', 'declare class Example { run(): void; }',
     'class Example { run(): void; run() {} }', 'class Example { run() {} run() {} }',
-    'class Example { get run() { return 7; } }', 'class Example { [compute()]() {} }',
+    'class Example { get run() { return 7; } get run() { return 8; } }', 'class Example { [compute()]() {} }',
     'class Example { run() {} [compute()]() {} }', 'class Example { declare run: string; }',
   ]) {
     assert.throws(() => project(source), /Example\.ts:/, source);
@@ -113,4 +113,55 @@ test('rejects invalid export names, import conflicts, duplicates and unsafe memb
   ]) {
     assert.throws(() => project(source, config), /Example\.ts:/);
   }
+});
+
+test('retains selected declarations, concrete inheritance and accessors at source offsets', () => {
+  const source = [
+    'import Base from "./base";',
+    'export enum Kind { A = 3 }',
+    'const multiplier = 2;',
+    'function factor(x: number) { return x * multiplier; }',
+    'const dropped = sideEffect();',
+    'abstract class Example extends Base implements A {',
+    '  constructor(value: number) { super(factor(value)); }',
+    '  get code() { return Kind.A + this.value; }',
+    '  set code(value: number) { this.value = value; }',
+    '  abstract omitted(): void;',
+    '  run() { return super.run() + this.code; }',
+    '}',
+  ].join('\n');
+  const projected = project(source, { members: ['run', 'code', 'constructor'], heritage: true,
+    declarations: ['factor', 'Kind', 'multiplier'] });
+  assert.doesNotMatch(projected, /omitted|implements|sideEffect/);
+  for (const name of ['super(factor', 'enum Kind', 'const multiplier', 'get code', 'set code', 'extends Base']) {
+    assert.equal(projected.indexOf(name), source.indexOf(name));
+  }
+  const { code } = transpile(projected);
+  assert.match(code, /require\("\.\/base"\)/);
+  assert.match(code, /super\(factor\(value\)\)/);
+  assert.match(code, /get code\(\)/);
+  assert.match(code, /set code\(value\)/);
+  assert.match(code, /super\.run\(\) \+ this\.code/);
+  assert.match(code, /exports\.Kind/);
+  assert.throws(() => project(source), /super requires heritage/);
+  assert.throws(() => project(source, { mode: 'defaultInstance' }), /abstract class/);
+});
+
+test('fails on incomplete or ambiguous constructor, accessor and top-level selections', () => {
+  const cls = 'class Example { run() {} }';
+  for (const extra of [
+    'const k = 1, unrelated = start();', 'let k = 1;', 'export default function k() {}',
+    'import {k} from "./dep";', 'declare const k:number;', 'const k=1;const k=2;', 'const other=42;',
+  ]) {
+    assert.throws(() => project(extra + cls, { declarations: ['k'] }), /Example\.ts:/);
+  }
+  for (const values of [{ heritage: 1 }, { heritage: true }, { declarations: ['k', 'k'] },
+    { declarations: ['Example'] }, { declarations: 'k' }, { declarations: ['k()'] }]) {
+    assert.throws(() => project(cls, values), /Example\.ts:/);
+  }
+  for (const members of ['constructor(a:number); constructor() {}', 'constructor() {} constructor() {}']) {
+    assert.throws(() => project('class Example { ' + members + ' }', { members: ['constructor'] }), /Example\.ts:/);
+  }
+  assert.throws(() => project('class Example { get run(){return 1} static set run(a:number){} }'), /Duplicate/);
+  assert.throws(() => project('class Example { get run(){return 1} set run(a:number){} run(){} }'), /Duplicate/);
 });

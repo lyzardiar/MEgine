@@ -2,7 +2,7 @@
 // The returned text goes through the normal compiler, never through eval.
 export function projectClass(ts, id, source, selection) {
   function invalid(message) { throw new Error(id + ': ' + message); }
-  const { className, members, mode, instanceName } = selection ?? {};
+  const { className, members, mode, instanceName, heritage = false, declarations = [] } = selection ?? {};
   const identifier = name => typeof name === 'string' && ts.isIdentifierText(name, ts.ScriptTarget.Latest);
   const binding = name => identifier(name) && ts.stringToToken(name) === undefined &&
     !['arguments', 'eval', 'exports', 'module', 'require'].includes(name);
@@ -13,9 +13,16 @@ export function projectClass(ts, id, source, selection) {
     invalid('Invalid projection instanceName');
   }
   if (!Array.isArray(members) || !members.length) invalid('Expected a nonempty members list');
+  if (typeof heritage !== 'boolean') invalid('Invalid projection heritage');
+  if (!Array.isArray(declarations) || declarations.some(name => !binding(name) ||
+      name === className || name === instanceName) || new Set(declarations).size !== declarations.length) {
+    invalid('Expected unique top-level declaration names');
+  }
+  const helpers = new Set(declarations);
+  const included = new Set();
   const wanted = new Set();
   for (const name of members) {
-    if (!identifier(name) || ['constructor', 'prototype', '__proto__'].includes(name)) {
+    if (!identifier(name) || ['prototype', '__proto__'].includes(name)) {
       invalid('Invalid projection member name');
     }
     if (wanted.has(name)) invalid('Duplicate projection member ' + name);
@@ -35,6 +42,25 @@ export function projectClass(ts, id, source, selection) {
   const classes = [];
   for (const statement of file.statements) {
     if (ts.isClassDeclaration(statement) && statement.name?.text === className) classes.push(statement);
+    // Only explicitly selected, standalone value declarations. In particular,
+    // never retain a sibling initializer from a multi-variable statement.
+    if (helpers.size) {
+      const variable = ts.isVariableStatement(statement) ? statement.declarationList : null;
+      const names = variable ? variable.declarations.map(d => d.name.text) : [statement.name?.text];
+      const name = names.find(n => helpers.has(n));
+      if (name) {
+        const supported = (variable && (variable.flags & ts.NodeFlags.Const) &&
+            names.length === 1 && variable.declarations[0].initializer) ||
+          (ts.isFunctionDeclaration(statement) && statement.body) || ts.isEnumDeclaration(statement);
+        if (!supported || statement.modifiers?.some(m => m.kind === ts.SyntaxKind.DefaultKeyword ||
+            m.kind === ts.SyntaxKind.DeclareKeyword)) {
+          at(statement.getStart(file), 'Expected one concrete function, const or enum for ' + name);
+        }
+        if (included.has(name)) at(statement.getStart(file), 'Duplicate top-level declaration ' + name);
+        included.add(name);
+        keep(statement);
+      }
+    }
     if (!ts.isImportDeclaration(statement) || !statement.importClause) continue;
     const { name, namedBindings } = statement.importClause;
     const names = name ? [name.text] : [];
@@ -42,36 +68,66 @@ export function projectClass(ts, id, source, selection) {
       if (ts.isNamespaceImport(namedBindings)) names.push(namedBindings.name.text);
       else for (const element of namedBindings.elements) names.push(element.name.text);
     }
-    if (names.includes(className) || names.includes(instanceName)) {
+    if (names.includes(className) || names.includes(instanceName) || names.some(n => helpers.has(n))) {
       at(statement.getStart(file), 'Import conflicts with projection binding');
     }
     // Leave value-use analysis and type-only import elision to transpileModule.
     if (names.length) keep(statement);
   }
+  for (const name of helpers) {
+    if (!included.has(name)) invalid('Missing top-level declaration ' + name);
+  }
   if (classes.length !== 1) invalid('Expected exactly one top-level class ' + className);
   const declaration = classes[0];
   const abstract = node => node.modifiers?.some(mod =>
     mod.kind === ts.SyntaxKind.AbstractKeyword || mod.kind === ts.SyntaxKind.DeclareKeyword);
-  if (abstract(declaration)) at(declaration.getStart(file), 'Cannot project an abstract or declared class');
-  // Keep the class shell without decorators, export modifiers or heritage.
+  if (declaration.modifiers?.some(mod => mod.kind === ts.SyntaxKind.DeclareKeyword) ||
+      (abstract(declaration) && mode === 'defaultInstance')) {
+    at(declaration.getStart(file), 'Cannot project an ambient class or instantiate an abstract class');
+  }
+  // Preserve runtime inheritance only when requested. Implements clauses,
+  // class decorators and old export modifiers are intentionally not run.
+  const base = declaration.heritageClauses?.find(c => c.token === ts.SyntaxKind.ExtendsKeyword);
+  if (heritage) {
+    if (!base) invalid('Expected a base class for ' + className);
+    keep(base);
+  }
   for (const token of declaration.getChildren(file)) {
     if ([ts.SyntaxKind.ClassKeyword, ts.SyntaxKind.OpenBraceToken, ts.SyntaxKind.CloseBraceToken]
       .includes(token.kind)) keep(token);
   }
   keep(declaration.name);
-  const found = new Set();
+  const found = new Map();
+  const isStatic = node => !!node.modifiers?.some(mod => mod.kind === ts.SyntaxKind.StaticKeyword);
+  const paired = (a, b) => isStatic(a) === isStatic(b) &&
+    ((ts.isGetAccessorDeclaration(a) && ts.isSetAccessorDeclaration(b)) ||
+     (ts.isSetAccessorDeclaration(a) && ts.isGetAccessorDeclaration(b)));
+  function checkSuper(node) {
+    if (node.kind === ts.SyntaxKind.SuperKeyword) {
+      at(node.getStart(file), 'Selecting super requires heritage: true');
+    }
+    if (!ts.isClassLike(node)) ts.forEachChild(node, checkSuper);
+  }
   for (const member of declaration.members) {
-    if (!member.name) continue;
-    if (ts.isComputedPropertyName(member.name)) {
+    const ctor = ts.isConstructorDeclaration(member);
+    if (!member.name && !ctor) continue;
+    if (member.name && ts.isComputedPropertyName(member.name)) {
       at(member.getStart(file), 'Computed member names cannot be matched statically');
     }
-    const name = member.name.text;
+    const name = ctor ? 'constructor' : member.name.text;
     if (!wanted.has(name)) continue;
-    if (found.has(name)) at(member.getStart(file), 'Duplicate or overloaded member ' + name);
-    if (abstract(member) || !(ts.isPropertyDeclaration(member) || (ts.isMethodDeclaration(member) && member.body))) {
-      at(member.getStart(file), 'Expected a concrete property or method for ' + name);
+    const previous = found.get(name);
+    if (found.has(name) && (!previous || !paired(previous, member))) {
+      at(member.getStart(file), 'Duplicate or overloaded member ' + name);
     }
-    found.add(name);
+    const callable = ctor || ts.isMethodDeclaration(member) || ts.isGetAccessorDeclaration(member) ||
+      ts.isSetAccessorDeclaration(member);
+    if ((name === 'constructor' && !ctor) || abstract(member) ||
+        !(ts.isPropertyDeclaration(member) || (callable && member.body))) {
+      at(member.getStart(file), 'Expected a concrete class member for ' + name);
+    }
+    if (!heritage) checkSuper(member);
+    found.set(name, previous ? null : member);
     keep(member);
   }
   for (const name of wanted) {
