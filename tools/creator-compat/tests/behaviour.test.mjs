@@ -318,3 +318,40 @@ test('unmarked or unsafe atlas keys and sprite paths fail before publication', t
     components: [{ ...f.settings, resourceRoots: ['../art'] }] });
   assert.throws(() => compileProject(ts, f.project), /resource roots/);
 });
+
+test('startup can hydrate scene state and use an imported scene field without a shortcut', async t => {
+  const f = fixture(t);
+  const route = {name: 'destination', document: 'assets/Fight.prefab'};
+  f.write('CreatorScripts/main.ts', `
+    export { Greeting } from './Greeting';
+    export const globals = {Message:'test'};
+    export function setup(c,bridge,host){
+      c.hydrated = host().scene.getSessionValue('stage');
+      c.enter = () => bridge.loadScene('destination');
+    }
+    export function launch(c){ c.title.string=c.hydrated; c.enter(); }
+  `);
+  const result = prepareComponent(ts, f.root, { ...options, sceneFields: [route] }, prefab);
+  assert.deepEqual(result.behaviour.sceneFields, [route]);
+  const api = await evaluate(result.output);
+  assert.equal(api.fields.destination.type, 'string');
+  const a = instance();
+  const ctx = () => {
+    const value = a.context();
+    value.scene.getSessionValue = key => key === 'stage' ? '10' : 'other';
+    return value;
+  };
+  a.receiver.destination = 'assets/scenes/Fight.mscene.ron';
+  for (const hook of ['onAwake','onEnable','onStart']) api[hook].call(a.receiver, ctx());
+  assert.deepEqual(a.calls.slice(-2), ['10', a.receiver.destination]);
+  assert.throws(() => prepareComponent(ts, f.root, { ...options, sceneFields: [route,route] }, prefab), /unique scene/);
+  assert.throws(() => prepareComponent(ts, f.root,
+    { ...options, sceneFields: [{ ...route, name: 'icon' }] }, prefab), /Duplicate scene/);
+  f.write('CreatorScripts/main.ts', `
+    export { Greeting } from './Greeting';
+    export const globals = {Message:'test'};
+    export function setup(c,bridge){bridge.loadScene('constructor')}
+  `);
+  const invalid = await evaluate(prepareComponent(ts, f.root, options, prefab).output);
+  assert.throws(() => invalid.onAwake.call(a.receiver,ctx()), /Unknown scene field/);
+});

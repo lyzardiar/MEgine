@@ -9,7 +9,8 @@ export function createBehaviour(spec, makeModules) {
   const states = new WeakMap();
   const fields = Object.create(null);
   for (const { name } of spec.bindings) fields[name] = { type: 'entity' };
-  for (const name of Object.values(spec.shortcuts)) fields[name] = { type: 'string', default: '' };
+  const scenes = new Set(spec.sceneBindings);
+  for (const name of scenes) fields[name] = { type: 'string', default: '' };
 
   // All buttons reference the same script asset as their actual component.
   // Relay instances have no app module graph or lifecycle of their own.
@@ -206,7 +207,14 @@ export function createBehaviour(spec, makeModules) {
       instance.onLoad?.();
       return instance;
     }
-    const bridge = Object.freeze({ mount });
+    function loadScene(name) {
+      if (!scenes.has(name)) throw new Error('Unknown scene field ' + name);
+      if (!receiver[name]) throw new Error('Missing scene reference ' + name);
+      return host().scene.load(receiver[name]);
+    }
+    // setup may use the active context to hydrate a session before onLoad.
+    // Both accessors expire when the callback returns, just like launch/frame.
+    const bridge = Object.freeze({ mount, loadScene });
     let entry, component;
     function awake() {
       entry = load(spec.entry);
@@ -230,7 +238,7 @@ export function createBehaviour(spec, makeModules) {
         if (!value) throw new Error('Missing ' + type + ' binding ' + spec.className + '.' + name);
         component[name] = value;
       }
-      entry.setup?.(component, bridge);
+      entry.setup?.(component, bridge, host);
       for (const handler of handlers) {
         if (typeof component[handler] !== 'function') throw new Error('Missing button handler ' + handler);
       }
@@ -263,7 +271,7 @@ export function createBehaviour(spec, makeModules) {
               if (Object.keys(spec.shortcuts).length) {
                 for (const key of ctx.getInput().keysPressed) {
                   if (Object.hasOwn(spec.shortcuts, key) && receiver[spec.shortcuts[key]]) {
-                    ctx.scene.load(receiver[spec.shortcuts[key]]);
+                    loadScene(spec.shortcuts[key]);
                     return;
                   }
                 }

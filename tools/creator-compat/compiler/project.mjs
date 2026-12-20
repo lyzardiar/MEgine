@@ -53,7 +53,8 @@ export function prepareComponent(ts, folder, options, objects) {
   });
   const clicks = scanClicks(objects, scan.ownerComponent, buttonComponents);
   const handlers = [...new Set(clicks.map(event => event.handler))];
-  const settings = { ...runtime, script, className, source, bindings: scan.bindings, handlers };
+  const settings = { ...runtime, script, className, source, bindings: scan.bindings, handlers,
+    sceneBindings: sceneFields.map(field => field.name) };
   const compiled = compileComponent(ts, root, settings, {});
   const sidecar = '(\n    schema_version: 2,\n    guid: ((' + scan.guidBytes.join(', ') +
     ')),\n    importer: Script,\n)\n';

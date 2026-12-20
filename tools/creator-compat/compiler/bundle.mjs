@@ -92,12 +92,22 @@ function metadata(settings, graph, resources) {
       throw new Error('Invalid clip for ' + name);
     }
   }
+  const scenes = settings.sceneBindings ?? [];
+  if (!Array.isArray(scenes) || scenes.length > 256 || new Set(scenes).size !== scenes.length) {
+    throw new Error('Expected unique scene bindings');
+  }
+  for (const name of scenes) {
+    field(name);
+    if (names.has(name)) throw new Error('Duplicate scene binding ' + name);
+  }
   for (const [key, name] of Object.entries(shortcuts)) {
     field(name);
     if (!/^[a-zA-Z0-9]+$/.test(key) || names.has(name)) throw new Error('Invalid shortcut ' + key);
   }
+  const sceneBindings = [...new Set([...scenes, ...Object.values(shortcuts)])];
+  if (sceneBindings.length + names.size > 256) throw new Error('Too many script fields');
   const deps = Object.fromEntries(Object.entries(graph.modules).map(([id, { deps }]) => [id, deps]));
-  return { entry: graph.entry, className, bindings: allBindings, handlers, shortcuts, clips, deps,
+  return { entry: graph.entry, className, bindings: allBindings, handlers, shortcuts, sceneBindings, clips, deps,
     ...spriteResources(resources, settings.resourceRoots) };
 }
 
