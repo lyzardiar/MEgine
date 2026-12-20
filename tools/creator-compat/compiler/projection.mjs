@@ -2,7 +2,7 @@ import { localCalls } from './local-calls.mjs';
 
 // Preserve the source offsets consumed by TypeScript's source-map writer.
 // The returned text goes through the normal compiler, never through eval.
-export function projectClass(ts, id, source, selection, published) {
+export function projectClass(ts, id, source, selection, published, inspect) {
   function invalid(message) { throw new Error(id + ': ' + message); }
   const { className, members, mode, instanceName, heritage = false, followThisCalls = false, ccclass, declarations = [], objectKeys } = selection ?? {};
   const identifier = name => typeof name === 'string' && ts.isIdentifierText(name, ts.ScriptTarget.Latest);
@@ -212,11 +212,16 @@ export function projectClass(ts, id, source, selection, published) {
       .includes(token.kind)) keep(token);
   }
   keep(declaration.name);
-  if (followThisCalls) {
-    localCalls(ts, file, declaration, wanted, true);
+  if (followThisCalls || inspect) {
+    const calls = localCalls(ts, file, declaration, wanted, followThisCalls);
     for (const name of wanted) {
       if (!safeMember(name)) invalid('Invalid referenced member ' + name);
     }
+    inspect?.({
+      file: id, className, requested: members.length, members: [...wanted],
+      added: [...wanted].slice(members.length),
+      omittedCalls: calls.filter(call => !wanted.has(call.method)),
+    });
   }
   const found = new Map();
   const isStatic = node => !!node.modifiers?.some(mod => mod.kind === ts.SyntaxKind.StaticKeyword);

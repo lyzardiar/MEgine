@@ -145,7 +145,7 @@ function dependencies(ts, id, code, resolve, projections, reads) {
 
 export function compileGraph(ts, {
   root, entry, redirects = {}, projections = {}, strictProjectionImports = false, externals = ['cc', 'cc/env'],
-  maxModules = 4096, maxBytes = 64 * 1024 * 1024, sourceMap = false,
+  maxModules = 4096, maxBytes = 64 * 1024 * 1024, sourceMap = false, inspectProjection,
 }) {
   for (const [name, limit] of Object.entries({ maxModules, maxBytes })) {
     if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Invalid ' + name);
@@ -223,7 +223,7 @@ export function compileGraph(ts, {
       if (selected.has(id)) {
         const exports = new Map();
         published.set(id, exports);
-        input = projectClass(ts, id, source, selected.get(id), exports);
+        input = projectClass(ts, id, source, selected.get(id), exports, inspectProjection);
       }
       const emitted = transpile(ts, id, input, sourceMap && id.endsWith('.ts'));
       if (emitted.map) {

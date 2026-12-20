@@ -5,7 +5,7 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import ts from 'typescript';
 import { bundle } from '../compiler/bundle.mjs';
-import { compileProject, prepareComponent } from '../compiler/project.mjs';
+import { auditProject, compileProject, prepareComponent } from '../compiler/project.mjs';
 
 const uuid = '1435c4ec-1896-4399-8cf1-49b75c26ea54';
 const source = `import { _decorator, Component, Label, Sprite, SpriteFrame, resources, tween, sp } from 'cc';
@@ -938,6 +938,43 @@ test('dynamic Spine validates destinations, detaches destroyed components and re
   s.step(10, (c, sp, valid) => assert.equal(valid(c.sheet), false));
   assert.deepEqual(s.completed, []);
   s.invoke('onDestroy');
+});
+
+test('read-only project audit locates calls omitted by each component without evaluating modules', t => {
+  const f = fixture(t);
+  const readSettings = JSON.parse(readFileSync(path.join(f.project, 'ProjectSettings/CreatorScripts.json')));
+  f.write('CreatorScripts/helper.ts', [
+    'throw Error("never evaluate game code");',
+    'export class Helper {',
+    '  go() { this.engage(); }',
+    '  engage() { this.end(); }',
+    '  end() {}',
+    '}',
+  ].join('\n'));
+  f.write('CreatorScripts/main.ts', 'export { Helper } from "./helper";');
+  const projection = { className: 'Helper', mode: 'namedClass', members: ['go'] };
+  const component = readSettings.components[0];
+  component.projections = { 'helper.ts': projection };
+  f.write('ProjectSettings/CreatorScripts.json', readSettings);
+  const files = () => readdirSync(f.project, { recursive: true }).sort()
+    .map(name => [name, statSync(path.join(f.project, name)).mtimeMs]);
+  const before = files();
+  const result = auditProject(ts, f.project);
+  assert.equal(result.modules, 2);
+  assert.equal(result.omittedCalls, 1);
+  assert.deepEqual(result.entries[0].classes[0], {
+    file: 'helper.ts', className: 'Helper', requested: 1, members: ['go'], added: [],
+    omittedCalls: [{ caller: 'go', method: 'engage', line: 3, column: 15 }],
+  });
+  assert.deepEqual(files(), before);
+  projection.followThisCalls = true;
+  f.write('ProjectSettings/CreatorScripts.json', readSettings);
+  const complete = auditProject(ts, f.project);
+  assert.equal(complete.omittedCalls, 0);
+  assert.deepEqual(complete.entries[0].classes[0].added, ['engage', 'end']);
+  component.entry = '../outside.ts';
+  f.write('ProjectSettings/CreatorScripts.json', readSettings);
+  assert.throws(() => auditProject(ts, f.project), /Invalid project path/);
 });
 
 test('frame queue dispatch belongs to the current update and never leaks across scenes', async t => {

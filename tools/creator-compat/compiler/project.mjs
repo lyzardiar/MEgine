@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto';
 import path from 'node:path';
 import { bundle, checkGenerated, sha256, validateResourceRoots } from './bundle.mjs';
 import { retireMap } from './sidecars.mjs';
+import { compileGraph } from './graph.mjs';
 import { cache, snapshot } from './cache.mjs';
 import { runtimeButtonNodes, scanClicks, validateHandlers } from './clicks.mjs';
 import { scanBindings, scanFields } from './bindings.mjs';
@@ -211,14 +212,44 @@ function requireRegisteredSprites(resources, registry) {
   }
 }
 
-export function compileProject(compiler, folder) {
-  const project = rootPath(folder);
-  const root = rootPath(path.join(project, 'CreatorScripts'));
-  const { id, settings, resources, registry } = configuration(project);
+function checkedComponents(settings) {
   const { schemaVersion, components } = settings;
   if (schemaVersion !== 1 || !Array.isArray(components) || !components.length || components.length > 64) {
     throw new Error('Unsupported or empty ' + settingsFile);
   }
+  return components;
+}
+
+// Inspect the modules reachable from the configured roots without executing
+// game code or touching generated scripts, caches, source maps or assets.
+// A host may supply omitted methods, so these findings are advisory.
+export function auditProject(ts, folder) {
+  const project = rootPath(folder);
+  const root = rootPath(path.join(project, 'CreatorScripts'));
+  const components = checkedComponents(json(read(project, settingsFile, MiB)));
+  const files = new Set();
+  let omittedCalls = 0;
+  const entries = components.map(({ className, entry, redirects, projections, strictProjectionImports }) => {
+    const classes = [];
+    const graph = compileGraph(ts, {
+      root, entry, redirects, projections, strictProjectionImports,
+      maxModules: 1024, maxBytes: 8 * MiB,
+      inspectProjection: item => {
+        classes.push(item);
+        omittedCalls += item.omittedCalls.length;
+      },
+    });
+    for (const id of graph.files) files.add(id);
+    return { className, entry, modules: graph.files.length, classes };
+  });
+  return { entries, modules: files.size, omittedCalls };
+}
+
+export function compileProject(compiler, folder) {
+  const project = rootPath(folder);
+  const root = rootPath(path.join(project, 'CreatorScripts'));
+  const { id, settings, resources, registry } = configuration(project);
+  const components = checkedComponents(settings);
   requireResourceRoots(components, resources);
   requireRegisteredSprites(resources, registry);
   const view = snapshot(root, id);
