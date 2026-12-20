@@ -350,6 +350,71 @@ test('Vec2 supports projectile direction and zero-length vectors without modifyi
     assert.equal(v2(0, 1).cross(v2(1, 0)), -1);
 });
 
+function listLayout() {
+    const sizes = [[200, 180, .5, 1], [40, 12, 0, .5], [20, 15, .5, .5], [16, 20, 1, 1]];
+    const positions = [[0, 0], [7, 9], [7, 10], [7, 11]];
+    const active = [true, true, true, true], writes = [];
+    const host = {
+        getNodeInfo: ({ lo }) => ({
+            active: active[lo], children: lo ? [] : [id(1), id(2), id(3)],
+            parent: lo ? id(0) : null, name: 'row-' + lo,
+        }),
+        getFixedRect: e => sizes[e.lo], setFixedRect: (e, size) => { sizes[e.lo] = size; writes.push(e.lo); },
+        getAnchoredPosition: e => positions[e.lo],
+        setAnchoredPosition: (e, pos) => { positions[e.lo] = pos; writes.push(e.lo); },
+        getTransform: e => ({ position: [0, 0, 4], scale: e.lo === 1 ? [-2, 1, 1] : [1, 1, 1] }),
+        setActive: (e, value) => { active[e.lo] = value; },
+    };
+    const api = createNodes(() => host, { unscheduleAll() {} });
+    const root = api.nodeFor(id(0));
+    const layout = root.addComponent(api.cc.Layout);
+    assert.equal(root.getComponent('cc.Layout'), layout);
+    assert.throws(() => root.addComponent('cc.Layout'), /Duplicate/);
+    return { ...api, layout, root, sizes, positions, writes };
+}
+
+test('attached Layout sizes the container around active rows and preserves cross-axis positions', () => {
+    const { root, layout, sizes, positions, writes, cc, flushLayouts, beginFrame } = listLayout();
+    const { Layout } = cc;
+    Object.assign(layout, { type: Layout.Type.VERTICAL, resizeMode: Layout.ResizeMode.CONTAINER,
+        paddingTop: 4, paddingBottom: 8, spacingY: 3 });
+    root.children[1].active = false;
+    flushLayouts();
+    assert.deepEqual(sizes[0], [200, 47, .5, 1]);
+    assert.deepEqual(positions.slice(1), [[7, -10], [7, 10], [7, -19]]);
+    writes.length = 0;
+    beginFrame();
+    flushLayouts();
+    assert.deepEqual(writes, []);
+    layout.enabled = false;
+    root.children[1].active = true;
+    flushLayouts();
+    assert.deepEqual(writes, []);
+    Object.assign(layout, { type: Layout.Type.HORIZONTAL, enabled: true, spacingX: 4,
+        affectedByScale: true, horizontalDirection: Layout.HorizontalDirection.RIGHT_TO_LEFT });
+    layout.updateLayout();
+    assert.equal(sizes[0][0], 124);
+    assert.deepEqual(positions.slice(1), [[62, -10], [-32, 10], [-46, -19]]);
+});
+
+test('fixed-column grids arrange native children, handle reversed flow and validate constraints', () => {
+    const { layout, sizes, positions, cc: { Layout }, flushLayouts } = listLayout();
+    Object.assign(layout, { type: Layout.Type.GRID, resizeMode: Layout.ResizeMode.CHILDREN,
+        constraint: Layout.Constraint.FIXED_COL, constraintNum: 2, spacingX: 5, spacingY: 2,
+        cellSize: { width: 30, height: 30 } });
+    layout.updateLayout();
+    assert.deepEqual(sizes.slice(1).map(s => s.slice(0, 2)), [[30, 30], [30, 30], [30, 30]]);
+    assert.deepEqual(positions.slice(1), [[-100, -15], [-50, -15], [-70, -32]]);
+    layout.resizeMode = Layout.ResizeMode.CONTAINER;
+    layout.startAxis = Layout.AxisDirection.VERTICAL;
+    layout.verticalDirection = Layout.VerticalDirection.BOTTOM_TO_TOP;
+    flushLayouts();
+    assert.equal(sizes[0][0], 65);
+    assert.deepEqual(positions.slice(1), [[-32.5, -165], [-17.5, -133], [32.5, -150]]);
+    layout.constraintNum = 0;
+    assert.throws(() => flushLayouts(), /constraintNum/);
+});
+
 function fixedFixture() {
     const writes = [];
     let stored = Object.freeze([120, 60, 0.5, 0.5]);

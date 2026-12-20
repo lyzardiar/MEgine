@@ -719,6 +719,7 @@ export function createBehaviour(spec, makeModules) {
               for (const [child, state] of added) {
                 if (state.started && state.active && child.enabled !== false) child.lateUpdate?.(arg);
               }
+              nodes.flushLayouts();
               break;
             }
             case 'click': component.onCanvasClick?.(arg); break;

@@ -344,6 +344,114 @@ export function createNodes(host, clock, scripts) {
     }
 
     function groupAlpha(node) { return read(node, 'groupAlpha', 'getCanvasGroupAlpha'); }
+    // Explicitly attached Layout components work on the imported, fixed
+    // RectTransforms. Staged positions and sizes remain visible this frame.
+    const layouts = new Set();
+    class Layout extends Component {
+        static Type = Object.freeze({ NONE: 0, HORIZONTAL: 1, VERTICAL: 2, GRID: 3 });
+        static ResizeMode = Object.freeze({ NONE: 0, CONTAINER: 1, CHILDREN: 2 });
+        static AxisDirection = Object.freeze({ HORIZONTAL: 0, VERTICAL: 1 });
+        static VerticalDirection = Object.freeze({ BOTTOM_TO_TOP: 0, TOP_TO_BOTTOM: 1 });
+        static HorizontalDirection = Object.freeze({ LEFT_TO_RIGHT: 0, RIGHT_TO_LEFT: 1 });
+        static Constraint = Object.freeze({ NONE: 0, FIXED_ROW: 1, FIXED_COL: 2 });
+        constructor() {
+            super();
+            this.enabled = true;
+            this.type = Layout.Type.NONE;
+            this.resizeMode = Layout.ResizeMode.NONE;
+            this.cellSize = new Size(40, 40);
+            this.startAxis = Layout.AxisDirection.HORIZONTAL;
+            this.horizontalDirection = Layout.HorizontalDirection.LEFT_TO_RIGHT;
+            this.verticalDirection = Layout.VerticalDirection.TOP_TO_BOTTOM;
+            this.constraint = Layout.Constraint.NONE;
+            this.constraintNum = 2;
+            this.spacingX = this.spacingY = 0;
+            this.paddingLeft = this.paddingRight = this.paddingTop = this.paddingBottom = 0;
+            this.affectedByScale = false;
+        }
+        updateLayout() {
+            if (!this.enabled || this.type === Layout.Type.NONE || !this.node.activeInHierarchy) return;
+            const box = this.node.getComponent(UITransform);
+            if (!box) throw new Error('Layout requires a fixed UITransform');
+            const children = this.node.children.filter(child => child.active);
+            if (!children.length) return;
+            const grid = this.type === Layout.Type.GRID;
+            const vertical = grid ? this.startAxis === Layout.AxisDirection.VERTICAL : this.type === Layout.Type.VERTICAL;
+            const main = vertical ? 1 : 0, cross = 1 - main;
+            const reverse = [this.horizontalDirection === 1, this.verticalDirection === 1];
+            const padding = [[this.paddingLeft, this.paddingRight], [this.paddingBottom, this.paddingTop]];
+            const gap = [this.spacingX, this.spacingY];
+            const size = [box.width, box.height];
+            const anchor = [box.anchorX, box.anchorY];
+            const inset = axis => padding[axis][0] + padding[axis][1];
+            if (![...gap, ...padding[0], ...padding[1]].every(Number.isFinite)) {
+                throw new RangeError('Layout spacing and padding must be finite');
+            }
+            let limit = Infinity;
+            if (grid && this.constraint !== Layout.Constraint.NONE) {
+                if (!Number.isInteger(this.constraintNum) || this.constraintNum < 1) {
+                    throw new RangeError('Layout constraintNum must be a positive integer');
+                }
+                const fixedMain = this.constraint === (vertical ? Layout.Constraint.FIXED_ROW : Layout.Constraint.FIXED_COL);
+                limit = fixedMain ? this.constraintNum : Math.ceil(children.length / this.constraintNum);
+            }
+            const available = size[main] - inset(main);
+            const rows = [];
+            let row;
+            for (const child of children) {
+                const rect = child.getComponent(UITransform);
+                if (!rect) throw new Error('Layout child requires a fixed UITransform: ' + child.name);
+                const scale = this.affectedByScale ? child.scale : { x: 1, y: 1 };
+                const axes = [Math.abs(scale.x), Math.abs(scale.y)];
+                const dims = [rect.width, rect.height];
+                if (this.resizeMode === Layout.ResizeMode.CHILDREN) {
+                    if (grid) rect.setContentSize(this.cellSize);
+                    else if (axes[main] > 0) {
+                        dims[main] = Math.max(0, (available - (children.length - 1) * gap[main]) / children.length / axes[main]);
+                        rect.setContentSize(...dims);
+                    }
+                }
+                const extent = [rect.width * axes[0], rect.height * axes[1]];
+                if (!row || row.items.length >= limit ||
+                    (grid && limit === Infinity && row.used + gap[main] + extent[main] > available + 1e-6)) {
+                    row = { items: [], used: 0, depth: 0 };
+                    rows.push(row);
+                }
+                const offset = row.used + (row.items.length ? gap[main] : 0);
+                const pivot = [scale.x < 0 ? 1 - rect.anchorX : rect.anchorX, scale.y < 0 ? 1 - rect.anchorY : rect.anchorY];
+                row.items.push({ child, offset, extent, pivot });
+                row.used = offset + extent[main];
+                row.depth = Math.max(row.depth, extent[cross]);
+            }
+            if (this.resizeMode === Layout.ResizeMode.CONTAINER) {
+                if (grid) {
+                    size[cross] = inset(cross) + rows.reduce((sum, line) => sum + line.depth, 0) + (rows.length - 1) * gap[cross];
+                } else size[main] = inset(main) + rows[0].used;
+                box.setContentSize(Math.max(0, size[0]), Math.max(0, size[1]));
+            }
+            const position = (item, axis, offset) => Math.fround(reverse[axis]
+                ? size[axis] * (1 - anchor[axis]) - padding[axis][1] - offset - (1 - item.pivot[axis]) * item.extent[axis]
+                : -size[axis] * anchor[axis] + padding[axis][0] + offset + item.pivot[axis] * item.extent[axis]);
+            let depth = 0;
+            for (const line of rows) {
+                for (const item of line.items) {
+                    const p = item.child.position;
+                    const xy = [p.x, p.y];
+                    xy[main] = position(item, main, item.offset);
+                    if (grid) xy[cross] = position(item, cross, depth);
+                    if (p.x !== xy[0] || p.y !== xy[1]) item.child.setPosition(xy[0], xy[1], p.z);
+                }
+                depth += line.depth + gap[cross];
+            }
+        }
+    }
+    function flushLayouts() {
+        for (const layout of layouts) {
+            if (!layout.isValid) layouts.delete(layout);
+            else layout.updateLayout();
+        }
+    }
+
     class UIOpacity extends Component {
         get opacity() { return groupAlpha(this.node) * 255; }
         set opacity(value) {
@@ -402,7 +510,7 @@ export function createNodes(host, clock, scripts) {
             if (fixedRect(node) != null) yield nativeComponent(node, UITransform);
         }
     }
-    const nativeTypes = new Map([['AudioSource', AudioSource], ['Label', Label], ['RichText', RichText], ['Sprite', Sprite], ['UIOpacity', UIOpacity], ['UITransform', UITransform], ['Component', Component]]);
+    const nativeTypes = new Map([['Layout', Layout], ['AudioSource', AudioSource], ['Label', Label], ['RichText', RichText], ['Sprite', Sprite], ['UIOpacity', UIOpacity], ['UITransform', UITransform], ['Component', Component]]);
     function nativeComponent(node, klass) {
         let instance = node._nativeComponents.get(klass);
         if (!instance) {
@@ -641,6 +749,13 @@ export function createNodes(host, clock, scripts) {
         }
         getComponent(type) { return components(this, type).next().value ?? null; }
         addComponent(type) {
+            if (type === Layout || type === 'Layout' || type === 'cc.Layout') {
+                if (this.getComponent(Layout)) throw new Error('Duplicate Layout on ' + this.name);
+                if (!this.getComponent(UITransform)) throw new Error('Layout requires a fixed UITransform');
+                const layout = bindComponent(this, new Layout());
+                layouts.add(layout);
+                return layout;
+            }
             if (type === AudioSource || type === 'AudioSource' || type === 'cc.AudioSource') {
                 return bindComponent(this, new AudioSource());
             }
@@ -799,19 +914,20 @@ export function createNodes(host, clock, scripts) {
                 clock.unscheduleAll(component);
             }
         }
+        layouts.clear();
         snapshots.clear();
         nodes.clear();
         disposed = true;
     }
     return {
         cc: { view, EventTarget, Quat, quat: (...args) => new Quat(...args), Vec2, Vec3, v2: (...args) => new Vec2(...args), v3: (...args) => new Vec3(...args),
-            Asset, Component, Label, RichText, Sprite, SpriteFrame, Node, UIOpacity, UITransform, AudioClip, AudioSource, Prefab, instantiate, isValid,
+            Asset, Component, Label, RichText, Sprite, SpriteFrame, Node, UIOpacity, UITransform, Layout, AudioClip, AudioSource, Prefab, instantiate, isValid,
             Size, Rect, size: (...args) => new Size(...args), rect: (...args) => new Rect(...args),
             random, randomRange, randomRangeInt, setRandGenerator,
             CCInteger: new PrimitiveType('Integer', 0), CCFloat: new PrimitiveType('Float', 0),
             CCBoolean: new PrimitiveType('Boolean', false), CCString: new PrimitiveType('String', ''),
             Color, color: (...args) => new Color(...args), clamp, Enum },
         registerSkeleton(type) { nativeTypes.set('sp.Skeleton', type); },
-        nodeFor, bindComponent, audioClip, prefabPool, cancelPrefab, beginFrame, dispose,
+        nodeFor, bindComponent, audioClip, prefabPool, cancelPrefab, beginFrame, flushLayouts, dispose,
     };
 }
