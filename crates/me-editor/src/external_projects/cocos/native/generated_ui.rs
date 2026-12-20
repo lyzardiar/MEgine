@@ -17,7 +17,26 @@ pub(super) struct GeneratedUi {
     pub(super) owner_component: usize,
     #[serde(default)]
     prepend: bool,
+    #[serde(default)]
+    replace_setup_pose: bool,
     nodes: Vec<Node>,
+}
+
+impl GeneratedUi {
+    /// Only an explicitly selected replacement with an authored frame may
+    /// suppress attachments. Normal generated controls leave the pose intact.
+    pub(super) fn replacement_owner(&self) -> Result<Option<usize>, String> {
+        if !self.replace_setup_pose {
+            return Ok(None);
+        }
+        if !self.nodes.iter().any(|node| node.sprite_resource.is_some()) {
+            return Err(format!(
+                "replaceSetupPose on {} requires a generated spriteResource",
+                self.owner_component
+            ));
+        }
+        Ok(Some(self.owner_component))
+    }
 }
 
 #[derive(Deserialize)]

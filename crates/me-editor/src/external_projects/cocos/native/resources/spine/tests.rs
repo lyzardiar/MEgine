@@ -85,16 +85,7 @@ fn script_spine_clips_validate_canvas_selection_and_page_limits() {
     }
 }
 
-#[test]
-fn script_spine_clips_compose_slot_order_motion_and_terminal_frames_without_a_skeleton_node() {
-    let artifacts =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/E578/spine-script");
-    fs::create_dir_all(&artifacts).unwrap();
-    let temp = me_project::StagingDir::new(&artifacts.canonicalize().unwrap()).unwrap();
-    let root = temp.path().join("Source");
-    let out = temp.path().join("Native");
-    let recipe = temp.path().join("selection.meimport.json");
-    native::tests::fixture(&root);
+fn write_figure(root: &Path) -> (Rgba<u8>, Rgba<u8>) {
     let dir = root.join("assets/resources/actors");
     fs::create_dir_all(&dir).unwrap();
     let animation = json!({
@@ -136,6 +127,76 @@ fn script_spine_clips_compose_slot_order_motion_and_terminal_frames_without_a_sk
     RgbaImage::from_fn(2, 1, |x, _| if x == 0 { red } else { green })
         .save(dir.join("figure.png"))
         .unwrap();
+    (red, green)
+}
+
+#[test]
+fn replace_setup_pose_is_opt_in_per_skeleton_and_needs_a_resolved_display() {
+    use sha2::{Digest, Sha256};
+    let temp = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = temp.path().join("Source");
+    native::tests::fixture(&root);
+    write_figure(&root);
+    let source = root.join("assets/Menu.prefab");
+    let mut prefab = serde_json::from_slice::<Value>(&fs::read(&source).unwrap()).unwrap();
+    prefab[1]["_components"].as_array_mut().unwrap().push(json!({"__id__":6}));
+    prefab.as_array_mut().unwrap().push(json!({
+        "__type__":"sp.Skeleton","node":{"__id__":1},"_skeletonData":{"__uuid__":UUID},
+        "defaultSkin":"default","defaultAnimation":"<None>","loop":true
+    }));
+    fs::write(&source, prefab.to_string()).unwrap();
+    let digest = Sha256::digest(fs::read(source).unwrap());
+    let recipe = temp.path().join("selection.meimport.json");
+    let spec = json!({"schemaVersion":1, "documents":["assets/Menu.prefab"],
+        "scriptSpineClips":[selection("Move")],"ports":["ui.json"]});
+    fs::write(&recipe, spec.to_string()).unwrap();
+    let run = |name: &str, views: Value| {
+        let out = temp.path().join(name);
+        let port = json!({
+            "document":"assets/Menu.prefab","sourceSha256":format!("{digest:x}"),"generatedUi":views
+        });
+        fs::write(temp.path().join("ui.json"), port.to_string()).unwrap();
+        let args: Vec<OsString> = vec![
+            "--import-cocos".into(), root.clone().into_os_string(),
+            "--import-to".into(), out.clone().into_os_string(),
+            "--import-recipe".into(), recipe.clone().into_os_string(),
+        ];
+        let result = native::import(&args);
+        if result.is_err() { assert!(!out.exists()); }
+        result.map(|_| me_scene::load_scene_ron(&out.join("assets/scenes/Menu.mscene.ron")).unwrap())
+    };
+    let mut view = json!({"ownerComponent":6,"replaceSetupPose":true,"nodes":[
+        {"key":1,"name":"Display","rect":{},"spriteResource":"actors/figure/Move/000"}
+    ]});
+    let mut invalid = view.clone();
+    invalid["ownerComponent"] = json!(3);
+    assert!(run("WrongOwner", json!([invalid])).err().unwrap().contains("sp.Skeleton"));
+    invalid = view.clone();
+    invalid["nodes"][0].as_object_mut().unwrap().remove("spriteResource");
+    assert!(run("NoFrame", json!([invalid])).err().unwrap().contains("spriteResource"));
+    invalid["nodes"][0]["spriteResource"] = json!("actors/figure/Move/999");
+    assert!(run("Missing", json!([invalid])).err().unwrap().contains("Move/999"));
+    assert!(run("Conflict", json!([view,view])).err().unwrap().contains("Duplicate"));
+    let replacement = run("Replacement", json!([view])).unwrap();
+    let images = |scene: &me_scene::SceneAsset| scene.entities.iter().filter(|e| e.ui_image.is_some()).count();
+    assert_eq!(images(&replacement), 1);
+    assert!(replacement.entities.iter().any(|e| e.name == "Display" && e.ui_image.is_some()));
+    view.as_object_mut().unwrap().remove("replaceSetupPose");
+    let original = run("Unchanged", json!([view])).unwrap();
+    assert_eq!(images(&original), 3);
+}
+
+#[test]
+fn script_spine_clips_compose_slot_order_motion_and_terminal_frames_without_a_skeleton_node() {
+    let artifacts =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/E578/spine-script");
+    fs::create_dir_all(&artifacts).unwrap();
+    let temp = me_project::StagingDir::new(&artifacts.canonicalize().unwrap()).unwrap();
+    let root = temp.path().join("Source");
+    let out = temp.path().join("Native");
+    let recipe = temp.path().join("selection.meimport.json");
+    native::tests::fixture(&root);
+    let (red, green) = write_figure(&root);
     use sha2::{Digest, Sha256};
     let digest = Sha256::digest(fs::read(root.join("assets/Menu.prefab")).unwrap());
     let author = |frame: Value| {

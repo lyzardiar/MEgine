@@ -92,7 +92,7 @@ impl Converter<'_> {
         &mut self,
         src: &Scene,
         name: &str,
-        mut animated: HashMap<usize, super::skeletons::Playback>,
+        mut animated: HashMap<usize, super::skeletons::Display>,
     ) -> Result<(SceneAsset, Details), String> {
         let is_prefab = src.path.to_ascii_lowercase().ends_with(".prefab");
         let root = src.node(src.root).ok_or("Missing scene root")?;
@@ -257,7 +257,7 @@ impl Converter<'_> {
         node: &Node,
         record: &mut EntityRecord,
         report: &mut Details,
-        animated: &mut HashMap<usize, super::skeletons::Playback>,
+        animated: &mut HashMap<usize, super::skeletons::Display>,
         camera: &super::camera::Selection,
     ) -> Result<Vec<(usize, usize, Attachment)>, String> {
         let mut images = Vec::new();
@@ -284,7 +284,11 @@ impl Converter<'_> {
                         report.note(node, i, "Skeleton has no native Canvas RectTransform; setup attachments were omitted");
                         continue;
                     }
-                    if let Some(clip)=animated.remove(&i) {
+                    if let Some(display)=animated.remove(&i) {
+                        let super::skeletons::Display::Animation(clip) = display else {
+                            report.note(node, i, "Setup attachments replaced by an explicitly selected script image");
+                            continue;
+                        };
                         if record.animation_player_2d.replace(clip.player).is_some(){
                             return Err(format!("Multiple native animations on {}", node.name));
                         }

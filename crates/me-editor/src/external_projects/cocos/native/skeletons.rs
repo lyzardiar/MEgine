@@ -23,6 +23,11 @@ pub(super) struct SkeletonClip {
     #[serde(default)]
     script_triggered: bool,
 }
+pub(super) enum Display {
+    Animation(Playback),
+    ScriptFrame,
+}
+
 pub(super) struct Playback {
     pub parts: Vec<Attachment>,
     pub player: SerializedAnimationPlayer2D,

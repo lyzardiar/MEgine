@@ -177,10 +177,20 @@ impl Ports {
         project: &Path,
         catalog: &Catalog,
         src: &Scene,
-    ) -> Result<(HashMap<usize, super::skeletons::Playback>, Vec<Value>), String> {
+    ) -> Result<(HashMap<usize, super::skeletons::Display>, Vec<Value>), String> {
         let mut clips = HashMap::new();
         let mut report = Vec::new();
         if let Some((_, manifest)) = self.documents.get(&src.path) {
+            for view in &manifest.generated_ui {
+                let Some(index) = view.replacement_owner()? else { continue };
+                if !src.component(index).is_some_and(|c| c.enabled && c.raw_type == "sp.Skeleton") {
+                    return Err(format!("replaceSetupPose expects an enabled sp.Skeleton at {index}"));
+                }
+                if clips.insert(index, super::skeletons::Display::ScriptFrame).is_some() {
+                    return Err(format!("Duplicate replaceSetupPose at {index}"));
+                }
+                report.push(json!({"ownerComponent":index,"replaceSetupPose":true}));
+            }
             let limit = 512 * 1024 * 1024;
             let mut left = limit - self.sheet_bytes;
             for request in &manifest.skeleton_clips {
@@ -188,7 +198,7 @@ impl Ports {
                     return Err("Duplicate Spine loop port".into());
                 }
                 let (playback, item) = request.bake(project, catalog, src, &mut left)?;
-                clips.insert(request.owner_component, playback);
+                clips.insert(request.owner_component, super::skeletons::Display::Animation(playback));
                 report.push(item);
             }
             self.sheet_bytes = limit - left;
