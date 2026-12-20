@@ -124,6 +124,33 @@ function mountedFixture(t, setup = 'bridge.mount(page.node.children[0], Button);
   return { child, objects, prepare };
 }
 
+test('faulted update releases direct and mounted receivers even when native destroy is skipped', async t => {
+  const { output } = mountedFixture(t, `
+    bridge.mount(page.node.children[0], Button);
+    page.update = () => { if (page.fail) throw Error('original fault'); };
+    page.fail = true;
+  `).prepare();
+  const api = (await import('data:text/javascript;base64,' + Buffer.from(output).toString('base64'))).default;
+  const id = lo => ({ hi: 0, lo });
+  const ctx = {
+    entity: id(10),
+    getNodeInfo: e => ({ name: 'node' + e.lo, active: true, children: e.lo === 10 ? [id(11)] : [] }),
+  };
+  function start() {
+    const receiver = {};
+    for (const hook of ['onAwake', 'onEnable', 'onStart']) api[hook].call(receiver, ctx);
+    return receiver;
+  }
+  const failed = start();
+  assert.throws(() => api.onUpdate.call(failed, ctx, 0.016), /original fault/);
+  // Native script slots in the faulted state receive no teardown callback.
+  const next = start();
+  api.onDestroy.call(failed, ctx);
+  assert.throws(() => start(), /Ambiguous button receiver/);
+  api.onDestroy.call(next, ctx);
+  api.onDestroy.call(start(), ctx);
+});
+
 test('mounted callbacks dispatch to the serialized target', async t => {
   await exerciseReceivers(mountedFixture(t).prepare());
 });

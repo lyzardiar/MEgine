@@ -661,25 +661,20 @@ export function createBehaviour(spec, makeModules) {
       }
       entry.setup?.(component, bridge, host);
       component.onLoad?.();
-      try {
-        if (direct.length) register(component, direct);
-        for (const { className } of [...mountedHandlers, ...dynamicHandlers]) {
-          if (!mounted.some(child => child.constructor === classes.get(className))) {
-            throw new Error('Missing mounted button receiver ' + className + ' during setup');
-          }
+      if (direct.length) register(component, direct);
+      for (const { className } of [...mountedHandlers, ...dynamicHandlers]) {
+        if (!mounted.some(child => child.constructor === classes.get(className))) {
+          throw new Error('Missing mounted button receiver ' + className + ' during setup');
         }
-        for (const child of mounted) registerMounted(child);
-        ready = true;
-      } catch (error) {
-        disconnect();
-        throw error;
       }
+      for (const child of mounted) registerMounted(child);
+      ready = true;
     }
     function invoke(ctx, event, arg) {
       if (current) throw new Error('Reentrant component callback');
       current = ctx;
-      nodes.beginFrame();
       try {
+        nodes.beginFrame();
         if (event === 'awake') awake();
         else if (component) {
           switch (event) {
@@ -760,6 +755,12 @@ export function createBehaviour(spec, makeModules) {
           }
         }
         clock.flush();
+      } catch (error) {
+        // Faulted native slots may never receive onDestroy. Clear only this
+        // owner's routes before propagating the original script exception.
+        endpoint.active = false;
+        disconnect();
+        throw error;
       } finally {
         current = null;
         if (event === 'destroy') {
