@@ -1053,6 +1053,65 @@ test('read-only project audit locates calls omitted by each component without ev
   assert.throws(() => auditProject(ts, f.project), /Invalid project path/);
 });
 
+test('an explicit import retry discards the old module cache and queued work before setup', async t => {
+  const f = fixture(t);
+  f.write('CreatorScripts/data.ts', "export const value = localStorage.getItem('value');");
+  f.write('CreatorScripts/main.ts', `
+    import { RetryableImportError } from '@mengine/creator';
+    import { value } from './data';
+    export { Greeting } from './Greeting';
+    export const globals = { Message:'test' };
+    if (value !== 'ready') {
+      setTimeout(() => { throw Error('leaked timer'); }, 1);
+      throw new RetryableImportError('incomplete import');
+    }
+    export function setup(c) { c.title.string = 'started once'; }
+  `);
+  const api = await evaluate(prepareComponent(ts, f.root, options, prefab).output);
+  const a = instance();
+  const ctx = a.context();
+  let reads = 0;
+  const warnings = [];
+  ctx.storage = { getItem: () => ++reads === 1 ? 'pending' : 'ready' };
+  ctx.log.warn = line => warnings.push(line);
+  api.onAwake.call(a.receiver, ctx);
+  api.onUpdate.call(a.receiver, ctx, 0.25);
+  assert.equal(reads, 2);
+  assert.equal(warnings.length, 1);
+  assert.match(warnings[0], /incomplete import/);
+  assert.equal(a.calls.filter(x => x === 'started once').length, 1);
+});
+
+test('only explicit import failures can retry, never after storage writes or during setup', async t => {
+  for (const [operation, attempts, writes] of [
+    ["throw new RetryableImportError('invalid')", 3, 0],
+    ["throw new Error('invalid')", 1, 0],
+    ["localStorage.setItem('x','1'); throw new RetryableImportError('invalid')", 1, 1],
+    ["localStorage.removeItem('x'); throw new RetryableImportError('invalid')", 1, 1],
+    ["localStorage.clear(); throw new RetryableImportError('invalid')", 1, 1],
+    ["export function setup() { throw new RetryableImportError('invalid'); }", 1, 0],
+    ["export function setup(c) { c.onLoad = () => { throw new RetryableImportError('invalid'); }; }", 1, 0],
+  ]) {
+    const f = fixture(t);
+    f.write('CreatorScripts/main.ts', `
+      import { RetryableImportError } from '@mengine/creator';
+      export { Greeting } from './Greeting';
+      export const globals = { Message:'test' };
+      localStorage.getItem('x');
+      ${operation}
+    `);
+    const api = await evaluate(prepareComponent(ts, f.root, options, prefab).output);
+    const a = instance();
+    const ctx = a.context();
+    let read = 0, wrote = 0;
+    const save = () => { ++wrote; return true; };
+    ctx.storage = { getItem: () => ++read, setItem: save, clear: save };
+    assert.throws(() => api.onAwake.call(a.receiver, ctx), /invalid/, operation);
+    assert.equal(read, attempts, operation);
+    assert.equal(wrote, writes, operation);
+  }
+});
+
 test('serialized sprite arrays resolve before onLoad and share the resource cache without partial bindings', async t => {
   const f = fixture(t);
   f.write('CreatorScripts/main.ts', `

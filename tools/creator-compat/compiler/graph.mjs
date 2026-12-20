@@ -145,7 +145,7 @@ function dependencies(ts, id, code, resolve, projections, reads) {
 }
 
 export function compileGraph(ts, {
-  root, entry, redirects = {}, projections = {}, strictProjectionImports = false, externals = ['cc', 'cc/env'],
+  root, entry, redirects = {}, projections = {}, strictProjectionImports = false, externals = ['cc', 'cc/env', '@mengine/creator'],
   maxModules = 4096, maxBytes = 64 * 1024 * 1024, sourceMap = false, inspectProjection, inspectImport, inspectInstance, inspectState, inspectLocal, inspectRedirect,
 }) {
   for (const [name, limit] of Object.entries({ maxModules, maxBytes })) {

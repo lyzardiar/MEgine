@@ -8,6 +8,10 @@ import { createSystem } from './system.mjs';
 // extraction. Each component has its own module cache and owns its async work.
 export function createBehaviour(spec, makeModules) {
   const states = new WeakMap();
+  // Host adapters may reject an inconsistent, otherwise valid module
+  // snapshot. Only a failure during import can request a fresh module graph.
+  class RetryableImportError extends Error {}
+  const retryable = new WeakSet();
   const fields = Object.create(null);
   for (const { name } of spec.bindings) fields[name] = { type: 'entity' };
   const scenes = new Set(spec.sceneBindings);
@@ -496,10 +500,12 @@ export function createBehaviour(spec, makeModules) {
     }
     nodes.registerSkeleton(Skeleton);
     cc.sp = { Skeleton, SkeletonData };
-    const system = createSystem(host, clock, console);
+    let wroteStorage = false;
+    const system = createSystem(host, clock, console, () => { wroteStorage = true; });
     cc.sys = system.sys;
     const modules = makeModules({ ...clock, console, localStorage: system.localStorage, globalThis: system.globalThis });
-    const cache = new Map([['cc', { exports: cc }], ['cc/env', {
+    const cache = new Map([['@mengine/creator', { exports: { RetryableImportError } }],
+      ['cc', { exports: cc }], ['cc/env', {
       exports: { EDITOR: false, PREVIEW: false, get NATIVE() { return cc.sys.isNative; },
         get WEB() { return cc.sys.isBrowser; }, DEV: false, DEBUG: false },
     }]]);
@@ -634,7 +640,12 @@ export function createBehaviour(spec, makeModules) {
     });
     let entry, component;
     function awake() {
-      entry = load(spec.entry);
+      try {
+        entry = load(spec.entry);
+      } catch (error) {
+        if (!wroteStorage && error instanceof RetryableImportError) retryable.add(error);
+        throw error;
+      }
       modules.connect(entry.globals || {});
       const Klass = classes.get(spec.className) || entry[spec.className];
       if (!(Klass?.prototype instanceof cc.Component)) {
@@ -785,9 +796,18 @@ export function createBehaviour(spec, makeModules) {
     fields,
     onAwake(ctx) {
       const isRelay = (handlers.size && this.creatorHandler) || (dynamicHandlers.length && this.creatorButton);
-      const invoke = isRelay ? relay(this) : createInstance(this);
-      states.set(this, invoke);
-      invoke(ctx, 'awake');
+      for (let attempt = 1; ; ++attempt) {
+        const invoke = isRelay ? relay(this) : createInstance(this);
+        states.set(this, invoke);
+        try {
+          invoke(ctx, 'awake');
+          return;
+        } catch (error) {
+          states.delete(this);
+          if (!retryable.delete(error) || attempt >= 3) throw error;
+          ctx.log?.warn?.('Retrying module initialization for ' + spec.className + ': ' + error.message);
+        }
+      }
     },
     onEnable(ctx) { states.get(this)(ctx, 'enable'); },
     onStart(ctx) { states.get(this)(ctx, 'start'); },

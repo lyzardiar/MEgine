@@ -1,12 +1,13 @@
 // Functions here execute only inside a gameplay callback. A component can
 // keep its Storage object, but never the borrowed native invocation.
-export function createSystem(host, clock, console) {
+export function createSystem(host, clock, console, beforeWrite) {
   function storage() {
     const target = host().storage;
     if (!target) throw new Error('This MEngine host has no project storage');
     return target;
   }
   function write(key, value) {
+    beforeWrite?.();
     if (storage().setItem(key, value) !== true) {
       const error = new Error('MEngine local storage quota exceeded or callback cannot write');
       error.name = 'QuotaExceededError';
@@ -20,6 +21,7 @@ export function createSystem(host, clock, console) {
     setItem(key, value) { write(String(key), String(value)); },
     removeItem(key) { write(String(key), null); },
     clear() {
+      beforeWrite?.();
       if (!storage().clear()) throw new Error('MEngine local storage cannot be cleared in this callback');
     },
   });
