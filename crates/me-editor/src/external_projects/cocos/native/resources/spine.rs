@@ -49,6 +49,22 @@ impl ScriptSpineClip {
         format!("Spine {} (skin {}, resource {}): {reason}", self.path, self.skin, self.resource())
     }
 
+    // A component can serialize a reference to a skeleton outside resources/.
+    // Require an explicit lookup alias for such clips. The full source path
+    // must still match the UUID-resolved catalog entry, never a disk lookup.
+    fn matches_source(&self, asset_path: &str) -> bool {
+        let Some(root) = asset_path.strip_suffix(".json") else {
+            return false;
+        };
+        let Some((source, _)) = self.path.rsplit_once('/') else {
+            return false;
+        };
+        if let Some(relative) = root.strip_prefix("assets/resources/") {
+            return source == relative;
+        }
+        self.alias.is_some() && root.starts_with("assets/") && source == root
+    }
+
     fn sample<'a>(
         &self,
         catalog: &'a super::super::catalog::Catalog,
@@ -58,11 +74,7 @@ impl ScriptSpineClip {
             .resolve(&self.uuid)
             .filter(|asset| asset.importer == "spine-data" && asset.metadata_field == "uuid")
             .ok_or_else(|| format!("Missing or ambiguous Spine data for {}", self.path))?;
-        let root = asset
-            .path
-            .strip_prefix("assets/resources/")
-            .and_then(|file| file.strip_suffix(".json"));
-        if root != self.path.rsplit_once('/').map(|(path, _)| path) {
+        if !self.matches_source(&asset.path) {
             return Err(format!(
                 "Spine UUID and resource path disagree: {}",
                 self.path

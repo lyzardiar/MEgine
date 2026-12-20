@@ -14,6 +14,23 @@ fn selection(animation: &str) -> Value {
 }
 
 #[test]
+fn serialized_spine_outside_resources_needs_an_alias_and_the_full_catalog_path() {
+    let mut clip: ScriptSpineClip = serde_json::from_value(selection("Move")).unwrap();
+    let asset = "assets/ui/actors/figure.json";
+    assert!(clip.matches_source("assets/resources/actors/figure.json"));
+    assert!(!clip.matches_source(asset));
+    clip.path = "assets/ui/actors/figure/Move".into();
+    assert!(!clip.matches_source(asset));
+    clip.alias = Some("actors/figure/Move".into());
+    assert!(clip.matches_source(asset));
+    assert!(!clip.matches_source("assets/other/actors/figure.json"));
+    assert!(!clip.matches_source("assets/ui/actors/figure.skel"));
+    assert!(!clip.matches_source("assets/resources/actors/figure.json"));
+    clip.path = "outside/figure/Move".into();
+    assert!(!clip.matches_source("outside/figure.json"));
+}
+
+#[test]
 fn script_spine_clips_validate_canvas_selection_and_page_limits() {
     let good = selection("Move");
     let valid = |items: Value| {
