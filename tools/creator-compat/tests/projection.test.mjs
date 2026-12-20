@@ -203,8 +203,39 @@ test('declaration selection rejects ambiguous, missing and non-executable export
   assert.throws(() => select('export const Key = 1, Boot = start();'), /one initialized/);
   assert.throws(() => select('export declare enum Key {}'), /one initialized/);
   assert.throws(() => select('export class Key {}'), /one initialized/);
-  assert.throws(() => select('const Key = 4; export { Key };'), /directly exported/);
+  assert.throws(() => select('const Key = 4; export type { Key };'), /exported value/);
+  assert.throws(() => select('const Key = 4; export { type Key };'), /exported value/);
+  assert.throws(() => select('const Key = 4; export { Key } from "./side";'), /exported value/);
+  assert.throws(() => select('export const Key = 4; export { Key };'), /duplicate projected export/);
+  assert.throws(() => select('const Key = 4; export { Key as __proto__ };'), /Invalid/);
   assert.throws(() => select('export const Other = 3;'), /Missing/);
+});
+
+test('keeps local named and aliased exports of selected values without adjacent side effects', () => {
+  const source = [
+    'import {start} from "./side";',
+    'const ignored = start(); const first = 3; const second = 5;',
+    'export { ignored, first /* , */, ignored as other, second as visible };',
+    'export {first as notLocal} from "./side";',
+  ].join('\n');
+  const selected = projectClass(ts, id, source, { mode: 'declarations', declarations: ['first', 'second'] });
+  assert.equal(selected.indexOf('second as visible'), source.indexOf('second as visible'));
+  const out = {};
+  Function('exports', transpile(selected).code)(out);
+  assert.deepEqual(out, { first: 3, visible: 5 });
+});
+
+test('an original class and a separately exported lookup share one selected module', () => {
+  const source = 'const Paths = {attack: "sound/a", unused: startSDK()};\n' +
+    'class Example { run() { return Paths.attack; } }\n' +
+    'Paths.other = startSDK();\nexport { Paths };';
+  const selected = project(source, { declarations: ['Paths'], objectKeys: { Paths: ['attack'] } });
+  const out = {};
+  Function('exports', transpile(selected).code)(out);
+  assert.equal(new out.Example().run(), 'sound/a');
+  assert.deepEqual(out.Paths, { attack: 'sound/a' });
+  assert.throws(() => project(source.replace('export { Paths };', 'export { Paths as Example };'),
+    { declarations: ['Paths'] }), /duplicate projected export/);
 });
 
 test('factory table selection keeps executable assignments and source offsets for original constructors', () => {

@@ -29,8 +29,8 @@ export function projectClass(ts, id, source, selection) {
   const helpers = new Set(declarations);
   const tables = new Map();
   if (objectKeys !== undefined) {
-    if (!valuesOnly || !objectKeys || typeof objectKeys !== 'object' || Array.isArray(objectKeys)) {
-      invalid('Expected objectKeys on a declaration projection');
+    if (!objectKeys || typeof objectKeys !== 'object' || Array.isArray(objectKeys)) {
+      invalid('Expected a table of keys for selected declarations');
     }
     for (const [name, keys] of Object.entries(objectKeys)) {
       if (!helpers.has(name) || !Array.isArray(keys) || keys.length === 0 ||
@@ -92,12 +92,38 @@ export function projectClass(ts, id, source, selection) {
     ranges.push([initializer.end - 1, statement.end]);
   }
   const classes = [];
-  let exportedValue = false;
+  const exported = new Set();
+  function addExport(node, name) {
+    if (!identifier(name) || ['__esModule', '__proto__', 'default'].includes(name) ||
+        (mode === 'namedClass' && name === className) || exported.has(name)) {
+      at(node.getStart(file), 'Invalid or duplicate projected export ' + name);
+    }
+    exported.add(name);
+  }
+  // A helper can be published separately at the bottom of a source file.
+  // Keep only its own local specifier. In particular, a re-export with the
+  // same name must never pull another module into a projected component.
+  function keepExports(statement) {
+    const clause = statement.exportClause;
+    if (statement.isTypeOnly || statement.moduleSpecifier || !clause || !ts.isNamedExports(clause)) return;
+    const kept = clause.elements.filter(spec => !spec.isTypeOnly && helpers.has((spec.propertyName ?? spec.name).text));
+    if (!kept.length) return;
+    ranges.push([statement.getStart(file), clause.getStart(file) + 1]);
+    const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, source);
+    for (const spec of kept) {
+      addExport(spec, spec.name.text);
+      scanner.setTextPos(spec.end);
+      const comma = scanner.scan() === ts.SyntaxKind.CommaToken;
+      ranges.push([spec.getStart(file), comma ? scanner.getTextPos() : spec.end]);
+    }
+    ranges.push([clause.end - 1, statement.end]);
+  }
   for (const statement of file.statements) {
     if (ts.isClassDeclaration(statement) && statement.name?.text === className) classes.push(statement);
     // Only explicitly selected, standalone value declarations. In particular,
     // never retain a sibling initializer from a multi-variable statement.
     if (helpers.size) {
+      if (ts.isExportDeclaration(statement)) keepExports(statement);
       const variable = ts.isVariableStatement(statement) ? statement.declarationList : null;
       const names = variable ? variable.declarations.map(d => d.name.text) : [statement.name?.text];
       const name = names.find(n => helpers.has(n));
@@ -110,7 +136,7 @@ export function projectClass(ts, id, source, selection) {
           at(statement.getStart(file), 'Expected one initialized let, const, concrete function or enum for ' + name);
         }
         if (included.has(name)) at(statement.getStart(file), 'Duplicate top-level declaration ' + name);
-        if (statement.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) exportedValue = true;
+        if (statement.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) addExport(statement, name);
         included.add(name);
         if (tables.has(name)) keepTable(statement, name, variable?.declarations[0].initializer);
         else keep(statement);
@@ -133,7 +159,7 @@ export function projectClass(ts, id, source, selection) {
     if (!included.has(name)) invalid('Missing top-level declaration ' + name);
   }
   if (valuesOnly) {
-    if (!exportedValue) invalid('Select at least one directly exported value declaration');
+    if (!exported.size) invalid('Select at least one exported value declaration');
     return retain(source, ranges).join('');
   }
   if (classes.length !== 1) invalid('Expected exactly one top-level class ' + className);
