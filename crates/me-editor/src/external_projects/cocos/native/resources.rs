@@ -7,19 +7,26 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::{fs, path::Path};
 
 const MAX_SPRITES: usize = 256;
+const MAX_ATLAS_FRAMES: usize = 512;
+const MAX_ATLAS_OUTPUT_BYTES: u64 = 128 * 1024 * 1024;
 const SUFFIX: &str = "/spriteFrame";
 
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct ScriptSprite {
     path: String,
     uuid: String,
+    #[serde(default)]
+    atlas: bool,
+    #[serde(default)]
+    preserve_original: bool,
 }
 
 pub(super) fn validate(entries: &[ScriptSprite]) -> Result<(), String> {
-    if entries.len() > MAX_SPRITES {
+    let packed = entries.iter().filter(|entry| entry.atlas).count();
+    if packed > MAX_ATLAS_FRAMES || entries.len() - packed > MAX_SPRITES {
         return Err(format!(
-            "scriptSprites exceeds the {MAX_SPRITES} entry limit"
+            "scriptSprites permits up to {MAX_SPRITES} image frames and {MAX_ATLAS_FRAMES} atlas frames"
         ));
     }
     let mut paths = HashSet::new();
@@ -27,7 +34,8 @@ pub(super) fn validate(entries: &[ScriptSprite]) -> Result<(), String> {
     for entry in entries {
         let path = &entry.path;
         if path.len() > 512
-            || !path.ends_with(SUFFIX)
+            || !path.contains('/')
+            || (!entry.atlas && (!path.ends_with(SUFFIX) || entry.preserve_original))
             || path.contains('\\')
             || path.chars().any(char::is_control)
             || path.split('/').any(|part| part == ".")
@@ -47,29 +55,62 @@ pub(super) fn validate(entries: &[ScriptSprite]) -> Result<(), String> {
     Ok(())
 }
 
-// Creator addresses an image child by extensionless image path and child name.
-// Check both sides of the binding: two different UUIDs can have the same load key.
+// The decode cache bounds source pages. Separately cap expansion of tiny
+// subframes into large transparent canvases before writing any script sprites.
+fn atlas_bytes(data: &Value, original: bool) -> Result<u64, String> {
+    let dims = if original {
+        ["rawWidth", "rawHeight"]
+    } else {
+        ["width", "height"]
+    };
+    dims.into_iter().try_fold(4_u64, |size, key| {
+        data[key]
+            .as_f64()
+            .filter(|n| *n >= 1.0 && *n <= f64::from(u32::MAX) && n.fract() == 0.0)
+            .and_then(|n| size.checked_mul(n as u64))
+            .ok_or_else(|| "Invalid scriptSprites atlas dimensions".to_owned())
+    })
+}
+
+// Index the selection by extensionless resource and child name. Check both
+// directions in one pass per sidecar: even an unselected sibling can shadow
+// a selected key. Matching is exact, but case-only collisions are unsafe.
 fn check_bindings(catalog: &Catalog, entries: &[ScriptSprite]) -> Result<(), String> {
-    let requested: HashMap<_, _> = entries
-        .iter()
-        .map(|entry| (entry.path.strip_suffix(SUFFIX).unwrap(), entry))
-        .collect();
+    let mut requested = HashMap::<String, HashMap<String, &ScriptSprite>>::new();
+    for entry in entries {
+        let (stem, name) = entry
+            .path
+            .rsplit_once('/')
+            .ok_or("Invalid scriptSprites path")?;
+        requested
+            .entry(stem.to_lowercase())
+            .or_default()
+            .insert(name.to_lowercase(), entry);
+    }
     let mut found = HashSet::new();
+    let mut remaining = MAX_ATLAS_OUTPUT_BYTES;
     for asset in catalog
         .assets
         .entries()
         .iter()
-        .filter(|a| !a.directory && a.kind == "image")
+        .filter(|a| !a.directory && matches!(a.kind.as_str(), "image" | "sprite-atlas"))
     {
         let Some(relative) = asset.path.strip_prefix("assets/resources/") else {
             continue;
         };
-        let Some((stem, _)) = relative.rsplit_once('.') else {
+        let Some((stem, extension)) = relative.rsplit_once('.') else {
             continue;
         };
-        let Some(entry) = requested.get(stem) else {
+        let atlas = asset.kind == "sprite-atlas";
+        if atlas && !extension.eq_ignore_ascii_case("plist") {
+            continue;
+        }
+        let Some(children) = requested.get(&stem.to_lowercase()) else {
             continue;
         };
+        if !atlas && !children.contains_key("spriteframe") {
+            continue;
+        }
         let meta_path = format!("{}.meta", asset.path);
         let bytes = catalog
             .source
@@ -78,28 +119,61 @@ fn check_bindings(catalog: &Catalog, entries: &[ScriptSprite]) -> Result<(), Str
         let Some(bytes) = bytes else { continue };
         let metadata: Value = serde_json::from_slice(&bytes).map_err(error)?;
         for (id, frame) in metadata["subMetas"].as_object().into_iter().flatten() {
-            if frame["importer"] != "sprite-frame" || frame["name"] != "spriteFrame" {
+            if frame["importer"] != "sprite-frame" || (!atlas && frame["name"] != "spriteFrame") {
                 continue;
             }
-            let resolved = catalog.assets.resolve(&entry.uuid).ok_or_else(|| {
-                format!("Missing or ambiguous SpriteFrame UUID for {}", entry.path)
-            })?;
-            if resolved.path != asset.path
-                || resolved.metadata_field != format!("subMetas.{id}.uuid")
-                || frame["uuid"].as_str().and_then(canonical_uuid).as_ref() != Some(&resolved.id)
-                || resolved.id.split_once('@')
-                    != asset.uuid.as_deref().map(|parent| (parent, id.as_str()))
-                || !found.insert(stem)
-            {
-                return Err(format!(
-                    "Ambiguous or mismatched SpriteFrame binding for {}",
-                    entry.path
-                ));
+            let names = [
+                frame["name"].as_str(),
+                if atlas {
+                    frame["displayName"].as_str()
+                } else {
+                    None
+                },
+            ];
+            let mut matched = None;
+            for name in names.into_iter().flatten().filter(|name| !name.is_empty()) {
+                let Some(entry) = children.get(&name.to_lowercase()) else {
+                    continue;
+                };
+                // Both labels can refer to the same subframe.
+                if matched == Some(entry.path.as_str()) {
+                    continue;
+                }
+                matched = Some(entry.path.as_str());
+                let resolved = catalog.assets.resolve(&entry.uuid).ok_or_else(|| {
+                    format!("Missing or ambiguous SpriteFrame UUID for {}", entry.path)
+                })?;
+                if entry.atlas != atlas
+                    || !names
+                        .into_iter()
+                        .flatten()
+                        .any(|n| entry.path == format!("{stem}/{n}"))
+                    || resolved.path != asset.path
+                    || resolved.metadata_field != format!("subMetas.{id}.uuid")
+                    || frame["uuid"].as_str().and_then(canonical_uuid).as_ref()
+                        != Some(&resolved.id)
+                    || resolved.id.split_once('@')
+                        != asset.uuid.as_deref().map(|parent| (parent, id.as_str()))
+                    || !found.insert(entry.path.as_str())
+                {
+                    return Err(format!(
+                        "Ambiguous or mismatched SpriteFrame binding for {}",
+                        entry.path
+                    ));
+                }
+                if atlas {
+                    remaining = remaining
+                        .checked_sub(atlas_bytes(&frame["userData"], entry.preserve_original)?)
+                        .ok_or("scriptSprites atlas output exceeds 128 MiB")?;
+                }
             }
         }
     }
-    if let Some(stem) = requested.keys().find(|stem| !found.contains(**stem)) {
-        return Err(format!("Missing SpriteFrame at {stem}{SUFFIX}"));
+    if let Some(entry) = entries
+        .iter()
+        .find(|entry| !found.contains(entry.path.as_str()))
+    {
+        return Err(format!("Missing SpriteFrame at {}", entry.path));
     }
     Ok(())
 }
@@ -118,9 +192,10 @@ pub(super) fn import(
             converter.project,
             &converter.catalog.source,
             &converter.catalog.assets,
-            &json!({"_type":0,"_spriteFrame":{"__uuid__":entry.uuid}}),
+            &json!({"_type":0,"_isTrimmedMode":!entry.preserve_original,
+                "_spriteFrame":{"__uuid__":entry.uuid}}),
         )?;
-        by_path.insert(&entry.path, json!({
+        by_path.insert(entry.path.as_str(), json!({
             "spritePath": image.sprite_path,
             "spriteGuid": image.sprite_guid.ok_or("Imported SpriteFrame lost its GUID")?.to_string(),
             "spriteSliceId": image.sprite_slice_id
@@ -134,6 +209,13 @@ pub(super) fn import(
             "schemaVersion":1,"sprites":by_path.values().collect::<Vec<_>>()
         }),
     )?;
+    // Only the compatibility compiler needs this marker. Native packaging
+    // consumes plain ScriptImageSprite values, with no Creator-only fields.
+    for entry in entries.iter().filter(|entry| entry.atlas) {
+        if let Some(reference) = by_path.get_mut(entry.path.as_str()) {
+            reference["atlas"] = json!(true);
+        }
+    }
     write_json(
         &converter.project.join("Migration/script-resources.json"),
         &by_path,
@@ -154,6 +236,8 @@ mod tests {
         ScriptSprite {
             path: path.into(),
             uuid: format!("{UUID}@f9941"),
+            atlas: false,
+            preserve_original: false,
         }
     }
 
@@ -185,6 +269,158 @@ mod tests {
             .is_err()
         );
         assert!(validate(&(0..=MAX_SPRITES).map(|_| entry(KEY)).collect::<Vec<_>>()).is_err());
+    }
+
+    #[test]
+    fn script_sprites_bound_atlas_selection_separately_and_reject_collisions() {
+        let atlas = |i| ScriptSprite {
+            path: format!("picture/hero/run{i}"),
+            uuid: format!("{UUID}@a{i}"),
+            atlas: true,
+            preserve_original: true,
+        };
+        let mut items: Vec<_> = (0..MAX_SPRITES)
+            .map(|i| ScriptSprite {
+                uuid: format!("{UUID}@i{i}"),
+                ..entry(&format!("image{i}/spriteFrame"))
+            })
+            .chain((0..MAX_ATLAS_FRAMES).map(atlas))
+            .collect();
+        validate(&items).unwrap();
+        items.push(atlas(MAX_ATLAS_FRAMES));
+        assert!(validate(&items).is_err());
+        items.pop();
+        items.push(entry(KEY));
+        assert!(validate(&items).is_err());
+        for path in ["hero", "../hero/name", "hero/.", "hero/", "hero//name"] {
+            assert!(
+                validate(&[ScriptSprite {
+                    path: path.into(),
+                    ..atlas(1)
+                }])
+                .is_err()
+            );
+        }
+        assert!(
+            validate(&[
+                entry(KEY),
+                ScriptSprite {
+                    path: KEY.to_uppercase(),
+                    ..atlas(2)
+                }
+            ])
+            .is_err()
+        );
+        assert!(
+            validate(&[ScriptSprite {
+                preserve_original: true,
+                ..entry(KEY)
+            }])
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn script_sprites_import_plist_by_name_and_display_name_with_image_sibling() {
+        const SHEET: &str = "00000000-0000-4000-8000-000000000456";
+        let artifacts = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tmp/docs-artifacts/E572/script-atlas");
+        fs::create_dir_all(&artifacts).unwrap();
+        let temp = StagingDir::new(&artifacts.canonicalize().unwrap()).unwrap();
+        let root = temp.path().join("Source");
+        let out = temp.path().join("Native");
+        let recipe = temp.path().join("selection.meimport.json");
+        super::super::tests::fixture(&root);
+        let dir = root.join("assets/resources/picture");
+        fs::create_dir_all(&dir).unwrap();
+        let page = image::RgbaImage::from_fn(2, 1, |x, _| image::Rgba([x as u8 + 3, 4, 5, 255]));
+        page.save(dir.join("hero.png")).unwrap();
+        let texture = format!("{UUID}@tex");
+        let image = json!({"importer":"image","uuid":UUID,"subMetas":{
+            "tex":{"importer":"texture","uuid":texture,
+                "userData":{"isUuid":true,"imageUuidOrDatabaseUri":UUID}},
+            "f9941":{"importer":"sprite-frame","name":"spriteFrame","uuid":format!("{UUID}@f9941"),
+                "userData":{"isUuid":true,"imageUuidOrDatabaseUri":texture}}
+        }});
+        fs::write(dir.join("hero.png.meta"), image.to_string()).unwrap();
+        fs::write(dir.join("hero.plist"), "<plist/>").unwrap();
+        let frame = |id: &str, name: &str, display: &str, x: u32| {
+            json!({
+                "importer":"sprite-frame","name":name,"displayName":display,"uuid":format!("{SHEET}@{id}"),
+                "userData":{"isUuid":true,"imageUuidOrDatabaseUri":texture,"atlasUuid":SHEET,
+                    "trimX":x,"trimY":0,"width":1,"height":1,"rawWidth":3,"rawHeight":3,
+                    "rotated":false,"offsetX":0,"offsetY":0}
+            })
+        };
+        let sheet = json!({"importer":"sprite-atlas","uuid":SHEET,
+            "userData":{"format":3,"textureUuid":texture,"atlasTextureName":"hero.png"},
+            "subMetas":{"a":frame("a","Run","Run",0),"b":frame("b","Stop","Idle",1)}
+        });
+        let save = |meta: &Value| fs::write(dir.join("hero.plist.meta"), meta.to_string()).unwrap();
+        let args: Vec<OsString> = vec![
+            "--import-cocos".into(),
+            root.into_os_string(),
+            "--import-to".into(),
+            out.clone().into_os_string(),
+            "--import-recipe".into(),
+            recipe.clone().into_os_string(),
+        ];
+        let select = |name: &str| {
+            fs::write(&recipe, json!({
+            "schemaVersion":1,"documents":["assets/Menu.prefab"],"scriptSprites":[
+                {"path":KEY,"uuid":format!("{UUID}@f9941")},
+                {"path":name,"uuid":format!("{SHEET}@a"),"atlas":true,"preserveOriginal":true},
+                {"path":"picture/hero/Idle","uuid":format!("{SHEET}@b"),"atlas":true}
+            ]
+        }).to_string()).unwrap()
+        };
+        save(&sheet);
+        for wrong in ["picture/hero/Stop", "picture/other/Run", "picture/hero/run"] {
+            select(wrong);
+            assert!(super::super::import(&args).is_err());
+            assert!(!out.exists());
+        }
+        select("picture/hero/Run");
+        let mut bad = sheet.clone();
+        bad["subMetas"]["b"]["name"] = json!("RUN");
+        save(&bad);
+        assert!(super::super::import(&args).is_err());
+        assert!(!out.exists());
+        bad["subMetas"]["b"]["name"] = json!("spriteFrame");
+        save(&bad);
+        assert!(super::super::import(&args).is_err());
+        assert!(!out.exists());
+        bad = sheet.clone();
+        bad["subMetas"]["a"]["userData"]["rawWidth"] = json!(8192);
+        bad["subMetas"]["a"]["userData"]["rawHeight"] = json!(8192);
+        save(&bad);
+        assert!(super::super::import(&args).unwrap_err().contains("128 MiB"));
+        assert!(!out.exists());
+        save(&sheet);
+        super::super::import(&args).unwrap();
+        let read = |file: &str| {
+            serde_json::from_slice::<Value>(&fs::read(out.join(file)).unwrap()).unwrap()
+        };
+        let map = read("Migration/script-resources.json");
+        let settings = read("ProjectSettings/ScriptSprites.json");
+        let refs = settings["sprites"].as_array().unwrap();
+        assert_eq!(refs.len(), 3);
+        assert!(refs.iter().all(|r| r.get("atlas").is_none()));
+        assert!(refs.contains(&map[KEY]));
+        let load = |key: &str| {
+            let row = &map[key];
+            assert_eq!(row["atlas"], true);
+            assert!(refs.iter().any(|r| r["spriteGuid"] == row["spriteGuid"]));
+            image::open(out.join(row["spritePath"].as_str().unwrap()))
+                .unwrap()
+                .into_rgba8()
+        };
+        let run = load("picture/hero/Run");
+        let idle = load("picture/hero/Idle");
+        assert_eq!(run.dimensions(), (3, 3));
+        assert_eq!(run.get_pixel(1, 1), page.get_pixel(0, 0));
+        assert_eq!(idle.dimensions(), (1, 1));
+        assert_eq!(idle.get_pixel(0, 0), page.get_pixel(1, 0));
     }
 
     #[test]

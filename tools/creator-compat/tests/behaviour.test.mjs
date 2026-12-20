@@ -263,3 +263,58 @@ test('explicitly deferred properties and supplemental controls revalidate before
   f.write('CreatorScripts/Greeting.ts', source);
   assert.throws(() => compileProject(ts, f.project), /deferred field reward/);
 });
+
+test('atlas frame loading preserves identity, path boundaries and strict native references', async t => {
+  const f = fixture(t);
+  f.write('CreatorScripts/main.ts', `
+    import { resources, SpriteAtlas, SpriteFrame } from 'cc';
+    export {Greeting} from './Greeting';
+    export const globals = {Message:'ok'};
+    export function launch(c) {
+      resources.load('art/units', SpriteAtlas, (err, atlas) => {
+        if (err) throw err;
+        const f = atlas.getSpriteFrame('move_00');
+        if (!f || f.name !== 'move_00' || atlas.getSpriteFrame('x') !== null ||
+            atlas.getSpriteFrames().length !== 1 || Object.hasOwn(f.nativeRef, 'atlas')) throw Error('bad atlas');
+        resources.load('art/units/move_00', SpriteFrame, (e, frame) => {
+          if (e || f !== frame) throw Error('unstable frame');
+          c.icon.spriteFrame = frame;
+        });
+        resources.load('art/units2', SpriteAtlas, (e, other) => {
+          if (!e || other) throw Error('unexpected atlas');
+          c.title.string = String(performance.now());
+        });
+      });
+    }`);
+  f.write('Migration/script-resources.json', {
+    'art/units/move_00': { ...ref, atlas: true },
+    'art/units2/hidden': { ...ref, spritePath: 'assets/hidden.png', atlas: true },
+    'art/units/spriteFrame': ref,
+  });
+  f.write('ProjectSettings/CreatorScripts.json', { schemaVersion: 1,
+    components: [{ ...f.settings, resourceRoots: ['art/units'] }] });
+  compileProject(ts, f.project);
+  assert.doesNotMatch(f.read(), /assets\/hidden/);
+  const api = await evaluate(f.read());
+  const a = instance();
+  for (const hook of ['onAwake','onEnable','onStart']) api[hook].call(a.receiver, a.context());
+  assert.equal(a.calls.includes('assets/a.png'), false);
+  for (let i = 0; i < 2; ++i) api.onUpdate.call(a.receiver, a.context(), 0.125);
+  assert.deepEqual(a.calls.slice(-2), ['assets/a.png', '250']);
+  api.onDestroy.call(a.receiver, a.context());
+});
+
+test('unmarked or unsafe atlas keys and sprite paths fail before publication', t => {
+  const f = fixture(t);
+  const original = f.read();
+  for (const [key, row] of [['atlas/name', ref], ['../abc/x', { ...ref, atlas: true }],
+    ['a/b/c', { ...ref, atlas: 1 }], ['a/spriteFrame', { ...ref, spritePath: 'assets/../bad.png' }]]) {
+    f.write('Migration/script-resources.json', { [key]: row });
+    assert.throws(() => compileProject(ts, f.project), /Invalid SpriteFrame/);
+    assert.equal(f.read(), original);
+  }
+  f.write('Migration/script-resources.json', {});
+  f.write('ProjectSettings/CreatorScripts.json', { schemaVersion: 1,
+    components: [{ ...f.settings, resourceRoots: ['../art'] }] });
+  assert.throws(() => compileProject(ts, f.project), /resource roots/);
+});

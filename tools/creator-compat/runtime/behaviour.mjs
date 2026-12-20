@@ -76,17 +76,42 @@ export function createBehaviour(spec, makeModules) {
     };
     cc.tween = motions.tween;
     cc.Tween = motions.Tween;
+    const atlases = new Map();
+    function frameAt(path) {
+      if (!frames.has(path)) {
+        const frame = new cc.SpriteFrame(spec.resources[path]);
+        frame.name = path.slice(path.lastIndexOf('/') + 1);
+        frames.set(path, frame);
+      }
+      return frames.get(path);
+    }
+    cc.SpriteAtlas = class SpriteAtlas {
+      constructor(path) {
+        this.name = path.slice(path.lastIndexOf('/') + 1);
+        this.frames = new Map(spec.atlases[path].map(name => [name, frameAt(path + '/' + name)]));
+      }
+      getSpriteFrame(name) { return this.frames.get(name) ?? null; }
+      getSpriteFrames() { return Array.from(this.frames.values()); }
+    };
     cc.resources = {
       load(path, type, done) {
         if (done == null) { done = type; type = cc.SpriteFrame; }
         if (typeof done !== 'function') throw new TypeError('resources.load needs a callback');
         clock.setTimeout(() => {
+          if (type === cc.SpriteAtlas) {
+            if (!Object.hasOwn(spec.atlases, path)) {
+              done(new Error('No imported SpriteAtlas for ' + path), null);
+              return;
+            }
+            if (!atlases.has(path)) atlases.set(path, new cc.SpriteAtlas(path));
+            done(null, atlases.get(path));
+            return;
+          }
           if (type !== cc.SpriteFrame || !Object.hasOwn(spec.resources, path)) {
             done(new Error('No imported SpriteFrame for ' + path), null);
             return;
           }
-          if (!frames.has(path)) frames.set(path, new cc.SpriteFrame(spec.resources[path]));
-          done(null, frames.get(path));
+          done(null, frameAt(path));
         }, 0);
       },
     };
@@ -287,6 +312,7 @@ export function createBehaviour(spec, makeModules) {
           clock.dispose();
           cache.clear();
           frames.clear();
+          atlases.clear();
           tracks.clear();
         }
       }

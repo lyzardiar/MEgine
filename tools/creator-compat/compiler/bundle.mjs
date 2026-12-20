@@ -30,6 +30,32 @@ function checkGlobals(ts, globals) {
   }
 }
 
+// Project resource tables are data. Keep the native image reference separate
+// from atlas metadata, and let a behaviour carry only its own resource roots.
+function spriteResources(resources, roots) {
+  const safe = s => typeof s === 'string' && Buffer.byteLength(s) <= 512 &&
+    !/[\\:\u0000-\u001f\u007f]/.test(s) && s.split('/').every(p => p && p !== '.' && p !== '..');
+  if (!resources || Array.isArray(resources) || typeof resources !== 'object') throw new Error('Invalid SpriteFrame map');
+  if (roots !== undefined && (!Array.isArray(roots) || roots.some(r => !safe(r)) ||
+      roots.length > 512 || new Set(roots).size !== roots.length)) {
+    throw new Error('Expected unique SpriteFrame resource roots');
+  }
+  const frames = Object.create(null), atlases = Object.create(null);
+  for (const [key, ref] of Object.entries(resources)) {
+    const i = key.lastIndexOf('/');
+    if (i < 1 || !safe(key) || (ref?.atlas !== true && !key.endsWith('/spriteFrame')) ||
+        (ref?.atlas !== undefined && typeof ref.atlas !== 'boolean') ||
+        !safe(ref?.spritePath) || !ref.spritePath.startsWith('assets/') ||
+        typeof ref.spriteGuid !== 'string' || !ref.spriteGuid || !Number.isSafeInteger(ref.spriteSliceId ?? 0) ||
+        ref.spriteSliceId < 0) throw new Error('Invalid SpriteFrame ' + key);
+    if (roots && !roots.some(root => key === root || key.startsWith(root + '/'))) continue;
+    const { spritePath, spriteGuid, spriteSliceId = 0 } = ref;
+    frames[key] = { spritePath, spriteGuid, spriteSliceId };
+    if (ref.atlas) (atlases[key.slice(0, i)] ??= []).push(key.slice(i + 1));
+  }
+  return { resources: frames, atlases };
+}
+
 function metadata(settings, graph, resources) {
   const { className, bindings, shortcuts = {}, clips = {}, controls = [], deferred = {} } = settings;
   if (!className || typeof className !== 'string' || className.length > 256) throw new Error('Invalid className');
@@ -70,14 +96,9 @@ function metadata(settings, graph, resources) {
     field(name);
     if (!/^[a-zA-Z0-9]+$/.test(key) || names.has(name)) throw new Error('Invalid shortcut ' + key);
   }
-  if (!resources || Array.isArray(resources) || typeof resources !== 'object') throw new Error('Invalid SpriteFrame map');
-  for (const [key, ref] of Object.entries(resources)) {
-    if (!key.endsWith('/spriteFrame') || typeof ref?.spritePath !== 'string' ||
-        !ref.spritePath.startsWith('assets/') || typeof ref.spriteGuid !== 'string' ||
-        !Number.isSafeInteger(ref.spriteSliceId ?? 0)) throw new Error('Invalid SpriteFrame ' + key);
-  }
   const deps = Object.fromEntries(Object.entries(graph.modules).map(([id, { deps }]) => [id, deps]));
-  return { entry: graph.entry, className, bindings: allBindings, handlers, shortcuts, clips, resources, deps };
+  return { entry: graph.entry, className, bindings: allBindings, handlers, shortcuts, clips, deps,
+    ...spriteResources(resources, settings.resourceRoots) };
 }
 
 export function sha256(bytes) {
