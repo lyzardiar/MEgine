@@ -375,6 +375,12 @@ export function createNodes(host, clock, scripts) {
         clone() { return new Rect(this); }
     }
     class UITransform extends Component {
+        convertToWorldSpaceAR(point, out = new Vec3()) {
+            return transformPoint(this.node, point, out, false);
+        }
+        convertToNodeSpaceAR(point, out = new Vec3()) {
+            return transformPoint(this.node, point, out, true);
+        }
         _fixed() {
             const rect = fixedRect(this.node);
             if (!rect) throw new Error('Only fixed RectTransforms have a content size in this host');
@@ -617,24 +623,47 @@ export function createNodes(host, clock, scripts) {
     }
     // Anchored positions use Creator local coordinates for fixed-pivot UI.
     // Compose ancestor transforms from the nearest parent towards the root.
-    function parentTransform(node) {
-        const position = new Vec3(), scale = new Vec3(1, 1, 1);
-        const seen = new Set([node]);
-        for (let parent = node.parent; parent; parent = parent.parent) {
-            if (seen.has(parent)) throw new Error('Cycle in worldPosition parent chain');
-            seen.add(parent);
-            const [x, y, z, w] = transform(parent).rotation;
-            const rectAngle = typeof host().getRectRotation === 'function' ? rectRotation(parent) : 0;
-            if (Math.abs(rectAngle % 360) > 1e-6 || Math.abs(x) + Math.abs(y) + Math.abs(z) > 1e-6 || Math.abs(Math.abs(w) - 1) > 1e-6) {
-                throw new Error('worldPosition does not support rotated UI ancestors: ' + parent.name);
+    // Apply each local TRS in hierarchy order. A single rotation and scale
+    // cannot represent two independently rotated, non-uniformly scaled parents.
+    function transformPoint(node, point, out, inverse) {
+        const chain = [], seen = new Set();
+        for (let current = node; current; current = current.parent) {
+            if (seen.has(current)) throw new Error('Cycle in worldPosition parent chain');
+            seen.add(current);
+            chain.push(current);
+        }
+        let { x, y, z = 0 } = point;
+        if (inverse) chain.reverse();
+        for (const current of chain) {
+            const trs = transform(current);
+            const [qx, qy, qz, qw] = trs.rotation;
+            if (Math.abs(qx) + Math.abs(qy) > 1e-6) {
+                throw new Error('worldPosition requires a planar rotation: ' + current.name);
             }
-            const p = parent.position, s = parent.scale;
-            for (const axis of ['x', 'y', 'z']) {
-                position[axis] = p[axis] + s[axis] * position[axis];
-                scale[axis] *= s[axis];
+            // An imported Canvas Z rotation is also present in the original
+            // transform. Prefer the authored/staged RectTransform, even at 0°.
+            const angle = typeof host().getRectRotation === 'function' ? rectRotation(current) : null;
+            const r = angle != null ? (angle % 360) * (Math.PI / 180) : 2 * Math.atan2(qz, qw);
+            const c = Math.cos(r), s = Math.sin(r);
+            const [sx, sy, sz] = trs.scale;
+            const [px, py] = anchor(current) ?? trs.position;
+            const pz = trs.position[2];
+            if (inverse) {
+                if (sx === 0 || sy === 0 || sz === 0) {
+                    throw new Error('Cannot invert worldPosition under a zero-scale ancestor');
+                }
+                const dx = x - px, dy = y - py;
+                x = (c * dx + s * dy) / sx;
+                y = (c * dy - s * dx) / sy;
+                z = (z - pz) / sz;
+            } else {
+                const dx = sx * x, dy = sy * y;
+                x = px + c * dx - s * dy;
+                y = py + s * dx + c * dy;
+                z = pz + sz * z;
             }
         }
-        return { position, scale };
+        return out.set(x, y, z);
     }
     // Per-instance event lists. A dispatch observes its starting length, but
     // listeners removed by a callback are skipped even in a nested emit.
@@ -963,19 +992,12 @@ export function createNodes(host, clock, scripts) {
         get worldPosition() { return this.getWorldPosition(); }
         set worldPosition(value) { this.setWorldPosition(value); }
         getWorldPosition(out = new Vec3()) {
-            const { position, scale } = parentTransform(this);
-            const local = this.position;
-            return out.set(position.x + local.x * scale.x,
-                position.y + local.y * scale.y, position.z + local.z * scale.z);
+            return transformPoint(this.parent, this.position, out, false);
         }
         setWorldPosition(x, y, z) {
             if (typeof x === 'object') ({ x, y, z } = x);
-            const { position, scale } = parentTransform(this);
-            if (scale.x === 0 || scale.y === 0 || scale.z === 0) {
-                throw new Error('Cannot set worldPosition under a zero-scale ancestor');
-            }
-            this.setPosition((x - position.x) / scale.x, (y - position.y) / scale.y,
-                z === undefined ? undefined : (z - position.z) / scale.z);
+            const local = transformPoint(this.parent, { x, y, z }, new Vec3(), true);
+            this.setPosition(local.x, local.y, z === undefined ? undefined : local.z);
         }
         setPosition(x, y, z) {
             if (typeof x === 'object') ({ x, y, z } = x);

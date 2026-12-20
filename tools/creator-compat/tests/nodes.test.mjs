@@ -136,7 +136,8 @@ test('Node.angle reads and writes Canvas degrees independently of local transfor
     assert.deepEqual(calls, [[1, 'setRectRotation', 0, -450]]);
     assert.deepEqual(root.position, cc.v3(30, 31, 12));
     const child = root.children[0];
-    assert.throws(() => child.worldPosition, /rotated UI ancestors/);
+    const point = child.worldPosition;
+    assert.ok(Math.abs(point.x - 85) < 1e-8 && Math.abs(point.y + 9) < 1e-8);
     assert.throws(() => { root.angle = Infinity; }, /finite/);
     assert.throws(() => { child.angle = 90; }, /RectTransform/);
     assert.throws(() => child.angle, /RectTransform/);
@@ -333,13 +334,50 @@ test('Cloud worldPosition follows translated and scaled UI ancestors with staged
     assert.deepEqual(child.worldPosition, cc.v3(2, 12, 16));
     parent.scale = cc.v3(0, 1, 1);
     assert.throws(() => child.setWorldPosition(1, 2, 3), /zero-scale/);
-    trs.rotation = [0, 0, 0.6, 0.8];
+    trs.rotation = [0.6, 0, 0, 0.8];
     next();
-    assert.throws(() => child.worldPosition, /rotated UI ancestors/);
+    assert.throws(() => child.worldPosition, /planar rotation/);
     trs.rotation = [0, 0, 0, 1];
     infos[0].parent = child.entity;
     next();
     assert.throws(() => child.worldPosition, /Cycle/);
+});
+
+test('Canvas point conversions follow nested rotations, negative scale and staged pivot positions', () => {
+    const { root, cc, trs } = fixture();
+    const parent = root.children[0], child = parent.children[0];
+    // Both representations can exist in the native file. Only the current
+    // RectTransform is authoritative for Canvas nodes.
+    trs.rotation = [0, 0, Math.SQRT1_2, Math.SQRT1_2];
+    root.position = cc.v3(7, -4, -3);
+    root.scale = cc.v3(2, -3, 2);
+    root.angle = -90;
+    parent.position = cc.v3(10, 11, 4);
+    parent.scale = cc.v3(-2, 3, 2);
+    child.position = cc.v3(-1, 3, 7);
+    // Parent rotates +90 to (1,13,18). Root rotates -90 to (-32,-6,33).
+    function near(actual, x, y, z) {
+        assert.ok(Math.hypot(actual.x - x, actual.y - y, actual.z - z) < 1e-8, JSON.stringify(actual));
+    }
+    near(child.worldPosition, -32, -6, 33);
+    const ui = new cc.UITransform();
+    ui.node = parent;
+    const local = cc.v3(-1, 3, 7);
+    const result = cc.v3();
+    assert.equal(ui.convertToWorldSpaceAR(local, result), result);
+    near(result, -32, -6, 33);
+    assert.equal(ui.convertToNodeSpaceAR(result, result), result);
+    near(result, -1, 3, 7);
+    near(local, -1, 3, 7);
+    child.setWorldPosition(10, 11, 12);
+    near(child.worldPosition, 10, 11, 12);
+    child.setWorldPosition(15, 20);
+    near(child.worldPosition, 15, 20, 12);
+    root.angle = 0;
+    near(ui.convertToWorldSpaceAR(local), 9, -43, 33);
+    parent.scale = cc.v3(0, 1, 1);
+    assert.throws(() => ui.convertToNodeSpaceAR(local), /zero-scale/);
+    assert.throws(() => child.setWorldPosition(local), /zero-scale/);
 });
 
 test('async sprite callbacks can check node and component lifetime independently of active state', () => {
