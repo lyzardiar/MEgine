@@ -200,7 +200,10 @@ fn script_spine_clips_compose_slot_order_motion_and_terminal_frames_without_a_sk
     assert_eq!(middle.get_pixel(6, 2), &red);
     assert_eq!(first, load("Flip/000"));
     let flipped = load("Flip/001");
-    assert_eq!(flipped.get_pixel(4, 2), &Rgba([0; 4]));
+    // The stationary body remains visible beneath the hidden hat.
+    assert_eq!(first.get_pixel(4, 0), &green);
+    assert_eq!(flipped.get_pixel(4, 0), &Rgba([0; 4]));
+    assert_eq!(flipped.get_pixel(4, 2), &red);
     assert_eq!(flipped.get_pixel(4, 5), &red);
     assert_eq!(first, load("Once/000"));
     assert_eq!(middle, load("Once/001"));
