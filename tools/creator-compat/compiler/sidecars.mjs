@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { sha256 } from './bundle.mjs';
 
 const limit = 8 * 1024 * 1024;
 
@@ -51,4 +52,20 @@ export function publishSidecar(project, id, text) {
       try { unlinkSync(tmp); } catch (error) { if (error.code !== 'ENOENT') throw error; }
     }
   } catch { return false; } // Debug metadata is optional. Keep Play available.
+}
+
+// Retire only a map which the replaced JS authenticated. Existing VMs keep
+// their own frozen mapping in memory. Leave every unrelated file untouched.
+export function retireMap(project, previous) {
+  const expected = /^\/\/ TS mappings sha256=([a-f0-9]{64})$/m.exec(previous)?.[1];
+  if (!expected) return;
+  const id = sha256(previous);
+  try {
+    const map = JSON.parse(loadSidecar(project, id));
+    if (map.version !== 1 || map.sha256 !== id || sha256(JSON.stringify(map.modules)) !== expected) return;
+    const dir = localDirectory(project, false);
+    if (!dir) return;
+    const file = path.join(dir, id + '.json');
+    if (regular(file)) unlinkSync(file);
+  } catch { /* Interrupted/missing debug maps need no recovery. */ }
 }

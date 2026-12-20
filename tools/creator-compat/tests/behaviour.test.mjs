@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, readdirSync, statSync, utimesSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { tmpdir } from 'node:os';
 import ts from 'typescript';
@@ -198,4 +198,50 @@ test('nested components share one module instance, bridge metadata, teardown and
   assert.deepEqual(calls, ['[Greeting] 1 sibling', 'ready', '[Greeting] 2 child enabled',
     '[Greeting] 3 enabled', '[Greeting] 4 started', '[Greeting] 5 dt=0.5', 'host',
     '[Greeting] 6 disabled', '[Greeting] 7 destroyed', '[Greeting] 8 child destroyed']);
+});
+
+test('Play and Build skip compiler startup on a verified hit, not on changed bytes or a lost map', t => {
+  const f = fixture(t);
+  let imports = 0;
+  const run = () => compileProject(() => { imports++; return ts; }, f.project);
+  assert.equal(run().reused, 0);
+  const generated = path.join(f.project, f.output);
+  const modified = statSync(generated).mtimeMs;
+  assert.equal(run().reused, 1);
+  assert.equal(statSync(generated).mtimeMs, modified);
+  assert.equal(imports, 1);
+  const original = path.join(f.root, 'Greeting.ts');
+  const times = statSync(original);
+  f.write('CreatorScripts/Greeting.ts', source.replace("'ready'", "'later'"));
+  utimesSync(original, times.atime, times.mtime);
+  assert.equal(run().changed, 1);
+  assert.equal(imports, 2);
+  assert.equal(readdirSync(path.join(f.project, 'Library/CreatorSourceMaps')).length, 2);
+  assert.match(f.read(), /'later'/);
+  f.write('Library/CreatorSourceMaps/stamp.json', 'broken');
+  assert.equal(run().reused, 0);
+  const stamp = JSON.parse(readFileSync(path.join(f.project, 'Library/CreatorSourceMaps/stamp.json')));
+  f.write('Library/CreatorSourceMaps/' + stamp.outputs[f.output].js + '.json', 'invalid map');
+  assert.equal(run().reused, 0);
+  assert.equal(imports, 4);
+  f.write(f.output + '.meta', f.sidecar + '\n');
+  assert.equal(run().reused, 0);
+  f.write(f.output, f.read().replaceAll('\n', '\r\n'));
+  assert.equal(run().changed, 1);
+  assert.equal(run().reused, 1);
+  f.write(f.output, f.read() + '// changed by hand');
+  assert.throws(run, /Refusing to replace/);
+});
+
+test('a saved change during compilation cancels publication', t => {
+  const f = fixture(t);
+  const initial = f.read();
+  const load = () => {
+    f.write('CreatorScripts/Greeting.ts', source.replace("'ready'", "'newer'"));
+    return ts;
+  };
+  assert.throws(() => compileProject(load, f.project), /inputs changed/);
+  assert.equal(f.read(), initial);
+  assert.equal(compileProject(ts, f.project).changed, 1);
+  assert.match(f.read(), /'newer'/);
 });

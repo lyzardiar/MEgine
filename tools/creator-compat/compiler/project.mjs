@@ -1,8 +1,9 @@
 import { lstatSync, readFileSync, realpathSync, renameSync, writeFileSync, unlinkSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { bundle, checkGenerated } from './bundle.mjs';
-import { publishSidecar } from './sidecars.mjs';
+import { bundle, checkGenerated, sha256 } from './bundle.mjs';
+import { retireMap } from './sidecars.mjs';
+import { cache, snapshot } from './cache.mjs';
 import { scanBindings, scanFields } from './bindings.mjs';
 
 const MiB = 1024 * 1024;
@@ -69,19 +70,28 @@ function compileComponent(ts, root, settings, resources) {
   return result;
 }
 
-export function compileProject(ts, folder) {
+function configuration(project) {
+  const settings = read(project, settingsFile, MiB);
+  const table = regular(project, resourcesFile, 4 * MiB, true);
+  const rows = table ? readFileSync(table, 'utf8') : '{}';
+  return { id: sha256(JSON.stringify([settings, rows])), settings: json(settings), resources: json(rows) };
+}
+
+export function compileProject(compiler, folder) {
   const project = rootPath(folder);
   const root = rootPath(path.join(project, 'CreatorScripts'));
-  const { schemaVersion, components } = json(read(project, settingsFile, MiB));
+  const { id, settings, resources } = configuration(project);
+  const { schemaVersion, components } = settings;
   if (schemaVersion !== 1 || !Array.isArray(components) || !components.length || components.length > 64) {
     throw new Error('Unsupported or empty ' + settingsFile);
   }
-  const table = regular(project, resourcesFile, 4 * MiB, true);
-  const resources = table ? json(readFileSync(table, 'utf8')) : {};
+  const view = snapshot(root, id);
+  const incremental = cache(project, view);
   const seen = new Set();
-  let modules = 0;
+  let modules = 0, reused = 0, ts;
   const changes = [];
-  const maps = new Map();
+  const active = new Set();
+  const compiled = [];
   // Build everything before touching a generated file. Each publication is
   // atomic and guarded against concurrent modifications and hand-edited JS.
   for (const settings of components) {
@@ -91,8 +101,19 @@ export function compileProject(ts, folder) {
     const dest = regular(project, filename, 4 * MiB);
     const previous = readFileSync(dest, 'utf8');
     checkGenerated(previous, filename);
+    const meta = regular(project, filename + '.meta', MiB, true);
+    const metadata = meta ? sha256(readFileSync(meta)) : null;
+    const hit = incremental.hit(filename, previous, metadata);
+    if (hit) {
+      active.add(sha256(previous));
+      modules += hit;
+      reused++;
+      continue;
+    }
+    ts ??= typeof compiler === 'function' ? compiler() : compiler;
     const { output, files, sourceMap } = compileComponent(ts, root, settings, resources);
-    maps.set(sourceMap.sha256, JSON.stringify(sourceMap));
+    active.add(sourceMap.sha256);
+    compiled.push({ filename, files, sourceMap, metadata });
     modules += files.length;
     if (previous !== output) changes.push({ dest, filename, previous, output });
   }
@@ -102,6 +123,10 @@ export function compileProject(ts, folder) {
       const file = item.dest + '.tmp-' + randomUUID();
       writeFileSync(file, item.output, { flag: 'wx' });
       staged.push({ file, ...item });
+    }
+    if (compiled.length && (configuration(project).id !== id ||
+        (view && snapshot(rootPath(path.join(project, 'CreatorScripts')), id)?.revision !== view.revision))) {
+      throw new Error('TypeScript inputs changed during compilation. Retry Play or Build.');
     }
     for (const { file, dest, filename, previous, output } of staged) {
       const current = read(project, filename, 4 * MiB);
@@ -114,6 +139,8 @@ export function compileProject(ts, folder) {
       try { unlinkSync(file); } catch (error) { if (error.code !== 'ENOENT') throw error; }
     }
   }
-  for (const [id, text] of maps) publishSidecar(project, id, text);
-  return { modules, components: components.length, changed: changes.length };
+  for (const item of compiled) incremental.record(item.filename, item.files, item.sourceMap, item.metadata);
+  if (compiled.length) incremental.save();
+  for (const { previous } of changes) if (!active.has(sha256(previous))) retireMap(project, previous);
+  return { modules, components: components.length, changed: changes.length, reused };
 }
