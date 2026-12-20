@@ -16,12 +16,21 @@ use std::path::Path;
 
 const MAX_IMAGE_BYTES: u64 = 64 * 1024 * 1024;
 
-#[derive(Default)]
 pub(super) struct Sprites {
     textures: TextureCache,
     imported: HashMap<(String, bool), Imported>,
     /// Publication failures cannot be downgraded to missing-resource diagnostics.
     pub(super) write_failure: Option<String>,
+}
+
+impl Default for Sprites {
+    fn default() -> Self {
+        Self {
+            textures: TextureCache::for_native_import(),
+            imported: HashMap::new(),
+            write_failure: None,
+        }
+    }
 }
 
 #[derive(Clone)]

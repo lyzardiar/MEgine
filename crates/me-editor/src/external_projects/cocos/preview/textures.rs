@@ -67,9 +67,14 @@ impl Frame {
 pub(crate) struct TextureCache {
     images: HashMap<String, Result<Arc<RgbaImage>, TextureError>>,
     decoded_bytes: u64,
+    release_unused_under_pressure: bool,
 }
 
 impl TextureCache {
+    pub(in crate::external_projects::cocos) fn for_native_import() -> Self {
+        Self { release_unused_under_pressure: true, ..Self::default() }
+    }
+
     pub(in crate::external_projects::cocos) fn frame(&mut self, assets: &AssetIndex, source: &Source, asset: &AssetCandidate) -> Result<Frame, TextureError> {
         let metadata = &asset.meta["userData"];
         if asset.importer != "sprite-frame" || flag(metadata, "rotated", false) || !flag(metadata, "isUuid", true)
@@ -106,6 +111,10 @@ impl TextureCache {
     pub(in crate::external_projects::cocos) fn image(&mut self, source: &Source, path: &str) -> Result<Arc<RgbaImage>, TextureError> {
         if let Some(cached) = self.images.get(path) { return cached.clone(); }
         let image = self.load(source, path);
+        // A live frame may temporarily occupy the remaining native budget.
+        if self.release_unused_under_pressure && matches!(image, Err(TextureError::TooLarge)) {
+            return image;
+        }
         self.images.insert(path.to_owned(), image.clone());
         image
     }
@@ -119,16 +128,31 @@ impl TextureCache {
         self.decode(&bytes, format)
     }
 
-    fn rgba_size(&self, width: u32, height: u32) -> Result<u64, TextureError> {
+    fn rgba_size(&mut self, width: u32, height: u32) -> Result<u64, TextureError> {
         let size = u64::from(width).checked_mul(u64::from(height)).and_then(|pixels| pixels.checked_mul(4)).ok_or(TextureError::TooLarge)?;
-        if size == 0 || size > MAX_DECODED_TEXTURE_BYTES || size > MAX_DECODED_GENERATION_BYTES.saturating_sub(self.decoded_bytes) {
+        if size == 0 || size > MAX_DECODED_TEXTURE_BYTES { return Err(TextureError::TooLarge); }
+        // Keep hot pages across interleaved frame requests. Only native import
+        // may reclaim inactive pages; preview has a per-generation work cap.
+        if self.release_unused_under_pressure && size > MAX_DECODED_GENERATION_BYTES.saturating_sub(self.decoded_bytes) {
+            self.images.retain(|_, cached| {
+                if let Ok(image) = cached {
+                    if Arc::strong_count(image) == 1 {
+                        self.decoded_bytes -= image.as_raw().len() as u64;
+                        return false;
+                    }
+                }
+                true
+            });
+        }
+        if size > MAX_DECODED_GENERATION_BYTES.saturating_sub(self.decoded_bytes) {
             return Err(TextureError::TooLarge);
         }
         Ok(size)
     }
 
     pub(in crate::external_projects::cocos) fn reserve_rgba(&mut self, width: u32, height: u32) -> Result<(), TextureError> {
-        self.decoded_bytes += self.rgba_size(width, height)?;
+        let size = self.rgba_size(width, height)?;
+        self.decoded_bytes += size;
         Ok(())
     }
 
@@ -174,4 +198,40 @@ fn external_preview_decodes_independent_images_with_shared_budget() {
     image.write_to(&mut bytes, ImageFormat::Png).unwrap();
     cache.decoded_bytes = MAX_DECODED_GENERATION_BYTES;
     assert!(matches!(cache.decode(bytes.get_ref(), ImageFormat::Png), Err(TextureError::TooLarge)));
+}
+
+#[cfg(test)]
+#[test]
+fn native_texture_cache_reuses_pages_and_retries_after_live_frames_drop() {
+    use std::{fs, path::Path, sync::atomic::AtomicBool};
+
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tmp/docs-artifacts/E537/atlas-limit");
+    fs::create_dir_all(&artifacts).unwrap();
+    let fixture = me_project::StagingDir::new(&artifacts.canonicalize().unwrap()).unwrap();
+    let paths = ["first.png", "second.png", "third.png"];
+    for path in paths {
+        RgbaImage::new(1, 1).save(fixture.path().join(path)).unwrap();
+    }
+    let mut source = Source::new(fixture.path(), Arc::new(AtomicBool::new(false))).unwrap();
+    source.set_markers(&["first.png", "second.png", "third.png"]);
+    let mut cache = TextureCache::for_native_import();
+    // Leave room for two pixels to exercise the production limit with tiny PNGs.
+    cache.decoded_bytes = MAX_DECODED_GENERATION_BYTES - 8;
+    let first = cache.image(&source, paths[0]).unwrap();
+    assert!(Arc::ptr_eq(&first, &cache.image(&source, paths[0]).unwrap()));
+    let first_page = Arc::downgrade(&first);
+    drop(first);
+    let second = cache.image(&source, paths[1]).unwrap();
+    let first = first_page.upgrade().expect("unused page must stay cached until the limit");
+    assert!(matches!(cache.image(&source, paths[2]), Err(TextureError::TooLarge)));
+    let released = Arc::downgrade(&first);
+    drop(first);
+    let third = cache.image(&source, paths[2]).unwrap();
+    assert!(released.upgrade().is_none());
+    assert_eq!(cache.decoded_bytes, MAX_DECODED_GENERATION_BYTES);
+    assert!(Arc::ptr_eq(&second, &cache.image(&source, paths[1]).unwrap()));
+    drop((second, third));
+    assert!(cache.image(&source, paths[0]).is_ok());
+    assert_eq!(cache.decoded_bytes, MAX_DECODED_GENERATION_BYTES - 4);
 }
