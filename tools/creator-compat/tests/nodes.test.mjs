@@ -416,3 +416,36 @@ test('combined translation and rotation tween can repeat, stop and restore an im
     assert.equal(root.angle, -14);
     assert.deepEqual(root.position, start);
 });
+
+test('visible size uses the nearest Canvas, returns a value copy and tracks resize', () => {
+    const sizes = [null, [400, 900], [800, 900]];
+    let reads = 0;
+    const context = {
+        entity: id(0),
+        getNodeInfo: e => ({ parent: e.lo === 2 ? null : id(e.lo + 1) }),
+        getCanvasSize: e => { reads++; return sizes[e.lo]; },
+    };
+    const { cc, beginFrame } = createNodes(() => context, {});
+    const result = cc.view.getVisibleSize();
+    assert.deepEqual(result, cc.size(400, 900));
+    result.width = 0;
+    assert.equal(cc.view.getVisibleSize().width, 400);
+    assert.equal(reads, 2);
+    sizes[1] = null;
+    sizes[2] = [1350.5, 720];
+    beginFrame();
+    assert.deepEqual(cc.view.getVisibleSize(), cc.size(1350.5, 720));
+    sizes[2] = null;
+    beginFrame();
+    assert.throws(() => cc.view.getVisibleSize(), /resolved Canvas/);
+});
+
+test('visible size rejects invalid layouts and cyclic parents instead of inventing a viewport', () => {
+    const context = { entity: id(1), getNodeInfo: () => ({ parent: id(1) }) };
+    const { cc } = createNodes(() => context, {});
+    assert.throws(() => cc.view.getVisibleSize(), /active Canvas/);
+    context.getCanvasSize = () => [0, 600];
+    assert.throws(() => cc.view.getVisibleSize(), /Invalid Canvas/);
+    context.getCanvasSize = () => null;
+    assert.throws(() => cc.view.getVisibleSize(), /Cycle/);
+});

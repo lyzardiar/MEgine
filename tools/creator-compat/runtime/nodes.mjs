@@ -523,6 +523,32 @@ export function createNodes(host, clock) {
         if (value instanceof Component || value instanceof Node) return value.isValid;
         return value != null;
     }
+    // Resolve the nearest live Canvas of the script owner. Logical size
+    // already includes the native scaling mode, aspect ratio and resize.
+    const view = {
+        getVisibleSize() {
+            const ctx = host(), owner = nodeFor(ctx.entity);
+            if (!owner || typeof ctx.getCanvasSize !== 'function') {
+                throw new Error('view.getVisibleSize requires an active Canvas host');
+            }
+            const snapshot = frame(owner);
+            if (snapshot.visible) return snapshot.visible.clone();
+            const visited = new Set();
+            for (let node = owner; node; node = node.parent) {
+                if (visited.has(node)) throw new Error('Cycle resolving the visible Canvas');
+                visited.add(node);
+                const size = ctx.getCanvasSize(node.entity);
+                if (size == null) continue;
+                const [w, h] = size;
+                if (!Number.isFinite(w) || !Number.isFinite(h) || w <= 0 || h <= 0) {
+                    throw new RangeError('Invalid Canvas logical size');
+                }
+                snapshot.visible = new Size(w, h);
+                return snapshot.visible.clone();
+            }
+            throw new Error('view.getVisibleSize requires a resolved Canvas in the owner hierarchy');
+        },
+    };
     function beginFrame() { snapshots.clear(); }
     function dispose() {
         for (const node of nodes.values()) {
@@ -535,7 +561,7 @@ export function createNodes(host, clock) {
         disposed = true;
     }
     return {
-        cc: { Quat, quat: (...args) => new Quat(...args), Vec2, Vec3, v2: (...args) => new Vec2(...args), v3: (...args) => new Vec3(...args),
+        cc: { view, Quat, quat: (...args) => new Quat(...args), Vec2, Vec3, v2: (...args) => new Vec2(...args), v3: (...args) => new Vec3(...args),
             Component, Label, RichText, Sprite, SpriteFrame, Node, UIOpacity, UITransform, isValid,
             Size, Rect, size: (...args) => new Size(...args), rect: (...args) => new Rect(...args),
             Color, color: (...args) => new Color(...args), clamp, Enum },
