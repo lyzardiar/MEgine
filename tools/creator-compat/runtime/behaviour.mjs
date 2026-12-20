@@ -16,7 +16,9 @@ export function createBehaviour(spec, makeModules) {
   // All buttons reference the same script asset as their actual component.
   // Relay instances have no app module graph or lifecycle of their own.
   const receivers = new Map();
-  const handlers = new Set(spec.handlers);
+  const direct = spec.handlers ?? [];
+  const mountedHandlers = spec.mountedHandlers ?? [];
+  const handlers = new Set([...direct, ...mountedHandlers.flatMap(child => child.handlers)]);
   if (handlers.size) {
     fields.creatorReceiver = { type: 'entity' };
     fields.creatorHandler = { type: 'string', default: '' };
@@ -31,16 +33,46 @@ export function createBehaviour(spec, makeModules) {
       if (event !== 'click') return;
       const method = receiver.creatorHandler;
       if (!handlers.has(method)) throw new Error('Unbound button handler ' + method);
-      const endpoint = receivers.get(key(receiver.creatorReceiver));
-      if (!endpoint?.active) return;
+      const route = receivers.get(key(receiver.creatorReceiver) + ':' + method);
+      if (!route?.endpoint.active) return;
+      const { endpoint, instance } = route;
       if (endpoint.pending.length >= 128) throw new Error('Too many pending clicks on ' + spec.className);
-      endpoint.pending.push({ source: ctx.entity, method, data: receiver.creatorData ?? '', count });
+      endpoint.pending.push({ source: ctx.entity, method, instance, data: receiver.creatorData ?? '', count });
     };
   }
 
   function createInstance(receiver) {
     const endpoint = { active: false, pending: [] };
-    let address;
+    const addresses = [];
+    let ready = false;
+    // The serialized target owns the method. The parent remains the only
+    // native script ticking this graph, including its mounted cc.Components.
+    function register(instance, methods) {
+      const id = key(instance.node?.entity);
+      if (!id) throw new Error('Missing button receiver');
+      const keys = methods.map(method => {
+        if (typeof instance[method] !== 'function') throw new Error('Missing button handler ' + method);
+        const address = id + ':' + method;
+        if (receivers.has(address)) throw new Error('Ambiguous button receiver for ' + method);
+        return address;
+      });
+      for (const address of keys) {
+        addresses.push(address);
+        receivers.set(address, { endpoint, instance });
+      }
+    }
+    function registerMounted(instance) {
+      for (const { className, handlers } of mountedHandlers) {
+        if (classes.get(className) === instance.constructor) register(instance, handlers);
+      }
+    }
+    function disconnect() {
+      for (const address of addresses) {
+        if (receivers.get(address)?.endpoint === endpoint) receivers.delete(address);
+      }
+      addresses.length = 0;
+      endpoint.pending.length = 0;
+    }
     let current = null;
     function host() {
       if (!current) throw new Error('Component outside MEngine callback');
@@ -64,7 +96,12 @@ export function createBehaviour(spec, makeModules) {
     cc._decorator = {
       ccclass(name) {
         function register(ctor) {
-          classes.set(typeof name === 'string' && name ? name : ctor.name, ctor);
+          const className = typeof name === 'string' && name ? name : ctor.name;
+          if (classes.has(className) && classes.get(className) !== ctor &&
+              mountedHandlers.some(child => child.className === className)) {
+            throw new Error('Ambiguous mounted class ' + className);
+          }
+          classes.set(className, ctor);
           return ctor;
         }
         return typeof name === 'function' ? register(name) : register;
@@ -345,6 +382,7 @@ export function createBehaviour(spec, makeModules) {
       }
       mounted.push(instance);
       instance.onLoad?.();
+      if (ready) registerMounted(instance);
       return instance;
     }
     // A sampled rig can keep its component on the original transform while
@@ -398,14 +436,19 @@ export function createBehaviour(spec, makeModules) {
         component[name] = value;
       }
       entry.setup?.(component, bridge, host);
-      for (const handler of handlers) {
-        if (typeof component[handler] !== 'function') throw new Error('Missing button handler ' + handler);
-      }
       component.onLoad?.();
-      if (handlers.size) {
-        address = key(host().entity);
-        if (!address || receivers.has(address)) throw new Error('Missing or ambiguous button receiver');
-        receivers.set(address, endpoint);
+      try {
+        if (direct.length) register(component, direct);
+        for (const { className } of mountedHandlers) {
+          if (!mounted.some(child => child.constructor === classes.get(className))) {
+            throw new Error('Missing mounted button receiver ' + className + ' during setup');
+          }
+        }
+        for (const child of mounted) registerMounted(child);
+        ready = true;
+      } catch (error) {
+        disconnect();
+        throw error;
       }
     }
     function invoke(ctx, event, arg) {
@@ -438,10 +481,12 @@ export function createBehaviour(spec, makeModules) {
               // Use the owner's current callback, never the button's borrowed
               // ScriptContext. Re-resolve the source in case it was destroyed.
               if (endpoint.pending.length) {
-                for (const { method, source, data, count } of endpoint.pending.splice(0)) {
+                for (const { method, instance, source, data, count } of endpoint.pending.splice(0)) {
                   if (!host().getNodeInfo(source)) continue;
+                  if (instance !== component && (!instance.isValid || instance.enabled === false ||
+                      !instance.node.activeInHierarchy)) continue;
                   const target = nodes.nodeFor(source);
-                  component[method]({ target, currentTarget: target, type: 'click', count }, data);
+                  instance[method]({ target, currentTarget: target, type: 'click', count }, data);
                 }
               }
               completedTracks();
@@ -473,8 +518,7 @@ export function createBehaviour(spec, makeModules) {
       } finally {
         current = null;
         if (event === 'destroy') {
-          if (receivers.get(address) === endpoint) receivers.delete(address);
-          endpoint.pending.length = 0;
+          disconnect();
           for (const skeleton of sheets) detachSheet(skeleton);
           nodes.dispose();
           motions.dispose();

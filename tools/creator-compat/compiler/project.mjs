@@ -46,7 +46,7 @@ function scriptPath(script) {
 // reference paths, metadata and owner IDs when it installs the behaviour.
 export function prepareComponent(ts, folder, options, objects) {
   const root = rootPath(folder);
-  const { source, className, ownerComponent, sceneFields = [], buttonComponents = [], script, ...runtime } = options;
+  const { source, className, ownerComponent, sceneFields = [], buttonComponents = [], mountedButtons = [], script, ...runtime } = options;
   scriptPath(script);
   if (!source.endsWith('.ts')) throw new Error('Expected a component .ts source');
   const { uuid } = json(read(root, source + '.meta', 65536));
@@ -57,6 +57,34 @@ export function prepareComponent(ts, folder, options, objects) {
   const handlers = [...new Set(clicks.map(event => event.handler))];
   const settings = { ...runtime, script, className, source, bindings: scan.bindings, handlers,
     sceneBindings: sceneFields.map(field => field.name) };
+  const mountedHandlers = [];
+  const mountedRelays = [];
+  if (!Array.isArray(mountedButtons) || mountedButtons.length > 64) throw new Error('Invalid mounted buttons');
+  const buttonIds = new Set(buttonComponents);
+  for (const child of mountedButtons) {
+    const { source, className, ownerComponent, buttonComponents, deferred = {} } = child;
+    if (typeof source !== 'string' || !source.endsWith('.ts')) throw new Error('Expected a mounted component .ts source');
+    const { uuid } = json(read(root, source + '.meta', 65536));
+    const target = scanBindings(ts, {
+      source: read(root, source, 4 * MiB), uuid, objects, className, ownerComponent, deferred,
+    });
+    if (target.bindings.length) throw new Error('Declare deferred fields for mounted component ' + className);
+    if (objects[target.ownerComponent]._enabled === false) throw new Error('Disabled mounted button receiver');
+    const events = scanClicks(objects, target.ownerComponent, buttonComponents);
+    const handlers = [...new Set(events.map(event => event.handler))];
+    mountedHandlers.push({ className, source, handlers, deferred });
+    for (const clickEvent of events) {
+      if (buttonIds.has(clickEvent.buttonComponent)) throw new Error('Duplicate mounted button');
+      buttonIds.add(clickEvent.buttonComponent);
+      mountedRelays.push({
+        ownerComponent: target.ownerComponent, script, guidBytes: scan.guidBytes, clickEvent,
+        entityFields: [{ name: 'creatorReceiver',
+          target: { reference: 'node', sourceNode: objects[target.ownerComponent].node.__id__ } }],
+      });
+    }
+  }
+  if (buttonIds.size > 256) throw new Error('Too many serialized buttons');
+  if (mountedHandlers.length) settings.mountedHandlers = mountedHandlers;
   const compiled = compileComponent(ts, root, settings, {});
   const sidecar = '(\n    schema_version: 2,\n    guid: ((' + scan.guidBytes.join(', ') +
     ')),\n    importer: Script,\n)\n';
@@ -72,6 +100,7 @@ export function prepareComponent(ts, folder, options, objects) {
     entityFields: [{ name: 'creatorReceiver',
       target: { reference: 'node', sourceNode: objects[scan.ownerComponent].node.__id__ } }],
   }));
+  relays.push(...mountedRelays);
   return { settings, behaviour, relays, sidecar, ...compiled };
 }
 
@@ -83,7 +112,27 @@ function compileComponent(ts, root, settings, resources) {
   if (fields.size !== bindings.length || bindings.some(({ name, type }) => fields.get(name) !== type)) {
     throw new Error('Serialized properties changed in ' + source + '. Rebind the component before building.');
   }
+  const delegates = settings.mountedHandlers ?? [];
+  if (!Array.isArray(delegates) || delegates.length > 64) throw new Error('Invalid mounted handlers');
+  const owners = new Set([className]);
+  let count = (settings.handlers ?? []).length;
+  for (const child of delegates) {
+    const { source, className, handlers, deferred } = child;
+    if (typeof className !== 'string' || !className || className.length > 256 || owners.has(className) ||
+        typeof source !== 'string' || !source.endsWith('.ts') || !Array.isArray(handlers) || !handlers.length) {
+      throw new Error('Invalid or duplicate mounted button receiver ' + className);
+    }
+    owners.add(className);
+    count += handlers.length;
+    if (count > 256) throw new Error('Too many mounted button handlers');
+    const code = read(root, source, 4 * MiB);
+    if (scanFields(ts, code, className, deferred).size) throw new Error('Unbound mounted properties in ' + source);
+    validateHandlers(ts, code, className, handlers);
+  }
   const result = bundle(ts, root, settings, resources);
+  for (const child of delegates) {
+    if (!result.files.includes(child.source)) throw new Error('Entry does not load mounted component ' + child.source);
+  }
   if (!result.files.includes(source)) throw new Error('Entry does not load component ' + source);
   return result;
 }

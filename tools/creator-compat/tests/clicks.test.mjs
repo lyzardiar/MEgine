@@ -88,3 +88,113 @@ test('button preparation rejects wrong receivers, multiple actions and lifecycle
   input[3].clickEvents.push(ref(7));
   assert.throws(() => prepare(input), /button/);
 });
+
+function mountedFixture(t, setup = 'bridge.mount(page.node.children[0], Button);') {
+  const root = mkdtempSync(path.join(tmpdir(), 'me-mounted-click-'));
+  t.after(() => rmSync(root, { force: true, recursive: true }));
+  const childUuid = 'aff8650e-167f-4211-a535-9851512283bc';
+  const objects = structuredClone(source);
+  objects.push({ __type__: 'cc.Node', _components: [ref(9)] }, { __type__: childUuid, node: ref(8) });
+  Object.assign(objects[7], { target: ref(8), _componentId: childUuid, handler: 'turn', customEventData: '7' });
+  writeFileSync(path.join(root, 'Page.ts.meta'), JSON.stringify({ uuid }));
+  writeFileSync(path.join(root, 'Child.ts.meta'), JSON.stringify({ uuid: childUuid }));
+  writeFileSync(path.join(root, 'Page.ts'), [
+    "import { _decorator, Component } from 'cc';",
+    "import { Button } from './Child';",
+    "@_decorator.ccclass('Page')",
+    'export class Page extends Component {',
+    '  turn(event, value) { console.log("root", this.node.name, value); }',
+    '}',
+    'export function setup(page, bridge) { ' + setup + ' }',
+  ].join('\n'));
+  writeFileSync(path.join(root, 'Child.ts'), [
+    "import { _decorator, Component, Sprite } from 'cc';",
+    "@_decorator.ccclass('Action')",
+    'export class Button extends Component {',
+    '  @_decorator.property([Sprite]) icons:Sprite[] = [];',
+    '  async turn(event, value) { await Promise.resolve(); console.log("child", this.node.name, event.target.name, value, event.count); }',
+    '  private hidden() {}',
+    '}',
+  ].join('\n'));
+  const child = { source: 'Child.ts', className: 'Action', ownerComponent: 9, buttonComponents: [6], deferred: { icons: 'Sprite[]' } };
+  const prepare = (children = [child]) => prepareComponent(ts, root, {
+    source: 'Page.ts', className: 'Page', script: 'scripts/Page.js', entry: 'Page.ts',
+    buttonComponents: [3], mountedButtons: children,
+  }, objects);
+  return { child, objects, prepare };
+}
+
+test('mounted callbacks use the serialized target, even when owner and child methods share a name', async t => {
+  const { output, relays, settings } = mountedFixture(t).prepare();
+  assert.deepEqual(settings.mountedHandlers[0].handlers, ['turn']);
+  assert.equal(relays[1].ownerComponent, 9);
+  assert.deepEqual(relays[1].entityFields[0].target, { reference: 'node', sourceNode: 8 });
+  const api = (await import('data:text/javascript;base64,' + Buffer.from(output).toString('base64'))).default;
+  const id = lo => ({ hi:0, lo });
+  const log = [];
+  const inactive = new Set();
+  function install(lo, fields = {}) {
+    const ctx = { entity: id(lo), log: { info: line => log.push([lo, line]) },
+      getNodeInfo: e => ({ name: 'node' + e.lo, active: !inactive.has(e.lo),
+        children: [10,20].includes(e.lo) ? [id(e.lo + 1)] : [] }) };
+    const invoke = (hook, value) => api[hook].call(fields, ctx, value);
+    for (const hook of ['onAwake','onEnable','onStart']) invoke(hook);
+    return invoke;
+  }
+  const a = install(10), b = install(20);
+  const root = install(12, { creatorReceiver:id(10), creatorHandler:'turn', creatorData:'3' });
+  const child = install(13, { creatorReceiver:id(11), creatorHandler:'turn', creatorData:'7' });
+  root('onCanvasClick', 1);
+  child('onCanvasClick', 2);
+  b('onUpdate', 0.1);
+  assert.equal(log.length, 0);
+  a('onUpdate', 0.1);
+  assert.deepEqual(log, [[10,'[Page] root node10 3'], [10,'[Page] child node11 node13 7 2']]);
+  inactive.add(11);
+  child('onCanvasClick', 1);
+  a('onUpdate', 0.1);
+  inactive.clear();
+  child('onCanvasClick', 1);
+  a('onDisable');
+  a('onEnable');
+  a('onUpdate', 0.1);
+  a('onDestroy');
+  const fresh = install(10);
+  fresh('onUpdate', 0.1);
+  assert.equal(log.length, 2);
+  child('onCanvasClick', 1);
+  fresh('onUpdate', 0.1);
+  assert.equal(log.length, 3);
+});
+
+test('declared receivers fail at setup if missing or ambiguous', async t => {
+  for (const [setup, error] of [
+    ['console.log(Button.name);', /Missing mounted button receiver/],
+    ['for (let i=0; i<2; ++i) bridge.mount(page.node.children[0], Button);', /Ambiguous button receiver/],
+  ]) {
+    const { output } = mountedFixture(t, setup).prepare();
+    const api = (await import('data:text/javascript;base64,' + Buffer.from(output).toString('base64'))).default;
+    const ctx = { entity:{ lo:10, hi:0 }, log:{ info() {} },
+      getNodeInfo: () => ({ active:true, children:[{ lo:11, hi:0 }] }) };
+    assert.throws(() => api.onAwake.call({}, ctx), error);
+    // A failed setup must not leave the primary method registered.
+    assert.throws(() => api.onAwake.call({}, ctx), error);
+  }
+});
+
+test('mounted buttons verify receiver metadata, links, deferred fields and public methods', t => {
+  const { child, objects, prepare } = mountedFixture(t);
+  assert.throws(() => prepare([child, child]), /uplicate mounted button/);
+  assert.throws(() => prepare([{ ...child, ownerComponent: 1 }]), /mismatched owner/);
+  assert.throws(() => prepare([{ ...child, deferred:{} }]), /array|unsupported/i);
+  objects[9]._enabled = false;
+  assert.throws(() => prepare(), /Disabled mounted/);
+  objects[9]._enabled = true;
+  objects[7].target = ref(0);
+  assert.throws(() => prepare(), /ambiguous serialized/);
+  objects[7].target = ref(8);
+  for (const method of ['hidden', 'onDestroy', 'constructor', 'renamed']) {
+    objects[7].handler = method;
+    assert.throws(() => prepare(), /button method/);
+  }
+});

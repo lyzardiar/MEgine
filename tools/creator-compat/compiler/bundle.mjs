@@ -115,8 +115,9 @@ function metadata(settings, graph, resources) {
   }
   const allBindings = [...bindings, ...controls.map(({ name, type }) => ({ name, type }))];
   const handlers = settings.handlers ?? [];
+  const mountedHandlers = (settings.mountedHandlers ?? []).map(({ className, handlers }) => ({ className, handlers }));
   const names = new Set(Object.keys(deferred));
-  if (handlers.length) {
+  if (handlers.length || mountedHandlers.length) {
     for (const relay of ['creatorReceiver', 'creatorData', 'creatorHandler']) names.add(relay);
   }
   for (const { name, type } of allBindings) {
@@ -150,7 +151,7 @@ function metadata(settings, graph, resources) {
   const sceneBindings = [...new Set([...scenes, ...Object.values(shortcuts)])];
   if (sceneBindings.length + names.size > 256) throw new Error('Too many script fields');
   const deps = Object.fromEntries(Object.entries(graph.modules).map(([id, { deps }]) => [id, deps]));
-  return { entry: graph.entry, className, bindings: allBindings, handlers, shortcuts, sceneBindings, clips, deps,
+  return { entry: graph.entry, className, bindings: allBindings, handlers, mountedHandlers, shortcuts, sceneBindings, clips, deps,
     ...spriteResources(resources, settings.resourceRoots) };
 }
 
