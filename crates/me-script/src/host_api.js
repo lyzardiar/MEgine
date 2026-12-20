@@ -188,6 +188,8 @@
                 },
             }) } : {}),
             scene: freeze({
+                getSessionValue: key => call(token, "scene.getSessionValue", key),
+                setSessionValue: (key, value) => call(token, "scene.setSessionValue", key, value),
                 load: (path) => call(token, "scene.load", path),
                 loadByIndex: (index) => call(token, "scene.loadByIndex", index),
                 loadAdditive: (path) => call(token, "scene.loadAdditive", path),

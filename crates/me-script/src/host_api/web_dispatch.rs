@@ -152,7 +152,7 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
         }
         if op.starts_with("scene.") {
             let mut active = current.borrow_mut();
-            return scene_api(&op, &target, &snapshot, active.as_mut().expect("active script invocation"));
+            return scene_api(&op, &target, &value, &snapshot, active.as_mut().expect("active script invocation"));
         }
         if op == "getRenderTextureSize" {
             let sizes = &snapshot.render_texture_sizes;
@@ -226,9 +226,16 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
     }) as Box<HostCall>)
 }
 
-fn scene_api(op: &str, value: &JsValue, snapshot: &Snapshot, invocation: &mut super::staging::Invocation) -> JsResult<JsValue> {
+fn scene_api(op: &str, value: &JsValue, session_value: &JsValue, snapshot: &Snapshot, invocation: &mut super::staging::Invocation) -> JsResult<JsValue> {
     use crate::SceneSwitchTarget;
     match op {
+        "scene.getSessionValue" => Ok(or_null(value.as_string().as_deref().and_then(|key| invocation.scene_value(key)))),
+        "scene.setSessionValue" => {
+            let Some(key) = value.as_string() else { return Ok(false.into()); };
+            let text = session_value.as_string();
+            if !session_value.is_null() && text.is_none() { return Ok(false.into()); }
+            Ok(invocation.set_scene_value(&key, text.as_deref()).into())
+        }
         "scene.current" | "scene.additive" => {
             let scene = if op == "scene.current" { &snapshot.scene } else { &snapshot.additive_scene };
             scene.as_ref().map_or(Ok(JsValue::NULL), |scene| object([

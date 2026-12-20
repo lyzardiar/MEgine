@@ -367,6 +367,10 @@ export interface ScriptHostApi {
   readonly input: ScriptActionInput;
   readonly audio: ScriptAudioApi;
   readonly scene: {
+    /** Read a string shared by scenes during this Play or Player session. */
+    getSessionValue(key: string): string | null;
+    /** Stage a value for this callback, or delete with null. Allows 32 entries, 4096 UTF-8 bytes per value and 1–64 ASCII letters, digits, dots, underscores or hyphens per key. */
+    setSessionValue(key: string, value: string | null): boolean;
     load(pathOrUniqueName: string): boolean;
     loadByIndex(buildIndex: number): boolean;
     loadAdditive(pathOrUniqueName: string): boolean;

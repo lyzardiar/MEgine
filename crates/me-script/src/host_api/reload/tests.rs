@@ -245,6 +245,32 @@ fn source(path: &str, script: &str) -> LoadedScriptModule {
 }
 
 #[test]
+fn scene_session_debugger_and_reload_disallow_writes_but_can_read() {
+    let (mut world, entity, mut vm) = setup();
+    let mut queue = crate::SceneSwitchQueue::new(crate::ActiveRuntimeScene {
+        name: "Main".into(), path: "assets/Main.mscene.ron".into(), build_index: Some(0), enabled_count: 1,
+    });
+    assert!(queue.session_values.set("chapter", Some("2")));
+    world.insert_resource(queue);
+    let read = "if (ME.scene.getSessionValue('chapter') !== '2') throw Error('wrong chapter')";
+    let write = "ME.scene.setSessionValue('chapter', null)";
+    vm.script.host.begin(&mut world, &Adapter, Some(entity));
+    vm.script.host.read_only.set(true);
+    eval(&vm, read).unwrap();
+    let fault = eval(&vm, write).unwrap_err();
+    assert!(fault.message.contains("debugger evaluation"), "{fault:?}");
+    vm.script.host.read_only.set(false);
+    assert_eq!(vm.script.host.finish().operation_count(), 0);
+
+    let mut batch = ReloadHostBatch::new(&mut world, &Adapter);
+    stage(&mut batch, &mut vm, entity, 1, read).unwrap();
+    let fault = stage(&mut batch, &mut vm, entity, 2, &format!("try {{ {write}; }} catch (_) {{}}")).unwrap_err();
+    assert!(fault.message.contains("reload host batch"), "{fault:?}");
+    assert!(batch.prepare(&mut world, &Adapter, PATH).is_err());
+    assert_eq!(world.resource::<crate::SceneSwitchQueue>().session_values.get("chapter"), Some("2"));
+}
+
+#[test]
 fn reload_host_module_and_retirement_guards_keep_live_queues() {
     let (mut world, entity, mut vm) = setup();
     vm.configure_loader(Arc::new(MemoryLoader));

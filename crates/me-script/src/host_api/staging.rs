@@ -2,6 +2,7 @@
 use super::{CanvasControlCommand, CanvasGroupState, CanvasGroupWrite, SortingGroupState, SortingGroupWrite, Entity, ScriptBodyMotion2D, ScriptFixedJoint2D, ScriptHingeJoint2D, ScriptImageFillPatch, ScriptImageFillState, ScriptRuntimeCommand, ScriptHostAdapter, World};
 use crate::{CanvasValueEvent, MAX_UI_CALLBACK_DEPTH, ScriptLogLevel, canvas_controls::CanvasDispatch, canvas_group::CanvasGroupLayoutChanged};
 use crate::runtime_api::{CanvasLinkLayoutChanged, ScriptCanvasInputClaim, ScriptGameInput, ScriptInputSample};
+use crate::scene_switch::SceneSessionValues;
 use crate::{ScriptCanvasCoordinates, ScriptCanvasLayoutSource, ScriptFixedJoint3D, ScriptHingeJoint3D, physics_3d::RaycastScope};
 use crate::canvas_sibling_order::{MoveSibling, SiblingPosition, canvas_sibling_order_revision, snapshot_positions};
 use me_app::Time;
@@ -42,6 +43,7 @@ pub(crate) struct Snapshot {
     pub(super) scene: Option<crate::ActiveRuntimeScene>,
     pub(super) additive_scene: Option<crate::ActiveRuntimeScene>,
     scene_tearing_down: bool,
+    session_values: Option<SceneSessionValues>,
     pub(super) scene_error: Option<(String, String)>,
 }
 
@@ -122,6 +124,7 @@ impl Snapshot {
             snapshot.scene = Some(queue.current.clone());
             snapshot.additive_scene = queue.additive.clone();
             snapshot.scene_tearing_down = queue.is_tearing_down();
+            snapshot.session_values = Some(queue.session_values.clone());
             snapshot.scene_error = queue.last_error.as_ref().map(|error| (error.code.clone(), error.message.clone()));
         }
         let mut ordered_names = HashMap::new();
@@ -200,6 +203,7 @@ pub(crate) enum StagedOp {
     #[cfg(not(target_arch = "wasm32"))]
     Audio(crate::ScriptAudioCommand),
     RequestSceneSwitch(crate::SceneSwitchTarget),
+    SceneSession(SceneSessionValues),
 }
 
 impl StagedOp {
@@ -215,7 +219,7 @@ impl StagedOp {
             | Self::EmitParticles2D(entity, ..) => Some(*entity),
             #[cfg(not(target_arch = "wasm32"))]
             Self::Audio(_) => None,
-            Self::RequestSceneSwitch(_) | Self::Locale(_) | Self::LocalizationDiagnostic(_) | Self::ResizeRenderTexture(..) => None,
+            Self::SceneSession(_) | Self::RequestSceneSwitch(_) | Self::Locale(_) | Self::LocalizationDiagnostic(_) | Self::ResizeRenderTexture(..) => None,
         }
     }
 
@@ -227,6 +231,7 @@ impl StagedOp {
                 if let Some(mut runtime) = world.get_resource_mut::<crate::localization_api::LocalizationRuntime>() { runtime.warn(&result); }
             }
             Self::Locale(_) => unreachable!("locale writes update the callback snapshot"),
+            Self::SceneSession(_) => unreachable!("scene session writes update the callback snapshot"),
             Self::LocalizedText(entity, write) => {
                 if adapter.apply_localized_text(world, entity, write) && let Some(changed) = layout_changed { *changed = true; }
             }
@@ -364,6 +369,7 @@ impl StagedOp {
 mod sibling_order_tests;
 
 pub(crate) struct Invocation {
+    staged_session: Option<usize>,
     pub(super) staged_particle_emits: usize,
     pub(crate) token: u32,
     pub(crate) entity: Option<Entity>,
@@ -383,6 +389,27 @@ pub(crate) struct Invocation {
 impl Invocation {
     pub fn invalid(&self) -> Option<&str> { self.invalid.as_deref() }
     pub fn operation_count(&self) -> usize { self.ops.len() }
+
+    pub(super) fn scene_value(&self, key: &str) -> Option<&str> {
+        if let Some(StagedOp::SceneSession(values)) = self.staged_session.and_then(|index| self.ops.get(index)) {
+            return values.get(key);
+        }
+        self.snapshot.session_values.as_ref()?.get(key)
+    }
+
+    pub(super) fn set_scene_value(&mut self, key: &str, value: Option<&str>) -> bool {
+        if self.snapshot.scene_tearing_down { return false; }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.reload.is_some() { return false; }
+        if let Some(StagedOp::SceneSession(values)) = self.staged_session.and_then(|index| self.ops.get_mut(index)) {
+            return values.set(key, value);
+        }
+        let Some(mut values) = self.snapshot.session_values.clone() else { return false; };
+        if !values.set(key, value) { return false; }
+        self.staged_session = Some(self.ops.len());
+        self.ops.push(StagedOp::SceneSession(values));
+        true
+    }
 
     pub(super) fn canvas_geometry(&self, target: Option<Entity>) -> Option<(Entity, ScriptCanvasCoordinates)> {
         let entity = target.filter(|entity| self.snapshot.entities.contains_key(entity))?;
@@ -558,6 +585,14 @@ impl HostBridge {
 
     pub fn begin(&mut self, world: &mut World, adapter: &dyn ScriptHostAdapter, entity: Option<Entity>) -> u32 {
         let canvas = world.get_resource::<crate::ScriptCanvasCoordinates>();
+        let queue = world.get_resource::<crate::SceneSwitchQueue>();
+        if self.snapshot.as_ref().is_some_and(|snapshot| match (queue, &snapshot.session_values) {
+            (Some(q), Some(values)) => q.is_tearing_down() != snapshot.scene_tearing_down || !q.session_values.same_snapshot(values),
+            (None, None) => false,
+            _ => true,
+        }) {
+            self.invalidate_snapshot();
+        }
         if self.snapshot.as_ref().is_some_and(|snapshot| snapshot.canvas_coordinates.as_ref() != canvas || snapshot.sibling_revision != canvas_sibling_order_revision(world)) {
             self.invalidate_snapshot();
         }
@@ -572,6 +607,7 @@ impl HostBridge {
         let token = self.next_token.checked_add(1).expect("script bridge token exhausted");
         self.next_token = token;
         let invocation = Invocation {
+            staged_session: None,
             token, entity, canvas_coordinates: snapshot.canvas_coordinates.clone(), snapshot, ops: Vec::new(), invalid: None, logs: Vec::new(), staged_particle_emits: 0,
             #[cfg(not(target_arch = "wasm32"))]
             virtual_list_keys: HashMap::new(),
@@ -609,7 +645,12 @@ impl HostBridge {
                 }
                 continue;
             }
-            if let StagedOp::Locale(tag) = op {
+            if let StagedOp::SceneSession(values) = op {
+                if let Some(mut queue) = world.get_resource_mut::<crate::SceneSwitchQueue>() && !queue.is_tearing_down() {
+                    if let Some(snapshot) = cached.as_deref_mut() { snapshot.session_values = Some(values.clone()); }
+                    queue.session_values = values;
+                }
+            } else if let StagedOp::Locale(tag) = op {
                 if let Some(mut runtime) = world.get_resource_mut::<crate::localization_api::LocalizationRuntime>() {
                     runtime.set_locale(&tag);
                     if let Some(snapshot) = cached.as_deref_mut() { snapshot.language = runtime.snapshot(); }

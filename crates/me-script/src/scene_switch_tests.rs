@@ -183,9 +183,122 @@ fn scene_switch_teardown_discards_jobs_that_retain_the_previous_context() {
 }
 
 #[test]
+fn scene_session_shares_committed_values_across_instances_and_scene_replacement() {
+    let project = Project::new();
+    project.write("assets/main.js", r#"
+        export default {
+            onCanvasClick(ctx) {
+                const {getSessionValue: get, setSessionValue: set} = ctx.scene;
+                if (!set("stageId", "15") || !set("chapter", "二") || get("chapter") !== "二")
+                    throw Error("missing staged selection");
+                if (!set("stageId", "17") || ME.scene.getSessionValue("stageId") !== "17")
+                    throw Error("missing staged overwrite");
+            },
+            onDestroy(ctx) {
+                if (ctx.scene.setSessionValue("chapter", null)) throw Error("teardown allowed write");
+            }
+        };
+    "#);
+    project.write("assets/reader.js", r#"
+        export default {
+            onAwake(ctx) { this.read(ctx); },
+            onCanvasClick(ctx) { this.read(ctx); },
+            read(ctx) { ctx.log.info(JSON.stringify([ctx.scene.getSessionValue("stageId"), me.scene.getSessionValue("chapter")])); }
+        };
+    "#);
+    let mut app = app();
+    let writer = add_actor(&mut app.world, "assets/main.js");
+    let reader = add_actor(&mut app.world, "assets/reader.js");
+    app.world.insert_resource(SceneSwitchQueue::new(active("Main", Some(0))));
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None)).unwrap();
+    assert_eq!(trace(&mut app.world), ["[null,null]"]);
+    call_canvas_entity_click(&mut app.world, writer, 1);
+    call_canvas_entity_click(&mut app.world, reader, 1);
+    let selection = r#"["17","二"]"#;
+    assert_eq!(trace(&mut app.world), [selection]);
+
+    end_play_session(&mut app.world);
+    assert!(logs(&mut app.world).is_empty());
+    app.world.despawn(writer);
+    app.world.resource_mut::<SceneSwitchQueue>().set_current(active("PairPage", Some(1)));
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None)).unwrap();
+    assert_eq!(trace(&mut app.world), [selection]);
+    end_play_session(&mut app.world);
+    app.world.resource_mut::<SceneSwitchQueue>().set_current(active("Main", Some(0)));
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None)).unwrap();
+    assert_eq!(trace(&mut app.world), [selection]);
+
+    end_play_session(&mut app.world);
+    app.world.insert_resource(SceneSwitchQueue::new(active("Main", Some(0))));
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None)).unwrap();
+    assert_eq!(trace(&mut app.world), ["[null,null]"]);
+}
+
+#[test]
+fn scene_session_exception_rolls_back_deletes_overwrites_and_insertions() {
+    let project = Project::new();
+    project.write("assets/fail.js", r#"
+        export default { onCanvasClick(ctx) {
+            const {getSessionValue: get, setSessionValue: set} = ctx.scene;
+            if (!set("chapter", null) || get("chapter") !== null || !set("stageId", "99") ||
+                !set("new", "") || get("new") !== "") throw Error("failed to stage transaction");
+            throw Error("discard selection");
+        } };
+    "#);
+    let mut app = app();
+    let writer = add_actor(&mut app.world, "assets/fail.js");
+    let mut queue = SceneSwitchQueue::new(active("Main", Some(0)));
+    assert!(queue.session_values.set("chapter", Some("2")));
+    assert!(queue.session_values.set("stageId", Some("17")));
+    let original = queue.session_values.clone();
+    app.world.insert_resource(queue);
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None)).unwrap();
+    call_canvas_entity_click(&mut app.world, writer, 1);
+    let entries = logs(&mut app.world);
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert!(entries[0].message.contains("discard selection"), "{entries:?}");
+    assert!(original.same_snapshot(&app.world.resource::<SceneSwitchQueue>().session_values));
+}
+
+#[test]
+fn scene_session_bounds_types_and_deletion() {
+    let project = Project::new();
+    project.write("assets/bounds.js", r#"
+        export default { onCanvasClick(ctx) {
+            const {getSessionValue: get, setSessionValue: set} = ctx.scene;
+            if (ctx.scene.current() === null) {
+                if (set("valid", "") || get("valid") !== null) throw Error("missing session");
+                return;
+            }
+            const key = "x.A_0-".padEnd(64, "z");
+            const text = "火".repeat(1365) + "!";
+            if (!set(key, text) || get(key) !== text || set(key, text + "!")) throw Error("UTF-8 byte limit");
+            for (const invalid of [key + "z", "", "a/b", "a b", "一", null, undefined, 1, {}]) {
+                if (set(invalid, "value") || get(invalid) !== null) throw Error("key accepted");
+            }
+            for (const invalid of [undefined, 0, {}, true, new String("text")]) {
+                if (set(key, invalid) || get(key) !== text) throw Error("value accepted");
+            }
+            for (let i = 1; i <= 31; ++i) if (!set(String(i), "")) throw Error("valid slot rejected");
+            if (set("new", "v") || !set(key, "") || !set(key, null) || get(key) !== null ||
+                !set(key, null) || !set("new", "v")) throw Error("full map or deletion");
+        } };
+    "#);
+    let mut app = app();
+    let writer = add_actor(&mut app.world, "assets/bounds.js");
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None)).unwrap();
+    call_canvas_entity_click(&mut app.world, writer, 1);
+    assert!(logs(&mut app.world).is_empty());
+    app.world.insert_resource(SceneSwitchQueue::new(active("Main", Some(0))));
+    call_canvas_entity_click(&mut app.world, writer, 1);
+    assert!(logs(&mut app.world).is_empty());
+    assert_eq!(app.world.resource::<SceneSwitchQueue>().session_values.get("new"), Some("v"));
+}
+
+#[test]
 fn scene_switch_sdk_matches_runtime_shapes() {
     let sdk = generate_sdk_dts(&me_base::TypeRegistry::default());
-    for declaration in ["const me: ScriptGlobalHostApi;", "readonly scene: {", "load(pathOrUniqueName: string): boolean;", "loadByIndex(buildIndex: number): boolean;", "current(): ActiveRuntimeScene | null;", "lastError(): { readonly code: string; readonly message: string } | null;", "readonly buildIndex: number | null;", "readonly enabledCount: number;"] {
+    for declaration in ["const me: ScriptGlobalHostApi;", "readonly scene: {", "getSessionValue(key: string): string | null;", "setSessionValue(key: string, value: string | null): boolean;", "load(pathOrUniqueName: string): boolean;", "loadByIndex(buildIndex: number): boolean;", "current(): ActiveRuntimeScene | null;", "lastError(): { readonly code: string; readonly message: string } | null;", "readonly buildIndex: number | null;", "readonly enabledCount: number;"] {
         assert!(sdk.contains(declaration), "missing declaration: {declaration}");
     }
 }

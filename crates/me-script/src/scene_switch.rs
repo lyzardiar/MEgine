@@ -1,6 +1,37 @@
 use me_base::AssetGuid;
 use me_ecs::Resource;
 use me_project::ProjectError;
+use std::{collections::BTreeMap, sync::Arc};
+
+/// One shared map for the lifetime of a Play/Player session. Callback snapshots
+/// share the allocation and only a successful write needs its own small map.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct SceneSessionValues(Arc<BTreeMap<String, Arc<str>>>);
+
+impl SceneSessionValues {
+    pub(crate) fn get(&self, key: &str) -> Option<&str> {
+        self.0.get(key).map(AsRef::as_ref)
+    }
+
+    pub(crate) fn same_snapshot(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    pub(crate) fn set(&mut self, key: &str, value: Option<&str>) -> bool {
+        if key.is_empty() || key.len() > 64 || !key.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_')) {
+            return false;
+        }
+        if let Some(value) = value {
+            if value.len() > 4096 || (self.0.len() >= 32 && !self.0.contains_key(key)) { return false; }
+            if self.get(key) != Some(value) {
+                Arc::make_mut(&mut self.0).insert(key.to_owned(), Arc::from(value));
+            }
+        } else if self.0.contains_key(key) {
+            Arc::make_mut(&mut self.0).remove(key);
+        }
+        true
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SceneSwitchTarget {
@@ -35,6 +66,7 @@ pub struct ActiveRuntimeScene {
 
 #[derive(Resource)]
 pub struct SceneSwitchQueue {
+    pub(crate) session_values: SceneSessionValues,
     pub current: ActiveRuntimeScene,
     pub additive: Option<ActiveRuntimeScene>,
     pub last_error: Option<ProjectError>,
@@ -47,7 +79,7 @@ pub struct SceneSwitchQueue {
 
 impl SceneSwitchQueue {
     pub fn new(current: ActiveRuntimeScene) -> Self {
-        Self { current, additive: None, last_error: None, pending: None, superseded: false, tearing_down: false, revision: 1 }
+        Self { current, session_values: Default::default(), additive: None, last_error: None, pending: None, superseded: false, tearing_down: false, revision: 1 }
     }
 
     pub fn request(&mut self, address: SceneSwitchTarget) -> bool {
