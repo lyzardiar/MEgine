@@ -136,6 +136,12 @@ fn script_spine_clips_compose_slot_order_motion_and_terminal_frames_without_a_sk
     let refs = settings["sprites"].as_array().unwrap();
     assert_eq!(map.as_object().unwrap().len(), 5);
     assert_eq!(refs.len(), 5);
+    assert!(refs.iter().all(|item| item.get("spine").is_none()));
+    for (path, record) in map.as_object().unwrap() {
+        assert_eq!(record["spine"]["fps"], 2);
+        assert_eq!(record["spine"]["loop"], path.contains("/Move/"));
+        assert_eq!(record["spine"]["duration"].as_f64(), Some(1.0));
+    }
     assert!(map.get("actors/figure/Move/002").is_none());
     let load = |key: &str| {
         let row = &map[format!("actors/figure/{key}")];

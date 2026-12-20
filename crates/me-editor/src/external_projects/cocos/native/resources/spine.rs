@@ -119,7 +119,8 @@ pub(super) fn import(
     clips: &[ScriptSpineClip],
     by_path: &mut BTreeMap<String, Value>,
     atlas_keys: &mut Vec<String>,
-) -> Result<(), String> {
+) -> Result<BTreeMap<String, Value>, String> {
+    let mut timing = BTreeMap::new();
     let catalog = converter.catalog;
     let mut bytes_left = MAX_OUTPUT_BYTES;
     let mut frames_left = MAX_FRAMES;
@@ -149,6 +150,12 @@ pub(super) fn import(
             clip.looping,
             clip.pixels_per_unit,
         )?;
+        timing.insert(
+            clip.path.clone(),
+            json!({
+                "fps":clip.fps,"loop":clip.looping,"duration":poses.duration()
+            }),
+        );
         frames_left = frames_left
             .checked_sub(poses.len())
             .ok_or("scriptSpineClips exceeds 1024 frames")?;
@@ -200,5 +207,5 @@ pub(super) fn import(
             ));
         }
     }
-    Ok(())
+    Ok(timing)
 }

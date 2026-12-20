@@ -211,7 +211,7 @@ pub(super) fn import(
             "spriteSliceId": image.sprite_slice_id
         }));
     }
-    spine::import(converter, clips, &mut by_path, &mut atlas_keys)?;
+    let timing = spine::import(converter, clips, &mut by_path, &mut atlas_keys)?;
     let settings = converter.project.join("ProjectSettings");
     fs::create_dir_all(&settings).map_err(error)?;
     write_json(
@@ -220,13 +220,18 @@ pub(super) fn import(
             "schemaVersion":1,"sprites":by_path.values().collect::<Vec<_>>()
         }),
     )?;
-    // Only the compatibility compiler needs this marker. Native packaging
+    // Only the compatibility compiler needs atlas and sampling metadata. Native packaging
     // consumes plain ScriptImageSprite values, with no Creator-only fields.
     for key in atlas_keys {
         let reference = by_path
             .get_mut(&key)
             .ok_or("Missing generated atlas frame")?;
         reference["atlas"] = json!(true);
+        if let Some((clip, _)) = key.rsplit_once('/')
+            && let Some(info) = timing.get(clip)
+        {
+            reference["spine"] = info.clone();
+        }
     }
     write_json(
         &converter.project.join("Migration/script-resources.json"),

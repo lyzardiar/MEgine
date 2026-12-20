@@ -36,6 +36,10 @@ impl Poses {
         Ok(Self(poses))
     }
 
+    pub fn duration(&self) -> f32 {
+        self.0.duration
+    }
+
     pub fn len(&self) -> usize {
         self.0.frames.len()
     }
