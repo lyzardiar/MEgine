@@ -102,9 +102,29 @@ export function createNodes(host, clock, scripts) {
     }
     Color.WHITE = Object.freeze(new Color(255, 255, 255));
     Color.BLACK = Object.freeze(new Color(0, 0, 0));
-    function readColor(node, key) {
-        const rgba = frame(node)[key] ?? info(node)?.[key];
+    // A disabled graphic hides only its own drawing. Children, sibling
+    // graphics and the node's input bindings must keep their own state.
+    // Label and RichText are two views of the same native text component.
+    const hiddenColors = new WeakMap();
+    function nativeColor(node, key) {
+        const data = frame(node);
+        const rgba = hiddenColors.get(node)?.[key] ?? data[key] ?? info(node)?.[key];
         if (!rgba) throw new Error('Missing native ' + key + ' for ' + node.uuid);
+        return rgba;
+    }
+    function setGraphicEnabled(node, key, method, enabled) {
+        const hidden = hiddenColors.get(node);
+        if (Boolean(enabled) === !hidden?.[key]) return;
+        const rgba = nativeColor(node, key);
+        const rendered = enabled ? rgba : [rgba[0], rgba[1], rgba[2], 0];
+        host()[method](node.entity, rendered);
+        frame(node)[key] = rendered;
+        if (enabled) delete hidden[key];
+        else if (hidden) hidden[key] = rgba;
+        else hiddenColors.set(node, { [key]: rgba });
+    }
+    function readColor(node, key) {
+        const rgba = nativeColor(node, key);
         return new Color(...rgba.map(v => Math.round(clamp(v, 0, 1) * 255)));
     }
     function writeColor(node, key, method, value) {
@@ -113,6 +133,11 @@ export function createNodes(host, clock, scripts) {
             return Math.round(clamp(v, 0, 255)) / 255;
         });
         const data = frame(node);
+        const hidden = hiddenColors.get(node);
+        if (hidden?.[key]) {
+            hidden[key] = rgba;
+            return;
+        }
         host()[method](node.entity, rgba);
         data[key] = rgba;
     }
@@ -282,6 +307,8 @@ export function createNodes(host, clock, scripts) {
         }
     }
     class Label extends Component {
+        get enabled() { return !hiddenColors.get(this.node)?.textColor; }
+        set enabled(value) { setGraphicEnabled(this.node, 'textColor', 'setTextColor', value); }
         get color() { return readColor(this.node, 'textColor'); }
         set color(value) { writeColor(this.node, 'textColor', 'setTextColor', value); }
         get string() { return read(this.node, 'text', 'getText') ?? ''; }
@@ -522,6 +549,8 @@ export function createNodes(host, clock, scripts) {
     }
     class Sprite extends Component {
         constructor() { super(); this._spriteFrame = null; }
+        get enabled() { return !hiddenColors.get(this.node)?.imageColor; }
+        set enabled(value) { setGraphicEnabled(this.node, 'imageColor', 'setImageColor', value); }
         get color() { return readColor(this.node, 'imageColor'); }
         set color(value) { writeColor(this.node, 'imageColor', 'setImageColor', value); }
         get spriteFrame() { return this._spriteFrame; }

@@ -265,6 +265,36 @@ test('a looping button pulse writes sprite tints and stops on navigation', () =>
     assert.equal(calls.length, count);
 });
 
+test('graphic visibility preserves independent tint, children and text aliases across frames', () => {
+    const { root, cc, infos, calls, next } = fixture();
+    const node = root.getChildByPath('mask/head');
+    infos[3].textColor = [1, .4, 0, .725];
+    infos[3].imageColor = [.123, .45, .67, .89];
+    const sprite = node.getComponent(cc.Sprite);
+    const label = node.getComponent(cc.Label), rich = node.getComponent(cc.RichText);
+    assert.ok(sprite.enabled && label.enabled && rich.enabled);
+    sprite.enabled = false;
+    assert.deepEqual(calls.at(-1), [1, 'setImageColor', 3, [.123, .45, .67, 0]]);
+    assert.ok(label.enabled && !sprite.enabled && node.active);
+    const count = calls.length;
+    sprite.enabled = false;
+    assert.equal(calls.length, count);
+    rich.enabled = false;
+    assert.deepEqual(calls.at(-1), [1, 'setTextColor', 3, [1, .4, 0, 0]]);
+    assert.equal(label.enabled, false);
+    infos[3].imageColor = [.123, .45, .67, 0];
+    next();
+    label.color = cc.color(2, 10, 77, 23);
+    assert.deepEqual(rich.color, cc.color(2, 10, 77, 23));
+    assert.equal(calls.filter(c => c[1] === 'setTextColor').length, 1);
+    label.enabled = true;
+    assert.deepEqual(calls.at(-1), [2, 'setTextColor', 3, [2/255, 10/255, 77/255, 23/255]]);
+    assert.ok(rich.enabled && !sprite.enabled);
+    sprite.enabled = true;
+    assert.deepEqual(calls.at(-1), [2, 'setImageColor', 3, [.123, .45, .67, .89]]);
+    assert.equal(calls.some(c => c[1] === 'setActive'), false);
+});
+
 test('countdown Label and RichText share native text tint without changing the image', () => {
     const { root, cc, infos, calls, next } = fixture();
     const node = root.getChildByPath('mask/head');
