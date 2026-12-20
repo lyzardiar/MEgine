@@ -449,3 +449,51 @@ test('visible size rejects invalid layouts and cyclic parents instead of inventi
     context.getCanvasSize = () => null;
     assert.throws(() => cc.view.getVisibleSize(), /Cycle/);
 });
+
+test('event targets deduplicate listeners and allow mutations and re-entry during dispatch', () => {
+    const { root, cc, dispose } = fixture();
+    const log = [], first = { id: 1 }, second = { id: 2 };
+    function record(value) { log.push([this.id, value]); }
+    const extra = value => log.push(['extra', value]);
+    assert.ok(root instanceof cc.EventTarget);
+    root.once('hit', function(value) {
+        log.push(['once', value]);
+        root.off('hit', record, second);
+        root.on('hit', extra);
+        root.emit('hit', 'inner');
+    });
+    assert.equal(root.on('hit', record, first), record);
+    root.on('hit', record, first);
+    root.on('hit', record, second);
+    root.on('leave', record, first);
+    root.emit('hit', 'outer');
+    assert.deepEqual(log, [['once', 'outer'], [1, 'inner'], ['extra', 'inner'], [1, 'outer']]);
+    assert.ok(root.hasEventListener('hit', record, first));
+    root.targetOff(first);
+    assert.ok(!root.hasEventListener('leave'));
+    assert.ok(!root.hasEventListener('hit', record, first));
+    assert.ok(root.hasEventListener('hit'));
+    root.off('hit');
+    assert.ok(!root.hasEventListener('hit'));
+    const bus = new cc.EventTarget();
+    bus.on('end', record, second);
+    root.on('end', record, first);
+    dispose();
+    bus.emit('end', 3);
+    root.emit('end', 4);
+    assert.equal(log.length, 4);
+    assert.ok(!root.hasEventListener('end'));
+});
+
+test('events skip destroyed Node targets and cancel pending callbacks on off(type)', () => {
+    const { infos, root, nodeFor } = fixture();
+    const log = [], removed = nodeFor(id(3));
+    const listener = () => log.push('invalid');
+    root.on('x', listener, removed);
+    root.on('x', () => { log.push('stop'); root.off('x'); });
+    root.on('x', () => log.push('late'));
+    infos.pop();
+    root.emit('x');
+    assert.deepEqual(log, ['stop']);
+    assert.ok(!root.hasEventListener('x'));
+});

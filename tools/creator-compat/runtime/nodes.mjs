@@ -361,8 +361,56 @@ export function createNodes(host, clock) {
         }
         return { position, scale };
     }
-    class Node {
+    // Per-instance event lists. A dispatch observes its starting length, but
+    // listeners removed by a callback are skipped even in a nested emit.
+    class EventTarget {
+        on(type, callback, target) { return this._bindEvent(type, callback, target, false); }
+        _bindEvent(type, callback, target, once) {
+            if (typeof callback !== 'function') throw new TypeError('Expected an event callback');
+            if (this.hasEventListener(type, callback, target)) return callback;
+            const events = this._events ??= new Map();
+            let list = events.get(type);
+            if (!list) events.set(type, list = []);
+            list.push({ callback, target, once, removed: false });
+            return callback;
+        }
+        once(type, callback, target) { return this._bindEvent(type, callback, target, true); }
+        hasEventListener(type, callback, target) {
+            const list = this._events?.get(type);
+            return Boolean(list?.some(e => !e.removed && (!callback || (e.callback === callback && e.target === target))));
+        }
+        _removeListeners(type, match) {
+            const list = this._events?.get(type);
+            if (!list) return;
+            for (const e of list) if (match(e)) e.removed = true;
+            const kept = list.filter(e => !e.removed);
+            if (kept.length) this._events.set(type, kept);
+            else this._events.delete(type);
+        }
+        off(type, callback, target) {
+            this._removeListeners(type, e => !callback || (e.callback === callback && e.target === target));
+        }
+        targetOff(target) {
+            if (!this._events) return;
+            for (const type of this._events.keys()) this._removeListeners(type, e => e.target === target);
+        }
+        emit(type, ...args) {
+            if (disposed) return;
+            const list = this._events?.get(type);
+            if (!list) return;
+            for (let i = 0, end = list.length; i < end && !disposed; ++i) {
+                const e = list[i];
+                if (e.removed) continue;
+                const invalid = (e.target instanceof Node || e.target instanceof Component) && !e.target.isValid;
+                if (e.once || invalid) this.off(type, e.callback, e.target);
+                if (!invalid) e.callback.apply(e.target, args);
+            }
+        }
+    }
+
+    class Node extends EventTarget {
         constructor(entity) {
+            super();
             this.entity = Object.freeze({ lo: entity.lo, hi: entity.hi });
             this.uuid = String(entity.hi) + ':' + String(entity.lo);
             this._components = [];
@@ -552,6 +600,7 @@ export function createNodes(host, clock) {
     function beginFrame() { snapshots.clear(); }
     function dispose() {
         for (const node of nodes.values()) {
+            node._events?.clear();
             for (const component of [...node._components, ...node._nativeComponents.values()]) {
                 clock.unscheduleAll(component);
             }
@@ -561,7 +610,7 @@ export function createNodes(host, clock) {
         disposed = true;
     }
     return {
-        cc: { view, Quat, quat: (...args) => new Quat(...args), Vec2, Vec3, v2: (...args) => new Vec2(...args), v3: (...args) => new Vec3(...args),
+        cc: { view, EventTarget, Quat, quat: (...args) => new Quat(...args), Vec2, Vec3, v2: (...args) => new Vec2(...args), v3: (...args) => new Vec3(...args),
             Component, Label, RichText, Sprite, SpriteFrame, Node, UIOpacity, UITransform, isValid,
             Size, Rect, size: (...args) => new Size(...args), rect: (...args) => new Rect(...args),
             Color, color: (...args) => new Color(...args), clamp, Enum },

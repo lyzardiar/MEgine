@@ -199,7 +199,7 @@ test('mounted buttons verify receiver metadata, links, deferred fields and publi
   }
 });
 
-function dynamicFixture(t, handlers = ['accept', 'cancel']) {
+function dynamicFixture(t, handlers = ['accept', 'cancel'], listeners = []) {
   const dir = mkdtempSync(path.join(tmpdir(), 'me-rebound-'));
   t.after(() => rmSync(dir, { force:true, recursive:true }));
   writeFileSync(path.join(dir, 'Page.ts.meta'), JSON.stringify({ uuid }));
@@ -221,6 +221,7 @@ function dynamicFixture(t, handlers = ['accept', 'cancel']) {
     "    ev.component='Dialog'; ev.target=this.node; ev.handler='accept'; ev.customEventData='7';",
     "    this.button.getComponent(Button).clickEvents=[ev];",
     "  }",
+    ...listeners,
     "  accept(button, value) {",
     "    console.log('accept',button.node.name,value);",
     "    const ev = new Component.EventHandler();",
@@ -288,4 +289,36 @@ test('dynamic Button declarations only grant explicitly selected public methods'
   }
   api.onCanvasClick.call(relay, button, 1);
   assert.throws(() => api.onUpdate.call(page, ctx, .1), /Unbound runtime button method Dialog.accept/);
+});
+
+test('native clicks emit after callbacks so the component can debounce and restore its own bindings', async t => {
+  const { output } = dynamicFixture(t, undefined, [
+    "  start() {",
+    "    this.button.on(Button.EventType.CLICK, function(b) {",
+    "      console.log('node', b.node.name, b.clickEvents[0]?.handler || '-');",
+    "      if (!b.clickEvents.length) return;",
+    "      const prev = b.clickEvents;",
+    "      b.clickEvents = [];",
+    "      this.scheduleOnce(() => b.clickEvents = prev, .3);",
+    "    }, this);",
+    "  }",
+  ]);
+  const api = (await import('data:text/javascript;base64,' + Buffer.from(output).toString('base64'))).default;
+  const id = lo => ({lo,hi:0}), page = {}, relay = { creatorButton:id(6) }, log = [];
+  const ctx = { entity:id(4), log:{info:s => log.push(s)},
+    getNodeInfo:e=>({ name:'node'+e.lo, active:true, children:e.lo===4?[id(5),id(6)]:[] }) };
+  const button = { entity:id(6) };
+  for (const hook of ['onAwake','onEnable','onStart']) {
+    api[hook].call(page, ctx);
+    api[hook].call(relay, button);
+  }
+  const click = () => api.onCanvasClick.call(relay, button, 1);
+  click();
+  click();
+  api.onUpdate.call(page, ctx, .01);
+  assert.deepEqual(log, ['[Page] accept node6 7', '[Page] node node6 cancel', '[Page] node node6 -']);
+  for (let i = 0; i < 5; ++i) api.onUpdate.call(page, ctx, .1);
+  click();
+  api.onUpdate.call(page, ctx, .01);
+  assert.deepEqual(log.slice(3), ['[Page] cancel empty', '[Page] node node6 cancel']);
 });

@@ -131,6 +131,7 @@ export function createBehaviour(spec, makeModules) {
         this.clickEvents = [];
       }
     }
+    Button.EventType = Object.freeze({ CLICK: 'click' });
     cc.Button = Button;
     cc.EventHandler = cc.Component.EventHandler = EventHandler;
     const disallowMultiple = new WeakSet([Button]);
@@ -536,7 +537,10 @@ export function createBehaviour(spec, makeModules) {
                   if (instance !== component && (!instance.isValid || instance.enabled === false ||
                       !instance.node.activeInHierarchy)) continue;
                   if (method === null) {
-                    if (instance.interactable) EventHandler.emitEvents(instance.clickEvents, instance);
+                    if (instance.interactable) {
+                      EventHandler.emitEvents(instance.clickEvents, instance);
+                      instance.node.emit(Button.EventType.CLICK, instance);
+                    }
                     continue;
                   }
                   const target = nodes.nodeFor(source);
