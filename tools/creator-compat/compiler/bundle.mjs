@@ -45,7 +45,11 @@ function metadata(settings, graph, resources) {
     }
   }
   const allBindings = [...bindings, ...controls.map(({ name, type }) => ({ name, type }))];
+  const handlers = settings.handlers ?? [];
   const names = new Set(Object.keys(deferred));
+  if (handlers.length) {
+    for (const relay of ['creatorReceiver', 'creatorData', 'creatorHandler']) names.add(relay);
+  }
   for (const { name, type } of allBindings) {
     field(name);
     if (names.has(name)) throw new Error('Duplicate binding ' + name);
@@ -73,7 +77,7 @@ function metadata(settings, graph, resources) {
         !Number.isSafeInteger(ref.spriteSliceId ?? 0)) throw new Error('Invalid SpriteFrame ' + key);
   }
   const deps = Object.fromEntries(Object.entries(graph.modules).map(([id, { deps }]) => [id, deps]));
-  return { entry: graph.entry, className, bindings: allBindings, shortcuts, clips, resources, deps };
+  return { entry: graph.entry, className, bindings: allBindings, handlers, shortcuts, clips, resources, deps };
 }
 
 export function sha256(bytes) {

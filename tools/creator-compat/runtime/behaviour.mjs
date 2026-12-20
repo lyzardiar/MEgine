@@ -11,7 +11,34 @@ export function createBehaviour(spec, makeModules) {
   for (const { name } of spec.bindings) fields[name] = { type: 'entity' };
   for (const name of Object.values(spec.shortcuts)) fields[name] = { type: 'string', default: '' };
 
+  // All buttons reference the same script asset as their actual component.
+  // Relay instances have no app module graph or lifecycle of their own.
+  const receivers = new Map();
+  const handlers = new Set(spec.handlers);
+  if (handlers.size) {
+    fields.creatorReceiver = { type: 'entity' };
+    fields.creatorHandler = { type: 'string', default: '' };
+    fields.creatorData = { type: 'string', default: '' };
+  }
+  function key(entity) {
+    if (!Number.isInteger(entity?.lo) || !Number.isInteger(entity?.hi)) return null;
+    return entity.lo + ':' + entity.hi;
+  }
+  function relay(receiver) {
+    return (ctx, event, count) => {
+      if (event !== 'click') return;
+      const method = receiver.creatorHandler;
+      if (!handlers.has(method)) throw new Error('Unbound button handler ' + method);
+      const endpoint = receivers.get(key(receiver.creatorReceiver));
+      if (!endpoint?.active) return;
+      if (endpoint.pending.length >= 128) throw new Error('Too many pending clicks on ' + spec.className);
+      endpoint.pending.push({ source: ctx.entity, method, data: receiver.creatorData ?? '', count });
+    };
+  }
+
   function createInstance(receiver) {
+    const endpoint = { active: false, pending: [] };
+    let address;
     let current = null;
     function host() {
       if (!current) throw new Error('Component outside MEngine callback');
@@ -179,7 +206,15 @@ export function createBehaviour(spec, makeModules) {
         component[name] = value;
       }
       entry.setup?.(component, bridge);
+      for (const handler of handlers) {
+        if (typeof component[handler] !== 'function') throw new Error('Missing button handler ' + handler);
+      }
       component.onLoad?.();
+      if (handlers.size) {
+        address = key(host().entity);
+        if (!address || receivers.has(address)) throw new Error('Missing or ambiguous button receiver');
+        receivers.set(address, endpoint);
+      }
     }
     function invoke(ctx, event, arg) {
       if (current) throw new Error('Reentrant component callback');
@@ -190,6 +225,7 @@ export function createBehaviour(spec, makeModules) {
         else if (component) {
           switch (event) {
             case 'enable':
+              endpoint.active = true;
               for (const child of mounted) child.onEnable?.();
               component.onEnable?.();
               break;
@@ -207,6 +243,15 @@ export function createBehaviour(spec, makeModules) {
                   }
                 }
               }
+              // Use the owner's current callback, never the button's borrowed
+              // ScriptContext. Re-resolve the source in case it was destroyed.
+              if (endpoint.pending.length) {
+                for (const { method, source, data, count } of endpoint.pending.splice(0)) {
+                  if (!host().getNodeInfo(source)) continue;
+                  const target = nodes.nodeFor(source);
+                  component[method]({ target, currentTarget: target, type: 'click', count }, data);
+                }
+              }
               completedTracks();
               clock.tick(arg);
               entry.frame?.(component, arg, host);
@@ -220,6 +265,8 @@ export function createBehaviour(spec, makeModules) {
             }
             case 'click': component.onCanvasClick?.(arg); break;
             case 'disable':
+              endpoint.active = false;
+              endpoint.pending.length = 0;
               component.onDisable?.();
               for (const child of mounted) child.onDisable?.();
               break;
@@ -233,6 +280,8 @@ export function createBehaviour(spec, makeModules) {
       } finally {
         current = null;
         if (event === 'destroy') {
+          if (receivers.get(address) === endpoint) receivers.delete(address);
+          endpoint.pending.length = 0;
           nodes.dispose();
           motions.dispose();
           clock.dispose();
@@ -247,7 +296,7 @@ export function createBehaviour(spec, makeModules) {
   return {
     fields,
     onAwake(ctx) {
-      const invoke = createInstance(this);
+      const invoke = handlers.size && this.creatorHandler ? relay(this) : createInstance(this);
       states.set(this, invoke);
       invoke(ctx, 'awake');
     },

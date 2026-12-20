@@ -34,14 +34,19 @@ struct ClickEvent {
     handler: String,
     #[serde(default)]
     data_field: Option<String>,
+    #[serde(default)]
+    handler_field: Option<String>,
+}
+
+struct ResolvedClick<'a> {
+    node: usize,
+    id: usize,
+    handler: &'a str,
+    data: &'a str,
 }
 
 impl ClickEvent {
-    fn resolve<'a>(
-        &self,
-        src: &'a Scene,
-        receiver: usize,
-    ) -> Result<(usize, usize, &'a str), String> {
+    fn resolve<'a>(&self, src: &'a Scene, receiver: usize) -> Result<ResolvedClick<'a>, String> {
         use crate::external_projects::cocos::references::local_index;
         let fail = || {
             format!(
@@ -82,6 +87,7 @@ impl ClickEvent {
         };
         let id = local_index(reference).ok_or_else(fail)?;
         let event = src.objects.get(id).ok_or_else(fail)?;
+        let handler = event["handler"].as_str().ok_or_else(fail)?;
         let data = match event.get("customEventData") {
             None => "",
             Some(value) => value.as_str().ok_or_else(fail)?,
@@ -89,16 +95,21 @@ impl ClickEvent {
         if event["__type__"] != "cc.ClickEvent"
             || local_index(&event["target"]) != Some(owner.node_index)
             || event["_componentId"].as_str() != Some(owner.raw_type.as_str())
-            || event["handler"].as_str() != Some(self.handler.as_str())
-            || self.handler.trim().is_empty()
-            || self.handler.len() > 256
+            || handler != self.handler
+            || handler.trim().is_empty()
+            || handler.len() > 256
             || (self.data_field.is_none() && !data.is_empty())
             || data.len() > 64 * 1024
             || data.contains('\0')
         {
             return Err(fail());
         }
-        Ok((button.node_index, id, data))
+        Ok(ResolvedClick {
+            node: button.node_index,
+            id,
+            handler,
+            data,
+        })
     }
 }
 
@@ -204,11 +215,9 @@ impl Behaviour {
             .ok_or_else(|| format!("Invalid native behaviour owner {n}"))?;
         let field_count = self.entity_fields.len()
             + self.scene_fields.len()
-            + usize::from(
-                self.click_event
-                    .as_ref()
-                    .is_some_and(|e| e.data_field.is_some()),
-            );
+            + self.click_event.as_ref().map_or(0, |event| {
+                usize::from(event.data_field.is_some()) + usize::from(event.handler_field.is_some())
+            });
         if field_count > 256 {
             return Err("Too many native script fields".into());
         }
@@ -250,8 +259,12 @@ impl Behaviour {
         }
         let mut click = None;
         let host = if let Some(event) = &self.click_event {
-            let (node, id, data) = event.resolve(src, n)?;
-            if let Some(name) = &event.data_field {
+            let resolved = event.resolve(src, n)?;
+            for (field, value) in [
+                (&event.data_field, resolved.data),
+                (&event.handler_field, resolved.handler),
+            ] {
+                let Some(name) = field else { continue };
                 if !me_script::is_valid_script_field_name(name) || !names.insert(name) {
                     return Err(format!("Invalid or duplicate script field {name}"));
                 }
@@ -259,18 +272,20 @@ impl Behaviour {
                 // type or script asset shared by other buttons.
                 fields.push(ScriptFieldEntry {
                     name: name.clone(),
-                    value: ScriptFieldValue::Str(data.to_owned()),
+                    value: ScriptFieldValue::Str(value.to_owned()),
                 });
             }
             if !buttons.insert(event.button_component) {
                 return Err(format!("Duplicate button port {}", event.button_component));
             }
-            click = Some(
-                json!({"buttonComponent":event.button_component, "sourceNode":node,
-                "event":id, "handler":event.handler, "nativeHook":"onCanvasClick", "dataField":event.data_field}),
-            );
+            let mut binding = json!({"buttonComponent":event.button_component, "sourceNode":resolved.node,
+                "event":resolved.id, "handler":resolved.handler, "nativeHook":"onCanvasClick", "dataField":event.data_field});
+            if let Some(name) = &event.handler_field {
+                binding["handlerField"] = json!(name);
+            }
+            click = Some(binding);
             details.bind_button(event.button_component);
-            node
+            resolved.node
         } else {
             owner.node_index
         };

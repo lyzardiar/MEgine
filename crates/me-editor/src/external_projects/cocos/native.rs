@@ -298,8 +298,9 @@ fn publish(options: Options) -> Result<PathBuf, String> {
             "schema":1,"sourceVersion":super::VERSION, "sourceFingerprint":catalog.source.fingerprint(),
             "indexed":catalog.assets.entries().len(), "indexIssues":catalog.issues, "documents":summaries,
             "importedFont":font.as_ref().map(|f|json!({"source":options.font,"path":f.path,"guid":f.guid.map(|g|g.to_string())})),
+            "creatorScriptSettings":options.creator_scripts.as_ref().map(|_|me_project::creator_scripts::SETTINGS_PATH),
             "notes":["Entry 0 is the native startup scene.","Nested Prefab occurrences are expanded with supported overrides.",
-            "Scripts require native ports. Check each document map for source bindings and limitations."]
+            "Only selected native behaviours and explicitly mapped TypeScript components run. Check the document maps for bindings and limitations."]
         }),
     )?;
     if let Some(bundle) = &options.creator_scripts {

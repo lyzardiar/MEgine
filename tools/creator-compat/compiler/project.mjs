@@ -4,6 +4,7 @@ import path from 'node:path';
 import { bundle, checkGenerated, sha256 } from './bundle.mjs';
 import { retireMap } from './sidecars.mjs';
 import { cache, snapshot } from './cache.mjs';
+import { scanClicks, validateHandlers } from './clicks.mjs';
 import { scanBindings, scanFields } from './bindings.mjs';
 
 const MiB = 1024 * 1024;
@@ -43,14 +44,16 @@ function scriptPath(script) {
 // reference paths, metadata and owner IDs when it installs the behaviour.
 export function prepareComponent(ts, folder, options, objects) {
   const root = rootPath(folder);
-  const { source, className, ownerComponent, sceneFields = [], script, ...runtime } = options;
+  const { source, className, ownerComponent, sceneFields = [], buttonComponents = [], script, ...runtime } = options;
   scriptPath(script);
   if (!source.endsWith('.ts')) throw new Error('Expected a component .ts source');
   const { uuid } = json(read(root, source + '.meta', 65536));
   const scan = scanBindings(ts, {
     source: read(root, source, 4 * MiB), uuid, objects, className, ownerComponent, deferred: runtime.deferred,
   });
-  const settings = { ...runtime, script, className, source, bindings: scan.bindings };
+  const clicks = scanClicks(objects, scan.ownerComponent, buttonComponents);
+  const handlers = [...new Set(clicks.map(event => event.handler))];
+  const settings = { ...runtime, script, className, source, bindings: scan.bindings, handlers };
   const compiled = compileComponent(ts, root, settings, {});
   const sidecar = '(\n    schema_version: 2,\n    guid: ((' + scan.guidBytes.join(', ') +
     ')),\n    importer: Script,\n)\n';
@@ -61,12 +64,19 @@ export function prepareComponent(ts, folder, options, objects) {
       ...(runtime.controls ?? []).map(({ name, target }) => ({ name, target })),
     ],
   };
-  return { settings, behaviour, sidecar, ...compiled };
+  const relays = clicks.map(clickEvent => ({
+    ownerComponent: scan.ownerComponent, script, guidBytes: scan.guidBytes, clickEvent,
+    entityFields: [{ name: 'creatorReceiver',
+      target: { reference: 'node', sourceNode: objects[scan.ownerComponent].node.__id__ } }],
+  }));
+  return { settings, behaviour, relays, sidecar, ...compiled };
 }
 
 function compileComponent(ts, root, settings, resources) {
   const { bindings, source, className } = settings;
-  const fields = scanFields(ts, read(root, source, 4 * MiB), className, settings.deferred);
+  const text = read(root, source, 4 * MiB);
+  const fields = scanFields(ts, text, className, settings.deferred);
+  validateHandlers(ts, text, className, settings.handlers ?? []);
   if (fields.size !== bindings.length || bindings.some(({ name, type }) => fields.get(name) !== type)) {
     throw new Error('Serialized properties changed in ' + source + '. Rebind the component before building.');
   }

@@ -18,7 +18,7 @@ fn menu(root: &Path, base: &Path) -> (Value, Value) {
     let name = "scripts/control.js";
     let script = base.join(name);
     fs::create_dir_all(script.parent().unwrap()).unwrap();
-    fs::write(&script, "export default {fields:{title:{type:'entity'},go:{type:'string',default:''},box:{type:'string',default:''}}, onCanvasClick(ctx){if(this.go)ctx.scene.load(this.go);else ctx.setText(this.title,'OK');}}").unwrap();
+    fs::write(&script, "export default {fields:{title:{type:'entity'},receiver:{type:'entity'},go:{type:'string',default:''},box:{type:'string',default:''},handlerName:{type:'string',default:''}}, onCanvasClick(ctx){if(this.go)ctx.scene.load(this.go);else ctx.setText(this.title,'OK');}}").unwrap();
     let meta = AssetMeta::for_path(name, ImporterKind::Script);
     meta.write(&script).unwrap();
     let behaviour = json!({"ownerComponent":6,"script":name,"guidBytes":meta.guid.0,
@@ -77,6 +77,11 @@ fn native_button_click_port_attaches_to_button_and_keeps_receiver_fields() {
     assert_eq!(map["conversion"]["converted"]["ButtonClickPort"], 1);
     assert_eq!(map["nativePorts"][0]["clickEvent"]["event"], 8);
     assert!(
+        map["nativePorts"][0]["clickEvent"]
+            .get("handlerField")
+            .is_none()
+    );
+    assert!(
         !map["conversion"]["limitations"]
             .as_array()
             .unwrap()
@@ -91,6 +96,7 @@ fn native_button_click_port_attaches_to_button_and_keeps_receiver_fields() {
         .unwrap();
     assert!(button.prefab_link.is_some());
     assert_eq!(button.scripts.len(), 1);
+    assert_eq!(button.scripts[0].fields.len(), 1);
     assert_eq!(
         button.scripts[0].fields[0].value,
         me_script::ScriptFieldValue::EntityRef(me_script::ScriptEntityRef::Entity(
@@ -171,7 +177,7 @@ fn native_click_data_is_local_to_each_button_even_when_script_is_shared() {
         json!({"__type__":"cc.Node","_name":"Chest","_parent":{"__id__":1},"_components":[{"__id__":10},{"__id__":11}]}),
         json!({"__type__":"cc.UITransform","node":{"__id__":9},"_contentSize":{"width":64,"height":64}}),
         json!({"__type__":"cc.Button","node":{"__id__":9},"_clickEvents":[{"__id__":12}]}),
-        json!({"__type__":"cc.ClickEvent","target":{"__id__":1},"_componentId":"SampleMenu","handler":"Start","customEventData":"02号"}),
+        json!({"__type__":"cc.ClickEvent","target":{"__id__":1},"_componentId":"SampleMenu","handler":"OpenChest","customEventData":"02号"}),
     ]);
     first["clickEvent"]["dataField"] = json!("title");
     let bad = prepare(&root, &out, &doc, json!([first]));
@@ -182,21 +188,110 @@ fn native_click_data_is_local_to_each_button_even_when_script_is_shared() {
     );
     assert!(!out.exists());
     first["clickEvent"]["dataField"] = json!("box");
+    first["clickEvent"]["handlerField"] = json!("handlerName");
+    first["entityFields"] =
+        json!([{"name":"receiver","target":{"reference":"node","sourceNode":1}}]);
     let mut second = first.clone();
     second["clickEvent"]["sourceNode"] = json!(9);
     second["clickEvent"]["buttonComponent"] = json!(11);
+    second["clickEvent"]["handler"] = json!("OpenChest");
     let request = prepare(&root, &out, &doc, json!([first, second]));
     import(&request).unwrap();
     let scene = me_scene::load_scene_ron(&out.join("assets/scenes/Menu.mscene.ron")).unwrap();
-    for (name, data) in [("Title", "0"), ("Chest", "02号")] {
+    let receiver = scene.entities.iter().find(|e| e.name == "Menu").unwrap();
+    let map: Value =
+        serde_json::from_slice(&fs::read(out.join("Migration/Menu.json")).unwrap()).unwrap();
+    for (index, (name, data, handler)) in [("Title", "0", "Start"), ("Chest", "02号", "OpenChest")]
+        .into_iter()
+        .enumerate()
+    {
         let e = scene.entities.iter().find(|e| e.name == name).unwrap();
-        let field = e.scripts[0]
-            .fields
-            .iter()
-            .find(|f| f.name == "box")
-            .unwrap();
-        assert_eq!(field.value, me_script::ScriptFieldValue::Str(data.into()));
+        let fields = &e.scripts[0].fields;
+        let value = |name: &str| {
+            &fields
+                .iter()
+                .find(|field| field.name == name)
+                .unwrap()
+                .value
+        };
+        assert_eq!(value("box"), &me_script::ScriptFieldValue::Str(data.into()));
+        assert_eq!(
+            value("handlerName"),
+            &me_script::ScriptFieldValue::Str(handler.into())
+        );
+        assert_eq!(
+            value("receiver"),
+            &me_script::ScriptFieldValue::EntityRef(me_script::ScriptEntityRef::Entity(
+                receiver.stable_id
+            ))
+        );
+        let click = &map["nativePorts"][index]["clickEvent"];
+        assert_eq!(click["handler"], handler);
+        assert_eq!(click["handlerField"], "handlerName");
+        assert_eq!(click["dataField"], "box");
     }
+}
+
+#[test]
+fn native_button_click_handler_field_requires_the_source_handler_and_a_unique_slot_name() {
+    let dir = StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = dir.path().join("Source");
+    let out = dir.path().join("Native");
+    let (doc, mut behaviour) = menu(&root, dir.path());
+    behaviour["sceneFields"] = json!([{"name":"go","document":"assets/Menu.prefab"}]);
+    behaviour["clickEvent"]["dataField"] = json!("box");
+    for invalid in ["box", "title", "go", "", "bad field"] {
+        behaviour["clickEvent"]["handlerField"] = json!(invalid);
+        let err = import(&prepare(&root, &out, &doc, json!([behaviour]))).unwrap_err();
+        assert!(
+            err.contains("Invalid or duplicate script field"),
+            "{invalid}: {err}"
+        );
+        assert!(!out.exists());
+    }
+    behaviour["clickEvent"]["handlerField"] = json!("handlerName");
+    behaviour["clickEvent"]
+        .as_object_mut()
+        .unwrap()
+        .remove("dataField");
+    let mut changed = doc.clone();
+    changed[8]["handler"] = json!("NotStart");
+    let err = import(&prepare(&root, &out, &changed, json!([behaviour]))).unwrap_err();
+    assert!(err.contains("click port"), "{err}");
+    assert!(!out.exists());
+    import(&prepare(&root, &out, &doc, json!([behaviour]))).unwrap();
+    let scene = me_scene::load_scene_ron(&out.join("assets/scenes/Menu.mscene.ron")).unwrap();
+    let button = scene
+        .entities
+        .iter()
+        .find(|e| e.ui_button.is_some())
+        .unwrap();
+    assert_eq!(
+        button.scripts[0].fields.last().unwrap().value,
+        me_script::ScriptFieldValue::Str("Start".into())
+    );
+}
+
+#[test]
+fn native_button_click_handler_and_data_fields_both_count_toward_slot_limit() {
+    let dir = StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = dir.path().join("Source");
+    let out = dir.path().join("Native");
+    let (doc, mut behaviour) = menu(&root, dir.path());
+    behaviour["entityFields"] = Value::Array(
+        (0..255)
+            .map(|i| {
+                json!({
+                    "name":format!("receiver{i}"), "target":{"reference":"node","sourceNode":1}
+                })
+            })
+            .collect(),
+    );
+    behaviour["clickEvent"]["dataField"] = json!("box");
+    behaviour["clickEvent"]["handlerField"] = json!("handlerName");
+    let err = import(&prepare(&root, &out, &doc, json!([behaviour]))).unwrap_err();
+    assert!(err.contains("Too many native script fields"), "{err}");
+    assert!(!out.exists());
 }
 
 #[test]
