@@ -66,6 +66,7 @@ function fixture(t) {
   const result = prepareComponent(ts, root, options, prefab);
   write('ProjectSettings/CreatorScripts.json', { schemaVersion: 1, components: [result.settings] });
   write('Migration/script-resources.json', { 'a/spriteFrame': ref });
+  write('ProjectSettings/ScriptSprites.json', { schemaVersion: 1, sprites: [ref] });
   const output = 'assets/' + options.script;
   write(output, result.output);
   write(output + '.meta', result.sidecar);
@@ -264,13 +265,32 @@ test('explicitly deferred properties and supplemental controls revalidate before
   assert.throws(() => compileProject(ts, f.project), /deferred field reward/);
 });
 
+test('cached projects reject missing and mismatched package sprite references', t => {
+  const f = fixture(t);
+  compileProject(ts, f.project);
+  const before = f.read();
+  const file = 'ProjectSettings/ScriptSprites.json';
+  const run = () => compileProject(() => { throw Error('unexpected compilation'); }, f.project);
+  rmSync(path.join(f.project, file));
+  assert.throws(run, /ScriptSprites\.json/);
+  for (const override of [{ spriteSliceId: 1 }, { spritePath: 'assets/b.png' }, { spriteGuid: 'different' }]) {
+    f.write(file, { schemaVersion: 1, sprites: [{ ...ref, ...override }] });
+    assert.throws(run, /a\/spriteFrame.*ScriptSprites\.json/);
+  }
+  assert.equal(f.read(), before);
+  f.write(file, { schemaVersion: 1, sprites: [ref] });
+  assert.equal(run().reused, 1);
+});
+
 test('project settings own resource bindings without the legacy migration folder', t => {
   const f = fixture(t);
   f.write('ProjectSettings/CreatorScripts.json', { schemaVersion: 1,
     components: [{ ...f.settings, resourceRoots: ['a'] }] });
   compileProject(ts, f.project);
   const old = f.read();
-  f.write('ProjectSettings/CreatorResources.json', { 'a/spriteFrame': { ...ref, spritePath: 'assets/new.png' } });
+  const updated = { ...ref, spritePath: 'assets/new.png' };
+  f.write('ProjectSettings/CreatorResources.json', { 'a/spriteFrame': updated });
+  f.write('ProjectSettings/ScriptSprites.json', { schemaVersion: 1, sprites: [ref, updated] });
   assert.equal(compileProject(ts, f.project).changed, 1);
   assert.match(f.read(), /assets\/new\.png/);
   assert.notEqual(f.read(), old);
@@ -321,6 +341,8 @@ test('atlas frame loading preserves identity, path boundaries and strict native 
         });
       });
     }`);
+  f.write('ProjectSettings/ScriptSprites.json', { schemaVersion: 1,
+    sprites: [ref, { ...ref, spritePath: 'assets/hidden.png' }] });
   f.write('Migration/script-resources.json', {
     'art/units/move_00': { ...ref, atlas: true },
     'art/units2/hidden': { ...ref, spritePath: 'assets/hidden.png', atlas: true },

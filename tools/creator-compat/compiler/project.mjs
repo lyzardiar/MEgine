@@ -11,6 +11,7 @@ const MiB = 1024 * 1024;
 const settingsFile = 'ProjectSettings/CreatorScripts.json';
 const resourcesFile = 'ProjectSettings/CreatorResources.json';
 const legacyResourcesFile = 'Migration/script-resources.json';
+const spriteSettings = 'ProjectSettings/ScriptSprites.json';
 
 function rootPath(folder) {
   if (!lstatSync(folder).isDirectory()) throw new Error('Expected local directory ' + folder);
@@ -92,7 +93,10 @@ function configuration(project) {
   const table = regular(project, resourcesFile, 4 * MiB, true) ??
     regular(project, legacyResourcesFile, 4 * MiB, true);
   const rows = table ? readFileSync(table, 'utf8') : '{}';
-  return { id: sha256(JSON.stringify([settings, rows])), settings: json(settings), resources: json(rows) };
+  const resources = json(rows);
+  const registry = Object.keys(resources ?? {}).length ? read(project, spriteSettings, 8 * MiB) : null;
+  return { id: sha256(JSON.stringify([settings, rows, registry])),
+    settings: json(settings), resources, registry: registry === null ? null : json(registry) };
 }
 
 // Preparing a recipe happens before the native importer has assigned GUIDs.
@@ -117,15 +121,32 @@ function requireResourceRoots(components, resources) {
     '. Restore ' + resourcesFile + ' (legacy: ' + legacyResourcesFile + ') from the matching project or reimport the referenced assets.');
 }
 
+// A JS lookup alone cannot pull a texture into the desktop Player. The
+// native packer consumes this separate, path + GUID + slice registry.
+function requireRegisteredSprites(resources, registry) {
+  if (!Object.keys(resources ?? {}).length) return;
+  if (registry?.schemaVersion !== 1 || !Array.isArray(registry.sprites) || registry.sprites.length > 65536) {
+    throw new Error('Invalid sprite registry in ' + spriteSettings);
+  }
+  const id = r => JSON.stringify([r?.spritePath, r?.spriteGuid, r?.spriteSliceId ?? 0]);
+  const published = new Set(registry.sprites.map(id));
+  for (const [name, ref] of Object.entries(resources)) {
+    if (!published.has(id(ref))) {
+      throw new Error('Invalid SpriteFrame ' + name + ': ' + id(ref) + ' has no matching entry in ' + spriteSettings);
+    }
+  }
+}
+
 export function compileProject(compiler, folder) {
   const project = rootPath(folder);
   const root = rootPath(path.join(project, 'CreatorScripts'));
-  const { id, settings, resources } = configuration(project);
+  const { id, settings, resources, registry } = configuration(project);
   const { schemaVersion, components } = settings;
   if (schemaVersion !== 1 || !Array.isArray(components) || !components.length || components.length > 64) {
     throw new Error('Unsupported or empty ' + settingsFile);
   }
   requireResourceRoots(components, resources);
+  requireRegisteredSprites(resources, registry);
   const view = snapshot(root, id);
   const incremental = cache(project, view);
   const seen = new Set();
