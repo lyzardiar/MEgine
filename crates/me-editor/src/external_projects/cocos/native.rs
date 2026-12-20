@@ -4,6 +4,7 @@ mod camera;
 mod catalog;
 mod components;
 mod convert;
+mod creator_scripts;
 mod defaults;
 mod fonts;
 mod generated_ui;
@@ -39,6 +40,7 @@ struct Options {
     ports: Vec<PathBuf>,
     font: Option<String>,
     builtin_assets: Option<PathBuf>,
+    creator_scripts: Option<PathBuf>,
     script_sprites: Vec<resources::ScriptSprite>,
     headless: bool,
 }
@@ -107,6 +109,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
     }
     let root = root.ok_or(USAGE)?;
     let mut builtin_assets = None;
+    let mut creator_scripts = None;
     let mut script_sprites = Vec::new();
     if let Some(path) = recipe_path {
         if !documents.is_empty() || !ports.is_empty() || font.is_some() {
@@ -122,6 +125,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
         ports = recipe.ports;
         font = recipe.font;
         builtin_assets = recipe.builtin_assets;
+        creator_scripts = recipe.creator_scripts;
         script_sprites = recipe.script_sprites;
     }
     Ok(Options {
@@ -131,6 +135,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
         ports,
         font,
         builtin_assets,
+        creator_scripts,
         script_sprites,
         headless,
     })
@@ -174,6 +179,13 @@ fn publish(options: Options) -> Result<PathBuf, String> {
         .is_some_and(|dir| target.starts_with(dir))
     {
         return Err("Output must be outside the built-in assets folder".into());
+    }
+    if options
+        .creator_scripts
+        .as_ref()
+        .is_some_and(|dir| target.starts_with(dir))
+    {
+        return Err("Output must be outside the Creator script bundle".into());
     }
     let catalog = Catalog::open(&options.root, options.builtin_assets.as_deref())?;
     let mut documents = options.documents;
@@ -279,6 +291,10 @@ fn publish(options: Options) -> Result<PathBuf, String> {
             "Scripts require native ports. Check each document map for source bindings and limitations."]
         }),
     )?;
+    if let Some(bundle) = &options.creator_scripts {
+        creator_scripts::install(bundle, project)?;
+        me_project::creator_scripts::compile_if_enabled(project).map_err(error)?;
+    }
     catalog.validate()?;
     stage.publish(&target).map_err(error)?;
     Ok(target)

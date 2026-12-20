@@ -11,6 +11,7 @@ pub(super) struct Recipe {
     pub documents: Vec<String>,
     pub font: Option<String>,
     pub builtin_assets: Option<PathBuf>,
+    pub creator_scripts: Option<PathBuf>,
     #[serde(default)]
     pub ports: Vec<PathBuf>,
     #[serde(default)]
@@ -42,26 +43,41 @@ pub(super) fn load(path: &Path, source: &Path) -> Result<Recipe, String> {
         return Err("Unsupported, empty or oversized native import recipe".into());
     }
     resources::validate(&recipe.script_sprites)?;
-    if let Some(dir) = &mut recipe.builtin_assets {
-        let name = dir.to_str().ok_or("Invalid built-in assets folder")?;
+    for (selection, label) in [
+        (&mut recipe.builtin_assets, "built-in assets"),
+        (&mut recipe.creator_scripts, "Creator scripts"),
+    ] {
+        let Some(dir) = selection else { continue };
+        let name = dir
+            .to_str()
+            .ok_or_else(|| format!("Invalid {label} folder"))?;
         if name.is_empty()
             || !name
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
         {
-            return Err("Use a direct child folder of the recipe for built-in assets".into());
+            return Err(format!(
+                "Use a direct child folder of the recipe for {label}"
+            ));
         }
         let root = folder.join(name);
-        let assets = root.join("assets");
-        crate::external_projects::source::check_chain(&assets)
-            .map_err(|_| "Expected a local built-in assets folder without links")?;
+        crate::external_projects::source::check_chain(&root)
+            .map_err(|_| format!("Expected a local {label} folder without links"))?;
         *dir = root.canonicalize().map_err(error)?;
-        if !assets.is_dir()
+        if !dir.is_dir()
             || dir.parent() != Some(folder)
             || dir.starts_with(&outside)
             || outside.starts_with(&*dir)
         {
-            return Err("Keep built-in assets separate from the original project".into());
+            return Err(format!("Keep {label} separate from the original project"));
+        }
+    }
+    if let Some(dir) = &recipe.builtin_assets {
+        let assets = dir.join("assets");
+        crate::external_projects::source::check_chain(&assets)
+            .map_err(|_| "Expected a local built-in assets folder without links")?;
+        if !assets.is_dir() || recipe.creator_scripts.as_ref() == Some(dir) {
+            return Err("Expected a separate built-in assets folder".into());
         }
     }
     for input in &mut recipe.ports {
