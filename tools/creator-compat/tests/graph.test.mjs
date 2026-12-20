@@ -1,0 +1,158 @@
+import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { test } from 'node:test';
+import { fileURLToPath } from 'node:url';
+import ts from 'typescript';
+import { compileGraph } from '../compiler/graph.mjs';
+
+const artifacts = fileURLToPath(new URL('../../../tmp/docs-artifacts/E539/', import.meta.url));
+
+function project(t, files) {
+  mkdirSync(artifacts, { recursive: true });
+  const root = mkdtempSync(path.join(artifacts, 'graph-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  for (const [id, contents] of Object.entries(files)) {
+    const file = path.join(root, id);
+    mkdirSync(path.dirname(file), { recursive: true });
+    writeFileSync(file, contents);
+  }
+  return { root, entry: 'assets/main.ts' };
+}
+
+test('emits intact decorated classes, elides type imports and never runs the module', t => {
+  const source = `
+    import { _decorator, Component } from "cc";
+    import { DEBUG } from "cc/env";
+    import type { Item } from "./missing";
+    import { Other } from "./also-missing";
+    @_decorator.ccclass("Demo")
+    export class Demo extends Component {
+      @_decorator.property score = 0;
+      async load(item: Item): Promise<Other> {
+        if (DEBUG) this.score += await item.score();
+        return item.other;
+      }
+    }
+    throw new Error("must not execute");
+  `;
+  const options = project(t, { 'assets/main.ts': source, 'assets/unreachable.ts': 'const = ;' });
+  const graph = compileGraph(ts, options);
+  assert.equal(graph.entry, options.entry);
+  assert.deepEqual(graph.files, [options.entry]);
+  const { code, deps } = graph.modules[options.entry];
+  assert.deepEqual(deps, { cc: 'cc', 'cc/env': 'cc/env' });
+  assert.match(code, /__decorate\(/);
+  assert.match(code, /this\.score = 0/);
+  assert.match(code, /load\(item\)/);
+  assert.match(code, /__awaiter/);
+  assert.match(code, /P = Promise/);
+  assert.match(code, /must not execute/);
+  assert.equal(readFileSync(path.join(options.root, options.entry), 'utf8'), source);
+});
+
+test('canonicalizes asset aliases and relative paths, handles cycles, JS, JSON and index imports', t => {
+  const options = project(t, {
+    'assets/main.ts': `
+      import "./feature";
+      import "./feature/";
+      import "db://assets/feature/index";
+      import "assets/feature/index.ts";
+      import "./data.json";
+      // require("does-not-exist")
+      obj.require("method");
+      console.log("require('ignore')");
+    `,
+    'assets/feature/index.ts': 'import "."; export * from "../lib.js";',
+    'assets/lib.js': 'exports.main = require("./main");',
+    'assets/data.json': '\uFEFF{"中文":1,"__proto__":2}',
+  });
+  const { files, modules } = compileGraph(ts, { ...options, entry: './assets/main', maxModules: 4 });
+  assert.deepEqual(files, ['assets/main.ts', 'assets/feature/index.ts', 'assets/data.json', 'assets/lib.js']);
+  assert.deepEqual(modules[options.entry].deps, {
+    './feature': 'assets/feature/index.ts',
+    './feature/': 'assets/feature/index.ts',
+    'db://assets/feature/index': 'assets/feature/index.ts',
+    'assets/feature/index.ts': 'assets/feature/index.ts',
+    './data.json': 'assets/data.json',
+  });
+  assert.equal(modules['assets/feature/index.ts'].deps['.'], 'assets/feature/index.ts');
+  assert.deepEqual(modules['assets/lib.js'].deps, { './main': options.entry });
+  assert.match(modules['assets/data.json'].code, /module\.exports = JSON\.parse/);
+});
+
+test('redirects missing canonical paths, existing files and explicit bare names without loading npm', t => {
+  const options = project(t, {
+    'assets/main.ts': 'import "./missing"; import "db://assets/existing"; import "@game/service";',
+    'assets/existing.ts': 'const = ;',
+    'bridge/replacement.ts': 'export const n = 1;',
+  });
+  const target = 'bridge/replacement.ts';
+  const redirects = {
+    'assets/missing.ts': target,
+    'assets/existing.ts': target,
+    '@game/service': target,
+  };
+  const graph = compileGraph(ts, { ...options, redirects });
+  assert.deepEqual(graph.files, [options.entry, target]);
+  assert.deepEqual(graph.modules[options.entry].deps, {
+    './missing': target, 'db://assets/existing': target, '@game/service': target,
+  });
+  redirects[target] = 'assets/missing.ts';
+  assert.throws(() => compileGraph(ts, { ...options, redirects }), /Circular redirect/);
+});
+
+test('reports original syntax errors and emitted JS dependency locations', t => {
+  const options = project(t, {
+    'assets/main.ts': '\nconst bad: = 1;',
+    'assets/broken.ts': 'import "./unknown";',
+    'assets/broken.json': '{',
+  });
+  assert.throws(() => compileGraph(ts, options), /assets\/main\.ts:2:\d+ TS\d+/);
+  assert.throws(() => compileGraph(ts, { ...options, entry: 'assets/broken.ts' }),
+    /assets\/broken\.ts:\d+:\d+ .*require\("\.\/unknown"\).*Cannot resolve/);
+  assert.throws(() => compileGraph(ts, { ...options, entry: 'assets/broken.json' }), /assets\/broken\.json/);
+});
+
+test('rejects unsafe paths, unknown externals and dynamic or indirect imports', t => {
+  const options = project(t, { 'assets/main.ts': '' });
+  for (const spec of ['fs', 'node:fs', 'file:///tmp/a', 'https://host/file', 'C:/foo', '/foo',
+    '..\\outside', '../../outside', 'db://assets/../outside', './node_modules/pkg',
+    '__proto__', 'constructor', 'prototype', 'assets/aux.ts', './a\0b', './NODE_MODULES/pkg']) {
+    writeFileSync(path.join(options.root, options.entry), 'require(' + JSON.stringify(spec) + ');');
+    assert.throws(() => compileGraph(ts, options), /Unsafe module|Unsupported bare|Invalid project path/, spec);
+  }
+  for (const statement of ['require(path)', 'require("a" + b)', 'import(path)', 'const r = require; r(x)',
+    'const r = { require }; r.require(x)']) {
+    writeFileSync(path.join(options.root, options.entry), statement);
+    assert.throws(() => compileGraph(ts, options), /Dynamic or indirect require/, statement);
+  }
+  assert.throws(() => compileGraph(ts, { ...options, redirects: { bad: '../escape.ts' } }), /Invalid project/);
+});
+
+test('blocks a directory symlink or Windows junction before following imports', t => {
+  const options = project(t, { 'assets/main.ts': 'import "./link/target";', 'actual/target.ts': '' });
+  symlinkSync(path.join(options.root, 'actual'), path.join(options.root, 'assets/link'),
+    process.platform === 'win32' ? 'junction' : 'dir');
+  assert.throws(() => compileGraph(ts, options), /Symlink or junction/);
+  assert.throws(() => compileGraph(ts, { root: path.join(options.root, 'assets/link/'), entry: 'target.ts' }),
+    /without symlinks/);
+});
+
+test('uses a single canonical file ID on case-insensitive Windows directories',
+  { skip: process.platform !== 'win32' }, t => {
+    const options = project(t, { 'assets/main.ts': 'import "./Main";' });
+    const graph = compileGraph(ts, { ...options, maxModules: 1 });
+    assert.deepEqual(graph.files, [options.entry]);
+    assert.deepEqual(graph.modules[options.entry].deps, { './Main': options.entry });
+  });
+
+test('limits source bytes and modules, counting each reachable file once', t => {
+  const source = 'import "./b"; import "./b.ts";';
+  const second = '// 中文';
+  const options = project(t, { 'assets/main.ts': source, 'assets/b.ts': second });
+  const maxBytes = Buffer.byteLength(source + second);
+  assert.equal(compileGraph(ts, { ...options, maxBytes, maxModules: 2 }).files.length, 2);
+  assert.throws(() => compileGraph(ts, { ...options, maxBytes: maxBytes - 1 }), /maxBytes/);
+  assert.throws(() => compileGraph(ts, { ...options, maxModules: 1 }), /maxModules/);
+});

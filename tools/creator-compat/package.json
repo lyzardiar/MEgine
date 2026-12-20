@@ -1,0 +1,16 @@
+{
+  "name": "@mengine/creator-compat",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Compile trusted Creator TypeScript components for the native MEngine script host.",
+  "engines": {
+    "node": ">=18.17"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "typescript": "5.5.4"
+  }
+}
