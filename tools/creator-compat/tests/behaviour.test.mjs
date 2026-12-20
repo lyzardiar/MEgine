@@ -948,8 +948,9 @@ test('read-only project audit locates calls omitted by each component without ev
     'export class Helper {',
     '  go() { this.engage(); }',
     '  engage() { this.end(); }',
-    '  end() {}',
+    '  end() { finish(); }',
     '}',
+    'function finish() {}',
   ].join('\n'));
   f.write('CreatorScripts/main.ts', [
     'import { Helper } from "./helper";',
@@ -966,6 +967,7 @@ test('read-only project audit locates calls omitted by each component without ev
   assert.equal(result.modules, 2);
   assert.equal(result.omittedCalls, 1);
   assert.equal(result.omittedInstances, 1);
+  assert.equal(result.omittedLocals, 0);
   assert.deepEqual(result.entries[0].instances, [
     { location: 'main.ts:2:39', file: 'helper.ts', className: 'Helper', method: 'end' },
   ]);
@@ -979,6 +981,13 @@ test('read-only project audit locates calls omitted by each component without ev
   const complete = auditProject(ts, f.project);
   assert.equal(complete.omittedCalls, 0);
   assert.equal(complete.omittedInstances, 0);
+  assert.equal(complete.omittedLocals, 1);
+  assert.deepEqual(complete.entries[0].locals, [
+    { name: 'finish', file: 'helper.ts', location: 'helper.ts:5:11', declaration: 'helper.ts:7:10' },
+  ]);
+  projection.declarations = ['finish'];
+  f.write('ProjectSettings/CreatorScripts.json', readSettings);
+  assert.equal(auditProject(ts, f.project).omittedLocals, 0);
   assert.deepEqual(complete.entries[0].classes[0].added, ['engage', 'end']);
   component.entry = '../outside.ts';
   f.write('ProjectSettings/CreatorScripts.json', readSettings);
