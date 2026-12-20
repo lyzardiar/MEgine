@@ -4,7 +4,7 @@
 
 ## 2026-12-20　Creator TypeScript 迁移与原生离线战斗
 
-目标平台 Windows x64，含主编辑器 Debug、独立 Player Debug 和 Release。使用普通主编辑器、原生 Play 和独立 Player。原工程只读，源码副本、配方、图集、测试命令与原始记录在本机 `tmp/docs-artifacts/E537/`。下表每项均为定向验证，多个筛选之间可能重叠。各批已列通过项的退出码为 0。
+目标平台 Windows x64，含主编辑器和独立 Player 的 Debug 及 Release。使用普通主编辑器、原生 Play 和独立 Player。原工程只读，源码副本、配方、图集、测试命令与原始记录在本机 `tmp/docs-artifacts/E537/`。下表每项均为定向验证，多个筛选之间可能重叠。各批已列通过项的退出码为 0。
 
 | 批次与提交 | 覆盖与证据 |
 | --- | --- |
@@ -34,17 +34,42 @@
 | E608–E610 `2a165c046d..b061562f1a` | 仅槽位动画 49 项通过，1 项测试误将可见底层当成透明，修正预期后定向复测通过。标题自适应 12、颜色 23、JS 90 项通过。见 `wave24-{slot-only,slot-corrected,label,color,js}.log`。修复 `pl-release16/` 胜利返场时缺少 `Color.lerp`，复查 `pl-seeded17/`、`pl-resume17/` 的章节、阵容、倍速与最高记录。 |
 | E611–E613 `45904c31cd..1e7dc01e1d` | 场景首帧资源绑定 8、行列映射 7、编辑器 21 项通过。隔离副本主动抛错，未分发源码的 `PairPage.js:1659:15` 在对应工程定位到 `PairPage.ts:42:15`。见 `wave25-{ui,map,editor}.log`、`pl-trace19/`、`real-map19.log`、`ed-trace19/loc.png`。 |
 | E614–E616 `6f92dac730..b843b8fbe0` | 导出声明 18、导航 7、静态表 11 项。键筛选测试的一处正则误中运行库字符串，限定到夹具后 8 项通过，完整 JS 96 项通过。见 `wave26-{declarations,map,tables,keys,keys-fixed,js}.log`。替换敌人和四名英雄的手写工厂，使用原工程表里的构造函数，见 `factory19-runtime-recheck.log` 和 `ed-ship19/factory.png`。 |
+| E617–E619 `25a96b1ecc..27d9d6fc59` | 平面四元数、可见画布尺寸、父节点骨骼用子图显示，JS 101 项通过。见 `wave27-js.log`。 |
+| E620–E622 `6e44fb0200..ba17410ae8` | 显式骨骼路径、Canvas 逻辑尺寸和子组件按钮。导入 5 项通过，1 项可选用例跳过。被动画布在首次回调取到空值，修复后 360×640 → 400×300 → 500×300 及坐标回归通过。JS 104 项通过。见 `e620-tests.log`、`e621-{before,after}.log`、`wave28-js.log`。 |
+| E623–E625 `62c2821ee6..8635994fa5` | 动态按钮白名单、事件订阅与目标检查，JS 110 项通过。两个原确认弹窗的改绑、取消、进入编队与连点见 `wave29-js.log`、`pl-branch23/`、`pl-branch25/`。 |
+| E626–E628 `fd796a0534..a5bad15a0b` | 2D 一次播放和时长 4 项，原生导入 5 项，JS 112 项通过。见 `e626-duration.log`、`e627-import-b.log`、`wave30-js.log`、`native-mix-24-metrics.json`。 |
+| E629–E631 `36eec53bc5..013e485904` | 向量复用、随机源隔离及基础装饰器类型，JS 115 项通过。见 `wave31-js.log`。受击时城墙闪红、震动和投射物坐标补偿见 `fx26b.log` 和 `pl-qa22probe30/stdout.log`，后者结束后 150 帧检查已归位。 |
+| E632–E634 `fcb725bccf..13646d0591` | 早期抽测 10 章有 5 章引用缺失的音频路径表。保留同文件具名导出，支持严格检查原 TS 行列，修正完整奇数长度 WAV 末尾缺失的填充字节。WAV 7 项、JS 119 项及 400 章复测通过。见 `sweep-26.log`、`e633-wavefix.log`、`e634-bad26line.log`、`wave32-js.log`、`sweep-27.log`、`pl-qa22c27/`。 |
+| E635–E637 `36c26782bc..47c574ebea` | 固定容量 Prefab 列表、显式资源路径和批量加载。导入 8 项通过，1 项可选用例跳过，JS 123 项通过。独立包实测 3 人不能保存，取消后重进还原，4 人保存、重启和增援顺序一致。见 `e636-resource.log`、`wave33-js.log`、`pl-qa22c30/` 和 `pl-teamresume30/`。 |
+| E638–E640 `7db2968629..431f29080d` | 组件计时、显式资源计数和动态挂载，JS 125 项通过。原加载器并发复用，缺失时两个请求均失败且可重试，释放后 2 → 0。模拟 400 章 1,200 次开关、3,760 个奖励项，另测 3 次完成状态。见 `wave34-js.log`、`loader31-a.log`、`chest-31b.log` 及 `probe-real-31.log`。 |
+| E641–E643 `5075ed824d..f48e2c2ed9` | 补齐 Play 切场景后的音频注册、隔离脚本全局变量、移除加载失败的残留绑定。JS 128 项通过，见 `wave35-js.log`。 |
+| E644–E646 `d57e2283ea..a2f09278db` | Spine 排队播放、动态 Layout 和序列化布局属性。JS 133 项通过，见 `wave36-js.log`。 |
+| E647–E649 `9840d75e7f..af0a258a43` | 长曲目流式导入 6 项，原生声道与脚本接口 8 项，JS 134 项通过。使用了约 94 秒和 125 秒的原始结算曲目。见 `test-47-a.log`、`wave37-{native,js}.log`。 |
+| E650–E652 `c27bf83e2e..678fda3ec3` | 图文独立显隐 27 项，动态骨骼替换默认附件 4 项通过，1 项跳过。选择性编译保留 ccclass 注册名。JS 137 项通过，见 `graphic50-a.log`、`setup-51-a.log`、`wave38-js.log`。 |
+| E653–E655 `ab874e734d..e2f76c767d` | 脚本异步取回和回收 5 项、原生 Prefab 池重开 1 项、世界坐标和 UITransform 28 项、JS 140 项通过。见 `pool-5{3,4}-a.log`、`coord-55a.log`、`wave39-js.log`。 |
+| E656–E658 `591bed673c..d7ef2fac7e` | 扩大特效池，优化同一 Tween 的重复启动，增加分帧队列。定向 1、10、46 项，JS 146 项通过。见 `pool-56-a.log`、`tween-57-post.log`、`clock-58-b.log`、`wave40-js.log`。 |
+| E659–E661 `b2eef45e9e..fca5e3c4f2` | 递归保留同类方法、只读审查和跨文件直接调用定位。起初跨文件检查在初始化前访问静态方法判断函数，修复后定向 12 项、JS 151 项通过。样例中 36 个跨文件调用补齐，结算返回的两个同类调用由宿主实现。见 `calls-61-b.log`、`wave41-js.log`、`audit-cross-{47b,48a}.log`。 |
+| E662–E664 `f77c06e0ee..dc474a8473` | 根据 TypeScript 类型追踪实例调用、字段初值及访问器，列出未选成员的原文件和行列。JS 154 项通过，见 `wave42-js.log`。 |
+| E665–E667 `eb4a21dcac..f3f2b066ab` | 忽略已处理的 Creator 属性装饰器时保留字段初值，检查同文件函数、变量和枚举引用。JS 158 项通过，见 `wave43-js.log`。 |
+| E668–E670 `2c3fd26c8d..36440fb4bd` | Windows 帧预算、固定步长分帧、序列化 SpriteFrame 数组。Rust 时限测试 12 项、JS 162 项通过。额外用相同计时器源码和 QuickJS 库做了 20 次计时检查，大脚本在阻塞 64 ms 后能继续，普通脚本超时。两者阻塞 110 ms 或空转都中断。见 `e668-watchdog-b.log`、`sched-proof-60.log`、`wave44b-js.log`。 |
+| E671–E673 `742a7e9d5f..7b83cdfe9b` | 审查区分实际重定向、整文件和选取声明，对照源工程的 TS 和元数据。JS 165 项通过，见 `wave45-js.log`。 |
+| E674–E676 `ea79b88101..a1b5b3abae` | 回调抛错时解除按钮路由。只有导入期的显式错误可请求重建实例。增加脚本产物核对。JS 166、168、170 项通过，见 `wave46-final-js.log`、`wave47-js.log`、`wave47b-js.log`。更新前工程和旧包的 7 份 JS 都过期，`--verify` 返回 2。更改章节背景并构建后返回 0，见 `e676-stale-before.log`、`e676-debug-check.log`。 |
+| E677 `e7c6656812` | `hostMethods` 为递归选取指定宿主方法，保留调用点及遗漏提示，拒绝拼写错误与选择冲突。定向 21 项、JS 172 项通过，见 `e677-call.log`、`wave48-js.log`。 |
 
 #### 原工程业务脚本与独立包验证
 
-- 环境为 Windows x64、Vulkan。Debug 集成构建见 `rebuild-18.log`，Release CLI 和 Player 见 `release-player-rev4.log`。启动器只刷新已有 Debug 二进制。构建及导入命令保存在对应的 `.log.cmd`。迁入 3 个场景、7 个 Prefab，索引 9,844 项，索引问题 0，文档级限制合计 1,306 条。见 `deliver19.log`、`verify-deliver19.log` 和工程内的 `Migration/cocos-import.json`。800 个动态资源键，96 种敌人，50 种有动作，46 种仅姿态。检查 279 帧，3 个淡出尾帧低于可见阈值。
-- 原工程 assets 下 896 份非声明 TS 中，107 份及其 `.meta` 与源逐个 SHA-256 一致，79 份至少一个入口整文件编译，另外 28 份仅指定内容。6 个入口另用 60 个适配文件和 102 个数据文件。见 `script-integrity-19.json` 和迁入工程 `Migration/ScriptSources.json`。源项目 19,060 文件、引擎 918 文件相对原基线的哈希与时间戳无差异，见 `sources-after.log`。
-- 在无 Library 与 Migration 的副本中，只将 `bullet_11008.ts` 的最大飞行距离缩到原来的 10%，再恢复。用开发模式 Player 直接打开工程，固定 750×1334、1,206 步。第 600 逻辑帧命中 11 → 10 → 11，伤害 107,779 → 106,930 → 107,779。恢复后战斗日志采样和 PNG 与基线一致，Debug 复核也一致。见 `compare-19.log`、`ab-19-{base,short,back,debug}.log`。未在交付工程留测试改动。
-- 主编辑器另用隔离工程在 Prefab 改 Y 至 198、场景实例改 Z 旋转至 12°，保存并退出。重开确认覆盖，Play 显示第一次 TS 修改。停止后改第二次，未再次 Play 就从 GUI 构建，独立包显示第二次文字与布局。见 `ed-edit17/`、`ed-again17/{reopened,edit-play,built}.png`、`pl-proof17/changed-package.png`。此项在切换工厂前完成。最后的主编辑器与独立包验证使用原工程的工厂。
-- 模拟宿主逐章跑第 1–400 章，固定练习阵容共 555,395 逻辑帧，5 胜 395 负，0 脚本错误。先后接入原敌人和英雄工厂，逐章记录一致。见 `sweep-19.log`、`sweep-17-18-diff.json`、`sweep-18-19-diff.json`。该测试不含 400 章实际窗口、完整成长系统或关卡平衡验收。
-- 最新工程从 `Open-MEngine.bat` 启动主编辑器，选择 TS 工厂、进入 Play、切换阵容并通关第 1 章，停止后从 Build Settings 构建 Windows 包。默认两人未升星时第 3 天失败，可重试并回主页。见 `ed-ship19/`、`verify-gui19.log`、`pl-gui19/`。Release CLI 构建及解压校验见 `windows-release19.log`、`zip-delivery19.log`。两包均 4,955 个文件，除 Player 程序外全部一致，排除运行后新增的锁和精灵缓存，见 `gui-release19-runtime-aware.json`。
-- 解压到新目录，使用空工作目录，PATH 仅含 Windows 和 System32。未启动 Creator 或预览服务。第 1 章四人 8 星、4 倍速，4,120 个逻辑帧守住三天，伤害 12,066,510，城墙 941/1,000。主编辑器与解压包 18 个进度、换天和结算记录一致，见 `gui-play-vs-zip19.json`。退出后相同目录重新启动，恢复第 2 章、两名初始英雄、速度和第 1 章记录，第 2 章另测失守返场。见 `pl-release19/`、`pl-resume19/`。后台桌面模拟输入偶有未接收，重新聚焦后继续，未测前台实体鼠标的漏点率。
-- 原生窗口共 31 次退出码 0，包含故意抛错与早期脚本失败用例。主编辑器本轮约 455 秒，另一次约 510 秒。Windows Application 的 1000、1001、1002、1026 记录未见对应崩溃或卡死，见 `windows-verified.json`。不排除其他操作或更长时间触发故障。尚未验证完整游戏、联网、移动端、全仓回归或长期压力。
+- 使用 Windows x64 和 Vulkan。Debug 与 Release 的 Editor、CLI 和 Player 构建见 `dev-core668.log`、`release-core668.log`。运行 `Open-MEngine-Release.bat` 进入主编辑器。原工程 19,060 个文件和引擎 918 个文件相对导入前基线的哈希、大小和修改时间未变。见 `verify-original-68.log`。
+- 3 个场景和 12 个 Prefab 迁入 15 个场景、12 个原生 Prefab、4,996 个实体。索引 9,844 项，索引错误 0。文档级限制仍有 1,802 条，含脚本、字体、静态骨骼呈现与布局。961 个动态资源键，1,761 份 PNG，16 份 WAV。96 种敌人中 50 种有采样动作。见 `reconcile-studio68.log`、`reference-studio67.json`、`verify-art-studio.log`。后台桌面使用无声后端，未验听。
+- `--audit` 对照原工程 assets 下的 896 份非声明 TS，7 个入口依赖的 170 份原 TS 及其元数据逐字节一致。126 份至少有一个入口整文件编译，44 份只编译部分声明。另有 69 份适配 TS 和 111 份数据。原 `StartMatchReq` 生成请求并接收本地响应，原 `BattleOverReq` 生成战报。战斗切场和结算关闭交给宿主，挂机奖励、世界首领等未接入离线练习。见 `audit-studio68.log`。计时样本中，7 个入口冷编译 9.10 秒，缓存命中 6 次中位 0.49 秒，改主页单一依赖 3.24 秒，复用 6 个入口。见 `timing-67.log`，仅含本机脚本编译。
+- Debug 主编辑器隔离副本中将 PairPage 源 Prefab 的 Y 改为 204，实例 Z 旋转改为 17°。保存重开后覆盖仍生效。修改 TS 后 Play 显示第一次文案，停止后再改文案，直接从 GUI 构建。独立 Player 显示第二次文案和改过的布局。见 `ed-edit33/`、`ed-again33/`、`pl-proof33/changed-package.png`。另用原主页 TS 验证 Play 显示背景 4，随后修改成背景 2，未再次 Play 直接构建，独立包显示背景 2。见 `ed-edit60/`、`pl-edit60/packaged.png`。交付工程未保留测试改动。
+- 将隔离副本的原弹道 TS 中最大飞行距离改为 10%，再恢复。开发模式 Player 运行 1,206 步，在第 300、600 逻辑帧取样。第 600 帧命中 13 → 12 → 13，伤害 255,237 → 254,388 → 255,237。恢复后战斗 JS、两次逻辑采样和 Debug 对照一致。整张图逐像素比较未通过，恢复图有 1,435 个像素差异，均位于原函数随机位移的伤害数字区域。见 `compare-67.log`、`ab-check67.log`。
+- 当前 Release 工程另复制一份，不带 Library 或 Migration。主编辑器修改 PairPage 的 Player 节点，源 Prefab 的 Y 从 155.26 改为 216，场景实例旋转 14°，保存退出后重开 Play。停止后改第二版 TS 提示，并把原弹道距离缩至 10%，未再 Play 即构建。独立包显示新提示、抬高并旋转的头像。两包 Player 二进制一致，7 个入口仅匹配页与战斗 JS 变化，170 份脚本元数据保持一致。相同种子 1729、默认双人、未加速或升星，第 300 和 600 帧各自复现开发版采样。对照和改版终局命中 333 和 319，伤害 3,775,623 和 3,763,737，城墙剩余 446 和 391。见 `verify-combined68.log`、`ed-author68/`、`ed-return68/`、`pl-author-control68/`、`pl-author-variant68/`。交付 ZIP 使用对照组。
+- 主页快捷换将曾让替补重复或错序。复测 24 种排列的左右首发共 48 种换将、48 份对应旧档和已存在的会话。旧档恢复旧界面实际可见的顺序。原生 Player 读旧档后换将两次，重启核对原战力、编队页、匹配和实战部署顺序。四倍速续用、切换速度后再战，36 个战斗检查点与同输入回放一致。见 `team-orders68c.log`、`pl-legacy68/`、`pl-reopen68/` 和 `replay-68-pl-reopen68b.log`。另测第 20 章失守重试，实际击杀 48，原请求统计 74 含漏怪，旧档没有实际击杀时隐藏该数字。见 `pl-legacy67/`。
+- 原生 Player 隔离副本按源码位置记录 3,881 个具名函数和方法。编译后可见 2,417 个，第二章流程实际进入 102 个文件中的 913 个，含原编队、战力、请求、四名英雄工厂和结算函数。原战斗循环执行 3,803 次，飘字调用 530 次。32 个游戏逻辑检查点与未插桩战斗脚本回放相同，其中 17 个进度和结果记录另行核对。见 `probe-check68.log`、`traces-68-probe.log`。交付包不含插桩。
+- Release 主编辑器 Play 和 ZIP 解压后的独立 Player 都完成第 1 章。四人各 8 星、4 倍速、城墙 1,000/1,000。主编辑器在第 24 帧暂停并部署，3,839 帧，伤害 23,315,983。独立包第 59 帧暂停并部署，3,695 帧，伤害 24,334,809。两次操作各自的 32 个检查点均与相同输入的脚本回放一致，未比较飘字位置。独立包重启恢复原编队、章节、战报及四名英雄的伤害。见 `ed-studio68/`、`pl-studio68/`、`pl-restart68/` 和 `proof-native68c.log`。
+- Windows 包由主编辑器 Build Settings 生成。7 个入口 JS 及元数据通过 `--verify`。ZIP 在新目录解压，6,373 个文件均与构建目录的校验值一致。运行时工作目录为空，PATH 仅 Windows 和 System32。进程快照未见 Creator。见 `check-gui-studio68.log`、`ts-check-zip68.log`、`zip-studio68.log` 和 `publish-package68.log`。
+- 用模拟宿主运行与交付包哈希相同的战斗 JS，固定四人八星、相同部署输入，24 种顺序各跑第 1–400 章。9,600 局共 14,072,614 逻辑帧，413 胜、9,187 负，最高胜到第 19 章。16 次战斗表读取不一致触发导入期重试，最终脚本错误 0，读取差异的根因尚未证实。8,016,522 次命中对应的飘字计数均完成。8,099 局原战报计数高于实际击杀，保存的明细逐局检查了实际值。与上一版重叠的 3,329 局战斗及结算记录一致。见 `matrix67-all.log`、`matrix-summary67.json`、`matrix-coverage68.json` 和 `r62-reload-185.log`。逐章测试仅验证脚本及存档逻辑，不含逐章原生窗口和养成平衡。
+- 共检查 119 次原生窗口，进程退出码均为 0，含早期脚本错误和注入异常的测试。Debug 主编辑器两次分别运行约 319 秒，Windows Application 的 1000、1001、1002、1026 事件未见相关崩溃或卡死。见 `win-verified-68b.json`。后台桌面模拟输入有时需重新聚焦。未验证完整游戏、真实服务器、设备音效、移动端或全仓回归。
 
 ## 2026-12-20　Creator 资源迁入原生 MEngine
 
