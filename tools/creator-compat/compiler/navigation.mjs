@@ -10,10 +10,17 @@ export function declarations(ts, file) {
   for (const stmt of file.statements) {
     if (stmt.modifiers?.some(m => m.kind === ts.SyntaxKind.DeclareKeyword)) continue;
     if (ts.isFunctionDeclaration(stmt) && stmt.body && stmt.name) add(stmt.name, stmt.name.text);
+    const exported = stmt.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword);
+    if (exported && ts.isEnumDeclaration(stmt)) {
+      add(stmt.name, stmt.name.text);
+      for (const member of stmt.members) {
+        if (ts.isIdentifier(member.name)) add(member.name, stmt.name.text + '.' + member.name.text);
+      }
+    }
     if (ts.isVariableStatement(stmt)) {
       for (const decl of stmt.declarationList.declarations) {
         if (decl.initializer && ts.isIdentifier(decl.name) &&
-            (ts.isArrowFunction(decl.initializer) || ts.isFunctionExpression(decl.initializer))) {
+            (exported || ts.isArrowFunction(decl.initializer) || ts.isFunctionExpression(decl.initializer))) {
           add(decl.name, decl.name.text);
         }
       }

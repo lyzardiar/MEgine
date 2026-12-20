@@ -153,3 +153,32 @@ test('navigation ignores type-only declarations and keeps symbol counts bounded'
     { name: 'task', line: 4 }, { name: 'Items', line: 5 }, { name: 'Items.constructor', line: 5 },
   ]);
 });
+
+test('navigation exposes selected runtime enum members and exported data on original lines', t => {
+  const source = [
+    'export declare const typesOnly: number;',
+    'export enum Kind {',
+    '  Normal = 1,',
+    '  Special,',
+    '}',
+    'export const shared = new Map<number, number>();',
+    'const privateValue = 12;',
+    'export function reset() { shared.clear() }',
+    'export const unrelated = 5;',
+  ].join('\n');
+  const root = fixture(t, {
+    'main.ts': 'import "./rules"; export function start() {}',
+    'rules.ts': source,
+  });
+  const projections = { 'rules.ts': {
+    mode: 'declarations', declarations: ['Kind', 'shared', 'reset', 'privateValue'],
+  } };
+  const result = bundle(ts, root, { ...settings, projections });
+  const row = result.sourceMap.modules.find(m => m.source.endsWith('/rules.ts'));
+  assert.equal(row.partial, true);
+  assert.deepEqual(row.symbols, [
+    { name: 'Kind', line: 2 }, { name: 'Kind.Normal', line: 3 }, { name: 'Kind.Special', line: 4 },
+    { name: 'shared', line: 6 }, { name: 'reset', line: 8 },
+  ]);
+  assert.doesNotMatch(JSON.stringify(result.sourceMap), /unrelated|privateValue|typesOnly/);
+});
