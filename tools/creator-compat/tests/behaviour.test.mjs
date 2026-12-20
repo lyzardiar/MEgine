@@ -159,3 +159,31 @@ test('compiler rejects project traversal, invalid globals and colliding fields',
   }
   assert.throws(() => bundle(ts, f.root, {...f.settings,shortcuts:{ E: 'title' }}), /shortcut/);
 });
+
+test('nested components share one module instance, bridge metadata, teardown and frame hook', async t => {
+  const f = fixture(t);
+  f.write('CreatorScripts/main.ts', [
+    "import {Component,_decorator} from 'cc'; import {record} from './log';",
+    "export {Greeting} from './Greeting'; export const globals={Message:'hello'};",
+    "@_decorator.ccclass('Sibling') @_decorator.menu('Samples/Sibling') @_decorator.disallowMultiple(true)",
+    "class Sibling extends Component {",
+    "  key='empty'; onLoad() { record(this.key); }",
+    "  onEnable() { record('child enabled'); } onDestroy() { record('child destroyed'); }",
+    "}",
+    "export function setup(c, api) {",
+    "  api.mount(c.node, Sibling, {key:'sibling'});",
+    "  try { api.mount(c.node, Sibling); } catch(e) { if(!String(e).includes('Duplicate component')) throw e; return; }",
+    "  throw Error('expected duplicate guard');",
+    "}",
+    "export function frame(c,dt,host) { record('dt=' + dt); host().log.info('host'); }",
+  ].join('\n'));
+  compileProject(ts, f.project);
+  const api = await evaluate(f.read());
+  const { receiver, context, calls } = instance();
+  for (const hook of ['onAwake','onEnable','onStart','onUpdate','onDisable','onDestroy']) {
+    api[hook].call(receiver, context(), 0.5);
+  }
+  assert.deepEqual(calls, ['[Greeting] 1 sibling', 'ready', '[Greeting] 2 child enabled',
+    '[Greeting] 3 enabled', '[Greeting] 4 started', '[Greeting] 5 dt=0.5', 'host',
+    '[Greeting] 6 disabled', '[Greeting] 7 destroyed', '[Greeting] 8 child destroyed']);
+});

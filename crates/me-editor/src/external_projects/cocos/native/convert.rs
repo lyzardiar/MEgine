@@ -288,7 +288,7 @@ impl Converter<'_> {
                             return Err(format!("Multiple native animations on {}", node.name));
                         }
                         report.count("AnimationPlayer2D");
-                        report.note(node,i,"Default bone animation sampled as native per-slot ImageFrame tracks. Runtime bone editing and changing skins require a separate port.");
+                        report.note(node,i,"Selected Spine animation sampled as native per-slot ImageFrame tracks. Runtime bone editing and changing skins require a separate port.");
                         images.extend(clip.parts.into_iter().enumerate().map(|(slot,part)|(i,slot,part)));
                         continue;
                     }

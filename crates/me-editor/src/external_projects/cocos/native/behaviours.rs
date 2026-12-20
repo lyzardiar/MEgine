@@ -20,6 +20,8 @@ pub(super) struct Behaviour {
     scene_fields: Vec<SceneField>,
     #[serde(default)]
     click_event: Option<ClickEvent>,
+    #[serde(default)]
+    ensure_canvas_group: bool,
 }
 
 /// A single serialized ClickEvent can be replaced with onCanvasClick on its
@@ -280,6 +282,15 @@ impl Behaviour {
         if click.is_some() && record.ui_button.is_none() {
             return Err("Missing native button for click port".into());
         }
+        // Some Creator components add UIOpacity to their own node in onLoad.
+        // Allocate its native counterpart at import time without replacing
+        // opacity already authored on the source node.
+        if self.ensure_canvas_group {
+            if record.rect_transform.is_none() {
+                return Err("UIOpacity requires a UI behaviour host".into());
+            }
+            record.ui_canvas_group.get_or_insert_with(Default::default);
+        }
         let (path, guid, slot) =
             ports.install_script(project, folder, record, &self.script, self.guid_bytes)?;
         record
@@ -290,6 +301,9 @@ impl Behaviour {
             .fields = fields;
         let mut result = json!({"type":"behaviour","ownerComponent":n,"entity":record.stable_id,
             "script":path,"guid":guid.to_string(),"slot":slot,"entityFields":references});
+        if self.ensure_canvas_group {
+            result["canvasGroup"] = Value::Bool(true);
+        }
         if !destinations.is_empty() {
             result["sceneFields"] = Value::Object(destinations);
         }

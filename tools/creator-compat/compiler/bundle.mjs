@@ -39,7 +39,7 @@ function metadata(settings, graph, resources) {
     field(name);
     if (names.has(name)) throw new Error('Duplicate binding ' + name);
     names.add(name);
-    if (!['Node', 'Sprite', 'Label', 'RichText', 'sp.Skeleton'].includes(type)) {
+    if (!['Node', 'Sprite', 'Label', 'RichText', 'sp.Skeleton', 'UIOpacity'].includes(type)) {
       throw new Error('Unsupported binding type ' + type);
     }
     if (type === 'sp.Skeleton' && !Object.hasOwn(clips, name)) throw new Error('Missing clip for ' + name);

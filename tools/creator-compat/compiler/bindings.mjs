@@ -1,6 +1,6 @@
 const types = new Map([
   ['Node', 'cc.Node'], ['Label', 'cc.Label'], ['RichText', 'cc.RichText'],
-  ['Sprite', 'cc.Sprite'], ['sp.Skeleton', 'sp.Skeleton'],
+  ['Sprite', 'cc.Sprite'], ['UIOpacity', 'cc.UIOpacity'], ['sp.Skeleton', 'sp.Skeleton'],
 ]);
 
 // Creator class IDs retain 5 (or 2 in the short form) hex digits. Every

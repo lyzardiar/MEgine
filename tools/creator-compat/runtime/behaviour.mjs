@@ -22,6 +22,8 @@ export function createBehaviour(spec, makeModules) {
     const motions = createTweens();
     const cc = nodes.cc;
     const classes = new Map();
+    const disallowMultiple = new WeakSet();
+    const mounted = [];
     const frames = new Map();
     const console = {};
     for (const level of ['log', 'info', 'warn', 'error', 'debug']) {
@@ -39,6 +41,11 @@ export function createBehaviour(spec, makeModules) {
         return typeof name === 'function' ? register(name) : register;
       },
       property(_type, key) { if (key === undefined) return () => {}; },
+      menu() { return ctor => ctor; },
+      disallowMultiple(value = true) {
+        function mark(ctor) { if (value) disallowMultiple.add(ctor); return ctor; }
+        return typeof value === 'function' ? mark(value) : mark;
+      },
     };
     cc.tween = motions.tween;
     cc.Tween = motions.Tween;
@@ -101,6 +108,28 @@ export function createBehaviour(spec, makeModules) {
       }
       return module.exports;
     }
+    // Additional components in a prefab can share the root's module cache,
+    // event subscriptions and scheduler. These are discovered by the project's
+    // entry module, keeping page-specific conventions out of the adapter.
+    function mount(node, Klass, properties = {}) {
+      if (!(node instanceof cc.Node) || !(Klass?.prototype instanceof cc.Component)) {
+        throw new Error('Expected a native node and a cc.Component class');
+      }
+      if (disallowMultiple.has(Klass) && node.getComponent(Klass)) {
+        throw new Error('Duplicate component ' + Klass.name + ' on ' + node.name);
+      }
+      const instance = nodes.bindComponent(node, new Klass());
+      for (const [key, value] of Object.entries(properties)) {
+        if (key === 'node' || key === '__proto__' || key === 'constructor' || typeof instance[key] === 'function') {
+          throw new Error('Cannot assign component field ' + key);
+        }
+        instance[key] = value;
+      }
+      mounted.push(instance);
+      instance.onLoad?.();
+      return instance;
+    }
+    const bridge = Object.freeze({ mount });
     let entry, component;
     function awake() {
       entry = load(spec.entry);
@@ -124,6 +153,7 @@ export function createBehaviour(spec, makeModules) {
         if (!value) throw new Error('Missing ' + type + ' binding ' + spec.className + '.' + name);
         component[name] = value;
       }
+      entry.setup?.(component, bridge);
       component.onLoad?.();
     }
     function invoke(ctx, event, arg) {
@@ -134,10 +164,14 @@ export function createBehaviour(spec, makeModules) {
         if (event === 'awake') awake();
         else if (component) {
           switch (event) {
-            case 'enable': component.onEnable?.(); break;
+            case 'enable':
+              for (const child of mounted) child.onEnable?.();
+              component.onEnable?.();
+              break;
             case 'start':
               component.start?.();
-              entry.launch?.(component, host);
+              for (const child of mounted) child.start?.();
+              entry.launch?.(component, host, bridge);
               break;
             case 'update': {
               if (Object.keys(spec.shortcuts).length) {
@@ -149,15 +183,24 @@ export function createBehaviour(spec, makeModules) {
                 }
               }
               clock.tick(arg);
+              entry.frame?.(component, arg, host);
               component.update?.(arg);
+              for (const child of mounted) child.update?.(arg);
               motions.tick(arg);
               clock.flush();
               component.lateUpdate?.(arg);
+              for (const child of mounted) child.lateUpdate?.(arg);
               break;
             }
             case 'click': component.onCanvasClick?.(arg); break;
-            case 'disable': component.onDisable?.(); break;
-            case 'destroy': component.onDestroy?.(); break;
+            case 'disable':
+              component.onDisable?.();
+              for (const child of mounted) child.onDisable?.();
+              break;
+            case 'destroy':
+              component.onDestroy?.();
+              for (const child of mounted) child.onDestroy?.();
+              break;
           }
         }
         clock.flush();
