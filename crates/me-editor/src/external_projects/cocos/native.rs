@@ -43,6 +43,7 @@ struct Options {
     builtin_assets: Option<PathBuf>,
     creator_scripts: Option<PathBuf>,
     script_sprites: Vec<resources::ScriptSprite>,
+    script_spine_clips: Vec<resources::ScriptSpineClip>,
     overlays: Vec<overlays::Overlay>,
     headless: bool,
 }
@@ -113,6 +114,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
     let mut builtin_assets = None;
     let mut creator_scripts = None;
     let mut script_sprites = Vec::new();
+    let mut script_spine_clips = Vec::new();
     let mut overlays = Vec::new();
     if let Some(path) = recipe_path {
         if !documents.is_empty() || !ports.is_empty() || font.is_some() {
@@ -130,6 +132,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
         builtin_assets = recipe.builtin_assets;
         creator_scripts = recipe.creator_scripts;
         script_sprites = recipe.script_sprites;
+        script_spine_clips = recipe.script_spine_clips;
         overlays = recipe.overlays;
     }
     Ok(Options {
@@ -141,6 +144,7 @@ fn parse(args: &[OsString]) -> Result<Options, String> {
         builtin_assets,
         creator_scripts,
         script_sprites,
+        script_spine_clips,
         overlays,
         headless,
     })
@@ -270,7 +274,11 @@ fn publish(options: Options) -> Result<PathBuf, String> {
             summary["entities"] = json!(count);
         }
     }
-    resources::import(&mut converter, &options.script_sprites)?;
+    resources::import(
+        &mut converter,
+        &options.script_sprites,
+        &options.script_spine_clips,
+    )?;
     let manifest = ProjectManifest {
         schema_version: me_project::SCHEMA_VERSION,
         name: stem(

@@ -1,0 +1,174 @@
+use super::*;
+use crate::external_projects::cocos::native;
+use image::Rgba;
+use std::{ffi::OsString, fs};
+
+const UUID: &str = "00000000-0000-4000-8000-000000000567";
+
+fn selection(animation: &str) -> Value {
+    json!({
+        "path":format!("actors/figure/{animation}"),"uuid":UUID,
+        "animation":animation,"fps":2,"size":[12,8],
+        "center":[10,5],"pixelsPerUnit":2
+    })
+}
+
+#[test]
+fn script_spine_clips_validate_canvas_selection_and_page_limits() {
+    let good = selection("Move");
+    let valid = |items: Value| {
+        validate_spine(
+            &serde_json::from_value::<Vec<ScriptSpineClip>>(items).unwrap(),
+            &[],
+        )
+        .is_ok()
+    };
+    assert!(valid(json!([good])));
+    assert!(!valid(json!([good, good])));
+    for (field, bad) in [
+        ("fps", json!(0)),
+        ("fps", json!(61)),
+        ("size", json!([0, 8])),
+        ("size", json!([1025, 8])),
+        ("pixelsPerUnit", json!(0)),
+        ("path", json!("../actors/figure/Move")),
+        ("animation", json!("Other")),
+        ("uuid", json!(format!("{UUID}@tex"))),
+        ("skin", json!("")),
+    ] {
+        let mut entry = good.clone();
+        entry[field] = bad;
+        assert!(!valid(json!([entry])), "{field}");
+    }
+    let clips: Vec<ScriptSpineClip> = serde_json::from_value(json!([good])).unwrap();
+    let taken = ScriptSprite {
+        path: "actors/figure/move/000".into(),
+        uuid: format!("{UUID}@some"),
+        atlas: true,
+        preserve_original: false,
+    };
+    assert!(validate_spine(&clips, &[taken]).is_err());
+    for size in [[1, 1], [1024, 1024], [192, 96], [257, 193]] {
+        let layout = pages(size, 361);
+        assert_eq!(layout.iter().map(|p| p.2).sum::<usize>(), 361);
+        for ([w, h], columns, count) in layout {
+            assert!(w <= PAGE_EDGE && h <= PAGE_EDGE);
+            assert_eq!(w, columns * (size[0] + 2));
+            assert!(columns * (h / (size[1] + 2)) >= count as u32);
+        }
+    }
+}
+
+#[test]
+fn script_spine_clips_compose_slot_order_motion_and_terminal_frames_without_a_skeleton_node() {
+    let artifacts =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/E578/spine-script");
+    fs::create_dir_all(&artifacts).unwrap();
+    let temp = me_project::StagingDir::new(&artifacts.canonicalize().unwrap()).unwrap();
+    let root = temp.path().join("Source");
+    let out = temp.path().join("Native");
+    let recipe = temp.path().join("selection.meimport.json");
+    native::tests::fixture(&root);
+    let dir = root.join("assets/resources/actors");
+    fs::create_dir_all(&dir).unwrap();
+    let animation = json!({
+        "bones":{"root":{"translate":[{},{"time":1,"x":2}]}},
+        "slots":{"hat":{"attachment":[{"time":0.5,"name":null}]}}
+    });
+    let skeleton = json!({
+        "skeleton":{"spine":"3.8.99"},
+        "bones":[{"name":"root","x":10,"y":5}],
+        "slots":[{"name":"body","bone":"root","attachment":"body"},
+                 {"name":"hat","bone":"root","attachment":"hat"}],
+        "skins":[{"name":"default","attachments":{
+            "body":{"body":{"width":2,"height":2}},
+            "hat":{"hat":{"width":2,"height":2,"y":1}}
+        }}],
+        "animations":{"Move":animation,"Once":animation,"Invalid":{"events":[{"name":"trigger"}]}}
+    });
+    fs::write(dir.join("figure.json"), skeleton.to_string()).unwrap();
+    fs::write(
+        dir.join("figure.json.meta"),
+        json!({"importer":"spine-data","uuid":UUID}).to_string(),
+    )
+    .unwrap();
+    let mut atlas = String::from(
+        "figure.png\nsize: 2,1\nformat: RGBA8888\nfilter: Nearest,Nearest\nrepeat: none\n",
+    );
+    for (x, name) in ["body", "hat"].into_iter().enumerate() {
+        atlas.push_str(&format!(
+            "{name}\nrotate: false\nxy: {x},0\nsize: 1,1\norig: 1,1\noffset: 0,0\nindex: -1\n"
+        ));
+    }
+    fs::write(dir.join("figure.atlas"), atlas).unwrap();
+    let red = Rgba([255, 0, 0, 255]);
+    let green = Rgba([0, 255, 0, 255]);
+    RgbaImage::from_fn(2, 1, |x, _| if x == 0 { red } else { green })
+        .save(dir.join("figure.png"))
+        .unwrap();
+    let args: Vec<OsString> = vec![
+        "--import-cocos".into(),
+        root.into_os_string(),
+        "--import-to".into(),
+        out.clone().into_os_string(),
+        "--import-recipe".into(),
+        recipe.clone().into_os_string(),
+    ];
+    let run = |clips: Value| {
+        let spec =
+            json!({"schemaVersion":1,"documents":["assets/Menu.prefab"],"scriptSpineClips":clips});
+        fs::write(&recipe, spec.to_string()).unwrap();
+        native::import(&args)
+    };
+    let mut wrong = selection("Move");
+    wrong["path"] = json!("other/figure/Move");
+    for bad in [wrong, selection("Invalid")] {
+        assert!(run(json!([bad])).is_err());
+        assert!(!out.exists());
+    }
+    let mut once = selection("Once");
+    once["loop"] = json!(false);
+    run(json!([selection("Move"), once])).unwrap();
+    let read =
+        |file: &str| serde_json::from_slice::<Value>(&fs::read(out.join(file)).unwrap()).unwrap();
+    let map = read("Migration/script-resources.json");
+    let settings = read("ProjectSettings/ScriptSprites.json");
+    let refs = settings["sprites"].as_array().unwrap();
+    assert_eq!(map.as_object().unwrap().len(), 5);
+    assert_eq!(refs.len(), 5);
+    assert!(map.get("actors/figure/Move/002").is_none());
+    let load = |key: &str| {
+        let row = &map[format!("actors/figure/{key}")];
+        assert_eq!(row["atlas"], true);
+        let name = row["spritePath"].as_str().unwrap();
+        let path = out.join(name);
+        let meta = AssetMeta::read(&path, name, ImporterKind::Sprite).unwrap();
+        assert_eq!(meta.sprite.mode, SpriteMode::Multiple);
+        assert_eq!(row["spriteGuid"], meta.guid.to_string());
+        let id = row["spriteSliceId"].as_u64().unwrap() as u32;
+        assert!(refs.iter().any(|r| r.get("atlas").is_none()
+            && r["spritePath"] == name
+            && r["spriteGuid"] == row["spriteGuid"]
+            && r["spriteSliceId"] == id));
+        let [x, y, w, h] = meta
+            .sprite
+            .slices
+            .iter()
+            .find(|s| s.id == id)
+            .unwrap()
+            .rect_px;
+        let image = image::open(path).unwrap().into_rgba8();
+        image::imageops::crop_imm(&image, x, y, w, h).to_image()
+    };
+    let first = load("Move/000");
+    assert_eq!(first.dimensions(), (12, 8));
+    assert_eq!(first.get_pixel(4, 2), &green);
+    assert_eq!(first.get_pixel(4, 5), &red);
+    assert_eq!(first.get_pixel(3, 2), &Rgba([0; 4]));
+    let middle = load("Move/001");
+    assert_eq!(middle.get_pixel(4, 2), &Rgba([0; 4]));
+    assert_eq!(middle.get_pixel(6, 2), &red);
+    assert_eq!(first, load("Once/000"));
+    assert_eq!(middle, load("Once/001"));
+    assert_eq!(load("Once/002").get_pixel(11, 2), &red);
+}

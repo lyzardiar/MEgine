@@ -1,4 +1,7 @@
 //! Explicit Creator resources.load SpriteFrames selected by a trusted import recipe.
+mod spine;
+pub(super) use spine::{ScriptSpineClip, validate_spine};
+
 use super::super::assets::canonical_uuid;
 use super::{Catalog, Converter, error, write_json};
 use serde::Deserialize;
@@ -181,12 +184,16 @@ fn check_bindings(catalog: &Catalog, entries: &[ScriptSprite]) -> Result<(), Str
 pub(super) fn import(
     converter: &mut Converter<'_>,
     entries: &[ScriptSprite],
+    clips: &[ScriptSpineClip],
 ) -> Result<(), String> {
-    if entries.is_empty() {
+    if entries.is_empty() && clips.is_empty() {
         return Ok(());
     }
-    check_bindings(converter.catalog, entries)?;
+    if !entries.is_empty() {
+        check_bindings(converter.catalog, entries)?;
+    }
     let mut by_path = BTreeMap::new();
+    let mut atlas_keys = Vec::new();
     for entry in entries {
         let image = converter.sprites.import(
             converter.project,
@@ -195,12 +202,16 @@ pub(super) fn import(
             &json!({"_type":0,"_isTrimmedMode":!entry.preserve_original,
                 "_spriteFrame":{"__uuid__":entry.uuid}}),
         )?;
-        by_path.insert(entry.path.as_str(), json!({
+        if entry.atlas {
+            atlas_keys.push(entry.path.clone());
+        }
+        by_path.insert(entry.path.clone(), json!({
             "spritePath": image.sprite_path,
             "spriteGuid": image.sprite_guid.ok_or("Imported SpriteFrame lost its GUID")?.to_string(),
             "spriteSliceId": image.sprite_slice_id
         }));
     }
+    spine::import(converter, clips, &mut by_path, &mut atlas_keys)?;
     let settings = converter.project.join("ProjectSettings");
     fs::create_dir_all(&settings).map_err(error)?;
     write_json(
@@ -211,10 +222,11 @@ pub(super) fn import(
     )?;
     // Only the compatibility compiler needs this marker. Native packaging
     // consumes plain ScriptImageSprite values, with no Creator-only fields.
-    for entry in entries.iter().filter(|entry| entry.atlas) {
-        if let Some(reference) = by_path.get_mut(entry.path.as_str()) {
-            reference["atlas"] = json!(true);
-        }
+    for key in atlas_keys {
+        let reference = by_path
+            .get_mut(&key)
+            .ok_or("Missing generated atlas frame")?;
+        reference["atlas"] = json!(true);
     }
     write_json(
         &converter.project.join("Migration/script-resources.json"),

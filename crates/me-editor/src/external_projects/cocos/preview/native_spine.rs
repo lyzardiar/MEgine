@@ -10,6 +10,7 @@ use me_scene::{RectTransform, UiImage};
 use serde_json::Value;
 use std::path::Path;
 
+pub(in crate::external_projects::cocos) mod script;
 mod sheets;
 
 pub(in crate::external_projects::cocos) struct BakedSlots {

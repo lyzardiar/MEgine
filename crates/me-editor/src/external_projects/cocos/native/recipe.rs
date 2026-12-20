@@ -17,6 +17,8 @@ pub(super) struct Recipe {
     #[serde(default)]
     pub script_sprites: Vec<resources::ScriptSprite>,
     #[serde(default)]
+    pub script_spine_clips: Vec<resources::ScriptSpineClip>,
+    #[serde(default)]
     pub overlays: Vec<overlays::Overlay>,
 }
 
@@ -45,6 +47,7 @@ pub(super) fn load(path: &Path, source: &Path) -> Result<Recipe, String> {
         return Err("Unsupported, empty or oversized native import recipe".into());
     }
     resources::validate(&recipe.script_sprites)?;
+    resources::validate_spine(&recipe.script_spine_clips, &recipe.script_sprites)?;
     overlays::validate(&recipe.overlays, &recipe.documents)?;
     for (selection, label) in [
         (&mut recipe.builtin_assets, "built-in assets"),
