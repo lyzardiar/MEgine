@@ -22,6 +22,15 @@ export function declarations(ts, file) {
         if (decl.initializer && ts.isIdentifier(decl.name) &&
             (exported || ts.isArrowFunction(decl.initializer) || ts.isFunctionExpression(decl.initializer))) {
           add(decl.name, decl.name.text);
+          if (exported && ts.isObjectLiteralExpression(decl.initializer)) {
+            for (const prop of decl.initializer.properties) {
+              if (ts.isPropertyAssignment(prop) &&
+                  (ts.isArrowFunction(prop.initializer) || ts.isFunctionExpression(prop.initializer)) &&
+                  (ts.isIdentifier(prop.name) || ts.isNumericLiteral(prop.name))) {
+                add(prop.name, decl.name.text + '.' + prop.name.text);
+              }
+            }
+          }
         }
       }
     }

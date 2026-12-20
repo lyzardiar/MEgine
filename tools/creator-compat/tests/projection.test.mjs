@@ -206,3 +206,45 @@ test('declaration selection rejects ambiguous, missing and non-executable export
   assert.throws(() => select('const Key = 4; export { Key };'), /directly exported/);
   assert.throws(() => select('export const Other = 3;'), /Missing/);
 });
+
+test('factory table selection keeps executable assignments and source offsets for original constructors', () => {
+  const source = [
+    'import { Unused } from "./unused";',
+    'export const actors: Record<string, Function> = {',
+    '  11: (n: number) => n * 2 /* 🌟 */ ,',
+    '  18: () => new Unused(),',
+    '  "rare": () => 6,',
+    '  other: () => failure()',
+    '};',
+  ].join('\r\n');
+  const pick = keys => projectClass(ts, id, source, {
+    mode: 'declarations', declarations: ['actors'], objectKeys: { actors: keys },
+  });
+  for (const keys of [['11', 'rare'], ['rare'], ['11'], ['other']]) {
+    const projected = pick(keys);
+    assert.doesNotMatch(transpile(projected).code, /Unused|require\(/);
+    const exports = {};
+    Function('exports', transpile(projected).code)(exports);
+    assert.deepEqual(Object.keys(exports.actors), keys);
+    if (keys.includes('11')) assert.equal(exports.actors[11](3), 6);
+    if (keys.includes('rare')) {
+      assert.equal(exports.actors.rare(), 6);
+      assert.equal(source.indexOf('"rare"'), projected.indexOf('"rare"'));
+    }
+  }
+});
+
+test('factory selection rejects dynamic tables and ambiguous or absent keys', () => {
+  const pick = (value, objectKeys = { actors: ['1'] }) => projectClass(ts, id,
+    'export const actors = ' + value + ';', { mode: 'declarations', declarations: ['actors'], objectKeys });
+  for (const contents of ['{1:0, ...extras}', '{1:0, [key]:0}', '{1:0, item}', '{1:0, get x(){return 1}}']) {
+    assert.throws(() => pick(contents), /static property/);
+  }
+  assert.throws(() => pick('{1:0, "1":0}'), /duplicate/);
+  assert.throws(() => pick('{1:0, __proto__:null}'), /Invalid/);
+  assert.throws(() => pick('makeTable()'), /literal/);
+  assert.throws(() => pick('{}'), /Missing object key/);
+  for (const keys of [{ unknown: ['1'] }, { actors: [] }, { actors: [1] }, { actors: ['1', '1'] }]) {
+    assert.throws(() => pick('{1:0}', keys), /unique object keys/);
+  }
+});

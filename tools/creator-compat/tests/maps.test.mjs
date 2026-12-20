@@ -182,3 +182,23 @@ test('navigation exposes selected runtime enum members and exported data on orig
   ]);
   assert.doesNotMatch(JSON.stringify(result.sourceMap), /unrelated|privateValue|typesOnly/);
 });
+
+test('factory navigation and graph contain only the selected actor constructors', t => {
+  const root = fixture(t, {
+    'main.ts': 'import "./factory"; export function start() {}',
+    'factory.ts': [
+      'import { AbsentActorFixture } from "./not-installed";',
+      'export const cast = {',
+      '  12: () => new AbsentActorFixture(),',
+      '  18: () => 4,',
+      '};',
+    ].join('\n'),
+  });
+  const projections = { 'factory.ts': {
+    mode: 'declarations', declarations: ['cast'], objectKeys: { cast: ['18'] },
+  } };
+  const result = bundle(ts, root, { ...settings, projections });
+  const row = result.sourceMap.modules.find(m => m.source.endsWith('/factory.ts'));
+  assert.deepEqual(row.symbols, [{ name: 'cast', line: 2 }, { name: 'cast.18', line: 4 }]);
+  assert.doesNotMatch(result.output, /not-installed|AbsentActorFixture/);
+});

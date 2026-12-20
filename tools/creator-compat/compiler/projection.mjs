@@ -2,14 +2,14 @@
 // The returned text goes through the normal compiler, never through eval.
 export function projectClass(ts, id, source, selection) {
   function invalid(message) { throw new Error(id + ': ' + message); }
-  const { className, members, mode, instanceName, heritage = false, declarations = [] } = selection ?? {};
+  const { className, members, mode, instanceName, heritage = false, declarations = [], objectKeys } = selection ?? {};
   const identifier = name => typeof name === 'string' && ts.isIdentifierText(name, ts.ScriptTarget.Latest);
   const binding = name => identifier(name) && ts.stringToToken(name) === undefined &&
     !['arguments', 'eval', 'exports', 'module', 'require'].includes(name);
   const valuesOnly = mode === 'declarations';
   if (valuesOnly) {
-    if (Object.keys(selection).some(name => name !== 'mode' && name !== 'declarations')) {
-      invalid('A declaration projection accepts only mode and declarations');
+    if (Object.keys(selection).some(name => !['mode', 'declarations', 'objectKeys'].includes(name))) {
+      invalid('A declaration projection accepts only mode, declarations and objectKeys');
     }
     if (!Array.isArray(declarations) || !declarations.length) invalid('Expected a nonempty declarations list');
   } else {
@@ -27,6 +27,20 @@ export function projectClass(ts, id, source, selection) {
     invalid('Expected unique top-level declaration names');
   }
   const helpers = new Set(declarations);
+  const tables = new Map();
+  if (objectKeys !== undefined) {
+    if (!valuesOnly || !objectKeys || typeof objectKeys !== 'object' || Array.isArray(objectKeys)) {
+      invalid('Expected objectKeys on a declaration projection');
+    }
+    for (const [name, keys] of Object.entries(objectKeys)) {
+      if (!helpers.has(name) || !Array.isArray(keys) || keys.length === 0 ||
+          keys.some(key => typeof key !== 'string' || !key || key === '__proto__') ||
+          new Set(keys).size !== keys.length) {
+        invalid('Expected unique object keys for a selected declaration: ' + name);
+      }
+      tables.set(name, new Set(keys));
+    }
+  }
   const included = new Set();
   const wanted = new Set();
   for (const name of members ?? []) {
@@ -47,6 +61,36 @@ export function projectClass(ts, id, source, selection) {
   }
   const ranges = [];
   const keep = node => ranges.push([node.getStart(file), node.end]);
+  // Keep the authored object, delimiters and locations. Omitted initializers
+  // and their value-only imports must not pull in the rest of the game.
+  function keepTable(statement, name, initializer) {
+    if (!initializer || !ts.isObjectLiteralExpression(initializer)) {
+      at(statement.getStart(file), 'Expected a direct object literal for ' + name);
+    }
+    const keys = tables.get(name);
+    const seen = new Set();
+    const scanner = ts.createScanner(ts.ScriptTarget.Latest, true, ts.LanguageVariant.Standard, source);
+    ranges.push([statement.getStart(file), initializer.getStart(file) + 1]);
+    for (const property of initializer.properties) {
+      if (!ts.isPropertyAssignment(property) || !(ts.isIdentifier(property.name) ||
+          ts.isStringLiteral(property.name) || ts.isNumericLiteral(property.name))) {
+        at(property.getStart(file), 'Expected a static property assignment in ' + name);
+      }
+      const key = property.name.text;
+      if (key === '__proto__' || seen.has(key)) {
+        at(property.getStart(file), 'Invalid or duplicate object key in ' + name + ': ' + key);
+      }
+      seen.add(key);
+      if (!keys.has(key)) continue;
+      scanner.setTextPos(property.end);
+      const comma = scanner.scan() === ts.SyntaxKind.CommaToken;
+      ranges.push([property.getStart(file), comma ? scanner.getTextPos() : property.end]);
+    }
+    for (const key of keys) {
+      if (!seen.has(key)) invalid('Missing object key ' + name + '.' + key);
+    }
+    ranges.push([initializer.end - 1, statement.end]);
+  }
   const classes = [];
   let exportedValue = false;
   for (const statement of file.statements) {
@@ -68,7 +112,8 @@ export function projectClass(ts, id, source, selection) {
         if (included.has(name)) at(statement.getStart(file), 'Duplicate top-level declaration ' + name);
         if (statement.modifiers?.some(m => m.kind === ts.SyntaxKind.ExportKeyword)) exportedValue = true;
         included.add(name);
-        keep(statement);
+        if (tables.has(name)) keepTable(statement, name, variable?.declarations[0].initializer);
+        else keep(statement);
       }
     }
     if (!ts.isImportDeclaration(statement) || !statement.importClause) continue;
