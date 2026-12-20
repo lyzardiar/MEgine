@@ -198,3 +198,38 @@ fn script_spine_clips_compose_slot_order_motion_and_terminal_frames_without_a_sk
     assert_eq!(middle, load("Once/001"));
     assert_eq!(load("Once/002").get_pixel(11, 2), &red);
 }
+
+// Optional compatibility check for a local project. No test asset or generated
+// atlas is stored in the repository, and all selected poses are checked at once.
+#[test]
+#[ignore = "set MENGINE_SPINE_PROJECT and MENGINE_SPINE_RECIPE for local portraits"]
+fn script_spine_local_recipe_portraits() {
+    let project = std::env::var_os("MENGINE_SPINE_PROJECT").unwrap();
+    let path = std::env::var_os("MENGINE_SPINE_RECIPE").unwrap();
+    let recipe: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let clips: Vec<ScriptSpineClip> =
+        serde_json::from_value(recipe["scriptSpineClips"].clone()).unwrap();
+    validate_spine(&clips, &[]).unwrap();
+    let catalog = native::catalog::Catalog::open(Path::new(&project), None).unwrap();
+    let mut tested = 0;
+    let mut errors = Vec::new();
+    for clip in clips.iter().filter(|clip| clip.pose_only) {
+        let result = clip.sample(&catalog).and_then(|(_, poses)| {
+            assert_eq!(poses.len(), 1);
+            poses.render(0, clip.size, clip.center, clip.pixels_per_unit)
+        });
+        match result {
+            Ok(frame) => {
+                let visible = frame.pixels().filter(|p| p[3] != 0).count();
+                if visible == 0 {
+                    errors.push(clip.diagnostic("empty portrait".into()));
+                }
+                eprintln!("{}: {} visible pixels", clip.resource(), visible);
+            }
+            Err(err) => errors.push(format!("{}: {err}", clip.resource())),
+        }
+        tested += 1;
+    }
+    assert!(tested > 0);
+    assert!(errors.is_empty(), "{} of {tested} failed\n{}", errors.len(), errors.join("\n"));
+}

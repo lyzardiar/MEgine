@@ -45,6 +45,43 @@ impl ScriptSpineClip {
         self.alias.as_deref().unwrap_or(&self.path)
     }
 
+    fn diagnostic(&self, reason: String) -> String {
+        format!("Spine {} (skin {}, resource {}): {reason}", self.path, self.skin, self.resource())
+    }
+
+    fn sample<'a>(
+        &self,
+        catalog: &'a super::super::catalog::Catalog,
+    ) -> Result<(&'a str, Poses), String> {
+        let asset = catalog
+            .assets
+            .resolve(&self.uuid)
+            .filter(|asset| asset.importer == "spine-data" && asset.metadata_field == "uuid")
+            .ok_or_else(|| format!("Missing or ambiguous Spine data for {}", self.path))?;
+        let root = asset
+            .path
+            .strip_prefix("assets/resources/")
+            .and_then(|file| file.strip_suffix(".json"));
+        if root != self.path.rsplit_once('/').map(|(path, _)| path) {
+            return Err(format!(
+                "Spine UUID and resource path disagree: {}",
+                self.path
+            ));
+        }
+        let raw = json!({"_skeletonData":{"__uuid__":asset.id},"defaultSkin":self.skin});
+        let poses = Poses::sample(
+            &catalog.source,
+            &catalog.assets,
+            &raw,
+            &self.animation,
+            self.fps,
+            self.playback(),
+            self.pixels_per_unit,
+        )
+        .map_err(|err| self.diagnostic(err))?;
+        Ok((&asset.id, poses))
+    }
+
     fn playback(&self) -> Playback {
         if self.pose_only { Playback::Portrait } else if self.looping { Playback::Loop } else { Playback::Once }
     }
@@ -145,31 +182,7 @@ pub(super) fn import(
     let mut bytes_left = MAX_OUTPUT_BYTES;
     let mut frames_left = MAX_FRAMES;
     for clip in clips {
-        let asset = catalog
-            .assets
-            .resolve(&clip.uuid)
-            .filter(|asset| asset.importer == "spine-data" && asset.metadata_field == "uuid")
-            .ok_or_else(|| format!("Missing or ambiguous Spine data for {}", clip.path))?;
-        let root = asset
-            .path
-            .strip_prefix("assets/resources/")
-            .and_then(|file| file.strip_suffix(".json"));
-        if root != clip.path.rsplit_once('/').map(|(path, _)| path) {
-            return Err(format!(
-                "Spine UUID and resource path disagree: {}",
-                clip.path
-            ));
-        }
-        let raw = json!({"_skeletonData":{"__uuid__":asset.id},"defaultSkin":clip.skin});
-        let poses = Poses::sample(
-            &catalog.source,
-            &catalog.assets,
-            &raw,
-            &clip.animation,
-            clip.fps,
-            clip.playback(),
-            clip.pixels_per_unit,
-        )?;
+        let (asset_id, poses) = clip.sample(catalog)?;
         let resource = clip.resource();
         if !clip.pose_only {
             timing.insert(
@@ -189,7 +202,7 @@ pub(super) fn import(
                 .ok_or("scriptSpineClips sheets exceed 128 MiB")?;
         }
         let hash =
-            AssetGuid::from_hash(format!("cocos-spine:{}:{}", asset.id, resource).as_bytes());
+            AssetGuid::from_hash(format!("cocos-spine:{}:{}", asset_id, resource).as_bytes());
         let [width, height] = clip.size;
         let mut index = 0;
         let mut visible = false;
@@ -203,7 +216,9 @@ pub(super) fn import(
                     .source
                     .check_cancelled()
                     .map_err(|e| format!("Spine import cancelled: {e:?}"))?;
-                let frame = poses.render(index, clip.size, clip.center, clip.pixels_per_unit)?;
+                let frame = poses
+                    .render(index, clip.size, clip.center, clip.pixels_per_unit)
+                    .map_err(|err| clip.diagnostic(format!("frame {index}: {err}")))?;
                 visible |= frame.pixels().any(|pixel| pixel[3] != 0);
                 let x = local % cols * (width + 2) + 1;
                 let y = local / cols * (height + 2) + 1;
