@@ -994,6 +994,37 @@ test('read-only project audit locates calls omitted by each component without ev
   assert.throws(() => auditProject(ts, f.project), /Invalid project path/);
 });
 
+test('serialized sprite arrays resolve before onLoad and share the resource cache without partial bindings', async t => {
+  const f = fixture(t);
+  f.write('CreatorScripts/main.ts', `
+    import { resources, SpriteFrame, Component } from 'cc';
+    export { Greeting } from './Greeting';
+    export const globals = { Message:'test' };
+    class Stage extends Component {
+      onLoad() {
+        if (this.frames[0] !== resources.get('a/spriteFrame', SpriteFrame) ||
+            this.frames[1] !== null || this.frames[2] !== this.frames[0] ||
+            !(this.frames[0] instanceof SpriteFrame)) throw Error('lost reference or order');
+        this.image.spriteFrame = this.frames[0];
+      }
+    }
+    export function setup(c, bridge) {
+      for (const invalid of [null, Array(4097), ['a/spriteFrame', 'b/spriteFrame'], ['__proto__'], Array(1)]) {
+        let caught = false;
+        try { bridge.spriteFrames(invalid); } catch { caught = true; }
+        if (!caught || resources.get('a/spriteFrame', SpriteFrame)) throw Error('partial load');
+      }
+      const frames = bridge.spriteFrames(['a/spriteFrame', null, 'a/spriteFrame']);
+      bridge.mount(c.node, Stage, { frames, image: c.icon });
+    }
+  `);
+  compileProject(ts, f.project);
+  const api = await evaluate(f.read());
+  const a = instance();
+  api.onAwake.call(a.receiver, a.context());
+  assert.ok(a.calls.includes('assets/a.png'));
+});
+
 test('imported fixed steps keep unspent work on the component between updates', async t => {
   const f = fixture(t);
   f.write('CreatorScripts/main.ts', `

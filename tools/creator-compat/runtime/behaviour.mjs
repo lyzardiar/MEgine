@@ -193,6 +193,17 @@ export function createBehaviour(spec, makeModules) {
       }
       return frames.get(path);
     }
+    // Serialized references are available before onLoad. Resolve the complete
+    // list before publishing any frames into resources.get()'s cache.
+    function spriteFrames(paths) {
+      if (!Array.isArray(paths) || paths.length > 4096) throw new TypeError('Expected a SpriteFrame array');
+      for (const path of paths) {
+        if (path !== null && (typeof path !== 'string' || !Object.hasOwn(spec.resources ?? {}, path))) {
+          throw new Error('No imported SpriteFrame for ' + String(path));
+        }
+      }
+      return paths.map(path => path === null ? null : frameAt(path));
+    }
     cc.SpriteAtlas = class SpriteAtlas extends cc.Asset {
       constructor(path) {
         super();
@@ -619,7 +630,7 @@ export function createBehaviour(spec, makeModules) {
     // Both accessors expire when the callback returns, just like launch/frame.
     const bridge = Object.freeze({
       mount, mountSkeleton, prefabPool: nodes.prefabPool, cancelPrefab: nodes.cancelPrefab, loadScene,
-      frameQueue: clock.frameQueue, runSteps: clock.runSteps,
+      frameQueue: clock.frameQueue, runSteps: clock.runSteps, spriteFrames,
     });
     let entry, component;
     function awake() {
