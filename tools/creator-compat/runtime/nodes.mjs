@@ -21,6 +21,28 @@ export function createNodes(host, clock) {
         }
         clone() { return new Vec3(this); }
     }
+    function clamp(value, min, max) {
+        return Math.min(Math.max(value, Math.min(min, max)), Math.max(min, max));
+    }
+    function Enum(values) {
+        let last = -1;
+        for (const key of Object.keys(values)) {
+            if (/^-?\d+$/.test(key) || typeof values[key] !== 'number') continue;
+            if (values[key] === -1) values[key] = last + 1;
+            last = values[key];
+            if (!Object.hasOwn(values, last)) {
+                Object.defineProperty(values, last, { value: key, configurable: true });
+            }
+        }
+        return values;
+    }
+    class Color {
+        constructor(r = 0, g = 0, b = 0, a = 255) {
+            if (typeof r === 'object') ({ r, g, b, a = 255 } = r);
+            this.r = r; this.g = g; this.b = b; this.a = a;
+        }
+        clone() { return new Color(this); }
+    }
     function frame(node) {
         if (disposed) throw new Error('Creator nodes have been disposed');
         let data = snapshots.get(node);
@@ -69,11 +91,36 @@ export function createNodes(host, clock) {
     // Both imported components are backed by MEngine Text. Preserve the markup
     // so the native rich-text parser can style the authored runs.
     class RichText extends Label {}
+    function groupAlpha(node) { return read(node, 'groupAlpha', 'getCanvasGroupAlpha'); }
+    class UIOpacity extends Component {
+        get opacity() { return groupAlpha(this.node) * 255; }
+        set opacity(value) {
+            if (!Number.isFinite(value)) throw new RangeError('UIOpacity.opacity must be finite');
+            const alpha = clamp(value, 0, 255) / 255;
+            const data = frame(this.node);
+            host().setCanvasGroupAlpha(this.node.entity, alpha);
+            data.groupAlpha = alpha;
+        }
+    }
     class SpriteFrame {
         constructor(ref = null) { this.nativeRef = ref && { ...ref }; }
     }
     class Sprite extends Component {
         constructor() { super(); this._spriteFrame = null; }
+        get color() {
+            const rgba = frame(this.node).imageColor ?? info(this.node)?.imageColor;
+            if (!rgba) throw new Error('Missing native imageColor for ' + this.node.uuid);
+            return new Color(...rgba.map(v => Math.round(clamp(v, 0, 1) * 255)));
+        }
+        set color(value) {
+            const rgba = [value.r, value.g, value.b, value.a].map(v => {
+                if (!Number.isFinite(v)) throw new RangeError('Sprite.color channels must be finite');
+                return Math.round(clamp(v, 0, 255)) / 255;
+            });
+            const data = frame(this.node);
+            host().setImageColor(this.node.entity, rgba);
+            data.imageColor = rgba;
+        }
         get spriteFrame() { return this._spriteFrame; }
         set spriteFrame(frameAsset) {
             frame(this.node);
@@ -104,12 +151,15 @@ export function createNodes(host, clock) {
         }
         if (builtin && (klass === Sprite ? native.hasImage : native.hasText)) {
             yield nativeComponent(node, klass);
+        } else if (klass === UIOpacity && groupAlpha(node) != null) {
+            yield nativeComponent(node, UIOpacity);
         } else if (klass === Component) {
             if (native.hasText) yield nativeComponent(node, Label);
             if (native.hasImage) yield nativeComponent(node, Sprite);
+            if (groupAlpha(node) != null) yield nativeComponent(node, UIOpacity);
         }
     }
-    const nativeTypes = new Map([['Label', Label], ['RichText', RichText], ['Sprite', Sprite], ['Component', Component]]);
+    const nativeTypes = new Map([['Label', Label], ['RichText', RichText], ['Sprite', Sprite], ['UIOpacity', UIOpacity], ['Component', Component]]);
     function nativeComponent(node, klass) {
         let instance = node._nativeComponents.get(klass);
         if (!instance) {
@@ -130,13 +180,32 @@ export function createNodes(host, clock) {
             for (let i = children.length - 1; i >= 0; i--) stack.push(children[i]);
         }
     }
+    // Anchored positions use Creator local coordinates for fixed-pivot UI.
+    // Compose ancestor transforms from the nearest parent towards the root.
+    function parentTransform(node) {
+        const position = new Vec3(), scale = new Vec3(1, 1, 1);
+        const seen = new Set([node]);
+        for (let parent = node.parent; parent; parent = parent.parent) {
+            if (seen.has(parent)) throw new Error('Cycle in worldPosition parent chain');
+            seen.add(parent);
+            const [x, y, z, w] = transform(parent).rotation;
+            if (Math.abs(x) + Math.abs(y) + Math.abs(z) > 1e-6 || Math.abs(Math.abs(w) - 1) > 1e-6) {
+                throw new Error('worldPosition does not support rotated UI ancestors: ' + parent.name);
+            }
+            const p = parent.position, s = parent.scale;
+            for (const axis of ['x', 'y', 'z']) {
+                position[axis] = p[axis] + s[axis] * position[axis];
+                scale[axis] *= s[axis];
+            }
+        }
+        return { position, scale };
+    }
     class Node {
         constructor(entity) {
             this.entity = Object.freeze({ lo: entity.lo, hi: entity.hi });
             this.uuid = String(entity.hi) + ':' + String(entity.lo);
             this._components = [];
             this._nativeComponents = new Map();
-            this._logicalScale = null;
         }
         get name() { return info(this)?.name ?? ''; }
         get parent() { return nodeFor(info(this)?.parent); }
@@ -161,6 +230,14 @@ export function createNodes(host, clock) {
             return node;
         }
         getComponent(type) { return components(this, type).next().value ?? null; }
+        addComponent(type) {
+            if (type !== UIOpacity && type !== 'UIOpacity' && type !== 'cc.UIOpacity') {
+                throw new Error('Unsupported addComponent: ' + (type?.name ?? type));
+            }
+            const opacity = this.getComponent(UIOpacity);
+            if (!opacity) throw new Error('UIOpacity requires an imported CanvasGroup on ' + this.name);
+            return opacity;
+        }
         getComponents(type) { return Array.from(components(this, type)); }
         getComponentInChildren(type) {
             for (const node of descendants(this)) {
@@ -181,6 +258,23 @@ export function createNodes(host, clock) {
             return new Vec3(xy[0], xy[1], pos[2]);
         }
         set position(value) { this.setPosition(value); }
+        get worldPosition() { return this.getWorldPosition(); }
+        set worldPosition(value) { this.setWorldPosition(value); }
+        getWorldPosition(out = new Vec3()) {
+            const { position, scale } = parentTransform(this);
+            const local = this.position;
+            return out.set(position.x + local.x * scale.x,
+                position.y + local.y * scale.y, position.z + local.z * scale.z);
+        }
+        setWorldPosition(x, y, z) {
+            if (typeof x === 'object') ({ x, y, z } = x);
+            const { position, scale } = parentTransform(this);
+            if (scale.x === 0 || scale.y === 0 || scale.z === 0) {
+                throw new Error('Cannot set worldPosition under a zero-scale ancestor');
+            }
+            this.setPosition((x - position.x) / scale.x, (y - position.y) / scale.y,
+                z === undefined ? undefined : (z - position.z) / scale.z);
+        }
         setPosition(x, y, z) {
             if (typeof x === 'object') ({ x, y, z } = x);
             const trs = transform(this);
@@ -194,22 +288,13 @@ export function createNodes(host, clock) {
             }
             writeTransform(this, { ...trs, position: [x, y, z] });
         }
-        get scale() {
-            const physical = transform(this).scale;
-            const values = physical.map((v, i) => {
-                const shadow = this._logicalScale;
-                if (shadow && Math.fround(v) === Math.fround(shadow.physical[i])) return shadow.values[i];
-                return v;
-            });
-            return new Vec3(...values);
-        }
+        get scale() { return new Vec3(...transform(this).scale); }
         set scale(value) { this.setScale(value); }
         setScale(x, y, z) {
             if (typeof x === 'object') ({ x, y, z } = x);
-            const values = [x, y, z ?? this.scale.z];
-            const physical = values.map(v => Math.abs(v) < 0.002 ? (v < 0 ? -0.002 : 0.002) : v);
-            writeTransform(this, { ...transform(this), scale: physical });
-            this._logicalScale = { physical, values };
+            // Native Canvas explicitly skips collapsed subtrees. Preserving zero
+            // avoids a one-pixel sliver of the back face after a card flips.
+            writeTransform(this, { ...transform(this), scale: [x, y, z ?? this.scale.z] });
         }
     }
     function nodeFor(entity) {
@@ -232,7 +317,8 @@ export function createNodes(host, clock) {
     }
     return {
         cc: { Vec2, Vec3, v2: (...args) => new Vec2(...args), v3: (...args) => new Vec3(...args),
-            Component, Label, RichText, Sprite, SpriteFrame, Node },
+            Component, Label, RichText, Sprite, SpriteFrame, Node, UIOpacity,
+            Color, color: (...args) => new Color(...args), clamp, Enum },
         nodeFor, bindComponent, beginFrame, dispose,
     };
 }

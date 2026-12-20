@@ -17,7 +17,8 @@ function fixture() {
         getTransform: () => trs,
         getAnchoredPosition: e => e.lo === 0 ? [30, 31] : null,
         getText: () => 'authored',
-        ...Object.fromEntries(['setTransform', 'setAnchoredPosition', 'setText', 'setImageSprite', 'setActive']
+        getCanvasGroupAlpha: e => infos[e.lo]?.groupAlpha ?? null,
+        ...Object.fromEntries(['setTransform', 'setAnchoredPosition', 'setText', 'setImageSprite', 'setActive', 'setCanvasGroupAlpha', 'setImageColor']
             .map(op => [op, (e, value) => calls.push([tag, op, e.lo, value])])),
     });
     let current = makeHost(1);
@@ -61,12 +62,12 @@ test('UI anchor and local transform preserve each other across staged writes', (
     root.setPosition(cc.v2(3, 4));
     assert.deepEqual(calls.at(-1), [1, 'setAnchoredPosition', 0, [3, 4]]);
     root.scale = cc.v3(0, -1, 1);
-    assert.deepEqual(calls.at(-1)[3], { ...trs, scale: [0.002, -1, 1] });
+    assert.deepEqual(calls.at(-1)[3], { ...trs, scale: [0, -1, 1] });
     root.setPosition(8, 9, 7);
-    assert.deepEqual(calls.at(-1)[3], { ...trs, position: [10, 11, 7], scale: [0.002, -1, 1] });
+    assert.deepEqual(calls.at(-1)[3], { ...trs, position: [10, 11, 7], scale: [0, -1, 1] });
     assert.deepEqual(root.position.clone(), cc.v3(8, 9, 7));
     assert.deepEqual(root.scale, cc.v3(0, -1, 1));
-    trs.scale = [Math.fround(0.002), -1, 1];
+    trs.scale = [0, -1, 1];
     next();
     assert.deepEqual(root.scale, cc.v3(0, -1, 1));
     const child = root.children[0];
@@ -114,4 +115,73 @@ test('bound components preserve identity and schedule using their own receiver',
     dispose();
     assert.equal(nodeFor(id(0)), null);
     assert.throws(() => root.children, /disposed/);
+});
+
+test('StudioComponent opacity tweens share the imported CanvasGroup', () => {
+    const { root, cc, infos, calls, next } = fixture();
+    infos[0].groupAlpha = 0;
+    const opacity = root.getComponent(cc.UIOpacity);
+    assert.equal(root.addComponent(cc.UIOpacity), opacity);
+    assert.deepEqual(root.getComponents(cc.Component), [opacity]);
+    assert.equal(opacity.opacity, 0);
+    opacity.opacity = 64;
+    assert.deepEqual(calls.at(-1), [1, 'setCanvasGroupAlpha', 0, 64 / 255]);
+    assert.equal(opacity.opacity, 64);
+    opacity.opacity = 300;
+    assert.equal(opacity.opacity, 255);
+    infos[0].groupAlpha = 0.5;
+    next();
+    assert.equal(opacity.opacity, 127.5);
+    const child = root.children[0];
+    assert.equal(child.getComponent('cc.UIOpacity'), null);
+    assert.throws(() => child.addComponent(cc.UIOpacity), /CanvasGroup/);
+    assert.throws(() => root.addComponent(cc.Label), /Unsupported addComponent/);
+});
+
+test('BlackFG reads imported image alpha and writes normalized RGBA', () => {
+    const { root, cc, infos, calls, next } = fixture();
+    infos[1].imageColor = [0, 0.5, 0.75, 1];
+    const sprite = root.children[0].getComponent(cc.Sprite);
+    assert.deepEqual(sprite.color, cc.color(0, 128, 191, 255));
+    sprite.color = cc.color(255, 255, 255, sprite.color.a > 200 ? 0 : 255);
+    assert.deepEqual(calls.at(-1), [1, 'setImageColor', 1, [1, 1, 1, 0]]);
+    assert.equal(sprite.color.clone().a, 0);
+    sprite.color = new cc.Color(-1, 128, 400, 100.4);
+    assert.deepEqual(calls.at(-1)[3], [0, 128 / 255, 1, 100 / 255]);
+    infos[1].imageColor = [0, 0, 0, 0.25];
+    next();
+    assert.equal(sprite.color.a, 64);
+    const tags = { battle: 'battle', guide: 'guide' };
+    assert.equal(cc.Enum(tags), tags);
+    const modes = cc.Enum({ First: -1, Second: -1, Fifth: 5 });
+    assert.equal(modes.Second, 1);
+    assert.equal(modes[5], 'Fifth');
+    assert.equal(cc.clamp(101, 0, 99), 99);
+});
+
+test('Cloud worldPosition follows translated and scaled UI ancestors with staged writes', () => {
+    const { root, cc, trs, infos, next } = fixture();
+    trs.rotation = [0, 0, 0, 1];
+    root.setPosition(12, 10, 3);
+    root.setScale(-2, 2, 1);
+    const parent = root.children[0], child = parent.children[0];
+    parent.position = cc.v3(2, 4, 1);
+    parent.scale = cc.v3(3, 0.5, 2);
+    child.position = cc.v3(1, -6, 4);
+    const out = cc.v3();
+    assert.equal(child.getWorldPosition(out), out);
+    assert.deepEqual(out, cc.v3(2, 12, 12));
+    child.worldPosition = cc.v3(20, 9, 16);
+    assert.deepEqual(child.position, cc.v3(-2, -9, 6));
+    child.setWorldPosition(2, 12);
+    assert.deepEqual(child.worldPosition, cc.v3(2, 12, 16));
+    parent.scale = cc.v3(0, 1, 1);
+    assert.throws(() => child.setWorldPosition(1, 2, 3), /zero-scale/);
+    trs.rotation = [0, 0, 0.6, 0.8];
+    next();
+    assert.throws(() => child.worldPosition, /rotated UI ancestors/);
+    trs.rotation = [0, 0, 0, 1];
+    infos[0].parent = child.entity;
+    next();
+    assert.throws(() => child.worldPosition, /Cycle/);
 });
