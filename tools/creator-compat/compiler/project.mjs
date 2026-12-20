@@ -228,12 +228,13 @@ export function auditProject(ts, folder) {
   const root = rootPath(path.join(project, 'CreatorScripts'));
   const components = checkedComponents(json(read(project, settingsFile, MiB)));
   const files = new Set();
-  let omittedCalls = 0, omittedImports = 0, omittedInstances = 0;
+  let omittedCalls = 0, omittedImports = 0, omittedInstances = 0, omittedState = 0;
   const entries = components.map(({ className, entry, redirects, projections, strictProjectionImports }) => {
-    const classes = [], imports = [], instances = [];
+    const classes = [], imports = [], instances = [], state = [];
     const graph = compileGraph(ts, {
       root, entry, redirects, projections, strictProjectionImports,
       sourceMap: true, maxModules: 1024, maxBytes: 8 * MiB,
+      inspectState: item => { state.push(item); ++omittedState; },
       inspectInstance: item => { instances.push(item); ++omittedInstances; },
       inspectImport: item => { imports.push(item); ++omittedImports; },
       inspectProjection: item => {
@@ -242,9 +243,9 @@ export function auditProject(ts, folder) {
       },
     });
     for (const id of graph.files) files.add(id);
-    return { className, entry, modules: graph.files.length, classes, imports, instances };
+    return { className, entry, modules: graph.files.length, classes, imports, instances, state };
   });
-  return { entries, modules: files.size, omittedCalls, omittedImports, omittedInstances };
+  return { entries, modules: files.size, omittedCalls, omittedImports, omittedInstances, omittedState };
 }
 
 export function compileProject(compiler, folder) {

@@ -1,7 +1,7 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { projectedReads, checkProjectedReads, inspectProjectedCalls } from './projected-imports.mjs';
-import { inspectInstanceCalls } from './instance-calls.mjs';
+import { inspectMemberUses } from './instance-calls.mjs';
 import { projectClass } from './projection.mjs';
 import { declarations } from './navigation.mjs';
 import { createHash } from 'node:crypto';
@@ -146,7 +146,7 @@ function dependencies(ts, id, code, resolve, projections, reads) {
 
 export function compileGraph(ts, {
   root, entry, redirects = {}, projections = {}, strictProjectionImports = false, externals = ['cc', 'cc/env'],
-  maxModules = 4096, maxBytes = 64 * 1024 * 1024, sourceMap = false, inspectProjection, inspectImport, inspectInstance,
+  maxModules = 4096, maxBytes = 64 * 1024 * 1024, sourceMap = false, inspectProjection, inspectImport, inspectInstance, inspectState,
 }) {
   for (const [name, limit] of Object.entries({ maxModules, maxBytes })) {
     if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Invalid ' + name);
@@ -170,11 +170,11 @@ export function compileGraph(ts, {
   const modules = {};
   const reads = strictProjectionImports || inspectImport ? [] : null, published = new Map();
   const classes = new Map();
-  const originals = inspectInstance ? new Map() : null;
+  const originals = inspectInstance || inspectState ? new Map() : null;
   const selections = new Map();
-  const inspect = inspectImport || inspectInstance ? (item, surface) => {
+  const inspect = inspectImport || originals ? (item, surface) => {
     if (inspectImport) classes.set(item.file, surface);
-    if (inspectInstance) selections.set(item.file, item);
+    if (originals) selections.set(item.file, item);
     inspectProjection?.(item);
   } : inspectProjection;
   let total = 0;
@@ -254,9 +254,9 @@ export function compileGraph(ts, {
   if (originals) {
     // Type-only or erased dependencies outside the admitted graph are unknown.
     // Never discover additional files for type checking.
-    inspectInstanceCalls(ts, originals, (spec, from) => {
+    inspectMemberUses(ts, originals, (spec, from) => {
       try { return resolve(spec, from, false); } catch { return undefined; }
-    }, selections, inspectInstance);
+    }, selections, inspectInstance, inspectState);
   }
   return { entry: main, modules, files: [...queue.keys()] };
 }

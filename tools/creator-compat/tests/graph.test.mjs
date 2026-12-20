@@ -20,6 +20,41 @@ function project(t, files) {
   return { root, entry: 'assets/main.ts' };
 }
 
+test('audit locates omitted initializers and accessors without selecting or executing them', t => {
+  const p = project(t, {
+    'assets/main.ts': [
+      'import { Unit } from "./unit";',
+      'const unit = new Unit();',
+      'unit.kept();',
+      'unit["score"] += Unit.increment;',
+      'unit.external = 3;',
+      'const other = { score: 4 }; other.score++;',
+    ].join('\n'),
+    'assets/unit.ts': [
+      'export class Unit {',
+      '  static increment = shouldNeverExecute();',
+      '  external: number;',
+      '  start = 5;',
+      '  spare = 2;',
+      '  get score() { return this.spare; }',
+      '  set score(x: number) { this.spare = x; }',
+      '  kept() { return this.start; }',
+      '}',
+    ].join('\n'),
+  });
+  const settings = { mode: 'namedClass', className: 'Unit', members: ['kept'] };
+  const options = { ...p, projections: { 'assets/unit.ts': settings } };
+  const state = [];
+  const graph = compileGraph(ts, { ...options, inspectState: item => state.push(item) });
+  assert.deepEqual(graph, compileGraph(ts, options));
+  assert.doesNotMatch(graph.modules['assets/unit.ts'].code, /shouldNeverExecute/);
+  assert.deepEqual(state.map(x => [x.location, x.field, x.kind]), [
+    ['assets/main.ts:4:6', 'score', 'accessor'],
+    ['assets/main.ts:4:23', 'increment', 'initializer'],
+    ['assets/unit.ts:8:24', 'start', 'initializer'],
+  ]);
+});
+
 test('instance audit follows a typed receiver through an erased import and ignores masked code', t => {
   const p = project(t, {
     'assets/main.ts': [
