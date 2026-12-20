@@ -146,7 +146,7 @@ function dependencies(ts, id, code, resolve, projections, reads) {
 
 export function compileGraph(ts, {
   root, entry, redirects = {}, projections = {}, strictProjectionImports = false, externals = ['cc', 'cc/env'],
-  maxModules = 4096, maxBytes = 64 * 1024 * 1024, sourceMap = false, inspectProjection, inspectImport, inspectInstance, inspectState,
+  maxModules = 4096, maxBytes = 64 * 1024 * 1024, sourceMap = false, inspectProjection, inspectImport, inspectInstance, inspectState, inspectLocal,
 }) {
   for (const [name, limit] of Object.entries({ maxModules, maxBytes })) {
     if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Invalid ' + name);
@@ -170,7 +170,7 @@ export function compileGraph(ts, {
   const modules = {};
   const reads = strictProjectionImports || inspectImport ? [] : null, published = new Map();
   const classes = new Map();
-  const originals = inspectInstance || inspectState ? new Map() : null;
+  const originals = inspectInstance || inspectState || inspectLocal ? new Map() : null;
   const selections = new Map();
   const inspect = inspectImport || originals ? (item, surface) => {
     if (inspectImport) classes.set(item.file, surface);
@@ -235,7 +235,11 @@ export function compileGraph(ts, {
         published.set(id, exports);
         input = projectClass(ts, id, source, selected.get(id), exports, inspect);
       }
-      if (originals && id.endsWith('.ts')) originals.set(id, { source, input });
+      if (originals && id.endsWith('.ts')) {
+        const rule = selected.get(id);
+        const singleton = rule?.mode === 'defaultInstance' ? rule.instanceName : undefined;
+        originals.set(id, { source, input, singleton });
+      }
       const emitted = transpile(ts, id, input, sourceMap && id.endsWith('.ts'));
       if (emitted.map) {
         emitted.sourceHash = createHash('sha256').update(source).digest('hex');
@@ -256,7 +260,7 @@ export function compileGraph(ts, {
     // Never discover additional files for type checking.
     inspectMemberUses(ts, originals, (spec, from) => {
       try { return resolve(spec, from, false); } catch { return undefined; }
-    }, selections, inspectInstance, inspectState);
+    }, selections, inspectInstance, inspectState, inspectLocal);
   }
   return { entry: main, modules, files: [...queue.keys()] };
 }

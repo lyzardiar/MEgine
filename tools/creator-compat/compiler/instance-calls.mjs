@@ -1,10 +1,13 @@
+import { inspectLocalUses } from './omitted-locals.mjs';
 import { projectTypes } from './type-context.mjs';
 
 // Infer types from original declarations. Check only expressions in retained
 // code. This is an advisory pass, never an instruction to run an initializer.
-export function inspectMemberUses(ts, sources, resolve, classes, onCall, onState) {
-  if (!classes.size) return;
+export function inspectMemberUses(ts, sources, resolve, classes, onCall, onState, onLocal) {
+  if (!classes.size && !onLocal) return;
   const types = projectTypes(ts, sources, resolve);
+  if (onLocal) inspectLocalUses(ts, types, sources, onLocal);
+  if (!onCall && !onState) return;
   const missing = new Map();
   const names = new Set();
   for (const [id, selected] of classes) {

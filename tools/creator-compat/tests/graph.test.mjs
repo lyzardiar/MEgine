@@ -55,6 +55,53 @@ test('audit locates omitted initializers and accessors without selecting or exec
   ]);
 });
 
+test('read-only audit resolves unselected functions, enums and destructured state at authored locations', t => {
+  const p = project(t, {
+    'assets/main.ts': [
+      'const { seed: selected } = failIfEvaluated();',
+      'function missing() { return 8; }',
+      'enum Rank { High = 7 }',
+      'declare const hosted: number;',
+      'export class Page {',
+      '  value!: typeof missing;',
+      '  omitted() { return missing(); }',
+      '  go() {',
+      '    const nested = (missing: Function) => missing();',
+      '    const unrelated = { missing: true };',
+      '    return [missing(), {selected}, Rank.High, hosted, unrelated.missing];',
+      '  }',
+      '}',
+    ].join('\n'),
+  });
+  const options = { ...p, projections: {
+    'assets/main.ts': { mode: 'namedClass', className: 'Page', members: ['value', 'go'] },
+  } };
+  const locals = [];
+  const graph = compileGraph(ts, { ...options, inspectLocal: item => locals.push(item) });
+  assert.deepEqual(graph, compileGraph(ts, options));
+  assert.deepEqual(locals.map(r => [r.name, r.location, r.declaration]), [
+    ['missing', 'assets/main.ts:11:13', 'assets/main.ts:2:10'],
+    ['selected', 'assets/main.ts:11:25', 'assets/main.ts:1:15'],
+    ['Rank', 'assets/main.ts:11:36', 'assets/main.ts:3:6'],
+  ]);
+});
+
+test('a projected default instance still provides the named singleton binding', t => {
+  const p = project(t, {
+    'assets/main.ts': [
+      'class Reader { read() { return reader; } }',
+      'const reader = new Reader();',
+      'export default reader;',
+    ].join('\n'),
+  });
+  const projections = { 'assets/main.ts': {
+    mode: 'defaultInstance', className: 'Reader', instanceName: 'reader', members: ['read'],
+  } };
+  const locals = [];
+  compileGraph(ts, { ...p, projections, inspectLocal: item => locals.push(item) });
+  assert.deepEqual(locals, []);
+});
+
 test('instance audit follows a typed receiver through an erased import and ignores masked code', t => {
   const p = project(t, {
     'assets/main.ts': [
