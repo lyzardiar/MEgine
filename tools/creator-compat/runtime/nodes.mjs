@@ -691,7 +691,7 @@ export function createNodes(host, clock, scripts) {
         constructor(name = '') { super(); this.name = name; }
         get isValid() { return !disposed && !!pools.get(this)?.parent.isValid; }
     }
-    function prefabPool(parent, { name, prepare, attach } = {}) {
+    function prefabPool(parent, { name, prepare, attach, recycleHost } = {}) {
         if (!(parent instanceof Node) || !parent.isValid || containers.has(parent) || slots.has(parent)) {
             throw new Error('Expected an unused native list container');
         }
@@ -704,8 +704,24 @@ export function createNodes(host, clock, scripts) {
                 slots.has(item) || containers.has(item))) {
             throw new Error('Expected distinct inactive prefab instances under ' + parent.name);
         }
+        // An external object pool may issue several requests before any
+        // Promise has resolved. It owns the free list and returns individual
+        // instances to an inactive storage node in arbitrary order.
+        if (recycleHost !== undefined) {
+            if (!(recycleHost instanceof Node) || !recycleHost.isValid || recycleHost.active ||
+                recycleHost.children.length || containers.has(recycleHost) || slots.has(recycleHost) ||
+                recycleHost === parent || items.includes(recycleHost) || prepare || attach) {
+                throw new Error('A recycling prefab pool requires a separate empty inactive host and no list hooks');
+            }
+            const seen = new Set();
+            for (let node = recycleHost.parent; node; node = node.parent) {
+                if (seen.has(node) || node === parent) throw new Error('Invalid recycling host hierarchy');
+                seen.add(node);
+            }
+        }
         const asset = new Prefab(name ?? parent.name);
-        const list = { parent, items, size: 0, pending: null, prepare, attach, busy: false };
+        const list = { parent, items, size: 0, pending: null, prepare, attach, busy: false, recycleHost };
+        if (recycleHost) containers.set(recycleHost, list);
         pools.set(asset, list);
         containers.set(parent, list);
         for (const item of items) slots.set(item, { list, attached: false, active: false });
@@ -719,6 +735,12 @@ export function createNodes(host, clock, scripts) {
         if (!item) throw new RangeError('Prefab capacity exceeded: ' + prefab.name);
         if (!item.isValid) throw new Error('Missing prefab instance for ' + prefab.name);
         const slot = slots.get(item);
+        if (list.recycleHost) {
+            if (!list.recycleHost.isValid || list.recycleHost.active) throw new Error('Missing inactive recycling host');
+            ++list.size;
+            slot.issued = slot.active = true;
+            return item;
+        }
         slot.active = true;
         list.busy = true;
         try {
@@ -738,8 +760,24 @@ export function createNodes(host, clock, scripts) {
         slot.active = false;
         return true;
     }
+    // Keep physical entities under their authored parent. The inactive
+    // storage parent is visible to the script, never to the renderer.
+    function transferInstance(list, parent, item) {
+        const slot = slots.get(item);
+        if (slot?.list !== list || !slot.issued || !item.isValid || !list.parent.isValid ||
+            !list.recycleHost.isValid || list.recycleHost.active) {
+            throw new Error('Expected an issued instance of this recycling pool');
+        }
+        const park = parent === list.recycleHost;
+        if (park ? slot.parked : slot.attached) return;
+        if (slot.attached) slot.active = item.active;
+        writeActive(item, !park && slot.active);
+        slot.parked = park;
+        slot.attached = !park;
+    }
     function attachInstance(parent, item) {
         const list = containers.get(parent);
+        if (list?.recycleHost) return transferInstance(list, parent, item);
         if (!list || list.busy || !item || list.pending !== item || !parent.isValid || !item.isValid) {
             throw new Error('addChild requires the pending instance of this native prefab list');
         }
@@ -760,7 +798,7 @@ export function createNodes(host, clock, scripts) {
     }
     function clearInstances(parent) {
         const list = containers.get(parent);
-        if (!list || list.pending || list.busy || !parent.isValid) {
+        if (!list || list.recycleHost || list.pending || list.busy || !parent.isValid) {
             throw new Error('removeAllChildren requires an idle native prefab list');
         }
         while (list.size) {
@@ -789,11 +827,17 @@ export function createNodes(host, clock, scripts) {
         get isValid() { return !disposed && Boolean(info(this)); }
         get name() { return info(this)?.name ?? ''; }
         get parent() {
-            if (slots.get(this)?.attached === false) return null;
+            const slot = slots.get(this);
+            if (slot?.parked) return slot.list.recycleHost;
+            if (slot?.attached === false) return null;
             return nodeFor(info(this)?.parent);
         }
         get children() {
             const list = containers.get(this);
+            if (list?.recycleHost) {
+                const key = this === list.recycleHost ? 'parked' : 'attached';
+                return disposed ? [] : list.items.filter(item => slots.get(item)[key]);
+            }
             if (list) return disposed ? [] : list.items.slice(0, list.size);
             return (info(this)?.children ?? []).map(nodeFor);
         }
@@ -816,6 +860,9 @@ export function createNodes(host, clock, scripts) {
             return slot && !slot.attached ? slot.active : Boolean(info(this)?.active);
         }
         set active(value) {
+            if (value && containers.get(this)?.recycleHost === this) {
+                throw new Error('A recycling host must remain inactive');
+            }
             const slot = slots.get(this);
             if (slot && !slot.attached) slot.active = Boolean(value);
             else writeActive(this, Boolean(value));
