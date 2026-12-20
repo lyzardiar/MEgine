@@ -8,6 +8,51 @@ const id = 'assets/script/app/Example.ts';
 const selection = { className: 'Example', members: ['run'], mode: 'namedClass' };
 const project = (source, overrides) => projectClass(ts, id, source, { ...selection, ...overrides });
 
+test('opt-in direct calls include nested helpers once and preserve positions and explicit defaults', () => {
+  const source = `class Example {
+    finish() { this.run(); }
+    private detail() { this['finish']?.(); }
+    run(arg = this.seed()) { return () => (this as Example).detail!(); }
+    seed() { return 5; }
+    unused() { this.finish(); }
+  }`;
+  assert.doesNotMatch(project(source), /private detail/);
+  const selected = project(source, { followThisCalls: true });
+  assert.equal(selected.indexOf('private detail'), source.indexOf('private detail'));
+  assert.equal(selected.indexOf('finish() {'), source.indexOf('finish() {'));
+  assert.equal(selected.indexOf('seed() {'), source.indexOf('seed() {'));
+  assert.doesNotMatch(selected, /unused/);
+  transpile(selected);
+});
+
+test('calls respect lexical this, static context and dynamic lookup boundaries', () => {
+  const source = `class Example {
+    run() {
+      function nested() { this.other(); }
+      const child = { callback() { this.other(); } };
+      class Inner { method() { this.other(); } }
+      this[key](); this.staticHelper();
+    }
+    static shared() { this.staticHelper(); this.other(); }
+    static staticHelper() { return 'class'; }
+    other() { return 'instance'; }
+    task = () => this.other();
+  }`;
+  const select = (...members) => project(source, { members, followThisCalls: true });
+  assert.doesNotMatch(select('run'), /return '(instance|class)'/);
+  assert.match(select('shared'), /return 'class'/);
+  assert.doesNotMatch(select('shared'), /return 'instance'/);
+  assert.match(select('task'), /return 'instance'/);
+});
+
+test('implicit methods receive the same projection checks as explicit members', () => {
+  const opts = { followThisCalls: true };
+  assert.throws(() => project('class Example { run() {} }', { followThisCalls: 1 }), /boolean/);
+  assert.throws(() => project('class Example extends Base { run() { this.f(); } f() { super.f(); } }', opts), /heritage/);
+  assert.throws(() => project('class Example { run() { this.__proto__(); } __proto__() {} }', opts), /Invalid referenced/);
+  assert.throws(() => project('class Example { run() { this.f(); } f(): void; f() {} }', opts), /concrete|Duplicate/);
+});
+
 test('selected class registration is explicit and checked against the source decorator', () => {
   const source = [
     "import { Component } from 'cc';",

@@ -1,8 +1,10 @@
+import { localCalls } from './local-calls.mjs';
+
 // Preserve the source offsets consumed by TypeScript's source-map writer.
 // The returned text goes through the normal compiler, never through eval.
 export function projectClass(ts, id, source, selection, published) {
   function invalid(message) { throw new Error(id + ': ' + message); }
-  const { className, members, mode, instanceName, heritage = false, ccclass, declarations = [], objectKeys } = selection ?? {};
+  const { className, members, mode, instanceName, heritage = false, followThisCalls = false, ccclass, declarations = [], objectKeys } = selection ?? {};
   const identifier = name => typeof name === 'string' && ts.isIdentifierText(name, ts.ScriptTarget.Latest);
   const binding = name => identifier(name) && ts.stringToToken(name) === undefined &&
     !['arguments', 'eval', 'exports', 'module', 'require'].includes(name);
@@ -21,6 +23,7 @@ export function projectClass(ts, id, source, selection, published) {
       (mode !== 'defaultInstance' || !binding(instanceName) || instanceName === className)) {
     invalid('Invalid projection instanceName');
   }
+  if (typeof followThisCalls !== 'boolean') invalid('Expected boolean followThisCalls');
   if (typeof heritage !== 'boolean') invalid('Invalid projection heritage');
   if (ccclass !== undefined && (!heritage || mode === 'defaultInstance' ||
       typeof ccclass !== 'string' || !ccclass.trim() || ccclass.length > 256)) {
@@ -47,9 +50,10 @@ export function projectClass(ts, id, source, selection, published) {
   }
   const omitted = new Map();
   const included = new Set();
+  const safeMember = name => identifier(name) && !['prototype', '__proto__'].includes(name);
   const wanted = new Set();
   for (const name of members ?? []) {
-    if (!identifier(name) || ['prototype', '__proto__'].includes(name)) {
+    if (!safeMember(name)) {
       invalid('Invalid projection member name');
     }
     if (wanted.has(name)) invalid('Duplicate projection member ' + name);
@@ -208,6 +212,12 @@ export function projectClass(ts, id, source, selection, published) {
       .includes(token.kind)) keep(token);
   }
   keep(declaration.name);
+  if (followThisCalls) {
+    localCalls(ts, file, declaration, wanted, true);
+    for (const name of wanted) {
+      if (!safeMember(name)) invalid('Invalid referenced member ' + name);
+    }
+  }
   const found = new Map();
   const isStatic = node => !!node.modifiers?.some(mod => mod.kind === ts.SyntaxKind.StaticKeyword);
   const paired = (a, b) => isStatic(a) === isStatic(b) &&
