@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import { Buffer } from 'node:buffer';
 import { compileGraph } from './graph.mjs';
+import { validateLayout } from './bindings.mjs';
 import { createClock } from '../runtime/clock.mjs';
 import { createNodes } from '../runtime/nodes.mjs';
 import { createTweens } from '../runtime/tween.mjs';
@@ -123,11 +124,15 @@ function metadata(settings, graph, resources) {
   if (handlers.length || mountedHandlers.length) {
     for (const relay of ['creatorReceiver', 'creatorData', 'creatorHandler']) names.add(relay);
   }
-  for (const { name, type } of allBindings) {
+  for (const { name, type, layout } of allBindings) {
     field(name);
     if (names.has(name)) throw new Error('Duplicate binding ' + name);
     names.add(name);
-    if (!['Node', 'Sprite', 'Label', 'RichText', 'sp.Skeleton', 'UIOpacity'].includes(type)) {
+    if (type === 'Layout' || layout !== undefined) {
+      if (!['Node', 'Layout'].includes(type)) throw new Error('Unexpected layout on ' + name);
+      validateLayout(layout, name);
+    }
+    if (!['Node', 'Layout', 'Sprite', 'Label', 'RichText', 'sp.Skeleton', 'UIOpacity'].includes(type)) {
       throw new Error('Unsupported binding type ' + type);
     }
     if (type === 'sp.Skeleton' && !Object.hasOwn(clips, name)) throw new Error('Missing clip for ' + name);

@@ -1,5 +1,5 @@
 const types = new Map([
-  ['Node', 'cc.Node'], ['Label', 'cc.Label'], ['RichText', 'cc.RichText'],
+  ['Node', 'cc.Node'], ['Layout', 'cc.Layout'], ['Label', 'cc.Label'], ['RichText', 'cc.RichText'],
   ['Sprite', 'cc.Sprite'], ['UIOpacity', 'cc.UIOpacity'], ['sp.Skeleton', 'sp.Skeleton'],
 ]);
 
@@ -172,7 +172,43 @@ export function scanFields(ts, source, className, deferred = {}) {
   return fields;
 }
 
-export function scanBindings(ts, { source, uuid, objects, className, ownerComponent, deferred = {} }) {
+// A Node reference may be used only for visibility, so importing a layout
+// on it is opt-in. A serialized Layout property always needs the component.
+const layoutEnums = { type: 3, resizeMode: 2, startAxis: 1, verticalDirection: 1,
+  horizontalDirection: 1, constraint: 2 };
+
+export function validateLayout(layout, field) {
+  function invalid() { throw new Error('Invalid cc.Layout settings for ' + field); }
+  if (!layout || typeof layout !== 'object' || Array.isArray(layout)) invalid();
+  for (const [key, value] of Object.entries(layout)) {
+    if (Object.hasOwn(layoutEnums, key)) {
+      if (!Number.isInteger(value) || value < 0 || value > layoutEnums[key]) invalid();
+    } else if (['enabled', 'affectedByScale'].includes(key)) {
+      if (typeof value !== 'boolean') invalid();
+    } else if (['spacingX', 'spacingY', 'paddingLeft', 'paddingRight', 'paddingTop', 'paddingBottom'].includes(key)) {
+      if (!Number.isFinite(value) || Math.abs(value) > 1e6) invalid();
+    } else if (key === 'constraintNum') {
+      if (!Number.isSafeInteger(value) || value < 1) invalid();
+    } else if (key === 'cellSize') {
+      if (!value || ![value.width, value.height].every(x => Number.isFinite(x) && x >= 0 && x <= 1e6) ||
+          Object.keys(value).some(k => k !== 'width' && k !== 'height')) invalid();
+    } else invalid();
+  }
+  return layout;
+}
+
+function layoutSettings(row, field) {
+  const layout = {};
+  for (const key of ['enabled', ...Object.keys(layoutEnums), 'constraintNum', 'spacingX', 'spacingY',
+    'paddingLeft', 'paddingRight', 'paddingTop', 'paddingBottom', 'affectedByScale']) {
+    const prop = key === 'type' ? '_layoutType' : '_' + key;
+    if (Object.hasOwn(row, prop)) layout[key] = row[prop];
+  }
+  if (row._cellSize) layout.cellSize = { width: row._cellSize.width, height: row._cellSize.height };
+  return validateLayout(layout, field);
+}
+
+export function scanBindings(ts, { source, uuid, objects, className, ownerComponent, deferred = {}, layoutFields = [] }) {
   if (!Array.isArray(objects) || !className || typeof className !== 'string') {
     throw new Error('Expected prefab objects and a className');
   }
@@ -210,7 +246,11 @@ export function scanBindings(ts, { source, uuid, objects, className, ownerCompon
     return node;
   }
   componentNode(ownerComponent, 'ownerComponent');
-  const bindings = [];
+  const bindings = [], layoutOwners = new Set();
+  if (!Array.isArray(layoutFields) || new Set(layoutFields).size !== layoutFields.length ||
+      layoutFields.some(name => fields.get(name) !== 'Node')) {
+    throw new Error('layoutFields must name distinct bound Node fields');
+  }
   for (const [name, type] of fields) {
     const expected = types.get(type);
     const id = target(objects[ownerComponent][name], expected, name);
@@ -220,7 +260,18 @@ export function scanBindings(ts, { source, uuid, objects, className, ownerCompon
       ref?.__id__ !== id && objects[ref?.__id__]?.__type__ === expected)) {
       throw new Error(className + '.' + name + ' ambiguous ' + type + ' on node ' + sourceNode);
     }
-    bindings.push({ name, type, sourceNode });
+    const binding = { name, type, sourceNode };
+    if (type === 'Layout' || layoutFields.includes(name)) {
+      const layouts = objects[sourceNode]._components?.filter(ref => objects[ref?.__id__]?.__type__ === 'cc.Layout');
+      if (layouts?.length !== 1 || layoutOwners.has(sourceNode)) {
+        throw new Error('Missing or ambiguous cc.Layout for ' + className + '.' + name);
+      }
+      const index = target(layouts[0], 'cc.Layout', name);
+      componentNode(index, name);
+      layoutOwners.add(sourceNode);
+      binding.layout = layoutSettings(objects[index], name);
+    }
+    bindings.push(binding);
   }
   return { ownerComponent, bindings, guidBytes };
 }

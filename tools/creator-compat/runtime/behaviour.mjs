@@ -629,11 +629,15 @@ export function createBehaviour(spec, makeModules) {
         throw new Error('Expected cc.Component class ' + spec.className);
       }
       component = nodes.bindComponent(nodes.nodeFor(host().entity), new Klass());
-      for (const { name, type } of spec.bindings) {
+      for (const { name, type, layout } of spec.bindings) {
         const entity = receiver[name];
         const node = nodes.nodeFor(entity);
         let value;
         if (node && host().getNodeInfo(entity)) {
+          if (layout) {
+            const attached = Object.assign(node.addComponent(cc.Layout), layout);
+            if (layout.cellSize) attached.cellSize = new cc.Size(layout.cellSize);
+          }
           if (type === 'Node') value = node;
           else if (type === 'sp.Skeleton') {
             value = nodes.bindComponent(node, new Skeleton());

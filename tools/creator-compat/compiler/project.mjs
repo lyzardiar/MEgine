@@ -46,12 +46,12 @@ function scriptPath(script) {
 // reference paths, metadata and owner IDs when it installs the behaviour.
 export function prepareComponent(ts, folder, options, objects) {
   const root = rootPath(folder);
-  const { source, className, ownerComponent, sceneFields = [], buttonComponents = [], mountedButtons = [], script, ...runtime } = options;
+  const { source, className, ownerComponent, layoutFields, sceneFields = [], buttonComponents = [], mountedButtons = [], script, ...runtime } = options;
   scriptPath(script);
   if (!source.endsWith('.ts')) throw new Error('Expected a component .ts source');
   const { uuid } = json(read(root, source + '.meta', 65536));
   const scan = scanBindings(ts, {
-    source: read(root, source, 4 * MiB), uuid, objects, className, ownerComponent, deferred: runtime.deferred,
+    source: read(root, source, 4 * MiB), uuid, objects, className, ownerComponent, layoutFields, deferred: runtime.deferred,
   });
   const clicks = scanClicks(objects, scan.ownerComponent, buttonComponents);
   const handlers = [...new Set(clicks.map(event => event.handler))];

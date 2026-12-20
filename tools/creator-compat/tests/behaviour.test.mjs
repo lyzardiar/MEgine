@@ -519,6 +519,60 @@ test('an entry can still supply its own window binding', async t => {
   api.onDestroy.call(a.receiver, a.context());
 });
 
+test('layoutFields and direct cc.Layout properties restore validated prefab settings before onLoad', async t => {
+  const f = fixture(t);
+  f.write('CreatorScripts/Greeting.ts', `
+    import { Component, Node, Layout, _decorator } from 'cc';
+    const { ccclass, property } = _decorator;
+    @ccclass('Greeting')
+    export class Greeting extends Component {
+      @property(Node) list: Node;
+      @property(Layout) grid: Layout;
+      onLoad() {
+        const column = this.list.getComponent(Layout);
+        if (column.type !== Layout.Type.VERTICAL || column.spacingY !== 20 ||
+            column.paddingTop !== 15 || column.horizontalDirection !== 1 ||
+            this.grid.constraint !== Layout.Constraint.FIXED_COL || this.grid.constraintNum !== 6 ||
+            this.grid.cellSize.width !== 42 || this.grid.enabled !== false) throw Error('layout mismatch');
+        console.log('attached');
+      }
+    }`);
+  f.write('CreatorScripts/main.ts', "export {Greeting} from './Greeting'; export const globals={Message:'ok'};");
+  const ref = __id__ => ({ __id__ });
+  const objects = [
+    { __type__: 'cc.Node', _components: [ref(1)] },
+    { __type__: uuid, node: ref(0), list: ref(2), grid: ref(5) },
+    { __type__: 'cc.Node', _components: [ref(3)] },
+    { __type__: 'cc.Layout', node: ref(2), _layoutType: 2, _spacingY: 20, _paddingTop: 15, _horizontalDirection: 1 },
+    { __type__: 'cc.Node', _components: [ref(5)] },
+    { __type__: 'cc.Layout', node: ref(4), _layoutType: 3, _constraint: 2, _constraintNum: 6,
+      _enabled: false, _cellSize: { __type__: 'cc.Size', width: 42, height: 18 } },
+  ];
+  const opts = { ...options, layoutFields: ['list'], clips: {} };
+  const compile = () => prepareComponent(ts, f.root, opts, objects);
+  const result = compile();
+  const api = await evaluate(result.output);
+  const a = instance(), ctx = a.context();
+  ctx.getFixedRect = () => [120, 50, .5, .5];
+  Object.assign(a.receiver, { list: { lo: 4, hi: 8 }, grid: { lo: 6, hi: 8 } });
+  api.onAwake.call(a.receiver, ctx);
+  assert.deepEqual(a.calls, ['[Greeting] attached']);
+  api.onDestroy.call(a.receiver, ctx);
+  const layout = result.settings.bindings[0].layout;
+  for (const invalid of [{ enabled: 1 }, { type: -1 }, { spacingX: Infinity }, { constraintNum: 0 },
+    { cellSize: { width: -1, height: 1 } }, { updateLayout: 5 }]) {
+    result.settings.bindings[0].layout = { ...layout, ...invalid };
+    assert.throws(() => bundle(ts, f.root, result.settings), /Invalid cc.Layout/);
+  }
+  for (const layoutFields of [['noSuch'], ['list', 'list'], ['grid']]) {
+    assert.throws(() => prepareComponent(ts, f.root, { ...opts, layoutFields }, objects), /layoutFields/);
+  }
+  objects[3].node = ref(0);
+  assert.throws(compile, /backlink/);
+  objects[2]._components = [];
+  assert.throws(compile, /Missing or ambiguous cc.Layout/);
+});
+
 test('resources.load snapshots batches, preserves order and caches by asset type', async t => {
   const f = fixture(t);
   f.write('CreatorScripts/main.ts', `
