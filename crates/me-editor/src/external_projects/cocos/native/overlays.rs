@@ -26,6 +26,11 @@ struct Pool {
     capacity: u32,
 }
 
+// A dense burst of time-overlapping damage effects can exceed 256 live
+// instances even on a single canvas. Keep the aggregate record limit in
+// append() independent of this per-pool bound.
+const MAX_POOL_CAPACITY: u32 = 512;
+
 pub(super) fn validate(overlays: &[Overlay], documents: &[String]) -> Result<(), String> {
     if overlays.len() > 64 {
         return Err("Expected at most 64 scene overlays".into());
@@ -34,7 +39,7 @@ pub(super) fn validate(overlays: &[Overlay], documents: &[String]) -> Result<(),
     for overlay in overlays {
         if let Some(pool) = &overlay.pool
             && (overlay.active
-                || !(1..=256).contains(&pool.capacity)
+                || !(1..=MAX_POOL_CAPACITY).contains(&pool.capacity)
                 || pool.name.trim().is_empty()
                 || pool.name.len() > 256
                 || pool
@@ -42,7 +47,9 @@ pub(super) fn validate(overlays: &[Overlay], documents: &[String]) -> Result<(),
                     .chars()
                     .any(|c| c.is_control() || matches!(c, '/' | '\\')))
         {
-            return Err("An overlay pool requires an inactive Prefab, a single node name and capacity 1..256".into());
+            return Err(format!(
+                "An overlay pool requires an inactive Prefab, a single node name and capacity 1..{MAX_POOL_CAPACITY}"
+            ));
         }
         if !documents.contains(&overlay.scene)
             || !documents.contains(&overlay.prefab)
@@ -290,7 +297,7 @@ mod tests {
             json!([choice, choice]),
             json!([{"scene":host,"prefab":overlay,"active":true,"pool":{"name":"FX","capacity":1}}]),
             json!([{"scene":host,"prefab":overlay,"active":false,"pool":{"name":"FX","capacity":0}}]),
-            json!([{"scene":host,"prefab":overlay,"active":false,"pool":{"name":"FX","capacity":257}}]),
+            json!([{"scene":host,"prefab":overlay,"active":false,"pool":{"name":"FX","capacity":513}}]),
             json!([{"scene":host,"prefab":overlay,"active":false,"pool":{"name":"FX/child","capacity":2}}]),
             json!([{"scene":host,"prefab":host,"active":false}]),
             json!([{"scene":host,"prefab":"assets/NotSelected.prefab","active":false}]),
@@ -298,6 +305,14 @@ mod tests {
             settings["overlays"] = invalid;
             fs::write(&recipe, settings.to_string()).unwrap();
             assert!(super::super::parse(&args).is_err());
+        }
+        for capacity in [1, 256, 257, 512] {
+            settings["overlays"] = json!([{
+                "scene":host, "prefab":overlay, "active":false,
+                "pool":{"name":"FX","capacity":capacity}
+            }]);
+            fs::write(&recipe, settings.to_string()).unwrap();
+            assert!(super::super::parse(&args).is_ok());
         }
         settings["overlays"] = json!([choice]);
         fs::write(&recipe, settings.to_string()).unwrap();
