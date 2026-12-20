@@ -8,6 +8,8 @@ pub mod cache_journal;
 pub mod cache_paths;
 mod cache_platform;
 pub mod cache_verify;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod creator_scripts;
 #[cfg(test)]
 mod cache_tests;
 pub mod font_settings;

@@ -147,6 +147,10 @@ impl From<BuildError> for String {
 
 /// Cook a project and assemble a standalone runnable Player directory.
 pub fn build_project(project_dir: &Path, out_dir: &Path, mixer: AudioMixerPack) -> Result<(CookSummary, PathBuf), BuildError> {
+    // The Editor already compiled before freezing its input snapshot. A normal CLI build owns this step itself.
+    let creator_scripts = if crate::editor_scenes::root(project_dir) == project_dir {
+        me_project::creator_scripts::compile_if_enabled(project_dir)
+    } else { me_project::creator_scripts::enabled(project_dir) }.map_err(BuildError::ScenePreflight)?;
     let scenes = PackageScenes::read(project_dir, true)?;
     let render_textures = crate::render_texture_pkg::RenderTexturePack::collect(project_dir, scenes.iter()).map_err(BuildError::ScenePreflight)?;
     let mesh_textures = crate::mesh_texture_pkg::MeshTexturePack::collect(project_dir, scenes.iter()).map_err(BuildError::ScenePreflight)?;
@@ -159,11 +163,11 @@ pub fn build_project(project_dir: &Path, out_dir: &Path, mixer: AudioMixerPack) 
     Ok(stage_package(out_dir, |stage| {
         raw_images.stage(stage)?;
         render_textures.stage(stage).map_err(|error| error.to_string())?;
-        publish_desktop(project_dir, stage, summary, payload, &fonts, &scenes, mixer, raw_images.generic_color_copies(), &mesh_textures)
+        publish_desktop(project_dir, stage, summary, payload, &fonts, &scenes, mixer, raw_images.generic_color_copies(), &mesh_textures, creator_scripts)
     })?)
 }
 
-fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, payload: SpritePayload, fonts: &FontPack, scenes: &PackageScenes, mixer: AudioMixerPack, generic_color_copies: &BTreeSet<PathBuf>, mesh_textures: &crate::mesh_texture_pkg::MeshTexturePack) -> Result<(CookSummary, PathBuf), String> {
+fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, payload: SpritePayload, fonts: &FontPack, scenes: &PackageScenes, mixer: AudioMixerPack, generic_color_copies: &BTreeSet<PathBuf>, mesh_textures: &crate::mesh_texture_pkg::MeshTexturePack, creator_scripts: bool) -> Result<(CookSummary, PathBuf), String> {
     let cache_src = project_dir.join("Library").join("Cache");
     if cache_src.exists() || !summary.audio.is_empty() {
         let atlas_cache = SpriteAtlasCatalog::index_path(project_dir);
@@ -184,6 +188,7 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
     let input_actions_hash = stage_input_actions(&script_root, out_dir)?.as_deref().map(hash_payload_file).transpose()?;
     for (relative, source) in ScriptAssetIndex::source_files(&script_root).map_err(|error| error.to_string())? {
         let relative = Path::new(&relative);
+        if creator_scripts && relative.starts_with(me_project::creator_scripts::SOURCE_DIR) { continue; }
         if !relative.starts_with("scripts") {
             copy_script_with_meta(&script_root, &source, &out_dir.join(relative))?;
         }
@@ -196,6 +201,9 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
         let mut manifest = project.manifest;
         let entry = Path::new(&manifest.script_entry);
         if is_script_asset(entry) {
+            if creator_scripts && entry.starts_with(me_project::creator_scripts::SOURCE_DIR) {
+                return Err(format!("CreatorScriptsCompileFailed: native Player script entry {} points to uncompiled Creator source", entry.display()));
+            }
             let source = me_project::contained_file(&script_root, entry, "ScriptMissing").map_err(|err| err.to_string())?;
             copy_script_with_meta(&script_root, &source, &out_dir.join(entry))?;
         }
@@ -338,6 +346,18 @@ pub(crate) fn copy_asset_with_meta(source: &Path, output: &Path) -> Result<(), S
 #[cfg(test)]
 mod script_package_tests {
     use super::*;
+
+    #[test]
+    fn creator_compiler_failure_blocks_windows_build_before_packaging() {
+        let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let project = stage.path().join("project");
+        let package = stage.path().join("package");
+        std::fs::create_dir_all(project.join(me_project::creator_scripts::SETTINGS_PATH)).unwrap();
+        let mixer = AudioMixerPack::preflight(&project).unwrap();
+        let error = build_project(&project, &package, mixer).unwrap_err();
+        assert!(matches!(error, BuildError::ScenePreflight(error) if error.code == "CreatorScriptsSettingsUnreadable"));
+        assert!(!package.exists());
+    }
 
     #[test]
     fn package_input_actions_preserves_bytes_and_accepts_missing_baseline() {

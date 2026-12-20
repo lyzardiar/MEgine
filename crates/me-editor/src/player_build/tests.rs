@@ -531,6 +531,37 @@ fn snapshots_reject_added_removed_and_same_length_asset_script_or_prefab_edits()
 }
 
 #[test]
+fn creator_compiler_snapshot_tracks_source_files_outside_asset_mount() {
+    let tmp = staging();
+    let root = tmp.path().join("Game");
+    fs::create_dir_all(root.join("assets/scenes")).unwrap();
+    fs::create_dir_all(root.join("ProjectSettings")).unwrap();
+    fs::create_dir_all(root.join(me_project::creator_scripts::SOURCE_DIR)).unwrap();
+    fs::create_dir_all(root.join("Migration")).unwrap();
+    let root = root.canonicalize().unwrap();
+    let row = scene("assets/scenes/Start.mscene.ron");
+    let scene_path = root.join(&row.path);
+    fs::write(&scene_path, b"scene").unwrap();
+    let mut meta = me_asset::AssetMeta::for_path(&row.path, me_asset::ImporterKind::Scene);
+    meta.guid = row.guid;
+    meta.write(&scene_path).unwrap();
+    fs::write(root.join(me_project::PROJECT_FILE), b"manifest").unwrap();
+    fs::write(root.join(me_project::creator_scripts::SETTINGS_PATH), b"{}").unwrap();
+    let source = root.join(me_project::creator_scripts::SOURCE_DIR).join("Behavior.ts");
+    fs::write(&source, b"source A").unwrap();
+    let resource_map = root.join(me_project::creator_scripts::RESOURCE_MAP_PATH);
+    fs::write(&resource_map, b"map A").unwrap();
+    let snapshot = inputs::Snapshot::capture(&root, tmp.path(), b"manifest", &[row]).unwrap();
+    fs::write(&source, b"source B").unwrap();
+    assert!(snapshot.verify(&root).unwrap_err().replace('\\', "/").contains("CreatorScripts/Behavior.ts"));
+    fs::write(&source, b"source A").unwrap();
+    fs::write(&resource_map, b"map B").unwrap();
+    assert!(snapshot.verify(&root).unwrap_err().replace('\\', "/").contains("Migration/script-resources.json"));
+    fs::write(&resource_map, b"map A").unwrap();
+    snapshot.verify(&root).unwrap();
+}
+
+#[test]
 fn console_auto_clear_build_requires_cli_start_and_preserves_new_diagnostics() {
     let project = staging();
     let root = project.path().to_owned();

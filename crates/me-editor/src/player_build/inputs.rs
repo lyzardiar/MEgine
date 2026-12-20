@@ -104,6 +104,16 @@ fn capture_dependencies(root: &Path) -> Result<BTreeMap<PathBuf, blake3::Hash>, 
         let directory = root.join(relative);
         collect_tree(root, &directory, false, &mut paths)?;
     }
+    if root.join(me_project::creator_scripts::SETTINGS_PATH).is_file() {
+        collect_tree(root, &root.join(me_project::creator_scripts::SOURCE_DIR), false, &mut paths)?;
+        let resource_map = Path::new(me_project::creator_scripts::RESOURCE_MAP_PATH);
+        match fs::symlink_metadata(root.join(resource_map)) {
+            Ok(meta) if meta.is_file() && !me_project::cache_paths::is_reparse_or_symlink(&meta) => { paths.insert(resource_map.to_owned()); }
+            Ok(_) => return Err(format!("Expected a regular Creator resource map at {}", resource_map.display())),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("{}: {error}", resource_map.display())),
+        }
+    }
     let mut dependencies = BTreeMap::new();
     for path in paths {
         let mut hash = blake3::Hasher::new();

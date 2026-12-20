@@ -12,6 +12,31 @@ use std::{fs, path::Path};
 use winit::keyboard::{KeyCode, ModifiersState};
 
 #[test]
+fn creator_compiler_failure_blocks_play_before_starting_scripts() {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/creator-compiler-tests");
+    fs::create_dir_all(&base).unwrap();
+    let project = StagingDir::new(&base.canonicalize().unwrap()).unwrap();
+    let root = project.path();
+    let assets = root.join("assets");
+    fs::create_dir_all(&assets).unwrap();
+    fs::create_dir_all(root.join(me_project::creator_scripts::SETTINGS_PATH)).unwrap();
+
+    let mut state = EditorState::for_project(root.into(), assets);
+    let mut app = crate::build_editor_shell_app(true);
+    state.new_2d_scene(&mut app);
+    state.spawn_gameobject("empty", None, &mut app);
+    let authored = me_scene::capture_scene_document(&mut app.world, "Author");
+    let history = app.world.resource::<me_scene::TransactionLog>().undo_len();
+    let dirty = state.scene_dirty;
+    state.enter_play_mode_with(&mut app, |_, _, _| panic!("compiler failure allowed stale scripts to start"));
+    assert!(!state.is_playing);
+    assert_eq!(state.scene_dirty, dirty);
+    assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), history);
+    assert_eq!(me_scene::capture_scene_document(&mut app.world, "Author"), authored);
+    assert!(state.console_logs.iter().any(|entry| entry.message.contains("CreatorScriptsSettingsUnreadable")));
+}
+
+#[test]
 fn play_ctrl_s_preserves_scene_and_sidecar_and_reports_to_status_bar() {
     fn tap(input: &mut EditorInputController, state: &mut EditorState, app: &mut App, key: KeyCode) {
         input.modifiers = ModifiersState::CONTROL;

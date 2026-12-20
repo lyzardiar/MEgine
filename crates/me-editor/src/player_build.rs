@@ -321,6 +321,13 @@ impl Request {
             })?;
         }
         let parent = validate_parent(&root, &self.parent)?;
+        let creator_prepared = if self.target == BuildTarget::WindowsX64 {
+            // Compile before freezing Build inputs. The generated scripts and sidecars are part of that snapshot.
+            me_project::creator_scripts::compile_if_enabled(&root).map_err(|error| {
+                BuildFailure::at_stage(&format!("[{}] Creator compatibility script compilation failed.", error.code),
+                    "Check the CreatorScripts configuration, compiler installation and diagnostics in Console before retrying.", error.to_string())
+            })?
+        } else { false };
         let directory = reserve_directory(&parent, &root, self.target).map_err(|error| {
             BuildFailure::at_stage("[BuildOutputUnavailable] Could not create a build folder.",
                 "Choose a writable output folder outside the project.", error)
@@ -330,6 +337,12 @@ impl Request {
         let inputs = inputs::Snapshot::capture(&root, &directory, &self.manifest, &self.scenes)
             .map_err(|error| BuildFailure::at_stage("[BuildInputsUnavailable] Could not capture the saved build inputs.",
                 "Check the scene list, save any edits, and reopen Build Settings before retrying.", error))?;
+        if self.target == BuildTarget::WindowsX64
+            && me_project::creator_scripts::enabled(&root).map_err(|error| error.to_string())? != creator_prepared
+        {
+            return Err(BuildFailure::with_hint("[BuildInputsUnavailable] Creator script settings changed while preparing Build.",
+                "Retry the build so the script compilation and captured inputs use the same settings."));
+        }
         let pending = me_project::StagingDir::new(&directory).map_err(|e| e.to_string())?;
         let staged = pending.path().join("Player");
         let mut command = self.command(&cli, &root, inputs.path(), &staged);

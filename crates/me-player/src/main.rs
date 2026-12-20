@@ -847,6 +847,7 @@ fn prepare_player_startup(options: &Options, reporter: &mut StartupReporter, ove
         return Err(ProjectError::new("AudioCaptureSceneRequired", "audio capture requires a startup .mscene.ron or .mscene.bin scene"));
     }
     reporter.acquire_project_activity(&project)?;
+    me_project::creator_scripts::compile_development_player(&project)?;
     let app = if options.audio_capture.is_some() { load_app_scene(new_player_app_with_audio(audio_capture::CaptureAudioPlugin), &project, scene.as_deref()) }
         else if options.cooked_animator_override_layer { headless_capture::load_cooked_animator_scene(&project, scene.as_deref()) }
         else { load_app(&project, scene.as_deref(), headless) };
