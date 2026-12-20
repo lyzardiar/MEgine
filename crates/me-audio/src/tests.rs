@@ -88,6 +88,30 @@ fn voice(engine: &AudioEngine, id: VoiceId) -> VoiceTelemetry {
 }
 
 #[test]
+fn one_shot_2d_respects_source_gain_bus_and_overlaps_without_looping() {
+    let mut engine = AudioEngine::new_headless();
+    let source = AudioSource { clip_id: "short".into(), volume: 0.5, bus: AudioBus::Ui,
+        looping: true, loop_region: Some([0, 100]), spatial: false, ..Default::default() };
+    engine.register_clip("short", StaticSoundData {
+        sample_rate: MOCK_SAMPLE_RATE, frames: vec![Frame::from_mono(0.25); 2400].into(),
+        settings: Default::default(), slice: None,
+    });
+    assert_eq!(engine.source_clip_duration(&source), Some(2400.0 / f64::from(MOCK_SAMPLE_RATE)));
+    let first = engine.play_one_shot_2d(&source, 0.5).unwrap();
+    let second = engine.play_one_shot_2d(&source, 1.0).unwrap();
+    assert_ne!(first, second);
+    assert_eq!(voice(&engine, first).bus, AudioBus::Ui);
+    let both = peak(&render(&mut engine, 600));
+    assert!((both - 0.1875).abs() < 0.001, "{both}");
+    render(&mut engine, 3000);
+    assert!(peak(&render(&mut engine, 600)) < 0.00001);
+    engine.set_bus_state(AudioBus::Ui, BusState { volume: 1.0, muted: true });
+    render(&mut engine, 1200);
+    engine.play_one_shot_2d(&source, 1.0).unwrap();
+    assert!(peak(&render(&mut engine, 600)) < 0.00001);
+}
+
+#[test]
 fn four_buses_game_mute_and_preview_measure_renderer_samples() {
     let mut engine = AudioEngine::new_headless();
     let clip = AudioClipRef::BuiltIn("beep".into());

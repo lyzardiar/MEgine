@@ -31,6 +31,19 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
             let id = target(a)?.and_then(source_group).flatten();
             return id.map_or_else(|| Ok(nullable()), |id| id.to_string().into_js(ctx));
         }
+        "getClipDuration2D" => {
+            let seconds = target(a)?.and_then(|e| scope.read(|world, adapter| adapter.audio_clip_duration_2d(world, e)).flatten());
+            return seconds.map_or_else(|| Ok(nullable()), |value| value.into_js(ctx));
+        }
+        "playOneShot2D" => {
+            let Some(entity) = target(a)? else { return false.into_js(ctx); };
+            let Some(gain) = (if b.is_undefined() { Some(1.0) } else { b.as_number() })
+                .filter(|n| (0.0..=1.0).contains(n)) else { return false.into_js(ctx); };
+            if scope.read(|world, adapter| adapter.audio_clip_duration_2d(world, entity)).flatten().is_none() {
+                return false.into_js(ctx);
+            }
+            ScriptAudioCommand::PlayOneShot2D(entity, gain as f32)
+        }
         "setSourceOutputGroup" => {
             let Some(entity) = target(a)?.filter(|entity| source_group(*entity).is_some()) else { return false.into_js(ctx); };
             let group = if b.is_null() { None } else {

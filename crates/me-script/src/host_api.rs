@@ -102,6 +102,9 @@ pub trait ScriptHostAdapter {
     fn audio_source_group(&self, _world: &World, _entity: Entity) -> Option<Option<AssetGuid>> { None }
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_audio_command(&self, _world: &mut World, _command: ScriptAudioCommand) {}
+    /// Validate the active 2D source before staging an independent voice.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn audio_clip_duration_2d(&self, _world: &World, _entity: Entity) -> Option<f64> { None }
 
     fn entity_name<'w>(&self, _world: &'w World, _entity: Entity) -> Option<&'w str> { None }
     fn get_anchored_position(&self, _world: &World, _entity: Entity) -> Option<[f32; 2]> { None }

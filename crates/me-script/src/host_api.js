@@ -180,6 +180,8 @@
                 getActiveSnapshotId: () => call(token, "audio.getActiveSnapshotId"),
                 isSnapshotTransitioning: () => call(token, "audio.isSnapshotTransitioning"),
                 transitionToSnapshot: (snapshot, durationSeconds, curve) => call(token, "audio.transitionToSnapshot", snapshot, durationSeconds, curve),
+                getClipDuration2D: (target) => call(token, "audio.getClipDuration2D", target),
+                playOneShot2D: (target, volumeScale) => call(token, "audio.playOneShot2D", target, volumeScale),
                 getSourceOutputGroup: (target) => call(token, "audio.getSourceOutputGroup", target),
                 setSourceOutputGroup(...args) {
                     if (args.length === 1) return call(token, "audio.setSourceOutputGroup", undefined, args[0]);

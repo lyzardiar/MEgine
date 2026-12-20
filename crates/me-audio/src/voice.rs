@@ -136,6 +136,37 @@ impl AudioEngine {
     pub fn preview_slot(&self) -> Option<VoiceId> { self.preview_slot }
     pub fn entity_voice(&self, entity: Entity) -> Option<VoiceId> { self.entities.get(&entity).copied() }
 
+    /// Raw clip duration in seconds. Reading the registered header needs no
+    /// file access, stream reservation or change to the PCM eviction order.
+    pub fn source_clip_duration(&self, source: &AudioSource) -> Option<f64> {
+        let builtin = |name: &str| match name {
+            "chime" => Some(&self.built_ins[0]),
+            "beep" => Some(&self.built_ins[1]),
+            _ => None,
+        };
+        let pcm = match &source.clip {
+            AudioClipRef::Asset { guid, .. } => {
+                let header = &self.residency.assets.get(guid)?.header;
+                return Some(header.total_frames as f64 / f64::from(header.sample_rate_hz));
+            }
+            AudioClipRef::BuiltIn(name) => builtin(name)?,
+            AudioClipRef::None => self.residency.static_pcm.peek(&StaticKey::Name(source.clip_id.clone()))
+                .or_else(|| builtin(&source.clip_id))?,
+        };
+        (pcm.sample_rate > 0 && !pcm.frames.is_empty()).then(|| pcm.frames.len() as f64 / f64::from(pcm.sample_rate))
+    }
+
+    /// Start an independent, non-looping 2D voice through the authored mixer
+    /// route. This must not stop the source's main voice or older one-shots.
+    pub fn play_one_shot_2d(&mut self, source: &AudioSource, volume_scale: f32) -> Result<VoiceId, AudioError> {
+        let clip = self.resolve(&source.clip, &source.clip_id)?;
+        let gain = crate::sanitize_gain(source.volume) * volume_scale.clamp(0.0, 1.0);
+        let params = VoiceParams {
+            looping: false, loop_region: None, ..VoiceParams::from_source(source, gain, 0.0)
+        };
+        self.play(Owner::Detached, clip, params, source.output_group.clone())
+    }
+
     pub fn play_entity_voice(&mut self, entity: Entity, source: &AudioSource, gain: f32, pan: f32) -> Result<VoiceId, AudioError> {
         self.stop_entity_voice(entity);
         let clip = self.resolve(&source.clip, &source.clip_id)?;

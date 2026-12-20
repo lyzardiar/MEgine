@@ -55,6 +55,34 @@ mod tests {
     use me_physics::Collider2D;
     use me_script::{CanvasGroupState, CanvasGroupWrite};
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn one_shot_2d_checks_source_and_parent_again_at_commit() {
+        let host = SceneScriptHost;
+        let mut world = World::new();
+        let parent = world.spawn(SceneActive(true)).id();
+        let actor = world.spawn((AudioSource { spatial: false, ..Default::default() }, ParentEntity(parent))).id();
+        world.insert_non_send(AudioEngine::new_headless());
+        assert!(host.audio_clip_duration_2d(&world, actor).is_none());
+        world.get_mut::<AudioSource>(actor).unwrap().clip = me_audio::AudioClipRef::BuiltIn("beep".into());
+        assert!(host.audio_clip_duration_2d(&world, actor).is_some());
+        world.get_mut::<SceneActive>(parent).unwrap().0 = false;
+        assert!(host.audio_clip_duration_2d(&world, actor).is_none());
+        let play = ScriptAudioCommand::PlayOneShot2D(actor, 0.5);
+        host.apply_audio_command(&mut world, play.clone());
+        let mut samples = [0.0; 1200];
+        let render = |world: &mut World, samples: &mut [f32]| {
+            world.get_non_send_mut::<AudioEngine>().unwrap().render_mock_into(samples);
+            samples.iter().fold(0_f32, |v, sample| v.max(sample.abs()))
+        };
+        assert_eq!(render(&mut world, &mut samples), 0.0);
+        world.get_mut::<SceneActive>(parent).unwrap().0 = true;
+        host.apply_audio_command(&mut world, play);
+        assert!(render(&mut world, &mut samples) > 0.05);
+        world.get_mut::<AudioSource>(actor).unwrap().spatial = true;
+        assert!(host.audio_clip_duration_2d(&world, actor).is_none());
+    }
+
     #[test]
     fn scene_node_api_text_color_reads_ui_text_independently_of_ui_image() {
         let mut world = World::new();
@@ -395,14 +423,30 @@ impl ScriptHostAdapter for SceneScriptHost {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
+    fn audio_clip_duration_2d(&self, world: &World, entity: Entity) -> Option<f64> {
+        let source = world.get::<AudioSource>(entity)?;
+        if source.spatial || !crate::audio_listener::listener_hierarchy_active(world, entity) { return None; }
+        world.get_non_send::<AudioEngine>()?.source_clip_duration(source)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
     fn apply_audio_command(&self, world: &mut World, command: ScriptAudioCommand) {
         if let ScriptAudioCommand::SetSourceGroup(entity, group) = command {
             let next = group.map(|group| MixerGroupRef { id: MixerGroupId(group.id), name_hint: group.name });
             if let Some(mut source) = world.get_mut::<AudioSource>(entity) && source.output_group != next { source.output_group = next; }
             return;
         }
+        let shot = if let ScriptAudioCommand::PlayOneShot2D(entity, _) = &command {
+            if self.audio_clip_duration_2d(world, *entity).is_none() { return; }
+            world.get::<AudioSource>(*entity).cloned()
+        } else { None };
         let Some(mut engine) = world.get_non_send_mut::<AudioEngine>() else { return; };
         let result = match command {
+            ScriptAudioCommand::PlayOneShot2D(_, gain) => {
+                let Some(source) = shot else { return; };
+                if gain == 0.0 || source.volume == 0.0 { return; }
+                engine.play_one_shot_2d(&source, gain).map(|_| ())
+            }
             ScriptAudioCommand::SetVolume(id, volume, fade) => engine.set_mixer_group_volume(MixerGroupId(id), volume, fade),
             ScriptAudioCommand::SetMute(id, muted, fade) => engine.set_mixer_group_muted(MixerGroupId(id), muted, fade),
             ScriptAudioCommand::Transition(id, duration, curve) => {

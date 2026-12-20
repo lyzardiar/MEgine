@@ -321,4 +321,5 @@ pub enum ScriptAudioCommand {
     SetMute(me_base::AssetGuid, bool, f64),
     Transition(me_base::AssetGuid, f64, ScriptAudioCurve),
     SetSourceGroup(Entity, Option<ScriptAudioGroup>),
+    PlayOneShot2D(Entity, f32),
 }

@@ -32,6 +32,8 @@ impl<K: Clone + Eq + Hash, V: Clone> Lru<K, V> {
         self.bytes = 0;
     }
 
+    pub fn peek(&self, key: &K) -> Option<&V> { self.entries.get(key).map(|(value, _)| value) }
+
     pub fn get(&mut self, key: &K) -> Option<V> {
         let (value, _) = self.entries.get(key)?;
         self.order.retain(|other| other != key);

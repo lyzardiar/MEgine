@@ -37,6 +37,7 @@ impl ScriptHostAdapter for Adapter {
         Some((if mixer.snapshot == DEFAULT { "Default" } else { "Combat" }.into(), mixer.snapshot, mixer.transitioning))
     }
     fn audio_source_group(&self, world: &World, entity: Entity) -> Option<Option<AssetGuid>> { Some(world.get::<Source>(entity)?.0) }
+    fn audio_clip_duration_2d(&self, world: &World, entity: Entity) -> Option<f64> { world.get::<Source>(entity).map(|_| 0.75) }
     fn apply_audio_command(&self, world: &mut World, command: ScriptAudioCommand) {
         if let ScriptAudioCommand::SetSourceGroup(entity, ref group) = command {
             world.get_mut::<Source>(entity).unwrap().0 = group.as_ref().map(|group| group.id);
@@ -46,7 +47,7 @@ impl ScriptHostAdapter for Adapter {
             ScriptAudioCommand::SetVolume(_, volume, _) => mixer.volume = volume,
             ScriptAudioCommand::SetMute(_, muted, _) => mixer.muted = muted,
             ScriptAudioCommand::Transition(id, duration, _) => { mixer.snapshot = id; mixer.transitioning = duration > 0.0; }
-            ScriptAudioCommand::SetSourceGroup(..) => {}
+            ScriptAudioCommand::SetSourceGroup(..) | ScriptAudioCommand::PlayOneShot2D(..) => {}
         }
         mixer.commands.push(command);
     }
@@ -95,6 +96,13 @@ fn audio_api_global_and_entity_commands_validate_and_commit_in_order() {
                 same(ME.audio.setSourceOutputGroup({lo: 1.5, hi: 0}, 'Music'), false);
                 same(ctx.audio.setSourceOutputGroup(ME.findEntityByName('plain'), 'Music'), false);
                 same(ctx.audio.getSourceOutputGroup(), null);
+                same(ctx.audio.getClipDuration2D(), 0.75);
+                same(ctx.audio.getClipDuration2D(ME.findEntityByName('plain')), null);
+                same(ctx.audio.playOneShot2D(), true);
+                same(ME.audio.playOneShot2D(peer, 0.25), true);
+                same(ME.audio.playOneShot2D(null, 1), false);
+                same(ctx.audio.playOneShot2D(ME.findEntityByName('plain')), false);
+                for (const value of [NaN, Infinity, -0.1, 1.1, '0.5', null]) same(ctx.audio.playOneShot2D(peer, value), false);
             },
             onUpdate(ctx) {
                 same(ctx.audio.getGroupVolume('Music'), 0.75);
@@ -118,7 +126,7 @@ fn audio_api_global_and_entity_commands_validate_and_commit_in_order() {
     assert_eq!(app.world.resource::<Mixer>().commands, [SetVolume(MUSIC, 0.5, 0.005), SetVolume(MUSIC, 0.75, 0.0),
         SetMute(MUSIC, true, 0.005), SetMute(MUSIC, false, 0.0), Transition(DEFAULT, 0.0, ScriptAudioCurve::Linear),
         Transition(COMBAT, 1.0, ScriptAudioCurve::SmoothStep), SetSourceGroup(actor, Some(ScriptAudioGroup { id: MUSIC, name: "Music".into() })),
-        SetSourceGroup(peer, None)]);
+        SetSourceGroup(peer, None), PlayOneShot2D(actor, 1.0), PlayOneShot2D(peer, 0.25)]);
     app.tick(0.0);
     assert_eq!(trace(&mut app.world), ["audio committed"]);
 }
@@ -131,6 +139,7 @@ fn audio_api_exception_rolls_back_mixer_and_sources_then_next_call_commits() {
             if (!ME.audio.setGroupVolume('Music', 0.125, 0) || !ME.audio.setGroupMuted('Music', true)
                 || !ME.audio.transitionToSnapshot('Combat', 1, 'equalpower') || !ME.audio.setSourceOutputGroup('Music')) throw Error('audio not staged');
             ME.setText(ME.findEntityByName('actor'), 'must roll back');
+            if (!ME.audio.playOneShot2D()) throw Error('sound not staged');
             throw Error('audio rollback marker');
         };
         globalThis.recoverAudio = () => {

@@ -18,7 +18,7 @@ pub fn resolve_scene_audio_listener(world: &World) -> ListenerTelemetry {
         }))
 }
 
-fn listener_hierarchy_active(world: &World, mut entity: Entity) -> bool {
+pub(super) fn listener_hierarchy_active(world: &World, mut entity: Entity) -> bool {
     // The bound also excludes cyclic chains, like the runtime SceneHierarchy query.
     for _ in 0..world.entities().len() {
         if world.get::<SceneActive>(entity).is_some_and(|active| !active.0) { return false; }

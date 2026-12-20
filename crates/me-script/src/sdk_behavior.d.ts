@@ -246,6 +246,11 @@ export interface ScriptAudioApi {
   transitionToSnapshot(snapshot: string, durationSeconds?: number, curve?: ScriptAudioCurve): boolean;
   /** Returns the explicitly bound stable group ID. The omitted target is the callback entity. */
   getSourceOutputGroup(target?: EntityId | null): string | null;
+  /** Current clip length in seconds, or null for missing, inactive or spatial sources. */
+  getClipDuration2D(target?: EntityId | null): number | null;
+  /** Queue an independent 2D voice on a non-spatial AudioSource. Scale is 0..1.
+   * Omit the target for this entity. True means staged, subject to callback success and voice limits. */
+  playOneShot2D(target?: EntityId | null, volumeScale?: number): boolean;
   /** A null group clears the explicit route. The one-argument form targets the callback entity. */
   setSourceOutputGroup(group: string | null): boolean;
   setSourceOutputGroup(target: EntityId | null, group: string | null): boolean;
