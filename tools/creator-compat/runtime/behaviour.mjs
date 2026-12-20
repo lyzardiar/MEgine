@@ -163,8 +163,10 @@ export function createBehaviour(spec, makeModules) {
     // Imported sheets use one track per UiImage. New/replaced tracks start at
     // the current simulation timestamp, including inside completion callbacks.
     const sheets = new Set();
+    const displays = new WeakSet();
     function detachSheet(skeleton) {
       sheets.delete(skeleton);
+      displays.delete(skeleton.image);
       skeleton.unscheduleAllCallbacks();
       skeleton.listener = skeleton.track = skeleton.play = skeleton.data = skeleton.pose = null;
       const components = skeleton.node?._components;
@@ -183,7 +185,7 @@ export function createBehaviour(spec, makeModules) {
         if (!play) continue;
         const dt = (now - play.at) / 1000;
         play.at = now;
-        if (!endpoint.active || !skeleton.enabled || skeleton.paused || !skeleton.node.activeInHierarchy) continue;
+        if (!endpoint.active || !skeleton.enabled || skeleton.paused || !skeleton.image.node.activeInHierarchy) continue;
         const { duration, ticks } = play.clip;
         play.time += dt;
         const complete = play.time + 1e-9 >= duration;
@@ -211,9 +213,20 @@ export function createBehaviour(spec, makeModules) {
         this.image = image;
         this.enabled = true;
         this.paused = false;
-        if (image) sheets.add(this);
+        if (image) {
+          if (displays.has(image)) throw new Error('Duplicate sp.Skeleton display');
+          displays.add(image);
+          sheets.add(this);
+        }
       }
       get isValid() { return super.isValid && (!this.image || this.image.isValid); }
+      get color() { return this.tintTarget().color; }
+      set color(value) { this.tintTarget().color = value; }
+      tintTarget() {
+        const target = this.image ?? this.node?.getComponent(cc.Sprite);
+        if (!this.isValid || !target?.isValid) throw new Error('Skeleton tint requires a live UiImage');
+        return target;
+      }
       get skeletonData() { return this.data; }
       set skeletonData(value) {
         if (!this.image || !this.isValid) throw new Error('Expected a live dynamic sp.Skeleton');
@@ -243,7 +256,7 @@ export function createBehaviour(spec, makeModules) {
           if (typeof loop !== 'boolean') throw new TypeError('Expected a boolean Spine loop flag');
           const entry = this.track = { trackIndex, animation: { name, duration: clip.duration }, loop };
           this.play = { entry, clip, at: clock.performance.now(), time: 0 };
-          if (endpoint.active && this.enabled && this.node.activeInHierarchy) this.showPose(clip, 0);
+          if (endpoint.active && this.enabled && this.image.node.activeInHierarchy) this.showPose(clip, 0);
           return entry;
         }
         const clip = this.clip;
@@ -334,6 +347,25 @@ export function createBehaviour(spec, makeModules) {
       instance.onLoad?.();
       return instance;
     }
+    // A sampled rig can keep its component on the original transform while
+    // an imported descendant UiImage displays the atlas frames.
+    function mountSkeleton(owner, display) {
+      if (!(owner instanceof cc.Node) || !(display instanceof cc.Node) || !owner.isValid || !display.isValid) {
+        throw new TypeError('Expected live skeleton and display nodes');
+      }
+      if (owner === display) return owner.addComponent(Skeleton);
+      const path = new Set();
+      for (let node = display; node !== owner; node = node.parent) {
+        if (!node || path.has(node)) throw new Error('Skeleton display must be a descendant');
+        path.add(node);
+      }
+      if (owner.getComponent(Skeleton) || display.getComponent(Skeleton)) {
+        throw new Error('Duplicate sp.Skeleton on the owner or display');
+      }
+      const image = display.getComponent(cc.Sprite);
+      if (!image) throw new Error('Skeleton display requires an imported UiImage');
+      return nodes.bindComponent(owner, new Skeleton(image));
+    }
     function loadScene(name) {
       if (!scenes.has(name)) throw new Error('Unknown scene field ' + name);
       if (!receiver[name]) throw new Error('Missing scene reference ' + name);
@@ -341,7 +373,7 @@ export function createBehaviour(spec, makeModules) {
     }
     // setup may use the active context to hydrate a session before onLoad.
     // Both accessors expire when the callback returns, just like launch/frame.
-    const bridge = Object.freeze({ mount, loadScene });
+    const bridge = Object.freeze({ mount, mountSkeleton, loadScene });
     let entry, component;
     function awake() {
       entry = load(spec.entry);

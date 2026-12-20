@@ -659,3 +659,66 @@ test('startup can hydrate scene state and use an imported scene field without a 
   const invalid = await evaluate(prepareComponent(ts, f.root, options, prefab).output);
   assert.throws(() => invalid.onAwake.call(a.receiver,ctx()), /Unknown scene field/);
 });
+
+test('a sampled rig can animate a child image and keep rotation and lookup on its owner', async t => {
+  const f = fixture(t);
+  f.write('CreatorScripts/main.ts', `
+    import { sp, resources, Color } from 'cc';
+    export { Greeting } from './Greeting';
+    export const globals = { Message: 'ok' };
+    export function setup(c, bridge, host) {
+      c.parent = c.node.children[0];
+      c.display = c.parent.children[0];
+      c.rig = bridge.mountSkeleton(c.parent, c.display);
+      c.mount = bridge.mountSkeleton;
+      resources.load('art/model', sp.SkeletonData, (err, data) => {
+        if (err) throw err;
+        c.rig.skeletonData = data;
+        c.rig.color = new Color(128, 255, 0, 255);
+        c.rig.setAnimation(0, 'rest', true);
+      });
+    }
+    export function frame(c, dt, host) { host().frame(c, sp); }
+  `);
+  const { output } = bundle(ts, f.root, { ...f.settings, resourceRoots: ['art/model'] }, sheetResources());
+  const api = await evaluate(output);
+  const a = instance(), frames = [], colors = [];
+  const owner = { lo: 4, hi: 8 }, image = { lo: 5, hi: 8 };
+  const infos = {
+    2: { hasImage: true, hasText: true, active: true, children: [owner] },
+    4: { active: true, parent: a.receiver.fx, children: [image] },
+    5: { active: true, hasImage: true, parent: owner, children: [] },
+  };
+  function invoke(name, dt, action) {
+    const ctx = a.context();
+    ctx.getNodeInfo = e => infos[e.lo];
+    ctx.setImageSprite = (e, value) => { assert.deepEqual(e, image); frames.push(value?.spriteSliceId ?? null); };
+    ctx.setImageColor = (e, value) => { assert.deepEqual(e, image); colors.push(value); };
+    ctx.frame = (c, sp) => action?.(c, sp);
+    api[name].call(a.receiver, ctx, dt);
+  }
+  for (const name of ['onAwake', 'onEnable', 'onStart']) invoke(name);
+  invoke('onUpdate', .1, (c, sp) => {
+    assert.equal(c.parent.getComponent(sp.Skeleton), c.rig);
+    assert.equal(c.rig.node, c.parent);
+    assert.equal(c.rig.color.r, 128);
+    assert.equal(c.display.getComponent(sp.Skeleton), null);
+    assert.throws(() => c.display.addComponent(sp.Skeleton), /Duplicate/);
+    assert.throws(() => c.mount(c.parent, c.display), /Duplicate/);
+    assert.throws(() => c.mount(c.parent, c.node), /descendant/);
+  });
+  assert.deepEqual(colors, [[128 / 255, 1, 0, 1]]);
+  assert.deepEqual(frames, [1]);
+  infos[5].active = false;
+  invoke('onUpdate', .4);
+  assert.deepEqual(frames, [1]);
+  infos[5].active = true;
+  invoke('onUpdate', .3, (c, sp) => {
+    assert.deepEqual(frames, [1, 2]);
+    assert.ok(c.rig.destroy());
+    assert.throws(() => { c.rig.color = {}; }, /live UiImage/);
+    assert.ok(c.display.addComponent(sp.Skeleton));
+  });
+  assert.deepEqual(frames, [1, 2, null]);
+  invoke('onDestroy');
+});
