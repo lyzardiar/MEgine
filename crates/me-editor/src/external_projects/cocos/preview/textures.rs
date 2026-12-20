@@ -1,3 +1,5 @@
+mod atlas;
+
 use std::{collections::HashMap, io::Cursor, sync::Arc};
 
 use glam::Vec2;
@@ -12,6 +14,7 @@ const MAX_DECODED_GENERATION_BYTES: u64 = 128 * 1024 * 1024;
 #[derive(Debug, Clone, Copy)]
 pub(in crate::external_projects::cocos) enum TextureError {
     Unsupported,
+    InvalidAtlas,
     InvalidFrame,
     InvalidImage,
     TooLarge,
@@ -21,7 +24,7 @@ impl TextureError {
     pub(in crate::external_projects::cocos) fn code(self) -> &'static str {
         match self {
             Self::Unsupported => "SPRITE_FRAME_UNSUPPORTED",
-            Self::InvalidFrame | Self::InvalidImage => "INVALID_SPRITE_FRAME",
+            Self::InvalidFrame | Self::InvalidImage | Self::InvalidAtlas => "INVALID_SPRITE_FRAME",
             Self::TooLarge => "LIMIT_EXCEEDED",
         }
     }
@@ -29,6 +32,7 @@ impl TextureError {
     pub(in crate::external_projects::cocos) fn message(self) -> &'static str {
         match self {
             Self::Unsupported => "Preview supports independent PNG, JPEG or WebP SpriteFrames without rotated or packed regions",
+            Self::InvalidAtlas => "Expected a Creator format-3 plist SpriteFrame linked by UUID to its atlas and sibling texture",
             Self::InvalidFrame => "SpriteFrame crop or original size is invalid",
             Self::InvalidImage => "SpriteFrame source image is unreadable",
             Self::TooLarge => "Decoded texture exceeds 64 MiB per image or 128 MiB per generation",

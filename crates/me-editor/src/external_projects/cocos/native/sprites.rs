@@ -1,6 +1,6 @@
 //! Transcode Creator SpriteFrames into ordinary, editable project Sprite assets.
 
-use super::super::assets::AssetCandidate;
+use super::super::assets::{AssetCandidate, canonical_uuid};
 use super::super::preview::textures::{Frame, TextureCache};
 use super::super::references::ResolvedAsset;
 use crate::external_projects::{Source, cocos::AssetIndex};
@@ -46,6 +46,23 @@ impl Sprites {
             ResolvedAsset::Found(asset) => asset,
             _ => return Err(format!("Missing, ambiguous or invalid SpriteFrame {token}")),
         };
+        // Validate each component before consulting the shared frame cache.
+        // Script-created sprites can reference a subframe without an _atlas.
+        let atlas = &raw["_atlas"];
+        if !atlas.is_null() {
+            let owner = atlas["__uuid__"]
+                .as_str()
+                .and_then(canonical_uuid)
+                .ok_or("Invalid SpriteAtlas UUID")?;
+            if !is_plist(asset)
+                || asset.id.split_once('@').map(|(base, _)| base) != Some(owner.as_str())
+                || atlas
+                    .get("__expectedType__")
+                    .is_some_and(|kind| kind != "cc.SpriteAtlas")
+            {
+                return Err(format!("SpriteAtlas does not own SpriteFrame {token}"));
+            }
+        }
         let preserve_original =
             mode == SpriteDrawMode::Simple && raw["_isTrimmedMode"].as_bool() == Some(false);
         let key = (asset.id.clone(), preserve_original);
@@ -95,10 +112,19 @@ impl Sprites {
         source: &Source,
         asset: &AssetCandidate,
     ) -> Result<Frame, String> {
-        self.textures
-            .frame(assets, source, asset)
-            .map_err(|error| format!("{} ({}): {}", asset.path, error.code(), error.message()))
+        let frame = if is_plist(asset) {
+            self.textures.atlas_frame(assets, source, asset)
+        } else {
+            self.textures.frame(assets, source, asset)
+        };
+        frame.map_err(|error| format!("{} ({}): {}", asset.path, error.code(), error.message()))
     }
+}
+
+fn is_plist(asset: &AssetCandidate) -> bool {
+    Path::new(&asset.path)
+        .extension()
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("plist"))
 }
 
 fn image_component(imported: &Imported, mode: SpriteDrawMode, fill: ImageFillConfig) -> UiImage {
@@ -112,8 +138,8 @@ fn image_component(imported: &Imported, mode: SpriteDrawMode, fill: ImageFillCon
 }
 
 fn draw_mode(raw: &Value) -> Result<(SpriteDrawMode, ImageFillConfig), String> {
-    if !raw["_customMaterial"].is_null() || !raw["_atlas"].is_null() {
-        return Err("Sprite uses a custom material or SpriteAtlas".into());
+    if !raw["_customMaterial"].is_null() {
+        return Err("Sprite uses a custom material".into());
     }
     if raw["_useGrayscale"].as_bool() == Some(true) {
         return Err("Sprite uses the grayscale material mode".into());
@@ -332,6 +358,97 @@ mod tests {
     use me_base::Vec2;
     use serde_json::json;
     use std::sync::Arc;
+
+    #[test]
+    fn native_plist_sprite_unpacks_rotated_pixels_and_checks_uuid_and_trim() {
+        use std::sync::atomic::AtomicBool;
+        const SHEET: &str = "11111111-1111-4111-8111-111111111111";
+        const PAGE: &str = "22222222-2222-4222-8222-222222222222";
+        let texture = format!("{PAGE}@tex");
+        let artifacts = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tmp/docs-artifacts/E569/plist-import");
+        fs::create_dir_all(&artifacts).unwrap();
+        let root = artifacts.canonicalize().unwrap();
+        let fixture = me_project::StagingDir::new(&root).unwrap();
+        let stage = me_project::StagingDir::new(&root).unwrap();
+        let dir = fixture.path().join("assets");
+        fs::create_dir(&dir).unwrap();
+        let mut page = RgbaImage::new(6, 3);
+        let upright = RgbaImage::from_fn(2, 3, |x, y| Rgba([(y * 2 + x + 1) as u8, 7, 9, 180]));
+        image::imageops::replace(&mut page, &upright, 0, 0);
+        // Packed rows are [5,3,1] and [6,4,2], flush with the bottom-right edge.
+        for (i, red) in [5, 3, 1, 6, 4, 2].into_iter().enumerate() {
+            page.put_pixel(3 + i as u32 % 3, 1 + i as u32 / 3, Rgba([red, 7, 9, 180]));
+        }
+        page.save(dir.join("page.png")).unwrap();
+        let image_meta = json!({
+            "importer": "image", "uuid": PAGE,
+            "subMetas": {"tex": {"importer": "texture", "uuid": texture, "id":"tex",
+                "userData": {"isUuid": true, "imageUuidOrDatabaseUri": PAGE,
+                             "minfilter":"nearest", "magfilter":"nearest"}}}
+        });
+        fs::write(dir.join("page.png.meta"), image_meta.to_string()).unwrap();
+        fs::write(dir.join("sheet.plist"), "<plist/>").unwrap();
+        let mut sheet = json!({
+            "importer": "sprite-atlas", "uuid": SHEET, "subMetas": {},
+            "userData": {"format": 3, "textureUuid": texture, "atlasTextureName": "page.png"}
+        });
+        for id in [
+            "plain", "turn", "bounds", "offset", "uuid", "large", "uri", "flip",
+        ] {
+            let rotated = id != "plain";
+            sheet["subMetas"][id] = json!({
+                "uuid": format!("{SHEET}@{id}"), "importer": "sprite-frame", "id":id,
+                "userData": {
+                    "isUuid":true, "imageUuidOrDatabaseUri": texture, "atlasUuid": SHEET,
+                    "rotated":rotated, "trimX": if rotated { 3 } else { 0 },
+                    "trimY": if rotated { 1 } else { 0 }, "width":2, "height":3,
+                    "rawWidth":5, "rawHeight":6, "offsetX":0.5, "offsetY":0.5
+                }
+            });
+        }
+        let frames = &mut sheet["subMetas"];
+        frames["bounds"]["userData"]["trimX"] = json!(4);
+        frames["offset"]["userData"]["offsetX"] = json!(0);
+        frames["uuid"]["userData"]["imageUuidOrDatabaseUri"] = json!(PAGE);
+        frames["large"]["userData"]["rawHeight"] = json!(5000000);
+        frames["uri"]["userData"]["imageUuidOrDatabaseUri"] = json!("../page.png");
+        frames["flip"]["userData"]["flipUVY"] = json!(true);
+        fs::write(dir.join("sheet.plist.meta"), sheet.to_string()).unwrap();
+        let mut source = Source::new(fixture.path(), Arc::new(AtomicBool::new(false))).unwrap();
+        source.configure_creator(None).unwrap();
+        source.capture(|path| path.ends_with(".meta")).unwrap();
+        let assets = AssetIndex::build(&source, &mut Vec::new()).unwrap();
+        let mut sprites = Sprites::default();
+        let mut import = |raw: Value| sprites.import(stage.path(), &source, &assets, &raw);
+        let sprite = |id: &str| json!({"_spriteFrame":{"__uuid__":format!("{SHEET}@{id}")}});
+        let mut raw = sprite("turn");
+        raw["_atlas"] = json!({"__uuid__":SHEET, "__expectedType__":"cc.SpriteAtlas"});
+        let turned = import(raw.clone()).unwrap();
+        let plain = import(sprite("plain")).unwrap();
+        assert_ne!(turned.sprite_guid, plain.sprite_guid);
+        for image in [turned, plain] {
+            let path = stage.path().join(&image.sprite_path);
+            assert_eq!(image::open(&path).unwrap().into_rgba8(), upright);
+            let meta = AssetMeta::read(&path, &image.sprite_path, ImporterKind::Sprite).unwrap();
+            assert_eq!(meta.sprite.filter_mode, SpriteFilterMode::Nearest);
+        }
+        let mut wrong = raw.clone();
+        wrong["_atlas"]["__uuid__"] = json!(PAGE);
+        assert!(import(wrong).is_err());
+        raw["_isTrimmedMode"] = json!(false);
+        let original = import(raw).unwrap();
+        let mut expected = RgbaImage::new(5, 6);
+        image::imageops::replace(&mut expected, &upright, 2, 1);
+        let restored = image::open(stage.path().join(original.sprite_path))
+            .unwrap()
+            .into_rgba8();
+        assert_eq!(restored, expected);
+        for id in ["bounds", "offset", "uuid", "large", "uri", "flip"] {
+            assert!(import(sprite(id)).is_err(), "accepted invalid {id}");
+        }
+        assert!(sprites.write_failure.is_none());
+    }
 
     #[test]
     fn trimmed_frame_uses_crop_and_untrimmed_restores_creator_offset() {
