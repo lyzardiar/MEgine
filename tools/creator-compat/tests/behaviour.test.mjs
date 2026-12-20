@@ -5,7 +5,7 @@ import path from 'node:path';
 import { tmpdir } from 'node:os';
 import ts from 'typescript';
 import { bundle } from '../compiler/bundle.mjs';
-import { auditProject, compileProject, prepareComponent } from '../compiler/project.mjs';
+import { auditProject, compileProject, prepareComponent, verifyProject } from '../compiler/project.mjs';
 
 const uuid = '1435c4ec-1896-4399-8cf1-49b75c26ea54';
 const source = `import { _decorator, Component, Label, Sprite, SpriteFrame, resources, tween, sp } from 'cc';
@@ -997,6 +997,65 @@ test('project audit groups mixed selections by file and reports unused redirects
     { from: 'never.ts', to: 'shared.ts', applied: false },
   ]);
   assert.ok(result.entries[1].redirects.every(entry => !entry.applied));
+});
+
+test('verify recomputes JS from source even if the editor and Player agree on stale code', t => {
+  const f = fixture(t);
+  compileProject(ts, f.project);
+  const player = path.join(f.project, 'Player');
+  f.write('Player/build-manifest.ron', '()');
+  const current = f.read();
+  f.write('Player/' + f.output, current);
+  f.write('Player/' + f.output + '.meta', f.sidecar);
+  const verify = () => verifyProject(ts, f.project, { player });
+  assert.equal(verify().mismatches, 0);
+  const old = path.join(f.project, f.output);
+  const before = statSync(old).mtimeMs;
+  f.write('CreatorScripts/Greeting.ts', source.replace("'ready'", "'changed'"));
+  const result = verify();
+  assert.equal(result.mismatches, 1);
+  const [row] = result.entries;
+  assert.equal(row.className, 'Greeting');
+  assert.equal(row.editor, row.player);
+  assert.equal(row.metaMatches, true);
+  assert.equal(row.editorMatches, false);
+  assert.equal(row.playerMatches, false);
+  assert.notEqual(row.expected, row.editor);
+  assert.equal(f.read(), current);
+  assert.equal(statSync(old).mtimeMs, before);
+  assert.equal(compileProject(ts, f.project).changed, 1);
+  assert.equal(verifyProject(ts, f.project).mismatches, 0);
+  const [updated] = verify().entries;
+  assert.equal(updated.editor, row.expected);
+  assert.equal(updated.playerMatches, false);
+  assert.equal(readFileSync(path.join(player, f.output), 'utf8'), current);
+  f.write('Player/' + f.output, f.read());
+  assert.equal(verify().mismatches, 0);
+  f.write('Player/' + f.output + '.meta', 'changed');
+  assert.equal(verify().entries[0].metaMatches, false);
+  assert.equal(verify().mismatches, 1);
+});
+
+test('verification reports absent or modified bundles without running modules or creating caches', t => {
+  const f = fixture(t);
+  const player = path.join(f.project, 'Player');
+  f.write('Player/build-manifest.ron', '()');
+  f.write('CreatorScripts/log.ts', "throw Error('run'); export function record(v){}");
+  f.write(f.output, 'edited');
+  const [row] = verifyProject(ts, f.project, { player }).entries;
+  assert.equal(row.player, null);
+  assert.equal(row.playerMatches, false);
+  assert.equal(row.metaMatches, false);
+  assert.equal(row.editorMatches, false);
+  assert.equal(f.read(), 'edited');
+  rmSync(path.join(f.project, f.output));
+  assert.equal(verifyProject(ts, f.project).entries[0].editor, null);
+  assert.throws(() => f.read(), { code: 'ENOENT' });
+  assert.ok(!readdirSync(f.project).includes('Library'));
+  assert.throws(() => verifyProject(ts, f.project, { player: f.root }), /build-manifest/);
+  f.write('ProjectSettings/CreatorScripts.json', { schemaVersion: 1,
+    components: [{ ...f.settings, script: 'scripts/../foo.js' }] });
+  assert.throws(() => verifyProject(ts, f.project), /Expected scripts/);
 });
 
 test('read-only project audit locates calls omitted by each component without evaluating modules', t => {

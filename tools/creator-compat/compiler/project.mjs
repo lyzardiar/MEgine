@@ -293,26 +293,73 @@ export function auditProject(ts, folder, { source } = {}) {
   return report;
 }
 
-export function compileProject(compiler, folder) {
+function plan(folder) {
   const project = rootPath(folder);
   const root = rootPath(path.join(project, 'CreatorScripts'));
   const { id, settings, resources, registry } = configuration(project);
   const components = checkedComponents(settings);
   requireResourceRoots(components, resources);
   requireRegisteredSprites(resources, registry);
+  const seen = new Set();
+  const outputs = components.map(settings => {
+    const filename = 'assets/' + scriptPath(settings.script);
+    if (seen.has(filename.toLowerCase())) throw new Error('Duplicate output ' + filename);
+    seen.add(filename.toLowerCase());
+    return { settings, filename };
+  });
+  return { project, root, id, resources, outputs };
+}
+
+function checkInputs(project, id, view) {
+  if (configuration(project).id !== id ||
+      (view && snapshot(rootPath(path.join(project, 'CreatorScripts')), id)?.revision !== view.revision)) {
+    throw new Error('TypeScript inputs changed during compilation. Retry Play or Build.');
+  }
+}
+
+// Recompile from source in memory. Checking only project vs Player would
+// accept two identical stale outputs. Do not read the incremental stamp or
+// publish JS / source maps, even if a checked file is missing or hand edited.
+export function verifyProject(ts, folder, { player } = {}) {
+  const { project, root, id, resources, outputs } = plan(folder);
+  const packaged = player === undefined ? null : rootPath(player);
+  if (packaged) regular(packaged, 'build-manifest.ron', 64 * MiB);
+  const view = snapshot(root, id);
+  function hash(dir, name, limit) {
+    const file = regular(dir, name, limit, true);
+    return file ? sha256(readFileSync(file)) : null;
+  }
+  const entries = outputs.map(({ settings, filename }) => {
+    const { files, sourceMap } = compileComponent(ts, root, settings, resources);
+    const expected = sourceMap.sha256;
+    const editor = hash(project, filename, 4 * MiB);
+    const row = { className: settings.className, filename, modules: files.length,
+      expected, editor, editorMatches: editor === expected };
+    if (packaged) {
+      row.player = hash(packaged, filename, 4 * MiB);
+      row.playerMatches = row.player === expected;
+      const meta = hash(project, filename + '.meta', MiB);
+      row.metaMatches = meta !== null && meta === hash(packaged, filename + '.meta', MiB);
+    }
+    return row;
+  });
+  checkInputs(project, id, view);
+  const mismatches = entries.filter(e => !e.editorMatches ||
+    (packaged && (!e.playerMatches || !e.metaMatches))).length;
+  return { entries, mismatches };
+}
+
+export function compileProject(compiler, folder) {
+  const { project, root, id, resources, outputs } = plan(folder);
   const view = snapshot(root, id);
   const incremental = cache(project, view);
-  const seen = new Set();
   let modules = 0, reused = 0, ts;
   const changes = [];
   const active = new Set();
   const compiled = [];
   // Build everything before touching a generated file. Each publication is
   // atomic and guarded against concurrent modifications and hand-edited JS.
-  for (const settings of components) {
-    const filename = 'assets/' + scriptPath(settings.script);
-    if (seen.has(filename.toLowerCase())) throw new Error('Duplicate output ' + filename);
-    seen.add(filename.toLowerCase());
+  for (const { settings, filename } of outputs) {
     const dest = regular(project, filename, 4 * MiB);
     const previous = readFileSync(dest, 'utf8');
     checkGenerated(previous, filename);
@@ -339,10 +386,7 @@ export function compileProject(compiler, folder) {
       writeFileSync(file, item.output, { flag: 'wx' });
       staged.push({ file, ...item });
     }
-    if (compiled.length && (configuration(project).id !== id ||
-        (view && snapshot(rootPath(path.join(project, 'CreatorScripts')), id)?.revision !== view.revision))) {
-      throw new Error('TypeScript inputs changed during compilation. Retry Play or Build.');
-    }
+    if (compiled.length) checkInputs(project, id, view);
     for (const { file, dest, filename, previous, output } of staged) {
       const current = read(project, filename, 4 * MiB);
       if (current === output) continue;
@@ -357,5 +401,5 @@ export function compileProject(compiler, folder) {
   for (const item of compiled) incremental.record(item.filename, item.files, item.sourceMap, item.metadata);
   if (compiled.length) incremental.save();
   for (const { previous } of changes) if (!active.has(sha256(previous))) retireMap(project, previous);
-  return { modules, components: components.length, changed: changes.length, reused };
+  return { modules, components: outputs.length, changed: changes.length, reused };
 }
