@@ -474,6 +474,101 @@ export function createNodes(host, clock) {
         }
     }
 
+    // A prefab pool uses the inactive direct children of a dedicated native
+    // container. Render order and entity identities stay fixed. Detached nodes
+    // are hidden until the source completes its (possibly async) initialization.
+    const pools = new WeakMap(), containers = new WeakMap(), slots = new WeakMap();
+    class Prefab {
+        constructor(name = '') { this.name = name; }
+        get isValid() { return !disposed && !!pools.get(this)?.parent.isValid; }
+    }
+    function prefabPool(parent, { name, prepare, attach } = {}) {
+        if (!(parent instanceof Node) || !parent.isValid || containers.has(parent) || slots.has(parent)) {
+            throw new Error('Expected an unused native list container');
+        }
+        if ([prepare, attach].some(fn => fn !== undefined && typeof fn !== 'function')) {
+            throw new TypeError('Prefab hooks must be functions');
+        }
+        const items = parent.children;
+        if (!items.length || new Set(items).size !== items.length ||
+            items.some(item => !item?.isValid || item === parent || item.active || item.parent !== parent ||
+                slots.has(item) || containers.has(item))) {
+            throw new Error('Expected distinct inactive prefab instances under ' + parent.name);
+        }
+        const asset = new Prefab(name ?? parent.name);
+        const list = { parent, items, size: 0, pending: null, prepare, attach, busy: false };
+        pools.set(asset, list);
+        containers.set(parent, list);
+        for (const item of items) slots.set(item, { list, attached: false, active: false });
+        return asset;
+    }
+    function instantiate(prefab) {
+        const list = pools.get(prefab);
+        if (!list || !prefab.isValid) throw new Error('Expected a live registered Prefab');
+        if (list.busy || list.pending) throw new Error('Finish the previous prefab before instantiating another');
+        const item = list.items[list.size];
+        if (!item) throw new RangeError('Prefab capacity exceeded: ' + prefab.name);
+        if (!item.isValid) throw new Error('Missing prefab instance for ' + prefab.name);
+        const slot = slots.get(item);
+        slot.active = true;
+        list.busy = true;
+        try {
+            list.prepare?.(item, list.size);
+            list.pending = item;
+            return item;
+        } catch (error) {
+            slot.active = false;
+            throw error;
+        } finally { list.busy = false; }
+    }
+    // Hosts may abandon a failed async refresh before it publishes the item.
+    function cancelPrefab(item) {
+        const slot = slots.get(item);
+        if (!slot || slot.list.busy || slot.list.pending !== item || !item.isValid) return false;
+        slot.list.pending = null;
+        slot.active = false;
+        return true;
+    }
+    function attachInstance(parent, item) {
+        const list = containers.get(parent);
+        if (!list || list.busy || !item || list.pending !== item || !parent.isValid || !item.isValid) {
+            throw new Error('addChild requires the pending instance of this native prefab list');
+        }
+        const slot = slots.get(item);
+        list.busy = true;
+        try {
+            list.attach?.(item, list.size);
+            writeActive(item, slot.active);
+            slot.attached = true;
+            ++list.size;
+        } catch (error) {
+            slot.active = false;
+            throw error;
+        } finally {
+            list.busy = false;
+            list.pending = null;
+        }
+    }
+    function clearInstances(parent) {
+        const list = containers.get(parent);
+        if (!list || list.pending || list.busy || !parent.isValid) {
+            throw new Error('removeAllChildren requires an idle native prefab list');
+        }
+        while (list.size) {
+            const item = list.items[list.size - 1];
+            writeActive(item, false);
+            const slot = slots.get(item);
+            slot.attached = slot.active = false;
+            --list.size;
+        }
+    }
+    function writeActive(node, active) {
+        const current = info(node);
+        if (!current) return;
+        host().setActive(node.entity, active);
+        frame(node).info = { ...current, active };
+    }
+
     class Node extends EventTarget {
         constructor(entity) {
             super();
@@ -484,27 +579,37 @@ export function createNodes(host, clock) {
         }
         get isValid() { return !disposed && Boolean(info(this)); }
         get name() { return info(this)?.name ?? ''; }
-        get parent() { return nodeFor(info(this)?.parent); }
-        get children() { return (info(this)?.children ?? []).map(nodeFor); }
+        get parent() {
+            if (slots.get(this)?.attached === false) return null;
+            return nodeFor(info(this)?.parent);
+        }
+        get children() {
+            const list = containers.get(this);
+            if (list) return disposed ? [] : list.items.slice(0, list.size);
+            return (info(this)?.children ?? []).map(nodeFor);
+        }
+        addChild(item) { attachInstance(this, item); }
+        removeAllChildren() { clearInstances(this); }
         get activeInHierarchy() {
             // Native NodeInfo exposes activeSelf. Include staged parent changes
             // from this callback without allocating a Set on every pose check.
             const check = ++activityCheck;
             for (let node = this; node; node = node.parent) {
-                if (!node.active) return false;
+                if (!node.active || slots.get(node)?.attached === false) return false;
                 const snapshot = frame(node);
                 if (snapshot.visited === check) throw new Error('Cycle in activeInHierarchy parent chain');
                 snapshot.visited = check;
             }
             return true;
         }
-        get active() { return Boolean(info(this)?.active); }
+        get active() {
+            const slot = slots.get(this);
+            return slot && !slot.attached ? slot.active : Boolean(info(this)?.active);
+        }
         set active(value) {
-            const current = info(this);
-            if (!current) return;
-            const active = Boolean(value);
-            host().setActive(this.entity, active);
-            frame(this).info = { ...current, active };
+            const slot = slots.get(this);
+            if (slot && !slot.attached) slot.active = Boolean(value);
+            else writeActive(this, Boolean(value));
         }
         get Visible() { return this.active; }
         set Visible(value) { this.active = value; }
@@ -639,7 +744,7 @@ export function createNodes(host, clock) {
         return node;
     }
     function isValid(value) {
-        if (value instanceof Component || value instanceof Node) return value.isValid;
+        if (value instanceof Component || value instanceof Node || value instanceof Prefab) return value.isValid;
         return value != null;
     }
     // Resolve the nearest live Canvas of the script owner. Logical size
@@ -682,13 +787,13 @@ export function createNodes(host, clock) {
     }
     return {
         cc: { view, EventTarget, Quat, quat: (...args) => new Quat(...args), Vec2, Vec3, v2: (...args) => new Vec2(...args), v3: (...args) => new Vec3(...args),
-            Component, Label, RichText, Sprite, SpriteFrame, Node, UIOpacity, UITransform, AudioClip, AudioSource, isValid,
+            Component, Label, RichText, Sprite, SpriteFrame, Node, UIOpacity, UITransform, AudioClip, AudioSource, Prefab, instantiate, isValid,
             Size, Rect, size: (...args) => new Size(...args), rect: (...args) => new Rect(...args),
             random, randomRange, randomRangeInt, setRandGenerator,
             CCInteger: new PrimitiveType('Integer', 0), CCFloat: new PrimitiveType('Float', 0),
             CCBoolean: new PrimitiveType('Boolean', false), CCString: new PrimitiveType('String', ''),
             Color, color: (...args) => new Color(...args), clamp, Enum },
         registerSkeleton(type) { nativeTypes.set('sp.Skeleton', type); },
-        nodeFor, bindComponent, audioClip, beginFrame, dispose,
+        nodeFor, bindComponent, audioClip, prefabPool, cancelPrefab, beginFrame, dispose,
     };
 }

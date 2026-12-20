@@ -473,7 +473,9 @@ export function createBehaviour(spec, makeModules) {
     }
     // setup may use the active context to hydrate a session before onLoad.
     // Both accessors expire when the callback returns, just like launch/frame.
-    const bridge = Object.freeze({ mount, mountSkeleton, loadScene });
+    const bridge = Object.freeze({
+      mount, mountSkeleton, prefabPool: nodes.prefabPool, cancelPrefab: nodes.cancelPrefab, loadScene,
+    });
     let entry, component;
     function awake() {
       entry = load(spec.entry);
