@@ -379,10 +379,10 @@ test('atlas frame loading preserves identity, path boundaries and strict native 
     export function launch(c) {
       resources.load('art/units', SpriteAtlas, (err, atlas) => {
         if (err) throw err;
-        const f = atlas.getSpriteFrame('move_00');
-        if (!f || f.name !== 'move_00' || atlas.getSpriteFrame('x') !== null ||
+        const f = atlas.getSpriteFrame('stand/move_00');
+        if (!f || f.name !== 'stand/move_00' || atlas.getSpriteFrame('x') !== null ||
             atlas.getSpriteFrames().length !== 1 || Object.hasOwn(f.nativeRef, 'atlas')) throw Error('bad atlas');
-        resources.load('art/units/move_00', SpriteFrame, (e, frame) => {
+        resources.load('art/units/stand/move_00', SpriteFrame, (e, frame) => {
           if (e || f !== frame) throw Error('unstable frame');
           c.icon.spriteFrame = frame;
         });
@@ -395,7 +395,7 @@ test('atlas frame loading preserves identity, path boundaries and strict native 
   f.write('ProjectSettings/ScriptSprites.json', { schemaVersion: 1,
     sprites: [ref, { ...ref, spritePath: 'assets/hidden.png' }] });
   f.write('Migration/script-resources.json', {
-    'art/units/move_00': { ...ref, atlas: true },
+    'art/units/stand/move_00': { ...ref, atlas: true, atlasRoot: 'art/units' },
     'art/units2/hidden': { ...ref, spritePath: 'assets/hidden.png', atlas: true },
     'art/units/spriteFrame': ref,
   });
@@ -421,6 +421,8 @@ test('unmarked or unsafe atlas keys and sprite paths fail before publication', t
     assert.throws(() => compileProject(ts, f.project), /Invalid SpriteFrame/);
     assert.equal(f.read(), original);
   }
+  f.write('Migration/script-resources.json', { 'a/b/x': { ...ref, atlas: true, atlasRoot: 'a/bogus' } });
+  assert.throws(() => compileProject(ts, f.project), /Invalid atlas root/);
   f.write('Migration/script-resources.json', {});
   f.write('ProjectSettings/CreatorScripts.json', { schemaVersion: 1,
     components: [{ ...f.settings, resourceRoots: ['../art'] }] });

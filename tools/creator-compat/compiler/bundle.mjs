@@ -46,7 +46,7 @@ export function validateResourceRoots(roots) {
 function spriteResources(resources, roots) {
   if (!resources || Array.isArray(resources) || typeof resources !== 'object') throw new Error('Invalid SpriteFrame map');
   validateResourceRoots(roots);
-  const frames = Object.create(null), atlases = Object.create(null);
+  const frames = Object.create(null), atlases = Object.create(null), frameNames = Object.create(null);
   const skeletons = Object.create(null), clips = new Map();
   for (const [key, ref] of Object.entries(resources)) {
     const i = key.lastIndexOf('/');
@@ -55,7 +55,11 @@ function spriteResources(resources, roots) {
         !safeResourcePath(ref?.spritePath) || !ref.spritePath.startsWith('assets/') ||
         typeof ref.spriteGuid !== 'string' || !ref.spriteGuid || !Number.isSafeInteger(ref.spriteSliceId ?? 0) ||
         ref.spriteSliceId < 0) throw new Error('Invalid SpriteFrame ' + key);
-    const path = key.slice(0, i), name = key.slice(i + 1);
+    if (ref.atlasRoot !== undefined && (!ref.atlas || ref.spine !== undefined ||
+        !safeResourcePath(ref.atlasRoot) || !key.startsWith(ref.atlasRoot + '/'))) {
+      throw new Error('Invalid atlas root for ' + key);
+    }
+    const path = ref.atlasRoot ?? key.slice(0, i), name = key.slice(path.length + 1);
     if (ref.spine !== undefined) {
       const { fps, loop, duration } = ref.spine ?? {};
       const slash = path.lastIndexOf('/');
@@ -75,6 +79,7 @@ function spriteResources(resources, roots) {
     if (roots && !roots.some(root => key === root || key.startsWith(root + '/'))) continue;
     const { spritePath, spriteGuid, spriteSliceId = 0 } = ref;
     frames[key] = { spritePath, spriteGuid, spriteSliceId };
+    if (ref.atlasRoot !== undefined) frameNames[key] = name;
     if (ref.atlas) (atlases[path] ??= []).push(name);
   }
   for (const [path, { fps, duration, loop, indices }] of clips) {
@@ -91,7 +96,7 @@ function spriteResources(resources, roots) {
     const animations = skeletons[path.slice(0, slash)] ??= Object.create(null);
     animations[path.slice(slash + 1)] = { loop, duration, ticks };
   }
-  return { resources: frames, atlases, skeletons };
+  return { resources: frames, atlases, skeletons, frameNames };
 }
 
 function metadata(settings, graph, resources) {

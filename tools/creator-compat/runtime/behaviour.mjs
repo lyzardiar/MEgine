@@ -82,7 +82,7 @@ export function createBehaviour(spec, makeModules) {
     function frameAt(path) {
       if (!frames.has(path)) {
         const frame = new cc.SpriteFrame(spec.resources[path]);
-        frame.name = path.slice(path.lastIndexOf('/') + 1);
+        frame.name = spec.frameNames?.[path] ?? path.slice(path.lastIndexOf('/') + 1);
         frames.set(path, frame);
       }
       return frames.get(path);

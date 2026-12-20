@@ -75,21 +75,13 @@ fn atlas_bytes(data: &Value, original: bool) -> Result<u64, String> {
     })
 }
 
-// Index the selection by extensionless resource and child name. Check both
-// directions in one pass per sidecar: even an unselected sibling can shadow
-// a selected key. Matching is exact, but case-only collisions are unsafe.
-fn check_bindings(catalog: &Catalog, entries: &[ScriptSprite]) -> Result<(), String> {
-    let mut requested = HashMap::<String, HashMap<String, &ScriptSprite>>::new();
-    for entry in entries {
-        let (stem, name) = entry
-            .path
-            .rsplit_once('/')
-            .ok_or("Invalid scriptSprites path")?;
-        requested
-            .entry(stem.to_lowercase())
-            .or_default()
-            .insert(name.to_lowercase(), entry);
-    }
+// A plist frame name may itself include '/'. Resolve the atlas boundary
+// from the asset index and verify the full key, including case and UUID.
+fn check_bindings(catalog: &Catalog, entries: &[ScriptSprite]) -> Result<HashMap<String, String>, String> {
+    let requested = entries.iter().map(|entry| (entry.path.to_lowercase(), entry))
+        .collect::<BTreeMap<_, _>>();
+    let mut nested = HashMap::new();
+    if requested.is_empty() { return Ok(nested); }
     let mut found = HashSet::new();
     let mut remaining = MAX_ATLAS_OUTPUT_BYTES;
     for asset in catalog
@@ -108,10 +100,12 @@ fn check_bindings(catalog: &Catalog, entries: &[ScriptSprite]) -> Result<(), Str
         if atlas && !extension.eq_ignore_ascii_case("plist") {
             continue;
         }
-        let Some(children) = requested.get(&stem.to_lowercase()) else {
-            continue;
-        };
-        if !atlas && !children.contains_key("spriteframe") {
+        let prefix = format!("{}/", stem.to_lowercase());
+        if atlas {
+            if !requested.range(prefix.clone()..).next().is_some_and(|(key, _)| key.starts_with(&prefix)) {
+                continue;
+            }
+        } else if !requested.contains_key(&format!("{prefix}spriteframe")) {
             continue;
         }
         let meta_path = format!("{}.meta", asset.path);
@@ -135,7 +129,7 @@ fn check_bindings(catalog: &Catalog, entries: &[ScriptSprite]) -> Result<(), Str
             ];
             let mut matched = None;
             for name in names.into_iter().flatten().filter(|name| !name.is_empty()) {
-                let Some(entry) = children.get(&name.to_lowercase()) else {
+                let Some(entry) = requested.get(&format!("{prefix}{}", name.to_lowercase())) else {
                     continue;
                 };
                 // Both labels can refer to the same subframe.
@@ -165,6 +159,9 @@ fn check_bindings(catalog: &Catalog, entries: &[ScriptSprite]) -> Result<(), Str
                     ));
                 }
                 if atlas {
+                    if entry.path[stem.len() + 1..].contains('/') {
+                        nested.insert(entry.path.clone(), stem.to_owned());
+                    }
                     remaining = remaining
                         .checked_sub(atlas_bytes(&frame["userData"], entry.preserve_original)?)
                         .ok_or("scriptSprites atlas output exceeds 128 MiB")?;
@@ -178,7 +175,7 @@ fn check_bindings(catalog: &Catalog, entries: &[ScriptSprite]) -> Result<(), Str
     {
         return Err(format!("Missing SpriteFrame at {}", entry.path));
     }
-    Ok(())
+    Ok(nested)
 }
 
 pub(super) fn import(
@@ -189,9 +186,7 @@ pub(super) fn import(
     if entries.is_empty() && clips.is_empty() {
         return Ok(());
     }
-    if !entries.is_empty() {
-        check_bindings(converter.catalog, entries)?;
-    }
+    let nested = check_bindings(converter.catalog, entries)?;
     let mut by_path = BTreeMap::new();
     let mut atlas_keys = Vec::new();
     for entry in entries {
@@ -227,7 +222,9 @@ pub(super) fn import(
             .get_mut(&key)
             .ok_or("Missing generated atlas frame")?;
         reference["atlas"] = json!(true);
-        if let Some((clip, _)) = key.rsplit_once('/')
+        if let Some(root) = nested.get(&key) {
+            reference["atlasRoot"] = json!(root);
+        } else if let Some((clip, _)) = key.rsplit_once('/')
             && let Some(info) = timing.get(clip)
         {
             reference["spine"] = info.clone();
@@ -371,7 +368,7 @@ mod tests {
         };
         let sheet = json!({"importer":"sprite-atlas","uuid":SHEET,
             "userData":{"format":3,"textureUuid":texture,"atlasTextureName":"hero.png"},
-            "subMetas":{"a":frame("a","Run","Run",0),"b":frame("b","Stop","Idle",1)}
+            "subMetas":{"a":frame("a","Run","Run",0),"b":frame("b","Stop","group/Idle",1)}
         });
         let save = |meta: &Value| fs::write(dir.join("hero.plist.meta"), meta.to_string()).unwrap();
         let args: Vec<OsString> = vec![
@@ -387,7 +384,7 @@ mod tests {
             "schemaVersion":1,"documents":["assets/Menu.prefab"],"scriptSprites":[
                 {"path":KEY,"uuid":format!("{UUID}@f9941")},
                 {"path":name,"uuid":format!("{SHEET}@a"),"atlas":true,"preserveOriginal":true},
-                {"path":"picture/hero/Idle","uuid":format!("{SHEET}@b"),"atlas":true}
+                {"path":"picture/hero/group/Idle","uuid":format!("{SHEET}@b"),"atlas":true}
             ]
         }).to_string()).unwrap()
         };
@@ -433,7 +430,9 @@ mod tests {
                 .into_rgba8()
         };
         let run = load("picture/hero/Run");
-        let idle = load("picture/hero/Idle");
+        let idle = load("picture/hero/group/Idle");
+        assert_eq!(map["picture/hero/group/Idle"]["atlasRoot"], "picture/hero");
+        assert!(refs.iter().all(|r| r.get("atlasRoot").is_none()));
         assert_eq!(run.dimensions(), (3, 3));
         assert_eq!(run.get_pixel(1, 1), page.get_pixel(0, 0));
         assert_eq!(idle.dimensions(), (1, 1));
