@@ -940,6 +940,29 @@ test('dynamic Spine validates destinations, detaches destroyed components and re
   s.invoke('onDestroy');
 });
 
+test('project audit groups mixed selections by file and reports unused redirects per entry', t => {
+  const f = fixture(t);
+  f.write('CreatorScripts/shared.ts', 'export class Helper { run() {} }');
+  f.write('CreatorScripts/start.ts', 'import {Helper} from "./dep"; export const make = () => new Helper();');
+  const redirects = { 'dep.ts': 'shared.ts', 'never.ts': 'shared.ts' };
+  f.write('ProjectSettings/CreatorScripts.json', { schemaVersion: 1, components: [
+    { entry: 'start.ts', className: 'One', redirects, projections: {
+      'shared.ts': { className: 'Helper', mode: 'namedClass', members: ['run'] },
+    } },
+    { entry: 'shared.ts', className: 'Two', redirects },
+  ] });
+  const result = auditProject(ts, f.project);
+  assert.deepEqual(result.sources, [
+    { file: 'shared.ts', whole: ['Two'], projected: ['One'] },
+    { file: 'start.ts', whole: ['One'], projected: [] },
+  ]);
+  assert.deepEqual(result.entries[0].redirects, [
+    { from: 'dep.ts', to: 'shared.ts', applied: true },
+    { from: 'never.ts', to: 'shared.ts', applied: false },
+  ]);
+  assert.ok(result.entries[1].redirects.every(entry => !entry.applied));
+});
+
 test('read-only project audit locates calls omitted by each component without evaluating modules', t => {
   const f = fixture(t);
   const readSettings = JSON.parse(readFileSync(path.join(f.project, 'ProjectSettings/CreatorScripts.json')));

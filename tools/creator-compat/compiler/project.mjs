@@ -227,13 +227,16 @@ export function auditProject(ts, folder) {
   const project = rootPath(folder);
   const root = rootPath(path.join(project, 'CreatorScripts'));
   const components = checkedComponents(json(read(project, settingsFile, MiB)));
-  const files = new Set();
+  // A file can be selected differently by different components. These are
+  // compile-time inputs, not evidence of a method having run in Play.
+  const files = new Map();
   let omittedCalls = 0, omittedImports = 0, omittedInstances = 0, omittedState = 0, omittedLocals = 0;
   const entries = components.map(({ className, entry, redirects, projections, strictProjectionImports }) => {
-    const classes = [], imports = [], instances = [], state = [], locals = [];
+    const classes = [], imports = [], instances = [], state = [], locals = [], mappings = [];
     const graph = compileGraph(ts, {
       root, entry, redirects, projections, strictProjectionImports,
       sourceMap: true, maxModules: 1024, maxBytes: 8 * MiB,
+      inspectRedirect: item => mappings.push(item),
       inspectLocal: item => { locals.push(item); ++omittedLocals; },
       inspectState: item => { state.push(item); ++omittedState; },
       inspectInstance: item => { instances.push(item); ++omittedInstances; },
@@ -243,10 +246,15 @@ export function auditProject(ts, folder) {
         omittedCalls += item.omittedCalls.length;
       },
     });
-    for (const id of graph.files) files.add(id);
-    return { className, entry, modules: graph.files.length, classes, imports, instances, state, locals };
+    for (const file of graph.files) {
+      if (!files.has(file)) files.set(file, { file, whole: [], projected: [] });
+      const usages = files.get(file);
+      (graph.modules[file].partial ? usages.projected : usages.whole).push(className ?? entry);
+    }
+    return { className, entry, modules: graph.files.length, classes, imports, instances, state, locals, redirects: mappings };
   });
-  return { entries, modules: files.size, omittedCalls, omittedImports, omittedInstances, omittedState, omittedLocals };
+  const sources = [...files.keys()].sort().map(file => files.get(file));
+  return { entries, sources, modules: files.size, omittedCalls, omittedImports, omittedInstances, omittedState, omittedLocals };
 }
 
 export function compileProject(compiler, folder) {
