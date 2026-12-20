@@ -139,13 +139,28 @@ test('deferred fields must remain unique decorated instance fields of their decl
     'Example', { icon: 'HeroList' }), /expected HeroList, found cc.HeroList/);
 });
 
+test('arrays require explicit deferred bindings, a single type and matching decorators', () => {
+  const src = field => '@ccclass class Panel { ' + field + ' @property(Label) title: Label; }';
+  const deferred = { icons: 'SpriteFrame[]' };
+  const scan = field => [...scanFields(ts, src(field), 'Panel', deferred)];
+  const good = '@property({ type: [SpriteFrame] }) icons: cc.SpriteFrame[] = [];';
+  assert.deepEqual(scan(good), [['title', 'Label']]);
+  assert.deepEqual(scan('@property([cc.SpriteFrame]) icons: Array<SpriteFrame> | null;'), [['title', 'Label']]);
+  assert.throws(() => scanFields(ts, src(good), 'Panel'), /Unsupported property type/);
+  for (const bad of ['@property(SpriteFrame) icons: SpriteFrame[];', '@property([Label]) icons: SpriteFrame[];',
+    '@property([SpriteFrame,Label]) icons;', '@property([]) icons;', '@property([[SpriteFrame]]) icons;',
+    '@property([SpriteFrame]) icons: SpriteFrame[][];', '@property([getType()]) icons: SpriteFrame[];']) {
+    assert.throws(() => scan(bad), /type/);
+  }
+});
+
 test('rejects invalid deferred records, names and nonliteral type declarations', () => {
   const input = fixture();
   for (const deferred of [null, false, [], 'root', new Map(), Object.create({ root: 'Node' }),
     { [Symbol('root')]: 'Node' }, { get root() { throw new Error('getter executed'); } },
     { '': 'Node' }, { 'bad-name': 'Node' }, { constructor: 'Node' }, { ['__proto__']: 'Node' },
     { root: '' }, { root: null }, { root: 1 }, { root: ['Node'] }, { root: ' Node' },
-    { root: 'Node[]' }, { root: 'Node()' }, { root: 'cc..Node' }, { root: 'prototype' }]) {
+    { root: 'Node[][]' }, { root: 'Node()' }, { root: 'cc..Node' }, { root: 'prototype' }]) {
     assert.throws(() => scanBindings(ts, { ...input, deferred }), /deferred/);
   }
 });

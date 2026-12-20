@@ -30,7 +30,7 @@ function reserved(name) {
 
 function typeName(text) {
   const name = text.replace(/^cc\./, '');
-  return types.has(name) || name === 'Prefab' ? name : text;
+  return types.has(name) || name === 'Prefab' || name === 'SpriteFrame' ? name : text;
 }
 
 function deferredFields(ts, deferred) {
@@ -43,10 +43,12 @@ function deferredFields(ts, deferred) {
   const result = new Map();
   for (const name of Reflect.ownKeys(deferred)) {
     const { value, enumerable } = Object.getOwnPropertyDescriptor(deferred, name);
-    if (!enumerable || !identifier(name) || typeof value !== 'string' || !value.split('.').every(identifier)) {
+    const array = typeof value === 'string' && value.endsWith('[]');
+    const element = array ? value.slice(0, -2) : value;
+    if (!enumerable || !identifier(name) || typeof element !== 'string' || !element.split('.').every(identifier)) {
       throw new Error('Invalid deferred property or type for ' + String(name));
     }
-    result.set(name, typeName(value));
+    result.set(name, typeName(element) + (array ? '[]' : ''));
   }
   return result;
 }
@@ -96,6 +98,21 @@ export function scanFields(ts, source, className, deferred = {}) {
       const members = expr.types.filter(t => t.kind !== ts.SyntaxKind.UndefinedKeyword &&
         !(ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword));
       if (members.length === 1) return entityType(members[0]);
+    }
+    // Recognize a single homogeneous dimension for explicit deferred
+    // fields only. Arrays never become scalar entity references.
+    let item;
+    if (ts.isArrayTypeNode(expr)) item = expr.elementType;
+    else if (ts.isArrayLiteralExpression(expr) && expr.elements.length === 1) item = expr.elements[0];
+    else if (ts.isTypeReferenceNode(expr) && expr.typeName.getText(file) === 'Array' &&
+        expr.typeArguments?.length === 1) item = expr.typeArguments[0];
+    if (item) {
+      if (!ts.isTypeReferenceNode(item) && !ts.isIdentifier(item) && !ts.isPropertyAccessExpression(item)) {
+        fail(item, 'Unsupported array property type');
+      }
+      const element = entityType(item);
+      if (element.endsWith('[]')) fail(item, 'Nested array property type');
+      return element + '[]';
     }
     const name = typeName(expr.getText(file));
     if (!ts.isTypeReferenceNode(expr) && !ts.isIdentifier(expr) && !ts.isPropertyAccessExpression(expr)) {
