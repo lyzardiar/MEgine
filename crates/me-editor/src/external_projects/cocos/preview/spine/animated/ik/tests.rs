@@ -164,6 +164,7 @@ fn spine_ik_local_animated_slots() {
             &mut TextureCache::default(),
             name,
             30,
+            Mode::ScriptComposite,
         )
         .unwrap();
         assert!(samples.frames.len() > 1 && !samples.names.is_empty());

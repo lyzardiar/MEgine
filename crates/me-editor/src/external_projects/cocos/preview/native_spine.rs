@@ -46,7 +46,14 @@ pub(in crate::external_projects::cocos) fn bake_once_slots(
     key: &str,
     remaining: &mut u64,
 ) -> Result<BakedSlots, String> {
-    let samples = super::spine::animated::sample_mode(source, assets, raw, animation, fps, true)?;
+    let samples = super::spine::animated::sample_mode(
+        source,
+        assets,
+        raw,
+        animation,
+        fps,
+        super::spine::animated::Mode::OnceSlots,
+    )?;
     write_samples(
         project, source, raw, animation, key, remaining, samples, true,
     )

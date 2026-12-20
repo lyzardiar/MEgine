@@ -18,7 +18,14 @@ impl Poses {
     ) -> Result<Self, String> {
         // The once sampler also evaluates slot color and attachment timelines.
         // Its terminal pose belongs to one-shots, never to the next loop.
-        let mut poses = animated::sample_mode(source, assets, raw, animation, fps, true)?;
+        let mut poses = animated::sample_mode(
+            source,
+            assets,
+            raw,
+            animation,
+            fps,
+            animated::Mode::ScriptComposite,
+        )?;
         if looping {
             poses.frames.pop();
         }

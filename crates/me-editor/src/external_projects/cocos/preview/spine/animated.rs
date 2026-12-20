@@ -37,6 +37,13 @@ pub(in crate::external_projects::cocos::preview) struct Samples {
     pub duration: f32,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::external_projects::cocos::preview) enum Mode {
+    LoopSlots,
+    OnceSlots,
+    ScriptComposite,
+}
+
 pub(in crate::external_projects::cocos::preview) fn sample(
     source: &Source,
     assets: &AssetIndex,
@@ -44,7 +51,7 @@ pub(in crate::external_projects::cocos::preview) fn sample(
     animation: &str,
     fps: u32,
 ) -> Result<Samples, String> {
-    sample_mode(source, assets, raw, animation, fps, false)
+    sample_mode(source, assets, raw, animation, fps, Mode::LoopSlots)
 }
 pub(in crate::external_projects::cocos::preview) fn sample_mode(
     source: &Source,
@@ -52,7 +59,7 @@ pub(in crate::external_projects::cocos::preview) fn sample_mode(
     raw: &Value,
     animation: &str,
     fps: u32,
-    once: bool,
+    mode: Mode,
 ) -> Result<Samples, String> {
     let token = raw["_skeletonData"]["__uuid__"]
         .as_str()
@@ -74,8 +81,10 @@ pub(in crate::external_projects::cocos::preview) fn sample_mode(
         &mut TextureCache::default(),
         &mut total,
         |mut data, atlas, image, textures| {
-            if once {
-                return once::sample(source, data, skin, atlas, image, textures, animation, fps);
+            if mode != Mode::LoopSlots {
+                return once::sample(
+                    source, data, skin, atlas, image, textures, animation, fps, mode,
+                );
             }
             let clip = Clip::parse(&mut data, animation).map_err(|e| Report::unsupported(&e))?;
             let duration = clip.local.duration();

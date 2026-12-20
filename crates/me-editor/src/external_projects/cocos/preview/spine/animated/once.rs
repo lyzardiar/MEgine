@@ -1,4 +1,5 @@
 use super::*;
+mod draw_order;
 use crate::external_projects::cocos::preview::native_spine::curves::Curve;
 
 struct ColorKey {
@@ -119,13 +120,23 @@ pub(super) fn sample(
     textures: &mut TextureCache,
     animation: &str,
     fps: u32,
+    mode: Mode,
 ) -> Result<Samples, Report> {
     let fail = |s: String| Report::unsupported(&s);
-    let timelines = data["animations"][animation]
+    let groups = data["animations"][animation]
         .as_object_mut()
-        .ok_or_else(|| Report::unsupported("Missing Spine animation"))?
-        .remove("slots")
-        .unwrap_or(Value::Null);
+        .ok_or_else(|| Report::unsupported("Missing Spine animation"))?;
+    let order_keys = if mode == Mode::ScriptComposite {
+        match (groups.remove("drawOrder"), groups.remove("draworder")) {
+            (Some(_), Some(_)) => {
+                return Err(Report::unsupported("Duplicate Spine draw order timeline"));
+            }
+            (a, b) => a.or(b),
+        }
+    } else {
+        None
+    };
+    let timelines = groups.remove("slots").unwrap_or(Value::Null);
     let clip = Clip::parse(&mut data, animation).map_err(fail)?;
     let slots = data["slots"]
         .as_array_mut()
@@ -154,10 +165,11 @@ pub(super) fn sample(
     {
         return Err(Report::unsupported("Unknown animated Spine slot"));
     }
+    let order = draw_order::Track::parse(order_keys.as_ref(), &names).map_err(fail)?;
     let duration = tracks
         .iter()
         .map(SlotTrack::end)
-        .fold(clip.local.duration(), f32::max);
+        .fold(clip.local.duration().max(order.end()), f32::max);
     let ticks = (duration * fps as f32).round() as usize;
     if !(1..=360).contains(&ticks) || names.len() * (ticks + 1) > 8192 {
         return Err(Report::limit());
@@ -209,33 +221,42 @@ pub(super) fn sample(
             templates[i].get_or_insert_with(|| sprite.clone());
             row[i] = Some(sprite);
         }
-        poses.push(row);
+        poses.push((t, row));
     }
     // Fill hidden samples from a real pose's geometry so they add no spurious
     // origin to the bounds. The sheet writer leaves those cells transparent.
     let active: Vec<_> = templates
         .into_iter()
         .enumerate()
-        .filter_map(|(i, s)| {
+        .map(|(i, s)| {
             s.map(|mut sprite| {
                 sprite.color[3] = 0;
                 (i, sprite)
             })
         })
         .collect();
-    if active.is_empty() {
+    if active.iter().all(Option::is_none) {
         return Err(Report::unsupported(
             "Spine clip has no visible sampled slots",
         ));
     }
     Ok(Samples {
-        names: active.iter().map(|(i, _)| names[*i].clone()).collect(),
+        names: active
+            .iter()
+            .flatten()
+            .map(|(i, _)| names[*i].clone())
+            .collect(),
         frames: poses
             .into_iter()
-            .map(|mut row| {
-                active
+            .map(|(t, mut row)| {
+                order
+                    .at(t)
                     .iter()
-                    .map(|(i, blank)| row[*i].take().unwrap_or_else(|| blank.clone()))
+                    .filter_map(|&i| {
+                        active[i]
+                            .as_ref()
+                            .map(|(_, blank)| row[i].take().unwrap_or_else(|| blank.clone()))
+                    })
                     .collect()
             })
             .collect(),
@@ -246,6 +267,7 @@ pub(super) fn sample(
 #[cfg(test)]
 mod tests {
     use super::*;
+
     use serde_json::json;
 
     #[test]
