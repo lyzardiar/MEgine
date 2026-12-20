@@ -1,0 +1,40 @@
+//! Scene-backed adapter reads that require a specific ECS component.
+//! In particular, mass properties come from the solver and remain unconditional.
+use bevy_ecs::{
+    archetype::Archetype,
+    prelude::{Component, World},
+};
+use me_script::ScriptSnapshotAccess;
+
+fn has<T: Component>(world: &World, archetype: &Archetype) -> bool {
+    world
+        .component_id::<T>()
+        .is_some_and(|id| archetype.contains(id))
+}
+
+pub(super) fn fields(world: &World, arch: &Archetype) -> ScriptSnapshotAccess {
+    ScriptSnapshotAccess {
+        rect: has::<crate::RectTransform>(world, arch),
+        canvas: has::<crate::UiCanvas>(world, arch),
+        image: has::<crate::UiImage>(world, arch),
+        text: has::<crate::UiText>(world, arch),
+        sprite: has::<me_render::SpriteRenderer>(world, arch),
+        drag_source: has::<crate::UiDragSource>(world, arch),
+        drop_zone: has::<crate::UiDropZone>(world, arch),
+        sorting_group: has::<me_render::SortingGroup>(world, arch),
+        canvas_group: has::<crate::CanvasGroup>(world, arch),
+        animation: has::<crate::AnimationPlayer2D>(world, arch),
+        navigation: has::<crate::NavAgent3D>(world, arch),
+        slider: has::<crate::UiSlider>(world, arch),
+        toggle: has::<crate::UiToggle>(world, arch),
+        dropdown: has::<crate::UiDropdown>(world, arch),
+        body_motion: has::<me_physics::RigidBody2D>(world, arch),
+        one_way: has::<me_physics::Collider2D>(world, arch)
+            || has::<me_physics::TilemapCollider2D>(world, arch),
+        collision_mask: has::<me_physics::Collider3D>(world, arch),
+        fixed_joint: has::<me_physics::FixedJoint2D>(world, arch),
+        hinge_joint: has::<me_physics::HingeJoint2D>(world, arch),
+        fixed_joint_3d: has::<me_physics::FixedJoint3D>(world, arch),
+        hinge_joint_3d: has::<me_physics::HingeJoint3D>(world, arch),
+    }
+}

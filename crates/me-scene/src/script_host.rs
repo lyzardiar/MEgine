@@ -17,6 +17,7 @@ use me_script::{ScriptAudioCommand, ScriptAudioCurve, ScriptAudioGroup};
 mod drag_drop;
 mod physics_3d;
 mod joints_3d;
+mod snapshot_access;
 mod virtual_list;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod audio_tests;
@@ -257,6 +258,10 @@ mod tests {
 }
 
 impl ScriptHostAdapter for SceneScriptHost {
+    fn snapshot_access(&self, world: &World, archetype: &bevy_ecs::archetype::Archetype) -> me_script::ScriptSnapshotAccess {
+        snapshot_access::fields(world, archetype)
+    }
+
     fn get_animation_run(&self, world: &World, entity: Entity) -> Option<me_script::ScriptAnimationRun> {
         let player = world.get::<crate::AnimationPlayer2D>(entity)?;
         world.get_resource::<AnimationRuntime2D>()?.tracked_run(entity, player)

@@ -14,6 +14,8 @@ use std::{cell::Cell, rc::Rc};
 #[cfg(not(target_arch = "wasm32"))]
 mod dispatch;
 mod staging;
+mod snapshot_access;
+pub use snapshot_access::ScriptSnapshotAccess;
 #[path = "host_physics2d.rs"]
 mod physics2d;
 pub use physics2d::ScriptOneWaySupport2D;
@@ -60,6 +62,10 @@ pub(crate) use bridge::context_object;
 /// Setters are infallible and ignore a missing component.
 /// Callers validate all operations before setters run.
 pub trait ScriptHostAdapter {
+    /// Opt out of provably empty component lookups for this capture only.
+    fn snapshot_access(&self, _world: &World, _archetype: &me_ecs::bevy_ecs::archetype::Archetype) -> ScriptSnapshotAccess {
+        ScriptSnapshotAccess::ALL
+    }
     fn check_particle_emit_2d(&self, _world: &World, _target: Entity, _staged: usize) -> Result<me_vfx::ParticleScriptEmitTarget2D, me_vfx::ParticleScriptEmitResult2D> {
         Err(me_vfx::ParticleScriptEmitResult2D::Unavailable)
     }

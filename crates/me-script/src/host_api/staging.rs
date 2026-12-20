@@ -114,7 +114,7 @@ impl Snapshot {
     }
 
     pub(super) fn capture(world: &mut World, adapter: &dyn ScriptHostAdapter) -> Self {
-        let mut state: SystemState<me_ecs::Query<(Entity, Option<&HierarchyOrder>, Option<&ParentEntity>, Option<&SceneActive>, Option<&LocalTransform>, Option<&SiblingIndex>, Option<&SiblingOrdinal>)>> = SystemState::new(world);
+        let mut state: SystemState<me_ecs::Query<(me_ecs::bevy_ecs::world::EntityRef, Option<&HierarchyOrder>, Option<&ParentEntity>, Option<&SceneActive>, Option<&LocalTransform>, Option<&SiblingIndex>, Option<&SiblingOrdinal>, Option<&crate::ScriptCanvasState>)>> = SystemState::new(world);
         let query = state.get(world).expect("optional scene queries are available");
         let mut snapshot = Self { input: world.get_resource::<ScriptGameInput>().map_or_else(ScriptInputSample::default, |input| input.sample().clone()), ..Self::default() };
         snapshot.canvas_coordinates = world.get_resource::<crate::ScriptCanvasCoordinates>().cloned();
@@ -136,10 +136,19 @@ impl Snapshot {
         let count = query.iter().len();
         let mut keys = HashMap::with_capacity(count);
         snapshot.entities.reserve(count);
-        for (entity, order, parent, active, transform, index, ordinal) in &query {
+        // Archetype ids are dense indices in this world. Derive hints anew
+        // each capture so component additions, removals and scene swaps take
+        // effect immediately. Host reads may still come from outside the ECS.
+        let access: Vec<_> = world.archetypes().iter().map(|arch| {
+            if arch.is_empty() { super::ScriptSnapshotAccess::ALL }
+            else { adapter.snapshot_access(world, arch) }
+        }).collect();
+        for (row, order, parent, active, transform, index, ordinal, canvas) in &query {
+            let entity = row.id();
+            let fields = access[row.archetype().id().index()];
             keys.insert(entity, hierarchy::Order {
                 key: sibling_sort_key(entity, index, ordinal),
-                canvas: adapter.is_canvas(world, entity),
+                canvas: fields.canvas && adapter.is_canvas(world, entity),
             });
             let key = (order.map_or(u32::MAX, |order| order.0), entity.to_bits());
             let name = adapter.entity_name(world, entity).map(|name| {
@@ -149,40 +158,40 @@ impl Snapshot {
             });
             let parent = parent.map(|parent| parent.0);
             if let Some(parent) = parent { snapshot.children.entry(parent).or_default().push(entity); }
-            let image_fill = adapter.get_image_fill(world, entity);
-            let text = adapter.get_text(world, entity);
+            let image_fill = if fields.image { adapter.get_image_fill(world, entity) } else { None };
+            let text = if fields.text { adapter.get_text(world, entity) } else { None };
             snapshot.entities.insert(entity, EntitySnapshot {
                 name, parent, active_self: active.is_none_or(|flag| flag.0),
-                anchored_position: adapter.get_anchored_position(world, entity),
-                rect_rotation: adapter.get_rect_rotation(world, entity),
-                nav_agent: adapter.navigation_agent(world, entity),
+                anchored_position: if fields.rect { adapter.get_anchored_position(world, entity) } else { None },
+                rect_rotation: if fields.rect { adapter.get_rect_rotation(world, entity) } else { None },
+                nav_agent: if fields.navigation { adapter.navigation_agent(world, entity) } else { None },
                 stable_id: adapter.entity_stable_id(world, entity),
-                drag_source: adapter.get_drag_source(world, entity),
-                drop_zone: adapter.get_drop_zone(world, entity),
-                sorting_group: adapter.get_sorting_group(world, entity),
-                canvas_group: adapter.get_canvas_group(world, entity),
+                drag_source: if fields.drag_source { adapter.get_drag_source(world, entity) } else { None },
+                drop_zone: if fields.drop_zone { adapter.get_drop_zone(world, entity) } else { None },
+                sorting_group: if fields.sorting_group { adapter.get_sorting_group(world, entity) } else { None },
+                canvas_group: if fields.canvas_group { adapter.get_canvas_group(world, entity) } else { None },
                 image_fill,
                 image_color: image_fill.and_then(|_| adapter.get_image_color(world, entity)),
-                animation: adapter.get_animation_run(world, entity),
+                animation: if fields.animation { adapter.get_animation_run(world, entity) } else { None },
                 active: false, // Resolved from the captured parent links below.
                 transform: transform.copied(),
                 text: text.map(str::to_owned),
                 text_color: text.and_then(|_| adapter.get_text_color(world, entity)),
-                localizable: adapter.supports_localization(world, entity),
-                sprite_order: adapter.get_sprite_order(world, entity),
-                sprite_color: adapter.get_sprite_color(world, entity),
-                slider_value: adapter.get_slider_value(world, entity),
-                toggle_on: adapter.get_toggle_on(world, entity),
-                dropdown_value: adapter.get_dropdown_value(world, entity),
-                body_motion: adapter.get_body_motion_2d(world, entity),
-                one_way_support: adapter.one_way_support_2d(world, entity),
+                localizable: fields.text && adapter.supports_localization(world, entity),
+                sprite_order: if fields.sprite { adapter.get_sprite_order(world, entity) } else { None },
+                sprite_color: if fields.sprite { adapter.get_sprite_color(world, entity) } else { None },
+                slider_value: if fields.slider { adapter.get_slider_value(world, entity) } else { None },
+                toggle_on: if fields.toggle { adapter.get_toggle_on(world, entity) } else { None },
+                dropdown_value: if fields.dropdown { adapter.get_dropdown_value(world, entity) } else { None },
+                body_motion: if fields.body_motion { adapter.get_body_motion_2d(world, entity) } else { None },
+                one_way_support: if fields.one_way { adapter.one_way_support_2d(world, entity) } else { super::ScriptOneWaySupport2D::Unsupported },
                 body_mass_properties: adapter.get_body_mass_properties_2d(world, entity),
-                collision_mask_3d: adapter.get_collision_mask_3d(world, entity),
-                fixed_joint: adapter.get_fixed_joint_2d(world, entity).map(Box::new),
-                hinge_joint: adapter.get_hinge_joint_2d(world, entity).map(Box::new),
-                fixed_joint_3d: adapter.get_fixed_joint_3d(world, entity).map(Box::new),
-                hinge_joint_3d: adapter.get_hinge_joint_3d(world, entity).map(Box::new),
-                canvas_size: world.get::<crate::ScriptCanvasState>(entity).and_then(|canvas| canvas.logical_size),
+                collision_mask_3d: if fields.collision_mask { adapter.get_collision_mask_3d(world, entity) } else { None },
+                fixed_joint: (if fields.fixed_joint { adapter.get_fixed_joint_2d(world, entity) } else { None }).map(Box::new),
+                hinge_joint: (if fields.hinge_joint { adapter.get_hinge_joint_2d(world, entity) } else { None }).map(Box::new),
+                fixed_joint_3d: (if fields.fixed_joint_3d { adapter.get_fixed_joint_3d(world, entity) } else { None }).map(Box::new),
+                hinge_joint_3d: (if fields.hinge_joint_3d { adapter.get_hinge_joint_3d(world, entity) } else { None }).map(Box::new),
+                canvas_size: canvas.and_then(|canvas| canvas.logical_size),
             });
         }
         snapshot.names = ordered_names.into_values().map(|((_, entity), name)| (name, entity)).collect();
