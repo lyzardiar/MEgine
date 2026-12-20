@@ -155,7 +155,12 @@ pub(crate) fn advance_with(world: &mut World, preflight: impl FnOnce(&mut World,
             }
         }
         world.remove_resource::<crate::game_input::GameParticleDrawFrame3D>();
-    }, |world, _, kind| {
+    }, |world, project, kind| {
+        if kind != SceneChangeKind::AdditiveUnload {
+            for error in crate::state::audio::production::prepare_scene_clips(world, project) {
+                tracing::warn!(%error, "could not mount Editor scene audio");
+            }
+        }
         if kind != SceneChangeKind::Single { return; }
         world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
         for mut timeline in world.query::<&mut me_anim::TimelinePlayer>().iter_mut(world) { timeline.playing = true; }

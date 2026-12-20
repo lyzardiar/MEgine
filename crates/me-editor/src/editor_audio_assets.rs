@@ -3,6 +3,7 @@
 use super::Runtime;
 use super::super::{AssetInfo, ClipInfo, ImportError, ImportSettings, LoadType};
 use me_app::App;
+use me_ecs::World;
 use me_asset::{AssetMeta, AudioAssetIndex, AudioImportSettings, AudioLoadType, AudioSourceFormat, CookCache, CookedAudioClip, ImporterKind};
 use me_audio::{AudioEngine, AudioFileClip};
 use super::super::{inspection::Revision, picker::Catalog};
@@ -28,8 +29,10 @@ pub(crate) fn install_index(app: &mut App, root: &Path, entries: Vec<(PathBuf, A
     true
 }
 
-pub(super) fn refresh(app: &mut App, root: &Path) {
-    if let Some(mut runtime) = app.world.get_non_send_mut::<Runtime>() {
+pub(super) fn refresh(app: &mut App, root: &Path) { refresh_index(&mut app.world, root); }
+
+fn refresh_index(world: &mut World, root: &Path) {
+    if let Some(mut runtime) = world.get_non_send_mut::<Runtime>() {
         runtime.assets.catalog = Rc::new(Catalog::new(root, scan(root)));
         runtime.assets.sources = AudioAssetIndex::scan(root).ok();
         runtime.assets.root = Some(root.to_owned());
@@ -71,6 +74,10 @@ pub(super) fn entries(app: &App, root: &Path) -> Vec<(PathBuf, AssetGuid)> {
 
 pub(super) fn resolve(app: &App, root: &Path, guid: AssetGuid) -> Option<PathBuf> {
     let catalog = catalog(app, root)?;
+    resolve_catalog(&catalog, root, guid)
+}
+
+fn resolve_catalog(catalog: &Catalog, root: &Path, guid: AssetGuid) -> Option<PathBuf> {
     let mut matches = catalog.candidates(guid).filter(|path| path.is_file());
     let path = matches.next()?;
     if matches.next().is_some() || sidecar(root, path).ok()?.guid != guid { return None; }
@@ -108,7 +115,7 @@ fn publish_audio_settings(path: &Path, meta: &AssetMeta, expected: &Revision) ->
 
 fn restore_audio_backing(app: &mut App, root: &Path, path: &Path, relative: &str, previous_guid: AssetGuid) -> bool {
     if me_asset::invalidate_audio_backing(root, previous_guid).is_err() {
-        forget(app, previous_guid);
+        forget(&mut app.world, previous_guid);
         refresh(app, root);
         return false;
     }
@@ -122,7 +129,7 @@ fn restore_audio_backing(app: &mut App, root: &Path, path: &Path, relative: &str
             Err(_) => false,
         }
     } else { false };
-    forget(app, previous_guid);
+    forget(&mut app.world, previous_guid);
     refresh(app, root);
     restored
 }
@@ -334,30 +341,30 @@ pub(super) fn import(app: &mut App, root: &Path, path: &Path, value: Option<Impo
     } else {
         me_asset::import_audio(&cache, &path, &relative).map_err(|message| error(message, previous.is_some()))?
     };
-    forget(app, meta.guid);
+    forget(&mut app.world, meta.guid);
     refresh(app, root);
     let headless = app.world.get_non_send::<Runtime>().is_some_and(|runtime| runtime.headless);
     let peaks = if headless { ensure_peaks(&path, &cook, &Revision::read(&path), &AtomicBool::new(false)) } else { read_peaks(&cook) };
     Ok(summary(meta, &cook, peaks))
 }
 
-fn forget(app: &mut App, guid: AssetGuid) {
-    if let Some(mut runtime) = app.world.get_non_send_mut::<Runtime>() { runtime.assets.registered.remove(&guid); }
-    if let Some(mut audio) = app.world.get_non_send_mut::<AudioEngine>() { audio.unregister_file_clip(guid); }
+fn forget(world: &mut World, guid: AssetGuid) {
+    if let Some(mut runtime) = world.get_non_send_mut::<Runtime>() { runtime.assets.registered.remove(&guid); }
+    if let Some(mut audio) = world.get_non_send_mut::<AudioEngine>() { audio.unregister_file_clip(guid); }
 }
 
-pub(super) fn register(app: &mut App, root: &Path, guid: AssetGuid) -> Result<(), String> {
-    if app.world.get_non_send::<Runtime>().is_none_or(|runtime| runtime.assets.root.as_deref() != Some(root)) { refresh(app, root); }
-    let find_source = |app: &App| {
-        let runtime = app.world.get_non_send::<Runtime>()?;
+pub(super) fn register(world: &mut World, root: &Path, guid: AssetGuid) -> Result<(), String> {
+    if world.get_non_send::<Runtime>().is_none_or(|runtime| runtime.assets.root.as_deref() != Some(root)) { refresh_index(world, root); }
+    let find_source = |world: &World| {
+        let runtime = world.get_non_send::<Runtime>()?;
         if let Some(index) = &runtime.assets.sources { return index.resolve(guid, "").ok().cloned(); }
-        let path = resolve(app, root, guid)?;
+        let path = resolve_catalog(&runtime.assets.catalog, root, guid)?;
         let meta = sidecar(root, &path).ok()?;
         Some(me_asset::AudioAssetSource { guid, relative: relative(root, &path).ok()?, path, settings: meta.audio })
     };
-    let source = find_source(app).or_else(|| { refresh(app, root); find_source(app) });
+    let source = find_source(world).or_else(|| { refresh_index(world, root); find_source(world) });
     let Some(source) = source else {
-        forget(app, guid);
+        forget(world, guid);
         return Err(format!("Missing Audio ({guid})"));
     };
     let cook = match me_asset::resolve_audio_backing(root, guid) {
@@ -367,13 +374,13 @@ pub(super) fn register(app: &mut App, root: &Path, guid: AssetGuid) -> Result<()
             me_asset::import_audio(&cache, &source.path, &source.relative).map_err(|error| error.to_string())?.1
         }
     };
-    register_cook(app, cook)
+    register_cook(world, cook)
 }
 
 pub(super) fn audition(app: &mut App, root: &Path, path: &Path) -> Result<AssetGuid, String> {
     if app.world.get_non_send::<Runtime>().is_some_and(|runtime| runtime.headless) {
         let guid = info(app, root, path).map_err(|err| err.message)?.guid;
-        register(app, root, guid)?;
+        register(&mut app.world, root, guid)?;
         return Ok(guid);
     }
     let runtime = app.world.get_non_send::<Runtime>().ok_or("Audio engine unavailable")?;
@@ -385,17 +392,17 @@ pub(super) fn audition(app: &mut App, root: &Path, path: &Path) -> Result<AssetG
     }
     let cook = me_asset::load_cooked_audio_header(backing).map_err(|err| format!("Audio preview cache unavailable. Reimport this clip: {err}"))?;
     if cook.header.guid != guid { return Err("Audio preview backing changed. Reimport this clip.".into()); }
-    register_cook(app, cook)?;
+    register_cook(&mut app.world, cook)?;
     Ok(guid)
 }
 
-fn register_cook(app: &mut App, cook: CookedAudioClip) -> Result<(), String> {
+fn register_cook(world: &mut World, cook: CookedAudioClip) -> Result<(), String> {
     let guid = cook.header.guid;
     let stamp = (cook.path.clone(), fs::metadata(&cook.path).and_then(|metadata| metadata.modified()).map_err(|error| error.to_string())?);
-    if app.world.get_non_send::<Runtime>().and_then(|runtime| runtime.assets.registered.get(&guid)) == Some(&stamp) { return Ok(()); }
-    app.world.get_non_send_mut::<AudioEngine>().ok_or("Audio Engine unavailable")?
+    if world.get_non_send::<Runtime>().and_then(|runtime| runtime.assets.registered.get(&guid)) == Some(&stamp) { return Ok(()); }
+    world.get_non_send_mut::<AudioEngine>().ok_or("Audio Engine unavailable")?
         .register_file_clip(AudioFileClip::new(cook.header, cook.path, cook.payload_offset)).map_err(|error| error.to_string())?;
-    app.world.get_non_send_mut::<Runtime>().unwrap().assets.registered.insert(guid, stamp);
+    world.get_non_send_mut::<Runtime>().unwrap().assets.registered.insert(guid, stamp);
     Ok(())
 }
 

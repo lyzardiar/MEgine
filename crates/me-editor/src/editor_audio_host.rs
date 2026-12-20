@@ -29,7 +29,8 @@ pub(crate) fn install(app: &mut App, headless: bool) {
 
 pub(crate) fn enter_play(state: &mut crate::state::EditorState, app: &mut App) {
     super::lifecycle(app, Lifecycle::GameMute(state.game_mute_audio));
-    for error in prepare_play(app, &state.project_root) { state.log("WARN", error); }
+    assets::refresh(app, &state.project_root);
+    for error in prepare_scene_clips(&mut app.world, &state.project_root) { state.log("WARN", error); }
     crate::audio_mixer_echo::finish_drag(&mut state.mixer, app, false, true);
     let cancel = state.mixer.compressor_input.dragging();
     state.mixer.finish_drag(cancel, app, false);
@@ -47,16 +48,17 @@ pub(crate) fn exit_play(state: &mut crate::state::EditorState, app: &mut App) {
     super::lifecycle(app, Lifecycle::ExitPlay);
 }
 
-fn prepare_play(app: &mut App, root: &Path) -> Vec<String> {
-    if app.world.get_non_send::<Runtime>().is_none() { return Vec::new(); }
-    let mut refs: Vec<_> = app.world.query::<&AudioSource>().iter(&app.world).filter_map(|source| match &source.clip {
+// The scene switch callback borrows the world directly. Reuse the current
+// project index on switches, without resetting the mixer or restarting Play.
+pub(crate) fn prepare_scene_clips(world: &mut me_ecs::World, root: &Path) -> Vec<String> {
+    if world.get_non_send::<Runtime>().is_none() { return Vec::new(); }
+    let mut refs: Vec<_> = world.query::<&AudioSource>().iter(world).filter_map(|source| match &source.clip {
         AudioClipRef::Asset { guid, .. } => Some(*guid),
         _ => None,
     }).collect();
     refs.sort_unstable();
     refs.dedup();
-    assets::refresh(app, root);
-    refs.into_iter().filter_map(|guid| assets::register(app, root, guid).err()).collect()
+    refs.into_iter().filter_map(|guid| assets::register(world, root, guid).err()).collect()
 }
 
 pub(crate) fn report_listener_warning(state: &mut crate::state::EditorState, app: &mut App) {
@@ -170,7 +172,7 @@ fn start_voice(app: &mut App, root: &Path, owner: &Owner) -> Result<(), String> 
             (clip_ref(&source), source, gain, pan)
         }
     };
-    if !matches!(owner, Owner::Asset(_)) && let AudioClipRef::Asset { guid, .. } = clip { assets::register(app, root, guid)?; }
+    if !matches!(owner, Owner::Asset(_)) && let AudioClipRef::Asset { guid, .. } = clip { assets::register(&mut app.world, root, guid)?; }
 
     let mut audio = app.world.get_non_send_mut::<AudioEngine>().ok_or("Audio Engine unavailable")?;
     if let Owner::Runtime(entity) = owner {

@@ -232,6 +232,42 @@ fn audio_editor_production_play_pause_step_stop_restores_archive_and_history() {
 }
 
 #[test]
+fn audio_editor_production_switch_mounts_new_scene_clips_before_next_script_tick() {
+    use me_scene::scene_switch::{SceneChangeKind, verify};
+    use me_script::{SceneSwitchQueue, SceneSwitchTarget};
+    for (target, expected) in [
+        (SceneSwitchTarget::Index(1), SceneChangeKind::Single),
+        (SceneSwitchTarget::AdditiveIndex(1), SceneChangeKind::AdditiveLoad),
+    ] {
+        let (temp, _, mut app, _) = setup();
+        let root = verify::prepare(&temp.0).unwrap();
+        let mut state = EditorState::for_project(root.clone(), root.join("assets"));
+        let clip = root.join("assets/battle.wav");
+        wav(&clip, 24_000);
+        let imported = host(&app).unwrap().import(&mut app, &root, &clip, None).unwrap();
+        let source = AudioSource {
+            clip: AudioClipRef::Asset { guid: imported.guid, path: "assets/battle.wav".into() },
+            spatial: false, play_on_awake: false, ..Default::default()
+        };
+        let mut next = me_ecs::World::new();
+        for name in ["First", "Second"] {
+            next.spawn((SceneName(name.into()), LocalTransform::IDENTITY, source.clone()));
+        }
+        me_scene::save_scene_ron(&root.join("assets/scenes/Sanctum.mscene.ron"),
+            &me_scene::capture_scene_snapshot(&mut next, "Sanctum")).unwrap();
+        state.open_scene_document(&root.join(verify::OUTPOST), &mut app).unwrap();
+        state.enter_play_mode(&mut app);
+        assert!(state.is_playing);
+        assert_eq!(audio(&app).source_clip_duration(&source), None);
+        assert!(app.world.resource_mut::<SceneSwitchQueue>().request(target));
+        let actual = crate::play_scene_switch::advance_with(&mut app.world, |_, _| Ok(()));
+        assert_eq!(actual, Some(expected), "{:?}", app.world.resource::<SceneSwitchQueue>().last_error);
+        assert_eq!(audio(&app).source_clip_duration(&source), Some(0.5));
+        state.exit_play_mode(&mut app);
+    }
+}
+
+#[test]
 fn audio_editor_production_switch_releases_stream_and_missing_reference_survives_save() {
     let (project, mut state, mut app, entity) = setup();
     let clip = project.0.join("assets/pulse.wav");
