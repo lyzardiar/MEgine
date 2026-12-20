@@ -2,6 +2,43 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { createClock } from "../runtime/clock.mjs";
 
+test("bounded catch-up yields only at tick boundaries and leaves simulation time alone", () => {
+  let wall = 5;
+  const clock = createClock(assert.fail, () => wall);
+  const work = [0, 1, 2, 3];
+  const calls = [];
+  clock.tick(0.125);
+  const drain = () => clock.runSteps({ maxSteps: work.length, budgetMs: 6 }, i => {
+    calls.push([i, work.shift(), clock.performance.now()]);
+    wall += 3;
+  });
+  assert.equal(drain(), 2);
+  assert.equal(drain(), 2);
+  assert.equal(drain(), 0);
+  assert.deepEqual(calls, [[0,0,125],[1,1,125],[0,2,125],[1,3,125]]);
+});
+
+test("fixed steps respect early exit, clock discontinuities, disposal, and invalid inputs", () => {
+  let wall = 300;
+  const clock = createClock(assert.fail, () => wall);
+  const options = { maxSteps: 3, budgetMs: 6 };
+  for (const maxSteps of [-1, 0.5, Infinity, 4097]) {
+    assert.throws(() => clock.runSteps({ ...options, maxSteps }, assert.fail), RangeError);
+  }
+  for (const budgetMs of [0, -1, NaN, "8", 51]) {
+    assert.throws(() => clock.runSteps({ ...options, budgetMs }, assert.fail), RangeError);
+  }
+  assert.throws(() => clock.runSteps(options, null), TypeError);
+  assert.throws(() => clock.runSteps(options, () => clock.Promise.resolve(1)), TypeError);
+  assert.equal(clock.runSteps(options, () => {}), 3);
+  assert.equal(clock.runSteps(options, i => i < 1), 2);
+  assert.equal(clock.runSteps(options, () => { wall -= 50; }), 1);
+  assert.equal(clock.runSteps(options, () => { wall += 10; }), 1);
+  assert.throws(() => clock.runSteps(options, () => { throw Error("tick failed"); }), /tick failed/);
+  assert.equal(clock.runSteps(options, () => clock.dispose()), 1);
+  assert.throws(() => clock.runSteps(options, assert.fail), /Disposed/);
+});
+
 function fixture() {
   const errors = [];
   return { clock: createClock((error) => errors.push(error)), errors };

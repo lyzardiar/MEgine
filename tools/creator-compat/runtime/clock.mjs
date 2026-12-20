@@ -1,6 +1,6 @@
 // The factory is embedded verbatim in the QuickJS compatibility runtime.
 // Keep every dependency inside its body so the embedded version is identical.
-export function createClock(reportError) {
+export function createClock(reportError, readWallMs = () => Date.now()) {
   const epsilon = 1e-9;
   const maxPromiseJobsPerFlush = 10000;
   const timers = new Map();
@@ -281,6 +281,32 @@ export function createClock(reportError) {
     }
   }
 
+  // Callers own the simulation credit. Only yield between whole ticks, so
+  // a slow host can spread catch-up over multiple updates without shortening
+  // a logical step or advancing timers. At least one requested step runs.
+  function runSteps({ maxSteps, budgetMs } = {}, advance) {
+    if (disposed) throw new Error("Disposed frame clock");
+    if (!Number.isInteger(maxSteps) || maxSteps < 0 || maxSteps > 4096 ||
+        !Number.isFinite(budgetMs) || budgetMs <= 0 || budgetMs > 50) {
+      throw new RangeError("Invalid fixed-step budget");
+    }
+    if (typeof advance !== "function") throw new TypeError("Expected a synchronous step");
+    if (!maxSteps) return 0;
+    const start = readWallMs();
+    let taken = 0;
+    while (taken < maxSteps && !disposed) {
+      if (taken) {
+        const elapsed = readWallMs() - start;
+        // A clock reset should defer work, not extend the time slice.
+        if (!(elapsed >= 0 && elapsed < budgetMs)) break;
+      }
+      const result = advance(taken++);
+      if (result === false) break;
+      if (typeof result?.then === "function") throw new TypeError("Expected a synchronous step");
+    }
+    return taken;
+  }
+
   // Budget starts, not completions. A job may return a frame Promise or an
   // immediate value. Timer and Promise flushes must never grant extra starts.
   const readyQueues = new Set();
@@ -376,6 +402,6 @@ export function createClock(reportError) {
     performance, Promise: FramePromise,
     setTimeout, clearTimeout, setInterval, clearInterval,
     schedule, unschedule, unscheduleAll,
-    tick, flush, dispose, frameQueue, startQueued,
+    tick, flush, dispose, frameQueue, startQueued, runSteps,
   };
 }

@@ -994,6 +994,24 @@ test('read-only project audit locates calls omitted by each component without ev
   assert.throws(() => auditProject(ts, f.project), /Invalid project path/);
 });
 
+test('imported fixed steps keep unspent work on the component between updates', async t => {
+  const f = fixture(t);
+  f.write('CreatorScripts/main.ts', `
+    export { Greeting } from './Greeting';
+    export const globals = { Message:'test' };
+    export function setup(c, bridge) { c.steps = bridge.runSteps; c.left = 3; }
+    export function frame(c) {
+      const n = c.steps({maxSteps: c.left, budgetMs: 5}, () => { c.left--; return false; });
+      c.title.string = n + '/' + c.left;
+    }
+  `);
+  const api = await evaluate(prepareComponent(ts, f.root, options, prefab).output);
+  const a = instance();
+  for (const hook of ['onAwake','onEnable','onStart']) api[hook].call(a.receiver, a.context());
+  for (let i = 0; i < 4; i++) api.onUpdate.call(a.receiver, a.context(), 0.016);
+  assert.deepEqual(a.calls.slice(-4), ['1/2', '1/1', '1/0', '0/0']);
+});
+
 test('frame queue dispatch belongs to the current update and never leaks across scenes', async t => {
   const f = fixture(t);
   f.write('CreatorScripts/main.ts', `
