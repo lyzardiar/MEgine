@@ -310,7 +310,7 @@ pub(crate) fn open_picker(state: &mut EditorState, app: &App, picker: Picker, an
     if !require_scene_owner(state, app, entity) { return; }
     state.close_menus();
     state.open_menu = if picker == Picker::Entity { OpenMenu::ScriptEntityPick } else { OpenMenu::ScriptAssetPick };
-    state.script_ui.popup = Some(Popup { picker, anchor: anchor.into(), entity, slot, field, query: String::new(), scroll: 0, selected: 0 });
+    state.script_ui.popup = Some(Popup { picker, modules: None, anchor: anchor.into(), entity, slot, field, query: String::new(), scroll: 0, selected: 0 });
     state.focused_input = FocusedInput::ScriptMenuSearch;
 }
 

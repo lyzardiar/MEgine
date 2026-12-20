@@ -37,10 +37,11 @@ pub(crate) struct Preview {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Picker { Add, Script, Entity, Asset }
+pub(crate) enum Picker { Add, Script, Entity, Asset, TypeScript }
 
 pub(crate) struct Popup {
     pub picker: Picker,
+    pub modules: Option<super::script::creator_source::dependencies::Index>,
     pub anchor: String,
     pub entity: Entity,
     pub slot: u32,

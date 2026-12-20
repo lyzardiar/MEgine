@@ -13,7 +13,7 @@ use winit::keyboard::KeyCode;
 #[path = "script_context_guard.rs"]
 mod script_context_guard;
 
-enum Choice { Empty, Create, None, Asset(PathBuf), Entity(Entity) }
+enum Choice { Empty, Create, None, Asset(PathBuf), Entity(Entity), TypeScript(usize) }
 
 struct Row {
     id: String,
@@ -34,10 +34,38 @@ pub(crate) fn menu_entry(state: &EditorState, app: &App) -> MenuEntry {
     item_ex("ScriptAddMenu", Some(ic::FILE_CODE_2), "Scripts", message, authored && !state.is_playing, false)
 }
 
+pub(crate) fn open_typescript(state: &mut EditorState, output: &str, anchor: &str, owner: Option<(Entity, u32)>) {
+    use super::script::creator_source::{self, dependencies::Index};
+    if !creator_source::lookup(state, output).is_some_and(|source| source.available()) {
+        state.status_message = "TypeScript source mapping is no longer available.".into();
+        return;
+    }
+    let modules = match Index::load(&state.project_root, output) {
+        Ok(index) => index,
+        Err(message) => { state.status_message = message.into(); return; }
+    };
+    close(state);
+    let (entity, slot) = owner.unwrap_or((Entity::PLACEHOLDER, 0));
+    state.open_menu = OpenMenu::ScriptAssetPick;
+    state.script_ui.popup = Some(script_ui::Popup {
+        picker: Picker::TypeScript, modules: Some(modules), anchor: anchor.into(), entity, slot,
+        field: None, query: String::new(), scroll: 0, selected: 0,
+    });
+    state.focused_input = FocusedInput::ScriptMenuSearch;
+}
+
 fn choices(state: &EditorState, app: &mut App) -> Vec<Row> {
     let Some(popup) = &state.script_ui.popup else { return Vec::new() };
     let query = popup.query.trim().to_lowercase();
     let picker = popup.picker;
+    if picker == Picker::TypeScript {
+        let Some(index) = &popup.modules else { return Vec::new() };
+        return index.rows.iter().enumerate().filter(|(_, entry)| entry.matches(&query))
+            .map(|(id, entry)| Row {
+                id: format!("ScriptPick_TypeScript_{id}"), text: entry.name.clone(),
+                detail: entry.detail.clone(), choice: Choice::TypeScript(id),
+            }).collect();
+    }
     let mut out = Vec::new();
     let matches = |text: &str, detail: &str| query.is_empty() || text.to_lowercase().contains(&query) || detail.to_lowercase().contains(&query);
     if picker == Picker::Add {
@@ -72,9 +100,24 @@ fn choices(state: &EditorState, app: &mut App) -> Vec<Row> {
     out
 }
 
-fn apply_choice(state: &mut EditorState, app: &mut App, choice: Choice) {
+fn apply_choice(state: &mut EditorState, app: &mut App, choice: Choice, copy_location: bool) {
     let Some(popup) = state.script_ui.popup.take() else { return };
     close(state);
+    if popup.picker == Picker::TypeScript {
+        let (Some(modules), Choice::TypeScript(id)) = (popup.modules, choice) else { return };
+        match modules.resolve(&state.project_root, id) {
+            Ok(location) if copy_location => {
+                let label = format!("{}:{}", location.script_path, location.line);
+                if script_console::copy_clipboard(&label) {
+                    state.status_message = format!("Copied {label}");
+                    state.clipboard_text = label;
+                } else { state.status_message = "System clipboard unavailable".into(); }
+            }
+            Ok(location) => crate::script_debug_ui::open_source(state, &location),
+            Err(message) => state.status_message = message.into(),
+        }
+        return;
+    }
     if !actions::require_scene_owner(state, app, popup.entity) { return; }
     if matches!(popup.picker, Picker::Add | Picker::Script)
         && !crate::inspector_actions::components::edit_lock(state, popup.entity).is_empty() { return; }
@@ -131,8 +174,9 @@ pub(crate) fn attach_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorStat
     let rows = choices(state, app);
     let offset = popup.scroll.min(rows.len().saturating_sub(POPUP_ROWS));
     let shown = rows.len().saturating_sub(offset).min(POPUP_ROWS).max(1);
-    let w = (win[0] - 12.0).clamp(128.0, 316.0);
-    let h = 36.0 + 25.0 * shown as f32;
+    let typescript = popup.picker == Picker::TypeScript;
+    let w = (win[0] - 12.0).clamp(128.0, if typescript { 538.0 } else { 316.0 });
+    let h = (if typescript { 60.0 } else { 36.0 }) + 25.0 * shown as f32;
     let anchor = crate::workspace::find_rect(tree, &popup.anchor);
     let [x, y] = anchor.map_or(state.context_pos, |rect| [rect.x, rect.y + rect.height + 2.0]);
     let x = x.clamp(6.0, (win[0] - w - 6.0).max(6.0));
@@ -143,7 +187,12 @@ pub(crate) fn attach_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorStat
     });
     tree.add_child(root, panel);
     let header = kit::row(tree, "ScriptPickerPopup::search", 26.0, 0.0, [0.0; 2]);
-    let search = kit::search_box(tree, "ScriptMenuSearchInput", &popup.query, if popup.picker == Picker::Entity { "Search GameObjects" } else { "Search assets" }, true, &state.ime_preedit);
+    let hint = match popup.picker {
+        Picker::TypeScript => "Search TypeScript files, classes and members",
+        Picker::Entity => "Search GameObjects",
+        _ => "Search assets",
+    };
+    let search = kit::search_box(tree, "ScriptMenuSearchInput", &popup.query, hint, true, &state.ime_preedit);
     tree.add_child(header, search);
     tree.add_child(panel, header);
     for (index, row) in rows.iter().enumerate().skip(offset).take(POPUP_ROWS) {
@@ -151,7 +200,7 @@ pub(crate) fn attach_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorStat
         let style = tree.get(control).unwrap().style;
         tree.set_style(control, UiStyle { fill_color: if state.hovered == row.id || popup.selected == index { pk::HOVER } else { pk::CLEAR }, border_color: pk::INPUT_BORDER, border_width: if matches!(row.choice, Choice::Create) { 1.0 } else { 0.0 }, ..style });
         let title = kit::text_grow(tree, format!("{}::label", row.id), &row.text, 12.0, pk::HI, me_ui::FontKind::Sans);
-        let detail = kit::text(tree, format!("{}::path", row.id), &row.detail, 10.0, pk::MUTED, me_ui::FontKind::Sans, Some((w * 0.4).min(120.0)));
+        let detail = kit::text(tree, format!("{}::path", row.id), &row.detail, 10.0, pk::MUTED, me_ui::FontKind::Sans, Some((w * 0.4).min(if typescript { 214.0 } else { 120.0 })));
         tree.add_child(control, title);
         tree.add_child(control, detail);
         tree.add_child(panel, control);
@@ -159,6 +208,11 @@ pub(crate) fn attach_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorStat
     if rows.is_empty() {
         let empty = kit::text(tree, "ScriptPickerPopup::empty", "No matches", 11.0, pk::MUTED, me_ui::FontKind::Sans, None);
         tree.add_child(panel, empty);
+    }
+    if typescript {
+        let footer = format!("{} results    ·    Last compile    ·    Enter to edit    ·    Ctrl+Enter to copy location", rows.len());
+        let node = kit::text(tree, "ScriptPickerPopup::hint", &footer, 11.0, pk::MUTED, me_ui::FontKind::Sans, None);
+        tree.add_child(panel, node);
     }
 }
 
@@ -227,7 +281,7 @@ pub(crate) fn press(state: &mut EditorState, app: &mut App, id: &str, cursor: [f
     if state.script_ui.popup.is_some() {
         if matches!(id, "ScriptMenuSearchInput" | "ScriptPickerPopup") { return true; }
         if let Some(row) = choices(state, app).into_iter().find(|row| row.id == id) {
-            apply_choice(state, app, row.choice);
+            apply_choice(state, app, row.choice, false);
             return true;
         }
         close(state);
@@ -265,9 +319,14 @@ fn activate(state: &mut EditorState, app: &mut App, entity: Entity, id: &str) {
     }
     if let Some((prefix, slot)) = id.rsplit_once('_').and_then(|(prefix, slot)| Some((prefix, slot.parse::<u32>().ok()?))) {
         let key = (entity, slot);
-        if let Some((action @ ("ScriptEditTs" | "ScriptCopyTs"), owner)) = prefix.split_once('_') {
-            if owner.parse::<u64>() == Ok(entity.to_bits()) && let Some(slot) = actions::slot(app, entity, slot) {
-                assets::creator_slot_action(state, slot, action == "ScriptCopyTs");
+        if let Some((action @ ("ScriptEditTs" | "ScriptCopyTs" | "ScriptFindTs"), owner)) = prefix.split_once('_') {
+            if owner.parse::<u64>() == Ok(entity.to_bits()) && let Some(data) = actions::slot(app, entity, slot) {
+                if action == "ScriptFindTs" {
+                    let path = assets::slot_path(state, data).unwrap_or_else(|| data.script_path.clone());
+                    open_typescript(state, &path, id, Some((entity, slot)));
+                } else {
+                    assets::creator_slot_action(state, data, action == "ScriptCopyTs");
+                }
             }
             return;
         }
@@ -328,7 +387,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, ctrl: b
             }
             KeyCode::Enter => {
                 let index = state.script_ui.popup.as_ref().map_or(0, |popup| popup.selected);
-                if let Some(row) = choices(state, app).into_iter().nth(index) { apply_choice(state, app, row.choice); }
+                if let Some(row) = choices(state, app).into_iter().nth(index) { apply_choice(state, app, row.choice, ctrl); }
             }
             _ => return false,
         }
@@ -355,7 +414,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, ctrl: b
     let Some(entity) = state.inspected_entity() else { return false };
     if code == KeyCode::Tab && !alt && state.open_menu == OpenMenu::None { return tab_focus(state, shift); }
     let Some(target) = state.script_ui.keyboard.clone() else { return false };
-    let slot = if target.starts_with("ScriptEditTs_") || target.starts_with("ScriptCopyTs_") {
+    let slot = if target.starts_with("ScriptEditTs_") || target.starts_with("ScriptCopyTs_") || target.starts_with("ScriptFindTs_") {
         target.rsplit('_').next().and_then(|part| part.parse::<u32>().ok())
     } else { target.split('_').skip(1).find_map(|part| part.parse::<u32>().ok()) };
     if alt && matches!(code, KeyCode::ArrowUp | KeyCode::ArrowDown) && let Some(slot) = slot {

@@ -293,9 +293,11 @@ pub(crate) fn open_diagnostic(state: &mut EditorState, loc: &me_script::SourceLo
 
 pub(crate) fn asset_command(state: &mut EditorState, app: &mut App, id: &str) -> bool {
     match id {
-        "AssetEditTypeScript" | "AssetCopyTypeScript" | "AssetOpenScriptExternalBtn" | "AssetReloadSchemaBtn" => {
+        "AssetFindTypeScript" | "AssetEditTypeScript" | "AssetCopyTypeScript" | "AssetOpenScriptExternalBtn" | "AssetReloadSchemaBtn" => {
             let Some(path) = state.selected_asset.as_ref().filter(|p| is_script(p)).map(|p| state.rel_path(p)) else { return true };
-            if matches!(id, "AssetEditTypeScript" | "AssetCopyTypeScript") {
+            if id == "AssetFindTypeScript" {
+                super::script_input::open_typescript(state, &path, id, None);
+            } else if matches!(id, "AssetEditTypeScript" | "AssetCopyTypeScript") {
                 if !super::script::creator_source::act(state, &path, id == "AssetCopyTypeScript") {
                     state.status_message = "TypeScript source mapping is no longer available.".into();
                 }

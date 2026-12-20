@@ -120,8 +120,11 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
     let has_file = assigned && !missing && assets::safe_asset(state, resolved).is_some();
     if let Some(source) = &creator {
         button(tree, state, row, &format!("ScriptLocate_{id}"), "Preview JS", None, None, has_file);
-        source_controls(tree, state, body, source, &format!("ScriptEditTs_{}_{id}", entity.to_bits()),
-            &format!("ScriptCopyTs_{}_{id}", entity.to_bits()), width);
+        source_controls(tree, state, body, source, [
+            &format!("ScriptEditTs_{}_{id}", entity.to_bits()),
+            &format!("ScriptCopyTs_{}_{id}", entity.to_bits()),
+            &format!("ScriptFindTs_{}_{id}", entity.to_bits()),
+        ], width);
     } else {
         button(tree, state, row, &format!("ScriptLocate_{id}"), if narrow { "" } else { "Locate" }, Some(ic::SEARCH), narrow.then_some(22.0), has_file);
         button(tree, state, row, &format!("ScriptOpen_{id}"), if narrow { "" } else if file.to_ascii_lowercase().ends_with(".ts") { "VS Code" } else { "Open" }, Some(ic::LINK), narrow.then_some(22.0), has_file);
@@ -442,7 +445,7 @@ fn wrap_line(line: &str, width: f32) -> Vec<String> {
     lines
 }
 
-fn source_controls(tree: &mut UiTree, state: &EditorState, body: UiNodeId, source: &creator_source::Source, edit: &str, copy: &str, width: f32) {
+fn source_controls(tree: &mut UiTree, state: &EditorState, body: UiNodeId, source: &creator_source::Source, [edit, copy, find]: [&str; 3], width: f32) {
     use creator_source::Source;
     let (message, color) = match source {
         Source::Ready(path) => (path.clone(), pk::TEXT),
@@ -458,6 +461,7 @@ fn source_controls(tree: &mut UiTree, state: &EditorState, body: UiNodeId, sourc
     };
     button(tree, state, parent, edit, "Edit TypeScript", Some(ic::FILE_CODE_2), None, true);
     button(tree, state, parent, copy, "Copy Source Path", None, None, true);
+    button(tree, state, body, find, "Find TypeScript in Bundle", Some(ic::SEARCH), None, true);
 }
 
 pub(crate) fn asset_summary(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, path: &Path, width: f32) {
@@ -467,7 +471,7 @@ pub(crate) fn asset_summary(tree: &mut UiTree, state: &EditorState, parent: UiNo
     let path = state.rel_path(path);
     if let Some(source) = creator_source::lookup(state, &path) {
         wrapped(tree, card, "CreatorGeneratedAsset", "Generated JavaScript · Read-only preview", pk::MUTED, width - 16.0);
-        source_controls(tree, state, card, &source, "AssetEditTypeScript", "AssetCopyTypeScript", width);
+        source_controls(tree, state, card, &source, ["AssetEditTypeScript", "AssetCopyTypeScript", "AssetFindTypeScript"], width);
     } else {
         button(tree, state, card, "AssetOpenScriptExternalBtn", "Open in VS Code", Some(ic::FILE_CODE_2), narrow, true);
     }

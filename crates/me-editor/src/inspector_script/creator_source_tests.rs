@@ -139,6 +139,8 @@ fn creator_source_slot_and_asset_inspectors_keep_generated_js_as_preview() {
     let find = |id: &str| tree.iter().find(|(_, node)| node.name == id).unwrap().1.computed_rect;
     let edit = find(&format!("ScriptEditTs_{}_2", owner.to_bits()));
     let copy = find(&format!("ScriptCopyTs_{}_2", owner.to_bits()));
+    let browse = find(&format!("ScriptFindTs_{}_2", owner.to_bits()));
+    assert!(browse.y >= copy.y + copy.height - 1.0);
     assert!(edit.width > 0.0 && edit.y + edit.height <= copy.y + 1.0 && copy.x + copy.width <= 201.0);
     assert!(find("ScriptLocate_2").width > 0.0);
     assert!(!tree.iter().any(|(_, node)| node.name == "ScriptOpen_2"));
@@ -153,7 +155,7 @@ fn creator_source_slot_and_asset_inspectors_keep_generated_js_as_preview() {
     let mut tree = UiTree::new();
     let root = crate::inspector_components::build_asset_inspector(&mut tree, &state, &asset, 200.0, 800.0);
     tree.set_root(root);
-    for id in ["AssetEditTypeScript", "AssetCopyTypeScript", "AssetCodePreview"] {
+    for id in ["AssetEditTypeScript", "AssetCopyTypeScript", "AssetFindTypeScript", "AssetCodePreview"] {
         assert!(tree.iter().any(|(_, node)| node.name == id), "{id}");
     }
     assert!(!tree.iter().any(|(_, node)| node.name == "AssetOpenScriptExternalBtn"));
@@ -220,4 +222,46 @@ fn creator_source_compiled_typescript_search_rejects_stale_links_and_invalid_ids
     assert!(index.resolve(root, usize::MAX).is_err());
     fs::hard_link(root.join(SOURCE_DIR).join(TS), root.join(file)).unwrap();
     assert!(index.resolve(root, id).is_err());
+}
+
+#[test]
+fn creator_source_find_typescript_from_asset_and_slot_copies_member_without_scene_edits() {
+    use crate::inspector_panel::{script_input, script_console::TEST_CLIPBOARD_WRITE};
+    use winit::keyboard::KeyCode;
+    let (_stage, mut state) = fixture();
+    let name = "CreatorScripts/app/logic.ts";
+    write(&state.project_root, name, "// src\nexport function dispatch() {}");
+    nav_manifest(&state.project_root, name, 2);
+    let mut app = crate::build_editor_shell_app(true);
+    state.selected_asset = Some(state.project_root.join(OUTPUT));
+    assert!(script_input::press(&mut state, &mut app, "AssetFindTypeScript", [0.0; 2], false));
+    assert!(state.script_ui.popup.as_ref().unwrap().modules.is_some());
+    script_input::update_search(&mut state, "dIsPaTch");
+    let mut tree = UiTree::new();
+    let root = tree.spawn("Root", WidgetKind::Panel, UiStyle::default());
+    tree.set_root(root);
+    script_input::attach_popup(&mut tree, root, &state, &mut app, [1200.0, 700.0]);
+    assert_eq!(tree.iter().filter(|(_, n)| n.name.starts_with("ScriptPick_TypeScript_") && !n.name.contains("::")).count(), 1);
+    assert!(!tree.iter().any(|(_, n)| n.name == "ScriptPick_None"));
+    TEST_CLIPBOARD_WRITE.set(Some(|path| path == "CreatorScripts/app/logic.ts:2"));
+    let pressed = script_input::key(&mut state, &mut app, KeyCode::Enter, true, false, false);
+    TEST_CLIPBOARD_WRITE.set(None);
+    assert!(pressed);
+    assert_eq!(state.clipboard_text, "CreatorScripts/app/logic.ts:2");
+    assert!(state.script_ui.popup.is_none());
+    let slots = me_script::ScriptComponents::from_slots(vec![me_script::ScriptSlot {
+        slot_id: 1, script_path: OUTPUT.into(), ..Default::default()
+    }], 2);
+    let owner = app.world.spawn(slots.clone()).id();
+    state.selected_asset = None;
+    state.selected = Some(owner);
+    let id = format!("ScriptFindTs_{}_1", owner.to_bits());
+    state.script_ui.focus_order.borrow_mut().push(id.clone());
+    assert!(script_input::press(&mut state, &mut app, &id, [0.0; 2], false));
+    assert!(state.script_ui.popup.as_ref().unwrap().modules.is_some());
+    script_input::update_search(&mut state, "dispatch");
+    fs::remove_file(state.project_root.join(name)).unwrap();
+    assert!(script_input::key(&mut state, &mut app, KeyCode::Enter, false, false, false));
+    assert!(state.status_message.contains("missing"));
+    assert_eq!(app.world.get::<me_script::ScriptComponents>(owner), Some(&slots));
 }
