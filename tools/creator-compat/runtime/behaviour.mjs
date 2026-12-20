@@ -92,10 +92,10 @@ export function createBehaviour(spec, makeModules) {
       return current;
     }
     const clock = createClock(error => { throw error instanceof Error ? error : new Error(String(error)); });
-    const nodes = createNodes(host, clock);
+    const classes = new Map(), scriptTypes = new WeakSet();
+    const nodes = createNodes(host, clock, { classes, attach: attachScript });
     const motions = createTweens();
     const cc = nodes.cc;
-    const classes = new Map();
     // Rebound buttons send clicks to the graph that mounted this native node.
     // Only public callbacks selected from the TypeScript source are callable.
     const dynamic = new Map(dynamicHandlers.map(row => [row.className, new Set(row.handlers)]));
@@ -170,6 +170,7 @@ export function createBehaviour(spec, makeModules) {
             throw new Error('Ambiguous mounted class ' + className);
           }
           classes.set(className, ctor);
+          scriptTypes.add(ctor);
           return ctor;
         }
         return typeof name === 'function' ? register(name) : register;
@@ -458,6 +459,64 @@ export function createBehaviour(spec, makeModules) {
       }
       return module.exports;
     }
+    // Script-created components live in this module instance. The parent
+    // script can already be running when an asynchronous loader adds one.
+    const added = new Map();
+    let destroying = false;
+    function syncAdded(child, state) {
+      // Pure lifetime helpers only need destruction. Avoid walking their
+      // ancestor chains every frame to dispatch nonexistent hooks.
+      if (!state.tracked) return false;
+      const active = endpoint.active && child.enabled !== false && child.node.activeInHierarchy;
+      if (state.active !== active) {
+        state.active = active;
+        if (active) child.onEnable?.();
+        else child.onDisable?.();
+      }
+      return state.active;
+    }
+    function attachScript(node, type) {
+      const Klass = typeof type === 'string' ? classes.get(type) : type;
+      if (!(Klass?.prototype instanceof cc.Component) || !scriptTypes.has(Klass)) {
+        throw new Error('Unsupported addComponent: ' + (type?.name ?? type));
+      }
+      if (destroying || !node.isValid) throw new Error('Cannot add a component during teardown');
+      if (disallowMultiple.has(Klass) && node.getComponent(Klass)) {
+        throw new Error('Duplicate component ' + Klass.name + ' on ' + node.name);
+      }
+      const child = nodes.bindComponent(node, new Klass());
+      const state = { active: false, started: false, tracked: false };
+      try {
+        child.onLoad?.();
+        state.tracked = !!(child.onEnable || child.onDisable || child.start || child.update || child.lateUpdate);
+        added.set(child, state);
+        syncAdded(child, state);
+      } catch (error) {
+        added.delete(child);
+        const index = node._components.indexOf(child);
+        if (index >= 0) node._components.splice(index, 1);
+        clock.unscheduleAll(child);
+        throw error;
+      }
+      return child;
+    }
+    function tickAdded(dt) {
+      for (const [child, state] of added) {
+        if (!child.isValid) {
+          added.delete(child);
+          clock.unscheduleAll(child);
+          if (state.active) child.onDisable?.();
+          child.onDestroy?.();
+          continue;
+        }
+        if (!syncAdded(child, state)) continue;
+        if (!state.started) {
+          state.started = true;
+          child.start?.();
+        }
+        if (child.enabled !== false) child.update?.(dt);
+      }
+    }
     // Additional components in a prefab can share the root's module cache,
     // event subscriptions and scheduler. These are discovered by the project's
     // entry module, keeping page-specific conventions out of the adapter.
@@ -558,6 +617,7 @@ export function createBehaviour(spec, makeModules) {
           switch (event) {
             case 'enable':
               endpoint.active = true;
+              for (const [child, state] of added) syncAdded(child, state);
               for (const child of mounted) child.onEnable?.();
               component.onEnable?.();
               break;
@@ -599,10 +659,14 @@ export function createBehaviour(spec, makeModules) {
               entry.frame?.(component, arg, host);
               component.update?.(arg);
               for (const child of mounted) child.update?.(arg);
+              tickAdded(arg);
               motions.tick(arg);
               clock.flush();
               component.lateUpdate?.(arg);
               for (const child of mounted) child.lateUpdate?.(arg);
+              for (const [child, state] of added) {
+                if (state.started && state.active && child.enabled !== false) child.lateUpdate?.(arg);
+              }
               break;
             }
             case 'click': component.onCanvasClick?.(arg); break;
@@ -611,10 +675,17 @@ export function createBehaviour(spec, makeModules) {
               endpoint.pending.length = 0;
               component.onDisable?.();
               for (const child of mounted) child.onDisable?.();
+              for (const [child, state] of added) syncAdded(child, state);
               break;
             case 'destroy':
+              destroying = true;
+              endpoint.active = false;
               component.onDestroy?.();
               for (const child of mounted) child.onDestroy?.();
+              for (const [child, state] of added) {
+                syncAdded(child, state);
+                child.onDestroy?.();
+              }
               break;
           }
         }
@@ -624,6 +695,7 @@ export function createBehaviour(spec, makeModules) {
         if (event === 'destroy') {
           disconnect();
           for (const skeleton of sheets) detachSheet(skeleton);
+          added.clear();
           nodes.dispose();
           motions.dispose();
           clock.dispose();

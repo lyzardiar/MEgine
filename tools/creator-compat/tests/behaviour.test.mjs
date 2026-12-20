@@ -408,6 +408,66 @@ test('console timers use the component clock, keep labels local and borrow each 
   ]);
 });
 
+test('late script components use their registered name and release cached assets on teardown', async t => {
+  const f = fixture(t);
+  f.write('CreatorScripts/main.ts', `
+    import {Component, Sprite, SpriteFrame, _decorator, resources} from 'cc';
+    export {Greeting} from './Greeting';
+    export const globals = {Message:'ok'};
+    @_decorator.ccclass('Owner') @_decorator.disallowMultiple()
+    class Holder extends Component {
+      items = [];
+      add(asset) { this.items.push(asset.addRef()); }
+      onLoad() { console.log('load'); }
+      onEnable() { console.log('enable'); }
+      start() { console.log('start'); }
+      update() { console.log('tick', this.items[0].refCount); }
+      onDisable() { console.log('disable'); }
+      onDestroy() {
+        for (const asset of this.items) asset.decRef();
+        console.log('destroy', this.items[0].refCount);
+      }
+    }
+    @_decorator.ccclass
+    class Failing extends Component { onLoad() { throw Error('cannot attach'); } }
+    class Unknown extends Component {}
+    export function launch(c) {
+      resources.load('a/spriteFrame', SpriteFrame, (error, frame) => {
+        if (error) throw error;
+        const h = c.icon.addComponent(Holder);
+        if (h !== c.node.getComponent('Owner') || c.getComponent(Holder) !== h || !h.isValid)
+          throw Error('wrong component');
+        h.add(frame);
+        h.add(resources.get('a/spriteFrame'));
+        for (const type of ['Owner', Unknown, Sprite, Failing]) {
+          let failed = false;
+          try { c.node.addComponent(type); } catch { failed = true; }
+          if (!failed) throw Error('bad attachment');
+        }
+        if (c.node.getComponent(Failing) || c.node.getComponents(Holder).length !== 1)
+          throw Error('leaked child');
+      });
+    }`);
+  compileProject(ts, f.project);
+  const api = await evaluate(f.read());
+  const a = instance();
+  let active = true;
+  function invoke(hook) {
+    const ctx = a.context(), info = ctx.getNodeInfo;
+    ctx.getNodeInfo = e => ({ ...info(e), active });
+    api[hook].call(a.receiver, ctx, 0.125);
+  }
+  for (const hook of ['onAwake','onEnable','onStart','onUpdate']) invoke(hook);
+  active = false;
+  invoke('onUpdate');
+  active = true;
+  for (const hook of ['onUpdate','onDisable','onEnable','onUpdate','onDisable','onDestroy']) invoke(hook);
+  assert.deepEqual(a.calls.filter(s => /^\[Greeting\] [a-z]/.test(s)), [
+    'load', 'enable', 'start', 'tick 2', 'disable', 'enable', 'tick 2', 'disable',
+    'enable', 'tick 2', 'disable', 'destroy 0',
+  ].map(s => '[Greeting] ' + s));
+});
+
 test('resources.load snapshots batches, preserves order and caches by asset type', async t => {
   const f = fixture(t);
   f.write('CreatorScripts/main.ts', `

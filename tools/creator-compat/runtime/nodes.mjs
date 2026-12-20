@@ -1,4 +1,4 @@
-export function createNodes(host, clock) {
+export function createNodes(host, clock, scripts) {
     const nodes = new Map();
     const snapshots = new Map();
     let disposed = false;
@@ -167,6 +167,7 @@ export function createNodes(host, clock) {
             return this.node._components.includes(this);
         }
         getComponent(type) { return this.node.getComponent(type); }
+        addComponent(type) { return this.node.addComponent(type); }
         getComponents(type) { return this.node.getComponents(type); }
         getComponentInChildren(type) { return this.node.getComponentInChildren(type); }
         getComponentsInChildren(type) { return this.node.getComponentsInChildren(type); }
@@ -381,7 +382,7 @@ export function createNodes(host, clock) {
         const native = info(node);
         if (!native) return;
         const name = typeof type === 'string' ? type.replace(/^cc\./, '') : null;
-        const klass = name === null ? type : nativeTypes.get(name);
+        const klass = name === null ? type : nativeTypes.get(name) ?? scripts?.classes.get(name);
         const builtin = klass === Label || klass === RichText || klass === Sprite;
         for (const component of node._components) {
             if (typeof klass === 'function' ? component instanceof klass : component.constructor.name === name) {
@@ -651,6 +652,7 @@ export function createNodes(host, clock) {
                 return bindComponent(this, new Skeleton(image));
             }
             if (type !== UIOpacity && type !== 'UIOpacity' && type !== 'cc.UIOpacity') {
+                if (scripts) return scripts.attach(this, type);
                 throw new Error('Unsupported addComponent: ' + (type?.name ?? type));
             }
             const opacity = this.getComponent(UIOpacity);
