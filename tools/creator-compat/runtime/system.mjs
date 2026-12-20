@@ -27,7 +27,13 @@ export function createSystem(host, clock, console) {
   // global. Keep globals on this instance and leave the host realm intact.
   const globals = Object.create(globalThis);
   Object.defineProperties(globals, {
-    globalThis: { value: globals }, localStorage: { value: localStorage },
+    globalThis: { value: globals }, window: { value: globals }, localStorage: { value: localStorage },
+    // Some native Creator scripts call window.onerror directly before
+    // releasing failed assets. Do not intercept actual script exceptions.
+    onerror: { configurable: true, writable: true, value(message, url, line, column, error) {
+      console.warn(message, url || '', line ?? '', column ?? '', error?.stack ?? error ?? '');
+      return false;
+    } },
     console: { value: console }, performance: { value: clock.performance },
     setTimeout: { value: clock.setTimeout }, clearTimeout: { value: clock.clearTimeout },
     setInterval: { value: clock.setInterval }, clearInterval: { value: clock.clearInterval },

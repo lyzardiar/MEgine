@@ -199,6 +199,9 @@ export function bundle(ts, root, settings, resources = {}) {
     ...[createClock, createNodes, createTweens, createSystem, createBehaviour].map(fn => fn.toString()),
     'function makeModules(scope) {',
     '  const { ' + builtins.join(', ') + ' } = scope;',
+    // Older entries can supply an explicit window. Otherwise use the same
+    // instance-local object as globalThis, including while importing modules.
+    ...(globals.includes('window') ? [] : ['  const window = globalThis;']),
     ...globals.map(name => '  let ' + name + ';'),
     '  return {connect(values) {',
     ...globals.map(name => '    if (!Object.hasOwn(values, "' + name + '")) throw new Error("Missing global ' +

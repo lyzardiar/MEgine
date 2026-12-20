@@ -468,6 +468,57 @@ test('late script components use their registered name and release cached assets
   ].map(s => '[Greeting] ' + s));
 });
 
+test('native window aliases are isolated and explicit error reports allow cleanup', async t => {
+  const f = fixture(t);
+  f.write('CreatorScripts/main.ts', `
+    import { sys } from 'cc';
+    export { Greeting } from './Greeting';
+    export const globals = { Message: 'ok' };
+    const saved = window;
+    export function launch(c) {
+      if (saved !== globalThis || saved.window !== saved || saved.localStorage !== sys.localStorage ||
+          saved.console !== console || saved.setTimeout !== setTimeout || sys.isBrowser || saved.marker)
+        throw Error('wrong window');
+      saved.marker = 1;
+      if (window.onerror("missing clip", "sound/test", 106, 0, Error("not found")) !== false)
+        throw Error('wrong default handler');
+      c.title.string = 'released';
+      globalThis.onerror = message => c.title.string = message;
+      c.scheduleOnce(() => saved.onerror('custom'), 0.1);
+    }`);
+  compileProject(ts, f.project);
+  const api = await evaluate(f.read());
+  const runners = [instance(), instance()];
+  for (const a of runners) {
+    for (const hook of ['onAwake', 'onEnable', 'onStart']) {
+      const ctx = a.context();
+      ctx.log.warn = ctx.log.info;
+      api[hook].call(a.receiver, ctx);
+    }
+    assert.equal(a.calls.filter(line => line.includes('missing clip sound/test 106 0')).length, 1);
+    assert.equal(a.calls.at(-1), 'released');
+  }
+  for (const a of runners) {
+    api.onUpdate.call(a.receiver, a.context(), 0.15);
+    assert.equal(a.calls.at(-1), 'custom');
+    api.onDestroy.call(a.receiver, a.context());
+  }
+});
+
+test('an entry can still supply its own window binding', async t => {
+  const f = fixture(t);
+  f.write('CreatorScripts/main.ts', `
+    export { Greeting } from './Greeting';
+    export const globals = { Message: 'ok', window: { marker: 'explicit' } };
+    export function launch(c) { c.title.string = window.marker; }`);
+  const compiled = bundle(ts, f.root, { ...f.settings, globals: ['Message', 'window'] });
+  const api = await evaluate(compiled.output);
+  const a = instance();
+  for (const hook of ['onAwake', 'onEnable', 'onStart']) api[hook].call(a.receiver, a.context());
+  assert.equal(a.calls.at(-1), 'explicit');
+  api.onDestroy.call(a.receiver, a.context());
+});
+
 test('resources.load snapshots batches, preserves order and caches by asset type', async t => {
   const f = fixture(t);
   f.write('CreatorScripts/main.ts', `
