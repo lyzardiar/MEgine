@@ -7,6 +7,13 @@ use serde_json::Value;
 
 pub(in crate::external_projects::cocos) struct Poses(animated::Samples);
 
+#[derive(Clone, Copy, PartialEq)]
+pub(in crate::external_projects::cocos) enum Playback {
+    Loop,
+    Once,
+    Portrait,
+}
+
 impl Poses {
     pub fn sample(
         source: &Source,
@@ -14,7 +21,7 @@ impl Poses {
         raw: &Value,
         animation: &str,
         fps: u32,
-        looping: bool,
+        playback: Playback,
         pixels_per_unit: f32,
     ) -> Result<Self, String> {
         // The once sampler also evaluates slot color and attachment timelines.
@@ -25,12 +32,15 @@ impl Poses {
             raw,
             animation,
             fps,
-            animated::Mode::ScriptComposite { pixels_per_unit },
+            animated::Mode::ScriptComposite {
+                pixels_per_unit,
+                first_only: playback == Playback::Portrait,
+            },
         )?;
-        if looping {
+        if playback == Playback::Loop {
             poses.frames.pop();
         }
-        if poses.frames.len() < 2 {
+        if playback != Playback::Portrait && poses.frames.len() < 2 {
             return Err(format!("Spine clip {animation} needs at least two frames"));
         }
         Ok(Self(poses))

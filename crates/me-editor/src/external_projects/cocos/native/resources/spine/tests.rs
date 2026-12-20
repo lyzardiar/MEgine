@@ -25,6 +25,14 @@ fn script_spine_clips_validate_canvas_selection_and_page_limits() {
     };
     assert!(valid(json!([good])));
     assert!(!valid(json!([good, good])));
+    let mut portrait = good.clone();
+    portrait["poseOnly"] = json!(true);
+    portrait["alias"] = json!("icons/figure");
+    assert!(valid(json!([good, portrait])));
+    for alias in ["../parent", "a//b", "icons/./hero", "icons\\hero", "icons/hero:", "ACTORS/FIGURE/MOVE"] {
+        portrait["alias"] = json!(alias);
+        assert!(!valid(json!([good, portrait])), "{alias}");
+    }
     for (field, bad) in [
         ("fps", json!(0)),
         ("fps", json!(61)),
@@ -128,16 +136,27 @@ fn script_spine_clips_compose_slot_order_motion_and_terminal_frames_without_a_sk
     }
     let mut once = selection("Once");
     once["loop"] = json!(false);
-    run(json!([selection("Move"), once])).unwrap();
+    let mut portrait = selection("Move");
+    portrait["poseOnly"] = json!(true);
+    portrait["alias"] = json!("icons/figure");
+    run(json!([selection("Move"), once, portrait])).unwrap();
     let read =
         |file: &str| serde_json::from_slice::<Value>(&fs::read(out.join(file)).unwrap()).unwrap();
     let map = read(me_project::creator_scripts::RESOURCE_MAP_PATH);
     let settings = read("ProjectSettings/ScriptSprites.json");
     let refs = settings["sprites"].as_array().unwrap();
-    assert_eq!(map.as_object().unwrap().len(), 5);
-    assert_eq!(refs.len(), 5);
+    assert_eq!(map.as_object().unwrap().len(), 6);
+    assert_eq!(refs.len(), 6);
+    let portrait = &map["icons/figure/spriteFrame"];
+    assert!(refs.contains(portrait));
+    assert!(portrait.get("atlas").is_none() && portrait.get("spine").is_none());
+    assert_ne!(portrait["spriteGuid"], map["actors/figure/Move/000"]["spriteGuid"]);
+    let file = out.join(portrait["spritePath"].as_str().unwrap());
+    let thumbnail = image::open(file).unwrap().into_rgba8();
+    assert_eq!(thumbnail.dimensions(), (14, 10));
     assert!(refs.iter().all(|item| item.get("spine").is_none()));
     for (path, record) in map.as_object().unwrap() {
+        if path == "icons/figure/spriteFrame" { continue; }
         assert_eq!(record["spine"]["fps"], 2);
         assert_eq!(record["spine"]["loop"], path.contains("/Move/"));
         assert_eq!(record["spine"]["duration"].as_f64(), Some(1.0));
@@ -168,6 +187,7 @@ fn script_spine_clips_compose_slot_order_motion_and_terminal_frames_without_a_sk
     };
     let first = load("Move/000");
     assert_eq!(first.dimensions(), (12, 8));
+    assert_eq!(first, image::imageops::crop_imm(&thumbnail, 1, 1, 12, 8).to_image());
     assert_eq!(first.get_pixel(4, 2), &green);
     assert_eq!(first.get_pixel(4, 5), &red);
     assert_eq!(first.get_pixel(3, 2), &Rgba([0; 4]));

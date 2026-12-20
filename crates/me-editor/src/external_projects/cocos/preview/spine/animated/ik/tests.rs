@@ -166,6 +166,7 @@ fn spine_ik_local_animated_slots() {
             30,
             Mode::ScriptComposite {
                 pixels_per_unit: 0.19,
+                first_only: false,
             },
         )
         .unwrap();

@@ -2,7 +2,7 @@
 //! identifies the source skeleton and animation; no recipe string is opened.
 use super::{Converter, ScriptSprite, canonical_uuid, error};
 use crate::external_projects::cocos::{
-    native::sprites::write_texture, preview::native_spine::script::Poses,
+    native::sprites::write_texture, preview::native_spine::script::{Playback, Poses},
 };
 use image::RgbaImage;
 use me_asset::{AssetMeta, ImporterKind, SpriteMode};
@@ -24,6 +24,10 @@ const PAGE_EDGE: u32 = 2048;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(in crate::external_projects::cocos::native) struct ScriptSpineClip {
     path: String,
+    #[serde(default)]
+    alias: Option<String>,
+    #[serde(default)]
+    pose_only: bool,
     uuid: String,
     animation: String,
     fps: u32,
@@ -34,6 +38,24 @@ pub(in crate::external_projects::cocos::native) struct ScriptSpineClip {
     skin: String,
     #[serde(rename = "loop", default = "default_loop")]
     looping: bool,
+}
+
+impl ScriptSpineClip {
+    fn resource(&self) -> &str {
+        self.alias.as_deref().unwrap_or(&self.path)
+    }
+
+    fn playback(&self) -> Playback {
+        if self.pose_only { Playback::Portrait } else if self.looping { Playback::Loop } else { Playback::Once }
+    }
+}
+
+fn valid_root(path: &str, suffix_bytes: usize) -> bool {
+    path.len() + suffix_bytes <= 512
+        && !path.contains(['\\', ':'])
+        && !path.chars().any(char::is_control)
+        && !path.split('/').any(|part| part.is_empty() || part == ".")
+        && me_project::relative_path(Path::new(path)).is_ok()
 }
 
 fn default_skin() -> String {
@@ -52,11 +74,9 @@ pub(in crate::external_projects::cocos::native) fn validate_spine(
     }
     let mut roots = HashSet::new();
     for clip in clips {
-        if clip.path.len() > 508
-            || clip.path.contains('\\')
-            || clip.path.chars().any(char::is_control)
-            || clip.path.split('/').any(|part| part == ".")
-            || me_project::relative_path(Path::new(&clip.path)).is_err()
+        if !valid_root(&clip.path, 4)
+            || !valid_root(clip.resource(), if clip.pose_only { "/spriteFrame".len() } else { 4 })
+            || (!clip.pose_only && !clip.resource().contains('/'))
             || clip.path.rsplit_once('/').map(|(_, name)| name) != Some(clip.animation.as_str())
             || clip.animation.trim().is_empty()
             || clip.animation.len() > 256
@@ -71,7 +91,7 @@ pub(in crate::external_projects::cocos::native) fn validate_spine(
                 .iter()
                 .any(|n| !n.is_finite() || n.abs() > 1_000_000.)
             || !(0.001..=16.).contains(&clip.pixels_per_unit)
-            || !roots.insert(clip.path.to_lowercase())
+            || !roots.insert(clip.resource().to_lowercase())
         {
             return Err(format!(
                 "Invalid or duplicate scriptSpineClips selection: {}",
@@ -147,15 +167,18 @@ pub(super) fn import(
             &raw,
             &clip.animation,
             clip.fps,
-            clip.looping,
+            clip.playback(),
             clip.pixels_per_unit,
         )?;
-        timing.insert(
-            clip.path.clone(),
-            json!({
-                "fps":clip.fps,"loop":clip.looping,"duration":poses.duration()
-            }),
-        );
+        let resource = clip.resource();
+        if !clip.pose_only {
+            timing.insert(
+                resource.to_owned(),
+                json!({
+                    "fps":clip.fps,"loop":clip.looping,"duration":poses.duration()
+                }),
+            );
+        }
         frames_left = frames_left
             .checked_sub(poses.len())
             .ok_or("scriptSpineClips exceeds 1024 frames")?;
@@ -166,7 +189,7 @@ pub(super) fn import(
                 .ok_or("scriptSpineClips sheets exceed 128 MiB")?;
         }
         let hash =
-            AssetGuid::from_hash(format!("cocos-spine:{}:{}", asset.id, clip.path).as_bytes());
+            AssetGuid::from_hash(format!("cocos-spine:{}:{}", asset.id, resource).as_bytes());
         let [width, height] = clip.size;
         let mut index = 0;
         let mut visible = false;
@@ -189,12 +212,16 @@ pub(super) fn import(
                     .sprite
                     .add_slice(format!("Pose {index:03}"), [x, y, width, height])
                     .map_err(error)?;
-                let key = format!("{}/{index:03}", clip.path);
+                let key = if clip.pose_only {
+                    format!("{resource}/spriteFrame")
+                } else {
+                    format!("{resource}/{index:03}")
+                };
                 let row = json!({"spritePath":path,"spriteGuid":meta.guid.to_string(),"spriteSliceId":slice});
                 if by_path.insert(key.clone(), row).is_some() {
                     return Err(format!("Duplicate Spine frame key: {key}"));
                 }
-                atlas_keys.push(key);
+                if !clip.pose_only { atlas_keys.push(key); }
                 index += 1;
             }
             meta.sprite.validate(size).map_err(error)?;

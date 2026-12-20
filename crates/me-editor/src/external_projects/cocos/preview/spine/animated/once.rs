@@ -170,10 +170,17 @@ pub(super) fn sample(
         .iter()
         .map(SlotTrack::end)
         .fold(clip.local.duration().max(order.end()), f32::max);
-    let ticks = (duration * fps as f32).round() as usize;
-    if !(1..=360).contains(&ticks) || names.len() * (ticks + 1) > 8192 {
-        return Err(Report::limit());
-    }
+    // A portrait needs exactly the pose at t=0. Avoid rasterizing the
+    // rest of a loop or charging those unused poses against the frame cap.
+    let ticks = if matches!(mode, Mode::ScriptComposite { first_only: true, .. }) {
+        0
+    } else {
+        let ticks = (duration * fps as f32).round() as usize;
+        if !(1..=360).contains(&ticks) || names.len() * (ticks + 1) > 8192 {
+            return Err(Report::limit());
+        }
+        ticks
+    };
     let mut poses = Vec::new();
     let mut templates = vec![None; names.len()];
     let mut budget = 48 * 1024 * 1024_u64;
@@ -181,7 +188,7 @@ pub(super) fn sample(
         source
             .check_cancelled()
             .map_err(|e| Report::unsupported(&format!("{e:?}")))?;
-        let t = duration * (tick as f32 / ticks as f32);
+        let t = if tick == 0 { 0.0 } else { duration * (tick as f32 / ticks as f32) };
         clip.sample(data["bones"].as_array_mut().unwrap(), t, false)
             .map_err(fail)?;
         let slots = data["slots"].as_array_mut().unwrap();
@@ -196,7 +203,7 @@ pub(super) fn sample(
             .collect();
         let mut work = mesh::Budget::default();
         let mut baker = mesh::Baker::new(textures, &mut work);
-        if let Mode::ScriptComposite { pixels_per_unit } = mode {
+        if let Mode::ScriptComposite { pixels_per_unit, .. } = mode {
             baker = baker.for_output(pixels_per_unit);
         }
         let pose = setup(&data, skin, atlas, image, &mut baker)?;

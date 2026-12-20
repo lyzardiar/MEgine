@@ -41,7 +41,7 @@ pub(in crate::external_projects::cocos::preview) struct Samples {
 pub(in crate::external_projects::cocos::preview) enum Mode {
     LoopSlots,
     OnceSlots,
-    ScriptComposite { pixels_per_unit: f32 },
+    ScriptComposite { pixels_per_unit: f32, first_only: bool },
 }
 
 pub(in crate::external_projects::cocos::preview) fn sample(
