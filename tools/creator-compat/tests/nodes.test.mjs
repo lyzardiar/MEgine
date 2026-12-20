@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createNodes } from '../runtime/nodes.mjs';
+import { createTweens } from '../runtime/tween.mjs';
 
 const id = (lo, hi = 7) => ({ lo, hi });
 function fixture() {
@@ -178,6 +179,42 @@ test('BlackFG reads imported image alpha and writes normalized RGBA', () => {
     assert.equal(modes.Second, 1);
     assert.equal(modes[5], 'Fifth');
     assert.equal(cc.clamp(101, 0, 99), 99);
+});
+
+test('Color.lerp supports in-place updates, output aliases and floating color-like objects', () => {
+    const { cc } = fixture();
+    const start = cc.color(0, 255, 2, 1);
+    const end = cc.color(255, 255, 3, 0);
+    const plain = {};
+    assert.equal(cc.Color.lerp(plain, start, end, 0.5), plain);
+    assert.deepEqual(plain, { r: 127.5, g: 255, b: 2.5, a: 0.5 });
+    const receiver = start.clone();
+    assert.equal(receiver.lerp(end, 0.5), receiver);
+    assert.deepEqual(receiver, cc.color(128, 255, 2, 0));
+    assert.equal(cc.Color.lerp(end, start, end, 2), end);
+    assert.deepEqual(end, cc.color(255, 255, 4, 0));
+    assert.deepEqual(start, cc.color(0, 255, 2, 1));
+});
+
+test('a looping button pulse writes sprite tints and stops on navigation', () => {
+    const { cc, root, calls } = fixture();
+    const { tween, Tween, tick } = createTweens();
+    const arrow = root.getChildByName('mask').getComponent(cc.Sprite);
+    const tint = new cc.Color(), green = cc.color(65, 255, 65);
+    const blend = (a, b) => ({ onUpdate(target, ratio) {
+        cc.Color.lerp(tint, a, b, ratio);
+        target.color = tint;
+    } });
+    tween(arrow).to(.5, {}, blend(cc.Color.WHITE, green))
+        .to(.5, {}, blend(green, cc.Color.WHITE)).union().repeatForever().start();
+    for (const red of [160, 65, 160, 255, 160]) {
+        tick(.25);
+        assert.deepEqual(calls.at(-1), [1, 'setImageColor', 1, [red / 255, 1, red / 255, 1]]);
+    }
+    Tween.stopAllByTarget(arrow);
+    const count = calls.length;
+    tick(.5);
+    assert.equal(calls.length, count);
 });
 
 test('countdown Label and RichText share native text tint without changing the image', () => {

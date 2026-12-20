@@ -56,12 +56,31 @@ export function createNodes(host, clock) {
         }
         return values;
     }
+    // Creator Color stores bytes in Uint8ClampedArray (round ties to even).
+    // Reuse one conversion slot so a running tint tween allocates no arrays.
+    const channel = new Uint8ClampedArray(1);
+    function mixChannel(from, to, ratio, bytes) {
+        const value = from + (to - from) * ratio;
+        if (!bytes) return value;
+        channel[0] = value;
+        return channel[0];
+    }
     class Color {
         constructor(r = 0, g = 0, b = 0, a = 255) {
             if (typeof r === 'object') ({ r, g, b, a = 255 } = r);
             this.r = r; this.g = g; this.b = b; this.a = a;
         }
         clone() { return new Color(this); }
+        static lerp(out, from, to, ratio) {
+            const bytes = out instanceof Color;
+            const r = mixChannel(from.r, to.r, ratio, bytes);
+            const g = mixChannel(from.g, to.g, ratio, bytes);
+            const b = mixChannel(from.b, to.b, ratio, bytes);
+            const a = mixChannel(from.a, to.a, ratio, bytes);
+            out.r = r; out.g = g; out.b = b; out.a = a;
+            return out;
+        }
+        lerp(to, ratio) { return Color.lerp(this, this, to, ratio); }
     }
     Color.WHITE = Object.freeze(new Color(255, 255, 255));
     Color.BLACK = Object.freeze(new Color(0, 0, 0));
