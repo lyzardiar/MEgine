@@ -1,0 +1,170 @@
+const types = new Map([
+  ['Node', 'cc.Node'], ['Label', 'cc.Label'], ['RichText', 'cc.RichText'],
+  ['Sprite', 'cc.Sprite'], ['sp.Skeleton', 'sp.Skeleton'],
+]);
+
+// Creator class IDs retain 5 (or 2 in the short form) hex digits. Every
+// remaining group of 12 bits is stored as two base64 characters.
+function scriptIdentity(uuid) {
+  if (typeof uuid !== 'string' ||
+      !/^(?:[a-f\d]{32}|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/i.test(uuid)) {
+    throw new Error('Expected a full script UUID from .ts.meta');
+  }
+  const hex = uuid.toLowerCase().replaceAll('-', '');
+  const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+  const ids = new Set([uuid, uuid.toLowerCase(), hex]);
+  for (const prefix of [5, 2]) {
+    let id = hex.slice(0, prefix);
+    for (let i = prefix; i < hex.length; i += 3) {
+      const value = Number.parseInt(hex.slice(i, i + 3), 16);
+      id += alphabet[value >> 6] + alphabet[value & 63];
+    }
+    ids.add(id);
+  }
+  return { ids, guidBytes: [...Buffer.from(hex, 'hex')] };
+}
+
+export function scanFields(ts, source, className) {
+  const file = ts.createSourceFile('component.ts', source, ts.ScriptTarget.Latest, false, ts.ScriptKind.TS);
+  function fail(node, message) {
+    const pos = file.getLineAndCharacterOfPosition(node.getStart(file));
+    throw new Error(className + ':' + (pos.line + 1) + ':' + (pos.character + 1) + ' ' + message);
+  }
+  if (file.parseDiagnostics.length) {
+    const error = file.parseDiagnostics[0];
+    const pos = file.getLineAndCharacterOfPosition(error.start);
+    throw new Error(className + ':' + (pos.line + 1) + ':' + (pos.character + 1) +
+      ' ' + ts.flattenDiagnosticMessageText(error.messageText, '\n'));
+  }
+
+  function decorators(node, name) {
+    const result = [];
+    for (const decorator of ts.getDecorators(node) ?? []) {
+      const expr = decorator.expression;
+      const call = ts.isCallExpression(expr) ? expr : null;
+      const callee = (call?.expression ?? expr).getText(file);
+      if ([name, '_decorator.' + name, 'cc._decorator.' + name].includes(callee)) {
+        result.push(call?.arguments ?? []);
+      }
+    }
+    if (result.length > 1) fail(node, 'Duplicate @' + name);
+    return result[0];
+  }
+
+  const matches = [];
+  for (const declaration of file.statements) {
+    if (!ts.isClassDeclaration(declaration)) continue;
+    const args = decorators(declaration, 'ccclass');
+    if (!args) continue;
+    if (args.length > 1 || (args.length && !ts.isStringLiteralLike(args[0]))) {
+      fail(declaration, 'Expected a literal @ccclass name');
+    }
+    if ((args[0]?.text ?? declaration.name?.text) === className) matches.push(declaration);
+  }
+  if (matches.length !== 1) throw new Error('Expected exactly one @ccclass for ' + className);
+
+  function entityType(expr) {
+    if (ts.isUnionTypeNode(expr)) {
+      const members = expr.types.filter(t => t.kind !== ts.SyntaxKind.UndefinedKeyword &&
+        !(ts.isLiteralTypeNode(t) && t.literal.kind === ts.SyntaxKind.NullKeyword));
+      if (members.length === 1) return entityType(members[0]);
+    }
+    const name = expr.getText(file).replace(/^cc\./, '');
+    if (!types.has(name)) fail(expr, 'Unsupported property type ' + name);
+    return name;
+  }
+
+  const fields = new Map();
+  for (const member of matches[0].members) {
+    const args = decorators(member, 'property');
+    if (!args) {
+      if (ts.isPropertyDeclaration(member) && ts.getDecorators(member)?.length) {
+        fail(member, 'Unsupported field decorator, expected @property');
+      }
+      continue;
+    }
+    if (!ts.isPropertyDeclaration(member) ||
+        member.modifiers?.some(m => m.kind === ts.SyntaxKind.StaticKeyword) ||
+        !(ts.isIdentifier(member.name) || ts.isStringLiteral(member.name))) {
+      fail(member, 'Expected an instance field for @property');
+    }
+    const name = member.name.text;
+    if (!name || fields.has(name) || Object.hasOwn(Object.prototype, name) ||
+        ['prototype', 'node', '__id__', '__type__'].includes(name)) {
+      fail(member, 'Duplicate or reserved property ' + name);
+    }
+    if (args.length > 1) fail(member, 'Unexpected @property arguments for ' + name);
+    let explicit = args[0];
+    if (explicit && ts.isObjectLiteralExpression(explicit)) {
+      const options = explicit.properties;
+      explicit = undefined;
+      for (const option of options) {
+        if (!ts.isPropertyAssignment(option) || ts.isComputedPropertyName(option.name)) {
+          fail(option, 'Unsupported @property options for ' + name);
+        }
+        if (option.name.text === 'type') {
+          if (explicit) fail(option, 'Ambiguous property type for ' + name);
+          explicit = option.initializer;
+        }
+      }
+    }
+    const declared = member.type && entityType(member.type);
+    const type = explicit ? entityType(explicit) : declared;
+    if (!type || (declared && declared !== type)) fail(member, 'Missing or conflicting type for ' + name);
+    fields.set(name, type);
+  }
+  return fields;
+}
+
+export function scanBindings(ts, { source, uuid, objects, className, ownerComponent }) {
+  if (!Array.isArray(objects) || !className || typeof className !== 'string') {
+    throw new Error('Expected prefab objects and a className');
+  }
+  const { ids, guidBytes } = scriptIdentity(uuid);
+  const fields = scanFields(ts, source, className);
+  const owners = [];
+  const links = new Map();
+  objects.forEach((obj, index) => {
+    if (ids.has(obj?.__type__)) owners.push(index);
+    if (obj?.__type__ !== 'cc.Node' || !Array.isArray(obj._components)) return;
+    for (const ref of obj._components) {
+      const id = ref?.__id__;
+      if (Number.isInteger(id)) links.set(id, links.has(id) ? null : index);
+    }
+  });
+  if (ownerComponent === undefined && owners.length === 1) ownerComponent = owners[0];
+  if (!owners.includes(ownerComponent)) {
+    throw new Error('Missing, ambiguous or mismatched ownerComponent for ' + className + ' (' + uuid + ')');
+  }
+
+  function target(ref, expected, name) {
+    const id = ref?.__id__;
+    if (!Number.isSafeInteger(id) || id < 0 || id >= objects.length || ref.__uuid__ !== undefined ||
+        objects[id]?.__type__ !== expected) {
+      throw new Error(className + '.' + name + ' expected a serialized reference to ' + expected);
+    }
+    return id;
+  }
+
+  function componentNode(id, name) {
+    const node = target(objects[id].node, 'cc.Node', name);
+    if (links.get(id) !== node) {
+      throw new Error(className + '.' + name + ' invalid component backlink for ' + id);
+    }
+    return node;
+  }
+  componentNode(ownerComponent, 'ownerComponent');
+  const bindings = [];
+  for (const [name, type] of fields) {
+    const expected = types.get(type);
+    const id = target(objects[ownerComponent][name], expected, name);
+    const sourceNode = type === 'Node' ? id : componentNode(id, name);
+    // The runtime addresses components by node and type, not by component index.
+    if (type !== 'Node' && objects[sourceNode]._components.some(ref =>
+      ref?.__id__ !== id && objects[ref?.__id__]?.__type__ === expected)) {
+      throw new Error(className + '.' + name + ' ambiguous ' + type + ' on node ' + sourceNode);
+    }
+    bindings.push({ name, type, sourceNode });
+  }
+  return { ownerComponent, bindings, guidBytes };
+}
