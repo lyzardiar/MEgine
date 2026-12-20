@@ -110,6 +110,7 @@ export function createNodes(host, clock) {
             if (this instanceof Sprite) return Boolean(info(this.node).hasImage);
             if (this instanceof Label) return Boolean(info(this.node).hasText);
             if (this instanceof UIOpacity) return groupAlpha(this.node) != null;
+            if (this instanceof UITransform) return fixedRect(this.node) != null;
             return this.node._components.includes(this);
         }
         getComponent(type) { return this.node.getComponent(type); }
@@ -137,6 +138,85 @@ export function createNodes(host, clock) {
     // Both imported components are backed by MEngine Text. Preserve the markup
     // so the native rich-text parser can style the authored runs.
     class RichText extends Label {}
+    // This adapter covers fixed anchors. A stretched RectTransform cannot
+    // expose its sizeDelta as a resolved UITransform content size.
+    function fixedRect(node) {
+        if (typeof host().getFixedRect !== 'function') return null;
+        return read(node, 'fixedRect', 'getFixedRect');
+    }
+    class Size {
+        constructor(width = 0, height = 0) {
+            if (typeof width === 'object') ({ width, height } = width);
+            this.width = width; this.height = height;
+        }
+        clone() { return new Size(this); }
+        get x() { return this.width; }
+        get y() { return this.height; }
+    }
+    class Rect {
+        constructor(x = 0, y = 0, width = 0, height = 0) {
+            if (typeof x === 'object') ({ x, y, width, height } = x);
+            this.x = x; this.y = y; this.width = width; this.height = height;
+        }
+        get xMin() { return this.x; }
+        get yMin() { return this.y; }
+        get xMax() { return this.x + this.width; }
+        get yMax() { return this.y + this.height; }
+        get center() { return new Vec2(this.x + this.width * 0.5, this.y + this.height * 0.5); }
+        contains(p) { return p.x >= this.x && p.y >= this.y && p.x <= this.xMax && p.y <= this.yMax; }
+        clone() { return new Rect(this); }
+    }
+    class UITransform extends Component {
+        _fixed() {
+            const rect = fixedRect(this.node);
+            if (!rect) throw new Error('Only fixed RectTransforms have a content size in this host');
+            return rect;
+        }
+        _write(width, height, ax, ay) {
+            const values = [width, height, ax, ay];
+            if (!values.every(Number.isFinite) || width < 0 || height < 0 || width > 1e6 || height > 1e6 ||
+                ax < 0 || ax > 1 || ay < 0 || ay > 1) throw new RangeError('Invalid fixed UITransform rectangle');
+            const row = values.map(Math.fround);
+            if (row.every((v, i) => v === this._fixed()[i])) return;
+            host().setFixedRect(this.node.entity, row);
+            frame(this.node).fixedRect = row;
+        }
+        get width() { return this._fixed()[0]; }
+        set width(width) { this.setContentSize(width, this.height); }
+        get height() { return this._fixed()[1]; }
+        set height(height) { this.setContentSize(this.width, height); }
+        get contentSize() { return new Size(this.width, this.height); }
+        set contentSize(size) { this.setContentSize(size); }
+        get anchorX() { return this._fixed()[2]; }
+        set anchorX(x) { this.setAnchorPoint(x, this.anchorY); }
+        get anchorY() { return this._fixed()[3]; }
+        set anchorY(y) { this.setAnchorPoint(this.anchorX, y); }
+        get anchorPoint() { return new Vec2(this.anchorX, this.anchorY); }
+        set anchorPoint(p) { this.setAnchorPoint(p); }
+        setContentSize(width, height) {
+            if (typeof width === 'object') ({ width, height } = width);
+            this._write(width, height, this.anchorX, this.anchorY);
+        }
+        setAnchorPoint(x, y) {
+            if (typeof x === 'object') ({ x, y } = x);
+            this._write(this.width, this.height, x, y);
+        }
+        getBoundingBox() {
+            // Parent-local AABB of this rectangle only, including signed scale,
+            // non-central pivot and the native RectTransform Z angle.
+            const [w, h, ax, ay] = this._fixed();
+            const pos = this.node.position, scale = this.node.scale;
+            const radians = this.node.angle * (Math.PI / 180);
+            const cos = Math.cos(radians), sin = Math.sin(radians);
+            const x = w * scale.x, y = h * scale.y;
+            const width = Math.abs(x * cos) + Math.abs(y * sin);
+            const height = Math.abs(y * cos) + Math.abs(x * sin);
+            const cx = x * (0.5 - ax), cy = y * (0.5 - ay);
+            return new Rect(pos.x + cx * cos - cy * sin - width / 2,
+                pos.y + cx * sin + cy * cos - height / 2, width, height);
+        }
+    }
+
     function groupAlpha(node) { return read(node, 'groupAlpha', 'getCanvasGroupAlpha'); }
     class UIOpacity extends Component {
         get opacity() { return groupAlpha(this.node) * 255; }
@@ -187,13 +267,16 @@ export function createNodes(host, clock) {
             yield nativeComponent(node, klass);
         } else if (klass === UIOpacity && groupAlpha(node) != null) {
             yield nativeComponent(node, UIOpacity);
+        } else if (klass === UITransform && fixedRect(node) != null) {
+            yield nativeComponent(node, UITransform);
         } else if (klass === Component) {
             if (native.hasText) yield nativeComponent(node, Label);
             if (native.hasImage) yield nativeComponent(node, Sprite);
             if (groupAlpha(node) != null) yield nativeComponent(node, UIOpacity);
+            if (fixedRect(node) != null) yield nativeComponent(node, UITransform);
         }
     }
-    const nativeTypes = new Map([['Label', Label], ['RichText', RichText], ['Sprite', Sprite], ['UIOpacity', UIOpacity], ['Component', Component]]);
+    const nativeTypes = new Map([['Label', Label], ['RichText', RichText], ['Sprite', Sprite], ['UIOpacity', UIOpacity], ['UITransform', UITransform], ['Component', Component]]);
     function nativeComponent(node, klass) {
         let instance = node._nativeComponents.get(klass);
         if (!instance) {
@@ -389,7 +472,8 @@ export function createNodes(host, clock) {
     }
     return {
         cc: { Vec2, Vec3, v2: (...args) => new Vec2(...args), v3: (...args) => new Vec3(...args),
-            Component, Label, RichText, Sprite, SpriteFrame, Node, UIOpacity, isValid,
+            Component, Label, RichText, Sprite, SpriteFrame, Node, UIOpacity, UITransform, isValid,
+            Size, Rect, size: (...args) => new Size(...args), rect: (...args) => new Rect(...args),
             Color, color: (...args) => new Color(...args), clamp, Enum },
         registerSkeleton(type) { nativeTypes.set('sp.Skeleton', type); },
         nodeFor, bindComponent, beginFrame, dispose,

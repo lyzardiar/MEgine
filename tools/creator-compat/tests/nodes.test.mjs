@@ -264,3 +264,63 @@ test('Vec2 supports projectile direction and zero-length vectors without modifyi
     assert.equal(v2(0, 1).angle(v2(1, 0)), Math.PI / 2);
     assert.equal(v2(0, 1).cross(v2(1, 0)), -1);
 });
+
+function fixedFixture() {
+    const writes = [];
+    let stored = Object.freeze([120, 60, 0.5, 0.5]);
+    const host = {
+        getNodeInfo: () => ({ name: 'unit', active: true, children: [] }),
+        getFixedRect: which => which.lo === 0 ? stored : null,
+        setFixedRect: (target, row) => writes.push([target.lo, ...row]),
+        getAnchoredPosition: () => [100, 200],
+        getRectRotation: () => 90,
+        getTransform: () => ({ position: [0, 0, 0], rotation: [0, 0, 0, 1], scale: [-2, 1, 1] }),
+    };
+    const api = createNodes(() => host, { unscheduleAll() {} });
+    return { ...api, writes, node: api.nodeFor(id(0)), commit(row) {
+        stored = row;
+        api.beginFrame();
+    } };
+}
+
+test('fixed UITransform uses parent coordinates with rotation, signed scale and an off-center pivot', () => {
+    const { cc, node, nodeFor, writes, commit } = fixedFixture();
+    const rect = node.getComponent(cc.UITransform);
+    assert.equal(rect, node.getComponent('cc.UITransform'));
+    assert.equal(nodeFor(id(1)).getComponent(cc.UITransform), null);
+    assert.deepEqual(rect.contentSize, cc.size(120, 60));
+    rect.setContentSize(cc.size(100, 50));
+    rect.setAnchorPoint(cc.v2(0.25, 1));
+    assert.equal(rect.width, 100);
+    assert.equal(rect.anchorY, 1);
+    assert.deepEqual(rect.anchorPoint, cc.v2(0.25, 1));
+    assert.deepEqual(writes, [[0, 100, 50, 0.5, 0.5], [0, 100, 50, 0.25, 1]]);
+    const box = rect.getBoundingBox();
+    for (const [actual, expected] of [[box.xMin, 100], [box.xMax, 150], [box.yMin, 50], [box.yMax, 250]]) {
+        assert.ok(Math.abs(actual - expected) < 1e-6);
+    }
+    assert.ok(box.contains(box.center));
+    rect.contentSize = cc.size(100, 50);
+    assert.equal(writes.length, 2);
+    commit([88, 66, 0.75, 0.25]);
+    assert.equal(rect.height, 66);
+    assert.equal(rect.anchorX, 0.75);
+    assert.equal(cc.isValid(rect), true);
+    commit(null);
+    assert.equal(cc.isValid(rect), false);
+    assert.throws(() => rect.setContentSize(10, 5), /fixed RectTransforms/);
+});
+
+test('UITransform rejects invalid sizes and anchors before staging and keeps its last valid snapshot', () => {
+    const { cc, node, writes } = fixedFixture();
+    const rect = node.getComponent(cc.UITransform);
+    rect.width = 0;
+    rect.anchorX = 0;
+    assert.throws(() => { rect.width = -1; }, /Invalid/);
+    assert.throws(() => rect.setContentSize(8, Infinity), /Invalid/);
+    assert.throws(() => rect.setAnchorPoint(1.00000000001, 0), /Invalid/);
+    assert.throws(() => { rect.anchorY = NaN; }, /Invalid/);
+    assert.deepEqual(writes, [[0, 0, 60, 0.5, 0.5], [0, 0, 60, 0, 0.5]]);
+    assert.deepEqual(rect.contentSize, cc.size(0, 60));
+    assert.deepEqual(rect.anchorPoint, cc.v2(0, 0.5));
+});
