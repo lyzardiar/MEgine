@@ -1,5 +1,6 @@
 use super::*;
 mod draw_order;
+mod portrait_deform;
 use crate::external_projects::cocos::preview::native_spine::curves::Curve;
 
 struct ColorKey {
@@ -123,6 +124,10 @@ pub(super) fn sample(
     mode: Mode,
 ) -> Result<Samples, Report> {
     let fail = |s: String| Report::unsupported(&s);
+    let portrait = matches!(mode, Mode::ScriptComposite { first_only: true, .. });
+    if portrait {
+        portrait_deform::apply(&mut data, skin, animation).map_err(fail)?;
+    }
     let groups = data["animations"][animation]
         .as_object_mut()
         .ok_or_else(|| Report::unsupported("Missing Spine animation"))?;
@@ -172,7 +177,7 @@ pub(super) fn sample(
         .fold(clip.local.duration().max(order.end()), f32::max);
     // A portrait needs exactly the pose at t=0. Avoid rasterizing the
     // rest of a loop or charging those unused poses against the frame cap.
-    let ticks = if matches!(mode, Mode::ScriptComposite { first_only: true, .. }) {
+    let ticks = if portrait {
         0
     } else {
         let ticks = (duration * fps as f32).round() as usize;
