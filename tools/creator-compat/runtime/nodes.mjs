@@ -188,6 +188,7 @@ export function createNodes(host, clock, scripts) {
             return host().audio?.getClipDuration2D?.(target) ?? 0;
         }
         get duration() { return this.getDuration(); }
+        get isValid() { return this.getDuration() > 0; }
     }
     function audioClip(entity, path) {
         const clip = new AudioClip();
@@ -195,15 +196,69 @@ export function createNodes(host, clock, scripts) {
         clip.name = path.slice(path.lastIndexOf('/') + 1);
         return Object.freeze(clip);
     }
+    let nextVoiceSlot = 0;
     class AudioSource extends Component {
         // Match me_audio::VOICE_LIMIT. The native mixer decides whether to
         // steal or reject an excess voice across all scripts in the session.
         static get maxAudioChannel() { return 32; }
         constructor() {
             super();
-            this.clip = null;
-            this.loop = false;
-            this.volume = 1;
+            this._clip = null;
+            this._loop = false;
+            this._volume = 1;
+            this._voiceSlot = 0;
+        }
+        get clip() { return this._clip; }
+        set clip(value) {
+            if (this._clip === value) return;
+            if (value != null && !audioEntities.has(value)) throw new TypeError('Expected an imported AudioClip');
+            this.stop();
+            this._clip = value ?? null;
+        }
+        get loop() { return this._loop; }
+        set loop(value) {
+            const loop = Boolean(value);
+            if (loop === this._loop) return;
+            this._loop = loop;
+            this._updateVoice();
+        }
+        get volume() { return this._volume; }
+        set volume(value) {
+            if (typeof value !== 'number' || Number.isNaN(value)) return;
+            const volume = Math.min(1, Math.max(0, value));
+            if (volume === this._volume) return;
+            this._volume = volume;
+            this._updateVoice();
+        }
+        _updateVoice() {
+            if (!disposed && this._voiceSlot) host().audio.updateVoice2D(this._voiceSlot, this.volume, this.loop);
+        }
+        _voiceState() {
+            return !disposed && this._voiceSlot ? host().audio.getVoiceState2D(this._voiceSlot) : 'stopped';
+        }
+        get playing() { return this._voiceState() === 'playing'; }
+        play() {
+            if (!this.isValid) throw new Error('Invalid AudioSource');
+            if (!this.clip) return;
+            const audio = host().audio;
+            if (this._voiceState() === 'paused') {
+                audio.resumeVoice2D(this._voiceSlot);
+                return;
+            }
+            // Slots are scoped to the native script VM. One-shots never use
+            // a slot, even when the same clip is playing on this component.
+            const slot = this._voiceSlot || ++nextVoiceSlot;
+            if (!audio?.playVoice2D?.(audioEntities.get(this.clip), slot, this.volume, this.loop)) {
+                throw new Error('Unavailable 2D AudioSource for ' + this.clip.name);
+            }
+            this._voiceSlot = slot;
+        }
+        pause() {
+            if (this.playing) host().audio.pauseVoice2D(this._voiceSlot);
+        }
+        stop() {
+            if (!disposed && this._voiceSlot) host().audio.stopVoice2D(this._voiceSlot);
+            this._voiceSlot = 0;
         }
         playOneShot(clip, volumeScale = 1) {
             if (!this.isValid) throw new Error('Invalid AudioSource');
@@ -907,10 +962,11 @@ export function createNodes(host, clock, scripts) {
         },
     };
     function beginFrame() { snapshots.clear(); }
-    function dispose() {
+    function dispose(audio) {
         for (const node of nodes.values()) {
             node._events?.clear();
             for (const component of [...node._components, ...node._nativeComponents.values()]) {
+                if (component instanceof AudioSource && component._voiceSlot) audio?.stopVoice2D(component._voiceSlot);
                 clock.unscheduleAll(component);
             }
         }

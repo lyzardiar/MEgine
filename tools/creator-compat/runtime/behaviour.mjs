@@ -753,7 +753,7 @@ export function createBehaviour(spec, makeModules) {
           disconnect();
           for (const skeleton of sheets) detachSheet(skeleton);
           added.clear();
-          nodes.dispose();
+          nodes.dispose(ctx.audio);
           motions.dispose();
           clock.dispose();
           timers.clear();

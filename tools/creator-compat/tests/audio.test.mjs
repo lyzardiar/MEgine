@@ -106,6 +106,67 @@ test('failed native audio loads stay uncached and retry against the new binding'
   call('onDestroy', 7);
 });
 
+test('component playback follows the active callback, real completion and per-source teardown', async t => {
+  const { output } = fixture(t, `
+    resources.load('sound/pop', AudioClip, (error, clip) => {
+      if (error || !clip.isValid) throw Error('bad clip');
+      const a = page.node.addComponent(AudioSource), b = page.node.addComponent(AudioSource);
+      a.play();
+      if (a.playing) throw Error('empty source');
+      a.clip = b.clip = clip;
+      a.loop = true;
+      a.volume = 1.5;
+      a.play();
+      a.play();
+      b.volume = .4;
+      b.play();
+      a.playOneShot(clip, .3);
+      if (!a.playing || !b.playing) throw Error('source did not start');
+      a.pause();
+      if (a.playing || !b.playing) throw Error('overlapping sources');
+      a.volume = -.1;
+      a.volume = NaN;
+      a.loop = false;
+      page.scheduleOnce(() => {
+        if (b.playing) throw Error('stale playback state');
+        a.play();
+        a.volume = .8;
+        a.clip = clip;
+        if (!a.playing) throw Error('same clip stopped');
+        a.clip = null;
+        if (a.playing || !a.destroy() || a.isValid) throw Error('destroy');
+        b.play();
+      }, .05);
+    });`)();
+  const api = (await import('data:text/javascript;base64,' + Buffer.from(output).toString('base64'))).default;
+  const calls = [], slots = new Map();
+  const entity = { lo:7, hi:1 }, effect = { lo:8, hi:1 }, page = { effect };
+  const call = (hook, frame) => api[hook].call(page, {
+    entity, getNodeInfo:id => ({name:'node'+id.lo, active:true, children:[]}),
+    audio:{
+      getClipDuration2D:() => .25,
+      getVoiceState2D:k => slots.get(k) ?? 'stopped',
+      playOneShot2D:(id, v) => { calls.push([frame,'shot',id.lo,v]); return true; },
+      playVoice2D(id,k,v,loop) { calls.push([frame,'play',id.lo,k,v,loop]); slots.set(k,'playing'); return true; },
+      updateVoice2D(k,v,loop) { calls.push([frame,'update',k,v,loop]); return true; },
+      pauseVoice2D(k) { calls.push([frame,'pause',k]); slots.set(k,'paused'); return true; },
+      resumeVoice2D(k) { calls.push([frame,'resume',k]); slots.set(k,'playing'); return true; },
+      stopVoice2D(k) { calls.push([frame,'stop',k]); slots.delete(k); return true; },
+    },
+  }, .1);
+  for (const hook of ['onAwake','onEnable','onStart']) call(hook, 0);
+  call('onUpdate', 1);
+  slots.delete(2); // Native playback ended between callbacks.
+  call('onUpdate', 2);
+  call('onDestroy', 3);
+  assert.equal(slots.size, 0);
+  assert.deepEqual(calls, [
+    [1,'play',8,1,1,true],[1,'play',8,1,1,true],[1,'play',8,2,.4,false],[1,'shot',8,.3],
+    [1,'pause',1],[1,'update',1,0,true],[1,'update',1,0,false],
+    [2,'resume',1],[2,'update',1,.8,false],[2,'stop',1],[2,'play',8,2,.4,false],[3,'stop',2],
+  ]);
+});
+
 test('audio keys require safe resource names and a declared node field', t => {
   const prepare = fixture(t);
   for (const invalid of [{ '../escape':'effect' }, { 'a':'unknown' }, { 'a':'constructor' }, [], 'bad']) {
