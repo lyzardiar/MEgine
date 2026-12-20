@@ -185,6 +185,7 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
             return object([
                 ("name", info.name.into()), ("parent", optional_entity(info.parent)), ("children", children.into()),
                 ("active", info.active.into()), ("hasText", info.has_text.into()), ("hasImage", info.has_image.into()),
+                ("imageColor", or_null(info.image_color.map(array))),
             ]);
         }
         let writing = op.starts_with("set") || matches!(op.as_str(), "snapCameraFollow" | "consumeCanvasInput");

@@ -22,6 +22,20 @@ impl ScriptHostAdapter for NodeAdapter {
         Some(ScriptImageFillState { draw_mode: SpriteDrawMode::Sliced, fill: ImageFillConfig::DEFAULT })
     }
 
+    fn get_image_color(&self, world: &World, entity: Entity) -> Option<[f32; 4]> {
+        world.get::<ImageRect>(entity)?;
+        Some(world.get::<TestScene>(entity)?.color)
+    }
+
+    fn apply_runtime_command(&self, world: &mut World, entity: Entity, command: ScriptRuntimeCommand) {
+        if let ScriptRuntimeCommand::ImageColor(color) = command
+            && world.get::<ImageRect>(entity).is_some()
+            && let Some(mut scene) = world.get_mut::<TestScene>(entity)
+        {
+            scene.color = color;
+        }
+    }
+
     fn get_anchored_position(&self, world: &World, entity: Entity) -> Option<[f32; 2]> {
         Some(world.get::<ImageRect>(entity)?.0)
     }
@@ -79,6 +93,40 @@ fn node_info_preserves_sibling_order_local_activity_and_entity_generations() {
     app.world.spawn((TestScene::new("tail", 5), ParentEntity(root), SiblingIndex(7)));
     dispatch_canvas_click(&mut app.world, root, 1, None).unwrap();
     assert_eq!(trace(&mut app.world), ["tree", "stale references rejected"]);
+}
+
+#[test]
+fn node_info_image_color_is_frozen_and_refreshes_after_script_overrides() {
+    let project = Project::new();
+    project.write("assets/fade.js", r#"
+        export default {
+            onUpdate(ctx) {
+                const node = ctx.getNodeInfo();
+                if (!node.hasImage || !Object.isFrozen(node.imageColor) ||
+                    node.imageColor.join() !== "0.25,0.5,0.75,0.375") throw Error("authored tint");
+                if (ctx.getNodeInfo(node.children[0]).imageColor !== null) throw Error("missing image");
+                ctx.setImageColor(ctx.entity, [0.25, 0.5, 0.75, 0]);
+                if (ctx.getNodeInfo().imageColor[3] !== 0.375) throw Error("uncommitted color");
+            }
+        };
+    "#);
+    project.write("assets/observe.js", r#"
+        export default {
+            onUpdate(ctx) {
+                if (ctx.getNodeInfo(ctx.entity).imageColor.join() !== "0.25,0.5,0.75,0") throw Error("stale tint");
+                ctx.log.info("transparent");
+            }
+        };
+    "#);
+    let mut app = app();
+    let slots = vec![slot(1, "assets/fade.js"), slot(2, "assets/observe.js")];
+    let scene = TestScene { color: [0.25, 0.5, 0.75, 0.375], ..TestScene::new("panel", 1) };
+    let root = app.world.spawn((scene, ImageRect([0.0; 2]), ScriptComponents::from_slots(slots, 3))).id();
+    app.world.spawn((TestScene::new("label", 2), ParentEntity(root)));
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None).with_adapter(NodeAdapter)).unwrap();
+    app.tick(0.0);
+    assert_eq!(trace(&mut app.world), ["transparent"]);
+    assert_eq!(app.world.get::<TestScene>(root).unwrap().color, [0.25, 0.5, 0.75, 0.0]);
 }
 
 #[test]

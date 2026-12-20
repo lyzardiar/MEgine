@@ -159,6 +159,8 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
         value.set("active", info.active)?;
         value.set("hasText", info.has_text)?;
         value.set("hasImage", info.has_image)?;
+        let color = info.image_color.map(|rgba| array(ctx, rgba)).transpose()?;
+        value.set("imageColor", or_null(ctx, color)?)?;
         return Ok(value.into_value());
     }
     let level = match op {

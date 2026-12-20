@@ -103,6 +103,8 @@ pub trait ScriptHostAdapter {
 
     fn get_canvas_group(&self, _world: &World, _entity: Entity) -> Option<CanvasGroupState> { None }
     fn get_image_fill(&self, _world: &World, _entity: Entity) -> Option<ScriptImageFillState> { None }
+    /// Local UiImage tint in normalized RGBA, before any inherited CanvasGroup opacity.
+    fn get_image_color(&self, _world: &World, _entity: Entity) -> Option<[f32; 4]> { None }
 
     /// Edit attached Image fill state, returning whether it changed. None means no Image exists.
     fn apply_image_fill(&self, _world: &mut World, _entity: Entity, _patch: ScriptImageFillPatch) -> Option<bool> { None }

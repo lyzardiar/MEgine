@@ -58,6 +58,7 @@ pub(crate) struct EntitySnapshot {
     pub(super) sorting_group: Option<SortingGroupState>,
     pub(super) canvas_group: Option<CanvasGroupState>,
     pub(super) image_fill: Option<ScriptImageFillState>,
+    image_color: Option<[f32; 4]>,
     pub(super) active: bool,
     pub(super) transform: Option<LocalTransform>,
     pub(super) text: Option<String>,
@@ -85,6 +86,7 @@ pub(super) struct NodeInfo<'a> {
     pub active: bool,
     pub has_text: bool,
     pub has_image: bool,
+    pub image_color: Option<[f32; 4]>,
 }
 
 impl Snapshot {
@@ -97,6 +99,7 @@ impl Snapshot {
             active: state.active_self,
             has_text: state.text.is_some(),
             has_image: state.image_fill.is_some(),
+            image_color: state.image_color,
         })
     }
 
@@ -128,6 +131,7 @@ impl Snapshot {
             });
             let parent = parent.map(|parent| parent.0);
             if let Some(parent) = parent { snapshot.children.entry(parent).or_default().push(entity); }
+            let image_fill = adapter.get_image_fill(world, entity);
             snapshot.entities.insert(entity, EntitySnapshot {
                 name, parent, active_self: active.is_none_or(|flag| flag.0),
                 anchored_position: adapter.get_anchored_position(world, entity),
@@ -137,7 +141,8 @@ impl Snapshot {
                 drop_zone: adapter.get_drop_zone(world, entity),
                 sorting_group: adapter.get_sorting_group(world, entity),
                 canvas_group: adapter.get_canvas_group(world, entity),
-                image_fill: adapter.get_image_fill(world, entity),
+                image_fill,
+                image_color: image_fill.and_then(|_| adapter.get_image_color(world, entity)),
                 active: hierarchy.is_active(entity),
                 transform: transform.copied(),
                 text: adapter.get_text(world, entity).map(str::to_owned),
@@ -305,6 +310,7 @@ impl StagedOp {
                     let refresh_motion = matches!(command, BodyVelocity2D(_) | BodyFrozen2D(_));
                     let refresh_fixed = matches!(command, FixedJointEnabled(_) | FixedJointConnectedBody(_));
                     let refresh_mask = matches!(command, CollisionMask3D(_));
+                    let refresh_image_color = matches!(command, ImageColor(_));
                     let refresh_hinge = matches!(command, HingeJointEnabled(_) | HingeJointLimits { .. } | HingeJointMotor { .. });
                     // The adapter has no change query for these commands. Refresh conservatively.
                     if let Some(changed) = layout_changed {
@@ -313,6 +319,7 @@ impl StagedOp {
                     adapter.apply_runtime_command(world, entity, command);
                     if let Some(snapshot) = snapshot {
                         if refresh_mask { snapshot.collision_mask_3d = adapter.get_collision_mask_3d(world, entity); }
+                        if refresh_image_color { snapshot.image_color = adapter.get_image_color(world, entity); }
                         if refresh_motion { snapshot.body_motion = adapter.get_body_motion_2d(world, entity); }
                         if refresh_fixed { snapshot.fixed_joint = adapter.get_fixed_joint_2d(world, entity).map(Box::new); }
                         if refresh_hinge { snapshot.hinge_joint = adapter.get_hinge_joint_2d(world, entity).map(Box::new); }

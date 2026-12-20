@@ -324,6 +324,8 @@ export type ScriptNodeInfo = Readonly<{
   active: boolean;
   hasText: boolean;
   hasImage: boolean;
+  /** Committed local UiImage tint in normalized RGBA, before inherited opacity. */
+  imageColor: Readonly<ScriptRgba> | null;
 }>;
 export type CanvasLayoutRect = readonly [minX: number, minY: number, width: number, height: number];
 export type CanvasLayoutRects = Readonly<{ local: CanvasLayoutRect; parent: CanvasLayoutRect }>;

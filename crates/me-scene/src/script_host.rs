@@ -55,6 +55,19 @@ mod tests {
     use me_script::{CanvasGroupState, CanvasGroupWrite};
 
     #[test]
+    fn scene_node_api_image_color_reads_local_tint_and_preserves_zero_alpha() {
+        let mut world = World::new();
+        let host = SceneScriptHost;
+        let node = world.spawn(LocalTransform::IDENTITY).id();
+        assert_eq!(host.get_image_color(&world, node), None);
+        world.entity_mut(node).insert(UiImage { color: [-0.5, 1.25, f32::NAN, 0.375], ..Default::default() });
+        assert_eq!(host.get_image_color(&world, node), Some([0.0, 1.0, 1.0, 0.375]));
+        let tint = [0.25, 0.5, 0.75, 0.0];
+        host.apply_runtime_command(&mut world, node, ScriptRuntimeCommand::ImageColor(tint));
+        assert_eq!(host.get_image_color(&world, node), Some(tint));
+    }
+
+    #[test]
     fn scene_node_api_anchored_position_changes_only_rect_offset() {
         let mut world = World::new();
         let host = SceneScriptHost;
@@ -403,6 +416,10 @@ impl ScriptHostAdapter for SceneScriptHost {
 
     fn set_sprite_color(&self, world: &mut World, entity: Entity, rgba: [f32; 4]) {
         if let Some(mut sprite) = world.get_mut::<SpriteRenderer>(entity) { sprite.color = rgba; }
+    }
+
+    fn get_image_color(&self, world: &World, entity: Entity) -> Option<[f32; 4]> {
+        Some(crate::normalize_state_color(world.get::<UiImage>(entity)?.color, [1.0; 4]))
     }
 
     fn get_image_fill(&self, world: &World, entity: Entity) -> Option<ScriptImageFillState> {
