@@ -1,7 +1,7 @@
 import { lstatSync, readFileSync, realpathSync, renameSync, writeFileSync, unlinkSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
-import { bundle, checkGenerated, sha256 } from './bundle.mjs';
+import { bundle, checkGenerated, sha256, validateResourceRoots } from './bundle.mjs';
 import { retireMap } from './sidecars.mjs';
 import { cache, snapshot } from './cache.mjs';
 import { scanClicks, validateHandlers } from './clicks.mjs';
@@ -93,6 +93,28 @@ function configuration(project) {
   return { id: sha256(JSON.stringify([settings, rows])), settings: json(settings), resources: json(rows) };
 }
 
+// Preparing a recipe happens before the native importer has assigned GUIDs.
+// Only an installed project can require its declared roots to resolve.
+function requireResourceRoots(components, resources) {
+  const missing = new Map();
+  for (const component of components) {
+    validateResourceRoots(component.resourceRoots);
+    for (const root of component.resourceRoots ?? []) missing.set(root, component.className);
+  }
+  if (!missing.size) return;
+  for (const key of Object.keys(resources ?? {})) {
+    if (key.length > 512) throw new Error('Invalid SpriteFrame key in ' + resourcesFile);
+    missing.delete(key);
+    for (let i = key.indexOf('/'); i >= 0; i = key.indexOf('/', i + 1)) {
+      missing.delete(key.slice(0, i));
+    }
+    if (!missing.size) return;
+  }
+  const [[root, owner]] = missing;
+  throw new Error('Missing resource root "' + root + '" for ' + owner +
+    '. Restore ' + resourcesFile + ' from the matching project or reimport the referenced assets.');
+}
+
 export function compileProject(compiler, folder) {
   const project = rootPath(folder);
   const root = rootPath(path.join(project, 'CreatorScripts'));
@@ -101,6 +123,7 @@ export function compileProject(compiler, folder) {
   if (schemaVersion !== 1 || !Array.isArray(components) || !components.length || components.length > 64) {
     throw new Error('Unsupported or empty ' + settingsFile);
   }
+  requireResourceRoots(components, resources);
   const view = snapshot(root, id);
   const incremental = cache(project, view);
   const seen = new Set();

@@ -264,6 +264,23 @@ test('explicitly deferred properties and supplemental controls revalidate before
   assert.throws(() => compileProject(ts, f.project), /deferred field reward/);
 });
 
+test('missing resource maps and partial roots stop cached Play before replacing scripts', t => {
+  const f = fixture(t);
+  f.write('ProjectSettings/CreatorScripts.json', { schemaVersion: 1,
+    components: [{ ...f.settings, resourceRoots: ['a', 'a/spriteFrame'] }] });
+  compileProject(ts, f.project);
+  assert.equal(compileProject(ts, f.project).reused, 1);
+  const before = f.read();
+  rmSync(path.join(f.project, 'Migration/script-resources.json'));
+  const run = () => compileProject(() => { throw Error('unexpected compilation'); }, f.project);
+  assert.throws(run, /Missing resource root "a".*Greeting.*script-resources\.json/);
+  f.write('Migration/script-resources.json', { 'ab/spriteFrame': ref, 'a/other/spriteFrame': ref });
+  assert.throws(run, /Missing resource root "a\/spriteFrame"/);
+  assert.equal(f.read(), before);
+  f.write('Migration/script-resources.json', { 'a/spriteFrame': ref });
+  assert.equal(run().reused, 1);
+});
+
 test('atlas frame loading preserves identity, path boundaries and strict native references', async t => {
   const f = fixture(t);
   f.write('CreatorScripts/main.ts', `

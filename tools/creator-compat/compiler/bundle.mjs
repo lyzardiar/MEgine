@@ -30,23 +30,28 @@ function checkGlobals(ts, globals) {
   }
 }
 
-// Project resource tables are data. Keep the native image reference separate
-// from atlas metadata, and let a behaviour carry only its own resource roots.
-function spriteResources(resources, roots) {
-  const safe = s => typeof s === 'string' && Buffer.byteLength(s) <= 512 &&
+const safeResourcePath = s => typeof s === 'string' && Buffer.byteLength(s) <= 512 &&
     !/[\\:\u0000-\u001f\u007f]/.test(s) && s.split('/').every(p => p && p !== '.' && p !== '..');
-  if (!resources || Array.isArray(resources) || typeof resources !== 'object') throw new Error('Invalid SpriteFrame map');
-  if (roots !== undefined && (!Array.isArray(roots) || roots.some(r => !safe(r)) ||
+
+export function validateResourceRoots(roots) {
+  if (roots !== undefined && (!Array.isArray(roots) || roots.some(r => !safeResourcePath(r)) ||
       roots.length > 512 || new Set(roots).size !== roots.length)) {
     throw new Error('Expected unique SpriteFrame resource roots');
   }
+}
+
+// Project resource tables are data. Keep the native image reference separate
+// from atlas metadata, and let a behaviour carry only its own resource roots.
+function spriteResources(resources, roots) {
+  if (!resources || Array.isArray(resources) || typeof resources !== 'object') throw new Error('Invalid SpriteFrame map');
+  validateResourceRoots(roots);
   const frames = Object.create(null), atlases = Object.create(null);
   const skeletons = Object.create(null), clips = new Map();
   for (const [key, ref] of Object.entries(resources)) {
     const i = key.lastIndexOf('/');
-    if (i < 1 || !safe(key) || (ref?.atlas !== true && !key.endsWith('/spriteFrame')) ||
+    if (i < 1 || !safeResourcePath(key) || (ref?.atlas !== true && !key.endsWith('/spriteFrame')) ||
         (ref?.atlas !== undefined && typeof ref.atlas !== 'boolean') ||
-        !safe(ref?.spritePath) || !ref.spritePath.startsWith('assets/') ||
+        !safeResourcePath(ref?.spritePath) || !ref.spritePath.startsWith('assets/') ||
         typeof ref.spriteGuid !== 'string' || !ref.spriteGuid || !Number.isSafeInteger(ref.spriteSliceId ?? 0) ||
         ref.spriteSliceId < 0) throw new Error('Invalid SpriteFrame ' + key);
     const path = key.slice(0, i), name = key.slice(i + 1);
