@@ -1,5 +1,6 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
+import { projectClass } from './projection.mjs';
 
 const reserved = new Set([...Object.getOwnPropertyNames(Object.prototype), 'prototype']);
 const extensions = ['.ts', '.js', '.json'];
@@ -134,11 +135,19 @@ function dependencies(ts, id, code, resolve) {
 }
 
 export function compileGraph(ts, {
-  root, entry, redirects = {}, externals = ['cc', 'cc/env'],
+  root, entry, redirects = {}, projections = {}, externals = ['cc', 'cc/env'],
   maxModules = 4096, maxBytes = 64 * 1024 * 1024, sourceMap = false,
 }) {
   for (const [name, limit] of Object.entries({ maxModules, maxBytes })) {
     if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Invalid ' + name);
+  }
+  if (!projections || typeof projections !== 'object' || Array.isArray(projections)) {
+    throw new Error('Expected a map of TypeScript class projections');
+  }
+  const selected = new Map();
+  for (const [file, selection] of Object.entries(projections)) {
+    if (projectId(file) !== file || !file.endsWith('.ts')) throw new Error('Invalid projection path ' + file);
+    selected.set(file, selection);
   }
   const lookup = projectFiles(root);
   const aliases = new Map();
@@ -197,12 +206,17 @@ export function compileGraph(ts, {
   for (const [id, file] of queue) {
     try {
       const source = readFileSync(file, 'utf8').replace(/^\uFEFF/, '');
-      const emitted = transpile(ts, id, source, sourceMap && id.endsWith('.ts'));
+      // Read the current original file on each miss. Projected methods keep
+      // their authored coordinates and imports still resolve from this ID.
+      const input = selected.has(id) ? projectClass(ts, id, source, selected.get(id)) : source;
+      const emitted = transpile(ts, id, input, sourceMap && id.endsWith('.ts'));
+      selected.delete(id);
       const deps = id.endsWith('.json') ? {} : dependencies(ts, id, emitted.code, resolve);
       modules[id] = { ...emitted, deps };
     } catch (error) {
       throw new Error('Compiling ' + id + '\n' + error.message, { cause: error });
     }
   }
+  if (selected.size) throw new Error('Unreachable projection ' + [...selected.keys()].join(', '));
   return { entry: main, modules, files: [...queue.keys()] };
 }

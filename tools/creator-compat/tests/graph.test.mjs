@@ -156,3 +156,33 @@ test('limits source bytes and modules, counting each reachable file once', t => 
   assert.throws(() => compileGraph(ts, { ...options, maxBytes: maxBytes - 1 }), /maxBytes/);
   assert.throws(() => compileGraph(ts, { ...options, maxModules: 1 }), /maxModules/);
 });
+
+test('selected original methods reload with their own imports and source paths', t => {
+  const original = [
+    'import { coins } from "./rewards";',
+    'import service from "./unavailable";',
+    'class Model extends UnavailableBase {',
+    '  displayed() { return coins + 1; }',
+    '  request() { return service.post(); }',
+    '}', 'throw new Error("not an entry point");',
+  ].join('\r\n');
+  const p = project(t, {
+    'assets/main.ts': "export {default} from './logic/model';",
+    'assets/logic/model.ts': original,
+    'assets/logic/rewards.ts': 'export const coins = 10;',
+  });
+  const key = 'assets/logic/model.ts';
+  const selection = { className:'Model', members:['displayed'], mode:'defaultInstance' };
+  const graph = (projections = { [key]: selection }) => compileGraph(ts, { ...p, projections, sourceMap:true });
+  const module = graph().modules[key];
+  assert.match(module.code, /coins \+ 1/);
+  assert.doesNotMatch(module.code, /unavailable|request|entry point/);
+  assert.deepEqual(module.map.sources, ['CreatorScripts/' + key]);
+  assert.deepEqual(module.deps, { './rewards':'assets/logic/rewards.ts' });
+  writeFileSync(path.join(p.root, key), original.replace('coins + 1', 'coins + 2'));
+  assert.match(graph().modules[key].code, /coins \+ 2/);
+  assert.throws(() => graph({ [key]:selection, 'missing.ts':selection }), /Unreachable/);
+  assert.throws(() => graph({ '../missing.ts':selection }), /project path/);
+  writeFileSync(path.join(p.root, key), original.replace('displayed', 'renamed'));
+  assert.throws(() => graph(), /Missing projection member/);
+});
