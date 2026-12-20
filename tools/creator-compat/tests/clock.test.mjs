@@ -304,3 +304,18 @@ test("disposal cancels timers, queued reactions and pending promises from the ol
   assert.deepEqual(errors, []);
   assert.equal(clock.setTimeout(() => calls.push("new timer")), 0);
 });
+
+test("performance.now follows only simulation time, including scaled steps", () => {
+  const { clock } = fixture();
+  const values = [];
+  clock.setTimeout(() => values.push(clock.performance.now()), 100);
+  clock.tick(0.05);
+  for (const step of [0, -1, NaN, Infinity]) clock.tick(step);
+  assert.equal(clock.performance.now(), 50);
+  clock.tick(0.075);
+  assert.deepEqual(values, [125]);
+  assert.equal(fixture().clock.performance.now(), 0);
+  clock.dispose();
+  clock.tick(3);
+  assert.equal(clock.performance.now(), 125);
+});

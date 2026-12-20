@@ -205,3 +205,21 @@ test('async sprite callbacks can check node and component lifetime independently
     dispose();
     assert.equal(cc.isValid(root), false);
 });
+
+test('Vec2 supports projectile direction and zero-length vectors without modifying inputs', () => {
+    const { v2, Vec2 } = createNodes(null, null).cc;
+    const from = v2(1, 8), to = v2(4, 4);
+    assert.equal(Vec2.distance(from, to), 5);
+    const dir = to.clone().subtract(from);
+    assert.equal(dir.lengthSqr(), 25);
+    assert.equal(dir.normalize(), dir);
+    assert.ok(Math.abs(dir.x - 0.6) < 1e-12);
+    assert.equal(dir.y, -0.8);
+    assert.ok(Vec2.distance(dir.multiplyScalar(5).add(from), to) < 1e-12);
+    assert.deepEqual(from, v2(1, 8));
+    assert.deepEqual(to, v2(4, 4));
+    assert.deepEqual(v2().normalize(), v2(0, 0));
+    assert.equal(v2().angle(to), 0);
+    assert.equal(v2(0, 1).angle(v2(1, 0)), Math.PI / 2);
+    assert.equal(v2(0, 1).cross(v2(1, 0)), -1);
+});

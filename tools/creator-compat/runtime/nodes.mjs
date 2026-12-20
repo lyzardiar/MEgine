@@ -11,6 +11,25 @@ export function createNodes(host, clock) {
             return this;
         }
         clone() { return new Vec2(this); }
+        lengthSqr() { return this.x * this.x + this.y * this.y; }
+        length() { return Math.sqrt(this.lengthSqr()); }
+        normalize() {
+            const length = this.length();
+            return length > 0 ? this.multiplyScalar(1 / length) : this;
+        }
+        multiplyScalar(s) { this.x *= s; this.y *= s; return this; }
+        add(other) { this.x += other.x; this.y += other.y; return this; }
+        subtract(other) { this.x -= other.x; this.y -= other.y; return this; }
+        dot(other) { return this.x * other.x + this.y * other.y; }
+        cross(other) { return this.x * other.y - this.y * other.x; }
+        angle(other) {
+            const lengths = Math.sqrt(this.lengthSqr() * (other.x * other.x + other.y * other.y));
+            return lengths === 0 ? 0 : Math.acos(clamp(this.dot(other) / lengths, -1, 1));
+        }
+        static distance(a, b) {
+            const dx = a.x - b.x, dy = a.y - b.y;
+            return Math.sqrt(dx * dx + dy * dy);
+        }
     }
     class Vec3 {
         constructor(x = 0, y = 0, z = 0) { this.set(x, y, z); }

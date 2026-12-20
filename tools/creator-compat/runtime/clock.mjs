@@ -7,6 +7,10 @@ export function createClock(reportError) {
   const jobs = [];
   const unhandled = new Set();
   let nextId = 1;
+  let elapsedSeconds = 0;
+  // A component's monotonic time follows Play. No wall clock can advance it
+  // while paused, between callbacks, or after the instance was destroyed.
+  const performance = Object.freeze({ now: () => elapsedSeconds * 1000 });
   let disposed = false;
   let ticking = false;
   let flushing = false;
@@ -82,6 +86,7 @@ export function createClock(reportError) {
     ticking = true;
     try {
       const delta = seconds(dt);
+      elapsedSeconds += delta;
       // A snapshot prevents new timers created inside callbacks from firing
       // during this tick. The Map still provides live cancellation.
       for (const timer of Array.from(timers.values())) {
@@ -313,7 +318,7 @@ export function createClock(reportError) {
   }
 
   return {
-    Promise: FramePromise,
+    performance, Promise: FramePromise,
     setTimeout, clearTimeout, setInterval, clearInterval,
     schedule, unschedule, unscheduleAll,
     tick, flush, dispose,

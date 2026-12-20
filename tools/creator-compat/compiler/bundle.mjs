@@ -8,7 +8,7 @@ import { createBehaviour } from '../runtime/behaviour.mjs';
 
 const engineHooks = new Set(['fields', 'reloadState', 'onAwake', 'onEnable', 'onStart', 'onUpdate',
   'onDisable', 'onDestroy', 'onCanvasClick', 'prototype', 'constructor', '__proto__', 'node']);
-const builtins = ['Promise', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'console'];
+const builtins = ['Promise', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'console', 'performance'];
 const spelling = /^[a-zA-Z_$][a-zA-Z_$0-9]{0,63}$/;
 
 function field(name) {
