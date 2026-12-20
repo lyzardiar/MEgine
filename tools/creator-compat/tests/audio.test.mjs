@@ -12,13 +12,15 @@ function fixture(t) {
   const uuid = '10be8b5b-99b3-4ec4-9ef4-b002be4eaaca';
   writeFileSync(path.join(dir, 'Sound.ts.meta'), JSON.stringify({ uuid }));
   writeFileSync(path.join(dir, 'Sound.ts'), `
-    import { Component, AudioClip, AudioSource, resources, _decorator } from 'cc';
+    import { Asset, Component, AudioClip, AudioSource, resources, _decorator } from 'cc';
     @_decorator.ccclass('Sound') export class Sound extends Component {}
     export function launch(page) {
       const emitter = page.node.addComponent(AudioSource);
       if (page.node.getComponent('cc.AudioSource') !== emitter || AudioSource.maxAudioChannel < 1) throw Error('audio component');
       resources.load('sound/pop', (err, clip) => {
         if (err || clip.name !== 'pop' || !(clip instanceof AudioClip)) throw (err || Error('invalid clip'));
+        if (!(clip instanceof Asset) || clip.addRef().refCount !== 1 || clip.decRef().refCount !== 0)
+          throw Error('bad immutable clip ref count');
         if (clip.duration !== .25) throw Error('bad duration');
         emitter.playOneShot(clip, .75);
         resources.load('sound/pop', AudioClip, (error, again) => {

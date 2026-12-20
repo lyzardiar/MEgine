@@ -140,6 +140,22 @@ export function createNodes(host, clock) {
         frame(node).transform = trs;
     }
 
+    // The native scene retains the underlying assets. Track explicit script
+    // references separately, including on immutable handles such as AudioClip.
+    const assetRefs = new WeakMap();
+    class Asset {
+        get refCount() { return assetRefs.get(this) ?? 0; }
+        addRef() {
+            assetRefs.set(this, this.refCount + 1);
+            return this;
+        }
+        decRef() {
+            const count = this.refCount;
+            if (count > 1) assetRefs.set(this, count - 1);
+            else assetRefs.delete(this);
+            return this;
+        }
+    }
     class Component {
         constructor() { this.node = null; }
         get isValid() {
@@ -164,7 +180,7 @@ export function createNodes(host, clock) {
     // Each clip is backed by a checked entity binding. The host is borrowed
     // on each call, even for clips cached by the game's sound pool.
     const audioEntities = new WeakMap();
-    class AudioClip {
+    class AudioClip extends Asset {
         getDuration() {
             const target = audioEntities.get(this);
             if (!target || disposed) return 0;
@@ -337,8 +353,8 @@ export function createNodes(host, clock) {
             data.groupAlpha = alpha;
         }
     }
-    class SpriteFrame {
-        constructor(ref = null) { this.nativeRef = ref && { ...ref }; }
+    class SpriteFrame extends Asset {
+        constructor(ref = null) { super(); this.nativeRef = ref && { ...ref }; }
     }
     class Sprite extends Component {
         constructor() { super(); this._spriteFrame = null; }
@@ -478,8 +494,8 @@ export function createNodes(host, clock) {
     // container. Render order and entity identities stay fixed. Detached nodes
     // are hidden until the source completes its (possibly async) initialization.
     const pools = new WeakMap(), containers = new WeakMap(), slots = new WeakMap();
-    class Prefab {
-        constructor(name = '') { this.name = name; }
+    class Prefab extends Asset {
+        constructor(name = '') { super(); this.name = name; }
         get isValid() { return !disposed && !!pools.get(this)?.parent.isValid; }
     }
     function prefabPool(parent, { name, prepare, attach } = {}) {
@@ -787,7 +803,7 @@ export function createNodes(host, clock) {
     }
     return {
         cc: { view, EventTarget, Quat, quat: (...args) => new Quat(...args), Vec2, Vec3, v2: (...args) => new Vec2(...args), v3: (...args) => new Vec3(...args),
-            Component, Label, RichText, Sprite, SpriteFrame, Node, UIOpacity, UITransform, AudioClip, AudioSource, Prefab, instantiate, isValid,
+            Asset, Component, Label, RichText, Sprite, SpriteFrame, Node, UIOpacity, UITransform, AudioClip, AudioSource, Prefab, instantiate, isValid,
             Size, Rect, size: (...args) => new Size(...args), rect: (...args) => new Rect(...args),
             random, randomRange, randomRangeInt, setRandGenerator,
             CCInteger: new PrimitiveType('Integer', 0), CCFloat: new PrimitiveType('Float', 0),

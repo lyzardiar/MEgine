@@ -192,8 +192,9 @@ export function createBehaviour(spec, makeModules) {
       }
       return frames.get(path);
     }
-    cc.SpriteAtlas = class SpriteAtlas {
+    cc.SpriteAtlas = class SpriteAtlas extends cc.Asset {
       constructor(path) {
+        super();
         this.name = path.slice(path.lastIndexOf('/') + 1);
         this.frames = new Map(spec.atlases[path].map(name => [name, frameAt(path + '/' + name)]));
       }
@@ -203,10 +204,10 @@ export function createBehaviour(spec, makeModules) {
     // Explicit resource references are separate from the instance's lookup
     // cache. SpriteAtlas, SpriteFrame and SkeletonData share the same poses.
     const skeletons = new Map();
-    class SkeletonData {
+    class SkeletonData extends cc.Asset {
       constructor(path) {
+        super();
         this.name = path.slice(path.lastIndexOf('/') + 1);
-        this.refCount = 0;
         this.animations = new Map();
         for (const [name, clip] of Object.entries(spec.skeletons[path])) {
           const root = path + '/' + name;
@@ -214,8 +215,6 @@ export function createBehaviour(spec, makeModules) {
           this.animations.set(name, { ...clip, poses });
         }
       }
-      addRef() { this.refCount++; return this; }
-      decRef() { if (this.refCount > 0) this.refCount--; return this; }
     }
     const audioClips = new Map();
     function resourceType(path) {

@@ -32,6 +32,9 @@ test('prefab slots stay hidden during async work and publish their mounted compo
     attach(item, i) { hooks.push(['attach', item.name, i]); },
   });
   assert.ok(prefab instanceof cc.Prefab);
+  assert.ok(prefab instanceof cc.Asset);
+  assert.equal(prefab.addRef().refCount, 1);
+  assert.equal(prefab.decRef().refCount, 0);
   assert.equal(prefab.name, 'reward');
   assert.deepEqual(parent.children, []);
   assert.equal(parent.getComponentInChildren(Icon), null);

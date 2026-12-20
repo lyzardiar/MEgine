@@ -411,7 +411,7 @@ test('console timers use the component clock, keep labels local and borrow each 
 test('resources.load snapshots batches, preserves order and caches by asset type', async t => {
   const f = fixture(t);
   f.write('CreatorScripts/main.ts', `
-    import { resources, SpriteAtlas, SpriteFrame } from 'cc';
+    import { Asset, resources, SpriteAtlas, SpriteFrame } from 'cc';
     export {Greeting} from './Greeting';
     export const globals = {Message:'ok'};
     export function launch(c) {
@@ -425,6 +425,10 @@ test('resources.load snapshots batches, preserves order and caches by asset type
             !(atlas instanceof SpriteAtlas) || resources.get(key) !== first ||
             resources.get(key, SpriteAtlas) !== null || resources.get('a') !== atlas ||
             resources.get('a/icon', SpriteFrame) !== atlas.getSpriteFrame('icon')) throw Error('bad batch');
+        if (!(first instanceof Asset) || !(atlas instanceof Asset) || first.addRef() !== first ||
+            last.addRef().refCount !== 2 || atlas.refCount !== 0 || first.decRef(false) !== first ||
+            last.refCount !== 1 || last.decRef().decRef().refCount !== 0 ||
+            resources.get(key) !== first) throw Error('invalid shared reference count');
         c.title.string = 'mixed';
       });
       paths.length = 0;
@@ -462,7 +466,7 @@ test('resources.load snapshots batches, preserves order and caches by asset type
 test('atlas frame loading preserves identity, path boundaries and strict native references', async t => {
   const f = fixture(t);
   f.write('CreatorScripts/main.ts', `
-    import { resources, SpriteAtlas, SpriteFrame } from 'cc';
+    import { Asset, resources, SpriteAtlas, SpriteFrame } from 'cc';
     export {Greeting} from './Greeting';
     export const globals = {Message:'ok'};
     export function launch(c) {
@@ -472,7 +476,7 @@ test('atlas frame loading preserves identity, path boundaries and strict native 
         if (!f || f.name !== 'stand/move_00' || atlas.getSpriteFrame('x') !== null ||
             atlas.getSpriteFrames().length !== 1 || Object.hasOwn(f.nativeRef, 'atlas')) throw Error('bad atlas');
         resources.load('art/units/stand/move_00', SpriteFrame, (e, frame) => {
-          if (e || f !== frame) throw Error('unstable frame');
+          if (e || f !== frame || !(frame instanceof Asset)) throw Error('unstable frame');
           c.icon.spriteFrame = frame;
         });
         resources.load('art/units2', SpriteAtlas, (e, other) => {
