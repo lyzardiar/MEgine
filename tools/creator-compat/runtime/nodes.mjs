@@ -15,6 +15,13 @@ export function createNodes(host, clock) {
     function randomRange(min, max) { return min + (max - min) * random(); }
     function randomRangeInt(min, max) { return Math.floor(randomRange(min, max)); }
 
+    // Property decorators on intact modules evaluate their type arguments
+    // during module initialization, before there is a component instance.
+    class PrimitiveType {
+        constructor(name, fallback) { this.name = name; this.default = fallback; }
+        toString() { return this.name; }
+    }
+
     class Vec2 {
         constructor(x = 0, y = 0) { this.set(x, y); }
         set(x = 0, y = 0) {
@@ -678,6 +685,8 @@ export function createNodes(host, clock) {
             Component, Label, RichText, Sprite, SpriteFrame, Node, UIOpacity, UITransform, AudioClip, AudioSource, isValid,
             Size, Rect, size: (...args) => new Size(...args), rect: (...args) => new Rect(...args),
             random, randomRange, randomRangeInt, setRandGenerator,
+            CCInteger: new PrimitiveType('Integer', 0), CCFloat: new PrimitiveType('Float', 0),
+            CCBoolean: new PrimitiveType('Boolean', false), CCString: new PrimitiveType('String', ''),
             Color, color: (...args) => new Color(...args), clamp, Enum },
         registerSkeleton(type) { nativeTypes.set('sp.Skeleton', type); },
         nodeFor, bindComponent, audioClip, beginFrame, dispose,

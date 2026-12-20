@@ -78,6 +78,17 @@ test('UI anchor and local transform preserve each other across staged writes', (
     assert.deepEqual(calls.at(-1), [2, 'setTransform', 1, { ...trs, position: [-4, 2, 8] }]);
 });
 
+test('field decorators receive distinct primitive type descriptors with falsy defaults', () => {
+    const { cc } = fixture();
+    for (const [name, initial] of Object.entries({ Integer: 0, Float: 0, Boolean: false, String: '' })) {
+        const type = cc['CC' + name];
+        assert.equal(type.name, name);
+        assert.equal(String(type), name);
+        assert.equal(type.default, initial);
+    }
+    assert.notEqual(cc.CCInteger, cc.CCFloat);
+});
+
 test('effects can choose a random generator without changing another component graph', () => {
     const a = fixture().cc, b = fixture().cc;
     const original = Math.random;
