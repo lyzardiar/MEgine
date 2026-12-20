@@ -60,6 +60,14 @@ fn choices(state: &EditorState, app: &mut App) -> Vec<Row> {
     let picker = popup.picker;
     if picker == Picker::TypeScript {
         let Some(index) = &popup.modules else { return Vec::new() };
+        if let Some((id, line, col)) = index.player_frame(&popup.query) {
+            let entry = &index.rows[id];
+            let suffix = if col == 0 { line.to_string() } else { format!("{line}:{col}") };
+            return vec![Row {
+                id: format!("ScriptPick_TypeScript_{id}"), text: entry.name.clone(),
+                detail: format!("JS {suffix}  ·  Last compile"), choice: Choice::TypeScript(id),
+            }];
+        }
         return index.rows.iter().enumerate().filter(|(_, entry)| entry.matches(&query))
             .map(|(id, entry)| Row {
                 id: format!("ScriptPick_TypeScript_{id}"), text: entry.name.clone(),
@@ -105,9 +113,12 @@ fn apply_choice(state: &mut EditorState, app: &mut App, choice: Choice, copy_loc
     close(state);
     if popup.picker == Picker::TypeScript {
         let (Some(modules), Choice::TypeScript(id)) = (popup.modules, choice) else { return };
-        match modules.resolve(&state.project_root, id) {
+        match modules.resolve_query(&state.project_root, id, &popup.query) {
             Ok(location) if copy_location => {
-                let label = format!("{}:{}", location.script_path, location.line);
+                let mut label = format!("{}:{}", location.script_path, location.line);
+                if location.col > 0 && modules.player_frame(&popup.query).is_some() {
+                    label.push_str(&format!(":{}", location.col));
+                }
                 if script_console::copy_clipboard(&label) {
                     state.status_message = format!("Copied {label}");
                     state.clipboard_text = label;
@@ -188,7 +199,7 @@ pub(crate) fn attach_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorStat
     tree.add_child(root, panel);
     let header = kit::row(tree, "ScriptPickerPopup::search", 26.0, 0.0, [0.0; 2]);
     let hint = match popup.picker {
-        Picker::TypeScript => "Search TypeScript files, classes and members",
+        Picker::TypeScript => "TypeScript file, member, :line:column or Player error",
         Picker::Entity => "Search GameObjects",
         _ => "Search assets",
     };
@@ -210,7 +221,8 @@ pub(crate) fn attach_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorStat
         tree.add_child(panel, empty);
     }
     if typescript {
-        let footer = format!("{} results    ·    Last compile    ·    Enter to edit    ·    Ctrl+Enter to copy location", rows.len());
+        let noun = if rows.len() == 1 { "result" } else { "results" };
+        let footer = format!("{} {noun}    ·    Last compile    ·    Enter to edit    ·    Ctrl+Enter to copy location", rows.len());
         let node = kit::text(tree, "ScriptPickerPopup::hint", &footer, 11.0, pk::MUTED, me_ui::FontKind::Sans, None);
         tree.add_child(panel, node);
     }
@@ -376,6 +388,12 @@ pub(crate) fn open_reload_source(state: &mut EditorState, entity: Entity, slot: 
 pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, ctrl: bool, shift: bool, alt: bool) -> bool {
     if state.focused_input == FocusedInput::ScriptMenuSearch {
         match code {
+            KeyCode::KeyV if ctrl && !alt => {
+                let text = script_console::paste_text().unwrap_or_else(|| state.clipboard_text.clone());
+                let line = text.lines().find(|s| !s.trim().is_empty()).unwrap_or("");
+                if line.len() <= 4096 { update_search(state, line.trim()); }
+                else { state.status_message = "Paste a single script location or a shorter log line.".into(); }
+            }
             KeyCode::Backspace => if let Some(popup) = state.script_ui.popup.as_mut() { popup.query.pop(); popup.selected = 0; popup.scroll = 0; },
             KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::Tab => {
                 let count = choices(state, app).len();

@@ -28,6 +28,10 @@ struct Manifest {
 struct Module {
     source: String,
     #[serde(default)]
+    first_line: u32,
+    #[serde(default)]
+    last_line: u32,
+    #[serde(default)]
     partial: bool,
     #[serde(default)]
     source_hash: String,
@@ -43,6 +47,8 @@ struct Symbol {
 
 pub(crate) struct Index {
     project: PathBuf,
+    output: String,
+    bundle_hash: String,
     modules: Vec<Module>,
     pub rows: Vec<Entry>,
 }
@@ -163,9 +169,90 @@ impl Index {
         rows.sort_by_cached_key(|r| (r.line != 0, r.name.to_lowercase()));
         Ok(Self {
             project: project.into(),
+            output: output.into(),
+            bundle_hash: hash,
             modules,
             rows,
         })
+    }
+
+    /// Accept the complete Player log line, the path suffix or :line:byte-column.
+    /// Only inspect the small module index while the user types. The query never
+    /// supplies a file path to read.
+    pub fn player_frame(&self, input: &str) -> Option<(usize, u32, u32)> {
+        let input = input.trim();
+        let frame = match input.strip_suffix(')') {
+            Some(line) => line.rsplit_once('(')?.1,
+            None => input,
+        };
+        let (name, coords) = frame.split_once(':')?;
+        if !name.is_empty() && name != self.output && self.output.rsplit('/').next() != Some(name) {
+            return None;
+        }
+        let positive = |n: &str| {
+            n.bytes()
+                .all(|b| b.is_ascii_digit())
+                .then(|| n.parse::<u32>().ok())
+                .flatten()
+                .filter(|n| *n > 0 && *n <= SOURCE_LIMIT as u32)
+        };
+        let (line, column) = match coords.split_once(':') {
+            Some((line, column)) => (positive(line)?, positive(column)?),
+            None => (positive(coords)?, 0),
+        };
+        let mut matches = self
+            .modules
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.first_line > 0 && (m.first_line..=m.last_line).contains(&line));
+        let (module, _) = matches.next()?;
+        if matches.next().is_some() {
+            return None;
+        }
+        let row = self
+            .rows
+            .iter()
+            .position(|r| r.line == 0 && r.module == module)?;
+        Some((row, line, column))
+    }
+
+    pub fn resolve_query(
+        &self,
+        project: &Path,
+        id: usize,
+        query: &str,
+    ) -> Result<SourceLocation, &'static str> {
+        let Some((row, line, column)) = self.player_frame(query) else {
+            return self.resolve(project, id);
+        };
+        if project != self.project || row != id {
+            return Err(UNAVAILABLE);
+        }
+        let js = read_bounded(project, &self.output, SOURCE_LIMIT).ok_or(NO_MAP)?;
+        if digest(&js) != self.bundle_hash {
+            return Err(NO_MAP);
+        }
+        let js = std::str::from_utf8(&js).map_err(|_| NO_MAP)?;
+        let location = me_script::RawJsSourceLoader::creator_source_position(project, js, line, column)
+            .ok_or("No TypeScript location at this position. Check that the Player and project use the same build.")?;
+        let item = &self.modules[self.rows[id].module];
+        if location.script_path != item.source || location.line == 0 {
+            return Err(NO_MAP);
+        }
+        self.verify_source(project, item)?;
+        Ok(location)
+    }
+
+    fn verify_source(&self, project: &Path, item: &Module) -> Result<(), &'static str> {
+        mapped_typescript(project, &item.source).ok_or(UNAVAILABLE)?;
+        let data = read_bounded(project, &item.source, SOURCE_LIMIT).ok_or(UNAVAILABLE)?;
+        let raw = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&data);
+        if digest(raw) != item.source_hash {
+            return Err(
+                "TypeScript changed. Open the file by name or run Play to refresh the line numbers.",
+            );
+        }
+        Ok(())
     }
 
     /// Validate at selection time, including when a source has been replaced
@@ -177,15 +264,10 @@ impl Index {
         }
         let row = self.rows.get(id).ok_or(UNAVAILABLE)?;
         let item = &self.modules[row.module];
-        mapped_typescript(project, &item.source).ok_or(UNAVAILABLE)?;
         if row.line != 0 {
-            let data = read_bounded(project, &item.source, SOURCE_LIMIT).ok_or(UNAVAILABLE)?;
-            let raw = data.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&data);
-            if digest(raw) != item.source_hash {
-                return Err(
-                    "TypeScript changed. Open the file by name or run Play to refresh the line numbers.",
-                );
-            }
+            self.verify_source(project, item)?;
+        } else {
+            mapped_typescript(project, &item.source).ok_or(UNAVAILABLE)?;
         }
         Ok(SourceLocation {
             script_path: item.source.clone(),
