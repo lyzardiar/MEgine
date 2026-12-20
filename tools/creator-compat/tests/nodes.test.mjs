@@ -361,3 +361,58 @@ test('UITransform rejects invalid sizes and anchors before staging and keeps its
     assert.deepEqual(rect.contentSize, cc.size(0, 60));
     assert.deepEqual(rect.anchorPoint, cc.v2(0, 0.5));
 });
+
+test('Canvas accepts local Z quaternions, copies values and rejects tilt before writing', () => {
+    const { root, cc, calls } = fixture();
+    const { Quat, quat, Vec3 } = cc;
+    assert.deepEqual(root.rotation, new Quat(0, 0, 0, 1));
+    const original = root.rotation.clone(), out = quat();
+    assert.equal(Quat.fromEuler(out, 0, 0, -90), out);
+    root.rotation = out;
+    assert.equal(root.angle, -90);
+    out.set(0, 0, 0, 1);
+    assert.equal(root.getRotation(out), out);
+    assert.ok(Math.abs(out.z + Math.SQRT1_2) < 1e-6);
+    assert.ok(Math.abs(out.w - Math.SQRT1_2) < 1e-6);
+    assert.deepEqual(root.eulerAngles, new Vec3(0, 0, -90));
+    root.setRotation(0, 0, 2, 2);
+    assert.equal(root.angle, 90);
+    root.setRotationFromEuler(0, 0, 15);
+    assert.equal(root.angle, 15);
+    root.eulerAngles = new Vec3(0, 0, 35);
+    assert.equal(root.angle, 35);
+    root.setRotation(original);
+    assert.equal(root.angle, 0);
+    const before = calls.length;
+    assert.throws(() => root.setRotation(Quat.fromEuler(quat(), 30, 0, 0)), /Canvas Z/);
+    assert.throws(() => root.setRotationFromEuler(0, 45, 0), /Canvas Z/);
+    assert.throws(() => root.setRotation(0, 0, 0, 0), /Canvas Z/);
+    assert.throws(() => root.setRotation(0, 0, NaN, 1), /Canvas Z/);
+    assert.equal(calls.length, before);
+    assert.throws(() => root.children[0].setRotation(original), /RectTransform/);
+});
+
+test('combined translation and rotation tween can repeat, stop and restore an imported pose', () => {
+    const { root, cc } = fixture();
+    const { tick, tween } = createTweens();
+    const rotate = degrees => cc.Quat.fromEuler(cc.quat(), 0, 0, degrees);
+    root.angle = -14;
+    const start = root.position.clone(), pose = root.rotation.clone();
+    const motion = tween(root)
+        .to(.1, { position: new cc.Vec3(36, 31, 12), rotation: rotate(6) })
+        .to(.1, { position: start, rotation: rotate(-14) })
+        .delay(.1).union().repeatForever().start();
+    tick(.05);
+    assert.equal(root.position.x, 33);
+    assert.ok(Math.abs(root.angle + 4) < 1e-5);
+    tick(.05);
+    assert.equal(root.angle, 6);
+    tick(.3);
+    assert.equal(root.angle, 6);
+    motion.stop();
+    root.setRotation(pose);
+    root.setPosition(start);
+    tick(1);
+    assert.equal(root.angle, -14);
+    assert.deepEqual(root.position, start);
+});

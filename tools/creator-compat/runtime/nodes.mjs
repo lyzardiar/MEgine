@@ -163,6 +163,30 @@ export function createNodes(host, clock) {
         if (typeof host().getFixedRect !== 'function') return null;
         return read(node, 'fixedRect', 'getFixedRect');
     }
+    // Value object used by Creator tweens. Euler angles are in degrees.
+    class Quat {
+        constructor(x = 0, y = 0, z = 0, w = 1) { this.set(x, y, z, w); }
+        set(x, y, z, w) {
+            if (typeof x === 'object') ({ x, y, z, w } = x);
+            this.x = x; this.y = y; this.z = z; this.w = w;
+            return this;
+        }
+        clone() { return new Quat(this); }
+        static fromEuler(out, x, y, z) {
+            if (![x, y, z].every(Number.isFinite)) throw new RangeError('Expected finite Euler angles');
+            // Compose the local X, Z, Y turns in that order.
+            const radians = Math.PI / 360;
+            const s = Math.sin(z * radians), c = Math.cos(z * radians);
+            if (x === 0 && y === 0) return Object.assign(out, { x: 0, y: 0, z: s, w: c });
+            const i = Math.sin(x * radians), r = Math.cos(x * radians);
+            const a = c * i, b = s * i, k = s * r, w = c * r;
+            const j = Math.sin(y * radians), t = Math.cos(y * radians);
+            return Object.assign(out, {
+                x: t * a + j * k, y: t * b + j * w,
+                z: t * k - j * a, w: t * w - j * b,
+            });
+        }
+    }
     class Size {
         constructor(width = 0, height = 0) {
             if (typeof width === 'object') ({ width, height } = width);
@@ -427,6 +451,27 @@ export function createNodes(host, clock) {
             host().setRectRotation(this.entity, degrees);
             frame(this).rectRotation = Math.fround(degrees);
         }
+        get rotation() { return this.getRotation(); }
+        set rotation(value) { this.setRotation(value); }
+        getRotation(out = new Quat()) { return Quat.fromEuler(out, 0, 0, this.angle); }
+        setRotation(x, y, z, w) {
+            if (typeof x === 'object') ({ x, y, z, w } = x);
+            // RectTransform has one rotational degree of freedom. Accept
+            // unnormalised tween samples but never silently discard a tilt.
+            const length = Math.hypot(z, w);
+            if (![x, y, z, w, length].every(Number.isFinite) || length < 1e-8 ||
+                Math.hypot(x, y) > 1e-7 * length) {
+                throw new RangeError('Expected a finite nonzero quaternion for a Canvas Z rotation');
+            }
+            this.angle = Math.atan2(z, w) * (360 / Math.PI);
+        }
+        get eulerAngles() { return new Vec3(0, 0, this.angle); }
+        set eulerAngles(angles) { this.setRotationFromEuler(angles); }
+        setRotationFromEuler(x, y, z) {
+            if (typeof x === 'object') ({ x, y, z } = x);
+            if (x !== 0 || y !== 0) throw new RangeError('Only a Canvas Z rotation is supported');
+            this.angle = z;
+        }
         set position(value) { this.setPosition(value); }
         get worldPosition() { return this.getWorldPosition(); }
         set worldPosition(value) { this.setWorldPosition(value); }
@@ -490,7 +535,7 @@ export function createNodes(host, clock) {
         disposed = true;
     }
     return {
-        cc: { Vec2, Vec3, v2: (...args) => new Vec2(...args), v3: (...args) => new Vec3(...args),
+        cc: { Quat, quat: (...args) => new Quat(...args), Vec2, Vec3, v2: (...args) => new Vec2(...args), v3: (...args) => new Vec3(...args),
             Component, Label, RichText, Sprite, SpriteFrame, Node, UIOpacity, UITransform, isValid,
             Size, Rect, size: (...args) => new Size(...args), rect: (...args) => new Rect(...args),
             Color, color: (...args) => new Color(...args), clamp, Enum },
