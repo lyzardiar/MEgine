@@ -157,6 +157,7 @@ export function bundle(ts, root, settings, resources = {}) {
   const spec = metadata(settings, graph, resources);
   const chunks = [];
   const modules = [];
+  let symbolBudget = 8192;
   let nextLine = 2; // The generated-file checksum occupies line 1.
   function append(text) {
     text = text.replaceAll('\r\n', '\n');
@@ -175,12 +176,27 @@ export function bundle(ts, root, settings, resources = {}) {
     '  }, factories: {',
   ].join('\n'));
   for (const id of graph.files) {
-    const { code, map } = graph.modules[id];
+    const { code, map, symbols, sourceHash, partial } = graph.modules[id];
     append('    [' + JSON.stringify(id) + ']: function(module, exports, require) {');
     const firstLine = nextLine;
     append(code);
-    if (map) modules.push({ firstLine, lastLine: nextLine - 1, source: map.sources[0], map });
+    if (map) {
+      const section = { firstLine, lastLine: nextLine - 1, source: map.sources[0], map };
+      // Optional editor metadata. The native Player only needs factory code.
+      const entries = symbols.slice(0, symbolBudget);
+      symbolBudget -= entries.length;
+      modules.push({ ...section, sourceHash, partial, symbols: entries });
+    }
     append('    },');
+  }
+  // Keep optional navigation data from crowding out debugger mappings in a
+  // large project. Reserve the sidecar header before adding the bundle hash.
+  if (Buffer.byteLength(JSON.stringify(modules)) > 8 * 1024 * 1024 - 256) {
+    for (const m of modules) {
+      delete m.symbols;
+      delete m.sourceHash;
+      delete m.partial;
+    }
   }
   append([
     '  }};',

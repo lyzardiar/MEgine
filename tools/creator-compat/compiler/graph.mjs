@@ -1,6 +1,8 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
 import { projectClass } from './projection.mjs';
+import { declarations } from './navigation.mjs';
+import { createHash } from 'node:crypto';
 
 const reserved = new Set([...Object.getOwnPropertyNames(Object.prototype), 'prototype']);
 const extensions = ['.ts', '.js', '.json'];
@@ -71,7 +73,12 @@ function transpile(ts, id, source, sourceMap) {
     // Parsing at runtime preserves JSON keys such as "__proto__" as data properties.
     return { code: 'module.exports = JSON.parse(' + JSON.stringify(source) + ');\n' };
   }
+  let symbols;
   const result = ts.transpileModule(source, {
+    transformers: sourceMap ? { before: [() => file => {
+      symbols = declarations(ts, file);
+      return file;
+    }] } : undefined,
     fileName: id,
     reportDiagnostics: true,
     compilerOptions: {
@@ -98,7 +105,7 @@ function transpile(ts, id, source, sourceMap) {
   // wrong location. Keep only relative source IDs and the v3 mapping data.
   const code = result.outputText.replace(/\/\/# sourceMappingURL=[^\r\n]*\n?$/, '');
   const { names, mappings } = JSON.parse(result.sourceMapText);
-  return { code, map: { version: 3, sources: ['CreatorScripts/' + id], names, mappings } };
+  return { code, symbols, map: { version: 3, sources: ['CreatorScripts/' + id], names, mappings } };
 }
 
 function location(file, offset) {
@@ -210,6 +217,10 @@ export function compileGraph(ts, {
       // their authored coordinates and imports still resolve from this ID.
       const input = selected.has(id) ? projectClass(ts, id, source, selected.get(id)) : source;
       const emitted = transpile(ts, id, input, sourceMap && id.endsWith('.ts'));
+      if (emitted.map) {
+        emitted.sourceHash = createHash('sha256').update(source).digest('hex');
+        emitted.partial = selected.has(id);
+      }
       selected.delete(id);
       const deps = id.endsWith('.json') ? {} : dependencies(ts, id, emitted.code, resolve);
       modules[id] = { ...emitted, deps };

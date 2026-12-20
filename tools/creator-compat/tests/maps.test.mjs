@@ -105,3 +105,51 @@ test('project-only sidecars reject path escape and redirected library directorie
   assert.equal(publishSidecar(other, key, 'must not appear'), false);
   assert.deepEqual(readdirSync(outside), []);
 });
+
+test('editor navigation indexes the compiled subset with original one-based lines', t => {
+  const source = [
+    'type Hidden = number;',
+    'export class Hero {',
+    '  noNetwork() { throw new Error("never call"); }',
+    '  readonly strength = 7;',
+    '  get power() { return this.strength; }',
+    '  strike() { return this.power; }',
+    '}',
+  ].join('\r\n');
+  const root = fixture(t, {
+    'main.ts': 'import "./hero";\nexport const trigger = () => 0;\nexport function start() {}',
+    'hero.ts': '\uFEFF' + source,
+  });
+  const projections = { 'hero.ts': { mode: 'namedClass', className: 'Hero', members: ['strength', 'power', 'strike'] } };
+  const result = bundle(ts, root, { ...settings, projections });
+  const [main, hero] = result.sourceMap.modules;
+  assert.equal(main.partial, false);
+  assert.deepEqual(main.symbols, [{ name: 'trigger', line: 2 }, { name: 'start', line: 3 }]);
+  assert.equal(hero.partial, true);
+  assert.equal(hero.sourceHash, digest(source));
+  assert.deepEqual(hero.symbols, [
+    { name: 'Hero', line: 2 },
+    { name: 'Hero.strength', line: 4 },
+    { name: 'get Hero.power', line: 5 },
+    { name: 'Hero.strike', line: 6 },
+  ]);
+  assert.doesNotMatch(JSON.stringify(result.sourceMap), /noNetwork|never call/);
+  assert.ok(!result.output.includes(hero.sourceHash));
+});
+
+test('navigation ignores type-only declarations and keeps symbol counts bounded', t => {
+  const root = fixture(t, { 'main.ts': [
+    'declare class External { fake(): void }',
+    'interface Contracts { run(): void }',
+    'export function task(id: string): number;',
+    'export function task(id: any) { return 1; }',
+    'export class Items { constructor() {}',
+    ...Array.from({ length: 520 }, (_, n) => 'item' + n + '() {}'),
+    '}',
+  ].join('\n') });
+  const { symbols } = bundle(ts, root, settings).sourceMap.modules[0];
+  assert.equal(symbols.length, 512);
+  assert.deepEqual(symbols.slice(0, 3), [
+    { name: 'task', line: 4 }, { name: 'Items', line: 5 }, { name: 'Items.constructor', line: 5 },
+  ]);
+});
