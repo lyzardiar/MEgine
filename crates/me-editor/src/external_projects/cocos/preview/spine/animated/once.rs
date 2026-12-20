@@ -1,6 +1,8 @@
 use super::*;
 mod draw_order;
+mod portrait;
 mod portrait_deform;
+mod portrait_transform;
 use crate::external_projects::cocos::preview::native_spine::curves::Curve;
 
 struct ColorKey {
@@ -125,9 +127,12 @@ pub(super) fn sample(
 ) -> Result<Samples, Report> {
     let fail = |s: String| Report::unsupported(&s);
     let portrait = matches!(mode, Mode::ScriptComposite { first_only: true, .. });
-    if portrait {
+    let constraints = if portrait {
         portrait_deform::apply(&mut data, skin, animation).map_err(fail)?;
-    }
+        Some(portrait::Constraints::extract(&mut data, animation).map_err(fail)?)
+    } else {
+        None
+    };
     let groups = data["animations"][animation]
         .as_object_mut()
         .ok_or_else(|| Report::unsupported("Missing Spine animation"))?;
@@ -200,6 +205,10 @@ pub(super) fn sample(
         for (track, slot) in tracks.iter().zip(slots.iter_mut()) {
             track.apply(slot, t);
         }
+        if let Some(constraints) = constraints.as_ref() {
+            constraints.solve(&mut data).map_err(fail)?;
+        }
+        let slots = data["slots"].as_array().unwrap();
         let visible: Vec<_> = slots
             .iter()
             .enumerate()
