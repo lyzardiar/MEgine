@@ -8,6 +8,38 @@ const id = 'assets/script/app/Example.ts';
 const selection = { className: 'Example', members: ['run'], mode: 'namedClass' };
 const project = (source, overrides) => projectClass(ts, id, source, { ...selection, ...overrides });
 
+test('projected fields keep defaults and source positions without evaluating Creator metadata', () => {
+  const source = [
+    'import { _decorator as deco, Node } from "cc";',
+    'import * as api from "cc";',
+    'const {property, property: exposed} = deco;',
+    'class Example {',
+    '  @property({displayName:"初始值", type: missing()}) run = 7;',
+    '  @exposed active = true;',
+    '  @deco.property(Node) actor = null;',
+    '  @api._decorator.property get size() { return this.run; }',
+    '}',
+  ].join('\r\n');
+  const text = project(source, { members: ['run', 'active', 'actor', 'size'] });
+  assert.doesNotMatch(text, /@|missing\(/);
+  for (const key of ['run = 7', 'active = true', 'actor = null', 'get size()']) {
+    assert.equal(text.indexOf(key), source.indexOf(key));
+  }
+  transpile(text);
+});
+
+test('custom decorators with the same spelling remain executable', () => {
+  const source = [
+    'import {property} from "./custom";',
+    'import { _decorator } from "cc";',
+    'class Example { @property() @_decorator.property({}) run = 2; }',
+  ].join('\n');
+  const text = project(source);
+  assert.match(text, /@property\(\)/);
+  assert.doesNotMatch(text, /@_decorator/);
+  assert.equal(text.indexOf('run = 2'), source.indexOf('run = 2'));
+});
+
 test('opt-in direct calls include nested helpers once and preserve positions and explicit defaults', () => {
   const source = `class Example {
     finish() { this.run(); }

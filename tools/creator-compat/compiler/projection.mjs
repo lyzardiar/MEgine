@@ -1,3 +1,4 @@
+import { creatorProperties } from './property-decorators.mjs';
 import { localCalls } from './local-calls.mjs';
 
 // Preserve the source offsets consumed by TypeScript's source-map writer.
@@ -231,6 +232,7 @@ export function projectClass(ts, id, source, selection, published, inspect) {
         !wanted.has(member.name.text)).map(member => member.name.text)),
     });
   }
+  const isProperty = creatorProperties(ts, file);
   const found = new Map();
   const paired = (a, b) => isStatic(a) === isStatic(b) &&
     ((ts.isGetAccessorDeclaration(a) && ts.isSetAccessorDeclaration(b)) ||
@@ -261,7 +263,15 @@ export function projectClass(ts, id, source, selection, published, inspect) {
     }
     if (!heritage) checkSuper(member);
     found.set(name, previous ? null : member);
-    keep(member);
+    let start = member.getStart(file);
+    if (ts.isPropertyDeclaration(member) || ts.isAccessor(member)) {
+      for (const decorator of ts.getDecorators(member) ?? []) {
+        if (!isProperty(decorator)) continue;
+        ranges.push([start, decorator.getStart(file)]);
+        start = decorator.end;
+      }
+    }
+    ranges.push([start, member.end]);
   }
   for (const name of wanted) {
     if (!found.has(name)) invalid('Missing projection member ' + className + '.' + name);
