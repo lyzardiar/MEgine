@@ -117,15 +117,25 @@ function mountedFixture(t, setup = 'bridge.mount(page.node.children[0], Button);
     '}',
   ].join('\n'));
   const child = { source: 'Child.ts', className: 'Action', ownerComponent: 9, buttonComponents: [6], deferred: { icons: 'Sprite[]' } };
-  const prepare = (children = [child]) => prepareComponent(ts, root, {
+  const prepare = (children = [child], projections = {}) => prepareComponent(ts, root, {
     source: 'Page.ts', className: 'Page', script: 'scripts/Page.js', entry: 'Page.ts',
-    buttonComponents: [3], mountedButtons: children,
+    buttonComponents: [3], mountedButtons: children, projections,
   }, objects);
   return { child, objects, prepare };
 }
 
-test('mounted callbacks use the serialized target, even when owner and child methods share a name', async t => {
-  const { output, relays, settings } = mountedFixture(t).prepare();
+test('mounted callbacks dispatch to the serialized target', async t => {
+  await exerciseReceivers(mountedFixture(t).prepare());
+});
+
+test('projected mounted callbacks dispatch to the original ccclass alias', async t => {
+  const fixture = mountedFixture(t);
+  await exerciseReceivers(fixture.prepare([fixture.child], {
+    'Child.ts': { mode:'namedClass', className:'Button', members:['turn'], heritage:true, ccclass:'Action' },
+  }));
+});
+
+async function exerciseReceivers({ output, relays, settings }) {
   assert.deepEqual(settings.mountedHandlers[0].handlers, ['turn']);
   assert.equal(relays[1].ownerComponent, 9);
   assert.deepEqual(relays[1].entityFields[0].target, { reference: 'node', sourceNode: 8 });
@@ -165,7 +175,7 @@ test('mounted callbacks use the serialized target, even when owner and child met
   child('onCanvasClick', 1);
   fresh('onUpdate', 0.1);
   assert.equal(log.length, 3);
-});
+}
 
 test('declared receivers fail at setup if missing or ambiguous', async t => {
   for (const [setup, error] of [

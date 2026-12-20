@@ -2,7 +2,7 @@
 // The returned text goes through the normal compiler, never through eval.
 export function projectClass(ts, id, source, selection, published) {
   function invalid(message) { throw new Error(id + ': ' + message); }
-  const { className, members, mode, instanceName, heritage = false, declarations = [], objectKeys } = selection ?? {};
+  const { className, members, mode, instanceName, heritage = false, ccclass, declarations = [], objectKeys } = selection ?? {};
   const identifier = name => typeof name === 'string' && ts.isIdentifierText(name, ts.ScriptTarget.Latest);
   const binding = name => identifier(name) && ts.stringToToken(name) === undefined &&
     !['arguments', 'eval', 'exports', 'module', 'require'].includes(name);
@@ -22,6 +22,10 @@ export function projectClass(ts, id, source, selection, published) {
     invalid('Invalid projection instanceName');
   }
   if (typeof heritage !== 'boolean') invalid('Invalid projection heritage');
+  if (ccclass !== undefined && (!heritage || mode === 'defaultInstance' ||
+      typeof ccclass !== 'string' || !ccclass.trim() || ccclass.length > 256)) {
+    invalid('Projected ccclass requires a class export, heritage and a nonempty registration name');
+  }
   if (!Array.isArray(declarations) || declarations.some(name => !binding(name) ||
       name === className || name === instanceName) || new Set(declarations).size !== declarations.length) {
     invalid('Expected unique top-level declaration names');
@@ -177,6 +181,21 @@ export function projectClass(ts, id, source, selection, published) {
       (abstract(declaration) && mode === 'defaultInstance')) {
     at(declaration.getStart(file), 'Cannot project an ambient class or instantiate an abstract class');
   }
+  // Preserve only the requested class identity. Do not execute decorator
+  // expressions or pull in the other classes on the original page.
+  if (ccclass !== undefined) {
+    const decorators = (ts.getDecorators(declaration) ?? []).map(d => d.expression).filter(expr => {
+      const target = ts.isCallExpression(expr) ? expr.expression : expr;
+      return /^(?:cc\.)?(?:_decorator\.)?ccclass$/.test(target.getText(file));
+    });
+    if (decorators.length !== 1) at(declaration.getStart(file), 'Expected a single @ccclass registration');
+    const decorator = decorators[0];
+    const args = ts.isCallExpression(decorator) ? decorator.arguments : [];
+    if (args.length > 1 || (args.length && !ts.isStringLiteralLike(args[0])) ||
+        (args[0]?.text || className) !== ccclass) {
+      at(decorator.getStart(file), 'Expected literal @ccclass registration ' + ccclass);
+    }
+  }
   // Preserve runtime inheritance only when requested. Implements clauses,
   // class decorators and old export modifiers are intentionally not run.
   const base = declaration.heritageClauses?.find(c => c.token === ts.SyntaxKind.ExtendsKeyword);
@@ -228,6 +247,9 @@ export function projectClass(ts, id, source, selection, published) {
 
   published?.set(mode === 'namedClass' ? className : 'default', undefined);
   const parts = retain(source, ranges);
+  if (ccclass !== undefined) {
+    parts.push('require("cc")._decorator.ccclass(' + JSON.stringify(ccclass) + ')(' + className + ');\n');
+  }
   if (mode === 'namedClass') parts.push('export { ' + className + ' };\n');
   else if (mode === 'defaultClass') parts.push('export default ' + className + ';\n');
   else if (instanceName) {

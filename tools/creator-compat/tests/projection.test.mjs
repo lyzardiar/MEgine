@@ -8,6 +8,33 @@ const id = 'assets/script/app/Example.ts';
 const selection = { className: 'Example', members: ['run'], mode: 'namedClass' };
 const project = (source, overrides) => projectClass(ts, id, source, { ...selection, ...overrides });
 
+test('selected class registration is explicit and checked against the source decorator', () => {
+  const source = [
+    "import { Component } from 'cc';",
+    "@sideEffect()",
+    "@ccclass('Panel')",
+    "export class Example extends Component { run() { return 3; } }",
+  ].join('\n');
+  const options = { heritage:true, ccclass:'Panel' };
+  assert.doesNotMatch(project(source, { heritage:true }), /_decorator|sideEffect|Panel/);
+  const selected = project(source, options);
+  assert.doesNotMatch(selected, /sideEffect/);
+  assert.match(selected, /_decorator\.ccclass\("Panel"\)\(Example\)/);
+  assert.equal(selected.indexOf('run()'), source.indexOf('run()'));
+  transpile(selected);
+  assert.throws(() => project(source, { ccclass:'Panel' }), /requires a class export/);
+  assert.throws(() => project(source, { ...options, mode:'defaultInstance' }), /requires a class export/);
+  assert.throws(() => project(source, { ...options, ccclass:'Example' }), /literal @ccclass/);
+  for (const replacement of ['chooseName()', "'Panel', 42"]) {
+    assert.throws(() => project(source.replace("'Panel'", replacement), options), /literal @ccclass/);
+  }
+  for (const replacement of ['', "@ccclass('Panel') @ccclass('Panel')"]) {
+    assert.throws(() => project(source.replace("@ccclass('Panel')", replacement), options), /single @ccclass/);
+  }
+  assert.match(project(source.replace("@ccclass('Panel')", '@ccclass'), { heritage:true, ccclass:'Example' }),
+    /_decorator\.ccclass\("Example"\)\(Example\)/);
+});
+
 function transpile(source) {
   const result = ts.transpileModule(source, {
     fileName: id,
