@@ -13,6 +13,30 @@ impl Drop for Project {
 }
 
 #[test]
+fn script_image_sprite_loads_an_unreferenced_import_after_player_startup() {
+    use me_script::{ScriptHostAdapter, ScriptRuntimeCommand};
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/E541");
+    fs::create_dir_all(&artifacts).unwrap();
+    let project = me_project::StagingDir::new(&artifacts.canonicalize().unwrap()).unwrap();
+    fs::create_dir_all(project.path().join("assets")).unwrap();
+    let path = "assets/Late.png";
+    let source = project.path().join(path);
+    image::RgbaImage::from_pixel(2, 2, image::Rgba([0, 255, 0, 255])).save(&source).unwrap();
+    let meta = AssetMeta::for_path(path, ImporterKind::Sprite);
+    meta.write(&source).unwrap();
+    let key = SpriteKey { guid: meta.guid, slice_id: 0 };
+    let mut app = App::new();
+    let actor = app.world.spawn(UiImage::default()).id();
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let mut presentation = Presentation::new(&mut app, gpu, HEADLESS_FORMAT, project.path(), None).unwrap();
+    assert!(presentation.sprite_sample(Some(key.guid), path, 0).is_none());
+    me_scene::SceneScriptHost.apply_runtime_command(&mut app.world, actor, ScriptRuntimeCommand::ImageSprite(Some((key, path.into()))));
+    presentation.sync_canvas_mask_assets(&mut app);
+    assert_eq!(presentation.sprite_sample(Some(key.guid), path, 0).unwrap().sprite.key, key);
+    assert!(app.world.resource::<me_scene::ScriptImageSpriteChanges>().0.is_empty());
+}
+
+#[test]
 fn player_image_mask_missing_slice_blocks_subtree_and_rebind_recovers() {
     use me_scene::{CanvasScaleMode, CanvasScaler, RectTransform, UiCanvas};
     use me_ui_bridge::{CanvasIssue, CanvasViewport};

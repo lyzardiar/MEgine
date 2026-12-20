@@ -175,7 +175,17 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
         }
         if op == "getInput" { return crate::vm_runtime::input_value(&snapshot.input); }
         if op == "findEntityByName" {
-            return Ok(optional_entity(snapshot.names.get(&string(&target)?).copied()));
+            return Ok(optional_entity(snapshot.names.get(string(&target)?.as_str()).copied()));
+        }
+        if op == "getNodeInfo" {
+            let Some(info) = parse_entity(&target, entity).ok().flatten().and_then(|target| snapshot.node_info(target)) else {
+                return Ok(JsValue::NULL);
+            };
+            let children = info.children.iter().copied().map(entity_value).collect::<Array>();
+            return object([
+                ("name", info.name.into()), ("parent", optional_entity(info.parent)), ("children", children.into()),
+                ("active", info.active.into()), ("hasText", info.has_text.into()), ("hasImage", info.has_image.into()),
+            ]);
         }
         let writing = op.starts_with("set") || matches!(op.as_str(), "snapCameraFollow" | "consumeCanvasInput");
         let scoped = crate::drag_drop::is_write(&op) || matches!(op.as_str(), "getDragSource" | "getDropZone") || op.contains("CanvasGroup") || op.contains("ImageFill") || op.contains("CameraFollow") || matches!(op.as_str(), "setSliderValue" | "setToggleOn" | "setDropdownValue" | "setDropdownOptions");
@@ -235,6 +245,7 @@ fn scene_api(op: &str, value: &JsValue, snapshot: &Snapshot, invocation: &mut su
 fn read(op: &str, state: Option<&EntitySnapshot>) -> JsResult<JsValue> {
     Ok(match op {
         "isActive" => state.is_some_and(|entry| entry.active).into(),
+        "getAnchoredPosition" => or_null(state.and_then(|entry| entry.anchored_position).map(array)),
         "getTransform" => match state.and_then(|entry| entry.transform) {
             Some(transform) => {
                 let position = array(transform.translation);
@@ -329,6 +340,7 @@ fn write(op: &str, target: Option<Entity>, value: &JsValue, notify: &JsValue, sn
             let Some(target) = present else { return Ok(None); };
             Some(match op {
                 "setPosition" => StagedOp::Position(target, vector(value)?),
+                "setAnchoredPosition" => StagedOp::AnchoredPosition(target, vector(value)?),
                 "setTransform" => {
                     let position = get(value, "position")?;
                     let position = if position.is_undefined() { get(value, "translation")? } else { position };

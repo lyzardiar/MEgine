@@ -7,6 +7,8 @@ use std::{fs, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
 
 #[path = "scene_switch_tests.rs"]
 mod scene_switch_tests;
+#[path = "scene_node_api_tests.rs"]
+mod scene_node_api_tests;
 
 #[path = "action_input_tests.rs"]
 mod action_input_tests;

@@ -81,6 +81,9 @@ pub trait ScriptHostAdapter {
     fn apply_audio_command(&self, _world: &mut World, _command: ScriptAudioCommand) {}
 
     fn entity_name<'w>(&self, _world: &'w World, _entity: Entity) -> Option<&'w str> { None }
+    fn get_anchored_position(&self, _world: &World, _entity: Entity) -> Option<[f32; 2]> { None }
+    /// Update an existing RectTransform and return whether its anchored position changed.
+    fn set_anchored_position(&self, _world: &mut World, _entity: Entity, _position: [f32; 2]) -> bool { false }
     fn entity_stable_id(&self, _world: &World, _entity: Entity) -> Option<u64> { None }
     fn is_canvas(&self, _world: &World, _entity: Entity) -> bool { false }
     fn get_text<'w>(&self, _world: &'w World, _entity: Entity) -> Option<&'w str> { None }

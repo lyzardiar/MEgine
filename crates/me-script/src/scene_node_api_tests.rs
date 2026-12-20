@@ -1,0 +1,122 @@
+use super::*;
+use me_base::{ImageFillConfig, SpriteDrawMode};
+use me_ecs::{SiblingIndex, SiblingOrdinal};
+
+#[derive(Component)]
+struct ImageRect([f32; 2]);
+
+struct NodeAdapter;
+
+impl ScriptHostAdapter for NodeAdapter {
+    fn entity_name<'w>(&self, world: &'w World, entity: Entity) -> Option<&'w str> {
+        TestAdapter.entity_name(world, entity)
+    }
+
+    fn get_text<'w>(&self, world: &'w World, entity: Entity) -> Option<&'w str> {
+        if world.get::<ImageRect>(entity).is_some() { return None; }
+        TestAdapter.get_text(world, entity)
+    }
+
+    fn get_image_fill(&self, world: &World, entity: Entity) -> Option<ScriptImageFillState> {
+        world.get::<ImageRect>(entity)?;
+        Some(ScriptImageFillState { draw_mode: SpriteDrawMode::Sliced, fill: ImageFillConfig::DEFAULT })
+    }
+
+    fn get_anchored_position(&self, world: &World, entity: Entity) -> Option<[f32; 2]> {
+        Some(world.get::<ImageRect>(entity)?.0)
+    }
+
+    fn set_anchored_position(&self, world: &mut World, entity: Entity, position: [f32; 2]) -> bool {
+        let Some(mut rect) = world.get_mut::<ImageRect>(entity) else { return false; };
+        if rect.0 == position { return false; }
+        rect.0 = position;
+        true
+    }
+}
+
+#[test]
+fn node_info_preserves_sibling_order_local_activity_and_entity_generations() {
+    let project = Project::new();
+    project.write("assets/tree.js", r#"
+        let expired, removed;
+        export default {
+            onCanvasClick(ctx) {
+                const root = ctx.getNodeInfo();
+                if (expired) {
+                    let rejected = false;
+                    try { expired(); } catch (error) { rejected = error instanceof TypeError; }
+                    if (!rejected || ctx.getNodeInfo(removed) !== null) throw Error("stale handle");
+                    ctx.log.info("stale references rejected");
+                    return;
+                }
+                if (root.name !== "Root" || root.parent !== null || root.children.length !== 3 ||
+                    ctx.getNodeInfo(null) !== null) throw Error("root");
+                const [a, b, c] = root.children;
+                const first = ctx.getNodeInfo(a), second = ctx.getNodeInfo(b);
+                if (first.name !== "item" || first.active || !first.hasImage || first.hasText ||
+                    second.name !== "item" || !second.active || second.hasImage || !second.hasText ||
+                    ctx.getNodeInfo(c).name !== "tail") throw Error("wrong order or component flags");
+                if (first.parent.lo !== ctx.entity.lo || first.parent.hi !== ctx.entity.hi ||
+                    ![root, root.children, a, first, first.parent].every(Object.isFrozen)) throw Error("references");
+                const nested = first.children[0];
+                if (!ctx.getNodeInfo(nested).active || ctx.isActive(nested)) throw Error("inherited active");
+                expired = ctx.getNodeInfo;
+                removed = c;
+                ctx.log.info("tree");
+            }
+        };
+    "#);
+    let mut app = app();
+    let root = app.world.spawn((TestScene::new("Root", 1), ScriptComponents::from_slots(vec![slot(1, "assets/tree.js")], 2))).id();
+    let tail = app.world.spawn((TestScene::new("tail", 2), ParentEntity(root), SiblingIndex(7))).id();
+    app.world.spawn((TestScene::new("item", 3), ParentEntity(root), SiblingIndex(1), SiblingOrdinal(9)));
+    let first = app.world.spawn((TestScene::new("item", 4), ParentEntity(root), SiblingIndex(1), SiblingOrdinal(3),
+        ImageRect([0.0; 2]), SceneActive(false))).id();
+    app.world.spawn(ParentEntity(first));
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None).with_adapter(NodeAdapter)).unwrap();
+    dispatch_canvas_click(&mut app.world, root, 1, None).unwrap();
+    assert!(app.world.despawn(tail));
+    app.world.spawn((TestScene::new("tail", 5), ParentEntity(root), SiblingIndex(7)));
+    dispatch_canvas_click(&mut app.world, root, 1, None).unwrap();
+    assert_eq!(trace(&mut app.world), ["tree", "stale references rejected"]);
+}
+
+#[test]
+fn anchored_position_is_staged_validated_and_refreshed_between_slots() {
+    let project = Project::new();
+    project.write("assets/writer.js", r#"
+        export default {
+            onUpdate(ctx) {
+                ctx.setAnchoredPosition(ctx.entity, [7, -6]);
+                const previous = ctx.getAnchoredPosition();
+                if (!Object.isFrozen(previous) || previous[0] !== 3 || previous[1] !== 4 ||
+                    ctx.getAnchoredPosition(ctx.getNodeInfo().children[0]) !== null) throw Error("read snapshot");
+            },
+            onCanvasClick(ctx) {
+                ctx.setAnchoredPosition([10, 11]);
+                try { ctx.setAnchoredPosition([0, Infinity]); } catch (_) {}
+            }
+        };
+    "#);
+    project.write("assets/reader.js", r#"
+        export default {
+            onUpdate(ctx) {
+                const [x, y] = ctx.getAnchoredPosition(ctx.entity);
+                if (x !== 7 || y !== -6) throw Error("stale position");
+                ctx.log.info("committed");
+            }
+        };
+    "#);
+    let mut app = app();
+    let slots = vec![slot(1, "assets/writer.js"), slot(2, "assets/reader.js")];
+    let root = app.world.spawn((LocalTransform::IDENTITY, ImageRect([3.0, 4.0]), ScriptComponents::from_slots(slots, 3))).id();
+    app.world.spawn(ParentEntity(root));
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None).with_adapter(NodeAdapter)).unwrap();
+    app.tick(0.0);
+    assert_eq!(trace(&mut app.world), ["committed"]);
+    dispatch_canvas_click(&mut app.world, root, 1, None).unwrap();
+    let errors = trace(&mut app.world);
+    assert!(errors.iter().any(|message| message.contains("invalid host write in setAnchoredPosition")), "{errors:?}");
+    assert_eq!(app.world.get::<ImageRect>(root).unwrap().0, [7.0, -6.0]);
+    assert_eq!(*app.world.get::<LocalTransform>(root).unwrap(), LocalTransform::IDENTITY);
+}

@@ -24,8 +24,14 @@ mod audio_tests;
 mod ignore_collision_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod point_velocity_tests;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod image_sprite_tests;
 
 pub struct SceneScriptHost;
+
+/// An opt-in queue for renderers that cache the scene's initial Canvas Sprite bindings.
+#[derive(Default, me_ecs::Resource)]
+pub struct ScriptImageSpriteChanges(pub std::collections::BTreeSet<Entity>);
 
 impl SceneScriptHost {
     pub fn invalidate_deactivated_particle_targets(world: &mut World, entity: Entity) {
@@ -47,6 +53,23 @@ mod tests {
     use me_ecs::{LocalTransform, SceneActive, WorldTransform};
     use me_physics::Collider2D;
     use me_script::{CanvasGroupState, CanvasGroupWrite};
+
+    #[test]
+    fn scene_node_api_anchored_position_changes_only_rect_offset() {
+        let mut world = World::new();
+        let host = SceneScriptHost;
+        let node = world.spawn(LocalTransform::IDENTITY).id();
+        let position = [-18.5, 74.0];
+        assert_eq!(host.get_anchored_position(&world, node), None);
+        assert!(!host.set_anchored_position(&mut world, node, position));
+        let rect = crate::RectTransform { pivot: [0.25, 0.5], rotation_degrees: 15.0, ..Default::default() };
+        world.entity_mut(node).insert(rect);
+        assert!(host.set_anchored_position(&mut world, node, position));
+        assert!(!host.set_anchored_position(&mut world, node, position));
+        assert_eq!(host.get_anchored_position(&world, node), Some(position));
+        assert_eq!(*world.get::<crate::RectTransform>(node).unwrap(), crate::RectTransform { anchored_position: position, ..rect });
+        assert_eq!(*world.get::<LocalTransform>(node).unwrap(), LocalTransform::IDENTITY);
+    }
 
     #[test]
     fn one_way_runtime_commands_apply_and_revalidate_live_scene() {
@@ -308,6 +331,17 @@ impl ScriptHostAdapter for SceneScriptHost {
 
     fn entity_name<'w>(&self, world: &'w World, entity: Entity) -> Option<&'w str> {
         world.get::<SceneName>(entity).map(|name| name.0.as_str())
+    }
+
+    fn get_anchored_position(&self, world: &World, entity: Entity) -> Option<[f32; 2]> {
+        Some(world.get::<crate::RectTransform>(entity)?.anchored_position)
+    }
+
+    fn set_anchored_position(&self, world: &mut World, entity: Entity, position: [f32; 2]) -> bool {
+        let Some(mut rect) = world.get_mut::<crate::RectTransform>(entity) else { return false; };
+        if rect.anchored_position == position { return false; }
+        rect.anchored_position = position;
+        true
     }
 
     fn entity_stable_id(&self, world: &World, entity: Entity) -> Option<u64> {
@@ -707,6 +741,17 @@ impl ScriptHostAdapter for SceneScriptHost {
             }
             ImageColor(color) => {
                 if let Some(mut image) = world.get_mut::<UiImage>(entity) { image.color = color; }
+            }
+            ImageSprite(reference) => {
+                let Some(mut image) = world.get_mut::<UiImage>(entity) else { return; };
+                let (guid, path, slice) = reference.map_or_else(Default::default, |(key, path)| (Some(key.guid), path, key.slice_id));
+                if image.sprite_guid == guid && image.sprite_path == path && image.sprite_slice_id == slice { return; }
+                image.sprite_guid = guid;
+                image.sprite_path = path;
+                image.sprite_slice_id = slice;
+                if let Some(mut pending) = world.get_resource_mut::<ScriptImageSpriteChanges>() {
+                    pending.0.insert(entity);
+                }
             }
             GridColumns(columns) => {
                 if let Some(mut layout) = world.get_mut::<crate::UiLayoutGroup>(entity) && let crate::LayoutGroupKind::Grid(grid) = &mut layout.kind {

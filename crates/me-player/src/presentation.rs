@@ -90,6 +90,7 @@ impl Presentation {
         refresh_extracted_mesh_textures(&mut app.world);
         let text = text.unwrap_or_else(|| Self::prepare_canvas_fonts(app, &gpu, project));
         app.world.insert_resource(me_scene::scene_switch::RenderDrivenSceneSwitch);
+        app.world.init_resource::<me_scene::ScriptImageSpriteChanges>();
         Ok(Self { renderer, scene_revision: scene_revision(app), sprites, text, primitives: Vec::new(), screen: None, spans: Vec::new(), assets, sprite_masks: SpriteMaskAssets::default(), mesh_textures, project: project.to_path_buf(),
             render_textures: Default::default(), render_texture_index })
     }
@@ -413,7 +414,31 @@ impl Presentation {
         Ok(())
     }
 
+    fn sync_script_image_sprites(&mut self, world: &mut me_ecs::World) {
+        let Some(mut pending) = world.get_resource_mut::<me_scene::ScriptImageSpriteChanges>() else { return; };
+        if pending.0.is_empty() { return; }
+        // Resolve only the final reference for each changed entity, after callback commit.
+        for entity in std::mem::take(&mut pending.0) {
+            let Some(image) = world.get::<UiImage>(entity) else { continue; };
+            let (guid, slice_id) = (image.sprite_guid, image.sprite_slice_id);
+            if self.sprite_sample(guid, &image.sprite_path, slice_id).is_some() { continue; }
+            let reference = SpriteReference { guid, path: image.sprite_path.clone(), slice_id };
+            if reference.is_empty() { continue; }
+            let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&self.project));
+            match assets.as_mut().map_err(|error| error.clone())
+                .and_then(|assets| assets.resolve_with_binding(&mut self.renderer, &reference))
+            {
+                Ok((sprite, atlas)) => {
+                    self.renderer.bind_sprite_asset(sprite);
+                    self.sprites.entry((guid, slice_id)).or_default().insert(reference.path, SpriteSample { sprite, atlas });
+                }
+                Err(error) => tracing::warn!(path = %reference.path, slice = slice_id, %error, "script Canvas Image uses its missing-source checkerboard"),
+            }
+        }
+    }
+
     pub(crate) fn sync_canvas_mask_assets(&mut self, app: &mut App) -> bool {
+        self.sync_script_image_sprites(&mut app.world);
         // Inline and state Sprites change paint only. The return value requests a mask layout rebuild.
         CanvasInlineSpriteAssets::sync(&mut app.world, &mut self.renderer, &mut self.assets, &self.project, None);
         me_ui_bridge::CanvasRawImageAssets::sync(&mut app.world, &mut self.renderer, &self.project);

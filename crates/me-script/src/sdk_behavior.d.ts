@@ -50,6 +50,14 @@ export type ScriptDropdownOption = string | {
   spritePath?: string;
   spriteSliceId?: number;
 };
+export interface ScriptImageSprite {
+  /** Imported Sprite asset under assets/, using forward slashes. */
+  spritePath: string;
+  /** Nonzero UUID from the MEngine asset sidecar. */
+  spriteGuid: string;
+  /** Unsigned 32-bit slice ID. Defaults to the whole image. */
+  spriteSliceId?: number;
+}
 export type ScriptImageDrawMode = "Simple" | "Sliced" | "Tiled" | "Filled";
 export type ScriptImageFillMethod = "Horizontal" | "Vertical" | "Radial90" | "Radial180" | "Radial360";
 export interface ScriptImageFill {
@@ -307,6 +315,16 @@ export type VirtualRowClick = VirtualRowControl & Readonly<{ clickCount: number 
 export type VirtualRowValueChanged = VirtualRowControl & Readonly<{ value: boolean | number | string; optionText?: string }>;
 
 export type CanvasRaycastHit = Readonly<{ entity: EntityId; canvas: EntityId; interactable: boolean }>;
+export type ScriptNodeInfo = Readonly<{
+  name: string;
+  parent: EntityId | null;
+  /** Direct children in sibling order, including inactive nodes. */
+  children: readonly EntityId[];
+  /** Local active flag, independent of ancestors. */
+  active: boolean;
+  hasText: boolean;
+  hasImage: boolean;
+}>;
 export type CanvasLayoutRect = readonly [minX: number, minY: number, width: number, height: number];
 export type CanvasLayoutRects = Readonly<{ local: CanvasLayoutRect; parent: CanvasLayoutRect }>;
 export type CanvasLayoutFlushResult = "fresh" | "unchanged" | "unavailable" | "reentrant" | "failed";
@@ -447,6 +465,8 @@ export interface ScriptHostApi {
   setButtonInteractable(target: EntityId | null, interactable: boolean): void;
   setTextColor(target: EntityId | null, color: ScriptRgba): void;
   setImageColor(target: EntityId | null, color: ScriptRgba): void;
+  /** Native only. Null clears the Sprite reference and leaves tint and RenderTexture intact. */
+  setImageSprite(target: EntityId | null, sprite: ScriptImageSprite | null): void;
   /** Set fixed grid columns. Use 0 to restore flexible layout. */
   setGridColumns(target: EntityId | null, columns: number): void;
   setGridSpacing(target: EntityId | null, spacing: ScriptVec2): void;
@@ -455,6 +475,12 @@ export interface ScriptHostApi {
   setCanvasFocus(canvas: EntityId, target: EntityId | null): void;
   consumeCanvasInput(): void;
   findEntityByName(name: string): EntityId | null;
+  /** Committed node snapshot. Omit the target to read the current component owner. */
+  getNodeInfo(target?: EntityId | null): ScriptNodeInfo | null;
+  /** RectTransform anchor offset in Canvas units. Null when there is no RectTransform. */
+  getAnchoredPosition(target?: EntityId | null): Readonly<ScriptVec2> | null;
+  setAnchoredPosition(target: EntityId | null, position: Readonly<ScriptVec2>): void;
+  setAnchoredPosition(position: Readonly<ScriptVec2>): void;
   getTransform(target?: EntityId | null): ScriptTransform | null;
   getText(target?: EntityId | null): string | null;
   getSpriteOrder(target?: EntityId | null): number | null;
@@ -561,6 +587,9 @@ export interface ScriptContext extends ScriptHostApi {
   setCameraFollowOffset(camera: EntityId, offset: readonly [number, number]): void;
   setCameraFollowBounds(bounds: ScriptCameraFollowBounds | null): void;
   setCameraFollowBounds(camera: EntityId, bounds: ScriptCameraFollowBounds | null): void;
+  /** Native only. Omit the target for the current entity. */
+  setImageSprite(sprite: ScriptImageSprite | null): void;
+  setImageSprite(target: EntityId | null, sprite: ScriptImageSprite | null): void;
   setImageFill(patch: ScriptImageFillPatch): void;
   setImageFill(target: EntityId | null, patch: ScriptImageFillPatch): void;
   setImageFillAmount(amount: number): void;

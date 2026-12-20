@@ -66,7 +66,7 @@ pub use camera_follow_2d::camera_follow_polygon_screen_role;
 pub mod camera_polygon_replay;
 pub mod virtual_camera_2d;
 mod script_host;
-pub use script_host::SceneScriptHost;
+pub use script_host::{SceneScriptHost, ScriptImageSpriteChanges};
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod body_mass_properties_2d_tests;
 pub mod transaction;

@@ -42,6 +42,7 @@ mod hot_reload;
 #[cfg(not(target_arch = "wasm32"))]
 pub use hot_reload::*;
 mod image_fill;
+mod image_sprite;
 mod physics_2d;
 mod physics_3d;
 mod lifecycle;
@@ -94,6 +95,7 @@ pub use diagnostics::{DebugResumeAction, JsStackInspector, ScriptDebugHook};
 pub use host_api::{NoScriptHostAdapter, ScriptHostAdapter, ScriptOneWaySupport2D};
 pub use camera_follow::ScriptCameraFollowCommand;
 pub use image_fill::{ScriptImageFillPatch, ScriptImageFillState};
+pub use image_sprite::ScriptImageSprite;
 pub use physics_2d::{ScriptBoxCastHit2D, ScriptBoxCastQuery2D, ScriptCapsuleAxis2D, ScriptCapsuleCastHit2D, ScriptCapsuleCastQuery2D, ScriptColliderDistance2D, ScriptColliderDistanceRef2D, ScriptCapsuleOverlapHit2D, ScriptCapsuleOverlapQuery2D, ScriptColliderSlot2D, ScriptOverlapPointQuery2D};
 mod contacts_2d;
 pub use contacts_2d::{ScriptContactPoint2D, ScriptContactQuery2D};

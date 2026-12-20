@@ -107,6 +107,7 @@ pub enum ScriptRuntimeCommand {
     ButtonInteractable(bool),
     TextColor([f32; 4]),
     ImageColor([f32; 4]),
+    ImageSprite(Option<(me_asset::SpriteKey, String)>),
     GridColumns(u32),
     GridSpacing([f32; 2]),
     CanvasInputEnabled(bool),

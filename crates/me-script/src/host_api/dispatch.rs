@@ -140,10 +140,26 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     if op == "getInput" { return snapshot.input.to_js(ctx).map(Object::into_value); }
     if op == "findEntityByName" {
         let name = String::from_js(ctx, a)?;
-        return match snapshot.names.get(&name) {
+        return match snapshot.names.get(name.as_str()) {
             Some(entity) => entity_object(ctx, *entity).map(Object::into_value),
             None => Ok(Value::new_null(ctx.clone())),
         };
+    }
+    if op == "getNodeInfo" {
+        let target = canvas_target(ctx, a, entity, false, false, "node")?;
+        let Some(info) = target.and_then(|target| snapshot.node_info(target)) else { return Ok(Value::new_null(ctx.clone())); };
+        let children = Array::new(ctx.clone())?;
+        for (index, &child) in info.children.iter().enumerate() {
+            children.set(index, entity_object(ctx, child)?)?;
+        }
+        let value = Object::new(ctx.clone())?;
+        value.set("name", info.name)?;
+        value.set("parent", or_null(ctx, info.parent.map(|parent| entity_object(ctx, parent)).transpose()?)?)?;
+        value.set("children", children)?;
+        value.set("active", info.active)?;
+        value.set("hasText", info.has_text)?;
+        value.set("hasImage", info.has_image)?;
+        return Ok(value.into_value());
     }
     let level = match op {
         "info" => Some(ScriptLogLevel::Info),
@@ -205,6 +221,12 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
                 let write = field.write(ctx, value)?;
                 Ok(target.filter(|entity| snapshot.entities.contains_key(entity)).map(|entity| StagedOp::CanvasGroup(entity, write)))
             })
+        } else if op == "setImageSprite" {
+            canvas_target(ctx, a, entity, token == 0, true, "UiImage").and_then(|target| {
+                let command = crate::image_sprite::parse(ctx, value)?;
+                Ok(target.filter(|entity| snapshot.entities.get(entity).is_some_and(|state| state.image_fill.is_some()))
+                    .map(|entity| StagedOp::Runtime(entity, command)))
+            })
         } else if let Some(field) = image_field {
             canvas_target(ctx, a, entity, token == 0, true, "UiImage").and_then(|target| {
                 let patch = field.write(ctx, value)?;
@@ -247,6 +269,8 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     let pending = overlay.zip(target);
     match op {
         "isActive" => state.is_some_and(|entry| entry.active).into_js(ctx),
+        "getAnchoredPosition" => state.and_then(|entry| entry.anchored_position)
+            .map_or_else(|| Ok(Value::new_null(ctx.clone())), |position| array(ctx, position).map(Array::into_value)),
         "getTransform" => match pending.and_then(|(overlay, entity)| overlay.borrow().get(entity)?.transform).or_else(|| state.and_then(|entry| entry.transform)) {
             Some(transform) => transform_object(ctx, transform).map(Object::into_value),
             None => Ok(Value::new_null(ctx.clone())),
@@ -393,6 +417,7 @@ fn parse_write<'js>(ctx: &Ctx<'js>, op: &str, target: Option<Entity>, value: Val
             StagedOp::Runtime(target, ScriptRuntimeCommand::SpotLight { inner, outer, color })
         }
         "setPosition" => StagedOp::Position(target, finite_vector(ctx, value, "non-finite transform")?),
+        "setAnchoredPosition" => StagedOp::AnchoredPosition(target, finite_vector(ctx, value, "non-finite anchored position")?),
         "setTransform" => {
             let trs = Object::from_js(ctx, value)?;
             let position: Value = trs.get("position")?;

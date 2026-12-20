@@ -5,7 +5,7 @@ use crate::runtime_api::{CanvasLinkLayoutChanged, ScriptCanvasInputClaim, Script
 use crate::{ScriptCanvasCoordinates, ScriptCanvasLayoutSource, ScriptFixedJoint3D, ScriptHingeJoint3D, physics_3d::RaycastScope};
 use crate::canvas_sibling_order::{MoveSibling, SiblingPosition, canvas_sibling_order_revision, snapshot_positions};
 use me_app::Time;
-use me_ecs::{HierarchyOrder, LocalTransform, SceneActive, SceneHierarchy, bevy_ecs::system::SystemState};
+use me_ecs::{HierarchyOrder, LocalTransform, ParentEntity, SceneActive, SceneHierarchy, bevy_ecs::system::SystemState};
 #[cfg(not(target_arch = "wasm32"))]
 use std::cell::Cell;
 use std::{cell::RefCell, collections::{HashMap, HashSet}, rc::Rc};
@@ -33,7 +33,8 @@ pub(crate) struct Snapshot {
     pub(super) render_texture_sizes: crate::RenderTextureSizes,
     pub(super) language: crate::localization_api::LanguageSnapshot,
     pub(super) localization_available: bool,
-    pub(super) names: HashMap<String, Entity>,
+    pub(super) names: HashMap<Rc<str>, Entity>,
+    pub(super) children: HashMap<Entity, Vec<Entity>>,
     pub(super) input: ScriptInputSample,
     pub(crate) entities: HashMap<Entity, EntitySnapshot>,
     pub(super) siblings: HashMap<Entity, SiblingPosition>,
@@ -46,6 +47,10 @@ pub(crate) struct Snapshot {
 
 #[cfg_attr(not(target_arch = "wasm32"), derive(PartialEq))]
 pub(crate) struct EntitySnapshot {
+    pub(super) name: Option<Rc<str>>,
+    pub(super) parent: Option<Entity>,
+    pub(super) active_self: bool,
+    pub(super) anchored_position: Option<[f32; 2]>,
     pub(crate) nav_agent: Option<crate::ScriptAgentStatus3D>,
     pub(super) stable_id: Option<u64>,
     pub(super) drag_source: Option<crate::ScriptDragSourceState>,
@@ -73,9 +78,30 @@ pub(crate) struct EntitySnapshot {
     pub(super) canvas_size: Option<[f32; 2]>,
 }
 
+pub(super) struct NodeInfo<'a> {
+    pub name: &'a str,
+    pub parent: Option<Entity>,
+    pub children: &'a [Entity],
+    pub active: bool,
+    pub has_text: bool,
+    pub has_image: bool,
+}
+
 impl Snapshot {
+    pub(super) fn node_info(&self, target: Entity) -> Option<NodeInfo<'_>> {
+        let state = self.entities.get(&target)?;
+        Some(NodeInfo {
+            name: state.name.as_deref().unwrap_or_default(),
+            parent: state.parent.filter(|parent| self.entities.contains_key(parent)),
+            children: self.children.get(&target).map_or(&[], Vec::as_slice),
+            active: state.active_self,
+            has_text: state.text.is_some(),
+            has_image: state.image_fill.is_some(),
+        })
+    }
+
     pub(super) fn capture(world: &mut World, adapter: &dyn ScriptHostAdapter) -> Self {
-        let mut state: SystemState<(me_ecs::Query<(Entity, Option<&HierarchyOrder>)>, SceneHierarchy)> = SystemState::new(world);
+        let mut state: SystemState<(me_ecs::Query<(Entity, Option<&HierarchyOrder>, Option<&ParentEntity>, Option<&SceneActive>, Option<&LocalTransform>)>, SceneHierarchy)> = SystemState::new(world);
         let (query, hierarchy) = state.get(world).expect("optional scene queries are available");
         let mut snapshot = Self { input: world.get_resource::<ScriptGameInput>().map_or_else(ScriptInputSample::default, |input| input.sample().clone()), ..Self::default() };
         snapshot.canvas_coordinates = world.get_resource::<crate::ScriptCanvasCoordinates>().cloned();
@@ -93,13 +119,18 @@ impl Snapshot {
             snapshot.scene_error = queue.last_error.as_ref().map(|error| (error.code.clone(), error.message.clone()));
         }
         let mut ordered_names = HashMap::new();
-        for (entity, order) in &query {
+        for (entity, order, parent, active, transform) in &query {
             let key = (order.map_or(u32::MAX, |order| order.0), entity.to_bits());
-            if let Some(name) = adapter.entity_name(world, entity) {
-                let first = ordered_names.entry(name).or_insert((key, entity));
+            let name = adapter.entity_name(world, entity).map(|name| {
+                let (first, shared) = ordered_names.entry(name).or_insert_with(|| ((key, entity), Rc::<str>::from(name)));
                 if key < first.0 { *first = (key, entity); }
-            }
+                Rc::clone(shared)
+            });
+            let parent = parent.map(|parent| parent.0);
+            if let Some(parent) = parent { snapshot.children.entry(parent).or_default().push(entity); }
             snapshot.entities.insert(entity, EntitySnapshot {
+                name, parent, active_self: active.is_none_or(|flag| flag.0),
+                anchored_position: adapter.get_anchored_position(world, entity),
                 nav_agent: adapter.navigation_agent(world, entity),
                 stable_id: adapter.entity_stable_id(world, entity),
                 drag_source: adapter.get_drag_source(world, entity),
@@ -108,7 +139,7 @@ impl Snapshot {
                 canvas_group: adapter.get_canvas_group(world, entity),
                 image_fill: adapter.get_image_fill(world, entity),
                 active: hierarchy.is_active(entity),
-                transform: world.get::<LocalTransform>(entity).copied(),
+                transform: transform.copied(),
                 text: adapter.get_text(world, entity).map(str::to_owned),
                 localizable: adapter.supports_localization(world, entity),
                 sprite_order: adapter.get_sprite_order(world, entity),
@@ -127,8 +158,8 @@ impl Snapshot {
                 canvas_size: world.get::<crate::ScriptCanvasState>(entity).and_then(|canvas| canvas.logical_size),
             });
         }
-        snapshot.names = ordered_names.into_iter().map(|(name, (_, entity))| (name.into(), entity)).collect();
-        snapshot.siblings = snapshot_positions(world, adapter, snapshot.entities.iter().filter_map(|(&entity, state)| state.transform.is_some().then_some(entity)));
+        snapshot.names = ordered_names.into_values().map(|((_, entity), name)| (name, entity)).collect();
+        snapshot.siblings = snapshot_positions(world, adapter, &mut snapshot.children);
         snapshot.sibling_revision = canvas_sibling_order_revision(world);
         snapshot
     }
@@ -146,6 +177,7 @@ pub(crate) enum StagedOp {
     CanvasDrag(Entity, crate::ScriptCanvasDragWrite),
     ImageFill(Entity, ScriptImageFillPatch),
     Position(Entity, [f32; 3]),
+    AnchoredPosition(Entity, [f32; 2]),
     Transform(Entity, LocalTransform),
     Text(Entity, String),
     SpriteOrder(Entity, i32),
@@ -168,6 +200,7 @@ impl StagedOp {
             #[cfg(not(target_arch = "wasm32"))]
             Self::VirtualList(entity, _) => Some(*entity),
             Self::ScrollRect(binding, _) => Some(binding.owner),
+            Self::AnchoredPosition(entity, _) => Some(*entity),
             Self::LocalizedText(entity, _) | Self::SortingGroup(entity, _) | Self::CanvasGroup(entity, _) | Self::CanvasDrag(entity, _) | Self::ImageFill(entity, _) | Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
             | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _)
             | Self::EmitParticles2D(entity, ..) => Some(*entity),
@@ -212,6 +245,12 @@ impl StagedOp {
                 if adapter.apply_image_fill(world, entity, patch) == Some(true) {
                     if let Some(changed) = layout_changed { *changed = true; }
                     if let Some(snapshot) = snapshot { snapshot.image_fill = adapter.get_image_fill(world, entity); }
+                }
+            }
+            Self::AnchoredPosition(entity, position) => {
+                if adapter.set_anchored_position(world, entity, position) {
+                    if let Some(changed) = layout_changed { *changed = true; }
+                    if let Some(snapshot) = snapshot { snapshot.anchored_position = Some(position); }
                 }
             }
             Self::Position(entity, position) => {
@@ -269,7 +308,7 @@ impl StagedOp {
                     let refresh_hinge = matches!(command, HingeJointEnabled(_) | HingeJointLimits { .. } | HingeJointMotor { .. });
                     // The adapter has no change query for these commands. Refresh conservatively.
                     if let Some(changed) = layout_changed {
-                        *changed |= matches!(command, ButtonInteractable(_) | TextColor(_) | ImageColor(_) | GridColumns(_) | GridSpacing(_) | CanvasInputEnabled(_) | CanvasModal(_) | CanvasFocus(_));
+                        *changed |= matches!(command, ButtonInteractable(_) | TextColor(_) | ImageColor(_) | ImageSprite(_) | GridColumns(_) | GridSpacing(_) | CanvasInputEnabled(_) | CanvasModal(_) | CanvasFocus(_));
                     }
                     adapter.apply_runtime_command(world, entity, command);
                     if let Some(snapshot) = snapshot {

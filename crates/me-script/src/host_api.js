@@ -205,6 +205,16 @@
                 const entity = call(token, "findEntityByName", name);
                 return entity === null ? null : freeze(entity);
             },
+            getNodeInfo(target = entity) {
+                const node = call(token, "getNodeInfo", target);
+                if (node === null) return null;
+                if (node.parent !== null) freeze(node.parent);
+                for (let i = 0; i < node.children.length; i++) freeze(node.children[i]);
+                freeze(node.children);
+                return freeze(node);
+            },
+            getAnchoredPosition: frozenRead("getAnchoredPosition"),
+            setAnchoredPosition: write("setAnchoredPosition"),
             raycastCanvasAll(screenPoint) {
                 const hits = call(token, "raycastCanvasAll", coordinatePair(screenPoint));
                 for (let i = 0; i < hits.length; i++) {
@@ -389,6 +399,7 @@
             setButtonInteractable: write("setButtonInteractable"),
             setTextColor: write("setTextColor"),
             setImageColor: write("setImageColor"),
+            ...(nativeHost ? { setImageSprite: scopedWrite("setImageSprite") } : {}),
             setGridColumns: write("setGridColumns"),
             setGridSpacing: write("setGridSpacing"),
             setCanvasInputEnabled: write("setCanvasInputEnabled"),

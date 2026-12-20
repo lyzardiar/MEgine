@@ -53,16 +53,14 @@ impl MoveSibling {
     }
 }
 
-pub(crate) fn snapshot_positions(world: &World, adapter: &dyn ScriptHostAdapter, entities: impl Iterator<Item = Entity>) -> HashMap<Entity, SiblingPosition> {
-    let mut groups: HashMap<Entity, Vec<Entity>> = HashMap::new();
-    for entity in entities {
-        if let Some(parent) = world.get::<ParentEntity>(entity) { groups.entry(parent.0).or_default().push(entity); }
-    }
+/// Share each ordered child list with node queries. Canvas moves count only transform-bearing siblings.
+pub(crate) fn snapshot_positions(world: &World, adapter: &dyn ScriptHostAdapter, groups: &mut HashMap<Entity, Vec<Entity>>) -> HashMap<Entity, SiblingPosition> {
     let mut positions = HashMap::new();
-    for (parent, mut siblings) in groups {
+    for (&parent, siblings) in groups {
+        sort_siblings(world, siblings);
         if !valid_canvas_parent(world, adapter, parent) { continue; }
-        sort_siblings(world, &mut siblings);
-        for (index, entity) in siblings.into_iter().enumerate() {
+        let transformed = siblings.iter().copied().filter(|&entity| world.get::<LocalTransform>(entity).is_some());
+        for (index, entity) in transformed.enumerate() {
             if !adapter.is_canvas(world, entity) { positions.insert(entity, SiblingPosition { parent, index: index as u32 }); }
         }
     }
