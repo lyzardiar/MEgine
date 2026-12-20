@@ -341,7 +341,25 @@ fn inherited(parent: Mat4, bone: &Value) -> Option<Mat4> {
             world.x_axis = local.x_axis;
             world.y_axis = local.y_axis;
         }
-        "noScale" => {
+        "noRotationOrReflection" => {
+            // Keep the parent's axial stretch in world space, with reflection
+            // removed. The origin still follows the complete parent matrix.
+            let px = parent.x_axis.truncate().truncate();
+            let py = parent.y_axis.truncate().truncate();
+            let len2 = px.length_squared();
+            let (x, y, angle) = if len2 > 0.0001 {
+                let stretch = px.perp_dot(py).abs() / len2;
+                (px, px.perp() * stretch, px.y.atan2(px.x).to_degrees())
+            } else {
+                // For a collapsed first axis, orient from the remaining axis.
+                (Vec2::ZERO, Vec2::new(-py.x, py.y), 90.0 - py.y.atan2(py.x).to_degrees())
+            };
+            let origin = world.w_axis.truncate().truncate();
+            let rotation = number(bone, "rotation", 0.0) - angle;
+            world = affine(x, y, origin) * local_at(bone, rotation, Vec2::ZERO);
+            if !world.is_finite() { return None; }
+        }
+        mode @ ("noScale" | "noScaleOrReflection") => {
             // Keep the fully transformed origin. Measure the bone direction
             // through the parent before removing stretch, preserving reflection.
             let px = parent.x_axis.truncate().truncate();
@@ -352,7 +370,7 @@ fn inherited(parent: Mat4, bone: &Value) -> Option<Mat4> {
             }
             let direction = Vec2::from_angle(number(bone, "rotation", 0.0).to_radians());
             let x = (px * direction.x + py * direction.y).try_normalize()?;
-            let y = x.perp() * orientation.signum();
+            let y = if mode == "noScale" { x.perp() * orientation.signum() } else { x.perp() };
             let origin = world.w_axis.truncate().truncate();
             world = affine(x, y, origin) * local_at(bone, 0.0, Vec2::ZERO);
         }

@@ -140,6 +140,26 @@ fn external_preview_spine_no_scale_keeps_reflection_origin_and_local_scale() {
 }
 
 #[test]
+fn external_preview_spine_inherits_stretch_without_parent_rotation_or_reflection() {
+    // Rotated and reflected non-uniform scale, with a shear along parent X.
+    let parent = affine(2.0 * Vec2::Y, Vec2::new(3., 0.5), Vec2::new(7., 10.));
+    let mut bone = json!({"transform":"noRotationOrReflection","x":1,"y":4,"scaleY":2});
+    let world = inherited(parent, &bone).unwrap();
+    assert!(world.x_axis.distance(3.0 * Vec4::X) < 1e-5);
+    assert!(world.y_axis.distance(4.0 * Vec4::Y) < 1e-5);
+    assert_eq!(world.w_axis, Vec4::new(19., 14., 0., 1.));
+    let flat = inherited(affine(Vec2::ZERO, Vec2::Y, Vec2::ZERO), &bone).unwrap();
+    assert!(flat.x_axis.length() < 1e-5);
+    assert!(flat.y_axis.distance(2.0 * Vec4::Y) < 1e-5);
+
+    bone["transform"] = json!("noScaleOrReflection");
+    let world = inherited(parent, &bone).unwrap();
+    assert!(world.x_axis.distance(Vec4::Y) < 1e-5);
+    assert!(world.y_axis.distance(-2.0 * Vec4::X) < 1e-5);
+    assert_eq!(world.w_axis, Vec4::new(19., 14., 0., 1.));
+}
+
+#[test]
 fn external_preview_spine_weighted_mesh_uses_quad_only_for_affine_setup() {
     let mut attachment = json!({
         "uvs": [0,0,1,0,1,1,0,1],
