@@ -533,9 +533,10 @@ export function createNodes(host, clock) {
             }
             return result;
         }
-        get position() {
+        get position() { return this.getPosition(); }
+        getPosition(out = new Vec3()) {
             const pos = transform(this).position, xy = anchor(this) ?? pos;
-            return new Vec3(xy[0], xy[1], pos[2]);
+            return out.set(xy[0], xy[1], pos[2]);
         }
         get angle() {
             const degrees = rectRotation(this);
@@ -602,7 +603,8 @@ export function createNodes(host, clock) {
             }
             writeTransform(this, { ...trs, position: [x, y, z] });
         }
-        get scale() { return new Vec3(...transform(this).scale); }
+        get scale() { return this.getScale(); }
+        getScale(out = new Vec3()) { return out.set(...transform(this).scale); }
         set scale(value) { this.setScale(value); }
         setScale(x, y, z) {
             if (typeof x === 'object') ({ x, y, z } = x);

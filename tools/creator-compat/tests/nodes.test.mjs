@@ -78,6 +78,26 @@ test('UI anchor and local transform preserve each other across staged writes', (
     assert.deepEqual(calls.at(-1), [2, 'setTransform', 1, { ...trs, position: [-4, 2, 8] }]);
 });
 
+test('local getters return snapshots and reuse caller-owned vectors across anchored writes', () => {
+    const { root, cc } = fixture();
+    const start = root.getPosition();
+    const scale = root.getScale();
+    const out = cc.v3();
+    root.setPosition(1, 3, -8);
+    root.setScale(-1, 2, 3);
+    assert.equal(root.getPosition(out), out);
+    assert.deepEqual(out, cc.v3(1, 3, -8));
+    assert.equal(root.getScale(out), out);
+    assert.deepEqual(out, cc.v3(-1, 2, 3));
+    assert.deepEqual(start, cc.v3(30, 31, 12));
+    assert.deepEqual(scale, cc.v3(4, 5, 6));
+    root.setPosition(start);
+    start.x = out.y = 99;
+    assert.deepEqual(root.position, cc.v3(30, 31, 12));
+    assert.deepEqual(root.scale, cc.v3(-1, 2, 3));
+    assert.deepEqual(root.children[0].getPosition(), cc.v3(10, 11, 12));
+});
+
 test('Node.angle reads and writes Canvas degrees independently of local transform and anchor', () => {
     const { root, cc, infos, calls, trs, next } = fixture();
     infos[0].rectRotation = 25;
