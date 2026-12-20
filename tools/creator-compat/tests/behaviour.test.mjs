@@ -757,6 +757,65 @@ test('dynamic Spine uses sampled duration, skips unchanged poses and freezes ina
   s.invoke('onDestroy');
 });
 
+test('Spine addAnimation queues the idle loop after a one-shot, retaining phase and delay', async t => {
+  const s = await sheets(t);
+  let intro, idle;
+  s.step(0, c => {
+    intro = c.sheet.setAnimation(0, 'hop', false);
+    idle = c.sheet.addAnimation(0, 'rest', true, .2);
+    assert.equal(c.sheet.track, intro);
+    assert.throws(() => c.sheet.addAnimation(1, 'rest', true), /track 0/);
+    assert.throws(() => c.sheet.addAnimation(0, 'bad', false), /missing|bad/);
+    for (const delay of [-.01, NaN, Infinity]) {
+      assert.throws(() => c.sheet.addAnimation(0, 'rest', true, delay), /delay/);
+    }
+  });
+  s.step(1.15);
+  assert.deepEqual(s.completed, [intro]);
+  assert.deepEqual(s.poses, [1, 5, 9]);
+  s.image.active = false;
+  s.step(2);
+  s.image.active = true;
+  s.step(.15, c => assert.equal(c.sheet.track, idle));
+  s.step(.28);
+  assert.deepEqual(s.poses, [1, 5, 9, 1, 2]);
+  s.step(.82);
+  assert.deepEqual(s.completed, [intro, idle]);
+  assert.equal(s.poses.at(-1), 1);
+  s.invoke('onDestroy');
+});
+
+test('Spine queued playback survives a long frame but stops on replacement, clear or callback cancellation', async t => {
+  const s = await sheets(t);
+  let first, second, last;
+  s.step(0, c => {
+    c.sheet.clearTracks();
+    first = c.sheet.addAnimation(0, 'hop', false);
+    second = c.sheet.addAnimation(0, 'hop', false);
+    last = c.sheet.addAnimation(0, 'rest', true);
+  });
+  s.step(2.49, c => {
+    assert.deepEqual(s.completed, [first, second]);
+    assert.equal(c.sheet.track, last);
+    assert.equal(s.poses.at(-1), 2);
+    c.sheet.addAnimation(0, 'hop', false);
+    c.sheet.setAnimation(0, 'rest', false);
+  });
+  s.step(2.5, c => {
+    assert.equal(c.sheet.track.animation.name, 'rest');
+    first = c.sheet.setAnimation(0, 'hop', false);
+    c.sheet.addAnimation(0, 'rest', true);
+  });
+  s.complete = (c, entry) => {
+    assert.equal(entry, first);
+    c.sheet.clearTracks();
+  };
+  s.step(2.5);
+  s.step(2, c => assert.equal(c.sheet.track, null));
+  assert.equal(s.poses.at(-1), 9);
+  s.invoke('onDestroy');
+});
+
 test('Spine completion can switch tracks, replay a one-shot and detach data during the callback', async t => {
   const s = await sheets(t);
   s.complete = (c, entry) => {

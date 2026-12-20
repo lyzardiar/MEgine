@@ -316,6 +316,7 @@ export function createBehaviour(spec, makeModules) {
       sheets.delete(skeleton);
       displays.delete(skeleton.image);
       skeleton.unscheduleAllCallbacks();
+      skeleton.queue.length = 0;
       skeleton.listener = skeleton.track = skeleton.play = skeleton.data = skeleton.pose = null;
       const components = skeleton.node?._components;
       const index = components?.indexOf(skeleton);
@@ -334,12 +335,23 @@ export function createBehaviour(spec, makeModules) {
         const dt = (now - play.at) / 1000;
         play.at = now;
         if (!endpoint.active || !skeleton.enabled || skeleton.paused || !skeleton.image.node.activeInHierarchy) continue;
-        const { duration, ticks } = play.clip;
+        advanceSheet(skeleton, play, dt, now);
+      }
+    }
+    function advanceSheet(skeleton, play, dt, now) {
+      // Preserve overshoot across clips. Only consume transitions already
+      // queued at frame start. A listener can clear or replace the track.
+      let transitions = skeleton.queue.length;
+      for (;;) {
         play.time += dt;
+        if (play.time < -1e-9) return;
+        const { duration, ticks } = play.clip;
         const complete = play.time + 1e-9 >= duration;
+        const follow = complete && transitions > 0 && skeleton.queue.length > 0;
+        const remaining = Math.max(0, play.time - duration);
         if (complete) {
-          // Preserve phase but coalesce missed loops, as the scheduler does.
-          if (play.entry.loop) {
+          // Coalesce missed loops when there is no successor.
+          if (play.entry.loop && !follow) {
             play.time %= duration;
             if (play.time + 1e-9 >= duration) play.time = 0;
           } else {
@@ -347,17 +359,24 @@ export function createBehaviour(spec, makeModules) {
             skeleton.play = null;
           }
         }
-        const index = Math.floor((play.time / duration) * ticks + 1e-9);
+        const index = Math.floor((Math.max(0, play.time) / duration) * ticks + 1e-9);
         skeleton.showPose(play.clip, index);
-        // Commit all state before calling scripts: they may replay, switch
-        // clips, detach the data or destroy this or another component.
-        if (complete) skeleton.listener?.(play.entry);
+        if (!complete) return;
+        skeleton.listener?.(play.entry);
+        if (!follow || play.entry !== skeleton.track || skeleton.play || !skeleton.queue.length) return;
+        --transitions;
+        const next = skeleton.queue.shift();
+        play = skeleton.play = { ...next, at: now, time: -next.delay };
+        skeleton.track = play.entry;
+        if (!skeleton.enabled || skeleton.paused || !skeleton.image.node.activeInHierarchy) return;
+        dt = remaining;
       }
     }
     class Skeleton extends cc.Component {
       constructor(image = null) {
         super();
         this.listener = this.track = this.play = this.data = null;
+        this.queue = [];
         this.image = image;
         this.enabled = true;
         this.paused = false;
@@ -393,19 +412,36 @@ export function createBehaviour(spec, makeModules) {
         if (this.image.spriteFrame !== pose) this.image.spriteFrame = pose;
         this.pose = pose;
       }
+      sheetRequest(trackIndex, name, loop, delay) {
+        if (!this.image || !this.isValid) throw new Error('Expected a live dynamic sp.Skeleton');
+        if (trackIndex !== 0) throw new Error('Dynamic sp.Skeleton supports only track 0');
+        if (!this.data) throw new Error('Set skeletonData before setAnimation');
+        const clip = this.data.animations.get(name);
+        if (!clip) throw new Error('No imported Spine animation ' + name + ' for ' + this.data.name);
+        if (loop === undefined) loop = clip.loop;
+        if (typeof loop !== 'boolean') throw new TypeError('Expected a boolean Spine loop flag');
+        if (!Number.isFinite(delay) || delay < 0) throw new RangeError('Expected a nonnegative Spine delay');
+        const entry = { trackIndex, animation: { name, duration: clip.duration }, loop };
+        return { entry, clip, delay };
+      }
+      beginSheet(request) {
+        const { entry, clip, delay } = request;
+        this.track = entry;
+        this.play = { entry, clip, at: clock.performance.now(), time: -delay };
+        if (!delay && endpoint.active && this.enabled && this.image.node.activeInHierarchy) this.showPose(clip, 0);
+        return entry;
+      }
+      addAnimation(trackIndex, name, loop, delay = 0) {
+        const next = this.sheetRequest(trackIndex, name, loop, delay);
+        if (!this.play && !this.queue.length) return this.beginSheet(next);
+        this.queue.push(next);
+        return next.entry;
+      }
       setAnimation(trackIndex, name, loop) {
         if (this.image) {
-          if (!this.isValid) throw new Error('Invalid dynamic sp.Skeleton');
-          if (trackIndex !== 0) throw new Error('Dynamic sp.Skeleton supports only track 0');
-          if (!this.data) throw new Error('Set skeletonData before setAnimation');
-          const clip = this.data.animations.get(name);
-          if (!clip) throw new Error('No imported Spine animation ' + name + ' for ' + this.data.name);
-          if (loop === undefined) loop = clip.loop;
-          if (typeof loop !== 'boolean') throw new TypeError('Expected a boolean Spine loop flag');
-          const entry = this.track = { trackIndex, animation: { name, duration: clip.duration }, loop };
-          this.play = { entry, clip, at: clock.performance.now(), time: 0 };
-          if (endpoint.active && this.enabled && this.image.node.activeInHierarchy) this.showPose(clip, 0);
-          return entry;
+          const next = this.sheetRequest(trackIndex, name, loop, 0);
+          this.queue.length = 0;
+          return this.beginSheet(next);
         }
         const clip = this.clip;
         if (trackIndex !== 0 || !clip || name !== clip.animation || loop !== clip.loop) {
@@ -430,6 +466,7 @@ export function createBehaviour(spec, makeModules) {
       clearTracks() { this.clearAnimation(); }
       clearAnimation() {
         if (this.image) {
+          this.queue.length = 0;
           this.track = this.play = null;
           return;
         }
