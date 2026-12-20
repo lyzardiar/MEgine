@@ -2,6 +2,7 @@ export function createNodes(host, clock) {
     const nodes = new Map();
     const snapshots = new Map();
     let disposed = false;
+    let activityCheck = 0;
 
     class Vec2 {
         constructor(x = 0, y = 0) { this.set(x, y); }
@@ -245,6 +246,18 @@ export function createNodes(host, clock) {
         get name() { return info(this)?.name ?? ''; }
         get parent() { return nodeFor(info(this)?.parent); }
         get children() { return (info(this)?.children ?? []).map(nodeFor); }
+        get activeInHierarchy() {
+            // Native NodeInfo exposes activeSelf. Include staged parent changes
+            // from this callback without allocating a Set on every pose check.
+            const check = ++activityCheck;
+            for (let node = this; node; node = node.parent) {
+                if (!node.active) return false;
+                const snapshot = frame(node);
+                if (snapshot.visited === check) throw new Error('Cycle in activeInHierarchy parent chain');
+                snapshot.visited = check;
+            }
+            return true;
+        }
         get active() { return Boolean(info(this)?.active); }
         set active(value) {
             const current = info(this);
@@ -266,6 +279,13 @@ export function createNodes(host, clock) {
         }
         getComponent(type) { return components(this, type).next().value ?? null; }
         addComponent(type) {
+            const Skeleton = nativeTypes.get('sp.Skeleton');
+            if (Skeleton && (type === Skeleton || type === 'sp.Skeleton')) {
+                if (this.getComponent(Skeleton)) throw new Error('Duplicate sp.Skeleton on ' + this.name);
+                const image = this.getComponent(Sprite);
+                if (!image) throw new Error('sp.Skeleton requires an imported UiImage on ' + this.name);
+                return bindComponent(this, new Skeleton(image));
+            }
             if (type !== UIOpacity && type !== 'UIOpacity' && type !== 'cc.UIOpacity') {
                 throw new Error('Unsupported addComponent: ' + (type?.name ?? type));
             }
@@ -371,6 +391,7 @@ export function createNodes(host, clock) {
         cc: { Vec2, Vec3, v2: (...args) => new Vec2(...args), v3: (...args) => new Vec3(...args),
             Component, Label, RichText, Sprite, SpriteFrame, Node, UIOpacity, isValid,
             Color, color: (...args) => new Color(...args), clamp, Enum },
+        registerSkeleton(type) { nativeTypes.set('sp.Skeleton', type); },
         nodeFor, bindComponent, beginFrame, dispose,
     };
 }

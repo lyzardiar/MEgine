@@ -41,6 +41,7 @@ function spriteResources(resources, roots) {
     throw new Error('Expected unique SpriteFrame resource roots');
   }
   const frames = Object.create(null), atlases = Object.create(null);
+  const skeletons = Object.create(null), clips = new Map();
   for (const [key, ref] of Object.entries(resources)) {
     const i = key.lastIndexOf('/');
     if (i < 1 || !safe(key) || (ref?.atlas !== true && !key.endsWith('/spriteFrame')) ||
@@ -48,12 +49,43 @@ function spriteResources(resources, roots) {
         !safe(ref?.spritePath) || !ref.spritePath.startsWith('assets/') ||
         typeof ref.spriteGuid !== 'string' || !ref.spriteGuid || !Number.isSafeInteger(ref.spriteSliceId ?? 0) ||
         ref.spriteSliceId < 0) throw new Error('Invalid SpriteFrame ' + key);
+    const path = key.slice(0, i), name = key.slice(i + 1);
+    if (ref.spine !== undefined) {
+      const { fps, loop, duration } = ref.spine ?? {};
+      const slash = path.lastIndexOf('/');
+      if (!ref.atlas || slash < 1 || !/^\d{3}$/.test(name) ||
+          !Number.isInteger(fps) || fps < 1 || fps > 60 || typeof loop !== 'boolean' ||
+          !Number.isFinite(duration) || duration <= 0) throw new Error('Invalid Spine frame ' + key);
+      let clip = clips.get(path);
+      if (!clip) {
+        clip = { fps, loop, duration, indices: new Set() };
+        clips.set(path, clip);
+      }
+      if (fps !== clip.fps || loop !== clip.loop || duration !== clip.duration) {
+        throw new Error('Inconsistent Spine metadata for ' + key);
+      }
+      clip.indices.add(Number(name));
+    }
     if (roots && !roots.some(root => key === root || key.startsWith(root + '/'))) continue;
     const { spritePath, spriteGuid, spriteSliceId = 0 } = ref;
     frames[key] = { spritePath, spriteGuid, spriteSliceId };
-    if (ref.atlas) (atlases[key.slice(0, i)] ??= []).push(key.slice(i + 1));
+    if (ref.atlas) (atlases[path] ??= []).push(name);
   }
-  return { resources: frames, atlases };
+  for (const [path, { fps, duration, loop, indices }] of clips) {
+    // Rust samples uniformly over the actual duration and drops the terminal
+    // pose only for loops. Match its f32 rounding at half-frame boundaries.
+    const ticks = Math.round(Math.fround(Math.fround(duration) * fps));
+    if (indices.size < 2 || indices.size !== ticks + (loop ? 0 : 1) ||
+        [...indices].some(i => i >= indices.size)) throw new Error('Invalid Spine frame sequence ' + path);
+    // A root can select an individual SpriteFrame. Never publish a partial clip.
+    if (!atlases[path] || (roots && !roots.some(root => path === root || path.startsWith(root + '/')))) continue;
+    if (atlases[path].length !== indices.size) throw new Error('Mixed Spine and atlas frames ' + path);
+    atlases[path].sort();
+    const slash = path.lastIndexOf('/');
+    const animations = skeletons[path.slice(0, slash)] ??= Object.create(null);
+    animations[path.slice(slash + 1)] = { loop, duration, ticks };
+  }
+  return { resources: frames, atlases, skeletons };
 }
 
 function metadata(settings, graph, resources) {

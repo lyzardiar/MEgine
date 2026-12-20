@@ -319,6 +319,200 @@ test('unmarked or unsafe atlas keys and sprite paths fail before publication', t
   assert.throws(() => compileProject(ts, f.project), /resource roots/);
 });
 
+function sheetResources() {
+  const rows = {};
+  function clip(path, loop, ids) {
+    for (const [index, spriteSliceId] of ids.entries()) {
+      rows[path + '/' + String(index).padStart(3, '0')] =
+        { ...ref, atlas: true, spriteSliceId, spine: { fps: 4, duration: 1.1, loop } };
+    }
+  }
+  clip('art/model/rest', true, [1, 2, 3, 4]);
+  clip('art/model/hop', false, [5, 6, 7, 8, 9]);
+  clip('art/model2/rest', true, [10, 11, 12, 13]);
+  return Object.fromEntries(Object.entries(rows).reverse());
+}
+
+test('Spine frame names, timing and complete atlas membership are validated before publication', t => {
+  const f = fixture(t);
+  const key = 'art/model/rest/001';
+  for (const change of [
+    rows => { delete rows[key]; },
+    rows => { rows[key + '0'] = rows[key]; delete rows[key]; },
+    rows => { rows[key].spine.duration = 1; },
+    rows => { rows[key].spine.fps = 61; },
+    rows => { rows[key].spine.loop = 1; },
+    rows => { rows[key].spine = null; },
+    rows => { rows['art/model/rest/misc'] = { ...ref, atlas: true }; },
+    rows => { for (const row of Object.values(rows)) row.spine.duration = .5; },
+  ]) {
+    const rows = sheetResources();
+    change(rows);
+    assert.throws(() => bundle(ts, f.root, f.settings, rows), /Spine/);
+  }
+});
+
+async function sheets(t) {
+  const f = fixture(t);
+  f.write('CreatorScripts/main.ts', `
+    import { resources, SpriteAtlas, Sprite, sp, isValid } from 'cc';
+    export {Greeting} from './Greeting';
+    export const globals = {Message:'ok'};
+    export function setup(c, bridge, host) {
+      const child = c.node.children[0];
+      c.sheet = child.addComponent(sp.Skeleton);
+      if (child.getComponent('sp.Skeleton') !== c.sheet || child.getComponent(sp.Skeleton) !== c.sheet)
+        throw Error('unstable skeleton');
+      resources.load('art/model', sp.SkeletonData, (err, data) => {
+        if (err || !(data instanceof sp.SkeletonData) || data.name !== 'model') throw Error('missing data');
+        c.sheet.skeletonData = data.addRef();
+        c.sheet.setSkin('default');
+        c.track = c.sheet.setAnimation(0, 'rest', true);
+        c.sheet.setCompleteListener(entry => host().complete(c, entry));
+      });
+      resources.load('art/model', sp.SkeletonData, (err, data) => {
+        if (err || c.sheet.skeletonData !== data || data.refCount !== 1) throw Error('unstable data');
+      });
+      resources.load('art/model/rest', SpriteAtlas, (err, atlas) => {
+        const first = atlas.getSpriteFrame('000');
+        if (err || first !== child.getComponent(Sprite).spriteFrame) throw Error('unstable pose');
+        c.replacement = atlas.getSpriteFrame('003');
+      });
+      resources.load('art/model2', sp.SkeletonData, (err, data) => {
+        if (!err || data) throw Error('out of bounds asset');
+      });
+    }
+    export function frame(c, dt, host) { host().frame(c, sp, isValid); }
+  `);
+  const { output } = bundle(ts, f.root, { ...f.settings, resourceRoots: ['art/model'] }, sheetResources());
+  const api = await evaluate(output);
+  const a = instance(), child = { lo: 3, hi: 8 }, poses = [], completed = [];
+  const parent = { hasImage: true, hasText: true, active: true, children: [child] };
+  const image = { hasImage: true, active: true, parent: a.receiver.fx };
+  const state = { parent, image, poses, completed, complete: (c, entry) => completed.push(entry) };
+  function invoke(hook, dt, action) {
+    const ctx = a.context();
+    ctx.getNodeInfo = entity => entity.lo === child.lo ? state.image : parent;
+    ctx.setImageSprite = (entity, row) => {
+      assert.deepEqual(entity, child);
+      if (row) assert.deepEqual(row, { ...ref, spriteSliceId: row.spriteSliceId });
+      poses.push(row?.spriteSliceId ?? null);
+    };
+    ctx.complete = state.complete;
+    ctx.frame = (c, sp, valid) => action?.(c, sp, valid);
+    api[hook].call(a.receiver, ctx, dt);
+  }
+  for (const hook of ['onAwake','onEnable','onStart']) invoke(hook);
+  assert.deepEqual(poses, []);
+  state.invoke = invoke;
+  state.step = (dt, action) => invoke('onUpdate', dt, action);
+  state.step(3);
+  assert.deepEqual(poses, [1]);
+  return state;
+}
+
+test('dynamic Spine uses sampled duration, skips unchanged poses and freezes inactive subtrees', async t => {
+  const s = await sheets(t);
+  s.step(.26);
+  assert.deepEqual(s.poses, [1]);
+  s.step(.015, c => { c.sheet.paused = true; });
+  s.step(10, c => { c.sheet.paused = false; c.sheet.enabled = false; });
+  s.step(10, c => { c.sheet.enabled = true; });
+  s.parent.active = false;
+  s.step(10);
+  s.parent.active = true;
+  s.image.active = false;
+  s.step(10);
+  s.image.active = true;
+  s.invoke('onDisable');
+  s.step(10);
+  s.invoke('onEnable');
+  assert.deepEqual(s.poses, [1, 2]);
+  assert.deepEqual(s.completed, []);
+  s.step(.275);
+  s.step(2.75, c => {
+    assert.deepEqual(s.completed, [c.track]);
+    assert.notEqual(c.sheet.setAnimation(0, 'rest', true), c.track);
+    c.sheet.setCompleteListener(null);
+  });
+  assert.deepEqual(s.poses, [1, 2, 3, 1]);
+  s.step(1.1, c => c.sheet.clearTracks());
+  s.step(10);
+  assert.equal(s.completed.length, 1);
+  assert.deepEqual(s.poses, [1, 2, 3, 1]);
+  s.invoke('onDestroy');
+});
+
+test('Spine completion can switch tracks, replay a one-shot and detach data during the callback', async t => {
+  const s = await sheets(t);
+  s.complete = (c, entry) => {
+    assert.equal(entry, c.track);
+    s.completed.push(entry.animation.name);
+    if (s.completed.length < 3) c.track = c.sheet.setAnimation(0, 'hop', false);
+    else {
+      assert.equal(c.sheet.skeletonData.decRef().refCount, 0);
+      c.sheet.skeletonData = null;
+    }
+  };
+  s.step(1.1);
+  s.step(.275);
+  s.step(2);
+  s.step(1.1);
+  s.step(3);
+  assert.deepEqual(s.poses, [1, 5, 6, 9, 5, 9, null]);
+  assert.deepEqual(s.completed, ['rest', 'hop', 'hop']);
+  s.invoke('onDestroy');
+});
+
+test('Spine callback destruction cancels playback and preserves a replacement sprite', async t => {
+  const s = await sheets(t);
+  s.complete = (c, entry) => {
+    s.completed.push(entry);
+    c.sheet.node.getComponent('cc.Sprite').spriteFrame = c.replacement;
+    c.sheet.destroy();
+  };
+  s.step(1.375, (c, sp, valid) => {
+    assert.equal(valid(c.sheet), false);
+    assert.equal(c.sheet.node.getComponent(sp.Skeleton), null);
+  });
+  s.step(3);
+  assert.deepEqual(s.poses, [1, 2, 4]);
+  assert.equal(s.completed.length, 1);
+  s.invoke('onDestroy');
+});
+
+test('dynamic Spine validates destinations, detaches destroyed components and retires invalid images', async t => {
+  const s = await sheets(t);
+  s.step(0, (c, sp, valid) => {
+    const actor = c.sheet, node = actor.node, data = actor.skeletonData;
+    assert.equal(valid(actor), true);
+    assert.throws(() => node.addComponent(sp.Skeleton), /Duplicate/);
+    assert.throws(() => c.node.addComponent(sp.Skeleton), /Duplicate/);
+    assert.throws(() => actor.setAnimation(1, 'rest', true), /track 0/);
+    assert.throws(() => actor.setAnimation(0, 'missing', true), /missing/);
+    assert.throws(() => actor.setSkin('missing'), /skin/);
+    assert.throws(() => { actor.skeletonData = {}; }, /SkeletonData/);
+    assert.equal(actor.destroy(), true);
+    assert.deepEqual(s.poses, [1, null]);
+    assert.equal(actor.destroy(), false);
+    assert.equal(valid(actor), false);
+    assert.equal(node.getComponent(sp.Skeleton), null);
+    const replacement = c.sheet = node.addComponent(sp.Skeleton);
+    replacement.skeletonData = data;
+    replacement.setCompleteListener(() => { throw Error('stale callback'); });
+    replacement.setAnimation(0, 'rest', true);
+  });
+  s.image.hasImage = false;
+  s.step(10, (c, sp, valid) => {
+    assert.equal(valid(c.sheet), false);
+    assert.throws(() => c.sheet.node.addComponent(sp.Skeleton), /UiImage/);
+  });
+  s.image.hasImage = true;
+  s.step(10, (c, sp, valid) => assert.equal(valid(c.sheet), false));
+  assert.deepEqual(s.completed, []);
+  s.invoke('onDestroy');
+});
+
 test('startup can hydrate scene state and use an imported scene field without a shortcut', async t => {
   const f = fixture(t);
   const route = {name: 'destination', document: 'assets/Fight.prefab'};

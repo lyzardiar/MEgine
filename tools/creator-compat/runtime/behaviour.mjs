@@ -94,11 +94,37 @@ export function createBehaviour(spec, makeModules) {
       getSpriteFrame(name) { return this.frames.get(name) ?? null; }
       getSpriteFrames() { return Array.from(this.frames.values()); }
     };
+    // Explicit resource references are separate from the instance's lookup
+    // cache. SpriteAtlas, SpriteFrame and SkeletonData share the same poses.
+    const skeletons = new Map();
+    class SkeletonData {
+      constructor(path) {
+        this.name = path.slice(path.lastIndexOf('/') + 1);
+        this.refCount = 0;
+        this.animations = new Map();
+        for (const [name, clip] of Object.entries(spec.skeletons[path])) {
+          const root = path + '/' + name;
+          const poses = spec.atlases[root].map(id => frameAt(root + '/' + id));
+          this.animations.set(name, { ...clip, poses });
+        }
+      }
+      addRef() { this.refCount++; return this; }
+      decRef() { if (this.refCount > 0) this.refCount--; return this; }
+    }
     cc.resources = {
       load(path, type, done) {
         if (done == null) { done = type; type = cc.SpriteFrame; }
         if (typeof done !== 'function') throw new TypeError('resources.load needs a callback');
         clock.setTimeout(() => {
+          if (type === SkeletonData) {
+            if (!spec.skeletons || !Object.hasOwn(spec.skeletons, path)) {
+              done(new Error('No imported sp.SkeletonData for ' + path), null);
+              return;
+            }
+            if (!skeletons.has(path)) skeletons.set(path, new SkeletonData(path));
+            done(null, skeletons.get(path));
+            return;
+          }
           if (type === cc.SpriteAtlas) {
             if (!Object.hasOwn(spec.atlases, path)) {
               done(new Error('No imported SpriteAtlas for ' + path), null);
@@ -120,6 +146,7 @@ export function createBehaviour(spec, makeModules) {
     // Keep a ticket for the specific replay, even across a long frame or pause.
     const tracks = new Map();
     function completedTracks() {
+      if (!tracks.size) return;
       for (const [skeleton, { entry, ticket }] of [...tracks]) {
         if (skeleton.track !== entry) continue;
         const run = host().getNodeInfo(skeleton.node.entity)?.animation;
@@ -132,9 +159,92 @@ export function createBehaviour(spec, makeModules) {
         }
       }
     }
+    // Imported sheets use one track per UiImage. New/replaced tracks start at
+    // the current simulation timestamp, including inside completion callbacks.
+    const sheets = new Set();
+    function detachSheet(skeleton) {
+      sheets.delete(skeleton);
+      skeleton.unscheduleAllCallbacks();
+      skeleton.listener = skeleton.track = skeleton.play = skeleton.data = skeleton.pose = null;
+      const components = skeleton.node?._components;
+      const index = components?.indexOf(skeleton);
+      if (index >= 0) components.splice(index, 1);
+    }
+    function advanceSheets() {
+      if (!sheets.size) return;
+      const now = clock.performance.now();
+      for (const skeleton of sheets) {
+        if (!skeleton.isValid) {
+          detachSheet(skeleton);
+          continue;
+        }
+        const play = skeleton.play;
+        if (!play) continue;
+        const dt = (now - play.at) / 1000;
+        play.at = now;
+        if (!endpoint.active || !skeleton.enabled || skeleton.paused || !skeleton.node.activeInHierarchy) continue;
+        const { duration, ticks } = play.clip;
+        play.time += dt;
+        const complete = play.time + 1e-9 >= duration;
+        if (complete) {
+          // Preserve phase but coalesce missed loops, as the scheduler does.
+          if (play.entry.loop) {
+            play.time %= duration;
+            if (play.time + 1e-9 >= duration) play.time = 0;
+          } else {
+            play.time = duration;
+            skeleton.play = null;
+          }
+        }
+        const index = Math.floor((play.time / duration) * ticks + 1e-9);
+        skeleton.showPose(play.clip, index);
+        // Commit all state before calling scripts: they may replay, switch
+        // clips, detach the data or destroy this or another component.
+        if (complete) skeleton.listener?.(play.entry);
+      }
+    }
     class Skeleton extends cc.Component {
-      constructor() { super(); this.listener = null; this.track = null; }
+      constructor(image = null) {
+        super();
+        this.listener = this.track = this.play = this.data = null;
+        this.image = image;
+        this.enabled = true;
+        this.paused = false;
+        if (image) sheets.add(this);
+      }
+      get isValid() { return super.isValid && (!this.image || this.image.isValid); }
+      get skeletonData() { return this.data; }
+      set skeletonData(value) {
+        if (!this.image || !this.isValid) throw new Error('Expected a live dynamic sp.Skeleton');
+        if (value !== null && !(value instanceof SkeletonData)) throw new TypeError('Expected sp.SkeletonData or null');
+        if (value === this.data) return;
+        this.clearTracks();
+        this.data = value;
+        if (this.pose && this.image.spriteFrame === this.pose) this.image.spriteFrame = null;
+        this.pose = null;
+      }
+      setSkin(name) {
+        if (name !== 'default') throw new Error('Only the baked default Spine skin is available');
+      }
+      showPose(clip, index) {
+        const pose = clip.poses[Math.min(index, clip.poses.length - 1)];
+        if (this.image.spriteFrame !== pose) this.image.spriteFrame = pose;
+        this.pose = pose;
+      }
       setAnimation(trackIndex, name, loop) {
+        if (this.image) {
+          if (!this.isValid) throw new Error('Invalid dynamic sp.Skeleton');
+          if (trackIndex !== 0) throw new Error('Dynamic sp.Skeleton supports only track 0');
+          if (!this.data) throw new Error('Set skeletonData before setAnimation');
+          const clip = this.data.animations.get(name);
+          if (!clip) throw new Error('No imported Spine animation ' + name + ' for ' + this.data.name);
+          if (loop === undefined) loop = clip.loop;
+          if (typeof loop !== 'boolean') throw new TypeError('Expected a boolean Spine loop flag');
+          const entry = this.track = { trackIndex, animation: { name, duration: clip.duration }, loop };
+          this.play = { entry, clip, at: clock.performance.now(), time: 0 };
+          if (endpoint.active && this.enabled && this.node.activeInHierarchy) this.showPose(clip, 0);
+          return entry;
+        }
         const clip = this.clip;
         if (trackIndex !== 0 || !clip || name !== clip.animation || loop !== clip.loop) {
           throw new Error('Unmapped Spine track ' + trackIndex + ' ' + name);
@@ -155,14 +265,27 @@ export function createBehaviour(spec, makeModules) {
         return entry;
       }
       setCompleteListener(listener) { this.listener = listener; }
+      clearTracks() { this.clearAnimation(); }
       clearAnimation() {
+        if (this.image) {
+          this.track = this.play = null;
+          return;
+        }
         this.unscheduleAllCallbacks();
         this.track = null;
         tracks.delete(this);
         host().setAnimationPaused(this.node.entity, true);
       }
+      destroy() {
+        if (!this.image) throw new Error('Cannot detach a native Spine binding');
+        if (!sheets.has(this)) return false;
+        if (this.isValid) this.skeletonData = null;
+        detachSheet(this);
+        return true;
+      }
     }
-    cc.sp = { Skeleton };
+    nodes.registerSkeleton(Skeleton);
+    cc.sp = { Skeleton, SkeletonData };
     const modules = makeModules({ ...clock, console });
     const cache = new Map([['cc', { exports: cc }], ['cc/env', {
       exports: { EDITOR: false, PREVIEW: false, NATIVE: true, WEB: false, DEV: false, DEBUG: false },
@@ -287,6 +410,7 @@ export function createBehaviour(spec, makeModules) {
               }
               completedTracks();
               clock.tick(arg);
+              advanceSheets();
               entry.frame?.(component, arg, host);
               component.update?.(arg);
               for (const child of mounted) child.update?.(arg);
@@ -315,12 +439,14 @@ export function createBehaviour(spec, makeModules) {
         if (event === 'destroy') {
           if (receivers.get(address) === endpoint) receivers.delete(address);
           endpoint.pending.length = 0;
+          for (const skeleton of sheets) detachSheet(skeleton);
           nodes.dispose();
           motions.dispose();
           clock.dispose();
           cache.clear();
           frames.clear();
           atlases.clear();
+          skeletons.clear();
           tracks.clear();
         }
       }
