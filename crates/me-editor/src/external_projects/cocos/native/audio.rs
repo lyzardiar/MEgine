@@ -1,10 +1,10 @@
-//! Explicit, GUID-checked 2D audio sources for code-created UI and effects.
+//! Explicit, GUID-checked 2D audio sources for code-created UI, effects and music.
 mod mp3;
 mod wav;
 
 use super::{convert::Converter, error};
 use crate::external_projects::cocos::assets::canonical_uuid;
-use me_asset::{AssetMeta, AudioAssetIndex, ImporterKind};
+use me_asset::{AssetMeta, AudioAssetIndex, AudioLoadType, ImporterKind};
 use me_audio::AudioClipRef;
 use me_base::AssetGuid;
 use me_scene::SerializedAudioSource;
@@ -24,6 +24,20 @@ pub(super) struct Clip {
 pub(super) struct Clips {
     paths: HashMap<AssetGuid, String>,
     bytes: usize,
+}
+
+// Retain the short-clip policy for effects. Music is streamed by the same
+// native mixer in the editor and the Player, without preloading entire tracks.
+fn load_type(frames: u64, hz: u32) -> Option<AudioLoadType> {
+    let minute = u64::from(hz) * 60;
+    if frames == 0 || frames > minute * 10 {
+        return None;
+    }
+    Some(if frames > minute {
+        AudioLoadType::Streaming
+    } else {
+        AudioLoadType::DecompressOnLoad
+    })
 }
 
 impl Clips {
@@ -99,15 +113,16 @@ impl Clips {
                 .map_err(error)?;
             let probe = me_asset::probe_audio_file(&target)
                 .map_err(|e| format!("Invalid audioClip {}: {e}", src.path))?;
-            if probe.total_frames == 0 || probe.total_frames > u64::from(probe.sample_rate_hz) * 60
-            {
+            let Some(load_type) = load_type(probe.total_frames, probe.sample_rate_hz) else {
                 return Err(format!(
-                    "Expected a nonempty effect up to 60 seconds: {}",
+                    "Expected a nonempty audio clip up to 10 minutes: {}",
                     src.path
                 ));
-            }
+            };
             let mut meta = AssetMeta::for_path(&path, ImporterKind::Audio);
             meta.guid = guid;
+            meta.audio.load_type = load_type;
+            meta.audio.preload_audio_data = load_type != AudioLoadType::Streaming;
             meta.write(&target).map_err(error)?;
             self.paths.insert(guid, path.clone());
             path
@@ -135,4 +150,17 @@ impl Clips {
         }
         Ok(())
     }
+}
+
+#[test]
+fn long_tracks_have_a_bounded_streaming_policy() {
+    use AudioLoadType::{DecompressOnLoad, Streaming};
+    let hz = 32_000;
+    let minute = u64::from(hz) * 60;
+    assert_eq!(load_type(0, hz), None);
+    assert_eq!(load_type(1, 0), None);
+    assert_eq!(load_type(minute, hz), Some(DecompressOnLoad));
+    assert_eq!(load_type(minute + 1, hz), Some(Streaming));
+    assert_eq!(load_type(minute * 10, hz), Some(Streaming));
+    assert_eq!(load_type(minute * 10 + 1, hz), None);
 }

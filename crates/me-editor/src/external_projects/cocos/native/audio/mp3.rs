@@ -1,4 +1,4 @@
-//! Decode short Creator MP3 effects at import. Only the resulting PCM asset
+//! Decode bounded Creator MP3 clips at import. Only the resulting PCM asset
 //! participates in native audio cooking, playback, and packaging.
 use std::io::Cursor;
 use symphonia_bundle_mp3::{MpaDecoder, MpaReader};
@@ -75,7 +75,7 @@ pub(super) fn decode(bytes: Vec<u8>) -> Result<Vec<u8>, String> {
         }
         let samples = &mut pcm[..count * channels];
         if wav.len() - HEADER + samples.len() * 2 > MAX_PCM {
-            return Err("Decoded MP3 effect exceeds 16 MiB".into());
+            return Err("Decoded MP3 clip exceeds 16 MiB".into());
         }
         decoded.copy_to_slice_interleaved(&mut *samples);
         for &value in samples.iter() {

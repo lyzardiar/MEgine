@@ -1,15 +1,15 @@
 use super::*;
 use sha2::{Digest, Sha256};
 
-fn tone() -> Vec<u8> {
+fn tone(frames: u32) -> Vec<u8> {
     let mut wav = b"RIFF".to_vec();
-    wav.extend_from_slice(&836_u32.to_le_bytes());
+    wav.extend_from_slice(&(frames * 2 + 36).to_le_bytes());
     wav.extend_from_slice(b"WAVEfmt \x10\0\0\0\x01\0\x01\0");
     wav.extend_from_slice(&8000_u32.to_le_bytes());
     wav.extend_from_slice(&16000_u32.to_le_bytes());
     wav.extend_from_slice(b"\x02\0\x10\0data");
-    wav.extend_from_slice(&800_u32.to_le_bytes());
-    for i in 0..400 {
+    wav.extend_from_slice(&(frames * 2).to_le_bytes());
+    for i in 0..frames {
         wav.extend_from_slice(&(if i % 16 < 8 { 8192_i16 } else { -8192_i16 }).to_le_bytes());
     }
     wav
@@ -24,7 +24,7 @@ fn generated_effects_verify_uuid_before_publishing_and_keep_one_native_clip() {
     let digest = Sha256::digest(fs::read(root.join("assets/Menu.prefab")).unwrap());
     let path = "assets/hit.wav";
     let uuid = "40943245-4ad6-4ac2-a5a4-cdbfdd442301";
-    let original = tone();
+    let original = tone(400);
     fs::write(root.join(path), &original).unwrap();
     let metadata = json!({"importer":"audio-clip","uuid":uuid}).to_string();
     fs::write(root.join("assets/hit.wav.meta"), &metadata).unwrap();
@@ -76,9 +76,42 @@ fn generated_effects_verify_uuid_before_publishing_and_keep_one_native_clip() {
     assert_eq!(fs::read(out.join(rel)).unwrap(), original);
     let index = me_asset::AudioAssetIndex::scan(&out).unwrap();
     assert_eq!(index.resolve(*guid, rel).unwrap().relative, *rel);
+    assert_eq!(
+        index.resolve(*guid, rel).unwrap().settings.load_type,
+        me_asset::AudioLoadType::DecompressOnLoad
+    );
     assert_eq!(fs::read(root.join(path)).unwrap(), original);
     assert_eq!(
         fs::read_to_string(root.join("assets/hit.wav.meta")).unwrap(),
         metadata
     );
+}
+
+#[test]
+fn generated_music_keeps_source_identity_and_streams_without_preload() {
+    let temp = StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = temp.path().join("Source");
+    let out = temp.path().join("Native");
+    fixture(&root);
+    let digest = Sha256::digest(fs::read(root.join("assets/Menu.prefab")).unwrap());
+    let uuid = "40943245-4ad6-4ac2-a5a4-cdbfdd442304";
+    let original = tone(8000 * 60 + 1);
+    fs::write(root.join("assets/music.wav"), &original).unwrap();
+    let meta = json!({"importer":"audio-clip","uuid":uuid});
+    fs::write(root.join("assets/music.wav.meta"), meta.to_string()).unwrap();
+    let file = temp.path().join("music.json");
+    let port = json!({"document":"assets/Menu.prefab","sourceSha256":format!("{digest:x}"),
+    "generatedUi":[{"ownerComponent":3,"nodes":[
+        {"key":402,"name":"Music","rect":{},"audioClip":{"path":"assets/music.wav","uuid":uuid}}
+    ]}]});
+    fs::write(&file, port.to_string()).unwrap();
+    let mut args = args(&root, &out, "assets/Menu.prefab");
+    args.extend(["--import-port".into(), file.into_os_string()]);
+    import(&args).unwrap();
+    let index = me_asset::AudioAssetIndex::scan(&out).unwrap();
+    let track = index.resolve(uuid.parse().unwrap(), "").unwrap();
+    assert_eq!(track.settings.load_type, me_asset::AudioLoadType::Streaming);
+    assert!(!track.settings.preload_audio_data);
+    assert_eq!(fs::read(&track.path).unwrap(), original);
+    assert_eq!(fs::read(root.join("assets/music.wav")).unwrap(), original);
 }
