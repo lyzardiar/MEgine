@@ -70,6 +70,8 @@ pub struct ActiveRuntimeScene {
 #[derive(Resource)]
 pub struct SceneSwitchQueue {
     pub(crate) session_values: SceneSessionValues,
+    #[cfg(not(target_arch = "wasm32"))]
+    storage: Option<crate::local_storage::native::Store>,
     pub current: ActiveRuntimeScene,
     pub additive: Option<ActiveRuntimeScene>,
     pub last_error: Option<ProjectError>,
@@ -82,7 +84,39 @@ pub struct SceneSwitchQueue {
 
 impl SceneSwitchQueue {
     pub fn new(current: ActiveRuntimeScene) -> Self {
-        Self { current, session_values: Default::default(), additive: None, last_error: None, pending: None, superseded: false, tearing_down: false, revision: 1 }
+        Self {
+            current, session_values: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            storage: None,
+            additive: None, last_error: None, pending: None, superseded: false, tearing_down: false, revision: 1,
+        }
+    }
+
+    /// Attach only to the live play world. Schema and preflight VMs should
+    /// never read or modify application preferences.
+    pub fn for_play(current: ActiveRuntimeScene, scripts: &crate::ScriptSessionOptions) -> Self {
+        #[cfg(target_arch = "wasm32")]
+        { let _ = scripts; Self::new(current) }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let mut queue = Self::new(current);
+            if let Some((store, values)) = crate::local_storage::native::Store::open(&scripts.project_root, scripts.mode) {
+                queue.session_values.local = values;
+                queue.storage = Some(store);
+            }
+            queue
+        }
+    }
+
+    pub(crate) fn commit_values(&mut self, values: SceneSessionValues) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.session_values.local.same_snapshot(&values.local)
+            && let Some(store) = &mut self.storage
+            && let Err(error) = store.save(&values.local)
+        {
+            tracing::warn!(%error, "Local save failed. Retaining changes in memory for this run.");
+        }
+        self.session_values = values;
     }
 
     pub fn request(&mut self, address: SceneSwitchTarget) -> bool {

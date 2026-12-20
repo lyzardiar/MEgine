@@ -34,7 +34,7 @@ struct RuntimeScenes {
 pub fn begin(world: &mut World, catalog: RuntimeSceneCatalog, path: &str, scripts: ScriptSessionOptions, asset_revision: u64) {
     let generation = instances::next_generation(world);
     instances::mark_main(world, generation);
-    world.insert_resource(SceneSwitchQueue::new(active_scene(&catalog, path)));
+    world.insert_resource(SceneSwitchQueue::for_play(active_scene(&catalog, path), &scripts));
     world.insert_non_send(RuntimeScenes { catalog, scripts, asset_revision, additive: None });
 }
 

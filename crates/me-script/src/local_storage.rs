@@ -1,6 +1,9 @@
 //! A small project-specific string store. The key is always data, never a file name.
 use std::{collections::BTreeMap, sync::Arc};
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod native;
+
 const MAX_ENTRIES: usize = 512;
 const MAX_KEY: usize = 512;
 const MAX_BYTES: usize = 256 * 1024;

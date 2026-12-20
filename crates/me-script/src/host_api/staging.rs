@@ -714,7 +714,7 @@ impl HostBridge {
             if let StagedOp::SceneSession(values) = op {
                 if let Some(mut queue) = world.get_resource_mut::<crate::SceneSwitchQueue>() && !queue.is_tearing_down() {
                     if let Some(snapshot) = cached.as_deref_mut() { snapshot.session_values = Some(values.clone()); }
-                    queue.session_values = values;
+                    queue.commit_values(values);
                 }
             } else if let StagedOp::Locale(tag) = op {
                 if let Some(mut runtime) = world.get_resource_mut::<crate::localization_api::LocalizationRuntime>() {
