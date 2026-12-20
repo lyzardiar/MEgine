@@ -62,3 +62,81 @@ test('instant forever yields and stopping inside a callback skips remaining work
     dispose();
     tick(1);
 });
+
+test('LoadingPage rotates once per five seconds through nested targetless actions until stopped', () => {
+    const { tween, tick } = createTweens();
+    const label = { string: 'initial' };
+    let refreshes = 0;
+    const tips = tween(label).repeatForever(tween().delay(5).call(target => {
+        assert.equal(target, label);
+        target.string = String(++refreshes);
+    })).start();
+    tick(4.75);
+    assert.equal(label.string, 'initial');
+    tick(.25);
+    assert.equal(label.string, '1');
+    tick(16);
+    assert.equal(label.string, '4');
+    tips.stop().stop();
+    tick(100);
+    assert.equal(refreshes, 4);
+});
+
+test('cloud motion and page slides follow cubic easing before delayed completion', () => {
+    for (const [easing, quarter, threeQuarters] of [
+        ['cubicOut', 37, 63], ['cubicIn', 1, 27], ['cubicInOut', 4, 60],
+    ]) {
+        const { tween, tick } = createTweens();
+        const cloud = { worldPosition: new Vec(0, 2, 3) };
+        const calls = [];
+        tween(cloud).to(1, { worldPosition: new Vec(64, 2, 3) }, { easing })
+            .delay(.5).call(() => calls.push('resolve')).call(() => calls.push('close')).start();
+        tick(.25);
+        assert.equal(cloud.worldPosition.x, quarter);
+        tick(.5);
+        assert.equal(cloud.worldPosition.x, threeQuarters);
+        tick(.25);
+        assert.deepEqual(calls, []);
+        tick(.5);
+        tick(5);
+        assert.deepEqual(calls, ['resolve', 'close']);
+    }
+});
+
+test('BlackFG fade interpolates public color channels and preserves the color class', () => {
+    class Color {
+        #alpha;
+        constructor(alpha) { this.#alpha = alpha; }
+        get a() { return this.#alpha; }
+        set a(value) { this.#alpha = value; }
+        clone() { return new Color(this.a); }
+    }
+    const { tween, tick } = createTweens();
+    const sprite = { color: new Color(255) };
+    let completions = 0;
+    const end = new Color(200);
+    tween(sprite).set({ color: new Color(0) }).to(1, { color: end }).call(() => completions++).start();
+    tick(.25);
+    assert.ok(sprite.color instanceof Color);
+    assert.equal(sprite.color.a, 50);
+    tick(.75);
+    assert.equal(sprite.color.a, 200);
+    assert.equal(completions, 1);
+});
+
+test('Studio opacity updates precede callbacks and a stopped fade never completes', () => {
+    const { tween, tick } = createTweens();
+    const target = { opacity: 0 };
+    const events = [];
+    const first = tween(target).to(1, { opacity: 255 }, {
+        onUpdate(component, ratio) {
+            events.push([component.opacity, ratio]);
+            first.stop().stop();
+        },
+        onComplete: () => assert.fail('cancelled'),
+    }).call(() => assert.fail('cancelled')).start();
+    tick(.5);
+    tween(target).to(.5, { opacity: 1 }).call(() => events.push(target.opacity)).start();
+    tick(5);
+    assert.deepEqual(events, [[127.5, .5], 1]);
+});

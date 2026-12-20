@@ -5,6 +5,9 @@ export function createTweens() {
         linear, fade: t => t * t * t * (t * (t * 6 - 15) + 10),
         quadIn: t => t * t, quadOut: t => 1 - (1 - t) ** 2,
         quadInOut: t => t < 0.5 ? 2 * t * t : 1 - (2 - 2 * t) ** 2 / 2,
+        cubicIn: t => t ** 3,
+        cubicOut: t => 1 - (1 - t) ** 3,
+        cubicInOut: t => t < 0.5 ? 4 * t ** 3 : 1 - (2 - 2 * t) ** 3 / 2,
         sineIn: t => 1 - Math.cos(t * Math.PI / 2),
         sineOut: t => Math.sin(t * Math.PI / 2),
         sineInOut: t => (1 - Math.cos(Math.PI * t)) / 2,
@@ -50,7 +53,7 @@ export function createTweens() {
                     return t => { target[key] = start + delta * t; };
                 }
                 if (start && value && typeof start === 'object' && typeof value === 'object') {
-                    const components = ['x', 'y', 'z', 'w'].filter(k => k in value);
+                    const components = ['x', 'y', 'z', 'w', 'r', 'g', 'b', 'a'].filter(k => k in value);
                     const keys = (components.length ? components : Object.keys(value)).filter(k => typeof value[k] === 'number' && typeof start[k] === 'number');
                     return t => {
                         const result = copy(start);
