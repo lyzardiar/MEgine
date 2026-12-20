@@ -142,6 +142,23 @@ export function createBehaviour(spec, makeModules) {
       console[level] = (...values) => host().log[level === 'log' || level === 'debug' ? 'info' : level](
         '[' + spec.className + '] ' + values.map(value => String(value)).join(' '));
     }
+    // Console timers use the same per-instance simulation time as performance.now().
+    // They can span callbacks, so only keep the timestamp and borrow the current logger.
+    const timers = new Map();
+    console.time = (label = 'default') => {
+      const key = String(label);
+      if (timers.has(key)) return console.warn('Timer already exists: ' + key);
+      timers.set(key, clock.performance.now());
+    };
+    function reportTime(label, end, values) {
+      const key = String(label);
+      if (!timers.has(key)) return console.warn('Unknown timer: ' + key);
+      const elapsed = clock.performance.now() - timers.get(key);
+      if (end) timers.delete(key);
+      console.log(key + ': ' + elapsed.toFixed(3) + ' ms', ...values);
+    }
+    console.timeLog = (label = 'default', ...values) => reportTime(label, false, values);
+    console.timeEnd = (label = 'default') => reportTime(label, true, []);
     // Field metadata was checked against the prefab during import. Legacy TS
     // decorators must leave descriptors and constructors intact at runtime.
     cc._decorator = {
@@ -611,6 +628,7 @@ export function createBehaviour(spec, makeModules) {
           nodes.dispose();
           motions.dispose();
           clock.dispose();
+          timers.clear();
           cache.clear();
           frames.clear();
           atlases.clear();

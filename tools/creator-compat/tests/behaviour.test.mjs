@@ -370,6 +370,44 @@ test('missing resource maps and partial roots stop cached Play before replacing 
   assert.equal(run().reused, 1);
 });
 
+test('console timers use the component clock, keep labels local and borrow each logger', async t => {
+  const f = fixture(t);
+  f.write('CreatorScripts/main.ts', `
+    export {Greeting} from './Greeting';
+    export const globals = {Message:'ok'};
+    export function launch(c) {
+      console.time('sprite');
+      console.time();
+      c.scheduleOnce(() => {
+        console.timeLog('sprite', 'waiting');
+        console.time('sprite');
+        console.timeEnd();
+      }, 0.1);
+      c.scheduleOnce(() => {
+        globalThis.console.timeEnd('sprite');
+        console.timeEnd('sprite');
+      }, 0.2);
+    }`);
+  compileProject(ts, f.project);
+  const api = await evaluate(f.read());
+  const instances = [instance(), instance()];
+  function context(a) {
+    const ctx = a.context();
+    ctx.log.warn = ctx.log.info;
+    return ctx;
+  }
+  for (const a of instances) {
+    for (const hook of ['onAwake','onEnable','onStart']) api[hook].call(a.receiver, context(a));
+  }
+  for (let i = 0; i < 2; ++i) {
+    for (const a of instances) api.onUpdate.call(a.receiver, context(a), 0.125);
+  }
+  for (const a of instances) assert.deepEqual(a.calls.slice(-5), [
+    '[Greeting] sprite: 125.000 ms waiting', '[Greeting] Timer already exists: sprite',
+    '[Greeting] default: 125.000 ms', '[Greeting] sprite: 250.000 ms', '[Greeting] Unknown timer: sprite',
+  ]);
+});
+
 test('resources.load snapshots batches, preserves order and caches by asset type', async t => {
   const f = fixture(t);
   f.write('CreatorScripts/main.ts', `
