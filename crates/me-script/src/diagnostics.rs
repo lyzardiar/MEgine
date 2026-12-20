@@ -79,9 +79,13 @@ impl ScriptFault {
 
     pub(crate) fn map_stack(&mut self, mapper: &dyn StackFrameMapper) {
         let mut stack = Vec::new();
+        let mut first_author = None;
         for line in self.stack_trace.lines() {
             if let Some((prefix, loc, suffix)) = stack_frame(line) {
                 let loc = mapper.map_location(&loc.script_path, loc.line, loc.col);
+                if first_author.is_none() && loc.script_path.starts_with("CreatorScripts/") {
+                    first_author = Some(loc.clone());
+                }
                 stack.push(format!("{prefix}{}:{}:{}{suffix}", loc.script_path, loc.line, loc.col));
             } else {
                 stack.push(line.to_owned());
@@ -90,6 +94,11 @@ impl ScriptFault {
         self.stack_trace = stack.join("\n");
         if let Some(loc) = self.location.as_mut() {
             *loc = mapper.map_location(&loc.script_path, loc.line, loc.col);
+        }
+        // A failed host operation can put the bridge above the caller. Keep the
+        // full stack, but navigate to the nearest source in the authoring tree.
+        if let Some(author) = first_author && self.location.as_ref().is_none_or(|loc| loc.script_path == self.script_path) {
+            self.location = Some(author);
         }
     }
 }
@@ -127,10 +136,18 @@ pub struct ScriptLog {
 impl ScriptLog {
     pub fn formatted_message(&self) -> String {
         let path = &self.origin.script_path;
-        match self.origin.slot_id {
+        let mut message = match self.origin.slot_id {
             Some(slot) => format!("[Script {path}#{slot}] {}", self.message),
             None => format!("[Script {path}] {}", self.message),
+        };
+        if self.fault_kind.is_some() && let Some(loc) = &self.origin.source_location
+            && loc.line > 0 && loc.script_path.starts_with("CreatorScripts/") {
+            use std::fmt::Write;
+            let _ = write!(message, " ({}:{}", loc.script_path, loc.line);
+            if loc.col > 0 { let _ = write!(message, ":{}", loc.col); }
+            message.push(')');
         }
+        message
     }
 }
 

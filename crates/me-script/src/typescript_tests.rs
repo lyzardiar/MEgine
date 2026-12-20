@@ -297,6 +297,8 @@ fn creator_map_maps_cjs_runtime_locations_and_preserves_script_identity() {
     assert_eq!(fault.origin.script_path, path);
     let loc = fault.origin.source_location.as_ref().unwrap();
     assert_eq!((loc.script_path.as_str(), loc.line), ("CreatorScripts/first.ts", 11));
+    assert!(fault.formatted_message().contains("CreatorScripts/first.ts:11"));
+    assert!(fault.formatted_message().starts_with("[Script assets/bundle.js#1]"));
     for label in ["CreatorScripts/first.ts:11:", "CreatorScripts/sub/second.ts:21:", "assets/bundle.js:9:"] {
         assert!(fault.origin.stack_trace.contains(label), "{}", fault.origin.stack_trace);
     }
