@@ -37,3 +37,40 @@ fn canvas_sibling_order_drops_removed_or_reparented_targets_and_reclamps_remaini
         assert_eq!(snapshot.siblings.get(&b).map(|position| (position.parent, position.index)), reparent.then_some((q, 1)));
     }
 }
+
+#[test]
+fn canvas_sibling_order_matches_scene_activation_and_order_for_irregular_trees() {
+    use me_ecs::{SceneHierarchy, SiblingOrdinal};
+    let mut world = World::new();
+    let root = world.spawn((Canvas, SceneActive(false))).id();
+    let nested = world.spawn((Canvas, ParentEntity(root), LocalTransform::default(), SiblingIndex(0))).id();
+    let no_transform = world.spawn((ParentEntity(root), SiblingIndex(1))).id();
+    let children: Vec<_> = (0..128).rev().map(|i| {
+        world.spawn((ParentEntity(root), LocalTransform::default(), SiblingIndex(2), SiblingOrdinal(i))).id()
+    }).collect();
+    let x = world.spawn((ParentEntity(nested), LocalTransform::default())).id();
+    let y = world.spawn((ParentEntity(x), Canvas)).id();
+    let z = world.spawn((ParentEntity(y), LocalTransform::default())).id();
+    let dangling = world.spawn_empty().id();
+    let other = world.spawn((Canvas, ParentEntity(dangling))).id();
+    let orphan = world.spawn((ParentEntity(other), LocalTransform::default())).id();
+    assert!(world.despawn(dangling));
+    for step in 0..3 {
+        if step == 1 { world.entity_mut(root).insert(SceneActive(true)); }
+        if step == 2 { world.entity_mut(x).insert(ParentEntity(y)); }
+        let snapshot = Snapshot::capture(&mut world, &Adapter);
+        let mut state: SystemState<SceneHierarchy> = SystemState::new(&mut world);
+        let reference = state.get(&world).unwrap();
+        for (&entity, item) in &snapshot.entities {
+            assert_eq!(item.active, reference.is_active(entity), "step {step}, {entity:?}");
+        }
+        assert_eq!(snapshot.children[&root][..2], [nested, no_transform]);
+        assert!(snapshot.children[&root][2..].iter().eq(children.iter().rev()));
+        assert_eq!(snapshot.siblings[&children[127]].index, 1);
+        assert_eq!(snapshot.siblings[&children[0]].index, 128);
+        for e in [nested, no_transform, orphan] { assert!(!snapshot.siblings.contains_key(&e)); }
+        assert_eq!(snapshot.siblings.contains_key(&z), step != 2);
+        assert_eq!(snapshot.entities[&z].active, step == 1);
+        assert!(snapshot.entities[&orphan].active);
+    }
+}

@@ -1,6 +1,5 @@
 use crate::ScriptHostAdapter;
 use me_ecs::{Entity, LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, World, sibling_sort_key};
-use std::collections::HashMap;
 
 /// The order observed by Canvas views. Each view compares its own built revision.
 #[derive(me_ecs::Resource, Default)]
@@ -51,20 +50,6 @@ impl MoveSibling {
         world.get_resource_or_init::<CanvasSiblingOrderRevision>().0 += 1;
         true
     }
-}
-
-/// Share each ordered child list with node queries. Canvas moves count only transform-bearing siblings.
-pub(crate) fn snapshot_positions(world: &World, adapter: &dyn ScriptHostAdapter, groups: &mut HashMap<Entity, Vec<Entity>>) -> HashMap<Entity, SiblingPosition> {
-    let mut positions = HashMap::new();
-    for (&parent, siblings) in groups {
-        sort_siblings(world, siblings);
-        if !valid_canvas_parent(world, adapter, parent) { continue; }
-        let transformed = siblings.iter().copied().filter(|&entity| world.get::<LocalTransform>(entity).is_some());
-        for (index, entity) in transformed.enumerate() {
-            if !adapter.is_canvas(world, entity) { positions.insert(entity, SiblingPosition { parent, index: index as u32 }); }
-        }
-    }
-    positions
 }
 
 fn valid_canvas_parent(world: &World, adapter: &dyn ScriptHostAdapter, mut entity: Entity) -> bool {

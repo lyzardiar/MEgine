@@ -4,9 +4,10 @@ use crate::{CanvasValueEvent, MAX_UI_CALLBACK_DEPTH, ScriptLogLevel, canvas_cont
 use crate::runtime_api::{CanvasLinkLayoutChanged, ScriptCanvasInputClaim, ScriptGameInput, ScriptInputSample};
 use crate::scene_switch::SceneSessionValues;
 use crate::{ScriptCanvasCoordinates, ScriptCanvasLayoutSource, ScriptFixedJoint3D, ScriptHingeJoint3D, physics_3d::RaycastScope};
-use crate::canvas_sibling_order::{MoveSibling, SiblingPosition, canvas_sibling_order_revision, snapshot_positions};
+use crate::canvas_sibling_order::{MoveSibling, SiblingPosition, canvas_sibling_order_revision};
 use me_app::Time;
-use me_ecs::{HierarchyOrder, LocalTransform, ParentEntity, SceneActive, SceneHierarchy, bevy_ecs::system::SystemState};
+use me_ecs::{HierarchyOrder, LocalTransform, ParentEntity, SceneActive, SiblingIndex, SiblingOrdinal, sibling_sort_key, bevy_ecs::system::SystemState};
+mod hierarchy;
 #[cfg(not(target_arch = "wasm32"))]
 use std::cell::Cell;
 use std::{cell::RefCell, collections::{HashMap, HashSet}, rc::Rc};
@@ -113,8 +114,8 @@ impl Snapshot {
     }
 
     pub(super) fn capture(world: &mut World, adapter: &dyn ScriptHostAdapter) -> Self {
-        let mut state: SystemState<(me_ecs::Query<(Entity, Option<&HierarchyOrder>, Option<&ParentEntity>, Option<&SceneActive>, Option<&LocalTransform>)>, SceneHierarchy)> = SystemState::new(world);
-        let (query, hierarchy) = state.get(world).expect("optional scene queries are available");
+        let mut state: SystemState<me_ecs::Query<(Entity, Option<&HierarchyOrder>, Option<&ParentEntity>, Option<&SceneActive>, Option<&LocalTransform>, Option<&SiblingIndex>, Option<&SiblingOrdinal>)>> = SystemState::new(world);
+        let query = state.get(world).expect("optional scene queries are available");
         let mut snapshot = Self { input: world.get_resource::<ScriptGameInput>().map_or_else(ScriptInputSample::default, |input| input.sample().clone()), ..Self::default() };
         snapshot.canvas_coordinates = world.get_resource::<crate::ScriptCanvasCoordinates>().cloned();
         snapshot.nav_mesh.0 = adapter.navigation_mesh(world);
@@ -132,7 +133,14 @@ impl Snapshot {
             snapshot.scene_error = queue.last_error.as_ref().map(|error| (error.code.clone(), error.message.clone()));
         }
         let mut ordered_names = HashMap::new();
-        for (entity, order, parent, active, transform) in &query {
+        let count = query.iter().len();
+        let mut keys = HashMap::with_capacity(count);
+        snapshot.entities.reserve(count);
+        for (entity, order, parent, active, transform, index, ordinal) in &query {
+            keys.insert(entity, hierarchy::Order {
+                key: sibling_sort_key(entity, index, ordinal),
+                canvas: adapter.is_canvas(world, entity),
+            });
             let key = (order.map_or(u32::MAX, |order| order.0), entity.to_bits());
             let name = adapter.entity_name(world, entity).map(|name| {
                 let (first, shared) = ordered_names.entry(name).or_insert_with(|| ((key, entity), Rc::<str>::from(name)));
@@ -156,7 +164,7 @@ impl Snapshot {
                 image_fill,
                 image_color: image_fill.and_then(|_| adapter.get_image_color(world, entity)),
                 animation: adapter.get_animation_run(world, entity),
-                active: hierarchy.is_active(entity),
+                active: false, // Resolved from the captured parent links below.
                 transform: transform.copied(),
                 text: text.map(str::to_owned),
                 text_color: text.and_then(|_| adapter.get_text_color(world, entity)),
@@ -178,7 +186,7 @@ impl Snapshot {
             });
         }
         snapshot.names = ordered_names.into_values().map(|((_, entity), name)| (name, entity)).collect();
-        snapshot.siblings = snapshot_positions(world, adapter, &mut snapshot.children);
+        snapshot.resolve_hierarchy(keys);
         snapshot.sibling_revision = canvas_sibling_order_revision(world);
         snapshot
     }
