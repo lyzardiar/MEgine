@@ -1,5 +1,11 @@
 export function createTweens() {
-    const running = new Set();
+    // Restarting one action must not scan every other live target. A callback
+    // may restart its own Tween, so check the run identity before removing it.
+    const running = new Map();
+    const current = run => running.get(run.owner) === run;
+    function finish(run) {
+        if (current(run)) running.delete(run.owner);
+    }
     const linear = t => t;
     const easings = {
         linear, fade: t => t * t * t * (t * (t * 6 - 15) + 10),
@@ -21,7 +27,7 @@ export function createTweens() {
         return run => {
             let index = 0, step;
             return dt => {
-                while (index < actions.length && running.has(run)) {
+                while (index < actions.length && current(run)) {
                     step ??= actions[index](run);
                     dt = step(dt);
                     if (dt === null) return null;
@@ -66,11 +72,11 @@ export function createTweens() {
             const ease = typeof options.easing === 'function' ? options.easing : easings[options.easing] || linear;
             options.onStart?.(target);
             return timed(duration, progress => {
-                if (!running.has(run)) return;
+                if (!current(run)) return;
                 const t = ease(progress);
                 for (const write of channels) write(t);
                 options.onUpdate?.(target, progress);
-                if (progress === 1 && running.has(run)) options.onComplete?.(target);
+                if (progress === 1 && current(run)) options.onComplete?.(target);
             });
         };
     }
@@ -99,7 +105,7 @@ export function createTweens() {
                 return dt => {
                     let left = dt;
                     steps = steps.filter(step => {
-                        if (!running.has(run)) return false;
+                        if (!current(run)) return false;
                         const rest = step(dt);
                         if (rest === null) return true;
                         left = Math.min(left, rest);
@@ -116,7 +122,7 @@ export function createTweens() {
             return this.add(run => {
                 let remaining = Math.floor(count), step;
                 return dt => {
-                    while (remaining > 0 && running.has(run)) {
+                    while (remaining > 0 && current(run)) {
                         step ??= action(run);
                         const rest = step(dt);
                         if (rest === null) return null;
@@ -137,20 +143,22 @@ export function createTweens() {
             if (this.subject != null) {
                 const run = { owner: this, target: this.subject };
                 run.step = sequence(this.actions.slice())(run);
-                running.add(run);
+                running.set(this, run);
             }
             return this;
         }
-        stop() { for (const run of running) if (run.owner === this) running.delete(run); return this; }
-        static stopAllByTarget(target) { for (const run of running) if (run.target === target) running.delete(run); }
+        stop() { running.delete(this); return this; }
+        static stopAllByTarget(target) {
+            for (const run of running.values()) if (run.target === target) running.delete(run.owner);
+        }
         static stopAll() { running.clear(); }
     }
     function tick(dt) {
         if (!Number.isFinite(dt) || dt < 0) return;
-        for (const run of [...running]) {
-            if (!running.has(run)) continue;
-            try { if (run.step(dt) !== null) running.delete(run); }
-            catch (error) { running.delete(run); throw error; }
+        for (const run of [...running.values()]) {
+            if (!current(run)) continue;
+            try { if (run.step(dt) !== null) finish(run); }
+            catch (error) { finish(run); throw error; }
         }
     }
     return { tween: target => new Tween(target), Tween, tick, dispose: () => running.clear() };

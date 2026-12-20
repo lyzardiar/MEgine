@@ -140,3 +140,39 @@ test('Studio opacity updates precede callbacks and a stopped fade never complete
     tick(5);
     assert.deepEqual(events, [[127.5, .5], 1]);
 });
+
+test('completion or failure of a stale run cannot remove a restart from its callback', () => {
+    for (const fail of [false, true]) {
+        const { tween, tick } = createTweens();
+        const events = [];
+        const action = tween({}).call(() => {
+            events.push('first');
+            if (events.length === 1) {
+                action.start();
+                if (fail) throw new Error('restarted');
+            }
+        }).call(() => events.push('last')).start();
+        if (fail) assert.throws(() => tick(.5), /restarted/);
+        else tick(.5);
+        assert.deepEqual(events, ['first']);
+        tick(.5);
+        tick(.5);
+        assert.deepEqual(events, ['first', 'first', 'last']);
+    }
+});
+
+test('a burst of shared and retargeted tweens skips stale actions already in the current tick', () => {
+    const { tween, Tween, tick } = createTweens();
+    const a = {}, b = {}, seen = [];
+    tween(a).call(() => {
+        for (const action of group) action.target(b).start();
+        Tween.stopAllByTarget(a);
+    }).start();
+    const group = Array.from({ length: 448 }, (_, i) =>
+        tween(a).call(target => { assert.equal(target, b); seen.push(i); }).start());
+    tick(0);
+    assert.deepEqual(seen, []);
+    for (let i = 0; i < group.length; i += 2) group[i].stop();
+    tick(0);
+    assert.deepEqual(seen, Array.from({ length: 224 }, (_, i) => i * 2 + 1));
+});
