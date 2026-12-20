@@ -119,38 +119,6 @@ impl Constraints {
                 _ => unreachable!(),
             }
         }
-        // A path attachment supplies geometry to constraints. It has no
-        // texture of its own, so hide it only once every solver has run.
-        if self.0.iter().any(|(_, group, _)| *group == "path") {
-            let skins = data["skins"].as_array().ok_or("Missing path skins")?;
-            let find = |name: &str| {
-                skins
-                    .iter()
-                    .find(|s| s["name"] == name)
-                    .map(|s| &s["attachments"])
-            };
-            let selected = find(skin).ok_or("Missing path skin")?;
-            let default = find("default").unwrap_or(&Value::Null);
-            let mut hide = Vec::new();
-            for (i, slot) in data["slots"]
-                .as_array()
-                .ok_or("Missing path slots")?
-                .iter()
-                .enumerate()
-            {
-                if let (Some(name), Some(key)) =
-                    (slot["name"].as_str(), slot["attachment"].as_str())
-                {
-                    let attachment = selected[name].get(key).unwrap_or(&default[name][key]);
-                    if attachment["type"] == "path" {
-                        hide.push(i);
-                    }
-                }
-            }
-            for index in hide {
-                data["slots"][index]["attachment"] = Value::Null;
-            }
-        }
         Ok(())
     }
 }

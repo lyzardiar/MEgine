@@ -1,5 +1,6 @@
 use super::*;
 mod draw_order;
+mod attachments;
 mod portrait;
 mod portrait_deform;
 mod portrait_path;
@@ -208,6 +209,9 @@ pub(super) fn sample(
         }
         if let Some(constraints) = constraints.as_ref() {
             constraints.solve(&mut data, skin).map_err(fail)?;
+        }
+        if matches!(mode, Mode::ScriptComposite { .. }) {
+            attachments::prepare(&mut data, skin).map_err(fail)?;
         }
         let slots = data["slots"].as_array().unwrap();
         let visible: Vec<_> = slots
