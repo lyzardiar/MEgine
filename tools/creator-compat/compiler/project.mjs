@@ -228,21 +228,22 @@ export function auditProject(ts, folder) {
   const root = rootPath(path.join(project, 'CreatorScripts'));
   const components = checkedComponents(json(read(project, settingsFile, MiB)));
   const files = new Set();
-  let omittedCalls = 0;
+  let omittedCalls = 0, omittedImports = 0;
   const entries = components.map(({ className, entry, redirects, projections, strictProjectionImports }) => {
-    const classes = [];
+    const classes = [], imports = [];
     const graph = compileGraph(ts, {
       root, entry, redirects, projections, strictProjectionImports,
-      maxModules: 1024, maxBytes: 8 * MiB,
+      sourceMap: true, maxModules: 1024, maxBytes: 8 * MiB,
+      inspectImport: item => { imports.push(item); ++omittedImports; },
       inspectProjection: item => {
         classes.push(item);
         omittedCalls += item.omittedCalls.length;
       },
     });
     for (const id of graph.files) files.add(id);
-    return { className, entry, modules: graph.files.length, classes };
+    return { className, entry, modules: graph.files.length, classes, imports };
   });
-  return { entries, modules: files.size, omittedCalls };
+  return { entries, modules: files.size, omittedCalls, omittedImports };
 }
 
 export function compileProject(compiler, folder) {

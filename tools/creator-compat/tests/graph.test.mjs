@@ -20,6 +20,36 @@ function project(t, files) {
   return { root, entry: 'assets/main.ts' };
 }
 
+test('audit identifies direct calls to omitted imported methods with the original location', t => {
+  const p = project(t, {
+    'assets/main.ts': [
+      'import { Panel as UI } from "./ui";',
+      'import counter from "./stats";',
+      'UI.open();',
+      'counter["refresh"]();',
+      'const button = UI.open;',
+      'UI.show(); counter.total();',
+      'UI.refresh(); counter.open();',
+      'counter[choose()]();'
+    ].join('\n'),
+    'assets/ui.ts': 'export class Panel { static show() {} static open() {} refresh() {} }',
+    'assets/stats.ts': 'class Stats { total() {} static open() {} refresh() {} } export default new Stats();',
+  });
+  const projections = {
+    'assets/ui.ts': { mode: 'namedClass', className: 'Panel', members: ['show'] },
+    'assets/stats.ts': { mode: 'defaultInstance', className: 'Stats', members: ['total'] },
+  };
+  const items = [];
+  const options = { ...p, projections, sourceMap: true };
+  const audit = compileGraph(ts, { ...options, inspectImport: found => items.push(found) });
+  assert.deepEqual(items.map(x => [x.file, x.name, x.method]), [
+    ['assets/ui.ts', 'Panel', 'open'], ['assets/stats.ts', 'default', 'refresh'],
+  ]);
+  assert.match(items[0].location, /assets\/main\.ts:3:/);
+  assert.match(items[1].location, /assets\/main\.ts:4:/);
+  assert.deepEqual(audit, compileGraph(ts, options));
+});
+
 test('a static use of an excluded named export or table entry fails at its importing TS line', t => {
   const p = project(t, {
     'assets/main.ts': [

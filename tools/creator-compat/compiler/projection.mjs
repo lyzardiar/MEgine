@@ -212,6 +212,7 @@ export function projectClass(ts, id, source, selection, published, inspect) {
       .includes(token.kind)) keep(token);
   }
   keep(declaration.name);
+  const isStatic = node => !!node.modifiers?.some(mod => mod.kind === ts.SyntaxKind.StaticKeyword);
   if (followThisCalls || inspect) {
     const calls = localCalls(ts, file, declaration, wanted, followThisCalls);
     for (const name of wanted) {
@@ -221,10 +222,16 @@ export function projectClass(ts, id, source, selection, published, inspect) {
       file: id, className, requested: members.length, members: [...wanted],
       added: [...wanted].slice(members.length),
       omittedCalls: calls.filter(call => !wanted.has(call.method)),
+    }, {
+      name: mode === 'namedClass' ? className : 'default',
+      // A class exposes static methods. A singleton exposes instance methods.
+      omitted: new Set(declaration.members.filter(member =>
+        ts.isMethodDeclaration(member) && member.body && member.name?.text &&
+        isStatic(member) === (mode !== 'defaultInstance') &&
+        !wanted.has(member.name.text)).map(member => member.name.text)),
     });
   }
   const found = new Map();
-  const isStatic = node => !!node.modifiers?.some(mod => mod.kind === ts.SyntaxKind.StaticKeyword);
   const paired = (a, b) => isStatic(a) === isStatic(b) &&
     ((ts.isGetAccessorDeclaration(a) && ts.isSetAccessorDeclaration(b)) ||
      (ts.isSetAccessorDeclaration(a) && ts.isGetAccessorDeclaration(b)));

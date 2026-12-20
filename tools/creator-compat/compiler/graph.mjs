@@ -1,6 +1,6 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs';
 import path from 'node:path';
-import { projectedReads, checkProjectedReads } from './projected-imports.mjs';
+import { projectedReads, checkProjectedReads, inspectProjectedCalls } from './projected-imports.mjs';
 import { projectClass } from './projection.mjs';
 import { declarations } from './navigation.mjs';
 import { createHash } from 'node:crypto';
@@ -145,7 +145,7 @@ function dependencies(ts, id, code, resolve, projections, reads) {
 
 export function compileGraph(ts, {
   root, entry, redirects = {}, projections = {}, strictProjectionImports = false, externals = ['cc', 'cc/env'],
-  maxModules = 4096, maxBytes = 64 * 1024 * 1024, sourceMap = false, inspectProjection,
+  maxModules = 4096, maxBytes = 64 * 1024 * 1024, sourceMap = false, inspectProjection, inspectImport,
 }) {
   for (const [name, limit] of Object.entries({ maxModules, maxBytes })) {
     if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Invalid ' + name);
@@ -167,7 +167,12 @@ export function compileGraph(ts, {
   const external = new Set(externals.map(name => projectId(name)));
   const queue = new Map();
   const modules = {};
-  const reads = strictProjectionImports ? [] : null, published = new Map();
+  const reads = strictProjectionImports || inspectImport ? [] : null, published = new Map();
+  const classes = new Map();
+  const inspect = inspectImport ? (item, surface) => {
+    classes.set(item.file, surface);
+    inspectProjection?.(item);
+  } : inspectProjection;
   let total = 0;
 
   function enqueue(id) {
@@ -223,7 +228,7 @@ export function compileGraph(ts, {
       if (selected.has(id)) {
         const exports = new Map();
         published.set(id, exports);
-        input = projectClass(ts, id, source, selected.get(id), exports, inspectProjection);
+        input = projectClass(ts, id, source, selected.get(id), exports, inspect);
       }
       const emitted = transpile(ts, id, input, sourceMap && id.endsWith('.ts'));
       if (emitted.map) {
@@ -238,6 +243,7 @@ export function compileGraph(ts, {
     }
   }
   if (selected.size) throw new Error('Unreachable projection ' + [...selected.keys()].join(', '));
-  if (reads) checkProjectedReads(reads, published, modules);
+  if (strictProjectionImports) checkProjectedReads(reads, published, modules);
+  if (inspectImport) inspectProjectedCalls(reads, classes, modules, inspectImport);
   return { entry: main, modules, files: [...queue.keys()] };
 }

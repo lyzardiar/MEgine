@@ -35,7 +35,7 @@ export function projectedReads(ts, file, deps, projections, reads) {
       return node.argumentExpression.text;
     }
   }
-  function visit(node, parent) {
+  function visit(node, parent, container) {
     if (node.name && (ts.isParameter(node) || ts.isVariableDeclaration(node) ||
         ts.isFunctionDeclaration(node) || ts.isFunctionExpression(node) || ts.isClassLike(node))) {
       shadow(node.name, node);
@@ -47,11 +47,12 @@ export function projectedReads(ts, file, deps, projections, reads) {
         if (name !== undefined && name !== '__esModule') {
           const pos = file.getLineAndCharacterOfPosition(node.getStart(file));
           const key = parent?.expression === node ? property(parent) : undefined;
-          match.uses.push({ name, key, file: file.fileName, ...pos });
+          const called = key !== undefined && container?.expression === parent && ts.isCallExpression(container);
+          match.uses.push({ name, key, called, file: file.fileName, ...pos });
         }
       }
     }
-    ts.forEachChild(node, child => visit(child, node));
+    ts.forEachChild(node, child => visit(child, node, parent));
   }
   visit(file);
   for (const { id, uses } of imports.values()) {
@@ -69,6 +70,17 @@ function location(use, modules) {
     }
   }
   return file + ':' + (line + 1) + ':' + (character + 1) + ' (emitted JS)';
+}
+
+// A projected method may also be supplied by the host. Keep this
+// diagnostic separate from required exports and excluded table keys.
+export function inspectProjectedCalls(reads, exports, modules, report) {
+  for (const use of reads) {
+    const api = exports.get(use.id);
+    if (use.called && api?.name === use.name && api.omitted.has(use.key)) {
+      report({ location: location(use, modules), file: use.id, name: use.name, method: use.key });
+    }
+  }
 }
 
 export function checkProjectedReads(reads, published, modules) {
