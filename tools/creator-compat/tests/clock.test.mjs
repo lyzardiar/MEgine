@@ -319,3 +319,75 @@ test("performance.now follows only simulation time, including scaled steps", () 
   clock.tick(3);
   assert.equal(clock.performance.now(), 125);
 });
+
+test("limited frame jobs keep FIFO order and share the frame Promise clock", () => {
+  const { clock, errors } = fixture();
+  const started = [], completed = [];
+  let free = 0;
+  const queue = clock.frameQueue({ capacity: 4, perFrame: count => Math.min(free, count) });
+  for (let i = 0; i < 4; ++i) {
+    queue.enqueue(() => {
+      started.push(i);
+      if (i === 1) throw new Error("failed");
+      return i === 2 ? clock.Promise.resolve(i) : i;
+    }).then(value => completed.push(value), error => completed.push(error.message));
+  }
+  queue.enqueue(() => assert.fail()).catch(error => completed.push(error.message));
+  clock.startQueued();
+  clock.flush();
+  assert.equal(queue.pending, 4);
+  assert.deepEqual(completed, ["Frame queue full"]);
+  free = 2;
+  clock.startQueued();
+  assert.equal(queue.pending, 2);
+  assert.deepEqual(started, [0, 1]);
+  clock.flush();
+  clock.tick(.5);
+  clock.flush();
+  assert.deepEqual(completed, ["Frame queue full", 0, "failed"]);
+  clock.startQueued();
+  clock.flush();
+  assert.deepEqual(started, [0, 1, 2, 3]);
+  assert.deepEqual(completed, ["Frame queue full", 0, "failed", 3, 2]);
+  assert.deepEqual(errors, []);
+});
+
+test("new work never steals a second frame in a callback or another queue", () => {
+  const { clock } = fixture();
+  const a = clock.frameQueue({ capacity: 3, perFrame: 3 });
+  const b = clock.frameQueue({ capacity: 3, perFrame: 3 });
+  const values = [];
+  a.enqueue(() => {
+    values.push(1);
+    a.enqueue(() => values.push(3));
+    b.enqueue(() => values.push(4));
+    clock.startQueued();
+  });
+  b.enqueue(() => values.push(2));
+  clock.startQueued();
+  assert.deepEqual(values, [1, 2]);
+  clock.startQueued();
+  assert.deepEqual(values, [1, 2, 3, 4]);
+  a.enqueue(() => clock.dispose());
+  a.enqueue(() => values.push(5));
+  b.enqueue(() => values.push(6));
+  clock.startQueued();
+  assert.deepEqual(values, [1, 2, 3, 4]);
+  assert.equal(b.pending, 0);
+  assert.throws(() => a.enqueue(() => {}), /Disposed/);
+  assert.throws(() => clock.frameQueue({ capacity: 1, perFrame: 1 }), /Disposed/);
+});
+
+test("frame queues reject invalid bounds before starting any work", () => {
+  const { clock } = fixture();
+  for (const [capacity, perFrame] of [[0, 1], [4097, 1], [2, 0], [3, 4], [3, NaN], [3, 2.1]]) {
+    assert.throws(() => clock.frameQueue({ capacity, perFrame }), RangeError);
+  }
+  const q = clock.frameQueue({ capacity: 1, perFrame: () => Infinity });
+  assert.throws(() => q.enqueue(5), TypeError);
+  q.enqueue(() => assert.fail());
+  assert.throws(() => clock.startQueued(), /Invalid frame queue budget/);
+  assert.equal(q.pending, 1);
+  clock.dispose();
+  assert.equal(q.pending, 0);
+});

@@ -281,6 +281,59 @@ export function createClock(reportError) {
     }
   }
 
+  // Budget starts, not completions. A job may return a frame Promise or an
+  // immediate value. Timer and Promise flushes must never grant extra starts.
+  const readyQueues = new Set();
+  let starting = false;
+  function frameQueue({ capacity, perFrame } = {}) {
+    if (disposed) throw new Error("Disposed frame clock");
+    if (!Number.isInteger(capacity) || capacity < 1 || capacity > 4096 ||
+        (typeof perFrame !== "function" &&
+          (!Number.isInteger(perFrame) || perFrame < 1 || perFrame > capacity))) {
+      throw new RangeError("Expected a bounded queue capacity and perFrame limit");
+    }
+    const queue = { tasks: [], perFrame };
+    return Object.freeze({
+      get pending() { return queue.tasks.length; },
+      enqueue(start) {
+        if (disposed) throw new Error("Disposed frame clock");
+        if (typeof start !== "function") throw new TypeError("Expected a frame job");
+        if (queue.tasks.length >= capacity) return FramePromise.reject(new RangeError("Frame queue full"));
+        return new FramePromise((resolve, reject) => {
+          queue.tasks.push({ start, resolve, reject });
+          readyQueues.add(queue);
+        });
+      },
+    });
+  }
+
+  function startQueued() {
+    if (disposed || starting || !readyQueues.size) return;
+    starting = true;
+    try {
+      // Take all lengths before dispatch: jobs enqueued by another queue
+      // also wait until the next update, regardless of registration order.
+      const ready = Array.from(readyQueues, queue => [queue, queue.tasks.length]);
+      for (const [queue, count] of ready) {
+        if (disposed) return;
+        const { tasks, perFrame } = queue;
+        const limit = typeof perFrame === "function" ? perFrame(count) : perFrame;
+        if (!Number.isInteger(limit) || limit < 0 || limit > 4096) {
+          throw new RangeError("Invalid frame queue budget");
+        }
+        const batch = tasks.splice(0, Math.min(limit, count));
+        for (const { start, resolve, reject } of batch) {
+          if (disposed) return;
+          try { resolve(start()); }
+          catch (error) { reject(error); }
+        }
+        if (!tasks.length) readyQueues.delete(queue);
+      }
+    } finally {
+      starting = false;
+    }
+  }
+
   function flush() {
     if (disposed || flushing || ticking) return;
     flushing = true;
@@ -313,6 +366,8 @@ export function createClock(reportError) {
   function dispose() {
     disposed = true;
     timers.clear();
+    for (const queue of readyQueues) queue.tasks.length = 0;
+    readyQueues.clear();
     jobs.length = 0;
     unhandled.clear();
   }
@@ -321,6 +376,6 @@ export function createClock(reportError) {
     performance, Promise: FramePromise,
     setTimeout, clearTimeout, setInterval, clearInterval,
     schedule, unschedule, unscheduleAll,
-    tick, flush, dispose,
+    tick, flush, dispose, frameQueue, startQueued,
   };
 }

@@ -940,6 +940,32 @@ test('dynamic Spine validates destinations, detaches destroyed components and re
   s.invoke('onDestroy');
 });
 
+test('frame queue dispatch belongs to the current update and never leaks across scenes', async t => {
+  const f = fixture(t);
+  f.write('CreatorScripts/main.ts', `
+    export { Greeting } from './Greeting';
+    export const globals = { Message:'test' };
+    export function setup(c, bridge, host) {
+      const queue = bridge.frameQueue({ capacity: 4, perFrame: 1 });
+      for (const id of [1, 2, 3]) queue.enqueue(() => host().scene.getSessionValue('fx') + id)
+        .then(text => { c.title.string = text; });
+    }
+  `);
+  const api = await evaluate(prepareComponent(ts, f.root, options, prefab).output);
+  const a = instance();
+  function run(hook, key) {
+    const ctx = a.context();
+    ctx.scene.getSessionValue = () => key;
+    api[hook].call(a.receiver, ctx, .016);
+  }
+  for (const hook of ['onAwake', 'onEnable', 'onStart']) run(hook, 'start:');
+  run('onUpdate', 'first:');
+  run('onUpdate', 'second:');
+  run('onDisable', 'disabled:');
+  run('onDestroy', 'destroyed:');
+  assert.deepEqual(a.calls.filter(v => typeof v === 'string' && /:\d$/.test(v)), ['first:1', 'second:2']);
+});
+
 test('startup can hydrate scene state and use an imported scene field without a shortcut', async t => {
   const f = fixture(t);
   const route = {name: 'destination', document: 'assets/Fight.prefab'};

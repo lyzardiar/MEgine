@@ -619,6 +619,7 @@ export function createBehaviour(spec, makeModules) {
     // Both accessors expire when the callback returns, just like launch/frame.
     const bridge = Object.freeze({
       mount, mountSkeleton, prefabPool: nodes.prefabPool, cancelPrefab: nodes.cancelPrefab, loadScene,
+      frameQueue: clock.frameQueue,
     });
     let entry, component;
     function awake() {
@@ -717,6 +718,7 @@ export function createBehaviour(spec, makeModules) {
               for (const child of mounted) child.update?.(arg);
               tickAdded(arg);
               motions.tick(arg);
+              clock.startQueued();
               clock.flush();
               component.lateUpdate?.(arg);
               for (const child of mounted) child.lateUpdate?.(arg);
