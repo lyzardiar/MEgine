@@ -4,6 +4,17 @@ export function createNodes(host, clock) {
     let disposed = false;
     let activityCheck = 0;
 
+    // Keep script-controlled randomness local to this cc module. A visual
+    // effect may install its own generator without changing Math.random.
+    let randomSource = Math.random;
+    function setRandGenerator(source) {
+        if (typeof source !== 'function') throw new TypeError('Expected a random generator function');
+        randomSource = source;
+    }
+    function random() { return randomSource(); }
+    function randomRange(min, max) { return min + (max - min) * random(); }
+    function randomRangeInt(min, max) { return Math.floor(randomRange(min, max)); }
+
     class Vec2 {
         constructor(x = 0, y = 0) { this.set(x, y); }
         set(x = 0, y = 0) {
@@ -666,6 +677,7 @@ export function createNodes(host, clock) {
         cc: { view, EventTarget, Quat, quat: (...args) => new Quat(...args), Vec2, Vec3, v2: (...args) => new Vec2(...args), v3: (...args) => new Vec3(...args),
             Component, Label, RichText, Sprite, SpriteFrame, Node, UIOpacity, UITransform, AudioClip, AudioSource, isValid,
             Size, Rect, size: (...args) => new Size(...args), rect: (...args) => new Rect(...args),
+            random, randomRange, randomRangeInt, setRandGenerator,
             Color, color: (...args) => new Color(...args), clamp, Enum },
         registerSkeleton(type) { nativeTypes.set('sp.Skeleton', type); },
         nodeFor, bindComponent, audioClip, beginFrame, dispose,

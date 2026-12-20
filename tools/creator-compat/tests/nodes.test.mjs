@@ -78,6 +78,23 @@ test('UI anchor and local transform preserve each other across staged writes', (
     assert.deepEqual(calls.at(-1), [2, 'setTransform', 1, { ...trs, position: [-4, 2, 8] }]);
 });
 
+test('effects can choose a random generator without changing another component graph', () => {
+    const a = fixture().cc, b = fixture().cc;
+    const original = Math.random;
+    const draws = [0, 0.5, 0.125, 0.999999];
+    a.setRandGenerator(() => draws.shift());
+    b.setRandGenerator(() => 0.75);
+    assert.equal(a.random(), 0);
+    assert.equal(a.randomRange(-3, 3), 0);
+    assert.equal(a.randomRangeInt(-3, 3), -3);
+    assert.equal(b.randomRange(10, 14), 13);
+    assert.equal(a.randomRangeInt(0, 4), 3);
+    assert.equal(draws.length, 0);
+    assert.throws(() => b.setRandGenerator(null), /generator/);
+    assert.equal(b.random(), 0.75);
+    assert.equal(Math.random, original);
+});
+
 test('local getters return snapshots and reuse caller-owned vectors across anchored writes', () => {
     const { root, cc } = fixture();
     const start = root.getPosition();
