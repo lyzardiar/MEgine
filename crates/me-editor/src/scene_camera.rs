@@ -109,9 +109,14 @@ impl EditorState {
                     .get::<me_ecs::WorldTransform>(e)
                     .map(|wt| wt.to_mat4())
                     .unwrap_or_else(|| me_base::Mat4::from_translation(center));
-                center = world_m.transform_point3(Vec3::from_array(meta.local_center()));
-                let max_s = tr.scale[0].abs().max(tr.scale[1].abs()).max(tr.scale[2].abs()).max(0.1);
-                radius = (meta.sphere_radius * max_s).clamp(0.6, 45.0);
+                if let Some((posed, size)) = crate::inspector_skinned_3d::posed_bounds(app, self, e, meta, world_m) {
+                    center = posed;
+                    radius = size.length() * 0.5;
+                } else {
+                    center = world_m.transform_point3(Vec3::from_array(meta.local_center()));
+                    let max_s = tr.scale[0].abs().max(tr.scale[1].abs()).max(tr.scale[2].abs()).max(0.1);
+                    radius = (meta.sphere_radius * max_s).clamp(0.6, 45.0);
+                }
             }
             self.cam_target = center;
             self.cam_distance = (radius * 2.35).clamp(1.6, 85.0);

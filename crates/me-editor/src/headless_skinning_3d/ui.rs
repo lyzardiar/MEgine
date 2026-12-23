@@ -111,7 +111,8 @@ pub(super) fn importer(editor: &mut Replay, model: &Path, output: &Path, report:
     let wide = tree(editor, WIDE);
     report.check("ui-importer-animation", rig && visible(&wide, "Slider_GlbPrevTime") && title(&wide, 1)
         && label(&wide, "Bend90") && label(&wide, "0.50s / 1.00s"), json!({"rig": rig, "preview": title(&wide, 1)}));
-    capture(editor, &wide, WIDE, output, "ui-01-glb-importer-anim-preview-1600x900.png", report)?;
+    let rgba = capture(editor, &wide, WIDE, output, "ui-01-glb-importer-anim-preview-1600x900.png", report)?;
+    check_preview_frame(report, "ui-importer-bent-frame", &wide, WIDE, &rgba)?;
 
     let size = [880, 640];
     layout(editor, size, 200.0, "scene_view", "project");
@@ -127,12 +128,38 @@ pub(super) fn importer(editor: &mut Replay, model: &Path, output: &Path, report:
     capture(editor, &narrow, size, output, "ui-05-narrow-880x640-200px-inspector.png", report).map(drop)
 }
 
+fn check_scene_bounds(editor: &mut Replay, report: &mut Report) -> Result {
+    use crate::state::HandlePivot;
+    use me_base::Vec3;
+    let (mode, target, distance) = (editor.state.handle_pivot, editor.state.cam_target, editor.state.cam_distance);
+    editor.state.handle_pivot = HandlePivot::Pivot;
+    let pivot = crate::overlay_cfg(&editor.app, &editor.state).gizmo_origin.ok_or("missing pivot")?;
+    editor.state.handle_pivot = HandlePivot::Center;
+    let overlay = crate::overlay_cfg(&editor.app, &editor.state);
+    let center = overlay.gizmo_origin.ok_or("missing center")?;
+    let model = overlay.selection_model.ok_or("missing selection model")?;
+    let (min, max) = overlay.selection_aabb.ok_or("missing selection box")?;
+    editor.state.focus_selected(&mut editor.app);
+    let (focus, zoom) = (editor.state.cam_target, editor.state.cam_distance);
+    (editor.state.handle_pivot, editor.state.cam_target, editor.state.cam_distance) = (mode, target, distance);
+    let expected = Vec3::new(1.1, 0.6, 0.0);
+    report.check("ui-f30-selection-bounds", Vec3::from_array(min).abs_diff_eq(Vec3::new(0.0, -0.2, -0.2), 1e-4)
+        && Vec3::from_array(max).abs_diff_eq(Vec3::new(1.2, 1.0, 0.2), 1e-4)
+        && model.transform_point3((Vec3::from_array(min) + Vec3::from_array(max)) * 0.5).abs_diff_eq(expected, 1e-4),
+        json!({"min": min, "max": max, "model": model.to_cols_array()}));
+    report.check("ui-f30-gizmo-focus", center.abs_diff_eq(expected, 1e-4) && pivot.abs_diff_eq(Vec3::new(0.5, 0.2, 0.0), 1e-4)
+        && focus.abs_diff_eq(expected, 1e-4) && (zoom - Vec3::new(0.6, 0.6, 0.2).length() * 2.35).abs() < 1e-4,
+        json!({"pivot": pivot.to_array(), "center": center.to_array(), "focus": focus.to_array(), "distance": zoom}));
+    Ok(())
+}
+
 pub(super) fn play(editor: &mut Replay, output: &Path, report: &mut Report) -> Result {
     let bent = editor.select("Arm_Bent")?;
     let gpu = editor.state.skin_ui.telemetry.get(&bent).copied().ok_or("missing Arm_Bent GPU telemetry")?;
     let [offset, count, ..] = gpu.skin_info;
     layout(editor, WIDE, 370.0, "game_view", "project");
     let initial = tree(editor, WIDE);
+    check_scene_bounds(editor, report)?;
     let body = find_named_rect(&initial, "InspectorBody").ok_or("missing Inspector body")?;
     let card = find_named_rect(&initial, "Skin3dInstanceTelemetry").ok_or("missing skin telemetry card")?;
     let delta = (card.y + card.height - body.y - body.height + 24.0).max(0.0);
@@ -149,7 +176,13 @@ pub(super) fn play(editor: &mut Replay, output: &Path, report: &mut Report) -> R
         && data == format!("Joints: {count} · Palette Slice: [{offset}..{})", offset + count),
         json!({"game": title(&tree, 2), "skin_info": gpu.skin_info, "mesh": mesh, "data": data, "in_view": in_view,
             "card": [card.x, card.y, card.width, card.height], "body": [body.x, body.y, body.width, body.height]}));
-    capture(editor, &tree, WIDE, output, "ui-02-multi-instance-f30-and-telemetry-1600x900.png", report).map(drop)
+    let bounds = tree.iter().filter_map(|(_, node)| match &node.kind {
+        WidgetKind::Label { text, .. } if node.name.starts_with("MrWorldBounds") => Some(text.as_str()),
+        _ => None,
+    }).collect::<Vec<_>>().join(" ");
+    report.check("ui-f30-posed-bounds", bounds == "Skinned World AABB: C(1.10,0.60,0.00) Sz(1.20,1.20,0.40)", json!(bounds));
+    let rgba = capture(editor, &tree, WIDE, output, "ui-02-multi-instance-f30-and-telemetry-1600x900.png", report)?;
+    check_preview_frame(report, "ui-f30-bent-frame", &tree, WIDE, &rgba)
 }
 
 pub(super) fn animator(editor: &mut Replay, output: &Path, report: &mut Report) -> Result {

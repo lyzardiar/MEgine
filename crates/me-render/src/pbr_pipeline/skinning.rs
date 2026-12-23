@@ -1,8 +1,8 @@
 use super::SceneRenderer;
 use crate::extract::ExtractedMeshDraw;
-use crate::skinning_3d::{SkinAssetIdentity, SkinInstanceTelemetry, SkinMeshKey, SkinPaletteBuffer, SkinPaletteStatus};
+use crate::skinning_3d::{SkinAssetIdentity, SkinBounds, SkinInstanceTelemetry, SkinMeshKey, SkinPaletteBuffer, SkinPaletteStatus};
 use me_anim::SkinMatrixGpu;
-use me_asset::{CookedMesh, gltf_skin::{CookedSkin, SkinVertexData, MAX_SKIN_JOINTS}};
+use me_asset::{CookedMesh, gltf_skin::{CookedSkin, SkinVertexData}};
 use me_ecs::Entity;
 use me_gpu::resources::{SkinMeshAllocation, SKIN_VERTEX_STRIDE};
 use std::collections::HashMap;
@@ -53,18 +53,10 @@ impl SceneRenderer {
         if let Some(id) = key.as_ref().and_then(|key| self.skinned_mesh_id(key)) {
             return Some(id);
         }
-        if !(1..=MAX_SKIN_JOINTS).contains(&joint_count) || mesh.indices.is_empty() || !mesh.indices.len().is_multiple_of(3)
-            || skin_vertices.len() as u64 != mesh.vertices.len() as u64 * SKIN_VERTEX_STRIDE
-            || mesh.indices.iter().any(|&index| index as usize >= mesh.vertices.len())
-            || !skin_vertices.as_chunks::<{ SKIN_VERTEX_STRIDE as usize }>().0.iter().all(|bytes| {
-                let vertex: SkinVertexData = bytemuck::pod_read_unaligned(bytes);
-                vertex.joints.iter().zip(vertex.weights).all(|(&joint, weight)| weight.is_finite() && weight >= 0.0 && (weight == 0.0 || usize::from(joint) < joint_count))
-                    && (vertex.weights.iter().sum::<f32>() - 1.0).abs() <= 0.01
-            })
-        {
-            return None;
-        }
+        if mesh.indices.is_empty() || !mesh.indices.len().is_multiple_of(3) || mesh.indices.iter().any(|&index| index as usize >= mesh.vertices.len()) { return None; }
+        let bounds = SkinBounds::from_stream(mesh, skin_vertices, joint_count)?;
         let (id, allocation) = self.upload_mesh_streams(name, source_path, mesh, Some(skin_vertices))?;
+        self.mesh_meta[id as usize].skin_bounds = Some(bounds);
         self.skin_meshes.allocations.insert(id, ResidentSkinMesh { allocation: allocation.expect("skin stream was allocated"), joint_count: joint_count as u16 });
         if let Some(key) = key {
             self.skin_meshes.keys.insert(key, id);

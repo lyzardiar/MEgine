@@ -34,7 +34,7 @@ pub fn resolve_mesh_meta(state: &EditorState, mesh_id: u32) -> MeshMetadata {
     if let Some(m) = me_render::primitives::builtin_mesh_metadata(mesh_id) { return m.clone(); }
     MeshMetadata {
         mesh_id, name: "Mesh".into(), source_path: None, is_builtin: false,
-        vertex_count: 0, triangle_count: 0, submesh_count: 0, vertex_stride: 0, skin_vertex_stride: 0, vram_bytes: 0,
+        vertex_count: 0, triangle_count: 0, submesh_count: 0, vertex_stride: 0, skin_vertex_stride: 0, skin_bounds: None, vram_bytes: 0,
         aabb_min: [0.0; 3], aabb_max: [0.0; 3], sphere_center: [0.0; 3], sphere_radius: 0.5,
     }
 }
@@ -131,9 +131,11 @@ pub fn build_unity_mesh_sections(
         checkbox_row(tree, sec, "MrDynOccToggle", "Dyn Occlusion", mr.dynamic_occlusion);
 
         if meta.vertex_count > 0 && let Some(wt) = app.world.get::<WorldTransform>(e) {
-            let (wc, ws) = compute_world_bounds(wt, meta.aabb_min, meta.aabb_max);
+            let posed = crate::inspector_skinned_3d::posed_bounds(app, state, e, &meta, wt.to_mat4());
+            let (wc, ws) = posed.unwrap_or_else(|| compute_world_bounds(wt, meta.aabb_min, meta.aabb_max));
+            let label = if posed.is_some() { "Skinned World AABB" } else { "World AABB" };
             let wb_txt = format!(
-                "World AABB: C({:.2},{:.2},{:.2}) Sz({:.2},{:.2},{:.2})",
+                "{label}: C({:.2},{:.2},{:.2}) Sz({:.2},{:.2},{:.2})",
                 wc.x, wc.y, wc.z, ws.x, ws.y, ws.z
             );
             crate::insp_widgets::property_message(tree, sec, "MrWorldBounds", &wb_txt, pk::MUTED);

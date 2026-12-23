@@ -92,7 +92,7 @@ fn skin3d_ui_importer_tabs_diagnostics_and_shared_preview_sample() {
     click(&tree, &mut input, &mut state, &mut app, "GlbClipRow_0", 0.5);
     click(&tree, &mut input, &mut state, &mut app, "Slider_GlbPrevTime", 0.5);
     let mut scene = ExtractedScene::material_preview(None, 1.0);
-    apply_preview_palette(&state, &mut scene);
+    scene.set_preview_skin_palette(&importer_palette(&state).unwrap());
     assert!((scene.skin_matrices[1].cols[3][0] - 0.5).abs() < 1e-4);
     click(&tree, &mut input, &mut state, &mut app, "GlbTab_3", 0.5);
     assert!(find_rect(&inspector(&app, &state, w, h), "GlbMatSummary").is_some());
@@ -225,7 +225,10 @@ fn skin3d_ui_entity_scrub_enable_clip_and_animator_motion_are_undoable() {
     assert!({ let label = rect(&tree, "Skin3dModel::label"); label.y + label.height <= rect(&tree, "Slot_Skin3dModel").y });
     click(&tree, &mut input, &mut state, &mut app, "Chk_Skin3dEnabled", 0.5);
     assert!(!app.world.get::<SkinnedMesh3D>(entity).unwrap().enabled);
+    let meta = crate::mesh_inspector::resolve_mesh_meta(&state, 1).with_skin_stream();
+    assert!(instance_palette(&app, &state, entity, &meta).is_none());
     state.undo(&mut app).unwrap();
+    assert!(instance_palette(&app, &state, entity, &meta).is_some());
     let tree = reveal(&mut app, &mut state, "Slider_Skin3dTime", 200.0, 640.0);
     let time = rect(&tree, "Slider_Skin3dTime");
     input.cursor_px = [time.x + time.width * 0.1, time.y + 10.0];

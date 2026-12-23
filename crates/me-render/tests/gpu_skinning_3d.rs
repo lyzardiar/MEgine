@@ -259,6 +259,13 @@ fn gpu_skinning_3d_shared_geometry_followed_by_forward_depth_wire_and_shadows() 
     let (f0, d0, _) = capture(&rest, &mut renderer, "f0");
 
     let tip = SkinMatrixGpu::from_mat4(Mat4::from_translation(Vec3::X) * Mat4::from_rotation_z(std::f32::consts::FRAC_PI_2) * Mat4::from_translation(Vec3::NEG_X));
+    let bounds = renderer.mesh_metadata(mesh_id).unwrap().skin_bounds.as_ref().unwrap();
+    let (center, size) = bounds.transformed(Mat4::from_translation(A), &[ROOT; 2]).unwrap();
+    assert!(center.abs_diff_eq(A + Vec3::X, 1e-5) && size.abs_diff_eq(Vec3::new(2.0, 0.4, 0.4), 1e-5));
+    let (center, size) = bounds.transformed(Mat4::from_translation(B), &[ROOT, tip]).unwrap();
+    assert!(center.abs_diff_eq(Vec3::new(1.1, 0.6, 0.0), 1e-5) && size.abs_diff_eq(Vec3::new(1.2, 1.2, 0.4), 1e-5));
+    assert!(bounds.transformed(Mat4::IDENTITY, &[ROOT]).is_none());
+    assert!(renderer.mesh_metadata(0).unwrap().skin_bounds.is_none());
     app.world.get_mut::<SkinMatrices>(b).unwrap().palette[1] = tip;
     let mut bent = extracted(&mut app);
     bent.pipeline.additional_light_shadows = true;

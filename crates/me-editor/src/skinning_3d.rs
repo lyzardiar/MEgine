@@ -26,6 +26,7 @@ impl EditorState {
             Ok((entity, name, tris)) => {
                 self.focus_panel = FocusPanel::Hierarchy;
                 self.select_entity(Some(entity), app);
+                renderer.all_meshes().clone_into(&mut self.mesh_registry_snapshot);
                 self.focus_selected(app);
                 self.log("INFO", format!("Imported '{name}' ({tris} tris) into scene"));
             }

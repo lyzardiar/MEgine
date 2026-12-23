@@ -60,7 +60,11 @@ pub fn gizmo_origin_for(state: &EditorState, app: &App, e: me_ecs::Entity) -> Op
         && let Some(meta) = state.mesh_registry_snapshot.iter().find(|m| m.mesh_id == mr.mesh_id)
     {
         let local_center = Vec3::from_array(meta.local_center());
-        if state.handle_pivot == crate::state::HandlePivot::Center || local_center.length() > 0.75 {
+        if state.handle_pivot == crate::state::HandlePivot::Center {
+            let model = wt.to_mat4();
+            return Some(crate::inspector_skinned_3d::posed_bounds(app, state, e, meta, model).map_or_else(|| model.transform_point3(local_center), |(center, _)| center));
+        }
+        if app.world.get::<me_render::SkinnedMesh3D>(e).is_none() && local_center.length() > 0.75 {
             return Some(wt.to_mat4().transform_point3(local_center));
         }
     }
@@ -316,6 +320,7 @@ mod tests {
                 submesh_count: 0,
                 vertex_stride: 0,
                 skin_vertex_stride: 0,
+                skin_bounds: None,
                 vram_bytes: 0,
                 aabb_min: (center - Vec3::ONE).to_array(),
                 aabb_max: (center + Vec3::ONE).to_array(),

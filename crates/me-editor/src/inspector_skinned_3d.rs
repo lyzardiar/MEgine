@@ -206,12 +206,24 @@ pub(crate) fn preview_scrub(state: &EditorState, fraction: f32) {
 pub(crate) fn invalidate_importer(state: &EditorState) {
     if let Some((_, revision, _)) = state.skin_ui.importer.borrow_mut().as_mut() { *revision = state.asset_index_revision.wrapping_add(1); }
 }
-pub(crate) fn apply_preview_palette(state: &EditorState, scene: &mut ExtractedScene) {
-    let cache = state.skin_ui.importer.borrow();
-    if let Some((_, _, Ok(model))) = cache.as_ref() && let Some((_, palette, _)) = &model.pose {
-        scene.set_preview_skin_palette(&palette.palette);
-    }
+pub(crate) fn importer_palette(state: &EditorState) -> Option<std::cell::Ref<'_, [me_anim::SkinMatrixGpu]>> {
+    std::cell::Ref::filter_map(state.skin_ui.importer.borrow(), |cache| {
+        let (path, _, model) = cache.as_ref()?;
+        if selected_model(state)? != path { return None; }
+        Some(model.as_ref().ok()?.pose.as_ref()?.1.palette.as_slice())
+    }).ok()
 }
+
+pub(crate) fn instance_palette<'a>(app: &'a App, state: &EditorState, entity: Entity, meta: &MeshMetadata) -> Option<&'a [me_anim::SkinMatrixGpu]> {
+    if meta.skin_vertex_stride == 0 || !app.world.get::<SkinnedMesh3D>(entity)?.enabled { return None; }
+    if state.skin_ui.telemetry.get(&entity).is_some_and(|draw| draw.mesh_id == meta.mesh_id && draw.status != SkinPaletteStatus::Skinned) { return None; }
+    Some(&app.world.get::<SkinMatrices>(entity)?.palette)
+}
+
+pub(crate) fn posed_bounds(app: &App, state: &EditorState, entity: Entity, meta: &MeshMetadata, model: me_base::Mat4) -> Option<(me_base::Vec3, me_base::Vec3)> {
+    meta.skin_bounds.as_ref()?.transformed(model, instance_palette(app, state, entity, meta)?)
+}
+
 pub(crate) fn metadata(state: &EditorState, path: &Path) -> MeshMetadata {
     ensure_importer(state, path);
     if let Some((cached, meta)) = state.inspected_glb_meta.borrow().as_ref() && cached == path { return meta.clone(); }

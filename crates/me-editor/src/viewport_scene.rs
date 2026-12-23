@@ -26,16 +26,14 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
         .filter(|e| app.world.get::<MeshRenderer>(*e).is_some())
         .and(selected_transform)
         .map(|wt| wt.to_mat4());
-    let selection_aabb = sel
-        .and_then(|e| app.world.get::<MeshRenderer>(e))
-        .map(|mr| {
-            state
-                .mesh_registry_snapshot
-                .iter()
-                .find(|m| m.mesh_id == mr.mesh_id)
-                .map(|m| (m.aabb_min, m.aabb_max))
-                .unwrap_or_else(|| builtin_mesh_aabb(mr.mesh_id))
-        });
+    let selection_aabb = sel.and_then(|e| {
+        let mr = app.world.get::<MeshRenderer>(e)?;
+        let Some(meta) = state.mesh_registry_snapshot.iter().find(|m| m.mesh_id == mr.mesh_id) else { return Some(builtin_mesh_aabb(mr.mesh_id)); };
+        if let Some((center, size)) = crate::inspector_skinned_3d::posed_bounds(app, state, e, meta, me_base::Mat4::IDENTITY) {
+            return Some(((center - size * 0.5).to_array(), (center + size * 0.5).to_array()));
+        }
+        Some((meta.aabb_min, meta.aabb_max))
+    });
     let point_light_gizmo = sel.and_then(|e| {
         let pl = app.world.get::<PointLight>(e)?;
         let wt = selected_transform?;
@@ -164,27 +162,25 @@ pub(crate) fn build_preview_scene(app: &App, state: &EditorState, aspect: f32) -
     } else {
         resolve_mesh_meta(state, mr.map_or(1, |m| m.mesh_id))
     };
+    let imported = glb_focus.and_then(|_| crate::inspector_skinned_3d::importer_palette(state));
+    let palette = if material || meta.skin_vertex_stride == 0 { None }
+        else if glb_focus.is_some() { imported.as_deref() }
+        else { state.inspected_entity().and_then(|e| crate::inspector_skinned_3d::instance_palette(app, state, e, &meta)) };
+    let posed = meta.skin_bounds.as_ref().and_then(|bounds| bounds.transformed(me_base::Mat4::IDENTITY, palette?));
+    let (center, radius) = posed.map_or((Vec3::from_array(meta.sphere_center), meta.sphere_radius), |(center, size)| (center, size.length() * 0.5));
     let mut scene = ExtractedScene::interactive_preview(
         meta.mesh_id,
         if glb_focus.is_some() { crate::inspector_skinned_3d::material_preview(state) } else { mr },
         state.preview_yaw,
         state.preview_pitch,
         state.preview_zoom,
-        meta.sphere_radius,
-        Vec3::from_array(meta.sphere_center),
+        radius,
+        center,
         state.preview_debug,
         aspect,
     );
     if meta.mesh_id == me_scene::skinning_3d::UNRESOLVED_MESH || meta.vertex_count == 0 { scene.draws.clear(); }
-    else if material { return scene; }
-    else if glb_focus.is_some() {
-        if meta.skin_vertex_stride > 0 { crate::inspector_skinned_3d::apply_preview_palette(state, &mut scene); }
-    }
-    else if let Some(palette) = state.inspected_entity().filter(|&entity| app.world.get::<me_render::SkinnedMesh3D>(entity).is_some_and(|skin| skin.enabled))
-            .and_then(|entity| app.world.get::<me_anim::SkinMatrices>(entity))
-    {
-        scene.set_preview_skin_palette(&palette.palette);
-    }
+    else if let Some(palette) = palette { scene.set_preview_skin_palette(palette); }
     scene
 }
 
