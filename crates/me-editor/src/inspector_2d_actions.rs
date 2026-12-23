@@ -59,7 +59,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     if let Some(entries) = crate::inspector_skin2d::picker_entries(state, picker) { return entries; }
     if let Some(entries) = crate::timeline_2d_actions::pick_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::inspector_2d::inspector_ui_mask_actions::picker_entries(state, app, picker) { return entries; }
-    if let Some(entries) = groups::picker_entries(state, app, picker).or_else(|| fills::picker_entries(state, app, picker)) { return entries; }
+    if let Some(entries) = fills::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::canvas_nav_actions::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::canvas_binding_ui::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::sprite_importer::picker_entries(picker) { return entries; }
@@ -151,9 +151,9 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         state.open_menu = OpenMenu::CanvasPicker;
         return true;
     }
-    if matches!(name, groups::ADD | aspect::ADD) && state.open_menu == OpenMenu::Component {
+    if name == aspect::ADD && state.open_menu == OpenMenu::Component {
         state.close_menus();
-        return state.selected.is_some_and(|entity| if name == aspect::ADD { aspect::handle(name, state, app, entity) } else { groups::handle(name, state, app, entity) });
+        return state.selected.is_some_and(|entity| aspect::handle(name, state, app, entity));
     }
     let Some(entity) = state.inspected_entity() else { return false };
     if crate::canvas_binding_ui::command(name, state, app.world.get::<UiCanvas>(entity)) { return true; }
@@ -221,7 +221,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
 }
 
 pub(crate) fn add_component(state: &mut EditorState, app: &mut App, entity: Entity, kind: &str) {
-    if matches!(kind, "Sprite" | "Image" | "Text" | "Button") {
+    if matches!(kind, "Sprite" | "Image" | "Text" | "Button" | "CanvasGroup") {
         crate::inspector_actions::components::add(state, app, vec![entity], &format!("Add2D_{kind}"));
         return;
     }

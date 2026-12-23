@@ -58,6 +58,7 @@ pub(super) fn expand(state: &mut EditorState, kind: Kind) {
         Kind::UiImage => { state.canvas_fields_folded.remove("Fold_UiImage"); }
         Kind::UiText => { state.canvas_fields_folded.remove("Fold_UiText"); }
         Kind::UiButton => { state.canvas_fields_folded.remove("Fold_UiButton"); }
+        Kind::CanvasGroup => { state.canvas_fields_folded.remove("Fold_CanvasGroup"); }
         Kind::DirectionalLight => state.fold_light = false,
         Kind::PointLight => { state.canvas_fields_folded.remove("Fold_PointLight"); }
         Kind::SpotLight => { state.canvas_fields_folded.remove("Fold_SpotLight"); }
@@ -78,7 +79,7 @@ pub(super) fn insert(state: &mut EditorState, app: &mut App, entities: Vec<Entit
     let edits = entities.into_iter().filter(|&e| !exists(app, e, kind)).map(|e| (e, value.clone().section(kind, app, e))).collect();
     if !commit_values(state, app, kind, edits, verb) { return; }
     if matches!(kind, Kind::RigidBody2D | Kind::Collider2D) { state.scene_is_2d = true; }
-    if matches!(kind, Kind::UiImage | Kind::UiText | Kind::UiButton) { state.set_rect_tool(true); }
+    if requires_rect(kind) { state.set_rect_tool(true); }
 }
 
 pub(crate) fn add(state: &mut EditorState, app: &mut App, entities: Vec<Entity>, id: &str) {
@@ -150,6 +151,9 @@ pub(crate) const FLAGS: &[Flag] = &[
     flag!(UiText, "UiTextWrapToggle", "Word Wrap", UiText, Text.wrap),
     flag!(UiText, "UiTextRaycastToggle", "Raycast Target", UiText, Text.raycast_target),
     flag!(UiButton, "UiBtnInteractableToggle", "Interactable", UiButton, Button.interactable),
+    flag!(CanvasGroup, "CanvasGroupInteractableToggle", "Interactable", me_scene::CanvasGroup, CanvasGroup.interactable),
+    flag!(CanvasGroup, "CanvasGroupBlocksRaycastsToggle", "Blocks Raycasts", me_scene::CanvasGroup, CanvasGroup.blocks_raycasts),
+    flag!(CanvasGroup, "CanvasGroupIgnoreParentToggle", "Ignore Parent Groups", me_scene::CanvasGroup, CanvasGroup.ignore_parent_groups),
     flag!(MeshRenderer, "MrEnabledToggle", "Enabled", MeshRenderer, Mesh.enabled),
     flag!(MeshRenderer, "MrRecvShadowsToggle", "Receive Shadows", MeshRenderer, Mesh.receive_shadows),
     flag!(MeshRenderer, "MrDynOccToggle", "Dynamic Occlusion", MeshRenderer, Mesh.dynamic_occlusion),
@@ -199,6 +203,11 @@ pub(crate) fn multi_command(id: &str, state: &mut EditorState, app: &mut App) ->
         let entities = targets(state).to_vec();
         state.close_menus();
         add(state, app, entities, id);
+        return true;
+    }
+    if matches!(id, "Remove2D_CanvasGroup" | "Reset2D_CanvasGroup") {
+        state.context_comp = Some(Kind::CanvasGroup);
+        if let Some(e) = state.inspected_entity() { context(if id == "Remove2D_CanvasGroup" { "CompCtx_Remove" } else { "CompCtx_Reset" }, state, app, e); }
         return true;
     }
     if state.inspected_entities().len() <= 1 { return false; }

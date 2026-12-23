@@ -101,7 +101,7 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
                 entry("Canvas", "Add2D_Canvas", ic::LAYOUT_GRID), shared("Add2D_Image", ic::IMAGE, crate::state::CompKind::UiImage), graphic("Add2D_RawImage", "Raw Image"),
                 crate::inspector_2d::inspector_ui_mask_actions::add_entry(&app.world, group_target, group_editable),
                 shared("Add2D_Text", ic::FILE_TEXT, crate::state::CompKind::UiText), shared("Add2D_Button", ic::MOUSE_POINTER_2, crate::state::CompKind::UiButton),
-                crate::inspector_canvas_group_actions::add_entry(&app.world, group_target, group_editable),
+                shared(crate::inspector_canvas_group_actions::ADD, ic::LAYERS, crate::state::CompKind::CanvasGroup),
                 crate::inspector_event_trigger::add_entry(state, &app.world, group_target, enabled),
                 MenuEntry::Separator,
                 control(crate::inspector_canvas_control_actions::Control::Mask), control(crate::inspector_canvas_control_actions::Control::Scroll),

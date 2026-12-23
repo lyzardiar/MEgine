@@ -19,6 +19,7 @@ pub(crate) enum Value {
     Image(Box<UiImage>),
     Text(Box<UiText>, Option<UiTextOverflow>),
     Button(Box<UiButton>),
+    CanvasGroup(me_scene::CanvasGroup),
     Mesh(MeshRenderer, MaterialMaps),
     Directional(DirectionalLight),
     Point(PointLight),
@@ -45,6 +46,7 @@ impl Value {
             Kind::UiImage => Self::Image(Box::new(world.get::<UiImage>(e)?.clone())),
             Kind::UiText => Self::Text(Box::new(world.get::<UiText>(e)?.clone()), world.get::<UiTextOverflow>(e).copied()),
             Kind::UiButton => Self::Button(Box::new(world.get::<UiButton>(e)?.clone())),
+            Kind::CanvasGroup => Self::CanvasGroup(*world.get(e)?),
             Kind::MeshFilter | Kind::MeshRenderer | Kind::Material => Self::Mesh(*world.get(e)?, world.get::<MaterialMaps>(e).cloned().unwrap_or_default()),
             Kind::DirectionalLight => Self::Directional(*world.get(e)?),
             Kind::PointLight => Self::Point(*world.get(e)?),
@@ -69,6 +71,7 @@ impl Value {
             Kind::UiImage => Self::Image(Box::default()),
             Kind::UiText => Self::Text(Box::default(), None),
             Kind::UiButton => Self::Button(Box::default()),
+            Kind::CanvasGroup => Self::CanvasGroup(Default::default()),
             Kind::MeshFilter | Kind::MeshRenderer | Kind::Material => Self::Mesh(Default::default(), MaterialMaps::default()),
             Kind::DirectionalLight => Self::Directional(Default::default()),
             Kind::PointLight => Self::Point(Default::default()),
@@ -110,6 +113,7 @@ impl Value {
             Self::Image(v) => Edit::Image(Some(*v)),
             Self::Text(v, _) => Edit::Text(Some(*v)),
             Self::Button(v) => Edit::Button(Some(*v)),
+            Self::CanvasGroup(v) => Edit::CanvasGroup(Some(v)),
             Self::Mesh(v, maps) => Edit::Mesh(Some(v), (!maps.is_empty()).then(|| Box::new(maps))),
             Self::Directional(v) => Edit::DirectionalLight(Some(v)),
             Self::Point(v) => Edit::PointLight(Some(v)),
@@ -128,8 +132,12 @@ impl Value {
     }
 }
 
+fn requires_rect(kind: Kind) -> bool {
+    matches!(kind, Kind::UiImage | Kind::UiText | Kind::UiButton | Kind::CanvasGroup)
+}
+
 pub(crate) fn supports(kind: Kind) -> bool {
-    matches!(kind, Kind::Transform | Kind::Sprite | Kind::UiImage | Kind::UiText | Kind::UiButton | Kind::MeshFilter | Kind::MeshRenderer | Kind::Material | Kind::DirectionalLight | Kind::PointLight | Kind::SpotLight | Kind::Camera | Kind::RigidBody | Kind::Collider | Kind::RigidBody2D | Kind::Collider2D | Kind::AudioSource | Kind::AudioListener | Kind::Timeline | Kind::Animator)
+    requires_rect(kind) || matches!(kind, Kind::Transform | Kind::Sprite | Kind::MeshFilter | Kind::MeshRenderer | Kind::Material | Kind::DirectionalLight | Kind::PointLight | Kind::SpotLight | Kind::Camera | Kind::RigidBody | Kind::Collider | Kind::RigidBody2D | Kind::Collider2D | Kind::AudioSource | Kind::AudioListener | Kind::Timeline | Kind::Animator)
 }
 
 pub(crate) fn exists(app: &App, e: Entity, kind: Kind) -> bool {
@@ -138,6 +146,7 @@ pub(crate) fn exists(app: &App, e: Entity, kind: Kind) -> bool {
         Kind::UiImage => app.world.get::<UiImage>(e).is_some(),
         Kind::UiText => app.world.get::<UiText>(e).is_some(),
         Kind::UiButton => app.world.get::<UiButton>(e).is_some(),
+        Kind::CanvasGroup => app.world.get::<me_scene::CanvasGroup>(e).is_some(),
         Kind::MeshRenderer | Kind::MeshFilter | Kind::Material => app.world.get::<MeshRenderer>(e).is_some(),
         Kind::Camera => app.world.get::<Camera3D>(e).is_some(),
         Kind::RigidBody => app.world.get::<RigidBody3D>(e).is_some(),
@@ -159,7 +168,9 @@ pub(crate) fn exists(app: &App, e: Entity, kind: Kind) -> bool {
 const LIGHTS: [Kind; 3] = [Kind::DirectionalLight, Kind::PointLight, Kind::SpotLight];
 
 pub(crate) fn editable(state: &EditorState, e: Entity, kind: Kind) -> bool {
-    !state.locked_entities.contains(&e.to_bits()) && (!(state.is_playing || state.is_paused) || !matches!(kind, Kind::Sprite | Kind::UiImage | Kind::UiText | Kind::UiButton | Kind::RigidBody | Kind::Collider | Kind::RigidBody2D | Kind::Collider2D | Kind::AudioSource | Kind::AudioListener))
+    if state.locked_entities.contains(&e.to_bits()) { return false; }
+    if !state.is_playing && !state.is_paused { return true; }
+    !requires_rect(kind) && !matches!(kind, Kind::Sprite | Kind::RigidBody | Kind::Collider | Kind::RigidBody2D | Kind::Collider2D | Kind::AudioSource | Kind::AudioListener)
 }
 
 pub(crate) fn can_paste_new(state: &EditorState, app: &App) -> bool {
@@ -172,6 +183,7 @@ pub(crate) fn kind_for_add(id: &str) -> Option<Kind> {
         "Add2D_Image" => Kind::UiImage,
         "Add2D_Text" => Kind::UiText,
         "Add2D_Button" => Kind::UiButton,
+        "Add2D_CanvasGroup" => Kind::CanvasGroup,
         "AddComp_Mesh" | "mesh" => Kind::MeshRenderer,
         "AddComp_Camera" | "camera" => Kind::Camera,
         "AddComp_DirLight" | "dir_light" => Kind::DirectionalLight,
@@ -217,7 +229,7 @@ pub(super) fn commit_values(state: &mut EditorState, app: &mut App, kind: Kind, 
         }
         if before.is_none() {
             added = true;
-            if matches!(kind, Kind::UiImage | Kind::UiText | Kind::UiButton) && app.world.get::<me_scene::RectTransform>(e).is_none() {
+            if requires_rect(kind) && app.world.get::<me_scene::RectTransform>(e).is_none() {
                 ops.push(edit_op(e, Edit::Rect(Some(Default::default()))));
             }
             if kind == Kind::UiButton && !exists(app, e, Kind::UiImage) { ops.push(edit_op(e, Edit::Image(Some(UiImage::default())))); }
@@ -262,6 +274,7 @@ fn remove_op(e: Entity, kind: Kind) -> Option<SceneOp> {
         Kind::UiImage => Edit::Image(None),
         Kind::UiText => Edit::Text(None),
         Kind::UiButton => Edit::Button(None),
+        Kind::CanvasGroup => Edit::CanvasGroup(None),
         Kind::MeshFilter | Kind::MeshRenderer => Edit::Mesh(None, None),
         Kind::DirectionalLight => Edit::DirectionalLight(None),
         Kind::PointLight => Edit::PointLight(None),

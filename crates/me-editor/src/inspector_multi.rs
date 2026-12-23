@@ -16,6 +16,7 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
         (Kind::UiImage, "Fold_UiImage", "CompMenu_UiImage", folded("Fold_UiImage"), ic::IMAGE, pk::IC_UI_WIDGET),
         (Kind::UiText, "Fold_UiText", "CompMenu_UiText", folded("Fold_UiText"), ic::FILE_TEXT, pk::IC_UI_WIDGET),
         (Kind::UiButton, "Fold_UiButton", "CompMenu_UiButton", folded("Fold_UiButton"), ic::MOUSE_POINTER_2, pk::PINK),
+        (Kind::CanvasGroup, "Fold_CanvasGroup", "CompMenu_CanvasGroup", folded("Fold_CanvasGroup"), ic::LAYERS, pk::IC_UI_WIDGET),
         (Kind::MeshFilter, "Fold_MeshFilter", "CompMenu_MeshFilter", state.fold_mesh_filter, ic::HEXAGON, pk::IC_MESH),
         (Kind::MeshRenderer, "Fold_Mesh", "CompMenu_MeshRenderer", state.fold_mesh, ic::LAYERS, pk::IC_MODEL),
         (Kind::Material, "Fold_Material", "CompMenu_Material", state.fold_material, ic::CIRCLE, pk::PINK),
@@ -39,6 +40,8 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
         let sec = section_body(tree, &format!("{fold}Body"));
         tree.add_child(content, sec);
         let enabled = targets.iter().all(|&e| components::editable(state, e, kind));
+        let form = Form { app, state, sec, enabled };
+        if kind == Kind::CanvasGroup { form.slider(tree, "Slider_MultiGroupAlpha", "Alpha"); }
         let mut rotation = None;
         for flag in components::FLAGS.iter().filter(|flag| flag.kind == kind) {
             let row = if flag.id.starts_with("MultiBodyLock") {
@@ -52,7 +55,7 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
             let control = checkbox_value(tree, flag.id, value, available);
             tree.add_child(row, control);
         }
-        Form { app, state, sec, enabled }.properties(tree, kind);
+        form.properties(tree, kind);
     }
 }
 

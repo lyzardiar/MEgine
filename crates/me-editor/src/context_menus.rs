@@ -204,7 +204,7 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
     let can_copy = present && blocked.is_empty() && targets.len() == 1;
     let can_paste = editable && present && state.copied_component.as_ref().is_some_and(|(source, _)| *source == kind);
     let can_add = crate::inspector_actions::components::can_paste_new(state, app);
-    let remove = match kind { CompKind::RigidBody2D => "P2RemoveBody", CompKind::Collider2D => "P2RemoveCollider", _ => "CompCtx_Remove" };
+    let remove = match kind { CompKind::RigidBody2D => "P2RemoveBody", CompKind::Collider2D => "P2RemoveCollider", CompKind::CanvasGroup if targets.len() == 1 => "Remove2D_CanvasGroup", _ => "CompCtx_Remove" };
     let mut entries = vec![
         item_ex("CompCtx_Reset", Some(ic::ROTATE_CCW), format!("Reset {}", kind.label()), if editable { "" } else { reason }, can_reset, false),
         MenuEntry::Separator,

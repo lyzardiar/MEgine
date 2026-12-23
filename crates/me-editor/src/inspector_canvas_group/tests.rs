@@ -81,7 +81,8 @@ fn canvas_group_mount_reset_remove_and_numeric_commit() {
     assert!(ed.group(owner).is_none() && ed.app.world.get::<RectTransform>(owner).is_none());
     assert_eq!(ed.state.redo(&mut ed.app).as_deref(), Some("Add Canvas Group"));
     use crate::menu_engine::MenuEntry;
-    assert!(matches!(actions::add_entry(&ed.app.world, Some(owner), true), MenuEntry::Item { enabled: false, shortcut, .. } if shortcut == "Already added"));
+    let entry = crate::inspector_actions::components::entry(&ed.state, &ed.app, actions::ADD, ic::LAYERS, crate::state::CompKind::CanvasGroup);
+    assert!(matches!(entry, MenuEntry::Item { enabled: false, shortcut, .. } if shortcut == "Already added"));
 
     ed.alpha(actions::ALPHA, "0.125");
     assert_eq!(ed.group(owner).unwrap().alpha, 0.125);

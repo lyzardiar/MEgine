@@ -36,6 +36,7 @@ fn set_live(app: &mut App, e: Entity, value: Value) {
         Value::Image(v) => set!(me_scene::UiImage, *v),
         Value::Text(v, _) => set!(me_scene::UiText, *v),
         Value::Button(v) => set!(me_scene::UiButton, *v),
+        Value::CanvasGroup(v) => set!(me_scene::CanvasGroup, v),
         Value::Directional(v) => set!(me_render::DirectionalLight, v),
         Value::Point(v) => set!(me_render::PointLight, v),
         Value::Spot(v) => set!(me_render::SpotLight, v),
@@ -93,6 +94,10 @@ impl Preview {
     }
 
     fn refresh(&self, state: &EditorState, app: &mut App) {
+        if self.kind == Kind::CanvasGroup {
+            app.tick_edit_only();
+            return state.refresh_canvas_reference(app);
+        }
         // A PostUpdate tick would consume pending one-shot requests on every source.
         if self.kind != Kind::AudioSource { return app.tick_edit_only(); }
         if let Some(crate::state::audio::Owner::Source(e)) = state.audio.preview_owner && self.targets.iter().any(|t| t.entity == e) {
@@ -202,6 +207,7 @@ struct Number {
 fn number(id: &str, duration: f32) -> Option<Number> {
     macro_rules! component {
         (Mesh) => { MeshRenderer };
+        (CanvasGroup) => { me_scene::CanvasGroup };
         (Directional) => { me_render::DirectionalLight };
         (Point) => { me_render::PointLight };
         (Spot) => { me_render::SpotLight };
@@ -224,6 +230,7 @@ fn number(id: &str, duration: f32) -> Option<Number> {
         };
     }
     Some(match id {
+        "Slider_MultiGroupAlpha" => bind!(CanvasGroup, CanvasGroup.alpha, 0.0, 1.0),
         "Slider_Metallic" => bind!(Material, Mesh.metallic, 0.0, 1.0),
         "Slider_Roughness" => bind!(Material, Mesh.roughness, 0.04, 1.0),
         "Slider_NormalScale" => bind!(Material, Mesh.normal_scale, 0.0, 2.0),
@@ -345,6 +352,7 @@ pub(crate) fn set(state: &mut EditorState, app: &mut App, field: &str, input: f3
                 (source.min_distance, source.max_distance) = crate::state::audio::actions::normalized_distance(source.min_distance, source.max_distance);
             }
             Value::Timeline(tl) => tl.time = tl.time.clamp(0.0, tl.duration.max(0.0)),
+            Value::CanvasGroup(group) => *group = group.normalized(),
             _ => {}
         }
     };

@@ -30,6 +30,7 @@ pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
         "CompMenu_UiImage" | "Fold_UiImage" => Some(CompKind::UiImage),
         "CompMenu_UiText" | "Fold_UiText" => Some(CompKind::UiText),
         "CompMenu_UiButton" | "Fold_UiButton" => Some(CompKind::UiButton),
+        "CompMenu_CanvasGroup" | "Fold_CanvasGroup" => Some(CompKind::CanvasGroup),
         "CompMenu_MeshFilter" | "Fold_MeshFilter" => Some(CompKind::MeshFilter),
         "CompMenu_MeshRenderer" | "Fold_Mesh" => Some(CompKind::MeshRenderer),
         "CompMenu_Material" | "Fold_Material" => Some(CompKind::Material),
