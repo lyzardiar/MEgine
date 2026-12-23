@@ -157,14 +157,7 @@ impl Form<'_> {
             self.caption("Lbl_SliderAutoStep", &format!("Auto: {}", effective.effective_step), pk::MUTED);
         }
         self.standard_colors(Kind::Slider);
-        let mut event = self.event_form("Drop_SliderOnChanged", "On Value Changed (Single)");
-        event.standard_pick("Drop_SliderOnChanged", "", actions::enum_labels("Drop_SliderOnChanged").unwrap()[actions::float_choice(&value.on_value_changed)], true);
-        match value.on_value_changed {
-            Float::SyncText { .. } => for (id, label) in [("Input_SliderTarget", "Target"), ("Input_SliderPrefix", "Prefix"), ("Input_SliderDecimals", "Decimals")] { event.field(id, label); },
-            Float::SetSpriteAlpha { .. } | Float::SetCanvasGroupAlpha { .. } => event.field("Input_SliderTarget", "Target"),
-            Float::ScriptCallback { .. } => event.field("Input_SliderScript", "Function"),
-            Float::None => {}
-        }
+        self.standard_event(Kind::Slider, true);
     }
 
     fn value_rail(&mut self, row: UiNodeId, normalized: f32, enabled: bool) {
@@ -210,14 +203,62 @@ impl Form<'_> {
         if !crate::inspector_canvas_sprite_swap::build(self, crate::inspector_canvas_sprite_swap::Control::Toggle) {
             self.standard_colors(Kind::Toggle);
         }
-        let mut event = self.event_form("Drop_ToggleOnChanged", "On Value Changed (Boolean)");
-        event.standard_pick("Drop_ToggleOnChanged", "", actions::enum_labels("Drop_ToggleOnChanged").unwrap()[actions::bool_choice(&value.on_value_changed)], true);
-        match value.on_value_changed {
-            Bool::SyncText { .. } => for (id, label) in [("Input_ToggleTarget", "Target"), ("Input_ToggleOnText", "On Text"), ("Input_ToggleOffText", "Off Text")] { event.field(id, label); },
-            Bool::SetEntityActive { invert, .. } | Bool::SetCanvasGroupInteractable { invert, .. } | Bool::SetCanvasGroupBlocksRaycasts { invert, .. } => { event.field("Input_ToggleTarget", "Target"); event.bool_row("Chk_ToggleInvert", "Invert", invert); }
-            Bool::ScriptCallback { .. } => event.field("Input_ToggleScript", "Function"),
-            Bool::None => {}
+        self.standard_event(Kind::Toggle, true);
+    }
+
+    pub(crate) fn standard_event(&mut self, kind: Kind, editable: bool) {
+        use crate::inspector_actions::header::common;
+        let Some((id, title)) = kind.callback() else { return; };
+        let (app, state, owner) = (self.app, self.state, self.e);
+        let choice = if state.inspected_entities().len() > 1 {
+            common(state, app, |a, e| actions::callback_choice(&a.world, e, id)).flatten()
+        } else { actions::callback_choice(&app.world, owner, id) };
+        let label = choice.and_then(|i| actions::enum_labels(id)?.get(i)).copied().unwrap_or("—");
+        let mut event = self.event_form(id, title);
+        event.standard_pick(id, "", label, editable);
+        if choice.is_none() || !editable { return; }
+        match kind {
+            Kind::Slider => match app.world.get::<UiSlider>(owner).unwrap().on_value_changed {
+                Float::SyncText { .. } => {
+                    event.field("Input_SliderTarget", "Target");
+                    event.field("Input_SliderPrefix", "Prefix");
+                    event.field("Input_SliderDecimals", "Decimals");
+                    if state.numeric_field.as_deref() == Some("Input_SliderDecimals") && !state.canvas_replace_draft && !actions::valid_draft("Input_SliderDecimals", &state.numeric_draft) {
+                        event.caption("Input_SliderDecimalsError", "Enter a whole number.", pk::ERR);
+                    }
+                }
+                Float::SetSpriteAlpha { .. } | Float::SetCanvasGroupAlpha { .. } => event.field("Input_SliderTarget", "Target"),
+                Float::ScriptCallback { .. } => event.field("Input_SliderScript", "Function"),
+                Float::None => {}
+            },
+            Kind::Toggle => match app.world.get::<UiToggle>(owner).unwrap().on_value_changed {
+                Bool::SyncText { .. } => for (id, label) in [("Input_ToggleTarget", "Target"), ("Input_ToggleOnText", "On Text"), ("Input_ToggleOffText", "Off Text")] { event.field(id, label); },
+                Bool::SetEntityActive { .. } | Bool::SetCanvasGroupInteractable { .. } | Bool::SetCanvasGroupBlocksRaycasts { .. } => {
+                    event.field("Input_ToggleTarget", "Target");
+                    event.event_check("Chk_ToggleInvert", "Invert");
+                }
+                Bool::ScriptCallback { .. } => event.field("Input_ToggleScript", "Function"),
+                Bool::None => {}
+            },
+            Kind::Dropdown => match app.world.get::<UiDropdown>(owner).unwrap().on_value_changed {
+                Int::SyncText { .. } => {
+                    event.field("Input_DropdownTarget", "Target");
+                    event.field("Input_DropdownPrefix", "Prefix");
+                    event.event_check("Chk_DropdownSyncUseText", "Use Option Text");
+                }
+                Int::ScriptCallback { .. } => event.field("Input_DropdownScript", "Function"),
+                Int::None => {}
+            },
+            _ => {}
         }
+    }
+
+    fn event_check(&mut self, id: &str, label: &str) {
+        if self.state.inspected_entities().len() == 1 { return self.bool_row(id, label, actions::parameter(&self.app.world, self.e, id).unwrap_or(false)); }
+        let checked = crate::inspector_actions::header::common(self.state, self.app, |a, e| actions::parameter(&a.world, e, id)).flatten();
+        let row = self.row(id, label, 24.0, self.narrow());
+        let check = widgets::checkbox_value(self.tree, id, checked, true);
+        self.tree.add_child(row, check);
     }
 
     fn standard_group(&mut self, value: &UiToggleGroup) {

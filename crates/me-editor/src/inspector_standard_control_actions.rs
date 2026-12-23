@@ -23,7 +23,7 @@ mod options;
 mod tests;
 pub(crate) use bindings::{drop_entity, group_repair_target};
 pub(crate) use colors::StandardColor;
-pub(crate) use fields::{bool_choice, copy_on_input, edit_field, field_ops, float_choice, int_choice, is_field, valid_draft, value};
+pub(crate) use fields::{callback_choice, copy_on_input, edit_field, field_ops, is_field, parameter, valid_draft, value};
 pub(crate) use groups::{members, switch_reason};
 pub(crate) use scrollbar::{close_picker as close_scrollbar_picker, is_control as is_scrollbar_control,
     keep_picker as keep_scrollbar_picker, order_header as order_scrollbar_header, picker_key as scrollbar_picker_key, scrollbar_binding_issue, scrollbar_rejected_pick};
@@ -41,6 +41,15 @@ impl Kind {
             Self::ToggleGroup => ("Fold_UiToggleGroup", "Chk_ToggleGroupEnabled", "Toggle Group", "Menu_UiToggleGroup"),
             Self::Dropdown => ("Fold_UiDropdown", "Chk_DropdownHeaderInteractable", "Dropdown", "Menu_UiDropdown"),
         }
+    }
+
+    pub fn callback(self) -> Option<(&'static str, &'static str)> {
+        Some(match self {
+            Self::Slider => ("Drop_SliderOnChanged", "On Value Changed (Single)"),
+            Self::Toggle => ("Drop_ToggleOnChanged", "On Value Changed (Boolean)"),
+            Self::Dropdown => ("Drop_DropdownOnChanged", "On Value Changed (Int32)"),
+            _ => return None,
+        })
     }
 
     pub fn enabled(self, world: &World, e: Entity) -> Option<bool> {
@@ -103,7 +112,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option
             let checked = state.inspected_entities().iter().all(|&e| match id {
                 scrollbar::AXIS => world.get::<UiScrollbar>(e).is_some_and(|v| v.axis == scrollbar::AXES[i]),
                 "Drop_SliderDirection" => world.get::<UiSlider>(e).is_some_and(|v| v.direction == DIRECTIONS[i]),
-                _ => false,
+                _ => callback_choice(world, e, id) == Some(i),
             });
             item_ex(format!("StandardCanvasPick_{id}_{i}"), None, *name, "", true, checked)
         }).collect());
@@ -187,6 +196,10 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, owner: 
         return true;
     }
     if options::handle(name, state, app, owner) { return true; }
+    if matches!(name, "Chk_ToggleInvert" | "Chk_DropdownSyncUseText") {
+        fields::toggle_parameter(state, app, name);
+        return true;
+    }
     if state.inspected_entities().len() > 1 { return false; }
     if bindings::handle(name, state, app, owner) { return true; }
     match name {
@@ -198,7 +211,6 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, owner: 
             }
         }
         "Chk_ToggleIsOn" => groups::switch(state, app, owner),
-        "Chk_ToggleInvert" | "Chk_DropdownSyncUseText" => fields::toggle_parameter(state, app, owner, name),
         _ => return false,
     }
     true
@@ -225,6 +237,14 @@ fn header_change(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind, 
 
 fn apply_pick(state: &mut EditorState, app: &mut App, owner: Entity, id: &str, key: &str) {
     if options::apply_pick(state, app, owner, id, key) { return; }
+    if let Some(kind) = Kind::ALL.into_iter().find(|k| k.callback().is_some_and(|(name, _)| name == id)) {
+        if let Ok(index) = key.parse::<usize>() && enum_labels(id).is_some_and(|labels| index < labels.len())
+            && selection::editable(state, app, kind) {
+            let ops = state.inspected_entities().iter().filter_map(|&e| fields::callback_edit(&app.world, e, id, index).map(|edit| edit_op(e, edit))).collect();
+            commit(state, app, "Change Value Callback", ops);
+        }
+        return;
+    }
     if state.inspected_entities().len() > 1 {
         if let Ok(index) = key.parse() { selection::pick(state, app, id, index); }
         return;
@@ -257,7 +277,6 @@ fn apply_pick(state: &mut EditorState, app: &mut App, owner: Entity, id: &str, k
         }
         return;
     }
-    if let Some(edit) = fields::callback_edit(&app.world, owner, id, index) { commit(state, app, "Change Value Callback", vec![edit_op(owner, edit)]); }
 }
 
 fn commit(state: &mut EditorState, app: &mut App, label: &str, ops: Vec<SceneOp>) -> bool {

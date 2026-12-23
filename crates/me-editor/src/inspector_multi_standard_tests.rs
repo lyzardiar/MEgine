@@ -4,6 +4,8 @@ use me_scene::{CanvasBindingSlot as Slot, RectTransform, UiDropdown, UiScrollbar
 
 #[path = "inspector_multi_option_tests.rs"]
 mod options;
+#[path = "inspector_multi_callback_tests.rs"]
+mod callbacks;
 
 fn create(p: &mut Probe, kind: Kind) -> Entity {
     p.state.select_entity(None, &p.app);

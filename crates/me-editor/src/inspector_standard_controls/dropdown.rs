@@ -15,17 +15,7 @@ impl Form<'_> {
         self.field("Input_DropdownItemHeight", "Item Height");
         self.standard_options(&[value]);
         self.standard_colors(Kind::Dropdown);
-        let mut event = self.event_form("Drop_DropdownOnChanged", "On Value Changed (Int32)");
-        event.standard_pick("Drop_DropdownOnChanged", "", actions::enum_labels("Drop_DropdownOnChanged").unwrap()[actions::int_choice(&value.on_value_changed)], true);
-        match value.on_value_changed {
-            Int::SyncText { use_option_text, .. } => {
-                event.field("Input_DropdownTarget", "Target");
-                event.field("Input_DropdownPrefix", "Prefix");
-                event.bool_row("Chk_DropdownSyncUseText", "Use Option Text", use_option_text);
-            }
-            Int::ScriptCallback { .. } => event.field("Input_DropdownScript", "Function"),
-            Int::None => {}
-        }
+        self.standard_event(Kind::Dropdown, true);
     }
 
     pub(crate) fn standard_options(&mut self, values: &[&UiDropdown]) {

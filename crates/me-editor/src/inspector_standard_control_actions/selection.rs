@@ -61,9 +61,24 @@ pub(crate) fn stored(state: &EditorState, app: &App, id: &str) -> String {
     common(state, app, |a, e| fields::value(&a.world, e, id)).flatten().unwrap_or_else(|| MIXED.into())
 }
 
+pub(super) fn editable(state: &EditorState, app: &App, kind: Kind) -> bool {
+    !state.inspected_entities().is_empty() && state.inspected_entities().iter().all(|&e|
+        components::editable(state, e, CompKind::Standard(kind)) && kind.present(&app.world, e))
+}
+
 fn writable(state: &EditorState, app: &App, id: &str) -> bool {
-    id.starts_with("Input_Dropdown") && state.inspected_entities().iter().all(|&e|
-        components::editable(state, e, CompKind::Standard(Kind::Dropdown)) && fields::value(&app.world, e, id).is_some())
+    if id.starts_with("Input_Dropdown") {
+        return editable(state, app, Kind::Dropdown)
+            && state.inspected_entities().iter().all(|&e| fields::value(&app.world, e, id).is_some());
+    }
+    let kind = match id {
+        "Input_SliderTarget" | "Input_SliderPrefix" | "Input_SliderScript" | "Input_SliderDecimals" => Kind::Slider,
+        "Input_ToggleTarget" | "Input_ToggleOnText" | "Input_ToggleOffText" | "Input_ToggleScript" => Kind::Toggle,
+        _ => return false,
+    };
+    let picker = kind.callback().unwrap().0;
+    editable(state, app, kind) && common(state, app, |a, e| fields::callback_choice(&a.world, e, picker)).flatten().is_some()
+        && state.inspected_entities().iter().all(|&e| fields::value(&app.world, e, id).is_some())
 }
 
 pub(crate) fn begin(state: &mut EditorState, app: &App, id: &str) -> bool {
@@ -87,12 +102,14 @@ pub(crate) fn finish(state: &mut EditorState, app: &mut App, id: &str, replace: 
         return true;
     }
     let mut ops = Vec::new();
+    let mut label = "Edit Value Callback";
     for &e in state.inspected_entities() {
         if fields::value(&app.world, e, id).as_ref() == Some(draft) { continue; }
-        let Some((_, edits)) = fields::field_ops(&app.world, e, id, draft) else { return true; };
+        let Some((name, edits)) = fields::field_ops(&app.world, e, id, draft) else { return true; };
+        label = name;
         ops.extend(edits);
     }
-    commit(state, app, "Edit Dropdown Values", ops);
+    commit(state, app, label, ops);
     true
 }
 

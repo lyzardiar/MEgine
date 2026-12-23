@@ -111,5 +111,10 @@ impl Form<'_> {
                 }
             }
         }
+        if control.callback().is_some() {
+            let e = state.inspected_entity().unwrap();
+            let width = widgets::inspector_available_width(tree, sec);
+            crate::inspector_canvas_controls::Form { tree, app, state, e, body: sec, width }.standard_event(control, self.enabled);
+        }
     }
 }
