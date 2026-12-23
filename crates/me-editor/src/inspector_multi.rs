@@ -82,6 +82,11 @@ impl Form<'_> {
             else { self.state.open_menu == menu && (menu != OpenMenu::CanvasPicker || self.state.canvas_picker.as_deref() == Some(id)) };
         let control = picker_field(tree, self.state, id, None, value.unwrap_or("—"), open);
         crate::controls::material_drop::highlight(self.state, tree, control);
+        if let Some(color) = crate::state::audio::overlay::drop_color(self.state, id) {
+            let style = &mut tree.get_mut(control).unwrap().style;
+            style.border_color = color;
+            style.border_width = 2.0;
+        }
         tree.add_child(row, control);
     }
 

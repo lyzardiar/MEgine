@@ -19,7 +19,7 @@ pub(crate) mod production;
 mod tests;
 #[cfg(test)]
 #[path = "audio_editor_production_tests.rs"]
-mod production_tests;
+pub(crate) mod production_tests;
 
 use me_app::App;
 use me_base::AssetGuid;

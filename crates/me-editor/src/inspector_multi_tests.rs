@@ -645,3 +645,83 @@ fn uv_preview_cancels_on_group_change_lock_focus_or_escape_without_stale_commits
         assert!(!p.state.scene_dirty);
     }
 }
+
+#[test]
+fn audio_clip_drag_validates_the_whole_original_selection_and_preserves_explicit_hierarchy_drops() {
+    use crate::state::audio;
+    use me_audio::{AudioClipRef, AudioSource};
+    let mut p = Probe::empty(320.0);
+    let project = p.project();
+    let file = project.0.join("assets/Signal.wav");
+    audio::production_tests::wav(&file, 4800);
+    let asset = audio::host(&p.app).unwrap().import(&mut p.app, &project.0, &file, None).unwrap();
+    let clip = AudioClipRef::Asset { guid: asset.guid, path: "assets/Signal.wav".into() };
+    p.state.refresh_assets();
+    p.state.apply_layout(crate::state::EditorLayout::Default);
+    let pair = [p.entity, p.object("Music")];
+    let other = p.object("Third");
+    for (i, e) in [pair[0], pair[1], other].into_iter().enumerate() {
+        p.app.world.entity_mut(e).insert(AudioSource { priority: 30 + i as u8, ..Default::default() });
+    }
+    let read = |p: &Probe, e| p.app.world.get::<AudioSource>(e).unwrap().clip.clone();
+    let field = "AudioClipPickBtn";
+    select(&mut p, &pair);
+    for reason in 0..8 {
+        project_maps::drag_to_field(&mut p, &file, field);
+        assert_eq!(node(&p.tree(), field).style.border_color, pk::OK);
+        match reason {
+            0 => select(&mut p, &[other, pair[1]]),
+            1 => p.state.refresh_assets(),
+            2 => p.tap(KeyCode::Escape),
+            3 => { p.state.locked_entities.insert(pair[0].to_bits()); }
+            4 => p.input.handle_window_focus_lost(&mut p.state, &mut p.app),
+            5 => p.input.handle_window_cursor_left(&mut p.state, &mut p.app),
+            6 => {
+                let index = p.state.project_items().iter().position(|item| item.path == file).unwrap();
+                let start = center(rect(&p.tree(), &format!("ProjItem_{index}")));
+                p.drag(start, 0.0);
+            }
+            _ => select(&mut p, &[other]),
+        }
+        if reason < 2 {
+            let cursor = p.input.cursor_px;
+            p.drag(cursor, 0.0);
+            assert_eq!(node(&p.tree(), field).style.border_color, pk::ERR);
+        }
+        p.release();
+        assert!(p.state.audio.drop_feedback.is_none());
+        assert_ne!(p.state.selected_asset.as_deref(), Some(file.as_path()));
+        p.state.locked_entities.clear();
+        select(&mut p, &pair);
+        assert_eq!(p.history(), (0, 0));
+        for e in [pair[0], pair[1], other] { assert_eq!(read(&p, e), AudioClipRef::None); }
+    }
+    p.click("InspLockBtn");
+    select(&mut p, &[other]);
+    for _ in 0..2 {
+        project_maps::drag_to_field(&mut p, &file, field);
+        p.release();
+        assert_eq!(p.history(), (1, 0));
+        for (i, e) in pair.into_iter().enumerate() {
+            assert_eq!(read(&p, e), clip);
+            assert_eq!(p.app.world.get::<AudioSource>(e).unwrap().priority, 30 + i as u8);
+        }
+        assert_eq!(read(&p, other), AudioClipRef::None);
+    }
+    project_maps::drag_to_field(&mut p, &file, &format!("EntityRow_{}", other.to_bits()));
+    p.release();
+    assert_eq!(read(&p, other), clip);
+    assert_eq!(p.history(), (2, 0));
+    p.undo();
+    assert_eq!(read(&p, other), AudioClipRef::None);
+    p.undo();
+    for e in pair { assert_eq!(read(&p, e), AudioClipRef::None); }
+    p.redo();
+    for e in pair { assert_eq!(read(&p, e), clip); }
+    let index = p.state.project_items().iter().position(|item| item.path == file).unwrap();
+    let id = format!("ProjItem_{index}");
+    let tree = p.tree();
+    p.click_point(&tree, center(rect(&tree, &id)), &id);
+    assert_eq!(p.state.selected_asset.as_deref(), Some(file.as_path()));
+    assert_eq!(p.history(), (1, 1));
+}

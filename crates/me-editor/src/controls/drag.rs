@@ -16,7 +16,7 @@ pub(crate) enum ActiveDrag {
     Mask(crate::canvas_clip_gizmos::MaskDrag),
     CanvasField(crate::inspector_canvas_control_actions::FieldDrag),
     LocalizationParam(crate::localization_actions::ParamDrag),
-    AudioAsset { path: std::path::PathBuf, start: [f32; 2], double: bool },
+    AudioAsset(crate::state::audio::input::AssetPointer),
     SpriteAsset { path: std::path::PathBuf, key: Option<me_asset::SpriteKey>, folder: bool, deferred_click: Option<bool>, inspector: Option<super::sprite_asset::Owners>, start: [f32; 2], moved: bool },
     SpriteSlice(Box<crate::sprite_slice_editor::SliceDrag>),
     SpritePreviewPan(sprite_preview::PreviewPan),

@@ -170,10 +170,9 @@ impl EditorInputController {
             ActiveDrag::OneWay(drag) => drag.update(x, state, app),
             ActiveDrag::CanvasField(drag) => drag.update_from_pointer(x, self.modifiers.shift_key(), state, app),
             ActiveDrag::Rect(drag) => self.move_rect_drag(drag, [x, y], tree, state, app),
-            ActiveDrag::AudioAsset { path, start, .. } => {
-                if (x - start[0]).hypot(y - start[1]) >= 5.0 && let Some(tree) = tree {
-                    crate::state::audio::input::hover_drop(tree, [x, y], state, app, &path);
-                } else { state.audio.drop_feedback = None; }
+            ActiveDrag::AudioAsset(mut pointer) => {
+                pointer.motion(tree, [x, y], state, app);
+                self.active_drag = Some(ActiveDrag::AudioAsset(pointer));
             }
             ActiveDrag::SpriteAsset { start, moved, path, key, folder, .. } => {
                 let crossed = moved || (x - start[0]).hypot(y - start[1]) >= 5.0;
@@ -368,7 +367,7 @@ impl EditorInputController {
         if button == MouseButton::Left && btn_state == ElementState::Released && crate::inspector_2d::inspector_sprite_shape_2d::fields::Slider::finish(state, app, true) || self.button_scene_handles(state, app, button, btn_state) { return; }
         if button == MouseButton::Left && btn_state == ElementState::Released && crate::inspector_panel::tile_inspector_actions::input::release(state) { return; }
         if button == MouseButton::Left && btn_state == ElementState::Released && crate::inspector_panel::script_actions::finish_scrub(state, app) { return; }
-        let sprite_drag = matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. } | ActiveDrag::AudioAsset { .. }));
+        let sprite_drag = matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. } | ActiveDrag::AudioAsset(_)));
         if sprite_drag && button != MouseButton::Left { return; }
         if !preview_3d && self.active_drag.is_none() && crate::particle_preview::input::pointer(state, app, tree, self.cursor_px, button, btn_state) { return; }
         let editor_release = (sprite_drag || matches!(self.active_drag, Some(ActiveDrag::SpriteSlice(_))) || state.skin_ui.draft.is_some()) && btn_state == ElementState::Released;
@@ -499,7 +498,7 @@ impl EditorInputController {
                 Some(ActiveDrag::Timeline2d(drag)) => crate::timeline_2d_actions::finish_pointer(drag, state),
                 Some(ActiveDrag::Slider { id, .. }) if id == "Slider_TileNormalScale" => { crate::sprite_importer::tile_normal::finish(state, true); }
                 Some(ActiveDrag::SpriteSlice(drag)) => crate::sprite_slice_editor::finish_drag(state, *drag, self.cursor_px),
-                Some(ActiveDrag::AudioAsset { path, start, double }) => crate::state::audio::input::finish_asset_pointer(tree, self.cursor_px, state, app, path, start, double, renderer),
+                Some(ActiveDrag::AudioAsset(pointer)) => pointer.finish(tree, self.cursor_px, state, app, renderer),
                 Some(ActiveDrag::SpriteAsset { path, key, folder, deferred_click, inspector, start, moved }) => {
                     crate::inspector_particle_2d::flipbook_actions::cancel_drag(state); state.render_texture.hover = None; crate::inspector_2d::inspector_sprite_shape_2d::sprites::refresh_drop(state, None, self.cursor_px, None, None);
                     crate::inspector_panel::tile_inspector_actions::input::drag_hover(state, None, self.cursor_px, None);
@@ -938,7 +937,7 @@ impl EditorInputController {
                 crate::canvas_preview::asset_meta(&asset.path).map(|meta| me_asset::SpriteKey { guid: meta.guid, slice_id: 0 })
             } else { None };
             if !asset.is_dir && crate::state::audio::is_audio(&asset.path) {
-                self.active_drag = Some(ActiveDrag::AudioAsset { path: asset.path, start: self.cursor_px, double: dbl });
+                self.active_drag = Some(ActiveDrag::AudioAsset(crate::state::audio::input::AssetPointer::new(state, asset.path, self.cursor_px, dbl)));
                 return;
             }
             let defer = material_drop::begin(state, tree, &asset) || crate::render_texture_actions::target_available(tree) || crate::inspector_panel::tile_inspector_actions::input::preserve_inspector_for_drag(state, &asset.path)

@@ -43,7 +43,7 @@ impl PreviewPan {
 
 impl EditorInputController {
     pub(crate) fn cancel_sprite_asset_drag(&mut self, state: &mut EditorState) -> bool {
-        if !matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. } | ActiveDrag::AudioAsset { .. })) { return false; }
+        if !matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. } | ActiveDrag::AudioAsset(_))) { return false; }
         state.audio.drop_feedback = None;
         state.material_drag = None;
         state.render_texture.hover = None;

@@ -26,7 +26,7 @@ fn setup() -> (Project, EditorState, App, Entity) {
     (project, state, app, entity)
 }
 
-fn wav(path: &Path, frames: u32) {
+pub(crate) fn wav(path: &Path, frames: u32) {
     let payload = frames * 4;
     let mut bytes = Vec::with_capacity((payload + 44) as usize);
     bytes.extend(b"RIFF");
