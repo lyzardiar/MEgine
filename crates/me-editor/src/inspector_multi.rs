@@ -81,7 +81,18 @@ impl Form<'_> {
         let open = if id == "AudioOutputGroupPickBtn" { self.state.mixer_group_picker == self.state.inspected_entity() }
             else { self.state.open_menu == menu && (menu != OpenMenu::CanvasPicker || self.state.canvas_picker.as_deref() == Some(id)) };
         let control = picker_field(tree, self.state, id, None, value.unwrap_or("—"), open);
+        crate::controls::material_drop::highlight(self.state, tree, control);
         tree.add_child(row, control);
+    }
+
+    fn texture(&self, tree: &mut UiTree, map: crate::asset_db::MaterialMap, label: &str) {
+        use crate::asset_db::MaterialMapUi;
+        let slot = header::common(self.state, self.app, |app, e| {
+            let reference = app.world.get::<me_scene::MaterialMaps>(e).and_then(|m| m.get(map));
+            (map.layer(app.world.get::<MeshRenderer>(e).unwrap()), reference.map(|r| self.state.project_textures.resolved(r)))
+        });
+        let value = slot.map(|(layer, reference)| crate::mesh_inspector::texture_value(self.state, map, layer, reference));
+        self.picker(tree, map.button(), label, value.as_deref(), OpenMenu::TexturePick(map));
     }
 
     fn color(&self, tree: &mut UiTree, id: &str, label: &str, target: ColorTarget) {
@@ -141,17 +152,24 @@ impl Form<'_> {
                 } else { self.picker(tree, "InspMeshField", "Mesh", mesh.as_deref(), OpenMenu::MeshPick); }
             }
             Kind::MeshRenderer => {
+                if self.enabled { self.picker(tree, "MaterialPickBtn", "Element 0", Some("Copy from..."), OpenMenu::MaterialPick); }
                 let mode = header::common(state, app, |a, e| a.world.get::<MeshRenderer>(e).unwrap().cast_shadows);
                 self.picker(tree, "ShadowModePickBtn", "Cast Shadows", mode.map(|v| v.label()), OpenMenu::ShadowModePick);
             }
             Kind::Material => {
                 let shader = header::common(state, app, |a, e| a.world.get::<MeshRenderer>(e).unwrap().shading_model);
                 self.picker(tree, "CycleShaderBtn", "Shader", shader.map(crate::mesh_inspector::shader_name), OpenMenu::ShaderPick);
+                use crate::asset_db::MaterialMap;
+                slider(tree, "Slider_AlphaCutoff", "Alpha Cutoff");
+                self.texture(tree, MaterialMap::Base, "Base Map");
                 self.color(tree, "OpenColor_Base", "Base Color", ColorTarget::BaseColor);
+                slider(tree, "Slider_Metallic", "Metallic");
+                slider(tree, "Slider_Roughness", "Roughness");
+                self.texture(tree, MaterialMap::Orm, "ORM Map");
+                self.texture(tree, MaterialMap::Normal, "Normal Map");
+                slider(tree, "Slider_NormalScale", "Normal Scale");
+                self.texture(tree, MaterialMap::Emission, "Emission Map");
                 self.color(tree, "OpenColor_Emissive", "Emission", ColorTarget::Emissive);
-                for (id, label) in [("Slider_AlphaCutoff", "Alpha Cutoff"), ("Slider_Metallic", "Metallic"), ("Slider_Roughness", "Roughness"), ("Slider_NormalScale", "Normal Scale")] {
-                    slider(tree, id, label);
-                }
                 for (prefix, label) in [("UvTile", "UV Tiling"), ("UvOff", "UV Offset")] {
                     let values = ["X", "Y"].map(|axis| fields::read(state, app, &format!("{prefix}_{axis}")));
                     if self.enabled { crate::mesh_inspector::uv_pair_row(tree, state, sec, prefix, label, values); }

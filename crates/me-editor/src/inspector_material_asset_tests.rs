@@ -233,3 +233,39 @@ fn switching_materials_during_pointer_and_numeric_edits_never_redirects_writes()
     assert_eq!(value(&p).metallic, 0.5);
     assert_eq!(p.history(), history);
 }
+
+#[test]
+fn copy_draft_to_selection_preserves_group_source_and_independent_undo() {
+    let mut p = Probe::empty(320.0);
+    let _project = p.project();
+    let (a, b) = (p.entity, p.object("Second"));
+    for (e, mesh_id) in [(a, 1), (b, 2)] { p.app.world.entity_mut(e).insert(MeshRenderer { mesh_id, ..Default::default() }); }
+    inspect_group(&mut p, a, b);
+    p.state.create_asset_file("material");
+    let path = p.state.selected_asset.clone().unwrap();
+    let disk = fs::read(&path).unwrap();
+    p.click("Slider_Metallic_Val");
+    p.replace_number("0.71");
+    p.tap(KeyCode::Enter);
+    let draft = value(&p);
+    let meshes = |p: &Probe| [a, b].map(|e| *p.app.world.get::<MeshRenderer>(e).unwrap());
+    let before = meshes(&p);
+    p.state.locked_entities.insert(a.to_bits());
+    assert!(!p.tree().iter().any(|(_, n)| n.name == "MaterialAssetUse"));
+    p.command("MaterialAssetUse");
+    assert_eq!(meshes(&p), before);
+    assert_eq!(p.history(), (0, 0));
+    p.state.locked_entities.clear();
+    p.click("MaterialAssetUse");
+    assert_eq!(p.state.inspected_entities(), [a, b]);
+    assert_eq!(meshes(&p).map(|v| (v.mesh_id, v.metallic)), [(1, 0.71), (2, 0.71)]);
+    assert_eq!(p.history(), (1, 0));
+    p.undo();
+    assert_eq!(meshes(&p), before);
+    inspect(&mut p, &path);
+    assert_eq!(value(&p), draft);
+    shortcut(&mut p, KeyCode::KeyZ);
+    assert_ne!(value(&p).metallic, 0.71);
+    assert_eq!(meshes(&p), before);
+    assert_eq!(fs::read(&path).unwrap(), disk);
+}

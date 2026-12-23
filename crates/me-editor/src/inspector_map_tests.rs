@@ -224,3 +224,119 @@ fn mesh_texture_drag_cancels_on_escape_selection_lock_refresh_and_type_mismatch(
 
 #[path = "inspector_material_asset_tests.rs"]
 mod material_assets;
+
+fn inspect_group(p: &mut Probe, a: Entity, b: Entity) {
+    p.state.select_entities(crate::selection::Selection::group(vec![a, b]), &p.app);
+}
+
+#[test]
+fn multi_map_drag_tracks_exact_owners_and_history_for_every_slot() {
+    let mut p = Probe::empty(320.0);
+    let project = p.project();
+    let path = project.0.join("assets/Color.png");
+    image::RgbaImage::new(1, 1).save(&path).unwrap();
+    let meta = AssetMeta::for_path("assets/Color.png", ImporterKind::TextureColor);
+    meta.write(&path).unwrap();
+    p.state.refresh_assets();
+    p.state.apply_layout(crate::state::EditorLayout::Default);
+    let (a, b, c) = (p.entity, p.object("Other"), p.object("Third"));
+    for e in [a, b, c] { p.app.world.entity_mut(e).insert(MeshRenderer::default()); }
+    let mut maps = MaterialMaps::default();
+    for (e, dir) in [(a, "First"), (b, "Second")] {
+        maps.set(MaterialMap::Base, Some(TextureReference { path: format!("assets/{dir}/Color.png"), guid: None }));
+        p.app.world.entity_mut(e).insert(maps.clone());
+    }
+    inspect_group(&mut p, a, b);
+    assert!(matches!(&node(&p.tree(), "AlbedoTexPickBtn::lbl").kind, WidgetKind::Label { text, .. } if text == "—"));
+    let before = [a, b].map(|e| p.app.world.get::<MaterialMaps>(e).cloned());
+    let field = MaterialMap::Base.button();
+    p.cache_layer("assets/Color.png".into(), 10, MaterialMap::Base);
+    project_drag(&mut p, &path, field);
+    inspect_group(&mut p, c, b);
+    p.release();
+    assert_eq!(p.history(), (0, 0));
+    inspect_group(&mut p, a, b);
+    project_drag(&mut p, &path, field);
+    p.state.locked_entities.insert(a.to_bits());
+    p.release();
+    p.state.locked_entities.clear();
+    assert_eq!(p.history(), (0, 0));
+    assert_eq!([a, b].map(|e| p.app.world.get::<MaterialMaps>(e).cloned()), before);
+    p.click("InspLockBtn");
+    p.state.select_entity(Some(c), &p.app);
+    for (i, map) in MaterialMap::ALL.into_iter().enumerate() {
+        let layer = i as u32 + 10;
+        if i != 0 { p.cache_layer("assets/Color.png".into(), layer, map); }
+        project_drag(&mut p, &path, map.button());
+        assert_eq!(node(&p.tree(), map.button()).style.border_color, pk::OK);
+        p.release();
+        assert_eq!(p.history(), (i + 1, 0));
+        for e in [a, b] {
+            assert_eq!(map.layer(p.app.world.get::<MeshRenderer>(e).unwrap()), layer);
+            assert_eq!(p.app.world.get::<MaterialMaps>(e).unwrap().get(map).unwrap().guid, Some(meta.guid));
+        }
+        assert!(p.app.world.get::<MaterialMaps>(c).is_none());
+    }
+    p.click("NormalTexPickBtn");
+    p.tap(KeyCode::Enter);
+    assert_eq!(p.history(), (5, 0));
+    for e in [a, b] {
+        let maps = p.app.world.get::<MaterialMaps>(e).unwrap();
+        assert!(maps.normal.is_none() && maps.base.is_some() && maps.emission.is_some() && maps.orm.is_some());
+    }
+    p.undo();
+    for e in [a, b] { assert_eq!(p.app.world.get::<MeshRenderer>(e).unwrap().normal_tex, 11); }
+    for _ in 0..4 { p.undo(); }
+    assert_eq!([a, b].map(|e| p.app.world.get::<MaterialMaps>(e).cloned()), before);
+    assert_eq!(p.state.inspected_entities(), [a, b]);
+}
+
+#[test]
+fn multi_material_copy_keeps_local_defaults_and_rejects_partial_assignments() {
+    let mut p = Probe::empty(320.0);
+    let project = p.project();
+    let legacy = project.0.join("assets/Fallback.mmat");
+    let ron = project.0.join("assets/Layered.mat.ron");
+    fs::write(&legacy, r#"{"shader":"toon","roughness":0.33}"#).unwrap();
+    fs::write(&ron, "(base_color:(0.1,0.2,0.3,1.0),metallic:0.35,roughness:0.5)").unwrap();
+    p.state.refresh_assets();
+    p.state.apply_layout(crate::state::EditorLayout::Default);
+    let (a, b) = (p.entity, p.object("Other"));
+    let first = MeshRenderer { mesh_id: 2, base_color: [0.1, 0.2, 0.3, 0.4], albedo_tex: 7, ..Default::default() };
+    let last = MeshRenderer { mesh_id: 1, base_color: [0.7, 0.8, 0.9, 1.0], normal_tex: 11, receive_shadows: false, ..Default::default() };
+    let meshes = |p: &Probe| [a, b].map(|e| *p.app.world.get::<MeshRenderer>(e).unwrap());
+    for (e, mesh) in [(a, first), (b, last)] { p.app.world.entity_mut(e).insert(mesh); }
+    let maps = MaterialMaps { normal: Some(Box::new(TextureReference { path: "assets/Existing.png".into(), guid: None })), ..Default::default() };
+    p.app.world.entity_mut(b).insert(maps.clone());
+    inspect_group(&mut p, a, b);
+    p.click("MaterialPickBtn");
+    p.input.handle_ime_commit("fallback", &mut p.state);
+    p.tap(KeyCode::Enter);
+    let [x, y] = meshes(&p);
+    assert_eq!(p.history(), (1, 0));
+    assert_eq!((x.base_color, y.base_color), (first.base_color, last.base_color));
+    assert!(x.transparent && x.double_sided && !y.transparent && !y.double_sided);
+    assert_eq!((x.shading_model, y.shading_model, x.albedo_tex, y.normal_tex), (1, 1, 0, 0));
+    p.undo();
+    assert_eq!(meshes(&p), [first, last]);
+    project_drag(&mut p, &ron, "MaterialPickBtn");
+    p.release();
+    let [x, y] = meshes(&p);
+    assert_eq!((x.metallic, y.metallic), (0.35, 0.35));
+    assert_eq!((x.mesh_id, y.mesh_id, x.albedo_tex, y.normal_tex), (2, 1, 7, 11));
+    assert!(!y.receive_shadows);
+    assert_eq!(p.app.world.get::<MaterialMaps>(b), Some(&maps));
+    assert_eq!(p.history(), (1, 0));
+    p.undo();
+    fs::write(&legacy, r#"{"base_color":[1,0,0,1],"emissive_texture":"Missing.png"}"#).unwrap();
+    p.state.open_asset(&legacy, &mut p.app, None);
+    p.state.locked_entities.insert(a.to_bits());
+    p.state.open_asset(&ron, &mut p.app, None);
+    p.state.locked_entities.clear();
+    assert_eq!(p.history(), (0, 1));
+    assert_eq!(meshes(&p), [first, last]);
+    p.app.world.entity_mut(a).remove::<MeshRenderer>();
+    p.state.open_asset(&ron, &mut p.app, None);
+    assert_eq!(p.app.world.get::<MeshRenderer>(b), Some(&last));
+    assert_eq!(p.history(), (0, 1));
+}

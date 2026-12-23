@@ -43,7 +43,7 @@ impl Drag {
 
 pub(super) fn begin(state: &mut EditorState, tree: &UiTree, asset: &DiskAssetEntry) -> bool {
     let Some(source) = source(asset) else { return false; };
-    if source == Source::Texture && find_named_rect(tree, "InspMaterialBody").is_none() && find_named_rect(tree, "InspMeshRendererBody").is_none() { return false; }
+    if source == Source::Texture && !["InspMaterialBody", "InspMeshRendererBody", "Fold_MaterialBody", "Fold_MeshBody"].iter().any(|id| find_named_rect(tree, id).is_some()) { return false; }
     state.material_drag = Some(Drag { owner: target(state), revision: state.asset_index_revision, source, hover: None });
     true
 }
@@ -105,7 +105,9 @@ pub(super) fn drop_asset(drag: Drag, state: &mut EditorState, app: &mut App, ren
         }
         Source::Material => {
             if let Some(e) = target.filter(|e| app.world.get::<MeshRenderer>(*e).is_some()) {
-                if let Err(error) = state.apply_material_to(e, path, app, renderer) { state.log("ERR", format!("Apply material failed: {error}")); }
+                let result = if dest == Destination::Field { state.apply_material(path, app, renderer) }
+                    else { state.apply_material_to(&[e], path, app, renderer) };
+                if let Err(error) = result { state.log("ERR", format!("Apply material failed: {error}")); }
             } else { state.status_message = "Drop on an object with a Mesh Renderer".into(); }
         }
     }

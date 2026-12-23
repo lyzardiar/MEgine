@@ -56,7 +56,7 @@ fn metadata(path: &Path) -> Result<Option<Vec<u8>>, String> {
 impl Draft {
     fn read(state: &EditorState, path: &Path) -> Result<Self, String> {
         let original = fs::read_to_string(path).map_err(|err| err.to_string())?;
-        let mat = MaterialRonAsset::read(state, path, &original, MeshRenderer::default().base_color)?;
+        let mat = MaterialRonAsset::read(state, path, &original)?;
         let data = Data::from_asset(&mat);
         Ok(Self { original, sidecar: metadata(path)?, saved: data.clone(), data, undo: Vec::new(), redo: Vec::new(),
             layers: [0; 4], renderer: Weak::new(), error: None })
@@ -319,11 +319,14 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, name: &str, render
     let result = match name {
         "MaterialAssetApply" | "MaterialAssetSaveAs" => save(state, &file, name.ends_with("SaveAs")),
         "MaterialAssetUse" => {
-            let mat = draft.data.asset(state);
-            let Some(entity) = state.inspected_entity() else { return true; };
-            mat.validate().and_then(|_| state.apply_parameters(entity, &mat, app, renderer)).map(|_| {
+            let targets = state.inspected_entities().to_vec();
+            let mat = if legacy(&file) && !draft.dirty() { MaterialRonAsset::read(state, &file, &draft.original) } else { Ok(draft.data.asset(state)) };
+            mat.and_then(|mat| {
+                mat.validate()?;
+                state.apply_parameters(&targets, &mat, app, renderer)
+            }).map(|_| {
                 state.focus_panel = FocusPanel::Hierarchy;
-                state.select_entity(Some(entity), app);
+                state.select_entities(state.capture_selection(), app);
                 state.insp_scroll = 0.0;
             })
         }

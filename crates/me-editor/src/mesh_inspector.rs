@@ -375,14 +375,17 @@ fn compute_world_bounds(wt: &WorldTransform, min: [f32; 3], max: [f32; 3]) -> (V
     ((wmin + wmax) * 0.5, (wmax - wmin).abs())
 }
 
-fn texture_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, mr: &MeshRenderer, maps: Option<&me_scene::MaterialMaps>, map: MaterialMap, row: &str, label: &str) {
-    let layer = map.layer(mr);
-    let value = if let Some(reference) = maps.and_then(|maps| maps.get(map)) {
+pub(crate) fn texture_value(state: &EditorState, map: MaterialMap, layer: u32, reference: Option<&me_scene::TextureReference>) -> String {
+    if let Some(reference) = reference {
         let path = &state.project_textures.resolved(reference).path;
         let name = path.rsplit('/').next().unwrap_or(path);
         if layer == 0 { format!("Missing ({name})") } else { name.to_owned() }
     } else if crate::asset_db::material_inspector::preserve(state, map) { "Keep mesh texture".into() }
-    else if layer == 0 { map.empty_label().to_owned() } else { format!("Texture Layer #{layer}") };
+    else if layer == 0 { map.empty_label().to_owned() } else { format!("Texture Layer #{layer}") }
+}
+
+fn texture_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, mr: &MeshRenderer, maps: Option<&me_scene::MaterialMaps>, map: MaterialMap, row: &str, label: &str) {
+    let value = texture_value(state, map, map.layer(mr), maps.and_then(|maps| maps.get(map)));
     let row = crate::insp_widgets::property_rows(tree, parent, row, label, 125.0, 4.0).1;
     let field = picker_field(tree, state, map.button(), Some((ic::IMAGE, pk::IC_IMAGE)), &value, state.open_menu == OpenMenu::TexturePick(map));
     crate::controls::material_drop::highlight(state, tree, field);

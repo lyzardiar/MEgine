@@ -86,6 +86,8 @@ struct MaterialRonAsset {
     orm_map: TextureSlot,
     #[serde(default)]
     emission_map: TextureSlot,
+    #[serde(skip)]
+    legacy_source: Option<Box<crate::asset_import::V1MaterialFile>>,
 }
 
 fn default_tiling() -> [f32; 2] { [1.0; 2] }
@@ -99,12 +101,13 @@ impl MaterialRonAsset {
             alpha_cutoff: m.alpha_cutoff, double_sided: m.double_sided, transparent: m.transparent,
             base_map: TextureSlot::capture(state, m, maps, MaterialMap::Base), normal_map: TextureSlot::capture(state, m, maps, MaterialMap::Normal),
             orm_map: TextureSlot::capture(state, m, maps, MaterialMap::Orm), emission_map: TextureSlot::capture(state, m, maps, MaterialMap::Emission),
+            legacy_source: None,
         }
     }
 
-    fn legacy(state: &EditorState, path: &Path, text: &str, base: [f32; 4]) -> Result<Self, String> {
+    fn legacy(state: &EditorState, path: &Path, text: &str) -> Result<Self, String> {
         let source: crate::asset_import::V1MaterialFile = serde_json::from_str(text).map_err(|err| err.to_string())?;
-        let mut mat = Self::capture(state, &source.parameters(base, false), None);
+        let mut mat = Self::capture(state, &source.parameters(MeshRenderer::default().base_color, false), None);
         mat.metallic = mat.metallic.clamp(0.0, 1.0);
         mat.roughness = mat.roughness.clamp(0.04, 1.0);
         let [base, normal, orm, emission] = source.textures();
@@ -112,20 +115,30 @@ impl MaterialRonAsset {
         mat.normal_map = TextureSlot::legacy(state, path, normal)?;
         mat.orm_map = TextureSlot::legacy(state, path, orm)?;
         mat.emission_map = TextureSlot::legacy(state, path, emission)?;
+        mat.legacy_source = Some(Box::new(source));
         Ok(mat)
     }
 
     fn maps(&self) -> [&TextureSlot; 4] { [&self.base_map, &self.normal_map, &self.orm_map, &self.emission_map] }
 
-    fn read(state: &EditorState, path: &Path, text: &str, base: [f32; 4]) -> Result<Self, String> {
+    fn read(state: &EditorState, path: &Path, text: &str) -> Result<Self, String> {
         let mat = if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mmat")) {
-            Self::legacy(state, path, text, base)?
+            Self::legacy(state, path, text)?
         } else { ron::from_str(text).map_err(|err| err.to_string())? };
         mat.validate()?;
         Ok(mat)
     }
 
     fn parameters(&self, current: MeshRenderer) -> MeshRenderer {
+        // Older materials may inherit color, transparency and culling from each destination.
+        if let Some(source) = &self.legacy_source {
+            let inherited = source.parameters(current.base_color, false);
+            return MeshRenderer { base_color: inherited.base_color, transparent: inherited.transparent, double_sided: inherited.double_sided, ..self.authored(current) };
+        }
+        self.authored(current)
+    }
+
+    fn authored(&self, current: MeshRenderer) -> MeshRenderer {
         MeshRenderer {
             base_color: self.base_color, metallic: self.metallic, roughness: self.roughness, emissive: self.emissive,
             shading_model: self.shading_model, uv_tiling: self.uv_tiling, uv_offset: self.uv_offset, normal_scale: self.normal_scale,
@@ -178,22 +191,19 @@ impl EditorState {
         }
     }
 
-    pub(super) fn apply_material(&mut self, path: &Path, app: &mut App, renderer: Option<&mut SceneRenderer>) -> Result<(), String> {
-        self.apply_material_to(self.inspected_entity().ok_or("Select a Mesh GameObject first")?, path, app, renderer)
+    pub(crate) fn apply_material(&mut self, path: &Path, app: &mut App, renderer: Option<&mut SceneRenderer>) -> Result<(), String> {
+        self.apply_material_to(&self.inspected_entities().to_vec(), path, app, renderer)
     }
 
-    pub(crate) fn apply_material_to(&mut self, e: Entity, path: &Path, app: &mut App, renderer: Option<&mut SceneRenderer>) -> Result<(), String> {
-        let current = app.world.get::<MeshRenderer>(e).ok_or("Select a Mesh GameObject first")?;
+    pub(crate) fn apply_material_to(&mut self, targets: &[Entity], path: &Path, app: &mut App, renderer: Option<&mut SceneRenderer>) -> Result<(), String> {
         let text = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
-        let mat = MaterialRonAsset::read(self, path, &text, current.base_color)?;
-        self.apply_parameters(e, &mat, app, renderer)
+        let mat = MaterialRonAsset::read(self, path, &text)?;
+        self.apply_parameters(targets, &mat, app, renderer)
     }
 
-    fn apply_parameters(&mut self, e: Entity, mat: &MaterialRonAsset, app: &mut App, mut renderer: Option<&mut SceneRenderer>) -> Result<(), String> {
-        if self.locked_entities.contains(&e.to_bits()) { return Err("Object is locked".into()); }
-        let current = *app.world.get::<MeshRenderer>(e).ok_or("Select a Mesh GameObject first")?;
-        let mut next = mat.parameters(current);
-        let mut maps = app.world.get::<MaterialMaps>(e).cloned().unwrap_or_default();
+    fn apply_parameters(&mut self, targets: &[Entity], mat: &MaterialRonAsset, app: &mut App, mut renderer: Option<&mut SceneRenderer>) -> Result<(), String> {
+        self.check_mesh_targets(app, targets)?;
+        let mut resolved = Vec::new();
         for (map, slot) in MaterialMap::ALL.into_iter().zip(mat.maps()) {
             let (layer, reference) = match slot {
                 TextureSlot::Preserve => continue,
@@ -204,10 +214,20 @@ impl EditorState {
                     (layer, Some(source))
                 }
             };
-            map.set(&mut next, layer);
-            maps.set(map, reference);
+            resolved.push((map, layer, reference));
         }
-        fields::material(self, app, e, |m, refs| { *m = next; *refs = maps; });
+        fields::materials(self, app, targets, |mesh, maps| {
+            *mesh = mat.parameters(*mesh);
+            for &(map, layer, ref reference) in &resolved {
+                map.set(mesh, layer);
+                maps.set(map, reference.clone());
+            }
+        })
+    }
+
+    fn check_mesh_targets(&self, app: &App, targets: &[Entity]) -> Result<(), String> {
+        if targets.is_empty() || targets.iter().any(|&e| app.world.get::<MeshRenderer>(e).is_none()) { return Err("Select objects with Mesh Renderers".into()); }
+        if targets.iter().any(|e| self.locked_entities.contains(&e.to_bits())) { return Err("Object is locked".into()); }
         Ok(())
     }
 
@@ -229,11 +249,10 @@ impl EditorState {
             }
             return;
         }
-        let Some(e) = self.inspected_entity() else { return; };
-        if self.locked_entities.contains(&e.to_bits()) || app.world.get::<MeshRenderer>(e).is_none() { return; }
-        match self.project_textures.load(&self.project_root, reference, map, renderer) {
-            Ok((id, source)) => fields::material(self, app, e, |m, maps| { map.set(m, id); maps.set(map, Some(source)); }),
-            Err(err) => self.log("ERR", format!("Assign texture failed: {err}")),
-        }
+        let targets = self.inspected_entities().to_vec();
+        let result = self.check_mesh_targets(app, &targets)
+            .and_then(|_| self.project_textures.load(&self.project_root, reference, map, renderer))
+            .and_then(|(id, source)| fields::materials(self, app, &targets, |m, maps| { map.set(m, id); maps.set(map, Some(source.clone())); }));
+        if let Err(err) = result { self.log("ERR", format!("Assign texture failed: {err}")); }
     }
 }

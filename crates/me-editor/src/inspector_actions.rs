@@ -208,7 +208,10 @@ pub fn handle_inspector_command(
         }
         if let Some(map) = crate::asset_db::MaterialMap::ALL.into_iter().find(|map| prefix == map.prefix()) {
             if let Some(idx) = index { state.assign_project_texture(idx, map, app, renderer); }
-            if suffix == "None" { fields::material(state, app, e, |m, maps| { map.set(m, 0); maps.set(map, None); }); }
+            if suffix == "None" {
+                let targets = state.inspected_entities().to_vec();
+                if let Err(err) = fields::materials(state, app, &targets, |m, maps| { map.set(m, 0); maps.set(map, None); }) { state.log("ERR", err); }
+            }
             return true;
         }
     }

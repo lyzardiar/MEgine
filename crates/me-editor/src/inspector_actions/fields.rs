@@ -170,17 +170,22 @@ fn edit_targets<R>(state: &mut EditorState, app: &mut App, targets: &[Entity], k
         if state.prefab_drag.is_some() || state.is_playing {
             initial.apply(state, app, values);
             if let Some(drag) = state.prefab_drag.as_mut() { drag.component = Some(Box::new(initial)); }
-        } else { initial.commit(state, app, values); }
+        } else if initial.targets.iter().zip(&values).any(|(t, value)| &t.before != value) && !initial.commit(state, app, values) { return None; }
     } else { state.prefab_drag.as_ref()?.component.as_ref()?.apply(state, app, values); }
     Some(result)
 }
 
 pub(crate) fn mesh(state: &mut EditorState, app: &mut App, e: Entity, change: impl FnOnce(&mut MeshRenderer)) {
-    material(state, app, e, |m, _| change(m));
+    edit(state, app, e, Kind::Material, |v| if let Value::Mesh(m, _) = v { change(m); });
 }
 
-pub(crate) fn material(state: &mut EditorState, app: &mut App, e: Entity, change: impl FnOnce(&mut MeshRenderer, &mut MaterialMaps)) {
-    edit(state, app, e, Kind::Material, |v| if let Value::Mesh(m, maps) = v { change(m, maps); });
+pub(crate) fn materials(state: &mut EditorState, app: &mut App, targets: &[Entity], change: impl Fn(&mut MeshRenderer, &mut MaterialMaps)) -> Result<(), String> {
+    edit_targets(state, app, targets, Kind::Material, |_, values| {
+        for value in values {
+            let Value::Mesh(mesh, maps) = value else { unreachable!() };
+            change(mesh, maps);
+        }
+    }).ok_or_else(|| "Cannot edit all target materials".into())
 }
 
 struct Number {

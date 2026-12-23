@@ -16,7 +16,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, path: &Pa
     tree.add_child(title, icon);
     tree.add_child(title, label);
     tree.add_child(outer, title);
-    let target = state.inspected_entity().filter(|e| !state.locked_entities.contains(&e.to_bits()) && app.world.get::<MeshRenderer>(*e).is_some());
+    let targets = state.inspected_entities();
+    let target = state.inspected_entity().filter(|_| state.check_mesh_targets(app, targets).is_ok());
     let use_mesh = draft.is_some() && target.is_some();
     let body_h = (h - preview_h - 64.0 - if use_mesh { 28.0 } else { 0.0 }).max(1.0);
     let body = tree.spawn("InspectorBody", WidgetKind::Panel, UiStyle { height: Some(body_h), clip_children: true, ..panel });
@@ -34,7 +35,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, path: &Pa
     }
     if let Some(e) = target.filter(|_| use_mesh) {
         let row = kit::row(tree, "MaterialAssetTarget", 28.0, 0.0, [8.0, 8.0]);
-        let name = app.world.get::<SceneName>(e).map_or("Selected Mesh", |name| name.0.as_str());
+        let name = if targets.len() > 1 { format!("{} Meshes", targets.len()) }
+            else { app.world.get::<SceneName>(e).map_or_else(|| "Selected Mesh".into(), |name| name.0.clone()) };
         button(tree, state, row, "MaterialAssetUse", &format!("Copy to {name}"), w - 16.0, false, pk::HI);
         tree.add_child(outer, row);
     }

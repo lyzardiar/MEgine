@@ -22,6 +22,7 @@ fn verify_component_inspectors() {
     std::fs::create_dir_all(&output).unwrap();
     let mut editor = Verification::new(&root).unwrap();
     let mesh = editor.entity("HeroSphere");
+    let cube = editor.entity("AccentCube");
     let world = &mut editor.app.world;
     let pose = me_ecs::LocalTransform::IDENTITY;
     let light = world.spawn((pose, me_render::PointLight::default())).id();
@@ -108,6 +109,7 @@ fn verify_component_inspectors() {
             .save(output.join(format!("Selection-{width}-panel.png"))).unwrap();
         for (name, first, target, fields) in [
             ("Physics", other, body, &["MultiBodyLockX::mixed", "Scrub_Multi_Input_Rb3dLinVelX_Val", "Scrub_Multi_Input_Rb3dLinVelY_Val", "Scrub_Multi_Input_Rb3dLinVelZ_Val"][..]),
+            ("Material", cube, mesh, &["MaterialPickBtn", "AlbedoTexPickBtn", "NormalTexPickBtn", "OrmTexPickBtn", "EmissionTexPickBtn", "Scrub_UvTile_X", "Scrub_UvOff_Y"]),
             ("Audio", other, audio, &["MultiSourceLoop::mixed", "Slider_MultiVolume", "Slider_MultiVolume_Val", "Slider_MultiMaxDistance_Val"]),
             ("Animation", other, actor, &["MultiAnimator", "Slider_CtrlFloat_0_Val"]),
             ("Timeline", other, timeline, &["Slider_TlTime", "Slider_TlTime_Val", "Slider_TlDur_Val"]),
@@ -123,6 +125,12 @@ fn verify_component_inspectors() {
             for id in fields {
                 let r = node(&tree, id).computed_rect;
                 assert!(r.width > 0.0 && r.x >= panel.x && r.x + r.width <= panel.x + panel.width + 0.5, "{name} {id} {r:?}");
+            }
+            if name == "Material" {
+                for prefix in ["UvTile", "UvOff"] {
+                    let [x, y] = ["X", "Y"].map(|axis| node(&tree, &format!("Scrub_{prefix}_{axis}")).computed_rect);
+                    assert!(x.y == y.y && x.x + x.width <= y.x && y.x + y.width <= panel.x + panel.width + 0.5);
+                }
             }
             if name == "Text" {
                 let input = node(&tree, "CanvasEdit_UiText").computed_rect;
@@ -260,6 +268,27 @@ fn texture_roundtrip(mut editor: Verification, output: &std::path::Path) {
     click(&mut editor, "SaveMatAssetBtn");
     let mat = editor.state.selected_asset.clone().unwrap();
     assert!(AssetMeta::sidecar_path(&mat).is_file());
+    let cube = editor.entity("AccentCube");
+    let twins = [cube, entity];
+    editor.state.select_entities(crate::selection::Selection::group(twins.to_vec()), &editor.app);
+    for map in MaterialMap::ALL {
+        click(&mut editor, map.button());
+        key(&mut editor, KeyCode::Enter, ModifiersState::empty());
+    }
+    let meshes = |editor: &Verification| twins.map(|e| *editor.app.world.get::<MeshRenderer>(e).unwrap());
+    let before = meshes(&editor);
+    click(&mut editor, "MaterialPickBtn");
+    editor.controls.handle_ime_commit("materials herosphere", &mut editor.state);
+    key(&mut editor, KeyCode::Enter, ModifiersState::empty());
+    for (mesh, original) in meshes(&editor).into_iter().zip(before) {
+        assert_eq!(mesh.mesh_id, original.mesh_id);
+        assert_eq!(MaterialMap::ALL.map(|map| map.layer(&mesh)), MaterialMap::ALL.map(|map| map.layer(&assigned)));
+    }
+    editor.state.undo(&mut editor.app).unwrap();
+    assert_eq!(meshes(&editor), before);
+    editor.state.redo(&mut editor.app).unwrap();
+    let shared = ["Shared.mscene.ron", "Shared.mscene.bin"];
+    for name in shared { save_texture_scene(&mut editor, &project, name); }
     let gpu = editor.gpu.clone();
     let dimensions = editor.dimensions;
     drop(editor);
@@ -269,7 +298,7 @@ fn texture_roundtrip(mut editor: Verification, output: &std::path::Path) {
     std::fs::rename(AssetMeta::sidecar_path(&source), AssetMeta::sidecar_path(&moved)).unwrap();
     image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255])).save(&source).unwrap();
     AssetMeta::for_path("assets/Decoy.png", ImporterKind::TextureColor).write(&source).unwrap();
-    for name in scenes { reopen_texture_scene(Verification::with_gpu(&project, dimensions, gpu.clone()), &project, name, output); }
+    for name in scenes.into_iter().chain(shared) { reopen_texture_scene(Verification::with_gpu(&project, dimensions, gpu.clone()), &project, name, output); }
     let mut reopened = Verification::with_gpu(&project, dimensions, gpu);
     let target = reopened.entity("HeroSphere");
     reopened.state.select_entity(Some(target), &reopened.app);
@@ -331,6 +360,16 @@ fn reopen_texture_scene(mut editor: Verification, project: &std::path::Path, nam
     assert_eq!(layers(&editor, entity), [2; 4]);
     assert!(!editor.state.scene_dirty);
     assert!(!editor.state.sync_project_textures(&mut editor.app, &mut editor.compositor.scene_renderer));
+    if name.starts_with("Shared.") {
+        let cube = editor.entity("AccentCube");
+        assert_eq!(layers(&editor, cube), [2; 4]);
+        assert_eq!(editor.app.world.get::<MaterialMaps>(cube), Some(&maps));
+        editor.state.select_entities(crate::selection::Selection::group(vec![cube, entity]), &editor.app);
+        let tree = reveal(&mut editor, "Scrub_UvOff_Y");
+        editor.capture_tree(&tree, None, &output.join(format!("Restored-{name}.png"))).unwrap();
+        println!("{name}: two meshes share all four moved texture references after reopen");
+        return;
+    }
     if name.ends_with(".ron") {
         let tree = reveal(&mut editor, "EmissionTexPickBtn");
         editor.capture_tree(&tree, None, &output.join("SceneRestored.png")).unwrap();
