@@ -11,6 +11,7 @@ mod transient;
 pub(crate) use transient::reject_transient;
 mod reverse;
 use reverse::{apply_inverse_op, rebind_entity, restored_stable_ids, reverse_ops};
+pub use reverse::HistoryChange;
 #[path = "audio_transaction.rs"] mod audio_transaction;
 #[path = "particle_2d_transaction.rs"] pub(crate) mod particle_2d_transaction;
 pub use particle_2d_transaction::ParticleEdit;
@@ -611,19 +612,19 @@ impl TransactionLog {
     }
 
     pub fn undo(&mut self, world: &mut World) -> Result<String, TxError> {
-        self.undo_with_restored(world).map(|(label, _)| label)
+        self.undo_with_remap(world).map(|change| change.label)
     }
 
-    /// Returns the freshly allocated handles for entities restored by Undo.
-    pub fn undo_with_restored(&mut self, world: &mut World) -> Result<(String, Vec<Entity>), TxError> {
+    pub fn undo_with_remap(&mut self, world: &mut World) -> Result<HistoryChange, TxError> {
         let tx = self.undo_stack.last().ok_or(TxError::NothingToUndo)?;
+        let id = tx.id;
         if let Some(edit) = &tx.prefab_source_edit {
             if self.pending_prefab_source_edits.iter().any(|pending| pending.conflicts_with(edit)) { return Err(PrefabApplyError::PendingRefresh.into()); }
             edit.replay(world, false)?;
             crate::hierarchy::refresh_group_order(world, false);
             let label = tx.label.clone();
             self.redo_stack.push(self.undo_stack.pop().expect("checked transaction"));
-            return Ok((label, Vec::new()));
+            return Ok(HistoryChange { id, label, remapped: HashMap::new() });
         }
         if tx.inverse_ops.iter().any(|op| matches!(op, InverseOp::PatchTileCells(..))) {
             PatchPreview::reverse(world, &tx.inverse_ops)?;
@@ -641,20 +642,24 @@ impl TransactionLog {
         self.redo_stack.push(tx);
         effects.publish(world);
         crate::hierarchy::refresh_group_order(world, hierarchy_changed);
-        let mut restored: Vec<_> = remapped.into_iter().collect();
-        restored.sort_unstable_by_key(|(old, _)| *old);
-        Ok((label, restored.into_iter().map(|(_, entity)| entity).collect()))
+        Ok(HistoryChange { id, label, remapped })
     }
 
     pub fn redo(&mut self, world: &mut World) -> Result<String, TxError> {
+        self.redo_with_remap(world).map(|change| change.label)
+    }
+
+    pub fn redo_with_remap(&mut self, world: &mut World) -> Result<HistoryChange, TxError> {
         let tx = self.redo_stack.last().ok_or(TxError::NothingToRedo)?;
+        let id = tx.id;
+        let mut remapped = HashMap::new();
         if let Some(edit) = &tx.prefab_source_edit {
             if self.pending_prefab_source_edits.iter().any(|pending| pending.conflicts_with(edit)) { return Err(PrefabApplyError::PendingRefresh.into()); }
             edit.replay(world, true)?;
             crate::hierarchy::refresh_group_order(world, false);
             let label = tx.label.clone();
             self.undo_stack.push(self.redo_stack.pop().expect("checked transaction"));
-            return Ok(label);
+            return Ok(HistoryChange { id, label, remapped });
         }
         sprite_shape_transaction::preflight(&tx.forward_ops)?;
         for op in &tx.forward_ops { transient::validate(world, op)?; }
@@ -686,7 +691,7 @@ impl TransactionLog {
         }
         if !spawned.is_empty() {
             restore_spawned_document_ids(world, &spawned, &tx.spawned_record_ids);
-            let remapped = tx.spawned_entities.iter().zip(&spawned).map(|(old, &new)| (old.to_bits(), new)).collect();
+            remapped.extend(tx.spawned_entities.iter().zip(&spawned).map(|(old, &new)| (old.to_bits(), new)));
             let stable_ids = restored_stable_ids(world, &remapped);
             joint_bindings::rebind_world(world, &remapped, &stable_ids);
             camera_follow::rebind_world(world, &remapped);
@@ -715,7 +720,7 @@ impl TransactionLog {
         });
         effects.publish(world);
         crate::hierarchy::refresh_group_order(world, hierarchy_changed);
-        Ok(label)
+        Ok(HistoryChange { id, label, remapped })
     }
 }
 

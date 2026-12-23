@@ -59,9 +59,12 @@ fn duplicate_preserves_hierarchy_components_exact_position_and_selection_order()
     assert_eq!(p.history(), (1, 0));
     p.undo();
     for e in [first, second, cloned_child] { assert!(p.app.world.get_entity(e).is_err()); }
+    assert_eq!(p.state.selected_entities(), &[b, child, a]);
     assert_eq!(p.children_of(a), [child]);
     p.redo();
     let new_a = p.named("Pick Test 0 (1)");
+    let new_b = p.named("Pick Test 1 (1)");
+    assert_eq!(p.state.selected_entities(), &[new_b, new_a]);
     assert_eq!(p.parent(new_a), Some(left));
     assert_eq!(p.children_of(new_a).len(), 1);
     p.save_reload("Pick Test 0 (1)");
@@ -149,8 +152,55 @@ fn cut_and_delete_protect_entire_subtrees_and_keep_the_prior_clipboard_on_failur
     p.undo();
     let original = p.named("Pick Test 0");
     let nested = p.named("Pick Test 2");
+    let other = p.named("Pick Test 1");
+    assert_eq!(p.state.selected_entities(), &[original, nested, other]);
     assert_eq!(p.parent(nested), Some(original));
     p.redo();
     assert!(p.app.world.get_entity(original).is_err());
     assert!(p.app.world.get_entity(nested).is_err());
+    assert!(p.state.selected_entities().is_empty());
+}
+
+#[test]
+fn clipboard_and_history_follow_reallocated_parents_and_joint_targets_through_play_and_undo() {
+    use me_physics::{FixedJoint3D, RuntimeBodyBinding};
+    let (mut p, [a, b, _, parent, _]) = Probe::hierarchy(440.0);
+    p.app.world.entity_mut(b).insert(RigidBody3D::default());
+    p.app.world.entity_mut(a).insert((ParentEntity(parent), RigidBody3D::default()));
+    me_scene::capture_scene_document(&mut p.app.world, "IDs");
+    let connected_body = RuntimeBodyBinding::Entity { entity: b, stable_id: me_scene::scene_record_id(&p.app.world, b).unwrap() };
+    p.app.world.entity_mut(a).insert(FixedJoint3D { connected_body, ..Default::default() });
+    p.state.select_entity(Some(a), &p.app);
+    p.state.focus_panel = FocusPanel::Hierarchy;
+    p.shortcut(KeyCode::KeyC);
+    p.state.select_entities(crate::selection::Selection::group(vec![b, parent]), &p.app);
+    p.tap(KeyCode::Delete);
+    assert!(p.state.selected_entities().is_empty());
+    p.shortcut(KeyCode::KeyZ);
+    let restored = p.named("Pick Test 3");
+    let target = p.named("Pick Test 1");
+    assert_eq!(p.state.selected_entities(), &[target, restored]);
+    assert_ne!(restored, parent);
+    p.shortcut(KeyCode::KeyY);
+    assert!(p.state.selected_entities().is_empty());
+    p.shortcut(KeyCode::KeyZ);
+    p.state.enter_play_mode(&mut p.app);
+    p.state.exit_play_mode(&mut p.app);
+    let parent = p.named("Pick Test 3");
+    let target = p.named("Pick Test 1");
+    assert_eq!(p.state.selected_entities(), &[target, parent]);
+    p.state.focus_panel = FocusPanel::Hierarchy;
+    p.shortcut(KeyCode::KeyV);
+    let pasted = p.state.selected.unwrap();
+    assert_eq!(p.parent(pasted), Some(parent));
+    assert!(matches!(p.app.world.get::<FixedJoint3D>(pasted).unwrap().connected_body,
+        RuntimeBodyBinding::Entity { entity, .. } if entity == target));
+    p.undo();
+    assert_eq!(p.state.selected_entities(), &[target, parent]);
+    p.redo();
+    let next = p.state.selected.unwrap();
+    assert_ne!(next, pasted);
+    assert_eq!(p.parent(next), Some(parent));
+    assert!(matches!(p.app.world.get::<FixedJoint3D>(next).unwrap().connected_body,
+        RuntimeBodyBinding::Entity { entity, .. } if entity == target));
 }

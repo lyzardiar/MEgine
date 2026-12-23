@@ -23,6 +23,12 @@ impl Selection {
         self.anchor = self.anchor.and_then(map).or_else(|| self.active());
     }
 
+    fn rebind(&mut self, ids: &HashMap<u64, Entity>) {
+        for e in self.members.iter_mut().chain(&mut self.anchor) {
+            if let Some(&restored) = ids.get(&e.to_bits()) { *e = restored; }
+        }
+    }
+
     fn prune(&mut self, app: &App) {
         self.members.retain(|&e| app.world.get_entity(e).is_ok());
         if self.anchor.is_some_and(|e| app.world.get_entity(e).is_err()) { self.anchor = self.active(); }
@@ -34,6 +40,7 @@ pub(crate) struct Selections {
     pub current: Selection,
     pub locked: Selection,
     pub before_play: Selection,
+    history: HashMap<u64, [Selection; 2]>,
 }
 
 impl EditorState {
@@ -61,10 +68,37 @@ impl EditorState {
     }
 
     pub(crate) fn remap_groups(&mut self, ids: &HashMap<u64, Entity>) {
+        self.rebind_history_objects(ids);
         self.selections.before_play.remap(ids);
         if self.selections.locked.active() != self.locked_entity { self.selections.locked = Selection::single(self.locked_entity); }
         self.selections.locked.remap(ids);
         self.locked_entity = self.selections.locked.active();
+    }
+
+    pub(crate) fn remember_hierarchy_selection(&mut self, app: &App, before: Selection) {
+        if self.is_playing { return; }
+        let log = app.world.resource::<me_scene::TransactionLog>();
+        let Some(id) = log.undo_ids().next_back() else { return; };
+        let live: HashSet<_> = log.undo_ids().collect();
+        self.selections.history.retain(|id, _| live.contains(id));
+        self.selections.history.insert(id, [before, self.capture_selection()]);
+    }
+
+    fn rebind_history_objects(&mut self, ids: &HashMap<u64, Entity>) {
+        if ids.is_empty() { return; }
+        if let Some(clipboard) = &mut self.copied_entity { clipboard.rebind_scene_entities(ids); }
+        for selection in self.selections.history.values_mut().flatten() { selection.rebind(ids); }
+    }
+
+    pub(crate) fn restore_hierarchy_selection(&mut self, app: &App, change: &me_scene::transaction::HistoryChange, redo: bool) {
+        if self.is_playing { return; }
+        self.rebind_history_objects(&change.remapped);
+        if let Some(pair) = self.selections.history.get(&change.id) {
+            let mut selection = pair[usize::from(redo)].clone();
+            selection.prune(app);
+            self.select_entities(selection, app);
+            self.script_ui.reveal_hierarchy.set(self.selected);
+        }
     }
 
     pub(crate) fn pick_object(&mut self, app: &mut App, entity: Option<Entity>, panel: FocusPanel, ctrl: bool, shift: bool) {

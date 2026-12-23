@@ -135,7 +135,6 @@ impl EditorState {
             }).collect();
         }
         self.remap_groups(ids);
-        if let Some(clipboard) = &mut self.copied_entity { clipboard.rebind_scene_entities(ids); }
         self.particle_inspector.prefab.remap(ids);
         self.tools.sprite_shape.remap(ids);
         self.camera_follow.pinned = self.camera_follow.pinned.and_then(|e| ids.get(&e.to_bits()).copied());

@@ -388,55 +388,32 @@ impl EditorState {
             }
         }
     }
-    pub fn undo(&mut self, app: &mut App) -> Option<String> {
+    pub fn undo(&mut self, app: &mut App) -> Option<String> { self.replay_history(app, false) }
+    pub fn redo(&mut self, app: &mut App) -> Option<String> { self.replay_history(app, true) }
+
+    fn replay_history(&mut self, app: &mut App, redo: bool) -> Option<String> {
         crate::inspector_particle_2d::cancel_module_drafts(self);
-        if history::cancel_preview(self, app) { return None; }
-        if self.tile_brush.cancel("Undo") { return None; }
+        if history::cancel_preview(self, app) || !redo && self.tile_brush.cancel("Undo") { return None; }
         self.tile_brush.clear_feedback();
         let effectors = crate::physics_2d::EffectorPresence::capture(self, app);
         let mut log = app.world.remove_resource::<TransactionLog>()?;
-        let result = log.undo_with_restored(&mut app.world);
+        let result = if redo { log.redo_with_remap(&mut app.world) } else { log.undo_with_remap(&mut app.world) };
         app.world.insert_resource(log);
-        let (res, restored) = match self.prefab_history_result(result, "Undo") {
-            Some((label, restored)) => (Some(label), restored),
-            None => (None, Vec::new()),
-        };
-        if let Some(ref label) = res {
-            self.scene_dirty = true;
-            self.particle_preview.reset_3d_context(app, self.selected);
-            self.sync_after_scene_edit(app);
-            crate::inspector_2d::adaptive::after_history(self, app);
-            effectors.update_focus(self, app, label, false);
-            if label == "delete_entity" && let Some(e) = restored.into_iter().find(|&e| app.world.get::<me_render::Light2D>(e).is_some() || app.world.get::<me_render::ShadowCaster2D>(e).is_some()) {
-                self.select_entity(Some(e), app);
-            }
-            self.log("INFO", format!("Undo `{label}`"));
-            crate::inspector_particle_2d::discard_for_history(self, app, label);
-        }
-        if let Some(label) = &res { crate::inspector_panel::prefab::apply::history_published(self, label); }
-        res
+        let action = if redo { "Redo" } else { "Undo" };
+        let change = self.prefab_history_result(result, action)?;
+        self.scene_dirty = true;
+        self.particle_preview.reset_3d_context(app, self.selected);
+        self.sync_after_scene_edit(app);
+        crate::inspector_2d::adaptive::after_history(self, app);
+        effectors.update_focus(self, app, &change.label, redo);
+        self.restore_hierarchy_selection(app, &change, redo);
+        let label = change.label;
+        self.log("INFO", format!("{action} `{label}`"));
+        crate::inspector_particle_2d::discard_for_history(self, app, &label);
+        crate::inspector_panel::prefab::apply::history_published(self, &label);
+        Some(label)
     }
-    pub fn redo(&mut self, app: &mut App) -> Option<String> {
-        crate::inspector_particle_2d::cancel_module_drafts(self);
-        if history::cancel_preview(self, app) { return None; }
-        self.tile_brush.clear_feedback();
-        let effectors = crate::physics_2d::EffectorPresence::capture(self, app);
-        let mut log = app.world.remove_resource::<TransactionLog>()?;
-        let result = log.redo(&mut app.world);
-        app.world.insert_resource(log);
-        let res = self.prefab_history_result(result, "Redo");
-        if let Some(ref label) = res {
-            self.scene_dirty = true;
-            self.particle_preview.reset_3d_context(app, self.selected);
-            self.sync_after_scene_edit(app);
-            crate::inspector_2d::adaptive::after_history(self, app);
-            effectors.update_focus(self, app, label, true);
-            self.log("INFO", format!("Redo `{label}`"));
-            crate::inspector_particle_2d::discard_for_history(self, app, label);
-        }
-        if let Some(label) = &res { crate::inspector_panel::prefab::apply::history_published(self, label); }
-        res
-    }
+
     fn prefab_history_result<T>(&mut self, result: Result<T, me_scene::transaction::TxError>, action: &str) -> Option<T> {
         match result {
             Ok(value) => Some(value),

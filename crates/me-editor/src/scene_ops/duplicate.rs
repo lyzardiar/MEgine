@@ -43,10 +43,12 @@ impl EditorState {
             ops.push(SceneOp::Despawn { entity_bits: e.to_bits() });
         }
         ops.reverse();
+        let before = self.capture_selection();
         let host = crate::scene_ik2d_overlay::host_for_deleted_target(self, app, active);
         if self.commit_tx(app, TransactionBatch { label: "delete_entity".into(), ops }).is_none() { return false; }
         audio::importer::invalidate_preview(self, app);
         self.select_entity(host.filter(|&e| app.world.get_entity(e).is_ok()), app);
+        self.remember_hierarchy_selection(app, before);
         true
     }
 
@@ -77,10 +79,12 @@ impl EditorState {
         }
         tree.rename_roots(|source, name| unique_sibling_name(names.entry(parent.or(source)).or_default(), name));
         let roots: Vec<_> = tree.root_indices().collect();
+        let before = self.capture_selection();
         let op = SceneOp::PasteSubtree { subtree: Box::new(tree), parent, root_offset: [0.0; 3] };
         if let Some(created) = self.commit_tx(app, TransactionBatch { label: label.into(), ops: vec![op] }) {
             for p in parents { self.collapsed_nodes.remove(&p.to_bits()); }
             self.select_entities(Selection::group(roots.into_iter().map(|i| created[i]).collect()), app);
+            self.remember_hierarchy_selection(app, before);
             self.script_ui.reveal_hierarchy.set(self.selected);
         }
     }
