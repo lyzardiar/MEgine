@@ -32,6 +32,7 @@ UI = [
     ("ui-03-animator-clip-binding-1280x720.png", (1280, 720)),
     ("ui-04-invalid-weights-static-fallback-1024x720.png", (1024, 720)),
     ("ui-05-narrow-880x640-200px-inspector.png", (880, 640)),
+    ("ui-06-glb-material-preview-1600x900.png", (1600, 900)),
 ]
 
 

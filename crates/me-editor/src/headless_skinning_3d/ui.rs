@@ -126,11 +126,27 @@ pub(super) fn importer(editor: &mut Replay, model: &Path, output: &Path, report:
 }
 
 pub(super) fn play(editor: &mut Replay, output: &Path, report: &mut Report) -> Result {
-    editor.select("Arm_Bent")?;
+    let bent = editor.select("Arm_Bent")?;
+    let gpu = editor.state.skin_ui.telemetry.get(&bent).copied().ok_or("missing Arm_Bent GPU telemetry")?;
+    let [offset, count, ..] = gpu.skin_info;
     layout(editor, WIDE, 370.0, "game_view", "project");
+    let initial = tree(editor, WIDE);
+    let body = find_named_rect(&initial, "InspectorBody").ok_or("missing Inspector body")?;
+    let card = find_named_rect(&initial, "Skin3dInstanceTelemetry").ok_or("missing skin telemetry card")?;
+    let delta = (card.y + card.height - body.y - body.height + 24.0).max(0.0);
+    crate::controls_ctx::route_wheel_scroll([body.x + body.width * 0.5, body.y + body.height * 0.5],
+        winit::event::MouseScrollDelta::LineDelta(0.0, -(delta / 66.0).ceil()), Some(&initial), &mut editor.state, &mut editor.app);
     let tree = tree(editor, WIDE);
-    report.check("ui-f30-telemetry", visible(&tree, "Skin3dInstanceTelemetry") && title(&tree, 2) && label(&tree, "Shared Mesh")
-        && label(&tree, "Palette Slice: [3..5)"), json!({"game": title(&tree, 2)}));
+    let card = find_named_rect(&tree, "Skin3dInstanceTelemetry").ok_or("missing scrolled telemetry card")?;
+    let mesh = consecutive_labels(&tree, "Skin3dInstanceTelemetry::mesh::");
+    let data = consecutive_labels(&tree, "Skin3dInstanceTelemetry::0::");
+    let in_view = card.width >= 20.0 && card.height > 0.0 && card.x >= body.x && card.y >= body.y
+        && card.x + card.width <= body.x + body.width && card.y + card.height <= body.y + body.height;
+    report.check("ui-f30-telemetry", title(&tree, 2) && in_view && gpu.status == me_render::SkinPaletteStatus::Skinned
+        && matches!(offset, 1 | 3) && count == 2 && mesh.starts_with(&format!("Shared Mesh #{} ·", gpu.mesh_id))
+        && data == format!("Joints: {count} · Palette Slice: [{offset}..{})", offset + count),
+        json!({"game": title(&tree, 2), "skin_info": gpu.skin_info, "mesh": mesh, "data": data, "in_view": in_view,
+            "card": [card.x, card.y, card.width, card.height], "body": [body.x, body.y, body.width, body.height]}));
     capture(editor, &tree, WIDE, output, "ui-02-multi-instance-f30-and-telemetry-1600x900.png", report).map(drop)
 }
 
