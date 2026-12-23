@@ -90,15 +90,15 @@ impl EditorState {
         for selection in self.selections.history.values_mut().flatten() { selection.rebind(ids); }
     }
 
-    pub(crate) fn restore_hierarchy_selection(&mut self, app: &App, change: &me_scene::transaction::HistoryChange, redo: bool) {
-        if self.is_playing { return; }
+    pub(crate) fn history_selection(&mut self, app: &App, change: &me_scene::transaction::HistoryChange, redo: bool) -> Option<Selection> {
+        if self.is_playing { return None; }
+        // A user who switched to a referencing component must keep inspecting it through Undo and Redo.
+        let follow = self.selections.history.get(&change.id).is_some_and(|pair| pair[usize::from(!redo)].entities() == self.selected_entities());
         self.rebind_history_objects(&change.remapped);
-        if let Some(pair) = self.selections.history.get(&change.id) {
-            let mut selection = pair[usize::from(redo)].clone();
-            selection.prune(app);
-            self.select_entities(selection, app);
-            self.script_ui.reveal_hierarchy.set(self.selected);
-        }
+        if !follow { return None; }
+        let mut selection = self.selections.history.get(&change.id)?[usize::from(redo)].clone();
+        selection.prune(app);
+        Some(selection)
     }
 
     pub(crate) fn pick_object(&mut self, app: &mut App, entity: Option<Entity>, panel: FocusPanel, ctrl: bool, shift: bool) {

@@ -401,12 +401,16 @@ impl EditorState {
         app.world.insert_resource(log);
         let action = if redo { "Redo" } else { "Undo" };
         let change = self.prefab_history_result(result, action)?;
+        let selection = self.history_selection(app, &change, redo);
         self.scene_dirty = true;
         self.particle_preview.reset_3d_context(app, self.selected);
         self.sync_after_scene_edit(app);
         crate::inspector_2d::adaptive::after_history(self, app);
         effectors.update_focus(self, app, &change.label, redo);
-        self.restore_hierarchy_selection(app, &change, redo);
+        if let Some(selection) = selection {
+            self.select_entities(selection, app);
+            self.script_ui.reveal_hierarchy.set(self.selected);
+        }
         let label = change.label;
         self.log("INFO", format!("{action} `{label}`"));
         crate::inspector_particle_2d::discard_for_history(self, app, &label);
