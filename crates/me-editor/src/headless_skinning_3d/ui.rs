@@ -25,6 +25,7 @@ fn layout(editor: &mut Replay, size: [u32; 2], inspector: f32, pane: &str, tray:
 }
 
 fn tree(editor: &mut Replay, [w, h]: [u32; 2]) -> UiTree {
+    crate::mesh_inspector::sync_mesh_inspector(&mut editor.state, &mut editor.compositor.scene_renderer);
     crate::workspace::build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), &mut editor.app, &editor.state, w as f32, h as f32)
 }
 
@@ -122,6 +123,11 @@ pub(super) fn animator(editor: &mut Replay, output: &Path, report: &mut Report) 
     layout(editor, size, 310.0, "animator", "project");
     editor.state.focus_panel = FocusPanel::Animator;
     let tree = tree(editor, size);
+    let id = editor.app.world.get::<me_render::MeshRenderer>(bent).ok_or("missing mesh renderer")?.mesh_id;
+    let meta = crate::mesh_inspector::resolve_mesh_meta(&editor.state, id);
+    report.check("ui-mesh-statistics", meta.vertex_count == 32 && meta.triangle_count == 20 && meta.vram_bytes == 2544
+        && label(&tree, "32 vertices, 20 triangles") && label(&tree, "32v · 20t") && label(&tree, "2.5 KiB"),
+        json!({"name": meta.name, "vertices": meta.vertex_count, "triangles": meta.triangle_count, "bytes": meta.vram_bytes}));
     report.check("ui-animator-binding", visible(&tree, "Pick_AnimStateMotion3D") && label(&tree, "ActiveBend")
         && label(&tree, "Bend90") && label(&tree, "bob/spin suppressed"), json!({"motion": crate::animator_skin3d_ext::motion(&editor.state, &editor.app, bent)}));
     capture(editor, &tree, size, output, "ui-03-animator-clip-binding-1280x720.png", report)

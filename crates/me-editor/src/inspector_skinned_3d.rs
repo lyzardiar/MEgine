@@ -145,9 +145,8 @@ pub(crate) fn metadata(state: &EditorState, path: &Path) -> MeshMetadata {
     let name = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("Model");
     let cache = state.skin_ui.importer.borrow();
     if let Some((_, _, Ok(model))) = cache.as_ref() {
-        let mut meta = MeshMetadata::from_cooked(skinning_3d::UNRESOLVED_MESH, name, Some(model.source.relative.clone()), false, &model.cooked.mesh);
-        if let Some(skin) = model.skin() { meta.vram_bytes += skin.vertices.len() as u64 * 24; }
-        return meta;
+        let meta = MeshMetadata::from_cooked(skinning_3d::UNRESOLVED_MESH, name, Some(model.source.relative.clone()), false, &model.cooked.mesh);
+        return if model.skin().is_some() { meta.with_skin_stream() } else { meta };
     }
     MeshMetadata { name: name.into(), sphere_radius: 0.5, ..crate::mesh_inspector::resolve_mesh_meta(state, skinning_3d::UNRESOLVED_MESH) }
 }
@@ -269,8 +268,8 @@ pub(crate) fn importer_contents(tree: &mut UiTree, state: &EditorState, content:
             }
             _ => {
                 let node = card(tree, content, "GlbMetaCard", pk::TITLE_BOX);
-                let streams = if skin.is_some() { "Slot0 Static (48B) + Slot1 Skin (24B)" } else { "Slot0 Static (48B only · 0B skin overhead)" };
-                wrapped(tree, node, "GlbMetaCard::counts", &format!("{} vertices · {} triangles · {} submeshes · {:.1} KB", meta.vertex_count, meta.triangle_count, meta.submesh_count, meta.vram_bytes as f32 / 1024.0), width - 12.0, pk::INFO);
+                let streams = if meta.skin_vertex_stride > 0 { "Slot0 Static (48B) + Slot1 Skin (24B)" } else { "Slot0 Static (48B only · 0B skin overhead)" };
+                wrapped(tree, node, "GlbMetaCard::counts", &format!("{} vertices · {} triangles · {} submeshes · {:.1} KiB", meta.vertex_count, meta.triangle_count, meta.submesh_count, meta.vram_bytes as f32 / 1024.0), width - 12.0, pk::INFO);
                 wrapped(tree, node, "GlbMetaCard::streams", &format!("Streams: {streams}"), width - 12.0, pk::TEXT);
                 let [x, y, z] = meta.local_size();
                 wrapped(tree, node, "GlbMetaCard::bounds", &format!("Local Bounds: {x:.2} × {y:.2} × {z:.2} m"), width - 12.0, pk::MUTED);

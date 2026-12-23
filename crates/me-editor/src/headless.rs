@@ -441,8 +441,7 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         );
         return;
     }
-    crate::mesh_inspector::sync_selected_glb_preview(&editor_state, &mut compositor.scene_renderer);
-    editor_state.mesh_registry_snapshot = compositor.scene_renderer.all_meshes().to_vec();
+    crate::mesh_inspector::sync_mesh_inspector(&mut editor_state, &mut compositor.scene_renderer);
 
     crate::font_watcher::frame_start(&mut editor_state, &mut app, &mut compositor, std::time::Instant::now());
     let mut needs_stats = editor_state.game_show_stats;

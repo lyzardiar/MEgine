@@ -17,7 +17,7 @@ use crate::theme_ext::pk;
 use me_app::App;
 use me_base::Vec3;
 use me_ecs::{Entity, WorldTransform};
-use me_render::{builtin_mesh_aabb, DebugViewMode, MeshMetadata, MeshRenderer};
+use me_render::{DebugViewMode, MeshMetadata, MeshRenderer};
 use crate::asset_db::{MaterialMap, MaterialMapUi};
 use me_ui::icons::lucide as ic;
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
@@ -31,30 +31,11 @@ pub fn resolve_mesh_meta(state: &EditorState, mesh_id: u32) -> MeshMetadata {
     if let Some(m) = state.mesh_registry_snapshot.iter().find(|m| m.mesh_id == mesh_id) {
         return m.clone();
     }
-    let (name, verts, tris) = match mesh_id {
-        0 => ("Cube", 24, 12),
-        1 => ("Sphere", 825, 1536),
-        2 => ("Plane", 121, 200),
-        3 => ("Capsule", 625, 1200),
-        4 => ("Cylinder", 102, 96),
-        5 => ("Quad", 4, 2),
-        _ => ("Mesh", 0, 0),
-    };
-    let (mn, mx) = builtin_mesh_aabb(mesh_id);
+    if let Some(m) = me_render::primitives::builtin_mesh_metadata(mesh_id) { return m.clone(); }
     MeshMetadata {
-        mesh_id,
-        name: name.into(),
-        source_path: None,
-        is_builtin: mesh_id <= 5,
-        vertex_count: verts,
-        triangle_count: tris,
-        submesh_count: 1,
-        vertex_stride: 48,
-        vram_bytes: verts as u64 * 48 + tris as u64 * 12,
-        aabb_min: mn,
-        aabb_max: mx,
-        sphere_center: [0.0; 3],
-        sphere_radius: 0.5,
+        mesh_id, name: "Mesh".into(), source_path: None, is_builtin: false,
+        vertex_count: 0, triangle_count: 0, submesh_count: 0, vertex_stride: 0, skin_vertex_stride: 0, vram_bytes: 0,
+        aabb_min: [0.0; 3], aabb_max: [0.0; 3], sphere_center: [0.0; 3], sphere_radius: 0.5,
     }
 }
 
@@ -67,7 +48,9 @@ pub fn build_unity_mesh_sections(
     mr: &MeshRenderer,
 ) {
     let meta = resolve_mesh_meta(state, mr.mesh_id);
-    let mesh_badge = if meta.is_builtin {
+    let mesh_badge = if meta.vertex_count == 0 {
+        "Missing (Mesh)".into()
+    } else if meta.is_builtin {
         format!("{} (Built-in #{})", meta.name, meta.mesh_id)
     } else {
         format!("{} (#{})", meta.name, meta.mesh_id)
@@ -144,7 +127,7 @@ pub fn build_unity_mesh_sections(
         checkbox_row(tree, sec, "MrRecvShadowsToggle", "Receive Shadows", mr.receive_shadows);
         checkbox_row(tree, sec, "MrDynOccToggle", "Dyn Occlusion", mr.dynamic_occlusion);
 
-        if let Some(wt) = app.world.get::<WorldTransform>(e) {
+        if meta.vertex_count > 0 && let Some(wt) = app.world.get::<WorldTransform>(e) {
             let (wc, ws) = compute_world_bounds(wt, meta.aabb_min, meta.aabb_max);
             let wb_txt = format!(
                 "World AABB: C({:.2},{:.2},{:.2}) Sz({:.2},{:.2},{:.2})",
@@ -217,13 +200,18 @@ pub(crate) fn material_properties(tree: &mut UiTree, state: &EditorState, sec: U
 }
 
 fn mesh_statistics(tree: &mut UiTree, parent: UiNodeId, meta: &MeshMetadata) {
+    if meta.vertex_count == 0 {
+        crate::insp_widgets::property_message(tree, parent, "MeshFilterCard::missing", "Mesh unavailable. Check the model reference.", pk::ERR);
+        return;
+    }
     let c = meta.local_center();
     let s = meta.local_size();
+    let streams = if meta.skin_vertex_stride > 0 { format!(" + Skin ({} B/vtx)", meta.skin_vertex_stride) } else { String::new() };
     let stats = [
         format!("{} vertices, {} triangles, {} submeshes", meta.vertex_count, meta.triangle_count, meta.submesh_count),
-        format!("Pos · Norm · UV0 · Tan ({} B/vtx)", meta.vertex_stride),
+        format!("Pos · Norm · UV0 · Tan ({} B/vtx){streams}", meta.vertex_stride),
         format!("Center ({:.2}, {:.2}, {:.2})   Size ({:.2}, {:.2}, {:.2})", c[0], c[1], c[2], s[0], s[1], s[2]),
-        format!("VRAM {:.1} KB · Slot #{} · R/W enabled", meta.vram_bytes as f32 / 1024.0, meta.mesh_id),
+        format!("Mesh data {:.1} KiB · Slot #{}", meta.vram_bytes as f32 / 1024.0, meta.mesh_id),
     ];
     for (index, line) in stats.iter().enumerate() {
         crate::insp_widgets::property_message(tree, parent, &format!("MeshFilterCard::l{index}"), line, if index == 0 { pk::TEXT } else { pk::MUTED });
@@ -291,9 +279,10 @@ pub fn attach_dual_preview_drawer(
         tree.set_style(foot, UiStyle { fill_color: pk::TITLE, ..tree.get(foot).unwrap().style });
         let sz = meta.local_size();
         let summary = if let Some(hint) = hint { hint.to_owned() }
+            else if meta.vertex_count == 0 { "Mesh unavailable".into() }
             else if compact { format!("{}v · {}t", meta.vertex_count, meta.triangle_count) }
-            else if w < 400.0 { format!("{} │ {}v · {}t · {:.1} KB", meta.name, meta.vertex_count, meta.triangle_count, meta.vram_bytes as f32 / 1024.0) }
-            else { format!("{} │ {}v · {}t · {:.1} KB · {:.1}×{:.1}×{:.1}m", meta.name, meta.vertex_count, meta.triangle_count, meta.vram_bytes as f32 / 1024.0, sz[0], sz[1], sz[2]) };
+            else if w < 400.0 { format!("{} │ {}v · {}t · {:.1} KiB", meta.name, meta.vertex_count, meta.triangle_count, meta.vram_bytes as f32 / 1024.0) }
+            else { format!("{} │ {}v · {}t · {:.1} KiB · {:.1}×{:.1}×{:.1}m", meta.name, meta.vertex_count, meta.triangle_count, meta.vram_bytes as f32 / 1024.0, sz[0], sz[1], sz[2]) };
         let ft = kit::text_grow(tree, "PreviewFooter::lbl", &summary, 10.0, pk::INFO, FontKind::Mono);
         tree.add_child(foot, ft);
         tree.add_child(outer, foot);
@@ -347,9 +336,9 @@ pub fn build_glb_model_inspector(
     outer
 }
 
-/// Upload any newly selected `.glb` / `.gltf` asset in `Project` to `SceneRenderer` so the 3D Preview renders the real model!
-pub fn sync_selected_glb_preview(state: &EditorState, renderer: &mut me_render::SceneRenderer) {
+pub(crate) fn sync_mesh_inspector(state: &mut EditorState, renderer: &mut me_render::SceneRenderer) {
     crate::inspector_skinned_3d::sync_preview(state, renderer);
+    renderer.all_meshes().clone_into(&mut state.mesh_registry_snapshot);
 }
 
 fn compute_world_bounds(wt: &WorldTransform, min: [f32; 3], max: [f32; 3]) -> (Vec3, Vec3) {

@@ -210,6 +210,8 @@ fn skin3d_ui_missing_model_drag_rebind_restores_and_undoes_binding() {
     state.select_entity(Some(entity), &app);
     state.sync_after_scene_edit(&mut app);
     let mut tree = reveal(&mut app, &mut state, "Slot_Skin3dModel", 200.0, 640.0);
+    assert!(tree.iter().any(|(_, node)| node.name.starts_with("MeshFilterCard::missing")));
+    assert!(!tree.iter().any(|(_, node)| node.name.starts_with("MrWorldBounds")));
     assert!(find_rect(&tree, "Btn_Skin3dRebind").is_some());
     assert_eq!(badge(&app, &state, entity).unwrap().1, pk::ERR);
     let index = state.project_items().iter().position(|entry| entry.path == replacement).unwrap();

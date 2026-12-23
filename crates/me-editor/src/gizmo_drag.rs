@@ -315,6 +315,7 @@ mod tests {
                 triangle_count: 0,
                 submesh_count: 0,
                 vertex_stride: 0,
+                skin_vertex_stride: 0,
                 vram_bytes: 0,
                 aabb_min: (center - Vec3::ONE).to_array(),
                 aabb_max: (center + Vec3::ONE).to_array(),

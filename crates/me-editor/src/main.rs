@@ -646,8 +646,7 @@ impl NativeEditorRunner {
                     particle_preview::sync(&mut self.editor_state, &mut self.app, now);
                     inspector_particle_2d::report_invalid(&mut self.editor_state, &self.app);
                     let _ = self.editor_state.step_agent_if_running(&mut self.app, Some(&mut comp.scene_renderer));
-                    mesh_inspector::sync_selected_glb_preview(&self.editor_state, &mut comp.scene_renderer);
-                    self.editor_state.mesh_registry_snapshot = comp.scene_renderer.all_meshes().to_vec();
+                    mesh_inspector::sync_mesh_inspector(&mut self.editor_state, &mut comp.scene_renderer);
 
                     timeline_2d_actions::sync(&mut self.editor_state, &self.app);
                     timeline_2d_actions::advance(&mut self.editor_state, dt_sec);
