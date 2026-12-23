@@ -528,7 +528,8 @@ impl EditorInputController {
                         state.scene_dirty = true;
                     }
                 } else if state.focus_panel == FocusPanel::Animator {
-                    let _ = crate::tool_actions::handle_tool_command("AnimDelStateBtn", state, app);
+                    let transition = state.animator2d.active.is_none() && matches!(state.tools.anim_selected, crate::tool_state::AnimatorSelection::Transition(_));
+                    let _ = crate::tool_actions::handle_tool_command(if transition { "AnimDelTransitionBtn" } else { "AnimDelStateBtn" }, state, app);
                 } else if in_project {
                     state.delete_selected_asset();
                 } else if let Some(entity) = state.selected.filter(|&entity| crate::inspector_panel::prefab::prefab_ops::child_locked(app, entity)) {

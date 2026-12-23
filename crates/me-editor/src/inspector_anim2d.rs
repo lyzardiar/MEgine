@@ -21,6 +21,8 @@ pub(crate) const MAGENTA: [f32; 4] = hex(0xFF7A9C);
 #[derive(Default)]
 pub(crate) struct ControllerDocuments {
     pub active: Option<ControllerRef>,
+    pub(crate) entity_graph: Option<Entity>,
+    graph_owner: Option<Entity>,
     pub blend: blend::Sidebar,
     pub graph: crate::animator_sub_state_machine::Session,
     pub layer: layers::Session,
@@ -47,8 +49,17 @@ pub(crate) fn end_play(state: &mut EditorState, app: &App, ids: &HashMap<u64, En
 }
 
 pub(crate) fn sync_controller(state: &mut EditorState, app: &App) {
-    let reference = state.inspected_entity().and_then(|e| app.world.get::<AnimationPlayer2D>(e))
+    let entity = state.inspected_entity();
+    if entity != state.animator2d.entity_graph || entity.is_some_and(|e| app.world.get::<AnimatorController>(e).is_none()) { state.animator2d.entity_graph = None; }
+    let reference = entity.filter(|_| state.animator2d.entity_graph.is_none()).and_then(|e| app.world.get::<AnimationPlayer2D>(e))
         .and_then(|player| match &player.driver { AnimationDriver2D::Animator(reference) => Some(reference.clone()), _ => None });
+    let owner = entity.filter(|&e| reference.is_none() && app.world.get::<AnimatorController>(e).is_some());
+    if state.animator2d.graph_owner != owner {
+        state.animator2d.graph_owner = owner;
+        state.tools.anim_selected = AnimatorSelection::None;
+        state.tools.anim_pending_src = None;
+        state.animator2d.blend.scroll.set(0.0);
+    }
     let switched = state.animator2d.active != reference;
     if !switched && state.animator2d.asset_revision == Some(state.asset_index_revision) { return; }
     if switched { layers::close_document(state, true); }
@@ -165,8 +176,7 @@ pub(crate) fn edit_controller<R>(state: &mut EditorState, app: &mut App, edit: i
         state.animator2d.docs.insert(guid, doc);
         return Some(out);
     }
-    let mut ctrl = app.world.get_mut::<AnimatorController>(state.inspected_entity()?)?;
-    Some(edit(state, &mut ctrl))
+    crate::inspector_actions::fields::animator(state, app, edit)
 }
 
 pub(crate) fn edit_graph<R>(state: &mut EditorState, app: &mut App, edit: impl FnOnce(&mut EditorState, &mut AnimatorController) -> R) -> Option<R> {

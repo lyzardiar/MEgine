@@ -336,7 +336,7 @@ pub(crate) fn layout(tree: &mut UiTree, state: &EditorState) -> bool {
         controls.push(name);
     }
     let Some(view) = crate::workspace::find_rect(tree, "AnimatorSidebar") else { return false };
-    let Some((content_id, content)) = tree.iter().find(|(_, node)| node.name == "Animator2dSidebarContent") else { return false };
+    let Some((content_id, content)) = tree.iter().find(|(_, node)| node.name == "AnimatorSidebarContent") else { return false };
     let max = (content.computed_rect.height - view.height).max(0.0);
     sidebar.scroll_max.set(max);
     let reveal = sidebar.reveal.replace(false);

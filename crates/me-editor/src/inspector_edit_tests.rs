@@ -4,6 +4,8 @@ use crate::{asset_db::{MaterialMap, MaterialMapUi}, state::{CompKind, OpenMenu}}
 
 #[path = "inspector_map_tests.rs"]
 mod project_maps;
+#[path = "inspector_animator_tests.rs"]
+mod animator;
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SpotLight};
 
 impl Probe {

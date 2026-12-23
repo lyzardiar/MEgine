@@ -9,6 +9,7 @@ use crate::state::{
     OpenMenu, PreviewMode, UNITY_LAYERS, UNITY_TAGS,
 };
 use components::Value;
+use crate::inspector_components::animator;
 use me_scene::CanvasComponentEdit as Edit;
 
 pub(crate) mod components;
@@ -59,7 +60,7 @@ pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &m
         return true;
     }
 
-    fields::set(state, app, id, t, true)
+    animator::slider(state, app, id, t) || fields::set(state, app, id, t, true)
 }
 
 pub fn handle_inspector_command(
@@ -70,6 +71,7 @@ pub fn handle_inspector_command(
 ) -> bool {
     let mut renderer = renderer;
     if material_inspector::command(state, app, name, renderer.as_deref_mut()) { return true; }
+    if animator::command(state, app, name) { return true; }
     if crate::inspector_raw_image::tint_command(name, state, app) { return true; }
     if crate::skinning_3d::command(name, state, app, renderer.as_deref_mut()) { return true; }
     if name.starts_with("CompMenu_")
@@ -337,15 +339,22 @@ pub(crate) fn begin_number_edit(state: &mut EditorState, app: &App, field: &str)
         return;
     }
     if !material_inspector::active(state) && state.inspected_entity().is_none_or(|e| state.locked_entities.contains(&e.to_bits())) { return; }
-    let Some(value) = transform_number(state, app, field).or_else(|| fields::read(state, app, field)) else { return; };
+    let draft = if let Some(param) = animator::number(field) { param.read(state, app) }
+        else { transform_number(state, app, field).or_else(|| fields::read(state, app, field)).map(|v| v.to_string()) };
+    let Some(draft) = draft else { return; };
     state.numeric_field = Some(field.into());
-    state.numeric_draft = value.to_string();
+    state.numeric_draft = draft;
     state.canvas_replace_draft = true;
     state.focused_input = FocusedInput::InspectorNumber;
 }
 
 pub(crate) fn finite_number(input: &str) -> Option<f32> {
     input.trim().parse::<f32>().ok().filter(|value| value.is_finite())
+}
+
+pub(crate) fn valid_number(field: &str, input: &str) -> bool {
+    if matches!(animator::number(field), Some(animator::Number::Int(_))) { input.trim().parse::<i32>().is_ok() }
+    else { finite_number(input).is_some() }
 }
 
 pub(crate) fn scaled_axes(mut scale: [f32; 3], axis: usize, value: f32, linked: bool) -> [f32; 3] {
@@ -362,12 +371,12 @@ pub(crate) fn scaled_axes(mut scale: [f32; 3], axis: usize, value: f32, linked: 
 }
 
 pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
-    let value = finite_number(&state.numeric_draft);
-    if value.is_none() && state.numeric_field.as_deref().is_some_and(crate::insp_widgets::is_number_field) { return; }
+    if state.numeric_field.as_deref().is_some_and(|field| crate::insp_widgets::is_number_field(field) && !valid_number(field, &state.numeric_draft)) { return; }
     state.focused_input = FocusedInput::None;
     let Some(field) = state.numeric_field.take() else { return };
-    let Some(val) = value else { return };
     state.canvas_replace_draft = false;
+    if let Some(param) = animator::number(&field) { param.commit(state, app); return; }
+    let Some(val) = finite_number(&state.numeric_draft) else { return };
     if fields::set(state, app, &field, val, false) || transform_number(state, app, &field) == Some(val) { return; }
     let uniform = state.uniform_scale_lock;
     let update = |tr: &mut LocalTransform| match field.as_str() {

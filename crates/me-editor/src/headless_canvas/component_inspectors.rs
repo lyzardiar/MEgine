@@ -97,8 +97,43 @@ fn verify_component_inspectors() {
         editor.capture_tree(&tree, None, &output.join(format!("AddComponent-{width}.png"))).unwrap();
         key(&mut editor, KeyCode::Escape, ModifiersState::empty());
     }
+    verify_animator(&mut editor, actor, &output);
+    editor.state.select_entity(Some(mesh), &editor.app);
     for (_, entity) in cases { if entity != mesh { editor.app.world.despawn(entity); } }
     texture_roundtrip(editor, &output);
+}
+
+fn verify_animator(editor: &mut Verification, actor: me_ecs::Entity, output: &std::path::Path) {
+    use super::auto_layout::{undo, redo};
+    use me_anim::{AnimatorController, AnimatorParamValue as Param};
+    inspector_width(editor, 320.0);
+    editor.state.select_entity(Some(actor), &editor.app);
+    click(editor, "Slider_CtrlFloat_0_Val");
+    editor.controls.handle_ime_commit("1.5", &mut editor.state);
+    key(editor, KeyCode::Enter, ModifiersState::empty());
+    click(editor, "CtrlBool_1");
+    let ctrl = |editor: &Verification| editor.app.world.get::<AnimatorController>(actor).unwrap().clone();
+    assert_eq!(ctrl(editor).current_state, "Run");
+    click(editor, "CtrlOpenGraph");
+    let tree = editor.tree();
+    assert_eq!(editor.state.tools.anim_selected, crate::tool_state::AnimatorSelection::State(2));
+    assert!(node(&tree, "AnimatorBody").computed_rect.width >= 520.0);
+    editor.capture_tree(&tree, None, &output.join("AnimatorGraph.png")).unwrap();
+    click(editor, "AnimParamInc_3");
+    assert_eq!(ctrl(editor).parameters[3].value, Param::Int(1));
+    undo(editor);
+    assert_eq!(ctrl(editor).parameters[3].value, Param::Int(0));
+    redo(editor);
+    assert_eq!(ctrl(editor).parameters[3].value, Param::Int(1));
+    click(editor, "CtrlTrig_2");
+    assert_eq!(ctrl(editor).current_state, "Jump");
+    assert_eq!(ctrl(editor).parameters[2].value, Param::Trigger(false));
+    undo(editor);
+    assert_eq!(ctrl(editor).current_state, "Run");
+    for _ in 0..3 { undo(editor); }
+    assert_eq!(ctrl(editor), AnimatorController::default_locomotion());
+    inspector_width(editor, 440.0);
+    println!("Animator: numeric, toggle, live state, graph edit, trigger consumption and shared undo/redo verified");
 }
 
 fn texture_roundtrip(mut editor: Verification, output: &std::path::Path) {

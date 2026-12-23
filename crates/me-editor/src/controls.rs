@@ -279,8 +279,8 @@ impl EditorInputController {
                 let new_idx = apply_timeline_key_drag(track, idx, x, lane_x, lane_w, state, app);
                 self.active_drag = Some(ActiveDrag::TimelineKey { track, idx: new_idx, lane_x, lane_w });
             }
-            ActiveDrag::AnimNode { state_idx, start_cursor, start_pos } => {
-                apply_anim_node_drag(state_idx, [x, y], start_cursor, start_pos, state, app);
+            ActiveDrag::AnimNode { owner, state_idx, start_cursor, start_pos } => {
+                if state.inspected_entity() == Some(owner) { apply_anim_node_drag(state_idx, [x, y], start_cursor, start_pos, state, app); }
             }
             ActiveDrag::AnimGraphLayout { node, group, start_cursor, start_pos } => animator_graph::move_layout(node, group, start_cursor, start_pos, [x, y], state, app),
             ActiveDrag::AnimGraphLink { .. } => {}

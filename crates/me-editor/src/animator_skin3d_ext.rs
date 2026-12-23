@@ -18,7 +18,7 @@ pub(crate) fn motion<'a>(state: &EditorState, app: &'a App, entity: Entity) -> O
 }
 
 pub(crate) fn set_motion(state: &mut EditorState, app: &mut App, entity: Entity, motion: String) {
-    if state.is_playing || !entity_controller(app, entity) || self::motion(state, app, entity).is_none_or(|old| old == motion) { return; }
+    if state.is_playing || state.inspected_entity() != Some(entity) || state.locked_entities.contains(&entity.to_bits()) || !entity_controller(app, entity) || self::motion(state, app, entity).is_none_or(|old| old == motion) { return; }
     let AnimatorSelection::State(index) = state.tools.anim_selected else { return };
     let name = app.world.get::<AnimatorController>(entity).unwrap().states[index].name.clone();
     let ops = vec![SceneOp::SetAnimatorMotion3D { entity_bits: entity.to_bits(), state: name, motion }];

@@ -329,12 +329,23 @@ pub(crate) fn inspector_slider_range(tree: &mut UiTree, state: &EditorState, par
 }
 
 pub(crate) fn number_box(tree: &mut UiTree, state: &EditorState, row: UiNodeId, id: &str, value: f32, axis: Option<(&str, [f32; 4])>) -> bool {
-    let editing = state.focused_input == crate::state::FocusedInput::InspectorNumber && state.numeric_field.as_deref() == number_control(id);
-    let invalid = if editing { crate::inspector_actions::finite_number(&state.numeric_draft).is_none() } else { !value.is_finite() };
+    let text = if value != 0.0 && value.abs() < 0.001 || value.abs() >= 1e6 { format!("{value:.2e}") } else { fmt_num(value) };
+    number_text(tree, state, row, id, text, !value.is_finite(), axis)
+}
+
+pub(crate) fn integer_box(tree: &mut UiTree, state: &EditorState, row: UiNodeId, id: &str, value: i32) -> bool {
+    number_text(tree, state, row, id, value.to_string(), false, None)
+}
+
+fn number_text(tree: &mut UiTree, state: &EditorState, row: UiNodeId, id: &str, text: String, invalid: bool, axis: Option<(&str, [f32; 4])>) -> bool {
+    let field_id = number_control(id);
+    let editing = state.focused_input == crate::state::FocusedInput::InspectorNumber && state.numeric_field.as_deref() == field_id;
+    let invalid = if editing { !crate::inspector_actions::valid_number(field_id.unwrap_or_default(), &state.numeric_draft) } else { invalid };
+    let grow = axis.is_some() || id.starts_with("Scrub_CtrlInt_");
     let focused = state.focused_input == crate::state::FocusedInput::None && state.canvas_controls.focus.as_deref() == Some(id);
     let field = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
-        direction: FlexDir::Row, width: Some(if axis.is_some() { 0.0 } else { 60.0 }), height: Some(FIELD_H),
-        flex_grow: if axis.is_some() { 1.0 } else { 0.0 }, flex_shrink: 0.0, align_items: Some(Align::Center), gap: 3.0,
+        direction: FlexDir::Row, width: Some(if grow { 0.0 } else { 60.0 }), height: Some(FIELD_H),
+        flex_grow: if grow { 1.0 } else { 0.0 }, flex_shrink: 0.0, align_items: Some(Align::Center), gap: 3.0,
         pad: Some([4.0, 0.0, 3.0, 0.0]), corner_radius: 2.0, border_width: 1.0, clip_children: true,
         border_color: if invalid { pk::ERR } else if editing || focused { pk::PINK } else if state.hovered == id { pk::MUTED } else { pk::INPUT_BORDER },
         fill_color: pk::INPUT, ..Default::default()
@@ -348,7 +359,6 @@ pub(crate) fn number_box(tree: &mut UiTree, state: &EditorState, row: UiNodeId, 
             UiStyle { flex_grow: 1.0, width: Some(0.0), height: Some(20.0), text_color: pk::WHITE, font_size: 12.0,
                 fill_color: if state.canvas_replace_draft { crate::theme_ext::hex(0x315880) } else { [0.0; 4] }, ..Default::default() })
     } else {
-        let text = if value != 0.0 && value.abs() < 0.001 || value.abs() >= 1e6 { format!("{value:.2e}") } else { fmt_num(value) };
         let label = kit::text_grow(tree, format!("{id}::v"), &text, 12.0, pk::HI, FontKind::Sans);
         if axis.is_none() { tree.set_style(label, UiStyle { text_align: TextAlign::Right, ..tree.get(label).unwrap().style }); }
         label
@@ -396,7 +406,7 @@ pub(crate) fn is_transform_axis(field: &str) -> bool {
 }
 
 pub(crate) fn is_number_field(field: &str) -> bool {
-    is_transform_axis(field) || (field.starts_with("Uv") || field.ends_with("_Val")) && crate::inspector_actions::fields::supports(field)
+    is_transform_axis(field) || crate::inspector_components::animator::number(field).is_some() || (field.starts_with("Uv") || field.ends_with("_Val")) && crate::inspector_actions::fields::supports(field)
 }
 
 pub(crate) fn number_control(id: &str) -> Option<&str> {

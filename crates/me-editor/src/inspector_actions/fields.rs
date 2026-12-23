@@ -76,19 +76,30 @@ impl Preview {
 }
 
 pub(crate) fn edit(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind, change: impl FnOnce(&mut Value)) {
-    if state.locked_entities.contains(&e.to_bits()) { return; }
+    edit_with(state, app, e, kind, |_, value| change(value));
+}
+
+pub(crate) fn animator<R>(state: &mut EditorState, app: &mut App, change: impl FnOnce(&mut EditorState, &mut me_anim::AnimatorController) -> R) -> Option<R> {
+    edit_with(state, app, state.inspected_entity()?, Kind::Animator, |state, value| {
+        let Value::Animator(ctrl) = value else { unreachable!() };
+        change(state, ctrl)
+    })
+}
+
+fn edit_with<R>(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind, change: impl FnOnce(&mut EditorState, &mut Value) -> R) -> Option<R> {
+    if state.locked_entities.contains(&e.to_bits()) { return None; }
     let inspected = state.inspected_entity();
     if let Some(preview) = state.prefab_drag.as_ref().and_then(|drag| drag.component.as_ref()) {
-        if preview.entity != e || preview.kind != kind || preview.inspected != inspected { return; }
+        if preview.entity != e || preview.kind != kind || preview.inspected != inspected { return None; }
         let mut value = preview.before.clone();
-        change(&mut value);
-        preview.apply(app, value);
-        return;
+        let result = change(state, &mut value);
+        state.prefab_drag.as_ref()?.component.as_ref()?.apply(app, value);
+        return Some(result);
     }
-    let Some(before) = Value::read(app, e, kind) else { return; };
+    let before = Value::read(app, e, kind)?;
     let transform = if kind == Kind::Timeline { app.world.get::<LocalTransform>(e).copied() } else { None };
     let mut value = before.clone();
-    change(&mut value);
+    let result = change(state, &mut value);
     let preview = Preview { entity: e, inspected, kind, before, transform };
     if let Some(drag) = state.prefab_drag.as_mut() {
         preview.apply(app, value);
@@ -96,6 +107,7 @@ pub(crate) fn edit(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind
     } else if state.is_playing {
         preview.apply(app, value);
     } else { preview.commit(state, app, value); }
+    Some(result)
 }
 
 pub(crate) fn mesh(state: &mut EditorState, app: &mut App, e: Entity, change: impl FnOnce(&mut MeshRenderer)) {
