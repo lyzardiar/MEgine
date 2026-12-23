@@ -1,4 +1,6 @@
 use super::*;
+use crate::canvas_color::CanvasColor as C;
+use me_scene::ButtonClickBinding as Binding;
 use me_render::SpriteRenderer;
 use me_scene::{RectTransform as Rect, UiButton, UiCanvas, UiImage, UiImageLinearGradient, UiText, UiTextOverflow};
 
@@ -492,8 +494,6 @@ fn focused_button_color_isolated_preview_cancels_and_commits_per_channel() {
     assert_eq!(colors(&p), [first, last]);
 }
 
-use crate::canvas_color::CanvasColor as C;
-
 fn color_probe(target: C) -> Probe {
     let mut p = Probe::empty(320.0);
     let e = p.entity;
@@ -604,4 +604,140 @@ fn canvas_auto_key_drag_cancels_or_adds_two_tracks_without_scene_edits() {
     p.click("ColorSwatch_2");
     assert_eq!(C::Image.get(&p.app.world, e), before);
     assert_eq!(p.history(), (0, 0));
+}
+
+fn buttons(width: f32, bindings: [Binding; 2]) -> (Probe, [Entity; 2]) {
+    let mut p = Probe::empty(width);
+    let targets = [p.entity, p.object("Other")];
+    for (e, on_click) in targets.into_iter().zip(bindings) {
+        p.app.world.entity_mut(e).insert((Rect::default(), UiImage::default(), UiButton { on_click, ..Default::default() }));
+    }
+    select(&mut p, &targets);
+    (p, targets)
+}
+
+fn actions(p: &Probe, targets: [Entity; 2]) -> [Binding; 2] { targets.map(|e| p.app.world.get::<UiButton>(e).unwrap().on_click.clone()) }
+
+#[test]
+fn multi_button_event_type_preserves_matching_arguments_and_edits_each_field_once() {
+    let set = |target: &str, value: &str| Binding::SetText { target_name: target.into(), template: value.into() };
+    for width in [200.0, 320.0, 440.0] {
+        let original = [set("Score", "初始"), Binding::None];
+        let (mut p, targets) = buttons(width, original.clone());
+        assert!(!visible(&p.tree(), "CanvasEdit_ActionTarget"));
+        p.menu("UiBtnActionPickBtn", "CanvasPick_UiBtnActionPickBtn_1");
+        let initial = [original[0].clone(), set("", "{clicks}")];
+        assert_eq!(actions(&p, targets), initial);
+        assert_eq!(text(&p.tree(), "CanvasEdit_ActionTarget::value"), "—");
+        p.click("CanvasEdit_ActionTarget");
+        p.tap(KeyCode::Enter);
+        p.menu("UiBtnActionPickBtn", "CanvasPick_UiBtnActionPickBtn_1");
+        assert_eq!(p.history(), (1, 0));
+        p.click("CanvasEdit_ActionTemplate");
+        p.input.handle_ime_commit("得分 {clicks}", &mut p.state);
+        p.tap(KeyCode::Enter);
+        let templates = [set("Score", "得分 {clicks}"), set("", "得分 {clicks}")];
+        assert_eq!(actions(&p, targets), templates);
+        enter(&mut p, "CanvasEdit_ActionTarget", "Points");
+        let changed = set("Points", "得分 {clicks}");
+        assert_eq!(actions(&p, targets), [changed.clone(), changed.clone()]);
+        assert_eq!(p.history(), (3, 0));
+        p.undo();
+        assert_eq!(actions(&p, targets), templates);
+        p.undo();
+        assert_eq!(actions(&p, targets), initial);
+        p.undo();
+        assert_eq!(actions(&p, targets), original);
+        for _ in 0..3 { p.redo(); }
+        p.save_reload("Other");
+        assert_eq!(p.app.world.get::<UiButton>(p.entity).unwrap().on_click, changed);
+    }
+}
+
+#[test]
+fn button_event_fields_reject_partial_edits_invalid_orders_and_stale_actions() {
+    let initial = [true, false].map(|interactable| Binding::SetButtonInteractable { target_name: format!("Target {interactable}"), interactable });
+    let (mut p, targets) = buttons(320.0, initial.clone());
+    assert!(visible(&p.tree(), "UiBtnActionInteractableToggle::mixed"));
+    p.click("UiBtnActionInteractableToggle");
+    assert_eq!(actions(&p, targets), [true, false].map(|v| Binding::SetButtonInteractable { target_name: format!("Target {v}"), interactable: true }));
+    p.undo();
+    p.click("CanvasEdit_ActionTarget");
+    p.replace_number("Locked");
+    p.state.locked_entities.insert(targets[0].to_bits());
+    p.tap(KeyCode::Enter);
+    p.command("UiBtnActionInteractableToggle");
+    p.command("CanvasPick_UiBtnActionPickBtn_4");
+    assert_eq!(actions(&p, targets), initial);
+    p.state.locked_entities.clear();
+    p.command("CanvasPick_UiBtnActionPickBtn_999");
+    assert_eq!(p.history(), (0, 1));
+    p.menu("UiBtnActionPickBtn", "CanvasPick_UiBtnActionPickBtn_3");
+    enter(&mut p, "CanvasEdit_ActionCounter", "Count");
+    enter(&mut p, "CanvasEdit_ActionSprite", "Star");
+    enter(&mut p, "CanvasEdit_ActionOrder", "3.5");
+    assert_eq!(p.state.numeric_field.as_deref(), Some("ActionOrder"));
+    assert_eq!(p.history(), (3, 0));
+    p.replace_number("-8");
+    p.tap(KeyCode::Enter);
+    assert!(actions(&p, targets).iter().all(|v| *v == Binding::DemoCounterAndSwapSpriteOrder { counter_text_name: "Count".into(), sprite_entity_name: "Star".into(), alt_order: -8 }));
+    p.menu("UiBtnActionPickBtn", "CanvasPick_UiBtnActionPickBtn_4");
+    enter(&mut p, "CanvasEdit_ActionScript", "handleClick");
+    assert!(actions(&p, targets).iter().all(|v| *v == Binding::ScriptCallback { fn_name: "handleClick".into() }));
+    p.menu("UiBtnActionPickBtn", "CanvasPick_UiBtnActionPickBtn_2");
+    enter(&mut p, "CanvasEdit_ActionTarget", "Popup");
+    p.command("UiBtnActionInteractableToggle");
+    assert!(actions(&p, targets).iter().all(|v| *v == Binding::ToggleEntityActive { target_name: "Popup".into() }));
+    p.menu("UiBtnActionPickBtn", "CanvasPick_UiBtnActionPickBtn_0");
+    assert_eq!(actions(&p, targets), [Binding::None, Binding::None]);
+    assert_eq!(p.history(), (9, 0));
+}
+
+#[test]
+fn button_canvas_group_mixed_overrides_keep_existing_values_and_require_every_member() {
+    use crate::inspector_canvas_group_actions as group;
+    let binding = |alpha, interactable, blocks_raycasts| Binding::SetCanvasGroupState { target_name: "Panel".into(), alpha, interactable, blocks_raycasts, ignore_parent_groups: None };
+    let initial = [binding(Some(0.25), Some(true), Some(false)), binding(None, None, Some(true))];
+    let (mut p, targets) = buttons(200.0, initial.clone());
+    assert!(visible(&p.tree(), "UiBtnCgOverrideAlphaToggle::mixed"));
+    assert!(!visible(&p.tree(), "CanvasEdit_ActionCgAlpha"));
+    p.command(group::BOOLS[0].1);
+    assert_eq!(p.history(), (0, 0));
+    p.click(group::OVERRIDE_ALPHA);
+    p.click(group::BOOLS[0].0);
+    assert_eq!(actions(&p, targets), [initial[0].clone(), binding(Some(1.0), Some(false), Some(true))]);
+    assert!(visible(&p.tree(), "UiBtnCgInteractableToggle::mixed"));
+    p.click(group::BOOLS[0].1);
+    enter(&mut p, "CanvasEdit_ActionCgAlpha", "0.75");
+    p.click(group::BOOLS[1].0);
+    assert!(actions(&p, targets).iter().all(|v| *v == binding(Some(0.75), Some(true), None)));
+    assert_eq!(p.history(), (5, 0));
+    for _ in 0..5 { p.undo(); }
+    assert_eq!(actions(&p, targets), initial);
+    for _ in 0..5 { p.redo(); }
+    assert!(actions(&p, targets).iter().all(|v| *v == binding(Some(0.75), Some(true), None)));
+}
+
+#[test]
+fn button_event_picker_follows_inspector_lock_and_disappears_on_selection_change() {
+    let (mut p, targets) = buttons(320.0, [Binding::None, Binding::None]);
+    let other = p.object("Outside");
+    p.app.world.entity_mut(other).insert(UiButton::default());
+    p.click("UiBtnActionPickBtn");
+    assert_eq!(p.state.open_menu, OpenMenu::CanvasPicker);
+    select(&mut p, &[other]);
+    assert_eq!(p.state.open_menu, OpenMenu::None);
+    select(&mut p, &targets);
+    p.click("InspLockBtn");
+    p.click("UiBtnActionPickBtn");
+    select(&mut p, &[other]);
+    p.click("CanvasPick_UiBtnActionPickBtn_6");
+    assert!(actions(&p, targets).iter().all(|v| *v == crate::inspector_canvas_group_actions::new_binding()));
+    assert_eq!(p.app.world.get::<UiButton>(other).unwrap().on_click, Binding::None);
+    p.click("CanvasEdit_ActionTarget");
+    p.replace_number("Panel");
+    p.tap(KeyCode::Escape);
+    assert_eq!(p.history(), (1, 0));
+    p.undo();
+    assert_eq!(actions(&p, targets), [Binding::None, Binding::None]);
 }

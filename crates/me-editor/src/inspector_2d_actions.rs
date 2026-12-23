@@ -31,17 +31,7 @@ pub(crate) fn anchor_name(rect: &RectTransform) -> &'static str {
     ANCHORS.iter().find(|(_, min, max)| rect.anchor_min == *min && rect.anchor_max == *max).map_or("Custom", |entry| entry.0)
 }
 
-pub(crate) fn binding_name(binding: &Binding) -> &'static str {
-    match binding {
-        Binding::None => "None",
-        Binding::SetText { .. } => "Set Text",
-        Binding::ToggleEntityActive { .. } => "Toggle Entity Active",
-        Binding::DemoCounterAndSwapSpriteOrder { .. } => "Swap Sprite Order & Counter",
-        Binding::ScriptCallback { .. } => "Script Callback",
-        Binding::SetButtonInteractable { .. } => "Set Button Interactable",
-        Binding::SetCanvasGroupState { .. } => groups::BINDING_NAME,
-    }
-}
+pub(crate) mod button;
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     let Some(picker) = state.canvas_picker.as_deref() else { return Vec::new() };
@@ -90,7 +80,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
         "CanvasScaleModePickBtn" => &["Scale With Screen Size", "Constant Pixel Size"],
         "UiAlignHPickBtn" => &["Left", "Center", "Right"],
         "UiAlignVPickBtn" => &["Top", "Middle", "Bottom"],
-        "UiBtnActionPickBtn" => &["None", "Set Text", "Toggle Entity Active", "Swap Sprite Order & Counter", "Script Callback", "Set Button Interactable", groups::BINDING_NAME],
+        button::PICK => &button::NAMES,
         "SpriteAssetPickBtn" | "UiImgSpritePickBtn" => {
             return sprite_picker_entries(state, picker);
         }
@@ -185,7 +175,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         if field == "UiText" && app.world.get::<UiText>(entity).is_some_and(|text| inline_sprites::source_read_only(state, text)) { return true; }
         if !crate::canvas_layout_actions::allows_rect_field(app, entity, field) { return true; }
         if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(field) { return true; }
-        if groups::is_alpha_field(field) && state.locked_entities.contains(&entity.to_bits()) { return true; }
+        if (groups::is_alpha_field(field) || button::field(field)) && state.locked_entities.contains(&entity.to_bits()) { return true; }
         if let Some(value) = groups::field_value(&app.world, entity, field).or_else(|| field_edit(&app.world, entity, field, None).map(|(value, _)| value)) {
             state.focused_input = FocusedInput::InspectorCanvas;
             state.focus_panel = FocusPanel::Inspector;
@@ -353,23 +343,7 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
             set(&mut text);
             Edit::Text(Some(text))
         }
-        "UiBtnActionPickBtn" => {
-            let Some(mut button) = world.get::<UiButton>(entity).cloned() else { return };
-            let was_group = matches!(button.on_click, Binding::SetCanvasGroupState { .. });
-            if index == Some(5) && matches!(button.on_click, Binding::SetButtonInteractable { .. }) || index == Some(6) && was_group { return; }
-            if (was_group || index == Some(6)) && state.locked_entities.contains(&entity.to_bits()) { return; }
-            button.on_click = match index {
-                Some(1) => Binding::SetText { target_name: String::new(), template: "{clicks}".into() },
-                Some(2) => Binding::ToggleEntityActive { target_name: String::new() },
-                Some(3) => Binding::DemoCounterAndSwapSpriteOrder { counter_text_name: String::new(), sprite_entity_name: String::new(), alt_order: 10 },
-                Some(4) => Binding::ScriptCallback { fn_name: String::new() },
-                Some(5) => Binding::SetButtonInteractable { target_name: String::new(), interactable: false },
-                Some(6) => groups::new_binding(),
-                _ => Binding::None,
-            };
-            if was_group || index == Some(6) { groups::write_binding(state, app, entity, button); return; }
-            Edit::Button(Some(button))
-        }
+        button::PICK => return button::select(state, app, entity, index),
         "SpriteAssetPickBtn" | "UiImgSpritePickBtn" => {
             if value == "none" {
                 edit_asset_reference(state, app, entity, picker, (None, String::new(), 0));
@@ -567,6 +541,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
         }
         return;
     }
+    if button::field(&field) && state.locked_entities.contains(&entity.to_bits()) { return; }
     let draft = state.numeric_draft.clone();
     if groups::commit_field(state, app, entity, &field, &draft) || groups::edit_action_field(state, app, entity, &field, &draft) { return; }
     if controls::edit_field(state, app, entity, &field, &draft) { return; }
@@ -668,11 +643,16 @@ pub(crate) fn field_edit(world: &World, entity: Entity, field: &str, draft: Opti
             };
             (old, Edit::Text(Some(v)))
         }
-        "ActionTarget" | "ActionTemplate" | "ActionCounter" | "ActionSprite" | "ActionOrder" | "ActionScript" => {
+        id if button::field(id) => {
             let mut v = world.get::<UiButton>(entity)?.clone();
             let old = match (&mut v.on_click, field) {
                 (Binding::SetText { target_name, .. } | Binding::ToggleEntityActive { target_name } | Binding::SetButtonInteractable { target_name, .. } | Binding::SetCanvasGroupState { target_name, .. }, "ActionTarget") => text(target_name, draft),
                 (Binding::SetText { template, .. }, "ActionTemplate") => text(template, draft),
+                (Binding::SetCanvasGroupState { alpha: Some(alpha), .. }, groups::ACTION_ALPHA) => {
+                    let old = alpha.to_string();
+                    if let Some(draft) = draft { *alpha = groups::alpha_draft(draft)?; }
+                    old
+                }
                 (Binding::DemoCounterAndSwapSpriteOrder { counter_text_name, .. }, "ActionCounter") => text(counter_text_name, draft),
                 (Binding::DemoCounterAndSwapSpriteOrder { sprite_entity_name, .. }, "ActionSprite") => text(sprite_entity_name, draft),
                 (Binding::DemoCounterAndSwapSpriteOrder { alt_order, .. }, "ActionOrder") => integer(alt_order, draft)?,

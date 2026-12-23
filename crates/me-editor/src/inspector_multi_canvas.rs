@@ -101,10 +101,45 @@ impl Form<'_> {
                         self.canvas_color(tree, target, label);
                     }
                 }
-                let binding = header::common(state, app, |_, e| &read(e).on_click).map(|v| crate::inspector_2d_actions::binding_name(v).to_owned());
-                summary(tree, sec, "MultiButtonAction", "On Click", binding);
+                self.on_click(tree);
             }
             _ => {}
+        }
+    }
+
+    fn on_click(&self, tree: &mut UiTree) {
+        use crate::{inspector_2d_actions::button, inspector_canvas_group_actions as groups};
+        use me_scene::ButtonClickBinding::*;
+        let binding = button::shared(self.state, self.app);
+        let sec = ui::button_event(tree, self.state, self.sec, binding, self.enabled);
+        let form = Self { sec, ..*self };
+        let check = |tree: &mut UiTree, id: &str, label: &str| {
+            let value = header::common(self.state, self.app, |app, e| button::checked(&app.world.get::<UiButton>(e).unwrap().on_click, id)).flatten();
+            let row = property_rows(tree, sec, &format!("{id}Row"), label, 20.0, 4.0).1;
+            let control = checkbox_value(tree, id, value, self.enabled);
+            tree.add_child(row, control);
+            value == Some(true)
+        };
+        let Some(binding) = binding else { return; };
+        if matches!(binding, SetText { .. } | ToggleEntityActive { .. } | SetButtonInteractable { .. } | SetCanvasGroupState { .. }) {
+            form.canvas_field(tree, "ActionTarget", "Target Entity");
+        }
+        match binding {
+            SetText { .. } => form.canvas_field(tree, "ActionTemplate", "Text Template"),
+            ScriptCallback { .. } => form.canvas_field(tree, "ActionScript", "JS Function"),
+            DemoCounterAndSwapSpriteOrder { .. } => {
+                form.canvas_field(tree, "ActionCounter", "Counter Text");
+                form.canvas_field(tree, "ActionSprite", "Target Sprite");
+                form.canvas_field(tree, "ActionOrder", "Alt Order");
+            }
+            SetButtonInteractable { .. } => { check(tree, button::INTERACTABLE, "Set Interactable"); }
+            SetCanvasGroupState { .. } => {
+                if check(tree, groups::OVERRIDE_ALPHA, "Set Alpha") { form.canvas_field(tree, groups::ACTION_ALPHA, "Alpha"); }
+                for ((enable, value, label), field) in groups::BOOLS.into_iter().zip(["Interactable", "Blocks Raycasts", "Ignore Parent"]) {
+                    if check(tree, enable, label) { check(tree, value, field); }
+                }
+            }
+            None | ToggleEntityActive { .. } => {}
         }
     }
 }

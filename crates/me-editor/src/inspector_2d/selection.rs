@@ -2,7 +2,7 @@
 use super::*;
 use crate::canvas_layout_actions::{allows_rect_field, driven_parent};
 use crate::inspector_actions::{header::common, transforms::MIXED};
-use crate::inspector_2d_actions::{ANCHORS, field_edit};
+use crate::inspector_2d_actions::{ANCHORS, button, field_edit};
 use me_scene::{CanvasComponentEdit as Edit, TransactionBatch};
 
 pub(super) fn rect_value<T: PartialEq>(state: &EditorState, app: &App, read: impl Fn(&RectTransform) -> T) -> Option<T> {
@@ -14,7 +14,7 @@ pub(crate) fn shared_anchors(state: &EditorState, app: &App) -> Option<[[f32; 2]
 }
 
 pub(super) fn is_field(field: &str) -> bool {
-    matches!(field, "UiText" | "UiImageRadius" | "UiFontSize" | "UiLineHeight" | "OrderInLayer" | "SpriteSizeX" | "SpriteSizeY"
+    button::field(field) || matches!(field, "UiText" | "UiImageRadius" | "UiFontSize" | "UiLineHeight" | "OrderInLayer" | "SpriteSizeX" | "SpriteSizeY"
         | "RectPosX" | "RectPosY" | "RectWidth" | "RectHeight" | "RectDeltaX" | "RectDeltaY" | "RectLeft" | "RectRight" | "RectTop" | "RectBottom"
         | "AnchorMinX" | "AnchorMinY" | "AnchorMaxX" | "AnchorMaxY" | "PivotX" | "PivotY" | "RectRotZ")
 }
@@ -22,7 +22,9 @@ pub(super) fn is_field(field: &str) -> bool {
 pub(crate) fn valid(field: &str, draft: &str) -> bool {
     match field {
         "UiText" => true,
-        "OrderInLayer" => draft.trim().parse::<i32>().is_ok(),
+        "OrderInLayer" | "ActionOrder" => draft.trim().parse::<i32>().is_ok(),
+        crate::inspector_canvas_group_actions::ACTION_ALPHA => crate::inspector_canvas_group_actions::alpha_draft(draft).is_some(),
+        id if button::field(id) => true,
         "SpriteSizeX" | "SpriteSizeY" => draft.trim().is_empty() || draft.trim().parse::<f32>().is_ok_and(|v| v.is_finite() && v >= 0.0),
         _ => crate::canvas_layout_actions::valid_number(field, draft),
     }
@@ -52,6 +54,7 @@ fn writable(state: &EditorState, app: &App, e: Entity, id: &str) -> bool {
     if state.locked_entities.contains(&e.to_bits()) { return false; }
     let editing = !state.is_playing && !state.is_paused;
     match id {
+        id if button::field(id) => return editing && field_edit(&app.world, e, id, None).is_some(),
         "UiText" => return editing && app.world.get::<UiText>(e).is_some_and(|text| !inline_sprites::source_read_only(state, text))
             && !app.world.get::<me_scene::LocalizedTextBinding>(e).is_some_and(|v| v.enabled),
         "UiFontSize" | "UiLineHeight" => return editing && app.world.get::<UiText>(e).is_some(),
@@ -84,6 +87,7 @@ fn writable(state: &EditorState, app: &App, e: Entity, id: &str) -> bool {
 }
 
 pub(crate) fn enabled(state: &EditorState, app: &App, field: &str) -> bool {
+    if button::field(field) && button::shared(state, app).is_none() { return false; }
     !state.inspected_entities().is_empty() && state.inspected_entities().iter().all(|&e| writable(state, app, e, field))
 }
 
@@ -104,6 +108,7 @@ fn apply(state: &mut EditorState, app: &mut App, field: &str, change: impl Fn(&A
             Edit::Text(Some(text)) => app.world.get::<UiText>(e) != Some(text),
             Edit::Image(Some(image)) => app.world.get::<UiImage>(e) != Some(image),
             Edit::Sprite(Some(sprite)) => app.world.get::<SpriteRenderer>(e) != Some(sprite),
+            Edit::Button(Some(button)) => app.world.get::<UiButton>(e) != Some(button),
             _ => return false,
         };
         if different { ops.push(crate::canvas_ops::edit_op(e, edit)); }
@@ -125,6 +130,7 @@ pub(crate) fn begin(state: &mut EditorState, app: &App, field: &str) -> bool {
 
 pub(crate) fn finish(state: &mut EditorState, app: &mut App, field: &str, replace: bool) -> bool {
     if state.inspected_entities().len() < 2 || !is_field(field) { return false; }
+    if button::field(field) && button::shared(state, app).is_none() { return true; }
     let draft = state.numeric_draft.clone();
     if replace && (draft == MIXED || state.inspected_entities().iter().all(|&e| field_edit(&app.world, e, field, None).is_some_and(|(v, _)| v == draft))) { return true; }
     if !valid(field, &draft) {

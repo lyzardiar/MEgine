@@ -174,15 +174,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
                 ("OpenColor_BtnDisabled", "Disabled Color", button.disabled_color),
             ] { swatch(tree, state, body, id, name, rgba); }
         }
-        let name = crate::inspector_2d_actions::binding_name(&button.on_click);
         if world.get::<me_scene::UiInputField>(entity).is_none() { crate::canvas_nav_ui::implicit(tree, state, body, world, entity); }
-        let body = crate::inspector_style::event(tree, body, "UiBtnActionPickBtn", "On Click ()");
-        let event = picker_field(tree, state, "UiBtnActionPickBtn", None, name, state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some("UiBtnActionPickBtn"));
-        let mut style = tree.get(event).unwrap().style;
-        style.width = None;
-        style.flex_grow = 0.0;
-        tree.set_style(event, style);
-        tree.add_child(body, event);
+        let body = button_event(tree, state, body, Some(&button.on_click), !state.locked_entities.contains(&entity.to_bits()));
         match &button.on_click {
             ButtonClickBinding::SetText { target_name, template } => {
                 field(tree, state, body, "ActionTarget", "Target Entity", target_name, 24.0);
@@ -516,6 +509,16 @@ pub(crate) fn swatch(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
     } else { prop_row(tree, parent, &format!("{id}Row"), title) };
     let field = color_swatch_btn(tree, state, id, color);
     tree.add_child(row, field);
+}
+
+pub(crate) fn button_event(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, binding: Option<&ButtonClickBinding>, enabled: bool) -> UiNodeId {
+    use crate::inspector_2d_actions::button::{PICK, name};
+    let body = crate::inspector_style::event(tree, parent, PICK, "On Click ()");
+    let event = picker_field(tree, state, PICK, None, binding.map_or("—", name), state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(PICK));
+    tree.set_style(event, UiStyle { width: None, flex_grow: 0.0, ..tree.get(event).unwrap().style });
+    tree.add_child(body, event);
+    if !enabled { selection::disable_last(tree, body); }
+    body
 }
 
 pub(crate) fn picker(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, value: &str) -> UiNodeId {

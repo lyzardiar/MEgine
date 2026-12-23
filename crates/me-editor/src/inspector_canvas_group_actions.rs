@@ -86,7 +86,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, entity:
         if name == ADD || super::inspector_canvas_group::feedback(&app.world, entity).constrained() { add(state, app, entity, name == ADD_EXEMPT); }
         return true;
     }
-    if binding::is_check(name) { binding::edit_override(state, app, entity, name); return true; }
+    if binding::is_check(name) { crate::inspector_2d_actions::button::toggle(state, app, entity, name); return true; }
     let Some(mut group) = app.world.get::<CanvasGroup>(entity).copied() else { return true; };
     let label = match name {
         RESET if !state.is_playing => { group = CanvasGroup::default(); "Reset Canvas Group" }

@@ -280,13 +280,8 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, owner: 
 }
 
 fn handle_navigation(name: &str, state: &mut EditorState, app: &mut App, owner: Entity) -> bool {
-    if name == "UiBtnActionInteractableToggle" {
-        if let Some(mut button) = app.world.get::<UiButton>(owner).cloned()
-            && let me_scene::ButtonClickBinding::SetButtonInteractable { interactable, .. } = &mut button.on_click
-        {
-            *interactable = !*interactable;
-            edit_components(state, app, owner, "Edit Button Action", [Edit::Button(Some(button))]);
-        }
+    if name == crate::inspector_2d_actions::button::INTERACTABLE {
+        crate::inspector_2d_actions::button::toggle(state, app, owner, name);
         return true;
     }
     let Some(mut nav) = app.world.get::<UiNavigation>(owner).copied() else { return false };
