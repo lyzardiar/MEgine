@@ -26,6 +26,60 @@ pub const SWATCHES: [[f32; 4]; 12] = [
     [0.82, 0.68, 0.46, 1.0],
 ];
 
+pub(crate) fn component_color(app: &App, e: me_ecs::Entity, target: &ColorTarget) -> Option<[f32; 4]> {
+    let opaque = |[r, g, b]: [f32; 3]| [r, g, b, 1.0];
+    Some(match target {
+        ColorTarget::BaseColor => app.world.get::<MeshRenderer>(e)?.base_color,
+        ColorTarget::Emissive => opaque(app.world.get::<MeshRenderer>(e)?.emissive),
+        ColorTarget::DirectionalColor => opaque(app.world.get::<DirectionalLight>(e)?.color),
+        ColorTarget::SpotColor => opaque(app.world.get::<me_render::SpotLight>(e)?.color),
+        ColorTarget::LightColor => opaque(app.world.get::<PointLight>(e)?.color),
+        ColorTarget::CameraClear => app.world.get::<Camera3D>(e)?.clear_color,
+        _ => return None,
+    })
+}
+
+fn mixed_channels(app: &App, state: &EditorState, rgba: [f32; 4]) -> [bool; 4] {
+    let mut mixed = [false; 4];
+    if state.inspected_entities().len() < 2 || crate::asset_db::material_inspector::active(state) { return mixed; }
+    if let Some(target) = &state.color_target {
+        for &e in state.inspected_entities() {
+            let Some(color) = component_color(app, e, target) else { break; };
+            for i in 0..4 { mixed[i] |= color[i] != rgba[i]; }
+        }
+    }
+    mixed
+}
+
+pub(crate) fn apply_selection(app: &mut App, state: &mut EditorState, rgba: [f32; 4], channel: Option<usize>) -> bool {
+    use crate::{inspector_actions::{components::Value, fields}, state::CompKind as Kind};
+    if state.inspected_entities().len() < 2 || crate::asset_db::material_inspector::active(state) { return false; }
+    let kind = match state.color_target {
+        Some(ColorTarget::BaseColor | ColorTarget::Emissive) => Kind::Material,
+        Some(ColorTarget::DirectionalColor) => Kind::DirectionalLight,
+        Some(ColorTarget::LightColor) => Kind::PointLight,
+        Some(ColorTarget::SpotColor) => Kind::SpotLight,
+        Some(ColorTarget::CameraClear) => Kind::Camera,
+        _ => return false,
+    };
+    let emissive = state.color_target == Some(ColorTarget::Emissive);
+    fields::edit_selection(state, app, kind, |v| {
+        let color: &mut [f32] = match v {
+            Value::Mesh(m, _) if emissive => &mut m.emissive,
+            Value::Mesh(m, _) => &mut m.base_color,
+            Value::Directional(l) => &mut l.color,
+            Value::Point(l) => &mut l.color,
+            Value::Spot(l) => &mut l.color,
+            Value::Camera(c) => &mut c.clear_color,
+            _ => return,
+        };
+        if let Some(i) = channel {
+            if let Some(slot) = color.get_mut(i) { *slot = rgba[i]; }
+        } else { color.copy_from_slice(&rgba[..color.len()]); }
+    });
+    true
+}
+
 pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
     if let Some(mesh) = crate::asset_db::material_inspector::preview(state) {
         match state.color_target {
@@ -59,17 +113,10 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
             let Some(e) = state.inspected_entity() else {
                 return [1.0; 4];
             };
+            if let Some(color) = state.color_target.as_ref().and_then(|target| component_color(app, e, target)) { return color; }
             match &state.color_target {
-                Some(ColorTarget::BaseColor) => app.world.get::<MeshRenderer>(e).map(|m| m.base_color).unwrap_or([1.0; 4]),
-                Some(ColorTarget::Emissive) => app
-                    .world
-                    .get::<MeshRenderer>(e)
-                    .map(|m| [m.emissive[0], m.emissive[1], m.emissive[2], 1.0])
-                    .unwrap_or([0.0, 0.0, 0.0, 1.0]),
-                Some(ColorTarget::DirectionalColor) => app.world.get::<DirectionalLight>(e).map(|l| [l.color[0], l.color[1], l.color[2], 1.0]).unwrap_or([1.0; 4]),
-                Some(ColorTarget::SpotColor) => app.world.get::<me_render::SpotLight>(e).map(|l| [l.color[0], l.color[1], l.color[2], 1.0]).unwrap_or([1.0; 4]),
-                Some(ColorTarget::LightColor) => app.world.get::<PointLight>(e).map(|l| [l.color[0], l.color[1], l.color[2], 1.0]).unwrap_or([1.0; 4]),
-                Some(ColorTarget::CameraClear) => app.world.get::<Camera3D>(e).map(|c| c.clear_color).unwrap_or([0.06, 0.08, 0.12, 1.0]),
+                Some(ColorTarget::Emissive) => [0.0, 0.0, 0.0, 1.0],
+                Some(ColorTarget::CameraClear) => [0.06, 0.08, 0.12, 1.0],
                 Some(ColorTarget::Canvas(target)) => crate::timeline_2d_actions::recorded_color(state, &app.world, e, *target),
                 _ => [1.0; 4],
             }
@@ -78,6 +125,7 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
 }
 
 pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
+    if apply_selection(app, state, rgba, None) { return; }
     if crate::asset_db::material_inspector::active(state) {
         match state.color_target {
             Some(ColorTarget::BaseColor) => return crate::asset_db::material_inspector::edit_mesh(state, |mesh| mesh.base_color = rgba),
@@ -236,6 +284,7 @@ pub fn attach_color_picker(
     win: [f32; 2],
 ) {
     let rgba = current_color(app, state);
+    let mixed = mixed_channels(app, state, rgba);
     let particle = crate::inspector_particle_2d::color_target(state);
     let raw_image = state.raw_image_tint_draft.is_some();
     let graphic_effect = matches!(state.color_target, Some(ColorTarget::GraphicEffect(_)));
@@ -297,7 +346,7 @@ pub fn attach_color_picker(
     );
     let hdr = kit::row(tree, "ColorPicker::hdr", 20.0, 6.0, [0.0, 0.0]);
     let tl = kit::text_grow(tree, "ColorPicker::title", title, 12.0, pk::HI, FontKind::SansSemibold);
-    let hex_str = if numeric_channels { crate::inspector_graphic_effects::hex(rgba) } else { hex_str };
+    let hex_str = if mixed.contains(&true) { "Mixed".into() } else if numeric_channels { crate::inspector_graphic_effects::hex(rgba) } else { hex_str };
     let hx = kit::text(tree, "ColorPicker::hex", &hex_str, 11.5, pk::MUTED, FontKind::Mono, None);
     tree.add_child(hdr, tl);
     tree.add_child(hdr, hx);
@@ -341,19 +390,19 @@ pub fn attach_color_picker(
             WidgetKind::Panel,
             UiStyle { width: Some(track_w), height: Some(4.0), corner_radius: if graphic_effect { 0.0 } else { 2.0 }, fill_color: pk::INPUT_BORDER, absolute_pos: Some([0.0, 7.0]), ..Default::default() },
         );
-        let fill = tree.spawn(
-            format!("{id}::fill"),
-            WidgetKind::Panel,
-            UiStyle { width: Some((track_w * val.clamp(0.0, 1.0)).max(2.0)), height: Some(4.0), corner_radius: if graphic_effect { 0.0 } else { 2.0 }, fill_color: col, absolute_pos: Some([0.0, 7.0]), ..Default::default() },
-        );
-        let thumb = tree.spawn(
-            format!("{id}::th"),
-            WidgetKind::Panel,
-            UiStyle { width: Some(11.0), height: Some(11.0), corner_radius: 5.5, fill_color: pk::HI, absolute_pos: Some([(track_w * val.clamp(0.0, 1.0) - 5.5).clamp(0.0, track_w - 11.0), 3.5]), ..Default::default() },
-        );
         tree.add_child(hit, bg);
-        tree.add_child(hit, fill);
-        tree.add_child(hit, thumb);
+        if !mixed[channel] {
+            let fill = tree.spawn(format!("{id}::fill"), WidgetKind::Panel, UiStyle {
+                width: Some((track_w * val.clamp(0.0, 1.0)).max(2.0)), height: Some(4.0), corner_radius: if graphic_effect { 0.0 } else { 2.0 },
+                fill_color: col, absolute_pos: Some([0.0, 7.0]), ..Default::default()
+            });
+            let thumb = tree.spawn(format!("{id}::th"), WidgetKind::Panel, UiStyle {
+                width: Some(11.0), height: Some(11.0), corner_radius: 5.5, fill_color: pk::HI,
+                absolute_pos: Some([(track_w * val.clamp(0.0, 1.0) - 5.5).clamp(0.0, track_w - 11.0), 3.5]), ..Default::default()
+            });
+            tree.add_child(hit, fill);
+            tree.add_child(hit, thumb);
+        }
         tree.add_child(row, hit);
         if trail {
             crate::inspector_panel::trail::color_channel(tree, row, state, channel, val);
@@ -370,7 +419,7 @@ pub fn attach_color_picker(
             tree.add_child(pop, row);
             continue;
         }
-        let vtxt = format!("{}", (val.clamp(0.0, 1.0) * 255.0).round() as u8);
+        let vtxt = if mixed[channel] { "—".into() } else { format!("{}", (val.clamp(0.0, 1.0) * 255.0).round() as u8) };
         let vn = tree.spawn(
             format!("{id}::v"),
             WidgetKind::Label { text: vtxt, font_size: 11.0 },

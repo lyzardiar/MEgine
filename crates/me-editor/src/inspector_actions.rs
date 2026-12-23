@@ -53,13 +53,9 @@ pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
 pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &mut App) -> bool {
     if matches!(id, "Slider_ColorR" | "Slider_ColorG" | "Slider_ColorB" | "Slider_ColorA") {
         let mut c = current_color(app, state);
-        match id {
-            "Slider_ColorR" => c[0] = t,
-            "Slider_ColorG" => c[1] = t,
-            "Slider_ColorB" => c[2] = t,
-            _ => c[3] = t,
-        }
-        apply_color(app, state, c);
+        let channel = match id { "Slider_ColorR" => 0, "Slider_ColorG" => 1, "Slider_ColorB" => 2, _ => 3 };
+        c[channel] = t;
+        if !crate::color_picker::apply_selection(app, state, c, Some(channel)) { apply_color(app, state, c); }
         return true;
     }
 
@@ -211,7 +207,7 @@ pub fn handle_inspector_command(
             return true;
         }
     }
-    if name.starts_with("LightType_") { components::change_light(name, state, app, e); return true; }
+    if name.starts_with("LightType_") { components::change_light(name, state, app); return true; }
     if name.starts_with("CompCtx_") && components::context(name, state, app, e) { return true; }
 
     let locked = state.locked_entities.contains(&e.to_bits());
@@ -260,11 +256,13 @@ pub fn handle_inspector_command(
         other => {
             if locked { return false; }
             if let Some(id) = other.strip_prefix("Shader_").and_then(|s| s.parse::<u32>().ok()).filter(|id| *id <= 3) {
-                fields::mesh(state, app, e, |m| m.shading_model = id);
+                fields::edit_selection(state, app, CompKind::Material, |v| if let Value::Mesh(m, _) = v { m.shading_model = id; });
             } else if let Some(mode) = other.strip_prefix("ShadowMode_").and_then(|s| s.parse::<u8>().ok()).filter(|mode| *mode <= 3) {
-                fields::mesh(state, app, e, |m| m.cast_shadows = ShadowCastingMode::from_u8(mode));
+                fields::edit_selection(state, app, CompKind::MeshRenderer, |v| if let Value::Mesh(m, _) = v { m.cast_shadows = ShadowCastingMode::from_u8(mode); });
             } else if let Some(mid) = other.strip_prefix("MatMesh_").and_then(|s| s.parse::<u32>().ok()) {
-                if app.world.get::<me_render::SkinnedMesh3D>(e).is_none() { fields::mesh(state, app, e, |m| m.mesh_id = mid); }
+                if state.inspected_entities().iter().all(|&e| app.world.get::<me_render::SkinnedMesh3D>(e).is_none()) {
+                    fields::edit_selection(state, app, CompKind::MeshFilter, |v| if let Value::Mesh(m, _) = v { m.mesh_id = mid; });
+                }
             } else if let Some(i) = other.strip_prefix("SetTag_").and_then(|s| s.parse::<usize>().ok())
                 && let Some(&tag) = UNITY_TAGS.get(i)
             {
@@ -320,7 +318,7 @@ pub(crate) fn begin_number_edit(state: &mut EditorState, app: &App, field: &str)
     if !material_inspector::active(state) && state.inspected_entity().is_none_or(|e| state.locked_entities.contains(&e.to_bits())) { return; }
     let draft = if let Some(axis) = transforms::Axis::parse(field) { axis.draft(state, app) }
         else if let Some(param) = animator::number(field) { param.read(state, app) }
-        else { fields::read(state, app, field).map(|v| v.to_string()) };
+        else { fields::draft(state, app, field) };
     let Some(draft) = draft else { return; };
     state.numeric_field = Some(field.into());
     state.numeric_draft = draft;
@@ -334,7 +332,7 @@ pub(crate) fn finite_number(input: &str) -> Option<f32> {
 
 pub(crate) fn valid_number(field: &str, state: &EditorState) -> bool {
     let input = &state.numeric_draft;
-    if input == transforms::MIXED && state.canvas_replace_draft && transforms::Axis::parse(field).is_some() { return true; }
+    if input == transforms::MIXED && state.canvas_replace_draft && (transforms::Axis::parse(field).is_some() || fields::supports(field)) { return true; }
     if matches!(animator::number(field), Some(animator::Number::Int(_))) { input.trim().parse::<i32>().is_ok() }
     else { finite_number(input).is_some() }
 }

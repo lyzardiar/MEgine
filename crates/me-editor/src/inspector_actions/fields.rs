@@ -8,9 +8,13 @@ use me_render::MeshRenderer;
 use me_scene::{MaterialMaps, TransactionBatch};
 
 pub(crate) struct Preview {
-    entity: Entity,
-    inspected: Option<Entity>,
+    inspected: Vec<Entity>,
     kind: Kind,
+    targets: Vec<Baseline>,
+}
+
+struct Baseline {
+    entity: Entity,
     before: Value,
     transform: Option<LocalTransform>,
 }
@@ -44,7 +48,7 @@ fn set_live(app: &mut App, e: Entity, value: Value) {
     }
 }
 
-impl Preview {
+impl Baseline {
     fn sample(&self, value: &Value) -> Option<LocalTransform> {
         let mut tr = self.transform?;
         if let (Value::Timeline(tl), Value::Timeline(before)) = (value, &self.before)
@@ -59,29 +63,51 @@ impl Preview {
     fn apply(&self, app: &mut App, value: Value) {
         if let Some(tr) = self.sample(&value) { set_live(app, self.entity, Value::Transform(tr)); }
         set_live(app, self.entity, value);
+    }
+}
+
+impl Preview {
+    fn capture(state: &EditorState, app: &App, entities: &[Entity], kind: Kind) -> Option<Self> {
+        let targets = entities.iter().map(|&entity| {
+            let before = Value::read(app, entity, kind)?;
+            let transform = if kind == Kind::Timeline { app.world.get::<LocalTransform>(entity).copied() } else { None };
+            Some(Baseline { entity, before, transform })
+        }).collect::<Option<_>>()?;
+        Some(Self { inspected: state.inspected_entities().to_vec(), kind, targets })
+    }
+
+    fn valid(&self, state: &EditorState, app: &App) -> bool {
+        self.inspected == state.inspected_entities() && self.targets.iter().all(|t|
+            super::components::editable(state, t.entity, self.kind) && super::components::exists(app, t.entity, self.kind))
+    }
+
+    fn apply(&self, app: &mut App, values: Vec<Value>) {
+        for (target, value) in self.targets.iter().zip(values) { target.apply(app, value); }
         app.tick_edit_only();
     }
 
-    fn commit(self, state: &mut EditorState, app: &mut App, value: Value) {
-        if value == self.before { return; }
-        let transform = self.sample(&value).filter(|tr| self.transform != Some(*tr));
-        let mut ops = vec![value.op(self.entity)];
-        if let Some(tr) = transform { ops.push(Value::Transform(tr).op(self.entity)); }
-        state.commit_tx(app, TransactionBatch { label: format!("Edit {}", self.kind.label()), ops });
+    fn commit(&self, state: &mut EditorState, app: &mut App, values: Vec<Value>) -> bool {
+        let edits = self.targets.iter().zip(values).filter(|(t, v)| t.before != *v);
+        if self.kind != Kind::Timeline {
+            return super::components::commit_values(state, app, self.kind, edits.map(|(t, v)| (t.entity, v)).collect(), "Edit");
+        }
+        let mut ops = Vec::new();
+        for (target, value) in edits {
+            let tr = target.sample(&value).filter(|tr| target.transform != Some(*tr));
+            ops.push(value.op(target.entity));
+            if let Some(tr) = tr { ops.push(Value::Transform(tr).op(target.entity)); }
+        }
+        !ops.is_empty() && state.commit_tx(app, TransactionBatch { label: format!("Edit {}", self.kind.label()), ops }).is_some()
     }
 
     pub(crate) fn finish(self, state: &mut EditorState, app: &mut App, commit: bool) {
-        let next = Value::read(app, self.entity, self.kind);
-        if let Some(tr) = self.transform { set_live(app, self.entity, Value::Transform(tr)); }
-        set_live(app, self.entity, self.before.clone());
-        if commit && self.inspected == state.inspected_entity() && !state.locked_entities.contains(&self.entity.to_bits())
-            && let Some(value) = next && value != self.before
-        {
-            self.commit(state, app, value);
-        } else {
-            if self.kind == Kind::Timeline { crate::tool_state::SelectedKeyframe::sync(state, app); }
-            app.tick_edit_only();
-        }
+        let next = if commit && self.valid(state, app) {
+            self.targets.iter().map(|t| Value::read(app, t.entity, self.kind)).collect::<Option<Vec<_>>>()
+        } else { None };
+        for t in &self.targets { t.apply(app, t.before.clone()); }
+        if next.is_some_and(|values| self.commit(state, app, values)) { return; }
+        if self.kind == Kind::Timeline { crate::tool_state::SelectedKeyframe::sync(state, app); }
+        app.tick_edit_only();
     }
 }
 
@@ -104,26 +130,29 @@ pub(crate) fn animator<R>(state: &mut EditorState, app: &mut App, change: impl F
 }
 
 fn edit_with<R>(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind, change: impl FnOnce(&mut EditorState, &mut Value) -> R) -> Option<R> {
-    if state.locked_entities.contains(&e.to_bits()) { return None; }
-    let inspected = state.inspected_entity();
-    if let Some(preview) = state.prefab_drag.as_ref().and_then(|drag| drag.component.as_ref()) {
-        if preview.entity != e || preview.kind != kind || preview.inspected != inspected { return None; }
-        let mut value = preview.before.clone();
-        let result = change(state, &mut value);
-        state.prefab_drag.as_ref()?.component.as_ref()?.apply(app, value);
-        return Some(result);
-    }
-    let before = Value::read(app, e, kind)?;
-    let transform = if kind == Kind::Timeline { app.world.get::<LocalTransform>(e).copied() } else { None };
-    let mut value = before.clone();
-    let result = change(state, &mut value);
-    let preview = Preview { entity: e, inspected, kind, before, transform };
-    if let Some(drag) = state.prefab_drag.as_mut() {
-        preview.apply(app, value);
-        drag.component = Some(Box::new(preview));
-    } else if state.is_playing {
-        preview.apply(app, value);
-    } else { preview.commit(state, app, value); }
+    edit_targets(state, app, &[e], kind, |state, values| change(state, &mut values[0]))
+}
+
+pub(crate) fn edit_selection(state: &mut EditorState, app: &mut App, kind: Kind, change: impl Fn(&mut Value)) {
+    let targets = state.inspected_entities().to_vec();
+    edit_targets(state, app, &targets, kind, |_, values| values.iter_mut().for_each(change));
+}
+
+fn edit_targets<R>(state: &mut EditorState, app: &mut App, targets: &[Entity], kind: Kind, change: impl FnOnce(&mut EditorState, &mut [Value]) -> R) -> Option<R> {
+    if targets.is_empty() || targets.iter().any(|&e| !super::components::editable(state, e, kind)) { return None; }
+    let drag = state.prefab_drag.as_ref().and_then(|drag| drag.component.as_deref());
+    let initial = if drag.is_none() { Some(Preview::capture(state, app, targets, kind)?) } else { None };
+    let preview = drag.or(initial.as_ref())?;
+    if preview.kind != kind || !preview.targets.iter().map(|t| t.entity).eq(targets.iter().copied()) || !preview.valid(state, app) { return None; }
+    let mut values: Vec<_> = preview.targets.iter().map(|t| t.before.clone()).collect();
+    let result = change(state, &mut values);
+    if let Some(initial) = initial {
+        if let Some(drag) = state.prefab_drag.as_mut() {
+            initial.apply(app, values);
+            drag.component = Some(Box::new(initial));
+        } else if state.is_playing { initial.apply(app, values); }
+        else { initial.commit(state, app, values); }
+    } else { state.prefab_drag.as_ref()?.component.as_ref()?.apply(app, values); }
     Some(result)
 }
 
@@ -139,14 +168,23 @@ struct Number {
     kind: Kind,
     min: f32,
     max: f32,
+    read: fn(&App, Entity) -> Option<f32>,
     slot: fn(&mut Value) -> &mut f32,
 }
 
 // Keep pointer positions, typed values and the displayed track on the same scale.
 fn number(id: &str, duration: f32) -> Option<Number> {
+    macro_rules! component {
+        (Mesh) => { MeshRenderer };
+        (Directional) => { me_render::DirectionalLight };
+        (Point) => { me_render::PointLight };
+        (Spot) => { me_render::SpotLight };
+        (Camera) => { me_render::Camera3D };
+        (Timeline) => { me_anim::TimelinePlayer };
+    }
     macro_rules! bind {
         ($kind:ident, $variant:ident.$member:ident $([$index:literal])?, $min:expr, $max:expr) => {
-            Number { kind: Kind::$kind, min: $min, max: $max, slot: |v| {
+            Number { kind: Kind::$kind, min: $min, max: $max, read: |app, e| Some(app.world.get::<component!($variant)>(e)?.$member $([$index])?), slot: |v| {
                 let Value::$variant(c, ..) = v else { unreachable!("mismatched Inspector binding") };
                 &mut c.$member $([$index])?
             } }
@@ -171,6 +209,7 @@ fn number(id: &str, duration: f32) -> Option<Number> {
         "Slider_SpotShadowBias" => bind!(SpotLight, Spot.shadow_bias, 0.0, 0.05),
         "Slider_SpotShadowNear" => bind!(SpotLight, Spot.shadow_near, 0.05, 2.0),
         "Slider_CamFov" => bind!(Camera, Camera.fov_y_degrees, 20.0, 120.0),
+        "Slider_CamOrtho" => bind!(Camera, Camera.orthographic_size, 0.01, 50.0),
         "Slider_CamNear" => bind!(Camera, Camera.near, 0.02, 5.0),
         "Slider_CamFar" => bind!(Camera, Camera.far, 20.0, 2000.0),
         "Slider_TlTime" => bind!(Timeline, Timeline.time, 0.0, duration.max(0.0)),
@@ -195,10 +234,16 @@ pub(crate) fn supports(field: &str) -> bool { number(control(field), 0.0).is_som
 
 pub(crate) fn read(state: &EditorState, app: &App, field: &str) -> Option<f32> {
     let n = number(control(field), 0.0)?;
-    let mut value = if n.kind == Kind::Material && let Some(mesh) = material_inspector::preview(state) {
-        Value::Mesh(mesh, MaterialMaps::default())
-    } else { Value::read(app, state.inspected_entity()?, n.kind)? };
-    Some(*(n.slot)(&mut value))
+    if n.kind == Kind::Material && let Some(mesh) = material_inspector::preview(state) {
+        return Some(*(n.slot)(&mut Value::Mesh(mesh, MaterialMaps::default())));
+    }
+    super::header::common(state, app, n.read).flatten()
+}
+
+pub(super) fn draft(state: &EditorState, app: &App, field: &str) -> Option<String> {
+    let n = number(control(field), 0.0)?;
+    if !material_inspector::active(state) && state.inspected_entities().iter().any(|&e| !super::components::editable(state, e, n.kind) || !super::components::exists(app, e, n.kind)) { return None; }
+    Some(read(state, app, field).map_or_else(|| super::transforms::MIXED.to_owned(), |v| v.to_string()))
 }
 
 pub(crate) fn set(state: &mut EditorState, app: &mut App, field: &str, input: f32, fraction: bool) -> bool {
@@ -215,6 +260,7 @@ pub(crate) fn set(state: &mut EditorState, app: &mut App, field: &str, input: f3
         } else {
             match id {
                 "Slider_CamFov" => input.clamp(15.0, 140.0),
+                "Slider_CamOrtho" => input.clamp(0.01, 10000.0),
                 "Slider_CamNear" | "Slider_CamFar" => input.max(0.01),
                 "Slider_DirLightIntensity" | "Slider_LightIntensity" => input.max(0.0),
                 "Slider_LightRange" => input.max(0.05),
@@ -240,7 +286,7 @@ pub(crate) fn set(state: &mut EditorState, app: &mut App, field: &str, input: f3
             change(&mut value);
             if let Value::Mesh(next, _) = value { *mesh = next; }
         });
-    } else if let Some(e) = state.inspected_entity() { edit(state, app, e, n.kind, change); }
+    } else if !state.inspected_entities().is_empty() { edit_selection(state, app, n.kind, change); }
     else { return false; }
     true
 }

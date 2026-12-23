@@ -318,12 +318,12 @@ pub(crate) fn light_types(state: &EditorState, app: &App, current: Kind) -> Vec<
             Kind::PointLight => ("LightType_Point", "Point"),
             _ => ("LightType_Spot", "Spot"),
         };
-        let enabled = state.inspected_entity().is_some_and(|e| !state.locked_entities.contains(&e.to_bits()) && (kind == current || !exists(app, e, kind)));
+        let enabled = state.inspected_entities().iter().all(|&e| editable(state, e, current) && exists(app, e, current) && (kind == current || !exists(app, e, kind)));
         item_ex(id, None, label, "", enabled, kind == current)
     }).collect()
 }
 
-pub(super) fn change_light(name: &str, state: &mut EditorState, app: &mut App, e: Entity) {
+pub(super) fn change_light(name: &str, state: &mut EditorState, app: &mut App) {
     let to = match name {
         "LightType_Directional" => Kind::DirectionalLight,
         "LightType_Point" => Kind::PointLight,
@@ -331,23 +331,25 @@ pub(super) fn change_light(name: &str, state: &mut EditorState, app: &mut App, e
         _ => return,
     };
     let Some(from) = state.context_comp.filter(|k| LIGHTS.contains(k)) else { return; };
-    if exists(app, e, to) || state.locked_entities.contains(&e.to_bits()) { return; }
-    let (color, intensity, range, cast_shadows) = match Value::read(app, e, from) {
-        Some(Value::Directional(v)) => (v.color, v.intensity, PointLight::default().range, v.cast_shadows),
-        Some(Value::Point(v)) => (v.color, v.intensity, v.range, true),
-        Some(Value::Spot(v)) => (v.color, v.intensity, v.range, v.cast_shadows),
-        _ => return,
-    };
-    let next = match to {
-        Kind::DirectionalLight => Value::Directional(DirectionalLight { color, intensity, cast_shadows }),
-        Kind::PointLight => Value::Point(PointLight { color, intensity, range }),
-        _ => Value::Spot(SpotLight { color, intensity, range, cast_shadows, ..Default::default() }.normalized()),
-    };
-    let Some(remove) = remove_op(e, from) else { return; };
-    if state.commit_tx(app, TransactionBatch { label: "Change Light Type".into(), ops: vec![remove, next.op(e)] }).is_some() {
+    let mut ops = Vec::new();
+    for &e in state.inspected_entities() {
+        if exists(app, e, to) || !editable(state, e, from) { return; }
+        let (color, intensity, range, cast_shadows) = match Value::read(app, e, from) {
+            Some(Value::Directional(v)) => (v.color, v.intensity, PointLight::default().range, v.cast_shadows),
+            Some(Value::Point(v)) => (v.color, v.intensity, v.range, true),
+            Some(Value::Spot(v)) => (v.color, v.intensity, v.range, v.cast_shadows),
+            _ => return,
+        };
+        let next = match to {
+            Kind::DirectionalLight => Value::Directional(DirectionalLight { color, intensity, cast_shadows }),
+            Kind::PointLight => Value::Point(PointLight { color, intensity, range }),
+            _ => Value::Spot(SpotLight { color, intensity, range, cast_shadows, ..Default::default() }.normalized()),
+        };
+        let Some(remove) = remove_op(e, from) else { return; };
+        ops.extend([remove, next.op(e)]);
+    }
+    if !ops.is_empty() && state.commit_tx(app, TransactionBatch { label: "Change Light Type".into(), ops }).is_some() {
         state.context_comp = Some(to);
-        state.fold_light = false;
-        state.canvas_fields_folded.remove("Fold_PointLight");
-        state.canvas_fields_folded.remove("Fold_SpotLight");
+        selection::expand(state, to);
     }
 }

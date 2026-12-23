@@ -292,8 +292,13 @@ pub(crate) fn slider_track(tree: &mut UiTree, parent: UiNodeId, id: &str, label:
 }
 
 pub(crate) fn slider_bar(tree: &mut UiTree, r: UiNodeId, id: &str, value: f32, min: f32, max: f32) {
+    slider_rail(tree, r, id);
     let t = ((value - min) / (max - min).max(1e-4)).clamp(0.0, 1.0);
     let t = if t.is_finite() { t } else { 0.0 };
+    SLIDER_FRACTIONS.with(|s| s.borrow_mut().push((id.to_owned(), t)));
+}
+
+fn slider_rail(tree: &mut UiTree, r: UiNodeId, id: &str) {
     let hit = tree.spawn(
         id,
         WidgetKind::Panel,
@@ -306,7 +311,6 @@ pub(crate) fn slider_bar(tree: &mut UiTree, r: UiNodeId, id: &str, value: f32, m
     );
     tree.add_child(hit, track);
     tree.add_child(r, hit);
-    SLIDER_FRACTIONS.with(|s| s.borrow_mut().push((id.to_owned(), t)));
 }
 
 pub fn slider_row(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, value: f32, min: f32, max: f32) {
@@ -336,9 +340,21 @@ pub(crate) fn inspector_slider(tree: &mut UiTree, state: &EditorState, parent: U
     inspector_slider_range(tree, state, parent, id, label, value, limits);
 }
 
-pub(crate) fn inspector_slider_range(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, label: &str, value: f32, (min, max): (f32, f32)) {
-    let row = slider_track(tree, parent, id, label, value, min, max);
-    if number_box(tree, state, row, &format!("{id}_Val"), value, None) {
+pub(crate) fn inspector_slider_range(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, label: &str, value: f32, limits: (f32, f32)) {
+    selection_slider(tree, state, parent, id, label, Some(value), limits);
+}
+
+pub(crate) fn selection_slider(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, label: &str, value: Option<f32>, (min, max): (f32, f32)) {
+    let field = format!("{id}_Val");
+    let invalid = if let Some(value) = value {
+        let row = slider_track(tree, parent, id, label, value, min, max);
+        number_box(tree, state, row, &field, value, None)
+    } else {
+        let row = property_rows(tree, parent, &format!("{id}_Row"), label, 108.0, 4.0).1;
+        slider_rail(tree, row, id);
+        number_text(tree, state, row, &field, crate::inspector_actions::transforms::MIXED.into(), false, None)
+    };
+    if invalid {
         property_message(tree, parent, &format!("{id}_Error"), "Enter a finite number.", pk::ERR);
     }
 }

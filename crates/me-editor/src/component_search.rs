@@ -110,7 +110,10 @@ fn results<'a>(state: &'a EditorState, app: &App) -> std::borrow::Cow<'a, [MenuE
     let mesh = state.inspected_entity().and_then(|e| app.world.get::<me_render::MeshRenderer>(e));
     let skin = state.inspected_entity().and_then(|e| app.world.get::<me_render::SkinnedMesh3D>(e));
     let entries = match state.open_menu {
-        OpenMenu::MeshPick if skin.is_none() => crate::menus::mesh_entries(mesh, state),
+        OpenMenu::MeshPick if skin.is_none() => {
+            let shared = mesh.filter(|m| state.inspected_entities().iter().all(|&e| app.world.get::<me_render::MeshRenderer>(e).is_some_and(|other| other.mesh_id == m.mesh_id)));
+            crate::menus::mesh_entries(shared, state)
+        }
         OpenMenu::MeshPick | OpenMenu::TexturePick(_) | OpenMenu::MaterialPick | OpenMenu::AnimationPick(_) => {
             if state.open_menu == OpenMenu::MeshPick && let Some(reason) = state.inspected_entity().and_then(|e| crate::skinning_3d::read_only(state, e)) {
                 return Cow::Owned(vec![item_ex("SkinNone", None, reason, "", false, false)]);

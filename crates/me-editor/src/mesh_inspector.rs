@@ -166,7 +166,7 @@ pub fn build_unity_mesh_sections(
     }
 }
 
-fn shader_name(model: u32) -> &'static str {
+pub(crate) fn shader_name(model: u32) -> &'static str {
     match model { 1 => "Stylized Toon", 2 => "Unlit", 3 => "Standard", _ => "Standard (PBR)" }
 }
 

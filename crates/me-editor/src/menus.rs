@@ -349,7 +349,8 @@ pub fn attach_active_popover(
             (anchor, entries)
         }
         OpenMenu::ShaderPick => {
-            let cur = mesh.map(|m| m.shading_model).unwrap_or(u32::MAX);
+            let cur = mesh.filter(|m| crate::asset_db::material_inspector::active(state) || state.inspected_entities().iter().all(|&e|
+                app.world.get::<MeshRenderer>(e).is_some_and(|other| other.shading_model == m.shading_model))).map(|m| m.shading_model).unwrap_or(u32::MAX);
             (
                 "CycleShaderBtn",
                 vec![
@@ -367,14 +368,15 @@ pub fn attach_active_popover(
             (anchor, crate::inspector_actions::components::light_types(state, app, kind))
         }
         OpenMenu::ShadowModePick => {
-            let cur = mesh.map(|m| m.cast_shadows).unwrap_or(ShadowCastingMode::On);
+            let cur = mesh.filter(|m| state.inspected_entities().iter().all(|&e|
+                app.world.get::<MeshRenderer>(e).is_some_and(|other| other.cast_shadows == m.cast_shadows))).map(|m| m.cast_shadows);
             (
                 "ShadowModePickBtn",
                 vec![
-                    item_ex("ShadowMode_0", None, "Off", "", true, cur == ShadowCastingMode::Off),
-                    item_ex("ShadowMode_1", None, "On", "", true, cur == ShadowCastingMode::On),
-                    item_ex("ShadowMode_2", None, "Two Sided", "", true, cur == ShadowCastingMode::TwoSided),
-                    item_ex("ShadowMode_3", None, "Shadows Only", "", true, cur == ShadowCastingMode::ShadowsOnly),
+                    item_ex("ShadowMode_0", None, "Off", "", true, cur == Some(ShadowCastingMode::Off)),
+                    item_ex("ShadowMode_1", None, "On", "", true, cur == Some(ShadowCastingMode::On)),
+                    item_ex("ShadowMode_2", None, "Two Sided", "", true, cur == Some(ShadowCastingMode::TwoSided)),
+                    item_ex("ShadowMode_3", None, "Shadows Only", "", true, cur == Some(ShadowCastingMode::ShadowsOnly)),
                 ],
             )
         }

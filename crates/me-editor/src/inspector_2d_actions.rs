@@ -322,13 +322,16 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
             Edit::Sprite(Some(sprite))
         }
         "CamProjPickBtn" | "CamClearFlagsPickBtn" => {
-            let Some(mut camera) = world.get::<Camera3D>(entity).copied() else { return };
-            if picker == "CamProjPickBtn" {
-                camera.projection = if index == Some(1) { CameraProjection::Orthographic } else { CameraProjection::Perspective };
-            } else {
-                camera.clear_flags = if index == Some(1) { CameraClearFlags::SolidColor } else { CameraClearFlags::Skybox };
-            }
-            Edit::Camera(Some(camera))
+            if !matches!(index, Some(0 | 1)) { return; }
+            crate::inspector_actions::fields::edit_selection(state, app, crate::state::CompKind::Camera, |v| {
+                let crate::inspector_actions::components::Value::Camera(camera) = v else { return; };
+                if picker == "CamProjPickBtn" {
+                    camera.projection = if index == Some(1) { CameraProjection::Orthographic } else { CameraProjection::Perspective };
+                } else {
+                    camera.clear_flags = if index == Some(1) { CameraClearFlags::SolidColor } else { CameraClearFlags::Skybox };
+                }
+            });
+            return;
         }
         "CanvasScaleModePickBtn" => {
             let Some(mut scaler) = world.get::<CanvasScaler>(entity).copied() else { return };
