@@ -546,9 +546,15 @@ pub(crate) fn navigate(state: &mut EditorState, app: &mut App, code: KeyCode, sh
             let controls = state.animator2d.blend.controls.borrow();
             if controls.is_empty() { return false; }
             let current = state.animator2d.blend.focus.as_ref().and_then(|id| controls.iter().position(|control| control == id));
-            let next = current.map_or(if shift { controls.len() - 1 } else { 0 }, |i| {
-                if shift { (i + controls.len() - 1) % controls.len() } else { (i + 1) % controls.len() }
-            });
+            // Enter the selected node or edge first. Reverse Tab still reaches all parameter fields above it.
+            let next = match current {
+                Some(i) if shift => (i + controls.len() - 1) % controls.len(),
+                Some(i) => (i + 1) % controls.len(),
+                None if shift => controls.len() - 1,
+                None if state.tools.anim_sidebar == crate::tool_state::AnimatorSidebarTab::Parameters && !controls[0].starts_with("AnimTab_") =>
+                    controls.iter().position(|id| matches!(id.as_str(), "AnimSSMSource" | "AnimBtMotion")).unwrap_or(0),
+                None => 0,
+            };
             controls[next].clone()
         };
         set_focus(state, &next);
