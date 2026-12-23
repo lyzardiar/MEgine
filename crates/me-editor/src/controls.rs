@@ -873,6 +873,11 @@ impl EditorInputController {
             return;
         }
         if state.open_menu != OpenMenu::SceneContext { state.scene_ctx_point_2d = None; }
+        if matches!(state.open_menu, OpenMenu::HierContext | OpenMenu::SceneContext) && let Some(kind) = crate::scene_ops::create::menu_kind(&name) {
+            state.create_from_menu(kind, app);
+            state.close_menus();
+            return;
+        }
         if crate::inspector_ik2d::keep_picker_open(state, &name) || crate::inspector_panel::line_renderer_2d::keep_color_menu(state, &name) || crate::inspector_raw_image::keep_menu(state, &name) || crate::inspector_2d::inspector_sprite_shape_2d::actions::keep_menu(state, &name) {
             handle_unity_command(&name, state, app, renderer.as_deref_mut());
             return;

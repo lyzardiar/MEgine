@@ -90,7 +90,7 @@ impl EditorState {
     }
 }
 
-fn unique_sibling_name(used: &mut HashSet<String>, name: &str) -> String {
+pub(super) fn unique_sibling_name(used: &mut HashSet<String>, name: &str) -> String {
     if used.insert(name.into()) { return name.into(); }
     let (base, mut index) = name.strip_suffix(')').and_then(|s| s.rsplit_once(" ("))
         .and_then(|(base, n)| Some((base, n.parse::<u32>().ok()? as u64))).unwrap_or((name, 0));

@@ -7,12 +7,11 @@ use crate::state::{EditorState, FocusedInput, ViewportTab};
 use me_ecs::bevy_ecs::system::RunSystemOnce;
 use me_anim::TimelinePlayer;
 use me_app::{App, Time};
-use me_audio::{AudioListener, AudioSource};
 use crate::state::audio::{self, Lifecycle};
 use me_base::Vec3;
 use me_ecs::{Entity, LocalTransform, ParentEntity};
 use me_physics::{BodyKind, Collider3D, ColliderShape3D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D, reset_physics_2d, reset_physics_3d, sync_bodies_and_colliders_2d, sync_bodies_and_colliders_3d};
-use me_render::{Camera3D, DirectionalLight, SceneRenderer};
+use me_render::SceneRenderer;
 use me_scene::{
     capture_scene_document, restore_scene_snapshot, save_prefab_subtree, scene_record_id, SceneActive, SceneName, SceneOp, TransactionBatch, TransactionLog,
 };
@@ -429,79 +428,6 @@ impl EditorState {
         }
     }
 
-    /// Unity-complete GameObject factory: Empty, Child, 6 3D Primitives, Lights, Camera, Audio, Timeline, Physics.
-    pub fn spawn_gameobject(&mut self, kind: &str, parent: Option<Entity>, app: &mut App) {
-        let count = app.world.entities().len();
-        let offset_x = ((count % 5) as f32 - 2.0) * 1.1;
-        let translation = if parent.is_some() {
-            [0.0, 0.5, 0.0]
-        } else if let Some((_, hit_pt)) = self.scene_ctx_hit.take() {
-            [hit_pt.x, hit_pt.y + 0.5, hit_pt.z]
-        } else {
-            [offset_x, if matches!(kind, "physics_box" | "spot_light") { 3.0 } else { 1.0 }, 0.0]
-        };
-        if matches!(kind, "audio_source" | "audio_listener") {
-            if self.is_playing { return; }
-            if audio::host(app).is_some() {
-                let source = (kind == "audio_source").then(audio::Source::default);
-                let name = if source.is_some() { "Audio Source" } else { "Audio Listener" };
-                audio::actions::create(self, app, name.into(), parent, source, translation);
-                return;
-            }
-        }
-        let (name, mesh, point_light) = match kind {
-            "empty" | "child" => (format!("GameObject_{count}"), None, None),
-            "sphere" => (format!("Sphere_{count}"), Some((1, [0.92, 0.45, 0.24, 1.0], 0.5, 0.25, 0)), None),
-            "plane" => (format!("Plane_{count}"), Some((2, [0.42, 0.46, 0.52, 1.0], 0.05, 0.8, 0)), None),
-            "capsule" => (format!("Capsule_{count}"), Some((3, [0.40, 0.82, 0.65, 1.0], 0.2, 0.32, 0)), None),
-            "cylinder" => (format!("Cylinder_{count}"), Some((4, [0.76, 0.58, 0.92, 1.0], 0.25, 0.35, 0)), None),
-            "quad" => (format!("Quad_{count}"), Some((5, [0.88, 0.88, 0.92, 1.0], 0.05, 0.6, 0)), None),
-            "light" | "point_light" => (format!("PointLight_{count}"), None, Some(([1.0, 0.82, 0.52], 12.0, 14.0))),
-            "spot_light" => (format!("SpotLight_{count}"), None, None),
-            "dir_light" => (format!("DirectionalLight_{count}"), None, None),
-            "camera" => (format!("Camera_{count}"), None, None),
-            "audio_source" => (format!("AudioSource_{count}"), None, None),
-            "audio_listener" => (format!("AudioListener_{count}"), None, None),
-            "timeline_director" => (format!("TimelineDirector_{count}"), None, None),
-            "physics_box" => (format!("PhysicsCube_{count}"), Some((0, [0.30, 0.78, 0.62, 1.0], 0.15, 0.4, 0)), None),
-            _ => (format!("Cube_{count}"), Some((0, [0.28, 0.62, 0.96, 1.0], 0.2, 0.35, 0)), None),
-        };
-        let batch = TransactionBatch {
-            label: format!("create_{kind}"),
-            ops: vec![if kind == "spot_light" { SceneOp::SpawnSpotLight { name, translation } } else { SceneOp::Spawn {
-                name,
-                tag: "EditorCreated".into(),
-                translation,
-                rotation: [0.0, 0.0, 0.0, 1.0],
-                scale: [1.0, 1.0, 1.0],
-                mesh,
-                point_light,
-            }}],
-        };
-        if let Some(spawned) = self.commit_tx(app, batch)
-            && let Some(&e) = spawned.first()
-        {
-            if let Some(p) = parent {
-                let reparent = TransactionBatch {
-                    label: "set_parent".into(),
-                    ops: vec![SceneOp::SetParent { entity_bits: e.to_bits(), parent_bits: Some(p.to_bits()) }],
-                };
-                let _ = self.commit_tx(app, reparent);
-            }
-            match kind {
-                "dir_light" => { app.world.entity_mut(e).insert(DirectionalLight::default()); }
-                "camera" => { app.world.entity_mut(e).insert(Camera3D { active: false, ..Default::default() }); }
-                "audio_source" => { app.world.entity_mut(e).insert(AudioSource { clip_id: "chime".into(), ..Default::default() }); }
-                "audio_listener" => { app.world.entity_mut(e).insert(AudioListener::default()); }
-                "timeline_director" => { app.world.entity_mut(e).insert(TimelinePlayer { duration: 5.0, looping: true, ..Default::default() }); }
-                "physics_box" => { app.world.entity_mut(e).insert((RigidBody3D::default(), Collider3D::default())); }
-                _ => {}
-            }
-            app.tick_edit_only();
-            self.select_entity(Some(e), app);
-        }
-    }
-
     /// Unity `Create Empty Parent`: wraps selected entity under a new parent at its current origin.
     pub fn create_empty_parent_selected(&mut self, app: &mut App) {
         let Some(child) = self.selected else { return };
@@ -859,6 +785,7 @@ impl EditorState {
 #[path = "scene_physics_3d_tests.rs"]
 mod physics_3d_tests;
 
+pub(crate) mod create;
 mod duplicate;
 mod history;
 

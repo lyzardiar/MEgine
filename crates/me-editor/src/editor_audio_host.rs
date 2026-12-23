@@ -118,7 +118,7 @@ fn audio_source(value: Source, previous: Option<&AudioSource>) -> AudioSource {
 
 fn plan(app: &App, label: &str, edit: Mutation) -> Option<TransactionBatch> {
     use me_ecs::LocalTransform;
-    use me_scene::{SceneName, SceneOp, SerializedAudioSource};
+    use me_scene::{SceneOp, SerializedAudioSource};
     let op = match edit {
         Mutation::Source(entity, value) => {
             let previous = app.world.get::<AudioSource>(entity);
@@ -126,12 +126,9 @@ fn plan(app: &App, label: &str, edit: Mutation) -> Option<TransactionBatch> {
             SceneOp::SetAudioSource { entity_bits: entity.to_bits(), value }
         }
         Mutation::Create { name, parent, source, position } => {
-            let mut authored = me_ecs::World::new();
-            let mut entity = authored.spawn((SceneName(name), LocalTransform::from_translation(Vec3::from_array(position))));
-            if let Some(source) = source { entity.insert(audio_source(source, None)); } else { entity.insert(AudioListener::default()); }
-            let entity = entity.id();
-            let subtree = me_scene::capture_scene_subtree(&mut authored, entity)?;
-            SceneOp::PasteSubtree { subtree: Box::new(subtree), parent, root_offset: [0.0; 3] }
+            crate::scene_ops::create::plan(app, parent, &name, LocalTransform::from_translation(Vec3::from_array(position)), |entity| {
+                if let Some(source) = source { entity.insert(audio_source(source, None)); } else { entity.insert(AudioListener::default()); }
+            })?
         }
     };
     Some(TransactionBatch { label: label.into(), ops: vec![op] })

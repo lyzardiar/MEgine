@@ -48,19 +48,7 @@ pub(crate) fn create(state: &mut EditorState, app: &mut App, name: String, paren
     if state.is_playing || state.is_paused { return false; }
     let label = if source.is_some() { "Create Audio Source" } else { "Create Audio Listener" };
     let Some(batch) = host(app).and_then(|host| host.plan(app, label, Mutation::Create { name, parent, source, position })) else { return false };
-    let Some(entity) = state.commit_tx(app, batch).and_then(|entities| entities.first().copied()) else { return false; };
-    importer::invalidate_preview(state, app);
-    state.focus_panel = FocusPanel::Hierarchy;
-    state.select_entity(Some(entity), app);
-    true
-}
-
-pub(crate) fn create_source_from_menu(state: &mut EditorState, app: &mut App) {
-    if state.is_playing { return; }
-    let parent = state.selected.filter(|&entity| app.world.get::<me_ecs::LocalTransform>(entity).is_some()
-        && !crate::inspector_panel::prefab::prefab_ops::child_locked(app, entity));
-    let position = if parent.is_some() { [0.0, 0.5, 0.0] } else { state.scene_ctx_hit.take().map_or(state.cam_target, |(_, point)| point).to_array() };
-    create(state, app, "Audio Source".into(), parent, Some(Source::default()), position);
+    state.commit_creation(app, batch)
 }
 
 pub(crate) fn editable_source(state: &EditorState) -> Option<Entity> {

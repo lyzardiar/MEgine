@@ -4,6 +4,92 @@ use me_ecs::ParentEntity;
 use me_physics::{Collider3D, RigidBody2D, RigidBody3D};
 use me_scene::{MaterialMaps, SceneActive, SceneLayer, SceneStatic, SceneTag, TextureReference};
 
+#[test]
+fn creation_replays_every_preset_as_one_child_transaction() {
+    let (mut p, [a, parent, ..]) = Probe::hierarchy(320.0);
+    p.app.world.entity_mut(parent).insert(SceneLayer(7));
+    p.pick(a, ModifiersState::empty());
+    p.pick(parent, ModifiersState::CONTROL);
+    let commands = ["CreateEmptyBtn", "CreateCubeBtn", "CreateSphereBtn", "CreatePlaneBtn", "CreateCapsuleBtn", "CreateCylinderBtn", "CreateQuadBtn",
+        "CreateDirLightBtn", "CreateLightBtn", "CreateSpotLightBtn", "CreateCameraBtn", "CreateAudioBtn", "CreateAudioListenerBtn", "CreateTimelineDirectorBtn", "physics_box"];
+    for command in commands {
+        p.state.open_menu = OpenMenu::HierContext;
+        p.state.collapsed_nodes.insert(parent.to_bits());
+        if command == "physics_box" { p.state.spawn_gameobject(command, Some(parent), &mut p.app); }
+        else { p.command(command); }
+        p.state.close_menus();
+        let e = p.state.selected.unwrap();
+        assert_ne!(e, parent, "{command}");
+        assert_eq!(p.history(), (1, 0), "{command}");
+        assert_eq!(p.parent(e), Some(parent));
+        assert!(!p.state.collapsed_nodes.contains(&parent.to_bits()));
+        let name = p.object_name(e).to_owned();
+        p.undo();
+        assert_eq!(p.state.selected_entities(), &[a, parent]);
+        assert!(p.children_of(parent).is_empty());
+        p.redo();
+        let e = p.state.selected.unwrap();
+        assert_eq!(p.object_name(e), name);
+        assert_eq!(p.parent(e), Some(parent));
+        assert_eq!(p.transform(e).translation, [0.0; 3]);
+        assert_eq!(p.app.world.get::<SceneLayer>(e).unwrap().0, 7);
+        let world = &p.app.world;
+        match command {
+            "CreateEmptyBtn" => assert!(world.get::<MeshRenderer>(e).is_none()),
+            "CreateDirLightBtn" => assert!(world.get::<DirectionalLight>(e).is_some()),
+            "CreateLightBtn" => assert_eq!(world.get::<PointLight>(e).unwrap().range, 14.0),
+            "CreateSpotLightBtn" => {
+                assert!(world.get::<SpotLight>(e).is_some());
+                assert!((p.transform(e).rotation_quat() * me_base::Vec3::NEG_Z).distance(me_base::Vec3::NEG_Y) < 1e-5);
+            }
+            "CreateCameraBtn" => assert!(!world.get::<Camera3D>(e).unwrap().active),
+            "CreateAudioBtn" => assert!(world.get::<AudioSource>(e).is_some()),
+            "CreateAudioListenerBtn" => assert!(world.get::<me_audio::AudioListener>(e).is_some()),
+            "CreateTimelineDirectorBtn" => assert_eq!(world.get::<me_anim::TimelinePlayer>(e).unwrap().duration, 5.0),
+            _ => {
+                let id = world.get::<MeshRenderer>(e).unwrap().mesh_id;
+                let shape = world.get::<Collider3D>(e).unwrap().shape;
+                assert!(shape.is_valid());
+                assert_eq!(world.get::<RigidBody3D>(e).is_some(), command == "physics_box");
+                if id == 1 { assert_eq!(shape, me_physics::ColliderShape3D::Ball { radius: 0.5 }); }
+            }
+        }
+        p.undo();
+    }
+}
+
+#[test]
+fn creation_respects_locks_names_context_and_roundtrip() {
+    let (mut p, [parent, ..]) = Probe::hierarchy(200.0);
+    p.pick(parent, ModifiersState::empty());
+    p.state.locked_entities.insert(parent.to_bits());
+    p.command("CreateChildBtn");
+    assert_eq!(p.history(), (0, 0));
+    p.state.locked_entities.clear();
+    for name in ["GameObject", "GameObject (1)"] {
+        p.state.select_entity(Some(parent), &p.app);
+        p.key(KeyCode::KeyN, ModifiersState::ALT | ModifiersState::SHIFT, None);
+        let child = p.state.selected.unwrap();
+        assert_eq!(p.object_name(child), name);
+        assert_eq!(p.parent(child), Some(parent));
+        assert_eq!(p.transform(child), LocalTransform::IDENTITY);
+    }
+    p.state.scene_ctx_hit = Some((parent, me_base::Vec3::new(5.0, 1.0, 2.0)));
+    p.state.open_menu = OpenMenu::SceneContext;
+    p.command("CreateCapsuleBtn");
+    p.state.close_menus();
+    let e = p.state.selected.unwrap();
+    assert_eq!(p.parent(e), None);
+    assert_eq!(p.transform(e).translation, [5.0, 2.0, 2.0]);
+    assert!(p.state.scene_ctx_hit.is_none());
+    assert_eq!(p.history(), (3, 0));
+    p.save_reload("GameObject (1)");
+    assert_eq!(p.object_name(p.parent(p.entity).unwrap()), "Pick Test 0");
+    let e = p.named("Capsule");
+    assert_eq!(p.app.world.get::<MeshRenderer>(e).unwrap().mesh_id, 3);
+    assert_eq!(p.app.world.get::<Collider3D>(e).unwrap().shape, me_physics::ColliderShape3D::CapsuleY { half_height: 0.5, radius: 0.5 });
+}
+
 impl Probe {
     fn shortcut(&mut self, code: KeyCode) { self.key(code, ModifiersState::CONTROL, None); }
     fn object_name(&self, e: Entity) -> &str { &self.app.world.get::<SceneName>(e).unwrap().0 }
