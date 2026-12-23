@@ -15,6 +15,7 @@ use header::Change;
 pub(crate) mod components;
 pub(crate) mod fields;
 pub(crate) mod header;
+pub(crate) mod physics;
 pub(crate) mod transforms;
 use me_app::App;
 use me_render::{
@@ -318,6 +319,7 @@ pub(crate) fn begin_number_edit(state: &mut EditorState, app: &App, field: &str)
     if !material_inspector::active(state) && state.inspected_entity().is_none_or(|e| state.locked_entities.contains(&e.to_bits())) { return; }
     let draft = if let Some(axis) = transforms::Axis::parse(field) { axis.draft(state, app) }
         else if let Some(param) = animator::number(field) { param.read(state, app) }
+        else if let Some(number) = physics::Number::parse(field) { number.draft(state, app) }
         else { fields::draft(state, app, field) };
     let Some(draft) = draft else { return; };
     state.numeric_field = Some(field.into());
@@ -332,7 +334,8 @@ pub(crate) fn finite_number(input: &str) -> Option<f32> {
 
 pub(crate) fn valid_number(field: &str, state: &EditorState) -> bool {
     let input = &state.numeric_draft;
-    if input == transforms::MIXED && state.canvas_replace_draft && (transforms::Axis::parse(field).is_some() || fields::supports(field)) { return true; }
+    if input == transforms::MIXED && state.canvas_replace_draft { return true; }
+    if let Some(number) = physics::Number::parse(field) { return number.validate(input).is_ok(); }
     if matches!(animator::number(field), Some(animator::Number::Int(_))) { input.trim().parse::<i32>().is_ok() }
     else { finite_number(input).is_some() }
 }
@@ -356,6 +359,7 @@ pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
     let Some(field) = state.numeric_field.take() else { return };
     state.canvas_replace_draft = false;
     if let Some(param) = animator::number(&field) { param.commit(state, app); return; }
+    if let Some(number) = physics::Number::parse(&field) { number.commit(state, app); return; }
     let Some(val) = finite_number(&state.numeric_draft) else { return };
     if let Some(axis) = transforms::Axis::parse(&field) { axis.apply(state, app, val); }
     else { fields::set(state, app, &field, val, false); }

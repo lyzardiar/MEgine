@@ -1,6 +1,6 @@
 //! The component belongs to the inspected entity. The Animator tab can also edit a separate 2D asset.
 use crate::{insp_widgets as ui, inspector_actions::fields, kit, state::{EditorState, FocusPanel}, theme_ext::pk, tool_state::AnimatorSelection};
-use me_anim::{AnimatorController, AnimatorParamValue as Param};
+use me_anim::{AnimatorController, AnimatorParam, AnimatorParamValue as Param};
 use me_app::App;
 use me_ui::{FontKind, UiNodeId, UiTree, icons::lucide as ic};
 
@@ -45,6 +45,26 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, content: UiNodeId, c
     }
 }
 
+fn matching(ctrl: &AnimatorController, name: &str, value: &Param) -> Option<usize> {
+    let mut matches = ctrl.parameters.iter().enumerate().filter(|(_, p)| p.name == name);
+    let (i, param) = matches.next()?;
+    (matches.next().is_none() && std::mem::discriminant(value) == std::mem::discriminant(&param.value)).then_some(i)
+}
+
+// The active controller defines display order only. A duplicate name is ambiguous, even with different types.
+pub(crate) fn shared<'a>(state: &EditorState, app: &'a App, i: usize) -> Option<(&'a AnimatorParam, bool)> {
+    let param = app.world.get::<AnimatorController>(state.inspected_entity()?)?.parameters.get(i)?;
+    let mut mixed = false;
+    if state.inspected_entities().len() > 1 {
+        for &e in state.inspected_entities() {
+            let ctrl = app.world.get::<AnimatorController>(e)?;
+            let j = matching(ctrl, &param.name, &param.value)?;
+            mixed |= ctrl.parameters[j].value != param.value;
+        }
+    }
+    Some((param, mixed))
+}
+
 pub(crate) enum Number { Float(usize), Int(usize) }
 
 fn index(id: &str, prefix: &str) -> Option<usize> { id.strip_prefix(prefix)?.parse().ok() }
@@ -56,11 +76,15 @@ pub(crate) fn number(field: &str) -> Option<Number> {
 
 impl Number {
     pub(crate) fn read(self, state: &EditorState, app: &App) -> Option<String> {
-        let ctrl = app.world.get::<AnimatorController>(state.inspected_entity()?)?;
-        match self {
-            Self::Float(i) => if let Param::Float(v) = ctrl.parameters.get(i)?.value { Some(v.to_string()) } else { None },
-            Self::Int(i) => if let Param::Int(v) = ctrl.parameters.get(i)?.value { Some(v.to_string()) } else { None },
-        }
+        if state.inspected_entities().iter().any(|e| state.locked_entities.contains(&e.to_bits())) { return None; }
+        let i = match self { Self::Float(i) | Self::Int(i) => i };
+        let (param, mixed) = shared(state, app, i)?;
+        let text = match (self, &param.value) {
+            (Self::Float(_), Param::Float(v)) => v.to_string(),
+            (Self::Int(_), Param::Int(v)) => v.to_string(),
+            _ => return None,
+        };
+        Some(if mixed { crate::inspector_actions::transforms::MIXED.into() } else { text })
     }
 
     pub(crate) fn commit(self, state: &mut EditorState, app: &mut App) {
@@ -86,7 +110,18 @@ pub(crate) fn change_param(ctrl: &mut AnimatorController, i: usize, value: Param
 }
 
 fn set(state: &mut EditorState, app: &mut App, i: usize, value: Param) {
-    fields::animator(state, app, |state, ctrl| change_param(ctrl, i, value, !state.is_playing));
+    if state.inspected_entities().len() <= 1 {
+        fields::animator(state, app, |state, ctrl| change_param(ctrl, i, value, !state.is_playing));
+        return;
+    }
+    let Some((param, _)) = shared(state, app, i) else { return; };
+    let name = param.name.clone();
+    let preview = !state.is_playing;
+    fields::edit_selection(state, app, crate::state::CompKind::Animator, |v| {
+        if let crate::inspector_actions::components::Value::Animator(ctrl) = v && let Some(j) = matching(ctrl, &name, &value) {
+            change_param(ctrl, j, value.clone(), preview);
+        }
+    });
 }
 
 pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str) -> bool {
@@ -104,14 +139,13 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str) -> bool 
         return true;
     }
     let Some(i) = index(id, "CtrlBool_").or_else(|| index(id, "CtrlTrig_")) else { return false };
-    fields::animator(state, app, |state, ctrl| {
-        let next = match ctrl.parameters.get(i).map(|p| &p.value) {
-            Some(Param::Bool(b)) if id.starts_with("CtrlBool_") => Param::Bool(!b),
-            Some(Param::Trigger(b)) if id.starts_with("CtrlTrig_") => Param::Trigger(!b),
-            _ => return,
-        };
-        change_param(ctrl, i, next, !state.is_playing);
-    });
+    let Some((param, mixed)) = shared(state, app, i) else { return true; };
+    let next = match param.value {
+        Param::Bool(b) if id.starts_with("CtrlBool_") => Param::Bool(mixed || !b),
+        Param::Trigger(b) if id.starts_with("CtrlTrig_") => Param::Trigger(mixed || !b),
+        _ => return true,
+    };
+    set(state, app, i, next);
     true
 }
 

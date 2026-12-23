@@ -303,3 +303,237 @@ fn grouped_light_conversion_and_right_click_reset_are_reversible() {
     p.undo();
     for (e, old) in originals { assert_eq!(p.app.world.get::<PointLight>(e), Some(&old)); }
 }
+
+#[test]
+fn physics_3d_per_axis_validation_shape_preservation_and_readonly_members() {
+    use me_physics::BodyKind;
+    for width in [200.0, 320.0, 440.0] {
+        let mut p = Probe::empty(width);
+        let (a, b) = (p.entity, p.object("Box"));
+        let first = RigidBody3D { kind: BodyKind::Fixed, linear_velocity: [1.0, 2.0, 3.0], ..Default::default() };
+        let last = RigidBody3D { kind: BodyKind::Dynamic, linear_velocity: [4.0, 5.0, 6.0], ..Default::default() };
+        let sphere = Collider3D { shape: ColliderShape3D::Ball { radius: 2.5 }, ..Default::default() };
+        p.app.world.entity_mut(a).insert((first, sphere));
+        p.app.world.entity_mut(b).insert((last, Collider3D::default()));
+        select(&mut p, &[a, b]);
+        let y = "Scrub_Multi_Input_Rb3dLinVelY_Val";
+        assert!(matches!(node(&p.tree(), y).kind, WidgetKind::Panel));
+        assert_eq!(text(&p.tree(), "RbKindPickBtn::lbl"), "—");
+        p.command("MultiBodyCCD");
+        p.command("MultiBodyLockX");
+        assert_eq!(p.history(), (0, 0));
+        p.menu("RbKindPickBtn", "RbKind_Dynamic");
+        assert_eq!(text(&p.tree(), &format!("{y}::v")), "—");
+        enter(&mut p, y, "-1.25");
+        p.click("MultiBodyLockZ");
+        for (e, old) in [(a, first), (b, last)] {
+            let rb = p.app.world.get::<RigidBody3D>(e).unwrap();
+            assert_eq!(rb.linear_velocity, [old.linear_velocity[0], -1.25, old.linear_velocity[2]]);
+            assert_eq!(rb.lock_rotation, [false, false, true]);
+        }
+        assert!(!visible(&p.tree(), "Scrub_Multi_Input_Col3dRadius_Val"));
+        p.menu("ColShapePickBtn", "ColShape_Sphere");
+        assert_eq!(p.app.world.get::<Collider3D>(a), Some(&sphere));
+        assert!(matches!(p.app.world.get::<Collider3D>(b).unwrap().shape, ColliderShape3D::Ball { .. }));
+        let radius = "Scrub_Multi_Input_Col3dRadius_Val";
+        enter(&mut p, radius, "0");
+        assert!(visible(&p.tree(), "Multi_Input_Col3dRadiusError"));
+        assert_eq!(p.history(), (4, 0));
+        p.replace_number("3.125");
+        p.tap(KeyCode::Enter);
+        for e in [a, b] { assert_eq!(p.app.world.get::<Collider3D>(e).unwrap().shape, ColliderShape3D::Ball { radius: 3.125 }); }
+        p.menu("ColShapePickBtn", "ColShape_Capsule");
+        p.click("Seg_Col3dCapsuleAxis_Z");
+        for e in [a, b] { assert!(matches!(p.app.world.get::<Collider3D>(e).unwrap().shape, ColliderShape3D::CapsuleZ { .. })); }
+        assert_eq!(p.history(), (7, 0));
+        for _ in 0..7 { p.undo(); }
+        assert_eq!(p.app.world.get::<RigidBody3D>(a), Some(&first));
+        assert_eq!(p.app.world.get::<RigidBody3D>(b), Some(&last));
+        assert_eq!(p.app.world.get::<Collider3D>(a), Some(&sphere));
+        assert_eq!(p.app.world.get::<Collider3D>(b), Some(&Collider3D::default()));
+    }
+}
+
+#[test]
+fn physics_2d_shared_capsules_keep_axes_and_reject_partial_writes() {
+    use me_physics::{BodyKind, RigidBody2D};
+    let mut p = Probe::empty(200.0);
+    let (a, b) = (p.entity, p.object("Capsule"));
+    let first = Collider2D { shape: ColliderShape2D::CapsuleX { half_height: 3.0, radius: 0.75 }, is_sensor: true, ..Default::default() };
+    let last = Collider2D { shape: ColliderShape2D::CapsuleY { half_height: 5.0, radius: 0.5 }, ..Default::default() };
+    for (e, collider, y) in [(a, first.clone(), 3.0), (b, last.clone(), 6.0)] {
+        p.app.world.entity_mut(e).insert((RigidBody2D { kind: BodyKind::Dynamic, linear_velocity: [1.0, y], ..Default::default() }, collider));
+    }
+    select(&mut p, &[a, b]);
+    let friction = "Scrub_Multi_P2_Friction_0_Val";
+    assert!(matches!(node(&p.tree(), friction).kind, WidgetKind::Panel));
+    assert_eq!(text(&p.tree(), "P2Direction::lbl"), "—");
+    enter(&mut p, "Scrub_Multi_P2_Velocity_0_Val", "-2");
+    p.menu("P2BodyKind", "P2KindKinematic");
+    p.menu("P2Shape", "P2ShapeCapsule");
+    assert_eq!(p.history(), (2, 0));
+    p.menu("P2Direction", "P2DirectionY");
+    enter(&mut p, "Scrub_Multi_P2_Radius_0_Val", "1.125");
+    for (e, y, height) in [(a, 3.0, 3.0), (b, 6.0, 5.0)] {
+        let rb = p.app.world.get::<RigidBody2D>(e).unwrap();
+        assert_eq!(rb.kind, BodyKind::KinematicPosition);
+        assert_eq!(rb.linear_velocity, [-2.0, y]);
+        assert_eq!(p.app.world.get::<Collider2D>(e).unwrap().shape, ColliderShape2D::CapsuleY { half_height: height, radius: 1.125 });
+    }
+    p.click("MultiCollider2DSensor");
+    p.click("MultiCollider2DSensor");
+    p.click(friction);
+    p.replace_number("1.5");
+    p.state.locked_entities.insert(a.to_bits());
+    p.tap(KeyCode::Enter);
+    p.command("P2ShapeBox");
+    p.command("MultiCollider2DSensor");
+    assert_eq!(p.history(), (6, 0));
+    p.state.locked_entities.clear();
+    for _ in 0..6 { p.undo(); }
+    assert_eq!(p.app.world.get::<Collider2D>(a), Some(&first));
+    assert_eq!(p.app.world.get::<Collider2D>(b), Some(&last));
+}
+
+#[test]
+fn shared_audio_ranges_preview_cancellation_and_roundtrip() {
+    use me_audio::AudioSource;
+    let mut p = Probe::empty(320.0);
+    let (a, b) = (p.entity, p.object("Speaker"));
+    for (e, volume, max_distance, priority) in [(a, 0.25, 2.0, 33), (b, 1.0, 100.0, 62)] {
+        p.app.world.entity_mut(e).insert(AudioSource { volume, max_distance, priority, clip_id: "beep".into(), play_requested: true, ..Default::default() });
+    }
+    select(&mut p, &[a, b]);
+    let source = |p: &Probe, e| p.app.world.get::<AudioSource>(e).unwrap().clone();
+    let start = p.press("Slider_MultiVolume");
+    p.drag(start, 10.0);
+    assert_eq!(source(&p, a).volume, source(&p, b).volume);
+    p.tap(KeyCode::Escape);
+    p.release();
+    assert_eq!([a, b].map(|e| source(&p, e).volume), [0.25, 1.0]);
+    for e in [a, b] {
+        assert_eq!(source(&p, e).clip_id, "beep");
+        assert!(source(&p, e).play_requested);
+    }
+    enter(&mut p, "Slider_MultiVolume_Val", "0.65");
+    enter(&mut p, "Slider_MultiPitch_Val", "3.5");
+    enter(&mut p, "Slider_MultiMinDistance_Val", "8");
+    assert_eq!(source(&p, a).max_distance, 8.01);
+    assert_eq!(source(&p, b).max_distance, 100.0);
+    p.click("MultiSourceSpatial");
+    assert!(!visible(&p.tree(), "Slider_MultiMinDistance"));
+    assert_eq!(p.history(), (4, 0));
+    p.undo();
+    p.undo();
+    assert_eq!([a, b].map(|e| source(&p, e).max_distance), [2.0, 100.0]);
+    p.redo();
+    p.save_reload("Speaker");
+    for (name, max, priority) in [("Edit Target", 8.01, 33), ("Speaker", 100.0, 62)] {
+        p.state.select_by_name(&mut p.app, name);
+        let s = source(&p, p.state.selected.unwrap());
+        assert_eq!((s.volume, s.pitch, s.priority, s.spatial, s.min_distance, s.max_distance), (0.65, 3.5, priority, true, 8.0, max));
+    }
+}
+
+#[test]
+fn timeline_shared_scrub_uses_overlap_and_precise_input_samples_each_clip() {
+    use me_anim::{CurveInterpMode, TimelinePlayer};
+    use me_base::Vec3;
+    let mut p = Probe::empty(320.0);
+    let (a, b) = (p.entity, p.object("Camera Rig"));
+    for (e, duration, endpoint) in [(a, 2.0, 6.0), (b, 6.0, 24.0)] {
+        p.app.world.entity_mut(e).insert(TimelinePlayer { duration, curve_mode: CurveInterpMode::Linear,
+            translation_keys: vec![(0.0, Vec3::ZERO), (duration, Vec3::X * endpoint)], ..Default::default() });
+    }
+    select(&mut p, &[a, b]);
+    let times = |p: &Probe| [a, b].map(|e| p.app.world.get::<TimelinePlayer>(e).unwrap().time);
+    let poses = |p: &Probe| [a, b].map(|e| p.transform(e).translation[0]);
+    let start = p.press("Slider_TlTime");
+    p.drag(start, 1000.0);
+    assert_eq!(times(&p), [2.0, 2.0]);
+    assert_eq!(poses(&p), [6.0, 8.0]);
+    p.tap(KeyCode::Escape);
+    p.release();
+    assert_eq!(poses(&p), [0.0, 0.0]);
+    enter(&mut p, "Slider_TlTime_Val", "4.5");
+    assert_eq!(times(&p), [2.0, 4.5]);
+    assert_eq!(poses(&p), [6.0, 18.0]);
+    enter(&mut p, "Slider_TlDur_Val", "1");
+    assert_eq!(times(&p), [1.0, 1.0]);
+    assert_eq!(poses(&p), [3.0, 4.0]);
+    assert_eq!(p.history(), (2, 0));
+    p.undo();
+    assert_eq!(poses(&p), [6.0, 18.0]);
+    p.undo();
+    assert_eq!(poses(&p), [0.0, 0.0]);
+    assert_eq!(times(&p), [0.0, 0.0]);
+}
+
+#[test]
+fn animator_shared_parameters_match_by_name_type_and_unique_identity() {
+    use me_anim::{AnimatorController, AnimatorParam, AnimatorParamValue as Param};
+    for width in [200.0, 320.0, 440.0] {
+        let mut p = Probe::empty(width);
+        let (a, b) = (p.entity, p.object("Actor"));
+        let param = |name: &str, value| AnimatorParam { name: name.into(), value };
+        let mut first = AnimatorController::default();
+        first.transitions.clear();
+        first.parameters = vec![param("Action", Param::Trigger(true)), param("Alive", Param::Bool(false)), param("Count", Param::Int(9)), param("Blend", Param::Float(0.75)),
+            param("Conflict", Param::Int(1)), param("Duplicate", Param::Float(0.0)), param("Duplicate", Param::Float(1.0))];
+        let mut last = first.clone();
+        last.parameters = vec![param("Blend", Param::Float(0.25)), param("Count", Param::Int(-1)), param("Alive", Param::Bool(true)), param("Action", Param::Trigger(false)),
+            param("Conflict", Param::Float(0.0)), param("Duplicate", Param::Float(0.0)), param("Missing", Param::Int(0))];
+        p.app.world.entity_mut(a).insert(first.clone());
+        p.app.world.entity_mut(b).insert(last.clone());
+        select(&mut p, &[a, b]);
+        let tree = p.tree();
+        assert_eq!(text(&tree, "Slider_CtrlFloat_0_Val::v"), "—");
+        assert_eq!(text(&tree, "Scrub_CtrlInt_1_Val::v"), "—");
+        assert!(visible(&tree, "CtrlBool_2::mixed"));
+        for id in ["Slider_CtrlFloat_4", "Slider_CtrlFloat_5", "Scrub_CtrlInt_6_Val"] { assert!(!visible(&tree, id)); }
+        p.command("CtrlBool_5");
+        enter(&mut p, "Slider_CtrlFloat_0_Val", "1.35");
+        enter(&mut p, "Scrub_CtrlInt_1_Val", "-2147483648");
+        p.click("CtrlBool_2");
+        p.click("CtrlTrig_3");
+        assert_eq!(p.history(), (4, 0));
+        for e in [a, b] {
+            let ctrl = p.app.world.get::<AnimatorController>(e).unwrap();
+            for (name, value) in [("Blend", Param::Float(1.35)), ("Count", Param::Int(i32::MIN)), ("Alive", Param::Bool(true)), ("Action", Param::Trigger(true))] {
+                assert_eq!(ctrl.parameters.iter().find(|v| v.name == name).unwrap().value, value);
+            }
+        }
+        for _ in 0..4 { p.undo(); }
+        assert_eq!(p.app.world.get::<AnimatorController>(a), Some(&first));
+        assert_eq!(p.app.world.get::<AnimatorController>(b), Some(&last));
+    }
+}
+
+#[test]
+fn shared_audio_clip_and_output_apply_when_active_member_already_matches() {
+    use me_audio::{AudioBus, AudioClipRef, AudioSource};
+    use me_project::audio_mixer::MixerGroupId;
+    for width in [200.0, 320.0, 440.0] {
+        let mut p = Probe::empty(width);
+        let (a, b) = (p.entity, p.object("Music"));
+        let clip = AudioClipRef::BuiltIn("chime".into());
+        p.app.world.entity_mut(a).insert(AudioSource { volume: 0.25, ..Default::default() });
+        p.app.world.entity_mut(b).insert(AudioSource { clip: clip.clone(), bus: AudioBus::Music, ..Default::default() });
+        select(&mut p, &[a, b]);
+        assert_eq!(text(&p.tree(), "AudioClipPickBtn::lbl"), "—");
+        assert_eq!(text(&p.tree(), "AudioOutputGroupPickBtn::lbl"), "—");
+        p.menu("AudioClipPickBtn", "AudioClip_BuiltIn_chime");
+        p.menu("AudioOutputGroupPickBtn", &format!("AudioGroupPick_{}", MixerGroupId::MUSIC.0));
+        assert_eq!(p.history(), (2, 0));
+        for (e, volume) in [(a, 0.25), (b, 1.0)] {
+            let source = p.app.world.get::<AudioSource>(e).unwrap();
+            assert_eq!(source.clip, clip);
+            assert_eq!((source.bus, source.volume), (AudioBus::Music, volume));
+        }
+        p.undo();
+        p.undo();
+        let source = p.app.world.get::<AudioSource>(a).unwrap();
+        assert_eq!(source.clip, AudioClipRef::None);
+        assert_eq!(source.bus, AudioBus::Sfx);
+    }
+}

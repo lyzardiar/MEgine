@@ -40,7 +40,13 @@ fn set_live(app: &mut App, e: Entity, value: Value) {
         Value::Collider3D(v) => set!(me_physics::Collider3D, v),
         Value::Body2D(v) => set!(me_physics::RigidBody2D, v),
         Value::Collider2D(v) => set!(me_physics::Collider2D, v),
-        Value::AudioSource(v) => set!(me_audio::AudioSource, v.as_ref().into()),
+        // Only numeric source fields are previewed. Keep the live clip handle and playback requests intact.
+        Value::AudioSource(v) => if let Some(mut live) = app.world.get_mut::<me_audio::AudioSource>(e) {
+            live.volume = v.volume;
+            if live.pitch as f32 != v.pitch { live.pitch = f64::from(v.pitch); }
+            live.min_distance = v.min_distance;
+            live.max_distance = v.max_distance;
+        },
         Value::AudioListener(v) => set!(me_audio::AudioListener, v.into()),
         Value::Timeline(v) => set!(me_anim::TimelinePlayer, *v),
         Value::Transform(v) => set!(LocalTransform, v),
@@ -81,9 +87,17 @@ impl Preview {
             super::components::editable(state, t.entity, self.kind) && super::components::exists(app, t.entity, self.kind))
     }
 
-    fn apply(&self, app: &mut App, values: Vec<Value>) {
+    fn refresh(&self, state: &EditorState, app: &mut App) {
+        // A PostUpdate tick would consume pending one-shot requests on every source.
+        if self.kind != Kind::AudioSource { return app.tick_edit_only(); }
+        if let Some(crate::state::audio::Owner::Source(e)) = state.audio.preview_owner && self.targets.iter().any(|t| t.entity == e) {
+            crate::state::audio::production::sync_source_preview(app, e, state.audio.preview_spatial);
+        }
+    }
+
+    fn apply(&self, state: &EditorState, app: &mut App, values: Vec<Value>) {
         for (target, value) in self.targets.iter().zip(values) { target.apply(app, value); }
-        app.tick_edit_only();
+        self.refresh(state, app);
     }
 
     fn commit(&self, state: &mut EditorState, app: &mut App, values: Vec<Value>) -> bool {
@@ -107,7 +121,7 @@ impl Preview {
         for t in &self.targets { t.apply(app, t.before.clone()); }
         if next.is_some_and(|values| self.commit(state, app, values)) { return; }
         if self.kind == Kind::Timeline { crate::tool_state::SelectedKeyframe::sync(state, app); }
-        app.tick_edit_only();
+        self.refresh(state, app);
     }
 }
 
@@ -147,12 +161,11 @@ fn edit_targets<R>(state: &mut EditorState, app: &mut App, targets: &[Entity], k
     let mut values: Vec<_> = preview.targets.iter().map(|t| t.before.clone()).collect();
     let result = change(state, &mut values);
     if let Some(initial) = initial {
-        if let Some(drag) = state.prefab_drag.as_mut() {
-            initial.apply(app, values);
-            drag.component = Some(Box::new(initial));
-        } else if state.is_playing { initial.apply(app, values); }
-        else { initial.commit(state, app, values); }
-    } else { state.prefab_drag.as_ref()?.component.as_ref()?.apply(app, values); }
+        if state.prefab_drag.is_some() || state.is_playing {
+            initial.apply(state, app, values);
+            if let Some(drag) = state.prefab_drag.as_mut() { drag.component = Some(Box::new(initial)); }
+        } else { initial.commit(state, app, values); }
+    } else { state.prefab_drag.as_ref()?.component.as_ref()?.apply(state, app, values); }
     Some(result)
 }
 
@@ -181,10 +194,11 @@ fn number(id: &str, duration: f32) -> Option<Number> {
         (Spot) => { me_render::SpotLight };
         (Camera) => { me_render::Camera3D };
         (Timeline) => { me_anim::TimelinePlayer };
+        (AudioSource) => { me_audio::AudioSource };
     }
     macro_rules! bind {
         ($kind:ident, $variant:ident.$member:ident $([$index:literal])?, $min:expr, $max:expr) => {
-            Number { kind: Kind::$kind, min: $min, max: $max, read: |app, e| Some(app.world.get::<component!($variant)>(e)?.$member $([$index])?), slot: |v| {
+            Number { kind: Kind::$kind, min: $min, max: $max, read: |app, e| Some(app.world.get::<component!($variant)>(e)?.$member $([$index])? as f32), slot: |v| {
                 let Value::$variant(c, ..) = v else { unreachable!("mismatched Inspector binding") };
                 &mut c.$member $([$index])?
             } }
@@ -212,11 +226,25 @@ fn number(id: &str, duration: f32) -> Option<Number> {
         "Slider_CamOrtho" => bind!(Camera, Camera.orthographic_size, 0.01, 50.0),
         "Slider_CamNear" => bind!(Camera, Camera.near, 0.02, 5.0),
         "Slider_CamFar" => bind!(Camera, Camera.far, 20.0, 2000.0),
+        "Slider_MultiVolume" => bind!(AudioSource, AudioSource.volume, 0.0, 2.0),
+        "Slider_MultiPitch" => bind!(AudioSource, AudioSource.pitch, 0.05, 4.0),
+        "Slider_MultiMinDistance" => bind!(AudioSource, AudioSource.min_distance, 0.01, 100.0),
+        "Slider_MultiMaxDistance" => bind!(AudioSource, AudioSource.max_distance, 0.02, 1000.0),
         "Slider_TlTime" => bind!(Timeline, Timeline.time, 0.0, duration.max(0.0)),
         "Slider_TlDur" => bind!(Timeline, Timeline.duration, 0.5, 30.0),
         _ => return None,
     })
 }
+
+pub(crate) fn duration(state: &EditorState, app: &App) -> f32 {
+    state.inspected_entities().iter().filter_map(|&e| app.world.get::<me_anim::TimelinePlayer>(e).map(|tl| tl.duration)).reduce(f32::min).unwrap_or_default().max(0.0)
+}
+
+pub(crate) fn distances_enabled(state: &EditorState, app: &App) -> bool {
+    state.inspected_entities().iter().all(|&e| app.world.get::<me_audio::AudioSource>(e).is_some_and(|s| s.spatial))
+}
+
+fn distance(id: &str) -> bool { matches!(id, "Slider_MultiMinDistance" | "Slider_MultiMaxDistance") }
 
 pub(crate) fn range(id: &str) -> Option<(f32, f32)> {
     number(control(id), 0.0).map(|n| (n.min, n.max))
@@ -242,15 +270,16 @@ pub(crate) fn read(state: &EditorState, app: &App, field: &str) -> Option<f32> {
 
 pub(super) fn draft(state: &EditorState, app: &App, field: &str) -> Option<String> {
     let n = number(control(field), 0.0)?;
+    if distance(control(field)) && !distances_enabled(state, app) { return None; }
     if !material_inspector::active(state) && state.inspected_entities().iter().any(|&e| !super::components::editable(state, e, n.kind) || !super::components::exists(app, e, n.kind)) { return None; }
     Some(read(state, app, field).map_or_else(|| super::transforms::MIXED.to_owned(), |v| v.to_string()))
 }
 
 pub(crate) fn set(state: &mut EditorState, app: &mut App, field: &str, input: f32, fraction: bool) -> bool {
     let id = control(field);
-    let duration = if id == "Slider_TlTime" { state.inspected_entity().and_then(|e| app.world.get::<me_anim::TimelinePlayer>(e)).map_or(0.0, |tl| tl.duration) } else { 0.0 };
+    let duration = if id == "Slider_TlTime" { duration(state, app) } else { 0.0 };
     let Some(n) = number(id, duration) else { return false; };
-    if !input.is_finite() { return true; }
+    if !input.is_finite() || distance(id) && !distances_enabled(state, app) { return true; }
     let change = |value: &mut Value| {
         let slot = (n.slot)(value);
         if !fraction && *slot == input { return; }
@@ -265,6 +294,7 @@ pub(crate) fn set(state: &mut EditorState, app: &mut App, field: &str, input: f3
                 "Slider_DirLightIntensity" | "Slider_LightIntensity" => input.max(0.0),
                 "Slider_LightRange" => input.max(0.05),
                 "Slider_TlDur" => input.max(0.5),
+                "Slider_TlTime" | "Slider_MultiMinDistance" | "Slider_MultiMaxDistance" => input,
                 _ if n.kind == Kind::SpotLight => input,
                 _ => input.clamp(n.min, n.max),
             }
@@ -276,6 +306,9 @@ pub(crate) fn set(state: &mut EditorState, app: &mut App, field: &str, input: f3
             }
             Value::Camera(cam) if id == "Slider_CamNear" => cam.near = cam.near.min((cam.far - 0.01).max(0.01)),
             Value::Camera(cam) if id == "Slider_CamFar" => cam.far = cam.far.max(cam.near + 0.01),
+            Value::AudioSource(source) if distance(id) => {
+                (source.min_distance, source.max_distance) = crate::state::audio::actions::normalized_distance(source.min_distance, source.max_distance);
+            }
             Value::Timeline(tl) => tl.time = tl.time.clamp(0.0, tl.duration.max(0.0)),
             _ => {}
         }

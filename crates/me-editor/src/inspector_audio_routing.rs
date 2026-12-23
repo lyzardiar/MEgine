@@ -71,7 +71,7 @@ fn matches_group<'a>(mix: &'a MixerEditor, id: MixerGroupId, query: &str) -> Opt
     (query.is_empty() || path.join("/").to_lowercase().contains(query)).then_some(path)
 }
 
-fn picker(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, width: f32) {
+pub(crate) fn picker(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, width: f32) {
     let search = &state.mixer_group_search;
     ui::button(tree, state, parent, "Inp_AudioGroupSearch", Some(ic::SEARCH), if search.is_empty() { "Search groups…" } else { search }, width, pk::TEXT, true, state.mixer_group_search_focus);
     let query = search.to_lowercase();
@@ -131,6 +131,15 @@ pub(crate) fn bind(state: &mut EditorState, app: &mut App, id: MixerGroupId, res
     state.mixer_group_search_focus = false;
     state.audio.keyboard = Some("AudioOutputGroupPickBtn".into());
     state.mixer.reveal_focus = true;
+    if state.inspected_entities().len() > 1 {
+        crate::inspector_actions::fields::edit_selection(state, app, crate::state::CompKind::AudioSource, |value| {
+            if let crate::inspector_actions::components::Value::AudioSource(v) = value {
+                v.bus = legacy_bus;
+                v.output_group.clone_from(&binding);
+            }
+        });
+        return;
+    }
     if source.bus == legacy_bus && source.output_group == binding { return; }
     source.bus = legacy_bus;
     source.output_group = binding;

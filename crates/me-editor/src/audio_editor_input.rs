@@ -359,13 +359,15 @@ pub(crate) fn target(tree: &UiTree, point: [f32; 2], state: &EditorState) -> Opt
 
 pub(crate) fn hover_drop(tree: &UiTree, point: [f32; 2], state: &mut EditorState, app: &App, path: &Path) {
     state.audio.drop_feedback = target(tree, point, state).map(|(id, entity)| {
-        let valid = super::is_audio(path) && actions::can_drop(state, app, entity) && host(app).is_some_and(|host| host.asset(app, &state.project_root, path).is_ok());
+        let allowed = if id == "AudioClipPickBtn" && state.inspected_entities().len() > 1 { actions::shared_sources(state, app) } else { actions::can_drop(state, app, entity) };
+        let valid = super::is_audio(path) && allowed && host(app).is_some_and(|host| host.asset(app, &state.project_root, path).is_ok());
         (id, valid)
     });
 }
 
 pub(crate) fn drop_asset(tree: &UiTree, point: [f32; 2], state: &mut EditorState, app: &mut App, path: &Path) -> bool {
     let Some((id, target)) = target(tree, point, state) else { return false };
+    if id == "AudioClipPickBtn" && state.inspected_entities().len() > 1 { return actions::drop_shared_clip(state, app, path); }
     let pos = if id == "scene_view" {
         if state.scene_is_2d { find_named_rect(tree, "scene_view").map(|rect| crate::rect_tool::world_at(state, point, rect).to_array()).unwrap_or_default() }
         else { state.cam_target.to_array() }

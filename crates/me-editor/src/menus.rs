@@ -18,7 +18,7 @@ use crate::workspace::{find_rect, TITLE_H};
 use me_app::App;
 use crate::state::audio;
 use me_ecs::ParentEntity;
-use me_physics::{BodyKind, Collider3D, ColliderShape3D, RigidBody3D};
+use me_physics::{BodyKind, Collider3D, RigidBody3D};
 use me_render::{ExtractedScene, MeshRenderer, ShadowCastingMode};
 use me_scene::TransactionLog;
 use crate::inspector_actions::header;
@@ -428,7 +428,7 @@ pub fn attach_active_popover(
             ("InspLayerPick", items)
         }
         OpenMenu::BodyKindPick => {
-            let cur = state.inspected_entity().and_then(|e| app.world.get::<RigidBody3D>(e)).map(|r| r.kind);
+            let cur = header::common(state, app, |app, e| app.world.get::<RigidBody3D>(e).map(|r| r.kind)).flatten();
             (
                 "RbKindPickBtn",
                 vec![
@@ -439,13 +439,13 @@ pub fn attach_active_popover(
             )
         }
         OpenMenu::ColliderShapePick => {
-            let cur = state.inspected_entity().and_then(|e| app.world.get::<Collider3D>(e)).map(|c| c.shape);
+            let cur = header::common(state, app, |app, e| app.world.get::<Collider3D>(e).map(|c| crate::inspector_components::physics_3d::shape_kind(c.shape))).flatten();
             (
                 "ColShapePickBtn",
                 vec![
-                    item_ex("ColShape_Box", Some(ic::BOX), "Box Collider", "", true, matches!(cur, Some(ColliderShape3D::Cuboid { .. }))),
-                    item_ex("ColShape_Sphere", Some(ic::CIRCLE), "Sphere Collider", "", true, matches!(cur, Some(ColliderShape3D::Ball { .. }))),
-                    item_ex("ColShape_Capsule", Some(ic::SHAPES), "Capsule Collider", "", true, matches!(cur, Some(ColliderShape3D::CapsuleX { .. } | ColliderShape3D::CapsuleY { .. } | ColliderShape3D::CapsuleZ { .. }))),
+                    item_ex("ColShape_Box", Some(ic::BOX), "Box Collider", "", true, cur == Some(0)),
+                    item_ex("ColShape_Sphere", Some(ic::CIRCLE), "Sphere Collider", "", true, cur == Some(1)),
+                    item_ex("ColShape_Capsule", Some(ic::SHAPES), "Capsule Collider", "", true, cur == Some(2)),
                 ],
             )
         }

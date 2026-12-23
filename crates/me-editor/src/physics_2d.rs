@@ -129,6 +129,30 @@ enum Field {
     Relative(relative_form::Number),
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct SharedNumber(Field, usize);
+
+impl SharedNumber {
+    pub(crate) fn parse(id: &str) -> Option<Self> {
+        let (field, axis) = Field::parse_key(id)?;
+        matches!(field, Field::GravityScale | Field::LinearDamping | Field::AngularDamping | Field::Velocity | Field::AngularVelocity
+            | Field::Extents | Field::Offset | Field::Radius | Field::HalfLength | Field::Friction | Field::Restitution | Field::Density).then_some(Self(field, axis))
+    }
+
+    pub(crate) fn read(self, world: &World, e: Entity) -> Option<(f32, bool)> {
+        let (values, enabled) = self.0.read(world, Some(e))?;
+        Some((values[self.1], enabled))
+    }
+
+    pub(crate) fn validate(self, input: &str) -> Result<f32, &'static str> { self.0.validate(input) }
+
+    pub(crate) fn write(self, world: &World, e: Entity, value: f32) -> Option<Edit> {
+        let (mut values, _) = self.0.read(world, Some(e))?;
+        values[self.1] = value;
+        self.0.edit(world, e, values)
+    }
+}
+
 impl Field {
     const ALL: [Self; 24] = [
         Self::OneWayUp, Self::OneWayArc, Self::OneWayPenetration,
@@ -594,7 +618,7 @@ fn spawn_preset(state: &mut EditorState, app: &mut App, title: &str, kind: Optio
     }
 }
 
-fn body_edit(name: &str, mut rb: Option<RigidBody2D>) -> Option<Edit> {
+pub(crate) fn body_edit(name: &str, mut rb: Option<RigidBody2D>) -> Option<Edit> {
     let edit = match name {
         "P2AddBody" if rb.is_none() => Some(RigidBody2D::default()),
         "P2RemoveBody" if rb.is_some() => None,
@@ -627,7 +651,7 @@ pub(crate) fn shape_for(name: &str) -> Option<ColliderShape2D> {
     })
 }
 
-fn collider_edit(name: &str, current: Option<&Collider2D>) -> Option<Edit> {
+pub(crate) fn collider_edit(name: &str, current: Option<&Collider2D>) -> Option<Edit> {
     if name == "P2RemoveCollider" { return current.map(|_| Edit::Collider2D(None)); }
     let mut co = if name.starts_with("P2Add") { if current.is_some() { return None; } Collider2D::default() } else { current?.clone() };
     if name == "P2ColliderEnabled" { co.enabled ^= true; }

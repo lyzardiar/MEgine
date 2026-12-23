@@ -2,6 +2,9 @@
 use super::*;
 use crate::{insp_widgets::property_rows, inspector_actions::{components, fields}, state::{ColorTarget, CompKind as Kind}};
 
+#[path = "inspector_multi_physics.rs"]
+mod physics_form;
+
 pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId, width: f32) {
     let folded = |id| state.canvas_fields_folded.contains(id);
     let targets = state.inspected_entities();
@@ -32,13 +35,15 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
         for flag in components::FLAGS.iter().filter(|flag| flag.kind == kind) {
             let row = property_rows(tree, sec, &format!("{}Row", flag.id), flag.label, 20.0, 4.0).1;
             let value = header::common(state, app, flag.read).flatten();
-            let control = checkbox_value(tree, flag.id, value, enabled);
+            let available = enabled && targets.iter().all(|&e| crate::inspector_actions::physics::enabled(app, e, kind, flag.id));
+            let control = checkbox_value(tree, flag.id, value, available);
             tree.add_child(row, control);
         }
         Form { app, state, sec, enabled }.properties(tree, kind);
     }
 }
 
+#[derive(Clone, Copy)]
 struct Form<'a> {
     app: &'a App,
     state: &'a EditorState,
@@ -52,14 +57,16 @@ impl Form<'_> {
         if !self.enabled {
             return summary(tree, self.sec, &format!("Readonly{id}"), label, value.map(crate::insp_widgets::fmt_num));
         }
-        let limits = fields::range(id).expect("Inspector slider binding");
+        let limits = if id == "Slider_TlTime" { (0.0, fields::duration(self.state, self.app)) }
+            else { fields::range(id).expect("Inspector slider binding") };
         crate::insp_widgets::selection_slider(tree, self.state, self.sec, id, label, value, limits);
     }
 
     fn picker(&self, tree: &mut UiTree, id: &str, label: &str, value: Option<&str>, menu: OpenMenu) {
         if !self.enabled { return summary(tree, self.sec, &format!("Readonly{id}"), label, value.map(str::to_owned)); }
         let row = property_rows(tree, self.sec, &format!("{id}Row"), label, 108.0, 4.0).1;
-        let open = self.state.open_menu == menu && (menu != OpenMenu::CanvasPicker || self.state.canvas_picker.as_deref() == Some(id));
+        let open = if id == "AudioOutputGroupPickBtn" { self.state.mixer_group_picker == self.state.inspected_entity() }
+            else { self.state.open_menu == menu && (menu != OpenMenu::CanvasPicker || self.state.canvas_picker.as_deref() == Some(id)) };
         let control = picker_field(tree, self.state, id, None, value.unwrap_or("—"), open);
         tree.add_child(row, control);
     }
@@ -71,6 +78,41 @@ impl Form<'_> {
             else { picker_field(tree, self.state, id, None, "—", self.state.color_target.as_ref() == Some(&target) && self.state.open_menu == OpenMenu::ColorPicker) };
         if !self.enabled { crate::inspector_components::physics_3d::make_readonly(tree, control); }
         tree.add_child(row, control);
+    }
+
+    fn parameters(&self, tree: &mut UiTree) {
+        use crate::{insp_widgets as ui, inspector_components::animator};
+        use me_anim::{AnimatorController, AnimatorParamValue as Param};
+        let Self { state, app, sec, enabled } = *self;
+        let Some(ctrl) = state.inspected_entity().and_then(|e| app.world.get::<AnimatorController>(e)) else { return; };
+        for i in 0..ctrl.parameters.len() {
+            let Some((param, mixed)) = animator::shared(state, app, i) else { continue; };
+            let label = &param.name;
+            match param.value {
+                Param::Float(value) if enabled => ui::selection_slider(tree, state, sec, &format!("Slider_CtrlFloat_{i}"), label, (!mixed).then_some(value), (0.0, 2.0)),
+                Param::Int(value) if enabled => {
+                    let row = property_rows(tree, sec, &format!("CtrlIntRow_{i}"), label, 96.0, 4.0).1;
+                    let text = if mixed { "—".into() } else { value.to_string() };
+                    if ui::number_text(tree, state, row, &format!("Scrub_CtrlInt_{i}_Val"), text, false, None) {
+                        ui::property_message(tree, sec, &format!("CtrlIntError_{i}"), "Enter a 32-bit integer.", pk::ERR);
+                    }
+                }
+                Param::Float(v) => summary(tree, sec, &format!("ReadonlyCtrlFloat_{i}"), label, (!mixed).then(|| ui::fmt_num(v))),
+                Param::Int(v) => summary(tree, sec, &format!("ReadonlyCtrlInt_{i}"), label, (!mixed).then(|| v.to_string())),
+                Param::Bool(v) => {
+                    let row = property_rows(tree, sec, &format!("CtrlBoolRow_{i}"), label, 20.0, 4.0).1;
+                    let toggle = checkbox_value(tree, &format!("CtrlBool_{i}"), (!mixed).then_some(v), enabled);
+                    tree.add_child(row, toggle);
+                }
+                Param::Trigger(v) => {
+                    let row = property_rows(tree, sec, &format!("CtrlTrigRow_{i}"), label, 96.0, 4.0).1;
+                    let text = if mixed { "— Trigger" } else if v { "Reset" } else { "Trigger" };
+                    let button = kit::text_btn(tree, state, &format!("CtrlTrig_{i}"), Some(ic::CIRCLE), text, false, 21.0, true, !mixed && v, pk::TEXT);
+                    if !enabled { crate::inspector_components::physics_3d::make_readonly(tree, button); }
+                    tree.add_child(row, button);
+                }
+            }
+        }
     }
 
     fn properties(&self, tree: &mut UiTree, kind: Kind) {
@@ -126,9 +168,41 @@ impl Form<'_> {
                 slider(tree, "Slider_CamNear", "Near Clip");
                 slider(tree, "Slider_CamFar", "Far Clip");
             }
+            Kind::RigidBody | Kind::Collider | Kind::RigidBody2D | Kind::Collider2D => self.physics(tree, kind),
+            Kind::Timeline => {
+                slider(tree, "Slider_TlTime", "Playhead (s)");
+                slider(tree, "Slider_TlDur", "Duration (s)");
+            }
+            Kind::AudioSource => {
+                let clip = header::common(state, app, |a, e| crate::state::audio::production::clip_ref(a.world.get::<me_audio::AudioSource>(e).unwrap()));
+                let name = clip.map(|c| match c {
+                    me_audio::AudioClipRef::None => "None".into(),
+                    me_audio::AudioClipRef::BuiltIn(name) => name,
+                    me_audio::AudioClipRef::Asset { path, .. } => std::path::Path::new(&path).file_name().unwrap_or_default().to_string_lossy().into_owned(),
+                });
+                self.picker(tree, "AudioClipPickBtn", "Audio Clip", name.as_deref(), OpenMenu::AudioClipPick);
+                let output = header::common(state, app, |a, e| {
+                    let source = a.world.get::<me_audio::AudioSource>(e).unwrap();
+                    source.output_group.as_ref().map_or_else(|| source.bus.into(), |group| group.id)
+                });
+                let group = output.map(|id| state.mixer.group(id).map_or("Missing Group", |g| g.name.as_str()));
+                self.picker(tree, "AudioOutputGroupPickBtn", "Output Group", group, OpenMenu::None);
+                if self.enabled && state.mixer_group_picker == state.inspected_entity() {
+                    let [left, _, right, _] = tree.get(sec).unwrap().style.padding_sides();
+                    let width = crate::insp_widgets::inspector_available_width(tree, sec) - left - right;
+                    crate::inspector_audio_routing::picker(tree, app, state, sec, width);
+                }
+                slider(tree, "Slider_MultiVolume", "Volume");
+                slider(tree, "Slider_MultiPitch", "Pitch");
+                if fields::distances_enabled(state, app) {
+                    slider(tree, "Slider_MultiMinDistance", "Min Distance");
+                    slider(tree, "Slider_MultiMaxDistance", "Max Distance");
+                }
+            }
             Kind::Animator => {
                 let name = header::common(state, app, |a, e| a.world.get::<me_anim::AnimatorController>(e).unwrap().controller_name.as_str());
                 summary(tree, sec, "MultiAnimator", "Controller", name.map(|s| if s.is_empty() { "None" } else { s }.into()));
+                self.parameters(tree);
             }
             _ => {}
         }

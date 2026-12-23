@@ -98,9 +98,9 @@ pub(crate) struct Flag {
 }
 
 macro_rules! flag {
-    ($kind:ident, $id:literal, $label:literal, $component:ty, $variant:ident.$member:ident) => {
-        Flag { kind: Kind::$kind, id: $id, label: $label, read: |app, e| Some(app.world.get::<$component>(e)?.$member),
-            write: |value, checked| if let Value::$variant(v, ..) = value { v.$member = checked; } }
+    ($kind:ident, $id:literal, $label:literal, $component:ty, $variant:ident.$member:ident $([$index:literal])?) => {
+        Flag { kind: Kind::$kind, id: $id, label: $label, read: |app, e| Some(app.world.get::<$component>(e)?.$member$([$index])?),
+            write: |value, checked| if let Value::$variant(v, ..) = value { v.$member$([$index])? = checked; } }
     };
 }
 
@@ -117,6 +117,9 @@ pub(crate) const FLAGS: &[Flag] = &[
     flag!(RigidBody, "MultiBodyEnabled", "Enabled", RigidBody3D, Body3D.enabled),
     flag!(RigidBody, "MultiBodyCCD", "Continuous", RigidBody3D, Body3D.ccd_enabled),
     flag!(RigidBody, "MultiBodySleep", "Allow Sleep", RigidBody3D, Body3D.can_sleep),
+    flag!(RigidBody, "MultiBodyLockX", "Freeze Rotation X", RigidBody3D, Body3D.lock_rotation[0]),
+    flag!(RigidBody, "MultiBodyLockY", "Freeze Rotation Y", RigidBody3D, Body3D.lock_rotation[1]),
+    flag!(RigidBody, "MultiBodyLockZ", "Freeze Rotation Z", RigidBody3D, Body3D.lock_rotation[2]),
     flag!(Collider, "MultiColliderEnabled", "Enabled", Collider3D, Collider3D.enabled),
     flag!(Collider, "MultiColliderSensor", "Is Trigger", Collider3D, Collider3D.is_sensor),
     flag!(RigidBody2D, "MultiBody2DEnabled", "Simulated", RigidBody2D, Body2D.enabled),
@@ -138,6 +141,7 @@ fn toggle(flag: &Flag, state: &mut EditorState, app: &mut App) {
     let checked = !targets.iter().all(|&e| (flag.read)(app, e) == Some(true));
     let mut values = Vec::with_capacity(targets.len());
     for &e in targets {
+        if !crate::inspector_actions::physics::enabled(app, e, flag.kind, flag.id) { return; }
         let Some(mut value) = Value::read(app, e, flag.kind) else { return; };
         (flag.write)(&mut value, checked);
         values.push((e, value));
@@ -153,6 +157,7 @@ pub(crate) fn multi_command(id: &str, state: &mut EditorState, app: &mut App) ->
         return true;
     }
     if state.inspected_entities().len() <= 1 { return false; }
+    if crate::inspector_actions::physics::pick(state, app, id) { return true; }
     if let Some(flag) = FLAGS.iter().find(|flag| flag.id == id) {
         toggle(flag, state, app);
         return true;

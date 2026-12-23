@@ -5,8 +5,12 @@ use me_audio::AudioSource;
 use me_scene::{SceneOp, SerializedAudioSource, TransactionBatch};
 
 pub(in crate::state::audio) fn effective_range(source: &Source) -> (f32, f32) {
-    let min = min_distance(source.min);
-    (min, max_distance(min, source.max))
+    normalized_distance(source.min, source.max)
+}
+
+pub(crate) fn normalized_distance(min: f32, max: f32) -> (f32, f32) {
+    let min = min_distance(min);
+    (min, max_distance(min, max))
 }
 
 fn min_distance(value: f32) -> f32 { if value.is_finite() { value.clamp(0.01, 100_000.0) } else { 1.0 } }
@@ -23,8 +27,7 @@ pub(super) fn same_source_with_dirty_range(old: &Source, new: &Source) -> bool {
 /// Apply one finite edit to the authored pair. The other bound moves only as needed.
 pub(crate) fn adjust_distance(source: &mut Source, edit_min: bool, value: f32) -> bool {
     if !value.is_finite() { return false; }
-    source.min = min_distance(if edit_min { value } else { source.min });
-    source.max = max_distance(source.min, if edit_min { source.max } else { value });
+    (source.min, source.max) = normalized_distance(if edit_min { value } else { source.min }, if edit_min { source.max } else { value });
     true
 }
 

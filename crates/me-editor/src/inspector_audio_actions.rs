@@ -10,7 +10,7 @@ use std::path::Path;
 mod distance;
 #[path = "inspector_audio_listener_actions.rs"]
 pub(super) mod listener;
-pub(crate) use distance::{adjust_distance, authored_source, commit_distance, sync_source_edit};
+pub(crate) use distance::{adjust_distance, authored_source, commit_distance, normalized_distance, sync_source_edit};
 pub(super) use distance::{effective_range, valid_distance};
 
 pub(crate) fn source(app: &App, entity: Entity) -> Option<Source> {
@@ -115,14 +115,36 @@ pub(super) fn can_drop(state: &EditorState, app: &App, entity: Option<Entity>) -
     !state.is_playing && !state.is_paused && entity.is_none_or(|e| !state.locked_entities.contains(&e.to_bits()) && app.world.get::<me_ecs::LocalTransform>(e).is_some())
 }
 
+fn import_clip(state: &mut EditorState, app: &mut App, path: &Path) -> Option<Clip> {
+    if !super::is_audio(path) { return None; }
+    let host = host(app)?;
+    let asset = host.asset(app, &state.project_root, path).or_else(|_| host.import(app, &state.project_root, path, None))
+        .map_err(|error| state.status_message = error.message).ok()?;
+    Some(Clip::Asset { guid: asset.guid, path: state.rel_path(path) })
+}
+
+pub(super) fn shared_sources(state: &EditorState, app: &App) -> bool {
+    state.inspected_entities().len() > 1 && state.inspected_entities().iter().all(|&e| can_drop(state, app, Some(e)) && app.world.get::<me_audio::AudioSource>(e).is_some())
+}
+
+fn assign_clip(state: &mut EditorState, app: &mut App, clip: Clip) {
+    if !shared_sources(state, app) { return; }
+    let clip = super::production::authored_clip(clip);
+    crate::inspector_actions::fields::edit_selection(state, app, crate::state::CompKind::AudioSource, |value| {
+        if let crate::inspector_actions::components::Value::AudioSource(source) = value { source.clip.clone_from(&clip); }
+    });
+}
+
+pub(super) fn drop_shared_clip(state: &mut EditorState, app: &mut App, path: &Path) -> bool {
+    if !shared_sources(state, app) { return false; }
+    let Some(clip) = import_clip(state, app, path) else { return false; };
+    assign_clip(state, app, clip);
+    true
+}
+
 pub(crate) fn drop_audio_asset(state: &mut EditorState, app: &mut App, DropAudioAsset { path, entity, position }: DropAudioAsset<'_>) -> bool {
-    if !can_drop(state, app, entity) || !super::is_audio(path) { return false; }
-    let Some(host) = host(app) else { return false };
-    let asset = match host.asset(app, &state.project_root, path).or_else(|_| host.import(app, &state.project_root, path, None)) {
-        Ok(asset) => asset,
-        Err(error) => { state.status_message = error.message; return false; }
-    };
-    let clip = Clip::Asset { guid: asset.guid, path: state.rel_path(path) };
+    if !can_drop(state, app, entity) { return false; }
+    let Some(clip) = import_clip(state, app, path) else { return false; };
     if let Some(entity) = entity {
         if let Some(old) = source(app, entity) {
             let next = Source { clip, ..old.clone() };
@@ -229,6 +251,10 @@ fn source_command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
         }
     }
     if id.starts_with("AudioClip_") || id.starts_with("AudioBusPick_") { super::input::close_popup(state); }
+    if state.inspected_entities().len() > 1 && (id.starts_with("AudioClip_") || id == "AudioClipClearBtn") {
+        assign_clip(state, app, next.clip);
+        return true;
+    }
     changed(state, app, entity, old, next, "Edit Audio Source");
     true
 }

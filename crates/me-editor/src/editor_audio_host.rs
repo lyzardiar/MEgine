@@ -74,7 +74,7 @@ pub(crate) fn advance_edit_preview(app: &mut App, seconds: f64) {
     }
 }
 
-fn clip_ref(source: &AudioSource) -> AudioClipRef {
+pub(crate) fn clip_ref(source: &AudioSource) -> AudioClipRef {
     if source.clip == AudioClipRef::None && !source.clip_id.is_empty() { AudioClipRef::BuiltIn(source.clip_id.clone()) }
     else { source.clip.clone() }
 }
@@ -97,15 +97,19 @@ fn audio_bus(bus: Bus) -> AudioBus {
     match bus { Bus::Master => AudioBus::Master, Bus::Music => AudioBus::Music, Bus::Sfx => AudioBus::Sfx, Bus::Ui => AudioBus::Ui }
 }
 
+pub(crate) fn authored_clip(clip: Clip) -> AudioClipRef {
+    match clip {
+        Clip::None => AudioClipRef::None,
+        Clip::BuiltIn(name) => AudioClipRef::BuiltIn(name.into()),
+        Clip::Asset { guid, path } => AudioClipRef::Asset { guid, path },
+    }
+}
+
 fn audio_source(value: Source, previous: Option<&AudioSource>) -> AudioSource {
     let (clip, clip_id) = if let Some(previous) = previous.filter(|previous| project_source(previous).clip == value.clip) {
         (previous.clip.clone(), previous.clip_id.clone())
     } else {
-        (match value.clip {
-            Clip::None => AudioClipRef::None,
-            Clip::BuiltIn(name) => AudioClipRef::BuiltIn(name.into()),
-            Clip::Asset { guid, path } => AudioClipRef::Asset { guid, path },
-        }, String::new())
+        (authored_clip(value.clip), String::new())
     };
     AudioSource {
         clip, clip_id, bus: audio_bus(value.bus), play_on_awake: value.awake, looping: value.looping,

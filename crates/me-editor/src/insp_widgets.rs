@@ -372,7 +372,7 @@ pub(crate) fn number_text(tree: &mut UiTree, state: &EditorState, row: UiNodeId,
     let field_id = number_control(id);
     let editing = state.focused_input == crate::state::FocusedInput::InspectorNumber && state.numeric_field.as_deref() == field_id;
     let invalid = if editing { !crate::inspector_actions::valid_number(field_id.unwrap_or_default(), state) } else { invalid };
-    let grow = axis.is_some() || id.starts_with("Scrub_CtrlInt_");
+    let grow = axis.is_some() || id.starts_with("Scrub_CtrlInt_") || id.starts_with("Scrub_Multi_");
     let focused = state.focused_input == crate::state::FocusedInput::None && state.canvas_controls.focus.as_deref() == Some(id);
     let field = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
         direction: FlexDir::Row, width: Some(if grow { 0.0 } else { 60.0 }), height: Some(FIELD_H),
@@ -437,7 +437,7 @@ pub(crate) fn is_transform_axis(field: &str) -> bool {
 }
 
 pub(crate) fn is_number_field(field: &str) -> bool {
-    is_transform_axis(field) || crate::inspector_components::animator::number(field).is_some() || (field.starts_with("Uv") || field.ends_with("_Val")) && crate::inspector_actions::fields::supports(field)
+    is_transform_axis(field) || crate::inspector_components::animator::number(field).is_some() || crate::inspector_actions::physics::Number::parse(field).is_some() || (field.starts_with("Uv") || field.ends_with("_Val")) && crate::inspector_actions::fields::supports(field)
 }
 
 pub(crate) fn number_control(id: &str) -> Option<&str> {

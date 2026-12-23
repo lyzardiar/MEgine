@@ -37,6 +37,14 @@ fn verify_component_inspectors() {
     let actor = world.spawn((pose, me_anim::AnimatorController::default_locomotion(), scripts)).id();
     let other = world.spawn((me_ecs::LocalTransform { translation: [3.0, 0.0, 1.0], scale: [1.0, 2.0, 1.0], ..pose },
         me_scene::SceneName("Mixed".into()), me_scene::SceneStatic(true), me_scene::SceneTag("Player".into()), me_scene::SceneActive(false))).id();
+    let mut second = me_anim::AnimatorController::default_locomotion();
+    second.parameters.reverse();
+    world.entity_mut(other).insert((
+        me_render::PointLight { intensity: 12.5, range: 27.0, ..Default::default() },
+        me_physics::RigidBody3D { linear_velocity: [0.0, 2.5, 0.0], lock_rotation: [true, false, false], ..Default::default() },
+        me_physics::Collider3D::default(), me_audio::AudioSource { volume: 0.25, looping: true, ..Default::default() },
+        me_anim::TimelinePlayer { duration: 6.0, ..Default::default() }, second,
+    ));
     let cases = [("Mesh", mesh), ("Light", light), ("Spot", spot), ("Timeline", timeline), ("Camera", camera), ("Audio", audio), ("Sprite", sprite),
         ("Physics", body), ("Physics2D", body2d), ("Particles", effects), ("Actor", actor)];
     for (name, entity) in cases {
@@ -77,15 +85,34 @@ fn verify_component_inspectors() {
                 .save(output.join(format!("{name}-{width}-panel.png"))).unwrap();
         }
         editor.state.select_entities(crate::selection::Selection::group(vec![light, other]), &editor.app);
+        editor.state.insp_scroll = 0.0;
         let tree = editor.tree();
         let panel = node(&tree, "InspectorBody").computed_rect;
-        for id in ["InspSelectionCount", "InspActiveToggle::mixed", "InspStaticToggle::mixed", "InspTagPick", "InspLayerPick", "Scrub_Pos_X", "Scrub_Scale_Z"] {
+        for id in ["InspSelectionCount", "InspActiveToggle::mixed", "InspStaticToggle::mixed", "InspTagPick", "InspLayerPick", "Scrub_Pos_X", "Scrub_Scale_Z", "PointLightType", "Slider_LightRange", "Slider_LightIntensity_Val"] {
             let rect = node(&tree, id).computed_rect;
             assert!(rect.width > 0.0 && rect.x >= panel.x && rect.x + rect.width <= panel.x + panel.width + 0.5, "{id} {rect:?}");
         }
         let image = editor.capture_tree(&tree, None, &output.join(format!("Selection-{width}.png"))).unwrap();
         image::imageops::crop_imm(&image, panel.x.round() as u32, 0, panel.width.round() as u32, image.height()).to_image()
             .save(output.join(format!("Selection-{width}-panel.png"))).unwrap();
+        for (name, target, fields) in [
+            ("Physics", body, &["MultiBodyLockX::mixed", "Scrub_Multi_Input_Rb3dLinVelX_Val", "Scrub_Multi_Input_Rb3dLinVelY_Val", "Scrub_Multi_Input_Rb3dLinVelZ_Val"][..]),
+            ("Audio", audio, &["MultiSourceLoop::mixed", "Slider_MultiVolume", "Slider_MultiVolume_Val", "Slider_MultiMaxDistance_Val"]),
+            ("Animation", actor, &["MultiAnimator", "Slider_CtrlFloat_0_Val"]),
+            ("Timeline", timeline, &["Slider_TlTime", "Slider_TlTime_Val", "Slider_TlDur_Val"]),
+        ] {
+            editor.state.select_entities(crate::selection::Selection::group(vec![other, target]), &editor.app);
+            editor.state.insp_scroll = 0.0;
+            let tree = reveal(&mut editor, fields.last().unwrap());
+            let panel = node(&tree, "InspectorBody").computed_rect;
+            for id in fields {
+                let r = node(&tree, id).computed_rect;
+                assert!(r.width > 0.0 && r.x >= panel.x && r.x + r.width <= panel.x + panel.width + 0.5, "{name} {id} {r:?}");
+            }
+            let image = editor.capture_tree(&tree, None, &output.join(format!("Shared{name}-{width}.png"))).unwrap();
+            image::imageops::crop_imm(&image, panel.x.round() as u32, 0, panel.width.round() as u32, image.height()).to_image()
+                .save(output.join(format!("Shared{name}-{width}-panel.png"))).unwrap();
+        }
         editor.state.select_entity(Some(mesh), &editor.app);
         editor.state.insp_scroll = 0.0;
         click(&mut editor, "Slider_Metallic_Val");

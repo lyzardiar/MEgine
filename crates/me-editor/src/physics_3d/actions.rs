@@ -10,7 +10,7 @@ use me_scene::{SceneOp, TransactionBatch};
 use me_ui::icons::lucide as ic;
 pub(super) const AXES: [&str; 3] = ["X", "Y", "Z"];
 pub(super) const LOCKS: [&str; 3] = ["Chk_Rb3dLockRotX", "Chk_Rb3dLockRotY", "Chk_Rb3dLockRotZ"];
-pub(super) const DIRECTIONS: [&str; 3] = ["Seg_Col3dCapsuleAxis_X", "Seg_Col3dCapsuleAxis_Y", "Seg_Col3dCapsuleAxis_Z"];
+pub(crate) const DIRECTIONS: [&str; 3] = ["Seg_Col3dCapsuleAxis_X", "Seg_Col3dCapsuleAxis_Y", "Seg_Col3dCapsuleAxis_Z"];
 pub(super) const PRESETS: [(&str, &str, [f32; 3]); 3] = [
     ("ResetGravityBtn", "Reset Earth", [0.0, -9.81, 0.0]),
     ("MoonGravityBtn", "Moon (-1.62)", [0.0, -1.62, 0.0]),
@@ -29,12 +29,12 @@ const ADD: [(&str, char, &str); 4] = [
     ("AddComp_CapsuleCollider3D", ic::SHAPES, "Capsule Collider 3D"),
 ];
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Field { Gravity, GravityScale, LinDamp, AngDamp, LinVel, AngVel, Half, Offset, Radius, HalfHeight, Friction, Bounce, Density }
+pub(crate) enum Field { Gravity, GravityScale, LinDamp, AngDamp, LinVel, AngVel, Half, Offset, Radius, HalfHeight, Friction, Bounce, Density }
 
 impl Field {
     const ALL: [Self; 13] = [Self::Gravity, Self::GravityScale, Self::LinDamp, Self::AngDamp, Self::LinVel, Self::AngVel, Self::Half, Self::Offset, Self::Radius, Self::HalfHeight, Self::Friction, Self::Bounce, Self::Density];
 
-    pub(super) fn ids(self) -> &'static [&'static str] {
+    pub(crate) fn ids(self) -> &'static [&'static str] {
         match self {
             Self::Gravity => &["Input_Phys3dGravX", "Input_Phys3dGravY", "Input_Phys3dGravZ"],
             Self::GravityScale => &["Input_Rb3dGravityScale"],
@@ -48,9 +48,9 @@ impl Field {
         }
     }
 
-    fn parse(id: &str) -> Option<(Self, usize)> { Self::ALL.into_iter().find_map(|field| field.ids().iter().position(|&candidate| candidate == id).map(|axis| (field, axis))) }
+    pub(crate) fn parse(id: &str) -> Option<(Self, usize)> { Self::ALL.into_iter().find_map(|field| field.ids().iter().position(|&candidate| candidate == id).map(|axis| (field, axis))) }
 
-    pub(super) fn validate(self, value: f32) -> Result<f32, &'static str> {
+    pub(crate) fn validate(self, value: f32) -> Result<f32, &'static str> {
         if !value.is_finite() { return Err("Enter a finite number"); }
         match self {
             Self::Half if value < 0.0001 => Err("Half extent must be >= 0.0001"),
@@ -77,7 +77,7 @@ impl Field {
         })
     }
 
-    pub(super) fn read(self, world: &World, entity: Option<Entity>) -> Option<([f32; 3], [bool; 3])> {
+    pub(crate) fn read(self, world: &World, entity: Option<Entity>) -> Option<([f32; 3], [bool; 3])> {
         let scalar = |value, enabled| Some(([value, 0.0, 0.0], [enabled; 3]));
         if self == Self::Gravity { return Some((settings(world).gravity, [true; 3])); }
         let entity = entity?;
@@ -109,7 +109,7 @@ impl Field {
         }
     }
 
-    fn write(self, world: &World, entity: Option<Entity>, values: [f32; 3]) -> Option<SceneOp> {
+    pub(crate) fn write(self, world: &World, entity: Option<Entity>, values: [f32; 3]) -> Option<SceneOp> {
         if self == Self::Gravity { return Some(SceneOp::SetPhysicsSettings3D(PhysicsSettings3D { gravity: values })); }
         let entity = entity?;
         if matches!(self, Self::GravityScale | Self::LinDamp | Self::AngDamp | Self::LinVel | Self::AngVel) {
@@ -226,7 +226,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, keep_invalid:
     if values.map(f32::to_bits) != old.map(f32::to_bits) && let Some(op) = draft.field.write(&app.world, draft.entity, values) { commit(state, app, "Edit Physics 3D", op); }
     true
 }
-pub(super) fn capsule(shape: ColliderShape3D) -> Option<(usize, f32, f32)> {
+pub(crate) fn capsule(shape: ColliderShape3D) -> Option<(usize, f32, f32)> {
     match shape {
         ColliderShape3D::CapsuleX { half_height, radius } => Some((0, half_height, radius)),
         ColliderShape3D::CapsuleY { half_height, radius } => Some((1, half_height, radius)),
@@ -243,7 +243,7 @@ fn capsule_shape(axis: usize, half_height: f32, radius: f32) -> ColliderShape3D 
     }
 }
 
-pub(super) fn shape_kind(shape: ColliderShape3D) -> usize {
+pub(crate) fn shape_kind(shape: ColliderShape3D) -> usize {
     match shape { ColliderShape3D::Cuboid { .. } => 0, ColliderShape3D::Ball { .. } => 1, _ => 2 }
 }
 pub(crate) fn default_shape(kind: usize) -> ColliderShape3D {
@@ -318,7 +318,7 @@ pub(super) fn fallback_edit(name: &str, app: &App, entity: Option<Entity>) -> Op
     (next.map(f32::to_bits) != values.map(f32::to_bits)).then(|| field.write(&app.world, entity, next)).flatten()
 }
 
-pub(super) fn body_edit(name: &str, entity: Entity, current: Option<RigidBody3D>) -> Option<SceneOp> {
+pub(crate) fn body_edit(name: &str, entity: Entity, current: Option<RigidBody3D>) -> Option<SceneOp> {
     let body = match name {
         "AddComp_RigidBody" if current.is_none() => Some(RigidBody3D::default()),
         "CompCtx_Remove" => { current?; None }
@@ -340,7 +340,7 @@ pub(super) fn body_edit(name: &str, entity: Entity, current: Option<RigidBody3D>
     };
     (current != body).then(|| body_op(entity, body))
 }
-pub(super) fn collider_edit(name: &str, entity: Entity, current: Option<Collider3D>) -> Option<SceneOp> {
+pub(crate) fn collider_edit(name: &str, entity: Entity, current: Option<Collider3D>) -> Option<SceneOp> {
     let collider = match name {
         "AddComp_BoxCollider3D" | "AddComp_SphereCollider3D" | "AddComp_CapsuleCollider3D" if current.is_none() => {
             let kind = ADD.iter().position(|&(id, ..)| id == name)? - 1;
