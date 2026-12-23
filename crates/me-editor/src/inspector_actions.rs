@@ -2,7 +2,7 @@
 //! Component `⋮` Context Menu (`Reset / Copy / Paste / Remove / Collapse / Expand`),
 //! Dual-mode 3D Preview controls, Tag/Layer/Physics/Audio pickers, and numeric/name commits.
 
-use crate::asset_db::MaterialMapUi;
+use crate::asset_db::{MaterialMapUi, material_inspector};
 use crate::color_picker::{apply_color, current_color, SWATCHES};
 use crate::state::{
     euler_deg_to_quat, quat_to_euler_deg, ColorTarget, CompKind, EditorState, FocusedInput,
@@ -69,6 +69,7 @@ pub fn handle_inspector_command(
     renderer: Option<&mut SceneRenderer>,
 ) -> bool {
     let mut renderer = renderer;
+    if material_inspector::command(state, app, name, renderer.as_deref_mut()) { return true; }
     if crate::inspector_raw_image::tint_command(name, state, app) { return true; }
     if crate::skinning_3d::command(name, state, app, renderer.as_deref_mut()) { return true; }
     if name.starts_with("CompMenu_")
@@ -335,7 +336,7 @@ pub(crate) fn begin_number_edit(state: &mut EditorState, app: &App, field: &str)
         state.status_message = "Nested placement is locked in the scene".into();
         return;
     }
-    if state.inspected_entity().is_none_or(|e| state.locked_entities.contains(&e.to_bits())) { return; }
+    if !material_inspector::active(state) && state.inspected_entity().is_none_or(|e| state.locked_entities.contains(&e.to_bits())) { return; }
     let Some(value) = transform_number(state, app, field).or_else(|| fields::read(state, app, field)) else { return; };
     state.numeric_field = Some(field.into());
     state.numeric_draft = value.to_string();

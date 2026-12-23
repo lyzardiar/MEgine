@@ -27,11 +27,12 @@ struct DragValue {
 
 pub(crate) fn begin(state: &mut EditorState, app: &mut App) {
     finish(app, state, false);
-    if !state.is_playing { state.prefab_drag = Some(PrefabDrag::default()); }
+    if !state.is_playing || crate::asset_db::material_inspector::active(state) { state.prefab_drag = Some(PrefabDrag::default()); }
 }
 
 pub(crate) fn finish(app: &mut App, state: &mut EditorState, commit: bool) -> bool {
     let Some(drag) = state.prefab_drag.take() else { return false; };
+    if crate::asset_db::material_inspector::finish(state, commit) { return true; }
     if let Some(preview) = drag.component { preview.finish(state, app, commit); return true; }
     let Some(DragValue { entity, key, before, value }) = drag.field else { return false; };
     match preview_live_prefab_field(&mut app.world, entity, &key, before.as_ref()) {

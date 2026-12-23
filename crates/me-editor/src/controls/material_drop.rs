@@ -1,5 +1,5 @@
 //! Material and texture drags share Project's click threshold. Only a completed drop edits a mesh.
-use crate::asset_db::{MaterialMap, MaterialMapUi};
+use crate::asset_db::{MaterialMap, MaterialMapUi, material_inspector::{Target, target}};
 use crate::controls_ctx::{find_named_rect, hover_name};
 use crate::state::{DiskAssetEntry, EditorState};
 use me_app::App;
@@ -8,9 +8,8 @@ use me_render::{MeshRenderer, SceneRenderer};
 use me_ui::{UiNodeId, UiTree};
 use std::path::Path;
 
-#[derive(Clone, Copy)]
 pub(crate) struct Drag {
-    owner: Option<Entity>,
+    owner: Option<Target>,
     revision: u64,
     material: bool,
     hover: Option<(&'static str, bool)>,
@@ -22,28 +21,28 @@ fn slot(name: &str) -> Option<(&'static str, Option<MaterialMap>)> {
 }
 
 impl Drag {
-    fn accepts(self, state: &EditorState, map: Option<MaterialMap>) -> bool {
-        self.material == map.is_none() && self.revision == state.asset_index_revision && self.owner == state.inspected_entity()
-            && self.owner.is_some_and(|e| !state.locked_entities.contains(&e.to_bits()))
+    fn accepts(&self, state: &EditorState, map: Option<MaterialMap>) -> bool {
+        self.material == map.is_none() && self.revision == state.asset_index_revision && self.owner == target(state)
+            && self.owner.as_ref().is_some_and(|owner| !matches!(owner, Target::Mesh(e) if state.locked_entities.contains(&e.to_bits())))
     }
 }
 
 pub(super) fn begin(state: &mut EditorState, tree: &UiTree, asset: &DiskAssetEntry) -> bool {
     let material = asset.is_material();
     if !material && (!asset.is_material_texture() || find_named_rect(tree, "InspMaterialBody").is_none() && find_named_rect(tree, "InspMeshRendererBody").is_none()) { return false; }
-    state.material_drag = Some(Drag { owner: state.inspected_entity(), revision: state.asset_index_revision, material, hover: None });
+    state.material_drag = Some(Drag { owner: target(state), revision: state.asset_index_revision, material, hover: None });
     true
 }
 
 pub(super) fn hover(state: &mut EditorState, tree: Option<&UiTree>, [x, y]: [f32; 2]) {
-    if let Some(mut drag) = state.material_drag {
+    if let Some(mut drag) = state.material_drag.take() {
         drag.hover = tree.and_then(|tree| slot(&hover_name(tree, x, y))).map(|(id, map)| (id, drag.accepts(state, map)));
         state.material_drag = Some(drag);
     }
 }
 
 pub(crate) fn highlight(state: &EditorState, tree: &mut UiTree, field: UiNodeId) {
-    let Some((id, valid)) = state.material_drag.and_then(|drag| drag.hover) else { return; };
+    let Some((id, valid)) = state.material_drag.as_ref().and_then(|drag| drag.hover) else { return; };
     let node = tree.get_mut(field).unwrap();
     if node.name != id { return; }
     node.style.border_width = 2.0;
@@ -69,16 +68,12 @@ pub(super) fn drop_asset(drag: Drag, state: &mut EditorState, app: &mut App, ren
                 else { "Drop cancelled: object is locked or selection changed" }.into();
             return true;
         }
-        (drag.owner, map)
+        (match drag.owner { Some(Target::Mesh(e)) => Some(e), _ => None }, map)
     } else if drag.material && hit.starts_with("EntityRow_") {
         (hit["EntityRow_".len()..].parse().ok().map(Entity::from_bits), None)
     } else if drag.material && hit == "scene_view" && !state.scene_is_2d {
         (scene_target(state, app, renderer.as_deref(), tree, cursor), None)
     } else { return false; };
-    let Some(target) = target.filter(|e| app.world.get::<MeshRenderer>(*e).is_some()) else {
-        state.status_message = "Drop on an object with a Mesh Renderer".into();
-        return true;
-    };
     let index = state.asset_index.iter().position(|item| item.path == path && if drag.material { item.is_material() } else { item.is_material_texture() });
     let Some(index) = index.filter(|_| drag.revision == state.asset_index_revision && path.is_file()) else {
         state.status_message = "Drop cancelled: Project contents changed".into();
@@ -86,8 +81,10 @@ pub(super) fn drop_asset(drag: Drag, state: &mut EditorState, app: &mut App, ren
     };
     if let Some(map) = map {
         state.assign_project_texture(index, map, app, renderer);
-    } else if let Err(error) = state.apply_material_to(target, path, app, renderer) {
-        state.log("ERR", format!("Apply material failed: {error}"));
+    } else if let Some(target) = target.filter(|e| app.world.get::<MeshRenderer>(*e).is_some()) {
+        if let Err(error) = state.apply_material_to(target, path, app, renderer) { state.log("ERR", format!("Apply material failed: {error}")); }
+    } else {
+        state.status_message = "Drop on an object with a Mesh Renderer".into();
     }
     true
 }

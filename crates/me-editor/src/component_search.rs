@@ -108,8 +108,11 @@ fn results<'a>(state: &'a EditorState, app: &App) -> std::borrow::Cow<'a, [MenuE
     let mesh = state.inspected_entity().and_then(|e| app.world.get::<me_render::MeshRenderer>(e));
     let entries = match state.open_menu {
         OpenMenu::TexturePick(_) | OpenMenu::MaterialPick => {
-            let maps = state.inspected_entity().and_then(|e| app.world.get(e));
-            return Cow::Borrowed(search.assets.get_or_init(|| crate::menus::asset_entries(state, mesh, maps, &search.query)));
+            return Cow::Borrowed(search.assets.get_or_init(|| {
+                let asset = crate::asset_db::material_inspector::preview(state);
+                let maps = crate::asset_db::material_inspector::maps(state).or_else(|| state.inspected_entity().and_then(|e| app.world.get(e)));
+                crate::menus::asset_entries(state, asset.as_ref().or(mesh), maps, &search.query)
+            }));
         }
         OpenMenu::MeshPick => crate::menus::mesh_entries(mesh, state),
         _ => crate::menus::build_component_menu_tree(state, app, state.inspected_entity().is_some()),

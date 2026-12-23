@@ -4,6 +4,8 @@ use crate::inspector_actions::fields;
 use me_scene::{MaterialMaps, TextureReference, project_textures::texture_extension};
 use serde::{Deserialize, Serialize};
 
+pub(crate) mod inspector;
+
 pub(crate) trait MaterialMapUi {
     fn button(self) -> &'static str;
     fn prefix(self) -> &'static str;
@@ -18,12 +20,13 @@ impl MaterialMapUi for MaterialMap {
 
 impl DiskAssetEntry {
     pub(crate) fn is_material(&self) -> bool {
-        !self.is_dir && (self.ext == "mmat" || self.ext == "ron" && self.name.to_ascii_lowercase().ends_with(".mat.ron"))
+        !self.is_dir && matches!(self.ext.as_str(), "mmat" | "ron") && inspector::recognizes(&self.path)
     }
     pub(crate) fn is_material_texture(&self) -> bool { !self.is_dir && texture_extension(&self.ext) }
 }
 
 #[derive(Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 enum TextureSlot {
     #[default]
     Preserve,
@@ -114,6 +117,23 @@ impl MaterialRonAsset {
 
     fn maps(&self) -> [&TextureSlot; 4] { [&self.base_map, &self.normal_map, &self.orm_map, &self.emission_map] }
 
+    fn read(state: &EditorState, path: &Path, text: &str, base: [f32; 4]) -> Result<Self, String> {
+        let mat = if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mmat")) {
+            Self::legacy(state, path, text, base)?
+        } else { ron::from_str(text).map_err(|err| err.to_string())? };
+        mat.validate()?;
+        Ok(mat)
+    }
+
+    fn parameters(&self, current: MeshRenderer) -> MeshRenderer {
+        MeshRenderer {
+            base_color: self.base_color, metallic: self.metallic, roughness: self.roughness, emissive: self.emissive,
+            shading_model: self.shading_model, uv_tiling: self.uv_tiling, uv_offset: self.uv_offset, normal_scale: self.normal_scale,
+            alpha_cutoff: self.alpha_cutoff, double_sided: self.double_sided, transparent: self.transparent,
+            ..current
+        }
+    }
+
     fn validate(&self) -> Result<(), String> {
         if self.shading_model > 3 || !self.base_color.into_iter().chain(self.emissive).chain(self.uv_tiling).chain(self.uv_offset)
             .chain([self.normal_scale, self.metallic, self.roughness, self.alpha_cutoff]).all(f32::is_finite) {
@@ -175,20 +195,17 @@ impl EditorState {
         self.apply_material_to(self.inspected_entity().ok_or("Select a Mesh GameObject first")?, path, app, renderer)
     }
 
-    pub(crate) fn apply_material_to(&mut self, e: Entity, path: &Path, app: &mut App, mut renderer: Option<&mut SceneRenderer>) -> Result<(), String> {
+    pub(crate) fn apply_material_to(&mut self, e: Entity, path: &Path, app: &mut App, renderer: Option<&mut SceneRenderer>) -> Result<(), String> {
+        let current = app.world.get::<MeshRenderer>(e).ok_or("Select a Mesh GameObject first")?;
+        let text = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
+        let mat = MaterialRonAsset::read(self, path, &text, current.base_color)?;
+        self.apply_parameters(e, &mat, app, renderer)
+    }
+
+    fn apply_parameters(&mut self, e: Entity, mat: &MaterialRonAsset, app: &mut App, mut renderer: Option<&mut SceneRenderer>) -> Result<(), String> {
         if self.locked_entities.contains(&e.to_bits()) { return Err("Object is locked".into()); }
         let current = *app.world.get::<MeshRenderer>(e).ok_or("Select a Mesh GameObject first")?;
-        let text = std::fs::read_to_string(path).map_err(|err| err.to_string())?;
-        let mat = if path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mmat")) {
-            MaterialRonAsset::legacy(self, path, &text, current.base_color)?
-        } else { ron::from_str(&text).map_err(|err| err.to_string())? };
-        mat.validate()?;
-        let mut next = MeshRenderer {
-            base_color: mat.base_color, metallic: mat.metallic, roughness: mat.roughness, emissive: mat.emissive,
-            shading_model: mat.shading_model, uv_tiling: mat.uv_tiling, uv_offset: mat.uv_offset, normal_scale: mat.normal_scale,
-            alpha_cutoff: mat.alpha_cutoff, double_sided: mat.double_sided, transparent: mat.transparent,
-            ..current
-        };
+        let mut next = mat.parameters(current);
         let mut maps = app.world.get::<MaterialMaps>(e).cloned().unwrap_or_default();
         for (map, slot) in MaterialMap::ALL.into_iter().zip(mat.maps()) {
             let (layer, reference) = match slot {
@@ -208,6 +225,7 @@ impl EditorState {
     }
 
     pub(crate) fn sync_project_textures(&mut self, app: &mut App, renderer: &mut SceneRenderer) -> bool {
+        inspector::sync_preview(self, renderer);
         let (changed, warnings) = self.project_textures.sync(&mut app.world, &self.project_root, renderer);
         for warning in warnings { self.log("WARN", warning); }
         changed
@@ -215,10 +233,17 @@ impl EditorState {
 
     pub fn assign_project_texture(&mut self, asset_idx: usize, map: MaterialMap, app: &mut App, renderer: Option<&mut SceneRenderer>) {
         let Some(entry) = self.asset_index.get(asset_idx).cloned() else { return; };
-        let Some(e) = self.inspected_entity() else { return; };
-        if self.locked_entities.contains(&e.to_bits()) || app.world.get::<MeshRenderer>(e).is_none() { return; }
         if !entry.is_material_texture() { return; }
         let reference = TextureReference { path: self.rel_path(&entry.path), guid: None };
+        if inspector::active(self) {
+            match self.project_textures.load(&self.project_root, reference, map, renderer) {
+                Ok((_, source)) => inspector::set_map(self, map, Some(source)),
+                Err(err) => self.log("ERR", format!("Assign texture failed: {err}")),
+            }
+            return;
+        }
+        let Some(e) = self.inspected_entity() else { return; };
+        if self.locked_entities.contains(&e.to_bits()) || app.world.get::<MeshRenderer>(e).is_none() { return; }
         match self.project_textures.load(&self.project_root, reference, map, renderer) {
             Ok((id, source)) => fields::material(self, app, e, |m, maps| { map.set(m, id); maps.set(map, Some(source)); }),
             Err(err) => self.log("ERR", format!("Assign texture failed: {err}")),

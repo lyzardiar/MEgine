@@ -48,7 +48,7 @@ fn applied_slices(path: &Path) -> Option<AssetMeta> {
 }
 
 mod material;
-pub(crate) use material::MaterialMapUi;
+pub(crate) use material::{MaterialMapUi, inspector as material_inspector};
 pub(crate) use me_scene::MaterialMap;
 
 impl EditorState {
@@ -183,6 +183,7 @@ impl EditorState {
         crate::render_texture_actions::refresh(self);
         self.script_ui.invalidate_assets();
         self.project_textures.invalidate();
+        material_inspector::refresh(self);
         self.sprite_normal_runtime.clear();
         self.asset_index_revision = self.asset_index_revision.wrapping_add(1);
         self.dir_cache.clear();
@@ -268,7 +269,7 @@ impl EditorState {
             Some(AssetFavorite::AllModels) => matches!(e.ext.as_str(), "glb" | "gltf" | "fbx" | "obj"),
             Some(AssetFavorite::AllTextures) => matches!(e.ext.as_str(), "png" | "jpg" | "jpeg" | "hdr" | "ktx2" | "dds" | "webp"),
             Some(AssetFavorite::AllScenes) => crate::scene_document::is_scene_document(&e.path) || e.ext == "mscene",
-            Some(AssetFavorite::AllMaterials) => e.name.ends_with(".mat.ron") || matches!(e.ext.as_str(), "mat" | "mmat"),
+            Some(AssetFavorite::AllMaterials) => e.is_material() || e.ext == "mat",
             Some(AssetFavorite::AllFonts) => crate::font_importer::supported(&e.ext),
             Some(AssetFavorite::AllScripts) => script(e),
             Some(AssetFavorite::AllAudio) => audio(e),
@@ -280,7 +281,7 @@ impl EditorState {
             AssetTypeFilter::Textures => !e.is_dir && matches!(e.ext.as_str(), "png" | "jpg" | "jpeg" | "hdr" | "ktx2" | "dds" | "webp"),
             AssetTypeFilter::Sprites => !e.is_dir && crate::canvas_ops::image_asset(&e.path),
             AssetTypeFilter::Scenes => !e.is_dir && (crate::scene_document::is_scene_document(&e.path) || e.ext == "mscene"),
-            AssetTypeFilter::Materials => !e.is_dir && (e.name.ends_with(".mat.ron") || matches!(e.ext.as_str(), "mat" | "mmat")),
+            AssetTypeFilter::Materials => !e.is_dir && (e.is_material() || e.ext == "mat"),
             AssetTypeFilter::Scripts => !e.is_dir && script(e),
             AssetTypeFilter::Fonts => !e.is_dir && crate::font_importer::supported(&e.ext),
             AssetTypeFilter::Localization => !e.is_dir && crate::localization_actions::is_table(&e.path),
@@ -309,7 +310,9 @@ impl EditorState {
         }
         let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         self.rename_asset_path = Some(p.clone());
-        self.asset_rename_draft = if crate::localization_actions::is_table(p) { crate::localization_actions::table_stem(&name).to_owned() } else if me_asset::SpriteRig2DAsset::is_asset_path(p) { name.trim_end_matches(".spriterig.ron").to_owned() } else { name };
+        self.asset_rename_draft = if let Some(ext) = material_inspector::suffix(p).filter(|_| p.is_file()) {
+            name[..name.len() - ext.len()].to_owned()
+        } else if crate::localization_actions::is_table(p) { crate::localization_actions::table_stem(&name).to_owned() } else if me_asset::SpriteRig2DAsset::is_asset_path(p) { name.trim_end_matches(".spriterig.ron").to_owned() } else { name };
         self.focused_input = FocusedInput::ProjectRename;
     }
 
@@ -323,6 +326,7 @@ impl EditorState {
         if new_name.is_empty() {
             return false;
         }
+        if let Some(ext) = material_inspector::suffix(&old_path).filter(|_| old_path.is_file()) && !new_name.to_ascii_lowercase().ends_with(ext) { new_name.push_str(ext); }
         if crate::localization_actions::is_table(&old_path) { new_name = format!("{}{}", crate::localization_actions::table_stem(&new_name), me_asset::string_table::STRING_TABLE_SUFFIX); }
         if me_asset::SpriteRig2DAsset::is_asset_path(&old_path) && !new_name.ends_with(".spriterig.ron") { new_name.push_str(".spriterig.ron"); }
         if crate::timeline_2d_actions::is_clip(&old_path) && !new_name.ends_with(".anim2d.ron") {
@@ -359,6 +363,7 @@ impl EditorState {
                     self.active_scene_path = Some(path);
                 }
                 if crate::font_importer::recognizes(&old_path) { self.font_import.renamed(&old_path, &new_path); self.font_watcher.request(); }
+                self.material_assets.renamed(&old_path, &new_path);
                 self.selected_asset = Some(new_path.clone());
                 self.refresh_assets();
                 if crate::inspector_panel::script_assets::is_script(&new_path) { let _ = self.script_ui.schema(&self.project_root, None, &self.rel_path(&new_path), None); }
@@ -422,17 +427,27 @@ impl EditorState {
         if !src.is_file() || !src.starts_with(&self.assets_root) {
             return;
         }
-        let stem = src.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Copy".into());
-        let ext = src.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+        let material = material_inspector::suffix(&src);
+        let (stem, ext) = if let Some(ext) = material {
+            let name = src.file_name().unwrap().to_string_lossy();
+            (name[..name.len() - ext.len()].to_owned(), ext.into())
+        } else {
+            (src.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "Copy".into()),
+                src.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default())
+        };
         let parent = src.parent().unwrap_or(&self.current_dir);
         let mut idx = 1usize;
         loop {
             let dst = parent.join(format!("{stem}_Copy{idx}{ext}"));
-            if !dst.exists() {
-                match std::fs::copy(&src, &dst) {
+            if !dst.exists() && (material.is_none() || !AssetMeta::sidecar_path(&dst).exists()) {
+                let copied = if material.is_some() {
+                    std::fs::read(&src).and_then(|bytes| AssetMeta::create_asset(&dst, &self.rel_path(&dst), ImporterKind::Material, &bytes).map(|_| ()).map_err(std::io::Error::other))
+                } else { std::fs::copy(&src, &dst).map(|_| ()) };
+                match copied {
                     Ok(_) => {
                         self.refresh_assets();
-                        self.selected_asset = Some(dst);
+                        if material.is_some() { crate::control_actions::inspect_asset(self, dst); }
+                        else { self.selected_asset = Some(dst); }
                         self.log("INFO", format!("Duplicated asset '{stem}_Copy{idx}{ext}'"));
                     }
                     Err(e) => self.log("ERR", format!("Duplicate failed: {e}")),
@@ -458,6 +473,7 @@ impl EditorState {
             Ok(()) => {
                 let meta = PathBuf::from(format!("{}.meta", target.display()));
                 let _ = std::fs::remove_file(meta);
+                self.material_assets.deleted(&target);
                 self.selected_asset = None;
                 self.refresh_assets();
                 self.log("INFO", format!("Deleted asset '{}'", self.asset_rel(&target)));
@@ -519,7 +535,10 @@ impl EditorState {
                 match result {
                     Ok(()) => {
                         self.refresh_assets();
-                        self.selected_asset = Some(candidate);
+                        if kind == "material" {
+                            self.focus_panel = FocusPanel::Project;
+                            crate::control_actions::inspect_asset(self, candidate);
+                        } else { self.selected_asset = Some(candidate); }
                         self.log("INFO", format!("Created asset '{fname}'"));
                     }
                     Err(e) => self.log("ERR", format!("Create asset failed: {e}")),
@@ -552,7 +571,7 @@ impl EditorState {
             self.load_mscene_path_into_viewport(path, app, renderer);
         } else if name.ends_with(".prefab.ron") {
             if let Err(error) = self.open_prefab_asset(path, app, Vec3::new(0.6, 0.0, 0.4)) { self.log("ERR", format!("Instantiate Prefab '{name}' failed: {error}")); }
-        } else if ext == "mmat" || name.to_ascii_lowercase().ends_with(".mat.ron") {
+        } else if material_inspector::recognizes(path) {
             if let Err(err) = self.apply_material(path, app, renderer) { self.log("ERR", format!("Apply '{name}' failed: {err}")); }
         } else if me_asset::SpriteRig2DAsset::is_asset_path(path) {
             crate::control_actions::inspect_asset(self, path.to_owned());

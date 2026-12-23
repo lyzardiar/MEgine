@@ -64,12 +64,15 @@ pub fn attach_active_popover(
     let has_clip = state.copied_entity.is_some();
     let has_parent = state.selected.is_some_and(|e| app.world.get::<ParentEntity>(e).is_some());
     let debug = app.world.resource::<ExtractedScene>().debug_mode;
-    let mesh = state.inspected_entity().and_then(|e| app.world.get::<MeshRenderer>(e)).copied();
+    let mesh = crate::asset_db::material_inspector::preview(state).or_else(|| state.inspected_entity().and_then(|e| app.world.get::<MeshRenderer>(e)).copied());
     let tx_log = app.world.get_resource::<TransactionLog>();
     let undo_lbl = tx_log.and_then(|l| l.last_undo_label()).map(|s| format!("Undo {s}")).unwrap_or_else(|| "Undo".into());
     let redo_lbl = tx_log.and_then(|l| l.last_redo_label()).map(|s| format!("Redo {s}")).unwrap_or_else(|| "Redo".into());
     let can_undo = !state.is_playing && tx_log.is_some_and(|l| l.undo_len() > 0);
     let can_redo = !state.is_playing && tx_log.is_some_and(|l| l.redo_len() > 0);
+    let (undo_lbl, redo_lbl, can_undo, can_redo) = if let Some((undo, redo)) = crate::asset_db::material_inspector::history(state) {
+        ("Undo Material Edit".into(), "Redo Material Edit".into(), undo, redo)
+    } else { (undo_lbl, redo_lbl, can_undo, can_redo) };
 
     let mut search_focus = None;
     let (anchor, entries): (&str, Vec<MenuEntry>) = match state.open_menu {

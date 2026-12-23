@@ -10,6 +10,12 @@ fn component_inspectors_offscreen() {
         .spawn(verify_component_inspectors).unwrap().join().unwrap();
 }
 
+fn inspector_width(editor: &mut Verification, width: f32) {
+    let tabs = |id| Box::new(DockNode::Tabs { tabs: vec![DockTab::new(id, id, true)], active: 0 });
+    let span = editor.dimensions[0] as f32 - crate::dock_host::DOCK_SPLIT_PX;
+    editor.state.dock.main = DockNode::Split { axis: SplitAxis::Horizontal, ratio: (span - width) / span, first: tabs("scene_view"), second: tabs("inspector") };
+}
+
 fn verify_component_inspectors() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
     let output = std::env::var_os("ME_INSPECTOR_OUTPUT").map(std::path::PathBuf::from).unwrap_or_else(|| root.join("tmp/docs-artifacts/inspector-all/components"));
@@ -39,9 +45,7 @@ fn verify_component_inspectors() {
     editor.state.dock.maximized = None;
     editor.state.focus_panel = crate::state::FocusPanel::Inspector;
     for width in [200.0, 320.0, 440.0] {
-        let tabs = |id| Box::new(DockNode::Tabs { tabs: vec![DockTab::new(id, id, true)], active: 0 });
-        let span = editor.dimensions[0] as f32 - crate::dock_host::DOCK_SPLIT_PX;
-        editor.state.dock.main = DockNode::Split { axis: SplitAxis::Horizontal, ratio: (span - width) / span, first: tabs("scene_view"), second: tabs("inspector") };
+        inspector_width(&mut editor, width);
         for (name, entity) in cases {
             editor.state.selected = Some(entity);
             editor.state.insp_scroll = 0.0;
@@ -157,6 +161,7 @@ fn texture_roundtrip(mut editor: Verification, output: &std::path::Path) {
     reopened.state.redo(&mut reopened.app).unwrap();
     assert_eq!(reopened.app.world.get::<MeshRenderer>(target), Some(&loaded));
     verify_material_drops(&mut reopened, &mat, &source, output);
+    verify_material_asset(&mut reopened, &mat, &source, output);
 }
 
 fn save_texture_scene(editor: &mut Verification, project: &std::path::Path, name: &str) {
@@ -318,4 +323,76 @@ fn verify_material_drops(editor: &mut Verification, mat: &std::path::Path, sourc
     editor.click_position(start);
     assert_eq!(editor.app.world.get::<MaterialMaps>(cube), Some(&original));
     println!("Project input: click, double-click, 4 texture fields, Element 0, Hierarchy and Scene mesh drop, undo and redo verified");
+}
+
+fn verify_material_asset(editor: &mut Verification, mat: &std::path::Path, source: &std::path::Path, output: &std::path::Path) {
+    use crate::asset_db::{MaterialMap, MaterialMapUi, material_inspector as asset};
+    use me_render::MeshRenderer;
+    use super::auto_layout::{center, undo, redo};
+    use winit::event::ElementState::{Pressed, Released};
+
+    let cube = editor.entity("AccentCube");
+    let before = *editor.app.world.get::<MeshRenderer>(cube).unwrap();
+    let original = std::fs::read(mat).unwrap();
+    assert_eq!(asset::path(&editor.state), Some(mat));
+    let sync = |editor: &mut Verification| {
+        editor.state.sync_project_textures(&mut editor.app, &mut editor.compositor.scene_renderer);
+        asset::preview(&editor.state).unwrap()
+    };
+    let initial = sync(editor);
+    assert_eq!(initial.albedo_tex, before.albedo_tex);
+    assert_ne!(initial.albedo_tex, 0);
+    click(editor, "MatDoubleSidedToggle");
+    assert_ne!(sync(editor).double_sided, initial.double_sided);
+    let start = project_item(editor, source);
+    let id = MaterialMap::Base.button();
+    let point = center(node(&reveal(editor, id), id).computed_rect);
+    editor.pointer(start, Pressed);
+    editor.move_cursor(point);
+    editor.pointer(point, Released);
+    let changed = sync(editor);
+    assert_ne!(changed.albedo_tex, 0);
+    assert_ne!(changed.albedo_tex, initial.albedo_tex);
+    undo(editor);
+    assert_eq!(sync(editor).albedo_tex, initial.albedo_tex);
+    redo(editor);
+    assert_eq!(sync(editor), changed);
+    assert_eq!(std::fs::read(mat).unwrap(), original);
+    assert_eq!(editor.app.world.get::<MeshRenderer>(cube), Some(&before));
+    editor.state.show_material_preview = true;
+    editor.state.preview_mode = crate::state::PreviewMode::Material;
+    editor.state.insp_scroll = 0.0;
+    editor.capture(&output.join("MaterialAsset.png")).unwrap();
+    for width in [200.0, 320.0, 440.0] {
+        inspector_width(editor, width);
+        let tree = editor.tree();
+        let panel = node(&tree, "InspectorOuter").computed_rect;
+        let footer = node(&tree, "PreviewFooter").computed_rect;
+        assert!(footer.y + footer.height <= panel.y + panel.height + 0.5, "{footer:?} in {panel:?}");
+        for id in ["PreviewMode_Mesh", "PreviewMode_Mat", "PrevShade_Lit", "PrevShade_Wire", "PrevShade_Norm", "PrevResetOrbitBtn"] {
+            let r = node(&tree, id).computed_rect;
+            assert!(r.x >= panel.x && r.x + r.width <= panel.x + panel.width + 0.5, "{id}: {r:?}");
+            let [x, y] = center(r);
+            assert_eq!(crate::controls_ctx::hover_name(&tree, x, y), id);
+        }
+        for id in ["MaterialAssetApply", "MaterialAssetRevert", "MaterialAssetUse", "MaterialAssetSaveAs", "Slider_Metallic_Val", "AlbedoTexPickBtn"] {
+            let r = node(&tree, id).computed_rect;
+            assert!(r.width >= 40.0 && r.x >= panel.x && r.x + r.width <= panel.x + panel.width + 0.5, "{id}: {r:?}");
+        }
+        let image = editor.capture_tree(&tree, None, &output.join(format!("MaterialAsset-{width}.png"))).unwrap();
+        image::imageops::crop_imm(&image, panel.x.round() as u32, 0, panel.width.round() as u32, image.height()).to_image()
+            .save(output.join(format!("MaterialAsset-{width}-panel.png"))).unwrap();
+    }
+    click(editor, "MaterialAssetApply");
+    assert_ne!(std::fs::read(mat).unwrap(), original, "{}", editor.state.status_message);
+    click(editor, "MatDoubleSidedToggle");
+    click(editor, "MaterialAssetRevert");
+    assert_eq!(sync(editor), changed);
+    assert_eq!(editor.app.world.get::<MeshRenderer>(cube), Some(&before));
+    click(editor, "MaterialAssetUse");
+    let mesh = editor.app.world.get::<MeshRenderer>(cube).unwrap();
+    assert_eq!((mesh.mesh_id, mesh.double_sided, mesh.albedo_tex), (before.mesh_id, changed.double_sided, changed.albedo_tex));
+    undo(editor);
+    assert_eq!(editor.app.world.get::<MeshRenderer>(cube), Some(&before));
+    println!("Project material: isolated draft and preview, drop, undo, redo, apply, reload, copy and scene undo verified");
 }

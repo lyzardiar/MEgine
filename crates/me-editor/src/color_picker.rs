@@ -27,6 +27,13 @@ pub const SWATCHES: [[f32; 4]; 12] = [
 ];
 
 pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
+    if let Some(mesh) = crate::asset_db::material_inspector::preview(state) {
+        match state.color_target {
+            Some(ColorTarget::BaseColor) => return mesh.base_color,
+            Some(ColorTarget::Emissive) => return [mesh.emissive[0], mesh.emissive[1], mesh.emissive[2], 1.0],
+            _ => {}
+        }
+    }
     if let Some((_, color)) = state.canvas_nav.focus_color { return color; }
     if let Some((_, tint)) = state.raw_image_tint_draft { return tint; }
     if crate::inspector_particle_2d::color_target(state) { return crate::inspector_particle_2d::picker_color(state); }
@@ -71,6 +78,13 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
 }
 
 pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
+    if crate::asset_db::material_inspector::active(state) {
+        match state.color_target {
+            Some(ColorTarget::BaseColor) => return crate::asset_db::material_inspector::edit_mesh(state, |mesh| mesh.base_color = rgba),
+            Some(ColorTarget::Emissive) => return crate::asset_db::material_inspector::edit_mesh(state, |mesh| mesh.emissive = [rgba[0], rgba[1], rgba[2]]),
+            _ => {}
+        }
+    }
     if let Some((_, tint)) = &mut state.raw_image_tint_draft {
         if me_scene::UiRawImage::valid_tint(rgba) { *tint = rgba; }
         return;

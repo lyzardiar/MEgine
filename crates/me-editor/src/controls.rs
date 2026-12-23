@@ -37,6 +37,7 @@ use me_app::App;
 use me_base::{Quat, Vec3};
 use me_ecs::{Entity, LocalTransform};
 use me_render::{pick_entity_ray_filtered, GizmoMode, SceneRenderer};
+use crate::asset_db::material_inspector;
 use me_ui::pointer::PointerAction;
 use me_ui::{SplitAxis, UiRect, UiTree};
 use std::collections::HashSet;
@@ -250,13 +251,15 @@ impl EditorInputController {
                 else { self.cancel_prefab_transform_drag(state, app); }
             }
             ActiveDrag::ScrubUv { owner, kind, start_x, initial } => {
-                if state.inspected_entity() == Some(owner) {
+                if material_inspector::target(state) == Some(owner) {
                     let delta = if (x - start_x).abs() < 3.0 { 0.0 } else { (x - start_x) * 0.01 };
                     crate::inspector_actions::fields::set(state, app, &kind, initial + delta, false);
                 }
             }
             ActiveDrag::LocalizationParam(drag) => drag.update(app, x),
-            ActiveDrag::Slider { id, rect } => apply_slider_value(&id, crate::audio_mixer_input::slider_fraction(&id, rect, [x, y]), state, app),
+            ActiveDrag::Slider { id, rect } => {
+                if !material_inspector::changed_target(state) { apply_slider_value(&id, crate::audio_mixer_input::slider_fraction(&id, rect, [x, y]), state, app); }
+            }
             ActiveDrag::FrameDebugPan { rect } => Self::pan_frame_debugger(rect, [dx, dy], state),
             ActiveDrag::FrameDebugPick { rect, start, dragged, can_confirm } => {
                 let distance = (x - start[0]).hypot(y - start[1]);
@@ -479,7 +482,7 @@ impl EditorInputController {
                     return;
                 }
                 Some(ActiveDrag::ScrubUv { owner, kind, .. }) => {
-                    if uv_click && state.inspected_entity() == Some(owner) { crate::inspector_actions::begin_number_edit(state, app, &kind); }
+                    if uv_click && material_inspector::target(state) == Some(owner) { crate::inspector_actions::begin_number_edit(state, app, &kind); }
                     return;
                 }
                 Some(ActiveDrag::ScrubTransform { owner, kind, start_x, initial }) => {
@@ -778,11 +781,11 @@ impl EditorInputController {
             self.active_drag = Some(ActiveDrag::HierReparent { entity, stable_id, start: self.cursor_px, active: false, camera_canvas, preserve_inspector });
             if preserve_inspector { return; }
         }
-        if let Some(kind) = crate::insp_widgets::number_control(&name) && let Some(e) = state.inspected_entity() {
-            if state.locked_entities.contains(&e.to_bits()) || state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(kind) { return; }
+        if let Some(kind) = crate::insp_widgets::number_control(&name) && let Some(owner) = material_inspector::target(state) {
+            if matches!(owner, material_inspector::Target::Mesh(e) if state.locked_entities.contains(&e.to_bits())) || state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(kind) { return; }
             state.close_menus();
             state.focus_panel = FocusPanel::Inspector;
-            if kind.starts_with("Pos_") && crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, e, "transform.translation") {
+            if kind.starts_with("Pos_") && let material_inspector::Target::Mesh(e) = owner && crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, e, "transform.translation") {
                 state.status_message = "Nested placement is locked in the scene".into(); return;
             }
             if kind.ends_with("_Val") {
@@ -790,9 +793,9 @@ impl EditorInputController {
             } else if kind.starts_with("Uv") {
                 if let Some(initial) = crate::inspector_actions::fields::read(state, app, kind) {
                     crate::prefab_input::begin(state, app);
-                    self.active_drag = Some(ActiveDrag::ScrubUv { owner: e, kind: kind.into(), start_x: self.cursor_px[0], initial });
+                    self.active_drag = Some(ActiveDrag::ScrubUv { owner, kind: kind.into(), start_x: self.cursor_px[0], initial });
                 }
-            } else if let Some(initial) = app.world.get::<LocalTransform>(e).copied() {
+            } else if let material_inspector::Target::Mesh(e) = owner && let Some(initial) = app.world.get::<LocalTransform>(e).copied() {
                 self.active_drag = Some(ActiveDrag::ScrubTransform { owner: e, kind: kind.to_owned(), start_x: self.cursor_px[0], initial });
             }
             return;
@@ -944,8 +947,8 @@ impl EditorInputController {
             "ProjectSearchInput" => { state.focused_input = FocusedInput::ProjectSearch; state.focus_panel = FocusPanel::Project; }
             "ConsoleSearchInput" => { state.focused_input = FocusedInput::ConsoleSearch; state.focus_panel = FocusPanel::Console; }
 
-            "UndoButton" => { if !state.is_playing { let _ = state.undo(app); } }
-            "RedoButton" => { if !state.is_playing { let _ = state.redo(app); } }
+            "UndoButton" => { if !material_inspector::undo(state, false) && !state.is_playing { let _ = state.undo(app); } }
+            "RedoButton" => { if !material_inspector::undo(state, true) && !state.is_playing { let _ = state.redo(app); } }
             "HierDupBtn" => state.duplicate_selected(app),
             "HierDelBtn" => state.delete_selected(app),
             "InspFocusBtn" => state.focus_selected(app),

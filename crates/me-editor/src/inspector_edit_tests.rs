@@ -62,7 +62,7 @@ impl Probe {
     }
 
     fn save_reload(&mut self, name: &str) {
-        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let nonce = fixture_id();
         let filename = format!("inspector-{}-{nonce}.mscene.ron", std::process::id());
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts").join(&filename);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -552,6 +552,12 @@ fn timeline_scrub_and_duration_restore_the_full_pose() {
     assert_eq!(p.transform(p.entity), pose);
 }
 
+fn fixture_id() -> String {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static NEXT: AtomicUsize = AtomicUsize::new(0);
+    format!("{}-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos(), NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
 struct Project(std::path::PathBuf);
 
 impl Drop for Project {
@@ -567,7 +573,7 @@ impl Probe {
     }
 
     fn project(&mut self) -> Project {
-        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let nonce = fixture_id();
         let project = Project(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../tmp/docs-artifacts/inspector-{}-{nonce}", std::process::id())));
         std::fs::create_dir_all(project.0.join("assets")).unwrap();
         self.state.project_root = project.0.clone();

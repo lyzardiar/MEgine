@@ -1,5 +1,6 @@
 //! Common transaction boundary for Inspector edits, pointer previews and numeric entry.
 use super::components::Value;
+use crate::asset_db::material_inspector;
 use crate::state::{CompKind as Kind, EditorState};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
@@ -159,17 +160,18 @@ pub(crate) fn supports(field: &str) -> bool { number(control(field), 0.0).is_som
 
 pub(crate) fn read(state: &EditorState, app: &App, field: &str) -> Option<f32> {
     let n = number(control(field), 0.0)?;
-    let mut value = Value::read(app, state.inspected_entity()?, n.kind)?;
+    let mut value = if n.kind == Kind::Material && let Some(mesh) = material_inspector::preview(state) {
+        Value::Mesh(mesh, MaterialMaps::default())
+    } else { Value::read(app, state.inspected_entity()?, n.kind)? };
     Some(*(n.slot)(&mut value))
 }
 
 pub(crate) fn set(state: &mut EditorState, app: &mut App, field: &str, input: f32, fraction: bool) -> bool {
-    let Some(e) = state.inspected_entity() else { return false; };
     let id = control(field);
-    let duration = if id == "Slider_TlTime" { app.world.get::<me_anim::TimelinePlayer>(e).map_or(0.0, |tl| tl.duration) } else { 0.0 };
+    let duration = if id == "Slider_TlTime" { state.inspected_entity().and_then(|e| app.world.get::<me_anim::TimelinePlayer>(e)).map_or(0.0, |tl| tl.duration) } else { 0.0 };
     let Some(n) = number(id, duration) else { return false; };
     if !input.is_finite() { return true; }
-    edit(state, app, e, n.kind, |value| {
+    let change = |value: &mut Value| {
         let slot = (n.slot)(value);
         if !fraction && *slot == input { return; }
         // A useful drag span need not cap authored values accepted by the renderer.
@@ -196,6 +198,14 @@ pub(crate) fn set(state: &mut EditorState, app: &mut App, field: &str, input: f3
             Value::Timeline(tl) => tl.time = tl.time.clamp(0.0, tl.duration.max(0.0)),
             _ => {}
         }
-    });
+    };
+    if n.kind == Kind::Material && material_inspector::active(state) {
+        material_inspector::edit_mesh(state, |mesh| {
+            let mut value = Value::Mesh(*mesh, MaterialMaps::default());
+            change(&mut value);
+            if let Value::Mesh(next, _) = value { *mesh = next; }
+        });
+    } else if let Some(e) = state.inspected_entity() { edit(state, app, e, n.kind, change); }
+    else { return false; }
     true
 }

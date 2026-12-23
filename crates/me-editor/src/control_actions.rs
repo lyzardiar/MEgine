@@ -100,6 +100,7 @@ pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
     state.rule_tile.show_inspector = crate::rule_tile_actions::is_asset(&path) || crate::rule_tile_variant::is_asset(&path);
     crate::rule_tile_actions::inspect(state, &path);
     crate::rule_tile_variant::inspect(state, &path);
+    crate::asset_db::material_inspector::inspect(state, &path);
     crate::sprite_atlas_ui::inspect(state, &path);
     crate::render_texture_actions::inspect(state, &path);
     crate::sprite_importer::inspect(state, &path);

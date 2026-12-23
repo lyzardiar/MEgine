@@ -73,6 +73,9 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     if state.audio.deferred.is_some() && let Some(draft) = &state.audio.draft {
         return crate::state::audio::importer_ui::build(tree, app, state, &draft.path, w, h);
     }
+    if let Some(path) = crate::asset_db::material_inspector::path(state) {
+        return crate::asset_db::material_inspector::build(tree, app, state, path, w, h);
+    }
     if crate::state::input_actions_editor::inspector_selected(state) {
         use crate::state::input_actions_editor::{Surface, build};
         return build(tree, app, state, Surface::Inspector, w, h);

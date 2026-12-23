@@ -217,3 +217,6 @@ fn mesh_texture_drag_cancels_on_escape_selection_lock_refresh_and_type_mismatch(
     p.redo();
     assert_eq!(p.mesh().albedo_tex, 15);
 }
+
+#[path = "inspector_material_asset_tests.rs"]
+mod material_assets;

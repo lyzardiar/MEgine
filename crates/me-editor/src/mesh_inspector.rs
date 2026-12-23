@@ -158,12 +158,7 @@ pub fn build_unity_mesh_sections(
     crate::inspector_skinned_3d::entity_section(tree, app, state, content, e, width);
 
     // 3. MATERIAL (SHADER) FOLDOUT
-    let shader_lbl = match mr.shading_model {
-        1 => "Stylized Toon",
-        2 => "Unlit",
-        3 => "Standard",
-        _ => "Standard (PBR)",
-    };
+    let shader_lbl = shader_name(mr.shading_model);
     let open_mat = !state.fold_material;
     component_header(
         tree,
@@ -179,37 +174,46 @@ pub fn build_unity_mesh_sections(
         let maps = app.world.get::<me_scene::MaterialMaps>(e);
         let sec = section_body(tree, "InspMaterialBody");
         tree.add_child(content, sec);
-        let sr = prop_row(tree, sec, "ShaderRow", "Shader");
-        let sf = picker_field(tree, state, "CycleShaderBtn", None, shader_lbl, state.open_menu == OpenMenu::ShaderPick);
-        tree.add_child(sr, sf);
-
-        checkbox_row(tree, sec, "MatTransparentToggle", "Transparent", mr.transparent);
-        checkbox_row(tree, sec, "MatDoubleSidedToggle", "Double Sided", mr.double_sided);
-        inspector_slider(tree, state, sec, "Slider_AlphaCutoff", "Alpha Cutoff", mr.alpha_cutoff);
-
-        texture_row(tree, state, sec, mr, maps, MaterialMap::Base, "AlbedoTexRow", "Base Map");
-
-        let cr = prop_row(tree, sec, "AlbedoRow", "Base Color");
-        let sw = color_swatch_btn(tree, state, "OpenColor_Base", mr.base_color);
-        tree.add_child(cr, sw);
-
-        inspector_slider(tree, state, sec, "Slider_Metallic", "Metallic", mr.metallic);
-        inspector_slider(tree, state, sec, "Slider_Roughness", "Roughness", mr.roughness);
-
-        texture_row(tree, state, sec, mr, maps, MaterialMap::Orm, "OrmTexRow", "ORM Map");
-        texture_row(tree, state, sec, mr, maps, MaterialMap::Normal, "NormalTexRow", "Normal Map");
-        if mr.normal_tex > 0 {
-            inspector_slider(tree, state, sec, "Slider_NormalScale", "Normal Scale", mr.normal_scale);
-        }
-
-        texture_row(tree, state, sec, mr, maps, MaterialMap::Emission, "EmissionTexRow", "Emission Map");
-        let er = prop_row(tree, sec, "EmissiveRow", "Emission");
-        let esw = color_swatch_btn(tree, state, "OpenColor_Emissive", [mr.emissive[0], mr.emissive[1], mr.emissive[2], 1.0]);
-        tree.add_child(er, esw);
-
-        uv_pair_row(tree, state, sec, "UvTile", "UV Tiling", mr.uv_tiling);
-        uv_pair_row(tree, state, sec, "UvOff", "UV Offset", mr.uv_offset);
+        material_properties(tree, state, sec, mr, maps);
     }
+}
+
+fn shader_name(model: u32) -> &'static str {
+    match model { 1 => "Stylized Toon", 2 => "Unlit", 3 => "Standard", _ => "Standard (PBR)" }
+}
+
+pub(crate) fn material_properties(tree: &mut UiTree, state: &EditorState, sec: UiNodeId, mr: &MeshRenderer, maps: Option<&me_scene::MaterialMaps>) {
+    let shader_lbl = shader_name(mr.shading_model);
+    let sr = prop_row(tree, sec, "ShaderRow", "Shader");
+    let sf = picker_field(tree, state, "CycleShaderBtn", None, shader_lbl, state.open_menu == OpenMenu::ShaderPick);
+    tree.add_child(sr, sf);
+
+    checkbox_row(tree, sec, "MatTransparentToggle", "Transparent", mr.transparent);
+    checkbox_row(tree, sec, "MatDoubleSidedToggle", "Double Sided", mr.double_sided);
+    inspector_slider(tree, state, sec, "Slider_AlphaCutoff", "Alpha Cutoff", mr.alpha_cutoff);
+
+    texture_row(tree, state, sec, mr, maps, MaterialMap::Base, "AlbedoTexRow", "Base Map");
+
+    let cr = prop_row(tree, sec, "AlbedoRow", "Base Color");
+    let sw = color_swatch_btn(tree, state, "OpenColor_Base", mr.base_color);
+    tree.add_child(cr, sw);
+
+    inspector_slider(tree, state, sec, "Slider_Metallic", "Metallic", mr.metallic);
+    inspector_slider(tree, state, sec, "Slider_Roughness", "Roughness", mr.roughness);
+
+    texture_row(tree, state, sec, mr, maps, MaterialMap::Orm, "OrmTexRow", "ORM Map");
+    texture_row(tree, state, sec, mr, maps, MaterialMap::Normal, "NormalTexRow", "Normal Map");
+    if mr.normal_tex > 0 || maps.is_some_and(|m| m.normal.is_some()) || crate::asset_db::material_inspector::active(state) {
+        inspector_slider(tree, state, sec, "Slider_NormalScale", "Normal Scale", mr.normal_scale);
+    }
+
+    texture_row(tree, state, sec, mr, maps, MaterialMap::Emission, "EmissionTexRow", "Emission Map");
+    let er = prop_row(tree, sec, "EmissiveRow", "Emission");
+    let esw = color_swatch_btn(tree, state, "OpenColor_Emissive", [mr.emissive[0], mr.emissive[1], mr.emissive[2], 1.0]);
+    tree.add_child(er, esw);
+
+    uv_pair_row(tree, state, sec, "UvTile", "UV Tiling", mr.uv_tiling);
+    uv_pair_row(tree, state, sec, "UvOff", "UV Offset", mr.uv_offset);
 }
 
 fn mesh_statistics(tree: &mut UiTree, parent: UiNodeId, meta: &MeshMetadata) {
@@ -237,49 +241,40 @@ pub fn attach_dual_preview_drawer(
     let pl = kit::hline(tree, "MatPreview::line");
     tree.add_child(outer, pl);
 
-    let bar = kit::row(tree, "PreviewHeaderBar", PREVIEW_HDR_H, if w < 300.0 { 3.0 } else { 4.0 }, if w < 300.0 { [4.0, 4.0] } else { [8.0, 8.0] });
+    let compact = w < 310.0;
+    let bar = kit::row(tree, "PreviewHeaderBar", PREVIEW_HDR_H, if compact { 2.0 } else { 4.0 }, [4.0, 4.0]);
     tree.set_style(bar, UiStyle { fill_color: pk::TITLE, ..tree.get(bar).unwrap().style });
-    let fold = kit::icon_btn(
-        tree,
-        state,
-        "ToggleMatPreviewBtn",
-        if state.show_material_preview { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT },
-        20.0,
-        12.0,
-        false,
-        pk::TEXT,
-    );
-    let title = kit::text(tree, "PreviewHeaderBar::lbl", "PREVIEW", 11.0, pk::HI, FontKind::SansSemibold, None);
+    let fold = kit::icon_btn(tree, state, "ToggleMatPreviewBtn", if state.show_material_preview { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }, 20.0, 12.0, false, pk::TEXT);
     tree.add_child(bar, fold);
-    if w >= 300.0 { tree.add_child(bar, title); }
-
-    if state.show_material_preview && w < 300.0 {
-        for (id, lbl, width, active) in [
-            ("PreviewMode_Mesh", "Mesh", 35.0, state.preview_mode == PreviewMode::Mesh),
-            ("PreviewMode_Mat", "Mat", 29.0, state.preview_mode == PreviewMode::Material),
-            ("PrevShade_Lit", "Lit", 25.0, state.preview_debug == DebugViewMode::Lit),
-            ("PrevShade_Wire", "Wire", 35.0, matches!(state.preview_debug, DebugViewMode::Wireframe | DebugViewMode::ShadedWireframe)),
-            ("PrevShade_Norm", "Norm", 36.0, state.preview_debug == DebugViewMode::Normal),
-        ] { crate::inspector_skinned_3d::button(tree, state, bar, id, lbl, width, active, if active { pk::INFO } else { pk::MUTED }); }
-    } else if state.show_material_preview {
-        for (id, lbl, active) in [
-            ("PreviewMode_Mesh", "Mesh", state.preview_mode == PreviewMode::Mesh),
-            ("PreviewMode_Mat", "Material", state.preview_mode == PreviewMode::Material),
+    if !state.show_material_preview || w >= 376.0 {
+        let title = kit::text(tree, "PreviewHeaderBar::lbl", "PREVIEW", 11.0, pk::HI, FontKind::SansSemibold, None);
+        tree.add_child(bar, title);
+    }
+    let mut hint = None;
+    if state.show_material_preview {
+        for (id, label, icon, active) in [
+            ("PreviewMode_Mesh", "Mesh", ic::BOX, state.preview_mode == PreviewMode::Mesh),
+            ("PreviewMode_Mat", "Material", ic::CIRCLE, state.preview_mode == PreviewMode::Material),
+            ("PrevShade_Lit", "Lit", ic::SUN, state.preview_debug == DebugViewMode::Lit),
+            ("PrevShade_Wire", "Wire", ic::GRID_3X3, matches!(state.preview_debug, DebugViewMode::Wireframe | DebugViewMode::ShadedWireframe)),
+            ("PrevShade_Norm", "Norm", ic::COMPASS, state.preview_debug == DebugViewMode::Normal),
         ] {
-            let b = kit::text_btn(tree, state, id, None, lbl, false, 20.0, true, active, if active { pk::PINK } else { pk::MUTED });
-            tree.add_child(bar, b);
-        }
-        let sp = kit::spacer(tree, "PreviewHeaderBar::sp");
-        tree.add_child(bar, sp);
-        for (id, lbl, active) in [
-            ("PrevShade_Lit", "Lit", state.preview_debug == DebugViewMode::Lit),
-            ("PrevShade_Wire", "Wire", state.preview_debug == DebugViewMode::ShadedWireframe || state.preview_debug == DebugViewMode::Wireframe),
-            ("PrevShade_Norm", "Norm", state.preview_debug == DebugViewMode::Normal),
-        ] {
-            let b = kit::text_btn(tree, state, id, None, lbl, false, 20.0, false, active, if active { pk::INFO } else { pk::MUTED });
+            if id == "PrevShade_Lit" {
+                let spacer = kit::spacer(tree, "PreviewHeaderBar::sp");
+                tree.add_child(bar, spacer);
+            }
+            let mode = id.starts_with("PreviewMode_");
+            let color = if !active { pk::MUTED } else if mode { pk::PINK } else { pk::INFO };
+            let b = if compact { kit::icon_btn(tree, state, id, icon, 22.0, 13.0, active, color) }
+                else { kit::text_btn(tree, state, id, None, label, false, 20.0, mode, active, color) };
+            let title = match id { "PrevShade_Norm" => "Normals", "PrevShade_Wire" => "Wireframe", _ => label };
+            tree.get_mut(b).unwrap().accessible_label = Some(title.into());
+            if state.hovered == id { hint = Some(title); }
             tree.add_child(bar, b);
         }
         let rst = kit::icon_btn(tree, state, "PrevResetOrbitBtn", ic::ROTATE_CCW, 20.0, 11.5, false, pk::MUTED);
+        tree.get_mut(rst).unwrap().accessible_label = Some("Reset view".into());
+        if state.hovered == "PrevResetOrbitBtn" { hint = Some("Reset view"); }
         tree.add_child(bar, rst);
     }
     tree.add_child(outer, bar);
@@ -295,16 +290,10 @@ pub fn attach_dual_preview_drawer(
         let foot = kit::row(tree, "PreviewFooter", PREVIEW_FOOT_H, 6.0, [10.0, 10.0]);
         tree.set_style(foot, UiStyle { fill_color: pk::TITLE, ..tree.get(foot).unwrap().style });
         let sz = meta.local_size();
-        let summary = format!(
-            "{} │ {}v · {}t · {:.1} KB · {:.1}×{:.1}×{:.1}m",
-            meta.name,
-            meta.vertex_count,
-            meta.triangle_count,
-            meta.vram_bytes as f32 / 1024.0,
-            sz[0],
-            sz[1],
-            sz[2]
-        );
+        let summary = if let Some(hint) = hint { hint.to_owned() }
+            else if compact { format!("{}v · {}t", meta.vertex_count, meta.triangle_count) }
+            else if w < 400.0 { format!("{} │ {}v · {}t · {:.1} KB", meta.name, meta.vertex_count, meta.triangle_count, meta.vram_bytes as f32 / 1024.0) }
+            else { format!("{} │ {}v · {}t · {:.1} KB · {:.1}×{:.1}×{:.1}m", meta.name, meta.vertex_count, meta.triangle_count, meta.vram_bytes as f32 / 1024.0, sz[0], sz[1], sz[2]) };
         let ft = kit::text_grow(tree, "PreviewFooter::lbl", &summary, 10.0, pk::INFO, FontKind::Mono);
         tree.add_child(foot, ft);
         tree.add_child(outer, foot);
@@ -387,7 +376,8 @@ fn texture_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, mr: &Me
         let path = &state.project_textures.resolved(reference).path;
         let name = path.rsplit('/').next().unwrap_or(path);
         if layer == 0 { format!("Missing ({name})") } else { name.to_owned() }
-    } else if layer == 0 { map.empty_label().to_owned() } else { format!("Texture Layer #{layer}") };
+    } else if crate::asset_db::material_inspector::preserve(state, map) { "Keep mesh texture".into() }
+    else if layer == 0 { map.empty_label().to_owned() } else { format!("Texture Layer #{layer}") };
     let row = crate::insp_widgets::property_rows(tree, parent, row, label, 125.0, 4.0).1;
     let field = picker_field(tree, state, map.button(), Some((ic::IMAGE, pk::IC_IMAGE)), &value, state.open_menu == OpenMenu::TexturePick(map));
     crate::controls::material_drop::highlight(state, tree, field);

@@ -295,7 +295,7 @@ impl EditorInputController {
         }
         if pressed && let Some(code) = code && crate::inspector_image_fill_actions::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY | KeyCode::KeyP)) {
-            if state.prefab_drag.as_ref().is_some_and(|drag| drag.component.is_some()) || matches!(self.active_drag, Some(crate::controls::ActiveDrag::ScrubUv { .. })) {
+            if crate::asset_db::material_inspector::dragging(state) || state.prefab_drag.as_ref().is_some_and(|drag| drag.component.is_some()) || matches!(self.active_drag, Some(crate::controls::ActiveDrag::ScrubUv { .. })) {
                 crate::prefab_input::finish(app, state, false);
                 self.active_drag = None;
                 if matches!(code, Some(KeyCode::KeyZ | KeyCode::KeyY)) { return; }
@@ -606,6 +606,7 @@ impl EditorInputController {
         {
             return crate::control_actions::handle_unity_command("PlayButton", state, app, None);
         }
+        if ctrl && crate::asset_db::material_inspector::shortcut(state, app, code) { return true; }
         if ctrl && state.focus_panel == FocusPanel::Inspector && crate::inspector_skin2d::selected(state) && matches!(code, KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY) {
             if code == KeyCode::KeyS { finish_text_focus(state, app); }
             else if state.focused_input != FocusedInput::None { return false; }
