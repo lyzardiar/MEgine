@@ -6,6 +6,7 @@
 
 use crate::lighting_panel::find_sun_entity;
 use crate::inspector_components::animator;
+use crate::inspector_actions::fields;
 use crate::state::{
     euler_deg_to_quat, quat_to_euler_deg, ActiveModal, BuildTarget, ColorTarget, EditorState,
     FocusPanel, OpenMenu, SettingsCategory,
@@ -101,30 +102,6 @@ pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut Ap
             state.time_scale = t * 2.0;
             true
         }
-        "Slider_TlScrub" | "Slider_TlTime" => {
-            if let Some(e) = state.inspected_entity() {
-                if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) {
-                    tl.time = t * tl.duration.max(0.5);
-                }
-                if let Some(tl) = app.world.get::<TimelinePlayer>(e).cloned()
-                    && let Some(mut tr) = app.world.get_mut::<LocalTransform>(e)
-                {
-                    tl.apply_to_transform(&mut tr);
-                }
-                state.scene_dirty = true;
-                app.tick_edit_only();
-            }
-            true
-        }
-        "Slider_TlClipDur" | "Slider_TlDur" => {
-            if let Some(e) = state.inspected_entity()
-                && let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e)
-            {
-                tl.duration = 0.5 + t * 29.5;
-                state.scene_dirty = true;
-            }
-            true
-        }
         "Slider_AnimStateSpeed" => {
             crate::inspector_anim2d::edit_graph(state, app, |state, ctrl| {
                 if let AnimatorSelection::State(si) = state.tools.anim_selected && let Some(st) = ctrl.states.get_mut(si) { st.speed = 0.1 + t * 2.9; }
@@ -160,7 +137,7 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         && let (Ok(track), Ok(index)) = (tr_s.parse::<u8>(), idx_s.parse::<usize>())
     {
         state.focus_panel = FocusPanel::Timeline;
-        state.tools.tl_selected_key = Some(SelectedKeyframe { track, index });
+        state.tools.tl_selected_key = SelectedKeyframe::read(state, app, track, index);
         return true;
     }
     if crate::urp_settings::handle_urp_command(name, state, app)
@@ -209,53 +186,30 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         "TlCurveTrack_1" => state.tools.tl_curve_track = 1,
         "TlCurveTrack_2" => state.tools.tl_curve_track = 2,
         "TlInterp_Smooth" | "TlInterp_Linear" | "TlInterp_Stepped" => {
-            if let Some(e) = state.inspected_entity()
-                && let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e)
-            {
-                tl.curve_mode = match name {
-                    "TlInterp_Linear" => CurveInterpMode::Linear,
-                    "TlInterp_Stepped" => CurveInterpMode::Stepped,
-                    _ => CurveInterpMode::Smooth,
-                };
-            }
+            fields::timeline(state, app, |tl| tl.curve_mode = match name {
+                "TlInterp_Linear" => CurveInterpMode::Linear,
+                "TlInterp_Stepped" => CurveInterpMode::Stepped,
+                _ => CurveInterpMode::Smooth,
+            });
         }
         "TlStepBackBtn" | "TlStepFwdBtn" => {
-            let delta = if name == "TlStepBackBtn" { -0.1f32 } else { 0.1f32 };
-            if let Some(e) = state.inspected_entity() {
-                if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) {
-                    let dur = tl.duration.max(0.5);
-                    tl.time = (tl.time + delta).clamp(0.0, dur);
-                }
-                if let Some(tl) = app.world.get::<TimelinePlayer>(e).cloned()
-                    && let Some(mut tr) = app.world.get_mut::<LocalTransform>(e)
-                {
-                    tl.apply_to_transform(&mut tr);
-                }
-                app.tick_edit_only();
-            }
+            let delta = if name == "TlStepBackBtn" { -1.0 } else { 1.0 };
+            fields::timeline(state, app, |tl| tl.time = (((tl.time * 60.0).round() + delta) / 60.0).clamp(0.0, tl.duration.max(0.0)));
         }
         "TlAddKeyBtn" => {
-            if let Some(e) = state.inspected_entity()
-                && let Some(tr) = app.world.get::<LocalTransform>(e).copied()
-                && let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e)
+            if let Some(tr) = state.inspected_entity().and_then(|e| app.world.get::<LocalTransform>(e)).copied()
+                && let Some(time) = fields::timeline(state, app, |tl| { tl.record_transform(&tr); tl.time })
             {
-                tl.record_transform(&tr);
-                let kt = tl.time;
-                state.scene_dirty = true;
-                state.log("INFO", format!("Recorded Pos/Rot/Scale keyframe @ {kt:.2}s"));
+                state.log("INFO", format!("Recorded Position, Rotation and Scale @ {time:.3}s"));
             }
         }
         "TlSaveAssetBtn" => save_timeline_asset(state, app),
         "TlClearKeysBtn" => {
-            if let Some(e) = state.inspected_entity()
-                && let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e)
-            {
+            fields::timeline(state, app, |tl| {
                 tl.translation_keys.clear();
                 tl.rotation_keys.clear();
                 tl.scale_keys.clear();
-                state.tools.tl_selected_key = None;
-                state.scene_dirty = true;
-            }
+            });
         }
 
         // Lighting 3-Tab Window

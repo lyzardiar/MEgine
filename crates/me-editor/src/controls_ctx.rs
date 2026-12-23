@@ -36,6 +36,9 @@ pub(crate) fn pointer_hit(tree: &UiTree, [x, y]: [f32; 2], button: MouseButton, 
 pub fn resolve_hit(tree: &UiTree, mut id: UiNodeId) -> Option<(String, UiRect)> {
     loop {
         let n = tree.get(id)?;
+        if n.name.starts_with("TlKey_") && let Some((key, _)) = n.name.split_once("::") {
+            return Some((key.to_owned(), n.computed_rect));
+        }
         if !n.name.contains("::") && !n.name.starts_with("SortingGroupBounds_") || crate::scene_skin2d_overlay::handle_id(&n.name).is_some() || crate::scene_ik2d_overlay::is_handle(&n.name) {
             return Some((n.name.clone(), n.computed_rect));
         }
@@ -289,34 +292,22 @@ pub(crate) fn sync_focus_panel_from_tab(state: &mut EditorState, tab_id: &str) {
     };
 }
 
-pub(crate) fn apply_timeline_key_drag(
-    track: u8,
-    idx: usize,
-    x: f32,
-    lane_x: f32,
-    lane_w: f32,
-    state: &mut EditorState,
-    app: &mut App,
-) -> usize {
-    let Some(e) = state.inspected_entity() else { return idx };
-    let mut new_idx = idx;
-    if let Some(mut tl) = app.world.get_mut::<me_anim::TimelinePlayer>(e) {
-        let frac = ((x - lane_x) / lane_w.max(1.0)).clamp(0.0, 1.0);
-        let new_t = frac * tl.duration.max(0.5);
-        if let Some(ni) = tl.move_key(track, idx, new_t) {
-            new_idx = ni;
-        }
-        tl.time = new_t;
+pub(crate) fn apply_timeline_key_drag(key: crate::tool_state::SelectedKeyframe, dx: f32, lane_w: f32, state: &mut EditorState, app: &mut App) {
+    if state.inspected_entity() != Some(key.owner) || state.prefab_drag.is_none() || !dx.is_finite() { return; }
+    let pos = crate::inspector_actions::fields::timeline(state, app, |tl| {
+        if !key.matches(Some(key.owner), tl) || dx.abs() < 2.0 { return Some(key); }
+        let dur = tl.duration.max(0.5);
+        let time = ((key.time + dx * dur / lane_w.max(1.0)) * 60.0).round() / 60.0;
+        let time = time.clamp(0.0, dur);
+        if (time - key.time).abs() < 1e-5 { return Some(key); }
+        let index = tl.move_key(key.track, key.index, time)?;
+        tl.time = time;
+        Some(crate::tool_state::SelectedKeyframe { index, time, ..key })
+    });
+    if let Some(moved) = pos {
+        state.tools.tl_selected_key = Some(moved.unwrap_or(key));
+        if moved.is_none() { state.status_message = "A key already exists at that frame".into(); }
     }
-    if let Some(tl) = app.world.get::<me_anim::TimelinePlayer>(e).cloned()
-        && let Some(mut tr) = app.world.get_mut::<LocalTransform>(e)
-    {
-        tl.apply_to_transform(&mut tr);
-    }
-    state.tools.tl_selected_key = Some(crate::tool_state::SelectedKeyframe { track, index: new_idx });
-    state.scene_dirty = true;
-    app.tick_edit_only();
-    new_idx
 }
 
 pub(crate) fn apply_anim_node_drag(

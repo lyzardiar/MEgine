@@ -34,7 +34,7 @@ pub(crate) enum ActiveDrag {
     LeftSplitV { start_y: f32, start_val: f32 },
     Timeline2d(crate::timeline_2d_actions::PointerDrag),
     BoneRotate(Box<crate::scene_skin2d_overlay::Drag>),
-    TimelineKey { track: u8, idx: usize, lane_x: f32, lane_w: f32 },
+    TimelineKey { key: crate::tool_state::SelectedKeyframe, start_x: f32, lane_w: f32 },
     AnimNode { owner: Entity, state_idx: usize, start_cursor: [f32; 2], start_pos: [f32; 2] },
     AnimGraphLayout { node: crate::animator_sub_state_machine::LayoutNode, group: Option<u64>, start_cursor: [f32; 2], start_pos: [f32; 2] },
     AnimGraphLink { source: crate::animator_sub_state_machine::LinkSource, start_cursor: [f32; 2] },

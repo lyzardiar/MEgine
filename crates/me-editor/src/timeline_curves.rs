@@ -6,7 +6,6 @@ use crate::kit;
 use crate::state::EditorState;
 use crate::theme_ext::{pk, quat_to_euler_deg, with_alpha};
 use crate::timeline_panel::TRACK_HDR_W;
-use crate::tool_state::SelectedKeyframe;
 use me_anim::TimelinePlayer;
 use me_base::Vec3;
 use me_ui::icons::lucide as ic;
@@ -182,7 +181,7 @@ pub fn build_curves_view(
         // Interactive keyframe handles on X/Y/Z curves
         for (k, &(kt, kv)) in keys.iter().enumerate() {
             let kx = ((kt / dur).clamp(0.0, 1.0) * lane_w - 4.5).clamp(0.0, (lane_w - 9.0).max(0.0));
-            let is_sel = state.tools.tl_selected_key == Some(SelectedKeyframe { track: active_track, index: k });
+            let is_sel = state.tools.tl_selected_key.is_some_and(|key| key.matches(state.inspected_entity(), tl) && key.track == active_track && key.index == k);
             let ky_main = map_y(kv.x) - 4.5;
             let handle = tree.spawn(
                 format!("TlKey_{active_track}_{k}"),
@@ -214,7 +213,7 @@ pub fn build_curves_view(
 
     // Playhead cursor
     let px = (playhead_frac * lane_w).clamp(0.0, (lane_w - 2.0).max(0.0));
-    let ph = tree.spawn("TlCurves::ph", WidgetKind::Panel, UiStyle { width: Some(1.5), height: Some(plot_h), fill_color: pk::PINK, absolute_pos: Some([px, 0.0]), ..Default::default() });
+    let ph = tree.spawn("TlCurves::ph", WidgetKind::Panel, UiStyle { width: Some(1.5), height: Some(plot_h), fill_color: pk::PINK, hit_test_transparent: true, absolute_pos: Some([px, 0.0]), ..Default::default() });
     tree.add_child(plot, ph);
 
     tree.add_child(canvas_wrap, plot);

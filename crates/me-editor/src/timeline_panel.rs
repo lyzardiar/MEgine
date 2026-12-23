@@ -3,12 +3,12 @@
 //! - `Dopesheet | Curves` dual view switch + `Smooth | Linear | Constant` curve tangent modes
 //! - Interactive draggable keyframe diamonds (`TlKey_{track}_{idx}`), `Position.x/y/z` sub-channels, `Scale` track, and `.timeline.ron` export.
 
-use crate::insp_widgets::slider_row;
+use crate::insp_widgets::inspector_slider;
 use crate::kit;
 use crate::state::EditorState;
 use crate::theme_ext::{pk, quat_to_euler_deg, with_alpha};
 use crate::timeline_curves::build_curves_view;
-use crate::tool_state::{SelectedKeyframe, TimelineViewMode};
+use crate::tool_state::TimelineViewMode;
 use me_anim::{CurveInterpMode, TimelinePlayer};
 use me_app::App;
 use me_scene::SceneName;
@@ -81,7 +81,7 @@ pub fn build_timeline_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     let play = kit::icon_btn(
         tree,
         state,
-        "TlPlayToggle",
+        "TlTransportPlay",
         if tl.playing { ic::PAUSE } else { ic::PLAY },
         22.0,
         12.5,
@@ -92,7 +92,7 @@ pub fn build_timeline_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     let lp = kit::icon_btn(
         tree,
         state,
-        "TlLoopToggle",
+        "TlTransportLoop",
         ic::REFRESH_CW,
         22.0,
         12.5,
@@ -175,12 +175,12 @@ pub fn build_timeline_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
         WidgetKind::Panel,
         UiStyle { width: Some(280.0), height: Some(24.0), flex_shrink: 0.0, ..Default::default() },
     );
-    slider_row(tree, dur_box, "Slider_TlClipDur", "Duration (s)", tl.duration, 0.5, 30.0);
+    inspector_slider(tree, state, dur_box, "Slider_TlClipDur", "Duration (s)", tl.duration);
     tree.add_child(foot, dur_box);
     let fsp = kit::spacer(tree, "TimelineFoot::sp");
     tree.add_child(foot, fsp);
 
-    let sel_info = if let Some(sk) = state.tools.tl_selected_key {
+    let sel_info = if let Some(sk) = state.tools.tl_selected_key.filter(|key| key.matches(Some(e), tl)) {
         let t_opt = match sk.track {
             0 => tl.translation_keys.get(sk.index).map(|(t, v)| format!("Selected Pos Key #{} @ {:.2}s ({:.2}, {:.2}, {:.2})  [Drag to move · Del to remove]", sk.index, t, v.x, v.y, v.z)),
             1 => tl.rotation_keys.get(sk.index).map(|(t, q)| {
@@ -360,7 +360,7 @@ fn build_track_row(
     }
     for (k, &kt) in times.iter().enumerate() {
         let key_id = format!("TlKey_{track_idx}_{k}");
-        let is_sel = state.tools.tl_selected_key == Some(SelectedKeyframe { track: track_idx, index: k });
+        let is_sel = state.tools.tl_selected_key.is_some_and(|key| Some(key.owner) == state.inspected_entity() && key.track == track_idx && key.index == k && key.time == kt);
         let kx = ((kt / dur).clamp(0.0, 1.0) * lane_w - 5.0).clamp(0.0, (lane_w - 10.0).max(0.0));
         let key = tree.spawn(
             key_id,
@@ -379,7 +379,7 @@ fn build_track_row(
         tree.add_child(lane, key);
     }
     let px = (playhead_frac * lane_w).clamp(0.0, (lane_w - 2.0).max(0.0));
-    let line = tree.spawn(format!("{id}::ph"), WidgetKind::Panel, UiStyle { width: Some(1.5), height: Some(row_h), fill_color: pk::PINK, absolute_pos: Some([px, 0.0]), ..Default::default() });
+    let line = tree.spawn(format!("{id}::ph"), WidgetKind::Panel, UiStyle { width: Some(1.5), height: Some(row_h), fill_color: pk::PINK, hit_test_transparent: true, absolute_pos: Some([px, 0.0]), ..Default::default() });
     tree.add_child(lane, line);
     tree.add_child(row, lane);
     tree.add_child(parent, row);
@@ -404,11 +404,11 @@ fn build_subchannel_row(tree: &mut UiTree, parent: UiNodeId, label: &str, color:
     let lane = tree.spawn(format!("{id}::ln"), WidgetKind::Panel, UiStyle { width: Some(lane_w), height: Some(row_h), flex_shrink: 0.0, ..Default::default() });
     for (k, &kt) in times.iter().enumerate() {
         let kx = ((kt / dur).clamp(0.0, 1.0) * lane_w - 3.0).clamp(0.0, (lane_w - 6.0).max(0.0));
-        let d = tree.spawn(format!("{id}::d{k}"), WidgetKind::Panel, UiStyle { width: Some(6.0), height: Some(6.0), corner_radius: 3.0, fill_color: color, absolute_pos: Some([kx, 7.5]), ..Default::default() });
+        let d = tree.spawn(format!("TlKey_0_{k}::{}", label.trim()), WidgetKind::Panel, UiStyle { width: Some(6.0), height: Some(6.0), corner_radius: 3.0, fill_color: color, absolute_pos: Some([kx, 7.5]), ..Default::default() });
         tree.add_child(lane, d);
     }
     let px = (frac * lane_w).clamp(0.0, (lane_w - 2.0).max(0.0));
-    let sph = tree.spawn(format!("{id}::ph"), WidgetKind::Panel, UiStyle { width: Some(1.0), height: Some(row_h), fill_color: with_alpha(pk::PINK, 0.7), absolute_pos: Some([px, 0.0]), ..Default::default() });
+    let sph = tree.spawn(format!("{id}::ph"), WidgetKind::Panel, UiStyle { width: Some(1.0), height: Some(row_h), fill_color: with_alpha(pk::PINK, 0.7), hit_test_transparent: true, absolute_pos: Some([px, 0.0]), ..Default::default() });
     tree.add_child(lane, sph);
     tree.add_child(row, lane);
     tree.add_child(parent, row);

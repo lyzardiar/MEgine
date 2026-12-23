@@ -207,7 +207,11 @@ pub fn handle_unity_command(
         "Win_Console" | "StatusProblemsBtn" => state.open_dock_panel("console", "Console", &["project", "profiler"]),
         "Win_FrameDebugger" => state.open_frame_debugger(),
         "Win_Profiler" => state.open_dock_panel("profiler", "Profiler", &["console", "project"]),
-        "Win_Timeline" => state.open_dock_panel("timeline", "Timeline", &["console", "project"]),
+        "Win_Timeline" | "TlOpenWindow" => {
+            if name == "TlOpenWindow" { state.anim2d.exit_preview(); state.anim2d.legacy = true; }
+            state.open_dock_panel("timeline", "Timeline", &["console", "project"]);
+            state.focus_panel = FocusPanel::Timeline;
+        }
         "Win_Animator" => state.open_dock_panel("animator", "Animator", &["scene_view", "timeline"]),
         "Win_Inspector" => state.open_dock_panel("inspector", "Inspector", &["lighting", "copilot"]),
         "Win_Lighting" => state.open_dock_panel("lighting", "Lighting", &["inspector", "copilot"]),

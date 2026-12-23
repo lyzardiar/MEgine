@@ -235,10 +235,39 @@ pub enum TimelineViewMode {
     Curves,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SelectedKeyframe {
+    pub owner: Entity,
     pub track: u8,
     pub index: usize,
+    pub time: f32,
+}
+
+impl SelectedKeyframe {
+    pub fn read(state: &crate::state::EditorState, app: &App, track: u8, index: usize) -> Option<Self> {
+        let owner = state.inspected_entity()?;
+        let time = Self::time_at(app.world.get::<TimelinePlayer>(owner)?, track, index)?;
+        Some(Self { owner, track, index, time })
+    }
+
+    fn time_at(tl: &TimelinePlayer, track: u8, index: usize) -> Option<f32> {
+        Some(match track {
+            0 => tl.translation_keys.get(index)?.0,
+            1 => tl.rotation_keys.get(index)?.0,
+            2 => tl.scale_keys.get(index)?.0,
+            _ => return None,
+        })
+    }
+
+    pub fn sync(state: &mut crate::state::EditorState, app: &App) {
+        if let Some(key) = state.tools.tl_selected_key && app.world.get::<TimelinePlayer>(key.owner).is_none_or(|tl| !key.matches(state.inspected_entity(), tl)) {
+            state.tools.tl_selected_key = None;
+        }
+    }
+
+    pub fn matches(self, owner: Option<Entity>, tl: &TimelinePlayer) -> bool {
+        Some(self.owner) == owner && Self::time_at(tl, self.track, self.index) == Some(self.time)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

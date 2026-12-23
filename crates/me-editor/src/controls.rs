@@ -275,10 +275,7 @@ impl EditorInputController {
                 if left { fd.left_width = Some((start_width + x - start_x).clamp(260.0, 380.0)); }
                 else { fd.right_width = Some((start_width + start_x - x).clamp(280.0, 400.0)); }
             }
-            ActiveDrag::TimelineKey { track, idx, lane_x, lane_w } => {
-                let new_idx = apply_timeline_key_drag(track, idx, x, lane_x, lane_w, state, app);
-                self.active_drag = Some(ActiveDrag::TimelineKey { track, idx: new_idx, lane_x, lane_w });
-            }
+            ActiveDrag::TimelineKey { key, start_x, lane_w } => apply_timeline_key_drag(key, x - start_x, lane_w, state, app),
             ActiveDrag::AnimNode { owner, state_idx, start_cursor, start_pos } => {
                 if state.inspected_entity() == Some(owner) { apply_anim_node_drag(state_idx, [x, y], start_cursor, start_pos, state, app); }
             }
@@ -807,9 +804,13 @@ impl EditorInputController {
         {
             state.close_menus();
             state.focus_panel = FocusPanel::Timeline;
-            state.tools.tl_selected_key = Some(crate::tool_state::SelectedKeyframe { track, index: idx });
-            if let Some(lr) = find_named_rect(tree, &format!("TlLane_{track}")) {
-                self.active_drag = Some(ActiveDrag::TimelineKey { track, idx, lane_x: lr.x, lane_w: lr.width });
+            let key = crate::tool_state::SelectedKeyframe::read(state, app, track, idx);
+            state.tools.tl_selected_key = key;
+            if let Some(key) = key && !state.is_playing && !state.locked_entities.contains(&key.owner.to_bits())
+                && let Some(lr) = find_named_rect(tree, &format!("TlLane_{track}"))
+            {
+                crate::prefab_input::begin(state, app);
+                self.active_drag = Some(ActiveDrag::TimelineKey { key, start_x: self.cursor_px[0], lane_w: lr.width });
             }
             return;
         }

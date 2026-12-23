@@ -56,6 +56,7 @@ impl EditorState {
             crate::lighting_2d_input::clear_selection(self);
         }
         if self.selected != entity && !self.inspector_locked {
+            self.tools.tl_selected_key = None;
             crate::inspector_2d::adaptive::cancel(self);
             if self.open_menu == crate::state::OpenMenu::CanvasPicker
                 && self.canvas_picker.as_deref().is_some_and(|id| crate::inspector_canvas_sprite_swap::tab_control(id) || crate::canvas_binding_ui::owns_picker(id)) { self.close_menus(); }

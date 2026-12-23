@@ -41,10 +41,11 @@ fn set_live(app: &mut App, e: Entity, value: Value) {
 impl Preview {
     fn sample(&self, value: &Value) -> Option<LocalTransform> {
         let mut tr = self.transform?;
-        if let (Value::Timeline(tl), Value::Timeline(before)) = (value, &self.before) && tl.time != before.time {
-            if let Some(p) = tl.evaluate_translation() { tr.translation = p.to_array(); }
-            if let Some(r) = tl.evaluate_rotation() { tr.rotation = r.to_array(); }
-            if let Some(s) = tl.evaluate_scale() { tr.scale = s.to_array(); }
+        if let (Value::Timeline(tl), Value::Timeline(before)) = (value, &self.before)
+            && (tl.time != before.time || tl.curve_mode != before.curve_mode || tl.translation_keys != before.translation_keys
+                || tl.rotation_keys != before.rotation_keys || tl.scale_keys != before.scale_keys)
+        {
+            tl.apply_to_transform(&mut tr);
         }
         Some(tr)
     }
@@ -71,12 +72,22 @@ impl Preview {
             && let Some(value) = next && value != self.before
         {
             self.commit(state, app, value);
-        } else { app.tick_edit_only(); }
+        } else {
+            if self.kind == Kind::Timeline { crate::tool_state::SelectedKeyframe::sync(state, app); }
+            app.tick_edit_only();
+        }
     }
 }
 
 pub(crate) fn edit(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind, change: impl FnOnce(&mut Value)) {
     edit_with(state, app, e, kind, |_, value| change(value));
+}
+
+pub(crate) fn timeline<R>(state: &mut EditorState, app: &mut App, change: impl FnOnce(&mut me_anim::TimelinePlayer) -> R) -> Option<R> {
+    edit_with(state, app, state.inspected_entity()?, Kind::Timeline, |_, value| {
+        let Value::Timeline(tl) = value else { unreachable!() };
+        change(tl)
+    })
 }
 
 pub(crate) fn animator<R>(state: &mut EditorState, app: &mut App, change: impl FnOnce(&mut EditorState, &mut me_anim::AnimatorController) -> R) -> Option<R> {
@@ -163,10 +174,16 @@ fn number(id: &str, duration: f32) -> Option<Number> {
 }
 
 pub(crate) fn range(id: &str) -> Option<(f32, f32)> {
-    number(id, 0.0).map(|n| (n.min, n.max))
+    number(control(id), 0.0).map(|n| (n.min, n.max))
 }
 
-fn control(field: &str) -> &str { field.strip_suffix("_Val").unwrap_or(field) }
+fn control(field: &str) -> &str {
+    match field.strip_suffix("_Val").unwrap_or(field) {
+        "Slider_TlScrub" => "Slider_TlTime",
+        "Slider_TlClipDur" => "Slider_TlDur",
+        id => id,
+    }
+}
 
 pub(crate) fn supports(field: &str) -> bool { number(control(field), 0.0).is_some() }
 

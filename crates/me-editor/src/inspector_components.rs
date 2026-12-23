@@ -51,7 +51,7 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
                 pk::MUTED,
                 FontKind::Mono,
             );
-            let open_tl = kit::text_btn(tree, state, "Win_Timeline", None, "Open", false, 22.0, true, false, pk::PINK);
+            let open_tl = kit::text_btn(tree, state, "TlOpenWindow", None, "Open", false, 22.0, true, false, pk::PINK);
             tree.add_child(kr, kl);
             tree.add_child(kr, open_tl);
         }

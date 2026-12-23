@@ -231,7 +231,6 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         editor_state.dock.set_split_ratio("r01", 0.52);
         editor_state.tools.tl_auto_key = true;
         editor_state.tools.tl_expand_pos = true;
-        editor_state.tools.tl_selected_key = Some(crate::tool_state::SelectedKeyframe { track: 0, index: 1 });
         if args.iter().any(|a| a == "--curves-demo") {
             editor_state.tools.tl_view = crate::tool_state::TimelineViewMode::Curves;
         }
@@ -259,6 +258,7 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
                 ],
                 curve_mode: me_anim::CurveInterpMode::Smooth,
             });
+            editor_state.tools.tl_selected_key = crate::tool_state::SelectedKeyframe::read(&editor_state, &app, 0, 1);
         }
     }
     if args.iter().any(|a| a == "--animator-demo") {

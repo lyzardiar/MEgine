@@ -521,11 +521,9 @@ impl EditorInputController {
             KeyCode::Delete | KeyCode::Backspace if pressed && (code == KeyCode::Delete || state.focus_panel == FocusPanel::Timeline) => {
                 if code == KeyCode::Delete && crate::lighting_2d_gizmos::delete_vertex(state, app) { return; }
                 if state.focus_panel == FocusPanel::Timeline {
-                    if let Some(sk) = state.tools.tl_selected_key.take() && let Some(e) = state.inspected_entity()
-                        && let Some(mut tl) = app.world.get_mut::<me_anim::TimelinePlayer>(e)
-                    {
-                        tl.delete_key(sk.track, sk.index);
-                        state.scene_dirty = true;
+                    if !state.is_playing && self.active_drag.is_none() && !crate::timeline_2d_actions::uses_panel(state, app) && let Some(key) = state.tools.tl_selected_key {
+                        let owner = state.inspected_entity();
+                        crate::inspector_actions::fields::timeline(state, app, |tl| key.matches(owner, tl) && tl.delete_key(key.track, key.index));
                     }
                 } else if state.focus_panel == FocusPanel::Animator {
                     let transition = state.animator2d.active.is_none() && matches!(state.tools.anim_selected, crate::tool_state::AnimatorSelection::Transition(_));
