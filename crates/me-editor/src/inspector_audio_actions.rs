@@ -11,7 +11,7 @@ use std::path::Path;
 mod distance;
 #[path = "inspector_audio_listener_actions.rs"]
 pub(super) mod listener;
-pub(crate) use distance::{adjust_distance, commit_distance};
+pub(crate) use distance::{adjust_distance, authored_source, commit_distance, sync_source_edit};
 pub(super) use distance::{effective_range, valid_distance};
 
 pub(crate) fn source(app: &App, entity: Entity) -> Option<Source> {
@@ -91,28 +91,6 @@ fn changed(state: &mut EditorState, app: &mut App, entity: Entity, old: Source, 
             super::production::sync_source_preview(app, entity, state.audio.preview_spatial);
         }
     }
-}
-
-pub(crate) fn edit_component(state: &mut EditorState, app: &mut App, entity: Entity, action: &str, listener: bool) -> bool {
-    match (action, listener) {
-        ("copy", false) => { state.copied_component = None; state.audio.copied_source = distance::authored_source(app, entity); }
-        ("copy", true) => state.audio.copied_listener = true,
-        ("reset", true) => { listener::set_enabled(state, app, entity, true, "Reset Audio Listener"); }
-        ("remove", true) => { commit(state, app, "Remove Audio Listener", Mutation::Listener(entity, false)); }
-        ("remove", false) if !state.is_playing => {
-            importer::invalidate_preview(state, app);
-            commit(state, app, "Remove Audio Source", Mutation::Source(entity, None));
-        }
-        ("reset", false) if !state.is_playing => {
-            let Some(old) = source(app, entity) else { return true };
-            changed(state, app, entity, old, Source::default(), "Reset Audio Source");
-        }
-        ("paste", false) if !state.is_playing => distance::paste_source(state, app, entity),
-        ("paste", true) if state.audio.copied_listener => add(state, app, entity, true),
-        ("reset" | "paste" | "remove", _) => {}
-        _ => return false,
-    }
-    true
 }
 
 pub(crate) struct ClipView { pub name: String, pub frames: u64, pub sample_rate: u32, pub error: Option<String> }

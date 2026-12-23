@@ -22,8 +22,6 @@ pub(crate) struct AudioEditorState {
     pub fold_listener: bool,
     pub mixer_open: bool,
     pub profiler_open: bool,
-    pub copied_source: Option<me_scene::SerializedAudioSource>,
-    pub copied_listener: bool,
     pub distance_adjusted: Option<(Entity, f32, f32)>,
     pub drop_feedback: Option<(String, bool)>,
     pub search: String,

@@ -1,4 +1,5 @@
 use super::*;
+use me_audio::{AudioBus, AudioClipRef, AudioListener, AudioSource, MixerGroupRef};
 use me_physics::{Collider2D, Collider3D, ColliderShape2D, ColliderShape3D, CompositeCollider2D, RigidBody2D, RigidBody3D, RigidBodyInterpolation2D};
 
 impl Probe {
@@ -119,4 +120,81 @@ fn physics_2d_paste_respects_composite_conflicts_and_locked_inspector() {
     for id in ["CompCtx_Reset", "P2RemoveCollider"] { p.command(id); }
     assert_eq!(p.app.world.get::<Collider2D>(p.entity), Some(&edge));
     assert_eq!(p.history(), (history.0 + 2, 0));
+}
+
+#[test]
+fn audio_source_clipboard_roundtrips_asset_and_mixer_without_playback_state() {
+    use crate::state::audio::Owner;
+    use me_scene::SerializedAudioSource;
+    let mut p = Probe::empty(320.0);
+    let source = p.object("Speaker");
+    let group = MixerGroupRef { id: AudioBus::Music.into(), name_hint: "Music".into() };
+    let clip = AudioClipRef::Asset { guid: me_base::AssetGuid::from_hash(b"audio-inspector-copy"), path: "assets/voice.ogg".into() };
+    let authored = SerializedAudioSource { clip, output_group: Some(group), bus: AudioBus::Music, volume: 0.625, pitch: 1.25, priority: 58,
+        looping: true, loop_region: Some([24, 960]), spatial: true, min_distance: 0.5, max_distance: 16.5, ..Default::default() };
+    p.app.world.entity_mut(source).insert(AudioSource { play_requested: true, clip_id: "temporary-key".into(), ..AudioSource::from(&authored) });
+    let history = p.history();
+    p.copy_from(source, "CompMenu_AudioSrc");
+    p.menu("CompMenu_Transform", "CompCtx_PasteNew");
+    p.menu("CompMenu_AudioSrc", "CompCtx_Paste");
+    assert_eq!(p.app.world.get::<AudioSource>(p.entity), Some(&AudioSource::from(&authored)));
+    assert_eq!(p.history(), (history.0 + 1, 0));
+    p.state.undo(&mut p.app).unwrap();
+    assert!(p.app.world.get::<AudioSource>(p.entity).is_none());
+    p.state.redo(&mut p.app).unwrap();
+    p.state.audio.preview_owner = Some(Owner::Source(p.entity));
+    p.menu("CompMenu_AudioSrc", "CompCtx_Reset");
+    assert!(p.state.audio.preview_owner.is_none());
+    assert_eq!(p.app.world.get::<AudioSource>(p.entity), Some(&AudioSource::from(&SerializedAudioSource::default())));
+    p.menu("CompMenu_AudioSrc", "CompCtx_Paste");
+    p.menu("CompMenu_AudioSrc", "CompCtx_Remove");
+    assert!(p.app.world.get::<AudioSource>(p.entity).is_none());
+    p.state.undo(&mut p.app).unwrap();
+    p.save_reload("Edit Target");
+    assert_eq!(p.app.world.get::<AudioSource>(p.entity), Some(&AudioSource::from(&authored)));
+}
+
+#[test]
+fn audio_clipboard_preserves_disabled_listener_and_replaces_old_copy() {
+    let mut p = Probe::empty(200.0);
+    let source = p.object("Listener");
+    p.app.world.entity_mut(source).insert((AudioSource { clip_id: "chime".into(), ..Default::default() }, AudioListener { enabled: false }));
+    p.state.fold_audio = true;
+    p.copy_from(source, "CompMenu_AudioSrc");
+    p.menu("CompMenu_Transform", "CompCtx_PasteNew");
+    p.state.fold_audio = true;
+    p.copy_from(source, "CompMenu_AudioLst");
+    p.menu("CompMenu_AudioSrc", "CompCtx_PasteNew");
+    let enabled = |p: &Probe| p.app.world.get::<AudioListener>(p.entity).unwrap().enabled;
+    assert!(!enabled(&p));
+    p.menu("CompMenu_AudioLst", "CompCtx_Reset");
+    assert!(enabled(&p));
+    p.state.locked_entities.insert(p.entity.to_bits());
+    p.command("CompCtx_Paste");
+    assert!(enabled(&p));
+    p.state.locked_entities.clear();
+    p.menu("CompMenu_AudioLst", "CompCtx_Paste");
+    assert!(!enabled(&p));
+    let history = p.history();
+    p.state.context_comp = Some(CompKind::AudioSource);
+    p.command("CompCtx_Paste");
+    assert_eq!(p.history(), history);
+    p.save_reload("Edit Target");
+    assert!(!enabled(&p));
+    assert_eq!(p.app.world.get::<AudioSource>(p.entity).unwrap().clip, AudioClipRef::BuiltIn("chime".into()));
+}
+
+#[test]
+fn audio_paste_undo_recovers_legacy_builtin_and_skips_temporary_registration() {
+    let mut p = Probe::empty(320.0);
+    let source = p.object("Transient");
+    p.app.world.entity_mut(source).insert(AudioSource { clip_id: "runtime-only".into(), play_requested: true, volume: 0.75, ..Default::default() });
+    p.app.world.entity_mut(p.entity).insert(AudioSource { clip_id: "beep".into(), ..Default::default() });
+    p.copy_from(source, "CompMenu_AudioSrc");
+    p.menu("CompMenu_AudioSrc", "CompCtx_Paste");
+    let copied = p.app.world.get::<AudioSource>(p.entity).unwrap();
+    assert_eq!(copied.clip, AudioClipRef::None);
+    assert!(copied.clip_id.is_empty() && !copied.play_requested);
+    p.state.undo(&mut p.app).unwrap();
+    assert_eq!(p.app.world.get::<AudioSource>(p.entity).unwrap().clip, AudioClipRef::BuiltIn("beep".into()));
 }

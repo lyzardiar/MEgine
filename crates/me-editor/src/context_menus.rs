@@ -188,16 +188,15 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
     if kind == CompKind::MeshFilter && let Some(e) = skin { return crate::skinning_3d::model_actions(state, e, "SkinFilter_Rebind"); }
     let editable = if crate::inspector_actions::components::supports(kind) { state.inspected_entity().is_some_and(|e| crate::inspector_actions::components::editable(state, e, kind)) }
         else if kind == CompKind::NavLink3D { state.inspected_entity().is_some_and(|owner| crate::nav_actions::link::editable(state, app, owner)) }
-        else { !state.is_playing || !matches!(kind, CompKind::GraphicEffect(_) | CompKind::AudioSource | CompKind::AudioListener | CompKind::NavAgent3D) };
+        else { !state.is_playing || !matches!(kind, CompKind::GraphicEffect(_) | CompKind::NavAgent3D) };
     let reason = if !editable { if state.is_playing || state.is_paused { "Read-only while playing" } else { "Object is locked" } }
         else if kind == CompKind::MeshRenderer && skin.is_some() { "Required by Skinned Mesh 3D" }
         else if kind == CompKind::NavLink3D && state.inspected_entity().is_some_and(|owner| crate::inspector_panel::prefab::prefab_ops::child_locked(app, owner)) { "Prefab component is locked" }
         else { crate::inspector_camera_follow_2d::actions::camera_remove_reason(state, app, kind) };
     let can_remove = reason.is_empty() && !matches!(kind, CompKind::Transform | CompKind::Material);
     let can_reset = editable && (kind != CompKind::AudioListener || state.inspected_entity().and_then(|entity| app.world.get::<me_audio::AudioListener>(entity)).is_some_and(|listener| !listener.enabled));
-    let can_copy = crate::inspector_actions::components::supports(kind) || kind == CompKind::AudioSource;
-    let can_paste = editable && if kind == CompKind::AudioSource { state.audio.copied_source.is_some() }
-        else { state.copied_component.as_ref().is_some_and(|(source, _)| *source == kind) };
+    let can_copy = crate::inspector_actions::components::supports(kind) && state.inspected_entity().is_some_and(|e| crate::inspector_actions::components::exists(app, e, kind));
+    let can_paste = editable && can_copy && state.copied_component.as_ref().is_some_and(|(source, _)| *source == kind);
     let can_add = crate::inspector_actions::components::can_paste_new(state, app);
     let remove = match kind { CompKind::RigidBody2D => "P2RemoveBody", CompKind::Collider2D => "P2RemoveCollider", _ => "CompCtx_Remove" };
     let mut entries = vec![

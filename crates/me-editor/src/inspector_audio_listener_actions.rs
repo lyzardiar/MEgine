@@ -73,7 +73,9 @@ pub(super) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
             None
         }
         "AudioLstRemoveSelfBtn" => {
-            super::edit_component(state, app, entity, "remove", true);
+            if !state.is_paused && !state.locked_entities.contains(&entity.to_bits()) && own.is_some() {
+                commit(state, app, "Remove Audio Listener", vec![SceneOp::SetAudioListenerState { entity_bits: entity.to_bits(), value: None }]);
+            }
             None
         }
         "AudioLstDisableOthersBtn" | "AudioLstMakeOnlyActiveBtn" => {

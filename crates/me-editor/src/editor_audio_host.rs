@@ -122,11 +122,7 @@ fn plan(app: &App, label: &str, edit: Mutation) -> Option<TransactionBatch> {
     let op = match edit {
         Mutation::Source(entity, value) => {
             let previous = app.world.get::<AudioSource>(entity);
-            let value = value.map(|value| {
-                let mut source = audio_source(value, previous);
-                source.clip = clip_ref(&source);
-                SerializedAudioSource::from(&source)
-            });
+            let value = value.map(|value| SerializedAudioSource::from(&audio_source(value, previous)));
             SceneOp::SetAudioSource { entity_bits: entity.to_bits(), value }
         }
         Mutation::Listener(entity, present) => SceneOp::SetAudioListener { entity_bits: entity.to_bits(), present },

@@ -211,9 +211,6 @@ pub fn handle_inspector_command(
     if name.starts_with("LightType_") { components::change_light(name, state, app, e); return true; }
     if name.starts_with("CompCtx_") && components::context(name, state, app, e) { return true; }
 
-    if let Some(kind @ (CompKind::AudioSource | CompKind::AudioListener)) = state.context_comp
-        && let Some(action) = name.strip_prefix("CompCtx_")
-        && crate::state::audio::actions::edit_component(state, app, e, &action.to_ascii_lowercase(), kind == CompKind::AudioListener) { return true; }
     let locked = state.locked_entities.contains(&e.to_bits());
     match name {
         "InspActiveToggle" if !locked => {

@@ -1,13 +1,13 @@
 //! Component commands shared by the Inspector and the Component menu.
 use crate::canvas_ops::edit_op;
 use crate::menu_engine::{MenuEntry, item_ex};
-use crate::state::{CompKind as Kind, EditorState, OpenMenu};
+use crate::state::{CompKind as Kind, EditorState, OpenMenu, audio};
 use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
 use me_physics::{Collider2D, Collider3D, RigidBody2D, RigidBody3D};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SpotLight};
-use me_scene::{CanvasComponentEdit as Edit, MaterialMaps, SceneOp, TransactionBatch};
+use me_scene::{CanvasComponentEdit as Edit, MaterialMaps, SceneOp, SerializedAudioListener, SerializedAudioSource, TransactionBatch};
 
 #[derive(Clone, PartialEq)]
 pub(crate) enum Value {
@@ -21,6 +21,8 @@ pub(crate) enum Value {
     Collider3D(Collider3D),
     Body2D(RigidBody2D),
     Collider2D(Collider2D),
+    AudioSource(Box<SerializedAudioSource>),
+    AudioListener(SerializedAudioListener),
     Timeline(Box<TimelinePlayer>),
     Animator(Box<AnimatorController>),
 }
@@ -41,6 +43,8 @@ impl Value {
             Kind::Collider => Self::Collider3D(*world.get(e)?),
             Kind::RigidBody2D => Self::Body2D(*world.get(e)?),
             Kind::Collider2D => Self::Collider2D(world.get::<Collider2D>(e)?.clone()),
+            Kind::AudioSource => Self::AudioSource(Box::new(audio::actions::authored_source(app, e)?)),
+            Kind::AudioListener => Self::AudioListener((*world.get::<me_audio::AudioListener>(e)?).into()),
             Kind::Timeline => Self::Timeline(Box::new(world.get::<TimelinePlayer>(e)?.clone())),
             Kind::Animator => Self::Animator(Box::new(world.get::<AnimatorController>(e)?.clone())),
             _ => return None,
@@ -57,6 +61,8 @@ impl Value {
             Kind::Camera => Self::Camera(Camera3D { active: false, ..Default::default() }),
             Kind::RigidBody2D => Self::Body2D(Default::default()),
             Kind::Collider2D => Self::Collider2D(Default::default()),
+            Kind::AudioSource => Self::AudioSource(Box::default()),
+            Kind::AudioListener => Self::AudioListener(Default::default()),
             Kind::Timeline => Self::Timeline(Box::new(timeline())),
             Kind::Animator => Self::Animator(Box::default()),
             _ => return None,
@@ -92,6 +98,8 @@ impl Value {
             Self::Collider3D(collider) => return SceneOp::SetCollider3D { entity_bits: e.to_bits(), collider: Some(collider) },
             Self::Body2D(body) => Edit::RigidBody2D(Some(body)),
             Self::Collider2D(collider) => Edit::Collider2D(Some(collider)),
+            Self::AudioSource(value) => return SceneOp::SetAudioSource { entity_bits: e.to_bits(), value: Some(*value) },
+            Self::AudioListener(value) => return SceneOp::SetAudioListenerState { entity_bits: e.to_bits(), value: Some(value) },
             Self::Timeline(v) => Edit::Timeline(Some(v)),
             Self::Animator(v) => Edit::Animator(Some(v)),
         };
@@ -100,7 +108,7 @@ impl Value {
 }
 
 pub(crate) fn supports(kind: Kind) -> bool {
-    matches!(kind, Kind::Transform | Kind::MeshFilter | Kind::MeshRenderer | Kind::Material | Kind::DirectionalLight | Kind::PointLight | Kind::SpotLight | Kind::Camera | Kind::RigidBody | Kind::Collider | Kind::RigidBody2D | Kind::Collider2D | Kind::Timeline | Kind::Animator)
+    matches!(kind, Kind::Transform | Kind::MeshFilter | Kind::MeshRenderer | Kind::Material | Kind::DirectionalLight | Kind::PointLight | Kind::SpotLight | Kind::Camera | Kind::RigidBody | Kind::Collider | Kind::RigidBody2D | Kind::Collider2D | Kind::AudioSource | Kind::AudioListener | Kind::Timeline | Kind::Animator)
 }
 
 pub(crate) fn exists(app: &App, e: Entity, kind: Kind) -> bool {
@@ -111,6 +119,8 @@ pub(crate) fn exists(app: &App, e: Entity, kind: Kind) -> bool {
         Kind::Collider => app.world.get::<Collider3D>(e).is_some(),
         Kind::RigidBody2D => app.world.get::<RigidBody2D>(e).is_some(),
         Kind::Collider2D => app.world.get::<Collider2D>(e).is_some(),
+        Kind::AudioSource => app.world.get::<me_audio::AudioSource>(e).is_some(),
+        Kind::AudioListener => app.world.get::<me_audio::AudioListener>(e).is_some(),
         Kind::DirectionalLight => app.world.get::<DirectionalLight>(e).is_some(),
         Kind::PointLight => app.world.get::<PointLight>(e).is_some(),
         Kind::SpotLight => app.world.get::<SpotLight>(e).is_some(),
@@ -135,7 +145,7 @@ fn blocked(state: &EditorState, app: &App, e: Entity, kind: Kind) -> &'static st
 }
 
 pub(crate) fn editable(state: &EditorState, e: Entity, kind: Kind) -> bool {
-    !state.locked_entities.contains(&e.to_bits()) && (!(state.is_playing || state.is_paused) || !matches!(kind, Kind::RigidBody | Kind::Collider | Kind::RigidBody2D | Kind::Collider2D))
+    !state.locked_entities.contains(&e.to_bits()) && (!(state.is_playing || state.is_paused) || !matches!(kind, Kind::RigidBody | Kind::Collider | Kind::RigidBody2D | Kind::Collider2D | Kind::AudioSource | Kind::AudioListener))
 }
 
 pub(crate) fn can_paste_new(state: &EditorState, app: &App) -> bool {
@@ -180,12 +190,16 @@ pub(crate) fn commit(state: &mut EditorState, app: &mut App, e: Entity, kind: Ki
         state.status_message = "Camera Stack requires an active orthographic camera".into();
         return;
     }
-    if state.commit_tx(app, TransactionBatch { label: format!("{verb} {}", kind.label()), ops: vec![value.op(e)] }).is_some() && before.is_none() {
+    if state.commit_tx(app, TransactionBatch { label: format!("{verb} {}", kind.label()), ops: vec![value.op(e)] }).is_none() { return; }
+    if let Some(Value::AudioSource(old)) = &before { audio::actions::sync_source_edit(state, app, e, old); }
+    if before.is_none() {
         match kind {
             Kind::RigidBody => state.fold_rigidbody = false,
             Kind::Collider => state.fold_collider = false,
             Kind::RigidBody2D => { state.canvas_fields_folded.remove("P2FoldBody"); }
             Kind::Collider2D => { state.canvas_fields_folded.remove("P2FoldCollider"); }
+            Kind::AudioSource => state.fold_audio = false,
+            Kind::AudioListener => state.audio.fold_listener = false,
             _ => {}
         }
     }
@@ -213,6 +227,8 @@ fn remove_op(e: Entity, kind: Kind) -> Option<SceneOp> {
         Kind::PointLight => Edit::PointLight(None),
         Kind::SpotLight => Edit::SpotLight(None),
         Kind::Camera => return Some(SceneOp::RemoveCamera3D { entity_bits: e.to_bits() }),
+        Kind::AudioSource => return Some(SceneOp::SetAudioSource { entity_bits: e.to_bits(), value: None }),
+        Kind::AudioListener => return Some(SceneOp::SetAudioListenerState { entity_bits: e.to_bits(), value: None }),
         Kind::Timeline => Edit::Timeline(None),
         Kind::Animator => Edit::Animator(None),
         _ => return None,
@@ -235,7 +251,6 @@ pub(super) fn context(name: &str, state: &mut EditorState, app: &mut App, e: Ent
     }
     if name == "CompCtx_Copy" {
         state.copied_component = Value::read(app, e, kind).map(|value| (kind, value));
-        state.audio.copied_source = None;
         state.log("INFO", format!("Copied {}", kind.label()));
         return true;
     }
@@ -274,7 +289,8 @@ pub(super) fn context(name: &str, state: &mut EditorState, app: &mut App, e: Ent
                     ops.push(SceneOp::SetCameraStack2D { entity_bits: e.to_bits(), stack: None });
                 }
                 ops.push(op);
-                state.commit_tx(app, TransactionBatch { label: format!("Remove {}", kind.label()), ops });
+                if state.commit_tx(app, TransactionBatch { label: format!("Remove {}", kind.label()), ops }).is_some()
+                    && kind == Kind::AudioSource && state.audio.preview_owner == Some(audio::Owner::Source(e)) { audio::importer::invalidate_preview(state, app); }
             }
         }
         _ => return false,

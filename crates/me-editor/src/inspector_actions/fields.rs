@@ -36,6 +36,8 @@ fn set_live(app: &mut App, e: Entity, value: Value) {
         Value::Collider3D(v) => set!(me_physics::Collider3D, v),
         Value::Body2D(v) => set!(me_physics::RigidBody2D, v),
         Value::Collider2D(v) => set!(me_physics::Collider2D, v),
+        Value::AudioSource(v) => set!(me_audio::AudioSource, v.as_ref().into()),
+        Value::AudioListener(v) => set!(me_audio::AudioListener, v.into()),
         Value::Timeline(v) => set!(me_anim::TimelinePlayer, *v),
         Value::Transform(v) => set!(LocalTransform, v),
         Value::Animator(v) => set!(me_anim::AnimatorController, *v),
