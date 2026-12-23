@@ -151,7 +151,7 @@ impl ScalarDrag {
     }
 
     fn is_softness(&self) -> bool { SOFTNESS.contains(&self.id) }
-    fn tracked(&self) -> bool { self.is_softness() || self.selection.len() > 1 }
+    fn tracked(&self) -> bool { self.is_softness() || NORM.contains(&self.id) || self.selection.len() > 1 }
 
     fn valid(&self, state: &EditorState, app: &App) -> bool {
         self.selection == state.inspected_entities() && axis_editable(state, &app.world, self.owner, self.id)
@@ -203,8 +203,11 @@ impl ScalarDrag {
         } else if let Some((label, ops)) = standard::field_ops(&app.world, self.owner, self.id, &draft) && !ops.is_empty() {
             let _ = preview.log.apply(&mut app.world, TransactionBatch { label: label.into(), ops });
         } else if let Some((label, edit, movement)) = field_change(&app.world, self.owner, self.id, &draft) {
-            let ops = edit_ops(app, self.owner, edit, movement, &mut None);
-            if writable(state, &ops) { let _ = preview.log.apply(&mut app.world, TransactionBatch { label: label.into(), ops }); }
+            let mut edits = ControlEdits::default();
+            if edits.push(state, app, self.owner, edit, movement).is_some() && !edits.ops.is_empty()
+                && (writable(state, &edits.ops) || can_position(state, self.owner, movement) && unlocked(state, &edits.ops)) {
+                let _ = preview.log.apply(&mut app.world, TransactionBatch { label: label.into(), ops: edits.ops });
+            }
         }
     }
 

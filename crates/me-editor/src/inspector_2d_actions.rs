@@ -506,7 +506,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if crate::inspector_standard_control_actions::selection::finish(state, app, &field, replace) { return; }
     if controls::selection::finish(state, app, &field, replace) { return; }
     if selection::finish(state, app, &field, replace) { return; }
-    if controls::SOFTNESS.contains(&field.as_str()) {
+    if controls::SOFTNESS.contains(&field.as_str()) || controls::NORM.contains(&field.as_str()) {
         state.ime_preedit.clear();
         if replace && let Some(owner) = state.inspected_entity()
             && controls::value(&app.world, owner, &field).as_deref() == Some(state.numeric_draft.as_str()) { return; }

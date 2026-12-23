@@ -90,7 +90,7 @@ pub(crate) fn inspector_key(key: winit::keyboard::KeyCode, shift: bool, state: &
     false
 }
 
-fn open_picker(state: &mut EditorState, name: &str) {
+pub(super) fn open_picker(state: &mut EditorState, name: &str) {
     state.canvas_picker = Some(name.into()); state.canvas_picker_page = 0; state.open_menu = OpenMenu::CanvasPicker;
 }
 
@@ -104,7 +104,7 @@ fn handle_scroll_or_input(name: &str, state: &mut EditorState, app: &mut App, e:
             "Chk_ScrollVertical" => scroll.vertical = !scroll.vertical,
             "Btn_ScrollJumpTop" | "Btn_ScrollJumpCenter" | "Btn_ScrollJumpBottom" => {
                 scroll.normalized_position[1] = match name { "Btn_ScrollJumpTop" => 1.0, "Btn_ScrollJumpCenter" => 0.5, _ => 0.0 };
-                jump = Some(true);
+                jump = Some(ScrollMove::Axis(1));
             }
             "Btn_ScrollUseSelfViewport" => { bind(state, app, e, Slot::ScrollViewport, None); return true; }
             "Btn_ScrollClearMissing" => {
@@ -212,12 +212,13 @@ fn text_area(world: &World, owner: Entity) -> Option<Entity> {
 }
 
 fn pick_enum(id: &str, choice: usize, state: &mut EditorState, app: &mut App, e: Entity) {
+    if !ENUMS.iter().any(|&(key, choices)| key == id && choice < choices.len()) { return; }
     if id == "Drop_ScrollMovementType" {
         let Some(mut scroll) = app.world.get::<ScrollRect>(e).copied() else { return; };
         let mode = if choice == 0 { ScrollMovementType::Clamped } else { ScrollMovementType::Unrestricted };
         if mode == scroll.movement_type { return; }
         scroll.movement_type = mode;
-        apply(state, app, e, "Change Scroll Movement Type", Edit::ScrollRect(Some(scroll)), (choice == 0).then_some(false));
+        apply(state, app, e, "Change Scroll Movement Type", Edit::ScrollRect(Some(scroll)), (choice == 0).then_some(ScrollMove::Clamp));
         return;
     }
     let Some(mut input) = app.world.get::<UiInputField>(e).cloned() else { return; };

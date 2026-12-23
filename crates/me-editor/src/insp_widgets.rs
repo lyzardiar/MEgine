@@ -313,7 +313,7 @@ pub(crate) fn slider_bar(tree: &mut UiTree, r: UiNodeId, id: &str, value: f32, m
     SLIDER_FRACTIONS.with(|s| s.borrow_mut().push((id.to_owned(), t)));
 }
 
-fn slider_rail(tree: &mut UiTree, r: UiNodeId, id: &str) {
+pub(crate) fn slider_rail(tree: &mut UiTree, r: UiNodeId, id: &str) {
     let hit = tree.spawn(
         id,
         WidgetKind::Panel,

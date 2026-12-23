@@ -259,6 +259,31 @@ impl Form<'_> {
         }
     }
 
+    pub(crate) fn scroll_positions(&mut self, norm: [Option<f32>; 2], clamped: bool) {
+        let blocked = if self.state.is_paused { [Some("Paused"); 2] } else { actions::scroll::blocked(self.state, &self.app.world) };
+        let stacked = self.narrow() || blocked.iter().any(Option::is_some);
+        let row = self.row("ScrollNorm", "Normalized Position", 24.0, stacked);
+        for (i, id) in NORM.into_iter().enumerate() {
+            let target = if stacked && i == 1 { self.row("ScrollNormY", "", 24.0, false) } else { row };
+            let current = norm[i].map(|n| format!("{n:.2}"));
+            let display = if self.state.numeric_field.as_deref() == Some(id) { None } else { current.as_deref() };
+            self.field_box(target, id, ["X", "Y"][i], display, blocked[i], 24.0);
+        }
+        if clamped && !self.narrow() && blocked.iter().any(Option::is_none) {
+            let sliders = self.row("ScrollNormSliders", "", 20.0, false);
+            for i in 0..2 {
+                if blocked[i].is_some() { continue; }
+                let id = format!("Slider_CanvasScrollNorm{i}");
+                if let Some(value) = norm[i] { widgets::slider_bar(self.tree, sliders, &id, value, 0.0, 1.0); }
+                else { widgets::slider_rail(self.tree, sliders, &id); }
+            }
+        }
+        if blocked[1].is_none() {
+            let row = self.row("ScrollJump", "", 24.0, false);
+            for (id, label) in [("Btn_ScrollJumpTop", "Top"), ("Btn_ScrollJumpCenter", if self.narrow() { "Ctr" } else { "Center" }), ("Btn_ScrollJumpBottom", if self.narrow() { "Btm" } else { "Bottom" })] { self.button(row, id, label, true); }
+        }
+    }
+
     fn scroll(&mut self, scroll: &ScrollRect) {
         let viewport = self.slot(SLOTS[0], "Viewport", false, false);
         let content = self.slot(SLOTS[1], "Content", false, false);
@@ -298,26 +323,7 @@ impl Form<'_> {
         let status = self.app.world.get_resource::<me_ui_bridge::CanvasRuntime>().and_then(|runtime| runtime.scroll_status(&self.app.world, self.e));
         let overflow = status.map(|status| status.overflow).or_else(|| geometry.as_ref().map(|g| g.math([true; 2], scroll.movement_type).overflow().to_array())).unwrap_or_default();
         let norm = status.map_or(scroll.normalized_position, |status| status.normalized_position);
-        let stacked = self.narrow() || overflow[1] == 0.0;
-        let row = self.row("ScrollNorm", "Normalized Position", 24.0, stacked);
-        for (i, id) in NORM.into_iter().enumerate() {
-            let target = if stacked && i == 1 { self.row("ScrollNormY", "", 24.0, false) } else { row };
-            let pinned = (overflow[i] <= 0.0).then_some(if i == 0 { "0.00 (No Overflow)" } else { "1.00 (Top Pinned · Δy = 0)" });
-            let current = format!("{:.2}", norm[i]);
-            let drafting = self.state.numeric_field.as_deref() == Some(id);
-            self.field_box(target, id, ["X", "Y"][i], (!drafting).then_some(current.as_str()), pinned, 24.0);
-        }
-        if scroll.movement_type == ScrollMovementType::Clamped && !self.narrow() {
-            let sliders = self.row("ScrollNormSliders", "", 16.0, false);
-            for i in 0..2 {
-                if overflow[i] <= 0.0 { continue; }
-                let slider = self.tree.spawn(format!("Slider_CanvasScrollNorm{i}"), WidgetKind::Slider { label: ["X", "Y"][i].into(), value: norm[i], min: 0.0, max: 1.0 },
-                    UiStyle { width: Some(0.0), height: Some(16.0), flex_grow: 1.0, corner_radius: 3.0, ..Default::default() });
-                self.tree.add_child(sliders, slider);
-            }
-        }
-        let row = self.row("ScrollJump", "", 24.0, false);
-        for (id, label) in [("Btn_ScrollJumpTop", "Top"), ("Btn_ScrollJumpCenter", if self.narrow() { "Ctr" } else { "Center" }), ("Btn_ScrollJumpBottom", if self.narrow() { "Btm" } else { "Bottom" })] { self.button(row, id, label, true); }
+        self.scroll_positions(norm.map(Some), scroll.movement_type == ScrollMovementType::Clamped);
         if let Some(status) = status {
             let [vw, vh] = status.viewport_size;
             let [cw, ch] = status.content_size;

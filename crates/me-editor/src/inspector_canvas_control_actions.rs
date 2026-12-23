@@ -81,17 +81,29 @@ impl Geometry {
     }
 }
 
-pub(crate) fn writable(state: &EditorState, ops: &[SceneOp]) -> bool {
-    !state.is_playing && !state.is_paused && !ops.iter().any(|op| match op {
+pub(crate) mod scroll;
+use scroll::ScrollMove;
+
+fn unlocked(state: &EditorState, ops: &[SceneOp]) -> bool {
+    !ops.iter().any(|op| match op {
         SceneOp::SetCanvasComponent { entity_bits, .. } | SceneOp::SetParent { entity_bits, .. } => state.locked_entities.contains(entity_bits),
         SceneOp::BindCanvasControl { owner: CanvasEntityTarget::Existing(e), .. } => state.locked_entities.contains(&e.to_bits()),
         _ => false,
     })
 }
 
+pub(crate) fn writable(state: &EditorState, ops: &[SceneOp]) -> bool {
+    !state.is_playing && !state.is_paused && unlocked(state, ops)
+}
+
 pub(crate) fn commit(state: &mut EditorState, app: &mut App, label: &str, ops: Vec<SceneOp>) -> bool {
-    if ops.is_empty() || state.is_playing || state.is_paused { return false; }
-    if !writable(state, &ops) {
+    if state.is_playing || state.is_paused { return false; }
+    submit(state, app, label, ops)
+}
+
+fn submit(state: &mut EditorState, app: &mut App, label: &str, ops: Vec<SceneOp>) -> bool {
+    if ops.is_empty() { return false; }
+    if !unlocked(state, &ops) {
         state.status_message = "A control or linked object is locked".into();
         return false;
     }
@@ -100,54 +112,49 @@ pub(crate) fn commit(state: &mut EditorState, app: &mut App, label: &str, ops: V
     true
 }
 
-fn apply(state: &mut EditorState, app: &mut App, e: Entity, label: &str, edit: Edit, move_content: Option<bool>) {
-    let ops = edit_ops(app, e, edit, move_content, &mut None);
-    commit(state, app, label, ops);
+fn can_position(state: &EditorState, e: Entity, movement: Option<ScrollMove>) -> bool {
+    matches!(movement, Some(ScrollMove::Axis(_))) && state.inspected_entities() == [e] && !state.is_paused
+        && !state.canvas_fields_folded.contains(Control::Scroll.fold_id()) && !state.locked_entities.contains(&e.to_bits())
 }
 
-fn edit_ops(app: &mut App, e: Entity, edit: Edit, move_content: Option<bool>, layout: &mut Option<CanvasFrame>) -> Vec<SceneOp> {
-    let mut ops = Vec::new();
-    let edit = match edit {
-        Edit::InputField(Some(input)) => {
-            if let Ok(target) = Slot::InputText.resolve(&app.world, e)
-                && let Some(mut text) = app.world.get::<UiText>(target).cloned()
-                && text.text != input.text {
-                text.text.clone_from(&input.text);
-                ops.push(edit_op(target, Edit::Text(Some(text))));
-            }
-            Edit::InputField(Some(input))
-        }
-        Edit::ScrollRect(Some(mut scroll)) if move_content.is_some() => {
-            let frame = layout.get_or_insert_with(|| frame(app));
-            if let Some(geo) = Geometry::measure(frame, &app.world, e) {
-                let math = geo.math([scroll.horizontal, scroll.vertical], scroll.movement_type);
-                let overflow = math.overflow();
-                let jump = move_content == Some(true);
-                if jump {
-                    for i in 0..2 {
-                        if overflow[i] <= 0.0 { scroll.normalized_position[i] = i as f32; }
-                        else if scroll.movement_type == ScrollMovementType::Clamped { scroll.normalized_position[i] = scroll.normalized_position[i].clamp(0.0, 1.0); }
-                    }
-                } else { scroll.normalized_position = math.normalized_position().to_array(); }
-                let delta = if jump { math.delta_to_normalized(scroll.normalized_position.into()) } else { math.clamp_delta(Vec2::ZERO) };
-                if !crate::canvas_layout_actions::content_fit::scroll_uses_layout(&app.world, geo.content)
-                    && let Some(mut rect) = app.world.get::<RectTransform>(geo.content).copied() {
-                    let pos = Vec2::from_array(rect.anchored_position);
-                    let next = pos + geo.parent_from_view.transform_vector2(delta);
-                    if next.is_finite() && next != pos {
-                        rect.anchored_position = next.to_array();
-                        ops.push(edit_op(geo.content, Edit::Rect(Some(rect))));
-                    }
+fn apply(state: &mut EditorState, app: &mut App, e: Entity, label: &str, edit: Edit, movement: Option<ScrollMove>) {
+    let mut edits = ControlEdits::default();
+    let position = matches!(movement, Some(ScrollMove::Axis(_)));
+    if position && !can_position(state, e, movement) { return; }
+    if edits.push(state, app, e, edit, movement).is_none() { return; }
+    if position { submit(state, app, label, edits.ops); }
+    else { commit(state, app, label, edits.ops); }
+}
+
+#[derive(Default)]
+struct ControlEdits {
+    ops: Vec<SceneOp>,
+    layout: Option<CanvasFrame>,
+    linked: std::collections::HashSet<Entity>,
+}
+
+impl ControlEdits {
+    fn push(&mut self, state: &EditorState, app: &mut App, e: Entity, mut edit: Edit, movement: Option<ScrollMove>) -> Option<()> {
+        match &mut edit {
+            Edit::InputField(Some(input)) => {
+                if let Ok(target) = Slot::InputText.resolve(&app.world, e)
+                    && let Some(mut text) = app.world.get::<UiText>(target).cloned()
+                    && text.text != input.text {
+                    if !self.linked.insert(target) { return None; }
+                    text.text.clone_from(&input.text);
+                    self.ops.push(edit_op(target, Edit::Text(Some(text))));
                 }
             }
-            Edit::ScrollRect(Some(scroll))
+            Edit::ScrollRect(Some(scroll)) => {
+                if let Some(movement) = movement { scroll::move_content(self, state, app, e, scroll, movement)?; }
+                if app.world.get::<ScrollRect>(e) == Some(scroll) { return Some(()); }
+            }
+            _ => {}
         }
-        other => other,
-    };
-    ops.push(edit_op(e, edit));
-    ops
+        self.ops.push(edit_op(e, edit));
+        Some(())
+    }
 }
-
 pub(crate) fn is_field(id: &str) -> bool {
     drag_drop::is_field(id) || standard::is_field(id) || PADDING.contains(&id) || SOFTNESS.contains(&id) || NORM.contains(&id) || matches!(id, "Input_ScrollSensitivity" | "Input_ScrollDragThreshold" | "Input_FieldInitialText" | "Input_FieldCharLimit") || id.starts_with("Input_InputEvent")
 }
@@ -179,9 +186,7 @@ pub(crate) fn value(world: &World, e: Entity, id: &str) -> Option<String> {
     if let Some(i) = PADDING.iter().position(|&key| key == id) { return Some(format!("{:.1}", world.get::<RectMask2D>(e)?.padding[i])); }
     if let Some(i) = SOFTNESS.iter().position(|&key| key == id) { return Some(world.get::<RectMask2D>(e)?.softness[i].to_string()); }
     if let Some(i) = NORM.iter().position(|&key| key == id) {
-        let authored = world.get::<ScrollRect>(e)?.normalized_position;
-        let status = world.get_resource::<me_ui_bridge::CanvasRuntime>().and_then(|runtime| runtime.scroll_status(world, e));
-        return Some(format!("{:.2}", status.filter(|status| status.fitted).map_or(authored, |status| status.normalized_position)[i]));
+        return Some(scroll::position(world, e)?[i].to_string());
     }
     Some(match id {
         "Input_ScrollSensitivity" => world.get::<ScrollRect>(e)?.scroll_sensitivity.to_string(),
@@ -217,7 +222,7 @@ pub(crate) fn edit_field(state: &mut EditorState, app: &mut App, e: Entity, id: 
     true
 }
 
-fn field_change(world: &World, e: Entity, id: &str, text: &str) -> Option<(&'static str, Edit, Option<bool>)> {
+fn field_change(world: &World, e: Entity, id: &str, text: &str) -> Option<(&'static str, Edit, Option<ScrollMove>)> {
     if let Some(i) = SOFTNESS.iter().position(|&key| key == id) {
         let mut mask = *world.get::<RectMask2D>(e)?;
         let value = softness_number(text)?;
@@ -237,9 +242,12 @@ fn field_change(world: &World, e: Entity, id: &str, text: &str) -> Option<(&'sta
         match id {
             "Input_ScrollSensitivity" => scroll.scroll_sensitivity = float().clamp(0.0, 500.0),
             "Input_ScrollDragThreshold" => scroll.drag_threshold_px = float().clamp(1.0, 64.0),
-            _ => if let Some(i) = NORM.iter().position(|&key| key == id) { scroll.normalized_position[i] = float(); },
+            _ => if let Some(i) = NORM.iter().position(|&key| key == id) {
+                scroll.normalized_position[i] = number(text)?;
+                return Some(("Edit Scroll Rect", Edit::ScrollRect(Some(scroll)), Some(ScrollMove::Axis(i))));
+            },
         }
-        if scroll != old { return Some(("Edit Scroll Rect", Edit::ScrollRect(Some(scroll)), NORM.contains(&id).then_some(true))); }
+        if scroll != old { return Some(("Edit Scroll Rect", Edit::ScrollRect(Some(scroll)), None)); }
     }
     if let Some(mut input) = world.get::<UiInputField>(e).cloned() {
         let old = input.clone();
@@ -345,7 +353,8 @@ pub(crate) fn path(world: &World, mut e: Entity) -> String {
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option<Vec<MenuEntry>> {
     if let Some((_, labels)) = ENUMS.iter().find(|(key, _)| *key == id) {
-        return Some(labels.iter().enumerate().map(|(i, label)| item(format!("CanvasControlPick_{id}_{i}"), None, *label, "")).collect());
+        let current = selection::choice(state, app, id);
+        return Some(labels.iter().enumerate().map(|(i, label)| item_ex(format!("CanvasControlPick_{id}_{i}"), None, *label, "", true, current == Some(i))).collect());
     }
     let slot = SLOTS.iter().find(|(_, _, pick, _)| *pick == id)?.0;
     let owner = state.inspected_entity()?;
@@ -370,6 +379,10 @@ pub(crate) fn issue(error: CanvasBindingError) -> String {
 
 pub(crate) fn axis_editable(state: &EditorState, world: &World, e: Entity, id: &str) -> bool {
     if drag_drop::is_field(id) { return drag_drop::editable(state, e); }
+    if let Some(i) = NORM.iter().position(|&field| field == id) {
+        return !state.is_paused && (!state.is_playing || state.inspected_entities() == [e])
+            && !state.canvas_fields_folded.contains(Control::Scroll.fold_id()) && scroll::blocked(state, world)[i].is_none();
+    }
     if state.inspected_entities().len() > 1 {
         return selection::field_kind(id).is_some_and(|kind| selection::editable(state, world, kind) && !state.canvas_fields_folded.contains(kind.fold_id()));
     }
@@ -378,10 +391,7 @@ pub(crate) fn axis_editable(state: &EditorState, world: &World, e: Entity, id: &
         return !state.is_playing && state.inspected_entity() == Some(e)
             && !state.canvas_fields_folded.contains(Control::Mask.fold_id()) && world.get::<RectMask2D>(e).is_some();
     }
-    NORM.iter().position(|&field| field == id).is_none_or(|i| {
-        state.canvas_controls.frame.borrow().as_ref().and_then(|frame| Geometry::measure(frame, world, e))
-            .is_some_and(|g| g.math([true; 2], ScrollMovementType::Clamped).overflow()[i] > 0.0)
-    })
+    true
 }
 
 pub(crate) fn softness_draft(state: &EditorState) -> Option<&str> {

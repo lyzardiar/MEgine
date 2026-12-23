@@ -10,8 +10,7 @@ pub(crate) fn editable(state: &EditorState, world: &World, control: Control) -> 
 
 pub(crate) fn replace(state: &mut EditorState, app: &mut App, control: Control, values: Vec<(Entity, Value)>, verb: &str) -> bool {
     if !editable(state, &app.world, control) { return false; }
-    let mut ops = Vec::new();
-    let mut layout = None;
+    let mut edits = ControlEdits::default();
     for (e, value) in values {
         if !state.inspected_entities().contains(&e) { return false; }
         let (edit, movement) = match value {
@@ -22,8 +21,10 @@ pub(crate) fn replace(state: &mut EditorState, app: &mut App, control: Control, 
             Value::Scroll(v) if control == Control::Scroll => {
                 let Some(old) = app.world.get::<ScrollRect>(e) else { return false; };
                 if old == &v { continue; }
-                let jump = (v.normalized_position != old.normalized_position).then_some(true);
-                (Edit::ScrollRect(Some(v)), jump)
+                let movement = if v.normalized_position != old.normalized_position { Some(ScrollMove::Jump) }
+                    else if v.movement_type != old.movement_type && v.movement_type == ScrollMovementType::Clamped { Some(ScrollMove::Clamp) }
+                    else { None };
+                (Edit::ScrollRect(Some(v)), movement)
             }
             Value::Input(v) if control == Control::Input => {
                 if app.world.get::<UiInputField>(e) == Some(&*v) { continue; }
@@ -31,15 +32,15 @@ pub(crate) fn replace(state: &mut EditorState, app: &mut App, control: Control, 
             }
             _ => return false,
         };
-        ops.extend(edit_ops(app, e, edit, movement, &mut layout));
+        if edits.push(state, app, e, edit, movement).is_none() { return false; }
     }
-    commit(state, app, &format!("{verb} {}", control.title()), ops)
+    commit(state, app, &format!("{verb} {}", control.title()), edits.ops)
 }
 
 fn check_kind(id: &str) -> Option<Control> {
     match id {
         "Chk_RectMaskEnabled" => Some(Control::Mask),
-        "Chk_ScrollEnabled" => Some(Control::Scroll),
+        "Chk_ScrollEnabled" | "Chk_ScrollHorizontal" | "Chk_ScrollVertical" => Some(Control::Scroll),
         "Chk_InputHeaderInteractable" | "Chk_InputInteractable" => Some(Control::Input),
         _ => None,
     }
@@ -49,9 +50,26 @@ pub(crate) fn checked(state: &EditorState, app: &App, id: &str) -> Option<bool> 
     common(state, app, |a, e| Some(match id {
         "Chk_RectMaskEnabled" => a.world.get::<RectMask2D>(e)?.enabled,
         "Chk_ScrollEnabled" => a.world.get::<ScrollRect>(e)?.enabled,
+        "Chk_ScrollHorizontal" => a.world.get::<ScrollRect>(e)?.horizontal,
+        "Chk_ScrollVertical" => a.world.get::<ScrollRect>(e)?.vertical,
         "Chk_InputHeaderInteractable" | "Chk_InputInteractable" => a.world.get::<UiInputField>(e)?.interactable,
         _ => return None,
     })).flatten()
+}
+
+pub(crate) fn choice(state: &EditorState, app: &App, id: &str) -> Option<usize> {
+    common(state, app, |a, e| {
+        if id == "Drop_ScrollMovementType" { return Some(usize::from(a.world.get::<ScrollRect>(e)?.movement_type == ScrollMovementType::Unrestricted)); }
+        let input = a.world.get::<UiInputField>(e)?;
+        let binding = match id {
+            "Drop_FieldLineType" => return LINES.iter().position(|&v| v == input.line_type),
+            "Drop_FieldContentType" => return TYPES.iter().position(|&v| v == input.content_type),
+            "List_InputOnValueChanged" => &input.on_value_changed,
+            "List_InputOnSubmit" => &input.on_submit,
+            _ => return None,
+        };
+        Some(match binding { InputTextBinding::None => 0, InputTextBinding::SyncText { .. } => 1, InputTextBinding::ScriptCallback { .. } => 2 })
+    }).flatten()
 }
 
 pub(super) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
@@ -59,7 +77,11 @@ pub(super) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
         let next = checked(state, app, id) != Some(true);
         edit_selection(state, app, CompKind::CanvasControl(kind), |v| match v {
             Value::Mask(m) => m.enabled = next,
-            Value::Scroll(s) => s.enabled = next,
+            Value::Scroll(s) => match id {
+                "Chk_ScrollHorizontal" => s.horizontal = next,
+                "Chk_ScrollVertical" => s.vertical = next,
+                _ => s.enabled = next,
+            },
             Value::Input(i) => i.interactable = next,
             _ => {}
         });
@@ -67,6 +89,23 @@ pub(super) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
     }
     if id == "Btn_MaskPadReset" {
         edit_selection(state, app, CompKind::CanvasControl(Control::Mask), |v| if let Value::Mask(m) = v { m.padding = [0.0; 4]; });
+        return true;
+    }
+    if id == "Drop_ScrollMovementType" {
+        if editable(state, &app.world, Control::Scroll) && !state.canvas_fields_folded.contains(Control::Scroll.fold_id()) { command::open_picker(state, id); }
+        return true;
+    }
+    if let Some(value) = id.strip_prefix("CanvasControlPick_Drop_ScrollMovementType_") {
+        if matches!(value, "0" | "1") && !state.canvas_fields_folded.contains(Control::Scroll.fold_id()) {
+            edit_selection(state, app, CompKind::CanvasControl(Control::Scroll), |v| if let Value::Scroll(s) = v {
+                s.movement_type = if value == "0" { ScrollMovementType::Clamped } else { ScrollMovementType::Unrestricted };
+            });
+        }
+        return true;
+    }
+    if matches!(id, "Btn_ScrollJumpTop" | "Btn_ScrollJumpCenter" | "Btn_ScrollJumpBottom") {
+        let target = match id { "Btn_ScrollJumpTop" => "1", "Btn_ScrollJumpCenter" => "0.5", _ => "0" };
+        if let Some(batch) = field_ops(state, app, NORM[1], |_, _| Some(target.into())) { commit(state, app, &batch.label, batch.ops); }
         return true;
     }
     if let Some(kind) = field_kind(id) {
@@ -81,6 +120,7 @@ pub(super) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
 
 pub(crate) fn field_kind(id: &str) -> Option<Control> {
     if PADDING.contains(&id) || SOFTNESS.contains(&id) { return Some(Control::Mask); }
+    if NORM.contains(&id) || matches!(id, "Input_ScrollSensitivity" | "Input_ScrollDragThreshold") { return Some(Control::Scroll); }
     None
 }
 
@@ -91,16 +131,15 @@ pub(crate) fn stored(state: &EditorState, app: &App, id: &str) -> String {
 pub(super) fn field_ops(state: &EditorState, app: &mut App, id: &str, draft: impl Fn(&World, Entity) -> Option<String>) -> Option<TransactionBatch> {
     let kind = field_kind(id)?;
     if !editable(state, &app.world, kind) || state.canvas_fields_folded.contains(kind.fold_id()) { return None; }
-    let mut layout = None;
-    let mut ops = Vec::new();
+    let mut edits = ControlEdits::default();
     for &e in state.inspected_entities() {
         let text = draft(&app.world, e)?;
         if !valid_draft(id, &text) { return None; }
         if let Some((_, edit, movement)) = field_change(&app.world, e, id, &text) {
-            ops.extend(edit_ops(app, e, edit, movement, &mut layout));
+            edits.push(state, app, e, edit, movement)?;
         }
     }
-    (!ops.is_empty()).then(|| TransactionBatch { label: format!("Edit {}", kind.title()), ops })
+    (!edits.ops.is_empty()).then(|| TransactionBatch { label: format!("Edit {}", kind.title()), ops: edits.ops })
 }
 
 pub(crate) fn finish(state: &mut EditorState, app: &mut App, id: &str, replace: bool) -> bool {

@@ -206,3 +206,146 @@ fn order_copy_locked_legacy_commands_and_pinned_component_menu() {
     assert!(pair.iter().all(|&e| Control::Scroll.present(&p.app.world, e)));
     assert!(!Control::Scroll.present(&p.app.world, other));
 }
+
+fn scrolls(width: f32) -> (Probe, [Entity; 2], [Entity; 2]) {
+    let mut p = Probe::empty(width);
+    let owners = [create(&mut p, Control::Scroll), create(&mut p, Control::Scroll)];
+    let contents = owners.map(|e| Slot::ScrollContent.resolve(&p.app.world, e).unwrap());
+    p.app.world.get_mut::<RectTransform>(contents[1]).unwrap().size_delta[1] = 420.0;
+    select(&mut p, &owners);
+    (p, owners, contents)
+}
+
+fn positions(p: &Probe, contents: [Entity; 2]) -> [[f32; 2]; 2] {
+    contents.map(|e| p.app.world.get::<RectTransform>(e).unwrap().anchored_position)
+}
+
+#[test]
+fn shared_scroll_positions_preserve_other_axis_and_move_each_content_once() {
+    let (mut p, owners, contents) = scrolls(320.0);
+    for e in owners { p.app.world.get_mut::<ScrollRect>(e).unwrap().horizontal = true; }
+    for e in contents {
+        let mut rect = p.app.world.get_mut::<RectTransform>(e).unwrap();
+        rect.size_delta[0] = 100.0;
+        rect.anchored_position[0] = 12.0;
+    }
+    let start = p.history();
+    p.click("Btn_ScrollJumpCenter");
+    assert_eq!(positions(&p, contents), [[12.0, 60.0], [12.0, 120.0]]);
+    assert_eq!(p.history(), (start.0 + 1, 0));
+    input(&mut p, "Input_ScrollNormY", "-1");
+    assert_eq!(positions(&p, contents), [[12.0, 120.0], [12.0, 240.0]]);
+    let at = p.press("Slider_CanvasScrollNorm1");
+    p.drag(at, 20.0);
+    p.tap(KeyCode::Escape);
+    p.release();
+    assert_eq!(positions(&p, contents), [[12.0, 120.0], [12.0, 240.0]]);
+    p.undo();
+    assert_eq!(positions(&p, contents), [[12.0, 60.0], [12.0, 120.0]]);
+    p.undo();
+    assert_eq!(positions(&p, contents), [[12.0, 0.0]; 2]);
+    assert_eq!(owners.map(|e| p.app.world.get::<ScrollRect>(e).unwrap().normalized_position), [[0.0, 1.0]; 2]);
+}
+
+#[test]
+fn shared_scroll_clamps_on_mode_change_and_rejects_invalid_commands() {
+    let (mut p, owners, contents) = scrolls(200.0);
+    let picker = "Drop_ScrollMovementType";
+    p.menu(picker, "CanvasControlPick_Drop_ScrollMovementType_1");
+    input(&mut p, "Input_ScrollNormY", "-0.5");
+    let old = positions(&p, contents);
+    assert_eq!(old, [[0.0, 180.0], [0.0, 360.0]]);
+    let start = p.history();
+    input(&mut p, "Input_ScrollNormY", "3e38");
+    p.command("CanvasControlPick_Drop_ScrollMovementType_2");
+    p.state.locked_entities.insert(contents[1].to_bits());
+    p.menu(picker, "CanvasControlPick_Drop_ScrollMovementType_0");
+    assert_eq!(p.history(), start);
+    assert_eq!(positions(&p, contents), old);
+    p.state.locked_entities.clear();
+    p.menu(picker, "CanvasControlPick_Drop_ScrollMovementType_0");
+    assert_eq!(positions(&p, contents), [[0.0, 120.0], [0.0, 240.0]]);
+    assert_eq!(p.history(), (start.0 + 1, 0));
+    p.undo();
+    assert_eq!(positions(&p, contents), old);
+    assert!(owners.iter().all(|&e| p.app.world.get::<ScrollRect>(e).unwrap().movement_type == me_scene::ScrollMovementType::Unrestricted));
+}
+
+#[test]
+fn shared_scroll_requires_all_axes_and_links_and_edits_settings_independently() {
+    let (mut p, owners, contents) = scrolls(320.0);
+    p.app.world.get_mut::<ScrollRect>(owners[0]).unwrap().vertical = false;
+    let start = p.history();
+    assert!(visible(&p.tree(), "Chk_ScrollVertical::mixed"));
+    assert!(!visible(&p.tree(), "Btn_ScrollJumpBottom"));
+    p.command("Btn_ScrollJumpBottom");
+    assert_eq!(p.history(), start);
+    p.click(CHECKS[3]);
+    assert!(visible(&p.tree(), "Btn_ScrollJumpBottom"));
+    p.app.world.get_mut::<RectTransform>(contents[0]).unwrap().size_delta[1] = 150.0;
+    assert!(!visible(&p.tree(), "Slider_CanvasScrollNorm1"));
+    p.command("Btn_ScrollJumpBottom");
+    p.app.world.get_mut::<ScrollRect>(owners[0]).unwrap().content = Default::default();
+    p.command("Btn_ScrollJumpBottom");
+    assert_eq!(p.history(), (start.0 + 1, 0));
+    assert_eq!(positions(&p, contents), [[0.0; 2]; 2]);
+    input(&mut p, "Input_ScrollSensitivity", "999");
+    input(&mut p, "Input_ScrollDragThreshold", "0");
+    for e in owners {
+        let scroll = p.app.world.get::<ScrollRect>(e).unwrap();
+        assert_eq!([scroll.scroll_sensitivity, scroll.drag_threshold_px], [500.0, 1.0]);
+    }
+}
+
+#[test]
+fn play_positioning_is_single_owner_only_and_honors_locked_content() {
+    let (mut p, owners, contents) = scrolls(320.0);
+    p.state.is_playing = true;
+    p.command("Btn_ScrollJumpCenter");
+    assert_eq!(positions(&p, contents), [[0.0; 2]; 2]);
+    p.state.select_entity(Some(owners[0]), &p.app);
+    p.click("Btn_ScrollJumpCenter");
+    assert_eq!(positions(&p, contents)[0][1], 60.0);
+    input(&mut p, "Input_ScrollNormY", "0.25");
+    assert_eq!(positions(&p, contents)[0][1], 90.0);
+    p.command("Chk_ScrollVertical");
+    assert!(p.app.world.get::<ScrollRect>(owners[0]).unwrap().vertical);
+    p.state.locked_entities.insert(contents[0].to_bits());
+    p.command("Btn_ScrollJumpTop");
+    assert_eq!(positions(&p, contents)[0][1], 90.0);
+}
+
+#[test]
+fn scroll_mixed_drag_uses_precise_origins_and_slider_uses_absolute_position() {
+    let (mut p, owners, contents) = scrolls(440.0);
+    let id = "Input_ScrollNormY";
+    let read = |p: &Probe| owners.map(|e| p.app.world.get::<ScrollRect>(e).unwrap().normalized_position[1]);
+    for (e, y) in owners.into_iter().zip(["0.211", "0.212"]) {
+        p.state.select_entity(Some(e), &p.app);
+        input(&mut p, id, y);
+    }
+    select(&mut p, &owners);
+    let initial = positions(&p, contents);
+    p.click(id);
+    assert_eq!(p.state.numeric_draft, "—");
+    p.tap(KeyCode::Enter);
+    let start = p.history();
+    let at = p.press(id);
+    p.drag(at, 9.0);
+    p.drag(at, 12.0);
+    p.release();
+    for (y, expected) in read(&p).into_iter().zip([0.251, 0.252]) { assert!((y - expected).abs() < 1e-6); }
+    assert_eq!(p.history(), (start.0 + 1, 0));
+    p.click("Slider_CanvasScrollNorm1");
+    assert_eq!(read(&p), [0.5; 2]);
+    for ([x, y], target) in positions(&p, contents).into_iter().zip([60.0, 120.0]) {
+        assert_eq!(x, 0.0);
+        assert!((y - target).abs() < 0.0001);
+    }
+    let after = p.history();
+    p.click("Btn_ScrollJumpCenter");
+    assert_eq!(p.history(), after);
+    p.undo();
+    p.undo();
+    assert_eq!(positions(&p, contents), initial);
+}
