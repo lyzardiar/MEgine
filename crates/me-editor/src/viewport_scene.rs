@@ -152,36 +152,35 @@ pub(crate) fn build_viewport_scene(app: &App, state: &EditorState, is_scene_view
 }
 
 /// Build the interactive 3D Preview scene (`view_id: 1`) for either `Mesh` or `Material` mode.
-fn build_preview_scene(app: &App, state: &EditorState, aspect: f32) -> ExtractedScene {
+pub(crate) fn build_preview_scene(app: &App, state: &EditorState, aspect: f32) -> ExtractedScene {
     let instance = state.inspected_entity().and_then(|e| app.world.get::<MeshRenderer>(e).copied());
     let mr = crate::asset_db::material_inspector::preview(state).map(|material| MeshRenderer { mesh_id: instance.map_or(1, |m| m.mesh_id), ..material }).or(instance);
     let glb_focus = crate::inspector_skinned_3d::selected_model(state);
-    let (mesh_id, meta) = if let Some(path) = glb_focus
-    {
-        let meta = crate::inspector_skinned_3d::metadata(state, path);
-        (meta.mesh_id, meta)
-    } else if state.preview_mode == PreviewMode::Material {
-        (1, resolve_mesh_meta(state, 1))
+    let material = crate::inspector_skinned_3d::preview_mode(state) == PreviewMode::Material;
+    let meta = if material {
+        resolve_mesh_meta(state, 1)
+    } else if let Some(path) = glb_focus {
+        crate::inspector_skinned_3d::metadata(state, path)
     } else {
-        let mid = mr.map(|m| m.mesh_id).unwrap_or(1);
-        (mid, resolve_mesh_meta(state, mid))
+        resolve_mesh_meta(state, mr.map_or(1, |m| m.mesh_id))
     };
     let mut scene = ExtractedScene::interactive_preview(
-        mesh_id,
-        mr.filter(|_| glb_focus.is_none()),
+        meta.mesh_id,
+        if glb_focus.is_some() { crate::inspector_skinned_3d::material_preview(state) } else { mr },
         state.preview_yaw,
         state.preview_pitch,
         state.preview_zoom,
         meta.sphere_radius,
-        Vec3::from_array(meta.local_center()),
+        Vec3::from_array(meta.sphere_center),
         state.preview_debug,
         aspect,
     );
-    if glb_focus.is_some() {
-        if mesh_id == me_scene::skinning_3d::UNRESOLVED_MESH { scene.draws.clear(); }
-        else { crate::inspector_skinned_3d::apply_preview_palette(state, &mut scene); }
-    } else if state.preview_mode == PreviewMode::Mesh
-        && let Some(palette) = state.inspected_entity().filter(|&entity| app.world.get::<me_render::SkinnedMesh3D>(entity).is_some_and(|skin| skin.enabled))
+    if meta.mesh_id == me_scene::skinning_3d::UNRESOLVED_MESH || meta.vertex_count == 0 { scene.draws.clear(); }
+    else if material { return scene; }
+    else if glb_focus.is_some() {
+        if meta.skin_vertex_stride > 0 { crate::inspector_skinned_3d::apply_preview_palette(state, &mut scene); }
+    }
+    else if let Some(palette) = state.inspected_entity().filter(|&entity| app.world.get::<me_render::SkinnedMesh3D>(entity).is_some_and(|skin| skin.enabled))
             .and_then(|entity| app.world.get::<me_anim::SkinMatrices>(entity))
     {
         scene.set_preview_skin_palette(&palette.palette);

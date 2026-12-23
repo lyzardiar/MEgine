@@ -1,5 +1,5 @@
 use super::*;
-use crate::{insp_widgets::{property_message, section_body}, inspector_skinned_3d::button, kit, mesh_inspector::*, state::PreviewMode, theme_ext::pk};
+use crate::{insp_widgets::{property_message, section_body}, inspector_skinned_3d::button, kit, mesh_inspector::*, theme_ext::pk};
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, path: &Path, w: f32, h: f32) -> UiNodeId {
@@ -50,7 +50,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, path: &Pa
     }
     tree.add_child(outer, bar);
     if preview {
-        let mesh = if state.preview_mode == PreviewMode::Material { 1 } else { state.inspected_entity().and_then(|e| app.world.get::<MeshRenderer>(e)).map_or(1, |m| m.mesh_id) };
+        let mesh = state.inspected_entity().and_then(|e| app.world.get::<MeshRenderer>(e)).map_or(1, |m| m.mesh_id);
         attach_dual_preview_drawer(tree, outer, state, &resolve_mesh_meta(state, mesh), w);
     }
     outer

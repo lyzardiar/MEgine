@@ -149,6 +149,17 @@ impl EditorState {
         self.save_authored("Materials", name, "Material", ".mat.ron", mat)
     }
 
+    pub(crate) fn save_material_factors(&mut self, name: &str, mesh: &MeshRenderer) -> Result<PathBuf, String> {
+        let mut mat = MaterialRonAsset::capture(self, mesh, None);
+        mat.base_map = TextureSlot::Preserve;
+        mat.normal_map = TextureSlot::Preserve;
+        mat.orm_map = TextureSlot::Preserve;
+        mat.emission_map = TextureSlot::Preserve;
+        let path = self.save_material(name, &mat)?;
+        self.refresh_assets();
+        Ok(path)
+    }
+
     pub fn save_material_from_entity(&mut self, app: &App) {
         let Some(e) = self.inspected_entity() else { return; };
         let Some(mesh) = app.world.get::<MeshRenderer>(e) else { return; };

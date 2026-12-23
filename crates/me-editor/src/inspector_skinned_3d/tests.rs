@@ -115,6 +115,65 @@ fn skin3d_ui_importer_tabs_diagnostics_and_shared_preview_sample() {
 }
 
 #[test]
+fn skin3d_ui_material_slot_preview_and_factor_export_are_independent_of_mesh_and_scene() {
+    let stage = stage();
+    let path = model(stage.path(), "Robot", 1.0);
+    let mut data: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    data["materials"].as_array_mut().unwrap().push(serde_json::json!({
+        "name": "Body/Metal", "pbrMetallicRoughness": {"baseColorFactor": [0.1,0.8,0.2,0.7], "metallicFactor": 0.9, "roughnessFactor": 0.2},
+        "emissiveFactor": [0.2,0.1,0.0], "alphaMode":"MASK", "alphaCutoff":0.6, "doubleSided":true
+    }));
+    data["materials"][0]["alphaMode"] = "BLEND".into();
+    std::fs::write(&path, data.to_string()).unwrap();
+    let mut state = EditorState::default();
+    state.project_root = stage.path().into();
+    state.open_project_assets_dir(stage.path().join("assets"));
+    state.focus_panel = FocusPanel::Project;
+    state.selected_asset = Some(path.clone());
+    let mut app = crate::build_editor_app(true);
+    let mut input = EditorInputController::default();
+    let (w, h) = (200.0, 880.0);
+    let tree = inspector(&app, &state, w, h);
+    click(&tree, &mut input, &mut state, &mut app, "GlbTab_3", 0.5);
+    let tree = inspector(&app, &state, w, h);
+    click(&tree, &mut input, &mut state, &mut app, "PreviewMode_Mat", 0.5);
+    let blend = material_preview(&state).unwrap();
+    assert_eq!(blend.base_color, [0.4,0.2,0.5,1.0]);
+    assert!(blend.transparent && blend.alpha_cutoff == 0.0 && blend.normal_scale == 1.0);
+    let tree = inspector(&app, &state, w, h);
+    click(&tree, &mut input, &mut state, &mut app, "GlbPreviewMat_1", 0.5);
+    let scene = crate::viewport_scene::build_preview_scene(&app, &state, 1.4);
+    assert_eq!((scene.draws[0].mesh_id, scene.draws[0].base_color), (1, [0.1,0.8,0.2,0.7]));
+    assert!(scene.draws[0].skin.is_none());
+    let mesh = material_preview(&state).unwrap();
+    assert_eq!((mesh.metallic, mesh.roughness, mesh.emissive), (0.9, 0.2, [0.2,0.1,0.0]));
+    assert_eq!((mesh.alpha_cutoff, mesh.transparent, mesh.double_sided), (0.6, false, true));
+    let tree = inspector(&app, &state, w, h);
+    assert!(rect(&tree, "GlbSaveMat_1").x + rect(&tree, "GlbSaveMat_1").width <= w);
+    click(&tree, &mut input, &mut state, &mut app, "PreviewMode_Mesh", 0.5);
+    assert!(material_preview(&state).is_none());
+    let tree = inspector(&app, &state, w, h);
+    click(&tree, &mut input, &mut state, &mut app, "GlbSaveMat_1", 0.5);
+    assert!(state.show_material_preview && state.preview_mode == crate::state::PreviewMode::Material);
+    let saved = state.selected_asset.as_ref().unwrap();
+    assert!(saved.ends_with("Materials/Body_Metal.mat.ron") && me_asset::AssetMeta::sidecar_path(saved).is_file(), "{saved:?}");
+    let restored = crate::asset_db::material_inspector::preview(&state).unwrap();
+    assert_eq!(restored, mesh);
+    assert!(me_scene::MaterialMap::ALL.into_iter().all(|map| crate::asset_db::material_inspector::preserve(&state, map)));
+    let first = saved.clone();
+    let bytes = std::fs::read(&first).unwrap();
+    state.selected_asset = Some(path.clone());
+    let tree = inspector(&app, &state, w, h);
+    click(&tree, &mut input, &mut state, &mut app, "GlbSaveMat_1", 0.5);
+    let next = state.selected_asset.as_ref().unwrap();
+    assert!(next.ends_with("Materials/Body_Metal 2.mat.ron") && me_asset::AssetMeta::sidecar_path(next).is_file());
+    assert_eq!(std::fs::read(&first).unwrap(), bytes);
+    assert_eq!(std::fs::read(next).unwrap(), bytes);
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 0);
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&std::fs::read(path).unwrap()).unwrap(), data);
+}
+
+#[test]
 fn skin3d_ui_entity_scrub_enable_clip_and_animator_motion_are_undoable() {
     let stage = stage();
     let path = model(stage.path(), "Bar", 1.0);

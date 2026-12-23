@@ -17,6 +17,7 @@ const LABEL_W: f32 = 96.0;
 pub(crate) struct SkinUi {
     importer: RefCell<Option<(PathBuf, u64, Result<Importer, String>)>>,
     tab: Cell<usize>,
+    material: Cell<Option<usize>>,
     pub(crate) folded: bool,
     pub(crate) sidebar: bool,
     pub(crate) picker: Option<(String, Entity, usize)>,
@@ -75,10 +76,16 @@ pub(crate) fn selected_model(state: &EditorState) -> Option<&Path> {
     (!state.inspector_locked && matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets))
         .then_some(state.selected_asset.as_deref()?).filter(|path| is_model(path))
 }
+pub(crate) fn preview_mode(state: &EditorState) -> crate::state::PreviewMode {
+    use crate::state::PreviewMode;
+    if selected_model(state).is_none() { return state.preview_mode; }
+    if state.skin_ui.material.get().is_some() { PreviewMode::Material } else { PreviewMode::Mesh }
+}
 fn ensure_importer(state: &EditorState, path: &Path) {
     let mut cache = state.skin_ui.importer.borrow_mut();
     if cache.as_ref().is_none_or(|(cached, revision, _)| cached != path || *revision != state.asset_index_revision) {
         if cache.as_ref().is_none_or(|(cached, _, _)| cached != path) { state.skin_ui.tab.set(0); }
+        state.skin_ui.material.set(None);
         *cache = Some((path.to_owned(), state.asset_index_revision, Importer::load(state, path)));
         state.inspected_glb_meta.borrow_mut().take();
     }
@@ -93,16 +100,18 @@ pub(crate) fn sync_preview(state: &EditorState, renderer: &mut SceneRenderer) {
     let Some((_, _, Ok(model))) = cache.as_mut() else { return };
     let key = SkinMeshKey::new(model.source.guid, &model.source.relative, 0);
     let name = model.source.path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("Model");
-    if let Some(skin) = model.skin() && (model.mesh_id != renderer.skinned_mesh_id(&key) || model.mesh_id.is_none()) && !model.upload_failed {
-        model.mesh_id = renderer.upload_cooked_skin_mesh(key, name, model.source.relative.clone(), &model.cooked.mesh, skin);
+    let resident = renderer.skinned_mesh_id(&key);
+    let static_mesh = model.mesh_id.filter(|&id| renderer.mesh_metadata(id).is_some_and(|meta| meta.skin_vertex_stride == 0 && meta.source_path.as_ref() == Some(&model.source.relative)));
+    if let Some(skin) = model.skin() && (resident.is_some() || !model.upload_failed || static_mesh.is_none()) {
+        model.mesh_id = resident.or_else(|| renderer.upload_cooked_skin_mesh(key, name, model.source.relative.clone(), &model.cooked.mesh, skin));
         model.upload_failed = model.mesh_id.is_none();
+    } else {
+        model.mesh_id = static_mesh;
     }
-    if model.mesh_id.is_none_or(|id| renderer.mesh_metadata(id).is_none()) {
+    if model.mesh_id.is_none() {
         model.mesh_id = renderer.upload_named_mesh(name, Some(model.source.relative.clone()), &model.cooked.mesh);
     }
-    if let Some(meta) = model.mesh_id.and_then(|id| renderer.mesh_metadata(id)) {
-        *state.inspected_glb_meta.borrow_mut() = Some((path.to_owned(), meta.clone()));
-    }
+    *state.inspected_glb_meta.borrow_mut() = model.mesh_id.and_then(|id| renderer.mesh_metadata(id)).map(|meta| (path.to_owned(), meta.clone()));
     if state.show_material_preview && let Some(previous) = model.playing_since {
         model.playing_since = Some(Instant::now());
         let duration = model.duration();
@@ -111,11 +120,72 @@ pub(crate) fn sync_preview(state: &EditorState, renderer: &mut SceneRenderer) {
         model.playing_since = None;
     }
 }
+fn factors(mat: &GltfMaterialSummary) -> MeshRenderer {
+    MeshRenderer {
+        base_color: mat.base_color, metallic: mat.metallic, roughness: mat.roughness, emissive: mat.emissive,
+        normal_scale: mat.normal_scale, double_sided: mat.double_sided, alpha_cutoff: mat.alpha_cutoff, transparent: mat.transparent,
+        ..Default::default()
+    }
+}
+
+pub(crate) fn material_preview(state: &EditorState) -> Option<MeshRenderer> {
+    let index = state.skin_ui.material.get()?;
+    let cache = state.skin_ui.importer.borrow();
+    let (path, _, model) = cache.as_ref()?;
+    if selected_model(state)? != path { return None; }
+    let materials = model.as_ref().ok()?.materials.as_ref().ok()?;
+    if materials.is_empty() {
+        return Some(MeshRenderer { base_color: [1.0; 4], metallic: 1.0, roughness: 1.0, ..Default::default() });
+    }
+    materials.get(index).map(factors)
+}
+
+fn material_command(state: &mut EditorState, name: &str) -> bool {
+    let save = name.strip_prefix("GlbSaveMat_");
+    let slot = save.or_else(|| name.strip_prefix("GlbPreviewMat_")).and_then(|s| s.parse::<usize>().ok());
+    if slot.is_none() && !matches!(name, "PreviewMode_Mesh" | "PreviewMode_Mat") { return false; }
+    let Some(path) = selected_model(state) else { return false };
+    ensure_importer(state, path);
+    if name == "PreviewMode_Mesh" { state.skin_ui.material.set(None); return true; }
+    let index = slot.or(state.skin_ui.material.get()).unwrap_or_default();
+    let (label, mesh) = {
+        let mut cache = state.skin_ui.importer.borrow_mut();
+        let Some((_, _, Ok(model))) = cache.as_mut() else { return true };
+        let Ok(materials) = &model.materials else { return true };
+        if save.is_none() {
+            if index < materials.len().max(1) {
+                model.playing_since = None;
+                state.skin_ui.material.set(Some(index));
+                state.show_material_preview = true;
+            }
+            return true;
+        }
+        let Some(mat) = materials.get(index) else { return true };
+        (mat.name.clone(), factors(mat))
+    };
+    match state.save_material_factors(&label, &mesh) {
+        Ok(path) => {
+            let relative = state.rel_path(&path);
+            crate::inspector_panel::script_assets::locate(state, &relative);
+            state.preview_mode = crate::state::PreviewMode::Material;
+            state.show_material_preview = true;
+            state.insp_scroll = 0.0;
+            state.log("INFO", format!("Saved {relative}. Applying factors keeps destination textures."));
+        }
+        Err(error) => state.log("ERR", format!("Cannot save material: {error}")),
+    }
+    true
+}
+
 pub(crate) fn preview_command(state: &mut EditorState, name: &str) -> bool {
+    if material_command(state, name) { return true; }
     if let Some(index) = name.strip_prefix("GlbTab_").and_then(|s| s.parse::<usize>().ok()).filter(|&index| index < 4) {
         state.skin_ui.tab.set(index);
+        if index != 3 { state.skin_ui.material.set(None); }
         state.insp_scroll = 0.0;
     } else if name == "Btn_GlbPrevPlay" || name.starts_with("GlbClipRow_") {
+        state.skin_ui.material.set(None);
+        state.show_material_preview = true;
         if let Some((_, _, Ok(model))) = state.skin_ui.importer.borrow_mut().as_mut() {
             if name == "Btn_GlbPrevPlay" {
                 model.playing_since = model.playing_since.is_none().then(Instant::now);
@@ -125,6 +195,7 @@ pub(crate) fn preview_command(state: &mut EditorState, name: &str) -> bool {
     true
 }
 pub(crate) fn preview_scrub(state: &EditorState, fraction: f32) {
+    state.skin_ui.material.set(None);
     if let Some((_, _, Ok(model))) = state.skin_ui.importer.borrow_mut().as_mut() {
         model.playing_since = None;
         model.seek(model.duration() * fraction);
@@ -257,6 +328,11 @@ pub(crate) fn importer_contents(tree: &mut UiTree, state: &EditorState, content:
                     Ok(materials) => {
                         if materials.is_empty() { wrapped(tree, summary, "GlbMatSummary::default", "Default glTF material", width - 12.0, pk::MUTED); }
                         for (index, mat) in materials.iter().enumerate() {
+                            let actions = kit::row(tree, &format!("GlbMatActions_{index}"), 26.0, 4.0, [0.0, 0.0]);
+                            tree.add_child(summary, actions);
+                            let button_w = (width - 16.0) * 0.5;
+                            button(tree, state, actions, &format!("GlbPreviewMat_{index}"), "Preview", button_w, state.skin_ui.material.get() == Some(index), pk::INFO);
+                            button(tree, state, actions, &format!("GlbSaveMat_{index}"), "Save Factors", button_w, false, pk::HI);
                             let [r, g, b, a] = mat.base_color;
                             let slots = if mat.textures.is_empty() { "None".into() } else { mat.textures.iter().map(|(slot, index)| format!("{slot} #{index}")).collect::<Vec<_>>().join(", ") };
                             wrapped(tree, summary, &format!("GlbMatSummary::{index}"), &format!("{} · Base Color ({r:.2}, {g:.2}, {b:.2}, {a:.2}) · Metallic {:.2} · Roughness {:.2} · Textures: {slots}", mat.name, mat.metallic, mat.roughness), width - 12.0, pk::TEXT);
@@ -264,7 +340,7 @@ pub(crate) fn importer_contents(tree: &mut UiTree, state: &EditorState, content:
                     }
                     Err(error) => wrapped(tree, summary, "GlbMatSummary::error", error, width - 12.0, SOFT),
                 }
-                wrapped(tree, summary, "GlbMatSummary::hint", "Override each instance in its Material foldout.", width - 12.0, pk::MUTED);
+                wrapped(tree, summary, "GlbMatSummary::hint", "Preview and save use material factors only. Applying the saved material keeps the mesh textures.", width - 12.0, pk::MUTED);
             }
             _ => {
                 let node = card(tree, content, "GlbMetaCard", pk::TITLE_BOX);

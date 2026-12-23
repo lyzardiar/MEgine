@@ -29,7 +29,7 @@ fn tree(editor: &mut Replay, [w, h]: [u32; 2]) -> UiTree {
     crate::workspace::build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), &mut editor.app, &editor.state, w as f32, h as f32)
 }
 
-fn capture(editor: &mut Replay, tree: &UiTree, size: [u32; 2], output: &Path, name: &str, report: &mut Report) -> Result {
+fn capture(editor: &mut Replay, tree: &UiTree, size: [u32; 2], output: &Path, name: &str, report: &mut Report) -> Result<Vec<u8>> {
     let target = OffscreenCaptureTarget::new(&editor.gpu, size[0], size[1]);
     let paint = editor.compositor.collect_ui_paint(tree);
     let (scene, preview, game) = editor.compositor.prepare_views(&mut editor.app, &mut editor.state, &paint);
@@ -40,6 +40,25 @@ fn capture(editor: &mut Replay, tree: &UiTree, size: [u32; 2], output: &Path, na
     let rgba = target.readback_rgba8(&editor.gpu)?;
     image::save_buffer(&path, &rgba, size[0], size[1], image::ColorType::Rgba8)?;
     report.evidence.insert(name.into(), json!({"path": path, "nodes": tree.iter().count(), "viewports": views.iter().map(|(id, _, w, h)| [*id, *w, *h]).collect::<Vec<_>>()}));
+    Ok(rgba)
+}
+
+fn check_preview_frame(report: &mut Report, id: &str, tree: &UiTree, size: [u32; 2], rgba: &[u8]) -> Result {
+    let rect = find_named_rect(tree, "MaterialPreviewViewport").ok_or("missing preview")?;
+    let [x, y, w, h] = [rect.x, rect.y, rect.width, rect.height].map(|v| v.round() as u32);
+    if x + w > size[0] || y + h > size[1] { return Err("preview exceeds capture bounds".into()); }
+    let mut bounds = [w, h, 0, 0];
+    let mut pixels = 0;
+    for row in 0..h {
+        for col in 0..w {
+            let start = (((y + row) * size[0] + x + col) * 4) as usize;
+            if rgba[start..start + 3].iter().all(|&c| c < 32) { continue; }
+            bounds = [bounds[0].min(col), bounds[1].min(row), bounds[2].max(col), bounds[3].max(row)];
+            pixels += 1;
+        }
+    }
+    report.check(id, pixels > 500 && bounds[0] >= 2 && bounds[1] >= 2 && bounds[2] + 2 < w && bounds[3] + 2 < h,
+        json!({"viewport": [x, y, w, h], "foreground_bounds": bounds, "pixels": pixels}));
     Ok(())
 }
 
@@ -76,6 +95,14 @@ pub(super) fn importer(editor: &mut Replay, model: &Path, output: &Path, report:
         let current = tree(editor, WIDE);
         if tab == 1 { rig = label(&current, "Root") && label(&current, "Tip") && label(&current, "2 / 256 Joints"); }
     }
+    crate::inspector_skinned_3d::preview_command(&mut editor.state, "PreviewMode_Mat");
+    let material = tree(editor, WIDE);
+    let preview = crate::viewport_scene::build_preview_scene(&editor.app, &editor.state, 2.0);
+    report.check("ui-importer-material", label(&material, "Sphere · glTF factors only") && preview.draws.first().is_some_and(|draw| draw.mesh_id == 1 && draw.skin.is_none()),
+        json!({"mesh": preview.draws.first().map(|draw| draw.mesh_id)}));
+    let rgba = capture(editor, &material, WIDE, output, "ui-06-glb-material-preview-1600x900.png", report)?;
+    check_preview_frame(report, "ui-material-preview-frame", &material, WIDE, &rgba)?;
+    crate::inspector_skinned_3d::preview_command(&mut editor.state, "PreviewMode_Mesh");
     crate::inspector_skinned_3d::preview_command(&mut editor.state, "GlbTab_2");
     crate::inspector_skinned_3d::preview_command(&mut editor.state, "GlbClipRow_1");
     crate::inspector_skinned_3d::preview_scrub(&mut editor.state, 0.5);
@@ -95,7 +122,7 @@ pub(super) fn importer(editor: &mut Replay, model: &Path, output: &Path, report:
         && rects.windows(2).all(|pair| pair[0].x + pair[0].width <= pair[1].x + 0.1)
         && ["Mdl", "Rig", "Anim", "Mat"].into_iter().all(|text| label(&narrow, text))
         && inspector.is_some_and(|rect| (rect.width - 200.0).abs() <= 1.0), json!({"tabs": buttons, "inspector_body_width": inspector.map(|rect| rect.width)}));
-    capture(editor, &narrow, size, output, "ui-05-narrow-880x640-200px-inspector.png", report)
+    capture(editor, &narrow, size, output, "ui-05-narrow-880x640-200px-inspector.png", report).map(drop)
 }
 
 pub(super) fn play(editor: &mut Replay, output: &Path, report: &mut Report) -> Result {
@@ -104,7 +131,7 @@ pub(super) fn play(editor: &mut Replay, output: &Path, report: &mut Report) -> R
     let tree = tree(editor, WIDE);
     report.check("ui-f30-telemetry", visible(&tree, "Skin3dInstanceTelemetry") && title(&tree, 2) && label(&tree, "Shared Mesh")
         && label(&tree, "Palette Slice: [3..5)"), json!({"game": title(&tree, 2)}));
-    capture(editor, &tree, WIDE, output, "ui-02-multi-instance-f30-and-telemetry-1600x900.png", report)
+    capture(editor, &tree, WIDE, output, "ui-02-multi-instance-f30-and-telemetry-1600x900.png", report).map(drop)
 }
 
 pub(super) fn animator(editor: &mut Replay, output: &Path, report: &mut Report) -> Result {
@@ -130,7 +157,8 @@ pub(super) fn animator(editor: &mut Replay, output: &Path, report: &mut Report) 
         json!({"name": meta.name, "vertices": meta.vertex_count, "triangles": meta.triangle_count, "bytes": meta.vram_bytes}));
     report.check("ui-animator-binding", visible(&tree, "Pick_AnimStateMotion3D") && label(&tree, "ActiveBend")
         && label(&tree, "Bend90") && label(&tree, "bob/spin suppressed"), json!({"motion": crate::animator_skin3d_ext::motion(&editor.state, &editor.app, bent)}));
-    capture(editor, &tree, size, output, "ui-03-animator-clip-binding-1280x720.png", report)
+    let rgba = capture(editor, &tree, size, output, "ui-03-animator-clip-binding-1280x720.png", report)?;
+    check_preview_frame(report, "ui-skin-preview-frame", &tree, size, &rgba)
 }
 
 pub(super) fn invalid(editor: &mut Replay, output: &Path, report: &mut Report) -> Result {
@@ -140,5 +168,5 @@ pub(super) fn invalid(editor: &mut Replay, output: &Path, report: &mut Report) -
     let diagnostic = consecutive_labels(&tree, "Skin3dFault::");
     report.check("ui-invalid-static", visible(&tree, "Skin3dFault") && title(&tree, 2) && diagnostic.contains("UnnormalizedWeights")
         && diagnostic.contains("Fallback: static bind pose"), json!({"game": title(&tree, 2), "diagnostic": diagnostic}));
-    capture(editor, &tree, size, output, "ui-04-invalid-weights-static-fallback-1024x720.png", report)
+    capture(editor, &tree, size, output, "ui-04-invalid-weights-static-fallback-1024x720.png", report).map(drop)
 }

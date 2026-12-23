@@ -229,6 +229,7 @@ pub fn attach_dual_preview_drawer(
     let pl = kit::hline(tree, "MatPreview::line");
     tree.add_child(outer, pl);
 
+    let mode = crate::inspector_skinned_3d::preview_mode(state);
     let compact = w < 310.0;
     let bar = kit::row(tree, "PreviewHeaderBar", PREVIEW_HDR_H, if compact { 2.0 } else { 4.0 }, [4.0, 4.0]);
     tree.set_style(bar, UiStyle { fill_color: pk::TITLE, ..tree.get(bar).unwrap().style });
@@ -241,8 +242,8 @@ pub fn attach_dual_preview_drawer(
     let mut hint = None;
     if state.show_material_preview {
         for (id, label, icon, active) in [
-            ("PreviewMode_Mesh", "Mesh", ic::BOX, state.preview_mode == PreviewMode::Mesh),
-            ("PreviewMode_Mat", "Material", ic::CIRCLE, state.preview_mode == PreviewMode::Material),
+            ("PreviewMode_Mesh", "Mesh", ic::BOX, mode == PreviewMode::Mesh),
+            ("PreviewMode_Mat", "Material", ic::CIRCLE, mode == PreviewMode::Material),
             ("PrevShade_Lit", "Lit", ic::SUN, state.preview_debug == DebugViewMode::Lit),
             ("PrevShade_Wire", "Wire", ic::GRID_3X3, matches!(state.preview_debug, DebugViewMode::Wireframe | DebugViewMode::ShadedWireframe)),
             ("PrevShade_Norm", "Norm", ic::COMPASS, state.preview_debug == DebugViewMode::Normal),
@@ -277,8 +278,11 @@ pub fn attach_dual_preview_drawer(
 
         let foot = kit::row(tree, "PreviewFooter", PREVIEW_FOOT_H, 6.0, [10.0, 10.0]);
         tree.set_style(foot, UiStyle { fill_color: pk::TITLE, ..tree.get(foot).unwrap().style });
+        let sphere = (mode == PreviewMode::Material).then(|| resolve_mesh_meta(state, 1));
+        let meta = sphere.as_ref().unwrap_or(meta);
         let sz = meta.local_size();
         let summary = if let Some(hint) = hint { hint.to_owned() }
+            else if mode == PreviewMode::Material && crate::inspector_skinned_3d::selected_model(state).is_some() { "Sphere · glTF factors only".into() }
             else if meta.vertex_count == 0 { "Mesh unavailable".into() }
             else if compact { format!("{}v · {}t", meta.vertex_count, meta.triangle_count) }
             else if w < 400.0 { format!("{} │ {}v · {}t · {:.1} KiB", meta.name, meta.vertex_count, meta.triangle_count, meta.vram_bytes as f32 / 1024.0) }
