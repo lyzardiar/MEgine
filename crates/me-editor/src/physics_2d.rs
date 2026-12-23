@@ -616,7 +616,7 @@ fn body_edit(name: &str, mut rb: Option<RigidBody2D>) -> Option<Edit> {
     Some(Edit::RigidBody2D(edit))
 }
 
-fn shape_for(name: &str) -> Option<ColliderShape2D> {
+pub(crate) fn shape_for(name: &str) -> Option<ColliderShape2D> {
     Some(match name {
         "P2AddBox" | "P2ShapeBox" => ColliderShape2D::default(),
         "P2AddCircle" | "P2ShapeCircle" => ColliderShape2D::Ball { radius: 0.5 },

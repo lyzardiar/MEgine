@@ -49,6 +49,8 @@ use crate::state::{layer_name, EditorState, FocusPanel, FocusedInput, OpenMenu};
 use crate::theme_ext::pk;
 use me_app::App;
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight};
+#[path = "inspector_multi.rs"]
+mod multi;
 #[path = "inspector_prefab.rs"]
 pub(crate) mod prefab;
 #[path = "inspector_prefab_nested_asset.rs"]
@@ -297,7 +299,9 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     }
 
     if multiple {
+        multi::build(tree, app, state, content, w);
         crate::inspector_style::sections(tree, content, start);
+        add_button(tree, state, content, w);
         tree.add_child(body, content);
         tree.add_child(outer, body);
         return outer;
@@ -411,7 +415,18 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     crate::inspector_style::sections(tree, content, start);
     prefab::decorate(tree, app, state, content, e, w);
 
-    // + Add Component button
+    add_button(tree, state, content, w);
+    tree.add_child(body, content);
+    tree.add_child(outer, body);
+
+    if let Some(ref mr) = mesh_comp {
+        let meta = resolve_mesh_meta(state, mr.mesh_id);
+        attach_dual_preview_drawer(tree, outer, state, &meta, w);
+    }
+    outer
+}
+
+fn add_button(tree: &mut UiTree, state: &EditorState, content: UiNodeId, w: f32) {
     let sep = kit::hline(tree, "InspAddSep");
     tree.get_mut(sep).unwrap().style.fill_color = crate::inspector_style::EDGE;
     tree.add_child(content, sep);
@@ -434,14 +449,6 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     tree.add_child(add, pt);
     tree.add_child(wrap, add);
     tree.add_child(content, wrap);
-    tree.add_child(body, content);
-    tree.add_child(outer, body);
-
-    if let Some(ref mr) = mesh_comp {
-        let meta = resolve_mesh_meta(state, mr.mesh_id);
-        attach_dual_preview_drawer(tree, outer, state, &meta, w);
-    }
-    outer
 }
 
 fn node_icon(app: &App, e: me_ecs::Entity) -> (char, [f32; 4]) {

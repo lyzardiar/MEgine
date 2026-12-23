@@ -10,7 +10,7 @@ use me_app::{App, Time};
 use crate::state::audio::{self, Lifecycle};
 use me_base::Vec3;
 use me_ecs::{Entity, LocalTransform, ParentEntity};
-use me_physics::{BodyKind, Collider3D, ColliderShape3D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D, reset_physics_2d, reset_physics_3d, sync_bodies_and_colliders_2d, sync_bodies_and_colliders_3d};
+use me_physics::{PhysicsSettings2D, PhysicsSettings3D, reset_physics_2d, reset_physics_3d, sync_bodies_and_colliders_2d, sync_bodies_and_colliders_3d};
 use me_render::SceneRenderer;
 use me_scene::{
     capture_scene_document, restore_scene_snapshot, save_prefab_subtree, scene_record_id, SceneActive, SceneName, SceneOp, TransactionBatch, TransactionLog,
@@ -570,27 +570,16 @@ impl EditorState {
     }
 
     pub fn add_component_selected(&mut self, app: &mut App, kind: &str) {
-        let Some(e) = self.selected else {
+        if self.selected.is_none() {
             self.log("WARN", "Select a GameObject first before adding a Component");
             return;
-        };
-        self.add_component_to(app, e, kind);
+        }
+        crate::inspector_actions::components::add(self, app, self.selected_entities().to_vec(), kind);
     }
 
+    #[cfg(test)]
     pub(crate) fn add_component_to(&mut self, app: &mut App, e: Entity, kind: &str) {
-        if let Some(component) = crate::inspector_actions::components::kind_for_add(kind) { return crate::inspector_actions::components::add(self, app, e, component); }
-        let mut em = app.world.entity_mut(e);
-        let label = match kind {
-            "rigidbody" => { em.insert(RigidBody3D::default()); "RigidBody3D" }
-            "rigidbody_static" => { em.insert(RigidBody3D { kind: BodyKind::Fixed, ..Default::default() }); "RigidBody3D (Static)" }
-            "collider_box" => { em.insert(Collider3D::default()); "BoxCollider3D" }
-            "collider_sphere" => { em.insert(Collider3D { shape: ColliderShape3D::Ball { radius: 0.5 }, ..Default::default() }); "SphereCollider3D" }
-            "collider_capsule" => { em.insert(Collider3D { shape: ColliderShape3D::CapsuleY { half_height: 0.5, radius: 0.35 }, ..Default::default() }); "CapsuleCollider3D" }
-            _ => return,
-        };
-        self.scene_dirty = true;
-        app.tick_edit_only();
-        self.log("INFO", format!("Added {label} component"));
+        crate::inspector_actions::components::add(self, app, vec![e], kind);
     }
 
     /// Mount a project's `assets/` folder as the Project browser root and expand `assets/scenes`.

@@ -246,7 +246,7 @@ fn capsule_shape(axis: usize, half_height: f32, radius: f32) -> ColliderShape3D 
 pub(super) fn shape_kind(shape: ColliderShape3D) -> usize {
     match shape { ColliderShape3D::Cuboid { .. } => 0, ColliderShape3D::Ball { .. } => 1, _ => 2 }
 }
-fn default_shape(kind: usize) -> ColliderShape3D {
+pub(crate) fn default_shape(kind: usize) -> ColliderShape3D {
     match kind { 0 => Collider3D::default().shape, 1 => ColliderShape3D::Ball { radius: 0.5 }, _ => capsule_shape(1, 0.5, 0.35) }
 }
 pub(crate) fn creation_entries(playing: bool) -> impl Iterator<Item = MenuEntry> {

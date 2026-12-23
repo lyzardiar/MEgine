@@ -138,6 +138,7 @@ pub fn handle_unity_command(
     mut renderer: Option<&mut SceneRenderer>,
 ) -> bool {
     if crate::external_project_ui::command(name, state, app) { return true; }
+    if crate::inspector_actions::components::multi_command(name, state, app) { return true; }
     if crate::inspector_image_fill::gradient::command(name, state, app) { return true; }
     if crate::render_texture_actions::command(name, state, app) { return true; }
     if crate::nav_actions::command(name, state, app, renderer.as_deref()) { return true; }
@@ -430,10 +431,10 @@ pub fn handle_unity_command(
         "UnparentBtn" => state.unparent_selected(app),
 
         // Component menu & Add Component
-        id if id.starts_with("AddComp_") && let Some(kind) = crate::inspector_actions::components::kind_for_add(id) => {
-            let target = crate::inspector_actions::components::target(state);
+        id if id.starts_with("AddComp_") && crate::inspector_actions::components::kind_for_add(id).is_some() => {
+            let targets = crate::inspector_actions::components::targets(state).to_vec();
             state.close_menus();
-            if let Some(entity) = target { crate::inspector_actions::components::add(state, app, entity, kind); }
+            crate::inspector_actions::components::add(state, app, targets, id);
         }
         crate::inspector_lod_group::ADD_COMPONENT => crate::inspector_lod_group::attach_component(state, app),
         crate::inspector_lod_group::HEADER => {

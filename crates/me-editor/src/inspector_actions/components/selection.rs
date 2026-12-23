@@ -1,0 +1,175 @@
+use super::*;
+
+// The main Component menu follows Hierarchy, even while the Inspector is pinned.
+pub(crate) fn targets(state: &EditorState) -> &[Entity] {
+    if state.open_menu == OpenMenu::Component { state.selected_entities() } else { state.inspected_entities() }
+}
+
+pub(super) fn reason(state: &EditorState, app: &App, entities: &[Entity], kind: Kind) -> &'static str {
+    if entities.is_empty() { return "Select a GameObject"; }
+    if state.is_playing || state.is_paused { return "Read-only while playing"; }
+    if !supports(kind) || matches!(kind, Kind::Transform | Kind::Material) { return "Cannot add separately"; }
+    let mut missing = false;
+    for &e in entities {
+        if state.locked_entities.contains(&e.to_bits()) { return "Object is locked"; }
+        if app.world.get::<LocalTransform>(e).is_none() { return "Select a GameObject"; }
+        if exists(app, e, kind) { continue; }
+        if matches!(kind, Kind::RigidBody2D | Kind::Collider2D) && app.world.get::<me_physics::CompositeCollider2D>(e).is_some() { return crate::physics_2d::composite::GROUP_CONFLICT; }
+        if LIGHTS.contains(&kind) && LIGHTS.iter().any(|k| exists(app, e, *k)) { return "Change Light Type"; }
+        missing = true;
+    }
+    if missing { "" } else { "Already added" }
+}
+
+pub(super) fn expand(state: &mut EditorState, kind: Kind) {
+    match kind {
+        Kind::MeshFilter | Kind::MeshRenderer => { state.fold_mesh_filter = false; state.fold_mesh = false; }
+        Kind::DirectionalLight => state.fold_light = false,
+        Kind::PointLight => { state.canvas_fields_folded.remove("Fold_PointLight"); }
+        Kind::SpotLight => { state.canvas_fields_folded.remove("Fold_SpotLight"); }
+        Kind::Camera => state.fold_camera = false,
+        Kind::RigidBody => state.fold_rigidbody = false,
+        Kind::Collider => state.fold_collider = false,
+        Kind::RigidBody2D => { state.canvas_fields_folded.remove("P2FoldBody"); }
+        Kind::Collider2D => { state.canvas_fields_folded.remove("P2FoldCollider"); }
+        Kind::AudioSource => state.fold_audio = false,
+        Kind::AudioListener => state.audio.fold_listener = false,
+        Kind::Timeline => state.fold_timeline = false,
+        Kind::Animator => state.fold_animator = false,
+        _ => {}
+    }
+}
+
+pub(super) fn insert(state: &mut EditorState, app: &mut App, entities: Vec<Entity>, kind: Kind, value: Value, verb: &str) {
+    let edits = entities.into_iter().filter(|&e| !exists(app, e, kind)).map(|e| (e, value.clone().section(kind, app, e))).collect();
+    if commit_values(state, app, kind, edits, verb) && matches!(kind, Kind::RigidBody2D | Kind::Collider2D) { state.scene_is_2d = true; }
+}
+
+pub(crate) fn add(state: &mut EditorState, app: &mut App, entities: Vec<Entity>, id: &str) {
+    let Some(kind) = kind_for_add(id) else { return; };
+    let reason = reason(state, app, &entities, kind);
+    if !reason.is_empty() { state.status_message = reason.into(); return; }
+    let Some(mut value) = Value::defaults(kind) else { return; };
+    match &mut value {
+        Value::Body3D(body) if id == "rigidbody_static" => body.kind = me_physics::BodyKind::Fixed,
+        Value::Collider3D(col) => {
+            let shape = match id {
+                "AddComp_SphereCollider3D" | "collider_sphere" => 1,
+                "AddComp_CapsuleCollider3D" | "collider_capsule" => 2,
+                _ => 0,
+            };
+            col.shape = crate::inspector_components::physics_3d::default_shape(shape);
+        }
+        Value::Collider2D(col) => {
+            let Some(shape) = crate::physics_2d::shape_for(id) else { return; };
+            col.shape = shape;
+        }
+        _ => {}
+    }
+    insert(state, app, entities, kind, value, "Add");
+}
+
+pub(crate) fn filter_menu(entries: &mut Vec<MenuEntry>, state: &EditorState, app: &App) {
+    let entities = targets(state);
+    if entities.len() <= 1 { return; }
+    entries.retain_mut(|entry| match entry {
+        MenuEntry::Item { id, shortcut, enabled, .. } => {
+            let Some(kind) = kind_for_add(id) else { return false; };
+            let reason = reason(state, app, entities, kind);
+            *enabled = reason.is_empty();
+            *shortcut = if *enabled && entities.iter().any(|&e| exists(app, e, kind)) { "Add to missing".into() } else { reason.into() };
+            true
+        }
+        MenuEntry::Submenu { children, enabled, .. } => {
+            filter_menu(children, state, app);
+            *enabled = !children.is_empty();
+            !children.is_empty()
+        }
+        MenuEntry::Separator => false,
+    });
+}
+
+pub(crate) struct Flag {
+    pub kind: Kind,
+    pub id: &'static str,
+    pub label: &'static str,
+    pub read: fn(&App, Entity) -> Option<bool>,
+    write: fn(&mut Value, bool),
+}
+
+macro_rules! flag {
+    ($kind:ident, $id:literal, $label:literal, $component:ty, $variant:ident.$member:ident) => {
+        Flag { kind: Kind::$kind, id: $id, label: $label, read: |app, e| Some(app.world.get::<$component>(e)?.$member),
+            write: |value, checked| if let Value::$variant(v, ..) = value { v.$member = checked; } }
+    };
+}
+
+pub(crate) const FLAGS: &[Flag] = &[
+    flag!(MeshRenderer, "MrEnabledToggle", "Enabled", MeshRenderer, Mesh.enabled),
+    flag!(MeshRenderer, "MrRecvShadowsToggle", "Receive Shadows", MeshRenderer, Mesh.receive_shadows),
+    flag!(MeshRenderer, "MrDynOccToggle", "Dynamic Occlusion", MeshRenderer, Mesh.dynamic_occlusion),
+    flag!(Material, "MatDoubleSidedToggle", "Double Sided", MeshRenderer, Mesh.double_sided),
+    flag!(Material, "MatTransparentToggle", "Transparent", MeshRenderer, Mesh.transparent),
+    flag!(DirectionalLight, "DirLightShadowsToggle", "Cast Shadows", DirectionalLight, Directional.cast_shadows),
+    flag!(SpotLight, "SpotEnabledToggle", "Enabled", SpotLight, Spot.enabled),
+    flag!(SpotLight, "SpotShadowsToggle", "Cast Shadows", SpotLight, Spot.cast_shadows),
+    flag!(Camera, "CamActiveToggle", "Active", Camera3D, Camera.active),
+    flag!(RigidBody, "MultiBodyEnabled", "Enabled", RigidBody3D, Body3D.enabled),
+    flag!(RigidBody, "MultiBodyCCD", "Continuous", RigidBody3D, Body3D.ccd_enabled),
+    flag!(RigidBody, "MultiBodySleep", "Allow Sleep", RigidBody3D, Body3D.can_sleep),
+    flag!(Collider, "MultiColliderEnabled", "Enabled", Collider3D, Collider3D.enabled),
+    flag!(Collider, "MultiColliderSensor", "Is Trigger", Collider3D, Collider3D.is_sensor),
+    flag!(RigidBody2D, "MultiBody2DEnabled", "Simulated", RigidBody2D, Body2D.enabled),
+    flag!(RigidBody2D, "MultiBody2DCCD", "Continuous", RigidBody2D, Body2D.ccd_enabled),
+    flag!(RigidBody2D, "MultiBody2DSleep", "Allow Sleep", RigidBody2D, Body2D.can_sleep),
+    flag!(RigidBody2D, "MultiBody2DLock", "Freeze Rotation", RigidBody2D, Body2D.lock_rotation),
+    flag!(Collider2D, "MultiCollider2DEnabled", "Enabled", Collider2D, Collider2D.enabled),
+    flag!(Collider2D, "MultiCollider2DSensor", "Is Trigger", Collider2D, Collider2D.is_sensor),
+    flag!(AudioSource, "MultiSourceAwake", "Play On Awake", me_audio::AudioSource, AudioSource.play_on_awake),
+    flag!(AudioSource, "MultiSourceLoop", "Loop", me_audio::AudioSource, AudioSource.looping),
+    flag!(AudioSource, "MultiSourceSpatial", "Spatial", me_audio::AudioSource, AudioSource.spatial),
+    flag!(AudioListener, "MultiListenerEnabled", "Enabled", me_audio::AudioListener, AudioListener.enabled),
+    flag!(Timeline, "TlPlayToggle", "Play On Start", TimelinePlayer, Timeline.playing),
+    flag!(Timeline, "TlLoopToggle", "Looping", TimelinePlayer, Timeline.looping),
+];
+
+fn toggle(flag: &Flag, state: &mut EditorState, app: &mut App) {
+    let targets = state.inspected_entities();
+    let checked = !targets.iter().all(|&e| (flag.read)(app, e) == Some(true));
+    let mut values = Vec::with_capacity(targets.len());
+    for &e in targets {
+        let Some(mut value) = Value::read(app, e, flag.kind) else { return; };
+        (flag.write)(&mut value, checked);
+        values.push((e, value));
+    }
+    commit_values(state, app, flag.kind, values, "Edit");
+}
+
+pub(crate) fn multi_command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if (id.starts_with("AddComp_") || id.starts_with("P2Add")) && targets(state).len() > 1 && kind_for_add(id).is_some() {
+        let entities = targets(state).to_vec();
+        state.close_menus();
+        add(state, app, entities, id);
+        return true;
+    }
+    if state.inspected_entities().len() <= 1 { return false; }
+    if let Some(flag) = FLAGS.iter().find(|flag| flag.id == id) {
+        toggle(flag, state, app);
+        return true;
+    }
+    if (id.starts_with("CompMenu_") || matches!(id, "P2BodyMenu" | "P2ColliderMenu"))
+        && let Some(kind) = crate::inspector_actions::comp_from_trigger(id).filter(|&k| supports(k)) {
+        state.context_comp = Some(kind);
+        state.context_anchor_id = id.into();
+        state.open_menu = OpenMenu::CompContext;
+        return true;
+    }
+    let command = match id {
+        "P2RemoveBody" => { state.context_comp = Some(Kind::RigidBody2D); "CompCtx_Remove" }
+        "P2RemoveCollider" => { state.context_comp = Some(Kind::Collider2D); "CompCtx_Remove" }
+        "CompCtx_Reset" | "CompCtx_Paste" | "CompCtx_Copy" | "CompCtx_Remove" | "CompCtx_PasteNew" => id,
+        _ => return false,
+    };
+    if let Some(e) = state.inspected_entity() { context(command, state, app, e); }
+    true
+}

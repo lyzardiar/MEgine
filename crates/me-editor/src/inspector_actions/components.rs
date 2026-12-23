@@ -9,6 +9,9 @@ use me_physics::{Collider2D, Collider3D, RigidBody2D, RigidBody3D};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SpotLight};
 use me_scene::{CanvasComponentEdit as Edit, MaterialMaps, SceneOp, SerializedAudioListener, SerializedAudioSource, TransactionBatch};
 
+mod selection;
+pub(crate) use selection::{FLAGS, add, filter_menu, multi_command, targets};
+
 #[derive(Clone, PartialEq)]
 pub(crate) enum Value {
     Transform(LocalTransform),
@@ -59,6 +62,8 @@ impl Value {
             Kind::PointLight => Self::Point(Default::default()),
             Kind::SpotLight => Self::Spot(Default::default()),
             Kind::Camera => Self::Camera(Camera3D { active: false, ..Default::default() }),
+            Kind::RigidBody => Self::Body3D(Default::default()),
+            Kind::Collider => Self::Collider3D(Default::default()),
             Kind::RigidBody2D => Self::Body2D(Default::default()),
             Kind::Collider2D => Self::Collider2D(Default::default()),
             Kind::AudioSource => Self::AudioSource(Box::default()),
@@ -133,23 +138,12 @@ pub(crate) fn exists(app: &App, e: Entity, kind: Kind) -> bool {
 
 const LIGHTS: [Kind; 3] = [Kind::DirectionalLight, Kind::PointLight, Kind::SpotLight];
 
-fn blocked(state: &EditorState, app: &App, e: Entity, kind: Kind) -> &'static str {
-    if state.is_playing || state.is_paused { "Read-only while playing" }
-    else if state.locked_entities.contains(&e.to_bits()) { "Object is locked" }
-    else if app.world.get::<LocalTransform>(e).is_none() { "Select a GameObject" }
-    else if !supports(kind) || matches!(kind, Kind::Transform | Kind::Material) { "Cannot add separately" }
-    else if exists(app, e, kind) { "Already added" }
-    else if matches!(kind, Kind::RigidBody2D | Kind::Collider2D) && app.world.get::<me_physics::CompositeCollider2D>(e).is_some() { crate::physics_2d::composite::GROUP_CONFLICT }
-    else if LIGHTS.contains(&kind) && LIGHTS.iter().any(|k| exists(app, e, *k)) { "Change Light Type" }
-    else { "" }
-}
-
 pub(crate) fn editable(state: &EditorState, e: Entity, kind: Kind) -> bool {
     !state.locked_entities.contains(&e.to_bits()) && (!(state.is_playing || state.is_paused) || !matches!(kind, Kind::RigidBody | Kind::Collider | Kind::RigidBody2D | Kind::Collider2D | Kind::AudioSource | Kind::AudioListener))
 }
 
 pub(crate) fn can_paste_new(state: &EditorState, app: &App) -> bool {
-    state.inspected_entities().len() == 1 && state.copied_component.as_ref().is_some_and(|(kind, _)| state.inspected_entity().is_some_and(|e| blocked(state, app, e, *kind).is_empty()))
+    state.copied_component.as_ref().is_some_and(|(kind, _)| selection::reason(state, app, state.inspected_entities(), *kind).is_empty())
 }
 
 pub(crate) fn kind_for_add(id: &str) -> Option<Kind> {
@@ -159,6 +153,10 @@ pub(crate) fn kind_for_add(id: &str) -> Option<Kind> {
         "AddComp_DirLight" | "dir_light" => Kind::DirectionalLight,
         "AddComp_Light" | "light" | "point_light" => Kind::PointLight,
         "AddComp_SpotLight" | "spot_light" => Kind::SpotLight,
+        "AddComp_RigidBody" | "rigidbody" | "rigidbody_static" => Kind::RigidBody,
+        "AddComp_BoxCollider3D" | "AddComp_SphereCollider3D" | "AddComp_CapsuleCollider3D" | "collider_box" | "collider_sphere" | "collider_capsule" => Kind::Collider,
+        "P2AddBody" => Kind::RigidBody2D,
+        "P2AddBox" | "P2AddCircle" | "P2AddCapsule" | "P2AddPolygon" | "P2AddEdge" => Kind::Collider2D,
         "AddComp_AudioSrc" | "audio_source" => Kind::AudioSource,
         "AddComp_AudioLst" | "audio_listener" => Kind::AudioListener,
         "AddComp_Timeline" | "timeline" => Kind::Timeline,
@@ -168,43 +166,39 @@ pub(crate) fn kind_for_add(id: &str) -> Option<Kind> {
 }
 
 pub(crate) fn target(state: &EditorState) -> Option<Entity> {
-    if state.open_menu == OpenMenu::Component { state.selected } else { state.inspected_entity() }
+    targets(state).last().copied()
 }
 
 pub(crate) fn entry(state: &EditorState, app: &App, id: &str, icon: char, kind: Kind) -> MenuEntry {
-    let reason = target(state).map_or("Select a GameObject", |e| blocked(state, app, e, kind));
+    let reason = selection::reason(state, app, targets(state), kind);
     let label = if kind == Kind::MeshRenderer { "Mesh Filter + Mesh Renderer" } else { kind.label() };
     item_ex(id, Some(icon), label, reason, reason.is_empty(), false)
 }
 
-pub(crate) fn add(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind) {
-    let reason = blocked(state, app, e, kind);
-    if !reason.is_empty() { state.status_message = reason.into(); return; }
-    if let Some(value) = Value::defaults(kind) { commit(state, app, e, kind, value, "Add"); }
+pub(crate) fn commit(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind, value: Value, verb: &str) {
+    commit_values(state, app, kind, vec![(e, value)], verb);
 }
 
-pub(crate) fn commit(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind, value: Value, verb: &str) {
-    if !editable(state, e, kind) || app.world.get_entity(e).is_err() { return; }
-    if let Value::Transform(tr) = value { super::transforms::edit(state, app, verb, |_| Some(tr)); return; }
-    let before = Value::read(app, e, kind);
-    if before.as_ref() == Some(&value) { return; }
-    if let Value::Camera(camera) = &value && !crate::inspector_camera_stack_2d::replacement_allowed(&app.world, e, camera) {
-        state.status_message = "Camera Stack requires an active orthographic camera".into();
-        return;
-    }
-    if state.commit_tx(app, TransactionBatch { label: format!("{verb} {}", kind.label()), ops: vec![value.op(e)] }).is_none() { return; }
-    if let Some(Value::AudioSource(old)) = &before { audio::actions::sync_source_edit(state, app, e, old); }
-    if before.is_none() {
-        match kind {
-            Kind::RigidBody => state.fold_rigidbody = false,
-            Kind::Collider => state.fold_collider = false,
-            Kind::RigidBody2D => { state.canvas_fields_folded.remove("P2FoldBody"); }
-            Kind::Collider2D => { state.canvas_fields_folded.remove("P2FoldCollider"); }
-            Kind::AudioSource => state.fold_audio = false,
-            Kind::AudioListener => state.audio.fold_listener = false,
-            _ => {}
+pub(super) fn commit_values(state: &mut EditorState, app: &mut App, kind: Kind, values: Vec<(Entity, Value)>, verb: &str) -> bool {
+    let mut ops = Vec::with_capacity(values.len());
+    let mut audio_before = None;
+    let mut added = false;
+    for (e, value) in values {
+        if !editable(state, e, kind) || app.world.get_entity(e).is_err() { return false; }
+        let before = Value::read(app, e, kind);
+        if before.as_ref() == Some(&value) { continue; }
+        if let Value::Camera(camera) = &value && !crate::inspector_camera_stack_2d::replacement_allowed(&app.world, e, camera) {
+            state.status_message = "Camera Stack requires an active orthographic camera".into();
+            return false;
         }
+        added |= before.is_none();
+        if let Some(Value::AudioSource(old)) = before && state.audio.preview_owner == Some(audio::Owner::Source(e)) { audio_before = Some((e, old)); }
+        ops.push(value.op(e));
     }
+    if ops.is_empty() || state.commit_tx(app, TransactionBatch { label: format!("{verb} {}", kind.label()), ops }).is_none() { return false; }
+    if let Some((e, old)) = audio_before { audio::actions::sync_source_edit(state, app, e, &old); }
+    if added { selection::expand(state, kind); }
+    true
 }
 
 pub(crate) fn apply_animation(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind, value: Value) -> Result<(), String> {
@@ -229,6 +223,10 @@ fn remove_op(e: Entity, kind: Kind) -> Option<SceneOp> {
         Kind::PointLight => Edit::PointLight(None),
         Kind::SpotLight => Edit::SpotLight(None),
         Kind::Camera => return Some(SceneOp::RemoveCamera3D { entity_bits: e.to_bits() }),
+        Kind::RigidBody => return Some(SceneOp::SetRigidBody3D { entity_bits: e.to_bits(), body: None }),
+        Kind::Collider => return Some(SceneOp::SetCollider3D { entity_bits: e.to_bits(), collider: None }),
+        Kind::RigidBody2D => Edit::RigidBody2D(None),
+        Kind::Collider2D => Edit::Collider2D(None),
         Kind::AudioSource => return Some(SceneOp::SetAudioSource { entity_bits: e.to_bits(), value: None }),
         Kind::AudioListener => return Some(SceneOp::SetAudioListenerState { entity_bits: e.to_bits(), value: None }),
         Kind::Timeline => Edit::Timeline(None),
@@ -241,24 +239,25 @@ fn remove_op(e: Entity, kind: Kind) -> Option<SceneOp> {
 pub(super) fn context(name: &str, state: &mut EditorState, app: &mut App, e: Entity) -> bool {
     if name == "CompCtx_PasteNew" {
         if can_paste_new(state, app) && let Some((kind, copy)) = state.copied_component.clone() {
-            commit(state, app, e, kind, copy.section(kind, app, e), "Paste New");
+            selection::insert(state, app, state.inspected_entities().to_vec(), kind, copy, "Paste New");
         }
         return true;
     }
     let Some(kind) = state.context_comp.filter(|kind| supports(*kind)) else { return false; };
-    if state.inspected_entities().len() > 1 && (kind != Kind::Transform || name == "CompCtx_Copy") { return true; }
-    if !exists(app, e, kind) { return true; }
-    if (kind == Kind::MeshFilter || kind == Kind::MeshRenderer && name == "CompCtx_Remove") && app.world.get::<me_render::SkinnedMesh3D>(e).is_some() {
+    let targets = state.inspected_entities();
+    if targets.is_empty() || !targets.iter().all(|&t| exists(app, t, kind)) { return true; }
+    if (kind == Kind::MeshFilter || kind == Kind::MeshRenderer && name == "CompCtx_Remove") && targets.iter().any(|&t| app.world.get::<me_render::SkinnedMesh3D>(t).is_some()) {
         state.status_message = "Mesh is bound to Skinned Mesh 3D. Use Rebind Model.".into();
         return true;
     }
     if name == "CompCtx_Copy" {
-        state.copied_component = Value::read(app, e, kind).map(|value| (kind, value));
-        state.log("INFO", format!("Copied {}", kind.label()));
+        if targets.len() == 1 {
+            state.copied_component = Value::read(app, e, kind).map(|value| (kind, value));
+            state.log("INFO", format!("Copied {}", kind.label()));
+        }
         return true;
     }
-    if !editable(state, e, kind) { return true; }
-    if matches!(kind, Kind::RigidBody | Kind::Collider) && matches!(name, "CompCtx_Reset" | "CompCtx_Remove") { return false; }
+    if !targets.iter().all(|&t| editable(state, t, kind)) { return true; }
     match name {
         "CompCtx_ResetPosition" | "CompCtx_ResetRotation" | "CompCtx_ResetScale" if kind == Kind::Transform => {
             super::transforms::edit(state, app, name, |mut tr| {
@@ -270,33 +269,41 @@ pub(super) fn context(name: &str, state: &mut EditorState, app: &mut App, e: Ent
                 Some(tr)
             });
         }
-        "CompCtx_Reset" => {
-            if let Some(mut value) = Value::defaults(kind) {
-                if let Value::Camera(camera) = &mut value && let Some(before) = app.world.get::<Camera3D>(e) {
+        "CompCtx_Reset" | "CompCtx_Paste" => {
+            let reset = name == "CompCtx_Reset";
+            let Some(source) = (if reset { Value::defaults(kind) } else {
+                state.copied_component.as_ref().filter(|(k, _)| *k == kind).map(|(_, v)| v.clone())
+            }) else { return true; };
+            let verb = if reset { "Reset" } else { "Paste" };
+            if let Value::Transform(tr) = source {
+                super::transforms::edit(state, app, verb, |_| Some(tr));
+                return true;
+            }
+            let edits = targets.iter().map(|&entity| {
+                let mut value = source.clone().section(kind, app, entity);
+                if reset && let Value::Camera(camera) = &mut value && let Some(before) = app.world.get::<Camera3D>(entity) {
                     camera.active = before.active;
                     camera.projection = before.projection;
                 }
-                commit(state, app, e, kind, value.section(kind, app, e), "Reset");
-            }
+                (entity, value)
+            }).collect();
+            commit_values(state, app, kind, edits, verb);
         }
-        "CompCtx_Paste" => {
-            if let Some((_, copy)) = state.copied_component.as_ref().filter(|(source, _)| *source == kind) {
-                commit(state, app, e, kind, copy.clone().section(kind, app, e), "Paste");
-            }
-        }
-        "CompCtx_Remove" if kind == Kind::RigidBody2D => return crate::physics_2d::handle_command("P2RemoveBody", state, app),
-        "CompCtx_Remove" if kind == Kind::Collider2D => return crate::physics_2d::handle_command("P2RemoveCollider", state, app),
         "CompCtx_Remove" => {
             let reason = crate::inspector_camera_follow_2d::actions::camera_remove_reason(state, app, kind);
             if !reason.is_empty() { state.status_message = reason.into(); return true; }
-            if let Some(op) = remove_op(e, kind) {
-                let mut ops = Vec::new();
-                if kind == Kind::Camera && app.world.get::<me_render::CameraStack2D>(e).is_some() {
-                    ops.push(SceneOp::SetCameraStack2D { entity_bits: e.to_bits(), stack: None });
+            let mut ops = Vec::new();
+            let mut stop_audio = false;
+            for &entity in targets {
+                let Some(op) = remove_op(entity, kind) else { return true; };
+                if kind == Kind::Camera && app.world.get::<me_render::CameraStack2D>(entity).is_some() {
+                    ops.push(SceneOp::SetCameraStack2D { entity_bits: entity.to_bits(), stack: None });
                 }
+                stop_audio |= kind == Kind::AudioSource && state.audio.preview_owner == Some(audio::Owner::Source(entity));
                 ops.push(op);
-                if state.commit_tx(app, TransactionBatch { label: format!("Remove {}", kind.label()), ops }).is_some()
-                    && kind == Kind::AudioSource && state.audio.preview_owner == Some(audio::Owner::Source(e)) { audio::importer::invalidate_preview(state, app); }
+            }
+            if state.commit_tx(app, TransactionBatch { label: format!("Remove {}", kind.label()), ops }).is_some() && stop_audio {
+                audio::importer::invalidate_preview(state, app);
             }
         }
         _ => return false,
