@@ -25,12 +25,18 @@ fn is_binary_scene(path: &Path) -> bool {
 
 impl EditorState {
     pub fn select_entity(&mut self, entity: Option<me_ecs::Entity>, app: &App) {
+        self.select_entities(crate::selection::Selection::single(entity), app);
+    }
+
+    pub(crate) fn select_entities(&mut self, selection: crate::selection::Selection, app: &App) {
+        let entity = selection.active();
+        let changed = self.selected_entities() != selection.entities();
         self.prefab_asset_focus = false;
         crate::asset_db::material_inspector::leave(self);
         if !self.inspector_locked && matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Hierarchy) { self.render_texture.draft = None; }
         if matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Hierarchy) { self.rule_tile.show_inspector = false; self.skin2d.inspect_asset = false; crate::inspector_panel::tile_inspector_actions::input::leave_inspector(self); }
-        let discard_bounds = self.selected != entity && self.camera_follow.polygon.as_ref().is_some_and(|draft| draft.changed(self));
-        if self.selected != entity {
+        let discard_bounds = changed && self.camera_follow.polygon.as_ref().is_some_and(|draft| draft.changed(self));
+        if changed {
             crate::inspector_camera_follow_2d::polygon::discard(self, false);
             self.nav.link.mode = None;
             self.nav.link.drag = None;
@@ -55,7 +61,7 @@ impl EditorState {
             self.lod_inspector.cancel();
             crate::lighting_2d_input::clear_selection(self);
         }
-        if self.selected != entity && !self.inspector_locked {
+        if changed && !self.inspector_locked {
             crate::state::audio::input::leave_entity(self);
             crate::inspector_components::animator::graph::leave(self);
             self.tools.tl_selected_key = None;
@@ -94,8 +100,9 @@ impl EditorState {
                 self.numeric_field = None;
             }
         }
-            crate::inspector_sorting_group::actions::selection_changed(self);
+        crate::inspector_sorting_group::actions::selection_changed(self);
         self.selected = entity;
+        self.selections.current = selection;
         if let Some(e) = entity {
             if app.world.get::<me_scene::RectTransform>(e).is_some() {
                 self.set_rect_tool(true);
@@ -111,7 +118,10 @@ impl EditorState {
                 name: name.clone(),
                 entity_bits: e.to_bits(),
             });
-            self.status_message = format!("Selected '{name}'");
+            self.status_message = match self.selected_entities().len() {
+                1 => format!("Selected '{name}'"),
+                count => format!("{count} GameObjects selected"),
+            };
         }
         if discard_bounds { self.log("INFO", "Unapplied bounds changes discarded"); }
         crate::tile_palette::select_from_hierarchy(self, &app.world, entity);
@@ -124,7 +134,7 @@ impl EditorState {
                 if bits == crate::panels::SCENE_ROOT_KEY { Some(bits) } else { ids.get(&bits).map(|e| e.to_bits()) }
             }).collect();
         }
-        self.locked_entity = self.locked_entity.and_then(|e| ids.get(&e.to_bits()).copied());
+        self.remap_groups(ids);
         self.particle_inspector.prefab.remap(ids);
         self.tools.sprite_shape.remap(ids);
         self.camera_follow.pinned = self.camera_follow.pinned.and_then(|e| ids.get(&e.to_bits()).copied());
@@ -268,6 +278,8 @@ impl EditorState {
         self.locked_entities.clear();
         self.collapsed_nodes.clear();
         self.locked_entity = None;
+        self.selections = Default::default();
+        self.visible_hier_order.borrow_mut().clear();
         crate::inspector_panel::prefab::prefab_ops::on_selection(self, app);
         self.selected = None;
         crate::timeline_2d_actions::activate(self, None, None, false);

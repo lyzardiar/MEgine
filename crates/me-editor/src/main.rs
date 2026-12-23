@@ -193,6 +193,7 @@ mod rect_tool_layout;
 mod rect_tool_projection;
 mod scene_camera;
 mod scene_document;
+mod selection;
 mod scene_ops;
 mod play_scene_switch;
 mod script_debug_ui;

@@ -1,7 +1,8 @@
 //! Exercise the actual dock, pointer, keyboard and history paths.
 use super::*;
 use crate::{asset_db::{MaterialMap, MaterialMapUi}, state::{CompKind, OpenMenu}};
-
+#[path = "inspector_selection_tests.rs"]
+mod selection;
 #[path = "inspector_map_tests.rs"]
 mod project_maps;
 #[path = "inspector_component_tests.rs"]

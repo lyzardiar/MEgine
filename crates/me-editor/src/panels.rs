@@ -359,7 +359,7 @@ fn build_entity_row(
     let id = format!("EntityRow_{bits}");
     let hidden = state.hidden_entities.contains(&bits);
     let locked = state.locked_entities.contains(&bits);
-    let selected = state.selected == Some(e);
+    let selected = state.selected_entities().contains(&e);
     let renaming = state.focused_input == FocusedInput::HierarchyRename && state.rename_entity == Some(e);
     let hovered_row = state.hovered == id || state.hovered == format!("HierVis_{bits}") || state.hovered == format!("HierLock_{bits}");
     let has_drag_badge = !renaming && n.controls.iter().any(|(name, _)| matches!(*name, "DRAG" | "DROP"));

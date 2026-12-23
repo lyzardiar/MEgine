@@ -43,7 +43,7 @@ pub(crate) enum Deferred {
     Asset { path: PathBuf, directory: bool, double: bool },
     ClearAsset,
     Command(String),
-    Select(Option<me_ecs::Entity>, FocusPanel),
+    Select(crate::selection::Selection, FocusPanel),
     Scene(PathBuf),
     Play,
 }
@@ -181,7 +181,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, mut rend
                         crate::control_actions::route_dynamic_click(&command, false, state, app, renderer);
                     }
                 }
-                Some(Deferred::Select(entity, panel)) => super::actions::select(state, app, entity, panel),
+                Some(Deferred::Select(selection, panel)) => super::actions::select_group(state, app, selection, panel),
                 Some(Deferred::Scene(path)) => state.load_mscene_path_into_viewport(&path, app, renderer),
                 Some(Deferred::Play) => crate::control_actions::toggle_play(state, app),
                 None => {}

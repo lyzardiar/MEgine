@@ -116,9 +116,10 @@ pub fn handle_inspector_command(
     match name {
         "InspLockBtn" => {
             crate::inspector_2d::adaptive::cancel(state);
-            if state.inspected_entity() != state.selected { crate::state::audio::input::leave_entity(state); }
+            if state.inspected_entities() != state.selected_entities() { crate::state::audio::input::leave_entity(state); }
             state.inspector_locked = !state.inspector_locked;
             state.locked_entity = if state.inspector_locked { state.selected } else { None };
+            state.selections.locked = if state.inspector_locked { state.capture_selection() } else { Default::default() };
             return true;
         }
         "InspUniformScaleBtn" => {

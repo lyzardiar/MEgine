@@ -113,6 +113,7 @@ pub struct EditorState {
     pub context_dock_target: Option<(String, usize)>,
 
     pub selected: Option<Entity>,
+    pub(crate) selections: crate::selection::Selections,
     pub(crate) lod_views: crate::lod_viewport::LodViewportState,
     pub gizmo_mode: GizmoMode,
     pub handle_space: HandleSpace,
@@ -398,6 +399,7 @@ impl EditorState {
             sprite_adaptive: Default::default(),
             context_dock_target: None,
             selected: None,
+            selections: Default::default(),
             lod_views: Default::default(),
             gizmo_mode: GizmoMode::Translate,
             handle_space: HandleSpace::Global,

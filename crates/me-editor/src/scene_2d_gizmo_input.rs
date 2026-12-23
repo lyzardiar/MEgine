@@ -178,7 +178,7 @@ impl EditorInputController {
             let picked = mask.as_ref().filter(|pick| pick.marker).map(|pick| pick.entity)
                 .or_else(|| (!state.scene_is_2d).then(|| crate::rect_tool::pick(app, state, self.cursor_px, rect)).flatten());
             if let Some(entity) = picked {
-                crate::state::audio::actions::select(state, app, Some(entity), FocusPanel::Scene);
+                state.pick_object(app, Some(entity), FocusPanel::Scene, self.modifiers.control_key(), self.modifiers.shift_key());
                 return;
             }
             let ray = scene_ray(state, self.cursor_px, rect);
@@ -194,7 +194,7 @@ impl EditorInputController {
             }
             .map(|h| h.entity)
             .filter(|&e| EditorState::is_entity_active(app, e)).or_else(|| mask.map(|pick| pick.entity));
-            crate::state::audio::actions::select(state, app, picked, FocusPanel::Scene);
+            state.pick_object(app, picked, FocusPanel::Scene, self.modifiers.control_key(), self.modifiers.shift_key());
         }
     }
 }

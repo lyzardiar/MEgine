@@ -768,6 +768,10 @@ impl EditorInputController {
 
         if let Some(bits) = name.strip_prefix("EntityRow_").and_then(|s| s.parse::<u64>().ok()) { if crate::font_importer::guard_dynamic(&name, dbl, state) { return; }
             let entity = Entity::from_bits(bits);
+            if self.modifiers.control_key() || self.modifiers.shift_key() {
+                state.pick_object(app, Some(entity), FocusPanel::Hierarchy, self.modifiers.control_key(), self.modifiers.shift_key());
+                return;
+            }
             let camera_canvas = state.inspected_entity().filter(|&canvas| {
                 app.world.get::<me_render::Camera3D>(entity).is_some() && app.world.get::<me_scene::UiCanvas>(canvas)
                     .is_some_and(|canvas| canvas.render_mode != me_scene::CanvasRenderMode::ScreenSpaceOverlay)

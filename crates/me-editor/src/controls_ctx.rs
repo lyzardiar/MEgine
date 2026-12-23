@@ -208,7 +208,9 @@ pub(crate) fn dispatch_right_click(
         return;
     }
     if let Some(bits) = name.strip_prefix("EntityRow_").and_then(|s| s.parse::<u64>().ok()) {
-        crate::state::audio::actions::select(state, app, Some(Entity::from_bits(bits)), FocusPanel::Hierarchy);
+        let entity = Entity::from_bits(bits);
+        if state.selected_entities().len() > 1 && state.selected_entities().contains(&entity) { state.focus_panel = FocusPanel::Hierarchy; }
+        else { crate::state::audio::actions::select(state, app, Some(entity), FocusPanel::Hierarchy); }
         if state.audio.deferred.is_some() { return; }
         state.open_menu = OpenMenu::HierContext;
         return;

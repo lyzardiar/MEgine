@@ -21,11 +21,16 @@ pub(crate) fn source(app: &App, entity: Entity) -> Option<Source> {
 }
 
 pub(crate) fn select(state: &mut EditorState, app: &mut App, entity: Option<Entity>, panel: FocusPanel) {
-    let switching = state.selected != entity || matches!(state.audio.preview_owner, Some(Owner::Asset(_))) || importer::active(state);
-    if switching && importer::guard(state, importer::Deferred::Select(entity, panel)) { return; }
+    select_group(state, app, crate::selection::Selection::single(entity), panel);
+}
+
+pub(crate) fn select_group(state: &mut EditorState, app: &mut App, selection: crate::selection::Selection, panel: FocusPanel) {
+    let entity = selection.active();
+    let switching = state.selected_entities() != selection.entities() || matches!(state.audio.preview_owner, Some(Owner::Asset(_))) || importer::active(state);
+    if switching && state.audio.draft.is_some() && importer::guard(state, importer::Deferred::Select(selection.clone(), panel)) { return; }
     if switching { importer::invalidate_preview(state, app); }
     state.focus_panel = panel;
-    state.select_entity(entity, app);
+    state.select_entities(selection, app);
     if panel == FocusPanel::Hierarchy {
         state.script_ui.reveal_hierarchy.set(entity);
         if let Some(entity) = entity {

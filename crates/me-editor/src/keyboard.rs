@@ -503,12 +503,13 @@ impl EditorInputController {
                 }
             }
             KeyCode::KeyA if pressed && alt && shift => state.toggle_active_selected(app),
+            KeyCode::KeyA if pressed && ctrl && !alt && state.focus_panel == FocusPanel::Hierarchy => state.select_visible(app),
             KeyCode::ArrowUp if pressed && alt && !shift && ctrl && state.focus_panel == FocusPanel::Hierarchy => crate::hierarchy_reparent::select_group(state, app),
             KeyCode::ArrowUp if pressed && alt && !ctrl && !shift && state.focus_panel == FocusPanel::Scene => { crate::sorting_group_gizmos::shortcut(state, app, ctrl, shift); }
             KeyCode::ArrowDown if pressed && alt && !ctrl && !shift && state.focus_panel == FocusPanel::Hierarchy => state.move_sibling(app, 1),
             KeyCode::ArrowUp if pressed && alt && !ctrl && !shift && state.focus_panel == FocusPanel::Hierarchy => state.move_sibling(app, -1),
-            KeyCode::ArrowDown if pressed && state.focus_panel == FocusPanel::Hierarchy => state.step_hierarchy_selection(1, app),
-            KeyCode::ArrowUp if pressed && state.focus_panel == FocusPanel::Hierarchy => state.step_hierarchy_selection(-1, app),
+            KeyCode::ArrowDown if pressed && state.focus_panel == FocusPanel::Hierarchy => state.step_hierarchy_selection(1, shift, app),
+            KeyCode::ArrowUp if pressed && state.focus_panel == FocusPanel::Hierarchy => state.step_hierarchy_selection(-1, shift, app),
             KeyCode::ArrowLeft if pressed && state.focus_panel == FocusPanel::Hierarchy => {
                 if let Some(e) = state.selected {
                     state.collapsed_nodes.insert(e.to_bits());
