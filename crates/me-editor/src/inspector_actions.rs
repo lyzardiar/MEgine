@@ -343,6 +343,7 @@ pub(crate) fn valid_number(field: &str, state: &EditorState) -> bool {
     let input = &state.numeric_draft;
     if input == transforms::MIXED && state.canvas_replace_draft { return true; }
     if let Some(number) = physics::Number::parse(field) { return number.validate(input).is_ok(); }
+    if fields::whole_number(field) { return crate::state::audio::actions::parse_number("AudioEdit_Priority", input).is_some() && finite_number(input).is_some(); }
     if matches!(animator::number(field), Some(animator::Number::Int(_))) { input.trim().parse::<i32>().is_ok() }
     else { finite_number(input).is_some() }
 }

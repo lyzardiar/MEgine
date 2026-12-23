@@ -46,6 +46,7 @@ fn set_live(app: &mut App, e: Entity, value: Value) {
         Value::Collider2D(v) => set!(me_physics::Collider2D, v),
         // Only numeric source fields are previewed. Keep the live clip handle and playback requests intact.
         Value::AudioSource(v) => if let Some(mut live) = app.world.get_mut::<me_audio::AudioSource>(e) {
+            live.priority = v.priority;
             live.volume = v.volume;
             if live.pitch as f32 != v.pitch { live.pitch = f64::from(v.pitch); }
             live.min_distance = v.min_distance;
@@ -193,7 +194,8 @@ struct Number {
     min: f32,
     max: f32,
     read: fn(&App, Entity) -> Option<f32>,
-    slot: fn(&mut Value) -> &mut f32,
+    get: fn(&Value) -> f32,
+    write: fn(&mut Value, f32),
 }
 
 // Keep pointer positions, typed values and the displayed track on the same scale.
@@ -209,10 +211,16 @@ fn number(id: &str, duration: f32) -> Option<Number> {
     }
     macro_rules! bind {
         ($kind:ident, $variant:ident.$member:ident $([$index:literal])?, $min:expr, $max:expr) => {
-            Number { kind: Kind::$kind, min: $min, max: $max, read: |app, e| Some(app.world.get::<component!($variant)>(e)?.$member $([$index])? as f32), slot: |v| {
-                let Value::$variant(c, ..) = v else { unreachable!("mismatched Inspector binding") };
-                &mut c.$member $([$index])?
-            } }
+            Number { kind: Kind::$kind, min: $min, max: $max, read: |app, e| Some(app.world.get::<component!($variant)>(e)?.$member $([$index])? as f32),
+                get: |v| {
+                    let Value::$variant(c, ..) = v else { unreachable!("mismatched Inspector binding") };
+                    c.$member $([$index])? as f32
+                },
+                write: |v, next| {
+                    let Value::$variant(c, ..) = v else { unreachable!("mismatched Inspector binding") };
+                    c.$member $([$index])? = next as _;
+                },
+            }
         };
     }
     Some(match id {
@@ -237,6 +245,7 @@ fn number(id: &str, duration: f32) -> Option<Number> {
         "Slider_CamOrtho" => bind!(Camera, Camera.orthographic_size, 0.01, 50.0),
         "Slider_CamNear" => bind!(Camera, Camera.near, 0.02, 5.0),
         "Slider_CamFar" => bind!(Camera, Camera.far, 20.0, 2000.0),
+        "Slider_MultiPriority" => bind!(AudioSource, AudioSource.priority, 0.0, 255.0),
         "Slider_MultiVolume" => bind!(AudioSource, AudioSource.volume, 0.0, 2.0),
         "Slider_MultiPitch" => bind!(AudioSource, AudioSource.pitch, 0.05, 4.0),
         "Slider_MultiMinDistance" => bind!(AudioSource, AudioSource.min_distance, 0.01, 100.0),
@@ -271,10 +280,12 @@ fn control(field: &str) -> &str {
 
 pub(crate) fn supports(field: &str) -> bool { number(control(field), 0.0).is_some() }
 
+pub(crate) fn whole_number(field: &str) -> bool { control(field) == "Slider_MultiPriority" }
+
 pub(crate) fn read(state: &EditorState, app: &App, field: &str) -> Option<f32> {
     let n = number(control(field), 0.0)?;
     if n.kind == Kind::Material && let Some(mesh) = material_inspector::preview(state) {
-        return Some(*(n.slot)(&mut Value::Mesh(mesh, MaterialMaps::default())));
+        return Some((n.get)(&Value::Mesh(mesh, MaterialMaps::default())));
     }
     super::header::common(state, app, n.read).flatten()
 }
@@ -293,9 +304,8 @@ pub(crate) fn scrub_uv(state: &mut EditorState, app: &mut App, field: &str, init
         // Each frame starts at the captured values, including transient edits in Play.
         state.prefab_drag.get_or_insert_default();
         edit_selection(state, app, n.kind, |value| {
-            let axis = (n.slot)(value);
-            let next = *axis + delta;
-            if next.is_finite() { *axis = next; }
+            let next = (n.get)(value) + delta;
+            if next.is_finite() { (n.write)(value, next); }
         });
     }
 }
@@ -306,10 +316,9 @@ pub(crate) fn set(state: &mut EditorState, app: &mut App, field: &str, input: f3
     let Some(n) = number(id, duration) else { return false; };
     if !input.is_finite() || distance(id) && !distances_enabled(state, app) { return true; }
     let change = |value: &mut Value| {
-        let slot = (n.slot)(value);
-        if !fraction && *slot == input { return; }
+        if !fraction && (n.get)(value) == input { return; }
         // A useful drag span need not cap authored values accepted by the renderer.
-        *slot = if fraction {
+        let next = if fraction {
             n.min + input.clamp(0.0, 1.0) * (n.max - n.min)
         } else {
             match id {
@@ -324,6 +333,7 @@ pub(crate) fn set(state: &mut EditorState, app: &mut App, field: &str, input: f3
                 _ => input.clamp(n.min, n.max),
             }
         };
+        (n.write)(value, if whole_number(id) { next.round() } else { next });
         match value {
             Value::Spot(light) => {
                 if id == "Slider_SpotInnerAngle" { light.outer_angle_deg = light.outer_angle_deg.max(light.inner_angle_deg); }

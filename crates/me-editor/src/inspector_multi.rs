@@ -245,6 +245,7 @@ impl Form<'_> {
                     let width = crate::insp_widgets::inspector_available_width(tree, sec) - left - right;
                     crate::inspector_audio_routing::picker(tree, app, state, sec, width);
                 }
+                slider(tree, "Slider_MultiPriority", "Priority");
                 slider(tree, "Slider_MultiVolume", "Volume");
                 slider(tree, "Slider_MultiPitch", "Pitch");
                 if fields::distances_enabled(state, app) {

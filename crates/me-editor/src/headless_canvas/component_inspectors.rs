@@ -60,7 +60,7 @@ fn verify_component_inspectors() {
     world.entity_mut(other).insert((
         me_render::PointLight { intensity: 12.5, range: 27.0, ..Default::default() },
         me_physics::RigidBody3D { linear_velocity: [0.0, 2.5, 0.0], lock_rotation: [true, false, false], ..Default::default() },
-        me_physics::Collider3D::default(), me_audio::AudioSource { volume: 0.25, looping: true, ..Default::default() },
+        me_physics::Collider3D::default(), me_audio::AudioSource { volume: 0.25, priority: 32, looping: true, ..Default::default() },
         me_anim::TimelinePlayer { duration: 6.0, ..Default::default() }, second,
     ));
     let cases = [("Mesh", mesh), ("Light", light), ("Spot", spot), ("Timeline", timeline), ("Camera", camera), ("Audio", audio), ("Sprite", sprite),
@@ -122,7 +122,7 @@ fn verify_component_inspectors() {
         for (name, first, target, fields) in [
             ("Physics", other, body, &["MultiBodyLockX::mixed", "Scrub_Multi_Input_Rb3dLinVelX_Val", "Scrub_Multi_Input_Rb3dLinVelY_Val", "Scrub_Multi_Input_Rb3dLinVelZ_Val"][..]),
             ("Material", cube, mesh, &["MaterialPickBtn", "AlbedoTexPickBtn", "NormalTexPickBtn", "OrmTexPickBtn", "EmissionTexPickBtn", "Scrub_UvTile_X", "Scrub_UvOff_Y"]),
-            ("Audio", other, audio, &["MultiSourceLoop::mixed", "Slider_MultiVolume", "Slider_MultiVolume_Val", "Slider_MultiMaxDistance_Val"]),
+            ("Audio", other, audio, &["MultiSourceLoop::mixed", "Slider_MultiPriority", "Slider_MultiPriority_Val", "Slider_MultiVolume", "Slider_MultiVolume_Val", "Slider_MultiMaxDistance_Val"]),
             ("Animation", other, actor, &["AnimatorPickBtn", "Slider_CtrlFloat_0_Val"]),
             ("Timeline", other, timeline, &["TimelinePickBtn", "Slider_TlTime", "Slider_TlTime_Val", "Slider_TlDur_Val"]),
             ("Sprite", alternate, sprite, &["SpriteAssetPickBtn", "SpriteFlipXToggle::mixed", "SortingLayerPickBtn", "CanvasEdit_OrderInLayer"]),

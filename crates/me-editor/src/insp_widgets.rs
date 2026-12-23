@@ -355,7 +355,8 @@ pub(crate) fn selection_slider(tree: &mut UiTree, state: &EditorState, parent: U
         number_text(tree, state, row, &field, crate::inspector_actions::transforms::MIXED.into(), false, None)
     };
     if invalid {
-        property_message(tree, parent, &format!("{id}_Error"), "Enter a finite number.", pk::ERR);
+        let message = if crate::inspector_actions::fields::whole_number(id) { "Use a whole number (0–255)." } else { "Enter a finite number." };
+        property_message(tree, parent, &format!("{id}_Error"), message, pk::ERR);
     }
 }
 

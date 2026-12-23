@@ -403,6 +403,51 @@ fn physics_2d_shared_capsules_keep_axes_and_reject_partial_writes() {
 }
 
 #[test]
+fn shared_audio_priority_accepts_whole_numbers_and_restores_each_source() {
+    use me_audio::AudioSource;
+    let mut p = Probe::empty(200.0);
+    let pair = [p.entity, p.object("Speaker")];
+    for (e, priority) in pair.into_iter().zip([12, 255]) {
+        p.app.world.entity_mut(e).insert(AudioSource { priority, play_requested: true, ..Default::default() });
+    }
+    select(&mut p, &pair);
+    let values = |p: &Probe| pair.map(|e| p.app.world.get::<AudioSource>(e).unwrap().priority);
+    let field = "Slider_MultiPriority_Val";
+    enter(&mut p, field, "17.5");
+    assert!(visible(&p.tree(), "Slider_MultiPriority_Error"));
+    assert_eq!(values(&p), [12, 255]);
+    p.tap(KeyCode::Escape);
+    let start = p.press("Slider_MultiPriority");
+    assert_eq!(values(&p), [128; 2]);
+    p.drag(start, 1000.0);
+    assert_eq!(values(&p), [255; 2]);
+    p.tap(KeyCode::Escape);
+    p.release();
+    assert_eq!(values(&p), [12, 255]);
+    assert!(pair.iter().all(|&e| p.app.world.get::<AudioSource>(e).unwrap().play_requested));
+    assert_eq!(p.history(), (0, 0));
+    let start = p.press("Slider_MultiPriority");
+    p.drag(start, -1000.0);
+    p.release();
+    assert_eq!(values(&p), [0; 2]);
+    p.undo();
+    assert_eq!(values(&p), [12, 255]);
+    enter(&mut p, field, "300");
+    assert_eq!(values(&p), [255; 2]);
+    enter(&mut p, field, "32");
+    enter(&mut p, field, "32");
+    assert_eq!(p.history(), (2, 0));
+    p.undo();
+    assert_eq!(values(&p), [255; 2]);
+    p.redo();
+    p.save_reload("Speaker");
+    for name in ["Edit Target", "Speaker"] {
+        p.state.select_by_name(&mut p.app, name);
+        assert_eq!(p.app.world.get::<AudioSource>(p.state.selected.unwrap()).unwrap().priority, 32);
+    }
+}
+
+#[test]
 fn shared_audio_ranges_preview_cancellation_and_roundtrip() {
     use me_audio::AudioSource;
     let mut p = Probe::empty(320.0);
