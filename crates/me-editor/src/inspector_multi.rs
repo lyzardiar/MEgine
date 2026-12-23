@@ -6,6 +6,7 @@ use crate::{insp_widgets::property_rows, inspector_actions::{components, fields}
 mod physics_form;
 
 pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId, width: f32) {
+    crate::inspector_2d::selection::build_rect(tree, app, state, content);
     let folded = |id| state.canvas_fields_folded.contains(id);
     let targets = state.inspected_entities();
     for (kind, fold, menu, closed, icon, tint) in [

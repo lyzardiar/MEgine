@@ -313,12 +313,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App,
                 edit_components(state, app, entity, "Set World Canvas Size", [Edit::Rect(Some(rect))]);
             }
         }
-        "RectRotResetBtn" | "RectRotStep90Btn" => {
-            if let Some(mut rect) = app.world.get::<RectTransform>(entity).copied() {
-                rect.rotation_degrees = if name == "RectRotResetBtn" { 0.0 } else { rect.rotation_degrees + 90.0 };
-                if rect.rotation_degrees.is_finite() { edit_components(state, app, entity, "Rotate Rect", [Edit::Rect(Some(rect))]); }
-            }
-        }
+        "RectRotResetBtn" | "RectRotStep90Btn" => crate::inspector_2d::selection::rotate(state, app, name),
         _ => return false,
     }
     true

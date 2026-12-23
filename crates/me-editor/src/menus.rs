@@ -87,10 +87,9 @@ pub fn attach_active_popover(
             return;
         }
         OpenMenu::AnchorPreset => {
-            if let Some(rect) = state.inspected_entity().and_then(|entity| app.world.get::<me_scene::RectTransform>(entity))
-                && let Some(anchor) = find_rect(tree, "RectAnchorPresetBtn")
-            {
-                crate::inspector_2d::attach_anchor_presets(tree, root, state, rect, anchor, [win_w, win_h]);
+            if let Some(anchor) = find_rect(tree, "RectAnchorPresetBtn") {
+                let anchors = crate::inspector_2d::selection::shared_anchors(state, app);
+                crate::inspector_2d::attach_anchor_presets(tree, root, state, anchors, anchor, [win_w, win_h]);
             }
             return;
         }

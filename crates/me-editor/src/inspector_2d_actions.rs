@@ -4,7 +4,7 @@ use crate::canvas_ops::{SORTING_LAYERS, edit_components};
 use crate::canvas_layout_actions::aspect;
 use crate::menu_engine::{MenuEntry, item};
 use crate::inspector_canvas_group_actions as groups;
-use crate::inspector_2d::{adaptive, inline_sprites, text_overflow};
+use crate::inspector_2d::{adaptive, inline_sprites, selection, text_overflow};
 use crate::inspector_image_fill_actions as fills;
 use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use me_app::App;
@@ -169,6 +169,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     }
     if let Some(field) = name.strip_prefix("CanvasEdit_") && crate::lighting_2d_actions::focus_field(state, app, field) { return true; }
     if let Some(field) = name.strip_prefix("CanvasEdit_") {
+        if selection::begin(state, app, field) { return true; }
         if field == "UiText" && app.world.get::<UiText>(entity).is_some_and(|text| inline_sprites::source_read_only(state, text)) { return true; }
         if !crate::canvas_layout_actions::allows_rect_field(app, entity, field) { return true; }
         if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(field) { return true; }
@@ -301,20 +302,8 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
     let world = &app.world;
     let edit = match picker {
         "RectAnchorPresetBtn" => {
-            use crate::canvas_layout_actions::{allows_rect_field, driven_parent};
-            if driven_parent(app, entity).is_some() || !allows_rect_field(app, entity, "RectAnchorPresetBtn") { return; }
-            let Some(mut rect) = world.get::<RectTransform>(entity).copied() else { return };
-            let Some(&(_, min, max)) = index.and_then(|i| ANCHORS.get(i)) else { return };
-            rect.anchor_min = min;
-            rect.anchor_max = max;
-            if state.canvas_pick_modifiers[0] { rect.pivot = std::array::from_fn(|i| (min[i] + max[i]) * 0.5); }
-            if state.canvas_pick_modifiers[1] {
-                rect.anchored_position = [0.0; 2];
-                for (axis, field) in ["RectWidth", "RectHeight"].into_iter().enumerate() {
-                    if min[axis] != max[axis] && allows_rect_field(app, entity, field) { rect.size_delta[axis] = 0.0; }
-                }
-            }
-            Edit::Rect(Some(rect))
+            if let Some(index) = index { selection::preset(state, app, index); }
+            return;
         }
         "SortingLayerPickBtn" => {
             let (Some(mut sprite), Some(layer)) = (world.get::<SpriteRenderer>(entity).cloned(), index.and_then(|i| SORTING_LAYERS.get(i))) else { return };
@@ -515,6 +504,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if crate::inspector_sorting_group::actions::commit_field(state, app, &field) { return; }
     if crate::inspector_ik2d::input::commit_field(state, app, &field) { return; }
     let replace = std::mem::take(&mut state.canvas_replace_draft);
+    if selection::finish(state, app, &field, replace) { return; }
     if controls::SOFTNESS.contains(&field.as_str()) {
         state.ime_preedit.clear();
         if replace && let Some(owner) = state.inspected_entity()
@@ -567,7 +557,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     }
 }
 
-fn field_edit(world: &World, entity: Entity, field: &str, draft: Option<&str>) -> Option<(String, Edit)> {
+pub(crate) fn field_edit(world: &World, entity: Entity, field: &str, draft: Option<&str>) -> Option<(String, Edit)> {
     fn float(value: &mut f32, draft: Option<&str>, range: std::ops::RangeInclusive<f32>) -> Option<String> {
         let before = value.to_string();
         if let Some(input) = draft {
@@ -671,7 +661,8 @@ fn field_edit(world: &World, entity: Entity, field: &str, draft: Option<&str>) -
             let old = match field {
                 "RectRotZ" => float(&mut r.rotation_degrees, draft, f32::MIN..=f32::MAX)?,
                 "RectPosX" | "RectPosY" => float(&mut r.anchored_position[axis], draft, wide)?,
-                "RectWidth" | "RectHeight" => float(&mut r.size_delta[axis], draft, 0.0..=1_000_000.0)?,
+                "RectDeltaX" | "RectDeltaY" if r.anchor_min[axis] < r.anchor_max[axis] => float(&mut r.size_delta[axis], draft, wide)?,
+                "RectWidth" | "RectHeight" | "RectDeltaX" | "RectDeltaY" => float(&mut r.size_delta[axis], draft, 0.0..=1_000_000.0)?,
                 "AnchorMinX" | "AnchorMinY" => float(&mut r.anchor_min[axis], draft, 0.0..=r.anchor_max[axis])?,
                 "AnchorMaxX" | "AnchorMaxY" => float(&mut r.anchor_max[axis], draft, r.anchor_min[axis]..=1.0)?,
                 "PivotX" | "PivotY" => float(&mut r.pivot[axis], draft, 0.0..=1.0)?,

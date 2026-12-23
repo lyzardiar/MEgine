@@ -858,7 +858,7 @@ impl EditorInputController {
             "ProjTypeFilterBtn" => Some(OpenMenu::ProjectTypeFilter),
             "ShadingBtn" => Some(OpenMenu::Shading),
             "GameAspectBtn" => Some(OpenMenu::GameAspect),
-            "RectAnchorPresetBtn" if state.inspected_entity().is_some_and(|e| crate::canvas_layout_actions::driven_parent(app, e).is_none()) => Some(OpenMenu::AnchorPreset),
+            "RectAnchorPresetBtn" if crate::inspector_2d::selection::enabled(state, app, "RectAnchorPresetBtn") => Some(OpenMenu::AnchorPreset),
             _ => None,
         };
         if let Some(m) = menu_for {

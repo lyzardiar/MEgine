@@ -67,7 +67,7 @@ impl EditorState {
             self.tools.tl_selected_key = None;
             self.tools.tl_preview = None;
             self.tools.tl_scroll = 0.0;
-            if matches!(self.open_menu, crate::state::OpenMenu::AnimationPick(_)) { self.close_menus(); }
+            if matches!(self.open_menu, crate::state::OpenMenu::AnimationPick(_) | crate::state::OpenMenu::AnchorPreset) { self.close_menus(); }
             crate::inspector_2d::adaptive::cancel(self);
             if self.open_menu == crate::state::OpenMenu::CanvasPicker
                 && self.canvas_picker.as_deref().is_some_and(|id| crate::inspector_canvas_sprite_swap::tab_control(id) || crate::canvas_binding_ui::owns_picker(id)) { self.close_menus(); }
