@@ -171,6 +171,21 @@ fn skin3d_ui_entity_scrub_enable_clip_and_animator_motion_are_undoable() {
     let narrow = graph(&state, &app, 440.0);
     assert!(find_rect(&narrow, "AnimatorSidebar").is_none());
     click(&narrow, &mut input, &mut state, &mut app, "Btn_AnimatorSkin3dSidebar", 0.5);
+    for width in [200.0, 320.0, 440.0, 600.0] {
+        let mut tree = graph(&state, &app, width);
+        crate::inspector_anim2d::blend::layout(&mut tree, &state);
+        let picker = rect(&tree, "Pick_AnimStateMotion3D");
+        let view = rect(&tree, "AnimatorSidebar");
+        assert!(picker.x >= view.x && picker.x + picker.width <= view.x + view.width && picker.y >= view.y && picker.y + picker.height <= view.y + view.height);
+        assert_eq!(hover_name(&tree, picker.x + picker.width * 0.5, picker.y + picker.height * 0.5), "Pick_AnimStateMotion3D");
+    }
+    let key = |state: &mut EditorState, app: &mut App, code| crate::inspector_anim2d::blend::navigate(state, app, code, false);
+    use winit::keyboard::KeyCode;
+    for _ in 0..3 { assert!(key(&mut state, &mut app, KeyCode::Tab)); }
+    assert_eq!(state.animator2d.blend.focus(), Some("Pick_AnimStateMotion3D"));
+    assert!(key(&mut state, &mut app, KeyCode::Enter));
+    assert_eq!(state.open_menu, OpenMenu::Skin3dPicker);
+    state.close_menus();
     let narrow = graph(&state, &app, 440.0);
     click(&narrow, &mut input, &mut state, &mut app, "Pick_AnimStateMotion3D", 0.5);
     control_actions::handle_unity_command("SkinClip_1", &mut state, &mut app, None);

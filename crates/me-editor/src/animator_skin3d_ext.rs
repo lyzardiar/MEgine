@@ -29,6 +29,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState) -> bool {
     if name != "Btn_AnimatorSkin3dSidebar" { return false; }
     state.focus_panel = FocusPanel::Animator;
     state.skin_ui.sidebar = !state.skin_ui.sidebar;
+    crate::inspector_anim2d::blend::reset(state);
     state.tools.anim_sidebar = AnimatorSidebarTab::Parameters;
     true
 }

@@ -207,7 +207,13 @@ fn build_animator_sidebar(
         preview::sidebar(tree, app, state, side, w - 20.0);
     }
     let selection = if is_2d {
-        let column = tree.spawn("Animator2dState", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, gap: 5.0, ..Default::default() });
+        tree.spawn("Animator2dState", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, gap: 5.0, ..Default::default() })
+    } else if skin3d.is_some() {
+        // Keep the clip binding reachable even when a compact sidebar contains many parameters.
+        let column = tree.spawn("AnimatorSkinState", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(w - 20.0), gap: 5.0, flex_shrink: 0.0, ..Default::default() });
+        tree.add_child(side, column);
+        let line = kit::hline(tree, "AnimSide::line");
+        tree.add_child(side, line);
         column
     } else { side };
     if state.tools.anim_sidebar == AnimatorSidebarTab::Layers && !is_2d {
@@ -278,10 +284,12 @@ fn build_animator_sidebar(
         }
     }
 
-    let ssp = kit::spacer(tree, "AnimSide::sp");
-    let sln = kit::hline(tree, "AnimSide::line");
-    if is_2d { tree.add_child(side, selection); } else { tree.add_child(side, ssp); }
-    tree.add_child(selection, sln);
+    if skin3d.is_none() {
+        let spacer = if is_2d { selection } else { kit::spacer(tree, "AnimSide::sp") };
+        tree.add_child(side, spacer);
+        let line = kit::hline(tree, "AnimSide::line");
+        tree.add_child(selection, line);
+    }
 
     // Selected Node / Transition Mini-Inspector
     let selected = if is_2d && state.is_playing && state.tools.anim_selected == AnimatorSelection::None {

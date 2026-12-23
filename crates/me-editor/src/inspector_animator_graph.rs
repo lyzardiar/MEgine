@@ -17,7 +17,7 @@ const TOGGLE: &str = "AnimTransExitToggle";
 
 pub(crate) fn input(id: &str) -> bool { id.starts_with("Input_AnimGraph") }
 pub(crate) fn is_picker(id: &str) -> bool { matches!(id, PARAM | OP) }
-pub(crate) fn tab_stop(id: &str) -> bool { input(id) || is_picker(id) || matches!(id, TOGGLE | "AnimDelTransitionBtn") || names::tab_stop(id) }
+pub(crate) fn tab_stop(id: &str) -> bool { input(id) || is_picker(id) || matches!(id, TOGGLE | "AnimDelTransitionBtn" | "Pick_AnimStateMotion3D") || names::tab_stop(id) }
 
 pub(crate) fn leave(state: &mut EditorState) {
     if state.animator2d.active.is_none() {
