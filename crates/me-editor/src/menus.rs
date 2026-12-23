@@ -206,7 +206,7 @@ pub fn attach_active_popover(
             "Menu_GameObject",
             vec![
                 item("CreateEmptyBtn", Some(ic::BOX), "Create Empty", "Ctrl+Shift+N"),
-                item_ex("CreateParentBtn", Some(ic::FOLDER_PLUS), "Create Empty Parent", "", has_sel, false),
+                item_ex("CreateParentBtn", Some(ic::FOLDER_PLUS), "Create Empty Parent", "Ctrl+Shift+G", has_sel && !state.is_playing, false),
                 item_ex("CreateChildBtn", Some(ic::PLUS), "Create Empty Child", "Alt+Shift+N", has_sel, false),
                 MenuEntry::Separator,
                 submenu("go-3d", Some(ic::HEXAGON), "3D Object", create_3d_object_entries(state.is_playing)),

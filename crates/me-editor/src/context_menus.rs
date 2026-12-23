@@ -120,7 +120,7 @@ pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuE
         item_ex("HierMoveDownBtn", None, "Move Down", "Alt+Down", has_sel && !child_locked, false),
         MenuEntry::Separator,
         item("CreateEmptyBtn", Some(ic::BOX), "Create Empty", "Ctrl+Shift+N"),
-        item_ex("CreateParentBtn", Some(ic::FOLDER_PLUS), "Create Empty Parent", "", has_sel, false),
+        item_ex("CreateParentBtn", Some(ic::FOLDER_PLUS), "Create Empty Parent", "Ctrl+Shift+G", has_sel && !state.is_playing && !child_locked, false),
         item_ex("CreateChildBtn", Some(ic::PLUS), "Create Empty Child", "Alt+Shift+N", has_sel, false),
         submenu("3d-object", Some(ic::HEXAGON), "3D Object", create_3d_object_entries(state.is_playing)),
         crate::canvas_menus::sprite_menu(state.is_playing),

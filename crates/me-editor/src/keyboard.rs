@@ -481,6 +481,7 @@ impl EditorInputController {
                     state.duplicate_selected(app);
                 }
             }
+            KeyCode::KeyG if pressed && ctrl && shift && !alt && !repeat && !in_project => state.create_empty_parent_selected(app),
             KeyCode::KeyN if pressed && ctrl && shift => state.spawn_gameobject("empty", None, app),
             KeyCode::KeyN if pressed && alt && shift => state.spawn_gameobject("child", state.selected, app),
             KeyCode::KeyN if pressed && ctrl && alt => state.new_2d_scene(app),

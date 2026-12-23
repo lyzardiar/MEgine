@@ -29,7 +29,7 @@ pub(crate) fn menu_kind(id: &str) -> Option<&'static str> {
     })
 }
 
-pub(super) fn sibling_name(world: &World, siblings: &[Entity], name: &str) -> String {
+pub(crate) fn sibling_name(world: &World, siblings: &[Entity], name: &str) -> String {
     let mut used = siblings.iter().filter_map(|&e| world.get::<SceneName>(e).map(|n| n.0.clone())).collect();
     super::duplicate::unique_sibling_name(&mut used, name)
 }

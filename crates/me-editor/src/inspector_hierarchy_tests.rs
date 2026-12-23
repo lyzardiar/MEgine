@@ -4,6 +4,99 @@ use me_ecs::ParentEntity;
 use me_physics::{Collider3D, RigidBody2D, RigidBody3D};
 use me_scene::{MaterialMaps, SceneActive, SceneLayer, SceneStatic, SceneTag, TextureReference};
 
+fn world_pose(p: &Probe, e: Entity) -> [f32; 16] {
+    p.app.world.get::<me_ecs::WorldTransform>(e).unwrap().matrix
+}
+
+fn near<const N: usize>(expected: [f32; N], actual: [f32; N]) {
+    for (a, b) in expected.into_iter().zip(actual) { assert!((a - b).abs() < 0.001, "{a} != {b}"); }
+}
+
+#[test]
+fn group_selection_preserves_order_pose_overlap_history_and_scene() {
+    use me_base::{Quat, Vec3};
+    let (mut p, [a, b, c, child, root]) = Probe::hierarchy(320.0);
+    p.app.world.entity_mut(root).insert(LocalTransform::from_trs(Vec3::Y, Quat::from_rotation_z(0.4), Vec3::new(2.0, -1.0, 3.0)));
+    for (i, e) in [a, b, c].into_iter().enumerate() {
+        let local = LocalTransform::from_trs(Vec3::X * (2.0 + i as f32), Quat::from_rotation_y(0.7), Vec3::new(-1.0, 0.5, 2.0));
+        p.app.world.entity_mut(e).insert((ParentEntity(root), local, me_ecs::SiblingIndex(4 * i as u32)));
+    }
+    p.app.world.entity_mut(child).insert((ParentEntity(a), LocalTransform::from_translation(Vec3::Y)));
+    p.app.tick_edit_only();
+    let original = [a, c, child].map(|e| world_pose(&p, e));
+    p.state.select_entities(crate::selection::Selection::group(vec![c, child, a]), &p.app);
+    p.state.locked_entities.insert(child.to_bits());
+    p.command("CreateParentBtn");
+    assert_eq!(p.history(), (0, 0));
+    p.state.locked_entities.clear();
+    p.key(KeyCode::KeyG, ModifiersState::CONTROL | ModifiersState::SHIFT, None);
+    for i in 0..2 {
+        if i > 0 { p.redo(); }
+        let wrapper = p.state.selected.unwrap();
+        assert_eq!(p.object_name(wrapper), "GameObject");
+        assert_eq!(p.transform(wrapper).translation, [3.0, 0.0, 0.0]);
+        assert_eq!(crate::canvas_ops::siblings(&p.app.world, Some(root)), [wrapper, b]);
+        assert_eq!(crate::canvas_ops::siblings(&p.app.world, Some(wrapper)), [a, c]);
+        assert_eq!(p.parent(child), Some(a));
+        for (pose, e) in original.into_iter().zip([a, c, child]) { near(pose, world_pose(&p, e)); }
+        assert_eq!(p.history(), (1, 0));
+        p.undo();
+        assert_eq!(p.state.selected_entities(), &[c, child, a]);
+        assert_eq!(crate::canvas_ops::siblings(&p.app.world, Some(root)), [a, b, c]);
+        assert_eq!(p.transform(a).translation, [2.0, 0.0, 0.0]);
+        assert_eq!(p.transform(c).translation, [4.0, 0.0, 0.0]);
+        assert_eq!(p.app.world.get::<me_ecs::SiblingIndex>(c).unwrap().0, 8);
+    }
+    p.redo();
+    p.save_reload("Pick Test 2");
+    let wrapper = p.parent(p.entity).unwrap();
+    assert_eq!(p.object_name(wrapper), "GameObject");
+    assert_eq!(p.object_name(p.parent(wrapper).unwrap()), "Pick Test 4");
+    assert_eq!(p.children_of(wrapper).len(), 2);
+}
+
+fn control_pose(p: &mut Probe, e: Entity) -> ([f32; 9], [f32; 2]) {
+    let viewport = p.state.canvas_reference(&mut p.app.world);
+    let frame = me_ui_bridge::layout_frame(&mut p.app.world, me_ui_bridge::CanvasView::new(2, viewport, None));
+    let node = frame.node(e).unwrap();
+    (node.plane_from_local.to_cols_array(), node.local_rect.size().to_array())
+}
+
+#[test]
+fn group_across_rotated_ui_parents_preserves_canvas_geometry() {
+    use me_scene::RectTransform;
+    let (mut p, [a, b, left, right, root]) = Probe::hierarchy(320.0);
+    p.app.world.entity_mut(root).insert((me_scene::UiCanvas::default(), crate::canvas_ops::stretch_rect()));
+    let rect = RectTransform { anchor_min: [0.1, 0.2], anchor_max: [0.8, 0.9], pivot: [0.2, 0.8], anchored_position: [12.0, -13.0],
+        size_delta: [-16.0, 7.0], rotation_degrees: 35.0 };
+    for (i, (entity, container)) in [(a, left), (b, right)].into_iter().enumerate() {
+        let container_rect = RectTransform { anchored_position: [i as f32 * 210.0, 20.0], size_delta: [160.0, 124.0],
+            rotation_degrees: 30.0 - i as f32 * 55.0, ..Default::default() };
+        p.app.world.entity_mut(container).insert((ParentEntity(root), container_rect));
+        p.app.world.entity_mut(entity).insert((ParentEntity(container), rect));
+    }
+    let before = [a, b].map(|e| control_pose(&mut p, e));
+    p.state.select_entities(crate::selection::Selection::group(vec![b, a]), &p.app);
+    p.command("CreateParentBtn");
+    for i in 0..2 {
+        if i == 1 { p.redo(); }
+        let wrapper = p.state.selected.unwrap();
+        assert_eq!(p.parent(wrapper), Some(root));
+        assert_eq!(p.app.world.get::<RectTransform>(wrapper), Some(&crate::canvas_ops::stretch_rect()));
+        for ((matrix, size), e) in before.into_iter().zip([a, b]) {
+            assert_eq!(p.parent(e), Some(wrapper));
+            let (actual, actual_size) = control_pose(&mut p, e);
+            near(matrix, actual);
+            near(size, actual_size);
+        }
+        assert_eq!(p.history(), (1, 0));
+        p.undo();
+        assert_eq!(p.parent(a), Some(left));
+        assert_eq!(p.parent(b), Some(right));
+        for e in [a, b] { assert_eq!(p.app.world.get::<RectTransform>(e), Some(&rect)); }
+    }
+}
+
 #[test]
 fn creation_replays_every_preset_as_one_child_transaction() {
     let (mut p, [a, parent, ..]) = Probe::hierarchy(320.0);

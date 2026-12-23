@@ -428,38 +428,6 @@ impl EditorState {
         }
     }
 
-    /// Unity `Create Empty Parent`: wraps selected entity under a new parent at its current origin.
-    pub fn create_empty_parent_selected(&mut self, app: &mut App) {
-        let Some(child) = self.selected else { return };
-        let tr = app.world.get::<LocalTransform>(child).copied().unwrap_or(LocalTransform::IDENTITY);
-        let old_parent = app.world.get::<ParentEntity>(child).map(|p| p.0);
-        let cname = app.world.get::<SceneName>(child).map(|n| n.0.clone()).unwrap_or_else(|| "Object".into());
-        let batch = TransactionBatch {
-            label: "create_empty_parent".into(),
-            ops: vec![SceneOp::Spawn {
-                name: format!("{cname}_Parent"),
-                tag: "Untagged".into(),
-                translation: tr.translation,
-                rotation: [0.0, 0.0, 0.0, 1.0],
-                scale: [1.0, 1.0, 1.0],
-                mesh: None,
-                point_light: None,
-            }],
-        };
-        if let Some(spawned) = self.commit_tx(app, batch)
-            && let Some(&parent_e) = spawned.first()
-        {
-            if let Some(op) = old_parent {
-                self.reparent_entity(parent_e, Some(op), app);
-            }
-            if let Some(mut c_tr) = app.world.get_mut::<LocalTransform>(child) {
-                c_tr.translation = [0.0; 3];
-            }
-            self.reparent_entity(child, Some(parent_e), app);
-            self.select_entity(Some(parent_e), app);
-        }
-    }
-
     pub fn select_first_child(&mut self, app: &App) {
         let Some(sel) = self.selected else { return };
         for arch in app.world.archetypes().iter() {

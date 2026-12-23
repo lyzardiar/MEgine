@@ -1,5 +1,7 @@
 //! Hierarchy placement uses the same validation for preview and drop.
 mod feedback;
+mod group;
+mod rect;
 pub(crate) use feedback::{GroupRow, GroupRows, RowLayout, attach_tooltip};
 
 use crate::{controls_ctx::{find_named_rect, hover_name}, panels::SCENE_ROOT_KEY, state::EditorState, theme_ext::pk};
