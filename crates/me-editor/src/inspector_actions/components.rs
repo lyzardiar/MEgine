@@ -1,5 +1,6 @@
 //! Component commands shared by the Inspector and the Component menu.
 use crate::canvas_ops::edit_op;
+use crate::inspector_standard_control_actions::{self as standard, Kind as Control};
 use crate::menu_engine::{MenuEntry, item_ex};
 use crate::state::{CompKind as Kind, EditorState, OpenMenu, audio};
 use me_anim::{AnimatorController, TimelinePlayer};
@@ -21,6 +22,11 @@ pub(crate) enum Value {
     Text(Box<UiText>, Option<UiTextOverflow>),
     Button(Box<UiButton>),
     CanvasGroup(me_scene::CanvasGroup),
+    Slider(Box<me_scene::UiSlider>),
+    Scrollbar(me_scene::UiScrollbar),
+    Toggle(Box<me_scene::UiToggle>),
+    ToggleGroup(me_scene::UiToggleGroup),
+    Dropdown(Box<me_scene::UiDropdown>),
     Mesh(MeshRenderer, MaterialMaps),
     Directional(DirectionalLight),
     Point(PointLight),
@@ -49,6 +55,11 @@ impl Value {
             Kind::UiText => Self::Text(Box::new(world.get::<UiText>(e)?.clone()), world.get::<UiTextOverflow>(e).copied()),
             Kind::UiButton => Self::Button(Box::new(world.get::<UiButton>(e)?.clone())),
             Kind::CanvasGroup => Self::CanvasGroup(*world.get(e)?),
+            Kind::Standard(Control::Slider) => Self::Slider(Box::new(world.get::<me_scene::UiSlider>(e)?.clone())),
+            Kind::Standard(Control::Scrollbar) => Self::Scrollbar(*world.get(e)?),
+            Kind::Standard(Control::Toggle) => Self::Toggle(Box::new(world.get::<me_scene::UiToggle>(e)?.clone())),
+            Kind::Standard(Control::ToggleGroup) => Self::ToggleGroup(*world.get(e)?),
+            Kind::Standard(Control::Dropdown) => Self::Dropdown(Box::new(world.get::<me_scene::UiDropdown>(e)?.clone())),
             Kind::MeshFilter | Kind::MeshRenderer | Kind::Material => Self::Mesh(*world.get(e)?, world.get::<MaterialMaps>(e).cloned().unwrap_or_default()),
             Kind::DirectionalLight => Self::Directional(*world.get(e)?),
             Kind::PointLight => Self::Point(*world.get(e)?),
@@ -75,6 +86,11 @@ impl Value {
             Kind::UiText => Self::Text(Box::default(), None),
             Kind::UiButton => Self::Button(Box::default()),
             Kind::CanvasGroup => Self::CanvasGroup(Default::default()),
+            Kind::Standard(Control::Slider) => Self::Slider(Box::default()),
+            Kind::Standard(Control::Scrollbar) => Self::Scrollbar(Default::default()),
+            Kind::Standard(Control::Toggle) => Self::Toggle(Box::default()),
+            Kind::Standard(Control::ToggleGroup) => Self::ToggleGroup(Default::default()),
+            Kind::Standard(Control::Dropdown) => Self::Dropdown(Box::default()),
             Kind::MeshFilter | Kind::MeshRenderer | Kind::Material => Self::Mesh(Default::default(), MaterialMaps::default()),
             Kind::DirectionalLight => Self::Directional(Default::default()),
             Kind::PointLight => Self::Point(Default::default()),
@@ -94,6 +110,7 @@ impl Value {
 
     // The three Mesh sections share one ECS component. Only replace the visible section.
     fn section(self, kind: Kind, app: &App, e: Entity) -> Self {
+        if let Kind::Standard(_) = kind { return standard::selection::local_bindings(self, &app.world, e); }
         let Self::Mesh(source, maps) = self else { return self; };
         let maps = if kind == Kind::Material { maps } else { app.world.get::<MaterialMaps>(e).cloned().unwrap_or_default() };
         let live = app.world.get::<MeshRenderer>(e).copied().unwrap_or_default();
@@ -118,6 +135,11 @@ impl Value {
             Self::Text(v, _) => Edit::Text(Some(*v)),
             Self::Button(v) => Edit::Button(Some(*v)),
             Self::CanvasGroup(v) => Edit::CanvasGroup(Some(v)),
+            Self::Slider(v) => Edit::Slider(Some(*v)),
+            Self::Scrollbar(v) => Edit::Scrollbar(Some(v)),
+            Self::Toggle(v) => Edit::Toggle(Some(*v)),
+            Self::ToggleGroup(v) => Edit::ToggleGroup(Some(v)),
+            Self::Dropdown(v) => Edit::Dropdown(Some(*v)),
             Self::Mesh(v, maps) => Edit::Mesh(Some(v), (!maps.is_empty()).then(|| Box::new(maps))),
             Self::Directional(v) => Edit::DirectionalLight(Some(v)),
             Self::Point(v) => Edit::PointLight(Some(v)),
@@ -137,10 +159,11 @@ impl Value {
 }
 
 fn requires_rect(kind: Kind) -> bool {
-    matches!(kind, Kind::UiImage | Kind::UiRawImage | Kind::UiText | Kind::UiButton | Kind::CanvasGroup)
+    matches!(kind, Kind::UiImage | Kind::UiRawImage | Kind::UiText | Kind::UiButton | Kind::CanvasGroup | Kind::Standard(Control::Slider | Control::Scrollbar | Control::Toggle | Control::Dropdown))
 }
 
 pub(crate) fn supports(kind: Kind) -> bool {
+    if matches!(kind, Kind::Standard(_)) { return true; }
     requires_rect(kind) || matches!(kind, Kind::Transform | Kind::Sprite | Kind::MeshFilter | Kind::MeshRenderer | Kind::Material | Kind::DirectionalLight | Kind::PointLight | Kind::SpotLight | Kind::Camera | Kind::RigidBody | Kind::Collider | Kind::RigidBody2D | Kind::Collider2D | Kind::AudioSource | Kind::AudioListener | Kind::Timeline | Kind::Animator)
 }
 
@@ -152,6 +175,7 @@ pub(crate) fn exists(app: &App, e: Entity, kind: Kind) -> bool {
         Kind::UiText => app.world.get::<UiText>(e).is_some(),
         Kind::UiButton => app.world.get::<UiButton>(e).is_some(),
         Kind::CanvasGroup => app.world.get::<me_scene::CanvasGroup>(e).is_some(),
+        Kind::Standard(k) => k.present(&app.world, e),
         Kind::MeshRenderer | Kind::MeshFilter | Kind::Material => app.world.get::<MeshRenderer>(e).is_some(),
         Kind::Camera => app.world.get::<Camera3D>(e).is_some(),
         Kind::RigidBody => app.world.get::<RigidBody3D>(e).is_some(),
@@ -175,7 +199,7 @@ const LIGHTS: [Kind; 3] = [Kind::DirectionalLight, Kind::PointLight, Kind::SpotL
 pub(crate) fn editable(state: &EditorState, e: Entity, kind: Kind) -> bool {
     if state.locked_entities.contains(&e.to_bits()) { return false; }
     if !state.is_playing && !state.is_paused { return true; }
-    !requires_rect(kind) && !matches!(kind, Kind::Sprite | Kind::RigidBody | Kind::Collider | Kind::RigidBody2D | Kind::Collider2D | Kind::AudioSource | Kind::AudioListener)
+    !requires_rect(kind) && !matches!(kind, Kind::Standard(_) | Kind::Sprite | Kind::RigidBody | Kind::Collider | Kind::RigidBody2D | Kind::Collider2D | Kind::AudioSource | Kind::AudioListener)
 }
 
 pub(crate) fn can_paste_new(state: &EditorState, app: &App) -> bool {
@@ -203,6 +227,7 @@ pub(crate) fn kind_for_add(id: &str) -> Option<Kind> {
         "AddComp_AudioLst" | "audio_listener" => Kind::AudioListener,
         "AddComp_Timeline" | "timeline" => Kind::Timeline,
         "AddComp_Animator" | "animator" => Kind::Animator,
+        _ if id.starts_with("AddComp_Ui") => Kind::Standard(Control::ALL.into_iter().find(|k| k.add_id() == id)?),
         _ => return None,
     })
 }
@@ -222,6 +247,11 @@ pub(crate) fn commit(state: &mut EditorState, app: &mut App, e: Entity, kind: Ki
 }
 
 pub(super) fn commit_values(state: &mut EditorState, app: &mut App, kind: Kind, values: Vec<(Entity, Value)>, verb: &str) -> bool {
+    if let Kind::Standard(control) = kind { return standard::selection::replace(state, app, control, values, verb); }
+    commit_components(state, app, kind, values, verb)
+}
+
+fn commit_components(state: &mut EditorState, app: &mut App, kind: Kind, values: Vec<(Entity, Value)>, verb: &str) -> bool {
     let mut ops = Vec::with_capacity(values.len());
     let mut audio_before = None;
     let mut added = false;
@@ -282,6 +312,11 @@ fn remove_op(e: Entity, kind: Kind) -> Option<SceneOp> {
         Kind::UiText => Edit::Text(None),
         Kind::UiButton => Edit::Button(None),
         Kind::CanvasGroup => Edit::CanvasGroup(None),
+        Kind::Standard(Control::Slider) => Edit::Slider(None),
+        Kind::Standard(Control::Scrollbar) => Edit::Scrollbar(None),
+        Kind::Standard(Control::Toggle) => Edit::Toggle(None),
+        Kind::Standard(Control::ToggleGroup) => Edit::ToggleGroup(None),
+        Kind::Standard(Control::Dropdown) => Edit::Dropdown(None),
         Kind::MeshFilter | Kind::MeshRenderer => Edit::Mesh(None, None),
         Kind::DirectionalLight => Edit::DirectionalLight(None),
         Kind::PointLight => Edit::PointLight(None),
@@ -300,7 +335,7 @@ fn remove_op(e: Entity, kind: Kind) -> Option<SceneOp> {
     Some(edit_op(e, edit))
 }
 
-pub(super) fn context(name: &str, state: &mut EditorState, app: &mut App, e: Entity) -> bool {
+pub(crate) fn context(name: &str, state: &mut EditorState, app: &mut App, e: Entity) -> bool {
     if name == "CompCtx_PasteNew" {
         if can_paste_new(state, app) && let Some((kind, copy)) = state.copied_component.clone() {
             selection::insert(state, app, state.inspected_entities().to_vec(), kind, copy, "Paste New");
@@ -360,6 +395,7 @@ pub(super) fn context(name: &str, state: &mut EditorState, app: &mut App, e: Ent
         "CompCtx_Remove" => {
             let reason = remove_reason(state, app, kind);
             if !reason.is_empty() { state.status_message = reason.into(); return true; }
+            if kind == Kind::Standard(Control::Toggle) { standard::selection::remove_toggles(state, app); return true; }
             let mut ops = Vec::new();
             let mut stop_audio = false;
             for &entity in targets {

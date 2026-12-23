@@ -1,6 +1,6 @@
 //! Authored Canvas standard control templates and component creation commands.
 
-use super::{scrollbar, canvas_ancestor, control_node, edit_op, first_active_canvas, next_sibling, parent_of, root_canvas, stretch_rect};
+use super::{scrollbar, canvas_ancestor, control_node, first_active_canvas, next_sibling, parent_of, root_canvas, stretch_rect};
 use crate::state::EditorState;
 use me_app::App;
 use me_ecs::{Entity, World};
@@ -15,8 +15,8 @@ const BACKGROUND: [f32; 4] = [0.16, 0.19, 0.26, 1.0];
 const ACCENT: [f32; 4] = [0.22, 0.58, 0.98, 1.0];
 const DEFAULT_OPTIONS: [&str; 3] = ["Option A", "Option B", "Option C"];
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(crate) enum StandardControl { Slider, Scrollbar, Toggle, ToggleGroup, Dropdown }
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StandardControl { Slider, Scrollbar, Toggle, ToggleGroup, Dropdown }
 
 impl StandardControl {
     pub(crate) const ALL: [Self; 5] = [Self::Slider, Self::Scrollbar, Self::Toggle, Self::ToggleGroup, Self::Dropdown];
@@ -129,24 +129,13 @@ pub(super) fn handle_command(command: &str, state: &mut EditorState, app: &mut A
             return true;
         }
         if kind.add_id() == command {
-            if let Some(entity) = state.inspected_entity() { add_component(state, app, kind, entity); }
+            use crate::inspector_actions::components;
+            let targets = components::targets(state).to_vec();
+            components::add(state, app, targets, command);
             return true;
         }
     }
     false
-}
-
-fn add_component(state: &mut EditorState, app: &mut App, kind: StandardControl, entity: Entity) {
-    if app.world.get_entity(entity).is_err() || kind.present(&app.world, entity) { return; }
-    let needs_rect = kind != StandardControl::ToggleGroup;
-    let mut ops = Vec::new();
-    if needs_rect && app.world.get::<RectTransform>(entity).is_none() {
-        ops.push(edit_op(entity, Edit::Rect(Some(RectTransform::default()))));
-    }
-    ops.push(edit_op(entity, kind.component()));
-    if state.commit_tx(app, TransactionBatch { label: format!("Add {}", kind.title()), ops }).is_some() && needs_rect {
-        state.set_rect_tool(true);
-    }
 }
 
 fn create(state: &mut EditorState, app: &mut App, kind: StandardControl) {

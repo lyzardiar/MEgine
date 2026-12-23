@@ -53,7 +53,7 @@ pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
         "CompMenu_Animator" | "Fold_Animator" => Some(CompKind::Animator),
         "CompMenu_NavAgent3D" | "Fold_NavAgent3D" => Some(CompKind::NavAgent3D),
         "CompMenu_NavLink3D" | "Fold_NavLink3D" => Some(CompKind::NavLink3D),
-        _ => None,
+        _ => crate::inspector_standard_control_actions::Kind::ALL.into_iter().find(|k| name == k.header().0 || name == k.header().3).map(CompKind::Standard),
     }
 }
 
@@ -296,7 +296,8 @@ fn set_all_folds(state: &mut EditorState, collapsed: bool) {
     state.fold_mesh = collapsed;
     state.fold_material = collapsed;
     state.fold_light = collapsed;
-    for key in ["Fold_PointLight", "Fold_SpotLight", "P2FoldBody", "P2FoldCollider"].into_iter().chain(crate::inspector_2d::FOLDS) {
+    let controls = crate::inspector_standard_control_actions::Kind::ALL.map(|k| k.header().0);
+    for key in ["Fold_PointLight", "Fold_SpotLight", "P2FoldBody", "P2FoldCollider"].into_iter().chain(crate::inspector_2d::FOLDS).chain(controls) {
         if collapsed { state.canvas_fields_folded.insert(key); } else { state.canvas_fields_folded.remove(key); }
     }
     state.fold_camera = collapsed;

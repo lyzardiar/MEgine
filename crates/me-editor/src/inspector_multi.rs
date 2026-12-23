@@ -33,7 +33,10 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
         (Kind::Animator, "Fold_Animator", "CompMenu_Animator", state.fold_animator, ic::GIT_BRANCH, pk::IC_ANIM),
         (Kind::AudioSource, "Fold_Audio", "CompMenu_AudioSrc", state.fold_audio, ic::MUSIC, pk::IC_AUDIO),
         (Kind::AudioListener, "Fold_AudioLst", "CompMenu_AudioLst", state.audio.fold_listener, ic::BELL, pk::IC_AUDIO),
-    ] {
+    ].into_iter().chain(crate::inspector_standard_control_actions::Kind::ALL.map(|control| {
+        let (fold, _, _, menu) = control.header();
+        (Kind::Standard(control), fold, menu, folded(fold), control.icon(), pk::IC_CANVAS)
+    })) {
         if !targets.iter().all(|&e| components::exists(app, e, kind)) { continue; }
         let label = if width < 240.0 && kind == Kind::Animator { "Animator" } else { kind.label() };
         component_header(tree, state, content, fold, Some((icon, tint)), label, !closed, Some((menu, ic::MORE_VERTICAL)));
@@ -42,6 +45,14 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
         tree.add_child(content, sec);
         let enabled = targets.iter().all(|&e| components::editable(state, e, kind));
         let form = Form { app, state, sec, enabled };
+        if let Kind::Standard(control) = kind {
+            let check = control.header().1;
+            let label = if control == crate::inspector_standard_control_actions::Kind::ToggleGroup { "Enabled" } else { "Interactable" };
+            let row = crate::insp_widgets::checkbox_property(tree, sec, &format!("{check}Row"), label, 0.0);
+            let value = header::common(state, app, |app, e| control.enabled(&app.world, e)).flatten();
+            let widget = checkbox_value(tree, check, value, enabled);
+            tree.add_child(row, widget);
+        }
         if kind == Kind::CanvasGroup { form.slider(tree, "Slider_MultiGroupAlpha", "Alpha"); }
         let mut rotation = None;
         let flags = components::FLAGS.iter().filter(|flag| flag.kind == kind);

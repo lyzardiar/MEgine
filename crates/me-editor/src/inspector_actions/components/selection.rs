@@ -11,6 +11,7 @@ pub(super) fn reason(state: &EditorState, app: &App, entities: &[Entity], kind: 
     if !supports(kind) || matches!(kind, Kind::Transform | Kind::Material) { return "Cannot add separately"; }
     let mut missing = false;
     for &e in entities {
+        if let Kind::Standard(control) = kind && let Some(reason) = crate::canvas_ops::scrollbar::mount_blocker(state, &app.world, e, control.add_id()) { return reason; }
         if state.locked_entities.contains(&e.to_bits()) { return "Object is locked"; }
         if app.world.get::<LocalTransform>(e).is_none() { return "Select a GameObject"; }
         if exists(app, e, kind) { continue; }
@@ -61,6 +62,7 @@ pub(super) fn expand(state: &mut EditorState, kind: Kind) {
         Kind::UiText => { state.canvas_fields_folded.remove("Fold_UiText"); }
         Kind::UiButton => { state.canvas_fields_folded.remove("Fold_UiButton"); }
         Kind::CanvasGroup => { state.canvas_fields_folded.remove("Fold_CanvasGroup"); }
+        Kind::Standard(control) => { state.canvas_fields_folded.remove(control.header().0); }
         Kind::DirectionalLight => state.fold_light = false,
         Kind::PointLight => { state.canvas_fields_folded.remove("Fold_PointLight"); }
         Kind::SpotLight => { state.canvas_fields_folded.remove("Fold_SpotLight"); }
@@ -79,7 +81,7 @@ pub(super) fn expand(state: &mut EditorState, kind: Kind) {
 
 pub(super) fn insert(state: &mut EditorState, app: &mut App, entities: Vec<Entity>, kind: Kind, value: Value, verb: &str) {
     let edits = entities.into_iter().filter(|&e| !exists(app, e, kind)).map(|e| (e, value.clone().section(kind, app, e))).collect();
-    if !commit_values(state, app, kind, edits, verb) { return; }
+    if !commit_components(state, app, kind, edits, verb) { return; }
     if matches!(kind, Kind::RigidBody2D | Kind::Collider2D) { state.scene_is_2d = true; }
     if requires_rect(kind) { state.set_rect_tool(true); }
 }
@@ -201,7 +203,7 @@ fn toggle(flag: &Flag, state: &mut EditorState, app: &mut App) {
 }
 
 pub(crate) fn multi_command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
-    if (id.starts_with("Add2D_") || (id.starts_with("AddComp_") || id.starts_with("P2Add")) && targets(state).len() > 1) && kind_for_add(id).is_some() {
+    if (id.starts_with("Add2D_") || id.starts_with("AddComp_Ui") || (id.starts_with("AddComp_") || id.starts_with("P2Add")) && targets(state).len() > 1) && kind_for_add(id).is_some() {
         let entities = targets(state).to_vec();
         state.close_menus();
         add(state, app, entities, id);
@@ -213,12 +215,13 @@ pub(crate) fn multi_command(id: &str, state: &mut EditorState, app: &mut App) ->
         return true;
     }
     if state.inspected_entities().len() <= 1 { return false; }
+    if standard::selection::command(id, state, app) { return true; }
     if crate::inspector_actions::physics::pick(state, app, id) { return true; }
     if let Some(flag) = FLAGS.iter().find(|flag| flag.id == id) {
         toggle(flag, state, app);
         return true;
     }
-    if (id.starts_with("CompMenu_") || matches!(id, "P2BodyMenu" | "P2ColliderMenu"))
+    if (id.starts_with("CompMenu_") || id.starts_with("Menu_Ui") || matches!(id, "P2BodyMenu" | "P2ColliderMenu"))
         && let Some(kind) = crate::inspector_actions::comp_from_trigger(id).filter(|&k| supports(k)) {
         state.context_comp = Some(kind);
         state.context_anchor_id = id.into();

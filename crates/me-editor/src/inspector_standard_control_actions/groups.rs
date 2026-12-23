@@ -22,6 +22,39 @@ fn effective_group(app: &App, group: Entity) -> Option<UiToggleGroup> {
     app.world.get::<UiToggleGroup>(group).copied().filter(|config| config.enabled && EditorState::is_entity_active(app, group))
 }
 
+// Compute one winner per affected group against the complete post-edit selection.
+pub(super) fn edit_ops(app: &App, mut changes: Vec<(Entity, Option<UiToggle>)>) -> Vec<SceneOp> {
+    let world = &app.world;
+    let mut affected = Vec::new();
+    let mut ops = Vec::new();
+    let indices: std::collections::HashMap<_, _> = changes.iter().enumerate().map(|(i, (e, _))| (*e, i)).collect();
+    for (e, value) in &changes {
+        if value.as_ref().map(|v| v.is_on) == world.get::<UiToggle>(*e).map(|v| v.is_on) { continue; }
+        if let Ok(group) = Slot::ToggleGroup.resolve(world, *e) && EditorState::is_entity_active(app, *e)
+            && !affected.contains(&group) { affected.push(group); }
+    }
+    for group in affected {
+        let Some(config) = effective_group(app, group) else { continue; };
+        let active: Vec<_> = members(world, group).into_iter().filter(|&e| EditorState::is_entity_active(app, e)
+            && indices.get(&e).is_none_or(|&i| changes[i].1.is_some())).collect();
+        let checked = |e: Entity| world.get::<UiToggle>(e).is_some_and(|v| v.is_on);
+        let winner = active.iter().copied().find(|e| indices.get(e).is_some_and(|&i| changes[i].1.as_ref().unwrap().is_on))
+            .or_else(|| active.iter().copied().find(|e| !indices.contains_key(e) && checked(*e)))
+            .or_else(|| if config.allow_switch_off { None } else { active.first().copied() });
+        for e in active {
+            let on = winner == Some(e);
+            if let Some(&i) = indices.get(&e) { changes[i].1.as_mut().unwrap().is_on = on; }
+            else if checked(e) != on {
+                let mut other = world.get::<UiToggle>(e).unwrap().clone();
+                other.is_on = on;
+                ops.push(edit_op(e, Edit::Toggle(Some(other))));
+            }
+        }
+    }
+    ops.extend(changes.into_iter().filter(|(e, v)| world.get::<UiToggle>(*e) != v.as_ref()).map(|(e, v)| edit_op(e, Edit::Toggle(v))));
+    ops
+}
+
 pub(super) fn switch(state: &mut EditorState, app: &mut App, owner: Entity) {
     let world = &app.world;
     let Some(mut value) = world.get::<UiToggle>(owner).cloned() else { return; };

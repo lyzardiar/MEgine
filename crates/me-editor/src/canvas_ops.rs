@@ -252,7 +252,7 @@ impl EditorState {
     }
 
     pub(crate) fn canvas_control_menu(&mut self, app: &mut App, command: &str) -> bool {
-        if self.inspected_entity().is_some_and(|entity| scrollbar::mount_blocker(self, &app.world, entity, command).is_some()) { return true; }
+        if crate::inspector_actions::components::target(self).is_some_and(|entity| scrollbar::mount_blocker(self, &app.world, entity, command).is_some()) { return true; }
         match command {
             crate::inspector_virtual_list_actions::CREATE => crate::inspector_virtual_list_actions::create(self, app),
             "Menu_CreateUiMask" => { self.scene_ctx_point_2d.take(); self.create_ui_mask(app); }

@@ -108,10 +108,7 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
             ];
             entries.extend(crate::inspector_drag_drop_actions::add_entries(state, &app.world, group_target, enabled));
             entries.extend(crate::inspector_graphic_effects::entries(state, app, group_target));
-            entries.extend(StandardControl::ALL.into_iter().map(|kind| {
-                let added = entity.is_some_and(|e| kind.present(&app.world, e));
-                input_entry(kind.add_id(), kind.icon(), kind.title(), added)
-            }));
+            entries.extend(StandardControl::ALL.into_iter().map(|kind| shared(kind.add_id(), kind.icon(), crate::state::CompKind::Standard(kind))));
             entries.push(item_ex("Add2D_Navigation", Some(ic::COMPASS), "Navigation", if navigation { "Already added" } else { "" }, enabled && !navigation, false));
             entries
         }),
