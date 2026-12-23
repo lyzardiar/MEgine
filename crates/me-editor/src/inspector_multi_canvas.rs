@@ -25,9 +25,35 @@ impl Form<'_> {
         }
     }
 
-    fn canvas_color(&self, tree: &mut UiTree, target: Color, label: &str) {
+    pub(super) fn canvas_color(&self, tree: &mut UiTree, target: Color, label: &str) {
         let enabled = self.enabled && crate::color_picker::canvas_color_editable(self.state, self.app, target);
         Self { enabled, ..*self }.color(tree, target.trigger(), label, ColorTarget::Canvas(target));
+    }
+
+    pub(super) fn color_transition(&self, tree: &mut UiTree, control: crate::inspector_canvas_sprite_swap::Control) -> bool {
+        use crate::inspector_canvas_sprite_swap::{Control, slots};
+        let read = |e| control.read(&self.app.world, e).unwrap();
+        let mode = header::common(self.state, self.app, |_, e| read(e).0);
+        let key = control.key();
+        self.picker(tree, &format!("Swap{key}Mode"), "Transition", mode.map(|v| match v {
+            SelectableTransition::ColorTint => "Color Tint", SelectableTransition::SpriteSwap => "Sprite Swap",
+        }), OpenMenu::CanvasPicker);
+        if mode != Some(SelectableTransition::SpriteSwap) { return mode == Some(SelectableTransition::ColorTint); }
+        for group in 0..if control == Control::Toggle { 2 } else { 1 } {
+            if control == Control::Toggle {
+                let text = if group == 0 { "Off Sprites" } else { "On Sprites" };
+                crate::insp_widgets::property_message(tree, self.sec, &format!("SwapToggleSprites{group}"), text, pk::TEXT);
+            }
+            for (i, label) in ["Normal", "Highlighted", "Selected", "Pressed", "Disabled"].into_iter().enumerate() {
+                let slot = header::common(self.state, self.app, |_, e| {
+                    let (_, shared, on) = read(e);
+                    slots(if group == 0 { shared } else { on.unwrap() })[i]
+                });
+                let name = slot.map(|s| s.as_ref().map_or_else(|| "None (Empty)".into(), |v| ui::sprite_picker_value(self.state, v.guid, &v.path, v.slice_id).0));
+                self.picker(tree, &format!("Swap{key}Slot{}", group * 5 + i), label, name.as_deref(), OpenMenu::CanvasPicker);
+            }
+        }
+        false
     }
 
     fn sprite_ref(&self, tree: &mut UiTree, sprite: bool) {
@@ -90,18 +116,7 @@ impl Form<'_> {
                 ui::text_overflow::build(tree, state, &app.world, sec, state.inspected_entity().unwrap());
             }
             Kind::UiButton => {
-                let read = |e| app.world.get::<UiButton>(e).unwrap();
-                let mode = header::common(state, app, |_, e| read(e).transition);
-                self.picker(tree, "SwapButtonMode", "Transition", mode.map(|v| match v {
-                    SelectableTransition::ColorTint => "Color Tint", SelectableTransition::SpriteSwap => "Sprite Swap",
-                }), OpenMenu::CanvasPicker);
-                if mode == Some(SelectableTransition::SpriteSwap) {
-                    for (i, label) in ["Normal", "Highlighted", "Selected", "Pressed", "Disabled"].into_iter().enumerate() {
-                        let slot = header::common(state, app, |_, e| crate::inspector_canvas_sprite_swap::slots(&read(e).sprites)[i]);
-                        let name = slot.map(|s| s.as_ref().map_or_else(|| "None (Empty)".into(), |v| ui::sprite_picker_value(state, v.guid, &v.path, v.slice_id).0));
-                        picker(tree, &format!("SwapButtonSlot{i}"), label, name);
-                    }
-                } else if mode == Some(SelectableTransition::ColorTint) {
+                if self.color_transition(tree, crate::inspector_canvas_sprite_swap::Control::Button) {
                     for (target, label) in [(Color::Normal, "Normal Color"), (Color::Hover, "Highlighted"), (Color::Press, "Pressed Color"), (Color::Focus, "Selected Color"), (Color::Disabled, "Disabled Color")] {
                         self.canvas_color(tree, target, label);
                     }

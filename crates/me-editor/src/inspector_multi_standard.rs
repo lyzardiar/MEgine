@@ -112,6 +112,11 @@ impl Form<'_> {
             }
         }
         if control.callback().is_some() {
+            if control != Control::Toggle || self.color_transition(tree, crate::inspector_canvas_sprite_swap::Control::Toggle) {
+                for (target, label) in standard::StandardColor::for_kind(control) {
+                    self.canvas_color(tree, crate::canvas_color::CanvasColor::Standard(target), label);
+                }
+            }
             let e = state.inspected_entity().unwrap();
             let width = widgets::inspector_available_width(tree, sec);
             crate::inspector_canvas_controls::Form { tree, app, state, e, body: sec, width }.standard_event(control, self.enabled);

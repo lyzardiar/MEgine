@@ -34,16 +34,24 @@ fn verify_component_inspectors() {
     let alternate = world.spawn((pose, me_render::SpriteRenderer { flip_x: true, order_in_layer: 7, ..Default::default() })).id();
     let [group_a, group_b] = [false, true].map(|v| world.spawn((pose, me_scene::CanvasGroup { alpha: if v { 0.25 } else { 1.0 }, interactable: v, blocks_raycasts: v, ignore_parent_groups: !v })).id());
     let [slider_a, slider_b] = [false, true].map(|v| world.spawn((pose, me_scene::RectTransform::default(), me_scene::UiSlider {
+        pressed_color: [if v { 0.1 } else { 0.5 }, 0.3, 0.7, 1.0],
+        on_value_changed: me_scene::FloatValueBinding::SyncText { target_name: "Volume".into(), prefix: "Volume ".into(), decimals: u8::from(v) },
         whole_numbers: v, interactable: v, value: if v { 5.0 } else { 50.0 }, max_value: if v { 10.0 } else { 100.0 }, ..Default::default()
     })).id());
     let [bar_a, bar_b] = [false, true].map(|v| world.spawn((pose, me_scene::RectTransform::default(), me_scene::UiScrollbar {
         interactable: v, size: if v { 0.2 } else { 0.5 }, value: 0.375, ..Default::default()
     })).id());
-    let [toggle_a, toggle_b] = [false, true].map(|v| world.spawn((pose, me_scene::UiToggle { interactable: v, is_on: v, ..Default::default() })).id());
+    let [toggle_a, toggle_b] = [false, true].map(|v| world.spawn((pose, me_scene::UiToggle {
+        interactable: v, is_on: v, on_value_changed: me_scene::BoolValueBinding::SetEntityActive { target_name: "Panel".into(), invert: v }, ..Default::default()
+    })).id());
+    let [swap_a, swap_b] = [false, true].map(|v| world.spawn((pose, me_scene::UiToggle {
+        interactable: v, is_on: v, transition: me_scene::SelectableTransition::SpriteSwap, ..Default::default()
+    })).id());
     let [tg_a, tg_b] = [false, true].map(|v| world.spawn((pose, me_scene::UiToggleGroup { enabled: v, allow_switch_off: v })).id());
     let [dd_a, dd_b] = [false, true].map(|v| world.spawn((pose, me_scene::UiDropdown {
         interactable: v, item_height: if v { 25.0 } else { 32.0 }, placeholder_text: "Select a difficulty".into(),
-        options: vec![me_scene::DropdownOption { text: "Normal".into(), ..Default::default() }], ..Default::default()
+        on_value_changed: me_scene::IntValueBinding::SyncText { target_name: "Level".into(), prefix: String::new(), use_option_text: v },
+        options: vec![me_scene::DropdownOption { text: "Normal".into(), interactable: v, ..Default::default() }], ..Default::default()
     })).id());
     let [raw_a, raw_b] = [false, true].map(|v| world.spawn((pose, me_scene::UiRawImage {
         uv_rect: [if v { 0.5 } else { 0.0 }, 0.0, 0.5, 1.0], raycast_target: v, tint: [if v { 0.5 } else { 0.0 }, 0.2, 0.4, 1.0],
@@ -144,11 +152,12 @@ fn verify_component_inspectors() {
             ("Timeline", other, timeline, &["TimelinePickBtn", "Slider_TlTime", "Slider_TlTime_Val", "Slider_TlDur_Val"]),
             ("Sprite", alternate, sprite, &["SpriteAssetPickBtn", "SpriteFlipXToggle::mixed", "SortingLayerPickBtn", "CanvasEdit_OrderInLayer"]),
             ("Group", group_a, group_b, &["Slider_MultiGroupAlpha", "Slider_MultiGroupAlpha_Val", "CanvasGroupInteractableToggle::mixed", "CanvasGroupBlocksRaycastsToggle::mixed", "CanvasGroupIgnoreParentToggle::mixed"]),
-            ("Slider", slider_a, slider_b, &["Chk_SliderHeaderInteractable::mixed", "Drop_SliderDirection", "Scrub_Multi_SliderMin_Val", "Scrub_Multi_SliderMax_Val", "Chk_SliderWholeNumbers::mixed", "Slider_MultiSliderValue", "Slider_MultiSliderValue_Val", "Scrub_Multi_SliderStep_Val"]),
+            ("Slider", slider_a, slider_b, &["Chk_SliderHeaderInteractable::mixed", "Drop_SliderDirection", "Scrub_Multi_SliderMin_Val", "Scrub_Multi_SliderMax_Val", "Chk_SliderWholeNumbers::mixed", "Slider_MultiSliderValue", "Slider_MultiSliderValue_Val", "Scrub_Multi_SliderStep_Val", "Color_SliderPressed", "Drop_SliderOnChanged", "Input_SliderDecimals"]),
             ("Scrollbar", bar_a, bar_b, &["Chk_ScrollbarHeaderInteractable::mixed", "Drop_ScrollbarAxis", "Slider_MultiScrollbarValue", "Slider_MultiScrollbarValue_Val", "Slider_MultiScrollbarSize", "Slider_MultiScrollbarSize_Val"]),
-            ("Toggle", toggle_a, toggle_b, &["Chk_ToggleHeaderInteractable::mixed", "Chk_ToggleIsOn::mixed"]),
+            ("Toggle", toggle_a, toggle_b, &["Chk_ToggleHeaderInteractable::mixed", "Chk_ToggleIsOn::mixed", "SwapToggleMode", "Color_ToggleNormal", "Drop_ToggleOnChanged", "Chk_ToggleInvert::mixed"]),
+            ("ToggleSwap", swap_a, swap_b, &["SwapToggleMode", "SwapToggleSlot0", "SwapToggleSlot4", "SwapToggleSlot5", "SwapToggleSlot9"]),
             ("ToggleGroup", tg_a, tg_b, &["Chk_ToggleGroupEnabled::mixed", "Chk_ToggleGroupAllowOff::mixed"]),
-            ("Dropdown", dd_a, dd_b, &["Chk_DropdownHeaderInteractable::mixed", "Drop_DropdownValue", "Input_DropdownPlaceholder", "Input_DropdownMaxVisible", "Input_DropdownItemHeight"]),
+            ("Dropdown", dd_a, dd_b, &["Chk_DropdownHeaderInteractable::mixed", "Drop_DropdownValue", "Input_DropdownPlaceholder", "Input_DropdownMaxVisible", "Input_DropdownItemHeight", "Chk_DropdownOptInteractable_0::mixed", "Input_DropdownOptText_0", "Pick_DropdownOptSprite_0", "Pick_DropdownOptLocKey_0", "Color_DropdownDisabled", "Drop_DropdownOnChanged", "Chk_DropdownSyncUseText::mixed"]),
             ("Raw", raw_a, raw_b, &["RawImageTexturePick::lbl", "RawImageTextureClear", "CanvasEdit_RawUvX", "CanvasEdit_RawUvY", "CanvasEdit_RawUvW", "CanvasEdit_RawUvH", "RawImageResetUv", "OpenColor_UiRawImage::lbl", "RawImageRaycast::mixed"]),
             ("Image", canvas_a, canvas_b, &["UiImgSpritePickBtn", "UiImgRaycastToggle::mixed", "UiImgDrawModePickBtn", "CanvasEdit_UiImageRadius"]),
             ("Text", canvas_a, canvas_b, &["CanvasEdit_UiText", "CanvasEdit_UiFontSize", "UiTextWrapToggle::mixed", "UiTextOverflowPickBtn"]),

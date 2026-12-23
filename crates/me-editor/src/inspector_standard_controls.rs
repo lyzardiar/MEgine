@@ -116,10 +116,6 @@ impl Form<'_> {
     fn standard_colors(&mut self, kind: Kind) {
         for (color, label) in StandardColor::for_kind(kind) {
             let id = color.trigger();
-            let label = match label {
-                "Normal" => "Normal Color", "Hovered" => "Highlighted Color", "Pressed" => "Pressed Color",
-                "Focused" => "Selected Color", "Disabled" => "Disabled Color", other => other,
-            };
             let row = self.row(id, label, 24.0, false);
             let swatch = color_swatch_btn(self.tree, self.state, id, color.get(&self.app.world, self.e));
             self.tree.add_child(row, swatch);

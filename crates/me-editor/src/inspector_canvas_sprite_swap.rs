@@ -23,7 +23,7 @@ pub(crate) const TOGGLE_VIEW_ID: u32 = 9;
 pub(crate) enum Control { Button, Toggle }
 
 impl Control {
-    const fn key(self) -> &'static str { match self { Self::Button => "Button", Self::Toggle => "Toggle" } }
+    pub(crate) const fn key(self) -> &'static str { match self { Self::Button => "Button", Self::Toggle => "Toggle" } }
     pub(crate) const fn view_id(self) -> u32 { match self { Self::Button => BUTTON_VIEW_ID, Self::Toggle => TOGGLE_VIEW_ID } }
 
     pub(crate) fn read(self, world: &World, e: Entity) -> Option<(Mode, &CanvasSpriteSlots, Option<&CanvasSpriteSlots>)> {
@@ -146,7 +146,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
 pub(crate) fn is_slot(id: &str) -> bool { matches!(field(id), Some((_, Field::Slot(_)))) }
 
 fn writable(state: &EditorState, app: &App, kind: Control, field: Field) -> bool {
-    !state.is_playing && !state.is_paused && (kind == Control::Button || state.inspected_entities().len() == 1)
+    !state.is_playing && !state.is_paused && !state.inspected_entities().is_empty()
         && state.inspected_entities().iter().all(|&owner| !state.locked_entities.contains(&owner.to_bits()) && kind.read(&app.world, owner).is_some_and(|v| field == Field::Mode || v.0 == Mode::SpriteSwap))
 }
 
@@ -225,9 +225,13 @@ fn edit(state: &mut EditorState, app: &mut App, e: Entity, kind: Control, change
             true
         }
     };
-    if kind == Control::Button && state.inspected_entities().len() > 1 {
-        return crate::inspector_actions::fields::edit_selection(state, app, crate::state::CompKind::UiButton, |v| {
-            if let crate::inspector_actions::components::Value::Button(button) = v { apply(&mut button.transition, &mut button.sprites, None); }
+    if state.inspected_entities().len() > 1 {
+        use crate::{inspector_actions::components::Value, state::CompKind};
+        let component = match kind { Control::Button => CompKind::UiButton, Control::Toggle => CompKind::Standard(crate::inspector_standard_control_actions::Kind::Toggle) };
+        return crate::inspector_actions::fields::edit_selection(state, app, component, |v| match v {
+            Value::Button(b) => { apply(&mut b.transition, &mut b.sprites, None); }
+            Value::Toggle(t) => { apply(&mut t.transition, &mut t.sprites, Some(&mut t.on_sprites)); }
+            _ => {}
         });
     }
     let component = match kind {

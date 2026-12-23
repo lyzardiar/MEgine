@@ -1,6 +1,6 @@
 use super::*;
 
-pub(crate) const NAMES: [&str; 5] = ["Normal", "Hovered", "Pressed", "Focused", "Disabled"];
+const NAMES: [&str; 5] = ["Normal Color", "Highlighted Color", "Pressed Color", "Selected Color", "Disabled Color"];
 const IDS: [[&str; 5]; 3] = [
     ["Color_SliderNormal", "Color_SliderHovered", "Color_SliderPressed", "Color_SliderFocused", "Color_SliderDisabled"],
     ["Color_ToggleNormal", "Color_ToggleHovered", "Color_TogglePressed", "Color_ToggleFocused", "Color_ToggleDisabled"],
@@ -19,6 +19,23 @@ impl std::fmt::Debug for StandardColor {
 }
 
 impl StandardColor {
+    pub(crate) fn kind(self) -> Kind { self.kind }
+
+    pub(crate) fn editable(self, state: &EditorState, app: &App) -> bool {
+        selection::editable(state, app, self.kind) && (self.kind != Kind::Toggle || state.inspected_entities().iter().all(|&e|
+            app.world.get::<UiToggle>(e).is_some_and(|v| v.transition == me_scene::SelectableTransition::ColorTint)))
+    }
+
+    pub(crate) fn component(self, value: &mut crate::inspector_actions::components::Value) -> Option<&mut [f32; 4]> {
+        use crate::inspector_actions::components::Value;
+        match value {
+            Value::Slider(v) => Some(channels!(v)[self.channel]),
+            Value::Toggle(v) => Some(channels!(v)[self.channel]),
+            Value::Dropdown(v) => Some(channels!(v)[self.channel]),
+            _ => None,
+        }
+    }
+
     pub fn for_kind(kind: Kind) -> impl Iterator<Item = (Self, &'static str)> {
         NAMES.into_iter().enumerate().map(move |(channel, name)| (Self { kind, channel }, name))
     }
