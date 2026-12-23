@@ -1,4 +1,4 @@
-//! Frozen MSCENE73 through MSCENE80 layouts from parallel scene writers.
+//! Frozen MSCENE73 through MSCENE81 layouts from parallel scene writers.
 use super::CameraFollowV72;
 use super::particle_v72::{LimitParticle, ParticleV72, TrailLimitParticle, TrailParticle};
 use super::sprite_renderer::{LegacySpriteRenderer, SpriteRendererV74};
@@ -113,6 +113,34 @@ pub(in crate::format) fn decode_bin_v80(payload: &[u8]) -> Result<SceneAsset, Sc
     decode_scene_layout!(payload, 80, ArchivedSceneV80, SceneV80, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
         surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d, buoyancy_effector_2d, navmesh_link_3d, one_way_platform_2d, spot_light);
     Err(SceneFormatError::Binary("unrecognized MSCENE80 entity layout".into()))
+}
+
+archive_scene!(SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D => spot_light, [sprite_shape_2d: Option<SerializedSpriteShape2D>,], EntityV81, SceneV81,
+    buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
+    timeline: Option<Box<SerializedTimelinePlayer>>, animator: Option<Box<me_anim::AnimatorController>>);
+
+pub(in crate::format) fn decode_bin_v81(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+    decode_scene_layout!(payload, 81, ArchivedSceneV81, SceneV81, navmesh_surface_3d, nav_agent_3d, ui_event_trigger,
+        surface_effector_2d, ui_raw_image, constant_force_2d, relative_joint_2d, sprite_shape_2d, buoyancy_effector_2d, navmesh_link_3d, one_way_platform_2d, spot_light, timeline, animator);
+    Err(SceneFormatError::Binary("unrecognized MSCENE81 entity layout".into()))
+}
+
+#[test]
+fn v81_preserves_numeric_mesh_and_animation_without_project_maps() {
+    let mesh = me_render::MeshRenderer { mesh_id: 3, normal_tex: 7, emissive_tex: 11, uv_offset: [0.125, -0.75], ..Default::default() };
+    let timeline = me_anim::TimelinePlayer { duration: 4.5, ..Default::default() };
+    let animator = me_anim::AnimatorController::default_locomotion();
+    let row = EntityV81 {
+        stable_id: 1, mesh: Some(SerializedMeshRenderer::from(&mesh).into()), timeline: Some(Box::new((&timeline).into())),
+        animator: Some(Box::new(animator.clone())), ..Default::default()
+    };
+    let scene = SceneV81 { schema_version: 81, entities: vec![row], ..Default::default() };
+    let bytes = rkyv::to_bytes::<rkyv::rancor::Error>(&scene).unwrap();
+    let migrated = decode_bin_v81(&bytes).unwrap();
+    let row = &migrated.entities[0];
+    assert_eq!(row.mesh.as_ref(), Some(&SerializedMeshRenderer::from(&mesh)));
+    assert_eq!(row.timeline.as_deref(), Some(&SerializedTimelinePlayer::from(&timeline)));
+    assert_eq!(row.animator.as_deref(), Some(&animator));
 }
 
 #[test]

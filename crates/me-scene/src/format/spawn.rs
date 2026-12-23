@@ -154,6 +154,7 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
         WorldTransform::IDENTITY,
     ));
     if let Some(mesh) = &rec.mesh {
+        if !mesh.maps.is_empty() { cmd.insert(mesh.maps.clone()); }
         let mut mesh = materialize_mesh(mesh);
         if rec.skinned_mesh_3d.is_some() { mesh.mesh_id = crate::skinning_3d::UNRESOLVED_MESH; }
         cmd.insert(mesh);
@@ -247,10 +248,10 @@ pub(super) fn materialize_mesh(m: &super::SerializedMeshRenderer) -> MeshRendere
         roughness: m.roughness,
         emissive: m.emissive,
         shading_model: m.shading_model,
-        albedo_tex: m.albedo_tex,
-        normal_tex: m.normal_tex,
-        orm_tex: m.orm_tex,
-        emissive_tex: m.emissive_tex,
+        albedo_tex: if m.maps.base.is_some() { 0 } else { m.albedo_tex },
+        normal_tex: if m.maps.normal.is_some() { 0 } else { m.normal_tex },
+        orm_tex: if m.maps.orm.is_some() { 0 } else { m.orm_tex },
+        emissive_tex: if m.maps.emission.is_some() { 0 } else { m.emissive_tex },
         alpha_cutoff: m.alpha_cutoff,
         double_sided: m.double_sided,
         transparent: m.transparent,

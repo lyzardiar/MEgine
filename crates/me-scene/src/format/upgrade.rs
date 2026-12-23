@@ -110,6 +110,7 @@ pub(super) fn upgrade_scene_with_diagnostics(mut scene: SceneAsset, diagnostics:
     }
     super::validate_line_renderers(&scene.entities)?;
     for record in &mut scene.entities {
+        if let Some(mesh) = &mut record.mesh { mesh.clear_transient_layers(); }
         record.ui_image = record.ui_image.take().map(UiImage::normalized);
         if let Some(camera) = &mut record.camera_target_texture { camera.set_target(camera.target()); }
         // Transitional inline sprite RON used v33 with explicit rich-text and link fields.
@@ -151,6 +152,7 @@ pub(crate) fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, 
         || record.constant_force_2d.is_some_and(|value| !value.is_normalized())
         || record.buoyancy_effector_2d.is_some_and(|value| !value.is_normalized())
         || super::one_way::needs_normalization(record)
+        || record.mesh.as_ref().is_some_and(super::SerializedMeshRenderer::has_transient_layers)
         || record.ui_shadow.is_some_and(|value| value != value.normalized())
         || record.ui_outline.is_some_and(|value| value != value.normalized())
         || record.ui_text.as_ref().is_some_and(font::needs_normalization)

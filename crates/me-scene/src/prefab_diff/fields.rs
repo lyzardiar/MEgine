@@ -45,6 +45,28 @@ macro_rules! field {
     };
 }
 
+// One override controls both the project reference and its legacy numeric layer.
+macro_rules! mesh_texture {
+    ($layer:ident, $map:ident) => {
+        Field {
+            key: concat!("mesh.", stringify!($layer)),
+            read: |record| record.mesh.as_ref().map(|mesh| match &mesh.maps.$map {
+                Some(reference) => Value::new(reference),
+                None => Value::new(&mesh.$layer),
+            }).transpose(),
+            write: |record, value| {
+                let value = required(value)?;
+                let mesh = record.mesh.as_mut().ok_or(Error::ComponentMissing)?;
+                (mesh.$layer, mesh.maps.$map) = match value.decode::<u32>() {
+                    Ok(layer) => (layer, None),
+                    Err(_) => (0, Some(value.decode()?)),
+                };
+                Ok(())
+            },
+        }
+    };
+}
+
 macro_rules! sprite {
     ($component:ident) => {
         sprite!($component, "sprite" => sprite_guid, sprite_path, sprite_slice_id)
@@ -107,8 +129,9 @@ const CORE: &[Component] = &[
         present: |_| true,
         optional: false,
     },
-    component!(mesh: mesh_id, enabled, base_color, metallic, roughness, emissive, shading_model, albedo_tex, normal_tex, orm_tex,
-        emissive_tex, alpha_cutoff, double_sided, transparent, cast_shadows, receive_shadows, dynamic_occlusion, normal_scale, uv_tiling, uv_offset;),
+    component!(mesh: mesh_id, enabled, base_color, metallic, roughness, emissive, shading_model,
+        alpha_cutoff, double_sided, transparent, cast_shadows, receive_shadows, dynamic_occlusion, normal_scale, uv_tiling, uv_offset;
+        mesh_texture!(albedo_tex, base), mesh_texture!(normal_tex, normal), mesh_texture!(orm_tex, orm), mesh_texture!(emissive_tex, emission)),
     component!(camera: projection, orthographic_size, clear_flags, pixel_perfect_2d, fov_y_degrees, near, far, clear_color, active;),
     component!(camera_follow_2d: enabled, target, offset, dead_zone, damping, snap_on_start, on_target_changed,
         teleport_distance, bounds_enabled, bounds_min, bounds_max, bounds_shape, bounds_vertices;),

@@ -193,7 +193,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 81;
+pub const SCENE_SCHEMA_VERSION: u32 = 82;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -259,6 +259,8 @@ pub struct SerializedMeshRenderer {
     pub uv_tiling: [f32; 2],
     #[serde(default)]
     pub uv_offset: [f32; 2],
+    #[serde(default, skip_serializing_if = "crate::MaterialMaps::is_empty")]
+    pub maps: crate::MaterialMaps,
 }
 
 impl From<&MeshRenderer> for SerializedMeshRenderer {
@@ -284,6 +286,7 @@ impl From<&MeshRenderer> for SerializedMeshRenderer {
             normal_scale: m.normal_scale,
             uv_tiling: m.uv_tiling,
             uv_offset: m.uv_offset,
+            maps: Default::default(),
         }
     }
 }
@@ -674,6 +677,10 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         scale: local.scale,
         mesh: mesh.map(|mesh| {
             let mut record = SerializedMeshRenderer::from(mesh);
+            if let Some(maps) = world.get::<crate::MaterialMaps>(e) {
+                record.maps = maps.clone();
+                record.clear_transient_layers();
+            }
             if skinned_mesh_3d.is_some() { record.mesh_id = crate::skinning_3d::UNRESOLVED_MESH; }
             record
         }),

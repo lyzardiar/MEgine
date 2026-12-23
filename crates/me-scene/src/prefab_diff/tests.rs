@@ -287,3 +287,24 @@ fn prefab_reconcile_normalizes_coupled_slider_and_component_masks() {
     assert!(instance.ui_button.is_none() && instance.ui_text.is_some());
     assert!(keys(&instance).is_empty());
 }
+
+#[test]
+fn mesh_project_texture_override_replaces_one_layer_and_reverts() {
+    let mut source = record(1, "Mesh", "");
+    let mesh = me_render::MeshRenderer { albedo_tex: 5, normal_tex: 6, orm_tex: 7, ..Default::default() };
+    source.mesh = Some(crate::format::SerializedMeshRenderer::from(&mesh));
+    let mut instance = source.clone();
+    linked(&mut instance, &PrefabSourceRef::default(), 1, 1);
+    let before = instance.clone();
+    let normal = key("mesh.normal_tex");
+    let reference = crate::TextureReference { path: "Assets/rock.png".into(), guid: Some(AssetGuid([2; 16])) };
+    write_prefab_field(&mut instance, &normal, Some(&PrefabFieldValue::new(&reference).unwrap())).unwrap();
+    let m = instance.mesh.as_ref().unwrap();
+    assert_eq!((m.albedo_tex, m.normal_tex, m.orm_tex), (5, 0, 7));
+    assert_eq!(m.maps.normal.as_deref(), Some(&reference));
+    assert_eq!(read_prefab_field(&instance, &normal).unwrap().unwrap().decode::<crate::TextureReference>().unwrap(), reference);
+    let edit = track_prefab_edits(&before, &instance, Some(&source), &HashMap::new()).unwrap();
+    assert_eq!(edit.overridden_fields, BTreeSet::from(["mesh.normal_tex".into()]));
+    write_prefab_field(&mut instance, &normal, read_prefab_field(&source, &normal).unwrap().as_ref()).unwrap();
+    assert_eq!(instance.mesh, source.mesh);
+}
