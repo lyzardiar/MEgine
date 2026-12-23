@@ -143,34 +143,10 @@ impl MaterialRonAsset {
     }
 }
 
-fn material_name(name: &str) -> String {
-    let clean: String = name.chars().take(80).map(|c| if c.is_control() || r#"<>:"/\|?*"#.contains(c) { '_' } else { c }).collect();
-    let stem = clean.trim_matches([' ', '.']);
-    let device = stem.split('.').next().unwrap_or_default().trim_end().to_ascii_uppercase();
-    if stem.is_empty() { return "Material".into(); }
-    if matches!(device.as_str(), "CON" | "PRN" | "AUX" | "NUL") || ["COM", "LPT"].iter().any(|p| device.strip_prefix(p).is_some_and(|n| matches!(n, "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9"))) {
-        return format!("_{stem}");
-    }
-    stem.into()
-}
-
 impl EditorState {
     fn save_material(&self, name: &str, mat: &MaterialRonAsset) -> Result<PathBuf, String> {
         mat.validate()?;
-        let bytes = ron::ser::to_string_pretty(mat, ron::ser::PrettyConfig::default()).map_err(|err| err.to_string())?;
-        let dir = self.assets_root.join("Materials");
-        std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
-        let root = self.assets_root.canonicalize().map_err(|err| err.to_string())?;
-        if dir.canonicalize().map_err(|err| err.to_string())? != root.join("Materials") { return Err("Invalid Materials directory".into()); }
-        let stem = material_name(name);
-        for index in 1.. {
-            let file = if index == 1 { format!("{stem}.mat.ron") } else { format!("{stem} {index}.mat.ron") };
-            let out = dir.join(file);
-            if out.exists() || AssetMeta::sidecar_path(&out).exists() { continue; }
-            AssetMeta::create_asset(&out, &self.rel_path(&out), ImporterKind::Material, bytes.as_bytes()).map_err(|err| err.to_string())?;
-            return Ok(out);
-        }
-        unreachable!()
+        self.save_authored("Materials", name, "Material", ".mat.ron", mat)
     }
 
     pub fn save_material_from_entity(&mut self, app: &App) {

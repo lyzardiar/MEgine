@@ -16,8 +16,8 @@ use crate::tool_state::{
     SelectedKeyframe, TimelineViewMode,
 };
 use me_anim::{
-    AnimatorController, AnimatorParam, AnimatorParamValue, AnimatorStateNode, AnimatorTransition,
-    CurveInterpMode, TimelinePlayer,
+    AnimatorParam, AnimatorParamValue, AnimatorStateNode, AnimatorTransition,
+    CurveInterpMode,
 };
 use me_app::{App, Time};
 use me_ecs::LocalTransform;
@@ -216,7 +216,7 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
                 state.log("INFO", format!("Recorded Position, Rotation and Scale @ {time:.3}s"));
             }
         }
-        "TlSaveAssetBtn" => save_timeline_asset(state, app),
+        "TlSaveAssetBtn" => state.save_animation(app, crate::state::CompKind::Timeline),
         "TlClearKeysBtn" => {
             fields::timeline(state, app, |tl| {
                 tl.translation_keys.clear();
@@ -348,7 +348,7 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
         "AnimTab_Layers" => state.tools.anim_sidebar = AnimatorSidebarTab::Layers,
         "AnimLiveLinkBtn" => state.tools.anim_live_link = !state.tools.anim_live_link,
         "AnimResetViewBtn" => state.tools.anim_pan = [16.0, 14.0],
-        "AnimSaveAssetBtn" => if !crate::inspector_anim2d::save_controller(state) { save_animator_asset(state, app); },
+        "AnimSaveAssetBtn" => if !crate::inspector_anim2d::save_controller(state) { state.save_animation(app, crate::state::CompKind::Animator); },
         "AnimBeginTransBtn" => {
             if let AnimatorSelection::State(si) = state.tools.anim_selected {
                 state.tools.anim_pending_src = crate::inspector_anim2d::graph(state, app).and_then(|ctrl| ctrl.states.get(si).map(|st| st.name.clone()));
@@ -415,34 +415,6 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
         _ => return false,
     }
     true
-}
-
-fn save_timeline_asset(state: &mut EditorState, app: &App) {
-    let Some(e) = state.inspected_entity() else { return };
-    let Some(tl) = app.world.get::<TimelinePlayer>(e) else { return };
-    let dir = state.assets_root.join("Animations");
-    let _ = std::fs::create_dir_all(&dir);
-    let out = dir.join("HeroClip.timeline.ron");
-    if let Ok(txt) = ron::ser::to_string_pretty(tl, ron::ser::PrettyConfig::default())
-        && std::fs::write(&out, txt).is_ok()
-    {
-        state.refresh_assets();
-        state.log("INFO", format!("Saved Timeline clip -> '{}'", state.asset_rel(&out)));
-    }
-}
-
-fn save_animator_asset(state: &mut EditorState, app: &App) {
-    let Some(e) = state.inspected_entity() else { return };
-    let Some(ctrl) = app.world.get::<AnimatorController>(e) else { return };
-    let dir = state.assets_root.join("Animations");
-    let _ = std::fs::create_dir_all(&dir);
-    let out = dir.join(format!("{}.controller.ron", ctrl.controller_name));
-    if let Ok(txt) = ron::ser::to_string_pretty(ctrl, ron::ser::PrettyConfig::default())
-        && std::fs::write(&out, txt).is_ok()
-    {
-        state.refresh_assets();
-        state.log("INFO", format!("Saved AnimatorController -> '{}'", state.asset_rel(&out)));
-    }
 }
 
 fn export_build_manifest(state: &mut EditorState) {

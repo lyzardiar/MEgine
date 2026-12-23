@@ -239,6 +239,7 @@ fn default_true() -> bool {
 
 /// Multi-track deterministic timeline player driving Position, Rotation, and Scale keyframes.
 #[derive(Component, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TimelinePlayer {
     #[serde(default = "default_clip_dur")]
     pub duration: f32,
@@ -259,6 +260,24 @@ pub struct TimelinePlayer {
 }
 
 impl TimelinePlayer {
+    /// Validate authored input before changing the scene. Cropped keys survive duration edits.
+    pub fn validate_asset(&self) -> Result<(), String> {
+        if !self.duration.is_finite() || self.duration <= 0.0 || !(0.0..=self.duration).contains(&self.time) {
+            return Err("Invalid Timeline duration or playhead".into());
+        }
+        fn track<T>(keys: &[(f32, T)], label: &str, valid: impl Fn(&T) -> bool) -> Result<(), String> {
+            for (i, (time, value)) in keys.iter().enumerate() {
+                if !time.is_finite() || *time < 0.0 || i > 0 && *time - keys[i - 1].0 < KEY_EPS || !valid(value) {
+                    return Err(format!("Invalid {label} key #{i}"));
+                }
+            }
+            Ok(())
+        }
+        track(&self.translation_keys, "Position", |v| v.is_finite())?;
+        track(&self.rotation_keys, "Rotation", |q| q.is_normalized())?;
+        track(&self.scale_keys, "Scale", |v| v.is_finite())
+    }
+
     pub fn evaluate_translation(&self) -> Option<Vec3> {
         self.evaluate_translation_at(self.time)
     }

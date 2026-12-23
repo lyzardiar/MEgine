@@ -245,6 +245,7 @@ pub enum OpenMenu {
     ShadowModePick,
     LightTypePick,
     MaterialPick,
+    AnimationPick(CompKind),
     TexturePick(crate::asset_db::MaterialMap),
     TagPick,
     LayerPick,

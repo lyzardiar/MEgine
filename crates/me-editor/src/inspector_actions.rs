@@ -187,6 +187,13 @@ pub fn handle_inspector_command(
     let Some(e) = state.inspected_entity() else { return false };
     if let Some((prefix, suffix)) = name.split_once('_') {
         let index = suffix.strip_prefix("Asset_").and_then(|s| s.parse::<usize>().ok());
+        if matches!(prefix, "PickTimeline" | "PickAnimator") {
+            let kind = if prefix == "PickTimeline" { CompKind::Timeline } else { CompKind::Animator };
+            if let Some(path) = index.and_then(|i| state.asset_index.get(i)).map(|a| a.path.clone())
+                && let Err(err) = state.apply_animation(e, kind, &path, app, crate::asset_db::animation::Destination::Field)
+            { state.log("ERR", format!("Apply {} failed: {err}", kind.label())); }
+            return true;
+        }
         if prefix == "PickMaterial" {
             if let Some(path) = index.and_then(|i| state.asset_index.get(i)).filter(|a| a.is_material()).map(|a| a.path.clone()) {
                 state.open_asset(&path, app, renderer);

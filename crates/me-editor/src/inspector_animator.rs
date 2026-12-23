@@ -8,9 +8,8 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, content: UiNodeId, c
     let sec = ui::section_body(tree, "InspAnimBody");
     tree.add_child(content, sec);
     let row = ui::property_rows(tree, sec, "AnimCtrlRow", "Controller", 164.0, 4.0).1;
-    let label = kit::text_grow(tree, "AnimCtrlRow::v", &ctrl.controller_name, 12.0, pk::HI, FontKind::Sans);
-    tree.get_mut(label).unwrap().accessible_label = Some(ctrl.controller_name.clone());
-    tree.add_child(row, label);
+    let field = super::animation_picker(tree, state, "AnimatorPickBtn", &ctrl.controller_name, crate::state::CompKind::Animator);
+    tree.add_child(row, field);
     let open = kit::text_btn(tree, state, "CtrlOpenGraph", None, "Open", false, 22.0, true, false, pk::PINK);
     tree.add_child(row, open);
     for (id, label, value, color) in [

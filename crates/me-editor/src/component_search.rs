@@ -1,4 +1,4 @@
-//! Filter and keyboard navigation for Inspector component, mesh, material and texture pickers.
+//! Filter and keyboard navigation for Inspector component and asset pickers.
 
 use crate::{kit, menu_engine::{MenuEntry, item_ex}, state::{EditorState, OpenMenu}};
 use me_app::App;
@@ -18,7 +18,7 @@ pub(crate) struct Search {
 }
 
 pub(crate) fn active(menu: OpenMenu) -> bool {
-    matches!(menu, OpenMenu::AddComponent | OpenMenu::MeshPick | OpenMenu::MaterialPick | OpenMenu::TexturePick(_))
+    matches!(menu, OpenMenu::AddComponent | OpenMenu::MeshPick | OpenMenu::MaterialPick | OpenMenu::AnimationPick(_) | OpenMenu::TexturePick(_))
 }
 
 pub(crate) fn reset(state: &mut EditorState) {
@@ -93,6 +93,7 @@ pub(crate) fn entries(state: &EditorState, app: &App) -> (Vec<MenuEntry>, Option
             OpenMenu::AddComponent => "No matching components",
             OpenMenu::MeshPick => "No matching meshes",
             OpenMenu::MaterialPick => "No matching materials",
+            OpenMenu::AnimationPick(_) => "No matching animation assets",
             _ => "No matching textures",
         };
         return (vec![item_ex("AddComp_NoMatches", None, message, "", false, false)], None);
@@ -107,7 +108,7 @@ fn results<'a>(state: &'a EditorState, app: &App) -> std::borrow::Cow<'a, [MenuE
     let search = &state.component_search;
     let mesh = state.inspected_entity().and_then(|e| app.world.get::<me_render::MeshRenderer>(e));
     let entries = match state.open_menu {
-        OpenMenu::TexturePick(_) | OpenMenu::MaterialPick => {
+        OpenMenu::TexturePick(_) | OpenMenu::MaterialPick | OpenMenu::AnimationPick(_) => {
             return Cow::Borrowed(search.assets.get_or_init(|| {
                 let asset = crate::asset_db::material_inspector::preview(state);
                 let maps = crate::asset_db::material_inspector::maps(state).or_else(|| state.inspected_entity().and_then(|e| app.world.get(e)));
@@ -192,6 +193,8 @@ pub(crate) fn input(tree: &mut UiTree, state: &EditorState, menu: UiNodeId) {
     let hint = match state.open_menu {
         OpenMenu::MeshPick => "Search meshes...",
         OpenMenu::MaterialPick => "Search materials...",
+        OpenMenu::AnimationPick(crate::state::CompKind::Animator) => "Search controllers...",
+        OpenMenu::AnimationPick(_) => "Search timelines...",
         OpenMenu::TexturePick(_) => "Search textures...",
         _ => "Search components...",
     };

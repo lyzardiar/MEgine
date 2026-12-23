@@ -334,12 +334,14 @@ pub fn attach_active_popover(
         OpenMenu::DockTabContext => ("__ANCHOR__", build_dock_tab_context_menu(state)),
         OpenMenu::ConsoleContext => ("__CONTEXT__", build_console_context_menu(state)),
         OpenMenu::AnimatorContext => ("__CONTEXT__", crate::context_menus::build_animator_context_menu(state)),
-        OpenMenu::AddComponent | OpenMenu::MeshPick | OpenMenu::MaterialPick | OpenMenu::TexturePick(_) => {
+        OpenMenu::AddComponent | OpenMenu::MeshPick | OpenMenu::MaterialPick | OpenMenu::AnimationPick(_) | OpenMenu::TexturePick(_) => {
             let (entries, focus) = crate::component_search::entries(state, app);
             search_focus = focus;
             let anchor = match state.open_menu {
                 OpenMenu::MeshPick => "InspMeshField",
                 OpenMenu::MaterialPick => "MaterialPickBtn",
+                OpenMenu::AnimationPick(crate::state::CompKind::Animator) => "AnimatorPickBtn",
+                OpenMenu::AnimationPick(_) => "TimelinePickBtn",
                 OpenMenu::TexturePick(map) => map.button(),
                 _ => "OpenAddCompBtn",
             };
@@ -588,13 +590,22 @@ pub(crate) fn mesh_entries(mesh: Option<&MeshRenderer>, state: &EditorState) -> 
 
 pub(crate) fn asset_entries(state: &EditorState, mesh: Option<&MeshRenderer>, maps: Option<&me_scene::MaterialMaps>, query: &str) -> Vec<MenuEntry> {
     let map = match state.open_menu { OpenMenu::TexturePick(map) => Some(map), _ => None };
-    let prefix = map.map_or("PickMaterial", |map| map.prefix());
+    let (prefix, icon) = match state.open_menu {
+        OpenMenu::AnimationPick(crate::state::CompKind::Animator) => ("PickAnimator", ic::GIT_BRANCH),
+        OpenMenu::AnimationPick(_) => ("PickTimeline", ic::ACTIVITY),
+        OpenMenu::TexturePick(map) => (map.prefix(), ic::IMAGE),
+        _ => ("PickMaterial", ic::CIRCLE),
+    };
     let selected = map.and_then(|map| maps?.get(map)).map(|reference| state.project_textures.resolved(reference).path.as_str());
     let query = query.to_lowercase();
     let words: Vec<_> = query.split_whitespace().collect();
     let matches = |text: &str| words.iter().all(|word| text.contains(word));
     let mut files = Vec::new();
-    let accepts = if map.is_some() { crate::state::DiskAssetEntry::is_material_texture } else { crate::state::DiskAssetEntry::is_material };
+    let accepts = |e: &crate::state::DiskAssetEntry| match state.open_menu {
+        OpenMenu::AnimationPick(kind) => !e.is_dir && crate::asset_db::animation::kind(&e.path) == Some(kind),
+        OpenMenu::TexturePick(_) => e.is_material_texture(),
+        _ => e.is_material(),
+    };
     for (idx, e) in state.asset_index.iter().enumerate().filter(|(_, e)| accepts(e)) {
         let path = state.rel_path(&e.path);
         if words.is_empty() || matches(&path.to_lowercase()) { files.push((e.name.as_str(), path, idx)); }
@@ -607,7 +618,6 @@ pub(crate) fn asset_entries(state: &EditorState, mesh: Option<&MeshRenderer>, ma
     }
     for (name, path, idx) in files {
         let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
-        let icon = if map.is_some() { ic::IMAGE } else { ic::CIRCLE };
         out.push(item_ex(format!("{prefix}_Asset_{idx}"), Some(icon), name, dir, true, selected == Some(path.as_str())));
     }
     out

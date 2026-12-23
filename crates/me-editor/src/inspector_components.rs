@@ -6,7 +6,7 @@ use crate::insp_widgets::{checkbox_row, component_header, prop_row, section_body
 use crate::kit;
 use crate::mesh_inspector::build_glb_model_inspector;
 use crate::panels::asset_icon;
-use crate::state::EditorState;
+use crate::state::{CompKind, EditorState, OpenMenu};
 use crate::theme_ext::pk;
 use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
@@ -18,6 +18,16 @@ pub(crate) mod physics_3d;
 use me_ui::icons::lucide as ic;
 use me_ui::{FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::path::Path;
+
+fn animation_picker(tree: &mut UiTree, state: &EditorState, id: &str, value: &str, kind: CompKind) -> UiNodeId {
+    let field = crate::insp_widgets::picker_field(tree, state, id, None, value, state.open_menu == OpenMenu::AnimationPick(kind));
+    let node = tree.get_mut(field).unwrap();
+    node.accessible_label = Some(format!("{}: {value}", kind.label()));
+    node.style.pad = Some([4.0, 0.0, 3.0, 0.0]);
+    node.style.gap = 2.0;
+    crate::controls::material_drop::highlight(state, tree, field);
+    field
+}
 
 pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId, e: Entity) {
     let width = crate::insp_widgets::inspector_available_width(tree, content);
@@ -42,15 +52,9 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
             inspector_slider(tree, state, sec, "Slider_TlDur", "Duration (s)", tl.duration);
             checkbox_row(tree, sec, "TlPlayToggle", if state.is_playing { "Playing" } else if width < 260.0 { "Auto Play" } else { "Play On Start" }, tl.playing);
             checkbox_row(tree, sec, "TlLoopToggle", "Looping", tl.looping);
-            let kr = crate::insp_widgets::property_rows(tree, sec, "TlKeysRow", "Keyframes", 140.0, 4.0).1;
-            let kl = kit::text_grow(
-                tree,
-                "TlKeys::lbl",
-                &format!("{}p · {}r · {}s", tl.translation_keys.len(), tl.rotation_keys.len(), tl.scale_keys.len()),
-                11.5,
-                pk::MUTED,
-                FontKind::Mono,
-            );
+            let kr = crate::insp_widgets::property_rows(tree, sec, "TlKeysRow", "Keyframes", 164.0, 4.0).1;
+            let counts = format!("{}p · {}r · {}s", tl.translation_keys.len(), tl.rotation_keys.len(), tl.scale_keys.len());
+            let kl = animation_picker(tree, state, "TimelinePickBtn", &counts, CompKind::Timeline);
             let open_tl = kit::text_btn(tree, state, "TlOpenWindow", None, "Open", false, 22.0, true, false, pk::PINK);
             tree.add_child(kr, kl);
             tree.add_child(kr, open_tl);

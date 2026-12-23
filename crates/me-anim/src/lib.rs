@@ -173,6 +173,48 @@ mod tests {
     }
 
     #[test]
+    fn timeline_asset_validation_accepts_legacy_tracks_and_rejects_ambiguous_data() {
+        let mut timeline: TimelinePlayer = ron::from_str(include_str!("../../../assets/sprite-canvas-animation/Legacy/Frozen.timeline.ron")).unwrap();
+        timeline.validate_asset().unwrap();
+        timeline.duration = 0.5;
+        timeline.validate_asset().unwrap();
+        let valid = timeline.clone();
+        for key in [0.0, -0.1, f32::NAN, f32::INFINITY] {
+            timeline.translation_keys[1].0 = key;
+            assert!(timeline.validate_asset().is_err());
+        }
+        timeline = valid.clone();
+        timeline.rotation_keys[0].1 = Quat::from_xyzw(0.0, 0.0, 0.0, 0.0);
+        assert!(timeline.validate_asset().is_err());
+        timeline = valid;
+        timeline.scale_keys.push((10.0, Vec3::splat(f32::INFINITY)));
+        assert!(timeline.validate_asset().is_err());
+        assert!(ron::from_str::<TimelinePlayer>("(controller_name: \"Idle\")").is_err());
+        ron::from_str::<TimelinePlayer>("(duration: 1.0)").unwrap().validate_asset().unwrap();
+    }
+
+    #[test]
+    fn animator_asset_validation_rejects_broken_graphs_before_use() {
+        let original: AnimatorController = ron::from_str(include_str!("../../../assets/sprite-canvas-animation/Legacy/HeroLocomotion.controller.ron")).unwrap();
+        original.validate_asset().unwrap();
+        let mut graph = original.clone();
+        graph.transitions[0].to_state = "Missing".into();
+        assert!(graph.validate_asset().is_err());
+        graph = original.clone();
+        graph.parameters.push(graph.parameters[0].clone());
+        assert!(graph.validate_asset().is_err());
+        graph = original.clone();
+        graph.states[0].position[0] = f32::NAN;
+        assert!(graph.validate_asset().is_err());
+        graph = original.clone();
+        graph.active_transition = Some((graph.transitions.len(), 0.0));
+        assert!(graph.validate_asset().is_err());
+        graph = original;
+        graph.transitions.iter_mut().find_map(|t| t.condition.as_mut()).unwrap().param = "Missing".into();
+        assert!(graph.validate_asset().is_err());
+    }
+
+    #[test]
     fn animator_controller_evaluates_parameter_and_trigger_transitions() {
         let mut ctrl = AnimatorController::default_locomotion();
         let mut tr = LocalTransform::IDENTITY;

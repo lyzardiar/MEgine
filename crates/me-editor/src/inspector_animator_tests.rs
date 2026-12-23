@@ -25,7 +25,7 @@ fn parameter_types_precision_and_keyboard_at_all_widths() {
         let before = p.ctrl().clone();
         let h = p.history().0;
         let tree = p.tree();
-        for id in ["AnimCtrlRow::v", "AnimDefaultRow::v", "AnimStateRow::v", "CtrlIntRow_3::lbl", "CtrlBool_1_Row::lbl"] { label_fits(&tree, id); }
+        for id in ["AnimatorPickBtn::lbl", "AnimDefaultRow::v", "AnimStateRow::v", "CtrlIntRow_3::lbl", "CtrlBool_1_Row::lbl"] { label_fits(&tree, id); }
         p.click("Slider_CtrlFloat_0_Val");
         p.replace_number("1.25e-1");
         p.tap(KeyCode::Tab);

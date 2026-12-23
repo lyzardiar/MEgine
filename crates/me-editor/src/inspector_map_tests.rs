@@ -147,7 +147,7 @@ fn saving_a_scene_refreshes_texture_hints_but_keeps_missing_and_inherited_maps()
     assert_eq!(scene, original);
 }
 
-fn project_drag(p: &mut Probe, path: &Path, field: &str) {
+pub(super) fn project_drag(p: &mut Probe, path: &Path, field: &str) {
     p.state.open_folder(path.parent().unwrap().into());
     let id = format!("ProjItem_{}", p.state.project_items().iter().position(|a| a.path == path).unwrap());
     let mut tree = p.tree();

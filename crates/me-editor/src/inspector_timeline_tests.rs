@@ -2,6 +2,9 @@ use super::*;
 use me_anim::{CurveInterpMode, TimelinePlayer};
 use me_base::{Quat, Vec3};
 
+#[path = "inspector_animation_asset_tests.rs"]
+mod assets;
+
 fn timeline() -> Probe {
     let mut p = Probe::empty(320.0);
     p.app.world.entity_mut(p.entity).insert(TimelinePlayer {

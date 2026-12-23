@@ -294,6 +294,50 @@ impl AnimatorController {
         }
     }
 
+    /// Validate a controller asset before replacing an entity graph.
+    pub fn validate_asset(&self) -> Result<(), String> {
+        let mut params = std::collections::HashSet::new();
+        for p in &self.parameters {
+            if p.name.trim().is_empty() || !params.insert(p.name.as_str()) || matches!(p.value, AnimatorParamValue::Float(v) if !v.is_finite()) {
+                return Err(format!("Invalid or duplicate parameter '{}'", p.name));
+            }
+        }
+        let mut states = std::collections::HashSet::new();
+        for s in &self.states {
+            if s.name.trim().is_empty() || !states.insert(s.name.as_str()) || s.duration < 0.0
+                || !s.position.into_iter().chain([s.speed, s.duration, s.bob_amp, s.spin_deg]).all(f32::is_finite)
+            {
+                return Err(format!("Invalid or duplicate state '{}'", s.name));
+            }
+            if let Some(tree) = &s.blend_tree_1d { tree.validate(&self.parameters).map_err(|err| err.to_string())?; }
+            if let Some(tree) = &s.blend_tree_2d_directional { tree.validate(&self.parameters)?; }
+        }
+        if !states.contains(self.default_state.as_str()) && !(states.is_empty() && self.default_state.is_empty())
+            || !self.current_state.is_empty() && !states.contains(self.current_state.as_str())
+        {
+            return Err("Missing default or current Animator state".into());
+        }
+        if !self.entry_pos.into_iter().chain(self.any_state_pos).chain(self.exit_pos).chain([self.state_time, self.normalized_time]).all(f32::is_finite)
+            || self.active_transition.is_some_and(|(i, p)| i >= self.transitions.len() || !(0.0..=1.0).contains(&p))
+        {
+            return Err("Invalid Animator position, time or active transition".into());
+        }
+        for (i, t) in self.transitions.iter().enumerate() {
+            if t.from_state != "Any State" && !states.contains(t.from_state.as_str()) || !states.contains(t.to_state.as_str())
+                || !t.duration.is_finite() || t.duration < 0.0 || !t.exit_time.is_finite() || t.exit_time < 0.0
+                || t.condition.as_ref().is_some_and(|c| !c.threshold.is_finite() || !sub_state_machine_2d::valid_condition(&self.parameters, c))
+            {
+                return Err(format!("Invalid transition #{i} ({} -> {})", t.from_state, t.to_state));
+            }
+        }
+        if let Some(graph) = &self.sub_state_machine_2d { graph.validate(self)?; }
+        if let Some(layer) = &self.override_layer_2d {
+            OverrideLayer2D::validate_weight(layer.weight)?;
+            layer.validate_graph(&self.parameters)?;
+        }
+        Ok(())
+    }
+
     pub fn incompatible_3d_extension(&self) -> Option<&'static str> {
         if self.override_layer_2d.is_some() { return Some("override_layer_2d"); }
         self.sub_state_machine_2d.as_ref().map(|_| "sub_state_machine_2d")

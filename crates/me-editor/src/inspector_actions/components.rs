@@ -88,7 +88,7 @@ pub(crate) fn supports(kind: Kind) -> bool {
     matches!(kind, Kind::Transform | Kind::MeshFilter | Kind::MeshRenderer | Kind::Material | Kind::DirectionalLight | Kind::PointLight | Kind::SpotLight | Kind::Camera | Kind::Timeline | Kind::Animator)
 }
 
-fn exists(app: &App, e: Entity, kind: Kind) -> bool {
+pub(crate) fn exists(app: &App, e: Entity, kind: Kind) -> bool {
     match kind {
         Kind::MeshRenderer | Kind::MeshFilter | Kind::Material => app.world.get::<MeshRenderer>(e).is_some(),
         Kind::Camera => app.world.get::<Camera3D>(e).is_some(),
@@ -156,6 +156,21 @@ pub(crate) fn commit(state: &mut EditorState, app: &mut App, e: Entity, kind: Ki
         return;
     }
     state.commit_tx(app, TransactionBatch { label: format!("{verb} {}", kind.label()), ops: vec![value.op(e)] });
+}
+
+pub(crate) fn apply_animation(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind, value: Value) -> Result<(), String> {
+    if state.locked_entities.contains(&e.to_bits()) || app.world.get_entity(e).is_err() { return Err("Target is locked or missing".into()); }
+    if Value::read(app, e, kind).as_ref() == Some(&value) { return Ok(()); }
+    let mut ops = Vec::new();
+    if let Value::Timeline(tl) = &value {
+        let before = app.world.get::<LocalTransform>(e).ok_or("Timeline requires a Transform")?;
+        let mut tr = *before;
+        tl.apply_to_transform(&mut tr);
+        if tr != *before { ops.push(Value::Transform(tr).op(e)); }
+    }
+    ops.push(value.op(e));
+    state.commit_tx(app, TransactionBatch { label: format!("Apply {}", kind.label()), ops }).ok_or("Unable to apply animation")?;
+    Ok(())
 }
 
 fn remove_op(e: Entity, kind: Kind) -> Option<SceneOp> {

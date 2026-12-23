@@ -1,7 +1,7 @@
-//! Material and texture drags share Project's click threshold. Only a completed drop edits a mesh.
-use crate::asset_db::{MaterialMap, MaterialMapUi, material_inspector::{Target, target}};
+//! Project asset drags defer selection until a click, so the original Inspector remains a drop target.
+use crate::asset_db::{MaterialMap, MaterialMapUi, animation::{self, Destination}, material_inspector::{Target, target}};
 use crate::controls_ctx::{find_named_rect, hover_name};
-use crate::state::{DiskAssetEntry, EditorState};
+use crate::state::{CompKind as Kind, DiskAssetEntry, EditorState};
 use me_app::App;
 use me_ecs::Entity;
 use me_render::{MeshRenderer, SceneRenderer};
@@ -11,32 +11,49 @@ use std::path::Path;
 pub(crate) struct Drag {
     owner: Option<Target>,
     revision: u64,
-    material: bool,
+    source: Source,
     hover: Option<(&'static str, bool)>,
 }
 
-fn slot(name: &str) -> Option<(&'static str, Option<MaterialMap>)> {
-    if name == "MaterialPickBtn" { return Some(("MaterialPickBtn", None)); }
-    MaterialMap::ALL.into_iter().find(|map| name == map.button()).map(|map| (map.button(), Some(map)))
+#[derive(Clone, Copy, PartialEq)]
+enum Source { Material, Texture, Animation(Kind) }
+
+fn source(asset: &DiskAssetEntry) -> Option<Source> {
+    if asset.is_dir { return None; }
+    if asset.is_material() { return Some(Source::Material); }
+    if asset.is_material_texture() { return Some(Source::Texture); }
+    animation::kind(&asset.path).map(Source::Animation)
+}
+
+fn slot(name: &str) -> Option<(&'static str, Source)> {
+    match name {
+        "MaterialPickBtn" => Some(("MaterialPickBtn", Source::Material)),
+        "TimelinePickBtn" => Some(("TimelinePickBtn", Source::Animation(Kind::Timeline))),
+        "AnimatorPickBtn" => Some(("AnimatorPickBtn", Source::Animation(Kind::Animator))),
+        _ => MaterialMap::ALL.into_iter().find(|map| name == map.button()).map(|map| (map.button(), Source::Texture)),
+    }
 }
 
 impl Drag {
-    fn accepts(&self, state: &EditorState, map: Option<MaterialMap>) -> bool {
-        self.material == map.is_none() && self.revision == state.asset_index_revision && self.owner == target(state)
-            && self.owner.as_ref().is_some_and(|owner| !matches!(owner, Target::Mesh(e) if state.locked_entities.contains(&e.to_bits())))
+    fn accepts(&self, state: &EditorState, expected: Source) -> bool {
+        self.source == expected && self.revision == state.asset_index_revision && self.owner == target(state)
+            && self.owner.as_ref().is_some_and(|owner| match owner {
+                Target::Mesh(e) => !state.locked_entities.contains(&e.to_bits()),
+                Target::Asset(_) => !matches!(expected, Source::Animation(_)),
+            })
     }
 }
 
 pub(super) fn begin(state: &mut EditorState, tree: &UiTree, asset: &DiskAssetEntry) -> bool {
-    let material = asset.is_material();
-    if !material && (!asset.is_material_texture() || find_named_rect(tree, "InspMaterialBody").is_none() && find_named_rect(tree, "InspMeshRendererBody").is_none()) { return false; }
-    state.material_drag = Some(Drag { owner: target(state), revision: state.asset_index_revision, material, hover: None });
+    let Some(source) = source(asset) else { return false; };
+    if source == Source::Texture && find_named_rect(tree, "InspMaterialBody").is_none() && find_named_rect(tree, "InspMeshRendererBody").is_none() { return false; }
+    state.material_drag = Some(Drag { owner: target(state), revision: state.asset_index_revision, source, hover: None });
     true
 }
 
 pub(super) fn hover(state: &mut EditorState, tree: Option<&UiTree>, [x, y]: [f32; 2]) {
     if let Some(mut drag) = state.material_drag.take() {
-        drag.hover = tree.and_then(|tree| slot(&hover_name(tree, x, y))).map(|(id, map)| (id, drag.accepts(state, map)));
+        drag.hover = tree.and_then(|tree| slot(&hover_name(tree, x, y))).map(|(id, expected)| (id, drag.accepts(state, expected)));
         state.material_drag = Some(drag);
     }
 }
@@ -61,30 +78,39 @@ fn scene_target(state: &EditorState, app: &mut App, renderer: Option<&SceneRende
 }
 
 pub(super) fn drop_asset(drag: Drag, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>, tree: &UiTree, cursor: [f32; 2], hit: &str, path: &Path) -> bool {
-    let (target, map) = if let Some((_, map)) = slot(hit) {
-        if !drag.accepts(state, map) {
+    let (target, dest) = if let Some((_, expected)) = slot(hit) {
+        if !drag.accepts(state, expected) {
             state.status_message = if drag.revision != state.asset_index_revision { "Drop cancelled: Project contents changed" }
-                else if drag.material != map.is_none() { "Drop a material on Element 0 or an image on a texture field" }
+                else if drag.source != expected && matches!(expected, Source::Animation(_)) { "Drop a matching Timeline or Animator asset on this field" }
+                else if drag.source != expected { "Drop a material on Element 0 or an image on a texture field" }
                 else { "Drop cancelled: object is locked or selection changed" }.into();
             return true;
         }
-        (match drag.owner { Some(Target::Mesh(e)) => Some(e), _ => None }, map)
-    } else if drag.material && hit.starts_with("EntityRow_") {
-        (hit["EntityRow_".len()..].parse().ok().map(Entity::from_bits), None)
-    } else if drag.material && hit == "scene_view" && !state.scene_is_2d {
-        (scene_target(state, app, renderer.as_deref(), tree, cursor), None)
+        (match drag.owner { Some(Target::Mesh(e)) => Some(e), _ => None }, Destination::Field)
+    } else if drag.source != Source::Texture && let Some(bits) = hit.strip_prefix("EntityRow_") {
+        (bits.parse().ok().map(Entity::from_bits), Destination::Hierarchy)
+    } else if drag.source == Source::Material && hit == "scene_view" && !state.scene_is_2d {
+        (scene_target(state, app, renderer.as_deref(), tree, cursor), Destination::Hierarchy)
     } else { return false; };
-    let index = state.asset_index.iter().position(|item| item.path == path && if drag.material { item.is_material() } else { item.is_material_texture() });
+    let index = state.asset_index.iter().position(|item| item.path == path && source(item) == Some(drag.source));
     let Some(index) = index.filter(|_| drag.revision == state.asset_index_revision && path.is_file()) else {
         state.status_message = "Drop cancelled: Project contents changed".into();
         return true;
     };
-    if let Some(map) = map {
-        state.assign_project_texture(index, map, app, renderer);
-    } else if let Some(target) = target.filter(|e| app.world.get::<MeshRenderer>(*e).is_some()) {
-        if let Err(error) = state.apply_material_to(target, path, app, renderer) { state.log("ERR", format!("Apply material failed: {error}")); }
-    } else {
-        state.status_message = "Drop on an object with a Mesh Renderer".into();
+    match drag.source {
+        Source::Texture => {
+            if let Some(map) = MaterialMap::ALL.into_iter().find(|map| hit == map.button()) { state.assign_project_texture(index, map, app, renderer); }
+        }
+        Source::Animation(kind) => {
+            if let Some(e) = target && let Err(err) = state.apply_animation(e, kind, path, app, dest) {
+                state.log("ERR", format!("Apply {} failed: {err}", kind.label()));
+            }
+        }
+        Source::Material => {
+            if let Some(e) = target.filter(|e| app.world.get::<MeshRenderer>(*e).is_some()) {
+                if let Err(error) = state.apply_material_to(e, path, app, renderer) { state.log("ERR", format!("Apply material failed: {error}")); }
+            } else { state.status_message = "Drop on an object with a Mesh Renderer".into(); }
+        }
     }
     true
 }

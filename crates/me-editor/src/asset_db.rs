@@ -4,7 +4,6 @@
 
 use crate::state::{AssetFavorite, AssetTypeFilter, DiskAssetEntry, EditorState, FocusPanel, FocusedInput};
 use me_agent::ContextAttachment;
-use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind, PrefabAssetIndex, SpriteKey, SpriteMode, SpriteSlice};
 use me_base::{AssetGuid, Vec3};
@@ -48,6 +47,8 @@ fn applied_slices(path: &Path) -> Option<AssetMeta> {
 }
 
 mod material;
+mod authored;
+pub(crate) mod animation;
 pub(crate) use material::{MaterialMapUi, inspector as material_inspector};
 pub(crate) use me_scene::MaterialMap;
 
@@ -179,7 +180,7 @@ impl EditorState {
     }
 
     pub fn refresh_assets(&mut self) {
-        if matches!(self.open_menu, crate::state::OpenMenu::TexturePick(_) | crate::state::OpenMenu::MaterialPick) { self.close_menus(); }
+        if matches!(self.open_menu, crate::state::OpenMenu::TexturePick(_) | crate::state::OpenMenu::AnimationPick(_) | crate::state::OpenMenu::MaterialPick) { self.close_menus(); }
         crate::render_texture_actions::refresh(self);
         self.script_ui.invalidate_assets();
         self.project_textures.invalidate();
@@ -310,7 +311,7 @@ impl EditorState {
         }
         let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         self.rename_asset_path = Some(p.clone());
-        self.asset_rename_draft = if let Some(ext) = material_inspector::suffix(p).filter(|_| p.is_file()) {
+        self.asset_rename_draft = if let Some((ext, _)) = authored::format(p).filter(|_| p.is_file()) {
             name[..name.len() - ext.len()].to_owned()
         } else if crate::localization_actions::is_table(p) { crate::localization_actions::table_stem(&name).to_owned() } else if me_asset::SpriteRig2DAsset::is_asset_path(p) { name.trim_end_matches(".spriterig.ron").to_owned() } else { name };
         self.focused_input = FocusedInput::ProjectRename;
@@ -326,7 +327,10 @@ impl EditorState {
         if new_name.is_empty() {
             return false;
         }
-        if let Some(ext) = material_inspector::suffix(&old_path).filter(|_| old_path.is_file()) && !new_name.to_ascii_lowercase().ends_with(ext) { new_name.push_str(ext); }
+        if let Some((ext, _)) = authored::format(&old_path).filter(|_| old_path.is_file()) {
+            if new_name.to_ascii_lowercase().ends_with(ext) { new_name.truncate(new_name.len() - ext.len()); }
+            new_name = format!("{}{ext}", authored::stem(&new_name, "Asset"));
+        }
         if crate::localization_actions::is_table(&old_path) { new_name = format!("{}{}", crate::localization_actions::table_stem(&new_name), me_asset::string_table::STRING_TABLE_SUFFIX); }
         if me_asset::SpriteRig2DAsset::is_asset_path(&old_path) && !new_name.ends_with(".spriterig.ron") { new_name.push_str(".spriterig.ron"); }
         if crate::timeline_2d_actions::is_clip(&old_path) && !new_name.ends_with(".anim2d.ron") {
@@ -427,8 +431,8 @@ impl EditorState {
         if !src.is_file() || !src.starts_with(&self.assets_root) {
             return;
         }
-        let material = material_inspector::suffix(&src);
-        let (stem, ext) = if let Some(ext) = material {
+        let format = authored::format(&src);
+        let (stem, ext) = if let Some((ext, _)) = format {
             let name = src.file_name().unwrap().to_string_lossy();
             (name[..name.len() - ext.len()].to_owned(), ext.into())
         } else {
@@ -439,14 +443,14 @@ impl EditorState {
         let mut idx = 1usize;
         loop {
             let dst = parent.join(format!("{stem}_Copy{idx}{ext}"));
-            if !dst.exists() && (material.is_none() || !AssetMeta::sidecar_path(&dst).exists()) {
-                let copied = if material.is_some() {
-                    std::fs::read(&src).and_then(|bytes| AssetMeta::create_asset(&dst, &self.rel_path(&dst), ImporterKind::Material, &bytes).map(|_| ()).map_err(std::io::Error::other))
+            if !dst.exists() && (format.is_none() || !AssetMeta::sidecar_path(&dst).exists()) {
+                let copied = if let Some((_, importer)) = format {
+                    std::fs::read(&src).and_then(|bytes| AssetMeta::create_asset(&dst, &self.rel_path(&dst), importer, &bytes).map(|_| ()).map_err(std::io::Error::other))
                 } else { std::fs::copy(&src, &dst).map(|_| ()) };
                 match copied {
                     Ok(_) => {
                         self.refresh_assets();
-                        if material.is_some() { crate::control_actions::inspect_asset(self, dst); }
+                        if matches!(format, Some((_, ImporterKind::Material))) { crate::control_actions::inspect_asset(self, dst); }
                         else { self.selected_asset = Some(dst); }
                         self.log("INFO", format!("Duplicated asset '{stem}_Copy{idx}{ext}'"));
                     }
@@ -516,7 +520,7 @@ impl EditorState {
         loop {
             let fname = if idx == 1 { format!("{stem}.{ext}") } else { format!("{stem}_{idx}.{ext}") };
             let candidate = base.join(&fname);
-            if !candidate.exists() && (!matches!(kind, "prefab" | "material") || !AssetMeta::sidecar_path(&candidate).exists()) {
+            if !candidate.exists() && (!matches!(kind, "prefab" | "material" | "timeline") || !AssetMeta::sidecar_path(&candidate).exists()) {
                 let result = if kind == "prefab" {
                     let prefab_name = fname.trim_end_matches(".prefab.ron");
                     let version = me_scene::SCENE_SCHEMA_VERSION;
@@ -527,8 +531,8 @@ impl EditorState {
 )"#);
                     me_asset::create_prefab_asset(&self.project_root, &self.rel_path(&candidate), content.as_bytes())
                         .map(|_| ()).map_err(|err| err.to_string())
-                } else if kind == "material" {
-                    AssetMeta::create_asset(&candidate, &self.rel_path(&candidate), ImporterKind::Material, content.as_bytes()).map(|_| ()).map_err(|err| err.to_string())
+                } else if let Some((_, importer)) = authored::format(&candidate) {
+                    AssetMeta::create_asset(&candidate, &self.rel_path(&candidate), importer, content.as_bytes()).map(|_| ()).map_err(|err| err.to_string())
                 } else {
                     std::fs::write(&candidate, content).map_err(|err| err.to_string())
                 };
@@ -579,34 +583,9 @@ impl EditorState {
             self.focus_panel = FocusPanel::Project;
         } else if name.ends_with(".anim2d.ron") {
             crate::timeline_2d_actions::open_clip(self, app, path);
-        } else if name.ends_with(".timeline.ron") {
-            self.anim2d.legacy = true;
-            self.anim2d.exit_preview();
-            match std::fs::read_to_string(path).ok().and_then(|s| ron::from_str::<TimelinePlayer>(&s).ok()) {
-                Some(tl) => {
-                    if let Some(e) = self.inspected_entity() {
-                        crate::inspector_actions::components::commit(self, app, e, crate::state::CompKind::Timeline, crate::inspector_actions::components::Value::Timeline(Box::new(tl)), "Apply");
-                        self.open_dock_panel("timeline", "Timeline", &["project", "console"]);
-                        self.focus_panel = FocusPanel::Timeline;
-                    } else {
-                        self.log("WARN", format!("Select a GameObject first to attach '{name}'"));
-                    }
-                }
-                None => self.log("ERR", format!("Invalid Timeline RON '{name}'")),
-            }
-        } else if name.ends_with(".controller.ron") {
-            match std::fs::read_to_string(path).ok().and_then(|s| ron::from_str::<AnimatorController>(&s).ok()) {
-                Some(ctrl) => {
-                    if let Some(e) = self.inspected_entity() {
-                        crate::inspector_actions::components::commit(self, app, e, crate::state::CompKind::Animator, crate::inspector_actions::components::Value::Animator(Box::new(ctrl)), "Apply");
-                        self.open_dock_panel("animator", "Animator", &["scene_view", "game_view"]);
-                        self.focus_panel = FocusPanel::Animator;
-                    } else {
-                        self.log("WARN", format!("Select a GameObject first to attach '{name}'"));
-                    }
-                }
-                None => self.log("ERR", format!("Invalid AnimatorController RON '{name}'")),
-            }
+        } else if let Some(kind) = animation::kind(path) {
+            let Some(e) = self.inspected_entity() else { self.log("WARN", format!("Select a GameObject first to attach '{name}'")); return; };
+            if let Err(err) = self.apply_animation(e, kind, path, app, animation::Destination::Open) { self.log("ERR", format!("Apply '{name}' failed: {err}")); }
         } else if ext == "glb" || ext == "gltf" {
             if let Some(renderer) = renderer { self.instantiate_model_3d(app, renderer, path, None); }
         } else if ext == "hdr" {

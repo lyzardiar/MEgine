@@ -117,7 +117,7 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     );
     let add_s = kit::text_btn(tree, state, "AnimAddStateBtn", (!layers_compact).then_some(ic::PLUS), if narrow { "State" } else { "Add State" }, false, 21.0, true, false, pk::PINK);
     let rst_v = kit::icon_btn(tree, state, "AnimResetViewBtn", ic::CROSSHAIR, 22.0, 12.5, false, pk::TEXT);
-    let save_b = kit::text_btn(tree, state, "AnimSaveAssetBtn", (!layers_compact && !narrow).then_some(ic::SAVE), "Save", false, 21.0, true, false, pk::TEXT);
+    let save_b = kit::text_btn(tree, state, "AnimSaveAssetBtn", (!layers_compact && !narrow).then_some(ic::SAVE), if is_2d { "Save" } else { "Save As" }, false, 21.0, true, false, pk::TEXT);
     for b in [live_b, add_s, rst_v, save_b] {
         if state.is_playing && state.animator2d.active.is_some() && (b == add_s || b == save_b) { continue; }
         if split_toolbar && b == save_b {
