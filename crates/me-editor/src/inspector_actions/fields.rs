@@ -34,6 +34,8 @@ fn set_live(app: &mut App, e: Entity, value: Value) {
         Value::Camera(v) => set!(me_render::Camera3D, v),
         Value::Body3D(v) => set!(me_physics::RigidBody3D, v),
         Value::Collider3D(v) => set!(me_physics::Collider3D, v),
+        Value::Body2D(v) => set!(me_physics::RigidBody2D, v),
+        Value::Collider2D(v) => set!(me_physics::Collider2D, v),
         Value::Timeline(v) => set!(me_anim::TimelinePlayer, *v),
         Value::Transform(v) => set!(LocalTransform, v),
         Value::Animator(v) => set!(me_anim::AnimatorController, *v),

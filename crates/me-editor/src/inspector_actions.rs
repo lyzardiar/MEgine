@@ -37,6 +37,8 @@ pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
         "CompMenu_Camera" | "Fold_Camera" => Some(CompKind::Camera),
         "CompMenu_RigidBody" | "Fold_RigidBody" => Some(CompKind::RigidBody),
         "CompMenu_Collider" | "Fold_Collider" => Some(CompKind::Collider),
+        "P2BodyMenu" | "P2FoldBody" => Some(CompKind::RigidBody2D),
+        "P2ColliderMenu" | "P2FoldCollider" => Some(CompKind::Collider2D),
         "CompMenu_AudioSrc" | "Fold_Audio" => Some(CompKind::AudioSource),
         "CompMenu_AudioLst" | "Fold_AudioLst" => Some(CompKind::AudioListener),
         "CompMenu_Timeline" | "Fold_Timeline" => Some(CompKind::Timeline),
@@ -301,7 +303,7 @@ fn set_all_folds(state: &mut EditorState, collapsed: bool) {
     state.fold_mesh = collapsed;
     state.fold_material = collapsed;
     state.fold_light = collapsed;
-    for key in ["Fold_PointLight", "Fold_SpotLight"] {
+    for key in ["Fold_PointLight", "Fold_SpotLight", "P2FoldBody", "P2FoldCollider"] {
         if collapsed { state.canvas_fields_folded.insert(key); } else { state.canvas_fields_folded.remove(key); }
     }
     state.fold_camera = collapsed;

@@ -199,6 +199,7 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
     let can_paste = editable && if kind == CompKind::AudioSource { state.audio.copied_source.is_some() }
         else { state.copied_component.as_ref().is_some_and(|(source, _)| *source == kind) };
     let can_add = crate::inspector_actions::components::can_paste_new(state, app);
+    let remove = match kind { CompKind::RigidBody2D => "P2RemoveBody", CompKind::Collider2D => "P2RemoveCollider", _ => "CompCtx_Remove" };
     let mut entries = vec![
         item_ex("CompCtx_Reset", Some(ic::ROTATE_CCW), format!("Reset {}", kind.label()), if editable { "" } else { reason }, can_reset, false),
         MenuEntry::Separator,
@@ -206,7 +207,7 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
         item_ex("CompCtx_Paste", Some(ic::CLIPBOARD), "Paste Component Values", "", can_paste, false),
         item_ex("CompCtx_PasteNew", None, "Paste Component As New", "", can_add, false),
         MenuEntry::Separator,
-        item_ex("CompCtx_Remove", Some(ic::TRASH_2), if matches!(kind, CompKind::MeshFilter | CompKind::MeshRenderer) { "Remove Mesh Filter + Renderer" } else { "Remove Component" }, reason, can_remove, false),
+        item_ex(remove, Some(ic::TRASH_2), if matches!(kind, CompKind::MeshFilter | CompKind::MeshRenderer) { "Remove Mesh Filter + Renderer" } else { "Remove Component" }, reason, can_remove, false),
         MenuEntry::Separator,
         item("CompCtx_ExpandAll", Some(ic::CHEVRON_DOWN), "Expand All Components", ""),
         item("CompCtx_CollapseAll", Some(ic::CHEVRON_RIGHT), "Collapse All Components", ""),

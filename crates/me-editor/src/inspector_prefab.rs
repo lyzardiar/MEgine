@@ -431,6 +431,7 @@ pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
         CompKind::DirectionalLight => "dir_light", CompKind::PointLight => "point_light", CompKind::SpotLight => "spot_light",
         CompKind::Camera => "camera", CompKind::Timeline => "timeline", CompKind::Animator => "animator",
         CompKind::Light2D => "light_2d", CompKind::ShadowCaster2D => "shadow_caster_2d",
+        CompKind::RigidBody2D => "rigid_body_2d", CompKind::Collider2D => "collider_2d",
         CompKind::NavLink3D => "navmesh_link_3d",
         CompKind::ScriptSlot(slot) => return Some(format!("scripts.{slot}")),
         CompKind::GraphicEffect(kind) => kind.component(),

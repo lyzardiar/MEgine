@@ -538,10 +538,10 @@ pub(crate) fn component_menu(state: &EditorState, app: &App) -> MenuEntry {
         ("P2AddCircle", "Circle Collider 2D"), ("P2AddCapsule", "Capsule Collider 2D"),
         ("P2AddPolygon", "Polygon Collider 2D"), ("P2AddEdge", "Edge Collider 2D"),
     ].into_iter().map(|(id, name)| {
-        let entity = if matches!(id, "P2AddPolygon" | "P2AddEdge") { entity } else { state.inspected_entity() };
         let body = id == "P2AddBody";
         let present = entity.is_some_and(|e| if body { app.world.get::<RigidBody2D>(e).is_some() } else { app.world.get::<Collider2D>(e).is_some() });
-        let hint = if state.is_playing { "Read-only while playing" } else if entity.is_none() { "Select an object" }
+        let hint = if state.is_playing || state.is_paused { "Read-only while playing" } else if entity.is_none() { "Select an object" }
+            else if entity.is_some_and(|e| state.locked_entities.contains(&e.to_bits())) { "Object is locked" }
             else if entity.is_some_and(|e| app.world.get::<me_physics::CompositeCollider2D>(e).is_some()) { composite::GROUP_CONFLICT }
             else if present { if body { "Already added" } else { "Already added · use Shape to change" } } else { "" };
         item_ex(id, Some(ic::PACKAGE), name, hint, hint.is_empty(), false)
@@ -557,8 +557,6 @@ pub(crate) fn picker_entries(picker: &str) -> Option<Vec<MenuEntry>> {
         "P2BodyKind" => &[("P2KindFixed", "Fixed"), ("P2KindDynamic", "Dynamic"), ("P2KindKinematic", "Kinematic")],
         "P2Shape" => &[("P2ShapeBox", "Box"), ("P2ShapeCircle", "Circle"), ("P2ShapeCapsule", "Capsule"), ("P2ShapePolygon", "Polygon"), ("P2ShapeEdge", "Edge")],
         "P2Direction" => &[("P2DirectionX", "X"), ("P2DirectionY", "Y")],
-        "P2BodyMenu" => &[("P2RemoveBody", "Remove Component")],
-        "P2ColliderMenu" => &[("P2RemoveCollider", "Remove Component")],
         composite::MENU => &[(composite::REMOVE, "Remove Component")],
         _ => return None,
     };
@@ -672,7 +670,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         spawn_preset(state, app, title, kind, color);
         return true;
     }
-    let target = if matches!(name, "P2AddPolygon" | "P2AddEdge") && state.open_menu == OpenMenu::Component {
+    let target = if name.starts_with("P2Add") && state.open_menu == OpenMenu::Component {
         state.close_menus();
         state.selected
     } else { state.inspected_entity() };
@@ -695,10 +693,12 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         _ => false,
     };
     if pickable {
+        if let Some(kind) = crate::inspector_actions::comp_from_trigger(name) { state.context_comp = Some(kind); }
         state.open_menu = OpenMenu::CanvasPicker;
         state.canvas_picker = Some(name.into());
         return true;
     }
+    if state.is_paused || state.locked_entities.contains(&e.to_bits()) { return true; }
     if let Some(edit) = body_edit(name, body).or_else(|| collider_edit(name, collider)) {
         let label = if name.starts_with("P2Add") { "Add Physics 2D Component" }
             else if name.starts_with("P2Remove") { "Remove Physics 2D Component" } else { "Edit Physics 2D" };

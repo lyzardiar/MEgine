@@ -26,7 +26,7 @@ pub(crate) const REFERENCE: &str = "P2CompositeGroupReference";
 pub(crate) const SOURCE_STATUS: &str = "P2CompositeSourceStatus";
 pub(crate) const SOURCE_REASON: &str = "P2CompositeSourceReason";
 pub(crate) const ERROR: &str = "P2CompositeError";
-pub(super) const GROUP_CONFLICT: &str = "Group conflicts with a Rigidbody 2D, Collider 2D or Tilemap Collider 2D on this object";
+pub(crate) const GROUP_CONFLICT: &str = "Group conflicts with a Rigidbody 2D, Collider 2D or Tilemap Collider 2D on this object";
 
 pub(super) fn is_control(name: &str) -> bool {
     matches!(name, FOLD | MENU | ENABLED | MASK | MEMBERS | LOCATE | CHANGE | CLEAR | AUTHOR_OUTLINE) || name.starts_with(LOCATE_MEMBER)

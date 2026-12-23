@@ -5,7 +5,7 @@ use crate::state::{CompKind as Kind, EditorState, OpenMenu};
 use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
-use me_physics::{Collider3D, RigidBody3D};
+use me_physics::{Collider2D, Collider3D, RigidBody2D, RigidBody3D};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SpotLight};
 use me_scene::{CanvasComponentEdit as Edit, MaterialMaps, SceneOp, TransactionBatch};
 
@@ -19,6 +19,8 @@ pub(crate) enum Value {
     Camera(Camera3D),
     Body3D(RigidBody3D),
     Collider3D(Collider3D),
+    Body2D(RigidBody2D),
+    Collider2D(Collider2D),
     Timeline(Box<TimelinePlayer>),
     Animator(Box<AnimatorController>),
 }
@@ -37,6 +39,8 @@ impl Value {
             Kind::Camera => Self::Camera(*world.get(e)?),
             Kind::RigidBody => Self::Body3D(*world.get(e)?),
             Kind::Collider => Self::Collider3D(*world.get(e)?),
+            Kind::RigidBody2D => Self::Body2D(*world.get(e)?),
+            Kind::Collider2D => Self::Collider2D(world.get::<Collider2D>(e)?.clone()),
             Kind::Timeline => Self::Timeline(Box::new(world.get::<TimelinePlayer>(e)?.clone())),
             Kind::Animator => Self::Animator(Box::new(world.get::<AnimatorController>(e)?.clone())),
             _ => return None,
@@ -51,6 +55,8 @@ impl Value {
             Kind::PointLight => Self::Point(Default::default()),
             Kind::SpotLight => Self::Spot(Default::default()),
             Kind::Camera => Self::Camera(Camera3D { active: false, ..Default::default() }),
+            Kind::RigidBody2D => Self::Body2D(Default::default()),
+            Kind::Collider2D => Self::Collider2D(Default::default()),
             Kind::Timeline => Self::Timeline(Box::new(timeline())),
             Kind::Animator => Self::Animator(Box::default()),
             _ => return None,
@@ -84,6 +90,8 @@ impl Value {
             Self::Camera(v) => Edit::Camera(Some(v)),
             Self::Body3D(body) => return SceneOp::SetRigidBody3D { entity_bits: e.to_bits(), body: Some(body) },
             Self::Collider3D(collider) => return SceneOp::SetCollider3D { entity_bits: e.to_bits(), collider: Some(collider) },
+            Self::Body2D(body) => Edit::RigidBody2D(Some(body)),
+            Self::Collider2D(collider) => Edit::Collider2D(Some(collider)),
             Self::Timeline(v) => Edit::Timeline(Some(v)),
             Self::Animator(v) => Edit::Animator(Some(v)),
         };
@@ -92,7 +100,7 @@ impl Value {
 }
 
 pub(crate) fn supports(kind: Kind) -> bool {
-    matches!(kind, Kind::Transform | Kind::MeshFilter | Kind::MeshRenderer | Kind::Material | Kind::DirectionalLight | Kind::PointLight | Kind::SpotLight | Kind::Camera | Kind::RigidBody | Kind::Collider | Kind::Timeline | Kind::Animator)
+    matches!(kind, Kind::Transform | Kind::MeshFilter | Kind::MeshRenderer | Kind::Material | Kind::DirectionalLight | Kind::PointLight | Kind::SpotLight | Kind::Camera | Kind::RigidBody | Kind::Collider | Kind::RigidBody2D | Kind::Collider2D | Kind::Timeline | Kind::Animator)
 }
 
 pub(crate) fn exists(app: &App, e: Entity, kind: Kind) -> bool {
@@ -101,6 +109,8 @@ pub(crate) fn exists(app: &App, e: Entity, kind: Kind) -> bool {
         Kind::Camera => app.world.get::<Camera3D>(e).is_some(),
         Kind::RigidBody => app.world.get::<RigidBody3D>(e).is_some(),
         Kind::Collider => app.world.get::<Collider3D>(e).is_some(),
+        Kind::RigidBody2D => app.world.get::<RigidBody2D>(e).is_some(),
+        Kind::Collider2D => app.world.get::<Collider2D>(e).is_some(),
         Kind::DirectionalLight => app.world.get::<DirectionalLight>(e).is_some(),
         Kind::PointLight => app.world.get::<PointLight>(e).is_some(),
         Kind::SpotLight => app.world.get::<SpotLight>(e).is_some(),
@@ -119,12 +129,13 @@ fn blocked(state: &EditorState, app: &App, e: Entity, kind: Kind) -> &'static st
     else if app.world.get::<LocalTransform>(e).is_none() { "Select a GameObject" }
     else if !supports(kind) || matches!(kind, Kind::Transform | Kind::Material) { "Cannot add separately" }
     else if exists(app, e, kind) { "Already added" }
+    else if matches!(kind, Kind::RigidBody2D | Kind::Collider2D) && app.world.get::<me_physics::CompositeCollider2D>(e).is_some() { crate::physics_2d::composite::GROUP_CONFLICT }
     else if LIGHTS.contains(&kind) && LIGHTS.iter().any(|k| exists(app, e, *k)) { "Change Light Type" }
     else { "" }
 }
 
 pub(crate) fn editable(state: &EditorState, e: Entity, kind: Kind) -> bool {
-    !state.locked_entities.contains(&e.to_bits()) && (!(state.is_playing || state.is_paused) || !matches!(kind, Kind::RigidBody | Kind::Collider))
+    !state.locked_entities.contains(&e.to_bits()) && (!(state.is_playing || state.is_paused) || !matches!(kind, Kind::RigidBody | Kind::Collider | Kind::RigidBody2D | Kind::Collider2D))
 }
 
 pub(crate) fn can_paste_new(state: &EditorState, app: &App) -> bool {
@@ -173,6 +184,8 @@ pub(crate) fn commit(state: &mut EditorState, app: &mut App, e: Entity, kind: Ki
         match kind {
             Kind::RigidBody => state.fold_rigidbody = false,
             Kind::Collider => state.fold_collider = false,
+            Kind::RigidBody2D => { state.canvas_fields_folded.remove("P2FoldBody"); }
+            Kind::Collider2D => { state.canvas_fields_folded.remove("P2FoldCollider"); }
             _ => {}
         }
     }
@@ -250,6 +263,8 @@ pub(super) fn context(name: &str, state: &mut EditorState, app: &mut App, e: Ent
                 commit(state, app, e, kind, copy.clone().section(kind, app, e), "Paste");
             }
         }
+        "CompCtx_Remove" if kind == Kind::RigidBody2D => return crate::physics_2d::handle_command("P2RemoveBody", state, app),
+        "CompCtx_Remove" if kind == Kind::Collider2D => return crate::physics_2d::handle_command("P2RemoveCollider", state, app),
         "CompCtx_Remove" => {
             let reason = crate::inspector_camera_follow_2d::actions::camera_remove_reason(state, app, kind);
             if !reason.is_empty() { state.status_message = reason.into(); return true; }
