@@ -37,6 +37,8 @@ mod control_bindings;
 mod scrollbar_tests;
 pub mod format;
 mod material_maps;
+pub mod project_textures;
+pub use project_textures::ProjectTextures;
 pub use material_maps::{MaterialMap, MaterialMaps, TextureReference};
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scene_switch;

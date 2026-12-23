@@ -171,7 +171,8 @@ impl EditorCompositor {
     pub(crate) fn prepare_views(&mut self, app: &mut me_app::App, state: &mut crate::state::EditorState, paint: &PaintOutput) -> (crate::ViewportSceneSlot, crate::ViewportSceneSlot, crate::ViewportSceneSlot) {
         self.prepare_virtual_camera_preview(app, state, paint);
         state.sync_lod_scene_preview(app);
-        if state.sync_skinning_3d(app, Some(&mut self.scene_renderer)) { app.tick_edit_only(); }
+        let skin_changed = state.sync_skinning_3d(app, Some(&mut self.scene_renderer));
+        if state.sync_project_textures(app, &mut self.scene_renderer) || skin_changed { app.tick_edit_only(); }
         if !state.is_playing { me_scene::refresh_navmesh_editor_3d(&mut app.world, &state.project_root, |id| self.scene_renderer.cpu_mesh(id)); }
         crate::nav_actions::refresh_estimates(app, state, &self.scene_renderer);
         if paint.viewports.iter().any(|slot| slot.view_id == 1) { crate::mesh_inspector::sync_selected_glb_preview(state, &mut self.scene_renderer); }

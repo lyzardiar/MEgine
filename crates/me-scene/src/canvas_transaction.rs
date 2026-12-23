@@ -17,7 +17,7 @@ pub enum CanvasComponentEdit {
     Sibling(Option<u32>),
     Camera(Option<Camera3D>),
     Tag(Option<crate::SceneTag>),
-    Mesh(Option<me_render::MeshRenderer>),
+    Mesh(Option<me_render::MeshRenderer>, Option<Box<crate::MaterialMaps>>),
     DirectionalLight(Option<me_render::DirectionalLight>),
     PointLight(Option<me_render::PointLight>),
     SpotLight(Option<me_render::SpotLight>),
@@ -158,7 +158,11 @@ impl CanvasComponentEdit {
             Self::Sibling(index) => Self::Sibling(swap(&mut entity, &index.map(SiblingIndex)).map(|i| i.0)),
             Self::Camera(value) => Self::Camera(swap(&mut entity, value)),
             Self::Tag(value) => Self::Tag(swap(&mut entity, value)),
-            Self::Mesh(value) => Self::Mesh(swap(&mut entity, value)),
+            Self::Mesh(value, maps) => {
+                let before = swap(&mut entity, value);
+                let next = maps.as_deref().filter(|maps| value.is_some() && !maps.is_empty());
+                Self::Mesh(before, swap_ref(&mut entity, next).map(Box::new))
+            }
             Self::DirectionalLight(value) => Self::DirectionalLight(swap(&mut entity, value)),
             Self::PointLight(value) => Self::PointLight(swap(&mut entity, value)),
             Self::SpotLight(value) => Self::SpotLight(swap(&mut entity, &value.map(me_render::SpotLight::normalized))),

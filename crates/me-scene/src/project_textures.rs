@@ -1,0 +1,175 @@
+//! Resolve authored project maps once per asset refresh. Only GPU layers depend on the renderer.
+use crate::{MaterialMap, MaterialMaps, SceneAsset, TextureReference};
+use me_asset::{AssetMeta, ImporterKind};
+use me_base::AssetGuid;
+use me_ecs::World;
+use me_render::{MeshRenderer, SceneRenderer};
+use std::{collections::HashMap, fs, path::{Path, PathBuf}, sync::Weak, time::SystemTime};
+
+type GuidIndex = HashMap<AssetGuid, Option<PathBuf>>;
+
+#[derive(PartialEq, Eq, Clone, Copy)]
+struct Stamp { guid: Option<AssetGuid>, bytes: u64, modified: Option<SystemTime> }
+
+struct Source {
+    file: PathBuf,
+    reference: TextureReference,
+    stamp: Stamp,
+}
+
+#[derive(Default)]
+pub struct ProjectTextures {
+    project: PathBuf,
+    lifetime: Weak<()>,
+    by_guid: Option<GuidIndex>,
+    sources: HashMap<TextureReference, Result<Source, String>>,
+    layers: [HashMap<PathBuf, (Stamp, u32)>; 4],
+    bindings: [HashMap<TextureReference, u32>; 4],
+}
+
+pub fn texture_extension(ext: &str) -> bool { matches!(ext, "png" | "jpg" | "jpeg" | "webp" | "tga") }
+
+fn image_file(path: &Path) -> bool {
+    path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| texture_extension(&ext.to_ascii_lowercase()))
+}
+
+fn guid(file: &Path) -> Option<AssetGuid> {
+    let meta = AssetMeta::sidecar_path(file);
+    if meta.canonicalize().ok()? != meta { return None; }
+    let guid = AssetMeta::read(file, "", ImporterKind::TextureColor).ok()?.guid;
+    (!guid.is_zero()).then_some(guid)
+}
+
+// A lost hint may follow exactly one project texture with the recorded sidecar identity.
+fn index(root: &Path) -> GuidIndex {
+    let mut result = GuidIndex::new();
+    let mut dirs = vec![root.to_owned()];
+    while let Some(dir) = dirs.pop() {
+        let Ok(entries) = fs::read_dir(dir) else { continue; };
+        for entry in entries.flatten().filter(me_project::asset_entry_visible) {
+            let path = entry.path();
+            if path.is_dir() { dirs.push(path); }
+            else if image_file(&path) && let Some(id) = guid(&path) {
+                result.entry(id).and_modify(|value| *value = None).or_insert(Some(path));
+            }
+        }
+    }
+    result
+}
+
+fn locate(project: &Path, reference: &TextureReference, by_guid: &mut Option<GuidIndex>) -> Option<Source> {
+    let relative = me_project::relative_path(Path::new(&reference.path)).ok()?;
+    if !image_file(&relative) { return None; }
+    let root = project.canonicalize().ok()?;
+    let mount = me_project::asset_mount(&root).canonicalize().ok()?;
+    if !mount.starts_with(&root) { return None; }
+    let hint = me_project::contained_file(&root, &relative, "MissingTexture").ok()
+        .filter(|path| path.starts_with(&mount) && image_file(path));
+    let expected = reference.guid.filter(|id| !id.is_zero());
+    let (file, id) = match hint.map(|path| { let id = guid(&path); (path, id) }) {
+        Some((path, id)) if expected.is_none() || expected == id => (path, id),
+        _ => {
+            let id = expected?;
+            let path = by_guid.get_or_insert_with(|| index(&mount)).get(&id)?.as_ref()?;
+            let file = me_project::contained_file(&mount, path.strip_prefix(&mount).ok()?, "MissingTexture").ok()?;
+            if !image_file(&file) || guid(&file) != expected { return None; }
+            (file, expected)
+        }
+    };
+    let path = file.strip_prefix(&root).ok()?.to_str()?.replace('\\', "/");
+    let meta = file.metadata().ok()?;
+    let stamp = Stamp { guid: id, bytes: meta.len(), modified: meta.modified().ok() };
+    Some(Source { file, reference: TextureReference { path, guid: id }, stamp })
+}
+
+fn upload(renderer: Option<&mut SceneRenderer>, path: &Path, map: MaterialMap) -> Result<u32, String> {
+    let renderer = renderer.ok_or("Texture upload requires a renderer")?;
+    let rgba = image::open(path).map_err(|err| format!("{}: {err}", path.display()))?.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    let write = match map {
+        MaterialMap::Base => SceneRenderer::upload_albedo_rgba, MaterialMap::Normal => SceneRenderer::upload_normal_rgba,
+        MaterialMap::Orm => SceneRenderer::upload_orm_rgba, MaterialMap::Emission => SceneRenderer::upload_emissive_rgba,
+    };
+    Ok(write(renderer, w, h, rgba.as_raw()))
+}
+
+impl ProjectTextures {
+    pub fn invalidate(&mut self) {
+        self.sources.clear();
+        self.by_guid = None;
+        for bindings in &mut self.bindings { bindings.clear(); }
+    }
+
+    pub fn attach(&mut self, project: &Path, renderer: Option<&SceneRenderer>) {
+        if self.project != project { *self = Self { project: project.to_owned(), ..Default::default() }; }
+        let lifetime = renderer.map(SceneRenderer::material_layer_lifetime).unwrap_or_default();
+        if !self.lifetime.ptr_eq(&lifetime) {
+            self.lifetime = lifetime;
+            for layers in &mut self.layers { layers.clear(); }
+            self.invalidate();
+        }
+    }
+
+    /// Refresh hints in the saved document. Inherited Prefab fields stay identical to their source.
+    pub fn refresh_document_maps(project: &Path, scene: &mut SceneAsset) {
+        let mut sources = HashMap::new();
+        let mut by_guid = None;
+        for record in scene.entities.iter_mut().filter(|record| record.prefab_link.is_none()) {
+            let Some(mesh) = &mut record.mesh else { continue; };
+            for map in MaterialMap::ALL {
+                let Some(reference) = mesh.maps.get(map) else { continue; };
+                let source = sources.entry(reference.clone()).or_insert_with(|| locate(project, reference, &mut by_guid));
+                if let Some(source) = source && source.reference != *reference { mesh.maps.set(map, Some(source.reference.clone())); }
+            }
+        }
+    }
+
+    pub fn resolved<'a>(&'a self, reference: &'a TextureReference) -> &'a TextureReference {
+        self.sources.get(reference).and_then(|source| source.as_ref().ok()).map_or(reference, |source| &source.reference)
+    }
+
+    pub fn load_with(&mut self, reference: &TextureReference, map: MaterialMap, write: impl FnOnce(&Path, MaterialMap) -> Result<u32, String>) -> Result<u32, String> {
+        let source = match self.sources.get(reference) {
+            Some(source) => source,
+            None => self.sources.entry(reference.clone()).or_insert_with(|| {
+                locate(&self.project, reference, &mut self.by_guid).ok_or_else(|| format!("Missing or ambiguous texture '{}'", reference.path))
+            }),
+        }.as_ref().map_err(Clone::clone)?;
+        let layers = &mut self.layers[map as usize];
+        if let Some(&(stamp, layer)) = layers.get(&source.file) && stamp == source.stamp { return Ok(layer); }
+        let layer = write(&source.file, map)?;
+        if layer == 0 { return Err(format!("No {map:?} texture layer available for '{}'", source.reference.path)); }
+        layers.insert(source.file.clone(), (source.stamp, layer));
+        Ok(layer)
+    }
+
+    pub fn load(&mut self, project: &Path, reference: TextureReference, map: MaterialMap, renderer: Option<&mut SceneRenderer>) -> Result<(u32, TextureReference), String> {
+        self.attach(project, renderer.as_deref());
+        let layer = self.load_with(&reference, map, |path, map| upload(renderer, path, map))?;
+        self.bindings[map as usize].insert(reference.clone(), layer);
+        Ok((layer, self.resolved(&reference).clone()))
+    }
+
+    /// Only entities with project bindings participate. A failed channel stays unbound until refresh.
+    pub fn sync(&mut self, world: &mut World, project: &Path, renderer: &mut SceneRenderer) -> (bool, Vec<String>) {
+        if world.component_id::<MaterialMaps>().is_none() { return (false, Vec::new()); }
+        self.attach(project, Some(renderer));
+        let mut changed = false;
+        let mut warnings = Vec::new();
+        for (maps, mut mesh) in world.query::<(&MaterialMaps, &mut MeshRenderer)>().iter_mut(world) {
+            for map in MaterialMap::ALL {
+                let Some(reference) = maps.get(map) else { continue; };
+                let layer = if let Some(&layer) = self.bindings[map as usize].get(reference) { layer } else {
+                    let layer = self.load_with(reference, map, |path, map| upload(Some(renderer), path, map)).unwrap_or_else(|error| {
+                        if !warnings.contains(&error) { warnings.push(error); }
+                        0
+                    });
+                    self.bindings[map as usize].insert(reference.clone(), layer);
+                    layer
+                };
+                if map.layer(&mesh) != layer { map.set(&mut mesh, layer); changed = true; }
+            }
+        }
+        (changed, warnings)
+    }
+}

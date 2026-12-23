@@ -18,6 +18,7 @@ mod particle_input;
 #[path = "scene_2d_gizmo_input.rs"]
 pub(crate) mod scene_2d_gizmo_input;
 
+use crate::asset_db::MaterialMapUi;
 use crate::control_actions::{
     apply_slider_value, handle_unity_command, parse_dock_tab_id, route_dynamic_click,
 };

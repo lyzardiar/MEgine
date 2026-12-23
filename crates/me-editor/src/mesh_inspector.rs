@@ -18,7 +18,7 @@ use me_app::App;
 use me_base::Vec3;
 use me_ecs::{Entity, WorldTransform};
 use me_render::{builtin_mesh_aabb, DebugViewMode, MeshMetadata, MeshRenderer};
-use crate::asset_db::MaterialMap;
+use crate::asset_db::{MaterialMap, MaterialMapUi};
 use me_ui::icons::lucide as ic;
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::path::Path;
@@ -175,6 +175,7 @@ pub fn build_unity_mesh_sections(
         Some(("CompMenu_Material", ic::MORE_VERTICAL)),
     );
     if open_mat {
+        let maps = app.world.get::<me_scene::MaterialMaps>(e);
         let sec = section_body(tree, "InspMaterialBody");
         tree.add_child(content, sec);
         let sr = prop_row(tree, sec, "ShaderRow", "Shader");
@@ -185,7 +186,7 @@ pub fn build_unity_mesh_sections(
         checkbox_row(tree, sec, "MatDoubleSidedToggle", "Double Sided", mr.double_sided);
         inspector_slider(tree, state, sec, "Slider_AlphaCutoff", "Alpha Cutoff", mr.alpha_cutoff);
 
-        texture_row(tree, state, sec, mr, MaterialMap::Base, "AlbedoTexRow", "Base Map");
+        texture_row(tree, state, sec, mr, maps, MaterialMap::Base, "AlbedoTexRow", "Base Map");
 
         let cr = prop_row(tree, sec, "AlbedoRow", "Base Color");
         let sw = color_swatch_btn(tree, state, "OpenColor_Base", mr.base_color);
@@ -194,13 +195,13 @@ pub fn build_unity_mesh_sections(
         inspector_slider(tree, state, sec, "Slider_Metallic", "Metallic", mr.metallic);
         inspector_slider(tree, state, sec, "Slider_Roughness", "Roughness", mr.roughness);
 
-        texture_row(tree, state, sec, mr, MaterialMap::Orm, "OrmTexRow", "ORM Map");
-        texture_row(tree, state, sec, mr, MaterialMap::Normal, "NormalTexRow", "Normal Map");
+        texture_row(tree, state, sec, mr, maps, MaterialMap::Orm, "OrmTexRow", "ORM Map");
+        texture_row(tree, state, sec, mr, maps, MaterialMap::Normal, "NormalTexRow", "Normal Map");
         if mr.normal_tex > 0 {
             inspector_slider(tree, state, sec, "Slider_NormalScale", "Normal Scale", mr.normal_scale);
         }
 
-        texture_row(tree, state, sec, mr, MaterialMap::Emission, "EmissionTexRow", "Emission Map");
+        texture_row(tree, state, sec, mr, maps, MaterialMap::Emission, "EmissionTexRow", "Emission Map");
         let er = prop_row(tree, sec, "EmissiveRow", "Emission");
         let esw = color_swatch_btn(tree, state, "OpenColor_Emissive", [mr.emissive[0], mr.emissive[1], mr.emissive[2], 1.0]);
         tree.add_child(er, esw);
@@ -379,11 +380,13 @@ fn compute_world_bounds(wt: &WorldTransform, min: [f32; 3], max: [f32; 3]) -> (V
     ((wmin + wmax) * 0.5, (wmax - wmin).abs())
 }
 
-fn texture_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, mr: &MeshRenderer, map: MaterialMap, row: &str, label: &str) {
+fn texture_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, mr: &MeshRenderer, maps: Option<&me_scene::MaterialMaps>, map: MaterialMap, row: &str, label: &str) {
     let layer = map.layer(mr);
-    let value = if layer == 0 { map.empty_label().to_owned() }
-        else if let Some(path) = state.texture_path(layer, map) { path.rsplit('/').next().unwrap_or(path).to_owned() }
-        else { format!("Texture Layer #{layer}") };
+    let value = if let Some(reference) = maps.and_then(|maps| maps.get(map)) {
+        let path = &state.project_textures.resolved(reference).path;
+        let name = path.rsplit('/').next().unwrap_or(path);
+        if layer == 0 { format!("Missing ({name})") } else { name.to_owned() }
+    } else if layer == 0 { map.empty_label().to_owned() } else { format!("Texture Layer #{layer}") };
     let row = crate::insp_widgets::property_rows(tree, parent, row, label, 125.0, 4.0).1;
     let field = picker_field(tree, state, map.button(), Some((ic::IMAGE, pk::IC_IMAGE)), &value, state.open_menu == OpenMenu::TexturePick(map));
     tree.add_child(row, field);

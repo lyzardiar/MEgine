@@ -30,6 +30,7 @@ pub const HEADLESS_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm
 pub struct Presentation {
     renderer: SceneRenderer,
     scene_revision: u64,
+    project_textures: me_scene::ProjectTextures,
     sprites: SceneSprites,
     text: GlyphAtlas,
     primitives: Vec<OrderedPrimitive>,
@@ -80,9 +81,11 @@ impl Presentation {
         me_ui_bridge::render_texture::validate_player(&mut app.world, &render_texture_index)?;
         let mut assets = None;
         let sprites = Self::load_scene_assets(app, &mut renderer, &mut assets, project, format == HEADLESS_FORMAT)?;
+        let mut project_textures = me_scene::ProjectTextures::default();
+        Self::bind_project_textures(&mut project_textures, app, project, &mut renderer);
         let text = text.unwrap_or_else(|| Self::prepare_canvas_fonts(app, &gpu, project));
         app.world.insert_resource(me_scene::scene_switch::RenderDrivenSceneSwitch);
-        Ok(Self { renderer, scene_revision: scene_revision(app), sprites, text, primitives: Vec::new(), screen: None, spans: Vec::new(), assets, sprite_masks: SpriteMaskAssets::default(), project: project.to_path_buf(),
+        Ok(Self { renderer, project_textures, scene_revision: scene_revision(app), sprites, text, primitives: Vec::new(), screen: None, spans: Vec::new(), assets, sprite_masks: SpriteMaskAssets::default(), project: project.to_path_buf(),
             render_textures: Default::default(), render_texture_index })
     }
 
@@ -96,6 +99,12 @@ impl Presentation {
         let mut text = GlyphAtlas::new(gpu, 2048);
         app.world.insert_resource(CanvasFontAssets::new(Arc::new(fonts), settings, gpu, &mut text));
         text
+    }
+
+    fn bind_project_textures(cache: &mut me_scene::ProjectTextures, app: &mut App, project: &Path, renderer: &mut SceneRenderer) {
+        let (changed, warnings) = cache.sync(&mut app.world, project, renderer);
+        for warning in warnings { tracing::warn!("{warning}"); }
+        if changed { app.tick_edit_only(); }
     }
 
     fn load_scene_assets(app: &mut App, renderer: &mut SceneRenderer, assets: &mut Option<Result<SpriteAssets, String>>, project: &Path, headless: bool) -> Result<SceneSprites, String> {
@@ -213,6 +222,8 @@ impl Presentation {
         } else {
             me_scene::skinning_3d::sync_skinning_3d(&mut app.world, &self.project, Some(&mut self.renderer));
         }
+        // Failed or cancelled warmups must not consume layers in the live texture bank.
+        Self::bind_project_textures(&mut self.project_textures, app, &self.project, &mut self.renderer);
         Ok(true)
     }
 
@@ -258,6 +269,7 @@ impl Presentation {
         self.assets = None;
         self.clear_scene_mask_bindings(app);
         self.sprites = Self::load_scene_assets(app, &mut self.renderer, &mut self.assets, &self.project, false)?;
+        Self::bind_project_textures(&mut self.project_textures, app, &self.project, &mut self.renderer);
         self.scene_revision = revision;
         Ok(true)
     }
@@ -339,6 +351,8 @@ impl Presentation {
 
     pub(crate) fn prepare_frame(&mut self, app: &mut App, gpu: &GpuDevice) -> Result<(), String> {
         let scene_changed = self.sync_replaced_scene(app)?;
+        // Prefab instantiation can add meshes without a scene revision.
+        if !scene_changed { Self::bind_project_textures(&mut self.project_textures, app, &self.project, &mut self.renderer); }
         let particles_3d = self.prepare_particles_3d(app)?;
         let replanned = Self::replan_particle_screen(app, &particles_3d);
         let screen_changed = replanned.is_some();

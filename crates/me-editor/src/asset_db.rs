@@ -48,7 +48,8 @@ fn applied_slices(path: &Path) -> Option<AssetMeta> {
 }
 
 mod material;
-pub(crate) use material::MaterialMap;
+pub(crate) use material::MaterialMapUi;
+pub(crate) use me_scene::MaterialMap;
 
 impl EditorState {
     pub(crate) fn prefab_workspace_source(&self, path: &Path) -> Result<PrefabSourceRef, String> {
@@ -181,6 +182,7 @@ impl EditorState {
         if matches!(self.open_menu, crate::state::OpenMenu::TexturePick(_) | crate::state::OpenMenu::MaterialPick) { self.close_menus(); }
         crate::render_texture_actions::refresh(self);
         self.script_ui.invalidate_assets();
+        self.project_textures.invalidate();
         self.sprite_normal_runtime.clear();
         self.asset_index_revision = self.asset_index_revision.wrapping_add(1);
         self.dir_cache.clear();

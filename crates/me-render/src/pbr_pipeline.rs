@@ -40,6 +40,7 @@ pub struct SceneRenderer {
     pipelines: Option<Arc<SharedPipelines>>,
     pipeline_format: wgpu::TextureFormat,
     textures: MaterialTextureBank,
+    material_layers: Arc<()>,
     mega_buffer: Arc<MegaBuffer>,
     builtin_mesh_count: usize,
     builtin_mega_cursors: (u64, u64),
@@ -113,6 +114,7 @@ impl SceneRenderer {
             pipelines: None,
             pipeline_format: output_format,
             textures,
+            material_layers: Arc::new(()),
             mega_buffer: Arc::new(mega),
             builtin_mesh_count,
             builtin_mega_cursors,
@@ -138,6 +140,9 @@ impl SceneRenderer {
         )))
     }
 
+    /// Cached project layers expire when the texture bank is reset or this renderer is dropped.
+    pub fn material_layer_lifetime(&self) -> std::sync::Weak<()> { Arc::downgrade(&self.material_layers) }
+
     pub fn clear_custom_assets(&mut self) {
         self.invalidate_frame_debug_resources();
         if let Some(mega) = Arc::get_mut(&mut self.mega_buffer) {
@@ -151,6 +156,7 @@ impl SceneRenderer {
         self.mesh_index_fingerprints.truncate(self.builtin_mesh_count);
         self.pick_meshes.truncate(self.builtin_mesh_count);
         self.textures.reset_custom_layers();
+        self.material_layers = Arc::new(());
     }
 
     pub fn texture_target_sizes(
@@ -168,6 +174,7 @@ impl SceneRenderer {
     ) {
         self.invalidate_frame_debug_resources();
         self.textures.configure_for_scene(&self.gpu, need_albedo, need_normal, need_orm, need_emissive, sizes);
+        self.material_layers = Arc::new(());
     }
 
     pub fn material_texture_sizes(&self) -> (u32, u32, u32, u32) {

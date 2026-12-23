@@ -157,6 +157,7 @@ impl EditorState {
             return Err(format!("Open {} failed: {error}", path.display()));
         }
         self.reset_scene_editor_state(app);
+        self.project_textures.invalidate();
         self.physics_ui.archive_diagnostics = diagnostics;
         for warning in warnings { self.log("WARN", warning); }
         if let Some(report) = reconciliation.filter(|report| report.has_effective_change) {
@@ -336,6 +337,7 @@ impl EditorState {
         crate::physics_2d::refresh_auto_anchors(&mut app.world);
         let mut snapshot = capture_scene_document(&mut app.world, title);
         let limit_save_point = crate::inspector_particle_2d::limit_save_point(self, &snapshot);
+        me_scene::ProjectTextures::refresh_document_maps(&self.project_root, &mut snapshot);
         canonicalize_sprite_references(&self.project_root, &mut snapshot);
         let _ = me_scene::sprite_shape_references::normalize_sprite_shape_references_for_save(&self.project_root, &mut snapshot.entities);
         crate::state::audio::production::canonicalize_paths(app, &self.project_root, &mut snapshot);

@@ -1,25 +1,19 @@
 //! Portable project materials. GPU layer indices are local to a renderer session.
 use super::*;
-use crate::{inspector_actions::fields, inspector_panel::script_assets::{resolve_asset, safe_meta}};
+use crate::inspector_actions::fields;
+use me_scene::{MaterialMaps, TextureReference, project_textures::texture_extension};
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MaterialMap { Base, Normal, Orm, Emission }
+pub(crate) trait MaterialMapUi {
+    fn button(self) -> &'static str;
+    fn prefix(self) -> &'static str;
+    fn empty_label(self) -> &'static str;
+}
 
-impl MaterialMap {
-    pub const ALL: [Self; 4] = [Self::Base, Self::Normal, Self::Orm, Self::Emission];
-
-    pub fn button(self) -> &'static str { ["AlbedoTexPickBtn", "NormalTexPickBtn", "OrmTexPickBtn", "EmissionTexPickBtn"][self as usize] }
-    pub fn prefix(self) -> &'static str { ["PickAlbTex", "PickNormTex", "PickOrmTex", "PickEmissionTex"][self as usize] }
-    pub fn empty_label(self) -> &'static str { if self == Self::Normal { "None (Flat)" } else { "None (White)" } }
-
-    pub fn layer(self, mesh: &MeshRenderer) -> u32 {
-        match self { Self::Base => mesh.albedo_tex, Self::Normal => mesh.normal_tex, Self::Orm => mesh.orm_tex, Self::Emission => mesh.emissive_tex }
-    }
-
-    pub fn set(self, mesh: &mut MeshRenderer, layer: u32) {
-        match self { Self::Base => mesh.albedo_tex = layer, Self::Normal => mesh.normal_tex = layer, Self::Orm => mesh.orm_tex = layer, Self::Emission => mesh.emissive_tex = layer }
-    }
+impl MaterialMapUi for MaterialMap {
+    fn button(self) -> &'static str { ["AlbedoTexPickBtn", "NormalTexPickBtn", "OrmTexPickBtn", "EmissionTexPickBtn"][self as usize] }
+    fn prefix(self) -> &'static str { ["PickAlbTex", "PickNormTex", "PickOrmTex", "PickEmissionTex"][self as usize] }
+    fn empty_label(self) -> &'static str { if self == Self::Normal { "None (Flat)" } else { "None (White)" } }
 }
 
 impl DiskAssetEntry {
@@ -28,8 +22,6 @@ impl DiskAssetEntry {
     }
     pub(crate) fn is_material_texture(&self) -> bool { !self.is_dir && texture_extension(&self.ext) }
 }
-
-fn texture_extension(ext: &str) -> bool { matches!(ext, "png" | "jpg" | "jpeg" | "webp" | "tga") }
 
 #[derive(Default, Serialize, Deserialize)]
 enum TextureSlot {
@@ -40,12 +32,12 @@ enum TextureSlot {
 }
 
 impl TextureSlot {
-    fn capture(state: &EditorState, mesh: &MeshRenderer, map: MaterialMap) -> Self {
-        let id = map.layer(mesh);
-        if id == 0 { return Self::Empty; }
-        let Some(path) = state.texture_path(id, map) else { return Self::Preserve; };
-        let guid = safe_meta(state, &state.project_root.join(path)).map(|meta| meta.guid);
-        Self::Project { path: path.into(), guid }
+    fn capture(state: &EditorState, mesh: &MeshRenderer, maps: Option<&MaterialMaps>, map: MaterialMap) -> Self {
+        if let Some(reference) = maps.and_then(|maps| maps.get(map)) {
+            let reference = state.project_textures.resolved(reference);
+            return Self::Project { path: reference.path.clone(), guid: reference.guid };
+        }
+        if map.layer(mesh) == 0 { Self::Empty } else { Self::Preserve }
     }
 
     fn legacy(state: &EditorState, material: &Path, raw: &str) -> Result<Self, String> {
@@ -59,17 +51,6 @@ impl TextureSlot {
         let local = root.filter(|dir| dir.starts_with(&state.assets_root)).map(|dir| dir.join(relative));
         let file = local.filter(|p| p.is_file()).unwrap_or_else(|| state.assets_root.join(relative));
         Ok(Self::Project { path: state.rel_path(&file), guid: None })
-    }
-
-    fn layer(&self, state: &mut EditorState, existing: u32, map: MaterialMap, renderer: Option<&mut SceneRenderer>) -> Result<u32, String> {
-        match self {
-            Self::Preserve => Ok(existing),
-            Self::Empty => Ok(0),
-            Self::Project { path, guid } => {
-                let source = resolve_asset(state, *guid, path).ok_or_else(|| format!("Missing or ambiguous texture '{path}'"))?;
-                state.texture_layer(&source, map, renderer)
-            }
-        }
     }
 }
 
@@ -108,19 +89,19 @@ fn default_tiling() -> [f32; 2] { [1.0; 2] }
 fn default_normal_scale() -> f32 { 1.0 }
 
 impl MaterialRonAsset {
-    fn capture(state: &EditorState, m: &MeshRenderer) -> Self {
+    fn capture(state: &EditorState, m: &MeshRenderer, maps: Option<&MaterialMaps>) -> Self {
         Self {
             base_color: m.base_color, metallic: m.metallic, roughness: m.roughness, emissive: m.emissive,
             shading_model: m.shading_model, uv_tiling: m.uv_tiling, uv_offset: m.uv_offset, normal_scale: m.normal_scale,
             alpha_cutoff: m.alpha_cutoff, double_sided: m.double_sided, transparent: m.transparent,
-            base_map: TextureSlot::capture(state, m, MaterialMap::Base), normal_map: TextureSlot::capture(state, m, MaterialMap::Normal),
-            orm_map: TextureSlot::capture(state, m, MaterialMap::Orm), emission_map: TextureSlot::capture(state, m, MaterialMap::Emission),
+            base_map: TextureSlot::capture(state, m, maps, MaterialMap::Base), normal_map: TextureSlot::capture(state, m, maps, MaterialMap::Normal),
+            orm_map: TextureSlot::capture(state, m, maps, MaterialMap::Orm), emission_map: TextureSlot::capture(state, m, maps, MaterialMap::Emission),
         }
     }
 
     fn legacy(state: &EditorState, path: &Path, text: &str, base: [f32; 4]) -> Result<Self, String> {
         let source: crate::asset_import::V1MaterialFile = serde_json::from_str(text).map_err(|err| err.to_string())?;
-        let mut mat = Self::capture(state, &source.parameters(base, false));
+        let mut mat = Self::capture(state, &source.parameters(base, false), None);
         mat.metallic = mat.metallic.clamp(0.0, 1.0);
         mat.roughness = mat.roughness.clamp(0.04, 1.0);
         let [base, normal, orm, emission] = source.textures();
@@ -176,7 +157,7 @@ impl EditorState {
         let Some(e) = self.inspected_entity() else { return; };
         let Some(mesh) = app.world.get::<MeshRenderer>(e) else { return; };
         let name = app.world.get::<SceneName>(e).map_or("Material", |n| n.0.as_str());
-        let mat = MaterialRonAsset::capture(self, mesh);
+        let mat = MaterialRonAsset::capture(self, mesh, app.world.get(e));
         match self.save_material(name, &mat) {
             Ok(out) => {
                 self.refresh_assets();
@@ -205,42 +186,38 @@ impl EditorState {
             alpha_cutoff: mat.alpha_cutoff, double_sided: mat.double_sided, transparent: mat.transparent,
             ..current
         };
+        let mut maps = app.world.get::<MaterialMaps>(e).cloned().unwrap_or_default();
         for (map, slot) in MaterialMap::ALL.into_iter().zip(mat.maps()) {
-            map.set(&mut next, slot.layer(self, map.layer(&current), map, renderer.as_deref_mut())?);
+            let (layer, reference) = match slot {
+                TextureSlot::Preserve => continue,
+                TextureSlot::Empty => (0, None),
+                TextureSlot::Project { path, guid } => {
+                    let reference = TextureReference { path: path.clone(), guid: *guid };
+                    let (layer, source) = self.project_textures.load(&self.project_root, reference, map, renderer.as_deref_mut())?;
+                    (layer, Some(source))
+                }
+            };
+            map.set(&mut next, layer);
+            maps.set(map, reference);
         }
-        fields::mesh(self, app, e, |m| *m = next);
+        fields::material(self, app, e, |m, refs| { *m = next; *refs = maps; });
         Ok(())
     }
 
-    pub(crate) fn texture_path(&self, layer: u32, map: MaterialMap) -> Option<&str> {
-        self.custom_textures.iter().find(|(_, id, kind)| *id == layer && *kind == map).map(|(path, _, _)| path.as_str())
-    }
-
-    fn texture_layer(&mut self, path: &Path, map: MaterialMap, renderer: Option<&mut SceneRenderer>) -> Result<u32, String> {
-        let key = self.rel_path(path);
-        if !path.starts_with(&self.assets_root) || !texture_extension(&path.extension().and_then(|e| e.to_str()).unwrap_or_default().to_ascii_lowercase()) {
-            return Err(format!("Expected a project texture: {key}"));
-        }
-        if let Some((_, layer, _)) = self.custom_textures.iter().find(|(p, _, n)| *p == key && *n == map) { return Ok(*layer); }
-        let renderer = renderer.ok_or("Texture upload requires a renderer")?;
-        let rgba = image::open(path).map_err(|err| err.to_string())?.to_rgba8();
-        let (w, h) = rgba.dimensions();
-        let upload = match map {
-            MaterialMap::Base => SceneRenderer::upload_albedo_rgba, MaterialMap::Normal => SceneRenderer::upload_normal_rgba,
-            MaterialMap::Orm => SceneRenderer::upload_orm_rgba, MaterialMap::Emission => SceneRenderer::upload_emissive_rgba,
-        };
-        let layer = upload(renderer, w, h, rgba.as_raw());
-        if layer == 0 { return Err(format!("Failed to allocate a texture layer for '{key}'")); }
-        self.custom_textures.push((key, layer, map));
-        Ok(layer)
+    pub(crate) fn sync_project_textures(&mut self, app: &mut App, renderer: &mut SceneRenderer) -> bool {
+        let (changed, warnings) = self.project_textures.sync(&mut app.world, &self.project_root, renderer);
+        for warning in warnings { self.log("WARN", warning); }
+        changed
     }
 
     pub fn assign_project_texture(&mut self, asset_idx: usize, map: MaterialMap, app: &mut App, renderer: Option<&mut SceneRenderer>) {
         let Some(entry) = self.asset_index.get(asset_idx).cloned() else { return; };
         let Some(e) = self.inspected_entity() else { return; };
         if self.locked_entities.contains(&e.to_bits()) || app.world.get::<MeshRenderer>(e).is_none() { return; }
-        match self.texture_layer(&entry.path, map, renderer) {
-            Ok(id) => fields::mesh(self, app, e, |m| map.set(m, id)),
+        if !entry.is_material_texture() { return; }
+        let reference = TextureReference { path: self.rel_path(&entry.path), guid: None };
+        match self.project_textures.load(&self.project_root, reference, map, renderer) {
+            Ok((id, source)) => fields::material(self, app, e, |m, maps| { map.set(m, id); maps.set(map, Some(source)); }),
             Err(err) => self.log("ERR", format!("Assign texture failed: {err}")),
         }
     }

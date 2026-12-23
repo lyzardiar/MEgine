@@ -1,6 +1,9 @@
 //! Exercise the actual dock, pointer, keyboard and history paths.
 use super::*;
-use crate::{asset_db::MaterialMap, state::{CompKind, OpenMenu}};
+use crate::{asset_db::{MaterialMap, MaterialMapUi}, state::{CompKind, OpenMenu}};
+
+#[path = "inspector_map_tests.rs"]
+mod project_maps;
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SpotLight};
 
 impl Probe {
@@ -556,6 +559,13 @@ impl Drop for Project {
 }
 
 impl Probe {
+    fn cache_layer(&mut self, path: String, layer: u32, map: MaterialMap) {
+        let textures = &mut self.state.project_textures;
+        textures.attach(&self.state.project_root, None);
+        let reference = me_scene::TextureReference { path, guid: None };
+        assert_eq!(textures.load_with(&reference, map, |_, _| Ok(layer)).unwrap(), layer);
+    }
+
     fn project(&mut self) -> Project {
         let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let project = Project(Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../tmp/docs-artifacts/inspector-{}-{nonce}", std::process::id())));
@@ -651,7 +661,7 @@ fn material_textures_resolve_distinct_paths_and_guid_before_applying() {
         image::RgbaImage::new(1, 1).save(&path).unwrap();
         let key = p.state.rel_path(&path);
         AssetMeta::for_path(&key, if normal { ImporterKind::TextureNormal } else { ImporterKind::TextureColor }).write(&path).unwrap();
-        p.state.custom_textures.push((key, id, if normal { MaterialMap::Normal } else { MaterialMap::Base }));
+        p.cache_layer(key, id, if normal { MaterialMap::Normal } else { MaterialMap::Base });
         paths.push(path);
     }
     p.state.refresh_assets();
@@ -672,7 +682,9 @@ fn material_textures_resolve_distinct_paths_and_guid_before_applying() {
     let renamed = paths[1].with_file_name("renamed.png");
     fs::rename(&paths[1], &renamed).unwrap();
     fs::rename(AssetMeta::sidecar_path(&paths[1]), AssetMeta::sidecar_path(&renamed)).unwrap();
-    p.state.custom_textures = vec![(p.state.rel_path(&renamed), 2, MaterialMap::Base), (p.state.rel_path(&paths[2]), 4, MaterialMap::Normal)];
+    p.state.project_textures = Default::default();
+    p.cache_layer(p.state.rel_path(&renamed), 2, MaterialMap::Base);
+    p.cache_layer(p.state.rel_path(&paths[2]), 4, MaterialMap::Normal);
     p.state.refresh_assets();
     let before = MeshRenderer { metallic: 0.975, ..Default::default() };
     p.app.world.entity_mut(p.entity).insert(before);
@@ -784,7 +796,8 @@ fn project_picker_finds_mesh_and_texture_beyond_the_first_page() {
     p.state.refresh_assets();
     let index = p.state.asset_index.iter().position(|e| e.path.ends_with("目录23/wall.png")).unwrap();
     let key = p.state.rel_path(&p.state.asset_index[index].path);
-    p.state.custom_textures = vec![(key.clone(), 22, MaterialMap::Base), (key, 23, MaterialMap::Normal)];
+    p.cache_layer(key.clone(), 22, MaterialMap::Base);
+    p.cache_layer(key, 23, MaterialMap::Normal);
     p.click("AlbedoTexPickBtn");
     let tree = p.tree();
     assert!(crate::workspace::find_rect(&tree, &format!("PickAlbTex_Asset_{index}")).is_none());
@@ -938,7 +951,7 @@ fn legacy_material_resolves_all_four_maps_and_rejects_invalid_input_atomically()
     let mut json = serde_json::json!({"surface":"mask", "alpha_cutoff":0.37, "normal_scale":0.2, "shader":"toon", "emissive":[0.0,0.5,1.0], "emissive_strength":3.0});
     for (i, map) in MaterialMap::ALL.into_iter().enumerate() {
         json[keys[i]] = "Assets/Textures/Tile.png".into();
-        p.state.custom_textures.push((p.state.rel_path(&source), 8 + i as u32, map));
+        p.cache_layer(p.state.rel_path(&source), 8 + i as u32, map);
     }
     fs::write(&path, json.to_string()).unwrap();
     p.state.refresh_assets();

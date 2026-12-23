@@ -4,7 +4,7 @@ use crate::state::{CompKind as Kind, EditorState};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
 use me_render::MeshRenderer;
-use me_scene::TransactionBatch;
+use me_scene::{MaterialMaps, TransactionBatch};
 
 pub(crate) struct Preview {
     entity: Entity,
@@ -19,7 +19,14 @@ fn set_live(app: &mut App, e: Entity, value: Value) {
         ($ty:ty, $value:expr) => { if let Some(mut live) = app.world.get_mut::<$ty>(e) { *live = $value; } };
     }
     match value {
-        Value::Mesh(v) => set!(MeshRenderer, v),
+        Value::Mesh(v, maps) => {
+            if app.world.get::<MeshRenderer>(e).is_none() { return; }
+            set!(MeshRenderer, v);
+            let current = app.world.get::<MaterialMaps>(e);
+            if maps.is_empty() {
+                if current.is_some() { app.world.entity_mut(e).remove::<MaterialMaps>(); }
+            } else if current != Some(&maps) { app.world.entity_mut(e).insert(maps); }
+        }
         Value::Directional(v) => set!(me_render::DirectionalLight, v),
         Value::Point(v) => set!(me_render::PointLight, v),
         Value::Spot(v) => set!(me_render::SpotLight, v),
@@ -91,7 +98,11 @@ pub(crate) fn edit(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind
 }
 
 pub(crate) fn mesh(state: &mut EditorState, app: &mut App, e: Entity, change: impl FnOnce(&mut MeshRenderer)) {
-    edit(state, app, e, Kind::Material, |v| if let Value::Mesh(m) = v { change(m); });
+    material(state, app, e, |m, _| change(m));
+}
+
+pub(crate) fn material(state: &mut EditorState, app: &mut App, e: Entity, change: impl FnOnce(&mut MeshRenderer, &mut MaterialMaps)) {
+    edit(state, app, e, Kind::Material, |v| if let Value::Mesh(m, maps) = v { change(m, maps); });
 }
 
 struct Number {
@@ -106,7 +117,7 @@ fn number(id: &str, duration: f32) -> Option<Number> {
     macro_rules! bind {
         ($kind:ident, $variant:ident.$member:ident $([$index:literal])?, $min:expr, $max:expr) => {
             Number { kind: Kind::$kind, min: $min, max: $max, slot: |v| {
-                let Value::$variant(c) = v else { unreachable!("mismatched Inspector binding") };
+                let Value::$variant(c, ..) = v else { unreachable!("mismatched Inspector binding") };
                 &mut c.$member $([$index])?
             } }
         };

@@ -6,12 +6,12 @@ use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SpotLight};
-use me_scene::{CanvasComponentEdit as Edit, SceneOp, TransactionBatch};
+use me_scene::{CanvasComponentEdit as Edit, MaterialMaps, SceneOp, TransactionBatch};
 
 #[derive(Clone, PartialEq)]
 pub(crate) enum Value {
     Transform(LocalTransform),
-    Mesh(MeshRenderer),
+    Mesh(MeshRenderer, MaterialMaps),
     Directional(DirectionalLight),
     Point(PointLight),
     Spot(SpotLight),
@@ -27,7 +27,7 @@ impl Value {
         let world = &app.world;
         Some(match kind {
             Kind::Transform => Self::Transform(*world.get(e)?),
-            Kind::MeshFilter | Kind::MeshRenderer | Kind::Material => Self::Mesh(*world.get(e)?),
+            Kind::MeshFilter | Kind::MeshRenderer | Kind::Material => Self::Mesh(*world.get(e)?, world.get::<MaterialMaps>(e).cloned().unwrap_or_default()),
             Kind::DirectionalLight => Self::Directional(*world.get(e)?),
             Kind::PointLight => Self::Point(*world.get(e)?),
             Kind::SpotLight => Self::Spot(*world.get(e)?),
@@ -41,7 +41,7 @@ impl Value {
     fn defaults(kind: Kind) -> Option<Self> {
         Some(match kind {
             Kind::Transform => Self::Transform(LocalTransform::IDENTITY),
-            Kind::MeshFilter | Kind::MeshRenderer | Kind::Material => Self::Mesh(Default::default()),
+            Kind::MeshFilter | Kind::MeshRenderer | Kind::Material => Self::Mesh(Default::default(), MaterialMaps::default()),
             Kind::DirectionalLight => Self::Directional(Default::default()),
             Kind::PointLight => Self::Point(Default::default()),
             Kind::SpotLight => Self::Spot(Default::default()),
@@ -54,7 +54,8 @@ impl Value {
 
     // The three Mesh sections share one ECS component. Only replace the visible section.
     fn section(self, kind: Kind, app: &App, e: Entity) -> Self {
-        let Self::Mesh(source) = self else { return self; };
+        let Self::Mesh(source, maps) = self else { return self; };
+        let maps = if kind == Kind::Material { maps } else { app.world.get::<MaterialMaps>(e).cloned().unwrap_or_default() };
         let live = app.world.get::<MeshRenderer>(e).copied().unwrap_or_default();
         let with_renderer = |renderer: MeshRenderer, material| MeshRenderer {
             mesh_id: live.mesh_id, enabled: renderer.enabled, cast_shadows: renderer.cast_shadows,
@@ -65,13 +66,13 @@ impl Value {
             Kind::MeshRenderer => with_renderer(source, live),
             Kind::Material => with_renderer(live, source),
             _ => live,
-        })
+        }, maps)
     }
 
     pub(super) fn op(self, e: Entity) -> SceneOp {
         let edit = match self {
             Self::Transform(tr) => return SceneOp::SetTransform { entity_bits: e.to_bits(), translation: tr.translation, rotation: tr.rotation, scale: tr.scale },
-            Self::Mesh(v) => Edit::Mesh(Some(v)),
+            Self::Mesh(v, maps) => Edit::Mesh(Some(v), (!maps.is_empty()).then(|| Box::new(maps))),
             Self::Directional(v) => Edit::DirectionalLight(Some(v)),
             Self::Point(v) => Edit::PointLight(Some(v)),
             Self::Spot(v) => Edit::SpotLight(Some(v)),
@@ -159,7 +160,7 @@ pub(crate) fn commit(state: &mut EditorState, app: &mut App, e: Entity, kind: Ki
 
 fn remove_op(e: Entity, kind: Kind) -> Option<SceneOp> {
     let edit = match kind {
-        Kind::MeshFilter | Kind::MeshRenderer => Edit::Mesh(None),
+        Kind::MeshFilter | Kind::MeshRenderer => Edit::Mesh(None, None),
         Kind::DirectionalLight => Edit::DirectionalLight(None),
         Kind::PointLight => Edit::PointLight(None),
         Kind::SpotLight => Edit::SpotLight(None),

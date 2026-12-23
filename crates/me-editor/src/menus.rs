@@ -1,6 +1,7 @@
 //! Unity-aligned top menu bar popovers (with real cascading `Submenu`s), field pickers,
 //! and delegation to `context_menus` for all 6 right-click / kebab menus.
 
+use crate::asset_db::MaterialMapUi;
 use crate::color_picker::attach_color_picker;
 use crate::context_menus::{
     build_component_context_menu, build_console_context_menu, build_dock_tab_context_menu,
@@ -582,10 +583,10 @@ pub(crate) fn mesh_entries(mesh: Option<&MeshRenderer>, state: &EditorState) -> 
     list
 }
 
-pub(crate) fn asset_entries(state: &EditorState, mesh: Option<&MeshRenderer>, query: &str) -> Vec<MenuEntry> {
+pub(crate) fn asset_entries(state: &EditorState, mesh: Option<&MeshRenderer>, maps: Option<&me_scene::MaterialMaps>, query: &str) -> Vec<MenuEntry> {
     let map = match state.open_menu { OpenMenu::TexturePick(map) => Some(map), _ => None };
     let prefix = map.map_or("PickMaterial", |map| map.prefix());
-    let selected = map.and_then(|map| state.texture_path(map.layer(mesh?), map));
+    let selected = map.and_then(|map| maps?.get(map)).map(|reference| state.project_textures.resolved(reference).path.as_str());
     let query = query.to_lowercase();
     let words: Vec<_> = query.split_whitespace().collect();
     let matches = |text: &str| words.iter().all(|word| text.contains(word));
@@ -599,7 +600,7 @@ pub(crate) fn asset_entries(state: &EditorState, mesh: Option<&MeshRenderer>, qu
     let mut out = Vec::with_capacity(files.len() + 1);
     if let Some(map) = map {
         let none = map.empty_label();
-        if matches(&none.to_lowercase()) { out.push(item_ex(format!("{prefix}_None"), Some(ic::X), none, "", true, mesh.is_some_and(|m| map.layer(m) == 0))); }
+        if matches(&none.to_lowercase()) { out.push(item_ex(format!("{prefix}_None"), Some(ic::X), none, "", true, selected.is_none() && mesh.is_some_and(|m| map.layer(m) == 0))); }
     }
     for (name, path, idx) in files {
         let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);

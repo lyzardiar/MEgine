@@ -6,6 +6,11 @@ use me_ui::{DockNode, DockTab, SplitAxis};
 #[test]
 #[ignore = "offscreen component Inspector screenshots require a GPU"]
 fn component_inspectors_offscreen() {
+    std::thread::Builder::new().name("component-inspectors".into()).stack_size(8 * 1024 * 1024)
+        .spawn(verify_component_inspectors).unwrap().join().unwrap();
+}
+
+fn verify_component_inspectors() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
     let output = std::env::var_os("ME_INSPECTOR_OUTPUT").map(std::path::PathBuf::from).unwrap_or_else(|| root.join("tmp/docs-artifacts/inspector-all/components"));
     std::fs::create_dir_all(&output).unwrap();
@@ -88,11 +93,12 @@ fn component_inspectors_offscreen() {
         editor.capture_tree(&tree, None, &output.join(format!("AddComponent-{width}.png"))).unwrap();
         key(&mut editor, KeyCode::Escape, ModifiersState::empty());
     }
+    for (_, entity) in cases { if entity != mesh { editor.app.world.despawn(entity); } }
     texture_roundtrip(editor, &output);
 }
 
 fn texture_roundtrip(mut editor: Verification, output: &std::path::Path) {
-    use crate::asset_db::MaterialMap;
+    use crate::asset_db::{MaterialMap, MaterialMapUi};
     use me_asset::{AssetMeta, ImporterKind};
     use me_render::MeshRenderer;
     let project = output.canonicalize().unwrap().join("texture-project");
@@ -103,6 +109,7 @@ fn texture_roundtrip(mut editor: Verification, output: &std::path::Path) {
     editor.state.project_root = project.clone();
     editor.state.open_project_assets_dir(project.join("assets"));
     let entity = editor.state.selected.unwrap();
+    save_texture_scene(&mut editor, &project, "Control.mscene.ron");
     for map in MaterialMap::ALL {
         click(&mut editor, map.button());
         editor.controls.handle_ime_commit("stone surface", &mut editor.state);
@@ -111,6 +118,8 @@ fn texture_roundtrip(mut editor: Verification, output: &std::path::Path) {
     }
     let assigned = *editor.app.world.get::<MeshRenderer>(entity).unwrap();
     assert!(MaterialMap::ALL.into_iter().all(|map| map.layer(&assigned) > 0));
+    let scenes = ["Material.mscene.ron", "Material.mscene.bin"];
+    for name in scenes { save_texture_scene(&mut editor, &project, name); }
     click(&mut editor, "SaveMatAssetBtn");
     let mat = editor.state.selected_asset.clone().unwrap();
     assert!(AssetMeta::sidecar_path(&mat).is_file());
@@ -121,6 +130,9 @@ fn texture_roundtrip(mut editor: Verification, output: &std::path::Path) {
     let moved = source.with_file_name("Moved.png");
     std::fs::rename(&source, &moved).unwrap();
     std::fs::rename(AssetMeta::sidecar_path(&source), AssetMeta::sidecar_path(&moved)).unwrap();
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([255, 0, 0, 255])).save(&source).unwrap();
+    AssetMeta::for_path("assets/Decoy.png", ImporterKind::TextureColor).write(&source).unwrap();
+    for name in scenes { reopen_texture_scene(Verification::with_gpu(&project, dimensions, gpu.clone()), &project, name, output); }
     let mut reopened = Verification::with_gpu(&project, dimensions, gpu);
     let target = reopened.entity("HeroSphere");
     reopened.state.select_entity(Some(target), &reopened.app);
@@ -136,12 +148,92 @@ fn texture_roundtrip(mut editor: Verification, output: &std::path::Path) {
     assert_ne!(assigned.albedo_tex, loaded.albedo_tex);
     for map in MaterialMap::ALL {
         assert!(map.layer(&loaded) > 0);
-        assert_eq!(reopened.state.texture_path(map.layer(&loaded), map), Some("assets/Stone/Moved.png"));
+        assert_eq!(reopened.app.world.get::<me_scene::MaterialMaps>(target).unwrap().get(map).unwrap().path, "assets/Stone/Moved.png");
     }
-    assert_eq!(reopened.state.custom_textures.len(), 4);
+    assert_eq!(reopened.app.world.get::<me_scene::MaterialMaps>(target).unwrap().base.as_ref().unwrap().guid, AssetMeta::read(&moved, "", ImporterKind::TextureColor).ok().map(|meta| meta.guid));
     assert_eq!(loaded.base_color, assigned.base_color);
     reopened.state.undo(&mut reopened.app).unwrap();
     assert_eq!(reopened.app.world.get::<MeshRenderer>(target), Some(&MeshRenderer::default()));
     reopened.state.redo(&mut reopened.app).unwrap();
     assert_eq!(reopened.app.world.get::<MeshRenderer>(target), Some(&loaded));
+}
+
+fn save_texture_scene(editor: &mut Verification, project: &std::path::Path, name: &str) {
+    let path = project.join("assets/scenes").join(name);
+    editor.state.active_scene_name = name.into();
+    editor.state.active_scene_path = Some(path.clone());
+    editor.state.save_current_scene(&mut editor.app);
+    assert!(!editor.state.scene_dirty && path.is_file() && me_asset::AssetMeta::sidecar_path(&path).is_file());
+}
+
+fn reopen_texture_scene(mut editor: Verification, project: &std::path::Path, name: &str, output: &std::path::Path) {
+    use me_scene::{MaterialMap, MaterialMaps};
+    use me_render::MeshRenderer;
+    let scene = project.join("assets/scenes").join(name);
+    let renderer = &mut editor.compositor.scene_renderer;
+    for upload in [me_render::SceneRenderer::upload_albedo_rgba, me_render::SceneRenderer::upload_normal_rgba,
+        me_render::SceneRenderer::upload_orm_rgba, me_render::SceneRenderer::upload_emissive_rgba] {
+        assert_eq!(upload(renderer, 1, 1, &[255; 4]), 1);
+    }
+    editor.state.try_load_mscene_path_into_viewport(&scene, &mut editor.app, Some(renderer)).unwrap();
+    let entity = editor.entity("HeroSphere");
+    editor.state.select_entity(Some(entity), &editor.app);
+    editor.state.show_material_preview = false;
+    let layers = |editor: &Verification, entity| {
+        let mesh = editor.app.world.get::<MeshRenderer>(entity).unwrap();
+        MaterialMap::ALL.map(|map| map.layer(mesh))
+    };
+    let maps = editor.app.world.get::<MaterialMaps>(entity).unwrap().clone();
+    for map in MaterialMap::ALL {
+        let authored = maps.get(map).unwrap();
+        assert_eq!(authored.path, "assets/Stone/Surface.png");
+        assert_eq!(editor.state.project_textures.resolved(authored).path, "assets/Stone/Moved.png");
+    }
+    assert_eq!(layers(&editor, entity), [2; 4]);
+    assert!(!editor.state.scene_dirty);
+    assert!(!editor.state.sync_project_textures(&mut editor.app, &mut editor.compositor.scene_renderer));
+    if name.ends_with(".ron") {
+        let tree = reveal(&mut editor, "EmissionTexPickBtn");
+        editor.capture_tree(&tree, None, &output.join("SceneRestored.png")).unwrap();
+        let duplicate = project.join("assets/Stone/Duplicate.png");
+        let moved = project.join("assets/Stone/Moved.png");
+        std::fs::copy(&moved, &duplicate).unwrap();
+        let sidecar = me_asset::AssetMeta::sidecar_path;
+        std::fs::copy(sidecar(&moved), sidecar(&duplicate)).unwrap();
+        editor.state.refresh_assets();
+        let (changed, warnings) = editor.state.project_textures.sync(&mut editor.app.world, project, &mut editor.compositor.scene_renderer);
+        assert!(changed && warnings.len() == 1, "{warnings:?}");
+        for warning in warnings { editor.state.log("WARN", warning); }
+        assert_eq!(layers(&editor, entity), [0; 4]);
+        assert_eq!(editor.app.world.get::<MaterialMaps>(entity), Some(&maps));
+        let (changed, warnings) = editor.state.project_textures.sync(&mut editor.app.world, project, &mut editor.compositor.scene_renderer);
+        assert!(!changed && warnings.is_empty());
+        let tree = reveal(&mut editor, "EmissionTexPickBtn");
+        editor.capture_tree(&tree, None, &output.join("SceneMissing.png")).unwrap();
+        std::fs::remove_file(sidecar(&duplicate)).unwrap();
+        std::fs::remove_file(duplicate).unwrap();
+        editor.state.refresh_assets();
+        assert!(editor.state.sync_project_textures(&mut editor.app, &mut editor.compositor.scene_renderer));
+        assert_eq!(layers(&editor, entity), [2; 4]);
+        let renamed = moved.with_file_name("AfterReset.png");
+        std::fs::rename(&moved, &renamed).unwrap();
+        std::fs::rename(sidecar(&moved), sidecar(&renamed)).unwrap();
+        editor.compositor.scene_renderer.clear_custom_assets();
+        assert!(editor.state.sync_project_textures(&mut editor.app, &mut editor.compositor.scene_renderer));
+        assert_eq!(layers(&editor, entity), [1; 4]);
+        let base = maps.get(MaterialMap::Base).unwrap();
+        assert_eq!(editor.state.project_textures.resolved(base).path, "assets/Stone/AfterReset.png");
+        assert!(editor.state.project_textures.load(project, base.clone(), MaterialMap::Base, None).is_err());
+        std::fs::rename(&renamed, &moved).unwrap();
+        std::fs::rename(sidecar(&renamed), sidecar(&moved)).unwrap();
+    } else {
+        editor.state.enter_play_mode(&mut editor.app);
+        assert!(editor.state.is_playing);
+        editor.state.exit_play_mode(&mut editor.app);
+        let restored = editor.entity("HeroSphere");
+        editor.state.sync_project_textures(&mut editor.app, &mut editor.compositor.scene_renderer);
+        assert_eq!(editor.app.world.get::<MaterialMaps>(restored), Some(&maps));
+        assert_eq!(layers(&editor, restored), [2; 4]);
+    }
+    println!("{name}: all four moved maps resolved in fresh renderer, no material asset opened");
 }

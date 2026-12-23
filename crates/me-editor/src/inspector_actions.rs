@@ -2,6 +2,7 @@
 //! Component `⋮` Context Menu (`Reset / Copy / Paste / Remove / Collapse / Expand`),
 //! Dual-mode 3D Preview controls, Tag/Layer/Physics/Audio pickers, and numeric/name commits.
 
+use crate::asset_db::MaterialMapUi;
 use crate::color_picker::{apply_color, current_color, SWATCHES};
 use crate::state::{
     euler_deg_to_quat, quat_to_euler_deg, ColorTarget, CompKind, EditorState, FocusedInput,
@@ -191,7 +192,7 @@ pub fn handle_inspector_command(
         }
         if let Some(map) = crate::asset_db::MaterialMap::ALL.into_iter().find(|map| prefix == map.prefix()) {
             if let Some(idx) = index { state.assign_project_texture(idx, map, app, renderer); }
-            if suffix == "None" { fields::mesh(state, app, e, |m| map.set(m, 0)); }
+            if suffix == "None" { fields::material(state, app, e, |m, maps| { map.set(m, 0); maps.set(map, None); }); }
             return true;
         }
     }
