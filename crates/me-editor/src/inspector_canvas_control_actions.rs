@@ -130,6 +130,7 @@ fn apply(state: &mut EditorState, app: &mut App, e: Entity, label: &str, edit: E
 struct ControlEdits {
     ops: Vec<SceneOp>,
     layout: Option<CanvasFrame>,
+    sync_text: bool,
     linked: std::collections::HashSet<Entity>,
 }
 
@@ -137,13 +138,15 @@ impl ControlEdits {
     fn push(&mut self, state: &EditorState, app: &mut App, e: Entity, mut edit: Edit, movement: Option<ScrollMove>) -> Option<()> {
         match &mut edit {
             Edit::InputField(Some(input)) => {
-                if let Ok(target) = Slot::InputText.resolve(&app.world, e)
+                let before = app.world.get::<UiInputField>(e)?;
+                if (self.sync_text || before.text != input.text) && let Ok(target) = Slot::InputText.resolve(&app.world, e)
                     && let Some(mut text) = app.world.get::<UiText>(target).cloned()
                     && text.text != input.text {
                     if !self.linked.insert(target) { return None; }
                     text.text.clone_from(&input.text);
                     self.ops.push(edit_op(target, Edit::Text(Some(text))));
                 }
+                if before == input { return Some(()); }
             }
             Edit::ScrollRect(Some(scroll)) => {
                 if let Some(movement) = movement { scroll::move_content(self, state, app, e, scroll, movement)?; }
@@ -200,11 +203,21 @@ pub(crate) fn value(world: &World, e: Entity, id: &str) -> Option<String> {
         }
     })
 }
-fn event_field<'i, 's>(input: &'i UiInputField, id: &'s str) -> Option<(&'i InputTextBinding, &'s str)> {
-    let (event, part) = id.strip_prefix("Input_InputEvent")?.split_once('_')?;
-    Some((if event == "Submit" { &input.on_submit } else { &input.on_value_changed }, part))
-}
+mod input;
+use input::event_field;
 
+pub(crate) fn leave(state: &mut EditorState) {
+    state.canvas_controls.show_password = None;
+    if state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref().is_some_and(|id|
+        ENUMS.iter().any(|s| s.0 == id) || SLOTS.iter().any(|s| s.2 == id)) { state.close_menus(); }
+    if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref().and_then(selection::field_kind).is_some() {
+        state.numeric_field = None;
+        state.numeric_draft.clear();
+        state.canvas_replace_draft = false;
+        state.ime_preedit.clear();
+        state.focused_input = FocusedInput::None;
+    }
+}
 pub(crate) fn edit_field(state: &mut EditorState, app: &mut App, e: Entity, id: &str, text: &str) -> bool {
     if drag_drop::edit_field(state, app, e, id, text) { return true; }
     if standard::edit_field(state, app, e, id, text) { return true; }
@@ -384,7 +397,8 @@ pub(crate) fn axis_editable(state: &EditorState, world: &World, e: Entity, id: &
             && !state.canvas_fields_folded.contains(Control::Scroll.fold_id()) && scroll::blocked(state, world)[i].is_none();
     }
     if state.inspected_entities().len() > 1 {
-        return selection::field_kind(id).is_some_and(|kind| selection::editable(state, world, kind) && !state.canvas_fields_folded.contains(kind.fold_id()));
+        return selection::field_kind(id).is_some_and(|kind| selection::editable(state, world, kind) && !state.canvas_fields_folded.contains(kind.fold_id()))
+            && (!id.starts_with("Input_InputEvent") || state.inspected_entities().iter().all(|&target| world.get::<UiInputField>(target).and_then(|input| event_field(input, id)).is_some()));
     }
     if state.is_playing || state.is_paused || state.locked_entities.contains(&e.to_bits()) { return false; }
     if SOFTNESS.contains(&id) {

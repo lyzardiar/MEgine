@@ -31,27 +31,29 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, e: Enti
             return components::context(if reset { "CompCtx_Reset" } else { "CompCtx_Remove" }, state, app, e);
         }
     }
+    if enum_command(name, state, app) || input::repair(state, app, name) { return true; }
     if state.inspected_entities().len() > 1 && selection::command(name, state, app) { return true; }
     if is_field(name) {
         if state.numeric_field.as_deref() != Some(name) { start_field(state, app, e, name); }
         return true;
     }
     if name == "Btn_InputShowPassword" {
-        state.canvas_controls.show_password = (state.canvas_controls.show_password != Some(e)).then_some(e);
+        if app.world.get::<UiInputField>(e).is_some_and(|v| v.content_type == InputContentType::Password) {
+            state.canvas_controls.show_password = (state.canvas_controls.show_password != Some(e)).then_some(e);
+        }
         return true;
     }
     if let Some(slot) = slot_by_id(name) {
         if let Some((_, _, picker, _)) = SLOTS.iter().find(|s| s.0 == slot) { open_picker(state, picker); }
         return true;
     }
-    if SLOTS.iter().any(|s| s.2 == name) || ENUMS.iter().any(|(id, _)| *id == name) {
+    if SLOTS.iter().any(|s| s.2 == name) {
         open_picker(state, name);
         return true;
     }
     if let Some((id, value)) = name.strip_prefix("CanvasControlPick_").and_then(|s| s.rsplit_once('_')) {
         if let Ok(value) = value.parse::<u64>() {
             if let Some((slot, _, _, _)) = SLOTS.iter().find(|s| s.2 == id) { bind(state, app, e, *slot, Entity::try_from_bits(value)); }
-            else { pick_enum(id, value as usize, state, app, e); }
         }
         return true;
     }
@@ -78,9 +80,11 @@ pub(crate) fn inspector_key(key: winit::keyboard::KeyCode, shift: bool, state: &
         crate::inspector_2d_actions::commit_field(state, app);
         return true;
     }
-    if shift && key == KeyCode::Enter && state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some("Input_FieldInitialText")
-        && app.world.get::<UiInputField>(owner).is_some_and(|input| input.line_type != InputLineType::SingleLine) {
-        state.numeric_draft.push('\n');
+    if shift && key == KeyCode::Enter && state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some("Input_FieldInitialText") {
+        if state.inspected_entities().iter().all(|&e| app.world.get::<UiInputField>(e).is_some_and(|input| input.line_type != InputLineType::SingleLine)) {
+            if std::mem::take(&mut state.canvas_replace_draft) { state.numeric_draft.clear(); }
+            state.numeric_draft.push('\n');
+        }
         return true;
     }
     if !shift && matches!(key, KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter) && state.focused_input == FocusedInput::None
@@ -90,7 +94,7 @@ pub(crate) fn inspector_key(key: winit::keyboard::KeyCode, shift: bool, state: &
     false
 }
 
-pub(super) fn open_picker(state: &mut EditorState, name: &str) {
+fn open_picker(state: &mut EditorState, name: &str) {
     state.canvas_picker = Some(name.into()); state.canvas_picker_page = 0; state.open_menu = OpenMenu::CanvasPicker;
 }
 
@@ -157,8 +161,6 @@ fn handle_input(name: &str, state: &mut EditorState, app: &mut App, e: Entity) -
     let label = match name {
         "Chk_InputInteractable" | "Chk_InputHeaderInteractable" => { input.interactable = !input.interactable; "Edit Input Field" }
         "Chk_InputReadOnly" => { input.read_only = !input.read_only; "Edit Input Field" }
-        "Btn_InputApplyLimit" => { input.text = input.text.chars().take(input.character_limit as usize).collect(); "Truncated input text" }
-        "Btn_InputReplaceNewlines" => { input.text = input.text.replace("\r\n", " ").replace(['\n', '\r'], " "); "Replaced input line breaks" }
         "Btn_InputAutoBindText" => {
             if let Some(target) = candidates(world, e, Slot::InputText).first().copied() { bind(state, app, e, Slot::InputText, Some(target)); }
             return true;
@@ -211,35 +213,20 @@ fn text_area(world: &World, owner: Entity) -> Option<Entity> {
     }).min_by_key(|&e| crate::canvas_ops::order_key(world, e))
 }
 
-fn pick_enum(id: &str, choice: usize, state: &mut EditorState, app: &mut App, e: Entity) {
-    if !ENUMS.iter().any(|&(key, choices)| key == id && choice < choices.len()) { return; }
-    if id == "Drop_ScrollMovementType" {
-        let Some(mut scroll) = app.world.get::<ScrollRect>(e).copied() else { return; };
-        let mode = if choice == 0 { ScrollMovementType::Clamped } else { ScrollMovementType::Unrestricted };
-        if mode == scroll.movement_type { return; }
-        scroll.movement_type = mode;
-        apply(state, app, e, "Change Scroll Movement Type", Edit::ScrollRect(Some(scroll)), (choice == 0).then_some(ScrollMove::Clamp));
-        return;
-    }
-    let Some(mut input) = app.world.get::<UiInputField>(e).cloned() else { return; };
-    let before = input.clone();
-    match id {
-        "Drop_FieldLineType" if choice < LINES.len() => input.line_type = LINES[choice],
-        "Drop_FieldContentType" if choice < TYPES.len() => {
-            input.content_type = TYPES[choice];
-            if matches!(input.content_type, InputContentType::IntegerNumber | InputContentType::DecimalNumber) {
-                let options = UiInputField { character_limit: 0, ..input.clone() };
-                input.text = normalized_text(&options, &input.text);
-            }
-        }
-        "List_InputOnValueChanged" | "List_InputOnSubmit" => {
-            let bind = if id == "List_InputOnSubmit" { &mut input.on_submit } else { &mut input.on_value_changed };
-            let selected = match bind { InputTextBinding::None => 0, InputTextBinding::SyncText { .. } => 1, InputTextBinding::ScriptCallback { .. } => 2 };
-            if selected != choice {
-                *bind = match choice { 1 => InputTextBinding::SyncText { target_name: String::new(), prefix: String::new() }, 2 => InputTextBinding::ScriptCallback { fn_name: String::new() }, _ => InputTextBinding::None };
-            }
-        }
-        _ => return,
-    }
-    if before != input { apply(state, app, e, "Edit Input Field", Edit::InputField(Some(input)), None); }
+fn enum_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    use crate::inspector_actions::{components::Value, fields::edit_selection};
+    let selected = name.strip_prefix("CanvasControlPick_").and_then(|s| s.rsplit_once('_'));
+    let id = selected.map_or(name, |(id, _)| id);
+    let Some(&(_, choices)) = ENUMS.iter().find(|&&(key, _)| key == id) else { return false; };
+    let control = if id == "Drop_ScrollMovementType" { Control::Scroll } else { Control::Input };
+    if !selection::editable(state, &app.world, control) || state.canvas_fields_folded.contains(control.fold_id()) { return true; }
+    let Some((_, value)) = selected else { open_picker(state, id); return true; };
+    let Some(index) = value.parse::<usize>().ok().filter(|&i| i < choices.len()) else { return true; };
+    if id == "Drop_FieldContentType" { state.canvas_controls.show_password = None; }
+    edit_selection(state, app, crate::state::CompKind::CanvasControl(control), |v| match v {
+        Value::Scroll(s) => s.movement_type = if index == 0 { ScrollMovementType::Clamped } else { ScrollMovementType::Unrestricted },
+        Value::Input(i) => input::pick(i, id, index),
+        _ => {}
+    });
+    true
 }

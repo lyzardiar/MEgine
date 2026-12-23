@@ -129,7 +129,7 @@ impl Form<'_> {
             self.tree.add_child(button, lbl);
         }
         let child = if active {
-            let value = if display.is_some() {
+            let value = if display.is_some() && !mixed {
                 "•".repeat(self.state.numeric_draft.chars().count())
             } else { self.state.numeric_draft.clone() };
             self.tree.spawn(format!("{id}::Draft"), WidgetKind::TextInput { value, placeholder: String::new(), focused: true, ime_preedit: if display.is_some() { String::new() } else { self.state.ime_preedit.clone() } },
@@ -415,7 +415,7 @@ impl Form<'_> {
                 InputTextBinding::ScriptCallback { .. } => form.field(&format!("Input_InputEvent{key}_Function"), "JS Function"),
             }
             if let Some(h) = &history {
-                let last = h.last_value.as_deref().unwrap_or("—");
+                let last = if password && !shown && h.last_value.is_some() { "••••" } else { h.last_value.as_deref().unwrap_or("—") };
                 form.caption(&format!("{id}::History"), &format!("Triggered: {count} · Last: {last}"), pk::MUTED);
             }
         }

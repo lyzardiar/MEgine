@@ -349,3 +349,204 @@ fn scroll_mixed_drag_uses_precise_origins_and_slider_uses_absolute_position() {
     p.undo();
     assert_eq!(positions(&p, contents), initial);
 }
+
+fn inputs(width: f32) -> (Probe, [Entity; 2], [Entity; 2]) {
+    let mut p = Probe::empty(width);
+    let owners = [create(&mut p, Control::Input), create(&mut p, Control::Input)];
+    let texts = owners.map(|e| Slot::InputText.resolve(&p.app.world, e).unwrap());
+    select(&mut p, &owners);
+    (p, owners, texts)
+}
+
+fn input_texts(p: &Probe, owners: [Entity; 2]) -> [String; 2] {
+    owners.map(|e| p.app.world.get::<UiInputField>(e).unwrap().text.clone())
+}
+
+fn linked_texts(p: &Probe, texts: [Entity; 2]) -> [String; 2] {
+    texts.map(|e| p.app.world.get::<UiText>(e).unwrap().text.clone())
+}
+
+#[test]
+fn input_field_limits_ime_and_text_sync_are_atomic_per_owner() {
+    let (mut p, owners, texts) = inputs(200.0);
+    let id = "Input_FieldInitialText";
+    let limit = "Input_FieldCharLimit";
+    p.app.world.get_mut::<UiInputField>(owners[0]).unwrap().character_limit = 2;
+    let start = p.history();
+    p.state.locked_entities.insert(texts[1].to_bits());
+    input(&mut p, id, "测试123");
+    assert_eq!(p.history(), start);
+    assert_eq!(input_texts(&p, owners), ["", ""]);
+    assert_eq!(linked_texts(&p, texts), ["", ""]);
+    p.state.locked_entities.clear();
+    input(&mut p, id, "测试123");
+    assert_eq!(input_texts(&p, owners), ["测试", "测试123"]);
+    assert_eq!(linked_texts(&p, texts), input_texts(&p, owners));
+    p.command("Btn_InputApplyLimit");
+    assert_eq!(p.history(), (start.0 + 1, 0));
+    input(&mut p, limit, "1.5");
+    assert_eq!(p.state.numeric_field.as_deref(), Some(limit));
+    p.tap(KeyCode::Escape);
+    input(&mut p, limit, "1");
+    assert_eq!(input_texts(&p, owners), ["测试", "测试123"]);
+    p.click("Btn_InputApplyLimit");
+    assert_eq!(input_texts(&p, owners), ["测", "测"]);
+    assert_eq!(linked_texts(&p, texts), ["测", "测"]);
+    assert_eq!(p.history(), (start.0 + 3, 0));
+    p.undo();
+    assert_eq!(linked_texts(&p, texts), ["测试", "测试123"]);
+    p.undo();
+    p.undo();
+    assert_eq!(input_texts(&p, owners), ["", ""]);
+}
+
+#[test]
+fn input_field_mixed_password_masks_value_composition_and_readonly_summary() {
+    use me_scene::InputContentType;
+    let (mut p, owners, _) = inputs(320.0);
+    for e in owners { p.app.world.get_mut::<UiInputField>(e).unwrap().text = "隐私示例".into(); }
+    p.app.world.get_mut::<UiInputField>(owners[0]).unwrap().content_type = InputContentType::Password;
+    let id = "Input_FieldInitialText";
+    let tree = p.tree();
+    assert_eq!(text(&tree, "Input_FieldInitialText::Value"), "••••");
+    assert!(!visible(&tree, "Btn_InputShowPassword"));
+    p.click(id);
+    p.input.handle_ime_commit("临时", &mut p.state);
+    p.state.ime_preedit = "拼音".into();
+    let tree = p.tree();
+    let WidgetKind::TextInput { value, ime_preedit, .. } = &node(&tree, "Input_FieldInitialText::Draft").kind else { panic!("missing input draft"); };
+    assert_eq!(value, "••");
+    assert!(ime_preedit.is_empty());
+    p.state.select_entity(Some(owners[0]), &p.app);
+    assert!(p.state.ime_preedit.is_empty() && p.state.numeric_draft.is_empty() && p.state.numeric_field.is_none());
+    p.click("Btn_InputShowPassword");
+    assert_eq!(text(&p.tree(), "Input_FieldInitialText::Value"), "隐私示例");
+    select(&mut p, &owners);
+    assert_eq!(p.state.canvas_controls.show_password, None);
+    p.state.locked_entities.insert(owners[1].to_bits());
+    assert_eq!(text(&p.tree(), "ReadonlyInput_FieldInitialText"), "••••");
+    assert_eq!(input_texts(&p, owners), ["隐私示例", "隐私示例"]);
+}
+
+#[test]
+fn input_field_multiline_and_numeric_modes_follow_local_rules() {
+    use me_scene::{InputContentType, InputLineType};
+    let (mut p, owners, texts) = inputs(320.0);
+    let id = "Input_FieldInitialText";
+    let line = "Drop_FieldLineType";
+    let content = "Drop_FieldContentType";
+    p.menu(line, "CanvasControlPick_Drop_FieldLineType_2");
+    p.click(id);
+    p.input.handle_ime_commit("甲-1", &mut p.state);
+    p.key(KeyCode::Enter, ModifiersState::SHIFT, None);
+    p.input.handle_ime_commit("乙2.3.4", &mut p.state);
+    p.tap(KeyCode::Enter);
+    assert_eq!(input_texts(&p, owners), ["甲-1\n乙2.3.4"; 2]);
+    assert_eq!(linked_texts(&p, texts), input_texts(&p, owners));
+    p.app.world.get_mut::<UiInputField>(owners[0]).unwrap().line_type = InputLineType::SingleLine;
+    p.click("Btn_InputReplaceNewlines");
+    assert_eq!(linked_texts(&p, texts), ["甲-1 乙2.3.4", "甲-1\n乙2.3.4"]);
+    p.undo();
+    p.menu(content, "CanvasControlPick_Drop_FieldContentType_2");
+    assert_eq!(linked_texts(&p, texts), ["-12.34"; 2]);
+    assert!(owners.iter().all(|&e| p.app.world.get::<UiInputField>(e).unwrap().content_type == InputContentType::DecimalNumber));
+    p.undo();
+    assert_eq!(linked_texts(&p, texts), ["甲-1\n乙2.3.4"; 2]);
+    p.menu(content, "CanvasControlPick_Drop_FieldContentType_1");
+    assert_eq!(linked_texts(&p, texts), ["-1234"; 2]);
+    let start = p.history();
+    p.command("CanvasControlPick_Drop_FieldLineType_99");
+    p.command("CanvasControlPick_Drop_FieldContentType_99");
+    assert_eq!(p.history(), start);
+    p.click(content);
+    p.state.select_entity(Some(owners[0]), &p.app);
+    assert_eq!(p.state.open_menu, OpenMenu::None);
+}
+
+#[test]
+fn mixed_input_event_kinds_guard_stale_parameters_and_keep_matching_bindings() {
+    use me_scene::InputTextBinding as Binding;
+    for (id, key) in [("List_InputOnValueChanged", "Changed"), ("List_InputOnSubmit", "Submit")] {
+        let (mut p, owners, _) = inputs(200.0);
+        let changed = key == "Changed";
+        let read = |p: &Probe| owners.map(|e| {
+            let i = p.app.world.get::<UiInputField>(e).unwrap();
+            if changed { i.on_value_changed.clone() } else { i.on_submit.clone() }
+        });
+        let initial = Binding::SyncText { target_name: "原对象".into(), prefix: "原前缀".into() };
+        let mut first = p.app.world.get_mut::<UiInputField>(owners[0]).unwrap();
+        if changed { first.on_value_changed = initial.clone(); } else { first.on_submit = initial.clone(); }
+        let target = format!("Input_InputEvent{key}_Target");
+        let prefix = format!("Input_InputEvent{key}_Prefix");
+        let func = format!("Input_InputEvent{key}_Function");
+        let action = |i| format!("CanvasControlPick_{id}_{i}");
+        assert!(!visible(&p.tree(), &target));
+        let start = p.history();
+        for field in [&target, &prefix, &func] {
+            p.command(field);
+            assert!(p.state.numeric_field.is_none());
+        }
+        p.menu(id, &action(1));
+        assert_eq!(read(&p)[0], initial);
+        input(&mut p, &target, "标题");
+        input(&mut p, &prefix, "内容 ");
+        let sync = Binding::SyncText { target_name: "标题".into(), prefix: "内容 ".into() };
+        assert_eq!(read(&p), [sync.clone(), sync.clone()]);
+        p.menu(id, &action(2));
+        p.command(&target);
+        p.command(&format!("Input_InputEvent{key}_Invalid"));
+        assert!(p.state.numeric_field.is_none());
+        input(&mut p, &func, "changeText");
+        let script = Binding::ScriptCallback { fn_name: "changeText".into() };
+        p.command(&action(3));
+        assert_eq!(read(&p), [script.clone(), script]);
+        assert_eq!(p.history(), (start.0 + 5, 0));
+        p.undo();
+        p.undo();
+        assert_eq!(read(&p), [sync.clone(), sync]);
+        for _ in 0..3 { p.undo(); }
+        assert_eq!(read(&p), [initial, Binding::None]);
+    }
+}
+
+#[test]
+fn shared_input_colors_and_read_only_keep_custom_child_text() {
+    use crate::canvas_color::CanvasColor as Color;
+    let (mut p, owners, texts) = inputs(320.0);
+    for (e, child) in owners.into_iter().zip(texts) {
+        p.app.world.get_mut::<UiText>(child).unwrap().text = "独立标签".into();
+        p.state.locked_entities.insert(child.to_bits());
+        let mut i = p.app.world.get_mut::<UiInputField>(e).unwrap();
+        i.read_only = e == owners[0];
+        i.focused_color = if i.read_only { [0.25, 0.0, 0.5, 1.0] } else { [0.75, 1.0, 0.0, 0.5] };
+    }
+    assert!(visible(&p.tree(), "Chk_InputReadOnly::mixed"));
+    p.click("Chk_InputReadOnly");
+    assert!(owners.iter().all(|&e| p.app.world.get::<UiInputField>(e).unwrap().read_only));
+    let start = p.history();
+    for target in [Color::InputNormal, Color::InputFocused, Color::InputDisabled] {
+        let colors = |p: &Probe| owners.map(|e| target.get(&p.app.world, e));
+        let initial = colors(&p);
+        p.click(target.trigger());
+        let at = p.press("Slider_ColorR");
+        p.drag(at, 25.0);
+        p.tap(KeyCode::Escape);
+        p.release();
+        assert_eq!(colors(&p), initial);
+        if !visible(&p.tree(), "Slider_ColorR") { p.click(target.trigger()); }
+        let at = p.press("Slider_ColorR");
+        p.drag(at, 25.0);
+        p.release();
+        let edited = colors(&p);
+        assert_eq!(edited[0][0], edited[1][0]);
+        for i in 0..2 { assert_eq!(edited[i][1..], initial[i][1..]); }
+        p.click("ColorSwatch_2");
+        assert_eq!(colors(&p), [crate::color_picker::SWATCHES[2]; 2]);
+        p.state.close_menus();
+        assert_eq!(p.history(), (start.0 + 2, 0));
+        p.undo();
+        p.undo();
+        assert_eq!(colors(&p), initial);
+    }
+    assert_eq!(linked_texts(&p, texts), ["独立标签"; 2]);
+}

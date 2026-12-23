@@ -34,6 +34,10 @@ pub(crate) fn canvas_color_editable(state: &EditorState, app: &App, target: crat
         C::Image => &[ImageRgb, ImageOpacity],
         C::Text => &[TextRgb, TextOpacity],
         C::Standard(color) => return color.editable(state, app),
+        C::InputNormal | C::InputFocused | C::InputDisabled => {
+            use crate::inspector_canvas_control_actions::{Control, selection};
+            return selection::editable(state, &app.world, Control::Input) && !state.canvas_fields_folded.contains(Control::Input.fold_id());
+        }
         _ => return true,
     };
     !crate::inspector_2d::selection::animated(state, app, properties)
@@ -84,6 +88,7 @@ fn edit_component_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4], 
         Some(ColorTarget::Canvas(C::Sprite)) => Kind::Sprite,
         Some(ColorTarget::Canvas(C::Text)) => Kind::UiText,
         Some(ColorTarget::Canvas(C::Standard(color))) => Kind::Standard(color.kind()),
+        Some(ColorTarget::Canvas(C::InputNormal | C::InputFocused | C::InputDisabled)) => Kind::CanvasControl(crate::inspector_canvas_control_actions::Control::Input),
         Some(ColorTarget::Canvas(C::Normal | C::Hover | C::Focus | C::Press | C::Disabled)) => Kind::UiButton,
         Some(ColorTarget::BaseColor | ColorTarget::Emissive) => Kind::Material,
         Some(ColorTarget::DirectionalColor) => Kind::DirectionalLight,
@@ -104,6 +109,12 @@ fn edit_component_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4], 
             Value::Image(i) => &mut i.color,
             Value::Sprite(s) => &mut s.color,
             Value::Text(t, _) => &mut t.color,
+            Value::Input(input) => match canvas {
+                Some(C::InputNormal) => &mut input.normal_color,
+                Some(C::InputFocused) => &mut input.focused_color,
+                Some(C::InputDisabled) => &mut input.disabled_color,
+                _ => return,
+            },
             Value::Slider(_) | Value::Toggle(_) | Value::Dropdown(_) => {
                 let Some(C::Standard(target)) = canvas else { return; };
                 let Some(color) = target.component(v) else { return; };

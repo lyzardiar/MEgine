@@ -33,6 +33,15 @@ fn verify_component_inspectors() {
     let sprite = world.spawn((pose, me_render::SpriteRenderer::default())).id();
     let alternate = world.spawn((pose, me_render::SpriteRenderer { flip_x: true, order_in_layer: 7, ..Default::default() })).id();
     let [group_a, group_b] = [false, true].map(|v| world.spawn((pose, me_scene::CanvasGroup { alpha: if v { 0.25 } else { 1.0 }, interactable: v, blocks_raycasts: v, ignore_parent_groups: !v })).id());
+    let [mask_a, mask_b] = [false, true].map(|v| world.spawn((pose, me_scene::RectTransform::default(), me_scene::RectMask2D {
+        enabled: v, padding: [4.0, 8.0, if v { 2.0 } else { 8.0 }, 0.0], softness: [u32::from(v), 12],
+    })).id());
+    let [input_a, input_b] = [false, true].map(|v| world.spawn((pose, me_scene::RectTransform::default(), me_scene::UiInputField {
+        interactable: v, read_only: !v, text: "示例密码".into(), character_limit: if v { 12 } else { 24 },
+        content_type: if v { me_scene::InputContentType::Standard } else { me_scene::InputContentType::Password },
+        on_value_changed: me_scene::InputTextBinding::SyncText { target_name: "Status".into(), prefix: "Name ".into() },
+        on_submit: me_scene::InputTextBinding::ScriptCallback { fn_name: "submitName".into() }, ..Default::default()
+    })).id());
     let [slider_a, slider_b] = [false, true].map(|v| world.spawn((pose, me_scene::RectTransform::default(), me_scene::UiSlider {
         pressed_color: [if v { 0.1 } else { 0.5 }, 0.3, 0.7, 1.0],
         on_value_changed: me_scene::FloatValueBinding::SyncText { target_name: "Volume".into(), prefix: "Volume ".into(), decimals: u8::from(v) },
@@ -88,6 +97,14 @@ fn verify_component_inspectors() {
         me_physics::Collider3D::default(), me_audio::AudioSource { volume: 0.25, priority: 32, looping: true, ..Default::default() },
         me_anim::TimelinePlayer { duration: 6.0, ..Default::default() }, second,
     ));
+    let [scroll_a, scroll_b] = [false, true].map(|horizontal| {
+        editor.state.select_entity(None, &editor.app);
+        assert!(crate::control_actions::handle_unity_command("Menu_CreateUiScrollView", &mut editor.state, &mut editor.app, None));
+        let e = editor.state.selected.unwrap();
+        editor.app.world.get_mut::<me_scene::ScrollRect>(e).unwrap().horizontal = horizontal;
+        e
+    });
+    editor.state.select_entity(None, &editor.app);
     let cases = [("Mesh", mesh), ("Light", light), ("Spot", spot), ("Timeline", timeline), ("Camera", camera), ("Audio", audio), ("Sprite", sprite),
         ("Physics", body), ("Physics2D", body2d), ("Particles", effects), ("Actor", actor)];
     for (name, entity) in cases {
@@ -152,6 +169,9 @@ fn verify_component_inspectors() {
             ("Timeline", other, timeline, &["TimelinePickBtn", "Slider_TlTime", "Slider_TlTime_Val", "Slider_TlDur_Val"]),
             ("Sprite", alternate, sprite, &["SpriteAssetPickBtn", "SpriteFlipXToggle::mixed", "SortingLayerPickBtn", "CanvasEdit_OrderInLayer"]),
             ("Group", group_a, group_b, &["Slider_MultiGroupAlpha", "Slider_MultiGroupAlpha_Val", "CanvasGroupInteractableToggle::mixed", "CanvasGroupBlocksRaycastsToggle::mixed", "CanvasGroupIgnoreParentToggle::mixed"]),
+            ("Mask", mask_a, mask_b, &["Chk_RectMaskEnabled::mixed", "Input_MaskPadLeft", "Input_MaskPadRight", "Btn_MaskPadReset", "Input_MaskSoftnessX", "Input_MaskSoftnessY"]),
+            ("Scroll", scroll_a, scroll_b, &["Chk_ScrollHorizontal::mixed", "Chk_ScrollVertical", "Drop_ScrollMovementType", "Input_ScrollSensitivity", "Input_ScrollDragThreshold", "Input_ScrollNormX", "Input_ScrollNormY", "Btn_ScrollJumpBottom"]),
+            ("Input", input_a, input_b, &["Chk_InputInteractable::mixed", "Chk_InputReadOnly::mixed", "Input_FieldInitialText", "Input_FieldCharLimit", "Drop_FieldLineType", "Drop_FieldContentType", "Color_InputNormal", "Color_InputFocused", "Color_InputDisabled", "List_InputOnValueChanged", "Input_InputEventChanged_Target", "Input_InputEventChanged_Prefix", "List_InputOnSubmit", "Input_InputEventSubmit_Function"]),
             ("Slider", slider_a, slider_b, &["Chk_SliderHeaderInteractable::mixed", "Drop_SliderDirection", "Scrub_Multi_SliderMin_Val", "Scrub_Multi_SliderMax_Val", "Chk_SliderWholeNumbers::mixed", "Slider_MultiSliderValue", "Slider_MultiSliderValue_Val", "Scrub_Multi_SliderStep_Val", "Color_SliderPressed", "Drop_SliderOnChanged", "Input_SliderDecimals"]),
             ("Scrollbar", bar_a, bar_b, &["Chk_ScrollbarHeaderInteractable::mixed", "Drop_ScrollbarAxis", "Slider_MultiScrollbarValue", "Slider_MultiScrollbarValue_Val", "Slider_MultiScrollbarSize", "Slider_MultiScrollbarSize_Val"]),
             ("Toggle", toggle_a, toggle_b, &["Chk_ToggleHeaderInteractable::mixed", "Chk_ToggleIsOn::mixed", "SwapToggleMode", "Color_ToggleNormal", "Drop_ToggleOnChanged", "Chk_ToggleInvert::mixed"]),
@@ -173,6 +193,20 @@ fn verify_component_inspectors() {
             for id in fields {
                 let r = node(&tree, id).computed_rect;
                 assert!(r.width > 0.0 && r.x >= panel.x && r.x + r.width <= panel.x + panel.width + 0.5, "{name} {id} {r:?}");
+            }
+            if name == "Scroll" {
+                assert_eq!(find_named_rect(&tree, "Slider_CanvasScrollNorm1").is_some(), width > 260.0);
+                assert!(find_named_rect(&tree, "Slider_CanvasScrollNorm0").is_none());
+            }
+            if name == "Input" {
+                let value = &node(&tree, "Input_FieldInitialText::Value").kind;
+                assert!(matches!(value, me_ui::WidgetKind::Label { text, .. } if text == "••••"));
+                assert!(find_named_rect(&tree, "Btn_InputShowPassword").is_none());
+                for pair in fields.windows(2) {
+                    let top = node(&tree, pair[0]).computed_rect;
+                    let next = node(&tree, pair[1]).computed_rect;
+                    assert!(top.y + top.height <= next.y, "{name} {pair:?} {top:?} {next:?}");
+                }
             }
             if name == "Slider" || name == "Scrollbar" {
                 let id = format!("Slider_Multi{name}Value");
