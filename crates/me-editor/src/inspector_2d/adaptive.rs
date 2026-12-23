@@ -122,9 +122,9 @@ fn stretch(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, entity: Ent
         tree.add_child(stack, rail);
         (rail, stack)
     } else {
-        let style = tree.get(stack).unwrap().style;
-        tree.set_style(stack, UiStyle { gap: 8.0, ..style });
-        (stack, stack)
+        let controls = tree.spawn("SpriteStretchControls", WidgetKind::Panel, UiStyle { direction: FlexDir::Row, flex_grow: 1.0, width: Some(0.0), height: Some(24.0), gap: 8.0, ..Default::default() });
+        tree.add_child(stack, controls);
+        (controls, controls)
     };
     let rail = tree.spawn(TRACK, WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
         UiStyle { direction: FlexDir::Row, width: Some(0.0), height: Some(24.0), flex_grow: 1.0, align_items: Some(Align::Center),

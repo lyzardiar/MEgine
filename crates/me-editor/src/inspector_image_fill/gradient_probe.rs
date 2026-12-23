@@ -231,7 +231,7 @@ fn geometry(editor: &mut Verification, width: f32, output: &Path, capture: bool,
 }
 
 fn replay(output: &Path, capture: bool, events: &mut Vec<Value>) -> Result {
-    let root = output.join(format!("project-{}", std::process::id()));
+    let root = std::path::absolute(output)?.join(format!("project-{}", std::process::id()));
     let mut editor = fixture(&root)?;
     layout(&mut editor, 320.0);
     let owner = author_select(&mut editor, IMAGE);
