@@ -262,7 +262,10 @@ impl EditorInputController {
             }
             ActiveDrag::LocalizationParam(drag) => drag.update(app, x),
             ActiveDrag::Slider { id, rect } => {
-                if !material_inspector::changed_target(state) { apply_slider_value(&id, crate::audio_mixer_input::slider_fraction(&id, rect, [x, y]), state, app); }
+                if !crate::color_picker::valid_canvas_drag(state) {
+                    crate::color_picker::finish_input_color_drag(app, state, false);
+                    self.active_drag = None;
+                } else if !material_inspector::changed_target(state) { apply_slider_value(&id, crate::audio_mixer_input::slider_fraction(&id, rect, [x, y]), state, app); }
             }
             ActiveDrag::FrameDebugPan { rect } => Self::pan_frame_debugger(rect, [dx, dy], state),
             ActiveDrag::FrameDebugPick { rect, start, dragged, can_confirm } => {
@@ -392,10 +395,10 @@ impl EditorInputController {
             if button == MouseButton::Left { crate::skinning_3d::finish_slider(state, app, renderer.as_deref_mut(), true); }
             crate::inspector_anim2d::finish_controller_drag(state);
             if button == MouseButton::Left && matches!(&released, Some(ActiveDrag::Slider { id, .. }) if id == crate::animator_override_layers::SLIDER) { crate::animator_override_layers::finish_drag(state, app); }
-            crate::timeline_2d_actions::finish_color_drag(state);
             let uv_click = matches!(&released, Some(ActiveDrag::ScrubUv { start_x, .. }) if (self.cursor_px[0] - start_x).abs() < 3.0);
             let uv_invalid = matches!(&released, Some(ActiveDrag::ScrubUv { owner, .. }) if !owner.valid(state));
             crate::color_picker::finish_input_color_drag(app, state, !uv_click && !uv_invalid);
+            crate::timeline_2d_actions::finish_color_drag(state);
             crate::rule_tile_actions::finish_tint(state);
             crate::inspector_panel::tile_inspector_actions::input::finish_tint(state);
             match released {

@@ -491,3 +491,117 @@ fn focused_button_color_isolated_preview_cancels_and_commits_per_channel() {
     p.undo();
     assert_eq!(colors(&p), [first, last]);
 }
+
+use crate::canvas_color::CanvasColor as C;
+
+fn color_probe(target: C) -> Probe {
+    let mut p = Probe::empty(320.0);
+    let e = p.entity;
+    match target {
+        C::Sprite => { p.app.world.entity_mut(e).insert(SpriteRenderer::default()); }
+        C::Image => { p.app.world.entity_mut(e).insert((Rect::default(), UiImage::default())); }
+        C::Text => { p.app.world.entity_mut(e).insert((Rect::default(), UiText::default())); }
+        C::Tilemap => {
+            let grid = p.object("Grid");
+            p.app.world.entity_mut(grid).insert(me_ecs::tilemap::Grid2D::default());
+            p.app.world.entity_mut(e).insert((me_ecs::ParentEntity(grid), me_ecs::tilemap::Tilemap::default()));
+        }
+        _ => { p.app.world.entity_mut(e).insert((Rect::default(), UiImage::default(), UiButton::default())); }
+    }
+    p
+}
+
+#[test]
+fn single_colors_drag_once_and_swatches_restore_each_original_value() {
+    for target in [C::Image, C::Text, C::Sprite, C::Normal, C::Hover, C::Press, C::Disabled, C::Focus, C::Tilemap] {
+        let mut p = color_probe(target);
+        let color = |p: &Probe| target.get(&p.app.world, p.entity);
+        let before = color(&p);
+        p.click(target.trigger());
+        let start = p.press("Slider_ColorR");
+        p.drag(start, -20.0);
+        p.drag(start, 10.0);
+        let preview = crate::color_picker::current_color(&p.app, &p.state);
+        assert_ne!(preview[0], before[0], "{target:?}");
+        assert_eq!(preview[1..], before[1..]);
+        assert_eq!(p.history(), (0, 0));
+        assert!(!p.state.scene_dirty);
+        p.release();
+        assert_eq!(color(&p), preview, "{target:?}");
+        assert_eq!(p.history(), (1, 0), "{target:?}");
+        p.click("ColorSwatch_2");
+        assert_eq!(color(&p), crate::color_picker::SWATCHES[2]);
+        assert_eq!(p.history(), (2, 0));
+        p.undo();
+        assert_eq!(color(&p), preview);
+        p.undo();
+        assert_eq!(color(&p), before);
+        p.redo();
+        assert_eq!(color(&p), preview);
+    }
+}
+
+#[test]
+fn canvas_drag_reverts_on_escape_focus_history_lock_or_changed_target() {
+    for target in [C::Image, C::Focus, C::Tilemap] {
+        let mut p = color_probe(target);
+        let (a, b) = (p.entity, p.object("Untouched"));
+        p.app.world.entity_mut(b).insert((Rect::default(), UiImage::default(), UiButton::default(), me_ecs::tilemap::Tilemap::default()));
+        let colors = |p: &Probe| [a, b].map(|e| target.get(&p.app.world, e));
+        let before = colors(&p);
+        for reason in 0..7 {
+            p.state.locked_entities.clear();
+            p.state.select_entity(Some(a), &p.app);
+            p.state.close_menus();
+            p.click(target.trigger());
+            let start = p.press("Slider_ColorR");
+            p.drag(start, -22.0);
+            assert_ne!(crate::color_picker::current_color(&p.app, &p.state), before[0], "{target:?} {reason}");
+            match reason {
+                0 => p.tap(KeyCode::Escape),
+                1 => p.input.handle_window_focus_lost(&mut p.state, &mut p.app),
+                2 => p.key(KeyCode::KeyZ, ModifiersState::CONTROL, None),
+                3 => { p.state.locked_entities.insert(a.to_bits()); }
+                4 => { p.state.select_entity(Some(b), &p.app); p.drag(start, 21.0); }
+                5 => assert!(p.state.undo(&mut p.app).is_none()),
+                _ => { p.state.color_target = Some(crate::state::ColorTarget::Canvas(C::Press)); p.drag(start, 10.0); }
+            }
+            p.release();
+            assert_eq!(colors(&p), before, "{target:?} {reason}");
+            assert_eq!(p.history(), (0, 0));
+            assert!(!p.state.scene_dirty);
+            assert!(p.state.canvas_nav.focus_color.is_none() && p.state.canvas_controls.color_drag.is_none());
+        }
+    }
+}
+
+#[test]
+fn canvas_auto_key_drag_cancels_or_adds_two_tracks_without_scene_edits() {
+    use me_anim::anim2d::{AnimationClip2D, ClipRef};
+    let mut p = color_probe(C::Image);
+    let e = p.entity;
+    p.app.world.entity_mut(e).insert(me_scene::animation_2d::AnimationPlayer2D::default());
+    let before = C::Image.get(&p.app.world, e);
+    let guid = me_base::AssetGuid::from_hash(b"single color");
+    p.state.anim2d.documents.insert(guid, crate::timeline_2d_actions::History::new(AnimationClip2D::default(), String::new()));
+    p.state.anim2d.owner = Some(e);
+    p.state.anim2d.active = Some(ClipRef { guid, path: "Tint.anim2d.ron".into() });
+    p.state.anim2d.auto_key = true;
+    p.state.anim2d.seek(0);
+    for cancel in [true, false] {
+        p.click(C::Image.trigger());
+        let start = p.press("Slider_ColorR");
+        p.drag(start, 24.0);
+        assert_eq!(p.state.anim2d.documents[&guid].value.tracks.len(), 2);
+        if cancel { p.tap(KeyCode::Escape); }
+        p.release();
+        assert_eq!(p.state.anim2d.documents[&guid].value.tracks.len(), if cancel { 0 } else { 2 });
+        assert_eq!(C::Image.get(&p.app.world, e), before);
+        assert_eq!(p.history(), (0, 0));
+        assert!(!p.state.scene_dirty);
+    }
+    p.state.anim2d.auto_key = false;
+    p.click("ColorSwatch_2");
+    assert_eq!(C::Image.get(&p.app.world, e), before);
+    assert_eq!(p.history(), (0, 0));
+}

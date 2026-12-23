@@ -300,8 +300,8 @@ impl EditorInputController {
         }
         if pressed && let Some(code) = code && crate::inspector_image_fill_actions::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY | KeyCode::KeyP)) {
-            if crate::asset_db::material_inspector::dragging(state) || state.prefab_drag.as_ref().is_some_and(|drag| drag.component.is_some()) || matches!(self.active_drag, Some(crate::controls::ActiveDrag::ScrubUv { .. })) {
-                crate::prefab_input::finish(app, state, false);
+            if crate::asset_db::material_inspector::dragging(state) || state.prefab_drag.as_ref().is_some_and(|drag| drag.component.is_some() || drag.canvas_color.is_some()) || matches!(self.active_drag, Some(crate::controls::ActiveDrag::ScrubUv { .. })) {
+                crate::color_picker::finish_input_color_drag(app, state, false);
                 self.active_drag = None;
                 if matches!(code, Some(KeyCode::KeyZ | KeyCode::KeyY)) { return; }
             }
@@ -652,7 +652,7 @@ impl EditorInputController {
     }
 
     fn dismiss_canvas_authoring_escape(&mut self, state: &mut EditorState, app: &mut App) -> bool {
-        if crate::prefab_input::finish(app, state, false) || matches!(self.active_drag, Some(crate::controls::ActiveDrag::ScrubUv { .. })) || crate::color_picker::cancel_linked_color_drag(app, state) {
+        if crate::color_picker::finish_input_color_drag(app, state, false) || matches!(self.active_drag, Some(crate::controls::ActiveDrag::ScrubUv { .. })) {
             self.active_drag = None;
             state.close_menus();
             return true;
@@ -665,12 +665,6 @@ impl EditorInputController {
             return true;
         }
         if self.cancel_sprite_preview_drag(state) { return true; }
-        if state.canvas_nav.focus_color.is_some() {
-            crate::color_picker::finish_input_color_drag(app, state, true);
-            state.close_menus();
-            self.active_drag = None;
-            return true;
-        }
         false
     }
 

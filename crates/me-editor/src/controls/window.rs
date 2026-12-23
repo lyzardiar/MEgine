@@ -20,7 +20,6 @@ impl crate::NativeEditorRunner {
         if self.editor_state.numeric_field.as_deref().is_some_and(crate::inspector_canvas_group_actions::is_alpha_field) {
             crate::keyboard::finish_text_focus(&mut self.editor_state, &mut self.app);
         }
-        if crate::color_picker::finish_input_color_drag(&mut self.app, &mut self.editor_state, false) { self.controls.active_drag = None; }
         self.controls.handle_window_focus_lost(&mut self.editor_state, &mut self.app);
     }
 }
@@ -124,7 +123,7 @@ impl EditorInputController {
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
         if let Some(p) = state.tools.tl_preview.as_mut() { p.running = false; }
         if matches!(self.active_drag, Some(super::ActiveDrag::Slider { ref id, .. }) if id == "Slider_TlPreview") { self.active_drag = None; }
-        if crate::prefab_input::finish(app, state, false) || matches!(self.active_drag, Some(ActiveDrag::ScrubUv { .. })) { self.active_drag = None; }
+        if crate::color_picker::finish_input_color_drag(app, state, false) || matches!(self.active_drag, Some(ActiveDrag::ScrubUv { .. })) { self.active_drag = None; }
         self.cancel_one_way_drag(state, app);
         if crate::physics_2d::has_one_way_draft(state) { crate::keyboard::finish_text_focus(state, app); }
         state.tools.frame_dbg.pixel_history.cancel_pick();
@@ -188,10 +187,6 @@ impl EditorInputController {
         state.canvas_nav.pick = None;
         state.canvas_nav.alt = false;
         state.canvas_nav.drop_slot = None;
-        if state.canvas_nav.focus_color.is_some() {
-            crate::color_picker::finish_input_color_drag(app, state, true);
-            self.active_drag = None;
-        }
         state.game_window_focus(app, false);
     }
 

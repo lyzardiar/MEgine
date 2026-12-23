@@ -219,8 +219,7 @@ impl EditorState {
     }
 
     pub(crate) fn warn_scene_replacement(&mut self, app: &mut App) {
-        crate::prefab_input::finish(app, self, false);
-        crate::color_picker::cancel_linked_color_drag(app, self);
+        crate::color_picker::finish_input_color_drag(app, self, false);
         crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(self, app);
         crate::physics_2d::joints_gizmo::finish(self, app, false);
         self.close_frame_debugger(Some("Scene changed"));
@@ -303,8 +302,7 @@ impl EditorState {
     pub(crate) fn try_reload_prefab_sources(&mut self, app: &mut App, published: Option<&me_scene::transaction::PrefabApplyPreview>) -> Result<(), String> {
         let expected = published.map(me_scene::transaction::PrefabApplyPreview::source);
         if app.world.query::<&me_scene::PrefabInstanceNode>().iter(&app.world).next().is_none() && expected.is_none() { return Ok(()); }
-        crate::prefab_input::finish(app, self, false);
-        crate::color_picker::cancel_linked_color_drag(app, self);
+        crate::color_picker::finish_input_color_drag(app, self, false);
         crate::inspector_image_fill_actions::cancel_drag(self, app);
         let registry = app.world.get_resource_or_insert_with(PrefabSourceRegistry::default);
         let registry = registry.into_inner();

@@ -65,8 +65,12 @@ fn mixed_channels(app: &App, state: &EditorState, rgba: [f32; 4]) -> [bool; 4] {
 }
 
 pub(crate) fn apply_selection(app: &mut App, state: &mut EditorState, rgba: [f32; 4], channel: Option<usize>) -> bool {
-    use crate::{inspector_actions::{components::Value, fields}, state::CompKind as Kind};
     if state.inspected_entities().len() < 2 || crate::asset_db::material_inspector::active(state) { return false; }
+    edit_component_color(app, state, rgba, channel)
+}
+
+fn edit_component_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4], channel: Option<usize>) -> bool {
+    use crate::{inspector_actions::{components::Value, fields}, state::CompKind as Kind};
     use crate::canvas_color::CanvasColor as C;
     let canvas = if let Some(ColorTarget::Canvas(target)) = state.color_target { Some(target) } else { None };
     if canvas.is_some_and(|target| !canvas_color_editable(state, app, target)) { return true; }
@@ -181,7 +185,6 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
         crate::lighting_2d_actions::apply_color(app, state, rgba);
         return;
     }
-    if state.is_playing && state.color_target == Some(ColorTarget::Canvas(crate::canvas_color::CanvasColor::Tilemap)) { return; }
     use crate::{inspector_actions::{components::Value, fields}, state::CompKind as Kind};
     let rgb = [rgba[0], rgba[1], rgba[2]];
     match state.color_target.clone() {
@@ -208,6 +211,7 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
                 Some(ColorTarget::LightColor) => return fields::edit(state, app, e, Kind::PointLight, |v| if let Value::Point(l) = v { l.color = rgb; }),
                 Some(ColorTarget::SpotColor) => return fields::edit(state, app, e, Kind::SpotLight, |v| if let Value::Spot(l) = v { l.color = rgb; }),
                 Some(ColorTarget::Canvas(target)) => {
+                    if !color_editable(state, target, e) || !valid_canvas_drag(state) { return; }
                     if target == crate::canvas_color::CanvasColor::Focus {
                         if let Some((_, draft)) = &mut state.canvas_nav.focus_color { *draft = rgba; }
                         else { set_button_focus_color(app, state, e, rgba); }
@@ -217,7 +221,7 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
                         set_input_color(app, state, e, target, rgba);
                         return;
                     }
-                    if crate::timeline_2d_actions::record_color(state, &app.world, e, target, rgba) { return; }
+                    if crate::timeline_2d_actions::record_color(state, &app.world, e, target, rgba) || !canvas_color_editable(state, app, target) { return; }
                     use crate::canvas_color::CanvasColor;
                     let key = match target {
                         CanvasColor::Sprite => "sprite.color", CanvasColor::Image => "ui_image.color", CanvasColor::Text => "ui_text.color",
@@ -226,7 +230,9 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
                         CanvasColor::Tilemap => "tilemap.color", _ => unreachable!("handled Canvas color target"),
                     };
                     if crate::prefab_input::edit(state, app, e, key, &rgba) { return; }
-                    target.set(&mut app.world, e, rgba);
+                    if target == CanvasColor::Tilemap { set_input_color(app, state, e, target, rgba); }
+                    else { edit_component_color(app, state, rgba, None); }
+                    return;
                 }
                 _ => return,
             }
@@ -236,38 +242,44 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
     app.tick_edit_only();
 }
 
-pub(crate) fn begin_input_color_drag(app: &App, state: &mut EditorState) {
-    if state.inspected_entities().len() > 1 { return; }
-    if let Some(ColorTarget::Canvas(target)) = state.color_target && let Some(e) = state.inspected_entity() {
-        if target.is_shape() { crate::inspector_2d::inspector_sprite_shape_2d::actions::begin(state, app, e); }
-        else if target == crate::canvas_color::CanvasColor::Focus { state.canvas_nav.focus_color = Some((e, target.get(&app.world, e))); }
-        else if target != crate::canvas_color::CanvasColor::RawImage && target.transactional() && color_editable(state, target, e) { state.canvas_controls.color_drag = Some((e, target, target.get(&app.world, e))); }
-    }
+pub(crate) fn valid_canvas_drag(state: &EditorState) -> bool {
+    let Some((color, owners)) = state.prefab_drag.as_ref().and_then(|d| d.canvas_color.as_ref()) else { return true; };
+    state.color_target == Some(ColorTarget::Canvas(*color)) && owners.as_slice() == state.inspected_entities()
+        && !state.is_playing && !state.is_paused && owners.iter().all(|e| !state.locked_entities.contains(&e.to_bits()))
 }
 
-pub(crate) fn cancel_linked_color_drag(app: &mut App, state: &mut EditorState) -> bool {
-    if matches!(state.color_target, Some(ColorTarget::Canvas(target)) if target.is_shape()) && crate::inspector_2d::inspector_sprite_shape_2d::actions::finish(state, app, false) { return true; }
-    let owner = state.canvas_nav.focus_color.as_ref().map(|(entity, _)| *entity)
-        .or_else(|| state.canvas_controls.color_drag.as_ref().map(|(entity, _, _)| *entity));
-    if owner.is_some_and(|entity| app.world.get::<me_scene::PrefabInstanceNode>(entity).is_some())
-        || state.canvas_controls.color_drag.is_some_and(|(_, target, _)| matches!(target, crate::canvas_color::CanvasColor::DropZone(_) | crate::canvas_color::CanvasColor::RawImage)) {
-        return finish_input_color_drag(app, state, false);
+pub(crate) fn begin_input_color_drag(app: &App, state: &mut EditorState) {
+    use crate::canvas_color::CanvasColor as C;
+    if let Some(ColorTarget::Canvas(target)) = state.color_target && !matches!(target, C::Light2D | C::RawImage | C::ShapeEdge | C::ShapeFill) {
+        let owners = state.inspected_entities().to_vec();
+        if let Some(drag) = &mut state.prefab_drag { drag.canvas_color = Some((target, owners)); }
     }
-    false
+    if state.inspected_entities().len() > 1 { return; }
+    if let Some(ColorTarget::Canvas(target)) = state.color_target && let Some(e) = state.inspected_entity() {
+        if !color_editable(state, target, e) { return; }
+        if target.is_shape() { crate::inspector_2d::inspector_sprite_shape_2d::actions::begin(state, app, e); }
+        else if target == crate::canvas_color::CanvasColor::Focus { state.canvas_nav.focus_color = Some((e, target.get(&app.world, e))); }
+        else if target != C::RawImage && (target.transactional() || target == C::Tilemap && app.world.get::<me_scene::PrefabInstanceNode>(e).is_none()) {
+            state.canvas_controls.color_drag = Some((e, target, target.get(&app.world, e)));
+        }
+    }
 }
 
 pub(crate) fn finish_input_color_drag(app: &mut App, state: &mut EditorState, commit: bool) -> bool {
-    if matches!(state.color_target, Some(ColorTarget::Canvas(target)) if target.is_shape()) && crate::inspector_2d::inspector_sprite_shape_2d::actions::finish(state, app, commit) { return true; }
-    if crate::prefab_input::finish(app, state, commit) { return true; }
+    let tracked = state.prefab_drag.as_ref().is_some_and(|d| d.canvas_color.is_some());
+    let commit = commit && valid_canvas_drag(state);
+    let shape = matches!(state.color_target, Some(ColorTarget::Canvas(target)) if target.is_shape()) && crate::inspector_2d::inspector_sprite_shape_2d::actions::finish(state, app, commit);
+    if crate::prefab_input::finish(app, state, commit) || shape { return true; }
     if let Some((e, color)) = state.canvas_nav.focus_color.take() {
-        if commit { set_button_focus_color(app, state, e, color); }
+        if commit && state.inspected_entities() == [e] { set_button_focus_color(app, state, e, color); }
         return true;
     }
-    let Some((e, target, before)) = state.canvas_controls.color_drag.take() else { return false; };
+    let Some((e, target, before)) = state.canvas_controls.color_drag.take() else { return tracked; };
     let color = target.get(&app.world, e);
     if color != before {
         target.set(&mut app.world, e, before);
-        if commit { set_input_color(app, state, e, target, color); }
+        if commit && state.inspected_entities() == [e] && color_editable(state, target, e) { set_input_color(app, state, e, target, color); }
+        else { app.tick_edit_only(); }
     }
     true
 }
@@ -280,6 +292,7 @@ fn set_button_focus_color(app: &mut App, state: &mut EditorState, e: me_ecs::Ent
 }
 
 fn color_editable(state: &EditorState, target: crate::canvas_color::CanvasColor, e: me_ecs::Entity) -> bool {
+    if state.is_playing || state.is_paused || state.locked_entities.contains(&e.to_bits()) { return false; }
     match target {
         target if target.is_shape() => crate::inspector_2d::inspector_sprite_shape_2d::actions::editable(state, e),
         crate::canvas_color::CanvasColor::RawImage => crate::inspector_raw_image::editable(state, e),
@@ -295,8 +308,10 @@ fn set_input_color(app: &mut App, state: &mut EditorState, e: me_ecs::Entity, ta
         if !crate::inspector_2d::inspector_sprite_shape_2d::actions::preview(state, app, e, |shape| target.write_shape(shape, color)) {
             crate::inspector_2d::inspector_sprite_shape_2d::actions::edit(state, app, e, |shape| target.write_shape(shape, color));
         }
-    } else if state.canvas_controls.color_drag.is_some() {
-        target.set(&mut app.world, e, color);
+    } else if let Some((owner, original, _)) = state.canvas_controls.color_drag {
+        if owner == e && original == target { target.set(&mut app.world, e, color); }
+    } else if target == CanvasColor::Tilemap {
+        crate::inspector_tilemap::set_color(state, app, e, color);
     } else if target == CanvasColor::RawImage {
         crate::inspector_raw_image::edit(state, app, e, "Edit Raw Image Tint", |raw| raw.tint = color);
     } else if let CanvasColor::Standard(target) = target {

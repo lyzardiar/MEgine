@@ -15,6 +15,7 @@ mod tests;
 #[derive(Default)]
 pub(crate) struct PrefabDrag {
     field: Option<DragValue>,
+    pub(crate) canvas_color: Option<(crate::canvas_color::CanvasColor, Vec<Entity>)>,
     pub(crate) component: Option<Box<crate::inspector_actions::fields::Preview>>,
 }
 
@@ -31,7 +32,9 @@ pub(crate) fn begin(state: &mut EditorState, app: &mut App) {
 }
 
 pub(crate) fn finish(app: &mut App, state: &mut EditorState, commit: bool) -> bool {
+    let commit = commit && crate::color_picker::valid_canvas_drag(state);
     let Some(drag) = state.prefab_drag.take() else { return false; };
+    if drag.canvas_color.is_some() { state.anim2d.finish_key_edit_drag(commit); }
     if crate::asset_db::material_inspector::finish(state, commit) { return true; }
     if let Some(preview) = drag.component { preview.finish(state, app, commit); return true; }
     let Some(DragValue { entity, key, before, value }) = drag.field else { return false; };
