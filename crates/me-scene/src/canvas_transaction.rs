@@ -480,6 +480,14 @@ pub(super) fn validate_canvas_spawn(world: &World, records: &[CanvasSpawn]) -> R
     Ok(())
 }
 
+pub(super) fn spawn_records(world: &mut World, records: &[CanvasSpawn], spawned: &mut Vec<Entity>) -> Result<InverseOp, TxError> {
+    validate_canvas_spawn(world, records)?;
+    let created: Vec<_> = records.iter().map(|record| record.allocate(world)).collect();
+    for (record, &entity) in records.iter().zip(&created) { record.populate(world, entity, &created); }
+    spawned.extend(&created);
+    Ok(InverseOp::DespawnCanvas(created))
+}
+
 impl CanvasSpawn {
     pub(crate) fn spawn(&self, world: &mut World, earlier: &[Entity]) -> Entity {
         let entity = self.allocate(world);
@@ -538,7 +546,7 @@ impl CommittedTransaction {
             match op {
                 SceneOp::CreateSpriteIkTarget2D { host_bits, .. } => rebind_bits(host_bits),
                 SceneOp::Spawn { .. } | SceneOp::SpawnSpotLight { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SpawnPhysics3D { .. } | SceneOp::SpawnSpriteShape2D { .. }
-                | SceneOp::SetPhysicsSettings2D(_) | SceneOp::SetPhysicsSettings3D(_) => {}
+                | SceneOp::ReorderSpawned { .. } | SceneOp::SetPhysicsSettings2D(_) | SceneOp::SetPhysicsSettings3D(_) => {}
                 SceneOp::SpawnGltfModel { parent, .. } | SceneOp::SpawnCameraFollow2D { parent, .. } => {
                     if let Some(parent) = parent { rebind_entity(entities, parent); }
                 }
@@ -598,7 +606,7 @@ impl CommittedTransaction {
                 | SceneOp::AddLight2D { entity_bits, .. } | SceneOp::UpdateLight2D { entity_bits, .. }
                 | SceneOp::RemoveLight2D { entity_bits } | SceneOp::AddShadowCaster2D { entity_bits, .. } | SceneOp::UpdateShadowCaster2D { entity_bits, .. }
                 | SceneOp::AddSortingGroup { entity_bits, .. } | SceneOp::UpdateSortingGroup { entity_bits, .. }
-                | SceneOp::RemoveSortingGroup { entity_bits } | SceneOp::ReorderSibling { entity_bits, .. }
+                | SceneOp::RemoveSortingGroup { entity_bits } | SceneOp::ReorderSibling { entity_bits, .. } | SceneOp::ReparentToSpawned { entity_bits, .. }
                 | SceneOp::RemoveShadowCaster2D { entity_bits } | SceneOp::SetSpriteLightMode { entity_bits, .. }
                 | SceneOp::SetAudioSource { entity_bits, .. } | SceneOp::SetAudioListener { entity_bits, .. } | SceneOp::SetAudioListenerState { entity_bits, .. }
                 | SceneOp::SetSharedSpriteSkeleton2D { entity_bits, .. }

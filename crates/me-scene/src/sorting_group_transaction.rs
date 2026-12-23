@@ -9,20 +9,30 @@ use std::collections::{HashMap, HashSet};
 
 pub(super) fn changes_hierarchy(ops: &[SceneOp]) -> bool {
     ops.iter().any(|op| matches!(op, SceneOp::AddSortingGroup { .. } | SceneOp::RemoveSortingGroup { .. }
-        | SceneOp::ReparentEntity { .. } | SceneOp::ReorderSibling { .. }))
+        | SceneOp::ReparentEntity { .. } | SceneOp::ReorderSibling { .. } | SceneOp::ReparentToSpawned { .. } | SceneOp::ReorderSpawned { .. }))
 }
 
-pub(super) fn apply(world: &mut World, op: &SceneOp, effects: &mut PatchEffects) -> Result<InverseOp, TxError> {
+pub(super) fn apply(world: &mut World, op: &SceneOp, spawned: &[Entity], effects: &mut PatchEffects) -> Result<InverseOp, TxError> {
     match op {
         SceneOp::AddSortingGroup { entity_bits, group } => apply_group(world, *entity_bits, Some(group), true),
         SceneOp::UpdateSortingGroup { entity_bits, group } => apply_group(world, *entity_bits, Some(group), false),
         SceneOp::RemoveSortingGroup { entity_bits } => apply_group(world, *entity_bits, None, false),
-        SceneOp::ReparentEntity { entity_bits, new_parent_bits, new_sibling_index, new_local } => {
-            let inverse = apply_placement(world, *entity_bits, *new_sibling_index, Some((*new_parent_bits, *new_local)))?;
+        SceneOp::ReparentEntity { entity_bits, new_sibling_index, new_local, .. } | SceneOp::ReparentToSpawned { entity_bits, new_sibling_index, new_local, .. } => {
+            let parent = match op {
+                SceneOp::ReparentToSpawned { parent_index, .. } => Some(super::CanvasEntityTarget::Spawned(*parent_index).resolve(world, spawned)?.to_bits()),
+                SceneOp::ReparentEntity { new_parent_bits, .. } => *new_parent_bits,
+                _ => unreachable!(),
+            };
+            let inverse = apply_placement(world, *entity_bits, *new_sibling_index, Some((parent, *new_local)))?;
             if !matches!(inverse, InverseOp::Noop) { effects.track_particle_hierarchy(world, entity_from_bits(*entity_bits)?); }
             Ok(inverse)
         }
         SceneOp::ReorderSibling { entity_bits, new_sibling_index } => apply_placement(world, *entity_bits, *new_sibling_index, None),
+        SceneOp::ReorderSpawned { index, new_sibling_index } => {
+            let entity = super::CanvasEntityTarget::Spawned(*index).resolve(world, spawned)?;
+            if world.get::<crate::PrefabInstanceNode>(entity).is_some_and(|node| node.instance_root != entity) { return Err(TxError::PrefabTopologyLocked(entity.to_bits())); }
+            apply_placement(world, entity.to_bits(), *new_sibling_index, None)
+        }
         SceneOp::SetParent { entity_bits, parent_bits } => {
             let entity = live_entity(world, *entity_bits)?;
             let parent = parent_bits.map(|bits| live_entity(world, bits)).transpose()?;

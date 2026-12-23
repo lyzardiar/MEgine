@@ -26,6 +26,67 @@ fn index(world: &World, entity: Entity) -> Option<u32> { world.get::<SiblingInde
 fn order(world: &World, entity: Entity) -> u32 { world.get::<HierarchyOrder>(entity).unwrap().0 }
 
 #[test]
+fn spawned_parent_preserves_order_and_rebinds_after_redo_and_delete() {
+    let mut world = App::new().world;
+    let mut log = TransactionLog::default();
+    let a = spawn(&mut world, None, Some(10), LocalTransform::IDENTITY);
+    let b = spawn(&mut world, None, Some(11), LocalTransform::from_translation(Vec3::X));
+    let c = spawn(&mut world, None, Some(12), LocalTransform::IDENTITY);
+    let ops = batch(vec![
+        SceneOp::SpawnCanvas(vec![CanvasSpawn { name: "Wrapper".into(), sibling_index: 13, local: LocalTransform::from_translation(Vec3::X), ..Default::default() }]),
+        SceneOp::ReparentToSpawned { entity_bits: b.to_bits(), parent_index: 0, new_sibling_index: 0, new_local: LocalTransform::IDENTITY },
+        SceneOp::ReorderSpawned { index: 0, new_sibling_index: 1 },
+    ]);
+    let report = log.dry_run(&world, &ops);
+    assert!(report.valid && report.spawns == 1 && report.mutations == 2);
+    let (_, created) = log.apply(&mut world, ops).unwrap();
+    let original = created[0];
+    assert_eq!(scene_preorder(&mut world), [a, original, b, c]);
+    assert_eq!(parent(&world, b), Some(original));
+    log.apply(&mut world, batch(vec![delete(b)])).unwrap();
+    let restored = log.undo_with_remap(&mut world).unwrap().remapped[&b.to_bits()];
+    assert_ne!(restored, b);
+    log.undo(&mut world).unwrap();
+    assert_eq!(parent(&world, restored), None);
+    assert_eq!(world.get::<LocalTransform>(restored).unwrap().translation, Vec3::X.to_array());
+    assert_eq!([index(&world, a), index(&world, restored), index(&world, c)], [Some(10), Some(11), Some(12)]);
+    let occupant = world.spawn_empty().id();
+    let wrapper = log.redo_with_remap(&mut world).unwrap().remapped[&original.to_bits()];
+    assert_ne!(wrapper, original);
+    assert_eq!(parent(&world, restored), Some(wrapper));
+    assert_eq!(scene_preorder(&mut world), [a, wrapper, restored, c]);
+    assert_eq!(world.get::<LocalTransform>(restored), Some(&LocalTransform::IDENTITY));
+    log.redo(&mut world).unwrap();
+    assert!(world.get_entity(restored).is_err() && world.get_entity(occupant).is_ok());
+}
+
+#[test]
+fn spawned_parent_rejects_cycles_invalid_indices_and_transient_children_atomically() {
+    let mut world = App::new().world;
+    let mut log = TransactionLog::default();
+    let root = spawn(&mut world, None, None, LocalTransform::IDENTITY);
+    let child = spawn(&mut world, Some(root), Some(8), LocalTransform::IDENTITY);
+    let peer = spawn(&mut world, None, Some(10), LocalTransform::IDENTITY);
+    let temp = world.spawn((crate::TransientSceneEntity, LocalTransform::IDENTITY)).id();
+    let before = scene_preorder(&mut world);
+    let wrap = |e: Entity, i| SceneOp::ReparentToSpawned { entity_bits: e.to_bits(), parent_index: i, new_sibling_index: 0, new_local: LocalTransform::IDENTITY };
+    for invalid in [wrap(root, 1), wrap(child, 0), wrap(peer, 2), wrap(temp, 1), SceneOp::ReorderSpawned { index: 2, new_sibling_index: 1 }] {
+        let ops = batch(vec![SceneOp::SpawnCanvas(vec![
+            CanvasSpawn { parent: Some(CanvasSpawnParent::Existing(child)), ..Default::default() },
+            CanvasSpawn { parent: Some(CanvasSpawnParent::Earlier(0)), ..Default::default() },
+        ]), wrap(peer, 0), invalid]);
+        assert!(!log.dry_run(&world, &ops).valid);
+        assert!(log.apply(&mut world, ops).is_err());
+        assert_eq!(scene_preorder(&mut world), before);
+        assert!(world.get::<crate::TransientSceneEntity>(temp).is_some());
+        assert_eq!(parent(&world, child), Some(root));
+        assert_eq!(parent(&world, peer), None);
+        assert_eq!([index(&world, root), index(&world, child), index(&world, peer)], [None, Some(8), Some(10)]);
+        assert_eq!(log.undo_len(), 0);
+    }
+}
+
+#[test]
 fn sorting_group_attach_validation_undo_redo_and_rollback() {
     let mut world = World::new();
     let bare = world.spawn_empty().id();

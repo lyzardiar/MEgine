@@ -22,6 +22,7 @@ impl TransactionLog {
     pub fn dry_run(&self, world: &World, batch: &TransactionBatch) -> DryRunReport {
         let mut errors = Vec::new();
         let mut spawns = 0;
+        let mut spawn_ancestors = HashMap::<usize, Option<u64>>::new();
         let mut mutations = 0;
         let mut despawns = 0;
         let mut staged_trails = HashMap::<Entity, Option<me_render::TrailRenderer2D>>::new();
@@ -217,10 +218,19 @@ impl TransactionLog {
                     if let Err(error) = result { errors.push(error.to_string()); }
                 }
                 SceneOp::SpawnCanvas(records) => {
-                    spawns += records.len();
                     if let Err(err) = validate_canvas_spawn(world, records) {
                         errors.push(err.to_string());
+                    } else {
+                        for (i, record) in records.iter().enumerate() {
+                            let ancestor = match record.parent {
+                                Some(CanvasSpawnParent::Existing(e)) => Some(e.to_bits()),
+                                Some(CanvasSpawnParent::Earlier(j)) => spawn_ancestors[&(spawns + j)],
+                                None => None,
+                            };
+                            spawn_ancestors.insert(spawns + i, ancestor);
+                        }
                     }
+                    spawns += records.len();
                 }
                 SceneOp::PasteSubtree { subtree, parent, .. } => {
                     spawns += subtree.len();
@@ -325,6 +335,16 @@ impl TransactionLog {
                 SceneOp::ReparentEntity { entity_bits, new_parent_bits, new_local, .. } => {
                     mutations += 1;
                     if let Err(err) = sorting.parent(world, *entity_bits, *new_parent_bits, Some(*new_local)) { errors.push(err.to_string()); }
+                }
+                SceneOp::ReparentToSpawned { entity_bits, parent_index, new_local, .. } => {
+                    mutations += 1;
+                    let parent = spawn_ancestors.get(parent_index).copied().flatten();
+                    if let Err(err) = CanvasEntityTarget::Spawned(*parent_index).validate(world, spawns)
+                        .and_then(|_| sorting.parent(world, *entity_bits, parent, Some(*new_local))) { errors.push(err.to_string()); }
+                }
+                SceneOp::ReorderSpawned { index, .. } => {
+                    mutations += 1;
+                    if let Err(err) = CanvasEntityTarget::Spawned(*index).validate(world, spawns) { errors.push(err.to_string()); }
                 }
                 SceneOp::ReorderSibling { entity_bits, .. } => {
                     mutations += 1;

@@ -109,6 +109,7 @@ pub(super) fn validate_topology(world: &World, op: &SceneOp, unpacked: &HashSet<
         }
         SceneOp::Despawn { entity_bits } => (*entity_bits, true, None, None),
         SceneOp::ReorderSibling { entity_bits, new_sibling_index } => (*entity_bits, false, Some(Some(*new_sibling_index)), None),
+        SceneOp::ReparentToSpawned { entity_bits, .. } => (*entity_bits, false, None, None),
         SceneOp::ReparentEntity { entity_bits, new_parent_bits, new_sibling_index, .. } => (*entity_bits, false, Some(Some(*new_sibling_index)), Some(*new_parent_bits)),
         SceneOp::SetParent { entity_bits, parent_bits } => (*entity_bits, false, None, Some(*parent_bits)),
         SceneOp::SetCanvasComponent { entity_bits, component } => match component.as_ref() {
@@ -123,7 +124,7 @@ pub(super) fn validate_topology(world: &World, op: &SceneOp, unpacked: &HashSet<
     if deleting { return Err(TxError::CannotDeletePrefabChildMember(bits)); }
     let sibling_changed = sibling.is_some_and(|index| world.get::<SiblingIndex>(entity).map_or(0, |index| index.0) != index.unwrap_or(0));
     let parent_changed = parent.is_some_and(|parent| world.get::<ParentEntity>(entity).map(|parent| parent.0.to_bits()) != parent);
-    if sibling_changed || parent_changed { return Err(TxError::PrefabTopologyLocked(bits)); }
+    if sibling_changed || parent_changed || matches!(op, SceneOp::ReparentToSpawned { .. }) { return Err(TxError::PrefabTopologyLocked(bits)); }
     Ok(())
 }
 
@@ -470,7 +471,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
     let bits = match op {
         SceneOp::SetPrefabField { entity_bits, .. } | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }
         | SceneOp::AddSortingGroup { entity_bits, .. } | SceneOp::UpdateSortingGroup { entity_bits, .. }
-        | SceneOp::RemoveSortingGroup { entity_bits } | SceneOp::ReorderSibling { entity_bits, .. }
+        | SceneOp::RemoveSortingGroup { entity_bits } | SceneOp::ReorderSibling { entity_bits, .. } | SceneOp::ReparentToSpawned { entity_bits, .. }
         | SceneOp::ReparentEntity { entity_bits, .. } | SceneOp::SetParent { entity_bits, .. } | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::EditParticle2D { entity_bits, .. }
         | SceneOp::SetParticle3D { entity_bits, .. } | SceneOp::SetNavMeshLink3D { entity_bits, .. }
         | SceneOp::AddSpriteShape2D { entity_bits } | SceneOp::UpdateSpriteShape2D { entity_bits, .. } | SceneOp::RemoveSpriteShape2D { entity_bits }

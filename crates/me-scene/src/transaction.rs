@@ -346,6 +346,11 @@ pub enum SceneOp {
     RemoveSortingGroup { entity_bits: u64 },
     #[serde(skip)]
     ReparentEntity { entity_bits: u64, new_parent_bits: Option<u64>, new_sibling_index: u32, new_local: LocalTransform },
+    /// Resolve a parent created earlier in the same batch on each replay.
+    #[serde(skip)]
+    ReparentToSpawned { entity_bits: u64, parent_index: usize, new_sibling_index: u32, new_local: LocalTransform },
+    #[serde(skip)]
+    ReorderSpawned { index: usize, new_sibling_index: u32 },
     ReorderSibling { entity_bits: u64, new_sibling_index: u32 },
     /// Author binding only. Renderer repairs can share the same batch via CanvasComponentEdit::Sprite.
     SetSharedSpriteSkeleton2D { entity_bits: u64, value: Option<me_render::sprite_skin::SharedSpriteSkeleton2D> },
@@ -754,15 +759,7 @@ fn apply_single_op(
             style.apply_to(&mut world.get_mut::<Tilemap>(entity).expect("validated Tilemap"));
             Ok(InverseOp::RestoreTilemapStyle(entity, previous))
         }
-        SceneOp::SpawnCanvas(records) => {
-            validate_canvas_spawn(world, records)?;
-            let created: Vec<_> = records.iter().map(|record| record.allocate(world)).collect();
-            for (record, &entity) in records.iter().zip(&created) {
-                record.populate(world, entity, &created);
-            }
-            spawned.extend(&created);
-            Ok(InverseOp::DespawnCanvas(created))
-        }
+        SceneOp::SpawnCanvas(records) => canvas_transaction::spawn_records(world, records, spawned),
         SceneOp::InstantiatePrefab { prefab, source, root_offset, canvas_parent } => {
             if let Some(parent) = canvas_parent { CanvasEntityTarget::Existing(*parent).validate(world, spawned.len())?; }
             let created = crate::instantiate_linked_prefab(world, prefab, source.clone(), me_base::Vec3::from_array(*root_offset))?;
@@ -941,7 +938,8 @@ fn apply_single_op(
             Ok(InverseOp::RestoreTransform(e, prev))
         }
         SceneOp::AddSortingGroup { .. } | SceneOp::UpdateSortingGroup { .. } | SceneOp::RemoveSortingGroup { .. }
-        | SceneOp::ReparentEntity { .. } | SceneOp::ReorderSibling { .. } | SceneOp::SetParent { .. } => sorting_group_transaction::apply(world, op, effects),
+        | SceneOp::ReparentToSpawned { .. } | SceneOp::ReorderSpawned { .. }
+        | SceneOp::ReparentEntity { .. } | SceneOp::ReorderSibling { .. } | SceneOp::SetParent { .. } => sorting_group_transaction::apply(world, op, spawned, effects),
         SceneOp::SetMeshColor {
             entity_bits,
             base_color,
