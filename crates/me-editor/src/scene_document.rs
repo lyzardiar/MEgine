@@ -87,6 +87,7 @@ impl EditorState {
             if matches!(self.open_menu, crate::state::OpenMenu::PhysicsBodies | crate::state::OpenMenu::Physics3dLayers | crate::state::OpenMenu::Composite2DPicker | crate::state::OpenMenu::Skin3dPicker | crate::state::OpenMenu::MeshPick) || crate::render_texture_actions::is_open(self) || crate::inspector_camera_follow_2d::picker::is_open(self) || crate::inspector_font_ui::picker::active(self) { self.close_menus(); }
             self.insp_scroll = 0.0;
             self.canvas_controls.focus = None;
+            self.font_ui.focus = None;
             self.script_ui.reveal.set(None);
             self.script_ui.focus_reveal.set(false);
             self.script_ui.reveal_scroll.set(None);

@@ -81,6 +81,7 @@ impl Form<'_> {
             Kind::UiText => {
                 let read = |e| app.world.get::<UiText>(e).unwrap();
                 self.canvas_field(tree, "UiText", "Text");
+                crate::inspector_font_ui::build(tree, sec, app, state, state.inspected_entity().unwrap(), inspector_available_width(tree, sec));
                 self.canvas_field(tree, "UiFontSize", "Font Size");
                 self.canvas_field(tree, "UiLineHeight", "Line Height");
                 self.canvas_color(tree, Color::Text, "Color");

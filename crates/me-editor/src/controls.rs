@@ -512,7 +512,7 @@ impl EditorInputController {
                         if !folder && (crate::inspector_virtual_list_actions::drop_prefab(state, app, &hit, &path) || sprite_asset::drop_prefab(tree, state, app, self.cursor_px, &hit, &path)) { return; }
                         if !folder && !key.is_some_and(|key| key.slice_id != 0 && !state.project_slice_is_current(&path, key))
                             && crate::inspector_panel::tile_inspector_actions::input::drop_asset(state, tree, self.cursor_px, &path, key) { return; }
-                        if crate::inspector_font_ui::drop_asset(state, app, &hit, &path) || sprite_asset::drop_rig(tree, state, app, self.cursor_px, &hit, &path) { return; }
+                        if crate::inspector_font_ui::drop_asset(state, app, &hit, &path, inspector.as_ref()) || sprite_asset::drop_rig(tree, state, app, self.cursor_px, &hit, &path) { return; }
                         if crate::controls_ctx::region_at(tree, x, y, &["SpriteAtlasMembers"]).is_some() {
                             if let Some(key) = key {
                                 crate::sprite_atlas_ui::add_entry(state, me_asset::SpriteAtlasEntry::Sprite { guid: key.guid, path: state.rel_path(&path), slice_id: key.slice_id });
@@ -662,6 +662,7 @@ impl EditorInputController {
         }
 
         if crate::inspector_camera_follow_2d::picker::click(&name, state, app) || crate::render_texture_actions::click(&name, state, app) { return; }
+        if !crate::inspector_font_ui::picker::active(state) && state.font_ui.focus.as_deref() != Some(&name) { state.font_ui.focus = None; }
         crate::controls_ctx::finish_text_focus_on_press(&name, state, app);
         if crate::inspector_2d::inspector_sprite_shape_2d::fields::Slider::press(state, app, tree, &name, self.cursor_px[0]) { return; }
         if let Some(drag) = crate::localization_actions::ParamDrag::begin(state, app, &name, self.cursor_px[0]) {

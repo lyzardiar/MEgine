@@ -36,6 +36,18 @@ fn verify_component_inspectors() {
         me_scene::UiImage { corner_radius: if variant { 12.0 } else { 0.0 }, raycast_target: variant, ..Default::default() },
         me_scene::UiText { text: if variant { "标题".into() } else { "Label".into() }, font_size: if variant { 36.0 } else { 24.0 }, wrap: variant, ..Default::default() },
         me_scene::UiButton { interactable: variant, transition: me_scene::SelectableTransition::SpriteSwap, ..Default::default() })).id());
+    let [filled_a, filled_b] = [false, true].map(|variant| world.spawn((pose,
+        me_scene::UiImage { draw_mode: me_base::SpriteDrawMode::Filled, fill: me_base::ImageFillConfig {
+            amount: if variant { 0.35 } else { 0.8 }, clockwise: variant, origin: u8::from(variant), ..Default::default() }, ..Default::default() })).id());
+    let [event_a, event_b] = [false, true].map(|variant| world.spawn((pose, me_scene::UiButton {
+        on_click: me_scene::ButtonClickBinding::SetCanvasGroupState { target_name: if variant { "HUD".into() } else { "Panel".into() },
+            alpha: Some(if variant { 0.25 } else { 0.75 }), interactable: Some(variant), blocks_raycasts: Some(!variant), ignore_parent_groups: variant.then_some(true) },
+        ..Default::default() })).id());
+    let [font_a, font_b] = [false, true].map(|variant| {
+        let font = |file: &str| me_base::FontAssetRef { path: format!("assets/{file}.ttf"), guid: None };
+        world.spawn((pose, me_scene::UiText { text: "Label".into(), font: variant.then(|| font("Heading")),
+            fallback_fonts: if variant { vec![font("Han")] } else { vec![font("Latin"), font("Symbols")] }, ..Default::default() })).id()
+    });
     let body = world.spawn((pose, me_physics::RigidBody3D::default(), me_physics::Collider3D::default())).id();
     let body2d = world.spawn((pose, me_physics::RigidBody2D::default(), me_physics::Collider2D::default())).id();
     let effects = world.spawn((pose, me_vfx::ParticleSystem3D::default())).id();
@@ -117,6 +129,9 @@ fn verify_component_inspectors() {
             ("Image", canvas_a, canvas_b, &["UiImgSpritePickBtn", "UiImgRaycastToggle::mixed", "UiImgDrawModePickBtn", "CanvasEdit_UiImageRadius"]),
             ("Text", canvas_a, canvas_b, &["CanvasEdit_UiText", "CanvasEdit_UiFontSize", "UiTextWrapToggle::mixed", "UiTextOverflowPickBtn"]),
             ("Button", canvas_a, canvas_b, &["UiBtnInteractableToggle::mixed", "SwapButtonMode", "SwapButtonSlot0", "SwapButtonSlot4"]),
+            ("Fill", filled_a, filled_b, &["UiImgFillMethodPickBtn", "UiImgFillOriginPickBtn", "UiImgFillAmountSlider", "CanvasEdit_UiImgFillAmount", "UiImgFillClockwiseToggle::mixed"]),
+            ("Event", event_a, event_b, &["UiBtnActionPickBtn", "CanvasEdit_ActionTarget", "CanvasEdit_ActionCgAlpha", "UiBtnCgInteractableToggle::mixed", "UiBtnCgBlocksToggle::mixed", "UiBtnCgOverrideIgnoreToggle::mixed"]),
+            ("Font", font_a, font_b, &["UiTextFontPickBtn", "UiTextFontResetBtn", "UiTextFbPick_0", "UiTextFbAddBtn", "UiTextFbClearAllBtn", "CanvasEdit_UiFontSize"]),
         ] {
             editor.state.select_entities(crate::selection::Selection::group(vec![first, target]), &editor.app);
             editor.state.insp_scroll = 0.0;
@@ -131,6 +146,26 @@ fn verify_component_inspectors() {
                     let [x, y] = ["X", "Y"].map(|axis| node(&tree, &format!("Scrub_{prefix}_{axis}")).computed_rect);
                     assert!(x.y == y.y && x.x + x.width <= y.x && y.x + y.width <= panel.x + panel.width + 0.5);
                 }
+            }
+            if name == "Fill" {
+                let [slider, number, toggle] = ["UiImgFillAmountSlider", "CanvasEdit_UiImgFillAmount", "UiImgFillClockwiseToggle"].map(|id| node(&tree, id).computed_rect);
+                assert!(slider.width >= 20.0 && number.width >= 48.0 && (slider.x + slider.width <= number.x || number.y + number.height <= slider.y));
+                assert!(slider.y + slider.height <= toggle.y && number.y + number.height <= toggle.y);
+                assert!(find_named_rect(&tree, "UiImgFillAmountSlider::Handle").is_none());
+            }
+            if name == "Font" {
+                for (left, right) in [("UiTextFontPickBtn", "UiTextFontPingBtn"), ("UiTextFbAddBtn", "UiTextFbClearAllBtn")] {
+                    let [a, b] = [left, right].map(|id| node(&tree, id).computed_rect);
+                    assert!(a.width >= 50.0 && a.x + a.width <= b.x && a.y == b.y, "{name} {a:?} {b:?}");
+                }
+                assert!(find_named_rect(&tree, "UiTextFbPick_1").is_none());
+            }
+            if name == "Event" {
+                for (a, b) in fields.iter().zip(fields.iter().skip(1)) {
+                    let [top, next] = [a, b].map(|id| node(&tree, id).computed_rect);
+                    assert!(top.y + top.height <= next.y, "{a} {b}: {top:?} {next:?}");
+                }
+                assert!(find_named_rect(&tree, "UiBtnCgIgnoreToggle").is_none());
             }
             if name == "Text" {
                 let input = node(&tree, "CanvasEdit_UiText").computed_rect;
@@ -171,7 +206,7 @@ fn verify_component_inspectors() {
     verify_timeline(&mut editor, mesh, &output);
     editor.state.select_entity(Some(mesh), &editor.app);
     for (_, entity) in cases { if entity != mesh { editor.app.world.despawn(entity); } }
-    for entity in [alternate, canvas_a, canvas_b] { editor.app.world.despawn(entity); }
+    for entity in [alternate, canvas_a, canvas_b, filled_a, filled_b, event_a, event_b, font_a, font_b] { editor.app.world.despawn(entity); }
     texture_roundtrip(editor, &output);
 }
 
