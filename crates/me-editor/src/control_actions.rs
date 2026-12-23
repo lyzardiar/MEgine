@@ -435,24 +435,23 @@ pub fn handle_unity_command(
         "UnparentBtn" => state.unparent_selected(app),
 
         // Component menu & Add Component
-        "AddComp_Mesh" => state.add_component_selected(app, "mesh"),
+        id if id.starts_with("AddComp_") && let Some(kind) = crate::inspector_actions::components::kind_for_add(id) => {
+            let target = crate::inspector_actions::components::target(state);
+            state.close_menus();
+            if let Some(entity) = target { crate::inspector_actions::components::add(state, app, entity, kind); }
+        }
         crate::inspector_lod_group::ADD_COMPONENT => crate::inspector_lod_group::attach_component(state, app),
         crate::inspector_lod_group::HEADER => {
             let fold = crate::inspector_lod_group::HEADER;
             if !state.canvas_fields_folded.remove(fold) { state.canvas_fields_folded.insert(fold); }
         }
         crate::inspector_virtual_camera_2d::ADD => crate::inspector_virtual_camera_2d::add(state, app),
-        "AddComp_Camera" => state.add_component_selected(app, "camera"),
-        "AddComp_DirLight" => state.add_component_selected(app, "dir_light"),
-        "AddComp_Light" => state.add_component_selected(app, "point_light"),
+
         "AddComp_AudioSrc" | "AddComp_AudioLst" => {
             let entity = if state.open_menu == OpenMenu::Component { state.selected } else { state.inspected_entity() };
             state.close_menus();
-            if audio::host(app).is_none() { state.add_component_selected(app, if name == "AddComp_AudioLst" { "audio_listener" } else { "audio_source" }); }
-            else if let Some(entity) = entity { audio::actions::add(state, app, entity, name == "AddComp_AudioLst"); }
+            if let Some(entity) = entity { state.add_component_to(app, entity, if name == "AddComp_AudioLst" { "audio_listener" } else { "audio_source" }); }
         }
-        "AddComp_Timeline" => state.add_component_selected(app, "timeline"),
-        "AddComp_Animator" => state.add_component_selected(app, "animator"),
 
         // Shading modes (including Shaded Wireframe!)
         "ViewMode_Lit" => set_view_mode(app, DebugViewMode::Lit),

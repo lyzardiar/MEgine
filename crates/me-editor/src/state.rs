@@ -15,8 +15,8 @@ use me_agent::{
     AgentKernel, AgentOrchestrator, AgentSandboxConfig,
 };
 use me_base::{AssetGuid, Vec3};
-use me_ecs::{Entity, LocalTransform};
-use me_render::{DebugViewMode, GizmoAxis, GizmoMode, MeshMetadata, MeshRenderer};
+use me_ecs::Entity;
+use me_render::{DebugViewMode, GizmoAxis, GizmoMode, MeshMetadata};
 use me_scene::{EntityRecord, SceneAsset};
 use me_ui::{DockDropZone, DockTab, DockWorkspace, SplitAxis, UiRect};
 use std::cell::{Cell, RefCell};
@@ -245,8 +245,7 @@ pub struct EditorState {
     pub color_target: Option<ColorTarget>,
     pub context_comp: Option<CompKind>,
     pub copied_entity: Option<EntityRecord>,
-    pub copied_transform: Option<LocalTransform>,
-    pub copied_mesh_renderer: Option<MeshRenderer>,
+    pub(crate) copied_component: Option<(CompKind, crate::inspector_actions::components::Value)>,
     pub clipboard_text: String,
     pub scene_ctx_hit: Option<(Entity, Vec3)>,
     pub insp_name_draft: String,
@@ -531,8 +530,7 @@ impl EditorState {
             color_target: None,
             context_comp: None,
             copied_entity: None,
-            copied_transform: None,
-            copied_mesh_renderer: None,
+            copied_component: None,
             clipboard_text: String::new(),
             scene_ctx_hit: None,
             insp_name_draft: String::new(),

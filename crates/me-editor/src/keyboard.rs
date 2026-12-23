@@ -28,13 +28,13 @@ pub fn push_text(state: &mut EditorState, s: &str) {
     if crate::localization_actions::insert_text(state, s) { return; }
     if crate::state::input_actions_editor::text(state, s) { return; }
     if crate::inspector_panel::nested_asset::insert_text(state, s) { return; }
-    if crate::inspector_panel::trail::insert_text(state, s) { return; }
+    if crate::component_search::text(state, s) || crate::inspector_panel::trail::insert_text(state, s) { return; }
     if crate::inspector_panel::line_renderer_2d::insert_text(state, s) { return; }
     if crate::inspector_lod_group::text(state, s) { return; }
     if crate::inspector_image_fill::gradient::insert_text(state, s) { return; }
     if crate::inspector_graphic_effects::insert_text(state, s) { return; }
     if crate::inspector_font_ui::text(state, s) { return; }
-    if crate::state::audio::input::text_input(state, s) || crate::inspector_2d::inspector_sprite_shape_2d::sprites::picker_text(state, s) || crate::sprite_importer::normal_map::picker_text(state, s) || crate::component_search::text(state, s) || crate::rule_tile_actions::text(state, s) || crate::tile_palette::text(state, s) || crate::inspector_image_fill_actions::insert_text(state, s) { return; }
+    if crate::state::audio::input::text_input(state, s) || crate::inspector_2d::inspector_sprite_shape_2d::sprites::picker_text(state, s) || crate::sprite_importer::normal_map::picker_text(state, s) || crate::rule_tile_actions::text(state, s) || crate::tile_palette::text(state, s) || crate::inspector_image_fill_actions::insert_text(state, s) { return; }
     match state.focused_input {
         FocusedInput::InspectorScript => crate::inspector_panel::script_actions::input_text(state, s),
         FocusedInput::CameraStackSearch => { crate::inspector_camera_stack_2d::text(state, s); }

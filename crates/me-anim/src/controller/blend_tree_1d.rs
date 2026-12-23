@@ -2,13 +2,13 @@ use super::{AnimatorParam, AnimatorParamValue, ClipRef};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct BlendTree1D {
     pub parameter: String,
     pub children: Vec<BlendTreeChild1D>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct BlendTreeChild1D {
     pub threshold: f32,
     pub clip: ClipRef,

@@ -1,0 +1,268 @@
+//! Component commands shared by the Inspector and the Component menu.
+use crate::canvas_ops::edit_op;
+use crate::menu_engine::{MenuEntry, item_ex};
+use crate::state::{CompKind as Kind, EditorState, OpenMenu};
+use me_anim::{AnimatorController, TimelinePlayer};
+use me_app::App;
+use me_ecs::{Entity, LocalTransform};
+use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SpotLight};
+use me_scene::{CanvasComponentEdit as Edit, SceneOp, TransactionBatch};
+
+#[derive(Clone, PartialEq)]
+pub(crate) enum Value {
+    Transform(LocalTransform),
+    Mesh(MeshRenderer),
+    Directional(DirectionalLight),
+    Point(PointLight),
+    Spot(SpotLight),
+    Camera(Camera3D),
+    Timeline(Box<TimelinePlayer>),
+    Animator(Box<AnimatorController>),
+}
+
+pub(crate) fn timeline() -> TimelinePlayer { TimelinePlayer { duration: 4.0, looping: true, ..Default::default() } }
+
+impl Value {
+    pub(super) fn read(app: &App, e: Entity, kind: Kind) -> Option<Self> {
+        let world = &app.world;
+        Some(match kind {
+            Kind::Transform => Self::Transform(*world.get(e)?),
+            Kind::MeshFilter | Kind::MeshRenderer | Kind::Material => Self::Mesh(*world.get(e)?),
+            Kind::DirectionalLight => Self::Directional(*world.get(e)?),
+            Kind::PointLight => Self::Point(*world.get(e)?),
+            Kind::SpotLight => Self::Spot(*world.get(e)?),
+            Kind::Camera => Self::Camera(*world.get(e)?),
+            Kind::Timeline => Self::Timeline(Box::new(world.get::<TimelinePlayer>(e)?.clone())),
+            Kind::Animator => Self::Animator(Box::new(world.get::<AnimatorController>(e)?.clone())),
+            _ => return None,
+        })
+    }
+
+    fn defaults(kind: Kind) -> Option<Self> {
+        Some(match kind {
+            Kind::Transform => Self::Transform(LocalTransform::IDENTITY),
+            Kind::MeshFilter | Kind::MeshRenderer | Kind::Material => Self::Mesh(Default::default()),
+            Kind::DirectionalLight => Self::Directional(Default::default()),
+            Kind::PointLight => Self::Point(Default::default()),
+            Kind::SpotLight => Self::Spot(Default::default()),
+            Kind::Camera => Self::Camera(Camera3D { active: false, ..Default::default() }),
+            Kind::Timeline => Self::Timeline(Box::new(timeline())),
+            Kind::Animator => Self::Animator(Box::default()),
+            _ => return None,
+        })
+    }
+
+    // The three Mesh sections share one ECS component. Only replace the visible section.
+    fn section(self, kind: Kind, app: &App, e: Entity) -> Self {
+        let Self::Mesh(source) = self else { return self; };
+        let live = app.world.get::<MeshRenderer>(e).copied().unwrap_or_default();
+        let with_renderer = |renderer: MeshRenderer, material| MeshRenderer {
+            mesh_id: live.mesh_id, enabled: renderer.enabled, cast_shadows: renderer.cast_shadows,
+            receive_shadows: renderer.receive_shadows, dynamic_occlusion: renderer.dynamic_occlusion, ..material
+        };
+        Self::Mesh(match kind {
+            Kind::MeshFilter => MeshRenderer { mesh_id: source.mesh_id, ..live },
+            Kind::MeshRenderer => with_renderer(source, live),
+            Kind::Material => with_renderer(live, source),
+            _ => live,
+        })
+    }
+
+    pub(super) fn op(self, e: Entity) -> SceneOp {
+        let edit = match self {
+            Self::Transform(tr) => return SceneOp::SetTransform { entity_bits: e.to_bits(), translation: tr.translation, rotation: tr.rotation, scale: tr.scale },
+            Self::Mesh(v) => Edit::Mesh(Some(v)),
+            Self::Directional(v) => Edit::DirectionalLight(Some(v)),
+            Self::Point(v) => Edit::PointLight(Some(v)),
+            Self::Spot(v) => Edit::SpotLight(Some(v)),
+            Self::Camera(v) => Edit::Camera(Some(v)),
+            Self::Timeline(v) => Edit::Timeline(Some(v)),
+            Self::Animator(v) => Edit::Animator(Some(v)),
+        };
+        edit_op(e, edit)
+    }
+}
+
+pub(crate) fn supports(kind: Kind) -> bool {
+    matches!(kind, Kind::Transform | Kind::MeshFilter | Kind::MeshRenderer | Kind::Material | Kind::DirectionalLight | Kind::PointLight | Kind::SpotLight | Kind::Camera | Kind::Timeline | Kind::Animator)
+}
+
+fn exists(app: &App, e: Entity, kind: Kind) -> bool {
+    match kind {
+        Kind::MeshRenderer | Kind::MeshFilter | Kind::Material => app.world.get::<MeshRenderer>(e).is_some(),
+        Kind::Camera => app.world.get::<Camera3D>(e).is_some(),
+        Kind::DirectionalLight => app.world.get::<DirectionalLight>(e).is_some(),
+        Kind::PointLight => app.world.get::<PointLight>(e).is_some(),
+        Kind::SpotLight => app.world.get::<SpotLight>(e).is_some(),
+        Kind::Timeline => app.world.get::<TimelinePlayer>(e).is_some(),
+        Kind::Animator => app.world.get::<AnimatorController>(e).is_some(),
+        Kind::Transform => app.world.get::<LocalTransform>(e).is_some(),
+        _ => false,
+    }
+}
+
+const LIGHTS: [Kind; 3] = [Kind::DirectionalLight, Kind::PointLight, Kind::SpotLight];
+
+fn blocked(state: &EditorState, app: &App, e: Entity, kind: Kind) -> &'static str {
+    if state.is_playing || state.is_paused { "Read-only while playing" }
+    else if state.locked_entities.contains(&e.to_bits()) { "Object is locked" }
+    else if app.world.get::<LocalTransform>(e).is_none() { "Select a GameObject" }
+    else if !supports(kind) || matches!(kind, Kind::Transform | Kind::Material) { "Cannot add separately" }
+    else if exists(app, e, kind) { "Already added" }
+    else if LIGHTS.contains(&kind) && LIGHTS.iter().any(|k| exists(app, e, *k)) { "Change Light Type" }
+    else { "" }
+}
+
+pub(crate) fn can_paste_new(state: &EditorState, app: &App) -> bool {
+    state.copied_component.as_ref().is_some_and(|(kind, _)| state.inspected_entity().is_some_and(|e| blocked(state, app, e, *kind).is_empty()))
+}
+
+pub(crate) fn kind_for_add(id: &str) -> Option<Kind> {
+    Some(match id {
+        "AddComp_Mesh" | "mesh" => Kind::MeshRenderer,
+        "AddComp_Camera" | "camera" => Kind::Camera,
+        "AddComp_DirLight" | "dir_light" => Kind::DirectionalLight,
+        "AddComp_Light" | "light" | "point_light" => Kind::PointLight,
+        "AddComp_SpotLight" | "spot_light" => Kind::SpotLight,
+        "AddComp_Timeline" | "timeline" => Kind::Timeline,
+        "AddComp_Animator" | "animator" => Kind::Animator,
+        _ => return None,
+    })
+}
+
+pub(crate) fn target(state: &EditorState) -> Option<Entity> {
+    if state.open_menu == OpenMenu::Component { state.selected } else { state.inspected_entity() }
+}
+
+pub(crate) fn entry(state: &EditorState, app: &App, id: &str, icon: char, kind: Kind) -> MenuEntry {
+    let reason = target(state).map_or("Select a GameObject", |e| blocked(state, app, e, kind));
+    let label = if kind == Kind::MeshRenderer { "Mesh Filter + Mesh Renderer" } else { kind.label() };
+    item_ex(id, Some(icon), label, reason, reason.is_empty(), false)
+}
+
+pub(crate) fn add(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind) {
+    let reason = blocked(state, app, e, kind);
+    if !reason.is_empty() { state.status_message = reason.into(); return; }
+    if let Some(value) = Value::defaults(kind) { commit(state, app, e, kind, value, "Add"); }
+}
+
+fn commit(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind, value: Value, verb: &str) {
+    if state.locked_entities.contains(&e.to_bits()) || app.world.get_entity(e).is_err() { return; }
+    if let Value::Transform(tr) = value { state.edit_transform(app, e, |live| *live = tr, verb); return; }
+    if Value::read(app, e, kind).as_ref() == Some(&value) { return; }
+    if let Value::Camera(camera) = &value && !crate::inspector_camera_stack_2d::replacement_allowed(&app.world, e, camera) {
+        state.status_message = "Camera Stack requires an active orthographic camera".into();
+        return;
+    }
+    state.commit_tx(app, TransactionBatch { label: format!("{verb} {}", kind.label()), ops: vec![value.op(e)] });
+}
+
+fn remove_op(e: Entity, kind: Kind) -> Option<SceneOp> {
+    let edit = match kind {
+        Kind::MeshFilter | Kind::MeshRenderer => Edit::Mesh(None),
+        Kind::DirectionalLight => Edit::DirectionalLight(None),
+        Kind::PointLight => Edit::PointLight(None),
+        Kind::SpotLight => Edit::SpotLight(None),
+        Kind::Camera => return Some(SceneOp::RemoveCamera3D { entity_bits: e.to_bits() }),
+        Kind::Timeline => Edit::Timeline(None),
+        Kind::Animator => Edit::Animator(None),
+        _ => return None,
+    };
+    Some(edit_op(e, edit))
+}
+
+pub(super) fn context(name: &str, state: &mut EditorState, app: &mut App, e: Entity) -> bool {
+    if name == "CompCtx_PasteNew" {
+        if can_paste_new(state, app) && let Some((kind, copy)) = state.copied_component.clone() {
+            commit(state, app, e, kind, copy.section(kind, app, e), "Paste New");
+        }
+        return true;
+    }
+    let Some(kind) = state.context_comp.filter(|kind| supports(*kind)) else { return false; };
+    if !exists(app, e, kind) { return true; }
+    if name == "CompCtx_Copy" {
+        state.copied_component = Value::read(app, e, kind).map(|value| (kind, value));
+        state.audio.copied_source = None;
+        state.log("INFO", format!("Copied {}", kind.label()));
+        return true;
+    }
+    if state.locked_entities.contains(&e.to_bits()) { return true; }
+    match name {
+        "CompCtx_ResetPosition" | "CompCtx_ResetRotation" | "CompCtx_ResetScale" if kind == Kind::Transform => {
+            state.edit_transform(app, e, |tr| match name {
+                "CompCtx_ResetPosition" => tr.translation = [0.0; 3],
+                "CompCtx_ResetRotation" => tr.rotation = LocalTransform::IDENTITY.rotation,
+                _ => tr.scale = [1.0; 3],
+            }, name);
+        }
+        "CompCtx_Reset" => {
+            if let Some(mut value) = Value::defaults(kind) {
+                if let Value::Camera(camera) = &mut value && let Some(before) = app.world.get::<Camera3D>(e) {
+                    camera.active = before.active;
+                    camera.projection = before.projection;
+                }
+                commit(state, app, e, kind, value.section(kind, app, e), "Reset");
+            }
+        }
+        "CompCtx_Paste" => {
+            if let Some((_, copy)) = state.copied_component.as_ref().filter(|(source, _)| *source == kind) {
+                commit(state, app, e, kind, copy.clone().section(kind, app, e), "Paste");
+            }
+        }
+        "CompCtx_Remove" => {
+            let reason = crate::inspector_camera_follow_2d::actions::camera_remove_reason(state, app, kind);
+            if !reason.is_empty() { state.status_message = reason.into(); return true; }
+            if let Some(op) = remove_op(e, kind) {
+                let mut ops = Vec::new();
+                if kind == Kind::Camera && app.world.get::<me_render::CameraStack2D>(e).is_some() {
+                    ops.push(SceneOp::SetCameraStack2D { entity_bits: e.to_bits(), stack: None });
+                }
+                ops.push(op);
+                state.commit_tx(app, TransactionBatch { label: format!("Remove {}", kind.label()), ops });
+            }
+        }
+        _ => return false,
+    }
+    true
+}
+
+pub(crate) fn light_types(state: &EditorState, app: &App, current: Kind) -> Vec<MenuEntry> {
+    LIGHTS.iter().map(|&kind| {
+        let (id, label) = match kind {
+            Kind::DirectionalLight => ("LightType_Directional", "Directional"),
+            Kind::PointLight => ("LightType_Point", "Point"),
+            _ => ("LightType_Spot", "Spot"),
+        };
+        let enabled = state.inspected_entity().is_some_and(|e| !state.locked_entities.contains(&e.to_bits()) && (kind == current || !exists(app, e, kind)));
+        item_ex(id, None, label, "", enabled, kind == current)
+    }).collect()
+}
+
+pub(super) fn change_light(name: &str, state: &mut EditorState, app: &mut App, e: Entity) {
+    let to = match name {
+        "LightType_Directional" => Kind::DirectionalLight,
+        "LightType_Point" => Kind::PointLight,
+        "LightType_Spot" => Kind::SpotLight,
+        _ => return,
+    };
+    let Some(from) = state.context_comp.filter(|k| LIGHTS.contains(k)) else { return; };
+    if exists(app, e, to) || state.locked_entities.contains(&e.to_bits()) { return; }
+    let (color, intensity, range, cast_shadows) = match Value::read(app, e, from) {
+        Some(Value::Directional(v)) => (v.color, v.intensity, PointLight::default().range, v.cast_shadows),
+        Some(Value::Point(v)) => (v.color, v.intensity, v.range, true),
+        Some(Value::Spot(v)) => (v.color, v.intensity, v.range, v.cast_shadows),
+        _ => return,
+    };
+    let next = match to {
+        Kind::DirectionalLight => Value::Directional(DirectionalLight { color, intensity, cast_shadows }),
+        Kind::PointLight => Value::Point(PointLight { color, intensity, range }),
+        _ => Value::Spot(SpotLight { color, intensity, range, cast_shadows, ..Default::default() }.normalized()),
+    };
+    let Some(remove) = remove_op(e, from) else { return; };
+    if state.commit_tx(app, TransactionBatch { label: "Change Light Type".into(), ops: vec![remove, next.op(e)] }).is_some() {
+        state.context_comp = Some(to);
+        state.fold_light = false;
+        state.canvas_fields_folded.remove("Fold_PointLight");
+        state.canvas_fields_folded.remove("Fold_SpotLight");
+    }
+}

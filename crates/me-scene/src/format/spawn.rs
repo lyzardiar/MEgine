@@ -171,6 +171,8 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
         });
     }
     if let Some(l) = rec.spot_light { cmd.insert(l.normalized()); }
+    if let Some(timeline) = rec.timeline.as_deref() { cmd.insert(me_anim::TimelinePlayer::from(timeline)); }
+    if let Some(animator) = rec.animator.as_deref() { cmd.insert(animator.clone()); }
     if let Some(l) = &rec.point_light {
         cmd.insert(PointLight {
             color: l.color,

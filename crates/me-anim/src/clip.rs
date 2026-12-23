@@ -11,7 +11,7 @@ pub use skin_playback::{SkinBindPose3D, SkinPlayback3D};
 pub(crate) use skin_playback::update_skin_playback_system;
 
 /// Unity Animation Curve tangent interpolation mode (`Smooth` Hermite, `Linear`, or `Stepped` constant hold).
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub enum CurveInterpMode {
     #[default]
     Smooth,
@@ -238,7 +238,7 @@ fn default_true() -> bool {
 }
 
 /// Multi-track deterministic timeline player driving Position, Rotation, and Scale keyframes.
-#[derive(Component, Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Component, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct TimelinePlayer {
     #[serde(default = "default_clip_dur")]
     pub duration: f32,

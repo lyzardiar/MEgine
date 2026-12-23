@@ -49,9 +49,9 @@ fn surface_effector_authoring_transactions() {
     let mut input = EditorInputController::default();
     let initial = depths(&app)[0];
     state.open_menu = OpenMenu::AddComponent;
-    crate::inspector_panel::trail::reset_search(&mut state);
+    crate::component_search::reset(&mut state);
     input.handle_ime_commit("surface effector", &mut state);
-    assert_eq!(crate::inspector_panel::trail::search_label(&state), "surface effector");
+    assert_eq!(crate::component_search::focused(&state, &app).as_deref(), Some(surface_effector::ADD));
     assert!(crate::menus::add_component_entries(&state, &app).iter().any(|item|
         matches!(item, MenuEntry::Item { id, label, enabled: true, .. } if id == surface_effector::ADD && label == "Surface Effector 2D")));
     assert!(super::super::handle_command(surface_effector::ADD, &mut state, &mut app));

@@ -33,6 +33,8 @@ use std::collections::HashMap;
 use std::path::Path;
 
 mod binary;
+mod timeline;
+pub use timeline::SerializedTimelinePlayer;
 #[cfg(test)]
 mod buoyancy_effector_archive_tests;
 pub use crate::audio::{SerializedAudioListener, SerializedAudioSource};
@@ -191,7 +193,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 80;
+pub const SCENE_SCHEMA_VERSION: u32 = 81;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -502,6 +504,10 @@ pub struct EntityRecord {
     #[serde(skip)]
     #[rkyv(with = rkyv::with::Skip)]
     pub one_way_platform_2d_source: Option<OneWayPlatform2D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<Box<SerializedTimelinePlayer>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub animator: Option<Box<me_anim::AnimatorController>>,
 }
 
 #[derive(
@@ -718,6 +724,8 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         navmesh_link_3d: world.get::<crate::NavMeshLink3D>(e).copied(),
         one_way_platform_2d: world.get::<OneWayPlatform2D>(e).copied(),
         one_way_platform_2d_source: None,
+        timeline: world.get::<me_anim::TimelinePlayer>(e).map(|value| Box::new(value.into())),
+        animator: world.get::<me_anim::AnimatorController>(e).cloned().map(Box::new),
         nav_agent_3d: world.get::<crate::NavAgent3D>(e).copied(),
         surface_effector_2d: world.get::<SurfaceEffector2D>(e).map(|value| value.normalized()),
         constant_force_2d: world.get::<ConstantForce2D>(e).map(|value| value.normalized()),

@@ -70,6 +70,7 @@ pub fn attach_active_popover(
     let can_undo = !state.is_playing && tx_log.is_some_and(|l| l.undo_len() > 0);
     let can_redo = !state.is_playing && tx_log.is_some_and(|l| l.redo_len() > 0);
 
+    let mut search_focus = None;
     let (anchor, entries): (&str, Vec<MenuEntry>) = match state.open_menu {
         OpenMenu::PrefabOverrides | OpenMenu::PrefabRevertAll | OpenMenu::PrefabFieldContext | OpenMenu::PrefabComponentContext => return,
         OpenMenu::None | OpenMenu::ScriptDebugPopover | OpenMenu::ScriptAssetPick | OpenMenu::ScriptEntityPick | OpenMenu::ScriptSlotMenu => return,
@@ -329,7 +330,11 @@ pub fn attach_active_popover(
         OpenMenu::DockTabContext => ("__ANCHOR__", build_dock_tab_context_menu(state)),
         OpenMenu::ConsoleContext => ("__CONTEXT__", build_console_context_menu(state)),
         OpenMenu::AnimatorContext => ("__CONTEXT__", crate::context_menus::build_animator_context_menu(state)),
-        OpenMenu::AddComponent => ("OpenAddCompBtn", add_component_entries(state, app)),
+        OpenMenu::AddComponent => {
+            let (entries, focus) = crate::component_search::entries(state, app);
+            search_focus = focus;
+            ("OpenAddCompBtn", entries)
+        }
         OpenMenu::MeshPick => {
             let cur = mesh.map(|m| m.mesh_id).unwrap_or(u32::MAX);
             let mut list = Vec::new();
@@ -359,6 +364,12 @@ pub fn attach_active_popover(
                 ],
             )
         }
+        OpenMenu::LightTypePick => {
+            use crate::state::CompKind;
+            let kind = state.context_comp.unwrap_or(CompKind::DirectionalLight);
+            let anchor = match kind { CompKind::SpotLight => "SpotLightType", CompKind::PointLight => "PointLightType", _ => "DirLightType" };
+            (anchor, crate::inspector_actions::components::light_types(state, app, kind))
+        }
         OpenMenu::ShadowModePick => {
             let cur = mesh.map(|m| m.cast_shadows).unwrap_or(ShadowCastingMode::On);
             (
@@ -379,6 +390,7 @@ pub fn attach_active_popover(
                 Some(ColorTarget::BaseColor) => "OpenColor_Base",
                 Some(ColorTarget::Emissive) => "OpenColor_Emissive",
                 Some(ColorTarget::LightColor) => "OpenColor_Light",
+                Some(ColorTarget::DirectionalColor) => "OpenColor_Directional",
                 Some(ColorTarget::CameraClear) => "OpenColor_Camera",
                 Some(ColorTarget::Canvas(target)) => target.trigger(),
                 Some(ColorTarget::GraphicEffect(kind)) => kind.color(),
@@ -498,23 +510,16 @@ pub fn attach_active_popover(
     } else {
         find_rect(tree, anchor).unwrap_or(UiRect { x: 100.0, y: TITLE_H, width: 0.0, height: 0.0 })
     };
-    let search_focus = crate::component_search::focused(state, app);
-    let entries = if state.open_menu == OpenMenu::AddComponent { crate::component_search::entries(state, entries) } else { entries };
     menu_popover(tree, state, root, [r.x, r.y, r.width, r.height], [win_w, win_h], &entries, search_focus.as_deref());
 }
 
 pub(crate) fn add_component_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
-    use crate::inspector_panel::trail;
-    let mut entries = build_component_menu_tree(state, app, state.inspected_entity().is_some());
-    entries.push(trail::add_entry(state, app));
-    entries.push(crate::inspector_panel::line_renderer_2d::add_entry(state, app));
-    let mut results = trail::search_entries(state, entries);
-    let query = trail::search_label(state);
-    results.insert(0, item(trail::SEARCH, Some(ic::SEARCH), if query.is_empty() { "Search components" } else { query }, ""));
-    results
+    crate::component_search::entries(state, app).0
 }
 
 pub(crate) fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> Vec<MenuEntry> {
+    use crate::state::CompKind;
+    let add = |id, icon, kind| crate::inspector_actions::components::entry(state, app, id, icon, kind);
     let scripts = crate::inspector_panel::script_input::menu_entry(state, app);
     let from_inspector = state.open_menu == OpenMenu::AddComponent;
     let target = if from_inspector { state.inspected_entity() } else { state.selected };
@@ -531,20 +536,21 @@ pub(crate) fn build_component_menu_tree(state: &EditorState, app: &App, enabled:
             "comp-mesh",
             Some(ic::HEXAGON),
             "Mesh",
-            vec![item("AddComp_Mesh", Some(ic::HEXAGON), "Mesh Filter + Mesh Renderer", "")],
+            vec![add("AddComp_Mesh", ic::HEXAGON, CompKind::MeshRenderer)],
         ),
         submenu(
             "comp-render",
             Some(ic::SUN),
             "Rendering",
             vec![
-                item("AddComp_Camera", Some(ic::VIDEO), "Camera", ""),
+                add("AddComp_Camera", ic::VIDEO, CompKind::Camera),
                 item_ex(crate::inspector_lod_group::ADD_COMPONENT, Some(ic::LAYERS), "LOD Group", "",
                     !state.is_playing && !state.is_paused && target.is_some_and(|entity| !state.locked_entities.contains(&entity.to_bits())
                         && app.world.get::<me_render::LodGroup>(entity).is_none()), false),
                 crate::inspector_camera_follow_2d::actions::entry(state, app, target),
-                item("AddComp_DirLight", Some(ic::SUN), "Directional Light", ""),
-                item("AddComp_Light", Some(ic::LIGHTBULB), "Point Light", ""),
+                add("AddComp_DirLight", ic::SUN, CompKind::DirectionalLight),
+                add("AddComp_Light", ic::LIGHTBULB, CompKind::PointLight),
+                add("AddComp_SpotLight", ic::LIGHTBULB, CompKind::SpotLight),
             ],
         ),
         crate::nav_actions::component_menu(app, state, target),
@@ -555,15 +561,20 @@ pub(crate) fn build_component_menu_tree(state: &EditorState, app: &App, enabled:
             Some(ic::ACTIVITY),
             "Animation",
             vec![
-                item("AddComp_Timeline", Some(ic::HISTORY), "Timeline Player", ""),
-                item("AddComp_AnimationPlayer2D", Some(ic::HISTORY), "Animation Player 2D", ""),
-                item("AddComp_Animator", Some(ic::GIT_BRANCH), "Animator Controller", ""),
+                add("AddComp_Timeline", ic::HISTORY, CompKind::Timeline),
+                item_ex("AddComp_AnimationPlayer2D", Some(ic::HISTORY), "Animation Player 2D", "",
+                    !state.is_playing && target.is_some_and(|e| !state.locked_entities.contains(&e.to_bits()) && app.world.get::<me_scene::AnimationPlayer2D>(e).is_none()), false),
+                add("AddComp_Animator", ic::GIT_BRANCH, CompKind::Animator),
             ],
         ),
     ];
     entries.push(effects);
     entries.push(crate::physics_2d::component_menu(state, app));
-    entries.extend(crate::canvas_menus::component_entries(app, state.inspected_entity(), enabled, state));
+    entries.extend(crate::canvas_menus::component_entries(app, target, enabled, state));
+    if from_inspector {
+        entries.push(crate::inspector_panel::trail::add_entry(state, app));
+        entries.push(crate::inspector_panel::line_renderer_2d::add_entry(state, app));
+    }
     entries
 }
 

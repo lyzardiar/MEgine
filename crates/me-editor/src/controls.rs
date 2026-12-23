@@ -868,7 +868,7 @@ impl EditorInputController {
             _ => None,
         };
         if let Some(m) = menu_for {
-            if m == OpenMenu::AddComponent { crate::inspector_panel::trail::reset_search(state); }
+            if m == OpenMenu::AddComponent { crate::component_search::reset(state); }
             state.submenu_id = None;
             state.nested_submenu_id = None;
             state.open_menu = if state.open_menu == m { OpenMenu::None } else { m };
@@ -887,6 +887,11 @@ impl EditorInputController {
             return;
         }
         if crate::nav_actions::begin_scrub(state, app, &name, self.cursor_px[0]) || matches!(name.as_str(), "NavAddSurfaceBtn" | "NavAddAgentBtn" | "NavAddLinkBtn") && crate::nav_actions::command(&name, state, app, renderer.as_deref()) { return; } else if crate::inspector_components::physics_3d::is_attachment(&name) && crate::inspector_components::physics_3d::command(&name, state, app) { state.close_menus(); return; }
+        if state.open_menu == OpenMenu::Component && (name.starts_with("AddComp_") || name == crate::inspector_camera_follow_2d::actions::ADD || name == crate::inspector_virtual_camera_2d::ADD || name == crate::inspector_lod_group::ADD_COMPONENT) {
+            handle_unity_command(&name, state, app, renderer.as_deref_mut());
+            if state.open_menu == OpenMenu::Component { state.close_menus(); }
+            return;
+        }
         let keep_group_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), crate::inspector_canvas_group_actions::ADD | crate::physics_2d::ADD_ONE_WAY | "Add2D_Shadow" | "Add2D_Outline" | "Add2D_DragSource" | "Add2D_DropZone");
         let keep_audio_menu = crate::state::audio::input::is_popup(state.open_menu) && name.starts_with("Audio") || matches!(name.as_str(), "AddComp_AudioSrc" | "AddComp_AudioLst");
         let keep_physics_menu = state.open_menu == OpenMenu::Component && matches!(name.as_str(), "P2Add_FixedJoint2D" | "P2Add_HingeJoint2D" | "P2AddPolygon" | crate::physics_2d::composite::ADD | crate::physics_2d::area_force::ADD | crate::physics_2d::surface_effector::ADD | crate::physics_2d::constant_force::ADD | crate::physics_2d::buoyancy_effector::ADD | crate::physics_2d::relative::ADD);

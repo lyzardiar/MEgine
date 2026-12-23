@@ -793,18 +793,13 @@ impl EditorState {
             self.status_message = "Nested placement is locked in the scene".into();
             return;
         }
-        let op = SceneOp::SetTransform { entity_bits: e.to_bits(), translation: tr.translation, rotation: tr.rotation, scale: tr.scale };
-        if self.commit_tx(app, TransactionBatch { label: label.into(), ops: vec![op] }).is_none() { return; }
+        let mut ops = vec![SceneOp::SetTransform { entity_bits: e.to_bits(), translation: tr.translation, rotation: tr.rotation, scale: tr.scale }];
         if self.tools.tl_auto_key {
-            if app.world.get::<TimelinePlayer>(e).is_none() {
-                app.world.entity_mut(e).insert(TimelinePlayer { duration: 4.0, looping: true, ..Default::default() });
-            }
-            if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) {
-                tl.record_transform(&tr);
-                let kt = tl.time;
-                self.log("INFO", format!("Auto-Key recorded Transform @ {kt:.2}s"));
-            }
+            let mut tl = app.world.get::<TimelinePlayer>(e).cloned().unwrap_or_else(crate::inspector_actions::components::timeline);
+            tl.record_transform(&tr);
+            ops.push(crate::canvas_ops::edit_op(e, me_scene::CanvasComponentEdit::Timeline(Some(Box::new(tl)))));
         }
+        self.commit_tx(app, TransactionBatch { label: label.into(), ops });
     }
 
     pub fn add_component_selected(&mut self, app: &mut App, kind: &str) {
@@ -812,16 +807,17 @@ impl EditorState {
             self.log("WARN", "Select a GameObject first before adding a Component");
             return;
         };
+        self.add_component_to(app, e, kind);
+    }
+
+    pub(crate) fn add_component_to(&mut self, app: &mut App, e: Entity, kind: &str) {
+        if let Some(component) = crate::inspector_actions::components::kind_for_add(kind) { return crate::inspector_actions::components::add(self, app, e, component); }
         if matches!(kind, "audio_source" | "audio_listener") && audio::host(app).is_some() {
             audio::actions::add(self, app, e, kind == "audio_listener");
             return;
         }
         let mut em = app.world.entity_mut(e);
         let label = match kind {
-            "mesh" => { em.insert(MeshRenderer::default()); "MeshFilter + MeshRenderer" }
-            "camera" => { em.insert(Camera3D { active: false, ..Default::default() }); "Camera" }
-            "dir_light" => { em.insert(DirectionalLight::default()); "DirectionalLight" }
-            "light" | "point_light" => { em.insert(PointLight::default()); "PointLight" }
             "rigidbody" => { em.insert(RigidBody3D::default()); "RigidBody3D" }
             "rigidbody_static" => { em.insert(RigidBody3D { kind: BodyKind::Fixed, ..Default::default() }); "RigidBody3D (Static)" }
             "collider_box" => { em.insert(Collider3D::default()); "BoxCollider3D" }
@@ -829,8 +825,6 @@ impl EditorState {
             "collider_capsule" => { em.insert(Collider3D { shape: ColliderShape3D::CapsuleY { half_height: 0.5, radius: 0.35 }, ..Default::default() }); "CapsuleCollider3D" }
             "audio_source" => { em.insert(AudioSource { clip_id: "chime".into(), ..Default::default() }); "AudioSource" }
             "audio_listener" => { em.insert(AudioListener::default()); "AudioListener" }
-            "timeline" => { em.insert(TimelinePlayer { duration: 4.0, looping: true, ..Default::default() }); "TimelinePlayer" }
-            "animator" => { em.insert(me_anim::AnimatorController::default_locomotion()); "AnimatorController" }
             _ => return,
         };
         self.scene_dirty = true;

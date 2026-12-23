@@ -5,22 +5,22 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub type GraphId2D = u64;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub enum GraphScope2D { Root, Group(GraphId2D) }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub enum GraphEntry2D { Leaf(GraphId2D), GroupEntry(GraphId2D) }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub enum GraphSource2D { Leaf(GraphId2D), AnyState(GraphScope2D) }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub enum GraphTarget2D { Leaf(GraphId2D), GroupEntry(GraphId2D), ViaExit(GraphEntry2D) }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct GraphLeaf2D { pub id: GraphId2D, pub state: String, pub scope: GraphScope2D }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct GraphGroup2D {
     pub id: GraphId2D,
     pub name: String,
@@ -31,7 +31,7 @@ pub struct GraphGroup2D {
     pub default_leaf: Option<GraphId2D>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct GraphEdge2D {
     pub id: GraphId2D,
     pub source: GraphSource2D,
@@ -43,7 +43,7 @@ pub struct GraphEdge2D {
     pub blend_2d: TransitionBlend2D,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct SubStateMachine2D {
     pub next_id: GraphId2D,
     pub root_entry: Option<GraphEntry2D>,

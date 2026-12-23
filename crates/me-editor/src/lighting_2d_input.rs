@@ -29,7 +29,6 @@ pub(crate) fn finish(state: &mut EditorState, app: &mut App, commit: bool) -> bo
 }
 
 pub(crate) fn button(state: &mut EditorState, app: &mut App, button: MouseButton, event: ElementState) -> bool {
-    if event.is_pressed() && state.hovered == "OpenAddCompBtn" { state.component_search = Default::default(); }
     if event.is_pressed() && sorting_group::dragging(state) { sorting_group::cancel(state, app); }
     let dragging = sorting_group::dragging(state) || gizmos::dragging(state) || state.lighting_number.is_some() || state.lighting_slider.is_some();
     if dragging && button == MouseButton::Left && event == ElementState::Released {

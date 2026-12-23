@@ -111,7 +111,7 @@ impl Default for Camera3D {
     }
 }
 
-#[derive(Component, Clone, Copy, Debug)]
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct DirectionalLight {
     pub color: [f32; 3],
     pub intensity: f32,
@@ -128,7 +128,7 @@ impl Default for DirectionalLight {
     }
 }
 
-#[derive(Component, Clone, Copy, Debug)]
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
 pub struct PointLight {
     pub color: [f32; 3],
     pub intensity: f32,

@@ -7,7 +7,9 @@ use crate::state::{
     euler_deg_to_quat, quat_to_euler_deg, ColorTarget, CompKind, EditorState, FocusedInput,
     OpenMenu, PreviewMode, UNITY_LAYERS, UNITY_TAGS,
 };
-use me_anim::{AnimatorController, TimelinePlayer};
+use me_anim::TimelinePlayer;
+
+pub(crate) mod components;
 use me_app::App;
 use me_ecs::LocalTransform;
 use me_render::{
@@ -22,8 +24,9 @@ pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
         "CompMenu_MeshFilter" | "Fold_MeshFilter" => Some(CompKind::MeshFilter),
         "CompMenu_MeshRenderer" | "Fold_Mesh" => Some(CompKind::MeshRenderer),
         "CompMenu_Material" | "Fold_Material" => Some(CompKind::Material),
-        "CompMenu_DirLight" => Some(CompKind::DirectionalLight),
-        "CompMenu_PointLight" => Some(CompKind::PointLight),
+        "CompMenu_DirLight" | "Fold_Light" => Some(CompKind::DirectionalLight),
+        "CompMenu_PointLight" | "Fold_PointLight" => Some(CompKind::PointLight),
+        "CompMenu_SpotLight" | "Fold_SpotLight" => Some(CompKind::SpotLight),
         "CompMenu_Light2D" | "Fold_Light2D" => Some(CompKind::Light2D),
         "CompMenu_UiShadow" | "Fold_UiShadow" => Some(CompKind::GraphicEffect(crate::inspector_graphic_effects::Kind::Shadow)),
         "CompMenu_UiOutline" | "Fold_UiOutline" => Some(CompKind::GraphicEffect(crate::inspector_graphic_effects::Kind::Outline)),
@@ -90,12 +93,11 @@ pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &m
                 m.normal_scale = t * 2.0;
             }
         }
+        "Slider_DirLightIntensity" => {
+            if let Some(mut dl) = app.world.get_mut::<DirectionalLight>(e) { dl.intensity = t * 10.0; }
+        }
         "Slider_LightIntensity" => {
-            if let Some(mut dl) = app.world.get_mut::<DirectionalLight>(e) {
-                dl.intensity = t * 10.0;
-            } else if let Some(mut pl) = app.world.get_mut::<PointLight>(e) {
-                pl.intensity = t * 40.0;
-            }
+            if let Some(mut pl) = app.world.get_mut::<PointLight>(e) { pl.intensity = t * 40.0; }
         }
         "Slider_LightRange" => {
             if let Some(mut pl) = app.world.get_mut::<PointLight>(e) {
@@ -162,6 +164,7 @@ pub fn handle_inspector_command(
         "OpenColor_Base" => Some(ColorTarget::BaseColor),
         "OpenColor_Emissive" => Some(ColorTarget::Emissive),
         "OpenColor_Light" => Some(ColorTarget::LightColor),
+        "OpenColor_Directional" => Some(ColorTarget::DirectionalColor),
         "OpenColor_Camera" => Some(ColorTarget::CameraClear),
         id => crate::canvas_color::CanvasColor::from_trigger(id).map(ColorTarget::Canvas),
     } {
@@ -222,6 +225,16 @@ pub fn handle_inspector_command(
         "Fold_Mesh" => { state.fold_mesh = !state.fold_mesh; return true; }
         "Fold_Material" => { state.fold_material = !state.fold_material; return true; }
         "Fold_Light" => { state.fold_light = !state.fold_light; return true; }
+        "Fold_PointLight" | "Fold_SpotLight" => {
+            let key = if name == "Fold_PointLight" { "Fold_PointLight" } else { "Fold_SpotLight" };
+            if !state.canvas_fields_folded.remove(key) { state.canvas_fields_folded.insert(key); }
+            return true;
+        }
+        "DirLightType" | "PointLightType" | "SpotLightType" => {
+            state.context_comp = Some(match name { "DirLightType" => CompKind::DirectionalLight, "PointLightType" => CompKind::PointLight, _ => CompKind::SpotLight });
+            state.open_menu = OpenMenu::LightTypePick;
+            return true;
+        }
         "Fold_Camera" => { state.fold_camera = !state.fold_camera; return true; }
         "Fold_Timeline" => { state.fold_timeline = !state.fold_timeline; return true; }
         "Fold_Animator" => { state.fold_animator = !state.fold_animator; return true; }
@@ -257,6 +270,8 @@ pub fn handle_inspector_command(
     }
 
     let Some(e) = state.inspected_entity() else { return false };
+    if name.starts_with("LightType_") { components::change_light(name, state, app, e); return true; }
+    if name.starts_with("CompCtx_") && components::context(name, state, app, e) { return true; }
     if crate::prefab_input::command(state, app, e, name) { return true; }
     if let Some(kind @ (CompKind::AudioSource | CompKind::AudioListener)) = state.context_comp
         && let Some(action) = name.strip_prefix("CompCtx_")
@@ -329,23 +344,17 @@ pub fn handle_inspector_command(
         "TlLoopToggle" => { if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) { tl.looping = !tl.looping; } }
         "CompCtx_Reset" | "CompCtx_Remove" if crate::inspector_graphic_effects::context(name, state, app, e) => return true,
         "CompCtx_Reset" | "CompCtx_Remove" if crate::lighting_2d_actions::component_context(name, state, app, e) => return true,
-        "CompCtx_Reset" | "CompCtx_ResetPosition" | "CompCtx_ResetRotation" | "CompCtx_ResetScale" if state.context_comp == Some(CompKind::Transform) => {
-            state.edit_transform(app, e, |tr| match name {
-                "CompCtx_ResetPosition" => tr.translation = [0.0; 3],
-                "CompCtx_ResetRotation" => tr.rotation = LocalTransform::IDENTITY.rotation,
-                "CompCtx_ResetScale" => tr.scale = [1.0; 3],
-                _ => *tr = LocalTransform::IDENTITY,
-            }, name);
+        "CompCtx_Reset" | "CompCtx_Remove" => {
+            let reset = name == "CompCtx_Reset";
+            match state.context_comp {
+                Some(CompKind::RigidBody | CompKind::Collider) => { crate::inspector_components::physics_3d::command(name, state, app); }
+                Some(CompKind::ScriptSlot(id)) => { crate::inspector_panel::script_actions::slot_action(state, app, e, id, if reset { "Reset" } else { "Remove" }); }
+                Some(CompKind::NavAgent3D) => { crate::inspector_nav::edit_agent(state, app, e, reset.then(Default::default), if reset { "Reset NavMesh Agent 3D" } else { "Remove NavMesh Agent 3D" }); }
+                Some(CompKind::NavLink3D) => { crate::nav_actions::link::edit(state, app, e, reset.then(Default::default), if reset { "Reset NavMesh Link 3D" } else { "Remove NavMesh Link 3D" }); }
+                _ => {}
+            }
             return true;
         }
-        "CompCtx_Reset" => reset_component(state, app, e),
-        "CompCtx_Copy" => { copy_component(state, app, e); return true; }
-        "CompCtx_Paste" if state.context_comp == Some(CompKind::Transform) => {
-            if let Some(cp) = state.copied_transform { state.edit_transform(app, e, |tr| *tr = cp, "paste_transform"); }
-            return true;
-        }
-        "CompCtx_Paste" => paste_component(state, app, e),
-        "CompCtx_Remove" => remove_component(state, app, e),
         other => {
             if let Some(mid) = other.strip_prefix("MatMesh_").and_then(|s| s.parse::<u32>().ok()) {
                 if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
@@ -380,6 +389,9 @@ fn set_all_folds(state: &mut EditorState, collapsed: bool) {
     state.fold_mesh = collapsed;
     state.fold_material = collapsed;
     state.fold_light = collapsed;
+    for key in ["Fold_PointLight", "Fold_SpotLight"] {
+        if collapsed { state.canvas_fields_folded.insert(key); } else { state.canvas_fields_folded.remove(key); }
+    }
     state.fold_camera = collapsed;
     state.fold_rigidbody = collapsed;
     state.fold_collider = collapsed;
@@ -388,82 +400,6 @@ fn set_all_folds(state: &mut EditorState, collapsed: bool) {
     state.audio.mixer_open = !collapsed;
     state.fold_timeline = collapsed;
     state.fold_animator = collapsed;
-}
-
-fn reset_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
-    let Some(kind) = state.context_comp else { return };
-    let reason = crate::inspector_camera_follow_2d::actions::camera_remove_reason(state, app, kind);
-    if !reason.is_empty() { state.log("WARN", reason); return; }
-    match kind {
-        CompKind::RigidBody | CompKind::Collider => { crate::inspector_components::physics_3d::command("CompCtx_Reset", state, app); return; }
-        CompKind::ScriptSlot(id) => { crate::inspector_panel::script_actions::slot_action(state, app, e, id, "Reset"); return; }
-        CompKind::Light2D | CompKind::ShadowCaster2D | CompKind::GraphicEffect(_) => return,
-        CompKind::Transform => return,
-        CompKind::MeshFilter => { if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) { m.mesh_id = 0; } }
-        CompKind::MeshRenderer | CompKind::Material => {
-            if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
-                let keep_id = m.mesh_id;
-                *m = MeshRenderer { mesh_id: keep_id, ..Default::default() };
-            }
-        }
-        CompKind::DirectionalLight => { app.world.entity_mut(e).insert(DirectionalLight::default()); }
-        CompKind::PointLight => { app.world.entity_mut(e).insert(PointLight::default()); }
-        CompKind::Camera => { app.world.entity_mut(e).insert(Camera3D::default()); }
-        CompKind::AudioSource | CompKind::AudioListener => return,
-        CompKind::Timeline => { app.world.entity_mut(e).insert(TimelinePlayer { duration: 4.0, looping: true, ..Default::default() }); }
-        CompKind::Animator => { app.world.entity_mut(e).insert(AnimatorController::default_locomotion()); }
-        CompKind::NavAgent3D => { crate::inspector_nav::edit_agent(state, app, e, Some(Default::default()), "Reset NavMesh Agent 3D"); return; }
-        CompKind::NavLink3D => { crate::nav_actions::link::edit(state, app, e, Some(Default::default()), "Reset NavMesh Link 3D"); return; }
-    }
-    state.log("INFO", format!("Reset {}", kind.label()));
-}
-
-fn copy_component(state: &mut EditorState, app: &App, e: me_ecs::Entity) {
-    match state.context_comp {
-        Some(CompKind::Transform) => {
-            state.copied_transform = app.world.get::<LocalTransform>(e).copied();
-            state.log("INFO", "Copied Transform values");
-        }
-        Some(CompKind::MeshRenderer | CompKind::Material) => {
-            state.copied_mesh_renderer = app.world.get::<MeshRenderer>(e).copied();
-            state.log("INFO", "Copied MeshRenderer / Material values");
-        }
-        _ => {}
-    }
-}
-
-fn paste_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
-    match state.context_comp {
-        Some(CompKind::MeshRenderer | CompKind::Material) => {
-            if let Some(cp) = state.copied_mesh_renderer
-                && let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e)
-            {
-                let keep_mesh = mr.mesh_id;
-                *mr = MeshRenderer { mesh_id: keep_mesh, ..cp };
-                state.log("INFO", "Pasted Material / MeshRenderer values");
-            }
-        }
-        _ => {}
-    }
-}
-
-fn remove_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
-    let Some(kind) = state.context_comp else { return };
-    match kind {
-        CompKind::RigidBody | CompKind::Collider => { crate::inspector_components::physics_3d::command("CompCtx_Remove", state, app); return; }
-        CompKind::ScriptSlot(id) => { crate::inspector_panel::script_actions::slot_action(state, app, e, id, "Remove"); return; }
-        CompKind::MeshFilter | CompKind::MeshRenderer => { app.world.entity_mut(e).remove::<MeshRenderer>(); }
-        CompKind::DirectionalLight => { app.world.entity_mut(e).remove::<DirectionalLight>(); }
-        CompKind::PointLight => { app.world.entity_mut(e).remove::<PointLight>(); }
-        CompKind::Camera => { app.world.entity_mut(e).remove::<Camera3D>(); }
-        CompKind::AudioSource | CompKind::AudioListener => return,
-        CompKind::Timeline => { app.world.entity_mut(e).remove::<TimelinePlayer>(); }
-        CompKind::Animator => { app.world.entity_mut(e).remove::<AnimatorController>(); }
-        CompKind::NavAgent3D => { crate::inspector_nav::edit_agent(state, app, e, None, "Remove NavMesh Agent 3D"); return; }
-        CompKind::NavLink3D => { crate::nav_actions::link::edit(state, app, e, None, "Remove NavMesh Link 3D"); return; }
-        CompKind::Transform | CompKind::Material | CompKind::Light2D | CompKind::ShadowCaster2D | CompKind::GraphicEffect(_) => return,
-    }
-    state.log("INFO", format!("Removed {}", kind.label()));
 }
 
 pub fn commit_inspector_name(state: &mut EditorState, app: &mut App) {

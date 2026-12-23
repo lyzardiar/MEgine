@@ -40,6 +40,13 @@ fn prefab_asset_open_defers_source_recovery_until_stop_and_restores_edit_history
     let setup_undo = app.world.resource::<TransactionLog>().undo_len();
     assert_eq!(setup_undo, 2, "each Prefab instantiation is an undoable edit");
 
+    for (kind, prefix) in [("mesh", "mesh"), ("spot_light", "spot_light"), ("timeline", "timeline"), ("animator", "animator")] {
+        state.add_component_to(&mut app, a, kind);
+        assert!(app.world.get::<PrefabInstanceNode>(a).unwrap().overridden_fields.iter().any(|k| k.starts_with(prefix)));
+        assert!(app.world.get::<PrefabInstanceNode>(b).unwrap().overridden_fields.is_empty());
+        state.undo(&mut app).unwrap();
+        assert!(app.world.get::<PrefabInstanceNode>(a).unwrap().overridden_fields.is_empty());
+    }
     state.scene_dirty = false;
     let key = "ui_image.fill.amount";
     assert!(edit(&mut state, &mut app, a, key, &0.25f32));

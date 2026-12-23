@@ -58,6 +58,12 @@ use me_scene::{SceneActive, SceneLayer, SceneName, SceneStatic, SceneTag};
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
+fn light_type(tree: &mut UiTree, state: &EditorState, sec: UiNodeId, id: &str, value: &str, kind: crate::state::CompKind) {
+    let row = crate::insp_widgets::property_rows(tree, sec, &format!("{id}Row"), "Type", 90.0, 4.0).1;
+    let picker = picker_field(tree, state, id, None, value, state.open_menu == OpenMenu::LightTypePick && state.context_comp == Some(kind));
+    tree.add_child(row, picker);
+}
+
 pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
     state.script_ui.focus_order.borrow_mut().clear();
     crate::inspector_camera_follow_2d::clear_layout(state);
@@ -283,25 +289,28 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         crate::inspector_skinned_3d::entity_section(tree, app, state, content, e, w);
     }
 
-    // DirectionalLight / PointLight components
+    // Keep the sections independent for scenes that already contain several light types.
     if let Some(dl) = app.world.get::<DirectionalLight>(e) {
         let open = !state.fold_light;
         component_header(tree, state, content, "Fold_Light", Some((ic::SUN, pk::IC_LIGHT)), "Directional Light", open, Some(("CompMenu_DirLight", ic::MORE_VERTICAL)));
         if open {
             let sec = section_body(tree, "InspDirLightBody");
             tree.add_child(content, sec);
-            let r = prop_row(tree, sec, "LightColorRow", "Color");
-            let sw = color_swatch_btn(tree, state, "OpenColor_Light", [dl.color[0], dl.color[1], dl.color[2], 1.0]);
+            light_type(tree, state, sec, "DirLightType", "Directional", crate::state::CompKind::DirectionalLight);
+            let r = prop_row(tree, sec, "DirLightColorRow", "Color");
+            let sw = color_swatch_btn(tree, state, "OpenColor_Directional", [dl.color[0], dl.color[1], dl.color[2], 1.0]);
             tree.add_child(r, sw);
-            slider_row(tree, sec, "Slider_LightIntensity", "Intensity", dl.intensity, 0.0, 10.0);
+            slider_row(tree, sec, "Slider_DirLightIntensity", "Intensity", dl.intensity, 0.0, 10.0);
             checkbox_row(tree, sec, "DirLightShadowsToggle", "Cast Shadows", dl.cast_shadows);
         }
-    } else if let Some(pl) = app.world.get::<PointLight>(e) {
-        let open = !state.fold_light;
-        component_header(tree, state, content, "Fold_Light", Some((ic::LIGHTBULB, pk::IC_LIGHT)), "Point Light", open, Some(("CompMenu_PointLight", ic::MORE_VERTICAL)));
+    }
+    if let Some(pl) = app.world.get::<PointLight>(e) {
+        let open = !state.canvas_fields_folded.contains("Fold_PointLight");
+        component_header(tree, state, content, "Fold_PointLight", Some((ic::LIGHTBULB, pk::IC_LIGHT)), "Point Light", open, Some(("CompMenu_PointLight", ic::MORE_VERTICAL)));
         if open {
             let sec = section_body(tree, "InspPtLightBody");
             tree.add_child(content, sec);
+            light_type(tree, state, sec, "PointLightType", "Point", crate::state::CompKind::PointLight);
             let r = prop_row(tree, sec, "LightColorRow", "Color");
             let sw = color_swatch_btn(tree, state, "OpenColor_Light", [pl.color[0], pl.color[1], pl.color[2], 1.0]);
             tree.add_child(r, sw);
@@ -311,11 +320,12 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     }
 
     if let Some(light) = app.world.get::<me_render::SpotLight>(e) {
-        let open = !state.fold_light;
-        component_header(tree, state, content, "Fold_Light", Some((ic::LIGHTBULB, pk::IC_LIGHT)), "Spot Light", open, None);
+        let open = !state.canvas_fields_folded.contains("Fold_SpotLight");
+        component_header(tree, state, content, "Fold_SpotLight", Some((ic::LIGHTBULB, pk::IC_LIGHT)), "Spot Light", open, Some(("CompMenu_SpotLight", ic::MORE_VERTICAL)));
         if open {
             let sec = section_body(tree, "InspSpotLightBody");
             tree.add_child(content, sec);
+            light_type(tree, state, sec, "SpotLightType", "Spot", crate::state::CompKind::SpotLight);
             checkbox_row(tree, sec, "SpotEnabledToggle", "Enabled", light.enabled);
             checkbox_row(tree, sec, "SpotShadowsToggle", "Cast Shadows", light.cast_shadows);
             for (id, caption, value, min, max) in [

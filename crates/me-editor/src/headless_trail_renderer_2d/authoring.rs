@@ -15,7 +15,7 @@ type Result<T = ()> = std::result::Result<T, String>;
 
 const CTRL: ModifiersState = ModifiersState::CONTROL;
 const PLAIN: ModifiersState = ModifiersState::empty();
-const SEARCH: &str = "AddComponentSearch";
+const SEARCH: &str = crate::component_search::INPUT;
 const ADD: &str = "InspAddTrail2D";
 const MENU: &str = "Menu_Trail2D";
 const REMOVE: &str = "RemoveTrail2D";

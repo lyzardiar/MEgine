@@ -12,7 +12,8 @@ const COMPONENTS: &[(&str, &str)] = &[
     ("transform", "Transform"), ("rect_transform", "Rect"), ("sprite", "Sprite"), ("ui_canvas", "Canvas"),
     ("ui_shadow", "UiShadow"), ("ui_outline", "UiOutline"),
     ("canvas_scaler", "CanvasScaler"), ("ui_image", "UiImage"), ("ui_text", "UiText"), ("ui_button", "UiButton"),
-    ("mesh", "Mesh"), ("dir_light", "DirLight"), ("point_light", "PointLight"), ("camera", "Camera"),
+    ("mesh", "Mesh"), ("dir_light", "Light"), ("point_light", "PointLight"), ("spot_light", "SpotLight"), ("camera", "Camera"),
+    ("timeline", "Timeline"), ("animator", "Animator"),
     ("light_2d", "Light2D"), ("shadow_caster_2d", "ShadowCaster2D"), ("tilemap", "Tilemap"),
     ("grid_2d", "Grid2D"), ("sprite_shape_2d", "SpriteShape2D"),
     ("tilemap_collider_2d", "TilemapCollider2D"), ("layout_group", "LayoutGroup"), ("layout_element", "LayoutElement"),
@@ -46,7 +47,14 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("mesh.mesh_id", &["InspMeshField"]), ("mesh.metallic", &["Slider_Metallic"]), ("mesh.roughness", &["Slider_Roughness"]),
     ("mesh.normal_scale", &["Slider_NormalScale"]), ("mesh.albedo_tex", &["AlbedoTexPickBtn"]), ("mesh.normal_tex", &["NormalTexPickBtn"]),
     ("mesh.shading_model", &["CycleShaderBtn"]), ("mesh.cast_shadows", &["ShadowModePickBtn"]),
-    ("dir_light.cast_shadows", &["DirLightShadowsToggle"]), ("dir_light.intensity", &["Slider_LightIntensity"]),
+    ("dir_light.color", &["OpenColor_Directional"]), ("point_light.color", &["OpenColor_Light"]),
+    ("spot_light.enabled", &["SpotEnabledToggle"]), ("spot_light.cast_shadows", &["SpotShadowsToggle"]),
+    ("spot_light.intensity", &["Slider_SpotIntensity"]), ("spot_light.range", &["Slider_SpotRange"]),
+    ("spot_light.inner_angle_deg", &["Slider_SpotInnerAngle"]), ("spot_light.outer_angle_deg", &["Slider_SpotOuterAngle"]),
+    ("spot_light.shadow_bias", &["Slider_SpotShadowBias"]), ("spot_light.shadow_near", &["Slider_SpotShadowNear"]),
+    ("timeline.time", &["Slider_TlTime"]), ("timeline.duration", &["Slider_TlDur"]),
+    ("timeline.playing", &["TlPlayToggle"]), ("timeline.looping", &["TlLoopToggle"]),
+    ("dir_light.cast_shadows", &["DirLightShadowsToggle"]), ("dir_light.intensity", &["Slider_DirLightIntensity"]),
     ("point_light.intensity", &["Slider_LightIntensity"]), ("point_light.range", &["Slider_LightRange"]),
     ("camera.active", &["CamActiveToggle"]), ("camera.fov_y_degrees", &["Slider_CamFov"]), ("camera.near", &["Slider_CamNear"]), ("camera.far", &["Slider_CamFar"]),
     ("ui_button.normal_color", &["OpenColor_BtnNormal"]), ("ui_button.hovered_color", &["OpenColor_BtnHover"]),
@@ -304,10 +312,10 @@ fn decorate_origins(tree: &mut UiTree, app: &App, state: &EditorState, entity: E
     }).collect::<Vec<_>>();
     let controls = tree.iter().filter(|(_, node)| !node.name.contains("::")).map(|(id, node)| (node.name.clone(), id)).collect::<std::collections::HashMap<_, _>>();
     let keys = FIELDS.iter().map(|(key, _)| *key).chain(script_keys.iter().map(String::as_str));
-    let directional = app.world.get::<me_render::DirectionalLight>(entity).is_some();
+
     let mut occupied = std::collections::HashSet::new();
     for key in keys {
-        if key == "dir_light.intensity" && !directional || key == "point_light.intensity" && directional { continue; }
+
         if entity == node.instance_root && me_scene::prefab_diff::ROOT_PLACEMENT_KEYS.contains(&key) { continue; }
         let Some(control) = field_controls(key).iter().find_map(|name| controls.get(name).copied()) else { continue; };
         if !occupied.insert(control) { continue; }

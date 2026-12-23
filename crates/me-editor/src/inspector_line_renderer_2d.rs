@@ -92,8 +92,8 @@ pub(crate) struct Inspector {
 }
 
 fn owner(state: &EditorState, app: &App) -> Option<Entity> {
-    let entity = state.selected?;
-    (!state.is_playing && !state.is_paused && state.inspected_entity() == Some(entity)
+    let entity = state.inspected_entity()?;
+    (!state.is_playing && !state.is_paused
         && !state.locked_entities.contains(&entity.to_bits()) && app.world.get::<LocalTransform>(entity).is_some()).then_some(entity)
 }
 

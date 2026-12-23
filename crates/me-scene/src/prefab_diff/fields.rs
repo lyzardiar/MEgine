@@ -119,6 +119,8 @@ const CORE: &[Component] = &[
     component!(dir_light: color, intensity, cast_shadows;),
     component!(spot_light: enabled, color, intensity, range, inner_angle_deg, outer_angle_deg, cast_shadows, shadow_bias, shadow_near;),
     component!(point_light: color, intensity, range;),
+    component!(timeline: duration, time, playing, looping, translation_keys, rotation_keys, scale_keys, curve_mode;),
+    component!(animator: controller_name, entry_pos, any_state_pos, exit_pos, default_state, states, transitions, parameters, sub_state_machine_2d, override_layer_2d, current_state, state_time, normalized_time, active_transition;),
     component!(sprite: enabled, draw_mode, tile_mode, size, color, flip_x, flip_y, sorting_layer, order_in_layer, light_mode, mask_interaction;
         sprite!(sprite),
         Field {

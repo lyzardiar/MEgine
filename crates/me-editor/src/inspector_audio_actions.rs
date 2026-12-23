@@ -95,7 +95,7 @@ fn changed(state: &mut EditorState, app: &mut App, entity: Entity, old: Source, 
 
 pub(crate) fn edit_component(state: &mut EditorState, app: &mut App, entity: Entity, action: &str, listener: bool) -> bool {
     match (action, listener) {
-        ("copy", false) => state.audio.copied_source = distance::authored_source(app, entity),
+        ("copy", false) => { state.copied_component = None; state.audio.copied_source = distance::authored_source(app, entity); }
         ("copy", true) => state.audio.copied_listener = true,
         ("reset", true) => { listener::set_enabled(state, app, entity, true, "Reset Audio Listener"); }
         ("remove", true) => { commit(state, app, "Remove Audio Listener", Mutation::Listener(entity, false)); }

@@ -1,4 +1,4 @@
-//! Reversible edits and compound creation for authored 2D scene components.
+//! Reversible component edits and compound creation for authored scene objects.
 
 use super::{CommittedTransaction, InverseOp, SceneOp, TransactionLog, TxError, rebind_entity};
 use super::removed_entity::rebind_control_binding;
@@ -16,6 +16,13 @@ use me_render::{Camera3D, Light2D, LightMode2D, ShadowCaster2D, SpriteMask2D, Sp
 pub enum CanvasComponentEdit {
     Sibling(Option<u32>),
     Camera(Option<Camera3D>),
+    Tag(Option<crate::SceneTag>),
+    Mesh(Option<me_render::MeshRenderer>),
+    DirectionalLight(Option<me_render::DirectionalLight>),
+    PointLight(Option<me_render::PointLight>),
+    SpotLight(Option<me_render::SpotLight>),
+    Timeline(Option<Box<me_anim::TimelinePlayer>>),
+    Animator(Option<Box<me_anim::AnimatorController>>),
     CameraTargetTexture(Option<crate::CameraTargetTexture>),
     ImageRenderTexture(me_asset::RenderTextureRef),
     /// Set or remove the entire renderer. For skinning repair, submit a default renderer
@@ -136,6 +143,9 @@ impl CanvasComponentEdit {
 
     pub(crate) fn exchange(&self, mut entity: EntityWorldMut<'_>) -> Self {
         fn swap<T: Component + Clone>(entity: &mut EntityWorldMut<'_>, value: &Option<T>) -> Option<T> {
+            swap_ref(entity, value.as_ref())
+        }
+        fn swap_ref<T: Component + Clone>(entity: &mut EntityWorldMut<'_>, value: Option<&T>) -> Option<T> {
             let before = entity.get::<T>().cloned();
             if let Some(value) = value {
                 entity.insert(value.clone());
@@ -147,6 +157,13 @@ impl CanvasComponentEdit {
         match self {
             Self::Sibling(index) => Self::Sibling(swap(&mut entity, &index.map(SiblingIndex)).map(|i| i.0)),
             Self::Camera(value) => Self::Camera(swap(&mut entity, value)),
+            Self::Tag(value) => Self::Tag(swap(&mut entity, value)),
+            Self::Mesh(value) => Self::Mesh(swap(&mut entity, value)),
+            Self::DirectionalLight(value) => Self::DirectionalLight(swap(&mut entity, value)),
+            Self::PointLight(value) => Self::PointLight(swap(&mut entity, value)),
+            Self::SpotLight(value) => Self::SpotLight(swap(&mut entity, &value.map(me_render::SpotLight::normalized))),
+            Self::Timeline(value) => Self::Timeline(swap_ref(&mut entity, value.as_deref()).map(Box::new)),
+            Self::Animator(value) => Self::Animator(swap_ref(&mut entity, value.as_deref()).map(Box::new)),
             Self::CameraTargetTexture(value) => Self::CameraTargetTexture(swap(&mut entity, value)),
             Self::ImageRenderTexture(value) => {
                 let Some(mut image) = entity.get_mut::<UiImage>() else { return self.clone(); };

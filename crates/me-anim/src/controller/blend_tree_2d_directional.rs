@@ -2,7 +2,7 @@ use super::{AnimatorParam, AnimatorParamValue, ClipRef};
 use serde::{Deserialize, Serialize, Serializer};
 use std::cmp::Ordering;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct BlendTree2DDirectional {
     pub parameter_x: String,
     pub parameter_y: String,
@@ -11,7 +11,7 @@ pub struct BlendTree2DDirectional {
     pub center: Option<ClipRef>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct BlendTreeDirection2D {
     #[serde(serialize_with = "serialize_coordinate")]
     pub x: f32,
