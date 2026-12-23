@@ -148,9 +148,9 @@ def execute(out, editor, player, candidate, static_tests):
             # The startup envelope carries the error, and the renderer preflight carries its typed fields.
             fault = next((line for line in log.splitlines() if "3D skinning startup preflight failed" in line), "")
             check("player-invalid-weights", exit_code != 0 and not path.exists() and launch.get("status") == "Failed"
-                  and launch.get("error_code") == "SceneLoadFailed" and "UnnormalizedWeights" in launch.get("message", "")
-                  and all(field in fault for field in ("fault_code=", "entity_stable_id=", "model_guid=", "model_path=")),
-                  dict(exit=exit_code, startup=str(startup), message=launch.get("message"), no_png=not path.exists()))
+                  and launch.get("error_code") == "SceneCorruptOrUnsupported" and "UnnormalizedWeights" in launch.get("message", "")
+                  and all(field in fault for field in ('fault_code="UnnormalizedWeights"', "entity_stable_id=4 ", "model_guid=Some(", 'model_path="assets/gpu-skinning-3d/Models/InvalidWeightsBar.glb"')),
+                  dict(exit=exit_code, startup=str(startup), error_code=launch.get("error_code"), message=launch.get("message"), no_png=not path.exists()))
         else:
             detail = dict(exit=exit_code, path=str(path), startup=str(startup))
             if exit_code == 0 and path.is_file():
