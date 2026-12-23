@@ -115,6 +115,8 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
     let (id, focus_tip) = focus_tip.map_or((id, None), |(id, tip)| (id, Some(tip)));
     let tip = if let Some(tip) = focus_tip {
         tip
+    } else if id == "InspUniformScaleBtn" {
+        "Constrain proportions. When linked, Shift-drag X or Y to scale only the XY plane.".into()
     } else if id == "Btn_SceneToggleMaskClip" {
         "Mask Clip · Toggle 25% overflow preview".into()
     } else if id == crate::viewport_tabs::canvas_image_mask_gizmos::TOGGLE {
@@ -151,7 +153,7 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
     let anchor = trigger.starts_with("EntityRow_").then(|| crate::workspace::find_rect(tree, &format!("{trigger}::UiMaskBadge"))).flatten();
     let Some(anchor) = anchor.or_else(|| crate::workspace::find_rect(tree, trigger)) else { return false; };
     let raw_image_tip = crate::inspector_raw_image::tab_control(trigger);
-    let inspector_tip = trigger == "SpriteAssetPickBtn" || crate::inspector_event_trigger::is_control(trigger) || raw_image_tip || crate::inspector_2d::adaptive::tooltip(trigger).is_some();
+    let inspector_tip = matches!(trigger, "SpriteAssetPickBtn" | "InspUniformScaleBtn") || crate::inspector_event_trigger::is_control(trigger) || raw_image_tip || crate::inspector_2d::adaptive::tooltip(trigger).is_some();
     let inspector = inspector_tip.then(|| crate::workspace::find_rect(tree, "InspectorBody")).flatten();
     if inspector.is_some_and(|body| anchor.y + anchor.height <= body.y || anchor.y >= body.y + body.height) { return false; }
     let sidebar = inspector.and_then(|body| {

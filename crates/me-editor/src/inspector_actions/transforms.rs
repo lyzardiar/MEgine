@@ -133,14 +133,17 @@ pub(crate) struct Scrub {
     field: String,
     start: f32,
     linked: bool,
+    planar: bool,
 }
 
 impl Scrub {
-    pub(crate) fn begin(state: &mut EditorState, app: &App, field: &str, start: f32) -> Option<Self> {
+    pub(crate) fn begin(state: &mut EditorState, app: &App, field: &str, start: f32, shift: bool) -> Option<Self> {
         let axis = Axis::parse(field)?;
         if !axis.editable(state, app) { return None; }
         let initial = state.inspected_entities().iter().map(|&e| (e, *app.world.get::<LocalTransform>(e).unwrap())).collect();
-        Some(Self { initial, axis, field: field.into(), start, linked: state.uniform_scale_lock })
+        let linked = state.uniform_scale_lock;
+        let planar = linked && shift && axis.row == 2 && axis.index != 2;
+        Some(Self { initial, axis, field: field.into(), start, linked, planar })
     }
 
     fn valid(&self, state: &EditorState, app: &App) -> bool {
@@ -148,10 +151,14 @@ impl Scrub {
             && self.initial.iter().all(|&(e, _)| !state.locked_entities.contains(&e.to_bits()) && app.world.get::<LocalTransform>(e).is_some())
     }
 
-    fn value(&self, tr: LocalTransform, x: f32) -> Option<LocalTransform> {
+    fn value(&self, mut tr: LocalTransform, x: f32) -> Option<LocalTransform> {
         let delta = x - self.start;
         if delta.abs() < 3.0 { return Some(tr); }
-        self.axis.update(tr, delta * if self.axis.row == 1 { 0.5 } else { 0.02 }, true, self.linked)
+        let z = tr.scale[2];
+        if self.planar { tr.scale[2] = 0.0; }
+        let mut next = self.axis.update(tr, delta * if self.axis.row == 1 { 0.5 } else { 0.02 }, true, self.linked)?;
+        if self.planar { next.scale[2] = z; }
+        Some(next)
     }
 
     pub(crate) fn preview(&self, state: &EditorState, app: &mut App, x: f32) -> bool {

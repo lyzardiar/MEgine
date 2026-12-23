@@ -540,3 +540,34 @@ fn shared_audio_clip_and_output_apply_when_active_member_already_matches() {
         assert_eq!(source.bus, AudioBus::Sfx);
     }
 }
+
+#[test]
+fn linked_scale_scrub_keeps_each_depth_with_shift_and_undoes_as_one_edit() {
+    let mut p = Probe::empty(320.0);
+    let (a, b) = (p.entity, p.object("Other"));
+    p.app.world.get_mut::<LocalTransform>(b).unwrap().scale = [2.0, -4.0, 7.0];
+    select(&mut p, &[a, b]);
+    let scales = |p: &Probe| [a, b].map(|e| p.transform(e).scale);
+    let initial = scales(&p);
+    let planar = [[1.5, 1.5, 1.0], [2.5, -5.0, 7.0]];
+    p.click("InspUniformScaleBtn");
+    p.input.modifiers = ModifiersState::SHIFT;
+    let at = p.press("Scrub_Scale_X");
+    p.drag(at, 25.0);
+    assert_eq!(scales(&p), planar);
+    p.input.modifiers = ModifiersState::empty();
+    p.release();
+    assert_eq!(scales(&p), planar);
+    assert_eq!(p.history(), (1, 0));
+    p.undo();
+    assert_eq!(scales(&p), initial);
+    let at = p.press("Scrub_Scale_X");
+    p.drag(at, 25.0);
+    assert_eq!(scales(&p), [[1.5; 3], [2.5, -5.0, 8.75]]);
+    p.tap(KeyCode::Escape);
+    p.release();
+    assert_eq!(scales(&p), initial);
+    assert_eq!(p.history(), (0, 1));
+    p.redo();
+    assert_eq!(scales(&p), planar);
+}

@@ -200,21 +200,22 @@ impl Editor {
     pub fn scale_xy(&mut self, entity: Entity) -> Result {
         use me_ecs::LocalTransform;
         self.field("Fold_Transform", "Scrub_Scale_X")?;
+        let old_lock = self.state.uniform_scale_lock;
+        if !old_lock { self.click("InspUniformScaleBtn")?; }
         let [x, y] = self.point("Scrub_Scale_X")?;
         self.move_to([x, y]);
         let before = self.history();
-        let old_lock = self.state.uniform_scale_lock;
-        self.state.uniform_scale_lock = true;
+        self.input.modifiers = ModifiersState::SHIFT;
         self.edge(MouseButton::Left, ElementState::Pressed);
         for dx in [8.0, 16.0, 25.0] {
             self.move_to([x + dx, y]);
         }
-        // The native lock scales XYZ. Keep Z unchanged in the planar sample before the real release commits.
-        let mut transform = self.app.world.get_mut::<LocalTransform>(entity).ok_or("scale target vanished")?;
-        transform.scale[2] = 1.0;
+        let preview = self.app.world.get::<LocalTransform>(entity).ok_or("scale target vanished")?.scale;
         let held = self.history();
         self.edge(MouseButton::Left, ElementState::Released);
-        self.state.uniform_scale_lock = old_lock;
+        self.input.modifiers = ModifiersState::empty();
+        if !old_lock { self.click("InspUniformScaleBtn")?; }
+        require(preview == [1.5, 1.5, 1.0] && self.app.world.get::<LocalTransform>(entity).is_some_and(|tr| tr.scale == preview), format!("planar scale preview or release changed: {preview:?}"))?;
         require(before == held, "scale scrub pushed history before release")?;
         self.history_is(before[0] + 1, 0, true)
     }

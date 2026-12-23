@@ -785,7 +785,7 @@ impl EditorInputController {
                     self.active_drag = Some(ActiveDrag::ScrubUv { owner, kind: kind.into(), start_x: self.cursor_px[0], initial });
                 }
             } else if matches!(owner, material_inspector::Target::Mesh(_)) {
-                self.active_drag = crate::inspector_actions::transforms::Scrub::begin(state, app, kind, self.cursor_px[0]).map(ActiveDrag::ScrubTransform);
+                self.active_drag = crate::inspector_actions::transforms::Scrub::begin(state, app, kind, self.cursor_px[0], self.modifiers.shift_key()).map(ActiveDrag::ScrubTransform);
             }
             return;
         }
