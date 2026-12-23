@@ -148,6 +148,22 @@ fn verify_component_inspectors() {
                 let r = node(&tree, id).computed_rect;
                 assert!(r.width > 0.0 && r.x >= panel.x && r.x + r.width <= panel.x + panel.width + 0.5, "{name} {id} {r:?}");
             }
+            if name == "Group" {
+                let mut column = None;
+                for id in ["CanvasGroupInteractableToggle", "CanvasGroupBlocksRaycastsToggle", "CanvasGroupIgnoreParentToggle"] {
+                    let label = node(&tree, &format!("{id}Row::lbl")).computed_rect;
+                    let check = node(&tree, id).computed_rect;
+                    assert!(label.x + label.width <= check.x && label.y < check.y + check.height && label.y + label.height > check.y);
+                    assert_eq!(*column.get_or_insert(check.x), check.x);
+                }
+            }
+            if name == "Raw" {
+                let [x, y, w, h] = ["RawUvX", "RawUvY", "RawUvW", "RawUvH"].map(|id| node(&tree, &format!("CanvasEdit_{id}")).computed_rect);
+                assert!(x.y == y.y && w.y == h.y && x.y + x.height <= w.y && x.x == w.x && y.x == h.x && x.x + x.width <= y.x);
+                let raycast = node(&tree, "RawImageRaycast").computed_rect;
+                let tint = node(&tree, "OpenColor_UiRawImage").computed_rect;
+                assert!(raycast.x >= tint.x && raycast.x < tint.x + tint.width * 0.5);
+            }
             if name == "Material" {
                 for prefix in ["UvTile", "UvOff"] {
                     let [x, y] = ["X", "Y"].map(|axis| node(&tree, &format!("Scrub_{prefix}_{axis}")).computed_rect);

@@ -218,6 +218,21 @@ pub fn checkbox_row(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, 
     tree.add_child(r, cb);
 }
 
+pub(crate) fn checkbox_property(tree: &mut UiTree, parent: UiNodeId, name: &str, label: &str, group_width: f32) -> UiNodeId {
+    let width = inspector_available_width(tree, parent);
+    compact_inspector_section(tree, parent, width);
+    let [left, _, right, _] = tree.get(parent).unwrap().style.padding_sides();
+    let available = width - left - right - 24.0;
+    let measured = kit::measure(label, 12.0, FontKind::Sans).ceil() + 2.0;
+    if measured > available { return property_rows(tree, parent, name, label, 20.0, 4.0).1; }
+    let row = prop_row(tree, parent, name, label);
+    let caption = tree.get(row).unwrap().children[0];
+    let style = tree.get(caption).unwrap().style;
+    let column = style.width.unwrap_or_default().max(group_width).max(measured).min(available);
+    tree.set_style(caption, UiStyle { width: Some(column), flex_shrink: 0.0, ..style });
+    row
+}
+
 pub fn field_box(tree: &mut UiTree, id: &str, hover: bool) -> UiNodeId {
     tree.spawn(
         id,

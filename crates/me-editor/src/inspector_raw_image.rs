@@ -135,12 +135,9 @@ pub(crate) fn properties(tree: &mut UiTree, app: &App, state: &EditorState, body
             let field = insp_widgets::picker_field(tree, state, TINT, None, MIXED, state.raw_image_tint_draft.is_some());
             tree.add_child(row, field);
         }
-        let row = kit::row(tree, "RawImageRaycast_Row", insp_widgets::FIELD_H, 5.0, [0.0; 2]);
-        let label = kit::text_grow(tree, "RawImageRaycast_Row::lbl", "Raycast Target", 12.0, pk::TEXT, FontKind::Sans);
+        let row = insp_widgets::checkbox_property(tree, body, "RawImageRaycast_Row", "Raycast Target", 0.0);
         let checkbox = insp_widgets::checkbox_value(tree, RAYCAST, raycast, true);
-        tree.add_child(row, label);
         tree.add_child(row, checkbox);
-        tree.add_child(body, row);
     } else {
         let tint = tint.map_or_else(|| MIXED.to_owned(), |color| format!("{color:?}"));
         let raycast = raycast.map_or_else(|| MIXED.to_owned(), |value| value.to_string());
@@ -151,10 +148,20 @@ pub(crate) fn properties(tree: &mut UiTree, app: &App, state: &EditorState, body
 fn uv_fields(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, enabled: bool, width: f32) {
     ui::label(tree, body, "RawImageUvLabel", "UV Rect", pk::TEXT);
     crate::canvas_binding_ui::wrapped_label(tree, body, "RawImageUvHelp", "Bottom-left origin, 0–1", pk::MUTED, width);
-    for (index, (field, label)) in UV.into_iter().zip(["X", "Y", "W", "H"]).enumerate() {
-        let value = uv_text(state, app, index);
-        if enabled { ui::field(tree, state, body, field, label, &value, 24.0); }
-        else { ui::label(tree, body, field, &format!("{label}  {value}"), pk::TEXT); }
+    let values: [String; 4] = std::array::from_fn(|i| uv_text(state, app, i));
+    let paired = enabled && values.iter().all(|s| kit::measure(s, 12.0, FontKind::Sans) + 30.0 <= width * 0.5);
+    let mut row = body;
+    for (i, (field, label)) in UV.into_iter().zip(["X", "Y", "W", "H"]).enumerate() {
+        if paired {
+            if i % 2 == 0 {
+                row = kit::row(tree, format!("{field}Row"), insp_widgets::FIELD_H, 4.0, [0.0; 2]);
+                tree.add_child(body, row);
+            }
+            let axis = kit::text(tree, format!("{field}Row::lbl"), label, 12.0, pk::TEXT, FontKind::Sans, Some(13.0));
+            tree.add_child(row, axis);
+            ui::field_in_row(tree, state, row, field, &values[i], insp_widgets::FIELD_H);
+        } else if enabled { ui::field(tree, state, body, field, label, &values[i], insp_widgets::FIELD_H); }
+        else { ui::label(tree, body, field, &format!("{label}  {}", values[i]), pk::TEXT); }
     }
     if state.raw_image_draft.as_ref().is_some_and(|draft| draft.owners == state.inspected_entities() && draft.invalid)
         || state.inspected_entities().iter().any(|&e| app.world.get::<UiRawImage>(e).is_some_and(|raw| !UiRawImage::valid_uv(raw.uv_rect))) {
