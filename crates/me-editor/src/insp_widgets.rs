@@ -183,7 +183,7 @@ pub(crate) fn checkbox_value(tree: &mut UiTree, id: &str, value: Option<bool>, e
     let control = checkbox_control(tree, id, value == Some(true), enabled);
     if value.is_none() {
         let mark = tree.get(control).unwrap().children[0];
-        let line = tree.spawn(format!("{id}::mixed"), WidgetKind::Panel, UiStyle { width: Some(9.0), height: Some(2.0),
+        let line = tree.spawn(format!("{id}::mixed"), WidgetKind::Panel, UiStyle { width: Some(9.0), height: Some(2.0), corner_radius: 0.0, flex_shrink: 0.0,
             hit_test_transparent: true, fill_color: if enabled { pk::WHITE } else { pk::MUTED }, ..Default::default() });
         tree.add_child(mark, line);
     }

@@ -93,6 +93,12 @@ fn verify_component_inspectors() {
             assert!(rect.width > 0.0 && rect.x >= panel.x && rect.x + rect.width <= panel.x + panel.width + 0.5, "{id} {rect:?}");
         }
         let image = editor.capture_tree(&tree, None, &output.join(format!("Selection-{width}.png"))).unwrap();
+        for id in ["InspActiveToggle::mixed", "InspStaticToggle::mixed"] {
+            let r = node(&tree, id).computed_rect;
+            let y = (r.y + r.height * 0.5).floor() as u32;
+            let visible = (r.x.ceil() as u32..(r.x + r.width).floor() as u32).filter(|&x| image.get_pixel(x, y).0[0] >= 160).count();
+            assert!(visible >= 7, "{width}px {id} mixed line only {visible} pixels at {r:?}");
+        }
         image::imageops::crop_imm(&image, panel.x.round() as u32, 0, panel.width.round() as u32, image.height()).to_image()
             .save(output.join(format!("Selection-{width}-panel.png"))).unwrap();
         for (name, target, fields) in [
@@ -108,6 +114,10 @@ fn verify_component_inspectors() {
             for id in fields {
                 let r = node(&tree, id).computed_rect;
                 assert!(r.width > 0.0 && r.x >= panel.x && r.x + r.width <= panel.x + panel.width + 0.5, "{name} {id} {r:?}");
+            }
+            if name == "Physics" {
+                let [x, y, z] = ["MultiBodyLockX", "MultiBodyLockY", "MultiBodyLockZ"].map(|id| node(&tree, id).computed_rect);
+                assert!(x.y == y.y && y.y == z.y && x.x + x.width <= y.x && y.x + y.width <= z.x && z.x + z.width <= panel.x + panel.width);
             }
             let image = editor.capture_tree(&tree, None, &output.join(format!("Shared{name}-{width}.png"))).unwrap();
             image::imageops::crop_imm(&image, panel.x.round() as u32, 0, panel.width.round() as u32, image.height()).to_image()

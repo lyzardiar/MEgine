@@ -32,8 +32,14 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
         let sec = section_body(tree, &format!("{fold}Body"));
         tree.add_child(content, sec);
         let enabled = targets.iter().all(|&e| components::editable(state, e, kind));
+        let mut rotation = None;
         for flag in components::FLAGS.iter().filter(|flag| flag.kind == kind) {
-            let row = property_rows(tree, sec, &format!("{}Row", flag.id), flag.label, 20.0, 4.0).1;
+            let row = if flag.id.starts_with("MultiBodyLock") {
+                let axes = *rotation.get_or_insert_with(|| property_rows(tree, sec, "MultiFreezeRotation", "Freeze Rotation", 116.0, 3.0).1);
+                let axis = kit::text(tree, format!("{}::axis", flag.id), flag.label, 12.0, pk::TEXT, FontKind::Sans, Some(10.0));
+                tree.add_child(axes, axis);
+                axes
+            } else { property_rows(tree, sec, &format!("{}Row", flag.id), flag.label, 20.0, 4.0).1 };
             let value = header::common(state, app, flag.read).flatten();
             let available = enabled && targets.iter().all(|&e| crate::inspector_actions::physics::enabled(app, e, kind, flag.id));
             let control = checkbox_value(tree, flag.id, value, available);
