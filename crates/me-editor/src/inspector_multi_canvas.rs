@@ -1,6 +1,7 @@
 //! Shared UI and Sprite Renderer properties. Only expose controls with a group edit path.
 use super::*;
 use crate::canvas_color::CanvasColor as Color;
+use crate::insp_widgets::inspector_available_width;
 use crate::inspector_2d::{self as ui, selection};
 use me_base::SpriteDrawMode;
 use me_render::SpriteRenderer;
@@ -72,7 +73,10 @@ impl Form<'_> {
                 self.canvas_color(tree, Color::Image, "Color");
                 let draw = header::common(state, app, |a, e| a.world.get::<UiImage>(e).unwrap().draw_mode);
                 picker(tree, crate::inspector_image_fill_actions::DRAW_MODE, "Image Type", draw.map(|v| format!("{v:?}")));
-                self.canvas_field(tree, "UiImageRadius", "Corner Radius");
+                if draw == Some(SpriteDrawMode::Filled) && state.inspected_entities().iter().all(|&e| !app.world.get::<UiImage>(e).unwrap().has_render_texture()) {
+                    self.image_fill(tree);
+                } else { self.canvas_field(tree, "UiImageRadius", "Corner Radius"); }
+                self.image_hit(tree);
             }
             Kind::UiText => {
                 let read = |e| app.world.get::<UiText>(e).unwrap();
@@ -105,6 +109,44 @@ impl Form<'_> {
             }
             _ => {}
         }
+    }
+
+    fn image_fill(&self, tree: &mut UiTree) {
+        use crate::{inspector_image_fill as fill, inspector_image_fill_actions as actions};
+        let Self { state, app, sec, enabled } = *self;
+        let read = |e| app.world.get::<UiImage>(e).unwrap().fill.normalized();
+        let method = header::common(state, app, |_, e| read(e).method);
+        self.picker(tree, actions::METHOD, "Fill Method", method.map(|m| actions::METHOD_NAMES[m as usize]), OpenMenu::CanvasPicker);
+        if let Some(method) = method {
+            let origin = header::common(state, app, |_, e| read(e).origin);
+            self.picker(tree, actions::ORIGIN, "Fill Origin", origin.map(|o| actions::origin_names(method)[o as usize]), OpenMenu::CanvasPicker);
+        }
+        let editable = actions::available(state, app, actions::AMOUNT);
+        let amount = header::common(state, app, |a, e| crate::timeline_2d_actions::image_fill_amount(state, a, e).unwrap_or_else(|| read(e).amount));
+        if editable { fill::amount_row(tree, state, sec, inspector_available_width(tree, sec), amount, false, true); }
+        else { summary(tree, sec, "ReadonlyUiImgFillAmount", "Fill Amount", amount.map(|v| format!("{v:.2}"))); }
+        if state.inspected_entities().iter().all(|&e| actions::radial(read(e).method)) {
+            let row = property_rows(tree, sec, "UiImgFillClockwiseToggleRow", "Clockwise", 20.0, 4.0).1;
+            let value = header::common(state, app, |_, e| read(e).clockwise);
+            let control = checkbox_value(tree, actions::CLOCKWISE, value, enabled);
+            tree.add_child(row, control);
+        }
+    }
+
+    fn image_hit(&self, tree: &mut UiTree) {
+        use crate::{inspector_image_fill::alpha as ui, inspector_image_fill_actions::alpha};
+        let Self { state, app, sec, enabled } = *self;
+        let read = |e| app.world.get::<UiImage>(e).unwrap();
+        let shape = header::common(state, app, |_, e| read(e).alpha_hit_threshold.is_some());
+        let reason = state.inspected_entities().iter().find_map(|&e| alpha::lock_reason(state, read(e)));
+        let enabled = enabled && reason.is_none();
+        Self { enabled, ..*self }.picker(tree, alpha::PICK, "Hit Shape", shape.map(|v| alpha::SHAPES[usize::from(v)]), OpenMenu::CanvasPicker);
+        if shape == Some(true) {
+            let threshold = header::common(state, app, |_, e| read(e).alpha_hit_threshold).flatten();
+            let unavailable = state.inspected_entities().iter().any(|&e| ui::unavailable(&app.world, e, read(e)));
+            ui::threshold(tree, state, sec, inspector_available_width(tree, sec), threshold, enabled, unavailable);
+        }
+        if let Some(reason) = reason { crate::insp_widgets::property_message(tree, sec, ui::LOCK_REASON, reason, pk::MUTED); }
     }
 
     fn on_click(&self, tree: &mut UiTree) {

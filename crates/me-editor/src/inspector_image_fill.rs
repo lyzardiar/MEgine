@@ -2,6 +2,7 @@
 
 use crate::inspector_2d::{action, number, picker, swatch};
 use crate::inspector_image_fill_actions as actions;
+use crate::inspector_actions::transforms::MIXED;
 
 pub(crate) mod gradient;
 use crate::insp_widgets::{checkbox_box, compact_inspector_section, field_box, inspector_available_width, picker_field};
@@ -24,7 +25,7 @@ const SPRITE: &str = "UiImgSpritePickBtn";
 const LOCATE: &str = "UiImgPingAssetBtn";
 const ASPECT: &str = "UiImgPreserveAspectToggle";
 
-pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, image: &UiImage, template: Option<&UiImage>, preview_amount: Option<f32>, mask_enabled: bool, alpha_unavailable: bool, tint: [f32; 4]) {
+pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, image: &UiImage, template: Option<&UiImage>, app: &me_app::App, entity: me_ecs::Entity, mask_enabled: bool, alpha_unavailable: bool, tint: [f32; 4]) {
     let width = inspector_available_width(tree, body);
     compact_inspector_section(tree, body, width);
     let mut source = source::resolve(state, image);
@@ -59,7 +60,9 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, imag
         if overrides[Field::Method as usize] { mark(tree, method, "UiImgFillMethodPickBtnRow::lbl"); }
         let origin = picker(tree, state, body, actions::ORIGIN, "Fill Origin", actions::origin_names(fill.method)[usize::from(fill.origin)]);
         if overrides[Field::Origin as usize] { mark(tree, origin, "UiImgFillOriginPickBtnRow::lbl"); }
-        amount_row(tree, state, body, width, preview_amount.unwrap_or(fill.amount), overrides[Field::Amount as usize]);
+        let preview_amount = crate::timeline_2d_actions::image_fill_amount(state, app, entity);
+        let editable = actions::available(state, app, actions::AMOUNT);
+        amount_row(tree, state, body, width, Some(preview_amount.unwrap_or(fill.amount)), overrides[Field::Amount as usize], editable);
         if actions::radial(fill.method) {
             let row = check(tree, body, actions::CLOCKWISE, "Clockwise", fill.clockwise);
             if overrides[Field::Clockwise as usize] { mark(tree, row, "UiImgFillClockwiseToggleRow::Label"); }
@@ -108,7 +111,7 @@ fn mark(tree: &mut UiTree, row: UiNodeId, label: &str) {
     tree.add_child(parent, stripe);
 }
 
-fn amount_row(tree: &mut UiTree, state: &EditorState, body: UiNodeId, width: f32, amount: f32, overridden: bool) {
+pub(crate) fn amount_row(tree: &mut UiTree, state: &EditorState, body: UiNodeId, width: f32, amount: Option<f32>, overridden: bool, editable: bool) {
     let inner = inner_width(tree, body, width);
     let narrow = width < 260.0;
     let number_width = if narrow { 64.0 } else { 56.0 };
@@ -118,18 +121,20 @@ fn amount_row(tree: &mut UiTree, state: &EditorState, body: UiNodeId, width: f32
     tree.add_child(row, label);
     tree.add_child(body, row);
     if overridden { mark(tree, row, "UiImgFillAmountRow::Label"); }
-    if !narrow { slider(tree, row, state, (inner - label_width - number_width - 12.0).max(20.0), amount); }
+    if !narrow { slider(tree, row, state, (inner - label_width - number_width - 12.0).max(20.0), amount, editable); }
 
-    let active = actions::draft_active(state);
-    let invalid = active && actions::draft_value(&state.numeric_draft).is_none();
+    let active = editable && actions::draft_active(state);
+    let invalid = active && !(state.canvas_replace_draft && state.numeric_draft == MIXED) && actions::draft_value(&state.numeric_draft).is_none();
     let id = actions::NUMBER;
     let input = field_box(tree, id, state.hovered == id);
     let style = tree.get(input).unwrap().style;
     let border_color = if invalid { pk::ERR } else if active || state.canvas_controls.focus.as_deref() == Some(actions::AMOUNT) { pk::PINK } else { style.border_color };
     tree.set_style(input, UiStyle { width: Some(number_width), flex_grow: 0.0, flex_shrink: 0.0, clip_children: true, border_color, ..style });
-    number_content(tree, state, input, id, &format!("{amount:.2}"), active, number_width);
+    let value = amount.map_or_else(|| MIXED.into(), |v| format!("{v:.2}"));
+    number_content(tree, state, input, id, &value, active, number_width);
+    if !editable { alpha::disable(tree, input); }
     tree.add_child(row, input);
-    if narrow { slider(tree, body, state, inner, amount); }
+    if narrow { slider(tree, body, state, inner, amount, editable); }
     if invalid && state.canvas_controls.image_fill.show_error {
         canvas_binding_ui::wrapped_label(tree, body, "UiImgFillAmountError", "Enter a finite number between 0 and 1", pk::ERR, inner);
     }
@@ -149,9 +154,11 @@ fn number_content(tree: &mut UiTree, state: &EditorState, input: UiNodeId, id: &
     tree.add_child(input, text);
 }
 
-fn slider(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, w: f32, amount: f32) {
+fn slider(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, w: f32, amount: Option<f32>, editable: bool) {
     let id = actions::SLIDER;
-    let focused = state.canvas_controls.focus.as_deref() == Some(id);
+    let focused = editable && state.canvas_controls.focus.as_deref() == Some(id);
+    let mixed = amount.is_none();
+    let amount = amount.unwrap_or_default();
     let control = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
         UiStyle { width: Some(w), height: Some(20.0), flex_shrink: 0.0, corner_radius: 0.0, align_items: Some(Align::Center), ..Default::default() });
     let slot = tree.spawn(format!("{id}::Content"), WidgetKind::Panel, UiStyle { absolute_pos: Some([0.0, 1.0]), width: Some(w),
@@ -166,9 +173,11 @@ fn slider(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, w: f32, amou
         ("Track", [0.0, 7.0, w, 4.0], pk::INPUT_BORDER, 0.0), ("Fill", [0.0, 7.0, w * amount, 4.0], pk::PINK, 0.0),
         ("Handle", [(w - 12.0).max(0.0) * amount, 3.0, 12.0, 12.0], pk::HI, 6.0),
     ] {
+        if mixed && name != "Track" { continue; }
         let part = tree.spawn(format!("{id}::{name}"), WidgetKind::Panel, UiStyle { absolute_pos: Some([x, y]), width: Some(width),
             height: Some(height), fill_color, corner_radius: radius, hit_test_transparent: true, ..Default::default() });
         tree.add_child(slot, part);
     }
+    if !editable { alpha::disable(tree, control); }
     tree.add_child(parent, control);
 }

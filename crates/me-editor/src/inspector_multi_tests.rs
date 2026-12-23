@@ -3,6 +3,8 @@ use crate::selection::Selection;
 
 #[path = "inspector_multi_canvas_tests.rs"]
 mod canvas;
+#[path = "inspector_multi_image_tests.rs"]
+mod canvas_image;
 use me_physics::{Collider2D, Collider3D, ColliderShape2D, ColliderShape3D, RigidBody3D};
 
 fn select(p: &mut Probe, targets: &[Entity]) { p.state.select_entities(Selection::group(targets.to_vec()), &p.app); }

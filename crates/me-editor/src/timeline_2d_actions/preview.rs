@@ -94,6 +94,7 @@ pub(crate) fn pose(state: &EditorState, app: &App) -> Option<me_scene::animation
 }
 
 pub(crate) fn image_fill_amount(state: &EditorState, app: &App, entity: Entity) -> Option<f32> {
+    if let Some((target, amount)) = crate::inspector_image_fill_actions::recording_preview(state, app) && target == entity { return Some(amount); }
     let property = TrackProperty2D::ImageFillAmount;
     if state.is_playing || !super::driven(state, &app.world, entity, &[property]) { return None; }
     pose(state, app)?.writes().iter().find_map(|write| {
@@ -234,7 +235,11 @@ pub(crate) fn render_app(state: &EditorState, author: &mut App, preview: &mut Op
     if let Some((pose, sandbox_ids)) = animator {
         let targets = sandbox_ids.iter().filter_map(|(author, sandbox)| ids.get(author).map(|&target| (sandbox.to_bits(), target))).collect();
         pose.apply_to_preview(&mut preview.world, &targets);
-    } else if let Some(pose) = timeline { pose.apply_to_preview(&mut preview.world, &ids); }
+    } else if let Some(pose) = timeline {
+        pose.apply_to_preview(&mut preview.world, &ids);
+        if let Some((entity, amount)) = crate::inspector_image_fill_actions::recording_preview(state, author)
+            && let Some(&target) = ids.get(&entity.to_bits()) && let Some(mut image) = preview.world.get_mut::<me_scene::UiImage>(target) { image.fill.amount = amount; }
+    }
     if let Some((entity, translation)) = crate::scene_ik2d_overlay::preview_translation(state)
         && let Some(target) = ids.get(&entity.to_bits()) && let Some(mut transform) = preview.world.get_mut::<me_ecs::LocalTransform>(*target) { transform.translation = translation; }
     me_scene::sprite_parts_2d::SpritePartRuntime2D::refresh_pose(&mut preview.world);

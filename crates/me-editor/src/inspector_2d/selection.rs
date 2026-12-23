@@ -30,7 +30,7 @@ pub(crate) fn valid(field: &str, draft: &str) -> bool {
     }
 }
 
-fn recording(state: &EditorState, app: &App, e: Entity) -> bool {
+pub(crate) fn recording(state: &EditorState, app: &App, e: Entity) -> bool {
     state.anim2d.auto_key && state.anim2d.preview.is_some_and(|preview| e == preview.owner ||
         app.world.get::<me_scene::animation_2d::AnimationPlayer2D>(preview.owner).is_some_and(|p| p.bindings().iter().any(|(_, t)| t.target(&app.world) == Some(e))))
 }
