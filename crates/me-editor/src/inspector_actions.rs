@@ -269,7 +269,7 @@ pub fn handle_inspector_command(
             } else if let Some(mode) = other.strip_prefix("ShadowMode_").and_then(|s| s.parse::<u8>().ok()).filter(|mode| *mode <= 3) {
                 fields::mesh(state, app, e, |m| m.cast_shadows = ShadowCastingMode::from_u8(mode));
             } else if let Some(mid) = other.strip_prefix("MatMesh_").and_then(|s| s.parse::<u32>().ok()) {
-                fields::mesh(state, app, e, |m| m.mesh_id = mid);
+                if app.world.get::<me_render::SkinnedMesh3D>(e).is_none() { fields::mesh(state, app, e, |m| m.mesh_id = mid); }
             } else if let Some(i) = other.strip_prefix("SetTag_").and_then(|s| s.parse::<usize>().ok())
                 && let Some(&tag) = UNITY_TAGS.get(i)
             {

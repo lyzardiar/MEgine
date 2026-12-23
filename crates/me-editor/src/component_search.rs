@@ -11,6 +11,7 @@ const VISIBLE: usize = 10;
 
 #[derive(Default)]
 pub(crate) struct Search {
+    pub(crate) model_anchor: Option<&'static str>,
     query: String,
     index: Option<usize>,
     first: usize,
@@ -107,15 +108,19 @@ fn results<'a>(state: &'a EditorState, app: &App) -> std::borrow::Cow<'a, [MenuE
     use std::borrow::Cow;
     let search = &state.component_search;
     let mesh = state.inspected_entity().and_then(|e| app.world.get::<me_render::MeshRenderer>(e));
+    let skin = state.inspected_entity().and_then(|e| app.world.get::<me_render::SkinnedMesh3D>(e));
     let entries = match state.open_menu {
-        OpenMenu::TexturePick(_) | OpenMenu::MaterialPick | OpenMenu::AnimationPick(_) => {
+        OpenMenu::MeshPick if skin.is_none() => crate::menus::mesh_entries(mesh, state),
+        OpenMenu::MeshPick | OpenMenu::TexturePick(_) | OpenMenu::MaterialPick | OpenMenu::AnimationPick(_) => {
+            if state.open_menu == OpenMenu::MeshPick && let Some(reason) = state.inspected_entity().and_then(|e| crate::skinning_3d::read_only(state, e)) {
+                return Cow::Owned(vec![item_ex("SkinNone", None, reason, "", false, false)]);
+            }
             return Cow::Borrowed(search.assets.get_or_init(|| {
                 let asset = crate::asset_db::material_inspector::preview(state);
                 let maps = crate::asset_db::material_inspector::maps(state).or_else(|| state.inspected_entity().and_then(|e| app.world.get(e)));
-                crate::menus::asset_entries(state, asset.as_ref().or(mesh), maps, &search.query)
+                crate::menus::asset_entries(state, asset.as_ref().or(mesh), maps, skin, &search.query)
             }));
         }
-        OpenMenu::MeshPick => crate::menus::mesh_entries(mesh, state),
         _ => crate::menus::build_component_menu_tree(state, app, state.inspected_entity().is_some()),
     };
     Cow::Owned(matches(entries, &search.query))

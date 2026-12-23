@@ -338,7 +338,7 @@ pub fn attach_active_popover(
             let (entries, focus) = crate::component_search::entries(state, app);
             search_focus = focus;
             let anchor = match state.open_menu {
-                OpenMenu::MeshPick => "InspMeshField",
+                OpenMenu::MeshPick => state.component_search.model_anchor.unwrap_or("InspMeshField"),
                 OpenMenu::MaterialPick => "MaterialPickBtn",
                 OpenMenu::AnimationPick(crate::state::CompKind::Animator) => "AnimatorPickBtn",
                 OpenMenu::AnimationPick(_) => "TimelinePickBtn",
@@ -588,20 +588,23 @@ pub(crate) fn mesh_entries(mesh: Option<&MeshRenderer>, state: &EditorState) -> 
     list
 }
 
-pub(crate) fn asset_entries(state: &EditorState, mesh: Option<&MeshRenderer>, maps: Option<&me_scene::MaterialMaps>, query: &str) -> Vec<MenuEntry> {
+pub(crate) fn asset_entries(state: &EditorState, mesh: Option<&MeshRenderer>, maps: Option<&me_scene::MaterialMaps>, skin: Option<&me_render::SkinnedMesh3D>, query: &str) -> Vec<MenuEntry> {
     let map = match state.open_menu { OpenMenu::TexturePick(map) => Some(map), _ => None };
     let (prefix, icon) = match state.open_menu {
+        OpenMenu::MeshPick => ("SkinMesh", ic::HEXAGON),
         OpenMenu::AnimationPick(crate::state::CompKind::Animator) => ("PickAnimator", ic::GIT_BRANCH),
         OpenMenu::AnimationPick(_) => ("PickTimeline", ic::ACTIVITY),
         OpenMenu::TexturePick(map) => (map.prefix(), ic::IMAGE),
         _ => ("PickMaterial", ic::CIRCLE),
     };
-    let selected = map.and_then(|map| maps?.get(map)).map(|reference| state.project_textures.resolved(reference).path.as_str());
+    let selected = if state.open_menu == OpenMenu::MeshPick { skin.map(|skin| skin.model_path.as_str()) }
+        else { map.and_then(|map| maps?.get(map)).map(|reference| state.project_textures.resolved(reference).path.as_str()) };
     let query = query.to_lowercase();
     let words: Vec<_> = query.split_whitespace().collect();
     let matches = |text: &str| words.iter().all(|word| text.contains(word));
     let mut files = Vec::new();
     let accepts = |e: &crate::state::DiskAssetEntry| match state.open_menu {
+        OpenMenu::MeshPick => !e.is_dir && crate::inspector_skinned_3d::is_model(&e.path),
         OpenMenu::AnimationPick(kind) => !e.is_dir && crate::asset_db::animation::kind(&e.path) == Some(kind),
         OpenMenu::TexturePick(_) => e.is_material_texture(),
         _ => e.is_material(),

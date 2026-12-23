@@ -48,7 +48,10 @@ pub fn build_unity_mesh_sections(
     mr: &MeshRenderer,
 ) {
     let meta = resolve_mesh_meta(state, mr.mesh_id);
-    let mesh_badge = if meta.vertex_count == 0 {
+    let skin = app.world.get::<me_render::SkinnedMesh3D>(e);
+    let mesh_badge = if let Some(skin) = skin {
+        Path::new(&skin.model_path).file_name().and_then(|name| name.to_str()).unwrap_or("Missing (Mesh)").to_owned()
+    } else if meta.vertex_count == 0 {
         "Missing (Mesh)".into()
     } else if meta.is_builtin {
         format!("{} (Built-in #{})", meta.name, meta.mesh_id)
@@ -78,7 +81,7 @@ pub fn build_unity_mesh_sections(
             "InspMeshField",
             Some((ic::HEXAGON, pk::IC_MESH)),
             &mesh_badge,
-            state.open_menu == OpenMenu::MeshPick,
+            state.open_menu == OpenMenu::MeshPick && state.component_search.model_anchor.is_none(),
         );
         tree.add_child(r, f);
 

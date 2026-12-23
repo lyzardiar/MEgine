@@ -180,7 +180,7 @@ impl EditorState {
     }
 
     pub fn refresh_assets(&mut self) {
-        if matches!(self.open_menu, crate::state::OpenMenu::TexturePick(_) | crate::state::OpenMenu::AnimationPick(_) | crate::state::OpenMenu::MaterialPick) { self.close_menus(); }
+        if matches!(self.open_menu, crate::state::OpenMenu::MeshPick | crate::state::OpenMenu::TexturePick(_) | crate::state::OpenMenu::AnimationPick(_) | crate::state::OpenMenu::MaterialPick) { self.close_menus(); }
         crate::render_texture_actions::refresh(self);
         self.script_ui.invalidate_assets();
         self.project_textures.invalidate();

@@ -389,7 +389,8 @@ pub(crate) fn label_for_clip(name: &str) -> &str { if name.is_empty() { "None (B
 pub(crate) fn entity_section(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId, entity: Entity, w: f32) {
     let Some(skin) = app.world.get::<SkinnedMesh3D>(entity) else { return };
     let open = !state.skin_ui.folded;
-    let check = widgets::component_header_checkable(tree, state, content, "Fold_SkinnedMesh3D", if state.is_playing { "Fold_SkinnedMesh3D::read" } else { "Chk_Skin3dEnabled" }, skin.enabled, Some((ic::LAYERS, pk::IC_PHYSICS)), "Skinned Mesh 3D", open, "CompMenu_SkinnedMesh3D");
+    let editable = crate::skinning_3d::read_only(state, entity).is_none();
+    let check = widgets::component_header_checkable(tree, state, content, "Fold_SkinnedMesh3D", if !editable { "Fold_SkinnedMesh3D::read" } else { "Chk_Skin3dEnabled" }, skin.enabled, Some((ic::LAYERS, pk::IC_PHYSICS)), "Skinned Mesh 3D", open, "CompMenu_SkinnedMesh3D");
     tree.set_style(check, UiStyle { width: Some(20.0), height: Some(20.0), ..tree.get(check).unwrap().style });
     if !open { return; }
     let body = card(tree, content, "Skin3dBody", pk::SIDE);
@@ -399,14 +400,14 @@ pub(crate) fn entity_section(tree: &mut UiTree, app: &App, state: &EditorState, 
     for issue in issues.iter().filter(|issue| issue.fatal) {
         let fallback = if issue.code == "ModelMissing" { "Mesh omitted" } else { "Fallback: static bind pose" };
         let diagnostic = diagnostic(tree, body, "Skin3dFault", &format!("{} · {} · {fallback} · {}", issue.code, issue.path, issue.detail), width, true);
-        if !state.is_playing {
+        if editable {
             button(tree, state, diagnostic, "Btn_Skin3dRebind", "Rebind Model…", width - 12.0, false, pk::ERR);
             if issue.code != "ModelMissing" { button(tree, state, diagnostic, "Btn_Skin3dReimport", "Reimport", width - 12.0, false, pk::ERR); }
         }
     }
     let row = field(tree, body, "Skin3dModel", "Model Asset", w);
     let name = Path::new(&skin.model_path).file_name().and_then(|name| name.to_str()).unwrap_or("Missing Model");
-    let slot = widgets::picker_field(tree, state, if state.is_playing { "Skin3dModel::read" } else { "Slot_Skin3dModel" }, None, &format!("{name} (Skin #{})", skin.skin_index), state.open_menu == OpenMenu::Skin3dPicker);
+    let slot = widgets::picker_field(tree, state, if !editable { "Skin3dModel::read" } else { "Slot_Skin3dModel" }, None, &format!("{name} (Skin #{})", skin.skin_index), state.open_menu == OpenMenu::MeshPick && state.component_search.model_anchor == Some("Slot_Skin3dModel"));
     tree.add_child(row, slot);
     if !state.is_playing {
         let actions = if w < 260.0 {
@@ -428,12 +429,12 @@ pub(crate) fn entity_section(tree: &mut UiTree, app: &App, state: &EditorState, 
         let missing = issues.iter().any(|issue| issue.code == "ClipMissing");
         let row = field(tree, body, "Skin3dClip", "Animation Clip", w);
         let label = if missing { format!("⚠ Missing Clip '{}' (Bind Pose)", skin.clip_name) } else { label_for_clip(&skin.clip_name).into() };
-        let picker = widgets::picker_field(tree, state, if state.is_playing { "Skin3dClip::read" } else { "Pick_Skin3dClip" }, None, &label, state.open_menu == OpenMenu::Skin3dPicker);
+        let picker = widgets::picker_field(tree, state, if !editable { "Skin3dClip::read" } else { "Pick_Skin3dClip" }, None, &label, state.open_menu == OpenMenu::Skin3dPicker);
         if missing { tree.set_style(picker, UiStyle { border_color: pk::WARN, ..tree.get(picker).unwrap().style }); }
         tree.add_child(row, picker);
         if missing { wrapped(tree, body, "Skin3dClipMissing", &format!("ClipMissing · {label}"), width, pk::WARN); }
     }
-    if !state.is_playing {
+    if editable {
         let flags = kit::row(tree, "Skin3dPlaybackFlags", 22.0, 4.0, [0.0, 0.0]);
         tree.add_child(body, flags);
         for (id, label, checked) in [("Chk_Skin3dPlaying", "Playing", skin.playing), ("Chk_Skin3dLoop", "Loop Time", skin.looping)] {
@@ -452,7 +453,7 @@ pub(crate) fn entity_section(tree: &mut UiTree, app: &App, state: &EditorState, 
         else { state.skin_ui.draft.filter(|&(target, time, _)| target == entity && time).map_or(skin.initial_time, |(_, _, value)| value) };
     let row = field(tree, body, "Skin3dTime", if state.is_playing { "Progress" } else { "Initial Time (s)" }, w);
     let label = if state.is_playing { format!("{time:.2}/{duration:.2}s · F{}", (time * 60.0).round()) } else { format!("{time:.2}s / {duration:.2}s") };
-    slider(tree, row, "Slider_Skin3dTime", time, duration, &label, !state.is_playing && duration > 0.0);
+    slider(tree, row, "Slider_Skin3dTime", time, duration, &label, editable && duration > 0.0);
     let draw = app.world.get_resource::<ExtractedScene>().and_then(|scene| scene.draws.iter().find(|draw| draw.entity == entity));
     let mesh = app.world.get::<MeshRenderer>(entity).map(|mesh| mesh.mesh_id).filter(|&id| id != skinning_3d::UNRESOLVED_MESH);
     let count = app.world.get::<Skeleton>(entity).map_or(0, |skeleton| skeleton.joints.len());

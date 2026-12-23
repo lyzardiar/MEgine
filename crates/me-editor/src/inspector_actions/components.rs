@@ -196,6 +196,10 @@ pub(super) fn context(name: &str, state: &mut EditorState, app: &mut App, e: Ent
     }
     let Some(kind) = state.context_comp.filter(|kind| supports(*kind)) else { return false; };
     if !exists(app, e, kind) { return true; }
+    if (kind == Kind::MeshFilter || kind == Kind::MeshRenderer && name == "CompCtx_Remove") && app.world.get::<me_render::SkinnedMesh3D>(e).is_some() {
+        state.status_message = "Mesh is bound to Skinned Mesh 3D. Use Rebind Model.".into();
+        return true;
+    }
     if name == "CompCtx_Copy" {
         state.copied_component = Value::read(app, e, kind).map(|value| (kind, value));
         state.audio.copied_source = None;
