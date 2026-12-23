@@ -21,10 +21,14 @@ pub(crate) fn drag_initial(world: &World, e: Entity, id: &str) -> Option<(&'stat
 }
 
 pub(crate) fn drag_value(world: &World, e: Entity, fraction: f32) -> Option<f32> {
-    let values = world.get::<UiSlider>(e)?.effective_values();
+    Some(value_at(world.get::<UiSlider>(e)?, fraction))
+}
+
+pub(crate) fn value_at(slider: &UiSlider, fraction: f32) -> f32 {
+    let values = slider.effective_values();
     let min = f64::from(values.effective_min);
     let max = f64::from(values.effective_max);
-    Some((min + (max - min) * f64::from(fraction)) as f32)
+    (min + (max - min) * f64::from(fraction.clamp(0.0, 1.0))) as f32
 }
 
 pub(super) fn value_ops(world: &World, e: Entity, mut value: UiSlider) -> Vec<SceneOp> {

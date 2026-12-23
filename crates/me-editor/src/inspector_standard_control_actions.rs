@@ -27,7 +27,7 @@ pub(crate) use fields::{bool_choice, copy_on_input, edit_field, field_ops, float
 pub(crate) use groups::members;
 pub(crate) use scrollbar::{close_picker as close_scrollbar_picker, is_control as is_scrollbar_control, is_picker as is_scrollbar_picker,
     keep_picker as keep_scrollbar_picker, order_header as order_scrollbar_header, picker_key as scrollbar_picker_key, scrollbar_binding_issue, scrollbar_rejected_pick};
-pub(crate) use slider::{drag_initial, drag_value};
+pub(crate) use slider::{drag_initial, drag_value, value_at};
 pub(crate) use options::{PAGE_SIZE, drop_sprite, page};
 use options::option_index;
 
@@ -95,10 +95,12 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option
     if scrollbar::is_picker(id) && !scrollbar::allows_command(state, world, owner, id) { return Some(Vec::new()); }
     if let Some(labels) = enum_labels(id) {
         return Some(labels.iter().enumerate().map(|(i, name)| {
-            if id == scrollbar::AXIS {
-                let current = world.get::<UiScrollbar>(owner).unwrap().axis;
-                item_ex(format!("StandardCanvasPick_{id}_{i}"), None, *name, "", true, scrollbar::AXES[i] == current)
-            } else { entry(id, i, name, true) }
+            let checked = state.inspected_entities().iter().all(|&e| match id {
+                scrollbar::AXIS => world.get::<UiScrollbar>(e).is_some_and(|v| v.axis == scrollbar::AXES[i]),
+                "Drop_SliderDirection" => world.get::<UiSlider>(e).is_some_and(|v| v.direction == DIRECTIONS[i]),
+                _ => false,
+            });
+            item_ex(format!("StandardCanvasPick_{id}_{i}"), None, *name, "", true, checked)
         }).collect());
     }
     if let Some(kind) = Kind::ALL.into_iter().find(|kind| kind.header().3 == id && kind.enabled(world, owner).is_some()) {
@@ -140,6 +142,7 @@ fn open(state: &mut EditorState, id: &str) {
 }
 
 pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, owner: Entity) -> bool {
+    if state.inspected_entities().len() > 1 && selection::command(name, state, app) { return true; }
     if (scrollbar::is_control(name) || scrollbar::is_field(name)) && !scrollbar::allows_command(state, &app.world, owner, name) { return true; }
     if scrollbar::is_control(name) { scrollbar::focus(state, name); }
     if scrollbar::picker_is_open(state, name) {
@@ -221,6 +224,10 @@ fn apply_pick(state: &mut EditorState, app: &mut App, owner: Entity, id: &str, k
         return;
     }
     let Ok(index) = key.parse::<usize>() else { return; };
+    if state.inspected_entities().len() > 1 {
+        selection::pick(state, app, id, index);
+        return;
+    }
     if let Some(kind) = Kind::ALL.into_iter().find(|kind| kind.header().3 == id && kind.enabled(&app.world, owner).is_some()) {
         let Some(&command) = ["CompCtx_Reset", "CompCtx_Remove", "CompCtx_Copy", "CompCtx_Paste", "CompCtx_PasteNew"].get(index) else { return; };
         state.context_comp = Some(crate::state::CompKind::Standard(kind));

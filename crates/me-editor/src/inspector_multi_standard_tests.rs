@@ -167,3 +167,115 @@ fn toggle_removal_reassigns_one_required_winner_and_undo_restores_the_whole_grou
     p.undo();
     assert_eq!([0, 1, 2].map(|i| checked(&p, i)), [Some(true), Some(false), Some(false)]);
 }
+
+#[test]
+fn slider_edits_respect_local_ranges_integer_modes_and_cancel_paths() {
+    for width in [200.0, 320.0, 440.0] {
+        let mut p = Probe::empty(width);
+        let pair = [p.entity, p.object("Second")];
+        let other = p.object("Other");
+        for (e, max_value) in pair.into_iter().zip([10.0, 100.0]) {
+            p.app.world.entity_mut(e).insert((RectTransform::default(), UiSlider {
+                max_value, value: max_value / 2.0, whole_numbers: e == pair[1], ..Default::default()
+            }));
+        }
+        let values = |p: &Probe| pair.map(|e| p.app.world.get::<UiSlider>(e).unwrap().value);
+        for cancel in 0..5 {
+            p.state.locked_entities.clear();
+            select(&mut p, &pair);
+            let start = p.press("Slider_MultiSliderValue");
+            p.drag(start, 900.0);
+            assert_eq!(values(&p), [10.0, 100.0]);
+            assert_eq!(p.history(), (0, 0));
+            match cancel {
+                0 => p.tap(KeyCode::Escape),
+                1 => p.input.handle_window_focus_lost(&mut p.state, &mut p.app),
+                2 => { p.state.locked_entities.insert(pair[0].to_bits()); }
+                3 => select(&mut p, &[other, pair[1]]),
+                _ => {}
+            }
+            p.release();
+            if cancel == 4 {
+                assert_eq!(p.history(), (1, 0));
+                p.undo();
+            } else { assert_eq!(p.history(), (0, 0)); }
+            assert_eq!(values(&p), [5.0, 50.0]);
+        }
+        enter(&mut p, "Slider_MultiSliderValue_Val", "7.625");
+        assert_eq!(values(&p), [7.625, 8.0]);
+        p.click("Chk_SliderWholeNumbers");
+        assert_eq!(values(&p), [8.0; 2]);
+        enter(&mut p, "Scrub_Multi_SliderMin_Val", "-2");
+        enter(&mut p, "Scrub_Multi_SliderStep_Val", "2");
+        enter(&mut p, "Scrub_Multi_SliderMax_Val", "3");
+        assert_eq!(values(&p), [3.0; 2]);
+        assert_eq!(p.history(), (5, 0));
+        for e in pair {
+            let s = p.app.world.get::<UiSlider>(e).unwrap();
+            assert_eq!((s.min_value, s.max_value, s.step_size, s.whole_numbers), (-2.0, 3.0, 2.0, true));
+        }
+        enter(&mut p, "Scrub_Multi_SliderMax_Val", "-2");
+        assert!(visible(&p.tree(), "MultiSliderRange"));
+        assert!(!visible(&p.tree(), "Slider_MultiSliderValue"));
+        p.undo();
+        p.undo();
+        assert_eq!(values(&p), [8.0; 2]);
+        p.redo();
+        assert_eq!(values(&p), [3.0; 2]);
+    }
+}
+
+#[test]
+fn slider_direction_checks_locked_children_and_transposes_only_standard_parts() {
+    use me_scene::SliderDirection;
+    let mut p = Probe::empty(320.0);
+    let pair = [create(&mut p, Kind::Slider), create(&mut p, Kind::Slider)];
+    let handles = pair.map(|e| Slot::SliderHandle.resolve(&p.app.world, e).unwrap());
+    select(&mut p, &pair);
+    let start = p.history();
+    let dimensions = |p: &Probe| pair.map(|e| p.app.world.get::<RectTransform>(e).unwrap().size_delta);
+    let rotate = |p: &mut Probe| p.menu("Drop_SliderDirection", "StandardCanvasPick_Drop_SliderDirection_2");
+    p.state.locked_entities.insert(handles[1].to_bits());
+    rotate(&mut p);
+    assert_eq!(p.history(), start);
+    p.state.locked_entities.clear();
+    rotate(&mut p);
+    assert_eq!(dimensions(&p), [[28.0, 200.0]; 2]);
+    for e in pair { assert_eq!(p.app.world.get::<UiSlider>(e).unwrap().direction, SliderDirection::BottomToTop); }
+    assert_eq!(p.history().0, start.0 + 1);
+    p.undo();
+    assert_eq!(dimensions(&p), [[200.0, 28.0]; 2]);
+    p.app.world.get_mut::<RectTransform>(handles[1]).unwrap().size_delta = [31.0, 13.0];
+    rotate(&mut p);
+    assert_eq!(dimensions(&p), [[28.0, 200.0], [200.0, 28.0]]);
+    assert_eq!(p.app.world.get::<RectTransform>(handles[1]).unwrap().size_delta, [31.0, 13.0]);
+}
+
+#[test]
+fn scrollbar_axis_and_values_undo_as_groups_and_bound_targets_protect_both_fields() {
+    use me_scene::{RuntimeCanvasEntityBinding, ScrollbarAxis};
+    let mut p = Probe::empty(200.0);
+    let pair = [create(&mut p, Kind::Scrollbar), create(&mut p, Kind::Scrollbar)];
+    select(&mut p, &pair);
+    let start = p.history().0;
+    let bars = |p: &Probe| pair.map(|e| *p.app.world.get::<UiScrollbar>(e).unwrap());
+    p.menu("Drop_ScrollbarAxis", "StandardCanvasPick_Drop_ScrollbarAxis_1");
+    assert!(bars(&p).iter().all(|v| v.axis == ScrollbarAxis::Vertical));
+    enter(&mut p, "Slider_MultiScrollbarValue_Val", "0.875");
+    let cursor = p.press("Slider_MultiScrollbarSize");
+    p.drag(cursor, 800.0);
+    p.release();
+    assert_eq!(p.history().0, start + 3);
+    assert!(bars(&p).iter().all(|v| v.value == 0.875 && v.size == 1.0));
+    p.undo();
+    assert!(bars(&p).iter().all(|v| v.size == 0.25));
+    let binding = RuntimeCanvasEntityBinding::bind_in_world(&p.app.world, p.entity);
+    p.app.world.get_mut::<UiScrollbar>(pair[0]).unwrap().scroll_rect = binding;
+    assert!(visible(&p.tree(), "MultiScrollbarBound"));
+    for id in ["Slider_MultiScrollbarValue", "Slider_MultiScrollbarSize"] {
+        assert!(!visible(&p.tree(), id));
+        crate::inspector_actions::fields::set(&mut p.state, &mut p.app, id, 0.4, false);
+    }
+    assert!(bars(&p).iter().all(|v| v.value == 0.875 && v.size == 0.25));
+    assert_eq!(p.history(), (start + 2, 1));
+}

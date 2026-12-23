@@ -1,6 +1,7 @@
 //! Common transaction boundary for Inspector edits, pointer previews and numeric entry.
 use super::components::Value;
 use crate::asset_db::material_inspector;
+use crate::inspector_standard_control_actions::{self as standard, Kind as Control};
 use crate::state::{CompKind as Kind, EditorState};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
@@ -100,7 +101,7 @@ impl Preview {
     }
 
     fn refresh(&self, state: &EditorState, app: &mut App) {
-        if self.kind == Kind::CanvasGroup {
+        if matches!(self.kind, Kind::CanvasGroup | Kind::Standard(_)) {
             app.tick_edit_only();
             return state.refresh_canvas_reference(app);
         }
@@ -214,6 +215,8 @@ fn number(id: &str, duration: f32) -> Option<Number> {
     macro_rules! component {
         (Mesh) => { MeshRenderer };
         (CanvasGroup) => { me_scene::CanvasGroup };
+        (Slider) => { me_scene::UiSlider };
+        (Scrollbar) => { me_scene::UiScrollbar };
         (Directional) => { me_render::DirectionalLight };
         (Point) => { me_render::PointLight };
         (Spot) => { me_render::SpotLight };
@@ -222,8 +225,8 @@ fn number(id: &str, duration: f32) -> Option<Number> {
         (AudioSource) => { me_audio::AudioSource };
     }
     macro_rules! bind {
-        ($kind:ident, $variant:ident.$member:ident $([$index:literal])?, $min:expr, $max:expr) => {
-            Number { kind: Kind::$kind, min: $min, max: $max, read: |app, e| Some(app.world.get::<component!($variant)>(e)?.$member $([$index])? as f32),
+        ($kind:ident $(($control:path))?, $variant:ident.$member:ident $([$index:literal])?, $min:expr, $max:expr) => {
+            Number { kind: Kind::$kind $(($control))?, min: $min, max: $max, read: |app, e| Some(app.world.get::<component!($variant)>(e)?.$member $([$index])? as f32),
                 get: |v| {
                     let Value::$variant(c, ..) = v else { unreachable!("mismatched Inspector binding") };
                     c.$member $([$index])? as f32
@@ -237,6 +240,12 @@ fn number(id: &str, duration: f32) -> Option<Number> {
     }
     Some(match id {
         "Slider_MultiGroupAlpha" => bind!(CanvasGroup, CanvasGroup.alpha, 0.0, 1.0),
+        "Multi_SliderMin" => bind!(Standard(Control::Slider), Slider.min_value, -f32::MAX, f32::MAX),
+        "Multi_SliderMax" => bind!(Standard(Control::Slider), Slider.max_value, -f32::MAX, f32::MAX),
+        "Multi_SliderStep" => bind!(Standard(Control::Slider), Slider.step_size, 0.0, f32::MAX),
+        "Slider_MultiSliderValue" => bind!(Standard(Control::Slider), Slider.value, -f32::MAX, f32::MAX),
+        "Slider_MultiScrollbarValue" => bind!(Standard(Control::Scrollbar), Scrollbar.value, 0.0, 1.0),
+        "Slider_MultiScrollbarSize" => bind!(Standard(Control::Scrollbar), Scrollbar.size, 0.0, 1.0),
         "Slider_Metallic" => bind!(Material, Mesh.metallic, 0.0, 1.0),
         "Slider_Roughness" => bind!(Material, Mesh.roughness, 0.04, 1.0),
         "Slider_NormalScale" => bind!(Material, Mesh.normal_scale, 0.0, 2.0),
@@ -297,6 +306,9 @@ pub(crate) fn whole_number(field: &str) -> bool { control(field) == "Slider_Mult
 
 pub(crate) fn read(state: &EditorState, app: &App, field: &str) -> Option<f32> {
     let n = number(control(field), 0.0)?;
+    if control(field) == "Slider_MultiSliderValue" {
+        return super::header::common(state, app, |a, e| a.world.get::<me_scene::UiSlider>(e).map(|v| v.effective_values().effective_value)).flatten();
+    }
     if n.kind == Kind::Material && let Some(mesh) = material_inspector::preview(state) {
         return Some((n.get)(&Value::Mesh(mesh, MaterialMaps::default())));
     }
@@ -305,6 +317,7 @@ pub(crate) fn read(state: &EditorState, app: &App, field: &str) -> Option<f32> {
 
 pub(super) fn draft(state: &EditorState, app: &App, field: &str) -> Option<String> {
     let n = number(control(field), 0.0)?;
+    if n.kind == Kind::Standard(Control::Scrollbar) && !standard::selection::independent(state, app) { return None; }
     if distance(control(field)) && !distances_enabled(state, app) { return None; }
     if !material_inspector::active(state) && state.inspected_entities().iter().any(|&e| !super::components::editable(state, e, n.kind) || !super::components::exists(app, e, n.kind)) { return None; }
     Some(read(state, app, field).map_or_else(|| super::transforms::MIXED.to_owned(), |v| v.to_string()))
@@ -327,9 +340,15 @@ pub(crate) fn set(state: &mut EditorState, app: &mut App, field: &str, input: f3
     let id = control(field);
     let duration = if id == "Slider_TlTime" { duration(state, app) } else { 0.0 };
     let Some(n) = number(id, duration) else { return false; };
+    if n.kind == Kind::Standard(Control::Scrollbar) && !standard::selection::independent(state, app) { return true; }
     if !input.is_finite() || distance(id) && !distances_enabled(state, app) { return true; }
     let change = |value: &mut Value| {
         if !fraction && (n.get)(value) == input { return; }
+        if id == "Slider_MultiSliderValue" && let Value::Slider(slider) = value {
+            slider.value = if fraction { standard::value_at(slider, input) } else { input };
+            slider.normalize_values();
+            return;
+        }
         // A useful drag span need not cap authored values accepted by the renderer.
         let next = if fraction {
             n.min + input.clamp(0.0, 1.0) * (n.max - n.min)
@@ -359,6 +378,7 @@ pub(crate) fn set(state: &mut EditorState, app: &mut App, field: &str, input: f3
             }
             Value::Timeline(tl) => tl.time = tl.time.clamp(0.0, tl.duration.max(0.0)),
             Value::CanvasGroup(group) => *group = group.normalized(),
+            Value::Slider(slider) => slider.normalize_values(),
             _ => {}
         }
     };

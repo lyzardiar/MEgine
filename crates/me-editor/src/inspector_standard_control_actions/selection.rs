@@ -52,7 +52,31 @@ pub(crate) fn remove_toggles(state: &mut EditorState, app: &mut App) {
     commit(state, app, "Remove Toggle", ops);
 }
 
+pub(crate) fn independent(state: &EditorState, app: &App) -> bool {
+    state.inspected_entities().iter().all(|&e| app.world.get::<UiScrollbar>(e).is_some_and(|v| v.scroll_rect == Binding::Unassigned))
+}
+
+pub(super) fn pick(state: &mut EditorState, app: &mut App, id: &str, index: usize) {
+    match id {
+        "Drop_SliderDirection" => if let Some(&direction) = DIRECTIONS.get(index) {
+            edit_selection(state, app, CompKind::Standard(Kind::Slider), |v| if let Value::Slider(slider) = v { slider.direction = direction; });
+        },
+        scrollbar::AXIS => if let Some(&axis) = scrollbar::AXES.get(index) {
+            edit_selection(state, app, CompKind::Standard(Kind::Scrollbar), |v| if let Value::Scrollbar(bar) = v { bar.axis = axis; });
+        },
+        _ => {}
+    }
+}
+
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if id == "Chk_SliderWholeNumbers" {
+        let checked = !state.inspected_entities().iter().all(|&e| app.world.get::<UiSlider>(e).is_some_and(|v| v.whole_numbers));
+        edit_selection(state, app, CompKind::Standard(Kind::Slider), |v| if let Value::Slider(slider) = v {
+            slider.whole_numbers = checked;
+            slider.normalize_values();
+        });
+        return true;
+    }
     let Some(kind) = Kind::ALL.into_iter().find(|k| k.header().1 == id) else { return false; };
     let checked = !state.inspected_entities().iter().all(|&e| kind.enabled(&app.world, e) == Some(true));
     edit_selection(state, app, CompKind::Standard(kind), |value| match value {

@@ -215,7 +215,6 @@ pub(crate) fn multi_command(id: &str, state: &mut EditorState, app: &mut App) ->
         return true;
     }
     if state.inspected_entities().len() <= 1 { return false; }
-    if standard::selection::command(id, state, app) { return true; }
     if crate::inspector_actions::physics::pick(state, app, id) { return true; }
     if let Some(flag) = FLAGS.iter().find(|flag| flag.id == id) {
         toggle(flag, state, app);

@@ -360,13 +360,17 @@ pub(crate) fn inspector_slider_range(tree: &mut UiTree, state: &EditorState, par
 }
 
 pub(crate) fn selection_slider(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, label: &str, value: Option<f32>, (min, max): (f32, f32)) {
+    selection_slider_at(tree, state, parent, id, label, value, value.map(|v| (v, min, max)));
+}
+
+pub(crate) fn selection_slider_at(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, label: &str, value: Option<f32>, track: Option<(f32, f32, f32)>) {
+    let row = property_rows(tree, parent, &format!("{id}_Row"), label, 108.0, 4.0).1;
+    if let Some((position, min, max)) = track { slider_bar(tree, row, id, position, min, max); }
+    else { slider_rail(tree, row, id); }
     let field = format!("{id}_Val");
     let invalid = if let Some(value) = value {
-        let row = slider_track(tree, parent, id, label, value, min, max);
         number_box(tree, state, row, &field, value, None)
     } else {
-        let row = property_rows(tree, parent, &format!("{id}_Row"), label, 108.0, 4.0).1;
-        slider_rail(tree, row, id);
         number_text(tree, state, row, &field, crate::inspector_actions::transforms::MIXED.into(), false, None)
     };
     if invalid {

@@ -6,6 +6,8 @@ use crate::{insp_widgets::property_rows, inspector_actions::{components, fields}
 mod physics_form;
 #[path = "inspector_multi_canvas.rs"]
 mod canvas_form;
+#[path = "inspector_multi_standard.rs"]
+mod standard_form;
 
 pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId, width: f32) {
     crate::inspector_2d::selection::build_rect(tree, app, state, content);
@@ -45,14 +47,7 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
         tree.add_child(content, sec);
         let enabled = targets.iter().all(|&e| components::editable(state, e, kind));
         let form = Form { app, state, sec, enabled };
-        if let Kind::Standard(control) = kind {
-            let check = control.header().1;
-            let label = if control == crate::inspector_standard_control_actions::Kind::ToggleGroup { "Enabled" } else { "Interactable" };
-            let row = crate::insp_widgets::checkbox_property(tree, sec, &format!("{check}Row"), label, 0.0);
-            let value = header::common(state, app, |app, e| control.enabled(&app.world, e)).flatten();
-            let widget = checkbox_value(tree, check, value, enabled);
-            tree.add_child(row, widget);
-        }
+        if let Kind::Standard(control) = kind { form.standard(tree, control); continue; }
         if kind == Kind::CanvasGroup { form.slider(tree, "Slider_MultiGroupAlpha", "Alpha"); }
         let mut rotation = None;
         let flags = components::FLAGS.iter().filter(|flag| flag.kind == kind);
