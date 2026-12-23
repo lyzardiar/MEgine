@@ -9,6 +9,8 @@ mod canvas_image;
 mod canvas_font;
 #[path = "inspector_multi_group_tests.rs"]
 mod group;
+#[path = "inspector_multi_raw_tests.rs"]
+mod raw;
 use me_physics::{Collider2D, Collider3D, ColliderShape2D, ColliderShape3D, RigidBody3D};
 
 fn select(p: &mut Probe, targets: &[Entity]) { p.state.select_entities(Selection::group(targets.to_vec()), &p.app); }

@@ -17,6 +17,7 @@ pub(crate) enum Value {
     Transform(LocalTransform),
     Sprite(Box<SpriteRenderer>),
     Image(Box<UiImage>),
+    RawImage(Box<me_scene::UiRawImage>),
     Text(Box<UiText>, Option<UiTextOverflow>),
     Button(Box<UiButton>),
     CanvasGroup(me_scene::CanvasGroup),
@@ -44,6 +45,7 @@ impl Value {
             Kind::Transform => Self::Transform(*world.get(e)?),
             Kind::Sprite => Self::Sprite(Box::new(world.get::<SpriteRenderer>(e)?.clone())),
             Kind::UiImage => Self::Image(Box::new(world.get::<UiImage>(e)?.clone())),
+            Kind::UiRawImage => Self::RawImage(Box::new(world.get::<me_scene::UiRawImage>(e)?.clone())),
             Kind::UiText => Self::Text(Box::new(world.get::<UiText>(e)?.clone()), world.get::<UiTextOverflow>(e).copied()),
             Kind::UiButton => Self::Button(Box::new(world.get::<UiButton>(e)?.clone())),
             Kind::CanvasGroup => Self::CanvasGroup(*world.get(e)?),
@@ -69,6 +71,7 @@ impl Value {
             Kind::Transform => Self::Transform(LocalTransform::IDENTITY),
             Kind::Sprite => Self::Sprite(Box::default()),
             Kind::UiImage => Self::Image(Box::default()),
+            Kind::UiRawImage => Self::RawImage(Box::default()),
             Kind::UiText => Self::Text(Box::default(), None),
             Kind::UiButton => Self::Button(Box::default()),
             Kind::CanvasGroup => Self::CanvasGroup(Default::default()),
@@ -111,6 +114,7 @@ impl Value {
             Self::Transform(tr) => return SceneOp::SetTransform { entity_bits: e.to_bits(), translation: tr.translation, rotation: tr.rotation, scale: tr.scale },
             Self::Sprite(v) => Edit::Sprite(Some(*v)),
             Self::Image(v) => Edit::Image(Some(*v)),
+            Self::RawImage(v) => Edit::RawImage(Some(*v)),
             Self::Text(v, _) => Edit::Text(Some(*v)),
             Self::Button(v) => Edit::Button(Some(*v)),
             Self::CanvasGroup(v) => Edit::CanvasGroup(Some(v)),
@@ -133,7 +137,7 @@ impl Value {
 }
 
 fn requires_rect(kind: Kind) -> bool {
-    matches!(kind, Kind::UiImage | Kind::UiText | Kind::UiButton | Kind::CanvasGroup)
+    matches!(kind, Kind::UiImage | Kind::UiRawImage | Kind::UiText | Kind::UiButton | Kind::CanvasGroup)
 }
 
 pub(crate) fn supports(kind: Kind) -> bool {
@@ -144,6 +148,7 @@ pub(crate) fn exists(app: &App, e: Entity, kind: Kind) -> bool {
     match kind {
         Kind::Sprite => app.world.get::<SpriteRenderer>(e).is_some(),
         Kind::UiImage => app.world.get::<UiImage>(e).is_some(),
+        Kind::UiRawImage => app.world.get::<me_scene::UiRawImage>(e).is_some(),
         Kind::UiText => app.world.get::<UiText>(e).is_some(),
         Kind::UiButton => app.world.get::<UiButton>(e).is_some(),
         Kind::CanvasGroup => app.world.get::<me_scene::CanvasGroup>(e).is_some(),
@@ -181,6 +186,7 @@ pub(crate) fn kind_for_add(id: &str) -> Option<Kind> {
     Some(match id {
         "Add2D_Sprite" => Kind::Sprite,
         "Add2D_Image" => Kind::UiImage,
+        "Add2D_RawImage" => Kind::UiRawImage,
         "Add2D_Text" => Kind::UiText,
         "Add2D_Button" => Kind::UiButton,
         "Add2D_CanvasGroup" => Kind::CanvasGroup,
@@ -272,6 +278,7 @@ fn remove_op(e: Entity, kind: Kind) -> Option<SceneOp> {
     let edit = match kind {
         Kind::Sprite => Edit::Sprite(None),
         Kind::UiImage => Edit::Image(None),
+        Kind::UiRawImage => Edit::RawImage(None),
         Kind::UiText => Edit::Text(None),
         Kind::UiButton => Edit::Button(None),
         Kind::CanvasGroup => Edit::CanvasGroup(None),

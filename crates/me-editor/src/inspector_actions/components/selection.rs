@@ -16,6 +16,7 @@ pub(super) fn reason(state: &EditorState, app: &App, entities: &[Entity], kind: 
         if exists(app, e, kind) { continue; }
         if matches!(kind, Kind::RigidBody2D | Kind::Collider2D) && app.world.get::<me_physics::CompositeCollider2D>(e).is_some() { return crate::physics_2d::composite::GROUP_CONFLICT; }
         if matches!(kind, Kind::UiImage | Kind::UiButton) && app.world.get::<me_scene::UiRawImage>(e).is_some() { return "Conflicts with Raw Image"; }
+        if kind == Kind::UiRawImage && exists(app, e, Kind::UiImage) { return "Conflicts with Image"; }
         if kind == Kind::UiButton && let Some(reason) = crate::canvas_ops::scrollbar::mount_blocker(state, &app.world, e, "Add2D_Button") { return reason; }
         if LIGHTS.contains(&kind) && LIGHTS.iter().any(|k| exists(app, e, *k)) { return "Change Light Type"; }
         missing = true;
@@ -56,6 +57,7 @@ pub(super) fn expand(state: &mut EditorState, kind: Kind) {
         Kind::MeshFilter | Kind::MeshRenderer => { state.fold_mesh_filter = false; state.fold_mesh = false; }
         Kind::Sprite => { state.canvas_fields_folded.remove("Fold_Sprite"); }
         Kind::UiImage => { state.canvas_fields_folded.remove("Fold_UiImage"); }
+        Kind::UiRawImage => { state.canvas_fields_folded.remove(crate::inspector_raw_image::FOLD); }
         Kind::UiText => { state.canvas_fields_folded.remove("Fold_UiText"); }
         Kind::UiButton => { state.canvas_fields_folded.remove("Fold_UiButton"); }
         Kind::CanvasGroup => { state.canvas_fields_folded.remove("Fold_CanvasGroup"); }
@@ -148,6 +150,7 @@ pub(crate) const FLAGS: &[Flag] = &[
     flag!(UiImage, "UiImgPreserveAspectToggle", "Preserve Aspect", UiImage, Image.preserve_aspect),
     flag!(UiImage, "UiImgRaycastToggle", "Raycast Target", UiImage, Image.raycast_target),
     flag!(UiImage, "UiImgClipToggle", "Clip Children", UiImage, Image.clip_children),
+    flag!(UiRawImage, "RawImageRaycast", "Raycast Target", me_scene::UiRawImage, RawImage.raycast_target),
     flag!(UiText, "UiTextWrapToggle", "Word Wrap", UiText, Text.wrap),
     flag!(UiText, "UiTextRaycastToggle", "Raycast Target", UiText, Text.raycast_target),
     flag!(UiButton, "UiBtnInteractableToggle", "Interactable", UiButton, Button.interactable),

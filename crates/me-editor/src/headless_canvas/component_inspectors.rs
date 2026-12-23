@@ -33,6 +33,7 @@ fn verify_component_inspectors() {
     let sprite = world.spawn((pose, me_render::SpriteRenderer::default())).id();
     let alternate = world.spawn((pose, me_render::SpriteRenderer { flip_x: true, order_in_layer: 7, ..Default::default() })).id();
     let [group_a, group_b] = [false, true].map(|v| world.spawn((pose, me_scene::CanvasGroup { alpha: if v { 0.25 } else { 1.0 }, interactable: v, blocks_raycasts: v, ignore_parent_groups: !v })).id());
+    let [raw_a, raw_b] = [false, true].map(|v| world.spawn((pose, me_scene::UiRawImage { uv_rect: [if v { 0.5 } else { 0.0 }, 0.0, 0.5, 1.0], raycast_target: v, ..Default::default() })).id());
     let [canvas_a, canvas_b] = [false, true].map(|variant| world.spawn((pose,
         me_scene::UiImage { corner_radius: if variant { 12.0 } else { 0.0 }, raycast_target: variant, ..Default::default() },
         me_scene::UiText { text: if variant { "标题".into() } else { "Label".into() }, font_size: if variant { 36.0 } else { 24.0 }, wrap: variant, ..Default::default() },
@@ -128,6 +129,7 @@ fn verify_component_inspectors() {
             ("Timeline", other, timeline, &["TimelinePickBtn", "Slider_TlTime", "Slider_TlTime_Val", "Slider_TlDur_Val"]),
             ("Sprite", alternate, sprite, &["SpriteAssetPickBtn", "SpriteFlipXToggle::mixed", "SortingLayerPickBtn", "CanvasEdit_OrderInLayer"]),
             ("Group", group_a, group_b, &["Slider_MultiGroupAlpha", "Slider_MultiGroupAlpha_Val", "CanvasGroupInteractableToggle::mixed", "CanvasGroupBlocksRaycastsToggle::mixed", "CanvasGroupIgnoreParentToggle::mixed"]),
+            ("Raw", raw_a, raw_b, &["RawImageRaycast::mixed", "CanvasEdit_RawUvX", "CanvasEdit_RawUvY", "CanvasEdit_RawUvW", "CanvasEdit_RawUvH", "RawImageResetUv"]),
             ("Image", canvas_a, canvas_b, &["UiImgSpritePickBtn", "UiImgRaycastToggle::mixed", "UiImgDrawModePickBtn", "CanvasEdit_UiImageRadius"]),
             ("Text", canvas_a, canvas_b, &["CanvasEdit_UiText", "CanvasEdit_UiFontSize", "UiTextWrapToggle::mixed", "UiTextOverflowPickBtn"]),
             ("Button", canvas_a, canvas_b, &["UiBtnInteractableToggle::mixed", "SwapButtonMode", "SwapButtonSlot0", "SwapButtonSlot4"]),
@@ -218,7 +220,7 @@ fn verify_component_inspectors() {
     verify_timeline(&mut editor, mesh, &output);
     editor.state.select_entity(Some(mesh), &editor.app);
     for (_, entity) in cases { if entity != mesh { editor.app.world.despawn(entity); } }
-    for entity in [alternate, group_a, group_b, canvas_a, canvas_b, filled_a, filled_b, event_a, event_b, font_a, font_b] { editor.app.world.despawn(entity); }
+    for entity in [alternate, group_a, group_b, raw_a, raw_b, canvas_a, canvas_b, filled_a, filled_b, event_a, event_b, font_a, font_b] { editor.app.world.despawn(entity); }
     texture_roundtrip(editor, &output);
 }
 

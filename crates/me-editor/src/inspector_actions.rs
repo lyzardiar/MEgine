@@ -28,6 +28,7 @@ pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
         "CompMenu_Transform" | "Fold_Transform" => Some(CompKind::Transform),
         "CompMenu_Sprite" | "Fold_Sprite" => Some(CompKind::Sprite),
         "CompMenu_UiImage" | "Fold_UiImage" => Some(CompKind::UiImage),
+        "CompMenu_UiRawImage" | "Fold_UiRawImage" => Some(CompKind::UiRawImage),
         "CompMenu_UiText" | "Fold_UiText" => Some(CompKind::UiText),
         "CompMenu_UiButton" | "Fold_UiButton" => Some(CompKind::UiButton),
         "CompMenu_CanvasGroup" | "Fold_CanvasGroup" => Some(CompKind::CanvasGroup),

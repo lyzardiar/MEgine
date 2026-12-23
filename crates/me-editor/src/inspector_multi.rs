@@ -14,6 +14,7 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
     for (kind, fold, menu, closed, icon, tint) in [
         (Kind::Sprite, "Fold_Sprite", "CompMenu_Sprite", folded("Fold_Sprite"), ic::IMAGE, pk::IC_IMAGE),
         (Kind::UiImage, "Fold_UiImage", "CompMenu_UiImage", folded("Fold_UiImage"), ic::IMAGE, pk::IC_UI_WIDGET),
+        (Kind::UiRawImage, "Fold_UiRawImage", "CompMenu_UiRawImage", folded("Fold_UiRawImage"), ic::IMAGE, pk::IC_UI_WIDGET),
         (Kind::UiText, "Fold_UiText", "CompMenu_UiText", folded("Fold_UiText"), ic::FILE_TEXT, pk::IC_UI_WIDGET),
         (Kind::UiButton, "Fold_UiButton", "CompMenu_UiButton", folded("Fold_UiButton"), ic::MOUSE_POINTER_2, pk::PINK),
         (Kind::CanvasGroup, "Fold_CanvasGroup", "CompMenu_CanvasGroup", folded("Fold_CanvasGroup"), ic::LAYERS, pk::IC_UI_WIDGET),
@@ -158,6 +159,7 @@ impl Form<'_> {
         let slider = |tree: &mut UiTree, id, label| self.slider(tree, id, label);
         match kind {
             Kind::UiButton | Kind::UiImage | Kind::UiText | Kind::Sprite => self.canvas(tree, kind),
+            Kind::UiRawImage => crate::inspector_raw_image::uv_fields(tree, app, state, sec, self.enabled),
             Kind::MeshFilter => {
                 let mesh = header::common(state, app, |a, e| a.world.get::<MeshRenderer>(e).unwrap().mesh_id).map(|id| resolve_mesh_meta(state, id).name);
                 if state.inspected_entities().iter().any(|&e| app.world.get::<me_render::SkinnedMesh3D>(e).is_some()) {

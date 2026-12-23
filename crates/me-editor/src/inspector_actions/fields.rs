@@ -34,6 +34,7 @@ fn set_live(app: &mut App, e: Entity, value: Value) {
         }
         Value::Sprite(v) => set!(me_render::SpriteRenderer, *v),
         Value::Image(v) => set!(me_scene::UiImage, *v),
+        Value::RawImage(v) => set!(me_scene::UiRawImage, *v),
         Value::Text(v, _) => set!(me_scene::UiText, *v),
         Value::Button(v) => set!(me_scene::UiButton, *v),
         Value::CanvasGroup(v) => set!(me_scene::CanvasGroup, v),

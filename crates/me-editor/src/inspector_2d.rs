@@ -476,6 +476,7 @@ pub(crate) fn section(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, 
     let menu = match id {
         "Fold_Sprite" => Some("CompMenu_Sprite"),
         "Fold_UiImage" => Some(crate::inspector_image_fill::gradient::MENU),
+        "Fold_UiRawImage" => Some("CompMenu_UiRawImage"),
         "Fold_UiText" => Some("CompMenu_UiText"),
         "Fold_UiButton" => Some("CompMenu_UiButton"),
         _ => None,

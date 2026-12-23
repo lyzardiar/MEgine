@@ -5,6 +5,8 @@ use me_ecs::Entity;
 use me_scene::{CanvasComponentEdit as Edit, RawImageTexture, UiRawImage};
 use me_ui::{FontKind, UiNodeId, UiTree, icons::lucide as ic};
 use crate::theme_ext::pk;
+use crate::inspector_actions::{components, fields, header, transforms::MIXED};
+use crate::state::CompKind::UiRawImage as RAW;
 use std::path::Path;
 
 pub(crate) const FOLD: &str = "Fold_UiRawImage";
@@ -19,13 +21,29 @@ const CANCEL_TINT: &str = "RawImageCancelTint";
 const UV: [&str; 4] = ["RawUvX", "RawUvY", "RawUvW", "RawUvH"];
 
 pub(crate) struct Draft {
-    entity: Entity,
-    values: [String; 4],
+    owners: Vec<Entity>,
+    edits: [Option<String>; 4],
     invalid: bool,
 }
 
 pub(crate) fn editable(state: &EditorState, entity: Entity) -> bool {
-    !state.is_playing && !state.locked_entities.contains(&entity.to_bits())
+    components::editable(state, entity, RAW)
+}
+
+fn can_edit(state: &EditorState, app: &App) -> bool {
+    !state.inspected_entities().is_empty() && state.inspected_entities().iter().all(|&e| editable(state, e) && components::exists(app, e, RAW))
+}
+
+fn edit_selection(state: &mut EditorState, app: &mut App, change: impl Fn(&mut UiRawImage)) {
+    fields::edit_selection(state, app, RAW, |value| if let components::Value::RawImage(raw) = value { change(raw); });
+}
+
+fn uv_text(state: &EditorState, app: &App, index: usize) -> String {
+    if let Some(draft) = &state.raw_image_draft && draft.owners == state.inspected_entities() && let Some(value) = &draft.edits[index] {
+        return value.clone();
+    }
+    header::common(state, app, |app, e| app.world.get::<UiRawImage>(e).map(|raw| raw.uv_rect[index]))
+        .flatten().map_or_else(|| MIXED.into(), |v| v.to_string())
 }
 
 pub(crate) fn tint_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
@@ -110,20 +128,9 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         tree.set_style(reference, me_ui::UiStyle { height: Some(height), ellipsis: false, flex_shrink: 0.0, ..tree.get(reference).unwrap().style });
         tree.add_child(body, reference);
     }
-    ui::label(tree, body, "RawImageUvLabel", "UV Rect", pk::TEXT);
-    crate::canvas_binding_ui::wrapped_label(tree, body, "RawImageUvHelp", "Bottom-left origin, 0–1", pk::MUTED, width);
-    let draft = state.raw_image_draft.as_ref().filter(|draft| draft.entity == entity);
-    for (index, (field, label)) in UV.into_iter().zip(["X", "Y", "W", "H"]).enumerate() {
-        let value = draft.map_or_else(|| raw.uv_rect[index].to_string(), |draft| draft.values[index].clone());
-        if editable(state, entity) { ui::field(tree, state, body, field, label, &value, 24.0); }
-        else { ui::label(tree, body, field, &format!("{label}  {value}"), pk::TEXT); }
-    }
-    if draft.is_some_and(|draft| draft.invalid) || !UiRawImage::valid_uv(raw.uv_rect) {
-        crate::canvas_binding_ui::wrapped_label(tree, body, "RawImageInvalidUv", "Enter a positive UV rectangle within 0–1.", pk::ERR, width);
-    }
+    uv_fields(tree, app, state, body, editable(state, entity));
     if !UiRawImage::valid_tint(raw.tint) { ui::label(tree, body, "RawImageInvalidTint", "Invalid Tint · preview uses white", pk::ERR); }
     if editable(state, entity) {
-        ui::action(tree, state, body, RESET, "Reset UV");
         ui::swatch(tree, state, body, TINT, "Tint", raw.preview_tint());
         let row = kit::row(tree, "RawImageRaycast_Row", insp_widgets::FIELD_H, 5.0, [0.0; 2]);
         let label = kit::text_grow(tree, "RawImageRaycast_Row::lbl", "Raycast Target", 12.0, pk::TEXT, FontKind::Sans);
@@ -134,6 +141,23 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     } else {
         crate::canvas_binding_ui::wrapped_label(tree, body, "RawImageReadOnly", &format!("Tint {:?} · Raycast Target {}", raw.tint, raw.raycast_target), pk::TEXT, width);
     }
+}
+
+pub(crate) fn uv_fields(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, enabled: bool) {
+    let [left, _, right, _] = tree.get(body).unwrap().style.padding_sides();
+    let width = (insp_widgets::inspector_available_width(tree, body) - left - right - 4.0).max(24.0);
+    ui::label(tree, body, "RawImageUvLabel", "UV Rect", pk::TEXT);
+    crate::canvas_binding_ui::wrapped_label(tree, body, "RawImageUvHelp", "Bottom-left origin, 0–1", pk::MUTED, width);
+    for (index, (field, label)) in UV.into_iter().zip(["X", "Y", "W", "H"]).enumerate() {
+        let value = uv_text(state, app, index);
+        if enabled { ui::field(tree, state, body, field, label, &value, 24.0); }
+        else { ui::label(tree, body, field, &format!("{label}  {value}"), pk::TEXT); }
+    }
+    if state.raw_image_draft.as_ref().is_some_and(|draft| draft.owners == state.inspected_entities() && draft.invalid)
+        || state.inspected_entities().iter().any(|&e| app.world.get::<UiRawImage>(e).is_some_and(|raw| !UiRawImage::valid_uv(raw.uv_rect))) {
+        crate::canvas_binding_ui::wrapped_label(tree, body, "RawImageInvalidUv", "Enter a positive UV rectangle within 0–1.", pk::ERR, width);
+    }
+    if enabled { ui::action(tree, state, body, RESET, "Reset UV"); }
 }
 
 pub(crate) fn is_field(name: &str) -> bool { UV.contains(&name) }
@@ -157,8 +181,8 @@ pub(crate) fn same_group(state: &EditorState, command: &str) -> bool {
 
 fn capture_field(state: &mut EditorState) {
     if let Some(index) = state.numeric_field.as_deref().and_then(|field| UV.iter().position(|&id| id == field))
-        && let Some(draft) = &mut state.raw_image_draft {
-        draft.values[index].clone_from(&state.numeric_draft);
+        && !state.canvas_replace_draft && let Some(draft) = &mut state.raw_image_draft {
+        draft.edits[index] = Some(state.numeric_draft.clone());
     }
 }
 
@@ -168,9 +192,11 @@ pub(crate) fn finish(state: &mut EditorState, app: &mut App) -> bool {
     state.numeric_field = None;
     state.focused_input = FocusedInput::None;
     let Some(mut draft) = state.raw_image_draft.take() else { return true; };
-    let values = draft.values.each_ref().map(|value| value.trim().parse::<f32>().unwrap_or(f32::NAN));
-    if UiRawImage::valid_uv(values) {
-        edit(state, app, draft.entity, "Edit Raw Image UV", |raw| raw.uv_rect = values);
+    if draft.owners != state.inspected_entities() || !can_edit(state, app) || draft.edits.iter().all(Option::is_none) { return true; }
+    let edits = draft.edits.each_ref().map(|text| text.as_ref().map(|v| v.trim().parse::<f32>().unwrap_or(f32::NAN)));
+    let updated = |raw: &UiRawImage| std::array::from_fn(|i| edits[i].unwrap_or(raw.uv_rect[i]));
+    if draft.owners.iter().all(|&e| app.world.get::<UiRawImage>(e).is_some_and(|raw| UiRawImage::valid_uv(updated(raw)))) {
+        edit_selection(state, app, |raw| raw.uv_rect = updated(raw));
     } else {
         draft.invalid = true;
         state.raw_image_draft = Some(draft);
@@ -210,12 +236,14 @@ pub(crate) fn picker(state: &EditorState, picker: &str) -> Option<Vec<crate::men
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, entity: Entity) -> bool {
     if let Some(index) = name.strip_prefix("CanvasEdit_").and_then(|field| UV.iter().position(|&id| id == field)) {
-        if !editable(state, entity) || state.numeric_field.as_deref() == Some(UV[index]) { return true; }
-        let Some(raw) = app.world.get::<UiRawImage>(entity) else { return true; };
-        capture_field(state);
-        let draft = state.raw_image_draft.get_or_insert_with(|| Draft { entity, values: raw.uv_rect.map(|value| value.to_string()), invalid: false });
-        if draft.entity != entity { *draft = Draft { entity, values: raw.uv_rect.map(|value| value.to_string()), invalid: false }; }
-        state.numeric_draft = draft.values[index].clone();
+        if !can_edit(state, app) { return true; }
+        if state.raw_image_draft.as_ref().is_some_and(|draft| draft.owners == state.inspected_entities()) {
+            if state.numeric_field.as_deref() == Some(UV[index]) { return true; }
+            capture_field(state);
+        } else {
+            state.raw_image_draft = Some(Draft { owners: state.inspected_entities().to_vec(), edits: Default::default(), invalid: false });
+        }
+        state.numeric_draft = uv_text(state, app, index);
         state.numeric_field = Some(UV[index].into());
         state.focused_input = FocusedInput::InspectorCanvas;
         state.focus_panel = FocusPanel::Inspector;
@@ -228,7 +256,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, entity
         return true;
     }
     if !matches!(name, PICK | LOCATE | CLEAR | RESET | RAYCAST) { return false; }
-    if !editable(state, entity) { return true; }
+    if !can_edit(state, app) { return true; }
     match name {
         PICK => {
             state.canvas_picker = Some(PICK.into());
@@ -246,8 +274,11 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, entity
             }
         }
         CLEAR => { state.close_menus(); edit(state, app, entity, "Clear Raw Image Texture", |raw| raw.texture = RawImageTexture::default()); }
-        RESET => { cancel(state); edit(state, app, entity, "Reset Raw Image UV", |raw| raw.uv_rect = UiRawImage::FULL_UV); }
-        RAYCAST => edit(state, app, entity, "Edit Raw Image Raycast Target", |raw| raw.raycast_target = !raw.raycast_target),
+        RESET => { cancel(state); edit_selection(state, app, |raw| raw.uv_rect = UiRawImage::FULL_UV); }
+        RAYCAST => {
+            let next = !state.inspected_entities().iter().all(|&e| app.world.get::<UiRawImage>(e).is_some_and(|raw| raw.raycast_target));
+            edit_selection(state, app, |raw| raw.raycast_target = next);
+        }
         _ => {}
     }
     true

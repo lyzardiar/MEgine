@@ -221,7 +221,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
 }
 
 pub(crate) fn add_component(state: &mut EditorState, app: &mut App, entity: Entity, kind: &str) {
-    if matches!(kind, "Sprite" | "Image" | "Text" | "Button" | "CanvasGroup") {
+    if matches!(kind, "Sprite" | "Image" | "RawImage" | "Text" | "Button" | "CanvasGroup") {
         crate::inspector_actions::components::add(state, app, vec![entity], &format!("Add2D_{kind}"));
         return;
     }
@@ -237,7 +237,6 @@ pub(crate) fn add_component(state: &mut EditorState, app: &mut App, entity: Enti
             if world.get::<CanvasScaler>(entity).is_none() { edits.push(Edit::Scaler(Some(CanvasScaler::default()))); }
             edits.push(Edit::Canvas(Some(UiCanvas::default())));
         }
-        "RawImage" if !state.is_playing && world.get::<UiImage>(entity).is_none() && world.get::<me_scene::UiRawImage>(entity).is_none() => edits.push(Edit::RawImage(Some(me_scene::UiRawImage::default()))),
         _ => return,
     }
     edit_components(state, app, entity, "Add 2D Component", edits);
