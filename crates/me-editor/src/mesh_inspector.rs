@@ -125,6 +125,7 @@ pub fn build_unity_mesh_sections(
         let mr_row = crate::insp_widgets::property_rows(tree, sec, "MrMatElem0", "Element 0", 168.0, 4.0).1;
         let picker = picker_field(tree, state, "MaterialPickBtn", Some((ic::CIRCLE, pk::PINK)), "Copy from...", state.open_menu == OpenMenu::MaterialPick);
         let save = kit::text_btn(tree, state, "SaveMatAssetBtn", None, "Save As", false, 20.0, true, false, pk::HI);
+        crate::controls::material_drop::highlight(state, tree, picker);
         tree.add_child(mr_row, picker);
         tree.add_child(mr_row, save);
 
@@ -389,6 +390,7 @@ fn texture_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, mr: &Me
     } else if layer == 0 { map.empty_label().to_owned() } else { format!("Texture Layer #{layer}") };
     let row = crate::insp_widgets::property_rows(tree, parent, row, label, 125.0, 4.0).1;
     let field = picker_field(tree, state, map.button(), Some((ic::IMAGE, pk::IC_IMAGE)), &value, state.open_menu == OpenMenu::TexturePick(map));
+    crate::controls::material_drop::highlight(state, tree, field);
     tree.add_child(row, field);
 }
 

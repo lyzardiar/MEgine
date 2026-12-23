@@ -171,8 +171,11 @@ impl EditorState {
         }
     }
 
-    pub(super) fn apply_material(&mut self, path: &Path, app: &mut App, mut renderer: Option<&mut SceneRenderer>) -> Result<(), String> {
-        let e = self.inspected_entity().ok_or("Select a Mesh GameObject first")?;
+    pub(super) fn apply_material(&mut self, path: &Path, app: &mut App, renderer: Option<&mut SceneRenderer>) -> Result<(), String> {
+        self.apply_material_to(self.inspected_entity().ok_or("Select a Mesh GameObject first")?, path, app, renderer)
+    }
+
+    pub(crate) fn apply_material_to(&mut self, e: Entity, path: &Path, app: &mut App, mut renderer: Option<&mut SceneRenderer>) -> Result<(), String> {
         if self.locked_entities.contains(&e.to_bits()) { return Err("Object is locked".into()); }
         let current = *app.world.get::<MeshRenderer>(e).ok_or("Select a Mesh GameObject first")?;
         let text = std::fs::read_to_string(path).map_err(|err| err.to_string())?;

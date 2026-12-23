@@ -241,6 +241,7 @@ pub struct EditorState {
     pub inspected_glb_meta: RefCell<Option<(PathBuf, MeshMetadata)>>,
     pub(crate) skin_ui: crate::inspector_skinned_3d::SkinUi,
     pub project_textures: me_scene::ProjectTextures,
+    pub(crate) material_drag: Option<crate::controls::material_drop::Drag>,
 
     pub color_target: Option<ColorTarget>,
     pub context_comp: Option<CompKind>,
@@ -527,6 +528,7 @@ impl EditorState {
             inspected_glb_meta: RefCell::new(None),
             skin_ui: Default::default(),
             project_textures: Default::default(),
+            material_drag: None,
             color_target: None,
             context_comp: None,
             copied_entity: None,

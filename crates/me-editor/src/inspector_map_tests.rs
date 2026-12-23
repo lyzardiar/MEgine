@@ -146,3 +146,74 @@ fn saving_a_scene_refreshes_texture_hints_but_keeps_missing_and_inherited_maps()
     me_scene::ProjectTextures::refresh_document_maps(&project.0, &mut scene);
     assert_eq!(scene, original);
 }
+
+fn project_drag(p: &mut Probe, path: &Path, field: &str) {
+    p.state.open_folder(path.parent().unwrap().into());
+    let id = format!("ProjItem_{}", p.state.project_items().iter().position(|a| a.path == path).unwrap());
+    let mut tree = p.tree();
+    let body = rect(&tree, "InspectorBody");
+    let target = rect(&tree, field);
+    if target.y < body.y || bottom(target) > bottom(body) {
+        p.state.insp_scroll = (p.state.insp_scroll + target.y - body.y - 16.0).max(0.0);
+        tree = p.tree();
+    }
+    let [x, y] = center(rect(&tree, &id));
+    assert_eq!(hover_name(&tree, x, y), id);
+    p.input.cursor_px = [x, y];
+    p.input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut p.state, &mut p.app, None);
+    assert!(p.state.material_drag.is_some());
+    let point = center(rect(&tree, field));
+    assert_eq!(hover_name(&tree, point[0], point[1]), field);
+    p.drag(point, 0.0);
+}
+
+#[test]
+fn mesh_texture_drag_cancels_on_escape_selection_lock_refresh_and_type_mismatch() {
+    let mut p = Probe::empty(320.0);
+    let project = p.project();
+    let file = project.0.join("assets/Test.png");
+    image::RgbaImage::new(1, 1).save(&file).unwrap();
+    p.state.refresh_assets();
+    p.state.apply_layout(crate::state::EditorLayout::Default);
+    let other = p.object("Second");
+    for e in [p.entity, other] { p.app.world.entity_mut(e).insert(MeshRenderer::default()); }
+    let before = p.history();
+    let field = MaterialMap::Base.button();
+    project_drag(&mut p, &file, field);
+    p.tap(KeyCode::Escape);
+    assert!(p.state.material_drag.is_none());
+    p.release();
+    project_drag(&mut p, &file, field);
+    p.state.select_entity(Some(other), &p.app);
+    p.release();
+    p.state.select_entity(Some(p.entity), &p.app);
+    p.state.locked_entities.insert(p.entity.to_bits());
+    project_drag(&mut p, &file, field);
+    p.release();
+    p.state.locked_entities.clear();
+    project_drag(&mut p, &file, field);
+    p.state.refresh_assets();
+    p.release();
+    assert!(p.state.status_message.contains("Project contents changed"));
+    project_drag(&mut p, &file, "MaterialPickBtn");
+    p.release();
+    assert!(p.state.status_message.contains("texture field"));
+    assert_eq!(p.history(), before);
+    for e in [p.entity, other] {
+        assert_eq!(p.app.world.get::<MeshRenderer>(e), Some(&MeshRenderer::default()));
+        assert!(p.app.world.get::<MaterialMaps>(e).is_none());
+    }
+    p.state.inspector_locked = true;
+    p.state.locked_entity = Some(p.entity);
+    p.state.select_entity(Some(other), &p.app);
+    p.cache_layer("assets/Test.png".into(), 15, MaterialMap::Base);
+    project_drag(&mut p, &file, field);
+    p.release();
+    assert_eq!(p.history(), (before.0 + 1, 0));
+    assert_eq!(p.mesh().albedo_tex, 15);
+    assert_eq!(p.app.world.get::<MeshRenderer>(other).unwrap().albedo_tex, 0);
+    p.undo();
+    assert!(p.app.world.get::<MaterialMaps>(p.entity).is_none());
+    p.redo();
+    assert_eq!(p.mesh().albedo_tex, 15);
+}

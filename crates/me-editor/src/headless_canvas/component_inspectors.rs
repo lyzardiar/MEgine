@@ -156,6 +156,7 @@ fn texture_roundtrip(mut editor: Verification, output: &std::path::Path) {
     assert_eq!(reopened.app.world.get::<MeshRenderer>(target), Some(&MeshRenderer::default()));
     reopened.state.redo(&mut reopened.app).unwrap();
     assert_eq!(reopened.app.world.get::<MeshRenderer>(target), Some(&loaded));
+    verify_material_drops(&mut reopened, &mat, &source, output);
 }
 
 fn save_texture_scene(editor: &mut Verification, project: &std::path::Path, name: &str) {
@@ -236,4 +237,85 @@ fn reopen_texture_scene(mut editor: Verification, project: &std::path::Path, nam
         assert_eq!(layers(&editor, restored), [2; 4]);
     }
     println!("{name}: all four moved maps resolved in fresh renderer, no material asset opened");
+}
+
+fn project_item(editor: &mut Verification, path: &std::path::Path) -> [f32; 2] {
+    editor.state.open_folder(path.parent().unwrap().into());
+    let index = editor.state.project_items().iter().position(|a| a.path == path).unwrap();
+    let id = format!("ProjItem_{index}");
+    let tree = editor.tree();
+    let [x, y] = super::auto_layout::center(node(&tree, &id).computed_rect);
+    assert_eq!(crate::controls_ctx::hover_name(&tree, x, y), id);
+    [x, y]
+}
+
+fn verify_material_drops(editor: &mut Verification, mat: &std::path::Path, source: &std::path::Path, output: &std::path::Path) {
+    use crate::asset_db::{MaterialMap, MaterialMapUi};
+    use me_scene::MaterialMaps;
+    use me_render::MeshRenderer;
+    use winit::event::ElementState::{Pressed, Released};
+    use super::auto_layout::center;
+
+    let e = editor.entity("HeroSphere");
+    let original = editor.app.world.get::<MaterialMaps>(e).unwrap().clone();
+    for (path, id) in MaterialMap::ALL.map(|map| (source, map.button())).into_iter().chain([(mat, "MaterialPickBtn")]) {
+        let start = project_item(editor, path);
+        let target = center(node(&reveal(editor, id), id).computed_rect);
+        editor.pointer(start, Pressed);
+        editor.move_cursor(target);
+        let tree = editor.tree();
+        let field = node(&tree, id);
+        assert_eq!(field.style.border_width, 2.0, "{id}");
+        assert_eq!(field.style.border_color, crate::theme_ext::pk::OK);
+        if id == MaterialMap::Base.button() { editor.capture_tree(&tree, None, &output.join("TextureDrag.png")).unwrap(); }
+        editor.pointer(target, Released);
+        assert!(editor.state.material_drag.is_none());
+        let maps = editor.app.world.get::<MaterialMaps>(e).unwrap();
+        if let Some(map) = MaterialMap::ALL.into_iter().find(|map| map.button() == id) {
+            assert_eq!(maps.get(map).unwrap().path, "assets/Stone/Surface.png");
+            assert_ne!(maps.get(map).unwrap().guid, original.get(map).unwrap().guid);
+        } else {
+            assert_eq!(maps, &original);
+            editor.state.undo(&mut editor.app).unwrap();
+            let changed = editor.app.world.get::<MaterialMaps>(e).unwrap();
+            assert!(MaterialMap::ALL.into_iter().all(|map| changed.get(map).unwrap().path == "assets/Stone/Surface.png"));
+            editor.state.redo(&mut editor.app).unwrap();
+        }
+    }
+
+    let cube = editor.entity("AccentCube");
+    let before = *editor.app.world.get::<MeshRenderer>(cube).unwrap();
+    let tree = editor.tree();
+    let row = center(node(&tree, &format!("EntityRow_{}", cube.to_bits())).computed_rect);
+    let viewport = node(&tree, "scene_view").computed_rect;
+    let position = editor.app.world.get::<me_ecs::WorldTransform>(cube).unwrap().translation();
+    let camera = editor.state.build_scene_camera(viewport.width / viewport.height);
+    let clip = camera.proj * camera.view * position.extend(1.0);
+    let ndc = clip.truncate() / clip.w;
+    let projected = [viewport.x + (1.0 + ndc.x) * viewport.width * 0.5, viewport.y + (1.0 - ndc.y) * viewport.height * 0.5];
+    for target in [row, projected] {
+        let start = project_item(editor, mat);
+        editor.pointer(start, Pressed);
+        editor.pointer(target, Released);
+        assert_eq!(editor.state.selected, Some(e));
+        assert_eq!(editor.app.world.get::<MaterialMaps>(cube), Some(&original), "drop at {target:?}, {}", editor.state.status_message);
+        assert_eq!(editor.app.world.get::<MeshRenderer>(cube).unwrap().mesh_id, before.mesh_id);
+        editor.state.undo(&mut editor.app).unwrap();
+        assert_eq!(editor.app.world.get::<MeshRenderer>(cube), Some(&before));
+        assert!(editor.app.world.get::<MaterialMaps>(cube).is_none());
+    }
+    editor.state.locked_entities.insert(cube.to_bits());
+    let start = project_item(editor, mat);
+    editor.pointer(start, Pressed);
+    editor.pointer(row, Released);
+    editor.state.locked_entities.remove(&cube.to_bits());
+    assert_eq!(editor.app.world.get::<MeshRenderer>(cube), Some(&before));
+    editor.state.select_entity(Some(cube), &editor.app);
+    let start = project_item(editor, mat);
+    editor.click_position(start);
+    assert_eq!(editor.state.selected_asset.as_deref(), Some(mat));
+    assert_eq!(editor.app.world.get::<MeshRenderer>(cube), Some(&before));
+    editor.click_position(start);
+    assert_eq!(editor.app.world.get::<MaterialMaps>(cube), Some(&original));
+    println!("Project input: click, double-click, 4 texture fields, Element 0, Hierarchy and Scene mesh drop, undo and redo verified");
 }
