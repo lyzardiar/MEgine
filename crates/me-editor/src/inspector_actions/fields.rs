@@ -39,6 +39,9 @@ fn set_live(app: &mut App, e: Entity, value: Value) {
         Value::Text(v, _) => set!(me_scene::UiText, *v),
         Value::Button(v) => set!(me_scene::UiButton, *v),
         Value::CanvasGroup(v) => set!(me_scene::CanvasGroup, v),
+        Value::Mask(v) => set!(me_scene::RectMask2D, v),
+        Value::Scroll(v) => set!(me_scene::ScrollRect, v),
+        Value::Input(v) => set!(me_scene::UiInputField, *v),
         Value::Slider(v) => set!(me_scene::UiSlider, *v),
         Value::Scrollbar(v) => set!(me_scene::UiScrollbar, v),
         Value::Toggle(v) => set!(me_scene::UiToggle, *v),
@@ -101,7 +104,7 @@ impl Preview {
     }
 
     fn refresh(&self, state: &EditorState, app: &mut App) {
-        if matches!(self.kind, Kind::CanvasGroup | Kind::Standard(_)) {
+        if matches!(self.kind, Kind::CanvasGroup | Kind::Standard(_) | Kind::CanvasControl(_)) {
             app.tick_edit_only();
             return state.refresh_canvas_reference(app);
         }

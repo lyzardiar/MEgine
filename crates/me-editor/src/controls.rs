@@ -328,7 +328,7 @@ impl EditorInputController {
             self.active_drag.is_none() && !self.space_held && !self.modifiers.alt_key() && state.tile_brush.mode().is_none() && state.script_debug.paused.is_none(), self.modifiers.shift_key()) { return; }
         if self.particle_capture_button(button, btn_state, tree, state, app) { return; }
         if self.weight_brush_button(button, btn_state, tree, state, app) { return; }
-        if self.mask_softness_pointer(tree, button, btn_state, state, app) { return; }
+        if self.canvas_scalar_pointer(tree, button, btn_state, state, app) { return; }
         if crate::script_debug_ui::guard_mouse(state, button, btn_state, tree, self.cursor_px) || crate::polygon_vertices::pointer_button(state, app, tree, self.cursor_px, button, btn_state) { return; }
         if crate::inspector_panel::trail::pointer(tree, self.cursor_px, button, btn_state, state, app) || crate::inspector_image_fill::gradient::pointer(tree, self.cursor_px, button, btn_state, state, app) { return; }
         if crate::inspector_graphic_effects::pointer_button(tree, self.cursor_px, button, btn_state, state, app) { return; }

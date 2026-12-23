@@ -217,6 +217,16 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
         item("CompCtx_ExpandAll", Some(ic::CHEVRON_DOWN), "Expand All Components", ""),
         item("CompCtx_CollapseAll", Some(ic::CHEVRON_RIGHT), "Collapse All Components", ""),
     ];
+    if let CompKind::CanvasControl(control) = kind && let &[owner] = targets {
+        let order = state.canvas_controls.order(owner);
+        let present: Vec<_> = order.into_iter().filter(|c| c.present(&app.world, owner)).collect();
+        if let Some(i) = present.iter().position(|c| *c == control) {
+            entries.splice(1..1, [
+                item_ex(format!("CanvasControl_MoveUp_{}", control.key()), None, "Move Up", "", i > 0, false),
+                item_ex(format!("CanvasControl_MoveDown_{}", control.key()), None, "Move Down", "", i + 1 < present.len(), false),
+            ]);
+        }
+    }
     if kind == CompKind::Transform {
         let locked = targets.iter().any(|&e| crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, e, "transform.translation"));
         entries.splice(1..1, [

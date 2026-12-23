@@ -4,7 +4,7 @@ use crate::{insp_widgets as widgets, inspector_standard_control_actions::{self a
 use me_scene::{ScrollbarAxis, UiDropdown, UiScrollbar, UiSlider, UiToggle, UiToggleGroup};
 
 impl Form<'_> {
-    fn standard_check(&self, tree: &mut UiTree, id: &str, label: &str, value: Option<bool>, width: f32) {
+    pub(super) fn standard_check(&self, tree: &mut UiTree, id: &str, label: &str, value: Option<bool>, width: f32) {
         let row = widgets::checkbox_property(tree, self.sec, &format!("{id}Row"), label, width);
         let check = checkbox_value(tree, id, value, self.enabled);
         tree.add_child(row, check);

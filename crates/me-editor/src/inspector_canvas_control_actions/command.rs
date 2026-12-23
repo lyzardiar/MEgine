@@ -1,4 +1,5 @@
 use super::*;
+use crate::inspector_actions::components;
 
 pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, e: Entity) -> bool {
     if drag_drop::handle(name, state, app, e) { return true; }
@@ -7,13 +8,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, e: Enti
     for kind in Control::ALL {
         let key = kind.key();
         if name == kind.add_id() {
-            if !kind.present(world, e) {
-                let mut ops = Vec::new();
-                if world.get::<RectTransform>(e).is_none() { ops.push(edit_op(e, Edit::Rect(Some(RectTransform::default())))); }
-                ops.push(edit_op(e, kind.edit(world, e, false)));
-                commit(state, app, &format!("Add {}", kind.title()), ops);
-                state.set_rect_tool(true);
-            }
+            components::add(state, app, components::targets(state).to_vec(), name);
             return true;
         }
         if name == kind.fold_id() {
@@ -21,6 +16,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, e: Enti
             return true;
         }
         if name == format!("CanvasControl_MoveUp_{key}") || name == format!("CanvasControl_MoveDown_{key}") {
+            if state.inspected_entities().len() > 1 { return true; }
             let mut order = state.canvas_controls.order(e);
             if let Some(index) = order.iter().position(|c| *c == kind) {
                 let other = if name.starts_with("CanvasControl_MoveUp_") { (0..index).rev().find(|&i| order[i].present(world, e)) }
@@ -31,10 +27,11 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, e: Enti
         }
         let reset = name == format!("CanvasControl_Reset_{key}");
         if reset || name == format!("CanvasControl_Remove_{key}") {
-            if kind.present(world, e) { apply(state, app, e, &format!("{} {}", if reset { "Reset" } else { "Remove" }, kind.title()), kind.edit(world, e, !reset), (reset && matches!(kind, Control::Scroll)).then_some(true)); }
-            return true;
+            state.context_comp = Some(crate::state::CompKind::CanvasControl(kind));
+            return components::context(if reset { "CompCtx_Reset" } else { "CompCtx_Remove" }, state, app, e);
         }
     }
+    if state.inspected_entities().len() > 1 && selection::command(name, state, app) { return true; }
     if is_field(name) {
         if state.numeric_field.as_deref() != Some(name) { start_field(state, app, e, name); }
         return true;
@@ -47,7 +44,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, e: Enti
         if let Some((_, _, picker, _)) = SLOTS.iter().find(|s| s.0 == slot) { open_picker(state, picker); }
         return true;
     }
-    if SLOTS.iter().any(|s| s.2 == name) || ENUMS.iter().any(|(id, _)| *id == name) || Control::ALL.iter().any(|kind| name == format!("Menu_{}", kind.key())) {
+    if SLOTS.iter().any(|s| s.2 == name) || ENUMS.iter().any(|(id, _)| *id == name) {
         open_picker(state, name);
         return true;
     }
@@ -62,7 +59,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, e: Enti
         bind(state, app, e, *slot, None);
         return true;
     }
-    if let Some(mut mask) = world.get::<RectMask2D>(e).copied() {
+    if let Some(mut mask) = app.world.get::<RectMask2D>(e).copied() {
         match name {
             "Chk_RectMaskEnabled" => mask.enabled = !mask.enabled,
             "Btn_MaskPadReset" if mask.padding != [0.0; 4] => mask.padding = [0.0; 4],

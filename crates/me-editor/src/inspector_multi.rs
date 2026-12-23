@@ -8,6 +8,8 @@ mod physics_form;
 mod canvas_form;
 #[path = "inspector_multi_standard.rs"]
 mod standard_form;
+#[path = "inspector_multi_controls.rs"]
+mod control_form;
 
 pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId, width: f32) {
     crate::inspector_2d::selection::build_rect(tree, app, state, content);
@@ -38,6 +40,9 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
     ].into_iter().chain(crate::inspector_standard_control_actions::Kind::ALL.map(|control| {
         let (fold, _, _, menu) = control.header();
         (Kind::Standard(control), fold, menu, folded(fold), control.icon(), pk::IC_CANVAS)
+    })).chain(crate::inspector_canvas_control_actions::Control::ALL.map(|control| {
+        let fold = control.fold_id();
+        (Kind::CanvasControl(control), fold, control.menu_id(), folded(fold), control.icon(), pk::IC_CANVAS)
     })) {
         if !targets.iter().all(|&e| components::exists(app, e, kind)) { continue; }
         let label = if width < 240.0 && kind == Kind::Animator { "Animator" } else { kind.label() };
@@ -48,6 +53,7 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
         let enabled = targets.iter().all(|&e| components::editable(state, e, kind));
         let form = Form { app, state, sec, enabled };
         if let Kind::Standard(control) = kind { form.standard(tree, control); continue; }
+        if let Kind::CanvasControl(control) = kind { form.control(tree, control); continue; }
         if kind == Kind::CanvasGroup { form.slider(tree, "Slider_MultiGroupAlpha", "Alpha"); }
         let mut rotation = None;
         let flags = components::FLAGS.iter().filter(|flag| flag.kind == kind);

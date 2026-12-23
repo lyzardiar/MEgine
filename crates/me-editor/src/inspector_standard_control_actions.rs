@@ -3,6 +3,7 @@
 use crate::canvas_ops::{canvas_ancestor, edit_op, order_key};
 pub(crate) use crate::canvas_ops::standard_controls::StandardControl as Kind;
 use crate::inspector_canvas_control_actions as shared;
+use shared::commit;
 use crate::menu_engine::{MenuEntry, item, item_ex};
 use crate::state::{EditorState, FocusPanel, OpenMenu};
 use me_app::App;
@@ -277,19 +278,4 @@ fn apply_pick(state: &mut EditorState, app: &mut App, owner: Entity, id: &str, k
         }
         return;
     }
-}
-
-fn commit(state: &mut EditorState, app: &mut App, label: &str, ops: Vec<SceneOp>) -> bool {
-    if ops.is_empty() || state.is_playing || state.is_paused { return false; }
-    if ops.iter().any(|op| match op {
-        SceneOp::SetCanvasComponent { entity_bits, .. } => state.locked_entities.contains(entity_bits),
-        SceneOp::BindCanvasControl { owner: CanvasEntityTarget::Existing(e), .. } => state.locked_entities.contains(&e.to_bits()),
-        _ => false,
-    }) {
-        state.status_message = "A control or linked object is locked".into();
-        return false;
-    }
-    if state.commit_tx(app, TransactionBatch { label: label.into(), ops }).is_none() { return false; }
-    state.status_message = label.into();
-    true
 }

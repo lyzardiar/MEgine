@@ -11,14 +11,14 @@ pub(super) fn reason(state: &EditorState, app: &App, entities: &[Entity], kind: 
     if !supports(kind) || matches!(kind, Kind::Transform | Kind::Material) { return "Cannot add separately"; }
     let mut missing = false;
     for &e in entities {
-        if let Kind::Standard(control) = kind && let Some(reason) = crate::canvas_ops::scrollbar::mount_blocker(state, &app.world, e, control.add_id()) { return reason; }
+        let add = match kind { Kind::Standard(k) => Some(k.add_id()), Kind::CanvasControl(k) => Some(k.add_id()), Kind::UiButton => Some("Add2D_Button"), _ => None };
+        if let Some(id) = add && let Some(reason) = crate::canvas_ops::scrollbar::mount_blocker(state, &app.world, e, id) { return reason; }
         if state.locked_entities.contains(&e.to_bits()) { return "Object is locked"; }
         if app.world.get::<LocalTransform>(e).is_none() { return "Select a GameObject"; }
         if exists(app, e, kind) { continue; }
         if matches!(kind, Kind::RigidBody2D | Kind::Collider2D) && app.world.get::<me_physics::CompositeCollider2D>(e).is_some() { return crate::physics_2d::composite::GROUP_CONFLICT; }
         if matches!(kind, Kind::UiImage | Kind::UiButton) && app.world.get::<me_scene::UiRawImage>(e).is_some() { return "Conflicts with Raw Image"; }
         if kind == Kind::UiRawImage && exists(app, e, Kind::UiImage) { return "Conflicts with Image"; }
-        if kind == Kind::UiButton && let Some(reason) = crate::canvas_ops::scrollbar::mount_blocker(state, &app.world, e, "Add2D_Button") { return reason; }
         if LIGHTS.contains(&kind) && LIGHTS.iter().any(|k| exists(app, e, *k)) { return "Change Light Type"; }
         missing = true;
     }
@@ -63,6 +63,7 @@ pub(super) fn expand(state: &mut EditorState, kind: Kind) {
         Kind::UiButton => { state.canvas_fields_folded.remove("Fold_UiButton"); }
         Kind::CanvasGroup => { state.canvas_fields_folded.remove("Fold_CanvasGroup"); }
         Kind::Standard(control) => { state.canvas_fields_folded.remove(control.header().0); }
+        Kind::CanvasControl(control) => { state.canvas_fields_folded.remove(control.fold_id()); }
         Kind::DirectionalLight => state.fold_light = false,
         Kind::PointLight => { state.canvas_fields_folded.remove("Fold_PointLight"); }
         Kind::SpotLight => { state.canvas_fields_folded.remove("Fold_SpotLight"); }
@@ -203,7 +204,8 @@ fn toggle(flag: &Flag, state: &mut EditorState, app: &mut App) {
 }
 
 pub(crate) fn multi_command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
-    if (id.starts_with("Add2D_") || id.starts_with("AddComp_Ui") || (id.starts_with("AddComp_") || id.starts_with("P2Add")) && targets(state).len() > 1) && kind_for_add(id).is_some() {
+    if (id.starts_with("Add2D_") || id.starts_with("AddComp_") || id.starts_with("P2Add")) && let Some(kind) = kind_for_add(id)
+        && (id.starts_with("Add2D_") || matches!(kind, Kind::Standard(_) | Kind::CanvasControl(_)) || targets(state).len() > 1) {
         let entities = targets(state).to_vec();
         state.close_menus();
         add(state, app, entities, id);
@@ -220,7 +222,7 @@ pub(crate) fn multi_command(id: &str, state: &mut EditorState, app: &mut App) ->
         toggle(flag, state, app);
         return true;
     }
-    if (id.starts_with("CompMenu_") || id.starts_with("Menu_Ui") || matches!(id, "P2BodyMenu" | "P2ColliderMenu"))
+    if (id.starts_with("CompMenu_") || id.starts_with("Menu_") || matches!(id, "P2BodyMenu" | "P2ColliderMenu"))
         && let Some(kind) = crate::inspector_actions::comp_from_trigger(id).filter(|&k| supports(k)) {
         state.context_comp = Some(kind);
         state.context_anchor_id = id.into();

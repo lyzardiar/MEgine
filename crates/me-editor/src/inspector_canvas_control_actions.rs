@@ -15,7 +15,7 @@ use me_ui::rect_layout::CanvasRect;
 use me_ui::scroll_math::{ScrollBounds, ScrollMovement};
 use me_ui_bridge::CanvasFrame;
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Control { Mask, Scroll, Input }
 impl Control {
     pub const ALL: [Self; 3] = [Self::Mask, Self::Scroll, Self::Input];
@@ -27,21 +27,7 @@ impl Control {
     pub fn present(self, world: &World, e: Entity) -> bool {
         match self { Self::Mask => world.get::<RectMask2D>(e).is_some(), Self::Scroll => world.get::<ScrollRect>(e).is_some(), Self::Input => world.get::<UiInputField>(e).is_some() }
     }
-    fn edit(self, world: &World, e: Entity, remove: bool) -> Edit {
-        match self {
-            Self::Mask => Edit::RectMask2D((!remove).then(RectMask2D::default)),
-            Self::Scroll => Edit::ScrollRect((!remove).then(|| {
-                let mut value = ScrollRect::default();
-                if let Some(old) = world.get::<ScrollRect>(e) { value.viewport = old.viewport; value.content = old.content; }
-                value
-            })),
-            Self::Input => Edit::InputField((!remove).then(|| {
-                let mut value = UiInputField::default();
-                if let Some(old) = world.get::<UiInputField>(e) { value.text_entity = old.text_entity; value.placeholder_entity = old.placeholder_entity; }
-                value
-            })),
-        }
-    }
+    pub fn menu_id(self) -> &'static str { match self { Self::Mask => "Menu_RectMask2D", Self::Scroll => "Menu_ScrollRect", Self::Input => "Menu_UiInputField" } }
 }
 
 pub(crate) const PADDING: [&str; 4] = ["Input_MaskPadLeft", "Input_MaskPadBottom", "Input_MaskPadRight", "Input_MaskPadTop"];
@@ -95,16 +81,31 @@ impl Geometry {
     }
 }
 
-fn commit(state: &mut EditorState, app: &mut App, label: &str, ops: Vec<SceneOp>) {
-    if !ops.is_empty() && state.commit_tx(app, TransactionBatch { label: label.into(), ops }).is_some() { state.status_message = label.into(); }
+pub(crate) fn writable(state: &EditorState, ops: &[SceneOp]) -> bool {
+    !state.is_playing && !state.is_paused && !ops.iter().any(|op| match op {
+        SceneOp::SetCanvasComponent { entity_bits, .. } | SceneOp::SetParent { entity_bits, .. } => state.locked_entities.contains(entity_bits),
+        SceneOp::BindCanvasControl { owner: CanvasEntityTarget::Existing(e), .. } => state.locked_entities.contains(&e.to_bits()),
+        _ => false,
+    })
+}
+
+pub(crate) fn commit(state: &mut EditorState, app: &mut App, label: &str, ops: Vec<SceneOp>) -> bool {
+    if ops.is_empty() || state.is_playing || state.is_paused { return false; }
+    if !writable(state, &ops) {
+        state.status_message = "A control or linked object is locked".into();
+        return false;
+    }
+    if state.commit_tx(app, TransactionBatch { label: label.into(), ops }).is_none() { return false; }
+    state.status_message = label.into();
+    true
 }
 
 fn apply(state: &mut EditorState, app: &mut App, e: Entity, label: &str, edit: Edit, move_content: Option<bool>) {
-    let ops = edit_ops(app, e, edit, move_content);
+    let ops = edit_ops(app, e, edit, move_content, &mut None);
     commit(state, app, label, ops);
 }
 
-fn edit_ops(app: &mut App, e: Entity, edit: Edit, move_content: Option<bool>) -> Vec<SceneOp> {
+fn edit_ops(app: &mut App, e: Entity, edit: Edit, move_content: Option<bool>, layout: &mut Option<CanvasFrame>) -> Vec<SceneOp> {
     let mut ops = Vec::new();
     let edit = match edit {
         Edit::InputField(Some(input)) => {
@@ -117,8 +118,8 @@ fn edit_ops(app: &mut App, e: Entity, edit: Edit, move_content: Option<bool>) ->
             Edit::InputField(Some(input))
         }
         Edit::ScrollRect(Some(mut scroll)) if move_content.is_some() => {
-            let frame = frame(app);
-            if let Some(geo) = Geometry::measure(&frame, &app.world, e) {
+            let frame = layout.get_or_insert_with(|| frame(app));
+            if let Some(geo) = Geometry::measure(frame, &app.world, e) {
                 let math = geo.math([scroll.horizontal, scroll.vertical], scroll.movement_type);
                 let overflow = math.overflow();
                 let jump = move_content == Some(true);
@@ -203,6 +204,10 @@ pub(crate) fn edit_field(state: &mut EditorState, app: &mut App, e: Entity, id: 
     if drag_drop::edit_field(state, app, e, id, text) { return true; }
     if standard::edit_field(state, app, e, id, text) { return true; }
     if !is_field(id) { return false; }
+    if state.inspected_entities().len() > 1 {
+        if let Some(batch) = selection::field_ops(state, app, id, |_, _| Some(text.into())) { commit(state, app, &batch.label, batch.ops); }
+        return true;
+    }
     if SOFTNESS.contains(&id) && !axis_editable(state, &app.world, e, id) { return true; }
     if !valid_draft(id, text) {
         if !SOFTNESS.contains(&id) { state.canvas_controls.flash = Some((e, id.into(), std::time::Instant::now())); }
@@ -298,6 +303,7 @@ pub(crate) fn drop_entity(state: &mut EditorState, app: &mut App, hit: &str, tar
     true
 }
 fn bind(state: &mut EditorState, app: &mut App, e: Entity, slot: Slot, target: Option<Entity>) {
+    if state.inspected_entities() != [e] { return; }
     if let Some(target) = target && let Err(reason) = validate(&app.world, e, slot, target) { state.status_message = reason.into(); return; }
     let prev = slot.binding(&app.world, e);
     if prev.is_none() || prev == Some(me_scene::RuntimeCanvasEntityBinding::Unassigned) && target.is_none()
@@ -338,16 +344,6 @@ pub(crate) fn path(world: &World, mut e: Entity) -> String {
 }
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option<Vec<MenuEntry>> {
-    for kind in Control::ALL {
-        if id == format!("Menu_{}", kind.key()) {
-            let owner = state.inspected_entity()?;
-            let present: Vec<_> = state.canvas_controls.order(owner).into_iter().filter(|c| c.present(&app.world, owner)).collect();
-            let index = present.iter().position(|c| *c == kind)?;
-            return Some([("Reset", "Reset", true), ("MoveUp", "Move Up", index > 0), ("MoveDown", "Move Down", index + 1 < present.len()), ("Remove", "Remove Component", true)].into_iter().map(|(key, label, enabled)| {
-                item_ex(format!("CanvasControl_{key}_{}", kind.key()), None, label, "", enabled, false)
-            }).collect());
-        }
-    }
     if let Some((_, labels)) = ENUMS.iter().find(|(key, _)| *key == id) {
         return Some(labels.iter().enumerate().map(|(i, label)| item(format!("CanvasControlPick_{id}_{i}"), None, *label, "")).collect());
     }
@@ -364,8 +360,9 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option
 
 mod command;
 mod drag;
+pub(crate) mod selection;
 pub(crate) use command::{first_content, handle, inspector_key};
-pub(crate) use drag::{FieldDrag, ScalarDrag, cancel_range_previews, cancel_softness_preview};
+pub(crate) use drag::{FieldDrag, ScalarDrag, cancel_range_previews, cancel_scalar_preview};
 
 pub(crate) fn issue(error: CanvasBindingError) -> String {
     match error { CanvasBindingError::Missing(id) => format!("! Missing (Entity #{id})"), CanvasBindingError::Unassigned => "Unassigned".into(), _ => "Invalid binding".into() }
@@ -373,6 +370,10 @@ pub(crate) fn issue(error: CanvasBindingError) -> String {
 
 pub(crate) fn axis_editable(state: &EditorState, world: &World, e: Entity, id: &str) -> bool {
     if drag_drop::is_field(id) { return drag_drop::editable(state, e); }
+    if state.inspected_entities().len() > 1 {
+        return selection::field_kind(id).is_some_and(|kind| selection::editable(state, world, kind) && !state.canvas_fields_folded.contains(kind.fold_id()));
+    }
+    if state.is_playing || state.is_paused || state.locked_entities.contains(&e.to_bits()) { return false; }
     if SOFTNESS.contains(&id) {
         return !state.is_playing && state.inspected_entity() == Some(e)
             && !state.canvas_fields_folded.contains(Control::Mask.fold_id()) && world.get::<RectMask2D>(e).is_some();
@@ -403,8 +404,9 @@ pub(crate) fn start_field(state: &mut EditorState, app: &App, e: Entity, id: &st
         state.focus_panel = FocusPanel::Inspector;
         state.focused_input = FocusedInput::InspectorCanvas;
         state.numeric_field = Some(id.into());
-        state.numeric_draft = value;
-        state.canvas_replace_draft = step(id).is_some() || standard::copy_on_input(id) || drag_drop::is_field(id);
+        let multi = state.inspected_entities().len() > 1;
+        state.numeric_draft = if multi { selection::stored(state, app, id) } else { value };
+        state.canvas_replace_draft = multi || step(id).is_some() || standard::copy_on_input(id) || drag_drop::is_field(id);
     }
 }
 

@@ -1,6 +1,6 @@
 //! Shared Canvas and Sprite creation menus for the native editor.
 
-use crate::canvas_ops::{scrollbar, standard_controls::StandardControl};
+use crate::canvas_ops::standard_controls::StandardControl;
 use crate::state::{EditorState, OpenMenu};
 use crate::menu_engine::{MenuEntry, item, item_ex, submenu};
 use crate::canvas_layout_actions::content_fit as fit;
@@ -71,15 +71,7 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
     let navigation = entity.is_some_and(|e| app.world.get::<me_scene::UiNavigation>(e).is_some());
     let canvas_root = entity.is_some_and(|e| app.world.get::<UiCanvas>(e).is_some());
     let entry = |name: &str, id: &str, glyph| item_ex(id, Some(glyph), name, "", enabled, false);
-    let input_entry = |id: &str, icon, title: &str, added: bool| {
-        let blocker = entity.and_then(|e| scrollbar::mount_blocker(state, &app.world, e, id));
-        let hint = if added { "Already added" } else { blocker.unwrap_or("") };
-        item_ex(id, Some(icon), title, hint, enabled && !added && blocker.is_none(), false)
-    };
-    let control = |kind: crate::inspector_canvas_control_actions::Control| {
-        let added = entity.is_some_and(|e| kind.present(&app.world, e));
-        input_entry(kind.add_id(), kind.icon(), kind.title(), added)
-    };
+    let control = |kind: crate::inspector_canvas_control_actions::Control| shared(kind.add_id(), kind.icon(), crate::state::CompKind::CanvasControl(kind));
     [
         submenu("comp-render-2d", Some(ic::IMAGE), "Rendering 2D", {
             let mut entries = vec![shared("Add2D_Sprite", ic::IMAGE, crate::state::CompKind::Sprite), crate::inspector_sprite_mask::add_entry(state, app, group_target, enabled), crate::inspector_2d::inspector_sprite_shape_2d::actions::add_entry(state, app, group_target, enabled)];

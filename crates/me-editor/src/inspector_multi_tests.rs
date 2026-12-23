@@ -13,6 +13,8 @@ mod group;
 mod raw;
 #[path = "inspector_multi_standard_tests.rs"]
 mod standard;
+#[path = "inspector_multi_control_tests.rs"]
+mod controls;
 use me_physics::{Collider2D, Collider3D, ColliderShape2D, ColliderShape3D, RigidBody3D};
 
 fn select(p: &mut Probe, targets: &[Entity]) { p.state.select_entities(Selection::group(targets.to_vec()), &p.app); }

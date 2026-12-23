@@ -1,5 +1,6 @@
 //! Component commands shared by the Inspector and the Component menu.
 use crate::canvas_ops::edit_op;
+use crate::inspector_canvas_control_actions::{self as controls, Control as Canvas};
 use crate::inspector_standard_control_actions::{self as standard, Kind as Control};
 use crate::menu_engine::{MenuEntry, item_ex};
 use crate::state::{CompKind as Kind, EditorState, OpenMenu, audio};
@@ -22,6 +23,9 @@ pub(crate) enum Value {
     Text(Box<UiText>, Option<UiTextOverflow>),
     Button(Box<UiButton>),
     CanvasGroup(me_scene::CanvasGroup),
+    Mask(me_scene::RectMask2D),
+    Scroll(me_scene::ScrollRect),
+    Input(Box<me_scene::UiInputField>),
     Slider(Box<me_scene::UiSlider>),
     Scrollbar(me_scene::UiScrollbar),
     Toggle(Box<me_scene::UiToggle>),
@@ -55,6 +59,9 @@ impl Value {
             Kind::UiText => Self::Text(Box::new(world.get::<UiText>(e)?.clone()), world.get::<UiTextOverflow>(e).copied()),
             Kind::UiButton => Self::Button(Box::new(world.get::<UiButton>(e)?.clone())),
             Kind::CanvasGroup => Self::CanvasGroup(*world.get(e)?),
+            Kind::CanvasControl(Canvas::Mask) => Self::Mask(*world.get(e)?),
+            Kind::CanvasControl(Canvas::Scroll) => Self::Scroll(*world.get(e)?),
+            Kind::CanvasControl(Canvas::Input) => Self::Input(Box::new(world.get::<me_scene::UiInputField>(e)?.clone())),
             Kind::Standard(Control::Slider) => Self::Slider(Box::new(world.get::<me_scene::UiSlider>(e)?.clone())),
             Kind::Standard(Control::Scrollbar) => Self::Scrollbar(*world.get(e)?),
             Kind::Standard(Control::Toggle) => Self::Toggle(Box::new(world.get::<me_scene::UiToggle>(e)?.clone())),
@@ -86,6 +93,9 @@ impl Value {
             Kind::UiText => Self::Text(Box::default(), None),
             Kind::UiButton => Self::Button(Box::default()),
             Kind::CanvasGroup => Self::CanvasGroup(Default::default()),
+            Kind::CanvasControl(Canvas::Mask) => Self::Mask(Default::default()),
+            Kind::CanvasControl(Canvas::Scroll) => Self::Scroll(Default::default()),
+            Kind::CanvasControl(Canvas::Input) => Self::Input(Box::default()),
             Kind::Standard(Control::Slider) => Self::Slider(Box::default()),
             Kind::Standard(Control::Scrollbar) => Self::Scrollbar(Default::default()),
             Kind::Standard(Control::Toggle) => Self::Toggle(Box::default()),
@@ -110,7 +120,7 @@ impl Value {
 
     // The three Mesh sections share one ECS component. Only replace the visible section.
     fn section(self, kind: Kind, app: &App, e: Entity) -> Self {
-        if let Kind::Standard(_) = kind { return standard::selection::local_bindings(self, &app.world, e); }
+        if matches!(kind, Kind::Standard(_) | Kind::CanvasControl(_)) { return standard::selection::local_bindings(self, &app.world, e); }
         let Self::Mesh(source, maps) = self else { return self; };
         let maps = if kind == Kind::Material { maps } else { app.world.get::<MaterialMaps>(e).cloned().unwrap_or_default() };
         let live = app.world.get::<MeshRenderer>(e).copied().unwrap_or_default();
@@ -135,6 +145,9 @@ impl Value {
             Self::Text(v, _) => Edit::Text(Some(*v)),
             Self::Button(v) => Edit::Button(Some(*v)),
             Self::CanvasGroup(v) => Edit::CanvasGroup(Some(v)),
+            Self::Mask(v) => Edit::RectMask2D(Some(v)),
+            Self::Scroll(v) => Edit::ScrollRect(Some(v)),
+            Self::Input(v) => Edit::InputField(Some(*v)),
             Self::Slider(v) => Edit::Slider(Some(*v)),
             Self::Scrollbar(v) => Edit::Scrollbar(Some(v)),
             Self::Toggle(v) => Edit::Toggle(Some(*v)),
@@ -159,7 +172,7 @@ impl Value {
 }
 
 fn requires_rect(kind: Kind) -> bool {
-    matches!(kind, Kind::UiImage | Kind::UiRawImage | Kind::UiText | Kind::UiButton | Kind::CanvasGroup | Kind::Standard(Control::Slider | Control::Scrollbar | Control::Toggle | Control::Dropdown))
+    matches!(kind, Kind::UiImage | Kind::UiRawImage | Kind::UiText | Kind::UiButton | Kind::CanvasGroup | Kind::CanvasControl(_) | Kind::Standard(Control::Slider | Control::Scrollbar | Control::Toggle | Control::Dropdown))
 }
 
 pub(crate) fn supports(kind: Kind) -> bool {
@@ -176,6 +189,7 @@ pub(crate) fn exists(app: &App, e: Entity, kind: Kind) -> bool {
         Kind::UiButton => app.world.get::<UiButton>(e).is_some(),
         Kind::CanvasGroup => app.world.get::<me_scene::CanvasGroup>(e).is_some(),
         Kind::Standard(k) => k.present(&app.world, e),
+        Kind::CanvasControl(k) => k.present(&app.world, e),
         Kind::MeshRenderer | Kind::MeshFilter | Kind::Material => app.world.get::<MeshRenderer>(e).is_some(),
         Kind::Camera => app.world.get::<Camera3D>(e).is_some(),
         Kind::RigidBody => app.world.get::<RigidBody3D>(e).is_some(),
@@ -227,7 +241,8 @@ pub(crate) fn kind_for_add(id: &str) -> Option<Kind> {
         "AddComp_AudioLst" | "audio_listener" => Kind::AudioListener,
         "AddComp_Timeline" | "timeline" => Kind::Timeline,
         "AddComp_Animator" | "animator" => Kind::Animator,
-        _ if id.starts_with("AddComp_Ui") => Kind::Standard(Control::ALL.into_iter().find(|k| k.add_id() == id)?),
+        _ if id.starts_with("AddComp_") => return Canvas::ALL.into_iter().find(|k| k.add_id() == id).map(Kind::CanvasControl)
+            .or_else(|| Control::ALL.into_iter().find(|k| k.add_id() == id).map(Kind::Standard)),
         _ => return None,
     })
 }
@@ -248,6 +263,7 @@ pub(crate) fn commit(state: &mut EditorState, app: &mut App, e: Entity, kind: Ki
 
 pub(super) fn commit_values(state: &mut EditorState, app: &mut App, kind: Kind, values: Vec<(Entity, Value)>, verb: &str) -> bool {
     if let Kind::Standard(control) = kind { return standard::selection::replace(state, app, control, values, verb); }
+    if let Kind::CanvasControl(control) = kind { return controls::selection::replace(state, app, control, values, verb); }
     commit_components(state, app, kind, values, verb)
 }
 
@@ -312,6 +328,9 @@ fn remove_op(e: Entity, kind: Kind) -> Option<SceneOp> {
         Kind::UiText => Edit::Text(None),
         Kind::UiButton => Edit::Button(None),
         Kind::CanvasGroup => Edit::CanvasGroup(None),
+        Kind::CanvasControl(Canvas::Mask) => Edit::RectMask2D(None),
+        Kind::CanvasControl(Canvas::Scroll) => Edit::ScrollRect(None),
+        Kind::CanvasControl(Canvas::Input) => Edit::InputField(None),
         Kind::Standard(Control::Slider) => Edit::Slider(None),
         Kind::Standard(Control::Scrollbar) => Edit::Scrollbar(None),
         Kind::Standard(Control::Toggle) => Edit::Toggle(None),

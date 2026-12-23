@@ -31,9 +31,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         let Some(enabled) = enabled else { continue; };
         let fold = kind.fold_id();
         let open = !state.canvas_fields_folded.contains(fold);
-        let menu = format!("Menu_{}", kind.key());
         let title = if kind == Control::Input && app.world.get::<UiInputField>(e).is_some_and(|input| input.read_only) { "Input Field · RO" } else { kind.title() };
-        component_header_checkable(tree, state, parent, fold, check, enabled, Some((kind.icon(), pk::IC_CANVAS)), title, open, &menu);
+        component_header_checkable(tree, state, parent, fold, check, enabled, Some((kind.icon(), pk::IC_CANVAS)), title, open, kind.menu_id());
         appearance::highlight_check(tree, state, check);
         if !open {
             if kind == Control::Scroll { crate::inspector_virtual_list::build(tree, app, state, parent, e); }
@@ -112,6 +111,8 @@ impl Form<'_> {
     pub(crate) fn field_box(&mut self, row: UiNodeId, id: &str, axis: &str, display: Option<&str>, disabled: Option<&str>, height: f32) {
         let stored = if self.state.inspected_entities().len() > 1 && crate::inspector_standard_control_actions::is_field(id) {
             crate::inspector_standard_control_actions::selection::stored(self.state, self.app, id)
+        } else if self.state.inspected_entities().len() > 1 && actions::selection::field_kind(id).is_some() {
+            actions::selection::stored(self.state, self.app, id)
         } else { actions::value(&self.app.world, self.e, id).unwrap_or_default() };
         let soft_read_only = self.state.is_playing && SOFTNESS.contains(&id);
         let disabled = disabled.or(soft_read_only.then_some(stored.as_str()));
@@ -217,7 +218,7 @@ impl Form<'_> {
         result
     }
 
-    fn mask(&mut self, mask: &RectMask2D) {
+    pub(crate) fn mask(&mut self, mask: &RectMask2D) {
         self.caption("Lbl_MaskPadding", "Padding (L / B / R / T)", pk::MUTED);
         let narrow = self.narrow();
         for (i, group) in PADDING.chunks(if narrow { 2 } else { 4 }).enumerate() {
@@ -238,6 +239,7 @@ impl Form<'_> {
             self.field_box(row, id, axis, None, None, 24.0);
         }
         self.caption("Lbl_MaskSoftnessUnit", "Logical px · 0 = hard edge per axis · 0–1024", pk::MUTED);
+        if self.state.inspected_entities().len() > 1 { return; }
         if self.state.is_playing { self.caption("Lbl_MaskSoftnessReadOnly", "Read-only in Play Mode.", pk::MUTED); }
         if let Some(frame) = self.state.canvas_controls.frame.borrow().as_ref() {
             let info = crate::canvas_clip_gizmos::effective_clip(frame, &self.app.world, self.e);

@@ -348,7 +348,7 @@ impl EditorState {
             return;
         }
         crate::physics_2d::joints_gizmo::finish(self, app, false);
-        crate::inspector_canvas_control_actions::cancel_softness_preview(self, app);
+        crate::inspector_canvas_control_actions::cancel_scalar_preview(self, app);
         crate::state::audio::input::cancel_drag(self, app);
         self.reload_prefab_sources(app);
         let stem = self.active_scene_name.trim_end_matches(".ron").trim_end_matches(".bin").trim_end_matches(".mscene");

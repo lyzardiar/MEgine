@@ -16,6 +16,8 @@ pub(crate) fn local_bindings(mut value: Value, world: &World, e: Entity) -> Valu
         Value::Scrollbar(v) => retain!(v, UiScrollbar, handle_rect, scroll_rect),
         Value::Toggle(v) => retain!(v, UiToggle, group, graphic, target_graphic),
         Value::Dropdown(v) => retain!(v, UiDropdown, caption_text, caption_image, target_graphic),
+        Value::Scroll(v) => retain!(v, me_scene::ScrollRect, viewport, content),
+        Value::Input(v) => retain!(v, me_scene::UiInputField, text_entity, placeholder_entity),
         _ => {}
     }
     value
