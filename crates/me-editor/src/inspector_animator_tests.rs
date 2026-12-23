@@ -180,12 +180,21 @@ fn collapsed_entity_graph_exposes_sidebar_and_transport() {
         crate::inspector_anim2d::blend::layout(&mut tree, &p.state);
         assert!(p.state.animator2d.blend.scroll_max.get() > 0.0);
         for id in ["Btn_AnimatorSkin3dSidebar", "AnimSaveAssetBtn", "AnimAddStateBtn", "AnimResetViewBtn", "AnimLiveLinkBtn",
-            "AnimAddParam_Float", "AnimAddParam_Bool", "AnimAddParam_Int", "AnimAddParam_Trig"] {
+            "AnimAddParam_Float", "AnimAddParam_Bool", "AnimAddParam_Int", "AnimAddParam_Trig", "Input_AnimGraphName_0", "AnimGraphRemove_0", "Input_AnimGraphValue_0"] {
             let r = rect(&tree, id);
             assert!(r.width >= 18.0 && r.x >= 0.0 && r.x + r.width <= width + 0.5, "{width} {id} {r:?}");
             let [x, y] = center(r);
             assert_eq!(hover_name(&tree, x, y), id, "{width} {id}");
         }
+        for id in ["Input_AnimGraphValue_3", "Input_AnimGraphStateName", "Input_AnimGraphSpeed", "Input_AnimGraphDuration", "AnimDelStateBtn"] {
+            crate::inspector_anim2d::blend::set_focus(&mut p.state, id);
+            if crate::inspector_anim2d::blend::layout(&mut tree, &p.state) { tree.compute_layout(width, 300.0); }
+            let r = rect(&tree, id);
+            assert!(r.width >= 50.0 && r.x >= 0.0 && r.x + r.width <= width + 0.5, "{width} {id} {r:?}");
+            let [x, y] = center(r);
+            assert_eq!(hover_name(&tree, x, y), id, "{width} {id} {r:?}");
+        }
+        p.state.animator2d.blend.scroll.set(0.0);
     }
 }
 
@@ -328,6 +337,10 @@ fn transition_types_guard_invalid_exits_and_cancel_stale_input() {
     p.command("AnimTrans_1");
     assert!(p.state.numeric_field.is_none());
     p.graph_click("AnimGraphParameter");
+    p.tap(KeyCode::Escape);
+    p.command("AnimGraphBind_3");
+    assert_eq!(p.ctrl(), &saved);
+    p.graph_click("AnimGraphParameter");
     p.state.select_entity(Some(other), &p.app);
     assert_eq!(p.state.open_menu, OpenMenu::None);
     p.command("AnimGraphBind_3");
@@ -352,4 +365,179 @@ fn parallel_transitions_are_individually_clickable_with_long_names() {
         p.graph_click(&id);
         assert_eq!(p.state.tools.anim_selected, AnimatorSelection::Transition(i));
     }
+}
+
+#[test]
+fn state_and_parameter_names_follow_references_in_one_undo_step() {
+    let mut p = actor(320.0);
+    let before = p.ctrl().clone();
+    let h = p.history().0;
+    p.click("CtrlOpenGraph");
+    p.tree();
+    p.tap(KeyCode::Tab);
+    assert_eq!(p.state.animator2d.blend.focus(), Some("Input_AnimGraphStateName"));
+    p.key(KeyCode::Tab, ModifiersState::SHIFT, None);
+    assert_eq!(p.state.animator2d.blend.focus(), Some("AnimParamInc_3"));
+    p.tap(KeyCode::Tab);
+    p.tap(KeyCode::Enter);
+    p.input.handle_ime_commit("  待机  ", &mut p.state);
+    p.tap(KeyCode::Tab);
+    assert_eq!(p.state.animator2d.blend.focus(), Some("Input_AnimGraphSpeed"));
+    assert_eq!(p.ctrl().states[0].name, "待机");
+    assert_eq!(p.ctrl().states[0].motion, before.states[0].motion);
+    assert_eq!(p.ctrl().current_state, "待机");
+    assert_eq!(p.ctrl().default_state, "待机");
+    assert_eq!(p.ctrl().transitions[0].from_state, "待机");
+    assert_eq!(p.ctrl().transitions[1].to_state, "待机");
+    assert_eq!(p.ctrl().transitions[5].to_state, "待机");
+    assert_eq!(p.history(), (h + 1, 0));
+    p.graph_text("Input_AnimGraphName_0", "移动速度");
+    assert_eq!(p.ctrl().parameters[0].name, "移动速度");
+    assert!(p.ctrl().transitions[..2].iter().all(|t| t.condition.as_ref().unwrap().param == "移动速度"));
+    assert_eq!(p.history(), (h + 2, 0));
+    p.graph_text("Input_AnimGraphValue_0", "2.1875e-1");
+    assert_eq!(p.ctrl().current_state, "Walk");
+    assert_eq!(p.ctrl().parameters[0].value, Param::Float(0.21875));
+    p.graph_text("Input_AnimGraphValue_3", "-2147483648");
+    assert_eq!(p.ctrl().parameters[3].value, Param::Int(i32::MIN));
+    let edited = p.ctrl().clone();
+    edited.validate_asset().unwrap();
+    for _ in 0..4 { p.undo(); }
+    assert_eq!(p.ctrl(), &before);
+    for _ in 0..4 { p.redo(); }
+    assert_eq!(p.ctrl(), &edited);
+    p.save_reload("Edit Target");
+    assert_eq!(p.ctrl(), &edited);
+}
+
+#[test]
+fn graph_fields_validate_cancel_and_keep_the_locked_target() {
+    let mut p = actor(200.0);
+    let other = p.object("Other");
+    let before = p.ctrl().clone();
+    p.app.world.entity_mut(other).insert(before.clone());
+    p.click("InspLockBtn");
+    p.state.select_entity(Some(other), &p.app);
+    p.click("CtrlOpenGraph");
+    let h = p.history();
+    for (field, text) in [("StateName", "Any State"), ("StateName", "Walk"), ("Name_1", "Speed"), ("Name_1", "   "),
+        ("Value_3", "2147483648"), ("Value_3", "2.3"), ("Value_0", "inf"), ("Duration", "0.099"), ("Speed", "NaN")] {
+        let id = format!("Input_AnimGraph{field}");
+        p.graph_text(&id, text);
+        assert_eq!(p.state.numeric_field.as_deref(), Some(id.as_str()), "{text}");
+        assert_eq!(p.state.animator2d.blend.issue().unwrap().0, id);
+        p.tap(KeyCode::Escape);
+        assert!(p.state.animator2d.blend.issue().is_none());
+    }
+    p.graph_click("AnimGraphRemove_0");
+    assert!(p.state.animator2d.blend.issue().unwrap().1.contains("In use"));
+    assert_eq!(p.history(), h);
+    assert_eq!(p.ctrl(), &before);
+    p.graph_click("Input_AnimGraphValue_3");
+    p.tap(KeyCode::Tab);
+    assert!(p.state.animator2d.blend.issue().is_none());
+    assert_eq!(p.state.animator2d.blend.focus(), Some("AnimParamInc_3"));
+    p.graph_click("AnimGraphRemove_3");
+    assert_eq!(p.ctrl().parameters.len(), 3);
+    p.undo();
+    assert_eq!(p.ctrl(), &before);
+    for (id, value) in [("Speed", "-1.25"), ("Duration", "0.125"), ("Bob", "0.055"), ("Spin", "-30")] {
+        p.graph_text(&format!("Input_AnimGraph{id}"), value);
+    }
+    let st = &p.ctrl().states[0];
+    assert_eq!((st.speed, st.duration, st.bob_amp, st.spin_deg), (-1.25, 0.125, 0.055, -30.0));
+    assert_eq!(p.app.world.get::<AnimatorController>(other), Some(&before));
+    p.graph_click("Input_AnimGraphStateName");
+    p.input.handle_ime_commit("中途放弃", &mut p.state);
+    p.tap(KeyCode::Escape);
+    assert_eq!(p.ctrl().states[0].name, "Idle");
+    p.state.locked_entities.insert(p.entity.to_bits());
+    p.command("Input_AnimGraphStateName");
+    assert!(p.state.numeric_field.is_none());
+    p.command("AnimGraphRemove_3");
+    assert_eq!(p.ctrl().parameters.len(), 4);
+}
+
+#[test]
+fn any_state_link_and_play_mode_never_leave_untracked_graph_mutations() {
+    let mut p = actor(320.0);
+    p.click("CtrlOpenGraph");
+    let h = p.history();
+    let before = p.ctrl().clone();
+    p.graph_click("AnimGraphAny");
+    assert_eq!(p.state.tools.anim_pending_src.as_deref(), Some("Any State"));
+    p.tap(KeyCode::Escape);
+    assert_eq!(p.state.tools.anim_pending_src, None);
+    assert_eq!(p.history(), h);
+    p.graph_click("AnimGraphAny");
+    p.graph_click("AnimState_1");
+    let transition = p.ctrl().transitions.last().unwrap();
+    assert_eq!((&*transition.from_state, &*transition.to_state), ("Any State", "Walk"));
+    assert_eq!(p.state.tools.anim_selected, AnimatorSelection::Transition(before.transitions.len()));
+    p.ctrl().validate_asset().unwrap();
+    p.undo();
+    assert_eq!(p.ctrl(), &before);
+    p.command("AnimState_0");
+    p.graph_click("AnimBeginTransBtn");
+    p.graph_text("Input_AnimGraphStateName", "准备");
+    assert_eq!(p.state.tools.anim_pending_src.as_deref(), Some("准备"));
+    p.undo();
+    assert_eq!(p.ctrl(), &before);
+    assert!(p.state.tools.anim_pending_src.is_none());
+    p.redo();
+    p.graph_click("AnimBeginTransBtn");
+    p.graph_click("AnimState_3");
+    assert_eq!(p.ctrl().transitions.last().unwrap().from_state, "准备");
+    p.undo();
+    p.undo();
+    assert_eq!(p.ctrl(), &before);
+    p.state.is_playing = true;
+    let h = p.history();
+    p.command("AnimState_0");
+    for command in ["AnimGraphAny", "AnimBeginTransBtn", "AnimAddParam_Int", "AnimGraphRemove_3", "AnimAddStateBtn", "AnimDelStateBtn", "AnimStateLoopToggle"] { p.command(command); }
+    let start = p.press("AnimState_0");
+    p.drag(start, 24.0);
+    p.release();
+    assert_eq!(p.ctrl(), &before);
+    assert!(p.state.tools.anim_pending_src.is_none());
+    p.graph_click("AnimParamInc_3");
+    assert_eq!(p.ctrl().parameters[3].value, Param::Int(1));
+    assert_eq!(p.history(), h);
+}
+
+#[test]
+fn renames_cover_shared_trees_nested_conditions_and_layer_boundaries() {
+    use me_anim::controller::{BlendTree1D, BlendTree2DDirectional, OverrideLayer2D, SubStateMachine2D};
+    let mut p = actor(320.0);
+    let mut ctrl = p.ctrl().clone();
+    ctrl.sub_state_machine_2d = Some(SubStateMachine2D::migrate(&ctrl, 0).unwrap());
+    ctrl.states[0].blend_tree_1d = Some(BlendTree1D { parameter: "Speed".into(), children: vec![] });
+    ctrl.states[1].blend_tree_2d_directional = Some(BlendTree2DDirectional { parameter_x: "Speed".into(), parameter_y: "Other".into(), directions: vec![], center: None });
+    ctrl.override_layer_2d = Some(OverrideLayer2D { default_state: "Idle".into(), states: ctrl.states.clone(), transitions: ctrl.transitions.clone(), weight: 1.0 });
+    p.app.world.entity_mut(p.entity).insert(ctrl.clone());
+    p.click("CtrlOpenGraph");
+    p.graph_text("Input_AnimGraphName_0", "Speed X");
+    p.graph_text("Input_AnimGraphStateName", "Rest");
+    let edited = p.ctrl();
+    let layer = edited.override_layer_2d.as_ref().unwrap();
+    for states in [&edited.states, &layer.states] {
+        assert_eq!(states[0].blend_tree_1d.as_ref().unwrap().parameter, "Speed X");
+        let tree = states[1].blend_tree_2d_directional.as_ref().unwrap();
+        assert_eq!(tree.parameter_x, "Speed X");
+        assert_eq!(tree.parameter_y, "Other");
+    }
+    assert_eq!(layer.default_state, "Idle");
+    assert_eq!(layer.states[0].name, "Idle");
+    assert_eq!(layer.transitions[0].from_state, "Idle");
+    assert_eq!(layer.transitions[0].condition.as_ref().unwrap().param, "Speed X");
+    let graph = edited.sub_state_machine_2d.as_ref().unwrap();
+    assert_eq!(graph.edges[0].condition.as_ref().unwrap().param, "Speed X");
+    assert_eq!(graph.leaves[0].state, "Rest");
+    assert_eq!(edited.states[0].name, "Rest");
+    let h = p.history();
+    for id in ["AnimDelStateBtn", "AnimAddStateBtn", "AnimGraphRemove_0"] { p.command(id); }
+    assert_eq!(p.history(), h);
+    p.undo();
+    p.undo();
+    assert_eq!(p.ctrl(), &ctrl);
 }

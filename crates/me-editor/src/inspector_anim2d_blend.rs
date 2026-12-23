@@ -50,6 +50,9 @@ fn tree<'a>(state: &'a EditorState, node: &'a AnimatorStateNode) -> Option<&'a B
 
 pub(crate) fn set_focus(state: &mut EditorState, id: &str) {
     state.focus_panel = FocusPanel::Animator;
+    if state.animator2d.active.is_none() && state.animator2d.blend.issue().is_some_and(|(field, _)| field != id) {
+        state.animator2d.blend.error = None;
+    }
     state.animator2d.blend.focus = Some(id.into());
     state.animator2d.blend.reveal.set(true);
 }
@@ -68,7 +71,10 @@ pub(crate) fn reset(state: &mut EditorState) {
         state.focused_input = FocusedInput::None;
         state.ime_preedit.clear();
     }
-    if state.canvas_picker.as_deref().is_some_and(animator_picker) { state.close_menus(); }
+    if state.canvas_picker.as_deref().is_some_and(animator_picker) {
+        if state.open_menu == OpenMenu::CanvasPicker { state.close_menus(); }
+        state.canvas_picker = None;
+    }
     state.animator2d.blend = Sidebar::default();
 }
 
@@ -439,6 +445,7 @@ fn picker_key(state: &mut EditorState, app: &mut App, anchor: &str, code: KeyCod
     match code {
         KeyCode::Escape => {
             state.close_menus();
+            if entity_graph::is_picker(anchor) { state.canvas_picker = None; }
             set_focus(state, anchor);
         }
         KeyCode::ArrowDown | KeyCode::ArrowUp | KeyCode::Tab => if !entries.is_empty() {
@@ -500,6 +507,7 @@ pub(crate) fn escape(state: &mut EditorState) -> bool {
     if state.focus_panel != FocusPanel::Animator { return false; }
     if state.open_menu == OpenMenu::CanvasPicker && let Some(anchor) = state.canvas_picker.clone().filter(|id| animator_picker(id)) {
         state.close_menus();
+        if entity_graph::is_picker(&anchor) { state.canvas_picker = None; }
         set_focus(state, &anchor);
         return true;
     }
@@ -525,6 +533,8 @@ pub(crate) fn escape(state: &mut EditorState) -> bool {
         state.animator2d.blend.error = None;
         return true;
     }
+    if state.tools.anim_pending_src.take().is_some() { return true; }
+    if state.animator2d.active.is_none() && state.animator2d.blend.error.take().is_some() { return true; }
     cancel_draft(state)
 }
 
@@ -560,7 +570,7 @@ pub(crate) fn navigate(state: &mut EditorState, app: &mut App, code: KeyCode, sh
                 Some(i) => (i + 1) % controls.len(),
                 None if shift => controls.len() - 1,
                 None if state.tools.anim_sidebar == crate::tool_state::AnimatorSidebarTab::Parameters && !controls[0].starts_with("AnimTab_") =>
-                    controls.iter().position(|id| matches!(id.as_str(), "AnimSSMSource" | "AnimBtMotion" | "Input_AnimGraphBlend")).unwrap_or(0),
+                    controls.iter().position(|id| matches!(id.as_str(), "AnimSSMSource" | "AnimBtMotion" | "Input_AnimGraphStateName" | "Input_AnimGraphBlend")).unwrap_or(0),
                 None => 0,
             };
             controls[next].clone()

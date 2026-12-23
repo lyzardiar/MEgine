@@ -60,7 +60,7 @@ impl EditorInputController {
         if let Some(si) = name.strip_prefix("AnimState_").and_then(|s| s.parse::<usize>().ok()) {
             state.close_menus();
             let _ = handle_unity_command(name, state, app, renderer);
-            if let Some(owner) = state.inspected_entity() && let Some(position) = crate::inspector_anim2d::graph(state, app).and_then(|ctrl| ctrl.states.get(si).map(|st| st.position)) {
+            if !state.is_playing && let Some(owner) = state.inspected_entity() && let Some(position) = crate::inspector_anim2d::graph(state, app).and_then(|ctrl| ctrl.states.get(si).map(|st| st.position)) {
                 if state.animator2d.active.is_some() { crate::inspector_anim2d::begin_controller_drag(state); }
                 else { crate::prefab_input::begin(state, app); }
                 self.active_drag = Some(ActiveDrag::AnimNode {

@@ -4,6 +4,10 @@ use me_anim::{AnimatorController, AnimatorParamValue as Param, AnimatorTransitio
 use me_app::App;
 use me_ui::{FontKind, UiNodeId, UiTree};
 
+#[path = "inspector_animator_names.rs"]
+mod names;
+pub(crate) use names::{parameter_row, state_fields};
+
 const PARAM: &str = "AnimGraphParameter";
 const OP: &str = "AnimGraphOperation";
 const BLEND: &str = "Input_AnimGraphBlend";
@@ -13,10 +17,13 @@ const TOGGLE: &str = "AnimTransExitToggle";
 
 pub(crate) fn input(id: &str) -> bool { id.starts_with("Input_AnimGraph") }
 pub(crate) fn is_picker(id: &str) -> bool { matches!(id, PARAM | OP) }
-pub(crate) fn tab_stop(id: &str) -> bool { input(id) || is_picker(id) || matches!(id, TOGGLE | "AnimDelTransitionBtn") }
+pub(crate) fn tab_stop(id: &str) -> bool { input(id) || is_picker(id) || matches!(id, TOGGLE | "AnimDelTransitionBtn") || names::tab_stop(id) }
 
 pub(crate) fn leave(state: &mut EditorState) {
-    if state.animator2d.active.is_none() { blend::reset(state); }
+    if state.animator2d.active.is_none() {
+        state.tools.anim_pending_src = None;
+        blend::reset(state);
+    }
 }
 
 fn editable(state: &EditorState) -> bool {
@@ -28,10 +35,22 @@ fn operation(op: Op) -> &'static str {
     match op { Op::Greater => "Greater", Op::Less => "Less", Op::Equals => "Equals", Op::IfTrue => "True", Op::IfFalse => "False" }
 }
 
-fn dropdown(tree: &mut UiTree, state: &EditorState, side: UiNodeId, id: &str, label: &str, value: &str, width: f32) {
+fn row(tree: &mut UiTree, side: UiNodeId, id: &str, label: &str) -> UiNodeId {
     let row = kit::row(tree, format!("{id}::row"), 22.0, 4.0, [0.0; 2]);
     let caption = kit::text(tree, format!("{id}::label"), label, 11.0, pk::TEXT, FontKind::Sans, Some(70.0));
     tree.add_child(row, caption);
+    tree.add_child(side, row);
+    row
+}
+
+fn field_row(tree: &mut UiTree, state: &EditorState, side: UiNodeId, id: &str, label: &str, value: &str, width: f32) {
+    let row = row(tree, side, id, label);
+    doc::field(tree, state, row, id, (width - 74.0).max(48.0), value);
+    doc::field_error(tree, state, side, id, width);
+}
+
+fn dropdown(tree: &mut UiTree, state: &EditorState, side: UiNodeId, id: &str, label: &str, value: &str, width: f32) {
+    let row = row(tree, side, id, label);
     let button = kit::text_btn(tree, state, id, None, &doc::short(value, ((width - 100.0) / 7.0).max(5.0) as usize), true, 20.0, true, false, pk::HI);
     tree.get_mut(button).unwrap().accessible_label = Some(format!("{label} {value}"));
     let mut style = tree.get(button).unwrap().style;
@@ -39,23 +58,23 @@ fn dropdown(tree: &mut UiTree, state: &EditorState, side: UiNodeId, id: &str, la
     style.clip_children = true;
     tree.set_style(button, style);
     tree.add_child(row, button);
-    tree.add_child(side, row);
 }
 
 pub(crate) fn transition(tree: &mut UiTree, state: &EditorState, side: UiNodeId, tr: &AnimatorTransition, width: f32) {
-    let row = ui::slider_track(tree, side, "Slider_AnimTransDur", "Blend (s)", tr.duration, 0.0, 1.0);
+    let row = row(tree, side, BLEND, "Blend (s)");
+    ui::slider_bar(tree, row, "Slider_AnimTransDur", tr.duration, 0.0, 1.0);
     doc::field(tree, state, row, BLEND, 62.0, &tr.duration.to_string());
     doc::field_error(tree, state, side, BLEND, width);
     dropdown(tree, state, side, PARAM, "Condition", tr.condition.as_ref().map_or("None", |c| &c.param), width);
     if let Some(rule) = &tr.condition {
         dropdown(tree, state, side, OP, "Operation", operation(rule.op), width);
-        if !matches!(rule.op, Op::IfTrue | Op::IfFalse) { doc::field_row(tree, state, side, THRESHOLD, "Threshold", &rule.threshold.to_string(), width); }
+        if !matches!(rule.op, Op::IfTrue | Op::IfFalse) { field_row(tree, state, side, THRESHOLD, "Threshold", &rule.threshold.to_string(), width); }
     }
 }
 
 pub(crate) fn exit_time(tree: &mut UiTree, state: &EditorState, side: UiNodeId, tr: &AnimatorTransition, width: f32) {
     doc::field_error(tree, state, side, TOGGLE, width);
-    if tr.has_exit_time { doc::field_row(tree, state, side, EXIT, "Exit Time", &tr.exit_time.to_string(), width); }
+    if tr.has_exit_time { field_row(tree, state, side, EXIT, "Exit Time", &tr.exit_time.to_string(), width); }
 }
 
 fn edge<'a>(state: &EditorState, ctrl: &'a AnimatorController) -> Option<&'a AnimatorTransition> {
@@ -85,6 +104,7 @@ pub(crate) fn picker(state: &EditorState, app: &App, anchor: &str, count: usize)
 }
 
 fn field_value(state: &EditorState, ctrl: &AnimatorController, id: &str) -> Option<String> {
+    if let Some(value) = names::field_value(state, ctrl, id) { return Some(value); }
     let tr = edge(state, ctrl)?;
     let value = match id {
         BLEND => tr.duration,
@@ -99,6 +119,18 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str) -> bool 
     if !input(id) && !id.starts_with("AnimGraph") && !(id == TOGGLE && state.animator2d.active.is_none()) { return false; }
     if !editable(state) { return true; }
     let Some(ctrl) = doc::controller(state, app) else { return true };
+    if let Some(index) = super::index(id, "AnimGraphRemove_") {
+        names::remove(state, app, index, id);
+        return true;
+    }
+    if id == "AnimGraphAny" {
+        if ctrl.sub_state_machine_2d.is_none() {
+            blend::reset(state);
+            state.focus_panel = crate::state::FocusPanel::Animator;
+            state.tools.anim_pending_src = Some("Any State".into());
+        }
+        return true;
+    }
     if input(id) {
         if let Some(value) = field_value(state, ctrl, id) {
             blend::set_focus(state, id);
@@ -136,8 +168,9 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str) -> bool 
         if let Some(rule) = &mut next.condition { rule.op = op; }
         OP
     } else { return true };
-    if focus != TOGGLE && state.animator2d.blend.focus() != Some(focus) { return true; }
+    if focus != TOGGLE && (state.animator2d.blend.focus() != Some(focus) || state.canvas_picker.as_deref() != Some(focus) || state.anim2d.picker_owner != state.inspected_entity()) { return true; }
     state.close_menus();
+    state.canvas_picker = None;
     state.animator2d.blend.clear_error(TOGGLE);
     blend::set_focus(state, focus);
     apply(state, app, next);
@@ -164,6 +197,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, field: &str) 
     if !input(field) { return false; }
     state.ime_preedit.clear();
     if !editable(state) || state.animator2d.blend.focus() != Some(field) { return true; }
+    if names::commit(state, app, field) { return true; }
     let Some(ctrl) = doc::controller(state, app) else { return true };
     if field_value(state, ctrl, field).is_none() { return true; }
     let Some(tr) = edge(state, ctrl) else { return true };

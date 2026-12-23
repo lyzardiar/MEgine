@@ -104,7 +104,7 @@ pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut Ap
         }
         "Slider_AnimStateSpeed" => {
             crate::inspector_anim2d::edit_graph(state, app, |state, ctrl| {
-                if let AnimatorSelection::State(si) = state.tools.anim_selected && let Some(st) = ctrl.states.get_mut(si) { st.speed = 0.1 + t * 2.9; }
+                if !state.is_playing && t.is_finite() && let AnimatorSelection::State(si) = state.tools.anim_selected && let Some(st) = ctrl.states.get_mut(si) { st.speed = 0.1 + t.clamp(0.0, 1.0) * 2.9; }
             });
             true
         }
@@ -302,11 +302,12 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
     if let Some(si) = name.strip_prefix("AnimState_").and_then(|s| s.parse::<usize>().ok()) {
         state.focus_panel = FocusPanel::Animator;
         if crate::animator_sub_state_machine::select_leaf(state, app, si) { return true; }
-        if let Some(src) = state.tools.anim_pending_src.take() {
+        if let Some(src) = state.tools.anim_pending_src.take() && !state.is_playing {
             crate::inspector_anim2d::blend::reset(state);
             let transition = crate::inspector_anim2d::edit_graph(state, app, |state, ctrl| {
                 let dst = ctrl.states.get(si)?.name.clone();
-                if dst == src && !state.animator2d.layer.override_selected || !ctrl.states.iter().any(|node| node.name == src) { return None; }
+                let any = src == "Any State" && (state.animator2d.active.is_none() || state.animator2d.layer.override_selected);
+                if dst == src && !state.animator2d.layer.override_selected || !any && !ctrl.states.iter().any(|node| node.name == src) { return None; }
                 let index = ctrl.transitions.len();
                 ctrl.transitions.push(AnimatorTransition { from_state: src.clone(), to_state: dst.clone(), duration: 0.20, blend_2d: Default::default(), has_exit_time: true, exit_time: 0.85, condition: None });
                 Some((index, dst))
@@ -348,9 +349,10 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
         "AnimTab_Layers" => state.tools.anim_sidebar = AnimatorSidebarTab::Layers,
         "AnimLiveLinkBtn" => state.tools.anim_live_link = !state.tools.anim_live_link,
         "AnimResetViewBtn" => state.tools.anim_pan = [16.0, 14.0],
-        "AnimSaveAssetBtn" => if !crate::inspector_anim2d::save_controller(state) { state.save_animation(app, crate::state::CompKind::Animator); },
+        "AnimSaveAssetBtn" => if !state.is_playing && !crate::inspector_anim2d::save_controller(state) { state.save_animation(app, crate::state::CompKind::Animator); },
         "AnimBeginTransBtn" => {
-            if let AnimatorSelection::State(si) = state.tools.anim_selected {
+            if !state.is_playing && let AnimatorSelection::State(si) = state.tools.anim_selected {
+                state.focus_panel = FocusPanel::Animator;
                 state.tools.anim_pending_src = crate::inspector_anim2d::graph(state, app).and_then(|ctrl| ctrl.states.get(si).map(|st| st.name.clone()));
             }
         }
@@ -366,7 +368,14 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
         }
         "AnimAddStateBtn" | "AnimAddParam_Float" | "AnimAddParam_Bool" | "AnimAddParam_Int" | "AnimAddParam_Trig" |
         "AnimStateLoopToggle" | "AnimTransExitToggle" | "AnimSetDefaultBtn" | "AnimDelStateBtn" => {
-            if matches!(name, "AnimAddStateBtn" | "AnimDelStateBtn") { crate::inspector_anim2d::blend::reset(state); }
+            if state.is_playing { return true; }
+            if matches!(name, "AnimAddStateBtn" | "AnimDelStateBtn") {
+                if state.animator2d.active.is_none() && crate::inspector_anim2d::controller(state, app).is_some_and(|ctrl| ctrl.sub_state_machine_2d.is_some()) {
+                    state.log("WARN", "Edit hierarchical states in the 2D controller.");
+                    return true;
+                }
+                crate::inspector_anim2d::blend::reset(state);
+            }
             crate::inspector_anim2d::edit_graph(state, app, |state, ctrl| {
                 match name {
                     "AnimAddStateBtn" => {

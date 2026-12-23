@@ -39,6 +39,7 @@ fn serialize(ctrl: &AnimatorController) -> Result<String, String> {
 }
 
 pub(crate) fn begin_play(state: &mut EditorState, app: &App) {
+    crate::inspector_components::animator::graph::leave(state);
     crate::animator_sub_state_machine::begin_play(state, app);
     crate::animator_override_preview::suspend(state);
 }

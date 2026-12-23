@@ -276,6 +276,11 @@ pub fn fmt_num(v: f32) -> String {
 
 pub(crate) fn slider_track(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, value: f32, min: f32, max: f32) -> UiNodeId {
     let r = property_rows(tree, parent, &format!("{id}_Row"), label, 108.0, 4.0).1;
+    slider_bar(tree, r, id, value, min, max);
+    r
+}
+
+pub(crate) fn slider_bar(tree: &mut UiTree, r: UiNodeId, id: &str, value: f32, min: f32, max: f32) {
     let t = ((value - min) / (max - min).max(1e-4)).clamp(0.0, 1.0);
     let t = if t.is_finite() { t } else { 0.0 };
     let hit = tree.spawn(
@@ -291,7 +296,6 @@ pub(crate) fn slider_track(tree: &mut UiTree, parent: UiNodeId, id: &str, label:
     tree.add_child(hit, track);
     tree.add_child(r, hit);
     SLIDER_FRACTIONS.with(|s| s.borrow_mut().push((id.to_owned(), t)));
-    r
 }
 
 pub fn slider_row(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, value: f32, min: f32, max: f32) {

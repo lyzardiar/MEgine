@@ -12,7 +12,7 @@ use crate::kit;
 use crate::state::EditorState;
 use crate::theme_ext::{pk, with_alpha};
 use crate::tool_state::{AnimatorSelection, AnimatorSidebarTab};
-use me_anim::{AnimatorController, AnimatorParamValue, ConditionOp};
+use me_anim::{AnimatorController, ConditionOp};
 use me_app::App;
 use me_scene::SceneName;
 use me_ui::icons::lucide as ic;
@@ -120,7 +120,7 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     let rst_v = kit::icon_btn(tree, state, "AnimResetViewBtn", ic::CROSSHAIR, 22.0, 12.5, false, pk::TEXT);
     let save_b = kit::text_btn(tree, state, "AnimSaveAssetBtn", (!layers_compact && !narrow).then_some(ic::SAVE), if is_2d { "Save" } else { "Save As" }, false, 21.0, true, false, pk::TEXT);
     for b in [live_b, add_s, rst_v, save_b] {
-        if state.is_playing && state.animator2d.active.is_some() && (b == add_s || b == save_b) { continue; }
+        if state.is_playing && (b == add_s || b == save_b) { continue; }
         if split_toolbar && b == save_b {
             let spacer = kit::spacer(tree, "AnimatorBar::space");
             tree.add_child(bar, spacer);
@@ -256,7 +256,7 @@ fn build_animator_sidebar(
             let b = kit::text_btn(tree, state, id, None, lbl, false, 19.0, true, false, pk::TEXT);
             tree.add_child(add_row, b);
         }
-        tree.add_child(side, add_row);
+        if !state.is_playing { tree.add_child(side, add_row); }
 
         for (pi, p) in ctrl.parameters.iter().enumerate() {
             let box_n = tree.spawn(
@@ -272,49 +272,8 @@ fn build_animator_sidebar(
                     ..Default::default()
                 },
             );
-            if is_2d {
-                crate::inspector_anim2d::blend::parameter(tree, state, box_n, pi, p, w - 28.0);
-                tree.add_child(side, box_n);
-                continue;
-            }
-            match p.value {
-                AnimatorParamValue::Float(v) => {
-                    slider_row(tree, box_n, &format!("Slider_AnimParam_{pi}"), &p.name, v, 0.0, 2.0);
-                }
-                AnimatorParamValue::Bool(b) => {
-                    checkbox_row(tree, box_n, &format!("AnimParamToggle_{pi}"), &format!("{} (Bool)", p.name), b);
-                }
-                AnimatorParamValue::Trigger(armed) => {
-                    let r = kit::row(tree, format!("AnimTrigRow_{pi}"), 22.0, 6.0, [2.0, 2.0]);
-                    let l = kit::text_grow(tree, format!("AnimTrigRow_{pi}::l"), &format!("{} (Trigger)", p.name), 11.5, pk::TEXT, FontKind::Sans);
-                    let fire = kit::text_btn(
-                        tree,
-                        state,
-                        &format!("AnimParamTrig_{pi}"),
-                        Some(ic::CIRCLE),
-                        if armed { "Reset" } else { "Fire" },
-                        false,
-                        20.0,
-                        true,
-                        armed,
-                        if armed { pk::WARN } else { pk::INFO },
-                    );
-                    tree.add_child(r, l);
-                    tree.add_child(r, fire);
-                    tree.add_child(box_n, r);
-                }
-                AnimatorParamValue::Int(iv) => {
-                    let r = kit::row(tree, format!("AnimIntRow_{pi}"), 22.0, 4.0, [2.0, 2.0]);
-                    let l = kit::text_grow(tree, format!("AnimIntRow_{pi}::l"), &format!("{} (Int)", p.name), 11.5, pk::TEXT, FontKind::Sans);
-                    let dec = kit::icon_btn(tree, state, &format!("AnimParamDec_{pi}"), ic::MINUS, 20.0, 11.0, false, pk::TEXT);
-                    let vl = kit::text(tree, format!("AnimIntRow_{pi}::v"), &format!("{iv}"), 11.0, pk::HI, FontKind::Mono, Some((iv.to_string().len() as f32 * 7.0).max(24.0)));
-                    let inc = kit::icon_btn(tree, state, &format!("AnimParamInc_{pi}"), ic::PLUS, 20.0, 11.0, false, pk::TEXT);
-                    for c in [l, dec, vl, inc] {
-                        tree.add_child(r, c);
-                    }
-                    tree.add_child(box_n, r);
-                }
-            }
+            if is_2d { doc::blend::parameter(tree, state, box_n, pi, p, w - 28.0); }
+            else { entity_graph::parameter_row(tree, state, box_n, pi, p, w - 32.0); }
             tree.add_child(side, box_n);
         }
     }
@@ -340,20 +299,19 @@ fn build_animator_sidebar(
     match selected {
         AnimatorSelection::State(si) if si < ctrl.states.len() => {
             let st = &ctrl.states[si];
-            let name = if is_2d { crate::inspector_anim2d::short(&st.name, ((w - 62.0) / 6.0).max(4.0) as usize) } else { st.name.clone() };
-            let hdr = kit::text(tree, "AnimSelectedStateName", &format!("STATE: {name}"), 10.5, pk::WARN, FontKind::SansSemibold, is_2d.then_some(w - 20.0));
+            let name = doc::short(&st.name, ((w - 62.0) / 6.0).max(4.0) as usize);
+            let hdr = kit::text(tree, "AnimSelectedStateName", &format!("STATE: {name}"), 10.5, pk::WARN, FontKind::SansSemibold, Some(w - 20.0));
             tree.get_mut(hdr).unwrap().accessible_label = Some(st.name.clone());
-            let mot = kit::text(tree, "AnimSel::mot", &format!("Motion: {}", st.motion), 10.0, pk::MUTED, FontKind::Mono, None);
             tree.add_child(side, hdr);
+            if !is_2d && !state.is_playing { entity_graph::state_fields(tree, state, side, st, w - 20.0, skin3d.is_some()); }
             if let Some(entity) = skin3d { crate::animator_skin3d_ext::motion_picker(tree, app, state, side, entity, st, w - 20.0); }
             else if is_2d && state.animator2d.layer.override_selected && !state.is_playing {
                 crate::animator_override_layers::state_name_field(tree, state, side, &st.name, w - 20.0);
                 doc::animator_state(tree, state, side, st.motion_2d.as_ref(), w - 20.0);
             }
             else if is_2d { doc::blend::build(tree, state, app, side, st, w - 20.0); }
-            if is_2d && state.is_playing { return viewport; }
-            if !is_2d && skin3d.is_none() { tree.add_child(side, mot); }
-            slider_row(tree, side, "Slider_AnimStateSpeed", "Speed", st.speed, 0.1, 3.0);
+            if state.is_playing { return viewport; }
+            if is_2d { slider_row(tree, side, "Slider_AnimStateSpeed", "Speed", st.speed, 0.1, 3.0); }
             checkbox_row(tree, side, "AnimStateLoopToggle", "Loop Time", st.looping);
             let acts = kit::row(tree, "AnimSel::acts", 22.0, 4.0, [0.0, 0.0]);
             let icons = w > 215.0;
@@ -600,8 +558,9 @@ fn build_graph_canvas(
         spawn_link_port(tree, canvas, "AnimSSMPort_Entry", [entry_pos[0] + pan[0] + SPEC_W - 16.0, entry_pos[1] + pan[1] + 11.0]);
         spawn_link_port(tree, canvas, "AnimSSMPort_Any", [any_pos[0] + pan[0] + SPEC_W - 16.0, any_pos[1] + pan[1] + 11.0]);
     }
-    if state.animator2d.layer.override_selected && !state.is_playing {
-        spawn_link_port(tree, canvas, "AnimLayerAny", [any_pos[0] + pan[0] + SPEC_W - 16.0, any_pos[1] + pan[1] + 11.0]);
+    if !state.is_playing && (state.animator2d.layer.override_selected || state.animator2d.active.is_none() && graph.is_none()) {
+        let id = if state.animator2d.layer.override_selected { "AnimLayerAny" } else { "AnimGraphAny" };
+        spawn_link_port(tree, canvas, id, [any_pos[0] + pan[0] + SPEC_W - 16.0, any_pos[1] + pan[1] + 11.0]);
     }
 
     // Authorable Locomotion States
@@ -737,11 +696,13 @@ fn badge_width(text: &str) -> f32 {
 }
 
 fn graph_badge_center(a: [f32; 2], b: [f32; 2], width: f32, occupied: impl Iterator<Item = ([f32; 2], f32)> + Clone, boxes: &[[f32; 4]]) -> [f32; 2] {
-    let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+    let mid = [a[0] * 0.5 + b[0] * 0.5, a[1] * 0.5 + b[1] * 0.5];
+    if !mid.into_iter().all(f32::is_finite) { return [0.0; 2]; }
     let [dx, dy] = [b[0] - a[0], b[1] - a[1]];
     // Separate along the axis closest to perpendicular to the wire.
     let (axis, stride) = if dx.abs() >= dy.abs() { (1, 21.0_f32.copysign(dx)) } else { (0, (width + 4.0).copysign(-dy)) };
-    for lane in 0.. {
+    let lanes = 1 + 12 * boxes.len() + 6 * occupied.clone().count();
+    for lane in 0..lanes {
         let magnitude = ((lane + 1) / 2) as f32;
         let mut center = mid;
         center[axis] += if lane % 2 == 0 { -magnitude } else { magnitude } * stride;
@@ -749,7 +710,7 @@ fn graph_badge_center(a: [f32; 2], b: [f32; 2], width: f32, occupied: impl Itera
         if occupied.clone().all(|(other, other_width)| (center[0] - other[0]).abs() >= (width + other_width) * 0.5 + 4.0
             || (center[1] - other[1]).abs() >= 21.0) { return center; }
     }
-    unreachable!()
+    mid
 }
 
 #[allow(clippy::too_many_arguments)]

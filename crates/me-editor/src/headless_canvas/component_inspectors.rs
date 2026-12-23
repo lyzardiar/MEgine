@@ -120,6 +120,21 @@ fn verify_animator(editor: &mut Verification, actor: me_ecs::Entity, output: &st
     assert_eq!(editor.state.tools.anim_selected, crate::tool_state::AnimatorSelection::State(2));
     assert!(node(&tree, "AnimatorBody").computed_rect.width >= 520.0);
     editor.capture_tree(&tree, None, &output.join("AnimatorGraph.png")).unwrap();
+    let before = ctrl(editor);
+    for (id, text) in [("Input_AnimGraphStateName", "冲刺"), ("Input_AnimGraphName_0", "移动速度"), ("Input_AnimGraphSpeed", "1.375")] {
+        click(editor, id);
+        editor.controls.handle_ime_commit(text, &mut editor.state);
+        key(editor, KeyCode::Enter, ModifiersState::empty());
+    }
+    let edited = ctrl(editor);
+    assert_eq!(edited.current_state, "冲刺");
+    assert_eq!(edited.transitions[2].to_state, "冲刺");
+    assert_eq!(edited.transitions[0].condition.as_ref().unwrap().param, "移动速度");
+    assert_eq!(edited.states[2].speed, 1.375);
+    let tree = editor.tree();
+    editor.capture_tree(&tree, None, &output.join("AnimatorRename.png")).unwrap();
+    for _ in 0..3 { undo(editor); }
+    assert_eq!(ctrl(editor), before);
     click(editor, "AnimTrans_0");
     click(editor, "Input_AnimGraphThreshold");
     editor.controls.handle_ime_commit("0.125", &mut editor.state);

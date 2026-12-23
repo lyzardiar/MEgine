@@ -1,6 +1,7 @@
 use super::{App, EditorState, audio};
 
 pub(super) fn cancel_preview(state: &mut EditorState, app: &mut App) -> bool {
+    crate::inspector_components::animator::graph::leave(state);
     crate::inspector_2d::adaptive::cancel(state);
     crate::inspector_particle_2d::cancel_ring_input(state);
     if crate::inspector_ik2d::cancel(state, app) | crate::scene_ik2d_overlay::finish(state, app, false) { return true; }
