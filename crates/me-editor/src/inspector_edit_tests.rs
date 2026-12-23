@@ -1,6 +1,6 @@
 //! Exercise the actual dock, pointer, keyboard and history paths.
 use super::*;
-use crate::state::{CompKind, OpenMenu};
+use crate::{asset_db::MaterialMap, state::{CompKind, OpenMenu}};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SpotLight};
 
 impl Probe {
@@ -607,7 +607,7 @@ fn material_asset_preserves_precision_protects_existing_pairs_and_undo() {
     let before = MeshRenderer { mesh_id: 3, enabled: false, receive_shadows: false, albedo_tex: 9, normal_tex: 2, orm_tex: 4, ..Default::default() };
     p.app.world.entity_mut(p.entity).insert(before);
     p.state.open_asset(&first, &mut p.app, None);
-    let expected = MeshRenderer { mesh_id: 3, enabled: false, receive_shadows: false, orm_tex: 4, ..material };
+    let expected = MeshRenderer { mesh_id: 3, enabled: false, receive_shadows: false, ..material };
     assert_eq!(p.mesh(), expected);
     assert_eq!(p.history(), (h.0 + 1, 0));
     p.state.open_asset(&first, &mut p.app, None);
@@ -651,7 +651,7 @@ fn material_textures_resolve_distinct_paths_and_guid_before_applying() {
         image::RgbaImage::new(1, 1).save(&path).unwrap();
         let key = p.state.rel_path(&path);
         AssetMeta::for_path(&key, if normal { ImporterKind::TextureNormal } else { ImporterKind::TextureColor }).write(&path).unwrap();
-        p.state.custom_textures.push((key, id, normal));
+        p.state.custom_textures.push((key, id, if normal { MaterialMap::Normal } else { MaterialMap::Base }));
         paths.push(path);
     }
     p.state.refresh_assets();
@@ -672,7 +672,7 @@ fn material_textures_resolve_distinct_paths_and_guid_before_applying() {
     let renamed = paths[1].with_file_name("renamed.png");
     fs::rename(&paths[1], &renamed).unwrap();
     fs::rename(AssetMeta::sidecar_path(&paths[1]), AssetMeta::sidecar_path(&renamed)).unwrap();
-    p.state.custom_textures = vec![(p.state.rel_path(&renamed), 2, false), (p.state.rel_path(&paths[2]), 4, true)];
+    p.state.custom_textures = vec![(p.state.rel_path(&renamed), 2, MaterialMap::Base), (p.state.rel_path(&paths[2]), 4, MaterialMap::Normal)];
     p.state.refresh_assets();
     let before = MeshRenderer { metallic: 0.975, ..Default::default() };
     p.app.world.entity_mut(p.entity).insert(before);
@@ -784,7 +784,7 @@ fn project_picker_finds_mesh_and_texture_beyond_the_first_page() {
     p.state.refresh_assets();
     let index = p.state.asset_index.iter().position(|e| e.path.ends_with("目录23/wall.png")).unwrap();
     let key = p.state.rel_path(&p.state.asset_index[index].path);
-    p.state.custom_textures = vec![(key.clone(), 22, false), (key, 23, true)];
+    p.state.custom_textures = vec![(key.clone(), 22, MaterialMap::Base), (key, 23, MaterialMap::Normal)];
     p.click("AlbedoTexPickBtn");
     let tree = p.tree();
     assert!(crate::workspace::find_rect(&tree, &format!("PickAlbTex_Asset_{index}")).is_none());
@@ -870,4 +870,105 @@ fn animation_assets_and_timeline_toggles_use_inspected_owner_and_history() {
     assert!(p.app.world.get::<AnimatorController>(target).is_none());
     p.undo();
     assert!(p.app.world.get::<TimelinePlayer>(target).is_none());
+}
+
+#[test]
+fn material_picker_targets_the_inspector_and_copies_only_material_values() {
+    use std::fs;
+    let mut p = Probe::empty(200.0);
+    let project = p.project();
+    let before = MeshRenderer { mesh_id: 3, enabled: false, receive_shadows: false, albedo_tex: 15, ..Default::default() };
+    p.app.world.entity_mut(p.entity).insert(before);
+    let other = p.object("Other");
+    p.app.world.entity_mut(other).insert(MeshRenderer::default());
+    p.click("InspLockBtn");
+    p.state.select_entity(Some(other), &p.app);
+    p.click("MaterialPickBtn");
+    assert!(crate::component_search::focused(&p.state, &p.app).is_none());
+    p.tap(KeyCode::Escape);
+    let target = project.0.join("assets/金属/Glass.mmat");
+    fs::create_dir(target.parent().unwrap()).unwrap();
+    fs::write(&target, r#"{"shader":"unlit","surface":"blend","base_color":[0.5,0.1,0.3,0.0],"emissive":[1,2,3],"emissive_strength":0,"metallic":0.45}"#).unwrap();
+    fs::write(project.0.join("assets/Glass.mat.ron"), "(base_color:(1.0,0.1,0.4,1.0),metallic:0.1,roughness:0.5)").unwrap();
+    fs::write(project.0.join("assets/Broken.physmat.ron"), "()").unwrap();
+    p.state.refresh_assets();
+    let h = p.history().0;
+    p.click("MaterialPickBtn");
+    let tree = p.tree();
+    let field = rect(&tree, "MaterialPickBtn");
+    let save = rect(&tree, "SaveMatAssetBtn");
+    assert!(field.width >= 100.0 && field.x + field.width < save.x);
+    assert_eq!(crate::component_search::entries(&p.state, &p.app).0.len(), 2);
+    p.input.handle_ime_commit("金属 glass", &mut p.state);
+    p.tap(KeyCode::Enter);
+    let copied = p.mesh();
+    assert_eq!(copied.base_color, [0.5, 0.1, 0.3, 0.0]);
+    assert_eq!((copied.metallic, copied.shading_model, copied.emissive), (0.45, 2, [0.0; 3]));
+    assert!(copied.transparent && copied.double_sided && !copied.enabled && !copied.receive_shadows);
+    assert_eq!((copied.mesh_id, copied.albedo_tex), (3, 0));
+    assert_eq!(p.history(), (h + 1, 0));
+    assert_eq!(p.app.world.get::<MeshRenderer>(other), Some(&MeshRenderer::default()));
+    p.undo();
+    assert_eq!(p.mesh(), before);
+    p.redo();
+    p.click("MaterialPickBtn");
+    p.input.handle_ime_commit("glass.mat.ron", &mut p.state);
+    let item = crate::component_search::focused(&p.state, &p.app).unwrap();
+    p.click(&item);
+    assert_eq!(p.mesh().base_color, [1.0, 0.1, 0.4, 1.0]);
+    p.undo();
+    assert_eq!(p.mesh(), copied);
+    p.click("MaterialPickBtn");
+    p.state.refresh_assets();
+    assert_eq!(p.state.open_menu, OpenMenu::None);
+}
+
+#[test]
+fn legacy_material_resolves_all_four_maps_and_rejects_invalid_input_atomically() {
+    use std::fs;
+    let mut p = Probe::empty(320.0);
+    let project = p.project();
+    let sample = project.0.join("assets/Sample");
+    let path = sample.join("Materials/Test.mmat");
+    let source = sample.join("Textures/Tile.png");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    image::RgbaImage::new(1, 1).save(&source).unwrap();
+    let keys = ["base_color_texture", "normal_texture", "metallic_roughness_texture", "emissive_texture"];
+    let mut json = serde_json::json!({"surface":"mask", "alpha_cutoff":0.37, "normal_scale":0.2, "shader":"toon", "emissive":[0.0,0.5,1.0], "emissive_strength":3.0});
+    for (i, map) in MaterialMap::ALL.into_iter().enumerate() {
+        json[keys[i]] = "Assets/Textures/Tile.png".into();
+        p.state.custom_textures.push((p.state.rel_path(&source), 8 + i as u32, map));
+    }
+    fs::write(&path, json.to_string()).unwrap();
+    p.state.refresh_assets();
+    let before = MeshRenderer { base_color: [0.4, 0.6, 0.8, 0.0], ..Default::default() };
+    p.app.world.entity_mut(p.entity).insert(before);
+    let h = p.history();
+    p.click("MaterialPickBtn");
+    p.tap(KeyCode::Enter);
+    let applied = p.mesh();
+    assert_eq!(MaterialMap::ALL.map(|map| map.layer(&applied)), [8, 9, 10, 11]);
+    assert_eq!((applied.base_color, applied.shading_model, applied.emissive), (before.base_color, 1, [0.0, 1.5, 3.0]));
+    assert_eq!((applied.alpha_cutoff, applied.normal_scale, applied.transparent), (0.37, 0.2, false));
+    for map in MaterialMap::ALL {
+        p.click(map.button());
+        p.tap(KeyCode::Enter);
+        assert_eq!(map.layer(&p.mesh()), 0);
+        p.undo();
+        assert_eq!(p.mesh(), applied);
+    }
+    p.undo();
+    let unchanged = p.history();
+    assert_eq!(unchanged, (h.0, 2));
+    for invalid in [r#"{"emissive":[3.0e38,0,0],"emissive_strength":4}"#, r#"{"normal_texture":"Assets/Textures/Missing.png"}"#, r#"{"base_color_texture":"../Tile.png"}"#] {
+        fs::write(&path, invalid).unwrap();
+        p.state.open_asset(&path, &mut p.app, None);
+        assert_eq!(p.mesh(), before);
+        assert_eq!(p.history(), unchanged);
+    }
+    p.redo();
+    assert_eq!(p.mesh(), applied);
+    p.redo();
+    assert_eq!(p.mesh().emissive_tex, 0);
 }

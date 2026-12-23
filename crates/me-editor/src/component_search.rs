@@ -1,4 +1,4 @@
-//! Filter and keyboard navigation for Inspector component, mesh and texture pickers.
+//! Filter and keyboard navigation for Inspector component, mesh, material and texture pickers.
 
 use crate::{kit, menu_engine::{MenuEntry, item_ex}, state::{EditorState, OpenMenu}};
 use me_app::App;
@@ -14,11 +14,11 @@ pub(crate) struct Search {
     query: String,
     index: Option<usize>,
     first: usize,
-    textures: std::sync::OnceLock<Vec<MenuEntry>>,
+    assets: std::sync::OnceLock<Vec<MenuEntry>>,
 }
 
 pub(crate) fn active(menu: OpenMenu) -> bool {
-    matches!(menu, OpenMenu::AddComponent | OpenMenu::MeshPick | OpenMenu::AlbedoTexPick | OpenMenu::NormalTexPick)
+    matches!(menu, OpenMenu::AddComponent | OpenMenu::MeshPick | OpenMenu::MaterialPick | OpenMenu::TexturePick(_))
 }
 
 pub(crate) fn reset(state: &mut EditorState) {
@@ -31,7 +31,7 @@ pub(crate) fn reset(state: &mut EditorState) {
 fn changed(state: &mut EditorState) {
     state.component_search.index = None;
     state.component_search.first = 0;
-    state.component_search.textures.take();
+    state.component_search.assets.take();
     state.submenu_id = None;
     state.nested_submenu_id = None;
 }
@@ -92,6 +92,7 @@ pub(crate) fn entries(state: &EditorState, app: &App) -> (Vec<MenuEntry>, Option
         let message = match state.open_menu {
             OpenMenu::AddComponent => "No matching components",
             OpenMenu::MeshPick => "No matching meshes",
+            OpenMenu::MaterialPick => "No matching materials",
             _ => "No matching textures",
         };
         return (vec![item_ex("AddComp_NoMatches", None, message, "", false, false)], None);
@@ -106,8 +107,8 @@ fn results<'a>(state: &'a EditorState, app: &App) -> std::borrow::Cow<'a, [MenuE
     let search = &state.component_search;
     let mesh = state.inspected_entity().and_then(|e| app.world.get::<me_render::MeshRenderer>(e));
     let entries = match state.open_menu {
-        OpenMenu::AlbedoTexPick | OpenMenu::NormalTexPick => {
-            return Cow::Borrowed(search.textures.get_or_init(|| crate::menus::texture_entries(state, mesh, &search.query)));
+        OpenMenu::TexturePick(_) | OpenMenu::MaterialPick => {
+            return Cow::Borrowed(search.assets.get_or_init(|| crate::menus::asset_entries(state, mesh, &search.query)));
         }
         OpenMenu::MeshPick => crate::menus::mesh_entries(mesh, state),
         _ => crate::menus::build_component_menu_tree(state, app, state.inspected_entity().is_some()),
@@ -159,7 +160,7 @@ pub(crate) fn key(code: Option<KeyCode>, entered: Option<&str>, ctrl: bool, alt:
                         Some(KeyCode::PageUp) => position.saturating_sub(VISIBLE),
                         Some(KeyCode::PageDown) => (position + VISIBLE).min(enabled.len() - 1),
                         Some(KeyCode::ArrowUp) => (position + enabled.len() - 1) % enabled.len(),
-                        _ if !filtering(&state.component_search) => 0,
+                        _ if state.open_menu == OpenMenu::AddComponent && !filtering(&state.component_search) => 0,
                         _ => (position + 1) % enabled.len(),
                     };
                     let index = enabled[next].0;
@@ -169,7 +170,7 @@ pub(crate) fn key(code: Option<KeyCode>, entered: Option<&str>, ctrl: bool, alt:
                     state.submenu_id = None;
                     state.nested_submenu_id = None;
                 }
-                _ if filtering(&state.component_search) && enabled[position].0 == selected => {
+                _ if (state.open_menu != OpenMenu::AddComponent || filtering(&state.component_search)) && enabled[position].0 == selected => {
                     let id = enabled[position].1.to_owned();
                     state.close_menus();
                     crate::control_actions::handle_unity_command(&id, state, app, renderer);
@@ -186,7 +187,8 @@ pub(crate) fn key(code: Option<KeyCode>, entered: Option<&str>, ctrl: bool, alt:
 pub(crate) fn input(tree: &mut UiTree, state: &EditorState, menu: UiNodeId) {
     let hint = match state.open_menu {
         OpenMenu::MeshPick => "Search meshes...",
-        OpenMenu::AlbedoTexPick | OpenMenu::NormalTexPick => "Search textures...",
+        OpenMenu::MaterialPick => "Search materials...",
+        OpenMenu::TexturePick(_) => "Search textures...",
         _ => "Search components...",
     };
     let id = kit::search_box(tree, INPUT, &state.component_search.query, hint, true, &state.ime_preedit);

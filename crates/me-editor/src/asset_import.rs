@@ -157,15 +157,15 @@ struct V1MeshRenderer {
 }
 
 #[derive(Deserialize, Default)]
-struct V1MaterialFile {
+pub(crate) struct V1MaterialFile {
     #[serde(default)]
     shader: String,
     #[serde(default)]
     surface: String,
     #[serde(default = "default_cutoff")]
     alpha_cutoff: f32,
-    #[serde(default = "default_white4")]
-    base_color: [f32; 4],
+    #[serde(default)]
+    base_color: Option<[f32; 4]>,
     #[serde(default = "default_one")]
     metallic: f32,
     #[serde(default = "default_one")]
@@ -186,6 +186,24 @@ struct V1MaterialFile {
     metallic_roughness_texture: String,
     #[serde(default)]
     emissive_texture: String,
+}
+
+impl V1MaterialFile {
+    pub(crate) fn textures(&self) -> [&str; 4] { [&self.base_color_texture, &self.normal_texture, &self.metallic_roughness_texture, &self.emissive_texture] }
+
+    pub(crate) fn parameters(&self, fallback: [f32; 4], night: bool) -> MeshRenderer {
+        let base_color = self.base_color.unwrap_or(fallback);
+        let shading_model = match self.shader.as_str() { "toon" => 1, "unlit" => 2, "standard" => 3, _ => 0 };
+        let strength = if night { self.emissive_strength * 1.25 } else { self.emissive_strength };
+        let surface = self.surface.to_ascii_lowercase();
+        let cutout = matches!(surface.as_str(), "mask" | "cutout" | "alpha_test");
+        let transparent = matches!(surface.as_str(), "transparent" | "blend") || (!cutout && base_color[3] < 0.96);
+        MeshRenderer {
+            base_color, shading_model, metallic: self.metallic, roughness: self.roughness, emissive: self.emissive.map(|v| v * strength),
+            alpha_cutoff: if cutout { self.alpha_cutoff.clamp(0.05, 0.95) } else { 0.0 },
+            double_sided: self.double_sided || cutout || transparent, transparent, normal_scale: self.normal_scale, ..Default::default()
+        }
+    }
 }
 
 fn default_true() -> bool { true }
@@ -815,41 +833,9 @@ fn load_orca_mscene(
                 .and_then(|m| emissive_layers.get(&m.emissive_texture).copied())
                 .unwrap_or(0);
 
-            let (base_color, metallic, roughness, emissive, shading_model, alpha_cutoff, double_sided, transparent, normal_scale) =
-                if let Some(m) = mat {
-                    let s_model = match m.shader.as_str() {
-                        "toon" => 1,
-                        "unlit" => 2,
-                        "standard" => 3,
-                        _ => 0,
-                    };
-                    let em_mul = if is_night { m.emissive_strength * 1.25 } else { m.emissive_strength };
-                    let em = [
-                        m.emissive[0] * em_mul,
-                        m.emissive[1] * em_mul,
-                        m.emissive[2] * em_mul,
-                    ];
-                    let is_cutout = m.surface.eq_ignore_ascii_case("mask")
-                        || m.surface.eq_ignore_ascii_case("cutout")
-                        || m.surface.eq_ignore_ascii_case("alpha_test");
-                    let is_transparent = m.surface.eq_ignore_ascii_case("transparent")
-                        || m.surface.eq_ignore_ascii_case("blend")
-                        || (!is_cutout && m.base_color[3] < 0.96);
-                    let cutoff = if is_cutout { m.alpha_cutoff.clamp(0.05, 0.95) } else { 0.0 };
-                    (
-                        m.base_color,
-                        m.metallic,
-                        m.roughness,
-                        em,
-                        s_model,
-                        cutoff,
-                        m.double_sided || is_cutout || is_transparent,
-                        is_transparent,
-                        m.normal_scale,
-                    )
-                } else {
-                    ([1.0, 1.0, 1.0, 1.0], 0.08, 0.62, [0.0; 3], 0, 0.0, false, false, 1.0)
-                };
+            let material = mat.map(|m| m.parameters(default_white4(), is_night)).unwrap_or_else(|| MeshRenderer {
+                base_color: [1.0; 4], metallic: 0.08, roughness: 0.62, ..Default::default()
+            });
 
             let short_name = ent.name.rsplit('/').next().unwrap_or(&ent.name).to_owned();
             if first_mesh_name.is_none() {
@@ -861,29 +847,16 @@ fn load_orca_mscene(
             app.world.spawn((
                 SceneName(short_name),
                 MeshRenderer {
-                    mesh_id,
-                    base_color,
-                    metallic,
-                    roughness,
-                    emissive,
-                    shading_model,
-                    albedo_tex,
-                    normal_tex,
-                    orm_tex,
-                    emissive_tex,
-                    alpha_cutoff,
-                    double_sided,
-                    transparent,
-                    normal_scale,
-                    cast_shadows: if !mr.cast_shadows || transparent {
+                    mesh_id, albedo_tex, normal_tex, orm_tex, emissive_tex,
+                    cast_shadows: if !mr.cast_shadows || material.transparent {
                         ShadowCastingMode::Off
-                    } else if double_sided {
+                    } else if material.double_sided {
                         ShadowCastingMode::TwoSided
                     } else {
                         ShadowCastingMode::On
                     },
                     receive_shadows: mr.receive_shadows,
-                    ..Default::default()
+                    ..material
                 },
                 tr,
                 WorldTransform::IDENTITY,

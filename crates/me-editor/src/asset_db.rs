@@ -48,6 +48,7 @@ fn applied_slices(path: &Path) -> Option<AssetMeta> {
 }
 
 mod material;
+pub(crate) use material::MaterialMap;
 
 impl EditorState {
     pub(crate) fn prefab_workspace_source(&self, path: &Path) -> Result<PrefabSourceRef, String> {
@@ -177,7 +178,7 @@ impl EditorState {
     }
 
     pub fn refresh_assets(&mut self) {
-        if matches!(self.open_menu, crate::state::OpenMenu::AlbedoTexPick | crate::state::OpenMenu::NormalTexPick) { self.close_menus(); }
+        if matches!(self.open_menu, crate::state::OpenMenu::TexturePick(_) | crate::state::OpenMenu::MaterialPick) { self.close_menus(); }
         crate::render_texture_actions::refresh(self);
         self.script_ui.invalidate_assets();
         self.sprite_normal_runtime.clear();
@@ -549,40 +550,7 @@ impl EditorState {
             self.load_mscene_path_into_viewport(path, app, renderer);
         } else if name.ends_with(".prefab.ron") {
             if let Err(error) = self.open_prefab_asset(path, app, Vec3::new(0.6, 0.0, 0.4)) { self.log("ERR", format!("Instantiate Prefab '{name}' failed: {error}")); }
-        } else if ext == "mmat" {
-            #[derive(serde::Deserialize, Default)]
-            struct JsonMmat {
-                #[serde(default)]
-                base_color: [f32; 4],
-                #[serde(default)]
-                metallic: f32,
-                #[serde(default)]
-                roughness: f32,
-                #[serde(default)]
-                emissive: [f32; 3],
-                #[serde(default)]
-                emissive_strength: f32,
-            }
-            if let Some(m) = std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str::<JsonMmat>(&s).ok()) {
-                if let Some(e) = self.inspected_entity()
-                    && let Some(mut mr) = app.world.get::<MeshRenderer>(e).copied()
-                {
-                    if m.base_color[3] > 0.0 {
-                        mr.base_color = m.base_color;
-                    }
-                    mr.metallic = m.metallic.clamp(0.0, 1.0);
-                    mr.roughness = m.roughness.clamp(0.04, 1.0);
-                    let es = if m.emissive_strength > 0.0 { m.emissive_strength } else { 1.0 };
-                    mr.emissive = [m.emissive[0] * es, m.emissive[1] * es, m.emissive[2] * es];
-                    crate::inspector_actions::fields::mesh(self, app, e, |target| *target = mr);
-                } else {
-                    self.open_dock_panel("inspector", "Inspector", &["lighting"]);
-                    self.log("INFO", format!("Inspecting material '{name}' (select a Mesh to apply)"));
-                }
-            } else {
-                self.log("ERR", format!("Invalid PBR material '{name}'"));
-            }
-        } else if name.ends_with(".mat.ron") {
+        } else if ext == "mmat" || name.to_ascii_lowercase().ends_with(".mat.ron") {
             if let Err(err) = self.apply_material(path, app, renderer) { self.log("ERR", format!("Apply '{name}' failed: {err}")); }
         } else if me_asset::SpriteRig2DAsset::is_asset_path(path) {
             crate::control_actions::inspect_asset(self, path.to_owned());
@@ -636,7 +604,7 @@ impl EditorState {
             if let Some(idx) = self.asset_index.iter().position(|e| e.path == path)
                 && self.inspected_entity().and_then(|e| app.world.get::<MeshRenderer>(e)).is_some()
             {
-                self.assign_project_texture(idx, is_normal, app, renderer);
+                self.assign_project_texture(idx, if is_normal { MaterialMap::Normal } else { MaterialMap::Base }, app, renderer);
             } else {
                 self.open_dock_panel("inspector", "Inspector", &["lighting"]);
                 self.log("INFO", format!("Opened texture '{name}' in Inspector"));

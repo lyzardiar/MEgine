@@ -330,13 +330,13 @@ pub fn attach_active_popover(
         OpenMenu::DockTabContext => ("__ANCHOR__", build_dock_tab_context_menu(state)),
         OpenMenu::ConsoleContext => ("__CONTEXT__", build_console_context_menu(state)),
         OpenMenu::AnimatorContext => ("__CONTEXT__", crate::context_menus::build_animator_context_menu(state)),
-        OpenMenu::AddComponent | OpenMenu::MeshPick | OpenMenu::AlbedoTexPick | OpenMenu::NormalTexPick => {
+        OpenMenu::AddComponent | OpenMenu::MeshPick | OpenMenu::MaterialPick | OpenMenu::TexturePick(_) => {
             let (entries, focus) = crate::component_search::entries(state, app);
             search_focus = focus;
             let anchor = match state.open_menu {
                 OpenMenu::MeshPick => "InspMeshField",
-                OpenMenu::AlbedoTexPick => "AlbedoTexPickBtn",
-                OpenMenu::NormalTexPick => "NormalTexPickBtn",
+                OpenMenu::MaterialPick => "MaterialPickBtn",
+                OpenMenu::TexturePick(map) => map.button(),
                 _ => "OpenAddCompBtn",
             };
             (anchor, entries)
@@ -582,27 +582,29 @@ pub(crate) fn mesh_entries(mesh: Option<&MeshRenderer>, state: &EditorState) -> 
     list
 }
 
-pub(crate) fn texture_entries(state: &EditorState, mesh: Option<&MeshRenderer>, query: &str) -> Vec<MenuEntry> {
-    let normal = state.open_menu == OpenMenu::NormalTexPick;
-    let prefix = if normal { "PickNormTex" } else { "PickAlbTex" };
-    let layer = mesh.map_or(0, |m| if normal { m.normal_tex } else { m.albedo_tex });
-    let selected = state.custom_textures.iter().find(|(_, id, n)| *id == layer && *n == normal).map(|(key, _, _)| key);
+pub(crate) fn asset_entries(state: &EditorState, mesh: Option<&MeshRenderer>, query: &str) -> Vec<MenuEntry> {
+    let map = match state.open_menu { OpenMenu::TexturePick(map) => Some(map), _ => None };
+    let prefix = map.map_or("PickMaterial", |map| map.prefix());
+    let selected = map.and_then(|map| state.texture_path(map.layer(mesh?), map));
     let query = query.to_lowercase();
     let words: Vec<_> = query.split_whitespace().collect();
     let matches = |text: &str| words.iter().all(|word| text.contains(word));
     let mut files = Vec::new();
-    for (idx, e) in state.asset_index.iter().enumerate() {
-        if e.is_dir || !matches!(e.ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "tga") { continue; }
+    let accepts = if map.is_some() { crate::state::DiskAssetEntry::is_material_texture } else { crate::state::DiskAssetEntry::is_material };
+    for (idx, e) in state.asset_index.iter().enumerate().filter(|(_, e)| accepts(e)) {
         let path = state.rel_path(&e.path);
         if words.is_empty() || matches(&path.to_lowercase()) { files.push((e.name.as_str(), path, idx)); }
     }
     files.sort_unstable();
     let mut out = Vec::with_capacity(files.len() + 1);
-    let none = if normal { "None (Flat Normal)" } else { "None (White)" };
-    if matches(&none.to_lowercase()) { out.push(item_ex(format!("{prefix}_None"), Some(ic::X), none, "", true, layer == 0)); }
+    if let Some(map) = map {
+        let none = map.empty_label();
+        if matches(&none.to_lowercase()) { out.push(item_ex(format!("{prefix}_None"), Some(ic::X), none, "", true, mesh.is_some_and(|m| map.layer(m) == 0))); }
+    }
     for (name, path, idx) in files {
         let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
-        out.push(item_ex(format!("{prefix}_Asset_{idx}"), Some(ic::IMAGE), name, dir, true, selected == Some(&path)));
+        let icon = if map.is_some() { ic::IMAGE } else { ic::CIRCLE };
+        out.push(item_ex(format!("{prefix}_Asset_{idx}"), Some(icon), name, dir, true, selected == Some(path.as_str())));
     }
     out
 }

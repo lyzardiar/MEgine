@@ -240,7 +240,7 @@ pub struct EditorState {
     pub mesh_registry_snapshot: Vec<MeshMetadata>,
     pub inspected_glb_meta: RefCell<Option<(PathBuf, MeshMetadata)>>,
     pub(crate) skin_ui: crate::inspector_skinned_3d::SkinUi,
-    pub custom_textures: Vec<(String, u32, bool)>,
+    pub custom_textures: Vec<(String, u32, crate::asset_db::MaterialMap)>,
 
     pub color_target: Option<ColorTarget>,
     pub context_comp: Option<CompKind>,

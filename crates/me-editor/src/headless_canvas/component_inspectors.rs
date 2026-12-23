@@ -88,10 +88,11 @@ fn component_inspectors_offscreen() {
         editor.capture_tree(&tree, None, &output.join(format!("AddComponent-{width}.png"))).unwrap();
         key(&mut editor, KeyCode::Escape, ModifiersState::empty());
     }
-    texture_roundtrip(&mut editor, &output);
+    texture_roundtrip(editor, &output);
 }
 
-fn texture_roundtrip(editor: &mut Verification, output: &std::path::Path) {
+fn texture_roundtrip(mut editor: Verification, output: &std::path::Path) {
+    use crate::asset_db::MaterialMap;
     use me_asset::{AssetMeta, ImporterKind};
     use me_render::MeshRenderer;
     let project = output.canonicalize().unwrap().join("texture-project");
@@ -102,24 +103,45 @@ fn texture_roundtrip(editor: &mut Verification, output: &std::path::Path) {
     editor.state.project_root = project.clone();
     editor.state.open_project_assets_dir(project.join("assets"));
     let entity = editor.state.selected.unwrap();
-    for (index, id) in ["AlbedoTexPickBtn", "NormalTexPickBtn"].into_iter().enumerate() {
-        click(editor, id);
+    for map in MaterialMap::ALL {
+        click(&mut editor, map.button());
         editor.controls.handle_ime_commit("stone surface", &mut editor.state);
-        if index == 0 { editor.capture(&output.join("TexturePicker.png")).unwrap(); }
-        key(editor, KeyCode::Enter, ModifiersState::empty());
+        if map == MaterialMap::Base { editor.capture(&output.join("TexturePicker.png")).unwrap(); }
+        key(&mut editor, KeyCode::Enter, ModifiersState::empty());
     }
     let assigned = *editor.app.world.get::<MeshRenderer>(entity).unwrap();
-    assert!(assigned.albedo_tex > 0 && assigned.normal_tex > 0);
-    click(editor, "SaveMatAssetBtn");
+    assert!(MaterialMap::ALL.into_iter().all(|map| map.layer(&assigned) > 0));
+    click(&mut editor, "SaveMatAssetBtn");
     let mat = editor.state.selected_asset.clone().unwrap();
     assert!(AssetMeta::sidecar_path(&mat).is_file());
-    editor.app.world.entity_mut(entity).insert(MeshRenderer::default());
-    editor.state.custom_textures.clear();
-    editor.state.open_asset(&mat, &mut editor.app, Some(&mut editor.compositor.scene_renderer));
-    let loaded = *editor.app.world.get::<MeshRenderer>(entity).unwrap();
-    assert!(loaded.albedo_tex > 0 && loaded.normal_tex > 0);
-    assert_eq!(editor.state.custom_textures.len(), 2);
+    let gpu = editor.gpu.clone();
+    let dimensions = editor.dimensions;
+    drop(editor);
+
+    let moved = source.with_file_name("Moved.png");
+    std::fs::rename(&source, &moved).unwrap();
+    std::fs::rename(AssetMeta::sidecar_path(&source), AssetMeta::sidecar_path(&moved)).unwrap();
+    let mut reopened = Verification::with_gpu(&project, dimensions, gpu);
+    let target = reopened.entity("HeroSphere");
+    reopened.state.select_entity(Some(target), &reopened.app);
+    reopened.state.show_material_preview = false;
+    reopened.app.world.entity_mut(target).insert(MeshRenderer::default());
+    let renderer = &mut reopened.compositor.scene_renderer;
+    assert_ne!(renderer.upload_albedo_rgba(1, 1, &[255; 4]), 0);
+    click(&mut reopened, "MaterialPickBtn");
+    reopened.controls.handle_ime_commit("materials herosphere", &mut reopened.state);
+    reopened.capture(&output.join("MaterialPicker.png")).unwrap();
+    key(&mut reopened, KeyCode::Enter, ModifiersState::empty());
+    let loaded = *reopened.app.world.get::<MeshRenderer>(target).unwrap();
+    assert_ne!(assigned.albedo_tex, loaded.albedo_tex);
+    for map in MaterialMap::ALL {
+        assert!(map.layer(&loaded) > 0);
+        assert_eq!(reopened.state.texture_path(map.layer(&loaded), map), Some("assets/Stone/Moved.png"));
+    }
+    assert_eq!(reopened.state.custom_textures.len(), 4);
     assert_eq!(loaded.base_color, assigned.base_color);
-    editor.state.undo(&mut editor.app).unwrap();
-    assert_eq!(editor.app.world.get::<MeshRenderer>(entity), Some(&MeshRenderer::default()));
+    reopened.state.undo(&mut reopened.app).unwrap();
+    assert_eq!(reopened.app.world.get::<MeshRenderer>(target), Some(&MeshRenderer::default()));
+    reopened.state.redo(&mut reopened.app).unwrap();
+    assert_eq!(reopened.app.world.get::<MeshRenderer>(target), Some(&loaded));
 }

@@ -51,6 +51,7 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("mesh.enabled", &["MrEnabledToggle"]), ("mesh.receive_shadows", &["MrRecvShadowsToggle"]), ("mesh.dynamic_occlusion", &["MrDynOccToggle"]),
     ("mesh.mesh_id", &["InspMeshField"]), ("mesh.metallic", &["Slider_Metallic_Val", "Slider_Metallic"]), ("mesh.roughness", &["Slider_Roughness_Val", "Slider_Roughness"]),
     ("mesh.normal_scale", &["Slider_NormalScale_Val", "Slider_NormalScale"]), ("mesh.albedo_tex", &["AlbedoTexPickBtn"]), ("mesh.normal_tex", &["NormalTexPickBtn"]),
+    ("mesh.orm_tex", &["OrmTexPickBtn"]), ("mesh.emissive_tex", &["EmissionTexPickBtn"]),
     ("mesh.shading_model", &["CycleShaderBtn"]), ("mesh.cast_shadows", &["ShadowModePickBtn"]),
     ("dir_light.color", &["OpenColor_Directional"]), ("point_light.color", &["OpenColor_Light"]),
     ("spot_light.enabled", &["SpotEnabledToggle"]), ("spot_light.cast_shadows", &["SpotShadowsToggle"]),

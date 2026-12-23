@@ -180,16 +180,21 @@ pub fn handle_inspector_command(
         _ => {}
     }
 
-    if let Some(idx) = name.strip_prefix("PickAlbTex_Asset_").and_then(|s| s.parse::<usize>().ok()) {
-        state.assign_project_texture(idx, false, app, renderer);
-        return true;
-    }
-    if let Some(idx) = name.strip_prefix("PickNormTex_Asset_").and_then(|s| s.parse::<usize>().ok()) {
-        state.assign_project_texture(idx, true, app, renderer);
-        return true;
-    }
-
     let Some(e) = state.inspected_entity() else { return false };
+    if let Some((prefix, suffix)) = name.split_once('_') {
+        let index = suffix.strip_prefix("Asset_").and_then(|s| s.parse::<usize>().ok());
+        if prefix == "PickMaterial" {
+            if let Some(path) = index.and_then(|i| state.asset_index.get(i)).filter(|a| a.is_material()).map(|a| a.path.clone()) {
+                state.open_asset(&path, app, renderer);
+            }
+            return true;
+        }
+        if let Some(map) = crate::asset_db::MaterialMap::ALL.into_iter().find(|map| prefix == map.prefix()) {
+            if let Some(idx) = index { state.assign_project_texture(idx, map, app, renderer); }
+            if suffix == "None" { fields::mesh(state, app, e, |m| map.set(m, 0)); }
+            return true;
+        }
+    }
     if name.starts_with("LightType_") { components::change_light(name, state, app, e); return true; }
     if name.starts_with("CompCtx_") && components::context(name, state, app, e) { return true; }
 
@@ -212,8 +217,6 @@ pub fn handle_inspector_command(
         "MrDynOccToggle" => fields::mesh(state, app, e, |m| m.dynamic_occlusion = !m.dynamic_occlusion),
         "MatTransparentToggle" => fields::mesh(state, app, e, |m| m.transparent = !m.transparent),
         "MatDoubleSidedToggle" => fields::mesh(state, app, e, |m| m.double_sided = !m.double_sided),
-        "PickAlbTex_None" => fields::mesh(state, app, e, |m| m.albedo_tex = 0),
-        "PickNormTex_None" => fields::mesh(state, app, e, |m| m.normal_tex = 0),
         "SpotEnabledToggle" | "SpotShadowsToggle" => fields::edit(state, app, e, CompKind::SpotLight, |v| {
             if let Value::Spot(light) = v {
                 if name == "SpotEnabledToggle" { light.enabled = !light.enabled; } else { light.cast_shadows = !light.cast_shadows; }

@@ -1,6 +1,6 @@
 //! Unity-aligned 3-part Mesh Inspector + Interactive Dual-Mode 3D Preview + GLB Model Importer:
 //! 1. `Mesh Filter` component: Mesh picker (6 built-ins + project GLBs) + embedded Topology/VRAM/AABB card
-//! 2. `Mesh Renderer` component: `[x]` enabled toggle, `Materials` (`Save .mat.ron`), `Lighting` (`Cast/Receive Shadows`),
+//! 2. `Mesh Renderer` component: `[x]` enabled toggle, `Materials` (copy from asset, save instance), `Lighting` (`Cast/Receive Shadows`),
 //!    `Additional Settings` (`Dynamic Occlusion` + live transformed `World Bounds`)
 //! 3. `Material (Shader)` foldout: Shader dropdown, `Base Map` + `Base Color`, `Metallic`, `Roughness`,
 //!    `Normal Map` + `Scale`, `Emission`, `UV Tiling` & `UV Offset`
@@ -18,7 +18,7 @@ use me_app::App;
 use me_base::Vec3;
 use me_ecs::{Entity, WorldTransform};
 use me_render::{builtin_mesh_aabb, DebugViewMode, MeshMetadata, MeshRenderer};
-use me_scene::SceneName;
+use crate::asset_db::MaterialMap;
 use me_ui::icons::lucide as ic;
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::path::Path;
@@ -122,12 +122,11 @@ pub fn build_unity_mesh_sections(
 
         let mat_hdr = kit::text(tree, "MrMatHdr", "Materials", 11.0, pk::MUTED, FontKind::SansSemibold, None);
         tree.add_child(sec, mat_hdr);
-        let ent_name = app.world.get::<SceneName>(e).map(|n| n.0.as_str()).unwrap_or("Default");
-        let mr_row = crate::insp_widgets::property_rows(tree, sec, "MrMatElem0", "Element 0", 180.0, 4.0).1;
-        let mf = kit::text_grow(tree, "MrMatElem0::v", &format!("{ent_name}Mat (Instance)"), 11.5, pk::HI, FontKind::Sans);
-        let save_btn = kit::text_btn(tree, state, "SaveMatAssetBtn", Some(ic::SAVE), "Save .mat.ron", false, 22.0, true, false, pk::PINK);
-        tree.add_child(mr_row, mf);
-        tree.add_child(mr_row, save_btn);
+        let mr_row = crate::insp_widgets::property_rows(tree, sec, "MrMatElem0", "Element 0", 168.0, 4.0).1;
+        let picker = picker_field(tree, state, "MaterialPickBtn", Some((ic::CIRCLE, pk::PINK)), "Copy from...", state.open_menu == OpenMenu::MaterialPick);
+        let save = kit::text_btn(tree, state, "SaveMatAssetBtn", None, "Save As", false, 20.0, true, false, pk::HI);
+        tree.add_child(mr_row, picker);
+        tree.add_child(mr_row, save);
 
         let lt_hdr = kit::text(tree, "MrLightHdr", "Lighting & Shadows", 11.0, pk::MUTED, FontKind::SansSemibold, None);
         tree.add_child(sec, lt_hdr);
@@ -186,17 +185,7 @@ pub fn build_unity_mesh_sections(
         checkbox_row(tree, sec, "MatDoubleSidedToggle", "Double Sided", mr.double_sided);
         inspector_slider(tree, state, sec, "Slider_AlphaCutoff", "Alpha Cutoff", mr.alpha_cutoff);
 
-        let alb_name = texture_layer_label(state, mr.albedo_tex, false);
-        let ar = prop_row(tree, sec, "AlbedoTexRow", "Base Map");
-        let af = picker_field(
-            tree,
-            state,
-            "AlbedoTexPickBtn",
-            Some((ic::IMAGE, pk::IC_IMAGE)),
-            &alb_name,
-            state.open_menu == OpenMenu::AlbedoTexPick,
-        );
-        tree.add_child(ar, af);
+        texture_row(tree, state, sec, mr, MaterialMap::Base, "AlbedoTexRow", "Base Map");
 
         let cr = prop_row(tree, sec, "AlbedoRow", "Base Color");
         let sw = color_swatch_btn(tree, state, "OpenColor_Base", mr.base_color);
@@ -205,21 +194,13 @@ pub fn build_unity_mesh_sections(
         inspector_slider(tree, state, sec, "Slider_Metallic", "Metallic", mr.metallic);
         inspector_slider(tree, state, sec, "Slider_Roughness", "Roughness", mr.roughness);
 
-        let nrm_name = texture_layer_label(state, mr.normal_tex, true);
-        let nr = prop_row(tree, sec, "NormalTexRow", "Normal Map");
-        let nf = picker_field(
-            tree,
-            state,
-            "NormalTexPickBtn",
-            Some((ic::IMAGE, pk::IC_IMAGE)),
-            &nrm_name,
-            state.open_menu == OpenMenu::NormalTexPick,
-        );
-        tree.add_child(nr, nf);
+        texture_row(tree, state, sec, mr, MaterialMap::Orm, "OrmTexRow", "ORM Map");
+        texture_row(tree, state, sec, mr, MaterialMap::Normal, "NormalTexRow", "Normal Map");
         if mr.normal_tex > 0 {
             inspector_slider(tree, state, sec, "Slider_NormalScale", "Normal Scale", mr.normal_scale);
         }
 
+        texture_row(tree, state, sec, mr, MaterialMap::Emission, "EmissionTexRow", "Emission Map");
         let er = prop_row(tree, sec, "EmissiveRow", "Emission");
         let esw = color_swatch_btn(tree, state, "OpenColor_Emissive", [mr.emissive[0], mr.emissive[1], mr.emissive[2], 1.0]);
         tree.add_child(er, esw);
@@ -398,14 +379,14 @@ fn compute_world_bounds(wt: &WorldTransform, min: [f32; 3], max: [f32; 3]) -> (V
     ((wmin + wmax) * 0.5, (wmax - wmin).abs())
 }
 
-fn texture_layer_label(state: &EditorState, layer: u32, is_normal: bool) -> String {
-    if layer == 0 {
-        return if is_normal { "None (Flat)".into() } else { "None (White)".into() };
-    }
-    if let Some((name, _, _)) = state.custom_textures.iter().find(|(_, lid, nrm)| *lid == layer && *nrm == is_normal) {
-        return name.rsplit('/').next().unwrap_or(name).into();
-    }
-    format!("Texture Layer #{layer}")
+fn texture_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, mr: &MeshRenderer, map: MaterialMap, row: &str, label: &str) {
+    let layer = map.layer(mr);
+    let value = if layer == 0 { map.empty_label().to_owned() }
+        else if let Some(path) = state.texture_path(layer, map) { path.rsplit('/').next().unwrap_or(path).to_owned() }
+        else { format!("Texture Layer #{layer}") };
+    let row = crate::insp_widgets::property_rows(tree, parent, row, label, 125.0, 4.0).1;
+    let field = picker_field(tree, state, map.button(), Some((ic::IMAGE, pk::IC_IMAGE)), &value, state.open_menu == OpenMenu::TexturePick(map));
+    tree.add_child(row, field);
 }
 
 fn uv_pair_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, prefix: &str, label: &str, v: [f32; 2]) {
