@@ -256,9 +256,13 @@ fn audio_editor_slider_is_one_undo_and_escape_reverts() {
 fn audio_editor_number_focus_and_non_destructive_mixer() {
     let (mut state, mut app, entity) = setup();
     state.audio.mixer_open = true;
-    let tree = build_inspector(&app, &state, 1600.0);
+    let tree = build_inspector(&app, &state, 660.0);
+    state.insp_scroll = (center(&tree, "AudioEdit_Volume")[1] - 150.0).max(0.0);
+    let tree = build_inspector(&app, &state, 660.0);
+    let [x, y] = center(&tree, "AudioEdit_Volume");
+    assert_eq!(crate::controls::hover_name(&tree, x, y), "AudioEdit_Volume");
     let mut controls = EditorInputController::default();
-    pointer(&mut controls, &tree, &mut state, &mut app, ElementState::Pressed, center(&tree, "AudioEdit_Volume"));
+    pointer(&mut controls, &tree, &mut state, &mut app, ElementState::Pressed, [x, y]);
     let key = |ctrl: &mut EditorInputController, state: &mut EditorState, app: &mut App, code, text| {
         ctrl.route_key(EditorKeyInput { code: Some(code), pressed: true, repeat: false, text }, state, app, None);
     };
@@ -270,7 +274,7 @@ fn audio_editor_number_focus_and_non_destructive_mixer() {
     assert_eq!(state.audio.number.as_ref().unwrap().text, "1.00");
     key(&mut controls, &mut state, &mut app, KeyCode::Escape, None);
     assert!(state.audio.number.is_none());
-    pointer(&mut controls, &tree, &mut state, &mut app, ElementState::Pressed, center(&tree, "AudioEdit_Volume"));
+    pointer(&mut controls, &tree, &mut state, &mut app, ElementState::Pressed, [x, y]);
     key(&mut controls, &mut state, &mut app, KeyCode::Digit3, Some("3.5"));
     key(&mut controls, &mut state, &mut app, KeyCode::Enter, None);
     assert_eq!(ADAPTER.source(&app, entity).unwrap().volume, 2.0);
