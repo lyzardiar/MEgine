@@ -146,7 +146,7 @@ pub(crate) fn add(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind)
     if let Some(value) = Value::defaults(kind) { commit(state, app, e, kind, value, "Add"); }
 }
 
-fn commit(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind, value: Value, verb: &str) {
+pub(crate) fn commit(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind, value: Value, verb: &str) {
     if state.locked_entities.contains(&e.to_bits()) || app.world.get_entity(e).is_err() { return; }
     if let Value::Transform(tr) = value { state.edit_transform(app, e, |live| *live = tr, verb); return; }
     if Value::read(app, e, kind).as_ref() == Some(&value) { return; }

@@ -425,7 +425,7 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
         if count == 0 { return false; }
         let current = fields.iter().position(|(name, _)| {
             if state.focused_input == FocusedInput::InspectorNumber {
-                return name.strip_prefix("Scrub_").is_some_and(|axis| state.numeric_field.as_deref() == Some(axis));
+                return crate::insp_widgets::number_control(name).is_some_and(|field| state.numeric_field.as_deref() == Some(field));
             }
             let focus = if state.focused_input == FocusedInput::InspectorCanvas { state.numeric_field.as_deref() } else { state.canvas_controls.focus.as_deref() };
             focus == Some(name.as_str()) || focus == Some(aspect::FIELD) && name == aspect::RATIO
@@ -474,8 +474,8 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
     } else if let Some(field) = sprite_neighbor { adaptive::reveal_tab(state, field); }
     if crate::insp_widgets::shared_tab_control(&field) {
         state.canvas_controls.focus = Some(field.clone());
-        if let Some(axis) = field.strip_prefix("Scrub_") {
-            crate::inspector_actions::begin_transform_edit(state, app, axis);
+        if let Some(id) = crate::insp_widgets::number_control(&field) {
+            crate::inspector_actions::begin_number_edit(state, app, id);
         } else if field == "Particle2DFoldComponent" {
             crate::inspector_particle_2d::focus_component(state);
         }

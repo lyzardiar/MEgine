@@ -295,6 +295,15 @@ impl AssetMeta {
         PathBuf::from(os)
     }
 
+    /// Publish a new asset and its metadata without replacing either existing file.
+    pub fn create_asset(asset_path: &Path, rel_path: &str, importer: ImporterKind, bytes: &[u8]) -> Result<Self, AssetError> {
+        let mut meta = Self::for_path(rel_path, importer);
+        meta.guid = AssetGuid::from_hash(crate::file::unique_name().as_bytes());
+        let text = ron::ser::to_string_pretty(&meta, ron::ser::PrettyConfig::default())?;
+        crate::file::publish_pair(asset_path, bytes, &Self::sidecar_path(asset_path), text.as_bytes())?;
+        Ok(meta)
+    }
+
     pub fn load_or_create(asset_path: &Path, rel_path: &str, importer: ImporterKind) -> Result<Self, AssetError> {
         if importer == ImporterKind::Font { return Ok(crate::font::import_path(asset_path, rel_path, None)?.0); }
         let sidecar = Self::sidecar_path(asset_path);
@@ -392,6 +401,30 @@ impl AssetDatabase {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn material_publication_never_overwrites_an_asset_or_an_orphan_sidecar() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts").join(format!("material-{}", crate::file::unique_name()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let asset = dir.join("Example.mat.ron");
+        let sidecar = AssetMeta::sidecar_path(&asset);
+        let save = || AssetMeta::create_asset(&asset, "Example.mat.ron", ImporterKind::Material, b"new");
+        std::fs::write(&asset, b"old").unwrap();
+        assert!(save().is_err());
+        assert_eq!(std::fs::read(&asset).unwrap(), b"old");
+        assert!(!sidecar.exists());
+        std::fs::remove_file(&asset).unwrap();
+        std::fs::write(&sidecar, b"reserved").unwrap();
+        assert!(save().is_err());
+        assert_eq!(std::fs::read(&sidecar).unwrap(), b"reserved");
+        assert!(!asset.exists());
+        std::fs::remove_file(&sidecar).unwrap();
+        let created = save().unwrap();
+        assert!(!created.guid.is_zero());
+        assert_eq!(AssetMeta::read(&asset, "", ImporterKind::Raw).unwrap().guid, created.guid);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     #[test]
     fn animation_sidecars_roundtrip_guid_and_importer() {

@@ -47,24 +47,7 @@ fn applied_slices(path: &Path) -> Option<AssetMeta> {
     (!meta.sprite.slices.is_empty()).then_some(meta)
 }
 
-fn default_tiling() -> [f32; 2] {
-    [1.0, 1.0]
-}
-
-#[derive(serde::Deserialize)]
-struct MaterialRonAsset {
-    base_color: [f32; 4],
-    metallic: f32,
-    roughness: f32,
-    #[serde(default)]
-    emissive: [f32; 3],
-    #[serde(default)]
-    shading_model: u32,
-    #[serde(default = "default_tiling")]
-    uv_tiling: [f32; 2],
-    #[serde(default)]
-    uv_offset: [f32; 2],
-}
+mod material;
 
 impl EditorState {
     pub(crate) fn prefab_workspace_source(&self, path: &Path) -> Result<PrefabSourceRef, String> {
@@ -194,6 +177,7 @@ impl EditorState {
     }
 
     pub fn refresh_assets(&mut self) {
+        if matches!(self.open_menu, crate::state::OpenMenu::AlbedoTexPick | crate::state::OpenMenu::NormalTexPick) { self.close_menus(); }
         crate::render_texture_actions::refresh(self);
         self.script_ui.invalidate_assets();
         self.sprite_normal_runtime.clear();
@@ -513,7 +497,7 @@ impl EditorState {
         loop {
             let fname = if idx == 1 { format!("{stem}.{ext}") } else { format!("{stem}_{idx}.{ext}") };
             let candidate = base.join(&fname);
-            if !candidate.exists() && (kind != "prefab" || !AssetMeta::sidecar_path(&candidate).exists()) {
+            if !candidate.exists() && (!matches!(kind, "prefab" | "material") || !AssetMeta::sidecar_path(&candidate).exists()) {
                 let result = if kind == "prefab" {
                     let prefab_name = fname.trim_end_matches(".prefab.ron");
                     let version = me_scene::SCENE_SCHEMA_VERSION;
@@ -524,6 +508,8 @@ impl EditorState {
 )"#);
                     me_asset::create_prefab_asset(&self.project_root, &self.rel_path(&candidate), content.as_bytes())
                         .map(|_| ()).map_err(|err| err.to_string())
+                } else if kind == "material" {
+                    AssetMeta::create_asset(&candidate, &self.rel_path(&candidate), ImporterKind::Material, content.as_bytes()).map(|_| ()).map_err(|err| err.to_string())
                 } else {
                     std::fs::write(&candidate, content).map_err(|err| err.to_string())
                 };
@@ -538,76 +524,6 @@ impl EditorState {
                 return;
             }
             idx += 1;
-        }
-    }
-
-    pub fn save_material_from_entity(&mut self, app: &App) {
-        let Some(e) = self.inspected_entity() else { return };
-        let Some(mr) = app.world.get::<MeshRenderer>(e) else { return };
-        let ent_name = app.world.get::<SceneName>(e).map(|n| n.0.as_str()).unwrap_or("Material");
-        let dir = self.assets_root.join("Materials");
-        let _ = std::fs::create_dir_all(&dir);
-        let out = dir.join(format!("{ent_name}.mat.ron"));
-        let body = format!(
-            "(\n    base_color: ({:.3}, {:.3}, {:.3}, {:.3}),\n    metallic: {:.3},\n    roughness: {:.3},\n    emissive: ({:.3}, {:.3}, {:.3}),\n    shading_model: {},\n    uv_tiling: ({:.3}, {:.3}),\n    uv_offset: ({:.3}, {:.3}),\n)\n",
-            mr.base_color[0], mr.base_color[1], mr.base_color[2], mr.base_color[3],
-            mr.metallic, mr.roughness,
-            mr.emissive[0], mr.emissive[1], mr.emissive[2],
-            mr.shading_model,
-            mr.uv_tiling[0], mr.uv_tiling[1], mr.uv_offset[0], mr.uv_offset[1],
-        );
-        match std::fs::write(&out, body) {
-            Ok(()) => {
-                self.refresh_assets();
-                self.selected_asset = Some(out.clone());
-                self.log("INFO", format!("Saved material -> '{}'", self.asset_rel(&out)));
-            }
-            Err(err) => self.log("ERR", format!("Save material failed: {err}")),
-        }
-    }
-
-    pub fn assign_project_texture(
-        &mut self,
-        asset_idx: usize,
-        is_normal: bool,
-        app: &mut App,
-        renderer: Option<&mut SceneRenderer>,
-    ) {
-        let Some(entry) = self.asset_index.get(asset_idx).cloned() else { return };
-        let Some(e) = self.inspected_entity() else { return };
-        let existing = self
-            .custom_textures
-            .iter()
-            .find(|(n, _, nrm)| *n == entry.name && *nrm == is_normal)
-            .map(|(_, lid, _)| *lid);
-        let layer_id = if let Some(lid) = existing {
-            lid
-        } else if let Some(r) = renderer
-            && let Ok(img) = image::open(&entry.path)
-        {
-            let rgba = img.to_rgba8();
-            let (w, h) = rgba.dimensions();
-            let lid = if is_normal {
-                r.upload_normal_rgba(w, h, rgba.as_raw())
-            } else {
-                r.upload_albedo_rgba(w, h, rgba.as_raw())
-            };
-            self.custom_textures.push((entry.name.clone(), lid, is_normal));
-            lid
-        } else {
-            return;
-        };
-        let key = if is_normal { "mesh.normal_tex" } else { "mesh.albedo_tex" };
-        if crate::prefab_input::edit(self, app, e, key, &layer_id) { return; }
-        if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
-            if is_normal {
-                mr.normal_tex = layer_id;
-            } else {
-                mr.albedo_tex = layer_id;
-            }
-            self.scene_dirty = true;
-            app.tick_edit_only();
-            self.log("INFO", format!("Assigned texture '{}' (layer #{layer_id})", entry.name));
         }
     }
 
@@ -658,11 +574,7 @@ impl EditorState {
                     mr.roughness = m.roughness.clamp(0.04, 1.0);
                     let es = if m.emissive_strength > 0.0 { m.emissive_strength } else { 1.0 };
                     mr.emissive = [m.emissive[0] * es, m.emissive[1] * es, m.emissive[2] * es];
-                    if crate::prefab_input::edit(self, app, e, "mesh", &me_scene::format::SerializedMeshRenderer::from(&mr)) { return; }
-                    app.world.entity_mut(e).insert(mr);
-                    self.scene_dirty = true;
-                    app.tick_edit_only();
-                    self.log("INFO", format!("Applied PBR material '{name}' to selected MeshRenderer"));
+                    crate::inspector_actions::fields::mesh(self, app, e, |target| *target = mr);
                 } else {
                     self.open_dock_panel("inspector", "Inspector", &["lighting"]);
                     self.log("INFO", format!("Inspecting material '{name}' (select a Mesh to apply)"));
@@ -671,29 +583,7 @@ impl EditorState {
                 self.log("ERR", format!("Invalid PBR material '{name}'"));
             }
         } else if name.ends_with(".mat.ron") {
-            match std::fs::read_to_string(path).ok().and_then(|s| ron::from_str::<MaterialRonAsset>(&s).ok()) {
-                Some(mat) => {
-                    if let Some(e) = self.inspected_entity()
-                        && let Some(mut mr) = app.world.get::<MeshRenderer>(e).copied()
-                    {
-                        mr.base_color = mat.base_color;
-                        mr.metallic = mat.metallic;
-                        mr.roughness = mat.roughness;
-                        mr.emissive = mat.emissive;
-                        mr.shading_model = mat.shading_model;
-                        mr.uv_tiling = mat.uv_tiling;
-                        mr.uv_offset = mat.uv_offset;
-                        if crate::prefab_input::edit(self, app, e, "mesh", &me_scene::format::SerializedMeshRenderer::from(&mr)) { return; }
-                        app.world.entity_mut(e).insert(mr);
-                        self.scene_dirty = true;
-                        app.tick_edit_only();
-                        self.log("INFO", format!("Applied material '{name}' to selected MeshRenderer"));
-                    } else {
-                        self.log("WARN", format!("Select a Mesh GameObject first to apply '{name}'"));
-                    }
-                }
-                None => self.log("ERR", format!("Invalid Material RON '{name}'")),
-            }
+            if let Err(err) = self.apply_material(path, app, renderer) { self.log("ERR", format!("Apply '{name}' failed: {err}")); }
         } else if me_asset::SpriteRig2DAsset::is_asset_path(path) {
             crate::control_actions::inspect_asset(self, path.to_owned());
             self.open_dock_panel("inspector", "Inspector", &["lighting"]);
@@ -706,12 +596,9 @@ impl EditorState {
             match std::fs::read_to_string(path).ok().and_then(|s| ron::from_str::<TimelinePlayer>(&s).ok()) {
                 Some(tl) => {
                     if let Some(e) = self.inspected_entity() {
-                        app.world.entity_mut(e).insert(tl);
-                        self.scene_dirty = true;
+                        crate::inspector_actions::components::commit(self, app, e, crate::state::CompKind::Timeline, crate::inspector_actions::components::Value::Timeline(Box::new(tl)), "Apply");
                         self.open_dock_panel("timeline", "Timeline", &["project", "console"]);
                         self.focus_panel = FocusPanel::Timeline;
-                        app.tick_edit_only();
-                        self.log("INFO", format!("Loaded Timeline clip '{name}' onto selected entity"));
                     } else {
                         self.log("WARN", format!("Select a GameObject first to attach '{name}'"));
                     }
@@ -722,14 +609,9 @@ impl EditorState {
             match std::fs::read_to_string(path).ok().and_then(|s| ron::from_str::<AnimatorController>(&s).ok()) {
                 Some(ctrl) => {
                     if let Some(e) = self.inspected_entity() {
-                        app.world.entity_mut(e).insert(ctrl);
-                        me_scene::skinning_3d::invalidate_skinning_instance(&mut app.world, e);
-                        self.sync_skinning_3d(app, None);
-                        self.scene_dirty = true;
+                        crate::inspector_actions::components::commit(self, app, e, crate::state::CompKind::Animator, crate::inspector_actions::components::Value::Animator(Box::new(ctrl)), "Apply");
                         self.open_dock_panel("animator", "Animator", &["scene_view", "game_view"]);
                         self.focus_panel = FocusPanel::Animator;
-                        app.tick_edit_only();
-                        self.log("INFO", format!("Loaded AnimatorController '{name}' onto selected entity"));
                     } else {
                         self.log("WARN", format!("Select a GameObject first to attach '{name}'"));
                     }

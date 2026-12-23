@@ -723,7 +723,7 @@ impl EditorState {
         self.audio.search_focused = false;
         crate::rule_tile_actions::finish_tint(self);
         self.tile_brush.menu_open = false;
-        if self.open_menu == OpenMenu::AddComponent { self.ime_preedit.clear(); }
+        if crate::component_search::active(self.open_menu) { self.ime_preedit.clear(); }
         self.component_search = Default::default();
         self.open_menu = OpenMenu::None;
         self.inline_sprite_inspector.close_picker();

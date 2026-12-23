@@ -52,11 +52,9 @@ pub fn push_text(state: &mut EditorState, s: &str) {
             state.numeric_draft.push_str(s);
         }
         FocusedInput::InspectorNumber => {
-            if std::mem::take(&mut state.canvas_replace_draft) { state.numeric_draft.clear(); }
-            for ch in s.chars() {
-                if ch.is_ascii_digit() || matches!(ch, '.' | '-' | '+') {
-                    state.numeric_draft.push(ch);
-                }
+            if !s.is_empty() && s.chars().all(|ch| ch.is_ascii_digit() || matches!(ch, '.' | '-' | '+' | 'e' | 'E')) {
+                if std::mem::take(&mut state.canvas_replace_draft) { state.numeric_draft.clear(); }
+                state.numeric_draft.push_str(s);
             }
         }
         FocusedInput::AssetSearch => state.asset_search.push_str(s),
@@ -83,7 +81,7 @@ impl EditorInputController {
         self.route_key(EditorKeyInput { code, pressed: event.state.is_pressed(), repeat: event.repeat, text: event.text.as_deref() }, state, app, renderer);
     }
 
-    pub(crate) fn route_key(&mut self, input: EditorKeyInput<'_>, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+    pub(crate) fn route_key(&mut self, input: EditorKeyInput<'_>, state: &mut EditorState, app: &mut App, mut renderer: Option<&mut SceneRenderer>) {
         if crate::external_project_ui::key(input, self.modifiers, state, app) { return; }
         let EditorKeyInput { code, pressed, repeat, text } = input;
         let ctrl = self.modifiers.control_key();
@@ -148,7 +146,7 @@ impl EditorInputController {
             crate::hierarchy_reparent::clear(state);
             return;
         }
-        if pressed && crate::component_search::key(code, text, ctrl, alt, state, app) { return; }
+        if pressed && crate::component_search::key(code, text, ctrl, alt, state, app, renderer.as_deref_mut()) { return; }
         if pressed && !ctrl && !alt && let Some(code) = code && crate::inspector_sorting_group::actions::order_key(code, state, app, shift) { return; }
         if crate::state::input_actions_editor::key(&input, modifiers, state, app) { return; }
         if pressed && !repeat && ctrl && code == Some(KeyCode::KeyP)
@@ -297,6 +295,11 @@ impl EditorInputController {
         }
         if pressed && let Some(code) = code && crate::inspector_image_fill_actions::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY | KeyCode::KeyP)) {
+            if state.prefab_drag.as_ref().is_some_and(|drag| drag.component.is_some()) || matches!(self.active_drag, Some(crate::controls::ActiveDrag::ScrubUv { .. })) {
+                crate::prefab_input::finish(app, state, false);
+                self.active_drag = None;
+                if matches!(code, Some(KeyCode::KeyZ | KeyCode::KeyY)) { return; }
+            }
             if matches!(self.active_drag, Some(crate::controls::ActiveDrag::ScrubTransform { .. })) {
                 self.cancel_prefab_transform_drag(state, app);
                 if matches!(code, Some(KeyCode::KeyZ | KeyCode::KeyY)) { return; }
@@ -331,8 +334,8 @@ impl EditorInputController {
             && state.focus_panel == FocusPanel::Inspector && state.focused_input == FocusedInput::None && state.open_menu == OpenMenu::None
             && let Some(id) = state.canvas_controls.focus.clone().filter(|id| crate::insp_widgets::shared_tab_control(id))
         {
-            if let Some(axis) = id.strip_prefix("Scrub_") {
-                crate::inspector_actions::begin_transform_edit(state, app, axis);
+            if let Some(field) = crate::insp_widgets::number_control(&id) {
+                crate::inspector_actions::begin_number_edit(state, app, field);
                 return;
             }
             if crate::inspector_2d_actions::handle_command(&id, state, app) || crate::inspector_actions::handle_inspector_command(&id, state, app, None) { return; }
@@ -357,7 +360,7 @@ impl EditorInputController {
         if code == Some(KeyCode::Tab) && pressed && !ctrl && !alt && state.open_menu == OpenMenu::None
             && (state.focus_panel == FocusPanel::Inspector || state.active_modal == ActiveModal::ProjectSettings)
             && (matches!(state.focused_input, FocusedInput::None | FocusedInput::InspectorCanvas)
-                || state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref().is_some_and(crate::insp_widgets::is_transform_axis))
+                || state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref().is_some_and(crate::insp_widgets::is_number_field))
             && crate::inspector_2d_actions::tab_field(state, app, shift)
         { return; }
 
@@ -374,7 +377,7 @@ impl EditorInputController {
                 return;
             }
             match code {
-                Some(KeyCode::Escape) if state.numeric_field.as_deref().is_some_and(|field| crate::insp_widgets::is_transform_axis(field) || field == "OrderInLayer") => {
+                Some(KeyCode::Escape) if state.numeric_field.as_deref().is_some_and(|field| crate::insp_widgets::is_number_field(field) || field == "OrderInLayer") => {
                     self.dismiss_editor_escape(state, app);
                     return;
                 }
@@ -640,7 +643,7 @@ impl EditorInputController {
     }
 
     fn dismiss_canvas_authoring_escape(&mut self, state: &mut EditorState, app: &mut App) -> bool {
-        if crate::prefab_input::finish(app, state, false) || crate::color_picker::cancel_linked_color_drag(app, state) {
+        if crate::prefab_input::finish(app, state, false) || matches!(self.active_drag, Some(crate::controls::ActiveDrag::ScrubUv { .. })) || crate::color_picker::cancel_linked_color_drag(app, state) {
             self.active_drag = None;
             state.close_menus();
             return true;
@@ -759,7 +762,7 @@ pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
         _ => {}
     }
     if matches!(state.focused_input, FocusedInput::InspectorNumber | FocusedInput::InspectorCanvas)
-        && (state.numeric_field.as_deref().is_some_and(crate::insp_widgets::is_transform_axis) || crate::inspector_2d::shared_order_invalid(state))
+        && (state.numeric_field.as_deref().is_some_and(crate::insp_widgets::is_number_field) || crate::inspector_2d::shared_order_invalid(state))
     {
         state.numeric_field = None;
         state.numeric_draft.clear();

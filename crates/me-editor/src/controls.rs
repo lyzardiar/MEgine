@@ -23,19 +23,18 @@ use crate::control_actions::{
 };
 pub use crate::controls_ctx::hover_name;
 use crate::controls_ctx::{
-    apply_anim_node_drag, apply_scrub_transform, apply_scrub_uv, apply_timeline_key_drag,
+    apply_anim_node_drag, apply_scrub_transform, apply_timeline_key_drag,
     commit_transform_drag, compute_dock_drop, dispatch_right_click, find_named_rect,
     sync_focus_panel_from_tab, update_menu_hover,
 };
 use crate::gizmo_drag::{apply_gizmo_drag, scene_ray, update_gizmo_hover};
-use crate::insp_widgets::fmt_num;
 use crate::state::{
     DockDragPreview, EditorState, FocusPanel, FocusedInput, OpenMenu,
 };
 use me_app::App;
 use me_base::{Quat, Vec3};
 use me_ecs::{Entity, LocalTransform};
-use me_render::{pick_entity_ray_filtered, GizmoMode, MeshRenderer, SceneRenderer};
+use me_render::{pick_entity_ray_filtered, GizmoMode, SceneRenderer};
 use me_ui::pointer::PointerAction;
 use me_ui::{SplitAxis, UiRect, UiTree};
 use std::collections::HashSet;
@@ -247,7 +246,12 @@ impl EditorInputController {
                 if state.inspected_entity() == Some(owner) { apply_scrub_transform(&kind, x, start_x, initial, state, app); }
                 else { self.cancel_prefab_transform_drag(state, app); }
             }
-            ActiveDrag::ScrubUv { kind, start_x, initial } => apply_scrub_uv(&kind, x, start_x, initial, state, app),
+            ActiveDrag::ScrubUv { owner, kind, start_x, initial } => {
+                if state.inspected_entity() == Some(owner) {
+                    let delta = if (x - start_x).abs() < 3.0 { 0.0 } else { (x - start_x) * 0.01 };
+                    crate::inspector_actions::fields::set(state, app, &kind, initial + delta, false);
+                }
+            }
             ActiveDrag::LocalizationParam(drag) => drag.update(app, x),
             ActiveDrag::Slider { id, rect } => apply_slider_value(&id, crate::audio_mixer_input::slider_fraction(&id, rect, [x, y]), state, app),
             ActiveDrag::FrameDebugPan { rect } => Self::pan_frame_debugger(rect, [dx, dy], state),
@@ -381,7 +385,8 @@ impl EditorInputController {
             crate::inspector_anim2d::finish_controller_drag(state);
             if button == MouseButton::Left && matches!(&released, Some(ActiveDrag::Slider { id, .. }) if id == crate::animator_override_layers::SLIDER) { crate::animator_override_layers::finish_drag(state, app); }
             crate::timeline_2d_actions::finish_color_drag(state);
-            crate::color_picker::finish_input_color_drag(app, state, true);
+            let uv_click = matches!(&released, Some(ActiveDrag::ScrubUv { start_x, .. }) if (self.cursor_px[0] - start_x).abs() < 3.0);
+            crate::color_picker::finish_input_color_drag(app, state, !uv_click);
             crate::rule_tile_actions::finish_tint(state);
             crate::inspector_panel::tile_inspector_actions::input::finish_tint(state);
             match released {
@@ -469,19 +474,8 @@ impl EditorInputController {
                     crate::state::audio::actions::select(state, app, Some(entity), FocusPanel::Hierarchy);
                     return;
                 }
-                Some(ActiveDrag::ScrubUv { kind, start_x, initial }) => {
-                    if (self.cursor_px[0] - start_x).abs() < 3.0 {
-                        let cur_val = match kind.as_str() {
-                            "UvTile_X" => initial[0],
-                            "UvTile_Y" => initial[1],
-                            "UvOff_X" => initial[2],
-                            _ => initial[3],
-                        };
-                        state.numeric_field = Some(kind);
-                        state.numeric_draft = fmt_num(cur_val);
-                        state.canvas_replace_draft = false;
-                        state.focused_input = FocusedInput::InspectorNumber;
-                    }
+                Some(ActiveDrag::ScrubUv { owner, kind, .. }) => {
+                    if uv_click && state.inspected_entity() == Some(owner) { crate::inspector_actions::begin_number_edit(state, app, &kind); }
                     return;
                 }
                 Some(ActiveDrag::ScrubTransform { owner, kind, start_x, initial }) => {
@@ -491,7 +485,7 @@ impl EditorInputController {
                     if state.inspected_entity() != Some(owner) { state.sync_after_scene_edit(app); return; }
                     if (self.cursor_px[0] - start_x).abs() < 3.0 {
                         if next != initial { state.sync_after_scene_edit(app); }
-                        crate::inspector_actions::begin_transform_edit(state, app, &kind);
+                        crate::inspector_actions::begin_number_edit(state, app, &kind);
                         return;
                     }
                     state.edit_transform(app, owner, |tr| *tr = next, "scrub_transform");
@@ -778,24 +772,19 @@ impl EditorInputController {
             self.active_drag = Some(ActiveDrag::HierReparent { entity, stable_id, start: self.cursor_px, active: false, camera_canvas, preserve_inspector });
             if preserve_inspector { return; }
         }
-        if let Some(kind) = name.strip_prefix("Scrub_") && let Some(e) = state.inspected_entity() {
-            if crate::insp_widgets::is_transform_axis(kind) {
-                if state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(kind) { return; }
-                crate::keyboard::finish_text_focus(state, app);
-            }
+        if let Some(kind) = crate::insp_widgets::number_control(&name) && let Some(e) = state.inspected_entity() {
+            if state.locked_entities.contains(&e.to_bits()) || state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(kind) { return; }
             state.close_menus();
             state.focus_panel = FocusPanel::Inspector;
             if kind.starts_with("Pos_") && crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, e, "transform.translation") {
                 state.status_message = "Nested placement is locked in the scene".into(); return;
             }
-            if kind.starts_with("Uv") {
-                crate::prefab_input::begin(state, app);
-                if let Some(mr) = app.world.get::<MeshRenderer>(e) {
-                    self.active_drag = Some(ActiveDrag::ScrubUv {
-                        kind: kind.to_owned(),
-                        start_x: self.cursor_px[0],
-                        initial: [mr.uv_tiling[0], mr.uv_tiling[1], mr.uv_offset[0], mr.uv_offset[1]],
-                    });
+            if kind.ends_with("_Val") {
+                crate::inspector_actions::begin_number_edit(state, app, kind);
+            } else if kind.starts_with("Uv") {
+                if let Some(initial) = crate::inspector_actions::fields::read(state, app, kind) {
+                    crate::prefab_input::begin(state, app);
+                    self.active_drag = Some(ActiveDrag::ScrubUv { owner: e, kind: kind.into(), start_x: self.cursor_px[0], initial });
                 }
             } else if let Some(initial) = app.world.get::<LocalTransform>(e).copied() {
                 self.active_drag = Some(ActiveDrag::ScrubTransform { owner: e, kind: kind.to_owned(), start_x: self.cursor_px[0], initial });
@@ -868,7 +857,7 @@ impl EditorInputController {
             _ => None,
         };
         if let Some(m) = menu_for {
-            if m == OpenMenu::AddComponent { crate::component_search::reset(state); }
+            if crate::component_search::active(m) { crate::component_search::reset(state); }
             state.submenu_id = None;
             state.nested_submenu_id = None;
             state.open_menu = if state.open_menu == m { OpenMenu::None } else { m };

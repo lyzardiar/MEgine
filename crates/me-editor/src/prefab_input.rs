@@ -1,10 +1,10 @@
-//! Route existing Inspector controls through the Prefab authoring transaction.
+//! Track a single pointer gesture for Inspector components and Prefab fields.
 
 use crate::state::EditorState;
 use me_app::App;
 use me_ecs::Entity;
-use me_render::{Camera3D, DirectionalLight, MeshRenderer};
-use me_scene::{PrefabInstanceNode, SceneActive, SceneOp, SceneStatic, TransactionBatch};
+
+use me_scene::{PrefabInstanceNode, SceneOp, TransactionBatch};
 use me_scene::prefab_diff::{PrefabFieldId, PrefabFieldValue};
 use me_scene::transaction::{preview_live_prefab_field, read_live_prefab_field};
 use serde::Serialize;
@@ -15,6 +15,7 @@ mod tests;
 #[derive(Default)]
 pub(crate) struct PrefabDrag {
     field: Option<DragValue>,
+    pub(crate) component: Option<Box<crate::inspector_actions::fields::Preview>>,
 }
 
 struct DragValue {
@@ -30,7 +31,9 @@ pub(crate) fn begin(state: &mut EditorState, app: &mut App) {
 }
 
 pub(crate) fn finish(app: &mut App, state: &mut EditorState, commit: bool) -> bool {
-    let Some(DragValue { entity, key, before, value }) = state.prefab_drag.take().and_then(|drag| drag.field) else { return false; };
+    let Some(drag) = state.prefab_drag.take() else { return false; };
+    if let Some(preview) = drag.component { preview.finish(state, app, commit); return true; }
+    let Some(DragValue { entity, key, before, value }) = drag.field else { return false; };
     match preview_live_prefab_field(&mut app.world, entity, &key, before.as_ref()) {
         Ok(()) if commit => commit_field(state, app, entity, key.as_str(), Some(value)),
         Ok(()) => refresh_preview(state, app),
@@ -86,62 +89,4 @@ pub(crate) fn edit(state: &mut EditorState, app: &mut App, entity: Entity, key: 
         Err(error) => state.log("ERR", error.to_string()),
     }
     true
-}
-
-pub(crate) fn slider(state: &mut EditorState, app: &mut App, entity: Entity, id: &str, t: f32) -> bool {
-    let (key, value) = match id {
-        "Slider_Metallic" => ("mesh.metallic", t),
-        "Slider_Roughness" => ("mesh.roughness", 0.04 + t * 0.96),
-        "Slider_NormalScale" => ("mesh.normal_scale", t * 2.0),
-        "Slider_DirLightIntensity" => ("dir_light.intensity", t * 10.0),
-        "Slider_LightIntensity" => ("point_light.intensity", t * 40.0),
-        "Slider_LightRange" => ("point_light.range", 0.5 + t * 59.5),
-        "Slider_CamFov" => ("camera.fov_y_degrees", 20.0 + t * 100.0),
-        "Slider_CamNear" => ("camera.near", 0.02 + t * 4.98),
-        "Slider_CamFar" => ("camera.far", 20.0 + t * 1980.0),
-        _ => return false,
-    };
-    edit(state, app, entity, key, &value)
-}
-
-pub(crate) fn uv(state: &mut EditorState, app: &mut App, entity: Entity, field: &str, initial: [f32; 4], value: f32) -> bool {
-    let (key, pair) = match field {
-        "UvTile_X" => ("mesh.uv_tiling", [value, initial[1]]), "UvTile_Y" => ("mesh.uv_tiling", [initial[0], value]),
-        "UvOff_X" => ("mesh.uv_offset", [value, initial[3]]), "UvOff_Y" => ("mesh.uv_offset", [initial[2], value]),
-        _ => return false,
-    };
-    edit(state, app, entity, key, &pair)
-}
-
-pub(crate) fn command(state: &mut EditorState, app: &mut App, entity: Entity, name: &str) -> bool {
-    if !linked(state, app, entity) { return false; }
-    macro_rules! toggle {
-        ($component:ty, $member:ident, $key:literal) => {
-            app.world.get::<$component>(entity).map(|value| !value.$member).is_some_and(|value| edit(state, app, entity, $key, &value))
-        };
-    }
-    match name {
-        "InspActiveToggle" => { let next = !app.world.get::<SceneActive>(entity).is_none_or(|value| value.0); edit(state, app, entity, "active", &next) }
-        "InspStaticToggle" => { let next = !app.world.get::<SceneStatic>(entity).is_some_and(|value| value.0); edit(state, app, entity, "is_static", &next) }
-        "MrEnabledToggle" => toggle!(MeshRenderer, enabled, "mesh.enabled"),
-        "MrRecvShadowsToggle" => toggle!(MeshRenderer, receive_shadows, "mesh.receive_shadows"),
-        "MrDynOccToggle" => toggle!(MeshRenderer, dynamic_occlusion, "mesh.dynamic_occlusion"),
-        "DirLightShadowsToggle" => toggle!(DirectionalLight, cast_shadows, "dir_light.cast_shadows"),
-        "CamActiveToggle" => toggle!(Camera3D, active, "camera.active"),
-        "PickAlbTex_None" => edit(state, app, entity, "mesh.albedo_tex", &0u32),
-        "PickNormTex_None" => edit(state, app, entity, "mesh.normal_tex", &0u32),
-        _ => {
-            if let Some(id) = name.strip_prefix("Shader_").and_then(|text| text.parse::<u32>().ok()).filter(|id| *id <= 2) {
-                edit(state, app, entity, "mesh.shading_model", &id)
-            } else if let Some(id) = name.strip_prefix("ShadowMode_").and_then(|text| text.parse::<u8>().ok()).filter(|id| *id <= 3) {
-                edit(state, app, entity, "mesh.cast_shadows", &id)
-            } else if let Some(id) = name.strip_prefix("MatMesh_").and_then(|text| text.parse::<u32>().ok()) {
-                edit(state, app, entity, "mesh.mesh_id", &id)
-            } else if let Some(tag) = name.strip_prefix("SetTag_").and_then(|text| text.parse::<usize>().ok()).and_then(|id| crate::state::UNITY_TAGS.get(id)) {
-                edit(state, app, entity, "tag", tag)
-            } else if let Some((layer, _)) = name.strip_prefix("SetLayer_").and_then(|text| text.parse::<usize>().ok()).and_then(|id| crate::state::UNITY_LAYERS.get(id)) {
-                edit(state, app, entity, "layer", layer)
-            } else { false }
-        }
-    }
 }

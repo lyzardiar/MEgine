@@ -1,4 +1,4 @@
-//! Filter and keyboard navigation for the Inspector Add Component popover.
+//! Filter and keyboard navigation for Inspector component, mesh and texture pickers.
 
 use crate::{kit, menu_engine::{MenuEntry, item_ex}, state::{EditorState, OpenMenu}};
 use me_app::App;
@@ -14,9 +14,12 @@ pub(crate) struct Search {
     query: String,
     index: Option<usize>,
     first: usize,
+    textures: std::sync::OnceLock<Vec<MenuEntry>>,
 }
 
-fn active(state: &EditorState) -> bool { state.open_menu == OpenMenu::AddComponent }
+pub(crate) fn active(menu: OpenMenu) -> bool {
+    matches!(menu, OpenMenu::AddComponent | OpenMenu::MeshPick | OpenMenu::AlbedoTexPick | OpenMenu::NormalTexPick)
+}
 
 pub(crate) fn reset(state: &mut EditorState) {
     state.component_search = Search::default();
@@ -28,12 +31,13 @@ pub(crate) fn reset(state: &mut EditorState) {
 fn changed(state: &mut EditorState) {
     state.component_search.index = None;
     state.component_search.first = 0;
+    state.component_search.textures.take();
     state.submenu_id = None;
     state.nested_submenu_id = None;
 }
 
 pub(crate) fn text(state: &mut EditorState, text: &str) -> bool {
-    if !active(state) { return false; }
+    if !active(state.open_menu) { return false; }
     state.component_search.query.extend(text.chars().filter(|c| !c.is_control()));
     changed(state);
     true
@@ -80,17 +84,35 @@ fn filtering(search: &Search) -> bool { search.index.is_some() || !search.query.
 
 pub(crate) fn entries(state: &EditorState, app: &App) -> (Vec<MenuEntry>, Option<String>) {
     let search = &state.component_search;
-    let entries = crate::menus::build_component_menu_tree(state, app, state.inspected_entity().is_some());
-    if !filtering(search) { return (entries, None); }
-    let results = matches(entries, &search.query);
-    if results.is_empty() { return (vec![item_ex("AddComp_NoMatches", None, "No matching components", "", false, false)], None); }
+    if state.open_menu == OpenMenu::AddComponent && !filtering(search) {
+        return (crate::menus::build_component_menu_tree(state, app, state.inspected_entity().is_some()), None);
+    }
+    let results = results(state, app);
+    if results.is_empty() {
+        let message = match state.open_menu {
+            OpenMenu::AddComponent => "No matching components",
+            OpenMenu::MeshPick => "No matching meshes",
+            _ => "No matching textures",
+        };
+        return (vec![item_ex("AddComp_NoMatches", None, message, "", false, false)], None);
+    }
     let focus = results.get(current(&results, search.index)).and_then(enabled_id).map(str::to_owned);
     let first = visible_start(&results, search);
-    (results.into_iter().skip(first).take(VISIBLE).collect(), focus)
+    (results[first..(first + VISIBLE).min(results.len())].to_vec(), focus)
 }
 
-fn results(state: &EditorState, app: &App) -> Vec<MenuEntry> {
-    matches(crate::menus::build_component_menu_tree(state, app, state.inspected_entity().is_some()), &state.component_search.query)
+fn results<'a>(state: &'a EditorState, app: &App) -> std::borrow::Cow<'a, [MenuEntry]> {
+    use std::borrow::Cow;
+    let search = &state.component_search;
+    let mesh = state.inspected_entity().and_then(|e| app.world.get::<me_render::MeshRenderer>(e));
+    let entries = match state.open_menu {
+        OpenMenu::AlbedoTexPick | OpenMenu::NormalTexPick => {
+            return Cow::Borrowed(search.textures.get_or_init(|| crate::menus::texture_entries(state, mesh, &search.query)));
+        }
+        OpenMenu::MeshPick => crate::menus::mesh_entries(mesh, state),
+        _ => crate::menus::build_component_menu_tree(state, app, state.inspected_entity().is_some()),
+    };
+    Cow::Owned(matches(entries, &search.query))
 }
 
 fn visible_start(results: &[MenuEntry], search: &Search) -> usize {
@@ -100,24 +122,25 @@ fn visible_start(results: &[MenuEntry], search: &Search) -> usize {
 }
 
 pub(crate) fn wheel(state: &mut EditorState, app: &App, tree: &UiTree, [x, y]: [f32; 2], delta: f32) -> bool {
-    if !active(state) || crate::controls_ctx::region_at(tree, x, y, &["ActivePopoverMenu"]).is_none() { return false; }
-    if !filtering(&state.component_search) || delta == 0.0 { return true; }
+    if !active(state.open_menu) || crate::controls_ctx::region_at(tree, x, y, &["ActivePopoverMenu"]).is_none() { return false; }
+    if state.open_menu == OpenMenu::AddComponent && !filtering(&state.component_search) || delta == 0.0 { return true; }
     let results = results(state, app);
-    let search = &mut state.component_search;
+    let search = &state.component_search;
     let first = visible_start(&results, search).saturating_add_signed(delta.abs().ceil().copysign(-delta) as isize).min(results.len().saturating_sub(VISIBLE));
     let at = current(&results, search.index);
-    search.first = first;
-    search.index = (first..(first + VISIBLE).min(results.len())).filter(|i| enabled_id(&results[*i]).is_some()).min_by_key(|i| i.abs_diff(at)).or(Some(first));
+    let index = (first..(first + VISIBLE).min(results.len())).filter(|i| enabled_id(&results[*i]).is_some()).min_by_key(|i| i.abs_diff(at)).or(Some(first));
+    state.component_search.first = first;
+    state.component_search.index = index;
     true
 }
 
 #[cfg(test)]
 pub(crate) fn focused(state: &EditorState, app: &App) -> Option<String> {
-    active(state).then(|| entries(state, app).1).flatten()
+    active(state.open_menu).then(|| entries(state, app).1).flatten()
 }
 
-pub(crate) fn key(code: Option<KeyCode>, entered: Option<&str>, ctrl: bool, alt: bool, state: &mut EditorState, app: &mut App) -> bool {
-    if !active(state) { return false; }
+pub(crate) fn key(code: Option<KeyCode>, entered: Option<&str>, ctrl: bool, alt: bool, state: &mut EditorState, app: &mut App, renderer: Option<&mut me_render::SceneRenderer>) -> bool {
+    if !active(state.open_menu) { return false; }
     match code {
         Some(KeyCode::Escape) => state.close_menus(),
         Some(KeyCode::Backspace) => { state.component_search.query.pop(); changed(state); }
@@ -139,15 +162,17 @@ pub(crate) fn key(code: Option<KeyCode>, entered: Option<&str>, ctrl: bool, alt:
                         _ if !filtering(&state.component_search) => 0,
                         _ => (position + 1) % enabled.len(),
                     };
-                    state.component_search.index = Some(enabled[next].0);
-                    state.component_search.first = visible_start(&results, &state.component_search);
+                    let index = enabled[next].0;
+                    let first = state.component_search.first.clamp((index + 1).saturating_sub(VISIBLE), index).min(results.len().saturating_sub(VISIBLE));
+                    state.component_search.index = Some(index);
+                    state.component_search.first = first;
                     state.submenu_id = None;
                     state.nested_submenu_id = None;
                 }
                 _ if filtering(&state.component_search) && enabled[position].0 == selected => {
-                    let id = enabled[position].1;
+                    let id = enabled[position].1.to_owned();
                     state.close_menus();
-                    crate::control_actions::handle_unity_command(id, state, app, None);
+                    crate::control_actions::handle_unity_command(&id, state, app, renderer);
                 }
                 _ => {}
             }
@@ -159,7 +184,12 @@ pub(crate) fn key(code: Option<KeyCode>, entered: Option<&str>, ctrl: bool, alt:
 }
 
 pub(crate) fn input(tree: &mut UiTree, state: &EditorState, menu: UiNodeId) {
-    let id = kit::search_box(tree, INPUT, &state.component_search.query, "Search components...", true, &state.ime_preedit);
+    let hint = match state.open_menu {
+        OpenMenu::MeshPick => "Search meshes...",
+        OpenMenu::AlbedoTexPick | OpenMenu::NormalTexPick => "Search textures...",
+        _ => "Search components...",
+    };
+    let id = kit::search_box(tree, INPUT, &state.component_search.query, hint, true, &state.ime_preedit);
     tree.set_style(id, UiStyle { width: None, flex_grow: 0.0, flex_shrink: 0.0, ..tree.get(id).unwrap().style });
     tree.add_child(menu, id);
 }

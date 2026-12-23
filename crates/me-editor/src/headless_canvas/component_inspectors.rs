@@ -1,5 +1,6 @@
 //! Exercise real editor layout and GPU paint at three dock widths.
-use super::{Verification, find_named_rect};
+use super::{Verification, auto_layout::{click, key, node, reveal}, find_named_rect};
+use winit::keyboard::{KeyCode, ModifiersState};
 use me_ui::{DockNode, DockTab, SplitAxis};
 
 #[test]
@@ -13,6 +14,8 @@ fn component_inspectors_offscreen() {
     let world = &mut editor.app.world;
     let pose = me_ecs::LocalTransform::IDENTITY;
     let light = world.spawn((pose, me_render::PointLight::default())).id();
+    let spot = world.spawn((pose, me_render::SpotLight::default())).id();
+    let timeline = world.spawn((pose, me_anim::TimelinePlayer { duration: 4.0, time: 1.25, looping: true, ..Default::default() })).id();
     let camera = world.spawn((pose, me_render::Camera3D::default())).id();
     let audio = world.spawn((pose, me_audio::AudioSource::default(), me_audio::AudioListener::default())).id();
     let sprite = world.spawn((pose, me_render::SpriteRenderer::default())).id();
@@ -21,7 +24,7 @@ fn component_inspectors_offscreen() {
     let effects = world.spawn((pose, me_vfx::ParticleSystem3D::default())).id();
     let scripts = me_script::ScriptComponents { slots: vec![me_script::ScriptSlot { slot_id: 1, ..Default::default() }], next_slot_id: 2 };
     let actor = world.spawn((pose, me_anim::AnimatorController::default_locomotion(), scripts)).id();
-    let cases = [("Mesh", mesh), ("Light", light), ("Camera", camera), ("Audio", audio), ("Sprite", sprite),
+    let cases = [("Mesh", mesh), ("Light", light), ("Spot", spot), ("Timeline", timeline), ("Camera", camera), ("Audio", audio), ("Sprite", sprite),
         ("Physics", body), ("Physics2D", body2d), ("Particles", effects), ("Actor", actor)];
     for (name, entity) in cases {
         if entity != mesh { editor.app.world.entity_mut(entity).insert(me_scene::SceneName(name.into())); }
@@ -50,11 +53,73 @@ fn component_inspectors_offscreen() {
                 let slider = rect("Slider_LightIntensity");
                 assert!(thumb.width >= 12.0 && thumb.x >= slider.x && thumb.x + thumb.width <= slider.x + slider.width + 1.0);
             }
+            for (_, n) in tree.iter().filter(|(_, n)| n.name.starts_with("Slider_") && n.name.ends_with("_Val")) {
+                let value = n.computed_rect;
+                let slider = rect(n.name.trim_end_matches("_Val"));
+                assert!(slider.width >= 25.0 && value.width >= 48.0 && slider.x >= body.x && slider.x + slider.width <= value.x + 0.5
+                    && value.x + value.width <= body.x + body.width + 0.5, "{name}: {} {slider:?} {value:?}", n.name);
+            }
             let headers = tree.iter().filter(|(_, n)| n.children.first().and_then(|id| tree.get(*id)).is_some_and(|c| c.name.ends_with("::chev")) && n.style.fill_color == crate::inspector_style::HEADER).count();
             assert!(headers >= 2, "{name}: missing component header");
             let image = editor.capture_tree(&tree, None, &output.join(format!("{name}-{width}.png"))).unwrap();
             image::imageops::crop_imm(&image, body.x.round() as u32, 0, body.width.round() as u32, image.height()).to_image()
                 .save(output.join(format!("{name}-{width}-panel.png"))).unwrap();
         }
+        editor.state.selected = Some(mesh);
+        editor.state.insp_scroll = 0.0;
+        click(&mut editor, "Slider_Metallic_Val");
+        assert_eq!(editor.state.numeric_field.as_deref(), Some("Slider_Metallic_Val"));
+        let tree = reveal(&mut editor, "Scrub_UvOff_X");
+        let panel = node(&tree, "InspectorBody").computed_rect;
+        let field = node(&tree, "Slider_Metallic_Val::inp").computed_rect;
+        assert!(field.y >= panel.y && field.y + field.height <= panel.y + panel.height);
+        let image = editor.capture_tree(&tree, None, &output.join(format!("MaterialEdit-{width}.png"))).unwrap();
+        image::imageops::crop_imm(&image, panel.x.round() as u32, 0, panel.width.round() as u32, image.height()).to_image()
+            .save(output.join(format!("MaterialEdit-{width}-panel.png"))).unwrap();
+        key(&mut editor, KeyCode::Escape, ModifiersState::empty());
+        click(&mut editor, "OpenAddCompBtn");
+        editor.controls.handle_ime_commit("light", &mut editor.state);
+        let tree = editor.tree();
+        let menu = node(&tree, "ActivePopoverMenu").computed_rect;
+        let input = node(&tree, crate::component_search::INPUT).computed_rect;
+        let spot = node(&tree, "AddComp_SpotLight").computed_rect;
+        assert!(menu.x >= 0.0 && menu.x + menu.width <= editor.dimensions[0] as f32 && spot.y >= input.y + input.height
+            && spot.y + spot.height <= menu.y + menu.height + 0.5);
+        editor.capture_tree(&tree, None, &output.join(format!("AddComponent-{width}.png"))).unwrap();
+        key(&mut editor, KeyCode::Escape, ModifiersState::empty());
     }
+    texture_roundtrip(&mut editor, &output);
+}
+
+fn texture_roundtrip(editor: &mut Verification, output: &std::path::Path) {
+    use me_asset::{AssetMeta, ImporterKind};
+    use me_render::MeshRenderer;
+    let project = output.canonicalize().unwrap().join("texture-project");
+    let source = project.join("assets/Stone/Surface.png");
+    std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([128, 160, 224, 255])).save(&source).unwrap();
+    AssetMeta::for_path("assets/Stone/Surface.png", ImporterKind::TextureColor).write(&source).unwrap();
+    editor.state.project_root = project.clone();
+    editor.state.open_project_assets_dir(project.join("assets"));
+    let entity = editor.state.selected.unwrap();
+    for (index, id) in ["AlbedoTexPickBtn", "NormalTexPickBtn"].into_iter().enumerate() {
+        click(editor, id);
+        editor.controls.handle_ime_commit("stone surface", &mut editor.state);
+        if index == 0 { editor.capture(&output.join("TexturePicker.png")).unwrap(); }
+        key(editor, KeyCode::Enter, ModifiersState::empty());
+    }
+    let assigned = *editor.app.world.get::<MeshRenderer>(entity).unwrap();
+    assert!(assigned.albedo_tex > 0 && assigned.normal_tex > 0);
+    click(editor, "SaveMatAssetBtn");
+    let mat = editor.state.selected_asset.clone().unwrap();
+    assert!(AssetMeta::sidecar_path(&mat).is_file());
+    editor.app.world.entity_mut(entity).insert(MeshRenderer::default());
+    editor.state.custom_textures.clear();
+    editor.state.open_asset(&mat, &mut editor.app, Some(&mut editor.compositor.scene_renderer));
+    let loaded = *editor.app.world.get::<MeshRenderer>(entity).unwrap();
+    assert!(loaded.albedo_tex > 0 && loaded.normal_tex > 0);
+    assert_eq!(editor.state.custom_textures.len(), 2);
+    assert_eq!(loaded.base_color, assigned.base_color);
+    editor.state.undo(&mut editor.app).unwrap();
+    assert_eq!(editor.app.world.get::<MeshRenderer>(entity), Some(&MeshRenderer::default()));
 }

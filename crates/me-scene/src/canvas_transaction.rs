@@ -163,7 +163,12 @@ impl CanvasComponentEdit {
             Self::PointLight(value) => Self::PointLight(swap(&mut entity, value)),
             Self::SpotLight(value) => Self::SpotLight(swap(&mut entity, &value.map(me_render::SpotLight::normalized))),
             Self::Timeline(value) => Self::Timeline(swap_ref(&mut entity, value.as_deref()).map(Box::new)),
-            Self::Animator(value) => Self::Animator(swap_ref(&mut entity, value.as_deref()).map(Box::new)),
+            Self::Animator(value) => {
+                let before = swap_ref(&mut entity, value.as_deref());
+                let id = entity.id();
+                entity.world_scope(|world| crate::skinning_3d::invalidate_skinning_instance(world, id));
+                Self::Animator(before.map(Box::new))
+            }
             Self::CameraTargetTexture(value) => Self::CameraTargetTexture(swap(&mut entity, value)),
             Self::ImageRenderTexture(value) => {
                 let Some(mut image) = entity.get_mut::<UiImage>() else { return self.clone(); };

@@ -274,9 +274,10 @@ pub fn fmt_num(v: f32) -> String {
     if s == "-0" { "0".into() } else { s.into() }
 }
 
-pub fn slider_row(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, value: f32, min: f32, max: f32) {
-    let r = property_rows(tree, parent, &format!("{id}_Row"), label, 100.0, 4.0).1;
+fn slider_track(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, value: f32, min: f32, max: f32) -> UiNodeId {
+    let r = property_rows(tree, parent, &format!("{id}_Row"), label, 108.0, 4.0).1;
     let t = ((value - min) / (max - min).max(1e-4)).clamp(0.0, 1.0);
+    let t = if t.is_finite() { t } else { 0.0 };
     let hit = tree.spawn(
         id,
         WidgetKind::Panel,
@@ -289,6 +290,12 @@ pub fn slider_row(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, va
     );
     tree.add_child(hit, track);
     tree.add_child(r, hit);
+    SLIDER_FRACTIONS.with(|s| s.borrow_mut().push((id.to_owned(), t)));
+    r
+}
+
+pub fn slider_row(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, value: f32, min: f32, max: f32) {
+    let r = slider_track(tree, parent, id, label, value, min, max);
     let num = tree.spawn(
         format!("{id}_Val"),
         WidgetKind::Label { text: format!("{value:.2}"), font_size: 12.0 },
@@ -307,7 +314,48 @@ pub fn slider_row(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, va
         },
     );
     tree.add_child(r, num);
-    SLIDER_FRACTIONS.with(|s| s.borrow_mut().push((id.to_owned(), t)));
+}
+
+pub(crate) fn inspector_slider(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, label: &str, value: f32) {
+    let limits = crate::inspector_actions::fields::range(id).expect("Inspector slider binding");
+    inspector_slider_range(tree, state, parent, id, label, value, limits);
+}
+
+pub(crate) fn inspector_slider_range(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, label: &str, value: f32, (min, max): (f32, f32)) {
+    let row = slider_track(tree, parent, id, label, value, min, max);
+    if number_box(tree, state, row, &format!("{id}_Val"), value, None) {
+        property_message(tree, parent, &format!("{id}_Error"), "Enter a finite number.", pk::ERR);
+    }
+}
+
+pub(crate) fn number_box(tree: &mut UiTree, state: &EditorState, row: UiNodeId, id: &str, value: f32, axis: Option<(&str, [f32; 4])>) -> bool {
+    let editing = state.focused_input == crate::state::FocusedInput::InspectorNumber && state.numeric_field.as_deref() == number_control(id);
+    let invalid = if editing { crate::inspector_actions::finite_number(&state.numeric_draft).is_none() } else { !value.is_finite() };
+    let focused = state.focused_input == crate::state::FocusedInput::None && state.canvas_controls.focus.as_deref() == Some(id);
+    let field = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
+        direction: FlexDir::Row, width: Some(if axis.is_some() { 0.0 } else { 60.0 }), height: Some(FIELD_H),
+        flex_grow: if axis.is_some() { 1.0 } else { 0.0 }, flex_shrink: 0.0, align_items: Some(Align::Center), gap: 3.0,
+        pad: Some([4.0, 0.0, 3.0, 0.0]), corner_radius: 2.0, border_width: 1.0, clip_children: true,
+        border_color: if invalid { pk::ERR } else if editing || focused { pk::PINK } else if state.hovered == id { pk::MUTED } else { pk::INPUT_BORDER },
+        fill_color: pk::INPUT, ..Default::default()
+    });
+    if let Some((axis, color)) = axis {
+        let a = kit::text(tree, format!("{id}::ax"), axis, 10.5, color, FontKind::SansSemibold, None);
+        tree.add_child(field, a);
+    }
+    let content = if editing {
+        tree.spawn(format!("{id}::inp"), WidgetKind::TextInput { value: state.numeric_draft.clone(), placeholder: "0".into(), focused: true, ime_preedit: state.ime_preedit.clone() },
+            UiStyle { flex_grow: 1.0, width: Some(0.0), height: Some(20.0), text_color: pk::WHITE, font_size: 12.0,
+                fill_color: if state.canvas_replace_draft { crate::theme_ext::hex(0x315880) } else { [0.0; 4] }, ..Default::default() })
+    } else {
+        let text = if value != 0.0 && value.abs() < 0.001 || value.abs() >= 1e6 { format!("{value:.2e}") } else { fmt_num(value) };
+        let label = kit::text_grow(tree, format!("{id}::v"), &text, 12.0, pk::HI, FontKind::Sans);
+        if axis.is_none() { tree.set_style(label, UiStyle { text_align: TextAlign::Right, ..tree.get(label).unwrap().style }); }
+        label
+    };
+    tree.add_child(field, content);
+    tree.add_child(row, field);
+    invalid
 }
 
 thread_local! {
@@ -347,8 +395,17 @@ pub(crate) fn is_transform_axis(field: &str) -> bool {
     matches!(field.split_once('_'), Some(("Pos" | "Rot" | "Scale", "X" | "Y" | "Z")))
 }
 
+pub(crate) fn is_number_field(field: &str) -> bool {
+    is_transform_axis(field) || (field.starts_with("Uv") || field.ends_with("_Val")) && crate::inspector_actions::fields::supports(field)
+}
+
+pub(crate) fn number_control(id: &str) -> Option<&str> {
+    let field = id.strip_prefix("Scrub_").or_else(|| id.starts_with("Slider_").then_some(id))?;
+    is_number_field(field).then_some(field)
+}
+
 pub(crate) fn shared_tab_control(id: &str) -> bool {
-    id.strip_prefix("Scrub_").is_some_and(is_transform_axis)
+    number_control(id).is_some()
         || matches!(id, "Fold_Transform" | "CompMenu_Transform" | "InspUniformScaleBtn" | "Fold_Sprite" | "SpriteEnableToggle"
             | "SpriteAssetPickBtn" | "SpritePingAssetBtn" | "OpenColor_Sprite" | "SpriteFlipXToggle" | "SpriteFlipYToggle"
             | "SortingLayerPickBtn" | "CanvasEdit_OrderInLayer" | "OrderDecBtn" | "OrderIncBtn" | "Particle2DFoldComponent")

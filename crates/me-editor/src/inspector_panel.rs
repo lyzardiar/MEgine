@@ -35,8 +35,8 @@ pub(crate) mod script_actions;
 pub(crate) mod script_ui;
 
 use crate::insp_widgets::{
-    checkbox_box, checkbox_row, color_swatch_btn, component_header, field_box, fmt_num,
-    picker_field, prop_row, section_body, slider_row, FIELD_H,
+    checkbox_box, checkbox_row, color_swatch_btn, component_header, field_box,
+    picker_field, prop_row, section_body, inspector_slider, FIELD_H,
 };
 use crate::inspector_components::{build_asset_inspector, build_extended_components};
 use crate::kit;
@@ -300,7 +300,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
             let r = prop_row(tree, sec, "DirLightColorRow", "Color");
             let sw = color_swatch_btn(tree, state, "OpenColor_Directional", [dl.color[0], dl.color[1], dl.color[2], 1.0]);
             tree.add_child(r, sw);
-            slider_row(tree, sec, "Slider_DirLightIntensity", "Intensity", dl.intensity, 0.0, 10.0);
+            inspector_slider(tree, state, sec, "Slider_DirLightIntensity", "Intensity", dl.intensity);
             checkbox_row(tree, sec, "DirLightShadowsToggle", "Cast Shadows", dl.cast_shadows);
         }
     }
@@ -314,8 +314,8 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
             let r = prop_row(tree, sec, "LightColorRow", "Color");
             let sw = color_swatch_btn(tree, state, "OpenColor_Light", [pl.color[0], pl.color[1], pl.color[2], 1.0]);
             tree.add_child(r, sw);
-            slider_row(tree, sec, "Slider_LightIntensity", "Intensity", pl.intensity, 0.0, 40.0);
-            slider_row(tree, sec, "Slider_LightRange", "Range", pl.range, 0.5, 60.0);
+            inspector_slider(tree, state, sec, "Slider_LightIntensity", "Intensity", pl.intensity);
+            inspector_slider(tree, state, sec, "Slider_LightRange", "Range", pl.range);
         }
     }
 
@@ -328,22 +328,17 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
             light_type(tree, state, sec, "SpotLightType", "Spot", crate::state::CompKind::SpotLight);
             checkbox_row(tree, sec, "SpotEnabledToggle", "Enabled", light.enabled);
             checkbox_row(tree, sec, "SpotShadowsToggle", "Cast Shadows", light.cast_shadows);
-            for (id, caption, value, min, max) in [
-                ("Slider_SpotIntensity", "Intensity", light.intensity, 0.0, 100.0),
-                ("Slider_SpotRange", "Range", light.range, 0.05, 60.0),
-                ("Slider_SpotInnerAngle", "Inner Angle", light.inner_angle_deg, 0.0, 179.0),
-                ("Slider_SpotOuterAngle", "Outer Angle", light.outer_angle_deg, 1.0, 179.0),
-                ("Slider_SpotRed", "Red", light.color[0], 0.0, 1.0),
-                ("Slider_SpotGreen", "Green", light.color[1], 0.0, 1.0),
-                ("Slider_SpotBlue", "Blue", light.color[2], 0.0, 1.0),
-                ("Slider_SpotShadowBias", "Shadow Bias", light.shadow_bias, 0.0, 0.05),
-                ("Slider_SpotShadowNear", "Shadow Near", light.shadow_near, 0.05, 2.0),
-            ] {
-                let row = crate::insp_widgets::property_rows(tree, sec, &format!("{id}_Row"), caption, 88.0, 4.0).1;
-                let slider = tree.spawn(id, WidgetKind::Slider { label: format!("{value:.3}"), value, min, max },
-                    UiStyle { flex_grow: 1.0, width: Some(0.0), height: Some(FIELD_H), corner_radius: 3.0, fill_color: pk::INPUT, ..Default::default() });
-                tree.add_child(row, slider);
-            }
+            let r = prop_row(tree, sec, "SpotColorRow", "Color");
+            let sw = color_swatch_btn(tree, state, "OpenColor_Spot", [light.color[0], light.color[1], light.color[2], 1.0]);
+            tree.add_child(r, sw);
+            for (id, label, value) in [
+                ("Slider_SpotIntensity", "Intensity", light.intensity),
+                ("Slider_SpotRange", "Range", light.range),
+                ("Slider_SpotInnerAngle", "Inner Angle", light.inner_angle_deg),
+                ("Slider_SpotOuterAngle", "Outer Angle", light.outer_angle_deg),
+                ("Slider_SpotShadowBias", "Shadow Bias", light.shadow_bias),
+                ("Slider_SpotShadowNear", "Shadow Near", light.shadow_near),
+            ] { inspector_slider(tree, state, sec, id, label, value); }
         }
     }
 
@@ -362,10 +357,10 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
             tree.add_child(r, sw);
             crate::inspector_2d::camera_fields(tree, app, state, sec, cam, e);
             if cam.projection == me_render::CameraProjection::Perspective {
-                slider_row(tree, sec, "Slider_CamFov", "Field of View", cam.fov_y_degrees, 20.0, 120.0);
+                inspector_slider(tree, state, sec, "Slider_CamFov", "Field of View", cam.fov_y_degrees);
             }
-            slider_row(tree, sec, "Slider_CamNear", "Near Clip", cam.near, 0.02, 5.0);
-            slider_row(tree, sec, "Slider_CamFar", "Far Clip", cam.far, 20.0, 2000.0);
+            inspector_slider(tree, state, sec, "Slider_CamNear", "Near Clip", cam.near);
+            inspector_slider(tree, state, sec, "Slider_CamFar", "Far Clip", cam.far);
         }
     }
 
@@ -431,7 +426,7 @@ fn node_icon(app: &App, e: me_ecs::Entity) -> (char, [f32; 4]) {
         (ic::VIDEO, pk::IC_CAMERA)
     } else if app.world.get::<DirectionalLight>(e).is_some() {
         (ic::SUN, pk::IC_LIGHT)
-    } else if app.world.get::<PointLight>(e).is_some() {
+    } else if app.world.get::<PointLight>(e).is_some() || app.world.get::<me_render::SpotLight>(e).is_some() {
         (ic::LIGHTBULB, pk::IC_LIGHT)
     } else if let Some(m) = app.world.get::<MeshRenderer>(e) {
         (
@@ -473,43 +468,7 @@ fn vec3_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, prefix: &s
     }
     let mut error_axis = None;
     for (ax, color, val) in [("X", pk::AXIS_X, v[0]), ("Y", pk::AXIS_Y, v[1]), ("Z", pk::AXIS_Z, v[2])] {
-        let field_key = format!("{prefix}_{ax}");
-        let id = format!("Scrub_{field_key}");
-        let editing = state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(field_key.as_str());
-        let invalid = editing && crate::inspector_actions::finite_number(&state.numeric_draft).is_none();
-        if invalid { error_axis = Some(ax); }
-        let f = tree.spawn(
-            id.clone(),
-            WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
-            UiStyle {
-                direction: FlexDir::Row,
-                flex_grow: 1.0,
-                width: Some(0.0),
-                height: Some(FIELD_H),
-                gap: 4.0,
-                pad: Some([4.0, 0.0, 3.0, 0.0]),
-                corner_radius: 4.0,
-                border_width: 1.0,
-                border_color: if invalid { pk::ERR } else if editing { pk::PINK } else { pk::INPUT_BORDER },
-                fill_color: pk::INPUT,
-                align_items: Some(Align::Center),
-                ..Default::default()
-            },
-        );
-        let a = kit::text(tree, format!("{id}::ax"), ax, 10.5, color, FontKind::SansSemibold, None);
-        tree.add_child(f, a);
-        if editing {
-            let inp = tree.spawn(
-                format!("{id}::inp"),
-                WidgetKind::TextInput { value: state.numeric_draft.clone(), placeholder: "0".into(), focused: true, ime_preedit: state.ime_preedit.clone() },
-                UiStyle { flex_grow: 1.0, width: Some(0.0), height: Some(20.0), text_color: pk::WHITE, text_align: TextAlign::Left, font_size: 12.0, ..Default::default() },
-            );
-            tree.add_child(f, inp);
-        } else {
-            let t = kit::text_grow(tree, format!("{id}::v"), &fmt_num(val), 12.0, pk::HI, FontKind::Sans);
-            tree.add_child(f, t);
-        }
-        tree.add_child(axes, f);
+        if crate::insp_widgets::number_box(tree, state, axes, &format!("Scrub_{prefix}_{ax}"), val, Some((ax, color))) { error_axis = Some(ax); }
     }
     if let Some(axis) = error_axis {
         crate::insp_widgets::property_message(tree, parent, &format!("{prefix}_Error"), &format!("{label} {axis}: enter a finite number."), pk::ERR);

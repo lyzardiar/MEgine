@@ -80,7 +80,7 @@ impl EditorState {
         if self.game_captured() {
             return request.allowed.then(|| app.world.resource::<CanvasRuntime>().focused_input()).flatten().map(TextOwner::Game);
         }
-        if self.open_menu == crate::state::OpenMenu::AddComponent { return Some(TextOwner::ComponentSearch); }
+        if crate::component_search::active(self.open_menu) { return Some(TextOwner::ComponentSearch); }
         crate::inspector_font_ui::ime_field(self).map(TextOwner::FontPanel)
             .or_else(|| (self.focused_input != FocusedInput::None).then_some(TextOwner::Editor(self.focused_input)))
     }

@@ -26,7 +26,7 @@ pub(crate) enum ActiveDrag {
     FloatMove { wid: u64, offset: [f32; 2] },
     FloatResize { wid: u64, start_pos: [f32; 2], start_size: [f32; 2] },
     ScrubTransform { owner: Entity, kind: String, start_x: f32, initial: LocalTransform },
-    ScrubUv { kind: String, start_x: f32, initial: [f32; 4] },
+    ScrubUv { owner: Entity, kind: String, start_x: f32, initial: f32 },
     Slider { id: String, rect: UiRect },
     FrameDebugPan { rect: UiRect },
     FrameDebugPick { rect: UiRect, start: [f32; 2], dragged: bool, can_confirm: bool },

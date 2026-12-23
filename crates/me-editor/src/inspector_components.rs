@@ -2,7 +2,7 @@
 //! - Real `RigidBody3D`, `Collider3D`, `AudioSource`, `AudioListener`, `TimelinePlayer` components (with `⋮` menu)
 //! - Asset Inspector (delegates `.glb`/`.gltf` models to `mesh_inspector::build_glb_model_inspector`).
 
-use crate::insp_widgets::{checkbox_row, component_header, prop_row, section_body, slider_row};
+use crate::insp_widgets::{checkbox_row, component_header, prop_row, section_body, inspector_slider};
 use crate::kit;
 use crate::mesh_inspector::build_glb_model_inspector;
 use crate::panels::asset_icon;
@@ -36,8 +36,8 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
         if open {
             let sec = section_body(tree, "InspTlBody");
             tree.add_child(content, sec);
-            slider_row(tree, sec, "Slider_TlTime", "Playhead (s)", tl.time, 0.0, tl.duration.max(0.5));
-            slider_row(tree, sec, "Slider_TlDur", "Duration (s)", tl.duration, 0.5, 30.0);
+            crate::insp_widgets::inspector_slider_range(tree, state, sec, "Slider_TlTime", "Playhead (s)", tl.time, (0.0, tl.duration));
+            inspector_slider(tree, state, sec, "Slider_TlDur", "Duration (s)", tl.duration);
             checkbox_row(tree, sec, "TlPlayToggle", "Playing", tl.playing);
             checkbox_row(tree, sec, "TlLoopToggle", "Looping", tl.looping);
             let kr = crate::insp_widgets::property_rows(tree, sec, "TlKeysRow", "Keyframes", 140.0, 4.0).1;

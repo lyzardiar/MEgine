@@ -450,8 +450,8 @@ pub(crate) fn key(code: KeyCode, shift: bool, state: &mut EditorState, app: &mut
             "InspLayerPick" => Some(OpenMenu::LayerPick),
             _ => None,
         } { state.open_menu = menu; return true; }
-        if let Some(field) = id.strip_prefix("Scrub_") {
-            crate::inspector_actions::begin_transform_edit(state, app, field);
+        if let Some(field) = crate::insp_widgets::number_control(&id) {
+            crate::inspector_actions::begin_number_edit(state, app, field);
             return true;
         }
         if crate::inspector_panel::script_input::press(state, app, &id, [0.0; 2], true) { return true; }

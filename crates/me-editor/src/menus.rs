@@ -330,28 +330,16 @@ pub fn attach_active_popover(
         OpenMenu::DockTabContext => ("__ANCHOR__", build_dock_tab_context_menu(state)),
         OpenMenu::ConsoleContext => ("__CONTEXT__", build_console_context_menu(state)),
         OpenMenu::AnimatorContext => ("__CONTEXT__", crate::context_menus::build_animator_context_menu(state)),
-        OpenMenu::AddComponent => {
+        OpenMenu::AddComponent | OpenMenu::MeshPick | OpenMenu::AlbedoTexPick | OpenMenu::NormalTexPick => {
             let (entries, focus) = crate::component_search::entries(state, app);
             search_focus = focus;
-            ("OpenAddCompBtn", entries)
-        }
-        OpenMenu::MeshPick => {
-            let cur = mesh.map(|m| m.mesh_id).unwrap_or(u32::MAX);
-            let mut list = Vec::new();
-            if state.mesh_registry_snapshot.is_empty() {
-                for (id, lbl) in [(0, "Cube"), (1, "Sphere"), (2, "Plane"), (3, "Capsule"), (4, "Cylinder"), (5, "Quad")] {
-                    list.push(item_ex(format!("MatMesh_{id}"), Some(ic::HEXAGON), lbl, "", true, cur == id));
-                }
-            } else {
-                for m in &state.mesh_registry_snapshot {
-                    if m.mesh_id == 6 {
-                        list.push(MenuEntry::Separator);
-                    }
-                    let stats = format!("{} tris", m.triangle_count);
-                    list.push(item_ex(format!("MatMesh_{}", m.mesh_id), Some(ic::HEXAGON), m.name.clone(), stats, true, cur == m.mesh_id));
-                }
-            }
-            ("InspMeshField", list)
+            let anchor = match state.open_menu {
+                OpenMenu::MeshPick => "InspMeshField",
+                OpenMenu::AlbedoTexPick => "AlbedoTexPickBtn",
+                OpenMenu::NormalTexPick => "NormalTexPickBtn",
+                _ => "OpenAddCompBtn",
+            };
+            (anchor, entries)
         }
         OpenMenu::ShaderPick => {
             let cur = mesh.map(|m| m.shading_model).unwrap_or(u32::MAX);
@@ -361,6 +349,7 @@ pub fn attach_active_popover(
                     item_ex("Shader_0", None, "Standard (PBR)", "", true, cur == 0),
                     item_ex("Shader_1", None, "Stylized Toon", "", true, cur == 1),
                     item_ex("Shader_2", None, "Unlit", "", true, cur == 2),
+                    item_ex("Shader_3", None, "Standard", "", true, cur == 3),
                 ],
             )
         }
@@ -382,8 +371,6 @@ pub fn attach_active_popover(
                 ],
             )
         }
-        OpenMenu::AlbedoTexPick => ("AlbedoTexPickBtn", build_texture_pick_entries(state, false, mesh.map(|m| m.albedo_tex).unwrap_or(0))),
-        OpenMenu::NormalTexPick => ("NormalTexPickBtn", build_texture_pick_entries(state, true, mesh.map(|m| m.normal_tex).unwrap_or(0))),
         OpenMenu::ColorPicker => {
             let script_anchor = state.script_ui.preview.as_ref().map(|preview| preview.target.id());
             let anchor_id = match &state.color_target {
@@ -391,6 +378,7 @@ pub fn attach_active_popover(
                 Some(ColorTarget::Emissive) => "OpenColor_Emissive",
                 Some(ColorTarget::LightColor) => "OpenColor_Light",
                 Some(ColorTarget::DirectionalColor) => "OpenColor_Directional",
+                Some(ColorTarget::SpotColor) => "OpenColor_Spot",
                 Some(ColorTarget::CameraClear) => "OpenColor_Camera",
                 Some(ColorTarget::Canvas(target)) => target.trigger(),
                 Some(ColorTarget::GraphicEffect(kind)) => kind.color(),
@@ -578,42 +566,43 @@ pub(crate) fn build_component_menu_tree(state: &EditorState, app: &App, enabled:
     entries
 }
 
-fn build_texture_pick_entries(state: &EditorState, is_normal: bool, current_layer: u32) -> Vec<MenuEntry> {
-    let prefix = if is_normal { "PickNormTex" } else { "PickAlbTex" };
-    let mut out = vec![item_ex(
-        format!("{prefix}_None"),
-        Some(ic::X),
-        if is_normal { "None (Flat Normal)" } else { "None (White)" },
-        "",
-        true,
-        current_layer == 0,
-    )];
-    let mut tex_files: Vec<(usize, &str)> = state
-        .asset_index
-        .iter()
-        .enumerate()
-        .filter(|(_, e)| !e.is_dir && matches!(e.ext.as_str(), "png" | "jpg" | "jpeg" | "webp"))
-        .map(|(i, e)| (i, e.name.as_str()))
-        .take(12)
-        .collect();
-    tex_files.sort_by(|a, b| a.1.cmp(b.1));
-    if !tex_files.is_empty() {
-        out.push(MenuEntry::Separator);
-        for (asset_idx, name) in tex_files {
-            let loaded_layer = state
-                .custom_textures
-                .iter()
-                .find(|(n, _, nrm)| n == name && *nrm == is_normal)
-                .map(|(_, lid, _)| *lid);
-            out.push(item_ex(
-                format!("{prefix}_Asset_{asset_idx}"),
-                Some(ic::IMAGE),
-                name,
-                "",
-                true,
-                loaded_layer.is_some_and(|l| l == current_layer && l > 0),
-            ));
+pub(crate) fn mesh_entries(mesh: Option<&MeshRenderer>, state: &EditorState) -> Vec<MenuEntry> {
+    let cur = mesh.map(|m| m.mesh_id).unwrap_or(u32::MAX);
+    let mut list = Vec::new();
+    if state.mesh_registry_snapshot.is_empty() {
+        for (id, lbl) in [(0, "Cube"), (1, "Sphere"), (2, "Plane"), (3, "Capsule"), (4, "Cylinder"), (5, "Quad")] {
+            list.push(item_ex(format!("MatMesh_{id}"), Some(ic::HEXAGON), lbl, "", true, cur == id));
         }
+    } else {
+        for m in &state.mesh_registry_snapshot {
+            let stats = format!("{} tris", m.triangle_count);
+            list.push(item_ex(format!("MatMesh_{}", m.mesh_id), Some(ic::HEXAGON), m.name.clone(), stats, true, cur == m.mesh_id));
+        }
+    }
+    list
+}
+
+pub(crate) fn texture_entries(state: &EditorState, mesh: Option<&MeshRenderer>, query: &str) -> Vec<MenuEntry> {
+    let normal = state.open_menu == OpenMenu::NormalTexPick;
+    let prefix = if normal { "PickNormTex" } else { "PickAlbTex" };
+    let layer = mesh.map_or(0, |m| if normal { m.normal_tex } else { m.albedo_tex });
+    let selected = state.custom_textures.iter().find(|(_, id, n)| *id == layer && *n == normal).map(|(key, _, _)| key);
+    let query = query.to_lowercase();
+    let words: Vec<_> = query.split_whitespace().collect();
+    let matches = |text: &str| words.iter().all(|word| text.contains(word));
+    let mut files = Vec::new();
+    for (idx, e) in state.asset_index.iter().enumerate() {
+        if e.is_dir || !matches!(e.ext.as_str(), "png" | "jpg" | "jpeg" | "webp" | "tga") { continue; }
+        let path = state.rel_path(&e.path);
+        if words.is_empty() || matches(&path.to_lowercase()) { files.push((e.name.as_str(), path, idx)); }
+    }
+    files.sort_unstable();
+    let mut out = Vec::with_capacity(files.len() + 1);
+    let none = if normal { "None (Flat Normal)" } else { "None (White)" };
+    if matches(&none.to_lowercase()) { out.push(item_ex(format!("{prefix}_None"), Some(ic::X), none, "", true, layer == 0)); }
+    for (name, path, idx) in files {
+        let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+        out.push(item_ex(format!("{prefix}_Asset_{idx}"), Some(ic::IMAGE), name, dir, true, selected == Some(&path)));
     }
     out
 }

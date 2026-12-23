@@ -572,7 +572,7 @@ impl crate::NativeEditorRunner {
             let request = self.app.world.resource::<CanvasRuntime>().nav_ime_request(&self.app.world);
             let cursor = [self.cursor_phys.0 as f32, self.cursor_phys.1 as f32];
             let editor_anchor = self.last_tree.as_ref().and_then(|tree| {
-                if self.editor_state.open_menu == crate::state::OpenMenu::AddComponent {
+                if crate::component_search::active(self.editor_state.open_menu) {
                     return crate::workspace::find_rect(tree, crate::component_search::INPUT).map(|rect| [rect.x, rect.y, rect.width, rect.height]);
                 }
                 if self.editor_state.external_projects.routed() {

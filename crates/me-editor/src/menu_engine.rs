@@ -7,6 +7,7 @@ use crate::theme_ext::pk;
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
+#[derive(Clone)]
 pub enum MenuEntry {
     Item {
         id: String,
@@ -101,7 +102,7 @@ pub fn menu_popover(
     search_focus: Option<&str>,
 ) {
     let (w, h) = measure_menu_box(entries);
-    let search = state.open_menu == crate::state::OpenMenu::AddComponent;
+    let search = crate::component_search::active(state.open_menu);
     let h = if search { h + crate::component_search::HEIGHT } else { h };
     let ring = crate::inspector_particle_2d::ring_menu_open(state);
     let body = ring.then(|| crate::workspace::find_rect(tree, "InspectorBody")).flatten();
@@ -109,7 +110,7 @@ pub fn menu_popover(
         (w - 14.0).max(228.0).min((win[0] - 12.0).max(1.0))
     } else if let Some(body) = body {
         w.min((body.width - 8.0).max(1.0))
-    } else if crate::rule_tile_variant::picker_open(state) || crate::inspector_anim2d::blend::picker_open(state) || crate::inspector_event_trigger::picker_open(state) { w.min((win[0] - 12.0).max(1.0)) } else { w };
+    } else if search || crate::rule_tile_variant::picker_open(state) || crate::inspector_anim2d::blend::picker_open(state) || crate::inspector_event_trigger::picker_open(state) { w.min((win[0] - 12.0).max(1.0)) } else { w };
     let x = if let Some(body) = body { anchor[0].clamp(body.x + 4.0, (body.x + body.width - w - 4.0).max(body.x + 4.0)) }
         else { anchor[0].min((win[0] - w - 6.0).max(4.0)).max(4.0) };
     let h = if let Some(body) = body {

@@ -3,9 +3,10 @@
 use crate::control_actions::{parse_dock_tab_id, zoom_camera};
 use crate::dock_host::DOCK_TAB_H;
 use crate::inspector_actions::comp_from_trigger;
-use crate::state::{euler_deg_to_quat, quat_to_euler_deg, EditorState, FocusPanel, OpenMenu};
+use crate::state::{euler_deg_to_quat, quat_to_euler_deg, EditorState, FocusPanel, FocusedInput, OpenMenu};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
+#[cfg(test)]
 use me_render::MeshRenderer;
 use me_ui::{DockDropZone, UiNodeId, UiRect, UiTree};
 use winit::event::{ElementState, MouseButton, MouseScrollDelta};
@@ -376,34 +377,6 @@ pub(crate) fn apply_scrub_transform(kind: &str, x: f32, start_x: f32, initial: L
     }
 }
 
-pub(crate) fn apply_scrub_uv(kind: &str, x: f32, start_x: f32, initial: [f32; 4], state: &mut EditorState, app: &mut App) {
-    if (x - start_x).abs() < 3.0 {
-        return;
-    }
-    let delta = (x - start_x) * 0.01;
-    if let Some(e) = state.inspected_entity() {
-        let value = match kind {
-            "UvTile_X" => (initial[0] + delta).max(0.05), "UvTile_Y" => (initial[1] + delta).max(0.05),
-            "UvOff_X" => initial[2] + delta, _ => initial[3] + delta,
-        };
-        if crate::prefab_input::uv(state, app, e, kind, initial, value) { return; }
-    }
-    if let Some(e) = state.inspected_entity()
-        && let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e)
-    {
-        mr.uv_tiling = [initial[0], initial[1]];
-        mr.uv_offset = [initial[2], initial[3]];
-        match kind {
-            "UvTile_X" => mr.uv_tiling[0] = (initial[0] + delta).max(0.05),
-            "UvTile_Y" => mr.uv_tiling[1] = (initial[1] + delta).max(0.05),
-            "UvOff_X" => mr.uv_offset[0] = initial[2] + delta,
-            "UvOff_Y" => mr.uv_offset[1] = initial[3] + delta,
-            _ => {}
-        }
-        state.scene_dirty = true;
-    }
-}
-
 pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
     let lines = match delta {
         MouseScrollDelta::LineDelta(_, y) => y,
@@ -628,11 +601,12 @@ mod tests {
         assert!(crate::tool_actions::handle_tool_command("BuildTarget_Wasm", &mut state, &mut app));
         assert_eq!(state.build_target, crate::state::BuildTarget::WebWasm);
 
-        let tmp = std::env::temp_dir().join(format!("mengine_open_ron_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&tmp);
-        std::fs::create_dir_all(&tmp).unwrap();
-        state.assets_root = tmp.clone();
-        state.current_dir = tmp.clone();
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let tmp = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../tmp/docs-artifacts/open-ron-{}-{nonce}", std::process::id()));
+        state.project_root = tmp.clone();
+        state.assets_root = tmp.join("assets");
+        state.current_dir = state.assets_root.clone();
+        std::fs::create_dir_all(&state.assets_root).unwrap();
 
         state.create_asset_file("material");
         let mat_path = state.selected_asset.clone().unwrap();
@@ -648,11 +622,16 @@ mod tests {
 
         state.save_selected_as_prefab(&mut app);
         let prefab_path = state.selected_asset.clone().unwrap();
+        assert!(prefab_path.ends_with("Prefabs/HeroSphere.prefab.ron"));
+        assert!(me_asset::AssetMeta::sidecar_path(&prefab_path).is_file());
         let before = app.world.query::<&me_scene::SceneName>().iter(&app.world).count();
         state.open_asset(&prefab_path, &mut app, None);
         let after = app.world.query::<&me_scene::SceneName>().iter(&app.world).count();
         assert_eq!(after, before + 1);
-        let _ = std::fs::remove_dir_all(&tmp);
+        let spawned = state.selected.unwrap();
+        assert!(app.world.get::<me_anim::TimelinePlayer>(spawned).is_some());
+        assert!((app.world.get::<MeshRenderer>(spawned).unwrap().base_color[0] - 0.85).abs() < 1e-3);
+        std::fs::remove_dir_all(&tmp).unwrap();
     }
 
     #[test]
@@ -685,7 +664,8 @@ pub(crate) fn finish_text_focus_on_press(name: &str, state: &mut EditorState, ap
     if !(name == "scene_view" && (crate::physics_2d::relative_draft_active(state) || crate::physics_2d::buoyancy_draft_active(state))) && !matches!(
         name,
         "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput" | "ScriptMenuSearchInput" | "P2ConnectedBodySearch" | "ConnectedBodyPopup" | "P2ConnectedBodyList" | crate::rule_tile_actions::GROUP | crate::rule_tile_actions::COND_GROUP
-    ) && !name.starts_with("Scrub_") && !crate::inspector_components::physics_3d::same_group(state, name) && !crate::physics_2d::same_draft_group(state, name) && !crate::inspector_raw_image::same_group(state, name) && !crate::inspector_anim2d::blend::same_direction_group(state, name) && !crate::inspector_particle_2d::keep_text_focus(state, name)
+    ) && !(state.focused_input == FocusedInput::InspectorNumber && crate::insp_widgets::number_control(name).is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
+        && !crate::inspector_components::physics_3d::same_group(state, name) && !crate::physics_2d::same_draft_group(state, name) && !crate::inspector_raw_image::same_group(state, name) && !crate::inspector_anim2d::blend::same_direction_group(state, name) && !crate::inspector_particle_2d::keep_text_focus(state, name)
         && !crate::inspector_particle_3d::keep_text_focus(state, name)
         && !crate::inspector_2d::adaptive::same_field(state, name) && !crate::inspector_camera_follow_2d::input::same_field(state, name) && !crate::inspector_sprite_mask::keep_number_focus(state, name) && !crate::inspector_2d::inspector_sprite_shape_2d::fields::keep_focus(state, name)
         && !((crate::inspector_canvas_control_actions::is_field(name) || crate::inspector_virtual_list::input::is_field(name)) && state.numeric_field.as_deref() == Some(name)) && !crate::inspector_virtual_list::input::keeps_draft(state, name)

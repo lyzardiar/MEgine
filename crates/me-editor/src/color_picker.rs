@@ -60,6 +60,7 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
                     .map(|m| [m.emissive[0], m.emissive[1], m.emissive[2], 1.0])
                     .unwrap_or([0.0, 0.0, 0.0, 1.0]),
                 Some(ColorTarget::DirectionalColor) => app.world.get::<DirectionalLight>(e).map(|l| [l.color[0], l.color[1], l.color[2], 1.0]).unwrap_or([1.0; 4]),
+                Some(ColorTarget::SpotColor) => app.world.get::<me_render::SpotLight>(e).map(|l| [l.color[0], l.color[1], l.color[2], 1.0]).unwrap_or([1.0; 4]),
                 Some(ColorTarget::LightColor) => app.world.get::<PointLight>(e).map(|l| [l.color[0], l.color[1], l.color[2], 1.0]).unwrap_or([1.0; 4]),
                 Some(ColorTarget::CameraClear) => app.world.get::<Camera3D>(e).map(|c| c.clear_color).unwrap_or([0.06, 0.08, 0.12, 1.0]),
                 Some(ColorTarget::Canvas(target)) => crate::timeline_2d_actions::recorded_color(state, &app.world, e, *target),
@@ -86,24 +87,20 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
         return;
     }
     if state.is_playing && state.color_target == Some(ColorTarget::Canvas(crate::canvas_color::CanvasColor::Tilemap)) { return; }
+    use crate::{inspector_actions::{components::Value, fields}, state::CompKind as Kind};
+    let rgb = [rgba[0], rgba[1], rgba[2]];
     match state.color_target.clone() {
         Some(ColorTarget::ScriptField { .. }) => { crate::inspector_panel::script_actions::apply_color(state, app, rgba); return; }
         Some(ColorTarget::Timeline2dRgb) => { crate::timeline_2d_actions::set_key_color(state, rgba); return; }
-        Some(ColorTarget::SunColor) => {
-            if let Some(sun) = find_sun_entity(app) && crate::prefab_input::edit(state, app, sun, "dir_light.color", &[rgba[0], rgba[1], rgba[2]]) { return; }
-            if let Some(sun) = find_sun_entity(app)
-                && let Some(mut l) = app.world.get_mut::<DirectionalLight>(sun)
-            {
-                l.color = [rgba[0], rgba[1], rgba[2]];
-            }
+        Some(ColorTarget::SunColor | ColorTarget::DirectionalColor) => {
+            let e = if state.color_target == Some(ColorTarget::SunColor) { find_sun_entity(app) } else { state.inspected_entity() };
+            if let Some(e) = e { fields::edit(state, app, e, Kind::DirectionalLight, |v| if let Value::Directional(l) = v { l.color = rgb; }); }
+            return;
         }
-        Some(ColorTarget::SkyColor) => {
-            if let Some(cam) = find_main_camera(app) && crate::prefab_input::edit(state, app, cam, "camera.clear_color", &rgba) { return; }
-            if let Some(cam) = find_main_camera(app)
-                && let Some(mut c) = app.world.get_mut::<Camera3D>(cam)
-            {
-                c.clear_color = rgba;
-            }
+        Some(ColorTarget::SkyColor | ColorTarget::CameraClear) => {
+            let e = if state.color_target == Some(ColorTarget::SkyColor) { find_main_camera(app) } else { state.inspected_entity() };
+            if let Some(e) = e { fields::edit(state, app, e, Kind::Camera, |v| if let Value::Camera(c) = v { c.clear_color = rgba; }); }
+            return;
         }
         Some(ColorTarget::FogColor) => {
             state.tools.fog_color = rgba;
@@ -111,32 +108,10 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
         other => {
             let Some(e) = state.inspected_entity() else { return };
             match other {
-                Some(ColorTarget::BaseColor) => {
-                    if crate::prefab_input::edit(state, app, e, "mesh.base_color", &rgba) { return; }
-                    if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
-                        m.base_color = rgba;
-                    }
-                }
-                Some(ColorTarget::Emissive) => {
-                    if crate::prefab_input::edit(state, app, e, "mesh.emissive", &[rgba[0], rgba[1], rgba[2]]) { return; }
-                    if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
-                        m.emissive = [rgba[0], rgba[1], rgba[2]];
-                    }
-                }
-                Some(ColorTarget::DirectionalColor) => {
-                    if crate::prefab_input::edit(state, app, e, "dir_light.color", &[rgba[0], rgba[1], rgba[2]]) { return; }
-                    if let Some(mut l) = app.world.get_mut::<DirectionalLight>(e) { l.color = [rgba[0], rgba[1], rgba[2]]; }
-                }
-                Some(ColorTarget::LightColor) => {
-                    if crate::prefab_input::edit(state, app, e, "point_light.color", &[rgba[0], rgba[1], rgba[2]]) { return; }
-                    if let Some(mut l) = app.world.get_mut::<PointLight>(e) { l.color = [rgba[0], rgba[1], rgba[2]]; }
-                }
-                Some(ColorTarget::CameraClear) => {
-                    if crate::prefab_input::edit(state, app, e, "camera.clear_color", &rgba) { return; }
-                    if let Some(mut c) = app.world.get_mut::<Camera3D>(e) {
-                        c.clear_color = rgba;
-                    }
-                }
+                Some(ColorTarget::BaseColor) => return fields::mesh(state, app, e, |m| m.base_color = rgba),
+                Some(ColorTarget::Emissive) => return fields::mesh(state, app, e, |m| m.emissive = rgb),
+                Some(ColorTarget::LightColor) => return fields::edit(state, app, e, Kind::PointLight, |v| if let Value::Point(l) = v { l.color = rgb; }),
+                Some(ColorTarget::SpotColor) => return fields::edit(state, app, e, Kind::SpotLight, |v| if let Value::Spot(l) = v { l.color = rgb; }),
                 Some(ColorTarget::Canvas(target)) => {
                     if target == crate::canvas_color::CanvasColor::Focus {
                         if let Some((_, draft)) = &mut state.canvas_nav.focus_color { *draft = rgba; }
@@ -254,7 +229,8 @@ pub fn attach_color_picker(
     let gradient = matches!(state.color_target, Some(ColorTarget::ImageGradient(_)));
     let numeric_channels = graphic_effect || trail || gradient;
     let w = if particle || trail { (win[0] - 16.0).clamp(176.0, 248.0) } else { 248.0 };
-    let rgb_only = state.color_target == Some(ColorTarget::Canvas(crate::canvas_color::CanvasColor::Light2D));
+    let rgb_only = matches!(state.color_target, Some(ColorTarget::Canvas(crate::canvas_color::CanvasColor::Light2D)
+        | ColorTarget::LightColor | ColorTarget::DirectionalColor | ColorTarget::SpotColor | ColorTarget::SunColor | ColorTarget::Emissive));
     let line = state.color_target == Some(ColorTarget::LineRenderer2D);
     let h = if gradient { 328.0 } else if numeric_channels { 296.0 } else if particle || line || raw_image { 264.0 } else if rgb_only { 206.0 } else { 232.0 };
     let x = (anchor.x - w - 8.0).max(8.0).min(win[0] - w - 8.0);
@@ -283,7 +259,7 @@ pub fn attach_color_picker(
     let title = match &state.color_target {
         Some(ColorTarget::BaseColor) => "Color · Base Color",
         Some(ColorTarget::Emissive) => "Color · Emissive",
-        Some(ColorTarget::LightColor | ColorTarget::DirectionalColor) => "Color · Light",
+        Some(ColorTarget::LightColor | ColorTarget::DirectionalColor | ColorTarget::SpotColor) => "Color · Light",
         Some(ColorTarget::CameraClear) => "Color · Camera Clear",
         Some(ColorTarget::SunColor) => "Color · Sun Light",
         Some(ColorTarget::SkyColor) => "Color · Sky Clear",

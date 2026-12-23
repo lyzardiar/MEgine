@@ -285,6 +285,7 @@ pub enum ColorTarget {
     Emissive,
     LightColor,
     DirectionalColor,
+    SpotColor,
     CameraClear,
     SunColor,
     SkyColor,

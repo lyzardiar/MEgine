@@ -1,6 +1,6 @@
 //! Unity-aligned 3-part Mesh Inspector + Interactive Dual-Mode 3D Preview + GLB Model Importer:
 //! 1. `Mesh Filter` component: Mesh picker (6 built-ins + project GLBs) + embedded Topology/VRAM/AABB card
-//! 2. `Mesh Renderer` component: `[x]` enabled toggle, `Materials` (`Save .mat`), `Lighting` (`Cast/Receive Shadows`),
+//! 2. `Mesh Renderer` component: `[x]` enabled toggle, `Materials` (`Save .mat.ron`), `Lighting` (`Cast/Receive Shadows`),
 //!    `Additional Settings` (`Dynamic Occlusion` + live transformed `World Bounds`)
 //! 3. `Material (Shader)` foldout: Shader dropdown, `Base Map` + `Base Color`, `Metallic`, `Roughness`,
 //!    `Normal Map` + `Scale`, `Emission`, `UV Tiling` & `UV Offset`
@@ -8,11 +8,11 @@
 //!    + Unity footer status strip (`Vertices · Triangles · Submesh · VRAM · Bounds`).
 
 use crate::insp_widgets::{
-    checkbox_row, color_swatch_btn, component_header, component_header_checkable, fmt_num,
-    picker_field, prop_row, section_body, slider_row, FIELD_H,
+    checkbox_row, color_swatch_btn, component_header, component_header_checkable,
+    picker_field, prop_row, section_body, inspector_slider,
 };
 use crate::kit;
-use crate::state::{EditorState, FocusedInput, OpenMenu, PreviewMode};
+use crate::state::{EditorState, OpenMenu, PreviewMode};
 use crate::theme_ext::pk;
 use me_app::App;
 use me_base::Vec3;
@@ -20,7 +20,7 @@ use me_ecs::{Entity, WorldTransform};
 use me_render::{builtin_mesh_aabb, DebugViewMode, MeshMetadata, MeshRenderer};
 use me_scene::SceneName;
 use me_ui::icons::lucide as ic;
-use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
+use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::path::Path;
 
 pub const PREVIEW_HDR_H: f32 = 28.0;
@@ -125,7 +125,7 @@ pub fn build_unity_mesh_sections(
         let ent_name = app.world.get::<SceneName>(e).map(|n| n.0.as_str()).unwrap_or("Default");
         let mr_row = crate::insp_widgets::property_rows(tree, sec, "MrMatElem0", "Element 0", 180.0, 4.0).1;
         let mf = kit::text_grow(tree, "MrMatElem0::v", &format!("{ent_name}Mat (Instance)"), 11.5, pk::HI, FontKind::Sans);
-        let save_btn = kit::text_btn(tree, state, "SaveMatAssetBtn", Some(ic::SAVE), "Save .mat", false, 22.0, true, false, pk::PINK);
+        let save_btn = kit::text_btn(tree, state, "SaveMatAssetBtn", Some(ic::SAVE), "Save .mat.ron", false, 22.0, true, false, pk::PINK);
         tree.add_child(mr_row, mf);
         tree.add_child(mr_row, save_btn);
 
@@ -161,6 +161,7 @@ pub fn build_unity_mesh_sections(
     let shader_lbl = match mr.shading_model {
         1 => "Stylized Toon",
         2 => "Unlit",
+        3 => "Standard",
         _ => "Standard (PBR)",
     };
     let open_mat = !state.fold_material;
@@ -181,6 +182,10 @@ pub fn build_unity_mesh_sections(
         let sf = picker_field(tree, state, "CycleShaderBtn", None, shader_lbl, state.open_menu == OpenMenu::ShaderPick);
         tree.add_child(sr, sf);
 
+        checkbox_row(tree, sec, "MatTransparentToggle", "Transparent", mr.transparent);
+        checkbox_row(tree, sec, "MatDoubleSidedToggle", "Double Sided", mr.double_sided);
+        inspector_slider(tree, state, sec, "Slider_AlphaCutoff", "Alpha Cutoff", mr.alpha_cutoff);
+
         let alb_name = texture_layer_label(state, mr.albedo_tex, false);
         let ar = prop_row(tree, sec, "AlbedoTexRow", "Base Map");
         let af = picker_field(
@@ -197,8 +202,8 @@ pub fn build_unity_mesh_sections(
         let sw = color_swatch_btn(tree, state, "OpenColor_Base", mr.base_color);
         tree.add_child(cr, sw);
 
-        slider_row(tree, sec, "Slider_Metallic", "Metallic", mr.metallic, 0.0, 1.0);
-        slider_row(tree, sec, "Slider_Roughness", "Roughness", mr.roughness, 0.04, 1.0);
+        inspector_slider(tree, state, sec, "Slider_Metallic", "Metallic", mr.metallic);
+        inspector_slider(tree, state, sec, "Slider_Roughness", "Roughness", mr.roughness);
 
         let nrm_name = texture_layer_label(state, mr.normal_tex, true);
         let nr = prop_row(tree, sec, "NormalTexRow", "Normal Map");
@@ -212,7 +217,7 @@ pub fn build_unity_mesh_sections(
         );
         tree.add_child(nr, nf);
         if mr.normal_tex > 0 {
-            slider_row(tree, sec, "Slider_NormalScale", "Normal Scale", mr.normal_scale, 0.0, 2.0);
+            inspector_slider(tree, state, sec, "Slider_NormalScale", "Normal Scale", mr.normal_scale);
         }
 
         let er = prop_row(tree, sec, "EmissiveRow", "Emission");
@@ -398,7 +403,7 @@ fn texture_layer_label(state: &EditorState, layer: u32, is_normal: bool) -> Stri
         return if is_normal { "None (Flat)".into() } else { "None (White)".into() };
     }
     if let Some((name, _, _)) = state.custom_textures.iter().find(|(_, lid, nrm)| *lid == layer && *nrm == is_normal) {
-        return format!("{name} (#{layer})");
+        return name.rsplit('/').next().unwrap_or(name).into();
     }
     format!("Texture Layer #{layer}")
 }
@@ -406,40 +411,9 @@ fn texture_layer_label(state: &EditorState, layer: u32, is_normal: bool) -> Stri
 fn uv_pair_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, prefix: &str, label: &str, v: [f32; 2]) {
     let r = crate::insp_widgets::property_rows(tree, parent, &format!("{prefix}_Row"), label, 114.0, 4.0).1;
     for (ax, color, val) in [("X", pk::AXIS_X, v[0]), ("Y", pk::AXIS_Y, v[1])] {
-        let field_key = format!("{prefix}_{ax}");
-        let id = format!("Scrub_{field_key}");
-        let editing = state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(field_key.as_str());
-        let f = tree.spawn(
-            id.clone(),
-            WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
-            UiStyle {
-                direction: FlexDir::Row,
-                flex_grow: 1.0,
-                width: Some(0.0),
-                height: Some(FIELD_H),
-                gap: 4.0,
-                pad: Some([6.0, 0.0, 4.0, 0.0]),
-                corner_radius: 4.0,
-                border_width: 1.0,
-                border_color: if editing { pk::PINK } else { pk::INPUT_BORDER },
-                fill_color: pk::INPUT,
-                align_items: Some(Align::Center),
-                ..Default::default()
-            },
-        );
-        let a = kit::text(tree, format!("{id}::ax"), ax, 10.5, color, FontKind::SansSemibold, None);
-        tree.add_child(f, a);
-        if editing {
-            let inp = tree.spawn(
-                format!("{id}::inp"),
-                WidgetKind::TextInput { value: state.numeric_draft.clone(), placeholder: "1".into(), focused: true, ime_preedit: state.ime_preedit.clone() },
-                UiStyle { flex_grow: 1.0, width: Some(0.0), height: Some(20.0), text_color: pk::WHITE, text_align: TextAlign::Left, font_size: 12.0, ..Default::default() },
-            );
-            tree.add_child(f, inp);
-        } else {
-            let t = kit::text_grow(tree, format!("{id}::v"), &fmt_num(val), 12.0, pk::HI, FontKind::Sans);
-            tree.add_child(f, t);
+        let id = format!("Scrub_{prefix}_{ax}");
+        if crate::insp_widgets::number_box(tree, state, r, &id, val, Some((ax, color))) {
+            crate::insp_widgets::property_message(tree, parent, &format!("{id}_Error"), "Enter a finite number.", pk::ERR);
         }
-        tree.add_child(r, f);
     }
 }

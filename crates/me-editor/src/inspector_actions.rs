@@ -7,14 +7,15 @@ use crate::state::{
     euler_deg_to_quat, quat_to_euler_deg, ColorTarget, CompKind, EditorState, FocusedInput,
     OpenMenu, PreviewMode, UNITY_LAYERS, UNITY_TAGS,
 };
-use me_anim::TimelinePlayer;
+use components::Value;
+use me_scene::CanvasComponentEdit as Edit;
 
 pub(crate) mod components;
+pub(crate) mod fields;
 use me_app::App;
 use me_ecs::LocalTransform;
 use me_render::{
-    Camera3D, DebugViewMode, DirectionalLight, MeshRenderer, PointLight, SceneRenderer,
-    ShadowCastingMode,
+    Camera3D, DebugViewMode, SceneRenderer, ShadowCastingMode,
 };
 use me_scene::{SceneActive, SceneLayer, SceneName, SceneOp, SceneStatic, SceneTag, TransactionBatch};
 
@@ -57,89 +58,7 @@ pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &m
         return true;
     }
 
-    let Some(e) = state.inspected_entity() else { return false };
-    if let Some(field) = id.strip_prefix("Slider_Spot") {
-        let Some(mut light) = app.world.get::<me_render::SpotLight>(e).copied() else { return false };
-        match field {
-            "Red" => light.color[0] = t,
-            "Green" => light.color[1] = t,
-            "Blue" => light.color[2] = t,
-            "Intensity" => light.intensity = t * 100.0,
-            "Range" => light.range = 0.05 + t * 59.95,
-            "InnerAngle" => { light.inner_angle_deg = t * 179.0; light.outer_angle_deg = light.outer_angle_deg.max(light.inner_angle_deg); }
-            "OuterAngle" => light.outer_angle_deg = 1.0 + t * 178.0,
-            "ShadowBias" => light.shadow_bias = t * 0.05,
-            "ShadowNear" => light.shadow_near = 0.05 + t * 1.95,
-            _ => return false,
-        }
-        let op = me_scene::SceneOp::SetSpotLight { entity_bits: e.to_bits(), light };
-        state.commit_tx(app, me_scene::TransactionBatch { label: "Edit Spot Light".into(), ops: vec![op] });
-        return true;
-    }
-    if crate::prefab_input::slider(state, app, e, id, t) { return true; }
-    match id {
-        "Slider_Metallic" => {
-            if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
-                m.metallic = t;
-            }
-        }
-        "Slider_Roughness" => {
-            if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
-                m.roughness = 0.04 + t * 0.96;
-            }
-        }
-        "Slider_NormalScale" => {
-            if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
-                m.normal_scale = t * 2.0;
-            }
-        }
-        "Slider_DirLightIntensity" => {
-            if let Some(mut dl) = app.world.get_mut::<DirectionalLight>(e) { dl.intensity = t * 10.0; }
-        }
-        "Slider_LightIntensity" => {
-            if let Some(mut pl) = app.world.get_mut::<PointLight>(e) { pl.intensity = t * 40.0; }
-        }
-        "Slider_LightRange" => {
-            if let Some(mut pl) = app.world.get_mut::<PointLight>(e) {
-                pl.range = 0.5 + t * 59.5;
-            }
-        }
-        "Slider_CamFov" => {
-            if let Some(mut cam) = app.world.get_mut::<Camera3D>(e) {
-                cam.fov_y_degrees = 20.0 + t * 100.0;
-            }
-        }
-        "Slider_CamNear" => {
-            if let Some(mut cam) = app.world.get_mut::<Camera3D>(e) {
-                cam.near = 0.02 + t * 4.98;
-            }
-        }
-        "Slider_CamFar" => {
-            if let Some(mut cam) = app.world.get_mut::<Camera3D>(e) {
-                cam.far = 20.0 + t * 1980.0;
-            }
-        }
-        "Slider_TlTime" => {
-            if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) {
-                tl.time = t * tl.duration.max(0.5);
-                let pos = tl.evaluate_translation();
-                let rot = tl.evaluate_rotation();
-                if let Some(mut tr) = app.world.get_mut::<LocalTransform>(e) {
-                    if let Some(p) = pos { tr.translation = p.to_array(); }
-                    if let Some(r) = rot { tr.rotation = r.to_array(); }
-                }
-            }
-        }
-        "Slider_TlDur" => {
-            if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) {
-                tl.duration = 0.5 + t * 29.5;
-            }
-        }
-        _ => return false,
-    }
-    state.scene_dirty = true;
-    app.tick_edit_only();
-    true
+    fields::set(state, app, id, t, true)
 }
 
 pub fn handle_inspector_command(
@@ -165,6 +84,7 @@ pub fn handle_inspector_command(
         "OpenColor_Emissive" => Some(ColorTarget::Emissive),
         "OpenColor_Light" => Some(ColorTarget::LightColor),
         "OpenColor_Directional" => Some(ColorTarget::DirectionalColor),
+        "OpenColor_Spot" => Some(ColorTarget::SpotColor),
         "OpenColor_Camera" => Some(ColorTarget::CameraClear),
         id => crate::canvas_color::CanvasColor::from_trigger(id).map(ColorTarget::Canvas),
     } {
@@ -272,76 +192,49 @@ pub fn handle_inspector_command(
     let Some(e) = state.inspected_entity() else { return false };
     if name.starts_with("LightType_") { components::change_light(name, state, app, e); return true; }
     if name.starts_with("CompCtx_") && components::context(name, state, app, e) { return true; }
-    if crate::prefab_input::command(state, app, e, name) { return true; }
+
     if let Some(kind @ (CompKind::AudioSource | CompKind::AudioListener)) = state.context_comp
         && let Some(action) = name.strip_prefix("CompCtx_")
         && crate::state::audio::actions::edit_component(state, app, e, &action.to_ascii_lowercase(), kind == CompKind::AudioListener) { return true; }
+    let locked = state.locked_entities.contains(&e.to_bits());
     match name {
-        "InspActiveToggle" => {
-            let next = !app.world.get::<SceneActive>(e).map(|a| a.0).unwrap_or(true);
-            app.world.entity_mut(e).insert(SceneActive(next));
+        "InspActiveToggle" if !locked => {
+            let next = !app.world.get::<SceneActive>(e).is_none_or(|a| a.0);
+            crate::canvas_ops::edit_components(state, app, e, "Set Active", [Edit::Active(Some(SceneActive(next)))]);
             if !next && state.is_playing { me_scene::SceneScriptHost::invalidate_deactivated_particle_targets(&mut app.world, e); }
         }
-        "InspStaticToggle" => {
-            let next = !app.world.get::<SceneStatic>(e).map(|s| s.0).unwrap_or(false);
-            app.world.entity_mut(e).insert(SceneStatic(next));
+        "InspStaticToggle" if !locked => {
+            let next = !app.world.get::<SceneStatic>(e).is_some_and(|s| s.0);
+            crate::canvas_ops::edit_components(state, app, e, "Set Static", [Edit::Static(Some(SceneStatic(next)))]);
         }
-        "MrEnabledToggle" => {
-            if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
-                mr.enabled = !mr.enabled;
+        "MrEnabledToggle" => fields::mesh(state, app, e, |m| m.enabled = !m.enabled),
+        "MrRecvShadowsToggle" => fields::mesh(state, app, e, |m| m.receive_shadows = !m.receive_shadows),
+        "MrDynOccToggle" => fields::mesh(state, app, e, |m| m.dynamic_occlusion = !m.dynamic_occlusion),
+        "MatTransparentToggle" => fields::mesh(state, app, e, |m| m.transparent = !m.transparent),
+        "MatDoubleSidedToggle" => fields::mesh(state, app, e, |m| m.double_sided = !m.double_sided),
+        "PickAlbTex_None" => fields::mesh(state, app, e, |m| m.albedo_tex = 0),
+        "PickNormTex_None" => fields::mesh(state, app, e, |m| m.normal_tex = 0),
+        "SpotEnabledToggle" | "SpotShadowsToggle" => fields::edit(state, app, e, CompKind::SpotLight, |v| {
+            if let Value::Spot(light) = v {
+                if name == "SpotEnabledToggle" { light.enabled = !light.enabled; } else { light.cast_shadows = !light.cast_shadows; }
             }
-        }
-        "MrRecvShadowsToggle" => {
-            if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
-                mr.receive_shadows = !mr.receive_shadows;
+        }),
+        "DirLightShadowsToggle" => fields::edit(state, app, e, CompKind::DirectionalLight, |v| if let Value::Directional(l) = v { l.cast_shadows = !l.cast_shadows; }),
+        "CamActiveToggle" if !locked => {
+            let Some(mut camera) = app.world.get::<Camera3D>(e).copied() else { return false; };
+            camera.active = !camera.active;
+            if !crate::inspector_camera_stack_2d::replacement_allowed(&app.world, e, &camera) {
+                state.status_message = "Camera Stack requires an active orthographic camera".into();
+                return true;
             }
+            let op = SceneOp::SetCameraActive { entity_bits: e.to_bits(), active: camera.active };
+            state.commit_tx(app, TransactionBatch { label: "Set Camera Active".into(), ops: vec![op] });
         }
-        "MrDynOccToggle" => {
-            if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
-                mr.dynamic_occlusion = !mr.dynamic_occlusion;
+        "TlPlayToggle" | "TlLoopToggle" => fields::edit(state, app, e, CompKind::Timeline, |v| {
+            if let Value::Timeline(tl) = v {
+                if name == "TlPlayToggle" { tl.playing = !tl.playing; } else { tl.looping = !tl.looping; }
             }
-        }
-        "PickAlbTex_None" => {
-            if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
-                mr.albedo_tex = 0;
-            }
-        }
-        "PickNormTex_None" => {
-            if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
-                mr.normal_tex = 0;
-            }
-        }
-        "Shader_0" | "Shader_1" | "Shader_2" => {
-            let sid = name.strip_prefix("Shader_").and_then(|s| s.parse::<u32>().ok()).unwrap_or(0);
-            if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
-                mr.shading_model = sid;
-            }
-        }
-        "ShadowMode_0" | "ShadowMode_1" | "ShadowMode_2" | "ShadowMode_3" => {
-            let sm = name.strip_prefix("ShadowMode_").and_then(|s| s.parse::<u8>().ok()).unwrap_or(1);
-            if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
-                mr.cast_shadows = ShadowCastingMode::from_u8(sm);
-            }
-        }
-        "SpotEnabledToggle" | "SpotShadowsToggle" => {
-            let Some(mut light) = app.world.get::<me_render::SpotLight>(e).copied() else { return false };
-            if name == "SpotEnabledToggle" { light.enabled = !light.enabled; } else { light.cast_shadows = !light.cast_shadows; }
-            let op = me_scene::SceneOp::SetSpotLight { entity_bits: e.to_bits(), light };
-            state.commit_tx(app, me_scene::TransactionBatch { label: "Edit Spot Light".into(), ops: vec![op] });
-            return true;
-        }
-        "DirLightShadowsToggle" => {
-            if let Some(mut dl) = app.world.get_mut::<DirectionalLight>(e) {
-                dl.cast_shadows = !dl.cast_shadows;
-            }
-        }
-        "CamActiveToggle" => {
-            if let Some(mut cam) = app.world.get_mut::<Camera3D>(e) {
-                cam.active = !cam.active;
-            }
-        }
-        "TlPlayToggle" => { if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) { tl.playing = !tl.playing; } }
-        "TlLoopToggle" => { if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) { tl.looping = !tl.looping; } }
+        }),
         "CompCtx_Reset" | "CompCtx_Remove" if crate::inspector_graphic_effects::context(name, state, app, e) => return true,
         "CompCtx_Reset" | "CompCtx_Remove" if crate::lighting_2d_actions::component_context(name, state, app, e) => return true,
         "CompCtx_Reset" | "CompCtx_Remove" => {
@@ -356,14 +249,19 @@ pub fn handle_inspector_command(
             return true;
         }
         other => {
-            if let Some(mid) = other.strip_prefix("MatMesh_").and_then(|s| s.parse::<u32>().ok()) {
-                if let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e) {
-                    mr.mesh_id = mid;
-                }
+            if locked { return false; }
+            if let Some(id) = other.strip_prefix("Shader_").and_then(|s| s.parse::<u32>().ok()).filter(|id| *id <= 3) {
+                fields::mesh(state, app, e, |m| m.shading_model = id);
+            } else if let Some(mode) = other.strip_prefix("ShadowMode_").and_then(|s| s.parse::<u8>().ok()).filter(|mode| *mode <= 3) {
+                fields::mesh(state, app, e, |m| m.cast_shadows = ShadowCastingMode::from_u8(mode));
+            } else if let Some(mid) = other.strip_prefix("MatMesh_").and_then(|s| s.parse::<u32>().ok()) {
+                fields::mesh(state, app, e, |m| m.mesh_id = mid);
             } else if let Some(i) = other.strip_prefix("SetTag_").and_then(|s| s.parse::<usize>().ok())
                 && let Some(&tag) = UNITY_TAGS.get(i)
             {
-                app.world.entity_mut(e).insert(SceneTag(tag.into()));
+                if app.world.get::<SceneTag>(e).is_none_or(|old| old.0 != tag) {
+                    crate::canvas_ops::edit_components(state, app, e, "Set Tag", [Edit::Tag(Some(SceneTag(tag.into())))]);
+                }
             } else if let Some(i) = other.strip_prefix("SetLayer_").and_then(|s| s.parse::<usize>().ok())
                 && let Some(&(lid, _)) = UNITY_LAYERS.get(i)
             {
@@ -371,14 +269,14 @@ pub fn handle_inspector_command(
                     crate::inspector_components::physics_3d::set_layer(state, app, e, lid);
                     return true;
                 }
-                app.world.entity_mut(e).insert(SceneLayer(lid));
+                if app.world.get::<SceneLayer>(e).map_or(0, |layer| layer.0) != lid {
+                    crate::canvas_ops::edit_components(state, app, e, "Set Layer", [Edit::Layer(Some(lid))]);
+                }
             } else {
                 return false;
             }
         }
     }
-    state.scene_dirty = true;
-    app.tick_edit_only();
     true
 }
 
@@ -428,15 +326,16 @@ fn transform_number(state: &EditorState, app: &App, field: &str) -> Option<f32> 
     }
 }
 
-pub(crate) fn begin_transform_edit(state: &mut EditorState, app: &App, field: &str) {
+pub(crate) fn begin_number_edit(state: &mut EditorState, app: &App, field: &str) {
     if field.starts_with("Pos_") && state.inspected_entity().is_some_and(|entity| crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, entity, "transform.translation")) {
         state.status_message = "Nested placement is locked in the scene".into();
         return;
     }
-    let Some(value) = transform_number(state, app, field) else { return; };
+    if state.inspected_entity().is_none_or(|e| state.locked_entities.contains(&e.to_bits())) { return; }
+    let Some(value) = transform_number(state, app, field).or_else(|| fields::read(state, app, field)) else { return; };
     state.numeric_field = Some(field.into());
-    state.numeric_draft = crate::insp_widgets::fmt_num(value);
-    state.canvas_replace_draft = false;
+    state.numeric_draft = value.to_string();
+    state.canvas_replace_draft = true;
     state.focused_input = FocusedInput::InspectorNumber;
 }
 
@@ -459,32 +358,12 @@ pub(crate) fn scaled_axes(mut scale: [f32; 3], axis: usize, value: f32, linked: 
 
 pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
     let value = finite_number(&state.numeric_draft);
-    if value.is_none() && state.numeric_field.as_deref().is_some_and(crate::insp_widgets::is_transform_axis) { return; }
+    if value.is_none() && state.numeric_field.as_deref().is_some_and(crate::insp_widgets::is_number_field) { return; }
     state.focused_input = FocusedInput::None;
     let Some(field) = state.numeric_field.take() else { return };
     let Some(val) = value else { return };
-    if matches!(field.as_str(), "UvTile_X" | "UvTile_Y" | "UvOff_X" | "UvOff_Y") {
-        if let Some(e) = state.inspected_entity() && let Some(mesh) = app.world.get::<MeshRenderer>(e) {
-            let initial = [mesh.uv_tiling[0], mesh.uv_tiling[1], mesh.uv_offset[0], mesh.uv_offset[1]];
-            let value = if field.starts_with("UvTile") { val.clamp(0.05, 64.0) } else { val };
-            if crate::prefab_input::uv(state, app, e, &field, initial, value) { return; }
-        }
-        if let Some(e) = state.inspected_entity()
-            && let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e)
-        {
-            match field.as_str() {
-                "UvTile_X" => mr.uv_tiling[0] = val.clamp(0.05, 64.0),
-                "UvTile_Y" => mr.uv_tiling[1] = val.clamp(0.05, 64.0),
-                "UvOff_X" => mr.uv_offset[0] = val,
-                "UvOff_Y" => mr.uv_offset[1] = val,
-                _ => {}
-            }
-            state.scene_dirty = true;
-            app.tick_edit_only();
-        }
-        return;
-    }
-    if transform_number(state, app, &field).is_some_and(|old| old == val || crate::insp_widgets::fmt_num(old) == state.numeric_draft.trim()) { return; }
+    state.canvas_replace_draft = false;
+    if fields::set(state, app, &field, val, false) || transform_number(state, app, &field) == Some(val) { return; }
     let uniform = state.uniform_scale_lock;
     let update = |tr: &mut LocalTransform| match field.as_str() {
             "Pos_X" => tr.translation[0] = val,
