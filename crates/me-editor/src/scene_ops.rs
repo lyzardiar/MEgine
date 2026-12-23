@@ -12,9 +12,9 @@ use crate::state::audio::{self, Lifecycle};
 use me_base::Vec3;
 use me_ecs::{Entity, LocalTransform, ParentEntity};
 use me_physics::{BodyKind, Collider3D, ColliderShape3D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D, reset_physics_2d, reset_physics_3d, sync_bodies_and_colliders_2d, sync_bodies_and_colliders_3d};
-use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SceneRenderer};
+use me_render::{Camera3D, DirectionalLight, SceneRenderer};
 use me_scene::{
-    capture_scene_document, capture_scene_snapshot, restore_scene_snapshot, save_prefab_subtree, scene_record_id, SceneActive, SceneName, SceneOp, TransactionBatch, TransactionLog,
+    capture_scene_document, restore_scene_snapshot, save_prefab_subtree, scene_record_id, SceneActive, SceneName, SceneOp, TransactionBatch, TransactionLog,
 };
 use me_ui::DockTab;
 
@@ -584,53 +584,6 @@ impl EditorState {
         self.log("INFO", format!("Copied Hierarchy path: {path}"));
     }
 
-    pub fn copy_selected_entity(&mut self, app: &mut App) {
-        let Some(e) = self.selected else { return };
-        let snap = capture_scene_snapshot(&mut app.world, "Clipboard");
-        if let Some(rec) = snap.entities.into_iter().find(|r| r.stable_id == e.to_bits()) {
-            let name = rec.name.clone();
-            self.copied_entity = Some(rec);
-            self.log("INFO", format!("Copied GameObject '{name}'"));
-        }
-    }
-
-    pub fn cut_selected_entity(&mut self, app: &mut App) {
-        if let Some(entity) = self.selected.filter(|&entity| crate::inspector_panel::prefab::prefab_ops::child_locked(app, entity)) {
-            crate::inspector_panel::prefab::prefab_ops::topology_feedback(self, entity);
-            return;
-        }
-        self.copy_selected_entity(app);
-        self.delete_selected(app);
-    }
-
-    pub fn paste_entity(&mut self, as_child: bool, app: &mut App) {
-        let Some(rec) = self.copied_entity.clone() else { return };
-        let parent = if as_child { self.selected } else { None };
-        let offset = if as_child { [0.0, 0.0, 0.0] } else { [rec.translation[0] + 0.8, rec.translation[1], rec.translation[2]] };
-        let mesh = rec.mesh.as_ref().map(|m| (m.mesh_id, m.base_color, m.metallic, m.roughness, m.shading_model));
-        let point_light = rec.point_light.as_ref().map(|l| (l.color, l.intensity, l.range));
-        let batch = TransactionBatch {
-            label: "paste_entity".into(),
-            ops: vec![SceneOp::Spawn {
-                name: format!("{}_Paste", rec.name),
-                tag: rec.tag.clone(),
-                translation: offset,
-                rotation: rec.rotation,
-                scale: rec.scale,
-                mesh,
-                point_light,
-            }],
-        };
-        if let Some(spawned) = self.commit_tx(app, batch)
-            && let Some(&ne) = spawned.first()
-        {
-            if let Some(p) = parent {
-                self.reparent_entity(ne, Some(p), app);
-            }
-            self.select_entity(Some(ne), app);
-        }
-    }
-
     pub fn save_selected_as_prefab(&mut self, app: &mut App) {
         let Some(e) = self.selected else { return };
         if self.is_playing || !app.world.contains_resource::<TransactionLog>() { return; }
@@ -738,45 +691,6 @@ impl EditorState {
         self.pick_object(app, Some(next), crate::state::FocusPanel::Hierarchy, false, extend);
     }
 
-    pub fn duplicate_selected(&mut self, app: &mut App) {
-        let Some(e) = self.selected else { return };
-        let Some(tr) = app.world.get::<LocalTransform>(e).copied() else { return };
-        if duplicate::with_scene_records(self, app, e) { return; }
-        if crate::timeline_2d_actions::duplicate_animated_subtree(self, app, e) { return; }
-        let name = app.world.get::<SceneName>(e).map(|n| format!("{}_Copy", n.0)).unwrap_or_else(|| "Entity_Copy".into());
-        let mesh = app.world.get::<MeshRenderer>(e).map(|m| (m.mesh_id, m.base_color, m.metallic, m.roughness, m.shading_model));
-        let point_light = app.world.get::<PointLight>(e).map(|l| (l.color, l.intensity, l.range));
-        let batch = TransactionBatch {
-            label: format!("duplicate_{name}"),
-            ops: vec![SceneOp::Spawn {
-                name,
-                tag: "Duplicate".into(),
-                translation: [tr.translation[0] + 1.2, tr.translation[1], tr.translation[2]],
-                rotation: tr.rotation,
-                scale: tr.scale,
-                mesh,
-                point_light,
-            }],
-        };
-        if let Some(spawned) = self.commit_tx(app, batch)
-            && let Some(&ne) = spawned.first()
-        {
-            self.select_entity(Some(ne), app);
-        }
-    }
-
-    pub fn delete_selected(&mut self, app: &mut App) {
-        audio::importer::invalidate_preview(self, app);
-        let Some(e) = self.selected else { return };
-        if self.is_playing && crate::physics_2d::has_physics(&app.world, e) { return; }
-        let ik_host = crate::scene_ik2d_overlay::host_for_deleted_target(self, app, e);
-        let ops = crate::hierarchy_reparent::delete_tree(&mut app.world, e);
-        if ops.is_empty() || self.is_playing && ops.iter().any(|op| matches!(op, SceneOp::Despawn { entity_bits } if crate::physics_2d::has_physics(&app.world, Entity::from_bits(*entity_bits)))) { return; }
-        let batch = TransactionBatch { label: "delete_entity".into(), ops };
-        if self.commit_tx(app, batch).is_some() {
-            if let Some(host) = ik_host.filter(|&host| app.world.get_entity(host).is_ok()) { self.select_entity(Some(host), app); } else { self.selected = None; }
-        }
-    }
     pub fn edit_selected_transform(&mut self, app: &mut App, f: impl FnOnce(&mut LocalTransform), label: &str) {
         let Some(e) = self.selected else { return };
         self.edit_transform(app, e, f, label);

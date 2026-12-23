@@ -1,6 +1,9 @@
 use super::*;
 use me_scene::SceneName;
 
+#[path = "inspector_hierarchy_tests.rs"]
+mod hierarchy_clipboard;
+
 fn text<'a>(tree: &'a UiTree, id: &str) -> &'a str {
     let WidgetKind::Label { text, .. } = &node(tree, id).kind else { panic!("{id}") };
     text

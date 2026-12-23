@@ -17,7 +17,7 @@ use me_agent::{
 use me_base::{AssetGuid, Vec3};
 use me_ecs::Entity;
 use me_render::{DebugViewMode, GizmoAxis, GizmoMode, MeshMetadata};
-use me_scene::{EntityRecord, SceneAsset};
+use me_scene::{SceneAsset, SceneSubtree};
 use me_ui::{DockDropZone, DockTab, DockWorkspace, SplitAxis, UiRect};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -247,7 +247,7 @@ pub struct EditorState {
 
     pub color_target: Option<ColorTarget>,
     pub context_comp: Option<CompKind>,
-    pub copied_entity: Option<EntityRecord>,
+    pub copied_entity: Option<SceneSubtree>,
     pub(crate) copied_component: Option<(CompKind, crate::inspector_actions::components::Value)>,
     pub clipboard_text: String,
     pub scene_ctx_hit: Option<(Entity, Vec3)>,

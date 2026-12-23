@@ -421,7 +421,7 @@ impl EditorInputController {
                     }
                     .filter(|h| EditorState::is_entity_active(app, h.entity));
                     if let Some(h) = hit {
-                        crate::state::audio::actions::select(state, app, Some(h.entity), FocusPanel::Hierarchy);
+                        if !state.selected_entities().contains(&h.entity) { crate::state::audio::actions::select(state, app, Some(h.entity), FocusPanel::Hierarchy); }
                         state.scene_ctx_hit = Some((h.entity, h.point));
                     } else {
                         state.scene_ctx_hit = None;

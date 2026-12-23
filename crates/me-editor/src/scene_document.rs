@@ -135,6 +135,7 @@ impl EditorState {
             }).collect();
         }
         self.remap_groups(ids);
+        if let Some(clipboard) = &mut self.copied_entity { clipboard.rebind_scene_entities(ids); }
         self.particle_inspector.prefab.remap(ids);
         self.tools.sprite_shape.remap(ids);
         self.camera_follow.pinned = self.camera_follow.pinned.and_then(|e| ids.get(&e.to_bits()).copied());
@@ -228,6 +229,7 @@ impl EditorState {
     }
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        if let Some(clipboard) = &mut self.copied_entity { clipboard.detach_scene(); }
         crate::gpu_profiler_ui::clear_history(self);
         crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(self, app);
         crate::inspector_camera_follow_2d::polygon::discard(self, true);

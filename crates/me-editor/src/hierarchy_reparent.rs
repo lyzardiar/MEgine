@@ -57,21 +57,6 @@ pub(crate) fn move_into(state: &mut EditorState, app: &mut App, entity: Entity, 
     place(state, app, entity, parent, index);
 }
 
-pub(crate) fn delete_tree(world: &mut World, root: Entity) -> Vec<SceneOp> {
-    let mut subtree = std::collections::HashSet::from([root]);
-    let mut ordered = Vec::new();
-    for e in me_scene::scene_preorder(world) {
-        if e == root || parent_of(world, e).is_some_and(|p| subtree.contains(&p)) {
-            subtree.insert(e);
-            if world.get::<me_scene::PrefabInstanceNode>(e).is_none_or(|node| node.instance_root == e || !subtree.contains(&node.instance_root)) {
-                ordered.push(e);
-            }
-        }
-    }
-    if !ordered.contains(&root) && world.get_entity(root).is_ok() { ordered.insert(0, root); }
-    ordered.into_iter().rev().map(|e| SceneOp::Despawn { entity_bits: e.to_bits() }).collect()
-}
-
 #[derive(Clone, Copy)]
 struct Drop {
     target: Option<Entity>,

@@ -190,6 +190,10 @@ impl SceneSubtree {
         for (_, parent) in &mut self.roots { *parent = None; }
     }
 
+    pub fn detach_missing_parents(&mut self, world: &World) {
+        for (_, parent) in &mut self.roots { *parent = parent.filter(|&e| crate::format::authored_scene_entity(world, e)); }
+    }
+
     /// Scene replacement can reuse the same ECS world, but must not resolve old handles in the new scene.
     pub fn detach_scene(&mut self) {
         self.detach_roots();
@@ -197,7 +201,8 @@ impl SceneSubtree {
         self.external_targets.clear();
     }
 
-    pub(crate) fn source_entities(&self) -> impl Iterator<Item = Entity> + '_ {
+    /// Original handles, valid only in the source scene at capture time.
+    pub fn source_entities(&self) -> impl Iterator<Item = Entity> + '_ {
         self.records.iter().map(|record| Entity::from_bits(record.stable_id))
     }
 
