@@ -3,6 +3,8 @@ use me_scene::SceneName;
 
 #[path = "inspector_hierarchy_tests.rs"]
 mod hierarchy_clipboard;
+#[path = "inspector_gizmo_tests.rs"]
+mod gizmo_selection;
 
 #[test]
 fn scene_selection_frames_world_bounds_in_portrait_and_outlines_visible_meshes() {

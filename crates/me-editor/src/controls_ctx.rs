@@ -5,7 +5,9 @@ use crate::dock_host::DOCK_TAB_H;
 use crate::inspector_actions::comp_from_trigger;
 use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use me_app::App;
-use me_ecs::{Entity, LocalTransform};
+use me_ecs::Entity;
+#[cfg(test)]
+use me_ecs::LocalTransform;
 #[cfg(test)]
 use me_render::MeshRenderer;
 use me_ui::{DockDropZone, UiNodeId, UiRect, UiTree};
@@ -253,23 +255,6 @@ pub(crate) fn dispatch_right_click(
             state.open_menu = OpenMenu::AnimatorContext;
         }
         _ => state.close_menus(),
-    }
-}
-
-pub(crate) fn commit_transform_drag(
-    state: &mut EditorState,
-    app: &mut App,
-    initial: LocalTransform,
-    label: &str,
-) {
-    if let Some(e) = state.selected
-        && let Some(final_tr) = app.world.get::<LocalTransform>(e).copied()
-        && final_tr != initial
-    {
-        if let Some(mut cur) = app.world.get_mut::<LocalTransform>(e) {
-            *cur = initial;
-        }
-        state.edit_selected_transform(app, |t| *t = final_tr, label);
     }
 }
 

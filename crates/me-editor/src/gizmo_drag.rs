@@ -1,10 +1,13 @@
 //! Interactive 3D Transform Gizmo hover, axis-drag projection (Translate / Rotate / Scale),
 //! Local/Global basis handling, and Grid Snapping for the Scene View.
 
-use crate::state::EditorState;
+mod targets;
+pub(crate) use targets::{move_to_view, world_rotation};
+use crate::state::{EditorState, HandlePivot, HandleSpace};
+use std::sync::Arc;
 use me_app::App;
-use me_base::{Mat3, Quat, Vec2, Vec3};
-use me_ecs::{LocalTransform, ParentEntity, WorldTransform};
+use me_base::{Quat, Vec2, Vec3};
+use me_ecs::LocalTransform;
 use me_render::{
     pick_gizmo_axis, ray_line_closest, ray_plane_intersect, screen_to_world_ray, GizmoAxis,
     GizmoMode,
@@ -22,8 +25,10 @@ pub struct GizmoDragState {
     pub start_plane_hit: Option<Vec3>,
     pub start_cursor_x: f32,
     pub start_angle: f32,
-    pub initial: LocalTransform,
-    world_to_parent: Mat3,
+    targets: Arc<targets::Targets>,
+    handle_length: f32,
+    center: bool,
+    local: bool,
 }
 
 pub fn scene_ray(state: &EditorState, cursor: [f32; 2], vp_rect: UiRect) -> me_ecs::spatial_bvh::Ray3 {
@@ -45,6 +50,7 @@ pub fn gizmo_scale(state: &EditorState) -> f32 {
 
 /// Constant screen-space Unity gizmo scale based on actual camera-to-origin distance.
 pub fn gizmo_scale_at(state: &EditorState, origin: Vec3) -> f32 {
+    if state.scene_is_2d || state.scene_is_iso { return (state.cam_distance * 0.45).max(0.5) * 0.28; }
     let (cam_pos, _) = state.scene_camera_pose();
     let dist = (origin - cam_pos).length().max(0.5);
     let fov_factor = (state.scene_cam_fov.clamp(20.0, 120.0).to_radians() * 0.5).tan();
@@ -121,29 +127,13 @@ pub fn try_begin_gizmo_drag(
         return None;
     }
     let e = state.selected?;
-    if state.gizmo_mode == GizmoMode::Translate && crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, e, "transform.translation") {
-        return None;
-    }
-    if crate::timeline_panel::preview::current(state).is_some_and(|p| p.owner == e) || crate::polygon_vertices::is_editing(state, app, e) { return None; }
-    let initial = app.world.get::<LocalTransform>(e).copied()?;
-    let origin = gizmo_origin_for(state, app, e).unwrap_or_else(|| Vec3::from_array(initial.translation));
+    let origin = gizmo_origin_for(state, app, e)?;
     let basis_rot = state.gizmo_basis_rotation(app, e);
     let ray = scene_ray(state, cursor, vp_rect);
-    let axis = pick_gizmo_axis(ray, state.gizmo_mode, origin, basis_rot, gizmo_scale_at(state, origin))?;
-    let mut world_to_parent = Mat3::IDENTITY;
-    if state.gizmo_mode == GizmoMode::Translate
-        && let Some(parent) = app.world.get::<ParentEntity>(e).and_then(|p| app.world.get::<WorldTransform>(p.0))
-    {
-        let parent_to_world = Mat3::from_mat4(parent.to_mat4());
-        let determinant = parent_to_world.determinant();
-        if determinant == 0.0 || !determinant.is_finite() {
-            return None;
-        }
-        world_to_parent = parent_to_world.inverse();
-        if !world_to_parent.is_finite() {
-            return None;
-        }
-    }
+    let handle_length = gizmo_scale_at(state, origin);
+    let axis = pick_gizmo_axis(ray, state.gizmo_mode, origin, basis_rot, handle_length)?;
+    let center = state.handle_pivot == HandlePivot::Center;
+    let targets = targets::Targets::capture(state, app, center || state.gizmo_mode == GizmoMode::Translate)?;
     state.hovered_gizmo_axis = Some(axis);
     let axis_dir = (basis_rot * axis.unit()).normalize_or_zero();
     let (start_param, _) = ray_line_closest(ray, origin, axis_dir);
@@ -161,72 +151,73 @@ pub fn try_begin_gizmo_drag(
         start_plane_hit,
         start_cursor_x: cursor[0],
         start_angle,
-        initial,
-        world_to_parent,
+        targets: Arc::new(targets),
+        handle_length,
+        center,
+        local: state.handle_space == HandleSpace::Local,
     })
 }
 
-/// Apply live drag delta to the selected entity's `LocalTransform` (atomic Undo committed on release).
-pub fn apply_gizmo_drag(
-    drag: &GizmoDragState,
-    cursor: [f32; 2],
-    force_snap: bool,
-    state: &EditorState,
-    app: &mut App,
-) {
-    let Some(e) = state.selected else { return };
+impl GizmoDragState {
+    pub(crate) fn restore(&self, app: &mut App) { self.targets.restore(app); }
+
+    pub(crate) fn finish(&self, state: &mut EditorState, app: &mut App) {
+        self.targets.finish(state, app);
+    }
+}
+
+/// Preview the entire drag from its starting pose. Restore those poses before submitting one transaction.
+pub fn apply_gizmo_drag(drag: &GizmoDragState, cursor: [f32; 2], force_snap: bool, state: &EditorState, app: &mut App) -> bool {
+    if !drag.targets.valid(state, app) || !cursor.into_iter().all(f32::is_finite) { return false; }
     let ray = scene_ray(state, cursor, drag.vp_rect);
     let axis_dir = (drag.basis_rot * drag.axis.unit()).normalize_or_zero();
-    let Some(mut tr) = app.world.get_mut::<LocalTransform>(e) else { return };
-    *tr = drag.initial;
-
     match drag.mode {
-        GizmoMode::View => {}
+        GizmoMode::View => false,
         GizmoMode::Translate => {
-            let world_delta = if let Some(pn_local) = drag.axis.plane_normal() {
-                let pn = (drag.basis_rot * pn_local).normalize_or_zero();
-                let (Some(start_hit), Some(cur_hit)) = (drag.start_plane_hit, ray_plane_intersect(ray, drag.origin, pn)) else { return };
-                let delta = drag.basis_rot.conjugate() * (cur_hit - start_hit);
+            let delta = if let Some(normal) = drag.axis.plane_normal() {
+                let plane = (drag.basis_rot * normal).normalize_or_zero();
+                let (Some(start), Some(hit)) = (drag.start_plane_hit, ray_plane_intersect(ray, drag.origin, plane)) else { return true; };
+                let delta = drag.basis_rot.conjugate() * (hit - start);
                 let snapped = Vec3::new(state.snap_val(delta.x, force_snap), state.snap_val(delta.y, force_snap), state.snap_val(delta.z, force_snap));
-                drag.basis_rot * (snapped * (Vec3::ONE - pn_local))
+                drag.basis_rot * (snapped * (Vec3::ONE - normal))
             } else {
-                let (cur_param, _) = ray_line_closest(ray, drag.origin, axis_dir);
-                let delta = state.snap_val(cur_param - drag.start_param, force_snap);
-                axis_dir * delta
+                let (current, _) = ray_line_closest(ray, drag.origin, axis_dir);
+                axis_dir * state.snap_val(current - drag.start_param, force_snap)
             };
-            // The visible center may be offset from the entity pivot, and the delta is in world space.
-            let translation = Vec3::from_array(drag.initial.translation) + drag.world_to_parent * world_delta;
-            if translation.is_finite() {
-                tr.translation = translation.to_array();
-            }
+            drag.targets.preview(app, |t| LocalTransform { translation: t.translate_world(delta), ..t.initial })
         }
         GizmoMode::Rotate => {
-            if let Some(cur_angle) = compute_ring_angle(ray, drag.origin, drag.basis_rot, drag.axis) {
-                let d_angle = state.snap_angle_rad(cur_angle - drag.start_angle, force_snap);
-                let init_q = Quat::from_array(drag.initial.rotation).normalize();
-                let delta_q = Quat::from_axis_angle(axis_dir, d_angle);
-                tr.rotation = (delta_q * init_q).normalize().to_array();
-            }
+            let Some(current) = compute_ring_angle(ray, drag.origin, drag.basis_rot, drag.axis) else { return true; };
+            let angle = state.snap_angle_rad(current - drag.start_angle, force_snap);
+            let rotation = Quat::from_axis_angle(axis_dir, angle);
+            drag.targets.preview(app, |t| {
+                let mut next = t.initial;
+                if angle == 0.0 { return next; }
+                next.rotation = if drag.local && !drag.center {
+                    (t.initial.rotation_quat() * Quat::from_axis_angle(drag.axis.unit(), angle)).normalize().to_array()
+                } else { t.rotate_world(rotation) };
+                if drag.center {
+                    let offset = t.position - drag.origin;
+                    next.translation = t.translate_world(rotation * offset - offset);
+                }
+                next
+            })
         }
         GizmoMode::Scale => {
-            if drag.axis == GizmoAxis::All {
-                let factor = (1.0 + (cursor[0] - drag.start_cursor_x) * 0.008).clamp(0.05, 20.0);
-                tr.scale = [
-                    (drag.initial.scale[0] * factor).max(0.05),
-                    (drag.initial.scale[1] * factor).max(0.05),
-                    (drag.initial.scale[2] * factor).max(0.05),
-                ];
-            } else {
-                let (cur_param, _) = ray_line_closest(ray, drag.origin, axis_dir);
-                let delta = state.snap_val(cur_param - drag.start_param, force_snap);
-                let idx = match drag.axis {
-                    GizmoAxis::X => 0,
-                    GizmoAxis::Y => 1,
-                    GizmoAxis::Z => 2,
-                    _ => 0,
-                };
-                tr.scale[idx] = (drag.initial.scale[idx] + delta).max(0.05);
-            }
+            let delta = if drag.axis == GizmoAxis::All { (cursor[0] - drag.start_cursor_x) * 0.008 } else {
+                let (current, _) = ray_line_closest(ray, drag.origin, axis_dir);
+                (current - drag.start_param) / drag.handle_length
+            };
+            let delta = state.snap_val(delta, force_snap) * drag.axis.unit();
+            drag.targets.preview(app, |t| {
+                let mut next = t.initial;
+                next.scale = (t.initial.scale_vec() * (Vec3::ONE + delta)).to_array();
+                if drag.center {
+                    let offset = drag.basis_rot.inverse() * (t.position - drag.origin);
+                    next.translation = t.translate_world(drag.basis_rot * (offset * delta));
+                }
+                next
+            })
         }
     }
 }
@@ -240,7 +231,7 @@ fn compute_ring_angle(
     let normal = (basis_rot * axis.unit()).normalize_or_zero();
     let (u, v) = match axis {
         GizmoAxis::X => (basis_rot * Vec3::Y, basis_rot * Vec3::Z),
-        GizmoAxis::Y => (basis_rot * Vec3::X, basis_rot * Vec3::Z),
+        GizmoAxis::Y => (basis_rot * Vec3::Z, basis_rot * Vec3::X),
         GizmoAxis::Z => (basis_rot * Vec3::X, basis_rot * Vec3::Y),
         _ => return None,
     };
@@ -252,7 +243,7 @@ fn compute_ring_angle(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::state::{HandlePivot, HandleSpace};
+    use me_ecs::{ParentEntity, WorldTransform};
     use me_app::CorePlugin;
     use me_render::{MeshMetadata, MeshRenderer};
 

@@ -4,8 +4,8 @@ pub(crate) mod bounds;
 use crate::state::{EditorState, HandleSpace};
 use me_app::App;
 use me_base::{Quat, Vec3};
-use me_ecs::{Entity, LocalTransform, ParentEntity};
-use me_render::{ExtractedCamera, GizmoMode};
+use me_ecs::Entity;
+use me_render::ExtractedCamera;
 use std::f32::consts::FRAC_PI_2;
 
 impl EditorState {
@@ -44,20 +44,7 @@ impl EditorState {
     pub fn gizmo_basis_rotation(&self, app: &App, entity: Entity) -> Quat {
         match self.handle_space {
             HandleSpace::Global => Quat::IDENTITY,
-            HandleSpace::Local => {
-                let Some(local) = app.world.get::<LocalTransform>(entity) else { return Quat::IDENTITY };
-                let mut rotation = Quat::from_array(local.rotation);
-                if self.gizmo_mode == GizmoMode::Translate {
-                    let mut ancestor = entity;
-                    for _ in 0..app.world.entities().len() {
-                        let Some(parent) = app.world.get::<ParentEntity>(ancestor) else { break };
-                        let Some(transform) = app.world.get::<LocalTransform>(parent.0) else { break };
-                        rotation = Quat::from_array(transform.rotation) * rotation;
-                        ancestor = parent.0;
-                    }
-                }
-                rotation.normalize()
-            }
+            HandleSpace::Local => crate::gizmo_drag::world_rotation(app, entity).unwrap_or(Quat::IDENTITY),
         }
     }
 
@@ -100,26 +87,7 @@ impl EditorState {
         bounds::focus(self, app);
     }
 
-    pub fn align_selected_with_view(&mut self, app: &mut App) {
-        let (pos, rot) = self.scene_camera_pose();
-        self.edit_selected_transform(
-            app,
-            |t| {
-                t.translation = pos.to_array();
-                t.rotation = rot.to_array();
-            },
-            "align_with_view",
-        );
-    }
+    pub fn align_selected_with_view(&mut self, app: &mut App) { crate::gizmo_drag::move_to_view(self, app, true); }
 
-    pub fn move_selected_to_view(&mut self, app: &mut App) {
-        let target = self.cam_target;
-        self.edit_selected_transform(
-            app,
-            |t| {
-                t.translation = target.to_array();
-            },
-            "move_to_view",
-        );
-    }
+    pub fn move_selected_to_view(&mut self, app: &mut App) { crate::gizmo_drag::move_to_view(self, app, false); }
 }

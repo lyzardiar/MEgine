@@ -87,6 +87,11 @@ impl EditorInputController {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
+        if pressed && matches!(self.active_drag, Some(ActiveDrag::Gizmo(_))) && let Some(key) = code
+            && !matches!(key, KeyCode::ControlLeft | KeyCode::ControlRight | KeyCode::ShiftLeft | KeyCode::ShiftRight | KeyCode::AltLeft | KeyCode::AltRight) {
+            self.cancel_prefab_transform_drag(state, app);
+            if key == KeyCode::Escape || ctrl && matches!(key, KeyCode::KeyZ | KeyCode::KeyY) { self.editor_shortcut_keys.insert(key); return; }
+        }
         if pressed && let Some(key) = code && crate::build_scenes::key(state, key, ctrl, alt, shift) { return; }
         if pressed && !repeat && let Some(key) = code && self.cancel_sprite_shape_key(state, app, key, ctrl) { return; }
         if pressed && crate::nav_actions::link::input::key(state, app, code, text, ctrl || self.modifiers.super_key(), shift, alt) {

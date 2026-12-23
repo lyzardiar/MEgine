@@ -26,7 +26,7 @@ use crate::control_actions::{
 pub use crate::controls_ctx::hover_name;
 use crate::controls_ctx::{
     apply_anim_node_drag, apply_timeline_key_drag,
-    commit_transform_drag, compute_dock_drop, dispatch_right_click, find_named_rect,
+    compute_dock_drop, dispatch_right_click, find_named_rect,
     sync_focus_panel_from_tab, update_menu_hover,
 };
 use crate::gizmo_drag::{apply_gizmo_drag, scene_ray, update_gizmo_hover};
@@ -163,7 +163,9 @@ impl EditorInputController {
                 state.preview_yaw += dx * 0.012;
                 state.preview_pitch = (state.preview_pitch + dy * 0.012).clamp(-1.35, 1.35);
             }
-            ActiveDrag::Gizmo(g) => apply_gizmo_drag(&g, [x, y], self.modifiers.control_key(), state, app),
+            ActiveDrag::Gizmo(g) => {
+                if !apply_gizmo_drag(&g, [x, y], self.modifiers.control_key(), state, app) { self.cancel_prefab_transform_drag(state, app); }
+            }
             ActiveDrag::Mask(drag) => crate::canvas_clip_gizmos::update(&drag, [x, y], app),
             ActiveDrag::OneWay(drag) => drag.update(x, state, app),
             ActiveDrag::CanvasField(drag) => drag.update_from_pointer(x, self.modifiers.shift_key(), state, app),
@@ -482,7 +484,7 @@ impl EditorInputController {
                     return;
                 }
                 Some(ActiveDrag::ScrubTransform(drag)) => drag.finish(state, app, self.cursor_px[0]),
-                Some(ActiveDrag::Gizmo(g)) => commit_transform_drag(state, app, g.initial, "gizmo_transform"),
+                Some(ActiveDrag::Gizmo(g)) => g.finish(state, app),
                 Some(ActiveDrag::Mask(drag)) => crate::canvas_clip_gizmos::finish(drag, state, app, true),
                 Some(ActiveDrag::CanvasField(drag)) => drag.finish(self.cursor_px[0], self.modifiers.shift_key(), state, app, true),
                 Some(ActiveDrag::Rect(drag)) => crate::rect_tool::finish(drag, state, app, find_named_rect(tree, "scene_view")),
