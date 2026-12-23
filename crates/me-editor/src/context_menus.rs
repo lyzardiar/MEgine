@@ -186,10 +186,10 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
     let kind = state.context_comp.unwrap_or(CompKind::Transform);
     let skin = state.inspected_entity().filter(|&e| app.world.get::<me_render::SkinnedMesh3D>(e).is_some());
     if kind == CompKind::MeshFilter && let Some(e) = skin { return crate::skinning_3d::model_actions(state, e, "SkinFilter_Rebind"); }
-    let editable = if crate::inspector_actions::components::supports(kind) { state.inspected_entity().is_some_and(|e| !state.locked_entities.contains(&e.to_bits())) }
+    let editable = if crate::inspector_actions::components::supports(kind) { state.inspected_entity().is_some_and(|e| crate::inspector_actions::components::editable(state, e, kind)) }
         else if kind == CompKind::NavLink3D { state.inspected_entity().is_some_and(|owner| crate::nav_actions::link::editable(state, app, owner)) }
-        else { !state.is_playing || !matches!(kind, CompKind::RigidBody | CompKind::Collider | CompKind::GraphicEffect(_) | CompKind::AudioSource | CompKind::AudioListener | CompKind::NavAgent3D) };
-    let reason = if !editable { if state.is_playing { "Read-only while playing" } else { "Object is locked" } }
+        else { !state.is_playing || !matches!(kind, CompKind::GraphicEffect(_) | CompKind::AudioSource | CompKind::AudioListener | CompKind::NavAgent3D) };
+    let reason = if !editable { if state.is_playing || state.is_paused { "Read-only while playing" } else { "Object is locked" } }
         else if kind == CompKind::MeshRenderer && skin.is_some() { "Required by Skinned Mesh 3D" }
         else if kind == CompKind::NavLink3D && state.inspected_entity().is_some_and(|owner| crate::inspector_panel::prefab::prefab_ops::child_locked(app, owner)) { "Prefab component is locked" }
         else { crate::inspector_camera_follow_2d::actions::camera_remove_reason(state, app, kind) };

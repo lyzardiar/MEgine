@@ -258,7 +258,8 @@ pub(crate) fn is_attachment(name: &str) -> bool { ADD.iter().any(|&(id, ..)| id 
 pub(crate) fn component_menu(state: &EditorState, app: &App, entity: Option<Entity>) -> MenuEntry {
     let mut entries: Vec<_> = ADD.into_iter().enumerate().map(|(i, (id, icon, title))| {
         let existing = entity.is_some_and(|entity| if i == 0 { app.world.get::<RigidBody3D>(entity).is_some() } else { app.world.get::<Collider3D>(entity).is_some() });
-        let hint = if entity.is_none() { "Select an object" } else if state.is_playing { "Read-only while playing" }
+        let hint = if entity.is_none() { "Select an object" } else if state.is_playing || state.is_paused { "Read-only while playing" }
+            else if entity.is_some_and(|e| state.locked_entities.contains(&e.to_bits())) { "Object is locked" }
             else if existing && i == 0 { "Already added" } else if existing { "Already added · use Shape to change" } else { "" };
         item_ex(id, Some(icon), title, hint, hint.is_empty(), false)
     }).collect();

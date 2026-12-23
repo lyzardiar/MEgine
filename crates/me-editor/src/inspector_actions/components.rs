@@ -5,6 +5,7 @@ use crate::state::{CompKind as Kind, EditorState, OpenMenu};
 use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
+use me_physics::{Collider3D, RigidBody3D};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SpotLight};
 use me_scene::{CanvasComponentEdit as Edit, MaterialMaps, SceneOp, TransactionBatch};
 
@@ -16,6 +17,8 @@ pub(crate) enum Value {
     Point(PointLight),
     Spot(SpotLight),
     Camera(Camera3D),
+    Body3D(RigidBody3D),
+    Collider3D(Collider3D),
     Timeline(Box<TimelinePlayer>),
     Animator(Box<AnimatorController>),
 }
@@ -32,6 +35,8 @@ impl Value {
             Kind::PointLight => Self::Point(*world.get(e)?),
             Kind::SpotLight => Self::Spot(*world.get(e)?),
             Kind::Camera => Self::Camera(*world.get(e)?),
+            Kind::RigidBody => Self::Body3D(*world.get(e)?),
+            Kind::Collider => Self::Collider3D(*world.get(e)?),
             Kind::Timeline => Self::Timeline(Box::new(world.get::<TimelinePlayer>(e)?.clone())),
             Kind::Animator => Self::Animator(Box::new(world.get::<AnimatorController>(e)?.clone())),
             _ => return None,
@@ -77,6 +82,8 @@ impl Value {
             Self::Point(v) => Edit::PointLight(Some(v)),
             Self::Spot(v) => Edit::SpotLight(Some(v)),
             Self::Camera(v) => Edit::Camera(Some(v)),
+            Self::Body3D(body) => return SceneOp::SetRigidBody3D { entity_bits: e.to_bits(), body: Some(body) },
+            Self::Collider3D(collider) => return SceneOp::SetCollider3D { entity_bits: e.to_bits(), collider: Some(collider) },
             Self::Timeline(v) => Edit::Timeline(Some(v)),
             Self::Animator(v) => Edit::Animator(Some(v)),
         };
@@ -85,13 +92,15 @@ impl Value {
 }
 
 pub(crate) fn supports(kind: Kind) -> bool {
-    matches!(kind, Kind::Transform | Kind::MeshFilter | Kind::MeshRenderer | Kind::Material | Kind::DirectionalLight | Kind::PointLight | Kind::SpotLight | Kind::Camera | Kind::Timeline | Kind::Animator)
+    matches!(kind, Kind::Transform | Kind::MeshFilter | Kind::MeshRenderer | Kind::Material | Kind::DirectionalLight | Kind::PointLight | Kind::SpotLight | Kind::Camera | Kind::RigidBody | Kind::Collider | Kind::Timeline | Kind::Animator)
 }
 
 pub(crate) fn exists(app: &App, e: Entity, kind: Kind) -> bool {
     match kind {
         Kind::MeshRenderer | Kind::MeshFilter | Kind::Material => app.world.get::<MeshRenderer>(e).is_some(),
         Kind::Camera => app.world.get::<Camera3D>(e).is_some(),
+        Kind::RigidBody => app.world.get::<RigidBody3D>(e).is_some(),
+        Kind::Collider => app.world.get::<Collider3D>(e).is_some(),
         Kind::DirectionalLight => app.world.get::<DirectionalLight>(e).is_some(),
         Kind::PointLight => app.world.get::<PointLight>(e).is_some(),
         Kind::SpotLight => app.world.get::<SpotLight>(e).is_some(),
@@ -112,6 +121,10 @@ fn blocked(state: &EditorState, app: &App, e: Entity, kind: Kind) -> &'static st
     else if exists(app, e, kind) { "Already added" }
     else if LIGHTS.contains(&kind) && LIGHTS.iter().any(|k| exists(app, e, *k)) { "Change Light Type" }
     else { "" }
+}
+
+pub(crate) fn editable(state: &EditorState, e: Entity, kind: Kind) -> bool {
+    !state.locked_entities.contains(&e.to_bits()) && (!(state.is_playing || state.is_paused) || !matches!(kind, Kind::RigidBody | Kind::Collider))
 }
 
 pub(crate) fn can_paste_new(state: &EditorState, app: &App) -> bool {
@@ -148,14 +161,21 @@ pub(crate) fn add(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind)
 }
 
 pub(crate) fn commit(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind, value: Value, verb: &str) {
-    if state.locked_entities.contains(&e.to_bits()) || app.world.get_entity(e).is_err() { return; }
+    if !editable(state, e, kind) || app.world.get_entity(e).is_err() { return; }
     if let Value::Transform(tr) = value { state.edit_transform(app, e, |live| *live = tr, verb); return; }
-    if Value::read(app, e, kind).as_ref() == Some(&value) { return; }
+    let before = Value::read(app, e, kind);
+    if before.as_ref() == Some(&value) { return; }
     if let Value::Camera(camera) = &value && !crate::inspector_camera_stack_2d::replacement_allowed(&app.world, e, camera) {
         state.status_message = "Camera Stack requires an active orthographic camera".into();
         return;
     }
-    state.commit_tx(app, TransactionBatch { label: format!("{verb} {}", kind.label()), ops: vec![value.op(e)] });
+    if state.commit_tx(app, TransactionBatch { label: format!("{verb} {}", kind.label()), ops: vec![value.op(e)] }).is_some() && before.is_none() {
+        match kind {
+            Kind::RigidBody => state.fold_rigidbody = false,
+            Kind::Collider => state.fold_collider = false,
+            _ => {}
+        }
+    }
 }
 
 pub(crate) fn apply_animation(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind, value: Value) -> Result<(), String> {
@@ -206,7 +226,8 @@ pub(super) fn context(name: &str, state: &mut EditorState, app: &mut App, e: Ent
         state.log("INFO", format!("Copied {}", kind.label()));
         return true;
     }
-    if state.locked_entities.contains(&e.to_bits()) { return true; }
+    if !editable(state, e, kind) { return true; }
+    if matches!(kind, Kind::RigidBody | Kind::Collider) && matches!(name, "CompCtx_Reset" | "CompCtx_Remove") { return false; }
     match name {
         "CompCtx_ResetPosition" | "CompCtx_ResetRotation" | "CompCtx_ResetScale" if kind == Kind::Transform => {
             state.edit_transform(app, e, |tr| match name {

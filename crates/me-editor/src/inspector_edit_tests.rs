@@ -4,6 +4,8 @@ use crate::{asset_db::{MaterialMap, MaterialMapUi}, state::{CompKind, OpenMenu}}
 
 #[path = "inspector_map_tests.rs"]
 mod project_maps;
+#[path = "inspector_component_tests.rs"]
+mod component_clipboard;
 #[path = "inspector_animator_tests.rs"]
 mod animator;
 #[path = "inspector_timeline_tests.rs"]
