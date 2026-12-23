@@ -108,7 +108,9 @@ pub struct EditorState {
     pub(crate) nested_prefab_asset: crate::inspector_panel::nested_asset::AssetWorkspace,
     pub(crate) prefab_drag: Option<crate::prefab_input::PrefabDrag>,
     pub(crate) raw_image_draft: Option<crate::inspector_raw_image::Draft>,
-    pub(crate) raw_image_tint_draft: Option<(me_ecs::Entity, [f32; 4])>,
+    pub(crate) raw_image_tint_draft: Option<crate::inspector_raw_image::Tint>,
+    pub(crate) raw_image_picker: Option<(Vec<me_ecs::Entity>, u64)>,
+    pub(crate) raw_image_textures: RefCell<Option<crate::inspector_raw_image::Textures>>,
     pub(crate) canvas_tab_order: RefCell<(UiRect, Vec<(String, UiRect)>)>,
     pub context_dock_target: Option<(String, usize)>,
 
@@ -396,6 +398,8 @@ impl EditorState {
             prefab_drag: None,
             raw_image_draft: None,
             raw_image_tint_draft: None,
+            raw_image_picker: None,
+            raw_image_textures: RefCell::default(),
             canvas_tab_order: RefCell::default(),
             sprite_adaptive: Default::default(),
             context_dock_target: None,
@@ -717,6 +721,7 @@ impl EditorState {
     pub fn close_menus(&mut self) {
         if crate::inspector_panel::prefab::apply::writing(self) { return; }
         if self.raw_image_tint_draft.take().is_some() { self.color_target = None; }
+        if self.raw_image_picker.take().is_some() { self.canvas_picker = None; }
         crate::inspector_standard_control_actions::close_scrollbar_picker(self);
         crate::canvas_layout_actions::aspect::close_picker(self);
         crate::inspector_2d::text_overflow::close_picker(self);

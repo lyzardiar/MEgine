@@ -1,10 +1,14 @@
 use super::*;
-use me_scene::{RectTransform, UiImage, UiRawImage};
+use me_scene::{RawImageTexture, RectTransform, UiImage, UiRawImage};
 
 const MENU: &str = "CompMenu_UiRawImage";
 const ADD: &str = "Add2D_RawImage";
 const X: &str = "CanvasEdit_RawUvX";
 const W: &str = "CanvasEdit_RawUvW";
+const TINT: &str = "OpenColor_UiRawImage";
+const PICK: &str = "RawImageTexturePick";
+const CLEAR: &str = "RawImageTextureClear";
+const LOCATE: &str = "RawImageTextureLocate";
 
 fn raw(p: &Probe, e: Entity) -> &UiRawImage { p.app.world.get::<UiRawImage>(e).unwrap() }
 
@@ -159,4 +163,202 @@ fn raw_drafts_cannot_write_through_changed_selections_or_locks() {
         assert_eq!(values(&p), before);
         assert_eq!(p.history(), (0, 0));
     }
+}
+
+#[test]
+fn tint_stages_only_touched_channels_and_commits_on_apply_or_enter() {
+    let (mut p, pair) = setup(320.0);
+    let before = [[0.1, 0.3, 0.5, 0.7], [0.9, 0.3, 0.7, 0.1]];
+    for (e, tint) in pair.into_iter().zip(before) { p.app.world.get_mut::<UiRawImage>(e).unwrap().tint = tint; }
+    let colors = |p: &Probe| pair.map(|e| raw(p, e).tint);
+    assert_eq!(text(&p.tree(), "OpenColor_UiRawImage::lbl"), "—");
+    p.click(TINT);
+    p.click("RawImageApplyTint");
+    assert_eq!(colors(&p), before);
+    assert_eq!(p.history(), (0, 0));
+    p.click(TINT);
+    assert_eq!(text(&p.tree(), "Slider_ColorR::v"), "—");
+    assert_ne!(text(&p.tree(), "Slider_ColorG::v"), "—");
+    let start = p.press("Slider_ColorR");
+    p.drag(start, 18.0);
+    p.release();
+    assert_eq!(colors(&p), before);
+    assert_ne!(text(&p.tree(), "Slider_ColorR::v"), "—");
+    assert_eq!(text(&p.tree(), "Slider_ColorB::v"), "—");
+    let red = crate::color_picker::current_color(&p.app, &p.state)[0];
+    p.tap(KeyCode::Enter);
+    let edited = before.map(|[_, g, b, a]| [red, g, b, a]);
+    assert_eq!(colors(&p), edited);
+    assert_eq!(p.history(), (1, 0));
+    p.click(TINT);
+    p.click("ColorSwatch_2");
+    assert_ne!(text(&p.tree(), "ColorPicker::hex"), "Mixed");
+    p.click("RawImageApplyTint");
+    assert_eq!(colors(&p), [crate::color_picker::SWATCHES[2]; 2]);
+    assert_eq!(p.history(), (2, 0));
+    p.undo();
+    assert_eq!(colors(&p), edited);
+    p.undo();
+    assert_eq!(colors(&p), before);
+    p.redo();
+    assert_eq!(colors(&p), edited);
+}
+
+#[test]
+fn tint_cancel_lock_and_reselection_with_the_same_active_object_never_write() {
+    let (mut p, [a, b]) = setup(320.0);
+    let c = p.object("Third");
+    p.app.world.entity_mut(c).insert((RectTransform::default(), UiRawImage::default()));
+    for mode in 0..5 {
+        select(&mut p, &[a, b]);
+        p.click(TINT);
+        p.click("ColorSwatch_2");
+        match mode {
+            0 => p.tap(KeyCode::Escape),
+            1 => p.click("RawImageCancelTint"),
+            2 => select(&mut p, &[c, b]),
+            3 => { p.state.locked_entities.insert(a.to_bits()); }
+            _ => p.state.is_paused = true,
+        }
+        p.command("RawImageApplyTint");
+        p.state.is_paused = false;
+        p.state.locked_entities.clear();
+        assert!([a, b, c].into_iter().all(|e| raw(&p, e).tint == [1.0; 4]), "{mode}");
+        assert_eq!(p.history(), (0, 0));
+    }
+}
+
+fn textures() -> (Probe, Project, [Entity; 2], [RawImageTexture; 2]) {
+    let (mut p, pair) = setup(320.0);
+    let project = p.project();
+    let textures = ["Alpha.png", "Beta.png"].map(|name| {
+        let path = format!("assets/{name}");
+        let file = project.0.join(&path);
+        image::RgbaImage::new(2, 2).save(&file).unwrap();
+        let meta = me_asset::AssetMeta::for_path(&path, me_asset::ImporterKind::TextureColor);
+        meta.write(&file).unwrap();
+        RawImageTexture { guid: Some(meta.guid), path }
+    });
+    p.state.refresh_assets();
+    p.state.apply_layout(crate::state::EditorLayout::Default);
+    p.app.world.get_mut::<UiRawImage>(pair[0]).unwrap().texture = textures[0].clone();
+    (p, project, pair, textures)
+}
+
+fn choice(p: &Probe, path: &Path) -> String {
+    let index = p.state.asset_index.iter().position(|asset| asset.path == path).unwrap();
+    format!("RawImageTextureChoice_{index}")
+}
+
+#[test]
+fn mixed_textures_pick_locate_clear_and_restore_per_object() {
+    let (mut p, project, pair, textures) = textures();
+    let before = pair.map(|e| raw(&p, e).clone());
+    let path = project.0.join(&textures[1].path);
+    let id = choice(&p, &path);
+    assert_eq!(text(&p.tree(), "RawImageTexturePick::lbl"), "—");
+    assert!(!visible(&p.tree(), LOCATE));
+    p.click(CLEAR);
+    assert!(pair.into_iter().all(|e| raw(&p, e).texture.is_empty()));
+    p.undo();
+    p.click(PICK);
+    p.click(&id);
+    let bound = pair.map(|e| raw(&p, e).clone());
+    for i in 0..2 { assert_eq!(bound[i], UiRawImage { texture: textures[1].clone(), ..before[i].clone() }); }
+    assert_eq!(text(&p.tree(), "RawImageTexturePick::lbl"), "Beta.png");
+    p.click(PICK);
+    p.click(&id);
+    assert_eq!(p.history(), (1, 0));
+    p.click(PICK);
+    p.click("RawImageTextureNone");
+    assert!(pair.into_iter().all(|e| raw(&p, e).texture.is_empty()));
+    assert_eq!(p.history(), (2, 0));
+    p.undo();
+    assert_eq!(pair.map(|e| raw(&p, e).clone()), bound);
+    p.click(LOCATE);
+    assert_eq!(p.state.selected_asset.as_ref(), Some(&path));
+    select(&mut p, &pair);
+    p.undo();
+    assert_eq!(pair.map(|e| raw(&p, e).clone()), before);
+}
+
+#[test]
+fn texture_drops_and_menus_require_the_original_inspected_group_and_asset_revision() {
+    let (mut p, project, pair, textures) = textures();
+    let other = p.object("Third");
+    p.app.world.entity_mut(other).insert((RectTransform::default(), UiRawImage::default()));
+    let path = project.0.join(&textures[1].path);
+    let id = choice(&p, &path);
+    let read = |p: &Probe| [pair[0], pair[1], other].map(|e| raw(p, e).clone());
+    let before = read(&p);
+    for picker in [true, false] {
+        for reason in 0..4 {
+            if picker { p.click(PICK); } else { project_maps::drag_to_field(&mut p, &path, PICK); }
+            match reason {
+                0 => select(&mut p, &[other, pair[1]]),
+                1 => p.state.refresh_assets(),
+                2 => p.tap(KeyCode::Escape),
+                _ => { p.state.locked_entities.insert(pair[0].to_bits()); }
+            }
+            if picker { p.command(&id); p.command("RawImageTextureNone"); } else { p.release(); }
+            p.state.locked_entities.clear();
+            select(&mut p, &pair);
+            assert_eq!(p.history(), (0, 0), "{picker} {reason}");
+            assert_eq!(read(&p), before);
+        }
+    }
+    p.click("InspLockBtn");
+    select(&mut p, &[other]);
+    project_maps::drag_to_field(&mut p, &path, PICK);
+    p.release();
+    assert!(pair.into_iter().all(|e| raw(&p, e).texture == textures[1]));
+    assert_eq!(raw(&p, other), &before[2]);
+    assert_eq!(p.history(), (1, 0));
+    p.undo();
+    assert_eq!(read(&p), before);
+}
+
+#[test]
+fn cached_texture_lookup_invalidates_after_refresh_and_rechecks_identity_before_binding() {
+    let (mut p, project, pair, textures) = textures();
+    let path = project.0.join(&textures[1].path);
+    let id = choice(&p, &path);
+    p.click(PICK);
+    assert!(visible(&p.tree(), &id));
+    let replacement = me_asset::AssetMeta::for_path("assets/Replacement.png", me_asset::ImporterKind::TextureColor);
+    replacement.write(&path).unwrap();
+    p.click(&id);
+    assert_eq!(p.history(), (0, 0));
+    p.click(PICK);
+    p.click(&id);
+    assert!(pair.into_iter().all(|e| raw(&p, e).texture.guid == Some(replacement.guid)));
+    let label = |p: &mut Probe| text(&p.tree(), "RawImageTexturePick::lbl").to_owned();
+    assert_eq!(label(&mut p), "Beta.png");
+    std::fs::write(&path, b"not an image").unwrap();
+    p.state.refresh_assets();
+    assert_eq!(label(&mut p), "Unsupported Texture");
+    assert!(!visible(&p.tree(), LOCATE));
+    p.click(PICK);
+    p.click(&id);
+    assert_eq!(p.history(), (1, 0));
+    image::RgbaImage::new(2, 2).save(&path).unwrap();
+    let mut wrong = replacement.clone();
+    wrong.texture.normal_map = true;
+    wrong.write(&path).unwrap();
+    p.state.refresh_assets();
+    assert_eq!(label(&mut p), "Unsupported Texture");
+    p.click(PICK);
+    assert!(!visible(&p.tree(), &id));
+    p.tap(KeyCode::Escape);
+    replacement.write(&path).unwrap();
+    p.state.refresh_assets();
+    assert_eq!(label(&mut p), "Beta.png");
+    std::fs::remove_file(&path).unwrap();
+    p.state.refresh_assets();
+    assert_eq!(label(&mut p), "Missing Texture");
+    assert!(!visible(&p.tree(), LOCATE));
+    p.click(CLEAR);
+    assert_eq!(label(&mut p), "None");
+    p.undo();
+    assert_eq!(label(&mut p), "Missing Texture");
 }

@@ -150,7 +150,6 @@ pub(crate) const FLAGS: &[Flag] = &[
     flag!(UiImage, "UiImgPreserveAspectToggle", "Preserve Aspect", UiImage, Image.preserve_aspect),
     flag!(UiImage, "UiImgRaycastToggle", "Raycast Target", UiImage, Image.raycast_target),
     flag!(UiImage, "UiImgClipToggle", "Clip Children", UiImage, Image.clip_children),
-    flag!(UiRawImage, "RawImageRaycast", "Raycast Target", me_scene::UiRawImage, RawImage.raycast_target),
     flag!(UiText, "UiTextWrapToggle", "Word Wrap", UiText, Text.wrap),
     flag!(UiText, "UiTextRaycastToggle", "Raycast Target", UiText, Text.raycast_target),
     flag!(UiButton, "UiBtnInteractableToggle", "Interactable", UiButton, Button.interactable),

@@ -180,6 +180,8 @@ impl EditorState {
     }
 
     pub fn refresh_assets(&mut self) {
+        if self.raw_image_picker.is_some() { self.close_menus(); }
+        self.raw_image_textures.get_mut().take();
         if matches!(self.open_menu, crate::state::OpenMenu::MeshPick | crate::state::OpenMenu::TexturePick(_) | crate::state::OpenMenu::AnimationPick(_) | crate::state::OpenMenu::MaterialPick) { self.close_menus(); }
         crate::render_texture_actions::refresh(self);
         self.script_ui.invalidate_assets();

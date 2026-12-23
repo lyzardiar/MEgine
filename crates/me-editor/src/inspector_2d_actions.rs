@@ -157,7 +157,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     }
     let Some(entity) = state.inspected_entity() else { return false };
     if crate::canvas_binding_ui::command(name, state, app.world.get::<UiCanvas>(entity)) { return true; }
-    if crate::inspector_raw_image::command(name, state, app, entity) { return true; }
+    if crate::inspector_raw_image::command(name, state, app) { return true; }
     if crate::inspector_canvas_sprite_swap::command(name, state, app, entity) { return true; }
     if text_overflow::command(name, state, app, entity) { return true; }
     if groups::handle(name, state, app, entity) || fills::handle(name, state, app, entity) { return true; }

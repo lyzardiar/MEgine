@@ -159,7 +159,7 @@ impl Form<'_> {
         let slider = |tree: &mut UiTree, id, label| self.slider(tree, id, label);
         match kind {
             Kind::UiButton | Kind::UiImage | Kind::UiText | Kind::Sprite => self.canvas(tree, kind),
-            Kind::UiRawImage => crate::inspector_raw_image::uv_fields(tree, app, state, sec, self.enabled),
+            Kind::UiRawImage => crate::inspector_raw_image::properties(tree, app, state, sec, self.enabled),
             Kind::MeshFilter => {
                 let mesh = header::common(state, app, |a, e| a.world.get::<MeshRenderer>(e).unwrap().mesh_id).map(|id| resolve_mesh_meta(state, id).name);
                 if state.inspected_entities().iter().any(|&e| app.world.get::<me_render::SkinnedMesh3D>(e).is_some()) {

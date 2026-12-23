@@ -61,10 +61,14 @@ fn mixed_channels(app: &App, state: &EditorState, rgba: [f32; 4]) -> [bool; 4] {
             for i in 0..4 { mixed[i] |= color[i] != rgba[i]; }
         }
     }
+    if let Some(draft) = &state.raw_image_tint_draft {
+        for (value, changed) in mixed.iter_mut().zip(draft.changed) { *value &= !changed; }
+    }
     mixed
 }
 
 pub(crate) fn apply_selection(app: &mut App, state: &mut EditorState, rgba: [f32; 4], channel: Option<usize>) -> bool {
+    if crate::inspector_raw_image::stage_tint(state, rgba, channel) { return true; }
     if state.inspected_entities().len() < 2 || crate::asset_db::material_inspector::active(state) { return false; }
     edit_component_color(app, state, rgba, channel)
 }
@@ -124,7 +128,7 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
         }
     }
     if let Some((_, color)) = state.canvas_nav.focus_color { return color; }
-    if let Some((_, tint)) = state.raw_image_tint_draft { return tint; }
+    if let Some(draft) = &state.raw_image_tint_draft { return draft.color; }
     if crate::inspector_particle_2d::color_target(state) { return crate::inspector_particle_2d::picker_color(state); }
     match &state.color_target {
         Some(ColorTarget::ImageGradient(endpoint)) => crate::inspector_image_fill::gradient::picker_color(state, *endpoint),
@@ -169,10 +173,6 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
             Some(ColorTarget::Emissive) => return crate::asset_db::material_inspector::edit_mesh(state, |mesh| mesh.emissive = [rgba[0], rgba[1], rgba[2]]),
             _ => {}
         }
-    }
-    if let Some((_, tint)) = &mut state.raw_image_tint_draft {
-        if me_scene::UiRawImage::valid_tint(rgba) { *tint = rgba; }
-        return;
     }
     if state.color_target == Some(ColorTarget::LineRenderer2D) { crate::inspector_panel::line_renderer_2d::stage_color(state, rgba); return; }
     if matches!(state.color_target, Some(ColorTarget::Trail(_))) { crate::inspector_panel::trail::stage_color(state, rgba); return; }
@@ -313,7 +313,7 @@ fn set_input_color(app: &mut App, state: &mut EditorState, e: me_ecs::Entity, ta
     } else if target == CanvasColor::Tilemap {
         crate::inspector_tilemap::set_color(state, app, e, color);
     } else if target == CanvasColor::RawImage {
-        crate::inspector_raw_image::edit(state, app, e, "Edit Raw Image Tint", |raw| raw.tint = color);
+        crate::inspector_raw_image::set_tint(state, app, color, [true; 4]);
     } else if let CanvasColor::Standard(target) = target {
         target.commit(state, app, e, color);
     } else if let CanvasColor::DropZone(target) = target {

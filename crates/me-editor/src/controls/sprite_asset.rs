@@ -25,7 +25,9 @@ pub(crate) type Owners = (Vec<Entity>, u64);
 pub(super) fn owners(state: &EditorState, tree: &UiTree, path: &Path) -> Option<Owners> {
     let sprite = crate::canvas_ops::image_asset(path) && tree.iter().any(|(_, node)| matches!(node.name.as_str(), "SpriteAssetPickBtn" | "UiImgSpritePickBtn") || crate::inspector_canvas_sprite_swap::is_slot(&node.name));
     let font = crate::font_importer::recognizes(path) && tree.iter().any(|(_, node)| node.name == "UiTextFontPickBtn");
-    (sprite || font).then(|| (state.inspected_entities().to_vec(), state.asset_index_revision))
+    let raw = (crate::canvas_ops::image_asset(path) || path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("tga") || ext.eq_ignore_ascii_case("bmp")))
+        && tree.iter().any(|(_, node)| node.name == crate::inspector_raw_image::PICK);
+    (sprite || font || raw).then(|| (state.inspected_entities().to_vec(), state.asset_index_revision))
 }
 
 pub(super) fn drop_sprite(tree: &UiTree, state: &mut EditorState, app: &mut App, [x, y]: [f32; 2], hit: &str, path: &Path, key: Option<me_asset::SpriteKey>, owners: Option<Owners>) {
