@@ -15,15 +15,49 @@ pub(super) fn reason(state: &EditorState, app: &App, entities: &[Entity], kind: 
         if app.world.get::<LocalTransform>(e).is_none() { return "Select a GameObject"; }
         if exists(app, e, kind) { continue; }
         if matches!(kind, Kind::RigidBody2D | Kind::Collider2D) && app.world.get::<me_physics::CompositeCollider2D>(e).is_some() { return crate::physics_2d::composite::GROUP_CONFLICT; }
+        if matches!(kind, Kind::UiImage | Kind::UiButton) && app.world.get::<me_scene::UiRawImage>(e).is_some() { return "Conflicts with Raw Image"; }
+        if kind == Kind::UiButton && let Some(reason) = crate::canvas_ops::scrollbar::mount_blocker(state, &app.world, e, "Add2D_Button") { return reason; }
         if LIGHTS.contains(&kind) && LIGHTS.iter().any(|k| exists(app, e, *k)) { return "Change Light Type"; }
         missing = true;
     }
     if missing { "" } else { "Already added" }
 }
 
+pub(crate) fn replace_reason(state: &EditorState, app: &App, kind: Kind) -> &'static str {
+    use me_anim::anim2d::TrackProperty2D::*;
+    let properties: &[_] = match kind {
+        Kind::Sprite => &[SpriteFrame, SpriteRgb, SpriteOpacity],
+        Kind::UiImage => &[ImageFrame, ImageRgb, ImageOpacity, ImageFillAmount],
+        Kind::UiText => &[TextRgb, TextOpacity],
+        _ => return "",
+    };
+    for &e in state.inspected_entities() {
+        if crate::timeline_2d_actions::driven(state, &app.world, e, properties) { return "Driven by animation preview"; }
+        if kind == Kind::Sprite && app.world.get::<me_render::SpriteSkin2D>(e).is_some() { return "Required by Sprite Skin 2D"; }
+    }
+    ""
+}
+
+pub(crate) fn remove_reason(state: &EditorState, app: &App, kind: Kind) -> &'static str {
+    for &e in state.inspected_entities() {
+        match kind {
+            Kind::UiImage if app.world.get::<UiButton>(e).is_some() => return "Required by Button",
+            Kind::UiImage if app.world.get::<me_scene::UiMask>(e).is_some() => return "Required by Mask",
+            Kind::UiText if app.world.get::<me_scene::UiTextLinks>(e).is_some() => return "Required by Text Links",
+            Kind::UiText if app.world.get::<me_scene::LocalizedTextBinding>(e).is_some() => return "Required by Localized Text",
+            _ => {}
+        }
+    }
+    crate::inspector_camera_follow_2d::actions::camera_remove_reason(state, app, kind)
+}
+
 pub(super) fn expand(state: &mut EditorState, kind: Kind) {
     match kind {
         Kind::MeshFilter | Kind::MeshRenderer => { state.fold_mesh_filter = false; state.fold_mesh = false; }
+        Kind::Sprite => { state.canvas_fields_folded.remove("Fold_Sprite"); }
+        Kind::UiImage => { state.canvas_fields_folded.remove("Fold_UiImage"); }
+        Kind::UiText => { state.canvas_fields_folded.remove("Fold_UiText"); }
+        Kind::UiButton => { state.canvas_fields_folded.remove("Fold_UiButton"); }
         Kind::DirectionalLight => state.fold_light = false,
         Kind::PointLight => { state.canvas_fields_folded.remove("Fold_PointLight"); }
         Kind::SpotLight => { state.canvas_fields_folded.remove("Fold_SpotLight"); }
@@ -42,7 +76,9 @@ pub(super) fn expand(state: &mut EditorState, kind: Kind) {
 
 pub(super) fn insert(state: &mut EditorState, app: &mut App, entities: Vec<Entity>, kind: Kind, value: Value, verb: &str) {
     let edits = entities.into_iter().filter(|&e| !exists(app, e, kind)).map(|e| (e, value.clone().section(kind, app, e))).collect();
-    if commit_values(state, app, kind, edits, verb) && matches!(kind, Kind::RigidBody2D | Kind::Collider2D) { state.scene_is_2d = true; }
+    if !commit_values(state, app, kind, edits, verb) { return; }
+    if matches!(kind, Kind::RigidBody2D | Kind::Collider2D) { state.scene_is_2d = true; }
+    if matches!(kind, Kind::UiImage | Kind::UiText | Kind::UiButton) { state.set_rect_tool(true); }
 }
 
 pub(crate) fn add(state: &mut EditorState, app: &mut App, entities: Vec<Entity>, id: &str) {
@@ -150,7 +186,7 @@ fn toggle(flag: &Flag, state: &mut EditorState, app: &mut App) {
 }
 
 pub(crate) fn multi_command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
-    if (id.starts_with("AddComp_") || id.starts_with("P2Add")) && targets(state).len() > 1 && kind_for_add(id).is_some() {
+    if (id.starts_with("Add2D_") || (id.starts_with("AddComp_") || id.starts_with("P2Add")) && targets(state).len() > 1) && kind_for_add(id).is_some() {
         let entities = targets(state).to_vec();
         state.close_menus();
         add(state, app, entities, id);

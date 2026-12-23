@@ -1,5 +1,6 @@
 use super::*;
-use me_scene::{RectTransform as Rect, UiCanvas};
+use me_render::SpriteRenderer;
+use me_scene::{RectTransform as Rect, UiButton, UiCanvas, UiImage, UiImageLinearGradient, UiText, UiTextOverflow};
 
 fn get(p: &Probe, e: Entity) -> Rect { *p.app.world.get::<Rect>(e).unwrap() }
 
@@ -137,5 +138,126 @@ fn animation_preview_protects_positions_and_keeps_independent_axes_editable() {
     assert_eq!(p.history(), (0, 0));
     enter(&mut p, "CanvasEdit_RectWidth", "128");
     for e in [a, b] { assert_eq!(get(&p, e), Rect { size_delta: [128.0, 100.0], ..Default::default() }); }
+    assert_eq!(p.history(), (1, 0));
+}
+
+#[test]
+fn add_button_fills_missing_dependencies_and_undo_removes_only_its_additions() {
+    for width in [200.0, 320.0, 440.0] {
+        let mut p = Probe::empty(width);
+        let (a, b, c) = (p.entity, p.object("Last"), p.object("Unpinned"));
+        let image = UiImage { corner_radius: 18.0, ..Default::default() };
+        let button = UiButton { interactable: false, ..Default::default() };
+        p.app.world.entity_mut(b).insert((image.clone(), button.clone()));
+        select(&mut p, &[a, b]);
+        p.click("InspLockBtn");
+        select(&mut p, &[c]);
+        assert_eq!(p.search("button").as_deref(), Some("Add2D_Button"));
+        p.tap(KeyCode::Enter);
+        assert_eq!(p.history(), (1, 0));
+        assert!(visible(&p.tree(), "CompMenu_UiButton"));
+        assert_eq!(p.app.world.get::<UiButton>(a), Some(&UiButton::default()));
+        assert_eq!(p.app.world.get::<UiButton>(b), Some(&button));
+        assert_eq!(p.app.world.get::<UiImage>(b), Some(&image));
+        assert!(p.app.world.get::<Rect>(c).is_none());
+        p.undo();
+        assert!(p.app.world.get::<Rect>(a).is_none() && p.app.world.get::<UiImage>(a).is_none() && p.app.world.get::<UiButton>(a).is_none());
+        assert_eq!(p.app.world.get::<UiImage>(b), Some(&image));
+        p.redo();
+        p.menu("CompMenu_UiButton", "CompCtx_Remove");
+        assert!([a, b].iter().all(|&e| p.app.world.get::<UiButton>(e).is_none() && p.app.world.get::<UiImage>(e).is_some()));
+        p.undo();
+        assert_eq!(p.app.world.get::<UiButton>(b), Some(&button));
+        p.state.open_menu = OpenMenu::Component;
+        p.command("Add2D_Sprite");
+        assert!(p.app.world.get::<SpriteRenderer>(c).is_some());
+        assert!([a, b].iter().all(|&e| p.app.world.get::<SpriteRenderer>(e).is_none()));
+    }
+}
+
+#[test]
+fn image_gradient_and_whole_component_share_the_menu_without_losing_each_other() {
+    let mut p = Probe::empty(320.0);
+    let (a, b, c) = (p.entity, p.object("Other"), p.object("Blank"));
+    let image = UiImage { corner_radius: 9.0, linear_gradient: Some(UiImageLinearGradient { reverse: true, ..Default::default() }), ..Default::default() };
+    p.app.world.entity_mut(a).insert(image.clone());
+    p.app.world.entity_mut(b).insert(UiImage::default());
+    p.click("CompMenu_UiImage");
+    for id in ["UiImageGradientReset", "CompCtx_Copy", "CompCtx_Reset"] { assert!(visible(&p.tree(), id), "{id}"); }
+    let items = crate::inspector_image_fill::gradient::picker_entries(&p.state, &p.app, "CompMenu_UiImage").unwrap();
+    assert!(items.iter().any(|entry| matches!(entry, crate::menu_engine::MenuEntry::Item { id, enabled: false, .. } if id == "UiImageGradientRevert")));
+    p.click("UiImageGradientReset");
+    assert_eq!(p.app.world.get::<UiImage>(a).unwrap().corner_radius, 9.0);
+    assert_eq!(p.app.world.get::<UiImage>(a).unwrap().linear_gradient, Some(Default::default()));
+    p.undo();
+    p.menu("CompMenu_UiImage", "CompCtx_Copy");
+    select(&mut p, &[c, b]);
+    assert_eq!(p.search("paste image").as_deref(), Some("CompCtx_PasteNew"));
+    p.tap(KeyCode::Enter);
+    assert_eq!(p.app.world.get::<UiImage>(c), Some(&image));
+    assert_eq!(p.app.world.get::<UiImage>(b), Some(&UiImage::default()));
+    p.menu("CompMenu_UiImage", "CompCtx_Paste");
+    assert_eq!(p.app.world.get::<UiImage>(b), Some(&image));
+    p.menu("CompMenu_UiImage", "CompCtx_Reset");
+    for e in [b, c] { assert_eq!(p.app.world.get::<UiImage>(e), Some(&UiImage::default())); }
+    p.undo();
+    p.save_reload("Other");
+    assert_eq!(p.app.world.get::<UiImage>(p.entity), Some(&image));
+}
+
+#[test]
+fn text_clipboard_carries_overflow_and_preserves_local_bindings() {
+    let mut p = Probe::empty(320.0);
+    let (a, b, c) = (p.entity, p.object("Other"), p.object("Blank"));
+    let source = UiText { text: "多选".into(), ..Default::default() };
+    p.app.world.entity_mut(a).insert((source.clone(), UiTextOverflow::Ellipsis));
+    p.app.world.entity_mut(b).insert((UiText::default(), UiTextOverflow::Clip));
+    p.menu("CompMenu_UiText", "CompCtx_Copy");
+    select(&mut p, &[b, c]);
+    p.menu("OpenAddCompBtn", "CompCtx_PasteNew");
+    p.menu("CompMenu_UiText", "CompCtx_Paste");
+    for e in [b, c] {
+        assert_eq!(p.app.world.get::<UiText>(e), Some(&source));
+        assert_eq!(p.app.world.get::<UiTextOverflow>(e), Some(&UiTextOverflow::Ellipsis));
+    }
+    p.menu("CompMenu_UiText", "CompCtx_Reset");
+    assert!([b, c].iter().all(|&e| p.app.world.get::<UiTextOverflow>(e).is_none()));
+    p.undo();
+    p.menu("CompMenu_UiText", "CompCtx_Remove");
+    assert!([b, c].iter().all(|&e| p.app.world.get::<UiText>(e).is_none() && p.app.world.get::<UiTextOverflow>(e).is_none()));
+    p.undo();
+    p.app.world.entity_mut(b).insert(me_scene::LocalizedTextBinding::default());
+    p.state.context_comp = Some(CompKind::UiText);
+    p.command("CompCtx_Remove");
+    assert_eq!(p.history(), (2, 1));
+    p.undo();
+    assert_eq!(p.app.world.get::<UiTextOverflow>(b), Some(&UiTextOverflow::Clip));
+    p.undo();
+    assert!(p.app.world.get::<Rect>(c).is_none() && p.app.world.get::<UiTextOverflow>(c).is_none());
+}
+
+#[test]
+fn conflicting_or_locked_graphics_never_publish_a_partial_transaction() {
+    let mut p = Probe::empty(320.0);
+    let (a, b) = (p.entity, p.object("Other"));
+    select(&mut p, &[a, b]);
+    p.app.world.entity_mut(b).insert(me_scene::UiRawImage::default());
+    p.command("Add2D_Image");
+    p.command("Add2D_Button");
+    assert!(p.app.world.get::<Rect>(a).is_none());
+    p.app.world.entity_mut(b).remove::<me_scene::UiRawImage>().insert(me_scene::UiScrollbar::default());
+    p.command("Add2D_Button");
+    p.state.locked_entities.insert(a.to_bits());
+    p.command("Add2D_Text");
+    p.state.locked_entities.clear();
+    p.state.is_paused = true;
+    p.command("Add2D_Sprite");
+    p.state.is_paused = false;
+    assert_eq!(p.history(), (0, 0));
+    p.command("Add2D_Image");
+    p.app.world.entity_mut(a).insert(me_scene::UiMask::default());
+    p.state.context_comp = Some(CompKind::UiImage);
+    p.command("CompCtx_Remove");
+    for e in [a, b] { assert!(p.app.world.get::<UiImage>(e).is_some()); }
     assert_eq!(p.history(), (1, 0));
 }

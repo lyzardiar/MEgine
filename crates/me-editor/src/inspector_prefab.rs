@@ -427,6 +427,7 @@ pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
         _ => return None,
     }.into()); }
     Some(match state.context_comp? {
+        CompKind::Sprite => "sprite", CompKind::UiImage => "ui_image", CompKind::UiText => "ui_text", CompKind::UiButton => "ui_button",
         CompKind::Transform => "transform", CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::Material => "mesh",
         CompKind::DirectionalLight => "dir_light", CompKind::PointLight => "point_light", CompKind::SpotLight => "spot_light",
         CompKind::Camera => "camera", CompKind::Timeline => "timeline", CompKind::Animator => "animator",
@@ -440,8 +441,8 @@ pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
 }
 
 pub(crate) fn augment_component_entries(app: &App, state: &EditorState, entries: Vec<crate::menu_engine::MenuEntry>) -> Vec<crate::menu_engine::MenuEntry> {
-    let (Some(entity), Some(key)) = (state.inspected_entity(), component_context_key(state)) else { return entries; };
-    let mut prefab = inspector_prefab_popup::component_entries(app, state, entity, &key);
+    let ([entity], Some(key)) = (state.inspected_entities(), component_context_key(state)) else { return entries; };
+    let mut prefab = inspector_prefab_popup::component_entries(app, state, *entity, &key);
     if prefab.is_empty() { return entries; }
     prefab.push(crate::menu_engine::MenuEntry::Separator);
     prefab.extend(entries);

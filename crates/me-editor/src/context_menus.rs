@@ -188,18 +188,20 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
     let skin = targets.iter().copied().find(|&e| app.world.get::<me_render::SkinnedMesh3D>(e).is_some());
     if targets.len() == 1 && kind == CompKind::MeshFilter && let Some(e) = skin { return crate::skinning_3d::model_actions(state, e, "SkinFilter_Rebind"); }
     let bound = kind == CompKind::MeshFilter && skin.is_some();
-    let editable = if crate::inspector_actions::components::supports(kind) { !bound && !targets.is_empty() && targets.iter().all(|&e| crate::inspector_actions::components::editable(state, e, kind)) }
+    let blocked = crate::inspector_actions::components::replace_reason(state, app, kind);
+    let editable = if crate::inspector_actions::components::supports(kind) { blocked.is_empty() && !bound && !targets.is_empty() && targets.iter().all(|&e| crate::inspector_actions::components::editable(state, e, kind)) }
         else if kind == CompKind::NavLink3D { state.inspected_entity().is_some_and(|owner| crate::nav_actions::link::editable(state, app, owner)) }
         else { !state.is_playing || !matches!(kind, CompKind::GraphicEffect(_) | CompKind::NavAgent3D) };
-    let reason = if bound { "Required by Skinned Mesh 3D" }
+    let reason = if !blocked.is_empty() { blocked }
+        else if bound { "Required by Skinned Mesh 3D" }
         else if !editable { if state.is_playing || state.is_paused { "Read-only while playing" } else { "Object is locked" } }
         else if kind == CompKind::MeshRenderer && skin.is_some() { "Required by Skinned Mesh 3D" }
         else if kind == CompKind::NavLink3D && state.inspected_entity().is_some_and(|owner| crate::inspector_panel::prefab::prefab_ops::child_locked(app, owner)) { "Prefab component is locked" }
-        else { crate::inspector_camera_follow_2d::actions::camera_remove_reason(state, app, kind) };
+        else { crate::inspector_actions::components::remove_reason(state, app, kind) };
     let can_remove = reason.is_empty() && !matches!(kind, CompKind::Transform | CompKind::Material);
     let can_reset = editable && (kind != CompKind::AudioListener || targets.iter().any(|&entity| app.world.get::<me_audio::AudioListener>(entity).is_some_and(|listener| !listener.enabled)));
     let present = crate::inspector_actions::components::supports(kind) && targets.iter().all(|&e| crate::inspector_actions::components::exists(app, e, kind));
-    let can_copy = present && targets.len() == 1;
+    let can_copy = present && blocked.is_empty() && targets.len() == 1;
     let can_paste = editable && present && state.copied_component.as_ref().is_some_and(|(source, _)| *source == kind);
     let can_add = crate::inspector_actions::components::can_paste_new(state, app);
     let remove = match kind { CompKind::RigidBody2D => "P2RemoveBody", CompKind::Collider2D => "P2RemoveCollider", _ => "CompCtx_Remove" };

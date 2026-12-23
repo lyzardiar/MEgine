@@ -126,7 +126,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         }
     }
     if let Some(image) = world.get::<UiImage>(entity)
-        && let Some(body) = image_section(tree, state, parent)
+        && let Some(body) = section(tree, state, parent, FOLDS[4], "Image", ic::IMAGE, pk::IC_UI_WIDGET)
     {
         crate::render_texture_ui::image(tree, app, state, body, entity, image);
         let preview_amount = crate::timeline_2d_actions::image_fill_amount(state, app, entity);
@@ -479,21 +479,16 @@ pub(crate) fn camera_fields(tree: &mut UiTree, app: &App, state: &EditorState, b
     }
 }
 
-fn image_section(tree: &mut UiTree, state: &EditorState, parent: UiNodeId) -> Option<UiNodeId> {
-    let id = FOLDS[4];
-    let open = !state.canvas_fields_folded.contains(id);
-    let menu = crate::inspector_image_fill::gradient::MENU;
-    component_header(tree, state, parent, id, Some((ic::IMAGE, pk::IC_UI_WIDGET)), "Image", open, Some((menu, ic::MORE_VERTICAL)));
-    open.then(|| {
-        let body = section_body(tree, &format!("{id}Body"));
-        tree.add_child(parent, body);
-        body
-    })
-}
-
 pub(crate) fn section(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &'static str, title: &str, icon: char, color: [f32; 4]) -> Option<UiNodeId> {
     let open = !state.canvas_fields_folded.contains(id);
-    component_header(tree, state, parent, id, Some((icon, color)), title, open, None);
+    let menu = match id {
+        "Fold_Sprite" => Some("CompMenu_Sprite"),
+        "Fold_UiImage" => Some(crate::inspector_image_fill::gradient::MENU),
+        "Fold_UiText" => Some("CompMenu_UiText"),
+        "Fold_UiButton" => Some("CompMenu_UiButton"),
+        _ => None,
+    };
+    component_header(tree, state, parent, id, Some((icon, color)), title, open, menu.map(|id| (id, ic::MORE_VERTICAL)));
     open.then(|| {
         let body = section_body(tree, &format!("{id}Body"));
         tree.add_child(parent, body);

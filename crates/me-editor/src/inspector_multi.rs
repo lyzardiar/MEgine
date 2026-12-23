@@ -10,6 +10,10 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
     let folded = |id| state.canvas_fields_folded.contains(id);
     let targets = state.inspected_entities();
     for (kind, fold, menu, closed, icon, tint) in [
+        (Kind::Sprite, "Fold_Sprite", "CompMenu_Sprite", folded("Fold_Sprite"), ic::IMAGE, pk::IC_IMAGE),
+        (Kind::UiImage, "Fold_UiImage", "CompMenu_UiImage", folded("Fold_UiImage"), ic::IMAGE, pk::IC_UI_WIDGET),
+        (Kind::UiText, "Fold_UiText", "CompMenu_UiText", folded("Fold_UiText"), ic::FILE_TEXT, pk::IC_UI_WIDGET),
+        (Kind::UiButton, "Fold_UiButton", "CompMenu_UiButton", folded("Fold_UiButton"), ic::MOUSE_POINTER_2, pk::PINK),
         (Kind::MeshFilter, "Fold_MeshFilter", "CompMenu_MeshFilter", state.fold_mesh_filter, ic::HEXAGON, pk::IC_MESH),
         (Kind::MeshRenderer, "Fold_Mesh", "CompMenu_MeshRenderer", state.fold_mesh, ic::LAYERS, pk::IC_MODEL),
         (Kind::Material, "Fold_Material", "CompMenu_Material", state.fold_material, ic::CIRCLE, pk::PINK),

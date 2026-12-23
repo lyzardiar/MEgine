@@ -219,30 +219,27 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
 }
 
 pub(crate) fn add_component(state: &mut EditorState, app: &mut App, entity: Entity, kind: &str) {
+    if matches!(kind, "Sprite" | "Image" | "Text" | "Button") {
+        crate::inspector_actions::components::add(state, app, vec![entity], &format!("Add2D_{kind}"));
+        return;
+    }
     if kind == "Navigation" { crate::canvas_nav_actions::add(state, app, entity); return; }
     let world = &app.world;
     let mut edits = Vec::new();
-    if kind != "Sprite" && world.get::<RectTransform>(entity).is_none() {
+    if world.get::<RectTransform>(entity).is_none() {
         let rect = if kind == "Canvas" { crate::canvas_ops::stretch_rect() } else { RectTransform::default() };
         edits.push(Edit::Rect(Some(rect)));
     }
     match kind {
-        "Sprite" if world.get::<SpriteRenderer>(entity).is_none() => edits.push(Edit::Sprite(Some(SpriteRenderer::default()))),
         "Canvas" if world.get::<UiCanvas>(entity).is_none() => {
             if world.get::<CanvasScaler>(entity).is_none() { edits.push(Edit::Scaler(Some(CanvasScaler::default()))); }
             edits.push(Edit::Canvas(Some(UiCanvas::default())));
         }
         "RawImage" if !state.is_playing && world.get::<UiImage>(entity).is_none() && world.get::<me_scene::UiRawImage>(entity).is_none() => edits.push(Edit::RawImage(Some(me_scene::UiRawImage::default()))),
-        "Image" if world.get::<me_scene::UiRawImage>(entity).is_none() && world.get::<UiImage>(entity).is_none() => edits.push(Edit::Image(Some(UiImage::default()))),
-        "Text" if world.get::<UiText>(entity).is_none() => edits.push(Edit::Text(Some(UiText::default()))),
-        "Button" if world.get::<UiButton>(entity).is_none() => {
-            if world.get::<UiImage>(entity).is_none() { edits.push(Edit::Image(Some(UiImage::default()))); }
-            edits.push(Edit::Button(Some(UiButton::default())));
-        }
         _ => return,
     }
     edit_components(state, app, entity, "Add 2D Component", edits);
-    if kind != "Sprite" { state.set_rect_tool(true); }
+    state.set_rect_tool(true);
 }
 
 fn toggle(world: &World, entity: Entity, name: &str) -> Option<Edit> {

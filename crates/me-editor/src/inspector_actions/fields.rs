@@ -32,6 +32,10 @@ fn set_live(app: &mut App, e: Entity, value: Value) {
                 if current.is_some() { app.world.entity_mut(e).remove::<MaterialMaps>(); }
             } else if current != Some(&maps) { app.world.entity_mut(e).insert(maps); }
         }
+        Value::Sprite(v) => set!(me_render::SpriteRenderer, *v),
+        Value::Image(v) => set!(me_scene::UiImage, *v),
+        Value::Text(v, _) => set!(me_scene::UiText, *v),
+        Value::Button(v) => set!(me_scene::UiButton, *v),
         Value::Directional(v) => set!(me_render::DirectionalLight, v),
         Value::Point(v) => set!(me_render::PointLight, v),
         Value::Spot(v) => set!(me_render::SpotLight, v),

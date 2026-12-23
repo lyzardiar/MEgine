@@ -65,6 +65,7 @@ pub(crate) fn scene_create_entries(playing: bool, is_2d: bool) -> Vec<MenuEntry>
 pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool, state: &EditorState) -> [MenuEntry; 3] {
     let group_target = if state.open_menu == OpenMenu::Component { state.selected } else { entity };
     let group_editable = enabled && !state.is_playing && group_target.is_some_and(|e| !state.locked_entities.contains(&e.to_bits()));
+    let shared = |id, icon, kind| crate::inspector_actions::components::entry(state, app, id, icon, kind);
     let fitter_reason = fit::add_reason(&app.world, entity);
     let has_rect = enabled && entity.is_some_and(|e| app.world.get::<RectTransform>(e).is_some());
     let navigation = entity.is_some_and(|e| app.world.get::<me_scene::UiNavigation>(e).is_some());
@@ -83,7 +84,7 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
     };
     [
         submenu("comp-render-2d", Some(ic::IMAGE), "Rendering 2D", {
-            let mut entries = vec![entry("Sprite Renderer", "Add2D_Sprite", ic::IMAGE), crate::inspector_sprite_mask::add_entry(state, app, group_target, enabled), crate::inspector_2d::inspector_sprite_shape_2d::actions::add_entry(state, app, group_target, enabled)];
+            let mut entries = vec![shared("Add2D_Sprite", ic::IMAGE, crate::state::CompKind::Sprite), crate::inspector_sprite_mask::add_entry(state, app, group_target, enabled), crate::inspector_2d::inspector_sprite_shape_2d::actions::add_entry(state, app, group_target, enabled)];
             entries.push(crate::inspector_sorting_group::actions::add_entry(&app.world, group_target, state.is_playing, group_editable));
             let has_shared = entity.is_some_and(|e| app.world.get::<me_render::sprite_skin::SharedSpriteSkeleton2D>(e).is_some());
             entries.push(item_ex("AddComp_SharedSpriteSkeleton2D", Some(ic::SHAPES), "Shared Sprite Skeleton", "", enabled && !has_shared && !state.is_playing, false));
@@ -97,9 +98,9 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
         }),
         submenu("comp-ui", Some(ic::LAYOUT_GRID), "UI", {
             let mut entries = vec![
-                entry("Canvas", "Add2D_Canvas", ic::LAYOUT_GRID), graphic("Add2D_Image", "Image"), graphic("Add2D_RawImage", "Raw Image"),
+                entry("Canvas", "Add2D_Canvas", ic::LAYOUT_GRID), shared("Add2D_Image", ic::IMAGE, crate::state::CompKind::UiImage), graphic("Add2D_RawImage", "Raw Image"),
                 crate::inspector_2d::inspector_ui_mask_actions::add_entry(&app.world, group_target, group_editable),
-                entry("Text", "Add2D_Text", ic::FILE_TEXT), input_entry("Add2D_Button", ic::MOUSE_POINTER_2, "Button", false),
+                shared("Add2D_Text", ic::FILE_TEXT, crate::state::CompKind::UiText), shared("Add2D_Button", ic::MOUSE_POINTER_2, crate::state::CompKind::UiButton),
                 crate::inspector_canvas_group_actions::add_entry(&app.world, group_target, group_editable),
                 crate::inspector_event_trigger::add_entry(state, &app.world, group_target, enabled),
                 MenuEntry::Separator,

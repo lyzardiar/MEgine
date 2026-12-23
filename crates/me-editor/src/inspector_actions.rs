@@ -26,6 +26,10 @@ use me_scene::{SceneName, SceneOp, TransactionBatch};
 pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
     match name {
         "CompMenu_Transform" | "Fold_Transform" => Some(CompKind::Transform),
+        "CompMenu_Sprite" | "Fold_Sprite" => Some(CompKind::Sprite),
+        "CompMenu_UiImage" | "Fold_UiImage" => Some(CompKind::UiImage),
+        "CompMenu_UiText" | "Fold_UiText" => Some(CompKind::UiText),
+        "CompMenu_UiButton" | "Fold_UiButton" => Some(CompKind::UiButton),
         "CompMenu_MeshFilter" | "Fold_MeshFilter" => Some(CompKind::MeshFilter),
         "CompMenu_MeshRenderer" | "Fold_Mesh" => Some(CompKind::MeshRenderer),
         "CompMenu_Material" | "Fold_Material" => Some(CompKind::Material),
@@ -287,7 +291,7 @@ fn set_all_folds(state: &mut EditorState, collapsed: bool) {
     state.fold_mesh = collapsed;
     state.fold_material = collapsed;
     state.fold_light = collapsed;
-    for key in ["Fold_PointLight", "Fold_SpotLight", "P2FoldBody", "P2FoldCollider"] {
+    for key in ["Fold_PointLight", "Fold_SpotLight", "P2FoldBody", "P2FoldCollider"].into_iter().chain(crate::inspector_2d::FOLDS) {
         if collapsed { state.canvas_fields_folded.insert(key); } else { state.canvas_fields_folded.remove(key); }
     }
     state.fold_camera = collapsed;

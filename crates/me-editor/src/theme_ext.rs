@@ -125,6 +125,10 @@ pub enum PreviewMode {
 pub enum CompKind {
     ScriptSlot(u32),
     Transform,
+    Sprite,
+    UiImage,
+    UiText,
+    UiButton,
     MeshFilter,
     MeshRenderer,
     Material,
@@ -152,6 +156,10 @@ impl CompKind {
         match self {
             Self::ScriptSlot(_) => "Script Slot",
             Self::Transform => "Transform",
+            Self::Sprite => "Sprite Renderer",
+            Self::UiImage => "Image",
+            Self::UiText => "Text",
+            Self::UiButton => "Button",
             Self::MeshFilter => "Mesh Filter",
             Self::MeshRenderer => "Mesh Renderer",
             Self::Material => "Material",

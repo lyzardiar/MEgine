@@ -80,7 +80,7 @@ pub(crate) fn cancel(state: &mut EditorState) -> bool {
 }
 
 fn active(state: &EditorState, draft: &Draft) -> bool {
-    !state.is_playing && state.inspected_entity() == Some(draft.owner)
+    editable(state, draft.owner)
         && state.open_menu == OpenMenu::ColorPicker && state.color_target == Some(ColorTarget::ImageGradient(draft.endpoint))
 }
 
@@ -92,8 +92,12 @@ pub(crate) fn picker_color(state: &EditorState, endpoint: Endpoint) -> [f32; 4] 
     state.image_gradient_draft.as_ref().filter(|draft| active(state, draft)).map_or([1.0; 4], |draft| endpoint.get(&draft.value))
 }
 
+fn editable(state: &EditorState, owner: Entity) -> bool {
+    state.inspected_entities() == [owner] && crate::inspector_actions::components::editable(state, owner, crate::state::CompKind::UiImage)
+}
+
 fn commit(state: &mut EditorState, app: &mut App, owner: Entity, value: Option<Gradient>, label: &str) {
-    if state.is_playing { return; }
+    if !editable(state, owner) { return; }
     let value = match value {
         Some(value) => {
             let Some(value) = value.normalized_for_authoring() else { return; };
@@ -145,19 +149,24 @@ fn focus_picker(draft: &mut Draft, focus: usize) {
 }
 
 fn can_revert(state: &EditorState, app: &App, owner: Entity) -> bool {
-    app.world.get::<PrefabInstanceNode>(owner).is_some_and(|node| node.overridden_fields.contains(KEY)
+    editable(state, owner) && app.world.get::<PrefabInstanceNode>(owner).is_some_and(|node| node.overridden_fields.contains(KEY)
         && crate::inspector_panel::prefab::prefab_ops::revertible(state, node))
 }
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option<Vec<MenuEntry>> {
     let owner = state.inspected_entity();
     let value = owner.and_then(|owner| app.world.get::<UiImage>(owner)).and_then(|image| image.linear_gradient.as_ref());
-    let enabled = !state.is_playing && value.is_some();
+    let enabled = owner.is_some_and(|owner| editable(state, owner)) && value.is_some();
     match id {
-        MENU => Some(vec![
-            item_ex(RESET, None, "Reset Linear Gradient", "", !state.is_playing, false),
-            item_ex(REVERT, None, "Revert Linear Gradient to Prefab", "", owner.is_some_and(|owner| can_revert(state, app, owner)), false),
-        ]),
+        MENU => {
+            let mut entries = vec![
+                item_ex(RESET, None, "Reset Linear Gradient", "", owner.is_some_and(|e| editable(state, e)), false),
+                item_ex(REVERT, None, "Revert Linear Gradient to Prefab", "", owner.is_some_and(|owner| can_revert(state, app, owner)), false),
+                MenuEntry::Separator,
+            ];
+            entries.extend(crate::context_menus::build_component_context_menu(state, app));
+            Some(entries)
+        }
         DIRECTION => Some(vec![
             item_ex(HORIZONTAL, None, "Horizontal", "", enabled, value.is_some_and(|value| value.direction == Direction::Horizontal)),
             item_ex(VERTICAL, None, "Vertical", "", enabled, value.is_some_and(|value| value.direction == Direction::Vertical)),
@@ -169,6 +178,10 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
     if !tab_control(id) && !matches!(id, HORIZONTAL | VERTICAL | RESET | REVERT | CONFIRM | CANCEL) { return false; }
     if id == CANCEL { return cancel(state); }
+    if state.inspected_entities().len() > 1 {
+        if id == MENU { crate::inspector_actions::components::multi_command(id, state, app); }
+        return true;
+    }
     if id == CONFIRM {
         if let Some(draft) = state.image_gradient_draft.as_ref().filter(|draft| active(state, draft) && !draft.invalid()) {
             let (owner, value) = (draft.owner, draft.value.clone());
@@ -180,7 +193,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
     let Some(owner) = state.inspected_entity() else { return true; };
     let Some(image) = app.world.get::<UiImage>(owner) else { return true; };
     let mut value = image.linear_gradient.clone();
-    if state.is_playing { return true; }
+    if id != MENU && !editable(state, owner) { return true; }
     if tab_control(id) {
         state.focus_panel = FocusPanel::Inspector;
         crate::keyboard::finish_text_focus(state, app);
@@ -196,6 +209,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
             let same = state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(id);
             state.close_menus();
             if !same {
+                if id == MENU { state.context_comp = Some(crate::state::CompKind::UiImage); }
                 state.canvas_picker = Some(id.into());
                 state.canvas_picker_page = usize::from(id == DIRECTION && value.is_some_and(|value| value.direction == Direction::Vertical));
                 state.open_menu = OpenMenu::CanvasPicker;

@@ -6,15 +6,19 @@ use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
 use me_physics::{Collider2D, Collider3D, RigidBody2D, RigidBody3D};
-use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SpotLight};
-use me_scene::{CanvasComponentEdit as Edit, MaterialMaps, SceneOp, SerializedAudioListener, SerializedAudioSource, TransactionBatch};
+use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SpotLight, SpriteRenderer};
+use me_scene::{CanvasComponentEdit as Edit, MaterialMaps, SceneOp, SerializedAudioListener, SerializedAudioSource, TransactionBatch, UiButton, UiImage, UiText, UiTextOverflow};
 
 mod selection;
-pub(crate) use selection::{FLAGS, add, filter_menu, multi_command, targets};
+pub(crate) use selection::{FLAGS, add, filter_menu, multi_command, remove_reason, replace_reason, targets};
 
 #[derive(Clone, PartialEq)]
 pub(crate) enum Value {
     Transform(LocalTransform),
+    Sprite(Box<SpriteRenderer>),
+    Image(Box<UiImage>),
+    Text(Box<UiText>, Option<UiTextOverflow>),
+    Button(Box<UiButton>),
     Mesh(MeshRenderer, MaterialMaps),
     Directional(DirectionalLight),
     Point(PointLight),
@@ -37,6 +41,10 @@ impl Value {
         let world = &app.world;
         Some(match kind {
             Kind::Transform => Self::Transform(*world.get(e)?),
+            Kind::Sprite => Self::Sprite(Box::new(world.get::<SpriteRenderer>(e)?.clone())),
+            Kind::UiImage => Self::Image(Box::new(world.get::<UiImage>(e)?.clone())),
+            Kind::UiText => Self::Text(Box::new(world.get::<UiText>(e)?.clone()), world.get::<UiTextOverflow>(e).copied()),
+            Kind::UiButton => Self::Button(Box::new(world.get::<UiButton>(e)?.clone())),
             Kind::MeshFilter | Kind::MeshRenderer | Kind::Material => Self::Mesh(*world.get(e)?, world.get::<MaterialMaps>(e).cloned().unwrap_or_default()),
             Kind::DirectionalLight => Self::Directional(*world.get(e)?),
             Kind::PointLight => Self::Point(*world.get(e)?),
@@ -57,6 +65,10 @@ impl Value {
     fn defaults(kind: Kind) -> Option<Self> {
         Some(match kind {
             Kind::Transform => Self::Transform(LocalTransform::IDENTITY),
+            Kind::Sprite => Self::Sprite(Box::default()),
+            Kind::UiImage => Self::Image(Box::default()),
+            Kind::UiText => Self::Text(Box::default(), None),
+            Kind::UiButton => Self::Button(Box::default()),
             Kind::MeshFilter | Kind::MeshRenderer | Kind::Material => Self::Mesh(Default::default(), MaterialMaps::default()),
             Kind::DirectionalLight => Self::Directional(Default::default()),
             Kind::PointLight => Self::Point(Default::default()),
@@ -94,6 +106,10 @@ impl Value {
     pub(super) fn op(self, e: Entity) -> SceneOp {
         let edit = match self {
             Self::Transform(tr) => return SceneOp::SetTransform { entity_bits: e.to_bits(), translation: tr.translation, rotation: tr.rotation, scale: tr.scale },
+            Self::Sprite(v) => Edit::Sprite(Some(*v)),
+            Self::Image(v) => Edit::Image(Some(*v)),
+            Self::Text(v, _) => Edit::Text(Some(*v)),
+            Self::Button(v) => Edit::Button(Some(*v)),
             Self::Mesh(v, maps) => Edit::Mesh(Some(v), (!maps.is_empty()).then(|| Box::new(maps))),
             Self::Directional(v) => Edit::DirectionalLight(Some(v)),
             Self::Point(v) => Edit::PointLight(Some(v)),
@@ -113,11 +129,15 @@ impl Value {
 }
 
 pub(crate) fn supports(kind: Kind) -> bool {
-    matches!(kind, Kind::Transform | Kind::MeshFilter | Kind::MeshRenderer | Kind::Material | Kind::DirectionalLight | Kind::PointLight | Kind::SpotLight | Kind::Camera | Kind::RigidBody | Kind::Collider | Kind::RigidBody2D | Kind::Collider2D | Kind::AudioSource | Kind::AudioListener | Kind::Timeline | Kind::Animator)
+    matches!(kind, Kind::Transform | Kind::Sprite | Kind::UiImage | Kind::UiText | Kind::UiButton | Kind::MeshFilter | Kind::MeshRenderer | Kind::Material | Kind::DirectionalLight | Kind::PointLight | Kind::SpotLight | Kind::Camera | Kind::RigidBody | Kind::Collider | Kind::RigidBody2D | Kind::Collider2D | Kind::AudioSource | Kind::AudioListener | Kind::Timeline | Kind::Animator)
 }
 
 pub(crate) fn exists(app: &App, e: Entity, kind: Kind) -> bool {
     match kind {
+        Kind::Sprite => app.world.get::<SpriteRenderer>(e).is_some(),
+        Kind::UiImage => app.world.get::<UiImage>(e).is_some(),
+        Kind::UiText => app.world.get::<UiText>(e).is_some(),
+        Kind::UiButton => app.world.get::<UiButton>(e).is_some(),
         Kind::MeshRenderer | Kind::MeshFilter | Kind::Material => app.world.get::<MeshRenderer>(e).is_some(),
         Kind::Camera => app.world.get::<Camera3D>(e).is_some(),
         Kind::RigidBody => app.world.get::<RigidBody3D>(e).is_some(),
@@ -139,7 +159,7 @@ pub(crate) fn exists(app: &App, e: Entity, kind: Kind) -> bool {
 const LIGHTS: [Kind; 3] = [Kind::DirectionalLight, Kind::PointLight, Kind::SpotLight];
 
 pub(crate) fn editable(state: &EditorState, e: Entity, kind: Kind) -> bool {
-    !state.locked_entities.contains(&e.to_bits()) && (!(state.is_playing || state.is_paused) || !matches!(kind, Kind::RigidBody | Kind::Collider | Kind::RigidBody2D | Kind::Collider2D | Kind::AudioSource | Kind::AudioListener))
+    !state.locked_entities.contains(&e.to_bits()) && (!(state.is_playing || state.is_paused) || !matches!(kind, Kind::Sprite | Kind::UiImage | Kind::UiText | Kind::UiButton | Kind::RigidBody | Kind::Collider | Kind::RigidBody2D | Kind::Collider2D | Kind::AudioSource | Kind::AudioListener))
 }
 
 pub(crate) fn can_paste_new(state: &EditorState, app: &App) -> bool {
@@ -148,6 +168,10 @@ pub(crate) fn can_paste_new(state: &EditorState, app: &App) -> bool {
 
 pub(crate) fn kind_for_add(id: &str) -> Option<Kind> {
     Some(match id {
+        "Add2D_Sprite" => Kind::Sprite,
+        "Add2D_Image" => Kind::UiImage,
+        "Add2D_Text" => Kind::UiText,
+        "Add2D_Button" => Kind::UiButton,
         "AddComp_Mesh" | "mesh" => Kind::MeshRenderer,
         "AddComp_Camera" | "camera" => Kind::Camera,
         "AddComp_DirLight" | "dir_light" => Kind::DirectionalLight,
@@ -191,7 +215,16 @@ pub(super) fn commit_values(state: &mut EditorState, app: &mut App, kind: Kind, 
             state.status_message = "Camera Stack requires an active orthographic camera".into();
             return false;
         }
-        added |= before.is_none();
+        if before.is_none() {
+            added = true;
+            if matches!(kind, Kind::UiImage | Kind::UiText | Kind::UiButton) && app.world.get::<me_scene::RectTransform>(e).is_none() {
+                ops.push(edit_op(e, Edit::Rect(Some(Default::default()))));
+            }
+            if kind == Kind::UiButton && !exists(app, e, Kind::UiImage) { ops.push(edit_op(e, Edit::Image(Some(UiImage::default())))); }
+        }
+        if let Value::Text(_, overflow) = &value && *overflow != app.world.get::<UiTextOverflow>(e).copied() {
+            ops.push(edit_op(e, Edit::TextOverflow(*overflow)));
+        }
         if let Some(Value::AudioSource(old)) = before && state.audio.preview_owner == Some(audio::Owner::Source(e)) { audio_before = Some((e, old)); }
         ops.push(value.op(e));
     }
@@ -218,6 +251,10 @@ pub(crate) fn apply_animation(state: &mut EditorState, app: &mut App, e: Entity,
 
 fn remove_op(e: Entity, kind: Kind) -> Option<SceneOp> {
     let edit = match kind {
+        Kind::Sprite => Edit::Sprite(None),
+        Kind::UiImage => Edit::Image(None),
+        Kind::UiText => Edit::Text(None),
+        Kind::UiButton => Edit::Button(None),
         Kind::MeshFilter | Kind::MeshRenderer => Edit::Mesh(None, None),
         Kind::DirectionalLight => Edit::DirectionalLight(None),
         Kind::PointLight => Edit::PointLight(None),
@@ -249,6 +286,10 @@ pub(super) fn context(name: &str, state: &mut EditorState, app: &mut App, e: Ent
     if (kind == Kind::MeshFilter || kind == Kind::MeshRenderer && name == "CompCtx_Remove") && targets.iter().any(|&t| app.world.get::<me_render::SkinnedMesh3D>(t).is_some()) {
         state.status_message = "Mesh is bound to Skinned Mesh 3D. Use Rebind Model.".into();
         return true;
+    }
+    if matches!(name, "CompCtx_Reset" | "CompCtx_Paste" | "CompCtx_Copy" | "CompCtx_Remove") {
+        let reason = replace_reason(state, app, kind);
+        if !reason.is_empty() { state.status_message = reason.into(); return true; }
     }
     if name == "CompCtx_Copy" {
         if targets.len() == 1 {
@@ -290,12 +331,13 @@ pub(super) fn context(name: &str, state: &mut EditorState, app: &mut App, e: Ent
             commit_values(state, app, kind, edits, verb);
         }
         "CompCtx_Remove" => {
-            let reason = crate::inspector_camera_follow_2d::actions::camera_remove_reason(state, app, kind);
+            let reason = remove_reason(state, app, kind);
             if !reason.is_empty() { state.status_message = reason.into(); return true; }
             let mut ops = Vec::new();
             let mut stop_audio = false;
             for &entity in targets {
                 let Some(op) = remove_op(entity, kind) else { return true; };
+                if kind == Kind::UiText && app.world.get::<UiTextOverflow>(entity).is_some() { ops.push(edit_op(entity, Edit::TextOverflow(None))); }
                 if kind == Kind::Camera && app.world.get::<me_render::CameraStack2D>(entity).is_some() {
                     ops.push(SceneOp::SetCameraStack2D { entity_bits: entity.to_bits(), stack: None });
                 }

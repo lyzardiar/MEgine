@@ -572,6 +572,9 @@ pub(crate) fn build_component_menu_tree(state: &EditorState, app: &App, enabled:
         entries.push(crate::inspector_panel::line_renderer_2d::add_entry(state, app));
     }
     crate::inspector_actions::components::filter_menu(&mut entries, state, app);
+    if from_inspector && crate::inspector_actions::components::can_paste_new(state, app) && let Some((kind, _)) = &state.copied_component {
+        entries.push(item("CompCtx_PasteNew", Some(ic::CLIPBOARD), &format!("Paste {} As New", kind.label()), ""));
+    }
     entries
 }
 
