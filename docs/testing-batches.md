@@ -21,10 +21,14 @@
 | 11 | `893c676..80e0296` | 多选排序、框选聚焦、操作柄与吸附。Editor 160 项、渲染 3 项、预制体 4 项通过。层级回放 6 项，多边形碰撞 Scene 6 项、运行时 7 项通过。 |
 | 12 | `80e0296..26a9ff2` | 共有组件增删、粘贴、混合值与预览。Editor 194 项、预制体 4 项通过。物理和音频回放通过，窄栏修正后离屏矩阵及 16 项布局复测通过。 |
 | 13 | `26a9ff2..b872698` | Rect Transform、Sprite Renderer、Image、Text、Button 多选及状态图拖放。Editor 223 项通过、1 项默认忽略，另行启用 4 项预制体测试通过，三档宽度离屏矩阵通过。比例缩放定向 31 项和 8 条回放最终通过。 |
+| 14 | `b872698..c413362` | 材质 UV、四个贴图槽、Canvas 和 Tilemap 颜色。Editor 248 项通过、1 项默认忽略，预制体 4 项、应用覆盖 9 项、离屏矩阵和 4 条回放通过。 |
+| 15 | `c413362..04aede7` | Button 单击事件、Image 填充与透明度命中、Text 字体栈。Editor 278 项通过、1 项默认忽略，预制体 4 项通过。修正窄栏后 19 项布局复测、离屏矩阵和 9 条回放通过。 |
+| 16 | `04aede7..1152d21` | Timeline、Animator 资产应用和姿态撤销、音频拖放与整数优先级。Editor 212 项通过、1 项默认忽略，预制体 4 项、离屏矩阵及 7 条回放通过，含音频 12 项、空间音频 12 项、混音器 8 项。 |
+| 17 | `1152d21..1cdbf45` | Canvas Group、Raw Image、固定 Inspector 与顶部菜单目标。Editor 200 项、预制体 4 项、3 条组件与预制体回放通过。调整复选框及 UV 行列后 66 项定向复测、离屏矩阵和 Raw Image 回放通过，后者记录 20 项编辑检查，交互报告无失败项。 |
 
 - 输入覆盖鼠标按下、拖动和释放，键盘提交、取消、失焦、锁定选区、撤销和重做。200、320、440 像素离屏检查覆盖单选和多选。第 13 批修正渐变回放的相对路径、Sprite 宽栏间距和预制体平面缩放。比例锁下按住 Shift 拖动 X 或 Y 可保持各自的 Z。普通拖动联动三轴。
 - 第 6 批双端蒙皮仍有失败。`batch6-skin-dual-05` 退出 1，Editor 48 项通过、3 项失败。双端脚本 16 项通过、4 项失败，包含 Editor 汇总。固定点 (402, 185) 两帧被前臂遮挡，另两点亮度约 78%，超过规格 65%。独立的投影移动检查通过。保留原采样点、阈值和失败画面。
-- 复现多选输入可执行 `cargo test --offline --locked -p me-editor --bin me-editor -- multi_components::`。离屏组件检查使用 `cargo test --offline --locked -p me-editor --bin me-editor -- --ignored component_inspectors_offscreen`。原始证据在 `tmp/docs-artifacts/hub_32826711/inspector-interactions/`。查 `verified.tsv` 的退出码、复测映射与日志，查看 `matrix-batch13/`、`replay13-02/` 和 `skin-dual-05/` 的画面。
+- 复现多选输入可执行 `cargo test --offline --locked -p me-editor --bin me-editor -- multi_components::`。离屏组件检查使用 `cargo test --offline --locked -p me-editor --bin me-editor -- --ignored component_inspectors_offscreen`。原始证据在 `tmp/docs-artifacts/hub_32826711/inspector-interactions/`。查 `verified.tsv` 的退出码、复测映射与日志，查看 `matrix-batch17-02/`、`replay17/raw-01/` 和 `skin-dual-05/` 的画面。
 - 未执行原生窗口与高 DPI 交互、逐组件 Unity 像素对照、跨平台、Release 性能和整库联合回归。
 
 ## 2026-12-12　组件 Inspector

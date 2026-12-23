@@ -2,11 +2,12 @@
 
 ## 交付结果
 
-截至 2026-12-24，编辑器交互更新至 `b872698`。下表汇总各专项在对应候选上的实测结果，未做整版联合验收。查看[验证范围与原始记录](testing-batches.md)。
+截至 2026-12-24，编辑器交互更新至 `1cdbf45`。下表汇总各专项在对应候选上的实测结果，未做整版联合验收。查看[验证范围与原始记录](testing-batches.md)。
 
 | 能力 | 已确认的结果 | 验证边界 |
 | --- | --- | --- |
-| 实体组件 Inspector | 支持固定选区、搜索添加缺失组件、复制与粘贴组件、重置和移除。多选时显示公共属性，混合值用横线标识。可精确输入或拖动单轴，按对象保留比例和未改通道。覆盖 Transform、Rect Transform、渲染、材质、灯光、相机、物理、音频、动画、Sprite、Image、Text 和 Button 的常用属性。 | Windows Debug。实测输入、批量撤销、取消、锁定和三档宽度离屏布局。各组件可编辑字段仍有差异。未逐组件与 Unity 做像素比对。[交互](../crates/me-editor/src/inspector_multi.rs) · [验证范围](testing-batches.md) |
+| 实体组件 Inspector | 支持固定选区、搜索添加缺失组件、复制与粘贴组件、重置和移除。多选时显示公共属性，混合值用横线标识。可精确输入或拖动单轴，按对象保留比例和未改通道。覆盖 Transform、Rect Transform、渲染、材质、灯光、相机、物理、音频和动画。可批量指定材质与贴图、音频、Timeline 和 Animator 资产。 | Windows Debug。实测输入、批量撤销、取消、锁定和三档宽度离屏布局。各组件可编辑字段仍有差异。未逐组件与 Unity 做像素比对。[交互](../crates/me-editor/src/inspector_multi.rs) · [验证范围](testing-batches.md) |
+| 2D 与 Canvas 多选 | 支持 Sprite、Image 填充与透明度命中、Text 字体栈、Button 单击事件、Canvas Group 透明度与交互开关、Raw Image 纹理、着色和 UV 矩形。可在一次撤销中恢复每个对象的原值。 | Windows Debug。验证了混合值、无效 UV、资源失效和拖动中切换选区。固定 Inspector 与顶部 Component 菜单分别使用固定对象和层级选区。 |
 | 项目场景与运行切换 | 在构建设置和项目设置中编辑同一份场景列表。支持排序、启用、撤销、重连和启动预检。场景切换失败时保留原场景。 | Windows Debug 场景列表 16/16。保存时将上一次清单备份到 `tmp/docs-artifacts/builds/meproject.ron.bak`，重写后的清单不保留注释和未知字段。 |
 | 2D 排序与物理 | 排序组覆盖层级编辑、脚本和旧场景读取。单向平台支持从下方穿过和从上方落地。 | 排序组 7/7，单向平台 12/12。Windows 无窗口验证。 |
 | GPU 实时分析 | Editor 与 Player 接入 GPU 计时。RX 6800 XT／Vulkan 上，64 次读回全部收到信号，63 帧有非零时间戳。帧调试捕获与恢复、计算通道和禁用模式通过离屏验证。 | Debug 定向测试。全零计数按异常处理，未验证 Release 性能开销和原生窗口交互。 |
