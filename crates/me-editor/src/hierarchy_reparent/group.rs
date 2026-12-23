@@ -1,30 +1,11 @@
-use super::{parent_of, rect};
-use crate::{canvas_ops, inspector_panel::prefab::prefab_ops, state::EditorState};
+use super::{parent_of, rect, placement::movable_roots};
+use crate::{canvas_ops, state::EditorState};
 use me_app::App;
 use me_base::Vec3;
 use me_ecs::{Entity, LocalTransform, World};
 use me_scene::{SceneLayer, SceneOp, TransactionBatch, UiLayoutElement, UiLayoutGroup};
 use me_scene::transaction::{CanvasComponentEdit as Edit, CanvasSpawn, CanvasSpawnParent, reparent_local_preserving_world};
 use std::collections::HashSet;
-
-pub(super) fn movable_roots(state: &mut EditorState, app: &mut App, selection: &[Entity]) -> Option<Vec<Entity>> {
-    if state.is_playing || selection.is_empty() { return None; }
-    let rows = me_scene::selected_subtrees(&mut app.world, selection);
-    let included: HashSet<_> = rows.iter().copied().collect();
-    if included.is_empty() { return None; }
-    let mut roots = Vec::new();
-    for e in rows {
-        let parent = parent_of(&app.world, e);
-        if state.locked_entities.contains(&e.to_bits()) || parent.is_some_and(|p| state.locked_entities.contains(&p.to_bits())) {
-            state.log("WARN", "Cannot move a hierarchy containing locked GameObjects");
-            return None;
-        }
-        if parent.is_some_and(|p| included.contains(&p)) { continue; }
-        if prefab_ops::child_locked(app, e) { prefab_ops::topology_feedback(state, e); return None; }
-        roots.push(e);
-    }
-    (!roots.is_empty()).then_some(roots)
-}
 
 fn common_parent(world: &World, roots: &[Entity]) -> Option<(Option<Entity>, Entity)> {
     let path = |mut e| {

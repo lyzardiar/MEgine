@@ -241,10 +241,12 @@ pub(super) fn bubble(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, 
     tree.add_child(parent, node);
 }
 
-pub(super) fn drop_message(world: &World, source: Entity, drop: Drop) -> String {
-    if !drop.valid {
+pub(super) fn drop_message(world: &World, source: Entity, drop: Drop, count: usize) -> String {
+    if let Some(error) = drop.error { return error.into(); }
+    if count > 1 {
+        let action = match drop.edge { -1 => "above", 1 => "below", _ => "into" };
         let target = drop.target.map_or_else(|| "Scene Root".into(), |e| name(world, e));
-        return format!("⊗ Invalid Parent: {target} is the dragged object or its descendant");
+        return format!("Move {count} GameObjects {action} {target}");
     }
     let Some(target) = drop.target else {
         let owner = nearest_group(world, source).map(|e| name(world, e));

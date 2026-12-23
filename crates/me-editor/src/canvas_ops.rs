@@ -332,22 +332,6 @@ impl EditorState {
             self.select_entity(Some(entity), app);
         }
     }
-
-    pub(crate) fn move_sibling(&mut self, app: &mut App, delta: isize) {
-        let Some(entity) = self.selected else { return };
-        let parent = parent_of(&app.world, entity);
-        let siblings = siblings(&app.world, parent);
-        let Some(index) = siblings.iter().position(|&e| e == entity) else { return };
-        let Some(next) = index.checked_add_signed(delta).filter(|&i| i < siblings.len()) else { return };
-        crate::hierarchy_reparent::place(self, app, entity, parent, next);
-    }
-
-    pub(crate) fn drop_sibling(&mut self, app: &mut App, entity: Entity, target: Entity, after: bool) {
-        let parent = parent_of(&app.world, target);
-        let siblings = siblings(&app.world, parent);
-        let Some(index) = siblings.into_iter().filter(|&e| e != entity).position(|e| e == target) else { return };
-        crate::hierarchy_reparent::place(self, app, entity, parent, index + usize::from(after));
-    }
 }
 
 pub(crate) fn append_event_system(world: &World, records: &mut Vec<CanvasSpawn>, created_canvas: bool) {

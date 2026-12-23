@@ -8,6 +8,125 @@ fn world_pose(p: &Probe, e: Entity) -> [f32; 16] {
     p.app.world.get::<me_ecs::WorldTransform>(e).unwrap().matrix
 }
 
+fn drag_row(p: &mut Probe, from: Entity, to: Entity, fraction: f32) {
+    let tree = p.tree();
+    let row = |e: Entity| rect(&tree, &format!("EntityRow_{}", e.to_bits()));
+    p.input.cursor_px = center(row(from));
+    p.input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut p.state, &mut p.app, None);
+    let dest = row(to);
+    p.input.handle_cursor_moved(center(dest)[0], dest.y + dest.height * fraction, Some(&tree), &mut p.state, &mut p.app);
+    assert_eq!(p.state.hier_drag_entity, Some(from));
+}
+
+#[test]
+fn hierarchy_drag_preserves_selection_nested_world_pose_and_undo() {
+    let (mut p, [a, b, c, child, root]) = Probe::hierarchy(320.0);
+    p.app.world.entity_mut(child).insert(ParentEntity(a));
+    p.app.world.entity_mut(root).insert(LocalTransform::from_translation(me_base::Vec3::X * 7.0));
+    p.app.tick_edit_only();
+    let original = [a, c, child].map(|e| world_pose(&p, e));
+    p.pick(c, ModifiersState::empty());
+    p.pick(a, ModifiersState::CONTROL);
+    p.pick(child, ModifiersState::CONTROL);
+    let selected = [c, a, child];
+    for cancel in 0..5 {
+        drag_row(&mut p, c, root, 0.5);
+        assert_eq!(p.state.selected_entities(), &selected);
+        assert!(!p.state.hier_drop_invalid);
+        assert!(text(&p.tree(), "HierDragOverlay::PreviewBubble").contains("Move 2 GameObjects into"));
+        match cancel {
+            0 => p.tap(KeyCode::Escape),
+            1 => p.input.handle_window_focus_lost(&mut p.state, &mut p.app),
+            2 => { p.state.locked_entities.insert(child.to_bits()); }
+            3 => p.state.select_entity(Some(b), &p.app),
+            _ => break,
+        }
+        p.release();
+        assert_eq!(p.history(), (0, 0));
+        assert_eq!(p.parent(a), None);
+        assert_eq!(p.parent(c), None);
+        p.state.locked_entities.clear();
+        p.state.select_entities(crate::selection::Selection::group(selected.to_vec()), &p.app);
+    }
+    p.release();
+    assert_eq!(p.history(), (1, 0));
+    for _ in 0..2 {
+        assert_eq!(p.state.selected_entities(), &selected);
+        assert_eq!(crate::canvas_ops::siblings(&p.app.world, Some(root)), [a, c]);
+        assert_eq!(p.parent(child), Some(a));
+        for (e, expected) in [a, c, child].into_iter().zip(original) { near(expected, world_pose(&p, e)); }
+        p.undo();
+        assert_eq!(p.parent(a), None);
+        assert_eq!(p.parent(c), None);
+        p.redo();
+    }
+    p.state.select_entities(crate::selection::Selection::group(vec![a, c, child, b]), &p.app);
+    p.command("UnparentBtn");
+    assert_eq!(p.history(), (2, 0));
+    assert_eq!(p.parent(a), None);
+    assert_eq!(p.parent(c), None);
+    assert_eq!(p.parent(child), Some(a));
+    p.undo();
+    assert_eq!(p.parent(a), Some(root));
+    assert_eq!(p.parent(c), Some(root));
+    p.pick(a, ModifiersState::empty());
+    assert_eq!(p.state.selected_entities(), &[a]);
+}
+
+#[test]
+fn hierarchy_drag_edges_and_alt_arrows_keep_blocks_ordered_and_ignore_noops() {
+    let (mut p, [a, b, c, d, root]) = Probe::hierarchy(320.0);
+    for (i, e) in [a, b, c, d].into_iter().enumerate() {
+        p.app.world.entity_mut(e).insert((ParentEntity(root), me_ecs::SiblingIndex(3 * i as u32)));
+    }
+    p.pick(c, ModifiersState::empty());
+    p.pick(a, ModifiersState::CONTROL);
+    let order = |p: &Probe| crate::canvas_ops::siblings(&p.app.world, Some(root));
+    for (fraction, result) in [(0.1, [b, a, c, d]), (0.9, [b, d, a, c])] {
+        drag_row(&mut p, c, d, fraction);
+        p.release();
+        assert_eq!(order(&p), result);
+        drag_row(&mut p, c, d, fraction);
+        p.release();
+        assert_eq!(p.history(), (1, 0));
+        p.undo();
+        assert_eq!(order(&p), [a, b, c, d]);
+        assert_eq!(p.app.world.get::<me_ecs::SiblingIndex>(d).unwrap().0, 9);
+    }
+    p.state.focus_panel = FocusPanel::Hierarchy;
+    p.key(KeyCode::ArrowDown, ModifiersState::ALT, None);
+    assert_eq!(order(&p), [b, a, d, c]);
+    p.undo();
+    p.command("HierMoveUpBtn");
+    assert_eq!(order(&p), [a, c, b, d]);
+    p.command("HierMoveUpBtn");
+    assert_eq!(p.history(), (1, 0));
+    p.command("HierMoveDownBtn");
+    assert_eq!(order(&p), [b, a, c, d]);
+    p.undo();
+    p.undo();
+    assert_eq!(order(&p), [a, b, c, d]);
+}
+
+#[test]
+fn hierarchy_drag_rejects_descendants_of_other_roots_and_locked_targets() {
+    let (mut p, [a, b, c, child, root]) = Probe::hierarchy(320.0);
+    p.app.world.entity_mut(child).insert(ParentEntity(a));
+    p.state.locked_entities.insert(root.to_bits());
+    p.state.select_entities(crate::selection::Selection::group(vec![a, b]), &p.app);
+    for (to, fraction) in [(child, 0.1), (child, 0.5), (child, 0.9), (root, 0.5)] {
+        drag_row(&mut p, b, to, fraction);
+        assert!(p.state.hier_drop_invalid);
+        p.release();
+        assert_eq!(p.history(), (0, 0));
+    }
+    p.state.locked_entities.insert(child.to_bits());
+    drag_row(&mut p, a, c, 0.5);
+    assert!(p.state.hier_drop_invalid);
+    p.release();
+    assert_eq!(p.history(), (0, 0));
+}
+
 fn near<const N: usize>(expected: [f32; N], actual: [f32; N]) {
     for (a, b) in expected.into_iter().zip(actual) { assert!((a - b).abs() < 0.001, "{a} != {b}"); }
 }
@@ -77,6 +196,18 @@ fn group_across_rotated_ui_parents_preserves_canvas_geometry() {
     }
     let before = [a, b].map(|e| control_pose(&mut p, e));
     p.state.select_entities(crate::selection::Selection::group(vec![b, a]), &p.app);
+    drag_row(&mut p, b, left, 0.5);
+    p.release();
+    assert_eq!(crate::canvas_ops::siblings(&p.app.world, Some(left)), [a, b]);
+    assert_eq!(p.history(), (1, 0));
+    for ((matrix, size), e) in before.into_iter().zip([a, b]) {
+        let (actual, actual_size) = control_pose(&mut p, e);
+        near(matrix, actual);
+        near(size, actual_size);
+    }
+    p.undo();
+    assert_eq!(p.parent(b), Some(right));
+    assert_eq!(p.app.world.get::<RectTransform>(b), Some(&rect));
     p.command("CreateParentBtn");
     for i in 0..2 {
         if i == 1 { p.redo(); }

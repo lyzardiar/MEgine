@@ -88,7 +88,7 @@ pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuE
     let has_clip = state.copied_entity.is_some();
     let hidden = state.selected.is_some_and(|e| state.hidden_entities.contains(&e.to_bits()));
     let locked = state.selected.is_some_and(|e| state.locked_entities.contains(&e.to_bits()));
-    let has_parent = state.selected.is_some_and(|e| app.world.get::<ParentEntity>(e).is_some());
+    let has_parent = !state.is_playing && state.selected_entities().iter().any(|&e| app.world.get::<ParentEntity>(e).is_some());
     let has_child = state.selected.is_some_and(|sel| {
         app.world
             .archetypes()
@@ -116,8 +116,8 @@ pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuE
         item_ex("HierCopyPathBtn", Some(ic::LINK), "Copy Hierarchy Path", "", has_sel, false),
         item_ex("HierSelectChildrenBtn", Some(ic::LIST_TREE), "Select Child", "", has_child, false),
         item_ex("UnparentBtn", Some(ic::ARROW_LEFT), "Unparent", "", has_parent && !child_locked, false),
-        item_ex("HierMoveUpBtn", None, "Move Up", "Alt+Up", has_sel && !child_locked, false),
-        item_ex("HierMoveDownBtn", None, "Move Down", "Alt+Down", has_sel && !child_locked, false),
+        item_ex("HierMoveUpBtn", None, "Move Up", "Alt+Up", has_sel && !state.is_playing && !child_locked, false),
+        item_ex("HierMoveDownBtn", None, "Move Down", "Alt+Down", has_sel && !state.is_playing && !child_locked, false),
         MenuEntry::Separator,
         item("CreateEmptyBtn", Some(ic::BOX), "Create Empty", "Ctrl+Shift+N"),
         item_ex("CreateParentBtn", Some(ic::FOLDER_PLUS), "Create Empty Parent", "Ctrl+Shift+G", has_sel && !state.is_playing && !child_locked, false),

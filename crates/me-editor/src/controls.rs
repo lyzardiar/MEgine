@@ -189,7 +189,7 @@ impl EditorInputController {
             ActiveDrag::HierReparent { entity, stable_id, start, mut active, camera_canvas, preserve_inspector } => {
                 if !active && (y - start[1]).hypot(x - start[0]) >= 5.0 {
                     active = true;
-                    state.hier_drag_entity = Some(entity);
+                    crate::hierarchy_reparent::begin(state, app, entity);
                     self.active_drag = Some(ActiveDrag::HierReparent { entity, stable_id, start, active, camera_canvas, preserve_inspector });
                 }
                 if active
@@ -197,7 +197,7 @@ impl EditorInputController {
                 {
                     let over = hover_name(t, x, y);
                     crate::inspector_ik2d::hover_target(state, app, Some(&over), entity); state.camera_follow.drop_hover = over == crate::inspector_camera_follow_2d::PICK;
-                    crate::hierarchy_reparent::track(t, state, app, entity, [x, y]);
+                    crate::hierarchy_reparent::track(t, state, app, [x, y]);
                 }
             }
             ActiveDrag::DockTab { src_path, src_idx, label, start_pos, mut active } => {
@@ -764,7 +764,8 @@ impl EditorInputController {
                 app.world.get::<me_render::Camera3D>(entity).is_some() && app.world.get::<me_scene::UiCanvas>(canvas)
                     .is_some_and(|canvas| canvas.render_mode != me_scene::CanvasRenderMode::ScreenSpaceOverlay)
             });
-            let preserve_inspector = camera_canvas.is_some() || crate::canvas_nav_actions::has_slots(state, &app.world) || crate::timeline_2d_actions::active_player(state, app).is_some()
+            let preserve_inspector = state.selected_entities().len() > 1 && state.selected_entities().contains(&entity)
+                || camera_canvas.is_some() || crate::canvas_nav_actions::has_slots(state, &app.world) || crate::timeline_2d_actions::active_player(state, app).is_some()
                 || state.inspected_entity().is_some_and(|e| app.world.get::<me_render::SpriteIk2D>(e).is_some() || app.world.get::<me_render::CameraFollow2D>(e).is_some() || app.world.get::<me_scene::ScrollRect>(e).is_some() || app.world.get::<me_scene::UiInputField>(e).is_some() || crate::physics_2d::has_joint(&app.world, e));
             let stable_id = crate::physics_2d::relative::stable_id(&app.world, entity);
             self.active_drag = Some(ActiveDrag::HierReparent { entity, stable_id, start: self.cursor_px, active: false, camera_canvas, preserve_inspector });

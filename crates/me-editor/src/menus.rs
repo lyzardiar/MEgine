@@ -63,7 +63,7 @@ pub fn attach_active_popover(
     if crate::inspector_skin2d::swap::is_open(state) { return crate::inspector_skin2d::swap::attach(tree, root, state, app, [win_w, win_h]); }
     let has_sel = state.selected.is_some();
     let has_clip = state.copied_entity.is_some();
-    let has_parent = state.selected.is_some_and(|e| app.world.get::<ParentEntity>(e).is_some());
+    let has_parent = !state.is_playing && state.selected_entities().iter().any(|&e| app.world.get::<ParentEntity>(e).is_some());
     let debug = app.world.resource::<ExtractedScene>().debug_mode;
     let mesh = crate::asset_db::material_inspector::preview(state).or_else(|| state.inspected_entity().and_then(|e| app.world.get::<MeshRenderer>(e)).copied());
     let tx_log = app.world.get_resource::<TransactionLog>();

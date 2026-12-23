@@ -485,14 +485,6 @@ impl EditorState {
         self.log("INFO", format!("Saved Prefab -> '{relative}'"));
     }
 
-    pub fn unparent_selected(&mut self, app: &mut App) {
-        let Some(e) = self.selected else { return };
-        if app.world.get::<ParentEntity>(e).is_none() {
-            return;
-        }
-        crate::hierarchy_reparent::move_into(self, app, e, None);
-    }
-
     pub fn reparent_entity(&mut self, child: Entity, new_parent: Option<Entity>, app: &mut App) {
         if new_parent == Some(child) {
             return;

@@ -291,6 +291,7 @@ pub struct EditorState {
     pub asset_rename_draft: String,
     pub context_pos: [f32; 2],
     pub hier_drag_entity: Option<Entity>,
+    pub(crate) hier_drag_set: crate::hierarchy_reparent::DragSet,
     pub hier_drop_target: Option<u64>,
     pub visible_hier_order: RefCell<Vec<Entity>>,
 
@@ -578,6 +579,7 @@ impl EditorState {
             asset_rename_draft: String::new(),
             context_pos: [120.0, 120.0],
             hier_drag_entity: None,
+            hier_drag_set: Default::default(),
             hier_drop_target: None,
             visible_hier_order: RefCell::new(Vec::new()),
             input_actions: input_actions_editor::EditorInputActions::new(&root),
