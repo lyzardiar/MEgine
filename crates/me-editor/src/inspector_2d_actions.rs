@@ -546,7 +546,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     let draft = state.numeric_draft.clone();
     if groups::commit_field(state, app, entity, &field, &draft) || groups::edit_action_field(state, app, entity, &field, &draft) { return; }
     if controls::edit_field(state, app, entity, &field, &draft) { return; }
-    if crate::canvas_layout_actions::commit_field(state, app, entity, &field) || !crate::canvas_layout_actions::allows_rect_field(app, entity, &field) { return; }
+    if crate::canvas_layout_actions::commit_field(state, app, entity, &field, replace) || !crate::canvas_layout_actions::allows_rect_field(app, entity, &field) { return; }
     if let Some((old, edit)) = field_edit(&app.world, entity, &field, Some(&state.numeric_draft)) {
         if matches!(field.as_str(), "RectPosX" | "RectPosY") && let Edit::Rect(Some(rect)) = &edit {
             use me_anim::anim2d::{TrackProperty2D, TrackValue2D};

@@ -6,7 +6,7 @@ use crate::menu_engine::{MenuEntry, item, item_ex, submenu};
 use crate::canvas_layout_actions::content_fit as fit;
 use me_app::App;
 use me_ecs::Entity;
-use me_scene::{RectTransform, UiCanvas};
+use me_scene::RectTransform;
 use me_ui::icons::lucide as ic;
 
 pub(crate) fn sprite_menu(playing: bool) -> MenuEntry {
@@ -69,7 +69,6 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
     let fitter_reason = fit::add_reason(&app.world, entity);
     let has_rect = enabled && entity.is_some_and(|e| app.world.get::<RectTransform>(e).is_some());
     let navigation = entity.is_some_and(|e| app.world.get::<me_scene::UiNavigation>(e).is_some());
-    let canvas_root = entity.is_some_and(|e| app.world.get::<UiCanvas>(e).is_some());
     let entry = |name: &str, id: &str, glyph| item_ex(id, Some(glyph), name, "", enabled, false);
     let control = |kind: crate::inspector_canvas_control_actions::Control| shared(kind.add_id(), kind.icon(), crate::state::CompKind::CanvasControl(kind));
     [
@@ -108,8 +107,7 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
             item_ex("Add2D_LayoutHorizontal", Some(ic::LAYOUT_GRID), "Horizontal Layout Group", "", has_rect, false),
             item_ex("Add2D_LayoutVertical", Some(ic::LAYOUT_GRID), "Vertical Layout Group", "", has_rect, false),
             item_ex("Add2D_LayoutGrid", Some(ic::LAYOUT_GRID), "Grid Layout Group", "", has_rect, false),
-            item_ex("Add2D_LayoutElement", Some(ic::LAYOUT_GRID), "Layout Element",
-                if canvas_root { "Canvas root is not arranged by a parent group" } else { "" }, has_rect && !canvas_root, false),
+            shared("Add2D_LayoutElement", ic::LAYOUT_GRID, crate::state::CompKind::LayoutElement),
             item_ex(fit::ADD, Some(ic::MAXIMIZE_2), "Content Size Fitter", if !enabled && entity.is_some() && fitter_reason.is_empty() { "Read-only while playing" } else { fitter_reason },
                 enabled && fitter_reason.is_empty(), false),
             crate::canvas_layout_actions::aspect::add_entry(app, state, entity, enabled),

@@ -1,6 +1,9 @@
 //! Native PinK Inspector for Canvas layout authoring.
 
 use crate::canvas_layout_actions as actions;
+use crate::inspector_actions::{components, header::common};
+use crate::insp_widgets::checkbox_value;
+use crate::state::CompKind as Kind;
 use crate::insp_widgets::{checkbox_box, compact_inspector_section, component_header, fmt_num, inspector_available_width, prop_row, section_body};
 use crate::inspector_2d::{field_in_row, field_in_row_with_prefix, label, number, pair};
 use crate::kit;
@@ -32,14 +35,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             build_group(tree, app, state, body, entity, group);
         }
     }
-    if let Some(&element) = app.world.get::<UiLayoutElement>(entity) {
-        let open = !state.canvas_fields_folded.contains(actions::ELEMENT_FOLD);
-        component_header(tree, state, parent, actions::ELEMENT_FOLD, Some((ic::LAYOUT_GRID, pk::IC_CANVAS)), "Layout Element", open, Some((actions::ELEMENT_MENU, ic::MORE_VERTICAL)));
-        if open {
-            let body = component_body(tree, parent, actions::ELEMENT_FOLD);
-            build_element(tree, app, state, body, entity, element);
-        }
-    }
+    build_shared(tree, app, state, parent);
     if let Some(&fitter) = app.world.get::<me_scene::ContentSizeFitter>(entity) {
         content_fit::build(tree, app, state, parent, entity, fitter);
     }
@@ -287,37 +283,64 @@ fn build_grid(tree: &mut UiTree, state: &EditorState, body: UiNodeId, grid: Grid
     }
 }
 
-fn build_element(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, entity: Entity, mut element: UiLayoutElement) {
-    toggle(tree, body, "LayoutElemIgnoreToggle", "Ignore Layout", element.ignore_layout, true);
-    if element.ignore_layout {
-        hint(tree, body, "LayoutElemIgnoredNote", "Element ignores parent layout; authored RectTransform is active", pk::MUTED);
+pub(crate) fn build_shared(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId) {
+    let Some(entity) = state.inspected_entity() else { return };
+    let targets = state.inspected_entities();
+    if !targets.iter().all(|&e| components::exists(app, e, Kind::LayoutElement)) { return; }
+    let open = !state.canvas_fields_folded.contains(actions::ELEMENT_FOLD);
+    component_header(tree, state, parent, actions::ELEMENT_FOLD, Some((ic::LAYOUT_GRID, pk::IC_CANVAS)), "Layout Element", open, Some((actions::ELEMENT_MENU, ic::MORE_VERTICAL)));
+    if !open { return; }
+    let body = component_body(tree, parent, actions::ELEMENT_FOLD);
+    let enabled = targets.iter().all(|&e| components::editable(state, e, Kind::LayoutElement));
+    let ignore = common(state, app, |app, e| app.world.get::<UiLayoutElement>(e).unwrap().ignore_layout);
+    let line = property(tree, body, "LayoutElemIgnoreToggle::row", "Ignore Layout");
+    let check = checkbox_value(tree, "LayoutElemIgnoreToggle", ignore, enabled);
+    tree.add_child(line, check);
+    if ignore != Some(false) {
+        let message = if ignore.is_some() { "Parent layout is ignored. Rect Transform controls size and position." } else { "Some objects ignore layout. Clear Ignore Layout to edit sizes together." };
+        hint(tree, body, "LayoutElemIgnoredNote", message, pk::MUTED);
         return;
     }
-    if let Some(parent) = app.world.get::<ParentEntity>(entity)
-        && let Some(group) = app.world.get::<UiLayoutGroup>(parent.0)
-        && group.enabled && let LayoutGroupKind::Grid(grid) = group.kind {
+    if let Some(grid) = targets.iter().find_map(|&e| {
+        let group = app.world.get::<UiLayoutGroup>(app.world.get::<ParentEntity>(e)?.0)?;
+        if group.enabled && let LayoutGroupKind::Grid(grid) = group.kind { Some(grid) } else { None }
+    }) {
         let [w, h] = grid.cell_size.map(fmt_num);
-        hint(tree, body, "LayoutGridIgnoreHint", &format!("ℹ Size overrides ignored while parent is Grid Layout Group (Cell {w}×{h}); values preserved."), pk::WARN);
+        let text = if targets.len() == 1 { format!("Grid Layout Group uses its cell size ({w}×{h}). Override values preserved.") }
+            else { "Grid Layout Group uses its cell size for its children. Size overrides are preserved.".into() };
+        hint(tree, body, "LayoutGridIgnoreHint", &text, pk::WARN);
     }
     for (row_index, fields) in actions::OVERRIDES.iter().enumerate() {
         for (axis, &(id, check)) in fields.iter().enumerate() {
             let label = ["Min", "Preferred", "Flexible"][row_index];
             let suffix = ["W", "H"][axis];
             let line = property(tree, body, &format!("{id}Row"), &format!("{label} {suffix}"));
-            let value = *actions::field_override(&mut element, row_index, axis);
-            let toggle = checkbox_box(tree, check, value.is_some());
+            let read = |app: &App, e| {
+                let mut element = *app.world.get::<UiLayoutElement>(e).unwrap();
+                *actions::field_override(&mut element, row_index, axis)
+            };
+            let checked = common(state, app, |app, e| read(app, e).is_some());
+            let toggle = checkbox_value(tree, check, checked, enabled);
             tree.add_child(line, toggle);
-            if let Some(value) = value {
-                field_in_row(tree, state, line, id, &fmt_num(value), 24.0);
-                if row_index == 1 {
-                    let min = actions::field_override(&mut element, 0, axis).unwrap_or_else(|| actions::fallback(&app.world, entity, 0, axis).0);
-                    if value < min {
-                        hint(tree, body, &format!("{id}::effective"), &format!("Effective preferred clamped to Min ({})", fmt_num(min)), pk::MUTED);
-                    }
-                }
+            let text = match checked {
+                Some(true) => common(state, app, read).flatten().map(fmt_num),
+                Some(false) => common(state, app, |app, e| actions::fallback(&app.world, e, row_index, axis)).map(|(value, source)| format!("{source} ({})", fmt_num(value))),
+                None => None,
+            };
+            let text = text.as_deref().unwrap_or("—");
+            if checked == Some(true) && enabled {
+                field_in_row(tree, state, line, id, text, 24.0);
             } else {
-                let (fallback, source) = actions::fallback(&app.world, entity, row_index, axis);
-                display_field(tree, line, &format!("CanvasEdit_{id}"), &format!("{source} ({})", fmt_num(fallback)), false);
+                display_field(tree, line, &format!("CanvasEdit_{id}"), text, false);
+            }
+            if row_index == 1 && let Some(min) = targets.iter().find_map(|&e| {
+                let value = read(app, e)?;
+                let mut element = *app.world.get::<UiLayoutElement>(e)?;
+                let min = actions::field_override(&mut element, 0, axis).unwrap_or_else(|| actions::fallback(&app.world, e, 0, axis).0);
+                (value < min).then_some(min)
+            }) {
+                let message = if targets.len() == 1 { format!("Effective preferred clamped to Min ({})", fmt_num(min)) } else { "Some preferred sizes are below their minimum.".into() };
+                hint(tree, body, &format!("{id}::effective"), &message, pk::MUTED);
             }
         }
     }

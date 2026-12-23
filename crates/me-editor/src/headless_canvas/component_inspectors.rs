@@ -33,6 +33,9 @@ fn verify_component_inspectors() {
     let sprite = world.spawn((pose, me_render::SpriteRenderer::default())).id();
     let alternate = world.spawn((pose, me_render::SpriteRenderer { flip_x: true, order_in_layer: 7, ..Default::default() })).id();
     let [group_a, group_b] = [false, true].map(|v| world.spawn((pose, me_scene::CanvasGroup { alpha: if v { 0.25 } else { 1.0 }, interactable: v, blocks_raycasts: v, ignore_parent_groups: !v })).id());
+    let [element_a, element_b] = [false, true].map(|v| world.spawn((pose, me_scene::RectTransform::default(), me_scene::UiLayoutElement {
+        min_width: v.then_some(40.0), preferred_width: Some(if v { 120.0 } else { 160.0 }), flexible_height: Some(1.0), ..Default::default()
+    })).id());
     let [mask_a, mask_b] = [false, true].map(|v| world.spawn((pose, me_scene::RectTransform::default(), me_scene::RectMask2D {
         enabled: v, padding: [4.0, 8.0, if v { 2.0 } else { 8.0 }, 0.0], softness: [u32::from(v), 12],
     })).id());
@@ -169,6 +172,7 @@ fn verify_component_inspectors() {
             ("Timeline", other, timeline, &["TimelinePickBtn", "Slider_TlTime", "Slider_TlTime_Val", "Slider_TlDur_Val"]),
             ("Sprite", alternate, sprite, &["SpriteAssetPickBtn", "SpriteFlipXToggle::mixed", "SortingLayerPickBtn", "CanvasEdit_OrderInLayer"]),
             ("Group", group_a, group_b, &["Slider_MultiGroupAlpha", "Slider_MultiGroupAlpha_Val", "CanvasGroupInteractableToggle::mixed", "CanvasGroupBlocksRaycastsToggle::mixed", "CanvasGroupIgnoreParentToggle::mixed"]),
+            ("LayoutElement", element_a, element_b, &["LayoutElemIgnoreToggle", "LayoutElemMinWToggle::mixed", "CanvasEdit_LayoutMinW", "CanvasEdit_LayoutPrefW", "CanvasEdit_LayoutFlexH"]),
             ("Mask", mask_a, mask_b, &["Chk_RectMaskEnabled::mixed", "Input_MaskPadLeft", "Input_MaskPadRight", "Btn_MaskPadReset", "Input_MaskSoftnessX", "Input_MaskSoftnessY"]),
             ("Scroll", scroll_a, scroll_b, &["Chk_ScrollHorizontal::mixed", "Chk_ScrollVertical", "Drop_ScrollMovementType", "Input_ScrollSensitivity", "Input_ScrollDragThreshold", "Input_ScrollNormX", "Input_ScrollNormY", "Btn_ScrollJumpBottom"]),
             ("Input", input_a, input_b, &["Chk_InputInteractable::mixed", "Chk_InputReadOnly::mixed", "Input_FieldInitialText", "Input_FieldCharLimit", "Drop_FieldLineType", "Drop_FieldContentType", "Color_InputNormal", "Color_InputFocused", "Color_InputDisabled", "List_InputOnValueChanged", "Input_InputEventChanged_Target", "Input_InputEventChanged_Prefix", "List_InputOnSubmit", "Input_InputEventSubmit_Function"]),

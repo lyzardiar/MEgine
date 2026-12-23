@@ -23,6 +23,7 @@ pub(crate) enum Value {
     Text(Box<UiText>, Option<UiTextOverflow>),
     Button(Box<UiButton>),
     CanvasGroup(me_scene::CanvasGroup),
+    LayoutElement(me_scene::UiLayoutElement),
     Mask(me_scene::RectMask2D),
     Scroll(me_scene::ScrollRect),
     Input(Box<me_scene::UiInputField>),
@@ -59,6 +60,7 @@ impl Value {
             Kind::UiText => Self::Text(Box::new(world.get::<UiText>(e)?.clone()), world.get::<UiTextOverflow>(e).copied()),
             Kind::UiButton => Self::Button(Box::new(world.get::<UiButton>(e)?.clone())),
             Kind::CanvasGroup => Self::CanvasGroup(*world.get(e)?),
+            Kind::LayoutElement => Self::LayoutElement(*world.get(e)?),
             Kind::CanvasControl(Canvas::Mask) => Self::Mask(*world.get(e)?),
             Kind::CanvasControl(Canvas::Scroll) => Self::Scroll(*world.get(e)?),
             Kind::CanvasControl(Canvas::Input) => Self::Input(Box::new(world.get::<me_scene::UiInputField>(e)?.clone())),
@@ -93,6 +95,7 @@ impl Value {
             Kind::UiText => Self::Text(Box::default(), None),
             Kind::UiButton => Self::Button(Box::default()),
             Kind::CanvasGroup => Self::CanvasGroup(Default::default()),
+            Kind::LayoutElement => Self::LayoutElement(Default::default()),
             Kind::CanvasControl(Canvas::Mask) => Self::Mask(Default::default()),
             Kind::CanvasControl(Canvas::Scroll) => Self::Scroll(Default::default()),
             Kind::CanvasControl(Canvas::Input) => Self::Input(Box::default()),
@@ -145,6 +148,7 @@ impl Value {
             Self::Text(v, _) => Edit::Text(Some(*v)),
             Self::Button(v) => Edit::Button(Some(*v)),
             Self::CanvasGroup(v) => Edit::CanvasGroup(Some(v)),
+            Self::LayoutElement(v) => Edit::LayoutElement(Some(v)),
             Self::Mask(v) => Edit::RectMask2D(Some(v)),
             Self::Scroll(v) => Edit::ScrollRect(Some(v)),
             Self::Input(v) => Edit::InputField(Some(*v)),
@@ -172,7 +176,7 @@ impl Value {
 }
 
 fn requires_rect(kind: Kind) -> bool {
-    matches!(kind, Kind::UiImage | Kind::UiRawImage | Kind::UiText | Kind::UiButton | Kind::CanvasGroup | Kind::CanvasControl(_) | Kind::Standard(Control::Slider | Control::Scrollbar | Control::Toggle | Control::Dropdown))
+    matches!(kind, Kind::UiImage | Kind::UiRawImage | Kind::UiText | Kind::UiButton | Kind::CanvasGroup | Kind::LayoutElement | Kind::CanvasControl(_) | Kind::Standard(Control::Slider | Control::Scrollbar | Control::Toggle | Control::Dropdown))
 }
 
 pub(crate) fn supports(kind: Kind) -> bool {
@@ -188,6 +192,7 @@ pub(crate) fn exists(app: &App, e: Entity, kind: Kind) -> bool {
         Kind::UiText => app.world.get::<UiText>(e).is_some(),
         Kind::UiButton => app.world.get::<UiButton>(e).is_some(),
         Kind::CanvasGroup => app.world.get::<me_scene::CanvasGroup>(e).is_some(),
+        Kind::LayoutElement => app.world.get::<me_scene::UiLayoutElement>(e).is_some(),
         Kind::Standard(k) => k.present(&app.world, e),
         Kind::CanvasControl(k) => k.present(&app.world, e),
         Kind::MeshRenderer | Kind::MeshFilter | Kind::Material => app.world.get::<MeshRenderer>(e).is_some(),
@@ -228,6 +233,7 @@ pub(crate) fn kind_for_add(id: &str) -> Option<Kind> {
         "Add2D_Text" => Kind::UiText,
         "Add2D_Button" => Kind::UiButton,
         "Add2D_CanvasGroup" => Kind::CanvasGroup,
+        "Add2D_LayoutElement" => Kind::LayoutElement,
         "AddComp_Mesh" | "mesh" => Kind::MeshRenderer,
         "AddComp_Camera" | "camera" => Kind::Camera,
         "AddComp_DirLight" | "dir_light" => Kind::DirectionalLight,
@@ -261,7 +267,7 @@ pub(crate) fn commit(state: &mut EditorState, app: &mut App, e: Entity, kind: Ki
     commit_values(state, app, kind, vec![(e, value)], verb);
 }
 
-pub(super) fn commit_values(state: &mut EditorState, app: &mut App, kind: Kind, values: Vec<(Entity, Value)>, verb: &str) -> bool {
+pub(crate) fn commit_values(state: &mut EditorState, app: &mut App, kind: Kind, values: Vec<(Entity, Value)>, verb: &str) -> bool {
     if let Kind::Standard(control) = kind { return standard::selection::replace(state, app, control, values, verb); }
     if let Kind::CanvasControl(control) = kind { return controls::selection::replace(state, app, control, values, verb); }
     commit_components(state, app, kind, values, verb)
@@ -328,6 +334,7 @@ fn remove_op(e: Entity, kind: Kind) -> Option<SceneOp> {
         Kind::UiText => Edit::Text(None),
         Kind::UiButton => Edit::Button(None),
         Kind::CanvasGroup => Edit::CanvasGroup(None),
+        Kind::LayoutElement => Edit::LayoutElement(None),
         Kind::CanvasControl(Canvas::Mask) => Edit::RectMask2D(None),
         Kind::CanvasControl(Canvas::Scroll) => Edit::ScrollRect(None),
         Kind::CanvasControl(Canvas::Input) => Edit::InputField(None),

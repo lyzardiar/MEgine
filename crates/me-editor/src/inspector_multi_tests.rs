@@ -15,6 +15,8 @@ mod raw;
 mod standard;
 #[path = "inspector_multi_control_tests.rs"]
 mod controls;
+#[path = "inspector_multi_layout_tests.rs"]
+mod layout;
 use me_physics::{Collider2D, Collider3D, ColliderShape2D, ColliderShape3D, RigidBody3D};
 
 fn select(p: &mut Probe, targets: &[Entity]) { p.state.select_entities(Selection::group(targets.to_vec()), &p.app); }

@@ -112,16 +112,11 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App,
         "LayoutMenu_BakeToRects" => {
             if bake(state, app, entity).is_none() { state.status_message = "Layout preview is unavailable for Bake".into(); }
         }
-        "LayoutElemMenu_Reset" => {
-            if app.world.get::<UiLayoutElement>(entity).is_some() { set_element(state, app, entity, Some(UiLayoutElement::default())); }
+        "LayoutElemMenu_Reset" | "LayoutElemMenu_Remove" => {
+            state.context_comp = Some(Kind::LayoutElement);
+            components::context(if name.ends_with("Reset") { "CompCtx_Reset" } else { "CompCtx_Remove" }, state, app, entity);
         }
-        "LayoutElemMenu_Remove" => set_element(state, app, entity, None),
-        "Add2D_LayoutElement" => {
-            if app.world.get::<RectTransform>(entity).is_some() && app.world.get::<UiCanvas>(entity).is_none() {
-                if app.world.get::<UiLayoutElement>(entity).is_none() { set_element(state, app, entity, Some(UiLayoutElement::default())); }
-                state.canvas_fields_folded.remove(ELEMENT_FOLD);
-            }
-        }
+        "Add2D_LayoutElement" => components::add(state, app, components::targets(state).to_vec(), name),
         "Add2D_LayoutHorizontal" | "Add2D_LayoutVertical" | "Add2D_LayoutGrid" => set_kind(state, app, entity, kind_named(&name[6..]).unwrap()),
         "RectSelectLayoutParentBtn" | "RectEditPrefSizeBtn" | "RectConvertPointAnchorBtn" => {
             if let Some((parent, group)) = driven_parent(app, entity) {
@@ -147,9 +142,10 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App,
                 if let Ok(index) = index.parse::<usize>() && index < entries.len() { apply_picker(state, app, entity, picker, index); }
             } else if let Some(field) = name.strip_prefix("CanvasEdit_").filter(|field| field.starts_with("Layout")) {
                 if state.numeric_field.as_deref() != Some(field) || state.focused_input != FocusedInput::InspectorCanvas {
-                    if let Some(value) = field_value(&app.world, entity, field) { focus_number(state, field, value); }
+                    if state.inspected_entities().iter().all(|&e| components::editable(state, e, Kind::LayoutElement))
+                        && let Some(value) = selection_value(state, app, field) { focus_number(state, field, value); }
                 }
-            } else if toggle_group(state, app, entity, name).is_none() && toggle_element(state, app, entity, name).is_none() {
+            } else if toggle_group(state, app, entity, name).is_none() && toggle_element(state, app, name).is_none() {
                 return false;
             }
         }

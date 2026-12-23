@@ -16,6 +16,10 @@ pub(super) fn reason(state: &EditorState, app: &App, entities: &[Entity], kind: 
         if state.locked_entities.contains(&e.to_bits()) { return "Object is locked"; }
         if app.world.get::<LocalTransform>(e).is_none() { return "Select a GameObject"; }
         if exists(app, e, kind) { continue; }
+        if kind == Kind::LayoutElement {
+            if app.world.get::<me_scene::UiCanvas>(e).is_some() { return "Canvas root is not arranged by a parent group"; }
+            if app.world.get::<me_scene::RectTransform>(e).is_none() { return "Requires Rect Transform"; }
+        }
         if matches!(kind, Kind::RigidBody2D | Kind::Collider2D) && app.world.get::<me_physics::CompositeCollider2D>(e).is_some() { return crate::physics_2d::composite::GROUP_CONFLICT; }
         if matches!(kind, Kind::UiImage | Kind::UiButton) && app.world.get::<me_scene::UiRawImage>(e).is_some() { return "Conflicts with Raw Image"; }
         if kind == Kind::UiRawImage && exists(app, e, Kind::UiImage) { return "Conflicts with Image"; }
@@ -62,6 +66,7 @@ pub(super) fn expand(state: &mut EditorState, kind: Kind) {
         Kind::UiText => { state.canvas_fields_folded.remove("Fold_UiText"); }
         Kind::UiButton => { state.canvas_fields_folded.remove("Fold_UiButton"); }
         Kind::CanvasGroup => { state.canvas_fields_folded.remove("Fold_CanvasGroup"); }
+        Kind::LayoutElement => { state.canvas_fields_folded.remove(crate::canvas_layout_actions::ELEMENT_FOLD); }
         Kind::Standard(control) => { state.canvas_fields_folded.remove(control.header().0); }
         Kind::CanvasControl(control) => { state.canvas_fields_folded.remove(control.fold_id()); }
         Kind::DirectionalLight => state.fold_light = false,

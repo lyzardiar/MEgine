@@ -1,6 +1,8 @@
 //! Canvas layout authoring commands and reversible author changes.
 
 use crate::canvas_ops::{edit_components, edit_op};
+use crate::inspector_actions::components::{self, Value};
+use crate::state::CompKind as Kind;
 use crate::menu_engine::{MenuEntry, item, item_ex};
 use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use me_app::App;
@@ -108,10 +110,6 @@ pub(crate) fn context_entries(state: &EditorState, app: &App) -> Option<Vec<Menu
                 state.inspected_entity().is_some_and(|e| app.world.get::<UiLayoutGroup>(e).is_some_and(|g| g.enabled)
                     && frame(&app.world).is_some_and(|f| f.layout_group_info(e).is_some())), false),
             item("LayoutMenu_Remove", Some(ic::TRASH_2), "Remove Component", ""),
-        ],
-        ELEMENT_MENU => vec![
-            item("LayoutElemMenu_Reset", Some(ic::ROTATE_CCW), "Reset", ""),
-            item("LayoutElemMenu_Remove", Some(ic::TRASH_2), "Remove Component", ""),
         ],
         content_fit::MENU => vec![
             item_ex("FitterMenu_Reset", Some(ic::ROTATE_CCW), "Reset to Unconstrained", "", !state.is_playing, false),
@@ -224,17 +222,28 @@ fn override_index(name: &str, toggle: bool) -> Option<(usize, usize)> {
     OVERRIDES.iter().enumerate().find_map(|(row, fields)| fields.iter().position(|(field, check)| if toggle { *check == name } else { *field == name }).map(|axis| (row, axis)))
 }
 
-fn toggle_element(state: &mut EditorState, app: &mut App, entity: Entity, name: &str) -> Option<()> {
-    let mut element = *app.world.get::<UiLayoutElement>(entity)?;
-    if name == "LayoutElemIgnoreToggle" {
-        element.ignore_layout = !element.ignore_layout;
-    } else {
-        if element.ignore_layout { return None; }
-        let (row, axis) = override_index(name, true)?;
-        let value = field_override(&mut element, row, axis);
-        *value = if value.is_some() { None } else { Some(fallback(&app.world, entity, row, axis).0) };
-    }
-    set_element(state, app, entity, Some(element));
+fn apply(state: &mut EditorState, app: &mut App, kind: Kind, mut edit: impl FnMut(&World, Entity) -> Option<Value>) {
+    let Some(values) = state.inspected_entities().iter().map(|&e| Some((e, edit(&app.world, e)?))).collect::<Option<Vec<_>>>() else { return };
+    components::commit_values(state, app, kind, values, "Edit");
+}
+
+fn toggle_element(state: &mut EditorState, app: &mut App, name: &str) -> Option<()> {
+    let field = override_index(name, true);
+    if field.is_none() && name != "LayoutElemIgnoreToggle" { return None; }
+    let checked = !state.inspected_entities().iter().all(|&e| app.world.get::<UiLayoutElement>(e).copied().is_some_and(|mut element| {
+        field.map_or(element.ignore_layout, |(row, axis)| field_override(&mut element, row, axis).is_some())
+    }));
+    apply(state, app, Kind::LayoutElement, |world, e| {
+        let mut element = *world.get::<UiLayoutElement>(e)?;
+        if let Some((row, axis)) = field {
+            if element.ignore_layout { return None; }
+            let value = field_override(&mut element, row, axis);
+            if checked { value.get_or_insert_with(|| fallback(world, e, row, axis).0); } else { *value = None; }
+        } else {
+            element.ignore_layout = checked;
+        }
+        Some(Value::LayoutElement(element))
+    });
     Some(())
 }
 
@@ -308,9 +317,18 @@ fn field_value(world: &World, entity: Entity, name: &str) -> Option<String> {
     group_number(&mut group, name).map(|value| value.to_string())
 }
 
-pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, entity: Entity, field: &str) -> bool {
+fn selection_value(state: &EditorState, app: &App, field: &str) -> Option<String> {
+    let mut values = state.inspected_entities().iter().map(|&e| field_value(&app.world, e, field));
+    let first = values.next()??;
+    let mut mixed = false;
+    for value in values { mixed |= value? != first; }
+    Some(if mixed { "—".into() } else { first })
+}
+
+pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, entity: Entity, field: &str, replace: bool) -> bool {
     if !field.starts_with("Layout") { return false; }
-    if field_value(&app.world, entity, field).is_none() { return true; }
+    if replace && state.numeric_draft == "—" || selection_value(state, app, field).is_none() { return true; }
+    if state.inspected_entities().iter().any(|&e| !components::editable(state, e, Kind::LayoutElement)) { return true; }
     if !valid_number(field, &state.numeric_draft) {
         state.focused_input = FocusedInput::InspectorCanvas;
         state.numeric_field = Some(field.into());
@@ -337,9 +355,11 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, entity: Entit
             number = 0.0;
         }
         if let Some((row, axis)) = override_field {
-            let mut element = *app.world.get::<UiLayoutElement>(entity).unwrap();
-            *field_override(&mut element, row, axis) = Some(number);
-            set_element(state, app, entity, Some(element));
+            apply(state, app, Kind::LayoutElement, |world, e| {
+                let mut element = *world.get::<UiLayoutElement>(e)?;
+                *field_override(&mut element, row, axis) = Some(number);
+                Some(Value::LayoutElement(element))
+            });
         } else {
             let mut group = *app.world.get::<UiLayoutGroup>(entity).unwrap();
             *group_number(&mut group, field).unwrap() = number;
