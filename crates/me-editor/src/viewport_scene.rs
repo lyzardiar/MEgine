@@ -13,12 +13,18 @@ use me_ui::PaintOutput;
 
 pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConfig {
     let sel = state.selected.filter(|e| app.world.get_entity(*e).is_ok());
-    let gizmo_origin = sel.filter(|&e| !crate::inspector_components::physics_3d::joint_tool::tool_active(state) && !crate::polygon_vertices::is_editing(state, app, e))
+    let sample = crate::timeline_panel::preview::pose(state, app).filter(|(p, _)| sel == Some(p.owner)).map(|(p, tr)| {
+        let local = WorldTransform::from_affine(tr.to_affine()).to_mat4();
+        let parent = app.world.get::<me_ecs::ParentEntity>(p.owner).and_then(|parent| app.world.get::<WorldTransform>(parent.0));
+        WorldTransform { matrix: parent.map_or(local, |wt| wt.to_mat4() * local).to_cols_array() }
+    });
+    let selected_transform = sample.as_ref().or_else(|| app.world.get::<WorldTransform>(sel?));
+    let gizmo_origin = sel.filter(|&e| sample.is_none() && !crate::inspector_components::physics_3d::joint_tool::tool_active(state) && !crate::polygon_vertices::is_editing(state, app, e))
         .and_then(|e| gizmo_drag::gizmo_origin_for(state, app, e));
     let gizmo_rotation = sel.map(|e| state.gizmo_basis_rotation(app, e)).unwrap_or(Quat::IDENTITY);
     let selection_model = sel
         .filter(|e| app.world.get::<MeshRenderer>(*e).is_some())
-        .and_then(|e| app.world.get::<WorldTransform>(e))
+        .and(selected_transform)
         .map(|wt| wt.to_mat4());
     let selection_aabb = sel
         .and_then(|e| app.world.get::<MeshRenderer>(e))
@@ -32,18 +38,18 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
         });
     let point_light_gizmo = sel.and_then(|e| {
         let pl = app.world.get::<PointLight>(e)?;
-        let wt = app.world.get::<WorldTransform>(e)?;
+        let wt = selected_transform?;
         Some((wt.translation(), pl.range))
     });
     let dir_light_gizmo = sel.and_then(|e| {
         let _dl = app.world.get::<DirectionalLight>(e)?;
-        let wt = app.world.get::<WorldTransform>(e)?;
+        let wt = selected_transform?;
         let dir = (wt.to_mat4() * Vec4::new(0.0, 0.0, -1.0, 0.0)).truncate();
         Some((wt.translation(), dir))
     });
     let camera_frustum = sel.and_then(|e| {
         let cam = app.world.get::<Camera3D>(e)?;
-        let wt = app.world.get::<WorldTransform>(e)?;
+        let wt = selected_transform?;
         Some((wt.to_mat4(), cam.fov_y_degrees, 16.0 / 9.0))
     });
     let extracted = AuthoritativeScene::get(&app.world);

@@ -806,6 +806,7 @@ impl EditorInputController {
             state.focus_panel = FocusPanel::Timeline;
             let key = crate::tool_state::SelectedKeyframe::read(state, app, track, idx);
             state.tools.tl_selected_key = key;
+            state.tools.tl_preview = None;
             if let Some(key) = key && !state.is_playing && !state.locked_entities.contains(&key.owner.to_bits())
                 && let Some(lr) = find_named_rect(tree, &format!("TlLane_{track}"))
             {

@@ -284,13 +284,17 @@ impl TimelinePlayer {
     }
 
     pub fn apply_to_transform(&self, tr: &mut LocalTransform) {
-        if let Some(p) = self.evaluate_translation() {
+        self.apply_at(self.time, tr);
+    }
+
+    pub fn apply_at(&self, time: f32, tr: &mut LocalTransform) {
+        if let Some(p) = self.evaluate_translation_at(time) {
             tr.translation = p.to_array();
         }
-        if let Some(r) = self.evaluate_rotation() {
+        if let Some(r) = self.evaluate_rotation_at(time) {
             tr.rotation = r.to_array();
         }
-        if let Some(s) = self.evaluate_scale() {
+        if let Some(s) = self.evaluate_scale_at(time) {
             tr.scale = s.to_array();
         }
     }
@@ -325,16 +329,15 @@ impl TimelinePlayer {
     }
 
     pub fn advance(&mut self, dt: f32) {
-        if !self.playing || self.duration <= 1e-6 {
-            return;
-        }
-        self.time += dt;
-        if self.looping {
-            self.time = self.time.rem_euclid(self.duration);
-        } else if self.time >= self.duration {
-            self.time = self.duration;
-            self.playing = false;
-        }
+        if self.playing { (self.time, self.playing) = self.advance_from(self.time, dt); }
+    }
+
+    pub fn advance_from(&self, time: f32, dt: f32) -> (f32, bool) {
+        if self.duration <= 1e-6 || !self.duration.is_finite() { return (0.0, false); }
+        let next = time + dt;
+        if !next.is_finite() { return (0.0, false); }
+        if self.looping { (next.rem_euclid(self.duration), true) }
+        else { (next.clamp(0.0, self.duration), next < self.duration) }
     }
 }
 
@@ -405,6 +408,23 @@ fn sample_quat_keys(keys: &[(f32, Quat)], time: f32, mode: CurveInterpMode) -> O
 #[cfg(test)]
 mod timeline_tests {
     use super::*;
+
+    #[test]
+    fn transport_and_explicit_sampling_share_playback_without_mutation() {
+        let mut tl = TimelinePlayer { duration: 2.0, time: 1.5, playing: true, looping: true, translation_keys: vec![(0.0, Vec3::ZERO), (2.0, Vec3::splat(2.0))], ..Default::default() };
+        let before = tl.clone();
+        let mut tr = LocalTransform::IDENTITY;
+        tl.apply_at(1.0, &mut tr);
+        assert_eq!(tr.translation, [1.0; 3]);
+        assert_eq!(tr.scale, [1.0; 3]);
+        assert_eq!(tl.advance_from(1.5, 1.0), (0.5, true));
+        assert_eq!(tl, before);
+        tl.advance(1.0);
+        assert_eq!(tl.time, 0.5);
+        tl.looping = false;
+        tl.advance(2.0);
+        assert_eq!((tl.time, tl.playing), (2.0, false));
+    }
 
     #[test]
     fn retime_crosses_neighbors_without_overwriting_occupied_or_invalid_times() {

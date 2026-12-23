@@ -98,6 +98,7 @@ fn verify_component_inspectors() {
         key(&mut editor, KeyCode::Escape, ModifiersState::empty());
     }
     verify_animator(&mut editor, actor, &output);
+    verify_timeline(&mut editor, mesh, &output);
     editor.state.select_entity(Some(mesh), &editor.app);
     for (_, entity) in cases { if entity != mesh { editor.app.world.despawn(entity); } }
     texture_roundtrip(editor, &output);
@@ -430,4 +431,67 @@ fn verify_material_asset(editor: &mut Verification, mat: &std::path::Path, sourc
     undo(editor);
     assert_eq!(editor.app.world.get::<MeshRenderer>(cube), Some(&before));
     println!("Project material: isolated draft and preview, drop, undo, redo, apply, reload, copy and scene undo verified");
+}
+
+fn verify_timeline(editor: &mut Verification, mesh: me_ecs::Entity, output: &std::path::Path) {
+    use crate::timeline_panel::preview;
+    use me_anim::TimelinePlayer;
+    use me_base::{Quat, Vec3};
+    use me_ecs::LocalTransform;
+    use super::auto_layout::undo;
+    let previous = editor.app.world.entity_mut(mesh).take::<TimelinePlayer>();
+    let before = *editor.app.world.get::<LocalTransform>(mesh).unwrap();
+    let clip = TimelinePlayer {
+        duration: 4.0, time: 1.0, looping: true,
+        translation_keys: vec![(0.0, Vec3::ZERO), (1.0, Vec3::new(-1.25, 0.75, 0.0)), (2.5, Vec3::new(1.5, 1.25, -0.25)), (4.0, Vec3::ZERO)],
+        rotation_keys: vec![(0.0, Quat::IDENTITY), (2.0, Quat::from_rotation_y(1.0)), (4.0, Quat::IDENTITY)],
+        scale_keys: vec![(0.0, Vec3::ONE), (2.0, Vec3::splat(1.25)), (4.0, Vec3::ONE)], ..Default::default()
+    };
+    editor.app.world.entity_mut(mesh).insert(clip.clone());
+    editor.state.select_entity(Some(mesh), &editor.app);
+    click(editor, "TlOpenWindow");
+    let tabs = |id| Box::new(DockNode::Tabs { tabs: vec![DockTab::new(id, id, true)], active: 0 });
+    editor.state.dock.main = DockNode::Split { axis: SplitAxis::Horizontal, ratio: 0.78,
+        first: Box::new(DockNode::Split { axis: SplitAxis::Vertical, ratio: 0.59, first: tabs("scene_view"), second: tabs("timeline") }),
+        second: tabs("inspector") };
+    editor.state.insp_scroll = 0.0;
+    click(editor, "TlExpandPosBtn");
+    click(editor, "TlKey_0_1");
+    let tree = editor.tree();
+    editor.capture_tree(&tree, None, &output.join("Dopesheet.png")).unwrap();
+    click(editor, "TlTransportPlay");
+    preview::advance(&mut editor.state, &editor.app, 0.875);
+    click(editor, "TlView_Curves");
+    assert!(preview::current(&editor.state).unwrap().running);
+    let tree = editor.tree();
+    let image = editor.capture_tree(&tree, None, &output.join("TimelineCurves.png")).unwrap();
+    let lane = find_named_rect(&tree, "TlLane_0").unwrap();
+    let plot = image::imageops::crop_imm(&image, lane.x as u32, lane.y as u32, lane.width as u32, lane.height as u32).to_image();
+    for axis in 0..3 {
+        let columns = (0..plot.width()).filter(|&x| (0..plot.height()).any(|y| {
+            let p = plot.get_pixel(x, y);
+            p[axis] > p[(axis + 1) % 3].max(p[(axis + 2) % 3]).saturating_add(45)
+        })).count();
+        assert!(columns as f32 > lane.width * 0.5, "Missing curve {axis}: only {columns} visible columns");
+    }
+    let wide = editor.state.dock.main.clone();
+    editor.state.dock.main = DockNode::Split { axis: SplitAxis::Horizontal, ratio: 0.20,
+        first: Box::new(DockNode::Split { axis: SplitAxis::Vertical, ratio: 0.72, first: tabs("scene_view"), second: tabs("timeline") }),
+        second: tabs("inspector") };
+    let tree = editor.tree();
+    editor.capture_tree(&tree, None, &output.join("TimelineCompact.png")).unwrap();
+    editor.state.dock.main = wide;
+    click(editor, "TlTransportPlay");
+    assert_eq!(preview::current(&editor.state).unwrap().time, 1.875);
+    assert_eq!(editor.app.world.get::<LocalTransform>(mesh), Some(&before));
+    assert_eq!(editor.app.world.get::<TimelinePlayer>(mesh), Some(&clip));
+    click(editor, "TlAddKeyBtn");
+    assert_eq!(editor.app.world.get::<TimelinePlayer>(mesh).unwrap().translation_keys[2].0, 1.875);
+    undo(editor);
+    assert_eq!(editor.app.world.get::<TimelinePlayer>(mesh), Some(&clip));
+    assert_eq!(editor.app.world.get::<LocalTransform>(mesh), Some(&before));
+    editor.app.world.entity_mut(mesh).remove::<TimelinePlayer>();
+    if let Some(old) = previous { editor.app.world.entity_mut(mesh).insert(old); }
+    inspector_width(editor, 440.0);
+    println!("Timeline: isolated GPU transport, curve and dopesheet view, key at preview position and pose undo verified");
 }

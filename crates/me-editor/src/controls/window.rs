@@ -125,6 +125,8 @@ impl EditorInputController {
     }
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
+        if let Some(p) = state.tools.tl_preview.as_mut() { p.running = false; }
+        if matches!(self.active_drag, Some(super::ActiveDrag::Slider { ref id, .. }) if id == "Slider_TlPreview") { self.active_drag = None; }
         if crate::prefab_input::finish(app, state, false) || matches!(self.active_drag, Some(ActiveDrag::ScrubUv { .. })) { self.active_drag = None; }
         self.cancel_one_way_drag(state, app);
         if crate::physics_2d::has_one_way_draft(state) { crate::keyboard::finish_text_focus(state, app); }

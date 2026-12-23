@@ -454,6 +454,8 @@ impl EditorInputController {
             self.space_held = false;
             return;
         }
+        if pressed && self.modifiers.is_empty() && self.active_drag.is_none() && state.open_menu == OpenMenu::None
+            && crate::timeline_panel::preview::key(code, repeat, state, app) { return; }
         if pressed && crate::animator_sub_state_machine::key(code, ctrl, alt, state, app) { return; }
         if pressed && !alt && (crate::timeline_2d_actions::key(code, ctrl, state, app) || crate::inspector_anim2d::key(code, ctrl, state, app)) { return; }
         if pressed && ctrl && matches!(code, KeyCode::KeyZ | KeyCode::KeyY) {
@@ -673,6 +675,10 @@ impl EditorInputController {
             && crate::animator_sub_state_machine::key(KeyCode::Escape, self.modifiers.control_key(), self.modifiers.alt_key(), state, app) { return true; }
         if state.open_menu == OpenMenu::None && crate::timeline_2d_actions::events::escape(state) { return true; }
         if self.dismiss_canvas_authoring_escape(state, app) { return true; }
+        if state.open_menu == OpenMenu::None && state.focused_input == FocusedInput::None && state.tools.tl_preview.take().is_some() {
+            if matches!(self.active_drag, Some(ActiveDrag::Slider { ref id, .. }) if id == "Slider_TlPreview") { self.active_drag = None; }
+            return true;
+        }
         if state.sprite_normal_preview.drag.take().is_some() { return true; }
         if self.cancel_scene_handles(state, app, false) { return true; }
         if crate::tile_palette::escape(state) { return true; }

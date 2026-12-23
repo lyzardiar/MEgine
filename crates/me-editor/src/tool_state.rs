@@ -423,10 +423,12 @@ pub struct ToolWindowState {
     pub prof_mod_phys: bool,
 
     // Timeline / Animation
+    pub(crate) tl_preview: Option<crate::timeline_panel::preview::Preview>,
     pub tl_auto_key: bool,
     pub tl_view: TimelineViewMode,
     pub tl_selected_key: Option<SelectedKeyframe>,
     pub tl_expand_pos: bool,
+    pub tl_scroll: f32,
     pub tl_curve_track: u8,
 
     // Animator Graph
@@ -476,10 +478,12 @@ impl Default for ToolWindowState {
             prof_mod_render: true,
             prof_mod_mem: true,
             prof_mod_phys: true,
+            tl_preview: None,
             tl_auto_key: false,
             tl_view: TimelineViewMode::Dopesheet,
             tl_selected_key: None,
             tl_expand_pos: false,
+            tl_scroll: 0.0,
             tl_curve_track: 0,
             anim_sidebar: AnimatorSidebarTab::Parameters,
             anim_pan: [16.0, 14.0],

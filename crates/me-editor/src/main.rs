@@ -651,6 +651,7 @@ impl NativeEditorRunner {
 
                     timeline_2d_actions::sync(&mut self.editor_state, &self.app);
                     timeline_2d_actions::advance(&mut self.editor_state, dt_sec);
+                    timeline_panel::preview::advance(&mut self.editor_state, &self.app, dt_sec);
                     timeline_2d_actions::refresh_diagnostics(&mut self.editor_state, &mut self.app);
                     tile_anim_scene_preview::advance(&mut self.editor_state, &self.app, Instant::now());
                     comp.canvas.sync_swap_inspector(&mut self.app, &mut self.editor_state, &mut comp.scene_renderer);

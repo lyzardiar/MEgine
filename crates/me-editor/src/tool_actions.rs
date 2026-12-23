@@ -174,6 +174,11 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         }
 
         // Timeline & Animation Window
+        "TlTransportPlay" => crate::timeline_panel::preview::toggle(state, app),
+        "TlTransportStop" => {
+            if state.is_playing { fields::timeline(state, app, |tl| { tl.playing = false; tl.time = 0.0; }); }
+            state.tools.tl_preview = None;
+        }
         "TlRecordToggle" => {
             state.focus_panel = FocusPanel::Timeline;
             state.tools.tl_auto_key = !state.tools.tl_auto_key;
@@ -181,7 +186,10 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         }
         "TlView_Dopesheet" => state.tools.tl_view = TimelineViewMode::Dopesheet,
         "TlView_Curves" => state.tools.tl_view = TimelineViewMode::Curves,
-        "TlExpandPosBtn" => state.tools.tl_expand_pos = !state.tools.tl_expand_pos,
+        "TlExpandPosBtn" => {
+            state.tools.tl_expand_pos = !state.tools.tl_expand_pos;
+            state.tools.tl_scroll = 0.0;
+        }
         "TlCurveTrack_0" => state.tools.tl_curve_track = 0,
         "TlCurveTrack_1" => state.tools.tl_curve_track = 1,
         "TlCurveTrack_2" => state.tools.tl_curve_track = 2,
@@ -194,11 +202,16 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         }
         "TlStepBackBtn" | "TlStepFwdBtn" => {
             let delta = if name == "TlStepBackBtn" { -1.0 } else { 1.0 };
-            fields::timeline(state, app, |tl| tl.time = (((tl.time * 60.0).round() + delta) / 60.0).clamp(0.0, tl.duration.max(0.0)));
+            crate::timeline_panel::preview::seek(state, app, |t, _| ((t * 60.0).round() + delta) / 60.0);
         }
         "TlAddKeyBtn" => {
-            if let Some(tr) = state.inspected_entity().and_then(|e| app.world.get::<LocalTransform>(e)).copied()
-                && let Some(time) = fields::timeline(state, app, |tl| { tl.record_transform(&tr); tl.time })
+            let preview = crate::timeline_panel::preview::pose(state, app);
+            if let Some(tr) = preview.map(|(_, tr)| tr).or_else(|| state.inspected_entity().and_then(|e| app.world.get::<LocalTransform>(e)).copied())
+                && let Some(time) = fields::timeline(state, app, |tl| {
+                    if let Some((p, _)) = preview { tl.time = p.time; }
+                    tl.record_transform(&tr);
+                    tl.time
+                })
             {
                 state.log("INFO", format!("Recorded Position, Rotation and Scale @ {time:.3}s"));
             }

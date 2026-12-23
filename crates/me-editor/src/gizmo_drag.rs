@@ -90,7 +90,7 @@ pub fn update_gizmo_hover(
         state.hovered_gizmo_axis = None;
         return;
     };
-    if crate::polygon_vertices::is_editing(state, app, e) {
+    if crate::timeline_panel::preview::current(state).is_some_and(|p| p.owner == e) || crate::polygon_vertices::is_editing(state, app, e) {
         state.hovered_gizmo_axis = None;
         return;
     }
@@ -117,7 +117,7 @@ pub fn try_begin_gizmo_drag(
     if state.gizmo_mode == GizmoMode::Translate && crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, e, "transform.translation") {
         return None;
     }
-    if crate::polygon_vertices::is_editing(state, app, e) { return None; }
+    if crate::timeline_panel::preview::current(state).is_some_and(|p| p.owner == e) || crate::polygon_vertices::is_editing(state, app, e) { return None; }
     let initial = app.world.get::<LocalTransform>(e).copied()?;
     let origin = gizmo_origin_for(state, app, e).unwrap_or_else(|| Vec3::from_array(initial.translation));
     let basis_rot = state.gizmo_basis_rotation(app, e);

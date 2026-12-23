@@ -112,6 +112,10 @@ pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
 }
 
 pub fn apply_slider_value(id: &str, t: f32, state: &mut EditorState, app: &mut App) {
+    if id == "Slider_TlPreview" {
+        if crate::timeline_panel::preview::current(state).is_some() && t.is_finite() { crate::timeline_panel::preview::seek(state, app, |_, dur| t * dur); }
+        return;
+    }
     if crate::audio_mixer_input::set_slider(id, t, state, app) { return; }
     use crate::sprite_importer::normal_map as normal;
     if crate::sprite_importer::tile_normal::drag(state, id, t) { return; }
@@ -499,6 +503,7 @@ fn handle_dock_widget_command(name: &str, state: &mut EditorState, app: &mut App
 fn route_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
     if let Some((path, idx)) = parse_dock_tab_id(name, "DockClose_") {
         if let Some(removed) = state.dock.close_tab(&path, idx) {
+            if removed.id == "timeline" { state.tools.tl_preview = None; }
             if removed.id == crate::tile_palette::ID {
                 state.tile_palette.deactivate();
                 if state.focus_panel == FocusPanel::TilePalette { state.focus_panel = FocusPanel::Project; }

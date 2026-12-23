@@ -254,6 +254,7 @@ impl EditorState {
     }
 
     pub(crate) fn sync_after_scene_edit(&mut self, app: &mut App) {
+        self.tools.tl_preview = None;
         crate::tool_state::SelectedKeyframe::sync(self, app);
         crate::physics_2d::sync_one_way_after_edit(self, app);
         self.sync_skinning_3d(app, None);

@@ -40,7 +40,7 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
             tree.add_child(content, sec);
             crate::insp_widgets::inspector_slider_range(tree, state, sec, "Slider_TlTime", "Playhead (s)", tl.time, (0.0, tl.duration));
             inspector_slider(tree, state, sec, "Slider_TlDur", "Duration (s)", tl.duration);
-            checkbox_row(tree, sec, "TlPlayToggle", "Playing", tl.playing);
+            checkbox_row(tree, sec, "TlPlayToggle", if state.is_playing { "Playing" } else if width < 260.0 { "Auto Play" } else { "Play On Start" }, tl.playing);
             checkbox_row(tree, sec, "TlLoopToggle", "Looping", tl.looping);
             let kr = crate::insp_widgets::property_rows(tree, sec, "TlKeysRow", "Keyframes", 140.0, 4.0).1;
             let kl = kit::text_grow(

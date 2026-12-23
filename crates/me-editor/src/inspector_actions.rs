@@ -237,9 +237,9 @@ pub fn handle_inspector_command(
             let op = SceneOp::SetCameraActive { entity_bits: e.to_bits(), active: camera.active };
             state.commit_tx(app, TransactionBatch { label: "Set Camera Active".into(), ops: vec![op] });
         }
-        "TlPlayToggle" | "TlTransportPlay" | "TlLoopToggle" | "TlTransportLoop" => {
+        "TlPlayToggle" | "TlLoopToggle" | "TlTransportLoop" => {
             fields::timeline(state, app, |tl| {
-                if matches!(name, "TlPlayToggle" | "TlTransportPlay") { tl.playing = !tl.playing; } else { tl.looping = !tl.looping; }
+                if name == "TlPlayToggle" { tl.playing = !tl.playing; } else { tl.looping = !tl.looping; }
             });
         }
         "CompCtx_Reset" | "CompCtx_Remove" if crate::inspector_graphic_effects::context(name, state, app, e) => return true,

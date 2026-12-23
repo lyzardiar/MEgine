@@ -89,6 +89,7 @@ impl EditorState {
         crate::prefab_input::finish(app, self, false);
         crate::color_picker::cancel_linked_color_drag(app, self); crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(self, app);
         if self.is_playing || crate::inspector_panel::prefab::apply::writing(self) { return 0.0; }
+        self.tools.tl_preview = None;
         crate::physics_2d::cancel_one_way_for_play(self, app);
         crate::inspector_panel::prefab::apply::blur(self);
         crate::inspector_components::physics_3d::joint_tool::cancel(self, app);
@@ -796,6 +797,7 @@ impl EditorState {
         let mut ops = vec![SceneOp::SetTransform { entity_bits: e.to_bits(), translation: tr.translation, rotation: tr.rotation, scale: tr.scale }];
         if self.tools.tl_auto_key {
             let mut tl = app.world.get::<TimelinePlayer>(e).cloned().unwrap_or_else(crate::inspector_actions::components::timeline);
+            if let Some(p) = crate::timeline_panel::preview::current(self).filter(|p| p.owner == e) { tl.time = p.time; }
             tl.record_transform(&tr);
             ops.push(crate::canvas_ops::edit_op(e, me_scene::CanvasComponentEdit::Timeline(Some(Box::new(tl)))));
         }

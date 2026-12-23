@@ -180,12 +180,26 @@ fn refresh_sources(state: &mut EditorState, references: Vec<me_render::sprite_as
 #[derive(me_ecs::Resource)]
 struct PreviewRigs(u64);
 
+#[derive(me_ecs::Resource)]
+struct TransportTarget { session: u64, entity: me_ecs::Entity }
+
 pub(crate) fn render_app(state: &EditorState, author: &mut App, preview: &mut Option<App>) -> bool {
-    let animator = crate::animator_override_preview::pose(state);
-    let timeline = if animator.is_none() { pose(state, author) } else { None };
-    if animator.is_none() && timeline.is_none() { return false; }
+    let transport = crate::timeline_panel::preview::pose(state, author);
+    // Persist the sandbox only for the current 3D transport session. Scene transactions end the session.
+    if let Some((p, tr)) = transport && let Some(app) = preview.as_mut()
+        && let Some(target) = app.world.get_resource::<TransportTarget>().filter(|t| t.session == p.session).map(|t| t.entity)
+        && let Some(mut transform) = app.world.get_mut::<me_ecs::LocalTransform>(target)
+    {
+        *transform = tr;
+        app.world.insert_resource(crate::game_input::game_viewport_metrics(&author.world));
+        app.tick_edit_only();
+        return true;
+    }
+    let animator = if transport.is_none() { crate::animator_override_preview::pose(state) } else { None };
+    let timeline = if transport.is_none() && animator.is_none() { pose(state, author) } else { None };
+    if transport.is_none() && animator.is_none() && timeline.is_none() { return false; }
     let restore_effect = crate::inspector_graphic_effects::apply_preview(state, &mut author.world);
-    let snapshot = me_scene::capture_scene_snapshot(&mut author.world, "Timeline 2D Preview");
+    let snapshot = me_scene::capture_scene_snapshot(&mut author.world, "Animation Preview");
     if let Some(restore) = restore_effect { restore.restore(&mut author.world); }
     let preview = preview.get_or_insert_with(|| {
         let mut app = App::new();
@@ -194,7 +208,19 @@ pub(crate) fn render_app(state: &EditorState, author: &mut App, preview: &mut Op
             .add_plugin(me_scene::animation_2d::AnimationPlugin2D);
         app
     });
+    preview.world.remove_resource::<TransportTarget>();
     let ids = me_scene::restore_scene_snapshot(&mut preview.world, &snapshot);
+    if let Some((p, tr)) = transport {
+        let Some(&entity) = ids.get(&p.owner.to_bits()) else { return false; };
+        preview.world.entity_mut(entity).insert(tr);
+        preview.world.insert_resource(TransportTarget { session: p.session, entity });
+        // Scene serialization intentionally omits renderer-local mesh handles and texture layers.
+        for (&source, &target) in &ids {
+            if let Some(mesh) = author.world.get::<me_render::MeshRenderer>(me_ecs::Entity::from_bits(source)) {
+                preview.world.entity_mut(target).insert(*mesh);
+            }
+        }
+    }
     if let Some(draft) = author.world.get_resource::<me_render::SpriteAdaptivePreview>()
         && let Some(&target) = ids.get(&draft.0.to_bits()) && draft.for_entity(draft.0).is_some()
     {
