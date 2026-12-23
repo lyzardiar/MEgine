@@ -98,7 +98,9 @@ pub(super) fn importer(editor: &mut Replay, model: &Path, output: &Path, report:
     crate::inspector_skinned_3d::preview_command(&mut editor.state, "PreviewMode_Mat");
     let material = tree(editor, WIDE);
     let preview = crate::viewport_scene::build_preview_scene(&editor.app, &editor.state, 2.0);
-    report.check("ui-importer-material", label(&material, "Sphere · glTF factors only") && preview.draws.first().is_some_and(|draw| draw.mesh_id == 1 && draw.skin.is_none()),
+    report.check("ui-importer-material", label(&material, "Sphere · glTF factors only") && label(&material, "Default glTF material")
+        && visible(&material, "GlbPreviewMat_0") && visible(&material, "GlbSaveMat_0")
+        && preview.draws.first().is_some_and(|draw| draw.mesh_id == 1 && draw.skin.is_none() && draw.base_color == [1.0; 4]),
         json!({"mesh": preview.draws.first().map(|draw| draw.mesh_id)}));
     let rgba = capture(editor, &material, WIDE, output, "ui-06-glb-material-preview-1600x900.png", report)?;
     check_preview_frame(report, "ui-material-preview-frame", &material, WIDE, &rgba)?;

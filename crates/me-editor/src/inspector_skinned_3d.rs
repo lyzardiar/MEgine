@@ -120,12 +120,16 @@ pub(crate) fn sync_preview(state: &EditorState, renderer: &mut SceneRenderer) {
         model.playing_since = None;
     }
 }
-fn factors(mat: &GltfMaterialSummary) -> MeshRenderer {
-    MeshRenderer {
+fn factors(materials: &[GltfMaterialSummary], index: usize) -> Option<MeshRenderer> {
+    if materials.is_empty() && index == 0 {
+        return Some(MeshRenderer { base_color: [1.0; 4], metallic: 1.0, roughness: 1.0, ..Default::default() });
+    }
+    let mat = materials.get(index)?;
+    Some(MeshRenderer {
         base_color: mat.base_color, metallic: mat.metallic, roughness: mat.roughness, emissive: mat.emissive,
         normal_scale: mat.normal_scale, double_sided: mat.double_sided, alpha_cutoff: mat.alpha_cutoff, transparent: mat.transparent,
         ..Default::default()
-    }
+    })
 }
 
 pub(crate) fn material_preview(state: &EditorState) -> Option<MeshRenderer> {
@@ -133,11 +137,7 @@ pub(crate) fn material_preview(state: &EditorState) -> Option<MeshRenderer> {
     let cache = state.skin_ui.importer.borrow();
     let (path, _, model) = cache.as_ref()?;
     if selected_model(state)? != path { return None; }
-    let materials = model.as_ref().ok()?.materials.as_ref().ok()?;
-    if materials.is_empty() {
-        return Some(MeshRenderer { base_color: [1.0; 4], metallic: 1.0, roughness: 1.0, ..Default::default() });
-    }
-    materials.get(index).map(factors)
+    factors(model.as_ref().ok()?.materials.as_ref().ok()?, index)
 }
 
 fn material_command(state: &mut EditorState, name: &str) -> bool {
@@ -152,16 +152,18 @@ fn material_command(state: &mut EditorState, name: &str) -> bool {
         let mut cache = state.skin_ui.importer.borrow_mut();
         let Some((_, _, Ok(model))) = cache.as_mut() else { return true };
         let Ok(materials) = &model.materials else { return true };
+        let Some(mesh) = factors(materials, index) else { return true };
         if save.is_none() {
-            if index < materials.len().max(1) {
-                model.playing_since = None;
-                state.skin_ui.material.set(Some(index));
-                state.show_material_preview = true;
-            }
+            model.playing_since = None;
+            state.skin_ui.material.set(Some(index));
+            state.show_material_preview = true;
             return true;
         }
-        let Some(mat) = materials.get(index) else { return true };
-        (mat.name.clone(), factors(mat))
+        let label = match materials.get(index) {
+            Some(mat) => mat.name.clone(),
+            None => format!("{} Material", path.file_stem().and_then(|name| name.to_str()).unwrap_or("Model")),
+        };
+        (label, mesh)
     };
     match state.save_material_factors(&label, &mesh) {
         Ok(path) => {
@@ -326,21 +328,24 @@ pub(crate) fn importer_contents(tree: &mut UiTree, state: &EditorState, content:
                 let summary = card(tree, content, "GlbMatSummary", pk::TITLE_BOX);
                 match &model.materials {
                     Ok(materials) => {
-                        if materials.is_empty() { wrapped(tree, summary, "GlbMatSummary::default", "Default glTF material", width - 12.0, pk::MUTED); }
-                        for (index, mat) in materials.iter().enumerate() {
+                        for index in 0..materials.len().max(1) {
                             let actions = kit::row(tree, &format!("GlbMatActions_{index}"), 26.0, 4.0, [0.0, 0.0]);
                             tree.add_child(summary, actions);
                             let button_w = (width - 16.0) * 0.5;
                             button(tree, state, actions, &format!("GlbPreviewMat_{index}"), "Preview", button_w, state.skin_ui.material.get() == Some(index), pk::INFO);
                             button(tree, state, actions, &format!("GlbSaveMat_{index}"), "Save Factors", button_w, false, pk::HI);
+                            let Some(mat) = materials.get(index) else {
+                                wrapped(tree, summary, "GlbMatSummary::default", "Default glTF material", width - 12.0, pk::MUTED);
+                                continue;
+                            };
                             let [r, g, b, a] = mat.base_color;
                             let slots = if mat.textures.is_empty() { "None".into() } else { mat.textures.iter().map(|(slot, index)| format!("{slot} #{index}")).collect::<Vec<_>>().join(", ") };
                             wrapped(tree, summary, &format!("GlbMatSummary::{index}"), &format!("{} · Base Color ({r:.2}, {g:.2}, {b:.2}, {a:.2}) · Metallic {:.2} · Roughness {:.2} · Textures: {slots}", mat.name, mat.metallic, mat.roughness), width - 12.0, pk::TEXT);
                         }
+                        wrapped(tree, summary, "GlbMatSummary::hint", "Preview and save use material factors only. Applying the saved material keeps the mesh textures.", width - 12.0, pk::MUTED);
                     }
                     Err(error) => wrapped(tree, summary, "GlbMatSummary::error", error, width - 12.0, SOFT),
                 }
-                wrapped(tree, summary, "GlbMatSummary::hint", "Preview and save use material factors only. Applying the saved material keeps the mesh textures.", width - 12.0, pk::MUTED);
             }
             _ => {
                 let node = card(tree, content, "GlbMetaCard", pk::TITLE_BOX);

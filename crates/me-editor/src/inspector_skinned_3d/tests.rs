@@ -174,6 +174,40 @@ fn skin3d_ui_material_slot_preview_and_factor_export_are_independent_of_mesh_and
 }
 
 #[test]
+fn skin3d_ui_implicit_material_previews_and_saves_only_the_default_slot() {
+    let stage = stage();
+    let path = model(stage.path(), "Plain", 1.0);
+    let mut data: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    data.as_object_mut().unwrap().remove("materials");
+    data["meshes"][0]["primitives"][0].as_object_mut().unwrap().remove("material");
+    std::fs::write(&path, data.to_string()).unwrap();
+    let mut state = EditorState::default();
+    state.project_root = stage.path().into();
+    state.open_project_assets_dir(stage.path().join("assets"));
+    state.focus_panel = FocusPanel::Project;
+    state.selected_asset = Some(path.clone());
+    let mut app = crate::build_editor_app(true);
+    let mut input = EditorInputController::default();
+    let (w, h) = (200.0, 680.0);
+    let tree = inspector(&app, &state, w, h);
+    click(&tree, &mut input, &mut state, &mut app, "GlbTab_3", 0.5);
+    let tree = inspector(&app, &state, w, h);
+    assert!(find_rect(&tree, "GlbSaveMat_1").is_none());
+    assert!(preview_command(&mut state, "GlbSaveMat_1"));
+    assert_eq!(state.selected_asset.as_ref(), Some(&path));
+    click(&tree, &mut input, &mut state, &mut app, "GlbPreviewMat_0", 0.5);
+    let mesh = material_preview(&state).unwrap();
+    assert_eq!((mesh.base_color, mesh.metallic, mesh.roughness), ([1.0; 4], 1.0, 1.0));
+    assert!(!stage.path().join("assets/Materials").exists());
+    let tree = inspector(&app, &state, w, h);
+    click(&tree, &mut input, &mut state, &mut app, "GlbSaveMat_0", 0.5);
+    let saved = state.selected_asset.as_ref().unwrap();
+    assert!(saved.ends_with("Materials/Plain Material.mat.ron") && me_asset::AssetMeta::sidecar_path(saved).is_file(), "{saved:?}");
+    assert_eq!(crate::asset_db::material_inspector::preview(&state), Some(mesh));
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&std::fs::read(path).unwrap()).unwrap(), data);
+}
+
+#[test]
 fn skin3d_ui_entity_scrub_enable_clip_and_animator_motion_are_undoable() {
     let stage = stage();
     let path = model(stage.path(), "Bar", 1.0);
