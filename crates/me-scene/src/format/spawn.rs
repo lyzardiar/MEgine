@@ -44,7 +44,9 @@ pub(crate) fn spawn_prepared_records(
     let restoring_snapshot = restoring_scene && records.iter().any(|rec| rec.snapshot_record_id.is_some());
     for (ordinal, (rec, tilemap)) in records.iter().zip(tilemaps).enumerate() {
         let sibling_index = if schema_version == 2 { next_legacy_index(&mut legacy_siblings, rec.parent_id) } else { rec.sibling_index };
-        let entity = spawn_record(world, rec, sibling_index, Some(ordinal), root_offset.filter(|_| rec.parent_id.is_none()), tilemap);
+        // Clipboard Tilemap layers must retain their authored local TRS under a Grid, even in a mixed selection.
+        let offset = root_offset.filter(|_| rec.parent_id.is_none() && (external_binding_ids.is_none() || rec.tilemap.is_none()));
+        let entity = spawn_record(world, rec, sibling_index, Some(ordinal), offset, tilemap);
         if let Some(ids) = document_ids {
             world.entity_mut(entity).insert(SceneRecordId(ids[&rec.stable_id]));
         } else if restoring_scene {

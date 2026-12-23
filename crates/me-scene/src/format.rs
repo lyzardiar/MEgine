@@ -648,6 +648,18 @@ pub(crate) fn capture_entity_record(world: &mut World, entity: Entity) -> Option
     Some(snapshot_record(world, row, &|_, entity| entity.to_bits(), |parent| Some(parent.to_bits())).1)
 }
 
+/// Capture only the selected records. Keep snapshot handles for references and document IDs for prefab links.
+pub(crate) fn capture_selection_records(world: &mut World, order: &[Entity]) -> Option<Vec<EntityRecord>> {
+    assign_document_ids(world);
+    let mut query = world.query_filtered::<SceneRecordData, Without<crate::TransientSceneEntity>>();
+    order.iter().map(|&entity| {
+        let row = query.get(world, entity).ok()?;
+        let mut record = snapshot_record(world, row, &|_, e| e.to_bits(), |p| authored_scene_entity(world, p).then(|| p.to_bits())).1;
+        record.snapshot_record_id = Some(record_id(world, entity)).filter(|&id| id != record.stable_id);
+        Some(record)
+    }).collect()
+}
+
 fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, '_>, id_of: &impl Fn(&World, Entity) -> u64,
     parent_id_of: impl Fn(Entity) -> Option<u64>) -> ((u32, usize, u32), EntityRecord) {
     let (e, sname, stag, sact, slay, sstat, parent, local, mesh, cam, dlight, plight, sibling, ordinal, canvas_components) = row;
