@@ -50,12 +50,6 @@ fn commit_field(state: &mut EditorState, app: &mut App, entity: Entity, key: &st
     state.commit_tx(app, TransactionBatch { label: format!("Edit {key}"), ops: vec![op] });
 }
 
-pub(crate) fn commit_transform(state: &mut EditorState, app: &mut App, entity: Entity, tr: me_ecs::LocalTransform, label: &str) {
-    state.commit_tx(app, TransactionBatch { label: label.into(), ops: vec![SceneOp::SetTransform {
-        entity_bits: entity.to_bits(), translation: tr.translation, rotation: tr.rotation, scale: tr.scale,
-    }] });
-}
-
 fn linked(state: &EditorState, app: &App, entity: Entity) -> bool {
     !state.is_playing && app.world.get::<PrefabInstanceNode>(entity).is_some()
 }

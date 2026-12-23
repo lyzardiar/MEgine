@@ -25,7 +25,7 @@ pub(crate) enum ActiveDrag {
     DockSplitter { path: String, axis: SplitAxis, parent_rect: UiRect },
     FloatMove { wid: u64, offset: [f32; 2] },
     FloatResize { wid: u64, start_pos: [f32; 2], start_size: [f32; 2] },
-    ScrubTransform { kind: String, start_x: f32, initial: LocalTransform },
+    ScrubTransform { owner: Entity, kind: String, start_x: f32, initial: LocalTransform },
     ScrubUv { kind: String, start_x: f32, initial: [f32; 4] },
     Slider { id: String, rect: UiRect },
     FrameDebugPan { rect: UiRect },

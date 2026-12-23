@@ -6,6 +6,9 @@ use me_ui::{DockNode, DockTab, SplitAxis, UiNode, UiRect, UiTree, WidgetKind};
 use std::path::Path;
 use winit::{event::{ElementState, MouseButton}, keyboard::{KeyCode, ModifiersState}};
 
+#[path = "inspector_edit_tests.rs"]
+mod inspector_edits;
+
 struct Probe {
     app: App,
     state: EditorState,

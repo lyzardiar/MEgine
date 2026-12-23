@@ -82,7 +82,7 @@ impl EditorState {
             crate::physics_2d::cancel_buoyancy_draft(self);
             self.physics_ui.clear_composite_error();
             self.physics_ui.keyboard_target = None;
-            if self.focused_input == crate::state::FocusedInput::InspectorCanvas {
+            if matches!(self.focused_input, crate::state::FocusedInput::InspectorCanvas | crate::state::FocusedInput::InspectorNumber | crate::state::FocusedInput::InspectorName) {
                 self.focused_input = crate::state::FocusedInput::None;
                 self.numeric_field = None;
             }

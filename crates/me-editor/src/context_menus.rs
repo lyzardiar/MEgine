@@ -209,6 +209,14 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
         item("CompCtx_ExpandAll", Some(ic::CHEVRON_DOWN), "Expand All Components", ""),
         item("CompCtx_CollapseAll", Some(ic::CHEVRON_RIGHT), "Collapse All Components", ""),
     ];
+    if kind == CompKind::Transform {
+        let locked = state.inspected_entity().is_some_and(|e| crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, e, "transform.translation"));
+        entries.splice(1..1, [
+            item_ex("CompCtx_ResetPosition", None, "Reset Position", if locked { "Nested placement is locked" } else { "" }, !locked, false),
+            item("CompCtx_ResetRotation", None, "Reset Rotation", ""),
+            item("CompCtx_ResetScale", None, "Reset Scale", ""),
+        ]);
+    }
     if kind == CompKind::Camera && let Some(entity) = state.inspected_entity() && app.world.get::<me_scene::CameraTargetTexture>(entity).is_some() {
         entries.insert(1, item_ex("CamRemoveTargetCompBtn", None, "Switch to Main Display", "", crate::render_texture_actions::edit_allowed(state, entity), false));
     }

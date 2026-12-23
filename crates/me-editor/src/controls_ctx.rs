@@ -267,18 +267,6 @@ pub(crate) fn commit_transform_drag(
     }
 }
 
-pub(crate) fn commit_inspector_transform_drag(state: &mut EditorState, app: &mut App, initial: LocalTransform) {
-    let owner = state.inspected_entity().filter(|owner| Some(*owner) != state.selected && app.world.get::<me_scene::PrefabInstanceNode>(*owner).is_some());
-    if let Some(entity) = owner {
-        let Some(mut live) = app.world.get_mut::<LocalTransform>(entity) else { return; };
-        let next = *live;
-        *live = initial;
-        crate::prefab_input::commit_transform(state, app, entity, next, "scrub_transform");
-    } else {
-        commit_transform_drag(state, app, initial, "scrub_transform");
-    }
-}
-
 pub(crate) fn sync_focus_panel_from_tab(state: &mut EditorState, tab_id: &str) {
     if tab_id != "scene_view" { crate::inspector_panel::line_renderer_2d::scene::blur(state); }
     state.focus_panel = match tab_id {
@@ -360,15 +348,13 @@ pub(crate) fn find_named_rect(tree: &UiTree, target: &str) -> Option<UiRect> {
 }
 
 pub(crate) fn apply_scrub_transform(kind: &str, x: f32, start_x: f32, initial: LocalTransform, state: &EditorState, app: &mut App) {
-    if (x - start_x).abs() < 3.0 {
-        return;
-    }
     let delta = (x - start_x) * 0.02;
     let rot_delta = (x - start_x) * 0.5;
     if let Some(e) = state.inspected_entity()
         && let Some(mut tr) = app.world.get_mut::<LocalTransform>(e)
     {
         *tr = initial;
+        if (x - start_x).abs() < 3.0 { return; }
         let rot = |axis: usize| {
             let mut deg = quat_to_euler_deg(initial.rotation);
             deg[axis] += rot_delta;
@@ -383,8 +369,7 @@ pub(crate) fn apply_scrub_transform(kind: &str, x: f32, start_x: f32, initial: L
             "Rot_Z" => tr.rotation = rot(2),
             "Scale_X" | "Scale_Y" | "Scale_Z" => {
                 let idx = match kind { "Scale_X" => 0, "Scale_Y" => 1, _ => 2 };
-                let v = (tr.scale[idx] + delta).max(0.05);
-                if state.uniform_scale_lock { tr.scale = [v; 3]; } else { tr.scale[idx] = v; }
+                tr.scale = crate::inspector_actions::scaled_axes(initial.scale, idx, initial.scale[idx] + delta, state.uniform_scale_lock);
             }
             _ => {}
         }

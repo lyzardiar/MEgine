@@ -779,20 +779,22 @@ impl EditorState {
             if let Some(host) = ik_host.filter(|&host| app.world.get_entity(host).is_ok()) { self.select_entity(Some(host), app); } else { self.selected = None; }
         }
     }
-    pub fn edit_selected_transform(&mut self, app: &mut App, mut f: impl FnMut(&mut LocalTransform), label: &str) {
+    pub fn edit_selected_transform(&mut self, app: &mut App, f: impl FnOnce(&mut LocalTransform), label: &str) {
         let Some(e) = self.selected else { return };
-        let Some(mut tr) = app.world.get::<LocalTransform>(e).copied() else { return };
+        self.edit_transform(app, e, f, label);
+    }
+
+    pub(crate) fn edit_transform(&mut self, app: &mut App, e: Entity, f: impl FnOnce(&mut LocalTransform), label: &str) {
+        let Some(before) = app.world.get::<LocalTransform>(e).copied() else { return };
+        let mut tr = before;
         f(&mut tr);
-        let batch = TransactionBatch {
-            label: label.into(),
-            ops: vec![SceneOp::SetTransform {
-                entity_bits: e.to_bits(),
-                translation: tr.translation,
-                rotation: tr.rotation,
-                scale: tr.scale,
-            }],
-        };
-        let _ = self.commit_tx(app, batch);
+        if tr == before { return; }
+        if tr.translation != before.translation && crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, e, "transform.translation") {
+            self.status_message = "Nested placement is locked in the scene".into();
+            return;
+        }
+        let op = SceneOp::SetTransform { entity_bits: e.to_bits(), translation: tr.translation, rotation: tr.rotation, scale: tr.scale };
+        if self.commit_tx(app, TransactionBatch { label: label.into(), ops: vec![op] }).is_none() { return; }
         if self.tools.tl_auto_key {
             if app.world.get::<TimelinePlayer>(e).is_none() {
                 app.world.entity_mut(e).insert(TimelinePlayer { duration: 4.0, looping: true, ..Default::default() });

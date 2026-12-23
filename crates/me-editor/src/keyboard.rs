@@ -297,6 +297,10 @@ impl EditorInputController {
         }
         if pressed && let Some(code) = code && crate::inspector_image_fill_actions::key(code, ctrl, shift, alt, state, app) { return; }
         if pressed && ctrl && matches!(code, Some(KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY | KeyCode::KeyP)) {
+            if matches!(self.active_drag, Some(crate::controls::ActiveDrag::ScrubTransform { .. })) {
+                self.cancel_prefab_transform_drag(state, app);
+                if matches!(code, Some(KeyCode::KeyZ | KeyCode::KeyY)) { return; }
+            }
             if matches!(code, Some(KeyCode::KeyZ | KeyCode::KeyY)) && crate::inspector_particle_2d::loop_range_editing(state) {
                 crate::inspector_particle_2d::cancel_ring_input(state);
             }

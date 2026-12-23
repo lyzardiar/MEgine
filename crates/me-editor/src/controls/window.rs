@@ -106,7 +106,10 @@ impl EditorInputController {
         };
         let restored = match self.active_drag.as_ref() {
             Some(ActiveDrag::Gizmo(drag)) => state.selected.is_some_and(|owner| restore_local(app, owner, drag.initial)),
-            Some(ActiveDrag::ScrubTransform { initial, .. }) => state.inspected_entity().is_some_and(|owner| restore_local(app, owner, *initial)),
+            Some(ActiveDrag::ScrubTransform { owner, initial, .. }) => {
+                if let Some(mut live) = app.world.get_mut::<LocalTransform>(*owner) { *live = *initial; }
+                true
+            }
             Some(ActiveDrag::Rect(RectDrag::Sprite { entity, initial, .. })) => restore_local(app, *entity, *initial),
             Some(ActiveDrag::Rect(drag @ RectDrag::Ui { entity, .. })) if app.world.get::<PrefabInstanceNode>(*entity).is_some() => {
                 crate::rect_tool::cancel(drag, app);

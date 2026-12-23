@@ -329,8 +329,21 @@ pub fn handle_inspector_command(
         "TlLoopToggle" => { if let Some(mut tl) = app.world.get_mut::<TimelinePlayer>(e) { tl.looping = !tl.looping; } }
         "CompCtx_Reset" | "CompCtx_Remove" if crate::inspector_graphic_effects::context(name, state, app, e) => return true,
         "CompCtx_Reset" | "CompCtx_Remove" if crate::lighting_2d_actions::component_context(name, state, app, e) => return true,
+        "CompCtx_Reset" | "CompCtx_ResetPosition" | "CompCtx_ResetRotation" | "CompCtx_ResetScale" if state.context_comp == Some(CompKind::Transform) => {
+            state.edit_transform(app, e, |tr| match name {
+                "CompCtx_ResetPosition" => tr.translation = [0.0; 3],
+                "CompCtx_ResetRotation" => tr.rotation = LocalTransform::IDENTITY.rotation,
+                "CompCtx_ResetScale" => tr.scale = [1.0; 3],
+                _ => *tr = LocalTransform::IDENTITY,
+            }, name);
+            return true;
+        }
         "CompCtx_Reset" => reset_component(state, app, e),
-        "CompCtx_Copy" => copy_component(state, app, e),
+        "CompCtx_Copy" => { copy_component(state, app, e); return true; }
+        "CompCtx_Paste" if state.context_comp == Some(CompKind::Transform) => {
+            if let Some(cp) = state.copied_transform { state.edit_transform(app, e, |tr| *tr = cp, "paste_transform"); }
+            return true;
+        }
         "CompCtx_Paste" => paste_component(state, app, e),
         "CompCtx_Remove" => remove_component(state, app, e),
         other => {
@@ -385,7 +398,7 @@ fn reset_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
         CompKind::RigidBody | CompKind::Collider => { crate::inspector_components::physics_3d::command("CompCtx_Reset", state, app); return; }
         CompKind::ScriptSlot(id) => { crate::inspector_panel::script_actions::slot_action(state, app, e, id, "Reset"); return; }
         CompKind::Light2D | CompKind::ShadowCaster2D | CompKind::GraphicEffect(_) => return,
-        CompKind::Transform => state.edit_selected_transform(app, |t| *t = LocalTransform::IDENTITY, "reset_transform"),
+        CompKind::Transform => return,
         CompKind::MeshFilter => { if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) { m.mesh_id = 0; } }
         CompKind::MeshRenderer | CompKind::Material => {
             if let Some(mut m) = app.world.get_mut::<MeshRenderer>(e) {
@@ -421,11 +434,6 @@ fn copy_component(state: &mut EditorState, app: &App, e: me_ecs::Entity) {
 
 fn paste_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
     match state.context_comp {
-        Some(CompKind::Transform) => {
-            if let Some(cp) = state.copied_transform {
-                state.edit_selected_transform(app, |t| *t = cp, "paste_transform");
-            }
-        }
         Some(CompKind::MeshRenderer | CompKind::Material) => {
             if let Some(cp) = state.copied_mesh_renderer
                 && let Some(mut mr) = app.world.get_mut::<MeshRenderer>(e)
@@ -462,7 +470,7 @@ pub fn commit_inspector_name(state: &mut EditorState, app: &mut App) {
     state.focused_input = FocusedInput::None;
     let new_name = state.insp_name_draft.trim().to_owned();
     let Some(e) = state.inspected_entity() else { return };
-    if new_name.is_empty() {
+    if new_name.is_empty() || app.world.get::<SceneName>(e).is_some_and(|name| name.0 == new_name) {
         return;
     }
     let batch = TransactionBatch {
@@ -498,6 +506,19 @@ pub(crate) fn begin_transform_edit(state: &mut EditorState, app: &App, field: &s
 
 pub(crate) fn finite_number(input: &str) -> Option<f32> {
     input.trim().parse::<f32>().ok().filter(|value| value.is_finite())
+}
+
+pub(crate) fn scaled_axes(mut scale: [f32; 3], axis: usize, value: f32, linked: bool) -> [f32; 3] {
+    if linked && scale[axis] != 0.0 {
+        let factor = f64::from(value) / f64::from(scale[axis]);
+        let next = scale.map(|v| (f64::from(v) * factor) as f32);
+        if !next.iter().all(|v| v.is_finite()) { return scale; }
+        scale = next;
+    } else if linked && scale == [0.0; 3] {
+        return [value; 3];
+    }
+    scale[axis] = value;
+    scale
 }
 
 pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
@@ -536,17 +557,10 @@ pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
             "Rot_X" => { let mut d = quat_to_euler_deg(tr.rotation); d[0] = val; tr.rotation = euler_deg_to_quat(d); }
             "Rot_Y" => { let mut d = quat_to_euler_deg(tr.rotation); d[1] = val; tr.rotation = euler_deg_to_quat(d); }
             "Rot_Z" => { let mut d = quat_to_euler_deg(tr.rotation); d[2] = val; tr.rotation = euler_deg_to_quat(d); }
-            "Scale_X" => { let v = val.max(0.01); if uniform { tr.scale = [v; 3]; } else { tr.scale[0] = v; } }
-            "Scale_Y" => { let v = val.max(0.01); if uniform { tr.scale = [v; 3]; } else { tr.scale[1] = v; } }
-            "Scale_Z" => { let v = val.max(0.01); if uniform { tr.scale = [v; 3]; } else { tr.scale[2] = v; } }
+            "Scale_X" => tr.scale = scaled_axes(tr.scale, 0, val, uniform),
+            "Scale_Y" => tr.scale = scaled_axes(tr.scale, 1, val, uniform),
+            "Scale_Z" => tr.scale = scaled_axes(tr.scale, 2, val, uniform),
             _ => {}
     };
-    if let Some(entity) = state.inspected_entity().filter(|owner| Some(*owner) != state.selected && app.world.get::<me_scene::PrefabInstanceNode>(*owner).is_some())
-        && let Some(mut transform) = app.world.get::<LocalTransform>(entity).copied()
-    {
-        update(&mut transform);
-        crate::prefab_input::commit_transform(state, app, entity, transform, "edit_transform_num");
-    } else {
-        state.edit_selected_transform(app, update, "edit_transform_num");
-    }
+    if let Some(entity) = state.inspected_entity() { state.edit_transform(app, entity, update, "edit_transform_num"); }
 }

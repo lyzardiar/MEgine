@@ -243,7 +243,10 @@ impl EditorInputController {
             ActiveDrag::LeftSplitV { start_y, start_val } => {
                 state.left_split_ratio = (start_val + (y - start_y) / 700.0).clamp(0.2, 0.8);
             }
-            ActiveDrag::ScrubTransform { kind, start_x, initial } => apply_scrub_transform(&kind, x, start_x, initial, state, app),
+            ActiveDrag::ScrubTransform { owner, kind, start_x, initial } => {
+                if state.inspected_entity() == Some(owner) { apply_scrub_transform(&kind, x, start_x, initial, state, app); }
+                else { self.cancel_prefab_transform_drag(state, app); }
+            }
             ActiveDrag::ScrubUv { kind, start_x, initial } => apply_scrub_uv(&kind, x, start_x, initial, state, app),
             ActiveDrag::LocalizationParam(drag) => drag.update(app, x),
             ActiveDrag::Slider { id, rect } => apply_slider_value(&id, crate::audio_mixer_input::slider_fraction(&id, rect, [x, y]), state, app),
@@ -481,12 +484,17 @@ impl EditorInputController {
                     }
                     return;
                 }
-                Some(ActiveDrag::ScrubTransform { kind, start_x, initial }) => {
+                Some(ActiveDrag::ScrubTransform { owner, kind, start_x, initial }) => {
+                    let Some(mut live) = app.world.get_mut::<LocalTransform>(owner) else { return; };
+                    let next = *live;
+                    *live = initial;
+                    if state.inspected_entity() != Some(owner) { state.sync_after_scene_edit(app); return; }
                     if (self.cursor_px[0] - start_x).abs() < 3.0 {
+                        if next != initial { state.sync_after_scene_edit(app); }
                         crate::inspector_actions::begin_transform_edit(state, app, &kind);
                         return;
                     }
-                    crate::controls_ctx::commit_inspector_transform_drag(state, app, initial);
+                    state.edit_transform(app, owner, |tr| *tr = next, "scrub_transform");
                 }
                 Some(ActiveDrag::Gizmo(g)) => commit_transform_drag(state, app, g.initial, "gizmo_transform"),
                 Some(ActiveDrag::Mask(drag)) => crate::canvas_clip_gizmos::finish(drag, state, app, true),
@@ -790,7 +798,7 @@ impl EditorInputController {
                     });
                 }
             } else if let Some(initial) = app.world.get::<LocalTransform>(e).copied() {
-                self.active_drag = Some(ActiveDrag::ScrubTransform { kind: kind.to_owned(), start_x: self.cursor_px[0], initial });
+                self.active_drag = Some(ActiveDrag::ScrubTransform { owner: e, kind: kind.to_owned(), start_x: self.cursor_px[0], initial });
             }
             return;
         }
