@@ -55,6 +55,9 @@ pub fn gizmo_scale_at(state: &EditorState, origin: Vec3) -> f32 {
 /// baked-world meshes (e.g. ORCA Bistro/SunTemple GLBs whose `LocalTransform` is at origin while
 /// their geometry sits far away) to their real mesh bounding center!
 pub fn gizmo_origin_for(state: &EditorState, app: &App, e: me_ecs::Entity) -> Option<Vec3> {
+    if state.handle_pivot == crate::state::HandlePivot::Center && state.selected_entities().len() > 1 {
+        return crate::scene_camera::bounds::selection(state, app, state.selected_entities()).map(|(center, _)| center);
+    }
     let wt = app.world.get::<me_ecs::WorldTransform>(e)?;
     if let Some(mr) = app.world.get::<me_render::MeshRenderer>(e)
         && let Some(meta) = state.mesh_registry_snapshot.iter().find(|m| m.mesh_id == mr.mesh_id)

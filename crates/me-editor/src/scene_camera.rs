@@ -1,5 +1,6 @@
 //! Independent Scene View camera (Perspective / Iso / 2D), Gizmo basis space & Grid Snapping helpers.
 
+pub(crate) mod bounds;
 use crate::state::{EditorState, HandleSpace};
 use me_app::App;
 use me_base::{Quat, Vec3};
@@ -96,33 +97,7 @@ impl EditorState {
 
     pub fn focus_selected(&mut self, app: &mut App) {
         if crate::rect_tool::focus(self, app) { return; }
-        if let Some(e) = self.selected
-            && let Some(tr) = app.world.get::<LocalTransform>(e)
-        {
-            let mut center = Vec3::from_array(tr.translation);
-            let mut radius = 1.6f32;
-            if let Some(mr) = app.world.get::<me_render::MeshRenderer>(e)
-                && let Some(meta) = self.mesh_registry_snapshot.iter().find(|m| m.mesh_id == mr.mesh_id)
-            {
-                let world_m = app
-                    .world
-                    .get::<me_ecs::WorldTransform>(e)
-                    .map(|wt| wt.to_mat4())
-                    .unwrap_or_else(|| me_base::Mat4::from_translation(center));
-                if let Some((posed, size)) = crate::inspector_skinned_3d::posed_bounds(app, self, e, meta, world_m) {
-                    center = posed;
-                    radius = size.length() * 0.5;
-                } else {
-                    center = world_m.transform_point3(Vec3::from_array(meta.local_center()));
-                    let max_s = tr.scale[0].abs().max(tr.scale[1].abs()).max(tr.scale[2].abs()).max(0.1);
-                    radius = (meta.sphere_radius * max_s).clamp(0.6, 45.0);
-                }
-            }
-            self.cam_target = center;
-            self.cam_distance = (radius * 2.35).clamp(1.6, 85.0);
-            self.apply_camera_to_world(app);
-            self.log("INFO", "Focused camera on selected entity");
-        }
+        bounds::focus(self, app);
     }
 
     pub fn align_selected_with_view(&mut self, app: &mut App) {

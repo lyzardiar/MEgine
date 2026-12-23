@@ -29,6 +29,13 @@ struct OverlayUniforms {
     camera_pos: [f32; 4], // xyz = camera world pos, w = output_is_srgb
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct SelectionBox {
+    pub model: Mat4,
+    pub min: [f32; 3],
+    pub max: [f32; 3],
+}
+
 /// Complete 3D editor gizmo & helper overlay descriptor for a single frame.
 #[derive(Clone, Debug)]
 pub struct OverlayDrawDesc {
@@ -41,6 +48,7 @@ pub struct OverlayDrawDesc {
     pub active_axis: Option<GizmoAxis>,
     pub selection_model: Option<Mat4>,
     pub selection_aabb: Option<([f32; 3], [f32; 3])>,
+    pub other_selections: std::sync::Arc<[SelectionBox]>,
     pub spot_light_gizmo: Option<ExtractedSpotLight>,
     pub point_light_gizmo: Option<(Vec3, f32)>,
     pub dir_light_gizmo: Option<(Vec3, Vec3)>,
@@ -72,6 +80,7 @@ impl Default for OverlayDrawDesc {
             active_axis: None,
             selection_model: None,
             selection_aabb: None,
+            other_selections: Default::default(),
             spot_light_gizmo: None,
             point_light_gizmo: None,
             dir_light_gizmo: None,
@@ -311,12 +320,7 @@ impl EditorOverlayRenderer {
         let show_nav = depth_view.is_some() && (desc.navmesh_gizmo.is_some() || desc.nav_agent_gizmo.is_some());
 
         // 1. Depth-tested helper lines: unoccluded Unity Selection Orange real AABB.
-        let sel_bounds = desc.selection_aabb.unwrap_or(([-0.51; 3], [0.51; 3]));
-        if desc.show_gizmos
-            && let Some(model) = desc.selection_model
-        {
-            emit_aabb_box(&mut lines, model, sel_bounds.0, sel_bounds.1, [1.0, 0.56, 0.15, 0.92]);
-        }
+        if desc.show_gizmos { emit_selection(&mut lines, &desc, 0.92); }
         let bounds_end = lines.len();
         physics::emit(&desc.physics_outlines, &mut lines, false, self.max_line_verts / 2);
         let visible_end = lines.len();
@@ -326,9 +330,7 @@ impl EditorOverlayRenderer {
         // 2. Always-visible helpers: subtle occluded selection ghost, lights, camera frustum, and
         //    true Unity solid 3D Transform Gizmos.
         if desc.show_gizmos {
-            if let Some(model) = desc.selection_model {
-                emit_aabb_box(&mut lines, model, sel_bounds.0, sel_bounds.1, [1.0, 0.56, 0.15, 0.18]);
-            }
+            emit_selection(&mut lines, &desc, 0.18);
             if let Some((center, range)) = desc.point_light_gizmo {
                 let col = [1.0, 0.85, 0.35, 0.72];
                 let r = range.clamp(0.2, 60.0);
@@ -521,6 +523,16 @@ pub(super) fn emit_circle(verts: &mut Vec<LineVertex>, center: Vec3, u: Vec3, v:
         let cur = center + (u * a.cos() + v * a.sin()) * r;
         push_line(verts, prev, cur, col);
         prev = cur;
+    }
+}
+
+fn emit_selection(lines: &mut Vec<LineVertex>, desc: &OverlayDrawDesc, alpha: f32) {
+    for item in desc.other_selections.iter() {
+        emit_aabb_box(lines, item.model, item.min, item.max, [1.0, 0.68, 0.32, alpha * 0.78]);
+    }
+    if let Some(model) = desc.selection_model {
+        let (min, max) = desc.selection_aabb.unwrap_or(([-0.51; 3], [0.51; 3]));
+        emit_aabb_box(lines, model, min, max, [1.0, 0.56, 0.15, alpha]);
     }
 }
 

@@ -8,7 +8,7 @@ use crate::{gizmo_drag, viewport_tabs};
 use me_app::App;
 use me_base::{Quat, Vec3, Vec4};
 use me_ecs::WorldTransform;
-use me_render::{AuthoritativeScene, Camera3D, DirectionalLight, ExtractedScene, MeshRenderer, PointLight, RenderPipelineAsset, builtin_mesh_aabb};
+use me_render::{AuthoritativeScene, Camera3D, DirectionalLight, ExtractedScene, MeshRenderer, PointLight, RenderPipelineAsset};
 use me_ui::PaintOutput;
 
 pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConfig {
@@ -22,18 +22,11 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
     let gizmo_origin = sel.filter(|&e| sample.is_none() && !crate::inspector_components::physics_3d::joint_tool::tool_active(state) && !crate::polygon_vertices::is_editing(state, app, e))
         .and_then(|e| gizmo_drag::gizmo_origin_for(state, app, e));
     let gizmo_rotation = sel.map(|e| state.gizmo_basis_rotation(app, e)).unwrap_or(Quat::IDENTITY);
-    let selection_model = sel
-        .filter(|e| app.world.get::<MeshRenderer>(*e).is_some())
-        .and(selected_transform)
-        .map(|wt| wt.to_mat4());
-    let selection_aabb = sel.and_then(|e| {
-        let mr = app.world.get::<MeshRenderer>(e)?;
-        let Some(meta) = state.mesh_registry_snapshot.iter().find(|m| m.mesh_id == mr.mesh_id) else { return Some(builtin_mesh_aabb(mr.mesh_id)); };
-        if let Some((center, size)) = crate::inspector_skinned_3d::posed_bounds(app, state, e, meta, me_base::Mat4::IDENTITY) {
-            return Some(((center - size * 0.5).to_array(), (center + size * 0.5).to_array()));
-        }
-        Some((meta.aabb_min, meta.aabb_max))
-    });
+    let active = sel.and_then(|e| crate::scene_camera::bounds::outline(state, app, e, selected_transform?));
+    let other_selections = if state.selected_entities().len() > 1 && state.show_gizmos && !state.rect_tool {
+        state.selected_entities().iter().copied().filter(|&e| Some(e) != sel && !state.hidden_entities.contains(&e.to_bits()))
+            .filter_map(|e| crate::scene_camera::bounds::outline(state, app, e, app.world.get::<WorldTransform>(e)?)).collect()
+    } else { Default::default() };
     let point_light_gizmo = sel.and_then(|e| {
         let pl = app.world.get::<PointLight>(e)?;
         let wt = selected_transform?;
@@ -70,8 +63,9 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
         gizmo_rotation,
         gizmo_scale,
         active_axis: state.hovered_gizmo_axis,
-        selection_model,
-        selection_aabb,
+        selection_model: active.map(|item| item.model),
+        selection_aabb: active.map(|item| (item.min, item.max)),
+        other_selections,
         spot_light_gizmo: sel.filter(|_| !state.scene_is_2d).and_then(|entity| AuthoritativeScene::get(&app.world).spot_lights.iter().find(|spot| spot.entity == entity).cloned()),
         point_light_gizmo,
         dir_light_gizmo,

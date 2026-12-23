@@ -4,6 +4,85 @@ use me_scene::SceneName;
 #[path = "inspector_hierarchy_tests.rs"]
 mod hierarchy_clipboard;
 
+#[test]
+fn scene_selection_frames_world_bounds_in_portrait_and_outlines_visible_meshes() {
+    use crate::{selection::Selection, state::HandlePivot};
+    use me_base::{Quat, Vec3};
+    use me_ecs::{ParentEntity, WorldTransform};
+    let mut p = Probe::empty(320.0);
+    let (a, b, root) = (p.entity, p.object("Second"), p.object("Container"));
+    let parent = LocalTransform::from_trs(Vec3::new(5.0, -2.0, 1.0), Quat::from_rotation_z(std::f32::consts::FRAC_PI_2), Vec3::new(-2.0, 3.0, 1.0));
+    p.app.world.entity_mut(root).insert(parent);
+    p.app.world.entity_mut(a).insert((ParentEntity(root), LocalTransform::from_translation(Vec3::Y), MeshRenderer { mesh_id: 0, ..Default::default() }));
+    p.app.world.entity_mut(b).insert((LocalTransform::from_translation(Vec3::new(-6.0, 1.0, 0.0)), MeshRenderer { mesh_id: 0, ..Default::default() }));
+    p.app.tick_edit_only();
+    p.state.select_entities(Selection::group(vec![a, b]), &p.app);
+    p.state.handle_pivot = HandlePivot::Center;
+    p.state.show_gizmos = true;
+    p.state.rect_tool = false;
+    p.state.focus_panel = FocusPanel::Scene;
+    let center = Vec3::new(-1.5, -0.75, 0.5);
+    let overlay = crate::overlay_cfg(&p.app, &p.state);
+    assert!(overlay.gizmo_origin.unwrap().abs_diff_eq(center, 1e-4));
+    assert_eq!(overlay.other_selections.len(), 1);
+    assert_eq!(overlay.other_selections[0].model, p.app.world.get::<WorldTransform>(a).unwrap().to_mat4());
+    p.state.hidden_entities.insert(a.to_bits());
+    assert!(crate::overlay_cfg(&p.app, &p.state).other_selections.is_empty());
+    p.state.hidden_entities.clear();
+    p.state.handle_pivot = HandlePivot::Pivot;
+    assert_eq!(crate::overlay_cfg(&p.app, &p.state).gizmo_origin, Some(Vec3::new(-6.0, 1.0, 0.0)));
+    for iso in [false, true] {
+        p.state.scene_is_iso = iso;
+        p.state.sorting_scene.viewport.set(Some([320.0, 800.0]));
+        p.tap(KeyCode::KeyF);
+        assert!(p.state.cam_target.abs_diff_eq(center, 1e-4));
+        let camera = p.state.build_scene_camera(0.4);
+        for e in [a, b] {
+            let matrix = camera.proj * camera.view * p.app.world.get::<WorldTransform>(e).unwrap().to_mat4();
+            for corner in 0..8 {
+                let v = Vec3::from_array(std::array::from_fn(|axis| if corner & (1 << axis) != 0 { 0.5 } else { -0.5 }));
+                let projected = matrix.project_point3(v);
+                assert!(projected.truncate().abs().max_element() < 1.0, "{projected:?}");
+            }
+        }
+    }
+    p.state.select_entity(Some(root), &p.app);
+    p.state.focus_selected(&mut p.app);
+    assert!(p.state.cam_target.abs_diff_eq(Vec3::new(2.75, -2.0, 1.0), 1e-4));
+    assert_eq!(p.history(), (0, 0));
+}
+
+#[test]
+fn scene_selection_frames_rotated_overlay_controls_and_sprites_together() {
+    use me_base::Vec3;
+    use me_ecs::ParentEntity;
+    let mut p = Probe::empty(320.0);
+    let (a, b, root) = (p.entity, p.object("Other"), p.object("Canvas"));
+    p.state.scene_is_2d = true;
+    p.state.select_entities(crate::selection::Selection::group(vec![a, b]), &p.app);
+    for (e, sign) in [(a, -1.0), (b, 1.0)] {
+        p.app.world.entity_mut(e).insert((me_render::SpriteRenderer::default(), LocalTransform::from_translation(Vec3::X * sign * 5.0)));
+    }
+    p.app.tick_edit_only();
+    p.state.focus_selected(&mut p.app);
+    assert!(p.state.cam_target.abs_diff_eq(Vec3::ZERO, 1e-4));
+    assert!(p.state.cam_distance > 10.0);
+    p.app.world.entity_mut(root).insert((me_scene::UiCanvas::default(), crate::canvas_ops::stretch_rect()));
+    for (e, x) in [(a, -190.0), (b, 190.0)] {
+        let rect = me_scene::RectTransform { anchored_position: [x, 15.0], size_delta: [80.0, 65.0], rotation_degrees: 30.0, ..Default::default() };
+        p.app.world.entity_mut(e).insert((ParentEntity(root), rect));
+    }
+    p.state.focus_selected(&mut p.app);
+    let (group, distance) = (p.state.cam_target, p.state.cam_distance);
+    let centers = [a, b].map(|e| {
+        p.state.select_entity(Some(e), &p.app);
+        p.state.focus_selected(&mut p.app);
+        assert!(p.state.cam_distance < distance);
+        p.state.cam_target
+    });
+    assert!(group.abs_diff_eq((centers[0] + centers[1]) * 0.5, 1e-4));
+}
+
 fn text<'a>(tree: &'a UiTree, id: &str) -> &'a str {
     let WidgetKind::Label { text, .. } = &node(tree, id).kind else { panic!("{id}") };
     text

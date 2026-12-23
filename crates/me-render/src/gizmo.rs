@@ -245,7 +245,7 @@ impl PickMeshData {
     }
 }
 
-fn transform_aabb(mat: Mat4, mn: Vec3, mx: Vec3) -> (Vec3, Vec3) {
+pub fn transform_aabb(mat: Mat4, mn: Vec3, mx: Vec3) -> (Vec3, Vec3) {
     let corners = [
         Vec3::new(mn.x, mn.y, mn.z), Vec3::new(mx.x, mn.y, mn.z),
         Vec3::new(mn.x, mx.y, mn.z), Vec3::new(mx.x, mx.y, mn.z),

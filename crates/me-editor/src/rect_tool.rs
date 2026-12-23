@@ -65,26 +65,36 @@ fn ortho_height(state: &EditorState) -> f32 { (state.cam_distance * 0.45).max(0.
 
 pub(crate) fn focus(state: &mut EditorState, app: &mut App) -> bool {
     let Some(entity) = state.selected else { return false };
-    if crate::sorting_group_gizmos::focus(state, app, entity) { return true; }
-    if crate::canvas_ops::canvas_ancestor(&app.world, entity)
-        .is_some_and(|root| app.world.get::<UiCanvas>(root).is_some_and(|canvas| canvas.render_mode == CanvasRenderMode::ScreenSpaceOverlay))
-    {
-        let viewport = state.canvas_reference(&mut app.world);
-        let frame = me_ui_bridge::layout_frame(&mut app.world, CanvasView::new(2, viewport, None));
-        let Some(node) = frame.node(entity) else { return false; };
-        let plane = overlay_plane(viewport, frame.root(node.canvas).unwrap().layout.logical_size.into());
-        let from_local = node.local_from_plane.and_then(|inverse| inverse.try_inverse()).unwrap_or(node.plane_from_local);
-        let world = |point| plane.transform_point3(from_local.transform_point2(Vec2::from_array(point)).extend(0.0));
-        state.cam_target = world(((Vec2::from_array(node.local_rect.min) + Vec2::from_array(node.local_rect.max)) * 0.5).to_array());
-        let half = corners(node.local_rect).map(|point| (world(point) - state.cam_target).abs()).into_iter().reduce(Vec3::max).unwrap();
-        state.cam_distance = (half.y.max(half.x * viewport.window_slot.height / viewport.window_slot.width) * 4.4 / 0.9).clamp(0.6, 250.0);
-        return true;
+    if state.selected_entities().len() == 1 && crate::sorting_group_gizmos::focus(state, app, entity) { return true; }
+    let selection = state.selected_entities();
+    let overlay = |e| crate::canvas_ops::canvas_ancestor(&app.world, e)
+        .is_some_and(|root| app.world.get::<UiCanvas>(root).is_some_and(|canvas| canvas.render_mode == CanvasRenderMode::ScreenSpaceOverlay));
+    let ui = selection.iter().copied().all(overlay);
+    if !ui && !state.scene_is_2d { return false; }
+    let viewport = state.canvas_reference(&mut app.world);
+    let slot = viewport.window_slot;
+    let [w, h] = state.sorting_scene.viewport.get().unwrap_or([slot.width, slot.height]);
+    let frame = ui.then(|| me_ui_bridge::layout_frame(&mut app.world, CanvasView::new(2, viewport, None)));
+    let mut min = Vec3::splat(f32::INFINITY);
+    let mut max = -min;
+    let mut include = |p: Vec3| { min = min.min(p); max = max.max(p); };
+    for &e in selection {
+        if let Some(frame) = &frame {
+            let Some(node) = frame.node(e) else { return false; };
+            let Some(root) = frame.root(node.canvas) else { return false; };
+            let plane = overlay_plane(viewport, root.layout.logical_size.into());
+            for point in corners(node.local_rect) {
+                include(plane.transform_point3(node.plane_from_local.transform_point2(Vec2::from_array(point)).extend(0.0)));
+            }
+        } else if let Some((rect, _)) = sprite_rect(app, state, e, slot) {
+            include(world_at(state, [rect.x, rect.y], slot));
+            include(world_at(state, [rect.x + rect.width, rect.y + rect.height], slot));
+        } else { return false; }
     }
-    if !state.scene_is_2d { return false; }
-    let viewport = state.canvas_reference(&mut app.world).window_slot;
-    let Some((rect, _)) = sprite_rect(app, state, entity, viewport) else { return false };
-    state.cam_target = world_at(state, [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5], viewport);
-    state.cam_distance = (rect.height.max(rect.width * 0.56) * ortho_height(state) / viewport.height * 2.2 / 0.9).clamp(0.6, 250.0);
+    if !min.is_finite() || !max.is_finite() { return false; }
+    let size = max - min;
+    state.cam_target = (min + max) * 0.5;
+    state.cam_distance = (size.y.max(size.x * h / w.max(1.0)) * 2.2 / 0.9).clamp(0.6, 250.0);
     true
 }
 
