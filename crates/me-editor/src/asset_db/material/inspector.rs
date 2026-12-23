@@ -351,11 +351,21 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, name: &str, render
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) enum Target {
-    Mesh(Entity),
+    Mesh(std::sync::Arc<[Entity]>),
     Asset(PathBuf),
+}
+
+impl Target {
+    pub(crate) fn valid(&self, state: &EditorState) -> bool {
+        match self {
+            Self::Mesh(entities) => path(state).is_none() && entities.as_ref() == state.inspected_entities()
+                && entities.iter().all(|e| !state.locked_entities.contains(&e.to_bits())),
+            Self::Asset(file) => path(state) == Some(file) && active(state),
+        }
+    }
 }
 
 pub(crate) fn target(state: &EditorState) -> Option<Target> {
     if let Some(path) = path(state) { return active(state).then(|| Target::Asset(path.into())); }
-    state.inspected_entity().map(Target::Mesh)
+    state.inspected_entity().map(|_| Target::Mesh(state.inspected_entities().into()))
 }

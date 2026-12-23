@@ -200,8 +200,8 @@ pub(crate) fn material_properties(tree: &mut UiTree, state: &EditorState, sec: U
     let esw = color_swatch_btn(tree, state, "OpenColor_Emissive", [mr.emissive[0], mr.emissive[1], mr.emissive[2], 1.0]);
     tree.add_child(er, esw);
 
-    uv_pair_row(tree, state, sec, "UvTile", "UV Tiling", mr.uv_tiling);
-    uv_pair_row(tree, state, sec, "UvOff", "UV Offset", mr.uv_offset);
+    uv_pair_row(tree, state, sec, "UvTile", "UV Tiling", mr.uv_tiling.map(Some));
+    uv_pair_row(tree, state, sec, "UvOff", "UV Offset", mr.uv_offset.map(Some));
 }
 
 pub(crate) fn mesh_counts(meta: &MeshMetadata, separator: &str) -> String {
@@ -389,11 +389,16 @@ fn texture_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, mr: &Me
     tree.add_child(row, field);
 }
 
-fn uv_pair_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, prefix: &str, label: &str, v: [f32; 2]) {
+pub(crate) fn uv_pair_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, prefix: &str, label: &str, v: [Option<f32>; 2]) {
     let r = crate::insp_widgets::property_rows(tree, parent, &format!("{prefix}_Row"), label, 114.0, 4.0).1;
     for (ax, color, val) in [("X", pk::AXIS_X, v[0]), ("Y", pk::AXIS_Y, v[1])] {
         let id = format!("Scrub_{prefix}_{ax}");
-        if crate::insp_widgets::number_box(tree, state, r, &id, val, Some((ax, color))) {
+        let axis = Some((ax, color));
+        let invalid = match val {
+            Some(val) => crate::insp_widgets::number_box(tree, state, r, &id, val, axis),
+            None => crate::insp_widgets::number_text(tree, state, r, &id, crate::inspector_actions::transforms::MIXED.into(), false, axis),
+        };
+        if invalid {
             crate::insp_widgets::property_message(tree, parent, &format!("{id}_Error"), "Enter a finite number.", pk::ERR);
         }
     }

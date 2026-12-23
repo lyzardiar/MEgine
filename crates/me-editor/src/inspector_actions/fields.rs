@@ -119,7 +119,9 @@ impl Preview {
     }
 
     pub(crate) fn finish(self, state: &mut EditorState, app: &mut App, commit: bool) {
-        let next = if commit && self.valid(state, app) {
+        let valid = commit && self.valid(state, app);
+        if valid && state.is_playing { return; }
+        let next = if valid {
             self.targets.iter().map(|t| Value::read(app, t.entity, self.kind)).collect::<Option<Vec<_>>>()
         } else { None };
         for t in &self.targets { t.apply(app, t.before.clone()); }
@@ -277,6 +279,20 @@ pub(super) fn draft(state: &EditorState, app: &App, field: &str) -> Option<Strin
     if distance(control(field)) && !distances_enabled(state, app) { return None; }
     if !material_inspector::active(state) && state.inspected_entities().iter().any(|&e| !super::components::editable(state, e, n.kind) || !super::components::exists(app, e, n.kind)) { return None; }
     Some(read(state, app, field).map_or_else(|| super::transforms::MIXED.to_owned(), |v| v.to_string()))
+}
+
+pub(crate) fn scrub_uv(state: &mut EditorState, app: &mut App, field: &str, initial: Option<f32>, delta: f32) {
+    if let Some(initial) = initial {
+        set(state, app, field, initial + delta, false);
+    } else if let Some(n) = number(field, 0.0).filter(|n| n.kind == Kind::Material) {
+        // Each frame starts at the captured values, including transient edits in Play.
+        state.prefab_drag.get_or_insert_default();
+        edit_selection(state, app, n.kind, |value| {
+            let axis = (n.slot)(value);
+            let next = *axis + delta;
+            if next.is_finite() { *axis = next; }
+        });
+    }
 }
 
 pub(crate) fn set(state: &mut EditorState, app: &mut App, field: &str, input: f32, fraction: bool) -> bool {

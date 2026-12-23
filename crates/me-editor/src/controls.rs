@@ -252,9 +252,12 @@ impl EditorInputController {
                 if !drag.preview(state, app, x) { self.cancel_prefab_transform_drag(state, app); }
             }
             ActiveDrag::ScrubUv { owner, kind, start_x, initial } => {
-                if material_inspector::target(state) == Some(owner) {
+                if owner.valid(state) {
                     let delta = if (x - start_x).abs() < 3.0 { 0.0 } else { (x - start_x) * 0.01 };
-                    crate::inspector_actions::fields::set(state, app, &kind, initial + delta, false);
+                    crate::inspector_actions::fields::scrub_uv(state, app, &kind, initial, delta);
+                } else {
+                    crate::prefab_input::finish(app, state, false);
+                    self.active_drag = None;
                 }
             }
             ActiveDrag::LocalizationParam(drag) => drag.update(app, x),
@@ -391,7 +394,8 @@ impl EditorInputController {
             if button == MouseButton::Left && matches!(&released, Some(ActiveDrag::Slider { id, .. }) if id == crate::animator_override_layers::SLIDER) { crate::animator_override_layers::finish_drag(state, app); }
             crate::timeline_2d_actions::finish_color_drag(state);
             let uv_click = matches!(&released, Some(ActiveDrag::ScrubUv { start_x, .. }) if (self.cursor_px[0] - start_x).abs() < 3.0);
-            crate::color_picker::finish_input_color_drag(app, state, !uv_click);
+            let uv_invalid = matches!(&released, Some(ActiveDrag::ScrubUv { owner, .. }) if !owner.valid(state));
+            crate::color_picker::finish_input_color_drag(app, state, !uv_click && !uv_invalid);
             crate::rule_tile_actions::finish_tint(state);
             crate::inspector_panel::tile_inspector_actions::input::finish_tint(state);
             match released {
@@ -479,8 +483,8 @@ impl EditorInputController {
                     crate::state::audio::actions::select(state, app, Some(entity), FocusPanel::Hierarchy);
                     return;
                 }
-                Some(ActiveDrag::ScrubUv { owner, kind, .. }) => {
-                    if uv_click && material_inspector::target(state) == Some(owner) { crate::inspector_actions::begin_number_edit(state, app, &kind); }
+                Some(ActiveDrag::ScrubUv { kind, .. }) => {
+                    if uv_click && !uv_invalid { crate::inspector_actions::begin_number_edit(state, app, &kind); }
                     return;
                 }
                 Some(ActiveDrag::ScrubTransform(drag)) => drag.finish(state, app, self.cursor_px[0]),
@@ -774,16 +778,15 @@ impl EditorInputController {
             if preserve_inspector { return; }
         }
         if let Some(kind) = crate::insp_widgets::number_control(&name) && let Some(owner) = material_inspector::target(state) {
-            if matches!(owner, material_inspector::Target::Mesh(e) if state.locked_entities.contains(&e.to_bits())) || state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(kind) { return; }
+            if !owner.valid(state) || state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(kind) { return; }
             state.close_menus();
             state.focus_panel = FocusPanel::Inspector;
             if kind.ends_with("_Val") {
                 crate::inspector_actions::begin_number_edit(state, app, kind);
             } else if kind.starts_with("Uv") {
-                if let Some(initial) = crate::inspector_actions::fields::read(state, app, kind) {
-                    crate::prefab_input::begin(state, app);
-                    self.active_drag = Some(ActiveDrag::ScrubUv { owner, kind: kind.into(), start_x: self.cursor_px[0], initial });
-                }
+                let initial = if matches!(owner, material_inspector::Target::Asset(_)) { crate::inspector_actions::fields::read(state, app, kind) } else { None };
+                crate::prefab_input::begin(state, app);
+                self.active_drag = Some(ActiveDrag::ScrubUv { owner, kind: kind.into(), start_x: self.cursor_px[0], initial });
             } else if matches!(owner, material_inspector::Target::Mesh(_)) {
                 self.active_drag = crate::inspector_actions::transforms::Scrub::begin(state, app, kind, self.cursor_px[0], self.modifiers.shift_key()).map(ActiveDrag::ScrubTransform);
             }

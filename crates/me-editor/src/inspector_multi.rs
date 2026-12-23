@@ -152,6 +152,14 @@ impl Form<'_> {
                 for (id, label) in [("Slider_AlphaCutoff", "Alpha Cutoff"), ("Slider_Metallic", "Metallic"), ("Slider_Roughness", "Roughness"), ("Slider_NormalScale", "Normal Scale")] {
                     slider(tree, id, label);
                 }
+                for (prefix, label) in [("UvTile", "UV Tiling"), ("UvOff", "UV Offset")] {
+                    let values = ["X", "Y"].map(|axis| fields::read(state, app, &format!("{prefix}_{axis}")));
+                    if self.enabled { crate::mesh_inspector::uv_pair_row(tree, state, sec, prefix, label, values); }
+                    else {
+                        let [x, y] = values.map(|v| v.map_or_else(|| "—".to_owned(), crate::insp_widgets::fmt_num));
+                        summary(tree, sec, &format!("Readonly{prefix}"), label, Some(format!("X {x}  Y {y}")));
+                    }
+                }
             }
             Kind::DirectionalLight | Kind::PointLight | Kind::SpotLight => {
                 let (id, name, color, target, intensity) = match kind {

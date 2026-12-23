@@ -571,3 +571,73 @@ fn linked_scale_scrub_keeps_each_depth_with_shift_and_undoes_as_one_edit() {
     p.redo();
     assert_eq!(scales(&p), planar);
 }
+
+#[test]
+fn mixed_uv_axes_accept_exact_input_and_relative_scrubs_without_cross_writes() {
+    for width in [200.0, 320.0, 440.0] {
+        let mut p = Probe::empty(width);
+        let (a, b) = (p.entity, p.object("Other"));
+        let first = MeshRenderer { uv_tiling: [-2.0, 4.0], uv_offset: [0.0, -0.5], ..Default::default() };
+        let last = MeshRenderer { uv_tiling: [1.0, 4.0], uv_offset: [1.0, 0.5], ..Default::default() };
+        for (e, mesh) in [(a, first), (b, last)] { p.app.world.entity_mut(e).insert(mesh); }
+        select(&mut p, &[a, b]);
+        let meshes = |p: &Probe| [a, b].map(|e| *p.app.world.get::<MeshRenderer>(e).unwrap());
+        assert_eq!(text(&p.tree(), "Scrub_UvTile_X::v"), "—");
+        assert_ne!(text(&p.tree(), "Scrub_UvTile_Y::v"), "—");
+        p.click("Scrub_UvTile_X");
+        assert_eq!(p.state.numeric_draft, "—");
+        p.tap(KeyCode::Enter);
+        assert_eq!(p.history(), (0, 0));
+        enter(&mut p, "Scrub_UvTile_X", "-3.125");
+        let typed = [first, last].map(|m| MeshRenderer { uv_tiling: [-3.125, 4.0], ..m });
+        assert_eq!(meshes(&p), typed);
+        let start = p.press("Scrub_UvOff_Y");
+        p.drag(start, 15.0);
+        p.drag(start, 50.0);
+        let mut dragged = typed;
+        for m in &mut dragged { m.uv_offset[1] += 0.5; }
+        assert_eq!(meshes(&p), dragged);
+        assert_eq!(p.history(), (1, 0));
+        p.release();
+        assert_eq!(p.history(), (2, 0));
+        p.undo();
+        assert_eq!(meshes(&p), typed);
+        p.undo();
+        assert_eq!(meshes(&p), [first, last]);
+        p.redo();
+        p.redo();
+        assert_eq!(meshes(&p), dragged);
+    }
+}
+
+#[test]
+fn uv_preview_cancels_on_group_change_lock_focus_or_escape_without_stale_commits() {
+    let mut p = Probe::empty(320.0);
+    let (a, b, c) = (p.entity, p.object("Other"), p.object("Third"));
+    for (e, x) in [(a, -1.0), (b, 0.0), (c, 7.0)] {
+        p.app.world.entity_mut(e).insert(MeshRenderer { uv_offset: [x, 3.0], ..Default::default() });
+    }
+    let offsets = |p: &Probe| [a, b, c].map(|e| p.app.world.get::<MeshRenderer>(e).unwrap().uv_offset[0]);
+    for cancel in 0..7 {
+        p.state.locked_entities.clear();
+        select(&mut p, &[a, b]);
+        p.state.is_playing = cancel >= 5;
+        let start = p.press("Scrub_UvOff_X");
+        p.drag(start, 25.0);
+        p.drag(start, -50.0);
+        assert_eq!(offsets(&p), [-1.5, -0.5, 7.0]);
+        match cancel {
+            0 | 5 => p.tap(KeyCode::Escape),
+            1 => p.input.handle_window_focus_lost(&mut p.state, &mut p.app),
+            2 => { p.state.locked_entities.insert(a.to_bits()); }
+            3 => { select(&mut p, &[c, b]); p.drag(start, -30.0); }
+            4 => { p.drag(start, 0.0); }
+            _ => {}
+        }
+        p.release();
+        if cancel == 4 { p.tap(KeyCode::Escape); }
+        assert_eq!(offsets(&p), if cancel == 6 { [-1.5, -0.5, 7.0] } else { [-1.0, 0.0, 7.0] }, "{cancel}");
+        assert_eq!(p.history(), (0, 0));
+        assert!(!p.state.scene_dirty);
+    }
+}

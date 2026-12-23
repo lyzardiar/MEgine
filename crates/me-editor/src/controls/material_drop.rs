@@ -36,11 +36,8 @@ fn slot(name: &str) -> Option<(&'static str, Source)> {
 
 impl Drag {
     fn accepts(&self, state: &EditorState, expected: Source) -> bool {
-        self.source == expected && self.revision == state.asset_index_revision && self.owner == target(state)
-            && self.owner.as_ref().is_some_and(|owner| match owner {
-                Target::Mesh(e) => !state.locked_entities.contains(&e.to_bits()),
-                Target::Asset(_) => !matches!(expected, Source::Animation(_)),
-            })
+        self.source == expected && self.revision == state.asset_index_revision
+            && self.owner.as_ref().is_some_and(|owner| owner.valid(state) && (matches!(owner, Target::Mesh(_)) || expected == Source::Texture))
     }
 }
 
@@ -86,7 +83,7 @@ pub(super) fn drop_asset(drag: Drag, state: &mut EditorState, app: &mut App, ren
                 else { "Drop cancelled: object is locked or selection changed" }.into();
             return true;
         }
-        (match drag.owner { Some(Target::Mesh(e)) => Some(e), _ => None }, Destination::Field)
+        (match drag.owner { Some(Target::Mesh(_)) => state.inspected_entity(), _ => None }, Destination::Field)
     } else if drag.source != Source::Texture && let Some(bits) = hit.strip_prefix("EntityRow_") {
         (bits.parse().ok().map(Entity::from_bits), Destination::Hierarchy)
     } else if drag.source == Source::Material && hit == "scene_view" && !state.scene_is_2d {
