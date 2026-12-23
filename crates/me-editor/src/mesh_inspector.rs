@@ -204,6 +204,12 @@ pub(crate) fn material_properties(tree: &mut UiTree, state: &EditorState, sec: U
     uv_pair_row(tree, state, sec, "UvOff", "UV Offset", mr.uv_offset);
 }
 
+pub(crate) fn mesh_counts(meta: &MeshMetadata, separator: &str) -> String {
+    let triangles = if meta.triangle_count == 1 { "triangle" } else { "triangles" };
+    let submeshes = if meta.submesh_count == 1 { "submesh" } else { "submeshes" };
+    format!("{} vertices{separator}{} {triangles}{separator}{} {submeshes}", meta.vertex_count, meta.triangle_count, meta.submesh_count)
+}
+
 fn mesh_statistics(tree: &mut UiTree, parent: UiNodeId, meta: &MeshMetadata) {
     if meta.vertex_count == 0 {
         crate::insp_widgets::property_message(tree, parent, "MeshFilterCard::missing", "Mesh unavailable. Check the model reference.", pk::ERR);
@@ -212,10 +218,11 @@ fn mesh_statistics(tree: &mut UiTree, parent: UiNodeId, meta: &MeshMetadata) {
     let c = meta.local_center();
     let s = meta.local_size();
     let streams = if meta.skin_vertex_stride > 0 { format!(" + Skin ({} B/vtx)", meta.skin_vertex_stride) } else { String::new() };
+    let space = if meta.skin_vertex_stride > 0 { "Bind Pose · " } else { "" };
     let stats = [
-        format!("{} vertices, {} triangles, {} submeshes", meta.vertex_count, meta.triangle_count, meta.submesh_count),
+        mesh_counts(meta, ", "),
         format!("Pos · Norm · UV0 · Tan ({} B/vtx){streams}", meta.vertex_stride),
-        format!("Center ({:.2}, {:.2}, {:.2})   Size ({:.2}, {:.2}, {:.2})", c[0], c[1], c[2], s[0], s[1], s[2]),
+        format!("{space}Center ({:.2}, {:.2}, {:.2})   Size ({:.2}, {:.2}, {:.2})", c[0], c[1], c[2], s[0], s[1], s[2]),
         format!("Mesh data {:.1} KiB · Slot #{}", meta.vram_bytes as f32 / 1024.0, meta.mesh_id),
     ];
     for (index, line) in stats.iter().enumerate() {

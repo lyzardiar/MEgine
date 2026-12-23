@@ -153,6 +153,45 @@ fn check_scene_bounds(editor: &mut Replay, report: &mut Report) -> Result {
     Ok(())
 }
 
+fn scene_picking(editor: &mut Replay, output: &Path, report: &mut Report) -> Result {
+    use crate::{controls::EditorInputController, state::OpenMenu};
+    use me_base::Vec3;
+    use winit::event::{ElementState, MouseButton};
+    layout(editor, WIDE, 370.0, "scene_view", "project");
+    let state = &mut editor.state;
+    let saved = (state.cam_yaw, state.cam_pitch, state.cam_target, state.cam_distance, state.scene_is_iso, state.show_gizmos);
+    (state.cam_yaw, state.cam_pitch, state.cam_target, state.cam_distance, state.scene_is_iso, state.show_gizmos) = (0.0, 0.0, Vec3::new(0.0, 0.55, 0.0), 3.1, true, false);
+    let mut input = EditorInputController::default();
+    let mut click = |x, y, button| -> Result<Option<String>> {
+        let scene = tree(editor, WIDE);
+        let rect = find_named_rect(&scene, "scene_view").ok_or("missing Scene viewport")?;
+        let camera = editor.state.build_scene_camera(rect.width / rect.height);
+        let ndc = (camera.proj * camera.view).project_point3(Vec3::new(x, y, 0.2));
+        input.cursor_px = [rect.x + (ndc.x + 1.0) * rect.width * 0.5, rect.y + (1.0 - ndc.y) * rect.height * 0.5];
+        for event in [ElementState::Pressed, ElementState::Released] {
+            input.handle_mouse_button(button, event, &scene, &mut editor.state, &mut editor.app, Some(&mut editor.compositor.scene_renderer));
+        }
+        Ok(editor.state.selected.and_then(|e| editor.app.world.get::<me_scene::SceneName>(e)).map(|n| n.0.clone()))
+    };
+    let vacant = click(2.1, 0.2, MouseButton::Left)?;
+    let rest = click(-0.9, 0.2, MouseButton::Left)?;
+    let corner = click(0.75, 0.9, MouseButton::Left)?;
+    let bent = click(1.5, 0.9, MouseButton::Left)?;
+    report.check("ui-f30-scene-pick", vacant.is_none() && rest.as_deref() == Some("Arm_Rest") && corner.is_none() && bent.as_deref() == Some("Arm_Bent"),
+        json!({"vacant": vacant, "rest": rest, "empty_corner": corner, "bent": bent}));
+    let selected = click(1.5, 0.9, MouseButton::Right)?;
+    let hit = editor.state.scene_ctx_hit.filter(|(e, _)| Some(*e) == editor.state.selected).map(|(_, p)| p);
+    report.check("ui-f30-scene-menu", editor.state.open_menu == OpenMenu::SceneContext && selected.as_deref() == Some("Arm_Bent")
+        && hit.is_some_and(|p| p.abs_diff_eq(Vec3::new(1.5, 0.9, 0.2), 1e-3)), json!({"selected": selected, "point": hit.map(|p| p.to_array())}));
+    editor.state.close_menus();
+    editor.state.show_gizmos = true;
+    let scene = tree(editor, WIDE);
+    capture(editor, &scene, WIDE, output, "ui-07-scene-posed-selection-1600x900.png", report)?;
+    let state = &mut editor.state;
+    (state.cam_yaw, state.cam_pitch, state.cam_target, state.cam_distance, state.scene_is_iso, state.show_gizmos) = saved;
+    Ok(())
+}
+
 pub(super) fn play(editor: &mut Replay, output: &Path, report: &mut Report) -> Result {
     let bent = editor.select("Arm_Bent")?;
     let gpu = editor.state.skin_ui.telemetry.get(&bent).copied().ok_or("missing Arm_Bent GPU telemetry")?;
@@ -182,7 +221,8 @@ pub(super) fn play(editor: &mut Replay, output: &Path, report: &mut Report) -> R
     }).collect::<Vec<_>>().join(" ");
     report.check("ui-f30-posed-bounds", bounds == "Skinned World AABB: C(1.10,0.60,0.00) Sz(1.20,1.20,0.40)", json!(bounds));
     let rgba = capture(editor, &tree, WIDE, output, "ui-02-multi-instance-f30-and-telemetry-1600x900.png", report)?;
-    check_preview_frame(report, "ui-f30-bent-frame", &tree, WIDE, &rgba)
+    check_preview_frame(report, "ui-f30-bent-frame", &tree, WIDE, &rgba)?;
+    scene_picking(editor, output, report)
 }
 
 pub(super) fn animator(editor: &mut Replay, output: &Path, report: &mut Report) -> Result {

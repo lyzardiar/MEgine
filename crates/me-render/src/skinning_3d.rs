@@ -41,7 +41,7 @@ impl SkinBounds {
 
     /// Conservative center and full size. Each blended vertex lies inside the union's enclosing AABB.
     pub fn transformed(&self, model: Mat4, palette: &[SkinMatrixGpu]) -> Option<(Vec3, Vec3)> {
-        if palette.len() < self.0.len() || palette.len() > MAX_SKIN_JOINTS { return None; }
+        if palette.len() < self.0.len() || palette.len() > MAX_SKIN_JOINTS || palette[self.0.len()..].iter().any(|m| !Mat4::from_cols_array_2d(&m.cols).is_finite()) { return None; }
         let (mut min, mut max) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
         for (&(lo, hi), joint) in self.0.iter().zip(palette) {
             let matrix = model * Mat4::from_cols_array_2d(&joint.cols);
@@ -111,6 +111,17 @@ pub struct SkinInstanceTelemetry {
     pub skin_info: [u32; 4],
     pub skin_stream_offset_bytes: Option<u64>,
     pub status: SkinPaletteStatus,
+}
+
+impl crate::MeshMetadata {
+    /// Match the pose used for display, including renderer fallbacks such as palette overflow.
+    pub fn instance_palette<'a>(&self, world: &'a me_ecs::World, entity: Entity, telemetry: Option<&SkinInstanceTelemetry>) -> Option<&'a [SkinMatrixGpu]> {
+        if self.skin_vertex_stride == 0 || !world.get::<SkinnedMesh3D>(entity)?.enabled { return None; }
+        if telemetry.is_some_and(|draw| draw.mesh_id == self.mesh_id && draw.status != SkinPaletteStatus::Skinned) { return None; }
+        let palette = &world.get::<me_anim::SkinMatrices>(entity)?.palette;
+        if world.get::<me_anim::Skeleton>(entity).is_some_and(|rig| rig.joints.len() > palette.len()) { return None; }
+        Some(palette)
+    }
 }
 
 impl SkinInstanceTelemetry {

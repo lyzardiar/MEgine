@@ -276,7 +276,7 @@ impl SceneRenderer {
         ray: me_ecs::Ray3,
         allow: impl FnMut(me_ecs::Entity) -> bool,
     ) -> Option<me_ecs::RayHit3> {
-        crate::gizmo::pick_entity_ray_meshes(world, ray, &self.pick_meshes, allow)
+        crate::gizmo::pick_scene_meshes(world, ray, &self.pick_meshes, allow, Some(self))
     }
 
     pub fn mesh_metadata(&self, mesh_id: u32) -> Option<&MeshMetadata> {

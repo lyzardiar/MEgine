@@ -2,15 +2,21 @@ use super::SceneRenderer;
 use crate::extract::ExtractedMeshDraw;
 use crate::skinning_3d::{SkinAssetIdentity, SkinBounds, SkinInstanceTelemetry, SkinMeshKey, SkinPaletteBuffer, SkinPaletteStatus};
 use me_anim::SkinMatrixGpu;
-use me_asset::{CookedMesh, gltf_skin::{CookedSkin, SkinVertexData}};
+use me_asset::{CookedMesh, gltf_skin::{CookedGltfModel, CookedSkin, SkinVertexData}};
 use me_ecs::Entity;
 use me_gpu::resources::{SkinMeshAllocation, SKIN_VERTEX_STRIDE};
-use std::collections::HashMap;
+use std::{collections::HashMap, sync::Arc};
 
-#[derive(Clone, Copy)]
+// Scene assets share the existing cooked weights. Raw upload callers only lend their streams.
+enum PickWeights {
+    Model(Arc<CookedGltfModel>),
+    Stream(Box<[SkinVertexData]>),
+}
+
 struct ResidentSkinMesh {
     allocation: SkinMeshAllocation,
     joint_count: u16,
+    weights: PickWeights,
 }
 
 #[derive(Default)]
@@ -31,11 +37,16 @@ impl SceneRenderer {
         &mut self, name: impl Into<String>, source_path: Option<String>, mesh: &CookedMesh, skin: &CookedSkin,
     ) -> Option<u32> {
         let key = source_path.as_deref().filter(|path| !path.is_empty()).map(|path| SkinMeshKey::new(None, path, 0));
-        self.upload_skin_stream(key, name, source_path, mesh, bytemuck::cast_slice(&skin.vertices), skin.joints.len())
+        self.upload_skin_stream(key, name, source_path, mesh, bytemuck::cast_slice(&skin.vertices), skin.joints.len(), None)
     }
 
     pub fn upload_cooked_skin_mesh(&mut self, key: SkinMeshKey, name: impl Into<String>, source_path: String, mesh: &CookedMesh, skin: &CookedSkin) -> Option<u32> {
         self.upload_skinned_mesh(key, name, Some(source_path), mesh, bytemuck::cast_slice(&skin.vertices), skin.joints.len())
+    }
+
+    pub fn upload_shared_skin_model(&mut self, key: SkinMeshKey, name: impl Into<String>, path: String, model: &Arc<CookedGltfModel>) -> Option<u32> {
+        let skin = model.skin.as_ref()?.as_ref().ok()?;
+        self.upload_skin_stream(Some(key), name, Some(path), &model.mesh, bytemuck::cast_slice(&skin.vertices), skin.joints.len(), Some(model))
     }
 
     /// Upload and share geometry with an explicit GUID or path key supplied by the asset resolver.
@@ -43,12 +54,12 @@ impl SceneRenderer {
         &mut self, key: SkinMeshKey, name: impl Into<String>, source_path: Option<String>,
         mesh: &CookedMesh, skin_vertices: &[u8], joint_count: usize,
     ) -> Option<u32> {
-        self.upload_skin_stream(Some(key), name, source_path, mesh, skin_vertices, joint_count)
+        self.upload_skin_stream(Some(key), name, source_path, mesh, skin_vertices, joint_count, None)
     }
 
     fn upload_skin_stream(
         &mut self, key: Option<SkinMeshKey>, name: impl Into<String>, source_path: Option<String>,
-        mesh: &CookedMesh, skin_vertices: &[u8], joint_count: usize,
+        mesh: &CookedMesh, skin_vertices: &[u8], joint_count: usize, model: Option<&Arc<CookedGltfModel>>,
     ) -> Option<u32> {
         if let Some(id) = key.as_ref().and_then(|key| self.skinned_mesh_id(key)) {
             return Some(id);
@@ -57,11 +68,26 @@ impl SceneRenderer {
         let bounds = SkinBounds::from_stream(mesh, skin_vertices, joint_count)?;
         let (id, allocation) = self.upload_mesh_streams(name, source_path, mesh, Some(skin_vertices))?;
         self.mesh_meta[id as usize].skin_bounds = Some(bounds);
-        self.skin_meshes.allocations.insert(id, ResidentSkinMesh { allocation: allocation.expect("skin stream was allocated"), joint_count: joint_count as u16 });
+        let weights = match model {
+            Some(model) => PickWeights::Model(model.clone()),
+            None => PickWeights::Stream(skin_vertices.chunks_exact(size_of::<SkinVertexData>()).map(bytemuck::pod_read_unaligned).collect()),
+        };
+        self.skin_meshes.allocations.insert(id, ResidentSkinMesh { allocation: allocation.expect("skin stream was allocated"), joint_count: joint_count as u16, weights });
         if let Some(key) = key {
             self.skin_meshes.keys.insert(key, id);
         }
         Some(id)
+    }
+
+    pub(crate) fn pick_skin<'a>(&'a self, world: &'a me_ecs::World, entity: Entity, id: u32) -> Option<crate::gizmo::PickSkin<'a>> {
+        let meta = self.mesh_metadata(id)?;
+        let bounds = meta.skin_bounds.as_ref()?;
+        let palette = meta.instance_palette(world, entity, self.skin_meshes.telemetry.get(&entity))?;
+        let vertices = match &self.skin_meshes.allocations.get(&id)?.weights {
+            PickWeights::Model(model) => model.skin.as_ref()?.as_ref().ok()?.vertices.as_slice(),
+            PickWeights::Stream(stream) => stream,
+        };
+        Some(crate::gizmo::PickSkin { bounds, palette, vertices })
     }
 
     pub fn skinned_mesh_id(&self, key: &SkinMeshKey) -> Option<u32> {
