@@ -82,7 +82,7 @@ impl EditorState {
             if crate::physics_2d::interpolation::is_open(self) { self.close_menus(); }
             if crate::physics_2d::popup::area_popup_panel(self).is_some() { self.close_menus(); }
             if self.open_menu == crate::state::OpenMenu::CanvasPicker
-                && self.canvas_picker.as_deref().is_some_and(crate::inspector_standard_control_actions::is_scrollbar_picker) { self.close_menus(); }
+                && self.canvas_picker.as_deref().is_some_and(crate::inspector_standard_control_actions::owns_picker) { self.close_menus(); }
             crate::inspector_panel::prefab::prefab_ops::on_selection(self, app);
             if matches!(self.open_menu, crate::state::OpenMenu::PhysicsBodies | crate::state::OpenMenu::Physics3dLayers | crate::state::OpenMenu::Composite2DPicker | crate::state::OpenMenu::Skin3dPicker | crate::state::OpenMenu::MeshPick) || crate::render_texture_actions::is_open(self) || crate::inspector_camera_follow_2d::picker::is_open(self) || crate::inspector_font_ui::picker::active(self) { self.close_menus(); }
             self.insp_scroll = 0.0;

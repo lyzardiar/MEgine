@@ -22,6 +22,26 @@ fn effective_group(app: &App, group: Entity) -> Option<UiToggleGroup> {
     app.world.get::<UiToggleGroup>(group).copied().filter(|config| config.enabled && EditorState::is_entity_active(app, group))
 }
 
+pub(crate) fn switch_reason(app: &App, targets: &[Entity], on: bool) -> Option<&'static str> {
+    let mut groups = std::collections::HashSet::new();
+    for &owner in targets {
+        let Ok(group) = Slot::ToggleGroup.resolve(&app.world, owner) else { continue; };
+        let Some(config) = effective_group(app, group) else { continue; };
+        if !EditorState::is_entity_active(app, owner) { continue; }
+        if on {
+            if !groups.insert(group) { return Some("Only one Toggle per group can be on."); }
+        } else if !config.allow_switch_off { groups.insert(group); }
+    }
+    if on || groups.is_empty() { return None; }
+    for entry in app.world.archetypes().iter().flat_map(|a| a.entities()) {
+        let e = entry.id();
+        if app.world.get::<UiToggle>(e).is_some_and(|v| v.is_on) && !targets.contains(&e) && EditorState::is_entity_active(app, e)
+            && let Ok(group) = Slot::ToggleGroup.resolve(&app.world, e) { groups.remove(&group); }
+        if groups.is_empty() { return None; }
+    }
+    Some("Allow Switch Off is disabled. Keep one Toggle on per group.")
+}
+
 // Compute one winner per affected group against the complete post-edit selection.
 pub(super) fn edit_ops(app: &App, mut changes: Vec<(Entity, Option<UiToggle>)>) -> Vec<SceneOp> {
     let world = &app.world;

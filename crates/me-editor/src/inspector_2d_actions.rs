@@ -503,6 +503,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if crate::inspector_sorting_group::actions::commit_field(state, app, &field) { return; }
     if crate::inspector_ik2d::input::commit_field(state, app, &field) { return; }
     let replace = std::mem::take(&mut state.canvas_replace_draft);
+    if crate::inspector_standard_control_actions::selection::finish(state, app, &field, replace) { return; }
     if selection::finish(state, app, &field, replace) { return; }
     if controls::SOFTNESS.contains(&field.as_str()) {
         state.ime_preedit.clear();

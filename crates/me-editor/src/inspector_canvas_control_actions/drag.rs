@@ -135,7 +135,7 @@ impl ScalarDrag {
     fn begin(name: &str, rect: UiRect, start: f32, state: &EditorState, app: &App) -> Option<Self> {
         let owner = state.inspected_entity()?;
         let preview = Rc::new(RefCell::new(ScalarPreview::default()));
-        if let Some((id, initial, step)) = standard::drag_initial(&app.world, owner, name) {
+        if state.inspected_entities().len() == 1 && let Some((id, initial, step)) = standard::drag_initial(&app.world, owner, name) {
             return Some(Self { owner, id, initial, start, slider: step.is_none().then_some(rect), step: step.unwrap_or_default(), preview });
         }
         let (id, slider) = match name {

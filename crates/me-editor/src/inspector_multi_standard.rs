@@ -1,7 +1,7 @@
 //! Multi-object Inspector for standard Canvas controls.
 use super::*;
 use crate::{insp_widgets as widgets, inspector_standard_control_actions::{self as standard, Kind as Control}};
-use me_scene::{ScrollbarAxis, UiScrollbar, UiSlider};
+use me_scene::{ScrollbarAxis, UiDropdown, UiScrollbar, UiSlider, UiToggle, UiToggleGroup};
 
 impl Form<'_> {
     fn standard_check(&self, tree: &mut UiTree, id: &str, label: &str, value: Option<bool>, width: f32) {
@@ -20,11 +20,25 @@ impl Form<'_> {
         if invalid { widgets::property_message(tree, self.sec, &format!("{field}Error"), "Enter a finite number.", pk::ERR); }
     }
 
+    fn standard_input(&self, tree: &mut UiTree, id: &str, label: &str) {
+        let Self { state, app, sec, .. } = *self;
+        if !self.enabled { return summary(tree, sec, &format!("Readonly{id}"), label, Some(standard::selection::stored(state, app, id))); }
+        let row = property_rows(tree, sec, &format!("{id}Row"), label, 68.0, 4.0).1;
+        let e = state.inspected_entity().unwrap();
+        let width = widgets::inspector_available_width(tree, sec);
+        crate::inspector_canvas_controls::Form { tree, app, state, e, body: sec, width }.field_box(row, id, "", None, None, 20.0);
+        if state.numeric_field.as_deref() == Some(id) && !state.canvas_replace_draft && !standard::valid_draft(id, &state.numeric_draft) {
+            let message = if id == "Input_DropdownItemHeight" { "Enter a finite number." } else { "Enter a whole number." };
+            widgets::property_message(tree, sec, &format!("{id}Error"), message, pk::ERR);
+        }
+    }
+
     pub(super) fn standard(&self, tree: &mut UiTree, control: Control) {
         let Self { state, app, sec, .. } = *self;
         let enabled = header::common(state, app, |a, e| control.enabled(&a.world, e)).flatten();
         let label = if control == Control::ToggleGroup { "Enabled" } else { "Interactable" };
-        let width = if control == Control::Slider { kit::measure("Whole Numbers", 12.0, FontKind::Sans).ceil() + 2.0 } else { 0.0 };
+        let widest = match control { Control::Slider => "Whole Numbers", Control::ToggleGroup => "Allow Switch Off", _ => label };
+        let width = kit::measure(widest, 12.0, FontKind::Sans).ceil() + 2.0;
         self.standard_check(tree, control.header().1, label, enabled, width);
         match control {
             Control::Slider => {
@@ -59,7 +73,34 @@ impl Form<'_> {
                     widgets::property_message(tree, sec, "MultiScrollbarBound", "Scroll Rect drives Value and Size.", pk::MUTED);
                 }
             }
-            _ => {}
+            Control::Toggle => {
+                let on = header::common(state, app, |a, e| a.world.get::<UiToggle>(e).unwrap().is_on);
+                let reason = standard::switch_reason(app, state.inspected_entities(), on != Some(true));
+                Self { enabled: self.enabled && reason.is_none(), ..*self }.standard_check(tree, "Chk_ToggleIsOn", "Is On", on, width);
+                if let Some(message) = reason { widgets::property_message(tree, sec, "MultiToggleGroupLimit", message, pk::MUTED); }
+            }
+            Control::ToggleGroup => {
+                let allow = header::common(state, app, |a, e| a.world.get::<UiToggleGroup>(e).unwrap().allow_switch_off);
+                self.standard_check(tree, "Chk_ToggleGroupAllowOff", "Allow Switch Off", allow, width);
+            }
+            Control::Dropdown => {
+                let read = |e| app.world.get::<UiDropdown>(e).unwrap();
+                let targets = state.inspected_entities();
+                let index = header::common(state, app, |_, e| read(e).effective_value());
+                if targets.iter().any(|&e| read(e).options.is_empty()) {
+                    summary(tree, sec, "ReadonlyDropdownValue", "Value", index.map(|_| "Empty".into()));
+                    widgets::property_message(tree, sec, "MultiDropdownEmpty", "Add options to each Dropdown to set Value.", pk::MUTED);
+                } else {
+                    let value = index.map(|i| {
+                        let label = header::common(state, app, |_, e| read(e).options[i as usize].text.as_str()).unwrap_or("—");
+                        format!("{i}  {label}")
+                    });
+                    self.picker(tree, "Drop_DropdownValue", "Value", value.as_deref(), OpenMenu::CanvasPicker);
+                }
+                self.standard_input(tree, "Input_DropdownPlaceholder", "Placeholder");
+                self.standard_input(tree, "Input_DropdownMaxVisible", "Max Visible Items");
+                self.standard_input(tree, "Input_DropdownItemHeight", "Item Height");
+            }
         }
     }
 }

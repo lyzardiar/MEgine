@@ -279,3 +279,160 @@ fn scrollbar_axis_and_values_undo_as_groups_and_bound_targets_protect_both_field
     assert!(bars(&p).iter().all(|v| v.value == 0.875 && v.size == 0.25));
     assert_eq!(p.history(), (start + 2, 1));
 }
+
+fn toggle_pair(p: &mut Probe) -> [Entity; 3] {
+    let group = create(p, Kind::Toggle);
+    p.app.world.entity_mut(group).insert(UiToggleGroup::default());
+    let [a, b] = [(); 2].map(|_| {
+        p.state.select_entity(Some(group), &p.app);
+        p.command("Menu_CreateUiToggle");
+        p.command(&format!("StandardCanvasPick_Slot_ToggleGroup_{}", group.to_bits()));
+        p.state.selected.unwrap()
+    });
+    [group, a, b]
+}
+
+#[test]
+fn switch_on_respects_mutual_exclusion_locks_and_required_members_across_groups() {
+    let mut p = Probe::empty(200.0);
+    let [g, a, b] = toggle_pair(&mut p);
+    let [h, c, d] = toggle_pair(&mut p);
+    let values = |p: &Probe| [a, b, c, d].map(|e| p.app.world.get::<UiToggle>(e).unwrap().is_on);
+    let start = p.history();
+    select(&mut p, &[a, b]);
+    assert!(visible(&p.tree(), "Chk_ToggleIsOn::mixed"));
+    assert!(visible(&p.tree(), "MultiToggleGroupLimit"));
+    p.command("Chk_ToggleIsOn");
+    select(&mut p, &[b, d]);
+    p.state.locked_entities.insert(c.to_bits());
+    p.click("Chk_ToggleIsOn");
+    assert_eq!(values(&p), [true, false, true, false]);
+    assert_eq!(p.history(), start);
+    p.state.locked_entities.clear();
+    p.click("Chk_ToggleIsOn");
+    assert_eq!(values(&p), [false, true, false, true]);
+    assert!(visible(&p.tree(), "MultiToggleGroupLimit"));
+    p.command("Chk_ToggleIsOn");
+    assert_eq!(p.history().0, start.0 + 1);
+    p.undo();
+    assert_eq!(values(&p), [true, false, true, false]);
+    p.redo();
+    select(&mut p, &[g, h]);
+    p.click("Chk_ToggleGroupAllowOff");
+    select(&mut p, &[b, d]);
+    p.click("Chk_ToggleIsOn");
+    assert_eq!(values(&p), [false; 4]);
+    select(&mut p, &[g, h]);
+    p.click("Chk_ToggleGroupAllowOff");
+    assert_eq!(values(&p), [true, false, true, false]);
+    p.undo();
+    assert_eq!(values(&p), [false; 4]);
+    p.click("Chk_ToggleGroupEnabled");
+    select(&mut p, &[a, b]);
+    p.click("Chk_ToggleIsOn");
+    assert_eq!(values(&p), [true, true, false, false]);
+}
+
+#[test]
+fn dropdown_value_uses_shared_enabled_indices_and_updates_local_captions_atomically() {
+    let mut p = Probe::empty(320.0);
+    let pair = [create(&mut p, Kind::Dropdown), create(&mut p, Kind::Dropdown)];
+    let captions = pair.map(|e| Slot::DropdownCaptionText.resolve(&p.app.world, e).unwrap());
+    let labels = |p: &Probe| captions.map(|e| p.app.world.get::<UiText>(e).unwrap().text.clone());
+    let values = |p: &Probe| pair.map(|e| p.app.world.get::<UiDropdown>(e).unwrap().value);
+    {
+        let mut first = p.app.world.get_mut::<UiDropdown>(pair[0]).unwrap();
+        first.options.truncate(2);
+        first.options[1].text = "难度".into();
+        first.options[1].interactable = false;
+    }
+    select(&mut p, &pair);
+    let start = p.history();
+    let action = "StandardCanvasPick_Drop_DropdownValue_1";
+    p.click("Drop_DropdownValue");
+    assert!(!visible(&p.tree(), "StandardCanvasPick_Drop_DropdownValue_2"));
+    p.tap(KeyCode::Escape);
+    p.command(action);
+    p.command("StandardCanvasPick_Drop_DropdownValue_2");
+    assert_eq!(p.history(), start);
+    p.app.world.get_mut::<UiDropdown>(pair[0]).unwrap().options[1].interactable = true;
+    p.state.locked_entities.insert(captions[0].to_bits());
+    p.menu("Drop_DropdownValue", action);
+    assert_eq!(p.history(), start);
+    assert_eq!(values(&p), [0, 0]);
+    p.state.locked_entities.clear();
+    p.menu("Drop_DropdownValue", action);
+    assert_eq!(values(&p), [1, 1]);
+    assert_eq!(labels(&p), ["难度", "Option B"]);
+    assert_eq!(p.history().0, start.0 + 1);
+    p.undo();
+    assert_eq!(labels(&p), ["Option A", "Option A"]);
+    p.redo();
+    assert_eq!(labels(&p), ["难度", "Option B"]);
+}
+
+fn input(p: &mut Probe, id: &str, text: &str) {
+    p.click(id);
+    p.input.handle_ime_commit(text, &mut p.state);
+    p.tap(KeyCode::Enter);
+}
+
+#[test]
+fn dropdown_mixed_fields_validate_integer_float_and_ime_and_preserve_empty_captions() {
+    for width in [200.0, 320.0, 440.0] {
+        let mut p = Probe::empty(width);
+        let pair = [create(&mut p, Kind::Dropdown), create(&mut p, Kind::Dropdown)];
+        let captions = pair.map(|e| Slot::DropdownCaptionText.resolve(&p.app.world, e).unwrap());
+        let read = |p: &Probe| pair.map(|e| p.app.world.get::<UiDropdown>(e).unwrap().clone());
+        {
+            let mut first = p.app.world.get_mut::<UiDropdown>(pair[0]).unwrap();
+            first.options.clear();
+            first.placeholder_text = "内容".into();
+            first.item_height = 22.0;
+        }
+        select(&mut p, &pair);
+        assert!(!visible(&p.tree(), "Drop_DropdownValue"));
+        let start = p.history();
+        let before = read(&p);
+        p.click("Input_DropdownPlaceholder");
+        assert_eq!(p.state.numeric_draft, "—");
+        p.tap(KeyCode::Enter);
+        p.click("Input_DropdownItemHeight");
+        p.tap(KeyCode::Enter);
+        assert_eq!(read(&p), before);
+        input(&mut p, "Input_DropdownMaxVisible", "1.5");
+        assert!(visible(&p.tree(), "Input_DropdownMaxVisibleError"));
+        p.tap(KeyCode::Escape);
+        input(&mut p, "Input_DropdownItemHeight", "NaN");
+        assert!(visible(&p.tree(), "Input_DropdownItemHeightError"));
+        p.tap(KeyCode::Escape);
+        assert_eq!(p.history(), start);
+        input(&mut p, "Input_DropdownPlaceholder", "请选择");
+        assert!(read(&p).iter().all(|d| d.placeholder_text == "请选择"));
+        assert_eq!(captions.map(|e| p.app.world.get::<UiText>(e).unwrap().text.clone()), ["请选择", "Option A"]);
+        p.app.world.get_mut::<UiText>(captions[1]).unwrap().text = "Custom".into();
+        p.state.locked_entities.insert(captions[1].to_bits());
+        input(&mut p, "Input_DropdownMaxVisible", "100");
+        input(&mut p, "Input_DropdownItemHeight", "12");
+        assert_eq!(p.app.world.get::<UiText>(captions[1]).unwrap().text, "Custom");
+        p.state.locked_entities.clear();
+        assert!(read(&p).iter().all(|d| d.max_visible_items == 32 && d.item_height == 16.0));
+        assert_eq!(p.history().0, start.0 + 3);
+        for _ in 0..3 { p.undo(); }
+        assert_eq!(read(&p), before);
+        p.click("Input_DropdownPlaceholder");
+        p.input.handle_ime_commit("拒绝", &mut p.state);
+        p.state.locked_entities.insert(pair[0].to_bits());
+        p.tap(KeyCode::Enter);
+        assert_eq!(read(&p), before);
+        p.state.locked_entities.clear();
+        p.click("Input_DropdownPlaceholder");
+        p.input.handle_ime_commit("旧草稿", &mut p.state);
+        p.state.select_entity(Some(pair[1]), &p.app);
+        assert!(p.state.numeric_field.is_none());
+        p.click("Drop_DropdownValue");
+        select(&mut p, &pair);
+        assert_ne!(p.state.open_menu, crate::state::OpenMenu::CanvasPicker);
+        assert_eq!(read(&p), before);
+    }
+}

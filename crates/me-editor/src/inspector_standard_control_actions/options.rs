@@ -12,17 +12,23 @@ pub(super) fn option_text(value: &UiDropdown) -> &str {
     value.options.get(value.effective_value() as usize).map_or(value.placeholder_text.as_str(), |option| option.text.as_str())
 }
 
+fn option_sprite(value: &UiDropdown) -> (Option<me_base::AssetGuid>, &str, u32) {
+    value.options.get(value.effective_value() as usize).map_or((None, "", 0), |v| (v.sprite_guid, v.sprite_path.as_str(), v.sprite_slice_id))
+}
+
 pub(super) fn caption_ops(world: &World, owner: Entity, value: &UiDropdown) -> Vec<SceneOp> {
-    let text = value.caption_text.resolve(world).filter(|&target| Slot::DropdownCaptionText.validate_target(world, owner, target).is_ok());
-    let image = value.caption_image.resolve(world).filter(|&target| Slot::DropdownCaptionImage.validate_target(world, owner, target).is_ok());
+    let old = world.get::<UiDropdown>(owner);
     let mut ops = Vec::new();
-    if let Some(target) = text && let Some(mut component) = world.get::<UiText>(target).cloned() && component.text != option_text(value) {
+    if old.is_none_or(|v| v.caption_text != value.caption_text || option_text(v) != option_text(value))
+        && let Some(target) = value.caption_text.resolve(world) && Slot::DropdownCaptionText.validate_target(world, owner, target).is_ok()
+        && let Some(mut component) = world.get::<UiText>(target).cloned() && component.text != option_text(value) {
         component.text = option_text(value).into();
         ops.push(edit_op(target, Edit::Text(Some(component))));
     }
-    if let Some(target) = image && let Some(mut component) = world.get::<UiImage>(target).cloned() {
-        let option = value.options.get(value.effective_value() as usize);
-        let (guid, path, slice) = option.map_or((None, "", 0), |option| (option.sprite_guid, option.sprite_path.as_str(), option.sprite_slice_id));
+    if old.is_none_or(|v| v.caption_image != value.caption_image || option_sprite(v) != option_sprite(value))
+        && let Some(target) = value.caption_image.resolve(world) && Slot::DropdownCaptionImage.validate_target(world, owner, target).is_ok()
+        && let Some(mut component) = world.get::<UiImage>(target).cloned() {
+        let (guid, path, slice) = option_sprite(value);
         if (component.sprite_guid, component.sprite_path.as_str(), component.sprite_slice_id) != (guid, path, slice) {
             component.sprite_guid = guid;
             component.sprite_path = path.into();
@@ -53,9 +59,14 @@ pub(super) fn picker_available(world: &World, owner: Entity, id: &str) -> bool {
 pub(super) fn picker_entries(state: &EditorState, world: &World, owner: Entity, id: &str) -> Option<Vec<MenuEntry>> {
     if !picker_available(world, owner, id) { return None; }
     if id == "Drop_DropdownValue" {
-        let value = world.get::<UiDropdown>(owner)?;
-        return Some(paged(state, value.options.iter().take(DROPDOWN_MAX_OPTIONS).enumerate().map(|(i, option)| {
-            entry(id, i, &format!("{i}  {}", option.text), option.interactable)
+        let values: Vec<_> = state.inspected_entities().iter().map(|&e| world.get::<UiDropdown>(e)).collect::<Option<_>>()?;
+        let count = values.iter().map(|v| v.options.len()).min()?.min(DROPDOWN_MAX_OPTIONS);
+        return Some(paged(state, (0..count).map(|i| {
+            let text = &values[0].options[i].text;
+            let label = if values.iter().all(|v| v.options[i].text == *text) { text.as_str() } else { "—" };
+            let enabled = values.iter().all(|v| v.options[i].interactable);
+            let checked = values.iter().all(|v| v.effective_value() == i as i32);
+            item_ex(format!("StandardCanvasPick_{id}_{i}"), None, format!("{i}  {label}"), "", enabled, checked)
         })));
     }
     Some(crate::inspector_2d_actions::sprite_picker_entries(state, id))
@@ -116,6 +127,7 @@ pub(super) fn apply_pick(state: &mut EditorState, app: &mut App, owner: Entity, 
 
 pub(crate) fn drop_sprite(state: &mut EditorState, app: &mut App, id: &str, path: &Path, key: Option<me_asset::SpriteKey>) -> bool {
     let Some(index) = option_index(id, "Pick_DropdownOptSprite_") else { return false; };
+    if state.inspected_entities().len() > 1 { return true; }
     if let Some(owner) = state.inspected_entity() && picker_available(&app.world, owner, id) {
         if let Some(key) = key { set_sprite(state, app, owner, index, (Some(key.guid), state.rel_path(path), key.slice_id)); }
         else if crate::canvas_ops::image_asset(path) { bind_asset(state, app, owner, index, path, 0); }

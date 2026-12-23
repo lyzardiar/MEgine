@@ -110,14 +110,17 @@ impl Form<'_> {
     }
 
     pub(crate) fn field_box(&mut self, row: UiNodeId, id: &str, axis: &str, display: Option<&str>, disabled: Option<&str>, height: f32) {
-        let stored = actions::value(&self.app.world, self.e, id).unwrap_or_default();
+        let stored = if self.state.inspected_entities().len() > 1 && crate::inspector_standard_control_actions::is_field(id) {
+            crate::inspector_standard_control_actions::selection::stored(self.state, self.app, id)
+        } else { actions::value(&self.app.world, self.e, id).unwrap_or_default() };
         let soft_read_only = self.state.is_playing && SOFTNESS.contains(&id);
         let disabled = disabled.or(soft_read_only.then_some(stored.as_str()));
         let active = self.state.focused_input == FocusedInput::InspectorCanvas && self.state.numeric_field.as_deref() == Some(id) && disabled.is_none();
         let button = field_box(self.tree, id, self.state.hovered == id && !soft_read_only);
         let style = self.tree.get(button).unwrap().style;
         let flash = !soft_read_only && self.state.canvas_controls.flash.as_ref().is_some_and(|(e, field, t)| *e == self.e && field == id && t.elapsed().as_millis() < 200);
-        let border = if flash || active && !actions::valid_draft(id, &self.state.numeric_draft) { RED } else if active { pk::PINK } else { style.border_color };
+        let mixed = self.state.canvas_replace_draft && self.state.numeric_draft == "—" && self.state.inspected_entities().len() > 1;
+        let border = if flash || active && !mixed && !actions::valid_draft(id, &self.state.numeric_draft) { RED } else if active { pk::PINK } else { style.border_color };
         self.tree.set_style(button, UiStyle { height: Some(height), pad: Some([4.0, 0.0, 4.0, 0.0]), gap: 3.0, border_color: border, clip_children: true, hit_test_transparent: soft_read_only, ..style });
         if disabled.is_some() { self.tree.get_mut(button).unwrap().kind = WidgetKind::Panel; }
         if !axis.is_empty() {

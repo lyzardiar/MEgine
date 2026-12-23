@@ -398,6 +398,7 @@ pub(crate) fn cancel_softness_draft(state: &mut EditorState) -> bool {
 }
 
 pub(crate) fn start_field(state: &mut EditorState, app: &App, e: Entity, id: &str) {
+    if standard::selection::begin(state, app, id) { return; }
     if axis_editable(state, &app.world, e, id) && let Some(value) = value(&app.world, e, id) {
         state.focus_panel = FocusPanel::Inspector;
         state.focused_input = FocusedInput::InspectorCanvas;

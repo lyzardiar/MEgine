@@ -39,6 +39,12 @@ fn verify_component_inspectors() {
     let [bar_a, bar_b] = [false, true].map(|v| world.spawn((pose, me_scene::RectTransform::default(), me_scene::UiScrollbar {
         interactable: v, size: if v { 0.2 } else { 0.5 }, value: 0.375, ..Default::default()
     })).id());
+    let [toggle_a, toggle_b] = [false, true].map(|v| world.spawn((pose, me_scene::UiToggle { interactable: v, is_on: v, ..Default::default() })).id());
+    let [tg_a, tg_b] = [false, true].map(|v| world.spawn((pose, me_scene::UiToggleGroup { enabled: v, allow_switch_off: v })).id());
+    let [dd_a, dd_b] = [false, true].map(|v| world.spawn((pose, me_scene::UiDropdown {
+        interactable: v, item_height: if v { 25.0 } else { 32.0 }, placeholder_text: "Select a difficulty".into(),
+        options: vec![me_scene::DropdownOption { text: "Normal".into(), ..Default::default() }], ..Default::default()
+    })).id());
     let [raw_a, raw_b] = [false, true].map(|v| world.spawn((pose, me_scene::UiRawImage {
         uv_rect: [if v { 0.5 } else { 0.0 }, 0.0, 0.5, 1.0], raycast_target: v, tint: [if v { 0.5 } else { 0.0 }, 0.2, 0.4, 1.0],
         texture: me_scene::RawImageTexture { path: if v { "assets/Texture.png".into() } else { String::new() }, guid: None },
@@ -140,6 +146,9 @@ fn verify_component_inspectors() {
             ("Group", group_a, group_b, &["Slider_MultiGroupAlpha", "Slider_MultiGroupAlpha_Val", "CanvasGroupInteractableToggle::mixed", "CanvasGroupBlocksRaycastsToggle::mixed", "CanvasGroupIgnoreParentToggle::mixed"]),
             ("Slider", slider_a, slider_b, &["Chk_SliderHeaderInteractable::mixed", "Drop_SliderDirection", "Scrub_Multi_SliderMin_Val", "Scrub_Multi_SliderMax_Val", "Chk_SliderWholeNumbers::mixed", "Slider_MultiSliderValue", "Slider_MultiSliderValue_Val", "Scrub_Multi_SliderStep_Val"]),
             ("Scrollbar", bar_a, bar_b, &["Chk_ScrollbarHeaderInteractable::mixed", "Drop_ScrollbarAxis", "Slider_MultiScrollbarValue", "Slider_MultiScrollbarValue_Val", "Slider_MultiScrollbarSize", "Slider_MultiScrollbarSize_Val"]),
+            ("Toggle", toggle_a, toggle_b, &["Chk_ToggleHeaderInteractable::mixed", "Chk_ToggleIsOn::mixed"]),
+            ("ToggleGroup", tg_a, tg_b, &["Chk_ToggleGroupEnabled::mixed", "Chk_ToggleGroupAllowOff::mixed"]),
+            ("Dropdown", dd_a, dd_b, &["Chk_DropdownHeaderInteractable::mixed", "Drop_DropdownValue", "Input_DropdownPlaceholder", "Input_DropdownMaxVisible", "Input_DropdownItemHeight"]),
             ("Raw", raw_a, raw_b, &["RawImageTexturePick::lbl", "RawImageTextureClear", "CanvasEdit_RawUvX", "CanvasEdit_RawUvY", "CanvasEdit_RawUvW", "CanvasEdit_RawUvH", "RawImageResetUv", "OpenColor_UiRawImage::lbl", "RawImageRaycast::mixed"]),
             ("Image", canvas_a, canvas_b, &["UiImgSpritePickBtn", "UiImgRaycastToggle::mixed", "UiImgDrawModePickBtn", "CanvasEdit_UiImageRadius"]),
             ("Text", canvas_a, canvas_b, &["CanvasEdit_UiText", "CanvasEdit_UiFontSize", "UiTextWrapToggle::mixed", "UiTextOverflowPickBtn"]),
@@ -257,7 +266,7 @@ fn verify_component_inspectors() {
     verify_timeline(&mut editor, mesh, &output);
     editor.state.select_entity(Some(mesh), &editor.app);
     for (_, entity) in cases { if entity != mesh { editor.app.world.despawn(entity); } }
-    for entity in [alternate, group_a, group_b, slider_a, slider_b, bar_a, bar_b, raw_a, raw_b, canvas_a, canvas_b, filled_a, filled_b, event_a, event_b, font_a, font_b] { editor.app.world.despawn(entity); }
+    for entity in [alternate, group_a, group_b, slider_a, slider_b, bar_a, bar_b, toggle_a, toggle_b, tg_a, tg_b, dd_a, dd_b, raw_a, raw_b, canvas_a, canvas_b, filled_a, filled_b, event_a, event_b, font_a, font_b] { editor.app.world.despawn(entity); }
     texture_roundtrip(editor, &output);
 }
 
