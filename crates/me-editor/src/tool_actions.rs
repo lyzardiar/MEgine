@@ -110,7 +110,7 @@ pub fn apply_tool_slider(id: &str, t: f32, state: &mut EditorState, app: &mut Ap
         }
         "Slider_AnimTransDur" => {
             crate::inspector_anim2d::edit_graph(state, app, |state, ctrl| {
-                if let AnimatorSelection::Transition(ti) = state.tools.anim_selected && let Some(tr) = ctrl.transitions.get_mut(ti) { tr.duration = 0.02 + t * 0.98; }
+                if state.animator2d.active.is_none() && !state.is_playing && t.is_finite() && let AnimatorSelection::Transition(ti) = state.tools.anim_selected && let Some(tr) = ctrl.transitions.get_mut(ti) { tr.duration = t.clamp(0.0, 1.0); }
             });
             true
         }
@@ -355,6 +355,8 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
             }
         }
         "AnimDelTransitionBtn" if state.animator2d.active.is_none() => {
+            if state.is_playing { return true; }
+            crate::inspector_anim2d::blend::reset(state);
             crate::inspector_actions::fields::animator(state, app, |state, ctrl| {
                 let AnimatorSelection::Transition(i) = state.tools.anim_selected else { return };
                 if i >= ctrl.transitions.len() { return; }

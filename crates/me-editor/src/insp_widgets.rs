@@ -274,7 +274,7 @@ pub fn fmt_num(v: f32) -> String {
     if s == "-0" { "0".into() } else { s.into() }
 }
 
-fn slider_track(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, value: f32, min: f32, max: f32) -> UiNodeId {
+pub(crate) fn slider_track(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, value: f32, min: f32, max: f32) -> UiNodeId {
     let r = property_rows(tree, parent, &format!("{id}_Row"), label, 108.0, 4.0).1;
     let t = ((value - min) / (max - min).max(1e-4)).clamp(0.0, 1.0);
     let t = if t.is_finite() { t } else { 0.0 };

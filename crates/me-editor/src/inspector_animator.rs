@@ -4,6 +4,9 @@ use me_anim::{AnimatorController, AnimatorParamValue as Param};
 use me_app::App;
 use me_ui::{FontKind, UiNodeId, UiTree, icons::lucide as ic};
 
+#[path = "inspector_animator_graph.rs"]
+pub(crate) mod graph;
+
 pub(crate) fn build(tree: &mut UiTree, state: &EditorState, content: UiNodeId, ctrl: &AnimatorController) {
     let sec = ui::section_body(tree, "InspAnimBody");
     tree.add_child(content, sec);
@@ -87,7 +90,9 @@ fn set(state: &mut EditorState, app: &mut App, i: usize, value: Param) {
 }
 
 pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str) -> bool {
+    if graph::command(state, app, id) { return true; }
     if id == "CtrlOpenGraph" {
+        crate::inspector_anim2d::blend::reset(state);
         state.animator2d.entity_graph = state.inspected_entity();
         crate::inspector_anim2d::sync_controller(state, app);
         state.tools.anim_pending_src = None;

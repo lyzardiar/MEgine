@@ -223,3 +223,133 @@ fn locked_graph_invalid_commands_and_play_changes_do_not_pollute_history() {
     assert!(!p.state.scene_dirty);
     assert_eq!(p.history(), h);
 }
+
+impl Probe {
+    fn graph_text(&mut self, id: &str, value: &str) {
+        self.graph_click(id);
+        assert_eq!(self.state.numeric_field.as_deref(), Some(id));
+        self.input.handle_ime_commit(value, &mut self.state);
+        self.tap(KeyCode::Enter);
+    }
+
+    fn graph_pick(&mut self, anchor: &str, choice: &str) {
+        self.graph_click(anchor);
+        assert_eq!(self.state.canvas_picker.as_deref(), Some(anchor));
+        self.graph_click(choice);
+        assert_eq!(self.state.open_menu, OpenMenu::None);
+    }
+}
+
+#[test]
+fn transition_inputs_roundtrip_and_apply_the_authored_rule() {
+    use me_anim::{ConditionOp, ParamCondition};
+    let mut p = actor(320.0);
+    let before = p.ctrl().clone();
+    let h = p.history().0;
+    p.click("CtrlOpenGraph");
+    p.command("AnimTrans_0");
+    p.tree();
+    p.tap(KeyCode::Tab);
+    assert_eq!(p.state.animator2d.blend.focus(), Some("Input_AnimGraphBlend"));
+    p.tap(KeyCode::Enter);
+    p.replace_number("0");
+    p.tap(KeyCode::Tab);
+    assert_eq!(p.ctrl().transitions[0].duration, 0.0);
+    assert_eq!(p.state.animator2d.blend.focus(), Some("AnimGraphParameter"));
+    p.tap(KeyCode::Enter);
+    p.tap(KeyCode::ArrowUp);
+    assert!(crate::inspector_anim2d::blend::picker_focused(&p.state, "AnimGraphBind_3"));
+    p.tap(KeyCode::Enter);
+    assert_eq!(p.ctrl().transitions[0].condition.as_ref().unwrap().param, "ComboStep");
+    p.graph_pick("AnimGraphOperation", "AnimGraphOp_2");
+    for invalid in ["1.5", "16777217", "2147483648"] {
+        p.graph_text("Input_AnimGraphThreshold", invalid);
+        assert!(p.state.animator2d.blend.issue().is_some());
+        assert_eq!(p.history().0, h + 3);
+        p.tap(KeyCode::Escape);
+        assert_eq!(p.state.animator2d.blend.issue(), None);
+    }
+    p.graph_text("Input_AnimGraphThreshold", "-9");
+    p.graph_click("AnimTransExitToggle");
+    p.graph_text("Input_AnimGraphExit", "2.5");
+    let edge = &p.ctrl().transitions[0];
+    assert_eq!(edge.condition, Some(ParamCondition { param: "ComboStep".into(), op: ConditionOp::Equals, threshold: -9.0 }));
+    assert!(edge.has_exit_time);
+    assert_eq!(edge.exit_time, 2.5);
+    let edited = p.ctrl().clone();
+    let mut live = edited.clone();
+    live.parameters[3].value = Param::Int(-9);
+    assert_eq!(live.advance(live.states[0].duration * 2.0, None), None);
+    assert_eq!(live.advance(live.states[0].duration * 0.5, None), Some(("Walk".into(), 0.0)));
+    assert_eq!(p.history().0, h + 6);
+    for _ in 0..6 { p.undo(); }
+    assert_eq!(p.ctrl(), &before);
+    for _ in 0..6 { p.redo(); }
+    assert_eq!(p.ctrl(), &edited);
+    p.save_reload("Edit Target");
+    assert_eq!(p.ctrl(), &edited);
+}
+
+#[test]
+fn transition_types_guard_invalid_exits_and_cancel_stale_input() {
+    use me_anim::ConditionOp;
+    let mut p = actor(200.0);
+    p.click("CtrlOpenGraph");
+    p.command("AnimTrans_0");
+    p.graph_text("Input_AnimGraphThreshold", "-7.8125e-3");
+    assert_eq!(p.ctrl().transitions[0].condition.as_ref().unwrap().threshold, -0.0078125);
+    p.graph_pick("AnimGraphParameter", "AnimGraphBind_1");
+    p.graph_pick("AnimGraphOperation", "AnimGraphOp_1");
+    assert_eq!(p.ctrl().transitions[0].condition.as_ref().unwrap().op, ConditionOp::IfFalse);
+    assert!(!p.tree().iter().any(|(_, n)| n.name == "Input_AnimGraphThreshold"));
+    p.graph_pick("AnimGraphParameter", "AnimGraphBind_2");
+    assert_eq!(p.ctrl().transitions[0].condition.as_ref().unwrap().op, ConditionOp::IfTrue);
+    p.graph_pick("AnimGraphParameter", "AnimGraphClear");
+    assert!(p.ctrl().transitions[0].condition.is_none() && p.ctrl().transitions[0].has_exit_time);
+    let h = p.history();
+    p.graph_click("AnimTransExitToggle");
+    assert!(p.ctrl().transitions[0].has_exit_time);
+    assert!(p.state.animator2d.blend.issue().is_some());
+    p.graph_pick("AnimGraphParameter", "AnimGraphBind_0");
+    assert!(p.state.animator2d.blend.issue().is_none());
+    for (id, value) in [("Input_AnimGraphExit", "-0.125"), ("Input_AnimGraphBlend", "NaN"), ("Input_AnimGraphThreshold", "1e40")] {
+        p.graph_text(id, value);
+        p.tap(KeyCode::Tab);
+        assert_eq!(p.state.numeric_field.as_deref(), Some(id));
+        assert!(p.state.animator2d.blend.issue().is_some());
+        p.tap(KeyCode::Escape);
+    }
+    assert_eq!(p.history().0, h.0 + 1);
+    let saved = p.ctrl().clone();
+    let other = p.object("Other");
+    p.app.world.entity_mut(other).insert(saved.clone());
+    p.graph_click("Input_AnimGraphBlend");
+    p.replace_number("9");
+    p.command("AnimTrans_1");
+    assert!(p.state.numeric_field.is_none());
+    p.graph_click("AnimGraphParameter");
+    p.state.select_entity(Some(other), &p.app);
+    assert_eq!(p.state.open_menu, OpenMenu::None);
+    p.command("AnimGraphBind_3");
+    assert_eq!(p.ctrl(), &saved);
+    assert_eq!(p.app.world.get::<AnimatorController>(other), Some(&saved));
+}
+
+#[test]
+fn parallel_transitions_are_individually_clickable_with_long_names() {
+    let mut p = actor(320.0);
+    let mut ctrl = p.app.world.get_mut::<AnimatorController>(p.entity).unwrap();
+    let mut copy = ctrl.transitions[0].clone();
+    ctrl.transitions.push(copy.clone());
+    copy.condition.as_mut().unwrap().param = "A very long parameter name for a locomotion controller".into();
+    ctrl.transitions.push(copy);
+    let last = ctrl.transitions.len() - 1;
+    p.click("CtrlOpenGraph");
+    for i in [0, 1, last - 1, last] {
+        let id = format!("AnimTrans_{i}");
+        let tree = p.tree();
+        assert!(rect(&tree, &id).width <= 146.0);
+        p.graph_click(&id);
+        assert_eq!(p.state.tools.anim_selected, AnimatorSelection::Transition(i));
+    }
+}

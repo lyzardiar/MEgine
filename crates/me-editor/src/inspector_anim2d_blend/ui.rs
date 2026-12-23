@@ -337,12 +337,15 @@ pub(crate) fn layout(tree: &mut UiTree, state: &EditorState) -> bool {
     }
     let Some(view) = crate::workspace::find_rect(tree, "AnimatorSidebar") else { return false };
     let Some((content_id, content)) = tree.iter().find(|(_, node)| node.name == "AnimatorSidebarContent") else { return false };
+    // A key event can arrive between opening a picker and painting its first menu frame.
+    if let Some(root) = tree.root().and_then(|id| tree.get(id)) { size_picker(state, root.computed_rect.height); }
     let max = (content.computed_rect.height - view.height).max(0.0);
     sidebar.scroll_max.set(max);
     let reveal = sidebar.reveal.replace(false);
     let mut next_scroll = sidebar.scroll.get().min(max);
     let mut buttons = Vec::new();
     sidebar_buttons(tree, content_id, &mut buttons);
+    if state.animator2d.active.is_some() { buttons.retain(|(_, name, _)| name != "AnimTransExitToggle"); }
     if state.is_playing {
         buttons.retain(|(_, name, _)| matches!(name.as_str(), "AnimLayerBase" | "AnimLayerOverride" | "AnimLayerGraph" | "AnimSSMSource" | "AnimSSMTarget") || name.starts_with("AnimSSMOpen_"));
     } else if state.animator2d.graph.has_preview() {
@@ -354,7 +357,7 @@ pub(crate) fn layout(tree: &mut UiTree, state: &EditorState) -> bool {
                 && buttons[idx - 1].1.strip_prefix(remove) == Some(row) { buttons.swap(idx - 1, idx); }
         }
     }
-    let error_end = tree.iter().filter(|(_, node)| node.name.starts_with("AnimBt::error") || crate::animator_override_layers::tab_stop(&node.name) && node.name.ends_with("::error"))
+    let error_end = tree.iter().filter(|(_, node)| node.name.starts_with("AnimBt::error") || (entity_graph::tab_stop(node.name.trim_end_matches("::error")) || crate::animator_override_layers::tab_stop(&node.name)) && node.name.ends_with("::error"))
         .map(|(_, node)| node.computed_rect.y + node.computed_rect.height).reduce(f32::max);
     for (id, name, rect) in buttons {
         let issue = sidebar.error.as_ref().filter(|(field, _)| field == &name);
@@ -389,7 +392,7 @@ pub(crate) fn layout(tree: &mut UiTree, state: &EditorState) -> bool {
 
 fn sidebar_buttons(tree: &UiTree, id: UiNodeId, buttons: &mut Vec<(UiNodeId, String, me_ui::UiRect)>) {
     let Some(node) = tree.get(id) else { return };
-    if matches!(node.kind, WidgetKind::Button { .. } | WidgetKind::Slider { .. }) && (crate::animator_override_layers::tab_stop(&node.name)
+    if matches!(node.kind, WidgetKind::Button { .. } | WidgetKind::Slider { .. }) && (entity_graph::tab_stop(&node.name) || crate::animator_override_layers::tab_stop(&node.name)
         || node.name.starts_with("AnimBt") || node.name.starts_with("Input_AnimBt")
         || node.name.starts_with("AnimSSM") || node.name.starts_with("Input_AnimSSM")
         || matches!(node.name.as_str(), "Slot_AnimStateMotion2D" | "AnimStateLoopToggle" | "AnimBeginTransBtn" | "AnimSetDefaultBtn" | "AnimDelStateBtn")) {

@@ -76,6 +76,7 @@ impl EditorState {
             } else if open {
                 crate::inspector_components::animator::command(self, app, "CtrlOpenGraph");
             } else if self.animator2d.active.is_none() {
+                crate::inspector_anim2d::blend::reset(self);
                 self.tools.anim_pending_src = None;
                 self.tools.anim_selected = crate::tool_state::AnimatorSelection::None;
             }

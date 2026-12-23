@@ -4,6 +4,7 @@
 //! - Directed transition links with clickable condition badges, live state progress bars, LMB state node dragging, & MMB/RMB canvas panning.
 
 use crate::animator_sub_state_machine as ssm;
+use crate::inspector_components::animator::graph as entity_graph;
 use crate::{animator_override_layers as layers, animator_override_preview as preview, inspector_anim2d as doc};
 use me_anim::controller::{GraphEntry2D, GraphScope2D, GraphSource2D, GraphTarget2D};
 use crate::insp_widgets::{checkbox_box, checkbox_row, slider_row};
@@ -366,25 +367,31 @@ fn build_animator_sidebar(
         AnimatorSelection::Transition(ti) if ti < ctrl.transitions.len() => {
             let tr = &ctrl.transitions[ti];
             let endpoints = format!("{} → {}", tr.from_state, tr.to_state);
-            let hdr = kit::text(tree, "AnimSelectedTransitionName", &format!("TRANSITION: {endpoints}"), 10.5, pk::INFO, FontKind::SansSemibold, is_2d.then_some(w - 20.0));
+            let hdr = kit::text(tree, "AnimSelectedTransitionName", &format!("TRANSITION: {endpoints}"), 10.5, pk::INFO, FontKind::SansSemibold, Some(w - 20.0));
             tree.get_mut(hdr).unwrap().accessible_label = Some(endpoints);
-            let cnd = tr.condition.as_ref().map(|c| c.summary()).unwrap_or_else(|| "Exit Time Only".into());
-            let cl = kit::text(tree, "AnimSel::tcnd", &format!("Cond: {cnd}"), 10.0, pk::HI, FontKind::Mono, is_2d.then_some(w - 20.0));
             tree.add_child(side, hdr);
-            tree.add_child(side, cl);
+            if is_2d || state.is_playing {
+                let cnd = tr.condition.as_ref().map(|c| c.summary()).unwrap_or_else(|| "Exit Time Only".into());
+                let cl = kit::text(tree, "AnimSel::tcnd", &format!("Cond: {cnd}"), 10.0, pk::HI, FontKind::Mono, Some(w - 20.0));
+                tree.add_child(side, cl);
+                if !is_2d { return viewport; }
+            }
             if is_2d {
                 if state.animator2d.layer.override_selected && !state.is_playing {
                     crate::animator_override_layers::transition_controls(tree, state, side, ctrl, tr, w - 20.0);
                 } else { crate::inspector_anim2d::events::animator_transition(tree, state, side, ctrl, tr, w - 20.0); }
                 if state.is_playing { return viewport; }
-            } else { slider_row(tree, side, "Slider_AnimTransDur", "Blend (s)", tr.duration, 0.02, 1.0); }
+            } else { entity_graph::transition(tree, state, side, tr, w - 20.0); }
             let exit = kit::row(tree, "AnimTransExitToggle_Row", 22.0, 5.0, [0.0, 0.0]);
             let label = kit::text(tree, "AnimTransExitToggle_Row::lbl", "Has Exit Time", 12.0, pk::TEXT, FontKind::Sans, None);
             let toggle = checkbox_box(tree, "AnimTransExitToggle", tr.has_exit_time);
             tree.add_child(exit, label);
             tree.add_child(exit, toggle);
             tree.add_child(side, exit);
-            if !is_2d { doc::button(tree, state, side, "AnimDelTransitionBtn", "Delete Transition", pk::ERR); }
+            if !is_2d {
+                entity_graph::exit_time(tree, state, side, tr, w - 20.0);
+                doc::button(tree, state, side, "AnimDelTransitionBtn", "Delete Transition", pk::ERR);
+            }
         }
         _ => {
             let tip = kit::text(tree, "AnimSel::none", "Click a State or Transition pill to edit", 10.0, pk::MUTED, FontKind::Sans, None);
@@ -476,7 +483,11 @@ fn build_graph_canvas(
         draw_wire(tree, canvas, "AnimWire_Entry", a, b, COL_DEFAULT, None, false, state);
     }
 
-    // All Transitions (anchored cleanly to box borders + right-hand lane separation for bidirectional pairs!)
+    let mut labels = Vec::new();
+    let boxes: Vec<_> = if state.animator2d.active.is_none() {
+        ctrl.states.iter().map(|node| [node.position[0] + pan[0], node.position[1] + pan[1], NODE_W, NODE_H])
+            .chain(["Entry", "Any State", "Exit"].into_iter().filter_map(node_box)).collect()
+    } else { Vec::new() };
     for (ti, tr) in ctrl.transitions.iter().enumerate().filter(|_| graph.is_none()) {
         let (Some(ra), Some(rb)) = (node_box(&tr.from_state), node_box(&tr.to_state)) else {
             continue;
@@ -501,7 +512,21 @@ fn build_graph_canvas(
                 _ => format!("{} {} {}", c.param, c.op.symbol(), c.threshold),
             })
             .unwrap_or_else(|| format!("Exit {:.0}%", tr.exit_time * 100.0));
-        draw_wire(tree, canvas, &format!("AnimTrans_{ti}"), a, b, wire_col, Some(&pill_txt), is_sel || is_blending, state);
+        let id = format!("AnimTrans_{ti}");
+        let highlight = is_sel || is_blending;
+        if state.animator2d.active.is_some() {
+            draw_wire(tree, canvas, &id, a, b, wire_col, Some(&pill_txt), highlight, state);
+            continue;
+        }
+        let width = badge_width(&pill_txt).min(146.0);
+        let center = graph_badge_center(a, b, width, labels.iter().copied(), &boxes);
+        labels.push((center, width));
+        let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+        if center != mid {
+            draw_wire(tree, canvas, &format!("{id}::from"), a, center, wire_col, None, highlight, state);
+            draw_wire(tree, canvas, &format!("{id}::to"), center, b, wire_col, None, highlight, state);
+        } else { draw_wire(tree, canvas, &id, a, b, wire_col, None, highlight, state); }
+        draw_badge(tree, canvas, &id, center, &pill_txt, width, wire_col, highlight, state);
     }
 
     // Built-in Special Nodes (`Entry`, `Any State`, `Exit`)
@@ -546,7 +571,7 @@ fn build_graph_canvas(
             let id = format!("AnimSSMEdge_{}", edge.id);
             let highlight = selected || active.is_some();
             draw_wire(tree, canvas, &id, a, b, color, None, highlight, state);
-            let center = graph_badge_center(a, b, width, badges.iter().map(|(_, _, center, width, _, _)| (*center, *width)));
+            let center = graph_badge_center(a, b, width, badges.iter().map(|(_, _, center, width, _, _)| (*center, *width)), &[]);
             badges.push((id, label, center, width, color, highlight));
         }
         for (id, label, center, width, color, highlight) in badges {
@@ -711,7 +736,7 @@ fn badge_width(text: &str) -> f32 {
     (kit::measure(text, 9.0, FontKind::Mono) + 12.0).max(46.0)
 }
 
-fn graph_badge_center(a: [f32; 2], b: [f32; 2], width: f32, occupied: impl Iterator<Item = ([f32; 2], f32)> + Clone) -> [f32; 2] {
+fn graph_badge_center(a: [f32; 2], b: [f32; 2], width: f32, occupied: impl Iterator<Item = ([f32; 2], f32)> + Clone, boxes: &[[f32; 4]]) -> [f32; 2] {
     let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
     let [dx, dy] = [b[0] - a[0], b[1] - a[1]];
     // Separate along the axis closest to perpendicular to the wire.
@@ -720,6 +745,7 @@ fn graph_badge_center(a: [f32; 2], b: [f32; 2], width: f32, occupied: impl Itera
         let magnitude = ((lane + 1) / 2) as f32;
         let mut center = mid;
         center[axis] += if lane % 2 == 0 { -magnitude } else { magnitude } * stride;
+        if boxes.iter().any(|&[x, y, w, h]| (center[0] - x - w * 0.5).abs() < (width + w) * 0.5 + 1.0 && (center[1] - y - h * 0.5).abs() < (h + 19.0) * 0.5) { continue; }
         if occupied.clone().all(|(other, other_width)| (center[0] - other[0]).abs() >= (width + other_width) * 0.5 + 4.0
             || (center[1] - other[1]).abs() >= 21.0) { return center; }
     }
@@ -772,10 +798,12 @@ fn draw_badge(tree: &mut UiTree, canvas: UiNodeId, id: &str, [mx, my]: [f32; 2],
             font: FontKind::Mono,
             font_size: 9.0,
             text_align: TextAlign::Center,
+            ellipsis: true,
             absolute_pos: Some([mx - pw * 0.5, my - 8.5]),
             ..Default::default()
         },
     );
+    tree.get_mut(pill).unwrap().accessible_label = Some(txt.to_owned());
     tree.add_child(canvas, pill);
 }
 

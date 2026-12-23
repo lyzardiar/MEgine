@@ -1,8 +1,9 @@
-use super::{doc, kit, message, pk, parse_weight};
+use super::{doc, message, pk, parse_weight};
+use doc::{field_row, operations};
 use crate::{menu_engine::{MenuEntry, item}, state::{EditorState, FocusedInput}, timeline_2d_actions as tl, tool_state::AnimatorSelection};
-use me_anim::{AnimatorController, AnimatorParamValue, AnimatorTransition, ConditionOp, anim2d::{BlendCurve2D, MAX_BLEND_DURATION_2D}, controller::{ParamCondition, valid_graph_name_2d}};
+use me_anim::{AnimatorController, AnimatorTransition, ConditionOp, anim2d::{BlendCurve2D, MAX_BLEND_DURATION_2D}, controller::{ParamCondition, valid_graph_name_2d}};
 use me_app::App;
-use me_ui::{FontKind, UiNodeId, UiTree};
+use me_ui::{UiNodeId, UiTree};
 
 const PARAM: &str = "AnimLayerConditionParam";
 const OP: &str = "AnimLayerConditionOp";
@@ -16,25 +17,6 @@ const THRESHOLD: &str = "Field_AnimLayerConditionThreshold";
 const NAME: &str = "Field_AnimLayerStateName";
 
 pub(crate) fn is_parameter_picker(anchor: &str) -> bool { anchor == PARAM }
-
-fn operations(value: &AnimatorParamValue) -> &'static [ConditionOp] {
-    use ConditionOp::*;
-    match value {
-        AnimatorParamValue::Float(_) | AnimatorParamValue::Int(_) => &[Greater, Less, Equals],
-        AnimatorParamValue::Bool(_) | AnimatorParamValue::Trigger(_) => &[IfTrue, IfFalse],
-    }
-}
-
-fn field_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, label: &str, value: &str, width: f32) {
-    let row = kit::row(tree, format!("{id}::row"), 22.0, 4.0, [0.0, 0.0]);
-    let caption = kit::text_grow(tree, format!("{id}::label"), label, 11.0, pk::TEXT, FontKind::Sans);
-    tree.add_child(row, caption);
-    doc::field(tree, state, row, id, (width - 86.0).max(48.0), value);
-    tree.add_child(parent, row);
-    if let Some((_, error)) = state.animator2d.blend.issue().filter(|(field, _)| field == id) {
-        message(tree, parent, &format!("{id}::error"), error, pk::ERR, width);
-    }
-}
 
 pub(crate) fn state_name_field(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, name: &str, width: f32) {
     field_row(tree, state, parent, NAME, "Name", name, width);

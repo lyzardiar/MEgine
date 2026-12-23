@@ -120,6 +120,25 @@ fn verify_animator(editor: &mut Verification, actor: me_ecs::Entity, output: &st
     assert_eq!(editor.state.tools.anim_selected, crate::tool_state::AnimatorSelection::State(2));
     assert!(node(&tree, "AnimatorBody").computed_rect.width >= 520.0);
     editor.capture_tree(&tree, None, &output.join("AnimatorGraph.png")).unwrap();
+    click(editor, "AnimTrans_0");
+    click(editor, "Input_AnimGraphThreshold");
+    editor.controls.handle_ime_commit("0.125", &mut editor.state);
+    key(editor, KeyCode::Enter, ModifiersState::empty());
+    assert_eq!(ctrl(editor).transitions[0].condition.as_ref().unwrap().threshold, 0.125);
+    click(editor, "AnimTransExitToggle");
+    click(editor, "Input_AnimGraphExit");
+    editor.controls.handle_ime_commit("2.5", &mut editor.state);
+    key(editor, KeyCode::Enter, ModifiersState::empty());
+    assert_eq!(ctrl(editor).transitions[0].exit_time, 2.5);
+    let tree = editor.tree();
+    editor.capture_tree(&tree, None, &output.join("AnimatorTransition.png")).unwrap();
+    click(editor, "AnimGraphParameter");
+    let tree = editor.tree();
+    editor.capture_tree(&tree, None, &output.join("AnimatorConditions.png")).unwrap();
+    click(editor, "AnimGraphBind_2");
+    assert_eq!(ctrl(editor).transitions[0].condition.as_ref().unwrap().param, "Jump");
+    for _ in 0..4 { undo(editor); }
+    assert_eq!(ctrl(editor).transitions, AnimatorController::default().transitions);
     click(editor, "AnimParamInc_3");
     assert_eq!(ctrl(editor).parameters[3].value, Param::Int(1));
     undo(editor);
