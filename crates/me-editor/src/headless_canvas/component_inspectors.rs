@@ -154,6 +154,9 @@ fn verify_component_inspectors() {
                 assert!(find_named_rect(&tree, "UiImgFillAmountSlider::Handle").is_none());
             }
             if name == "Font" {
+                let reset = node(&tree, "UiTextFontResetBtn").computed_rect;
+                let number = node(&tree, "CanvasEdit_UiFontSize").computed_rect;
+                assert!((reset.x + reset.width - number.x - number.width).abs() <= 0.5, "{width}px {reset:?} {number:?}");
                 for (left, right) in [("UiTextFontPickBtn", "UiTextFontPingBtn"), ("UiTextFbAddBtn", "UiTextFbClearAllBtn")] {
                     let [a, b] = [left, right].map(|id| node(&tree, id).computed_rect);
                     assert!(a.width >= 50.0 && a.x + a.width <= b.x && a.y == b.y, "{name} {a:?} {b:?}");
@@ -176,6 +179,13 @@ fn verify_component_inspectors() {
                 assert!(x.y == y.y && y.y == z.y && x.x + x.width <= y.x && y.x + y.width <= z.x && z.x + z.width <= panel.x + panel.width);
             }
             let image = editor.capture_tree(&tree, None, &output.join(format!("Shared{name}-{width}.png"))).unwrap();
+            if name == "Fill" {
+                let track = node(&tree, "UiImgFillAmountSlider::Track").computed_rect;
+                let x = (track.x + track.width * 0.5) as u32;
+                let y = (track.y + track.height * 0.5) as u32;
+                let contrast = image.get_pixel(x, y).0[0].abs_diff(image.get_pixel(x, y - 6).0[0]);
+                assert!(contrast >= 14, "{width}px mixed slider contrast {contrast} at {track:?}");
+            }
             image::imageops::crop_imm(&image, panel.x.round() as u32, 0, panel.width.round() as u32, image.height()).to_image()
                 .save(output.join(format!("Shared{name}-{width}-panel.png"))).unwrap();
         }

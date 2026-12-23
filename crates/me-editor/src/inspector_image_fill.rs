@@ -170,7 +170,7 @@ fn slider(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, w: f32, amou
         tree.add_child(control, ring);
     }
     for (name, [x, y, width, height], fill_color, radius) in [
-        ("Track", [0.0, 7.0, w, 4.0], pk::INPUT_BORDER, 0.0), ("Fill", [0.0, 7.0, w * amount, 4.0], pk::PINK, 0.0),
+        ("Track", [0.0, 7.0, w, 4.0], if mixed { crate::inspector_style::EDGE } else { pk::INPUT_BORDER }, 0.0), ("Fill", [0.0, 7.0, w * amount, 4.0], pk::PINK, 0.0),
         ("Handle", [(w - 12.0).max(0.0) * amount, 3.0, 12.0, 12.0], pk::HI, 6.0),
     ] {
         if mixed && name != "Track" { continue; }

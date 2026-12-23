@@ -116,7 +116,7 @@ pub(crate) fn stack_controls(tree: &mut UiTree, parent: UiNodeId, app: &App, sta
             button(tree, state, second, &format!("{prefix}{suffix}_{i}"), glyph, Some(22.0), enabled, false);
         }
     }
-    if shared.longest != count { label(tree, parent, "UiTextFbSharedSlots", &format!("{count} shared slots · other slots preserved"), pk::MUTED); }
+    if shared.longest != count { label(tree, parent, "UiTextFbSharedSlots", "Only shared slots are shown", pk::MUTED); }
     let actions = row(tree, parent, "FontStackActions", 24.0, 4.0);
     button(tree, state, actions, if project { "ProjFontAddFallbackBtn" } else { "UiTextFbAddBtn" }, if !project && width < 260.0 { "+ Add Font" } else { "+ Add Fallback Font" }, None, editable && shared.longest < MAX_FALLBACKS, false);
     let broken = stack.primary.iter().chain(&stack.fallback).filter(|item| caption(item).1.is_some()).count();
@@ -164,7 +164,9 @@ fn project_primary(app: &App, state: &EditorState) -> String {
 }
 
 pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, entity: Entity, outer_width: f32) {
-    let width = (outer_width - 16.0).max(70.0);
+    crate::insp_widgets::compact_inspector_section(tree, parent, outer_width);
+    let [left, _, right, _] = tree.get(parent).unwrap().style.padding_sides();
+    let width = (outer_width - left - right).max(70.0);
     let block = tree.spawn("UiTextFontBlock", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, gap: 4.0, width: Some(width), ..Default::default() });
     tree.add_child(parent, block);
     let bridge = bridge::backend(app);
