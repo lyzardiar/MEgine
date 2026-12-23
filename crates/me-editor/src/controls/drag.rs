@@ -1,6 +1,6 @@
 use super::sprite_preview;
 use crate::gizmo_drag::GizmoDragState;
-use me_ecs::{Entity, LocalTransform};
+use me_ecs::Entity;
 use me_ui::{SplitAxis, UiRect};
 
 #[derive(Clone, Debug)]
@@ -25,7 +25,7 @@ pub(crate) enum ActiveDrag {
     DockSplitter { path: String, axis: SplitAxis, parent_rect: UiRect },
     FloatMove { wid: u64, offset: [f32; 2] },
     FloatResize { wid: u64, start_pos: [f32; 2], start_size: [f32; 2] },
-    ScrubTransform { owner: Entity, kind: String, start_x: f32, initial: LocalTransform },
+    ScrubTransform(crate::inspector_actions::transforms::Scrub),
     ScrubUv { owner: crate::asset_db::material_inspector::Target, kind: String, start_x: f32, initial: f32 },
     Slider { id: String, rect: UiRect },
     FrameDebugPan { rect: UiRect },

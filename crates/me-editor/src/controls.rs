@@ -25,7 +25,7 @@ use crate::control_actions::{
 };
 pub use crate::controls_ctx::hover_name;
 use crate::controls_ctx::{
-    apply_anim_node_drag, apply_scrub_transform, apply_timeline_key_drag,
+    apply_anim_node_drag, apply_timeline_key_drag,
     commit_transform_drag, compute_dock_drop, dispatch_right_click, find_named_rect,
     sync_focus_panel_from_tab, update_menu_hover,
 };
@@ -35,7 +35,7 @@ use crate::state::{
 };
 use me_app::App;
 use me_base::{Quat, Vec3};
-use me_ecs::{Entity, LocalTransform};
+use me_ecs::Entity;
 use me_render::{pick_entity_ray_filtered, GizmoMode, SceneRenderer};
 use crate::asset_db::material_inspector;
 use me_ui::pointer::PointerAction;
@@ -246,9 +246,8 @@ impl EditorInputController {
             ActiveDrag::LeftSplitV { start_y, start_val } => {
                 state.left_split_ratio = (start_val + (y - start_y) / 700.0).clamp(0.2, 0.8);
             }
-            ActiveDrag::ScrubTransform { owner, kind, start_x, initial } => {
-                if state.inspected_entity() == Some(owner) { apply_scrub_transform(&kind, x, start_x, initial, state, app); }
-                else { self.cancel_prefab_transform_drag(state, app); }
+            ActiveDrag::ScrubTransform(drag) => {
+                if !drag.preview(state, app, x) { self.cancel_prefab_transform_drag(state, app); }
             }
             ActiveDrag::ScrubUv { owner, kind, start_x, initial } => {
                 if material_inspector::target(state) == Some(owner) {
@@ -482,18 +481,7 @@ impl EditorInputController {
                     if uv_click && material_inspector::target(state) == Some(owner) { crate::inspector_actions::begin_number_edit(state, app, &kind); }
                     return;
                 }
-                Some(ActiveDrag::ScrubTransform { owner, kind, start_x, initial }) => {
-                    let Some(mut live) = app.world.get_mut::<LocalTransform>(owner) else { return; };
-                    let next = *live;
-                    *live = initial;
-                    if state.inspected_entity() != Some(owner) { state.sync_after_scene_edit(app); return; }
-                    if (self.cursor_px[0] - start_x).abs() < 3.0 {
-                        if next != initial { state.sync_after_scene_edit(app); }
-                        crate::inspector_actions::begin_number_edit(state, app, &kind);
-                        return;
-                    }
-                    state.edit_transform(app, owner, |tr| *tr = next, "scrub_transform");
-                }
+                Some(ActiveDrag::ScrubTransform(drag)) => drag.finish(state, app, self.cursor_px[0]),
                 Some(ActiveDrag::Gizmo(g)) => commit_transform_drag(state, app, g.initial, "gizmo_transform"),
                 Some(ActiveDrag::Mask(drag)) => crate::canvas_clip_gizmos::finish(drag, state, app, true),
                 Some(ActiveDrag::CanvasField(drag)) => drag.finish(self.cursor_px[0], self.modifiers.shift_key(), state, app, true),
@@ -786,9 +774,6 @@ impl EditorInputController {
             if matches!(owner, material_inspector::Target::Mesh(e) if state.locked_entities.contains(&e.to_bits())) || state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(kind) { return; }
             state.close_menus();
             state.focus_panel = FocusPanel::Inspector;
-            if kind.starts_with("Pos_") && let material_inspector::Target::Mesh(e) = owner && crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, e, "transform.translation") {
-                state.status_message = "Nested placement is locked in the scene".into(); return;
-            }
             if kind.ends_with("_Val") {
                 crate::inspector_actions::begin_number_edit(state, app, kind);
             } else if kind.starts_with("Uv") {
@@ -796,8 +781,8 @@ impl EditorInputController {
                     crate::prefab_input::begin(state, app);
                     self.active_drag = Some(ActiveDrag::ScrubUv { owner, kind: kind.into(), start_x: self.cursor_px[0], initial });
                 }
-            } else if let material_inspector::Target::Mesh(e) = owner && let Some(initial) = app.world.get::<LocalTransform>(e).copied() {
-                self.active_drag = Some(ActiveDrag::ScrubTransform { owner: e, kind: kind.to_owned(), start_x: self.cursor_px[0], initial });
+            } else if matches!(owner, material_inspector::Target::Mesh(_)) {
+                self.active_drag = crate::inspector_actions::transforms::Scrub::begin(state, app, kind, self.cursor_px[0]).map(ActiveDrag::ScrubTransform);
             }
             return;
         }

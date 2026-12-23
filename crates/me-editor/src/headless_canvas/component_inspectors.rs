@@ -35,6 +35,8 @@ fn verify_component_inspectors() {
     let effects = world.spawn((pose, me_vfx::ParticleSystem3D::default())).id();
     let scripts = me_script::ScriptComponents { slots: vec![me_script::ScriptSlot { slot_id: 1, ..Default::default() }], next_slot_id: 2 };
     let actor = world.spawn((pose, me_anim::AnimatorController::default_locomotion(), scripts)).id();
+    let other = world.spawn((me_ecs::LocalTransform { translation: [3.0, 0.0, 1.0], scale: [1.0, 2.0, 1.0], ..pose },
+        me_scene::SceneName("Mixed".into()), me_scene::SceneStatic(true), me_scene::SceneTag("Player".into()), me_scene::SceneActive(false))).id();
     let cases = [("Mesh", mesh), ("Light", light), ("Spot", spot), ("Timeline", timeline), ("Camera", camera), ("Audio", audio), ("Sprite", sprite),
         ("Physics", body), ("Physics2D", body2d), ("Particles", effects), ("Actor", actor)];
     for (name, entity) in cases {
@@ -74,7 +76,17 @@ fn verify_component_inspectors() {
             image::imageops::crop_imm(&image, body.x.round() as u32, 0, body.width.round() as u32, image.height()).to_image()
                 .save(output.join(format!("{name}-{width}-panel.png"))).unwrap();
         }
-        editor.state.selected = Some(mesh);
+        editor.state.select_entities(crate::selection::Selection::group(vec![light, other]), &editor.app);
+        let tree = editor.tree();
+        let panel = node(&tree, "InspectorBody").computed_rect;
+        for id in ["InspSelectionCount", "InspActiveToggle::mixed", "InspStaticToggle::mixed", "InspTagPick", "InspLayerPick", "Scrub_Pos_X", "Scrub_Scale_Z"] {
+            let rect = node(&tree, id).computed_rect;
+            assert!(rect.width > 0.0 && rect.x >= panel.x && rect.x + rect.width <= panel.x + panel.width + 0.5, "{id} {rect:?}");
+        }
+        let image = editor.capture_tree(&tree, None, &output.join(format!("Selection-{width}.png"))).unwrap();
+        image::imageops::crop_imm(&image, panel.x.round() as u32, 0, panel.width.round() as u32, image.height()).to_image()
+            .save(output.join(format!("Selection-{width}-panel.png"))).unwrap();
+        editor.state.select_entity(Some(mesh), &editor.app);
         editor.state.insp_scroll = 0.0;
         click(&mut editor, "Slider_Metallic_Val");
         assert_eq!(editor.state.numeric_field.as_deref(), Some("Slider_Metallic_Val"));

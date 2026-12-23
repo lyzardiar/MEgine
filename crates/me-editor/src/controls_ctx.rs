@@ -3,7 +3,7 @@
 use crate::control_actions::{parse_dock_tab_id, zoom_camera};
 use crate::dock_host::DOCK_TAB_H;
 use crate::inspector_actions::comp_from_trigger;
-use crate::state::{euler_deg_to_quat, quat_to_euler_deg, EditorState, FocusPanel, FocusedInput, OpenMenu};
+use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
 #[cfg(test)]
@@ -339,35 +339,6 @@ pub(crate) fn find_named_rect(tree: &UiTree, target: &str) -> Option<UiRect> {
         stack.extend_from_slice(&n.children);
     }
     None
-}
-
-pub(crate) fn apply_scrub_transform(kind: &str, x: f32, start_x: f32, initial: LocalTransform, state: &EditorState, app: &mut App) {
-    let delta = (x - start_x) * 0.02;
-    let rot_delta = (x - start_x) * 0.5;
-    if let Some(e) = state.inspected_entity()
-        && let Some(mut tr) = app.world.get_mut::<LocalTransform>(e)
-    {
-        *tr = initial;
-        if (x - start_x).abs() < 3.0 { return; }
-        let rot = |axis: usize| {
-            let mut deg = quat_to_euler_deg(initial.rotation);
-            deg[axis] += rot_delta;
-            euler_deg_to_quat(deg)
-        };
-        match kind {
-            "Pos_X" => tr.translation[0] += delta,
-            "Pos_Y" => tr.translation[1] += delta,
-            "Pos_Z" => tr.translation[2] += delta,
-            "Rot_X" => tr.rotation = rot(0),
-            "Rot_Y" => tr.rotation = rot(1),
-            "Rot_Z" => tr.rotation = rot(2),
-            "Scale_X" | "Scale_Y" | "Scale_Z" => {
-                let idx = match kind { "Scale_X" => 0, "Scale_Y" => 1, _ => 2 };
-                tr.scale = crate::inspector_actions::scaled_axes(initial.scale, idx, initial.scale[idx] + delta, state.uniform_scale_lock);
-            }
-            _ => {}
-        }
-    }
 }
 
 pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {

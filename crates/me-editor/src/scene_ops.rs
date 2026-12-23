@@ -700,13 +700,8 @@ impl EditorState {
     }
 
     pub fn toggle_active_selected(&mut self, app: &mut App) {
-        let Some(e) = self.selected else { return };
-        let next = !app.world.get::<SceneActive>(e).map(|a| a.0).unwrap_or(true);
-        app.world.entity_mut(e).insert(SceneActive(next));
-        if !next && self.is_playing { me_scene::SceneScriptHost::invalidate_deactivated_particle_targets(&mut app.world, e); }
-        self.scene_dirty = true;
-        app.tick_edit_only();
-        self.log("INFO", if next { "Activated GameObject" } else { "Deactivated GameObject" });
+        use crate::inspector_actions::header;
+        header::apply(self, app, header::Change::ToggleActive, true);
     }
 
     pub fn begin_rename_selected(&mut self, app: &App) {
@@ -788,22 +783,9 @@ impl EditorState {
     }
 
     pub(crate) fn edit_transform(&mut self, app: &mut App, e: Entity, f: impl FnOnce(&mut LocalTransform), label: &str) {
-        let Some(before) = app.world.get::<LocalTransform>(e).copied() else { return };
-        let mut tr = before;
+        let Some(mut tr) = app.world.get::<LocalTransform>(e).copied() else { return };
         f(&mut tr);
-        if tr == before { return; }
-        if tr.translation != before.translation && crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, e, "transform.translation") {
-            self.status_message = "Nested placement is locked in the scene".into();
-            return;
-        }
-        let mut ops = vec![SceneOp::SetTransform { entity_bits: e.to_bits(), translation: tr.translation, rotation: tr.rotation, scale: tr.scale }];
-        if self.tools.tl_auto_key {
-            let mut tl = app.world.get::<TimelinePlayer>(e).cloned().unwrap_or_else(crate::inspector_actions::components::timeline);
-            if let Some(p) = crate::timeline_panel::preview::current(self).filter(|p| p.owner == e) { tl.time = p.time; }
-            tl.record_transform(&tr);
-            ops.push(crate::canvas_ops::edit_op(e, me_scene::CanvasComponentEdit::Timeline(Some(Box::new(tl)))));
-        }
-        self.commit_tx(app, TransactionBatch { label: label.into(), ops });
+        self.commit_transforms(app, [(e, tr)], label);
     }
 
     pub fn add_component_selected(&mut self, app: &mut App, kind: &str) {

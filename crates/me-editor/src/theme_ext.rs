@@ -455,16 +455,10 @@ pub fn build_ide_theme() -> Theme {
 }
 
 pub fn quat_to_euler_deg(q: [f32; 4]) -> [f32; 3] {
-    let [x, y, z, w] = q;
-    let sinr_cosp = 2.0 * (w * x + y * z);
-    let cosr_cosp = 1.0 - 2.0 * (x * x + y * y);
-    let roll = sinr_cosp.atan2(cosr_cosp);
-    let sinp = (2.0 * (w * y - z * x)).clamp(-1.0, 1.0);
-    let pitch = sinp.asin();
-    let siny_cosp = 2.0 * (w * z + x * y);
-    let cosy_cosp = 1.0 - 2.0 * (y * y + z * z);
-    let yaw = siny_cosp.atan2(cosy_cosp);
-    [roll.to_degrees(), pitch.to_degrees(), yaw.to_degrees()]
+    let rotation = Quat::from_array(q);
+    if !rotation.is_finite() || rotation.length_squared() <= f32::EPSILON { return [0.0; 3]; }
+    let (y, x, z) = rotation.normalize().to_euler(me_base::EulerRot::YXZ);
+    [x.to_degrees(), y.to_degrees(), z.to_degrees()]
 }
 
 pub fn euler_deg_to_quat(deg: [f32; 3]) -> [f32; 4] {

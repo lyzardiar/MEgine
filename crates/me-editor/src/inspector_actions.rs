@@ -5,21 +5,22 @@
 use crate::asset_db::{MaterialMapUi, material_inspector};
 use crate::color_picker::{apply_color, current_color, SWATCHES};
 use crate::state::{
-    euler_deg_to_quat, quat_to_euler_deg, ColorTarget, CompKind, EditorState, FocusedInput,
+    ColorTarget, CompKind, EditorState, FocusedInput,
     OpenMenu, PreviewMode, UNITY_LAYERS, UNITY_TAGS,
 };
 use components::Value;
 use crate::inspector_components::animator;
-use me_scene::CanvasComponentEdit as Edit;
+use header::Change;
 
 pub(crate) mod components;
 pub(crate) mod fields;
+pub(crate) mod header;
+pub(crate) mod transforms;
 use me_app::App;
-use me_ecs::LocalTransform;
 use me_render::{
     Camera3D, DebugViewMode, SceneRenderer, ShadowCastingMode,
 };
-use me_scene::{SceneActive, SceneLayer, SceneName, SceneOp, SceneStatic, SceneTag, TransactionBatch};
+use me_scene::{SceneName, SceneOp, TransactionBatch};
 
 pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
     match name {
@@ -179,7 +180,7 @@ pub fn handle_inspector_command(
             return true;
         }
         "InspEntityName" => {
-            if let Some(e) = state.inspected_entity() {
+            if let &[e] = state.inspected_entities() && !state.locked_entities.contains(&e.to_bits()) {
                 state.insp_name_draft = app.world.get::<SceneName>(e).map(|n| n.0.clone()).unwrap_or_default();
                 state.focused_input = FocusedInput::InspectorName;
             }
@@ -215,15 +216,8 @@ pub fn handle_inspector_command(
 
     let locked = state.locked_entities.contains(&e.to_bits());
     match name {
-        "InspActiveToggle" if !locked => {
-            let next = !app.world.get::<SceneActive>(e).is_none_or(|a| a.0);
-            crate::canvas_ops::edit_components(state, app, e, "Set Active", [Edit::Active(Some(SceneActive(next)))]);
-            if !next && state.is_playing { me_scene::SceneScriptHost::invalidate_deactivated_particle_targets(&mut app.world, e); }
-        }
-        "InspStaticToggle" if !locked => {
-            let next = !app.world.get::<SceneStatic>(e).is_some_and(|s| s.0);
-            crate::canvas_ops::edit_components(state, app, e, "Set Static", [Edit::Static(Some(SceneStatic(next)))]);
-        }
+        "InspActiveToggle" => header::apply(state, app, Change::ToggleActive, false),
+        "InspStaticToggle" => header::apply(state, app, Change::ToggleStatic, false),
         "MrEnabledToggle" => fields::mesh(state, app, e, |m| m.enabled = !m.enabled),
         "MrRecvShadowsToggle" => fields::mesh(state, app, e, |m| m.receive_shadows = !m.receive_shadows),
         "MrDynOccToggle" => fields::mesh(state, app, e, |m| m.dynamic_occlusion = !m.dynamic_occlusion),
@@ -274,19 +268,11 @@ pub fn handle_inspector_command(
             } else if let Some(i) = other.strip_prefix("SetTag_").and_then(|s| s.parse::<usize>().ok())
                 && let Some(&tag) = UNITY_TAGS.get(i)
             {
-                if app.world.get::<SceneTag>(e).is_none_or(|old| old.0 != tag) {
-                    crate::canvas_ops::edit_components(state, app, e, "Set Tag", [Edit::Tag(Some(SceneTag(tag.into())))]);
-                }
+                header::apply(state, app, Change::Tag(tag), false);
             } else if let Some(i) = other.strip_prefix("SetLayer_").and_then(|s| s.parse::<usize>().ok())
                 && let Some(&(lid, _)) = UNITY_LAYERS.get(i)
             {
-                if crate::inspector_components::physics_3d::has_physics(&app.world, e) {
-                    crate::inspector_components::physics_3d::set_layer(state, app, e, lid);
-                    return true;
-                }
-                if app.world.get::<SceneLayer>(e).map_or(0, |layer| layer.0) != lid {
-                    crate::canvas_ops::edit_components(state, app, e, "Set Layer", [Edit::Layer(Some(lid))]);
-                }
+                header::apply(state, app, Change::Layer(lid), false);
             } else {
                 return false;
             }
@@ -318,7 +304,8 @@ fn set_all_folds(state: &mut EditorState, collapsed: bool) {
 pub fn commit_inspector_name(state: &mut EditorState, app: &mut App) {
     state.focused_input = FocusedInput::None;
     let new_name = state.insp_name_draft.trim().to_owned();
-    let Some(e) = state.inspected_entity() else { return };
+    let &[e] = state.inspected_entities() else { return };
+    if state.locked_entities.contains(&e.to_bits()) { return; }
     if new_name.is_empty() || app.world.get::<SceneName>(e).is_some_and(|name| name.0 == new_name) {
         return;
     }
@@ -329,26 +316,11 @@ pub fn commit_inspector_name(state: &mut EditorState, app: &mut App) {
     let _ = state.commit_tx(app, batch);
 }
 
-fn transform_number(state: &EditorState, app: &App, field: &str) -> Option<f32> {
-    let transform = app.world.get::<LocalTransform>(state.inspected_entity()?)?;
-    let (kind, axis) = field.split_once('_')?;
-    let axis = match axis { "X" => 0, "Y" => 1, "Z" => 2, _ => return None };
-    match kind {
-        "Pos" => Some(transform.translation[axis]),
-        "Rot" => Some(quat_to_euler_deg(transform.rotation)[axis]),
-        "Scale" => Some(transform.scale[axis]),
-        _ => None,
-    }
-}
-
 pub(crate) fn begin_number_edit(state: &mut EditorState, app: &App, field: &str) {
-    if field.starts_with("Pos_") && state.inspected_entity().is_some_and(|entity| crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, entity, "transform.translation")) {
-        state.status_message = "Nested placement is locked in the scene".into();
-        return;
-    }
     if !material_inspector::active(state) && state.inspected_entity().is_none_or(|e| state.locked_entities.contains(&e.to_bits())) { return; }
-    let draft = if let Some(param) = animator::number(field) { param.read(state, app) }
-        else { transform_number(state, app, field).or_else(|| fields::read(state, app, field)).map(|v| v.to_string()) };
+    let draft = if let Some(axis) = transforms::Axis::parse(field) { axis.draft(state, app) }
+        else if let Some(param) = animator::number(field) { param.read(state, app) }
+        else { fields::read(state, app, field).map(|v| v.to_string()) };
     let Some(draft) = draft else { return; };
     state.numeric_field = Some(field.into());
     state.numeric_draft = draft;
@@ -360,7 +332,9 @@ pub(crate) fn finite_number(input: &str) -> Option<f32> {
     input.trim().parse::<f32>().ok().filter(|value| value.is_finite())
 }
 
-pub(crate) fn valid_number(field: &str, input: &str) -> bool {
+pub(crate) fn valid_number(field: &str, state: &EditorState) -> bool {
+    let input = &state.numeric_draft;
+    if input == transforms::MIXED && state.canvas_replace_draft && transforms::Axis::parse(field).is_some() { return true; }
     if matches!(animator::number(field), Some(animator::Number::Int(_))) { input.trim().parse::<i32>().is_ok() }
     else { finite_number(input).is_some() }
 }
@@ -379,25 +353,12 @@ pub(crate) fn scaled_axes(mut scale: [f32; 3], axis: usize, value: f32, linked: 
 }
 
 pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
-    if state.numeric_field.as_deref().is_some_and(|field| crate::insp_widgets::is_number_field(field) && !valid_number(field, &state.numeric_draft)) { return; }
+    if state.numeric_field.as_deref().is_some_and(|field| crate::insp_widgets::is_number_field(field) && !valid_number(field, state)) { return; }
     state.focused_input = FocusedInput::None;
     let Some(field) = state.numeric_field.take() else { return };
     state.canvas_replace_draft = false;
     if let Some(param) = animator::number(&field) { param.commit(state, app); return; }
     let Some(val) = finite_number(&state.numeric_draft) else { return };
-    if fields::set(state, app, &field, val, false) || transform_number(state, app, &field) == Some(val) { return; }
-    let uniform = state.uniform_scale_lock;
-    let update = |tr: &mut LocalTransform| match field.as_str() {
-            "Pos_X" => tr.translation[0] = val,
-            "Pos_Y" => tr.translation[1] = val,
-            "Pos_Z" => tr.translation[2] = val,
-            "Rot_X" => { let mut d = quat_to_euler_deg(tr.rotation); d[0] = val; tr.rotation = euler_deg_to_quat(d); }
-            "Rot_Y" => { let mut d = quat_to_euler_deg(tr.rotation); d[1] = val; tr.rotation = euler_deg_to_quat(d); }
-            "Rot_Z" => { let mut d = quat_to_euler_deg(tr.rotation); d[2] = val; tr.rotation = euler_deg_to_quat(d); }
-            "Scale_X" => tr.scale = scaled_axes(tr.scale, 0, val, uniform),
-            "Scale_Y" => tr.scale = scaled_axes(tr.scale, 1, val, uniform),
-            "Scale_Z" => tr.scale = scaled_axes(tr.scale, 2, val, uniform),
-            _ => {}
-    };
-    if let Some(entity) = state.inspected_entity() { state.edit_transform(app, entity, update, "edit_transform_num"); }
+    if let Some(axis) = transforms::Axis::parse(&field) { axis.apply(state, app, val); }
+    else { fields::set(state, app, &field, val, false); }
 }

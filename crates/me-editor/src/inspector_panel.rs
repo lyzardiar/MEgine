@@ -35,7 +35,7 @@ pub(crate) mod script_actions;
 pub(crate) mod script_ui;
 
 use crate::insp_widgets::{
-    checkbox_box, checkbox_row, color_swatch_btn, component_header, field_box,
+    checkbox_value, checkbox_row, color_swatch_btn, component_header, field_box,
     picker_field, prop_row, section_body, inspector_slider, FIELD_H,
 };
 use crate::inspector_components::{build_asset_inspector, build_extended_components};
@@ -44,17 +44,17 @@ use crate::mesh_inspector::{
     attach_dual_preview_drawer, build_unity_mesh_sections, resolve_mesh_meta, PREVIEW_FOOT_H,
     PREVIEW_HDR_H, PREVIEW_VP_H,
 };
-use crate::state::{layer_name, quat_to_euler_deg, EditorState, FocusPanel, FocusedInput, OpenMenu};
+use crate::inspector_actions::{header, transforms};
+use crate::state::{layer_name, EditorState, FocusPanel, FocusedInput, OpenMenu};
 use crate::theme_ext::pk;
 use me_app::App;
-use me_ecs::LocalTransform;
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight};
 #[path = "inspector_prefab.rs"]
 pub(crate) mod prefab;
 #[path = "inspector_prefab_nested_asset.rs"]
 pub(crate) mod nested_asset;
 
-use me_scene::{SceneActive, SceneLayer, SceneName, SceneStatic, SceneTag};
+use me_scene::SceneName;
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
@@ -126,7 +126,10 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     }
 
     let sel = state.inspected_entity().filter(|e| app.world.get_entity(*e).is_ok());
-    let mesh_comp = sel.and_then(|e| app.world.get::<MeshRenderer>(e).copied());
+    let targets = state.inspected_entities();
+    let multiple = targets.len() > 1;
+    let locked = targets.iter().any(|e| state.locked_entities.contains(&e.to_bits()));
+    let mesh_comp = sel.filter(|_| !multiple).and_then(|e| app.world.get::<MeshRenderer>(e).copied());
     let preview_h = if mesh_comp.is_some() {
         if state.show_material_preview {
             PREVIEW_HDR_H + PREVIEW_VP_H + PREVIEW_FOOT_H + 1.0
@@ -177,22 +180,28 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         tree.add_child(content, banner);
     }
 
-    prefab::build_banner(tree, app, state, content, e, w);
-    crate::inspector_virtual_list::banner(tree, app, state, content, e, w);
+    if !multiple {
+        prefab::build_banner(tree, app, state, content, e, w);
+        crate::inspector_virtual_list::banner(tree, app, state, content, e, w);
+    }
 
     // Unity Header Row 1: [x] Active | Icon | Editable Name | [ ] Static
     let name = app.world.get::<SceneName>(e).map(|n| n.0.clone()).unwrap_or_else(|| format!("Entity#{}", e.index()));
-    let active = app.world.get::<SceneActive>(e).map(|a| a.0).unwrap_or(true);
-    let is_static = app.world.get::<SceneStatic>(e).map(|s| s.0).unwrap_or(false);
+    let active = header::common(state, app, header::active);
+    let is_static = header::common(state, app, header::is_static);
     let start = tree.get(content).unwrap().children.len();
     let hdr = kit::row(tree, "InspNameRow", 30.0, 3.0, [10.0, 10.0]);
-    let act_cb = checkbox_box(tree, "InspActiveToggle", active);
+    let act_cb = checkbox_value(tree, "InspActiveToggle", active, !locked);
     tree.add_child(hdr, act_cb);
-    prefab::decorate_header_field(tree, app, state, e, w, "active");
-    let (glyph, color) = node_icon(app, e);
+    if !multiple { prefab::decorate_header_field(tree, app, state, e, w, "active"); }
+    let (glyph, color) = if multiple { (ic::LAYERS, pk::IC_NODE) } else { node_icon(app, e) };
     let i = kit::icon(tree, "InspNameRow::ic", glyph, 14.0, color);
     tree.add_child(hdr, i);
-    if state.focused_input == FocusedInput::InspectorName {
+    if multiple {
+        let label = if w < 260.0 { format!("{} selected", targets.len()) } else { format!("{} GameObjects", targets.len()) };
+        let count = kit::text_grow(tree, "InspSelectionCount", &label, 12.0, pk::HI, FontKind::SansSemibold);
+        tree.add_child(hdr, count);
+    } else if state.focused_input == FocusedInput::InspectorName {
         let inp = tree.spawn(
             "InspEntityName",
             WidgetKind::TextInput {
@@ -223,27 +232,33 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         tree.add_child(field, t);
         tree.add_child(hdr, field);
     }
-    prefab::decorate_header_field(tree, app, state, e, w, "name");
-    let st_cb = checkbox_box(tree, "InspStaticToggle", is_static);
+    if !multiple { prefab::decorate_header_field(tree, app, state, e, w, "name"); }
+    let st_cb = checkbox_value(tree, "InspStaticToggle", is_static, !locked);
     tree.add_child(hdr, st_cb);
-    let st_lbl = kit::text(tree, "InspStaticToggle::lbl", "Static", 11.0, if is_static { pk::HI } else { pk::MUTED }, FontKind::Sans, None);
+    let st_lbl = kit::text(tree, "InspStaticToggle::lbl", "Static", 11.0, if is_static == Some(true) { pk::HI } else { pk::MUTED }, FontKind::Sans, None);
     tree.add_child(hdr, st_lbl);
     tree.add_child(content, hdr);
 
     // Unity Header Row 2: Tag dropdown | Layer dropdown
-    let tag_str = app.world.get::<SceneTag>(e).map(|t| if t.0.is_empty() { "Untagged" } else { t.0.as_str() }).unwrap_or("Untagged");
-    let layer = app.world.get::<SceneLayer>(e).map_or(0, |l| l.0);
-    let physics_3d = crate::inspector_components::physics_3d::has_physics(&app.world, e);
-    let physics = physics_3d || crate::physics_2d::has_physics(&app.world, e);
-    let layer_str = if physics_3d { crate::inspector_components::physics_3d::layer_label(layer) } else if physics { crate::physics_2d::layer_label(layer) } else { layer_name(layer).into() };
+    let tag_str = header::common(state, app, header::tag).unwrap_or(transforms::MIXED);
+    let layer = header::common(state, app, header::layer);
+    let physics_3d = !multiple && crate::inspector_components::physics_3d::has_physics(&app.world, e);
+    let physics = targets.iter().any(|&t| crate::inspector_components::physics_3d::has_physics(&app.world, t) || crate::physics_2d::has_physics(&app.world, t));
+    let layer_str = match layer {
+        Some(layer) if physics_3d => crate::inspector_components::physics_3d::layer_label(layer),
+        Some(layer) if physics => crate::physics_2d::layer_label(layer),
+        Some(layer) => layer_name(layer).into(),
+        None => transforms::MIXED.into(),
+    };
     let meta = kit::row(tree, "InspTagLayerRow", 30.0, 6.0, [10.0, 10.0]);
     let tl = kit::text(tree, "InspTag::l", "Tag", 11.5, pk::MUTED, FontKind::Sans, None);
     let tf = picker_field(tree, state, "InspTagPick", None, tag_str, state.open_menu == OpenMenu::TagPick);
     let ll = kit::text(tree, "InspLayer::l", "Layer", 11.5, pk::MUTED, FontKind::Sans, None);
     let layer_id = if physics_3d { "InspLayerBtn" } else if physics && state.is_playing { "InspLayerPick::readonly" } else { "InspLayerPick" };
     let lf = picker_field(tree, state, layer_id, None, &layer_str, matches!(state.open_menu, OpenMenu::LayerPick | OpenMenu::PhysicsLayers | OpenMenu::Physics3dLayers));
-    if physics_3d && state.is_playing { crate::inspector_components::physics_3d::make_readonly(tree, lf); }
-    if physics_3d && layer > 31 { tree.set_style(lf, UiStyle { border_color: pk::ERR, ..tree.get(lf).unwrap().style }); }
+    if locked { crate::inspector_components::physics_3d::make_readonly(tree, tf); }
+    if locked || physics && state.is_playing { crate::inspector_components::physics_3d::make_readonly(tree, lf); }
+    if physics_3d && layer.is_some_and(|l| l > 31) { tree.set_style(lf, UiStyle { border_color: pk::ERR, ..tree.get(lf).unwrap().style }); }
     tree.add_child(meta, tl);
     tree.add_child(meta, tf);
     tree.add_child(content, meta);
@@ -259,10 +274,8 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     }
 
     // Transform component (with Unity `⋮` kebab menu!)
-    if let Some(tr) = app.world.get::<LocalTransform>(e).filter(|_| app.world.get::<me_scene::RectTransform>(e).is_none()
-        && app.world.get::<me_ecs::tilemap::Tilemap>(e).is_none()
-        && (!state.is_playing || app.world.get::<me_ecs::tilemap::Grid2D>(e).is_none())
-        || app.world.get::<me_scene::UiCanvas>(e).is_some_and(|canvas| canvas.render_mode == me_scene::CanvasRenderMode::WorldSpace)) {
+    if locked { crate::insp_widgets::property_message(tree, content, "InspSelectionLocked", "Locked in Hierarchy", pk::MUTED); }
+    if targets.iter().all(|&t| transforms::visible(state, app, t)) {
         let open = !state.fold_transform;
         component_header(
             tree,
@@ -274,13 +287,20 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
             open,
             Some(("CompMenu_Transform", ic::MORE_VERTICAL)),
         );
-        if open {
+        if open && let Some([position, rotation, scale]) = transforms::common(state, app) {
             let sec = section_body(tree, "InspTransformBody");
             tree.add_child(content, sec);
-            vec3_row(tree, state, sec, "Pos", "Position", tr.translation, false);
-            vec3_row(tree, state, sec, "Rot", "Rotation", quat_to_euler_deg(tr.rotation), false);
-            vec3_row(tree, state, sec, "Scale", "Scale", tr.scale, true);
+            vec3_row(tree, state, sec, "Pos", "Position", position, locked);
+            vec3_row(tree, state, sec, "Rot", "Rotation", rotation, locked);
+            vec3_row(tree, state, sec, "Scale", "Scale", scale, locked);
         }
+    }
+
+    if multiple {
+        crate::inspector_style::sections(tree, content, start);
+        tree.add_child(body, content);
+        tree.add_child(outer, body);
+        return outer;
     }
 
     crate::inspector_sorting_group::build(tree, app, state, content, e, w);
@@ -449,9 +469,9 @@ fn node_icon(app: &App, e: me_ecs::Entity) -> (char, [f32; 4]) {
     }
 }
 
-fn vec3_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, prefix: &str, label: &str, v: [f32; 3], scale_lock: bool) {
+fn vec3_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, prefix: &str, label: &str, v: [Option<f32>; 3], locked: bool) {
     let (row, axes) = crate::insp_widgets::property_rows(tree, parent, &format!("{prefix}_Row"), label, 3.0 * 54.0 + 2.0 * 4.0, 4.0);
-    if scale_lock {
+    if prefix == "Scale" {
         let lb = kit::icon_btn(
             tree,
             state,
@@ -471,7 +491,14 @@ fn vec3_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, prefix: &s
     }
     let mut error_axis = None;
     for (ax, color, val) in [("X", pk::AXIS_X, v[0]), ("Y", pk::AXIS_Y, v[1]), ("Z", pk::AXIS_Z, v[2])] {
-        if crate::insp_widgets::number_box(tree, state, axes, &format!("Scrub_{prefix}_{ax}"), val, Some((ax, color))) { error_axis = Some(ax); }
+        let id = format!("Scrub_{prefix}_{ax}");
+        let axis = Some((ax, color));
+        let invalid = match val {
+            Some(v) => crate::insp_widgets::number_box(tree, state, axes, &id, v, axis),
+            None => crate::insp_widgets::number_text(tree, state, axes, &id, transforms::MIXED.into(), false, axis),
+        };
+        if locked && let Some(&field) = tree.get(axes).unwrap().children.last() { crate::inspector_components::physics_3d::make_readonly(tree, field); }
+        if invalid { error_axis = Some(ax); }
     }
     if let Some(axis) = error_axis {
         crate::insp_widgets::property_message(tree, parent, &format!("{prefix}_Error"), &format!("{label} {axis}: enter a finite number."), pk::ERR);

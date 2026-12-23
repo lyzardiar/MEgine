@@ -20,7 +20,8 @@ use crate::state::audio;
 use me_ecs::ParentEntity;
 use me_physics::{BodyKind, Collider3D, ColliderShape3D, RigidBody3D};
 use me_render::{ExtractedScene, MeshRenderer, ShadowCastingMode};
-use me_scene::{SceneLayer, SceneTag, TransactionLog};
+use me_scene::TransactionLog;
+use crate::inspector_actions::header;
 use me_ui::icons::lucide as ic;
 use me_ui::{UiNodeId, UiRect, UiTree};
 
@@ -407,20 +408,20 @@ pub fn attach_active_popover(
             return;
         }
         OpenMenu::TagPick => {
-            let cur = state.inspected_entity().and_then(|e| app.world.get::<SceneTag>(e)).map(|t| t.0.as_str()).unwrap_or("Untagged");
+            let cur = header::common(state, app, header::tag);
             let items = UNITY_TAGS
                 .iter()
                 .enumerate()
-                .map(|(i, &lbl)| item_ex(TAG_IDS[i], Some(ic::TAG), lbl, "", true, cur == lbl || (cur.is_empty() && i == 0)))
+                .map(|(i, &lbl)| item_ex(TAG_IDS[i], Some(ic::TAG), lbl, "", true, cur == Some(lbl)))
                 .collect();
             ("InspTagPick", items)
         }
         OpenMenu::LayerPick => {
-            let cur = state.inspected_entity().and_then(|e| app.world.get::<SceneLayer>(e)).map(|l| l.0).unwrap_or(0);
+            let cur = header::common(state, app, header::layer);
             let items = UNITY_LAYERS
                 .iter()
                 .enumerate()
-                .map(|(i, &(lid, lbl))| item_ex(LAYER_IDS[i], None, lbl, format!("Layer {lid}"), true, cur == lid))
+                .map(|(i, &(lid, lbl))| item_ex(LAYER_IDS[i], None, lbl, format!("Layer {lid}"), true, cur == Some(lid)))
                 .collect();
             ("InspLayerPick", items)
         }

@@ -1,6 +1,117 @@
 use super::*;
 use me_scene::SceneName;
 
+fn text<'a>(tree: &'a UiTree, id: &str) -> &'a str {
+    let WidgetKind::Label { text, .. } = &node(tree, id).kind else { panic!("{id}") };
+    text
+}
+
+#[test]
+fn mixed_transform_exact_edit_is_explicit_axis_local_and_undoable() {
+    for width in [200.0, 320.0, 440.0] {
+        let (mut p, [a, b, c, ..]) = Probe::hierarchy(width);
+        let first = LocalTransform { translation: [1.0, 2.0, -3.0], scale: [2.0, 3.0, -4.0], ..LocalTransform::IDENTITY };
+        let last = LocalTransform { translation: [9.0, 2.0, 4.0], scale: [1.0, 5.0, 0.0], ..LocalTransform::IDENTITY };
+        p.app.world.entity_mut(a).insert(first);
+        p.app.world.entity_mut(b).insert(last);
+        p.pick(a, ModifiersState::empty());
+        p.pick(b, ModifiersState::CONTROL);
+        let tree = p.tree();
+        label_fits(&tree, "InspSelectionCount");
+        assert_eq!(text(&tree, "Scrub_Pos_X::v"), "—");
+        assert_ne!(text(&tree, "Scrub_Pos_Y::v"), "—");
+        assert_eq!(text(&tree, "Scrub_Pos_Z::v"), "—");
+        assert!(!tree.iter().any(|(_, n)| n.name == "InspEntityName"));
+        p.click("Scrub_Pos_X");
+        assert_ne!(node(&p.tree(), "Scrub_Pos_X").style.border_color, pk::ERR);
+        p.tap(KeyCode::Enter);
+        assert_eq!(p.history(), (0, 0));
+        assert_eq!(p.transform(a), first);
+        p.click("InspLockBtn");
+        p.pick(c, ModifiersState::empty());
+        p.click("Scrub_Pos_X");
+        p.replace_number("9");
+        p.tap(KeyCode::Enter);
+        assert_eq!(p.history(), (1, 0));
+        assert_eq!(p.transform(a).translation, [9.0, 2.0, -3.0]);
+        assert_eq!(p.transform(b), last);
+        p.click("InspUniformScaleBtn");
+        p.click("Scrub_Scale_X");
+        p.replace_number("-4");
+        p.tap(KeyCode::Enter);
+        assert_eq!(p.history(), (2, 0));
+        assert_eq!(p.transform(a).scale, [-4.0, -6.0, 8.0]);
+        assert_eq!(p.transform(b).scale, [-4.0, -20.0, 0.0]);
+        assert_eq!(p.transform(c), LocalTransform::IDENTITY);
+        p.state.undo(&mut p.app).unwrap();
+        assert_eq!(p.transform(a).scale, first.scale);
+        assert_eq!(p.transform(b), last);
+        p.state.undo(&mut p.app).unwrap();
+        assert_eq!(p.transform(a), first);
+        p.state.redo(&mut p.app).unwrap();
+        assert_eq!(p.transform(a).translation, [9.0, 2.0, -3.0]);
+    }
+}
+
+#[test]
+fn mixed_scrub_is_relative_atomic_cancelable_and_auto_keys_the_group() {
+    let (mut p, [a, b, c, ..]) = Probe::hierarchy(320.0);
+    p.app.world.get_mut::<LocalTransform>(a).unwrap().translation[0] = 9.0;
+    p.pick(a, ModifiersState::empty());
+    p.pick(b, ModifiersState::CONTROL);
+    for cancel in 0..5 {
+        let start = p.press("Scrub_Pos_X");
+        p.drag(start, 25.0);
+        p.drag(start, 100.0);
+        assert_eq!([a, b].map(|e| p.transform(e).translation[0]), [11.0, 2.0]);
+        match cancel {
+            0 => p.tap(KeyCode::Escape),
+            1 => p.input.handle_window_focus_lost(&mut p.state, &mut p.app),
+            2 => { p.state.locked_entities.insert(a.to_bits()); }
+            3 => p.key(KeyCode::KeyZ, ModifiersState::CONTROL, None),
+            _ => p.state.select_entities(crate::selection::Selection::group(vec![c, b]), &p.app),
+        }
+        p.release();
+        p.state.locked_entities.clear();
+        assert_eq!([a, b, c].map(|e| p.transform(e).translation[0]), [9.0, 0.0, 0.0]);
+        assert_eq!(p.history(), (0, 0), "cancel {cancel}");
+    }
+    p.state.select_entities(crate::selection::Selection::group(vec![a, b]), &p.app);
+    p.state.tools.tl_auto_key = true;
+    let start = p.press("Scrub_Pos_X");
+    p.drag(start, -50.0);
+    p.release();
+    assert_eq!([a, b].map(|e| p.transform(e).translation[0]), [8.0, -1.0]);
+    assert_eq!(p.history(), (1, 0));
+    for e in [a, b] { assert!(p.app.world.get::<me_anim::TimelinePlayer>(e).is_some()); }
+    p.state.undo(&mut p.app).unwrap();
+    assert_eq!([a, b].map(|e| p.transform(e).translation[0]), [9.0, 0.0]);
+    for e in [a, b] { assert!(p.app.world.get::<me_anim::TimelinePlayer>(e).is_none()); }
+}
+
+#[test]
+fn inspector_rotation_round_trips_unity_zxy_and_changes_only_the_edited_angle() {
+    use crate::state::{euler_deg_to_quat, quat_to_euler_deg};
+    use me_base::Quat;
+    for angles in [[31.0, -77.0, 19.0], [90.0, 63.0, 121.0], [-90.0, 48.0, 160.0], [179.0, 170.0, -30.0]] {
+        let q = euler_deg_to_quat(angles);
+        let back = euler_deg_to_quat(quat_to_euler_deg(q));
+        assert!(Quat::from_array(q).dot(Quat::from_array(back)).abs() > 0.999999, "{angles:?}");
+    }
+    let (mut p, [a, b, ..]) = Probe::hierarchy(320.0);
+    for (e, angles) in [(a, [31.0, -77.0, 19.0]), (b, [48.0, 86.0, 59.0])] {
+        p.app.world.get_mut::<LocalTransform>(e).unwrap().rotation = euler_deg_to_quat(angles);
+    }
+    p.pick(a, ModifiersState::empty());
+    p.pick(b, ModifiersState::CONTROL);
+    p.click("Scrub_Rot_Y");
+    p.replace_number("20");
+    p.tap(KeyCode::Enter);
+    for (e, angles) in [(a, [31.0, 20.0, 19.0]), (b, [48.0, 20.0, 59.0])] {
+        assert!(Quat::from_array(p.transform(e).rotation).dot(Quat::from_array(euler_deg_to_quat(angles))).abs() > 0.999999);
+    }
+}
+
 impl Probe {
     fn hierarchy(width: f32) -> (Self, [Entity; 5]) {
         let mut p = Self::new(width, "HeroSphere", None);
@@ -20,6 +131,49 @@ impl Probe {
         self.click_point(&tree, center(rect(&tree, &id)), &id);
         self.input.modifiers = ModifiersState::empty();
     }
+}
+
+#[test]
+fn mixed_header_toggles_tag_layer_reset_and_paste_respect_all_targets() {
+    use crate::inspector_actions::header;
+    let (mut p, [a, b, c, ..]) = Probe::hierarchy(320.0);
+    p.app.world.entity_mut(a).insert((me_scene::SceneActive(false), me_scene::SceneStatic(true), me_scene::SceneTag("Player".into()), me_scene::SceneLayer(7)));
+    p.app.world.get_mut::<LocalTransform>(c).unwrap().translation = [7.5, 3.5, -2.0];
+    p.pick(c, ModifiersState::empty());
+    p.menu("CompMenu_Transform", "CompCtx_Copy");
+    p.pick(a, ModifiersState::empty());
+    p.pick(b, ModifiersState::CONTROL);
+    let tree = p.tree();
+    for id in ["InspActiveToggle::mixed", "InspStaticToggle::mixed"] { node(&tree, id); }
+    for id in ["InspTagPick::lbl", "InspLayerPick::lbl"] { assert_eq!(text(&tree, id), "—"); }
+    p.click("InspActiveToggle");
+    p.click("InspStaticToggle");
+    p.menu("InspTagPick", "SetTag_2");
+    p.menu("InspLayerPick", "SetLayer_4");
+    p.menu("CompMenu_Transform", "CompCtx_Paste");
+    for e in [a, b] {
+        assert!(header::active(&p.app, e));
+        assert!(header::is_static(&p.app, e));
+        assert_eq!(header::tag(&p.app, e), crate::state::UNITY_TAGS[2]);
+        assert_eq!(header::layer(&p.app, e), crate::state::UNITY_LAYERS[4].0);
+        assert_eq!(p.transform(e), p.transform(c));
+    }
+    assert_eq!(p.history(), (5, 0));
+    p.menu("CompMenu_Transform", "CompCtx_ResetPosition");
+    assert_eq!([a, b].map(|e| p.transform(e)), [LocalTransform::IDENTITY; 2]);
+    p.state.undo(&mut p.app).unwrap();
+    p.state.locked_entities.insert(a.to_bits());
+    p.command("InspActiveToggle");
+    p.command("CompCtx_Reset");
+    assert_eq!(p.history(), (5, 1));
+    for e in [a, b] { assert!(header::active(&p.app, e)); assert_eq!(p.transform(e), p.transform(c)); }
+    for _ in 0..5 { p.state.undo(&mut p.app).unwrap(); }
+    assert!(!header::active(&p.app, a));
+    assert!(header::active(&p.app, b));
+    assert_eq!(header::layer(&p.app, a), 7);
+    assert_eq!(header::layer(&p.app, b), 0);
+    assert_eq!(header::tag(&p.app, a), "Player");
+    assert_eq!(header::tag(&p.app, b), "Untagged");
 }
 
 #[test]

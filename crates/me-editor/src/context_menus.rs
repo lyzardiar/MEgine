@@ -186,7 +186,8 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
     let kind = state.context_comp.unwrap_or(CompKind::Transform);
     let skin = state.inspected_entity().filter(|&e| app.world.get::<me_render::SkinnedMesh3D>(e).is_some());
     if kind == CompKind::MeshFilter && let Some(e) = skin { return crate::skinning_3d::model_actions(state, e, "SkinFilter_Rebind"); }
-    let editable = if crate::inspector_actions::components::supports(kind) { state.inspected_entity().is_some_and(|e| crate::inspector_actions::components::editable(state, e, kind)) }
+    let targets = state.inspected_entities();
+    let editable = if crate::inspector_actions::components::supports(kind) { !targets.is_empty() && targets.iter().all(|&e| crate::inspector_actions::components::editable(state, e, kind)) }
         else if kind == CompKind::NavLink3D { state.inspected_entity().is_some_and(|owner| crate::nav_actions::link::editable(state, app, owner)) }
         else { !state.is_playing || !matches!(kind, CompKind::GraphicEffect(_) | CompKind::NavAgent3D) };
     let reason = if !editable { if state.is_playing || state.is_paused { "Read-only while playing" } else { "Object is locked" } }
@@ -195,8 +196,9 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
         else { crate::inspector_camera_follow_2d::actions::camera_remove_reason(state, app, kind) };
     let can_remove = reason.is_empty() && !matches!(kind, CompKind::Transform | CompKind::Material);
     let can_reset = editable && (kind != CompKind::AudioListener || state.inspected_entity().and_then(|entity| app.world.get::<me_audio::AudioListener>(entity)).is_some_and(|listener| !listener.enabled));
-    let can_copy = crate::inspector_actions::components::supports(kind) && state.inspected_entity().is_some_and(|e| crate::inspector_actions::components::exists(app, e, kind));
-    let can_paste = editable && can_copy && state.copied_component.as_ref().is_some_and(|(source, _)| *source == kind);
+    let present = crate::inspector_actions::components::supports(kind) && targets.iter().all(|&e| crate::inspector_actions::components::exists(app, e, kind));
+    let can_copy = present && targets.len() == 1;
+    let can_paste = editable && present && state.copied_component.as_ref().is_some_and(|(source, _)| *source == kind);
     let can_add = crate::inspector_actions::components::can_paste_new(state, app);
     let remove = match kind { CompKind::RigidBody2D => "P2RemoveBody", CompKind::Collider2D => "P2RemoveCollider", _ => "CompCtx_Remove" };
     let mut entries = vec![
@@ -212,7 +214,7 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
         item("CompCtx_CollapseAll", Some(ic::CHEVRON_RIGHT), "Collapse All Components", ""),
     ];
     if kind == CompKind::Transform {
-        let locked = state.inspected_entity().is_some_and(|e| crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, e, "transform.translation"));
+        let locked = targets.iter().any(|&e| crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, e, "transform.translation"));
         entries.splice(1..1, [
             item_ex("CompCtx_ResetPosition", None, "Reset Position", if locked { "Nested placement is locked" } else { "" }, editable && !locked, false),
             item_ex("CompCtx_ResetRotation", None, "Reset Rotation", "", editable, false),

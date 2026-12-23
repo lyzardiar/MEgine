@@ -179,6 +179,17 @@ pub fn checkbox_box(tree: &mut UiTree, id: &str, checked: bool) -> UiNodeId {
     checkbox_control(tree, id, checked, true)
 }
 
+pub(crate) fn checkbox_value(tree: &mut UiTree, id: &str, value: Option<bool>, enabled: bool) -> UiNodeId {
+    let control = checkbox_control(tree, id, value == Some(true), enabled);
+    if value.is_none() {
+        let mark = tree.get(control).unwrap().children[0];
+        let line = tree.spawn(format!("{id}::mixed"), WidgetKind::Panel, UiStyle { width: Some(9.0), height: Some(2.0),
+            hit_test_transparent: true, fill_color: if enabled { pk::WHITE } else { pk::MUTED }, ..Default::default() });
+        tree.add_child(mark, line);
+    }
+    control
+}
+
 pub(crate) fn checkbox_control(tree: &mut UiTree, id: &str, checked: bool, enabled: bool) -> UiNodeId {
     let b = tree.spawn(
         id,
@@ -341,10 +352,10 @@ pub(crate) fn integer_box(tree: &mut UiTree, state: &EditorState, row: UiNodeId,
     number_text(tree, state, row, id, value.to_string(), false, None)
 }
 
-fn number_text(tree: &mut UiTree, state: &EditorState, row: UiNodeId, id: &str, text: String, invalid: bool, axis: Option<(&str, [f32; 4])>) -> bool {
+pub(crate) fn number_text(tree: &mut UiTree, state: &EditorState, row: UiNodeId, id: &str, text: String, invalid: bool, axis: Option<(&str, [f32; 4])>) -> bool {
     let field_id = number_control(id);
     let editing = state.focused_input == crate::state::FocusedInput::InspectorNumber && state.numeric_field.as_deref() == field_id;
-    let invalid = if editing { !crate::inspector_actions::valid_number(field_id.unwrap_or_default(), &state.numeric_draft) } else { invalid };
+    let invalid = if editing { !crate::inspector_actions::valid_number(field_id.unwrap_or_default(), state) } else { invalid };
     let grow = axis.is_some() || id.starts_with("Scrub_CtrlInt_");
     let focused = state.focused_input == crate::state::FocusedInput::None && state.canvas_controls.focus.as_deref() == Some(id);
     let field = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
@@ -406,7 +417,7 @@ pub(crate) fn slider_marks(tree: &mut UiTree, id: UiNodeId, w: f32, h: f32, t: f
 }
 
 pub(crate) fn is_transform_axis(field: &str) -> bool {
-    matches!(field.split_once('_'), Some(("Pos" | "Rot" | "Scale", "X" | "Y" | "Z")))
+    crate::inspector_actions::transforms::Axis::parse(field).is_some()
 }
 
 pub(crate) fn is_number_field(field: &str) -> bool {

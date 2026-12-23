@@ -149,7 +149,7 @@ pub(crate) fn editable(state: &EditorState, e: Entity, kind: Kind) -> bool {
 }
 
 pub(crate) fn can_paste_new(state: &EditorState, app: &App) -> bool {
-    state.copied_component.as_ref().is_some_and(|(kind, _)| state.inspected_entity().is_some_and(|e| blocked(state, app, e, *kind).is_empty()))
+    state.inspected_entities().len() == 1 && state.copied_component.as_ref().is_some_and(|(kind, _)| state.inspected_entity().is_some_and(|e| blocked(state, app, e, *kind).is_empty()))
 }
 
 pub(crate) fn kind_for_add(id: &str) -> Option<Kind> {
@@ -185,7 +185,7 @@ pub(crate) fn add(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind)
 
 pub(crate) fn commit(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind, value: Value, verb: &str) {
     if !editable(state, e, kind) || app.world.get_entity(e).is_err() { return; }
-    if let Value::Transform(tr) = value { state.edit_transform(app, e, |live| *live = tr, verb); return; }
+    if let Value::Transform(tr) = value { super::transforms::edit(state, app, verb, |_| Some(tr)); return; }
     let before = Value::read(app, e, kind);
     if before.as_ref() == Some(&value) { return; }
     if let Value::Camera(camera) = &value && !crate::inspector_camera_stack_2d::replacement_allowed(&app.world, e, camera) {
@@ -246,6 +246,7 @@ pub(super) fn context(name: &str, state: &mut EditorState, app: &mut App, e: Ent
         return true;
     }
     let Some(kind) = state.context_comp.filter(|kind| supports(*kind)) else { return false; };
+    if state.inspected_entities().len() > 1 && (kind != Kind::Transform || name == "CompCtx_Copy") { return true; }
     if !exists(app, e, kind) { return true; }
     if (kind == Kind::MeshFilter || kind == Kind::MeshRenderer && name == "CompCtx_Remove") && app.world.get::<me_render::SkinnedMesh3D>(e).is_some() {
         state.status_message = "Mesh is bound to Skinned Mesh 3D. Use Rebind Model.".into();
@@ -260,11 +261,14 @@ pub(super) fn context(name: &str, state: &mut EditorState, app: &mut App, e: Ent
     if matches!(kind, Kind::RigidBody | Kind::Collider) && matches!(name, "CompCtx_Reset" | "CompCtx_Remove") { return false; }
     match name {
         "CompCtx_ResetPosition" | "CompCtx_ResetRotation" | "CompCtx_ResetScale" if kind == Kind::Transform => {
-            state.edit_transform(app, e, |tr| match name {
-                "CompCtx_ResetPosition" => tr.translation = [0.0; 3],
-                "CompCtx_ResetRotation" => tr.rotation = LocalTransform::IDENTITY.rotation,
-                _ => tr.scale = [1.0; 3],
-            }, name);
+            super::transforms::edit(state, app, name, |mut tr| {
+                match name {
+                    "CompCtx_ResetPosition" => tr.translation = [0.0; 3],
+                    "CompCtx_ResetRotation" => tr.rotation = LocalTransform::IDENTITY.rotation,
+                    _ => tr.scale = [1.0; 3],
+                }
+                Some(tr)
+            });
         }
         "CompCtx_Reset" => {
             if let Some(mut value) = Value::defaults(kind) {
