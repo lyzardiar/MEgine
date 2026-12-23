@@ -15,10 +15,11 @@ pub struct SkinBindPose3D;
 pub(super) struct ClipClock {
     time: f64,
     roundoff: f64,
+    cycles: f64,
 }
 
 impl ClipClock {
-    pub(super) fn at(time: f64) -> Self { Self { time, roundoff: 0.0 } }
+    pub(super) fn at(time: f64) -> Self { Self { time, ..Self::default() } }
 
     pub(super) fn seconds(&self) -> f64 { self.time }
 
@@ -40,6 +41,7 @@ impl ClipClock {
         self.time = next;
         if looping && duration > 0.0 {
             if next < 0.0 || (step > 0.0 && next >= duration) {
+                self.cycles += next.div_euclid(duration).abs();
                 self.time = next.rem_euclid(duration);
                 return true;
             }
@@ -195,8 +197,9 @@ impl AnimatorStateMachine {
         self.publish_controller_time(controller, duration);
         let mut exit_time = f64::from(controller.normalized_time);
         if finite(self.speed) * finite(speed) < 0.0 { exit_time = 1.0 - exit_time; }
+        let elapsed = self.skin.clock.cycles + exit_time;
         if crossed_loop { exit_time = 1.0; }
-        if let Some(index) = controller.take_matching_transition(exit_time) {
+        if let Some(index) = controller.take_matching_transition(exit_time, elapsed) {
             self.transition_skin_motion(controller, index);
         } else if let Some((index, _)) = controller.active_transition {
             controller.active_transition = self.fade.as_ref().and_then(|fade| {

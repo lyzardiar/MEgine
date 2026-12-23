@@ -127,6 +127,7 @@ pub(crate) fn retain_transitions(ctrl: &mut AnimatorController, mut keep: impl F
 pub(crate) fn reset_playhead(ctrl: &mut AnimatorController) {
     ctrl.current_state.clone_from(&ctrl.default_state);
     ctrl.state_time = 0.0;
+    ctrl.precise_state_time = 0.0;
     ctrl.normalized_time = 0.0;
     ctrl.active_transition = None;
     ctrl.base_y = None;
