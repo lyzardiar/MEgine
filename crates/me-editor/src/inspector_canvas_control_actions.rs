@@ -112,17 +112,20 @@ fn submit(state: &mut EditorState, app: &mut App, label: &str, ops: Vec<SceneOp>
     true
 }
 
-fn can_position(state: &EditorState, e: Entity, movement: Option<ScrollMove>) -> bool {
-    matches!(movement, Some(ScrollMove::Axis(_))) && state.inspected_entities() == [e] && !state.is_paused
-        && !state.canvas_fields_folded.contains(Control::Scroll.fold_id()) && !state.locked_entities.contains(&e.to_bits())
+fn can_adjust(state: &EditorState, e: Entity, control: Control) -> bool {
+    state.inspected_entities() == [e] && !state.is_paused && !state.canvas_fields_folded.contains(control.fold_id()) && !state.locked_entities.contains(&e.to_bits())
 }
 
 fn apply(state: &mut EditorState, app: &mut App, e: Entity, label: &str, edit: Edit, movement: Option<ScrollMove>) {
     let mut edits = ControlEdits::default();
-    let position = matches!(movement, Some(ScrollMove::Axis(_)));
-    if position && !can_position(state, e, movement) { return; }
+    let adjustment = match (&edit, movement) {
+        (_, Some(ScrollMove::Axis(_))) => Some(Control::Scroll),
+        (Edit::RectMask2D(Some(mask)), _) if app.world.get::<RectMask2D>(e).is_some_and(|old| old.enabled == mask.enabled && old.softness == mask.softness) => Some(Control::Mask),
+        _ => None,
+    };
+    if adjustment.is_some_and(|control| !can_adjust(state, e, control)) { return; }
     if edits.push(state, app, e, edit, movement).is_none() { return; }
-    if position { submit(state, app, label, edits.ops); }
+    if adjustment.is_some() { submit(state, app, label, edits.ops); }
     else { commit(state, app, label, edits.ops); }
 }
 
@@ -226,7 +229,7 @@ pub(crate) fn edit_field(state: &mut EditorState, app: &mut App, e: Entity, id: 
         if let Some(batch) = selection::field_ops(state, app, id, |_, _| Some(text.into())) { commit(state, app, &batch.label, batch.ops); }
         return true;
     }
-    if SOFTNESS.contains(&id) && !axis_editable(state, &app.world, e, id) { return true; }
+    if (PADDING.contains(&id) || SOFTNESS.contains(&id)) && !axis_editable(state, &app.world, e, id) { return true; }
     if !valid_draft(id, text) {
         if !SOFTNESS.contains(&id) { state.canvas_controls.flash = Some((e, id.into(), std::time::Instant::now())); }
         return true;
@@ -400,12 +403,10 @@ pub(crate) fn axis_editable(state: &EditorState, world: &World, e: Entity, id: &
         return selection::field_kind(id).is_some_and(|kind| selection::editable(state, world, kind) && !state.canvas_fields_folded.contains(kind.fold_id()))
             && (!id.starts_with("Input_InputEvent") || state.inspected_entities().iter().all(|&target| world.get::<UiInputField>(target).and_then(|input| event_field(input, id)).is_some()));
     }
-    if state.is_playing || state.is_paused || state.locked_entities.contains(&e.to_bits()) { return false; }
-    if SOFTNESS.contains(&id) {
-        return !state.is_playing && state.inspected_entity() == Some(e)
-            && !state.canvas_fields_folded.contains(Control::Mask.fold_id()) && world.get::<RectMask2D>(e).is_some();
+    if PADDING.contains(&id) || SOFTNESS.contains(&id) {
+        return (!state.is_playing || PADDING.contains(&id)) && can_adjust(state, e, Control::Mask) && world.get::<RectMask2D>(e).is_some();
     }
-    true
+    !state.is_playing && !state.is_paused && !state.locked_entities.contains(&e.to_bits())
 }
 
 pub(crate) fn softness_draft(state: &EditorState) -> Option<&str> {
