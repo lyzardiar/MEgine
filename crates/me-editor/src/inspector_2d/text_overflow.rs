@@ -28,14 +28,19 @@ fn selected(world: &World, entity: Entity) -> usize {
     MODES.iter().position(|(value, _)| *value == mode).unwrap()
 }
 
+fn shared(state: &EditorState, world: &World) -> Option<usize> {
+    let index = selected(world, state.inspected_entity()?);
+    state.inspected_entities().iter().all(|&e| selected(world, e) == index).then_some(index)
+}
+
 fn editable(state: &EditorState, entity: Entity) -> bool {
     !state.is_playing && !state.is_paused && !state.locked_entities.contains(&entity.to_bits())
 }
 
 pub(crate) fn build(tree: &mut UiTree, state: &EditorState, world: &World, body: UiNodeId, entity: Entity) {
     let row = if state.is_playing || state.is_paused { read_only_row(tree, body) } else { property_row(tree, body, ROW, "Overflow") };
-    let value = MODES[selected(world, entity)].1;
-    let field = if editable(state, entity) { picker_field(tree, state, PICK, None, value, picked(state)) } else {
+    let value = shared(state, world).map_or("—", |i| MODES[i].1);
+    let field = if editable(state, entity) && state.inspected_entities().iter().all(|&e| editable(state, e)) { picker_field(tree, state, PICK, None, value, picked(state)) } else {
         let field = field_box(tree, PICK, false);
         tree.get_mut(field).unwrap().kind = WidgetKind::Panel;
         let style = tree.get(field).unwrap().style;
@@ -93,14 +98,14 @@ pub(crate) fn in_view(state: &EditorState) -> bool {
 }
 
 pub(crate) fn entries(state: &EditorState, world: &World) -> Vec<MenuEntry> {
-    let Some(entity) = state.inspected_entity().filter(|e| Some(*e) == state.text_overflow_picker_owner && editable(state, *e) && world.get::<UiText>(*e).is_some()) else { return Vec::new() };
-    let current = selected(world, entity);
-    MODES.iter().enumerate().map(|(i, (_, text))| item_ex(option(i), None, *text, "", true, i == current)).collect()
+    if state.inspected_entity() != state.text_overflow_picker_owner || !state.inspected_entities().iter().all(|&e| editable(state, e) && world.get::<UiText>(e).is_some()) { return Vec::new(); }
+    let current = shared(state, world);
+    MODES.iter().enumerate().map(|(i, (_, text))| item_ex(option(i), None, *text, "", true, Some(i) == current)).collect()
 }
 
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, entity: Entity) -> bool {
     if id != PICK && !id.starts_with(OPTION) { return false; }
-    let can_edit = editable(state, entity) && app.world.get::<UiText>(entity).is_some() && in_view(state);
+    let can_edit = state.inspected_entities().iter().all(|&e| editable(state, e) && app.world.get::<UiText>(e).is_some()) && in_view(state);
     if id == PICK {
         if picked(state) { state.close_menus(); }
         else if can_edit {
@@ -117,9 +122,13 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, entity: 
         if can_edit && same_owner {
             state.focus_panel = FocusPanel::Inspector;
             state.canvas_controls.focus = Some(PICK.into());
-            if let Some(i) = index(id) && i != selected(&app.world, entity) {
-                let mode = MODES[i].0;
-                edit_components(state, app, entity, "Change UI Text Overflow", [CanvasComponentEdit::TextOverflow((mode != Mode::Legacy).then_some(mode))]);
+            if let Some(i) = index(id) && Some(i) != shared(state, &app.world) {
+                let mode = (MODES[i].0 != Mode::Legacy).then_some(MODES[i].0);
+                if state.inspected_entities().len() > 1 {
+                    let ops = state.inspected_entities().iter().copied().filter(|&e| selected(&app.world, e) != i)
+                        .map(|e| crate::canvas_ops::edit_op(e, CanvasComponentEdit::TextOverflow(mode))).collect();
+                    state.commit_tx(app, me_scene::TransactionBatch { label: "Change UI Text Overflow".into(), ops });
+                } else { edit_components(state, app, entity, "Change UI Text Overflow", [CanvasComponentEdit::TextOverflow(mode)]); }
             }
         }
     }
@@ -151,8 +160,8 @@ pub(crate) fn key(key: KeyCode, shift: bool, state: &mut EditorState, app: &mut 
         || !matches!(key, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space) { return false; }
     match state.canvas_controls.focus.as_deref() {
         Some(PICK) => state.inspected_entity().filter(|e| editable(state, *e)).is_some_and(|entity| command(PICK, state, app, entity)),
-        Some(WRAP) => crate::inspector_2d_actions::handle_command(WRAP, state, app),
-        Some(RAYCAST) => crate::inspector_2d_actions::handle_command(RAYCAST, state, app),
+        Some(WRAP) => crate::control_actions::handle_unity_command(WRAP, state, app, None),
+        Some(RAYCAST) => crate::control_actions::handle_unity_command(RAYCAST, state, app, None),
         _ => false,
     }
 }

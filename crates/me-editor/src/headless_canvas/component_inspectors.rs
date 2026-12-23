@@ -30,6 +30,11 @@ fn verify_component_inspectors() {
     let camera = world.spawn((pose, me_render::Camera3D::default())).id();
     let audio = world.spawn((pose, me_audio::AudioSource::default(), me_audio::AudioListener::default())).id();
     let sprite = world.spawn((pose, me_render::SpriteRenderer::default())).id();
+    let alternate = world.spawn((pose, me_render::SpriteRenderer { flip_x: true, order_in_layer: 7, ..Default::default() })).id();
+    let [canvas_a, canvas_b] = [false, true].map(|variant| world.spawn((pose,
+        me_scene::UiImage { corner_radius: if variant { 12.0 } else { 0.0 }, raycast_target: variant, ..Default::default() },
+        me_scene::UiText { text: if variant { "标题".into() } else { "Label".into() }, font_size: if variant { 36.0 } else { 24.0 }, wrap: variant, ..Default::default() },
+        me_scene::UiButton { interactable: variant, transition: me_scene::SelectableTransition::SpriteSwap, ..Default::default() })).id());
     let body = world.spawn((pose, me_physics::RigidBody3D::default(), me_physics::Collider3D::default())).id();
     let body2d = world.spawn((pose, me_physics::RigidBody2D::default(), me_physics::Collider2D::default())).id();
     let effects = world.spawn((pose, me_vfx::ParticleSystem3D::default())).id();
@@ -101,19 +106,27 @@ fn verify_component_inspectors() {
         }
         image::imageops::crop_imm(&image, panel.x.round() as u32, 0, panel.width.round() as u32, image.height()).to_image()
             .save(output.join(format!("Selection-{width}-panel.png"))).unwrap();
-        for (name, target, fields) in [
-            ("Physics", body, &["MultiBodyLockX::mixed", "Scrub_Multi_Input_Rb3dLinVelX_Val", "Scrub_Multi_Input_Rb3dLinVelY_Val", "Scrub_Multi_Input_Rb3dLinVelZ_Val"][..]),
-            ("Audio", audio, &["MultiSourceLoop::mixed", "Slider_MultiVolume", "Slider_MultiVolume_Val", "Slider_MultiMaxDistance_Val"]),
-            ("Animation", actor, &["MultiAnimator", "Slider_CtrlFloat_0_Val"]),
-            ("Timeline", timeline, &["Slider_TlTime", "Slider_TlTime_Val", "Slider_TlDur_Val"]),
+        for (name, first, target, fields) in [
+            ("Physics", other, body, &["MultiBodyLockX::mixed", "Scrub_Multi_Input_Rb3dLinVelX_Val", "Scrub_Multi_Input_Rb3dLinVelY_Val", "Scrub_Multi_Input_Rb3dLinVelZ_Val"][..]),
+            ("Audio", other, audio, &["MultiSourceLoop::mixed", "Slider_MultiVolume", "Slider_MultiVolume_Val", "Slider_MultiMaxDistance_Val"]),
+            ("Animation", other, actor, &["MultiAnimator", "Slider_CtrlFloat_0_Val"]),
+            ("Timeline", other, timeline, &["Slider_TlTime", "Slider_TlTime_Val", "Slider_TlDur_Val"]),
+            ("Sprite", alternate, sprite, &["SpriteAssetPickBtn", "SpriteFlipXToggle::mixed", "SortingLayerPickBtn", "CanvasEdit_OrderInLayer"]),
+            ("Image", canvas_a, canvas_b, &["UiImgSpritePickBtn", "UiImgRaycastToggle::mixed", "UiImgDrawModePickBtn", "CanvasEdit_UiImageRadius"]),
+            ("Text", canvas_a, canvas_b, &["CanvasEdit_UiText", "CanvasEdit_UiFontSize", "UiTextWrapToggle::mixed", "UiTextOverflowPickBtn"]),
+            ("Button", canvas_a, canvas_b, &["UiBtnInteractableToggle::mixed", "SwapButtonMode", "SwapButtonSlot0", "SwapButtonSlot4"]),
         ] {
-            editor.state.select_entities(crate::selection::Selection::group(vec![other, target]), &editor.app);
+            editor.state.select_entities(crate::selection::Selection::group(vec![first, target]), &editor.app);
             editor.state.insp_scroll = 0.0;
             let tree = reveal(&mut editor, fields.last().unwrap());
             let panel = node(&tree, "InspectorBody").computed_rect;
             for id in fields {
                 let r = node(&tree, id).computed_rect;
                 assert!(r.width > 0.0 && r.x >= panel.x && r.x + r.width <= panel.x + panel.width + 0.5, "{name} {id} {r:?}");
+            }
+            if name == "Text" {
+                let input = node(&tree, "CanvasEdit_UiText").computed_rect;
+                assert!(input.y + input.height <= node(&tree, "CanvasEdit_UiFontSize").computed_rect.y);
             }
             if name == "Physics" {
                 let [x, y, z] = ["MultiBodyLockX", "MultiBodyLockY", "MultiBodyLockZ"].map(|id| node(&tree, id).computed_rect);
@@ -150,6 +163,7 @@ fn verify_component_inspectors() {
     verify_timeline(&mut editor, mesh, &output);
     editor.state.select_entity(Some(mesh), &editor.app);
     for (_, entity) in cases { if entity != mesh { editor.app.world.despawn(entity); } }
+    for entity in [alternate, canvas_a, canvas_b] { editor.app.world.despawn(entity); }
     texture_roundtrip(editor, &output);
 }
 

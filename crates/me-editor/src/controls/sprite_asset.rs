@@ -20,7 +20,14 @@ pub(super) fn drop_prefab(tree: &UiTree, state: &mut EditorState, app: &mut App,
     true
 }
 
-pub(super) fn drop_sprite(tree: &UiTree, state: &mut EditorState, app: &mut App, [x, y]: [f32; 2], hit: &str, path: &Path, key: Option<me_asset::SpriteKey>) {
+pub(crate) type Owners = (Vec<Entity>, u64);
+
+pub(super) fn owners(state: &EditorState, tree: &UiTree, path: &Path) -> Option<Owners> {
+    (crate::canvas_ops::image_asset(path) && tree.iter().any(|(_, node)| matches!(node.name.as_str(), "SpriteAssetPickBtn" | "UiImgSpritePickBtn") || crate::inspector_canvas_sprite_swap::is_slot(&node.name)))
+        .then(|| (state.inspected_entities().to_vec(), state.asset_index_revision))
+}
+
+pub(super) fn drop_sprite(tree: &UiTree, state: &mut EditorState, app: &mut App, [x, y]: [f32; 2], hit: &str, path: &Path, key: Option<me_asset::SpriteKey>, owners: Option<Owners>) {
     let place = |state: &mut EditorState, app: &mut App, position, parent| {
         if let Some(key) = key {
             state.create_canvas_object(app, "Sprite", Some((key.guid, state.rel_path(path), key.slice_id)), Some(position), parent);
@@ -40,13 +47,16 @@ pub(super) fn drop_sprite(tree: &UiTree, state: &mut EditorState, app: &mut App,
         if let Some(guid) = key.map(|key| key.guid).or_else(|| crate::canvas_preview::asset_meta(path).filter(|m| m.importer == me_asset::ImporterKind::Sprite).map(|m| m.guid)) {
             crate::inspector_skin2d::bind_source(state, guid, key.map_or(0, |key| key.slice_id));
         }
-    } else if let Some(picker) = region_at(tree, x, y, &["SpriteAssetPickBtn", "UiImgSpritePickBtn"]) {
-        if let Some(key) = key {
-            if let Some(entity) = state.inspected_entity() {
-                crate::inspector_2d_actions::edit_asset_reference(state, app, entity, &picker, (Some(key.guid), state.rel_path(path), key.slice_id));
-            }
+    } else if let Some(picker) = region_at(tree, x, y, &["SpriteAssetPickBtn", "UiImgSpritePickBtn"]).or_else(|| crate::inspector_canvas_sprite_swap::is_slot(hit).then(|| hit.to_owned())) {
+        if !owners.is_some_and(|(set, revision)| state.inspected_entities() == set && revision == state.asset_index_revision) || !path.is_file() {
+            state.status_message = "Drop cancelled: selection or Project contents changed".into();
+            return;
+        }
+        let slice = key.map_or(0, |k| k.slice_id);
+        if crate::inspector_canvas_sprite_swap::is_slot(&picker) {
+            crate::inspector_canvas_sprite_swap::drop_sprite(state, app, &picker, path, slice);
         } else {
-            crate::inspector_2d_actions::bind_asset(state, app, &picker, path, 0);
+            crate::inspector_2d_actions::bind_asset(state, app, &picker, path, slice);
         }
     } else if !crate::inspector_particle_2d::flipbook_actions::drop_sprite(state, app, hit, path, key) {
         crate::inspector_standard_control_actions::drop_sprite(state, app, hit, path, key);

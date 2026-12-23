@@ -17,7 +17,7 @@ pub(crate) enum ActiveDrag {
     CanvasField(crate::inspector_canvas_control_actions::FieldDrag),
     LocalizationParam(crate::localization_actions::ParamDrag),
     AudioAsset { path: std::path::PathBuf, start: [f32; 2], double: bool },
-    SpriteAsset { path: std::path::PathBuf, key: Option<me_asset::SpriteKey>, folder: bool, deferred_click: Option<bool>, start: [f32; 2], moved: bool },
+    SpriteAsset { path: std::path::PathBuf, key: Option<me_asset::SpriteKey>, folder: bool, deferred_click: Option<bool>, inspector: Option<super::sprite_asset::Owners>, start: [f32; 2], moved: bool },
     SpriteSlice(Box<crate::sprite_slice_editor::SliceDrag>),
     SpritePreviewPan(sprite_preview::PreviewPan),
     HierReparent { entity: Entity, stable_id: u64, start: [f32; 2], active: bool, camera_canvas: Option<Entity>, preserve_inspector: bool },

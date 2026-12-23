@@ -141,6 +141,15 @@ macro_rules! flag {
 }
 
 pub(crate) const FLAGS: &[Flag] = &[
+    flag!(Sprite, "SpriteEnableToggle", "Enabled", SpriteRenderer, Sprite.enabled),
+    flag!(Sprite, "SpriteFlipXToggle", "Flip X", SpriteRenderer, Sprite.flip_x),
+    flag!(Sprite, "SpriteFlipYToggle", "Flip Y", SpriteRenderer, Sprite.flip_y),
+    flag!(UiImage, "UiImgPreserveAspectToggle", "Preserve Aspect", UiImage, Image.preserve_aspect),
+    flag!(UiImage, "UiImgRaycastToggle", "Raycast Target", UiImage, Image.raycast_target),
+    flag!(UiImage, "UiImgClipToggle", "Clip Children", UiImage, Image.clip_children),
+    flag!(UiText, "UiTextWrapToggle", "Word Wrap", UiText, Text.wrap),
+    flag!(UiText, "UiTextRaycastToggle", "Raycast Target", UiText, Text.raycast_target),
+    flag!(UiButton, "UiBtnInteractableToggle", "Interactable", UiButton, Button.interactable),
     flag!(MeshRenderer, "MrEnabledToggle", "Enabled", MeshRenderer, Mesh.enabled),
     flag!(MeshRenderer, "MrRecvShadowsToggle", "Receive Shadows", MeshRenderer, Mesh.receive_shadows),
     flag!(MeshRenderer, "MrDynOccToggle", "Dynamic Occlusion", MeshRenderer, Mesh.dynamic_occlusion),

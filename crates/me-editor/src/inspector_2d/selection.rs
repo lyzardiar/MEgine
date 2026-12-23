@@ -14,12 +14,52 @@ pub(crate) fn shared_anchors(state: &EditorState, app: &App) -> Option<[[f32; 2]
 }
 
 pub(super) fn is_field(field: &str) -> bool {
-    matches!(field, "RectPosX" | "RectPosY" | "RectWidth" | "RectHeight" | "RectDeltaX" | "RectDeltaY" | "RectLeft" | "RectRight" | "RectTop" | "RectBottom"
+    matches!(field, "UiText" | "UiImageRadius" | "UiFontSize" | "UiLineHeight" | "OrderInLayer" | "SpriteSizeX" | "SpriteSizeY"
+        | "RectPosX" | "RectPosY" | "RectWidth" | "RectHeight" | "RectDeltaX" | "RectDeltaY" | "RectLeft" | "RectRight" | "RectTop" | "RectBottom"
         | "AnchorMinX" | "AnchorMinY" | "AnchorMaxX" | "AnchorMaxY" | "PivotX" | "PivotY" | "RectRotZ")
+}
+
+pub(crate) fn valid(field: &str, draft: &str) -> bool {
+    match field {
+        "UiText" => true,
+        "OrderInLayer" => draft.trim().parse::<i32>().is_ok(),
+        "SpriteSizeX" | "SpriteSizeY" => draft.trim().is_empty() || draft.trim().parse::<f32>().is_ok_and(|v| v.is_finite() && v >= 0.0),
+        _ => crate::canvas_layout_actions::valid_number(field, draft),
+    }
+}
+
+fn recording(state: &EditorState, app: &App, e: Entity) -> bool {
+    state.anim2d.auto_key && state.anim2d.preview.is_some_and(|preview| e == preview.owner ||
+        app.world.get::<me_scene::animation_2d::AnimationPlayer2D>(preview.owner).is_some_and(|p| p.bindings().iter().any(|(_, t)| t.target(&app.world) == Some(e))))
+}
+
+pub(crate) fn animated(state: &EditorState, app: &App, properties: &[me_anim::anim2d::TrackProperty2D]) -> bool {
+    state.inspected_entities().iter().any(|&e| recording(state, app, e) || crate::timeline_2d_actions::driven(state, &app.world, e, properties))
+}
+
+pub(crate) fn asset_editable(state: &EditorState, app: &App, picker: &str) -> bool {
+    use me_anim::anim2d::TrackProperty2D::{ImageFrame, SpriteFrame};
+    let sprite = picker == "SpriteAssetPickBtn";
+    let properties = [if sprite { SpriteFrame } else { ImageFrame }];
+    !state.is_playing && !state.is_paused && !animated(state, app, &properties) && state.inspected_entities().iter().all(|&e| {
+        if state.locked_entities.contains(&e.to_bits()) { return false; }
+        if sprite { app.world.get::<SpriteRenderer>(e).is_some() && app.world.get::<me_render::SpriteSkin2D>(e).is_none() }
+        else { app.world.get::<UiImage>(e).is_some_and(|v| !v.has_render_texture()) }
+    })
 }
 
 fn writable(state: &EditorState, app: &App, e: Entity, id: &str) -> bool {
     if state.locked_entities.contains(&e.to_bits()) { return false; }
+    let editing = !state.is_playing && !state.is_paused;
+    match id {
+        "UiText" => return editing && app.world.get::<UiText>(e).is_some_and(|text| !inline_sprites::source_read_only(state, text))
+            && !app.world.get::<me_scene::LocalizedTextBinding>(e).is_some_and(|v| v.enabled),
+        "UiFontSize" | "UiLineHeight" => return editing && app.world.get::<UiText>(e).is_some(),
+        "UiImageRadius" => return editing && app.world.get::<UiImage>(e).is_some(),
+        "OrderInLayer" => return editing && app.world.get::<SpriteRenderer>(e).is_some(),
+        "SpriteSizeX" | "SpriteSizeY" => return editing && app.world.get::<SpriteRenderer>(e).is_some_and(|v| matches!(v.draw_mode, SpriteDrawMode::Sliced | SpriteDrawMode::Tiled)),
+        _ => {}
+    }
     let Some(rect) = app.world.get::<RectTransform>(e) else { return false };
     let field = match id {
         "RectDeltaX" => "RectWidth", "RectDeltaY" => "RectHeight",
@@ -38,8 +78,7 @@ fn writable(state: &EditorState, app: &App, e: Entity, id: &str) -> bool {
     if !visible { return false; }
     if state.inspected_entities().len() > 1 && matches!(id, "RectPosX" | "RectPosY" | "RectLeft" | "RectRight" | "RectTop" | "RectBottom" | "RectAnchorPresetBtn") {
         if crate::timeline_2d_actions::driven(state, &app.world, e, &[me_anim::anim2d::TrackProperty2D::AnchoredPosition]) { return false; }
-        if state.anim2d.auto_key && let Some(preview) = state.anim2d.preview && (e == preview.owner ||
-            app.world.get::<me_scene::animation_2d::AnimationPlayer2D>(preview.owner).is_some_and(|p| p.bindings().iter().any(|(_, t)| t.target(&app.world) == Some(e)))) { return false; }
+        if recording(state, app, e) { return false; }
     }
     true
 }
@@ -62,11 +101,14 @@ fn apply(state: &mut EditorState, app: &mut App, field: &str, change: impl Fn(&A
         let Some(edit) = change(app, e) else { return false };
         let different = match &edit {
             Edit::Rect(Some(rect)) => app.world.get::<RectTransform>(e) != Some(rect),
+            Edit::Text(Some(text)) => app.world.get::<UiText>(e) != Some(text),
+            Edit::Image(Some(image)) => app.world.get::<UiImage>(e) != Some(image),
+            Edit::Sprite(Some(sprite)) => app.world.get::<SpriteRenderer>(e) != Some(sprite),
             _ => return false,
         };
         if different { ops.push(crate::canvas_ops::edit_op(e, edit)); }
     }
-    ops.is_empty() || state.commit_tx(app, TransactionBatch { label: "Edit Rect Transforms".into(), ops }).is_some()
+    ops.is_empty() || state.commit_tx(app, TransactionBatch { label: format!("Edit {field}"), ops }).is_some()
 }
 
 pub(crate) fn begin(state: &mut EditorState, app: &App, field: &str) -> bool {
@@ -85,7 +127,7 @@ pub(crate) fn finish(state: &mut EditorState, app: &mut App, field: &str, replac
     if state.inspected_entities().len() < 2 || !is_field(field) { return false; }
     let draft = state.numeric_draft.clone();
     if replace && (draft == MIXED || state.inspected_entities().iter().all(|&e| field_edit(&app.world, e, field, None).is_some_and(|(v, _)| v == draft))) { return true; }
-    if !crate::canvas_layout_actions::valid_number(field, &draft) {
+    if !valid(field, &draft) {
         state.numeric_field = Some(field.into());
         state.focused_input = FocusedInput::InspectorCanvas;
         return true;

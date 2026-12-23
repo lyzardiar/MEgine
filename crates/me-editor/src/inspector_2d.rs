@@ -617,7 +617,7 @@ pub(crate) fn field_in_row_with_prefix(tree: &mut UiTree, state: &EditorState, r
     tree.set_style(button, style);
     let node = if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(field) {
         let invalid = (field == "RectRotZ" || field.starts_with("Layout") || state.inspected_entities().len() > 1 && selection::is_field(field))
-            && !(state.canvas_replace_draft && state.numeric_draft == "—") && !crate::canvas_layout_actions::valid_number(field, &state.numeric_draft)
+            && !(state.canvas_replace_draft && state.numeric_draft == "—") && !selection::valid(field, &state.numeric_draft)
             || PIXEL_CAMERA_FIELDS.contains(&field) && pixel_camera_value(&state.numeric_draft).is_none()
             || field == "OrderInLayer" && shared_order_invalid(state);
         tree.set_style(button, UiStyle { border_color: if invalid { pk::ERR } else { pk::PINK }, ..style });
@@ -633,7 +633,8 @@ pub(crate) fn field_in_row_with_prefix(tree: &mut UiTree, state: &EditorState, r
 
 pub(crate) fn shared_order_invalid(state: &EditorState) -> bool {
     state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some("OrderInLayer")
-        && state.numeric_draft.trim().parse::<i32>().is_err()
+        && !(state.inspected_entities().len() > 1 && state.canvas_replace_draft && state.numeric_draft == "—")
+        && !selection::valid("OrderInLayer", &state.numeric_draft)
 }
 
 fn sprite_picker(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, (guid, path, slice_id): (Option<me_base::AssetGuid>, &str, u32)) -> UiNodeId {
@@ -652,7 +653,7 @@ fn sprite_picker(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &
     row
 }
 
-fn sprite_picker_value(state: &EditorState, guid: Option<me_base::AssetGuid>, path: &str, slice_id: u32) -> (String, Option<&'static str>) {
+pub(crate) fn sprite_picker_value(state: &EditorState, guid: Option<me_base::AssetGuid>, path: &str, slice_id: u32) -> (String, Option<&'static str>) {
     if guid.is_none() && path.is_empty() { return ("None (Solid Quad)".into(), None); }
     if let Some(source) = crate::canvas_preview::sprite_preview_source_slice(state, guid, path, slice_id) {
         let name = source.file_name().unwrap_or_default().to_string_lossy();

@@ -1,0 +1,110 @@
+//! Shared UI and Sprite Renderer properties. Only expose controls with a group edit path.
+use super::*;
+use crate::canvas_color::CanvasColor as Color;
+use crate::inspector_2d::{self as ui, selection};
+use me_base::SpriteDrawMode;
+use me_render::SpriteRenderer;
+use me_scene::{SelectableTransition, UiButton, UiImage, UiText};
+
+impl Form<'_> {
+    fn canvas_field(&self, tree: &mut UiTree, id: &str, label: &str) {
+        let value = header::common(self.state, self.app, |app, e| crate::inspector_2d_actions::field_edit(&app.world, e, id, None).map(|v| v.0)).flatten();
+        if !self.enabled || !selection::enabled(self.state, self.app, id) {
+            return summary(tree, self.sec, &format!("Readonly{id}"), label, value);
+        }
+        let value = value.as_deref().unwrap_or("—");
+        if id == "UiText" {
+            ui::field(tree, self.state, self.sec, id, label, value, 54.0);
+            return;
+        }
+        let row = property_rows(tree, self.sec, &format!("{id}Row"), label, 70.0, 4.0).1;
+        ui::field_in_row(tree, self.state, row, id, value, 20.0);
+        if id == "OrderInLayer" && ui::shared_order_invalid(self.state) {
+            crate::insp_widgets::property_message(tree, self.sec, "OrderInLayerError", "Enter a 32-bit signed integer.", pk::ERR);
+        }
+    }
+
+    fn canvas_color(&self, tree: &mut UiTree, target: Color, label: &str) {
+        let enabled = self.enabled && crate::color_picker::canvas_color_editable(self.state, self.app, target);
+        Self { enabled, ..*self }.color(tree, target.trigger(), label, ColorTarget::Canvas(target));
+    }
+
+    fn sprite_ref(&self, tree: &mut UiTree, sprite: bool) {
+        let id = if sprite { "SpriteAssetPickBtn" } else { "UiImgSpritePickBtn" };
+        let value = header::common(self.state, self.app, |app, e| {
+            if sprite {
+                let s = app.world.get::<SpriteRenderer>(e).unwrap();
+                (s.sprite_guid, &s.sprite_path, s.sprite_slice_id)
+            } else {
+                let i = app.world.get::<UiImage>(e).unwrap();
+                (i.sprite_guid, &i.sprite_path, i.sprite_slice_id)
+            }
+        }).map(|(guid, path, slice)| ui::sprite_picker_value(self.state, guid, path, slice).0);
+        let enabled = self.enabled && selection::asset_editable(self.state, self.app, id);
+        let label = if sprite { "Sprite" } else { "Source Image" };
+        Self { enabled, ..*self }.picker(tree, id, label, value.as_deref(), OpenMenu::CanvasPicker);
+    }
+
+    pub(super) fn canvas(&self, tree: &mut UiTree, kind: Kind) {
+        let Self { state, app, sec, enabled } = *self;
+        let picker = |tree: &mut UiTree, id: &str, label: &str, value: Option<String>| self.picker(tree, id, label, value.as_deref(), OpenMenu::CanvasPicker);
+        match kind {
+            Kind::Sprite => {
+                let read = |e| app.world.get::<SpriteRenderer>(e).unwrap();
+                self.sprite_ref(tree, true);
+                self.canvas_color(tree, Color::Sprite, "Color");
+                let draw = header::common(state, app, |_, e| read(e).draw_mode);
+                picker(tree, ui::adaptive::DRAW, "Draw Mode", draw.map(|v| format!("{v:?}")));
+                if draw == Some(SpriteDrawMode::Tiled) {
+                    picker(tree, ui::adaptive::TILE, "Tile Mode", header::common(state, app, |_, e| read(e).tile_mode).map(|v| format!("{v:?}")));
+                }
+                if state.inspected_entities().iter().all(|&e| matches!(read(e).draw_mode, SpriteDrawMode::Tiled | SpriteDrawMode::Sliced)) {
+                    self.canvas_field(tree, "SpriteSizeX", "Width");
+                    self.canvas_field(tree, "SpriteSizeY", "Height");
+                    if enabled { ui::action(tree, state, sec, ui::adaptive::NATURAL, "Use Natural Size"); }
+                }
+                let layer = header::common(state, app, |_, e| read(e).sorting_layer.as_str());
+                self.picker(tree, "SortingLayerPickBtn", "Sorting Layer", layer, OpenMenu::CanvasPicker);
+                self.canvas_field(tree, "OrderInLayer", "Order in Layer");
+            }
+            Kind::UiImage => {
+                self.sprite_ref(tree, false);
+                self.canvas_color(tree, Color::Image, "Color");
+                let draw = header::common(state, app, |a, e| a.world.get::<UiImage>(e).unwrap().draw_mode);
+                picker(tree, crate::inspector_image_fill_actions::DRAW_MODE, "Image Type", draw.map(|v| format!("{v:?}")));
+                self.canvas_field(tree, "UiImageRadius", "Corner Radius");
+            }
+            Kind::UiText => {
+                let read = |e| app.world.get::<UiText>(e).unwrap();
+                self.canvas_field(tree, "UiText", "Text");
+                self.canvas_field(tree, "UiFontSize", "Font Size");
+                self.canvas_field(tree, "UiLineHeight", "Line Height");
+                self.canvas_color(tree, Color::Text, "Color");
+                picker(tree, "UiAlignHPickBtn", "Horizontal", header::common(state, app, |_, e| read(e).h_align).map(|v| format!("{v:?}")));
+                picker(tree, "UiAlignVPickBtn", "Vertical", header::common(state, app, |_, e| read(e).v_align).map(|v| format!("{v:?}")));
+                ui::text_overflow::build(tree, state, &app.world, sec, state.inspected_entity().unwrap());
+            }
+            Kind::UiButton => {
+                let read = |e| app.world.get::<UiButton>(e).unwrap();
+                let mode = header::common(state, app, |_, e| read(e).transition);
+                self.picker(tree, "SwapButtonMode", "Transition", mode.map(|v| match v {
+                    SelectableTransition::ColorTint => "Color Tint", SelectableTransition::SpriteSwap => "Sprite Swap",
+                }), OpenMenu::CanvasPicker);
+                if mode == Some(SelectableTransition::SpriteSwap) {
+                    for (i, label) in ["Normal", "Highlighted", "Selected", "Pressed", "Disabled"].into_iter().enumerate() {
+                        let slot = header::common(state, app, |_, e| crate::inspector_canvas_sprite_swap::slots(&read(e).sprites)[i]);
+                        let name = slot.map(|s| s.as_ref().map_or_else(|| "None (Empty)".into(), |v| ui::sprite_picker_value(state, v.guid, &v.path, v.slice_id).0));
+                        picker(tree, &format!("SwapButtonSlot{i}"), label, name);
+                    }
+                } else if mode == Some(SelectableTransition::ColorTint) {
+                    for (target, label) in [(Color::Normal, "Normal Color"), (Color::Hover, "Highlighted"), (Color::Press, "Pressed Color"), (Color::Focus, "Selected Color"), (Color::Disabled, "Disabled Color")] {
+                        self.canvas_color(tree, target, label);
+                    }
+                }
+                let binding = header::common(state, app, |_, e| &read(e).on_click).map(|v| crate::inspector_2d_actions::binding_name(v).to_owned());
+                summary(tree, sec, "MultiButtonAction", "On Click", binding);
+            }
+            _ => {}
+        }
+    }
+}

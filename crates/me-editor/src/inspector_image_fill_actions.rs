@@ -58,6 +58,8 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
 }
 
 pub(crate) fn handle(id: &str, state: &mut EditorState, app: &mut App, entity: Entity) -> bool {
+    let multiple = state.inspected_entities().len() > 1;
+    if multiple && matches!(id, NUMBER | SLIDER | CLOCKWISE | alpha::FIELD | alpha::NUMBER | alpha::PICK | METHOD | ORIGIN) { return true; }
     if id == NUMBER { begin_draft(state, app, entity); return true; }
     if matches!(id, alpha::FIELD | alpha::NUMBER) { input::begin_field(state, app, entity, alpha::FIELD); return true; }
     let picker = id.strip_prefix("CanvasPick_").and_then(|item| item.rsplit_once('_')).filter(|(picker, _)| is_picker(picker));
@@ -77,6 +79,14 @@ pub(crate) fn handle(id: &str, state: &mut EditorState, app: &mut App, entity: E
     if let Some((picker, value)) = picker {
         let Some(index) = value.parse::<usize>().ok().filter(|&i| options(picker, state, &image).is_some_and(|values| i < values.len())) else { return true; };
         state.canvas_controls.focus = Some(picker.to_owned());
+        if multiple {
+            if picker == DRAW_MODE {
+                crate::inspector_actions::fields::edit_selection(state, app, crate::state::CompKind::UiImage, |v| {
+                    if let crate::inspector_actions::components::Value::Image(i) = v { i.draw_mode = MODES[index]; }
+                });
+            }
+            return true;
+        }
         match picker {
             DRAW_MODE => image.draw_mode = MODES[index],
             METHOD => image.fill.method = METHODS[index],

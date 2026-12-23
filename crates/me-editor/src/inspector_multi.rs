@@ -4,6 +4,8 @@ use crate::{insp_widgets::property_rows, inspector_actions::{components, fields}
 
 #[path = "inspector_multi_physics.rs"]
 mod physics_form;
+#[path = "inspector_multi_canvas.rs"]
+mod canvas_form;
 
 pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId, width: f32) {
     crate::inspector_2d::selection::build_rect(tree, app, state, content);
@@ -131,6 +133,7 @@ impl Form<'_> {
         let Self { app, state, sec, .. } = *self;
         let slider = |tree: &mut UiTree, id, label| self.slider(tree, id, label);
         match kind {
+            Kind::UiButton | Kind::UiImage | Kind::UiText | Kind::Sprite => self.canvas(tree, kind),
             Kind::MeshFilter => {
                 let mesh = header::common(state, app, |a, e| a.world.get::<MeshRenderer>(e).unwrap().mesh_id).map(|id| resolve_mesh_meta(state, id).name);
                 if state.inspected_entities().iter().any(|&e| app.world.get::<me_render::SkinnedMesh3D>(e).is_some()) {

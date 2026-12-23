@@ -493,7 +493,7 @@ impl EditorInputController {
                 Some(ActiveDrag::Slider { id, .. }) if id == "Slider_TileNormalScale" => { crate::sprite_importer::tile_normal::finish(state, true); }
                 Some(ActiveDrag::SpriteSlice(drag)) => crate::sprite_slice_editor::finish_drag(state, *drag, self.cursor_px),
                 Some(ActiveDrag::AudioAsset { path, start, double }) => crate::state::audio::input::finish_asset_pointer(tree, self.cursor_px, state, app, path, start, double, renderer),
-                Some(ActiveDrag::SpriteAsset { path, key, folder, deferred_click, start, moved }) => {
+                Some(ActiveDrag::SpriteAsset { path, key, folder, deferred_click, inspector, start, moved }) => {
                     crate::inspector_particle_2d::flipbook_actions::cancel_drag(state); state.render_texture.hover = None; crate::inspector_2d::inspector_sprite_shape_2d::sprites::refresh_drop(state, None, self.cursor_px, None, None);
                     crate::inspector_panel::tile_inspector_actions::input::drag_hover(state, None, self.cursor_px, None);
                     let [x, y] = self.cursor_px;
@@ -516,7 +516,7 @@ impl EditorInputController {
                             && !crate::inspector_panel::script_assets::drop_asset(tree, state, app, self.cursor_px, &path)
                             && !crate::timeline_2d_actions::drop_motion(state, app, &hit, &path)
                             && !crate::skinning_3d::drop_gltf_model(tree, state, app, renderer.as_deref_mut(), self.cursor_px, &hit, &path) && crate::canvas_ops::image_asset(&path) {
-                            sprite_asset::drop_sprite(tree, state, app, self.cursor_px, &hit, &path, key.filter(|key| key.slice_id != 0));
+                            sprite_asset::drop_sprite(tree, state, app, self.cursor_px, &hit, &path, key.filter(|key| key.slice_id != 0), inspector);
                         }
                     } else if let Some(dbl) = deferred_click {
                         let same = if hit == "ProjDir_Root" { path == state.assets_root }
@@ -542,7 +542,7 @@ impl EditorInputController {
         let name = if name == crate::canvas_binding_ui::PIXEL_ROW { crate::canvas_binding_ui::PIXEL_TOGGLE.into() } else { name };
         if button == MouseButton::Left { crate::inspector_2d::adaptive::cancel_for_press(state, &name); }
         if button == MouseButton::Left && name == "ModalBackdrop" && let Some(path) = crate::localization_settings_ui::table_drag_source(tree, state, self.cursor_px) {
-            self.active_drag = Some(ActiveDrag::SpriteAsset { path, key: None, folder: false, deferred_click: None, start: self.cursor_px, moved: false });
+            self.active_drag = Some(ActiveDrag::SpriteAsset { path, key: None, folder: false, deferred_click: None, inspector: None, start: self.cursor_px, moved: false });
             return;
         }
 
@@ -916,13 +916,14 @@ impl EditorInputController {
         }
         if let Some((path, key)) = state.project_slice_at(&name) {
             if state.project_slice_is_current(path, key) {
-                self.active_drag = Some(ActiveDrag::SpriteAsset { path: path.to_owned(), key: Some(key), folder: false, deferred_click: None, start: self.cursor_px, moved: false });
+                let inspector = sprite_asset::owners(state, tree, path);
+                self.active_drag = Some(ActiveDrag::SpriteAsset { path: path.to_owned(), key: Some(key), folder: false, deferred_click: None, inspector, start: self.cursor_px, moved: false });
             }
             return;
         }
         let preserve_atlas = name.starts_with("Proj") && find_named_rect(tree, "SpriteAtlasMembers").is_some();
         if preserve_atlas && name == "ProjDir_Root" {
-            self.active_drag = Some(ActiveDrag::SpriteAsset { path: state.assets_root.clone(), key: None, folder: true, deferred_click: Some(dbl), start: self.cursor_px, moved: false });
+            self.active_drag = Some(ActiveDrag::SpriteAsset { path: state.assets_root.clone(), key: None, folder: true, deferred_click: Some(dbl), inspector: None, start: self.cursor_px, moved: false });
             return;
         }
         if let Some(asset) = crate::canvas_ops::project_drag_asset(state, &name) && (!asset.is_dir || preserve_atlas) {
@@ -936,7 +937,9 @@ impl EditorInputController {
             let defer = material_drop::begin(state, tree, &asset) || crate::render_texture_actions::target_available(tree) || crate::inspector_panel::tile_inspector_actions::input::preserve_inspector_for_drag(state, &asset.path)
                 || crate::asset_db::is_prefab_asset(&asset.path) && find_named_rect(tree, crate::inspector_virtual_list_actions::TEMPLATE).is_some()
                 || preserve_atlas || crate::inspector_2d::inspector_sprite_shape_2d::sprites::preserve(tree) || crate::inspector_skinned_3d::is_model(&asset.path) || name.starts_with("Proj") && crate::canvas_ops::image_asset(&asset.path) && find_named_rect(tree, crate::inspector_particle_2d::flipbook_actions::DROP).is_some();
-            self.active_drag = Some(ActiveDrag::SpriteAsset { path: asset.path, key, folder: asset.is_dir, deferred_click: defer.then_some(dbl), start: self.cursor_px, moved: false });
+            let inspector = sprite_asset::owners(state, tree, &asset.path);
+            let defer = defer || inspector.is_some();
+            self.active_drag = Some(ActiveDrag::SpriteAsset { path: asset.path, key, folder: asset.is_dir, deferred_click: defer.then_some(dbl), inspector, start: self.cursor_px, moved: false });
             if defer { return; }
         }
 

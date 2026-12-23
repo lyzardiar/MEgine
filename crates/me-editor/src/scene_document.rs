@@ -67,10 +67,12 @@ impl EditorState {
             self.tools.tl_selected_key = None;
             self.tools.tl_preview = None;
             self.tools.tl_scroll = 0.0;
-            if matches!(self.open_menu, crate::state::OpenMenu::AnimationPick(_) | crate::state::OpenMenu::AnchorPreset) { self.close_menus(); }
+            if matches!(self.open_menu, crate::state::OpenMenu::AnimationPick(_) | crate::state::OpenMenu::AnchorPreset | crate::state::OpenMenu::CompContext)
+                || self.open_menu == crate::state::OpenMenu::ColorPicker && matches!(self.color_target, Some(crate::state::ColorTarget::Canvas(_))) { self.close_menus(); }
             crate::inspector_2d::adaptive::cancel(self);
             if self.open_menu == crate::state::OpenMenu::CanvasPicker
-                && self.canvas_picker.as_deref().is_some_and(|id| crate::inspector_canvas_sprite_swap::tab_control(id) || crate::canvas_binding_ui::owns_picker(id)) { self.close_menus(); }
+                && self.canvas_picker.as_deref().is_some_and(|id| crate::inspector_canvas_sprite_swap::tab_control(id) || crate::canvas_binding_ui::owns_picker(id)
+                    || matches!(id, "CompMenu_UiImage" | "UiAlignHPickBtn" | "UiAlignVPickBtn" | "SpriteAssetPickBtn" | "UiImgSpritePickBtn" | "SortingLayerPickBtn" | "UiImgDrawModePickBtn")) { self.close_menus(); }
             self.canvas_swap.inspect(entity);
             crate::inspector_skin2d::swap::leave_binding(self);
             crate::canvas_layout_actions::aspect::cancel_ratio(self);

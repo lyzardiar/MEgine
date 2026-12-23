@@ -261,3 +261,233 @@ fn conflicting_or_locked_graphics_never_publish_a_partial_transaction() {
     for e in [a, b] { assert!(p.app.world.get::<UiImage>(e).is_some()); }
     assert_eq!(p.history(), (1, 0));
 }
+
+#[test]
+fn mixed_text_preserves_untouched_drafts_and_commits_ime_and_overflow_once() {
+    for width in [200.0, 320.0, 440.0] {
+        let mut p = Probe::empty(width);
+        let (a, b) = (p.entity, p.object("Other"));
+        let first = UiText { text: "早".into(), font_size: 12.0, wrap: true, raycast_target: false, ..Default::default() };
+        let last = UiText { text: "晚".into(), font_size: 24.0, wrap: false, raycast_target: true, ..Default::default() };
+        p.app.world.entity_mut(a).insert((first.clone(), UiTextOverflow::Clip));
+        p.app.world.entity_mut(b).insert(last.clone());
+        select(&mut p, &[a, b]);
+        assert_eq!(text(&p.tree(), "CanvasEdit_UiText::value"), "—");
+        p.click("CanvasEdit_UiText");
+        p.tap(KeyCode::Enter);
+        p.click("CanvasEdit_UiText");
+        p.click("CanvasEdit_UiFontSize");
+        p.tap(KeyCode::Enter);
+        assert_eq!(p.history(), (0, 0));
+        p.click("CanvasEdit_UiText");
+        p.input.handle_ime_commit("共享", &mut p.state);
+        p.input.handle_ime_commit("标题", &mut p.state);
+        p.tap(KeyCode::Enter);
+        assert_eq!(p.history(), (1, 0));
+        for e in [a, b] { assert_eq!(p.app.world.get::<UiText>(e).unwrap().text, "共享标题"); }
+        p.undo();
+        assert_eq!(p.app.world.get::<UiText>(a), Some(&first));
+        assert_eq!(p.app.world.get::<UiText>(b), Some(&last));
+        p.redo();
+        enter(&mut p, "CanvasEdit_UiFontSize", "32");
+        enter(&mut p, "CanvasEdit_UiLineHeight", "1.75");
+        p.click("UiTextWrapToggle");
+        p.click("UiTextRaycastToggle");
+        p.menu("UiAlignHPickBtn", "CanvasPick_UiAlignHPickBtn_2");
+        p.menu("UiTextOverflowPickBtn", "UiTextOverflowOption_2");
+        assert_eq!(p.history(), (7, 0));
+        for e in [a, b] {
+            let t = p.app.world.get::<UiText>(e).unwrap();
+            assert_eq!((t.font_size, t.line_height_scale, t.h_align), (32.0, 1.75, me_scene::UiTextAlignH::Right));
+            assert!(t.wrap && t.raycast_target);
+            assert_eq!(p.app.world.get::<UiTextOverflow>(e), Some(&UiTextOverflow::Ellipsis));
+        }
+        p.undo();
+        assert_eq!(p.app.world.get::<UiTextOverflow>(a), Some(&UiTextOverflow::Clip));
+        assert!(p.app.world.get::<UiTextOverflow>(b).is_none());
+        p.redo();
+        p.save_reload("Other");
+        assert_eq!(p.app.world.get::<UiText>(p.entity).unwrap().text, "共享标题");
+        assert_eq!(p.app.world.get::<UiTextOverflow>(p.entity), Some(&UiTextOverflow::Ellipsis));
+    }
+}
+
+#[test]
+fn localized_and_locked_text_protect_the_group_at_commit() {
+    let mut p = Probe::empty(320.0);
+    let (a, b) = (p.entity, p.object("Other"));
+    for e in [a, b] { p.app.world.entity_mut(e).insert(UiText { text: "Before".into(), ..Default::default() }); }
+    select(&mut p, &[a, b]);
+    p.click("CanvasEdit_UiText");
+    p.input.handle_ime_commit("改写", &mut p.state);
+    p.app.world.entity_mut(a).insert(me_scene::LocalizedTextBinding { enabled: true, ..Default::default() });
+    p.tap(KeyCode::Enter);
+    assert!(!visible(&p.tree(), "CanvasEdit_UiText"));
+    p.click("CanvasEdit_UiFontSize");
+    p.replace_number("90");
+    p.state.locked_entities.insert(a.to_bits());
+    p.tap(KeyCode::Enter);
+    p.command("UiTextWrapToggle");
+    assert_eq!(p.history(), (0, 0));
+    for e in [a, b] { assert_eq!(p.app.world.get::<UiText>(e).unwrap().text, "Before"); }
+}
+
+#[test]
+fn shared_sprite_sorting_validates_integers_and_preserves_the_other_axis() {
+    use me_base::{SpriteDrawMode, sprite_geometry::SpriteTileMode};
+    let mut p = Probe::empty(200.0);
+    let (a, b) = (p.entity, p.object("Other"));
+    for (e, i) in [(a, 1), (b, 2)] {
+        p.app.world.entity_mut(e).insert(SpriteRenderer { order_in_layer: i, size: Some([1.0, i as f32]), flip_x: i == 2, ..Default::default() });
+    }
+    select(&mut p, &[a, b]);
+    p.click("CanvasEdit_OrderInLayer");
+    p.tap(KeyCode::Enter);
+    enter(&mut p, "CanvasEdit_OrderInLayer", "2147483648");
+    assert!(visible(&p.tree(), "OrderInLayerError"));
+    p.tap(KeyCode::Escape);
+    assert_eq!(p.history(), (0, 0));
+    enter(&mut p, "CanvasEdit_OrderInLayer", "-2147483648");
+    p.menu("SortingLayerPickBtn", "CanvasPick_SortingLayerPickBtn_3");
+    p.menu("SpriteDrawModePickBtn", "CanvasPick_SpriteDrawModePickBtn_2");
+    p.menu("SpriteTileModePickBtn", "CanvasPick_SpriteTileModePickBtn_1");
+    enter(&mut p, "CanvasEdit_SpriteSizeX", "3.125");
+    p.click("SpriteFlipXToggle");
+    assert_eq!(p.history(), (6, 0));
+    for (e, height) in [(a, 1.0), (b, 2.0)] {
+        let v = p.app.world.get::<SpriteRenderer>(e).unwrap();
+        assert_eq!((v.order_in_layer, v.sorting_layer.as_str()), (i32::MIN, "Foreground"));
+        assert_eq!((v.draw_mode, v.tile_mode), (SpriteDrawMode::Tiled, SpriteTileMode::Adaptive));
+        assert_eq!(v.size, Some([3.125, height]));
+        assert!(v.flip_x);
+    }
+    p.click("SpriteSizeNaturalBtn");
+    assert!([a, b].iter().all(|&e| p.app.world.get::<SpriteRenderer>(e).unwrap().size.is_none()));
+    p.undo();
+    p.undo();
+    assert!(!p.sprite().flip_x);
+    assert_eq!(p.sprite().size, Some([3.125, 1.0]));
+}
+
+#[test]
+fn project_sprite_drops_and_state_slots_keep_each_objects_other_values() {
+    use me_scene::{ButtonClickBinding, SelectableTransition};
+    let mut p = Probe::empty(320.0);
+    let project = p.project();
+    let path = project.0.join("assets/Test.png");
+    image::RgbaImage::new(1, 1).save(&path).unwrap();
+    let meta = me_asset::AssetMeta::for_path("assets/Test.png", me_asset::ImporterKind::Sprite);
+    meta.write(&path).unwrap();
+    p.state.refresh_assets();
+    p.state.apply_layout(crate::state::EditorLayout::Default);
+    let (a, b, c) = (p.entity, p.object("Other"), p.object("New"));
+    for (e, n) in [(a, 1), (b, 2), (c, 3)] {
+        let button = UiButton { on_click: ButtonClickBinding::ScriptCallback { fn_name: format!("fn{n}") }, ..Default::default() };
+        p.app.world.entity_mut(e).insert((button, UiImage { corner_radius: n as f32, ..Default::default() }, SpriteRenderer { order_in_layer: n, ..Default::default() }));
+    }
+    select(&mut p, &[a, b]);
+    let drag = |p: &mut Probe, field: &str| project_maps::drag_to_field(p, &path, field);
+    drag(&mut p, "UiImgSpritePickBtn");
+    select(&mut p, &[c, b]);
+    p.release();
+    select(&mut p, &[a, b]);
+    drag(&mut p, "UiImgSpritePickBtn");
+    p.state.refresh_assets();
+    p.release();
+    drag(&mut p, "UiImgSpritePickBtn");
+    p.tap(KeyCode::Escape);
+    p.release();
+    assert_eq!(p.history(), (0, 0));
+    for field in ["UiImgSpritePickBtn", "SpriteAssetPickBtn"] { drag(&mut p, field); p.release(); }
+    assert_eq!(p.history(), (2, 0));
+    for (e, n) in [(a, 1), (b, 2)] {
+        let image = p.app.world.get::<UiImage>(e).unwrap();
+        assert_eq!((image.sprite_guid, image.corner_radius), (Some(meta.guid), n as f32));
+        let sprite = p.app.world.get::<SpriteRenderer>(e).unwrap();
+        assert_eq!((sprite.sprite_guid, sprite.order_in_layer), (Some(meta.guid), n));
+    }
+    p.menu("UiImgSpritePickBtn", "CanvasPick_UiImgSpritePickBtn_none");
+    assert!([a, b].iter().all(|&e| p.app.world.get::<UiImage>(e).unwrap().sprite_guid.is_none()));
+    p.undo();
+    p.menu("SwapButtonMode", "CanvasPick_SwapButtonMode_1");
+    for i in 0..5 {
+        drag(&mut p, &format!("SwapButtonSlot{i}"));
+        p.release();
+    }
+    assert_eq!(p.history(), (8, 0));
+    p.menu("SwapButtonSlot0", "CanvasPick_SwapButtonSlot0_none");
+    for (e, n) in [(a, 1), (b, 2)] {
+        let button = p.app.world.get::<UiButton>(e).unwrap();
+        assert_eq!(button.transition, SelectableTransition::SpriteSwap);
+        assert_eq!(button.on_click, ButtonClickBinding::ScriptCallback { fn_name: format!("fn{n}") });
+        let slots = crate::inspector_canvas_sprite_swap::slots(&button.sprites);
+        assert!(slots[0].is_none() && slots[1..].iter().all(|s| s.as_ref().unwrap().guid == Some(meta.guid)));
+    }
+    p.undo();
+    p.menu("SwapButtonMode", "CanvasPick_SwapButtonMode_0");
+    p.undo();
+    p.save_reload("Other");
+    let button = p.app.world.get::<UiButton>(p.entity).unwrap();
+    assert_eq!(button.transition, SelectableTransition::SpriteSwap);
+    assert_eq!(button.sprites.normal.as_ref().unwrap().guid, Some(meta.guid));
+}
+
+#[test]
+fn shared_image_changes_keep_render_texture_and_per_object_gradient() {
+    let mut p = Probe::empty(200.0);
+    let (a, b) = (p.entity, p.object("Other"));
+    let first = UiImage { linear_gradient: Some(UiImageLinearGradient::default()), ..Default::default() };
+    let last = UiImage { render_texture_path: "assets/RT.rendertexture".into(), raycast_target: false, ..Default::default() };
+    p.app.world.entity_mut(a).insert(first.clone());
+    p.app.world.entity_mut(b).insert(last.clone());
+    select(&mut p, &[a, b]);
+    assert!(!visible(&p.tree(), "UiImgSpritePickBtn"));
+    crate::inspector_2d_actions::edit_asset_reference(&mut p.state, &mut p.app, b, "UiImgSpritePickBtn", (None, "bad.png".into(), 0));
+    p.menu("UiImgDrawModePickBtn", "CanvasPick_UiImgDrawModePickBtn_2");
+    p.click("UiImgRaycastToggle");
+    enter(&mut p, "CanvasEdit_UiImageRadius", "12");
+    assert_eq!(p.history(), (3, 0));
+    for (e, mut image) in [(a, first), (b, last)] {
+        image.draw_mode = me_base::SpriteDrawMode::Tiled;
+        image.corner_radius = 12.0;
+        image.raycast_target = true;
+        assert_eq!(p.app.world.get::<UiImage>(e), Some(&image));
+    }
+}
+
+#[test]
+fn focused_button_color_isolated_preview_cancels_and_commits_per_channel() {
+    let mut p = Probe::empty(320.0);
+    let (a, b) = (p.entity, p.object("Other"));
+    let first = [0.13, 0.27, 0.82, 0.5];
+    let last = [0.66, 0.27, 0.23, 1.0];
+    for (e, focused_color) in [(a, first), (b, last)] { p.app.world.entity_mut(e).insert((UiButton { focused_color, ..Default::default() }, UiImage::default())); }
+    select(&mut p, &[a, b]);
+    let colors = |p: &Probe| [a, b].map(|e| p.app.world.get::<UiButton>(e).unwrap().focused_color);
+    p.click("OpenColor_BtnFocus");
+    let tree = p.tree();
+    assert_eq!(text(&tree, "Slider_ColorR::v"), "—");
+    assert_ne!(text(&tree, "Slider_ColorG::v"), "—");
+    assert_eq!(text(&tree, "ColorPicker::hex"), "Mixed");
+    let start = p.press("Slider_ColorR");
+    p.drag(start, 20.0);
+    p.tap(KeyCode::Escape);
+    p.release();
+    assert_eq!(colors(&p), [first, last]);
+    assert_eq!(p.history(), (0, 0));
+    if !visible(&p.tree(), "Slider_ColorR") { p.click("OpenColor_BtnFocus"); }
+    let start = p.press("Slider_ColorR");
+    p.drag(start, 20.0);
+    p.release();
+    let [x, y] = colors(&p);
+    assert_eq!(x[0], y[0]);
+    assert_eq!(x[1..], first[1..]);
+    assert_eq!(y[1..], last[1..]);
+    p.click("ColorSwatch_2");
+    assert_eq!(colors(&p), [crate::color_picker::SWATCHES[2]; 2]);
+    assert_eq!(p.history(), (2, 0));
+    p.undo();
+    assert_eq!(colors(&p), [x, y]);
+    p.undo();
+    assert_eq!(colors(&p), [first, last]);
+}

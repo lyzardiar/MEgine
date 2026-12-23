@@ -6,6 +6,8 @@ use crate::menu_engine::{MenuEntry, item};
 use crate::inspector_canvas_group_actions as groups;
 use crate::inspector_2d::{adaptive, inline_sprites, selection, text_overflow};
 use crate::inspector_image_fill_actions as fills;
+use crate::inspector_actions::{components::Value, fields::edit_selection};
+use crate::state::CompKind as Kind;
 use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind};
@@ -135,6 +137,16 @@ pub(crate) fn sprite_choices(state: &EditorState) -> Vec<(usize, u32, String)> {
 }
 
 pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if state.inspected_entities().len() > 1 && matches!(name, "OrderDecBtn" | "OrderIncBtn" | "SpriteSizeNaturalBtn") {
+        edit_selection(state, app, Kind::Sprite, |v| if let Value::Sprite(sprite) = v {
+            match name {
+                "OrderDecBtn" => sprite.order_in_layer = sprite.order_in_layer.saturating_sub(1),
+                "OrderIncBtn" => sprite.order_in_layer = sprite.order_in_layer.saturating_add(1),
+                _ => sprite.size = None,
+            }
+        });
+        return true;
+    }
     if adaptive::command(name, state, app) { return true; }
     if crate::inspector_drag_drop_actions::entry_command(name, state, app) { return true; }
     if crate::inspector_2d::inspector_sprite_shape_2d::actions::command(name, state, app) || crate::inspector_sprite_mask::command(name, state, app) { return true; }
@@ -303,7 +315,11 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
             return;
         }
         "SortingLayerPickBtn" => {
-            let (Some(mut sprite), Some(layer)) = (world.get::<SpriteRenderer>(entity).cloned(), index.and_then(|i| SORTING_LAYERS.get(i))) else { return };
+            let Some(layer) = index.and_then(|i| SORTING_LAYERS.get(i)) else { return; };
+            if state.inspected_entities().len() > 1 {
+                return edit_selection(state, app, Kind::Sprite, |v| if let Value::Sprite(sprite) = v { sprite.sorting_layer = (*layer).into(); });
+            }
+            let Some(mut sprite) = world.get::<SpriteRenderer>(entity).cloned() else { return; };
             sprite.sorting_layer = (*layer).into();
             Edit::Sprite(Some(sprite))
         }
@@ -325,12 +341,16 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
             Edit::Scaler(Some(scaler))
         }
         "UiAlignHPickBtn" | "UiAlignVPickBtn" => {
-            let Some(mut text) = world.get::<UiText>(entity).cloned() else { return };
-            if picker == "UiAlignHPickBtn" {
-                text.h_align = [UiTextAlignH::Left, UiTextAlignH::Center, UiTextAlignH::Right][index.unwrap_or(0).min(2)];
-            } else {
-                text.v_align = [UiTextAlignV::Top, UiTextAlignV::Middle, UiTextAlignV::Bottom][index.unwrap_or(0).min(2)];
+            let Some(index @ 0..=2) = index else { return; };
+            let set = |text: &mut UiText| {
+                if picker == "UiAlignHPickBtn" { text.h_align = [UiTextAlignH::Left, UiTextAlignH::Center, UiTextAlignH::Right][index]; }
+                else { text.v_align = [UiTextAlignV::Top, UiTextAlignV::Middle, UiTextAlignV::Bottom][index]; }
+            };
+            if state.inspected_entities().len() > 1 {
+                return edit_selection(state, app, Kind::UiText, |v| if let Value::Text(text, _) = v { set(text); });
             }
+            let Some(mut text) = world.get::<UiText>(entity).cloned() else { return; };
+            set(&mut text);
             Edit::Text(Some(text))
         }
         "UiBtnActionPickBtn" => {
@@ -388,6 +408,15 @@ pub(crate) fn load_sprite_reference(state: &mut EditorState, path: &Path, slice:
 }
 
 pub(crate) fn edit_asset_reference(state: &mut EditorState, app: &mut App, entity: Entity, picker: &str, reference: (Option<me_base::AssetGuid>, String, u32)) {
+    if state.inspected_entities().len() > 1 {
+        if state.inspected_entity() != Some(entity) || !selection::asset_editable(state, app, picker) { return; }
+        let kind = if picker == "SpriteAssetPickBtn" { Kind::Sprite } else { Kind::UiImage };
+        return edit_selection(state, app, kind, |value| match value {
+            Value::Sprite(s) => (s.sprite_guid, s.sprite_path, s.sprite_slice_id) = reference.clone(),
+            Value::Image(i) => (i.sprite_guid, i.sprite_path, i.sprite_slice_id) = reference.clone(),
+            _ => {}
+        });
+    }
     if let Some(guid) = reference.0 {
         use me_anim::anim2d::{SpriteFrameRef, TrackProperty2D, TrackValue2D};
         let property = if picker == "SpriteAssetPickBtn" { TrackProperty2D::SpriteFrame } else { TrackProperty2D::ImageFrame };

@@ -148,6 +148,11 @@ fn saving_a_scene_refreshes_texture_hints_but_keeps_missing_and_inherited_maps()
 }
 
 pub(super) fn project_drag(p: &mut Probe, path: &Path, field: &str) {
+    drag_to_field(p, path, field);
+    assert!(p.state.material_drag.is_some());
+}
+
+pub(super) fn drag_to_field(p: &mut Probe, path: &Path, field: &str) {
     p.state.open_folder(path.parent().unwrap().into());
     let id = format!("ProjItem_{}", p.state.project_items().iter().position(|a| a.path == path).unwrap());
     let mut tree = p.tree();
@@ -161,7 +166,6 @@ pub(super) fn project_drag(p: &mut Probe, path: &Path, field: &str) {
     assert_eq!(hover_name(&tree, x, y), id);
     p.input.cursor_px = [x, y];
     p.input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut p.state, &mut p.app, None);
-    assert!(p.state.material_drag.is_some());
     let point = center(rect(&tree, field));
     assert_eq!(hover_name(&tree, point[0], point[1]), field);
     p.drag(point, 0.0);
