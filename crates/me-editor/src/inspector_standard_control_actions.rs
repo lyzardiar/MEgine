@@ -28,7 +28,7 @@ pub(crate) use groups::{members, switch_reason};
 pub(crate) use scrollbar::{close_picker as close_scrollbar_picker, is_control as is_scrollbar_control,
     keep_picker as keep_scrollbar_picker, order_header as order_scrollbar_header, picker_key as scrollbar_picker_key, scrollbar_binding_issue, scrollbar_rejected_pick};
 pub(crate) use slider::{drag_initial, drag_value, value_at};
-pub(crate) use options::{PAGE_SIZE, drop_sprite, page};
+pub(crate) use options::{PAGE_SIZE, drop_sprite, editable_options, page, set_localization};
 use options::option_index;
 
 impl Kind {
@@ -91,7 +91,7 @@ pub(crate) fn enum_labels(id: &str) -> Option<&'static [&'static str]> {
 
 pub(crate) fn owns_picker(id: &str) -> bool {
     enum_labels(id).is_some() || Kind::ALL.iter().any(|kind| kind.header().3 == id) || SLOTS.iter().any(|(_, field, _, _)| *field == id)
-        || id == "Drop_DropdownValue" || option_index(id, "Pick_DropdownOptSprite_").is_some()
+        || id == "Drop_DropdownValue" || option_index(id, "Pick_DropdownOptSprite_").is_some() || option_index(id, "Pick_DropdownOptLocKey_").is_some()
 }
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option<Vec<MenuEntry>> {
@@ -186,8 +186,9 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, owner: 
         open(state, name);
         return true;
     }
+    if options::handle(name, state, app, owner) { return true; }
     if state.inspected_entities().len() > 1 { return false; }
-    if bindings::handle(name, state, app, owner) || options::handle(name, state, app, owner) { return true; }
+    if bindings::handle(name, state, app, owner) { return true; }
     match name {
         "Chk_SliderWholeNumbers" => {
             if let Some(mut value) = app.world.get::<UiSlider>(owner).cloned() {
@@ -223,11 +224,11 @@ fn header_change(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind, 
 }
 
 fn apply_pick(state: &mut EditorState, app: &mut App, owner: Entity, id: &str, key: &str) {
+    if options::apply_pick(state, app, owner, id, key) { return; }
     if state.inspected_entities().len() > 1 {
         if let Ok(index) = key.parse() { selection::pick(state, app, id, index); }
         return;
     }
-    if options::apply_pick(state, app, owner, id, key) { return; }
     if let Some(&(slot, _, _, _)) = SLOTS.iter().find(|(_, field, _, _)| *field == id) {
         if let Some(target) = key.parse().ok().and_then(Entity::try_from_bits) { bindings::bind(state, app, owner, slot, Some(target)); }
         else if scrollbar::slot_index(slot).is_some() { scrollbar::binding_feedback(state, owner, slot, "Target is no longer available. Pick another target.".into()); }

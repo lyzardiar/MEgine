@@ -750,7 +750,7 @@ impl EditorState {
         crate::render_texture_actions::dismiss(self);
         crate::inspector_camera_stack_2d::dismiss_popup(self);
         if self.font_ui.picker.take().is_some() { self.ime_preedit.clear(); }
-        self.localization_authoring.picker = None;
+        crate::localization_actions::close_picker(self);
         if self.focused_input == FocusedInput::CameraFollowTargetSearch { self.focused_input = FocusedInput::None; self.ime_preedit.clear(); }
         if self.focused_input == FocusedInput::ScriptMenuSearch { self.focused_input = FocusedInput::None; }
         if self.focused_input == FocusedInput::PhysicsBodySearch {

@@ -2,6 +2,9 @@ use super::*;
 use crate::inspector_standard_control_actions::Kind;
 use me_scene::{CanvasBindingSlot as Slot, RectTransform, UiDropdown, UiScrollbar, UiSlider, UiText, UiToggle, UiToggleGroup};
 
+#[path = "inspector_multi_option_tests.rs"]
+mod options;
+
 fn create(p: &mut Probe, kind: Kind) -> Entity {
     p.state.select_entity(None, &p.app);
     p.command(kind.create_id().unwrap());

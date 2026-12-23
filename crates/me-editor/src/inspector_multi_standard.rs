@@ -100,6 +100,15 @@ impl Form<'_> {
                 self.standard_input(tree, "Input_DropdownPlaceholder", "Placeholder");
                 self.standard_input(tree, "Input_DropdownMaxVisible", "Max Visible Items");
                 self.standard_input(tree, "Input_DropdownItemHeight", "Item Height");
+                if self.enabled {
+                    let e = state.inspected_entity().unwrap();
+                    let width = widgets::inspector_available_width(tree, sec);
+                    let values: Vec<_> = targets.iter().copied().map(read).collect();
+                    crate::inspector_canvas_controls::Form { tree, app, state, e, body: sec, width }.standard_options(&values);
+                } else {
+                    let count = header::common(state, app, |_, e| read(e).options.len());
+                    summary(tree, sec, "ReadonlyDropdownOptions", "Options", count.map(|n| n.to_string()));
+                }
             }
         }
     }

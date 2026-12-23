@@ -4,7 +4,7 @@ use crate::{localization_settings_ui as settings, localization_table_ui as table
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind, string_table::{self, StringTableAsset, StringTableSource}};
 use me_ecs::{Entity, World};
-use me_scene::{CanvasBindingSlot, LocalizedParamValue as Param, LocalizedTextBinding as Binding, StringTableRef, UiDropdown, UiInputField, UiText, transaction::{CanvasComponentEdit as Edit, TransactionBatch}};
+use me_scene::{CanvasBindingSlot, LocalizedParamValue as Param, LocalizedTextBinding as Binding, StringTableRef, UiInputField, UiText, transaction::{CanvasComponentEdit as Edit, TransactionBatch}};
 use me_script::localization_api::{Catalog, LocalizationRuntime};
 use std::{cell::RefCell, path::Path};
 use winit::keyboard::KeyCode;
@@ -90,6 +90,13 @@ pub(crate) fn translation_field(state: &EditorState) -> Option<(u64, &str, &str)
     Some((entry.parse().ok()?, locale, &field.value))
 }
 
+pub(crate) fn close_picker(state: &mut EditorState) {
+    if state.localization_authoring.picker.take().is_some() && state.localization_authoring.field.as_ref().is_some_and(|f| f.id == "LocKeyPickerSearchInput") {
+        state.localization_authoring.field = None;
+        state.ime_preedit.clear();
+    }
+}
+
 pub(crate) fn focus_field(state: &mut EditorState, id: &str, value: String) {
     state.localization_authoring.field = Some(Field { id: id.into(), original: value.clone(), value, replace: false, owner: state.inspected_entity() });
     state.ime_preedit.clear();
@@ -168,12 +175,7 @@ fn edit_binding(state: &mut EditorState, app: &mut App, owner: Entity, label: &s
 }
 
 pub(crate) fn apply_dropdown(state: &mut EditorState, app: &mut App, owner: Entity, index: usize, key: String) {
-    if state.is_playing { return; }
-    let Some(mut value) = app.world.get::<UiDropdown>(owner).cloned() else { return; };
-    let Some(option) = value.options.get_mut(index).filter(|option| option.localization_key != key) else { return; };
-    option.localization_key = key;
-    crate::canvas_ops::edit_components(state, app, owner, "Set Dropdown Option Localization Key", [Edit::Dropdown(Some(value))]);
-    refresh(app);
+    if crate::inspector_standard_control_actions::set_localization(state, app, owner, index, &key) { refresh(app); }
 }
 
 pub(crate) fn select_entry(state: &mut EditorState, app: &mut App, owner: Entity, option: Option<usize>, table: Option<StringTableRef>, entry_id: u64, key: String) {

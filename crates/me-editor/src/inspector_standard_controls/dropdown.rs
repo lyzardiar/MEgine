@@ -13,7 +13,7 @@ impl Form<'_> {
         self.field("Input_DropdownPlaceholder", "Placeholder");
         self.field("Input_DropdownMaxVisible", "Max Visible Items");
         self.field("Input_DropdownItemHeight", "Item Height");
-        self.standard_options(value);
+        self.standard_options(&[value]);
         self.standard_colors(Kind::Dropdown);
         let mut event = self.event_form("Drop_DropdownOnChanged", "On Value Changed (Int32)");
         event.standard_pick("Drop_DropdownOnChanged", "", actions::enum_labels("Drop_DropdownOnChanged").unwrap()[actions::int_choice(&value.on_value_changed)], true);
@@ -28,14 +28,17 @@ impl Form<'_> {
         }
     }
 
-    fn standard_options(&mut self, value: &UiDropdown) {
-        let options = &value.options[..value.options.len().min(DROPDOWN_MAX_OPTIONS)];
-        self.caption("DropdownOptions::Title", &format!("Options ({} / {DROPDOWN_MAX_OPTIONS})", options.len()), pk::TEXT);
-        let page = actions::page(self.state, self.e, options.len());
-        let last = options.len().saturating_sub(1) / actions::PAGE_SIZE;
+    pub(crate) fn standard_options(&mut self, values: &[&UiDropdown]) {
+        let len = values.iter().map(|v| v.options.len()).min().unwrap_or(0).min(DROPDOWN_MAX_OPTIONS);
+        let longest = values.iter().map(|v| v.options.len()).max().unwrap_or(0);
+        let title = if len == longest { format!("Options ({len} / {DROPDOWN_MAX_OPTIONS})") } else { format!("Options ({len} shared, up to {longest})") };
+        self.caption("DropdownOptions::Title", &title, pk::TEXT);
+        if len != longest { self.caption("DropdownOptions::Shared", "Only shared rows are shown. Add inserts before extra options.", pk::MUTED); }
+        let page = actions::page(self.state, self.e, len);
+        let last = len.saturating_sub(1) / actions::PAGE_SIZE;
         let row = self.row("DropdownOptions", "", 24.0, false);
         let add = kit::text_btn(self.tree, self.state, "Btn_DropdownAddOpt", Some(ic::PLUS), "Add Option", false, 22.0, false, false, pk::TEXT);
-        if options.len() >= DROPDOWN_MAX_OPTIONS { self.disable(add); }
+        if longest >= DROPDOWN_MAX_OPTIONS { self.disable(add); }
         self.tree.add_child(row, add);
         self.option_icon(row, "Btn_DropdownOptPrev", ic::ARROW_LEFT, page > 0);
         self.option_icon(row, "Btn_DropdownOptNext", ic::CHEVRON_RIGHT, page < last);
@@ -43,13 +46,14 @@ impl Form<'_> {
             let counter = kit::text_grow(self.tree, "DropdownOptions::Page", &format!("{}/{}", page + 1, last + 1), 11.0, pk::MUTED, FontKind::Sans);
             self.tree.add_child(row, counter);
         }
-        if options.is_empty() { self.caption("DropdownOptions::Empty", "No options. Showing Placeholder.", pk::MUTED); }
-        for (i, option) in options.iter().enumerate().skip(page * actions::PAGE_SIZE).take(actions::PAGE_SIZE) {
-            self.option_row(i, option, options.len());
+        if longest == 0 { self.caption("DropdownOptions::Empty", "No options. Showing Placeholder.", pk::MUTED); }
+        for i in (page * actions::PAGE_SIZE..len).take(actions::PAGE_SIZE) {
+            self.option_row(i, values, len);
         }
     }
 
-    fn option_row(&mut self, i: usize, option: &DropdownOption, count: usize) {
+    fn option_row(&mut self, i: usize, values: &[&UiDropdown], count: usize) {
+        let option = &values[0].options[i];
         let card = self.tree.spawn(format!("DropdownOptRow_{i}"), WidgetKind::Panel, UiStyle {
             gap: 2.0, flex_shrink: 0.0, pad: Some([2.0, 2.0, 2.0, 2.0]), corner_radius: 3.0, fill_color: pk::INPUT, ..Default::default()
         });
@@ -57,14 +61,15 @@ impl Form<'_> {
         let row = kit::row(self.tree, format!("DropdownOptRow_{i}::Main"), 22.0, 2.0, [0.0; 2]);
         self.tree.add_child(card, row);
         let check = format!("Chk_DropdownOptInteractable_{i}");
-        let checkbox = widgets::checkbox_box(self.tree, &check, option.interactable);
+        let checked = values.iter().all(|v| v.options[i].interactable == option.interactable).then_some(option.interactable);
+        let checkbox = widgets::checkbox_value(self.tree, &check, checked, true);
         crate::inspector_canvas_controls::highlight_check(self.tree, self.state, &check);
         self.tree.add_child(row, checkbox);
         let index = kit::text(self.tree, format!("DropdownOptRow_{i}::Label"), &format!("#{i}"), 10.0, pk::MUTED, FontKind::Mono, Some(25.0));
         self.tree.add_child(row, index);
         self.field_box(row, &format!("Input_DropdownOptText_{i}"), "", None, None, 22.0);
         let pick_id = format!("Pick_DropdownOptSprite_{i}");
-        let sprite = sprite_title(option);
+        let sprite = if values.iter().all(|v| same_sprite(&v.options[i], option)) { sprite_title(option) } else { "—".into() };
         if !self.narrow() { self.standard_pick_in(row, &pick_id, &sprite); }
         for (action, icon, enabled) in [("Up", ic::CHEVRON_UP, i > 0), ("Down", ic::CHEVRON_DOWN, i + 1 < count), ("Del", ic::X, true)] {
             self.option_icon(row, &format!("Btn_DropdownOpt{action}_{i}"), icon, enabled);
@@ -74,7 +79,7 @@ impl Form<'_> {
             self.tree.add_child(card, sprite_row);
             self.standard_pick_in(sprite_row, &pick_id, &sprite);
         }
-        crate::localization_ui::dropdown(self.tree, self.app, self.state, card, self.e, i, option);
+        crate::localization_ui::dropdown(self.tree, self.app, self.state, card, i);
     }
 
     fn option_icon(&mut self, row: UiNodeId, id: &str, icon: char, enabled: bool) {
@@ -84,6 +89,10 @@ impl Form<'_> {
         if !enabled { self.disable(button); }
         self.tree.add_child(row, button);
     }
+}
+
+fn same_sprite(a: &DropdownOption, b: &DropdownOption) -> bool {
+    a.sprite_guid == b.sprite_guid && a.sprite_path == b.sprite_path && a.sprite_slice_id == b.sprite_slice_id
 }
 
 fn sprite_title(option: &DropdownOption) -> String {

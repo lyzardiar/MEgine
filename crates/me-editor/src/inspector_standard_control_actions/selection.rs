@@ -104,10 +104,6 @@ pub(super) fn pick(state: &mut EditorState, app: &mut App, id: &str, index: usiz
         scrollbar::AXIS => if let Some(&axis) = scrollbar::AXES.get(index) {
             edit_selection(state, app, CompKind::Standard(Kind::Scrollbar), |v| if let Value::Scrollbar(bar) = v { bar.axis = axis; });
         },
-        "Drop_DropdownValue" if index < me_scene::DROPDOWN_MAX_OPTIONS && state.inspected_entities().iter().all(|&e|
-            app.world.get::<UiDropdown>(e).and_then(|v| v.options.get(index)).is_some_and(|o| o.interactable)) => {
-            edit_selection(state, app, CompKind::Standard(Kind::Dropdown), |v| if let Value::Dropdown(d) = v { d.value = index as i32; });
-        }
         _ => {}
     }
 }
