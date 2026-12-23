@@ -8,7 +8,9 @@ impl Editor {
         require(has_text(&self.inspector(360.0, 900.0), "Shadowed") && has_text(&self.inspector(360.0, 900.0), "MainCamera"),
             "shadowed listener does not identify the active one")?;
         self.command("AudioLstSelectWinnerBtn")?;
-        require(self.state.selected == Some(primary) && has_text(&self.inspector(360.0, 900.0), "Primary"), "winner navigation or status")?;
+        let tree = self.inspector(360.0, 900.0);
+        require(self.state.selected == Some(primary) && self.state.inspected_entity() == Some(primary) && has_text(&tree, "Active Winner")
+            && has_text(&tree, "SecondaryListener") && is_button(&tree, "AudioLstDisableOthersBtn"), "winner navigation or conflict status")?;
         self.atomic(|editor| {
             editor.state.reparent_entity(primary, Some(secondary), &mut editor.app);
             editor.app.tick_edit_only();

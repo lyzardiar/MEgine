@@ -198,3 +198,91 @@ fn audio_paste_undo_recovers_legacy_builtin_and_skips_temporary_registration() {
     p.state.undo(&mut p.app).unwrap();
     assert_eq!(p.app.world.get::<AudioSource>(p.entity).unwrap().clip, AudioClipRef::BuiltIn("beep".into()));
 }
+
+#[test]
+fn audio_add_and_route_use_the_inspected_entity_until_unlocked() {
+    use crate::state::audio::Owner;
+    use me_project::audio_mixer::MixerGroupId;
+    let mut p = Probe::empty(320.0);
+    let other = p.object("Other Source");
+    p.click("InspLockBtn");
+    p.state.select_entity(Some(other), &p.app);
+    p.state.open_menu = OpenMenu::Component;
+    p.command("AddComp_AudioSrc");
+    assert!(p.app.world.get::<AudioSource>(other).is_some());
+    assert!(p.app.world.get::<AudioSource>(p.entity).is_none());
+    assert_eq!(p.search("Audio Source").as_deref(), Some("AddComp_AudioSrc"));
+    p.tap(KeyCode::Enter);
+    let bus = |p: &Probe, entity| p.app.world.get::<AudioSource>(entity).unwrap().bus;
+    assert_eq!(bus(&p, p.entity), AudioBus::Sfx);
+    let history = p.history();
+    p.state.audio.preview_owner = Some(Owner::Source(p.entity));
+    p.click("AudioOutputGroupPickBtn");
+    assert_eq!(p.state.mixer_group_picker, Some(p.entity));
+    let music = format!("AudioGroupPick_{}", MixerGroupId::MUSIC.0);
+    p.click(&music);
+    assert_eq!((bus(&p, p.entity), bus(&p, other)), (AudioBus::Music, AudioBus::Sfx));
+    assert_eq!(p.history(), (history.0 + 1, 0));
+    assert!(p.state.audio.preview_owner.is_none());
+    p.state.undo(&mut p.app).unwrap();
+    assert_eq!(bus(&p, p.entity), AudioBus::Sfx);
+    p.click("AudioOutputGroupPickBtn");
+    p.click("InspLockBtn");
+    assert_eq!(p.state.inspected_entity(), Some(other));
+    assert!(p.state.mixer_group_picker.is_none());
+    p.command(&music);
+    assert_eq!(bus(&p, other), AudioBus::Sfx);
+    assert_eq!(p.history(), (history.0, 1));
+}
+
+#[test]
+fn locked_audio_targets_reject_add_fields_and_listener_edits() {
+    use crate::state::audio::{actions, input};
+    let mut p = Probe::empty(200.0);
+    let history = p.history();
+    for (locked, paused) in [(true, false), (false, true)] {
+        if locked { p.state.locked_entities.insert(p.entity.to_bits()); } else { p.state.locked_entities.clear(); }
+        p.state.is_paused = paused;
+        p.command("AddComp_AudioSrc");
+        p.command("AddComp_AudioLst");
+        assert!(p.app.world.get::<AudioSource>(p.entity).is_none());
+        assert!(p.app.world.get::<AudioListener>(p.entity).is_none());
+    }
+    p.state.is_paused = false;
+    p.state.locked_entities.insert(p.entity.to_bits());
+    p.app.world.entity_mut(p.entity).insert((AudioSource::default(), AudioListener::default()));
+    p.command("AudioLoopToggle");
+    p.command("AudioLstEnabledToggle");
+    p.command("AudioLstRemoveSelfBtn");
+    assert!(!actions::write_number(&mut p.state, &mut p.app, "AudioEdit_Volume", "0.25"));
+    assert!(!input::focus_number("AudioEdit_MinDist", &mut p.state, &mut p.app));
+    let tree = p.tree();
+    assert!(tree.iter().any(|(_, node)| node.name == "AudioSourceReadOnly"));
+    for id in ["AudioClipPickBtn", "AudioOutputGroupPickBtn", "AudioLoopToggle", "AudioLstEnabledToggle", "Slider_AudioVol", "AudioEdit_MinDist"] {
+        assert!(!p.state.audio.focus_order.borrow().iter().any(|key| key == id), "{id}");
+    }
+    let r = rect(&tree, "Slider_AudioVol");
+    assert!(!input::begin_drag("Slider_AudioVol", r, r.x, &mut p.state, &mut p.app));
+    assert_eq!(p.app.world.get::<AudioSource>(p.entity), Some(&AudioSource::default()));
+    assert!(p.app.world.get::<AudioListener>(p.entity).unwrap().enabled);
+    assert_eq!(p.history(), history);
+}
+
+#[test]
+fn audio_group_search_confirms_only_a_matching_row_even_before_relayout() {
+    let mut p = Probe::empty(200.0);
+    p.command("AddComp_AudioSrc");
+    let history = p.history();
+    p.click("AudioOutputGroupPickBtn");
+    p.click("Inp_AudioGroupSearch");
+    p.key(KeyCode::KeyX, ModifiersState::empty(), Some("xyz"));
+    p.tap(KeyCode::Enter);
+    assert!(p.tree().iter().any(|(_, n)| n.name == "AudioGroupNoMatches"));
+    assert_eq!(p.history(), history);
+    for _ in 0..3 { p.tap(KeyCode::Backspace); }
+    p.key(KeyCode::KeyM, ModifiersState::empty(), Some("muSIc"));
+    p.tap(KeyCode::Enter);
+    assert!(p.state.mixer_group_picker.is_none());
+    assert_eq!(p.app.world.get::<AudioSource>(p.entity).unwrap().bus, AudioBus::Music);
+    assert_eq!(p.history(), (history.0 + 1, 0));
+}

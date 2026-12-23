@@ -27,7 +27,7 @@ pub(super) fn build_source(tree: &mut UiTree, app: &App, state: &EditorState, pa
     let range = actions::effective_range(source);
     if !actions::valid_distance(source) {
         let card = warning(tree, parent, "AudioInvalidRangeBanner", &format!("Authored range [{:.2}, {:.2}] is invalid; runtime sanitizes to [{:.2}, {:.2}]", source.min, source.max, range.0, range.1), width);
-        button(tree, state, card, "AudioFixRangeBtn", "Normalize Range", width - 14.0, !state.is_playing);
+        button(tree, state, card, "AudioFixRangeBtn", "Normalize Range", width - 14.0, !state.is_playing && actions::editable_source(state) == Some(entity));
     } else if state.audio.distance_adjusted == Some((entity, source.min, source.max)) {
         ui::wrapped_text(tree, parent, "AudioDistanceWarning", "Clamped to Min Distance + 0.01", width, pk::MUTED);
     }
@@ -75,9 +75,10 @@ fn recovery(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId,
     let w = width - 14.0;
     ui::wrapped_text(tree, card, "AudioNoListenerBanner::Voice", "Active voices keep playing around world origin.", w, pk::TEXT);
     let (camera, disabled) = recovery_targets(app);
-    if let Some(camera) = camera { button(tree, state, card, "AudioFixAttachToCamBtn", &format!("Attach Listener to '{}'", host_name(app, camera)), w, !state.is_playing); }
-    if let Some(listener) = disabled { button(tree, state, card, "AudioFixEnableExistingLstBtn", &format!("Enable '{}'", host_name(app, listener)), w, !state.is_playing); }
-    button(tree, state, card, "CreateAudioListenerBtn", "Create Audio Listener", w, !state.is_playing);
+    let editable = !state.is_playing && !state.is_paused;
+    if let Some(camera) = camera { button(tree, state, card, "AudioFixAttachToCamBtn", &format!("Attach Listener to '{}'", host_name(app, camera)), w, editable && !state.locked_entities.contains(&camera.to_bits())); }
+    if let Some(listener) = disabled { button(tree, state, card, "AudioFixEnableExistingLstBtn", &format!("Enable '{}'", host_name(app, listener)), w, editable && !state.locked_entities.contains(&listener.to_bits())); }
+    button(tree, state, card, "CreateAudioListenerBtn", "Create Audio Listener", w, editable);
 }
 
 pub(super) fn build_listener(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, width: f32) {
@@ -85,13 +86,20 @@ pub(super) fn build_listener(tree: &mut UiTree, app: &App, state: &EditorState, 
     let body = ui::column(tree, "InspAudioListenerBody", width, 8.0);
     tree.add_child(parent, body);
     let w = width - 16.0;
-    ui::toggle(tree, state, body, "AudioLstEnabledToggle", "Enabled", w, component.enabled, !state.is_playing);
+    let editable = !state.is_playing && !state.is_paused;
+    let unlocked = |e: Entity| !state.locked_entities.contains(&e.to_bits());
+    ui::toggle(tree, state, body, "AudioLstEnabledToggle", "Enabled", w, component.enabled, editable && unlocked(entity));
     let listener = me_scene::resolve_scene_audio_listener(&app.world);
     let inactive = inactive_ancestor(app, entity);
     let camera = app.world.get::<Camera3D>(entity);
     let tier = listener.tier.unwrap_or(0);
     let card = |tree: &mut UiTree, label: &str, color| status(tree, body, label, w, color);
-    let btn = |tree: &mut UiTree, parent, id, label, read_only| button(tree, state, parent, id, label, w - 14.0, read_only || !state.is_playing);
+    let btn = |tree: &mut UiTree, parent, id, label, navigation| {
+        let allowed = if matches!(id, "AudioLstDisableOthersBtn" | "AudioLstMakeOnlyActiveBtn") {
+            listener.active.into_iter().chain(listener.conflicts.iter().copied()).filter(|other| *other != entity).all(unlocked)
+        } else { unlocked(entity) };
+        button(tree, state, parent, id, label, w - 14.0, navigation || editable && allowed);
+    };
     if listener.active == Some(entity) {
         let conflict = !listener.conflicts.is_empty();
         let status = if conflict { card(tree, &format!("Active Winner (1 of {} in Tier {tier} · Duplicates muted)", listener.conflict_record_ids.len()), pk::WARN) }

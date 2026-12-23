@@ -31,7 +31,9 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         let body = ui::column(tree, "AudioMixerSummary", width, 8.0);
         tree.add_child(parent, body);
         ui::text(tree, body, "AudioMixerSummary::Counts", &format!("{} Groups · {} Snapshots", state.mixer.asset.groups.len(), state.mixer.asset.snapshots.len()), pk::IC_AUDIO, false);
-        ui::button(tree, state, body, "OpenMixerPanelBtn", None, "Open Mixer ↗", width - 16.0, pk::TEXT, true, false);
+        if source.is_none() || state.fold_audio { ui::button(tree, state, body, "OpenMixerPanelBtn", None, "Open Mixer ↗", width - 16.0, pk::TEXT, true, false); }
+        ui::text(tree, body, "AudioMixerSessionLabel", "Session Controls", pk::MUTED, false);
+        build_mixer(tree, app, state, parent, width);
     }
 }
 
@@ -40,6 +42,10 @@ fn build_source(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNod
     tree.add_child(parent, body);
     let w = width - 16.0;
     let narrow = width < 260.0;
+    let editable = actions::editable_source(state) == Some(entity);
+    if !editable {
+        ui::wrapped_text(tree, body, "AudioSourceReadOnly", if state.locked_entities.contains(&entity.to_bits()) { "Locked in Hierarchy" } else { "Paused · Resume to edit" }, w, pk::MUTED);
+    }
     let clip = actions::clip_view(app, state, &source.clip);
     let has_clip = source.clip != Clip::None;
     let clip_row = kit::row(tree, "AudioClipRow", 24.0, 4.0, [0.0; 2]);
@@ -52,12 +58,12 @@ fn build_source(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNod
         clip_picker(tree, state, clip_row, &clip, picker_width);
     }
     ui::button(tree, state, clip_row, "AudioClipPingBtn", Some(ic::LOCATE_FIXED), "", 24.0, pk::TEXT, matches!(source.clip, Clip::Asset { .. }), false);
-    ui::button(tree, state, clip_row, "AudioClipClearBtn", Some(ic::X), "", 24.0, pk::TEXT, has_clip, false);
+    ui::button(tree, state, clip_row, "AudioClipClearBtn", Some(ic::X), "", 24.0, pk::TEXT, has_clip && editable, false);
     tree.add_child(body, clip_row);
     if narrow { clip_picker(tree, state, body, &clip, picker_width); }
     if clip.error.is_some() && let Clip::Asset { guid, path } = &source.clip {
         ui::notice(tree, body, "AudioSourceDiagBanner", &format!("{} GUID: {guid} · Last Path: {path}", clip.error.as_deref().unwrap_or_default()), w, pk::ERR, ic::CIRCLE_X);
-        ui::button(tree, state, body, "AudioRebindClipBtn", Some(ic::LOCATE_FIXED), "Rebind Clip…", 112.0, pk::TEXT, true, false);
+        ui::button(tree, state, body, "AudioRebindClipBtn", Some(ic::LOCATE_FIXED), "Rebind Clip…", 112.0, pk::TEXT, editable, false);
     }
 
     crate::inspector_audio_routing::build(tree, app, state, body, entity, w);
@@ -83,20 +89,26 @@ fn toggle(tree: &mut UiTree, state: &EditorState, body: UiNodeId, id: &str, labe
     let row = kit::row(tree, format!("{id}Row"), 24.0, 4.0, [0.0; 2]);
     let w = crate::insp_widgets::inspector_available_width(tree, body);
     let width = (crate::inspector_style::label_width(w) + 10.0).max(kit::measure(label, 11.0, FontKind::Sans) + 2.0);
-    let caption = kit::text(tree, format!("{id}::label"), label, 11.0, pk::TEXT, FontKind::Sans, Some(width));
+    let editable = actions::editable_source(state).is_some();
+    let caption = kit::text(tree, format!("{id}::label"), label, 11.0, if editable { pk::TEXT } else { pk::MUTED }, FontKind::Sans, Some(width));
     let check = crate::insp_widgets::checkbox_box(tree, id, checked);
-    if state.audio.keyboard.as_deref() == Some(id) {
+    if !editable { tree.get_mut(check).unwrap().kind = me_ui::WidgetKind::Panel; }
+    else if state.audio.keyboard.as_deref() == Some(id) {
         let style = &mut tree.get_mut(check).unwrap().style;
         style.border_width = 1.0;
         style.border_color = pk::PINK;
     }
-    state.audio.focus_order.borrow_mut().push(id.into());
+    if editable { state.audio.focus_order.borrow_mut().push(id.into()); }
     tree.add_child(row, caption);
     tree.add_child(row, check);
     tree.add_child(body, row);
 }
 
 fn clip_picker(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, clip: &actions::ClipView, w: f32) {
+    if actions::editable_source(state).is_none() {
+        ui::button(tree, state, parent, "AudioClipPickBtn", Some(ic::MUSIC), &clip.name, w, pk::MUTED, false, false);
+        return;
+    }
     let tint = state.audio.drop_feedback.as_ref().filter(|(id, _)| id == "AudioClipPickBtn").map(|(_, valid)| if *valid { pk::OK } else { pk::ERR });
     let error = clip.error.is_some();
     ui::picker(tree, state, parent, "AudioClipPickBtn", Some((if error { ic::CIRCLE_X } else { ic::MUSIC }, if error { pk::ERR } else { pk::IC_AUDIO })), &clip.name, w, state.open_menu == OpenMenu::AudioClipPick, tint.or(error.then_some(pk::ERR)));
@@ -190,12 +202,13 @@ fn number_pair(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, fields:
 }
 
 fn scalar(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, (slider, edit): (&str, &str), label: &str, value: String, fraction: f32, w: f32) {
+    let enabled = actions::editable_source(state).is_some();
     let row = kit::row(tree, format!("{slider}Row"), 24.0, 6.0, [0.0; 2]);
     ui::text(tree, row, &format!("{slider}Label"), label, pk::TEXT, false);
-    if w >= 270.0 { ui::seek(tree, state, row, slider, w - crate::inspector_style::label_width(w + 16.0) - 88.0, fraction, None, true); }
+    if w >= 270.0 { ui::seek(tree, state, row, slider, w - crate::inspector_style::label_width(w + 16.0) - 88.0, fraction, None, enabled); }
     numeric(tree, state, row, edit, &value, false);
     tree.add_child(parent, row);
-    if w < 270.0 { ui::seek(tree, state, parent, slider, w, fraction, None, true); }
+    if w < 270.0 { ui::seek(tree, state, parent, slider, w, fraction, None, enabled); }
 }
 
 fn numeric(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, value: &str, warning: bool) {
@@ -210,10 +223,11 @@ fn numeric(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, v
     style.flex_grow = 0.0;
     style.flex_shrink = 0.0;
     style.border_color = if focused && !actions::valid_number(id, draft) { pk::ERR } else if warning { pk::WARN } else { style.border_color };
-    if distance && state.is_playing { style.text_color = pk::MUTED; style.hit_test_transparent = true; }
+    let enabled = id.starts_with("AudioEdit_BusGain_") || actions::editable_source(state).is_some() && !(distance && state.is_playing);
+    if !enabled { style.text_color = pk::MUTED; style.hit_test_transparent = true; }
     tree.set_style(node, style);
     tree.add_child(parent, node);
-    if !distance || !state.is_playing { state.audio.focus_order.borrow_mut().push(id.into()); }
+    if enabled { state.audio.focus_order.borrow_mut().push(id.into()); }
 }
 
 

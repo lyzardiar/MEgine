@@ -56,6 +56,7 @@ impl EditorState {
             crate::lighting_2d_input::clear_selection(self);
         }
         if self.selected != entity && !self.inspector_locked {
+            crate::state::audio::input::leave_entity(self);
             crate::inspector_components::animator::graph::leave(self);
             self.tools.tl_selected_key = None;
             self.tools.tl_preview = None;

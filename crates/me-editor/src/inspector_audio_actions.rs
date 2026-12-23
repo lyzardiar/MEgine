@@ -3,8 +3,7 @@
 use super::{host, importer, Bus, Clip, Mutation, Owner, Playback, Source, Transport};
 use crate::state::{EditorState, FocusPanel, OpenMenu};
 use me_app::App;
-use me_base::Vec3;
-use me_ecs::{Entity, ParentEntity, WorldTransform};
+use me_ecs::{Entity, ParentEntity};
 use std::path::Path;
 
 #[path = "inspector_audio_distance.rs"]
@@ -40,15 +39,15 @@ pub(crate) fn select(state: &mut EditorState, app: &mut App, entity: Option<Enti
     }
 }
 
-pub(crate) fn create(state: &mut EditorState, app: &mut App, name: String, parent: Option<Entity>, source: Option<Source>, position: [f32; 3]) {
-    if state.is_playing { return; }
+pub(crate) fn create(state: &mut EditorState, app: &mut App, name: String, parent: Option<Entity>, source: Option<Source>, position: [f32; 3]) -> bool {
+    if state.is_playing || state.is_paused { return false; }
     let label = if source.is_some() { "Create Audio Source" } else { "Create Audio Listener" };
-    let Some(batch) = host(app).and_then(|host| host.plan(app, label, Mutation::Create { name, parent, source, position })) else { return };
+    let Some(batch) = host(app).and_then(|host| host.plan(app, label, Mutation::Create { name, parent, source, position })) else { return false };
+    let Some(entity) = state.commit_tx(app, batch).and_then(|entities| entities.first().copied()) else { return false; };
     importer::invalidate_preview(state, app);
-    if let Some(entities) = state.commit_tx(app, batch) {
-        state.focus_panel = FocusPanel::Hierarchy;
-        state.select_entity(entities.first().copied(), app);
-    }
+    state.focus_panel = FocusPanel::Hierarchy;
+    state.select_entity(Some(entity), app);
+    true
 }
 
 pub(crate) fn create_source_from_menu(state: &mut EditorState, app: &mut App) {
@@ -59,38 +58,35 @@ pub(crate) fn create_source_from_menu(state: &mut EditorState, app: &mut App) {
     create(state, app, "Audio Source".into(), parent, Some(Source::default()), position);
 }
 
-pub(crate) fn add(state: &mut EditorState, app: &mut App, entity: Entity, listener: bool) {
-    let (label, edit) = if listener {
-        if app.world.get::<me_audio::AudioListener>(entity).is_some() { return; }
-        ("Add Audio Listener", Mutation::Listener(entity, true))
-    } else {
-        if source(app, entity).is_some() { return; }
-        ("Add Audio Source", Mutation::Source(entity, Some(Source::default())))
-    };
-    if commit(state, app, label, edit) {
-        if listener { state.audio.fold_listener = false; } else { state.fold_audio = false; }
-    }
+pub(crate) fn editable_source(state: &EditorState) -> Option<Entity> {
+    state.inspected_entity().filter(|e| can_edit_source(state, *e))
+}
+
+fn can_edit_source(state: &EditorState, entity: Entity) -> bool {
+    (state.is_playing || !state.is_paused) && !state.locked_entities.contains(&entity.to_bits())
 }
 
 fn commit(state: &mut EditorState, app: &mut App, label: &str, edit: Mutation) -> bool {
-    if state.is_playing { return false; }
+    if state.is_playing || state.is_paused { return false; }
     host(app).and_then(|host| host.plan(app, label, edit)).is_some_and(|batch| state.commit_tx(app, batch).is_some())
 }
 
-fn changed(state: &mut EditorState, app: &mut App, entity: Entity, old: Source, new: Source, label: &str) {
-    if old == new || distance::same_source_with_dirty_range(&old, &new) { return; }
-    if old.clip != new.clip {
-        if state.is_playing { importer::transport(state, app, Owner::Runtime(entity), Transport::Stop); }
-        else { importer::invalidate_preview(state, app); }
-    }
+fn changed(state: &mut EditorState, app: &mut App, entity: Entity, old: Source, new: Source, label: &str) -> bool {
+    if !can_edit_source(state, entity) { return false; }
+    if old == new || distance::same_source_with_dirty_range(&old, &new) { return true; }
+    let replace = old.clip != new.clip;
     if state.is_playing {
-        if let Some(host) = host(app) { host.live_source(app, entity, new); }
+        let Some(host) = host(app) else { return false; };
+        if replace { importer::transport(state, app, Owner::Runtime(entity), Transport::Stop); }
+        host.live_source(app, entity, new);
     } else {
-        commit(state, app, label, Mutation::Source(entity, Some(new)));
+        if !commit(state, app, label, Mutation::Source(entity, Some(new))) { return false; }
         if state.audio.preview_owner == Some(Owner::Source(entity)) {
-            super::production::sync_source_preview(app, entity, state.audio.preview_spatial);
+            if replace { importer::invalidate_preview(state, app); }
+            else { super::production::sync_source_preview(app, entity, state.audio.preview_spatial); }
         }
     }
+    true
 }
 
 pub(crate) struct ClipView { pub name: String, pub frames: u64, pub sample_rate: u32, pub error: Option<String> }
@@ -113,10 +109,6 @@ pub(crate) fn clip_view(app: &App, state: &EditorState, clip: &Clip) -> ClipView
     }
 }
 
-pub(crate) fn position(app: &App, entity: Entity) -> (Vec3, Vec3) {
-    app.world.get::<WorldTransform>(entity).map_or((Vec3::ZERO, Vec3::X), me_audio::listener_pose)
-}
-
 pub(crate) fn active_listeners(app: &App) -> Vec<Entity> {
     let listener = me_scene::resolve_scene_audio_listener(&app.world);
     listener.active.into_iter().chain(listener.conflicts).collect()
@@ -126,8 +118,12 @@ pub(crate) fn find_bus(name: &str) -> Option<Bus> { Bus::ALL.into_iter().find(|b
 
 pub(crate) struct DropAudioAsset<'a> { pub path: &'a Path, pub entity: Option<Entity>, pub position: [f32; 3] }
 
+pub(super) fn can_drop(state: &EditorState, app: &App, entity: Option<Entity>) -> bool {
+    !state.is_playing && !state.is_paused && entity.is_none_or(|e| !state.locked_entities.contains(&e.to_bits()) && app.world.get::<me_ecs::LocalTransform>(e).is_some())
+}
+
 pub(crate) fn drop_audio_asset(state: &mut EditorState, app: &mut App, DropAudioAsset { path, entity, position }: DropAudioAsset<'_>) -> bool {
-    if state.is_playing || !super::is_audio(path) { return false; }
+    if !can_drop(state, app, entity) || !super::is_audio(path) { return false; }
     let Some(host) = host(app) else { return false };
     let asset = match host.asset(app, &state.project_root, path).or_else(|_| host.import(app, &state.project_root, path, None)) {
         Ok(asset) => asset,
@@ -135,17 +131,15 @@ pub(crate) fn drop_audio_asset(state: &mut EditorState, app: &mut App, DropAudio
     };
     let clip = Clip::Asset { guid: asset.guid, path: state.rel_path(path) };
     if let Some(entity) = entity {
-        if app.world.get_entity(entity).is_err() { return false; }
         if let Some(old) = source(app, entity) {
             let next = Source { clip, ..old.clone() };
-            changed(state, app, entity, old, next, "Bind Audio Clip");
+            changed(state, app, entity, old, next, "Bind Audio Clip")
         } else {
-            commit(state, app, "Add Audio Source", Mutation::Source(entity, Some(Source { clip, ..Source::default() })));
+            commit(state, app, "Add Audio Source", Mutation::Source(entity, Some(Source { clip, ..Source::default() })))
         }
     } else {
-        create(state, app, path.file_stem().unwrap_or_default().to_string_lossy().into_owned(), None, Some(Source { clip, ..Source::default() }), position);
+        create(state, app, path.file_stem().unwrap_or_default().to_string_lossy().into_owned(), None, Some(Source { clip, ..Source::default() }), position)
     }
-    true
 }
 
 fn ping(state: &mut EditorState, app: &mut App, clip: &Clip) {
@@ -172,6 +166,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
         "Fold_AudioMixer" => state.audio.mixer_open = !state.audio.mixer_open,
         "AudioRetryDeviceBtn" => { if let Some(host) = host(app) { host.retry_device(app); } }
         "AudioClipPickBtn" | "AudioRebindClipBtn" => {
+            if editable_source(state).is_none() { return true; }
             super::input::index_project(state, app);
             state.focus_panel = FocusPanel::Inspector;
             state.audio.search.clear();
@@ -264,7 +259,7 @@ pub(crate) fn write_number(state: &mut EditorState, app: &mut App, id: &str, tex
         }
         return true;
     }
-    let Some(entity) = state.inspected_entity() else { return false };
+    let Some(entity) = editable_source(state) else { return false };
     let Some(old) = source(app, entity) else { return false };
     let mut next = old.clone();
     match id {
@@ -286,8 +281,7 @@ pub(crate) fn write_number(state: &mut EditorState, app: &mut App, id: &str, tex
         }
         _ => return false,
     }
-    changed(state, app, entity, old, next, "Edit Audio Source");
-    true
+    changed(state, app, entity, old, next, "Edit Audio Source")
 }
 
 pub(crate) fn finish_source_drag(state: &mut EditorState, app: &mut App, entity: Entity, initial: Source, cancel: bool) {

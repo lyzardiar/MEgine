@@ -173,6 +173,50 @@ fn audio_editor_200px_uistree_and_narrow_game_toolbar() {
 }
 
 #[test]
+fn audio_drop_feedback_rejects_locked_or_paused_sources() {
+    let (mut state, mut app, entity) = setup();
+    let tree = build_inspector(&app, &state, 660.0);
+    state.insp_scroll = (center(&tree, "AudioClipPickBtn")[1] - 150.0).max(0.0);
+    let tree = build_inspector(&app, &state, 660.0);
+    let point = center(&tree, "AudioClipPickBtn");
+    let path = state.project_root.join("assets/stream.ogg");
+    for (locked, paused) in [(true, false), (false, true), (false, false)] {
+        if locked { state.locked_entities.insert(entity.to_bits()); } else { state.locked_entities.clear(); }
+        state.is_paused = paused;
+        let allowed = !locked && !paused;
+        input::hover_drop(&tree, point, &mut state, &app, &path);
+        assert_eq!(state.audio.drop_feedback, Some(("AudioClipPickBtn".into(), allowed)));
+        assert_eq!(input::drop_asset(&tree, point, &mut state, &mut app, &path), allowed);
+    }
+}
+
+#[test]
+fn audio_drop_failure_keeps_the_current_preview_and_selection() {
+    let (mut state, mut app, entity) = setup();
+    state.audio.preview_owner = Some(Owner::Source(entity));
+    app.world.remove_resource::<me_scene::TransactionLog>();
+    let path = state.project_root.join("assets/stream.ogg");
+    for target in [Some(entity), None] {
+        assert!(!actions::drop_audio_asset(&mut state, &mut app, actions::DropAudioAsset { path: &path, entity: target, position: [0.0; 3] }));
+        assert_eq!(state.audio.preview_owner, Some(Owner::Source(entity)));
+        assert_eq!(state.selected, Some(entity));
+    }
+}
+
+#[test]
+fn audio_drag_cancels_when_the_owner_becomes_locked() {
+    let (mut state, mut app, entity) = setup();
+    let tree = build_inspector(&app, &state, 660.0);
+    let rect = find_named_rect(&tree, "Slider_AudioVol").unwrap();
+    assert!(input::begin_drag("Slider_AudioVol", rect, rect.x, &mut state, &mut app));
+    assert_eq!(actions::source(&app, entity).unwrap().volume, 0.0);
+    state.locked_entities.insert(entity.to_bits());
+    assert!(input::finish_drag(&mut state, &mut app, rect.x + rect.width));
+    assert_eq!(actions::source(&app, entity).unwrap().volume, 1.0);
+    assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), 0);
+}
+
+#[test]
 fn audio_editor_import_draft_preview_and_lifecycle_actions() {
     let (mut state, mut app, entity) = setup();
     state.focus_panel = FocusPanel::Project;
@@ -283,7 +327,10 @@ fn audio_editor_number_focus_and_non_destructive_mixer() {
     key(&mut controls, &mut state, &mut app, KeyCode::Escape, None);
     state.scene_dirty = false;
     apply("AudioBusMute_Sfx", &mut state, &mut app);
-    let tree = mixer_tree(&app, &state);
+    let tree = build_inspector(&app, &state, 660.0);
+    state.insp_scroll = (state.insp_scroll + center(&tree, "Slider_AudioBus_Music")[1] - 300.0).max(0.0);
+    let tree = build_inspector(&app, &state, 660.0);
+    assert_eq!(tree.iter().filter(|(_, node)| node.name == "OpenMixerPanelBtn").count(), 1);
     let rect = find_named_rect(&tree, "Slider_AudioBus_Music").unwrap();
     let x = rect.x + rect.width / 4.0;
     assert_eq!(crate::controls::hover_name(&tree, x, rect.y + 4.0), "Slider_AudioBus_Music");

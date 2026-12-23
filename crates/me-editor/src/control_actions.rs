@@ -456,12 +456,6 @@ pub fn handle_unity_command(
         }
         crate::inspector_virtual_camera_2d::ADD => crate::inspector_virtual_camera_2d::add(state, app),
 
-        "AddComp_AudioSrc" | "AddComp_AudioLst" => {
-            let entity = if state.open_menu == OpenMenu::Component { state.selected } else { state.inspected_entity() };
-            state.close_menus();
-            if let Some(entity) = entity { state.add_component_to(app, entity, if name == "AddComp_AudioLst" { "audio_listener" } else { "audio_source" }); }
-        }
-
         // Shading modes (including Shaded Wireframe!)
         "ViewMode_Lit" => set_view_mode(app, DebugViewMode::Lit),
         "ViewMode_ShadedWire" => set_view_mode(app, DebugViewMode::ShadedWireframe),

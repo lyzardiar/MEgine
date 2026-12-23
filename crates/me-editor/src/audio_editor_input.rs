@@ -47,6 +47,14 @@ enum Drag {
     Seek { owner: Owner, initial: u64, requested: Option<u64>, frames: u64, rect: UiRect },
 }
 
+pub(crate) fn leave_entity(state: &mut EditorState) {
+    state.mixer_group_picker = None;
+    state.mixer_group_search_focus = false;
+    state.audio.keyboard = None;
+    if state.audio.number.as_ref().is_some_and(|draft| draft.entity.is_some()) { state.audio.number = None; }
+    if is_popup(state.open_menu) { close_popup(state); }
+}
+
 pub(crate) fn is_popup(menu: OpenMenu) -> bool { matches!(menu, OpenMenu::AudioClipPick | OpenMenu::AudioLoadTypePick | OpenMenu::AudioBusPick) }
 
 pub(crate) fn close_popup(state: &mut EditorState) {
@@ -117,7 +125,7 @@ pub(crate) fn focus_number(id: &str, state: &mut EditorState, app: &mut App) -> 
     let value = if let Some((host, bus)) = host(app).zip(id.strip_prefix("AudioEdit_BusGain_").and_then(actions::find_bus)) {
         format!("{:.2}", host.bus(app, bus).gain)
     } else {
-        let Some(source) = state.inspected_entity().and_then(|entity| actions::source(app, entity)) else { return false };
+        let Some(source) = actions::editable_source(state).and_then(|e| actions::source(app, e)) else { return false };
         if actions::distance_field(id) && (state.is_playing || !source.spatial) { return false; }
         match id {
             "AudioEdit_Priority" => source.priority.to_string(),
@@ -255,7 +263,7 @@ pub(crate) fn begin_drag(id: &str, rect: UiRect, x: f32, state: &mut EditorState
     let drag = if let Some(bus) = id.strip_prefix("Slider_AudioBus_").and_then(actions::find_bus) {
         Drag::Bus { bus, initial: host.bus(app, bus), rect }
     } else if matches!(id, "Slider_AudioVol" | "Slider_AudioPitch" | "Slider_AudioPriority") {
-        let Some(entity) = state.inspected_entity() else { return false };
+        let Some(entity) = actions::editable_source(state) else { return false };
         let Some(initial) = host.source(app, entity) else { return false };
         Drag::Source { entity, initial, id: id.into(), rect }
     } else if matches!(id, "AudioAssetWaveBar" | "AudioSrcPreviewScrub" | "AudioRuntimeSeekSlider") {
@@ -296,7 +304,11 @@ pub(crate) fn update_drag(state: &mut EditorState, app: &mut App, x: f32) -> boo
                 *requested = Some(frame);
             }
         }
-        Drag::Source { entity, id, rect, .. } => {
+        Drag::Source { entity, id, rect, initial } => {
+            if actions::editable_source(state) != Some(*entity) {
+                actions::finish_source_drag(state, app, *entity, initial.clone(), true);
+                return true;
+            }
             if let Some(mut draft) = host.source(app, *entity) {
                 let t = fraction(rect);
                 match id.as_str() {
@@ -346,8 +358,8 @@ pub(crate) fn target(tree: &UiTree, point: [f32; 2], state: &EditorState) -> Opt
 }
 
 pub(crate) fn hover_drop(tree: &UiTree, point: [f32; 2], state: &mut EditorState, app: &App, path: &Path) {
-    state.audio.drop_feedback = target(tree, point, state).map(|(id, _)| {
-        let valid = !state.is_playing && host(app).is_some_and(|host| host.asset(app, &state.project_root, path).is_ok());
+    state.audio.drop_feedback = target(tree, point, state).map(|(id, entity)| {
+        let valid = super::is_audio(path) && actions::can_drop(state, app, entity) && host(app).is_some_and(|host| host.asset(app, &state.project_root, path).is_ok());
         (id, valid)
     });
 }

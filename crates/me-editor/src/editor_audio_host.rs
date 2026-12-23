@@ -125,7 +125,6 @@ fn plan(app: &App, label: &str, edit: Mutation) -> Option<TransactionBatch> {
             let value = value.map(|value| SerializedAudioSource::from(&audio_source(value, previous)));
             SceneOp::SetAudioSource { entity_bits: entity.to_bits(), value }
         }
-        Mutation::Listener(entity, present) => SceneOp::SetAudioListener { entity_bits: entity.to_bits(), present },
         Mutation::Create { name, parent, source, position } => {
             let mut authored = me_ecs::World::new();
             let mut entity = authored.spawn((SceneName(name), LocalTransform::from_translation(Vec3::from_array(position))));

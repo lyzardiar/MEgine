@@ -51,7 +51,12 @@ fn listener_op(entity: Entity, enabled: bool) -> SceneOp {
 }
 
 fn commit(state: &mut EditorState, app: &mut App, label: &str, ops: Vec<SceneOp>) -> bool {
-    !state.is_playing && !ops.is_empty() && state.commit_tx(app, TransactionBatch { label: label.into(), ops }).is_some()
+    if state.is_playing || state.is_paused || ops.is_empty() { return false; }
+    if ops.iter().any(|op| match op {
+        SceneOp::SetAudioListenerState { entity_bits, .. } | SceneOp::SetCameraActive { entity_bits, .. } => state.locked_entities.contains(entity_bits),
+        _ => false,
+    }) { state.status_message = "Object is locked".into(); return false; }
+    state.commit_tx(app, TransactionBatch { label: label.into(), ops }).is_some()
 }
 
 pub(super) fn set_enabled(state: &mut EditorState, app: &mut App, entity: Entity, enabled: bool, label: &str) -> bool {
@@ -73,7 +78,7 @@ pub(super) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
             None
         }
         "AudioLstRemoveSelfBtn" => {
-            if !state.is_paused && !state.locked_entities.contains(&entity.to_bits()) && own.is_some() {
+            if own.is_some() {
                 commit(state, app, "Remove Audio Listener", vec![SceneOp::SetAudioListenerState { entity_bits: entity.to_bits(), value: None }]);
             }
             None

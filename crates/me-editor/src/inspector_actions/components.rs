@@ -159,6 +159,8 @@ pub(crate) fn kind_for_add(id: &str) -> Option<Kind> {
         "AddComp_DirLight" | "dir_light" => Kind::DirectionalLight,
         "AddComp_Light" | "light" | "point_light" => Kind::PointLight,
         "AddComp_SpotLight" | "spot_light" => Kind::SpotLight,
+        "AddComp_AudioSrc" | "audio_source" => Kind::AudioSource,
+        "AddComp_AudioLst" | "audio_listener" => Kind::AudioListener,
         "AddComp_Timeline" | "timeline" => Kind::Timeline,
         "AddComp_Animator" | "animator" => Kind::Animator,
         _ => return None,

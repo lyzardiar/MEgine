@@ -30,7 +30,7 @@ pub(crate) fn adjust_distance(source: &mut Source, edit_min: bool, value: f32) -
 
 /// Commit only the range so a Scene drag cannot overwrite unrelated authoring or Mixer changes.
 pub(crate) fn commit_distance(state: &mut EditorState, app: &mut App, entity: Entity, source: Source) -> bool {
-    if state.is_playing || !valid_distance(&source) { return false; }
+    if state.is_playing || state.is_paused || state.locked_entities.contains(&entity.to_bits()) || !valid_distance(&source) { return false; }
     let Some(current) = app.world.get::<AudioSource>(entity).filter(|current| current.spatial) else { return false; };
     if (current.min_distance, current.max_distance) == (source.min, source.max) { return false; }
     let Some(mut value) = authored_source(app, entity) else { return false; };

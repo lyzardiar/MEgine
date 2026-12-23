@@ -814,10 +814,6 @@ impl EditorState {
 
     pub(crate) fn add_component_to(&mut self, app: &mut App, e: Entity, kind: &str) {
         if let Some(component) = crate::inspector_actions::components::kind_for_add(kind) { return crate::inspector_actions::components::add(self, app, e, component); }
-        if matches!(kind, "audio_source" | "audio_listener") && audio::host(app).is_some() {
-            audio::actions::add(self, app, e, kind == "audio_listener");
-            return;
-        }
         let mut em = app.world.entity_mut(e);
         let label = match kind {
             "rigidbody" => { em.insert(RigidBody3D::default()); "RigidBody3D" }
@@ -825,8 +821,6 @@ impl EditorState {
             "collider_box" => { em.insert(Collider3D::default()); "BoxCollider3D" }
             "collider_sphere" => { em.insert(Collider3D { shape: ColliderShape3D::Ball { radius: 0.5 }, ..Default::default() }); "SphereCollider3D" }
             "collider_capsule" => { em.insert(Collider3D { shape: ColliderShape3D::CapsuleY { half_height: 0.5, radius: 0.35 }, ..Default::default() }); "CapsuleCollider3D" }
-            "audio_source" => { em.insert(AudioSource { clip_id: "chime".into(), ..Default::default() }); "AudioSource" }
-            "audio_listener" => { em.insert(AudioListener::default()); "AudioListener" }
             _ => return,
         };
         self.scene_dirty = true;

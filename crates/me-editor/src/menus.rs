@@ -519,7 +519,7 @@ pub(crate) fn build_component_menu_tree(state: &EditorState, app: &App, enabled:
     let target = if from_inspector { state.inspected_entity() } else { state.selected };
     let command = if from_inspector { "InspAddParticle2D" } else { crate::particle_2d_ops::ATTACH };
     let effects = crate::particle_2d_ops::component_menu(state, app, target, command);
-    let audio = audio_component_menu(app, state, target);
+    let audio = submenu("audio", Some(ic::MUSIC), "Audio", vec![add("AddComp_AudioSrc", ic::MUSIC, CompKind::AudioSource), add("AddComp_AudioLst", ic::BELL, CompKind::AudioListener)]);
     if !enabled {
         let follow = || crate::inspector_camera_follow_2d::actions::entry(state, app, None);
         return vec![submenu("comp-render-2d", Some(ic::IMAGE), "Rendering 2D", vec![crate::inspector_sorting_group::actions::add_entry(&app.world, target, state.is_playing, false), crate::inspector_ik2d::add_menu_item(app, state, false), follow()]), submenu("comp-render", Some(ic::SUN), "Rendering", vec![follow()]), scripts, crate::nav_actions::component_menu(app, state, target), crate::inspector_components::physics_3d::component_menu(state, app, target), crate::physics_2d::component_menu(state, app), effects, audio, item_ex("AddComp_Mesh", Some(ic::HEXAGON), "Select a GameObject first", "", false, false)];
@@ -624,13 +624,4 @@ pub(crate) fn asset_entries(state: &EditorState, mesh: Option<&MeshRenderer>, ma
         out.push(item_ex(format!("{prefix}_Asset_{idx}"), Some(icon), name, dir, true, selected == Some(path.as_str())));
     }
     out
-}
-
-fn audio_component_menu(app: &App, state: &EditorState, target: Option<me_ecs::Entity>) -> MenuEntry {
-    let added = [target.is_some_and(|e| audio::actions::source(app, e).is_some()), target.is_some_and(|e| app.world.get::<me_audio::AudioListener>(e).is_some())];
-    let entries = [("AddComp_AudioSrc", ic::MUSIC, "Audio Source"), ("AddComp_AudioLst", ic::BELL, "Audio Listener")];
-    submenu("audio", Some(ic::MUSIC), "Audio", entries.into_iter().zip(added).map(|((id, icon, label), added)| {
-        let detail = if state.is_playing { "Read-only while playing" } else if target.is_none() { "Select a GameObject first" } else if added { "Already added" } else { "" };
-        item_ex(id, Some(icon), label, detail, target.is_some() && !added && !state.is_playing, false)
-    }).collect())
 }
