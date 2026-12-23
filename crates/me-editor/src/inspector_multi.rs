@@ -85,6 +85,11 @@ impl Form<'_> {
         tree.add_child(row, control);
     }
 
+    fn animation_picker(&self, tree: &mut UiTree, kind: Kind, id: &str, label: &str, value: Option<&str>) {
+        let enabled = self.enabled && !self.state.is_playing && !self.state.is_paused;
+        Self { enabled, ..*self }.picker(tree, id, label, value, OpenMenu::AnimationPick(kind));
+    }
+
     fn texture(&self, tree: &mut UiTree, map: crate::asset_db::MaterialMap, label: &str) {
         use crate::asset_db::MaterialMapUi;
         let slot = header::common(self.state, self.app, |app, e| {
@@ -210,6 +215,9 @@ impl Form<'_> {
             }
             Kind::RigidBody | Kind::Collider | Kind::RigidBody2D | Kind::Collider2D => self.physics(tree, kind),
             Kind::Timeline => {
+                let shared = header::common(state, app, |a, e| a.world.get::<me_anim::TimelinePlayer>(e).unwrap());
+                let counts = shared.map(|tl| format!("{}p · {}r · {}s", tl.translation_keys.len(), tl.rotation_keys.len(), tl.scale_keys.len()));
+                self.animation_picker(tree, kind, "TimelinePickBtn", "Keyframes", counts.as_deref());
                 slider(tree, "Slider_TlTime", "Playhead (s)");
                 slider(tree, "Slider_TlDur", "Duration (s)");
             }
@@ -240,8 +248,8 @@ impl Form<'_> {
                 }
             }
             Kind::Animator => {
-                let name = header::common(state, app, |a, e| a.world.get::<me_anim::AnimatorController>(e).unwrap().controller_name.as_str());
-                summary(tree, sec, "MultiAnimator", "Controller", name.map(|s| if s.is_empty() { "None" } else { s }.into()));
+                let shared = header::common(state, app, |a, e| a.world.get::<me_anim::AnimatorController>(e).unwrap());
+                self.animation_picker(tree, kind, "AnimatorPickBtn", "Controller", shared.map(|c| if c.controller_name.is_empty() { "None" } else { c.controller_name.as_str() }));
                 self.parameters(tree);
             }
             _ => {}

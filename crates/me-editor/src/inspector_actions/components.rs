@@ -234,17 +234,24 @@ pub(super) fn commit_values(state: &mut EditorState, app: &mut App, kind: Kind, 
     true
 }
 
-pub(crate) fn apply_animation(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind, value: Value) -> Result<(), String> {
-    if state.locked_entities.contains(&e.to_bits()) || app.world.get_entity(e).is_err() { return Err("Target is locked or missing".into()); }
-    if Value::read(app, e, kind).as_ref() == Some(&value) { return Ok(()); }
-    let mut ops = Vec::new();
-    if let Value::Timeline(tl) = &value {
-        let before = app.world.get::<LocalTransform>(e).ok_or("Timeline requires a Transform")?;
-        let mut tr = *before;
-        tl.apply_to_transform(&mut tr);
-        if tr != *before { ops.push(Value::Transform(tr).op(e)); }
+pub(crate) fn apply_animation(state: &mut EditorState, app: &mut App, targets: &[Entity], kind: Kind, value: Value) -> Result<(), String> {
+    let mut ops = Vec::with_capacity(targets.len());
+    for &e in targets {
+        if state.locked_entities.contains(&e.to_bits()) || app.world.get_entity(e).is_err() { return Err("Target is locked or missing".into()); }
+        match &value {
+            Value::Timeline(tl) => {
+                let before = app.world.get::<LocalTransform>(e).ok_or("Timeline requires a Transform")?;
+                if app.world.get::<TimelinePlayer>(e) == Some(tl.as_ref()) { continue; }
+                let mut tr = *before;
+                tl.apply_to_transform(&mut tr);
+                if tr != *before { ops.push(Value::Transform(tr).op(e)); }
+            }
+            Value::Animator(ctrl) => if app.world.get::<AnimatorController>(e) == Some(ctrl.as_ref()) { continue; },
+            _ => return Err("Unsupported animation asset".into()),
+        }
+        ops.push(value.clone().op(e));
     }
-    ops.push(value.op(e));
+    if ops.is_empty() { return Ok(()); }
     state.commit_tx(app, TransactionBatch { label: format!("Apply {}", kind.label()), ops }).ok_or("Unable to apply animation")?;
     Ok(())
 }

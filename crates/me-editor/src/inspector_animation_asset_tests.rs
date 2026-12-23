@@ -216,3 +216,101 @@ fn animation_drag_respects_type_selection_revision_lock_and_hierarchy_target() {
     assert_eq!(p.tl().duration, 4.0);
     assert_eq!(p.app.world.get::<AnimatorController>(p.entity), Some(&AnimatorController::default()));
 }
+
+#[test]
+fn shared_asset_fields_compare_data_and_apply_one_transaction_including_each_pose() {
+    for width in [200.0, 320.0, 440.0] {
+        let mut p = Probe::empty(width);
+        let project = p.project();
+        let pair = [p.entity, p.object("Rig")];
+        let timeline = TimelinePlayer { duration: 4.0, time: 1.0, curve_mode: CurveInterpMode::Linear, translation_keys: vec![(0.0, Vec3::ZERO), (2.0, Vec3::splat(6.0))], ..Default::default() };
+        let controller = AnimatorController { controller_name: "Walk".into(), ..Default::default() };
+        let mut old = AnimatorController::default();
+        let mut originals = Vec::new();
+        for (i, e) in pair.into_iter().enumerate() {
+            old.states[0].name = format!("State{i}");
+            let clip = TimelinePlayer { duration: 4.0 + i as f32, ..Default::default() };
+            p.app.world.entity_mut(e).insert((clip.clone(), old.clone()));
+            p.app.world.get_mut::<LocalTransform>(e).unwrap().scale = [2.0 + i as f32; 3];
+            originals.push((clip, old.clone(), p.transform(e)));
+        }
+        fs::write(project.0.join("assets/Walk.timeline.ron"), ron::to_string(&timeline).unwrap()).unwrap();
+        fs::write(project.0.join("assets/Walk.controller.ron"), ron::to_string(&controller).unwrap()).unwrap();
+        p.state.refresh_assets();
+        p.state.select_entities(crate::selection::Selection::group(pair.to_vec()), &p.app);
+        let tree = p.tree();
+        for id in ["TimelinePickBtn::lbl", "AnimatorPickBtn::lbl"] { assert!(matches!(&node(&tree, id).kind, WidgetKind::Label { text, .. } if text == "—")); }
+        let before = p.history().0;
+        for (i, id) in ["TimelinePickBtn", "AnimatorPickBtn"].into_iter().enumerate() {
+            for _ in 0..2 {
+                p.click(id);
+                p.input.handle_ime_commit("Walk", &mut p.state);
+                p.tap(KeyCode::Enter);
+                assert_eq!(p.history(), (before + 1 + i, 0));
+            }
+        }
+        let check = |p: &Probe, e, scale| {
+            assert_eq!(p.app.world.get::<AnimatorController>(e), Some(&controller));
+            assert_eq!(p.app.world.get::<TimelinePlayer>(e), Some(&timeline));
+            assert_eq!(p.transform(e).translation, [3.0; 3]);
+            assert_eq!(p.transform(e).scale, scale);
+        };
+        for (i, e) in pair.into_iter().enumerate() { check(&p, e, originals[i].2.scale); }
+        p.undo();
+        p.undo();
+        for (i, e) in pair.into_iter().enumerate() {
+            assert_eq!(p.app.world.get::<TimelinePlayer>(e), Some(&originals[i].0));
+            assert_eq!(p.app.world.get::<AnimatorController>(e), Some(&originals[i].1));
+            assert_eq!(p.transform(e), originals[i].2);
+        }
+        p.redo();
+        p.redo();
+        p.save_reload("Rig");
+        check(&p, p.entity, originals[1].2.scale);
+        p.state.select_by_name(&mut p.app, "Edit Target");
+        check(&p, p.state.selected.unwrap(), originals[0].2.scale);
+    }
+}
+
+#[test]
+fn shared_animation_drop_keeps_pinned_targets_and_rejects_stale_or_locked_groups() {
+    let mut p = Probe::empty(320.0);
+    let project = p.project();
+    let pair = [p.entity, p.object("Rig")];
+    let other = p.object("Third");
+    let ctrl = AnimatorController { controller_name: "Run".into(), ..Default::default() };
+    let file = project.0.join("assets/Run.controller.ron");
+    fs::write(&file, ron::to_string(&ctrl).unwrap()).unwrap();
+    p.state.refresh_assets();
+    p.state.apply_layout(crate::state::EditorLayout::Default);
+    for e in [pair[0], pair[1], other] { p.app.world.entity_mut(e).insert(AnimatorController::default()); }
+    let select = |p: &mut Probe, first| p.state.select_entities(crate::selection::Selection::group(vec![first, pair[1]]), &p.app);
+    select(&mut p, pair[0]);
+    let before = p.history();
+    project_drag(&mut p, &file, "AnimatorPickBtn");
+    select(&mut p, other);
+    p.release();
+    select(&mut p, pair[0]);
+    p.click("AnimatorPickBtn");
+    select(&mut p, other);
+    assert_eq!(p.state.open_menu, OpenMenu::None);
+    select(&mut p, pair[0]);
+    p.state.locked_entities.insert(pair[1].to_bits());
+    let apply = |p: &mut Probe| p.state.apply_animation(pair[1], CompKind::Animator, &file, &mut p.app, Destination::Field);
+    assert!(apply(&mut p).is_err());
+    p.state.locked_entities.clear();
+    p.app.world.entity_mut(pair[0]).remove::<AnimatorController>();
+    assert!(apply(&mut p).is_err());
+    p.app.world.entity_mut(pair[0]).insert(AnimatorController::default());
+    assert_eq!(p.history(), before);
+    p.click("InspLockBtn");
+    p.state.select_entity(Some(other), &p.app);
+    project_drag(&mut p, &file, "AnimatorPickBtn");
+    assert_eq!(node(&p.tree(), "AnimatorPickBtn").style.border_color, pk::OK);
+    p.release();
+    assert_eq!(p.history(), (before.0 + 1, 0));
+    for e in pair { assert_eq!(p.app.world.get::<AnimatorController>(e), Some(&ctrl)); }
+    assert_eq!(p.app.world.get::<AnimatorController>(other), Some(&AnimatorController::default()));
+    p.undo();
+    for e in pair { assert_eq!(p.app.world.get::<AnimatorController>(e), Some(&AnimatorController::default())); }
+}

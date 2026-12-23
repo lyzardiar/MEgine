@@ -47,7 +47,8 @@ impl EditorState {
     pub(crate) fn apply_animation(&mut self, e: Entity, component: Kind, path: &Path, app: &mut App, dest: Destination) -> Result<(), String> {
         if self.is_playing || self.is_paused { return Err("Stop Play Mode before replacing animation components".into()); }
         let open = dest == Destination::Open;
-        if dest == Destination::Field && (self.inspected_entity() != Some(e) || !components::exists(app, e, component)) {
+        let targets = if dest == Destination::Field { self.inspected_entities().to_vec() } else { vec![e] };
+        if dest == Destination::Field && (self.inspected_entity() != Some(e) || targets.iter().any(|&target| !components::exists(app, target, component))) {
             return Err("Animation component changed".into());
         }
         if kind(path) != Some(component) { return Err("Animation asset type does not match the target".into()); }
@@ -66,7 +67,7 @@ impl EditorState {
             }
             _ => return Err("Unsupported animation asset".into()),
         };
-        components::apply_animation(self, app, e, component, value)?;
+        components::apply_animation(self, app, &targets, component, value)?;
         if self.inspected_entity() == Some(e) {
             if component == Kind::Timeline {
                 self.tools.tl_preview = None;
