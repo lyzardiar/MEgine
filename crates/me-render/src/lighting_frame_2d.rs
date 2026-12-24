@@ -112,31 +112,32 @@ impl LightingPlan2D {
     pub(crate) fn render<'a>(&self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, renderer: &'a mut LightMap2DRenderer, size: [u32; 2], view_proj: Mat4,
         directional: bool, observer: Option<&mut dyn LightMap2DObserver>,
     ) -> Option<&'a LightMap2D> {
+        let total_points = self.slices.iter().map(|slice| slice.points.len()).sum();
         if directional {
-            let points = self.directional_points();
-            let slices = self.directional_slices(&points);
+            let mut points = Vec::with_capacity(total_points);
+            let mut ranges = Vec::with_capacity(self.slices.len());
+            for slice in &self.slices {
+                let start = points.len();
+                points.extend(slice.points.iter().map(|point| LightMap2DDirectionalPoint { light: point.gpu(), height: point.point.height }));
+                ranges.push((slice.ambient, start..points.len()));
+            }
+            let slices: Vec<_> = ranges.into_iter().map(|(global_linear_rgb, range)| {
+                LightMap2DDirectionalSlice { global_linear_rgb, points: &points[range] }
+            }).collect();
             renderer.render_directional(gpu, encoder, LightMap2DDirectionalFrame { size, view_proj, slices: &slices }, observer)
         } else {
-            let points = self.gpu_points();
-            let slices = self.gpu_slices(&points);
+            let mut points = Vec::with_capacity(total_points);
+            let mut ranges = Vec::with_capacity(self.slices.len());
+            for slice in &self.slices {
+                let start = points.len();
+                points.extend(slice.points.iter().map(PreparedPoint::gpu));
+                ranges.push((slice.ambient, start..points.len()));
+            }
+            let slices: Vec<_> = ranges.into_iter().map(|(global_linear_rgb, range)| {
+                LightMap2DSlice { global_linear_rgb, points: &points[range] }
+            }).collect();
             renderer.render(gpu, encoder, LightMap2DFrame { size, view_proj, slices: &slices }, observer)
         }
-    }
-
-    fn gpu_points(&self) -> Vec<Vec<LightMap2DPoint<'_>>> {
-        self.slices.iter().map(|slice| slice.points.iter().map(PreparedPoint::gpu).collect()).collect()
-    }
-
-    fn gpu_slices<'a>(&self, points: &'a [Vec<LightMap2DPoint<'a>>]) -> Vec<LightMap2DSlice<'a>> {
-        self.slices.iter().zip(points).map(|(slice, points)| LightMap2DSlice { global_linear_rgb: slice.ambient, points }).collect()
-    }
-
-    fn directional_points(&self) -> Vec<Vec<LightMap2DDirectionalPoint<'_>>> {
-        self.slices.iter().map(|slice| slice.points.iter().map(|point| LightMap2DDirectionalPoint { light: point.gpu(), height: point.point.height }).collect()).collect()
-    }
-
-    fn directional_slices<'a>(&self, points: &'a [Vec<LightMap2DDirectionalPoint<'a>>]) -> Vec<LightMap2DDirectionalSlice<'a>> {
-        self.slices.iter().zip(points).map(|(slice, points)| LightMap2DDirectionalSlice { global_linear_rgb: slice.ambient, points }).collect()
     }
 }
 

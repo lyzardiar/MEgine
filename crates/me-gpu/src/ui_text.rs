@@ -2,6 +2,7 @@
 
 use crate::{GlyphAtlas, GpuDevice};
 use bytemuck::{Pod, Zeroable};
+use std::sync::Arc;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -54,7 +55,7 @@ fn vs_main(@builtin(vertex_index) vid: u32, inst: GlyphInst) -> VsOut {
     out.clip_pos = vec4<f32>(ndc, 0.0, 1.0);
     out.px_pos = px;
     out.uv = mix(inst.uv_rect.xy, inst.uv_rect.zw, c);
-    out.color = inst.color;
+    out.color = vec4<f32>(pow(max(inst.color.rgb, vec3<f32>(0.0)), vec3<f32>(2.2)), inst.color.a);
     out.clip_rect = inst.clip_rect;
     return out;
 }
@@ -71,18 +72,24 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let sample = textureSample(atlas_tex, atlas_sampler, in.uv);
     let alpha = sample.a * in.color.a;
     if (alpha <= 0.01) { discard; }
-    let rgb_lin = pow(max(in.color.rgb * sample.rgb, vec3<f32>(0.0)), vec3<f32>(2.2));
+    var rgb_lin = in.color.rgb;
+    if (any(sample.rgb != vec3<f32>(1.0))) {
+        rgb_lin *= pow(max(sample.rgb, vec3<f32>(0.0)), vec3<f32>(2.2));
+    }
     return vec4<f32>(rgb_lin, alpha);
 }
 "#;
 
+const ATLAS_BG_CACHE_CAP: usize = 4;
+
 pub struct UiTextRenderer {
-    pipeline: wgpu::RenderPipeline,
-    bgl: wgpu::BindGroupLayout,
+    pipeline: Arc<wgpu::RenderPipeline>,
+    bind_group_layout: Arc<wgpu::BindGroupLayout>,
     uniform_buf: wgpu::Buffer,
-    sampler: wgpu::Sampler,
+    sampler: Arc<wgpu::Sampler>,
     instance_buf: wgpu::Buffer,
     max_instances: usize,
+    bg_cache: std::sync::Mutex<Vec<((u64, u64), wgpu::TextureView, wgpu::BindGroup)>>,
 }
 
 impl UiTextRenderer {
@@ -91,7 +98,7 @@ impl UiTextRenderer {
             label: Some("me-gpu-ui-text-wgsl"),
             source: wgpu::ShaderSource::Wgsl(UI_TEXT_WGSL.into()),
         });
-        let bgl = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let bind_group_layout = Arc::new(gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("me-gpu-ui-text-bgl"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
@@ -121,13 +128,13 @@ impl UiTextRenderer {
                     count: None,
                 },
             ],
-        });
+        }));
         let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("me-gpu-ui-text-layout"),
-            bind_group_layouts: &[Some(&bgl)],
+            bind_group_layouts: &[Some(&*bind_group_layout)],
             immediate_size: 0,
         });
-        let pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = Arc::new(gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("me-gpu-ui-text-pipeline"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
@@ -163,64 +170,71 @@ impl UiTextRenderer {
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
             cache: None,
-        });
+        }));
 
+        let sampler = Arc::new(gpu.device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("me-gpu-ui-text-sampler"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            ..Default::default()
+        }));
+        let cap = max_instances.max(1024);
+        let (uniform_buf, instance_buf) = Self::create_buffers(gpu, cap);
+
+        Self {
+            pipeline,
+            bind_group_layout,
+            uniform_buf,
+            sampler,
+            instance_buf,
+            max_instances: cap,
+            bg_cache: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    /// Creates a separate layer renderer sharing the compiled pipeline, layout, and sampler
+    /// with independent uniform, instance, and bind-group cache state.
+    pub fn clone_shared(&self, gpu: &GpuDevice) -> Self {
+        let (uniform_buf, instance_buf) = Self::create_buffers(gpu, self.max_instances);
+        Self {
+            pipeline: Arc::clone(&self.pipeline),
+            bind_group_layout: Arc::clone(&self.bind_group_layout),
+            uniform_buf,
+            sampler: Arc::clone(&self.sampler),
+            instance_buf,
+            max_instances: self.max_instances,
+            bg_cache: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+
+    fn create_buffers(gpu: &GpuDevice, max_instances: usize) -> (wgpu::Buffer, wgpu::Buffer) {
         let uniform_buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("me-gpu-ui-text-uniforms"),
             size: std::mem::size_of::<TextUniforms>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("me-gpu-ui-text-sampler"),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            ..Default::default()
-        });
-        let cap = max_instances.max(1024);
         let instance_buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("me-gpu-ui-text-instances"),
-            size: (cap * std::mem::size_of::<TextQuadInstance>()) as u64,
+            size: (max_instances * std::mem::size_of::<TextQuadInstance>()) as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-
-        Self {
-            pipeline,
-            bgl,
-            uniform_buf,
-            sampler,
-            instance_buf,
-            max_instances: cap,
-        }
+        (uniform_buf, instance_buf)
     }
 
-    pub fn render(
-        &self,
-        gpu: &GpuDevice,
-        encoder: &mut wgpu::CommandEncoder,
-        target_view: &wgpu::TextureView,
-        viewport_px: [u32; 2],
-        atlas: &GlyphAtlas,
-        quads: &[TextQuadInstance],
-    ) {
-        if quads.is_empty() {
-            return;
+    fn atlas_bind_group(&self, gpu: &GpuDevice, atlas: &GlyphAtlas) -> wgpu::BindGroup {
+        let stamp = atlas.cache_stamp();
+        let mut cache = self.bg_cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(pos) = cache.iter().position(|(s, v, _)| *s == stamp && *v == atlas.view) {
+            let entry = cache.remove(pos);
+            let bg = entry.2.clone();
+            cache.push(entry);
+            return bg;
         }
-        let count = quads.len().min(self.max_instances);
-        let uniforms = TextUniforms {
-            viewport_inv: [
-                1.0 / (viewport_px[0].max(1) as f32),
-                1.0 / (viewport_px[1].max(1) as f32),
-            ],
-            _pad: [0.0; 2],
-        };
-        gpu.queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
-        gpu.queue.write_buffer(&self.instance_buf, 0, bytemuck::cast_slice(&quads[..count]));
-
         let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("me-gpu-ui-text-bg"),
-            layout: &self.bgl,
+            layout: &self.bind_group_layout,
             entries: &[
                 wgpu::BindGroupEntry {
                     binding: 0,
@@ -236,7 +250,75 @@ impl UiTextRenderer {
                 },
             ],
         });
+        if cache.len() >= ATLAS_BG_CACHE_CAP {
+            cache.remove(0);
+        }
+        cache.push((stamp, atlas.view.clone(), bg.clone()));
+        bg
+    }
 
+    fn prepare_shared(
+        &self,
+        gpu: &GpuDevice,
+        quads: &[TextQuadInstance],
+        atlas: &GlyphAtlas,
+        viewport_size: [u32; 2],
+    ) -> Option<(wgpu::BindGroup, u32)> {
+        if quads.is_empty() {
+            return None;
+        }
+        let count = quads.len().min(self.max_instances);
+        let uniforms = TextUniforms {
+            viewport_inv: [
+                1.0 / (viewport_size[0].max(1) as f32),
+                1.0 / (viewport_size[1].max(1) as f32),
+            ],
+            _pad: [0.0; 2],
+        };
+        gpu.queue
+            .write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
+        gpu.queue
+            .write_buffer(&self.instance_buf, 0, bytemuck::cast_slice(&quads[..count]));
+        Some((self.atlas_bind_group(gpu, atlas), count as u32))
+    }
+
+    pub fn prepare(
+        &mut self,
+        gpu: &GpuDevice,
+        quads: &[TextQuadInstance],
+        atlas: &GlyphAtlas,
+        viewport_size: [u32; 2],
+    ) -> Option<(wgpu::BindGroup, u32)> {
+        self.prepare_shared(gpu, quads, atlas, viewport_size)
+    }
+
+    pub fn draw_into_pass<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        bind_group: &'a wgpu::BindGroup,
+        count: u32,
+    ) {
+        if count == 0 {
+            return;
+        }
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, bind_group, &[]);
+        pass.set_vertex_buffer(0, self.instance_buf.slice(..));
+        pass.draw(0..4, 0..count);
+    }
+
+    pub fn render(
+        &self,
+        gpu: &GpuDevice,
+        encoder: &mut wgpu::CommandEncoder,
+        target_view: &wgpu::TextureView,
+        viewport_px: [u32; 2],
+        atlas: &GlyphAtlas,
+        quads: &[TextQuadInstance],
+    ) {
+        let Some((bg, count)) = self.prepare_shared(gpu, quads, atlas, viewport_px) else {
+            return;
+        };
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("me-gpu-ui-text-pass"),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -253,9 +335,6 @@ impl UiTextRenderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &bg, &[]);
-        pass.set_vertex_buffer(0, self.instance_buf.slice(..));
-        pass.draw(0..4, 0..count as u32);
+        self.draw_into_pass(&mut pass, &bg, count);
     }
 }

@@ -66,14 +66,14 @@ fn submit_queries(gpu: &GpuDevice, ring: &GpuTimestampRing, slot: usize, target:
     gpu.queue.submit(Some(encoder.finish()))
 }
 
-fn harvest(gpu: &GpuDevice, ring: &mut GpuTimestampRing, mut pending: u8, expected_passes: usize) -> usize {
+fn harvest(gpu: &GpuDevice, ring: &mut GpuTimestampRing, mut pending: u32, expected_passes: usize) -> usize {
     let mut nonzero = 0;
     let deadline = Instant::now() + Duration::from_secs(5);
     while pending != 0 {
         assert!(Instant::now() < deadline, "timestamp mapping did not complete");
         gpu.device.poll(wgpu::PollType::Poll).unwrap();
         for slot in 0..LIVE_RING_SLOTS {
-            let bit = 1 << slot;
+            let bit = 1u32 << slot;
             if pending & bit == 0 { continue; }
             if let Some(mapped) = ring.try_take(slot) {
                 let mapped = mapped.unwrap();
@@ -108,11 +108,11 @@ fn timestamp_requests_do_not_allocate() {
         let observations = &mut results[offset..offset + SAMPLES];
         let mut nonzero = 0;
         for batch in (0..WARMUP + SAMPLES).step_by(batch_size) {
-            let mut pending = 0;
+            let mut pending = 0u32;
             for index in batch..batch + batch_size {
                 let slot = index % LIVE_RING_SLOTS;
                 if submitted { submit_queries(&gpu, &ring, slot, &target, 1); }
-                pending |= 1 << slot;
+                pending |= 1u32 << slot;
                 let measured = measure_request(&mut ring, slot, 1 + (offset + index) as u64);
                 if index >= WARMUP { observations[index - WARMUP] = measured; }
             }
@@ -160,7 +160,7 @@ fn gp07_readback_trace_correlates_submissions_fences_and_signals() {
             assert!(gpu.queue.submit(std::iter::empty()).raw_index() > *index);
             ring.request_readback(slot, (batch + slot + 1) as u64, PASSES);
         }
-        nonzero_timestamps += harvest(&gpu, &mut ring, (1 << LIVE_RING_SLOTS) - 1, PASSES as usize);
+        nonzero_timestamps += harvest(&gpu, &mut ring, (1u32 << LIVE_RING_SLOTS) - 1, PASSES as usize);
     }
     assert!(nonzero_timestamps > 0, "no timestamp work was observed");
 

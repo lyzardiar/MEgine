@@ -3,6 +3,7 @@
 
 use crate::GpuDevice;
 use bytemuck::{Pod, Zeroable};
+use std::sync::Arc;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -66,12 +67,17 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 }
 "#;
 
+const BLIT_BG_CACHE_CAP: usize = 16;
+
 pub struct ViewportBlitRenderer {
-    pipeline: wgpu::RenderPipeline,
-    bgl: wgpu::BindGroupLayout,
+    pipeline: Arc<wgpu::RenderPipeline>,
+    bind_group_layout: Arc<wgpu::BindGroupLayout>,
     uniform_buf: wgpu::Buffer,
-    sampler: wgpu::Sampler,
+    sampler: Arc<wgpu::Sampler>,
     min_extent: f32,
+    bg_cache: std::sync::Mutex<Vec<(wgpu::TextureView, wgpu::BindGroup)>>,
+    extra_slots: Vec<(wgpu::Buffer, Vec<(wgpu::TextureView, wgpu::BindGroup)>)>,
+    next_slot: usize,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -97,9 +103,23 @@ impl ViewportBlitRenderer {
         Self::with_filter(gpu, target_format, wgpu::FilterMode::Nearest)
     }
 
+    /// Creates a separate blitter sharing the compiled pipeline, layout, and sampler
+    /// with an independent uniform buffer and bind-group cache.
+    pub fn clone_shared(&self, gpu: &GpuDevice) -> Self {
+        Self {
+            pipeline: Arc::clone(&self.pipeline),
+            bind_group_layout: Arc::clone(&self.bind_group_layout),
+            uniform_buf: Self::uniform_buffer(gpu),
+            sampler: Arc::clone(&self.sampler),
+            min_extent: self.min_extent,
+            bg_cache: std::sync::Mutex::new(Vec::new()),
+            extra_slots: Vec::new(),
+            next_slot: 0,
+        }
+    }
+
     pub fn with_separate_uniform(&self, gpu: &GpuDevice) -> Self {
-        Self { pipeline: self.pipeline.clone(), bgl: self.bgl.clone(), uniform_buf: Self::uniform_buffer(gpu),
-            sampler: self.sampler.clone(), min_extent: self.min_extent }
+        self.clone_shared(gpu)
     }
 
     fn with_filter(gpu: &GpuDevice, target_format: wgpu::TextureFormat, filter: wgpu::FilterMode) -> Self {
@@ -107,7 +127,7 @@ impl ViewportBlitRenderer {
             label: Some("me-gpu-viewport-blit-wgsl"),
             source: wgpu::ShaderSource::Wgsl(VIEWPORT_BLIT_WGSL.into()),
         });
-        let bgl = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        let bind_group_layout = Arc::new(gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("me-gpu-viewport-blit-bgl"),
             entries: &[
                 wgpu::BindGroupLayoutEntry {
@@ -137,13 +157,13 @@ impl ViewportBlitRenderer {
                     count: None,
                 },
             ],
-        });
+        }));
         let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("me-gpu-viewport-blit-layout"),
-            bind_group_layouts: &[Some(&bgl)],
+            bind_group_layouts: &[Some(&*bind_group_layout)],
             immediate_size: 0,
         });
-        let pipeline = gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+        let pipeline = Arc::new(gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("me-gpu-viewport-blit-pipeline"),
             layout: Some(&layout),
             vertex: wgpu::VertexState {
@@ -170,21 +190,75 @@ impl ViewportBlitRenderer {
             multisample: wgpu::MultisampleState::default(),
             multiview_mask: None,
             cache: None,
-        });
+        }));
 
-        let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
+        let sampler = Arc::new(gpu.device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("me-gpu-viewport-blit-sampler"),
             mag_filter: filter,
             min_filter: filter,
             ..Default::default()
-        });
+        }));
         Self {
             pipeline,
-            bgl,
+            bind_group_layout,
             uniform_buf: Self::uniform_buffer(gpu),
             sampler,
             min_extent: if filter == wgpu::FilterMode::Nearest { 1.0 } else { 2.0 },
+            bg_cache: std::sync::Mutex::new(Vec::new()),
+            extra_slots: Vec::new(),
+            next_slot: 0,
         }
+    }
+
+    fn cached_bind_group(
+        gpu: &GpuDevice,
+        bgl: &wgpu::BindGroupLayout,
+        sampler: &wgpu::Sampler,
+        uniform_buf: &wgpu::Buffer,
+        cache: &mut Vec<(wgpu::TextureView, wgpu::BindGroup)>,
+        src_view: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        if let Some(pos) = cache.iter().position(|(view, _)| view == src_view) {
+            let entry = cache.remove(pos);
+            let bg = entry.1.clone();
+            cache.push(entry);
+            return bg;
+        }
+        let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("me-gpu-viewport-blit-bg"),
+            layout: bgl,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniform_buf.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(src_view),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 2,
+                    resource: wgpu::BindingResource::Sampler(sampler),
+                },
+            ],
+        });
+        if cache.len() >= BLIT_BG_CACHE_CAP {
+            cache.remove(0);
+        }
+        cache.push((src_view.clone(), bg.clone()));
+        bg
+    }
+
+    fn source_bind_group(&self, gpu: &GpuDevice, src_view: &wgpu::TextureView) -> wgpu::BindGroup {
+        let mut cache = self.bg_cache.lock().unwrap_or_else(|e| e.into_inner());
+        Self::cached_bind_group(
+            gpu,
+            &self.bind_group_layout,
+            &self.sampler,
+            &self.uniform_buf,
+            &mut cache,
+            src_view,
+        )
     }
 
     fn uniform_buffer(gpu: &GpuDevice) -> wgpu::Buffer {
@@ -194,6 +268,78 @@ impl ViewportBlitRenderer {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         })
+    }
+
+    fn uniforms_for(params: BlitParams, preview: Option<BlitPreviewOptions>) -> BlitUniforms {
+        BlitUniforms {
+            rect_px: params.rect_px,
+            viewport_inv: [
+                1.0 / (params.dst_size[0].max(1) as f32),
+                1.0 / (params.dst_size[1].max(1) as f32),
+            ],
+            corner_radius: params.corner_radius,
+            preview_background: preview
+                .and_then(|options| options.checker)
+                .map_or(0.0, |on| if on { 2.0 } else { 1.0 }),
+        }
+    }
+
+    /// Resets the per-frame uniform slot cursor before preparing blits for a new pass.
+    pub fn reset_prepared(&mut self) {
+        self.next_slot = 0;
+    }
+
+    /// Uploads blit uniforms into an isolated slot buffer and returns its bind group and scissor.
+    pub fn prepare_blit(
+        &mut self,
+        gpu: &GpuDevice,
+        src_view: &wgpu::TextureView,
+        params: BlitParams,
+        preview: Option<BlitPreviewOptions>,
+    ) -> Option<(wgpu::BindGroup, Option<[u32; 4]>)> {
+        if params.rect_px[2] < self.min_extent || params.rect_px[3] < self.min_extent {
+            return None;
+        }
+        let uniforms = Self::uniforms_for(params, preview);
+        let slot = self.next_slot;
+        self.next_slot += 1;
+        let bg = if slot == 0 {
+            gpu.queue
+                .write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
+            self.source_bind_group(gpu, src_view)
+        } else {
+            let extra_idx = slot - 1;
+            while self.extra_slots.len() <= extra_idx {
+                self.extra_slots
+                    .push((Self::uniform_buffer(gpu), Vec::new()));
+            }
+            let (buf, cache) = &mut self.extra_slots[extra_idx];
+            gpu.queue
+                .write_buffer(buf, 0, bytemuck::bytes_of(&uniforms));
+            Self::cached_bind_group(
+                gpu,
+                &self.bind_group_layout,
+                &self.sampler,
+                buf,
+                cache,
+                src_view,
+            )
+        };
+        Some((bg, preview.map(|options| options.scissor)))
+    }
+
+    pub fn draw_into_pass<'a>(
+        &'a self,
+        pass: &mut wgpu::RenderPass<'a>,
+        bind_group: &'a wgpu::BindGroup,
+        scissor: Option<[u32; 4]>,
+    ) {
+        if let Some([x, y, width, height]) = scissor {
+            pass.set_scissor_rect(x, y, width, height);
+        }
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, bind_group, &[]);
+        pass.draw(0..4, 0..1);
     }
 
     pub fn blit(
@@ -221,35 +367,10 @@ impl ViewportBlitRenderer {
         if params.rect_px[2] < self.min_extent || params.rect_px[3] < self.min_extent {
             return;
         }
-        let uniforms = BlitUniforms {
-            rect_px: params.rect_px,
-            viewport_inv: [
-                1.0 / (params.dst_size[0].max(1) as f32),
-                1.0 / (params.dst_size[1].max(1) as f32),
-            ],
-            corner_radius: params.corner_radius,
-            preview_background: preview.and_then(|options| options.checker).map_or(0.0, |on| if on { 2.0 } else { 1.0 }),
-        };
+        let uniforms = Self::uniforms_for(params, preview);
         gpu.queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
 
-        let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("me-gpu-viewport-blit-bg"),
-            layout: &self.bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: self.uniform_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(src_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::Sampler(&self.sampler),
-                },
-            ],
-        });
+        let bg = self.source_bind_group(gpu, src_view);
 
         let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("me-gpu-viewport-blit-pass"),
@@ -267,9 +388,6 @@ impl ViewportBlitRenderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        if let Some(BlitPreviewOptions { scissor: [x, y, width, height], .. }) = preview { pass.set_scissor_rect(x, y, width, height); }
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &bg, &[]);
-        pass.draw(0..4, 0..1);
+        self.draw_into_pass(&mut pass, &bg, preview.map(|options| options.scissor));
     }
 }

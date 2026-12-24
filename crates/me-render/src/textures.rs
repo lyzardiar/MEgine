@@ -140,17 +140,10 @@ impl MaterialTextureBank {
     }
 
     fn init_layer_zero_fallbacks(&self, gpu: &GpuDevice) {
-        let white_a = vec![255u8; (self.albedo_size * self.albedo_size * 4) as usize];
-        upload_layer_with_mips(gpu, &self.albedo_texture, 0, self.albedo_size, &white_a, true, false);
-        let white_o = vec![255u8; (self.orm_size * self.orm_size * 4) as usize];
-        upload_layer_with_mips(gpu, &self.orm_texture, 0, self.orm_size, &white_o, false, false);
-        let white_e = vec![255u8; (self.emissive_size * self.emissive_size * 4) as usize];
-        upload_layer_with_mips(gpu, &self.emissive_texture, 0, self.emissive_size, &white_e, true, false);
-        let mut flat_n = Vec::with_capacity((self.normal_size * self.normal_size * 4) as usize);
-        for _ in 0..(self.normal_size * self.normal_size) {
-            flat_n.extend_from_slice(&[128, 128, 255, 255]);
-        }
-        upload_layer_with_mips(gpu, &self.normal_texture, 0, self.normal_size, &flat_n, false, true);
+        upload_solid_layer_with_mips(gpu, &self.albedo_texture, 0, self.albedo_size, [255, 255, 255, 255]);
+        upload_solid_layer_with_mips(gpu, &self.orm_texture, 0, self.orm_size, [255, 255, 255, 255]);
+        upload_solid_layer_with_mips(gpu, &self.emissive_texture, 0, self.emissive_size, [255, 255, 255, 255]);
+        upload_solid_layer_with_mips(gpu, &self.normal_texture, 0, self.normal_size, [128, 128, 255, 255]);
     }
 
     pub fn target_sizes_for_scene_with_cap(
@@ -415,41 +408,48 @@ impl MaterialTextureBank {
     }
 
     pub fn upload_default_studio_environment(&mut self, gpu: &GpuDevice) {
-        const DEF_W: u32 = 256;
-        const DEF_H: u32 = 128;
-        let mut pixels = vec![0.0f32; (DEF_W * DEF_H * 4) as usize];
-        let sun_dir = me_base::Vec3::new(0.45, 0.55, 0.70).normalize();
-        let fill_dir = me_base::Vec3::new(-0.75, 0.30, -0.58).normalize();
-        for y in 0..DEF_H {
-            let v = (y as f32 + 0.5) / DEF_H as f32;
-            let theta = v * std::f32::consts::PI;
-            let sin_t = theta.sin();
-            let cos_t = theta.cos();
-            for x in 0..DEF_W {
-                let u = (x as f32 + 0.5) / DEF_W as f32;
-                let phi = (u - 0.5) * std::f32::consts::TAU;
-                let dir = me_base::Vec3::new(sin_t * phi.cos(), cos_t, sin_t * phi.sin());
-                let up = dir.y;
-                let mut col = if up >= 0.0 {
-                    let t = up.powf(0.55);
-                    me_base::Vec3::new(0.95, 0.88, 0.78).lerp(me_base::Vec3::new(0.24, 0.46, 0.86), t)
-                        * 1.3
-                } else {
-                    let t = (-up).powf(0.5);
-                    me_base::Vec3::new(0.56, 0.48, 0.40).lerp(me_base::Vec3::new(0.18, 0.15, 0.12), t)
-                };
-                let sun_dot = dir.dot(sun_dir).max(0.0);
-                col += me_base::Vec3::new(1.0, 0.92, 0.78) * (sun_dot.powf(120.0) * 14.0 + sun_dot.powf(12.0) * 1.3);
-                let fill_dot = dir.dot(fill_dir).max(0.0);
-                col += me_base::Vec3::new(0.65, 0.78, 1.0) * fill_dot.powf(8.0) * 0.8;
-                let i = ((y * DEF_W + x) * 4) as usize;
-                pixels[i] = col.x;
-                pixels[i + 1] = col.y;
-                pixels[i + 2] = col.z;
-                pixels[i + 3] = 1.0;
+        let build = || {
+            const DEF_W: u32 = 256;
+            const DEF_H: u32 = 128;
+            let mut pixels = vec![0.0f32; (DEF_W * DEF_H * 4) as usize];
+            let sun_dir = me_base::Vec3::new(0.45, 0.55, 0.70).normalize();
+            let fill_dir = me_base::Vec3::new(-0.75, 0.30, -0.58).normalize();
+            for y in 0..DEF_H {
+                let v = (y as f32 + 0.5) / DEF_H as f32;
+                let theta = v * std::f32::consts::PI;
+                let (sin_t, cos_t) = theta.sin_cos();
+                for x in 0..DEF_W {
+                    let u = (x as f32 + 0.5) / DEF_W as f32;
+                    let phi = (u - 0.5) * std::f32::consts::TAU;
+                    let (sin_p, cos_p) = phi.sin_cos();
+                    let dir = me_base::Vec3::new(sin_t * cos_p, cos_t, sin_t * sin_p);
+                    let up = dir.y;
+                    let mut col = if up >= 0.0 {
+                        me_base::Vec3::new(0.95, 0.88, 0.78).lerp(me_base::Vec3::new(0.24, 0.46, 0.86), up.powf(0.55)) * 1.3
+                    } else {
+                        me_base::Vec3::new(0.56, 0.48, 0.40).lerp(me_base::Vec3::new(0.18, 0.15, 0.12), (-up).powf(0.5))
+                    };
+                    let sun_dot = dir.dot(sun_dir).max(0.0);
+                    col += me_base::Vec3::new(1.0, 0.92, 0.78) * (sun_dot.powf(120.0) * 14.0 + sun_dot.powf(12.0) * 1.3);
+                    let fill_dot = dir.dot(fill_dir).max(0.0);
+                    col += me_base::Vec3::new(0.65, 0.78, 1.0) * fill_dot.powf(8.0) * 0.8;
+                    let i = ((y * DEF_W + x) * 4) as usize;
+                    pixels[i] = col.x;
+                    pixels[i + 1] = col.y;
+                    pixels[i + 2] = col.z;
+                    pixels[i + 3] = 1.0;
+                }
             }
-        }
-        self.upload_environment_hdr_rgba32f(gpu, DEF_W, DEF_H, &pixels);
+            prepare_environment_hdr_f16(DEF_W, DEF_H, &pixels).expect("valid default studio HDR")
+        };
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        let blob = {
+            static CACHED: OnceLock<Vec<u8>> = OnceLock::new();
+            CACHED.get_or_init(build)
+        };
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        let blob = build();
+        self.upload_environment_hdr_f16(gpu, &blob);
     }
 
     pub fn albedo_count(&self) -> u32 {
@@ -606,25 +606,18 @@ pub fn prepare_environment_hdr_f16(w: u32, h: u32, rgba32f: &[f32]) -> Option<Ve
     let mut lw = ENV_HDR_WIDTH;
     let mut lh = ENV_HDR_HEIGHT;
     for mip in 0..ENV_HDR_MIPS {
-        let upload_buf = if mip <= 1 {
-            // Mip 0 (2048x1024) = sharp skybox & mirror reflection; Mip 1 (1024x512) = crisp clearcoat/low-roughness
-            level.clone()
+        let upload_buf: std::borrow::Cow<'_, [f32]> = if mip <= 1 {
+            std::borrow::Cow::Borrowed(&level)
         } else {
-            // Progressive GGX-matched spherical blur from 512x256 downward so mid-roughness metals
-            // reflect silky smooth broad light lobes while keeping CPU pre-bake < 25ms.
-            let passes = match mip {
-                2 => 2,
-                3 => 4,
-                4 => 7,
-                5 => 10,
-                _ => 13,
-            };
-            blur_hdr_equirect(&level, lw, lh, passes)
+            let passes = match mip { 2 => 2, 3 => 4, 4 => 7, 5 => 10, _ => 13 };
+            std::borrow::Cow::Owned(blur_hdr_equirect(&level, lw, lh, passes))
         };
-        out.extend_from_slice(&pack_rgba32f_to_f16_bytes(&upload_buf));
+        pack_rgba32f_to_f16_into(&upload_buf, &mut out);
         if mip + 1 < ENV_HDR_MIPS {
             let (nw, nh) = ((lw / 2).max(1), (lh / 2).max(1));
-            level = downsample_hdr_2x2(&upload_buf, lw, lh, nw, nh);
+            let next = downsample_hdr_2x2(&upload_buf, lw, lh, nw, nh);
+            drop(upload_buf);
+            level = next;
             lw = nw;
             lh = nh;
         }
@@ -671,17 +664,23 @@ fn upload_prepared_mips(
     }
 }
 
-fn upload_layer_with_mips(
-    gpu: &GpuDevice,
-    texture: &wgpu::Texture,
-    layer: u32,
-    base_size: u32,
-    base_rgba: &[u8],
-    srgb: bool,
-    is_normal: bool,
-) {
-    let blob = prepare_texture_mips_rgba(base_size, base_size, base_rgba, base_size, srgb, is_normal);
-    upload_prepared_mips(gpu, texture, layer, base_size, &blob);
+fn upload_solid_layer_with_mips(gpu: &GpuDevice, texture: &wgpu::Texture, layer: u32, base_size: u32, pixel: [u8; 4]) {
+    let pixels: Vec<u8> = pixel.into_iter().cycle().take((base_size * base_size * 4) as usize).collect();
+    let mip_count = base_size.ilog2() + 1;
+    let mut cur_size = base_size;
+    for mip in 0..mip_count {
+        let len = (cur_size * cur_size * 4) as usize;
+        gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture, mip_level: mip, origin: wgpu::Origin3d { x: 0, y: 0, z: layer }, aspect: wgpu::TextureAspect::All,
+            },
+            &pixels[..len],
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(cur_size * 4), rows_per_image: Some(cur_size) },
+            wgpu::Extent3d { width: cur_size, height: cur_size, depth_or_array_layers: 1 },
+        );
+        if cur_size <= 1 { break; }
+        cur_size = (cur_size / 2).max(1);
+    }
 }
 
 fn downsample_rgba_2x2(
@@ -931,10 +930,9 @@ fn f32_to_f16_bits(val: f32) -> u16 {
     sign | ((new_exp as u16) << 10) | ((frac >> 13) as u16)
 }
 
-fn pack_rgba32f_to_f16_bytes(rgba32f: &[f32]) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(rgba32f.len() * 2);
+fn pack_rgba32f_to_f16_into(rgba32f: &[f32], out: &mut Vec<u8>) {
+    out.reserve(rgba32f.len() * 2);
     for &v in rgba32f {
-        bytes.extend_from_slice(&f32_to_f16_bits(v).to_le_bytes());
+        out.extend_from_slice(&f32_to_f16_bits(v).to_le_bytes());
     }
-    bytes
 }

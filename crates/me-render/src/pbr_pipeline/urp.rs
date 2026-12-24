@@ -308,8 +308,12 @@ impl SceneRenderer {
         };
         self.gpu.queue.write_buffer(&pipelines.globals_buf, 0, bytemuck::bytes_of(&globals));
 
-        let mut gpu_objs = Vec::with_capacity(draw_count);
-        let mut packets = Vec::with_capacity(draw_count);
+        let mut gpu_objs = std::mem::take(&mut self.scratch_gpu_objs);
+        gpu_objs.clear();
+        gpu_objs.reserve(draw_count);
+        let mut packets = std::mem::take(&mut self.scratch_packets);
+        packets.clear();
+        packets.reserve(draw_count);
         let mesh_slots = plan.map_or(&self.meshes[..], |plan| &self.meshes[..plan.resources.mesh_slots]);
         self.skin_palette.begin_view();
         let preview = self.skin_meshes.begin_view(draws);
@@ -388,10 +392,10 @@ impl SceneRenderer {
             env_hdr: self.textures.env_hdr_view.clone(),
             material_sampler: self.material_sampler(urp.anisotropic_filtering).clone(),
         };
-        let packets = Arc::new(packets);
-        let forward_packets = if packets.iter().all(|packet| packet.color_visible) { Arc::clone(&packets) }
-            else { Arc::new(packets.iter().copied().filter(|packet| packet.color_visible).collect()) };
-        let packets = if overdraw { Arc::new(Vec::new()) } else { packets };
+        let packets_arc = Arc::new(packets);
+        let forward_packets = if packets_arc.iter().all(|packet| packet.color_visible) { Arc::clone(&packets_arc) }
+            else { Arc::new(packets_arc.iter().copied().filter(|packet| packet.color_visible).collect()) };
+        let shadow_packets = if overdraw { Arc::new(Vec::new()) } else { Arc::clone(&packets_arc) };
         let mut graph = RenderGraph::with_context();
         let tex_desc = |w, h, format, usage| ResourceDesc { width: w, height: h, format, usage, sample_count: 1 };
         let half_w = (width / 2).max(16);
@@ -436,7 +440,7 @@ impl SceneRenderer {
         ] {
             graph.label_resource(id, label);
         }
-        let mut ext = HashMap::new();
+        let mut ext = HashMap::with_capacity(2 + MAX_LOCAL_SHADOWS + 4);
         ext.insert(out_id, target_view);
         if let Some(dv) = external_depth {
             ext.insert(depth_id, dv);
@@ -480,10 +484,11 @@ impl SceneRenderer {
         graph.add_pass(
             Box::new(ShadowPassNode {
                 pipelines: Arc::clone(&pipelines),
+                bind_group_cache: Arc::clone(&self.bind_group_cache),
                 views: views.clone(),
                 mega: Arc::clone(&self.mega_buffer),
                 skin_palette: self.skin_palette.buffer.clone(),
-                draws: packets,
+                draws: shadow_packets,
                 shadow_id,
                 sun_shadows: dir_light.cast_shadows,
                 local_shadow_ids,
@@ -494,6 +499,7 @@ impl SceneRenderer {
         graph.add_pass(
             Box::new(ForwardPbrPassNode {
                 pipelines: Arc::clone(&pipelines),
+                bind_group_cache: Arc::clone(&self.bind_group_cache),
                 views: views.clone(),
                 mega: Arc::clone(&self.mega_buffer),
                 skin_palette: self.skin_palette.buffer.clone(),
@@ -511,6 +517,7 @@ impl SceneRenderer {
         graph.add_pass(
             Box::new(SsaoPassNode {
                 pipelines: Arc::clone(&pipelines),
+                bind_group_cache: Arc::clone(&self.bind_group_cache),
                 depth_id,
                 ssao_raw_id,
                 coverage_only: false,
@@ -520,6 +527,7 @@ impl SceneRenderer {
         graph.add_pass(
             Box::new(SsaoBlurPassNode {
                 pipelines: Arc::clone(&pipelines),
+                bind_group_cache: Arc::clone(&self.bind_group_cache),
                 ssao_raw_id,
                 ssao_id,
             }),
@@ -529,6 +537,7 @@ impl SceneRenderer {
             graph.add_pass(
                 Box::new(BloomPyramidPassNode {
                     pipelines: Arc::clone(&pipelines),
+                    bind_group_cache: Arc::clone(&self.bind_group_cache),
                     hdr_id,
                     bloom_out_id: bloom_id,
                     mip_ids,
@@ -547,7 +556,13 @@ impl SceneRenderer {
             let coverage = graph.create_transient(ao_desc());
             graph.label_resource(coverage, "depth_coverage");
             graph.add_pass(
-                Box::new(SsaoPassNode { pipelines: Arc::clone(&pipelines), depth_id, ssao_raw_id: coverage, coverage_only: true }),
+                Box::new(SsaoPassNode {
+                    pipelines: Arc::clone(&pipelines),
+                    bind_group_cache: Arc::clone(&self.bind_group_cache),
+                    depth_id,
+                    ssao_raw_id: coverage,
+                    coverage_only: true,
+                }),
                 &[PassAccess::Read(depth_id), PassAccess::Write(coverage)],
             );
             (coverage, &["hdr_color", "linear sampler", "frame globals", "environment HDR", "environment sampler", "bloom_mip0", "depth_coverage"])
@@ -562,6 +577,7 @@ impl SceneRenderer {
         graph.add_pass(
             Box::new(ToneMapPassNode {
                 pipelines: Arc::clone(&pipelines),
+                bind_group_cache: Arc::clone(&self.bind_group_cache),
                 env_hdr_view: views.env_hdr,
                 hdr_id,
                 bloom_id,
@@ -574,6 +590,7 @@ impl SceneRenderer {
         graph.add_pass(
             Box::new(PostResolvePassNode {
                 pipelines: Arc::clone(&pipelines),
+                bind_group_cache: Arc::clone(&self.bind_group_cache),
                 ldr_id,
                 out_id,
                 output_format,
@@ -593,6 +610,12 @@ impl SceneRenderer {
             capture.end_submit(&mut encoder);
         }
         me_gpu::submit_render_commands(&self.gpu.queue, Some(encoder.finish()));
+        drop(graph);
+        self.scratch_gpu_objs = gpu_objs;
+        if let Ok(mut recovered) = Arc::try_unwrap(packets_arc) {
+            recovered.clear();
+            self.scratch_packets = recovered;
+        }
         mesh_draws.get().map(|&mesh_draws| crate::GeometryFrameStats {
             mesh_draws,
             local_lights_uploaded: gpu_lights.len(),

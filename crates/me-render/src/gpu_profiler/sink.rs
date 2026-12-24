@@ -143,17 +143,18 @@ mod tests {
         profiler.tick(&gpu, 0, 1);
         profiler.ring = Some(ring);
         // None of these reservations has a completed mapping when the draw reaches the first Pass.
-        for frame in 1..=4 { profiler.session.reserve(frame, 1, 1.0).unwrap(); }
+        let slots = LIVE_RING_SLOTS as u64;
+        for frame in 1..=slots { profiler.session.reserve(frame, 1, 1.0).unwrap(); }
 
-        let mut sink = profiler.begin_prepared_draw(&gpu, 5, 1, TargetViewport::Player).unwrap();
+        let mut sink = profiler.begin_prepared_draw(&gpu, slots + 1, 1, TargetViewport::Player).unwrap();
         sink.begin_submit("prepared-player-frame");
-        assert!(sink.profiler.frame(5).is_none());
+        assert!(sink.profiler.frame(slots + 1).is_none());
         assert_eq!(sink.profiler.counters().io.polls, 0);
         assert!(sink.begin_compute_pass("compute").is_none());
         assert!(sink.begin_compute_pass("later_compute").is_none());
         sink.finish(&gpu);
 
-        assert_eq!(profiler.frame(5).unwrap().gpu_state, FrameGpuState::Dropped(GpuDropReason::SlotExhausted));
+        assert_eq!(profiler.frame(slots + 1).unwrap().gpu_state, FrameGpuState::Dropped(GpuDropReason::SlotExhausted));
         let counters = profiler.counters();
         assert_eq!(counters.dropped_slot_exhausted_frames, 1);
         assert_eq!((counters.io.polls, counters.io.waits, counters.io.query_writes_encoded), (1, 0, 0));

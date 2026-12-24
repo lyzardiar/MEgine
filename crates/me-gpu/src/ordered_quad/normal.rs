@@ -83,16 +83,144 @@ struct OrderedUniform {
     slice_global: [[f32; 4]; MAX_DIRECTIONAL_SLICES],
 }
 
-pub(super) fn ordered_uniform(gpu: &GpuDevice, layout: &wgpu::BindGroupLayout, view_proj: Mat4, lightmap: &LightMap2D) -> (wgpu::Buffer, wgpu::BindGroup) {
-    let uniform = OrderedUniform { view_proj: view_proj.to_cols_array_2d(), light_stride: [lightmap.layer_stride(), 0, 0, 0], slice_global: lightmap.globals() };
-    let buffer = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-        label: Some("me-gpu-quad-uniform"), contents: bytemuck::bytes_of(&uniform), usage: wgpu::BufferUsages::UNIFORM,
-    });
-    let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("me-gpu-quad-bg"), layout,
-        entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
-    });
-    (buffer, group)
+const FRAME_BANKS: usize = 3;
+const MAX_UNIFORM_SLOTS: usize = 16;
+const MAX_GLYPH_BG_CACHE: usize = 4;
+const INITIAL_INSTANCE_BYTES: u64 = 256 * 1024;
+const MAX_ARENA_BYTES: u64 = 16 * 1024 * 1024;
+
+struct FrameUploadBank {
+    uniforms: Vec<(wgpu::Buffer, wgpu::BindGroup)>,
+    uniform_cursor: usize,
+    instance_buf: Option<wgpu::Buffer>,
+    instance_cap: u64,
+    instance_cursor: u64,
+    epoch: u64,
+}
+
+impl Default for FrameUploadBank {
+    fn default() -> Self {
+        Self {
+            uniforms: Vec::new(),
+            uniform_cursor: 0,
+            instance_buf: None,
+            instance_cap: 0,
+            instance_cursor: 0,
+            epoch: u64::MAX,
+        }
+    }
+}
+
+impl FrameUploadBank {
+    fn sync_epoch(&mut self, epoch: u64) {
+        if self.epoch != epoch {
+            self.epoch = epoch;
+            self.uniform_cursor = 0;
+            self.instance_cursor = 0;
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct DynamicQuadPool {
+    banks: [FrameUploadBank; FRAME_BANKS],
+    glyph_bgs: Vec<([wgpu::TextureView; 4], wgpu::BindGroup)>,
+}
+
+impl DynamicQuadPool {
+    pub(super) fn uniform(&mut self, gpu: &GpuDevice, layout: &wgpu::BindGroupLayout, view_proj: Mat4, lightmap: &LightMap2D) -> (wgpu::Buffer, wgpu::BindGroup) {
+        let uniform = OrderedUniform { view_proj: view_proj.to_cols_array_2d(), light_stride: [lightmap.layer_stride(), 0, 0, 0], slice_global: lightmap.globals() };
+        let epoch = crate::device::current_submit_epoch();
+        let bank = &mut self.banks[(epoch as usize) % FRAME_BANKS];
+        bank.sync_epoch(epoch);
+        let slot = bank.uniform_cursor;
+        if slot >= MAX_UNIFORM_SLOTS {
+            let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("me-gpu-quad-uniform"),
+                size: std::mem::size_of::<OrderedUniform>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            gpu.queue.write_buffer(&buffer, 0, bytemuck::bytes_of(&uniform));
+            let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("me-gpu-quad-bg"), layout,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
+            });
+            return (buffer, group);
+        }
+        if slot == bank.uniforms.len() {
+            let buffer = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("me-gpu-quad-uniform"),
+                size: std::mem::size_of::<OrderedUniform>() as u64,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("me-gpu-quad-bg"), layout,
+                entries: &[wgpu::BindGroupEntry { binding: 0, resource: buffer.as_entire_binding() }],
+            });
+            bank.uniforms.push((buffer, group));
+        }
+        bank.uniform_cursor = slot + 1;
+        let (buffer, group) = &bank.uniforms[slot];
+        gpu.queue.write_buffer(buffer, 0, bytemuck::bytes_of(&uniform));
+        (buffer.clone(), group.clone())
+    }
+
+    pub(super) fn glyph_bind_group(&mut self, gpu: &GpuDevice, layout: &wgpu::BindGroupLayout, views: [&wgpu::TextureView; 4]) -> wgpu::BindGroup {
+        if let Some(pos) = self.glyph_bgs.iter().position(|(cached, _)| cached.iter().zip(views).all(|(a, b)| a == b)) {
+            let entry = self.glyph_bgs.remove(pos);
+            let bg = entry.1.clone();
+            self.glyph_bgs.push(entry);
+            return bg;
+        }
+        let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("me-gpu-ordered-quad-glyphs"), layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(views[0]) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(views[1]) },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(views[2]) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(views[3]) },
+            ],
+        });
+        if self.glyph_bgs.len() >= MAX_GLYPH_BG_CACHE {
+            self.glyph_bgs.remove(0);
+        }
+        self.glyph_bgs.push((views.map(Clone::clone), bg.clone()));
+        bg
+    }
+
+    pub(super) fn upload_instances(&mut self, gpu: &GpuDevice, bytes: &[u8]) -> (wgpu::Buffer, std::ops::Range<u64>) {
+        let len = bytes.len() as u64;
+        let aligned = (len + 15) & !15;
+        let epoch = crate::device::current_submit_epoch();
+        let bank = &mut self.banks[(epoch as usize) % FRAME_BANKS];
+        bank.sync_epoch(epoch);
+        if let Some(buf) = &bank.instance_buf && bank.instance_cursor + len <= bank.instance_cap {
+            let offset = bank.instance_cursor;
+            bank.instance_cursor += aligned;
+            gpu.queue.write_buffer(buf, offset, bytes);
+            return (buf.clone(), offset..offset + len);
+        }
+        if len <= MAX_ARENA_BYTES && bank.instance_cursor + len <= MAX_ARENA_BYTES {
+            let cap = (bank.instance_cursor + len).max(INITIAL_INSTANCE_BYTES).next_power_of_two().min(MAX_ARENA_BYTES);
+            let buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("me-gpu-quad-instances-arena"),
+                size: cap,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            gpu.queue.write_buffer(&buf, 0, bytes);
+            bank.instance_cap = cap;
+            bank.instance_cursor = aligned;
+            bank.instance_buf = Some(buf.clone());
+            return (buf, 0..len);
+        }
+        let buf = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("me-gpu-quad-instances"), contents: bytes, usage: wgpu::BufferUsages::VERTEX,
+        });
+        (buf, 0..len)
+    }
 }
 
 #[derive(Clone, Copy)]

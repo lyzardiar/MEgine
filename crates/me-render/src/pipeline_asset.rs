@@ -245,7 +245,7 @@ impl RenderPipelineAsset {
                 shadow_softness: 0.85,
                 fallback_directional_light: true,
                 additional_light_shadows: true,
-                ssao_full_resolution: true,
+                ssao_full_resolution: false,
                 ssao_intensity: 0.52,
                 ssao_direct_lighting_strength: 0.05,
                 tonemap_mode: TonemapMode::AgxPunchy,

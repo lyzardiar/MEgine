@@ -140,11 +140,19 @@ fn fs_depth_coverage(in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(1.0, 1000.0, 0.0, 1.0 - sky);
 }
 
-fn reconstruct_world_pos(uv: vec2<f32>, depth: f32) -> vec3<f32> {
-    let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
-    let clip = vec4<f32>(ndc, depth, 1.0);
-    let wp = globals.inv_view_proj * clip;
-    return wp.xyz / max(abs(wp.w), 1e-5) * sign(wp.w);
+fn reconstruct_world_pos(
+    uv: vec2<f32>,
+    depth: f32,
+    ivp0: vec4<f32>,
+    ivp1: vec4<f32>,
+    ivp2: vec4<f32>,
+    ivp3: vec4<f32>,
+) -> vec3<f32> {
+    let ndc_x = uv.x * 2.0 - 1.0;
+    let ndc_y = 1.0 - uv.y * 2.0;
+    let wp = ivp0 * ndc_x + ivp1 * ndc_y + ivp2 * depth + ivp3;
+    let inv_w = sign(wp.w) / max(abs(wp.w), 1e-5);
+    return wp.xyz * inv_w;
 }
 
 @fragment
@@ -156,13 +164,20 @@ fn fs_ssao(in: VsOut) -> @location(0) vec4<f32> {
     if (center_d >= 0.99995) {
         return vec4<f32>(1.0, 1000.0, 0.0, 0.0);
     }
+    let ivp0 = globals.inv_view_proj[0];
+    let ivp1 = globals.inv_view_proj[1];
+    let ivp2 = globals.inv_view_proj[2];
+    let ivp3 = globals.inv_view_proj[3];
     let radius = globals.env_post.w;
-    let center_pos = reconstruct_world_pos(in.uv, center_d);
+    let center_pos = reconstruct_world_pos(in.uv, center_d, ivp0, ivp1, ivp2, ivp3);
     let view_dist = length(center_pos - globals.camera_pos.xyz);
     if (radius <= 0.001) {
         return vec4<f32>(1.0, view_dist, 0.0, 1.0);
     }
     let inv_dims = 1.0 / max(dims, vec2<f32>(1.0));
+    let max_r = radius * 1.1;
+    let max_r2 = max_r * max_r;
+    let inv_max_r = 1.0 / max_r;
 
     // Symmetric min-delta normal reconstruction (picks continuous depth side at every silhouette/leaf edge!)
     let px_l = max(px - vec2<i32>(1, 0), vec2<i32>(0));
@@ -176,15 +191,15 @@ fn fs_ssao(in: VsOut) -> @location(0) vec4<f32> {
 
     var dpdx: vec3<f32>;
     if (abs(dr - center_d) < abs(center_d - dl)) {
-        dpdx = reconstruct_world_pos((vec2<f32>(px_r) + 0.5) * inv_dims, dr) - center_pos;
+        dpdx = reconstruct_world_pos((vec2<f32>(px_r) + 0.5) * inv_dims, dr, ivp0, ivp1, ivp2, ivp3) - center_pos;
     } else {
-        dpdx = center_pos - reconstruct_world_pos((vec2<f32>(px_l) + 0.5) * inv_dims, dl);
+        dpdx = center_pos - reconstruct_world_pos((vec2<f32>(px_l) + 0.5) * inv_dims, dl, ivp0, ivp1, ivp2, ivp3);
     }
     var dpdy: vec3<f32>;
     if (abs(dd - center_d) < abs(center_d - du)) {
-        dpdy = reconstruct_world_pos((vec2<f32>(px_d) + 0.5) * inv_dims, dd) - center_pos;
+        dpdy = reconstruct_world_pos((vec2<f32>(px_d) + 0.5) * inv_dims, dd, ivp0, ivp1, ivp2, ivp3) - center_pos;
     } else {
-        dpdy = center_pos - reconstruct_world_pos((vec2<f32>(px_u) + 0.5) * inv_dims, du);
+        dpdy = center_pos - reconstruct_world_pos((vec2<f32>(px_u) + 0.5) * inv_dims, du, ivp0, ivp1, ivp2, ivp3);
     }
     let n = normalize(cross(dpdy, dpdx));
 
@@ -192,37 +207,41 @@ fn fs_ssao(in: VsOut) -> @location(0) vec4<f32> {
     // Jimenez Interleaved Gradient Noise (clean high-frequency blue-like distribution, zero blotches!)
     let ign = fract(52.9829189 * fract(dot(floor(in.clip_pos.xy), vec2<f32>(0.06711056, 0.00583715))));
     let angle = ign * 6.2831853;
-    let ca = cos(angle);
-    let sa = sin(angle);
-    let rot = mat2x2<f32>(vec2<f32>(ca, sa), vec2<f32>(-sa, ca));
+    let ca = cos(angle) * screen_r;
+    let sa = sin(angle) * screen_r;
+    let rot_r = mat2x2<f32>(vec2<f32>(ca, sa), vec2<f32>(-sa, ca));
 
-    let taps = array<vec2<f32>, 12>(
-        vec2<f32>( 0.25,  0.10), vec2<f32>(-0.22,  0.18), vec2<f32>( 0.12, -0.28), vec2<f32>(-0.18, -0.22),
-        vec2<f32>( 0.52,  0.22), vec2<f32>(-0.48,  0.34), vec2<f32>( 0.30, -0.52), vec2<f32>(-0.36, -0.46),
-        vec2<f32>( 0.85,  0.15), vec2<f32>(-0.78,  0.42), vec2<f32>( 0.40, -0.82), vec2<f32>(-0.55, -0.75),
+    // 8-tap golden-angle Vogel disk (equal-area coverage, 33% fewer depth loads than 12 taps).
+    let taps = array<vec2<f32>, 8>(
+        vec2<f32>( 0.2500,  0.0000), vec2<f32>(-0.3193,  0.2925),
+        vec2<f32>( 0.0489, -0.5569), vec2<f32>( 0.4024,  0.5249),
+        vec2<f32>(-0.7385, -0.1306), vec2<f32>( 0.6996, -0.4450),
+        vec2<f32>(-0.2340,  0.8705), vec2<f32>(-0.4463, -0.8593),
     );
     var occ = 0.0;
-    for (var i = 0; i < 12; i++) {
-        let off = rot * taps[i] * screen_r;
+    for (var i = 0; i < 8; i++) {
+        let off = rot_r * taps[i];
         let suv = clamp(in.uv + off, vec2<f32>(0.002), vec2<f32>(0.998));
         let spx = clamp(vec2<i32>(suv * dims), vec2<i32>(0), max_px);
         let sd = textureLoad(depth_tex, spx, 0);
         if (sd >= 0.99995) { continue; }
-        let spos = reconstruct_world_pos(suv, sd);
+        let spos = reconstruct_world_pos(suv, sd, ivp0, ivp1, ivp2, ivp3);
         let diff = spos - center_pos;
-        let dist = length(diff);
-        if (dist > 0.02 && dist < radius * 1.1) {
-            let dir = diff / dist;
-            let nd = dot(n, dir);
-            let range_fade = clamp(1.0 - dist / (radius * 1.1), 0.0, 1.0);
+        let dist2 = dot(diff, diff);
+        if (dist2 > 0.0004 && dist2 < max_r2) {
+            let inv_dist = inverseSqrt(dist2);
+            let dist = dist2 * inv_dist;
+            let nd = dot(n, diff * inv_dist);
+            let range_fade = clamp(1.0 - dist * inv_max_r, 0.0, 1.0);
             occ += max(nd - 0.18, 0.0) * range_fade * range_fade;
         }
     }
-    let ao = clamp(1.0 - (occ / 12.0) * 1.25, 0.52, 1.0);
+    let ao = clamp(1.0 - (occ / 8.0) * 1.25, 0.52, 1.0);
     return vec4<f32>(ao, view_dist, 0.0, 1.0);
 }
 
-// True 16-bit Linear-Depth-Aware 5x5 Bilateral Blur (`src_tex.r = ao`, `src_tex.g = view_dist`)
+// 13-tap diamond/inner-ring Linear-Depth-Aware Bilateral Blur (`src_tex.r = ao`, `src_tex.g = view_dist`)
+// Eliminates all dynamic exp() calls via compile-time spatial weights and fast rational depth falloff.
 @fragment
 fn fs_ssao_blur(in: VsOut) -> @location(0) vec4<f32> {
     let dims = vec2<f32>(textureDimensions(src_tex));
@@ -233,24 +252,33 @@ fn fs_ssao_blur(in: VsOut) -> @location(0) vec4<f32> {
     }
     let center_ao = center_s.r;
     let center_z = max(center_s.g, 0.05);
-    let z_thresh = max(center_z * 0.045, 0.035);
+    let inv_z_thresh = 1.0 / max(center_z * 0.045, 0.035);
 
-    var sum = 0.0;
-    var wsum = 0.0;
-    for (var dy = -2; dy <= 2; dy++) {
-        for (var dx = -2; dx <= 2; dx++) {
-            let uv = clamp(in.uv + vec2<f32>(f32(dx), f32(dy)) * t, vec2<f32>(0.001), vec2<f32>(0.999));
-            let s = textureSampleLevel(src_tex, src_sampler, uv, 0.0);
-            if (s.a < 0.2) { continue; }
-            let spatial = exp(-f32(dx * dx + dy * dy) * 0.32);
-            let dz = (s.g - center_z) / z_thresh;
-            let w = spatial * exp(-dz * dz * 2.5);
-            sum += s.r * w;
-            wsum += w;
-        }
+    // Precomputed exp(-(dx*dx + dy*dy) * 0.32): d2=1 -> 0.72614904, d2=2 -> 0.52729242, d2=4 -> 0.27803730
+    let offsets = array<vec2<f32>, 12>(
+        vec2<f32>(-1.0,  0.0), vec2<f32>( 1.0,  0.0), vec2<f32>( 0.0, -1.0), vec2<f32>( 0.0,  1.0),
+        vec2<f32>(-1.0, -1.0), vec2<f32>( 1.0, -1.0), vec2<f32>(-1.0,  1.0), vec2<f32>( 1.0,  1.0),
+        vec2<f32>(-2.0,  0.0), vec2<f32>( 2.0,  0.0), vec2<f32>( 0.0, -2.0), vec2<f32>( 0.0,  2.0),
+    );
+    let spatial = array<f32, 12>(
+        0.72614904, 0.72614904, 0.72614904, 0.72614904,
+        0.52729242, 0.52729242, 0.52729242, 0.52729242,
+        0.27803730, 0.27803730, 0.27803730, 0.27803730,
+    );
+
+    var sum = center_ao;
+    var wsum = 1.0;
+    for (var i = 0; i < 12; i++) {
+        let uv = clamp(in.uv + offsets[i] * t, vec2<f32>(0.001), vec2<f32>(0.999));
+        let s = textureSampleLevel(src_tex, src_sampler, uv, 0.0);
+        if (s.a < 0.2) { continue; }
+        let dz = (s.g - center_z) * inv_z_thresh;
+        let dz2 = dz * dz;
+        let w = spatial[i] / (1.0 + dz2 * (2.5 + dz2 * 3.125));
+        sum += s.r * w;
+        wsum += w;
     }
-    let ao = select(center_ao, sum / wsum, wsum > 1e-4);
-    return vec4<f32>(ao, center_z, 0.0, center_s.a);
+    return vec4<f32>(sum / wsum, center_z, 0.0, center_s.a);
 }
 
 // --- Final URP Resolve Pass: Perceptual FXAA Quality + AMD FidelityFX CAS + Output Encoding ---

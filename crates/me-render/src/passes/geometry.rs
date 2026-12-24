@@ -37,6 +37,7 @@ fn bind_mesh_streams(pass: &mut wgpu::RenderPass<'_>, mega: &MegaBuffer, packet:
 
 pub(crate) struct ShadowPassNode {
     pub(crate) pipelines: Arc<SharedPipelines>,
+    pub(crate) bind_group_cache: Arc<std::sync::Mutex<crate::pbr_pipeline::PbrBindGroupCache>>,
     pub(crate) views: SceneTextureViews,
     pub(crate) mega: Arc<MegaBuffer>,
     pub(crate) skin_palette: wgpu::Buffer,
@@ -57,16 +58,18 @@ impl ShadowPassNode {
         name: &'static str,
         layer: Option<u32>,
     ) {
-        let bg = ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some(label),
-            layout: &self.pipelines.shadow_bgl,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: vp_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: self.pipelines.objects_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.views.albedo) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.views.material_sampler) },
-                wgpu::BindGroupEntry { binding: 4, resource: self.skin_palette.as_entire_binding() },
-            ],
+        let bg = draw_casters.then(|| {
+            crate::pbr_pipeline::PbrBindGroupCache::shadow(
+                &self.bind_group_cache,
+                ctx.gpu,
+                &self.pipelines.shadow_bgl,
+                vp_buf,
+                &self.pipelines.objects_buf,
+                &self.views.albedo,
+                &self.views.material_sampler,
+                &self.skin_palette,
+                label,
+            )
         });
         let desc = wgpu::RenderPassDescriptor {
             label: Some(label),
@@ -85,9 +88,9 @@ impl ShadowPassNode {
         let mut pass = begin_pass(ctx.encoder, ctx.data, desc, info.as_ref());
         let clear_encode_us = elapsed_us(clear_started);
         let mut drew = false;
-        if draw_casters {
+        if let Some(bg) = &bg {
             let mut current = None;
-            pass.set_bind_group(0, &bg, &[]);
+            pass.set_bind_group(0, bg, &[]);
             for pkt in self.draws.iter() {
                 if pkt.cast_shadows == 0 || pkt.transparent {
                     continue;
@@ -159,6 +162,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ShadowPassNode {
 
 pub(crate) struct ForwardPbrPassNode {
     pub(crate) pipelines: Arc<SharedPipelines>,
+    pub(crate) bind_group_cache: Arc<std::sync::Mutex<crate::pbr_pipeline::PbrBindGroupCache>>,
     pub(crate) views: SceneTextureViews,
     pub(crate) mega: Arc<MegaBuffer>,
     pub(crate) skin_palette: wgpu::Buffer,
@@ -182,26 +186,25 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
         let shadow_view = ctx.view(self.shadow_id).expect("shadow view");
         let depth_view = ctx.view(self.depth_id).expect("depth view");
         let hdr_view = ctx.view(self.hdr_id).expect("hdr view");
-        let bg = ctx.gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("me-render-pbr-bg"),
-            layout: &self.pipelines.pbr_bgl,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: self.pipelines.globals_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 1, resource: self.pipelines.objects_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 2, resource: self.pipelines.lights_buf.as_entire_binding() },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(shadow_view) },
-                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(&self.pipelines.shadow_sampler) },
-                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(&self.views.albedo) },
-                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(&self.views.normal) },
-                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::Sampler(&self.views.material_sampler) },
-                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(&self.views.orm) },
-                wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(&self.views.emissive) },
-                wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(&self.views.env_hdr) },
-                wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::Sampler(&self.pipelines.env_sampler) },
-                wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(&self.pipelines.local_shadow_array_view) },
-                wgpu::BindGroupEntry { binding: 13, resource: self.skin_palette.as_entire_binding() },
-            ],
-        });
+        let bg = crate::pbr_pipeline::PbrBindGroupCache::forward(
+            &self.bind_group_cache,
+            ctx.gpu,
+            &self.pipelines.pbr_bgl,
+            &self.pipelines.globals_buf,
+            &self.pipelines.objects_buf,
+            &self.pipelines.lights_buf,
+            shadow_view,
+            &self.pipelines.shadow_sampler,
+            &self.views.albedo,
+            &self.views.normal,
+            &self.views.material_sampler,
+            &self.views.orm,
+            &self.views.emissive,
+            &self.views.env_hdr,
+            &self.pipelines.env_sampler,
+            &self.pipelines.local_shadow_array_view,
+            &self.skin_palette,
+        );
         let desc = wgpu::RenderPassDescriptor {
             label: Some(if overdraw { "overdraw_count_pass" } else { "forward_pbr_pass" }),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {

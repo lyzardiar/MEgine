@@ -12,7 +12,7 @@ use me_asset::{CookedMesh, CookedVertex};
 use me_gpu::{
     wgpu, GpuDevice, MegaBuffer, MeshAllocation, TransientTexturePool,
 };
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub mod frame_debug_3d;
 mod skinning;
@@ -31,6 +31,367 @@ pub use capture::CaptureStats;
 pub(crate) struct BloomMipPyramid {
     base_size: (u32, u32),
     views: [wgpu::TextureView; 4],
+}
+
+const MAX_SHADOW_BG_CACHE: usize = 16;
+const MAX_FORWARD_BG_CACHE: usize = 2;
+const MAX_SSAO_BG_CACHE: usize = 2;
+const MAX_POST_BG_CACHE: usize = 2;
+const MAX_BLOOM_MIP_BG_CACHE: usize = 10;
+const MAX_TONEMAP_BG_CACHE: usize = 2;
+
+#[derive(Clone, Copy)]
+pub(crate) enum PostTexCacheSlot {
+    SsaoBlur,
+    BloomPrefilter,
+    BloomMip,
+    Resolve,
+}
+
+struct ShadowBgKey {
+    vp_buf: wgpu::Buffer,
+    objects_buf: wgpu::Buffer,
+    albedo: wgpu::TextureView,
+    material_sampler: wgpu::Sampler,
+    skin_palette: wgpu::Buffer,
+}
+
+struct ForwardBgKey {
+    globals_buf: wgpu::Buffer,
+    objects_buf: wgpu::Buffer,
+    lights_buf: wgpu::Buffer,
+    shadow_view: wgpu::TextureView,
+    shadow_sampler: wgpu::Sampler,
+    albedo: wgpu::TextureView,
+    normal: wgpu::TextureView,
+    material_sampler: wgpu::Sampler,
+    orm: wgpu::TextureView,
+    emissive: wgpu::TextureView,
+    env_hdr: wgpu::TextureView,
+    env_sampler: wgpu::Sampler,
+    local_shadow_array_view: wgpu::TextureView,
+    skin_palette: wgpu::Buffer,
+}
+
+struct SsaoBgKey {
+    depth_view: wgpu::TextureView,
+    ssao_sampler: wgpu::Sampler,
+    globals_buf: wgpu::Buffer,
+}
+
+struct PostTexBgKey {
+    src_view: wgpu::TextureView,
+    linear_sampler: wgpu::Sampler,
+    globals_buf: wgpu::Buffer,
+}
+
+struct TonemapBgKey {
+    hdr_view: wgpu::TextureView,
+    linear_sampler: wgpu::Sampler,
+    globals_buf: wgpu::Buffer,
+    env_hdr_view: wgpu::TextureView,
+    env_sampler: wgpu::Sampler,
+    bloom_view: wgpu::TextureView,
+    ssao_view: wgpu::TextureView,
+}
+
+fn lru_hit<K>(entries: &mut Vec<(K, wgpu::BindGroup)>, matches: impl Fn(&K) -> bool) -> Option<wgpu::BindGroup> {
+    let pos = entries.iter().position(|(key, _)| matches(key))?;
+    if pos + 1 != entries.len() {
+        let entry = entries.remove(pos);
+        entries.push(entry);
+    }
+    Some(entries.last().unwrap().1.clone())
+}
+
+fn lru_store<K>(
+    entries: &mut Vec<(K, wgpu::BindGroup)>,
+    cap: usize,
+    matches: impl Fn(&K) -> bool,
+    key: K,
+    bg: wgpu::BindGroup,
+) -> wgpu::BindGroup {
+    if let Some(hit) = lru_hit(entries, matches) {
+        return hit;
+    }
+    if entries.len() >= cap {
+        entries.remove(0);
+    }
+    entries.push((key, bg.clone()));
+    bg
+}
+
+/// Steady-state LRU bind group cache keyed by exact resource identities.
+#[derive(Default)]
+pub(crate) struct PbrBindGroupCache {
+    shadow: Vec<(ShadowBgKey, wgpu::BindGroup)>,
+    forward: Vec<(ForwardBgKey, wgpu::BindGroup)>,
+    ssao: Vec<(SsaoBgKey, wgpu::BindGroup)>,
+    ssao_blur: Vec<(PostTexBgKey, wgpu::BindGroup)>,
+    bloom_prefilter: Vec<(PostTexBgKey, wgpu::BindGroup)>,
+    bloom_mip: Vec<(PostTexBgKey, wgpu::BindGroup)>,
+    tonemap: Vec<(TonemapBgKey, wgpu::BindGroup)>,
+    resolve: Vec<(PostTexBgKey, wgpu::BindGroup)>,
+}
+
+impl PbrBindGroupCache {
+    fn clear(&mut self) {
+        self.shadow.clear();
+        self.forward.clear();
+        self.ssao.clear();
+        self.ssao_blur.clear();
+        self.bloom_prefilter.clear();
+        self.bloom_mip.clear();
+        self.tonemap.clear();
+        self.resolve.clear();
+    }
+
+    fn post_slot(&mut self, slot: PostTexCacheSlot) -> (&mut Vec<(PostTexBgKey, wgpu::BindGroup)>, usize) {
+        match slot {
+            PostTexCacheSlot::SsaoBlur => (&mut self.ssao_blur, MAX_POST_BG_CACHE),
+            PostTexCacheSlot::BloomPrefilter => (&mut self.bloom_prefilter, MAX_POST_BG_CACHE),
+            PostTexCacheSlot::BloomMip => (&mut self.bloom_mip, MAX_BLOOM_MIP_BG_CACHE),
+            PostTexCacheSlot::Resolve => (&mut self.resolve, MAX_POST_BG_CACHE),
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn shadow(
+        cache: &Mutex<Self>,
+        gpu: &GpuDevice,
+        layout: &wgpu::BindGroupLayout,
+        vp_buf: &wgpu::Buffer,
+        objects_buf: &wgpu::Buffer,
+        albedo: &wgpu::TextureView,
+        material_sampler: &wgpu::Sampler,
+        skin_palette: &wgpu::Buffer,
+        label: &str,
+    ) -> wgpu::BindGroup {
+        let matches = |k: &ShadowBgKey| {
+            &k.vp_buf == vp_buf
+                && &k.objects_buf == objects_buf
+                && &k.albedo == albedo
+                && &k.material_sampler == material_sampler
+                && &k.skin_palette == skin_palette
+        };
+        if let Some(hit) = lru_hit(&mut cache.lock().unwrap().shadow, matches) {
+            return hit;
+        }
+        let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(label),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: vp_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: objects_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(albedo) },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(material_sampler) },
+                wgpu::BindGroupEntry { binding: 4, resource: skin_palette.as_entire_binding() },
+            ],
+        });
+        let key = ShadowBgKey {
+            vp_buf: vp_buf.clone(),
+            objects_buf: objects_buf.clone(),
+            albedo: albedo.clone(),
+            material_sampler: material_sampler.clone(),
+            skin_palette: skin_palette.clone(),
+        };
+        lru_store(&mut cache.lock().unwrap().shadow, MAX_SHADOW_BG_CACHE, matches, key, bg)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn forward(
+        cache: &Mutex<Self>,
+        gpu: &GpuDevice,
+        layout: &wgpu::BindGroupLayout,
+        globals_buf: &wgpu::Buffer,
+        objects_buf: &wgpu::Buffer,
+        lights_buf: &wgpu::Buffer,
+        shadow_view: &wgpu::TextureView,
+        shadow_sampler: &wgpu::Sampler,
+        albedo: &wgpu::TextureView,
+        normal: &wgpu::TextureView,
+        material_sampler: &wgpu::Sampler,
+        orm: &wgpu::TextureView,
+        emissive: &wgpu::TextureView,
+        env_hdr: &wgpu::TextureView,
+        env_sampler: &wgpu::Sampler,
+        local_shadow_array_view: &wgpu::TextureView,
+        skin_palette: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        let matches = |k: &ForwardBgKey| {
+            &k.globals_buf == globals_buf
+                && &k.objects_buf == objects_buf
+                && &k.lights_buf == lights_buf
+                && &k.shadow_view == shadow_view
+                && &k.shadow_sampler == shadow_sampler
+                && &k.albedo == albedo
+                && &k.normal == normal
+                && &k.material_sampler == material_sampler
+                && &k.orm == orm
+                && &k.emissive == emissive
+                && &k.env_hdr == env_hdr
+                && &k.env_sampler == env_sampler
+                && &k.local_shadow_array_view == local_shadow_array_view
+                && &k.skin_palette == skin_palette
+        };
+        if let Some(hit) = lru_hit(&mut cache.lock().unwrap().forward, matches) {
+            return hit;
+        }
+        let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("me-render-pbr-bg"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: globals_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 1, resource: objects_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 2, resource: lights_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(shadow_view) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(shadow_sampler) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(albedo) },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(normal) },
+                wgpu::BindGroupEntry { binding: 7, resource: wgpu::BindingResource::Sampler(material_sampler) },
+                wgpu::BindGroupEntry { binding: 8, resource: wgpu::BindingResource::TextureView(orm) },
+                wgpu::BindGroupEntry { binding: 9, resource: wgpu::BindingResource::TextureView(emissive) },
+                wgpu::BindGroupEntry { binding: 10, resource: wgpu::BindingResource::TextureView(env_hdr) },
+                wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::Sampler(env_sampler) },
+                wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(local_shadow_array_view) },
+                wgpu::BindGroupEntry { binding: 13, resource: skin_palette.as_entire_binding() },
+            ],
+        });
+        let key = ForwardBgKey {
+            globals_buf: globals_buf.clone(),
+            objects_buf: objects_buf.clone(),
+            lights_buf: lights_buf.clone(),
+            shadow_view: shadow_view.clone(),
+            shadow_sampler: shadow_sampler.clone(),
+            albedo: albedo.clone(),
+            normal: normal.clone(),
+            material_sampler: material_sampler.clone(),
+            orm: orm.clone(),
+            emissive: emissive.clone(),
+            env_hdr: env_hdr.clone(),
+            env_sampler: env_sampler.clone(),
+            local_shadow_array_view: local_shadow_array_view.clone(),
+            skin_palette: skin_palette.clone(),
+        };
+        lru_store(&mut cache.lock().unwrap().forward, MAX_FORWARD_BG_CACHE, matches, key, bg)
+    }
+
+    pub(crate) fn ssao(
+        cache: &Mutex<Self>,
+        gpu: &GpuDevice,
+        layout: &wgpu::BindGroupLayout,
+        depth_view: &wgpu::TextureView,
+        ssao_sampler: &wgpu::Sampler,
+        globals_buf: &wgpu::Buffer,
+    ) -> wgpu::BindGroup {
+        let matches = |k: &SsaoBgKey| {
+            &k.depth_view == depth_view && &k.ssao_sampler == ssao_sampler && &k.globals_buf == globals_buf
+        };
+        if let Some(hit) = lru_hit(&mut cache.lock().unwrap().ssao, matches) {
+            return hit;
+        }
+        let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("me-render-ssao-bg"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(depth_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(ssao_sampler) },
+                wgpu::BindGroupEntry { binding: 2, resource: globals_buf.as_entire_binding() },
+            ],
+        });
+        let key = SsaoBgKey {
+            depth_view: depth_view.clone(),
+            ssao_sampler: ssao_sampler.clone(),
+            globals_buf: globals_buf.clone(),
+        };
+        lru_store(&mut cache.lock().unwrap().ssao, MAX_SSAO_BG_CACHE, matches, key, bg)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn post_tex(
+        cache: &Mutex<Self>,
+        gpu: &GpuDevice,
+        slot: PostTexCacheSlot,
+        layout: &wgpu::BindGroupLayout,
+        src_view: &wgpu::TextureView,
+        linear_sampler: &wgpu::Sampler,
+        globals_buf: &wgpu::Buffer,
+        label: &str,
+    ) -> wgpu::BindGroup {
+        let matches = |k: &PostTexBgKey| {
+            &k.src_view == src_view && &k.linear_sampler == linear_sampler && &k.globals_buf == globals_buf
+        };
+        if let Some(hit) = lru_hit(cache.lock().unwrap().post_slot(slot).0, matches) {
+            return hit;
+        }
+        let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some(label),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(src_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(linear_sampler) },
+                wgpu::BindGroupEntry { binding: 2, resource: globals_buf.as_entire_binding() },
+            ],
+        });
+        let key = PostTexBgKey {
+            src_view: src_view.clone(),
+            linear_sampler: linear_sampler.clone(),
+            globals_buf: globals_buf.clone(),
+        };
+        let mut guard = cache.lock().unwrap();
+        let (entries, cap) = guard.post_slot(slot);
+        lru_store(entries, cap, matches, key, bg)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn tonemap(
+        cache: &Mutex<Self>,
+        gpu: &GpuDevice,
+        layout: &wgpu::BindGroupLayout,
+        hdr_view: &wgpu::TextureView,
+        linear_sampler: &wgpu::Sampler,
+        globals_buf: &wgpu::Buffer,
+        env_hdr_view: &wgpu::TextureView,
+        env_sampler: &wgpu::Sampler,
+        bloom_view: &wgpu::TextureView,
+        ssao_view: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        let matches = |k: &TonemapBgKey| {
+            &k.hdr_view == hdr_view
+                && &k.linear_sampler == linear_sampler
+                && &k.globals_buf == globals_buf
+                && &k.env_hdr_view == env_hdr_view
+                && &k.env_sampler == env_sampler
+                && &k.bloom_view == bloom_view
+                && &k.ssao_view == ssao_view
+        };
+        if let Some(hit) = lru_hit(&mut cache.lock().unwrap().tonemap, matches) {
+            return hit;
+        }
+        let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("me-render-tm-bg"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(hdr_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(linear_sampler) },
+                wgpu::BindGroupEntry { binding: 2, resource: globals_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(env_hdr_view) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(env_sampler) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(bloom_view) },
+                wgpu::BindGroupEntry { binding: 6, resource: wgpu::BindingResource::TextureView(ssao_view) },
+            ],
+        });
+        let key = TonemapBgKey {
+            hdr_view: hdr_view.clone(),
+            linear_sampler: linear_sampler.clone(),
+            globals_buf: globals_buf.clone(),
+            env_hdr_view: env_hdr_view.clone(),
+            env_sampler: env_sampler.clone(),
+            bloom_view: bloom_view.clone(),
+            ssao_view: ssao_view.clone(),
+        };
+        lru_store(&mut cache.lock().unwrap().tonemap, MAX_TONEMAP_BG_CACHE, matches, key, bg)
+    }
 }
 
 /// Complete scene renderer executing Shadow -> HDR Forward+ PBR (Opaque + Glass) -> Depth SSAO
@@ -58,7 +419,10 @@ pub struct SceneRenderer {
     model_materials: model_material::ModelTextures,
     skin_meshes: skinning::SkinMeshes,
     skin_palette: SkinPaletteBuffer,
+    scratch_gpu_objs: Vec<crate::pbr_resources::GpuDrawObject>,
+    scratch_packets: Vec<crate::passes::DrawPacket>,
     pool: TransientTexturePool,
+    bind_group_cache: Arc<Mutex<PbrBindGroupCache>>,
     probe_bloom_allocations: u64,
     pub(crate) bloom_pyramid: Option<BloomMipPyramid>,
     idle_bloom_pyramid: Option<BloomMipPyramid>,
@@ -70,6 +434,7 @@ impl SceneRenderer {
     /// Drop surface-size attachments while retaining pipelines and uploaded assets.
     pub fn release_frame_targets(&mut self) {
         self.pool.clear();
+        self.bind_group_cache.lock().unwrap().clear();
         self.bloom_pyramid = None;
         self.idle_bloom_pyramid = None;
         self.frame_2d.release_frame_targets();
@@ -140,7 +505,10 @@ impl SceneRenderer {
             model_materials: Default::default(),
             skin_meshes: skinning::SkinMeshes::default(),
             skin_palette,
+            scratch_gpu_objs: Vec::new(),
+            scratch_packets: Vec::new(),
             pool: TransientTexturePool::new(),
+            bind_group_cache: Arc::new(Mutex::new(PbrBindGroupCache::default())),
             probe_bloom_allocations: 0,
             bloom_pyramid: None,
             idle_bloom_pyramid: None,
@@ -167,6 +535,7 @@ impl SceneRenderer {
 
     pub fn clear_custom_assets(&mut self) {
         self.invalidate_frame_debug_resources();
+        self.bind_group_cache.lock().unwrap().clear();
         if let Some(mega) = Arc::get_mut(&mut self.mega_buffer) {
             mega.reset_cursors(self.builtin_mega_cursors.0, self.builtin_mega_cursors.1);
             mega.clear_skin_vertices();
@@ -196,6 +565,7 @@ impl SceneRenderer {
         sizes: (u32, u32, u32, u32),
     ) {
         self.invalidate_frame_debug_resources();
+        self.bind_group_cache.lock().unwrap().clear();
         self.model_materials = Default::default();
         self.textures.configure_for_scene(&self.gpu, need_albedo, need_normal, need_orm, need_emissive, sizes);
         self.material_layers = Arc::new(());
@@ -290,18 +660,21 @@ impl SceneRenderer {
 
     pub fn upload_environment_hdr_rgba32f(&mut self, w: u32, h: u32, rgba32f: &[f32]) {
         self.invalidate_frame_debug_resources();
+        self.bind_group_cache.lock().unwrap().clear();
         self.environment_revision = self.environment_revision.wrapping_add(1);
         self.textures.upload_environment_hdr_rgba32f(&self.gpu, w, h, rgba32f);
     }
 
     pub fn upload_environment_hdr_f16(&mut self, f16_mip_blob: &[u8]) {
         self.invalidate_frame_debug_resources();
+        self.bind_group_cache.lock().unwrap().clear();
         self.environment_revision = self.environment_revision.wrapping_add(1);
         self.textures.upload_environment_hdr_f16(&self.gpu, f16_mip_blob);
     }
 
     pub fn reset_default_environment(&mut self) {
         self.invalidate_frame_debug_resources();
+        self.bind_group_cache.lock().unwrap().clear();
         self.environment_revision = self.environment_revision.wrapping_add(1);
         self.textures.upload_default_studio_environment(&self.gpu);
     }

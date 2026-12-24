@@ -49,10 +49,20 @@ pub struct GpuDevice {
     pub(crate) particle_device_loss: Arc<OnceLock<String>>,
 }
 
+thread_local! {
+    static SUBMIT_EPOCH: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+pub(crate) fn current_submit_epoch() -> u64 {
+    SUBMIT_EPOCH.with(std::cell::Cell::get)
+}
+
 /// Submit encoded rendering work through the shared render queue boundary.
 pub fn submit_render_commands(queue: &wgpu::Queue, commands: impl IntoIterator<Item = wgpu::CommandBuffer>) -> wgpu::SubmissionIndex {
     me_base::canvas_layout_probe::render_submit();
-    queue.submit(commands)
+    let index = queue.submit(commands);
+    SUBMIT_EPOCH.with(|epoch| epoch.set(epoch.get().wrapping_add(1)));
+    index
 }
 
 impl GpuDevice {

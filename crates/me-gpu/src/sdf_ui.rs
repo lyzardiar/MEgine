@@ -3,6 +3,7 @@
 
 use crate::GpuDevice;
 use bytemuck::{Pod, Zeroable};
+use std::sync::Arc;
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Pod, Zeroable)]
@@ -49,6 +50,10 @@ struct VsOut {
     @location(6) @interpolate(flat) params: vec4<f32>,
 };
 
+fn srgb_to_lin(c: vec3<f32>) -> vec3<f32> {
+    return pow(max(c, vec3<f32>(0.0)), vec3<f32>(2.2));
+}
+
 @vertex
 fn vs_main(@builtin(vertex_index) vid: u32, inst: SdfInstance) -> VsOut {
     var corners = array<vec2<f32>, 4>(
@@ -66,8 +71,8 @@ fn vs_main(@builtin(vertex_index) vid: u32, inst: SdfInstance) -> VsOut {
     out.px_pos = px;
     out.bounds = inst.bounds;
     out.radii = inst.radii;
-    out.fill = inst.fill;
-    out.border = inst.border;
+    out.fill = vec4<f32>(srgb_to_lin(inst.fill.rgb), inst.fill.a);
+    out.border = vec4<f32>(srgb_to_lin(inst.border.rgb), inst.border.a);
     out.clip_rect = inst.clip_rect;
     out.params = inst.params;
     return out;
@@ -78,10 +83,6 @@ fn sd_rounded_box(p: vec2<f32>, b: vec2<f32>, r: vec4<f32>) -> f32 {
     let rad = select(rx.x, rx.y, p.y > 0.0);
     let q = abs(p) - b + vec2<f32>(rad, rad);
     return min(max(q.x, q.y), 0.0) + length(max(q, vec2<f32>(0.0))) - rad;
-}
-
-fn srgb_to_lin(c: vec3<f32>) -> vec3<f32> {
-    return pow(max(c, vec3<f32>(0.0)), vec3<f32>(2.2));
 }
 
 @fragment
@@ -100,9 +101,7 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
     let outer_alpha = 1.0 - smoothstep(-aa, aa, d);
     let bw = in.params.x;
     let inner_alpha = 1.0 - smoothstep(-aa, aa, d + bw);
-    let fill_lin = vec4<f32>(srgb_to_lin(in.fill.rgb), in.fill.a);
-    let border_lin = vec4<f32>(srgb_to_lin(in.border.rgb), in.border.a);
-    var col = mix(border_lin, fill_lin, inner_alpha);
+    var col = mix(in.border, in.fill, inner_alpha);
     col.a *= outer_alpha;
 
     if (in.params.y > 0.5 && outer_alpha < 1.0) {
@@ -120,7 +119,8 @@ fn fs_main(in: VsOut) -> @location(0) vec4<f32> {
 "#;
 
 pub struct SdfUiRenderer {
-    pipeline: wgpu::RenderPipeline,
+    pipeline: Arc<wgpu::RenderPipeline>,
+    bind_group_layout: Arc<wgpu::BindGroupLayout>,
     uniform_buf: wgpu::Buffer,
     uniform_bg: wgpu::BindGroup,
     instance_buf: wgpu::Buffer,
@@ -135,13 +135,7 @@ impl SdfUiRenderer {
                 label: Some("me-gpu-sdf-ui-wgsl"),
                 source: wgpu::ShaderSource::Wgsl(SDF_UI_WGSL.into()),
             });
-        let uniform_buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("me-gpu-sdf-ui-uniform"),
-            size: std::mem::size_of::<SdfUniforms>() as u64,
-            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        let bg_layout = gpu
+        let bind_group_layout = Arc::new(gpu
             .device
             .create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
                 label: Some("me-gpu-sdf-ui-bgl"),
@@ -155,20 +149,12 @@ impl SdfUiRenderer {
                     },
                     count: None,
                 }],
-            });
-        let uniform_bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("me-gpu-sdf-ui-bg"),
-            layout: &bg_layout,
-            entries: &[wgpu::BindGroupEntry {
-                binding: 0,
-                resource: uniform_buf.as_entire_binding(),
-            }],
-        });
+            }));
         let pipeline_layout = gpu
             .device
             .create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("me-gpu-sdf-ui-pl"),
-                bind_group_layouts: &[Some(&bg_layout)],
+                bind_group_layouts: &[Some(&*bind_group_layout)],
                 immediate_size: 0,
             });
         let attrs = [
@@ -179,7 +165,7 @@ impl SdfUiRenderer {
             wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 64, shader_location: 4 },
             wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x4, offset: 80, shader_location: 5 },
         ];
-        let pipeline = gpu
+        let pipeline = Arc::new(gpu
             .device
             .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some("me-gpu-sdf-ui-pipeline"),
@@ -212,20 +198,106 @@ impl SdfUiRenderer {
                 }),
                 multiview_mask: None,
                 cache: None,
-            });
+            }));
+        let (uniform_buf, uniform_bg, instance_buf) =
+            Self::create_buffers(gpu, &bind_group_layout, max_instances);
+        Self {
+            pipeline,
+            bind_group_layout,
+            uniform_buf,
+            uniform_bg,
+            instance_buf,
+            max_instances,
+        }
+    }
+
+    /// Creates a separate layer renderer sharing the compiled pipeline and layout
+    /// with independent uniform and instance buffers.
+    pub fn clone_shared(&self, gpu: &GpuDevice) -> Self {
+        let (uniform_buf, uniform_bg, instance_buf) =
+            Self::create_buffers(gpu, &self.bind_group_layout, self.max_instances);
+        Self {
+            pipeline: Arc::clone(&self.pipeline),
+            bind_group_layout: Arc::clone(&self.bind_group_layout),
+            uniform_buf,
+            uniform_bg,
+            instance_buf,
+            max_instances: self.max_instances,
+        }
+    }
+
+    fn create_buffers(
+        gpu: &GpuDevice,
+        bind_group_layout: &wgpu::BindGroupLayout,
+        max_instances: usize,
+    ) -> (wgpu::Buffer, wgpu::BindGroup, wgpu::Buffer) {
+        let uniform_buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("me-gpu-sdf-ui-uniform"),
+            size: std::mem::size_of::<SdfUniforms>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let uniform_bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("me-gpu-sdf-ui-bg"),
+            layout: bind_group_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: uniform_buf.as_entire_binding(),
+            }],
+        });
         let instance_buf = gpu.device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("me-gpu-sdf-ui-instances"),
             size: (max_instances * std::mem::size_of::<SdfRectInstance>()) as u64,
             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        Self {
-            pipeline,
-            uniform_buf,
-            uniform_bg,
-            instance_buf,
-            max_instances,
+        (uniform_buf, uniform_bg, instance_buf)
+    }
+
+    fn prepare_shared(
+        &self,
+        gpu: &GpuDevice,
+        instances: &[SdfRectInstance],
+        viewport_size: [u32; 2],
+    ) -> u32 {
+        let count = instances.len().min(self.max_instances);
+        if count == 0 {
+            return 0;
         }
+        let u = SdfUniforms {
+            viewport_inv: [
+                1.0 / viewport_size[0].max(1) as f32,
+                1.0 / viewport_size[1].max(1) as f32,
+            ],
+            _pad: [0.0; 2],
+        };
+        gpu.queue
+            .write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&u));
+        gpu.queue.write_buffer(
+            &self.instance_buf,
+            0,
+            bytemuck::cast_slice(&instances[..count]),
+        );
+        count as u32
+    }
+
+    pub fn prepare(
+        &mut self,
+        gpu: &GpuDevice,
+        instances: &[SdfRectInstance],
+        viewport_size: [u32; 2],
+    ) -> u32 {
+        self.prepare_shared(gpu, instances, viewport_size)
+    }
+
+    pub fn draw_into_pass<'a>(&'a self, pass: &mut wgpu::RenderPass<'a>, count: u32) {
+        if count == 0 {
+            return;
+        }
+        pass.set_pipeline(&self.pipeline);
+        pass.set_bind_group(0, &self.uniform_bg, &[]);
+        pass.set_vertex_buffer(0, self.instance_buf.slice(..));
+        pass.draw(0..4, 0..count);
     }
 
     pub fn render(
@@ -237,16 +309,7 @@ impl SdfUiRenderer {
         rects: &[SdfRectInstance],
         clear: Option<wgpu::Color>,
     ) {
-        let count = rects.len().min(self.max_instances);
-        let u = SdfUniforms {
-            viewport_inv: [1.0 / viewport[0].max(1) as f32, 1.0 / viewport[1].max(1) as f32],
-            _pad: [0.0; 2],
-        };
-        gpu.queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&u));
-        if count > 0 {
-            gpu.queue
-                .write_buffer(&self.instance_buf, 0, bytemuck::cast_slice(&rects[..count]));
-        }
+        let count = self.prepare_shared(gpu, rects, viewport);
         let load = match clear {
             Some(c) => wgpu::LoadOp::Clear(c),
             None => wgpu::LoadOp::Load,
@@ -267,11 +330,6 @@ impl SdfUiRenderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        if count > 0 {
-            pass.set_pipeline(&self.pipeline);
-            pass.set_bind_group(0, &self.uniform_bg, &[]);
-            pass.set_vertex_buffer(0, self.instance_buf.slice(..));
-            pass.draw(0..4, 0..count as u32);
-        }
+        self.draw_into_pass(&mut pass, count);
     }
 }

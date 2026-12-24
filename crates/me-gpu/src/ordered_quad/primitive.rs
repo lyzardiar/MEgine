@@ -118,7 +118,7 @@ impl OrderedQuadRenderer {
                     if let Some(slice) = light_slice { instance.material.set_light_slice(slice); }
                     (instance, true, quad.source)
                 });
-                draw_instances(gpu, textures, pass, stats, shared.normals, 4, quads, |quad| &mut quad.material, observer)
+                draw_instances(gpu, textures, &self.upload_pool, pass, stats, shared.normals, 4, quads, |quad| &mut quad.material, observer)
             }
             OrderedPrimitive::Projected(_) => {
                 let quads = run.iter().map(|item| {
@@ -134,7 +134,7 @@ impl OrderedQuadRenderer {
                     if let Some(slice) = light_slice { instance.material.set_light_slice(slice); }
                     (instance, true, triangle.source)
                 });
-                draw_instances(gpu, textures, pass, stats, shared.normals, 3, triangles, |tri| &mut tri.material, observer)
+                draw_instances(gpu, textures, &self.upload_pool, pass, stats, shared.normals, 3, triangles, |tri| &mut tri.material, observer)
             }
             OrderedPrimitive::MaskPush { mask, .. } | OrderedPrimitive::MaskPop { mask, .. } => {
                 self.draw_projected(gpu, textures, pass, stats, shared, mask.pieces().iter(), None, Some(mask), stencil, pipeline, observer)

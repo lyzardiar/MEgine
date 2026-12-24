@@ -325,6 +325,6 @@ impl OrderedQuadRenderer {
         let shared = self.bind_shared(gpu, textures, &mut pass, space, glyph_atlas, None);
         pass.set_pipeline(pipeline);
         let triangles = quads.iter().flat_map(|quad| quad.triangles().enumerate().map(|(i, tri)| (tri, i == 0, None)));
-        draw_instances(gpu, textures, &mut pass, &mut OrderedQuadStats::default(), shared.normals, 3, triangles, |tri| &mut tri.material, &mut None);
+        draw_instances(gpu, textures, &self.upload_pool, &mut pass, &mut OrderedQuadStats::default(), shared.normals, 3, triangles, |tri| &mut tri.material, &mut None);
     }
 }

@@ -19,7 +19,7 @@ use crate::particle_compute::OrderedParticleIndirect;
 pub use canvas_effect::{CanvasEffect, CanvasEffectSource, CanvasEffectStats, MAX_CANVAS_EFFECT_BYTES, MAX_CANVAS_EFFECT_SAMPLES};
 use canvas_effect::{EffectPipelines, EffectScratch};
 pub use normal::QuadNormal;
-use normal::{NormalPages, flat_normal_group, ordered_uniform};
+use normal::{DynamicQuadPool, NormalPages, flat_normal_group};
 pub use ordered_mask::{CanvasMask, CanvasMaskStencil, CanvasStencilState};
 use ordered_mask::StencilPipelines;
 pub use primitive::OrderedPrimitive;
@@ -432,6 +432,7 @@ pub struct OrderedQuadRenderer {
     flat_normal: wgpu::BindGroup,
     effect_pipelines: OnceLock<EffectPipelines>,
     effect_scratch: std::sync::Mutex<Option<EffectScratch>>,
+    upload_pool: std::sync::Mutex<DynamicQuadPool>,
     stencil_pipelines: StencilPipelines,
 }
 
@@ -504,7 +505,9 @@ impl OrderedQuadRenderer {
         Self { pipeline, projected_pipeline, soft_projected_pipeline: OnceLock::new(), additive_pipeline: OnceLock::new(), particle_pipelines: Default::default(), additive_projected_pipeline: OnceLock::new(),
             shader, layout, soft_layout, format, uniform_layout, soft_uniform_layout, glyph_layout,
             white_lightmap: white_lightmap(gpu), flat_normal: flat_normal_group(gpu, textures),
-            effect_pipelines: OnceLock::new(), effect_scratch: std::sync::Mutex::new(None), stencil_pipelines: StencilPipelines::default() }
+            effect_pipelines: OnceLock::new(), effect_scratch: std::sync::Mutex::new(None),
+            upload_pool: std::sync::Mutex::new(DynamicQuadPool::default()),
+            stencil_pipelines: StencilPipelines::default() }
     }
 
     pub fn clear_target(encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView, color: wgpu::Color, depth: Option<&wgpu::TextureView>) {
@@ -545,7 +548,7 @@ impl OrderedQuadRenderer {
         pass.set_pipeline(&self.pipeline);
         let mut stats = OrderedQuadStats::default();
         let quads = frame.quads.iter().map(|quad| (quad.instance, true, quad.source));
-        draw_instances(gpu, textures, &mut pass, &mut stats, shared.normals, 4, quads, |quad| &mut quad.material, &mut observer);
+        draw_instances(gpu, textures, &self.upload_pool, &mut pass, &mut stats, shared.normals, 4, quads, |quad| &mut quad.material, &mut observer);
         if observer.is_some() { pass.pop_debug_group(); }
         stats
     }
@@ -576,17 +579,15 @@ impl OrderedQuadRenderer {
         glyph_atlas: Option<&GlyphAtlas>, lightmap: Option<&LightMap2D>, masks: Option<&(wgpu::TextureView, Option<wgpu::TextureView>)>,
     ) -> SharedBindings<'_> {
         let lightmap = lightmap.unwrap_or(&self.white_lightmap);
-        let (uniform_buffer, uniform) = ordered_uniform(gpu, &self.uniform_layout, space.view_proj(), lightmap);
         let glyph_view = glyph_atlas.map_or_else(|| textures.white_view(), |atlas| &atlas.view);
-        let glyphs = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("me-gpu-ordered-quad-glyphs"), layout: &self.glyph_layout,
-            entries: &[
-                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(glyph_view) },
-                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::TextureView(lightmap.view()) },
-                wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(masks.map_or_else(|| textures.white_view(), |masks| &masks.0)) },
-                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(masks.and_then(|masks| masks.1.as_ref()).unwrap_or_else(|| textures.white_view())) },
-            ],
-        });
+        let mask0 = masks.map_or_else(|| textures.white_view(), |masks| &masks.0);
+        let mask1 = masks.and_then(|masks| masks.1.as_ref()).unwrap_or_else(|| textures.white_view());
+        let (uniform_buffer, uniform, glyphs) = {
+            let mut pool = self.upload_pool.lock().unwrap_or_else(|e| e.into_inner());
+            let (uniform_buffer, uniform) = pool.uniform(gpu, &self.uniform_layout, space.view_proj(), lightmap);
+            let glyphs = pool.glyph_bind_group(gpu, &self.glyph_layout, [glyph_view, lightmap.view(), mask0, mask1]);
+            (uniform_buffer, uniform, glyphs)
+        };
         pass.set_bind_group(0, &uniform, &[]);
         pass.set_bind_group(2, &glyphs, &[]);
         let normals = NormalPages { directional: lightmap.layer_stride() == 4, fallback: &self.flat_normal };

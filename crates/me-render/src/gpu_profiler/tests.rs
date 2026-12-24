@@ -148,40 +148,43 @@ fn gpu_profiler_ut03_window_clear_target_and_device_retirement_isolate_old_reque
 
 #[test]
 fn gpu_profiler_ut04_four_slots_reuse_and_three_tick_stop() {
+    let n = LIVE_RING_SLOTS as u64;
     let mut session = Session { recording: true, slot_trace: Some(GpuSlotTrace::new(10)), ..Default::default() };
     let mut io = MockTimestampBackend::default();
-    for frame_no in 1..=4 {
+    for frame_no in 1..=n {
         assert_eq!(record(&mut session, frame_no, 1.0, 1), frame_no as usize - 1);
         let slot = frame_no as usize - 1;
         session.trace_slot_event(Some(frame_no), SlotEvent::MapRequested { slot, reservation_id: frame_no });
     }
-    assert!(session.harvest(5, &mut io));
-    assert!(session.reserve(5, 1, 1.0).is_none());
-    assert_eq!(frame(&session, 5).gpu_state, FrameGpuState::Dropped(GpuDropReason::SlotExhausted));
+    assert!(session.harvest(n + 1, &mut io));
+    assert!(session.reserve(n + 1, 1, 1.0).is_none());
+    assert_eq!(frame(&session, n + 1).gpu_state, FrameGpuState::Dropped(GpuDropReason::SlotExhausted));
     assert_eq!(session.counters.dropped_slot_exhausted_frames, 1);
     io.ready(0, &[[100, 200]]);
-    session.harvest(6, &mut io);
-    assert_eq!(record(&mut session, 6, 1.0, 1), 0);
+    session.harvest(n + 2, &mut io);
+    assert_eq!(record(&mut session, n + 2, 1.0, 1), 0);
     session.set_recording(false);
-    session.harvest(6, &mut io);
+    session.harvest(n + 2, &mut io);
     assert_eq!(session.grace, 3);
-    session.harvest(7, &mut io);
+    session.harvest(n + 3, &mut io);
     io.ready(2, &[[100, 200]]);
-    session.harvest(8, &mut io);
+    session.harvest(n + 4, &mut io);
     assert_eq!(session.counters.aborted_readback_frames, 0);
-    session.harvest(9, &mut io);
-    session.harvest(10, &mut io);
+    session.harvest(n + 5, &mut io);
+    session.harvest(n + 6, &mut io);
     assert_eq!(frame(&session, 3).gpu_state, FrameGpuState::Ready(report(&session, 3)));
-    assert_eq!(frame(&session, 6).gpu_state, FrameGpuState::Dropped(GpuDropReason::ReadbackAborted));
-    assert_eq!(session.counters.aborted_readback_frames, 3);
-    assert_eq!(io.cancels, [1, 1, 0, 1]);
+    assert_eq!(frame(&session, n + 2).gpu_state, FrameGpuState::Dropped(GpuDropReason::ReadbackAborted));
+    assert_eq!(session.counters.aborted_readback_frames, LIVE_RING_SLOTS as u64 - 1);
+    let mut expected_cancels = [1u32; LIVE_RING_SLOTS];
+    expected_cancels[2] = 0;
+    assert_eq!(io.cancels, expected_cancels);
     assert_eq!((io.polls, session.counters.io.waits), (5, 0));
 
     let trace = session.slot_trace.unwrap();
     assert_eq!(trace.lost_events, 0);
     assert_eq!(trace.slot_exhaustions(), 1);
     let at = |frame_no| trace.events.iter().filter(move |row| row.host_frame == Some(frame_no)).collect::<Vec<_>>();
-    let dropped = at(5);
+    let dropped = at(n + 1);
     assert_eq!(dropped.iter().map(|row| row.event).collect::<Vec<_>>(), [
         SlotEvent::BeforePoll, SlotEvent::AfterPoll { succeeded: true },
         SlotEvent::AfterHarvest { readbacks: [ReadbackObservation::NotReady; LIVE_RING_SLOTS] },
@@ -193,11 +196,11 @@ fn gpu_profiler_ut04_four_slots_reuse_and_three_tick_stop() {
         assert_eq!((request.reservation_id, request.frame_no, request.phase),
             (slot as u64 + 1, slot as u64 + 1, slot_trace::SlotPhase::PendingMap));
     }
-    let recovered = at(6);
+    let recovered = at(n + 2);
     assert_eq!(recovered.iter().filter(|row| row.event == SlotEvent::BeforePoll).count(), 1);
     assert_eq!(recovered[2].event, SlotEvent::Reclaimed { slot: 0, reservation_id: 1, outcome: ReclaimOutcome::Ready });
     assert!(recovered[2].slots[0].is_none());
-    assert_eq!(recovered[5].event, SlotEvent::Acquired { slot: 0, reservation_id: 5 });
+    assert_eq!(recovered[5].event, SlotEvent::Acquired { slot: 0, reservation_id: n + 1 });
     assert_eq!(recovered[5].slots[0].unwrap().phase, slot_trace::SlotPhase::Reserved);
 }
 
@@ -397,7 +400,7 @@ fn gpu_profiler_headless_render_survives_compute_restriction_and_spans_submits()
     }
     let io = profiler.counters().io;
     assert_eq!((io.query_sets_created, io.buffers_created, io.query_writes_encoded, io.resolves_encoded, io.copies_encoded, io.maps_requested, io.waits),
-        (4, 5, 8, 4, 4, 2, 0));
+        (LIVE_RING_SLOTS as u64, LIVE_RING_SLOTS as u64 + 1, 8, 4, 4, 2, 0));
     assert!(profiler.begin_frame(&gpu, 150, 1, TargetViewport::Player, GpuFrameDisposition::FrameDebuggerCapture).is_none());
     assert_eq!(profiler.frame(150).unwrap().gpu_state, FrameGpuState::NotSampled(GpuNotSampled::FrameDebuggerCapture));
     assert!(profiler.begin_frame(&gpu, 151, 1, TargetViewport::Player, GpuFrameDisposition::FrozenReplay).is_none());

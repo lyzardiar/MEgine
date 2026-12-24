@@ -2,7 +2,7 @@
 
 use super::{OrderedPassTrace, OrderedQuad, OrderedQuadDraw, OrderedQuadRenderer, OrderedQuadStats, OrderedQuadStreamPass, QuadBlend, QuadInstance, QuadMaterial,
     needs_srgb_encoding, trace_parts};
-use super::normal::NormalPages;
+use super::normal::{DynamicQuadPool, NormalPages};
 use crate::quad_batch::{begin_quad_pass_with_debug, quad_instances, quad_primitive};
 use crate::projected_quad::ProjectedTriangleInstance;
 use crate::draw_truncate::OrderedQuadDebugSource;
@@ -98,7 +98,7 @@ impl OrderedQuadRenderer {
                 pass.set_pipeline(pipeline);
                 let rest = std::iter::from_fn(|| draws.next_if(|draw| draw.streamed().is_some_and(|(_, next_blend)| next_blend == blend)));
                 let quads = first.iter().chain(rest.flat_map(|draw| draw.streamed().expect("compatible stream").0));
-                if draw_instances(gpu, textures, &mut pass, &mut stats, normals, 4, quads.map(|quad| (quad.instance, true, quad.source)), |quad| &mut quad.material, &mut observer) { break; }
+                if draw_instances(gpu, textures, &self.upload_pool, &mut pass, &mut stats, normals, 4, quads.map(|quad| (quad.instance, true, quad.source)), |quad| &mut quad.material, &mut observer) { break; }
             } else if let Some((first, blend)) = draw.streamed_triangles() {
                 let pipeline = match blend {
                     QuadBlend::Alpha => &self.projected_pipeline,
@@ -108,7 +108,7 @@ impl OrderedQuadRenderer {
                 let rest = std::iter::from_fn(|| draws.next_if(|draw| draw.streamed_triangles().is_some_and(|(_, next_blend)| next_blend == blend)));
                 let triangles = first.iter().chain(rest.flat_map(|draw| draw.streamed_triangles().expect("compatible stream").0))
                     .map(|triangle| (triangle.0.instance, true, triangle.0.source));
-                if draw_instances(gpu, textures, &mut pass, &mut stats, normals, 3, triangles, |triangle| &mut triangle.material, &mut observer) { break; }
+                if draw_instances(gpu, textures, &self.upload_pool, &mut pass, &mut stats, normals, 3, triangles, |triangle| &mut triangle.material, &mut observer) { break; }
             } else if let OrderedQuadDraw::Cached(buffer) = draw {
                 pass.set_pipeline(&self.pipeline);
                 if buffer.buffers.iter().any(|instances| instances.draw(gpu, textures, &mut pass, &mut stats, normals, &mut observer)) { break; }
@@ -307,7 +307,8 @@ fn upload_instances(gpu: &GpuDevice, textures: &BindlessTextureTable, source: &m
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn draw_instances<T: Pod>(gpu: &GpuDevice, textures: &mut BindlessTextureTable, pass: &mut wgpu::RenderPass<'_>, stats: &mut OrderedQuadStats,
+pub(super) fn draw_instances<T: Pod>(gpu: &GpuDevice, textures: &mut BindlessTextureTable, upload_pool: &std::sync::Mutex<DynamicQuadPool>,
+    pass: &mut wgpu::RenderPass<'_>, stats: &mut OrderedQuadStats,
     normals: NormalPages<'_>, vertices: u32, mut source: impl Iterator<Item = (T, bool, Option<OrderedQuadDebugSource>)>, material: impl Fn(&mut T) -> &mut QuadMaterial,
     observer: &mut Option<&mut dyn OrderedDrawObserver>,
 ) -> bool {
@@ -329,8 +330,8 @@ pub(super) fn draw_instances<T: Pod>(gpu: &GpuDevice, textures: &mut BindlessTex
             if observer.is_none() { stats.quads += usize::from(starts_quad); }
         }
         if instances.is_empty() { break; }
-        let buffer = quad_instances(gpu, &instances);
-        pass.set_vertex_buffer(0, buffer.slice(..));
+        let (buffer, byte_range) = upload_pool.lock().unwrap_or_else(|e| e.into_inner()).upload_instances(gpu, bytemuck::cast_slice(&instances));
+        pass.set_vertex_buffer(0, buffer.slice(byte_range));
         let mut contributions = contributions.iter().peekable();
         for (i, &run) in runs.iter().enumerate() {
             let (page, start) = (run.color(), run.start);

@@ -156,6 +156,7 @@ pub(crate) struct TilemapCache {
     new_issues: Vec<String>,
     batches: Vec<WorldBatch>,
     primitives: Vec<OrderedPrimitive>,
+    scratch_items: Vec<(World2dOrder, bool, usize)>,
     mask_receivers: HashMap<Entity, crate::SpriteMaskInteraction>,
     lit_normal_layers: u8,
     pub(crate) chunk_stats: Vec<TilemapChunkStats>,
@@ -189,11 +190,6 @@ impl CachedBlock {
             buffer: None, lit_buffer: None, sampling: TileSamplingStats::default(), has_normal: false, bands: None,
         }
     }
-}
-
-enum WorldItem<'a> {
-    Tilemap(&'a super::ExtractedTilemap),
-    External(usize),
 }
 
 enum WorldBatch {
@@ -324,39 +320,41 @@ impl TilemapCache {
         let mut stats = TilemapStats::default();
         let mut sprites = stream.sprites;
         let instance = stream.layers.scene_instance();
-        let layers = stream.layers.layers.iter().filter(|layer| stream.layers.is_drawable(layer) && stream.sorting_groups.includes(layer.entity));
-        let mut items: Vec<_> = layers.map(|layer| (World2dOrder::new(layer.sort_key, layer.entity, World2dDrawKind::Tilemap), WorldItem::Tilemap(layer)))
-            .chain(stream.external.iter().enumerate().filter(|(_, draw)| !draw.draw.is_empty() && stream.sorting_groups.includes(Entity::from_bits(draw.order.entity_bits()))).map(|(index, draw)| (draw.order, WorldItem::External(index)))).collect();
+        let mut items = std::mem::take(&mut self.scratch_items);
+        items.clear();
+        let layers = stream.layers.layers.iter().enumerate().filter(|(_, layer)| stream.layers.is_drawable(layer) && stream.sorting_groups.includes(layer.entity));
+        items.extend(layers.map(|(index, layer)| (World2dOrder::new(layer.sort_key, layer.entity, World2dDrawKind::Tilemap), true, index)));
+        items.extend(stream.external.iter().enumerate().filter(|(_, draw)| !draw.draw.is_empty() && stream.sorting_groups.includes(Entity::from_bits(draw.order.entity_bits()))).map(|(index, draw)| (draw.order, false, index)));
         // Stable ties preserve the internal ribbon/quad sequence of a particle emitter.
-        if !stream.external.is_empty() || !stream.sorting_groups.is_empty() { items.sort_by(|(a, _), (b, _)| stream.sorting_groups.compare(*a, *b)); }
-        for (order, item) in items {
+        if !stream.external.is_empty() || !stream.sorting_groups.is_empty() { items.sort_by(|(a, _, _), (b, _, _)| stream.sorting_groups.compare(*a, *b)); }
+        for &(order, is_tilemap, item_index) in &items {
             let split = sprites.partition_point(|sprite| stream.sorting_groups.compare(sprite_order(sprite), order).is_lt());
             self.append_sprites(&stream, quads, &sprites[..split], lighting.as_deref_mut());
             sprites = &sprites[split..];
-            let layer = match item {
-                WorldItem::Tilemap(layer) => layer,
-                WorldItem::External(index) => {
-                    let external = &stream.external[index];
-                    let source = match external.draw {
-                        OrderedQuadDraw::Stream(quads) => Some((quads, QuadBlend::Alpha)),
-                        OrderedQuadDraw::Additive(quads) => Some((quads, QuadBlend::Additive)),
-                        _ => None,
-                    };
-                    if let Some(ranges) = lighting.as_deref_mut() && let Some((source, blend)) = source
-                        && external.light_mode.map_or_else(|| stream.lit_external.contains(&order.entity_bits()), |mode| mode.is_lit())
-                    {
-                        let start = quads.len();
-                        quads.extend_from_slice(source);
-                        let range = start..quads.len();
-                        ranges.push(LitQuadRange { rank: stream.sorting_groups.root_layer_rank(order), quads: range.clone() });
-                        self.batches.push(WorldBatch::Stream(range, blend, None));
-                    } else {
-                        let rank = (lighting.is_some() && order.kind() == World2dDrawKind::SpriteShape && external.light_mode.is_some_and(|mode| mode.is_lit()))
-                            .then(|| stream.sorting_groups.root_layer_rank(order));
-                        self.batches.push(WorldBatch::External(index, rank));
-                    }
-                    continue;
+            let layer = if is_tilemap {
+                &stream.layers.layers[item_index]
+            } else {
+                let index = item_index;
+                let external = &stream.external[index];
+                let source = match external.draw {
+                    OrderedQuadDraw::Stream(quads) => Some((quads, QuadBlend::Alpha)),
+                    OrderedQuadDraw::Additive(quads) => Some((quads, QuadBlend::Additive)),
+                    _ => None,
+                };
+                if let Some(ranges) = lighting.as_deref_mut() && let Some((source, blend)) = source
+                    && external.light_mode.map_or_else(|| stream.lit_external.contains(&order.entity_bits()), |mode| mode.is_lit())
+                {
+                    let start = quads.len();
+                    quads.extend_from_slice(source);
+                    let range = start..quads.len();
+                    ranges.push(LitQuadRange { rank: stream.sorting_groups.root_layer_rank(order), quads: range.clone() });
+                    self.batches.push(WorldBatch::Stream(range, blend, None));
+                } else {
+                    let rank = (lighting.is_some() && order.kind() == World2dDrawKind::SpriteShape && external.light_mode.is_some_and(|mode| mode.is_lit()))
+                        .then(|| stream.sorting_groups.root_layer_rank(order));
+                    self.batches.push(WorldBatch::External(index, rank));
                 }
+                continue;
             };
             let grid = layer.grid.expect("world item has valid Grid geometry");
             let instance = instance.expect("extracted Tilemap scene instance");
@@ -365,6 +363,7 @@ impl TilemapCache {
                 _ => self.prepare_iso_layer(&stream, quads, lighting.as_deref_mut(), layer, grid, order, instance, &mut stats),
             }
         }
+        self.scratch_items = items;
         self.append_sprites(&stream, quads, sprites, lighting);
         stats
     }

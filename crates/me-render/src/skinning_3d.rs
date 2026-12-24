@@ -196,6 +196,7 @@ pub(crate) struct SkinPaletteBuffer {
     pub(crate) capacity: usize,
     pub(crate) limit: usize,
     matrices: Vec<SkinMatrixGpu>,
+    uploaded_identity: bool,
 }
 
 impl SkinPaletteBuffer {
@@ -203,7 +204,7 @@ impl SkinPaletteBuffer {
         let limits = gpu.device.limits();
         let limit = MAX_SKIN_MATRICES.min(limits.max_storage_buffer_binding_size as usize / MATRIX_BYTES).min((limits.max_buffer_size / MATRIX_BYTES as u64) as usize);
         let capacity = INITIAL_SKIN_MATRICES.min(limit);
-        Self { buffer: Self::create(gpu, capacity), capacity, limit, matrices: Vec::new() }
+        Self { buffer: Self::create(gpu, capacity), capacity, limit, matrices: Vec::new(), uploaded_identity: false }
     }
 
     fn create(gpu: &GpuDevice, capacity: usize) -> wgpu::Buffer {
@@ -231,11 +232,16 @@ impl SkinPaletteBuffer {
 
     pub(crate) fn upload(&mut self, gpu: &GpuDevice) {
         let count = self.matrices.len();
+        if count == 1 && self.uploaded_identity {
+            return;
+        }
         if count > self.capacity {
             self.capacity = count.next_power_of_two().min(self.limit);
             self.buffer = Self::create(gpu, self.capacity);
+            self.uploaded_identity = false;
         }
         gpu.queue.write_buffer(&self.buffer, 0, bytemuck::cast_slice(&self.matrices));
+        self.uploaded_identity = true;
     }
 }
 

@@ -92,10 +92,15 @@ pub struct ProfilerFrameSample {
     pub culled_nodes: Vec<GpuPassLabel>,
 }
 
+use std::sync::Mutex;
+
 pub(super) struct History {
     rows: Box<[ProfilerFrameSample]>,
     first_frame: Option<u64>,
     last_frame: Option<u64>,
+    revision: u64,
+    cached_total: Mutex<Option<(u64, GpuWindowStats)>>,
+    cached_label: Mutex<Option<(u64, String, bool, GpuWindowStats)>>,
 }
 
 impl History {
@@ -108,10 +113,19 @@ impl History {
             }).collect(),
             first_frame: None,
             last_frame: None,
+            revision: 0,
+            cached_total: Mutex::new(None),
+            cached_label: Mutex::new(None),
         }
     }
 
-    pub fn clear(&mut self) { self.first_frame = None; self.last_frame = None; }
+    pub fn clear(&mut self) {
+        self.first_frame = None;
+        self.last_frame = None;
+        self.mark_dirty();
+    }
+
+    pub fn mark_dirty(&mut self) { self.revision = self.revision.wrapping_add(1); }
 
     fn index(frame_no: u64) -> usize { (frame_no % GPU_PROFILER_HISTORY as u64) as usize }
 
@@ -133,9 +147,26 @@ impl History {
     pub fn push(&mut self, identity: GpuFrameIdentity, state: FrameGpuState) -> Option<&mut ProfilerFrameSample> {
         let frame_no = identity.frame_no;
         if self.last_frame.is_some_and(|last| last >= frame_no) { return None; }
+        let mut dirty = matches!(state, FrameGpuState::Ready(_) | FrameGpuState::Dropped(_));
+        if !dirty && let (Some(prev_first_kept), Some(prev_last)) = (self.first_frame, self.last_frame) {
+            let prev_win = prev_last.saturating_sub((GPU_PROFILER_WINDOW - 1) as u64);
+            let new_win = frame_no.saturating_sub((GPU_PROFILER_WINDOW - 1) as u64);
+            if new_win > prev_win {
+                if frame_no.saturating_sub(prev_last) >= GPU_PROFILER_HISTORY as u64 {
+                    dirty = true;
+                } else {
+                    let start = prev_win.max(prev_first_kept);
+                    let end = new_win.min(prev_last.saturating_add(1));
+                    dirty = (start..end).any(|f| {
+                        self.frame(f).is_some_and(|r| matches!(r.gpu_state, FrameGpuState::Ready(_) | FrameGpuState::Dropped(_)))
+                    });
+                }
+            }
+        }
         let cutoff = frame_no.saturating_sub((GPU_PROFILER_HISTORY - 1) as u64);
         self.first_frame = Some(self.first_frame.unwrap_or(frame_no).max(cutoff));
         self.last_frame = Some(frame_no);
+        if dirty { self.mark_dirty(); }
         let row = &mut self.rows[Self::index(frame_no)];
         row.identity = identity;
         row.gpu_state = state;
@@ -154,6 +185,57 @@ impl History {
     }
 
     pub fn window_matching(&self, label: Option<&str>, prefix: bool) -> GpuWindowStats {
+        let rev = self.revision;
+        match label {
+            None => {
+                if let Ok(cache) = self.cached_total.lock() && let Some((cached_rev, stats)) = *cache && cached_rev == rev {
+                    return stats;
+                }
+                let stats = self.compute_window_matching(None, false);
+                if let Ok(mut cache) = self.cached_total.lock() { *cache = Some((rev, stats)); }
+                stats
+            }
+            Some(text) => {
+                if let Ok(cache) = self.cached_label.lock()
+                    && let Some((cached_rev, cached_label, cached_prefix, stats)) = cache.as_ref()
+                    && *cached_rev == rev && *cached_prefix == prefix && cached_label.as_str() == text
+                {
+                    return *stats;
+                }
+                let stats = self.compute_window_matching(Some(text), prefix);
+                if let Ok(mut cache) = self.cached_label.lock() { *cache = Some((rev, text.to_owned(), prefix, stats)); }
+                stats
+            }
+        }
+    }
+
+    pub fn window_cached_mut(&mut self, label: Option<&str>) -> GpuWindowStats {
+        let rev = self.revision;
+        match label {
+            None => {
+                if let Some((cached_rev, stats)) = *self.cached_total.get_mut().unwrap_or_else(|e| e.into_inner())
+                    && cached_rev == rev
+                {
+                    return stats;
+                }
+                let stats = self.compute_window_matching(None, false);
+                *self.cached_total.get_mut().unwrap_or_else(|e| e.into_inner()) = Some((rev, stats));
+                stats
+            }
+            Some(text) => {
+                if let Some((cached_rev, cached_label, cached_prefix, stats)) = self.cached_label.get_mut().unwrap_or_else(|e| e.into_inner()).as_ref()
+                    && *cached_rev == rev && !*cached_prefix && cached_label.as_str() == text
+                {
+                    return *stats;
+                }
+                let stats = self.compute_window_matching(Some(text), false);
+                *self.cached_label.get_mut().unwrap_or_else(|e| e.into_inner()) = Some((rev, text.to_owned(), false, stats));
+                stats
+            }
+        }
+    }
+
+    fn compute_window_matching(&self, label: Option<&str>, prefix: bool) -> GpuWindowStats {
         let mut samples = [0.0; GPU_PROFILER_WINDOW];
         let (mut valid, mut ready, mut dropped) = (0, 0, 0);
         let last = self.last_frame.unwrap_or(0);

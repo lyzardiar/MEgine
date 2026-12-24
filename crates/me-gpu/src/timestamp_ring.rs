@@ -10,7 +10,7 @@ mod trace;
 #[cfg(not(target_arch = "wasm32"))]
 use wgpu::wgc::readback_trace::{ReadbackTrace, ReadbackTraceBuffer};
 
-pub const LIVE_RING_SLOTS: usize = 4;
+pub const LIVE_RING_SLOTS: usize = 16;
 const PENDING: u64 = 1;
 const MAPPED: u64 = 2;
 const FAILED: u64 = 3;

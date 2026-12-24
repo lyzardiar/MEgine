@@ -298,14 +298,27 @@ fn sample_local_shadow(slot: i32, world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec
 @fragment
 fn fs_overdraw(in: VsOut) -> @location(0) vec4<f32> {
     let obj = objects[in.obj_idx];
-    let layer = i32(obj.mr_model.w + 0.5);
-    let alpha = obj.base_color.a * textureSampleBias(albedo_array, mat_sampler, in.uv, layer, globals.urp_params.x).a;
-    if (obj.tex_extra.z > 0.001 && alpha < obj.tex_extra.z) { discard; }
+    let bias_scale = exp2(globals.urp_params.x);
+    let duv_dx = dpdx(in.uv) * bias_scale;
+    let duv_dy = dpdy(in.uv) * bias_scale;
+    let cutoff = obj.tex_extra.z;
+    if (cutoff > 0.001) {
+        let layer = i32(obj.mr_model.w + 0.5);
+        var tex_a = 1.0;
+        if (layer > 0) {
+            tex_a = textureSampleGrad(albedo_array, mat_sampler, in.uv, layer, duv_dx, duv_dy).a;
+        }
+        if (obj.base_color.a * tex_a < cutoff) { discard; }
+    }
     return vec4<f32>(1.0, 0.0, 0.0, 0.0);
 }
 
 @fragment
 fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+    let bias_scale = exp2(globals.urp_params.x);
+    let duv_dx = dpdx(in.uv) * bias_scale;
+    let duv_dy = dpdy(in.uv) * bias_scale;
+
     let obj = objects[in.obj_idx];
     let albedo_layer = i32(obj.mr_model.w + 0.5);
     let normal_layer = i32(obj.emissive.w + 0.5);
@@ -313,11 +326,10 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     let emissive_layer = i32(obj.tex_extra.y + 0.5);
     let alpha_cutoff = obj.tex_extra.z;
 
-    let mip_bias = globals.urp_params.x;
-    let tex_albedo = textureSampleBias(albedo_array, mat_sampler, in.uv, albedo_layer, mip_bias);
-    let raw_normal = textureSampleBias(normal_array, mat_sampler, in.uv, normal_layer, mip_bias).xyz * 2.0 - vec3<f32>(1.0);
-    let orm = textureSampleBias(orm_array, mat_sampler, in.uv, orm_layer, mip_bias).rgb;
-    let tex_emissive = textureSampleBias(emissive_array, mat_sampler, in.uv, emissive_layer, mip_bias).rgb;
+    var tex_albedo = vec4<f32>(1.0);
+    if (albedo_layer > 0) {
+        tex_albedo = textureSampleGrad(albedo_array, mat_sampler, in.uv, albedo_layer, duv_dx, duv_dy);
+    }
 
     let alpha = obj.base_color.a * tex_albedo.a;
     if (alpha_cutoff > 0.001 && alpha < alpha_cutoff) {
@@ -337,13 +349,22 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         return vec4<f32>(vec3<f32>(gray), 1.0);
     }
 
-    let n_scale = obj.flags.y;
-    let tex_normal = vec3<f32>(raw_normal.x * n_scale, raw_normal.y * n_scale, raw_normal.z);
+    var orm = vec3<f32>(1.0);
+    if (orm_layer > 0) {
+        orm = textureSampleGrad(orm_array, mat_sampler, in.uv, orm_layer, duv_dx, duv_dy).rgb;
+    }
+    var emissive = vec3<f32>(0.0);
+    if (any(obj.emissive.rgb != vec3<f32>(0.0))) {
+        if (emissive_layer > 0) {
+            emissive = obj.emissive.rgb * textureSampleGrad(emissive_array, mat_sampler, in.uv, emissive_layer, duv_dx, duv_dy).rgb;
+        } else {
+            emissive = obj.emissive.rgb;
+        }
+    }
 
     let ao_map = orm.r;
     let roughness = clamp(obj.mr_model.y * orm.g, 0.045, 1.0);
     let metallic = clamp(obj.mr_model.x * orm.b, 0.0, 1.0);
-    let emissive = obj.emissive.rgb * tex_emissive;
 
     let albedo = obj.base_color.rgb * tex_albedo.rgb;
     let model_id = u32(obj.mr_model.z + 0.5);
@@ -358,6 +379,9 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         let t_raw = in.world_tangent.xyz - ng * dot(in.world_tangent.xyz, ng);
         let t_len = length(t_raw);
         if (t_len > 1e-4) {
+            let raw_normal = textureSampleGrad(normal_array, mat_sampler, in.uv, normal_layer, duv_dx, duv_dy).xyz * 2.0 - vec3<f32>(1.0);
+            let n_scale = obj.flags.y;
+            let tex_normal = vec3<f32>(raw_normal.x * n_scale, raw_normal.y * n_scale, raw_normal.z);
             let t = t_raw / t_len;
             let b = cross(ng, t) * select(1.0, in.world_tangent.w, abs(in.world_tangent.w) > 0.5);
             n = normalize(t * tex_normal.x + b * tex_normal.y + ng * max(tex_normal.z, 0.05));

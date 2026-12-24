@@ -84,7 +84,7 @@ impl OrderedQuadRenderer {
             if !is_soft(first) {
                 let rest = std::iter::from_fn(|| quads.next_if(|quad| !is_soft(quad)));
                 let instances = std::iter::once(first).chain(rest).flat_map(triangles);
-                if draw_instances(gpu, textures, pass, stats, shared.normals, 3, instances, |tri| &mut tri.material, observer) { return true; }
+                if draw_instances(gpu, textures, &self.upload_pool, pass, stats, shared.normals, 3, instances, |tri| &mut tri.material, observer) { return true; }
                 continue;
             }
 
@@ -107,7 +107,7 @@ impl OrderedQuadRenderer {
             let instances = submissions.into_iter().flat_map(|(quad, range)| {
                 triangles(quad).map(move |(triangle, starts_quad, source)| (SoftTriangle { triangle, range }, starts_quad, source))
             });
-            let stop = draw_instances(gpu, textures, pass, stats, shared.normals, 3, instances, |tri| &mut tri.triangle.material, observer);
+            let stop = draw_instances(gpu, textures, &self.upload_pool, pass, stats, shared.normals, 3, instances, |tri| &mut tri.triangle.material, observer);
             pass.set_pipeline(pipeline);
             pass.set_bind_group(0, &shared.uniform, &[]);
             if stop { return true; }

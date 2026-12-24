@@ -359,18 +359,19 @@ impl<D> RenderGraph<D> {
         if self.outputs.is_empty() {
             return Err(GraphError::NoOutput);
         }
-        let res_count = self.resources.len() as u32;
+        let res_count = self.resources.len();
+        let node_count = self.passes.len();
         for &o in &self.outputs {
-            if o.0 >= res_count {
+            if o.0 >= res_count as u32 {
                 return Err(GraphError::UnknownResource(o));
             }
         }
 
         // Index each resource's distinct writers in declaration order.
-        let mut writers: HashMap<GraphResourceId, Vec<usize>> = HashMap::new();
+        let mut writers: HashMap<GraphResourceId, Vec<usize>> = HashMap::with_capacity(res_count);
         for (p_idx, pass) in self.passes.iter().enumerate() {
             for &r in pass.reads.iter().chain(pass.writes.iter()) {
-                if r.0 >= res_count {
+                if r.0 >= res_count as u32 {
                     return Err(GraphError::UnknownResource(r));
                 }
             }
@@ -383,8 +384,8 @@ impl<D> RenderGraph<D> {
         }
 
         // Backward reachability from `outputs` to cull dead passes.
-        let mut live_passes = HashSet::new();
-        let mut work = VecDeque::new();
+        let mut live_passes = HashSet::with_capacity(node_count);
+        let mut work = VecDeque::with_capacity(node_count);
         for &out in &self.outputs {
             if let Some(ws) = writers.get(&out) {
                 for &p in ws {
@@ -407,14 +408,15 @@ impl<D> RenderGraph<D> {
         }
 
         // Build adjacency list & in-degree among live passes.
-        let mut adj: HashMap<usize, Vec<usize>> = HashMap::new();
-        let mut indegree: HashMap<usize, usize> = HashMap::new();
+        let live_count = live_passes.len();
+        let mut adj: HashMap<usize, Vec<usize>> = HashMap::with_capacity(live_count);
+        let mut indegree: HashMap<usize, usize> = HashMap::with_capacity(live_count);
         for &p in &live_passes {
             indegree.insert(p, 0);
             adj.insert(p, Vec::new());
         }
         for &p in &live_passes {
-            let mut deps = HashSet::new();
+            let mut deps = HashSet::with_capacity(self.passes[p].reads.len());
             for &r in &self.passes[p].reads {
                 if let Some(ws) = writers.get(&r) {
                     for prod in other_writers(ws, p) {
@@ -428,6 +430,9 @@ impl<D> RenderGraph<D> {
         }
         // Preserve multi-writer order on same resource.
         for ws in writers.values() {
+            if ws.len() < 2 {
+                continue;
+            }
             let live_ws: Vec<usize> = ws.iter().copied().filter(|p| live_passes.contains(p)).collect();
             for pair in live_ws.windows(2) {
                 let (a, b) = (pair[0], pair[1]);
@@ -464,7 +469,7 @@ impl<D> RenderGraph<D> {
         }
 
         // Compute transient resource lifetimes [first_step, last_step] & greedy memory aliasing.
-        let mut lifetimes: HashMap<GraphResourceId, (usize, usize)> = HashMap::new();
+        let mut lifetimes: HashMap<GraphResourceId, (usize, usize)> = HashMap::with_capacity(res_count);
         for (step, &p_idx) in pass_order.iter().enumerate() {
             let pass = &self.passes[p_idx];
             for &res in pass.reads.iter().chain(pass.writes.iter()) {
@@ -488,8 +493,8 @@ impl<D> RenderGraph<D> {
         sorted_res.sort_by_key(|&(id, first, _)| (first, id.0));
 
         // Each physical slot tracks (desc, last_used_step).
-        let mut physical_slots: Vec<(ResourceDesc, usize)> = Vec::new();
-        let mut resource_to_slot = HashMap::new();
+        let mut physical_slots: Vec<(ResourceDesc, usize)> = Vec::with_capacity(sorted_res.len());
+        let mut resource_to_slot = HashMap::with_capacity(sorted_res.len());
 
         for (id, first, last) in sorted_res {
             let desc = self.resources[id.0 as usize].desc;

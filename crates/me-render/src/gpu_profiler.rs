@@ -173,6 +173,7 @@ impl Session {
             };
             self.trace_slot_event(host_frame, SlotEvent::Reclaimed { slot: index, reservation_id: request.id, outcome });
         }
+        if let Some(history) = &mut self.history { history.mark_dirty(); }
     }
 
     fn abort(&mut self, backend: &mut impl Readbacks, host_frame: Option<u64>) {
@@ -277,7 +278,7 @@ impl LiveGpuProfiler {
     pub fn cpu_overhead_us(&self) -> Option<f64> { self.overhead.map(|elapsed| elapsed.as_secs_f64() * 1_000_000.0) }
     pub fn measure_window_stats(&mut self, label: Option<&str>) -> GpuWindowStats {
         let started = self.overhead_started();
-        let result = self.window_stats(label);
+        let result = self.session.history.as_mut().map_or_else(GpuWindowStats::default, |history| history.window_cached_mut(label));
         self.add_overhead(started);
         result
     }
