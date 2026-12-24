@@ -2,6 +2,7 @@
 
 use super::{Field, form::Form, popup};
 use crate::canvas_ops::edit_components;
+use crate::insp_widgets::component_header_checkable;
 use crate::menu_engine::{MenuEntry, item_ex};
 use crate::state::{EditorState, OpenMenu};
 use crate::theme_ext::pk;
@@ -92,11 +93,13 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
 
 pub(super) fn build(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: Entity) {
     let Some(collider) = form.app.world.get::<TilemapCollider2D>(entity) else { return; };
-    let Some(body) = crate::inspector_2d::section(tree, form.state, parent, FOLD, TITLE, ic::PACKAGE, super::SOLID) else { return; };
-    crate::insp_widgets::compact_inspector_section(tree, body, form.width);
+    let open = !form.state.canvas_fields_folded.contains(FOLD);
     let allowed = editable(form.state, entity);
+    let check = if allowed { ENABLED } else { "P2TileEnabled::readonly" };
+    component_header_checkable(tree, form.state, parent, FOLD, check, collider.enabled, Some((ic::PACKAGE, super::SOLID)), TITLE, open, "");
+    if !open { return; }
+    let body = form.section(tree, parent, "Fold_TilemapCollider2DBody");
     let enabled = allowed && collider.enabled;
-    form.toggle(tree, body, ENABLED, "Enabled", collider.enabled, allowed);
     form.message(tree, body, "P2TileGeometry", "Geometry Mode", pk::TEXT);
     form.toggle(tree, body, RECTS, "Merged Rectangles", collider.geometry_mode == TileColliderGeometryMode::MergedRects, enabled);
     form.toggle(tree, body, OUTLINES, "Outline Polylines", collider.geometry_mode == TileColliderGeometryMode::OutlinePolylines, enabled);
@@ -104,7 +107,7 @@ pub(super) fn build(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity
     form.picker(tree, body, MASK, "Collision Mask", &popup::mask_label(collider.collision_mask), enabled);
     form.number(tree, body, Field::TileOffset, "Offset");
     let surface = !form.state.canvas_fields_folded.contains("P2FoldTilemapSurface");
-    crate::insp_widgets::component_header(tree, form.state, body, "P2FoldTilemapSurface", None, "Surface", surface, None);
+    crate::insp_widgets::group_header(tree, form.state, body, "P2FoldTilemapSurface", None, "Surface", surface, None);
     if surface {
         super::material::build(tree, form, body, entity, true);
         form.number(tree, body, Field::TileFriction, "Friction");

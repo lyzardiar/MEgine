@@ -37,12 +37,9 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let world = &app.world;
     let Some(value) = world.get::<UiVirtualList>(e) else { return };
     let open = !state.canvas_fields_folded.contains(FOLD);
-    widgets::component_header_checkable(tree, state, parent, FOLD, CHECK, value.enabled, Some((ic::LIST, pk::IC_CANVAS)), "Virtual List", open, MENU);
+    let check = widgets::component_header_checkable(tree, state, parent, FOLD, CHECK, value.enabled, Some((ic::LIST, pk::IC_CANVAS)), "Virtual List", open, MENU);
     let editable = actions::editable(state, world, e);
-    if !editable {
-        let check = tree.iter().find_map(|(id, node)| (node.name == CHECK).then_some(id));
-        if let Some(check) = check { tree.get_mut(check).unwrap().style.hit_test_transparent = true; }
-    }
+    if !editable { widgets::disable_checkbox(tree, check); }
     if !open { return; }
     let body = widgets::section_body(tree, "Fold_UiVirtualListBody");
     tree.add_child(parent, body);
@@ -76,7 +73,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     form.caption("Lbl_VListStrideFormula", &format!("Stride S = {:.1} px (No trailing gap)", value.row_height + value.row_spacing), pk::MUTED);
     let title = form.row("VListPadding", 24.0);
     form.label(title, "VListPadding::lbl", "Padding (L / R / T / B)");
-    form.button(title, "Btn_VListPadReset", "0", Some(22.0), true);
+    form.button(title, "Btn_VListPadReset", "Reset", Some(kit::measure("Reset", 11.0, FontKind::Sans) + 10.0), true);
     if width < 260.0 {
         for first in [2, 4] {
             let row = form.row(&format!("VListPadding{first}"), 24.0);
@@ -199,11 +196,8 @@ impl Form<'_> {
 
     fn number(&mut self, value: &UiVirtualList, field: usize) {
         let (id, title) = FIELDS[field];
-        let row = self.row(&format!("{id}::row"), 24.0);
-        self.label(row, &format!("{id}::caption"), title);
-        let col = self.tree.spawn(format!("{id}::field"), WidgetKind::Panel, UiStyle { width: Some(76.0), height: Some(24.0), flex_shrink: 0.0, ..Default::default() });
-        self.tree.add_child(row, col);
-        self.field(col, value, field, "");
+        let row = widgets::property_rows(self.tree, self.body, &format!("{id}::row"), title, 76.0, 4.0).1;
+        self.field(row, value, field, "");
         let clamped = self.flashing(input::HEIGHT_CLAMP_FLASH, 2.0);
         if field == 0 && (clamped || self.state.numeric_field.as_deref() == Some(id) && input::parse(field, &self.state.numeric_draft).is_some_and(|n| n < 1.0)) {
             self.caption("VListHeightClamp", "Clamped to MIN_ROW_HEIGHT (1.0 px) to prevent infinite visible rows", pk::WARN);

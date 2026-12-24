@@ -70,10 +70,11 @@ impl Form<'_> {
         self.tree.add_child(row, field);
     }
 
-    fn standard_pick_in(&mut self, row: UiNodeId, id: &str, text: &str) {
+    fn standard_pick_in(&mut self, row: UiNodeId, id: &str, text: &str) -> UiNodeId {
         let open = self.state.open_menu == OpenMenu::CanvasPicker && self.state.canvas_picker.as_deref() == Some(id);
         let button = picker_field(self.tree, self.state, id, None, text, open);
         self.tree.add_child(row, button);
+        button
     }
 
     fn disable(&mut self, element: UiNodeId) {
@@ -162,21 +163,7 @@ impl Form<'_> {
             width: Some(0.0), height: Some(22.0), flex_grow: 1.0, gap: 0.0, justify: Some(me_ui::Align::Center), ..Default::default()
         });
         if !enabled { self.disable(rail); }
-        let track = kit::row(self.tree, format!("{id}::Track"), 4.0, 0.0, [0.0; 2]);
-        let style = self.tree.get(track).unwrap().style;
-        self.tree.set_style(track, UiStyle { fill_color: crate::theme_ext::hex(0x1C1C1C), corner_radius: 0.0, ..style });
-        let fill = self.tree.spawn(format!("{id}::Fill"), WidgetKind::Panel, UiStyle { width: Some(0.0), height: Some(4.0),
-            flex_grow: normalized, corner_radius: 0.0, ..Default::default() });
-        let empty = self.tree.spawn(format!("{id}::Unfilled"), WidgetKind::Panel, UiStyle { width: Some(0.0), height: Some(4.0),
-            flex_grow: 1.0 - normalized, corner_radius: 0.0, ..Default::default() });
-        self.tree.add_child(track, fill);
-        let handle = self.tree.spawn(format!("{id}::Thumb"), WidgetKind::Panel, UiStyle {
-            width: Some(9.0), height: Some(12.0), flex_shrink: 0.0, corner_radius: 2.0, hit_test_transparent: true,
-            fill_color: if enabled { pk::TEXT } else { pk::MUTED }, ..Default::default()
-        });
-        self.tree.add_child(track, handle);
-        self.tree.add_child(track, empty);
-        self.tree.add_child(rail, track);
+        crate::inspector_style::slider_parts(self.tree, rail, id, normalized, pk::PINK, enabled);
         self.tree.add_child(row, rail);
     }
 

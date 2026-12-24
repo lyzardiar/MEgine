@@ -128,7 +128,7 @@ fn header(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, open: bool, chec
     tree.add_child(parent, line);
     let title_color = if checked { pk::HI } else { pk::MUTED };
     let wrap = kit::measure(TITLE, 12.0, FontKind::SansSemibold) > form.width - if editable { 94.0 } else { 64.0 };
-    let row = kit::row(tree, "P2BuoyancyHeader", if wrap { 36.0 } else { 23.0 }, 4.0, [3.0, 4.0]);
+    let row = kit::row(tree, "P2BuoyancyHeader", if wrap { 40.0 } else { crate::inspector_style::HEADER_H }, 4.0, [4.0, 4.0]);
     tree.get_mut(row).unwrap().style.fill_color = crate::inspector_style::HEADER;
     let fold = kit::icon_btn(tree, form.state, FOLD, if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }, 20.0, 12.0, false, pk::MUTED);
     tree.get_mut(fold).unwrap().accessible_label = Some(TITLE.into());

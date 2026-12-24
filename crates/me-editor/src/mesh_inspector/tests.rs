@@ -108,9 +108,11 @@ fn mesh_info_preview_footer_follows_the_actual_entity_material_sphere() {
         assert!(button.width > 15.0 && button.x + button.width <= 200.0);
     }
     let sphere = resolve_mesh_meta(&state, 1).unwrap();
-    let expected = format!("Material sphere │ {}v · {}t", sphere.vertex_count, sphere.triangle_count);
-    assert!(tree.iter().any(|(_, node)| node.name == "PreviewFooter::lbl"
-        && matches!(&node.kind, WidgetKind::Label { text, .. } if text.starts_with(&expected))));
+    let stats = format!("{}v · {}t · {:.1} KiB", sphere.vertex_count, sphere.triangle_count, sphere.vram_bytes as f32 / 1024.0);
+    let footer = tree.iter().find_map(|(_, node)| (node.name == "PreviewFooter::lbl").then_some(node)).unwrap();
+    assert_eq!(footer.accessible_label.as_deref(), Some(format!("Material sphere │ {stats}").as_str()));
+    assert!(matches!(&footer.kind, WidgetKind::Label { text, .. } if text == &stats));
+    assert!(kit::measure(&stats, 10.0, FontKind::Mono) <= footer.computed_rect.width);
 }
 
 #[test]

@@ -54,7 +54,7 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
             tree.add_child(content, sec);
             crate::insp_widgets::inspector_slider_range(tree, state, sec, "Slider_TlTime", "Playhead (s)", playhead, (0.0, tl.duration.max(0.5)));
             inspector_slider(tree, state, sec, "Slider_TlDur", "Duration (s)", tl.duration);
-            checkbox_row(tree, sec, "TlPlayToggle", if state.is_playing { "Playing" } else if width < 260.0 { "Auto Play" } else { "Preview" }, playing);
+            checkbox_row(tree, sec, "TlPlayToggle", if state.is_playing { "Playing" } else { "Preview" }, playing);
             checkbox_row(tree, sec, "TlLoopToggle", "Looping", tl.looping);
             let kr = crate::insp_widgets::property_rows(tree, sec, "TlKeysRow", "Keyframes", 164.0, 4.0).1;
             let counts = format!("{}p · {}r · {}s", tl.translation_keys.len(), tl.rotation_keys.len(), tl.scale_keys.len());

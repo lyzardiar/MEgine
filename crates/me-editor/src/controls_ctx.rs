@@ -68,6 +68,9 @@ pub fn resolve_hit(tree: &UiTree, mut id: UiNodeId) -> Option<(String, UiRect)> 
         if n.name.starts_with("TlKey_") && let Some((key, _)) = n.name.split_once("::") {
             return Some((key.to_owned(), n.computed_rect));
         }
+        if n.name.ends_with("::readonly") && n.accessible_label.is_some() {
+            return Some((n.name.clone(), n.computed_rect));
+        }
         if !n.name.contains("::") && !n.name.starts_with("SortingGroupBounds_") || crate::scene_skin2d_overlay::handle_id(&n.name).is_some() || crate::scene_ik2d_overlay::is_handle(&n.name) {
             return Some((n.name.clone(), n.computed_rect));
         }

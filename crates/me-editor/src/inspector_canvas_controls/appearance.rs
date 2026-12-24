@@ -116,20 +116,31 @@ fn field_help(state: &EditorState, id: &str) -> Option<&'static str> {
     }
 }
 
+fn script_reference(id: &str) -> bool { id.starts_with("Fold_Script_") || id.starts_with("ScriptAssetPick_") }
+
 pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state: &EditorState, [w, h]: [f32; 2]) -> bool {
     let id = state.hovered.as_str();
     let texture_choice = crate::inspector_raw_image::texture_picker::choice_tip(state, id).is_some();
     if state.open_menu != OpenMenu::None && !texture_choice { return false; }
+    let script_tip = |id: &str| {
+        if !script_reference(id) { return None; }
+        let (_, node) = tree.iter().find(|(_, node)| node.name == id)?;
+        // The rendered control carries the resolved path on the second line of its label.
+        let (_, path) = node.accessible_label.as_deref()?.split_once('\n')?;
+        Some(field_help(state, id).map_or_else(|| path.to_owned(), |help| format!("{path}\n{help}")))
+    };
     let control_tip = |id| crate::inspector_raw_image::texture_tip(app, state, id)
         .or_else(|| crate::inspector_event_trigger::hover_tip(&app.world, state, id).map(|tip| (id, tip)))
         .or_else(|| crate::inspector_2d::sprite_reference_tip(app, state, id).map(|tip| (id, tip)))
         .or_else(|| crate::inspector_2d::adaptive::tooltip(id).map(|tip| (id, tip.into())))
+        .or_else(|| script_tip(id).map(|tip| (id, tip)))
         .or_else(|| field_help(state, id).map(|tip| (id, tip.into())))
         .or_else(|| crate::inspector_particle_3d::texture_tip(state, app, id).map(|tip| (id, tip)));
     let focus_tip = control_tip(id).or_else(|| {
         if state.focus_panel != crate::state::FocusPanel::Inspector { return None; }
         state.canvas_controls.focus.as_deref().and_then(control_tip)
             .or_else(|| crate::inspector_particle_3d::focused_texture(state).and_then(control_tip))
+            .or_else(|| state.script_ui.keyboard.as_deref().and_then(|target| script_tip(target).map(|tip| (target, tip))))
     });
     let inspector_tip = focus_tip.is_some();
     let (id, focus_tip) = focus_tip.map_or((id, None), |(id, tip)| (id, Some(tip)));
@@ -185,8 +196,9 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
     let max_width = sidebar.map_or(w - 8.0, |(width, _, _)| width);
     let width = (kit::measure(&tip, 11.0, FontKind::Sans) + if inspector_tip { 17.0 } else { 14.0 }).clamp(20.0, max_width.max(20.0));
     let wrap = trigger.starts_with("Slot_Scrollbar") || crate::inspector_canvas_sprite_swap::tab_control(trigger) || inspector_tip;
-    let tip = if wrap && !raw_image_tip { crate::inspector_standard_controls::scrollbar::wrap(&tip, width - 14.0) } else { tip };
-    let height = if raw_image_tip { (kit::wrapped_text_height(&tip, 11.0, FontKind::Sans, width - 10.0).ceil() + 6.0).max(22.0) }
+    let native_wrap = raw_image_tip || script_reference(trigger);
+    let tip = if wrap && !native_wrap { crate::inspector_standard_controls::scrollbar::wrap(&tip, width - 14.0) } else { tip };
+    let height = if native_wrap { (kit::wrapped_text_height(&tip, 11.0, FontKind::Sans, width - 10.0).ceil() + 6.0).max(22.0) }
         else if wrap { (tip.lines().count() as f32 * 16.0 + 6.0).max(22.0) } else { 22.0 };
     let x = anchor.x.clamp(4.0, (w - width - 4.0).max(4.0));
     let (x, y) = if let Some((_, on_left, body)) = sidebar {

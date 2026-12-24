@@ -1,12 +1,12 @@
 use super::{SENSOR, actions::{AXES, DIRECTIONS, Field, LOCKS, capsule, shape_kind}, mask_popover};
-use crate::insp_widgets::{checkbox_box, component_header_checkable, field_box, picker_field, section_body};
+use crate::insp_widgets::{component_header_checkable, field_box, picker_field, section_body};
 use crate::kit;
 use crate::state::{EditorState, FocusedInput, OpenMenu};
 use crate::theme_ext::pk;
 use me_app::App;
 use me_ecs::Entity;
 use me_physics::{BodyKind, Collider3D, PhysicsEvents3D, PhysicsWorld3D, RigidBody3D};
-use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
+use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 const WARN: [f32; 4] = [0.99, 0.73, 0.31, 1.0];
 
@@ -48,7 +48,7 @@ impl Form<'_> {
     }
 
     pub(super) fn row(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, force_top: bool) -> UiNodeId {
-        let label_width = (self.width - if self.entity.is_some() { if self.width >= 300.0 { 30.0 } else { 20.0 } } else { 0.0 }) * 0.38;
+        let label_width = if self.entity.is_some() { crate::inspector_style::label_width(self.width) } else { self.width * 0.38 };
         let top = force_top || self.width < 260.0 || self.width < 300.0 && self.entity.is_none() || kit::measure(title, 11.5, FontKind::Sans) + 1.0 > label_width;
         let row = kit::row(tree, format!("{id}::row"), 24.0, 4.0, [0.0; 2]);
         let label = kit::text(tree, format!("{id}::label"), title, 11.5, pk::TEXT, FontKind::Sans, (!top).then_some(label_width));
@@ -62,7 +62,9 @@ impl Form<'_> {
         let ids = field.ids();
         let grouped = ids.len() == 3;
         let stacked = grouped && (self.width < 220.0 || field == Field::Gravity && self.width < 260.0);
-        let mut row = self.row(tree, parent, ids[0], title, stacked);
+        let [left, _, right, _] = tree.get(parent).unwrap().style.padding_sides();
+        let tight = self.entity.is_some() && grouped && self.width - left - right - crate::inspector_style::label_width(self.width) < 3.0 * 54.0 + 12.0;
+        let mut row = self.row(tree, parent, ids[0], title, stacked || tight);
         let draft = self.state.physics_3d_ui.draft.as_ref().filter(|draft| draft.entity == self.entity && draft.field == field);
         for (axis, &id) in ids.iter().enumerate() {
             if stacked && axis > 0 {
@@ -77,7 +79,7 @@ impl Form<'_> {
             tree.set_style(control, UiStyle { gap: 2.0, pad: Some([3.0, 0.0, 3.0, 0.0]), border_color: if invalid { pk::ERR } else if focused { pk::PINK } else { style.border_color }, ..style });
             if !editable { make_readonly(tree, control); }
             if grouped {
-                let label = kit::text(tree, format!("{id}::axis"), AXES[axis], 10.0, pk::MUTED, FontKind::Sans, Some(10.0));
+                let label = kit::text(tree, format!("{id}::axis"), AXES[axis], 10.5, if editable { [pk::AXIS_X, pk::AXIS_Y, pk::AXIS_Z][axis] } else { pk::MUTED }, FontKind::SansSemibold, Some(10.0));
                 tree.add_child(control, label);
             }
             let value = if focused {
@@ -125,8 +127,7 @@ impl Form<'_> {
         let style = tree.get(group).unwrap().style;
         tree.set_style(group, UiStyle { width: Some(if title.is_empty() { 22.0 } else { 34.0 }), flex_grow: 0.0, corner_radius: 0.0, ..style });
         if self.editable(allowed) { tree.get_mut(group).unwrap().kind = WidgetKind::Button { label: String::new(), hovered: false, pressed: false }; }
-        let checkbox = checkbox_box(tree, &format!("{id}::check"), checked);
-        if !self.editable(allowed) { make_readonly(tree, checkbox); }
+        let checkbox = crate::insp_widgets::checkbox_control(tree, &format!("{id}::check"), checked, self.editable(allowed));
         tree.add_child(group, checkbox);
         if !title.is_empty() {
             let axis = kit::text(tree, format!("{id}::axis"), title, 11.0, pk::MUTED, FontKind::Sans, Some(13.0));
@@ -136,7 +137,15 @@ impl Form<'_> {
     }
 
     pub(super) fn toggle(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, checked: bool, allowed: bool) {
-        let row = self.row(tree, parent, id, title, false);
+        let measured = kit::measure(title, 11.5, FontKind::Sans).ceil() + 2.0;
+        let row = if self.entity.is_some() && measured + 26.0 <= self.width - 30.0 {
+            let row = kit::row(tree, format!("{id}::row"), 24.0, 4.0, [0.0; 2]);
+            let width = crate::inspector_style::label_width(self.width).max(measured);
+            let label = kit::text(tree, format!("{id}::label"), title, 11.5, if self.editable(allowed) { pk::TEXT } else { pk::MUTED }, FontKind::Sans, Some(width));
+            tree.add_child(row, label);
+            tree.add_child(parent, row);
+            row
+        } else { self.row(tree, parent, id, title, false) };
         self.check(tree, row, id, "", checked, allowed);
     }
 }
@@ -164,7 +173,7 @@ fn header(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, id: &str, check:
     let cb = component_header_checkable(tree, form.state, parent, id, check, enabled, None, title, open, menu);
     let head = tree.get(cb).unwrap().parent.unwrap();
     let menu_node = *tree.get(head).unwrap().children.last().unwrap();
-    if !form.editable(true) { make_readonly(tree, cb); make_readonly(tree, menu_node); }
+    if !form.editable(true) { crate::insp_widgets::disable_checkbox(tree, cb); make_readonly(tree, menu_node); }
     if sensor {
         let compact = form.width < 260.0;
         let badge = tree.spawn("Badge_Col3dSensor", WidgetKind::Panel, UiStyle { direction: FlexDir::Row, align_items: Some(Align::Center), height: Some(17.0),
@@ -244,8 +253,7 @@ fn build_collider(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: 
         if layer < 32 && form.editable(true) { form.button(tree, panel, "Btn_Phys3dReciprocateMask", &format!("Allow Layer {layer} on Layer {other} Colliders"), true); }
     }
     let surface = form.state.canvas_fields_folded.contains("Fold_Phys3dSurface");
-    let button = kit::text_btn(tree, form.state, "Fold_Phys3dSurface", Some(if surface { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }), "Surface", false, 24.0, false, false, pk::TEXT);
-    tree.add_child(panel, button);
+    crate::insp_widgets::section_fold(tree, form.state, panel, "Fold_Phys3dSurface", "Surface", surface);
     if surface {
         super::material::build(tree, form, panel, entity, col);
         if col.is_sensor { form.message(tree, panel, "Lbl_Col3dSurfaceLock", "Surface contact response disabled on Sensor", pk::MUTED); }

@@ -1,11 +1,11 @@
 //! Grid and Tilemap inspectors and scene authoring commands.
 
-use crate::{canvas_ops::SORTING_LAYERS, inspector_2d::{action, field, label, picker, section, swatch}, state::{EditorState, FocusedInput, OpenMenu}, theme_ext::pk, tile_palette::{self, LayerProblem}};
+use crate::{canvas_ops::SORTING_LAYERS, insp_widgets::{component_header_checkable, picker_field, property_rows, section_body}, inspector_2d::{action, field_in_row, label, section, swatch}, kit, state::{EditorState, FocusedInput, OpenMenu}, theme_ext::pk, tile_palette::{self, LayerProblem}};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform, ParentEntity, tilemap::{Grid2D, GridError2D, GridLayout2D, Tilemap}};
 use me_render::LightMode2D;
 use me_scene::{SceneOp, TransactionBatch, transaction::{CanvasComponentEdit, TilemapStyle}};
-use me_ui::{UiNodeId, UiTree, icons::lucide as ic};
+use me_ui::{FontKind, UiNodeId, UiTree, icons::lucide as ic};
 
 mod grid;
 
@@ -53,18 +53,22 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     {
         grid::build(tree, state, world, body, entity, *grid, width);
     }
-    if let Some(tilemap) = world.get::<Tilemap>(entity)
-        && let Some(body) = section(tree, state, parent, TILEMAP_FOLD, "Tilemap", ic::LAYERS, pk::IC_CANVAS)
-    {
-        let enabled = readonly("TilemapEnabledToggle", disabled);
-        let row = crate::insp_widgets::prop_row(tree, body, &format!("{enabled}_Row"), "Enabled");
-        let toggle = crate::insp_widgets::checkbox_box(tree, enabled, tilemap.enabled);
-        let style = tree.get(toggle).unwrap().style;
-        tree.set_style(toggle, me_ui::UiStyle { width: Some(20.0), height: Some(20.0), ..style });
-        tree.add_child(row, toggle);
+    if let Some(tilemap) = world.get::<Tilemap>(entity) {
+        let open = !state.canvas_fields_folded.contains(TILEMAP_FOLD);
+        let enabled = if disabled { "TilemapEnabledToggle::readonly" } else { "TilemapEnabledToggle" };
+        component_header_checkable(tree, state, parent, TILEMAP_FOLD, enabled, tilemap.enabled, Some((ic::LAYERS, pk::IC_CANVAS)), "Tilemap", open, "");
+        if !open { return; }
+        let body = section_body(tree, "Fold_TilemapBody");
+        tree.add_child(parent, body);
         let (layer, order) = crate::inspector_sorting_group::renderer_scope(tree, state, body, world, entity, (&tilemap.sorting_layer, tilemap.order_in_layer), width);
-        picker(tree, state, body, readonly("TilemapSortingLayerPickBtn", disabled), layer, &tilemap.sorting_layer);
-        let row = field(tree, state, body, readonly("TilemapOrder", disabled), order, &tilemap.order_in_layer.to_string(), 24.0);
+        let picker = readonly("TilemapSortingLayerPickBtn", disabled);
+        let min = kit::measure(&tilemap.sorting_layer, 12.0, FontKind::Sans) + 34.0;
+        let (_, row) = property_rows(tree, body, &format!("{picker}Row"), layer, min, 5.0);
+        let field = picker_field(tree, state, picker, None, &tilemap.sorting_layer, state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(picker));
+        tree.add_child(row, field);
+        let input = readonly("TilemapOrder", disabled);
+        let (_, row) = property_rows(tree, body, &format!("{input}Row"), order, 52.0, 5.0);
+        field_in_row(tree, state, row, input, &tilemap.order_in_layer.to_string(), 24.0);
         if !disabled && width >= 285.0 {
             action(tree, state, row, "TilemapOrderDecBtn", "−");
             action(tree, state, row, "TilemapOrderIncBtn", "+");

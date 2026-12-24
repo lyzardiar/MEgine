@@ -92,15 +92,20 @@ pub(crate) fn root(tree: &mut UiTree, state: &EditorState, app: &App, parent: Ui
     let frame = column(tree, parent, "SkinSwapRootCard", width, 3.0);
     tree.set_style(frame, UiStyle { pad: Some([8.0, 2.0, 8.0, 4.0]), ..tree.get(frame).unwrap().style });
     let width = (width - 16.0).max(1.0);
-    let library = group_library(state, app, entity);
-    let value = library.map(|data| assets::display_name(&data.path)).or_else(|| binding.map(|binding| {
-        if binding.library_path.is_empty() { binding.library_guid.to_string() } else { binding.library_path.clone() }
-    }));
+    let reference = binding.filter(|binding| binding.library_guid != AssetGuid::ZERO || !binding.library_path.is_empty());
+    let library = reference.and_then(|_| group_library(state, app, entity));
+    let value = library.map(|data| assets::display_name(&data.path));
+    let fallback = if reference.is_some() { "Unresolved" } else { "Unassigned" };
     let library_links = [(LOCATE, "Locate", 46.0), (INSPECT, "Inspect Library", 88.0)];
     let links = if library.is_some() { library_links.as_slice() } else { &[] };
-    field_with_links(tree, state, frame, LIBRARY, "Library", value.as_deref().unwrap_or("Unassigned"), !state.is_playing, width, links);
+    field_with_links(tree, state, frame, LIBRARY, "Library", value.as_deref().unwrap_or(fallback), !state.is_playing, width, links);
     let Some(library) = library else {
-        if binding.is_some() { wrapped(tree, frame, "SkinSwap::MissingLibrary", "Library GUID could not be resolved", pk::ERR, width); }
+        if let Some(reference) = reference {
+            let detail = if reference.library_guid == AssetGuid::ZERO { "Library path could not be resolved".into() }
+                else { format!("Library GUID could not be resolved · {}", reference.library_guid) };
+            wrapped(tree, frame, "SkinSwap::MissingLibrary", &detail, pk::ERR, width);
+            if !reference.library_path.is_empty() { wrapped(tree, frame, "SkinSwap::MissingLibraryPath", &reference.library_path, pk::ERR, width); }
+        }
         return;
     };
     let skeleton = library.skeleton_path.as_deref().map(assets::display_name);
@@ -156,17 +161,17 @@ pub(crate) fn member(tree: &mut UiTree, state: &EditorState, app: &App, frame: U
     let select_root = "Select Root";
     let root_links = [(SELECT_ROOT, select_root, kit::measure(select_root, 12.0, FontKind::Sans) + 18.0)];
     let links = if context.root.is_some() { root_links.as_slice() } else { &[] };
-    field_with_links(tree, state, frame, ROOT, "Group Root", root_name.as_deref().unwrap_or("Choose group root"), !state.is_playing, width, links);
+    field_with_links(tree, state, frame, ROOT, "Group Root", root_name.as_deref().unwrap_or("Unassigned"), !state.is_playing, width, links);
     let library = context.root.and_then(|root| group_library(state, app, root));
     let cat = context.category.and_then(|id| library?.asset.as_ref().ok()?.category(id));
     let category_name = cat.map(|cat| format!("{} #{}", cat.name, cat.id)).or_else(|| context.category.map(hint));
-    field(tree, state, frame, CATEGORY, "Category", category_name.as_deref().unwrap_or("Choose category"), !choices(state, app, CATEGORY, entity).is_empty(), width);
+    field(tree, state, frame, CATEGORY, "Category", category_name.as_deref().unwrap_or("Unassigned"), !choices(state, app, CATEGORY, entity).is_empty(), width);
     let author = stored.filter(|member| !showing_draft || context.root.is_some_and(|root| stable_id(app, root) == member.group_root_id) && context.category == Some(member.category_id));
     let part = author.map(|member| {
         let part = part_name(cat, member.part_id);
         if state.is_playing { format!("{part} · read-only") } else { part }
     });
-    field(tree, state, frame, AUTHOR, "Author Part", part.as_deref().unwrap_or("Choose part"), !choices(state, app, AUTHOR, entity).is_empty(), width);
+    field(tree, state, frame, AUTHOR, "Author Part", part.as_deref().unwrap_or("Unassigned"), !choices(state, app, AUTHOR, entity).is_empty(), width);
     if let Some(binding) = author { status(tree, state, app, frame, entity, binding, library, cat, "SkinSwap::Member", width, false); }
     else if library.is_some() { action(tree, state, frame, INSPECT_MEMBER_LIBRARY, "Inspect Library", pk::INFO, width); }
     if let Some(error) = renderer_fault(app, entity) {

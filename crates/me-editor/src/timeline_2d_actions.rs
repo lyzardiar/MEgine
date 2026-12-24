@@ -298,7 +298,7 @@ impl Timeline2D {
 }
 
 pub(crate) fn edit_player(state: &mut EditorState, app: &mut App, owner: Entity, label: &str, edit: impl FnOnce(&mut AnimationPlayer2D)) -> bool {
-    if state.is_playing || app.world.get::<me_ecs::LocalTransform>(owner).is_none() { return false; }
+    if !crate::inspector_actions::components::blocked(state, app, owner).is_empty() { return false; }
     let before = app.world.get::<AnimationPlayer2D>(owner);
     let mut player = before.cloned().unwrap_or_default();
     edit(&mut player);

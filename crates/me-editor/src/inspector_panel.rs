@@ -172,9 +172,9 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     );
 
     let Some(e) = sel else {
-        let pad = kit::fixed(tree, "InspEmpty::pad", 1.0, (h * 0.32).max(20.0));
+        let pad = kit::fixed(tree, "InspEmpty::pad", 1.0, ((room - 44.0) * 0.4).max(0.0));
         tree.add_child(body, pad);
-        for (id, s, c) in [("InspEmpty::t", "No selection", pk::TEXT), ("InspEmpty::s", "Select a GameObject or Asset", pk::MUTED)] {
+        for (id, s, c) in [("InspEmpty::t", "No selection", pk::HI), ("InspEmpty::s", "Select a GameObject or Asset", pk::MUTED)] {
             let t = tree.spawn(
                 id,
                 WidgetKind::Label { text: s.into(), font_size: 12.5 },
@@ -201,8 +201,9 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     let active = header::common(state, app, header::active);
     let is_static = header::common(state, app, header::is_static);
     let start = tree.get(content).unwrap().children.len();
-    let hdr = kit::row(tree, "InspNameRow", 30.0, 3.0, [10.0, 10.0]);
+    let hdr = kit::row(tree, "InspNameRow", 34.0, 3.0, [8.0, 10.0]);
     let act_cb = checkbox_value(tree, "InspActiveToggle", active, !locked);
+    tree.get_mut(act_cb).unwrap().accessible_label = Some("Active".into());
     tree.add_child(hdr, act_cb);
     if !multiple { prefab::decorate_header_field(tree, app, state, e, w, "active"); }
     let (glyph, color) = if multiple { (ic::LAYERS, pk::IC_NODE) } else { node_icon(app, e) };
@@ -225,28 +226,30 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
                 flex_grow: 1.0,
                 width: Some(0.0),
                 height: Some(FIELD_H),
-                corner_radius: 4.0,
+                corner_radius: 2.0,
                 border_width: 1.0,
                 border_color: pk::PINK,
-                fill_color: pk::INPUT,
+                fill_color: crate::inspector_style::INPUT,
                 text_color: pk::WHITE,
                 text_align: TextAlign::Left,
                 font_size: 12.5,
-                pad: Some([8.0, 0.0, 6.0, 0.0]),
+                pad: Some([5.0, 0.0, 4.0, 0.0]),
                 ..Default::default()
             },
         );
         tree.add_child(hdr, inp);
     } else {
         let field = field_box(tree, "InspEntityName", state.hovered == "InspEntityName");
-        let t = kit::text_grow(tree, "InspEntityName::lbl", &name, 12.5, pk::HI, FontKind::Sans);
+        tree.get_mut(field).unwrap().accessible_label = Some(name.clone());
+        let t = kit::text_grow(tree, "InspEntityName::lbl", &name, 12.5, pk::HI, FontKind::SansSemibold);
         tree.add_child(field, t);
         tree.add_child(hdr, field);
     }
     if !multiple { prefab::decorate_header_field(tree, app, state, e, w, "name"); }
     let st_cb = checkbox_value(tree, "InspStaticToggle", is_static, !locked);
+    tree.get_mut(st_cb).unwrap().accessible_label = Some("Static".into());
     tree.add_child(hdr, st_cb);
-    let st_lbl = kit::text(tree, "InspStaticToggle::lbl", "Static", 11.0, if is_static == Some(true) { pk::HI } else { pk::MUTED }, FontKind::Sans, None);
+    let st_lbl = kit::text(tree, "InspStaticToggle::lbl", "Static", 11.5, if locked { pk::MUTED } else { pk::TEXT }, FontKind::Sans, None);
     tree.add_child(hdr, st_lbl);
     tree.add_child(content, hdr);
 
@@ -264,9 +267,9 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         None => transforms::MIXED.into(),
     };
     let meta = kit::row(tree, "InspTagLayerRow", 30.0, 6.0, [10.0, 10.0]);
-    let tl = kit::text(tree, "InspTag::l", "Tag", 11.5, pk::MUTED, FontKind::Sans, None);
+    let tl = kit::text(tree, "InspTag::l", "Tag", 11.5, pk::TEXT, FontKind::Sans, None);
     let tf = picker_field(tree, state, "InspTagPick", None, tag_str, state.open_menu == OpenMenu::TagPick);
-    let ll = kit::text(tree, "InspLayer::l", "Layer", 11.5, pk::MUTED, FontKind::Sans, None);
+    let ll = kit::text(tree, "InspLayer::l", "Layer", 11.5, pk::TEXT, FontKind::Sans, None);
     let layer_id = if physics_3d { "InspLayerBtn" } else if physics && state.is_playing { "InspLayerPick::readonly" } else { "InspLayerPick" };
     let lf = picker_field(tree, state, layer_id, None, &layer_str, matches!(state.open_menu, OpenMenu::LayerPick | OpenMenu::PhysicsLayers | OpenMenu::Physics3dLayers));
     if locked { crate::inspector_components::physics_3d::make_readonly(tree, tf); }
@@ -360,12 +363,12 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
 
     if let Some(light) = app.world.get::<me_render::SpotLight>(e) {
         let open = !state.fold_light;
-        component_header(tree, state, content, "Fold_SpotLight", Some((ic::LIGHTBULB, pk::IC_LIGHT)), "Spot Light", open, Some(("CompMenu_SpotLight", ic::MORE_VERTICAL)));
+        let toggle = crate::insp_widgets::component_header_checkable(tree, state, content, "Fold_SpotLight", "SpotEnabledToggle", light.enabled, Some((ic::LIGHTBULB, pk::IC_LIGHT)), "Spot Light", open, "CompMenu_SpotLight");
+        if !crate::inspector_actions::components::edit_lock(state, e).is_empty() { crate::insp_widgets::disable_checkbox(tree, toggle); }
         if open {
             let sec = section_body(tree, "InspSpotLightBody");
             tree.add_child(content, sec);
             light_type(tree, state, sec, "SpotLightType", "Spot", crate::state::CompKind::SpotLight);
-            checkbox_row(tree, sec, "SpotEnabledToggle", "Enabled", light.enabled);
             checkbox_row(tree, sec, "SpotShadowsToggle", "Cast Shadows", light.cast_shadows);
             let r = prop_row(tree, sec, "SpotColorRow", "Color");
             let sw = color_swatch_btn(tree, state, "OpenColor_Spot", [light.color[0], light.color[1], light.color[2], 1.0]);
@@ -473,13 +476,13 @@ fn add_button(tree: &mut UiTree, state: &EditorState, content: UiNodeId, w: f32)
         "OpenAddCompBtn",
         WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
         UiStyle {
-            direction: FlexDir::Row, width: Some((w - 30.0).clamp(100.0, 230.0)), height: Some(24.0), gap: 6.0,
-            corner_radius: 2.0, border_width: 1.0, border_color: crate::inspector_style::EDGE,
-            fill_color: if highlight { crate::theme_ext::hex(0x606060) } else { crate::theme_ext::hex(0x505050) },
+            direction: FlexDir::Row, width: Some((w - 30.0).clamp(100.0, 230.0)), height: Some(28.0), gap: 6.0,
+            corner_radius: 3.0, border_width: 1.0, border_color: if highlight { pk::PINK } else { crate::inspector_style::OUTLINE },
+            fill_color: if highlight { crate::inspector_style::HEADER_HOVER } else { crate::inspector_style::PICKER },
             align_items: Some(Align::Center), justify: Some(Align::Center), ..Default::default()
         },
     );
-    let pi = kit::icon(tree, "OpenAddCompBtn::ic", ic::PLUS, 13.0, pk::HI);
+    let pi = kit::icon(tree, "OpenAddCompBtn::ic", ic::PLUS, 14.0, pk::PINK);
     let pt = kit::text(tree, "OpenAddCompBtn::lbl", "Add Component", 12.5, pk::HI, FontKind::Sans, None);
     tree.add_child(add, pi);
     tree.add_child(add, pt);

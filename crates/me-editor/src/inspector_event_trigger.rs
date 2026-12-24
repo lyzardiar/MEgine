@@ -118,7 +118,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     for (group, (fold, title)) in GROUPS.into_iter().enumerate() {
         let rows = trigger.bindings(CanvasTriggerKind::ALL[group]);
         let open = !state.canvas_fields_folded.contains(fold);
-        widgets::component_header(tree, state, body, fold, None, &format!("{title} ({})", rows.len()), open, None);
+        widgets::group_header(tree, state, body, fold, None, &format!("{title} ({})", rows.len()), open, None);
         if !open { continue; }
         if wide && !rows.is_empty() {
             let headings = kit::row(tree, format!("{fold}Columns"), 18.0, 5.0, [0.0; 2]);

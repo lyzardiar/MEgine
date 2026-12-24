@@ -255,6 +255,43 @@ fn hot_reload_feedback_tracks_active_generation_mapped_failure_and_retry() {
 }
 
 #[test]
+fn script_reference_tooltip_shows_full_paths_in_read_only_inspectors() {
+    let fixture = Fixture::new();
+    let mut app = App::new();
+    let (mut state, entity) = scene(&fixture, &mut app);
+    let bound = "assets/Behaviour_with_a_long_and_distinct_file_name_that_cannot_fit_in_the_narrow_inspector.mjs";
+    let missing = "assets/long_missing_behaviour_name_for_wrapping.mjs";
+    std::fs::rename(fixture.0.join("assets/Behaviour.mjs"), fixture.0.join(bound)).unwrap();
+    app.world.get_mut::<ScriptComponents>(entity).unwrap().slots[0].script_path = bound.into();
+    state.is_playing = true;
+    state.script_ui.folded_slots.insert((entity, 2));
+    for width in [200.0, 320.0, 440.0] {
+        for (id, expected, hovered) in [("ScriptAssetPick_1", bound, true), ("Fold_Script_2", missing, false)] {
+            state.hovered.clear();
+            state.script_ui.keyboard = (!hovered).then(|| id.to_owned());
+            let mut tree = UiTree::new();
+            let root = tree.spawn("InspectorBody", WidgetKind::Panel, UiStyle { width: Some(width), height: Some(1200.0), ..Default::default() });
+            tree.set_root(root);
+            script::build(&mut tree, &app, &state, root, entity, width);
+            tree.compute_layout(width, 1200.0);
+            let anchor = rect(&tree, id);
+            let point = [anchor.x + anchor.width * 0.5, anchor.y + anchor.height * 0.5];
+            if hovered {
+                state.hovered = controls_ctx::hover_name(&tree, point[0], point[1]);
+                assert_eq!(state.hovered, id);
+            }
+            assert!(crate::inspector_canvas_controls::attach_tooltip(&mut tree, root, &app, &state, [width, 1200.0]));
+            tree.compute_layout(width, 1200.0);
+            let tip = tree.iter().find(|(_, node)| node.name == "CanvasControls::Tooltip").unwrap().1;
+            assert!(matches!(&tip.kind, WidgetKind::Label { text, .. } if text.lines().next() == Some(expected)));
+            assert!(!tip.style.ellipsis && tip.style.hit_test_transparent);
+            if width == 200.0 { assert!(tip.computed_rect.height > 22.0); }
+            assert_eq!(rect(&tree, id), anchor);
+        }
+    }
+}
+
+#[test]
 fn script_inspector_geometry_and_hit_targets() {
     let fixture = Fixture::new();
     let mut app = App::new();

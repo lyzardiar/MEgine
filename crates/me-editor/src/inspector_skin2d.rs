@@ -11,7 +11,7 @@ use me_asset::{JointPose2D, SkinVertex2D, SpriteRig2DAsset, SpriteRigError};
 use me_base::{AssetGuid, SpriteDrawMode};
 use me_ecs::Entity;
 use me_render::{SpriteRenderer, sprite_skin::{SpriteRigAssets2D, SpriteSkin2D, SpriteSkinFaultCode}};
-use me_ui::{FlexDir, FontKind, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
+use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 use std::{collections::{HashMap, HashSet}, path::Path, time::{Duration, Instant}};
 
 const PAGE_SIZE: usize = 32;
@@ -255,6 +255,26 @@ fn action(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, te
         border_color: if focused { pk::HI } else { style.border_color }, ..style });
 }
 
+pub(crate) fn labeled_toggle(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, text: &str, checked: bool, width: f32) {
+    let focused = state.focus_panel == crate::state::FocusPanel::Inspector && state.canvas_controls.focus.as_deref() == Some(id);
+    let hovered = state.hovered == id;
+    let toggle = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered, pressed: false }, UiStyle {
+        direction: FlexDir::Row, width: Some(width), height: Some(22.0), align_items: Some(Align::Center), gap: 2.0, pad: Some([2.0, 0.0, 2.0, 0.0]),
+        flex_shrink: 0.0, clip_children: true, border_width: 1.0, border_color: if focused { pk::HI } else { crate::inspector_style::OUTLINE },
+        fill_color: if hovered { crate::inspector_style::HEADER_HOVER } else { crate::inspector_style::INPUT }, corner_radius: 2.0, ..Default::default()
+    });
+    tree.get_mut(toggle).unwrap().accessible_label = Some(format!("{text} {}", if checked { "on" } else { "off" }));
+    let mark = crate::insp_widgets::checkbox_control(tree, &format!("{id}::box"), checked, true);
+    let node = tree.get_mut(mark).unwrap();
+    node.kind = WidgetKind::Panel;
+    node.style.hit_test_transparent = true;
+    let caption = kit::text_grow(tree, format!("{id}::lbl"), text, 11.0, pk::TEXT, FontKind::Sans);
+    tree.get_mut(caption).unwrap().style.hit_test_transparent = true;
+    tree.add_child(toggle, mark);
+    tree.add_child(toggle, caption);
+    tree.add_child(parent, toggle);
+}
+
 fn text_input(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, name: &str, value: &str, width: f32) {
     let caption = if width < 110.0 { 38.0 } else { 55.0 };
     label(tree, parent, &format!("{id}::label"), name, pk::MUTED, caption);
@@ -369,7 +389,7 @@ fn mesh(tree: &mut UiTree, state: &EditorState, panel: UiNodeId, doc: &Draft, wi
     action(tree, state, bar, "Btn_RigMeshPrevPage", "‹", pk::TEXT, 22.0);
     label(tree, bar, "RigMesh::page", &format!("{}/{}", page + 1, pages), pk::MUTED, 36.0);
     action(tree, state, bar, "Btn_RigMeshNextPage", "›", pk::TEXT, 22.0);
-    action(tree, state, bar, "Chk_RigInvalidOnly", if doc.invalid_only { "✓ Invalid Only" } else { "□ Invalid Only" }, pk::TEXT, 88.0);
+    labeled_toggle(tree, state, bar, "Chk_RigInvalidOnly", "Invalid Only", doc.invalid_only, 88.0);
     let invalid = doc.result.as_ref().and_then(|r| r.as_ref().err()).and_then(SpriteRigError::vertex_index);
     for (v, vertex) in doc.vertices().skip(page * PAGE_SIZE).take(PAGE_SIZE) {
         let item = column(tree, panel, &format!("RigVertex_{v}"), width, 2.0);
@@ -401,12 +421,18 @@ pub(crate) fn component(tree: &mut UiTree, app: &App, state: &EditorState, paren
     let Some(skin) = app.world.get::<SpriteSkin2D>(entity) else { return };
     let width = (w - 16.0).max(120.0);
     let folded = state.canvas_fields_folded.contains("Fold_SpriteSkin2D");
-    crate::insp_widgets::component_header(tree, state, parent, "Fold_SpriteSkin2D", Some((me_ui::icons::lucide::IMAGE, pk::IC_CANVAS)), "Sprite Skin 2D", !folded, None);
+    let editable = crate::inspector_actions::components::edit_lock(state, entity).is_empty();
+    let check_id = if editable { "Chk_Skin2dEnabled" } else { "Chk_Skin2dEnabled::readonly" };
+    let check = crate::insp_widgets::component_header_checkable(tree, state, parent, "Fold_SpriteSkin2D", check_id, skin.enabled,
+        Some((me_ui::icons::lucide::IMAGE, pk::IC_CANVAS)), "Sprite Skin 2D", !folded, "");
+    if editable && state.focus_panel == crate::state::FocusPanel::Inspector && state.canvas_controls.focus.as_deref() == Some(check_id) {
+        let style = &mut tree.get_mut(check).unwrap().style;
+        style.border_width = 1.0;
+        style.border_color = pk::HI;
+    }
     if folded { return; }
     let frame = column(tree, parent, "Skin2dComponent", w, 3.0);
     tree.set_style(frame, UiStyle { pad: Some([8.0, 2.0, 8.0, 4.0]), ..tree.get(frame).unwrap().style });
-    if state.is_playing { label(tree, frame, "Skin2d::EnabledValue", if skin.enabled { "Enabled · read-only" } else { "Disabled · read-only" }, pk::MUTED, width); }
-    else { action(tree, state, frame, "Chk_Skin2dEnabled", if skin.enabled { "✓ Enabled" } else { "□ Enabled" }, pk::TEXT, width); }
     let member = swap::mode(tree, state, app, frame, entity, width);
     if member {
         swap::member(tree, state, app, frame, entity, width);
@@ -417,34 +443,56 @@ pub(crate) fn component(tree: &mut UiTree, app: &App, state: &EditorState, paren
     crate::inspector_ik2d::skin_shortcut(tree, app, state, frame, entity, width);
     let views = if w < 240.0 { frame } else { row(tree, frame, "Skin2d::views", width) };
     let view_width = if views == frame { width } else { (width - 4.0) / 2.0 };
-    action(tree, state, views, "Chk_Skin2dShowBones", if state.skin2d.show_bones { "✓ Show Bones" } else { "□ Show Bones" }, pk::TEXT, view_width);
-    action(tree, state, views, "Chk_Skin2dShowWire", if state.skin2d.show_wire { "✓ Mesh Wire" } else { "□ Mesh Wire" }, pk::TEXT, view_width);
+    labeled_toggle(tree, state, views, "Chk_Skin2dShowBones", "Show Bones", state.skin2d.show_bones, view_width);
+    labeled_toggle(tree, state, views, "Chk_Skin2dShowWire", "Mesh Wire", state.skin2d.show_wire, view_width);
     if !member { brush::component(tree, app, state, frame, entity, width, w < 240.0); }
     if !state.is_playing { action(tree, state, frame, "RemoveComp_SpriteSkin2D", "Remove", pk::MUTED, width); }
 }
 
 fn independent(tree: &mut UiTree, state: &EditorState, app: &App, frame: UiNodeId, entity: Entity, skin: &SpriteSkin2D, width: f32, tiny: bool) {
-    let rig = actions::resolved(app, skin);
-    let hint = Path::new(&skin.rig_path).file_name().unwrap_or_default().to_string_lossy();
+    let assigned = skin.rig_guid.is_some() || !skin.rig_path.is_empty();
+    let rig = if assigned { actions::resolved(app, skin) } else { None };
+    let name = Path::new(&skin.rig_path).file_name().and_then(|name| name.to_str());
     let picker = if tiny { frame } else { row(tree, frame, "Skin2d::rigRow", width) };
     label(tree, picker, "Skin2d::rigLabel", "Rig Asset", pk::MUTED, if tiny { width } else { 50.0 });
-    let slot = if tiny { width } else { width - 160.0 };
-    let value = if hint.is_empty() { "Unassigned" } else { &hint };
-    if state.is_playing { label(tree, picker, "Skin2d::RigValue", value, pk::MUTED, slot.max(55.0)); }
-    else { action(tree, state, picker, "Slot_Skin2dRig", value, pk::TEXT, slot.max(55.0)); }
-    let buttons = if tiny { row(tree, frame, "Skin2d::rigActions", width) } else { picker };
-    let button_width = if tiny { (width - 4.0) * 0.5 } else { 49.0 };
+    let value = if !assigned { "Unassigned" } else { name.unwrap_or(if rig.as_ref().is_some_and(Result::is_ok) { "Assigned" } else { "Unresolved" }) };
+    let slot_width = if tiny { width } else if skin.rig_guid.is_some() { width - 160.0 } else { width - 54.0 };
+    if state.is_playing { label(tree, picker, "Skin2d::RigValue", value, pk::MUTED, slot_width); }
+    else {
+        let id = "Slot_Skin2dRig";
+        let open = state.open_menu == crate::state::OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(id);
+        let slot = crate::insp_widgets::picker_field(tree, state, id, None, value, open);
+        let style = &mut tree.get_mut(slot).unwrap().style;
+        style.width = Some(slot_width);
+        style.flex_grow = 0.0;
+        style.flex_shrink = 0.0;
+        if !open && state.focus_panel == crate::state::FocusPanel::Inspector && state.canvas_controls.focus.as_deref() == Some(id) { style.border_color = pk::HI; }
+        tree.add_child(picker, slot);
+    }
     if skin.rig_guid.is_some() {
+        let buttons = if tiny { row(tree, frame, "Skin2d::rigActions", width) } else { picker };
+        let button_width = if tiny { (width - 4.0) * 0.5 } else { 49.0 };
         action(tree, state, buttons, "Btn_Skin2dLocateRig", "Locate", pk::TEXT, button_width);
         action(tree, state, buttons, "Btn_Skin2dInspectRig", "Edit", pk::INFO, button_width);
     }
 
     if !skin.enabled { wrapped(tree, frame, "Skin2d::disabled", "Disabled · Static SpriteRenderer", pk::MUTED, width); }
-    else if let Some(Err(error)) = &rig {
+    else if !assigned {
+        if !state.is_playing { action(tree, state, frame, "Btn_Skin2dRepairRig", "Choose Rig Asset", pk::INFO, width); }
+    } else if let Some(Err(error)) = &rig {
         let diagnostic = column(tree, frame, "Skin2d::fallbackCard", width, 3.0);
         tree.set_style(diagnostic, UiStyle { fill_color: crate::theme_ext::with_alpha(pk::ERR, 0.13), corner_radius: 3.0, ..tree.get(diagnostic).unwrap().style });
-        wrapped(tree, diagnostic, "Skin2d::fallback", &format!("✖ {:?} · Fallback: static SpriteRenderer", error.code()), pk::ERR, width);
-        wrapped(tree, diagnostic, "Skin2d::detail", &error.to_string(), pk::ERR, width);
+        wrapped(tree, diagnostic, "Skin2d::fallback", "Fallback: static SpriteRenderer", pk::ERR, width);
+        let detail = match error {
+            SpriteRigError::RigMissing { guid, hint } => {
+                let mut detail = "RigMissing: Rig asset or sidecar is missing".to_owned();
+                if let Some(guid) = guid { detail.push_str(&format!(" · GUID {guid}")); }
+                if !hint.is_empty() { detail.push_str(&format!(" · {hint}")); }
+                detail
+            }
+            _ => error.to_string(),
+        };
+        wrapped(tree, diagnostic, "Skin2d::detail", &detail, pk::ERR, width);
         if !state.is_playing { action(tree, state, diagnostic, "Btn_Skin2dRepairRig", if skin.rig_guid.is_some() { "Inspect & Normalize Rig" } else { "Choose Rig Asset" }, pk::INFO, width); }
     }
     let sprite = app.world.get::<SpriteRenderer>(entity);

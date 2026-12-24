@@ -8,6 +8,82 @@ fn label_fits(tree: &UiTree, id: &str) {
 }
 
 #[test]
+fn folded_component_switches_respect_read_only_state_and_undo() {
+    use me_render::{SpotLight, sprite_skin::SpriteSkin2D};
+    use me_scene::animation_2d::AnimationPlayer2D;
+    let mut p = Probe::new(200.0, "HeroSphere", None);
+    p.app.world.entity_mut(p.entity).insert((AnimationPlayer2D::default(), SpriteSkin2D::default(), SpotLight::default()));
+    p.state.canvas_fields_folded.extend(["Fold_AnimPlayer2D", "Fold_SpriteSkin2D"]);
+    p.state.fold_light = true;
+    let values = |p: &Probe| [p.app.world.get::<AnimationPlayer2D>(p.entity).unwrap().enabled,
+        p.app.world.get::<SpriteSkin2D>(p.entity).unwrap().enabled, p.app.world.get::<SpotLight>(p.entity).unwrap().enabled];
+    let initial = values(&p);
+    let history = p.history();
+    for playing in [false, true] {
+        p.state.is_playing = playing;
+        if playing { p.state.locked_entities.clear(); } else { p.state.locked_entities.insert(p.entity.to_bits()); }
+        for id in ["Chk_Anim2dEnabled", "Chk_Skin2dEnabled::readonly", "SpotEnabledToggle"] {
+            assert!(matches!(node(&p.tree(), id).kind, WidgetKind::Panel), "{id}");
+            p.click(id);
+        }
+        crate::inspector_skin2d::command("Chk_Skin2dEnabled", &mut p.state, &mut p.app);
+        assert_eq!(values(&p), initial);
+        assert_eq!(p.history(), history);
+        assert!(p.state.fold_light && p.state.canvas_fields_folded.contains("Fold_AnimPlayer2D") && p.state.canvas_fields_folded.contains("Fold_SpriteSkin2D"));
+    }
+    p.state.is_playing = false;
+    for (i, id) in ["Chk_Anim2dEnabled", "Chk_Skin2dEnabled", "SpotEnabledToggle"].into_iter().enumerate() {
+        p.click(id);
+        let mut expected = initial;
+        expected[i] = !expected[i];
+        assert_eq!(values(&p), expected, "{id}");
+        assert_eq!(p.history(), (history.0 + 1, 0));
+        p.state.undo(&mut p.app).unwrap();
+        assert_eq!(values(&p), initial);
+    }
+}
+
+#[test]
+fn component_titles_preserve_focus_hit_targets_and_material_colors() {
+    use crate::inspector_style as style;
+    for width in [200.0, 320.0, 440.0] {
+        let mut p = Probe::new(width, "HeroSphere", None);
+        p.state.fold_material = false;
+        p.app.world.get_mut::<me_render::MeshRenderer>(p.entity).unwrap().base_color = pk::INPUT;
+        let tree = p.tree();
+        for id in ["Fold_Transform", "Fold_MeshFilter", "Fold_Mesh"] {
+            let head = node(&tree, id);
+            near(head.computed_rect.height, 28.0);
+            assert_eq!(head.style.fill_color, style::HEADER);
+            assert_eq!(head.style.border_color, head.style.fill_color);
+            assert!(head.accessible_label.is_some());
+            label_fits(&tree, &format!("{id}::lbl"));
+        }
+        for id in ["Fold_Mesh", "MrEnabledToggle", "CompMenu_MeshRenderer"] {
+            let target = rect(&tree, id);
+            assert!(target.width >= 20.0 && target.height >= 20.0);
+            let [x, y] = center(target);
+            assert_eq!(hover_name(&tree, x, y), id);
+        }
+        near(rect(&tree, "MrMatHdr").height, 24.0);
+        near(rect(&tree, "MrDynOccToggle").y, rect(&tree, "MrDynOccRow::lbl").y);
+        label_fits(&tree, "InspMeshField::lbl");
+        label_fits(&tree, &crate::asset_db::typed_material::drop_name(p.entity));
+        assert_eq!(node(&tree, "OpenColor_Base::fill").style.fill_color, pk::INPUT);
+        p.state.hovered = "Fold_Mesh".into();
+        let hovered = p.tree();
+        assert_eq!(node(&hovered, "Fold_Mesh").style.fill_color, style::HEADER_HOVER);
+        p.click("Fold_Mesh");
+        let folded = p.tree();
+        assert!(crate::workspace::find_rect(&folded, "MrMatHdr").is_none());
+        assert_eq!(node(&folded, "Fold_Mesh").style.border_color, pk::PINK);
+        assert!(node(&folded, "Fold_Mesh").style.border_width >= 2.0);
+        p.tap(KeyCode::Space);
+        assert!(crate::workspace::find_rect(&p.tree(), "MrMatHdr").is_some());
+    }
+}
+
+#[test]
 fn inspector_shared_controls_transform() {
     for width in [368.0, 200.0] {
         let mut p = Probe::new(width, "HeroSphere", None);

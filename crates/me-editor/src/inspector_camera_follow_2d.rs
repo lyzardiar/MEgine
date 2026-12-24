@@ -66,50 +66,48 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let view = geometry::framing(app, camera);
     let editable = !state.locked_entities.contains(&camera.to_bits());
     let mut ui = Panel { tree, state, inner, width, editable };
-    let top = ui.tree.spawn("Fold_CameraFollow2D::top", WidgetKind::Panel, UiStyle { height: Some(1.0), corner_radius: 0.0, flex_shrink: 0.0, fill_color: crate::inspector_style::EDGE, ..Default::default() });
-    ui.tree.add_child(parent, top);
-    let header = ui.row(parent, "CameraFollowHeader", 23.0, [3.0, 4.0]);
-    ui.tree.get_mut(header).unwrap().style.fill_color = crate::inspector_style::HEADER;
+    let header = ui.tree.spawn("CameraFollowHeader", WidgetKind::Panel, UiStyle { width: Some(width), gap: 0.0, flex_shrink: 0.0, ..Default::default() });
+    ui.tree.add_child(parent, header);
     let open = !state.camera_follow.folded.contains(FOLD);
-    let fold = ui.button(header, FOLD, "Camera Follow 2D", Some(if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }), 0.0, 23.0, true, if follow.enabled { pk::HI } else { pk::MUTED }, false);
-    let fold_focused = ui.state.camera_follow.focus.as_deref() == Some(FOLD) && ui.state.focus_panel == FocusPanel::Inspector;
-    let header_style = ui.tree.get(fold).unwrap().style;
-    ui.tree.set_style(fold, UiStyle {
-        flex_grow: 1.0, flex_shrink: 1.0, gap: 4.0, pad: Some([0.0, 0.0, 2.0, 0.0]),
-        fill_color: if ui.state.hovered == FOLD { pk::HOVER } else { pk::CLEAR },
-        border_width: if fold_focused { 1.5 } else { 0.0 }, ..header_style
-    });
-    let en = ui.button(header, "CamFollow2DEnabled", "", Some(if follow.enabled { ic::CHECK } else { ic::SQUARE }), 20.0, 20.0, editable, if follow.enabled { pk::IC_CAMERA } else { pk::MUTED }, false);
-    let en_focused = editable && ui.state.camera_follow.focus.as_deref() == Some("CamFollow2DEnabled") && ui.state.focus_panel == FocusPanel::Inspector;
-    let en_style = ui.tree.get(en).unwrap().style;
-    ui.tree.set_style(en, UiStyle {
-        fill_color: if editable && ui.state.hovered == "CamFollow2DEnabled" { pk::HOVER } else { pk::CLEAR },
-        border_width: if en_focused { 1.5 } else { 0.0 }, corner_radius: 3.0, ..en_style
-    });
+    let enabled_id = "CamFollow2DEnabled";
+    let enabled = crate::insp_widgets::component_header_checkable(ui.tree, state, header, FOLD, enabled_id, follow.enabled, Some((ic::VIDEO, pk::IC_CAMERA)), "Camera Follow 2D", open, MENU);
+    let fold = ui.tree.get(enabled).unwrap().parent.unwrap();
+    let children = &ui.tree.get(fold).unwrap().children;
+    let menu = *children.last().unwrap();
+    let menu_index = children.len() - 1;
+    state.camera_follow.order.borrow_mut().push(FOLD.into());
+    if editable { state.camera_follow.order.borrow_mut().push(enabled_id.into()); }
+    else { crate::insp_widgets::disable_checkbox(ui.tree, enabled); }
     if !narrow {
+        ui.tree.truncate_children(fold, menu_index);
         let pinned = state.camera_follow.pinned == Some(camera);
-        let pin = ui.button(header, "CamFollow2DPinGizmoBtn", "", Some(ic::PIN), 20.0, 20.0, true, pk::PINK, pinned);
-        let pin_focused = ui.state.camera_follow.focus.as_deref() == Some("CamFollow2DPinGizmoBtn") && ui.state.focus_panel == FocusPanel::Inspector;
+        let pin = ui.button(fold, "CamFollow2DPinGizmoBtn", "", Some(ic::PIN), 20.0, 20.0, true, pk::PINK, pinned);
+        ui.tree.get_mut(pin).unwrap().accessible_label = Some(if pinned { "Unpin Camera Follow 2D gizmo" } else { "Pin Camera Follow 2D gizmo" }.into());
+        let pin_focused = state.camera_follow.focus.as_deref() == Some("CamFollow2DPinGizmoBtn") && state.focus_panel == FocusPanel::Inspector;
         let pin_style = ui.tree.get(pin).unwrap().style;
         ui.tree.set_style(pin, UiStyle {
-            fill_color: if pinned { pk::SEL } else if ui.state.hovered == "CamFollow2DPinGizmoBtn" { pk::HOVER } else { pk::CLEAR },
+            fill_color: if pinned { pk::SEL } else if state.hovered == "CamFollow2DPinGizmoBtn" { pk::HOVER } else { pk::CLEAR },
             border_width: if pin_focused { 1.5 } else { 0.0 }, corner_radius: 3.0, ..pin_style
         });
+        ui.tree.add_child(fold, menu);
     }
-    let menu = ui.button(header, MENU, "", Some(ic::MORE_VERTICAL), 22.0, 22.0, true, pk::TEXT, false);
-    let menu_focused = ui.state.camera_follow.focus.as_deref() == Some(MENU) && ui.state.focus_panel == FocusPanel::Inspector;
-    let menu_style = ui.tree.get(menu).unwrap().style;
-    ui.tree.set_style(menu, UiStyle {
-        fill_color: if ui.state.hovered == MENU { pk::HOVER } else { pk::CLEAR },
-        border_width: if menu_focused { 1.5 } else { 0.0 }, corner_radius: 3.0, ..menu_style
-    });
+    state.camera_follow.order.borrow_mut().push(MENU.into());
+    ui.tree.get_mut(menu).unwrap().accessible_label = Some("Camera Follow 2D options".into());
+    if state.focus_panel == FocusPanel::Inspector {
+        for id in [Some(fold), editable.then_some(enabled), Some(menu)].into_iter().flatten() {
+            let node = ui.tree.get(id).unwrap();
+            if state.camera_follow.focus.as_deref() == Some(node.name.as_str()) {
+                ui.tree.set_style(id, UiStyle { border_width: 1.5, border_color: pk::PINK, ..node.style });
+            }
+        }
+    }
     if !open { return; }
-    let pad = (width - inner) * 0.5;
-    let body = ui.tree.spawn("CameraFollowBody", WidgetKind::Panel, UiStyle { width: Some(width), gap: 5.0, pad: Some([pad, 4.0, pad, 10.0]), flex_shrink: 0.0, corner_radius: 0.0, ..Default::default() });
+    let left = if narrow { 8.0 } else if width < 300.0 { 12.0 } else { 18.0 };
+    let body = ui.tree.spawn("CameraFollowBody", WidgetKind::Panel, UiStyle { width: Some(width), gap: 5.0, pad: Some([left, 6.0, width - inner - left, 8.0]), flex_shrink: 0.0, corner_radius: 0.0, ..Default::default() });
     ui.tree.add_child(parent, body);
     if host.projection == CameraProjection::Perspective {
         let card = ui.card(body, "CamFollow2DPerspectiveCard", pk::WARN);
-        ui.note(card, "CamFollow2DPerspectiveCard::note", "NonOrthographicCameraFollow: Camera uses Perspective projection. Follow 2D is skipped until Projection is Orthographic.", inner - 18.0, pk::WARN);
+        ui.note(card, "CamFollow2DPerspectiveCard::note", "Camera Follow 2D requires an orthographic camera.", inner - 18.0, pk::WARN);
         ui.button(card, "CamFollow2DSwitchOrthoBtn", "Switch to Orthographic", None, inner - 18.0, 24.0, editable && !state.is_playing, pk::HI, false);
     }
     if geometry::parent_pose(&app.world, camera).is_none() {
@@ -127,11 +125,11 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if ui.fold(body, TRANSITIONS, "Transitions") {
         ui.toggle(body, "CamFollow2DSnapOnStart", "Snap On Start", follow.snap_on_start);
         if !follow.snap_on_start { ui.note(body, "CamFollow2DStartHint", "Converges smoothly from initial position on Play", inner, pk::MUTED); }
-        let (row, controls) = ui.labeled(body, "CamFollow2DTargetChangeRow", "On Target Changed", if width < 300.0 { 0.0 } else { 96.0 });
+        let (row, controls) = ui.labeled(body, "CamFollow2DTargetChangeRow", "On Target Changed", if width < 300.0 { 0.0 } else { ui.label_width() });
         for (id, label, mode) in [("CamFollow2DModeSmooth", "Smooth", me_base::FollowTransitionMode::Smooth), ("CamFollow2DModeSnap", "Snap", me_base::FollowTransitionMode::Snap)] {
             ui.button(row, id, label, None, (controls - 4.0) * 0.5, 24.0, editable, pk::HI, follow.on_target_changed == mode);
         }
-        let (row, controls) = ui.labeled(body, "CamFollow2DTeleportRow", "Teleport Distance", if width < 300.0 { 0.0 } else { 96.0 });
+        let (row, controls) = ui.labeled(body, "CamFollow2DTeleportRow", "Teleport Distance", if width < 300.0 { 0.0 } else { ui.label_width() });
         ui.number(row, "CamFollow2DTeleportDist", "", follow.teleport_distance, controls, !follow.teleport_distance.is_finite());
     }
     if ui.fold(body, BOUNDS, "World Bounds") {
@@ -209,7 +207,7 @@ impl Panel<'_> {
         if !summary.is_empty() { self.note(body, "CamFollow2DSmallBoundsSummary", &summary.join(" "), self.inner, pk::IC_CANVAS); }
     }
 
-    fn label_width(&self) -> f32 { if self.width >= 300.0 { 96.0 } else { 76.0 } }
+    fn label_width(&self) -> f32 { crate::inspector_style::label_width(self.width) }
     fn clamp_flash(&self) -> bool { self.state.camera_follow.clamped.is_some_and(|t| t.elapsed().as_millis() < 200) }
 
     fn pair(&mut self, body: UiNodeId, follow: &CameraFollow2D, start: usize, title: &str, axes: [&str; 2]) {

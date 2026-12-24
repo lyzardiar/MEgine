@@ -245,8 +245,9 @@ pub(crate) fn drop_rig(state: &mut EditorState, app: &mut App, entity: Entity, p
 
 pub(super) fn set_skin(state: &mut EditorState, app: &mut App, entity: Entity, skin: Option<SpriteSkin2D>, label: &str) {
     if state.selected == Some(entity) { state.skin2d.brush.cancel(); }
-    if state.is_playing || app.world.get::<SpriteSkin2D>(entity).map(SerializedSpriteSkin2D::from) == skin.as_ref().map(SerializedSpriteSkin2D::from) { return; }
+    if !crate::inspector_actions::components::blocked(state, app, entity).is_empty() { return; }
     let value = skin.as_ref().map(SerializedSpriteSkin2D::from);
+    if app.world.get::<SpriteSkin2D>(entity).map(SerializedSpriteSkin2D::from) == value { return; }
     if state.commit_tx(app, TransactionBatch { label: label.into(), ops: vec![SceneOp::SetSpriteSkin2D { entity_bits: entity.to_bits(), value }] }).is_some() {
         state.skin2d.invalidate();
         crate::timeline_2d_actions::refresh_diagnostics(state, app);

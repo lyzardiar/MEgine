@@ -12,6 +12,7 @@ use std::{cell::{Cell, RefCell}, path::{Path, PathBuf}, time::Instant};
 
 const SOFT: [f32; 4] = [0.95, 0.85, 0.62, 1.0];
 const LABEL_W: f32 = 96.0;
+const FIELD_GAP: f32 = 5.0;
 
 #[derive(Default)]
 pub(crate) struct SkinUi {
@@ -530,7 +531,7 @@ pub(crate) fn preview_controls(tree: &mut UiTree, state: &EditorState, parent: U
 }
 
 fn field(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, w: f32) -> UiNodeId {
-    let row = kit::row(tree, format!("{id}::row"), 22.0, 5.0, [0.0, 0.0]);
+    let row = kit::row(tree, format!("{id}::row"), 22.0, FIELD_GAP, [0.0, 0.0]);
     let text = kit::text(tree, format!("{id}::label"), label, 11.5, pk::TEXT, FontKind::Sans, Some(if w < 260.0 { w - 20.0 } else { LABEL_W }));
     tree.add_child(if w < 260.0 { parent } else { row }, text);
     tree.add_child(parent, row);
@@ -543,12 +544,8 @@ fn slider(tree: &mut UiTree, row: UiNodeId, id: &str, time: f32, max: f32, text:
 }
 fn slider_track(tree: &mut UiTree, row: UiNodeId, id: &str, time: f32, max: f32, editable: bool) {
     let node = tree.spawn(if editable { id.to_owned() } else { format!("{id}::read") }, WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Row, align_items: Some(Align::Center), flex_grow: 1.0, width: Some(0.0), height: Some(22.0), corner_radius: 0.0, ..Default::default() });
-    let fraction = if max > 0.0 { (time / max).clamp(0.0, 1.0) } else { 0.0 };
-    for (suffix, fraction, color) in [("fill", fraction, pk::PINK), ("track", 1.0 - fraction, pk::INPUT_BORDER)] {
-        let bar = tree.spawn(format!("{id}::{suffix}"), WidgetKind::Panel, UiStyle { width: Some(0.0), height: Some(3.0), flex_grow: fraction, corner_radius: 0.0, fill_color: color, ..Default::default() });
-        tree.add_child(node, bar);
-    }
+        UiStyle { justify: Some(Align::Center), flex_grow: 1.0, width: Some(0.0), height: Some(22.0), corner_radius: 0.0, ..Default::default() });
+    crate::inspector_style::slider_parts(tree, node, id, if max > 0.0 { time / max } else { 0.0 }, pk::PINK, editable);
     tree.add_child(row, node);
 }
 pub(crate) fn label_for_clip(name: &str) -> &str { if name.is_empty() { "None (Bind Pose)" } else { name } }
@@ -563,26 +560,39 @@ pub(crate) fn entity_section(tree: &mut UiTree, app: &App, state: &EditorState, 
     tree.set_style(body, UiStyle { gap: 4.0, pad: Some([10.0, 4.0, 10.0, 8.0]), ..tree.get(body).unwrap().style });
     let width = w - 20.0;
     let issues = skinning_3d::skinning_issues(&app.world, entity);
-    for issue in issues.iter().filter(|issue| issue.fatal) {
+    let assigned = skin.model_guid.is_some() || !skin.model_path.is_empty();
+    for issue in issues.iter().filter(|issue| issue.fatal && (assigned || issue.code != "ModelMissing")) {
         let fallback = if issue.code == "ModelMissing" { "Mesh omitted" } else { "Fallback: static bind pose" };
-        let diagnostic = diagnostic(tree, body, "Skin3dFault", &format!("{} · {} · {fallback} · {}", issue.code, issue.path, issue.detail), width, true);
+        let code = issue.detail.strip_prefix(issue.code.as_str()).filter(|suffix| suffix.starts_with(':')).map_or(issue.code.as_str(), |_| "");
+        let asset = if issue.path.is_empty() { issue.model_guid.map(|guid| format!("GUID {guid}")) } else { Some(issue.path.clone()) };
+        let asset = asset.as_deref().filter(|path| !issue.detail.contains(*path)).unwrap_or_default();
+        let detail = [code, asset, issue.detail.as_str(), fallback].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" · ");
+        let diagnostic = diagnostic(tree, body, "Skin3dFault", &detail, width, true);
         if editable {
             button(tree, state, diagnostic, "Btn_Skin3dRebind", "Rebind Model…", width - 12.0, false, pk::ERR);
             if issue.code != "ModelMissing" { button(tree, state, diagnostic, "Btn_Skin3dReimport", "Reimport", width - 12.0, false, pk::ERR); }
         }
     }
+    if !assigned && editable && !issues.iter().any(|issue| issue.fatal && issue.code != "ModelMissing") {
+        button(tree, state, body, "Btn_Skin3dRebind", "Choose Model…", width, false, pk::INFO);
+    }
     let row = field(tree, body, "Skin3dModel", "Model Asset", w);
-    let name = Path::new(&skin.model_path).file_name().and_then(|name| name.to_str()).unwrap_or("Missing Model");
-    let slot = widgets::picker_field(tree, state, if !editable { "Skin3dModel::read" } else { "Slot_Skin3dModel" }, None, &format!("{name} (Skin #{})", skin.skin_index), state.open_menu == OpenMenu::MeshPick && state.component_search.model_anchor == Some("Slot_Skin3dModel"));
+    let name = Path::new(&skin.model_path).file_name().and_then(|name| name.to_str()).unwrap_or("Unresolved");
+    let value = if assigned { format!("{name} (Skin #{})", skin.skin_index) } else { "Unassigned".into() };
+    let slot = widgets::picker_field(tree, state, if !editable { "Skin3dModel::read" } else { "Slot_Skin3dModel" }, None, &value, state.open_menu == OpenMenu::MeshPick && state.component_search.model_anchor == Some("Slot_Skin3dModel"));
     tree.add_child(row, slot);
-    if !state.is_playing {
-        let actions = if w < 260.0 {
-            let node = kit::row(tree, "Skin3dModelActions", 22.0, 5.0, [0.0, 0.0]);
+    if !state.is_playing && !skin.model_path.is_empty() {
+        let (locate_width, import_width) = (45.0, 46.0);
+        // Allow room for the picker's padding, border, and chevron beside its text.
+        let picker_width = kit::measure(&value, 12.0, FontKind::Sans) + 26.0;
+        let inline_width = LABEL_W + picker_width + locate_width + import_width + 3.0 * FIELD_GAP;
+        let actions = if w < 260.0 || width < inline_width {
+            let node = kit::row(tree, "Skin3dModelActions", 22.0, FIELD_GAP, [0.0, 0.0]);
             tree.add_child(body, node);
             node
         } else { row };
-        button(tree, state, actions, "Btn_Skin3dLocate", "Locate", 45.0, false, pk::TEXT);
-        button(tree, state, actions, "Btn_Skin3dInspect", "Import", 46.0, false, pk::TEXT);
+        button(tree, state, actions, "Btn_Skin3dLocate", "Locate", locate_width, false, pk::TEXT);
+        button(tree, state, actions, "Btn_Skin3dInspect", "Import", import_width, false, pk::TEXT);
     }
     let sampler = app.world.get::<AnimatorStateMachine>(entity);
     let controller = app.world.get::<AnimatorController>(entity);
@@ -594,11 +604,10 @@ pub(crate) fn entity_section(tree: &mut UiTree, app: &App, state: &EditorState, 
     } else {
         let missing = issues.iter().any(|issue| issue.code == "ClipMissing");
         let row = field(tree, body, "Skin3dClip", "Animation Clip", w);
-        let label = if missing { format!("⚠ Missing Clip '{}' (Bind Pose)", skin.clip_name) } else { label_for_clip(&skin.clip_name).into() };
-        let picker = widgets::picker_field(tree, state, if !editable { "Skin3dClip::read" } else { "Pick_Skin3dClip" }, None, &label, state.open_menu == OpenMenu::Skin3dPicker);
+        let picker = widgets::picker_field(tree, state, if !editable { "Skin3dClip::read" } else { "Pick_Skin3dClip" }, None, label_for_clip(&skin.clip_name), state.open_menu == OpenMenu::Skin3dPicker);
         if missing { tree.set_style(picker, UiStyle { border_color: pk::WARN, ..tree.get(picker).unwrap().style }); }
         tree.add_child(row, picker);
-        if missing { wrapped(tree, body, "Skin3dClipMissing", &format!("ClipMissing · {label}"), width, pk::WARN); }
+        if missing { wrapped(tree, body, "Skin3dClipMissing", &format!("ClipMissing: {} · Using bind pose", skin.clip_name), width, pk::WARN); }
     }
     if editable {
         let flags = kit::row(tree, "Skin3dPlaybackFlags", 22.0, 4.0, [0.0, 0.0]);

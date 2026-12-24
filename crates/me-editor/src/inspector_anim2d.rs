@@ -1,5 +1,5 @@
 //! Animation Player 2D Inspector and shared Animator graph asset authoring.
-use crate::{insp_widgets::{checkbox_box, component_header, section_body}, kit, state::{EditorState, FocusPanel}, theme_ext::{pk, hex}, timeline_2d_actions as tl, tool_state::AnimatorSelection};
+use crate::{insp_widgets::{self as widgets, section_body}, kit, state::{EditorState, FocusPanel}, theme_ext::{pk, hex}, timeline_2d_actions as tl, tool_state::AnimatorSelection};
 use me_anim::{AnimatorController, AnimatorParamValue, ConditionOp, anim2d::{ClipRef, ControllerRef}};
 use me_app::App;
 use me_asset::ImporterKind;
@@ -407,53 +407,47 @@ fn line(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, color: [f32; 
 
 fn reference_name(path: &str) -> &str { path.rsplit('/').next().filter(|name| !name.is_empty()).unwrap_or("Asset") }
 
+fn player_picker(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, label: &str, value: &str, open_button: Option<&str>) -> UiNodeId {
+    let controls = kit::measure(value, 12.0, FontKind::Sans).ceil() + 28.0 + open_button.map_or(0.0, |_| kit::text_btn_width("Open", false, false) + 4.0);
+    let (_, row) = widgets::property_rows(tree, parent, &format!("{id}Row"), label, controls, 4.0);
+    let open = state.open_menu == crate::state::OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(id);
+    let picker = widgets::picker_field(tree, state, id, None, value, open);
+    tree.add_child(row, picker);
+    if let Some(button_id) = open_button { button(tree, state, row, button_id, "Open", pk::INFO); }
+    picker
+}
+
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, width: f32) {
     let Some(player) = app.world.get::<AnimationPlayer2D>(entity) else { return };
     let folded = state.canvas_fields_folded.contains("Fold_AnimPlayer2D");
-    component_header(tree, state, parent, "Fold_AnimPlayer2D", Some((ic::HISTORY, pk::IC_ANIM)), "Animation Player 2D", !folded, None);
+    let toggle = widgets::component_header_checkable(tree, state, parent, "Fold_AnimPlayer2D", "Chk_Anim2dEnabled", player.enabled, Some((ic::HISTORY, pk::IC_ANIM)), "Animation Player 2D", !folded, "");
+    if !crate::inspector_actions::components::edit_lock(state, entity).is_empty() { widgets::disable_checkbox(tree, toggle); }
     if folded { return; }
     let body = section_body(tree, "Anim2dInspector");
     tree.add_child(parent, body);
-    for (id, label, checked) in [("Chk_Anim2dEnabled", "Enabled", player.enabled), ("Chk_Anim2dPlayOnAwake", "Play On Awake", player.play_on_awake)] {
-        let row = kit::row(tree, format!("{id}_Row"), 22.0, 5.0, [0.0; 2]);
-        tree.add_child(body, row);
-        let label = kit::text(tree, format!("{id}::label"), label, 12.0, pk::TEXT, FontKind::Sans, Some(96.0));
-        tree.add_child(row, label);
-        let checkbox = checkbox_box(tree, id, checked);
-        tree.add_child(row, checkbox);
-    }
-    let speed = kit::row(tree, "Anim2dSpeed", 22.0, 6.0, [0.0; 2]);
-    tree.add_child(body, speed);
-    line(tree, speed, "Anim2dSpeed::label", "Speed", pk::MUTED);
-    field(tree, state, speed, "Input_Anim2dSpeed", 58.0, &player.speed.to_string());
-    let narrow = width < 260.0;
-    crate::insp_widgets::compact_inspector_section(tree, body, width);
+    widgets::checkbox_row(tree, body, "Chk_Anim2dPlayOnAwake", "Play On Awake", player.play_on_awake);
+    let speed = widgets::prop_row(tree, body, "Anim2dSpeed", "Speed");
+    let [left, _, right, _] = tree.get(body).unwrap().style.padding_sides();
+    let row = tree.get(speed).unwrap();
+    let caption = tree.get(row.children[0]).unwrap().style.width.unwrap_or_default();
+    let value_width = widgets::inspector_available_width(tree, body).min(width) - left - right - caption - row.style.gap;
+    field(tree, state, speed, "Input_Anim2dSpeed", value_width.max(0.0), &player.speed.to_string());
     let (mode, asset) = match &player.driver {
         AnimationDriver2D::Unassigned => ("Unassigned", None),
-        AnimationDriver2D::Timeline(clip) => ("Timeline Clip", Some(("Slot_Anim2dClip", clip.path.as_str(), state.anim2d.documents.contains_key(&clip.guid) && !state.anim2d.motion_missing, "Btn_Anim2dOpenClip"))),
-        AnimationDriver2D::Animator(ctrl) => ("Animator Controller", Some(("Slot_Anim2dController", ctrl.path.as_str(), state.animator2d.docs.contains_key(&ctrl.guid) && !state.animator2d.missing, "Btn_Anim2dOpenController"))),
+        AnimationDriver2D::Timeline(clip) => ("Timeline Clip", Some(("Slot_Anim2dClip", "Clip", clip.path.as_str(), state.anim2d.documents.contains_key(&clip.guid) && !state.anim2d.motion_missing, "Btn_Anim2dOpenClip"))),
+        AnimationDriver2D::Animator(ctrl) => ("Animator Controller", Some(("Slot_Anim2dController", "Controller", ctrl.path.as_str(), state.animator2d.docs.contains_key(&ctrl.guid) && !state.animator2d.missing, "Btn_Anim2dOpenController"))),
     };
-    let driver = kit::row(tree, "Anim2dDriver", 22.0, 4.0, [0.0; 2]);
-    tree.add_child(body, driver);
-    line(tree, driver, "Anim2dDriver::label", "Driver", pk::MUTED);
-    button(tree, state, driver, "Seg_Anim2dDriver", &format!("{mode} ▾"), pk::HI);
-    for (id, label) in [("Slot_Anim2dClip", "Clip…"), ("Slot_Anim2dController", "Controller…")] {
-        if asset.is_none_or(|(assigned, _, _, _)| id != assigned) {
-            let row = if narrow {
-                let row = kit::row(tree, format!("{id}Row"), 22.0, 0.0, [0.0; 2]);
-                tree.add_child(body, row);
-                row
-            } else { driver };
-            button(tree, state, row, id, label, pk::MUTED);
-        }
+    player_picker(tree, state, body, "Seg_Anim2dDriver", "Driver", mode, None);
+    for (id, label) in [("Slot_Anim2dClip", "Clip"), ("Slot_Anim2dController", "Controller")] {
+        if asset.is_none_or(|(assigned, ..)| id != assigned) { player_picker(tree, state, body, id, label, "Unassigned", None); }
     }
-    if let Some((id, path, ok, open)) = asset {
-        let row = kit::row(tree, "Anim2dAsset", 22.0, 4.0, [0.0; 2]);
-        tree.add_child(body, row);
-        let label = if ok { short(reference_name(path), if narrow { 15 } else { 24 }) } else { "Relink Asset…".into() };
-        button(tree, state, row, id, &label, if ok { pk::TEXT } else { pk::ERR });
-        if ok { button(tree, state, row, open, "Open", pk::INFO); }
-        else { line(tree, row, "Anim2dAsset::error", "MotionMissing", pk::ERR); }
+    if let Some((id, label, path, ok, open)) = asset {
+        let picker = player_picker(tree, state, body, id, label, if ok { reference_name(path) } else { "Relink Asset…" }, ok.then_some(open));
+        if !ok {
+            let style = &mut tree.get_mut(picker).unwrap().style;
+            if style.border_color != pk::PINK { style.border_color = pk::ERR; }
+            line(tree, body, "Anim2dAsset::error", "MotionMissing", pk::ERR);
+        }
     }
     let binding = kit::row(tree, "Anim2dBindings", 24.0, 6.0, [0.0; 2]);
     tree.add_child(body, binding);

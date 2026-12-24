@@ -1,7 +1,7 @@
 //! Reusable Inspector-style form widgets: collapsible component headers, labeled rows,
 //! checkboxes, dropdown pickers, color swatch buttons, sliders with second-pass fill/thumb, and number formatting.
 
-use crate::kit;
+use crate::{inspector_style as style, kit};
 use crate::state::EditorState;
 use crate::theme_ext::pk;
 use me_ui::icons::lucide as ic;
@@ -11,130 +11,101 @@ pub const LABEL_W: f32 = 96.0;
 pub const FIELD_H: f32 = 24.0;
 
 #[allow(clippy::too_many_arguments)]
-pub fn component_header(
-    tree: &mut UiTree,
-    state: &EditorState,
-    parent: UiNodeId,
-    fold_id: &str,
-    icon_spec: Option<(char, [f32; 4])>,
-    title: &str,
-    open: bool,
-    action: Option<(&str, char)>,
-) {
-    let line = kit::hline(tree, format!("{fold_id}::top"));
-    tree.add_child(parent, line);
-    let h = tree.spawn(
-        fold_id,
-        WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
-        UiStyle {
-            direction: FlexDir::Row,
-            height: Some(28.0),
-            gap: 6.0,
-            pad: Some([6.0, 0.0, 8.0, 0.0]),
-            corner_radius: 0.0,
-            fill_color: if state.audio.keyboard.as_deref() == Some(fold_id) { pk::PRESSED } else if state.hovered == fold_id { pk::HOVER } else { crate::inspector_style::HEADER },
-            align_items: Some(Align::Center),
-            flex_shrink: 0.0,
-            ..Default::default()
-        },
-    );
-    let chev = kit::icon(tree, format!("{fold_id}::chev"), if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }, 12.0, pk::MUTED);
-    tree.add_child(h, chev);
-    if let Some((g, c)) = icon_spec {
-        let i = kit::icon(tree, format!("{fold_id}::ic"), g, 13.5, c);
-        tree.add_child(h, i);
-    }
-    let t = kit::text_grow(tree, format!("{fold_id}::lbl"), title, 12.0, pk::HI, FontKind::SansSemibold);
-    tree.add_child(h, t);
-    if let Some((id, g)) = action {
-        let b = kit::icon_btn(tree, state, id, g, 22.0, 13.0, false, pk::TEXT);
-        tree.add_child(h, b);
-    }
-    tree.add_child(parent, h);
+pub fn component_header(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, fold_id: &str, icon_spec: Option<(char, [f32; 4])>, title: &str, open: bool, action: Option<(&str, char)>) {
+    fold_header(tree, state, parent, fold_id, icon_spec, title, open, action, None, false);
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn component_header_checkable(
-    tree: &mut UiTree,
-    state: &EditorState,
-    parent: UiNodeId,
-    fold_id: &str,
-    check_id: &str,
-    checked: impl Into<Option<bool>>,
-    icon_spec: Option<(char, [f32; 4])>,
-    title: &str,
-    open: bool,
-    menu_id: &str,
-) -> UiNodeId {
-    let line = kit::hline(tree, format!("{fold_id}::top"));
+pub fn component_header_checkable(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, fold_id: &str, check_id: &str, checked: impl Into<Option<bool>>,
+    icon_spec: Option<(char, [f32; 4])>, title: &str, open: bool, menu_id: &str) -> UiNodeId {
+    let action = (!menu_id.is_empty()).then_some((menu_id, ic::MORE_VERTICAL));
+    fold_header(tree, state, parent, fold_id, icon_spec, title, open, action, Some((check_id, checked.into())), false).unwrap()
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn group_header(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, icon: Option<(char, [f32; 4])>, title: &str, open: bool, check: Option<(&str, bool)>) {
+    fold_header(tree, state, parent, id, icon, title, open, None, check.map(|(key, value)| (key, Some(value))), true);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn fold_header(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, icon: Option<(char, [f32; 4])>, title: &str, open: bool,
+    action: Option<(&str, char)>, check: Option<(&str, Option<bool>)>, group: bool) -> Option<UiNodeId> {
+    let line = kit::hline(tree, format!("{id}::top"));
+    tree.get_mut(line).unwrap().style.fill_color = style::EDGE;
     tree.add_child(parent, line);
-    let h = tree.spawn(
-        fold_id,
-        WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
-        UiStyle {
-            direction: FlexDir::Row,
-            height: Some(28.0),
-            gap: 6.0,
-            pad: Some([6.0, 0.0, 8.0, 0.0]),
-            corner_radius: 0.0,
-            fill_color: if state.hovered == fold_id { pk::HOVER } else { crate::inspector_style::HEADER },
-            align_items: Some(Align::Center),
-            flex_shrink: 0.0,
-            ..Default::default()
-        },
-    );
-    let chev = kit::icon(tree, format!("{fold_id}::chev"), if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }, 12.0, pk::MUTED);
+    let focused = state.audio.keyboard.as_deref() == Some(id) || state.canvas_controls.focus.as_deref() == Some(id);
+    let fill = if state.hovered == id { style::HEADER_HOVER } else if group { style::GROUP } else { style::HEADER };
+    let left = if group { 10.0 } else { 4.0 };
+    let h = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
+        direction: FlexDir::Row, height: Some(if group { style::GROUP_H } else { style::HEADER_H }), gap: 4.0, pad: Some([left, 0.0, 4.0, 0.0]),
+        align_items: Some(Align::Center), flex_shrink: 0.0, corner_radius: 0.0, fill_color: fill,
+        border_width: if focused { 2.0 } else { 0.0 }, border_color: if focused { pk::PINK } else { fill }, ..Default::default()
+    });
+    tree.get_mut(h).unwrap().accessible_label = Some(title.into());
+    let chev = kit::icon(tree, format!("{id}::chev"), if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }, 12.0, pk::TEXT);
     tree.add_child(h, chev);
-    let checked = checked.into();
-    let cb = checkbox_value(tree, check_id, checked, true);
-    let checked = checked != Some(false);
-    tree.add_child(h, cb);
-    if let Some((g, c)) = icon_spec {
-        let i = kit::icon(tree, format!("{fold_id}::ic"), g, 13.5, if checked { c } else { pk::DIM });
+    let toggle = check.map(|(name, value)| {
+        let cb = checkbox_value(tree, name, value, !name.ends_with("::readonly"));
+        let node = tree.get_mut(cb).unwrap();
+        node.accessible_label = Some(format!("Enable {title}"));
+        node.style.hit_test_transparent = false;
+        tree.add_child(h, cb);
+        cb
+    });
+    let enabled = !matches!(check, Some((_, Some(false))));
+    if let Some((glyph, color)) = icon {
+        let i = kit::icon(tree, format!("{id}::ic"), glyph, 13.5, if enabled { color } else { pk::DIM });
         tree.add_child(h, i);
     }
-    let slots = 14.0 + 16.0 + 20.0 + 12.0
-        + if icon_spec.is_some() { 17.5 + 6.0 } else { 0.0 }
-        + if menu_id.is_empty() { 0.0 } else { 22.0 + 6.0 };
-    let available = inspector_available_width(tree, parent) - slots;
-    let color = if checked { pk::HI } else { pk::MUTED };
-    let t = if kit::measure(title, 12.0, FontKind::SansSemibold) + 2.0 <= available {
-        kit::text_grow(tree, format!("{fold_id}::lbl"), title, 12.0, color, FontKind::SansSemibold)
-    } else {
-        let column = tree.spawn(format!("{fold_id}::title"), WidgetKind::Panel, UiStyle { width: Some(0.0), flex_grow: 1.0, gap: 0.0, ..Default::default() });
-        crate::canvas_binding_ui::wrapped_label_size(tree, column, &format!("{fold_id}::lbl"), title, color, (available - 2.0).max(1.0), 12.0);
-        let height = (tree.get(column).unwrap().children.len() as f32 * 18.0 + 4.0).max(28.0);
-        tree.set_style(h, UiStyle { height: Some(height), ..tree.get(h).unwrap().style });
-        column
+    let color = if !enabled { pk::MUTED } else if group { pk::TEXT } else { pk::HI };
+    // Measure the actual fixed slots. Long asset names may elide, but cannot push the menu off screen.
+    let [pad_l, _, pad_r, _] = tree.get(parent).unwrap().style.padding_sides();
+    let slots = tree.get(h).unwrap().children.iter().map(|&item| tree.get(item).unwrap().style.width.unwrap() + 4.0).sum::<f32>();
+    let available = (inspector_available_width(tree, parent) - pad_l - pad_r - left - 4.0 - slots - if action.is_some() { 26.0 } else { 0.0 }).max(1.0);
+    let fits = |s: &str| kit::measure(s, 12.0, FontKind::SansSemibold) + 2.0 <= available;
+    let split = if fits(title) { None } else {
+        title.match_indices(' ').map(|(at, _)| at).take_while(|&at| fits(&title[..at])).last().or_else(|| title.find(' '))
     };
-    tree.add_child(h, t);
-    if !menu_id.is_empty() {
-        let b = kit::icon_btn(tree, state, menu_id, ic::MORE_VERTICAL, 22.0, 13.0, false, pk::TEXT);
-        tree.add_child(h, b);
+    let label = if let Some(at) = split {
+        let column = tree.spawn(format!("{id}::title"), WidgetKind::Panel, UiStyle { width: Some(0.0), flex_grow: 1.0, ..Default::default() });
+        for (suffix, text) in [("", &title[..at]), ("::line_1", &title[at + 1..])] {
+            let line = kit::text(tree, format!("{id}::lbl{suffix}"), text, 12.0, color, FontKind::SansSemibold, Some(available));
+            tree.add_child(column, line);
+        }
+        tree.set_style(h, UiStyle { height: Some(40.0), ..tree.get(h).unwrap().style });
+        column
+    } else { kit::text_grow(tree, format!("{id}::lbl"), title, 12.0, color, FontKind::SansSemibold) };
+    tree.add_child(h, label);
+    if let Some((key, glyph)) = action {
+        let button = kit::icon_btn(tree, state, key, glyph, 22.0, 13.0, false, pk::TEXT);
+        tree.add_child(h, button);
     }
     tree.add_child(parent, h);
-    cb
+    toggle
 }
 
 pub(crate) fn section_fold(tree: &mut UiTree, state: &EditorState, body: UiNodeId, id: &str, title: &str, open: bool) -> bool {
     let bar = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
-        direction: FlexDir::Row, height: Some(22.0), flex_shrink: 0.0, pad: Some([7.0, 0.0, 6.0, 0.0]),
-        align_items: Some(Align::Center), corner_radius: 1.0,
-        fill_color: if state.hovered == id { pk::INPUT_BORDER } else { pk::PRESSED }, ..Default::default()
+        direction: FlexDir::Row, height: Some(style::GROUP_H), flex_shrink: 0.0, gap: 4.0, pad: Some([2.0, 0.0, 4.0, 0.0]),
+        align_items: Some(Align::Center), corner_radius: 2.0,
+        fill_color: if state.hovered == id { style::HEADER_HOVER } else { style::GROUP }, ..Default::default()
     });
     let text = kit::text_grow(tree, format!("{id}::label"), title, 12.0, pk::HI, FontKind::SansSemibold);
     let arrow = kit::icon(tree, format!("{id}::chevron"), if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }, 12.0, pk::TEXT);
-    tree.add_child(bar, text);
+    tree.get_mut(bar).unwrap().accessible_label = Some(title.into());
     tree.add_child(bar, arrow);
+    tree.add_child(bar, text);
     tree.add_child(body, bar);
     open
 }
+
+const SECTION_PAD: [f32; 4] = [18.0, 6.0, 12.0, 8.0];
 
 pub fn section_body(tree: &mut UiTree, name: &str) -> UiNodeId {
     tree.spawn(
         name,
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Column, gap: 5.0, pad: Some([18.0, 2.0, 12.0, 10.0]), corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() },
+        UiStyle { direction: FlexDir::Column, gap: 5.0, pad: Some(SECTION_PAD), corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() },
     )
 }
 
@@ -149,8 +120,8 @@ pub(crate) fn inspector_available_width(tree: &UiTree, parent: UiNodeId) -> f32 
 
 pub(crate) fn compact_inspector_section(tree: &mut UiTree, parent: UiNodeId, width: f32) {
     let Some(style) = tree.get(parent).map(|node| node.style) else { return };
-    if style.pad == Some([18.0, 2.0, 12.0, 10.0]) && width < 300.0 {
-        let pad = if width < 260.0 { [8.0, 2.0, 8.0, 8.0] } else { [12.0, 2.0, 8.0, 8.0] };
+    if style.pad == Some(SECTION_PAD) && width < 300.0 {
+        let pad = [if width < 260.0 { 8.0 } else { 12.0 }, 6.0, 8.0, 8.0];
         tree.set_style(parent, UiStyle { pad: Some(pad), ..style });
     }
 }
@@ -200,7 +171,7 @@ pub(crate) fn checkbox_value(tree: &mut UiTree, id: &str, value: Option<bool>, e
     if value.is_none() {
         let mark = tree.get(control).unwrap().children[0];
         let line = tree.spawn(format!("{id}::mixed"), WidgetKind::Panel, UiStyle { width: Some(9.0), height: Some(2.0), corner_radius: 0.0, flex_shrink: 0.0,
-            hit_test_transparent: true, fill_color: if enabled { pk::WHITE } else { pk::MUTED }, ..Default::default() });
+            hit_test_transparent: true, fill_color: if enabled { pk::PINK } else { pk::MUTED }, ..Default::default() });
         tree.add_child(mark, line);
     }
     control
@@ -216,20 +187,36 @@ pub(crate) fn checkbox_control(tree: &mut UiTree, id: &str, checked: bool, enabl
     let mark = tree.spawn(
         format!("{id}::mark"), WidgetKind::Panel,
         UiStyle { width: Some(16.0), height: Some(16.0), corner_radius: 3.0, border_width: 1.0,
-            border_color: if !enabled { pk::DIM } else if checked { pk::PINK } else { pk::INPUT_BORDER },
-            fill_color: if !enabled { pk::INPUT } else if checked { pk::PINK } else { pk::INPUT },
+            border_color: if !enabled { style::OUTLINE } else if checked { pk::PINK } else { pk::DIM },
+            fill_color: if !enabled { style::GROUP } else if checked { pk::PINK } else { style::INPUT },
             align_items: Some(Align::Center), justify: Some(Align::Center), hit_test_transparent: true, ..Default::default() },
     );
     tree.add_child(b, mark);
     if checked {
-        let ck = kit::icon(tree, format!("{id}::ck"), ic::CHECK, 11.0, if enabled { pk::WHITE } else { pk::MUTED });
+        let ck = kit::icon(tree, format!("{id}::ck"), ic::CHECK, 12.0, if enabled { pk::TITLE } else { pk::MUTED });
         tree.add_child(mark, ck);
     }
     b
 }
 
+pub(crate) fn disable_checkbox(tree: &mut UiTree, control: UiNodeId) {
+    let node = tree.get_mut(control).unwrap();
+    node.kind = WidgetKind::Panel;
+    // A disabled title switch must absorb clicks so the parent does not fold.
+    node.style.hit_test_transparent = false;
+    let mark = node.children[0];
+    let mark = tree.get_mut(mark).unwrap();
+    mark.style.fill_color = style::GROUP;
+    mark.style.border_color = style::OUTLINE;
+    if let Some(&child) = mark.children.first() {
+        let glyph = tree.get_mut(child).unwrap();
+        if matches!(glyph.kind, WidgetKind::Icon { .. }) { glyph.style.text_color = pk::MUTED; }
+        else { glyph.style.fill_color = pk::MUTED; }
+    }
+}
+
 pub fn checkbox_row(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, checked: bool) {
-    let r = property_rows(tree, parent, &format!("{id}_Row"), label, 20.0, 4.0).1;
+    let r = checkbox_property(tree, parent, &format!("{id}_Row"), label, 0.0);
     let cb = checkbox_box(tree, id, checked);
     tree.add_child(r, cb);
 }
@@ -258,12 +245,12 @@ pub fn field_box(tree: &mut UiTree, id: &str, hover: bool) -> UiNodeId {
             flex_grow: 1.0,
             width: Some(0.0),
             height: Some(FIELD_H),
-            gap: 6.0,
-            pad: Some([8.0, 0.0, 6.0, 0.0]),
-            corner_radius: 4.0,
+            gap: 3.0,
+            pad: Some([5.0, 0.0, 4.0, 0.0]),
+            corner_radius: 2.0,
             border_width: 1.0,
-            border_color: if hover { pk::MUTED } else { pk::INPUT_BORDER },
-            fill_color: pk::INPUT,
+            border_color: if hover { pk::MUTED } else { style::OUTLINE },
+            fill_color: style::INPUT,
             align_items: Some(Align::Center),
             ..Default::default()
         },
@@ -271,7 +258,11 @@ pub fn field_box(tree: &mut UiTree, id: &str, hover: bool) -> UiNodeId {
 }
 
 pub fn picker_field(tree: &mut UiTree, state: &EditorState, id: &str, lead: Option<(char, [f32; 4])>, value: &str, open: bool) -> UiNodeId {
-    let f = field_box(tree, id, open || state.hovered == id);
+    let f = field_box(tree, id, state.hovered == id);
+    let node = tree.get_mut(f).unwrap();
+    node.style.fill_color = style::PICKER;
+    if open { node.style.border_color = pk::PINK; }
+    node.accessible_label = Some(value.into());
     if let Some((g, c)) = lead {
         let i = kit::icon(tree, format!("{id}::ic"), g, 13.0, c);
         tree.add_child(f, i);
@@ -372,7 +363,7 @@ pub(crate) fn slider_rail(tree: &mut UiTree, r: UiNodeId, id: &str) {
     let track = tree.spawn(
         format!("{id}::track"),
         WidgetKind::Panel,
-        UiStyle { flex_grow: 1.0, height: Some(3.0), corner_radius: 1.5, fill_color: crate::inspector_style::EDGE, ..Default::default() },
+        UiStyle { flex_grow: 1.0, height: Some(3.0), corner_radius: 1.5, fill_color: style::TRACK, ..Default::default() },
     );
     tree.add_child(hit, track);
     tree.add_child(r, hit);
@@ -448,7 +439,7 @@ pub(crate) fn number_text(tree: &mut UiTree, state: &EditorState, row: UiNodeId,
     let field = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
         direction: FlexDir::Row, width: Some(if grow { 0.0 } else { 60.0 }), height: Some(FIELD_H),
         flex_grow: if grow { 1.0 } else { 0.0 }, flex_shrink: 0.0, align_items: Some(Align::Center), gap: 3.0,
-        pad: Some([4.0, 0.0, 3.0, 0.0]), corner_radius: 2.0, border_width: 1.0, clip_children: true,
+        pad: Some([4.0, 0.0, if axis.is_some() { 3.0 } else { 5.0 }, 0.0]), corner_radius: 2.0, border_width: 1.0, clip_children: true,
         border_color: if invalid { pk::ERR } else if editing || focused { pk::PINK } else if state.hovered == id { pk::MUTED } else { pk::INPUT_BORDER },
         fill_color: pk::INPUT, ..Default::default()
     });
@@ -492,7 +483,7 @@ pub(crate) fn slider_marks(tree: &mut UiTree, id: UiNodeId, w: f32, h: f32, t: f
     let fill = tree.spawn(
         "SliderFill::fill",
         WidgetKind::Panel,
-        UiStyle { width: Some((w * t).max(2.0)), height: Some(3.0), corner_radius: 1.5, fill_color: crate::theme_ext::hex(0x828282), hit_test_transparent: true, absolute_pos: Some([0.0, h * 0.5 - 1.5]), ..Default::default() },
+        UiStyle { width: Some(w * t), height: Some(3.0), corner_radius: 1.5, fill_color: pk::PINK, hit_test_transparent: true, absolute_pos: Some([0.0, h * 0.5 - 1.5]), ..Default::default() },
     );
     let thumb = tree.spawn(
         "SliderFill::thumb",
@@ -520,7 +511,9 @@ pub(crate) fn shared_tab_control(id: &str) -> bool {
     number_control(id).is_some()
         || crate::inspector_2d::canvas_renderer::tab_control(id)
         || crate::mesh_inspector::RENDERER_GROUPS.contains(&id)
-        || matches!(id, "Fold_Transform" | "CompMenu_Transform" | "InspUniformScaleBtn" | "Fold_Sprite" | "SpriteEnableToggle"
+        || matches!(id, "Fold_Transform" | "CompMenu_Transform" | "InspUniformScaleBtn"
+            | "Fold_MeshFilter" | "Fold_Mesh" | "Fold_Material" | "Fold_DirLight" | "Fold_PointLight" | "Fold_SpotLight"
+            | "Fold_Camera" | "Fold_Animator" | "Fold_Timeline" | "Fold_Sprite" | "SpriteEnableToggle"
             | "SpriteAssetPickBtn" | "SpritePingAssetBtn" | "OpenColor_Sprite" | "SpriteFlipXToggle" | "SpriteFlipYToggle"
             | "SortingLayerPickBtn" | "CanvasEdit_OrderInLayer" | "OrderDecBtn" | "OrderIncBtn" | "Particle2DFoldComponent"
             | crate::inspector_image_fill::native_size::BUTTON)

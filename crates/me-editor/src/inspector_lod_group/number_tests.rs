@@ -2,6 +2,7 @@ use super::*;
 use crate::{controls::EditorInputController, controls_ctx::hover_name, keyboard::EditorKeyInput, workspace::find_rect};
 use me_ecs::LocalTransform;
 use me_scene::TransactionLog;
+use me_ui::FlexDir;
 use winit::{event::{ElementState, MouseButton}, keyboard::{KeyCode, ModifiersState}};
 
 const THRESHOLD: &str = "LodGroup_Threshold_0";

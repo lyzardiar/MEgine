@@ -41,6 +41,25 @@ fn active_camera(app: &mut App) -> Option<Entity> {
 }
 
 #[test]
+fn first_collapse_keeps_the_rig_switch_and_tab_reaches_both_legacy_components() {
+    let (mut state, mut app, owner) = fixture();
+    state.focus_panel = FocusPanel::Inspector;
+    app.world.entity_mut(owner).insert((CameraStack2D::default(), VirtualCameraRig2D::default(), VirtualCamera2D::default()));
+    reset(&mut state);
+    set_folded(&mut state, owner, true);
+    assert!(!button(&state, &app, owner, "RemoveRig"));
+    assert_eq!(state.virtual_camera.order.borrow().as_slice(), ["Virtual2D_Fold", "Virtual2D_RigEnabled"]);
+    click_control(&mut state, &mut app, owner, "Fold");
+    assert!(button(&state, &app, owner, "RemoveRig"));
+    assert_eq!(focus_id(&state), Some("Virtual2D_Fold"));
+    for (shift, expected) in [(false, "Virtual2D_RigEnabled"), (false, "Virtual2D_CameraEnabled"), (true, "Virtual2D_RigEnabled")] {
+        assert!(key(&mut state, &mut app, Some(KeyCode::Tab), None, false, shift, false));
+        assert_eq!(focus_id(&state), Some(expected));
+    }
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 0);
+}
+
+#[test]
 fn sole_screen_camera_keeps_its_output_and_rig_has_independent_history() {
     let (mut state, mut app, owner) = fixture();
     state.focus_panel = FocusPanel::Inspector;

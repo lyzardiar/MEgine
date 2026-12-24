@@ -1,8 +1,8 @@
-use crate::{kit, theme_ext::pk, state::{EditorState, FocusPanel}};
+use crate::{insp_widgets, kit, theme_ext::pk, state::{EditorState, FocusPanel}};
 use me_app::App;
-use me_ecs::{Entity, LocalTransform, World};
+use me_ecs::{Entity, World};
 use winit::keyboard::KeyCode;
-use me_render::{Camera3D, CameraProjection, CameraStack2D, RuntimeEntityBinding as Binding, VirtualCamera2D, VirtualCameraOutput2D, VirtualCameraRig2D, VirtualCameraView2D, interpolate_virtual_camera_2d};
+use me_render::{Camera3D, RuntimeEntityBinding as Binding, VirtualCamera2D, VirtualCameraOutput2D, VirtualCameraRig2D, VirtualCameraView2D, interpolate_virtual_camera_2d};
 use me_scene::{SceneName, TransactionBatch, virtual_camera_2d::{self as camera, VirtualCameraDiagnostics2D}};
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::cell::RefCell;
@@ -46,6 +46,12 @@ struct Draft {
 }
 
 pub(crate) fn reset(state: &mut EditorState) { state.virtual_camera = State::default(); }
+
+pub(crate) fn set_folded(state: &mut EditorState, owner: Entity, folded: bool) {
+    let ui = &mut state.virtual_camera;
+    if ui.owner != Some(owner) { *ui = State { owner: Some(owner), ..Default::default() }; }
+    ui.folded_for = folded.then_some(owner);
+}
 
 pub(crate) fn enter_play(state: &mut EditorState) {
     let ui = &mut state.virtual_camera;
@@ -195,24 +201,34 @@ impl Panel<'_> {
         let id = format!("{PREFIX}{name}");
         let draft = self.focused.then(|| self.state.virtual_camera.draft.as_ref()).flatten().filter(|draft| draft.field == id);
         let value = draft.map_or_else(|| value.to_string(), |draft| draft.text.clone());
-        self.button(name, &format!("{label}  {value}"), enabled);
+        let row = insp_widgets::prop_row(self.tree, self.root, &format!("{id}::Row"), label);
+        let caption = self.tree.get(row).unwrap().children[0];
+        let style = self.tree.get(caption).unwrap().style;
+        let label_width = style.width.unwrap_or_default().max(kit::measure("Orthographic Size", 12.0, FontKind::Sans).ceil() + 2.0).min(self.width - 48.0);
+        self.tree.set_style(caption, UiStyle { width: Some(label_width.max(0.0)), flex_shrink: 0.0, ..style });
+        let field = insp_widgets::field_box(self.tree, &id, self.state.hovered == id);
+        let node = self.tree.get_mut(field).unwrap();
+        node.accessible_label = Some(format!("{label}: {value}"));
+        if self.focused && self.state.virtual_camera.focus.as_deref() == Some(&id) { node.style.border_color = pk::PINK; }
+        if enabled { self.state.virtual_camera.order.borrow_mut().push(id.clone()); }
+        else { node.kind = WidgetKind::Panel; }
+        let value_text = kit::text_grow(self.tree, format!("{id}::lbl"), &value, 12.0, if enabled { pk::TEXT } else { pk::MUTED }, FontKind::Sans);
+        self.tree.get_mut(value_text).unwrap().style.hit_test_transparent = true;
+        self.tree.add_child(field, value_text);
+        self.tree.add_child(row, field);
         if draft.is_some() && parsed(name, &value).is_none() { self.label("Invalid", "Enter a value within range"); }
     }
 }
 
 pub(crate) const ADD: &str = "AddComp_VirtualCamera2D";
 
-fn add_rig(world: &World, entity: Entity) -> bool {
-    world.get::<CameraStack2D>(entity).is_some() && world.get::<Camera3D>(entity).is_some_and(|camera| camera.projection == CameraProjection::Orthographic)
-}
-
 fn can_add(state: &EditorState, world: &World, entity: Entity) -> bool {
-    can_edit(state, entity) && world.get::<LocalTransform>(entity).is_some() && world.get::<me_scene::RectTransform>(entity).is_none()
-        && world.get::<VirtualCamera2D>(entity).is_none() && world.get::<VirtualCameraRig2D>(entity).is_none()
+    can_edit(state, entity) && world.get::<VirtualCamera2D>(entity).is_none() && world.get::<VirtualCameraRig2D>(entity).is_none()
+        && (camera::can_add_rig(world, entity) || camera::can_add_camera(world, entity))
 }
 
 pub(crate) fn entry(state: &EditorState, app: &App, target: Option<Entity>) -> crate::menu_engine::MenuEntry {
-    let label = if target.is_some_and(|e| add_rig(&app.world, e)) { "Virtual Camera Rig 2D" } else { "Virtual Camera 2D" };
+    let label = if target.is_some_and(|e| camera::can_add_rig(&app.world, e)) { "Virtual Camera Rig 2D" } else { "Virtual Camera 2D" };
     crate::menu_engine::item_ex(ADD, Some(me_ui::icons::lucide::VIDEO), label, "", target.is_some_and(|e| can_add(state, &app.world, e)), false)
 }
 
@@ -220,7 +236,7 @@ pub(crate) fn add(state: &mut EditorState, app: &mut App) {
     let target = if state.open_menu == crate::state::OpenMenu::Component { state.selected } else { state.inspected_entity() };
     state.close_menus();
     let Some(owner) = target.filter(|&e| can_add(state, &app.world, e)) else { return; };
-    let rig = add_rig(&app.world, owner);
+    let rig = camera::can_add_rig(&app.world, owner);
     state.commit_tx(app, TransactionBatch::set_virtual_camera_2d(owner, (!rig).then(VirtualCamera2D::default), rig.then(VirtualCameraRig2D::default)));
     if state.inspected_entity() == Some(owner) {
         state.focus_panel = FocusPanel::Inspector;
@@ -233,19 +249,33 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let world = &app.world;
     let camera = world.get::<VirtualCamera2D>(entity);
     let rig = world.get::<VirtualCameraRig2D>(entity);
-    if camera.is_none() && rig.is_none() { return; }
     let editable = can_edit(state, entity);
-    let add = if camera.is_none() && rig.is_none() {
-        if editable && camera::can_add_rig(world, entity) { Some(("AddRig", "Add Virtual Camera Rig 2D")) }
-        else if editable && camera::can_add_camera(world, entity) { Some(("AddCamera", "Add Virtual Camera 2D")) }
-        else { return; }
-    } else { None };
     let focused = state.virtual_camera.owner == Some(entity) && state.focus_panel == FocusPanel::Inspector;
+    let section = |tree: &mut UiTree| {
+        let root = tree.spawn("VirtualCamera2D_Section", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(outer), padding: 8.0, gap: 4.0, flex_shrink: 0.0, ..Default::default() });
+        tree.add_child(parent, root);
+        root
+    };
+    if camera.is_none() && rig.is_none() {
+        if editable && camera::can_add_rig(world, entity) {
+            let root = section(tree);
+            Panel { tree, root, state, focused, width: (outer - 16.0).max(24.0) }.button("AddRig", "Add Virtual Camera Rig 2D", true);
+        }
+        return;
+    }
     let open = state.virtual_camera.owner != Some(entity) || state.virtual_camera.folded_for != Some(entity);
-    let title = if rig.is_some() { "Virtual Camera Rig 2D" } else { "Virtual Camera 2D" };
+    let (title, check_id, enabled) = if let Some(rig) = rig { ("Virtual Camera Rig 2D", "Virtual2D_RigEnabled", rig.enabled) }
+        else { ("Virtual Camera 2D", "Virtual2D_CameraEnabled", camera.is_some_and(|camera| camera.enabled)) };
     let fold = "Virtual2D_Fold";
-    crate::insp_widgets::component_header(tree, state, parent, fold, Some((me_ui::icons::lucide::VIDEO, pk::IC_CAMERA)), title, open, None);
+    let check = insp_widgets::component_header_checkable(tree, state, parent, fold, check_id, enabled, Some((me_ui::icons::lucide::VIDEO, pk::IC_CAMERA)), title, open, "");
+    if !editable { insp_widgets::disable_checkbox(tree, check); }
+    else if focused && state.virtual_camera.focus.as_deref() == Some(check_id) {
+        let style = &mut tree.get_mut(check).unwrap().style;
+        style.border_color = pk::PINK;
+        style.border_width = 1.0;
+    }
     state.virtual_camera.order.borrow_mut().push(fold.into());
+    if editable { state.virtual_camera.order.borrow_mut().push(check_id.into()); }
     if focused && state.virtual_camera.focus.as_deref() == Some(fold) {
         let header = *tree.get(parent).unwrap().children.last().unwrap();
         let style = &mut tree.get_mut(header).unwrap().style;
@@ -253,16 +283,11 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         style.border_width = 1.0;
     }
     if !open { return; }
-    let root = tree.spawn("VirtualCamera2D_Section", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(outer), padding: 8.0, gap: 4.0, flex_shrink: 0.0, ..Default::default() });
-    tree.add_child(parent, root);
+    let root = section(tree);
     let mut panel = Panel { tree, root, state, focused, width: (outer - 16.0).max(24.0) };
-    if let Some((id, title)) = add {
-        panel.button(id, title, true);
-        return;
-    }
     if state.is_playing { panel.label("ReadOnly", if state.is_paused { "Read only · Paused" } else { "Read only · Play" }); }
     if let Some(camera) = camera {
-        panel.button("CameraEnabled", if camera.enabled { "Enabled  ✓" } else { "Enabled  □" }, editable);
+        if rig.is_some() { panel.button("CameraEnabled", if camera.enabled { "Camera Enabled  ✓" } else { "Camera Enabled  □" }, editable); }
         panel.number("Priority", "Priority", camera.priority, editable);
         panel.number("Size", "Orthographic Size", camera.orthographic_size, editable);
         if world.get::<Camera3D>(entity).is_some() {
@@ -289,7 +314,6 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             camera::winner(sampled.into_iter().filter_map(Result::ok), None).map_or_else(|| "Base fallback · No eligible virtual camera".into(),
                 |sample| format!("Edit destination · {}", name(world, Binding::Entity { entity: sample.identity.0, stable_id: sample.identity.1 })))
         };
-    panel.button("RigEnabled", if rig.enabled { "Enabled  ✓" } else { "Enabled  □" }, editable);
     let status_width = panel.width - 2.0; // kit::text adds 2 px to the measured text width.
     if kit::measure(&status, 11.0, FontKind::Sans) <= status_width {
         panel.label("Status", &status);
@@ -487,8 +511,7 @@ fn activate(state: &mut EditorState, app: &mut App, owner: Entity, field: &str, 
     }
     if commit(state, app, owner, virtual_camera, rig) && matches!(field, "RemoveCamera" | "RemoveRig") {
         let focus = if virtual_camera.is_some() || rig.is_some() { Some("Fold") }
-            else if camera::can_add_rig(&app.world, owner) { Some("AddRig") }
-            else if camera::can_add_camera(&app.world, owner) { Some("AddCamera") } else { None };
+            else if camera::can_add_rig(&app.world, owner) { Some("AddRig") } else { None };
         let folded_for = state.virtual_camera.folded_for.filter(|&entity| entity == owner);
         state.virtual_camera = State { owner: Some(owner), folded_for, focus: focus.map(|id| format!("{PREFIX}{id}")), reveal: true, ..State::default() };
     }

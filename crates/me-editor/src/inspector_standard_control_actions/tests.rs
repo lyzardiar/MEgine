@@ -379,7 +379,14 @@ fn standard_inspector_missing_parts_restore_and_narrow_geometry() {
     }
     let rail = ed.form(slider, 200.0);
     let track = rail.iter().find(|(_, n)| n.name == "Slider_SliderValue::Track").unwrap().1;
-    assert_eq!((track.computed_rect.height, track.style.corner_radius), (4.0, 0.0));
+    assert_eq!((track.computed_rect.height, track.style.corner_radius, track.style.fill_color), (3.0, 1.5, crate::inspector_style::TRACK));
+    let thumb = rail.iter().find(|(_, n)| n.name == "Slider_SliderValue::Thumb").unwrap().1;
+    let fill = rail.iter().find(|(_, n)| n.name == "Slider_SliderValue::Fill").unwrap().1;
+    assert_eq!((thumb.computed_rect.width, thumb.computed_rect.height, thumb.style.corner_radius), (12.0, 12.0, 6.0));
+    assert_eq!(fill.style.fill_color, crate::theme_ext::pk::PINK);
+    assert_eq!(track.style.gap, 0.0);
+    assert!((fill.computed_rect.x + fill.computed_rect.width - thumb.computed_rect.x).abs() < 0.1);
+    assert_eq!(hover_name(&rail, thumb.computed_rect.x + 6.0, thumb.computed_rect.y + 6.0), "Slider_SliderValue");
     let tree = ed.form(dropdown, 200.0);
     assert!(find_rect(&tree, "DropdownOptRow_7").is_some() && find_rect(&tree, "DropdownOptRow_8").is_none());
     let mut right = 0.0;
@@ -407,9 +414,10 @@ fn dropdown_option_fields_and_actions_fit_across_inspector_widths() {
         ..Default::default()
     };
     ed.app.world.get_mut::<UiDropdown>(owner).unwrap().options = vec![option; count];
+    ed.app.world.get_mut::<UiDropdown>(owner).unwrap().options[1].sprite_path.clear();
     for index in [1, count - 2] {
         ed.state.standard_dropdown_page = Some((owner, index / options::PAGE_SIZE));
-        for width in [200.0, 259.0, 260.0, 299.0, 300.0, 380.0] {
+        for width in [200.0, 259.0, 260.0, 299.0, 300.0, 320.0, 380.0, 440.0] {
             let tree = ed.form(owner, width);
             let card = find_rect(&tree, &format!("DropdownOptRow_{index}")).unwrap();
             let label = find_rect(&tree, &format!("DropdownOptRow_{index}::Label")).unwrap();
@@ -433,7 +441,11 @@ fn dropdown_option_fields_and_actions_fit_across_inspector_widths() {
             }
             let text = find_rect(&tree, &format!("Input_DropdownOptText_{index}")).unwrap();
             let sprite = find_rect(&tree, &format!("Pick_DropdownOptSprite_{index}")).unwrap();
-            if width < 300.0 { assert!(sprite.y >= text.y + text.height); }
+            if index == 1 {
+                let caption = find_rect(&tree, "Pick_DropdownOptSprite_1::lbl").unwrap();
+                assert!(caption.width >= crate::kit::measure("Sprite (Optional)", 12.0, me_ui::FontKind::Sans), "clipped at {width}px: {caption:?}");
+            }
+            if width <= 320.0 { assert!(sprite.y >= text.y + text.height); }
             else { assert_eq!(sprite.y + sprite.height * 0.5, text.y + text.height * 0.5); }
         }
     }

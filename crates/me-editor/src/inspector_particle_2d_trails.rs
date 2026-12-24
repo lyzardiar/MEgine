@@ -1,7 +1,7 @@
 //! Authoring controls for per-particle 2D trails.
 
 use super::{Issue, apply_fields, fields, settings, show_result, ui};
-use crate::{insp_widgets::{checkbox_box, compact_inspector_section, section_body}, kit, state::EditorState, theme_ext::{hex, pk}};
+use crate::{insp_widgets::{checkbox_control, compact_inspector_section, section_body}, kit, state::EditorState, theme_ext::pk};
 use me_app::App;
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
@@ -96,27 +96,23 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, wi
     let issue = issue.filter(|issue| issue.field.starts_with("trails."));
     let line = kit::hline(tree, "Particle2DFoldTrails::top");
     tree.add_child(parent, line);
-    let row = kit::row(tree, "Particle2DFoldTrails::header", 28.0, 6.0, [6.0, 8.0]);
+    let row = kit::row(tree, "Particle2DFoldTrails::header", crate::inspector_style::GROUP_H, 4.0, [10.0, 4.0]);
+    tree.get_mut(row).unwrap().style.fill_color = if state.hovered == FOLD { crate::inspector_style::HEADER_HOVER } else { crate::inspector_style::GROUP };
     let fold = tree.spawn(FOLD, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
-        direction: FlexDir::Row, align_items: Some(Align::Center), gap: 6.0, height: Some(26.0), flex_grow: 1.0,
-        fill_color: if state.hovered == FOLD { pk::HOVER } else { pk::CLEAR }, ..Default::default()
+        direction: FlexDir::Row, align_items: Some(Align::Center), gap: 4.0, height: Some(crate::inspector_style::GROUP_H), flex_grow: 1.0, ..Default::default()
     });
     tree.get_mut(fold).unwrap().accessible_label = Some("Trails".into());
-    let arrow = kit::icon(tree, "Particle2DFoldTrails::chev", if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }, 12.0, pk::MUTED);
+    let arrow = kit::icon(tree, "Particle2DFoldTrails::chev", if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }, 12.0, pk::TEXT);
     tree.add_child(fold, arrow);
-    let title = kit::text_grow(tree, "Particle2DFoldTrails::label", "Trails", 12.0, pk::HI, FontKind::SansSemibold);
+    let title = kit::text_grow(tree, "Particle2DFoldTrails::label", "Trails", 12.0, pk::TEXT, FontKind::SansSemibold);
     tree.add_child(fold, title);
     tree.add_child(row, fold);
-    let check = checkbox_box(tree, ENABLED, value.trails.is_some());
-    let style = tree.get(check).unwrap().style;
-    tree.set_style(check, UiStyle { width: Some(20.0), height: Some(20.0), ..style });
-    let node = tree.get_mut(check).unwrap();
-    node.accessible_label = Some("Enable Trails".into());
-    if !editable { node.kind = WidgetKind::Panel; }
+    let check = checkbox_control(tree, ENABLED, value.trails.is_some(), editable);
+    tree.get_mut(check).unwrap().accessible_label = Some("Enable Trails".into());
     tree.add_child(row, check);
     if overridden {
         let stripe = tree.spawn("Particle2DFoldTrails::override", WidgetKind::Panel, UiStyle {
-            absolute_pos: Some([0.0, 0.0]), width: Some(3.0), height: Some(28.0), fill_color: hex(0x4CA6FF), ..Default::default()
+            absolute_pos: Some([0.0, 0.0]), width: Some(3.0), height: Some(crate::inspector_style::GROUP_H), fill_color: pk::PREFAB_BLUE, ..Default::default()
         });
         tree.add_child(row, stripe);
     }

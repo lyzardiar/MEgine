@@ -3,7 +3,7 @@
 use super::{COLOR, FOLDS, Issue, LIGHT_MODE_LIT, LIGHT_MODE_UNLIT, MENU, RING_CHOICES, RING_MODE, SPRITE, collision, fields, flipbook, ring_index, settings, sprite_ref, sub_emitters, trails};
 use crate::{
     canvas_preview::SpriteAssetProblem,
-    insp_widgets::{checkbox_control, color_swatch_btn, component_header, component_header_checkable, field_box, picker_field, section_body},
+    insp_widgets::{checkbox_control, color_swatch_btn, component_header_checkable, field_box, group_header, picker_field, section_body},
     kit, lighting_2d_actions, state::{EditorState, OpenMenu}, theme_ext::pk,
 };
 use me_app::App;
@@ -57,7 +57,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         let issue = visible_issue.as_ref().filter(|issue| group_of(&issue.field) == index);
         let flipbook = title == "Flipbook";
         if title == "Collision" {
-            component_header_checkable(tree, state, parent, &id, "Particle2DCollisionEnabled", value.collision.enabled, None, title, open, "");
+            group_header(tree, state, parent, &id, None, title, open, Some(("Particle2DCollisionEnabled", value.collision.enabled)));
             if !editable { lock(tree, "Particle2DCollisionEnabled"); }
             let header = *tree.get(parent).unwrap().children.last().unwrap();
             let counts = collision::layers(state, app).unwrap_or_default();
@@ -70,15 +70,12 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             let node = kit::text(tree, "Particle2DFoldCollision::badge", &badge, 10.0, if badge.contains('!') || badge.contains("No Match") { pk::WARN } else { pk::MUTED }, FontKind::Sans, None);
             tree.add_child(header, node);
         } else if title == "Limit Velocity" {
-            let checkbox = component_header_checkable(tree, state, parent, &id, "Particle2DLimitVelocityEnabled", value.limit_velocity.enabled, None, title, open, "");
-            let style = &mut tree.get_mut(checkbox).unwrap().style;
-            style.width = Some(20.0);
-            style.height = Some(20.0);
+            group_header(tree, state, parent, &id, None, title, open, Some(("Particle2DLimitVelocityEnabled", value.limit_velocity.enabled)));
             if !editable { lock(tree, "Particle2DLimitVelocityEnabled"); }
         } else if title == "Noise" {
-            component_header_checkable(tree, state, parent, &id, "Particle2DNoiseEnabled", value.noise.enabled, None, title, open, "");
+            group_header(tree, state, parent, &id, None, title, open, Some(("Particle2DNoiseEnabled", value.noise.enabled)));
             if !editable { lock(tree, "Particle2DNoiseEnabled"); }
-        } else { component_header(tree, state, parent, &id, if flipbook { Some((ic::LAYERS, pk::IC_CANVAS)) } else { issue.map(|_| (ic::CIRCLE_X, pk::ERR)) }, title, open, None); }
+        } else { group_header(tree, state, parent, &id, if flipbook { Some((ic::LAYERS, pk::IC_CANVAS)) } else { issue.map(|_| (ic::CIRCLE_X, pk::ERR)) }, title, open, None); }
         if flipbook && state.particle_inspector.prefab.differs(entity, me_scene::PrefabParticleField::Flipbook, authored) {
             let header = *tree.get(parent).unwrap().children.last().unwrap();
             flipbook::mark_override(tree, header);

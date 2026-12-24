@@ -24,10 +24,18 @@ pub(crate) const LAYER: &str = "ShapeSortingLayerPickBtn";
 pub(crate) const LIGHT: &str = "Pick_ShapeLightMode";
 pub(crate) const UV_MODE: &str = "Pick_ShapeEdgeUvMode";
 
+const NUMBER_WIDTH: f32 = 68.0;
+const AXIS_WIDTH: f32 = 9.0;
+const ROW_GAP: f32 = 3.0;
+const PAIR_WIDTH: f32 = 2.0 * (NUMBER_WIDTH + AXIS_WIDTH) + 4.0 * ROW_GAP;
+const REVERT_SPACE: f32 = crate::inspector_panel::prefab::FIELD_REVERT_WIDTH + 4.0;
+
 struct Form<'a> {
     tree: &'a mut UiTree,
     state: &'a EditorState,
     body: UiNodeId,
+    inner_width: f32,
+    label_width: f32,
     narrow: bool,
     editable: bool,
     error: Option<SplineShapeError>,
@@ -40,14 +48,19 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let style = tree.get(check).unwrap().style;
     tree.set_style(check, UiStyle { width: Some(20.0), height: Some(20.0), ..style });
     if !open { return; }
-    let narrow = widgets::inspector_available_width(tree, parent) < 230.0;
-    let body = tree.spawn("Fold_SpriteShape2DBody", WidgetKind::Panel, UiStyle {
-        direction: FlexDir::Column, gap: 4.0, pad: Some([2.0, 3.0, 2.0, 8.0]), flex_shrink: 0.0, ..Default::default()
-    });
+    let width = widgets::inspector_available_width(tree, parent);
+    let narrow = width < 230.0;
+    let body = widgets::section_body(tree, "Fold_SpriteShape2DBody");
+    widgets::compact_inspector_section(tree, body, width);
+    let style = tree.get(body).unwrap().style;
+    tree.set_style(body, UiStyle { gap: 4.0, ..style });
     tree.add_child(parent, body);
+    let [left, _, right, _] = style.padding_sides();
+    let inner_width = width - left - right;
+    let label_width = crate::inspector_style::label_width(width).min(inner_width - PAIR_WIDTH - REVERT_SPACE).max(80.0);
     let error = actions::diagnose(state, app, owner);
     let vertices = error.is_none().then(|| prepare_spline_shape_2d(&shape.control_points, shape.spline_params()).ok().map(|mesh| mesh.ring.len())).flatten();
-    let mut form = Form { tree, state, body, narrow, editable: actions::editable(state, owner), error };
+    let mut form = Form { tree, state, body, inner_width, label_width, narrow, editable: actions::editable(state, owner), error };
     if let Some(error) = error { form.diagnostic(app, owner, error, shape.control_points.len()); }
     form.heading("ShapeSplineSection", "Spline & Control Point");
     form.spline(app, owner, shape, vertices);
@@ -55,7 +68,10 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     form.channel(state, app, shape, sprites::Slot::Edge);
     form.heading("ShapeSortingSection", "Sorting & Lighting");
     form.pick(LAYER, "Sorting Layer", &shape.sorting_layer);
-    let row = form.field_row("Input_ShapeOrderInLayer", "Order in Layer");
+    let row = if label_width + NUMBER_WIDTH + 40.0 + 3.0 * ROW_GAP + REVERT_SPACE > inner_width {
+        form.caption("Input_ShapeOrderInLayer::label", "Order in Layer", pk::TEXT);
+        form.row(body, "Input_ShapeOrderInLayerRow")
+    } else { form.field_row("Input_ShapeOrderInLayer", "Order in Layer") };
     form.number_box(row, "Input_ShapeOrderInLayer", &shape.order_in_layer.to_string());
     form.button(row, "Btn_ShapeOrderDown", "−", Some(20.0), true, false);
     form.button(row, "Btn_ShapeOrderUp", "+", Some(20.0), true, false);
@@ -115,19 +131,14 @@ impl Form<'_> {
         let status = sprites::feedback(app, state, slot, &reference);
         let drop = state.canvas_controls.sprite_shape.drop.get().filter(|(target, _)| *target == slot);
         let drop_row = self.row(self.body, ids.drop);
-        let picker = self.button(drop_row, ids.pick, &format!("{} ▾", status.label), None, true, false);
-        if !status.badge.is_empty() {
-            let badge = kit::text(self.tree, format!("{}::source", ids.pick), status.badge, 10.0, if status.badge == "Atlas" { pk::IC_CANVAS } else { pk::WARN }, FontKind::Sans, None);
-            self.tree.set_style(picker, UiStyle { gap: 4.0, ..self.tree.get(picker).unwrap().style });
-            self.tree.add_child(picker, badge);
-        }
+        let picker = self.dropdown(drop_row, ids.pick, &status.label, status.badge, false);
         if let Some(border_color) = drop.map(|(_, valid)| if valid { pk::OK } else { pk::ERR }).or(status.error.as_ref().map(|_| pk::ERR)) {
             self.tree.set_style(picker, UiStyle { border_width: 1.0, border_color, ..self.tree.get(picker).unwrap().style });
         }
         if let Some(message) = status.error {
             let card = self.tree.spawn(ids.broken, WidgetKind::Panel, UiStyle { gap: 3.0, border_color: pk::ERR, border_width: 1.0, pad: Some([4.0; 4]), ..Default::default() });
             self.tree.add_child(self.body, card);
-            self.card_label(card, &format!("{}::detail", ids.broken), &message, 10.0, pk::ERR, FontKind::Sans);
+            self.card_detail(card, &format!("{}::detail", ids.broken), &message, pk::ERR);
             self.button(card, ids.rebind, "Rebind Sprite…", None, true, false);
         }
         let row = self.field_row(ids.color, &format!("{title} Color"));
@@ -174,7 +185,7 @@ impl Form<'_> {
             self.button(card, "Btn_ShapeSelectSegment", &format!("Select Seg #{first_segment}"), None, true, false);
             self.button(card, "Btn_ShapeUntangle", "Untangle Crossing", None, actions::can_untangle(self.state, app, owner), false);
         } else {
-            self.card_label(card, "ShapeContourDiagnostics::detail", &error.to_string(), 10.0, pk::TEXT, FontKind::Sans);
+            self.card_detail(card, "ShapeContourDiagnostics::detail", &error.to_string(), pk::TEXT);
         }
         if error == SplineShapeError::InvalidTransform {
             self.button(card, "Btn_ShapeFlatten", "Flatten to 2D XY", None, true, false);
@@ -190,14 +201,14 @@ impl Form<'_> {
     }
 
     fn row(&mut self, parent: UiNodeId, id: &str) -> UiNodeId {
-        let row = kit::row(self.tree, id, 22.0, 3.0, [0.0; 2]);
+        let row = kit::row(self.tree, id, 22.0, ROW_GAP, [0.0; 2]);
         self.tree.add_child(parent, row);
         row
     }
 
     fn field_row(&mut self, id: &str, title: &str) -> UiNodeId {
         let row = self.row(self.body, &format!("{id}Row"));
-        let label = kit::text_grow(self.tree, format!("{id}::label"), title, 11.0, pk::TEXT, FontKind::Sans);
+        let label = kit::text(self.tree, format!("{id}::label"), title, 11.0, pk::TEXT, FontKind::Sans, Some(self.label_width));
         self.tree.add_child(row, label);
         row
     }
@@ -218,16 +229,25 @@ impl Form<'_> {
         self.tree.add_child(parent, label);
     }
 
+    fn card_detail(&mut self, parent: UiNodeId, id: &str, message: &str, color: [f32; 4]) {
+        let [left, _, right, _] = self.tree.get(parent).unwrap().style.padding_sides();
+        let width = self.inner_width - left - right - 2.0;
+        for (index, line) in message.lines().enumerate() {
+            let name = if index == 0 { id.to_owned() } else { format!("{id}::{index}") };
+            crate::canvas_binding_ui::wrapped_label_size(self.tree, parent, &name, line, color, width, 10.0);
+        }
+    }
+
     fn button(&mut self, row: UiNodeId, id: &str, caption: &str, width: Option<f32>, enabled: bool, selected: bool) -> UiNodeId {
         let enabled = enabled && self.editable;
-        let caption = if id.ends_with("SpritePickBtn") { crate::inspector_canvas_controls::middle_ellipsis(caption, if self.narrow { 155.0 } else { 185.0 }) } else { caption.to_owned() };
+        let stretch = width.is_none() && self.tree.get(row).unwrap().style.direction == FlexDir::Row;
         let node = self.tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: enabled && self.state.hovered == id, pressed: false }, UiStyle {
-            direction: FlexDir::Row, width, height: Some(22.0), flex_grow: if width.is_none() && row != self.body { 1.0 } else { 0.0 }, flex_shrink: 0.0, align_items: Some(Align::Center),
+            direction: FlexDir::Row, width: if stretch { Some(0.0) } else { width }, height: Some(22.0), flex_grow: if stretch { 1.0 } else { 0.0 }, flex_shrink: 0.0, align_items: Some(Align::Center),
             justify: Some(Align::Center), corner_radius: 3.0, fill_color: if selected { pk::SEL } else if enabled && self.state.hovered == id { pk::HOVER } else { pk::INPUT },
             ..Default::default()
         });
-        let label = kit::text(self.tree, format!("{id}::lbl"), &caption, 11.0, if enabled { pk::HI } else { pk::MUTED }, FontKind::Sans, width.map(|w| w - 2.0));
-        self.tree.set_style(label, UiStyle { flex_shrink: 1.0, ..self.tree.get(label).unwrap().style });
+        let label = kit::text(self.tree, format!("{id}::lbl"), caption, 11.0, if enabled { pk::HI } else { pk::MUTED }, FontKind::Sans, None);
+        self.tree.set_style(label, UiStyle { flex_shrink: 2.0, ..self.tree.get(label).unwrap().style });
         self.tree.add_child(node, label);
         self.tree.add_child(row, node);
         node
@@ -241,7 +261,20 @@ impl Form<'_> {
     fn pick(&mut self, id: &str, title: &str, value: &str) {
         self.caption(&format!("{id}::title"), title, pk::TEXT);
         let row = self.row(self.body, &format!("{id}Row"));
-        self.button(row, id, &format!("{value} ▾"), None, true, self.state.open_menu == OpenMenu::CanvasPicker && self.state.canvas_picker.as_deref() == Some(id));
+        self.dropdown(row, id, value, "", self.state.open_menu == OpenMenu::CanvasPicker && self.state.canvas_picker.as_deref() == Some(id));
+    }
+
+    fn dropdown(&mut self, row: UiNodeId, id: &str, value: &str, source: &str, selected: bool) -> UiNodeId {
+        let source_width = if source.is_empty() { 0.0 } else { kit::measure(source, 10.0, FontKind::Sans) + 6.0 };
+        let caption = crate::inspector_canvas_controls::middle_ellipsis(&format!("{value} ▾"), self.inner_width - source_width - REVERT_SPACE - 2.0);
+        let picker = self.button(row, id, &caption, None, true, selected);
+        self.tree.get_mut(picker).unwrap().accessible_label = Some(value.into());
+        if !source.is_empty() {
+            let badge = kit::text(self.tree, format!("{id}::source"), source, 10.0, if source == "Atlas" { pk::IC_CANVAS } else { pk::WARN }, FontKind::Sans, None);
+            self.tree.set_style(picker, UiStyle { gap: 4.0, ..self.tree.get(picker).unwrap().style });
+            self.tree.add_child(picker, badge);
+        }
+        picker
     }
 
     fn number_box(&mut self, row: UiNodeId, id: &str, value: &str) {
@@ -250,7 +283,7 @@ impl Form<'_> {
         let invalid = active && !fields::valid(id, &self.state.numeric_draft) || fields::matches_error(id, self.error);
         let style = self.tree.get(node).unwrap().style;
         self.tree.set_style(node, UiStyle {
-            width: Some(68.0), flex_grow: 0.0, flex_shrink: 0.0, height: Some(22.0),
+            width: Some(NUMBER_WIDTH), flex_grow: 0.0, flex_shrink: 0.0, height: Some(22.0),
             border_color: if invalid { pk::ERR } else if active { pk::PINK } else { style.border_color }, ..style
         });
         let text = if active {
@@ -267,12 +300,12 @@ impl Form<'_> {
     }
 
     fn pair(&mut self, title: &str, ids: [&str; 2], axes: [&str; 2], values: [f32; 2]) {
-        if self.narrow {
+        if self.narrow || self.label_width + PAIR_WIDTH + REVERT_SPACE > self.inner_width {
             for i in 0..2 { self.number(ids[i], &format!("{title} {}", axes[i]), values[i]); }
         } else {
             let row = self.field_row(ids[0], title);
             for i in 0..2 {
-                let axis = kit::text(self.tree, format!("{}::axis", ids[i]), axes[i], 10.0, pk::IC_CANVAS, FontKind::Sans, Some(9.0));
+                let axis = kit::text(self.tree, format!("{}::axis", ids[i]), axes[i], 10.0, pk::IC_CANVAS, FontKind::Sans, Some(AXIS_WIDTH));
                 self.tree.add_child(row, axis);
                 self.number_box(row, ids[i], &format!("{:.3}", values[i]));
             }
@@ -284,14 +317,9 @@ impl Form<'_> {
         let row = self.field_row(field, title);
         let slider_row = if self.narrow { self.row(self.body, &format!("{id}Row")) } else { row };
         let track = self.tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: self.state.hovered == id, pressed: false }, UiStyle {
-            flex_grow: 1.0, height: Some(20.0), align_items: Some(Align::Center), fill_color: pk::INPUT, corner_radius: 3.0, ..Default::default()
+            flex_grow: 1.0, width: Some(0.0), height: Some(20.0), justify: Some(Align::Center), ..Default::default()
         });
-        let position = if value.is_finite() { ((value - min) / (max - min)).clamp(0.0, 1.0) } else { 0.0 };
-        let thumb = kit::text(self.tree, format!("{id}::thumb"), "●", 11.0, pk::IC_CANVAS, FontKind::Mono, Some(12.0));
-        let before = self.tree.spawn(format!("{id}::fill"), WidgetKind::Panel, UiStyle { flex_grow: position, height: Some(2.0), fill_color: pk::IC_CANVAS, corner_radius: 0.0, ..Default::default() });
-        let after = self.tree.spawn(format!("{id}::remaining"), WidgetKind::Panel, UiStyle { flex_grow: 1.0 - position, height: Some(2.0), fill_color: pk::INPUT_BORDER, ..Default::default() });
-        self.tree.set_style(track, UiStyle { direction: FlexDir::Row, ..self.tree.get(track).unwrap().style });
-        for child in [before, thumb, after] { self.tree.add_child(track, child); }
+        crate::inspector_style::slider_parts(self.tree, track, id, (value - min) / (max - min), pk::PINK, true);
         self.tree.add_child(slider_row, track);
         self.number_box(row, field, &format!("{value:.3}"));
     }

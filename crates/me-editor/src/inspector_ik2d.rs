@@ -12,7 +12,7 @@ pub(crate) use commands::{add_menu_item, command, drop_target, hover_target, kee
 pub(crate) use diagnostics::{refresh_console, reset_console};
 pub(crate) use input::{cancel, picker_key, preview_field};
 
-use crate::{kit, state::EditorState, theme_ext::pk};
+use crate::{insp_widgets::{component_header_checkable, disable_checkbox}, inspector_skin2d::labeled_toggle, kit, state::EditorState, theme_ext::pk};
 use me_app::App;
 use me_ecs::{Entity, World, bevy_ecs};
 use me_render::{BendDirection2D, IkEffector2D, IkMirrorMode, RuntimeIkTargetBinding, SpriteIk2D, SpriteSkin2D, TwoBoneIkChain2D,
@@ -61,7 +61,7 @@ impl Panel<'_> {
         let node = self.tree.spawn(id, if enabled { WidgetKind::Button { label: String::new(), hovered: self.state.hovered == id, pressed: false } } else { WidgetKind::Panel },
             UiStyle { width: Some(width), height: Some(24.0), flex_shrink: 0.0, clip_children: true, align_items: Some(Align::Center),
                 fill_color: if enabled && self.state.hovered == id { pk::INPUT_BORDER } else { pk::INPUT },
-                border_width: 1.0, border_color: border.unwrap_or(if focused { pk::IC_ANIM } else { pk::INPUT_BORDER }),
+                border_width: 1.0, border_color: border.unwrap_or(if focused { pk::PINK } else { pk::INPUT_BORDER }),
                 corner_radius: 2.0, pad: Some([2.0, 4.0, 2.0, 1.0]), ..Default::default() });
         let text_width = kit::measure(text, 11.0, FontKind::Sans).max(1.0);
         let font_size = (11.0 * (width - 7.0) / text_width).min(11.0);
@@ -74,12 +74,6 @@ impl Panel<'_> {
     fn field(&mut self, parent: UiNodeId, id: &str, text: &str, width: f32, enabled: bool) {
         if enabled { crate::inspector_anim2d::field(self.tree, self.state, parent, id, width, text); }
         else { self.label(parent, &format!("{id}::readOnly"), text, pk::MUTED, width); }
-    }
-
-    fn stripe(&mut self, parent: UiNodeId, id: &str, position: [f32; 2], size: [f32; 2], color: [f32; 4]) {
-        let child = self.tree.spawn(id, WidgetKind::Panel, UiStyle { absolute_pos: Some(position), width: Some(size[0]), height: Some(size[1]),
-            fill_color: color, corner_radius: 0.0, ..Default::default() });
-        self.tree.add_child(parent, child);
     }
 
     fn separator(&mut self, parent: UiNodeId, width: f32) {
@@ -120,13 +114,9 @@ impl Panel<'_> {
         let slider_parent = if split { parent } else { controls };
         let slider_width = if split { width } else { width - label_width - field_width - 8.0 };
         let slider = self.tree.spawn(&slider_id, if enabled { WidgetKind::Button { label: String::new(), hovered: self.state.hovered == slider_id, pressed: false } } else { WidgetKind::Panel },
-            UiStyle { width: Some(slider_width), height: Some(24.0), flex_shrink: 0.0, ..Default::default() });
+            UiStyle { width: Some(slider_width), height: Some(24.0), flex_shrink: 0.0, justify: Some(Align::Center), ..Default::default() });
         self.tree.add_child(slider_parent, slider);
-        let position = (slider_width - 6.0) * value.clamp(0.0, 1.0);
-        let position = if position.is_finite() { position } else { 0.0 };
-        self.stripe(slider, &format!("{slider_id}::Track"), [3.0, 10.0], [slider_width - 6.0, 4.0], pk::INPUT_BORDER);
-        if position > 0.0 { self.stripe(slider, &format!("{slider_id}::Fill"), [3.0, 10.0], [position, 4.0], pk::IC_ANIM); }
-        self.stripe(slider, &format!("{slider_id}::Thumb"), [position, 7.0], [6.0, 10.0], pk::HI);
+        crate::inspector_style::slider_parts(self.tree, slider, &slider_id, value, pk::PINK, enabled);
         if !split { self.field(controls, &id("Input"), &format!("{value:.2}"), field_width, enabled); }
         if !split && cid.is_none() && value == 0.0 { self.label(parent, "Lbl_IkGlobalWeight::bypass", "0 ULP Bypass", pk::MUTED, width); }
     }
@@ -177,58 +167,28 @@ pub(crate) fn component(tree: &mut UiTree, app: &App, state: &EditorState, paren
     let mut ui = Panel { tree, state, outer };
     let body = ui.column(parent, "SpriteIk2D", UiStyle { width: Some(outer), gap: 0.0, ..Default::default() });
     let edit = author::editable(state, host);
-    let top = kit::hline(ui.tree, "Fold_SpriteIk2D::top");
-    ui.tree.get_mut(top).unwrap().style.fill_color = crate::inspector_style::EDGE;
-    ui.tree.add_child(body, top);
-    let header = ui.tree.spawn("SpriteIk2D::header", WidgetKind::Panel, UiStyle {
-        width: Some(outer), direction: FlexDir::Row, height: Some(23.0), gap: 4.0, pad: Some([3.0, 0.0, 4.0, 0.0]),
-        align_items: Some(Align::Center), flex_shrink: 0.0, fill_color: crate::inspector_style::HEADER, ..Default::default()
-    });
-    ui.tree.add_child(body, header);
     let folded = state.canvas_fields_folded.contains("Fold_SpriteIk2D");
     let title = if ik.enabled { "Sprite IK 2D" } else { "Sprite IK 2D · Bypassed" };
-    let fold_focused = ui.state.canvas_controls.focus.as_deref() == Some("Fold_SpriteIk2D");
-    let fold = ui.tree.spawn("Fold_SpriteIk2D", WidgetKind::Button { label: String::new(), hovered: ui.state.hovered == "Fold_SpriteIk2D", pressed: false }, UiStyle {
-        direction: FlexDir::Row, flex_grow: 1.0, width: Some(0.0), height: Some(23.0), gap: 4.0,
-        pad: Some([0.0, 0.0, 2.0, 0.0]), align_items: Some(Align::Center), clip_children: true,
-        fill_color: if ui.state.hovered == "Fold_SpriteIk2D" { pk::HOVER } else { pk::CLEAR },
-        border_width: if fold_focused { 1.0 } else { 0.0 }, border_color: if fold_focused { pk::IC_ANIM } else { pk::CLEAR }, corner_radius: 0.0, ..Default::default()
-    });
-    let chev = kit::icon(ui.tree, "Fold_SpriteIk2D::chev", if folded { ic::CHEVRON_RIGHT } else { ic::CHEVRON_DOWN }, 12.0, pk::MUTED);
-    ui.tree.add_child(fold, chev);
-    let cb = crate::insp_widgets::checkbox_control(ui.tree, "Chk_Ik2dEnabled", ik.enabled, edit);
-    let title_lbl = kit::text_grow(ui.tree, "Fold_SpriteIk2D::lbl", title, 12.0, if ik.enabled { pk::HI } else { pk::MUTED }, FontKind::SansSemibold);
-    ui.tree.add_child(fold, title_lbl);
-    ui.tree.add_child(header, fold);
-    ui.tree.add_child(header, cb);
-    if edit {
-        let menu = kit::icon_btn(ui.tree, ui.state, "CompMenu_SpriteIk2D", ic::MORE_VERTICAL, 22.0, 13.0, false, pk::TEXT);
-        ui.tree.add_child(header, menu);
-    } else {
-        let menu = ui.tree.spawn("CompMenu_SpriteIk2D", WidgetKind::Panel, UiStyle {
-            width: Some(22.0), height: Some(22.0), align_items: Some(Align::Center), justify: Some(Align::Center),
-            flex_shrink: 0.0, hit_test_transparent: true, ..Default::default()
-        });
-        let icon = kit::icon(ui.tree, "CompMenu_SpriteIk2D::ic", ic::MORE_VERTICAL, 13.0, pk::MUTED);
-        ui.tree.add_child(menu, icon);
-        ui.tree.add_child(header, menu);
+    let check_id = "Chk_Ik2dEnabled";
+    let check = component_header_checkable(ui.tree, state, body, "Fold_SpriteIk2D", check_id, ik.enabled, Some((ic::GIT_BRANCH, pk::IC_ANIM)), title, !folded, "CompMenu_SpriteIk2D");
+    if !edit {
+        disable_checkbox(ui.tree, check);
+        let header = ui.tree.get(check).unwrap().parent.unwrap();
+        let menu = *ui.tree.get(header).unwrap().children.last().unwrap();
+        let menu = ui.tree.get_mut(menu).unwrap();
+        menu.kind = WidgetKind::Panel;
+        menu.style.fill_color = pk::CLEAR;
+        let icon = menu.children[0];
+        ui.tree.get_mut(icon).unwrap().style.text_color = pk::MUTED;
+    } else if state.focus_panel == crate::state::FocusPanel::Inspector && state.canvas_controls.focus.as_deref() == Some(check_id) {
+        let style = &mut ui.tree.get_mut(check).unwrap().style;
+        style.border_width = 1.0;
+        style.border_color = pk::HI;
     }
     if folded { return; }
     let body = ui.column(body, "SpriteIk2D::body", UiStyle { width: Some(outer), pad: Some([8.0, 4.0, 8.0, 6.0]), ..Default::default() });
     ui.weight(body, None, ik.weight, width, edit);
-    let show_gizmos = state.ik2d_show_gizmos;
-    let gizmo_focused = ui.state.canvas_controls.focus.as_deref() == Some("Chk_Ik2dShowGizmos");
-    let gizmo_btn = ui.tree.spawn("Chk_Ik2dShowGizmos", WidgetKind::Button { label: String::new(), hovered: ui.state.hovered == "Chk_Ik2dShowGizmos", pressed: false }, UiStyle {
-        direction: FlexDir::Row, width: Some(width), height: Some(24.0), gap: 5.0, pad: Some([5.0, 0.0, 5.0, 0.0]),
-        align_items: Some(Align::Center), flex_shrink: 0.0, clip_children: true, corner_radius: 2.0,
-        fill_color: if ui.state.hovered == "Chk_Ik2dShowGizmos" { pk::INPUT_BORDER } else { pk::INPUT },
-        border_width: 1.0, border_color: if gizmo_focused { pk::IC_ANIM } else { pk::INPUT_BORDER }, ..Default::default()
-    });
-    let gizmo_ic = kit::icon(ui.tree, "Chk_Ik2dShowGizmos::ic", if show_gizmos { ic::CHECK } else { ic::SQUARE }, 12.0, if show_gizmos { pk::IC_ANIM } else { pk::MUTED });
-    let gizmo_lbl = kit::text_grow(ui.tree, "Chk_Ik2dShowGizmos::lbl", "Show IK Gizmos", 11.0, pk::HI, FontKind::Sans);
-    ui.tree.add_child(gizmo_btn, gizmo_ic);
-    ui.tree.add_child(gizmo_btn, gizmo_lbl);
-    ui.tree.add_child(body, gizmo_btn);
+    labeled_toggle(ui.tree, state, body, "Chk_Ik2dShowGizmos", "Show IK Gizmos", state.ik2d_show_gizmos, width);
     ui.separator(body, width);
     let rig = draw_upstream(&mut ui, body, author::upstream(world, host), width);
     let can_add = edit && rig.is_some() && ik.solvers.len() < MAX_IK_SOLVERS_PER_SKIN && ik.next_solver_id < u32::MAX;
@@ -259,9 +219,9 @@ fn draw_upstream<'a>(ui: &mut Panel<'_>, parent: UiNodeId, upstream: author::Ups
     use author::Upstream::*;
     let (id, text, color, action, label) = match upstream {
         Ready(rig) => return Some(rig),
-        MissingSkin => ("Banner_IkMissingSkin2D", "Add SpriteSkin2D to use IK.", pk::WARN, "Btn_IkAddSpriteSkin2D", "+ Add SpriteSkin2D"),
-        Disabled => ("Banner_IkUnassignedRig", "SpriteSkin2D is disabled.", pk::INFO, "Btn_IkEnableSkin2D", "Enable SpriteSkin2D"),
-        Unassigned => ("Banner_IkUnassignedRig", "Assign a SpriteRig2D to use IK.", pk::INFO, "Btn_IkFocusSkin2dRig", "Choose Rig Asset"),
+        MissingSkin => ("Banner_IkMissingSkin2D", "IK requires Sprite Skin 2D.", pk::WARN, "Btn_IkAddSpriteSkin2D", "+ Add Sprite Skin 2D"),
+        Disabled => ("Banner_IkUnassignedRig", "Sprite Skin 2D is disabled.", pk::INFO, "Btn_IkEnableSkin2D", "Enable Sprite Skin 2D"),
+        Unassigned => ("Banner_IkUnassignedRig", "Assign a rig to use IK.", pk::MUTED, "Btn_IkFocusSkin2dRig", "Choose Rig Asset"),
         Suspended => ("Banner_IkUpstreamRigSuspended", "Suspended — Upstream SpriteRig2D failed validation. Fix the rig above; IK chains stay intact.",
             pk::WARN, "Btn_IkInspectUpstreamRig", "Inspect Rig Asset"),
     };
@@ -285,7 +245,15 @@ fn draw_chain(ui: &mut Panel<'_>, parent: UiNodeId, world: &World, host: Entity,
         ik.weight.clamp(0.0, 1.0) * chain.weight.clamp(0.0, 1.0)
     } else { 0.0 };
     ui.button(first, &id("Fold_IkChain"), if collapsed { "▸" } else { "▾" }, 20.0, true);
-    ui.button(first, &id("Chk_IkChainEnabled"), if chain.enabled { "✓" } else { "□" }, 20.0, edit);
+    let check_id = id("Chk_IkChainEnabled");
+    let check = crate::insp_widgets::checkbox_control(ui.tree, &check_id, chain.enabled, edit);
+    let node = ui.tree.get_mut(check).unwrap();
+    node.accessible_label = Some(if chain.enabled { "Enable chain on".into() } else { "Enable chain off".into() });
+    if edit && ui.state.canvas_controls.focus.as_deref() == Some(check_id.as_str()) {
+        node.style.border_width = 1.0;
+        node.style.border_color = pk::IC_ANIM;
+    }
+    ui.tree.add_child(first, check);
     let index_caption = format!("#{index}");
     let order_width = kit::measure(&index_caption, 11.0, FontKind::Sans).ceil() + 2.0;
     ui.label(first, &id("Lbl_IkOrder"), &index_caption, pk::MUTED, order_width);
@@ -354,7 +322,7 @@ fn joint_picker(ui: &mut Panel<'_>, parent: UiNodeId, id: &str, label: &str, joi
 
 fn target_text(world: &World, target: RuntimeIkTargetBinding, width: f32) -> (String, [f32; 4]) {
     let (entity, stable_id) = match target {
-        RuntimeIkTargetBinding::Unassigned => return ("None (Transform)".into(), pk::MUTED),
+        RuntimeIkTargetBinding::Unassigned => return ("Unassigned".into(), pk::MUTED),
         RuntimeIkTargetBinding::Missing(id) => return (format!("✖ Missing (#{id})"), pk::ERR),
         RuntimeIkTargetBinding::Entity { entity, stable_id } => (entity, stable_id),
     };
@@ -420,7 +388,12 @@ fn draw_settings(ui: &mut Panel<'_>, parent: UiNodeId, world: &World, host: Enti
         crate::canvas_binding_ui::wrapped_label(ui.tree, parent, &format!("Lbl_IkMirrorHint_{}::lbl", chain.id),
             &format!("Mirrored (σ = −1) · Effective Bend: {sign}"), pk::INFO, width);
     }
-    let is_joint = matches!(chain.effector, IkEffector2D::Joint { .. });
-    let caption = if !is_joint { "Tip Joint required for rotation" } else if chain.constrain_effector_rotation { "✓ Constrain Effector Rotation" } else { "□ Constrain Effector Rotation" };
-    ui.button(parent, &id("Chk_IkConstrainRot"), caption, width, edit && is_joint);
+    let constrain = id("Chk_IkConstrainRot");
+    let caption = if ui.outer < 240.0 { "Constrain Rotation" } else { "Constrain Effector Rotation" };
+    if !matches!(chain.effector, IkEffector2D::Joint { .. }) { ui.button(parent, &constrain, "Tip Joint required for rotation", width, false); }
+    else if edit { labeled_toggle(ui.tree, ui.state, parent, &constrain, caption, chain.constrain_effector_rotation, width); }
+    else {
+        let caption = if chain.constrain_effector_rotation { "Constrain Rotation: On" } else { "Constrain Rotation: Off" };
+        ui.button(parent, &constrain, caption, width, false);
+    }
 }

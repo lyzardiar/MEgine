@@ -2,7 +2,7 @@
 
 use super::{BLEND, FOLDS, Issue, MENU, PREVIEW, TEXTURE, TITLE, dual, fields, preview_name, selected_kind, sprite_ref, writable};
 use crate::canvas_preview::{SpriteAssetProblem, resolve_sprite_source};
-use crate::insp_widgets::{component_header, compact_inspector_section, field_box, picker_field, section_body};
+use crate::insp_widgets::{component_header_checkable, compact_inspector_section, disable_checkbox, field_box, picker_field, section_body};
 use crate::inspector_particle_2d::{curve::{Curve, graph_named}, ui::{button, note}};
 use crate::{kit, state::{EditorState, OpenMenu}, theme_ext::pk, workspace::find_rect};
 use me_app::App;
@@ -51,8 +51,9 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         form.pick(row, PREVIEW, preview_name(kind), None);
     }
     let open = inspector.folds[0];
-    component_header(tree, state, parent, "Particle3DFoldComponent", Some((ic::SPARKLES, pk::IC_CANVAS)), TITLE, open,
-        editable.then_some((MENU, ic::MORE_VERTICAL)));
+    let enabled = component_header_checkable(tree, state, parent, "Particle3DFoldComponent", "Particle3DEnabled", value.enabled,
+        Some((ic::SPARKLES, pk::IC_CANVAS)), TITLE, open, if editable { MENU } else { "" });
+    if !editable { disable_checkbox(tree, enabled); }
     if !open { return; }
     if !editable {
         let reason = crate::inspector_actions::components::edit_lock(state, entity);
@@ -69,7 +70,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             None if group == 4 && asset_problem.is_some() => "Renderer · ! Texture".into(),
             None => title.into(),
         };
-        component_header(tree, state, parent, &id, warning.then_some((ic::TRIANGLE_ALERT, pk::WARN)), &title, open, None);
+        crate::insp_widgets::group_header(tree, state, parent, &id, warning.then_some((ic::TRIANGLE_ALERT, pk::WARN)), &title, open, None);
         if !open { continue; }
         let body = section_body(tree, &format!("{id}::body"));
         compact_inspector_section(tree, body, width);
@@ -133,7 +134,8 @@ impl Form<'_> {
             border_color: if invalid { pk::ERR } else if focused { pk::PINK } else { style.border_color }, ..style });
         if !editable { self.tree.get_mut(input).unwrap().kind = WidgetKind::Panel; }
         if !marker.is_empty() {
-            let label = kit::text(self.tree, format!("{id}::marker"), marker, 10.0, pk::IC_CANVAS, FontKind::Sans, None);
+            let color = match marker { "X" => pk::AXIS_X, "Y" => pk::AXIS_Y, "Z" => pk::AXIS_Z, _ => pk::IC_CANVAS };
+            let label = kit::text(self.tree, format!("{id}::marker"), marker, 10.0, if editable { color } else { pk::MUTED }, FontKind::Sans, None);
             self.tree.add_child(input, label);
         }
         let display = if focused {
@@ -154,18 +156,22 @@ impl Form<'_> {
     }
 
     fn vector<T: ToString, const N: usize>(&mut self, field: &str, label: &str, markers: [&str; N], values: [T; N], unit: &str) {
-        let split = self.panel_width < 260.0 || self.label_width() + N as f32 * 54.0 > self.width;
-        let shared = (!split).then(|| self.row(field, label, false));
-        for (axis, (value, marker)) in values.into_iter().zip(markers).enumerate() {
+        let values = values.map(|value| value.to_string());
+        // Measure committed text so typing and scrubbing cannot reflow the active controls.
+        let value_widths = values.each_ref().map(|value| kit::measure(&format!("{value}{unit}"), 12.0, FontKind::Sans) + 12.0);
+        let cell = value_widths.iter().zip(markers).fold(54.0_f32, |width, (&value, marker)| width.max(value + kit::measure(marker, 10.0, FontKind::Sans) + 5.0));
+        let required = N as f32 * cell + N.saturating_sub(1) as f32 * 4.0;
+        let inline = self.panel_width >= 260.0 && self.label_width() + 4.0 + required <= self.width;
+        let shared = (required <= self.width).then(|| self.row(field, label, !inline));
+        for (axis, ((value, marker), value_width)) in values.into_iter().zip(markers).zip(value_widths).enumerate() {
             let field = format!("{field}[{axis}]");
-            let row = shared.unwrap_or_else(|| self.row(&field, &format!("{label} {marker}"), false));
-            self.input(row, &field, if split { "" } else { marker }, &value.to_string(), unit, self.editable);
+            let row = shared.unwrap_or_else(|| self.row(&field, &format!("{label} {marker}"), self.label_width() + 4.0 + value_width > self.width));
+            self.input(row, &field, if shared.is_some() { marker } else { "" }, &value, unit, self.editable);
         }
     }
 
     fn main(&mut self, value: &ParticleSystem3D) {
         for (row_id, id, title, checked) in [
-            ("Particle3DMainEnabled", "Particle3DEnabled", "Enabled", value.enabled),
             ("Particle3DMainAwake", "Particle3DAwake", "Play on Awake", value.play_on_awake),
             ("Particle3DMainLoop", "Particle3DLoop", "Loop", value.looping),
         ] {
@@ -307,6 +313,13 @@ pub(crate) fn register_focus(tree: &mut UiTree, state: &EditorState, controls: &
         let section = |name: &str| match name { "Particle3DCurveClose" => 0, "Particle3DCurveCancel" | "Particle3DCurveApply" => 2, _ => 1 };
         section(&a.0).cmp(&section(&b.0)).then(a.1.y.total_cmp(&b.1.y)).then(a.1.x.total_cmp(&b.1.x))
     });
+    // Keep Enabled after Main in the existing keyboard sequence.
+    if let Some(enabled) = order.iter().position(|(id, _)| id == "Particle3DEnabled")
+        && let Some(main) = order.iter().position(|(id, _)| id == "Particle3DFoldMain")
+        && enabled < main
+    {
+        order[enabled..=main].rotate_left(1);
+    }
     if let Some((node, style)) = focus {
         tree.set_style(node, UiStyle { border_width: 1.0, border_color: if style.border_color == pk::ERR { pk::ERR } else { pk::PINK }, ..style });
     }

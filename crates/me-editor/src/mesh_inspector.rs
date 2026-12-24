@@ -64,10 +64,13 @@ pub fn build_unity_mesh_sections(
     mr: &MeshRenderer,
 ) {
     let meta = resolve_mesh_meta(state, mr.mesh_id);
-    let source_path = app.world.get::<me_scene::skinning_3d::StaticMesh3D>(e).map(|binding| binding.model_path.as_str())
-        .or_else(|| app.world.get::<me_render::SkinnedMesh3D>(e).map(|binding| binding.model_path.as_str()));
+    let source = app.world.get::<me_scene::skinning_3d::StaticMesh3D>(e).map(|binding| (binding.model_guid, binding.model_path.as_str()))
+        .or_else(|| app.world.get::<me_render::SkinnedMesh3D>(e).map(|binding| (binding.model_guid, binding.model_path.as_str())));
+    let source_path = source.map(|(_, path)| path);
+    let unassigned = mr.mesh_id == me_scene::skinning_3d::UNRESOLVED_MESH && source.is_some_and(|(guid, path)| guid.is_none() && path.is_empty());
     let mesh_badge = if mr.mesh_id == me_scene::skinning_3d::UNRESOLVED_MESH {
-        if let Some(path) = source_path {
+        if unassigned { "Unassigned".into() }
+        else if let Some(path) = source_path.filter(|path| !path.is_empty()) {
             Path::new(path).file_name().and_then(|name| name.to_str()).map_or_else(|| format!("Unresolved: {path}"), ToOwned::to_owned)
         } else { "Missing (Mesh)".into() }
     } else if let Some(path) = source_path {
@@ -96,17 +99,20 @@ pub fn build_unity_mesh_sections(
         let sec = section_body(tree, "InspMeshFilterBody");
         tree.add_child(content, sec);
         let r = prop_row(tree, sec, "MeshRow", "Mesh");
+        let compact = crate::insp_widgets::inspector_available_width(tree, content) < 300.0;
+        let short = meta.as_ref().filter(|m| compact && source_path.is_none() && m.is_builtin && m.vertex_count > 0);
         let f = picker_field(
             tree,
             state,
             "InspMeshField",
             Some((ic::HEXAGON, pk::IC_MESH)),
-            &mesh_badge,
+            short.map_or(&mesh_badge, |m| m.name.as_str()),
             state.open_menu == OpenMenu::MeshPick && state.component_search.model_anchor.is_none(),
         );
+        if short.is_some() { tree.get_mut(f).unwrap().accessible_label = Some(mesh_badge); }
         tree.add_child(r, f);
 
-        mesh_statistics(tree, sec, meta.as_ref());
+        if !unassigned { mesh_statistics(tree, sec, meta.as_ref()); }
     }
 
     // 2. MESH RENDERER COMPONENT
@@ -138,7 +144,7 @@ pub fn build_unity_mesh_sections(
             tree.add_child(mr_row, picker);
             tree.add_child(mr_row, save_btn);
             let drop_id = crate::asset_db::typed_material::drop_name(e);
-            let mf = kit::text_grow(tree, drop_id, "Drop .mmat.ron / .mmat to apply factors", 10.5, pk::MUTED, FontKind::Sans);
+            let mf = kit::text(tree, drop_id, "Drop .mmat or .mmat.ron here", 11.0, pk::MUTED, FontKind::Sans, None);
             tree.get_mut(mf).unwrap().accessible_label = Some("Drop a compatible .mmat.ron or .mmat file to apply material factors".into());
             tree.add_child(sec, mf);
         }
@@ -160,7 +166,7 @@ pub fn build_unity_mesh_sections(
 
         if crate::insp_widgets::section_fold(tree, state, sec, ADDITIONAL_GROUP, "Additional Settings",
             !state.canvas_fields_folded.contains(ADDITIONAL_GROUP)) {
-            let (_, occlusion) = crate::insp_widgets::property_rows(tree, sec, "MrDynOccRow", "Dynamic Occlusion", 20.0, 8.0);
+            let occlusion = crate::insp_widgets::checkbox_property(tree, sec, "MrDynOccRow", "Dynamic Occlusion", 0.0);
             let editable = crate::inspector_actions::components::blocked(state, app, e).is_empty();
             let toggle = crate::insp_widgets::checkbox_control(tree, "MrDynOccToggle", mr.dynamic_occlusion, editable);
             tree.get_mut(toggle).unwrap().accessible_label = Some("Allow opaque built-in meshes on dynamic objects to be culled behind solid cubes in Lit view".into());
@@ -183,7 +189,7 @@ pub fn build_unity_mesh_sections(
     crate::inspector_skinned_3d::entity_section(tree, app, state, content, e, width);
 
     // 3. MATERIAL (SHADER) FOLDOUT
-    let shader_lbl = crate::inspector_actions::material::SHADERS.get(mr.shading_model as usize).copied().unwrap_or_else(|| shader_name(mr.shading_model));
+    let shader_lbl = shader_name(mr.shading_model);
     let open_mat = !state.fold_material;
     component_header(
         tree,
@@ -204,7 +210,8 @@ pub fn build_unity_mesh_sections(
 }
 
 pub(crate) fn shader_name(model: u32) -> &'static str {
-    match model { 1 => "Stylized Toon", 2 => "Unlit", 3 => "Standard", _ => "Standard (PBR)" }
+    use crate::inspector_actions::material::SHADERS;
+    SHADERS.get(model as usize).copied().unwrap_or(SHADERS[0])
 }
 
 pub(crate) fn material_properties(tree: &mut UiTree, state: &EditorState, sec: UiNodeId, mr: &MeshRenderer, maps: Option<&me_scene::MaterialMaps>) {
@@ -262,8 +269,12 @@ fn mesh_statistics(tree: &mut UiTree, parent: UiNodeId, meta: Option<&MeshMetada
         format!("{space}Center ({:.2}, {:.2}, {:.2})   Size ({:.2}, {:.2}, {:.2})", c[0], c[1], c[2], s[0], s[1], s[2]),
         format!("Mesh data {:.1} KiB · Slot #{}", meta.vram_bytes as f32 / 1024.0, meta.mesh_id),
     ];
+    let [left, _, right, _] = tree.get(parent).unwrap().style.padding_sides();
+    let width = crate::insp_widgets::inspector_available_width(tree, parent) - left - right - 2.0;
+    let group = tree.spawn("MeshFilterCard", WidgetKind::Panel, UiStyle { gap: 1.0, flex_shrink: 0.0, ..Default::default() });
+    tree.add_child(parent, group);
     for (index, line) in stats.iter().enumerate() {
-        crate::insp_widgets::property_message(tree, parent, &format!("MeshFilterCard::l{index}"), line, if index == 0 { pk::TEXT } else { pk::MUTED });
+        crate::canvas_binding_ui::wrapped_label(tree, group, &format!("MeshFilterCard::l{index}"), line, if index == 0 { pk::TEXT } else { pk::MUTED }, width);
     }
 }
 
@@ -531,7 +542,14 @@ pub(crate) fn attach_dual_preview_drawer(
     let (summary, color) = if let Some(status) = status {
         (format!("{status} │ {summary}"), pk::WARN)
     } else { (summary, pk::INFO) };
-    let label = kit::text_grow(tree, "PreviewFooter::lbl", &summary, 10.0, color, FontKind::Mono);
+    let fits = |s: &str| kit::measure(s, 10.0, FontKind::Mono) <= layout.width - 20.0;
+    let caption = if fits(&summary) { summary.as_str() }
+        else if let Some(status) = status { status }
+        else if gltf_mat { "glTF factors only" }
+        else if let Some((_, stats)) = summary.rsplit_once(" │ ") {
+            if fits(stats) { stats } else { stats.rsplit_once(" · ").map_or(stats, |(counts, _)| counts) }
+        } else { "No preview" };
+    let label = kit::text_grow(tree, "PreviewFooter::lbl", caption, 10.0, color, FontKind::Mono);
     tree.get_mut(label).unwrap().accessible_label = Some(summary);
     tree.add_child(foot, label);
     tree.add_child(outer, foot);

@@ -1,7 +1,7 @@
 //! Script-slot Inspector layout and script asset schema summary.
 
 use super::{script_actions as actions, script_assets as assets, script_ui::{self, DraftTarget, FieldTarget}};
-use crate::{insp_widgets::{checkbox_box, fmt_num, picker_field}, kit, state::{EditorState, FocusedInput}, theme_ext::{hex, pk}};
+use crate::{insp_widgets::{checkbox_box, fmt_num, picker_field}, inspector_style, kit, state::{EditorState, FocusedInput}, theme_ext::{hex, pk}};
 use me_app::App;
 use me_ecs::Entity;
 use me_script::{ScriptComponents, ScriptEntityRef, ScriptError, ScriptFault, ScriptFaultKind, ScriptFieldSchema, ScriptFieldType, ScriptFieldValue as Value, ScriptHost, ScriptReloadReceipt, ScriptReloadStage, ScriptReloadState, ScriptSlot};
@@ -65,32 +65,43 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
         else if compile.is_some() { "Compile Error".into() } else if !assigned { "Script (Unassigned)".into() }
         else if creator.is_some() { format!("{name} (TypeScript)") }
         else if compact { name.to_owned() } else { format!("{name} (Script)") };
+    let active = runtime.filter(|runtime| runtime.currently_enabled);
     let status = if fault.is_some() { format!("FAULTED · #{id}") }
-        else if runtime.is_some_and(|s| s.currently_enabled) {
-            let runtime = runtime.unwrap();
-            format!("● ACTIVE · {}E{}", if runtime.awake_called { "A·" } else { "" }, if runtime.start_called { "·S" } else { "" })
+        else if let Some(runtime) = active {
+            format!("ACTIVE · {}E{}", if runtime.awake_called { "A·" } else { "" }, if runtime.start_called { "·S" } else { "" })
         } else if drift != 0 { format!("Slot #{id} · {drift} Drift") }
-        else if compact { format!("#{id}") }
         else if slot.enabled { format!("Slot #{id} · {index}") }
         else { format!("Slot #{id} · Disabled") };
-    let tint = if fault.is_some() || compile.is_some() { pk::ERR }
+    let error = fault.is_some() || compile.is_some();
+    let tint = if error { pk::ERR }
         else if drift != 0 { pk::WARN }
-        else if runtime.is_some_and(|runtime| runtime.currently_enabled) { pk::OK }
+        else if active.is_some() { pk::OK }
         else { pk::MUTED };
+    let badge = if compact && !error && drift == 0 && active.is_none() && slot.enabled { format!("#{id}") } else { status.clone() };
+    let badge_width = kit::measure(&badge, 10.5, FontKind::Sans) + 3.0;
+    let gap = if compact { 2.0 } else { 4.0 };
+    let padding = [3.0, 4.0];
+    let action_width = 22.0;
+    // Reserve the fold arrow, enable switch and action targets before measuring the title.
+    let caption_width = width - padding.iter().sum::<f32>() - 16.0 - 22.0 - action_width - 3.0 * gap;
+    let caption_width = (caption_width - if compact { 0.0 } else { 17.0 + 2.0 * action_width + 3.0 * gap }).max(1.0);
+    let stacked = kit::measure(&title, 12.0, FontKind::SansSemibold) + 2.0 + badge_width + gap > caption_width;
     let header_id = format!("Fold_Script_{id}");
     let top = kit::hline(tree, format!("{header_id}::top"));
-    tree.get_mut(top).unwrap().style.fill_color = crate::inspector_style::EDGE;
+    tree.get_mut(top).unwrap().style.fill_color = inspector_style::EDGE;
     tree.add_child(parent, top);
-    let header = kit::row(tree, &header_id, 23.0, if compact { 2.0 } else { 4.0 }, [3.0, 4.0]);
+    let header = kit::row(tree, &header_id, if stacked { 38.0 } else { inspector_style::HEADER_H }, gap, padding);
     let header_style = tree.get(header).unwrap().style;
-    let error = fault.is_some() || compile.is_some();
     let flashing = state.script_ui.flashing(&header_id);
     let kb_focused = state.script_ui.keyboard.as_deref() == Some(&header_id);
     tree.set_style(header, UiStyle {
-        fill_color: if error { FAULT } else if state.hovered == header_id { pk::HOVER } else { crate::inspector_style::HEADER },
-        border_color: if flashing { pk::ERR } else if kb_focused { pk::PINK } else { crate::inspector_style::EDGE },
+        fill_color: if error { FAULT } else if state.hovered == header_id { inspector_style::HEADER_HOVER } else { inspector_style::HEADER },
+        border_color: if flashing { pk::ERR } else if kb_focused { pk::PINK } else { inspector_style::EDGE },
         border_width: if flashing || kb_focused { 1.0 } else { 0.0 }, ..header_style
     });
+    let reference_path = if resolved.is_empty() { slot.script_path.as_str() } else { resolved };
+    let reference = if reference_path.is_empty() { slot.script_guid.map(|guid| format!("Script GUID {guid}")) } else { Some(reference_path.to_owned()) };
+    tree.get_mut(header).unwrap().accessible_label = Some(reference.as_ref().map_or_else(|| title.clone(), |path| format!("{title}\n{path}")));
     focus(tree, state, header, true);
     let fold = kit::icon(tree, format!("{header_id}::chev"), if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }, 12.0, tint);
     tree.add_child(header, fold);
@@ -99,18 +110,31 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
         let icon = kit::icon(tree, format!("{header_id}::icon"), ic::FILE_CODE_2, 13.0, if slot.enabled { pk::OK } else { pk::DIM });
         tree.add_child(header, icon);
     }
-    let title = if compact && (error || drift != 0) { format!("{} {title}", if error { "✖" } else { "⚠" }) } else { title };
-    let title = kit::text_grow(tree, format!("{header_id}::lbl"), &title, 12.0, if error { pk::ERR } else if slot.enabled { pk::HI } else { pk::MUTED }, FontKind::SansSemibold);
-    tree.add_child(header, title);
-    let badge = if compact { format!("#{id}") } else { status };
-    let badge_width = (kit::measure(&badge, 10.5, FontKind::Sans) + 3.0).min(if compact { 24.0 } else { width * 0.32 });
-    let badge = kit::text(tree, format!("{header_id}::badge"), &badge, 10.5, tint, FontKind::Sans, Some(badge_width));
-    tree.add_child(header, badge);
-    if !compact {
-        button(tree, state, header, &format!("ScriptMoveUp_{id}"), "", Some(ic::CHEVRON_UP), Some(22.0), index > 0 && structure_editable);
-        button(tree, state, header, &format!("ScriptMoveDown_{id}"), "", Some(ic::CHEVRON_DOWN), Some(22.0), index + 1 < count && structure_editable);
+    let title_color = if error { pk::ERR } else if slot.enabled { pk::HI } else { pk::MUTED };
+    let title_id = format!("{header_id}::lbl");
+    let (caption, label) = if stacked {
+        let caption = column(tree, &format!("{header_id}::caption"), 0.0, 0.0);
+        tree.get_mut(caption).unwrap().style.width = Some(caption_width);
+        tree.add_child(header, caption);
+        (caption, kit::text(tree, title_id, &title, 12.0, title_color, FontKind::SansSemibold, Some(caption_width)))
+    } else {
+        (header, kit::text_grow(tree, title_id, &title, 12.0, title_color, FontKind::SansSemibold))
+    };
+    tree.get_mut(label).unwrap().accessible_label = Some(title);
+    tree.add_child(caption, label);
+    let badge = kit::text(tree, format!("{header_id}::badge"), &badge, 10.5, tint, FontKind::Sans, Some(if stacked { caption_width } else { badge_width }));
+    tree.get_mut(badge).unwrap().accessible_label = Some(status);
+    tree.add_child(caption, badge);
+    for (command, glyph, name, enabled) in [
+        ("MoveUp", ic::CHEVRON_UP, "Move Script Up", index > 0 && structure_editable),
+        ("MoveDown", ic::CHEVRON_DOWN, "Move Script Down", index + 1 < count && structure_editable),
+        ("Menu", ic::MORE_VERTICAL, "Script Component Actions", true),
+    ].into_iter().skip(if compact { 2 } else { 0 }) {
+        let action = kit::icon_btn(tree, state, &format!("Script{command}_{id}"), glyph, action_width, 13.0, false, if enabled { pk::HI } else { pk::DIM });
+        tree.get_mut(action).unwrap().accessible_label = Some(name.into());
+        tree.add_child(header, action);
+        focus(tree, state, action, enabled);
     }
-    button(tree, state, header, &format!("ScriptMenu_{id}"), "", Some(ic::MORE_VERTICAL), Some(22.0), true);
     tree.add_child(parent, header);
     if !open { return; }
 
@@ -120,8 +144,11 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
     let narrow = width < 260.0;
     let row = property(tree, body, &format!("ScriptAsset_{id}"), if creator.is_some() { "Generated JS" } else { "Script" }, "asset", narrow, false, 24.0);
     let asset_id = format!("ScriptAssetPick_{id}");
-    let hint = if assigned { file } else { "None (Script Asset) · Pick or drop .js" };
-    picker(tree, state, row, &asset_id, hint, missing, structure_editable, Some(ic::FILE_CODE_2));
+    let asset = picker(tree, state, row, &asset_id, if assigned { file } else { "None" }, missing, structure_editable, Some(ic::FILE_CODE_2));
+    tree.get_mut(asset).unwrap().accessible_label = Some(reference.map_or_else(
+        || if structure_editable { "No script assigned. Pick or drop a script asset." } else { "No script assigned." }.into(),
+        |path| format!("Script Asset\n{path}"),
+    ));
     let has_file = assigned && !missing && assets::safe_asset(state, resolved).is_some();
     if let Some(source) = &creator {
         button(tree, state, row, &format!("ScriptLocate_{id}"), "Preview JS", None, None, has_file);
@@ -394,6 +421,7 @@ pub(crate) fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
 fn toggle(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, checked: bool, size: f32, enabled: bool) {
     let box_id = format!("{id}::box");
     let toggle = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle { width: Some(22.0), height: Some(24.0), align_items: Some(Align::Center), justify: Some(Align::Center), flex_shrink: 0.0, ..Default::default() });
+    tree.get_mut(toggle).unwrap().accessible_label = Some(if checked { "Disable Script" } else { "Enable Script" }.into());
     let checkbox = checkbox_box(tree, &box_id, checked);
     let s = tree.get(checkbox).unwrap().style;
     tree.set_style(checkbox, UiStyle { width: Some(size), height: Some(size), ..s });
@@ -402,12 +430,13 @@ fn toggle(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, ch
     focus(tree, state, toggle, enabled);
 }
 
-fn picker(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, text: &str, broken: bool, enabled: bool, icon: Option<char>) {
+fn picker(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, text: &str, broken: bool, enabled: bool, icon: Option<char>) -> UiNodeId {
     let node = picker_field(tree, state, id, icon.map(|icon| (icon, if broken { pk::ERR } else { pk::MUTED })), text, false);
     let s = tree.get(node).unwrap().style;
     tree.set_style(node, UiStyle { height: Some(24.0), border_color: if broken { pk::ERR } else if !enabled { hex(0x303030) } else { s.border_color }, fill_color: if enabled { s.fill_color } else { hex(0x222222) }, clip_children: true, ..s });
     tree.add_child(parent, node);
     focus(tree, state, node, enabled);
+    node
 }
 
 fn focus(tree: &mut UiTree, state: &EditorState, node: UiNodeId, enabled: bool) {

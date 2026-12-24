@@ -361,7 +361,7 @@ fn particle_3d_inspector_widths_warning_and_hit_rectangles() {
     editor.command("Particle3DAddBurst");
     let entity = editor.state.selected.unwrap();
     editor.app.world.get_mut::<ParticleSystem3D>(entity).unwrap().sprite_path = "assets/missing-long-texture-reference.png".into();
-    for width in [300.0, 299.0, 260.0, 259.0, 200.0] {
+    for width in [440.0, 320.0, 300.0, 299.0, 260.0, 259.0, 200.0] {
         let mut tree = UiTree::new();
         let root = tree.spawn("TestInspector", WidgetKind::Panel, UiStyle { width: Some(width), ..Default::default() });
         build(&mut tree, &editor.app, &editor.state, root, entity, width);
@@ -373,7 +373,21 @@ fn particle_3d_inspector_widths_warning_and_hit_rectangles() {
             assert!(rect.width >= 24.0 && rect.height >= 24.0 && rect.x >= 0.0 && rect.x + rect.width <= width + 0.1, "{width} {id}: {rect:?}");
             assert_eq!(hover_name(&tree, rect.x + rect.width * 0.5, rect.y + rect.height * 0.5), id);
         }
-        assert_eq!(find_rect(&tree, "Particle3DField_direction[0]").unwrap().y == find_rect(&tree, "Particle3DField_direction[2]").unwrap().y, width >= 299.0);
+        for (field, count) in [("direction", 3), ("start_speed", 2), ("lifetime", 2), ("start_size", 2)] {
+            let label = find_rect(&tree, &format!("{field}::label")).unwrap();
+            let first = find_rect(&tree, &format!("Particle3DField_{field}[0]")).unwrap();
+            if width < 260.0 { assert!(label.y + label.height <= first.y, "{width} {field}"); }
+            if width >= 320.0 { assert!(label.x + label.width <= first.x, "{width} {field}"); }
+            let mut end = 0.0;
+            for axis in 0..count {
+                let id = format!("Particle3DField_{field}[{axis}]");
+                let rect = find_rect(&tree, &id).unwrap();
+                assert_eq!(rect.y, first.y, "{width} {id}");
+                assert!(rect.width >= 54.0 && rect.x >= end && rect.x + rect.width <= width, "{width} {id}: {rect:?}");
+                assert_eq!(hover_name(&tree, rect.x + rect.width * 0.5, rect.y + rect.height * 0.5), id);
+                end = rect.x + rect.width;
+            }
+        }
         assert!(tree.iter().any(|(_, node)| node.name.starts_with("Particle3DTexture::warning")));
     }
     let before = editor.history();

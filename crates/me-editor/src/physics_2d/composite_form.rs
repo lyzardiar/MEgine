@@ -2,7 +2,7 @@
 
 use super::{Field, SOLID, composite as ids, form::Form};
 use crate::canvas_binding_ui::wrapped_label;
-use crate::insp_widgets::component_header;
+use crate::insp_widgets::{component_header_checkable, disable_checkbox};
 use crate::kit;
 use crate::theme_ext::pk;
 use me_ecs::Entity;
@@ -23,11 +23,12 @@ fn build_group(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: Ent
     let state = form.state;
     let playing = state.is_playing;
     let open = !state.canvas_fields_folded.contains(ids::FOLD);
-    component_header(tree, state, parent, ids::FOLD, Some((ic::PACKAGE, SOLID)), "Composite Collider 2D", open, (!playing).then_some((ids::MENU, ic::MORE_VERTICAL)));
+    let menu = if playing { "" } else { ids::MENU };
+    let enabled = component_header_checkable(tree, state, parent, ids::FOLD, ids::ENABLED, group.enabled, Some((ic::PACKAGE, SOLID)), "Composite Collider 2D", open, menu);
+    if playing { disable_checkbox(tree, enabled); }
     if !open { return; }
     let body = form.section(tree, parent, "P2CompositeSection");
     let width = content_width(tree, body, form.width);
-    button(tree, form, body, ids::ENABLED, Some(if group.enabled { ic::CHECK } else { ic::SQUARE }), "Enabled", !playing);
     form.number(tree, body, Field::CompositeFriction, "Friction");
     form.number(tree, body, Field::CompositeRestitution, "Restitution");
     display(tree, body, "P2CompositeMaskLabel", "Collision Mask", pk::TEXT, width);

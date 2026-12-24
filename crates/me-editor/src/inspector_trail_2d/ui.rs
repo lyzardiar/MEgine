@@ -55,7 +55,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
                     for (index, gray) in [0.32, 0.62, 0.32, 0.62].into_iter().enumerate() {
                         let fill_color = std::array::from_fn(|channel| if channel == 3 { 1.0 } else { rgba[channel] * rgba[3] + gray * (1.0 - rgba[3]) });
                         let cell = tree.spawn(format!("{id}::Cell{index}"), WidgetKind::Panel,
-                            UiStyle { width: Some(5.0), height: Some(14.0), fill_color, flex_shrink: 0.0, ..Default::default() });
+                            UiStyle { width: Some(5.0), height: Some(14.0), corner_radius: 0.0, fill_color, flex_shrink: 0.0, ..Default::default() });
                         tree.add_child(tile, cell);
                     }
                     tree.add_child(control, tile);

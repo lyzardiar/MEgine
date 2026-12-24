@@ -9,7 +9,7 @@ use std::collections::HashSet;
 
 const CREATE_TEMPLATE: (&str, &str) = ("Btn_VListCreateTemplate", "+ Create Default Row Template");
 const PICK_TEMPLATE: (&str, &str) = ("Btn_VListPickTemplate", "Pick Existing / Prefab…");
-const ADD_SCROLL: (&str, &str) = ("Btn_VListAddScrollRect", "+ Add ScrollRect & Viewport/Content");
+const ADD_SCROLL: (&str, &str) = ("Btn_VListAddScrollRect", "+ Add Scroll Rect");
 const SELF_SCROLL: (&str, &str) = ("Btn_VListUseSelfScroll", "Use Self Scroll Rect");
 
 pub(crate) struct Issue { pub slot: &'static str, pub message: String, pub warning: bool, pub actions: &'static [(&'static str, &'static str)] }
@@ -29,6 +29,7 @@ pub(crate) fn templates(world: &World) -> HashSet<Entity> {
 }
 
 pub(crate) fn hover_tip(world: &World, state: &crate::state::EditorState, id: &str) -> Option<String> {
+    if id == ADD_SCROLL.0 { return Some("Add a Scroll Rect with new Viewport and Content objects.".into()); }
     if let Some(row) = id.strip_prefix("EntityRow_") {
         let owner = Entity::try_from_bits(row.split("::").next()?.parse().ok()?)?;
         let list = world.get::<UiVirtualList>(owner)?;

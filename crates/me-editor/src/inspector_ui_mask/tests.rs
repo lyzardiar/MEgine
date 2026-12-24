@@ -65,7 +65,10 @@ fn assert_tree(tree: &UiTree) {
         assert!(ids.insert(&node.name), "duplicate node {}", node.name);
         let rect = node.computed_rect;
         if node.name != "Window" { assert!(rect.x >= 679.9 && rect.x + rect.width <= 880.1, "{} overflows: {rect:?}", node.name); }
-        if (0.0 < rect.height && rect.height <= 4.0) || (0.0 < rect.width && rect.width <= 4.0) {
+        if node.name == "UiMaskCutoffSlider::Track" {
+            assert_eq!((rect.height, node.style.corner_radius, node.style.gap), (3.0, 1.5, 0.0));
+            assert!(node.style.hit_test_transparent);
+        } else if (0.0 < rect.height && rect.height <= 4.0) || (0.0 < rect.width && rect.width <= 4.0) {
             if node.name.contains("::") { assert_eq!(node.style.corner_radius, 0.0, "{}", node.name); }
         }
     }

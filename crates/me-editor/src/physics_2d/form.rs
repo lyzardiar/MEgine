@@ -1,7 +1,7 @@
 //! Physics fields in the existing compact Inspector and Project Settings.
 
 use super::{Field, SENSOR, SOLID, collider_issue};
-use crate::insp_widgets::{checkbox_box, component_header, component_header_checkable, field_box, picker_field, section_body};
+use crate::insp_widgets::{checkbox_control, component_header_checkable, field_box, picker_field, section_body};
 use crate::inspector_2d::label;
 use crate::kit;
 use crate::state::{EditorState, FocusedInput, OpenMenu};
@@ -118,7 +118,7 @@ impl Form<'_> {
                 row = pair;
             }
             if field.count() == 2 && !constant_force {
-                let axis = kit::text(tree, format!("{group}::axis{axis}"), ["X", "Y"][axis], 11.0, pk::MUTED, FontKind::Sans, Some(12.0));
+                let axis = kit::text(tree, format!("{group}::axis{axis}"), ["X", "Y"][axis], 11.0, if editable { [pk::AXIS_X, pk::AXIS_Y][axis] } else { pk::MUTED }, FontKind::SansSemibold, Some(12.0));
                 tree.add_child(row, axis);
             }
             let key = field.key(axis);
@@ -198,14 +198,11 @@ impl Form<'_> {
         let control = if enabled { id.to_owned() } else { format!("{id}::readonly") };
         let joint = super::joints::is_joint_control(id) || super::relative::is_control(id);
         let row_id = if joint { control.clone() } else { format!("{id}Row") };
-        let row = kit::row(tree, row_id, 22.0, 7.0, [0.0; 2]);
-        if joint { tree.get_mut(row).unwrap().kind = WidgetKind::Button { label: String::new(), hovered: false, pressed: false }; }
-        let check = checkbox_box(tree, &if joint { format!("{id}::check") } else { control }, value);
-        if joint && !enabled {
-            tree.set_style(check, UiStyle { border_color: pk::INPUT_BORDER, fill_color: if value { pk::MUTED } else { pk::INPUT }, ..tree.get(check).unwrap().style });
-        }
-        let width = crate::inspector_style::label_width(self.width).min(126.0);
-        let aligned = self.width >= 300.0 && kit::measure(title, 11.5, FontKind::Sans) + 1.0 <= width;
+        let row = kit::row(tree, row_id, 24.0, 4.0, [0.0; 2]);
+        if joint && enabled { tree.get_mut(row).unwrap().kind = WidgetKind::Button { label: String::new(), hovered: false, pressed: false }; }
+        let check = checkbox_control(tree, &if joint { format!("{id}::check") } else { control }, value, enabled);
+        let width = crate::inspector_style::label_width(self.width).min(126.0).max(kit::measure(title, 11.5, FontKind::Sans).ceil() + 2.0);
+        let aligned = self.entity.is_some() && width + 24.0 <= self.width - 30.0;
         let label = kit::text(tree, format!("{id}::label"), title, 11.5, if enabled { pk::TEXT } else { pk::MUTED }, FontKind::Sans, aligned.then_some(width));
         for child in if aligned { [label, check] } else { [check, label] } { tree.add_child(row, child); }
         tree.add_child(parent, row);
@@ -338,7 +335,7 @@ fn build_collider(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: 
     let mask = super::popup::mask_label(co.collision_mask);
     form.picker(tree, section, "P2Mask", "Collision Mask", &mask, co.enabled);
     let surface = !state.canvas_fields_folded.contains("P2FoldSurface");
-    component_header(tree, state, section, "P2FoldSurface", None, "Surface", surface, None);
+    crate::insp_widgets::group_header(tree, state, section, "P2FoldSurface", None, "Surface", surface, None);
     if surface {
         super::material::build(tree, form, section, entity, false);
         for (field, title) in [(Field::Friction, "Friction"), (Field::Restitution, "Bounciness"), (Field::Density, "Density")] {

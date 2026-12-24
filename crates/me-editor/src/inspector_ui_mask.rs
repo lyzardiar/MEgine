@@ -124,18 +124,10 @@ impl Form<'_> {
         let number = kit::text(self.tree, "CanvasEdit_UiMaskAlphaCutoff::Value", &display, 11.0, pk::TEXT, FontKind::Mono, None);
         self.tree.add_child(field, number);
         let slider = self.tree.spawn(actions::SLIDER, WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
-            UiStyle { width: Some(width), height: Some(24.0), flex_shrink: 0.0, ..Default::default() });
+            UiStyle { width: Some(width), height: Some(24.0), flex_shrink: 0.0, justify: Some(Align::Center), ..Default::default() });
         self.tree.add_child(if narrow { body } else { row }, slider);
         self.tree.add_child(row, field);
-        for (id, x, y, w, h, tint) in [
-            ("Track", 0.0, 10.0, width, 4.0, pk::INPUT_BORDER),
-            ("Fill", 0.0, 10.0, width * value, 4.0, pk::INFO),
-            ("Thumb", ((width - 8.0) * value).max(0.0), 8.0, 8.0, 8.0, pk::HI),
-        ] {
-            let line = self.tree.spawn(format!("UiMaskCutoffSlider::{id}"), WidgetKind::Panel, UiStyle { width: Some(w), height: Some(h),
-                absolute_pos: Some([x, y]), corner_radius: 0.0, fill_color: tint, hit_test_transparent: true, ..Default::default() });
-            self.tree.add_child(slider, line);
-        }
+        crate::inspector_style::slider_parts(self.tree, slider, actions::SLIDER, value, pk::PINK, true);
         let pass = (1..=255).find(|&sample| me_ui::image_mask::mask_alpha_passes(sample as f32 / 255.0, value)).unwrap_or(255);
         let text = if value == 0.0 { "Alpha 1–255 passes. Transparent pixels and areas outside the sprite stay masked.".into() }
             else { format!("Alpha {pass}–255 passes. Alpha 0–{} is masked.", pass - 1) };
